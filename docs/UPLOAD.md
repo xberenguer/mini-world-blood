@@ -45,6 +45,12 @@ Two 1× window checks on a shared Apple silicon Mac both detected animation and 
 
 The two runs recorded two and four intervals above 25 ms. All occurred by frame 16. The sole fallback copy took place in a 17.79 ms interval. No scripted resize crossed the gap threshold. A prolonged mouse drag and a move between displays of different scales still need separate checks.
 
+### Desktop display checks
+
+The desktop window checks the main display bounds on the first active tick after a second has elapsed, even when the view is quiet or fully covered. This lets the window recover if a display change leaves it off screen. Hidden and minimized windows pause the check. On return, one check covers the elapsed time. The host resizes only its own window when the bounds differ.
+
+Previously the host used every thirtieth image submission as the trigger. A stationary scene can leave the count unchanged, either missing the check or repeating it on every tick. In a private replay of a 15-stop valley preview, 11,502 of 14,400 ticks submitted an image. Replaying this sequence at 30 Hz reduced the longest interval between checks from 755 ticks to 30. Run `blood test --release --guard -k 'Desktop display checks'` to exercise quiet time, covered windows and restart with a simulated clock.
+
 ## Ownership and correctness
 
 [macimage.blood](../src/macimage.blood) allocates up to three private BGRA surfaces on demand. The full pool holds 48.75 MiB of pixels and 5,712 bytes of damage masks, excluding system bookkeeping. Each slot tracks 238 rows of 64 bits. Each bit spans eight glyphs, including any foreground paint or erasure.
