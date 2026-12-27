@@ -34,6 +34,10 @@ struct CropOffset {x:i32=1281,y:i32=0}
 fn crop_offset(map:South,left:i32,top:i32,level:i32)->CropOffset {
     if level!=map.level {return CropOffset{}}
     // Decode each origin using its own pitch, even across the seam.
+    if map.origin>=VALLEY_ORIGIN {
+        let old=(map.origin-VALLEY_ORIGIN).to_i32()
+        return CropOffset{x:left-NORTH_LEFT-old%VALLEY_W,y:top-NORTH_TOP-old/VALLEY_W}
+    }
     if map.origin<SOUTH_SIZE {
         let old=map.origin.to_i32()
         return CropOffset{x:left-MAP_LEFT-old%MAP_W,y:top-old/MAP_W}
@@ -57,23 +61,31 @@ fn fresh_span(mut crop:[u32],d:CropOffset,y:i32,first:i32,end:i32)->(i32,i32) {
 // A row spans at most two survey sources. At the height of the original
 // Strip it can touch just one edge, since that plate is wider than 1281.
 fn survey_crop(mut map:South,left:i32,top:i32,level:i32) {
-    let key=if left<MAP_LEFT || top<0 {
+    // The extra neighbour at each old travel limit can enter the
+    // new band on a half step without changing the integer crop origin.
+    let outer=(left+1281>MAP_RIGHT || top+833>MAP_H) && valley_ready(map)
+    let key=if outer {
+        VALLEY_ORIGIN+((top-NORTH_TOP)*VALLEY_W+left-NORTH_LEFT).to_u64()
+    } else if left<MAP_LEFT || top<0 {
         SOUTH_SIZE+((top-NORTH_TOP)*NORTH_COLS+left-NORTH_LEFT).to_u64()
     } else {(top*MAP_W+left-MAP_LEFT).to_u64()}
     if map.level==level && map.origin==key {return}
     let d=crop_offset(map,left,top,level)
     let west=std.num.max(0,MAP_LEFT-left)
-    let limit=std.num.min(1281,MAP_RIGHT-left)
+    let limit=std.num.min(1281,(if outer {VALLEY_RIGHT} else {MAP_RIGHT})-left)
+    let east=std.num.clamp(MAP_RIGHT-left,0,limit)
+    let bottom=if outer {VALLEY_BASE} else {MAP_H}
+    let sky=sky_bands(level)
     for step in 0i32..833 {
         // When panning north, read bottom to top so no source is lost.
         let y=if d.y<0 {832-step} else {step}
-        let row=std.num.min(top+y,MAP_H-1)
+        let row=std.num.min(top+y,bottom-1)
         let plate=row>=0 && row<832
         let lo=if plate && west==0 {std.num.clamp(1380-left,0,1281)} else {0}
         let hi=if plate && west>0 {west} else {limit}
         let span=fresh_span(mut map.current,d,y,lo,hi)
         let first=span.0
-        let end=span.1
+        let end=if row>=MAP_H {0i32} else {std.num.min(span.1,east)}
         let dest=(1281*y).to_u64()
         if first<end && (row<0 || first<west) {
             let .Some(n)=map.north else {return}
@@ -87,6 +99,13 @@ fn survey_crop(mut map:South,left:i32,top:i32,level:i32) {
             let src=(row*MAP_W+left+first-MAP_LEFT).to_u64()
             survey_span(mut map.current,dest+first.to_u64(),map.light,map.dark,src,(end-first).to_u64(),level)
         }
+        let next=std.num.max(span.0,end)
+        if next<span.1 {
+            let .Some(v)=map.valley else {return}
+            let at=if row>=MAP_H {VALLEY_BAND+((row-MAP_H)*VALLEY_W+left+next-NORTH_LEFT).to_u64()}
+                else {((row-NORTH_TOP)*VALLEY_EAST+left+next-MAP_RIGHT).to_u64()}
+            valley_span(mut map.current[dest+next.to_u64()..dest+span.1.to_u64()],v.bytes,at,level,sky)
+        }
         // Clamp the unused lookahead at the rightmost camera limit.
         if limit<1281 {map.current[dest+1280]=map.current[dest+1279]}
     }
@@ -97,7 +116,7 @@ fn survey_crop(mut map:South,left:i32,top:i32,level:i32) {
 // Overwrite the original rectangle last, including street activity,
 // lights and buses. No stretch, crop-to-fill or duplicate interpolation.
 fn south_view(mut view:[u32],image:[u32],wings:[u32],mut map:South,pan:Pan,level:i32) {
-    if pan.north && (pan.x< -198 || pan.y<0) && north_ready(map) {
+    if pan.north && (pan.x< -198 || pan.y<0 || beyond_survey(pan)) && north_ready(map) {
         north_view(mut view,image,wings,mut map,pan,level)
         return
     }
