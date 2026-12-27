@@ -1,0 +1,51 @@
+# New Year’s Eve 2026–27
+
+Select **January 1, 2027 at 00:00 Pacific** (08:00 UTC). From the Strip centre, move east for MGM Grand. A little north of the original map, `north_pan(-730,-1420)` frames the three northern launches. Downtown, `north_pan(-1540,-3212)` includes the Plaza and Fremont canopy. The northern sites require [the registered map](NORTH.md). The original central view works without a map cache.
+
+## What was announced
+
+The [LVCVA announcement of December 17, 2026](https://press.lvcva.com/news-releases/countdown-to-2027-las-vegas-delivers-skyline-fireworks-and-star-studded-stages-this-new-years-eve/s/7b810432-c3b2-41dd-8f7c-ef05846533ad) lists nine Strip resorts for a midnight launch. The [December 21 guide](https://www.visitlasvegas.com/experience/post/cue-the-fireworks/) specifies eight minutes, blue and silver colours and several ring effects. The original scene already includes Treasure Island, The Venetian, Caesars Palace, Planet Hollywood and ARIA. This extension adds the other four.
+
+The [Plaza’s 2027 celebration page](https://www.plazahotelcasino.com/entertainment/new-years-eve/) separately confirms a downtown show at midnight. It gives no exact duration or firing position. The simulation uses eight illustrative phrases over the **first 64 seconds** and a warmer palette. The Plaza timing is independent of the Strip finale.
+
+All five additions use the selected instant, beginning at Unix millisecond `1798790400000`. They never repeat on another day or in another year. The Strip stops at 00:08:00 PST. Lift paths, effects, smoke, timing within each eight-second phrase, and final colours are illustrative. The simulation has no live firing data or cancellation feed.
+
+## Rooftop placement
+
+Project the building footprints through `strip_xy`, then subtract 0.275 source samples from y per metre above ground. The following points are visible screen anchors inside the projected roofs. The actual launch hardware locations are unknown. Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL](https://opendatacommons.org/licenses/odbl/1-0/), Nevada extract dated December 26, 2026 at 21:21:21 UTC.
+
+| Building | Approximate model height | World sample (x, y) | Inside edge by |
+| --- | ---: | ---: | ---: |
+| [MGM Grand](https://www.openstreetmap.org/way/115093734) | 89 m | 1268, 687 | 5.26 samples |
+| [Resorts World](https://www.openstreetmap.org/way/316303708) | 205 m | 384, −103 | 1.62 |
+| [Fontainebleau](https://www.openstreetmap.org/way/134068318) | 224 m | 466, −285 | 4.64 |
+| [STRAT](https://www.openstreetmap.org/way/135457469) | 280 m pod cap, clear of mast | 279, −573 | 5.47 |
+| [Plaza north wing](https://www.openstreetmap.org/way/34000107) | 56.5 m | −236, −1186 | 2.77 |
+
+The northern positions were checked against the visible owner at all four map subsamples. The [Plaza model](FREMONT-HOTELS.md) resolves the upper wing inside the [larger hotel footprint](https://www.openstreetmap.org/way/33967431). Its registration flag must be present. At each other northern roof the two exposures in a 3 × 3 patch must match the reference bake. A different roof loses only its own launch. Recheck any changed surface before updating its stamp. MGM Grand uses the registered Strip coordinates and continues across the packed east margin when available.
+
+## Replay and comparison
+
+The motion is stateless. Each frame reconstructs the current and previous phrases, so seeking, reversing, pausing or releasing the time dial cannot replay missed bursts. An accelerated street phase has no effect on launch timing. Northern lights mark touched groups of 20 source samples for sparse restores and projection. A private native run checked 256 full redraws against warm frames at 32 cameras, including clips, all four half-step combinations, centre, east seam and both end times.
+
+The two `--nye-proof` checks intentionally change at 00:07:57.600 PST. The only added light in this view comes from MGM Grand. Run `python3 tools/vegas_check.py` with Blood 0.0.22, optionally adding `--rgb` and the private registered input described in [DEVELOPMENT.md](../DEVELOPMENT.md). Compare to commit `efeb262` in a separate clean checkout.
+
+| Input | Original SHA-256 | Updated SHA-256 |
+| --- | --- | --- |
+| Generated pattern | `418fbc0ea21fca84f51aba755ac478c30e9d6544f14b41f916e8b226e73c741a` | `9b6d28b80d797bc1b75b20f82d972e70a9b8e5e47e630fc3865170c25ab384a1` |
+| Registered city | `d7a3b571ce36b7eaf294eb0a214dca1a210b2897ef8f24278cacbdcb168d864b` | `92397bb00b535992aab038a9eddb42a434fd926cd75a3d5138a4c0e39265b86a` |
+
+To isolate the changes, compare the 1280 × 832 frames just before `proof_at`. Draw `newyear_mgm` separately into zeros. The updated frame must equal the old frame plus that isolated light, saturating each RGB channel at 255. For each changed source sample (x, y), its four output dots have coordinates (2x + dx, 2y + dy) for dx and dy in {0, 1}. Divide the dot x by five and the dot y plus one by seven, rounding down, to obtain all affected glyph cells. Compare the two final PPMs outside this union too.
+
+| Input | Changed samples | Reachable cells | Changed cells | Changed dots | Dots changed outside reachable cells |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Generated pattern | 1,825 | 230 | 217 | 7,473 | 0 |
+| Registered city | 1,821 | 230 | 213 | 7,455 | 0 |
+
+Both source differences fit x 1242–1279 and y 604–661. The independent margin test adds 813 lit samples on the east side and zero on the west. Both `--show-proof` frames are byte-identical to the originals. Keep all proof inputs and images private.
+
+The native macOS release suite passed 594 tests with two Linux-only skips. All 35 PPMs from `--event-check`, `--north-check` and `--south-check` matched the clean baseline. The portable run passed 573 tests, both 56-frame motion runs and all four image checks. On this Mac, 5,000 isolated draws per camera averaged about 0.09 ms for MGM, 0.07 ms for the Plaza and 0.28 ms with all three northern Strip sites visible. The latter averaged 0.34 ms during the last four phrases. These times exclude the rest of the scene and projection.
+
+## Next checks
+
+Revisit timing if the Plaza publishes a duration, and recheck rooftop visibility after a new survey. Keep any future year’s dates and participating venues separate.
