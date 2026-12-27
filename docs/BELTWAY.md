@@ -1,0 +1,39 @@
+# I-215 and the Airport Connector
+
+At Town Square, follow the Bruce Woodbury Beltway under [I-15](VALLEYROADS.md). An eastbound driver can signal right and take Exit 10 toward Harry Reid International Airport. A returning driver signals left and accelerates into a gap in westbound traffic. The [RED LINE](TERMINAL.md) keeps its own service times and lane.
+
+## Where the cars run
+
+The [survey](../src/beltmap.blood) follows 24 directed mainline ways and 20 ramp or connector ways from the December 26, 2026 [Geofabrik Nevada extract](https://download.geofabrik.de/north-america/us/nevada.html), 21:21 UTC. Geometry and road tags are derived from © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/).
+
+- CC 215 and I-215 run 3.855 km east and 3.828 km west between South Valley View Boulevard and the airport flyover. Two illustrated streams represent each carriageway.
+- The eastbound exit follows the 2.106 km loop and approach to the Sunset Road portal. The return covers 1.349 km of the southbound connector and westbound ramp. The simulation omits the tunnel under the airport, the I-15 connecting ramps and other beltway exits.
+- The [curves](../src/beltcurve.blood) interpolate 101 control points in the existing local projection. Each ramp starts on the outside lane at the same position and tangent. The return path runs backwards along its survey. Projected lengths, lane offsets and speed profiles are approximate.
+
+The [renderer](../src/beltway.blood) checks the joined v2 survey and eight small patches of day colour across both maps. It leaves an earlier or mismatched map alone and adds no cache bytes. The [bridge edges](../src/beltcover.blood) enclose the upper roads and rail spur at each crossing. They include neighbouring terrain samples used at half steps. The same edge clips paint, signals and lamps, including at the portal.
+
+## How many cars
+
+The [NDOT TRINA station layer](https://gis.dot.nv.gov/agsphs/rest/services/TRINA_Stations/FeatureServer/0) supplies 2025 annual average daily traffic (vehicles per day). The [report glossary](https://gis.dot.nv.gov/TrafficInformation/TRINA%20Helpfile/TRINA%202.0%20Report%20Glossary.pdf#page=2) describes the hourly counts. The links in the table open the corresponding short-term reports.
+
+| Station | Location and direction | 2025 average | October 2023 sample |
+| --- | --- | ---: | --- |
+| [0030129](https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0030129.pdf) | I-215 between Exits 10 and 11, both directions combined | 266,000 | Oct 17–23, 153 hours |
+| [0030126](https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0030126.pdf) | Exit 10 eastbound off-ramp, one way | 42,500 | Oct 16–23, 168 hours |
+| [0030308](https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0030308.pdf) | Exit 10 westbound on-ramp, one way | 43,000 | Oct 16–23, 168 hours |
+
+All 489 reported hourly totals matched the sums of the corresponding directional counts. The [demand table](../src/beltdemand.blood) uses the median of available Monday through Thursday counts for each local hour. Friday, Saturday and Sunday each keep their own profiles. The calculation omits missing hours and weights the four groups by 4, 1, 1 and 1 days. A common scale factor brings the two freeway directions together to their annual average. Each ramp has its own factor. Monday through Thursday, the busiest hour starts at 07:00 westbound and 16:00 eastbound. The sampled October week supplies no seasonal, holiday or real-time adjustments.
+
+For legibility, show about one vehicle in six. Allocate 60% of each direction to the outside stream and 40% to the inside. Each stream offers 1,152 slots per hour. Divide the illustrated volume by that capacity and round the probability to parts per thousand. The ramp volume reserves part of the outside stream. Ramp and mainline observations do not identify the same vehicles. Continuing the ramp trajectories as far as Sunset is a modelling choice. The counts cannot tell us how many people visit a terminal.
+
+The [movement model](../src/beltmotion.blood) assigns an entire trip to one slot at the fork, with at least 2.476 seconds between reservations. A held clock and its release replay each slot at its own motion time. Hourly counts interpolate between half-hour marks in UTC order to follow both Pacific clock changes. Travel speeds are simulated using the tagged 65 mph beltway and 45 mph ramp limits as references. Cars ease through the loop and slow near the 35 mph approach. Each trip keeps its profile, paint and timing variation through a split or merge. No live locations, observations or network access are required.
+
+## Checks and next steps
+
+Run `blood test --release --guard -k 'Beltway'` without local maps. With a registered [valley survey](VALLEYROADS.md#prepare-and-check), use `./projector --valley-check` to compare the three Town Square frames. For a closer look, use camera (3555, 1945) at Unix milliseconds `1798556400000` for the weekday morning peak and `1798610400000` for late evening.
+
+Local Apple silicon checks with Blood 0.0.22 sampled each path every 0.125 m at all four camera alignments. All 548,377 visible centre positions touched the corresponding carriageway. Among 115,651 distinct lane and sample pairs, no paint footprint reached a surveyed upper crossing or a roof. The largest deviation from the chosen offset of the mapped line was 0.50 source sample. A sweep at 20 ms intervals of both outer streams and their ramp choices found a minimum separation of 15.7 m between neighbouring reservations.
+
+Of 36 fixed images compared with the previous build, only Town Square changed. All 23,851 changed pixels were in cells touched by the measured footprint. The 12 v1 valley images were byte-identical. Both cache versions passed 120 independent terrain comparisons and 121 forced redraws. In a weekday morning replay of 2,016 frames after warm-up, mean CPU time for this layer was 136 µs at Town Square and 184 µs at camera (3560, 2050). Host load affects timings.
+
+The I-15 ramps need their own directional observations and reservations on the existing I-15 streams. Recheck the road and bridge samples before enabling this layer on a changed survey.

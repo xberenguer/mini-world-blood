@@ -1,0 +1,68 @@
+namespace projector
+
+// Each tangent is a screen displacement per metre of survey chainage.
+// Keep it through a split so the heading and the apparent speed agree.
+@derive(Copy)
+struct BeltKnot {
+    s:i32=0,x:f64=0.0,y:f64=0.0,dx:f64=0.0,dy:f64=0.0
+}
+struct BeltLine {
+    node:[BeltKnot;32]=[BeltKnot{};32],count:u64=0,length:i32=0
+}
+
+fn belt_line(r:SouthRoad,offset:f64,link:Option<BeltKnot>)->BeltLine {
+    let path=BeltLine{}
+    if r.size<2 || r.size>path.node.len() {return path}
+    path.count=r.size
+    path.length=r.length
+    for j in 0u64..r.size {
+        let p=r.path[j]
+        path.node[j]=BeltKnot{s:p.metre,x:p.x+offset*p.nx,y:p.y+offset*p.ny}
+    }
+    if link is .Some(p) {path.node[0]=p}
+    for j in 0u64..r.size {
+        if j==0 && link is .Some(_) {continue}
+        let a=path.node[if j==0 {0u64} else {j-1}]
+        let b=path.node[std.num.min(j+1,r.size-1)]
+        path.node[j].dx=(b.x-a.x)/(b.s-a.s).to_f64()
+        path.node[j].dy=(b.y-a.y)/(b.s-a.s).to_f64()
+    }
+    path
+}
+
+// Cubic Hermite interpolation with a centred tangent per knot. Retain
+// the unnormalised derivative here and normalise only when painting.
+fn belt_sample(path:BeltLine,s:f64)->BeltKnot {
+    let lo=0u64
+    let hi=path.count-1
+    while lo+1<hi {
+        let k=(lo+hi)/2
+        if s<path.node[k].s.to_f64() {hi=k} else {lo=k}
+    }
+    let a=path.node[lo]
+    let b=path.node[hi]
+    let h=(b.s-a.s).to_f64()
+    let t=(s-a.s.to_f64())/h
+    let w=t*t*(3.0-2.0*t)
+    let u=t*(1.0-t)
+    let g=6.0*u/h
+    let first=1.0-4.0*t+3.0*t*t
+    let last=t*(3.0*t-2.0)
+    BeltKnot{x:a.x+(b.x-a.x)*w+h*u*((1.0-t)*a.dx-t*b.dx),
+        y:a.y+(b.y-a.y)*w+h*u*((1.0-t)*a.dy-t*b.dy),
+        dx:g*(b.x-a.x)+first*a.dx+last*b.dx,dy:g*(b.y-a.y)+first*a.dy+last*b.dy}
+}
+
+fn belt_anchor(west:bool)->f64 {if west {625.0} else {2750.0}}
+
+fn belt_branch(main:BeltLine,west:bool)->BeltLine {
+    let join=belt_sample(main,belt_anchor(west))
+    if west {join.dx= -join.dx;join.dy= -join.dy}
+    belt_line(belt_route(if west {3} else {2}),0.0,.Some(join))
+}
+
+fn belt_pose(path:BeltLine,s:f64,reverse:bool)->RoadPoint {
+    let p=belt_sample(path,s)
+    let scale=(if reverse {-1.0} else {1.0})/std.f64.sqrt(p.dx*p.dx+p.dy*p.dy)
+    RoadPoint{x:p.x,y:p.y,dx:scale*p.dx,dy:scale*p.dy}
+}

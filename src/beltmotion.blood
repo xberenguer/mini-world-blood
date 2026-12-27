@@ -1,0 +1,56 @@
+namespace projector
+
+@derive(Copy)
+struct BeltMove {metres:f64,branch:bool=false,brake:i32=0}
+
+fn belt_pace(lane:i32)->f64 {
+    match lane {0=>28.3,1=>25.4,2=>27.9,_=>25.0}
+}
+
+// The ramp geometry points from the fork toward the tunnel. Read the
+// southbound journey backwards, including which changes light the brakes.
+// Each pair is chainage in metres and target speed in decimetres/second.
+// Integrate a constant acceleration between successive speed targets.
+fn belt_ramp(west:bool,seconds:f64)->BeltMove {
+    let v=if west {
+        [0i32,195, 235,195, 335,158, 430,158, 545,147, 602,147, 740,189, 1010,189, 1170,187, 1290,153, 1349,153]
+    } else {
+        [0i32,195, 144,195, 267,174, 496,174, 645,152, 924,152, 1030,139, 1115,139, 1290,196, 1850,196, 2106,153]
+    }
+    let t=seconds
+    for j in 0u64..10 {
+        let k=2*j
+        let u=v[k+1].to_f64()*0.1
+        let w=v[k+3].to_f64()*0.1
+        let span=2.0*(v[k+2]-v[k]).to_f64()/(u+w)
+        if t<=span {
+            let x=t/span
+            let decel=if west {w-u} else {u-w}
+            let light=std.f64.clamp(decel*78.0,0.0,218.0)*4.0*x*(1.0-x)
+            return BeltMove{branch:true,metres:v[k].to_f64()+t*(u+0.5*(w-u)*x),brake:light.to_i32()}
+        }
+        t-=span
+    }
+    BeltMove{branch:true,metres: -1.0}
+}
+
+// A driver's small timing variation eases to zero in both position
+// and slope at the shared reservation. It never changes the slot order.
+fn belt_position(lane:i32,turn:bool,age:i64,paint:i32)->BeltMove {
+    let t=age.to_f64()*0.001
+    let wave=std.f64.min(1.0,std.f64.abs(t)/60.0)
+    t+=wave*wave*(3.0-2.0*wave)*(paint%321-160).to_f64()*0.001
+    let west=lane>=2
+    let at=belt_anchor(west)
+    let pace=belt_pace(lane)
+    if !turn {return BeltMove{metres:at+pace*t}}
+    let signed=if west {-t} else {t}
+    if signed>=0.0 {return belt_ramp(west,signed)}
+    // Ease out of or into the outer lane over 5.5 seconds. The end
+    // of the shared curve matches the first 19.5 m/s ramp segment.
+    let u= -signed
+    let x=std.f64.min(1.0,u/5.5)
+    let back=u*pace-(pace-19.5)*5.5*x*(1.0-0.5*x)
+    let light=if west {0i32} else {(780.0*x*(1.0-x)).to_i32()}
+    BeltMove{metres:if west {at+back} else {at-back},brake:light}
+}
