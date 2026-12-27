@@ -1,0 +1,238 @@
+namespace projector
+
+test "Hourly canopy audiences use the selected Pacific hour through both clock changes" {
+    for evening in [1798423200000i64,1813626000000] {
+        for h in 0i64..9 {
+            let start=evening+h*3600000
+            let prev=start-1
+            assert canopy_age(prev,vegas_date(prev))== -1
+            for elapsed in [0i64,1000,338071,419999] {
+                let ms=start+elapsed
+                assert canopy_age(ms,vegas_date(ms))==elapsed.to_i32()
+                assert north_footfall(ms,vegas_date(ms)).show==elapsed.to_i32()
+            }
+            let end=start+420000
+            assert canopy_age(end,vegas_date(end))== -1
+            let soon=start-300000
+            assert north_footfall(soon,vegas_date(soon)).show== -300000
+        }
+        let noon=evening-21600000
+        assert canopy_age(noon,vegas_date(noon))== -1
+        let late=evening+9*3600000
+        assert canopy_age(late,vegas_date(late))== -1
+    }
+    let spring=1805014800000i64
+    let autumn=1825574400000i64
+    for first in [spring,autumn] {
+        let next=first+3600000
+        assert canopy_age(first,vegas_date(first))==0
+        assert canopy_age(next,vegas_date(next))== -1
+        assert north_footfall(next-300000,vegas_date(next-300000)).show== -3600000
+    }
+    assert vegas_date(spring+3600000).hour==3
+    assert vegas_date(autumn+3600000).hour==1
+    assert canopy_age(autumn+7200000,vegas_date(autumn+7200000))==0
+}
+
+test "Boulevard signals have independent offsets and wrap on reverse playback" {
+    let offsets=[0i32,31000,64000]
+    for id in 0i32..3 {
+        let origin= -offsets[id.to_u64()].to_i64()
+        assert north_walk_phase(id,0)==offsets[id.to_u64()]
+        for cycle in [-20000000i64,-1,0,1,20000000] {
+            let first=origin+cycle*96000
+            assert north_walk_phase(id,first-1)==95999
+            for age in [0i32,1,30999,31000,35999,36000,82999,95999] {
+                assert north_walk_phase(id,first+age.to_i64())==age
+            }
+        }
+    }
+}
+
+test "Park visits follow retail hours, weekend evenings and Sunday carryover" {
+    let sun=1798358400000i64
+    let sat=sun-86400000
+    let mon=sun+86400000
+    let night=north_footfall(sun,vegas_date(sun))
+    let closed=north_footfall(mon,vegas_date(mon))
+    assert night.park>closed.park && night.park>110
+    let busy=sat+19*3600000
+    let lunch=mon+13*3600000
+    let quiet=mon+4*3600000
+    let a=north_footfall(busy,vegas_date(busy))
+    let b=north_footfall(lunch,vegas_date(lunch))
+    let c=north_footfall(quiet,vegas_date(quiet))
+    assert a.park>b.park && b.park>c.park
+    assert a.downtown>b.downtown && b.downtown>c.downtown
+    assert a.strip>b.strip && b.strip>c.strip
+    assert a.arts>b.arts && b.arts>c.arts
+}
+
+test "The four protected traces meet both kerbs without crossing during the vehicle phase" {
+    let starts=[strip_xy(36.143799,-115.157129),strip_xy(36.146337,-115.155503),
+        strip_xy(36.169218,-115.140832),strip_xy(36.169347,-115.140742)]
+    let ends=[strip_xy(36.143806,-115.157485),strip_xy(36.146454,-115.155773),
+        strip_xy(36.169253,-115.140530),strip_xy(36.169120,-115.140608)]
+    for i in 0u64..4 {
+        let r=north_route(i.to_i32())
+        let a=r.enter.to_f64()
+        let b=r.leave.to_f64()
+        let p=north_position(r,a)
+        let q=north_position(r,b)
+        assert std.f64.abs(p.0-starts[i].x)<0.1 && std.f64.abs(p.1-starts[i].y)<0.1
+        assert std.f64.abs(q.0-ends[i].x)<0.1 && std.f64.abs(q.1-ends[i].y)<0.1
+        assert b-a>=270.0 && b-a<=321.0
+        for k in 0i32..2 {
+            for sample in 0i32..1100 {
+                let seed=sample*909
+                for back in [false,true] {
+                    let wait=north_crossing(r,seed,0,k,back)
+                    let first=north_crossing(r,seed,15000,k,back)
+                    let done=north_crossing(r,seed,31000,k,back)
+                    assert wait.still && !first.still && !done.still
+                    assert first.progress>a && first.progress<b
+                    if back {assert wait.progress>b && done.progress<a}
+                    else {assert wait.progress<a && done.progress>b}
+                }
+            }
+        }
+    }
+}
+
+test "North walks keep measured pace and foreground cutouts across all forty trails" {
+    let length=0i32
+    for id in 0i32..NORTH_TRAILS {
+        let r=north_route(id)
+        assert r.size>=6 && r.size%3==0 && r.size<=r.points.len()
+        assert (id<4)==(r.groups==0) && r.length>=300
+        length+=r.length
+        for k in 1u64..r.size/3 {
+            let i=3*k
+            let metres=(r.points[i]-r.points[i-3]).to_f64()/10.0
+            let dx=(r.points[i+1]-r.points[i-2]).to_f64()/10.0
+            let dy=(r.points[i+2]-r.points[i-1]).to_f64()/10.0
+            let d=std.f64.sqrt(dx*dx+dy*dy)
+            assert metres>0.0 && d>0.21*metres && d<0.42*metres
+            let pos=north_position(r,r.points[i].to_f64())
+            assert std.f64.abs(pos.0-r.points[i+1].to_f64()/10.0)<0.00001
+            assert std.f64.abs(pos.1-r.points[i+2].to_f64()/10.0)<0.00001
+            assert pos.1< -320.0 && pos.1> -1340.0
+        }
+    }
+    assert length==65593
+    let diagonal=north_route(2)
+    assert north_visible(2,diagonal,280.0)==256
+    assert north_visible(2,diagonal,391.0)==0
+    assert north_visible(2,diagonal,454.0)==256
+}
+
+test "Show visitors stop under the canopy and leave through the visible gaps" {
+    for row in 0i32..4 {
+        let lane=north_viewing_row(row)
+        let last=lane.1
+        for slot in 0i32..lane.3 {
+            let first=north_spectator(60000,420000,501002,row,slot)
+            let later=north_spectator(419999,420000,501002,row,slot)
+            assert first.still && first.watching && first.shade==256
+            assert first.progress==later.progress && first.tag==later.tag
+            assert first.progress>lane.0 && first.progress<last
+            last=first.progress
+            let p=fremont_ground(first.progress,lane.2)
+            assert fremont_column(p.x,p.y-0.75,0.44)<0.0
+            assert fremont_uv(p.x,p.y-1.5).1>0.5
+            assert north_spectator(-300000,420000,501002,row,slot).shade==0
+            assert north_spectator(600000,420000,501002,row,slot).shade==0
+        }
+    }
+}
+
+test "Published holiday dates change attendance without creating an annual fixture" {
+    let eve=1798160400000i64
+    let ordinary=eve-86400000
+    assert north_footfall(eve,vegas_date(eve)).park==10
+    assert north_footfall(ordinary,vegas_date(ordinary)).park>100
+    for offset in [19i64,26,31] {
+        let closed=eve+offset*3600000
+        assert north_footfall(closed,vegas_date(closed)).park==10
+    }
+    let special=1798439400000i64
+    let usual=special+7*86400000
+    assert north_footfall(special,vegas_date(special)).park>100
+    assert north_footfall(usual,vegas_date(usual)).park==10
+    let gates=1798772400000i64
+    let start=north_footfall(gates,vegas_date(gates))
+    assert start.span==21600000 && start.show==0
+    let midnight=gates+5*3600000
+    assert north_footfall(midnight,vegas_date(midnight)).show==18000000
+    let next=midnight+31536000000
+    assert north_footfall(next,vegas_date(next)).span==420000
+    assert north_footfall(next,vegas_date(next)).show==0
+    let after=gates+7*3600000
+    assert north_footfall(after,vegas_date(after)).show==0
+}
+
+test "North walkers repaint only their foreground, even when a half pan stops" {
+    let ground=Vec.filled(1280*832,0x222033u32)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let clean=Vec.filled(pix.len(),0u32)
+    let tiles=0u64
+    let _=project(mut pix,ground,mut keys,mut tiles)
+    copy_pixels(mut clean,0,pix,0,pix.len())
+    let quiet=1798358400000i64+4*3600000
+    let busy=1798437600000i64
+    for pan in [north_pan(-1540,-3212),north_pan(-1539,-3211),north_pan(-731,-1825)] {
+        let count=0i32
+        for ms in [quiet,busy] {
+            let _=project(mut pix,ground,mut keys,mut tiles)
+            northwalk_overlay(mut pix,mut keys,mut tiles,pan,ms,ms,vegas_date(ms),MotionJoin{})
+            let rows=[0u64;238]
+            foreground_rows(mut rows,keys)
+            let current=project_rows(mut pix,ground,mut keys,mut tiles,rows)
+            if ms==busy {assert current>count+15}
+            count=current
+            for i in 0u64..pix.len() {assert pix[i]==clean[i]}
+        }
+    }
+    for p in [Pan{},south_pan(1240,920),north_pan(0,0),north_pan(1300,-3212)] {
+        tiles=0
+        northwalk_overlay(mut pix,mut keys,mut tiles,p,busy,busy,vegas_date(busy),MotionJoin{})
+        assert tiles==0
+    }
+    let pan=north_pan(-1540,-3212)
+    let now=vegas_date(busy)
+    let outgoing=busy-24971
+    let old=Vec.filled(pix.len(),0u32)
+    copy_pixels(mut old,0,pix,0,pix.len())
+    northwalk_overlay(mut old,mut keys,mut tiles,pan,busy,outgoing,now,MotionJoin{})
+    let join=MotionJoin{outgoing:outgoing,weight:256}
+    northwalk_overlay(mut pix,mut keys,mut tiles,pan,busy,busy,now,join)
+    for i in 0u64..pix.len() {assert old[i]==pix[i]}
+}
+
+test "STRAT and Container Park groups can stop for a photo and resume at the same pace" {
+    for id in 0i32..NORTH_TRAILS {
+        let r=north_route(id)
+        for side in 0i32..2 {
+            let stop=north_lookout(id,side,r.length)
+            if (id==8 && side==1) || (id==34 && side==0) {
+                assert stop>100 && stop<r.length-50
+                for pace in [113i32,129,146] {
+                    let start=stop*10000/pace
+                    let seed=97i32
+                    let stay=6832i32
+                    let approach=north_walk_clock(start-1,pace,stop,seed)
+                    assert !approach.1 && approach.0==start-1
+                    for age in [0i32,1000,stay-1] {
+                        let at=north_walk_clock(start+age,pace,stop,seed)
+                        assert at.1 && at.0==start
+                        let past=north_walk_clock(start+age,pace,stop,seed-1)
+                        assert !past.1 && past.0==start+age
+                    }
+                    let after=north_walk_clock(start+stay+1000,pace,stop,seed)
+                    assert !after.1 && after.0==start+1000
+                }
+            } else {assert stop==0}
+        }
+    }
+}
