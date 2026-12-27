@@ -1,0 +1,274 @@
+namespace projector
+
+test "Allegiant starts are dated local fixtures and only those fixtures" {
+    // UTC instants derived independently from America/Los_Angeles.
+    let starts=[1789331100000i64,1791145500000,1792355100000,1792959900000,
+        1794776700000,1797195900000,1797801900000,1798405500000,1798749900000,
+        1800923400000,1803772800000,1810949400000,1823135400000]
+    let starts_local=[805i32,805,805,805,785,785,805,785,765,990,960,1110,1170]
+    let lengths=[183i32,199,187,190,172,185,181,185,220,235,375,210,210]
+    let peaks=[246i32,247,247,246,247,246,246,256,256,256,256,256,256]
+    for i in 0u64..starts.len() {
+        let ms=starts[i]
+        let t=vegas_date(ms)
+        assert t.hour*60+t.minute==starts_local[i]
+        let offset=if i>=4 && i<11 {-480i32} else {-420}
+        assert t.offset==offset
+        let state=stadium_state(ms,t)
+        assert state.gates==256 && state.field==256 && state.concert==(i>=11)
+        let peak=stadium_pressure(ms-60*60000)
+        assert peak.0==peaks[i] && peak.1==0
+        let leave=stadium_pressure(ms+(lengths[i]+22).to_i64()*60000)
+        assert leave.0==0 && leave.1==peaks[i]
+        for quiet in [ms-86400000,ms+86400000,ms+31536000000] {
+            assert stadium_state(quiet,vegas_date(quiet))==StadiumState{}
+            assert stadium_pressure(quiet)==(0,0)
+        }
+    }
+    // A date-only listing without a confirmed time stays dark.
+    assert stadium_pressure(1818813600000)==(0,0)
+}
+
+test "Opening the lots, three kickoffs and the last late departures affect demand" {
+    let game=1798405500000i64
+    let lots=game-245*60000
+    let doors=game-120*60000
+    assert stadium_pressure(lots-30*60000)==(0,0)
+    assert stadium_pressure(lots+20*60000)==(128,0)
+    assert stadium_state(doors,vegas_date(doors)).gates==256
+    assert stadium_state(doors,vegas_date(doors)).field==0
+    let rugby=1803772800000i64
+    for delta in [135i64,270] {
+        let next=rugby+delta*60000
+        assert stadium_pressure(next-50*60000).0==64
+        assert stadium_pressure(next-15*60000).1==32
+        assert stadium_state(next,vegas_date(next)).field==256
+    }
+    let late=1823135400000i64+270*60000 // local midnight just after the show
+    let before=stadium_pressure(late-1)
+    assert before.0==0 && before.1>0 && before==stadium_pressure(late)
+    assert stadium_pressure(late+20*60000)==(0,69)
+    assert stadium_pressure(late+85*60000)==(0,0)
+    for start in [game,rugby,late] {
+        let prior=(0i32,0i32)
+        for minute in -660i64..=550 {
+            let p=stadium_pressure(start+minute*60000)
+            assert p.0>=0 && p.0<=256 && p.1>=0 && p.1<=256
+            assert std.i32.abs(prior.0-p.0)<=12 && std.i32.abs(prior.1-p.1)<=12
+            prior=p
+        }
+    }
+}
+
+test "The apex beam follows eight elapsed hours across midnight and clock changes" {
+    // 27 December 2026, both US clock-change weekends in 2027 and June.
+    for noon in [1798401600000i64,1804968000000,1825527600000,1813690800000] {
+        let t=vegas_date(noon)
+        assert t.hour==12 && luxor_beam(noon,t)==0
+        let start=noon+(t.sunset-720).to_i64()*60000
+        let end=start+480*60000
+        assert luxor_beam(start,vegas_date(start))==0
+        for delta in [0i64,10000,60000,104000,120000] {
+            assert luxor_beam(start+delta,vegas_date(start+delta))==
+                luxor_beam(end-delta,vegas_date(end-delta))
+        }
+        for minute in 2i64..=478 {
+            let ms=start+minute*60000
+            assert luxor_beam(ms,vegas_date(ms))==256
+        }
+        for minute in 480i64..650 {
+            let ms=start+minute*60000
+            assert luxor_beam(ms,vegas_date(ms))==0
+        }
+    }
+}
+
+test "Surveyed heights, masks and foreground exclusions stay in map coordinates" {
+    let pyramid=strip_xy(36.09547087,-115.1758045)
+    let stadium=strip_xy(36.0907333,-115.1833316)
+    assert std.f64.abs(pyramid.x-1312.5)<0.5
+    assert std.f64.abs(pyramid.y-106.7*0.275-941.0)<0.5
+    assert std.f64.abs(stadium.x-1265.75)<0.5
+    assert std.f64.abs(stadium.y-61.4*0.275-1182.25)<0.5
+    let mark=0xeecafe01u32
+    let src=Vec.filled(1280*832,mark)
+    let ms=1798401600000i64
+    let t=vegas_date(ms)
+    let p=south_pan(2000,1400)
+    landmark_overlay(mut src,p,ms,t)
+    let a=0i32
+    let b=0i32
+    for k in 0u64..src.len() {
+        if src[k]==mark {continue}
+        let x=k.to_i32()%1280+1000
+        let y=k.to_i32()/1280+700
+        if y<1100 {
+            assert x>=1264 && x<=1361 && y>=936 && y<=1004
+            assert x!=1300 || y<=992
+            a+=1
+        } else {
+            assert x>=1218 && x<=1313 && y>=1143 && y<=1237
+            assert x<1286 || x>1290 || y>1148
+            b+=1
+        }
+    }
+    assert a==3321 && b==7529
+}
+
+test "The landmark edges clip and half-step with the map at every pan parity" {
+    let bg=0x224369u32
+    let full=Vec.filled(1280*832,bg)
+    let src=Vec.filled(1280*832,bg)
+    let ms=1798401600000i64
+    let t=vegas_date(ms)
+    landmark_overlay(mut full,south_pan(2000,1400),ms,t)
+    for p in [south_pan(2001,1400),south_pan(2000,1401),south_pan(2001,1401),
+             south_pan(-53,809),south_pan(-31,209),south_pan(2597,741),
+             south_pan(2723,1400),south_pan(0,0),south_pan(3000,1400)] {
+        for v in mut src {v=bg}
+        landmark_overlay(mut src,p,ms,t)
+        let left=(p.x+198)/2-99
+        for j in 0i32..832 {
+            let y=j+p.y/2
+            for i in 0i32..1280 {
+                let x=i+left
+                let want=bg
+                if x>=1217 && x<=1361 && y>=935 && y<=1237 {
+                    let k=((y-700)*1280+x-1000).to_u64()
+                    want=full[k]
+                    if p.x%2!=0 {want=twilight(want,full[k+1],128)}
+                    if p.y%2!=0 {
+                        let lower=full[k+1280]
+                        if p.x%2!=0 {lower=twilight(lower,full[k+1281],128)}
+                        want=twilight(want,lower,128)
+                    }
+                }
+                assert src[(j*1280+i).to_u64()]==want
+            }
+        }
+    }
+    let short=[bg;3]
+    landmark_overlay(mut short,south_pan(2000,1400),ms,t)
+    assert short==[bg;3]
+}
+
+test "A dark shell, game and concert transmit different light on the same clock" {
+    let night=sky_bands(0)
+    let a=stadium_roof(1266,1182,39,night,StadiumState{})
+    let game=1800923400000i64+100*60000
+    let event=1823135400000i64+100*60000
+    let b=stadium_roof(1266,1182,39,night,stadium_state(game,vegas_date(game)))
+    let c=stadium_roof(1266,1182,39,night,stadium_state(event,vegas_date(event)))
+    assert luma(b)>luma(a)+80 && luma(c)>luma(a)+50 && b!=c
+    assert luma(stadium_glass(1240,30,night,256))>luma(stadium_glass(1240,30,night,0))
+    let src=Vec.filled(1280*832,0u32)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let prev=Vec.filled(512*238,0u64)
+    let pan=south_pan(2001,1401)
+    let _=convert(mut pixels,src,mut prev)
+    for ms in [event,event+86400000,game,event] {
+        for v in mut src {v=0}
+        landmark_overlay(mut src,pan,ms,vegas_date(ms))
+        let count=convert(mut pixels,src,mut prev)
+        assert count>100 && count<1500
+        assert convert(mut pixels,src,mut prev)==0
+        // Even the last few pixels of haze stay below the original city.
+        for j in 0u64..209*1280 {assert src[j]==0}
+    }
+}
+
+test "Allegiant lettering stays on the dark roof across camera steps and clipping" {
+    let pix=Vec.filled(2560*1664,0u32)
+    let prev=Vec.filled(512*238,3u64)
+    let tiles=0u64
+    let cover=Vec.filled(1280*832,0u32)
+    let pan=south_pan(1240,920)
+    let local=vegas_date(1798401600000)
+    landmark_overlay(mut cover,pan,1798401600000,local)
+    stadium_lettering(mut pix,mut prev,mut tiles,pan,65536)
+    let west=0i32
+    let east=0i32
+    let reference=Vec.filled(2560*1664,0u32)
+    copy_pixels(mut reference,0,pix,0,pix.len())
+    for k in 0u64..pix.len() {
+        if pix[k]==0 {continue}
+        let x=(k%2560).to_i32()
+        let y=(k/2560).to_i32()
+        let sample=cover[(1280*(y/2)+x/2).to_u64()]
+        assert sample!=0 && luma(sample)<190
+        let col=x/5
+        let row=(y+1)/7
+        assert prev[(row*512+col).to_u64()]==0
+        assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+        if x+pan.x<2532 {west+=1} else {east+=1}
+    }
+    assert west>150 && east>150
+    for p in [south_pan(1241,921),south_pan(-57,1351),south_pan(2551,1060),
+            south_pan(2455,727),south_pan(1240,920),south_pan(2843,700),south_pan(0,0)] {
+        for v in mut pix {v=0}
+        stadium_lettering(mut pix,mut prev,mut tiles,p,65536)
+        for k in 0u64..pix.len() {
+            let x=(k%2560).to_i32()+p.x-pan.x
+            let y=(k/2560).to_i32()+p.y-pan.y
+            let inside=x>=0 && x<2560 && y>=0 && y<1664
+            let want=if inside {reference[(2560*y+x).to_u64()]} else {0u32}
+            assert pix[k]==want
+        }
+    }
+}
+
+test "Stadium arrivals use Russell and departures reverse without changing airport traffic" {
+    let game=1798405500000i64
+    let entry=stadium_pressure(game-60*60000)
+    let exit=stadium_pressure(game+207*60000)
+    assert entry==(256,0) && exit==(0,256)
+    for id in 0i32..SOUTH_ROUTES {
+        let a=stadium_surge(id,entry.0,entry.1)
+        let b=stadium_surge(id,exit.0,exit.1)
+        assert stadium_surge(id,0,0)==0
+        if id==SOUTH_KLAS_IN || id==SOUTH_KLAS_OUT || id==SOUTH_I15_NB || id==SOUTH_I15_SB {
+            assert a==0 && b==0
+        } else {
+            assert a>0 && b>0 && a!=b
+        }
+    }
+    assert stadium_surge(SOUTH_RUSSELL_WB,256,0)>stadium_surge(SOUTH_RUSSELL_EB,256,0)
+    let pan=south_pan(1360,1060)
+    let view=Vec.filled(1280*832,0u32)
+    let none=[0u64;1]
+    for selected in [game-60*60000,game+207*60000] {
+        let t=vegas_date(selected)
+        let count=south_driving(mut view,pan,selected,selected,t,ArenaGame{},mut none[..0],true)
+        let quiet=south_driving(mut view,pan,selected+86400000,selected,vegas_date(selected+86400000),ArenaGame{},mut none[..0],true)
+        assert count>quiet+12
+        assert count==south_driving(mut view,pan,selected,selected,t,ArenaGame{},mut none[..0],true)
+    }
+}
+
+test "Allegiant retains each ticket through half-hour anchors and the end of a fixture" {
+    let game=1798405500000i64
+    // A 12:17 departure seen both sides of the 12:30 interpolation boundary.
+    // Also replay a late return trip after the last visible fixture effects.
+    for ticket in [game-48*60000,game+308*60000] {
+        let v=stadium_pressure(ticket)
+        assert v.0+v.1>0
+        for id in [SOUTH_RUSSELL_EB,SOUTH_RUSSELL_WB,SOUTH_STRIP_SB,SOUTH_I15_NB,SOUTH_KLAS_IN] {
+            let route=south_route(id)
+            let expected=0i32
+            for age in [0i32,779999,780000,780001,1350000,1799999,2039057] {
+                let now=ticket+age.to_i64()
+                let demand=south_demand(route,south_clock(now,(0,0)))
+                demand.route=id
+                let base=south_chance(demand,age)
+                demand.stadium=stadium_admission(now,vegas_date(now))
+                let rate=south_chance(demand,age)
+                if age==0 {expected=rate}
+                assert rate==expected
+                if id==SOUTH_KLAS_IN || id==SOUTH_I15_NB {assert rate==base}
+                if id==SOUTH_RUSSELL_EB || id==SOUTH_RUSSELL_WB {assert rate>base}
+            }
+        }
+    }
+    let expired=game+330*60000+SOUTH_EVENT_TAIL.to_i64()
+    assert stadium_admission(expired,vegas_date(expired)).slot.start==0
+}

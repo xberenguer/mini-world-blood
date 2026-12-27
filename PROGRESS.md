@@ -2,6 +2,12 @@
 
 ## 27 December 2026
 
+### Wynn podium and Linux frame delivery
+
+The lower roof below Wynn’s curved glass now follows solar direction. A 162 m height estimate sets the shadow length. Roof color and a traced boundary keep the light off windows, trees and pools. Cloud reduces direct light. The original illustration still supplies the general shading elsewhere.
+
+The Linux window now copies groups of eight changed glyphs into a reusable frame. A separate mask records marks made after projection, including a pedestrian or a fountain jet that moves within one cell. GDK retains an immutable reference to every frame for as long as it needs it. See [frame measurements](docs/PERFORMANCE.md#linux-picture-uploads).
+
 ### Las Vegas Boulevard, Sands and Flamingo
 
 The north approach follows the bend of the median. Cars, the Deuce, the raised island and the curb lights now share the same curve. People use two more stretches of the [Flamingo footbridges](https://www.clarkcountynv.gov/adobe/assets/urn%3Aaaid%3Aaem%3A04723e54-e22d-4a80-9e36-547aa0037d8c/original/as/pedestrian-bridge-maps-7-21-26.pdf#page=4).
@@ -31,6 +37,12 @@ The shared district pass preserves the surveyed stands, runway lights and aircra
 The initial event integration passed 418 tests on the Mac, 414 on ARM64 Linux and 401 in the portable suite. The twelve southern frames, airport proof, two center captures and five event frames matched on both systems. Two independently prepared caches contained all four runways, 57 aircraft stands and both freeway directions. The five-event comparison excludes I-15. At 18:15 on January 2 the game raised the simulated local count from 351 to 422. At 21:55 it rose from 262 to 347. At 18:15 on January 3 both counts were 337.
 
 Both 96-frame Mac launches animated through four backing sizes with the menu controls. The runs each had five submission gaps over 25 ms, including scripted resizes. All 180 scene frames changed, 15 of the 480 pan frames exceeded 16.67 ms and the motion check found no outliers. The moving portion of the eight-view tour averaged 11.24 ms on the Mac and 8.60 ms on Linux. These timings include competing workloads. The next performance check isolates fixed-size display uploads.
+
+### Allegiant Stadium and Luxor
+
+[The southern landmarks](docs/LANDMARKS.md) use measured footprints and heights. The stadium has an inset, curved skylight, dark glass, white trim and two arcs of lettering. The Luxor beam follows elapsed time since sunset. Thirteen dated fixtures animate the gate lighting, [parking, coaches and walks](docs/STADIUMLOTS.md). Seven historical replays use published durations and paid attendance. The other finishes, individual visits and route demand are estimates.
+
+The integration with `51e369c` passed 467 Mac, 463 Linux and 450 portable tests. The two native hosts matched 26 images, including all six stadium views. Both 96-frame Mac runs cycled through four backing sizes. All 180 animation frames changed, and the motion check reported zero outliers. Under concurrent builds, the resize runs had 11 gaps over 25 ms including one 370 ms stall. A heavily loaded headless Sway session interpreted one 120 ms input as a hold. The shorter 60 ms press clicked as expected. Both sessions restored their recorded camera after restart. Check input timestamps under load and update the calendar as official results arrive.
 
 ### East and south map edges
 

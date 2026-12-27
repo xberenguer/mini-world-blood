@@ -38,6 +38,9 @@ fn paint_picture(pic:u64,b:u64,pix:[u32],keys:[u64])->u64 needs {Back} {
     if b==0 || pix.len()!=2560*1664 {return 0}
     let bytes=Back.bytes(pix,pix.len()*4)
     if bytes==0 {return 0}
+    submit_picture(pic,b,bytes,keys,pix.len()*4)
+}
+fn submit_picture(pic:u64,b:u64,bytes:u64,keys:[u64],volume:u64)->u64 needs {Back} {
     Back.pixels(b,bytes)
     Back.free(bytes)
     let r=if Back.previous(b)!=0 {picture_region(keys)} else {0u64}
@@ -50,7 +53,7 @@ fn paint_picture(pic:u64,b:u64,pix:[u32],keys:[u64])->u64 needs {Back} {
     if pic!=0 {Back.set(pic,texture)}
     Back.update(b,texture)
     Back.unref(texture)
-    pix.len()*4
+    volume
 }
 
 test "The single picture covers the exact clipped edge rows and all tile seams" {
@@ -99,5 +102,211 @@ test "The headless picture retains immutable, independent old and updated textur
         assert (pix[last]&0xffffff)==0x123456
         Plate.rgb(Back.previous(b),mut pix,10240)
         assert (pix[0]&0xffffff)==0x123456 && (pix[last]&0xffffff)==0xfedcba
+    }
+}
+
+// Each native block has a small atomic header outside its pixel data.
+// The pool holds one reference. Each immutable GBytes holds another
+// until GDK is done with that generation, even after window teardown.
+struct PicturePool {
+    frame:[u64;3]=[0u64;3], rows:[u64;714]=[0u64;714]
+}
+@target(os: "linux")
+@c_fn("vegas_picture_return")
+fn picture_return(block:u64) {
+    provide {Back} {
+        Back.hold_frame(block,0)
+        Back.unref_frame(block)
+    }
+}
+fn release_pictures(mut pool:PicturePool) needs {Back} {
+    for i in 0u64..3 {
+        let block=pool.frame[i]
+        pool.frame[i]=0
+        if block!=0 {Back.unref_frame(block)}
+    }
+}
+
+// Carry damage across every skipped generation, including a frame
+// when all three blocks are held. Only the chosen block is caught up.
+fn stage_picture(mut rows:[u64],keys:[u64]) {
+    if keys.len()==patch_cells() {
+        let dirty=0u64
+        let first=patch_rows()
+        for y in 0u64..238 {
+            let bits=keys[first+y]
+            dirty=dirty|bits
+            rows[y]=rows[y]|bits
+            rows[238+y]=rows[238+y]|bits
+            rows[476+y]=rows[476+y]|bits
+        }
+        if dirty!=0 {return}
+    }
+    for i in 0u64..714 {rows[i]=0xffffffffffffffff}
+}
+
+// Band 0 and band 237 each have six scanlines. A complete run of
+// dirty bands (panning, a first frame or a jump) needs only one copy.
+fn band_start(y:u64)->u64 {
+    if y==0 {0u64} else if y>=238 {1664} else {7*y-1}
+}
+fn copy_picture(addr:u64,pix:[u32],mut rows:[u64])->u64 needs {Back} {
+    let bytes=0u64
+    let y=0u64
+    while y<238 {
+        let bits=rows[y]
+        let start=band_start(y)*2560
+        if bits==0xffffffffffffffff {
+            while y<238 && rows[y]==0xffffffffffffffff {
+                rows[y]=0
+                y+=1
+            }
+            let end=band_start(y)*2560
+            let count=(end-start)*4
+            let _=Back.transfer(addr+4*start,pix[start..end],count)
+            bytes+=count
+            continue
+        }
+        rows[y]=0
+        y+=1
+        if bits==0 {continue}
+        let height=if y==1 || y==238 {6u64} else {7}
+        while bits!=0 {
+            let x=std.u64.trailing_zeros(bits)
+            let n=std.u64.trailing_zeros((bits>>x)^0xffffffffffffffff)
+            let width=n*40
+            for j in 0u64..height {
+                let at=start+x*40+j*2560
+                let _=Back.transfer(addr+4*at,pix[at..at+width],width*4)
+            }
+            bytes+=width*height*4
+            if x+n==64 {break}
+            bits=bits&(0xffffffffffffffffu64<<(x+n))
+        }
+    }
+    bytes
+}
+fn upload_picture(mut pool:PicturePool,pic:u64,b:u64,pix:[u32],keys:[u64])->u64 needs {Back} {
+    if b==0 || pix.len()!=2560*1664 {return 0}
+    stage_picture(mut pool.rows,keys)
+    for i in 0u64..3 {
+        let first=i*238
+        if pool.frame[i]==0 {
+            pool.frame[i]=Back.alloc_frame(pix.len()*4+16)
+            if pool.frame[i]==0 {break}
+            for at in first..first+238 {pool.rows[at]=0xffffffffffffffff}
+        }
+        let block=pool.frame[i]
+        if Back.frame_held(block)!=0 {continue}
+        let size=copy_picture(block+16,pix,mut pool.rows[first..first+238])
+        Back.hold_frame(block,1)
+        let data=Back.wrap(block+16,pix.len()*4,Back.returned(),Back.ref_frame(block))
+        if data==0 {
+            Back.hold_frame(block,0)
+            Back.unref_frame(block)
+            break
+        }
+        return submit_picture(pic,b,data,keys,size)
+    }
+    // No waiting on the compositor. Keep an independent full copy.
+    paint_picture(pic,b,pix,keys)
+}
+
+// Download from GDK to check actual delivered pixels, independent of
+// which generations the builder and the picture have held on to.
+fn picture_matches(texture:u64,pix:[u32],mut got:[u32])->bool needs {Plate} {
+    if texture==0 || pix.len()!=2560*1664 || got.len()!=pix.len() {return false}
+    Plate.rgb(texture,mut got,10240)
+    for i in 0u64..pix.len() {
+        if ((got[i]^pix[i])&0xffffff)!=0 {return false}
+    }
+    true
+}
+
+@target(os: "linux")
+test "Slow readers keep immutable frames while new pictures skip busy slots and recover" {
+    provide {Back,Plate} {
+        let buffers=PicturePool{}
+        defer release_pictures(mut buffers)
+        let b=picture_builder()
+        assert b!=0
+        defer Back.unref(b)
+        let pix=Vec.filled(2560*1664,0x234567u32)
+        let got=Vec.filled(pix.len(),0u32)
+        let keys=Vec.filled(patch_cells(),0u64)
+        let full=pix.len()*4
+        assert upload_picture(mut buffers,0,b,pix,keys)==full
+        let a=Back.retain(Back.previous(b))
+        let last=pix.len()-1
+        pix[last]=0x112233
+        mark_damage(mut keys,511,237)
+        assert upload_picture(mut buffers,0,b,pix,keys)==full
+        let second=Back.retain(Back.previous(b))
+        defer Back.unref(second)
+        clear_damage(mut keys)
+        pix[0]=0xffedcb
+        mark_foreground(mut keys,0,0)
+        assert upload_picture(mut buffers,0,b,pix,keys)==full
+        let third=Back.retain(Back.previous(b))
+        defer Back.unref(third)
+        for frame in buffers.frame {assert frame!=0 && Back.frame_held(frame)!=0}
+        clear_damage(mut keys)
+        pix[832*2560+640]=0xf1f2f3
+        mark_damage(mut keys,128,119)
+        assert upload_picture(mut buffers,0,b,pix,keys)==full
+        assert picture_matches(Back.previous(b),pix,mut got)
+        Plate.rgb(a,mut got,10240)
+        assert (got[0]&0xffffff)==0x234567 && (got[last]&0xffffff)==0x234567
+        Back.unref(a)
+        assert Back.frame_held(buffers.frame[0])==0
+        clear_damage(mut keys)
+        pix[6*2560+2559]=0x8899aa
+        mark_damage(mut keys,511,1)
+        assert upload_picture(mut buffers,0,b,pix,keys)==(6+6+7+7)*160
+        assert picture_matches(Back.previous(b),pix,mut got)
+        release_pictures(mut buffers)
+        assert picture_matches(Back.previous(b),pix,mut got)
+        Plate.rgb(second,mut got,10240)
+        assert (got[0]&0xffffff)==0x234567 && (got[last]&0xffffff)==0x112233
+        Plate.rgb(third,mut got,10240)
+        assert (got[0]&0xffffff)==0xffedcb && (got[832*2560+640]&0xffffff)==0x234567
+        assert upload_picture(mut buffers,0,b,pix,keys)==full
+        assert picture_matches(Back.previous(b),pix,mut got)
+    }
+}
+
+@target(os: "linux")
+test "Picture rows include first and last scanlines, adjacent groups, holes and complete bands" {
+    provide {Back,Plate} {
+        let buffers=PicturePool{}
+        defer release_pictures(mut buffers)
+        let b=picture_builder()
+        assert b!=0
+        defer Back.unref(b)
+        let pix=Vec.filled(2560*1664,0x123456u32)
+        let got=Vec.filled(pix.len(),0u32)
+        let keys=Vec.filled(patch_cells(),0u64)
+        let full=pix.len()*4
+        for i in 0u64..2 {assert upload_picture(mut buffers,0,b,pix,keys)==full}
+        for step in 0u64..4 {
+            clear_damage(mut keys)
+            for y in 0u64..238 {
+                for g in 0u64..64 {
+                    if y>2 && y<235 && (g+step+y)%5>1 {continue}
+                    let row=std.num.max(0,y.to_i32()*7-1).to_u64()
+                    let line=if step%2==0 {row} else {std.num.min(1663u64,y*7+5)}
+                    let at=line*2560+g*40+step*13
+                    pix[at]=(at+step*7).to_u32()
+                    mark_damage(mut keys,(g*8).to_i32(),y.to_i32())
+                }
+            }
+            assert upload_picture(mut buffers,0,b,pix,keys)>0
+            assert picture_matches(Back.previous(b),pix,mut got)
+        }
+        pix[0]=0x456789
+        let short=Vec.filled(damage_cells(),0u64)
+        assert upload_picture(mut buffers,0,b,pix,short)==full
+        assert picture_matches(Back.previous(b),pix,mut got)
+        assert upload_picture(mut buffers,0,b,pix[..100],keys)==0
     }
 }
