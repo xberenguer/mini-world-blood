@@ -1,16 +1,19 @@
 namespace projector
 
 // Suppress nearby dressing before a reported aircraft can overlap it.
-// A widebody can reach 37 m from its centre. Fade the simulated jet
-// over a further 24 m outside the 60 m separation zone.
+// A broad reported outline can reach 38 m from its center. Reserve
+// two extra metres around the largest visiting A321 at the stand.
 fn gate_weight(p:MapPin,nearby:[MapPin])->i32 {
+    gate_fade(p,nearby,3600.0)
+}
+priv fn gate_fade(p:MapPin,nearby:[MapPin],inner:f64)->i32 {
     let d=7056.0f64
     for q in nearby {
         if std.f64.abs(q.x-p.x)>34.0 || std.f64.abs(q.y-p.y)>25.0 {continue}
         d=std.f64.min(d,gate_sq(gate_metres(q,p)))
-        if d<=3600.0 {return 0}
+        if d<=inner {return 0}
     }
-    if d>=7056.0 {256} else {lamp_fade((d-3600.0).to_i32(),3456)}
+    if d>=7056.0 {256} else {lamp_fade((d-inner).to_i32(),(7056.0-inner).to_i32())}
 }
 // Cover both odd camera offsets and all bilinear neighbours, including
 // the amber service lights. The next held frame restores these groups.
@@ -25,12 +28,16 @@ fn gate_marks(mut marks:[u64],x:f64,y:f64) {
     for row in lo..=hi {marks[row]=marks[row]|bits}
 }
 
-// A compact narrowbody, about 34 m by 36 m. Reproject the nose and
-// starboard directions separately. No strobe or landing lights at a gate.
+// Reproject the nose and starboard directions separately. The cart
+// travels in physical metres. No strobe or landing lights at a gate.
 // Warm tails distinguish the illustrated aircraft from reported ones.
 fn gate_jet(mut out:[u32],g:GateStand,v:GateVisit,x:f64,y:f64,light:i32) {
-    let u=gate_pixels(g.east,g.north)
-    let w=gate_pixels(g.north,-g.east)
+    let front=gate_pixels(g.east,g.north)
+    let right=gate_pixels(g.north,-g.east)
+    let length=v.model.length.to_f64()/3400.0
+    let span=v.model.span.to_f64()/3580.0
+    let u=MapPin{x:front.x*length,y:front.y*length}
+    let w=MapPin{x:right.x*span,y:right.y*span}
     let a=v.power
     let k=light.to_u32()
     let top=twilight(if v.code%3==0 {0xe1eef5u32} else {0xfbf2e0},0x8393ae,k)
@@ -61,13 +68,15 @@ fn gate_jet(mut out:[u32],g:GateStand,v:GateVisit,x:f64,y:f64,light:i32) {
     }
     let cart=gate_cart(v)
     if cart.1>0 {
-        let cx=x+u.x*10.0+w.x*cart.0
-        let cy=y+u.y*10.0+w.y*cart.0
+        let move_by=gate_shift(v.model)
+        let side=cart.0+(if move_by==0.0 {0.0} else {0.5})
+        let cx=x+front.x*(10.0+move_by)+right.x*side
+        let cy=y+front.y*(10.0+move_by)+right.y*side
         let power=cart.1*a/256
         air_ink(mut out,cx,cy,0x34324a,power)
         air_ink(mut out,cx-0.3,cy-0.45,0xf7b85c,power)
         moving_spot(mut out,cx,cy,2,0xffbd68,(125-light/3)*power/256)
-        moving_spot(mut out,x+u.x*13.0,y+u.y*13.0,2,0xffdeb0,(256-light)*power/640)
+        moving_spot(mut out,x+front.x*(13.0+move_by),y+front.y*(13.0+move_by),2,0xffdeb0,(256-light)*power/640)
     }
 }
 
@@ -86,8 +95,11 @@ fn gate_scene(mut out:[u32],gates:GateMap,planes:[Plane],count:i32,ms:i64,t:Vega
         n+=1
     }
     airport_service(mut out,pan,ms,t.daylight,nearby[..n],mut marks,mut service)
-    let margin_x=18.0+std.f64.abs(sun.x)*AIR_BODY_HEIGHT
-    let margin_y=18.0+std.f64.abs(sun.y)*AIR_BODY_HEIGHT
+    // Up to 24 m from the decoded center projects to 9.3 samples.
+    // Include the 11-sample body clip and add the shadow separately.
+    let margin=if gates.fitted {21.0} else {18.0}
+    let margin_x=margin+std.f64.abs(sun.x)*AIR_BODY_HEIGHT
+    let margin_y=margin+std.f64.abs(sun.y)*AIR_BODY_HEIGHT
     let bank=gate_bank(ms)
     let prior=gate_bank(bank.start-1)
     let seen=0u64
@@ -98,13 +110,15 @@ fn gate_scene(mut out:[u32],gates:GateMap,planes:[Plane],count:i32,ms:i64,t:Vega
         if dx< -margin_x || dx>=1280.0+margin_x || dy< -margin_y || dy>=832.0+margin_y {continue}
         let v=gate_visit(g.key,ms,bank,prior)
         if v.power<=0 {continue}
+        if gates.fitted {gate_dock(mut v,i,g.key,ms)}
         let p=gate_at(g,v.back)
         let x=p.x-left
         let y=p.y-top
-        v.power=v.power*gate_weight(p,nearby[..n])/256
+        let inner=if v.model.length>4300 {3844.0} else {3600.0}
+        v.power=v.power*gate_fade(p,nearby[..n],inner)/256
         if v.power<=0 {continue}
         let heading=std.f64.atan2(g.east,g.north)*180.0/std.f64.PI
-        let plane=Plane{ground:true,opacity:v.power,track:heading,model:Airframe{length:3400,span:3580}}
+        let plane=Plane{ground:true,opacity:v.power,track:heading,model:v.model}
         let shade=aircraft_cast(sun,plane,x,y)
         let visible=x>= -11.0 && x<1291.0 && y>= -11.0 && y<843.0
         if visible {

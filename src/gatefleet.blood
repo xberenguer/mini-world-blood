@@ -1,0 +1,82 @@
+namespace projector
+
+// The south cache already checks the file CRC and decodes the poses.
+// Identify this exact source date, order, key, center and heading for
+// every surveyed stand. Palette and unrelated metadata may change.
+// Unknown layouts keep the compact jet and original last nine metres.
+@overflow(wrap)
+priv fn gate_layout(raw:[u8])->bool {
+    if raw.len()<32+4*GATE_LIMIT {return false}
+    let h=14695981039346656037u64
+    for i in 0u64..232 {h=(h^gate_get(raw,i).to_u64())*1099511628211}
+    h==2695708686271903970
+}
+
+// Half metres back from the original 34 m center, then the room
+// available beyond that length for a larger fuselage and motion.
+// © OpenStreetMap contributors, ODbL 1.0. See docs/AIRPORT.md.
+priv fn gate_berth(i:u64)->(f64,f64) {
+    let p=[
+        [0i32,34],[0,37],[0,40],[0,24],[5,40],[0,40], // A18 A10 D39 D54 D51 D35
+        [0,37],[0,40],[0,40],[0,40],[4,40],[0,40], // D25 D21 D11 D17 D52 D37
+        [0,40],[0,35],[27,19],[9,25],[22,8],[0,40], // D18 D16 D34 D7 D5 D57
+        [19,40],[0,37],[0,40],[14,40],[25,15],[0,40], // D1 D36 D8 D32 D3 B19
+        [0,40],[0,35],[13,25],[4,32],[0,40],[0,29], // C11 B20 C10 B11 A21 B22
+        [0,27],[20,29],[10,21],[0,40],[19,40],[0,40], // B18 A14 B2 A8 B6 A7
+        [0,40],[8,34],[6,27],[0,33],[0,31],[24,4], // A15 C2 C5 C7 E12 E9
+        [19,8],[8,40],[0,23],[0,38],[0,25],[0,40], // E14 E3 E5 E6 E8 E2
+        [0,37],[0,31],[0,28],[0,25],[10,28],[8,6], // E7 E11 E4 E10 C1 D33
+        [3,40],[12,24],[0,40] // E1 D10 D19
+    ][i]
+    (p[0].to_f64()*0.5,p[1].to_f64()*0.5)
+}
+
+// A more restrictive stand has already taken a share from this
+// interval. Expand the remaining draw back onto the original scale.
+priv fn gate_expand(draw:i32,limit:i32,taken:i32)->i32 {
+    if draw<limit-taken {draw*limit/(limit-taken)} else {draw+taken}
+}
+
+priv fn gate_size(month:i32,room:f64,roll:i32)->Airframe {
+    // E175 share in basis points within nine sizes. E9 uses this
+    // compact regional outline. Four more positions can also accept
+    // the shortest 737 or A319. No airline or flight is implied.
+    let regional=[328i32,260,223,212,240,274,264,281,273,396,414,422][(month-1).to_u64()]
+    let r=regional*57
+    let limits=turn_mix(month)
+    if room<9.0 {
+        if room<3.0 || roll*4<r-10000 {return Airframe{length:3168,span:2865}}
+        return turn_size(limits,(roll*4+10000-r)*limits[1]/(50000-r))
+    }
+    // Distribute residual demand among 11 medium and 41 unrestricted
+    // stands. A monthly share keeps the same expectation across all 57
+    // if each has an equal number of visits.
+    let small=(50000-r)*10000/(570000-r)
+    let medium=11*10000*10000/(570000-r)
+    let mark=roll*(limits[4]-small)/10000
+    if room>=14.0 {
+        mark=roll*(10000-small-medium)/10000
+        mark=gate_expand(mark,limits[4]-small,medium)
+    }
+    turn_size(limits,gate_expand(mark,limits[1],small))
+}
+
+priv fn gate_shift(model:Airframe)->f64 {
+    // The tip of the fine outline lies at 16.2 / 32 of the length.
+    (model.length-3400).to_f64()*0.0051
+}
+
+priv fn gate_stop(berth:(f64,f64),model:Airframe,back:f64)->f64 {
+    // Keep the nose by the same bridge. The tail needs twice the
+    // center adjustment, leaving less room to reverse at short stops.
+    let shift=gate_shift(model)
+    let travel=std.f64.min(9.0,berth.1-std.f64.max(-1.0,2.0*shift))
+    berth.0+shift+back*(travel/9.0)
+}
+
+priv fn gate_dock(mut v:GateVisit,i:u64,key:i32,ms:i64) {
+    let berth=gate_berth(i)
+    let roll=auto_seed((ms-v.age)/1000+7201,key)/100
+    v.model=gate_size(v.month,berth.1,roll)
+    v.back=gate_stop(berth,v.model,v.back)
+}
