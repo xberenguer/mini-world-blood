@@ -1,0 +1,118 @@
+namespace projector
+
+// Optional private route cache. No points from the extract are compiled
+// into the app. One word per row and carriageway, SB first. Low 16 bits
+// hold x in sixteenths, the rest say which 16 source samples are exposed.
+fn i15_main(w:MapWay)->bool {
+    w.interstate && w.kind==.Freeway && w.one_way && w.lanes>=4 && w.layer==0
+}
+fn i15_x(row:u32)->i32 {((row&65535)+8).to_i32()/16}
+fn i15_open(row:u32,x:i32)->bool {
+    let bit=x-i15_x(row)+8
+    bit>=0 && bit<16 && ((row>>(16+bit).to_u32())&1)!=0
+}
+fn i15_valid(rows:[u32])->bool {
+    if rows.len()!=1408 {return false}
+    for d in [0u64,704] {
+        let exposed=0i32
+        let hidden=0i32
+        for j in 0u64..704 {
+            let w=rows[d+j]
+            let x=(w&65535).to_i32()
+            if j==0 && std.i32.abs(i15_x(w)-(if d==0 {882i32} else {899}))>2 {return false}
+            if j>0 {
+                let step=x-(rows[d+j-1]&65535).to_i32()
+                if step<15 || step>30 {return false}
+            }
+            let gap=i15_x(rows[j+704])-i15_x(rows[j])
+            if gap<11 || gap>24 {return false}
+            if (w&0x01800000)!=0 {exposed+=1} else {hidden+=1}
+        }
+        // A detached approach, missing bridges or a different projection
+        // disables this overlay only. Never route across a missing row.
+        if exposed<545 || hidden<10 || std.i32.abs(i15_x(rows[d+703])-1850)>30 {return false}
+    }
+    true
+}
+
+// Called after draw_blocks, before streetscape. Zones 9/10 exist only
+// below the old plate. Restore every road zone even on a partial import.
+// Sweep from the foreground just like map_column. A single covered
+// subpixel hides that whole sample, including beams and responder lights.
+fn i15_survey(mut f:MapField,data:Survey)->[u32;1408] {
+    let route=[0u32;1408]
+    let unique=true
+    for w in data.ways {
+        if !i15_main(w) || w.end<=w.start+1 {continue}
+        for k in w.start+1..w.end {
+            let a=data.points[k-1]
+            let b=data.points[k]
+            let y0=std.f64.min(a.y,b.y)
+            let y1=std.f64.max(a.y,b.y)
+            let d=if b.y>a.y {0u64} else {704}
+            for y in std.num.max(832,y0.to_i32())..=std.num.min(1535,y1.to_i32()) {
+                let h=y.to_f64()
+                if h<y0 || h>=y1 {continue}
+                let x=std.f64.round(16.0*(a.x+(b.x-a.x)*(h-a.y)/(b.y-a.y))).to_i32()
+                if x<0 || x>=65536 {continue}
+                let j=d+(y-832).to_u64()
+                if route[j]!=0 {unique=false}
+                route[j]=0xffff0000|x.to_u32()
+            }
+        }
+    }
+    let horizon=[FIELD_H;6912]
+    for step in 0i32..1408 {
+        let y=FIELD_H-1-step
+        let j=(y/2-832).to_u64()
+        let s=i15_x(route[j])
+        let n=i15_x(route[j+704])
+        for x in 0i32..FIELD_W {
+            let k=(y*FIELD_W+x).to_u64()
+            let zone=f.zone[k]
+            if zone==9 || zone==10 {f.zone[k]=1}
+            let h=(f.height[k]>>24).to_i32()
+            let clear=h==0 && y<horizon[x.to_u64()]
+            if h>0 {horizon[x.to_u64()]=std.num.min(horizon[x.to_u64()],y-h)}
+            let u=x/2+MAP_LEFT
+            if u>=s-8 && u<s+8 && (!clear || zone!=9) {
+                route[j]=route[j]&(0xffffffffu32^(1u32<<(24+u-s).to_u32()))
+            }
+            if u>=n-8 && u<n+8 && (!clear || zone!=10) {
+                route[j+704]=route[j+704]&(0xffffffffu32^(1u32<<(24+u-n).to_u32()))
+            }
+        }
+    }
+    if !unique {route[0]=0}
+    route
+}
+
+// The day exposure uses RGB only. Reserve its first 5,644 unused high
+// bytes for a version key, matching raw PBF timestamp and route words.
+// south_store's CRC covers them. Old readers already mask the high byte.
+fn i15_pack(mut light:[u32],route:[u32],stamp:i64) {
+    if light.len()<5644 || !i15_valid(route) {return}
+    for j in 0u64..1411 {
+        let word=if j==0 {0x01353149u32} else if j==1 {(stamp.to_u64()&0xffffffff).to_u32()}
+            else if j==2 {(stamp.to_u64()>>32).to_u32()} else {route[j-3]}
+        for i in 0u64..4 {
+            let k=4*j+i
+            light[k]=(light[k]&0xffffff)|(((word>>(8*i).to_u32())&255)<<24)
+        }
+    }
+}
+fn i15_load(mut route:[u32],raw:[u8]) {
+    if route.len()!=1408 {return}
+    for j in 0u64..1408 {route[j]=0}
+    if raw.len()<32+4*5644 {return}
+    for j in 0u64..1411 {
+        let word=0u32
+        for i in 0u64..4 {word=word|(raw[35+16*j+4*i].to_u32()<<(8*i).to_u32())}
+        if j==0 {
+            if word!=0x01353149 {return}
+        } else if j<3 {
+            if word!=std.bytes.load_u32_le(raw,12+4*j) {return}
+        } else {route[j-3]=word}
+    }
+    if !i15_valid(route) {for j in 0u64..1408 {route[j]=0}}
+}
