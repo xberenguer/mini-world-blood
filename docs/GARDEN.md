@@ -16,6 +16,8 @@ times are PST in 2026. The final two examples are in January 2027.
 | --- | ---: | --- |
 | Dec 25 at 17:00 | 1798246800000 | Christmas closure |
 | Dec 27 at 12:00 | 1798401600000 | Sandy beds, tree crowns and pale branching paths |
+| Dec 27 at 17:20 | 1798420800000 | The pavilion audience starts filling the rows |
+| Dec 27 at 17:45 | 1798422300000 | Warm stage lights and a seated audience |
 | Dec 27 at 19:30 | 1798428600000 | Colored plant lights, warm path edges and walkers |
 | Dec 29 at 17:29:59 | 1798594199000 | People gather in front of the pavilion |
 | Dec 29 at 17:30 | 1798594200000 | Artificial snow starts on the small lawn |
@@ -55,6 +57,28 @@ included. Attendance ramps up before the program and fades for almost
 14 minutes afterward. Rain and strong winds reduce outdoor activity.
 A full storm removes the modeled visitors. Lighting and program
 boundaries continue to follow the calendar.
+
+## Pavilion evenings
+
+The [operator’s choir schedule](https://www.ethelm.com/en-us/locations/henderson-flagship/cactus-garden/holiday-cactus-garden)
+lists 38 distinct starts on 25 evenings after omitting the disputed
+December 1 entry. Two groups share the November 5 opening slot. All
+dates below are in 2026, including December 27 at 17:30.
+
+| Las Vegas time | November dates | December dates |
+| --- | --- | --- |
+| 17:00 | 5 | — |
+| 17:30 | 13, 21, 22, 23, 30 | 2, 3, 5, 6, 7, 9, 10, 11, 14, 15, 16, 17, 27 |
+| 18:00 | — | 20, 22 |
+| 19:00 | 13, 14, 16, 17, 21, 22, 23 | 2, 3, 6, 7, 9, 10, 14, 15, 16, 18 |
+
+The [calendar](../src/gardenhours.blood) allows 20 minutes for arrivals
+and 15 for departures around an estimated 35-minute performance. At
+the opening slot the audience is already present when the lights come
+on. On evenings with two starts the benches empty between groups.
+Small amber footlights distinguish these programs from the December 29
+screening. Only the starts are published. There is no audio, likeness
+or recreation of a performance.
 
 ## Registration and motion
 
@@ -118,6 +142,13 @@ baseline. On a shared Mac, median time for the fully visible garden
 was around 0.05–0.13 ms per frame over five batches of 450 frames
 per state, including a motion-clock handoff. This timing covers
 the new layer only and varies with CPU load.
+
+The pavilion extension was compared separately to `cc93172` at 18
+times. It changed 1,438 pixels across 11 of those views, all on paths
+or seating. Quiet dates, the gap between sets, December 1 and December
+29 snow were unchanged. Tests cover the exact published starts, sample
+each five-minute interval over the 60 evenings, and check audience
+arrival and departure at half occupancy.
 
 The next useful evidence would be a confirmed pavilion seating plan,
 the snow machine location and program end times. The venue’s
