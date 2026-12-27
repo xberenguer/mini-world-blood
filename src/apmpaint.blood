@@ -75,11 +75,18 @@ fn apm_side(ink:ApmPaint,b:ApmCabin,base:u32,row:i32,f:u32)->u32 {
 }
 
 fn apm_ink(mut pix:[u32],mut keys:[u64],mut tiles:u64,pan:Pan,x:i32,w:u32,
-        ink:ApmPaint,line:i32,now:ApmTrain,old:ApmTrain,weight:u32) {
+        ink:ApmPaint,line:i32,now:ApmTrain,old:ApmTrain,weight:u32,rows:[u64],mut held:ApmHold) {
     if w>>28==0 {return}
     let at=apm_station(w)
     let height=apm_height(w)
     let y=height/32-pan.y
+    let bit=1u64<<(x/40).to_u64()
+    if rows.len()!=0 {
+        if y< -4 || y>=1668 {return}
+        let a=((std.num.max(0,y-4)+1)/7).to_u64()
+        let z=(std.num.min(1664,y+5)/7).to_u64()
+        if (rows[a]|rows[(a+z)/2]|rows[z])&bit==0 {return}
+    }
     let f=((height%32)*8).to_u32()
     let pier=at%1664<93 && (line<2 || at<390*64)
     let marker=at%3328<93
@@ -92,26 +99,40 @@ fn apm_ink(mut pix:[u32],mut keys:[u64],mut tiles:u64,pan:Pan,x:i32,w:u32,
     let top=std.num.max(0,y-(if portal {4i32} else if train {3i32} else {1}))
     let end=std.num.min(1664,std.num.min(y+foot+1,apm_limit(w)-pan.y))
     if end<=top {return}
-    for r in top..end {
-        let k=(r*2560+x).to_u64()
-        let deck=apm_deck(ink,pix[k],r-y,f,pier,marker)
-        let c=if train {apm_side(ink,current,deck,r-y,f)} else {deck}
-        if weight!=0 && train {c=twilight(apm_side(ink,prior,deck,r-y,f),c,weight)}
-        pix[k]=if portal {apm_portal(ink,c,r-y,f,gap,line>=2 && at>200*64)} else {c}
-    }
     let col=x/5
     for row in (top+1)/7..=end/7 {
-        mark_foreground(mut keys,col,row)
+        if rows.len()!=0 && rows[row.to_u64()]&bit==0 {continue}
+        for r in std.num.max(top,row*7-1)..std.num.min(end,row*7+6) {
+            let k=(r*2560+x).to_u64()
+            let deck=apm_deck(ink,pix[k],r-y,f,pier,marker)
+            let c=if train {apm_side(ink,current,deck,r-y,f)} else {deck}
+            if weight!=0 && train {c=twilight(apm_side(ink,prior,deck,r-y,f),c,weight)}
+            pix[k]=if portal {apm_portal(ink,c,r-y,f,gap,line>=2 && at>200*64)} else {c}
+        }
+        if train || keys.len()!=patch_cells() {mark_foreground(mut keys,col,row)}
+        else {
+            keys[(512*row+col).to_u64()]=0
+            mark_damage(mut keys,col,row)
+            held.stable[row.to_u64()]=held.stable[row.to_u64()]|bit
+        }
         tiles=tiles|(1u64<<(row/34*8+col/64).to_u64())
     }
 }
 
 fn apm_render(mut pix:[u32],mut keys:[u64],mut tiles:u64,map:South,pan:Pan,
         phase:i64,light:i32,join:MotionJoin) {
+    let held=ApmHold{}
+    apm_layer(mut pix,mut keys,mut tiles,map,pan,phase,light,join,[],mut held)
+    apm_seal(mut keys,mut held)
+}
+fn apm_layer(mut pix:[u32],mut keys:[u64],mut tiles:u64,map:South,pan:Pan,
+        phase:i64,light:i32,join:MotionJoin,rows:[u64],mut held:ApmHold) {
+    if rows.len()==0 && held.light>=0 {held=ApmHold{}}
     if !pan.extended || pan.x<=APM_X-2560 || pan.x>=APM_X+APM_WIDTH ||
         pan.y<=1456-1664 || pan.y>1604 {return}
     let .Some(words)=map.apm else {return}
     if words.len()!=APM_SLOTS || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    held.light=light
     let day=std.num.clamp(light,0,256).to_u32()
     let weight=if join.outgoing==phase {0u32} else {join.weight}
     let left=std.num.max(0,APM_X-pan.x)
@@ -122,7 +143,7 @@ fn apm_render(mut pix:[u32],mut keys:[u64],mut tiles:u64,map:South,pan:Pan,
         let old=if weight!=0 {apm_trip(line,join.outgoing)} else {now}
         for x in left..right {
             let w=words[apm_index(line,x+pan.x)]
-            apm_ink(mut pix,mut keys,mut tiles,pan,x,w,ink,line,now,old,weight)
+            apm_ink(mut pix,mut keys,mut tiles,pan,x,w,ink,line,now,old,weight,rows,mut held)
         }
     }
 }

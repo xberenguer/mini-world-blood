@@ -46,4 +46,6 @@ Run `blood test --release -k "LAS tram"` with Blood 0.0.22. The fixtures cover t
 
 Both the older road cache and the new tram cache passed `--south-check` and `--north-check` headlessly on Apple silicon. The checks include 24 southern views, five stages of an offline flight, 36 northern and junction views and 117 redraw comparisons. Of 24 output frames, 20 matched byte for byte. Differences in the other four stayed inside the airport guideway rectangle. A separate window-renderer replay matched fresh projections across 320 warm redraws, 80 reloads and 60 hold-release frames, including 24 intermediate blends.
 
+A [held camera](../src/apmhold.blood) retains a fixed guideway only where its 40 × 7 display group contains no other foreground. Moving trains, old positions, vehicle overlaps and terrain changes still trigger restoration. In three local runs with 600 paired frames each, the mean number of damaged groups per frame fell from 334 to 305 by day, 325 to 287 at night and 267 to 219 during the December 2 pause. The full window-renderer median improved by 21–46 µs in that run. Timings vary with hardware and concurrent work.
+
 The next survey should recheck route identifiers after airport construction and compare the new fleet dimensions and observed service intervals with these historical assumptions.

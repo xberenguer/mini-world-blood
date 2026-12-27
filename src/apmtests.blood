@@ -137,17 +137,44 @@ test "LAS tram held projections, overnight seeks and clock fades agree with a fr
     let tiles=0u64
     let other=0u64
     let _=project(mut fast,terrain,mut keys,mut tiles)
-    for stamp in [1798483224000i64,1798524174000,1796205600000,1798483224000] {
+    let held=ApmHold{}
+    // At the overnight closure there is no train ink at all. Resume
+    // on a same-light seek, add an overlapping aircraft, then rewind.
+    let idle=1796205600000i64
+    let night=1798524174000i64
+    let day=1798483224000i64
+    for stamp in [idle,idle+1,night,night+2400,night+6400,idle,day,day+1100,day+1100,night] {
         let light=vegas_date(stamp).daylight
         let join=MotionJoin{outgoing:stamp+23000,weight:if light>0 {121u32} else {0}}
         let rows=[0u64;238]
-        foreground_rows(mut rows,keys)
+        let reuse=apm_reuse(mut rows,keys,held,map,pan,stamp,light,join)
+        if !reuse {foreground_rows(mut rows,keys)}
+        let x=4752i32-pan.x
+        let y=1543i32-pan.y
+        let row=((y+1)/7).to_u64()
+        let bit=1u64<<(x/40).to_u64()
+        if stamp==night+2400 {
+            // A ground overlay intersects a stationary guideway.
+            terrain[(1280*(y/2)+x/2).to_u64()]=0x8e3421
+            rows[row]=rows[row]|bit
+        }
         let _=project_rows(mut fast,terrain,mut keys,mut tiles,rows)
         for k in mut refreshed {k=0}
         let _=project(mut cold,terrain,mut refreshed,mut other)
-        apm_render(mut fast,mut keys,mut tiles,map,pan,stamp,light,join)
+        apm_layer(mut fast,mut keys,mut tiles,map,pan,stamp,light,join,
+            rows[..if reuse {238u64} else {0}],mut held)
         apm_render(mut cold,mut refreshed,mut other,map,pan,stamp,light,join)
+        if stamp==night+2400 {
+            mark_foreground(mut keys,x/5,row.to_i32())
+            mark_foreground(mut refreshed,x/5,row.to_i32())
+            fast[(y*2560+x).to_u64()]=0xffdd44
+            cold[(y*2560+x).to_u64()]=0xffdd44
+        }
+        apm_seal(mut keys,mut held)
+        if stamp==idle+1 {assert reuse && tiles==0}
+        if stamp==night+2400 {assert held.stable[row]&bit==0}
         for i in 0u64..fast.len() {assert fast[i]==cold[i]}
         for i in 0u64..512*238 {assert keys[i]==refreshed[i]}
+        for i in damage_cells()..patch_rows() {assert keys[i]==refreshed[i]}
     }
 }
