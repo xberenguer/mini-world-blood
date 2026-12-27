@@ -1,0 +1,122 @@
+namespace projector
+
+// Match each tagged point to a full-width taxiway within three metres,
+// in the same local east/north basis as the parking survey. At a shared
+// vertex prefer the longer segment. No headings from names or IDs.
+fn taxi_tangent(points:[MapPin],ways:[MapWay],p:MapPin)->MapPin {
+    let best=9.0
+    let length=0.0
+    let axis=MapPin{}
+    for w in ways {
+        if w.kind!=.Taxi || w.layer!=0 || taxi_narrow(w) {continue}
+        for j in w.start+1..w.end {
+            let a=points[j-1]
+            let b=points[j]
+            let d=gate_gap(p,a,b)
+            if d>best+0.000001 {continue}
+            let v=gate_metres(b,a)
+            let span=gate_sq(v)
+            if span<0.01 || (d>=best-0.000001 && span<=length) {continue}
+            best=d
+            length=span
+            axis=v
+        }
+    }
+    if length==0.0 {return MapPin{}}
+    let scale=1.0/std.f64.sqrt(length)
+    MapPin{x:axis.x*scale,y:axis.y*scale}
+}
+
+// Estimate the runway-facing side of a hold using the nearest point on
+// a physical axis. If far away, parallel or on a runway, omit the bar.
+fn taxi_inbound(p:MapPin,axis:MapPin)->MapPin {
+    let at=field_pin(p)
+    let best=700.0*700.0
+    let toward=MapPin{}
+    for id in 0i32..4 {
+        let r=rwy_axis(id)
+        let local=rwy_local(r,at)
+        let s=std.f64.max(0.0,std.f64.min(r.feet,local.x))
+        let d=(local.x-s)*(local.x-s)+local.y*local.y
+        if d<best {
+            best=d
+            toward=gate_metres(rwy_pin(r,s,0.0),at)
+        }
+    }
+    let dot=axis.x*toward.x+axis.y*toward.y
+    if best<150.0*150.0 || dot*dot<=gate_sq(toward)*0.04 {return MapPin{}}
+    if dot<0.0 {MapPin{x: -axis.x,y: -axis.y}} else {axis}
+}
+
+// The paired solid and dashed yellow markings become two bands at this
+// scale. Negative along is on the holding side. FAA AIM 2-3-5.
+fn taxi_band(tile:u32,along:f64,across:f64)->u32 {
+    if taxi_kind(tile)!=TAXI_WIDE || std.f64.abs(along)>4.5 || std.f64.abs(across)>10.0 {return tile}
+    let dist=std.f64.abs(std.f64.abs(along)-2.1)
+    let gap=along>=0.0 && (std.f64.abs(across)*2.0+4.0).to_i32()%13>=8
+    let paint=if gap || dist>2.0 {0u32} else {std.num.min(63u32,((2.0-dist)*63.0).to_u32())}
+    TAXI_HOLD|(paint<<24)|twilight(0x554f4e,tile,183)
+}
+
+fn taxi_bar(mut f:MapField,p:MapPin,heading:MapPin)->bool {
+    let axis=taxi_inbound(p,heading)
+    if gate_sq(axis)<0.99 {return false}
+    let at=field_pin(p)
+    let x0=at.x.to_i32()
+    let y0=at.y.to_i32()
+    let seen=false
+    for y in std.num.max(0,y0-10)..std.num.min(FIELD_H,y0+11) {
+        for x in std.num.max(0,x0-10)..std.num.min(FIELD_W,x0+11) {
+            let k=(y*FIELD_W+x).to_u64()
+            if taxi_kind(f.ground[k])!=TAXI_WIDE {continue}
+            let t=MapPin{x:(x.to_f64()-0.5)*0.5+MAP_LEFT.to_f64(),y:(y.to_f64()-0.5)*0.5}
+            let d=gate_metres(t,p)
+            let px=taxi_band(f.ground[k],d.x*axis.x+d.y*axis.y,d.y*axis.x-d.x*axis.y)
+            f.ground[k]=px
+            if taxi_kind(px)==TAXI_HOLD && (px>>24)&63>0 {seen=true}
+        }
+    }
+    seen
+}
+
+struct TaxiTotals {holds:i32=0,green:i32=0,yellow:i32=0}
+
+fn taxi_clear(f:MapField,x:i32,y:i32)->bool {
+    if x<0 || y<0 || x>=FIELD_W || y>=FIELD_H {return false}
+    let k=(y*FIELD_W+x).to_u64()
+    taxi_kind(f.ground[k])==TAXI_WIDE && f.height[k]==0
+}
+
+// Keep existing edge and approach fixtures when two symbols would
+// fall on the same pixel. Do not infer lights from unspecified colours.
+fn taxi_lens(mut f:MapField,x:i32,y:i32,kind:TaxiSignal)->bool {
+    if !taxi_clear(f,x,y) || luma(f.glow[(y/2*MAP_W+x/2).to_u64()])>45 {return false}
+    if kind==.Green {map_lamp(mut f,x,y,2,0x39f594,106)}
+    else if kind==.Yellow {map_lamp(mut f,x,y,2,0xffbb34,99)}
+    else {return false}
+    true
+}
+
+fn taxi_fixtures(mut f:MapField,data:Survey)->TaxiTotals {
+    let totals=TaxiTotals{}
+    let lanes=Vec.with_capacity<MapWay>(512)
+    for w in data.ways {if w.kind==.Taxi && w.layer==0 && !taxi_narrow(w) {lanes.push(w)}}
+    // Lights first so painting a hold never changes the lens selection.
+    for bars in [false,true] {
+        for item in data.taxi.items[..data.taxi.size] {
+            if (item.kind==.Hold)!=bars {continue}
+            let at=field_pin(item.at)
+            let x=std.f64.round(at.x).to_i32()
+            let y=std.f64.round(at.y).to_i32()
+            if rwy_cross(15,-1,at) {continue}
+            let heading=taxi_tangent(data.points,lanes,item.at)
+            if gate_sq(heading)<0.99 {continue}
+            if bars {
+                if taxi_clear(f,x,y) && taxi_bar(mut f,item.at,heading) {totals.holds+=1}
+            } else if taxi_lens(mut f,x,y,item.kind) {
+                if item.kind==.Green {totals.green+=1} else {totals.yellow+=1}
+            }
+        }
+    }
+    totals
+}

@@ -143,7 +143,11 @@ Headless Sway accepted a corner click, drag, clock hold, release and live reset.
 
 ### Airport, observations and tour timing
 
-[Airport operations](docs/AIRPORT.md) covers four simulated 26R gate turns and current surface reports. The same track can land, slow down, park and leave. [Mac data](docs/OBSERVATIONS.md) uses the shared aircraft, weather and trip logic. Live airport views label [adsb.fi](https://adsb.fi/) observations with cyan tails. Simulated planes use amber. Current reports disappear in preview.
+The [airport scene](docs/AIRPORT.md) now includes a curved 26L arrival via A5, a hold short of 26R on taxiway C and quieter nights. The 26L to 26R allocation is illustrative. Official statistics combine those runways. A fresh local `--south-prepare` draws 60 hold markings and 65 centerline lights on the December 26 extract. Prepare in a separate directory to keep the previous terrain available.
+
+The `17c3ee0` integration passed 526 macOS, 523 Linux and 506 portable tests. The two hosts generated identical terrain and 26 fixed scenes. Both Mac window launches changed all four backing sizes, with 96 updates per run. All 180 motion frames changed. Linux restored the dragged camera on restart. The next candidate is a mapped northbound route with a verified crossing sequence.
+
+[Airport operations](docs/AIRPORT.md) covers the four simulated gate turns and current surface reports. The same track can land, slow down, park and leave. [Mac data](docs/OBSERVATIONS.md) uses the shared aircraft, weather and trip logic. Live airport views label [adsb.fi](https://adsb.fi/) observations with cyan tails. Simulated planes use amber. Current reports disappear in preview.
 
 The combined `6d36a0d` build includes the walking parties and airport updates from `28ba5df`. It passed 355 Apple silicon and 351 ARM64 Linux release tests. Four native Foundation tests apply only to macOS. The portable run passed 338 tests, both 56-frame sequences and all four reference hashes. Independent map preparation, twelve district proofs, the gate-turn proof and both center proofs matched byte for byte. Sample comparisons covered 24 terrain views. A separate paired sampler replay matched 7,280 frames including glyph keys, damage and output pixels.
 
