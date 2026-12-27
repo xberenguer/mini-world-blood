@@ -54,6 +54,12 @@ Each ten-minute block selects 20 different animations from a library of 26. A sc
 
 The [Sphere gallery](https://www.thesphere.com/partnerships/gallery) and [XO/Art](https://www.thesphere.com/xo-art) inspired the subjects. The last 30 seconds of the year and two July 4 openings draw on the [2024 countdown](https://www.sphereentertainmentco.com/sphere-new-years-eve-celebration/) and [anniversary program](https://www.sphereentertainmentco.com/sphere-to-celebrate-one-year-anniversary-of-the-exospheres-illumination-with-dazzling-fourth-of-july-exosphere-show-and-launch-of-xo-stream-and-xo-audio/). Blood draws the images procedurally. The schedule is a local interpretation of those events.
 
+### Dated Strip construction
+
+The [county look-aheads](docs/WORKZONES.md) schedule 17 overnight shifts between Reno Avenue and Four Seasons Drive. The scene keeps two through lanes in each direction, slows approaching cars and shows equipment and crews in the work area. Visit December 28 at 04:30 Pacific, then repeat after 09:00 to see the road clear. No further shifts are generated after January 8 without a new schedule.
+
+On `6e700f4`, the release suites passed 598 Mac, 595 Linux and 577 portable checks. The hosts matched all 37 fixed scenes. A separate 192-frame comparison covered four camera parities with the roadworks active. For a future update, compare the next dated plans with both work blocks and holiday exceptions before extending the calendar.
+
 ### Traffic and underpasses
 
 The central roads and the extension share six short body types. I-15 adds box trucks and tractor-trailers. A booking keeps its paint, front running lights and switching threshold for the return trip. Some vehicles run unlit by day. Other drivers leave the front or both sets of lights on. Braking adds rear red light independently. The simulated mix and paint finishes are visual choices. The marked West Twain bike lanes carry occasional cyclists in both directions with a modeled stop at South Valley View.
