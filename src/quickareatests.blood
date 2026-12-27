@@ -1,5 +1,139 @@
 namespace projector
 
+// Scalar reference for the four-lane selection in inkgroups.blood.
+// Inputs are 8-bit luma. Each signed contrast fits in ±510, so the
+// hot inner loop can skip per-operation overflow branches.
+@inline
+@overflow(wrap)
+priv fn choose(ul:i32,ur:i32,dl:i32,dr:i32,mid:i32,level:i32)->i32{
+    let upper=ur-ul
+    let lower=dr-dl
+    let x=upper+lower
+    let y=dl+dr-ul-ur
+    let cross=lower-upper
+    let ax=if x>0 {x} else {-x}
+    let ay=if y>0 {y} else {-y}
+    let ac=if cross>0 {cross} else {-cross}
+    // Choose the direction and the tone independently. A dominant
+    // diagonal wins first, followed by the edge and center contrasts.
+    let threshold=std.num.max(60,std.num.max(ax,ay))
+    let diagonal=if (x>0)==(y>0) {47i32} else {92}
+    let h=if x>0 {93i32} else {91}
+    let v=if y>0 {95i32} else {94}
+    let edge=if ax>ay*2 {h} else if ay>ax*2 {v} else {diagonal}
+    let tone=density(level)
+    let center=if mid>level+38 {42} else if mid+38<level {79} else {tone}
+    let stroke=if ax+ay>78 {edge} else {center}
+    let corner=if cross>0 {92i32} else {47}
+    if ac>threshold {corner} else {stroke}
+}
+// The packed B, R, G bytes sit at bits 0, 16, 32. Multiplying by
+// 183 + 54*2^16 + 19*2^32 gives 19B + 54R + 183G in the third
+// 16-bit lane. Each lower lane sums to at most
+// 255*(183+54), so no carry reaches the 16-bit dot product at bit
+// 32. The high byte is luma. Products above bit 63 are discarded.
+@inline
+@overflow(wrap)
+priv fn wide_luma(c:u64)->i32 {
+    ((c*0x0013003600b7u64>>40)&255).to_i32()
+}
+priv fn half_channels(sum:u64)->u64 {
+    (sum>>1)&0xff00ff00ff
+}
+// Return the weighted area and two channel averages. The outer
+// columns pair the upper and lower rows separately. The center pairs
+// the two outside rows and the two inside rows to keep both original
+// rounding steps. At cropped edges b and c are the same sample.
+// The largest intermediate channel is 8*255, well below 2^16.
+@inline
+@overflow(wrap)
+priv fn sample_band(a:u32,b:u32,c:u32,d:u32,top:u64,bottom:u64,middle:bool)->(u64,u64,u64) {
+    let first=wide(a)
+    let center=wide(b)
+    let other=wide(c)
+    let last=wide(d)
+    let p=first+(if middle {last} else {center})
+    let q=other+(if middle {center} else {last})
+    let short=if top==1 {first} else if bottom==1 {last} else {center*2}
+    ((p+q)*2-short,half_channels(p),half_channels(q))
+}
+// For a rounded numerator n <= 255*d+floor(d/2), floor(n/d) equals
+// (n*ceil(2^18/d))>>18. The excess in n*gain*d over n*2^18 is
+// <= 7665*26 for d=30 and <= 8942*6 for d=35, both below 2^18.
+// The green and blue products fit independently in 32 bits.
+@overflow(wrap)
+priv fn area(l:u64,m:u64,r:u64,even:bool,divisor:u64)->u32{
+    let gain=if divisor==30 {8739u64} else {7490}
+    let bias=if divisor==30 {0x000f000f000fu64} else {0x001100110011u64}
+    let sum=l+m*2+r+(if even {l} else {r})+bias
+    let gb=(sum&0xffff0000ffff)*gain
+    let red=(sum&0xffff0000)*gain
+    (((gb>>18)&255)|((gb>>42)&0xff00)|((red>>18)&0xff0000)).to_u32()
+}
+
+test "White stays white, black stays black and diagonal edges have direction" {
+    assert luma(0xffffff)==255 && luma(0)==0
+    assert brighten(0xffffff,320)==0xffffff && brighten(0,468)==0
+    assert choose(235,0,0,222,95,110)==92
+    assert choose(0,231,230,0,95,110)==47
+}
+
+test "Area weighting shares one bright sample evenly across the two adjoining cells" {
+    let white=wide(0xffffff)
+    assert area(white*7,0,0,true,35)==0x666666
+    assert area(white*7,0,0,false,35)==0x333333
+    assert area(0,0,white*7,true,35)==0x333333
+    assert area(0,white*7,0,true,35)==0x666666
+    assert area(white*6,white*6,white*6,true,30)==0xffffff
+}
+
+test "Grouped ink agrees with scalar contrasts at signed edge and centre ties" {
+    let edge=[0u32,1,30,31,38,39,40,60,61,78,79,127,128,254,255]
+    for a in edge {for b in edge {for c in edge {for d in edge {
+        for mid in [[0u32,89,90,128],[166u32,167,254,255]] {
+            let codes=ink_codes(ink_lanes(0x808080),ink_lanes(a),ink_lanes(b),ink_lanes(c),ink_lanes(d),
+                std.simd.u32x4.from_array(mid))
+            let keys=std.simd.u32x4.to_array(codes)
+            for j in 0u64..4 {
+                let ch=choose(a.to_i32(),b.to_i32(),c.to_i32(),d.to_i32(),mid[j].to_i32(),128)
+                assert keys[j]==((ch.to_u32()<<24)|0x808080)
+            }
+        }
+    }}}}
+}
+
+test "Grouped ink preserves every lane, cropped row, rounding step and high byte rule" {
+    let samples=[0u32;80]
+    for trial in 0u64..4096 {
+        for k in 0u64..80 {
+            let v=(trial+17)*(k+157)*1013904223+(k*k+trial)*938197
+            // Start with all 256 grey levels and unrelated high bytes.
+            samples[k]=if trial<256 {((v&0xff000000)|(trial*0x010101)).to_u32()}
+                else {((v^(v>>19))&0xffffffff).to_u32()}
+        }
+        let s=samples[..20]
+        let m=samples[20..40]
+        let e=samples[60..]
+        for row in 0u64..3 {
+            let n=if row==2 {m} else {samples[40..60]}
+            let top=if row==0 {1u64} else {2}
+            let bottom=if row==1 {1u64} else {2}
+            let divisor=if row==2 {30u64} else {35}
+            let keys=grouped_ink(s,m,n,e,top,bottom,divisor)
+            for j in 0u64..8 {
+                let i=j*5/2
+                let l=sample_band(s[i],m[i],n[i],e[i],top,bottom,false)
+                let mid=sample_band(s[i+1],m[i+1],n[i+1],e[i+1],top,bottom,true)
+                let r=sample_band(s[i+2],m[i+2],n[i+2],e[i+2],top,bottom,false)
+                let base=area(l.0,mid.0,r.0,j%2==0,divisor)
+                let ch=choose(wide_luma(l.1),wide_luma(r.1),wide_luma(l.2),wide_luma(r.2),
+                    wide_luma(half_channels(mid.1+mid.2)),wide_luma(wide(base)))
+                assert keys[j]==((ch.to_u32()<<24)|base)
+            }
+        }
+    }
+}
+
 test "Weighted RGB quotient exactly matches division at all cropped and full sums" {
     for d in [30u64,35] {
         for k in 0u64..=(255*d) {
