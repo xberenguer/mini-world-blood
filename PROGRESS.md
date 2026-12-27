@@ -26,6 +26,10 @@ A new southern bake adds four outdoor [Green and Blue tram tracks](docs/APM.md) 
 
 [Reported rotorcraft](docs/AIRPORT.md#helicopters) use a short cabin, tail boom, rotor disc and compact shadow. A slow hover stays visible with fresh reports. The New Year update also includes the Plaza and four more Strip launches.
 
+### Gateway shadows and evening lights
+
+The [Gateway Arches](docs/GATEWAY.md#light-on-the-boulevard) now cast their moving shadow across open pavement. At night the existing sweep lights the ground at the supports. The v2 northern survey supplies the building mask. Earlier maps keep their original view. The release runs passed 670 tests on macOS and 666 on Linux, plus 649 portable checks. Both map builds and 43 scene comparisons matched across hosts. In a separate replay, 912 full redraws matched with time changes, clipped pans and weather. Check intervening buildings along long rays when a height grid becomes available.
+
 ### Gateway Arches and west sidewalk
 
 The [arches and suspended sign](docs/GATEWAY.md) cross Las Vegas Boulevard beside the STRAT. Pedestrians can continue from the Bob Stupak crossing toward the hotel and pause for a photo. Laser survey points constrain the two curves. The lamp animation, foot traffic and photo stops are estimates. Both hosts matched 43 offline scenes. Verify the platform approach and give walkers priority before adding hotel turns.
