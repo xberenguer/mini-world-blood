@@ -1,0 +1,209 @@
+namespace projector
+
+// Fictional local meet, one late Saturday per month. The gold and red
+// trim recall the vintage Vegas sign colours documented in balloon.blood.
+// No listing, live count or change to the street roster is implied.
+@derive(Copy)
+struct CoupeVisit {enter:i32,leave:i32,bay:i32}
+@derive(Copy)
+struct CoupePose {
+    p:RoadPoint=RoadPoint{x:0.0,y:0.0,dx:1.0,dy:0.0}
+    alpha:i32=0,lamps:i32=0,reverse:i32=0
+}
+
+priv fn coupe_age(ms:i64,t:VegasTime)->i32 {
+    if t.weekday!=6 || t.day<22 || t.day>28 || t.sunset<14 {return -1}
+    minute_ms(t,ms).to_i32()-(t.sunset-14)*60000
+}
+
+priv fn coupe_visit(t:VegasTime,bay:i32)->CoupeVisit {
+    let key=(t.year*10000+t.month*100+t.day).to_i64()
+    // The far end fills first. Leave in reverse order so no car ever
+    // drives past a parked neighbour on the way in or back to the gate.
+    let start=if bay==0 {0i32} else {bay*99000+auto_seed(key,812+bay)%47000}
+    let end=1680000+(2-bay)*91000+auto_seed(key,971+bay)%41000
+    CoupeVisit{enter:start,leave:end,bay:bay}
+}
+
+// The empty triangular lot west of I-15 on strip.png. The aisle runs
+// along y=186.2+2x/3, between two existing stripes. Cut in and out just
+// inside the apron at x=35. No new roads or bays are drawn.
+priv fn coupe_aisle(x:f64,leaving:bool)->RoadPoint {
+    let u=if leaving {0.8320502943378437f64} else { -0.8320502943378437}
+    RoadPoint{x:x,y:186.2+2.0*x/3.0,dx:u,dy:2.0*u/3.0}
+}
+
+// A quadratic approach on each side of the same bay. f=1 is parked.
+// The reverse curve keeps the nose facing the bay until it turns back
+// toward the exit. Tangents agree with the aisle at both joins.
+priv fn coupe_turn(bay:i32,f:f64,leaving:bool)->RoadPoint {
+    let q=18.6+5.5*bay.to_f64()
+    let a=if leaving { -2.7f64} else {2.7}
+    let u=1.0-f
+    let x=q+a*u*u+2.4*f*f
+    let y=186.2+2.0*x/3.0-3.2*f*f
+    let dx=2.4*f-a*u
+    let dy=2.0*dx/3.0-3.2*f
+    let n=std.f64.sqrt(dx*dx+dy*dy)
+    RoadPoint{x:x,y:y,dx:dx/n,dy:dy/n}
+}
+
+priv fn coupe_pose(v:CoupeVisit,age:i32)->CoupePose {
+    let arrive=age-v.enter
+    let depart=age-v.leave
+    let approach=(350-213-v.bay*55)*110
+    let parked=approach+5940
+    let clear=9300+900+(350-159-v.bay*55)*110
+    if arrive<=0 || depart>=clear {return CoupePose{}}
+    let c=CoupePose{alpha:256,lamps:256}
+    if arrive<approach {
+        c.alpha=lamp_fade(arrive,2400)
+        c.p=coupe_aisle(35.0-arrive.to_f64()/1100.0,false)
+    } else if arrive<parked {
+        // Unit initial slope matches the aisle speed. Stop at the stripe.
+        let f=(arrive-approach).to_f64()/5940.0
+        c.p=coupe_turn(v.bay,f+f*f*(1.0-f),false)
+    } else if depart<0 {
+        c.p=coupe_turn(v.bay,1.0,false)
+        c.lamps=lamp_fade(1800-std.num.min(arrive-parked,-depart),1600)
+    } else if depart<9300 {
+        // White reverse lenses, then a short stationary gear change.
+        c.p=coupe_turn(v.bay,1.0-pressure(depart,0,8400),true)
+        c.reverse=lamp_fade(std.num.min(depart,8800-depart),400)
+    } else {
+        let pull=depart-9300
+        let travel=if pull<1800 {pull.to_f64()*pull.to_f64()/3600.0} else {(pull-900).to_f64()}
+        c.p=coupe_aisle(15.9+5.5*v.bay.to_f64()+travel/1100.0,true)
+        c.alpha=lamp_fade(clear-depart,2400)
+    }
+    c
+}
+
+priv fn coupe_draw(mut out:[u32],v:CoupeVisit,c:CoupePose,light:i32) {
+    if c.alpha<=0 {return}
+    let p=c.p
+    // Three local identities retain enamel and trim across visits.
+    let coat=[0xffbd39u32,0x35d7ce,0xf34c3e][v.bay.to_u64()]
+    let paint=brighten(coat,(178+78*light/256).to_u32())
+    let glass=twilight(0x2b445e,0x101826,light.to_u32())
+    let chrome=twilight(0xffecc3,paint,132)
+    let power=c.lamps*c.alpha/256*(304-light/2)/304
+    for i in [-1.1f64,0.0,1.1] {
+        let x=p.x+i*p.dx
+        let y=p.y+i*p.dy
+        jet_ink(mut out,x,y+0.78,0x171526,c.alpha*3/4)
+        for s in [ -0.47f64,0.47] {
+            jet_ink(mut out,x-p.dy*s,y+p.dx*s,paint,c.alpha)
+        }
+        jet_ink(mut out,x,y-0.16,if i==0.0 {glass} else {chrome},c.alpha*3/4)
+    }
+    if power>0 {
+        jet_ink(mut out,p.x+1.38*p.dx,p.y+1.38*p.dy,0xffedba,power)
+        let lens=twilight(0xe9f7ff,0xff382b,c.reverse.to_u32())
+        jet_ink(mut out,p.x-1.38*p.dx,p.y-1.38*p.dy,lens,power)
+    }
+}
+
+fn coupe_evening(mut out:[u32],ms:i64,t:VegasTime) {
+    let age=coupe_age(ms,t)
+    if age<0 || age>=1980000 || out.len()!=1280*832 {return}
+    // A few subpixel taps can reach the painted entrance curbstone
+    // and the white post at the far end of the row. Keep both in front.
+    let a=209u64*1280+32
+    let b=195u64*1280+16
+    let saved=[out[a],out[a+1],out[a+1281],out[b]]
+    for i in 0i32..3 {
+        let v=coupe_visit(t,i)
+        coupe_draw(mut out,v,coupe_pose(v,age),t.daylight)
+    }
+    out[a]=saved[0]
+    out[a+1]=saved[1]
+    out[a+1281]=saved[2]
+    out[b]=saved[3]
+}
+
+test "The illustrated meet keeps Pacific sunset and stable parking across a clock jump" {
+    // Saturday 26 Dec 2026 in Pacific Standard Time and Saturday
+    // 26 June 2027 in Pacific Daylight Time, sampled at local noon.
+    for noon in [1798315200000i64,1814036400000] {
+        let t=vegas_date(noon)
+        assert t.weekday==6 && t.day==26
+        let start=noon+(t.sunset-14-720).to_i64()*60000
+        assert coupe_age(start,vegas_date(start))==0
+        assert coupe_age(start-1,vegas_date(start-1))== -1
+        for jump in [-604800000i64,86400000,604800000] {
+            assert coupe_age(start+jump,vegas_date(start+jump))<0
+        }
+        let a=coupe_visit(t,0)
+        let b=coupe_visit(t,1)
+        let c=coupe_visit(t,2)
+        assert a.enter==0 && a.enter+32000<b.enter && b.enter+32000<c.enter
+        assert c.leave+32000<b.leave && b.leave+32000<a.leave && a.leave+32000<1980000
+        for v in [a,b,c] {
+            let later=start+840000
+            let d=vegas_date(later)
+            let again=coupe_visit(d,v.bay)
+            assert again.enter==v.enter && again.leave==v.leave
+            let still=coupe_pose(again,coupe_age(later,d))
+            assert still.alpha==256 && still.lamps==0
+            assert std.f64.abs(still.p.x-(21.0+5.5*v.bay.to_f64()))<0.001
+            assert std.f64.abs(still.p.y-183.0-2.0*still.p.x/3.0)<0.001
+            assert coupe_pose(v,v.enter).alpha==0
+            assert coupe_pose(v,v.leave+4200).reverse==256
+            assert coupe_pose(v,v.leave+9000).reverse==0
+            assert coupe_pose(v,v.leave+32000).alpha==0
+        }
+    }
+}
+
+test "The three coupe turns ease through the existing aisle and stay clear of each neighbour" {
+    for i in 0i32..3 {
+        let v=CoupeVisit{enter:0,leave:60000,bay:i}
+        for origin in [0i32,60000] {
+            let last=CoupePose{}
+            for j in 0i32..2001 {
+                let c=coupe_pose(v,origin+j*16)
+                if c.alpha==0 {continue}
+                let p=c.p
+                assert p.x>=15.8 && p.x<=35.0 && p.y>195.0 && p.y<210.0
+                assert std.f64.abs(p.dx*p.dx+p.dy*p.dy-1.0)<0.0001
+                if last.alpha>0 {
+                    let a=p.x-last.p.x
+                    let b=p.y-last.p.y
+                    assert a*a+b*b<0.019*0.019
+                    assert p.dx*last.p.dx+p.dy*last.p.dy>0.9999
+                }
+                for prior in 0i32..i {
+                    let parked=coupe_turn(prior,1.0,false)
+                    let dx=p.x-parked.x
+                    let dy=p.y-parked.y
+                    assert dx*dx+dy*dy>3.4*3.4
+                }
+                last=c
+            }
+        }
+    }
+}
+
+test "Coupe lamps and enamel are local to the empty row and preserve both fixed obstructions" {
+    let base=0x152337u32
+    let out=Vec.filled(1280*832,base)
+    let start=1798330740000i64
+    for offset in [0i64,2200000] {
+        coupe_evening(mut out,start+offset,vegas_date(start+offset))
+    }
+    for c in out {assert c==base}
+    for offset in [1200i64,840000,1875000,1900000] {
+        coupe_evening(mut out,start+offset,vegas_date(start+offset))
+    }
+    let changed=0i32
+    for y in 0u64..832 {
+        for x in 0u64..1280 {
+            if out[1280*y+x]==base {continue}
+            assert x>=14 && x<=36 && y>=195 && y<=211
+            assert (x!=16 || y!=195) && (y!=209 || (x!=32 && x!=33)) && (x!=33 || y!=210)
+            changed+=1
+        }
+    }
+    assert changed>20
+}

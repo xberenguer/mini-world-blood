@@ -8,6 +8,16 @@ Watch northbound at Paris and southbound at Park MGM. With a local RTC timetable
 
 The next step is to survey a stop where a changing foreground can hide part of the platform. Check the passing coach and the waiting riders against the same obstruction before extending service there.
 
+### Vehicles and the Koval crossings
+
+Eight chassis now support twelve additional finishes or equipment layouts. Look for white taxis with colored roofs, passenger shuttles, black cars, convertibles, glass roofs, touring motorcycles, two kinds of pickup beds, ladders on work vans, refrigerated trucks, containers and tankers. Short bookings favor cabs along Las Vegas Boulevard. The paint and equipment follow each driver home. Vehicle dimensions and queue spacing stay unchanged.
+
+[LAS taxi information](https://www.harryreidairport.com/taxi-and-ride-share/taxis), [airport shuttles](https://www.harryreidairport.com/busses-shuttles/additional-shuttles?menu=true) and a [local taxi directory](https://www.vipgolfservices.com/taxis/) informed the vehicle mix and cab roof palette. These are small illustrative details. The program does not track individual cabs or identify operators. A fictional gathering of three coupes uses a parking row west of I-15 starting 14 minutes before sunset on the fourth Saturday of the month.
+
+At East Flamingo and Koval, walkers wait at two curbs, cross with parallel traffic and return eleven cycles later. The south walk gets more visitors, informed by a [Clark County study](https://www.clarkcountynv.gov/assets/documents/government/departments/public_works_department/240430-flamingo-koval-bridge-final-study.pdf#page=11). [North](https://www.openstreetmap.org/way/1436536639) and [south](https://www.openstreetmap.org/way/1436536640) crossing references © OpenStreetMap contributors. The 74 s cycle and pedestrian timings are modeled.
+
+Harrah’s south frontage has a violet ledge and an animated panel beside Carnaval Court. [Caesars](https://caesars.gcs-web.com/node/30911) and [Daktronics](https://www.daktronics.com/news/caesars-entertainment-partners-with-vision-sign-and-daktronics-for-multiple-las-vegas-marquee-renovations) describe the lighting. Three local color fields stand in for ads.
+
 ### Wynn podium and Linux frame delivery
 
 The lower roof below Wynn’s curved glass now follows solar direction. A 162 m height estimate sets the shadow length. Roof color and a traced boundary keep the light off windows, trees and pools. Cloud reduces direct light. The original illustration still supplies the general shading elsewhere.
