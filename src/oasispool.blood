@@ -1,0 +1,121 @@
+namespace projector
+
+@derive(Copy,Eq)
+struct OasisPool {day:bool=false,cinema:bool=false,screen:bool=false,guests:i32=0}
+
+// The operator revised the original cinema announcement. Model the
+// fifteen dated nights in the resort calendar, including July 3.
+fn oasis_pool(t:VegasTime,sky:Conditions)->OasisPool {
+    let date=100*t.month+t.day
+    if t.year!=2026 || date<306 || date>1031 {return OasisPool{}}
+    let sec=t.hour*3600+t.minute*60+t.second
+    let day=sec>=32400 && sec<64800
+    let cinema=sec>=68400 && sec<79200 && match date {
+        501|524|531|607|614|621|703|705|712|719|726|802|809|906|924=>true,
+        _=>false
+    }
+    if !day && !cinema {return OasisPool{}}
+    let peak=lamp_fade(sec-36000,12000)-lamp_fade(sec-54000,8400)
+    let busy=if cinema {228i32} else if t.weekday==6 || t.weekday==0 {168+peak/3} else {123+peak/3}
+    let fill=if day {lamp_fade(std.num.min(sec-32400,64800-sec),2100)}
+        else {lamp_fade(std.num.min(sec-68400,79200-sec),1740)}
+    OasisPool{day:day,cinema:cinema,screen:cinema && sec>=72000,
+        guests:busy*fill/256*oasis_outside(sky)/256}
+}
+
+priv fn oasis_period(basin:i32)->i64 {
+    if basin==0 {51500i64} else if basin==1 {83200} else {74000}
+}
+
+// Small continuous loops lie wholly inside the three measured basins.
+fn oasis_swim(basin:i32,i:i32,phase:i64)->MapPin {
+    let period=oasis_period(basin)
+    let count=if basin==0 {3i64} else {2}
+    let k=(phase%period+period+i.to_i64()*period/count)%period
+    let a=std.f64.TAU*k.to_f64()/period.to_f64()
+    let u=std.f64.sin(a)
+    let v=std.f64.cos(a)
+    if basin==0 {return MapPin{x: -74.7+7.2*u,y: -29.7+2.75*v}}
+    if basin==1 {return MapPin{x: -92.0+8.4*u,y: -55.0+7.7*u+1.6*v}}
+    MapPin{x: -57.6-1.8*u+1.2*v,y: -62.0+10.0*u}
+}
+
+priv fn oasis_swimmers(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:OasisPlate,p:Pan,
+        use:OasisPool,phase:i64,weight:i32) {
+    if weight<=0 || use.guests<=0 {return}
+    let origin=oasis_origin()
+    let visitors=OasisProgram{guests:use.guests}
+    oasis_visitors(mut pix,mut keys,mut tiles,site,p,visitors,phase,weight)
+    // Fewer people in the water while the poolside screen is lit.
+    let active=if use.screen {use.guests/3} else {use.guests}
+    for i in 0i32..7 {
+        let power=lamp_fade(active-30*i,58)*weight/256
+        if power<=0 {break}
+        let b=i%3
+        let q=oasis_swim(b,i/3,phase)
+        let water=site_point(origin,q.x,q.y,0.0)
+        let r=oasis_swim(b,i/3,phase%oasis_period(b)-1950)
+        let wake=site_point(origin,r.x,r.y,0.0)
+        oasis_tap(mut pix,mut keys,mut tiles,site,p,wake,.Pool,0xcfffff,power/2)
+        oasis_tap(mut pix,mut keys,mut tiles,site,p,water,.Pool,0x273855,power)
+    }
+}
+
+priv fn oasis_seats(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:OasisPlate,
+        p:Pan,use:OasisPool) {
+    let origin=oasis_origin()
+    let r=oasis_rink(false)
+    // Alternating shade and daybeds on the open west apron. Remove
+    // the shades on cinema nights to give the audience a sight line.
+    for j in 0i32..12 {
+        let u=if j%2==0 {-3.4f64} else {3.4}
+        let v=11.9-7.4*(j/2).to_f64()
+        let e=r.e+r.c*u+r.s*v
+        let n=r.n+r.c*v-r.s*u
+        let a=lamp_fade(use.guests-(j*5%12)*17,56)
+        let color=if j%3==1 {0xef7e4fu32} else if j%3==2 {0x255489} else {0xffce87}
+        for d in [-1.35f64,1.35] {
+            let place=site_point(origin,e+r.c*d,n-r.s*d,0.6)
+            let seat=if use.day {0xfff5d9u32} else if use.screen {0x759eb9} else {0x986455}
+            oasis_tap(mut pix,mut keys,mut tiles,site,p,place,.Stone,seat,156)
+            let guest=MapPin{x:place.x,y:place.y-0.75}
+            oasis_tap(mut pix,mut keys,mut tiles,site,p,guest,.Stone,color,a*3/4)
+        }
+        if use.day && a>0 {
+            let shade=site_point(origin,e,n,2.6)
+            for u in -1i32..=1 {
+                let q=MapPin{x:shade.x+u.to_f64(),y:shade.y}
+                let dark=MapPin{x:q.x,y:q.y+0.96}
+                oasis_tap(mut pix,mut keys,mut tiles,site,p,dark,.Stone,0x243e5f,a*3/5)
+                oasis_tap(mut pix,mut keys,mut tiles,site,p,q,.Stone,if u==0 {0xf5ffffu32} else {0x248ad9},a)
+            }
+        }
+    }
+    if !use.cinema {return}
+    // Face the daybeds. Across this row +1 metre projects 0.676
+    // samples to the right and 0.256 up. The surface stays blank.
+    let end=site_point(origin,-104.2,-53.4,2.5)
+    for i in -5i32..=5 {
+        let x=std.f64.round(end.x).to_i32()+i
+        let y=std.f64.round(end.y-0.378*i.to_f64()).to_i32()
+        for j in -2i32..=2 {
+            let rim=j== -2 || j==2 || i== -5 || i==5
+            let color=if rim {0x242744u32} else if use.screen {0xd6efff} else {0x6a6c7e}
+            oasis_lamp(mut pix,mut keys,mut tiles,site,p,x,y+j,color,if rim {179} else {218})
+        }
+        if i== -4 || i==4 {
+            oasis_lamp(mut pix,mut keys,mut tiles,site,p,x,y+3,0x181831,171)
+        } else if use.screen {
+            oasis_lamp(mut pix,mut keys,mut tiles,site,p,x,y+3,0x98e4ff,69)
+        }
+    }
+}
+
+fn oasis_summer(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:OasisPlate,
+        p:Pan,clock:DistrictClock,join:MotionJoin,old:i32) {
+    let use=oasis_pool(vegas_date(clock.now),clock.sky)
+    if !use.day && !use.cinema {return}
+    oasis_seats(mut pix,mut keys,mut tiles,site,p,use)
+    if old>0 {oasis_swimmers(mut pix,mut keys,mut tiles,site,p,use,join.outgoing,old)}
+    if old<256 {oasis_swimmers(mut pix,mut keys,mut tiles,site,p,use,clock.phase,256-old)}
+}
