@@ -32,6 +32,21 @@ Two pairs use the west [Main Street footway](https://www.openstreetmap.org/way/1
 
 Follow stations 25 through 61 m along the mapped way, beginning at its northern end. At 2.5 cm steps, all 1,441 sampled positions fell on paving or curb. Each full four-by-five-dot pedestrian symbol cleared all elevated surfaces and the path stayed at least 6.9 m from the nearest mapped vehicle centreline. If the Plaza fails map registration, the group stays hidden.
 
+## Inspect the scene offline
+
+Run `./projector --newyear-check` in a private working directory with registered `strip.png`, `margins.png`, `south.bin` and [`north.bin`](NORTH.md). The command uses the window renderer with a blank room history, empty timetable and no live observations. It opens no window and overwrites the six PPMs below at native scale. The first four share the same camera and crop to make the downtown approaches easy to compare.
+
+| Output | Pacific time | Pixels | View |
+| --- | --- | ---: | --- |
+| `newyear-before.ppm` | Dec 31, 2026 at 12:00 | 896 × 630 | Downtown before the restrictions |
+| `newyear-closed.ppm` | Dec 31 at 22:00 | 896 × 630 | Downtown during the announced restrictions |
+| `newyear-plaza.ppm` | Jan 1, 2027 at 00:00:02.380 | 896 × 630 | Plaza and Fremont canopy |
+| `newyear-reopened.ppm` | Jan 1 at 12:00 | 896 × 630 | Downtown after reopening |
+| `newyear-north.ppm` | Jan 1 at 00:00:02.380 | 720 × 1368 | Three northern Strip rooftops |
+| `newyear-mgm.ppm` | Jan 1 at 00:07:57.600 | 400 × 490 | MGM Grand across the east margin |
+
+The closure labels refer to announced time windows. Vehicle movements are simulated. Missing maps or an unrecognised northern roof stop this check before writing the previews. The independent central `--nye-proof` still works without the extensions.
+
 ## Replay and comparison
 
 The motion is stateless. Each frame reconstructs the current and previous phrases, so seeking, reversing, pausing or releasing the time dial cannot replay missed bursts. An accelerated street phase has no effect on launch timing. Northern lights mark touched groups of 20 source samples for sparse restores and projection. A private native run checked 256 full redraws against warm frames at 32 cameras, including clips, all four half-step combinations, centre, east seam and both end times. Another 279 warm redraws at nine downtown cameras matched with the sidewalk group present. Comparing 120 crops before and after the group was added, at most 78 dots changed and the symbols remained clear of all elevated surfaces. A further 630 full frames matched during forward and reverse holds and release across midnight and the end of each display.
