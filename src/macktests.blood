@@ -1,0 +1,110 @@
+namespace projector
+
+test "Mack calendar has two independent courts, ten restrictions and three shared dates" {
+    let noon=1793563200000i64
+    let main=0i32
+    let side=0i32
+    let shared=0i32
+    let campus=0i32
+    for i in 0i64..128 {
+        let day=noon+86400000*i
+        let t=vegas_date(day)
+        assert t.hour==12 && t.offset== -480
+        let date=10000*t.year+100*t.month+t.day
+        let a=mack_game(date,false)
+        let b=mack_game(date,true)
+        if mack_restricted(date) {
+            assert a.people>0 && mack_day(t,Conditions{}).campus==256
+            campus+=1
+        }
+        if a.people>0 {
+            let start=vegas_date(day+(a.tip-720).to_i64()*60000)
+            let game=mack_day(start,Conditions{}).arena
+            assert game.age==0 && game.doors && game.cars>1000
+            main+=1
+        }
+        if b.people>0 {
+            let start=vegas_date(day+(b.tip-720).to_i64()*60000)
+            let game=mack_day(start,Conditions{}).side
+            assert game.age==0 && game.doors && game.cars>180
+            side+=1
+        }
+        if a.people>0 && b.people>0 {
+            assert date==20270102 || date==20270130 || date==20270224
+            shared+=1
+        }
+    }
+    assert main==17 && side==14 && shared==3 && campus==10
+    assert mack_game(20261113,false).people==5776
+    assert mack_game(20261222,false).people==4325
+    assert mack_game(20261229,false)==MackGame{tip:960,people:4161}
+    assert mack_game(20261230,true)==MackGame{tip:1110,people:983}
+    for at in [1794780000000i64,1799197200000,1798588800000-365*86400000,
+            1798588800000+365*86400000,1815692400000] {
+        assert mack_day(vegas_date(at),Conditions{})==MackDay{}
+    }
+}
+
+test "Mack campus clearance, doors, weather, release and late finish use the selected local time" {
+    let tip=1798588800000i64
+    let sky=Conditions{}
+    assert vegas_date(tip).hour==16 && vegas_date(tip).day==29
+    let closed=mack_day(vegas_date(tip-10800000),sky)
+    let open=mack_day(vegas_date(tip-9000000),sky)
+    let early=mack_day(vegas_date(tip-4900000),sky)
+    let doors=mack_day(vegas_date(tip-3600000),sky)
+    let wet=mack_day(vegas_date(tip-3600000),Conditions{rain:true})
+    let peak=mack_day(vegas_date(tip-1020000),sky)
+    let full=mack_day(vegas_date(tip+3600000),sky)
+    let release=mack_day(vegas_date(tip+7500000),sky)
+    assert closed.campus==256 && closed.arena==MackFlow{}
+    assert open.campus>early.campus && early.campus>doors.campus && full.campus==0
+    assert open.arena.cars==0 && early.arena.cars>0 && !early.arena.doors
+    assert !mack_day(vegas_date(tip-3600001),sky).arena.doors
+    assert doors.arena.doors && doors.arena.waiting>100 && doors.arena.lamps==256
+    assert wet.arena.waiting<doors.arena.waiting && wet.arena.cars<doors.arena.cars
+    assert wet==mack_day(vegas_date(tip-3600000),Conditions{interpolated:true,wet:256})
+    assert peak.arena.enter>doors.arena.enter && peak.arena.leave==0 && peak.arena.waiting==0
+    assert peak.arena.cars>doors.arena.cars && peak.arena.cars<full.arena.cars
+    assert full.arena.enter==0 && full.arena.leave==0 && full.arena.cars==1213
+    assert release.arena.cars<full.arena.cars && release.arena.leave>120 && release.arena.enter==0
+    assert release.side==MackFlow{} && mack_day(vegas_date(tip+10800000),sky)==MackDay{}
+    let split=mack_day(vegas_date(1798934760000),sky)
+    assert split.arena.enter>0 && split.side.leave>0
+    assert split.arena.age== -3240 && split.side.age==7560
+    assert mack_day(vegas_date(1798684200000),sky).arena==MackFlow{}
+    let late=1802318400000i64
+    assert vegas_date(late).hour==20 && mack_day(vegas_date(late),sky).arena.doors
+    assert mack_day(vegas_date(late+10799999),sky).arena.doors
+    assert mack_day(vegas_date(late+10800000),sky)==MackDay{}
+}
+
+test "Mack registered dome, west overhang, practice gym and Pavilion have separate roof heights" {
+    assert mack_stamp([],[])==0
+    let .None=mack_model(0x60bb1fc364dd9d38u64) else {assert false;return}
+    let .Some(g)=mack_model(0x60bb1fc364dd9d39u64) else {assert false;return}
+    let o=mack_origin()
+    assert std.f64.abs(o.x-3637.0882)<0.001 && std.f64.abs(o.y-475.4338)<0.001
+    assert mack_survey(0.0,0.0)==.Bowl && mack_survey(113.0,1.0)==.Pavilion
+    assert mack_survey(113.0,-62.0)==.Gym && mack_survey(0.0,-84.0)==.Outside
+    assert mack_floor(.Bowl,0.0,0.0,3637,475).rise==15
+    assert mack_floor(.Pavilion,112.0,1.0,3723,475).rise==12
+    assert mack_floor(.Gym,113.0,-62.0,3725,507).rise==6
+    assert mack_floor(.Outside,-100.0,-1.0,3560,476).part==.West
+    assert g.marks.len()==12355 && g.cells.len()==g.palette.colors.len()
+    let west=0i32
+    let steps=0i32
+    let east=0i32
+    for q in g.marks {
+        let part=mack_part(g,q.x,q.y)
+        assert part!=.Outside && q.x>MACK_X && q.y>MACK_Y
+        assert q.x<MACK_X+MACK_W-1 && q.y<MACK_Y+MACK_H-1
+        let uv=mack_base(q.x,q.y)
+        let xy=mack_pin(uv.x,uv.y,0.0)
+        assert std.f64.abs(xy.x-q.x.to_f64())<0.001 && std.f64.abs(xy.y-q.y.to_f64())<0.001
+        if part==.West {west+=1}
+        if part==.Stairs {steps+=1}
+        if part==.Pavilion {east+=1}
+    }
+    assert west==1057 && steps==304 && east==1659
+}

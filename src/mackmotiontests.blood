@@ -1,0 +1,74 @@
+namespace projector
+
+test "Mack visitor routes reach the mapped entrances continuously and slow on the stairs" {
+    let paths=mack_paths()
+    let times=[163541i32,117854,128280]
+    let stairs=[138322i32,93938,96685]
+    let arrivals=[mack_pin(-5.2,-59.3,5.3),mack_pin(6.5,-59.4,5.3),mack_pin(76.8,-15.9,5.9)]
+    for i in 0u64..3 {
+        let path=paths[i]
+        assert path.time==times[i] && path.stairs==stairs[i]
+        let entry=mack_walk(path,path.time)
+        assert std.f64.abs(entry.x-arrivals[i].x)<0.001 && std.f64.abs(entry.y-arrivals[i].y)<0.001
+        for leg in path.legs {
+            let length=std.f64.sqrt(leg.dx*leg.dx+leg.dy*leg.dy)
+            let ms=(leg.finish-leg.start).to_f64()
+            assert std.f64.abs(ms/length-(if leg.h>0.0 {1333.0f64} else {803.0}))<0.3
+            let a=mack_walk(path,leg.start-1)
+            let b=mack_walk(path,leg.start+1)
+            assert std.f64.abs(a.x-b.x)<0.005 && std.f64.abs(a.y-b.y)<0.005
+        }
+    }
+}
+
+test "Mack sampled bays do not overlap and moving cars never paint over them" {
+    let bays=mack_bays()
+    let seen=Vec.filled(290*232,false)
+    let lots=[0i32;3]
+    for b in bays {
+        assert b.lot>=0 && b.lot<3 && b.rank>=0 && b.rank<245
+        lots[b.lot.to_u64()]+=1
+        let a=if b.dx==0 {1i32} else {0}
+        for q in [(0i32,0i32),(b.dx,b.dy),(-b.dx,-b.dy),(a,1-a)] {
+            let x=b.x+q.0-3520
+            let y=b.y+q.1-418
+            assert x>=0 && x<290 && y>=0 && y<232
+            let k=(290*y+x).to_u64()
+            assert !seen[k]
+            seen[k]=true
+        }
+    }
+    assert bays.len()==219 && lots[0]==138 && lots[1]==35 && lots[2]==46
+    for i in 0i32..7 {
+        let east=i>=4
+        let id=i%4
+        let start=(if east {-882000i32} else {-890000})-75000*id
+        let end=(if east {6781000i32} else {7343000})+75000*id
+        assert mack_drive(east,id,start-1).alpha==0 && mack_drive(east,id,end+46000).alpha==0
+        let parked=mack_drive(east,id,0)
+        assert parked.lights==0 && parked.alpha==256 && parked.right==1.0 && parked.d==5.7
+        assert mack_drive(east,id,end+2500).reverse && mack_drive(east,id,end+15000).forward== -1.0
+        for base in [start,end] {
+            let old=mack_drive(east,id,base)
+            for step in 1i32..461 {
+                let car=mack_drive(east,id,base+step*100)
+                if car.alpha==0 {continue}
+                let a=car.s-old.s
+                let b=car.d-old.d
+                assert a*a+b*b<0.36
+                assert std.f64.abs(car.forward*car.forward+car.right*car.right-1.0)<0.0001
+                // A quarter turn in ten seconds, with twice the mean
+                // angular rate on entry, gives at most pi/100 per step.
+                assert std.f64.abs(car.forward-old.forward)<0.032 && std.f64.abs(car.right-old.right)<0.032
+                old=car
+                for offset in [(-2.0f64,0.6f64),(-0.9,1.2),(0.0,0.0),(0.0,1.4),(0.9,1.2),(2.0,0.6)] {
+                    let pt=mack_ride_pin(east,car,offset.0,offset.1)
+                    let x=std.f64.floor(pt.x).to_i32()-3520
+                    let y=std.f64.floor(pt.y).to_i32()-418
+                    assert x>=0 && x<289 && y>=0 && y<231
+                    for d in [0i32,1,290,291] {assert !seen[(y*290+x+d).to_u64()]}
+                }
+            }
+        }
+    }
+}
