@@ -157,7 +157,7 @@ fn lookout(lane:i32,w:Walk,ms:i64,d:VegasTime)->Walker {
 // original departure on both legs, including the local hour and the hotel
 // window that was lit when the party left. A change midway through an outing
 // cannot delete a traveller or create an orphaned return after a restart.
-@derive(Copy)
+@derive(Copy,Eq)
 struct Outing {
     tag:i32=0, size:i32=0, age:i64=0, home:bool=false
     trip:i64=0, dwell:i64=0, depart:i64=0, toward_show:bool=false
@@ -176,6 +176,28 @@ fn outing(lane:i32,w:Walk,ms:i64)->Outing {
         dwell:trip_dwell(m),depart:m.depart,toward_show:m.show>0}
     if m.size<2 {return o}
     walking_party(o,w,m.choice)
+}
+
+// Every decision in guest_memory is determined by this lane and its
+// departure slot, including empty bookings and the return six slots later.
+// Only the age changes within a slot. Its exact bounds also work when
+// the dial rewinds, skips a day or revisits the repeated Pacific hour.
+priv fn held_outing(lane:i32,w:Walk,ms:i64,mut recent:[Outing])->Outing {
+    if lane<3 {return Outing{}}
+    let i=(lane-3).to_u64()
+    if i>=recent.len() || ms<0 {return outing(lane,w,ms)}
+    let o=recent[i]
+    if o.trip>0 {
+        let slot=walk_slot(w)
+        let start=o.depart+(if o.home {6*slot} else {0})
+        if ms>=start && ms-start<slot {
+            o.age=ms-start
+            return o
+        }
+    }
+    let next=outing(lane,w,ms)
+    recent[i]=next
+    next
 }
 
 // Each entry is a conservative arc separation in booking pixels. Project
@@ -304,13 +326,18 @@ fn foreground_at(mut pixels:[u32],mut prev:[u64],mut tiles:u64,ms:i64,phase:i64,
     foreground_join(mut pixels,mut prev,mut tiles,ms,phase,d,pan_x,pan_y,sky,MotionJoin{})
 }
 fn foreground_join(mut pixels:[u32],mut prev:[u64],mut tiles:u64,ms:i64,phase:i64,d:VegasTime,pan_x:i32,pan_y:i32,sky:Conditions,join:MotionJoin) {
+    let empty=[Outing{};1]
+    scheduled_foreground(mut pixels,mut prev,mut tiles,ms,phase,d,pan_x,pan_y,sky,join,mut empty[..0])
+}
+fn scheduled_foreground(mut pixels:[u32],mut prev:[u64],mut tiles:u64,ms:i64,phase:i64,d:VegasTime,
+        pan_x:i32,pan_y:i32,sky:Conditions,join:MotionJoin,mut recent:[Outing]) {
     koval_walkers(mut pixels,mut prev,mut tiles,phase,d,pan_x,pan_y,join)
     twain_bikes(mut pixels,mut prev,mut tiles,phase,d.daylight,pan_x,pan_y,join)
     spray_marks(mut pixels,mut prev,mut tiles,ms,d,pan_x,pan_y,sky)
     let _=venue_walkers(mut pixels,mut prev,mut tiles,ms,d,pan_x,pan_y)
     for lane in 0i32..guest_lanes() {
         let w=footpath(lane)
-        let party=if lane<3 {Outing{}} else {outing(lane,w,phase)}
+        let party=held_outing(lane,w,phase,mut recent)
         let fade=lane>=3 && join.weight!=0
         let former=if fade {outing(lane,w,join.outgoing)} else {Outing{}}
         for k in 0i32..w.capacity {
