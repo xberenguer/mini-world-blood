@@ -256,6 +256,16 @@ Ten short routes around Wynn, Encore, Fashion Show, Treasure Island, Palazzo and
 
 The new paths passed 315 Linux tests and 307 portable tests. The shared and Linux renderers produced matching reference frames. Compared with the map merge, changes in the two City 1 proofs were confined to the north Strip.
 
+### South Strip venues and northern approach checkpoint
+
+The [ballpark](docs/BALLPARK.md) follows dated construction with a simulated delivery lane. The [UNLV courts](docs/MACK.md) have separate schedules, approaches and parking. The [airport](docs/AIRPORT.md) adds a modeled 19R arrival and monthly aircraft sizes. The full desktop route visits 20 stops. The new menu destinations bring Allegiant Stadium and Thomas & Mack into view directly. The original window controls and the desktop's click-through behavior remain separate.
+
+The combined sources passed `blood check`. Component runs passed nine guarded ballpark tests and matched 92 fresh redraws in 708 frames. The UNLV branch passed 839 Mac and 813 portable tests. KLAS matched 1,944 held frames, and the central renderer change matched 8,180 paired frames. The combined release, all 58 activity crops, Linux comparisons and the new menu still need full verification. Keep this branch in draft until those checks pass.
+
+Next, check the report of the desktop getting stuck at the right edge. Keep Finder clicks available. Give desktop users an explicit way to recenter or step the view, verify the menu in a packaged launch and test the ordinary window with all three maps. The current desktop runs the version through #53.
+
+Separate checkpoints await review. [Parked aircraft](https://github.com/xberenguer/mini-world-blood/commit/a592ab20789c840e639cad61c451a5cebef923d3) needs guest and integration tests. [Symphony Park](https://github.com/xberenguer/mini-world-blood/commit/7b7d0af583931ae7307eedcbb8c4514efce4076d) is a work in progress. [Held camera changes](https://github.com/xberenguer/mini-world-blood/commit/49ff5d7d67921b312e83826a3bcc58e419a15196) matched the preceding 17,280-frame tour but still need the final guarded, release and Linux checks. Keep large test suites sequential on memory-constrained hosts.
+
 ### Window launch and tour measurements
 
 A [Blood worker](src/macstartup.blood) can read the optional map while AppKit starts a regular Mac window. AppKit stays on the main thread. The first frame waits for both operations, including on a read error. Desktop launch and Linux keep the same sequence. Four paired offscreen starts measured median time to first raster of 434 ms before and 339 ms after. The [timing notes](docs/UPLOAD.md#resizable-window-startup) give the range of the comparison and the separate visible-window check.
