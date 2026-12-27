@@ -1,0 +1,141 @@
+namespace projector
+
+// These cars share the city paint and lamps. The new map distinguishes
+// individual carriageways so bodies fit a smaller, 2.6–3.1 sample lane
+// footprint. Clip every halo to the extension, even on half-sample pans.
+// Post-pan coordinates must never reach the central plate's roof masks.
+fn south_pixel(pan:Pan,x:i32,y:i32)->bool {
+    2*x+pan.x>=2760 || 2*y+pan.y>=1664
+}
+
+fn south_auto(mut out:[u32],pan:Pan,p:RoadPoint,car:SouthCar,day:i32,fade:i32)->bool {
+    let cx=std.f64.round(p.x*16.0).to_i32()-pan.x*8
+    let cy=std.f64.round(p.y*16.0).to_i32()-pan.y*8
+    if cx< -54 || cy< -54 || cx>=1284*16 || cy>=836*16 {return false}
+    if p.x<1376.0 && p.y<828.0 {return false}
+    let dx=std.f64.round(p.dx*16.0).to_i32()
+    let dy=std.f64.round(p.dy*16.0).to_i32()
+    let shape=car_shape(car.paint)
+    let roof=car_roof(car.paint,day)
+    let lamp=car_lamps(dy,day,car.brake)
+    let white=lamp.0*(500-day)/256
+    let ruby=lamp.1*(460-day/2)/256
+    let head=if car.paint%6==0 {0xd9ecffu32} else {0xffedc9}
+    let tail=rear_glass(car.brake,day)
+    let drew=false
+    let left=std.num.max(0,(cx-54)/16)
+    let right=std.num.min(1279,(cx+54)/16)
+    for y in std.num.max(0,(cy-54)/16)..=std.num.min(831,(cy+54)/16) {
+        let v=16*y-cy
+        let begin=if y*2+pan.y>=1664 {left} else {std.num.max(left,(2761-pan.x)/2)}
+        if begin>right {continue}
+        for x in begin..=right {
+            let u=16*x-cx
+            let a=(u*dx+v*dy)/16
+            let b=(v*dx-u*dy)/16
+            let side=b*b
+            let body=std.num.clamp(384-(a*a*(shape.0+1)+side*(shape.1+9))/8,0,248)
+            let nose=(a-15)*(a-15)+side
+            let back=(a+15)*(a+15)+side
+            if body==0 && nose>=1480 && back>=1320 {continue}
+            let i=(y*1280+x).to_u64()
+            let c=twilight(roof,out[i],(body*fade/256).to_u32())
+            if nose<1480 {
+                let beam=white*(1480-nose)/(1480+4*nose)
+                c=plus_light(c,head,beam*fade/256)
+            }
+            if back<1320 {
+                let brake=ruby*(1320-back)/(1320+4*back)
+                let red=brake*fade/256
+                c=twilight(0x492132,c,std.num.min(red,100).to_u32())
+                c=plus_light(c,tail,red)
+            }
+            out[i]=c
+            drew=true
+        }
+    }
+    drew
+}
+
+fn south_lamp(mut out:[u32],pan:Pan,p:RoadPoint,hue:u32,power:i32) {
+    let cx=std.f64.round(p.x*16.0).to_i32()-pan.x*8
+    let cy=std.f64.round(p.y*16.0).to_i32()-pan.y*8
+    if cx< -32 || cy< -32 || cx>=1282*16 || cy>=834*16 {return}
+    for y in std.num.max(0,(cy-32)/16)..=std.num.min(831,(cy+32)/16) {
+        for x in std.num.max(0,(cx-32)/16)..=std.num.min(1279,(cx+32)/16) {
+            if !south_pixel(pan,x,y) {continue}
+            let a=16*x-cx
+            let b=16*y-cy
+            let rr=a*a+b*b
+            if rr>=1024 {continue}
+            let i=(y*1280+x).to_u64()
+            let glow=power*(1024-rr)/(1024+5*rr)
+            out[i]=plus_light(twilight(0x252337,out[i],std.num.min(176,glow).to_u32()),hue,glow)
+        }
+    }
+}
+
+fn south_signal(phase:i32)->u32 {
+    if phase<SOUTH_GREEN {0x44ffad} else if phase<SOUTH_GREEN+4000 {0xffbf30} else {0xff3231}
+}
+
+// Current closures are on the calendar clock, even when the motion
+// clock is being accelerated. Las Vegas Blvd reopens south of Russell.
+// The existing northbound I-15 work zone starts at the Tropicana deck.
+@derive(Copy,Eq)
+enum SouthRestriction { Open, StripDiversion, I15Work }
+fn south_open(id:i32,metre:i32,restriction:SouthRestriction)->bool {
+    if restriction==.I15Work && id==SOUTH_I15_NB && metre>=3625 {return false}
+    if restriction!=.StripDiversion {return true}
+    if id==SOUTH_STRIP_SB {return metre>=2100}
+    if id==SOUTH_STRIP_NB {return metre<2425}
+    true
+}
+
+fn south_traffic(mut view:[u32],pan:Pan,selected:i64,motion:i64,t:VegasTime,pressure:(i32,i32))->i32 {
+    if !beyond_plate(pan) || view.len()!=1280*832 {return 0}
+    // During a held dial, the selected date can jump by many seconds
+    // per paint. Keep dispatch and signals on the same detail clock.
+    let clock=south_clock(motion,pressure)
+    let day=std.num.clamp(t.daylight,0,256)
+    let restriction=if party_closure(t) {SouthRestriction.StripDiversion} else {SouthRestriction.Open}
+    let work=overnight_work(selected)
+    let shift=work.origin!=0 && selected>=work.begin && selected<work.end
+    let cars=[SouthCar{};256]
+    let total=0i32
+    for id in 0i32..SOUTH_ROUTES {
+        let road=south_route(id)
+        if !south_in_frame(road,pan) {continue}
+        let demand=south_demand(road,clock)
+        for lane in 0i32..road.lanes {
+            let offset=south_offset(road,lane)
+            let route=if shift && lane==0 && id==SOUTH_I15_NB {SouthRestriction.I15Work} else {SouthRestriction.Open}
+            let n=south_lane(mut cars,road,lane,motion,demand)
+            for j in 0u64..n {
+                let car=cars[j]
+                let metre=car.metres.to_i32()
+                let rule=if id<=SOUTH_STRIP_NB && strip_diversion(t,car.paint) {SouthRestriction.StripDiversion} else {route}
+                if !south_open(id,metre,rule) {continue}
+                let fade=south_sight(road,lane,metre)
+                if fade<=0 {continue}
+                let p=south_point(road,car.metres,offset)
+                if south_auto(mut view,pan,p,car,day,fade) {total+=1}
+            }
+        }
+        let curb=south_offset(road,road.lanes-1)+4.25
+        for k in 0u64..road.stops {
+            let g=road.gates[k]
+            if !south_open(id,g.metre,restriction) {continue}
+            if south_sight(road,road.lanes-1,g.metre)==0 {continue}
+            let pin=south_point(road,g.metre.to_f64(),curb)
+            south_lamp(mut view,pan,pin,south_signal(south_phase(motion,g)),290-day/3)
+        }
+        if id==SOUTH_I15_NB && shift {
+            for k in 0i32..21 {
+                let p=south_point(road,(3680+k*35).to_f64(),south_offset(road,0))
+                south_lamp(mut view,pan,p,0xffaa24,170-day/5)
+            }
+        }
+    }
+    total
+}

@@ -1,0 +1,260 @@
+namespace projector
+
+test "South road surveys keep distance, signed travel order and mapped signal positions" {
+    for id in 0i32..SOUTH_ROUTES {
+        let r=south_route(id)
+        assert r.id==id && r.length>=2500 && r.size>=2
+        assert r.lanes>=1 && r.lanes<=3 && r.peak>3500 && r.peak<=9600
+        assert r.path[0].metre==0 && r.path[r.size-1].metre==r.length
+        for i in 1u64..r.size {
+            let a=r.path[i-1]
+            let b=r.path[i]
+            assert b.metre>a.metre
+            let dist=std.f64.sqrt((b.x-a.x)*(b.x-a.x)+(b.y-a.y)*(b.y-a.y))
+            let scale=dist/(b.metre-a.metre).to_f64()
+            assert scale>0.23 && scale<0.46
+        }
+        for i in 0u64..r.stops {
+            let gate=r.gates[i]
+            assert gate.metre>0 && gate.metre<r.length
+            assert gate.start>=0 && gate.start<144000
+            if i>0 {assert gate.metre-r.gates[i-1].metre>=100}
+        }
+        for i in 0u64..r.covers {
+            let d=r.decks[i]
+            assert d.lane>=0 && d.lane<r.lanes
+            assert d.first>0 && d.last>d.first && d.last<r.length
+            assert south_sight(r,d.lane,d.first)==0 && south_sight(r,d.lane,d.last)==0
+        }
+    }
+    let sb=south_route(SOUTH_STRIP_SB)
+    let nb=south_route(SOUTH_STRIP_NB)
+    let south=south_point(sb,1216.0,0.0)
+    let north=south_point(nb,3264.0,0.0)
+    // Opposite Mandalay Bay stop lines, not a shared centre stripe.
+    assert std.f64.abs(south.x-1428.9)<0.5 && std.f64.abs(south.y-958.7)<0.5
+    assert std.f64.abs(north.x-1450.9)<0.5 && std.f64.abs(north.y-965.2)<0.5
+    assert south.dx>0.0 && south.dy>0.0 && north.dx<0.0 && north.dy<0.0
+    let east=south_point(south_route(SOUTH_TROP_EAST_EB),2055.0,0.0)
+    assert std.f64.abs(east.x-1793.9)<0.6 && std.f64.abs(east.y-419.1)<0.6
+    assert east.dx>0.0 && east.dy<0.0
+}
+
+test "South road lanes remain on the driver's right across curves and ramps" {
+    for id in 0i32..SOUTH_ROUTES {
+        let r=south_route(id)
+        for m in 1i32..r.length {
+            let a=south_point(r,m.to_f64(),0.0)
+            let b=south_point(r,m.to_f64(),1.0)
+            assert a.dx*(b.y-a.y)-a.dy*(b.x-a.x)>0.21
+            if r.lanes==1 {continue}
+            let c=south_point(r,m.to_f64(),south_offset(r,0))
+            let d=south_point(r,m.to_f64(),south_offset(r,1))
+            let spacing=(d.y-c.y)*a.dx-(d.x-c.x)*a.dy
+            assert spacing>1.4 && spacing<3.0
+        }
+    }
+    let i15=south_route(SOUTH_I15_NB)
+    assert south_sight(i15,1,3630)==0
+    assert south_sight(i15,1,3680)==256
+    assert !south_in_frame(i15,south_pan(PAN_EAST,0))
+}
+
+test "South road signal queues stop before the line then launch in order without red incursions" {
+    let gate=SouthGate{metre:190,start:0}
+    let speed=13000
+    let gap=10700000/speed
+    for k in 0i32..720 {
+        let tick=k*100
+        let at=132000i64+tick.to_i64()
+        // Both drivers would reach the signal before green.
+        let a=south_release(at,gate,-tick,SignalStop{crossing: -4000000},-4000000,23,gap,speed)
+        let b=south_release(at,gate,7000-tick,a,-4000000,23,gap,speed)
+        assert b.crossing-a.crossing==SOUTH_HEADWAY && b.rank==1
+        let leader=tick-a.lost
+        let second=tick-7000-b.lost
+        assert leader-second>=gap-1
+        if tick>=3000 && tick<12000 {assert leader==0 && a.brake==256}
+        if tick>=9200 && tick<12000 {assert second== -gap && b.brake==256}
+        if tick>=18000 {assert leader>0 && second>0 && a.brake==0 && b.brake==0}
+    }
+}
+
+test "South road local counts vary by hour, direction and arena attendance" {
+    let am=1798128000000i64
+    let morning=south_clock(am,(0,0))
+    let quiet=south_clock(am-4*3600000,(0,0))
+    let arrival=south_clock(am,(256,0))
+    let exit=south_clock(am,(0,256))
+    let freeway=south_route(SOUTH_I15_NB)
+    let strip=south_route(SOUTH_STRIP_NB)
+    let frank=south_route(SOUTH_SINATRA_NB)
+    assert south_demand(freeway,morning).current>south_demand(freeway,quiet).current
+    assert south_demand(strip,arrival).current>south_demand(strip,exit).current
+    assert south_demand(frank,arrival).current>south_demand(frank,morning).current
+    assert south_demand(south_route(SOUTH_SINATRA_SB),exit).current>south_demand(south_route(SOUTH_SINATRA_SB),arrival).current
+    assert south_surge(SOUTH_KLAS_IN,arrival)==0
+    let a=[SouthCar{};256]
+    let b=[SouthCar{};256]
+    let n=south_lane(mut a,freeway,0,am,south_demand(freeway,morning))
+    let m=south_lane(mut b,freeway,0,am,south_demand(freeway,quiet))
+    assert n>m && n>12
+    for i in 1u64..n {assert a[i-1].metres>a[i].metres+10.0}
+}
+
+test "South road saturated waves stay ordered through short blocks with no red crossings" {
+    let full=SouthDemand{before:10000,current:10000,after:10000,elapsed:0}
+    let current=[SouthCar{};256]
+    let last=[SouthCar{};256]
+    let start=1798358400000i64
+    let observed=0i32
+    let crossings=0i32
+    let stopped=0i32
+    for id in 0i32..SOUTH_ROUTES {
+        let road=south_route(id)
+        for lane in 0i32..road.lanes {
+            let speed=south_speed(road,lane).to_f64()/1000.0
+            let n=south_lane(mut last,road,lane,start,full)
+            for tick in 1i64..=144 {
+                let now=start+tick*1000
+                let count=south_lane(mut current,road,lane,now,full)
+                assert count>0 && count<current.len()
+                let k=0u64
+                for i in 0u64..count {
+                    let b=current[i]
+                    if i>0 {assert current[i-1].metres-b.metres>10.6}
+                    while k<n && last[k].ticket<b.ticket {k+=1}
+                    if k==n || last[k].ticket!=b.ticket {
+                        assert b.metres<=speed+0.01
+                        continue
+                    }
+                    let a=last[k]
+                    assert a.paint==b.paint && b.metres>=a.metres && b.metres<=a.metres+speed+0.02
+                    if a.metres==b.metres {stopped+=1}
+                    observed+=1
+                    for j in 0u64..road.stops {
+                        let gate=road.gates[j]
+                        let line=(gate.metre-3).to_f64()
+                        if a.metres<=line && b.metres>line {
+                            // Allow one sample of uncertainty at the amber edge.
+                            assert south_phase(now,gate)<SOUTH_GREEN+5000
+                            crossings+=1
+                        }
+                    }
+                }
+                for j in 0u64..count {last[j]=current[j]}
+                n=count
+            }
+        }
+    }
+    assert observed>150000 && stopped>10000 && crossings>2000
+}
+
+test "South road perpendicular phases at Russell and both airport approaches leave clearance" {
+    let strip=south_route(SOUTH_STRIP_SB)
+    let russell=south_route(SOUTH_RUSSELL_EB)
+    let trop=south_route(SOUTH_TROP_EAST_EB)
+    let west=south_route(SOUTH_TROP_EAST_WB)
+    let arrive=south_route(SOUTH_KLAS_IN)
+    let depart=south_route(SOUTH_KLAS_OUT)
+    let pair=[strip.gates[4],russell.gates[6],trop.gates[3],arrive.gates[3],
+        west.gates[5],arrive.gates[3],trop.gates[4],depart.gates[0],west.gates[4],depart.gates[0]]
+    for k in 0u64..5 {
+        let clear=0i32
+        for second in 0i64..144 {
+            let a=south_phase(1000*second,pair[2*k])
+            let b=south_phase(1000*second,pair[2*k+1])
+            assert a>=SOUTH_GREEN+4000 || b>=SOUTH_GREEN+4000
+            if a>=SOUTH_GREEN+4000 && b>=SOUTH_GREEN+4000 {clear+=1}
+        }
+        assert clear==14
+    }
+}
+
+test "South road turnback and overnight work leave unaffected approaches open" {
+    assert !south_open(SOUTH_STRIP_SB,810,.StripDiversion)
+    assert south_open(SOUTH_STRIP_SB,2700,.StripDiversion)
+    assert !south_open(SOUTH_STRIP_NB,2500,.StripDiversion)
+    assert south_open(SOUTH_STRIP_NB,2400,.StripDiversion)
+    assert !south_open(SOUTH_I15_NB,3750,.I15Work)
+    assert south_open(SOUTH_I15_SB,3750,.I15Work)
+    assert south_open(SOUTH_I15_NB,3100,.I15Work)
+    assert south_open(SOUTH_KLAS_IN,1320,.StripDiversion)
+    assert south_open(SOUTH_KLAS_OUT,1320,.StripDiversion)
+}
+
+test "South road pixels translate by camera delta, spare the old plate and restart identically" {
+    let a=Vec.filled(1280*832,0x222331u32)
+    let b=Vec.filled(1280*832,0x222331u32)
+    let now=1798428600000i64
+    let t=vegas_date(now)
+    let p=south_pan(1741,1405)
+    let q=south_pan(1743,1407)
+    assert south_traffic(mut a,south_pan(0,0),now,now,t,(0,0))==0
+    assert south_traffic(mut a,p,now,now,t,(0,0))>180
+    let _=south_traffic(mut b,q,now,now,t,(0,0))
+    let painted=0i32
+    for y in 0i32..831 {
+        for x in 0i32..1279 {
+            let j=(1280*y+x).to_u64()
+            assert a[j+1281]==b[j]
+            if b[j]==0x222331 {continue}
+            assert south_pixel(q,x,y)
+            painted+=1
+        }
+    }
+    assert painted>2500
+    for c in mut b {c=0x222331}
+    // During a dial hold, advancing only the calendar must not reroll
+    // queues. Identical light, pressure and road closures in both views.
+    let _=south_traffic(mut b,p,now+90000,now,t,(0,0))
+    for j in 0u64..a.len() {assert a[j]==b[j];b[j]=0x222331}
+    let _=south_traffic(mut b,p,now,now+2000,t,(0,0))
+    let diff=0i32
+    for j in 0u64..a.len() {if a[j]!=b[j] {diff+=1};b[j]=0x222331}
+    assert diff>3500
+    let _=south_traffic(mut b,p,now,now,t,(0,0))
+    for j in 0u64..a.len() {assert a[j]==b[j]}
+}
+
+test "South road glows and half-visible cars clip at all four raster edges" {
+    let out=Vec.filled(1280*832,0u32)
+    let pan=south_pan(PAN_EAST,PAN_SOUTH)
+    let car=SouthCar{paint:835,brake:256}
+    let hits=0i32
+    for x in [-3.0f64,-0.5,0.0,1.0,1278.0,1279.0,1279.5,1282.0] {
+        for y in [-3.0f64,-0.5,0.0,1.0,830.0,831.0,831.5,834.0] {
+            let p=RoadPoint{x:x+pan.x.to_f64()/2.0,y:y+pan.y.to_f64()/2.0,dx:0.8,dy: -0.6}
+            if south_auto(mut out,pan,p,car,0,256) {hits+=1}
+            south_lamp(mut out,pan,p,0xff3333,250)
+        }
+    }
+    assert hits>=36 && out[0]!=0 && out[out.len()-1]!=0
+    assert out[1280*417+640]==0
+}
+
+test "South road admissions follow the dispatch hour through midnight and daylight saving time" {
+    // Ordinary midnight, spring's missing hour and autumn's repeated
+    // hour. Crossing the next count centre must not change an existing
+    // ticket's interpolated probability.
+    for anchor in [1798360200000i64,1772965800000,1793521800000,1793525400000] {
+        let a=south_clock(anchor-100,(0,0))
+        let b=south_clock(anchor+100,(0,0))
+        for id in 0i32..SOUTH_ROUTES {
+            let road=south_route(id)
+            let x=south_demand(road,a)
+            let y=south_demand(road,b)
+            for age in [1000i32,125089,600001,1100520] {
+                assert south_chance(x,age)==south_chance(y,age+200)
+            }
+        }
+    }
+    let moment=1798942500000i64
+    let clear=south_clock(moment,(0,0))
+    let game=south_clock(moment,(256,0))
+    let road=south_route(SOUTH_SINATRA_NB)
+    let cars=[SouthCar{};256]
+    let normal=south_lane(mut cars,road,0,moment,south_demand(road,clear))
+    let busy=south_lane(mut cars,road,0,moment,south_demand(road,game))
+    assert busy>normal && normal>0
+}

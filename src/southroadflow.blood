@@ -1,0 +1,159 @@
+namespace projector
+
+// The motion clock drives local demand, dispatch and traffic lights.
+// Each lane can be reconstructed directly at any instant after a
+// clock change or wake, with no dependency on the previous frame.
+struct SouthClock {
+    before:VegasTime,current:VegasTime,after:VegasTime
+    elapsed:i32,ingress:i32,egress:i32
+}
+fn south_clock(phase:i64,pressure:(i32,i32))->SouthClock {
+    // Counts are centred on the local half hour. Use actual UTC hours
+    // either side so the repeated and missing hours stay in order.
+    let elapsed=((phase+1800000)%3600000).to_i32()
+    let anchor=phase-elapsed.to_i64()
+    SouthClock{before:vegas_date(anchor-3600000),current:vegas_date(anchor),after:vegas_date(anchor+3600000),
+        elapsed:elapsed,ingress:std.num.clamp(pressure.0,0,256),egress:std.num.clamp(pressure.1,0,256)}
+}
+
+@derive(Copy)
+struct SouthDemand {before:i32,current:i32,after:i32,elapsed:i32}
+
+// Two-way daily counts and one-way hourly profiles are kept separate.
+// Approaching and leaving a game have different effects on the same road.
+fn south_surge(id:i32,c:SouthClock)->i32 {
+    let arrive=c.ingress
+    let leave=c.egress
+    let inbound=id==SOUTH_STRIP_NB || id==SOUTH_TROP_WEST_EB ||
+        id==SOUTH_TROP_EAST_WB || id==SOUTH_SINATRA_NB
+    if !inbound {arrive=c.egress;leave=c.ingress}
+    if id==SOUTH_SINATRA_SB || id==SOUTH_SINATRA_NB {return (arrive*3200+leave*1000)/256}
+    if id>=SOUTH_TROP_WEST_EB && id<=SOUTH_TROP_EAST_WB {return (arrive*2350+leave*430)/256}
+    if id<=SOUTH_STRIP_NB {return (arrive*1550+leave*340)/256}
+    if id<=SOUTH_I15_NB {return (arrive*650+leave*300)/256}
+    0
+}
+fn south_rate(r:SouthRoad,t:VegasTime,surge:i32)->i32 {
+    let relative=measured_flow(r.profile/2,r.profile%2==1,t.hour,t.weekday)
+    std.num.clamp(r.peak*relative/95+surge,0,10000)
+}
+fn south_demand(r:SouthRoad,c:SouthClock)->SouthDemand {
+    let surge=south_surge(r.id,c)
+    SouthDemand{before:south_rate(r,c.before,surge),current:south_rate(r,c.current,surge),
+        after:south_rate(r,c.after,surge),elapsed:c.elapsed}
+}
+fn south_chance(d:SouthDemand,age:i32)->i32 {
+    let delta=d.elapsed-age
+    let away=if delta<0 {d.current-d.before} else {d.after-d.current}
+    // Round once after interpolation, including across the half-hour
+    // boundary where the same departure changes its anchor.
+    ((d.current.to_i64()*3600000+delta.to_i64()*away.to_i64())/3600000).to_i32()
+}
+
+const SOUTH_CYCLE:i32=144000
+const SOUTH_GREEN:i32=61000
+const SOUTH_HEADWAY:i32=2150
+
+fn south_phase(at:i64,g:SouthGate)->i32 {
+    let phase=(at%SOUTH_CYCLE.to_i64()).to_i32()-g.start
+    (phase+2*SOUTH_CYCLE)%SOUTH_CYCLE
+}
+fn south_wait(at:i64,g:SouthGate)->i32 {
+    let phase=south_phase(at,g)
+    if phase<SOUTH_GREEN {0} else {SOUTH_CYCLE-phase}
+}
+fn south_speed(road:SouthRoad,lane:i32)->i32 {
+    if road.lanes==3 {return road.speed+(1-lane)*2400}
+    if road.lanes==2 {return road.speed+if lane==0 {400} else {-400}}
+    road.speed
+}
+fn south_duration(metres:i32,speed:i32)->i32 {
+    (metres.to_i64()*1000000/speed.to_i64()).to_i32()
+}
+
+// Reserve the next open stop-line slot no earlier than the preceding
+// driver's clearance. A head car starts to accelerate at green. Queue
+// members start progressively later and approach their own stopping bay.
+fn south_release(now:i64,g:SouthGate,arrival:i32,prior:SignalStop,space:i32,limit:i32,gap:i32,speed:i32)->SignalStop {
+    let ready=std.num.max(space,std.num.max(arrival,prior.crossing+SOUTH_HEADWAY))
+    let launch=ready+south_wait(now+ready.to_i64(),g)
+    let hold=launch-arrival
+    if hold==0 {return SignalStop{crossing:arrival}}
+    let rank=if launch==prior.crossing+SOUTH_HEADWAY {std.num.min(limit,prior.rank+1)} else {0}
+    let reach=arrival-rank*gap
+    // Half-widths of the velocity ramps. A full stop from 13 m/s
+    // takes about five seconds and the launch takes nearly six.
+    let ramp=std.num.min(speed/5,hold/2)
+    let roll=std.num.min(speed/4,hold/2)
+    let extra=if rank==0 {roll} else {0}
+    let lost=auto_ramp(-reach,ramp)-auto_ramp(-reach-hold-extra,roll)
+    SignalStop{crossing:launch+extra,rank:rank,lost:lost,brake:pedal_light(reach,hold,extra,ramp,roll)}
+}
+
+@derive(Copy)
+struct SouthCar {ticket:i64=0,metres:f64=0.0,paint:i32=0,brake:i32=0}
+
+// Evaluate a bounded set of candidate entries in travel order. The
+// per-gate circular buffer reserves downstream space before a car can
+// enter a short block, including the two closely spaced I-15 ramps.
+// The finite horizon includes a full warm-up cycle for earlier queues.
+fn south_lane(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:SouthDemand)->u64 {
+    if lane<0 || lane>=road.lanes {return 0}
+    let speed=south_speed(road,lane)
+    let duration=south_duration(road.length,speed)
+    let gap=10700000/speed
+    let span=if road.stops>0 {(road.stops.to_i32()+2)*SOUTH_CYCLE} else {0}
+    let horizon=duration+span+road.slot
+    let line=[0i32;10]
+    let storage=[24i32;10]
+    let previous=[SignalStop{crossing: -4000000};10]
+    let space=[-4000000i32;240]
+    for i in 0u64..road.stops {
+        // The centre stops three metres short of the surveyed line.
+        line[i]=south_duration(road.gates[i].metre-3,speed)
+        if i>0 {
+            let block=road.gates[i].metre-road.gates[i-1].metre
+            storage[i]=std.num.clamp((block-56)*10/107,1,24)
+        }
+    }
+    let ordinal=0i32
+    let front=duration+2*span+60000
+    let pedal=0i32
+    let stream=400+road.id*4+lane
+    let slot=road.slot.to_i64()
+    let clock=motion+86400000-auto_seed(4197,stream).to_i64()%slot
+    let last=clock/slot
+    let first=last-(horizon/road.slot+2).to_i64()
+    let count=0u64
+    for ticket in first..=last {
+        let random=auto_seed(ticket,stream)
+        let age=(clock-ticket*slot).to_i32()-random%(road.slot/3)
+        if age<0 || age>horizon || random/100>=south_chance(demand,age) {continue}
+        let travel=age
+        let delay=0i32
+        let brake=0i32
+        for i in 0u64..road.stops {
+            let arrival=line[i]+delay-age
+            // At most 24 slots enter per arterial cycle. Larger blocks
+            // already fit the entire wave. A fixed reservation count
+            // there would throttle long stretches of free-flow traffic.
+            let open=if i+1<road.stops && storage[i+1]<24 {space[(i+1)*24+(ordinal%storage[i+1]).to_u64()]} else {-4000000i32}
+            let stop=south_release(motion,road.gates[i],arrival,previous[i],open,storage[i]-1,gap,speed)
+            space[i*24+(ordinal%storage[i]).to_u64()]=stop.crossing
+            previous[i]=stop
+            travel-=stop.lost
+            delay+=stop.crossing-arrival
+            brake=std.num.max(brake,stop.brake)
+        }
+        ordinal+=1
+        let safe=follow_gap(travel,brake,front-gap,pedal)
+        front=safe.0
+        pedal=safe.1
+        if front<0 || front>=duration {continue}
+        if count>=cars.len() {break}
+        cars[count]=SouthCar{ticket:ticket,metres:front.to_f64()*speed.to_f64()/1000000.0,
+            paint:auto_seed(ticket,stream+159)/100,brake:pedal}
+        count+=1
+    }
+    count
+}
