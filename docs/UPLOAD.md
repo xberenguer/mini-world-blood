@@ -47,7 +47,20 @@ Two separate Apple silicon release builds compared the upload functions at `2414
 | North Strip to Fremont | 240 | 2920 | 2643 | 2081 | 1933 |
 | Center to Tropicana at sunset | 240 | 3104 | 2893 | 2054 | 1891 |
 
-Separate readbacks checked every byte of both surfaces against the renderer with opaque alpha. All 2,496 frames across 24 cases matched on the original map and again with Downtown traffic, including the New Year event. A further 1,120 updates exercised 70 pool restarts and 70 forced copy fallbacks. All 1,050 returned surfaces matched, including the first update after each fallback. The next check is to compare `--steady-window` and `--steady-trip` on the same display with the compositor active.
+Separate readbacks checked every byte of both surfaces against the renderer with opaque alpha. All 2,496 frames across 24 cases matched on the original map and again with Downtown traffic, including the New Year event. A further 1,120 updates exercised 70 pool restarts and 70 forced copy fallbacks. All 1,050 returned surfaces matched, including the first update after each fallback.
+
+### Paired AppKit runs
+
+A second comparison kept the scene at `3e42f9a` and varied only the host upload path. We ran each sustained mode with the compositor active, first old then new and then new before old. Each trial used 600 measured submissions at 1280 × 832, 1×. These are process CPU times in µs per update. Upload includes packing and the transaction. Total includes rendering and the rest of the process.
+
+| Mode | Pass | Old upload | New upload | Old total | New total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Center, 60 Hz | 1 | 873 | 452 | 4075 | 3081 |
+| Center, 60 Hz | 2 | 652 | 642 | 3240 | 3814 |
+| Southern trip, 30 Hz | 1 | 1304 | 1037 | 7107 | 6230 |
+| Southern trip, 30 Hz | 2 | 1523 | 964 | 7449 | 5790 |
+
+All eight runs kept one backing size with zero fallback copies and zero gaps by the rule above. Trip upload CPU fell by 20% and 37% in the two passes. In the second center run, upload CPU changed little and drawing the same scene took longer. The machine was shared. A sustained workload on an otherwise idle Mac and verification on a physical Retina display would clarify how much of the change reaches the full application.
 
 ### Initial comparison
 
