@@ -17,6 +17,21 @@ The sustained runs skip 30 warm-up submissions. The first measured simulation st
 
 Process CPU includes the host loop and excludes WindowServer. Upload includes packing, the transaction and the flush. A gap means consecutive completed submissions took over 1.5 nominal periods. Core Animation can still hold an image after submission. These timings cannot establish physical scanout times.
 
+### Reading the window check
+
+`--window-check` buffers one row per submission and writes all 96 rows to stderr after measuring the run. Each `Window frame` row starts with its frame number and elapsed interval in microseconds. Row 1 starts at the loop timer and ends with the first submission. Only intervals from row 2 onward count toward the worst gap. Row 2 includes the initial window show. Rows 25, 49 and 73 include the three scripted resize calls, which follow submissions 24, 48 and 72.
+
+| Columns | Wall time included |
+| --- | --- |
+| `show`, `resize` | Time inside the initial AppKit show or the preceding size request |
+| `poll`, `dispatch` | Waiting for events or a deadline, then handling events and checking the window, accumulated across early wakes |
+| `draw` | Scene, raster and backing checks, including any draw with no submission |
+| `proof` | Snapshot of the first raster before submission, then RGB comparisons until the first visible change |
+| `pack`, `transaction` | Preparing the surface or fallback image, then handing it to the layer and flushing the transaction |
+| `other` | Remaining interval time, including loop bookkeeping and autorelease pool drains |
+
+The final two columns count transferred KiB and fallback copies in that interval. Each duration is rounded down independently to whole microseconds. The summary excludes the test's pixel comparison from both draw and upload. Check the rows around a long gap before attributing it to resizing. The timing table runs only in this diagnostic mode.
+
 ## Ownership and correctness
 
 [macimage.blood](../src/macimage.blood) allocates up to three private BGRA surfaces on demand. The full pool holds 48.75 MiB of pixels and 5,712 bytes of damage masks, excluding system bookkeeping. Each slot tracks 238 rows of 64 bits. Each bit spans eight glyphs, including any foreground paint or erasure.
