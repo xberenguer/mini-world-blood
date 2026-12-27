@@ -256,6 +256,18 @@ Ten short routes around Wynn, Encore, Fashion Show, Treasure Island, Palazzo and
 
 The new paths passed 315 Linux tests and 307 portable tests. The shared and Linux renderers produced matching reference frames. Compared with the map merge, changes in the two City 1 proofs were confined to the north Strip.
 
+### Window launch and tour measurements
+
+A [Blood worker](src/macstartup.blood) can read the optional map while AppKit starts a regular Mac window. AppKit stays on the main thread. The first frame waits for both operations, including on a read error. Desktop launch and Linux keep the same sequence. Four paired offscreen starts measured median time to first raster of 434 ms before and 339 ms after. The [timing notes](docs/UPLOAD.md#resizable-window-startup) give the range of the comparison and the separate visible-window check.
+
+Release `abec5e8` passed 856 tests on macOS and 851 on ARM64 Linux. The portable runner first caught a new AppKit reference in the timing checks. It now leaves the host code out and passes 826 tests plus all four image hashes. The hosts matched three map bakes, 89 image comparisons and two more with the RTC calendar. Both ran 354 complete redraws, 92,955 Deuce trips and 1,022,562 crossing scenarios.
+
+Two launches of the inactive Mac check each animated 96 submissions and three resizes across four sizes. Time through ordering was 1.76 and 1.72 seconds with all three maps and an empty timetable. Three gaps exceeded 25 ms on the first run and one on the second, with a maximum of 37.08 ms. Both windows stayed behind normal apps with restoration off. Headless Sway passed pointer timing, single ownership, restart and map fallback. The valley check reported 359 presentations at 22.77 fps with zero discards. Native Linux GPU speed remains unmeasured.
+
+The first packaged check stalled after AppKit hid the bundle. The revised diagnostic stays visible and inactive during that notification. Release `6628b51` passed 857 Mac, 852 Linux and 826 portable tests. All 91 image comparisons and three bakes matched. A separate CLI restart then stopped on a queued activation event. The diagnostic now withholds that event and still checks actual focus and visibility. On `0a71d8d` seven focused guarded tests and six alternating launches passed, three CLI and three packaged with RTC. Each animated 96 submissions at four backing sizes. One event was withheld, three buffer copies fell back and twelve gaps exceeded 25 ms, worst 136.48 ms on a shared host. Full suites and the guest pointer runs remain to repeat after this last diagnostic-only change.
+
+The previous live 18-stop desktop loop ran for 576 seconds and used 98.12 process CPU seconds, averaging 17.03% of one core at the 30 Hz target. Issue #6 still needs a sustained 60 Hz measurement and lower cost per frame in the normal window. Check interactive resize and foreground activation separately from the inactive diagnostic.
+
 ### Seasonal stops and pedestrian work
 
 The [Fontainebleau deck](docs/OASIS.md) has swimmers and 15 scheduled cinema evenings in summer, then skating and a winter viewing party. The [Henderson garden](docs/GARDEN.md) follows the holiday calendar, 38 listed performances and one dated evening with artificial snow. The model uses light on seats and paths. It contains no films, music or source art.
