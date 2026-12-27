@@ -27,9 +27,17 @@ The combined build passed 318 Linux tests and 309 portable tests. The new map co
 
 The [second map revision](https://github.com/xberenguer/mini-world-blood/commit/6144988f3167356f7504887561fda39074493783) passed 303 native tests on each platform and 296 shared tests. Its macOS checks exercised resizing and the detached menu. The subsequent integration keeps its three-channel twilight on both sides of each join. An independent per-channel calculation now checks all sampled pixels at sunset. The return-trip test checks every output pixel after moving the camera, scrolling and returning to live time.
 
+### Parallel macOS and Linux verification
+
+[The map follow-up](https://github.com/xberenguer/mini-world-blood/pull/8) uses the same three-channel sky on either side of the original image. An independent scalar check verifies all samples in 24 views. The [round trip test](src/southtests.blood) checks every pixel on return to the original district across a clock hold, release and reset.
+
+The [parallel build](https://github.com/xberenguer/mini-world-blood/commit/240561145e9acae195244ae6aba817e95a111f6a) passed 316 tests on both ARM64 hosts with the north Strip changes from 254f1b1. Independent preparations, 12 southern RGB images and both center proofs matched byte for byte. The portable suite passed 308 tests, four fixed proofs and two 56-frame motion runs. The Mac presented 96 updates at four sizes twice, passed all LV menu actions, and changed 180/180 city frames. Eleven city frames exceeded 16.67 ms during concurrent builds. A separate local test sent AppKit key events directly through the focused window handler and verified both holds, both releases and live reset. Physical backing was 1×. Coordinate tests covered 1× and 2×.
+
+Headless Sway accepted a corner click, drag, clock hold, release and live reset. A temporary private history rejected a second writer and restored the camera at (+2560, +1408) on restart. No personal history was read or saved.
+
 ### Next checks
 
-1. Check the combined build on macOS at both screen scales, including window resizing, sustained arrow holds, live reset, the camera menu and the airport view.
+1. Run the merged menu and window tests on macOS, including a physical 2× display. Record display cadence separately from renderer and upload costs.
 2. [Airport operations](https://github.com/xberenguer/mini-world-blood/issues/3) need continuous aircraft identity through landing and taxi, with test cases for missing and stale reports.
 3. [Venue crowds](https://github.com/xberenguer/mini-world-blood/issues/5) need a verified event time, an arrival route, parking, a departure queue and quiet-day and midnight checks.
 4. [Performance](https://github.com/xberenguer/mini-world-blood/issues/6) needs matched frames for the center, pan limits, traffic, twilight and fountains. Measure projection, scene and presentation costs independently and compare pixels and state.
