@@ -48,6 +48,12 @@ The integration with `51e369c` passed 467 Mac, 463 Linux and 450 portable tests.
 
 The join now follows local changes in the ground instead of cutting a straight line across the city. Both hosts use the same path at every hour. We checked 24 map views across noon, sunset and night, camera limits in eight directions and a restart at the airport. The white roof on Trump Tower stays visible at night. A planned Linux update can carry a preview through a single restart. A normal launch still follows Las Vegas time.
 
+### Camera input during slow frames
+
+[Pointer timing](DEVELOPMENT.md#pointer-timing) now uses native press and release timestamps. One busy Linux session had turned a short press into a hold. On the corrected build, headless Sway reported a 122 ms click to (320, 224), a drag to (2560, 1408) and the same camera on restart. Deliberately suspending the test client across a release and then an entire hold produced a 128 ms click and a 259 ms hold with the expected 99-pixel displacement.
+
+Tests on `2137a20` passed on the Mac (504, two Linux-only skips), Debian (501, five Mac-only skips) and the portable runner (484). Both native hosts matched 26 fixed images. Next, compare event timestamps under a variable physical display refresh rate.
+
 ### Walking parties and flights
 
 Hotel guests now share a walking pace and leave space for each other on bends. Their first departure and final room arrival are unchanged. The two center reference frames changed by 778 and 361 pixels with City 1. Every difference was inside the old or new footprints of a walking party.
