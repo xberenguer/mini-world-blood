@@ -20,15 +20,20 @@ fn settled_bits(bits:u64,pan:i32)->u64 {
 // ceil((a+b)/2) per channel, ignoring alpha. Equivalent to twilight at
 // 128 but without multiplying or relying on overflow. The per-channel
 // subtrahend never exceeds the OR, so no borrow can cross a channel.
+@overflow(wrap)
 fn camera_half(a:u32,b:u32)->u32 {
     ((a|b)&0xffffff)-(((a^b)&0xfefefe)>>1)
 }
 
 // Compare the prior, projected camera sample, not just the input. Small
 // changes can cancel each other after the half-sample blend.
+@overflow(wrap)
 fn settled_span(mut dst:[u32],to:u64,src:[u32],at:u64,odd:bool)->u32 {
     let diff=0u32
     if odd {
+        // Twenty overlapping pairs require exactly 21 source samples.
+        // A short span must signal damage without partially updating dst.
+        if at>src.len() || to>dst.len() || src.len()-at<21 || dst.len()-to<20 {return 1}
         for j in 0u64..20 {
             let c=camera_half(src[at+j],src[at+j+1])
             diff=diff|(dst[to+j]^c)
@@ -116,4 +121,20 @@ fn settled_project(mut out:[u32],world:[u32],base:[u32],sides:[u32],mut prev:[u6
         let _=project_rows(mut out,p.source,mut prev,mut tiles,rows)
     }
     seen
+}
+
+test "Half-sample camera spans reject short and wrapped offsets before writing" {
+    let src=[0x81376491u32;22]
+    let dst=[0x7f5a2199u32;21]
+    src[21]=0xffcefbed
+    for bad in [2u64,21,22,23,0xffffffffffffffffu64] {
+        assert settled_span(mut dst,1,src,bad,true)!=0
+        assert settled_span(mut dst,bad,src,1,true)!=0
+        for c in dst {assert c==0x7f5a2199}
+    }
+    // One sample of padding on the left, none remaining on the right.
+    assert settled_span(mut dst,1,src,1,true)!=0
+    assert dst[0]==0x7f5a2199
+    for j in 1u64..21 {assert dst[j]==twilight(src[j],src[j+1],128)}
+    assert settled_span(mut dst,1,src,1,true)==0
 }
