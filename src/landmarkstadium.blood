@@ -1,0 +1,103 @@
+namespace projector
+
+// At the stadium the ground centre is (1265.7,1199.2). A roughly 61 m
+// crown projects to y=1182.3. Undo the local affine transform around it
+// in decimetres, then take one correction for the fall towards the rim.
+// The translucent oval has mapped half-axes of about 89.5 and 103.4 m.
+priv fn stadium_roof(x:i32,y:i32,back:i32,sky:SkyBands,state:StadiumState)->u32 {
+    let dx=4*x-5063
+    let dy=4*y-4729
+    let e=(188*dx-257*dy)/40
+    let n=(0-179*dx-266*dy)/40
+    let fall=(15*e*e+18*n*n)/100000
+    e+=257*fall/1000
+    n+=266*fall/1000
+    let radius=e*e/782+n*n/1045
+    if radius<1024 {
+        // Group four 15 ft pillows to keep the tension grid wider
+        // than a character. The long seams follow the field axis.
+        let rail=std.i32.abs((e+1830+91)%183-91)
+        let cross=std.i32.abs((n+3650+182)%365-182)
+        let rib=std.num.max(0,35-rail)+std.num.max(0,21-cross)
+        let glint=std.num.max(0,380-std.i32.abs(e+n/3-270))/15
+        let shade=radius/26+std.num.max(0,radius-860)/3+rib
+        let day=if sky.r>0 {tint(0xe2ebf1,(e-n)/66+glint-shade)} else {0}
+        let night=if sky.b<65536 {tint(0x34485f,(e-n)/110+glint/2-shade/2)} else {0}
+        // The printed membrane diffuses and attenuates the field lights.
+        let wash=(state.gates*2+state.field*5)*(1216-radius)/8192
+        if wash>0 {
+            let glow=if state.concert {
+                twilight(0xeea37a,0x8469d7,std.num.clamp(128+n/4,0,256).to_u32())
+            } else {0xcde5ff}
+            if sky.r>0 {day=plus_light(day,glow,wash/15)}
+            if sky.b<65536 {night=plus_light(night,glow,wash*2/5)}
+        }
+        return sun_pixel(day,night,sky)
+    }
+    // The dark metal ring sits outside the tensile membrane. Keep the
+    // lit return separate from the east media wall hidden by the roof.
+    let inner=std.num.max(0,1196-radius)
+    let edge=std.num.max(0,3-back)
+    let reflection=std.num.max(0,30-std.i32.abs(x-1251))
+    let fin=if (n-e/3+3072)%116<12 {8i32} else {0}
+    let day=tint(0x151b27,reflection+edge*12+inner/4+fin)
+    let night=tint(0x090e19,reflection/5+edge*19+inner/5+fin/3)
+    sun_pixel(day,night,sky)
+}
+
+priv fn stadium_glass(x:i32,h:i32,sky:SkyBands,gates:i32)->u32 {
+    // Twin bands narrow towards the sides. The silver trim and white
+    // ribbons follow the projected bowl, above the entrance canopies.
+    let u=x-1265
+    let top=std.i32.abs(h-126-u*u/134)
+    let low=std.i32.abs(h-54-u*u/30)
+    let d=std.num.min(top,low)
+    let shine=std.num.max(0,41-std.i32.abs(2*u-46))
+    let variation=grain(x,0)%14+shine
+    let day=tint(0x111624,variation)
+    let night=tint(0x070d18,variation/4)
+    if gates>0 && h>=51 && h<122 && x%4!=0 {
+        night=plus_light(night,0x9db8d2,gates*(122-h)/512)
+    }
+    if h>9 && h<51 {
+        let doors=(x>=1232 && x<1257) || (x>=1273 && x<1298)
+        if doors && (x+1)%4!=0 {
+            day=tint(0x565e68,variation+gates/6)
+            let lobby=if x%5<2 {0xecba7eu32} else {0xb9d7ef}
+            night=twilight(lobby,night,(85+gates/2).to_u32())
+        }
+    }
+    if d<28 {
+        let trim=std.num.max(0,256-14*d)
+        day=twilight(0xc1cbd0,day,trim.to_u32())
+        night=plus_light(night,0x6083b0,2*(28-d))
+        night=twilight(0xf1f8ff,night,trim.to_u32())
+    }
+    sun_pixel(day,night,sky)
+}
+
+priv fn stadium_shell(mut view:[u32],pan:Pan,sky:SkyBands,state:StadiumState) {
+    // The outer profile is shared with the map. The sloping dome
+    // meets the curtain wall about 14–15 samples above the pavement.
+    let far=[1218i32,1171,1222,1161,1233,1149,1248,1143,1273,1143,
+        1294,1152,1309,1167,1313,1177]
+    let near=[1218i32,1201,1221,1210,1225,1216,1234,1225,1250,1234,
+        1261,1237,1281,1237,1297,1231,1307,1222,1313,1210]
+    let patch=[0u32;9702]
+    let left=(pan.x+198)/2-99
+    let top=pan.y/2
+    for x in std.num.max(1218i32,left)..std.num.min(1314,left+1281) {
+        let a=std.num.max(top,landmark_limit(x,far,true))
+        let b=std.num.min(top+832,landmark_limit(x,near,false))
+        // Fit the projected near edge once per column in tenths of a
+        // sample so that the white trim follows the curve between rows.
+        let u=x.to_f64()-1265.35
+        let lip=std.f64.round(11972.8+0.98*u+398.6*std.f64.sqrt(1.0-u*u/2360.0)).to_i32()
+        for y in a..=b {
+            let h=lip-10*y
+            let k=((y-1141)*98+x-1217).to_u64()
+            patch[k]=if h<160 {stadium_glass(x,h,sky,state.gates)} else {stadium_roof(x,y,y-a,sky,state)}
+        }
+    }
+    landmark_stamp(mut view,pan,1217,1141,98,patch)
+}
