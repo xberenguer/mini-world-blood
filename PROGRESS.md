@@ -2,6 +2,18 @@
 
 ## 27 December 2026
 
+### Las Vegas Boulevard, Sands and Flamingo
+
+The north approach follows the bend of the median. Cars, the Deuce, the raised island and the curb lights now share the same curve. People use two more stretches of the [Flamingo footbridges](https://www.clarkcountynv.gov/adobe/assets/urn%3Aaaid%3Aaem%3A04723e54-e22d-4a80-9e36-547aa0037d8c/original/as/pedestrian-bridge-maps-7-21-26.pdf#page=4).
+
+[RTC FAST](https://challenger.nvfast.org/SPM/Images/PerformanceMeasuresBrief.pdf#page=2) includes clearance in a phase split. The simulation starts four seconds of amber when through traffic stops entering, with at least two seconds of red before the opposing release. Those timings sit within [Clark County’s published ranges](https://www.clarkcountynv.gov/assets/documents/government/departments/public_works_department/signal-timing-230424.pdf#page=2). At Sands and Flamingo, a stopped leader waits 320–640 ms after green before starting. At Flamingo the next three drivers can hesitate another 360, 220 and 100 ms. These are estimates of [queue startup](https://ops.fhwa.dot.gov/publications/fhwahop08024/fhwa_hop_08_024.pdf#page=60). The program does not read live controllers.
+
+### Sphere
+
+Each ten-minute block selects 20 different animations from a library of 26. A scene lasts 21–39 seconds. Seeking to the same instant restores the same scene. An analog clock opens the hour, with digital fireworks taking precedence at New Year. Solar scenes follow the local sunrise and sunset. If either coincides with the hour the clock plays first.
+
+The [Sphere gallery](https://www.thesphere.com/partnerships/gallery) and [XO/Art](https://www.thesphere.com/xo-art) inspired the subjects. The last 30 seconds of the year and two July 4 openings draw on the [2024 countdown](https://www.sphereentertainmentco.com/sphere-new-years-eve-celebration/) and [anniversary program](https://www.sphereentertainmentco.com/sphere-to-celebrate-one-year-anniversary-of-the-exospheres-illumination-with-dazzling-fourth-of-july-exosphere-show-and-launch-of-xo-stream-and-xo-audio/). Blood draws the images procedurally. The schedule is a local interpretation of those events.
+
 ### Traffic and underpasses
 
 The central roads and the extension share six short body types. I-15 adds box trucks and tractor-trailers. A booking keeps its paint, front running lights and switching threshold for the return trip. Some vehicles run unlit by day. Other drivers leave the front or both sets of lights on. Braking adds rear red light independently. The simulated mix and paint finishes are visual choices. The marked West Twain bike lanes carry occasional cyclists in both directions with a modeled stop at South Valley View.

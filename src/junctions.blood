@@ -1,0 +1,48 @@
+namespace projector
+
+// The through cutoff begins clearance, not the next green. FAST
+// splits include yellow and all-red. Use a modeled 4 s yellow, then
+// at least 2 s red on the Strip and the two shared cross streets.
+// Local roads still use their original independent indications.
+fn junction_lamp(ms:i64,flag:i32)->u32 {
+    if corridor(flag) || flag==14 || flag==15 || flamingo_signal(flag) {
+        if signal_wait(ms,flag)==0 {return 0x1fff98}
+        if signal_wait(ms-4000,flag)==0 {return 0xff9a1a}
+        return 0xff2010
+    }
+    if signal_wait(ms,flag)>0 {0xff2010u32}
+    else if signal_wait(ms+2400,flag)>0 {0xff9a1a} else {0x1fff98}
+}
+
+// Stationary drivers at RTC 2192 (Sands) and 2132 (Flamingo).
+// Reuse the queue solver so the added delay appears in the brake
+// ramp, downstream availability, cached replay and trip history.
+fn booked_stop(ms:i64,flag:i32,arrival:i32,previous:i32,depth:i32,pace:i32,space:i32,limit:i32,id:i32)->SignalStop {
+    let stop=approach_stop(ms,flag,arrival,previous,depth,pace,space,limit)
+    if id<=0 || stop.hold<3440 {return stop}
+    let south=flag==4 || flamingo_signal(flag)
+    if !south && !sands(flag) && flag!=14 && flag!=15 {return stop}
+    if stop.rank==0 {
+        // Only a head held for green. The original 600 ms of launch
+        // follows a stable response of 320–640 ms for this driver.
+        let open=stop.crossing-600
+        if open<=space || open<=previous+release_gap(flag) {return stop}
+        let site=if south {2132i64} else {2192}
+        let reaction=320+auto_seed(site,id)%321
+        return approach_stop(ms,flag,arrival,previous,depth,pace,open+reaction,limit)
+    }
+    // Model additional startup loss over the next three queued cars
+    // at Flamingo. Keep the original discharge gap on Sands' short link.
+    if !south || stop.rank>3 || stop.rank!=depth+1 {return stop}
+
+    // The third car crosses within 5100 ms of fresh green. Recover the
+    // opening from the predecessor to exclude an established platoon.
+    let probe=previous-6000
+    let red=signal_wait(ms+probe.to_i64(),flag)
+    if red==0 || arrival>probe+red-3440 {return stop}
+    let k=depth.to_u64()
+    let first=6000-red-depth*release_gap(flag)-[0i32,360,580][k]
+    if first<920 || first>1240 {return stop}
+    let extra=[360i32,220,100][k]
+    approach_stop(ms,flag,arrival,previous+extra,depth,pace,space,limit)
+}

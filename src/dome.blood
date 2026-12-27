@@ -53,6 +53,8 @@ struct DomePose {
     gaze:f64=0.0,drift:f64=0.0,tilt:f64=0.0,pupil:f64=0.0
 }
 fn dome_pose(kind:i32,s:f64)->DomePose {
+    if kind>=14 {return sky_pose(kind,s)}
+    if kind>=6 {return xo_pose(kind,s)}
     let pose=DomePose{kind:kind,s:s}
     if kind==1 || kind==4 {
         let a=if kind==1 {0.049*s-0.63} else {0.27*s}
@@ -135,6 +137,8 @@ fn dome_color(pose:DomePose,u:f64,v:f64,z:f64)->u32 {
 // crown in the 8K base is ~22 samples above the projected center, which
 // gives cos(pitch) ~0.72. Use latitude, not the screen row, for LED rings.
 fn dome_face(pose:DomePose,u:f64,v:f64,z:f64)->u32 {
+    if pose.kind>=14 {return sky_surface(pose,u,v,z)}
+    if pose.kind>=6 {return xo_face(pose,u,v,z)}
     let kind=pose.kind
     let south=0.72*v-0.693974*z
     let front=0.693974*v+0.72*z
@@ -144,14 +148,11 @@ fn dome_face(pose:DomePose,u:f64,v:f64,z:f64)->u32 {
     }
     dome_color(pose,u,south,front)
 }
-// A month boundary never changes the material in the middle of a slot.
-fn dome_kind(slot:i64)->i32 {
-    let start=vegas_date(slot*27000)
-    if start.month==12 && slot%3==0 {0} else {1+(slot%5).to_i32()}
-}
 // A large pool of reflected light should follow the whole palette.
 // Single-pixel glints, land edges and blinks belong on the surface only.
 fn dome_glow(kind:i32,s:f64)->u32 {
+    if kind>=14 {return sky_glow(kind,s)}
+    if kind>=6 {return xo_glow(kind,s)}
     let warm=[0xff8045u32,0xe2dac7,0x59b695,0xcfeaff,0xff892f,0x76ffe4]
     let cool=[0xb51935u32,0x5c749b,0x1368c8,0x5597d1,0xb73413,0x151c8c]
     let i=kind.to_u64()
@@ -160,21 +161,31 @@ fn dome_glow(kind:i32,s:f64)->u32 {
 }
 fn exosphere(mut out:[u32],day:[u32],ms:i64,t:VegasTime) {
     // Original material. No link to the live XO feed.
-    let slot=ms/27000
-    let beat=ms%27000
-    let kind=dome_kind(slot)
-    let last=dome_kind(std.num.max(0i64,slot-1))
+    let cut=dome_cut(ms)
+    let kind=cut.kind
+    let beat=ms-cut.start
     let s=beat.to_f64()/1000.0
-    let fade=lamp_fade(beat.to_i32(),1600).to_u32()
-    // Skip the two large reflection discs when daylight leaves no glow.
+    let previous=if beat<1600 {dome_cut(cut.start-1)} else {cut}
+    let fast=kind==21 || previous.kind==21
+    let fade=lamp_fade(beat.to_i32(),if fast {360} else {1600}).to_u32()
+    let face=dome_pose(kind,s)
+    let old=face
+    if fade<256 {
+        old=dome_pose(previous.kind,(ms-previous.start).to_f64()/1000.0)
+    }
+    // Use animation time for a held preview, just like cars and the
+    // previous reel. A clock face keeps its actual local hand position.
+    if face.kind==19 || old.kind==19 {
+        if face.kind==19 {face=dial_time(face,ms,t)}
+        if old.kind==19 {old=dial_time(old,ms,t)}
+    }
     let glow=256-t.daylight
     if glow>1 {
-        let tint=twilight(dome_glow(kind,s),dome_glow(last,s+27.0),fade)
+        let tint=dome_glow(kind,s)
+        if fade<256 {tint=twilight(tint,dome_glow(old.kind,old.s),fade)}
         sphere_reflection(mut out,889,185,88,tint,glow*2/3)
         sphere_reflection(mut out,886,201,53,tint,glow/3)
     }
-    let face=dome_pose(kind,s)
-    let old=dome_pose(last,s+27.0)
     for y in 142i32..199 {for x in 858i32..923 {
         let at=(y*1280+x).to_u64()
         let u=(x-890).to_f64()/30.9
@@ -194,12 +205,8 @@ fn exosphere(mut out:[u32],day:[u32],ms:i64,t:VegasTime) {
     }}
 }
 
-test "The December programme waits for the next eligible Sphere slot" {
-    let midnight=1796112000000i64
-    let slot=midnight/27000
-    assert slot%3==0 && slot*27000<midnight
-    assert dome_kind(slot)==2 && dome_kind(slot+3)==0
-    for kind in 0i32..6 {
+test "Surface palettes drift continuously in every season" {
+    for kind in 0i32..22 {
         let last=dome_glow(kind,0.0)
         for i in 1i32..1717 {
             let now=dome_glow(kind,i.to_f64()/60.0)
@@ -222,10 +229,12 @@ test "Each Sphere reel is distinct and crossfades from the preceding sphere" {
     let day=Vec.filled(1280*832,0x292a3au32)
     let a=Vec.filled(1280*832,0x131424u32)
     let b=Vec.filled(1280*832,0x131424u32)
-    let first=1798272000000i64/27000*27000
-    for j in 0i64..15 {
+    let first=1798789800000i64
+    for j in 0i64..24 {
+        let cut=dome_cut(first)
+        first+=cut.span
         for offset in [0i64,1600] {
-            let time=first+j*27000+offset
+            let time=cut.start+offset
             for y in 138u64..207 {for x in 855u64..926 {
                 let k=1280*y+x
                 a[k]=0x131424
