@@ -1,0 +1,96 @@
+namespace projector
+
+// Exercise the shared CPU path without starting AppKit, GTK, an encoder,
+// a feed or a checkpoint writer. The same instants run on both hosts.
+// Each case warms up for half a second, then measures two seconds at 60 Hz.
+fn frame_check(day:[u32],night:[u32],margin_day:[u32],margin_night:[u32])->i32 needs {std.sys.Clock,std.sys.Stdio} {
+    if day.len()!=1280*832 || night.len()!=day.len() || margin_day.len()!=day.len() || margin_night.len()!=day.len() {return 3}
+    let base=Vec.filled(1280*832,0u32)
+    let image=Vec.filled(1280*832,0u32)
+    let view=Vec.filled(1280*832,0u32)
+    let wings=Vec.filled(199*832,0u32)
+    let pix=Vec.filled(2560*1664,0u32)
+    let scratch=Vec.filled(160*119,0u32)
+    let prev=Vec.filled(patch_cells(),0u64)
+    let snapshot=projection_cache()
+    let mask=0u64
+    let rtc=empty_rtc()
+    let names=["center","west","east","pan","twilight","traffic","fountains"]
+    let noon=1798315200000i64
+    let starts=[noon,noon,noon,noon,1798331580000,1798348170000,1798357582000]
+    std.sys.Stdio.eprintln("120 frames per scene · mean µs · scene / camera / glyphs / foreground / patch copy / total · >16.67 ms / >25 ms / worst µs")
+    for j in 0u64..names.len() {
+        let last= -1i32
+        let sum=[0u64;6]
+        let worst=0u64
+        let slow=0i32
+        let long=0i32
+        let changed=0i32
+        for i in -30i64..120 {
+            let now=starts[j]+i*1000/60
+            let x=match j {
+                1=> -198i32, 2=>200, 3=> -198+((i+30)*398/149).to_i32(), _=>0
+            }
+            let start=std.sys.Clock.now()
+            let t=vegas_date(now)
+            if t.sunlight!=last {
+                expose_sky(mut base,day,night,t.sunlight)
+                let _=refresh_margins(mut wings,margin_day,margin_night,last,t.sunlight)
+                last=t.sunlight
+            }
+            booked_scene(mut image,base,day,now,t,rtc,mut snapshot.bookings)
+            let scene_end=std.sys.Clock.now()
+            if x!=0 {viewport(mut view,image,wings,x,0)}
+            let view_end=std.sys.Clock.now()
+            let count=if x==0 {project_cached(mut pix,image,mut prev,mut mask,mut snapshot,x,0)}
+                else {project_cached(mut pix,view,mut prev,mut mask,mut snapshot,x,0)}
+            let glyph_end=std.sys.Clock.now()
+            guests_at(mut pix,mut prev,mut mask,now,t,x,0)
+            let guests_end=std.sys.Clock.now()
+            for tile in 0u64..224 {
+                if damaged(prev,tile) {let _=pack_tile(pix,mut scratch,tile)}
+            }
+            let end=std.sys.Clock.now()
+            if i<0 {continue}
+            if count>0 {changed+=1}
+            sum[0]+=scene_end-start
+            sum[1]+=view_end-scene_end
+            sum[2]+=glyph_end-view_end
+            sum[3]+=guests_end-glyph_end
+            sum[4]+=end-guests_end
+            sum[5]+=end-start
+            if end-start>16666666 {slow+=1}
+            if end-start>25000000 {long+=1}
+            if i==119 && !frame_matches(image,pix,base,day,wings,rtc,now,x) {
+                std.sys.Stdio.eprintln("${names[j]} differs from a fresh render")
+                return 5
+            }
+            worst=std.num.max(worst,end-start)
+        }
+        for n in mut sum {n=n/120000}
+        std.sys.Stdio.eprintln("${names[j]} · ${sum[0]} / ${sum[1]} / ${sum[2]} / ${sum[3]} / ${sum[4]} / ${sum[5]} · ${slow} / ${long} / ${worst/1000}")
+        if changed!=120 {
+            std.sys.Stdio.eprintln("${names[j]} changed on only ${changed}/120 frames")
+            return 4
+        }
+    }
+    0
+}
+
+// Outside the timed interval, compare the final scene with uncached traffic,
+// then use a fresh glyph buffer to catch stale patches or foreground trails.
+fn frame_matches(image:[u32],pix:[u32],base:[u32],day:[u32],wings:[u32],rtc:Timetable,now:i64,x:i32)->bool {
+    let t=vegas_date(now)
+    let full=Vec.filled(1280*832,0u32)
+    scene(mut full,base,day,now,t,rtc)
+    for i in 0u64..image.len() {if full[i]!=image[i] {return false}}
+    let view=Vec.filled(1280*832,0u32)
+    viewport(mut view,full,wings,x,0)
+    let clean=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let _=project(mut clean,view,mut keys,mut tiles)
+    guests_at(mut clean,mut keys,mut tiles,now,t,x,0)
+    for i in 0u64..pix.len() {if clean[i]!=pix[i] {return false}}
+    true
+}
