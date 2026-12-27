@@ -33,6 +33,26 @@ Flights due to lift off in the same six-hour Pacific period use the same pattern
 
 In the [northbound animation](../src/northflight.blood) three tugs face the jets west. The easternmost aircraft goes around the end of the concourse. They follow the mapped bend in taxiway C, wait on D before crossing the vacant westbound pavement and pause again before lining up. The longer trip adds 28 seconds from each of the three near stands and 138 seconds from the eastern stand. The departure climbs toward the top of the scene, fading on the extended map after clearing the original frame.
 
+## Flights over the extended valley
+
+On a [valley map](VALLEYROADS.md#prepare-and-check), both simulated arrivals enter from beyond the eastern edge. A westbound departure keeps climbing past the old southern boundary and clears the southwest corner. Its fine outline and amber tail stay visible as it passes west of the original airport camera. A morning shadow may enter the crop ahead of the nose. The shorter map retains its original treatment.
+
+The [extra legs](../src/valleyflight.blood) continue the illustrated endpoint velocities and existing height curves for up to 78 seconds before each arrival and 90 seconds after the westbound departure. They leave runway use, gate times and the northbound route unchanged. Each inbound leg checks its own booking. That matters when a long northbound taxi leaves the previous jet in sight while another approaches from the east. The paths are fictional and provide no operational guidance.
+
+The existing [adsb.fi search radius](https://github.com/adsbfi/opendata) of eight nautical miles around the fixed airport point contains all four projected corners. Actual reception varies. [Reported flights](OBSERVATIONS.md) still use pairs of observations with an 11-second display delay. Only the offline and preview models receive longer paths. There are no additional feed queries or saved reports.
+
+Run `blood test --release --guard -k 'Valley flights'` without maps or network access. For a visual check on December 26, 2026, use these offline camera offsets and Unix milliseconds.
+
+| Camera | Time | Visible action |
+| --- | ---: | --- |
+| (7226, −1400) | 1798315150000 | Incoming jet over the eastern valley |
+| (5601, 1) | 1798315197750 | The same jet approaches the old eastern boundary with its shadow |
+| (5601, 1) | 1798315796800 | The next arrival lines up with the parallel runway |
+| (1591, 2401) | 1798317415000 | The first jet climbs beyond the former southern edge |
+| (−1734, 4736) | 1798317484000 | The climb continues through the far southwest corner |
+
+A local Apple silicon comparison with Blood 0.0.22 matched 576 forced redraws, including 160 time-shift blends, 112 visible synthetic reports and four detached shadows with the aircraft outside the crop. The next useful check is the transition from the original Strip aircraft treatment to the more detailed airport layer.
+
 ## Gates and service vehicles
 
 Mapped parking positions are independent of radio coverage. Many stopped aircraft have no useful position report. Even in the live view, the airport uses amber aircraft and occasional service carts at surveyed stands. When a reported aircraft gets close, the simulated one fades out. The observed count only includes actual reports.
