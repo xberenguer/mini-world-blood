@@ -6,10 +6,38 @@ fn rgb_sample(raw:[u8],i:u64)->u32 {
     0xff000000|(raw[i*3].to_u32()<<16)|(raw[i*3+1].to_u32()<<8)|raw[i*3+2].to_u32()
 }
 
+// Exercise the persistent buffers with both a rolling time offset and a
+// moving camera. No host timers or clock settings are involved in this test.
+fn offline_motion(day:[u32],night:[u32],md:[u32],mn:[u32])->bool {
+    let city=window_city()
+    let rtc=empty_rtc()
+    let start=1798357582000i64
+    let click=[message(1,0,800),message(3,0,0)]
+    let prior=0i64
+    let moving=0i32
+    for i in 0i64..56 {
+        let ms=i*20
+        let key=if i==0 {1u64} else if i==13 || i==20 || i==27 || i==34 {4}
+            else if i==38 {5} else if i==48 {3} else {0}
+        let keys=[key]
+        let nk=if key==0 {0u64} else {1}
+        let np=if i==0 {2u64} else {0}
+        if !window_frame(mut city,day,night,md,mn,rtc,start+ms,ms,keys[..nk],click[..np]) {return false}
+        if i==0 && city.now!=start-60000 {return false}
+        if i>=16 && city.pan.x!= -99 {return false}
+        if i>=14 && i<38 && (!city.dial.running || city.phase>=prior) {return false}
+        if i>=38 && (city.dial.running || city.now!=city.phase) {return false}
+        if i>=48 && city.now!=start+ms {return false}
+        if city.damage!=0 {moving=moving+1}
+        prior=city.phase
+    }
+    moving==56
+}
+
 pub fn main()->u8 {
     provide {std.sys.Host} {
         let args=std.os.args()
-        if args.len()!=1 || (args[0]!="--nye-proof" && args[0]!="--show-proof") {return 2}
+        if args.len()!=1 || (args[0]!="--nye-proof" && args[0]!="--show-proof" && args[0]!="--motion") {return 2}
         let now=if args[0]=="--show-proof" {1798357582000i64} else {1798790877600i64}
         let input=try {std.sys.Fs.read_regular_bounded_nofollow("strip.rgb",3691584)?}
             catch {std.sys.IoError {..}=>return 3}
@@ -31,6 +59,11 @@ pub fn main()->u8 {
         let frame=Vec.filled(1280*832,0u32)
         let t=vegas_date(now)
         if !registered_night(day,mut night,md,mut mn) {return 6}
+        if args[0]=="--motion" {
+            if !offline_motion(day,night,md,mn) {return 7}
+            std.sys.Stdio.eprintln("Window simulation passed 56 frames with pan, rewind, release and live reset.")
+            return 0
+        }
         expose_sky(mut base,day,night,t.sunlight)
         scene(mut frame,base,day,now,t,empty_rtc())
         return proof_at(frame,now).to_u8()

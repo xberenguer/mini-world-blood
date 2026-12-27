@@ -34,7 +34,7 @@ Once the city clock is ready, it accepts `SIGUSR1` for one minute earlier, `SIGU
 
 ## Shared renderer check
 
-With Python 3 and Blood 0.0.22 on your path, run `python3 tools/vegas_check.py` from the repository root. It tests the shared code and checks two rendered frames using a generated pattern. This runs offline without artwork, a display or the Linux host libraries.
+With Python 3 and Blood 0.0.22 on your path, run `python3 tools/vegas_check.py` from the repository root. It runs the shared tests, exercises 56 animated frames and checks two fixed scenes on a generated pattern. This runs offline without artwork, a display or the Linux host libraries.
 
 ## Development status
 

@@ -1,0 +1,128 @@
+namespace projector
+
+// All inputs are backing pixels measured from the top left. The host draws
+// into this same half-open rectangle. An odd extra pixel goes right or down.
+@derive(Copy,Eq)
+struct CanvasFit {
+    valid:bool=false,x:i32=0,y:i32=0,width:i32=0,height:i32=0
+}
+@derive(Copy,Eq)
+struct CanvasPoint {valid:bool=false,x:i32= -1,y:i32= -1}
+
+fn fitted_canvas(w:i32,h:i32)->CanvasFit {
+    if w<=0 || h<=0 {return CanvasFit{}}
+    // 2560:1664 reduces to 20:13. Round only the unconstrained dimension.
+    let width=w
+    let height=h
+    if w.to_i64()*13<=h.to_i64()*20 {
+        height=((w.to_i64()*13+10)/20).to_i32()
+    } else {
+        width=((h.to_i64()*20+6)/13).to_i32()
+    }
+    CanvasFit{valid:true,x:(w-width)/2,y:(h-height)/2,width:width,height:height}
+}
+
+// Map each backing pixel's centre. The caller uses direction on the result
+// to distinguish the 200-pixel controls from the click-through interior.
+fn canvas_press(fit:CanvasFit,x:i32,y:i32)->CanvasPoint {
+    if !fit.valid || x<fit.x || y<fit.y {return CanvasPoint{}}
+    let a=x.to_i64()-fit.x.to_i64()
+    let b=y.to_i64()-fit.y.to_i64()
+    if a>=fit.width.to_i64() || b>=fit.height.to_i64() {return CanvasPoint{}}
+    CanvasPoint{valid:true,x:((2*a+1)*1280/fit.width.to_i64()).to_i32(),
+        y:((2*b+1)*832/fit.height.to_i64()).to_i32()}
+}
+
+fn canvas_delta(delta:i32,extent:i32,units:i64)->i32 {
+    let n=extent.to_i64()
+    let scaled=(std.i64.abs(delta.to_i64())*units+n/2)/n
+    let value=if delta<0 {-scaled} else {scaled}
+    std.num.clamp(value,-2147483648i64,2147483647i64).to_i32()
+}
+
+// Keep the fit captured at press. Convert cumulative displacement from
+// that press, including motion and release outside the drawing rectangle.
+// Rounding each small event separately would accumulate Retina-scale drift.
+fn canvas_drag(fit:CanvasFit,dx:i32,dy:i32)->CanvasPoint {
+    if !fit.valid || fit.width<=0 || fit.height<=0 {return CanvasPoint{}}
+    CanvasPoint{valid:true,x:canvas_delta(dx,fit.width,2560),y:canvas_delta(dy,fit.height,1664)}
+}
+
+test "Native and doubled backing pixels preserve every side of the 200-pixel control borders" {
+    for scale in [1i32,2] {
+        let fit=fitted_canvas(2560*scale,1664*scale)
+        assert fit.valid && fit.x==0 && fit.y==0
+        assert fit.width==2560*scale && fit.height==1664*scale
+        for x in [0i32,199,200,2359,2360,2559] {
+            for y in [0i32,199,200,1463,1464,1663] {
+                for i in 0i32..scale {
+                    let p=canvas_press(fit,x*scale+i,y*scale+i)
+                    assert p.valid && p.x==x && p.y==y
+                    let d=direction(p.x,p.y)
+                    assert d.0==(if x<200 {-1i32} else if x>=2360 {1} else {0})
+                    assert d.1==(if y<200 {-1i32} else if y>=1464 {1} else {0})
+                }
+            }
+        }
+        let drag=canvas_drag(fit,-71*scale,35*scale)
+        assert drag.valid && drag.x== -71 && drag.y==35
+    }
+}
+
+test "Horizontal and vertical bars reject presses at either boundary, including odd backing sizes" {
+    for fit in [fitted_canvas(3200,1664),fitted_canvas(2560,2000),
+        fitted_canvas(2563,1664),fitted_canvas(2560,1667),fitted_canvas(3024,1964)] {
+        let left=fit.x
+        let top=fit.y
+        let right=left+fit.width
+        let bottom=top+fit.height
+        let first=canvas_press(fit,left,top)
+        let last=canvas_press(fit,right-1,bottom-1)
+        assert first.valid && first.x==0 && first.y==0
+        assert last.valid && last.x==2559 && last.y==1663
+        for p in [canvas_press(fit,left-1,top),canvas_press(fit,right,top),
+            canvas_press(fit,left,top-1),canvas_press(fit,left,bottom)] {
+            let d=direction(p.x,p.y)
+            assert !p.valid && d.0==0 && d.1==0
+        }
+    }
+    let retina=fitted_canvas(3024,1964)
+    assert retina.x==1 && retina.width==3022 && retina.y==0 && retina.height==1964
+    let wide=fitted_canvas(2563,1664)
+    let tall=fitted_canvas(2560,1667)
+    assert wide.x==1 && wide.width==2560 && tall.y==1 && tall.height==1664
+    let odd=fitted_canvas(1921,1081)
+    assert odd.x==129 && odd.y==0 && odd.width==1663 && odd.height==1081
+}
+
+test "Retina drags round signed cumulative motion once and allow release outside the window" {
+    let fit=fitted_canvas(5120,3328)
+    for dx in [0i32,1,2,3,4,5,18001] {
+        let p=canvas_drag(fit,dx,-dx)
+        assert p.valid && p.x==(dx+1)/2 && p.y== -p.x
+    }
+    let half=fitted_canvas(1280,832)
+    let edge=canvas_press(half,99,99)
+    let inside=canvas_press(half,100,100)
+    let a=direction(edge.x,edge.y)
+    let b=direction(inside.x,inside.y)
+    assert a.0== -1 && a.1== -1 && b.0==0 && b.1==0
+    let moved=canvas_drag(half,-2048,1024)
+    assert moved.valid && moved.x== -4096 && moved.y==2048
+    let back=canvas_drag(half,0,0)
+    assert back.valid && back.x==0 && back.y==0
+}
+
+test "Empty surfaces reject input and extreme backing sizes stay in range" {
+    for fit in [fitted_canvas(0,0),fitted_canvas(0,1),fitted_canvas(1,0),fitted_canvas(-1,2000)] {
+        let p=canvas_press(fit,0,0)
+        let d=canvas_drag(fit,20,-80)
+        assert !fit.valid && !p.valid && !d.valid
+    }
+    let large=fitted_canvas(2147483647,2147483647)
+    let mid=canvas_press(large,1073741823,1073741823)
+    assert mid.valid && mid.x==1280 && mid.y==832
+    let small=fitted_canvas(1,1)
+    let drag=canvas_drag(small,2147483647,-2147483647)
+    assert drag.valid && drag.x==2147483647 && drag.y.to_i64()== -2147483648i64
+}

@@ -82,6 +82,7 @@ RGB = "887085f2748ee4a02fa30f6504d4e1772d7885676c51962d15c229c54995ca33"
 
 def check_frames(work, label, plate, reference):
     (work / "strip.rgb").write_bytes(plate)
+    subprocess.run([str(work / "render"), "--motion"], cwd=work, check=True, timeout=60)
     for flag, expected in reference.items():
         image = work / "proof.ppm"
         if image.exists():
