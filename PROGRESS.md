@@ -190,6 +190,12 @@ The opt-in network checks during integration received four aircraft packets each
 
 Keep the source art, map extracts, generated caches, local feeds, history, credentials and test captures outside Git. Record reproducible checks and public sources here or in the linked notes.
 
+### Sunlight at Harry Reid
+
+[Aircraft shadows](docs/AIRPORT.md#aircraft-shadows) now follow the selected sun, cloud cover and distance above the airport. A shadow can enter the view before the aircraft, and it approaches the fuselage as the wheels reach the runway. The ground height is an estimate. Obstructions between the sun and the ground are still omitted.
+
+On top of `08da970`, both map caches and 37 fixed images matched between macOS and ARM64 Linux. Release tests passed 620 on macOS, 617 on Linux and 599 portable. Additional private replays checked 296 warm redraws, 80 reloads and 60 release frames. Next, check the shadows on the terminal approach and model taller aircraft separately where type data supports it.
+
 ### Shared airport integration
 
 The airport and the macOS observation work now share the latest terrain join, guest and clock changes. Linux initializes the flight mode before the first frame. A live startup waits for reports, including when the network is unavailable. Time previews start with the offline model.
