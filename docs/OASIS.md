@@ -13,6 +13,10 @@ column describes the model. The clock column is in Unix milliseconds.
 
 | Pacific time | Clock | Visible detail |
 | --- | ---: | --- |
+| Jun 21, 2026 at 12:30 PDT | 1782070200000 | Daybeds, striped shades, swimmers and wakes |
+| Jul 3 at 19:27 PDT | 1783132020000 | The audience arrives at the pool |
+| Jul 3 at 20:30 PDT | 1783135800000 | Illuminated poolside screen |
+| Jul 4 at 20:30 PDT | 1783222200000 | Quiet terrace |
 | Nov 18, 2026 at 18:59:56 PST | 1795057196000 | Four lamps remaining in the opening countdown |
 | Nov 18 at 19:00 PST | 1795057200000 | Tree lights switch on |
 | Dec 27 at 12:00 PST | 1798401600000 | Empty ice in daylight |
@@ -52,6 +56,33 @@ choreography are used. Off-hours lighting, the build and removal at
 calendar boundaries, spectator movement and occupancy are estimates.
 The 48 scheduled sessions total 428 open hours, including the portion of
 each late session on the next civil day. No event repeats in another year.
+
+## Pool season and outdoor cinema
+
+The [March opening notice](https://www.casinocitytimes.com/news/article/oasis-pool-at-fontainebleau-las-vegas-to-open-this-week-262707)
+sets March 6, 2026 and gives 09:00–18:00. [ResortPass](https://www.resortpass.com/hotels/fontainebleau-las-vegas)
+also lists those daily hours. The model omits unspecified summer extensions.
+The [operator](https://www.fontainebleaulasvegas.com/experiences/pools/cabanas-daybeds/)
+closes the primary pools from November 1, 2026. It does not identify a
+permanent year-round basin here. Only the confirmed season gets visitors.
+
+The venue’s [2026 program](https://www.fontainebleaulasvegas.com/upcoming-events/category/special/2026-04/)
+lists all 15 dates under May 1. Use May 1, 24 and 31, June 7, 14 and 21,
+July 3, 5, 12, 19 and 26, August 2 and 9, and September 6 and 24.
+This updates the March announcement, which included June 28 and July 4.
+The [June 28 calendar](https://www.fontainebleaulasvegas.com/upcoming-events/2026-06-28/)
+also omits the screening. [Oasis Cinema Club](https://www.fontainebleaulasvegas.com/experiences/pools/oasis-cinema-club/)
+opens at 19:00 and screens from 20:00. Swimming is allowed during the film.
+The [May 24](https://www.fontainebleaulasvegas.com/upcoming-events/2026-05-24/),
+[July 26](https://www.fontainebleaulasvegas.com/upcoming-events/2026-07-26/)
+and [September 24](https://www.fontainebleaulasvegas.com/upcoming-events/2026-09-24/)
+listings give a 22:00 finish.
+
+The [pool scene](../src/oasispool.blood) uses a blank illuminated
+rectangle and a small audience on the open side of the terrace. Seating,
+screen placement, swimmers, wake spacing and crowd estimates are
+illustrative. The short movements use the same controlled phase as the
+winter program. No film material is stored or displayed.
 
 ## Registration and drawing
 
@@ -115,3 +146,12 @@ release. All matched. On one Apple silicon host, the median of five
 450-frame runs of both deck passes at 19:30 PST on December 27 measured
 about 77 µs per frame. This measures drawing cost in isolation, excluding
 the rest of the scene and presentation.
+
+The [pool checks](../src/oasispooltests.blood) exercise the March clock
+change, seasonal boundaries, every scheduled cinema date, the ordinary
+quiet nights and the swimmer paths in all three pools. Compared with the
+winter-only version, nine active views changed 155–234 pixels each, all
+on the same podium. The five off-hour or out-of-season views matched.
+Another 720 normal and 864 accelerated or released frames matched full
+redraws across the seasonal opening, spring clock change, movie evenings
+and closing boundaries.
