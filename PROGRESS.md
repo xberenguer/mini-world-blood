@@ -32,6 +32,12 @@ The initial event integration passed 418 tests on the Mac, 414 on ARM64 Linux an
 
 Both 96-frame Mac launches animated through four backing sizes with the menu controls. The runs each had five submission gaps over 25 ms, including scripted resizes. All 180 scene frames changed, 15 of the 480 pan frames exceeded 16.67 ms and the motion check found no outliers. The moving portion of the eight-view tour averaged 11.24 ms on the Mac and 8.60 ms on Linux. These timings include competing workloads. The next performance check isolates fixed-size display uploads.
 
+### Allegiant Stadium and Luxor
+
+[The southern landmarks](docs/LANDMARKS.md) use measured footprints and heights. The stadium has an inset, curved skylight, dark glass, white trim and two arcs of lettering. The Luxor beam follows elapsed time since sunset. Thirteen dated fixtures animate the gate lighting, [parking, coaches and walks](docs/STADIUMLOTS.md). Seven historical replays use published durations and paid attendance. The other finishes, individual visits and route demand are estimates.
+
+The integration with `51e369c` passed 467 Mac, 463 Linux and 450 portable tests. The two native hosts matched 26 images, including all six stadium views. Both 96-frame Mac runs cycled through four backing sizes. All 180 animation frames changed, and the motion check reported zero outliers. Under concurrent builds, the resize runs had 11 gaps over 25 ms including one 370 ms stall. A heavily loaded headless Sway session interpreted one 120 ms input as a hold. The shorter 60 ms press clicked as expected. Both sessions restored their recorded camera after restart. Check input timestamps under load and update the calendar as official results arrive.
+
 ### East and south map edges
 
 The join now follows local changes in the ground instead of cutting a straight line across the city. Both hosts use the same path at every hour. We checked 24 map views across noon, sunset and night, camera limits in eight directions and a restart at the airport. The white roof on Trump Tower stays visible at night. A planned Linux update can carry a preview through a single restart. A normal launch still follows Las Vegas time.
