@@ -1,0 +1,74 @@
+namespace projector
+
+// Geofabrik Nevada, 26 Dec 2026: 51,245 retained ways, 388,888
+// references. Counts alone cannot detect a missing airport or a file
+// concentrated entirely on the original City 1 plate.
+struct SurveyCoverage {
+    bins:[u64;12]=[0u64;12]
+    east:bool=false,south:bool=false,strip:bool=false
+    runway:bool=false,taxi:bool=false,buildings:i32=0
+}
+
+fn survey_point(mut c:SurveyCoverage,pt:MapPin) {
+    if pt.x< -99.0 || pt.x>=3357.0 || pt.y<0.0 || pt.y>=1536.0 {return}
+    // Twelve 864 x 512 regions. Count occupied 108 x 64 subregions,
+    // so a thousand references at one location still count only once.
+    let x=(pt.x+99.0).to_u64()/108
+    let y=pt.y.to_u64()/64
+    let k=x/8+4*(y/8)
+    c.bins[k]=c.bins[k]|(1u64<<(x%8+8*(y%8)))
+}
+
+fn survey_feature(mut c:SurveyCoverage,w:MapWay,points:[MapPin]) {
+    if points.len()<2 {return}
+    let a=points[0]
+    let south_block=false
+    for b in points {
+        survey_point(mut c,b)
+        if b.x>=1650.0 && b.x<3357.0 && b.y>=200.0 && b.y<1536.0 {
+            if w.kind==.Runway {c.runway=true}
+            if w.kind==.Taxi {c.taxi=true}
+        }
+        if b.x>=980.0 && b.x<1820.0 && b.y>=832.0 && b.y<1280.0 {south_block=true}
+        if w.kind==.Road || w.kind==.Freeway || w.kind==.Street {
+            if (a.x<1380.0)!=(b.x<1380.0) {
+                let y=a.y+(b.y-a.y)*(1380.0-a.x)/(b.x-a.x)
+                if y>=0.0 && y<832.0 {c.east=true}
+            }
+            if (a.y<832.0)!=(b.y<832.0) {
+                let x=a.x+(b.x-a.x)*(832.0-a.y)/(b.y-a.y)
+                if x>= -99.0 && x<1380.0 {c.south=true}
+            }
+            // Las Vegas Boulevard and Mandalay Bay Road.
+            if w.kind==.Road && std.f64.abs(b.x-1440.0)<60.0 && std.f64.abs(b.y-962.0)<60.0 {
+                c.strip=true
+            }
+        }
+        a=b
+    }
+    if south_block && w.closed && points.len()>=4 && (w.kind==.Tower || w.kind==.Garage || w.kind==.Arena) {
+        c.buildings+=1
+    }
+}
+
+fn survey_covered(c:SurveyCoverage)->bool {
+    if !c.east || !c.south || !c.strip || !c.runway || !c.taxi || c.buildings<8 {return false}
+    for mask in c.bins {
+        let remaining=mask
+        for i in 0i32..8 {
+            if remaining==0 {return false}
+            remaining=remaining&(remaining-1)
+        }
+    }
+    true
+}
+
+fn survey_complete(out:Survey)->bool {
+    if out.phase!=34 || out.ways.len()<25000 || out.points.len()<180000 {return false}
+    let c=SurveyCoverage{}
+    for w in out.ways {
+        if w.end<=w.start || w.end>out.points.len() {return false}
+        survey_feature(mut c,w,out.points[w.start..w.end])
+    }
+    survey_covered(c)
+}

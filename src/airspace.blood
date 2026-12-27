@@ -1,14 +1,37 @@
 namespace projector
 
-// Local ground transform anchored at Flamingo/Strip, checked against
-// the Sphere, High Roller and Tropicana. Altitude is artistically
-// compressed to keep the overflight above the street it actually crosses.
+// The map, its original artwork and the airborne layer share one affine
+// projection. Position and vertical lift are in source samples. Treat the
+// KLAS fixture's 2181 ft as a visual datum for numeric barometric reports.
+// The compressed lift is illustrative and independent of terrain height.
 fn air_xy(p:Plane)->(f64,f64) {
-    let e=90000.0*(p.lon+115.1728)
-    let n=111000.0*(p.lat-36.1142)
-    let h=std.f64.max(0.0,p.feet-2150.0)
-    (815.0+0.277*e-0.257*n,503.0-0.180*e-0.187*n-82.0*h/(h+2100.0))
+    let ground=strip_xy(p.lat,p.lon)
+    let h=std.f64.max(0.0,p.feet-2181.0)
+    (ground.x,ground.y-82.0*h/(h+2100.0))
 }
+
+@derive(Copy)
+struct AirAxes {u:f64,v:f64,right_x:f64,right_y:f64}
+
+fn air_axes(track:f64)->AirAxes {
+    // Track is clockwise from north. Project 100 metres in each direction
+    // and subtract the common origin. The projection is affine everywhere,
+    // so these axes also apply at KLAS and across either artwork seam.
+    let hd=track*std.f64.PI/180.0
+    let e=std.f64.sin(hd)
+    let n=std.f64.cos(hd)
+    let lat=36.1142
+    let lon= -115.1728
+    let a=strip_xy(lat,lon)
+    let nose=strip_xy(lat+n*100.0/111000.0,lon+e*100.0/90000.0)
+    let right=strip_xy(lat-e*100.0/111000.0,lon+n*100.0/90000.0)
+    // The new ground grid averages 1.0263 times the former RMS scale.
+    // Preserve the original mean silhouette and diagonal foreshortening.
+    let span=100.0*0.3284
+    AirAxes{u:(nose.x-a.x)/span,v:(nose.y-a.y)/span,
+        right_x:(right.x-a.x)/span,right_y:(right.y-a.y)/span}
+}
+
 // The speed and altitude observations give a size cue, not an airframe
 // type. Smooth both ranges so one knot cannot resize the wings in a frame.
 fn air_scale(p:Plane)->f64 {
@@ -29,8 +52,8 @@ fn air_ink(mut map:[u32],x:f64,y:f64,hue:u32,alpha:i32) {
 fn airborne(mut map:[u32],points:[Plane],n:i32,ms:i64,light:i32)->i32 {
     aircraft_in_view(mut map,points,n,ms,light,0,0)
 }
-// Draw on the selected plate after the horizontal viewport transform.
-// The original centre and its two registered margins share one world.
+// Camera offsets are in physical pixels. Translate once, then return to
+// source samples, preserving half a sample on either odd axis.
 fn aircraft_in_view(mut map:[u32],points:[Plane],n:i32,ms:i64,light:i32,dx_view:i32,dy_view:i32)->i32 {
     let painted=0i32
     for i in 0i32..n {
@@ -42,16 +65,12 @@ fn aircraft_in_view(mut map:[u32],points:[Plane],n:i32,ms:i64,light:i32,dx_view:
         let y=(screen.1-0.5)/2.0
         if x< -16.0 || x>1295.0 || y< -16.0 || y>847.0 {continue}
         let a=p.opacity
-        let hd=p.track*std.f64.PI/180.0
-        let e=std.f64.sin(hd)
-        let north=std.f64.cos(hd)
-        // Apply the local ground transform to forward and starboard
-        // independently, including foreshortening on diagonal headings.
-        let s=air_scale(p)/0.32
-        let u=(0.277*e-0.257*north)*s
-        let v=( -0.180*e-0.187*north)*s
-        let right_x=(0.277*north+0.257*e)*s
-        let right_y=( -0.180*north+0.187*e)*s
+        let axes=air_axes(p.track)
+        let s=air_scale(p)
+        let u=axes.u*s
+        let v=axes.v*s
+        let right_x=axes.right_x*s
+        let right_y=axes.right_y*s
         let white=twilight(0xf9eee3,0xa4b4d9,light.to_u32())
         for k in -8i32..9 {
             let d=k.to_f64()
@@ -82,9 +101,9 @@ fn aircraft_in_view(mut map:[u32],points:[Plane],n:i32,ms:i64,light:i32,dx_view:
 }
 
 test "An overhead pass follows the Strip registration and clears expired tracks" {
-    let p=Plane{lat:36.1142,lon: -115.1728,feet:4450.0,opacity:256,speed:185.0,track:351.0}
+    let p=Plane{lat:36.1146811,lon: -115.1728808,feet:4450.0,opacity:256,speed:185.0,track:351.0}
     let c=air_xy(p)
-    assert std.f64.abs(c.0-815.0)<0.1 && c.1>455.0 && c.1<470.0
+    assert std.f64.abs(c.0-815.0)<0.6 && c.1>461.0 && c.1<463.0
     let map=Vec.filled(1280*832,0u32)
     let planes=[p,Plane{lat:36.26,lon: -115.191,feet:6000.0,speed:300.0,opacity:256}]
     assert airborne(mut map,planes,2,177,0)==1

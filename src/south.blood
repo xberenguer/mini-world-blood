@@ -33,6 +33,23 @@ fn south_load()->South needs {std.sys.Fs,std.sys.Stdio} {
     map
 }
 
+// A PBF has no end-of-file manifest. Even a file that passes the
+// local coverage tests must never silently replace a working cache.
+// Repeating the same preparation in place is safe and idempotent.
+fn write_south_cache(bytes:[u8])->bool needs {std.sys.Fs} {
+    try {
+        if std.sys.Fs.exists("south.bin")? {
+            let old=std.sys.Fs.read_regular_bounded_nofollow("south.bin",SOUTH_FILE)?
+            let raw=old.view_of()
+            if raw.len()!=bytes.len() {return false}
+            for i in 0u64..bytes.len() {if raw[i]!=bytes[i] {return false}}
+            return true
+        }
+        std.sys.Fs.write_atomic("south.bin",bytes)?
+    } catch {std.sys.IoError {..}=>return false}
+    true
+}
+
 fn south_store(light:[u32],dark:[u32],timestamp:i64)->i32 needs {std.sys.Fs,std.sys.Stdio} {
     if light.len()!=SOUTH_SIZE || dark.len()!=SOUTH_SIZE {return 3}
     let bytes=Vec.with_capacity<u8>(SOUTH_FILE)
@@ -48,8 +65,10 @@ fn south_store(light:[u32],dark:[u32],timestamp:i64)->i32 needs {std.sys.Fs,std.
     let crc=std.hash.crc32c(bytes[32..])
     std.bytes.store_u32_le_slice(mut bytes,24,crc)
     if !south_valid(bytes) {return 3}
-    try {std.sys.Fs.write_atomic("south.bin",bytes)?}
-    catch {std.sys.IoError {..}=>{std.sys.Stdio.eprintln("Unable to write south.bin");return 3}}
+    if !write_south_cache(bytes) {
+        std.sys.Stdio.eprintln("Cannot create south.bin or existing cache differs. Prepare and check the new extract in a separate directory.")
+        return 3
+    }
     std.sys.Stdio.eprintln("Prepared south.bin · ${MAP_W} × ${MAP_H} · day and night")
     0
 }

@@ -105,8 +105,14 @@ test "The original rectangle wins at both joins, four corners and half pixels on
             }
         }
     }
+    let seam=south_pan(201,1)
+    south_view(mut out,frame,wings,mut map,seam,65536)
+    assert survey_matches(out,frame,wings,map,seam,65536)
+    let at=831u64*1280+1279
+    out[at]=out[at]^1
+    assert !survey_matches(out,frame,wings,map,seam,65536)
     let p=south_pan(PAN_EAST,PAN_SOUTH)
-    for light in [0i32,16384,64000,65536] {
+    for light in [0i32,12452,16384,39321,64000,65536] {
         south_view(mut out,frame,wings,mut map,p,light)
         assert out[1280*832-1]==sun_pixel(corner_color(MAP_RIGHT-1,MAP_H-1),0,sky_bands(light))
     }
@@ -120,6 +126,72 @@ test "Foreground fountain droplets clip at every edge and never wrap to the next
     assert pixels[pixels.len()-1]==0x404040 && pixels[2560*1663]==0
     plume_dot(mut pixels,-800.0,-200.0,0xffffff,256)
     assert pixels[0]==0x404040
+}
+
+test "A complete sorted node and way block still needs a relation and broad coverage" {
+    // A two-node synthetic primary road by Mandalay Bay. Decode the
+    // actual packed deltas, string table, refs and primitive groups.
+    let data=survey()
+    let nodes=std.Map.with_capacity<i64,MapPin>(16)
+    let dense=b"\x0a\x02\x0a\x00\x12\x17\x12\x15\x0a\x02\x02\x02\x42\x07\xca\xc9\x9b\xd8\x02\xcf\x0f\x4a\x06\xb9\xf7\xaf\xca\x08\x00"
+    let ways=b"\x0a\x14\x0a\x00\x0a\x07\x68\x69\x67\x68\x77\x61\x79\x0a\x07\x70\x72\x69\x6d\x61\x72\x79\x12\x0e\x1a\x0c\x08\x01\x12\x01\x01\x1a\x01\x02\x42\x02\x02\x02"
+    let relation=b"\x0a\x02\x0a\x00\x12\x04\x22\x02\x08\x01"
+    assert map_block(mut data,mut nodes,dense) && nodes.len()==2
+    assert map_block(mut data,mut nodes,ways) && data.phase==26
+    assert data.ways.len()==1 && data.ways[0].kind==.Road && data.points.len()==2
+    assert std.f64.abs(data.points[0].x-1440.0)<0.6 && std.f64.abs(data.points[0].y-962.0)<0.6
+    assert data.points[1].x>data.points[0].x && data.points[1].y>data.points[0].y
+    assert !survey_complete(data)
+    assert map_block(mut data,mut nodes,relation) && data.phase==34
+    assert !survey_complete(data)
+    assert !map_block(mut data,mut nodes,ways)
+    assert !map_block(mut data,mut nodes,dense[..dense.len()-1])
+}
+
+test "Coverage requires both seam crossings, southern streets, buildings and mapped airfield" {
+    let c=SurveyCoverage{}
+    let road=MapWay{kind:MapKind.Road}
+    survey_feature(mut c,road,[MapPin{x:1370.0,y:110.0},MapPin{x:1390.0,y:90.0}])
+    survey_feature(mut c,road,[MapPin{x:1230.0,y:820.0},MapPin{x:1440.0,y:962.0}])
+    let air=[MapPin{x:2310.0,y:930.0},MapPin{x:2400.0,y:890.0}]
+    survey_feature(mut c,MapWay{kind:MapKind.Runway},air)
+    survey_feature(mut c,MapWay{kind:MapKind.Taxi},air)
+    for j in 0i32..8 {
+        let x=1400.0+15.0*j.to_f64()
+        let a=MapPin{x:x,y:980.0}
+        survey_feature(mut c,MapWay{kind:MapKind.Tower,closed:true},
+            [a,MapPin{x:x+8.0,y:980.0},MapPin{x:x+8.0,y:990.0},a])
+    }
+    for i in 0i32..10000 {survey_point(mut c,air[0])}
+    assert !survey_covered(c)
+    for y in 0i32..3 {
+        for x in 0i32..32 {
+            survey_point(mut c,MapPin{x:(x*108-90).to_f64(),y:(y*512+5).to_f64()})
+        }
+    }
+    assert survey_covered(c)
+    c.east=false
+    assert !survey_covered(c)
+    c.east=true
+    c.south=false
+    assert !survey_covered(c)
+    c.south=true
+    c.runway=false
+    assert !survey_covered(c)
+    c.runway=true
+    c.bins[11]=127
+    assert !survey_covered(c)
+}
+
+test "A changed preparation leaves the prior cache intact and exact repeats are safe" {
+    provide {std.sys.Host} {
+        provide {std.sys.MemFs} {
+            assert write_south_cache(b"first")
+            assert !write_south_cache(b"shorter")
+            assert !write_south_cache(b"other")
+            assert write_south_cache(b"first")
+        }
+    }
 }
 
 test "The extended window returns to exactly the original frame after time and camera motion" {

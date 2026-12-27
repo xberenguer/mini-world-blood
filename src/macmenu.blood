@@ -89,31 +89,27 @@ fn mac_tour(elapsed:i64)->Pan {
     let b=mac_landmark(stops[(cycle.to_u64()+1)%4])
     south_pan(a.x+pan_ease(time,88000,8000,b.x-a.x),a.y+pan_ease(time,88000,8000,b.y-a.y))
 }
-@derive(Copy)
-struct MacNavigation {choice:i64=10,start_ms:i64=0}
+fn mac_camera(choice:i64,elapsed:i64)->Pan {
+    if choice==13 {mac_tour(elapsed)} else {mac_landmark(choice)}
+}
 
-fn mac_commands(mut nav:MacNavigation,mut city:WindowCity,menu:MacMenu,ms:i64) needs {Cocoa} {
+fn mac_commands(mut input:MacInput,menu:MacMenu,ms:i64,expanded:bool) needs {Cocoa} {
     let q=menu.requests
     while Cocoa.count(q)>0 {
         let code=Cocoa.number(Cocoa.object(q,0))
         Cocoa.remove(q,0)
-        if code>=1 && code<=3 {
-            // The menu selects an hour directly. The keyboard still uses
-            // the shared one-minute tap and continuous hold curve.
-            let value=city.dial.value
-            dial_key(mut city.dial,3,ms)
-            if code!=3 {
-                let amount=if code==1 {-3600000i64} else {3600000i64}
-                city.dial.value=(value+amount)%86400000
-            }
-            city.bus.last=0
-        }
-        if city.pan.extended && code>=10 && code<=13 {
-            nav.choice=code
-            nav.start_ms=ms
-            city.pan=mac_landmark(code)
-        }
+        mac_choice(mut input,code,ms,expanded)
     }
+}
+
+// Keep the menu accurate while the city itself is fully covered.
+struct MacLabels {minute:i64= -1,choice:i64=0,preview:bool=false}
+fn mac_labels(menu:MacMenu,mut last:MacLabels,now:i64,value:i64,choice:i64) needs {Cocoa} {
+    let minute=now/60000
+    let preview=value!=0
+    if minute==last.minute && choice==last.choice && preview==last.preview {return}
+    mac_clock_label(menu,vegas_date(now),value,choice)
+    last=MacLabels{minute:minute,choice:choice,preview:preview}
 }
 
 test "The Mac tour rests at each district, returns to center and never zooms" {
@@ -140,27 +136,52 @@ fn mac_menu_check(app:MacObject)->bool needs {Cocoa,std.sys.Stdio} {
     let menu=Cocoa.new(Cocoa.menu_type())
     defer Cocoa.release(menu)
     let m=mac_items(app,menu,true)
-    let city=window_city()
-    city.pan=south_pan(0,0)
-    let nav=MacNavigation{}
-    Cocoa.choose(menu,1)
-    mac_commands(mut nav,mut city,m,12)
-    if city.dial.value!= -3600000 {return false}
-    Cocoa.choose(menu,2)
-    Cocoa.choose(menu,2)
-    mac_commands(mut nav,mut city,m,20)
-    if city.dial.value!=3600000 {return false}
-    Cocoa.choose(menu,3)
-    mac_commands(mut nav,mut city,m,25)
-    if city.dial.value!=0 {return false}
+    let input=mac_input()
+    let dial=CityDial{}
+    for index in 1i64..=3 {
+        Cocoa.choose(menu,index)
+        if index==2 {Cocoa.choose(menu,index)}
+        mac_commands(mut input,m,index*10,true)
+        for event in input.keys.events[..input.keys.count] {dial_key(mut dial,event,index*10)}
+        mac_clear(mut input)
+        let expected=if index==1 {-3600000i64} else if index==2 {3600000} else {0}
+        if dial.value!=expected || dial.direction!=0 || dial.running {return false}
+    }
     for i in [7i64,8,6,9] {
         Cocoa.choose(menu,i)
-        mac_commands(mut nav,mut city,m,45)
-        if nav.choice!=i+4 || nav.start_ms!=45 {return false}
-        let p=mac_landmark(i+4)
-        if city.pan.x!=p.x || city.pan.y!=p.y {return false}
+        mac_commands(mut input,m,45,true)
+        if input.choice!=i+4 || input.start_ms!=45 {return false}
+        let p=mac_camera(input.choice,45-input.start_ms)
+        let target=mac_landmark(if i==9 {11i64} else {i+4})
+        if p.x!=target.x || p.y!=target.y || !p.extended {return false}
     }
     mac_clock_label(m,vegas_date(1798401600000),0,13)
     std.sys.Stdio.eprintln("LV menu · earlier, later, live and four camera choices passed")
     true
+}
+
+test "The Mac camera uses display pixels and both axes at source scale" {
+    let input=mac_input()
+    let p=south_pan(0,0)
+    assert mac_mouse(mut input,1,2450.0,1570.0)
+    assert mac_mouse(mut input,2,2450.0,1570.0)
+    for event in input.pointer.events[..input.pointer.count] {gesture_event(mut p,event,0)}
+    tick_pan(mut p,320)
+    assert p.x==320 && p.y==224
+    mac_clear(mut input)
+    assert mac_mouse(mut input,1,2450.0,1570.0)
+    assert mac_mouse(mut input,6,2000.0,1300.0)
+    assert mac_mouse(mut input,2,-2500.0,-1200.0)
+    for event in input.pointer.events[..input.pointer.count] {gesture_event(mut p,event,340)}
+    assert p.x==PAN_EAST && p.y==PAN_SOUTH && !p.held
+    let centre=mac_camera(10,500)
+    let south=mac_camera(11,500)
+    let airport=mac_camera(12,500)
+    assert centre.x==0 && centre.y==0
+    assert south.x==1360 && south.y==1060
+    assert airport.x==3430 && airport.y==765
+    let guest=place_guest(4800.0,1600.0,airport.x,airport.y)
+    assert guest.0==1370.0 && guest.1==835.0
+    let tour=mac_camera(13,96000)
+    assert tour.x==airport.x && tour.y==airport.y
 }

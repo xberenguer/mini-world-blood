@@ -31,17 +31,17 @@ Save the original [Las Vegas City 1 desktop wallpaper](https://themini.world/wal
 
 Open `proof.ppm` to check a frame without starting a window or desktop layer. Keep the source image, prepared PNGs, optional timetable and output files local.
 
-For the southern resorts, Allegiant Stadium and airport, follow [the optional map instructions](MAP.md). Both platforms can pan in two dimensions when the local OpenStreetMap cache is present.
+For the southern resorts, Allegiant Stadium and airport, follow [the optional map instructions](MAP.md). The extra coverage is drawn locally from OpenStreetMap data. Both platforms can pan in two dimensions when it is present.
 
 ### macOS
 
-Run `./projector --city` or just `./projector` for a resizable, offline window. The full 2560 × 1664 raster fits inside the window at its original aspect ratio. Click or drag near an edge to pan. Tap ← or → for one minute earlier or later. Hold either arrow to scroll through the last 24 hours. Press **L** for live time or **Esc**, **⌘W** or **⌘Q** to quit. Restarting restores the current clock and centered view.
+Run `./projector --city` or just `./projector` for a resizable, offline window. The full 2560 × 1664 raster fits inside the window at its original aspect ratio. Click or drag near any edge to pan. Vertical travel requires the optional map. Tap ← or → for one minute earlier or later. Hold either arrow to scroll through the last 24 hours. Press **L** for live time or **Esc**, **⌘W** or **⌘Q** to quit. Restarting restores the current clock and centered view.
 
-`./projector --desktop` opens a click-through window behind the desktop icons. The **LV** menu jumps an hour at a time and returns to the current clock. With the extended map, choose a district or start a tour from **LV**. Use `--desktop-tour` to tour at launch. Choose **LV → Quit Mini World** in the menu bar to remove it. Neither mode changes the wallpaper, installs a login item or saves settings. The window targets 60 updates per second and desktop mode targets 30. Both suspend drawing while hidden or fully covered.
+`./projector --desktop` opens a click-through window behind the desktop icons. With the extended map, `--desktop-tour` moves between districts. Use **LV** to change the view or clock. Choose **LV → Quit Mini World** in the menu bar to remove it. Neither mode changes the wallpaper, installs a login item or saves settings. The window targets 60 updates per second and desktop mode targets 30. Both suspend drawing while hidden or fully covered.
 
 ### Linux
 
-Run `./projector --city` offline or `./projector --city-weather` for [optional live data](DATA.md). The wallpaper needs Wayland layer shell and defaults to `eDP-1` at 2560 × 1664. Set `MINI_WORLD_OUTPUT` to another connector name if needed. Click or drag within 200 pixels of an exposed edge to pan.
+Run `./projector --city` offline or `./projector --city-weather` for [optional live data](DATA.md). The wallpaper needs Wayland layer shell and defaults to `eDP-1` at 2560 × 1664. Set `MINI_WORLD_OUTPUT` to another connector name if needed. Click or drag within 200 pixels of an exposed edge to pan. Corners move diagonally when the map extends in both directions.
 
 Once the clock is ready, it accepts `SIGUSR1` for one minute earlier, `SIGUSR2` for one minute later and `SIGWINCH` for live time. No global shortcuts are installed.
 
@@ -57,4 +57,4 @@ Run `python3 tools/vegas_check.py` with Blood on your path to test the shared re
 
 ## Source
 
-[main.blood](src/main.blood) selects the output mode. [living.blood](src/living.blood) advances the scene and [macwindow.blood](src/macwindow.blood) or [onepic.blood](src/onepic.blood) presents the output. The clock, roads and landmarks are specific to Las Vegas. See [development notes](DEVELOPMENT.md) for the frame loop, camera and input. Follow [progress and next checks](PROGRESS.md).
+[main.blood](src/main.blood) selects the output mode. [living.blood](src/living.blood) advances the scene and [macwindow.blood](src/macwindow.blood) or [onepic.blood](src/onepic.blood) presents the output. The clock, roads and landmarks are specific to Las Vegas. See [development notes](DEVELOPMENT.md) for the frame loop, camera and input. See [progress and next checks](PROGRESS.md).

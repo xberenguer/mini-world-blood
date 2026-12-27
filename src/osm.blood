@@ -39,12 +39,13 @@ fn map_nodes(mut nodes:std.Map<i64,MapPin>,buf:[u8])->bool {
 
 fn map_way(mut out:Survey,nodes:std.Map<i64,MapPin>,buf:[u8],strings:[str])->bool {
     let refs=rt_pick(buf,66)
-    if refs.tag==0 || refs.a==refs.b {return true}
+    if refs.tag==0 || refs.a==refs.b {return false}
     let id=0i64
     let p=refs.a
     if !map_delta(buf[..refs.b],mut p,mut id) {return false}
     let .Some(first)=nodes.lookup(id) else {return true}
     let w=MapWay{id:rt_pick(buf,8).n}
+    if w.id==0 {return false}
     let keys=rt_pick(buf,18)
     let vals=rt_pick(buf,26)
     let k=keys.a
@@ -64,6 +65,7 @@ fn map_way(mut out:Survey,nodes:std.Map<i64,MapPin>,buf:[u8],strings:[str])->boo
     while p<refs.b {
         if !map_delta(buf[..refs.b],mut p,mut id) {return false}
         let .Some(pt)=nodes.lookup(id) else {out.points.truncate(w.start);return true}
+        if out.points.len()>=4000000 {return false}
         if out.points.len()-w.start>=4096 {out.points.truncate(w.start);return true}
         out.points.push(pt)
     }
@@ -89,9 +91,19 @@ fn map_block(mut out:Survey,mut nodes:std.Map<i64,MapPin>,buf:[u8])->bool {
         while p<field.b {
             let item=rt_next(buf[..field.b],mut p)
             if item.tag==0 {return false}
-            if item.tag==18 {
+            // In the sorted Nevada export a relation after the ways
+            // confirms that a whole-blob cut inside the way stream
+            // cannot pass merely by having enough central Strip roads.
+            if item.tag==34 {
+                if out.phase<26 || rt_pick(buf[item.a..item.b],8).n==0 {return false}
+                out.phase=34
+            } else if item.tag==18 {
+                if out.phase>18 {return false}
+                out.phase=18
                 if !map_nodes(mut nodes,buf[item.a..item.b]) {return false}
             } else if item.tag==26 {
+                if out.phase!=18 && out.phase!=26 {return false}
+                out.phase=26
                 if strings.len()==0 {
                     let i=table.a
                     while i<table.b {
@@ -144,7 +156,7 @@ fn map_decode(mut out:Survey,buf:[u8])->bool {
         }
         else if !map_block(mut out,mut nodes,block) {return false}
     }
-    out.ways.len()>10000
+    survey_complete(out)
 }
 
 fn prepare_south()->i32 needs {std.sys.Fs,std.sys.Stdio} {

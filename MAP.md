@@ -13,7 +13,9 @@ curl -fLO https://download.geofabrik.de/north-america/us/nevada-latest.osm.pbf
 ./projector --city
 ```
 
-The first command downloads the public extract. Preparation is offline. [The reader](src/osm.blood) expects the sorted, zlib-compressed DenseNodes and Ways in the standard Geofabrik extract. It keeps only a local spatial index and the tags needed for drawing. Relations, underground roads and incomplete ways are skipped. The input limit is 256 MiB. The output is a local, versioned `south.bin` with two exposures and a checksum. The viewer reads this cache and the two original PNGs. It does not need the PBF at runtime. Without a valid cache, the original pan range applies.
+The first command downloads the public extract. Preparation is offline. [The reader](src/osm.blood) expects the sorted, zlib-compressed DenseNodes and Ways in the standard Geofabrik extract. It keeps only a local spatial index and the tags needed for drawing. The relation section confirms the end of the way stream. The renderer omits relations, underground roads and incomplete ways. The input limit is 256 MiB. The output is a local, versioned `south.bin` with two exposures and a checksum. The viewer reads this cache and the two original PNGs. It does not need the PBF at runtime. Without a valid cache, the original pan range applies.
+
+The importer checks for roads across the east and south joins, southern buildings, a road near Mandalay Bay, runway and taxiway geometry, and points distributed across all twelve map regions. It requires at least 25,000 retained ways and 180,000 point references. These are coverage checks. A PBF lacks a final file manifest, so they cannot verify the exact download. Repeating a byte-identical preparation succeeds. A different `south.bin` stays untouched. For an updated extract, prepare in a separate directory with the same original PNGs and compare both sets of proofs before switching.
 
 ## What moves
 
@@ -32,6 +34,6 @@ The first command downloads the public extract. Preparation is offline. [The rea
 | Tropicana Avenue | 1223 | 806 |
 | Mandalay Bay Road | 1440 | 962 |
 
-`--south-check` renders five views at each of three Las Vegas times on 27 December 2026. Inspect `south-noon.ppm`, `south-sunset.ppm` and `south-night.ppm` for continuous boulevards, freeway lanes and ramps. Compare on both platforms with the same extract, PNGs and timetable. Use `--show-proof` and `--nye-proof` without a timetable to check the center separately. [Camera tests](src/southtests.blood) exercise both joins, every corner, clipping, interpolation and saved limits.
+`--south-check` compares every source sample in eight views at noon, sunset and night on 27 December 2026 with an independent lookup. It writes twelve PPMs (about 146 MiB). For each time, inspect the composite join (`south-noon.ppm`), the east join (`south-east-noon.ppm`), the lower join (`south-bottom-noon.ppm`) and the airport (`south-klas-noon.ppm`). Repeat with the `sunset` and `night` suffixes. Check continuity of boulevards, freeway lanes and ramps at the center of the relevant join frames. Compare on both platforms with the same extract, PNGs and timetable. Use `--show-proof` and `--nye-proof` without a timetable to check the center separately. [Camera tests](src/southtests.blood) exercise both joins, every corner, clipping, interpolation and saved limits.
 
 The extension is an interpretation of mapped geometry. The original artwork and the extract reflect different dates. Unmapped heights are estimated from storeys and building type. Trees, parked cars, exterior finishes, window occupancy and lamp placement are illustrative. The map alone supplies no current traffic, construction status or aircraft positions. The airport depiction is for the simulation only.

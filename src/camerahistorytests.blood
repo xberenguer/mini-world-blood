@@ -1,0 +1,117 @@
+namespace projector
+
+// Mirror the 7f81546 wire schema, without an extension field. Re-encode
+// through that reader to check both directions of the version 1 contract.
+@derive(std.Json)
+struct LedgerBeforeMap {
+    version:i32=1, epoch:i64=0, pan_x:i32=0,pan_y:i32=0
+    observation:i64=0,direction:i32=0,knots:i32=0,clouds:i32=0,rain:bool=false,storm:bool=false
+    guests:Vec<GuestMemory>,drivers:TrafficHistory,rooms:Vec<RoomReturn>,samples:Vec<Interval>
+}
+
+fn camera_decode(raw:str)->Ledger {
+    try {std.json.decode<Ledger>(raw)?} catch {std.json.Bad {..}=>blank_ledger()}
+}
+fn camera_legacy(raw:str)->Ledger {
+    let old=try {std.json.decode<LedgerBeforeMap>(raw)?} catch {std.json.Bad {..}=>return blank_ledger()}
+    if old.pan_x< -760 || old.pan_x>760 || old.pan_y< -336 || old.pan_y>336 {return blank_ledger()}
+    camera_decode(std.json.encode(old))
+}
+
+test "Both generations remain readable by the original version 1 schema after extended moves" {
+    let a=blank_ledger()
+    let now=1798358400000i64
+    sample_city(mut a,now,vegas_date(now),Pan{x:100},Conditions{},1)
+    let previous=std.json.encode(a)
+    for i in 0i32..64 {
+        let pos=south_pan(201+i*61,1+i*21)
+        assert camera_moved(a,pos)
+        remember_pan(mut a,pos)
+        assert !camera_moved(a,pos) && valid_ledger(a)
+        let current=std.json.encode(a)
+        assert current.len()<131072 && previous.len()<131072
+        let first=camera_legacy(current)
+        let prior=camera_legacy(previous)
+        assert valid_ledger(first) && valid_ledger(prior)
+        assert first.version==1 && first.epoch==now && first.pan_x==200 && first.pan_y==0
+        assert prior.pan_x==(if i==0 {100i32} else {200}) && prior.pan_y==0
+        assert first.drivers==a.drivers && first.samples.len()==1
+        assert first.guests.len()==a.guests.len() && first.samples[0].buses==1
+        let older=camera_decode(previous)
+        if i>0 {
+            let back=restored_pan(older,true)
+            assert back.x==pos.x-61 && back.y==pos.y-21
+        }
+        a=camera_decode(current)
+        let fresh=restored_pan(a,true)
+        assert fresh.extended && fresh.x==pos.x && fresh.y==pos.y
+        assert fresh.x==fresh.tx && fresh.y==fresh.ty && !fresh.held
+        previous=current
+    }
+}
+
+test "Fallback sampling preserves a remembered map view until a real camera move" {
+    let a=blank_ledger()
+    let now=1798358400000i64
+    let airport=south_pan(3430,765)
+    sample_city(mut a,now,vegas_date(now),airport,Conditions{},0)
+    for i in 1i64..=3 {
+        let raw=std.json.encode(a)
+        a=camera_decode(raw)
+        let fallback=restored_pan(a,false)
+        assert !fallback.extended && fallback.x==200 && fallback.y==0
+        assert !camera_moved(a,fallback)
+        let t=now+i*120000
+        sample_city(mut a,t,vegas_date(t),fallback,Conditions{},0)
+        assert valid_ledger(a) && !camera_moved(a,airport)
+        assert a.samples.len()==i.to_u64()+1
+    }
+    // A preview changes just the camera. It cannot change the timeline.
+    let moved=Pan{x:100}
+    assert camera_moved(a,moved)
+    remember_pan(mut a,moved)
+    let b=camera_decode(std.json.encode(a))
+    let back=restored_pan(b,true)
+    assert valid_ledger(b) && back.extended && back.x==100 && back.y==0
+    assert !camera_moved(b,moved) && camera_moved(b,airport)
+    assert b.epoch==a.epoch && b.samples.len()==4 && b.drivers==a.drivers
+}
+
+test "Legacy validation bounds and the usable map rectangle remain independent" {
+    let a=blank_ledger()
+    a.epoch=1798358400000
+    for side in [-1i32,1] {
+        a.pan_x=760*side
+        a.pan_y=336*side
+        assert valid_ledger(a)
+        let old=camera_legacy(std.json.encode(a))
+        assert valid_ledger(old)
+        let p=restored_pan(old,true)
+        assert p.x==camera_x(a.pan_x) && p.y==0
+        a.pan_x=761*side
+        assert !valid_ledger(a)
+        a.pan_x=0
+        a.pan_y=337*side
+        assert !valid_ledger(a)
+    }
+    for x in [-198i32,0,200,201,PAN_EAST] {
+        let p=south_pan(x,PAN_SOUTH)
+        remember_pan(mut a,p)
+        assert valid_ledger(a)
+        let b=camera_decode(std.json.encode(a))
+        assert !camera_moved(b,p)
+        let fallback=restored_pan(b,false)
+        assert fallback.x==camera_x(x) && fallback.y==0
+    }
+    a.map_pan=.Some(StoredPan{x:PAN_EAST+1,y:0})
+    assert !valid_ledger(a)
+    a.map_pan=.Some(StoredPan{x:PAN_EAST,y:PAN_SOUTH+1})
+    assert !valid_ledger(a)
+    a.map_pan=.Some(StoredPan{x:PAN_EAST,y: -1})
+    assert !valid_ledger(a)
+    a.map_pan=.Some(StoredPan{x: -199,y:0})
+    a.pan_x= -198
+    assert !valid_ledger(a)
+    a.map_pan=.Some(StoredPan{x:PAN_EAST,y:765})
+    assert !valid_ledger(a)
+}

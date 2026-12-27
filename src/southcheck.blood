@@ -1,5 +1,40 @@
 namespace projector
 
+// Independent scalar lookup for the offline check. Deliberately avoid
+// the cropped cache, its run boundaries and its exposure key.
+fn survey_color(frame:[u32],wings:[u32],south:South,x:i32,y:i32,k:SkyBands)->u32 {
+    if x>=1380 || y>=832 {
+        let at=(y*MAP_W+x-MAP_LEFT).to_u64()
+        let day=south.light[at]
+        let night=south.dark[at]
+        return (lit_pixel(day,night,k.r)&0xff0000)|
+            (lit_pixel(day,night,k.g)&0xff00)|(lit_pixel(day,night,k.b)&255)
+    }
+    if x<0 {return wings[(y*199+99+x).to_u64()]}
+    if x>=1280 {return wings[(y*199+99+x-1280).to_u64()]}
+    frame[(y*1280+x).to_u64()]
+}
+fn survey_matches(view:[u32],frame:[u32],wings:[u32],south:South,p:Pan,level:i32)->bool {
+    if p.x< -198 || p.x>PAN_EAST || p.y<0 || p.y>PAN_SOUTH {return false}
+    let left=std.f64.floor(p.x.to_f64()/2.0).to_i32()
+    let k=sky_bands(level)
+    for row in 0i32..832 {
+        let y=p.y/2+row
+        for col in 0i32..1280 {
+            let x=left+col
+            let a=survey_color(frame,wings,south,x,y,k)
+            if p.x%2!=0 {a=twilight(a,survey_color(frame,wings,south,x+1,y,k),128)}
+            if p.y%2!=0 {
+                let b=survey_color(frame,wings,south,x,y+1,k)
+                if p.x%2!=0 {b=twilight(b,survey_color(frame,wings,south,x+1,y+1,k),128)}
+                a=twilight(a,b,128)
+            }
+            if view[(row*1280+col).to_u64()]!=a {return false}
+        }
+    }
+    true
+}
+
 // Reproduce the join and the extents offline. Use the production camera,
 // ASCII cache, foreground and local clock, with no wall time or live feed.
 fn south_check(day:[u32],night:[u32],margins:[u32],dark:[u32])->i32 needs {std.sys.Fs,std.sys.Stdio} {
@@ -20,6 +55,7 @@ fn south_check(day:[u32],night:[u32],margins:[u32],dark:[u32])->i32 needs {std.s
     let prev=Vec.filled(patch_cells(),0u64)
     let tiles=0u64
     let sides=Vec.filled(199*832,0u32)
+    let edge=WingCache{}
     let noon=1798401600000i64
     let sunset=noon+(vegas_date(noon).sunset-720).to_i64()*60000
     let checks=0i32
@@ -27,24 +63,27 @@ fn south_check(day:[u32],night:[u32],margins:[u32],dark:[u32])->i32 needs {std.s
         let t=vegas_date(ms)
         report_time(t)
         expose_sky(mut base,day,night,t.sunlight)
-        let edge=WingCache{}
-        update_wings(mut wings,margins,dark,mut edge,-198,t.sunlight)
-        update_wings(mut wings,margins,dark,mut edge,200,t.sunlight)
-        for p in [south_pan(201,1),south_pan(-198,1408),south_pan(PAN_EAST,0),
-                south_pan(PAN_EAST,PAN_SOUTH),south_pan(1240,920)] {
+        let period=if ms==noon {"noon"} else if ms==sunset {"sunset"} else {"night"}
+        // The east join is at output sample x=640. The lower join is
+        // at y=416. KLAS is centred near source (2359,909).
+        for p in [south_pan(201,1),south_pan(-198,PAN_SOUTH),south_pan(PAN_EAST,0),
+                south_pan(PAN_EAST,PAN_SOUTH),south_pan(1480,0),south_pan(200,832),
+                south_pan(3438,986),south_pan(1240,920)] {
+            update_wings(mut wings,margins,dark,mut edge,p.x,t.sunlight)
             for pixel in mut view {pixel=0xfedcba98}
             let _=draw_view(mut frame,mut view,base,day,wings,ms,ms,t,Conditions{},rtc,p,[],live,
                 mut coaches,mut pix,mut prev,mut tiles,mut snapshot,mut sides)
             if tiles==0 {return 4}
-            for y in 0u64..832 {
-                for x in 0u64..1280 {
-                    if view[1280*y+x]==0xfedcba98 {return 5}
-                }
+            if !survey_matches(view,frame,sides,snapshot.south,p,t.sunlight) {
+                std.sys.Stdio.eprintln("Map mismatch at camera ${p.x},${p.y} · ${period}")
+                return 5
             }
+            if p.x==1480 && ppm_frame("south-east-${period}.ppm",pix)!=0 {return 3}
+            if p.x==200 && ppm_frame("south-bottom-${period}.ppm",pix)!=0 {return 3}
+            if p.x==3438 && ppm_frame("south-klas-${period}.ppm",pix)!=0 {return 3}
+            if p.x==1240 && ppm_frame("south-${period}.ppm",pix)!=0 {return 3}
             checks+=1
         }
-        let label=if ms==noon {"south-noon.ppm"} else if ms==sunset {"south-sunset.ppm"} else {"south-night.ppm"}
-        if ppm_frame(label,pix)!=0 {return 3}
     }
     std.sys.Stdio.eprintln("${checks} views · noon, sunset and night · native scale")
     0
