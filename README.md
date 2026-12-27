@@ -32,6 +32,10 @@ Run `./projector --city` offline or `./projector --city-weather` for [optional l
 
 Once the city clock is ready, it accepts `SIGUSR1` for one minute earlier, `SIGUSR2` for one minute later and `SIGWINCH` for live time. No global shortcuts are installed. The Blood input code also supports presses, renewals and releases from a host. A hold travels through the past 24 hours in either direction. Release keeps the selected instant and advances at 1×.
 
+## Shared renderer check
+
+With Python 3 and Blood 0.0.22 on your path, run `python3 tools/vegas_check.py` from the repository root. It tests the shared code and checks two rendered frames using a generated pattern. This runs offline without artwork, a display or the Linux host libraries.
+
 ## Development status
 
 The current host uses Wayland on Linux. The [macOS window](https://github.com/xberenguer/mini-world-blood/issues/1) is open development work. See [the development notes](DEVELOPMENT.md) for rendering, platform boundaries, data and tests.

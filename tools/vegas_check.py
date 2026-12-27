@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Offline renderer check for xberenguer/mini-world-blood (issue 1).
+From the repo root run python3 tools/vegas_check.py with Blood 0.0.22.
+Optional --rgb FILE takes the exact 1479x832 RGB8 pixels of the registered Strip.
+See DEVELOPMENT.md for preparing that input from your own artwork.
+No downloads, window, settings, or writes to the checkout. Test scaffolding only.
+"""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+# The source mixes pure declarations with the Linux
+# host in these files. Select whole declarations in a throwaway package.
+# Anchors deliberately fail on layout changes rather than changing the repo.
+OMIT = {"back", "main", "pacing", "review", "onepic", "sweep"}
+REMOVE = {
+    "camera": [("extern service Film", "fn edge_side("),
+               ("fn panorama(", "fn panel("), ("fn footage(", "test ")],
+    "controls": [("extern service Edge", "fn message("),
+                 ("@c_fn(", "struct Pan "), ("fn handle_border(", 'test "Nudging')],
+    "flights": [("extern service FlightJSON", "@derive("),
+                ("fn air_number(", "fn air_insert("),
+                ("fn update_flights(", "fn flight_points("), ("fn test_air_packet(", None)],
+    "history": [("extern service Diary", "@derive(")],
+    "living": [("fn run_city(", "fn draw_view("), ("fn city_check(", None)],
+    "margins": [("fn prepare_margins(", "fn shade_margins(")],
+    "plate": [("extern service Plate", "fn proof(")],
+    "shift": [("@c_fn(", "@derive("), ("fn dial_inode(", "fn motion_time(")],
+    "stream": [("extern service Gst", "fn source_width("), ("fn stream_open(", None)],
+    "tiles": [("fn mount_tiles(", "test ")],
+    "time": [("fn vegas_now(", "@derive(")],
+    "updates": [("extern service Routes", "struct Observations "), ("fn close_observations(", None)],
+    "weather": [("extern service Weather", "@derive("),
+                ("fn stop_weather(", "fn conditions_light(")],
+}
+
+
+def assemble(repo, work):
+    src = work / "src"
+    src.mkdir()
+    (work / "package.blood").write_text('Package {\n    name: "projector"\n    entry: "projector.main"\n}\n')
+    files = sorted((repo / "src").glob("*.blood"))
+    missing = (OMIT | REMOVE.keys()) - {path.stem for path in files}
+    if missing:
+        raise SystemExit(f"Review the host module list. Missing {sorted(missing)}.")
+    for path in files:
+        if path.stem in OMIT:
+            continue
+        text = path.read_text(encoding="utf-8")
+        for start, stop in REMOVE.get(path.stem, []):
+            try:
+                a = text.index("\n" + start) + 1
+                b = text.index("\n" + stop, a) + 1 if stop else len(text)
+            except ValueError:
+                raise SystemExit(f"Review {path.name} for a source change near {start!r} or {stop!r}.")
+            text = text[:a] + text[b:]
+        if "extern service " in text or "@c_fn(" in text:
+            raise SystemExit(f"Review remaining native hooks in {path.name}.")
+        (src / path.name).write_text(text, encoding="utf-8")
+    shutil.copyfile(repo / "tools" / "offline.blood.in", src / "main.blood")
+
+
+def test_pattern():
+    # A repeatable, opaque RGB ramp with independent rows and sharp edges.
+    period = bytes(range(256)) + bytes(range(170, 5, -3))
+    return (period * (3691584 // len(period) + 1))[:3691584]
+
+SYNTHETIC = {
+    "--show-proof": "6f20c47836635216e2c443baa7c1775b18a8ae11f1841a9cf6ba241df7eb56bd",
+    "--nye-proof": "771ee04fb224ed1a67e174a5093b6e2d52ab1f31f6e4a4821dd95043d2b67765",
+}
+CITY = {
+    "--show-proof": "4405664980cb739d31d23cc6f736966886577e29d14dd282788f795d9b2dd754",
+    "--nye-proof": "b9c7c3d1574e339ffaf64954e8c33474cf3a6674ae23d1f288b0e8287c75bbb8",
+}
+RGB = "887085f2748ee4a02fa30f6504d4e1772d7885676c51962d15c229c54995ca33"
+
+
+def check_frames(work, label, plate, reference):
+    (work / "strip.rgb").write_bytes(plate)
+    for flag, expected in reference.items():
+        image = work / "proof.ppm"
+        if image.exists():
+            image.unlink()
+        subprocess.run([str(work / "render"), flag], cwd=work, check=True, timeout=60)
+        actual = hashlib.sha256(image.read_bytes()).hexdigest()
+        print(f"{label} {flag}  {actual}", flush=True)
+        if actual != expected:
+            raise SystemExit(f"Frame differs from the Linux reference {expected}. Check the commit and input.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rgb", type=Path, help="Also compare your own prepared City 1 RGB8 input.")
+    args = parser.parse_args()
+    repo = Path.cwd()
+    if not (repo / "src" / "living.blood").is_file():
+        raise SystemExit("Run from the root of mini-world-blood.")
+    if args.rgb:
+        if not args.rgb.is_file() or args.rgb.stat().st_size != 3691584:
+            raise SystemExit("Expected 1479 × 832 raw RGB8 pixels.")
+        city = args.rgb.read_bytes()
+        if hashlib.sha256(city).hexdigest() != RGB:
+            raise SystemExit("The input pixels differ from the City 1 reference. Check the crop and resampling.")
+    compiler = shutil.which("blood")
+    if not compiler:
+        raise SystemExit("Blood 0.0.22 is required on PATH.")
+    compiler = str(Path(compiler).absolute())
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(prefix="vegas-check-") as folder:
+        root = Path(folder).resolve()
+        work = root / "app"
+        work.mkdir()
+        assemble(repo, work)
+        cmd = [compiler, "--db", str(root / "store"), "--all-errors"]
+        subprocess.run([compiler, "--version"], cwd=work, check=True)
+        subprocess.run(cmd + ["test", "--release"], cwd=work, check=True)
+        subprocess.run(cmd + ["build", "--release", "-o", "render"], cwd=work, check=True)
+        check_frames(work, "Pattern", test_pattern(), SYNTHETIC)
+        if args.rgb:
+            check_frames(work, "City 1", city, CITY)
+        print("Offline checks passed. Window, input, live feeds and frame rate require separate tests.")
+
+if __name__ == "__main__":
+    main()
