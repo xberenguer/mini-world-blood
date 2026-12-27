@@ -1,0 +1,163 @@
+namespace projector
+
+// Third-floor Oasis deck on the Fontainebleau podium (OSM 134068317).
+// Coordinates in metres east and north, fitted to NAIP and 3DEP.
+// See docs/OASIS.md for the survey and temporary rink assumptions.
+const OASIS_X:i32=864
+const OASIS_Y:i32= -448
+const OASIS_W:i32=104
+const OASIS_H:i32=72
+
+fn oasis_visible(p:Pan)->bool {
+    p.north && p.extended && p.x>OASIS_X-2560 && p.x<OASIS_X+OASIS_W &&
+        p.y>OASIS_Y-1664 && p.y<OASIS_Y+OASIS_H
+}
+
+@overflow(wrap)
+fn oasis_stamp(day:[u32],night:[u32])->u64 {
+    if day.len()<NORTH_BAND || night.len()<NORTH_BAND {return 0}
+    let h=14695981039346656037u64
+    for y in -228i32.. -186 {
+        for x in 428i32..486 {
+            let k=((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()
+            let pair=(day[k]&0xffffff).to_u64()|((night[k]&0xffffff).to_u64()<<24)
+            h=(h^pair)*1099511628211
+        }
+    }
+    h
+}
+
+fn oasis_origin()->MapPin {
+    site_point(site_origin(36.13782,-115.15928),0.0,0.0,22.4)
+}
+
+@derive(Copy,Eq)
+enum OasisPart {Outside,Stone,Cabana,Pool,Isle,Ice,Board}
+
+@derive(Copy)
+struct OasisMark {x:i32,y:i32,part:OasisPart,tone:SiteTone,power:u32}
+struct OasisPlate {
+    palette:SitePalette,cells:Vec<u64>,parts:Vec<OasisPart>,edges:Vec<OasisMark>
+}
+struct OasisDeck {pool:OasisPlate,rink:OasisPlate}
+
+priv fn oasis_terrace(e:f64,n:f64)->bool {
+    site_inside([-973i32,32, -827,10, -794,-113, -722,-176, -609,-217, -457,-223,
+        -356,-264, -337,-417, -314,-718, -326,-802, -939,-857, -1185,-838, -1225,-704,
+        -1145,-486, -1050,-218],e,n)
+}
+
+priv fn oasis_water(e:f64,n:f64)->bool {
+    if n> -42.0 {
+        return site_inside([-844i32,-70, -765,-151, -723,-232, -531,-249, -388,-261,
+            -419,-306, -562,-314, -609,-387, -679,-407, -800,-367, -845,-325],e,n)
+    }
+    if e< -70.0 {
+        return site_inside([-836i32,-430, -779,-461, -933,-598, -927,-656, -840,-735,
+            -852,-792, -917,-786, -1061,-691, -1109,-727, -1106,-652],e,n)
+    }
+    site_inside([-658i32,-490, -579,-465, -514,-777, -552,-812],e,n)
+}
+
+// Two rounded rectangles, offset to leave a gap for the boards.
+// The marked skating lines and the ice use the same fitted axes.
+@derive(Copy)
+struct OasisRink {e:f64,n:f64,c:f64,s:f64,w:f64,h:f64}
+
+fn oasis_rink(small:bool)->OasisRink {
+    if small {return OasisRink{e: -104.1,n: -46.3,c:0.9348663,s:0.355,w:7.9,h:8.15}}
+    OasisRink{e: -95.6,n: -21.8,c:0.9642484,s:0.265,w:7.3,h:15.7}
+}
+
+priv fn oasis_corner(r:OasisRink,e:f64,n:f64)->f64 {
+    let u=std.f64.abs(r.c*(e-r.e)-r.s*(n-r.n))-r.w+2.8
+    let v=std.f64.abs(r.s*(e-r.e)+r.c*(n-r.n))-r.h+2.8
+    if u<0.0 || v<0.0 {return std.f64.max(u,v)-2.8}
+    std.f64.sqrt(u*u+v*v)-2.8
+}
+
+fn oasis_surface(e:f64,n:f64,winter:bool)->OasisPart {
+    if !oasis_terrace(e,n) {return .Outside}
+    if oasis_water(e,n) {return .Pool}
+    if winter && e< -82.0 && n> -59.0 {
+        let edge=std.f64.min(oasis_corner(oasis_rink(false),e,n),oasis_corner(oasis_rink(true),e,n))
+        if edge<=0.0 {return .Ice}
+        if edge<1.4 {return .Board}
+    }
+    // Eastern row of poolside shelters and the raised central canopy.
+    if e> -46.2 && e< -36.2 && n< -46.0 && n> -78.0 && ((-n-46.0)*10.0).to_i32()%82<68 {
+        return .Cabana
+    }
+    let a=e+75.0
+    let b=n+63.5
+    if a*a+b*b<93.0 {return .Isle}
+    .Stone
+}
+
+priv fn oasis_tone(kind:OasisPart,x:i32,y:i32)->SiteTone {
+    let delta=(x*11-y*7)%17-8
+    match kind {
+        .Outside=>SiteTone{},
+        .Stone=>SiteTone{day:tint(0xd8cabb,delta),night:tint(0x553e45,delta/2)},
+        .Pool=>SiteTone{day:tint(0x37c9d7,delta),night:tint(0x12628c,delta)},
+        .Cabana=>SiteTone{day:0xf9eed5,night:0xbd8865},
+        .Isle=>SiteTone{day:0xfffce5,night:0xd7a770},
+        .Ice=>SiteTone{day:tint(0xc1dcf2,delta/2),night:tint(0x344a72,delta/2)},
+        .Board=>SiteTone{day:0x585e7d,night:0x92586e}
+    }
+}
+
+priv fn oasis_plate(winter:bool)->OasisPlate {
+    let length=(OASIS_W*OASIS_H).to_u64()
+    let screen=Vec.filled(length,SiteTone{})
+    let parts=Vec.filled(length,OasisPart.Outside)
+    let edges=Vec.with_capacity<OasisMark>(1200)
+    let origin=oasis_origin()
+    for i in 0u64..length {
+        let x=i.to_i32()%OASIS_W+OASIS_X
+        let y=i.to_i32()/OASIS_W+OASIS_Y
+        let p=site_base(origin,x,y)
+        let kind=oasis_surface(p.x,p.y,winter)
+        parts[i]=kind
+        screen[i]=oasis_tone(kind,x,y)
+    }
+    let stride=OASIS_W.to_u64()
+    for i in stride..length-stride {
+        let part=parts[i]
+        if part==.Outside {continue}
+        let x=i.to_i32()%OASIS_W+OASIS_X
+        let y=i.to_i32()/OASIS_W+OASIS_Y
+        let tone=screen[i]
+        let power=0u32
+        let north=parts[i-stride]!=part || parts[i-1]!=part
+        let south=parts[i+stride]!=part || parts[i+1]!=part
+        if part==.Stone {
+            if parts[i+stride]==.Outside {tone=SiteTone{day:0x918879,night:0x86595d};power=112}
+        } else if part==.Pool {
+            if north {tone=SiteTone{day:0x207888,night:0x172e5e};power=166}
+            else if south {tone=SiteTone{day:0x99f2ea,night:0x40bfc5};power=155}
+            else {power=99}
+        } else if part==.Isle {
+            let a=x-925
+            let b=y+409
+            let rib=std.i32.abs(a)<1 || std.i32.abs(b)<1 || std.i32.abs(a)==std.i32.abs(b)
+            if south {tone=SiteTone{day:0x9a8366,night:0x6d4437}}
+            else if rib {tone=SiteTone{day:0xfdfdf9,night:0xffdd9c}}
+            power=if rib || south {178} else {93}
+        } else if part==.Cabana {
+            if south {tone=SiteTone{day:0xb7aa9a,night:0x63413b}}
+            power=if north || south {133} else {87}
+        } else {
+            power=if part==.Ice {90} else {176}
+        }
+        if power!=0 {edges.push(OasisMark{x:x,y:y,part:part,tone:tone,power:power})}
+    }
+    let palette=site_palette(screen,OASIS_X,OASIS_Y,OASIS_W,2760)
+    let cells=site_cells(palette,screen,OASIS_X,OASIS_Y,OASIS_W)
+    OasisPlate{palette:palette,cells:cells,parts:parts,edges:edges}
+}
+
+fn oasis_model(stamp:u64)->Option<OasisDeck> {
+    if stamp!=0x4a44b2035c4c9a48u64 {return .None}
+    .Some(OasisDeck{pool:oasis_plate(false),rink:oasis_plate(true)})
+}

@@ -1,0 +1,164 @@
+namespace projector
+
+test "KLAS 01L shares follow the monthly pattern at touchdown, including clock and period changes" {
+    let first=vegas_january(2026).to_i64()*86400000
+    let total=[0i32;12]
+    let south=[0i32;12]
+    let switched=0i32
+    for i in 0i64..52560 {
+        let start=first+i*600000
+        let slot=(i%4).to_i32()
+        let plan=departure_plan(slot,start)
+        if !plan.booked {continue}
+        let stamp=start+17000
+        let t=vegas_date(stamp)
+        let m=t.month.to_u64()-1
+        total[m]+=1
+        let r=arrival_runway(slot,start,true)
+        let west=arrival_runway(slot,start,false)
+        assert west==if slot==0 {ArrivalRunway.R26} else {ArrivalRunway.L26}
+        if north_pattern(stamp,t) {assert r!=.R26} else {assert r==west}
+        if r==.L01 {
+            south[m]+=1
+            if !plan.north {switched+=1}
+        }
+    }
+    assert switched>0
+    for i in 0u64..12 {
+        let delta=100*south[i]-south_share(i.to_i32()+1)*total[i]
+        assert total[i]>0 && std.i32.abs(delta)<2*total[i]
+    }
+}
+
+test "KLAS 01L clears the southern edge and the displaced threshold before contact" {
+    let start=1798402800000i64
+    let pan=valley_pan(3900,4000)
+    let axis=rwy_axis(2)
+    let prior=Plane{}
+    let entered=false
+    let threshold=false
+    assert valley_pass(gate_turn(2,start-SOUTH_LEAD_MS-1),start-SOUTH_LEAD_MS-1) is .None
+    for tick in -940i64..=570 {
+        let now=start+tick*100
+        let turn=mapped_turn(2,now,pan)
+        let p=turn.plane
+        if tick<0 {
+            let .Some(next)=valley_pass(turn,now) else {assert false;return}
+            p=next
+        } else {
+            assert turn.phase==if tick<170 {TurnPhase.Approach} else if tick<570 {TurnPhase.Landing} else {TurnPhase.TaxiIn}
+            assert valley_pass(turn,now) is .None
+        }
+        assert p.opacity==256 && p.ground==(tick>=170)
+        let ground=strip_xy(p.lat,p.lon)
+        let line=rwy_local(axis,field_pin(ground))
+        assert std.f64.abs(line.y)<4.0
+        let pos=apron_world(p)
+        let lift=apron_height(p)
+        assert std.f64.abs(pos.1+lift-ground.y)<0.00001
+        if tick== -940 {assert pos.1>VALLEY_BASE.to_f64()+50.0}
+        else {
+            let dx=(p.lon-prior.lon)*90000.0
+            let dy=(p.lat-prior.lat)*111000.0
+            let d=(p.speed+prior.speed)*1852.0/72000.0
+            assert std.f64.abs(std.f64.sqrt(dx*dx+dy*dy)-d)<0.001
+            let previous=apron_world(prior)
+            if previous.1>=1536.0 && pos.1<1536.0 {assert tick<0;entered=true}
+            assert previous.1>pos.1 && previous.1-pos.1<2.0
+            assert lift<=apron_height(prior) && apron_height(prior)-lift<0.2
+        }
+        if !threshold && line.x>=axis.near {
+            let above=p.feet-airport_level(p.lon)
+            assert !p.ground && above>61.0 && above<65.0
+            threshold=true
+        }
+        if tick==170 {assert threshold && lift==0.0 && line.x-axis.near>1120.0 && line.x-axis.near<1140.0}
+        prior=p
+    }
+    assert entered
+}
+
+test "KLAS 01L taxi stops behind the M marking, crosses 01R and joins C5 at speed" {
+    // Holding position from © OpenStreetMap contributors, ODbL 1.0.
+    let hold=airport_site(36.0955300,-115.1564301)
+    let right=rwy_axis(3)
+    let prior=south_arrival(56.9)
+    let crossed=false
+    let cleared=false
+    for tick in 570i32..=3770 {
+        let p=south_arrival(tick.to_f64()/10.0)
+        let speed=p.speed*1852.0/3600.0
+        let turn=std.f64.abs(prior.track-p.track)
+        assert p.ground && speed<16.0 && std.f64.abs(prior.speed-p.speed)*1852.0/360.0<1.8
+        assert std.f64.min(turn,360.0-turn)<1.2
+        if tick>=990 && tick<=1080 {
+            let local=airport_site(p.lat,p.lon)
+            let gap=hold.0-local.0-p.model.length.to_f64()/200.0
+            assert p.track==90.0 && speed<0.00001 && gap>16.0 && gap<18.0
+        }
+        if parallel_occupied(right,field_pin(strip_xy(p.lat,p.lon))) {
+            assert tick>1080 && tick<1320 && !cleared
+            crossed=true
+        } else if crossed {cleared=true}
+        prior=p
+    }
+    assert crossed && cleared
+    for slot in 0i32..4 {
+        let dock=gate_in(slot,156.0)
+        assert dock.lat==prior.lat && dock.lon==prior.lon && dock.track==prior.track
+        assert std.f64.abs(dock.speed-prior.speed)<0.000000001
+    }
+}
+
+test "KLAS 01L keeps twenty minutes at every gate and leaves the original push and legacy map alone" {
+    let full=valley_pan(0,0)
+    let starts=[1798404000000i64,1798407000000,1798402800000,1798408200000]
+    let dwell=[220i64,234,218,316]
+    for i in 0u64..4 {
+        let slot=i.to_i32()
+        let start=starts[i]
+        let dock=start+(dwell[i]+M_DELAY.to_i64())*1000
+        let push=start+if i==3 {1766000i64} else {1660000i64}
+        assert push-dock>=1200000
+        assert mapped_turn(slot,dock-1,full).phase==.TaxiIn
+        assert mapped_turn(slot,dock,full).phase==.Gate
+        assert mapped_turn(slot,push-1,full).phase==.Gate
+        assert mapped_turn(slot,push,full).phase==.Pushback
+        let original=mapped_turn(slot,start,north_pan(0,0)).plane
+        let expected=if i==0 {land_jet(0.0)} else {parallel_arrival(0.0)}
+        assert original.lat==expected.lat && original.lon==expected.lon
+        for now in [push+80000,dock,push,dock+1200000,push-1,start+2140000] {
+            let a=mapped_turn(slot,now,full)
+            let b=gate_turn(slot,now)
+            assert a.start==b.start && a.phase==b.phase
+            assert a.plane.lat==b.plane.lat && a.plane.lon==b.plane.lon && a.plane.track==b.plane.track
+        }
+    }
+}
+
+test "KLAS 01L preview never supplies a missing report or redirects a live aircraft" {
+    let batch=[RampJet{};12]
+    let start=1798402800000i64
+    for age in [-50000i64,-4000,0,11840,17000,103000,125750,344000] {
+        let now=start+age
+        let p=south_arrival(age.to_f64()/1000.0)
+        let xy=apron_world(p)
+        let pan=valley_pan((2.0*xy.0).to_i32()-1280,(2.0*xy.1).to_i32()-832)
+        let t=vegas_date(now)
+        let sun=air_sun(t,t.sunlight)
+        let n=camera_turns(mut batch,[],0,now,pan,FlightPool{},true,sun)
+        let seen=0i32
+        for j in batch[..n] {
+            if j.style==.Model && j.p.lat==p.lat && j.p.lon==p.lon {seen+=1}
+        }
+        assert seen==1
+        for stamp in [0i64,now,now-12601] {
+            assert camera_turns(mut batch,[],0,now,pan,FlightPool{tracking:true,stamp:stamp},true,sun)==0
+        }
+        p.track=143.0
+        let live=FlightPool{tracking:true,stamp:now}
+        assert camera_turns(mut batch,[p],1,now,pan,live,true,sun)==1
+        assert batch[0].style==.Reported && batch[0].p.track==143.0
+        assert camera_turns(mut batch,[p],1,now+12601,pan,live,true,sun)==0
+    }
+}

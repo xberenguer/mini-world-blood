@@ -29,32 +29,6 @@ fn density(l:i32)->i32{
     let s=" .,:;-~+=!*co%O0X8M#@@"
     s.byte((l*21/255).to_u64()).to_i32()
 }
-// Inputs are 8-bit luma. Each signed contrast fits in ±510, so the
-// hot inner loop can skip per-operation overflow branches.
-@inline
-@overflow(wrap)
-fn choose(ul:i32,ur:i32,dl:i32,dr:i32,mid:i32,level:i32)->i32{
-    let upper=ur-ul
-    let lower=dr-dl
-    let x=upper+lower
-    let y=dl+dr-ul-ur
-    let cross=lower-upper
-    let ax=if x>0 {x} else {-x}
-    let ay=if y>0 {y} else {-y}
-    let ac=if cross>0 {cross} else {-cross}
-    // Choose the direction and the tone independently. A dominant
-    // diagonal wins first, followed by the edge and center contrasts.
-    let threshold=std.num.max(60,std.num.max(ax,ay))
-    let diagonal=if (x>0)==(y>0) {47i32} else {92}
-    let h=if x>0 {93i32} else {91}
-    let v=if y>0 {95i32} else {94}
-    let edge=if ax>ay*2 {h} else if ay>ax*2 {v} else {diagonal}
-    let tone=density(level)
-    let center=if mid>level+38 {42} else if mid+38<level {79} else {tone}
-    let stroke=if ax+ay>78 {edge} else {center}
-    let corner=if cross>0 {92i32} else {47}
-    if ac>threshold {corner} else {stroke}
-}
 // Each source sample covers two physical pixels along each axis. A five
 // pixel-wide character therefore overlaps three source columns, either
 // 2+2+1 or 1+2+2. The seven pixel height alternates 1+2+2+2 and 2+2+2+1.
@@ -63,49 +37,6 @@ fn choose(ul:i32,ur:i32,dl:i32,dr:i32,mid:i32,level:i32)->i32{
 fn wide(pixel:u32)->u64 {
     let c=pixel.to_u64()
     (c&0xff00ff)|((c&0xff00)<<24)
-}
-// The packed B, R, G bytes sit at bits 0, 16, 32. Multiplying by
-// 183 + 54*2^16 + 19*2^32 gives 19B + 54R + 183G in the third
-// 16-bit lane. Each lower lane sums to at most
-// 255*(183+54), so no carry reaches the 16-bit dot product at bit
-// 32. The high byte is luma. Products above bit 63 are discarded.
-@inline
-@overflow(wrap)
-fn wide_luma(c:u64)->i32 {
-    ((c*0x0013003600b7u64>>40)&255).to_i32()
-}
-fn half_channels(sum:u64)->u64 {
-    (sum>>1)&0xff00ff00ff
-}
-// Return the weighted area and two channel averages. The outer
-// columns pair the upper and lower rows separately. The center pairs
-// the two outside rows and the two inside rows to keep both original
-// rounding steps. At cropped edges b and c are the same sample.
-// The largest intermediate channel is 8*255, well below 2^16.
-@inline
-@overflow(wrap)
-fn sample_band(a:u32,b:u32,c:u32,d:u32,top:u64,bottom:u64,middle:bool)->(u64,u64,u64) {
-    let first=wide(a)
-    let center=wide(b)
-    let other=wide(c)
-    let last=wide(d)
-    let p=first+(if middle {last} else {center})
-    let q=other+(if middle {center} else {last})
-    let short=if top==1 {first} else if bottom==1 {last} else {center*2}
-    ((p+q)*2-short,half_channels(p),half_channels(q))
-}
-// For a rounded numerator n <= 255*d+floor(d/2), floor(n/d) equals
-// (n*ceil(2^18/d))>>18. The excess in n*gain*d over n*2^18 is
-// <= 7665*26 for d=30 and <= 8942*6 for d=35, both below 2^18.
-// The green and blue products fit independently in 32 bits.
-@overflow(wrap)
-fn area(l:u64,m:u64,r:u64,even:bool,divisor:u64)->u32{
-    let gain=if divisor==30 {8739u64} else {7490}
-    let bias=if divisor==30 {0x000f000f000fu64} else {0x001100110011u64}
-    let sum=l+m*2+r+(if even {l} else {r})+bias
-    let gb=(sum&0xffff0000ffff)*gain
-    let red=(sum&0xffff0000)*gain
-    (((gb>>18)&255)|((gb>>42)&0xff00)|((red>>18)&0xff0000)).to_u32()
 }
 fn coverage(bits:u64)->i32 {std.u64.popcount(bits).to_i32()}
 // The boost limit in colours keeps every channel product at or
@@ -117,14 +48,18 @@ fn ink_tone(base:u32,factor:u32)->u32 {
 }
 // Ink on bright roofs must not lose the contour to an artificially dark
 // cell background. Balance the two tones against actual letter coverage.
+@inline
+fn ink_levels(ceiling:i32,area:i32)->(i32,i32) {
+    let field=35-area
+    let boost=std.num.min(ceiling,165-3*area)
+    let dim=std.num.min(132,std.num.max(48,(boost*area+field/2)/field))
+    (boost,dim)
+}
 fn colours(base:u32,mask:u64)->(u32,u32) {
     let maxc=std.num.max(base&255,std.num.max((base>>8)&255,(base>>16)&255)).to_i32()
     if maxc==0 {return (0,0)}
-    let area=coverage(mask)
-    let field=35-area
-    let boost=std.num.min(256*255/maxc-256,165-3*area)
-    let dim=std.num.min(132,std.num.max(48,(boost*area+field/2)/field))
-    (ink_tone(base,(256+boost).to_u32()),ink_tone(base,(256-dim).to_u32()))
+    let scale=ink_levels(256*255/maxc-256,coverage(mask))
+    (ink_tone(base,(256+scale.0).to_u32()),ink_tone(base,(256-scale.1).to_u32()))
 }
 // The top cell loses its first scanline and the bottom cell its last.
 // Only the fixed-width row is expanded. Each store selects one mask bit.
@@ -143,15 +78,60 @@ fn ink_cell(mut out:[u32],start:u64,rows:i32,ink:u64,fg:u32,bg:u32) {
         bits=bits>>5
     }
 }
+// Peak channels 0 through 155 all permit the maximum boost of 165.
+// The 101 distinct peaks and 35 possible ink counts (one or more
+// background pixels) need 3535 pairs of byte-sized adjustments.
+fn ink_table(mut table:[u16],mut shapes:[u64]) {
+    for peak in 155i32..256 {
+        let ceiling=256*255/peak-256
+        for n in 0i32..35 {
+            let scale=ink_levels(ceiling,n)
+            table[(101*n+peak-155).to_u64()]=((scale.0<<8)+scale.1).to_u16()
+        }
+    }
+    // The bottom 35 bits select ink pixels. The upper bits locate
+    // this glyph's row of foreground and background adjustments.
+    for ch in 32u64..127 {
+        let mask=glyph(ch.to_i32())
+        shapes[ch]=mask|((coverage(mask).to_u64()*101)<<35)
+    }
+}
+// Each product is bounded by 255*256 and fits one 16-bit lane.
+@inline
+@overflow(wrap)
+fn packed_tone(rgb:u64,gain:u64)->u32 {
+    let product=rgb*gain
+    (((product>>8)&0xff00ff)|((product>>32)&0xff00)).to_u32()
+}
+@inline
+@overflow(wrap)
+fn table_colours(base:u32,row:u64,table:[u16])->(u32,u32) {
+    let peak=std.num.max(base&255,std.num.max((base>>8)&255,(base>>16)&255))
+    let entry=table[row+(std.num.max(155u32,peak)-155).to_u64()]
+    let gain=256u32+(entry>>8).to_u32()
+    let shade=256u32-(entry&255).to_u32()
+    let rgb=wide(base)
+    (packed_tone(rgb,gain.to_u64()),packed_tone(rgb,shade.to_u64()))
+}
 fn convert(mut out:[u32],src:[u32],mut prev:[u64])->i32 {
     let tiles=0u64
     project(mut out,src,mut prev,mut tiles)
 }
+// Whole projections change up to 121856 glyphs. Amortize division
+// and glyph coverage across them with two frame-local tables.
 fn project(mut out:[u32],src:[u32],mut prev:[u64],mut tiles:u64)->i32 {
     let all=[0xffffffffffffffffu64;238]
-    project_rows(mut out,src,mut prev,mut tiles,all)
+    let table=[0u16;3535]
+    let shapes=[0u64;127]
+    ink_table(mut table,mut shapes)
+    raster_rows(mut out,src,mut prev,mut tiles,all,table,shapes)
 }
+// Sparse updates avoid both table builds and keep the direct formula.
 fn project_rows(mut out:[u32],src:[u32],mut prev:[u64],mut tiles:u64,rows:[u64])->i32 {
+    raster_rows(mut out,src,mut prev,mut tiles,rows,[],[])
+}
+priv fn raster_rows(mut out:[u32],src:[u32],mut prev:[u64],mut tiles:u64,
+        rows:[u64],table:[u16],shapes:[u64])->i32 {
     tiles=0
     clear_damage(mut prev)
     let pitch=(src.len()/832).to_i32()
@@ -186,23 +166,21 @@ fn project_rows(mut out:[u32],src:[u32],mut prev:[u64],mut tiles:u64,rows:[u64])
             let m=src[b+at..b+at+20]
             let n=src[c+at..c+at+20]
             let e=src[d+at..d+at+20]
+            let samples=grouped_ink(s,m,n,e,first,last,divisor)
             for cell in 0i32..8 {
                 let x=block*8+cell
-                let i=(cell*5/2).to_u64()
-                let l=sample_band(s[i],m[i],n[i],e[i],first,last,false)
-                let middle=sample_band(s[i+1],m[i+1],n[i+1],e[i+1],first,last,true)
-                let r=sample_band(s[i+2],m[i+2],n[i+2],e[i+2],first,last,false)
-                let base=area(l.0,middle.0,r.0,x%2==0,divisor)
-                let center=half_channels(middle.1+middle.2)
-                let ch=choose(wide_luma(l.1),wide_luma(r.1),wide_luma(l.2),wide_luma(r.2),
-                    wide_luma(center),wide_luma(wide(base)))
+                let packed=samples[cell.to_u64()]
+                let ch=packed>>24
+                let base=packed&0xffffff
                 let k=(y*512+x).to_u64()
-                let key=((ch.to_u64()<<24)|base.to_u64())+1
+                let key=packed.to_u64()+1
                 if prev[k]==key {continue}
                 prev[k]=key
                 count=count+1
-                let mask=glyph(ch)
-                let palette=colours(base,mask)
+                let shape=if table.len()==0 {glyph(ch.to_i32())} else {shapes[ch.to_u64()]}
+                let mask=shape&0x7ffffffff
+                let palette=if table.len()==0 {colours(base,mask)}
+                    else {table_colours(base,shape>>35,table)}
                 ink_cell(mut out,(start+x*5).to_u64(),height,mask>>skip,palette.0,palette.1)
             }
             // Each eight-cell block lies wholly within one 32-cell patch
@@ -226,22 +204,6 @@ test "A source frame projects once and holds steady without animation added" {
     assert convert(mut pix,src,mut prev)==2
     for a in prev {assert ((a-1)>>24)>=32 && ((a-1)>>24)<=126}
 }
-test "White stays white, black stays black and diagonal edges have direction" {
-    assert luma(0xffffff)==255 && luma(0)==0
-    assert brighten(0xffffff,320)==0xffffff && brighten(0,468)==0
-    assert choose(235,0,0,222,95,110)==92
-    assert choose(0,231,230,0,95,110)==47
-}
-
-test "Area weighting shares one bright sample evenly across the two adjoining cells" {
-    let white=wide(0xffffff)
-    assert area(white*7,0,0,true,35)==0x666666
-    assert area(white*7,0,0,false,35)==0x333333
-    assert area(0,0,white*7,true,35)==0x333333
-    assert area(0,white*7,0,true,35)==0x666666
-    assert area(white*6,white*6,white*6,true,30)==0xffffff
-}
-
 test "Packed glyph colours match independent clamped channels at every legal gain" {
     for gain in 124u32..=421 {
         for level in 0u32..=255 {

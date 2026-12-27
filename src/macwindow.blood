@@ -158,7 +158,7 @@ fn mac_event(mut input:MacInput,w:MacObject,e:MacObject,ready:bool)->bool needs 
 
 const MAC_WARMUP:u64=30
 const MAC_MEASURED:u64=600
-struct MacTiming {start:u64=0,draw:u64=0,pack:u64=0,send:u64=0}
+struct MacTiming {start:u64=0,draw:u64=0,pack:u64=0,send:u64=0,packed_at:u64=0}
 
 // Drive the two center runs with the same clock and camera. The 30 Hz
 // replay measures six seconds at either end of an eight second pan.
@@ -175,6 +175,7 @@ fn mac_present(mut state:MacUploads,layer:MacObject,rgb:u64,pix:[u32],keys:[u64]
     if img==0 {return false}
     defer {if surface==0 {MacImage.drop(img)}}
     if mac_steady(kind) {timing.pack+=MacImage.clock(12)-before}
+    else if kind==.Check {timing.packed_at=MacImage.clock(4)}
     let tx=Cocoa.transaction()
     Cocoa.begin(tx)
     Cocoa.instant(tx,1)
@@ -233,6 +234,15 @@ fn mac_window(day:[u32],night:[u32],margins:[u32],dark:[u32],kind:MacMode,move m
     code
 }
 
+fn mac_fit_desktop(w:MacObject) needs {Cocoa} {
+    let .Some(display)=Cocoa.main_screen(Cocoa.screen()) else {return}
+    let bounds=Cocoa.frame(display)
+    let current=Cocoa.frame(w)
+    if bounds.w!=current.w || bounds.h!=current.h || bounds.x!=current.x || bounds.y!=current.y {
+        Cocoa.place(w,bounds,1)
+    }
+}
+
 // The shared renderer owns all simulation and projection state, including
 // separate live and preview histories. Keep it across layer resizes.
 fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],margins:[u32],dark:[u32],kind:MacMode,move map:South)->i32 needs {Cocoa,MacImage,MacFeedNet,std.sys.Fs,std.sys.Stdio} {
@@ -256,12 +266,13 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
         city.cache.south=map
         city.pan.extended=city.cache.south.current.len()==CROP_SIZE
         city.pan.north=north_ready(city.cache.south)
+        city.pan.valley=valley_ready(city.cache.south)
     }
     if kind==.SteadyTrip && !city.pan.extended {
         std.sys.Stdio.eprintln("The trip requires prepared margins and the southern map")
         return 3
     }
-    let menu:Option<MacMenu>=if desktop {.Some(mac_status(app,city.pan.extended,city.pan.north))} else {.None}
+    let menu:Option<MacMenu>=if desktop {.Some(mac_status(app,city.pan.extended,city.pan.north,city.pan.valley))} else {.None}
     let nav=MacNavigation{online:kind==.LiveTour || kind==.Weather}
     let data=MacReports{}
     defer mac_feed_close(mut data.feeds)
@@ -278,12 +289,14 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
     let scale=0.0f64
     let resized=0u64
     let start=MacImage.clock(4)
+    let display_checked=start
     let work=0u64
     let uploads=0u64
     let interval=if desktop || kind==.SteadyTrip {33333333u64} else {16666667}
     let timing=MacTiming{}
     let step=0u64
     let original=Vec.filled(if check {2560*1664} else {0},0u32)
+    let trace=Vec.filled(if check {MAC_WINDOW_FRAMES} else {0},MacCheckFrame{})
     let animated=false
     let nominal=0u64
     let submissions=MacSubmissions{}
@@ -298,7 +311,9 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
             let monotonic=MacImage.clock(4)
             let wait=if monotonic<next {(next-monotonic).to_f64()/1000000000.0} else {0.0}
             let until=Cocoa.after(Cocoa.date(),wait)
-            if Cocoa.event(app,std.u64.MAX,until,mode,1) is .Some(event) {
+            let pending=Cocoa.event(app,std.u64.MAX,until,mode,1)
+            let polled=if check {MacImage.clock(4)} else {0u64}
+            if pending is .Some(event) {
                 if desktop || steady || !mac_event(mut input,w,event,ready) {Cocoa.send(app,event)}
                 Cocoa.update(app)
             }
@@ -316,7 +331,14 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
             if !desktop && (asleep || Cocoa.key_window(w)==0) {mac_blur(mut input)}
             if input.quit || (!asleep && Cocoa.visible(w)==0) {break}
             let tick=MacImage.clock(4)
+            if check {
+                trace[frames].poll+=polled-monotonic
+                trace[frames].dispatch+=tick-polled
+            }
             if tick<next {continue}
+            // A display change can leave the window wholly off screen.
+            // Recheck its bounds before suspending occluded draws.
+            if desktop && !asleep && mac_display_due(mut display_checked,tick) {mac_fit_desktop(w)}
             if asleep || (!check && !steady && Cocoa.visibility(w)&2==0) {
                 if menu is .Some(m) {
                     let wall=(MacImage.clock(0)/1000000).to_i64()
@@ -330,15 +352,6 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
         let tick=MacImage.clock(4)
         let drawing=if steady {MacImage.clock(12)} else {0u64}
         next=mac_deadline(mut nominal,tick,interval)
-        if desktop && frames%30==0 {
-            if Cocoa.main_screen(Cocoa.screen()) is .Some(display) {
-                let bounds=Cocoa.frame(display)
-                let current=Cocoa.frame(w)
-                if bounds.w!=current.w || bounds.h!=current.h || bounds.x!=current.x || bounds.y!=current.y {
-                    Cocoa.place(w,bounds,1)
-                }
-            }
-        }
         let ms=(tick/1000000).to_i64()
         let real=if steady {
             let elapsed=mac_replay_ms(kind,step)
@@ -346,7 +359,7 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
             if kind==.SteadyTrip {city.pan=mac_tour(82000+elapsed)}
             1798401600000i64+elapsed
         } else {(MacImage.clock(0)/1000000).to_i64()}
-        if nav.choice==13 {city.pan=mac_camera(nav.choice,ms-nav.start_ms,city.pan.north)}
+        if nav.choice==13 {city.pan=mac_map_camera(nav.choice,ms-nav.start_ms,city.pan.north,city.pan.valley)}
         mac_pulse(mut input,ms)
         let keys=input.keys.events[..input.keys.count]
         let pointer=input.pointer.events[..input.pointer.count]
@@ -373,18 +386,42 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
         if steady {timing.draw+=drawn_cpu-drawing}
         if city.damage!=0 || changed {
             let drawn=MacImage.clock(4)
+            if check {
+                trace[frames].draw+=drawn-tick
+                if !animated {
+                    // Snapshot the exact first raster before the layer
+                    // receives it. Exclude test work from draw and upload.
+                    animated=mac_check_rgb(mut original,city.pixels,frames==0)
+                    let checked=MacImage.clock(4)
+                    trace[frames].proof=checked-drawn
+                    drawn=checked
+                }
+            }
             if !mac_present(mut state,layer,rgb,city.pixels,city.keys,scale,kind,mut timing) {return 2}
             let sent=MacImage.clock(4)
             if steady {timing.send+=MacImage.clock(12)-drawn_cpu}
             if check || steady {
-                work=work+(drawn-tick)
+                if check {
+                    let previous=if frames==0 {start} else {submissions.last}
+                    mac_check_submit(mut trace[frames],previous,drawn,timing.packed_at,sent,state.copied,state.spills)
+                    work+=trace[frames].draw
+                } else {work+=drawn-tick}
                 uploads=uploads+(sent-drawn)
                 mac_submitted(mut submissions,sent,interval)
             }
             if frames==0 {
+                let showing=if check {MacImage.clock(4)} else {0u64}
                 if desktop || steady {Cocoa.behind(w)} else {Cocoa.show(w,0)}
+                if check {trace[1].show=MacImage.clock(4)-showing}
             }
             frames=frames+1
+            if check && (frames==24 || frames==48 || frames==72) {
+                let before=MacImage.clock(4)
+                if frames==24 {Cocoa.resize(w,MacPair{x:820.0,y:384.0})}
+                if frames==48 {Cocoa.resize(w,MacPair{x:430.0,y:550.0})}
+                if frames==72 {Cocoa.resize(w,MacPair{x:800.0,y:520.0})}
+                trace[frames].resize=MacImage.clock(4)-before
+            }
             if steady && frames==MAC_WARMUP {
                 // Keep the last warm-up submission as the start of the
                 // first measured interval. Exclude all its drawing work.
@@ -407,27 +444,16 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
                 std.sys.Stdio.eprintln("Submission gaps over 1.5 intervals ${submissions.gaps} · worst ${submissions.worst/1000} µs · ${state.copied/(MAC_MEASURED*1024)} KiB/update · ${state.spills} full-copy fallbacks")
                 return if resized==1 {0} else {4}
             }
-        }
-        if check {
-            if frames==1 {
-                for k in 0u64..city.pixels.len() {original[k]=city.pixels[k]}
-            } else if !animated {
-                for k in 0u64..city.pixels.len() {
-                    if (original[k]^city.pixels[k])&0xffffff!=0 {animated=true;break}
-                }
-            }
-            if frames==24 {Cocoa.resize(w,MacPair{x:820.0,y:384.0})}
-            if frames==48 {Cocoa.resize(w,MacPair{x:430.0,y:550.0})}
-            if frames==72 {Cocoa.resize(w,MacPair{x:800.0,y:520.0})}
-            if frames==96 {
+            if check && frames==MAC_WINDOW_FRAMES {
                 let elapsed=(MacImage.clock(4)-start)/1000000
                 let cpu=(MacImage.clock(12)-cpu_start)/(frames*1000)
-                std.sys.Stdio.eprintln("${frames} updates in ${elapsed} ms · ${resized} backing sizes · RGB changed ${animated} · ${work/96000} µs draw · ${uploads/96000} µs upload")
+                mac_check_report(trace)
+                std.sys.Stdio.eprintln("${frames} updates in ${elapsed} ms · ${resized} backing sizes · RGB changed ${animated} · ${work/(frames*1000)} µs draw · ${uploads/(frames*1000)} µs upload")
                 std.sys.Stdio.eprintln("Submission gaps over 1.5 intervals ${submissions.gaps} · worst ${submissions.worst/1000} µs · ${cpu} µs process CPU/update")
                 std.sys.Stdio.eprintln("Image transfers ${state.copied/(frames*1024)} KiB/update · ${state.spills} full-copy fallbacks")
                 return if resized>=4 && animated {0} else {4}
             }
-        }
+        } else if check {trace[frames].draw+=MacImage.clock(4)-tick}
     }
     if check || steady {4} else {0}
 }

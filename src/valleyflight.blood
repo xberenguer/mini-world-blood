@@ -1,0 +1,62 @@
+namespace projector
+
+// Continue the existing fictional tangent in local east/north metres.
+// Start beyond the eastern edge, then cross the old map join with the
+// original heading, speed, lift and climb rate. Never extend a report.
+fn valley_approach(runway:ArrivalRunway,seconds:f64)->Plane {
+    if runway==.L01 {return south_arrival(seconds)}
+    let p=if runway==.R26 {land_jet(0.0)} else {parallel_arrival(0.0)}
+    valley_offset(mut p,seconds)
+    approach_lift(mut p,KLAS_TOUCHDOWN.to_f64()-seconds)
+    p
+}
+
+fn valley_departure(seconds:f64)->Plane {
+    let p=depart_jet(KLAS_WEST_EXIT.to_f64())
+    valley_offset(mut p,seconds)
+    departure_lift(mut p,(KLAS_WEST_EXIT-KLAS_LIFTOFF).to_f64()+seconds)
+    p
+}
+
+priv fn valley_offset(mut p:Plane,seconds:f64) {
+    let rad=p.track*std.f64.PI/180.0
+    let d=p.speed*seconds*1852.0/3600.0
+    p.lat+=d*std.f64.cos(rad)/111000.0
+    p.lon+=d*std.f64.sin(rad)/90000.0
+    p.feet=airport_level(p.lon)
+}
+
+// The two extension windows are disjoint within a 40-minute slot.
+// A long northbound taxi can still leave its jet aloft as the next
+// aircraft approaches. They are separate reservations.
+fn valley_pass(turn:GateTurn,now:i64)->Option<Plane> {
+    let next=turn.start+KLAS_TURN_MS
+    let early=now-next
+    if early>= -SOUTH_LEAD_MS && early<0 && departure_plan(turn.slot,next).booked {
+        let runway=arrival_runway(turn.slot,next,true)
+        if early>= -78000 || runway==.L01 {
+            return Option.Some(valley_approach(runway,early.to_f64()*0.001))
+        }
+    }
+    let late=now-turn.start-KLAS_WEST_EXIT.to_i64()*1000
+    if late>=0 && late<90000 && turn.phase==.Away {
+        let plan=departure_plan(turn.slot,turn.start)
+        if plan.booked && !plan.north {
+            return Option.Some(valley_departure(late.to_f64()*0.001))
+        }
+    }
+    Option.None
+}
+
+// Keep the original Strip silhouette and navigation lamps at the
+// observation's own opacity. Bring up only the extra airport detail
+// over 64 world samples. The two edges meet without a diagonal crease.
+fn report_detail(x:f64,y:f64)->i32 {
+    let dx=x-STRIP_AIR_EAST
+    let dy=y-STRIP_AIR_SOUTH
+    if dx>=64.0 || dy>=64.0 {return 256}
+    if dx<=0.0 && dy<=0.0 {return 0}
+    let east=roof_curve(dx/64.0)
+    let south=roof_curve(dy/64.0)
+    (256.0*(1.0-(1.0-east)*(1.0-south))+0.5).to_i32()
+}

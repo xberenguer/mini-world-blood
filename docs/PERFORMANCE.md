@@ -4,14 +4,47 @@ Use Blood 0.0.22 in release mode and identical local inputs for both hosts. Clos
 
 For fixed-size AppKit tests of the same scene with and without the private surface pool, see [Mac frame delivery](UPLOAD.md). The measurements include separate draw and upload CPU times, transfer volume and submission gaps.
 
+See [Projecting a moving camera](TRAVEL.md) for the four-lane projection measurements across the earlier 15 stops and 3,600 travel frames. The [current valley tour](../MAP.md#what-moves) adds three stops.
+
 ## CPU work
 
 Run the checks in the prepared image directory. Both diagnostics use fixed Pacific instants, an empty timetable, no network and no history writer. They warm up for 30 frames per case and measure 120 more. Each step advances the clock at 60 Hz regardless of how quickly the machine renders.
+
+Both checks use the live renderer’s [guest booking cache](OUTINGS.md). The final reference for `--frame-check` reconstructs every outing from scratch. Earlier versions also reconstructed every outing inside the timed foreground pass.
 
 - `--frame-check` splits the Strip scene into lighting and roads, viewport, glyph projection, foreground and copying damaged patches. It reports microseconds per stage at center, west, east, in motion, at twilight, in traffic and at the fountains. The patch copy exercises the layout used by GTK. Both hosts do this same memory copy without a real upload. Each final frame must match a fresh scene with uncached traffic.
 - `--tour-check` requires [the extended map](../MAP.md). It runs the actual offline `window_frame` path including room history in memory, camera sampling, aircraft and foreground restoration. The moving case travels from the southern resorts to the airport in 150 steps. Each case reports elapsed time in microseconds, the 95th percentile, maximum, frames exceeding 16.67 ms and frames with damage. The check clears the projection and exposure caches and compares the final raster with a full redraw.
 - With both map caches installed, `--tour-check` also covers six northern cases. [The north checks](NORTH.md) include scalar comparisons and cold redraws across a local show hour.
 - `--south-check` verifies terrain samples before aircraft and writes fixed RGB frames including a [gate turn](AIRPORT.md). Tests also compare late reports, changing observation modes, clipped wings, moving shadows and the return to the original Strip against full redraws.
+
+## Eight-stop desktop tour
+
+When the camera moves under steady light, [the sampler](../src/southview.blood) shifts overlapping survey pixels within the existing 1281 × 833 buffer. It copies from bottom to top when moving north and from top to bottom when moving south. It still redraws the visible Strip, its margins and moving overlays. A change of light forces fresh exposure. The [aircraft painter](../src/airportdetail.blood) skips the transparent corners outside a swept jet's 1.55-unit antialiased rim. It records each touched glyph once per scanline.
+
+A private Blood 0.0.22 release replay on a shared Apple silicon Mac compared both renderers, alternating which ran first on every frame. The camera followed all eight 40-second holds and eight 8-second moves at 30 updates per second, starting at noon in Las Vegas on December 27, 2026. Inputs included both local maps, a Deuce timetable, simulated cloud cover of 2/8, a 7-knot west wind and 15 synthetic aircraft tracks with fixes every five seconds. The replay used no network.
+
+| View | Frames | Before, ms CPU | After, ms CPU | Change |
+| --- | ---: | ---: | ---: | ---: |
+| MGM / Tropicana | 2,400 | 5.628 | 5.612 | -0.3% |
+| KLAS | 1,200 | 5.237 | 4.135 | -21.1% |
+| Strip center | 2,400 | 3.952 | 3.940 | -0.3% |
+| STRAT | 2,400 | 0.783 | 0.786 | +0.4% |
+| Fremont | 1,200 | 1.277 | 1.281 | +0.3% |
+| MGM ↔ KLAS | 480 | 16.163 | 11.883 | -26.5% |
+| MGM ↔ center | 480 | 14.078 | 12.415 | -11.8% |
+| Center ↔ STRAT | 480 | 12.714 | 10.371 | -18.4% |
+| STRAT ↔ Fremont | 480 | 12.520 | 8.385 | -33.0% |
+| Travel | 1,920 | 13.869 | 10.763 | -22.4% |
+| All holds | 9,600 | 3.405 | 3.262 | -4.2% |
+| Whole tour | 11,520 | 5.149 | 4.512 | -12.4% |
+
+All 11,520 frames matched on source views, crops including half-step neighbours, the final 2560 × 1664 pixels, keys, damage, active and outgoing traffic reservations, coach state and reported aircraft counts. The table shows mean process CPU for the scene. It excludes input processing, presentation, display-server work and scheduling. In separate builds, the same tour including offscreen IOSurface copies used 16.40% and 15.25% of one core respectively. Both made 11,520 offscreen submissions and copied the same number of bytes. One update exceeded 33.3 ms of CPU before the change and two after it, including startup in each run. These figures exclude AppKit and WindowServer.
+
+Separate release checks matched all 24 RGB output files byte for byte. Another 768 paired frames covered rain, rapid cloud changes, night, New Year’s Eve and map joins. The crop alone matched over 3,216 frames, including unused neighbours and jumps. For 1,920 travel updates at fixed intermediate light the sampler fell from 4.416 to 1.507 ms per frame. Changing the exposure on every update gave 4.382 and 4.413 ms. The aircraft pass matched pixels, keys and damage bits for 24,576 combinations of model, size, position, heading and opacity.
+
+A paired test of rapid cloud changes gave different times even with two copies of the same renderer. For that case, separate release binaries ran 192 frames each in both orders. The means of 19.846 ms before and 19.459 ms after were close and both exceeded the 60 Hz budget.
+
+Run `blood test --release --guard` and the offline checks above with the same local files. Look for the swept-aircraft rim, moving survey row and signed northern crop cases. All 14 `--tour-check` redraws matched, though some moving frames exceeded 16.67 ms. Measure glyph projection during travel and road traffic at MGM next, then check pacing on both desktops.
 
 ## Glyph projection during travel
 
@@ -45,6 +78,71 @@ Across 9,200 paired frames both cities matched on final pixels, source views, ke
 Run `blood test --release --guard -k 'Packed'` to check every RGB luminance, strict contrast ties, both edge crops and an independent 5 × 7 pixel walk over a padded 1479-column source. `--frame-check` reports the isolated glyph stage and `--tour-check` compares the complete final raster with a cold redraw. The same local artwork and map caches produced 37 byte-identical RGB files across `--show-proof`, `--nye-proof`, `--event-check`, `--south-check` and `--north-check`.
 
 On `a4f96b5` with this change, 556 guarded macOS tests passed and two Linux-only tests were skipped. The portable suite passed 535 tests and both reference patterns. Cross-compiling the isolated renderer produced x86-64 and ARM64 Linux objects. Linux execution and presentation require a separate host check.
+
+## Ink lookup during camera movement
+
+A full frame can change all 121,856 glyphs. [The shared rasterizer](../src/screen.blood) prepares one pair of foreground and background adjustments for each ink count from 0 to 34 and each effective peak channel from 155 to 255. Every peak below 155 allows the same maximum boost. A second table holds each printable shape and its offset into the first table. Sparse projection uses the same integer formulas directly.
+
+The temporary arrays occupy 8,086 bytes per full projection and add no persistent state. In an isolated arm64 build, Clang reported 4,352 bytes of stack for the test entry point plus the raster function before this change and 12,576 after. Across four standalone `--tour-check` runs per build, the median peak resident set was 308.70 MiB before and 308.64 MiB after. The corresponding median peak memory footprints were 291.19 and 291.14 MiB. These process-wide maxima include the maps and runtime.
+
+### Measurements
+
+Private Blood 0.0.22 release replays on a shared Apple silicon development Mac alternated which renderer went first on each frame. These are mean process CPU times. They exclude GPU work, uploads, scheduling and presentation.
+
+The first comparison used eight offline views and four runs per case. It checked the pixels, changed count, glyph keys and damage after every update, including six warm-ups per run.
+
+| View | Updates | Before, ms CPU | After, ms CPU | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Moving view | 320 | 6.534 | 5.423 | -17.0% |
+| Sparse moving groups | 320 | 0.735 | 0.738 | +0.4% |
+| Forced full redraw of repeated view | 320 | 3.415 | 3.441 | +0.8% |
+| Sparse foreground | 320 | 0.570 | 0.566 | -0.6% |
+| Mixed groups | 320 | 3.092 | 3.090 | -0.1% |
+
+The [eight-stop tour](#eight-stop-desktop-tour) used the same maps, timetable and synthetic aircraft and weather as the [northern reservation comparison](NORTHROADS.md#shared-reservations). It ran at 30 updates per simulated second for 384 seconds.
+
+| View | Updates | Before, ms CPU | After, ms CPU | Change |
+| --- | ---: | ---: | ---: | ---: |
+| MGM ↔ KLAS | 480 | 12.524 | 10.621 | -15.2% |
+| MGM ↔ center | 480 | 13.074 | 11.084 | -15.2% |
+| Center ↔ STRAT | 480 | 11.503 | 9.660 | -16.0% |
+| STRAT ↔ Fremont | 480 | 9.601 | 7.727 | -19.5% |
+| Dwell | 9,600 | 3.104 | 3.053 | -1.6% |
+| Travel | 1,920 | 11.675 | 9.773 | -16.3% |
+| Entire tour | 11,520 | 4.532 | 4.173 | -7.9% |
+
+Four longer 24-second moves used the same map and camera easing. They joined Fremont, KLAS and the southwest and northeast corners. The times included dusk and midnight at New Year. Across 2,880 updates, mean process CPU changed from 11.242 to 9.279 ms. These direct crossings are a stress test outside the normal tour.
+
+In a further 2,880 scene pairs with terrain capture, the mean changed from 12.484 to 10.609 ms for irregular camera and clock jumps, 13.522 to 11.614 ms alternating Fremont and MGM on every frame and 5.979 to 5.928 ms during a storm at the Plaza.
+
+### Verification
+
+Run `blood test --release --guard -k 'Ink table'` for [all printable shapes, every peak channel and alternating full and sparse rasters on a padded plate](../src/inktabletests.blood). A private exhaustive check matched both colors across all 16,777,216 RGB values and all 35 supported ink counts, 587,202,560 pairs in total.
+
+All 17,280 scene pairs matched final pixels, projection keys, damage, map samples, traffic reservations, coach state and reported aircraft counts. Independent builds matched 43 RGB proofs. The guarded release suite passed 742 tests with two Linux-only skips. The portable suite passed 718. The isolated renderer also compiled to Linux arm64 and x86-64 objects. Check runtime behavior on Linux separately.
+
+An initial standalone run during other builds had 57 of 1,680 measured frames over 16.67 ms, with a worst time of 125.2 ms. Four subsequent runs per build, with each version going first twice, recorded 110 of 6,720 measured frames over 16.67 ms before and 10 after. The worst frame on the revised renderer ranged from 8.6 to 104.6 ms across these runs. Host load varied. Use the paired process CPU measurements to compare the renderers. Check display cadence and memory on the target hosts and repeat the paired tour as the survey grows.
+
+### Extended valley comparison
+
+The first survey extending the map east and south used a 15-stop desktop tour. Each stop lasted 24 seconds and each move took 8 seconds, giving 14,400 frames over 480 seconds at 30 updates per second. Both renderers followed the same route using the same bus timetable, simulated aircraft and simulated weather. Compare the mean process CPU times within each row because the survey and host load changed between runs.
+
+| View | Updates | Before, ms CPU | After, ms CPU | Change |
+| --- | ---: | ---: | ---: | ---: |
+| KLAS ↔ Sunset Park | 480 | 10.345 | 8.881 | -14.2% |
+| KLAS → Town Square → MGM | 480 | 10.830 | 9.419 | -13.0% |
+| Town Square ↔ Silverton | 480 | 8.972 | 7.559 | -15.7% |
+| Silverton ↔ South Point | 480 | 8.715 | 7.254 | -16.8% |
+| Other travel | 1,680 | 10.403 | 9.011 | -13.4% |
+| Dwell | 10,800 | 2.093 | 2.088 | -0.3% |
+| Travel | 3,600 | 10.036 | 8.620 | -14.1% |
+| Entire tour | 14,400 | 4.079 | 3.721 | -8.8% |
+
+A separate stress run followed four 24-second moves through the expanded east and south limits, reaching the southwest and northeast corners. Mean CPU changed from 9.538 to 8.049 ms. Across these two additional runs all 17,280 pairs matched final pixels, keys, damage, map samples and traffic state.
+
+With the additional terrain loaded, four `--valley-check` runs per release build measured median peak resident sets of 386.23 and 386.08 MiB, respectively. Peak memory footprint medians were 368.99 and 368.83 MiB. These differences were within run-to-run variation.
+
+Each valley run checked 120 views against independent ground samples. Both builds passed 117 northern redraw comparisons and produced 36 matching RGB proofs across `--north-check`, `--south-check` and `--valley-check`, including all 12 for the extension. Repeat the tour with new ground details, active streets and venue overlays before estimating their cost.
 
 ## Presentation
 
@@ -122,6 +220,31 @@ A paired ARM64 run with the same Strip data and timetable compared this change a
 | Reusable blocks | 1,486,276 | 4.104 ms |
 
 In a separate isolated Wayland test with local data only, two nine-second samples per build averaged 30.2% and 26.9% of one core respectively. The four runs reported 359 presentations each with zero discards. Short samples vary with load and CPU scheduling. A diagnostic build downloaded all 1,200 frames on the eight-scene tour from GDK and compared every RGB pixel with the renderer, including camera travel, while holding older pictures for 33 frames at a time. All matched.
+
+## Parked aircraft on the desktop tour
+
+See [Aircraft shadow cost](SHADOWS.md) for the 15-stop replay and the separate checks for shadows arriving ahead of an aircraft.
+
+A profile of the eight-stop tour with the Terminal 1 tram layer found that aircraft bodies and shadows together took about 2 ms per held KLAS frame. The sun moved between almost every daytime update. [Stand drawing](../src/standstamp.blood) now retains the body colour and both blend weights for each covered pixel. It still computes every shadow and reads the actual underlying pixel after the moving ground and service layers. Changes of airframe, livery, location, heading, opacity or daylight require a new outline. Moving cameras, reports, pushbacks that change position, motion releases and full buffers use the complete renderer.
+
+The first held stand allocates 128 slots of 256 paint records, 384 KiB of records plus keys and counts. Filling a slot forces a full redraw on its next use. This storage belongs to the projection cache. It never records or writes a background image.
+
+A private Blood 0.0.22 release comparison on a shared Apple silicon Mac replayed the same 384-second tour with the tram layer, both map caches, the timetable, synthetic aircraft and a fixed initial local noon on December 27, 2026. Each pair alternated execution order. Times are mean process CPU per frame for shared scene rendering, excluding input, display and pacing.
+
+| Camera | Updates | Before | After |
+| --- | ---: | ---: | ---: |
+| KLAS | 1,200 | 2.581 ms | 2.103 ms |
+| MGM and Tropicana | 2,400 | 4.283 ms | 4.272 ms |
+| Center | 2,400 | 3.545 ms | 3.546 ms |
+| STRAT | 2,400 | 0.593 ms | 0.593 ms |
+| Fremont | 1,200 | 1.348 ms | 1.348 ms |
+| All holds | 9,600 | 2.596 ms | 2.534 ms |
+| All moves | 1,920 | 9.449 ms | 9.401 ms |
+| Entire tour | 11,520 | 3.739 ms | 3.679 ms |
+
+The KLAS hold used 18.5% less CPU. Its share of the tour limits the overall saving to about 1.6%. Differences outside KLAS were small. Another 1,800 paired KLAS frames covered noon, sunset, a storm and night, with and without synthetic tracks. The measured saving ranged from 5.6% during stormy sunset to 26.8% at night without reports. Absolute times vary with concurrent work on this host.
+
+All 13,320 pairs matched the final pixels, keys, damage, map samples, vehicle reservations, coach state and reported aircraft counts. Separate release binaries matched all 24 RGB proofs. Run `blood test --release --guard -k 'Held KLAS'` for changing pavement, clipped wings, a release, a covered gate, order changes and deliberate slot overflow. Check live presentation separately. The next shared bottleneck to measure is repeated south road reservation work at MGM and KLAS.
 
 ## Southern stops and travel
 

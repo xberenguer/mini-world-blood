@@ -13,7 +13,7 @@ curl -fLO https://download.geofabrik.de/north-america/us/nevada-latest.osm.pbf
 ./projector --city
 ```
 
-The first command downloads the public extract. Preparation is offline. [The reader](src/osm.blood) expects the sorted, zlib-compressed DenseNodes and Ways in the standard Geofabrik extract. It keeps only a local spatial index and the tags needed for drawing. The relation section confirms the end of the way stream. The renderer omits relations, underground roads and incomplete ways. The input limit is 256 MiB. The output is a local, versioned `south.bin` with two exposures and a checksum. The viewer reads this cache and the two original PNGs. It does not need the PBF at runtime. Without a valid cache, the original pan range applies.
+The first command downloads the public extract. Preparation is offline. [The reader](src/osm.blood) expects the sorted, zlib-compressed DenseNodes and Ways in the standard Geofabrik extract. It keeps only a local spatial index and the tags needed for drawing. For the south and north caches the relation section confirms the end of the way stream. Those caches omit relations, underground roads and incomplete ways. The optional valley pass also reads a subset of water and land relations. The input limit is 256 MiB. The output is a local, versioned `south.bin` with two exposures and a checksum. The viewer reads this cache and the two original PNGs. It does not need the PBF at runtime. Without a valid cache, the original pan range applies.
 
 The importer checks for roads across the east and south joins, southern buildings, a road near Mandalay Bay, runway and taxiway geometry, and points distributed across all twelve map regions. It requires at least 25,000 retained ways and 180,000 point references. These are coverage checks. A PBF lacks a final file manifest, so they cannot verify the exact download. Repeating a byte-identical preparation succeeds. A different `south.bin` stays untouched. For an updated extract, prepare in a separate directory with the same original PNGs and compare both sets of proofs before switching.
 
@@ -23,11 +23,21 @@ The [optional northern map](docs/NORTH.md) uses the same calibration as the sout
 
 A valid `north.bin` enables negative camera coordinates beyond the western margin and the top of the original image. Removing it restores the previous bounds. Linux records a clipped fallback position with checkpoints for older versions.
 
+## Extend east and south
+
+The [valley extension](docs/VALLEY.md) uses the same extract to add 14,499,840 samples beyond the north and south maps. Prepare it with `./projector --valley-prepare`. Then run `./projector --valley-check` beside the three caches and the original PNGs. Both hosts support the new bounds. The east side reaches Sunset Park and the southern edge reaches South Point. Older caches remain usable without this extension.
+
 ## What moves
 
 - Hold a border to travel continuously toward it. The view accelerates to 720 display pixels per second, with the same speed on diagonals. Release to stop. To grab the map directly, drag from the border. Drag up and left to look southeast. The center remains at the original scale. A tap moves 320 display pixels horizontally or 224 vertically. A return tap stops at zero before crossing over.
-- Both systems use a 1280 × 832 viewport into a 3456 × 1536 world. Camera offsets in display pixels range from −198 through 4154 horizontally and 0 through 1408 vertically. Odd offsets interpolate halfway between adjacent samples. Changing the host window size only changes how the raster fits the window.
-- On macOS, `--desktop` starts at the original center. The **LV** menu selects the center, southern resorts, airport or tour and can step or reset the simulated clock. `--desktop-tour` starts the offline tour directly. `--desktop-live` adds current observations from [adsb.fi](https://adsb.fi/), RTC and NOAA. Each stop lasts 88 seconds and the move to the next stop takes 8 seconds. Quit from the same menu.
+- Both systems use a 1280 × 832 viewport. Odd offsets interpolate halfway between adjacent samples. Changing the host window size only changes how the raster fits the window.
+- On macOS, `--desktop` starts at the original center. The **LV** menu selects the center, southern resorts, airport or tour and can step or reset the simulated clock. `--desktop-tour` starts the offline tour directly. `--desktop-live` adds current observations from [adsb.fi](https://adsb.fi/), RTC and NOAA. The tour adapts to installed caches. Every move takes eight seconds. A repeated stop on the return journey counts as a separate visit. Quit from the same menu.
+
+| Installed maps | World samples | Horizontal offset, px | Vertical offset, px | Visits × hold | Whole tour |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| South | 3456 × 1536 | −198 to 4154 | 0 to 1408 | 4 × 88 s | 384 s |
+| South and north | 4224 × 3200 | −1734 to 4154 | −3328 to 1408 | 8 × 40 s | 384 s |
+| South, north and valley | 5760 × 4864 | −1734 to 7226 | −3328 to 4736 | 18 × 24 s | 576 s |
 
 The southern districts include [arena approaches](docs/ARENA.md), [surveyed road routes](docs/SOUTHROADS.md) and [digital signs](docs/MARQUEES.md). These layers run on both hosts. Use [the event comparison](DATA.md#event-checks) to see the same area before and after a game and on a quiet date.
 

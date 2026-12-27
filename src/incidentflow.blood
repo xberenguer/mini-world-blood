@@ -1,0 +1,101 @@
+namespace projector
+
+// Use a continuously increasing map of the original reservation clock.
+// Every driver still owns the same trip. A short stretch of road contains
+// more cars during a call. Downstream recovery rejoins the original clock
+// before either edge, including northbound at the y=832 contact.
+struct CallTraffic {
+    event:FreewayCall=FreewayCall{},center:i32=0
+    edge:f64=0.0,lane:f64=0.0,age:i32=0,left:i32=0,closed:i32=0
+}
+
+@inline
+priv fn call_smooth(x:f64)->f64 {
+    let u=std.f64.min(1.0,std.f64.max(0.0,x))
+    u*u*(3.0-2.0*u)
+}
+
+fn call_ready(line:[u32],e:FreewayCall)->bool {
+    if e.row<480 || e.row>1799 || e.row+37>=line.len().to_i32() {return false}
+    // Require eleven open columns across 75 rows before placing anything.
+    // This keeps the whole taper off the covered sides of the bridges.
+    let bits=0x3ff80000u32
+    for j in e.row-37..=e.row+37 {bits=bits&line[j.to_u64()]}
+    if bits!=0x3ff80000u32 {return false}
+    let wide=0x7ffc0000u32
+    for j in e.row-14..=e.row+14 {wide=wide&line[j.to_u64()]}
+    wide==0x7ffc0000u32
+}
+
+fn call_traffic(e:FreewayCall,ms:i64,line:[u32],lane:i32)->CallTraffic {
+    if e.start==0 || ms<e.start || ms>=e.clear || !call_ready(line,e) {return CallTraffic{}}
+    let age=(ms-e.start).to_i32()
+    let left=(e.clear-ms).to_i32()
+    let closed=(e.open-ms).to_i32()
+    let edge=call_smooth(std.num.min(age,left).to_f64()/7000.0)
+    let block=call_smooth(closed.to_f64()/9500.0)
+    CallTraffic{event:e,center:i15_road_time(line,lane,e.row).to_i32(),
+        edge:edge,lane:block,age:age,left:left,closed:closed}
+}
+
+// Integral of 3u²−2u³ over [0,u]. Its derivative never exceeds one
+// on [0,1], so the time warp cannot fold even at maximum demand.
+priv fn call_integral(u:f64)->f64 {u*u*u*(1.0-0.5*u)}
+
+fn call_displacement(x:i32)->f64 {
+    if x<= -7000 || x>=73000 {return 0.0}
+    if x< -1000 {return 6000.0*call_integral((x+7000).to_f64()/6000.0)}
+    if x<5000 {return (x+4000).to_f64()}
+    if x<13000 {
+        let after=(x-5000).to_f64()
+        return 9000.0+after-8000.0*call_integral(after/8000.0)
+    }
+    13000.0*(1.0-call_smooth((x-13000).to_f64()/60000.0))
+}
+
+// Times are signed in the direction of travel. A car already beyond
+// the stop when it formed should not brake at the far end of the map.
+// The inner stream is less affected. At full load the outer stream
+// retains 57.5% of its minimum 1.54 s headway, over 7.8 source samples.
+fn call_progress(c:CallTraffic,at:i32,outer:bool)->(i32,i32) {
+    let dir=if c.event.north {-1i32} else {1}
+    let x=dir*(at-c.center)
+    if x<= -7000 || x>=73000 {return (at,0i32)}
+    let age=c.age-std.num.max(0,x-13000)
+    let edge=call_smooth(std.num.min(age,c.left).to_f64()/55000.0)
+    let block=call_smooth(std.num.min(age,c.closed).to_f64()/45000.0)
+    let loss=if outer {edge*0.105+block*0.320} else {edge*0.060+block*0.159}
+    let lost=std.f64.round(call_displacement(x)*loss).to_i32()
+    let stop=if x< -500 {call_smooth((x+7000).to_f64()/3300.0)}
+        else {1.0-call_smooth((x+500).to_f64()/3300.0)}
+    (at-dir*lost,std.f64.round(588.0*loss*stop).to_i32())
+}
+
+priv fn call_taper(rows:f64)->f64 {
+    if rows< -9.5 {return call_smooth((rows+36.0)/26.5)}
+    1.0-call_smooth((rows-8.0)/23.0)
+}
+
+// The two drawn lanes represent a wider surveyed carriageway. Move
+// both streams inward on the normal to the shared projection axis.
+// This leaves longitudinal headway unchanged. Blend the tangent too.
+fn call_steer(mut pos:RoadPoint,c:CallTraffic,line:[u32],lane:i32) {
+    let dir=if c.event.north {-1.0} else {1.0}
+    let row=pos.y-832.0
+    let u=dir*(row-c.event.row.to_f64())
+    if u<= -36.0 || u>=31.0 {return}
+    let side=if lane<4 {0.40-0.57*c.lane} else {-4.90-0.50*c.lane}
+    let i=row.to_u64()
+    let raw=(i15_axis(line,i).to_f64()+(row-i.to_f64())*
+        (i15_axis(line,i+1).to_f64()-i15_axis(line,i).to_f64()))/16.0
+    let amount=(raw-dir*side-pos.x)*c.edge
+    let shift=amount*call_taper(u)
+    pos.x+=shift*0.34927
+    pos.y-=shift*0.47675
+    let turn=amount*std.f64.abs(pos.dy)*(call_taper(u+0.5)-call_taper(u-0.5))
+    let dx=pos.dx+0.34927*turn
+    let dy=pos.dy-0.47675*turn
+    let length=std.f64.sqrt(dx*dx+dy*dy)
+    pos.dx=dx/length
+    pos.dy=dy/length
+}

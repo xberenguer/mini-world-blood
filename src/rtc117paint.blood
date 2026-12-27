@@ -1,0 +1,82 @@
+namespace projector
+
+@derive(Copy)
+struct PointRider {u:f64=0.0,v:f64=0.0,alpha:i32=0}
+
+// An ordinary rider in each direction. A busier departure or arrival
+// can add up to two more. The boarding queue stays on the west curb.
+// Both doors meet the same side of this southbound coach.
+fn rtc117_rider(ms:i32,board:bool,i:i32,demand:i32)->PointRider {
+    let j=i.to_f64()
+    let gain=if i==0 {256i32} else {lamp_fade(demand-72*i+30,56)}
+    if gain==0 {return PointRider{}}
+    if board {
+        let age=ms+119000-i*38500
+        let step=ms+3750-i*1200
+        let span=3100+i*430
+        if age<=0 || step>=span {return PointRider{}}
+        let walk=std.f64.min(1.0,age.to_f64()/(13900.0-j*1300.0))
+        let u=178.6+(6.8-0.68*j)*walk
+        let v= -124.4+(17.3-1.73*j)*walk
+        let k=std.f64.max(0.0,step.to_f64()/span.to_f64())
+        let alpha=std.num.min(lamp_fade(age,2600),lamp_fade(span-step,650))
+        return PointRider{u:u+(189.6-u)*k,v:v+(-107.0-v)*k,alpha:alpha*gain/256}
+    }
+    let age=ms+3650-i*1500
+    if age<=0 || age>=14100 {return PointRider{}}
+    let k=std.f64.min(1.0,age.to_f64()/4200.0)
+    let walk=std.f64.max(0.0,(age-4200).to_f64()/9900.0)
+    let alpha=std.num.min(lamp_fade(age,620),lamp_fade(14100-age,2300))
+    PointRider{u:189.6-5.1*k-(3.7-j*1.2)*walk,v: -102.0+2.0*k+13.0*walk,alpha:alpha*gain/256}
+}
+
+// Reuse the airport's 40-foot coach and exact per-glyph damage.
+// Near the porte-cochère an end of the cabin can pass behind the
+// projected roof. Preserve only those foreground samples in its path.
+priv fn rtc117_paint(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:PointSite,
+        p:Pan,pos:TerminalPosition,day:i32,weight:i32) {
+    let car=rtc117_bus(pos.at)
+    let b=TerminalCoach{visible:true,brake:pos.brake,doors:pos.doors}
+    for i in -6i32..=6 {
+        let q=point_pin(car.u+car.x*i.to_f64(),car.v+car.y*i.to_f64(),0.0)
+        b.dots[(i+9).to_u64()]=TerminalDot{power:pos.power,
+            x:std.f64.round(q.x*256.0).to_i32()-256*p.x,
+            y:std.f64.round(q.y*256.0).to_i32()-256*p.y}
+    }
+    let saved=[0u64;225]
+    let n=0u64
+    if pos.at> -105.0 && pos.at<62.0 {
+        let cx=b.dots[9].x/256
+        let cy=b.dots[9].y/256
+        for y in std.num.max(0,cy-7)..std.num.min(1664,cy+8) {
+            for x in std.num.max(0,cx-7)..std.num.min(2560,cx+8) {
+                if point_mask(site,x+p.x,y+p.y)==.Open {continue}
+                let k=(2560*y+x).to_u64()
+                saved[n]=(k<<32)|pix[k].to_u64()
+                n+=1
+            }
+        }
+    }
+    terminal_ink(mut pix,mut keys,mut tiles,b,day,weight)
+    for item in saved[..n] {pix[item>>32]=(item&0xffffffff).to_u32()}
+}
+
+fn rtc117_activity(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:PointSite,
+        p:Pan,flow:PointFlow,phase:i64,weight:i32,call:TerminalCall,sky:SkyBands) {
+    let ms=(phase-call.due).to_i32()
+    if ms< -119000 || ms>=53000 {return}
+    let colors=[0xffcb71u32,0xd9ff91,0xe7fbff,0xff9777,0x92e0ff,0xfda5ce]
+    for board in [false,true] {
+        for i in 0i32..3 {
+            let rider=rtc117_rider(ms,board,i,if board {flow.leave} else {flow.enter})
+            let power=rider.alpha*weight/256
+            if power==0 {continue}
+            let color=colors[(i+(if board {0i32} else {3})).to_u64()]
+            point_tap(mut pix,mut keys,mut tiles,site,p,point_pin(rider.u,rider.v,0.0),0x121128,power)
+            point_tap(mut pix,mut keys,mut tiles,site,p,point_pin(rider.u,rider.v,1.64),color,power)
+        }
+    }
+    let pos=terminal_position(rtc117_run(call),phase)
+    if pos.power<=0 {return}
+    rtc117_paint(mut pix,mut keys,mut tiles,site,p,pos,(sky.g/256).to_i32(),weight)
+}

@@ -1,0 +1,72 @@
+# East and south of the airport
+
+The camera now reaches Sunset Park east of the airfield and follows Las Vegas Boulevard and I-15 south past Town Square and Silverton to South Point. The optional map adds 14,499,840 samples. The complete map has 28,016,640 samples, just over twice the area of the earlier north and south maps together. The size of a city block on screen stays the same.
+
+## Prepare the extension
+
+Build the [southern map](../MAP.md) and [northern map](NORTH.md) first. Use the same local `nevada-latest.osm.pbf` from [Geofabrik](https://download.geofabrik.de/north-america/us/nevada.html) for all three. In the directory containing the two original PNGs, both caches and the executable, run
+
+```sh
+./projector --valley-prepare
+./projector --valley-check
+```
+
+The first command writes `valley.bin` offline. It needs about 1 GiB of working memory during preparation. Allow another 147 MiB of free disk space for the twelve check images. Running preparation again with identical data succeeds. A different file with that name is left in place. Build a new edition in a separate directory and compare the images before switching. At runtime the new map occupies about 83 MiB plus the local display caches. The PBF is only needed for preparation.
+
+The viewer needs the original margins, `south.bin`, `north.bin` and a valid `valley.bin` for the additional range. Leave out the final file to return to the previous bounds. A missing, truncated or damaged layer falls back to the earlier usable map. In the Linux installation, save data records the selected position and clipped equivalents for earlier readers. Holding still on an older map preserves a stored valley position. Moving deliberately selects a new one. The Mac viewer keeps the camera in memory.
+
+## Where to look
+
+Drag up and left from a border to move southeast. Offsets below are display pixels from the original center. On the Mac desktop choose a destination in the **LV** menu or choose **Tour the map**. The valley loop includes return visits along the same roads. It has 18 stops, each with a 24-second hold and eight seconds of travel. The [camera table](../MAP.md#what-moves) covers all installations.
+
+| View | x | y | Features to inspect |
+| --- | ---: | ---: | --- |
+| [Fontainebleau & Oasis](OASIS.md) | −368 | −1243 | Skating, tree, summer pool hours and dated evening programs on the north map |
+| [Ethel M Cactus Garden](GARDEN.md) | 7226 | −1400 | Henderson lights, seasonal walkers and a small pavilion east of center |
+| [Town Square](TOWNSQUARE.md) | 3008 | 2196 | Park, bridge, shoppers, I-15, airport approaches and [I-215 ramps](BELTWAY.md) |
+| [Sunset Park](SUNSET.md) | 6072 | 365 | Pond and island, lawns, eleven animated diamonds, scrub and eastern road network |
+| [Silverton](SILVERTON.md) | 4195 | 3805 | Hotel, casino, entrance drive, valet shuttles and seasonal pool |
+| [South Point](SOUTHPOINT.md) | 6428 | 4736 | Towers, arena visitors, parking, valet and the southern end of [the freeway](VALLEYROADS.md) |
+
+The [site registration guide](VALLEYSITES.md) shows how the renderer checks a detailed building against the local map. The survey describes the road layout. I-15 vehicles continue on the mapped carriageways using simulated times, speeds and lane changes. Two [Exit 10 ramps](BELTWAY.md) carry traffic between the beltway and Airport Connector. Other ramps and many smaller streets are still static. Building outlines and measured lighting guide the image. Many heights, roof details, individual lamps, visitors and schedules are inferred. All individual visits are simulated.
+
+The [aircraft model](AIRPORT.md) can follow the longer approaches into the valley. The original Strip boundary no longer determines whether a whole aircraft or shadow is visible. The report query and its coverage stay the same. See [travel](TRAVEL.md) and [fixed cameras](QUIETVIEWS.md) for the separate rendering measurements.
+
+## Follow a journey
+
+[RTC Route 117](RTC117.md) now reaches South Point on the published timetable. Look for people waiting at the curb, boarding and leaving the hotel stop. On I-15 a simulated [two-car stop](INCIDENTS.md) can narrow the road. Passing traffic slows, makes space and returns to speed after the lane opens. These scenes use aggregate traffic and service data. They do not reproduce individual trips or live incidents.
+
+Use `./projector --valley-events` alongside the map checks above. It needs the December 26 registered valley v2, the matching south and north maps and the original city inputs. It writes 34 local 960 × 672 crops named `activity-*.ppm` (about 63 MiB). Use identical inputs on both systems, including the optional bus timetable. No display, network or saved camera is needed.
+
+The [replay](../src/valleyactivity.blood) samples Town Square, Sunset Park, the South Point curb and parking, northbound takeoffs and all four stages of a freeway call. Five views follow a [simulated 01L arrival](AIRPORT.md) from the south valley through landing, waiting for a crossing, taxi and gate arrival. The same airport view in January, April and July exercises the separate runway shares for daylight and civil night. Ten views cover the two seasonal venues. The garden crop moves east because the site lies beyond the camera’s centering limit. The test changes both camera parities and compares 354 complete frames to forced redraws. Five scenes also drive the time controls through a hold, release and return to real time. A missing site or an unregistered road fails the check before rendering.
+
+## Terrain and water
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Keep the extract, prepared art, raster caches and proof images local.
+
+The two new pieces use the existing projection. The east strip is 1536 × 3200 samples, beginning at (3357, −1664). The lower band is 5760 × 1664, beginning at (−867, 1536). The full world extends from (−867, −1664) through (4892, 3199). [Preparation](../src/valleybake.blood) paints 128 extra samples around each piece before cutting back to the final bounds so roofs and road edges can cross the joins.
+
+The [coverage checks](../src/valleysurvey.blood) require 70,000 retained ways and 540,000 point references. At least 32 of 64 subcells in each of the 51 districts must contain mapped points. Road crossings are checked on both joins, including the southeast corner. Local checks look for buildings at the resorts and recreation features at the park. These checks detect large holes but cannot guarantee an exact map. The Nevada extract stamped 26 December 2026 at 21:21:21 UTC yielded 132,984 ways and 1,084,509 point entries before filtering.
+
+[Land tags](../src/valleyland.blood) separate dry washes, scrub, golf features and playing surfaces. Intermittent pools and detention basins are shown dry. The model does not predict floods. The valley reader also supports [multipolygons](../src/valleyrings.blood) for water, recreation areas, lots and selected ground covers, with one complete closed outer way and up to seven complete closed holes. It skips unsupported or incomplete outlines. Multi-way shorelines are still a limitation.
+
+One visible case is [Sunset Lake](https://www.openstreetmap.org/relation/3214896). The water tag belongs to a relation joining the [shoreline](https://www.openstreetmap.org/way/27696978) and [island](https://www.openstreetmap.org/way/238471947). The park boundary alone would fill both with park colors. For local context see [Clark County's park guide](https://www.clarkcountynv.gov/government/departments/parks___recreation/services/area_reservations/sunset-park-webpage) and [Nevada's pond description](https://www.ndow.org/waters/sunset-park-pond/).
+
+## Night light
+
+This product was made utilizing [VIIRS Nighttime Lights](https://eogdata.mines.edu/products/vnl/) data produced by the Earth Observation Group, Payne Institute for Public Policy, Colorado School of Mines. See the [EOG data notice](https://eogdata.mines.edu/files/EOG_products_CC_License.pdf), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and [Elvidge et al., 2017](https://doi.org/10.1080/01431161.2017.1342050).
+
+The [expanded table](../src/valleyradiance.blood) adds 959 cells to the existing 740. The inputs came from the [Esri NighttimeLightsMDNB service](https://di-lawimagery1.img.arcgis.com/arcgis/rest/services/NighttimeLightsMDNB/ImageServer), using the same five cloud-free monthly composites as the north. Follow these steps to reproduce the additional medians.
+
+1. Invert the Strip projection at each new ground sample. Keep the four grid neighbours used for bilinear interpolation and remove cells already present in the earlier map.
+2. For column i and row j, take the nearest raw radiance at longitude `−115 − 12.5/60 + (i + 0.5)/240` and latitude `36.15 − (j + 0.5)/240`. Use January, June, August, October and December 2025, monthly V1 `vcmslcfg` composites with stray-light correction.
+3. Require positive cloud-free coverage for all five readings. Take the median of five, round to integer and cap at 1,400. The 4,795 samples yielded medians from 17 through 636 with a sum of 75,122.
+4. Interpolate the new readings and blend from the old boundary over the first 24 samples on the new side. Existing cells and both prior map files remain unchanged.
+
+These are area-level nighttime measurements. Each cell covers several blocks. Street lighting and hotel window activity still respond to the model's local clock.
+
+## File and replay checks
+
+[The reader](../src/valley.blood) accepts a regular file with a 32-byte MWLE header, two packed 24-bit exposures and a trailing CRC32C over all preceding bytes. Version 1 uses 86,999,076 bytes. Version 2 adds 13,312 bytes of road information before the checksum, for a total of 87,012,388. The [I-15 survey](VALLEYROADS.md) must agree with the adjacent map before through traffic can continue.
+
+[The offline replay](../src/valleycheck.blood) compares every visible terrain sample at 40 camera positions at noon, local sunset and 22:00 Pacific on December 27, 2026. It writes `valley-{town,sunset-park,silverton,point}-{noon,sunset,night}.ppm`. Compare the twelve pictures using identical map inputs and bus timetables on each host. The last pass compares 121 rendered frames to full redraws including odd camera offsets, clipped corners, stops, changes of direction and the stadium apron. This exercises the same Blood renderer used in the window and on the desktop.

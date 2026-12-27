@@ -1,0 +1,101 @@
+namespace projector
+
+fn garden_ground(mut view:[u32],mut marks:[u64],site:CactusGarden,p:Pan,level:i32,show:GardenShow) {
+    if !garden_visible(p) {return}
+    if show.lights {
+        site_ground_cells(mut view,mut marks,site.holiday,p,level,site.cells)
+    } else {
+        site_ground_cells(mut view,mut marks,site.regular,p,level,site.cells)
+    }
+    // A corner with only native vegetation still needs a projection
+    // pass to restore the old lamps on the next held frame.
+    region_mark(mut marks,std.num.clamp((9096-p.x)/2,0,1279),std.num.clamp((-644-p.y)/2,0,831),0)
+}
+
+priv fn garden_shine(phase:i64,k:i64)->i32 {
+    let period=10800+757*k
+    let age=((phase%period+period+2731*k)%period).to_i32()
+    let v=lamp_fade(std.num.min(age,period.to_i32()-age),period.to_i32()/2)
+    135+v/3
+}
+
+priv fn garden_lamps(mut pix:[u32],mut keys:[u64],mut tiles:u64,
+        site:CactusGarden,p:Pan,level:i32,show:GardenShow,phase:i64,prior:i64,old:i32) {
+    let sky=sky_bands(level)
+    let shine=[177u32;17]
+    if show.lights {
+        // A minority of bulbs vary slowly in brightness. Keep the
+        // short cycle on the motion clock during a hold and release.
+        for k in 0i64..5 {
+            let a=garden_shine(phase,k)
+            if old>0 {a=(a*(256-old)+garden_shine(prior,k)*old)/256}
+            shine[k.to_u64()]=a.to_u32()
+        }
+    }
+    for mark in site.marks {
+        let x=mark.x-p.x
+        let y=mark.y-p.y
+        if x<0 || y<0 || x>=2560 || y>=1664 {continue}
+        let tile=mark.tile
+        let lit=show.lights && tile.lamp!=0
+        if !lit && tile.alpha==0 {continue}
+        let color=if lit {tile.lamp}
+            else {sun_pixel(tile.day,if show.lights {tile.holiday} else {tile.night},sky)}
+        let power=if lit {shine[mark.group]} else if show.lights && tile.part==.Walk {181}
+            else {tile.alpha.to_u32()}
+        hotel_dot(mut pix,mut keys,mut tiles,x,y,color,power)
+    }
+}
+
+priv fn garden_tap(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:CactusGarden,p:Pan,
+        q:MapPin,part:GardenPart,color:u32,alpha:i32) {
+    if alpha<=0 {return}
+    let x=std.f64.floor(q.x).to_i32()
+    let y=std.f64.floor(q.y).to_i32()
+    let u=((q.x-x.to_f64())*256.0).to_i32()
+    let v=((q.y-y.to_f64())*256.0).to_i32()
+    for j in 0i32..2 {
+        for i in 0i32..2 {
+            if garden_part(site,x+i,y+j)!=part {continue}
+            let a=(if i==0 {256-u} else {u})*(if j==0 {256-v} else {v})/256
+            let strength=std.num.min(256,a*(432-a*176/256)/256)*alpha/256
+            if strength>0 {hotel_dot(mut pix,mut keys,mut tiles,x+i-p.x,y+j-p.y,color,strength.to_u32())}
+        }
+    }
+}
+
+priv fn garden_groups(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:CactusGarden,p:Pan,
+        lines:[GardenStep],count:i32,walkers:i32,phase:i64,blend:i32) {
+    if walkers<=0 || lines.len()==0 || blend==0 {return}
+    let cycle=lines[lines.len()-1].end.to_i64()
+    let origin=garden_origin()
+    let coats=[0xf7f3cdu32,0x47bada,0xff885b,0xffcb68,0xc695ef,0x81dfae]
+    for j in 0i32..count {
+        let a=lamp_fade(walkers-j*230/count,37)*blend/256
+        if a==0 {break}
+        let age=phase%cycle+(j*7%count).to_i64()*cycle/count.to_i64()
+        let q=garden_walk(lines,age)
+        let foot=site_point(origin,q.x,q.y,0.0)
+        let coat=MapPin{x:foot.x,y:foot.y-0.78}
+        garden_tap(mut pix,mut keys,mut tiles,site,p,foot,.Walk,0x161527,a)
+        garden_tap(mut pix,mut keys,mut tiles,site,p,coat,.Walk,coats[j.to_u64()%6],a)
+    }
+}
+
+fn garden_foreground(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:CactusGarden,p:Pan,
+        clock:DistrictClock,level:i32,show:GardenShow,join:MotionJoin) {
+    if !garden_visible(p) || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let old=if join.outgoing==clock.phase || join.weight>256 {0i32} else {join.weight.to_i32()}
+    garden_lamps(mut pix,mut keys,mut tiles,site,p,level,show,clock.phase,join.outgoing,old)
+    garden_seating(mut pix,mut keys,mut tiles,site,p,show)
+    for prior in [true,false] {
+        let blend=if prior {old} else {256-old}
+        if blend==0 {continue}
+        let phase=if prior {join.outgoing} else {clock.phase}
+        garden_snow(mut pix,mut keys,mut tiles,site,p,show,phase,blend)
+        garden_groups(mut pix,mut keys,mut tiles,site,p,site.paths.legs[..site.paths.first],
+            31,show.walkers,phase,blend)
+        garden_groups(mut pix,mut keys,mut tiles,site,p,site.paths.legs[site.paths.first..site.paths.second],
+            9,show.walkers,phase,blend)
+    }
+}

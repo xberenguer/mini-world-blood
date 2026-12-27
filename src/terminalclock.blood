@@ -1,8 +1,8 @@
 namespace projector
 
 @derive(Copy)
-struct TerminalCall {due:i64=0,profile:i32=0}
-struct TerminalCalls {slots:[TerminalCall;20]=[TerminalCall{};20],size:u64=0}
+struct TerminalCall {due:i64=0,profile:i32=0,origin:i64=0}
+struct TerminalCalls {slots:[TerminalCall;20]=[TerminalCall{};20],size:u64=0,span:i64=1200000}
 
 // Profiles 0,1 describe 108 departures. Profiles 2,3 are its arrivals.
 // Profiles 4–6 and 7–10 describe through RED LINE trips in each direction.
@@ -17,10 +17,10 @@ fn terminal_bands(mut calls:TerminalCalls,midnight:i64,phase:i64,bands:[i32]) {
         let every=bands[i+2].to_i64()*60000
         let code=bands[i+3]
         i+=4
-        if due>phase+1200000 || due+(count-1).to_i64()*every<phase-1200000 {continue}
+        if due>phase+calls.span || due+(count-1).to_i64()*every<phase-calls.span {continue}
         for n in 0i32..count {
             let at=due+n.to_i64()*every
-            if at<phase-1200000 || at>phase+1200000 || calls.size==calls.slots.len() {continue}
+            if at<phase-calls.span || at>phase+calls.span || calls.size==calls.slots.len() {continue}
             let j=calls.size
             while j>0 {
                 let old=calls.slots[j-1]
@@ -29,7 +29,7 @@ fn terminal_bands(mut calls:TerminalCalls,midnight:i64,phase:i64,bands:[i32]) {
                 calls.slots[j]=old
                 j-=1
             }
-            calls.slots[j]=TerminalCall{due:at,profile:code}
+            calls.slots[j]=TerminalCall{due:at,profile:code,origin:midnight}
             calls.size+=1
         }
     }
@@ -38,13 +38,15 @@ fn terminal_bands(mut calls:TerminalCalls,midnight:i64,phase:i64,bands:[i32]) {
 // GTFS measures service from local noon less twelve hours. This keeps
 // the 24:xx–27:xx tail and the next service day ordered across both
 // Pacific clock changes. No wall time, iteration from midnight or state.
-fn terminal_calls(phase:i64)->TerminalCalls {
-    let calls=TerminalCalls{}
+fn terminal_calls(phase:i64)->TerminalCalls {terminal_horizon(phase,1200000)}
+
+fn terminal_horizon(phase:i64,span:i64)->TerminalCalls {
+    let calls=TerminalCalls{span:span}
     if phase<172800000 || phase>253402214399999 {return calls}
     let today=phase/86400000
     for d in today-2..=today {
         let utc=d*86400000
-        if phase<utc+530*60000 || phase>utc+2128*60000 {continue}
+        if phase<utc+550*60000-span || phase>utc+2108*60000+span {continue}
         let noon=vegas_date(utc+20*3600000)
         let start=utc-noon.offset.to_i64()*60000
         terminal_day(mut calls,terminal_service(noon),start,phase)
@@ -52,57 +54,97 @@ fn terminal_calls(phase:i64)->TerminalCalls {
     calls
 }
 
-@derive(Copy)
+@derive(Copy,Eq)
 struct TerminalVisit {
     inbound:i32=0,outbound:i32=0
     approach:i64=0,berth:i64=0,leave:i64=0
 }
+@derive(Copy)
 struct TerminalQueue {trips:[TerminalVisit;20]=[TerminalVisit{};20],size:u64=0}
 
 // One visible curb. Join each 108 arrival to its next departure across
 // the two-to-four-minute layover. A through bus that has to wait slows
 // into the busway queue before the covered part of Terminal 1.
-fn terminal_queue(calls:TerminalCalls)->TerminalQueue {
+fn terminal_queue(calls:TerminalCalls)->TerminalQueue {terminal_dispatch(calls,[])}
+
+// Corrections use the slot index, including when the two service dates
+// on a Pacific clock change have calls in the same minute and direction.
+fn terminal_dispatch(calls:TerminalCalls,shifts:[i32])->TerminalQueue {
     let q=TerminalQueue{}
-    let previous=0i64
-    let vacated=0i64
-    let approach=[0i64;4]
+    let changed=false
     let paired=[false;20]
     for i in 0u64..calls.size {
         if paired[i] {continue}
         let call=calls.slots[i]
         let line=terminal_line(call.profile)
-        let arrival=call.due-11000
-        let exit=call.due+11000
+        let target=call.due+(if i<shifts.len() {shifts[i].to_i64()} else {0})
+        if target!=call.due {changed=true}
+        let arrival=target-11000
+        let exit=target+11000
         let out=call.profile
         if line==0 {
             // First dispatch of the day has no incoming trip.
-            arrival=call.due-60000
-            exit=call.due
+            arrival=target-60000
+            exit=target
         } else if line==1 {
-            arrival=call.due
+            // Pair the published inbound and outbound calls before
+            // moving either clock. A late arrival keeps its own return.
+            arrival=target
             for j in i+1..calls.size {
                 let next=calls.slots[j]
                 if next.due>call.due+240000 {break}
                 if terminal_line(next.profile)==0 && next.due>=call.due+120000 {
                     paired[j]=true
                     out=next.profile
-                    exit=next.due
+                    exit=next.due+(if j<shifts.len() {shifts[j].to_i64()} else {0})
+                    if exit!=next.due {changed=true}
                     break
                 }
             }
             if out==call.profile {continue}
         }
+        q.trips[q.size]=TerminalVisit{inbound:call.profile,outbound:out,approach:arrival,leave:exit}
+        q.size+=1
+    }
+    if changed {
+        for i in 1u64..q.size {
+            let v=q.trips[i]
+            let j=i
+            while j>0 && q.trips[j-1].approach>v.approach {
+                q.trips[j]=q.trips[j-1]
+                j-=1
+            }
+            q.trips[j]=v
+        }
+    }
+    let previous=0i64
+    let vacated=0i64
+    let approach=[0i64;4]
+    let cleared=[0i64;4]
+    let profile=[-1i32;4]
+    for i in 0u64..q.size {
+        let line=terminal_line(q.trips[i].inbound)
+        let arrival=q.trips[i].approach
+        let exit=q.trips[i].leave
         // Distinct dispatches on the same path can overlap on the
         // spring service boundary. Separate them before they start.
         let lane=line.to_u64()
-        let ready=std.num.max(arrival,std.num.max(previous+24000,approach[lane]+70000))
+        // A faster profile can recover a minute
+        // inbound or two minutes outbound. Reserve both ends independently
+        // so it never catches up at the street stops or at SSTT.
+        let different=profile[lane]>=0 && profile[lane]!=q.trips[i].inbound
+        let gap=if different {105000i64} else {70000}
+        let ready=std.num.max(arrival,std.num.max(previous+24000,approach[lane]+gap))
         let berth=std.num.max(ready,vacated+23000)
+        if different {berth=std.num.max(berth,cleared[lane]+138000)}
         if berth-ready<10000 {ready=berth}
         let leave=if line<2 {std.num.max(exit,berth+22000)} else {berth+22000}
-        q.trips[q.size]=TerminalVisit{inbound:call.profile,outbound:out,approach:ready,berth:berth,leave:leave}
-        q.size+=1
+        q.trips[i].approach=ready
+        q.trips[i].berth=berth
+        q.trips[i].leave=leave
         approach[lane]=ready
+        cleared[lane]=leave
+        profile[lane]=q.trips[i].inbound
         previous=berth
         vacated=leave
     }

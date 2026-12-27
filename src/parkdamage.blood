@@ -1,0 +1,95 @@
+namespace projector
+
+priv fn test_diamonds()->BallPark {
+    let sites=Vec.with_capacity<BallSite>(11)
+    for f in ball_fields() {sites.push(BallSite{field:f,paint:diamond_palette(f)})}
+    BallPark{sites:sites}
+}
+
+test "Sunset recovers every ground strip on all four alignments and the camera edges" {
+    let park=test_diamonds()
+    let view=Vec.filled(1280*832,0x020712u32)
+    let used=[0u64;832]
+    let t=VegasTime{year:2026,month:10,day:3,hour:18,minute:50,weekday:6}
+    for p in [valley_pan(6072,364),valley_pan(6073,364),valley_pan(6072,365),
+            valley_pan(6073,365),valley_pan(4670,0),valley_pan(7395,1235),
+            valley_pan(5222,1620),valley_pan(6955,-470),valley_pan(6243,1700)] {
+        let want=[0u64;832]
+        let bits=((p.x&1)+2*(p.y&1)).to_u64()
+        ball_ground(mut view,mut used,park,p,0,t,Conditions{})
+        let count=0i32
+        for s in park.sites {
+            let sky=sky_bands(field_use(t,Conditions{},s.field.number).light*157)
+            for i in s.paint.first[bits]..s.paint.first[bits+1] {
+                let q=s.paint.colors[i]
+                let x=(q.x-p.x)/2
+                let y=(q.y-p.y)/2
+                if x<0 || x>=1280 || y<0 || y>=832 {continue}
+                let k=(1280*y+x).to_u64()
+                assert view[k]==twilight(sun_pixel(q.day,q.night,sky),0x020712,q.alpha)
+                view[k]=0x020712
+                want[y.to_u64()]=want[y.to_u64()]|(1u64<<(x/20).to_u64())
+                count+=1
+            }
+        }
+        if p.x>=6072 && p.x<=6073 {assert count>4900}
+        else if p.y==1700 {assert count==0}
+        else {assert count>0}
+        for y in 0u64..832 {assert want[y]==used[y];used[y]=0}
+    }
+    for c in view {assert c==0x020712}
+}
+
+
+test "Sunset lamps, players and chalk clip without losing damage or breaking a clock handoff" {
+    let park=test_diamonds()
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let ref=Vec.filled(800*820,0u32)
+    let now=1791078720000i64
+    let t=vegas_date(now)
+    for i in 0i32..14 {
+        let p=match i {
+            7=>valley_pan(4705,-275),8=>valley_pan(7370,1225),
+            9=>valley_pan(5232,1594),10=>valley_pan(6143,-435),13=>valley_pan(5194,1612),
+            _=>valley_pan(6072+i%2,364+(i/2)%2)
+        }
+        let sky=if i==11 {Conditions{storm:true}} else {Conditions{}}
+        let phase=if i>=4 && i<=6 {now+4220} else {now}
+        let clock=DistrictClock{now:now,sky:sky,phase:phase}
+        let join=if i==4 || i==6 {MotionJoin{outgoing:now,weight:if i==4 {256} else {128}}}
+            else {MotionJoin{}}
+        let bits=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        let time=if i==12 {vegas_date(1791090000000i64)} else {t}
+        park_foreground(mut pix,mut keys,mut bits,park,p,clock,time,join)
+        let rows=[0u64;238]
+        foreground_rows(mut rows,keys)
+        let n=0i32
+        let changes=0i32
+        for j in 0u64..ref.len() {
+            let x=7100+(j%800).to_i32()-p.x
+            let y=890+(j/800).to_i32()-p.y
+            if x<0 || x>=2560 || y<0 || y>=1664 {continue}
+            let k=(2560*y+x).to_u64()
+            if i==0 {ref[j]=pix[k]}
+            if pix[k]!=ref[j] {changes+=1}
+            if pix[k]==0 {continue}
+            n+=1
+            pix[k]=0
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(row*512+col).to_u64()]==0
+            assert (rows[row.to_u64()]&(1u64<<(col/8).to_u64()))!=0
+            assert (bits&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+        }
+        if i==5 || i==6 {assert changes>=10}
+        else if i==11 || i==12 {assert changes>300}
+        else {assert changes==0}
+        if i==12 || i==13 {assert n==0 && bits==0}
+        else {assert n>0}
+    }
+    for c in pix {assert c==0}
+}

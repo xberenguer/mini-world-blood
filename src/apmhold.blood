@@ -1,0 +1,56 @@
+namespace projector
+
+// The clean terrain and the deck are both fixed on a held exposure.
+// Keep just the groups whose only foreground was a stationary track.
+// A train, shadow or vehicle in that group always forces replacement.
+struct ApmHold {light:i32= -1,stable:[u64;238]=[0u64;238]}
+
+fn apm_reuse(mut rows:[u64],keys:[u64],held:ApmHold,map:South,pan:Pan,
+        phase:i64,day:i32,join:MotionJoin)->bool {
+    if held.light<0 || held.light!=day || keys.len()!=patch_cells() {return false}
+    let .Some(words)=map.apm else {return false}
+    if words.len()!=APM_SLOTS {return false}
+    let first=damage_cells()
+    for y in 0u64..238 {
+        let active=keys[first+y]
+        rows[y]=rows[y]|(active^(active&held.stable[y]))
+    }
+    // Previous moving footprints are in the ordinary foreground rows.
+    // Add newly occupied columns so a train can emerge from a portal
+    // even if the rest of the camera is stationary.
+    let left=std.num.max(0,APM_X-pan.x)
+    let right=std.num.min(2560,APM_X+APM_WIDTH-pan.x)
+    let weight=if join.outgoing==phase {0u32} else {join.weight}
+    for line in 0i32..4 {
+        let now=apm_trip(line,phase)
+        let old=if weight!=0 {apm_trip(line,join.outgoing)} else {now}
+        for x in left..right {
+            let w=words[apm_index(line,x+pan.x)]
+            if w>>28==0 {continue}
+            let s=apm_station(w)
+            if (weight==256 || apm_slice(line,now,s).amount==0) &&
+                (weight==0 || apm_slice(line,old,s).amount==0) {continue}
+            let y=apm_height(w)/32-pan.y
+            if y< -4 || y>=1668 {continue}
+            let bit=1u64<<(x/40).to_u64()
+            for j in (std.num.max(0,y-4)+1)/7..=std.num.min(1664,y+5)/7 {
+                rows[j.to_u64()]=rows[j.to_u64()]|bit
+            }
+        }
+    }
+    true
+}
+
+// Publish the complete mask after all the other district foreground
+// passes. A later pan, sky change or ordinary full replay consequently
+// sees the same zero keys and foreground rows as a cold frame.
+fn apm_seal(mut keys:[u64],mut held:ApmHold) {
+    if held.light<0 || keys.len()!=patch_cells() {return}
+    let first=damage_cells()
+    for y in 0u64..238 {
+        let active=keys[first+y]
+        let ink=held.stable[y]
+        keys[first+y]=active|ink
+        held.stable[y]=ink^(ink&active)
+    }
+}

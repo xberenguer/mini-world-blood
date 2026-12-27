@@ -1,0 +1,136 @@
+namespace projector
+
+// Screen pixels in world space. The crown is near (591, -980) on the
+// ground. At 0.771 pixels per metre a 76 m cast plus the longest leg
+// offset and feather fit inside these 80-pixel margins.
+const ARCH_LEFT:i32=511
+const ARCH_TOP:i32= -1060
+const ARCH_WIDTH:i32=160
+
+fn gateway_near(p:Pan)->bool {
+    p.north && p.extended && p.x<ARCH_LEFT+ARCH_WIDTH && p.x+2560>ARCH_LEFT &&
+        p.y<ARCH_TOP+ARCH_WIDTH && p.y+1664>ARCH_TOP
+}
+
+// A moving shadow can enter an otherwise stationary frame before the
+// steel is visible. A legacy map lacks the roof mask for this pass.
+fn gateway_reaches(map:South,p:Pan)->bool {
+    if !gateway_near(p) {return false}
+    let .Some(n)=map.north else {return false}
+    n.gateway is .Some(_) && n.cover is .Some(_)
+}
+
+// Keep maximum coverage across segment joins and the crossing ribs.
+// A single shadow darkens a pixel once even under the suspended sign.
+struct ArchShade {
+    mask:[u8;25600]=[0u8;25600]
+    left:[i32;160]=[160i32;160],right:[i32;160]=[0i32;160]
+}
+
+priv fn arch_segment(mut shade:ArchShade,sun:AircraftSun,a:(f64,f64,f64),b:(f64,f64,f64)) {
+    let ra=a.2*sun.reach
+    let rb=b.2*sun.reach
+    if ra>=76.0 && rb>=76.0 {return}
+    let ax=a.0-ARCH_LEFT.to_f64()+2.0*sun.x*a.2
+    let ay=a.1-ARCH_TOP.to_f64()+2.0*sun.y*a.2
+    let bx=b.0-ARCH_LEFT.to_f64()+2.0*sun.x*b.2
+    let by=b.1-ARCH_TOP.to_f64()+2.0*sun.y*b.2
+    let dx=bx-ax
+    let dy=by-ay
+    let inv=1.0/std.f64.max(0.000001,dx*dx+dy*dy)
+    let x0=std.num.max(0,(std.f64.min(ax,bx)-1.4).to_i32())
+    let x1=std.num.min(ARCH_WIDTH-1,(std.f64.max(ax,bx)+1.4).to_i32())
+    let y0=std.num.max(0,(std.f64.min(ay,by)-1.4).to_i32())
+    let y1=std.num.min(ARCH_WIDTH-1,(std.f64.max(ay,by)+1.4).to_i32())
+    for y in y0..=y1 {
+        let v=y.to_f64()-ay
+        for x in x0..=x1 {
+            let u=x.to_f64()-ax
+            let t=std.f64.clamp((u*dx+v*dy)*inv,0.0,1.0)
+            let ex=u-t*dx
+            let ey=v-t*dy
+            let r=ex*ex+ey*ey
+            if r>=1.96 {continue}
+            // Long grazing rays have uncertain receivers between the
+            // surrounding towers. Fade just that part of the silhouette.
+            let confidence=1.0-roof_curve((ra+t*(rb-ra)-48.0)/28.0)
+            let cover=std.f64.min(1.0,1.4-std.f64.sqrt(r))
+            let k=(84.0*sun.power*confidence*cover+0.5).to_u8()
+            let row=y.to_u64()
+            let idx=(y*ARCH_WIDTH+x).to_u64()
+            if k<=shade.mask[idx] {continue}
+            shade.mask[idx]=k
+            shade.left[row]=std.num.min(x,shade.left[row])
+            shade.right[row]=std.num.max(x+1,shade.right[row])
+        }
+    }
+}
+
+priv fn arch_shadow(mut pix:[u32],mut keys:[u64],mut tiles:u64,mask:[u8],pan:Pan,sun:AircraftSun) {
+    let shade=ArchShade{}
+    for arm in 0i32..2 {
+        let a=gateway_rib(arm,-13)
+        for i in -12i32..=13 {
+            let b=gateway_rib(arm,i)
+            arch_segment(mut shade,sun,a,b)
+            a=b
+        }
+    }
+    // The surveyed cabinet occupies roughly 12 to 18 m above the road.
+    for i in -4i32..=4 {
+        let x=591.0+i.to_f64()
+        let y= -980.080-i.to_f64()*2.0/7.0
+        arch_segment(mut shade,sun,(x,y,12.0),(x,y,18.0))
+    }
+    for j in 0i32..ARCH_WIDTH {
+        let row=j.to_u64()
+        let y=ARCH_TOP+j
+        for i in shade.left[row]..shade.right[row] {
+            let x=ARCH_LEFT+i
+            let k=shade.mask[(j*ARCH_WIDTH+i).to_u64()]
+            if k>0 && north_ground_open(mask,x,y) {
+                hotel_dot(mut pix,mut keys,mut tiles,x-pan.x,y-pan.y,0,k.to_u32())
+            }
+        }
+    }
+}
+
+// The visible bases pick up the blue-white wave. Keep the spill local
+// to the four supports. Ground depth is compressed by about 0.70.
+priv fn arch_spill(mut pix:[u32],mut keys:[u64],mut tiles:u64,mask:[u8],pan:Pan,night:i32,phase:i64,join:MotionJoin) {
+    let now=((phase%30000+30000)%30000).to_i32()
+    let old=((join.outgoing%30000+30000)%30000).to_i32()
+    for arm in 0i32..2 {
+        let w=gateway_pulse(3000*arm,now,old,join.weight)
+        let hue=twilight(0x96ddff,0x2855ff,w)
+        let power=(28+w.to_i32()/16)*night/256
+        for side in [-13i32,13] {
+            let p=gateway_rib(arm,side)
+            let x0=p.0.to_i32()
+            let y0=p.1.to_i32()
+            for y in y0-5..=y0+5 {
+                let v=y.to_f64()-p.1
+                let py=y-pan.y
+                if py<0 || py>=1664 {continue}
+                for x in x0-7..=x0+7 {
+                    let px=x-pan.x
+                    if px<0 || px>=2560 {continue}
+                    let u=x.to_f64()-p.0
+                    let r=u*u+2.0*v*v
+                    if r>=49.0 {continue}
+                    let k=(power.to_f64()*(49.0-r)/(49.0+4.0*r)).to_i32()
+                    if k==0 || !north_ground_open(mask,x,y) {continue}
+                    let c=plus_light(pix[(2560*py+px).to_u64()],hue,k)
+                    hotel_dot(mut pix,mut keys,mut tiles,px,py,c,256)
+                }
+            }
+        }
+    }
+}
+
+fn gateway_ground(mut pix:[u32],mut keys:[u64],mut tiles:u64,mask:[u8],pan:Pan,
+        sun:AircraftSun,day:i32,phase:i64,join:MotionJoin) {
+    if !gateway_near(pan) || mask.len()!=NORTH_BAND || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    if sun.power>0.0 {arch_shadow(mut pix,mut keys,mut tiles,mask,pan,sun)}
+    if day<256 {arch_spill(mut pix,mut keys,mut tiles,mask,pan,256-day,phase,join)}
+}

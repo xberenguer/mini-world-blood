@@ -1,0 +1,80 @@
+namespace projector
+
+// Check the survey join and small daylight patches at both airport
+// branches and the principal decks. No new cache or map bytes.
+@overflow(wrap)
+fn belt_registered(map:South)->bool {
+    if map.light.len()!=SOUTH_SIZE || map.joined is .None {return false}
+    let .Some(v)=map.valley else {return false}
+    if v.bytes.len()!=VALLEY_DRIVE_FILE {return false}
+    let h=site_stamp(v.bytes,[1821i32,1842,2132,1742,2345,1602],3,1)
+    let pins=[2566i32,1453,2651,1399,2748,1324,2940,1241,2786,1033]
+    for i in 0u64..pins.len()/2 {
+        let x=pins[2*i]
+        let y=pins[2*i+1]
+        for col in x..x+3 {
+            let color=map.light[(y*MAP_W+col-MAP_LEFT).to_u64()]
+            h=(h^color.to_u64())*1099511628211
+        }
+    }
+    h==8928235070271243309
+}
+
+fn belt_visible(p:Pan)->bool {
+    p.valley && p.x>1060 && p.x<6000 && p.y>310 && p.y<3700
+}
+
+// A brief, low amber pulse on the departing or merging side.
+// Clip it to the same deck polygon as the rest of the vehicle.
+fn belt_indicator(mut out:[u32],p:RoadPoint,pan:Pan,west:bool,age:i64,
+        daylight:i32,cover:[SouthBand]) {
+    if age< -4500 || age>=900 || (age+4500)%720>=350 {return}
+    let side=if west {-0.72} else {0.72}
+    let x=std.f64.round(p.x-side*p.dy-0.48*p.dx-pan.x.to_f64()*0.5).to_i32()
+    let y=std.f64.round(p.y+side*p.dx-0.48*p.dy-pan.y.to_f64()*0.5).to_i32()
+    if x<0 || y<0 || x>=1280 || y>=832 {return}
+    let light=south_exposure(cover,x*2+pan.x,y*2+pan.y)
+    if light==0 {return}
+    let k=(y*1280+x).to_u64()
+    out[k]=south_beam(out[k],0xff901cu32,(194-daylight/4)*light/256)
+}
+
+fn belt_flow(mut view:[u32],mut marks:[u64],pan:Pan,phase:i64,day:i32)->i32 {
+    if !belt_visible(pan) || view.len()!=1280*832 {return 0}
+    let clock=belt_clock(phase)
+    let count=0i32
+    let strips=[SouthBand{};4]
+    // The longest branch or through leg is less than 155 seconds
+    // from the shared slot, including all braking and timing variation.
+    let centre=phase/BELT_SLOT
+    for direction in 0i32..2 {
+        let road=belt_route(direction)
+        let west=direction!=0
+        for group in 0i32..2 {
+            let lane=2*direction+group
+            let main=belt_line(road,if group==0 {-3.4} else {3.4},.None)
+            let branch=if group==0 {BeltLine{}} else {belt_branch(main,west)}
+            for ticket in centre-52..=centre+52 {
+                let at=belt_time(ticket,lane)
+                let trip=belt_trip(clock,ticket,lane,at)
+                if trip==0 {continue}
+                let paint=auto_seed(ticket,480+lane)/100
+                let motion=belt_position(lane,trip==2,phase-at,paint)
+                let s=motion.metres
+                if s<0.0 || s>(if motion.branch {branch.length} else {main.length}).to_f64() {continue}
+                let p=if motion.branch {belt_pose(branch,s,west)} else {belt_pose(main,s,false)}
+                let x=std.f64.round(p.x-pan.x.to_f64()*0.5).to_i32()
+                let y=std.f64.round(p.y-pan.y.to_f64()*0.5).to_i32()
+                if x< -4 || x>=1284 || y< -4 || y>=836 {continue}
+                let id=if motion.branch {direction+2} else {direction}
+                let n=belt_cover(mut strips,id,s.to_i32())
+                let car=SouthCar{ticket:ticket*4+lane.to_i64(),metres:s,paint:paint,brake:motion.brake}
+                if !south_car_pixels(mut view,pan,p,car,day,256,strips[..n]) {continue}
+                if trip==2 {belt_indicator(mut view,p,pan,west,phase-at,day,strips[..n])}
+                region_mark(mut marks,x,y,4)
+                count+=1
+            }
+        }
+    }
+    count
+}

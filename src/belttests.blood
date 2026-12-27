@@ -1,0 +1,161 @@
+namespace projector
+
+priv fn belt_test_gap(a:RoadPoint,b:RoadPoint)->f64 {
+    gate_sq(gate_metres(MapPin{x:a.x,y:a.y},MapPin{x:b.x,y:b.y}))
+}
+
+test "Beltway keeps surveyed distance, heading and signed merge tangents" {
+    let lengths=[3855i32,3828,2106,1349]
+    for lane in 0i32..6 {
+        let west=lane==2 || lane==3 || lane==5
+        let main=belt_line(belt_route(if west {1} else {0}),if lane<4 && lane%2==0 {-3.4} else {3.4},.None)
+        let path=if lane>=4 {belt_branch(main,west)} else {main}
+        let id=if lane>=4 {lane-2} else {lane/2}
+        assert path.length==lengths[id.to_u64()] && path.count>=20
+        if lane>=4 {
+            let q=belt_pose(path,0.0,west)
+            let p=belt_pose(main,belt_anchor(west),false)
+            assert belt_test_gap(p,q)<0.000001 && q.dx*p.dx+q.dy*p.dy>0.999999
+        }
+        let last=belt_pose(path,0.0,lane==5)
+        let strips=[SouthBand{};4]
+        for j in 0i32..=path.length {
+            let p=belt_pose(path,j.to_f64(),lane==5)
+            let distance=belt_test_gap(p,last)
+            if j>0 {
+                assert distance>0.93 && distance<1.07
+                assert p.dx*last.dx+p.dy*last.dy>0.999
+                if lane<4 {
+                    // Back in metres, the through lanes turn by less
+                    // than a quarter degree over a metre, even at knots.
+                    let u=gate_metres(MapPin{x:p.dx,y:p.dy},MapPin{})
+                    let v=gate_metres(MapPin{x:last.dx,y:last.dy},MapPin{})
+                    let sine=std.f64.abs(u.x*v.y-u.y*v.x)/std.f64.sqrt(gate_sq(u)*gate_sq(v))
+                    assert sine<0.004
+                }
+                assert ((p.x-last.x)*p.dx+(p.y-last.y)*p.dy>0.0)==(lane!=5)
+            }
+            last=p
+            let n=belt_cover(mut strips,id,j)
+            assert n<=3
+            let closed=(j==0 && lane<4) || j==path.length ||
+                (id==0 && j==894) || (id==1 && j==2932) ||
+                (id==2 && (j==1087 || j==1650)) || (id==3 && j==906)
+            if closed || j==280 {
+                let x=std.f64.floor(2.0*p.x).to_i32()
+                let y=std.f64.floor(2.0*p.y).to_i32()
+                for a in x..x+2 {for b in y..y+2 {
+                    assert south_exposure(strips[..n],a,b)==(if closed {0} else {256})
+                }}
+            }
+        }
+    }
+}
+
+test "Beltway counts preserve the observed directions, weekly totals and clock seams" {
+    let totals=[0i64;4]
+    for day in 0i32..7 {
+        for hour in 0i32..24 {
+            let rates=belt_rates(VegasTime{hour:hour,weekday:day})
+            for i in 0u64..4 {
+                let q=rates[i]
+                assert q>0 && q<1000
+                if i<2 {assert q>=rates[i+2]}
+                totals[i]+=(if i<2 {q+(2*q+1)/3} else {q}).to_i64()
+            }
+        }
+    }
+    let a=(totals[0]+totals[1])*1152*6/7000
+    let b=totals[2]*1152*6/7000
+    let c=totals[3]*1152*6/7000
+    assert a>265900 && a<266100 && b>42450 && b<42550 && c>42950 && c<43050
+    let am=belt_rates(VegasTime{hour:7,weekday:1})
+    let pm=belt_rates(VegasTime{hour:16,weekday:1})
+    assert am[1]==872 && pm[0]==824 && am[1]>am[0] && pm[0]>pm[1]
+    assert am[2]>pm[2] && am[3]<pm[3]
+    assert belt_rates(VegasTime{hour:7,weekday:0})[1]<am[1]/2
+    // Local midnight, both UTC offset changes and the half-hour
+    // anchors beside them, including both occurrences of 01:30.
+    for anchor in [1798358400000i64,1798360200000,1772964000000,1772965800000,
+            1793521800000,1793523600000,1793525400000] {
+        let before=belt_clock(anchor-155000)
+        let after=belt_clock(anchor+155000)
+        for ticket in anchor/BELT_SLOT-48..anchor/BELT_SLOT+49 {
+            for lane in 0i32..4 {
+                let at=belt_time(ticket,lane)
+                assert at-belt_time(ticket-1,lane)>=2476
+                assert belt_chance(before,at,lane.to_u64())==belt_chance(after,at,lane.to_u64())
+                let choice=belt_trip(before,ticket,lane,at)
+                assert choice==belt_trip(after,ticket,lane,at)
+                if lane%2==0 {assert choice!=2}
+            }
+        }
+    }
+}
+
+priv fn belt_test_pose(main:BeltLine,branch:BeltLine,lane:i32,turn:bool,age:i64,paint:i32)->RoadPoint {
+    let m=belt_position(lane,turn,age,paint)
+    if m.branch {belt_pose(branch,m.metres,lane==3)} else {belt_pose(main,m.metres,false)}
+}
+
+test "Beltway drivers reserve one outer slot across each fork and yield space at the merge" {
+    for lane in [1i32,3] {
+        let main=belt_line(belt_route(lane/2),3.4,.None)
+        let branch=belt_branch(main,lane==3)
+        for lead in [false,true] {
+            for next in [false,true] {
+                for j in -360i64..=360 {
+                    let age=j*50
+                    let p=belt_test_pose(main,branch,lane,lead,age,0)
+                    let ahead=belt_test_pose(main,branch,lane,lead,age+50,0)
+                    // Minimum possible ticket interval and opposing driver
+                    // timing variation, including at the merge itself.
+                    let q=belt_test_pose(main,branch,lane,next,age-2476,320)
+                    assert belt_test_gap(p,q)>15.0*15.0
+                    let step=belt_test_gap(ahead,p)
+                    assert step>0.50 && step<1.76 && p.dx*ahead.dx+p.dy*ahead.dy>0.999
+                }
+            }
+        }
+        for age in [-160000i64,160000] {
+            for turn in [false,true] {
+                let m=belt_position(lane,turn,age,160)
+                assert m.metres<0.0 || m.metres>main.length.to_f64()
+            }
+        }
+    }
+}
+
+test "Beltway clips half steps, marks every affected tile and replays a held frame" {
+    assert !belt_registered(no_extension())
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(a.len(),0u32)
+    let marks=[0u64;832]
+    let ms=1798556400000i64
+    assert belt_flow(mut a,mut marks,Pan{},ms,0)==0
+    assert belt_flow(mut a,mut marks,valley_pan(4195,3805),ms,0)==0
+    for pan in [valley_pan(3008,2196),valley_pan(4155,1409),valley_pan(3560,2051),valley_pan(2121,2450)] {
+        let n=belt_flow(mut a,mut marks,pan,ms,0)
+        assert n>20
+        let k=belt_flow(mut b,mut marks[..0],pan,ms-179919,256)
+        assert k>0
+        let different=0i32
+        for i in 0u64..a.len() {
+            if a[i]!=b[i] {different+=1}
+            if a[i]!=0 {assert (marks[i/1280]&(1u64<<((i%1280)/20)))!=0}
+            b[i]=0
+        }
+        assert different>n
+        assert n==belt_flow(mut b,mut marks[..0],pan,ms,0)
+        for i in 0u64..a.len() {assert a[i]==b[i];b[i]=0}
+        // Cropping away the left and top edges at unchanged parity
+        // must give the identical overlap, including the lamp halos.
+        let shift=valley_pan(pan.x+262,pan.y+154)
+        let _=belt_flow(mut b,mut marks[..0],shift,ms,0)
+        for y in 0u64..755 {for x in 0u64..1149 {
+            assert a[(y+77)*1280+x+131]==b[y*1280+x]
+        }}
+        for i in 0u64..a.len() {a[i]=0;b[i]=0}
+        for h in mut marks {h=0}
+    }
+}

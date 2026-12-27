@@ -1,0 +1,175 @@
+namespace projector
+
+priv fn lvcc_at(day:i32,minute:i32,offset:i32)->LvccVisit {
+    let now=CES_FIRST+day.to_i64()*86400000+minute.to_i64()*60000+offset.to_i64()
+    lvcc_visit(DistrictClock{now:now,phase:now})
+}
+
+test "CES hotel service respects the five published dates and every Pacific boundary" {
+    let t=vegas_date(CES_FIRST)
+    assert t.year==2027 && t.month==1 && t.day==5 && t.hour==0 && t.minute==0
+    for day in [ -1i32,5,30,365] {
+        for minute in [480i32,630,720,840,960,1079] {
+            assert lvcc_at(day,minute,0)==LvccVisit{}
+        }
+    }
+    for day in 0i32..5 {
+        let early=if day==0 {480i32} else {450}
+        let late=if day==0 {1080i32} else if day==4 {990} else {1110}
+        assert lvcc_at(day,early,-1)==LvccVisit{}
+        assert lvcc_at(day,early,0).route!=0
+        assert lvcc_at(day,late,-1).route!=0
+        assert lvcc_at(day,late,0)==LvccVisit{}
+        for minute in 0i32..1440 {
+            let v=lvcc_at(day,minute,0)
+            let active=minute>=early && minute<late
+            assert (v.route>0)==active
+            let show=day!=0 && minute>=(if day==1 {600i32} else {540}) &&
+                minute<(if day==4 {960i32} else {1080})
+            assert v.exhibits==show
+            if !active {continue}
+            assert v.route<=8 && v.age>=0
+            if day==0 {assert v.flow==.Mixed && v.age<225000}
+            else if minute<630 {assert v.flow==.Inbound && v.age<150000}
+            else if minute<late-150 {assert v.flow==.Mixed && v.route==7 && v.age<1800000}
+            else {assert v.flow==.Outbound && v.age<150000}
+        }
+    }
+}
+
+test "CES split routes pause while the through shuttle keeps its published headways" {
+    for day in 0i32..5 {
+        let routes=[0i32;8]
+        let prior= -1i32
+        let calls=0i32
+        for slot in 0i32..1152 {
+            let second=75*slot
+            let v=lvcc_at(day,0,second*1000)
+            if v.route==0 || v.age!=0 {continue}
+            routes[(v.route-1).to_u64()]+=1
+            calls+=1
+            if v.route!=7 {continue}
+            if prior>=0 {
+                let mixed=day==0 || (prior>=630*60 && prior<(if day==4 {840i32} else {960})*60)
+                assert second-prior==(if mixed {1800i32} else {1200})
+            }
+            prior=second
+        }
+        if day==0 {assert calls==160}
+        else if day==4 {assert calls==139}
+        else {assert calls==143}
+        for k in 0u64..8 {
+            if day==0 {assert routes[k]==20}
+            else if k==6 {assert routes[k]==(if day==4 {24i32} else {28})}
+            else {assert routes[k]>=16 && routes[k]<=17}
+        }
+    }
+}
+
+test "CES coaches brake before the curb, dwell, then take the mapped one-way exit" {
+    let previous=lvcc_station(0)
+    assert previous==12.0
+    for i in 1i32..=1120 {
+        let at=lvcc_station(125*i)
+        assert at>=previous && at-previous<0.451
+        if i>=232 && i<=736 {assert at==102.0}
+        previous=at
+    }
+    assert std.f64.abs(previous-260.0)<0.001
+    let curb=lvcc_drive(102.0)
+    assert std.f64.abs(curb.x-4.19)<0.1 && std.f64.abs(curb.y-316.1)<0.1
+    let front=lvcc_drive(106.5)
+    let door=lvcc_apron(0.0,false)
+    let dx=door.x-front.x
+    let dy=door.y-front.y
+    assert dx>1.2 && dy>0.6 && dx*dx+dy*dy<2.6
+    for i in 0i32..=270 {
+        let bus=lvcc_drive(i.to_f64())
+        assert lvcc_top(bus.x,bus.y)==0.0
+    }
+}
+
+test "CES passengers use the front door in order and the waiting line clears before departure" {
+    for boarding in [false,true] {
+        let v=lvcc_at(1,if boarding {960i32} else {450},0)
+        let shown=[false;6]
+        let last=[-1.0f64;6]
+        for tick in 0i32..=1120 {
+            v.age=tick*125
+            let ahead= -1.0f64
+            for j in 0i32..6 {
+                let south=(j+v.route)%3==0
+                let d=lvcc_passenger(v,j,boarding,south)
+                assert lvcc_passenger(v,j,!boarding,south)<0.0
+                if d<0.0 {continue}
+                assert v.age<110000
+                if !boarding {assert v.age>=32000}
+                if boarding {assert v.age<86250}
+                let i=j.to_u64()
+                let before=last[i]
+                if before>=0.0 {
+                    let step=if boarding {before-d} else {d-before}
+                    assert step>=0.0 && step<0.18
+                }
+                if boarding && ahead>=0.0 {assert d-ahead>3.7}
+                let p=lvcc_apron(d,south)
+                assert lvcc_top(p.x,p.y)==0.0
+                shown[i]=true
+                last[i]=d
+                ahead=d
+            }
+        }
+        for s in shown {assert s}
+    }
+    let mixed=lvcc_at(1,630,41000)
+    assert lvcc_passenger(mixed,0,true,false)>0.0 && lvcc_passenger(mixed,0,false,false)>0.0
+    assert lvcc_passenger(mixed,3,true,false)<0.0 && lvcc_passenger(mixed,3,false,false)<0.0
+}
+
+test "CES curb stays registered through fractional cameras, held clocks and release" {
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let reference=Vec.filled(90*192,0u32)
+    let now=CES_FIRST+86400000+1020*60000+46000
+    let c=DistrictClock{now:now,phase:now}
+    let other=DistrictClock{now:now,phase:now+58000}
+    let tiles=0u64
+    for i in 0i32..7 {
+        let x=i%2
+        let y=(i/2)%2
+        let p=north_pan(1148-x,-365-y)
+        let clock=if i<4 {c} else {other}
+        let join=MotionJoin{outgoing:now,weight:if i==4 {256u32} else if i==5 {128} else {0}}
+        clear_damage(mut keys)
+        tiles=0
+        lvcc_service_draw(mut pix,mut keys,mut tiles,p,clock,8192,join)
+        let dots=0i32
+        let difference=0i32
+        for j in 0u64..reference.len() {
+            let u=(j%90).to_i32()+x
+            let v=(j/90).to_i32()+y
+            let at=(2560*v+u).to_u64()
+            let color=pix[at]
+            pix[at]=0
+            if i==0 {reference[j]=color}
+            if color!=reference[j] {difference+=1}
+            if color==0 {continue}
+            dots+=1
+            let row=(v+1)/7
+            let col=u/5
+            assert keys[(row*512+col).to_u64()]==0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+        }
+        assert dots>20
+        if i<5 {assert difference==0} else {assert difference>20}
+    }
+    tiles=0
+    let quiet=DistrictClock{now:now-2*86400000,phase:now}
+    lvcc_service_draw(mut pix,mut keys,mut tiles,north_pan(1148,-365),quiet,8192,MotionJoin{outgoing:now,weight:256})
+    lvcc_service_draw(mut pix,mut keys,mut tiles,north_pan(0,0),c,65536,MotionJoin{})
+    lvcc_service_draw(mut pix,mut keys,mut tiles,north_pan(-1450,-900),c,65536,MotionJoin{})
+    assert tiles==0
+    let held=lvcc_visit(DistrictClock{now:now,phase: -9223372036854775807})
+    assert held.route>0 && held.route<=8 && held.age>=0 && held.age<150000
+}

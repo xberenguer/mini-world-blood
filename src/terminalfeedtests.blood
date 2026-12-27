@@ -1,0 +1,374 @@
+namespace projector
+
+// Small GTFS-RT fixtures generated in memory. All event clocks are
+// invented. The timetable anchors are public scheduled departures.
+@derive(Copy)
+struct T1Report {
+    day:i32=20261227,start:i32=620,line:i32=2,stamp:i64=0,arrival:i64=0,leave:i64=0
+    seq:i32=0,stop:i32=1785,skip:bool=false,cancel:bool=false,deleted:bool=false
+    duplicate:bool=false,missing:bool=false,route:i32=0,no_direction:bool=false,no_trip:bool=false
+}
+fn t1_num(mut bytes:Vec<u8>,n:u64) {
+    let v=n
+    while v>=128 {bytes.push((128|(v&127)).to_u8());v=v>>7}
+    bytes.push(v.to_u8())
+}
+fn t1_data(mut bytes:Vec<u8>,tag:u8,part:[u8]) {
+    bytes.push(tag)
+    t1_num(mut bytes,part.len())
+    for b in part {bytes.push(b)}
+}
+fn t1_digit(v:i32)->u8 {(48+v%10).to_u8()}
+
+fn t1_header(stamp:i64)->Vec<u8> {
+    let h=Vec.with_capacity<u8>(16)
+    t1_data(mut h,10,b"2.0")
+    h.push(16)
+    h.push(0)
+    h.push(24)
+    t1_num(mut h,(stamp/1000).to_u64())
+    let bytes=Vec.with_capacity<u8>(256)
+    t1_data(mut bytes,10,h)
+    bytes
+}
+
+fn t1_record(mut bytes:Vec<u8>,r:T1Report) {
+    let d=Vec.with_capacity<u8>(48)
+    if !r.no_trip {t1_data(mut d,10,b"790")}
+    let hour=r.start/60
+    let m=r.start%60
+    t1_data(mut d,18,[t1_digit(hour/10),t1_digit(hour),58,t1_digit(m/10),t1_digit(m),58,48,48])
+    let date=[0u8;8]
+    let n=r.day
+    for j in 0u64..8 {date[7-j]=t1_digit(n);n=n/10}
+    t1_data(mut d,26,date)
+    if r.cancel {d.push(32);d.push(3)}
+    let route=if r.route!=0 {r.route} else if r.line<2 {4759i32} else {4760}
+    t1_data(mut d,42,[t1_digit(route/1000),t1_digit(route/100),t1_digit(route/10),t1_digit(route)])
+    if !r.no_direction {d.push(48);d.push((r.line%2).to_u8())}
+    let trip=Vec.with_capacity<u8>(136)
+    t1_data(mut trip,10,d)
+    let s=Vec.with_capacity<u8>(48)
+    s.push(8)
+    s.push(if r.seq==0 {[1u8,21,4,24][r.line.to_u64()]} else {r.seq.to_u8()})
+    for j in 0u64..2 {
+        let t=[r.arrival,r.leave][j]
+        if t==0 {continue}
+        let e=Vec.with_capacity<u8>(8)
+        e.push(16)
+        t1_num(mut e,(t/1000).to_u64())
+        t1_data(mut s,if j==0 {18u8} else {26},e)
+    }
+    t1_data(mut s,34,[t1_digit(r.stop/1000),t1_digit(r.stop/100),t1_digit(r.stop/10),t1_digit(r.stop)])
+    if r.skip {s.push(40);s.push(1)}
+    if !r.missing {t1_data(mut trip,18,s)}
+    if r.duplicate {t1_data(mut trip,18,s)}
+    trip.push(32)
+    t1_num(mut trip,(r.stamp/1000).to_u64())
+    let entity=Vec.with_capacity<u8>(160)
+    t1_data(mut entity,10,b"test")
+    if r.deleted {entity.push(16);entity.push(1)}
+    t1_data(mut entity,26,trip)
+    t1_data(mut bytes,18,entity)
+}
+
+test "Terminal predictions reproduce all 827 direction and service-day departure keys" {
+    let days=[1798444800000i64,1798272000000,1798358400000]
+    for i in 0u64..3 {
+        let origin=days[i]
+        let n=0i32
+        let sum=0i32
+        let weigh=0i32
+        let prior=[-1i32;4]
+        for k in 0i64..56 {
+            let open=origin+k*1800000
+            let calls=TerminalCalls{}
+            terminal_day(mut calls,i.to_i32()+1,origin,open+900000)
+            for slot in calls.slots[..calls.size] {
+                if slot.due<open || slot.due>=open+1800000 {continue}
+                let key=terminal_origin(slot)
+                let index=key.line.to_u64()
+                assert key.date==[20261228i32,20261226,20261227][i]
+                assert key.minute>prior[index]
+                prior[index]=key.minute
+                let due=((slot.due-origin)/60000).to_i32()
+                n+=1
+                sum+=key.minute
+                weigh+=(due+1)*(key.minute+1)*(key.line+1)
+            }
+        }
+        assert n==[283i32,275,269][i]
+        assert sum==[236615i32,230692,225167][i]
+        assert weigh==[686889788i32,678782120,657167935][i]
+    }
+}
+
+fn t1_directions(now:i64)->Vec<u8> {
+    let raw=t1_header(now)
+    t1_record(mut raw,T1Report{stamp:now-13000,arrival:now-150000,leave:now-130000})
+    t1_record(mut raw,T1Report{stamp:now-21000,start:585,line:3,arrival:now-100000})
+    t1_record(mut raw,T1Report{stamp:now-5000,start:613,line:1,arrival:now+810000})
+    t1_record(mut raw,T1Report{stamp:now-4500,start:648,line:0,leave:now+900000})
+    raw
+}
+
+test "Terminal predictions match all four directions and expire on the earlier clock" {
+    let now=1798396440000i64
+    let raw=t1_directions(now)
+    let live=Observations{}
+    let d=rtc_publish(mut live,raw,now,empty_rtc())
+    assert d.stamp==now && d.count==0
+    let f=live.terminal
+    assert f.current.size==4 && f.current.expires==now+69000
+    let delays=[60000i32,90000,40000,31000]
+    for tip in f.current.tips[..f.current.size] {assert tip.shift==delays[tip.line.to_u64()]}
+    assert terminal_weights(f,now).1==0 && terminal_weights(f,now+600).1==128
+    assert terminal_weights(f,now+1200).1==256 && terminal_weights(f,now+68400).1==128
+    assert terminal_weights(f,now+69000).1==0 && terminal_weights(f,now-1).1==0
+    assert terminal_forecasts(f,now+2000)==4 && terminal_forecasts(f,now+69000)==0
+    assert rtc_counts(live,now+2000)=="RTC · 0 Deuce updates · 4 T1 forecasts (±20 min)"
+}
+
+test "Terminal predictions reject a missing call, mismatched day, stale and invalid clocks" {
+    let now=1798396440000i64
+    let seed=T1Report{stamp:now,arrival:now-90000}
+    for variant in 0i32..19 {
+        let r=seed
+        match variant {
+            0=>r.skip=true,
+            1=>r.cancel=true,
+            2=>r.deleted=true,
+            3=>r.duplicate=true,
+            4=>r.missing=true,
+            5=>r.seq=3,
+            6=>r.stop=1786,
+            7=>r.stamp=now-91000,
+            8=>r.stamp=now+6000,
+            9=>r.day=20261226,
+            10=>r.start=621,
+            11=>r.arrival=now+121000,
+            12=>r.leave=r.arrival-1000,
+            13=>r.no_direction=true,
+            14=>r.route=4778,
+            15=>r.no_trip=true,
+            16=>r.stamp=0,
+            17=>r.arrival=now-481000,
+            _=>r.arrival=0
+        }
+        let raw=t1_header(now)
+        t1_record(mut raw,r)
+        let live=Observations{}
+        assert rtc_publish(mut live,raw,now,empty_rtc()).stamp==now
+        assert live.terminal.current.size==0
+    }
+    let raw=t1_header(now)
+    t1_record(mut raw,seed)
+    let live=Observations{}
+    for n in 0u64..raw.len() {
+        let rejected=Observations{}
+        let _=rtc_publish(mut rejected,raw[..n],now,empty_rtc())
+        assert rejected.terminal.current.size==0
+    }
+    assert rtc_publish(mut live,raw,now+91000,empty_rtc()).stamp==0
+    assert live.terminal.current.size==0
+}
+
+test "Terminal predictions resolve duplicates in either order and keep the last fresh publication" {
+    let now=1798396440000i64
+    let a=T1Report{stamp:now-3000,arrival:now-90000}
+    let b=T1Report{stamp:now,arrival:now-30000}
+    for i in 0i32..6 {
+        let raw=t1_header(now)
+        let c=if i<2 {a} else if i<4 {b} else {a}
+        if i>=4 {c.stamp=now}
+        t1_record(mut raw,if i%2==0 {b} else {c})
+        t1_record(mut raw,if i%2==0 {c} else {b})
+        let live=Observations{}
+        let _=rtc_publish(mut live,raw,now,empty_rtc())
+        if i>=4 {assert live.terminal.current.size==0;continue}
+        assert live.terminal.current.size==1 && live.terminal.current.tips[0].shift==161000
+        let _=rtc_publish(mut live,t1_header(now),now,empty_rtc())
+        let _=rtc_publish(mut live,t1_header(now-1000),now,empty_rtc())
+        assert live.terminal.current.size==1
+        let _=rtc_publish(mut live,t1_header(now+35000),now+35000,empty_rtc())
+        assert live.terminal.current.size==0
+        assert terminal_weights(live.terminal,now+35600).0==128
+        assert terminal_weights(live.terminal,now+36200).0==0
+    }
+}
+
+test "Terminal predictions retain Sunday service after midnight and expire stale calls" {
+    let now=1798447560000i64
+    let raw=t1_header(now)
+    t1_record(mut raw,T1Report{line:2,start:1470,stamp:now,arrival:now-321000,leave:now-299000})
+    t1_record(mut raw,T1Report{line:3,start:1439,stamp:now,arrival:now-440000})
+    let reports=Observations{}
+    assert rtc_publish(mut reports,raw,now,empty_rtc()).stamp==now
+    assert terminal_forecasts(reports.terminal,now)==2
+    let a=reports.terminal.current.tips[0]
+    let b=reports.terminal.current.tips[1]
+    assert a.due==b.due && a.due==now-360000 && a.line!=b.line
+    assert a.shift+b.shift== -19000
+    assert terminal_forecasts(reports.terminal,now+80000)==2
+    terminal_expire(mut reports.terminal,now+91000)
+    assert reports.terminal.current.size==0 && reports.terminal.changed==0
+}
+
+fn t1_delayed(now:i64)->Observations {
+    let raw=t1_header(now-3000)
+    // Monday 10:20 inbound and 10:23 outbound. A three-minute slip
+    // leaves room for the 10:21 RED LINE to serve the curb first.
+    t1_record(mut raw,T1Report{day:20261228,start:586,line:1,stamp:now-3000,arrival:now+100000})
+    t1_record(mut raw,T1Report{day:20261228,start:623,line:0,stamp:now-3000,leave:now+220000})
+    let live=Observations{}
+    let _=rtc_publish(mut live,raw,now-2000,empty_rtc())
+    live
+}
+
+test "Terminal predictions preserve the delayed 108 turn and let the through coach go first" {
+    let now=1798482080000i64
+    let live=t1_delayed(now)
+    let f=live.terminal
+    assert f.current.size==2
+    let last=0i64
+    let found=0i32
+    for v in f.current.queue.trips[..f.current.queue.size] {
+        assert v.berth>=last+23000 && v.leave>=v.berth+22000
+        last=v.leave
+        if v.berth<now-45000 || v.berth>now+120000 {continue}
+        if found==0 {
+            assert terminal_line(v.inbound)==3 && v.approach==now-31000 && v.leave==now-9000
+        } else {
+            assert terminal_line(v.inbound)==1 && terminal_line(v.outbound)==0
+            assert v.approach==now+100000 && v.berth==v.approach && v.leave==now+220000
+        }
+        found+=1
+    }
+    assert found==2
+    let prior=terminal_mix(now-1400,f)
+    let changed=0i32
+    let same=0i32
+    for a in prior.power[..prior.size] {
+        if a==256 {same+=1} else {assert a==128;changed+=1}
+    }
+    assert changed==4 && same>0
+    let next=now+35000
+    let raw=t1_header(next)
+    t1_record(mut raw,T1Report{day:20261228,start:586,line:1,stamp:next,arrival:now+130000})
+    let _=rtc_publish(mut live,raw,next,empty_rtc())
+    let weights=terminal_weights(live.terminal,next+600)
+    assert weights.0==128 && weights.1==128
+    let stable=terminal_mix(next+1200,live.terminal)
+    for a in stable.power[..stable.size] {assert a==256}
+    assert terminal_weights(live.terminal,next+90000).1==0
+}
+
+test "Terminal predictions reserve both ends of an overlapping RED LINE pair" {
+    let now=1798343880000i64
+    let calls=terminal_horizon(now,1800000)
+    let shifts=[0i32;20]
+    for i in 0u64..calls.size {
+        shifts[i]=if (calls.slots[i].due/600000)%2==0 {300000i32} else {-300000}
+    }
+    let q=terminal_dispatch(calls,shifts)
+    let last=[0i64;4]
+    let prior=[-1i32;4]
+    let checked=0i32
+    for v in q.trips[..q.size] {
+        let lane=terminal_line(v.inbound).to_u64()
+        if lane<2 {continue}
+        if prior[lane]!=v.inbound {assert v.leave>=last[lane]+160000}
+        prior[lane]=v.inbound
+        last[lane]=v.leave
+        checked+=1
+    }
+    assert checked>=6
+    // Two service-day starts share this spring transition minute.
+    // Give one of those slots a correction and leave its twin alone.
+    let spring=1804982400000i64+550*60000
+    let day=terminal_horizon(spring,1800000)
+    let found=0i32
+    let r=T1Report{}
+    for slot in day.slots[..day.size] {
+        if slot.due!=spring || slot.profile!=5 {continue}
+        let key=terminal_origin(slot)
+        if key.date==20270314 {r=T1Report{day:key.date,start:key.minute,line:2,stamp:spring,arrival:spring+169000}}
+        found+=1
+    }
+    let raw=t1_header(spring)
+    t1_record(mut raw,r)
+    let set=terminal_reports(raw,spring,spring)
+    assert found==2 && set.size==1
+    let unchanged=false
+    let corrected=false
+    for v in set.queue.trips[..set.queue.size] {
+        if v.inbound!=5 {continue}
+        if v.approach==spring-11000 {unchanged=true}
+        if v.approach==spring+169000 {corrected=true}
+    }
+    assert unchanged && corrected
+}
+
+fn t1_camera()->WindowCity {
+    let city=window_city()
+    city.pan=south_pan(3312,645)
+    city.cache.south=South{light:Vec.filled(SOUTH_SIZE,0x614739u32),dark:Vec.filled(SOUTH_SIZE,0x142235u32),
+        current:Vec.filled(CROP_SIZE,0u32),terminal:.Some(terminal_paint_rows())}
+    city
+}
+
+test "Terminal predictions clear on the first preview frame, through acceleration and on stale return" {
+    let real=1798482080000i64
+    let city=t1_camera()
+    let offline=t1_camera()
+    let views=Vec.filled(1280*832,0x172636u32)
+    let rtc=empty_rtc()
+    let live=t1_delayed(real)
+    let elapsed=[0i64,17,267,490,507,633,794,1007,1024,1041,91000]
+    let keys=[0u64,1,4,4,5,5,5,5,3,1,3]
+    for i in 0u64..elapsed.len() {
+        let ms=elapsed[i]
+        let t=real+ms
+        assert window_start(mut city,views,views,views,views,t,ms,[keys[i]],[])
+        window_observations(mut city,views,views,views,views,rtc,t,Conditions{},live)
+        assert window_frame(mut offline,views,views,views,views,rtc,t,ms,[keys[i]],[])
+        if i==3 {assert city.dial.running && city.phase!=city.now}
+        if i==5 || i==6 {assert city.cache.join.weight>0 && city.cache.join.weight<256}
+        if i==7 {assert city.cache.join.weight==0}
+        let enabled=current_clock(city.dial)
+        assert enabled==(i==0 || i==8 || i==10)
+        let equal=true
+        for k in 0u64..city.pixels.len() {
+            if city.pixels[k]!=offline.pixels[k] {equal=false;break}
+        }
+        let forecast=i==0 || i==8
+        assert equal!=forecast
+        assert forecast==(enabled && terminal_forecasts(live.terminal,t)==2)
+    }
+}
+
+test "Terminal predictions and Deuce estimates share one accepted response without changing one another" {
+    let now=1798358400000i64
+    let rtc=rt_test_table()
+    rtc.times[2]=790
+    let raw=t1_header(now)
+    t1_record(mut raw,T1Report{day:20261226,start:1430,line:0,route:4778,stop:1356,seq:10,
+        stamp:now-4000,arrival:now+300000})
+    t1_record(mut raw,T1Report{day:20261226,start:1439,line:2,stamp:now-7000,
+        arrival:now+517000,leave:now+543000})
+    let live=Observations{}
+    let f=rtc_publish(mut live,raw,now,rtc)
+    assert f.count==1 && f.stamp==now
+    assert live.updates[0].at[4]==now+300000 && live.updates[0].id==790
+    assert live.terminal.current.size==1 && live.terminal.current.tips[0].shift== -10000
+    let pad=Vec.filled(1048576,0u8)
+    t1_data(mut raw,34,pad)
+    assert rtc_publish(mut live,raw,now+1000,rtc).stamp==0
+    assert live.feed.count==1 && live.terminal.current.size==1
+    let rollback=live.terminal
+    terminal_expire(mut rollback,now-1)
+    assert rollback.changed==0 && rollback.current.size==0
+    terminal_expire(mut live.terminal,now+83000)
+    assert rt_fresh(live.feed.stamp,now+83000) && live.terminal.current.size==0
+    assert !rt_fresh(live.feed.stamp,now+90001)
+}

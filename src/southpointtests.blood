@@ -1,0 +1,158 @@
+namespace projector
+
+test "South Point registers the three wings, high crown, west halls and recessed driveway" {
+    assert point_stamp([0u8;48])==0
+    let .None=point_model(0x176f9b437a4162c9u64) else {assert false;return}
+    let p=point_origin()
+    assert std.f64.abs(p.x-7590.465629)<0.001 && std.f64.abs(p.y-5583.479429)<0.001
+    for y in 5440i32..5734 {
+        let x=7392+(y*79)%405
+        let q=point_base(x,y)
+        let r=point_pin(q.x,q.y,0.0)
+        assert std.f64.abs(r.x-x.to_f64())<0.001 && std.f64.abs(r.y-y.to_f64())<0.001
+    }
+    for v in [-115.0f64,32.0] {
+        let roof=point_floor(-5.0,v,0)
+        assert roof.part==.Wing && roof.rise>=40 && roof.rise<=42
+    }
+    assert point_floor(-96.0,-44.0,0).part==.Wing
+    assert point_floor(-4.7,-41.2,0).rise==49
+    assert point_floor(-190.0,51.0,0).part==.Hall
+    assert point_floor(-190.0,-106.0,0).rise==12
+    assert point_floor(-74.0,-89.0,0).part==.Pool
+    assert point_floor(0.0,80.0,0).rise==13
+    assert point_floor(163.0,-46.0,0).part==.Valet
+    assert point_floor(100.0,-45.0,0).part==.Casino
+    for u in -130i32.. -42 {assert point_floor(u.to_f64(),-126.8,0).part==.Open}
+    for v in -77i32..95 {
+        for u in [193.0f64,202.0,225.1] {assert point_floor(u,v.to_f64(),0).part==.Open}
+    }
+}
+
+test "South Point 13 D3 tipoffs follow the organizer and arena in Pacific time" {
+    let first=[12i32,10,14]
+    let count=[4i32,6,3]
+    let finish=[1230i32,1320,1200]
+    let total=0i32
+    for i in 0u64..3 {
+        for j in 0i32..count[i] {
+            let h=first[i]+2*j
+            let tip=1798444800000i64+i.to_i64()*86400000+h.to_i64()*3600000
+            let t=vegas_date(tip)
+            assert t.hour==h && t.offset== -480 && t.day==28+i.to_i32()
+            let block=point_games(t)
+            assert block.0==60*first[i] && block.1==count[i] && block.2==finish[i]
+            let before=point_demand(vegas_date(tip-1080000))
+            let active=point_demand(t)
+            assert active.hoops==256 && active.showroom==0 && active.circuit==0
+            assert before.arrivals>=170 && before.arrivals>active.arrivals
+            let visit=point_visit(t,j%2)
+            assert visit.arrive==h*3600-1500
+            let length=if j%2==0 {50.4f64} else {71.0}
+            let travel=((length+41.6)*1000.0/1.31).to_i32()
+            let inward=(visit.arrive*1000+36600+point_pause(visit,length,false)+travel)%45000
+            let outward=(visit.leave*1000-10200-point_pause(visit,length,true)-travel)%45000
+            for gap in [inward,outward] {assert gap<=12000 || gap>=28000}
+            if j+1==count[i] {
+                let end=tip+(finish[i]-60*h).to_i64()*60000
+                assert point_demand(vegas_date(end+600000)).departures==224
+                assert point_demand(vegas_date(end+3000000))==PointDemand{}
+            } else {assert point_demand(vegas_date(tip+6300000)).departures==160}
+            total+=1
+        }
+    }
+    assert total==13
+    for ms in [1798400520000i64,1798747200000,1798790400000,1830022920000] {
+        assert point_demand(vegas_date(ms))==PointDemand{}
+    }
+}
+
+test "South Point showroom, five circuit mornings and overlapping departures affect only dated runs" {
+    let seen=0i32
+    for i in 1i32..=31 {
+        let t=VegasTime{year:2027,month:1,day:i,hour:8}
+        assert (point_demand(t).circuit>0)==(i>=12 && i<=16)
+        t.hour=19
+        if point_demand(t).showroom>0 {seen+=1}
+        t.year=2028
+        assert point_demand(t)==PointDemand{}
+    }
+    assert seen==19
+    let today=vegas_date(1798426800000)
+    assert today.day==27 && today.hour==19 && point_demand(today).showroom==256
+    assert point_demand(vegas_date(1799766000000)).circuit>170
+    assert point_demand(vegas_date(1800201600000))==PointDemand{}
+    let q=vegas_date(1799807700000)
+    let wave=point_demand(q)
+    assert wave.arrivals==96 && wave.departures>0 && wave.showroom>0 && wave.circuit>0
+    let calm=point_flow(q,Conditions{})
+    let storm=point_flow(q,Conditions{wet:256,storm_light:256})
+    assert calm.enter>storm.enter && calm.leave>storm.leave && calm.valet<storm.valet
+    assert calm.lot>storm.lot && calm.deck>storm.deck
+    let peak=point_flow(vegas_date(1798486920000),Conditions{})
+    let quiet=point_flow(vegas_date(1798400520000),Conditions{})
+    assert peak.lot>quiet.lot && peak.deck>quiet.deck && peak.enter>quiet.enter*3
+}
+
+test "South Point reserved stalls use smooth turns, stand still, back out and leave north" {
+    for bay in 0i32..3 {
+        let t=vegas_date(if bay==0 {1798486920000i64} else if bay==1 {1798494120000} else {1798426800000})
+        let trip=point_visit(t,bay)
+        let parked=point_park(bay,trip,trip.arrive*1000+31000)
+        assert trip.arrive>0 && trip.leave>trip.arrive+3600
+        assert parked.amount==256 && parked.y==0.0 && std.f64.abs(parked.x)==1.0
+        assert point_park(bay,trip,trip.arrive*1000-1).amount==0
+        assert point_park(bay,trip,trip.leave*1000+40000).amount==0
+        let held=point_park(bay,trip,trip.leave*1000)
+        assert held.u==parked.u && held.v==parked.v
+        for exit in [false,true] {
+            let start=(if exit {trip.leave} else {trip.arrive})*1000
+            let a=point_park(bay,trip,start)
+            for k in 1i32..800 {
+                let b=point_park(bay,trip,start+k*50)
+                if b.amount==0 {break}
+                let x=b.u-a.u
+                let y=b.v-a.v
+                assert x*x+y*y<0.28*0.28
+                assert b.u>218.68 && b.u<231.51 && b.v>=29.8 && b.v<97.0
+                assert std.f64.abs(b.x*b.x+b.y*b.y-1.0)<0.001
+                assert point_floor(b.u,b.v,0).part==.Open
+                if exit && k<300 {assert x*b.x+y*b.y<=0.001}
+                if exit && k>330 {assert b.y==1.0 && b.v>a.v}
+                a=b
+            }
+        }
+    }
+}
+
+test "South Point service traffic holds under the canopy and yields at the marked crossing" {
+    let c=point_valet(40000)
+    assert c.amount==256 && std.f64.abs(c.v+46.0)<0.01 && point_valet(51000).v==c.v
+    assert point_valet(-1).amount==0 && point_valet(76000).amount==0
+    for i in 0i32..2700 {
+        let phase=i.to_i64()*100
+        let vehicle=point_valet((100*i)%45000)
+        for g in 0i32..12 {
+            for exit in [false,true] {
+                let d=point_cross(phase,g,exit)
+                assert point_cross(phase-270000,g,exit)==d
+                if std.f64.abs(vehicle.v+1.9)>4.5 {continue}
+                for j in 0i32..2+g%3 {
+                    let q=point_walk(1,d+(if exit {1.84f64} else { -1.84})*j.to_f64())
+                    assert std.f64.abs(q.x-vehicle.u)>4.0
+                }
+            }
+        }
+    }
+    for arm in 0i32..4 {
+        let q=point_walk(arm,-82.0)
+        for i in -819i32..536 {
+            let b=point_walk(arm,i.to_f64()/10.0)
+            let x=b.x-q.x
+            let y=b.y-q.y
+            assert x*x+y*y<=0.111*0.111
+            if i>=0 {assert b.x>=150.4 && b.x<204.0 && b.y>= -2.2 && b.y<= -0.9}
+            q=b
+        }
+    }
+}

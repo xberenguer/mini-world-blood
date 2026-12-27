@@ -5,16 +5,17 @@ namespace projector
 // fountain mark can reach the viewport. The extended map has its own
 // exact sky exposure. Airborne observations remain in world coordinates.
 fn far_camera(pan:Pan,capacity:u64)->bool {
-    if !pan.extended || capacity!=CROP_SIZE || pan.x>PAN_EAST || pan.y>PAN_SOUTH {return false}
+    if !pan.extended || capacity!=CROP_SIZE || pan.x>pan_east(pan) || pan.y>pan_south(pan) {return false}
     if pan.north && pan.x>=PAN_WEST && pan.y>=PAN_NORTH {
         // At -1663 the last visible row blends in row zero of the
         // original image. At -1664 the extra neighbour is unused.
-        return pan.y<= -1664 || pan.x>=2760
+        return pan.y<= -1664 || pan.y>=1664 || pan.x>=2760
     }
     pan.x>=2760 && pan.y>=0
 }
 fn far_available(pan:Pan,map:South)->bool {
-    far_camera(pan,map.current.len()) && (pan.y>=0 || north_ready(map))
+    far_camera(pan,map.current.len()) && (pan.y>=0 || north_ready(map)) &&
+        (!beyond_survey(pan) || valley_ready(map))
 }
 
 // Skip the two hidden exposures, retaining the actual clean_level and
@@ -68,21 +69,30 @@ fn mark_apron(mut marks:[u64],x:f64,y:f64) {
 fn district_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p:ProjectionCache,
         pan:Pan,level:i32,points:[Plane],count:i32,clock:DistrictClock,t:VegasTime,flights:FlightPool)->i32 {
     let far=far_available(pan,p.south)
-    let held=far && p.far && p.x==pan.x && p.y==pan.y && p.south.level==level
+    // The full crop is cheaper than restoring every group individually
+    // during a diffuse glow. Compare it with the last projected camera.
+    let held=far && p.far && clock.rain.light==0 && p.x==pan.x && p.y==pan.y && p.south.level==level
     p.far=far
     p.prepared=false
     p.aligned=false
     let rows=[0u64;238]
     let marks=[0u64;832]
+    let reuse=false
     if held {
         clear_district(mut view,p.south.current,p.dirty,mut rows,pan)
         // A detached shadow or a pedestrian can leave the viewport
         // without touching a single terrain sample at the other end.
-        foreground_rows(mut rows,prev)
+        reuse=apm_reuse(mut rows,prev,p.apm,p.south,pan,clock.phase,t.daylight,p.join)
+        if !reuse {foreground_rows(mut rows,prev)}
     } else if far {
         world_view(mut view,[],[],mut p.south,pan,level)
     }
     if p.terrain.len()==view.len() {copy_pixels(mut p.terrain,0,view,0,view.len())}
+    let tray=tray_reaches(pan) && tray_registered(p.south)
+    if tray {
+        tray_overlay(mut view,pan,mut p.tray,clock.now,t,level)
+        if far {tray_ground_damage(mut marks,pan)}
+    }
     let selected=clock
     selected.sun=.Some(air_sun(t,level))
     let exposure=t
@@ -91,6 +101,45 @@ fn district_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p
     let old=DistrictPlanes{}
     let extent=if far {832u64} else {0}
     let join=p.join
+    if silver_visible(pan) && p.south.valley is .Some(v) && v.silverton is .Some(site) {
+        silver_ground(mut view,mut marks[..extent],site,pan,level)
+    }
+    if town_visible(pan) && p.south.valley is .Some(v) && v.town is .Some(park) {
+        site_ground_cells(mut view,mut marks[..extent],park.palette,pan,level,park.cells)
+    }
+    if ball_visible(pan) && p.south.valley is .Some(v) && v.ball is .Some(park) {
+        ball_ground(mut view,mut marks[..extent],park,pan,level,t,clock.sky)
+    }
+    if point_visible(pan) && p.south.valley is .Some(v) && v.point is .Some(hotel) {
+        site_ground_cells(mut view,mut marks[..extent],hotel.palette,pan,level,hotel.cells)
+    }
+    if oasis_visible(pan) && p.south.north is .Some(n) && n.oasis is .Some(deck) {
+        oasis_ground(mut view,mut marks[..extent],deck,pan,clock.now,level)
+    }
+    let garden=GardenShow{}
+    if garden_visible(pan) && p.south.valley is .Some(v) && v.garden is .Some(site) {
+        garden=garden_show(t,clock.sky)
+        garden_ground(mut view,mut marks[..extent],site,pan,level,garden)
+    }
+    let festival=Festival{}
+    let rig=FestivalRig{}
+    if festival_in_frame(pan,clock.now) && p.south.north is .Some(n) {
+        if festival_registered(n) {
+            festival=east_festival(clock.now)
+            // A barrier can enter an otherwise static crop before the
+            // main lot becomes visible. Keep its foreground pass active.
+            let x=std.num.clamp(180-pan.x/2,0,1279)
+            let y=std.num.clamp(-1270-pan.y/2,0,831)
+            region_mark(mut marks[..extent],x,y,0)
+            rig=festival_motion(festival,clock.phase,t.daylight,join)
+            festival_floor(mut view,mut marks[..extent],pan,festival,rig)
+        }
+    }
+    // Lamps reach into the preceding rows before their car's centre.
+    // Use one tangent across y=1536 on both sides of the camera join.
+    let motorway=if pan.valley && p.south.joined is .Some(r) {r[..]}
+        else {p.south.route[..]}
+    let belt=belt_visible(pan) && belt_registered(p.south)
     if pan.north && pan.y<0 {fremont_show(mut view,mut marks[..extent],p.south,pan,clock.now,clock.phase,t,join)}
     if join.weight!=0 {
         if p.prior_view.len()!=view.len() {p.prior_view=Vec.filled(view.len(),0u32)}
@@ -98,20 +147,26 @@ fn district_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p
         let outgoing=DistrictClock{now:clock.now,phase:join.outgoing,sun:selected.sun}
         if pan.north && pan.y<0 && north_ready(p.south) {
             if p.prior_rows.len()==0 {p.prior_rows=Vec.filled(14*192,Reservation{})}
-            let _=north_traffic(mut p.prior_view,mut marks[..extent],p.south,pan,clock.now,join.outgoing,t)
+            let _=scheduled_north(mut p.prior_view,mut marks[..extent],p.south,pan,clock.now,join.outgoing,t,mut p.roads[..0])
             north_driving(mut p.prior_view,pan,join.outgoing,t,mut p.prior_rows,mut marks[..extent])
         }
+        if belt {let _=belt_flow(mut p.prior_view,mut marks[..extent],pan,join.outgoing,t.daylight)}
         let _=cached_district_layer(mut p.prior_view,mut marks[..extent],mut old,pan,outgoing,exposure,
-            points,count,flights,p.south.gates,p.south.route,p.south.terminal,mut p.panels)
+            points,count,flights,p.south.gates,motorway,p.south.terminal,mut p.panels,mut p.roads[..0])
+    }
+    if p.roads.len()==0 && (pan.y>0 || pan.x>200 || north_has_traffic(p.south,pan)) {
+        p.roads=Vec.filled((SOUTH_BOOK_LANES*SOUTH_ROUTES).to_u64(),SouthBook{})
     }
     if pan.north && pan.y<0 && north_ready(p.south) {
-        let _=north_traffic(mut view,mut marks[..extent],p.south,pan,clock.now,clock.phase,t)
+        let _=scheduled_north(mut view,mut marks[..extent],p.south,pan,clock.now,clock.phase,t,mut p.roads[..])
         north_driving(mut view,pan,clock.phase,t,mut p.bookings,mut marks[..extent])
     }
+    if belt {let _=belt_flow(mut view,mut marks[..extent],pan,clock.phase,t.daylight)}
     let seen=cached_district_layer(mut view,mut marks[..extent],mut batch,pan,selected,exposure,
-        points,count,flights,p.south.gates,p.south.route,p.south.terminal,mut p.panels)
+        points,count,flights,p.south.gates,motorway,p.south.terminal,mut p.panels,mut p.roads[..])
     if join.weight!=0 {join_pixels(mut view,p.prior_view,join.weight)}
     newyear_north(mut view,mut marks[..extent],p.south,pan,clock.now)
+    rain_view(mut view,mut marks[..extent],clock.rain,clock.now)
     if held {
         for y in 0u64..832 {
             let bits=marks[y]
@@ -124,10 +179,12 @@ fn district_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p
         let changed=0u64
         for i in 0u64..238 {changed=changed|rows[i]}
         if changed==0 && old.size==0 && batch.size==0 && old.buses.size==0 && batch.buses.size==0 &&
-                old.buses.count==0 && batch.buses.count==0 {
+                old.buses.count==0 && batch.buses.count==0 && old.calls.size==0 && batch.calls.size==0 &&
+                !gateway_reaches(p.south,pan) {
             // No old or new moving marks. Clear only the upload
             // flags, just as a complete projection of identical ink does.
             clear_damage(mut prev)
+            apm_seal(mut prev,mut p.apm)
             tiles=0
             return seen
         }
@@ -146,16 +203,56 @@ fn district_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p
     } else {
         let _=project_cached(mut pix,view,mut prev,mut tiles,mut p,pan.x,pan.y)
     }
+    if tray {tray_detail(mut pix,mut prev,mut tiles,pan,p.tray)}
     if far {p.dirty=marks}
+    stadium_details(mut pix,mut prev,mut tiles,pan,level,mut p.panels)
     stadium_caption(mut pix,mut prev,mut tiles,pan,level,mut p.letters)
+    apm_layer(mut pix,mut prev,mut tiles,p.south,pan,clock.phase,t.daylight,join,
+        rows[..if reuse {238u64} else {0}],mut p.apm)
     workzone_detail(mut pix,mut prev,mut tiles,pan,clock,t,join)
+    if festival.day!=0 {
+        festival_stage(mut pix,mut prev,mut tiles,pan,festival,rig)
+        east_access(mut pix,mut prev,mut tiles,pan,festival,t.daylight,clock,join)
+    }
     if pan.north && pan.x< -314 && pan.y< -2289 {
         let flags=match p.south.north {.Some(n)=>n.hotels,.None=>0u32}
         fremont_names(mut pix,mut prev,mut tiles,flags,pan,t)
     }
+    if oasis_visible(pan) && p.south.north is .Some(n) && n.oasis is .Some(deck) {
+        oasis_foreground(mut pix,mut prev,mut tiles,deck,pan,clock,level,join)
+    }
+    if garden_visible(pan) && p.south.valley is .Some(v) && v.garden is .Some(site) {
+        garden_foreground(mut pix,mut prev,mut tiles,site,pan,clock,level,garden,join)
+    }
+    if pan.north && p.south.north is .Some(n) && n.lvcc is .Some(trim) {
+        lvcc_detail(mut pix,mut prev,mut tiles,trim,pan,level)
+        lvcc_service_draw(mut pix,mut prev,mut tiles,pan,clock,level,join)
+    }
     if pan.north && p.south.north is .Some(n) && n.gateway is .Some(arches) {
+        if n.cover is .Some(mask) {
+            gateway_ground(mut pix,mut prev,mut tiles,mask,pan,selected.sun ?? AircraftSun{},t.daylight,clock.phase,join)
+        }
         gateway_draw(mut pix,mut prev,mut tiles,arches,pan,t.daylight,clock.phase,join)
     }
-    district_details(mut pix,mut prev,mut tiles,t.daylight,mut old,mut batch,join.weight)
+    // The bridge fits entirely inside the mixed south camera.
+    if !far {
+        let crossing=hacienda_visible(p.south,pan,clock.now,t)
+        hacienda_draw(mut pix,mut prev,mut tiles,pan,crossing,t.daylight,clock,join)
+    }
+    welcome_island(mut pix,mut prev,mut tiles,p.south,pan,clock,level,join)
+    if silver_visible(pan) && p.south.valley is .Some(v) && v.silverton is .Some(site) {
+        silver_foreground(mut pix,mut prev,mut tiles,site,pan,clock,t,level,join)
+    }
+    if town_visible(pan) && p.south.valley is .Some(v) && v.town is .Some(park) {
+        town_foreground(mut pix,mut prev,mut tiles,park,pan,clock,t,level,join)
+    }
+    if ball_visible(pan) && p.south.valley is .Some(v) && v.ball is .Some(park) {
+        park_foreground(mut pix,mut prev,mut tiles,park,pan,clock,t,join)
+    }
+    if point_visible(pan) && p.south.valley is .Some(v) && v.point is .Some(hotel) {
+        point_foreground(mut pix,mut prev,mut tiles,hotel,pan,clock,t,level,join)
+    }
+    held_details(mut pix,mut prev,mut tiles,t.daylight,mut old,mut batch,join.weight,held,mut p.stands)
+    apm_seal(mut prev,mut p.apm)
     seen
 }

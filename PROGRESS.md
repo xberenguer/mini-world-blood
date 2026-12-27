@@ -14,29 +14,61 @@ A simulation check sampled the centre view every five seconds on Sunday, 27 Dece
 
 [Light aircraft and business jets](docs/AIRPORT.md#light-aircraft-and-business-jets) use four additional reported types. A Skyhawk now has straight wings, a King Air has twin nacelles and both Citations carry their engines near the tail. Their shadows turn with them.
 
+### Airport people movers
+
+A new southern bake adds four outdoor [Green and Blue tram tracks](docs/APM.md) from Terminal 1. The cars disappear inside stations and tunnels. Both lines follow simulated trip and dwell times, with the published December maintenance pauses. The underground Red line stays hidden. The old map still works without the new trams. All 43 comparison scenes and both bakes matched between macOS and Linux. The release runs passed 673 and 669 tests respectively. The portable check passed 652. Recheck the headways and fleet dimensions as the airport publishes new operating details.
+
 ### Terminal 1 buses
 
 [Route 108 and RED LINE](docs/TERMINAL.md) meet at Level Zero. A coach waits on the approach while another boards. A fresh southern bake adds the four routes and hides vehicles behind roofs and inside the tunnel. Old maps remain usable without the buses. The shared schedule has 827 calls across the three daily patterns. Movement is simulated. Two new bakes and 43 comparison scenes matched across macOS and Linux. Recheck the service calendar and mapped branches at the next data update.
+
+### Terminal 1 arrival forecasts
+
+[Direct RTC stop predictions](docs/TERMINAL.md#live-timing-at-terminal-1) now shift Route 108 and RED LINE calls on the live clock. The same refresh serves the Deuce. Both hosts fall back to the schedule on preview, expiry or ambiguous matches. Two December 27 samples each supplied five direct forecasts for ten scheduled calls. Positions between stops and attendance are modelled.
+
+The release suites passed 678 tests on Apple silicon, 674 on ARM64 Linux and 654 in the portable runner. Both hosts produced matching map caches and 43 fixed pictures. The Deuce calendar replay covered 92,955 trips and 1,022,562 crossing scenarios. Synthetic timing shifts exercised 12,338,468 shared-lane comparisons. Next, refresh the route keys when RTC publishes the next service calendar and measure how often forecasts reach Level Zero at other hours.
 
 ### Helicopters
 
 [Reported rotorcraft](docs/AIRPORT.md#helicopters) use a short cabin, tail boom, rotor disc and compact shadow. A slow hover stays visible with fresh reports. The New Year update also includes the Plaza and four more Strip launches.
 
+### Gateway shadows and evening lights
+
+The [Gateway Arches](docs/GATEWAY.md#light-on-the-boulevard) now cast their moving shadow across open pavement. At night the existing sweep lights the ground at the supports. The v2 northern survey supplies the building mask. Earlier maps keep their original view. The release runs passed 670 tests on macOS and 666 on Linux, plus 649 portable checks. Both map builds and 43 scene comparisons matched across hosts. In a separate replay, 912 full redraws matched with time changes, clipped pans and weather. Check intervening buildings along long rays when a height grid becomes available.
+
 ### Gateway Arches and west sidewalk
 
 The [arches and suspended sign](docs/GATEWAY.md) cross Las Vegas Boulevard beside the STRAT. Pedestrians can continue from the Bob Stupak crossing toward the hotel and pause for a photo. Laser survey points constrain the two curves. The lamp animation, foot traffic and photo stops are estimates. Both hosts matched 43 offline scenes. Verify the platform approach and give walkers priority before adding hotel turns.
+
+### Convention Center West Hall
+
+The [West Hall survey](docs/LVCC.md) fills the empty patch left when the importer skipped a building relation with two inner openings. The roof and glass entry fit the local height survey. CES shuttles use the published January 5–9, 2027 service blocks. Coach movements and visitor counts are estimates. No map rebuild is needed. The release passed 674 tests on macOS and 670 on Linux. The portable suite passed 653 checks. Both maps and all 43 scene comparisons matched across hosts. A closer check matched 1,922 full redraws and kept the connector and public roads clear. Verify any updated stop assignments, freight windows and service dates against the next event plan.
 
 ### North Strip Monorail
 
 Four-car trains move between SAHARA and the Convention Center and pause at Westgate. [Both guideways](docs/NORTH.md#monorail) follow mapped curves. The release also includes solar aircraft shadows and the faster shared character renderer.
 
+### Rain on the extended map
+
+[Rain, drizzle and diffuse light](docs/OBSERVATIONS.md#weather-across-the-map) now follow the camera across the margins, KLAS and Downtown. One station at the airport drives the whole map, so local showers can differ. Current weather stays out of clock previews. Both hosts matched 43 offline scenes and the wet replay matched 1,452 fresh redraws. Measure frame delivery on each host during a shower.
+
 ### Linux display
 
 The Linux wallpaper can now present the city through shared GL textures. It keeps the existing memory path for displays without desktop GL and for slow readers. See the [comparison and pixel test](docs/PERFORMANCE.md#shared-gl-textures).
 
+### Allegiant field and rail bed
+
+The [natural-grass tray](docs/FIELD.md) moves over 65 minutes on eight dated Raiders bookings. UNLV and the December concert shorten the modelled lead. The 2022 elevation survey and the December map fix its position. Transfer hours and work lights are estimates. The existing South Strip file is sufficient.
+
+macOS passed 671 release tests, Linux passed 667 and the portable suite passed 650. Both host bakes and 43 fixed pictures matched. Another 916 held, clipped and time-changing frames matched fresh renders. Next, check the field schedule against any newly published changeover times and verify the December 27 finish when the game book is available.
+
 ### Taxis and roadside assistance
 
 On [Aria Place](https://www.openstreetmap.org/way/52133906), up to three cabs slow, wait and leave in order. On I‑15, a disabled sedan occasionally draws a service pickup onto the shoulder. The incidents and dispatches are simulated.
+
+### East Fremont weekend
+
+The [Llama Lot](docs/FESTIVAL.md) follows the December 26–27 outdoor and indoor timetable. The lot fills, the stage goes dark between sets, and groups gradually turn back toward Fremont. Cars wait at the three published pickup streets. Lighting, passenger timing and crowd density are simulated. All 43 comparison images matched across hosts. Each northern map version passed 884 local redraw and movement checks. Verify through traffic before extending the short curb routes.
 
 ### West Fremont and the airport
 
@@ -44,11 +76,25 @@ On [Aria Place](https://www.openstreetmap.org/way/52133906), up to three cabs sl
 
 The joint build passed 588 Linux and 570 portable tests, 36 geographic camera checks and 81 redraws. Two independently generated southern maps matched byte for byte. Across the nine affected views of stadium events, every changed character sampled a changed part of the airport. The three service paths kept the same terrain in both exposures.
 
+### Welcome sign and photo line
+
+[The visitor island](docs/WELCOME.md) now has a measured sign, three solar trees, 33 parking spaces, arriving and departing cars, and parties waiting to pose. A companion steps aside to take a photo. The approach stays clear of moving road traffic. Occupancy and visitor timing are modelled. Try December 27 at noon and watch the lawn for four seconds.
+
+The release suite passed 671 tests on macOS, 667 on ARM64 Linux, and 650 portable tests. Both maps and 43 fixed pictures matched between hosts. All changes against the previous pictures stayed on the island and 1,948 full frames matched fresh redraws. Next, check sidewalk signals, turning phases and the exact accessible spaces before extending the paths beyond the parking lot.
+
 ### Northbound to Sahara
 
 [Las Vegas Boulevard traffic](docs/NORTHTRAFFIC.md) keeps its body, driver, lane and clock across the map boundary. A northbound queue clears the Sahara crossing on the same simulated 96-second cycle as the pedestrians. The southbound lane enters below that crossing. The local timetable also drives [boarding and exits at Paris and Park MGM](docs/RIDERS.md).
 
 The combined build passed 560 Linux and 542 portable tests. All 81 cached redraws matched new projections, including the instant the last row of the original Strip leaves the screen. Replaying two Saturday Deuce trips in half-second increments showed three riders waiting at each stop. One rider left the bus at Paris and two at Park MGM. These are simulated passenger counts.
+
+### Town Square, Sunset Park, Silverton and South Point
+
+The [valley map](docs/VALLEY.md) brings the survey to 5760 × 4864 without rescaling the original scene. A local optional cache adds 14,499,840 samples, 959 satellite light medians and an [8.5 km I-15 continuation](docs/VALLEYROADS.md) each way. The new band recognizes the actual bank and island at Sunset Lake. The [Silverton lodge](docs/SILVERTON.md) includes a seasonal pool and timed curb visits. On the Mac desktop choose any of the four destinations or use the 480-second tour. On either host, drag from a border.
+
+The standalone branch at `0c81741` passed 693 macOS, 689 Linux arm64 and 671 portable checks. The three cache files and 55 fixed images matched across hosts. The valley replay verified 120 full ground views and 121 cold redraws. In the larger integration, held views exposed two stale edges around the stadium and field apron. After correcting both, 765 Mac, 761 Linux and 740 portable checks passed. Two Mac launches animated through all four sizes. The slowest submission gaps were 185 and 111 ms under concurrent builds. A subsequent packaged launch reached 66 ms. In headless Sway the corner at (7226, 4736) survived restart, temporary fallback to (4154, 1408) and the return of the full map.
+
+Next, extend the active routes through the I-215 junction, compare the park pitches with published field plans and measure the longer tour separately from presentation overhead.
 
 ### A continuous camera to Downtown
 
@@ -96,6 +142,12 @@ The [county look-aheads](docs/WORKZONES.md) schedule 17 overnight shifts between
 
 On `6e700f4`, the release suites passed 598 Mac, 595 Linux and 577 portable checks. The hosts matched all 37 fixed scenes. A separate 192-frame comparison covered four camera parities with the roadworks active. For a future update, compare the next dated plans with both work blocks and holiday exceptions before extending the calendar.
 
+### Southern demand through the week
+
+[NDOT counts](docs/SOUTHROADS.md#counts-and-dates) now set separate hourly profiles for each direction on the South Strip and the two airport approaches. Friday, Saturday and Sunday differ from the Monday–Thursday median. Russell weekend hours use scaled West Tropicana counts. These historical patterns estimate through traffic at the map scale. Reported incidents and live congestion remain unavailable.
+
+The release passed 671 Mac, 667 Linux and 650 portable tests with matching caches and 43 matching pictures across platforms. A seven-day replay measured 1,594,247 crossings against 1,594,261 expected with the freeway fallback. Next, compare the I-15 joins on the wider map and replace the two partial station profiles when complete weeks become available.
+
 ### Traffic and underpasses
 
 The central roads and the extension share six short body types. I-15 adds box trucks and tractor-trailers. A booking keeps its paint, front running lights and switching threshold for the return trip. Some vehicles run unlit by day. Other drivers leave the front or both sets of lights on. Braking adds rear red light independently. The simulated mix and paint finishes are visual choices. The marked West Twain bike lanes carry occasional cyclists in both directions with a modeled stop at South Valley View.
@@ -103,6 +155,14 @@ The central roads and the extension share six short body types. I-15 adds box tr
 A narrow curb and its contact shadow separate the two streams. At the three original I-15 crossings the hidden run now follows the width of the illustrated deck, about 9 to 15 source samples. Lamps fade into shade and individual samples pass under the upper road. The same rule applies to the stacked Spring Mountain crossing and the [southern lane masks](docs/SOUTHROADS.md).
 
 The combined build passed 441 Linux tests and 428 portable tests. Both camera hosts use the same road relief. In four center replay comparisons all changed cells lay in the traffic and crossing corridors. Independent southern map preparations retained the surveyed geometry, changed only the freeway corridor and gave identical output. The game replay now holds each ticket's event demand fixed at entry. The tests cover the instant a pulse change used to move an active car backwards.
+
+### South road reservation reuse
+
+The [lane dispatcher](docs/SOUTHROADS.md#reservation-reuse) reuses future signal and queue reservations up to the next exact boundary. It reevaluates position and following distance on every frame. Work zones, overlapping stops, capacity limits and outgoing clock blends retain the full planner. No map or save format changes.
+
+The private eight-stop replay took 5.2% less shared CPU overall and 0.9% more on an accelerated clock. All 13,680 frame pairs matched. The standalone branch passed 669 macOS, 665 Linux and 648 portable release tests. Both maps and all 43 fixed pictures matched the baseline.
+
+The [eight northern streams](docs/NORTHROADS.md) now use vacant slots in that same allocation. A new set of 14,400 paired frames matched. Downtown CPU fell 11%, the two STRAT stops fell 11.3% and the whole replay fell 1.1%. A storm at the Plaza cost 1.5% more. The combined branch passed 672 macOS, 668 Linux and 651 portable tests with both caches and all 43 fixed pictures unchanged. Next, profile glyph colours during continuous travel and check memory against the wider valley tour.
 
 ### Rio and T-Mobile Arena
 
@@ -114,19 +174,43 @@ The initial event integration passed 418 tests on the Mac, 414 on ARM64 Linux an
 
 Both 96-frame Mac launches animated through four backing sizes with the menu controls. The runs each had five submission gaps over 25 ms, including scripted resizes. All 180 scene frames changed, 15 of the 480 pan frames exceeded 16.67 ms and the motion check found no outliers. The moving portion of the eight-view tour averaged 11.24 ms on the Mac and 8.60 ms on Linux. These timings include competing workloads. The next performance check isolates fixed-size display uploads.
 
+### Allegiant Stadium exterior
+
+[Allegiant’s roof and glass](docs/STADIUM.md) now follow the surveyed 25.2° axis, curved membrane and outward lean. The southwest ribbons pick up a moving highlight and the opening under the south lip stays in shadow. The gate lights draw on the same fixture calendar as the parking lots. Blood passed 669 native tests on macOS, 665 on Linux and 648 portable checks. Both map caches and all 43 scene comparisons matched across systems. The local replay also matched 624 warm frames and 630 frames through time changes and release. The next detail to check is the natural grass field tray on the south apron, including which fixtures use it.
+
 ### Allegiant Stadium and Luxor
 
 [The southern landmarks](docs/LANDMARKS.md) use measured footprints and heights. The stadium has an inset, curved skylight, dark glass, white trim and two arcs of lettering. The Luxor beam follows elapsed time since sunset. Thirteen dated fixtures animate the gate lighting, [parking, coaches and walks](docs/STADIUMLOTS.md). Seven historical replays use published durations and paid attendance. The other finishes, individual visits and route demand are estimates.
 
 The integration with `51e369c` passed 467 Mac, 463 Linux and 450 portable tests. The two native hosts matched 26 images, including all six stadium views. Both 96-frame Mac runs cycled through four backing sizes. All 180 animation frames changed, and the motion check reported zero outliers. Under concurrent builds, the resize runs had 11 gaps over 25 ms including one 370 ms stall. A heavily loaded headless Sway session interpreted one 120 ms input as a hold. The shorter 60 ms press clicked as expected. Both sessions restored their recorded camera after restart. Check input timestamps under load and update the calendar as official results arrive.
 
+### Hacienda on game days
+
+Fans cross [Hacienda](docs/HACIENDA.md) toward Allegiant Stadium before ten dated games and walk back toward the Strip in a denser wave after play. Two December reports and the January championship plan anchor the closure calendar. Other access times, crowd counts and staff placements are estimates. The release runs passed 671 checks on macOS, 667 on Linux and 650 in the portable suite. Both bakes and 43 scene comparisons matched. An integrated replay matched 884 fresh redraws through camera and dial changes. Check the west turn when the new north entry opens and update closure times as dated reports become available.
+
 ### East and south map edges
 
 The join now follows local changes in the ground instead of cutting a straight line across the city. Both hosts use the same path at every hour. We checked 24 map views across noon, sunset and night, camera limits in eight directions and a restart at the airport. The white roof on Trump Tower stays visible at night. A planned Linux update can carry a preview through a single restart. A normal launch still follows Las Vegas time.
 
+### Character shading during camera travel
+
+[Full projections](docs/PERFORMANCE.md#glyph-projection-during-travel) now reuse the same brightness levels for cells with equal peak channel and ink coverage. In a paired 384-second tour, mean CPU per travel frame fell from 11.675 to 9.773 ms. Across all 11,520 frames including stops it fell from 4.532 to 4.173 ms. These measurements end before upload. Sparse updates keep the direct calculation.
+
+On the isolated branch, 668 Mac, 664 Linux arm64 and 647 portable tests passed. Both hosts reproduced the two map caches and all 43 images. The next comparison should include the additional camera routes as the map grows and keep submission latency separate from rendering CPU.
+
+### Paired scanlines on the Mac
+
+The [Mac upload loop](docs/UPLOAD.md#pairing-full-scanlines) stages up to two complete scanlines per copy, leaving partial rows and their gaps intact. In two paired tours, mean surface CPU per tick fell 17.8% for eight stops and 18.8% for fifteen stops. The measured differences correspond to about 0.37 and 0.43 percentage points of one core at 30 Hz. This uses 10 KiB more temporary storage. A deliberately alternating damage pattern took 4% longer.
+
+The isolated build passed 667 Mac, 662 Linux arm64 and 645 portable tests. The two native builds reproduced both maps and 43 fixed images. Two AppKit launches passed animation, four backing sizes and restart, with peak submission gaps of 188 and 123 ms during builds. The CPU replay matched 46,044 upload sizes and 5,796 idle ticks. All 1,348 independent pixel readbacks matched. Continue checking sparse damage during busy events and actual presentation cadence separately from upload CPU.
+
 ### Mac surface uploads
 
 Each Mac surface now remembers which parts of the city changed while the compositor held it. This frees 2,918,832 bytes per full pool and avoids a complete glyph comparison on each submission. [Paired window measurements](docs/UPLOAD.md#paired-appkit-runs) show a 20% and a 37% saving in trip upload CPU. Total process CPU varied at center. The next check is an idle-machine run on a physical Retina display.
+
+### Grouped pointer movements on Linux
+
+A delayed GTK refresh can hide the start of a drag. The Linux host now recovers the first movements that cross the two [camera tolerances](DEVELOPMENT.md#pointer-timing). In eight paired headless Sway runs, both ordinary drags and all six paused cases landed on the pixel predicted by the sender's timestamps. The prior build overshot in all six paused runs. The next check is sustained movement on a physical high-rate pointer with fractional scaling.
 
 ### Camera input during slow frames
 
@@ -172,6 +256,50 @@ Ten short routes around Wynn, Encore, Fashion Show, Treasure Island, Palazzo and
 
 The new paths passed 315 Linux tests and 307 portable tests. The shared and Linux renderers produced matching reference frames. Compared with the map merge, changes in the two City 1 proofs were confined to the north Strip.
 
+### Seasonal stops and pedestrian work
+
+The [Fontainebleau deck](docs/OASIS.md) has swimmers and 15 scheduled cinema evenings in summer, then skating and a winter viewing party. The [Henderson garden](docs/GARDEN.md) follows the holiday calendar, 38 listed performances and one dated evening with artificial snow. The model uses light on seats and paths. It contains no films, music or source art.
+
+The Mac menu now offers both views. With all maps the tour takes 576 seconds over 18 stops. South-only and north-plus-south tours retain their earlier routes. The [shared replay](docs/VALLEY.md#follow-a-journey) samples the two new venues on both operating systems and moves its test offsets inwards at the limits.
+
+The [pedestrian cache](docs/OUTINGS.md) reuses known parties until their booking expires. In 25,296 paired frames, time jumps, clocks, positions, damage and final pixels matched. Renderer CPU fell 4.0% at center and 1.3% on the earlier 480-second route. The per-frame benchmark now uses the same cache as normal playback and retains an independent uncached reference.
+
+Release `d08723d` passed 852 Mac, 847 Linux ARM64 and 825 portable tests. Three map caches and 89 image checks matched, plus two proofs using the same public bus timetable. Both machines matched 354 complete redraws including 70 held frames and 35 release blends. The two 96-frame Mac launches exercised every menu destination, animated at four sizes and had four and three submission gaps over 25 ms. The longest was 61 ms. The headless Sway guest passed pointer, restart, history and cache-fallback checks. It presented 359 frames with no discards at 16.98 fps in the valley input run. Native Linux GPU performance is unmeasured here.
+
+Next, test the dated construction site near Tropicana, trace arrivals from the north and measure first-window latency independently of steady playback.
+
+### Air and road traffic in the valley
+
+At South Point, [Route 117](docs/RTC117.md) now turns in for 14,809 scheduled visits over the published service year. Passengers alight and walk toward the hotel while other groups board. [I-15 traffic](docs/INCIDENTS.md) slows and moves around two vehicles and a service pickup. The model uses direction, hour and clearance distributions from 396 qualifying NDOT records. A five-year replay generated 406 fictional stops. Individual trips, delays and incidents are simulated.
+
+[Airport traffic](docs/AIRPORT.md) follows a northbound departure arc and can arrive from the southern valley on 01L. The aircraft exits onto M, waits for the crossing and reaches its stand. Against the historical inputs for 48 monthly day and night runway percentages, mean absolute error fell from 2.64 to 0.44 percentage points. [Paired aircraft shadow tests](docs/SHADOWS.md) saved 2.1% of renderer CPU on a complete 480-second replay. The largest gains were at the airport in daylight.
+
+The `5074754` release passed 833 Mac, 828 Linux arm64 and 807 portable tests. Both hosts built identical map caches and agreed on 79 image comparisons plus two proofs with the optional timetable. The new [activity replay](docs/VALLEY.md#follow-a-journey) matched 234 full redraws, including 42 held frames and 21 release blends. The trip and crossing checks covered 92,955 scheduled Deuce trips and 1,022,562 scenarios.
+
+Three Mac launches animated 96 frames each across four backing sizes. They had 6, 4 and 6 gaps over 25 ms, all within their first 23 frames. The longest gap was 211 ms. A separate steady window ran 600 submissions in 10 seconds after warmup with no gaps over 25 ms and no fallback copies. Those are application timings on a shared Mac. Linux ran under headless Sway in an ARM64 guest. Pointer, hold, time reset, restart, southern and northern limits and fallback with absent, linked or truncated valley files passed.
+
+Next, compare congestion near the beltway to published speed data, trace arrivals from the north, and check the Tropicana ballpark against dated construction milestones. Keep all local inputs, renderings and device state out of Git.
+
+### Life in the expanded valley
+
+The 15-stop tour now passes [shoppers and a timed noon celebration](docs/TOWNSQUARE.md), [eleven Sunset Park diamonds](docs/SUNSET.md) and [South Point parking and arena arrivals](docs/SOUTHPOINT.md). [I-215 and the airport connector](docs/BELTWAY.md) carry traffic across Exit 10. Aircraft continue across the original boundaries, including a detached sun shadow. Venue calendars and measured paths constrain the simulations. All visitors are simulated.
+
+The release source at `be104f0` passed 810 macOS tests, 805 Linux tests and 784 portable tests. All 55 rendered comparisons matched across ARM64 hosts. The cache checks covered 139 northern redraws, 120 independent valley terrain checks and 121 full valley redraws. Both Mac window launches animated for 96 frames and changed size three times. Sway accepted regular and delayed input and restored all three camera ranges, including the fallback for missing, linked or short valley files. A clean preparation on both hosts produced identical maps. The transit audit covered 92,955 trips and 1,022,562 crossing scenarios.
+
+[Projection measurements](docs/TRAVEL.md) found 12.3% less process CPU in the median camera movement run and 7.2% less over 14,400 complete tour frames. The isolated comparison kept the inputs fixed. Changing whether the bus timetable was installed changed 13 of 54 common views. Repeating all 55 image comparisons with matching inputs restored exact agreement.
+
+Next, connect scheduled Route 117 calls to the South Point entrance, check northern departure turns against measured flight tracks and make simulated roadside assistance affect passing drivers.
+
+### Combined city replay
+
+The combined branch keeps the heads of #31 through #49 as merge parents on top of `1a928d2`. It resolves overlaps in the order of the map layers, weather observations, terminal forecasts, moving crowds, field tray, foreground damage and camera reuse. The two hosts share the same Blood simulation. Source and documentation are sufficient for review. The existing preparation steps still need the local input files.
+
+The combined source at `896ddf9` passed 773 release tests on Apple Silicon, 768 in an ARM64 Linux guest and 747 portable tests. Three independently prepared maps and 55 image comparisons matched across hosts. Replaying movement and clock changes matched 139 northern redraws, 120 independent valley terrain checks and 121 valley redraws. The RTC check covered 92,955 scheduled trips and 1,022,562 crossing scenarios.
+
+Two launches of the resizable Mac window animated for 96 updates each across four backing sizes. The first had three submission intervals over 25 ms and the second had four, with the longest during startup. The headless Sway tests exercised queued and delayed input, a return to live time and restarts at the southern, northern and far valley limits. A missing, symlinked or truncated valley layer fell back to the smaller map. Returning the intact file restored the wider camera position.
+
+Next, check the busiest travel frames and add timed park, shopping district and arena activity to the new map. Record the observations and assumptions behind new events alongside each model.
+
 ### Integration checks
 
 The combined window and map passed 313 Linux tests and 305 portable tests. The original center proofs held with the same artwork, prepared margins and timetable. This early integration run exercised Linux and cross-compiled the Apple silicon entry. Native checks followed after the sky changes.
@@ -195,6 +323,14 @@ The southern stops reuse projected stadium letters, the stadium shell and the Lu
 
 With the Westgate monorail from `24141f5`, 629 macOS, 626 ARM64 Linux and 608 portable tests passed. Two map preparations and 37 fixed images matched across systems. Next, measure display transfers independently of the offline scene.
 
+### Map movement and aircraft detail
+
+[Reusing the overlapping map](docs/PERFORMANCE.md#eight-stop-desktop-tour) and skipping clear aircraft corners reduced renderer CPU by 12.4% over an offline 384-second tour. Moving views used 22.4% less CPU. All 11,520 frames matched. Rapid cloud transitions still exceed the 60 Hz budget in some views. Next, measure movement through the original Strip under changing light and compare live frame delivery.
+
+### Parked aircraft
+
+[Stationary aircraft](docs/PERFORMANCE.md#parked-aircraft-on-the-desktop-tour) reuse body colour and coverage while the ground, light and shadows continue to change. On a shared Apple silicon Mac, the paired 384-second scene replay used 18.5% less CPU over KLAS and 1.6% less across the tour. The comparison matched 13,320 paired frames. The standalone build passed 667 native macOS tests, 663 Linux tests and 646 portable checks. Both bakes and 43 scene comparisons matched. Next, profile the southern signals and keep cold and fast-seek timings separate.
+
 ### Southern traffic CPU
 
 [Local road timings and coverage](docs/SOUTHROADS.md) compare the same vehicle tickets, masks and rendering before and after clipping unseen lanes, walking the route knots once and reducing repeated work in the traffic queue. Two paired runs measured median CPU reductions of 31.9% and 32.8% for the local roads. The eight full tour views used 4.5% less CPU on average. This leaves the 20% whole-app target open.
@@ -212,6 +348,12 @@ With the airport, construction and assisted taxi changes from `08da970`, 617 mac
 The combined build passed 318 Linux tests and 309 portable tests. The new map colors change all four southern sunset views while preserving the eight noon and night views byte for byte. The extended camera recovered its position after a restart and a missing map. The merged e40bd2a revision subsequently passed all 318 native macOS tests. The matching Linux run, two 96-update window checks at four backing sizes and both fixed center images passed.
 
 The [second map revision](https://github.com/xberenguer/mini-world-blood/commit/6144988f3167356f7504887561fda39074493783) passed 303 native tests on each platform and 296 shared tests. Its macOS checks exercised resizing and the detached menu. The subsequent integration keeps its three-channel twilight on both sides of each join. An independent per-channel calculation now checks all sampled pixels at sunset. The return-trip test checks every output pixel after moving the camera, scrolling and returning to live time.
+
+### Mac display checks and startup
+
+The [desktop](docs/UPLOAD.md#desktop-display-checks) now checks for a display bounds change once per elapsed second, independent of whether a new image was submitted. At one quiet stop the previous counter waited 755 ticks in a 30 Hz replay. The replacement waited 30. A normal window still uses AppKit's sizing events.
+
+The isolated release passed 670 Mac, 666 Linux arm64 and 649 portable tests. The two map caches and 43 frame proofs matched. Two AppKit restarts at `d432078` each animated 96 submissions through four backing sizes. All six resize intervals lasted 15.72–18.98 ms. Both launches had an 85 ms gap immediately after the initial show. The interval trace is only enabled by `--window-check`. Follow up with physical display attachment and removal on a multi-display setup and keep comparing startup against steady operation.
 
 ### Mac frame delivery
 

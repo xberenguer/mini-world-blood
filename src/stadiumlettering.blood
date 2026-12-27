@@ -1,36 +1,34 @@
 namespace projector
 
-// Project the venue name on the two dark arcs of the roof. Reuse the
-// city's own type. The individual strokes are much smaller than the
-// projected character cells, so paint these strokes with the same fine
-// pass as aircraft outlines and moving pedestrians.
-priv fn stadium_type(e:i32,n:i32)->i32 {
-    let u=if e<0 {-n} else {n}
-    if u< -808 || u>=808 {return 0}
-    let col=(u+808)/16
+// Set the name in the city's ordinary lettering on the opaque flanks.
+// Follow a concentric ellipse in roof metres. The tops of the letters
+// face in, with opposite reading directions on the east and west arcs.
+priv fn stadium_type(x:f64,y:f64)->i32 {
+    let p=stadium_surface(x,y)
+    if p.r<1.18 || p.r>1.97 {return 0}
+    let short=std.f64.abs(p.u)/108.0
+    let long=if p.u<0.0 {-p.v/130.0} else {p.v/130.0}
+    let row=3.5+(std.f64.sqrt(short*short+long*long)-1.0)*46.5
+    if row<0.0 || row>=7.0 {return 0}
+    let at=50.5+65.0*std.f64.atan2(long,short)
+    if at<0.0 || at>=101.0 {return 0}
+    let col=at.to_i32()
     if col%6==5 {return 0}
-    let arc=if e<0 {1058-u*u/2700+u/32} else {1155-u*u/2500+u/10}
-    let v=std.i32.abs(e)-arc+70
-    if v<0 || v>=140 {return 0}
     let text="allegiant stadium"
     let mask=glyph(text.byte((col/6).to_u64()).to_i32())
-    if (mask&(1u64<<(v/20*5+col%6).to_u64()))==0 {0} else {1}
+    if (mask&(1u64<<(row.to_i32()*5+col%6).to_u64()))==0 {0} else {1}
 }
 
-// The curved lettering is fixed in map coordinates. Keep only its
-// nonempty samples in memory. Each word carries two 12-bit positions
-// followed by the coverage of the four quarter-pixel tests.
+// Sample four quarter-pixel offsets. Pair (2x,2x+1) is centred at
+// source coordinate x. Only nonempty samples enter the projection cache.
 priv fn stadium_letters(mut letters:Vec<u32>) {
-    for y in 2286i32..2442 {
-        let dy=2*y-4741
-        for x in 2436i32..2628 {
-            let dx=2*x-5063
-            let e=(188*dx-257*dy)/40
-            if std.i32.abs(e)<682 || std.i32.abs(e)>1260 {continue}
-            let n=(0-179*dx-266*dy)/40
-            if std.i32.abs(n)>815 {continue}
-            let coverage=stadium_type(e-1,n-6)+stadium_type(e+1,n+6)+
-                stadium_type(e-6,n+1)+stadium_type(e+6,n-1)
+    for x in 2436i32..2628 {
+        let bounds=stadium_bounds(x/2)
+        let u=x.to_f64()*0.5-0.25
+        for y in 2*bounds.0..2*bounds.1+2 {
+            let v=y.to_f64()*0.5-0.25
+            let coverage=stadium_type(u-0.125,v-0.125)+stadium_type(u+0.125,v-0.125)+
+                stadium_type(u-0.125,v+0.125)+stadium_type(u+0.125,v+0.125)
             if coverage>0 {letters.push((coverage.to_u32()<<24)|(y.to_u32()<<12)|x.to_u32())}
         }
     }
@@ -40,7 +38,7 @@ fn stadium_caption(mut pix:[u32],mut prev:[u64],mut tiles:u64,pan:Pan,level:i32,
     if !beyond_plate(pan) || pan.x>2627 || pan.x< -123 || pan.y<621 {return}
     if pix.len()!=2560*1664 || prev.len()<512*238 {return}
     if letters.len()==0 {stadium_letters(mut letters)}
-    let ink=sun_pixel(0xf8fcff,0x647693,sky_bands(level))
+    let ink=sun_pixel(0xf8fcff,0xa7b9d1,sky_bands(level))
     // Clip and blend at the current exposure and invalidate the glyph
     // below each stroke, even after a half step or clock change.
     for word in letters {
@@ -77,16 +75,15 @@ test "Cached stadium lettering matches direct coverage after clipped starts, exp
     let count=0u64
     for i in 0u64..poses.len() {
         let p=poses[i]
-        let ink=sun_pixel(0xf8fcff,0x647693,sky_bands(levels[i]))
-        for y in std.num.max(2286,p.y)..std.num.min(2442,p.y+1664) {
-            let dy=2*y-4741
+        let ink=sun_pixel(0xf8fcff,0xa7b9d1,sky_bands(levels[i]))
+        for y in std.num.max(2286,p.y)..std.num.min(2476,p.y+1664) {
             for x in std.num.max(2436,p.x)..std.num.min(2628,p.x+2560) {
-                let dx=2*x-5063
-                let e=(188*dx-257*dy)/40
-                let n=(0-179*dx-266*dy)/40
-                if std.i32.abs(e)<682 || std.i32.abs(e)>1260 || std.i32.abs(n)>815 {continue}
-                let coverage=stadium_type(e-1,n-6)+stadium_type(e+1,n+6)+
-                    stadium_type(e-6,n+1)+stadium_type(e+6,n-1)
+                let coverage=0i32
+                for dy in [1i32,3] {
+                    for dx in [1i32,3] {
+                        coverage+=stadium_type((4*x-dx).to_f64()/8.0,(4*y-dy).to_f64()/8.0)
+                    }
+                }
                 if coverage==0 {continue}
                 let j=((y-p.y)*2560+x-p.x).to_u64()
                 ref[j]=twilight(ink,ref[j],(60*coverage).to_u32())

@@ -1,0 +1,73 @@
+namespace projector
+
+// Mainline through Town Square and South Point, including the mapped
+// viaducts over I-215. Exclude ramps and the crossing beltway.
+fn valley_main(w:MapWay)->bool {
+    w.interstate && w.kind==.Freeway && w.one_way && w.lanes>=3 &&
+        w.lanes<=8 && w.layer>=0 && w.layer<=1
+}
+
+priv fn valley_centres(mut route:[u32],sheet:Survey)->bool {
+    // survey_cut includes a 128-sample halo and shifts x for field_pin.
+    let dx=(NORTH_LEFT-128-MAP_LEFT).to_f64()
+    for w in sheet.ways {
+        if !valley_main(w) || w.end<=w.start+1 {continue}
+        for i in w.start+1..w.end {
+            let a=sheet.points[i-1]
+            let b=sheet.points[i]
+            let low=std.f64.min(a.y,b.y)
+            let high=std.f64.max(a.y,b.y)
+            let d=if b.y>a.y {0u64} else {1664}
+            for row in std.num.max(128,low.to_i32())..=std.num.min(1791,high.to_i32()) {
+                let y=row.to_f64()
+                if y<low || y>=high {continue}
+                let k=(row-128).to_u64()
+                let x=std.f64.round(16.0*(a.x+dx+(b.x-a.x)*(y-a.y)/(b.y-a.y))).to_i32()
+                let delta=x-valley_reference_x(k+704)
+                if delta<0 || delta>=4096 || route[d+k]!=0 {return false}
+                route[d+k]=0xffff0000|(w.lanes.to_u32()<<12)|delta.to_u32()
+            }
+        }
+    }
+    true
+}
+
+fn valley_survey_lanes(mut route:[u32],mut field:MapField,sheet:Survey)->bool {
+    if route.len()!=3328 || field.cols!=2*(VALLEY_W+256) || field.rows!=2*(VALLEY_SOUTH+256) {return false}
+    let unique=valley_centres(mut route,sheet)
+    // Preserve all original material values before lighting. A nearer
+    // wall, roof, ramp or deck hides every intersecting 2 × 2 sample.
+    let horizon=[3840i32;12032]
+    for step in 0i32..field.rows {
+        let y=field.rows-1-step
+        let active=unique && y>=256 && y<3584
+        let k=std.num.clamp(y/2-128,0,1663).to_u64()
+        let s=(valley_x(route[k],704+k)+8)/16
+        let n=(valley_x(route[1664+k],704+k)+8)/16
+        for x in 0i32..field.cols {
+            let index=(y*field.cols+x).to_u64()
+            let z=field.zone[index]
+            if z&128!=0 {field.zone[index]=z&63}
+            let h=(field.height[index]>>24).to_i32()
+            let clear=h==0 && y<horizon[x.to_u64()]
+            if h>0 {horizon[x.to_u64()]=std.num.min(horizon[x.to_u64()],y-h)}
+            if !active {continue}
+            let u=x/2+NORTH_LEFT-128
+            if u>=s-8 && u<s+8 && (!clear || z&192!=128) {
+                route[k]=route[k]&(0xffffffffu32^(1u32<<(24+u-s).to_u32()))
+            }
+            if u>=n-8 && u<n+8 && (!clear || z&192!=192) {
+                route[1664+k]=route[1664+k]&(0xffffffffu32^(1u32<<(24+u-n).to_u32()))
+            }
+        }
+    }
+    unique && valley_route_valid(route)
+}
+
+// Require a matching valley mainline beneath the precise bridge end.
+// A crossing road or a detached parallel approach keeps its own curb.
+fn valley_same_road(f:MapField,p:MapPin,direction:u8)->bool {
+    let x=std.f64.round(p.x).to_i32()
+    let y=std.f64.round(p.y).to_i32()
+    x>=0 && y>=0 && x<f.cols && y<f.rows && f.zone[(y*f.cols+x).to_u64()]&192==direction
+}

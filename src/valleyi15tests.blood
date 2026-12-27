@@ -1,0 +1,271 @@
+namespace projector
+
+// No local map required. Begin on the original two approaches and
+// finish beyond x=4095, with a narrowing and two simulated overpasses.
+priv fn valley_test_core()->[u32;1408] {
+    let a=[0u32;1408]
+    for d in 0u64..2 {
+        for j in 0u64..704 {
+            let x=(882+17*d)*16+j*959*16/704
+            let shade=if j>=320 && j<339 {0u32} else {0xffff0000}
+            a[d*704+j]=shade|x.to_u32()
+        }
+    }
+    a
+}
+
+priv fn valley_test_tail()->[u32;3328] {
+    let rows=[0u32;3328]
+    for d in 0u64..2 {
+        for k in 0u64..1664 {
+            let x=(1841+17*d)*16+k*22
+            let code=x.to_i32()-valley_reference_x(k+704)
+            let n=if d==0 && k>=300 {3u32} else {6}
+            let closed=(k>=100 && k<136) || (k>=1200 && k<1215)
+            let cover=if closed {0u32} else {0xffff0000}
+            rows[d*1664+k]=cover|(n<<12)|code.to_u32()
+        }
+    }
+    rows
+}
+
+test "Valley I-15 rejects detached traces, impossible lanes, broken gaps and empty masks" {
+    let core=valley_test_core()
+    let tail=valley_test_tail()
+    assert i15_valid(core) && valley_route_valid(tail)
+    assert valley_link(core,tail) is .Some(_)
+    assert valley_link(core[..1407],tail) is .None
+    assert valley_link(core,tail[..3327]) is .None
+    for j in [0u64,1,844,1663,1664,3327] {
+        let keep=tail[j]
+        tail[j]=keep&0xffff0fff
+        assert valley_link(core,tail) is .None
+        tail[j]=keep+27
+        assert valley_link(core,tail) is .None
+        tail[j]=keep
+    }
+    let next=valley_test_tail()
+    for j in 1664u64..3328 {next[j]-=9*16}
+    assert valley_link(core,next) is .None
+    for j in 0u64..3328 {next[j]=tail[j]&65535}
+    assert valley_link(core,next) is .None
+    for j in 0u64..3328 {next[j]=tail[j]|0xffff0000}
+    assert valley_link(core,next) is .None
+    for j in 0u64..3328 {next[j]=tail[j]+16}
+    assert valley_route_valid(next) && valley_link(core,next) is .None
+    assert valley_join([],core,123) is .None
+    assert i15_route_rows([])==0 && i15_route_rows(core)==704
+}
+
+test "Valley I-15 keeps position, heading and lane changes continuous across both map edges" {
+    let core=valley_test_core()
+    let .Some(full)=valley_link(core,valley_test_tail()) else {assert false;return}
+    assert i15_route_rows(full)==I15_JOIN_ROWS
+    for lane in 2i32..6 {
+        let d=(lane%2).to_u64()
+        let line=full[d*I15_JOIN_ROWS..(d+1)*I15_JOIN_ROWS]
+        let old=core[d*704..(d+1)*704]
+        for j in 0u64..704 {
+            let y=j.to_f64()
+            assert i15_trace(old,lane,y)==i15_trace(line,lane,y)
+            assert i15_center(old,j)==i15_center(line,j)
+        }
+        let last=i15_pose(line,lane,0.0)
+        for k in 1i32..=20100 {
+            let p=i15_pose(line,lane,k.to_f64()*0.20)
+            let dx=p.x-last.x
+            let dy=p.y-last.y
+            assert dx>0.0 && dy>0.0 && dx*dx+dy*dy>0.031 && dx*dx+dy*dy<0.052
+            assert (p.dy>0.0)==(d==0)
+            assert p.dx*last.dx+p.dy*last.dy>0.999
+            last=p
+        }
+        assert last.x>4096.0
+        let pace=lane_pace(lane)
+        let span=1230000000/pace
+        for step in -1100i32..=1100 {assert i15_progress(span+step,148237,pace)==span+step}
+    }
+    let line=full[..I15_JOIN_ROWS]
+    let wide=i15_trace(line,4,915.0)-i15_trace(line,2,915.0)
+    let narrow=i15_trace(line,4,1300.0)-i15_trace(line,2,1300.0)
+    assert std.f64.abs(wide-6.0)<0.00001 && std.f64.abs(narrow-5.35)<0.00001
+}
+
+test "Valley I-15 checks all four terrain taps at seams and at bridge lips" {
+    let core=valley_test_core()
+    let tail=valley_test_tail()
+    // Block just one extra sample on the new side of the boundary.
+    tail[0]=tail[0]&(0xffffffffu32^(1u32<<25))
+    let .Some(full)=valley_link(core,tail) else {assert false;return}
+    let line=full[..I15_JOIN_ROWS]
+    for dx in 0i32..2 {
+        for dy in 0i32..2 {
+            let pan=valley_pan(3008+dx,2196+dy)
+            let x=i15_center(line,704)-1504
+            let y=1535-1098
+            assert i15_visible(line,pan,x,y)==(dx==0 || dy==0)
+            for j in [701i32,702,703,704,705,801,802,803,804,806,837,838,839,840,841] {
+                let row=832+j-1098
+                let span=i15_span(full,pan,row)
+                for d in 0u64..2 {
+                    let edge=full[d*I15_JOIN_ROWS..(d+1)*I15_JOIN_ROWS]
+                    let centre=i15_center(edge,j.to_u64())
+                    for a in centre-10..=centre+10 {
+                        let col=a-1504
+                        let expected=true
+                        for oy in 0i32..=dy {
+                            let u=(j+oy).to_u64()
+                            let middle=i15_center(edge,u)
+                            for ox in 0i32..=dx {
+                                let bit=a+ox-middle+8
+                                if bit<0 || bit>=16 || edge[u]&(1u32<<(16+bit).to_u32())==0 {expected=false}
+                            }
+                        }
+                        assert i15_visible(edge,pan,col,row)==expected
+                        assert (i15_cover_power(edge,pan,col,row)>0)==expected
+                        if expected {assert span.0<=col && col<=span.1}
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "Valley I-15 restores the original ticket poses across motion release and far pans" {
+    let core=valley_test_core()
+    let .Some(full)=valley_link(core,valley_test_tail()) else {assert false;return}
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(1280*832,0u32)
+    let phase=1798417980000i64
+    for p in [valley_pan(2504,1376),valley_pan(2504,1375),valley_pan(2505,1376),valley_pan(2505,1375),
+        valley_pan(2505,1408),valley_pan(2505,1409),valley_pan(3008,2196),
+        valley_pan(4195,3805),valley_pan(6428,4736)] {
+        let marks=[0u64;832]
+        let replay=[0u64;832]
+        for c in mut a {c=0x171322}
+        for c in mut b {c=0x171322}
+        southern_flow(mut a,full,p,phase,0,MotionJoin{},mut marks)
+        // Before the bend can enter the frame, compare the shorter
+        // route and its uncropped ticket replay at all four parities.
+        let prior=if p.y<PAN_SOUTH {core[..]} else {full[..]}
+        southern_flow(mut b,prior,p,phase+3600000,0,MotionJoin{outgoing:phase,weight:256},mut replay)
+        let changed=0i32
+        for j in 0u64..832 {
+            assert marks[j]==replay[j]
+            let span=i15_span(full,p,j.to_i32())
+            for i in 0u64..1280 {
+                let k=j*1280+i
+                assert a[k]==b[k]
+                if a[k]==0x171322 {continue}
+                assert span.0<=i.to_i32() && i.to_i32()<=span.1
+                assert (marks[j]&(1u64<<(i/20)))!=0
+                assert i15_visible(full[..I15_JOIN_ROWS],p,i.to_i32(),j.to_i32()) ||
+                    i15_visible(full[I15_JOIN_ROWS..],p,i.to_i32(),j.to_i32())
+                changed+=1
+            }
+        }
+        assert changed>100
+    }
+}
+
+test "Valley I-15 keeps both map versions length-bound and refuses stale connections" {
+    let map=[0u8;32]
+    let header=[0x454c574du32,1,1536,3200,5760,1664,1798320081,0]
+    for j in 0u64..8 {std.bytes.store_u32_le_slice(mut map,4*j,header[j])}
+    assert valley_header(map) && !valley_valid(map)
+    map[4]=2
+    assert valley_header(map) && !valley_valid(map)
+    map[4]=3
+    assert !valley_header(map)
+    assert valley_main(MapWay{kind:MapKind.Freeway,interstate:true,one_way:true,lanes:3,layer:1})
+    assert !valley_main(MapWay{kind:MapKind.Slip,interstate:true,one_way:true,lanes:4})
+    assert !valley_main(MapWay{kind:MapKind.Freeway,interstate:false,one_way:true,lanes:5})
+    let ready=Vec.filled(VALLEY_DRIVE_FILE,0u8)
+    let core=valley_test_core()
+    let added=valley_test_tail()
+    map[4]=2
+    for j in 0u64..32 {ready[j]=map[j]}
+    for j in 0u64..3328 {std.bytes.store_u32_le_slice(mut ready,VALLEY_FILE-4+4*j,added[j])}
+    assert valley_join(ready,core,1798320081) is .Some(_)
+    assert valley_join(ready,core,1798320080) is .None
+    assert valley_join(ready[..VALLEY_FILE],core,1798320081) is .None
+    let crc=std.hash.crc32c(ready[..VALLEY_DRIVE_FILE-4])
+    std.bytes.store_u32_le_slice(mut ready,VALLEY_DRIVE_FILE-4,crc)
+    assert valley_valid(ready)
+    ready[VALLEY_FILE+15]=ready[VALLEY_FILE+15]^1
+    assert !valley_valid(ready)
+    ready[4]=1
+    assert !valley_valid(ready)
+    let legacy=std.hash.crc32c(ready[..VALLEY_FILE-4])
+    std.bytes.store_u32_le_slice(mut ready,VALLEY_FILE-4,legacy)
+    assert valley_valid(ready[..VALLEY_FILE])
+}
+
+test "Valley I-15 only skips the bridge search over a fully exposed band" {
+    let .Some(full)=valley_link(valley_test_core(),valley_test_tail()) else {assert false;return}
+    let line=full[..I15_JOIN_ROWS]
+    let p=valley_pan(3008,2196)
+    // Original join plus one hundred new rows, then a covered block.
+    let first=1536+100-p.y/2
+    assert i15_clear(line,p,first-20,first-4)
+    assert !i15_clear(line,p,first-20,first-3)
+    let q=valley_pan(p.x+1,p.y+1)
+    assert !i15_clear(line,q,first-20,first-4)
+    assert i15_clear(line,q,first-20,first-5)
+    for row in first-40..first+86 {
+        let j=(row+p.y/2-832).to_u64()
+        let x=i15_center(line,j)-p.x/2
+        for delta in 0i32..2 {
+            let pin=valley_pan(p.x+delta,p.y+delta)
+            if !i15_clear(line,pin,row,row+1) {continue}
+            for i in x-9..x+10 {
+                let power=i15_cover_power(line,pin,i,row)
+                assert power==(if i15_visible(line,pin,i,row) {256i32} else {0})
+            }
+        }
+    }
+}
+
+test "Valley I-15 keeps both ends of a viaduct open only over the connecting carriageway" {
+    let x=(MAP_LEFT+18).to_f64()
+    let a=MapPin{x:x,y:4.0}
+    let b=MapPin{x:x,y:20.0}
+    let c=MapPin{x:x,y:44.0}
+    let d=MapPin{x:x,y:60.0}
+    let w=MapWay{kind:.Freeway,interstate:true,one_way:true,lanes:4}
+    // South, north, opposing road, detached first approach and an
+    // unrelated elevated freeway with no mainline continuation.
+    for k in 0i32..5 {
+        let f=terrain_sheet(48,68)
+        f.valley_lanes=true
+        let before=if k==1 || k==2 {[d,c,b,a]} else {[a,b,c,d]}
+        if k==3 {before[1].y=16.0}
+        for rim in [true,false] {
+            lay_road(mut f,before[..2],w,rim,false)
+            lay_road(mut f,before[2..],w,rim,false)
+        }
+        let deck=w
+        deck.layer=1
+        if k==4 {deck.interstate=false}
+        let span=if k==1 {[c,b]} else {[b,c]}
+        // Both cells lie in the end curb but outside the bridge fill.
+        let low=33u64*96+36
+        let high=96u64*96+36
+        let colors=[f.ground[low],f.ground[high]]
+        assert f.zone[low]&128!=0 && f.zone[high]&128!=0
+        for rim in [true,false] {lay_road(mut f,span,deck,rim,false)}
+        for j in 0u64..2 {
+            let p=if j==0 {low} else {high}
+            if k<=1 || (k==3 && j==1) {
+                assert f.zone[p]&192==(if k==1 {192u8} else {128})
+                assert f.ground[p]==colors[j]
+            } else {assert f.zone[p]==8}
+        }
+        assert f.zone[64*96+44]==8
+        if k<4 {assert f.zone[64*96+36]&128!=0}
+        // A real crossing deck still cuts both illustrated streams.
+        let cross=[MapPin{x:x-16.0,y:32.0},MapPin{x:x+16.0,y:32.0}]
+        for rim in [true,false] {lay_road(mut f,cross,MapWay{kind:.Road,layer:2},rim,false)}
+        for i in 32u64..=40 {assert f.zone[64*96+i]==1}
+    }
+}

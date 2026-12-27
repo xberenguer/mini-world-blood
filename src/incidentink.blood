@@ -1,0 +1,128 @@
+namespace projector
+
+// Carry the same poses through projection. This adds no second dispatch
+// pass and requires no retained state across restarts or time searches.
+@derive(Copy,Eq)
+struct CallInk {
+    x:f64=0.0,y:f64=0.0,dx:f64=0.0,dy:f64=0.0
+    id:i32=0,paint:i32=0,kind:i32=0,power:i32=0,lamp:i32=0
+}
+
+@derive(Copy,Eq)
+struct CallClip {left:i32=0,top:i32=0,first:u64=0,middle:u64=0,last:u64=0}
+struct CallDeck {
+    dots:[CallInk;48]=[CallInk{};48],clips:[CallClip;48]=[CallClip{};48],size:u64=0
+}
+
+// Twelve local terrain samples cover the widest vehicle, including
+// its lamps. Carry just three words of pavement bits through projection.
+// Sample in world coordinates so odd camera offsets cannot move a kerb.
+priv fn call_pavement(line:[u32],x:i32,y:i32)->u64 {
+    let result=0u64
+    for n in 0i32..4 {
+        let j=y+n-832
+        if j<0 || j>=line.len().to_i32() {continue}
+        let row=j.to_u64()
+        let delta=x-i15_center(line,row)+8
+        if delta<= -12 || delta>=16 {continue}
+        let bits=line[row]>>16
+        let word=if delta<0 {bits<<(-delta).to_u32()} else {bits>>delta.to_u32()}
+        result=result|((word&4095).to_u64()<<(16*n).to_u64())
+    }
+    result
+}
+
+fn call_exposed(p:CallClip,x:i32,y:i32)->bool {
+    let u=x-p.left
+    let v=y-p.top
+    if u<0 || u>=24 || v<0 || v>=24 {return false}
+    let bits=if v<8 {p.first} else if v<16 {p.middle} else {p.last}
+    ((bits>>(16*(v/2%4)+u/2).to_u64())&1)!=0
+}
+
+fn call_record(mut deck:CallDeck,point:RoadPoint,car:CarTrip,signal:RoadSignal,power:i32,
+        line:[u32],pan:Pan) {
+    if power<=0 || deck.size>=deck.dots.len() {return}
+    let x=std.f64.floor(point.x+pan.x.to_f64()*0.5).to_i32()-5
+    let y=std.f64.floor(point.y+pan.y.to_f64()*0.5).to_i32()-5
+    deck.clips[deck.size]=CallClip{left:x*2-pan.x,top:y*2-pan.y,first:call_pavement(line,x,y),
+        middle:call_pavement(line,x,y+4),last:call_pavement(line,x,y+8)}
+    deck.dots[deck.size]=CallInk{x:2.0*point.x+0.5,y:2.0*point.y+0.5,
+        dx:point.dx,dy:point.dy,id:car.id,paint:car.paint,kind:signal.kind,power:power,
+        lamp:if signal.kind==0 {signal.brake} else {signal.amber}}
+    deck.size+=1
+}
+
+priv fn call_lens(a:i32,b:i32,shade:u32,light:i32,mut c:u32) {
+    let q=a*a+b*b
+    if q<220 && light>0 {
+        c=plus_light(c,shade,light*(220-q)/(220+10*q))
+    }
+}
+
+priv fn call_roof(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:CallInk,clip:CallClip,day:i32,weight:i32) {
+    let alpha=p.power*weight/256
+    if alpha==0 {return}
+    let help=p.kind==2
+    let model=if p.kind==0 {fleet_model(p.id,p.paint)} else if help {
+        FleetModel{kind:.Pickup,trim:.Toolbox,length_factor:4,width_factor:12}
+    } else {FleetModel{}}
+    let top=if help {trim_color(0xf8eacb,day.to_u32())} else {car_roof(p.paint,day)}
+    let r=if model.front>25 {9i32} else {6}
+    let cx=std.f64.floor(p.x).to_i32()
+    let cy=std.f64.floor(p.y).to_i32()
+    for y in std.num.max(0,cy-r)..std.num.min(1664,cy+r+1) {
+        for x in std.num.max(0,cx-r)..std.num.min(2560,cx+r+1) {
+            let u=x.to_f64()-p.x
+            let v=y.to_f64()-p.y
+            let a=std.f64.round(8.0*(u*p.dx+v*p.dy)).to_i32()
+            let b=std.f64.round(8.0*(v*p.dx-u*p.dy)).to_i32()
+            let side=std.i32.abs(b)
+            if side>21 || !call_exposed(clip,x,y) {continue}
+            let k=(y*2560+x).to_u64()
+            let old=pix[k]
+            let c=old
+            let body=fleet_coverage(model,a,b)
+            if body>0 {c=twilight(fleet_metal(model,top,a,b,day),old,body.to_u32())}
+            let back=a+model.rear
+            let front=a-model.front
+            if help {
+                if a< -7 && a>= -20 && side<=8 {
+                    c=if (a+side+32)%11<5 {0xe1aa39u32} else {0x783d25}
+                }
+                call_lens(a-2,side-7,0xffb526,p.lamp+18,mut c)
+                call_lens(back,side-6,0xdc421c,110,mut c)
+            } else if p.kind==1 {
+                call_lens(back,side-7,0xbf220b,85,mut c)
+                call_lens(std.i32.abs(a)-20,side-7,0xff9f18,p.lamp,mut c)
+            } else {
+                call_lens(front,side-6,0xffedd7,34+(256-day)/2,mut c)
+                call_lens(back,side-6,0xf3280f,42+p.lamp*3/4+(256-day)/5,mut c)
+            }
+            if c!=old {hotel_dot(mut pix,mut keys,mut tiles,x,y,c,alpha.to_u32())}
+        }
+    }
+}
+
+// During a clock release a parked body can be identical in both
+// samples. Composite that body once so its opacity never dips.
+fn call_roofs(mut pix:[u32],mut keys:[u64],mut tiles:u64,old:CallDeck,current:CallDeck,
+        day:i32,weight:u32) {
+    if old.size==0 && current.size==0 {return}
+    if pix.len()!=2560*1664 || keys.len()<512*238 || weight>256 {return}
+    let common=[false;48]
+    if weight!=0 {
+        for j in 0u64..old.size {
+            let a=old.dots[j]
+            let w=weight.to_i32()
+            for i in 0u64..current.size {
+                if current.dots[i]==a && current.clips[i]==old.clips[j] {common[i]=true;w=0;break}
+            }
+            if w>0 {call_roof(mut pix,mut keys,mut tiles,a,old.clips[j],day,w)}
+        }
+    }
+    for i in 0u64..current.size {
+        let w=if common[i] {256i32} else {256-weight.to_i32()}
+        if w>0 {call_roof(mut pix,mut keys,mut tiles,current.dots[i],current.clips[i],day,w)}
+    }
+}

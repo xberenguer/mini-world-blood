@@ -1,0 +1,99 @@
+namespace projector
+
+// Give tiny highlights a firmer centre, keeping a continuous
+// transition when a walking party crosses a pixel boundary.
+priv fn welcome_pin(mut pix:[u32],mut keys:[u64],mut tiles:u64,f:WelcomeFrame,p:MapPin,color:u32,power:i32) {
+    let x=std.f64.floor(p.x)
+    let y=std.f64.floor(p.y)
+    let u=p.x-x
+    let v=p.y-y
+    let point=MapPin{x:x+u*u*(3.0-2.0*u),y:y+v*v*(3.0-2.0*v)}
+    welcome_ink(mut pix,mut keys,mut tiles,f,point,color,power)
+    welcome_ink(mut pix,mut keys,mut tiles,f,point,color,power*3/4)
+}
+
+priv fn welcome_vehicle(mut pix:[u32],mut keys:[u64],mut tiles:u64,f:WelcomeFrame,
+        t:WelcomeTrip,c:WelcomeCar,weight:i32) {
+    let a=weight*c.power/256
+    if a==0 {return}
+    let day=(f.sky.g/256).to_i32()
+    let color=car_roof(t.seed,89+day*167/256)
+    let glass=twilight(0x1d3047,color,157)
+    let front=welcome_point(c.x+1.8*c.e,c.y+1.8*c.s,0.64)
+    let tail=welcome_point(c.x-1.8*c.e,c.y-1.8*c.s,0.64)
+    for j in -2i32..=2 {
+        let x=c.x+c.e*j.to_f64()*0.93
+        let y=c.y+c.s*j.to_f64()*0.93
+        welcome_ink(mut pix,mut keys,mut tiles,f,welcome_point(x,y,0.0),0x101020,a)
+        welcome_ink(mut pix,mut keys,mut tiles,f,welcome_point(x,y,1.35),
+            if j==1 {glass} else {color},a)
+    }
+    let reflection=twilight(0xf2e9d2,color,if t.seed%4==0 {16u32} else {58})
+    welcome_pin(mut pix,mut keys,mut tiles,f,welcome_point(c.x-0.5*c.e,c.y-0.5*c.s,1.4),reflection,a)
+    if c.moving {
+        let rear=if c.reverse {0xfff6cfu32} else {0xff4135}
+        welcome_ink(mut pix,mut keys,mut tiles,f,front,0xffedb8,a)
+        welcome_ink(mut pix,mut keys,mut tiles,f,tail,rear,a)
+    }
+}
+
+priv fn welcome_group(mut pix:[u32],mut keys:[u64],mut tiles:u64,f:WelcomeFrame,
+        g:WelcomeParty,tag:i32,weight:i32) {
+    let a=weight*g.power/256
+    if a==0 {return}
+    let colors=[0x65e9f5u32,0xf5ad60,0xff6872,0xbed468,0xd8adff,0xffe1bb]
+    let cloth=colors[(tag%6).to_u64()]
+    let head=twilight(0x201137,cloth,f.sky.g/1430)
+    welcome_pin(mut pix,mut keys,mut tiles,f,welcome_point(g.x,g.y,0.0),0x10102a,a)
+    welcome_pin(mut pix,mut keys,mut tiles,f,welcome_point(g.x,g.y,2.5),head,a)
+    if g.lawn<=0.0 {return}
+    // Fan out from the same party on the lawn. One companion holds
+    // back to frame the pair, then all three return to the same path.
+    let spread=std.f64.min(1.0,g.lawn*2.0)
+    let extra=(a.to_f64()*spread).to_i32()
+    let pair=welcome_point(g.x-1.95*spread,g.y+0.2*spread,2.5)
+    welcome_pin(mut pix,mut keys,mut tiles,f,pair,0x69ddfc,extra)
+    let x=g.x+1.05*g.lawn
+    let y=g.y+6.8*g.lawn
+    let companion=welcome_point(x,y,1.7)
+    welcome_ink(mut pix,mut keys,mut tiles,f,welcome_point(x,y,0.0),0x141324,extra)
+    welcome_pin(mut pix,mut keys,mut tiles,f,companion,0xf8c37d,extra)
+    if g.flash==0 {return}
+    let power=g.flash*a/256
+    for i in -1i32..=1 {
+        let p=MapPin{x:companion.x+i.to_f64(),y:companion.y}
+        welcome_ink(mut pix,mut keys,mut tiles,f,p,0xf6ffff,power/(1+2*i*i))
+    }
+    welcome_pin(mut pix,mut keys,mut tiles,f,companion,0xffffff,power)
+}
+
+priv fn welcome_flow(mut pix:[u32],mut keys:[u64],mut tiles:u64,f:WelcomeFrame,clock:DistrictClock,weight:i32) {
+    let line=0i32
+    // Evaluate older reservations first so a new pair waits behind
+    // an earlier party. On a time jump this is the entire history.
+    for j in 0i32..29 {
+        let back=28-j
+        let trip=welcome_trip(clock,back)
+        let car=welcome_car(trip)
+        if car.power!=0 {welcome_vehicle(mut pix,mut keys,mut tiles,f,trip,car,weight)}
+        if back>9 {continue}
+        for walkin in [false,true] {
+            let party=welcome_visitor(trip,walkin,line)
+            line+=party.rank
+            if party.power!=0 {
+                let tag=if walkin {trip.seed+3} else {trip.seed}
+                welcome_group(mut pix,mut keys,mut tiles,f,party,tag,weight)
+            }
+        }
+    }
+}
+
+priv fn welcome_people(mut pix:[u32],mut keys:[u64],mut tiles:u64,f:WelcomeFrame,
+        clock:DistrictClock,join:MotionJoin) {
+    let old=if join.weight>256 || join.outgoing==clock.phase {0i32} else {join.weight.to_i32()}
+    if old>0 {
+        let prior=DistrictClock{now:clock.now,phase:join.outgoing}
+        welcome_flow(mut pix,mut keys,mut tiles,f,prior,old)
+    }
+    if old<256 {welcome_flow(mut pix,mut keys,mut tiles,f,clock,256-old)}
+}

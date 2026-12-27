@@ -138,11 +138,37 @@ fn soften(from:Conditions,to:Conditions,age:i64)->Conditions {
         south:blend_value(from.south,fresh.south,k),cover:blend_value(from.cover,fresh.cover,k),
         wet:blend_value(from.wet,fresh.wet,k),storm_light:blend_value(from.storm_light,fresh.storm_light,k)}
 }
-fn rain_light(mut out:[u32],sky:Conditions,ms:i64) {
+@derive(Copy)
+struct Rain {wet:i32=0,drift:f64=0.0,light:i32=0}
+
+fn rain_at(sky:Conditions,ms:i64)->Rain {
     let wet=if sky.interpolated {sky.wet} else if sky.rain {256} else {0}
     let thunder=if sky.interpolated {sky.storm_light} else if sky.storm {256} else {0}
-    if wet>0 {
-        let drift=breeze(sky).0.to_f64()/8500.0
+    let light=0i32
+    if thunder>0 {
+        // Very occasional diffuse, low intensity cloud illumination.
+        let offset=(ms%157000).to_i32()-auto_seed(ms/157000,3)%151000
+        if offset>=0 && offset<920 {
+            light=(920-offset)*std.num.min(240,offset)/12500*thunder/256
+            // Power one adds zero in every channel of the cloud color.
+            if light==1 {light=0}
+        }
+    }
+    let drift=if wet>0 {breeze(sky).0.to_f64()/8500.0} else {0.0}
+    Rain{wet:wet,drift:drift,light:light}
+}
+
+fn rain_light(mut out:[u32],sky:Conditions,ms:i64) {
+    let spare=[0u64;1]
+    rain_view(mut out,mut spare[..0],rain_at(sky,ms),ms)
+}
+
+// The same camera-space drops cover a full image, including plate joins.
+// At a held survey view the next frame must restore every touched sample.
+fn rain_view(mut out:[u32],mut marks:[u64],rain:Rain,ms:i64) {
+    if rain.wet>0 {
+        let drift=rain.drift
+        let track=marks.len()==832 && rain.light==0
         for i in 0i32..1200 {
             let r=auto_seed(2088,i)
             let rate=(305+r%426).to_i64()
@@ -152,17 +178,35 @@ fn rain_light(mut out:[u32],sky:Conditions,ms:i64) {
             let x=(r*13%1270).to_f64()+drift*(y-416.0)
             if x<3.0 || x>1274.0 {continue}
             for j in 0i32..5 {
-                jet_ink(mut out,x+drift*j.to_f64(),y+j.to_f64(),0xa4cbe5,(14+8*j)*wet/256)
+                jet_ink(mut out,x+drift*j.to_f64(),y+j.to_f64(),0xa4cbe5,(14+8*j)*rain.wet/256)
+            }
+            // Five bilinear samples span six rows. At the 18 kt cap
+            // they drift by less than 1.1 pixels across at most two groups.
+            if track {
+                let last=(x+4.0*drift).to_i32()
+                let first=std.num.min(x.to_i32(),last).to_u64()/20
+                let end=(std.num.max(x.to_i32(),last)+1).to_u64()/20
+                let bits=(1u64<<first)|(1u64<<end)
+                let top=y.to_i32().to_u64()
+                for line in top..top+6 {marks[line]=marks[line]|bits}
             }
         }
     }
-    if thunder>0 {
-        // Very occasional diffuse, low intensity cloud illumination.
-        let offset=(ms%157000).to_i32()-auto_seed(ms/157000,3)%151000
-        if offset>=0 && offset<920 {
-            let power=(920-offset)*std.num.min(240,offset)/12500*thunder/256
-            for i in 0u64..out.len() {out[i]=plus_light(out[i],0xa1abdd,power)}
+    if rain.light>0 {
+        // The same diffuse light reaches every sample. Compute its RGB
+        // increment once and saturate each channel like plus_light.
+        let extra=plus_light(0,0xa1abdd,rain.light)
+        let red=extra>>16
+        let green=(extra>>8)&255
+        let blue=extra&255
+        for i in 0u64..out.len() {
+            let c=out[i]
+            let r=std.num.min(((c>>16)&255)+red,255u32)
+            let g=std.num.min(((c>>8)&255)+green,255u32)
+            let b=std.num.min((c&255)+blue,255u32)
+            out[i]=(r<<16)|(g<<8)|b
         }
+        for y in 0u64..marks.len() {marks[y]=0xffffffffffffffff}
     }
 }
 

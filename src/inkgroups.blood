@@ -1,0 +1,125 @@
+namespace projector
+
+// Each lane holds one horizontal pair of glyphs. A pair covers five
+// source columns and shares its middle column. All four pairs fit in
+// the existing 20-sample group so sparse row masks stay unchanged.
+@derive(Copy)
+struct GlyphBand {rb:simd<u32,4>,green:simd<u32,4>,upper:simd<u32,4>,lower:simd<u32,4>}
+
+@inline(always)
+priv fn ink_lanes(x:u32)->simd<u32,4> {std.simd.u32x4.splat(x)}
+
+@inline(always)
+priv fn ink_select(mask:simd<bool,4>,a:simd<u32,4>,b:simd<u32,4>)->simd<u32,4> {
+    std.simd.u32x4.select(mask,a,b)
+}
+
+// Luma sums to at most 65,280. As in avg, masking the low bit of
+// each channel before the shift preserves both rounding steps.
+@inline(always)
+@overflow(wrap)
+priv fn ink_luma(col:simd<u32,4>)->simd<u32,4> {
+    let b=(col&ink_lanes(255))*ink_lanes(19)
+    let g=((col>>ink_lanes(8))&ink_lanes(255))*ink_lanes(183)
+    let r=((col>>ink_lanes(16))&ink_lanes(255))*ink_lanes(54)
+    (b+g+r)>>ink_lanes(8)
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn ink_average(a:simd<u32,4>,b:simd<u32,4>)->simd<u32,4> {
+    (a&b)+(((a^b)&ink_lanes(0xfefefe))>>ink_lanes(1))
+}
+
+// Keep red and blue 16 bits apart and green in a second vector.
+// Double all four samples, then subtract the short edge once. At
+// cropped edges the two inner rows coincide, so remove that row twice.
+// Each channel before the subtraction is at most 8 * 255.
+@inline(always)
+@overflow(wrap)
+priv fn ink_samples(a:simd<u32,4>,b:simd<u32,4>,c:simd<u32,4>,d:simd<u32,4>,
+        top:u64,bottom:u64,middle:bool)->GlyphBand {
+    let rb_mask=ink_lanes(0xff00ff)
+    let g_mask=ink_lanes(0xff00)
+    let rb=((a&rb_mask)+(b&rb_mask)+(c&rb_mask)+(d&rb_mask))*ink_lanes(2)
+    let g=((a&g_mask)+(b&g_mask)+(c&g_mask)+(d&g_mask))*ink_lanes(2)
+    let cut=if top==1 {a} else if bottom==1 {d} else {b}
+    let copies=if top==1 || bottom==1 {ink_lanes(1)} else {ink_lanes(2)}
+    let rbs=rb-(cut&rb_mask)*copies
+    let gs=g-(cut&g_mask)*copies
+    let up=if middle {ink_luma(ink_average(ink_average(a,d),ink_average(b,c)))}
+        else {ink_luma(ink_average(a,b))}
+    let down=if middle {ink_lanes(0)} else {ink_luma(ink_average(c,d))}
+    GlyphBand{rb:rbs,green:gs,upper:up,lower:down}
+}
+
+// Weights are 2, 2, 1 from the outside towards the shared column.
+// See area for the exact reciprocal bounds. Even with rounding each
+// channel fits in 14 bits, and each scaled product fits in 26 bits.
+@inline(always)
+@overflow(wrap)
+priv fn ink_area(edge:GlyphBand,mid:GlyphBand,shared:GlyphBand,divisor:u64)->simd<u32,4> {
+    let gain=ink_lanes(if divisor==30 {8739u32} else {7490})
+    let bias=if divisor==30 {15u32} else {17}
+    let rb=(edge.rb+mid.rb)*ink_lanes(2)+shared.rb+ink_lanes(bias|(bias<<16))
+    let g=((edge.green+mid.green)*ink_lanes(2)+shared.green)>>ink_lanes(8)
+    let blue=((rb&ink_lanes(65535))*gain)>>ink_lanes(18)
+    let red=(((rb>>ink_lanes(16))*gain)>>ink_lanes(2))&ink_lanes(0xff0000)
+    let green=(((g+ink_lanes(bias))*gain)>>ink_lanes(10))&ink_lanes(0xff00)
+    red|green|blue
+}
+
+// Apply the same strict comparisons as choose. Bias signed contrasts
+// by 510 so their range is 0..1020. The larger of v and 1020-v minus
+// the bias gives the original magnitude, including a zero tie.
+@inline(always)
+@overflow(wrap)
+priv fn ink_codes(base:simd<u32,4>,ul:simd<u32,4>,ur:simd<u32,4>,
+        dl:simd<u32,4>,dr:simd<u32,4>,mid:simd<u32,4>)->simd<u32,4> {
+    let level=ink_luma(base)
+    let x=ink_lanes(510)+ur+dr-ul-dl
+    let y=ink_lanes(510)+dl+dr-ul-ur
+    let z=ink_lanes(510)+ul+dr-ur-dl
+    let ax=std.simd.u32x4.max(x,ink_lanes(1020)-x)-ink_lanes(510)
+    let ay=std.simd.u32x4.max(y,ink_lanes(1020)-y)-ink_lanes(510)
+    let ac=std.simd.u32x4.max(z,ink_lanes(1020)-z)-ink_lanes(510)
+    let threshold=std.simd.u32x4.max(ink_lanes(60),std.simd.u32x4.max(ax,ay))
+    let diagonal=ink_select((x>ink_lanes(510))^(y>ink_lanes(510)),ink_lanes(92),ink_lanes(47))
+    let h=ink_select(x>ink_lanes(510),ink_lanes(93),ink_lanes(91))
+    let v=ink_select(y>ink_lanes(510),ink_lanes(95),ink_lanes(94))
+    let edge=ink_select(ax>ay+ay,h,ink_select(ay>ax+ax,v,diagonal))
+    let value=std.simd.u32x4.to_array(level)
+    let tones=std.simd.u32x4.from_array([density(value[0].to_i32()).to_u32(),density(value[1].to_i32()).to_u32(),
+        density(value[2].to_i32()).to_u32(),density(value[3].to_i32()).to_u32()])
+    let center=ink_select(mid>level+ink_lanes(38),ink_lanes(42),
+        ink_select(mid+ink_lanes(38)<level,ink_lanes(79),tones))
+    let stroke=ink_select(ax+ay>ink_lanes(78),edge,center)
+    let corner=ink_select(z>ink_lanes(510),ink_lanes(92),ink_lanes(47))
+    let ch=ink_select(ac>threshold,corner,stroke)
+    (ch<<ink_lanes(24))|base
+}
+
+@inline(always)
+priv fn ink_four(row:[u32],i:u64)->simd<u32,4> {
+    std.simd.u32x4.from_array([row[i],row[i+5],row[i+10],row[i+15]])
+}
+@inline(always)
+priv fn ink_column(s:[u32],m:[u32],n:[u32],e:[u32],i:u64,top:u64,bottom:u64,middle:bool)->GlyphBand {
+    ink_samples(ink_four(s,i),ink_four(m,i),ink_four(n,i),ink_four(e,i),top,bottom,middle)
+}
+
+// Interleave even and odd columns in the original order. Each result
+// contains the seven-bit glyph above its 24-bit base colour.
+@inline(always)
+fn grouped_ink(s:[u32],m:[u32],n:[u32],e:[u32],first:u64,last:u64,divisor:u64)->[u32;8] {
+    let l=ink_column(s,m,n,e,0,first,last,false)
+    let u=ink_column(s,m,n,e,1,first,last,true)
+    let shared=ink_column(s,m,n,e,2,first,last,false)
+    let even=ink_area(l,u,shared,divisor)
+    let left=std.simd.u32x4.to_array(ink_codes(even,l.upper,shared.upper,l.lower,shared.lower,u.upper))
+    let v=ink_column(s,m,n,e,3,first,last,true)
+    let r=ink_column(s,m,n,e,4,first,last,false)
+    let odd=ink_area(r,v,shared,divisor)
+    let right=std.simd.u32x4.to_array(ink_codes(odd,shared.upper,r.upper,shared.lower,r.lower,v.upper))
+    [left[0],right[0],left[1],right[1],left[2],right[2],left[3],right[3]]
+}

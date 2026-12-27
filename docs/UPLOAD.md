@@ -17,6 +17,40 @@ The sustained runs skip 30 warm-up submissions. The first measured simulation st
 
 Process CPU includes the host loop and excludes WindowServer. Upload includes packing, the transaction and the flush. A gap means consecutive completed submissions took over 1.5 nominal periods. Core Animation can still hold an image after submission. These timings cannot establish physical scanout times.
 
+### Reading the window check
+
+`--window-check` buffers one row per submission and writes all 96 rows to stderr after measuring the run. Each `Window frame` row starts with its frame number and elapsed interval in microseconds. Row 1 starts at the loop timer and ends with the first submission. Only intervals from row 2 onward count toward the worst gap. Row 2 includes the initial window show. Rows 25, 49 and 73 include the three scripted resize calls, which follow submissions 24, 48 and 72.
+
+| Columns | Wall time included |
+| --- | --- |
+| `show`, `resize` | Time inside the initial AppKit show or the preceding size request |
+| `poll`, `dispatch` | Waiting for events or a deadline, then handling events and checking the window, accumulated across early wakes |
+| `draw` | Scene, raster and backing checks, including any draw with no submission |
+| `proof` | Snapshot of the first raster before submission, then RGB comparisons until the first visible change |
+| `pack`, `transaction` | Preparing the surface or fallback image, then handing it to the layer and flushing the transaction |
+| `other` | Remaining interval time, including loop bookkeeping and autorelease pool drains |
+
+The final two columns count transferred KiB and fallback copies in that interval. Each duration is rounded down independently to whole microseconds. The summary excludes the test's pixel comparison from both draw and upload. Check the rows around a long gap before attributing it to resizing. The timing table runs only in this diagnostic mode.
+
+Two 1× window checks on a shared Apple silicon Mac both detected animation and all four backing sizes. Both used one scanline per copy during complete uploads. Times below are wall milliseconds.
+
+| Frame | Interval, run 1 | Interval, run 2 | Selected operation | Run 1 | Run 2 |
+| ---: | ---: | ---: | --- | ---: | ---: |
+| 1 | 56.46 | 68.22 | First layer transaction | 43.68 | 47.51 |
+| 2 | 62.76 | 72.16 | Event polling after show | 40.44 | 49.03 |
+| 3 | 30.22 | 42.61 | Event dispatch | 18.18 | 25.25 |
+| 25 | 17.72 | 19.13 | Resize to 820 × 384 | 2.56 | 4.00 |
+| 49 | 16.43 | 17.91 | Resize to 430 × 550 | 2.05 | 2.25 |
+| 73 | 16.15 | 17.74 | Resize to 800 × 520 | 2.15 | 2.56 |
+
+The two runs recorded two and four intervals above 25 ms. All occurred by frame 16. The sole fallback copy took place in a 17.79 ms interval. No scripted resize crossed the gap threshold. A prolonged mouse drag and a move between displays of different scales still need separate checks.
+
+### Desktop display checks
+
+The desktop window checks the main display bounds on the first active tick after a second has elapsed, even when the view is quiet or fully covered. This lets the window recover if a display change leaves it off screen. Hidden and minimized windows pause the check. On return, one check covers the elapsed time. The host resizes only its own window when the bounds differ.
+
+Previously the host used every thirtieth image submission as the trigger. A stationary scene can leave the count unchanged, either missing the check or repeating it on every tick. In a private replay of a 15-stop valley preview, 11,502 of 14,400 ticks submitted an image. Replaying this sequence at 30 Hz reduced the longest interval between checks from 755 ticks to 30. Run `blood test --release --guard -k 'Desktop display checks'` to exercise quiet time, covered windows and restart with a simulated clock.
+
 ## Ownership and correctness
 
 [macimage.blood](../src/macimage.blood) allocates up to three private BGRA surfaces on demand. The full pool holds 48.75 MiB of pixels and 5,712 bytes of damage masks, excluding system bookkeeping. Each slot tracks 238 rows of 64 bits. Each bit spans eight glyphs, including any foreground paint or erasure.
@@ -27,9 +61,44 @@ The layer's current surface is excluded from writes. The host checks [IOSurfaceI
 
 When every slot is busy or the surface layout or profile is unavailable, the host sends an immutable Core Graphics copy. A failed allocation limits the pool to earlier slots for the rest of that run. Shutdown releases the host's references while other owners retain their own.
 
-Run `blood test --release --guard -k 'Retained Mac surfaces' -k 'Upload keys' -k 'The steady Mac windows'` without artwork. The native checks deliberately hold all slots, inspect the old copy after a source change, verify the exact size and contents of a catch-up update, cover absent row metadata and restart while an old image is retained. They simulate pressure without exhausting system memory.
+Run `blood test --release --guard -k 'Retained Mac surfaces' -k 'Upload keys' -k 'Mac upload pairs' -k 'The steady Mac windows'` without artwork. The native checks deliberately hold all slots, inspect the old copy after a source change, verify the exact size and contents of a catch-up update, cover absent row metadata and restart while an old image is retained. They simulate pressure without exhausting system memory.
 
 ## Measurements and next steps
+
+### Pairing full scanlines
+
+When all 64 groups in a band need updating, the Mac upload path joins it to any following full bands. The source and locked surface both have a stride of 2,560 pixels, so one copy can span two complete scanlines. A run with an odd number of lines ends in a single-line copy. Partial bands still use horizontal spans. A complete image takes 832 copies instead of 1,664, with the same bytes transferred. The temporary array grows from 10 to 20 KiB per active upload. The surface pool keeps its existing size. Clang reported 12,368 and 22,624 bytes of stack in an isolated arm64 packing test before and after the change.
+
+A private Blood 0.0.22 release replay on a shared Apple silicon Mac used the eight-stop tour at `1a928d2` and a separate 15-stop valley preview. Each route ran twice at 30 updates per simulated second, with the same maps, Deuce timetable, simulated aircraft and simulated weather for each pair. Both upload functions processed the same input on every changed frame. They alternated which went first and reversed that order on the second pass.
+
+The table combines both passes per route. Times are mean process CPU microseconds per simulated tick for `mac_surface`, including the pool, lock, packing and unlock. An unchanged frame with no backing change skips the upload and contributes zero. Scene drawing, readback, AppKit, Core Animation and GPU work are excluded.
+
+| Tour | Camera | Ticks | Uploads per version | Before, µs | After, µs | Change |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Eight stops | Dwell | 19,200 | 19,200 | 336.1 | 308.9 | -8.1% |
+| Eight stops | Travel | 3,840 | 3,840 | 2,500.2 | 1,892.5 | -24.3% |
+| Eight stops | All | 23,040 | 23,040 | 696.8 | 572.9 | -17.8% |
+| Fifteen stops | Dwell | 21,600 | 15,840 | 194.6 | 196.3 | +0.8% |
+| Fifteen stops | Travel | 7,200 | 7,164 | 2,447.1 | 1,870.9 | -23.5% |
+| Fifteen stops | All | 28,800 | 23,004 | 757.7 | 614.9 | -18.8% |
+
+All 46,044 uploads per version agreed on byte counts. The other 5,796 ticks required no surface work. At 30 ticks per second the mean savings correspond to about 0.37 and 0.43 percentage points of one CPU core across the respective tours. The largest gains came during camera travel.
+
+Separate tests alternated the two implementations on the same surface with fixed damage patterns. Each transfer included a lock and unlock. The masks below control exactly which pixels were eligible for copying.
+
+| Damage | Transfers per version | KiB per transfer | Before, µs | After, µs | Change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Complete frame | 160 | 16,640.0 | 1,529.0 | 931.1 | -39.1% |
+| One gap every third band | 160 | 16,552.8 | 1,537.3 | 1,219.9 | -20.7% |
+| Short spans in two of three bands | 480 | 682.5 | 53.1 | 53.2 | +0.2% |
+| Scattered groups and isolated full bands | 480 | 4,835.3 | 946.8 | 889.2 | -6.1% |
+| Complete bands near the edges | 480 | 680.0 | 41.1 | 35.9 | -12.8% |
+| One or two groups every fifth band | 480 | 103.6 | 10.3 | 10.4 | +1.7% |
+| Alternating groups on every band | 160 | 8,320.0 | 1,232.5 | 1,281.5 | +4.0% |
+
+Short sparse updates changed by about 0.1 µs. The most fragmented case cost 49 µs more per transfer. Its alternating groups leave no complete bands to combine. Host load varied across trials. Compare within each row.
+
+In a separate readback over 1,472 ticks, all 1,348 submitted frames from both versions matched the source with opaque alpha. The synthetic checks also compared untouched pixels against the prior surface contents. Check sustained CPU and presentation gaps on a visible display after changes to the survey or compositor.
 
 ### Shared damage masks
 

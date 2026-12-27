@@ -1,0 +1,81 @@
+namespace projector
+
+test "KLAS rain cloud light retains each channel and its saturation threshold" {
+    let sample=[0u32;256]
+    let marks=[0u64;832]
+    for light in 0i32..=13 {
+        for i in 0u32..256 {
+            sample[i.to_u64()]=(i<<16)|((255-i)<<8)|(i*251%256)
+        }
+        let original=sample
+        rain_view(mut sample,mut marks,Rain{light:light},0)
+        for k in 0u64..256 {
+            assert sample[k]==plus_light(original[k],0xa1abdd,light)
+            if light<=1 {assert sample[k]==original[k]}
+        }
+    }
+}
+
+test "KLAS rain covers the camera and marks every drop in either crosswind" {
+    let now=1798401600000i64
+    let report=parse_sky(r#"[{"icaoId":"KLAS","obsTime":1798401600,"wdir":315,"wspd":32,"wxString":"-RA"}]"#,now)
+    assert report.at==now && report.rain && !report.storm
+    let bg=0x183445u32
+    let out=Vec.filled(1280*832,bg)
+    for direction in [315i32,135] {
+        let sky=report
+        sky.direction=direction
+        let rain=rain_at(settled(sky),now)
+        assert rain.wet==256 && rain.light==0
+        assert if direction==315 {rain.drift>0.26} else {rain.drift< -0.26}
+        let rows=[0u64;832]
+        rain_view(mut out,mut rows,rain,now)
+        let areas=[0u64;4]
+        for k in 0u64..out.len() {
+            if out[k]==bg {continue}
+            assert rows[k/1280]&(1u64<<(k%1280/20))!=0
+            areas[k%1280/320]+=1
+            out[k]=bg
+        }
+        for amount in areas {assert amount>1000}
+        // Streaks stay within the image. No whole-screen invalidation.
+        assert rows[0]==0 && rows[831]==0
+    }
+}
+
+test "KLAS rain and storm light clear from a held Downtown camera like a fresh projection" {
+    let bg=0x334456u32
+    let city=window_city()
+    let n=North{light:Vec.filled(NORTH_SIZE,bg),dark:Vec.filled(NORTH_SIZE,bg)}
+    city.cache.south=South{light:Vec.filled(SOUTH_SIZE,bg),dark:Vec.filled(SOUTH_SIZE,bg),
+        current:Vec.filled(CROP_SIZE,0u32),north:.Some(n)}
+    let pan=north_pan(-1541,-3213)
+    let period=1798401600000i64/157000
+    let start=period*157000+(auto_seed(period,3)%151000).to_i64()
+    let report=Conditions{at:start,direction:135,speed:11,rain:true,storm:true}
+    let clear=Vec.filled(1280*832,bg)
+    let view=clear.clone()
+    let keys=Vec.filled(patch_cells(),0u64)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let damage=0u64
+    for dt in [-30i64,0,120,240,580,920,1100,16100,31100,31200] {
+        let now=start+dt
+        let t=vegas_date(now)
+        let sky=soften(settled(report),Conditions{},dt-1100)
+        let rain=rain_at(sky,now)
+        if dt==240 {assert rain.light==13}
+        if dt>=920 {assert rain.light==0}
+        if dt==16100 {assert rain.wet==128}
+        if dt>=31100 {assert rain.wet==0}
+        let clock=DistrictClock{now:now,phase:now,rain:rain}
+        let _=district_view(mut city.view,mut city.pixels,mut city.keys,mut city.damage,mut city.cache,
+            pan,t.sunlight,[],0,clock,t,FlightPool{tracking:true})
+        copy_pixels(mut view,0,clear,0,clear.len())
+        rain_light(mut view,sky,now)
+        let _=project(mut pixels,view,mut keys,mut damage)
+        assert city.damage==damage
+        for i in 0u64..view.len() {assert city.view[i]==view[i]}
+        for i in 0u64..keys.len() {assert city.keys[i]==keys[i]}
+        for i in 0u64..pixels.len() {assert city.pixels[i]==pixels[i]}
+    }
+}

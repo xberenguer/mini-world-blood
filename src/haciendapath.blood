@@ -1,0 +1,157 @@
+namespace projector
+
+// A 486 m walk from the east approach to the north plaza approach via
+// the 166.5 m span itself. Survey references in docs/HACIENDA.md.
+// Each row contains distance in metres, a centre in map samples and
+// the projected side offset per metre. Narrow the stream at the turn.
+fn hacienda_point(metres:f64,side:f64)->MapPin {
+    let path=[
+        0.0f64,1299.300,1057.568,-0.30618,-0.16526,
+        65.5,1283.970,1071.560,-0.33395,-0.19264,
+        98.6,1275.603,1078.238,-0.32805,-0.22172,
+        110.9,1272.169,1080.511,-0.31936,-0.23570,
+        277.4,1225.874,1111.426,-0.31964,-0.23496,
+        350.9,1205.429,1125.066,-0.23826,-0.17518,
+        376.9,1198.198,1129.892,-0.20367,-0.12346,
+        402.3,1192.556,1135.489,-0.12073,-0.05702,
+        415.9,1189.755,1138.574,-0.09976,-0.03320,
+        424.2,1188.777,1140.696,-0.10714,0.00839,
+        432.4,1190.420,1142.594,-0.08553,0.04570,
+        455.3,1196.524,1147.086,-0.07787,0.05198,
+        486.3,1204.797,1153.160,-0.07782,0.05201]
+    let s=std.num.clamp(metres,0.0,486.3)
+    let i=0u64
+    while i+10<path.len() && s>path[i+5] {i+=5}
+    let f=(s-path[i])/(path[i+5]-path[i])
+    let x=path[i+1]+side*path[i+3]
+    let y=path[i+2]+side*path[i+4]
+    MapPin{x:x+f*(path[i+6]+side*path[i+8]-x),y:y+f*(path[i+7]+side*path[i+9]-y)}
+}
+
+@derive(Copy)
+struct BridgeGroup {at:MapPin=MapPin{},power:i32=0,seed:i32=0,age:i32=0}
+
+fn hacienda_group(flow:CrossingFlow,phase:i64,ticket:i64)->BridgeGroup {
+    let seed=auto_seed(ticket,if flow.departure {956} else {962})
+    // Less than five percent of a slot. Along-track spacing also
+    // survives the four streams narrowing at Allegiant Stadium Way.
+    let delta=phase-ticket*flow.step.to_i64()-(seed%421-210).to_i64()
+    if delta<0 || delta>=flow.trip.to_i64() {return BridgeGroup{}}
+    let age=delta.to_i32()
+    let power=hacienda_admit(flow,age,seed)
+    if power==0 {return BridgeGroup{}}
+    // Vary the order and spacing within each wave of four. Keep
+    // each party on its original side for the entire trip.
+    let order=auto_seed(ticket/4,975)
+    let column=((ticket%4).to_i32()*(1+2*(order%2))+(order/7)%4)%4
+    let side=(column.to_f64()-1.5)*3.72+((seed/167)%101-50).to_f64()*0.011
+    let distance=486.3*age.to_f64()/flow.trip.to_f64()
+    let m=if flow.departure {486.3-distance} else {distance}
+    BridgeGroup{at:hacienda_point(m,side),power:power,seed:seed,age:age}
+}
+
+// Covers the subpixel ink, its shadow and erasure when the next
+// frame has moved past. Coordinates below are in the output grid.
+fn hacienda_damage(mut keys:[u64],mut tiles:u64,x:f64,y:f64) {
+    let px=std.f64.floor(x).to_i32()
+    let py=std.f64.floor(y).to_i32()
+    let l=std.num.max(0,px-2)
+    let r=std.num.min(2559,px+2)
+    let a=std.num.max(0,py-2)
+    let b=std.num.min(1663,py+2)
+    if l>r || a>b {return}
+    for j in (a+1)/7..=(b+1)/7 {
+        for i in l/5..=r/5 {
+            mark_foreground(mut keys,i,j)
+            tiles=tiles|(1u64<<(8*(j/34)+i/64).to_u64())
+        }
+    }
+}
+
+priv fn hacienda_fans(mut pix:[u32],mut keys:[u64],mut tiles:u64,pan:Pan,
+        flow:CrossingFlow,phase:i64,light:i32,blend:i32) {
+    if blend==0 || flow.peak==0 || flow.since<0 || flow.since>=flow.end+flow.trip {return}
+    let cloth=[0x1f233bu32,0xf0f5ff,0x070e16,0xbecad8,0x171724,0xfff7ed,0x3da4c8,0xde7049]
+    let last=phase/flow.step.to_i64()+1
+    for k in last-(flow.trip/flow.step+3).to_i64()..=last {
+        let party=hacienda_group(flow,phase,k)
+        if party.power==0 {continue}
+        let x=party.at.x*2.0+0.5-pan.x.to_f64()
+        let y=party.at.y*2.0+0.5-pan.y.to_f64()
+        if x< -3.0 || x>2563.0 || y< -3.0 || y>1667.0 {continue}
+        let a=party.power*blend/256
+        let coat=cloth[(party.seed/17%8).to_u64()]
+        let step=std.f64.sin((party.age+party.seed%400).to_f64()*0.0059)*0.23
+        let shade=twilight(0x211b2a,0x050815,light.to_u32())
+        let cap=if party.seed%7<4 {0xeff6ffu32} else if party.seed%3==0 {0xf5a460u32} else {0x171423u32}
+        let shadow=twilight(0x2b2024,0x0a0816,light.to_u32())
+        plume_dot(mut pix,x+0.48,y+0.52,shadow,a*3/4)
+        plume_dot(mut pix,x+step,y,shade,a)
+        plume_dot(mut pix,x+0.42,y-0.74,shade,a)
+        plume_dot(mut pix,x-0.55,y-0.73,coat,a)
+        plume_dot(mut pix,x,y-0.72,coat,a)
+        plume_dot(mut pix,x-step,y-1.44,cap,a)
+        if party.seed%5==0 {
+            plume_dot(mut pix,x-0.90,y-0.68,0xe7faff,a*(256-light)/256)
+        }
+        hacienda_damage(mut keys,mut tiles,x,y)
+    }
+}
+
+// Temporary crowd rails follow the two mapped deck edges. The
+// warm and cool ridges face opposite sides of the same bridge. The
+// dark lower lip is visible against the I-15 pavement beneath it.
+priv fn hacienda_deck(mut pix:[u32],mut keys:[u64],mut tiles:u64,pan:Pan,light:i32,power:i32) {
+    let edge_a=twilight(0xe2dacd,0x7c86a0,light.to_u32())
+    let edge_b=twilight(0xb5ae9e,0x8e858c,light.to_u32())
+    let lip=twilight(0x392d31,0x110f1f,light.to_u32())
+    for side in [-9.7f64,9.7] {
+        let a=hacienda_point(110.9,side)
+        let b=hacienda_point(277.4,side)
+        let ink=if side>0.0 {edge_a} else {edge_b}
+        for j in 0i32..=124 {
+            let t=j.to_f64()/124.0
+            let x=2.0*(a.x+(b.x-a.x)*t)+0.5-pan.x.to_f64()
+            let y=2.0*(a.y+(b.y-a.y)*t)+0.5-pan.y.to_f64()
+            let dot=if j%12==0 {0xf6dcabu32} else {ink}
+            plume_dot(mut pix,x,y+0.47,lip,power*7/8)
+            plume_dot(mut pix,x,y-0.57,dot,power*11/16)
+            hacienda_damage(mut keys,mut tiles,x,y)
+        }
+    }
+}
+
+fn hacienda_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,pan:Pan,
+        h:CrossingDay,light:i32,clock:DistrictClock,join:MotionJoin) {
+    if h.restriction==0 || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    hacienda_deck(mut pix,mut keys,mut tiles,pan,light,h.restriction)
+    // Two short pairs of cones on the approaches leave the centre
+    // clear. The public restriction applies to cars, not pedestrians.
+    for end in [18.0f64,364.0] {
+        for edge in [-1.0f64,1.0] {
+            let guard=hacienda_point(end+19.9,edge*6.9)
+            let gx=2.0*guard.x+0.5-pan.x.to_f64()
+            let gy=2.0*guard.y+0.5-pan.y.to_f64()
+            plume_dot(mut pix,gx,gy,0x14152c,h.restriction)
+            plume_dot(mut pix,gx,gy-1.0,0xd4ff2e,h.restriction)
+            plume_dot(mut pix,gx-0.1,gy-1.7,0xfff8e2,h.restriction*3/4)
+            hacienda_damage(mut keys,mut tiles,gx,gy)
+            for j in 0i32..5 {
+                let pin=hacienda_point(end+4.4*j.to_f64(),edge*(7.3-0.31*j.to_f64()))
+                let x=pin.x*2.0+0.5-pan.x.to_f64()
+                let y=pin.y*2.0+0.5-pan.y.to_f64()
+                let ink=if j%2==0 {0xfb6b19u32} else {0xfff1ce}
+                plume_dot(mut pix,x,y,0x191825,h.restriction)
+                plume_dot(mut pix,x,y-0.86,ink,h.restriction)
+                plume_dot(mut pix,x+0.42,y-1.01,ink,h.restriction/2)
+                hacienda_damage(mut keys,mut tiles,x,y)
+            }
+        }
+    }
+    let weight=if join.outgoing==clock.phase {0i32} else {join.weight.to_i32()}
+    for dir in [false,true] {
+        let flow=hacienda_flow(h,dir)
+        if weight!=0 {hacienda_fans(mut pix,mut keys,mut tiles,pan,flow,join.outgoing,light,weight)}
+        hacienda_fans(mut pix,mut keys,mut tiles,pan,flow,clock.phase,light,256-weight)
+    }
+}

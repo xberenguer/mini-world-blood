@@ -1,0 +1,50 @@
+namespace projector
+
+// The original 704-row lines use an absolute x. Joined lines retain
+// their local deviation from the common freeway axis in the low bits.
+@inline
+fn i15_axis(line:[u32],row:u64)->i32 {
+    if line.len()==I15_JOIN_ROWS {valley_x(line[row],row)} else {(line[row]&65535).to_i32()}
+}
+@inline
+fn i15_center(line:[u32],row:u64)->i32 {(i15_axis(line,row)+8)/16}
+@inline
+fn i15_exposed(line:[u32],row:u64,x:i32)->bool {
+    if line.len()!=I15_JOIN_ROWS {return i15_open(line[row],x)}
+    let bit=x-i15_center(line,row)+8
+    bit>=0 && bit<16 && ((line[row]>>(16+bit).to_u32())&1)!=0
+}
+
+fn i15_route_rows(route:[u32])->u64 {
+    if route.len()!=1408 && route.len()!=2*I15_JOIN_ROWS {return 0}
+    if route[0]==0 {0u64} else {route.len()/2}
+}
+
+priv fn i15_road_time(line:[u32],lane:i32,j:i32)->i64 {
+    let y=j.to_f64()
+    let bend=i15_trace(line,lane,y)-i15_contact(lane).1-1.365*y
+    ((y+0.47675*bend)/0.5910*1000000.0/lane_pace(lane).to_f64()).to_i64()
+}
+
+// Invert the public route projection at both visible row boundaries.
+// Keep room for the 16-sample scratch tile, subpixel pans, endpoint
+// extrapolation and the original driver's less than 450 ms pace shift.
+fn i15_window(line:[u32],lane:i32,pan:Pan)->(i64,i64) {
+    let top=std.num.max(0,pan.y/2-832-12)
+    let bottom=std.num.min(I15_JOIN_ROWS.to_i32()-1,pan.y/2+12)
+    if bottom<top {return (1i64,0i64)}
+    let left=i15_left(pan.x)
+    if left>i15_center(line,bottom.to_u64())+8 ||
+        left+1280<i15_center(line,top.to_u64())-8 {return (1i64,0i64)}
+    (i15_road_time(line,lane,top)-2000,i15_road_time(line,lane,bottom)+2000)
+}
+
+// Keep exactly the previous pace curve up to its old end. The next
+// curve starts at nominal velocity and zero displacement for every car.
+fn i15_progress(age:i32,id:i32,pace:i32)->i32 {
+    let span=1230000000/pace
+    let path=[0i32,0,0,1,1,0]
+    if age<=span {return freeway_progress(age,id,path,[0i32,span])}
+    let tail=(2830000000i64/pace.to_i64()).to_i32()
+    span+freeway_progress(age-span,id,path,[0i32,tail])
+}

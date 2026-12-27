@@ -1,0 +1,113 @@
+namespace projector
+
+// Pack local half-sample coordinates (9 bits each), palette index
+// and opacity. Build with the roof so every detail has the same depth
+// test, public-road inset and four-way coverage as the map relief.
+priv fn lvcc_mark(kind:u32,weight:f64)->u32 {
+    let a=std.f64.clamp(weight,0.0,255.0).to_u32()
+    if a<12 {0u32} else {(a<<24)|(kind<<18)}
+}
+
+priv fn lvcc_fine(x:f64,y:f64,z:f64)->u32 {
+    let a=x-514.782891
+    let b=y+181.366061
+    let u=1.87768864*a-2.57400046*b
+    let v=1.79164221*a+2.66357488*b
+    let e=u-0.707850*z
+    let s=v+0.732483*z
+    let depth=lvcc_top(e,s)-z
+    if depth>0.7 {
+        if depth<2.4 {return lvcc_mark(0,177.0)}
+        let side=if s>360.0 {e} else {s*1.13}
+        let mullion=lvcc_repeat(side,6.85)
+        if mullion<1.35 {return lvcc_mark(2,118.0)}
+        if z<2.2 {return lvcc_mark(3,151.0)}
+        if lvcc_repeat(z,6.0)<1.1 {return lvcc_mark(3,95.0)}
+        if grain((side/6.85).to_i32(),(z/6.0).to_i32())%5==0 {
+            return lvcc_mark(5,135.0)
+        }
+        return lvcc_mark(6,96.0)
+    }
+    let across=e-0.365*s
+    if z<19.0 {return 0}
+    if e>=74.0+0.338*s {
+        if v< -5.15 || s>364.2 || across>225.6 || across<76.3 {return lvcc_mark(1,147.0)}
+        let box=lvcc_box(across,s)
+        if box==1 {return lvcc_mark(0,178.0)}
+        if box==2 {return lvcc_mark(3,145.0)}
+        let ridge=across-160.5
+        if std.f64.abs(ridge)<1.4 {return lvcc_mark(1,121.0)}
+        if lvcc_repeat(ridge,13.7)<1.1 {return lvcc_mark(3,39.0)}
+        if lvcc_repeat(s,27.4)<1.4 {return lvcc_mark(3,42.0)}
+        return 0
+    }
+    let span=e-lvcc_west(s)
+    if s>383.5 || span<1.85 {return lvcc_mark(0,208.0)}
+    if s>299.0 && s<363.0 && span<23.0 {
+        let rib=lvcc_repeat(s-297.0,16.5)
+        if rib<2.7 {return lvcc_mark(0,187.0)}
+        if rib>14.2 {return lvcc_mark(3,124.0)}
+    }
+    if s>255.0 && e>=60.0 {
+        // The triangular openings fan out with the roof. Group the
+        // steel ribs where the glass becomes smaller than a pixel.
+        let t=(s-325.0)/65.0
+        let centre=132.33-11.06*t-0.24*t*t
+        let width=26.89+17.60*t+5.44*t*t
+        let r=(e-centre)/width
+        if s>305.0 && s<379.0 && std.f64.abs(r)<0.74 {
+            let i=lvcc_repeat((r+0.74)*3.378,1.0)
+            let j=lvcc_repeat((s-305.0)/18.5,1.0)
+            let edge=std.f64.min(std.f64.min(i,1.0-i),std.f64.min(j,1.0-j))
+            let web=std.f64.min(edge,std.f64.abs(std.f64.abs(i-0.5)-std.f64.abs(j-0.5)))
+            if web<0.068 {return lvcc_mark(0,211.0)}
+            return lvcc_mark(4,64.0+529.0*web)
+        }
+        let nearest=std.f64.abs(std.f64.abs(r)-0.88)
+        if nearest<0.06 {return lvcc_mark(1,158.0-nearest*1800.0)}
+        if lvcc_repeat(s,9.1)<0.86 {return lvcc_mark(3,43.0)}
+    }
+    0
+}
+
+fn lvcc_detail(mut pix:[u32],mut prev:[u64],mut tiles:u64,words:[u32],pan:Pan,level:i32) {
+    if !pan.north || !pan.extended || pan.x>1441 || pan.x< -1491 ||
+        pan.y> -205 || pan.y< -2139 || pix.len()!=2560*1664 || prev.len()<512*238 {return}
+    let k=sky_bands(level)
+    let ink=[sun_pixel(0xfcffff,0xe7f3ff,k),sun_pixel(0xf9fcfd,0x8fadc7,k),
+        sun_pixel(0xb9cdd3,0x6c9bb4,k),sun_pixel(0x21384b,0x091628,k),
+        sun_pixel(0x314e66,0x2e506b,k),sun_pixel(0x698ca9,0xffd995,k),
+        sun_pixel(0x1a5276,0xa5e3ff,k)]
+    // A 374 × 272 patch including partial glyphs spans at most
+    // 76 columns and 40 rows. Mark each exposed character once.
+    let left=1068-pan.x
+    let top= -476-pan.y
+    let first=std.num.max(0,left/5)
+    let start=std.num.max(0,(top+1)/7)
+    let masks=[0u64;80]
+    for word in words {
+        let u=(word&511).to_i32()
+        let v=((word>>9)&511).to_i32()
+        let hue=((word>>18)&63).to_u64()
+        if u>=374 || v>=272 || hue>=ink.len() {continue}
+        let x=left+u
+        let y=top+v
+        if x<0 || x>=2560 || y<0 || y>=1664 {continue}
+        let at=(2560*y+x).to_u64()
+        let color=ink[hue]
+        pix[at]=twilight(color,pix[at],word>>24)
+        let c=x/5-first
+        let i=(2*((y+1)/7-start)+c/64).to_u64()
+        masks[i]=masks[i]|(1u64<<(c%64).to_u64())
+    }
+    for i in 0u64..masks.len() {
+        let bits=masks[i]
+        let row=start+(i/2).to_i32()
+        while bits!=0 {
+            let col=first+64*(i%2).to_i32()+std.u64.trailing_zeros(bits).to_i32()
+            bits=bits&(bits-1)
+            mark_foreground(mut prev,col,row)
+            tiles=tiles|(1u64<<(8*(row/34)+col/64).to_u64())
+        }
+    }
+}

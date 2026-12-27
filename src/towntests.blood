@@ -1,0 +1,140 @@
+namespace projector
+
+test "Town Square survey identifies both ponds, the island, bridge, play surfaces and street setbacks" {
+    assert town_stamp([0u8;34])==0
+    let .None=town_model(0x2d8d859bea094a22u64) else {assert false;return}
+    let .Some(park)=town_model(0x2d8d859bea094a23u64) else {assert false;return}
+    let .Some(first)=town_model(0xabc178bcab3ab80eu64) else {assert false;return}
+    let q=town_origin()
+    assert std.f64.abs(q.x-4199.066)<0.001 && std.f64.abs(q.y-3167.724)<0.001
+    assert town_water(1.0,19.0)==.Water && town_water(4.3,21.8)==.Island
+    assert town_water(19.3,11.7)==.Water && town_water(12.9,15.0)==.Path
+    assert town_floor(-9.0,11.0,0).kind==.Lawn
+    assert town_floor(16.7,-20.0,0).kind==.Jets
+    assert town_canopy(9.0,-13.0) && !town_canopy(19.0,-20.0)
+    assert town_roof(-20.9,20.5,0).kind==.Stage
+    assert town_roof(13.0,2.0,0).kind==.Kiosk
+    let bridge=0i32
+    let sails=0i32
+    let water=0i32
+    for i in 0u64..park.mask.len() {
+        let part=park.mask[i]
+        assert first.mask[i]==part
+        if part==.Outside {continue}
+        let p=site_base(q,TOWN_X+i.to_i32()%TOWN_W,TOWN_Y+i.to_i32()/TOWN_W)
+        assert p.x>= -24.0 && p.x<=24.0 && p.y>= -26.3 && p.y<=29.0
+        assert p.x<= -22.2 || p.x>= -6.1 || p.y>= -10.8
+        if part==.Bridge {bridge+=1}
+        if part==.Sail {sails+=1}
+        if part==.Water {water+=1}
+    }
+    assert bridge>=12 && sails>=55 && water>=50
+    for i in 0u64..4 {
+        let count=park.palette.first[i+1]-park.palette.first[i]
+        assert count>260 && count<310
+    }
+}
+
+test "Town Square posts three play closing times and a dated summer splash window" {
+    let dry=Conditions{}
+    for d in 0i32..7 {
+        let close=if d==0 {19i32} else if d==5 || d==6 {21} else {20}
+        let t=VegasTime{year:2026,month:7,day:5+d,weekday:d,hour:9,minute:59}
+        assert !town_program(t,0,dry).play
+        t.hour=10
+        t.minute=0
+        assert town_program(t,0,dry).play && town_program(t,0,dry).splash
+        t.hour=close
+        t.minute=29
+        assert town_program(t,0,dry).splash
+        t.minute=30
+        assert !town_program(t,0,dry).play && !town_program(t,0,dry).splash
+    }
+    for ms in [1779044400000i64,1779123600000,1783196700000,1783272600000,
+            1793330999000,1793392200000,1798401600000,1814732700000] {
+        let t=vegas_date(ms)
+        let q=town_program(t,ms,dry)
+        assert q.play && !q.party && q.drop<0
+        assert q.splash==(ms>=1779123600000 && ms<=1793330999000)
+        assert t.offset==(if ms==1798401600000 { -480i32} else { -420})
+    }
+}
+
+test "Town Square outdoor visits taper with weather and the one-off noon program ends at one" {
+    let noon=1798747200000i64
+    let dry=Conditions{}
+    let wet=Conditions{at:1,rain:true}
+    let wind=Conditions{at:1,speed:18,direction:245}
+    let storm=Conditions{at:1,rain:true,storm:true}
+    let t=vegas_date(noon)
+    assert t.year==2026 && t.day==31 && t.hour==12 && t.offset== -480
+    let peak=town_program(t,noon,dry)
+    assert peak.party && peak.lawn==256 && peak.drop==0 && !peak.splash
+    let rain=town_program(t,noon,wet)
+    let breeze=town_program(t,noon,wind)
+    let thunder=town_program(t,noon,storm)
+    assert rain.lawn<breeze.lawn && breeze.lawn<peak.lawn
+    assert rain.visits<peak.visits && rain.walkers<peak.walkers
+    assert thunder.lawn==0 && thunder.visits==0 && thunder.drop<0
+    assert thunder.fountain==0 && thunder.walkers<rain.walkers
+    for delta in [-31536000000i64,-86400000,-7200001,-7200000,-1,1,9206,14999,
+            15000,3599999,3600000,43200000,86400000,31536000000] {
+        let ms=noon+delta
+        let q=town_program(vegas_date(ms),ms,dry)
+        assert q.party==(delta>= -7200000 && delta<3600000)
+        if delta>=0 && delta<15000 {assert q.drop==delta.to_i32()}
+        else {assert q.drop<0}
+    }
+}
+
+test "Town Square groups keep to the crossing, pause on the bridge and walk back on the other side" {
+    for route in 0i32..3 {
+        let end=if route==0 {33300i32} else if route==1 {38200} else {17700}
+        assert town_track(route,-1,false).alpha==0
+        assert town_track(route,end,false).alpha==0
+        let q=town_track(route,0,false)
+        let pause=0i32
+        let steps=0i32
+        for age in 1i32..end/10 {
+            let a=town_track(route,age*10,false)
+            let b=town_track(route,end-age*10,true)
+            let de=a.e-q.e
+            let dn=a.n-q.n
+            let v=std.f64.sqrt(de*de+dn*dn)*100.0
+            assert v<1.5 && a.alpha==b.alpha
+            assert a.e> -24.0 && a.e<24.0 && a.n> -26.3 && a.n<29.0
+            if route==0 {
+                assert a.e<b.e && a.n==b.n
+                if a.n>=9.8 && a.n<=20.4 {
+                    assert std.f64.abs(a.e-town_span(a.n))<0.61
+                    assert a.rise>0.0
+                    steps+=1
+                }
+                if v<0.001 {pause+=1;assert a.n==15.0}
+            } else {assert v>1.05}
+            q=a
+        }
+        if route==0 {assert pause==400 && steps>1200}
+    }
+}
+
+test "Town Square balloons fall once, touch down and clear the lawn without entering a street" {
+    let peak=0i32
+    for j in 0i32..25 {
+        assert town_balloon(j,0).alpha==0 && town_balloon(j,14999).alpha==0
+        let high=0.0f64
+        let low=100.0f64
+        let active=0i32
+        for k in 0i32..150 {
+            let q=town_balloon(j,k*100)
+            if q.alpha<=0 {continue}
+            assert q.alpha<=256 && town_lawn(q.e,q.n)
+            high=std.f64.max(high,q.rise)
+            low=std.f64.min(low,q.rise)
+            active+=1
+        }
+        assert active>=65 && active<=78 && high>5.5 && low<0.5
+        if town_balloon(j,5600).alpha>0 {peak+=1}
+    }
+    assert peak>=23
+}

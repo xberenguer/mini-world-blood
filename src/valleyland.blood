@@ -1,0 +1,100 @@
+namespace projector
+
+// Valley-only details distinguish the broad park boundary from its
+// lawns, paths, pitches and dry areas. Keep both older bakes unchanged.
+@derive(Copy,Eq)
+enum ValleyLand {Plain,Park,Scrub,Wash,Green,Fairway,Rough,Bunker,Court,Ball}
+
+@derive(Copy)
+struct ValleyTags {
+    dry:bool=false,park:bool=false,scrub:bool=false
+    sport:ValleyLand=ValleyLand.Plain,golf:ValleyLand=ValleyLand.Plain
+}
+
+fn valley_tag(mut t:ValleyTags,key:str,value:str) {
+    if (key=="intermittent" && value=="yes") || (key=="basin" && value=="detention") {t.dry=true}
+    if key=="natural" && (value=="scrub" || value=="heath") {t.scrub=true}
+    if key=="leisure" && (value=="park" || value=="golf_course") {t.park=true}
+    if key=="sport" {
+        t.sport=match value {
+            "baseball" | "softball"=>ValleyLand.Ball,
+            "basketball" | "pickleball" | "tennis"=>ValleyLand.Court,
+            _=>ValleyLand.Plain
+        }
+    }
+    if key=="golf" {
+        t.golf=match value {
+            "tee" | "green"=>ValleyLand.Green,
+            "rough"=>ValleyLand.Rough,
+            "bunker"=>ValleyLand.Bunker,
+            "fairway" | "driving_range"=>ValleyLand.Fairway,
+            _=>ValleyLand.Plain
+        }
+    }
+}
+
+fn valley_land(mut w:MapWay,t:ValleyTags) {
+    if w.kind==.Pond && t.dry {w.kind=.Sand;w.land=.Wash;return}
+    if w.kind==.Pitch {w.land=t.sport;return}
+    if w.kind!=.Ignore && w.kind!=.Lawn && w.kind!=.Sand && w.kind!=.Block {return}
+    if t.golf!=.Plain {
+        w.kind=if t.golf==.Bunker {MapKind.Sand} else {MapKind.Lawn}
+        w.land=t.golf
+    } else if t.scrub {
+        w.kind=.Sand
+        w.land=.Scrub
+    } else if t.park && w.kind==.Lawn {w.land=.Park}
+}
+
+// Put parking and actual sports surfaces above the outline of a park.
+// Golf greens and bunkers overlay fairways without painting over water.
+fn valley_order(w:MapWay)->i32 {
+    if w.land==.Wash || w.land==.Scrub || w.land==.Rough {return 2}
+    if w.land==.Park {return 1}
+    if w.land==.Green || w.land==.Bunker {return 6}
+    if w.land==.Fairway || w.kind==.Pitch {return 5}
+    match w.kind {
+        .Block | .Sand=>0, .Lot | .Apron | .Site=>3, .Lawn=>4,
+        .Pond | .Pool=>7, _=>8
+    }
+}
+
+fn valley_paint(kind:ValleyLand,x:i32,y:i32)->u32 {
+    let wide=grain(x/17,y/13)%23-11
+    let medium=grain(x/5,y/4)%25-12
+    let fine=grain(x/2,y/2)%20
+    match kind {
+        .Wash=>tint(0xbc9d85,wide+medium/2+fine/3),
+        .Scrub=>tint(if fine<4 {0x82764fu32} else {0xc6aa83},wide+medium),
+        .Park=>tint(if fine<3 {0x757543u32} else {0xb1a572},wide+medium/2),
+        .Green=>tint(0x8ead58,medium/2),
+        .Fairway=>tint(0x648c44,wide+((x+2*y)/12%2)*9),
+        .Rough=>tint(0x758348,wide+medium),
+        .Bunker=>tint(0xf0d3a1,wide+medium/2),
+        .Court=>tint(0x537f88,medium/2),
+        _=>tint(0x73934d,wide+medium/2)
+    }
+}
+
+fn valley_blocks(mut f:MapField,data:Survey,mut hits:[i32]) {
+    for pass in 0i32..8 {
+        for i in 0u64..data.ways.len() {
+            if valley_order(data.ways[i])==pass {map_area(mut f,data,i,mut hits,false)}
+        }
+    }
+}
+
+// Put all ramp and motorway kerbs down before the asphalt on that
+// deck. Otherwise the outline wipes out up to 94 samples of a merge
+// at the Silverton interchange. Keep upper decks above lower ones.
+fn valley_freeway(mut f:MapField,data:Survey,layer:i32) {
+    for casing in [true,false] {
+        for kind in [MapKind.Slip,MapKind.Freeway] {
+            for w in data.ways {
+                if w.kind==kind && w.layer==layer {
+                    lay_road(mut f,data.points[w.start..w.end],w,casing,false)
+                }
+            }
+        }
+    }
+}

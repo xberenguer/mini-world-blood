@@ -1,0 +1,102 @@
+namespace projector
+
+// Bounds in world half samples. Build only the registered site into
+// this temporary depth raster. The map itself remains immutable.
+const SILVER_X:i32=5330
+const SILVER_Y:i32=4460
+const SILVER_W:i32=192
+const SILVER_H:i32=152
+
+@derive(Copy)
+struct SilverLight {x:i32,y:i32,kind:SilverPart,seed:i32}
+
+struct SilverSite {
+    palette:SitePalette
+    mask:Vec<SilverPart>,lights:Vec<SilverLight>
+}
+
+fn silver_stamp(bytes:[u8])->u64 {
+    // Four small interior roof patches avoid adjacent street and
+    // landscaping changes and do not depend on the night survey.
+    site_stamp(bytes,[2698i32,2264, 2722,2243, 2746,2253, 2738,2270],5,3)
+}
+
+priv fn silver_side(kind:SilverPart,x:i32,z:i32)->SilverSurface {
+    let dark=(x/17)%2==0
+    let post=x%7==1
+    let day=if dark {0x9d7355u32} else {0xd8a371}
+    let night=if dark {0x322235u32} else {0x503445}
+    if kind==.Hotel {
+        if z%2==0 && !post {day=0x465666;night=0x30304b}
+        else if post {day=tint(day,17);night=0xc98956}
+    } else if kind==.Canopy {
+        if z==1 {day=0x744f39;night=0xe0a253}
+        else {day=0x563b37;night=0x986440}
+    } else if kind==.Casino {
+        if !post && z>1 {day=0x93694c;night=0x452532}
+        if z==1 {day=0x735547;night=0xc77636}
+    } else if kind==.Tree {day=0x496039;night=0x10202c}
+    else {day=0x95765b;night=0x684735}
+    SilverSurface{kind:kind,day:day,night:night}
+}
+
+// Walk from front to back, like map_column. Only visible surfaces
+// become part of the pool and driveway occlusion mask.
+priv fn silver_column(mut screen:[SilverSurface],mut lamps:Vec<SilverLight>,col:i32) {
+    let x=SILVER_X+col
+    let limit=SILVER_H
+    let old=[false;152]
+    for i in 0i32..SILVER_H {
+        let row=SILVER_H-1-i
+        let p=silver_base(x,SILVER_Y+row)
+        let roof=silver_surface(p.x,p.y,grain(x,row)%15-7)
+        let kind=roof.kind
+        if kind==.Empty {continue}
+        let top=row-roof.rise
+        if kind==.Hotel || kind==.Casino {
+            for r in std.num.max(0,row-10)..=row {old[r.to_u64()]=true}
+        }
+        if top<0 || top>=limit {continue}
+        let k=(top*SILVER_W+col).to_u64()
+        screen[k]=roof
+        let wall=std.num.min(limit,row+1)-top
+        if wall>=3 && (kind==.Hotel || kind==.Casino || kind==.Canopy) {
+            screen[k].night=if kind==.Canopy {0xffb34au32} else {0x96704c}
+        }
+        for z in 1i32..wall {
+            let j=k+(z*SILVER_W).to_u64()
+            screen[j]=silver_side(kind,x,z)
+            if (kind==.Hotel && z%2==0 && x%2==0 && x%7!=1) ||
+                (kind==.Canopy && z==1 && x%2==0) ||
+                (kind==.Casino && z==1 && x%4==0) {
+                lamps.push(SilverLight{x:x,y:SILVER_Y+top+z,kind:kind,seed:grain(x,top+z)})
+            }
+        }
+        limit=top
+    }
+    // The generic hotel block in the base survey was raised to 18 m
+    // even over the low casino. Recess its exposed back edge into shade.
+    for i in 0i32..SILVER_H {
+        let k=(i*SILVER_W+col).to_u64()
+        if old[i.to_u64()] && screen[k].kind==.Empty {
+            screen[k]=SilverSurface{kind:.Casino,day:0x887973,night:0x272038}
+        }
+    }
+}
+
+fn silverton_model(stamp:u64)->Option<SilverSite> {
+    if stamp!=0x439151e1b204b758u64 {return .None}
+    let count=(SILVER_W*SILVER_H).to_u64()
+    let screen=Vec.filled(count,SilverSurface{})
+    let lights=Vec.with_capacity<SilverLight>(256)
+    let mask=Vec.filled(count,SilverPart.Empty)
+    let tones=Vec.filled(count,SiteTone{})
+    for x in 0i32..SILVER_W {silver_column(mut screen,mut lights,x)}
+    for i in 0u64..count {
+        let p=screen[i]
+        mask[i]=p.kind
+        if p.kind!=.Empty {tones[i]=SiteTone{day:p.day,night:p.night}}
+    }
+    let palette=site_palette(tones,SILVER_X,SILVER_Y,SILVER_W,12000)
+    .Some(SilverSite{palette:palette,lights:lights,mask:mask})
+}

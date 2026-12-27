@@ -1,0 +1,205 @@
+namespace projector
+
+test "Valley checkpoints preserve the nearest legal position on all earlier cameras" {
+    let a=blank_ledger()
+    a.epoch=1798358400000
+    for p in [valley_pan(-867,3281),valley_pan(6200,-1120),valley_pan(4155,1409),
+              valley_pan(PAN_FAR_EAST,PAN_FAR_SOUTH),valley_pan(PAN_WEST,PAN_FAR_SOUTH),
+              valley_pan(PAN_FAR_EAST,PAN_NORTH),valley_pan(0,1664)] {
+        remember_pan(mut a,p)
+        assert valid_ledger(a) && a.valley_pan is .Some(_)
+        let wire=std.json.encode(a)
+        let legacy=camera_legacy(wire)
+        assert valid_ledger(legacy) && legacy.pan_x==camera_x(p.x) && legacy.pan_y==0
+        a=camera_decode(wire)
+        let north=survey_camera(a,true,true,false)
+        let south=survey_camera(a,true,false,false)
+        assert !north.valley && north.north && !south.valley && !south.north
+        assert north.x==north_pan(p.x,p.y).x && north.y==north_pan(p.x,p.y).y
+        assert south.x==south_pan(p.x,p.y).x && south.y==south_pan(p.x,p.y).y
+        remember_pan(mut a,survey_camera(a,false,false,false))
+        remember_pan(mut a,south)
+        remember_pan(mut a,north)
+        let result=survey_camera(a,true,true,true)
+        assert result.x==p.x && result.y==p.y && result.tx==p.x && result.ty==p.y
+        assert !result.held && result.valley && result.north && result.extended && !camera_moved(a,result)
+    }
+    a.valley_pan=.Some(StoredPan{x:0,y:PAN_FAR_SOUTH+1})
+    assert !valid_ledger(a)
+    a.valley_pan=.Some(StoredPan{x:0,y:PAN_SOUTH})
+    assert !valid_ledger(a)
+    a.valley_pan=.Some(StoredPan{x:3,y:PAN_FAR_SOUTH})
+    assert !valid_ledger(a)
+    remember_pan(mut a,north_pan(-730,-1824))
+    assert a.valley_pan is .None && valid_ledger(a)
+    let full=survey_camera(a,true,true,true)
+    assert full.valley && full.x== -730 && full.y== -1824
+}
+
+test "Valley clicks holds and grabs keep the joins and the last visible neighbour" {
+    let p=valley_pan(PAN_EAST,PAN_SOUTH)
+    gesture_event(mut p,message(1,2460,1590),0)
+    gesture_event(mut p,message(3,0,0),50)
+    tick_pan(mut p,380)
+    assert p.x==PAN_EAST+320 && p.y==PAN_SOUTH+224
+    gesture_event(mut p,message(1,2460,1590),1000)
+    tick_pan(mut p,15000)
+    gesture_event(mut p,message(3,0,0),15000)
+    assert p.x==PAN_FAR_EAST && p.y==PAN_FAR_SOUTH && !p.held
+    gesture_event(mut p,message(1,42,70),16000)
+    gesture_event(mut p,message(2,2399,1503),16130)
+    gesture_event(mut p,message(3,2399,1503),16250)
+    assert p.x==PAN_FAR_EAST-2399 && p.y==PAN_FAR_SOUTH-1503
+    let q=valley_pan(-201,1663)
+    let clip=plate_clip(q,CROP_SIZE,true)
+    assert clip.left==0 && clip.top==831 && clip.right==1180 && clip.bottom==832
+    assert !far_camera(q,CROP_SIZE) && far_camera(valley_pan(-201,1664),CROP_SIZE)
+    assert far_camera(valley_pan(PAN_FAR_EAST,PAN_NORTH),CROP_SIZE)
+    assert !far_available(p,no_extension())
+    assert pan_south(north_pan(0,0))==PAN_SOUTH && pan_east(south_pan(0,0))==PAN_EAST
+}
+
+test "Valley relations recover an unpainted shoreline and a separately tagged islet" {
+    let data=survey()
+    data.valley=true
+    let nodes=std.Map.with_capacity<i64,MapPin>(16)
+    let ids=[2i32,2,22,2,22,22,2,22,9,9,15,9,15,15,9,15]
+    for i in 0u64..8 {
+        nodes.insert(i.to_i64()+1,MapPin{x:(ids[2*i]+MAP_LEFT).to_f64(),y:ids[2*i+1].to_f64()})
+    }
+    let tab=["","type","multipolygon","natural","water","outer","inner","place","islet"]
+    // Keep a role-free exterior and a way with only place=islet.
+    assert map_way(mut data,nodes,[8u8,11,66,5,2,2,2,2,5],tab)
+    assert map_way(mut data,nodes,[8u8,12,18,1,7,26,1,8,66,5,10,2,2,2,5],tab)
+    assert data.ways.len()==2 && data.ways[1].kind==.Ignore && data.ways[1].closed
+    data.rings=.Some(valley_index(data.ways))
+    let msg=[8u8,30,18,2,1,3,26,2,2,4,66,2,5,6,74,2,22,2,82,2,1,1]
+    for skip in [11u64,12,13,16,17,20,21] {
+        let bad=msg
+        bad[skip]=if skip==12 || skip==13 {5u8} else {3}
+        if skip==12 {bad[12]=6}
+        let _=valley_relation(mut data,bad,tab)
+        assert data.ways.len()==2 && data.points.len()==10
+    }
+    assert valley_relation(mut data,msg,tab)
+    assert data.ways.len()==3 && data.ways[2].kind==.Pond
+    let field=terrain_sheet(24,24)
+    let hits=Vec.filled(64,0i32)
+    valley_blocks(mut field,data,mut hits)
+    let wet=0i32
+    for y in 0u64..48 {for x in 0u64..48 {
+        let pond=x>=5 && x<45 && y>=5 && y<45 && !(x>=19 && x<31 && y>=19 && y<31)
+        assert (field.zone[y*48+x]==4)==pond
+        if pond {wet+=1}
+    }}
+    assert wet==1456
+}
+
+test "Valley parks dry washes and playing surfaces keep independent meanings" {
+    let t=ValleyTags{}
+    valley_tag(mut t,"intermittent","yes")
+    let dry=MapWay{kind:.Pond}
+    valley_land(mut dry,t)
+    assert dry.kind==.Sand && dry.land==.Wash
+    let pond=MapWay{kind:.Pond}
+    valley_tag(mut t,"intermittent","no")
+    valley_land(mut pond,ValleyTags{})
+    assert pond.kind==.Pond && pond.land==.Plain
+    let park=MapWay{kind:.Lawn}
+    valley_land(mut park,ValleyTags{park:true})
+    let lawn=MapWay{kind:.Lawn}
+    let ball=MapWay{kind:.Pitch}
+    valley_tag(mut t,"sport","baseball")
+    valley_land(mut ball,t)
+    assert ball.land==.Ball && valley_order(park)<valley_order(lawn)
+    assert valley_order(ball)>valley_order(lawn) && valley_order(ball)<valley_order(pond)
+    let scrub=MapWay{kind:.Lawn}
+    valley_land(mut scrub,ValleyTags{scrub:true})
+    assert scrub.kind==.Sand && scrub.land==.Scrub
+    let building=MapWay{kind:.Tower}
+    valley_land(mut building,ValleyTags{scrub:true,park:true,dry:true,golf:.Bunker})
+    assert building.kind==.Tower && building.land==.Plain
+}
+
+test "Valley coverage requires all joins, four sites and distinct points per district" {
+    let c=ValleyCoverage{north:5,east:4,south:10,corner:3,town:16,silver:8,point:14,park:18}
+    for y in 0i32..40 {for x in 0i32..24 {
+        valley_point(mut c,MapPin{x:(MAP_RIGHT+x*64).to_f64(),y:(NORTH_TOP+y*80).to_f64()})
+    }}
+    assert !valley_covered(c)
+    for y in 0i32..32 {for x in 0i32..72 {
+        valley_point(mut c,MapPin{x:(NORTH_LEFT+x*80).to_f64(),y:(MAP_H+y*52).to_f64()})
+    }}
+    assert valley_covered(c)
+    for j in 0u64..51 {
+        assert std.u64.popcount(c.bins[j])==64
+        let all=c.bins[j]
+        c.bins[j]=0x7fffffffu64
+        assert !valley_covered(c)
+        c.bins[j]=all
+    }
+    c.point-=1
+    assert !valley_covered(c)
+    c.point+=1
+    c.park-=1
+    assert !valley_covered(c)
+    c.park+=1
+    c.north=0
+    c.east=0
+    c.south=0
+    c.corner=0
+    for pass in 0i32..10 {
+        valley_feature(mut c,MapWay{kind:.Road},[MapPin{x:3300.0,y: -5.0},MapPin{x:3400.0,y: -5.0},
+            MapPin{x:3400.0,y:1800.0},MapPin{x:3000.0,y:1800.0},MapPin{x:3000.0,y:300.0}])
+    }
+    assert !valley_covered(c)
+    for pass in 0i32..4 {
+        valley_feature(mut c,MapWay{kind:.Freeway},[MapPin{x:3300.0,y:1450.0},MapPin{x:3400.0,y:1490.0}])
+    }
+    assert valley_covered(c)
+}
+
+test "Valley light adds 959 measured cells and has no missing neighbour on visible terrain" {
+    let old=vegas_radiance()
+    let north=north_grid(old)
+    let cells=valley_grid(north)
+    let count=0i32
+    let sum=0i32
+    for value in cells {
+        if value<0 {continue}
+        assert value>=17 && value<=1400
+        count+=1
+        sum+=value
+    }
+    assert count==1699 && sum==205141
+    assert valley_reading([],MAP_RIGHT,500)<0
+    assert valley_reading(cells,VALLEY_RIGHT,0)<0
+    assert valley_reading(cells,0,VALLEY_BASE)<0
+    for y in NORTH_TOP..VALLEY_BASE {
+        let start=if y<MAP_H {MAP_RIGHT} else {NORTH_LEFT}
+        for x in start..VALLEY_RIGHT {
+            assert valley_reading(cells,x,y)>=0
+        }
+    }
+    for x in [NORTH_LEFT,MAP_LEFT,0,1380,MAP_RIGHT-1] {
+        assert valley_zone(old,north,cells,x,MAP_H-1)==north_zone(old,north,x,MAP_H-1)
+    }
+    for y in [NORTH_TOP,-1,0,832,MAP_H-1] {
+        assert valley_zone(old,north,cells,MAP_RIGHT-1,y)==north_zone(old,north,MAP_RIGHT-1,y)
+    }
+}
+
+test "Valley RGB24 reads at arbitrary alignment and excludes the checksum byte" {
+    let data=[0u8;16]
+    let sample=[0x002e13u32,0xeac74f,0x100563,0xc997fe]
+    for start in 0u64..4 {
+        valley_rgb(mut data,start,sample)
+        data[start+12]=0xfd
+        for j in 0u64..sample.len() {
+            assert std.bytes.load_u32_le(data,start+3*j)&0xffffff==sample[j]
+        }
+    }
+    assert VALLEY_BAND==VALLEY_EAST.to_u64()*(NORTH_ROWS+MAP_H).to_u64()
+    assert VALLEY_SIZE+SOUTH_SIZE+NORTH_SIZE==(VALLEY_W*VALLEY_H).to_u64()
+    assert VALLEY_FILE==86999076 && VALLEY_DRIVE_FILE==87012388
+}

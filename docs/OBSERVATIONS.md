@@ -8,7 +8,21 @@ The [Mac reader](../src/macfeed.blood) polls three fixed HTTPS endpoints in live
 | [RTC Southern Nevada](https://www.rtcsnv.com/ways-to-travel/transit-services/for-developers/) GTFS Realtime trip updates | 35 s | 1,048,575 bytes | Positions between stops are estimates. Feed and trip timestamps must each be fresh within 90 s. |
 | [NOAA Aviation Weather Center](https://aviationweather.gov/data/api/) KLAS METAR | 30 min | 16,383 bytes | Airport wind, cloud cover, rain and thunder expire after 90 min. |
 
-The [adsb.fi terms](https://github.com/adsbfi/opendata#terms) allow personal, noncommercial use and require attribution. RTC needs the matching local [Deuce timetable](../DATA.md#transit) to place buses. A fresh RTC header can have zero matching trips.
+The [adsb.fi terms](https://github.com/adsbfi/opendata#terms) allow personal, noncommercial use and require attribution. The Deuce needs the matching local [timetable](../DATA.md#transit). The same response also supplies [direct Terminal 1 forecasts](TERMINAL.md#live-timing-at-terminal-1) for the 108 and RED LINE using their built-in schedule. The **LV** menu counts near-term T1 calls separately from Deuce trip updates. Neither total measures vehicles in view. A fresh header can have zero matches.
+
+## Weather across the map
+
+Both hosts use one [KLAS airport observation](https://aviationweather.gov/data/api/) as a visual approximation for the whole city. Rain near the airport can differ from conditions on Fremont Street. The scene has no neighborhood radar, rainfall rate or observed lightning positions.
+
+The [shared renderer](../src/weather.blood) eases changes over 30 seconds. Cloud cover dims the solar exposure by up to one seventh and softens aircraft shadows. The Pacific clock still sets sunrise and sunset. A fixed wind direction moves the fountain spray and falling rain, with the visual speed capped at 18 knots. A variable wind adds no directional drift.
+
+Rain and drizzle use the same faint streaks across the original Strip, both margins, mixed views, the airport and Downtown. Thunder adds an occasional diffuse glow that rises and fades over 920 ms. These effects follow the camera. The renderer restores the touched terrain before drawing the next frame, including when a shower clears. Neither effect changes flight tracks or selects a runway. The [offline flight model](AIRPORT.md) and clock previews omit current weather.
+
+Run `blood test --release --guard -k 'KLAS rain' -k 'KLAS solar' -k 'New reports' -k 'Airport holds' -k 'Aligned live' -k 'A preview hides'` without connecting to any feed. The synthetic reports cover opposing winds, cloud transitions and a return to dry weather. The checks compare held cameras and fractional pans with fresh projections.
+
+An offline v2 map replay of `7ba9117` matched a fresh projection on all 1,452 frames across 17 cases, including the Fremont New Year event and the return from a clock shift. Compared with `e5fa7f7`, 935 shifted frames gained or repositioned precipitation and cloud light. The other 517 matched exactly. Vehicle reservations, bus state and reported aircraft counts agreed throughout.
+
+On a shared Apple silicon machine, two release passes measured CPU time inside `window_observations` with cloud cover set to 6/8, no aircraft reports and an empty timetable. Each scene ran for 12 warm-ups followed by 120 measured steps around noon at a simulated 30 Hz. KLAS averaged 3.80 ms dry and 7.33 ms with rain. Fremont averaged 0.93 ms dry and 4.66 ms with rain. A separate 28-step glow over KLAS with rain averaged 10.34 ms. These timings exclude display upload. The next check is to measure delivery during a shower on each host.
 
 ## Data handling
 

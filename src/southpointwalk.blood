@@ -1,0 +1,109 @@
+namespace projector
+
+// Signed distance to the eastern kerb on way 1364318178. Positive
+// runs across both zebra crossings toward the Las Vegas Blvd doors.
+// Approaches follow footways 1364318181–85 in the surface parking.
+fn point_walk(arm:i32,metres:f64)->MapPin {
+    if metres>=0.0 {return MapPin{x:203.9-metres,y: -0.9-0.024*metres}}
+    let q= -metres
+    if arm==0 {
+        if q<5.4 {return MapPin{x:203.9-0.28*q,y: -0.9-0.945*q}}
+        return MapPin{x:202.4-0.002*(q-5.4),y: -6.0-(q-5.4)}
+    }
+    if arm==1 {return MapPin{x:203.9+q,y:std.f64.min(0.5,-0.9+0.26*q)}}
+    if q<24.3 {return MapPin{x:203.9+0.008*q,y: -0.9+q}}
+    let aisle=if arm==2 {12.0f64} else {32.6}
+    let r=q-24.3
+    if r<aisle {return MapPin{x:204.1+r,y:std.f64.max(22.2,23.4-0.4*r)}}
+    let n=r-aisle
+    MapPin{x:if arm==2 {216.1f64} else {236.7-std.f64.min(1.8,n*0.185)},y:22.2+n}
+}
+
+priv fn point_person(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:PointSite,
+        p:Pan,arm:i32,d:f64,side:f64,id:i32,power:i32) {
+    if d>53.6 || power<=0 {return}
+    let colors=[0xffca68u32,0x8cdfff,0xf8f6e3,0xd1ff85,0xea6845,0xa9a3ff,0xffa67d,0xf989c2]
+    let q=point_walk(arm,d)
+    let ahead=point_walk(arm,d+0.8)
+    let u=q.x+side*(ahead.y-q.y)
+    let v=q.y-side*(ahead.x-q.x)
+    point_tap(mut pix,mut keys,mut tiles,site,p,point_pin(u,v,0.0),0x121128,power)
+    point_tap(mut pix,mut keys,mut tiles,site,p,point_pin(u,v,1.64),colors[(id%8).to_u64()],power)
+}
+
+// Cross the one-way lane 41.6 m from the kerb, with separate windows
+// for vehicles. The spacing is a model of yielding at this private crossing.
+fn point_cross(phase:i64,group:i32,exit:bool)->f64 {
+    point_passage(phase,group,exit,0)
+}
+
+fn point_passage(phase:i64,group:i32,exit:bool,due:i64)->f64 {
+    let slot=(group*5)%12
+    let ms=(phase%270000).to_i32()
+    let passage=45000*(slot%6)+(if slot<6 {6200i32} else {31800})+(if exit {4400i32} else {0})
+    let dt=(ms+675000-passage)%270000-135000
+    let speed=1.22+0.04*((group*3)%7).to_f64()
+    if due!=0 {speed=rtc117_pace(speed,group,exit,(due-phase+dt.to_i64()).to_i32())}
+    let d=speed*dt.to_f64()*0.001
+    if exit {return 41.6-d}
+    // A short pause at the kerb before crossing the service lane.
+    if d< -41.6 {std.f64.min(0.0,45.1+d)} else {41.6+d}
+}
+
+priv fn point_walkers(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:PointSite,
+        p:Pan,flow:PointFlow,phase:i64,weight:i32,due:i64) {
+    let lengths=[79.0f64,37.2,58.6,81.9]
+    for exit in [false,true] {
+        let demand=if exit {flow.leave} else {flow.enter}
+        for i in 0i32..12 {
+            let alpha=lamp_fade(demand-i*20,35)*weight/256
+            if alpha==0 {break}
+            let arm=(i+(if exit {0i32} else {3}))%4
+            let head=point_passage(phase,i,exit,due)
+            let length=lengths[arm.to_u64()]
+            for j in 0i32..2+i%3 {
+                let delta=1.84*j.to_f64()
+                let d=if exit {head+delta} else {head-delta}
+                if d< -length || d>53.6 {continue}
+                let edge=std.f64.min(length+d,53.6-d)
+                let power=lamp_fade((edge*1000.0).to_i32(),4100)*alpha/256
+                let side=if exit {0.67f64} else { -0.67}
+                let offset=side+(if j%2==0 { -0.38f64} else {0.38})
+                point_person(mut pix,mut keys,mut tiles,site,p,arm,d,offset,i*3+j,power)
+            }
+        }
+    }
+}
+
+// A pair can pause at the car before heading to the doors, or return
+// earlier and put bags away. Leave a gap on both sides of a potential
+// valet arrival near second 20 of each 45-second interval.
+fn point_pause(visit:PointVisit,length:f64,exit:bool)->i32 {
+    let travel=((length+41.6)*1000.0/1.31).to_i32()
+    let ms=if exit {visit.leave*1000-10200-travel} else {visit.arrive*1000+36600+travel}
+    let gap=ms%45000
+    if gap<=12000 || gap>=28000 {return 0}
+    if exit {gap-12000} else {28000-gap}
+}
+
+// A representative pair leaves the parked car and later retraces
+// its approach. These particular arrivals stay on the selected clock.
+priv fn point_party(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:PointSite,
+        p:Pan,visit:PointVisit,bay:i32,ms:i32,now:i64) {
+    let arm=if bay==1 {3i32} else {2}
+    let length=if bay==1 {71.0f64} else if bay==2 {58.2} else {50.4}
+    let start=ms-visit.arrive*1000-36600-point_pause(visit,length,false)
+    let end=visit.leave*1000-ms-10200-point_pause(visit,length,true)
+    let age=std.num.min(start,end)
+    if age<0 || age>=115000 {return}
+    if site.rtc117 {age-=rtc117_wait(now,age,end<start,length)}
+    for i in 0i32..2 {
+        let d=(age.to_f64()-i.to_f64()*1450.0)*0.00131-length
+        let edge=std.f64.min(d+length,53.6-d)
+        if edge>0.0 {
+            let a=lamp_fade((edge*1000.0).to_i32(),2400)
+            point_person(mut pix,mut keys,mut tiles,site,p,arm,d,
+                if i==0 { -0.52f64} else {0.52},bay+i,a)
+        }
+    }
+}

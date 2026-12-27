@@ -23,9 +23,9 @@ fn paint_services(mut out:[u32],base:[u32],day:[u32],ms:i64,t:VegasTime,sky:Cond
     service_layers(mut out,day,ms,ms,t,sky,buses,count,mut rows,mut empty)
 }
 fn service_layers(mut out:[u32],day:[u32],ms:i64,phase:i64,t:VegasTime,sky:Conditions,buses:[Coach],count:i32,mut rows:[Reservation],mut sides:[u32]) {
-    clipped_services(mut out,day,ms,phase,t,sky,buses,count,mut rows,mut sides,PlateClip{})
+    clipped_services(mut out,day,ms,phase,t,sky,buses,count,mut rows,mut sides,PlateClip{},true)
 }
-fn clipped_services(mut out:[u32],day:[u32],ms:i64,phase:i64,t:VegasTime,sky:Conditions,buses:[Coach],count:i32,mut rows:[Reservation],mut sides:[u32],clip:PlateClip) {
+fn clipped_services(mut out:[u32],day:[u32],ms:i64,phase:i64,t:VegasTime,sky:Conditions,buses:[Coach],count:i32,mut rows:[Reservation],mut sides:[u32],clip:PlateClip,plate_weather:bool) {
     // The Wynn receiver spans (595,107) through (666,148). The Rio
     // glass starts at y=658 with a 14-sample halo. The Sphere's widest pool
     // at (889,185) has radius 88 and includes only the interior.
@@ -51,7 +51,7 @@ fn clipped_services(mut out:[u32],day:[u32],ms:i64,phase:i64,t:VegasTime,sky:Con
     if clip.left<=976 && clip.top<=272 && clip.right>801 && clip.bottom>97 {exosphere(mut out,day,phase,t)}
     let age=show_age(t,ms)
     if age>0 && !above_lake(clip.bottom*2,sky) {bellagio_jets(mut out,age,t.daylight,sky,ms-age)}
-    rain_light(mut out,sky,ms)
+    if plate_weather {rain_light(mut out,sky,ms)}
     party(mut out,ms,t)
     newyear_mgm(mut out,mut sides,ms)
 }
@@ -108,7 +108,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,mut frame:[u32],day:[u32],night:[
     let snapshot=projection_cache()
     if ready {
         snapshot.south=map
-        pan=restored_camera(memory,snapshot.south.current.len()==CROP_SIZE,north_ready(snapshot.south))
+        pan=survey_camera(memory,snapshot.south.current.len()==CROP_SIZE,north_ready(snapshot.south),valley_ready(snapshot.south))
         Back.input(Back.surface(window),rim)
         std.sys.Stdio.eprintln("Camera ready · 200 px border · fixed scale · tap, hold or drag")
     } else {
@@ -268,13 +268,18 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
     let n=deuce_predictions(mut estimates,live.updates,live.feed,now)
     let size=if n>0 {reconcile(mut fleet,original,estimates,n)} else {original}
     let drawn=glide_coaches(mut coachview,mut fleet,size,phase)
+    // The centered plate already fills the screen. For any shifted
+    // camera draw the same atmosphere once over the assembled view.
+    let center=pan.x==0 && pan.y==0
+    let rain=if center {Rain{}} else {rain_at(sky,now)}
+    let district=DistrictClock{now:now,phase:phase,rain:rain,terminal:live.terminal,sky:sky}
     // Keep coach continuity and the history count even when the original
     // streets are out of frame. All other city marks are reconstructed
     // from the current clocks when any original column comes back.
     if far_available(pan,snapshot.south) {
         let points=[Plane{};48]
         let count=flight_points(mut points,live.flights,now)
-        let seen_far= district_view(mut view,mut pix,mut prev,mut tiles,mut snapshot,pan,conditions_light(t,sky),points,count,DistrictClock{now:now,phase:phase},t,live.flights)
+        let seen_far=district_view(mut view,mut pix,mut prev,mut tiles,mut snapshot,pan,conditions_light(t,sky),points,count,district,t,live.flights)
         if pan.north && pan.y<0 {northwalk_overlay(mut pix,mut prev,mut tiles,pan,now,phase,t,snapshot.join)}
         plaza_watch(mut pix,mut prev,mut tiles,snapshot.south,pan,now,t)
         return seen_far
@@ -302,9 +307,9 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
         restore_sides(mut snapshot.prior_sides,wings,pan.x)
         let previous=[Coach{};16]
         let count=rtc_active(mut previous,rtc.calendar,rtc.times,vegas_date(join.outgoing),join.outgoing)
-        clipped_services(mut view,day,now,join.outgoing,t,sky,previous,count,mut snapshot.prior_rows,mut snapshot.prior_sides[..extent],clip)
+        clipped_services(mut view,day,now,join.outgoing,t,sky,previous,count,mut snapshot.prior_rows,mut snapshot.prior_sides[..extent],clip,center)
     }
-    clipped_services(mut frame,day,now,phase,t,sky,fleet,drawn,mut snapshot.bookings,mut sides[..extent],clip)
+    clipped_services(mut frame,day,now,phase,t,sky,fleet,drawn,mut snapshot.bookings,mut sides[..extent],clip,center)
     if join.weight!=0 {
         join_pixels(mut frame,view,join.weight)
         join_pixels(mut sides[..extent],snapshot.prior_sides[..extent],join.weight)
@@ -316,19 +321,22 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
     if beyond_plate(pan) && snapshot.south.current.len()==CROP_SIZE {
         world_view(mut view,frame,sides,mut snapshot.south,pan,conditions_light(t,sky))
         seen=district_view(mut view,mut pix,mut prev,mut tiles,mut snapshot,pan,conditions_light(t,sky),
-            points,count,DistrictClock{now:now,phase:phase},t,live.flights)
-    } else if snapshot.dense {
-        // Most pixels changed. Preserve glyph keys, avoid a full source
-        // scan and a second copy, then seed the cache again on settlement.
+            points,count,district,t,live.flights)
+    } else if snapshot.dense || rain.wet>0 || rain.light>0 {
+        // A wet margin needs the complete viewport, including its wing.
+        // Keep sparse projection here unless the exposure changed sharply.
         snapshot.aligned=false
-        snapshot.valid=false
-        if pan.x==0 && pan.y==0 {
+        if snapshot.dense {snapshot.valid=false}
+        if center {
             if count>0 {seen=airborne(mut frame,points,count,now,t.daylight)}
             let _=project(mut pix,frame,mut prev,mut tiles)
         } else {
             viewport(mut view,frame,sides,pan.x,pan.y)
             if count>0 {seen=aircraft_in_view(mut view,points,count,now,t.daylight,pan.x,pan.y)}
-            let _=project(mut pix,view,mut prev,mut tiles)
+            let spare=[0u64;1]
+            rain_view(mut view,mut spare[..0],rain,now)
+            if snapshot.dense {let _=project(mut pix,view,mut prev,mut tiles)}
+            else {let _=project_cached(mut pix,view,mut prev,mut tiles,mut snapshot,pan.x,pan.y)}
         }
     } else if aligned {
         if pan.x==0 && count>0 {seen=airborne(mut frame,points,count,now,t.daylight)}
@@ -341,7 +349,7 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
         if count>0 {seen=aircraft_in_view(mut view,points,count,now,t.daylight,pan.x,pan.y)}
         let _=project_cached(mut pix,view,mut prev,mut tiles,mut snapshot,pan.x,pan.y)
     }
-    foreground_join(mut pix,mut prev,mut tiles,now,phase,t,pan.x,pan.y,sky,join)
+    scheduled_foreground(mut pix,mut prev,mut tiles,now,phase,t,pan.x,pan.y,sky,join,mut snapshot.outings)
     if pan.north && pan.y<0 {northwalk_overlay(mut pix,mut prev,mut tiles,pan,now,phase,t,join)}
     rider_overlay(mut pix,mut prev,mut tiles,pan,now,t,coachview,rtc,join)
     seen

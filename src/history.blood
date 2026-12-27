@@ -37,10 +37,10 @@ struct Ledger {
     version:i32=1, epoch:i64=0, pan_x:i32=0,pan_y:i32=0
     observation:i64=0,direction:i32=0,knots:i32=0,clouds:i32=0,rain:bool=false,storm:bool=false
     guests:Vec<GuestMemory>,drivers:TrafficHistory,rooms:Vec<RoomReturn>,samples:Vec<Interval>
-    map_pan:Option<StoredPan>,north_pan:Option<StoredPan>
+    map_pan:Option<StoredPan>,north_pan:Option<StoredPan>,valley_pan:Option<StoredPan>
 }
 fn blank_ledger()->Ledger {
-    Ledger{map_pan:.None,north_pan:.None,guests:Vec.filled(0,GuestMemory{}),drivers:TrafficHistory{},rooms:Vec.filled(0,RoomReturn{}),samples:Vec.filled(0,Interval{})}
+    Ledger{map_pan:.None,north_pan:.None,valley_pan:.None,guests:Vec.filled(0,GuestMemory{}),drivers:TrafficHistory{},rooms:Vec.filled(0,RoomReturn{}),samples:Vec.filled(0,Interval{})}
 }
 fn valid_ledger(a:Ledger)->bool {
     if a.version!=1 || a.epoch<1577836800000 || a.epoch>4102444800000 {return false}
@@ -54,6 +54,13 @@ fn valid_ledger(a:Ledger)->bool {
             (p.x>= -198 && p.y>=0) || a.pan_x!=camera_x(p.x) || a.pan_y!=0 {return false}
         let fallback=restored_pan(a,true)
         let clipped=south_pan(p.x,p.y)
+        if fallback.x!=clipped.x || fallback.y!=clipped.y {return false}
+    }
+    if a.valley_pan is .Some(p) {
+        if p.x<PAN_WEST || p.x>PAN_FAR_EAST || p.y<PAN_NORTH || p.y>PAN_FAR_SOUTH ||
+            (p.x<=PAN_EAST && p.y<=PAN_SOUTH) {return false}
+        let fallback=restored_camera(a,true,true)
+        let clipped=north_pan(p.x,p.y)
         if fallback.x!=clipped.x || fallback.y!=clipped.y {return false}
     }
     if a.observation<0 || a.observation>a.epoch+30000 || a.knots<0 || a.knots>32 ||
@@ -130,8 +137,15 @@ fn restored_camera(a:Ledger,expanded:bool,north:bool)->Pan {
     north_pan(camera.x,camera.y)
 }
 
+fn survey_camera(a:Ledger,expanded:bool,north:bool,valley:bool)->Pan {
+    if !expanded || !north || !valley {return restored_camera(a,expanded,north)}
+    if a.valley_pan is .Some(p) {return valley_pan(p.x,p.y)}
+    let camera=restored_camera(a,true,true)
+    valley_pan(camera.x,camera.y)
+}
+
 fn camera_moved(a:Ledger,p:Pan)->bool {
-    let before=restored_camera(a,p.extended,p.north)
+    let before=survey_camera(a,p.extended,p.north,p.valley)
     p.x!=before.x || p.y!=before.y
 }
 
@@ -141,10 +155,17 @@ fn remember_pan(mut a:Ledger,p:Pan) {
     if !camera_moved(a,p) {return}
     a.map_pan=.None
     a.north_pan=.None
+    a.valley_pan=.None
     let x=p.x
     let y=p.y
-    if p.extended && p.north && (p.x< -198 || p.y<0) {
-        a.north_pan=.Some(StoredPan{x:p.x,y:p.y})
+    if p.extended && p.north && p.valley && beyond_survey(p) {
+        a.valley_pan=.Some(StoredPan{x:x,y:y})
+        let fallback=north_pan(x,y)
+        x=fallback.x
+        y=fallback.y
+    }
+    if p.extended && p.north && (x< -198 || y<0) {
+        a.north_pan=.Some(StoredPan{x:x,y:y})
         // Leave a usable position for both older v1 readers.
         let fallback=south_pan(x,y)
         x=fallback.x

@@ -13,6 +13,16 @@ The [first](https://www.openstreetmap.org/way/1418150323) and [second](https://w
 3. Fit a common even quartic to both profiles. The 1,314 distinct returns give 1,342 point-to-rib samples including overlap. The fitted height in metres is `24.737 − 15.128 s² − 3.369 s⁴`. The residual is about 0.17 m RMS. This models the top of the visible steel. The observed lower ends reach |s| ≈ 1.06, about 45.2 m apart. The nominal span alone would place them too far inward. The northwestern leg is partly hidden from the survey, so the model extends its curve symmetrically.
 4. Project with [the map calibration](../src/mapdata.blood) and lower screen y by 0.55 half-samples per metre of height. The resulting crown is at (590.786, −993.685) in world half-samples. The cabinet returns span roughly 12–18 m above ground. Its face fits about nine by four pixels at this angle. The [Blood model](../src/gateway.blood) groups the lamps into thin strokes with a narrow halo and uses two small stays.
 
+## Light on the boulevard
+
+With the v2 northern map, [the ground pass](../src/gatewayground.blood) casts shadows from both fitted ribs and the cabinet suspended 12–18 m above the road. It uses the [same sun and cloud attenuation as the aircraft](AIRPORT.md#aircraft-shadows). Each point starts at its ground position and moves opposite the sun in proportion to its height. Overlapping shadows darken the pavement only once. Long rays fade between 48 and 76 m of ground travel. The mask rejects roofs and walls at the receiving point. It cannot detect a building blocking the light along the ray.
+
+After dusk each of the four supports picks up a small pool of blue-white light in time with the existing sweep. Spill, shadow contrast and the distance fade are estimates. Cloud cover uses the airport observation as an approximation for the whole city. The selected sky drives the shadow while the two lighting clocks blend on release of the dial. A v1 map keeps the original arches without ground effects.
+
+For a comparison use `north_pan(-731,-1825)` on December 27, 2026 at 10:00, noon and 14:00 Pacific time. At `north_pan(-731,-2664)` the steel lies just below the display and the afternoon shadow can reach the bottom rows. Check the four pools at 22:00, then advance 15 seconds and rewind. Run `blood test --release --guard -k Gateway` for the surveyed profile, clipping, shadow, roof and pulse checks.
+
+Against the same build without the ground pass, the three STRAT proofs changed 370 pixels at noon, 239 at sunset and 280 at night. All changed pixels passed an independent check of the v2 roof mask. The other eight north proofs and all eleven v1 proofs were byte-identical. A private release replay matched 912 cold redraws, including clipped pans, a passing shadow with the arch offscreen, dawn, dusk, storms and 30 release frames. Over 10,000 draws per case on a shared Apple silicon Mac, the ground pass alone used 16.6 µs of process CPU per frame at noon and 8.2 µs at night.
+
 ## The west sidewalk
 
 The [city confirmed the photo platform was open on March 15, 2023](https://content.govdelivery.com/accounts/NVLASVEGAS/bulletins/34ef098). [Local reporting](https://www.reviewjournal.com/?p=2740931) puts it in a parking lot. The May 16, 2024 [USDA NAIP aerial survey](https://naip-usdaonline.hub.arcgis.com/) of tile `3611555SE` shows the approaches. The deck perimeter remains unverified in the imagery and mapped paths, so both photo stops in the scene use estimated sidewalk viewpoints.
@@ -27,7 +37,7 @@ For a replay use December 27, 2026 at 20:31:29 PST (`1798432289000` ms). Watch t
 
 The loader checks both 24-bit exposures over x = 284…306 and y = −502…−483 in source samples. The site fingerprint is `b5cf804ed789cdaa` on both reference northern cache versions. A missing, short or different site leaves the map untouched. The drawing runs after projection and before aircraft and pedestrians. It shares the city’s solar exposure and movement clock, including the half-second handoff when the dial is released. It needs no live feed or additional files.
 
-Run `blood test --release` and `--north-check` with the registered local maps. In `north-strat-*.ppm`, subtract 731 from screen x and 1825 from screen y to recover world half-samples. The arches alone change only x = 570…611 and y = −1000…−967. For the walkers, compare each pixel centre shifted 1.5 pixels toward the feet against the original and new west legs from the corner onward. Each difference was within 3 world half-samples of either line.
+Run `blood test --release` and `--north-check` with the registered local maps. In `north-strat-*.ppm`, subtract 731 from screen x and 1825 from screen y to recover world half-samples. Before the ground pass, the arches alone changed only x = 570…611 and y = −1000…−967. For the walkers, compare each pixel centre shifted 1.5 pixels toward the feet against the original and new west legs from the corner onward. Each difference was within 3 world half-samples of either line.
 
 | Against `8701e23` | Arches alone | Arches and walkers |
 | --- | ---: | ---: |

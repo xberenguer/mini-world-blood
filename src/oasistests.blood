@@ -1,0 +1,177 @@
+namespace projector
+
+test "Oasis observes all 48 published sessions and the previous evening after midnight" {
+    let opens=[17i32,14,14,14,14,17,17,14,14,14,14,14,17,17,17,17,17,14,14,17,17,17,17,17,
+        14,14,17,17,17,17,17,14,14,14,14,14,14,14,14,14,14,14,14,19,14,14,14,14]
+    let closes=[22i32,23,23,23,23,23,23,26,26,26,26,23,23,23,23,23,23,23,23,23,23,23,23,23,
+        23,23,23,23,23,23,23,26,26,26,26,26,26,26,26,26,26,26,26,25,26,26,23,23]
+    let clear=Conditions{}
+    let hours=0i32
+    for i in 0u64..48 {
+        let base=OASIS_START+i.to_i64()*86400000
+        let from=base+opens[i].to_i64()*3600000
+        let until=base+closes[i].to_i64()*3600000
+        let local=vegas_date(from)
+        assert local.offset== -480 && local.hour==opens[i]
+        assert !oasis_program(from-1,clear).doors && oasis_program(from,clear).ice
+        assert oasis_program(until-1,clear).doors && !oasis_program(until,clear).doors
+        assert oasis_program(until-1,clear).ice==(i!=43)
+        assert oasis_program(base+86400000,clear).doors==(closes[i]>24)
+        assert oasis_program(from+3600000,clear).skaters>0
+        hours+=closes[i]-opens[i]
+    }
+    assert hours==428
+    assert oasis_program(OASIS_START,clear).winter && oasis_program(OASIS_END-1,clear).winter
+    for at in [OASIS_START-1,OASIS_END,NEWYEAR_2027-365*86400000,NEWYEAR_2027+365*86400000] {
+        assert oasis_program(at,clear)==OasisProgram{}
+    }
+}
+
+test "Oasis has one opening switch and exactly twelve Tuesday screenings" {
+    let switch=OASIS_START+19*3600000
+    let sky=Conditions{}
+    assert !oasis_program(switch-1,sky).tree && oasis_program(switch,sky).tree
+    assert oasis_program(switch,sky).viewers==256
+    for i in 0i32..12 {
+        let state=oasis_program(switch-i.to_i64()*1000,sky)
+        assert state.countdown==(if i>10 {0} else {i})
+        assert oasis_program(switch+86400000-i.to_i64()*1000,sky).countdown==0
+    }
+    let count=0i32
+    for i in 0i64..48 {
+        for h in [17i64,20] {
+            let at=OASIS_START+i*86400000+h*3600000
+            let shows=vegas_date(at).weekday==2
+            assert !oasis_program(at-1,sky).movie
+            assert oasis_program(at,sky).movie==shows
+            assert oasis_program(at+5400000-1,sky).movie==shows
+            assert !oasis_program(at+5400000,sky).movie
+            if shows {count+=1}
+        }
+    }
+    assert count==12
+}
+
+test "Oasis clears the ice by 23:30, receives the fireworks audience and respects weather" {
+    let hour=NEWYEAR_2027
+    let sky=Conditions{}
+    assert oasis_program(hour-1800001,sky).ice
+    let stop=oasis_program(hour-1800000,sky)
+    assert stop.party && stop.doors && !stop.ice && stop.skaters==0 && stop.viewers==0
+    let peak=oasis_program(hour,sky)
+    assert peak.viewers==256 && peak.guests==256 && peak.party && !peak.ice
+    assert oasis_program(hour+479999,sky).viewers==256
+    assert oasis_program(hour+1500000,sky).viewers==0 && oasis_program(hour+1500000,sky).party
+    assert !oasis_program(hour+3600000,sky).party && oasis_program(hour+86400000,sky).ice
+    let at=hour-7200000
+    let wet=oasis_program(at,Conditions{rain:true})
+    assert wet.ice && wet.skaters>0 && wet.skaters<oasis_program(at,sky).skaters
+    assert wet==oasis_program(at,Conditions{wet:256,interpolated:true})
+    assert oasis_program(at,Conditions{at:at,speed:18,direction:90}).guests<oasis_program(at,sky).guests
+    assert oasis_program(at,Conditions{speed:18,direction:90})==oasis_program(at,sky)
+    let quiet=oasis_program(at,Conditions{storm:true})
+    assert quiet.doors && quiet.skaters==0 && quiet.guests==0
+}
+
+test "Oasis terrain registration, dry path and tangent glides stay inside their respective masks" {
+    assert oasis_stamp([],[])==0
+    let .None=oasis_model(0x4a44b2035c4c9a49u64) else {assert false;return}
+    let .Some(site)=oasis_model(0x4a44b2035c4c9a48u64) else {assert false;return}
+    let base=oasis_origin()
+    assert std.f64.abs(base.x-932.4062)<0.001 && std.f64.abs(base.y+462.0029)<0.001
+    let ice=0i32
+    let water=0i32
+    for i in 0u64..site.rink.parts.len() {
+        let kind=site.rink.parts[i]
+        let summer=site.pool.parts[i]
+        if kind==.Ice {
+            ice+=1
+            assert summer==.Stone
+        }
+        if kind==.Pool {water+=1}
+        assert (kind==.Pool)==(summer==.Pool)
+        if kind==.Outside {continue}
+        let x=i.to_i32()%OASIS_W
+        let y=i.to_i32()/OASIS_W
+        assert x>0 && x<OASIS_W-1 && y>0 && y<OASIS_H-1
+    }
+    assert ice>270 && ice<310 && water>500 && water<570
+    for small in [false,true] {
+        let period=if small {18400i64} else {25700}
+        for i in -330i64..331 {
+            let t=i*100
+            let q=oasis_lane(small,0,t)
+            let next=oasis_lane(small,0,t+100)
+            let wrap=oasis_lane(small,0,t+period)
+            let other=oasis_lane(small,1,t)
+            let u=next.x-q.x
+            let v=next.y-q.y
+            assert u*u+v*v>0.035 && u*u+v*v<0.066
+            assert (q.x-other.x)*(q.x-other.x)+(q.y-other.y)*(q.y-other.y)>48.0
+            assert q.x==wrap.x && q.y==wrap.y
+            assert oasis_surface(q.x,q.y,true)==.Ice
+            let w=oasis_walker(if small {1} else {0},t)
+            assert oasis_surface(w.0.x,w.0.y,true)==.Stone
+        }
+    }
+}
+
+test "Oasis projection and foreground restore the deck on four camera parities and two clipped edges" {
+    let .Some(deck)=oasis_model(0x4a44b2035c4c9a48u64) else {assert false;return}
+    let bg=0x281903u32
+    let view=Vec.filled(1280*832,bg)
+    let clean=Vec.filled(CROP_SIZE,bg)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let ref=Vec.filled(deck.rink.parts.len(),0u32)
+    let at=1798428600000i64
+    for off in [Pan{},north_pan(-1540,-3212),north_pan(0,0),valley_pan(4195,3805)] {
+        assert !oasis_visible(off)
+    }
+    for i in 0i32..11 {
+        let p=if i==9 {north_pan(-1668,-2055)} else if i==10 {north_pan(946,-414)}
+            else {north_pan(-732+i%2,-1826+i/2%2)}
+        let now=if i==6 {NEWYEAR_2027} else if i==7 {OASIS_START+68392000}
+            else if i==8 {OASIS_END} else {at}
+        let clock=DistrictClock{now:now,phase:if i==4 || i==5 {at+5511} else {now}}
+        let join=if i==4 {MotionJoin{outgoing:at,weight:256}} else {MotionJoin{}}
+        let marks=[0u64;832]
+        let rows=[0u64;238]
+        assert oasis_visible(p)
+        oasis_ground(mut view,mut marks,deck,p,now,0)
+        let ground=0i32
+        for v in view {if v!=bg {ground+=1}}
+        if i<9 {assert ground>=300 && ground<700}
+        clear_district(mut view,clean,marks,mut rows,p)
+        for v in view {assert v==bg}
+        let bits=0u64
+        for key in mut keys {key=1}
+        clear_damage(mut keys)
+        oasis_foreground(mut pix,mut keys,mut bits,deck,p,clock,0,join)
+        let changed=0i32
+        let count=0i32
+        let ink=[0u64;238]
+        foreground_rows(mut ink,keys)
+        for j in 0u64..ref.len() {
+            let x=OASIS_X+j.to_i32()%OASIS_W-p.x
+            let y=OASIS_Y+j.to_i32()/OASIS_W-p.y
+            if x<0 || x>=2560 || y<0 || y>=1664 {continue}
+            let k=(2560*y+x).to_u64()
+            if i==0 {ref[j]=pix[k]}
+            if ref[j]!=pix[k] {changed+=1}
+            if pix[k]==0 {continue}
+            count+=1
+            let row=(y+1)/7
+            let col=x/5
+            assert deck.rink.parts[j]!=.Outside
+            assert keys[(row*512+col).to_u64()]==0
+            assert (ink[row.to_u64()]&(1u64<<(col/8).to_u64()))!=0
+            assert (bits&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            pix[k]=0
+        }
+        if i>=5 && i<=8 {assert changed>18} else {assert changed==0}
+        assert count>0 && count<2000
+        for color in pix {assert color==0}
+    }
+}

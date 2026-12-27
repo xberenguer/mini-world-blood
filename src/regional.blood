@@ -4,11 +4,12 @@ namespace projector
 // short movements readable while the dial accelerates. The two agree
 // outside a hold and its half-second release.
 @derive(Copy)
-struct DistrictClock {now:i64,phase:i64,sun:Option<AircraftSun>=.None}
+struct DistrictClock {now:i64,phase:i64,sun:Option<AircraftSun>=.None,rain:Rain=Rain{},terminal:TerminalFeed=TerminalFeed{},sky:Conditions=Conditions{}}
 
 struct DistrictPlanes {
     service:ServiceScene=ServiceScene{}
     buses:TerminalScene=TerminalScene{}
+    calls:CallDeck=CallDeck{}
     // Up to 128 surveyed stands followed by 48 moving aircraft.
     jets:[RampJet;176]=[RampJet{};176],size:u64=0
 }
@@ -32,28 +33,35 @@ fn district_layer(mut view:[u32],mut marks:[u64],mut batch:DistrictPlanes,pan:Pa
         clock:DistrictClock,t:VegasTime,points:[Plane],count:i32,flights:FlightPool,
         gates:GateMap,route:[u32])->i32 {
     let panels=landmark_panels()
-    cached_district_layer(mut view,mut marks,mut batch,pan,clock,t,points,count,flights,gates,route,.None,mut panels)
+    let empty=Vec.filled(0,SouthBook{})
+    cached_district_layer(mut view,mut marks,mut batch,pan,clock,t,points,count,flights,gates,route,.None,mut panels,mut empty[..])
 }
 
 fn cached_district_layer(mut view:[u32],mut marks:[u64],mut batch:DistrictPlanes,pan:Pan,
         clock:DistrictClock,t:VegasTime,points:[Plane],count:i32,flights:FlightPool,
-        gates:GateMap,route:[u32],terminal:Option<Vec<u32>>,mut panels:LandmarkPanels)->i32 {
+        gates:GateMap,route:[u32],terminal:Option<Vec<u32>>,mut panels:LandmarkPanels,mut roads:[SouthBook])->i32 {
     let phase=clock.phase
     stadium_lots(mut view,pan,clock.now,phase,t,mut marks)
+    valley_landmark_marks(mut marks,pan,clock.now)
     cached_landmarks(mut view,pan,clock.now,t,mut panels)
     marquee_draw(mut view,pan,phase,t.daylight,mut marks)
     // All three garage approaches are west of the far-camera boundary.
     arena_overlay(mut view,pan,clock.now,phase,t.daylight)
     // The original I-15 tickets cross the join on surveyed maps. The
     // district already blends both complete phases, so draw once per pass.
-    let through=route.len()==1408 && route[0]!=0
-    if through {southern_flow(mut view,route,pan,phase,t.daylight,MotionJoin{},mut marks)}
-    let _=south_driving(mut view,pan,clock.now,phase,t,south_event(clock.now),mut marks,through)
-    if terminal is .Some(roads) {terminal_scene(mut view,pan,phase,t.daylight,roads,mut marks,mut batch.buses)}
+    let through=i15_route_rows(route)!=0
+    if through {freeway_layer(mut view,route,pan,phase,t.daylight,MotionJoin{},mut batch.calls,mut marks)}
+    else {batch.calls.size=0}
+    let _=scheduled_driving(mut view,pan,clock.now,phase,t,south_event(clock.now),mut marks,through,mut roads)
+    if terminal is .Some(driveways) {
+        if phase==clock.now && clock.terminal.changed!=0 {
+            terminal_observed(mut view,pan,phase,t.daylight,driveways,mut marks,mut batch.buses,clock.terminal)
+        } else {terminal_scene(mut view,pan,phase,t.daylight,driveways,mut marks,mut batch.buses)}
+    }
     if gates.size>0 {approach_lights(mut view,pan,phase,t.daylight,mut marks)}
     let sun=clock.sun ?? air_sun(t,t.sunlight)
     let parked=gate_scene(mut view,gates,points,count,phase,t,pan,mut marks,mut batch.jets[..128],mut batch.service,sun)
-    batch.size=parked+lit_turns(mut batch.jets[parked..parked+48],points,count,phase,pan.x,pan.y,flights,gates.size>0,sun)
+    batch.size=parked+camera_turns(mut batch.jets[parked..parked+48],points,count,phase,pan,flights,gates.size>0,sun)
     paint_apron(mut view,batch.jets[parked..batch.size],phase,t.daylight,flights.stamp>0,mut marks)
 }
 
@@ -65,6 +73,12 @@ priv fn fade_jet(mut jet:RampJet,weight:u32,shade:u32) {
 }
 fn district_details(mut pix:[u32],mut prev:[u64],mut tiles:u64,day:i32,
         mut prior:DistrictPlanes,mut current:DistrictPlanes,weight:u32) {
+    let empty=Vec.filled(0,StandStamp{})
+    held_details(mut pix,mut prev,mut tiles,day,mut prior,mut current,weight,false,mut empty)
+}
+fn held_details(mut pix:[u32],mut prev:[u64],mut tiles:u64,day:i32,
+        mut prior:DistrictPlanes,mut current:DistrictPlanes,weight:u32,held:bool,mut stands:Vec<StandStamp>) {
+    call_roofs(mut pix,mut prev,mut tiles,prior.calls,current.calls,day,weight)
     if weight!=0 {
         let shared=[false;176]
         let fixed=[false;176]
@@ -96,10 +110,10 @@ fn district_details(mut pix:[u32],mut prev:[u64],mut tiles:u64,day:i32,
     for j in prior.jets[..prior.size] {paint_air_shadow(mut pix,mut prev,mut tiles,j.p,j.shade)}
     for j in current.jets[..current.size] {paint_air_shadow(mut pix,mut prev,mut tiles,j.p,j.shade)}
     for j in prior.jets[..prior.size] {airframe_detail(mut pix,mut prev,mut tiles,j,day)}
-    for j in current.jets[..current.size] {airframe_detail(mut pix,mut prev,mut tiles,j,day)}
+    current_details(mut pix,mut prev,mut tiles,current.jets[..current.size],day,held && weight==0,mut stands)
 }
 
 priv fn same_outline(a:RampJet,b:RampJet)->bool {
-    a.x==b.x && a.y==b.y && a.style==b.style && a.p.track==b.p.track &&
+    a.x==b.x && a.y==b.y && a.style==b.style && a.detail==b.detail && a.p.track==b.p.track &&
         a.p.model==b.p.model && a.p.opacity==b.p.opacity && a.p.speed==b.p.speed
 }

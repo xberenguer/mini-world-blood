@@ -1,0 +1,199 @@
+namespace projector
+
+// Fine strokes survive the projection to 5 by 7 cells. One word per
+// touched display pixel packs the alpha, ink and two local coordinates.
+// Build once on first visit. The geometry is independent of the camera,
+// the clock and the availability of fixture data.
+const BOWL_WELD:u32=0
+const BOWL_SHEEN:u32=1
+const BOWL_CABLE:u32=2
+const BOWL_CURB:u32=3
+const BOWL_RIB:u32=4
+const BOWL_EDGE:u32=5
+const BOWL_SHADE:u32=6
+const BOWL_TRIM:u32=7
+const BOWL_LOUVRE:u32=8
+const BOWL_WARM:u32=9
+const BOWL_COOL:u32=10
+const BOWL_REFLECTION:u32=11
+const BOWL_SUITE:u32=12
+
+priv fn stadium_ink(ink:u32,alpha:f64)->u32 {
+    let n=std.f64.clamp(alpha,0.0,255.0).to_u32()
+    if n<9 {0u32} else {(n<<24)|(ink<<16)}
+}
+
+priv fn stadium_seam(p:StadiumRoofPoint)->u32 {
+    // Convert the squared radial distance into approximate display
+    // pixels at the lip. Shadow the inside of the raised metal collar.
+    let lip=31.0*(p.r-1.0)
+    if std.f64.abs(lip)<0.72 {return stadium_ink(BOWL_CURB,172.0-175.0*std.f64.abs(lip))}
+    if lip<0.0 {
+        if lip> -2.1 {return stadium_ink(BOWL_WELD,152.0+66.0*lip)}
+        let joint=std.f64.abs(p.v)-38.5
+        if std.f64.abs(joint)<1.36 {return stadium_ink(BOWL_CABLE,180.0-102.0*std.f64.abs(joint))}
+        if joint>1.36 && joint<3.5 {return stadium_ink(BOWL_WELD,148.0-37.0*joint)}
+        let strip=stadium_pillow(p.u)
+        let weld=2.333-std.f64.abs(strip)
+        if weld<1.0 {return stadium_ink(BOWL_WELD,96.0-87.0*weld)}
+        if strip>0.0 {return stadium_ink(BOWL_SHEEN,62.0*strip)}
+        return 0
+    }
+    if lip<2.05 {return stadium_ink(BOWL_SHADE,145.0-64.0*lip)}
+
+    // Taper the opaque metal seams toward the opening.
+    let radius=p.u*p.u/15725.16+p.v*p.v/22111.69
+    let rim=std.f64.abs(radius-0.96)
+    if rim<0.023 {return stadium_ink(BOWL_EDGE,122.0-4200.0*rim)}
+    if radius>0.96 {return 0}
+    let t=22.0*std.f64.atan2(0.843*p.v,p.u)
+    let rib=std.f64.abs(t-std.f64.round(t))
+    if rib<0.16 {return stadium_ink(BOWL_RIB,55.0-280.0*rib)}
+    0
+}
+
+priv fn stadium_glazing(x:f64,y:f64,c:StadiumColumn,bands:(f64,f64))->u32 {
+    let h=stadium_wall_height(c,y)
+    let scale=(c.sill-c.lip)/80.0
+    let high=(h-bands.0)*scale
+    let low=(h-bands.1)*scale
+    let ribbon=std.f64.min(std.f64.abs(high),std.f64.abs(low))
+    if ribbon<1.18 {return stadium_ink(BOWL_TRIM,330.0-265.0*ribbon)}
+    if (high<0.0 && high> -2.4) || (low<0.0 && low> -2.4) {
+        return stadium_ink(BOWL_SHADE,112.0-41.0*ribbon)
+    }
+    if h<0.0 {return 0}
+    let d=2.0*(y-c.lip)
+    if d<1.05 {return stadium_ink(BOWL_EDGE,185.0-142.0*d)}
+    if d<2.0 {return stadium_ink(BOWL_SHADE,144.0-63.0*d)}
+
+    // The south end of the playing surface lies under this span.
+    // Darken the field tray recess and the lintel above it.
+    if x>=1270.0 && x<1296.5 && h<23.0 {
+        if h>17.0 {return stadium_ink(BOWL_EDGE,115.0)}
+        return stadium_ink(BOWL_SHADE,203.0)
+    }
+
+    // Follow the outward lean of the vertical frames. Above the
+    // west entrance the silver fins fill the fold in the ribbon.
+    let across=(x-1266.054)/(0.91+h*0.0005625)
+    let panel=across/2.18
+    let mullion=std.f64.abs(panel-std.f64.round(panel))
+    if mullion<0.16 {return stadium_ink(BOWL_SHADE,186.0-890.0*mullion)}
+    if std.f64.abs(x-1236.5)<13.0 && high>1.0 {
+        let fin=2.0*panel
+        return stadium_ink(BOWL_LOUVRE,147.0-295.0*std.f64.abs(fin-std.f64.round(fin)))
+    }
+    if h<40.0 && (std.f64.abs(x-1237.0)<11.0 || (x>=1297.0 && x<1308.0)) {
+        if h<6.0 {return stadium_ink(BOWL_SHADE,145.0)}
+        let bay=std.f64.floor(panel+72.0).to_i32()
+        return stadium_ink(if bay%3==0 {BOWL_WARM} else {BOWL_COOL},106.0+88.0*mullion)
+    }
+    // A narrow return of the upper strip falls across the next few
+    // metres of tinted glass. Recess lighting follows the gate ramp.
+    if high< -1.0 && low>1.0 {
+        if x>=1268.5 && x<1279.5 && h>=49.0 && h<76.0 && mullion>0.21 {
+            return stadium_ink(BOWL_SUITE,77.0+78.0*mullion)
+        }
+        let light=std.f64.max(0.0,1.0+(high+2.4)/7.0)
+        return stadium_ink(BOWL_REFLECTION,(167.0-226.0*mullion)*(0.24+0.76*light))
+    }
+    if mullion<0.27 {return stadium_ink(BOWL_RIB,66.0)}
+    0
+}
+
+priv fn stadium_trim(mut trim:Vec<u32>,mut starts:[u16]) {
+    // Emit in scanline order for sequential writes. Keep the column
+    // geometry on the stack while building the patch. All 192 × 190
+    // pixels would fit in a 16-bit offset. The final entry is a sentinel.
+    let edge=[(0i32,0i32);96]
+    let columns=[stadium_column(1217.75);192]
+    let ribbons=[stadium_bands(1217.75);192]
+    for i in 0u64..192 {
+        let u=1217.75+i.to_f64()*0.5
+        if i<96 {edge[i]=stadium_bounds(1218+i.to_i32())}
+        columns[i]=stadium_column(u)
+        ribbons[i]=stadium_bands(u)
+    }
+    for y in 0i32..190 {
+        starts[y.to_u64()]=trim.len().to_u16()
+        let v=1142.75+y.to_f64()*0.5
+        for i in 0u64..192 {
+            let b=edge[i/2]
+            if 1143+y/2<b.0 || 1143+y/2>b.1 {continue}
+            let u=1217.75+i.to_f64()*0.5
+            let c=columns[i]
+            let ink=if v<c.lip {stadium_seam(stadium_surface(u,v))} else {stadium_glazing(u,v,c,ribbons[i])}
+            if ink!=0 {trim.push(ink|(y.to_u32()<<8)|i.to_u32())}
+        }
+    }
+    starts[190]=trim.len().to_u16()
+}
+
+priv fn stadium_palette(sky:SkyBands,gates:u32)->[u32;13] {
+    [
+        sun_pixel(0x3a5567,0x0a172c,sky),sun_pixel(0xffffff,0x7791af,sky),
+        sun_pixel(0xffffff,0xa1b6cd,sky),sun_pixel(0xeff6fa,0x7990ac,sky),
+        sun_pixel(0x939cab,0x425675,sky),sun_pixel(0xc5cbd0,0x7d93ae,sky),
+        sun_pixel(0x030711,0x02050a,sky),sun_pixel(0xdce3e7,0xf9fdff,sky),
+        sun_pixel(0xb6c4cf,0x6e859d,sky),
+        sun_pixel(0xbda189,twilight(0xffd693,0x845e41,gates),sky),
+        sun_pixel(0x92a6b5,twilight(0xc7e7fa,0x426888,gates),sky),
+        sun_pixel(0x91a6b9,0x829dc2,sky),
+        sun_pixel(0x887366,twilight(0xffc98a,0x263556,gates),sky)
+    ]
+}
+
+fn stadium_details(mut pix:[u32],mut prev:[u64],mut tiles:u64,pan:Pan,level:i32,mut panels:LandmarkPanels) {
+    if !beyond_plate(pan) || pan.x>2627 || pan.x< -123 || pan.y<623 {return}
+    if pix.len()!=2560*1664 || prev.len()<512*238 {return}
+    if panels.trim.len()==0 {stadium_trim(mut panels.trim,mut panels.trim_start)}
+    let ink=stadium_palette(sky_bands(level),panels.state.gates.to_u32())
+    // Invalidate each covered glyph once. The 192 by 190 pixel patch
+    // spans at most 40 columns and 28 rows including partial cells.
+    let left=2436-pan.x
+    let top=2286-pan.y
+    let first=std.num.max(0,left/5)
+    let start=std.num.max(0,(top+1)/7)
+    let full=left>=0 && left<=2560-192 && top>=0 && top<=1664-190
+    // All 35 possible origins within a glyph. Only a full patch
+    // may reuse the relative marks left by a previous projection.
+    let phase=left%5+5*((top+1)%7)
+    if full && panels.trim_phase==phase {
+        // Whole-glyph translations preserve all relative damage bits.
+        let base=(top*2560+left).to_u64()
+        for word in panels.trim {
+            let k=base+((word&255)+((word>>8)&255)*2560).to_u64()
+            pix[k]=twilight(ink[((word>>16)&255).to_u64()],pix[k],word>>24)
+        }
+    } else {
+        panels.trim_phase=if full {phase} else { -1}
+        panels.trim_rows=[0u64;28]
+        for line in std.num.max(0,-top)..std.num.min(190,1664-top) {
+            let y=line+top
+            let r=((y+1)/7-start).to_u64()
+            let a=panels.trim_start[line.to_u64()].to_u64()
+            let b=panels.trim_start[line.to_u64()+1].to_u64()
+            let bits=panels.trim_rows[r]
+            for word in panels.trim[a..b] {
+                let x=(word&255).to_i32()+left
+                if x<0 {continue}
+                if x>=2560 {break}
+                let k=(y*2560+x).to_u64()
+                pix[k]=twilight(ink[((word>>16)&255).to_u64()],pix[k],word>>24)
+                bits=bits|(1u64<<(x/5-first).to_u64())
+            }
+            panels.trim_rows[r]=bits
+        }
+    }
+    for i in 0u64..panels.trim_rows.len() {
+        let bits=panels.trim_rows[i]
+        let row=start+i.to_i32()
+        while bits!=0 {
+            let col=first+std.u64.trailing_zeros(bits).to_i32()
+            bits=bits&(bits-1)
+            mark_foreground(mut prev,col,row)
+            tiles=tiles|(1u64<<(8*(row/34)+col/64).to_u64())
+        }
+    }
+}

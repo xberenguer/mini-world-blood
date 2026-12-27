@@ -1,0 +1,99 @@
+namespace projector
+
+// All calendar decisions use the selected Las Vegas date. Demand runs
+// from 0 to 256 and describes the visible approaches, never ticket sales.
+@derive(Copy,Eq)
+struct PointDemand {
+    hoops:i32=0,circuit:i32=0,showroom:i32=0
+    arrivals:i32=0,departures:i32=0
+}
+
+fn point_shows(t:VegasTime)->bool {
+    if t.year==2026 {return t.month==12 && (t.day==26 || t.day==27)}
+    if t.year!=2027 || t.month!=1 {return false}
+    let d=t.day
+    (d>=8 && d<=10) || (d>=12 && d<=17) || (d>=19 && d<=24) ||
+        (d>=26 && d<=27) || (d>=29 && d<=30)
+}
+
+// First tip, game count and published end of the game block in local
+// minutes. Sport Tours lists games two hours apart on all three dates.
+fn point_games(t:VegasTime)->(i32,i32,i32) {
+    if t.year==2026 && t.month==12 {
+        if t.day==28 {return (720,4,1230)}
+        if t.day==29 {return (600,6,1320)}
+        if t.day==30 {return (840,3,1200)}
+    }
+    (0,0,0)
+}
+
+priv fn point_peak(s:i32,centre:i32,before:i32,after:i32)->i32 {
+    if s<centre {lamp_fade(s-centre+before,before)}
+    else {lamp_fade(centre+after-s,after)}
+}
+
+fn point_demand(t:VegasTime)->PointDemand {
+    let d=PointDemand{}
+    let s=t.hour*3600+t.minute*60+t.second
+    let games=point_games(t)
+    if games.1!=0 {
+        let first=games.0*60
+        let finish=games.2*60
+        d.hoops=std.num.min(lamp_fade(s-first+3600,3300),lamp_fade(finish+3000-s,3300))
+        for g in 0i32..games.1 {
+            let tip=first+7200*g
+            let leave=if g+1==games.1 {finish+600} else {tip+6300}
+            let enter=point_peak(s,tip-1080,2520,1980)
+            let exit=point_peak(s,leave,1500,2400)
+            d.arrivals+=if g==0 {enter*7/8} else {enter*2/3}
+            d.departures+=if g+1==games.1 {exit*7/8} else {exit*5/8}
+        }
+    }
+    if t.year==2027 && t.month==1 && t.day>=12 && t.day<=16 {
+        // Silver Dollar Circuit. Tuesday's doors and finish are posted.
+        // All five days start at 08:00. Saturday has a 07:30 warmup.
+        // The later showbills give an order of classes without a finish.
+        let first=t.day==12
+        let start=if first {25200i32} else if t.day==16 {27000} else {28800}
+        let leave=if first {69000i32} else {61200}
+        let drain=if first {3000i32} else {9000}
+        let filled=lamp_fade(s-start+3000,4200)
+        d.circuit=std.num.min(filled,lamp_fade(leave+drain-s,drain*2))
+        d.arrivals=point_peak(s,start-360,2640,3540)*3/5
+        if t.day!=16 {
+            let ring=if t.day==14 {32400i32} else {36000}
+            d.arrivals+=point_peak(s,ring-1080,1680,1500)/4
+        }
+        d.departures=point_peak(s,leave,drain,drain)*5/9
+    }
+    if point_shows(t) {
+        // The smaller showroom's 19:00 curtain is published. The
+        // 90-minute performance and exit interval are estimates.
+        d.showroom=std.num.min(lamp_fade(s-65100,3300),lamp_fade(76200-s,2400))
+        d.arrivals+=point_peak(s,66900,1800,1920)*3/8
+        d.departures+=point_peak(s,74280,1080,1920)*3/8
+    }
+    d
+}
+
+@derive(Copy,Eq)
+struct PointFlow {lot:i32,deck:i32,enter:i32,leave:i32,valet:i32}
+
+fn point_flow(t:VegasTime,weather:Conditions)->PointFlow {
+    let d=point_demand(t)
+    let s=t.hour*3600+t.minute*60+t.second
+    // A continuous overnight trough and a modest dinner rise survive
+    // quiet dates. More cover at the front door during bad weather.
+    let active=256-lamp_fade(s,12600)+lamp_fade(s-19800,17400)
+    let dinner=point_peak(s,67200,10500,13800)
+    let busy=active/4+dinner/10
+    let parked=d.hoops/3+d.circuit/4+d.showroom/6
+    let wet=std.num.clamp(weather.wet,0,256)
+    let lot=std.num.clamp(45+busy+parked-wet/8,0,256)
+    let deck=std.num.clamp(12+busy/2+parked-wet/9,0,256)
+    let walk=if weather.storm_light>0 {110i32} else {256-wet/3}
+    let enter=std.num.min(256,12+busy/2+d.arrivals)*walk/256
+    let leave=std.num.min(256,12+busy/2+d.departures)*walk/256
+    let valet=std.num.min(256,58+busy+wet/4+(d.arrivals+d.departures)*3/5)
+    PointFlow{lot:lot,deck:deck,enter:enter,leave:leave,valet:valet}
+}

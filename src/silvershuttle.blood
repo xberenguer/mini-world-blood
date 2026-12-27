@@ -1,0 +1,82 @@
+namespace projector
+
+// Restricted to the resort's own one-way loop on OSM ways 643220991
+// and 1420110074. Metres along road, east, north. The join at 139.8 m
+// passes the front doors after stop 117 under the porte-cochère.
+fn silver_drive(d:f64)->MapPin {
+    // Fillet the 119° meeting of the two one-way surveys with a
+    // 4.5 m turn. Tangent points are 7.66 m along each leg. Match
+    // each straight's speed at entry and exit with a cubic time law.
+    if d>=132.162632 && d<=147.382744 {
+        let u=(d-132.162632)/15.220112
+        let v=1.0-u
+        let phase=u+u*v*(0.631403*v-0.643155*u)
+        let angle=1.37499059+2.07923433*phase
+        return MapPin{x: -30.262323+4.5*std.f64.cos(angle),
+            y: -43.204229+4.5*std.f64.sin(angle)}
+    }
+    let road=[0.0f64,-1.9,-152.1, 5.9,0.1,-146.5, 34.4,8.9,-119.5,
+        45.2,11.5,-108.9, 56.4,12.7,-97.8, 69.1,11.1,-85.2, 80.6,6.0,-74.9,
+        94.6,-2.3,-63.6, 107.0,-10.6,-54.4, 127.5,-24.8,-39.7, 139.8,-36.9,-37.3,
+        150.1,-33.7,-47.2, 170.3,-19.7,-61.6, 184.1,-9.7,-71.1, 196.6,-3.0,-81.6,
+        209.1,0.3,-93.8, 222.3,0.1,-106.9, 241.0,-4.4,-125.1, 260.3,-10.6,-143.4,
+        267.6,-12.9,-150.3, 274.8,-15.2,-157.2]
+    let i=0u64
+    while i+6<road.len() && road[i+3]<d {i+=3}
+    let t=std.f64.clamp((d-road[i])/(road[i+3]-road[i]),0.0,1.0)
+    MapPin{x:road[i+1]+t*(road[i+4]-road[i+1]),
+        y:road[i+2]+t*(road[i+5]-road[i+2])}
+}
+
+@derive(Copy)
+struct SilverTransfer {distance:f64=0.0,inbound:bool=false,amount:i32=0}
+
+// Scheduled front-door times use the selected clock, including when
+// the dial is held. Actual bookings and en-route vehicles are unknown.
+fn silver_transfer(t:VegasTime,now:i64)->SilverTransfer {
+    if t.hour<7 || t.hour>21 || t.hour==13 || t.hour==17 {return SilverTransfer{}}
+    let ms=t.minute*60000+t.second*1000+((now%1000+1000)%1000).to_i32()
+    let inbound=ms>=1800000
+    let age=if inbound {2700000-ms} else {ms-900000}
+    if age<0 || age>53000 {return SilverTransfer{}}
+    let seconds=age.to_f64()*0.001
+    let distance=if seconds<5.0 {seconds*seconds*0.34} else {(seconds-2.5)*3.4}
+    let d=if inbound {117.0-distance} else {117.0+distance}
+    let edge=std.f64.min(d,274.8-d)
+    if edge<=0.0 {return SilverTransfer{}}
+    SilverTransfer{distance:d,inbound:inbound,amount:lamp_fade((edge*1000.0).to_i32(),8000)}
+}
+
+// Covered pavement, roofs and walls always occlude the shuttle.
+priv fn silver_shuttle(mut pix:[u32],mut keys:[u64],mut tiles:u64,
+        site:SilverSite,p:Pan,t:VegasTime,now:i64,level:i32,wet:i32) {
+    let car=silver_transfer(t,now)
+    if car.amount==0 {return}
+    let power=car.amount
+    let body=sun_pixel(0xfff8ef,0xc7d0db,sky_bands(level))
+    let dusk=256-std.num.clamp(level/256,0,256)
+    for j in 2i32..=5 {
+        let q=silver_drive(car.distance+j.to_f64())
+        let a=power*(6-j)*(60+dusk*3/4)/1024
+        silver_mark(mut pix,mut keys,mut tiles,site,p,silver_point(q.x,q.y,0.05),.Empty,0xffd788,a)
+    }
+    // Trace the bend along the surveyed drive. The operator lists a
+    // four-passenger limit, so the vehicle is car-sized.
+    for k in -2i32..=2 {
+        let q=silver_drive(car.distance+k.to_f64()*0.91)
+        let top=silver_point(q.x,q.y,1.6)
+        let color=if k==1 {0x344862u32} else {body}
+        silver_mark(mut pix,mut keys,mut tiles,site,p,silver_point(q.x,q.y,0.0),.Empty,0x151225,power)
+        silver_mark(mut pix,mut keys,mut tiles,site,p,top,.Empty,color,power)
+        if k==0 {silver_pin(mut pix,mut keys,mut tiles,site,p,top,.Empty,0xfaf6ee,power)}
+        if std.i32.abs(k)==2 {
+            let light=if k==2 {0xffecb4u32} else {0xff4536}
+            let at=silver_point(q.x,q.y,0.8)
+            silver_pin(mut pix,mut keys,mut tiles,site,p,at,.Empty,light,power)
+            if wet>0 {
+                let m=MapPin{x:at.x,y:at.y+1.0}
+                silver_mark(mut pix,mut keys,mut tiles,site,p,m,.Empty,light,power*wet/516)
+            }
+        }
+    }
+}

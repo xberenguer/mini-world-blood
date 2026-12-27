@@ -57,6 +57,8 @@ fn apron_position(path:[RampKnot],sec:f64,back:bool,stopped:f64)->Plane {
 // shifts liftoff and the overnight demand calculation by the same delay.
 const KLAS_TOUCHDOWN:i32=17
 const KLAS_LIFTOFF:i32=2159
+const KLAS_WEST_EXIT:i32=2209
+const KLAS_TURN_MS:i64=2400000
 
 // The model uses a single grade below both pavements. Taper visual
 // lift continuously to zero at contact so the silhouette and shadow
@@ -149,7 +151,7 @@ fn depart_jet(s:f64)->Plane {
         knot(2059,2568,-282,0,0),knot(2068,2568,-282,0,0),
         knot(2079,2584,-309,9,-41),knot(2082,2585,-321,0,-42),
         knot(2094,2585,-374,0,-26),knot(2109,2561,-398,-26,0),
-        knot(2117,2548,-398,0,0),knot(KLAS_LIFTOFF,918,-400,-776,-1),knot(2209,-3580,-405,-1020,-1)
+        knot(2117,2548,-398,0,0),knot(KLAS_LIFTOFF,918,-400,-776,-1),knot(KLAS_WEST_EXIT,-3580,-405,-1020,-1)
     ],s,false,if s<2094.0 {132.0} else {270.0})
     departure_lift(mut p,s-KLAS_LIFTOFF.to_f64())
     p
@@ -169,28 +171,42 @@ struct GateTurn {
 }
 
 fn gate_turn(slot:i32,now:i64)->GateTurn {
+    mapped_turn(slot,now,Pan{})
+}
+
+fn mapped_turn(slot:i32,now:i64,pan:Pan)->GateTurn {
     if slot<0 || slot>3 {return GateTurn{}}
     // Forty minutes per stand, staggered by ten. Use elapsed time
     // across daylight-saving changes, and thin the overnight bank.
     let anchor=1798315200000i64+600000*slot.to_i64()
-    let age=((now-anchor)%2400000+2400000)%2400000
+    let age=((now-anchor)%KLAS_TURN_MS+KLAS_TURN_MS)%KLAS_TURN_MS
     let turn=GateTurn{start:now-age,slot:slot}
     let plan=departure_plan(slot,turn.start)
-    let end=if plan.north {NORTH_EXIT+plan.delay} else {2209i32}
+    let north_end=if pan.north {NORTH_SURVEY_EXIT} else {NORTH_EXIT}
+    let end=if plan.north {north_end+plan.delay} else {KLAS_WEST_EXIT}
     if age>=end.to_i64()*1000 || !plan.booked {return turn}
     let sec=age.to_f64()/1000.0
     let push=if slot==3 {1766.0} else {1660.0}
-    let dock=[220i32,234,218,316]
-    // The longer inbound path uses some time at the stand. Outbound
-    // travel gets its own clock, independent of overnight gaps.
-    let incoming=if slot==0 {sec} else {sec-A5_DELAY}
-    if incoming<156.0 {
-        turn.plane=if slot==0 {land_jet(sec)} else {parallel_arrival(sec)}
-        let exit=if slot==0 {56.0} else {42.0}
-        turn.phase=if !turn.plane.ground {TurnPhase.Approach} else if sec<exit {TurnPhase.Landing} else {TurnPhase.TaxiIn}
-    } else if sec<push {
-        turn.plane=gate_in(slot,incoming)
-        turn.phase=if incoming<dock[slot.to_u64()].to_f64() {TurnPhase.TaxiIn} else {TurnPhase.Gate}
+    if sec<push {
+        // Extra inbound time shortens the stay at the stand. After
+        // the slowest trip docks, all three paths are identical.
+        let dock=[220i32,234,218,316][slot.to_u64()].to_f64()
+        if sec>=dock+M_DELAY {
+            turn.plane=gate_in(slot,dock)
+            turn.phase=TurnPhase.Gate
+            return turn
+        }
+        let runway=arrival_runway(slot,turn.start,pan.valley)
+        let delay=match runway {.R26=>0.0,.L26=>A5_DELAY,.L01=>M_DELAY}
+        let incoming=sec-delay
+        if incoming<156.0 {
+            turn.plane=match runway {.R26=>land_jet(sec),.L26=>parallel_arrival(sec),.L01=>south_arrival(sec)}
+            let exit=match runway {.R26=>56.0,.L26=>42.0,.L01=>57.0}
+            turn.phase=if !turn.plane.ground {TurnPhase.Approach} else if sec<exit {TurnPhase.Landing} else {TurnPhase.TaxiIn}
+        } else {
+            turn.plane=gate_in(slot,incoming)
+            turn.phase=if incoming<dock {TurnPhase.TaxiIn} else {TurnPhase.Gate}
+        }
     } else {
         let release=if plan.north {north_taxi_start(slot).to_f64()} else {push+95.0}
         let outbound=sec-plan.delay.to_f64()
@@ -202,7 +218,9 @@ fn gate_turn(slot:i32,now:i64)->GateTurn {
             turn.plane=if plan.north {north_taxi(slot,sec)} else {gate_out(slot,sec)}
             turn.phase=TurnPhase.TaxiOut
         } else {
-            turn.plane=if plan.north {north_jet(outbound)} else {depart_jet(outbound)}
+            turn.plane=if !plan.north {depart_jet(outbound)}
+                else if pan.north && outbound>NORTH_FADE.to_f64() {north_climb(outbound-NORTH_FADE.to_f64())}
+                else {north_jet(outbound)}
             turn.phase=if outbound<=2117.0 {TurnPhase.TaxiOut}
                 else if outbound<=KLAS_LIFTOFF.to_f64() {TurnPhase.Takeoff} else {TurnPhase.Climb}
         }

@@ -1,0 +1,152 @@
+namespace projector
+
+priv fn site_offset(x:i32,y:i32,width:i32)->u64 {
+    if width<1 || width>VALLEY_W || x<NORTH_LEFT || x>VALLEY_RIGHT-width ||
+            y<NORTH_TOP || y>=VALLEY_BASE {return VALLEY_SIZE}
+    if y>=MAP_H {return VALLEY_BAND+((y-MAP_H)*VALLEY_W+x-NORTH_LEFT).to_u64()}
+    if x<MAP_RIGHT {return VALLEY_SIZE}
+    ((y-NORTH_TOP)*VALLEY_EAST+x-MAP_RIGHT).to_u64()
+}
+
+// Resolve only a small set of local day samples after the complete
+// valley file has passed its header and checksum checks. Points are
+// pairs of world sample coordinates at the top left of each patch.
+// A patch may cross y=1536, where the right band meets the lower one.
+@overflow(wrap)
+fn site_stamp(bytes:[u8],points:[i32],width:i32,height:i32)->u64 {
+    if bytes.len()<VALLEY_FILE || points.len()==0 || points.len()%2!=0 ||
+            height<1 || height>VALLEY_H {return 0}
+    let h=14695981039346656037u64
+    for i in 0u64..points.len()/2 {
+        let x=points[i*2]
+        let y=points[i*2+1]
+        if y<NORTH_TOP || y>VALLEY_BASE-height {return 0}
+        for j in y..y+height {
+            let first=site_offset(x,j,width)
+            if first==VALLEY_SIZE {return 0}
+            for k in 0u64..width.to_u64() {
+                let color=std.bytes.load_u32_le(bytes,32+3*(first+k))&0xffffff
+                h=(h^color.to_u64())*1099511628211
+            }
+        }
+    }
+    h
+}
+
+// World half-samples use the same half-unit centre as field_pin.
+// East, north and height are metres from a site's geographic origin.
+fn site_origin(lat:f64,lon:f64)->MapPin {
+    let q=strip_xy(lat,lon)
+    MapPin{x:2.0*q.x+0.5,y:2.0*q.y+0.5}
+}
+
+fn site_point(origin:MapPin,e:f64,n:f64,h:f64)->MapPin {
+    MapPin{x:origin.x+0.554158*e-0.535522*n,
+        y:origin.y-0.372752*e-0.390654*n-0.55*h}
+}
+
+fn site_base(origin:MapPin,x:i32,y:i32)->MapPin {
+    let u=x.to_f64()-origin.x
+    let v=y.to_f64()-origin.y
+    MapPin{x:0.93884432*u-1.28700023*v,y: -0.89582110*u-1.33178744*v}
+}
+
+// Odd crossings along the positive east ray. Ring vertices are
+// signed decimetres. The query is in the same metres as site_point.
+fn site_inside(ring:[i32],e:f64,n:f64)->bool {
+    if ring.len()<6 || ring.len()%2!=0 {return false}
+    let x=e*10.0
+    let y=n*10.0
+    let a=ring.len()-2
+    let inside=false
+    for i in 0u64..ring.len()/2 {
+        let b=2*i
+        let ay=ring[a+1].to_f64()
+        let by=ring[b+1].to_f64()
+        if (ay<=y)!=(by<=y) {
+            let ax=ring[a].to_f64()
+            let edge=ax+(ring[b].to_f64()-ax)*(y-ay)/(by-ay)
+            if x<edge {inside=!inside}
+        }
+        a=b
+    }
+    inside
+}
+
+// A pair of zero colors is transparent. Leave a clear half-sample
+// border on all four sides so odd cameras retain the outermost tap.
+@derive(Copy)
+struct SiteTone {day:u32=0,night:u32=0}
+@derive(Copy)
+struct SiteSample {x:i32,y:i32,day:u32,night:u32,alpha:u32}
+struct SitePalette {colors:Vec<SiteSample>,first:[u64;5]=[0u64;5]}
+
+// Cache the four possible 2 × 2 footprints of a source sample.
+// The input raster and origin count world half-samples. The temporary
+// raster may be discarded as soon as all four alignments are resolved.
+fn site_palette(screen:[SiteTone],sx:i32,sy:i32,width:i32,reserve:u64)->SitePalette {
+    let site=SitePalette{colors:Vec.with_capacity<SiteSample>(std.num.min(reserve,screen.len()))}
+    if width<2 || screen.len()%width.to_u64()!=0 {return site}
+    let height=(screen.len()/width.to_u64()).to_i32()
+    for i in 0u64..4 {
+        site.first[i]=site.colors.len()
+        let y=(i.to_i32()/2+sy)&1
+        while y<height-1 {
+            let x=(i.to_i32()+sx)&1
+            while x<width-1 {
+                let day=0u32
+                let night=0u32
+                let count=0u32
+                for d in [0i32,1,width,width+1] {
+                    let p=screen[(y*width+x+d).to_u64()]
+                    if (p.day|p.night)==0 {continue}
+                    count+=1
+                    let a=256/count
+                    day=twilight(p.day,day,a)
+                    night=twilight(p.night,night,a)
+                }
+                if count>0 {
+                    site.colors.push(SiteSample{x:x+sx,y:y+sy,day:day,night:night,alpha:count*64})
+                }
+                x+=2
+            }
+            y+=2
+        }
+    }
+    site.first[4]=site.colors.len()
+    site
+}
+
+// Paint after the independent terrain snapshot and before moving
+// district layers. Mark every touched 20-sample group for restoration.
+fn site_ground(mut view:[u32],mut marks:[u64],site:SitePalette,p:Pan,level:i32) {
+    site_ground_cells(mut view,mut marks,site,p,level,[])
+}
+
+fn site_ground_cells(mut view:[u32],mut marks:[u64],site:SitePalette,p:Pan,level:i32,guard:[u64]) {
+    if view.len()!=1280*832 || (guard.len()!=0 && guard.len()!=site.colors.len()) {return}
+    let sky=sky_bands(level)
+    let offset=((p.x&1)+2*(p.y&1)).to_u64()
+    let bit=if guard.len()==0 {0u64} else {site_cell_bit(p.x,p.y)}
+    let current= -1i32
+    let bits=0u64
+    for i in site.first[offset]..site.first[offset+1] {
+        if guard.len()!=0 && (guard[i]&bit)==0 {continue}
+        let q=site.colors[i]
+        let x=(q.x-p.x)/2
+        let y=(q.y-p.y)/2
+        if x<0 || x>=1280 || y<0 || y>=832 {continue}
+        let k=(1280*y+x).to_u64()
+        let color=sun_pixel(q.day,q.night,sky)
+        view[k]=twilight(color,view[k],q.alpha)
+        if marks.len()==832 {
+            if y!=current {
+                if current>=0 {marks[current.to_u64()]=bits}
+                current=y
+                bits=marks[y.to_u64()]
+            }
+            bits=bits|(1u64<<(x/20).to_u64())
+        }
+    }
+    if current>=0 {marks[current.to_u64()]=bits}
+}

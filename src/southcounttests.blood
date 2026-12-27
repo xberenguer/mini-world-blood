@@ -1,0 +1,156 @@
+namespace projector
+
+test "South road counts recover eight weekly volumes and the surveyed directional splits" {
+    // Seven ordinary days. Summing equally spaced hourly anchors also
+    // integrates the linearly interpolated curve over a periodic week.
+    let monday=1797237000000i64
+    let peak=[6729i32,7878,8817,9415,9591,7284,9354,9586,6191,9523,6678,9542,9047,7241]
+    let signatures=[3068165i32,2509335,2717267,2689615,2832489,2972763,2674514,
+        2619873,2447632,2414996,2576631,2375783,2982632,2864015]
+    let volume=[0i64;14]
+    for id in 0i32..SOUTH_ROUTES {
+        let r=south_route(id)
+        let k=id.to_u64()
+        assert r.peak==peak[k]
+        let sum=0i32
+        for i in 0i32..96 {
+            let q=south_hour_ratio(id,i/24,i%24)
+            assert q>0 && q<=1000
+            sum+=(i+1)*q
+        }
+        assert sum==signatures[k]
+        let highest=0i32
+        let total=0i64
+        for j in 0i64..168 {
+            let now=monday+j*3600000
+            let t=vegas_date(now)
+            assert t.weekday==(1+j.to_i32()/24)%7 && t.minute==30 && !holiday(t)
+            let rate=south_rate(r,t,0)
+            highest=std.num.max(highest,rate)
+            total+=rate.to_i64()
+        }
+        assert highest==r.peak && highest<=9600
+        volume[k]=total*360*r.lanes.to_i64()/r.slot.to_i64()
+    }
+    // Independently derived from annual daily totals and display
+    // percentages. Allow 20 admissions per week for integer rounding.
+    let weekly=[152880i64,834820,187880,207480,56700,63448,52360,38675]
+    let share=[5009i64,4792,5531,4905,3929,4315,10000,10000]
+    for j in 0u64..8 {
+        let first=if j<6 {2*j} else {j+6}
+        let v=volume[first]+(if j<6 {volume[first+1]} else {0})
+        assert std.i64.abs(v-weekly[j])<=20
+        assert std.i64.abs((volume[first]*10000+v/2)/v-share[j])<=1
+    }
+}
+
+test "South road counts separate the morning freeway, airport, Tropicana and arena peaks" {
+    let hours=[16i32,15,17,6,15,8,15,15,16,16,7,16,14,9]
+    for id in 0i32..SOUTH_ROUTES {
+        let best=0i32
+        for h in 1i32..24 {
+            if south_hour_ratio(id,0,h)>south_hour_ratio(id,0,best) {best=h}
+        }
+        assert best==hours[id.to_u64()]
+    }
+    // Tuesday's missing 09:00 northbound airport bin and ten missing
+    // East Tropicana bins use the remaining observations for each hour.
+    assert south_hour_ratio(SOUTH_KLAS_OUT,0,9)==889
+    assert south_hour_ratio(SOUTH_TROP_EAST_WB,0,9)>0
+    for h in 14i32..24 {
+        assert south_hour_ratio(SOUTH_KLAS_IN,3,h)==south_hour_ratio(SOUTH_KLAS_IN,2,h)
+    }
+    let west=south_route(SOUTH_TROP_WEST_EB)
+    let sat=VegasTime{year:2026,month:12,day:26,weekday:6,hour:23}
+    let sun=VegasTime{year:2026,month:12,day:27,weekday:0,hour:23}
+    assert south_rate(west,sat,0)>south_rate(west,sun,0)
+    let inbound=south_route(SOUTH_SINATRA_NB)
+    let morning=vegas_date(1798444800000+8*3600000)
+    let afternoon=vegas_date(1798444800000+16*3600000)
+    assert south_rate(inbound,afternoon,0)>south_rate(inbound,morning,0)
+    assert south_rate(inbound,afternoon,3200)==10000
+}
+
+test "South road counts leave maintenance mornings and New Year closure precedence intact" {
+    for at in [1798209000000i64,1798792200000,1802705400000] {
+        let t=vegas_date(at)
+        assert holiday(t) && t.weekday>=1 && t.weekday<=5
+        for id in 0i32..SOUTH_ROUTES {
+            let average=(south_hour_ratio(id,2,t.hour)+south_hour_ratio(id,3,t.hour)+1)/2
+            assert south_day_rate(id,t)==average
+        }
+        assert workzone_shift(at,t).power==0
+    }
+    for at in [1798461000000i64,1798477140000,1799423940000] {
+        let t=vegas_date(at)
+        assert workzone_shift(at,t).power>0 && !party_closure(t)
+    }
+    let after=1799425800000i64
+    assert workzone_shift(after,vegas_date(after)).power==0
+    for at in [1798777800000i64,1798792200000] {
+        let t=vegas_date(at)
+        assert party_closure(t) && strip_diversion(t,41)
+        assert !south_open(SOUTH_STRIP_SB,810,.StripDiversion)
+        assert !south_open(SOUTH_STRIP_NB,2830,.StripDiversion)
+        assert workzone_shift(at,t).power==0
+    }
+    assert !party_closure(vegas_date(1798799400000))
+}
+
+priv fn south_test_demand(road:SouthRoad,now:i64)->SouthDemand {
+    let d=south_demand(road,south_clock(now,(0,0)))
+    d.route=road.id
+    d.event=south_event(now)
+    d.stadium=stadium_admission(now,vegas_date(now))
+    d
+}
+
+test "South road counts preserve admitted tickets across holidays, fixtures and both Pacific clock changes" {
+    // Changes of day type, New Year, both directions of the arena and
+    // stadium waves, the missing hour and the two repeated 01:30s.
+    for anchor in [1798187400000i64,1798273800000,1798360200000,1798446600000,1798792200000,
+             1798943400000,1798954200000,1798403400000,1798417800000,1805020200000,
+             1793521800000,1793525400000,1793529000000] {
+        for id in 0i32..SOUTH_ROUTES {
+            let road=south_route(id)
+            let depart=anchor-610013
+            let rate=south_chance(south_test_demand(road,depart),0)
+            for age in [1i32,610012,610013,610014,1219011,2039057] {
+                let d=south_test_demand(road,depart+age.to_i64())
+                assert south_chance(d,age)==rate
+            }
+        }
+    }
+}
+
+test "South road counts restore the live ticket roster after an accelerated preview and rewind" {
+    let city=window_city()
+    let first=1798942500000i64
+    let road=south_route(SOUTH_SINATRA_NB)
+    let cars=[SouthCar{};256]
+    let replay=[SouthCar{};256]
+    let elapsed=[0i64,17,267,507,530,883,1060,1100]
+    let keys=[0u64,1,4,4,5,5,5,3]
+    for i in 0u64..elapsed.len() {
+        let ms=elapsed[i]
+        window_controls(mut city,first+ms,ms,[keys[i]],[])
+        if i==3 {assert city.dial.running && city.phase!=city.now}
+        if i==5 {assert city.cache.join.weight>0}
+        assert current_clock(city.dial)==(i==0 || i==7)
+        let d=south_demand(road,south_clock(city.phase,(0,0)))
+        d.route=road.id
+        d.event=south_event(city.now)
+        d.stadium=stadium_admission(city.now,vegas_date(city.now))
+        let n=south_lane(mut cars,road,0,city.phase,d)
+        assert n>0
+        if i==7 {
+            let now=first+ms
+            let count=south_lane(mut replay,road,0,now,south_test_demand(road,now))
+            assert count==n && city.phase==now && city.now==now
+            for j in 0u64..n {
+                assert cars[j].ticket==replay[j].ticket && cars[j].metres==replay[j].metres
+                assert cars[j].paint==replay[j].paint && cars[j].brake==replay[j].brake
+            }
+        }
+    }
+}
