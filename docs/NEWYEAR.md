@@ -51,7 +51,7 @@ The closure labels refer to announced time windows. Vehicle movements are simula
 
 The motion is stateless. Each frame reconstructs the current and previous phrases, so seeking, reversing, pausing or releasing the time dial cannot replay missed bursts. An accelerated street phase has no effect on launch timing. Northern lights mark touched groups of 20 source samples for sparse restores and projection. A private native run checked 256 full redraws against warm frames at 32 cameras, including clips, all four half-step combinations, centre, east seam and both end times. Another 279 warm redraws at nine downtown cameras matched with the sidewalk group present. Comparing 120 crops before and after the group was added, at most 79 dots changed and the symbols remained clear of all elevated surfaces. A further 630 full frames matched during forward and reverse holds and release across midnight and the end of each display.
 
-The two `--nye-proof` checks intentionally change at 00:07:57.600 PST. The only added light in this view comes from MGM Grand. Run `python3 tools/vegas_check.py` with Blood 0.0.22, optionally adding `--rgb` and the private registered input described in [DEVELOPMENT.md](../DEVELOPMENT.md). Compare to commit `efeb262` in a separate clean checkout.
+The fireworks update changed the two `--nye-proof` checks at 00:07:57.600 PST. The only added light in this view comes from MGM Grand. Run `python3 tools/vegas_check.py` with Blood 0.0.22, optionally adding `--rgb` and the private registered input described in [DEVELOPMENT.md](../DEVELOPMENT.md). Compare to commit `efeb262` in a separate clean checkout.
 
 | Input | Original SHA-256 | Updated SHA-256 |
 | --- | --- | --- |
@@ -74,3 +74,13 @@ The updated release with the shared Linux GL layer at `8701e23` passed 618 macOS
 ## Next checks
 
 Revisit timing if the Plaza publishes a duration, and recheck rooftop visibility after a new survey. Keep any future year’s dates and participating venues separate.
+
+
+### I-15 traffic in the same frame
+
+The later freeway update places a charter coach in the upper left of the New Year frame. Only four cells on the registered map and five on the test pattern changed, all within pixel columns 50–59 and rows 125–145. Restoring the previous body for just reservation 135885 reproduced both earlier frames byte for byte. The MGM display and both `--show-proof` frames are unchanged. The current `--nye-proof` references in [the offline check](../tools/vegas_check.py) are as follows.
+
+| Input | SHA-256 with the coach |
+| --- | --- |
+| Generated pattern | `3223e7e7398ad6301c17b3d67c06c8eb29c88ff92d51230b2c4c2766fcbd9532` |
+| Registered city | `0e0f6db0619de4a1bdae6e4dfdb97ae6e1a41601e14c55071815d739ce8498e9` |

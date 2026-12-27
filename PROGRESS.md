@@ -2,6 +2,12 @@
 
 ## 27 December 2026
 
+### I-15 coaches, motorhomes and flatbeds
+
+A few of the existing long vehicles on I-15 now carry charter passengers, camping equipment or flatbed loads. Coaches have a continuous roof, dark glass, paired air conditioners and soft cabin light after dusk. Motorhomes have a short cab, roof vent and offset solar panel. Flatbeds can run empty, carry strapped lumber or take a covered load. The details are easier to see in daylight. At night, head and tail lamps remain the strongest cues.
+
+The [vehicle model](src/fleettrim.blood) assigns the same appearance to both legs of a booking. The mix is illustrative. These vehicles reuse existing freeway space and keep the same clearance, corner markers, brake response and dispatch times. [Fleet checks](src/fleettrimtests.blood) cover 15 equipment layouts on eight headings after ASCII projection. A repeatable view at 10:55 and 18:55 Pacific on 27 December 2026 includes all three additions along I-15.
+
 ### Small aircraft
 
 [Light aircraft and business jets](docs/AIRPORT.md#light-aircraft-and-business-jets) use four additional reported types. A Skyhawk now has straight wings, a King Air has twin nacelles and both Citations carry their engines near the tail. Their shadows turn with them.
