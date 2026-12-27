@@ -1,0 +1,48 @@
+# South Strip work zones
+
+[Clark County Public Works](https://www.clarkcountynv.gov/government/departments/public_works_department/las-vegas-blvd-ph-c-d) publishes weekly plans for Phases C and D of the Las Vegas Boulevard work. These are planned lane restrictions, subject to change. Dates and times below are Pacific. Each shift begins at midnight. The published plan leaves two lanes open in each direction between Reno Avenue and Four Seasons Drive.
+
+| Source week | Through 09:00 | Through 08:00 |
+| --- | --- | --- |
+| [Dec 14, 2026](https://www.clarkcountynv.gov/adobe/assets/urn:aaid:aem:80c68e04-ffe9-4093-8b79-53396e8dc805/original/as/LVB-CD-Wk1-LookAhead-Dec14.pdf) | Dec 14–17 | Dec 18 |
+| [Dec 21, 2026](https://www.clarkcountynv.gov/adobe/assets/urn:aaid:aem:73f8a1d4-5716-4295-b9df-524078a114f4/original/as/LVB-CD-Wk1-LookAhead-Dec21.pdf) | Dec 21–23 | — |
+| [Dec 28, 2026](https://www.clarkcountynv.gov/adobe/assets/urn:aaid:aem:71d7bd42-46bd-469a-a823-7570d3af81de/original/as/LVB-CD-Wk2-LookAhead-Dec28.pdf) | Dec 28–31 | — |
+| [Jan 4, 2027](https://www.clarkcountynv.gov/adobe/assets/urn:aaid:aem:9e874ab6-2957-4da4-9d0f-149c52cecd2f/original/as/LVB-CD-Wk3-LookAhead-Jan-4.pdf) | Jan 4–7 | Jan 8 |
+
+The [county holiday calendar](https://www.clarkcountynv.gov/adobe/assets/urn:aaid:aem:6e7ff87b-b0d9-424c-8ab7-f211afd80812/original/as/LVB-CD-Calendar-2026-Dec.pdf) confirms the Christmas and New Year breaks. The dated rules expire after the morning of January 8. Future years do not repeat this program. The locations of cones, equipment, crew activity and queue lengths are estimates. The city cannot confirm an active closure or provide travel directions.
+
+## Locations and visible work
+
+The [southern road survey](SOUTHROADS.md) is derived from © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/), using the December 26, 2026 [Nevada extract](https://download.geofabrik.de/north-america/us/nevada.html). The local lane model measures each direction from its own origin. The three cross streets locate the two affected blocks. At Mandalay Bay Road the crossing distance uses the midpoint of the opposing eastbound and westbound carriageways.
+
+| Cross street | OSM ways | Approximate crossing, SB / NB (m) | Model stop line, SB / NB (m) |
+| --- | --- | --- | --- |
+| Reno Avenue | [665219873](https://www.openstreetmap.org/way/665219873), [665219872](https://www.openstreetmap.org/way/665219872) | 829 / 3704 | 810 / 3684 |
+| Mandalay Bay Road | [14297387](https://www.openstreetmap.org/way/14297387), [1392206559](https://www.openstreetmap.org/way/1392206559), [1016851856](https://www.openstreetmap.org/way/1016851856), [1392206558](https://www.openstreetmap.org/way/1392206558) | 1245 / 3290 | 1216 / 3264 |
+| Four Seasons Drive | [14296762](https://www.openstreetmap.org/way/14296762) | 1670 / 2866 | 1651 / 2848 |
+
+The county notices mention signal, bollard, turf and gutter work. The simulation places five illustrative curbside crews in the exposed portions of the corridor. Southbound bays cover 852–986, 1048–1196 and 1456–1632 m. Northbound bays cover 2890–3104 and 3320–3660 m. The breaks leave the intersections, pedestrian overpasses and foreground buildings clear. A separate local check sampled the winning road IDs on the half-sample grid of the map bake at 104 cone centres, 15 equipment points, 710 worker positions and 4,058 shifted lane positions. All 4,887 samples belonged to Las Vegas Boulevard. The surveyed geometry stays in the shared road code.
+
+At each bay the outside cone line moves inward over 48 m, then returns to the curb over 32 m. Both existing travel groups shift up to 1.6 m toward the median. Their separation remains 5.9 m. At full setup the outside stream stays at least 2.85 m from the cones. Each bay has a pickup, amber beacons, equipment, a stationary worker and another walking a 14 m shuttle. Small reflectors and vests are drawn again after projection to survive text shading. The opening and closing fades each last 90 seconds. These are illustrative distances, timings and vehicle paths.
+
+## Traffic and replay
+
+[Work shift selection](../src/workzone.blood) uses the displayed Pacific clock. The scheduled New Year’s Eve Strip diversion takes precedence. The separate [I-15 overnight rule](../src/southroadpaint.blood) and all other roads keep their own calendars and speeds.
+
+The [lane solver](../src/southroadflow.blood) reconstructs the time each car enters a restricted block from its original dispatch and upstream signal waits. Each stretch starts 60 m beyond the previous stopping position and ends 18 m before the next one. A driver already in a stretch at midnight keeps the original reservation and encounters the next stretch normally. A driver entering during work slows smoothly to two thirds of the normal free speed, then eases back to normal by the next signal or the scheduled finish, whichever comes first. The extra travel time enters the normal signal and queue calculations. A driver can miss a green light. The model assumes this speed, with no actual speed-limit or live traffic measurements.
+
+Cones and crews leave by the advertised finish. Cars already delayed retain their positions until they clear the corridor. The 35-minute reconstruction horizon outlasts every current ticket. No new driver receives that delay after work ends. No history file, data feed or warm-up is required. Dispatch, signals, worker strides and amber beacons use the detail clock during a dial hold. A release blends the two phases over the existing half-second interval.
+
+## Reproduction and next checks
+
+Use the southern map and pan `(1540,1120)` near Luxor. December 28, 2026 at 04:30 PST (`1798461000000` ms UTC) shows the night shift. At 07:30 (`1798471800000`) the crews are still working. At 09:00 (`1798477200000`) equipment has cleared, with residual queue delays possible. At 11:00 (`1798484400000`) the normal road model has fully resumed. December 27 is a quiet Sunday. After the December 28 crew leaves, the next shift is December 29 at midnight.
+
+Run `blood test --release -k "South road work"` for [work zone tests](../src/workzonetests.blood) covering all 17 starts, 151 scheduled hours, the holiday gaps, two early finishes, no repetition, gate ordering, deck visibility, lane spacing, all other roads and frame-for-frame reconstruction at four half-camera alignments.
+
+A separate offline check on Apple silicon with Blood 0.0.22 compared this change with `a4f96b5`.
+
+- All 35 standard north, south and event proof files were byte-identical. A separate sequence with work enabled matched 192 fresh draws at 24 camera positions, comparing both the source map and final pixels. Sunday, 11:00 after work and the New Year closure matched the unmodified renderer.
+- With work disabled, 642,170 cars in 17,280 lane samples matched the prior solver by ticket, position, colour and brake light. A construction stress run compared 6,220,312 consecutive ticket positions at 250 ms intervals over five 288-second windows, covering midnight, mid-shift, closing and both sides of the queue tail. Across four admission rates including saturation and four affected lane groups, no car reversed, jumped, appeared mid-route or crossed a red signal. Minimum spacing was 10.69 m.
+- Two alternating CPU comparisons measured the local road pass plus the new post-projection detail at pan `(1541,1121)`. Each had 16 warm-up and 480 measured frames per case with surveyed I-15 enabled. Median extra work was 68–69 µs at 04:30 and 87 µs at 07:30 on December 28. The December 29 evening comparison added 7–10 µs and the New Year closure added 3 µs. These are local costs, excluding the rest of the scene and display.
+
+Recheck the cone, crew and shifted road positions against the winning half-sample road IDs after refreshing the map. Add later work only after reviewing further county notices.

@@ -20,6 +20,7 @@ fn south_clock(phase:i64,pressure:(i32,i32))->SouthClock {
 struct SouthDemand {
     before:i32,current:i32,after:i32,elapsed:i32
     event:ArenaGame=ArenaGame{},route:i32=0,stadium:StadiumWindow=StadiumWindow{}
+    shift:StripShift=StripShift{}
 }
 
 // Keep the fixture until the last possible pre-end ticket leaves the
@@ -60,6 +61,7 @@ fn south_demand(r:SouthRoad,c:SouthClock)->SouthDemand {
     SouthDemand{before:south_rate(r,c.before,surge),current:south_rate(r,c.current,surge),
         after:south_rate(r,c.after,surge),elapsed:c.elapsed}
 }
+@inline
 fn south_chance(d:SouthDemand,age:i32)->i32 {
     let delta=d.elapsed-age
     let here=d.current
@@ -184,6 +186,12 @@ fn south_lane(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:Sout
             storage[i]=std.num.clamp((block-56)*10/107,1,24)
         }
     }
+    // Two through groups remain open. The replay reserves two extra
+    // cycles beyond one per gate. Both work delays sum to under 25 s.
+    let working=demand.shift.finish>0 && (road.id==SOUTH_STRIP_SB || road.id==SOUTH_STRIP_NB)
+    let first_exit=if road.id==SOUTH_STRIP_SB {2u64} else {6}
+    let start_pad=if working {south_duration(60,speed)} else {0}
+    let end_pad=if working {south_duration(18,speed)} else {0}
     let ordinal=0i32
     let front=duration+2*span+60000
     let pedal=0i32
@@ -198,17 +206,25 @@ fn south_lane(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:Sout
         let age=(clock-ticket*slot).to_i32()-random%(road.slot/3)
         if age<0 || age>horizon || random/100>=south_chance(demand,age) {continue}
         let travel=age
-        let delay=0i32
+        // Signed dispatch relative to this frame, adjusted at each gate.
+        let departure= -age
         let brake=0i32
         if entry>=0 {
             let open=if storage[0]<24 {space[(ordinal%storage[0]).to_u64()]} else {-4000000i32}
             upstream=south_release(motion,SouthGate{start:entry},-age,upstream,open,23,gap,speed)
             travel-=upstream.lost
-            delay=upstream.crossing+age
+            departure=upstream.crossing
             brake=upstream.brake
         }
+        let first_block=StripDelay{}
+        let second_block=StripDelay{}
         for i in 0u64..road.stops {
-            let arrival=line[i]+delay-age
+            if working && (i==first_exit || i==first_exit+1) {
+                let d=workzone_delay(demand.shift,line[i-1]+start_pad,line[i]-end_pad,departure)
+                if i==first_exit {first_block=d} else {second_block=d}
+                departure+=d.lost
+            }
+            let arrival=line[i]+departure
             // At most 24 slots enter per arterial cycle. Larger blocks
             // already fit the entire wave. A fixed reservation count
             // there would throttle long stretches of free-flow traffic.
@@ -217,10 +233,14 @@ fn south_lane(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:Sout
             if storage[i]<24 {space[i*24+(ordinal%storage[i]).to_u64()]=stop.crossing}
             previous[i]=stop
             travel-=stop.lost
-            delay+=stop.crossing-arrival
+            departure=stop.crossing-line[i]
             brake=std.num.max(brake,stop.brake)
         }
         ordinal+=1
+        if working {
+            travel=workzone_travel(first_block,travel,mut brake)
+            travel=workzone_travel(second_block,travel,mut brake)
+        }
         let safe=follow_gap(travel,brake,front-gap,pedal)
         front=safe.0
         pedal=safe.1
