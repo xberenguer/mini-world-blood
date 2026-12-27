@@ -13,6 +13,35 @@ Run the checks in the prepared image directory. Both diagnostics use fixed Pacif
 - With both map caches installed, `--tour-check` also covers six northern cases. [The north checks](NORTH.md) include scalar comparisons and cold redraws across a local show hour.
 - `--south-check` verifies terrain samples before aircraft and writes fixed RGB frames including a [gate turn](AIRPORT.md). Tests also compare late reports, changing observation modes, clipped wings, moving shadows and the return to the original Strip against full redraws.
 
+## Eight-stop desktop tour
+
+When the camera moves under steady light, [the sampler](../src/southview.blood) shifts overlapping survey pixels within the existing 1281 × 833 buffer. It copies from bottom to top when moving north and from top to bottom when moving south. It still redraws the visible Strip, its margins and moving overlays. A change of light forces fresh exposure. The [aircraft painter](../src/airportdetail.blood) skips the transparent corners outside a swept jet's 1.55-unit antialiased rim. It records each touched glyph once per scanline.
+
+A private Blood 0.0.22 release replay on a shared Apple silicon Mac compared both renderers, alternating which ran first on every frame. The camera followed all eight 40-second holds and eight 8-second moves at 30 updates per second, starting at noon in Las Vegas on December 27, 2026. Inputs included both local maps, a Deuce timetable, simulated cloud cover of 2/8, a 7-knot west wind and 15 synthetic aircraft tracks with fixes every five seconds. The replay used no network.
+
+| View | Frames | Before, ms CPU | After, ms CPU | Change |
+| --- | ---: | ---: | ---: | ---: |
+| MGM / Tropicana | 2,400 | 5.628 | 5.612 | -0.3% |
+| KLAS | 1,200 | 5.237 | 4.135 | -21.1% |
+| Strip center | 2,400 | 3.952 | 3.940 | -0.3% |
+| STRAT | 2,400 | 0.783 | 0.786 | +0.4% |
+| Fremont | 1,200 | 1.277 | 1.281 | +0.3% |
+| MGM ↔ KLAS | 480 | 16.163 | 11.883 | -26.5% |
+| MGM ↔ center | 480 | 14.078 | 12.415 | -11.8% |
+| Center ↔ STRAT | 480 | 12.714 | 10.371 | -18.4% |
+| STRAT ↔ Fremont | 480 | 12.520 | 8.385 | -33.0% |
+| Travel | 1,920 | 13.869 | 10.763 | -22.4% |
+| All holds | 9,600 | 3.405 | 3.262 | -4.2% |
+| Whole tour | 11,520 | 5.149 | 4.512 | -12.4% |
+
+All 11,520 frames matched on source views, crops including half-step neighbours, the final 2560 × 1664 pixels, keys, damage, active and outgoing traffic reservations, coach state and reported aircraft counts. The table shows mean process CPU for the scene. It excludes input processing, presentation, display-server work and scheduling. In separate builds, the same tour including offscreen IOSurface copies used 16.40% and 15.25% of one core respectively. Both made 11,520 offscreen submissions and copied the same number of bytes. One update exceeded 33.3 ms of CPU before the change and two after it, including startup in each run. These figures exclude AppKit and WindowServer.
+
+Separate release checks matched all 24 RGB output files byte for byte. Another 768 paired frames covered rain, rapid cloud changes, night, New Year’s Eve and map joins. The crop alone matched over 3,216 frames, including unused neighbours and jumps. For 1,920 travel updates at fixed intermediate light the sampler fell from 4.416 to 1.507 ms per frame. Changing the exposure on every update gave 4.382 and 4.413 ms. The aircraft pass matched pixels, keys and damage bits for 24,576 combinations of model, size, position, heading and opacity.
+
+A paired test of rapid cloud changes gave different times even with two copies of the same renderer. For that case, separate release binaries ran 192 frames each in both orders. The means of 19.846 ms before and 19.459 ms after were close and both exceeded the 60 Hz budget.
+
+Run `blood test --release --guard` and the offline checks above with the same local files. Look for the swept-aircraft rim, moving survey row and signed northern crop cases. All 14 `--tour-check` redraws matched, though some moving frames exceeded 16.67 ms. Measure glyph projection during travel and road traffic at MGM next, then check pacing on both desktops.
+
 ## Glyph projection during travel
 
 [The renderer](../src/screen.blood) groups eight cells into twenty source columns. For every active group it takes four bounded row slices once. Each column uses the same channel sums for area-weighted color and for the contrast samples that select the glyph. The middle column still rounds twice. Packed luminance uses the original integer coefficients for blue, red and green. The character grid, tone thresholds, masks, damage layout and frame dimensions stay unchanged.

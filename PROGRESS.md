@@ -207,6 +207,10 @@ The southern stops reuse projected stadium letters, the stadium shell and the Lu
 
 With the Westgate monorail from `24141f5`, 629 macOS, 626 ARM64 Linux and 608 portable tests passed. Two map preparations and 37 fixed images matched across systems. Next, measure display transfers independently of the offline scene.
 
+### Map movement and aircraft detail
+
+[Reusing the overlapping map](docs/PERFORMANCE.md#eight-stop-desktop-tour) and skipping clear aircraft corners reduced renderer CPU by 12.4% over an offline 384-second tour. Moving views used 22.4% less CPU. All 11,520 frames matched. Rapid cloud transitions still exceed the 60 Hz budget in some views. Next, measure movement through the original Strip under changing light and compare live frame delivery.
+
 ### Southern traffic CPU
 
 [Local road timings and coverage](docs/SOUTHROADS.md) compare the same vehicle tickets, masks and rendering before and after clipping unseen lanes, walking the route knots once and reducing repeated work in the traffic queue. Two paired runs measured median CPU reductions of 31.9% and 32.8% for the local roads. The eight full tour views used 4.5% less CPU on average. This leaves the 20% whole-app target open.
