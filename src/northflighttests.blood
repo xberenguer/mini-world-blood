@@ -167,3 +167,68 @@ test "KLAS 01R offline movement stays separate from empty, stale and reported tr
         }
     }
 }
+
+test "KLAS 01R surveyed climb follows the historical arc and clears the map before rebooking" {
+    // Rounded cross-section medians of 290 departure strokes in the
+    // county's Figure 3. Compare ground fixes, before the illustrative lift.
+    let rows=[0i32,-250,-500,-750,-1000,-1250,-1500,-1664]
+    let middle=[1516i32,1463,1533,1765,2055,2364,2662,2857]
+    for slot in 0i32..4 {
+        let start=1798401600000i64+slot.to_i64()*600000
+        let delay=north_delay(slot)
+        let anchor=start+(NORTH_FADE+delay).to_i64()*1000
+        let finish=start+(NORTH_SURVEY_EXIT+delay).to_i64()*1000
+        assert finish<=start+KLAS_TURN_MS
+        let prior=gate_turn(slot,anchor-100).plane
+        let hit=0u64
+        for tick in 0i64..(finish-anchor)/100 {
+            let now=anchor+tick*100
+            let turn=mapped_turn(slot,now,true)
+            let p=turn.plane
+            let dx=(p.lon-prior.lon)*90000.0
+            let dy=(p.lat-prior.lat)*111000.0
+            let d=(p.speed+prior.speed)*1852.0/72000.0
+            assert turn.phase==.Climb && !p.ground && p.opacity==256 && p.feet>prior.feet
+            assert dx>0.0 && dy>0.0 && d>9.5 && d<12.6 && std.f64.abs(std.f64.sqrt(dx*dx+dy*dy)-d)<0.0001
+            assert p.track>=prior.track && p.track-prior.track<0.25
+            assert p.speed>=prior.speed && p.speed-prior.speed<0.12
+            let at=apron_world(p)
+            assert at.0>1440.0 && at.0<MAP_RIGHT.to_f64() && at.1<apron_world(prior).1
+            let floor=strip_xy(p.lat,p.lon)
+            if hit<rows.len() && floor.y<=rows[hit].to_f64() {
+                let a=strip_xy(prior.lat,prior.lon)
+                let x=a.x+(floor.x-a.x)*(a.y-rows[hit].to_f64())/(a.y-floor.y)
+                assert std.f64.abs(x-middle[hit].to_f64())<13.0
+                hit+=1
+            }
+            prior=p
+        }
+        assert hit==rows.len() && apron_world(prior).1<NORTH_TOP.to_f64()-20.0
+        assert mapped_turn(slot,finish,true).phase!=.Climb
+        assert gate_turn(slot,anchor+6000).phase==.Away
+    }
+}
+
+test "KLAS 01R surveyed climb and the next arrival stay separate from reported traffic" {
+    let start=1798401600000i64+1800000
+    let now=start+2364000
+    let turn=mapped_turn(3,now,true)
+    let .Some(inbound)=valley_pass(turn,now) else {assert false;return}
+    let report=turn.plane
+    report.track=185.0
+    let sun=AircraftSun{x:0.15,y:0.25,reach:1.0,power:1.0}
+    let batch=[RampJet{};4]
+    assert turn.phase==.Climb && gate_turn(3,now).phase==.Away
+    for pan in [north_pan(2341,-2201),valley_pan(2341,-2201)] {
+        assert camera_turns(mut batch,[],0,now,pan,FlightPool{},true,sun)==1
+        assert batch[0].style==.Model && batch[0].p.lon==turn.plane.lon && batch[0].shade.power==0
+        let live=FlightPool{tracking:true,stamp:now}
+        assert camera_turns(mut batch,[report],1,now,pan,live,true,sun)==1
+        assert batch[0].style==.Reported && batch[0].p.track==185.0 && batch[0].p.opacity==256
+        assert camera_turns(mut batch,[],0,now,pan,live,true,sun)==0
+        assert camera_turns(mut batch,[report],1,now+12601,pan,live,true,sun)==0
+        assert camera_turns(mut batch,[],0,now,pan,FlightPool{tracking:true},true,sun)==0
+    }
+    assert camera_turns(mut batch,[],0,now,valley_pan(PAN_FAR_EAST,-1400),FlightPool{},true,sun)==1
+    assert batch[0].style==.Model && batch[0].p.lon==inbound.lon
+}
