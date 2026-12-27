@@ -17,10 +17,12 @@ The viewer needs the original margins, `south.bin`, `north.bin` and a valid `val
 
 ## Where to look
 
-Drag up and left from a border to move southeast. Offsets below are display pixels from the original center. On the Mac desktop choose a destination in the **LV** menu or choose **Tour the map**. The valley loop includes return visits along the same roads. It has 15 stops, each with a 24-second hold and eight seconds of travel. The [camera table](../MAP.md#what-moves) covers all installations.
+Drag up and left from a border to move southeast. Offsets below are display pixels from the original center. On the Mac desktop choose a destination in the **LV** menu or choose **Tour the map**. The valley loop includes return visits along the same roads. It has 18 stops, each with a 24-second hold and eight seconds of travel. The [camera table](../MAP.md#what-moves) covers all installations.
 
 | View | x | y | Features to inspect |
 | --- | ---: | ---: | --- |
+| [Fontainebleau & Oasis](OASIS.md) | −368 | −1243 | Skating, tree, summer pool hours and dated evening programs on the north map |
+| [Ethel M Cactus Garden](GARDEN.md) | 7226 | −1400 | Henderson lights, seasonal walkers and a small pavilion east of center |
 | [Town Square](TOWNSQUARE.md) | 3008 | 2196 | Park, bridge, shoppers, I-15, airport approaches and [I-215 ramps](BELTWAY.md) |
 | [Sunset Park](SUNSET.md) | 6072 | 365 | Pond and island, lawns, eleven animated diamonds, scrub and eastern road network |
 | [Silverton](SILVERTON.md) | 4195 | 3805 | Hotel, casino, entrance drive, valet shuttles and seasonal pool |
@@ -34,9 +36,9 @@ The [aircraft model](AIRPORT.md) can follow the longer approaches into the valle
 
 [RTC Route 117](RTC117.md) now reaches South Point on the published timetable. Look for people waiting at the curb, boarding and leaving the hotel stop. On I-15 a simulated [two-car stop](INCIDENTS.md) can narrow the road. Passing traffic slows, makes space and returns to speed after the lane opens. These scenes use aggregate traffic and service data. They do not reproduce individual trips or live incidents.
 
-Use `./projector --valley-events` alongside the map checks above. It needs the December 26 registered valley v2, the matching south and north maps and the original city inputs. It writes 24 local 960 × 672 crops named `activity-*.ppm` (about 45 MiB). Use identical inputs on both systems, including the optional bus timetable. No display, network or saved camera is needed.
+Use `./projector --valley-events` alongside the map checks above. It needs the December 26 registered valley v2, the matching south and north maps and the original city inputs. It writes 34 local 960 × 672 crops named `activity-*.ppm` (about 63 MiB). Use identical inputs on both systems, including the optional bus timetable. No display, network or saved camera is needed.
 
-The [replay](../src/valleyactivity.blood) samples Town Square, Sunset Park, the South Point curb and parking, northbound takeoffs and all four stages of a freeway call. Five views follow a [simulated 01L arrival](AIRPORT.md) from the south valley through landing, waiting for a crossing, taxi and gate arrival. The same airport view in January, April and July exercises the separate runway shares for daylight and civil night. The test changes both camera parities and compares 234 complete frames to forced redraws. Three scenes also drive the time controls through a hold, release and return to real time. A missing site or an unregistered road fails the check before rendering.
+The [replay](../src/valleyactivity.blood) samples Town Square, Sunset Park, the South Point curb and parking, northbound takeoffs and all four stages of a freeway call. Five views follow a [simulated 01L arrival](AIRPORT.md) from the south valley through landing, waiting for a crossing, taxi and gate arrival. The same airport view in January, April and July exercises the separate runway shares for daylight and civil night. Ten views cover the two seasonal venues. The garden crop moves east because the site lies beyond the camera’s centering limit. The test changes both camera parities and compares 354 complete frames to forced redraws. Five scenes also drive the time controls through a hold, release and return to real time. A missing site or an unregistered road fails the check before rendering.
 
 ## Terrain and water
 

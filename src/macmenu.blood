@@ -46,11 +46,13 @@ fn mac_items(app:MacObject,menu:MacObject,expanded:bool,north:bool,valley:bool)-
         if north {
             mac_action(menu,q,c"North Strip & The STRAT",14)
             mac_action(menu,q,c"Downtown & Fremont Street",15)
+            mac_action(menu,q,c"Fontainebleau & Oasis",22)
             if valley {
                 mac_action(menu,q,c"Town Square",16)
                 mac_action(menu,q,c"Sunset Park",17)
                 mac_action(menu,q,c"Silverton",18)
                 mac_action(menu,q,c"South Point",19)
+                mac_action(menu,q,c"Ethel M Cactus Garden",23)
             }
         }
         mac_separator(menu)
@@ -90,6 +92,7 @@ fn mac_clock_label(menu:MacMenu,t:VegasTime,offset:i64,choice:i64) needs {Cocoa}
         13=>"Touring Las Vegas",14=>"Viewing the north Strip",
         15=>"Viewing Fremont Street",16=>"Viewing Town Square",
         17=>"Viewing Sunset Park",18=>"Viewing Silverton",19=>"Viewing South Point",
+        22=>"Viewing Fontainebleau",23=>"Viewing the cactus garden",
         _=>"Viewing the central Strip"
     }
     mac_label(menu.view,name)
@@ -107,6 +110,8 @@ fn mac_landmark(choice:i64)->Pan {
         17=>valley_pan(6072,365),
         18=>valley_pan(4195,3805),
         19=>valley_pan(6428,4736),
+        22=>north_pan(-368,-1243),
+        23=>valley_pan(7226,-1400),
         _=>south_pan(0,0)
     }
 }
@@ -133,17 +138,26 @@ fn mac_camera(choice:i64,elapsed:i64,north:bool)->Pan {
         if north {return mac_journey(elapsed,[11i64,12,11,10,14,15,14,10],40000,true,false)}
         return mac_tour(elapsed)
     }
-    let pan=mac_landmark(if choice>15 || (choice>13 && !north) {10i64} else {choice})
+    let pan=mac_landmark(if mac_destination(choice,north,false) {choice} else {10i64})
     pan.north=north
     pan
 }
 
-// Follow the freeway back via Silverton and Town Square rather than
-// jumping from the far southern limit directly to the central Strip.
+// Tags 20 and 21 control feeds and attribution. Never interpret
+// either as a camera request, even on the fully extended map.
+fn mac_destination(code:i64,north:bool,valley:bool)->bool {
+    if code>=10 && code<=13 {return true}
+    if !north {return false}
+    if code==14 || code==15 || code==22 {return true}
+    valley && ((code>=16 && code<=19) || code==23)
+}
+
+// Pass Sunset Park on the return from Henderson, and Silverton
+// on the return from South Point. Each leg stays close to the last.
 fn mac_map_camera(choice:i64,elapsed:i64,north:bool,valley:bool)->Pan {
     if !north || !valley {return mac_camera(choice,elapsed,north)}
     if choice==13 {
-        return mac_journey(elapsed,[11i64,12,17,12,16,18,19,18,16,11,10,14,15,14,10],24000,true,true)
+        return mac_journey(elapsed,[11i64,12,17,23,17,12,16,18,19,18,16,11,10,22,14,15,14,10],24000,true,true)
     }
     let p=mac_landmark(choice)
     valley_pan(p.x,p.y)
@@ -167,8 +181,7 @@ fn mac_commands(mut nav:MacNavigation,mut city:WindowCity,menu:MacMenu,ms:i64) n
             mac_hour(mut city.dial,code,ms)
             city.bus.last=0
         }
-        if city.pan.extended && code>=10 && (code<=13 || (city.pan.north && code<=15) ||
-            (city.pan.north && city.pan.valley && code<=19)) {
+        if city.pan.extended && mac_destination(code,city.pan.north,city.pan.valley) {
             nav.choice=code
             nav.start_ms=ms
             city.pan=mac_map_camera(code,0,city.pan.north,city.pan.valley)
@@ -240,21 +253,23 @@ fn mac_menu_check(app:MacObject)->bool needs {Cocoa,MacFeedNet,std.sys.Stdio} {
     Cocoa.choose(menu,3)
     mac_commands(mut nav,mut city,m,25)
     if city.dial.value!=0 {return false}
-    for i in [7i64,8,10,11,12,13,14,15,6,9] {
-        Cocoa.choose(menu,i)
+    let choices=[10i64,11,12,13,14,15,22,16,17,18,19,23]
+    for index in 0u64..choices.len() {
+        let code=choices[index]
+        Cocoa.choose(menu,6+index.to_i64())
         mac_commands(mut nav,mut city,m,45)
-        if nav.choice!=i+4 || nav.start_ms!=45 {return false}
-        let p=mac_landmark(if i==9 {11i64} else {i+4})
+        if nav.choice!=code || nav.start_ms!=45 {return false}
+        let p=mac_landmark(if code==13 {11i64} else {code})
         if city.pan.x!=p.x || city.pan.y!=p.y || !city.pan.north || !city.pan.valley {return false}
     }
     // The detached check toggles the preference only in memory.
     for on in [true,false] {
-        Cocoa.choose(menu,20)
+        Cocoa.choose(menu,6+choices.len().to_i64()+4)
         mac_commands(mut nav,mut city,m,50)
-        if nav.online!=on {return false}
+        if nav.online!=on || nav.choice!=23 || nav.start_ms!=45 {return false}
     }
     mac_clock_label(m,vegas_date(1798401600000),0,13)
-    std.sys.Stdio.eprintln("LV menu · earlier, later, live, ten camera choices and feed toggle passed")
+    std.sys.Stdio.eprintln("LV menu · earlier, later, live, twelve camera choices and feed toggle passed")
     true
 }
 
@@ -311,7 +326,7 @@ test "North tour visits Fremont and both Strip edges without disabling the signe
 }
 
 test "Valley tour visits every preset at fixed scale and retains earlier routes without its map" {
-    let choices=[11i64,12,17,12,16,18,19,18,16,11,10,14,15,14,10]
+    let choices=[11i64,12,17,23,17,12,16,18,19,18,16,11,10,22,14,15,14,10]
     for i in 0u64..choices.len() {
         let t=i.to_i64()*32000
         let a=mac_landmark(choices[i])
@@ -329,7 +344,7 @@ test "Valley tour visits every preset at fixed scale and retains earlier routes 
         }
         assert last.x==b.x && last.y==b.y
     }
-    for q in 16i64..20 {
+    for q in [16i64,17,18,19,23] {
         for partial in [true,false] {
             let old=mac_map_camera(q,3000,partial,!partial)
             assert !old.valley && old.x==0 && old.y==0
@@ -339,4 +354,21 @@ test "Valley tour visits every preset at fixed scale and retains earlier routes 
     }
     let old=mac_map_camera(13,240000,true,false)
     assert old.x== -1540 && old.y== -3212
+}
+
+test "Seasonal cameras respect survey bounds and stay separate from feed controls" {
+    for north in [true,false] {
+        for valley in [true,false] {
+            assert !mac_destination(20,north,valley) && !mac_destination(21,north,valley)
+            assert !mac_destination(9,north,valley) && !mac_destination(24,north,valley)
+            assert mac_destination(22,north,valley)==north
+            assert mac_destination(23,north,valley)==(north && valley)
+            let ice=mac_map_camera(22,0,north,valley)
+            let garden=mac_map_camera(23,0,north,valley)
+            assert oasis_visible(ice)==north
+            assert garden_visible(garden)==(north && valley)
+            if north {assert ice.x== -368 && ice.y== -1243}
+            if north && valley {assert garden.x==PAN_FAR_EAST && garden.y== -1400}
+        }
+    }
 }

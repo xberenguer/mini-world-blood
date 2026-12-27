@@ -37,7 +37,7 @@ The [valley extension](docs/VALLEY.md) uses the same extract to add 14,499,840 s
 | --- | ---: | ---: | ---: | ---: | ---: |
 | South | 3456 × 1536 | −198 to 4154 | 0 to 1408 | 4 × 88 s | 384 s |
 | South and north | 4224 × 3200 | −1734 to 4154 | −3328 to 1408 | 8 × 40 s | 384 s |
-| South, north and valley | 5760 × 4864 | −1734 to 7226 | −3328 to 4736 | 15 × 24 s | 480 s |
+| South, north and valley | 5760 × 4864 | −1734 to 7226 | −3328 to 4736 | 18 × 24 s | 576 s |
 
 The southern districts include [arena approaches](docs/ARENA.md), [surveyed road routes](docs/SOUTHROADS.md) and [digital signs](docs/MARQUEES.md). These layers run on both hosts. Use [the event comparison](DATA.md#event-checks) to see the same area before and after a game and on a quiet date.
 

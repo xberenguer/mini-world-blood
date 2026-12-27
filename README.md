@@ -45,7 +45,7 @@ Run `./projector --city` or just `./projector` for a resizable, offline window. 
 
 `./projector --desktop` opens a click-through window behind the desktop icons. With the extended map, `--desktop-tour` moves between districts offline. Use `--desktop-live` for the same tour with observations. The **LV** menu changes district, moves time by an hour, resets to now or switches the live feeds on and off. It shows feed status and source credits. Choose **LV → Quit Mini World** in the menu bar to remove it. The app never changes the wallpaper, installs a login item or saves settings. The window targets 60 updates per second and desktop mode targets 30. Both suspend drawing while hidden or fully covered.
 
-With the north map, **LV → North Strip & The STRAT** and **LV → Downtown & Fremont Street** hold those views. With the valley extension there are four more choices, **Town Square**, **Sunset Park**, **Silverton** and **South Point**. **Tour the map** resumes the loop. Each stop lasts 40 seconds on the north map or 24 seconds in the expanded valley. Travel takes eight seconds.
+With the north map, choose **LV → North Strip & The STRAT**, **Downtown & Fremont Street** or [**Fontainebleau & Oasis**](docs/OASIS.md). The valley extension adds **Town Square**, **Sunset Park**, **Silverton**, **South Point** and [**Ethel M Cactus Garden**](docs/GARDEN.md). **Tour the map** resumes the loop. Each stop lasts 40 seconds on the north map or 24 seconds in the expanded valley. Travel takes eight seconds.
 
 ### Linux
 
@@ -65,7 +65,7 @@ Run `python3 tools/vegas_check.py` with Blood on your path to test the shared re
 - Run `./projector --frame-check` to compare the Strip at fixed times. With the extended map, `./projector --tour-check` also measures moving and stationary views, then checks each final frame against a full redraw. See [timing notes](docs/PERFORMANCE.md).
 - With the north extension, `./projector --north-check` verifies the map, redraws the show and exports eleven local views. The tour check then covers 14 scenes.
 - With all three maps, run `./projector --valley-check` for 120 ground comparisons, 121 full redraws and twelve pictures of the eastern and southern valley.
-- Use `./projector --valley-events` on the [registered v2 survey](docs/VALLEY.md#follow-a-journey) to check 24 dated views. Follow a [KLAS landing](docs/AIRPORT.md), [Route 117 at South Point](docs/RTC117.md) or a [simulated freeway clearance](docs/INCIDENTS.md).
+- Use `./projector --valley-events` on the [registered v2 survey](docs/VALLEY.md#follow-a-journey) to check 34 dated views, including summer swimming, winter skating and garden lights. Follow a [KLAS landing](docs/AIRPORT.md), [Route 117 at South Point](docs/RTC117.md) or a [simulated freeway clearance](docs/INCIDENTS.md).
 - With both extensions, run `./projector --newyear-check` to inspect six [fixed New Year views](docs/NEWYEAR.md#inspect-the-scene-offline) at any time. The `newyear-*.ppm` files stay local.
 - See [data and checks](DATA.md) for offline diagnostics and the optional Deuce timetable.
 
