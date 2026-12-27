@@ -1,0 +1,132 @@
+namespace projector
+
+test "Pointer stamps preserve full signed coordinates and the replay message format" {
+    for kind in 1u64..4 {
+        for x in [-9000i32,-8192,-1,0,2559,8191,9000] {
+            for y in [-9000i32,-8192,-1,0,1663,8191,9000] {
+                let old=message(kind,x,y)
+                assert timed_message(kind,x,y,0)==old && gesture_kind(old)==kind && gesture_stamp(old)==0
+                for ms in [1u32,0x80000000,0xffffffff] {
+                    let event=timed_message(kind,x,y,ms)
+                    assert gesture_kind(event)==kind && gesture_stamp(event)==ms
+                    assert (event&0x3fff3fff)==(old&0x3fff3fff)
+                }
+            }
+        }
+    }
+    assert gesture_age(0xffffffc4,timed_message(3,0,0,60))==120
+    assert gesture_age(5000,timed_message(3,0,0,4999))<0
+    assert gesture_age(5000,message(3,0,0))<0
+    assert gesture_age(0,timed_message(3,0,0,5000))<0
+}
+
+test "Pointer tap and drag on a late frame reach the same southeast camera stop" {
+    for delay in [0i64,16,49,50,140,800] {
+        let p=south_pan(0,0)
+        gesture_event(mut p,timed_message(1,2450,1590,10000),1000)
+        tick_pan(mut p,1119+delay)
+        gesture_event(mut p,timed_message(3,0,0,10120),1120+delay)
+        assert !p.held && !p.scrolling && !p.moved && p.tx==320 && p.ty==224
+        tick_pan(mut p,3000)
+        assert p.x==320 && p.y==224
+        gesture_event(mut p,timed_message(1,2440,1580,11330),3300)
+        tick_pan(mut p,3399+delay)
+        for i in 1i32..17 {
+            let ms=(60+40*i).to_u32()
+            gesture_event(mut p,timed_message(2,-140*i,-92*i,11330+ms),3300+ms.to_i64()+delay)
+            assert p.moved && !p.scrolling
+        }
+        gesture_event(mut p,timed_message(3,-2240,-1472,12070),4040+delay)
+        assert !p.held && p.x==2560 && p.y==1408 && p.tx==p.x && p.ty==p.y
+    }
+}
+
+test "Pointer hold travel and tap threshold follow event time in every direction" {
+    for dx in -1i32..2 {for dy in -1i32..2 {
+        if dx==0 && dy==0 {continue}
+        for age in 0u32..501 {
+            for wait in [0i64,83,164,165,200,975] {
+                let p=south_pan(1400,700)
+                gesture_event(mut p,timed_message(1,1280+dx*1200,832+dy*740,50999),100)
+                tick_pan(mut p,100+wait)
+                gesture_event(mut p,timed_message(3,1,-1,50999+age),100+wait)
+                tick_pan(mut p,420+wait)
+                let held=age.to_i64()>=BORDER_HOLD
+                let d=border_distance(age.to_i64(),dx!=0 && dy!=0)
+                assert p.x==1400+dx*(if held {d} else {320})
+                assert p.y==700+dy*(if held {d} else {224})
+                assert !p.held && !p.moved && p.scrolling==held && p.x==p.tx && p.y==p.ty
+            }
+        }
+    }}
+}
+
+test "Pointer drag tolerance changes at the event threshold and a held drag starts at its exact travel" {
+    for wait in [0i64,55,160,199,400] {
+        for age in [164u32,165,166,800] {
+            let p=south_pan(1500,700)
+            gesture_event(mut p,timed_message(1,2440,800,100),1100)
+            tick_pan(mut p,1100+wait)
+            gesture_event(mut p,timed_message(2,-8,4,100+age),1100+wait)
+            let hold=age.to_i64()>=BORDER_HOLD
+            assert p.moved!=hold && p.scrolling==hold
+            gesture_event(mut p,timed_message(2,-20,7,101+age),1100+wait)
+            assert p.moved
+            gesture_event(mut p,timed_message(3,-24,9,200+age),1200+wait)
+            let shift=if hold {border_distance(age.to_i64()+1,false)} else {0}
+            assert !p.held && p.x==1524+shift && p.y==691
+        }
+    }
+}
+
+test "Pointer taps retain a pending destination and a cancelled grab ignores its stale release" {
+    let p=south_pan(0,0)
+    gesture_event(mut p,timed_message(1,2400,1500,340),1000)
+    gesture_event(mut p,timed_message(3,0,0,400),1010)
+    tick_pan(mut p,1080)
+    assert p.x<320 && p.tx==320
+    gesture_event(mut p,timed_message(1,2400,1500,460),1080)
+    tick_pan(mut p,1300)
+    assert p.scrolling
+    gesture_event(mut p,timed_message(3,0,0,510),1310)
+    tick_pan(mut p,1640)
+    assert p.x==640 && p.y==448
+    gesture_event(mut p,timed_message(1,2400,1500,850),1650)
+    tick_pan(mut p,1900)
+    let x=p.x
+    let y=p.y
+    gesture_event(mut p,message(1,1280,832),1910)
+    gesture_event(mut p,timed_message(3,0,0,950),1930)
+    tick_pan(mut p,2400)
+    assert !p.held && p.press==0 && p.x==x && p.y==y && p.tx==x && p.ty==y
+}
+
+test "Pointer releases with missing or backwards times retain the original frame clock" {
+    for first in [0u32,1000] {
+        for stamp in [0u32,900] {
+            let p=south_pan(0,0)
+            gesture_event(mut p,timed_message(1,2450,1590,first),1000)
+            gesture_event(mut p,timed_message(3,0,0,stamp),1170)
+            assert !p.held && p.scrolling && p.x==27 && p.y==27 && p.tx==27 && p.ty==27
+        }
+    }
+}
+
+test "Pointer timestamps on the Mac input queue separate a wrapped tap from a same-frame hold" {
+    assert mac_pointer_time(0.0)==0 && mac_pointer_time(-2.0)==0
+    assert mac_pointer_time(594.8016)==594802
+    let input=mac_input()
+    assert mac_mouse_at(mut input,1,2450.0,1590.0,mac_pointer_time(4294967.236))
+    assert mac_mouse_at(mut input,2,2450.0,1590.0,mac_pointer_time(4294967.356))
+    let city=window_city()
+    city.pan=south_pan(0,0)
+    window_controls(mut city,1798401600000,10,[],input.pointer.events[..1])
+    window_controls(mut city,1798401600320,330,[],input.pointer.events[1..2])
+    tick_pan(mut city.pan,650)
+    assert city.pan.x==320 && city.pan.y==224
+    mac_clear(mut input)
+    assert mac_mouse_at(mut input,1,2450.0,820.0,mac_pointer_time(4294968.5))
+    assert mac_mouse_at(mut input,2,2450.0,820.0,mac_pointer_time(4294968.8))
+    window_controls(mut city,1798401600700,710,[],input.pointer.events[..input.pointer.count])
+    assert city.pan.scrolling && city.pan.x==320+border_distance(300,false) && city.pan.y==224
+}

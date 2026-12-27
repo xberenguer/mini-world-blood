@@ -1,0 +1,94 @@
+namespace projector
+
+// The screen faces the mall. From the southwest we see the upper
+// lattice, some brackets and reflected light on the two edges. Keep
+// foreground roofs from the local survey in front of this animation.
+@derive(Copy)
+struct FremontLamp {x:i32,y:i32,u:i32,strength:i32}
+
+// Re-evaluate the same four subpixels as north_structure once at load
+// time. Require complete coverage AND a match against the occluded day
+// exposure. A cache without the mapped canopy contributes no lamps.
+priv fn fremont_lamp(x:i32,y:i32,observed:u32)->FremontLamp {
+    let blank=FremontLamp{x:x,y:y,u:0,strength:0}
+    let day=[0u32;4]
+    for i in 0i32..4 {
+        let xx=x.to_f64()+if i%2==0 {-0.25} else {0.25}
+        let yy=y.to_f64()+if i<2 {-0.25} else {0.25}
+        let ink=fremont_sample(xx,yy)
+        if ink.weight!=256 {return blank}
+        day[i.to_u64()]=ink.day
+    }
+    if avg(avg(day[0],day[2]),avg(day[1],day[3]))!=observed {return blank}
+    let uv=fremont_uv(x.to_f64(),y.to_f64())
+    let roof=uv.0>=0.0 && uv.0<=1.0 && std.f64.abs(uv.1)<=0.5
+    let along=if roof {uv.0} else {(x.to_f64()+210.1793)/156.4028}
+    // The central spine receives faint spill. Preserve the bright
+    // unpainted steel ribs against the perforated silver surface.
+    let rim=if roof {std.num.clamp((std.f64.abs(uv.1)*768.0).to_i32()-150,0,180)} else {165}
+    let power=if observed==0xeae8d9 {42i32} else {28+rim}
+    FremontLamp{x:x,y:y,u:std.num.clamp((1024.0*along).to_i32(),0,1024),strength:power}
+}
+fn fremont_lamps(light:[u32])->Vec<FremontLamp> {
+    let lamps=Vec.with_capacity<FremontLamp>(1024)
+    if light.len()<NORTH_BAND {return lamps}
+    for y in -1221i32.. -1171 {
+        for x in -214i32.. -50 {
+            let k=((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()
+            let p=fremont_lamp(x,y,light[k])
+            if p.strength>0 {lamps.push(p)}
+        }
+    }
+    if lamps.len()<64 {return Vec.with_capacity<FremontLamp>(0)}
+    lamps
+}
+
+// A 32-second circuit of four blended fields, traversing the length
+// of the structure twice. Two slower-moving highlights cross the run.
+// No published show frames, audio or recordings are used.
+priv fn fremont_hue(u:i32,phase:i32)->u32 {
+    let hue=[0x42d7ffu32,0x9556ff,0xff548d,0xffb449]
+    let part=(phase+32000-u*15)%32000
+    let i=(part/8000).to_u64()
+    let melt=lamp_fade(part%8000,8000)
+    let c=twilight(hue[(i+1)%4],hue[i],melt.to_u32())
+    let spot=std.i32.abs((phase+u*22)%16000-8000)
+    let power=std.num.max(0,2100-spot)
+    twilight(0xe6faff,c,(power/20).to_u32())
+}
+
+fn fremont_show(mut view:[u32],mut marks:[u64],map:South,pan:Pan,now:i64,phase:i64,t:VegasTime,join:MotionJoin) {
+    if !pan.north || pan.x> -97 || pan.y> -2338 || view.len()!=1280*832 {return}
+    let .Some(north)=map.north else {return}
+    let .Some(points)=north.lamps else {return}
+    let age=canopy_age(now,t)
+    if age<0 {return}
+    let fade=lamp_fade(std.num.min(age,420000-age),6500)
+    let gain=fade*(256-std.num.clamp(t.daylight,0,256)*3/4)/256
+    if gain==0 {return}
+    let a=((phase%32000+32000)%32000).to_i32()
+    let b=((join.outgoing%32000+32000)%32000).to_i32()
+    let odd_x=std.i32.abs(pan.x%2)
+    let odd_y=std.i32.abs(pan.y%2)
+    let left=(pan.x-odd_x)/2
+    let top=(pan.y-odd_y)/2
+    for p in points {
+        let x=p.x-left
+        let y=p.y-top
+        if x<0 || x>=1280+odd_x || y<0 || y>=832+odd_y {continue}
+        let hue=fremont_hue(p.u,a)
+        if join.weight!=0 {hue=twilight(fremont_hue(p.u,b),hue,join.weight)}
+        let weight=gain*p.strength/(256*(1+odd_x)*(1+odd_y))
+        if weight<=0 {continue}
+        for j in std.num.max(0,y-odd_y)..=std.num.min(831,y) {
+            for i in std.num.max(0,x-odd_x)..=std.num.min(1279,x) {
+                let k=(1280*j+i).to_u64()
+                let lit=plus_light(view[k],hue,weight)
+                if lit==view[k] {continue}
+                view[k]=lit
+                let row=j.to_u64()
+                if row<marks.len() {marks[row]=marks[row]|(1u64<<(i.to_u64()/20))}
+            }
+        }
+    }
+}

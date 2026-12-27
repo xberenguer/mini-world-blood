@@ -1,0 +1,134 @@
+namespace projector
+
+struct NorthWalkFrame {
+    px:i32, py:i32, ms:i64, phase:i64, date:VegasTime, weight:i32
+}
+
+// Every station is in decimetres along a surveyed walk. Preserve the
+// distance through curves and through parts hidden by a foreground roof.
+priv fn north_position(r:NorthTrail,station:f64)->(f64,f64) {
+    let i=3u64
+    while i+3<r.size && station>r.points[i].to_f64() {i+=3}
+    let f=(station-r.points[i-3].to_f64())/(r.points[i]-r.points[i-3]).to_f64()
+    let x=r.points[i-2].to_f64()+(r.points[i+1]-r.points[i-2]).to_f64()*f
+    let y=r.points[i-1].to_f64()+(r.points[i+2]-r.points[i-1]).to_f64()*f
+    (x*0.1,y*0.1)
+}
+
+priv fn north_visible(id:i32,r:NorthTrail,station:f64)->i32 {
+    if station<=0.0 || station>=r.length.to_f64() {return 0}
+    let edge=std.f64.min(station,r.length.to_f64()-station)
+    if id==2 {
+        // Southwest approach at Fremont, behind the corner facing
+        // the diagonal. Leave the head and shoulders out of the wall.
+        edge=std.f64.min(edge,std.f64.max(321.0-station,station-421.0))
+    }
+    lamp_fade((edge*100.0).to_i32(),3000)
+}
+
+priv fn north_group_opacity(level:i32,seed:i32,k:i32)->i32 {
+    // Vary the fraction of pairs without abruptly replacing a whole
+    // group when the selected clock crosses an hour.
+    lamp_fade(level-seed%184-k*(55+seed/200%49),36)
+}
+
+// Move at a constant pace in cm/s, then wait short of the curb until
+// the protected phase. Companions keep their distance in the queue.
+// Both directions finish before 31 s even for the 32.1 m Sahara leg.
+priv fn north_crossing(r:NorthTrail,seed:i32,age:i32,k:i32,back:bool)->Walker {
+    let pace=128+seed%23
+    let since=age-500-seed/23%945
+    let wait=4500+seed/31%27000
+    let step=if since>=0 {since} else {std.num.min(since+wait,0)}
+    let dist=step.to_f64()*pace.to_f64()/10000.0-(12+31*k).to_f64()
+    let s=if back {r.leave.to_f64()-dist} else {r.enter.to_f64()+dist}
+    Walker{progress:s,tag:2*seed+k,still:step==0,step:step.to_i64()+240000}
+}
+
+priv fn north_gates(mut pix:[u32],mut prev:[u64],mut tiles:u64,f:NorthWalkFrame,id:i32,r:NorthTrail,level:i32) {
+    let junction=std.num.min(id,2)
+    let elapsed=north_walk_phase(junction,f.phase)
+    // A group can approach during the preceding cycle or leave during
+    // the next. Reconstruct both tails on every seek and reverse step.
+    for cycle in -2i32..=2 {
+        let age=elapsed+cycle*96000
+        if age< -120000 || age>120000 {continue}
+        let start=f.phase-age.to_i64()
+        if id>=2 {
+            // Alternate the two diagonals of the pedestrian scramble.
+            let second=(start+64000)/96000%2!=0
+            if second!=(id==3) {continue}
+        }
+        for side in 0i32..2 {
+            let seed=auto_seed(start/1000,76300+2*id+side)
+            for k in 0i32..2 {
+                let guest=north_crossing(r,seed,age,k,side==1)
+                let s=guest.progress
+                let visible=north_visible(id,r,s)
+                if visible==0 {continue}
+                let strength=north_group_opacity(level,seed,k)
+                guest.shade=visible*strength*f.weight/65536
+                if guest.shade==0 {continue}
+                let p=north_position(r,s)
+                // Offset opposing walkers only inside the crosswalk.
+                let inside=std.f64.min(s-r.enter.to_f64(),r.leave.to_f64()-s)
+                if inside>0.0 {
+                    let v=std.f64.min(1.0,inside/45.0)*(if side==0 {1.0f64} else {-1.0})
+                    let x=if id==2 {0.26f64} else if id==3 {-0.09} else {0.12}
+                    let y=if id==2 {0.23f64} else {0.31}
+                    p=(p.0+x*v,p.1+y*v)
+                }
+                draw_person(mut pix,mut prev,mut tiles,f.ms,f.date,f.px,f.py,p,guest)
+            }
+        }
+    }
+}
+
+// Two photo opportunities. Look toward the Gateway Arches from the
+// hotel approach or across the plaza to the Mantis on East Fremont.
+// Only one flow can stop at each. Freeze both members at once, so the
+// second person keeps the same few metres of space behind the first.
+priv fn north_lookout(id:i32,side:i32,length:i32)->i32 {
+    if id==8 && side==1 {return length-81}
+    if id==34 && side==0 {return 255}
+    0
+}
+
+priv fn north_walk_clock(began:i32,pace:i32,lookout:i32,seed:i32)->(i32,bool) {
+    if lookout==0 || seed%3==0 {return (began,false)}
+    let elapsed=began-lookout*10000/pace
+    let stay=6800+seed/3%9200
+    (began-std.num.clamp(elapsed,0,stay),elapsed>=0 && elapsed<stay)
+}
+
+priv fn north_sidewalk(mut pix:[u32],mut prev:[u64],mut tiles:u64,f:NorthWalkFrame,id:i32,r:NorthTrail,level:i32) {
+    for side in 0i32..2 {
+        let salt=79000+id*2+side
+        let roll=auto_seed(3651,salt)
+        let pace=113+roll%34
+        let duration=r.length*10000/pace
+        let stop=north_lookout(id,side,r.length)
+        let interval=(duration+6000+(if stop>0 {16000i32} else {0}))/r.groups
+        let offset=((f.phase%interval.to_i64()).to_i32()+interval+roll)%interval
+        // Groups have a common pace in each direction and staggered
+        // starts. No one speeds up to jump a queue or a slower partner.
+        for slot in 0i32..=r.groups {
+            let age=offset+slot*interval
+            let seed=auto_seed((f.phase-age.to_i64())/1000,salt)
+            let clock=north_walk_clock(age-seed/3%(interval/4),pace,stop,seed)
+            for k in 0i32..2 {
+                let time=clock.0-k*(2550+seed%1350)
+                if time<0 || time>=duration {continue}
+                let strength=north_group_opacity(level,seed,k)
+                if strength==0 {continue}
+                let along=time.to_f64()*pace.to_f64()/10000.0
+                let s=if side==0 {along} else {r.length.to_f64()-along}
+                let shade=north_visible(id,r,s)*strength*f.weight/65536
+                if shade==0 {continue}
+                let guest=Walker{tag:2*seed+k,step:time.to_i64(),shade:shade,
+                    still:clock.1,watching:clock.1 && k==0}
+                draw_person(mut pix,mut prev,mut tiles,f.ms,f.date,f.px,f.py,north_position(r,s),guest)
+            }
+        }
+    }
+}
