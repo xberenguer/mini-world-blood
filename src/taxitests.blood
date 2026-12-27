@@ -1,0 +1,184 @@
+namespace projector
+
+priv fn taxi_test_table()->Vec<u8> {
+    let table=Vec.with_capacity<u8>(160)
+    for word in ["","aeroway","holding_position","holding_position:type","runway",
+                 "navigationaid","txc","light:colour","green","yellow","txe","movement_area"] {
+        table.push(10)
+        table.push(word.len().to_u8())
+        for i in 0u64..word.len() {table.push(word.byte(i))}
+    }
+    table
+}
+
+test "KLAS taxi matches dense tags to their own node and filters unmarked and edge lights" {
+    let table=taxi_test_table()
+    let nodes=std.Map.with_capacity<i64,MapPin>(16)
+    for i in 1i64..=7 {nodes.insert(i,MapPin{x:1800.0+i.to_f64()*4.0,y:945.0})}
+    let out=TaxiSurvey{}
+    let raw=[10u8,7,2,2,2,2,2,2,2,82,37,
+        1,2,3,4,0,          // runway hold
+        1,2,3,11,0,         // non-runway hold
+        0,                   // untagged node
+        7,8,5,6,1,5,0,      // green centreline, reversed tag order
+        1,5,5,10,7,8,0,     // edge light, even if green
+        1,5,5,6,0,          // unspecified lens
+        1,5,5,6,7,9,0]      // yellow centreline
+    assert taxi_nodes(mut out,nodes,raw,table)
+    assert out.size==3
+    assert out.items[0].kind==.Hold && out.items[0].at.x==1804.0
+    assert out.items[1].kind==.Green && out.items[1].at.x==1816.0
+    assert out.items[2].kind==.Yellow && out.items[2].at.x==1828.0
+    // Identical reports and nearby centres do not double the power.
+    assert taxi_nodes(mut out,nodes,raw,table)
+    taxi_record(mut out,MapPin{x:1828.3,y:945.5},.Green)
+    taxi_record(mut out,MapPin{x:22.3,y:945.5},.Green)
+    assert out.size==3
+}
+
+test "KLAS taxi accepts absent tags and rejects unterminated and misaligned lists" {
+    let table=taxi_test_table()
+    let nodes=std.Map.with_capacity<i64,MapPin>(1)
+    let out=TaxiSurvey{}
+    assert taxi_nodes(mut out,nodes,[10u8,1,2],table)
+    assert taxi_nodes(mut out,nodes,[10u8,1,2,82,0],table)
+    assert !taxi_nodes(mut out,nodes,[10u8,1,2,82,2,1,2],table)
+    assert !taxi_nodes(mut out,nodes,[10u8,1,2,82,2,0,0],table)
+    assert !taxi_nodes(mut out,nodes,[10u8,1,2,82,3,1,12,0],table)
+    assert !taxi_nodes(mut out,nodes,[10u8,1,2,82,3,12,1,0],table)
+    assert !taxi_nodes(mut out,nodes,[10u8,1,2,82,1,128],table)
+    assert !taxi_nodes(mut out,nodes,[10u8,1,2,82,1,0],[10u8,1])
+    assert out.size==0
+}
+
+test "KLAS taxi joins accumulate coverage once and taxilanes stay dimmer against every sky" {
+    let main=taxi_pave(0,0.0,false,9,7)
+    let lane=taxi_pave(0,0.0,true,9,7)
+    let edge=taxi_pave(0,1.21,false,9,7)
+    let bare=taxi_pave(0,4.0,false,9,7)
+    assert main!=edge && edge!=bare && main!=lane
+    assert taxi_pave(main,1.21,false,9,7)==main
+    assert taxi_pave(edge,0.0,false,9,7)==main
+    assert taxi_pave(main,0.0,true,9,7)==main
+    assert taxi_pave(lane,0.0,false,9,7)==main
+    let (day,glow)=taxi_color(main)
+    let (small,soft)=taxi_color(lane)
+    let (pavement,none)=taxi_color(bare)
+    assert none==0 && glow>soft && soft>0
+    let dark=plus_light(roof_night(day),0xffc457,4*glow)
+    let dim=plus_light(roof_night(small),0xffc457,4*soft)
+    for t in 0i32..=65536 {
+        let sky=sky_bands(t)
+        let broad=sun_pixel(day_grade(day),dark,sky)
+        let narrow=sun_pixel(day_grade(small),dim,sky)
+        assert luma(broad)>luma(narrow)
+        assert luma(narrow)>luma(sun_pixel(day_grade(pavement),roof_night(pavement),sky))
+    }
+}
+
+test "KLAS taxi ground markers end at round caps, clip, and yield to later crossings" {
+    // Only twelve raster rows of this synthetic strip are allocated.
+    let count=FIELD_W.to_u64()*12
+    let f=MapField{ground:Vec.filled(count,0u32),height:Vec.filled(count,0u32),
+        zone:Vec.filled(count,0u8),glow:Vec.filled(count/4,0u32)}
+    let w=MapWay{kind:MapKind.Taxi,width:10}
+    let p=[MapPin{x: -100.25,y:2.25},MapPin{x: -90.25,y:2.25}]
+    lay_road(mut f,p,w,false,true)
+    let k=(5*FIELD_W).to_u64()
+    assert taxi_kind(f.ground[k])==TAXI_LANE && f.zone[k]==1
+    assert f.ground[k+18]==taxi_pave(0,0.0,true,18,5)
+    assert f.ground[k+20]==taxi_pave(0,4.0,true,20,5)
+    let q=[MapPin{x: -94.25,y: -12.0},MapPin{x: -94.25,y:4.25}]
+    lay_road(mut f,q,MapWay{kind:MapKind.Lane},false,true)
+    let crossing=f.ground[k+10]
+    assert taxi_kind(crossing)==0
+    let quiet=Vec.filled(count/256,0u64)
+    taxi_resolve(mut f,mut quiet)
+    for tile in f.ground {assert tile<=0xffffff}
+    let i=(2*MAP_W).to_u64()
+    assert taxi_marked(quiet,i) && f.glow[i]!=0
+    assert !taxi_marked(quiet,i+5) && f.glow[i+5]==0 && f.ground[k+10]==crossing
+    assert !taxi_marked([],0)
+    // Partial runway data falls back to the old generic taxiway pass.
+    lay_road(mut f,p,w,false,false)
+    assert f.ground[k]==0xd1b36b
+}
+
+test "KLAS taxi nearest segment works in metres on both headings and excludes spurs and upper layers" {
+    let r=rwy_axis(1)
+    let p=rwy_test_source(r,4750.0,300.0)
+    let a=rwy_test_source(r,4750.0,230.0)
+    let b=rwy_test_source(r,4750.0,370.0)
+    let w=MapWay{kind:MapKind.Taxi,start:0,end:2}
+    let toward=gate_metres(a,p)
+    let heading=taxi_tangent([a,b],[w],p)
+    let inbound=taxi_inbound(p,heading)
+    let reversed=taxi_inbound(p,taxi_tangent([b,a],[w],p))
+    assert gate_sq(inbound)>0.99 && inbound.x*toward.x+inbound.y*toward.y>20.0
+    assert std.f64.abs(inbound.x-reversed.x)<0.00001 && std.f64.abs(inbound.y-reversed.y)<0.00001
+    assert gate_sq(taxi_tangent([a,b],[w],rwy_test_source(r,4757.0,300.0)))>0.99
+    assert gate_sq(taxi_tangent([a,b],[w],rwy_test_source(r,4763.0,300.0)))==0.0
+    assert gate_sq(taxi_tangent([a,a],[w],a))==0.0
+    assert gate_sq(taxi_inbound(rwy_test_source(r,4750.0,40.0),heading))==0.0
+    assert gate_sq(taxi_inbound(p,MapPin{x:heading.y,y: -heading.x}))==0.0
+    assert gate_sq(taxi_inbound(MapPin{},heading))==0.0
+    w.width=12
+    assert gate_sq(taxi_tangent([a,b],[w],p))==0.0
+    w.width=22
+    w.layer=1
+    assert gate_sq(taxi_tangent([a,b],[w],p))==0.0
+}
+
+test "KLAS taxi holding side stays solid, runway side breaks, and adjoining surfaces stay clear" {
+    let main=taxi_pave(0,0.0,false,3,4)
+    let first=taxi_band(main,-2.1,3.0)
+    let second=taxi_band(main,2.1,3.0)
+    assert taxi_kind(first)==TAXI_HOLD && taxi_kind(second)==TAXI_HOLD
+    assert taxi_color(first).0==0xffdb58 && taxi_color(second).1==0
+    assert taxi_color(taxi_band(main,2.1,0.0)).0==0xffdb58
+    assert taxi_band(first,2.1,3.0)==first
+    assert taxi_band(main,-2.1,11.0)==main
+    assert taxi_band(main,5.0,0.0)==main
+    let spur=taxi_pave(0,0.0,true,3,4)
+    assert taxi_band(spur,-2.1,3.0)==spur
+    assert taxi_band(0xabcdab,-2.1,3.0)==0xabcdab
+}
+
+test "KLAS taxi retains one centre light per source sample and bounds growing extracts" {
+    let out=TaxiSurvey{}
+    taxi_record(mut out,MapPin{x:1800.51,y:960.51},.Green)
+    taxi_record(mut out,MapPin{x:1801.49,y:961.49},.Yellow)
+    assert out.size==1
+    for i in 0i32..600 {taxi_record(mut out,MapPin{x:1700.0+i.to_f64()*2.0,y:880.0},.Hold)}
+    assert out.size==out.items.len() && out.items[0].kind==.Green
+}
+
+test "KLAS taxi lights are colour specific and cannot stack, overwrite an edge, cross a roof or clip outside" {
+    let count=FIELD_W.to_u64()*12
+    let f=MapField{ground:Vec.filled(count,TAXI_WIDE),height:Vec.filled(count,0u32),
+        zone:Vec.filled(count,1u8),glow:Vec.filled(count/4,0u32)}
+    assert !taxi_lens(mut f,-1,0,.Green)
+    assert !taxi_lens(mut f,FIELD_W,9,.Yellow)
+    assert !taxi_lens(mut f,6,FIELD_H,.Green)
+    let k=(3*MAP_W).to_u64()
+    let j=(6*FIELD_W).to_u64()
+    assert !taxi_lens(mut f,6,6,.None)
+    assert taxi_lens(mut f,6,6,.Green)
+    let green=f.glow[k+3]
+    assert (green>>8)&255>green&255 && green&255>green>>16
+    assert !taxi_lens(mut f,7,7,.Yellow)
+    assert f.glow[k+3]==green
+    assert taxi_lens(mut f,18,6,.Yellow)
+    let gold=f.glow[k+9]
+    assert gold>>16>(gold>>8)&255 && (gold>>8)&255>gold&255
+    f.glow[k+14]=0x398cff
+    assert !taxi_lens(mut f,28,6,.Green)
+    assert f.glow[k+14]==0x398cff
+    f.height[j+38]=1
+    f.ground[j+50]=TAXI_LANE
+    f.ground[j+56]=0x665544
+    assert !taxi_lens(mut f,38,6,.Green)
+    assert !taxi_lens(mut f,50,6,.Green)
+    assert !taxi_lens(mut f,56,6,.Green)
+    assert f.glow[k+19]==0 && f.glow[k+25]==0 && f.glow[k+28]==0
+}

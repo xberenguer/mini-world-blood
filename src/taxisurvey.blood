@@ -1,0 +1,99 @@
+namespace projector
+
+// Retain only marked runway holding positions and explicitly coloured
+// taxiway centre lights. Other navigation aids, names, node IDs and the
+// original tag strings never enter the survey. See docs/AIRPORT.md.
+@derive(Copy,Eq)
+enum TaxiSignal {None,Hold,Green,Yellow}
+@derive(Copy)
+struct TaxiPoint {at:MapPin=MapPin{},kind:TaxiSignal=TaxiSignal.None}
+struct TaxiSurvey {items:[TaxiPoint;512]=[TaxiPoint{};512],size:u64=0}
+
+fn taxi_record(mut out:TaxiSurvey,point:MapPin,kind:TaxiSignal) {
+    // Only the airport neighbourhood in the fixed Strip registration.
+    if kind==.None || point.x<1550.0 || point.x>=3310.0 || point.y<350.0 || point.y>=1515.0 {return}
+    if out.size==out.items.len() {return}
+    for old in out.items[..out.size] {
+        // Keep one lens per source sample and only one bar per hold.
+        if (kind==.Hold)!=(old.kind==.Hold) {continue}
+        let dx=point.x-old.at.x
+        let dy=point.y-old.at.y
+        if dx*dx+dy*dy<1.0 || (std.f64.round(point.x)==std.f64.round(old.at.x) &&
+            std.f64.round(point.y)==std.f64.round(old.at.y)) {return}
+    }
+    out.items[out.size]=TaxiPoint{at:point,kind:kind}
+    out.size+=1
+}
+
+// Keys and values share a block-local string table. Zero terminates a
+// dense node's tag list. It cannot match a missing key or value.
+struct TaxiKeys {
+    count:u64=0,air:u64=0,hold:u64=0,hold_type:u64=0,runway:u64=0
+    aid:u64=0,center:u64=0,colour:u64=0,green:u64=0,yellow:u64=0
+}
+
+fn taxi_keys(mut keys:TaxiKeys,table:[u8])->bool {
+    let p=0u64
+    while p<table.len() {
+        let item=rt_next(table,mut p)
+        if item.tag!=10 || keys.count>=200000 {return false}
+        let i=keys.count
+        keys.count+=1
+        if i==0 || item.b-item.a>21 {continue}
+        let s=std.text.from_utf8_slice(table[item.a..item.b]) ?? ""
+        match s {
+            "aeroway"=>keys.air=i,
+            "holding_position"=>keys.hold=i,
+            "holding_position:type"=>keys.hold_type=i,
+            "runway"=>keys.runway=i,
+            "navigationaid"=>keys.aid=i,
+            "txc"=>keys.center=i,
+            "light:colour"=>keys.colour=i,
+            "green"=>keys.green=i,
+            "yellow"=>keys.yellow=i,
+            _=>{}
+        }
+    }
+    true
+}
+
+// The existing dense-node decoder has already checked position and ID
+// deltas. Revisit the IDs only for blocks with relevant tags, matching
+// each packed key/value list to its node before consulting the map.
+fn taxi_nodes(mut out:TaxiSurvey,nodes:std.Map<i64,MapPin>,buf:[u8],table:[u8])->bool {
+    let tags=rt_pick(buf,82)
+    if tags.tag==0 || tags.a==tags.b {return true}
+    let keys=TaxiKeys{}
+    if !taxi_keys(mut keys,table) {return false}
+    let holds=keys.hold!=0 && keys.hold_type!=0 && keys.runway!=0
+    let lights=keys.aid!=0 && keys.center!=0 && keys.colour!=0 && (keys.green!=0 || keys.yellow!=0)
+    if keys.air==0 || (!holds && !lights) {return true}
+    let ids=rt_pick(buf,10)
+    let a=ids.a
+    let b=tags.a
+    let id=0i64
+    while a<ids.b {
+        if !map_delta(buf[..ids.b],mut a,mut id) || id<1 {return false}
+        let aeroway=0u64
+        let runway=false
+        let center=false
+        let kind=TaxiSignal.None
+        while true {
+            let key=rt_number(buf[..tags.b],mut b)
+            if b>tags.b || key>=keys.count {return false}
+            if key==0 {break}
+            let value=rt_number(buf[..tags.b],mut b)
+            if b>tags.b || value>=keys.count {return false}
+            if key==keys.air {aeroway=value}
+            if key==keys.hold_type {runway=value==keys.runway}
+            if key==keys.aid {center=value==keys.center}
+            if key==keys.colour && value!=0 {
+                kind=if value==keys.green {TaxiSignal.Green} else if value==keys.yellow {TaxiSignal.Yellow} else {TaxiSignal.None}
+            }
+        }
+        if holds && aeroway==keys.hold && runway {kind=.Hold}
+        else if !lights || aeroway!=keys.aid || !center {continue}
+        if kind!=.None && nodes.lookup(id) is .Some(pt) {taxi_record(mut out,pt,kind)}
+    }
+    b==tags.b
+}

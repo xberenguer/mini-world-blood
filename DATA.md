@@ -8,7 +8,7 @@ This is a stylized view of Las Vegas. The time, geometry and schedules come from
 | --- | --- | --- |
 | Local time and daylight | Pacific calendar, solar calculation and optional KLAS weather | Colors, shadows and effects are visual approximations |
 | City blocks and pavement | Original artwork and a [dated OpenStreetMap survey](MAP.md) | The artwork and current construction can differ |
-| Air traffic | [adsb.fi](https://adsb.fi/) in live mode | 11-second delay, subject to coverage. Amber aircraft are simulated |
+| Air traffic | [adsb.fi](https://adsb.fi/) in live mode | 11-second delay, subject to coverage. [Amber aircraft](docs/AIRPORT.md) follow simulated gate turns and runway assignments |
 | Deuce buses | RTC schedule and optional trip predictions | Interpolated positions between stops |
 | Show and game times | [Rio listings](docs/VENUE.md) and [arena calendar](docs/ARENA.md) | Dates expire. End times, groups, parking and routes are modeled |
 | Southern traffic | [Road geometry, NDOT counts and hourly profiles](docs/SOUTHROADS.md) | Individual cars, queues and signal colors are simulated |
@@ -18,6 +18,8 @@ This is a stylized view of Las Vegas. The time, geometry and schedules come from
 No attendance, individual movement, private address or parking account is needed. Real observations are available only at the present time. The user can select another hour to explore the model.
 
 ## Transit
+
+[Pedestrians at Paris and Park MGM](docs/RIDERS.md) follow the coach's stopping time. RTC supplies the stop location and schedule. The program generates individual riders and their paths. It does not collect passenger counts or device locations.
 
 The Deuce uses [RTC Southern Nevada](https://www.rtcsnv.com/ways-to-travel/transit-services/for-developers/) stop times and route geometry. The optional timetable importer uses Python 3 and the standard library. It expects the **August 2026_20261103** release of [google_transit.zip](https://developer.rtcsnv.com/transitData/google_transit.zip).
 

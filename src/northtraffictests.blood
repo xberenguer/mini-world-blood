@@ -1,0 +1,118 @@
+namespace projector
+
+test "Both northern carriageways meet the original lane on row zero without changing its clock" {
+    let road=strip_path()
+    for lane in 0i32..2 {
+        let c=boulevard_clocks(road,lane)
+        if lane==0 {
+            assert c.duration==275659 && c.first==2099 && c.second==7163
+        } else {
+            assert c.duration==255565 && c.first==1946 && c.second==6641
+        }
+        let dir=if lane==0 {1.0} else {-1.0}
+        for at in [0i32,1,937,c.first,c.first+1,3800] {
+            let expected=if at<=c.first {
+                lane_point(road,0,at.to_f64()/c.first.to_f64(),dir,strip_car_offset(),0.0)
+            } else {
+                lane_point(road,3,(at-c.first).to_f64()/c.second.to_f64(),dir,strip_car_offset(),0.0)
+            }
+            let p=boulevard_pose(road,lane,at,c.first,c.second)
+            assert p.y==expected.y
+            if lane==0 && p.y<0.0 {assert p.x<expected.x}
+            else {assert p.x==expected.x && p.dx==expected.dx && p.dy==expected.dy}
+        }
+        let old=boulevard_pose(road,lane,0,c.first,c.second)
+        for tick in 1i32..=1000 {
+            let next=boulevard_pose(road,lane,-tick*100,c.first,c.second)
+            let dx=old.x-next.x
+            let dy=old.y-next.y
+            assert dx>0.0 && dy>0.0 && dx*dx+dy*dy>0.12 && dx*dx+dy*dy<0.26
+            assert dir*next.dx>0.0 && dir*next.dy>0.0
+            old=next
+        }
+    }
+    let line=boulevard_pose(road,1,-89600,1946,6641)
+    assert line.x>346.0 && line.x<348.0 && line.y< -371.0 && line.y> -373.0
+    assert !boulevard_clear(792,-502) && !boulevard_clear(808,-440)
+    assert boulevard_clear(828,-440) && boulevard_clear(820,-402)
+    assert !boulevard_clear(992,0) && boulevard_clear(992,-1)
+}
+
+test "Sahara uses the 31 s walking interval, five seconds clearance and a committed last entry" {
+    let first=boulevard_stop(0,-6000,-2000000,0)
+    let next=boulevard_stop(0,-2500,first.crossing,first.rank)
+    assert first.crossing==36600 && first.rank==0 && first.lost==6000 && first.brake==256
+    assert next.crossing==38400 && next.rank==1 && next.brake==256
+    assert next.lost-2500==5500000/lane_pace(1)
+    for ms in [-96000i64,0,192000] {
+        for at in [0i32,30999,31000,35999,36000,82999,83000,86999,87000,95999] {
+            let stop=boulevard_stop(ms,at,-2000000,0)
+            let open=at>=36000 && at<83000
+            assert (stop.hold==0)==open
+            let color=if open {0x1fff98u32} else if at>=83000 && at<87000 {0xff9a1a} else {0xff2010}
+            assert boulevard_lamp(ms+at.to_i64())==color
+            let phase=north_walk_phase(0,ms+stop.crossing.to_i64())
+            assert phase>=36000 && phase<83000
+        }
+    }
+    // A car entering at 82.999 s must clear the north edge and its
+    // trailing half-length before anyone steps into the marked crossing.
+    let p=boulevard_pose(strip_path(),1,-89600-13001,1946,6641)
+    assert p.y< -396.0
+}
+
+test "Incoming reservations keep native histories and markings across cold and warm rewinds" {
+    let rows=Vec.filled(14*192,Reservation{})
+    let frame=Vec.filled(1280*832,0u32)
+    let copy=Vec.filled(1280*832,0u32)
+    let probe=Vec.filled(0,0u32)
+    let road=strip_path()
+    let pan=north_pan(-1,-851)
+    let start=1798438248876i64
+    let t=vegas_date(start)
+    let before=TrafficHistory{}
+    for lane in 0i32..2 {
+        booked_lane(mut probe,start,t.daylight,-1,road,lane,strip_car_offset(),mut before,mut rows)
+    }
+    assert !rows[0].north
+    let marked=[0u64;832]
+    north_driving(mut frame,pan,start,t,mut rows,mut marked)
+    let newest=driver_ticket(start,0)
+    assert rows[0].north && rows[0].batch==newest && rows[192].batch==newest
+    let hours=[DispatchHour{};41]
+    let a=first_light(road,0)
+    let b=first_light(road,1)
+    for delta in 1i64..=NORTH_BOOK_AHEAD.to_i64() {
+        let ticket=newest+delta
+        let r=rows[(ticket%192).to_u64()]
+        assert r.ticket==ticket && r.trip==driver_trip(ticket,0,a,b,-1,mut hours)
+        assert r.trip.id==0 || r.trip.start>start
+    }
+    let after=TrafficHistory{}
+    for lane in 0i32..2 {
+        booked_lane(mut probe,start,t.daylight,-1,road,lane,strip_car_offset(),mut after,mut rows)
+    }
+    assert before==after
+    let blank=[0u64;1]
+    let jump=start+1980000
+    north_driving(mut copy,north_pan(0,-1664),jump,vegas_date(jump),mut rows,mut blank[..0])
+    for i in 0u64..copy.len() {copy[i]=0}
+    north_driving(mut copy,pan,start,t,mut rows,mut blank[..0])
+    let changed=0i32
+    for i in 0u64..frame.len() {
+        assert copy[i]==frame[i]
+        if frame[i]==0 {continue}
+        let x=i%1280
+        let y=i/1280
+        assert (marked[y]&(1u64<<(x/20)))!=0
+        assert boulevard_clear(pan.x+2*x.to_i32(),pan.y+2*y.to_i32())
+        if y>70 {changed+=1}
+        copy[i]=0
+    }
+    assert changed>10
+    let closed=1798776000000i64
+    assert party_closure(vegas_date(closed))
+    north_driving(mut copy,pan,closed,vegas_date(closed),mut rows,mut marked)
+    north_driving(mut copy,north_pan(0,0),start,t,mut rows,mut marked)
+    for pixel in copy {assert pixel==0}
+}
