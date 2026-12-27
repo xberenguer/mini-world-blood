@@ -117,30 +117,52 @@ fn mac_new_surface(rgb:u64)->u64 needs {MacImage,Cocoa} {
     s
 }
 
-// Called only with a locked 2560 × 1664 BGRA surface. A bit spans
-// eight glyphs or forty physical pixels. Adjacent groups share a copy.
-// The first and last rows of glyphs lose one scanline each.
+@inline
+fn mac_opaque(addr:u64,line:[u32],mut packed:[u32]) needs {MacImage} {
+    for k in 0u64..line.len() {packed[k]=line[k]|0xff000000}
+    let _=MacImage.blit(addr,packed[..line.len()],line.len()*4)
+}
+
+// The locked BGRA surface and the source have the same 2560-pixel
+// stride. Only complete bands may span scanlines. Pack pairs across
+// band boundaries, leaving a single line at the end of an odd run.
 fn mac_patch(addr:u64,pix:[u32],mut rows:[u64])->u64 needs {MacImage} {
-    let packed=[0u32;2560]
+    let packed=[0u32;5120]
     let bytes=0u64
-    for band in 0u64..238 {
+    let band=0u64
+    while band<238 {
         let mask=rows[band]
+        let top=band_start(band)
         rows[band]=0
+        band+=1
         if mask==0 {continue}
-        let start=band_start(band)*2560
-        let height=if band==0 || band==237 {6u64} else {7}
+        let start=top*2560
+        if mask==std.u64.MAX {
+            while band<238 && rows[band]==std.u64.MAX {
+                rows[band]=0
+                band+=1
+            }
+            let end=band_start(band)*2560
+            bytes+=(end-start)*4
+            while start<end {
+                let n=std.num.min(packed.len(),end-start)
+                mac_opaque(addr+4*start,pix[start..start+n],mut packed)
+                start+=n
+            }
+            continue
+        }
+        // Each bit covers eight glyphs or forty physical pixels. Skip
+        // clean groups and leave the rest of each scanline untouched.
+        let height=band_start(band)-top
         while mask!=0 {
             let x=std.u64.trailing_zeros(mask)
             let n=std.u64.trailing_zeros((mask>>x)^0xffffffffffffffff)
             let width=n*40
-            let count=width*4
             for y in 0u64..height {
                 let at=start+x*40+y*2560
-                let line=pix[at..at+width]
-                for k in 0u64..line.len() {packed[k]=line[k]|0xff000000}
-                let _=MacImage.blit(addr+4*at,packed[..width],count)
+                mac_opaque(addr+4*at,pix[at..at+width],mut packed)
             }
-            bytes+=count*height
+            bytes+=width*4*height
             if x+n==64 {break}
             mask=mask&(0xffffffffffffffffu64<<(x+n))
         }
@@ -266,6 +288,56 @@ fn mac_matches_surface(s:u64,pixels:[u32])->bool needs {MacImage,MacSurfaceCheck
         if MacSurfaceChecks.compare(address+10240*y,line,10240)!=0 {return false}
     }
     true
+}
+
+@target(os: "macos")
+test "Mac upload pairs respect odd full runs, clipped edges and sparse gaps" {
+    provide {Cocoa,MacImage,MacSurfaceChecks} {
+        let pool=Cocoa.new(Cocoa.pool())
+        defer Cocoa.drain(pool)
+        let rgb=MacImage.rgb()
+        assert rgb!=0
+        defer MacImage.drop(rgb)
+        let state=mac_uploads()
+        defer mac_release_slots(mut state)
+        let pix=Vec.filled(2560*1664,0x123456u32)
+        let expected=Vec.filled(pix.len(),0x123456u32)
+        let keys=Vec.filled(patch_cells(),0u64)
+        mark_damage(mut keys,0,0)
+        let first=mac_surface(mut state,pix,keys,rgb)
+        assert first!=0
+        let rows=patch_rows()
+        keys[rows+9]=0x5555555555555555
+        assert mac_surface(mut state,pix,keys,rgb)!=0
+
+        // The first and last runs span thirteen physical scanlines.
+        // Include an isolated seven-line band and a long even run.
+        for y in [0u64,1,9,236,237] {keys[rows+y]=std.u64.MAX}
+        for y in 80u64..120 {keys[rows+y]=std.u64.MAX}
+        keys[rows+2]=0x8000000000000003
+        keys[rows+79]=0x5555555555555555
+        keys[rows+120]=0xaaaaaaaaaaaaaaaa
+
+        // Make clean groups disagree with the surface to detect overcopy.
+        let bytes=0u64
+        for y in 0u64..1664 {
+            let mask=keys[rows+(y+1)/7]
+            for x in 0u64..2560 {
+                let at=y*2560+x
+                pix[at]=((at*9811+511)&0xffffffff).to_u32()
+                if mask&(1u64<<(x/40))!=0 {
+                    expected[at]=pix[at]
+                    bytes+=4
+                }
+            }
+        }
+        // The first slot needs both halves of band 9 across two updates.
+        keys[rows+9]=0xaaaaaaaaaaaaaaaa
+        let before=state.copied
+        assert mac_surface(mut state,pix,keys,rgb)==first
+        assert state.copied-before==bytes && mac_matches_surface(first,expected)
+        for i in 0u64..238 {assert state.rows[i]==0}
+    }
 }
 
 @target(os: "macos")
