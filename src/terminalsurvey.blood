@@ -1,0 +1,181 @@
+namespace projector
+
+// Private bake only. Trace the connected, directed roads in the local
+// survey. Build the visibility of each metre before removing deck tags.
+// Bounds in half samples, including several vehicle lengths on all sides.
+const TERMINAL_LEFT:i32=3880
+const TERMINAL_RIGHT:i32=6300
+const TERMINAL_TOP:i32=320
+const TERMINAL_BOTTOM:i32=3040
+
+@derive(Copy)
+struct TerminalPoint {p:MapPin=MapPin{},layer:i32= -1,right:f64=0.0}
+
+// Only the platforms and the edge stops use a fraction of a way.
+fn terminal_ends(line:i32,id:i64,last:i32)->(i32,i32) {
+    match id {
+        1430375995=>if line==0 {(5i32,last)} else if line==1 {(0i32,5i32)} else {(0i32,last)},
+        1570286556 | 594769561=>(0i32,1i32),
+        1561470411=>(19i32,31i32),
+        1395126460=>(9i32,10i32),
+        1034105484=>(1i32,2i32),
+        -133768637=>(17i32,15i32),
+        _=>if id<0 {(last,0i32)} else {(0i32,last)}
+    }
+}
+
+// A right-hand lane where room permits, nearer the centre for slip
+// roads and tight bays. Smooth tapers across lane-count changes below.
+fn terminal_offset(w:MapWay)->f64 {
+    if w.kind==.Lane || w.lanes==1 {return 0.0}
+    if w.kind==.Street {return if w.lanes>1 {1.55} else {0.0}}
+    let n=if w.lanes==0 {if w.kind==.Slip {1i32} else {3}} else {w.lanes}
+    std.f64.min(5.30,(n-1).to_f64()*1.68)
+}
+
+fn terminal_trace(mut dots:[TerminalPoint],line:i32,ids:[i64],ways:std.Map<i64,u64>,data:Survey)->bool {
+    let length=terminal_length(line)
+    if length==0 || dots.len()!=length.to_u64()+1 {return false}
+    let last=MapPin{}
+    let run=0.0
+    let metre=0i32
+    let join=false
+    for id in ids {
+        if id==0 {
+            // Measured lengths of the covered carriageways. Underground
+            // ways are never imported into the visible map.
+            let portal=if line==2 {3370.39} else {4820.21}
+            if !join || std.f64.abs(run-portal)>3.0 {return false}
+            run+=if line==2 {1052.76} else {979.37}
+            metre=std.f64.ceil(run).to_i32()
+            join=false
+            continue
+        }
+        let .Some(k)=ways.lookup(std.i64.abs(id)) else {return false}
+        if k>=data.ways.len() {return false}
+        let w=data.ways[k]
+        if w.layer<0 || w.layer>6 || (id<0 && w.one_way) || w.end<=w.start+1 || w.end>data.points.len() {return false}
+        if w.kind!=.Freeway && w.kind!=.Road && w.kind!=.Street && w.kind!=.Slip && w.kind!=.Lane {return false}
+        let cap=(w.end-w.start-1).to_i32()
+        let (first,end)=terminal_ends(line,id,cap)
+        if first<0 || end<0 || first>cap || end>cap || first==end {return false}
+        let stride=if end>first {1i32} else {-1}
+        let j=first
+        let a=data.points[w.start+j.to_u64()]
+        if join && gate_sq(gate_metres(a,last))>0.04 {return false}
+        let shift=terminal_offset(w)
+        while j!=end {
+            j+=stride
+            let b=data.points[w.start+j.to_u64()]
+            let span=std.f64.sqrt(gate_sq(gate_metres(b,a)))
+            if span>0.0001 {
+                while metre<=length && metre.to_f64()<=run+span {
+                    let u=(metre.to_f64()-run)/span
+                    let p=MapPin{x:a.x+(b.x-a.x)*u,y:a.y+(b.y-a.y)*u}
+                    dots[metre.to_u64()]=TerminalPoint{p:p,layer:w.layer,right:shift}
+                    metre+=1
+                }
+            }
+            run+=span
+            a=b
+        }
+        last=a
+        join=true
+    }
+    if !join || std.f64.abs(run-length.to_f64())>3.0 {return false}
+    if metre==length {dots[metre.to_u64()]=TerminalPoint{p:last,layer:dots[metre.to_u64()-1].layer,right:0.0}}
+    true
+}
+
+fn terminal_shift(dots:[TerminalPoint],i:u64)->MapPin {
+    let p=dots[i].p
+    let lo=i-std.num.min(12u64,i)
+    let hi=std.num.min(dots.len(),i+13)
+    let a=p
+    let b=p
+    let sum=0.0
+    let count=0i32
+    for j in lo..hi {
+        let d=dots[j]
+        if d.layer<0 {continue}
+        if j<i && j+4>=i && gate_sq(gate_metres(a,p))<0.0001 {a=d.p}
+        if j>i && j<=i+4 {b=d.p}
+        sum+=d.right
+        count+=1
+    }
+    let v=gate_metres(b,a)
+    let span=std.f64.sqrt(gate_sq(v))
+    if count==0 || span<0.01 {return p}
+    let amount=sum/(count.to_f64()*span)
+    let side=gate_pixels(v.y*amount,-v.x*amount)
+    MapPin{x:p.x+side.x,y:p.y+side.y}
+}
+
+// A higher road, missing pavement, a covered link or an intervening
+// roof/wall wins over the coach. A height occupies at most 255 half
+// samples, so the foreground search can stop there.
+fn terminal_clear(field:MapField,p:MapPin,dots:[TerminalPoint],i:u64)->bool {
+    let q=field_pin(p)
+    let x=std.f64.round(q.x).to_i32()
+    let y=std.f64.round(q.y).to_i32()
+    if x<0 || x>=field.cols || y<0 || y>=field.rows {return false}
+    let zone=field.zone[(y*field.cols+x).to_u64()]
+    if (zone&128)==0 {return false}
+    let deck=((zone>>4)&7).to_i32()
+    if deck!=dots[i].layer {
+        // A bridge's round cap can extend a few metres onto its
+        // own approach. An unrelated crossing never grants passage.
+        let connected=false
+        for j in i-std.num.min(9u64,i)..std.num.min(dots.len(),i+10) {
+            if dots[j].layer==deck {connected=true;break}
+        }
+        if !connected {return false}
+    }
+    for j in y..std.num.min(field.rows,y+256) {
+        let h=(field.height[(j*field.cols+x).to_u64()]>>24).to_i32()
+        if h!=0 && j-h<=y {return false}
+    }
+    true
+}
+
+fn terminal_survey(mut field:MapField,data:Survey)->Vec<u32> {
+    if !field.terminal {return Vec.with_capacity<u32>(0)}
+    let area=Vec.filled(TERMINAL_SAMPLES,0u32)
+    let ways=std.Map.with_capacity<i64,u64>(256)
+    let path=[0i64;96]
+    for line in 0i32..4 {
+        let size=terminal_path(line,mut path)
+        for id in path[..size] {if id!=0 {ways.insert(std.i64.abs(id),data.ways.len())}}
+    }
+    for i in 0u64..data.ways.len() {
+        let id=data.ways[i].id
+        if id<=2147483647 && ways.lookup(id.to_i64()) is .Some(_) {ways.insert(id.to_i64(),i)}
+    }
+    let any=false
+    for line in 0i32..4 {
+        let size=terminal_path(line,mut path)
+        let start=terminal_base(line)
+        let end=terminal_base(line+1)
+        let dots=Vec.filled(end-start,TerminalPoint{})
+        if !terminal_trace(mut dots,line,path[..size],ways,data) {continue}
+        for j in 0u64..dots.len() {
+            if dots[j].layer<0 {continue}
+            let p=terminal_shift(dots,j)
+            if terminal_clear(field,p,dots,j) {area[start+j]=terminal_code(p)}
+        }
+        if terminal_valid(area[start..end],line) {any=true}
+        else {for j in start..end {area[j]=0}}
+    }
+    // Remove only our temporary tag. Preserve any original I-15
+    // viaduct, motorway and curb information exactly.
+    for y in TERMINAL_TOP..std.num.min(TERMINAL_BOTTOM,field.rows) {
+        let mask=if y>=1664 {127u8} else {15}
+        for x in TERMINAL_LEFT..std.num.min(TERMINAL_RIGHT,field.cols) {
+            let k=(y*field.cols+x).to_u64()
+            field.zone[k]=field.zone[k]&mask
+        }
+    }
+    field.terminal=false
+    if !any {area.truncate(0)}
+    area
+}
