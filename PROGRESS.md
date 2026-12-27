@@ -2,6 +2,12 @@
 
 ## 27 December 2026
 
+### Wynn podium and Linux frame delivery
+
+The lower roof below Wynn’s curved glass now follows solar direction. A 162 m height estimate sets the shadow length. Roof color and a traced boundary keep the light off windows, trees and pools. Cloud reduces direct light. The original illustration still supplies the general shading elsewhere.
+
+The Linux window now copies groups of eight changed glyphs into a reusable frame. A separate mask records marks made after projection, including a pedestrian or a fountain jet that moves within one cell. GDK retains an immutable reference to every frame for as long as it needs it. See [frame measurements](docs/PERFORMANCE.md#linux-picture-uploads).
+
 ### Las Vegas Boulevard, Sands and Flamingo
 
 The north approach follows the bend of the median. Cars, the Deuce, the raised island and the curb lights now share the same curve. People use two more stretches of the [Flamingo footbridges](https://www.clarkcountynv.gov/adobe/assets/urn%3Aaaid%3Aaem%3A04723e54-e22d-4a80-9e36-547aa0037d8c/original/as/pedestrian-bridge-maps-7-21-26.pdf#page=4).
