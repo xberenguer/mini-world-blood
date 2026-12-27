@@ -1,0 +1,85 @@
+namespace projector
+
+// Four bits in the high byte of the local daytime cache record which
+// projected subpixels have a wall or roof in front of street activity.
+// The two RGB exposures keep their original 24-bit values at runtime.
+fn north_screen(mut mask:[u8],cols:i32,x:i32,y:i32) {
+    let i=(y/2*cols+x/2).to_u64()
+    mask[i]=mask[i]|(1u8<<(2*(y%2)+x%2).to_u8())
+}
+
+// Walk each column in the same front-to-back order as map_column.
+// The first visible building fills from its roof down to the previous
+// silhouette. The guard rows below the cut can obscure the final rows.
+fn north_shelter(f:MapField,sites:NorthSites)->Vec<u8> {
+    let masks=Vec.filled(NORTH_BAND,0u8)
+    if f.cols!=2*NORTH_COLS || f.rows<2*NORTH_ROWS {return masks}
+    for x in 0i32..f.cols {
+        let filled=f.rows
+        for step in 0i32..f.rows {
+            let y=f.rows-1-step
+            let h=(f.height[(y*f.cols+x).to_u64()]>>24).to_i32()
+            let top=y-h
+            if top>=filled {continue}
+            if h>0 {
+                for j in std.num.max(0,top)..std.num.min(filled,2*NORTH_ROWS) {
+                    north_screen(mut masks,NORTH_COLS,x,j)
+                }
+            }
+            filled=top
+            if top<=0 {break}
+        }
+    }
+    for tower in [true,false] {
+        if (tower && !sites.strat) || (!tower && !sites.canopy) {continue}
+        let b=north_box(tower)
+        for x in (b.left-NORTH_LEFT)*2..(b.right-NORTH_LEFT)*2 {
+            for y in (b.top-NORTH_TOP)*2..(b.bottom-NORTH_TOP)*2 {
+                let xx=NORTH_LEFT.to_f64()+x.to_f64()*0.5-0.25
+                let yy=NORTH_TOP.to_f64()+y.to_f64()*0.5-0.25
+                let ink=if tower {strat_sample(sites,xx,yy)} else {fremont_sample(xx,yy)}
+                // Either the structure or the foreground hiding it covers
+                // this sample. Both block a vehicle at ground level.
+                if ink.weight>0 {north_screen(mut masks,NORTH_COLS,x,y)}
+            }
+        }
+    }
+    masks
+}
+
+// The pan origin is in display pixels. Half steps sample both adjacent
+// source cells. Omit the painted pixel if any contributing sample is
+// covered. This keeps even a headlamp from bleeding onto a roof.
+fn north_ground_open(masks:[u8],x:i32,y:i32)->bool {
+    let u=x-2*NORTH_LEFT
+    let v=y-2*NORTH_TOP
+    if u<0 || v<0 || u>=2*NORTH_COLS-1 || v>=2*NORTH_ROWS-1 || masks.len()!=NORTH_BAND {return false}
+    let k=((v/2)*NORTH_COLS+u/2).to_u64()
+    if masks[k]!=0 || (u%2==1 && masks[k+1]!=0) {return false}
+    if v%2==0 {return true}
+    let next=k+NORTH_COLS.to_u64()
+    masks[next]==0 && (u%2==0 || masks[next+1]==0)
+}
+
+test "Northern street samples reject all four projected corners and adjacent half steps" {
+    let mask=Vec.filled(NORTH_BAND,0u8)
+    let x=2*(-150-NORTH_LEFT)
+    let y=2*(-1189-NORTH_TOP)
+    for u in 0i32..2 {
+        for v in 0i32..2 {
+            north_screen(mut mask,NORTH_COLS,x+u,y+v)
+            let k=((y/2)*NORTH_COLS+x/2).to_u64()
+            assert mask[k]==(1u8<<(2*v+u).to_u8())
+            for i in -3i32..=3 {
+                for j in -3i32..=3 {
+                    assert north_ground_open(mask,-300+i,-2378+j)==(std.i32.abs(i)>1 || std.i32.abs(j)>1)
+                }
+            }
+            mask[k]=0
+        }
+    }
+    assert !north_ground_open([],-300,-2378)
+    assert !north_ground_open(mask,11,-1)
+    assert !north_ground_open(mask,PAN_WEST-1,PAN_NORTH)
+    assert north_ground_open(mask,PAN_WEST,PAN_NORTH)
+}
