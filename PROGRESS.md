@@ -108,6 +108,10 @@ The integration with `51e369c` passed 467 Mac, 463 Linux and 450 portable tests.
 
 The join now follows local changes in the ground instead of cutting a straight line across the city. Both hosts use the same path at every hour. We checked 24 map views across noon, sunset and night, camera limits in eight directions and a restart at the airport. The white roof on Trump Tower stays visible at night. A planned Linux update can carry a preview through a single restart. A normal launch still follows Las Vegas time.
 
+### Mac surface uploads
+
+Each Mac surface now remembers which parts of the city changed while the compositor held it. This frees 2,918,832 bytes per full pool and avoids a complete glyph comparison on each submission. [Paired window measurements](docs/UPLOAD.md#paired-appkit-runs) show a 20% and a 37% saving in trip upload CPU. Total process CPU varied at center. The next check is an idle-machine run on a physical Retina display.
+
 ### Camera input during slow frames
 
 [Pointer timing](DEVELOPMENT.md#pointer-timing) now uses native press and release timestamps. One busy Linux session had turned a short press into a hold. On the corrected build, headless Sway reported a 122 ms click to (320, 224), a drag to (2560, 1408) and the same camera on restart. Deliberately suspending the test client across a release and then an entire hold produced a 128 ms click and a 259 ms hold with the expected 99-pixel displacement.
