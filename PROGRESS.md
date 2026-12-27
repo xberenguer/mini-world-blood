@@ -115,6 +115,10 @@ The headless Wayland check reached the far corner (+4154, +1408), restored the a
 
 - [Southern coverage](https://github.com/xberenguer/mini-world-blood/issues/2) passed 240 release tests on macOS and ARM64 Linux. Two independent map preparations and the three 2560 × 1664 seam proofs matched byte for byte. The camera check covered 15 views. The original center proofs still matched #1. A headless Wayland pointer test reached (+320, +224) with a corner click and (+2560, +1408) with a drag, then reset the clock and relaunched. The Mac test exercised earlier, later, live, four camera choices and resizing.
 
+### Southern display cost
+
+The southern stops reuse projected stadium letters, the stadium shell and the Luxor glass while the relevant lighting is unchanged. Painting outside the visible city is limited without discarding offscreen traffic history. A [paired comparison](docs/PERFORMANCE.md#southern-stops-and-travel) against the Sahara integration matched 4,096 frames and reduced mean CPU time from 5.97 to 5.17 ms on the sampled full tour. The next target is character selection during a pan. Check that it also works on sparse stationary frames.
+
 ### Southern traffic CPU
 
 [Local road timings and coverage](docs/SOUTHROADS.md) compare the same vehicle tickets, masks and rendering before and after clipping unseen lanes, walking the route knots once and reducing repeated work in the traffic queue. Two paired runs measured median CPU reductions of 31.9% and 32.8% for the local roads. The eight full tour views used 4.5% less CPU on average. This leaves the 20% whole-app target open.
