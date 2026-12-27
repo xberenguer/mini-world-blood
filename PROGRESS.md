@@ -22,6 +22,12 @@ A new southern bake adds four outdoor [Green and Blue tram tracks](docs/APM.md) 
 
 [Route 108 and RED LINE](docs/TERMINAL.md) meet at Level Zero. A coach waits on the approach while another boards. A fresh southern bake adds the four routes and hides vehicles behind roofs and inside the tunnel. Old maps remain usable without the buses. The shared schedule has 827 calls across the three daily patterns. Movement is simulated. Two new bakes and 43 comparison scenes matched across macOS and Linux. Recheck the service calendar and mapped branches at the next data update.
 
+### Terminal 1 arrival forecasts
+
+[Direct RTC stop predictions](docs/TERMINAL.md#live-timing-at-terminal-1) now shift Route 108 and RED LINE calls on the live clock. The same refresh serves the Deuce. Both hosts fall back to the schedule on preview, expiry or ambiguous matches. Two December 27 samples each supplied five direct forecasts for ten scheduled calls. Positions between stops and attendance are modelled.
+
+The release suites passed 678 tests on Apple silicon, 674 on ARM64 Linux and 654 in the portable runner. Both hosts produced matching map caches and 43 fixed pictures. The Deuce calendar replay covered 92,955 trips and 1,022,562 crossing scenarios. Synthetic timing shifts exercised 12,338,468 shared-lane comparisons. Next, refresh the route keys when RTC publishes the next service calendar and measure how often forecasts reach Level Zero at other hours.
+
 ### Helicopters
 
 [Reported rotorcraft](docs/AIRPORT.md#helicopters) use a short cabin, tail boom, rotor disc and compact shadow. A slow hover stays visible with fresh reports. The New Year update also includes the Plaza and four more Strip launches.

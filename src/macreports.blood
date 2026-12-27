@@ -5,7 +5,7 @@ namespace projector
 struct MacReports {
     feeds:MacFeeds=MacFeeds{},live:Observations=Observations{}
     sky:Conditions=Conditions{},before:Conditions=Conditions{},effective:Conditions=Conditions{}
-    changed:i64=0,last_second:i64= -1,was_current:bool=false,was_hidden:bool=false
+    changed:i64=0,last_second:i64= -1,was_current:bool=false,was_hidden:bool=false,was_online:bool=false
 }
 
 fn mac_disconnect(mut data:MacReports) needs {Cocoa,MacFeedNet} {
@@ -33,24 +33,31 @@ fn mac_observe(mut data:MacReports,now:i64,rtc:Timetable,current:bool) needs {Co
     data.effective=soften(data.before,data.sky,now-data.changed)
 }
 
+fn mac_rtc_status(live:Observations,online:bool,current:bool,hidden:bool,now:i64)->str {
+    if !online || !current {return "RTC · simulated timetables"}
+    if hidden {return "Transit updates paused"}
+    if !rt_fresh(live.feed.stamp,now) {return "RTC · awaiting trip updates"}
+    rtc_counts(live,now)
+}
+
 fn mac_report_labels(menu:MacMenu,mut data:MacReports,nav:MacNavigation,dial:CityDial,now:i64,seen:i32,hidden:bool) needs {Cocoa} {
     let online=nav.online
     let current=current_clock(dial)
     let at=now/1000
-    if data.last_second==at && current==data.was_current && hidden==data.was_hidden {return}
+    if data.last_second==at && current==data.was_current && hidden==data.was_hidden && online==data.was_online {return}
     data.last_second=at
     data.was_current=current
     data.was_hidden=hidden
+    data.was_online=online
+    mac_label(menu.bus,mac_rtc_status(data.live,online,current,hidden,now))
     mac_label(menu.mode,if online {"Use offline simulation"} else {"Use live feeds · adsb.fi, RTC & NOAA"})
     if !online || !current {
         mac_label(menu.air,"Airport · simulated · amber tails")
-        mac_label(menu.bus,"Deuce · offline")
         mac_label(menu.sky,"Weather · simulated")
         return
     }
     if hidden {
         mac_label(menu.air,"Flight updates paused while covered")
-        mac_label(menu.bus,"Transit updates paused")
         mac_label(menu.sky,"Weather updates paused")
         return
     }
@@ -60,9 +67,6 @@ fn mac_report_labels(menu:MacMenu,mut data:MacReports,nav:MacNavigation,dial:Cit
     } else if mode==.Stale || data.live.reports>0 {
         mac_label(menu.air,"adsb.fi · stale · tracks hidden")
     } else {mac_label(menu.air,"adsb.fi · awaiting reports")}
-    if data.live.feed.stamp!=0 && rt_fresh(data.live.feed.stamp,now) {
-        mac_label(menu.bus,"RTC · ${data.live.feed.count} matched trip updates")
-    } else {mac_label(menu.bus,"RTC · awaiting trip updates")}
     if mac_feed_sky_current(data.sky.at,now) {
         let age=std.num.max(0i64,now-data.sky.at)/60000
         mac_label(menu.sky,"KLAS · wind ${data.sky.speed} kt · report ${age} min ago")
