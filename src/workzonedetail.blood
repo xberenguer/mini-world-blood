@@ -1,0 +1,61 @@
+namespace projector
+
+// Preserve the scale of small reflective items after the ASCII filter.
+// Every projected mark also has a source-level footprint in the retained
+// road pass. The aircraft pass draws over this one.
+priv fn workzone_ink(mut pix:[u32],mut keys:[u64],mut tiles:u64,x:i32,y:i32,c:u32,power:i32) {
+    if x<0 || x>=2560 || y<0 || y>=1664 || power<=0 {return}
+    let k=(y*2560+x).to_u64()
+    pix[k]=twilight(c,pix[k],power.to_u32())
+    let col=x/5
+    let row=(y+1)/7
+    mark_foreground(mut keys,col,row)
+    tiles=tiles|(1u64<<(8*(row/34)+col/64).to_u64())
+}
+
+priv fn workzone_worker(mut pix:[u32],mut keys:[u64],mut tiles:u64,pan:Pan,p:RoadPoint,phase:i64,day:i32,power:i32) {
+    if power<=0 {return}
+    let x=p.x*2.0+0.5-pan.x.to_f64()
+    let y=p.y*2.0+0.5-pan.y.to_f64()
+    let pace=workzone_walk(phase)
+    let step=if phase==0 || pace==0.0 || pace==14.0 {0i32} else if phase/510%2==0 {1} else {-1}
+    let vest=twilight(0xb2db29,0xe4f971,day.to_u32())
+    person_glyph(mut pix,mut keys,mut tiles,x-1.0,y-3.0,step,vest,power,day)
+    workzone_ink(mut pix,mut keys,mut tiles,std.f64.round(x).to_i32(),std.f64.round(y).to_i32()-3,0xffbf45,power)
+}
+
+fn workzone_detail(mut pix:[u32],mut keys:[u64],mut tiles:u64,pan:Pan,clock:DistrictClock,t:VegasTime,join:MotionJoin) {
+    if !workzone_visible(pan) || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let power=workzone_shift(clock.now,t).power
+    if power==0 {return}
+    let day=std.num.clamp(t.daylight,0,256)
+    let amber=twilight(0xf05b16,0xff983a,day.to_u32())
+    for id in [SOUTH_STRIP_SB,SOUTH_STRIP_NB] {
+        let r=south_route(id)
+        for index in 0i32..3 {
+            let b=workzone_bay(id,index)
+            if b.first==0 {break}
+            let steps=(b.last-b.first)/10
+            for k in 0i32..=steps {
+                let p=workzone_cone(r,b,k,steps)
+                let x=std.f64.round(p.x*2.0+0.5).to_i32()-pan.x
+                let y=std.f64.round(p.y*2.0+0.5).to_i32()-pan.y
+                workzone_ink(mut pix,mut keys,mut tiles,x,y,amber,power)
+                workzone_ink(mut pix,mut keys,mut tiles,x,y-1,0xffdf9b,power*3/4)
+            }
+            let m=(b.first+b.last)/2-10
+            let foreman=south_point(r,m.to_f64()+27.0,5.7)
+            workzone_worker(mut pix,mut keys,mut tiles,pan,foreman,0,day,power)
+            // Blend the two positions on a dial release. Never double
+            // the stationary worker or the static line of cones.
+            for pass in 0i32..2 {
+                let weight=if pass==0 {join.weight.to_i32()} else {256-join.weight.to_i32()}
+                if weight<=0 {continue}
+                let tick=if pass==0 {join.outgoing} else {clock.phase}
+                let phase=tick+m.to_i64()*353
+                let p=south_point(r,m.to_f64()+7.0+workzone_walk(phase),5.7)
+                workzone_worker(mut pix,mut keys,mut tiles,pan,p,phase,day,power*weight/256)
+            }
+        }
+    }
+}

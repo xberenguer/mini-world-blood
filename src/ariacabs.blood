@@ -1,0 +1,167 @@
+namespace projector
+
+// Hotel-bound Aria Place. These are occasional simulated arrivals,
+// never a claim of a designated stand or of observed cab positions.
+// The visible road between the glass and the tram is only 33 samples.
+// Hold upstream of the service fork and roll through it once released.
+@derive(Copy)
+struct AriaLine {
+    count:i32=0,first:i32=0,headway:i32=0,roster:i32=0
+}
+
+priv fn aria_line(slot:i64,d:VegasTime)->AriaLine {
+    if party_closure(d) {return AriaLine{}}
+    // The existing southbound Strip profile is a demand proxy. Freeze
+    // it at dispatch so an hourly change can't reassign a waiting car.
+    let flow=street_demand(0,d,d.hour)
+    if auto_seed(slot,71201)%100>=flow {return AriaLine{}}
+    let n=1i32
+    if auto_seed(slot,71202)%100<flow {
+        n=if auto_seed(slot,71203)%160<flow {3} else {2}
+    }
+    let roster=auto_seed(slot,71206)%8
+    for k in 0i32..n {
+        if strip_diversion(d,aria_driver(roster+k)) {n=k;break}
+    }
+    AriaLine{count:n,first:26000+auto_seed(slot,71204)%13000,
+        headway:15000+auto_seed(slot,71205)%7000,roster:roster}
+}
+
+// Eight synthetic sedan identities outside the road reservations, one
+// per existing local taxi livery. Reuse the standard lamp and body pass.
+priv fn aria_driver(index:i32)->i32 {
+    [850056i32,850033,850016,850008,850009,850017,850040,850072][(index%8).to_u64()]
+}
+
+@derive(Copy)
+struct AriaCab {x:f64=0.0,brake:i32=0}
+
+// World samples. Approach at 1.25 px/s and ease to rest over three
+// seconds. A follower waits for the car ahead before creeping up a bay.
+priv fn aria_cab(q:AriaLine,index:i32,age:i32)->AriaCab {
+    let stop=age-(18900+index*3000)
+    let remaining=std.num.max(0,-stop).to_f64()
+    let run=if remaining<3000.0 {remaining*remaining/6000.0} else {remaining-1500.0}
+    let x=992.5+5.0*index.to_f64()+run/800.0
+    let brake=lamp_fade(stop+3100,500)
+    for i in 0i32..index {
+        let action=age-q.first-q.headway*i-1250*(index-i)
+        x-=5.0*pressure(action,0,6500)
+        brake=brake-lamp_fade(action+300,300)+lamp_fade(action-4200,500)
+    }
+    let leave=age-q.first-q.headway*index
+    let t=std.num.max(0,leave).to_f64()
+    let travel=if t<2000.0 {t*t/4000.0} else {t-1000.0}
+    AriaCab{x:x-travel/800.0,brake:brake-lamp_fade(leave+300,300)}
+}
+
+// The narrow drivable stripe was fitted to the registered pavement.
+// Clip both lamp halos and paint at the north sidewalk and the two
+// occluding edges. Preserve all other scene layers, even at twilight.
+priv fn aria_pavement(x:i32,y:i32)->bool {
+    x>=976 && x<=1008 && std.i32.abs(100*(y-704)+31*(x-976))<=135
+}
+priv fn aria_draw(mut out:[u32],c:AriaCab,index:i32,day:i32) {
+    if c.x>=1014.0 || c.x<970.0 {return}
+    let cx=std.f64.round(16.0*c.x).to_i32()
+    let cy=std.f64.round(16.0*(704.0-0.31*(c.x-976.0))).to_i32()
+    let origin=((cy/16-5)*1280+cx/16-5).to_u64()
+    let saved=[0u32;121]
+    for j in 0u64..11 {
+        for i in 0u64..11 {saved[j*11+i]=out[origin+j*1280+i]}
+    }
+    let id=aria_driver(index)
+    fleet_body(mut out,cx,cy,-15,5,20+id%40,day,c.brake,256,false,id)
+    for j in 0u64..11 {
+        for i in 0u64..11 {
+            if !aria_pavement(cx/16-5+i.to_i32(),cy/16-5+j.to_i32()) {
+                out[origin+j*1280+i]=saved[j*11+i]
+            }
+        }
+    }
+}
+
+fn aria_arrivals(mut out:[u32],phase:i64,t:VegasTime) {
+    if phase<0 || out.len()!=1280*832 || party_closure(t) {return}
+    let slot=phase/180000
+    let age=(phase%180000).to_i32()-4000-auto_seed(slot,71200)%48000
+    if age<0 || age>=104000 {return}
+    let q=aria_line(slot,vegas_date(slot*180000))
+    for i in 0i32..q.count {
+        aria_draw(mut out,aria_cab(q,i,age),q.roster+i,t.daylight)
+    }
+}
+
+test "Aria arrivals reuse eight sedan liveries and honor Strip demand and diversion" {
+    for j in 0i32..8 {
+        let id=aria_driver(j)
+        let m=fleet_model(id,20+id%40)
+        assert m.kind==FleetKind.Sedan && m.trim==FleetTrim.Taxi && fleet_reach(m)==5
+        for k in 0i32..j {assert m.accent!=fleet_accent(aria_driver(k),FleetTrim.Taxi)}
+    }
+    let night=0i32
+    let late=0i32
+    for slot in 1000i64..1512 {
+        night+=aria_line(slot,VegasTime{hour:4,minute:30,weekday:1}).count
+        late+=aria_line(slot,VegasTime{hour:17,minute:30,weekday:1}).count
+        assert aria_line(slot,VegasTime{year:2026,month:12,day:31,hour:19,minute:55}).count==0
+        assert aria_line(slot,VegasTime{year:2027,month:1,day:1,hour:1}).count==0
+    }
+    assert night>0 && late>night*3
+}
+
+test "Aria queue holds upstream then advances in order and clears before a new dispatch" {
+    for first in [26000i32,38999] {
+        for gap in [15000i32,21999] {
+            let q=AriaLine{count:3,first:first,headway:gap}
+            for i in 0i32..3 {
+                let lead=aria_cab(q,i,25000)
+                assert lead.x==992.5+5.0*i.to_f64() && lead.brake==256
+                assert aria_cab(q,i,0).x>=1014.0 && aria_cab(q,i,104000).x<970.0
+                let go=first+i*gap
+                assert aria_cab(q,i,go-500).x==992.5
+                assert aria_cab(q,i,go+3000).x==990.0
+                assert aria_cab(q,i,go+3000).brake==0
+            }
+            for m in 1i32..=1040 {
+                let last=0.0f64
+                for i in 0i32..3 {
+                    let c=aria_cab(q,i,m*100)
+                    let prior=aria_cab(q,i,m*100-100)
+                    assert c.x<=prior.x && c.x>=prior.x-0.12501
+                    assert c.brake>=0 && c.brake<=256 && c.x-last>=4.99999
+                    last=c.x
+                }
+            }
+        }
+    }
+}
+
+test "Aria cab paint and running lights respect the sidewalk, tram and glass at both exposures" {
+    let shade=0x443344u32
+    let out=Vec.filled(1280*832,shade)
+    for ms in [1798326966789i64,1798344212026] {
+        let q=aria_line(ms/180000,vegas_date(ms/180000*180000))
+        assert q.count==3
+        aria_arrivals(mut out,ms,vegas_date(ms))
+        for x in [992i32,997,1002] {
+            let y=704-(31*(x-976)+50)/100
+            assert out[(1280*y+x).to_u64()]!=shade
+        }
+        for x in 970i32..1014 {
+            aria_draw(mut out,AriaCab{x:x.to_f64()},x,vegas_date(ms).daylight)
+        }
+        let changed=0i32
+        for y in 685i32..716 {
+            for x in 960i32..1024 {
+                let k=(1280*y+x).to_u64()
+                if out[k]==shade {continue}
+                assert x>=976 && x<=1008 && y>=693 && y<=705
+                assert std.f64.abs(y.to_f64()-704.0+0.31*(x-976).to_f64())<=1.350001
+                changed+=1
+                out[k]=shade
+            }
+        }
+        assert changed>50 && changed<=90
+    }
+}

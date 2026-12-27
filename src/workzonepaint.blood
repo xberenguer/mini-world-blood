@@ -1,0 +1,124 @@
+namespace projector
+
+// Work bays along the mapped curb. Leave room for both through groups,
+// the three intersections, the pedestrian bridges and the foreground
+// Mandalay Bay mass. See docs/WORKZONES.md for the visibility survey.
+@derive(Copy)
+struct WorkBay {first:i32=0,last:i32=0}
+
+fn workzone_bay(id:i32,index:i32)->WorkBay {
+    if id==SOUTH_STRIP_SB {
+        if index==0 {return WorkBay{first:852,last:986}}
+        if index==1 {return WorkBay{first:1048,last:1196}}
+        if index==2 {return WorkBay{first:1456,last:1632}}
+    }
+    if id==SOUTH_STRIP_NB {
+        if index==0 {return WorkBay{first:2890,last:3104}}
+        if index==1 {return WorkBay{first:3320,last:3660}}
+    }
+    WorkBay{}
+}
+
+// Smooth entry and return over 48 m and 32 m. The lane centres retain
+// their normal separation. In a fully formed bay the outer moving
+// stream is 1.35 m from the mapped axis, the cone line is at 4.2 m.
+fn workzone_taper(b:WorkBay,m:f64)->f64 {
+    let t=std.f64.min((m-b.first.to_f64())/48.0,(b.last.to_f64()-m)/32.0)
+    if t<=0.0 {return 0.0}
+    if t>=1.0 {return 1.0}
+    t*t*(3.0-2.0*t)
+}
+
+fn workzone_offset(id:i32,m:f64,power:i32)->f64 {
+    if power<=0 || id>SOUTH_STRIP_NB {return 0.0}
+    for index in 0i32..3 {
+        let b=workzone_bay(id,index)
+        if m>b.first.to_f64() && m<b.last.to_f64() {
+            return -1.60*workzone_taper(b,m)*power.to_f64()/256.0
+        }
+    }
+    0.0
+}
+
+// Small items share the map's 1/16-sample vehicle grid. Over the
+// transition to a half pan, redistribute the ink across nearest samples.
+priv fn workzone_dot(mut view:[u32],mut marks:[u64],pan:Pan,x:f64,y:f64,r:i32,c:u32,strength:i32) {
+    let xx=std.f64.round(x*16.0).to_i32()-pan.x*8
+    let yy=std.f64.round(y*16.0).to_i32()-pan.y*8
+    if strength<=0 || xx< -r || yy< -r || xx>=1280*16+r || yy>=832*16+r {return}
+    let rr=r*r
+    for j in std.num.max(0,(yy-r)/16)..=std.num.min(831,(yy+r)/16) {
+        for i in std.num.max(0,(xx-r)/16)..=std.num.min(1279,(xx+r)/16) {
+            if !south_pixel(pan,i,j) {continue}
+            let dx=i*16-xx
+            let dy=j*16-yy
+            let d=dx*dx+dy*dy
+            if d>=rr {continue}
+            let k=(j*1280+i).to_u64()
+            let q=strength*(rr-d)/rr
+            view[k]=twilight(c,view[k],q.to_u32())
+        }
+    }
+    region_mark(mut marks,xx/16,yy/16,3)
+}
+
+priv fn workzone_beacon(mut view:[u32],mut marks:[u64],pan:Pan,p:RoadPoint,phase:i64,power:i32) {
+    let at=((phase%3400+3400)%3400).to_i32()
+    let wave=lamp_fade(std.i32.abs(1700-at),1700)
+    south_lamp(mut view,pan,p,0xff9426,(148+wave/2)*power/256)
+    region_mark(mut marks,p.x.to_i32()-pan.x/2,p.y.to_i32()-pan.y/2,4)
+}
+
+// One maintenance pickup and a pair of high-visibility workers near
+// a bollard or gutter repair. The second worker walks a short shuttle
+// between the truck and the repair, with a pause at each end.
+priv fn workzone_crew(mut view:[u32],mut marks:[u64],pan:Pan,r:SouthRoad,m:i32,phase:i64,day:i32,power:i32) {
+    let bed=south_point(r,m.to_f64(),6.0)
+    let cab=south_point(r,m.to_f64()+4.0,6.0)
+    let tools=south_point(r,m.to_f64()+24.0,6.3)
+    let white=twilight(0xf4e7c9,0xbea98b,day.to_u32())
+    workzone_dot(mut view,mut marks,pan,bed.x,bed.y,25,0x39323b,power)
+    workzone_dot(mut view,mut marks,pan,bed.x,bed.y-0.3,19,0xd77a27,power)
+    workzone_dot(mut view,mut marks,pan,cab.x,cab.y-0.3,19,white,power)
+    workzone_beacon(mut view,mut marks,pan,cab,phase,power)
+    workzone_dot(mut view,mut marks,pan,tools.x,tools.y,24,0x443946,power)
+    workzone_dot(mut view,mut marks,pan,tools.x,tools.y-0.4,16,0xee9738,power)
+    for distance in [7.0+workzone_walk(phase),27.0] {
+        let p=south_point(r,m.to_f64()+distance,5.7)
+        region_mark(mut marks,p.x.to_i32()-pan.x/2,p.y.to_i32()-pan.y/2,4)
+        workzone_dot(mut view,mut marks,pan,p.x,p.y,13,0xd5ea38,power)
+        workzone_dot(mut view,mut marks,pan,p.x,p.y-0.44,10,0xffdfa0,power)
+    }
+}
+
+fn workzone_walk(phase:i64)->f64 {
+    let tick=((phase%36000+36000)%36000).to_i32()
+    std.num.clamp(std.i32.abs(tick-18000)-2000,0,14000).to_f64()/1000.0
+}
+
+fn workzone_visible(pan:Pan)->bool {
+    pan.extended && pan.x+2560>=2640 && pan.y+1664>=1750 && pan.x<=3130 && pan.y<=2110
+}
+
+fn workzone_cone(r:SouthRoad,b:WorkBay,k:i32,steps:i32)->RoadPoint {
+    let m=b.first.to_f64()+(b.last-b.first).to_f64()*k.to_f64()/steps.to_f64()
+    south_point(r,m,7.1-2.9*workzone_taper(b,m))
+}
+
+fn workzone_paint(mut view:[u32],mut marks:[u64],pan:Pan,r:SouthRoad,phase:i64,day:i32,power:i32) {
+    if power<=0 || r.id>SOUTH_STRIP_NB || !workzone_visible(pan) || view.len()!=1280*832 {return}
+    for index in 0i32..3 {
+        let b=workzone_bay(r.id,index)
+        if b.first==0 {break}
+        let steps=(b.last-b.first)/10
+        for k in 0i32..=steps {
+            let p=workzone_cone(r,b,k,steps)
+            workzone_dot(mut view,mut marks,pan,p.x,p.y,18,0xff6819,power)
+            workzone_dot(mut view,mut marks,pan,p.x,p.y-0.27,11,0xffe2a3,power)
+            if k==2 || k==steps-2 {workzone_beacon(mut view,mut marks,pan,p,phase+(b.first+k*379).to_i64(),power)}
+        }
+        let position=(b.first+b.last)/2-10
+        let clock=phase+position.to_i64()*353
+        workzone_crew(mut view,mut marks,pan,r,position,clock,day,power)
+    }
+}
