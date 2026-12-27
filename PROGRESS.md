@@ -165,6 +165,12 @@ The headless Wayland check reached the far corner (+4154, +1408), restored the a
 
 The southern stops reuse projected stadium letters, the stadium shell and the Luxor glass while the relevant lighting is unchanged. Painting outside the visible city is limited without discarding offscreen traffic history. A [paired comparison](docs/PERFORMANCE.md#southern-stops-and-travel) against the Sahara integration matched 4,096 frames and reduced mean CPU time from 5.97 to 5.17 ms on the sampled full tour. The next target is character selection during a pan. Check that it also works on sparse stationary frames.
 
+### Visible rows on the way north
+
+[The northern crop](docs/PERFORMANCE.md#mixed-northern-views) retains the neighbouring source pixels on half-step pans and skips work hidden beyond the edge. Across 7,372 paired frames the complete output and traffic state matched. Two independent release binaries used about 5% less process CPU on a noon trip from the centre to The STRAT, 8% less at dusk and 57% less at the last mixed row. Longer controls at the centre and Tropicana stayed within 0.3%.
+
+With the Westgate monorail from `24141f5`, 629 macOS, 626 ARM64 Linux and 608 portable tests passed. Two map preparations and 37 fixed images matched across systems. Next, measure display transfers independently of the offline scene.
+
 ### Southern traffic CPU
 
 [Local road timings and coverage](docs/SOUTHROADS.md) compare the same vehicle tickets, masks and rendering before and after clipping unseen lanes, walking the route knots once and reducing repeated work in the traffic queue. Two paired runs measured median CPU reductions of 31.9% and 32.8% for the local roads. The eight full tour views used 4.5% less CPU on average. This leaves the 20% whole-app target open.

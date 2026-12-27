@@ -52,6 +52,41 @@ On macOS, run `--window-check` twice to include process startup and restart. Eac
 
 On Linux, compare the same scenes with the layer visible. Check click, drag, time hold, release, live reset and restoration in a private history directory. Use an independent presentation trace before claiming sustained 60 Hz. Headless VM timings can reveal regressions but do not characterize the target panel.
 
+## Mixed northern views
+
+[Plate clipping](../src/plateclip.blood) restores only the visible Strip and its half-step neighbours. At y = −1663 the north survey still needs row zero. At −1664 it uses only the new map. Cars retain dispatch, braking and queue order. When the view ends above row 400, both Bellagio passes skip spray unless a stronger northward gust could carry it there.
+
+At Sahara (−261, −833) an ordinary restore copies 478,400 of 1,064,960 samples. That avoids 4.48 MiB per frame counting source reads and destination writes. Actual memory traffic depends on the cache.
+
+The Blood 0.0.22 baseline combined `7b0663f` and `5a83e26`. Across 1,920 noon travel frames it averaged 11.125 ms of CPU per frame, including 6.965 ms on full glyph projection, 1.619 ms on crop, overlap and sampling, and 0.030 ms on north traffic. The extra reservation batch ran once.
+
+Two release processes compared the baseline and `7407676` on a **shared Apple silicon development host**. They alternated 12-frame batches and reversed the order for run two. Each run measured 4,080 frames across 24 cases, discarding 12 warm-ups per case. Each eight-second leg contributed 240 frames and each hold 120. Values are mean process CPU in milliseconds, excluding handoff and presentation. Changes compare the two-run means.
+
+| View | Before 1 | After 1 | Before 2 | After 2 | Change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Center to Strat, noon | 10.160 | 9.691 | 10.412 | 9.760 | −5.4% |
+| Strat to center, noon | 9.539 | 9.038 | 9.878 | 9.429 | −4.9% |
+| Center to Strat, dusk | 13.672 | 12.478 | 14.465 | 13.361 | −8.2% |
+| Sahara, 12:10 p.m. | 4.707 | 4.078 | 5.281 | 4.750 | −11.6% |
+| Sahara, 10 p.m. | 6.287 | 5.247 | 6.809 | 5.433 | −18.4% |
+| Last mixed row, y = −1663 | 3.821 | 1.578 | 4.152 | 1.826 | −57.3% |
+| West, x = −1157 and y = −779 | 4.940 | 3.587 | 5.138 | 3.987 | −24.8% |
+| Above Bellagio during its midnight show | 6.433 | 4.848 | 7.328 | 5.688 | −23.4% |
+| Center, noon | 3.225 | 3.330 | 3.344 | 3.667 | +6.5% |
+| Tropicana, noon | 4.564 | 4.725 | 4.858 | 5.127 | +4.6% |
+| Airport, noon | 2.600 | 2.606 | 2.766 | 2.870 | +2.0% |
+| Center to Tropicana, noon | 11.695 | 11.868 | 11.402 | 11.275 | +0.2% |
+
+On longer center and Tropicana holds (960 frames each, twice), the changes narrowed to −0.2% and +0.3%. Two 360-frame Sahara holds per case saved 10.6% at noon, 14.5% between shows and 18.6% at night. Busy views still exceed the 4.17 ms CPU budget. In a separate `--tour-check` under load, 86 of 120 airport-bound frames and three of 120 northbound frames exceeded 16.67 ms elapsed.
+
+Across 7,372 paired frames in 46 cases, every final pixel matched, along with source views, crops, keys, damage masks, reservations, coaches and aircraft counts. The replay covered arbitrary jumps, both signed seams, storm conditions, synthetic aircraft and a timetable fixture. The full backing plate matched on return. A rehearsal on `8701e23` with the same glyph change matched 1,748 more paired frames, including the new assistance and road work layers.
+
+The guarded macOS suite passed 600 applicable tests and skipped two Linux-only cases. The portable suite passed 579 tests, a 56-frame simulation and both reference images. All 37 fixed RGB files matched byte for byte and `--north-check` passed 81 full redraw comparisons. Linux application code compiled to ARM64 and x86-64 objects. Runtime and presentation checks require a Linux host.
+
+Four offline starts spent 338–401 ms of CPU preparing local assets, including 130–150 ms registering night lighting and 141–184 ms loading and checking maps. The first frame added 19–23 ms. Both hosts prepare these sources before presentation. Next measure whether background preparation improves startup and restart while preserving size and checksum checks.
+
+To repeat the clipping and wind checks, run `blood test --release --guard -k 'plate clipping'` and `blood test --release --guard -k 'Northern views'`. Compare `--show-proof`, `--nye-proof`, `--event-check`, `--north-check` and `--south-check` under separate release directories with identical local inputs.
+
 ## Budget
 
 [Issue 6](https://github.com/xberenguer/mini-world-blood/issues/6) sets a target of 25% of one core, then 20%. At 60 frames per second that allows roughly 4.17 ms and 3.33 ms of **process CPU** per frame respectively, including presentation work. Elapsed renderer time and actual CPU time measure different things. See [progress](../PROGRESS.md) for tested revisions and open checks.
