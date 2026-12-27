@@ -14,6 +14,10 @@ A simulation check sampled the centre view every five seconds on Sunday, 27 Dece
 
 [Light aircraft and business jets](docs/AIRPORT.md#light-aircraft-and-business-jets) use four additional reported types. A Skyhawk now has straight wings, a King Air has twin nacelles and both Citations carry their engines near the tail. Their shadows turn with them.
 
+### Airport people movers
+
+A new southern bake adds four outdoor [Green and Blue tram tracks](docs/APM.md) from Terminal 1. The cars disappear inside stations and tunnels. Both lines follow simulated trip and dwell times, with the published December maintenance pauses. The underground Red line stays hidden. The old map still works without the new trams. All 43 comparison scenes and both bakes matched between macOS and Linux. The release runs passed 673 and 669 tests respectively. The portable check passed 652. Recheck the headways and fleet dimensions as the airport publishes new operating details.
+
 ### Terminal 1 buses
 
 [Route 108 and RED LINE](docs/TERMINAL.md) meet at Level Zero. A coach waits on the approach while another boards. A fresh southern bake adds the four routes and hides vehicles behind roofs and inside the tunnel. Old maps remain usable without the buses. The shared schedule has 827 calls across the three daily patterns. Movement is simulated. Two new bakes and 43 comparison scenes matched across macOS and Linux. Recheck the service calendar and mapped branches at the next data update.
