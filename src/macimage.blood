@@ -28,6 +28,26 @@ extern service MacImage {
     fn finish(dest:u64)->u8="CGImageDestinationFinalize"
     fn drop(ref:u64)="CFRelease"
     fn clock(id:i32)->u64="clock_gettime_nsec_np"
+
+    @objc_class("NSNumber") fn numbers()->MacObject
+    @objc("numberWithLongLong:") fn number(c:MacObject,n:i64)->MacObject
+    @objc_class("NSMutableDictionary") fn tables()->MacObject
+    @objc("setObject:forKey:") fn put(o:MacObject,value:MacObject,key:MacObject)
+    fn space(rgb:u64)->u64="CGColorSpaceCopyPropertyList"
+    fn surface(o:MacObject)->u64="IOSurfaceCreate"
+    fn property(s:u64,key:MacObject,value:u64)="IOSurfaceSetValue"
+    fn get_color(s:u64,key:MacObject)->u64="IOSurfaceCopyValue"
+    fn equal(a:u64,b:u64)->u8="CFEqual"
+    fn busy(s:u64)->u8="IOSurfaceIsInUse"
+    fn lock(s:u64,flags:u32,seed:u64)->i32="IOSurfaceLock"
+    fn unlock(s:u64,flags:u32,seed:u64)->i32="IOSurfaceUnlock"
+    fn address(s:u64)->u64="IOSurfaceGetBaseAddress"
+    fn stride(s:u64)->u64="IOSurfaceGetBytesPerRow"
+    fn surface_w(s:u64)->u64="IOSurfaceGetWidth"
+    fn surface_h(s:u64)->u64="IOSurfaceGetHeight"
+    fn capacity(s:u64)->u64="IOSurfaceGetAllocSize"
+    fn format(s:u64)->u32="IOSurfaceGetPixelFormat"
+    fn blit(dest:u64,@ptr from:[u32],bytes:u64)->u64="memcpy"
 }
 
 // Core Animation may retain an image across frames. CFDataCreate copies
@@ -42,6 +62,136 @@ fn mac_image(pix:[u32],w:u64,h:u64,rgb:u64)->u64 needs {MacImage} {
     if provider==0 {return 0}
     defer MacImage.drop(provider)
     MacImage.image(w,h,8,32,4*w,rgb,0x2006,provider,0,1,0)
+}
+
+// A single layer preserves the original aspect fit and interpolation
+// across every glyph. Each surface has one owned reference in the pool.
+// It is allocated only when the earlier slots are still in use.
+const MAC_FRAME_BYTES:u64=2560*1664*4
+const MAC_GLYPHS:u64=512*238
+const MAC_BGRA:u32=0x42475241
+struct MacUploads {
+    surfaces:[u64;3]=[0u64;3],front:u64=0,limit:u64=3,keys:Vec<u64>,
+    copied:u64=0,spills:u64=0
+}
+fn mac_uploads()->MacUploads {MacUploads{keys:Vec.filled(3*MAC_GLYPHS,0u64)}}
+fn mac_release_slots(mut state:MacUploads) needs {MacImage} {
+    // The layer and any consumer in flight keep their own references.
+    for i in 0u64..3 {
+        let s=state.surfaces[i]
+        state.surfaces[i]=0
+        if s!=0 {MacImage.drop(s)}
+    }
+    state.front=0
+    state.limit=3
+}
+
+// Use the same display profile as mac_image, serialized as required
+// for an IOSurface. A rejected layout or profile takes the copy path.
+fn mac_new_surface(rgb:u64)->u64 needs {MacImage,Cocoa} {
+    let space=MacImage.space(rgb)
+    if space==0 {return 0}
+    defer MacImage.drop(space)
+    let table=Cocoa.new(MacImage.tables())
+    defer Cocoa.release(table)
+    let numbers=MacImage.numbers()
+    MacImage.put(table,MacImage.number(numbers,2560),mac_text(c"IOSurfaceWidth"))
+    MacImage.put(table,MacImage.number(numbers,1664),mac_text(c"IOSurfaceHeight"))
+    MacImage.put(table,MacImage.number(numbers,4),mac_text(c"IOSurfaceBytesPerElement"))
+    MacImage.put(table,MacImage.number(numbers,10240),mac_text(c"IOSurfaceBytesPerRow"))
+    MacImage.put(table,MacImage.number(numbers,MAC_BGRA.to_i64()),mac_text(c"IOSurfacePixelFormat"))
+    let s=MacImage.surface(table)
+    if s==0 {return 0}
+    if MacImage.surface_w(s)!=2560 || MacImage.surface_h(s)!=1664 || MacImage.stride(s)!=10240 ||
+        MacImage.format(s)!=MAC_BGRA || MacImage.capacity(s)<MAC_FRAME_BYTES {
+        MacImage.drop(s)
+        return 0
+    }
+    let key=mac_text(c"IOSurfaceColorSpace")
+    MacImage.property(s,key,space)
+    let stored=MacImage.get_color(s,key)
+    let valid=stored!=0 && MacImage.equal(space,stored)!=0
+    if stored!=0 {MacImage.drop(stored)}
+    if !valid {MacImage.drop(s);return 0}
+    s
+}
+
+// The character and its RGB determine the complete 5 × 7 cell.
+// Foreground ink clears a key. Even two consecutive zeroes must repaint
+// a walker or a fountain droplet that moved inside the same cell.
+fn mac_changed_groups(mut previous:[u64],current:[u64])->u64 {
+    let bits=0u64
+    for i in 0u64..512 {
+        let key=current[i]
+        if key==0 || key!=previous[i] {
+            previous[i]=key
+            bits=bits|(1u64<<(i/8))
+        }
+    }
+    bits
+}
+
+// Called only with a locked 2560 × 1664 BGRA surface. A bit spans
+// eight glyphs or forty physical pixels. Adjacent groups share a copy.
+// The first and last rows of glyphs lose one scanline each.
+fn mac_patch(addr:u64,pix:[u32],keys:[u64],mut previous:[u64])->u64 needs {MacImage} {
+    let packed=[0u32;2560]
+    let bytes=0u64
+    for band in 0u64..238 {
+        let i=band*512
+        let mask=mac_changed_groups(mut previous[i..i+512],keys[i..i+512])
+        if mask==0 {continue}
+        let start=if band==0 {0u64} else {(band*7-1)*2560}
+        let height=if band==0 || band==237 {6u64} else {7}
+        while mask!=0 {
+            let x=std.u64.trailing_zeros(mask)
+            let n=std.u64.trailing_zeros((mask>>x)^0xffffffffffffffff)
+            let width=n*40
+            let count=width*4
+            for y in 0u64..height {
+                let at=start+x*40+y*2560
+                for k in 0u64..width {packed[k]=pix[at+k]|0xff000000}
+                let _=MacImage.blit(addr+4*at,packed[..width],count)
+            }
+            bytes+=count*height
+            if x+n==64 {break}
+            mask=mask&(0xffffffffffffffffu64<<(x+n))
+        }
+    }
+    bytes
+}
+
+// Never write the layer's current image, even on a detached layer.
+// IOSurfaceIsInUse also checks other processes. Lock bounds CPU access
+// while the pointer is borrowed. No pointer into Blood survives a copy.
+fn mac_surface(mut state:MacUploads,pix:[u32],keys:[u64],rgb:u64)->u64 needs {MacImage,Cocoa} {
+    if pix.len()!=2560*1664 || keys.len()<MAC_GLYPHS {return 0}
+    for i in 0u64..state.limit {
+        let from=i*MAC_GLYPHS
+        if state.surfaces[i]==0 {
+            state.surfaces[i]=mac_new_surface(rgb)
+            // Keep using earlier slots after an allocation or profile
+            // failure. Avoid attempting another allocation every frame.
+            if state.surfaces[i]==0 {state.limit=i;break}
+            for k in from..from+MAC_GLYPHS {state.keys[k]=0}
+        }
+        let s=state.surfaces[i]
+        if s==state.front || MacImage.busy(s)!=0 || MacImage.lock(s,0,0)!=0 {continue}
+        let address=MacImage.address(s)
+        let write=address!=0 && MacImage.busy(s)==0
+        if write {state.copied+=mac_patch(address,pix,keys,mut state.keys[from..from+MAC_GLYPHS])}
+        if MacImage.unlock(s,0,0)!=0 {
+            MacImage.drop(s)
+            state.surfaces[i]=0
+            break
+        }
+        if !write {continue}
+        state.front=s
+        return s
+    }
+    state.copied+=MAC_FRAME_BYTES
+    state.spills+=1
+    0
 }
 
 fn mac_load(mut frame:[u32],name:[u8],prepare:bool,pan:i32)->bool needs {MacImage} {
@@ -105,4 +255,106 @@ fn mac_prepare(margins:bool)->bool needs {MacImage} {
         pack_margin(mut packed,frame,side)
     }
     mac_save(packed,b"margins.png")
+}
+
+test "Upload keys retain clean groups but always repair foreground ink at either edge" {
+    let saved=[19u64;512]
+    let current=[19u64;512]
+    assert mac_changed_groups(mut saved,current)==0
+    current[0]=0
+    current[7]=0
+    current[8]=34
+    current[511]=0
+    assert mac_changed_groups(mut saved,current)==(3u64|(1u64<<63))
+    assert mac_changed_groups(mut saved,current)==(1u64|(1u64<<63))
+    current[0]=19
+    current[7]=19
+    current[511]=19
+    assert mac_changed_groups(mut saved,current)==(1u64|(1u64<<63))
+    assert mac_changed_groups(mut saved,current)==0
+}
+
+@target(os: "macos")
+extern service MacSurfaceChecks {
+    fn hold(s:u64)="IOSurfaceIncrementUseCount"
+    fn retire(s:u64)="IOSurfaceDecrementUseCount"
+    fn keep(s:u64)->u64="CFRetain"
+    fn compare(s:u64,@ptr expected:[u32],bytes:u64)->i32="memcmp"
+}
+
+fn mac_matches_surface(s:u64,pixels:[u32])->bool needs {MacImage,MacSurfaceChecks} {
+    if s==0 || pixels.len()!=2560*1664 || MacImage.lock(s,1,0)!=0 {return false}
+    defer {let _=MacImage.unlock(s,1,0)}
+    let address=MacImage.address(s)
+    if address==0 {return false}
+    let line=[0u32;2560]
+    for y in 0u64..1664 {
+        for x in 0u64..2560 {line[x]=pixels[y*2560+x]|0xff000000}
+        if MacSurfaceChecks.compare(address+10240*y,line,10240)!=0 {return false}
+    }
+    true
+}
+
+@target(os: "macos")
+test "Retained Mac surfaces survive a full pool, skipped frames, shutdown and restart" {
+    provide {Cocoa,MacImage,MacSurfaceChecks} {
+        let pool=Cocoa.new(Cocoa.pool())
+        defer Cocoa.drain(pool)
+        let rgb=MacImage.rgb()
+        assert rgb!=0
+        defer MacImage.drop(rgb)
+        let state=mac_uploads()
+        defer mac_release_slots(mut state)
+        let pix=Vec.filled(2560*1664,0x07123456u32)
+        let keys=Vec.filled(MAC_GLYPHS,1u64)
+        let a=mac_surface(mut state,pix,keys,rgb)
+        assert mac_matches_surface(a,pix)
+        MacSurfaceChecks.hold(a)
+        pix[0]=0xfff1f2
+        keys[0]=0
+        let b=mac_surface(mut state,pix,keys,rgb)
+        assert b!=a && mac_matches_surface(b,pix)
+        MacSurfaceChecks.hold(b)
+        pix[0]=0xffffff
+        pix[pix.len()-1]=0x1234
+        keys[MAC_GLYPHS-1]=2
+        let c=mac_surface(mut state,pix,keys,rgb)
+        assert c!=a && c!=b && mac_matches_surface(c,pix)
+        // Keep the final surface as the compositor could after close.
+        let saved=MacSurfaceChecks.keep(c)
+        defer MacImage.drop(saved)
+        MacSurfaceChecks.hold(saved)
+        defer MacSurfaceChecks.retire(saved)
+        let mid=832u64*2560+640
+        pix[mid]=0x557799
+        keys[119*512+128]=3
+        assert mac_surface(mut state,pix,keys,rgb)==0 && state.spills==1
+        let fallback=mac_image(pix,2560,1664,rgb)
+        assert fallback!=0
+        defer MacImage.drop(fallback)
+        // Reuse the oldest slot, where none of the recent changes exist.
+        MacSurfaceChecks.retire(a)
+        pix[0]=0xff6655
+        assert mac_surface(mut state,pix,keys,rgb)==a && mac_matches_surface(a,pix)
+        // Sample the old image's top-left corner after the renderer
+        // has overwritten that pixel. The fallback owns its copy.
+        let sample=[0u32;1]
+        let context=MacImage.bitmap(mut sample,1,1,8,4,rgb,0x2006)
+        assert context!=0
+        defer MacImage.drop(context)
+        MacImage.draw(context,MacRect{w:2560.0,h:1664.0,y: -1663.0},fallback)
+        assert sample[0]&0xffffff==0xffffff
+        MacSurfaceChecks.retire(b)
+        keys[0]=1
+        pix[0]=0x123456
+        assert mac_surface(mut state,pix,keys,rgb)==b && mac_matches_surface(b,pix)
+        mac_release_slots(mut state)
+        pix[0]=0xffffff
+        pix[mid]=0x123456
+        assert mac_matches_surface(saved,pix)
+        state.limit=0
+        assert mac_surface(mut state,pix,keys,rgb)==0 && state.spills==2
+        mac_release_slots(mut state)
+        assert mac_matches_surface(mac_surface(mut state,pix,keys,rgb),pix)
+    }
 }
