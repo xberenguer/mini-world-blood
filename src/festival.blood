@@ -1,0 +1,85 @@
+namespace projector
+
+// The 2026 Llama Lot weekend only. Pacific time is UTC-8 on these dates.
+// Public times, venue registration and crowd assumptions in FESTIVAL.md.
+const EAST_CLOSED:i64=1798286400000
+const EAST_SATURDAY:i64=1798333200000
+const EAST_SUNDAY:i64=1798419600000
+const EAST_OPEN:i64=1798498800000
+
+@derive(Copy)
+struct Festival {
+    // Minutes are only used for the published turnover times. All
+    // movement, crowd fades and lighting cues retain millisecond time.
+    day:i32=0,age:i32=0,show:i32= -1,vault:i32= -1
+    structure:i32=0,entrance:i32=0,people:i32=0,pickup:i32=0,stage:i32=0
+}
+
+// Minutes after 17:00. Keep both sides of each changeover, especially
+// the continuous transition at 17:22 on Sunday and the ten-minute break
+// before its last outdoor set. The indoor room changes on the hour.
+fn festival_slot(day:i32,slot:i32)->(i32,i32) {
+    if day<1 || day>2 || slot<0 || slot>=8 {return (0,0)}
+    let i=slot.to_u64()
+    if day==1 {
+        let start=[0i32,42,103,164,225,290,355,420]
+        let end=[41i32,102,163,224,285,350,415,480]
+        return (start[i]*60000,end[i]*60000)
+    }
+    let start=[0i32,22,83,144,205,270,335,405]
+    let end=[22i32,82,143,204,265,330,395,480]
+    (start[i]*60000,end[i]*60000)
+}
+
+fn festival_pulse(age:i32,start:i32,end:i32,rise:i32,fall:i32)->i32 {
+    std.num.min(lamp_fade(age-start,rise),lamp_fade(end-age,fall))
+}
+
+fn east_festival(ms:i64)->Festival {
+    if ms<EAST_CLOSED || ms>=EAST_OPEN {return Festival{}}
+    let day=if ms<EAST_SUNDAY-28800000 {1i32} else {2}
+    let age=(ms-(if day==1 {EAST_SATURDAY} else {EAST_SUNDAY})).to_i32()
+    let f=Festival{day:day,age:age}
+    f.structure=festival_pulse((ms-EAST_CLOSED).to_i32(),0,(EAST_OPEN-EAST_CLOSED).to_i32(),14400000,14400000)
+    // Early entry at 16:30. The floor fills over several hours.
+    // Show pickup pressure at the published curbs before and after.
+    f.entrance=festival_pulse(age,-1800000,29880000,420000,1080000)
+    f.people=festival_pulse(age,-1800000,30840000,11400000,3180000)
+    let ingress=festival_pulse(age,-4200000,12420000,6000000,5220000)
+    let egress=festival_pulse(age,19920000,33300000,8880000,3270000)
+    f.pickup=std.num.max(f.entrance/4,std.num.max(ingress,egress))
+    if age>=0 && age<28800000 {
+        f.vault=age/3600000
+        for slot in 0i32..8 {
+            let span=festival_slot(day,slot)
+            if age<span.0 || age>=span.1 {continue}
+            f.show=slot
+            f.stage=festival_pulse(age,span.0,span.1,9000,7800)
+            break
+        }
+    }
+    f
+}
+
+// Check both exposures at the venue, public approaches, adjacent
+// building and pick-up streets before overlaying any event details.
+// Older maps and checked v2 masks decode to the same 24-bit colours.
+@overflow(wrap)
+fn festival_registered(n:North)->bool {
+    if n.light.len()<NORTH_BAND || n.dark.len()<NORTH_BAND {return false}
+    let pins=[170i32,-1265,180,-1265,190,-1265,170,-1275,180,-1275,190,-1275,
+        170,-1285,180,-1285,190,-1285,126,-1244,207,-1260,253,-1269,152,-1290,
+        124,-1203,125,-1326,262,-1250,156,-1240,164,-1234]
+    let stamp=14695981039346656037u64
+    for i in 0u64..pins.len()/2 {
+        let k=((pins[i*2+1]-NORTH_TOP)*NORTH_COLS+pins[i*2]-NORTH_LEFT).to_u64()
+        let pair=n.light[k].to_u64()|(n.dark[k].to_u64()<<24)
+        stamp=(stamp^pair)*1099511628211
+    }
+    stamp==0xc2343e9ed9099fc5
+}
+
+fn festival_in_frame(p:Pan,now:i64)->bool {
+    p.north && p.extended && now>=EAST_CLOSED && now<EAST_OPEN &&
+        p.x<552 && p.x+2560>170 && p.y< -2376 && p.y+1664> -2674
+}

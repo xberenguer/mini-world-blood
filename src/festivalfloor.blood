@@ -1,0 +1,124 @@
+namespace projector
+
+// OSM way 255442885, Nevada, December 26, 2026. Coordinates are in
+// surveyed samples. u runs from 9th to 10th, v from Fremont to Ogden.
+// Use the corners directly, including the taper at the north end.
+fn festival_ground(u:f64,v:f64)->(f64,f64) {
+    (170.4023+34.7222*u-(13.7609+0.8353*u)*v,
+        -1256.1450-6.9365*u-(31.3670+0.2841*u)*v)
+}
+
+// Start with the affine cell, then remove the small bilinear correction.
+// Two iterations keep the error below 0.001 source samples.
+fn festival_address(x:f64,y:f64)->(f64,f64) {
+    let a=x-170.4023
+    let b= -1256.1450-y
+    let k=1.0/(34.7222*31.3670+6.9365*13.7609)
+    let u=(a*31.3670+b*13.7609)*k
+    let v=(b*34.7222-a*6.9365)*k
+    for _ in 0i32..2 {
+        let taper=u*v
+        let east=a+0.8353*taper
+        let north=b-0.2841*taper
+        u=(east*31.3670+north*13.7609)*k
+        v=(north*34.7222-east*6.9365)*k
+    }
+    (u,v)
+}
+
+@derive(Copy)
+struct FestivalRig {
+    wash:u32=0,edge:u32=0,white:u32=0,day:i32=0
+    swing:f64=0.0,spread:f64=0.0,centre:f64=0.0,sine:f64=0.0,cosine:f64=0.0
+}
+
+fn festival_rig(f:Festival,now:i64,day:i32)->FestivalRig {
+    if f.day<1 || f.day>2 {return FestivalRig{day:day}}
+    let index=(std.num.max(0,f.show)+(f.day-1)*3)%8
+    let primary=[0xcb437au32,0x155cce,0x802abe,0xd9671e,0xbc224e,0x2751ac,0x7927cc,0x1451cb]
+    let side=[0x43c7ffu32,0x7cf8c9,0xff6577,0xfbe267,0xaf95ff,0xfe3eac,0x5de9c8,0xff667d]
+    let warm=twilight(0x9d928b,0xf2c985,day.to_u32())
+    let w=std.f64.sin(strip_wave_phase(now,0.47))
+    let k=std.f64.sin(strip_wave_phase(now,0.28)+1.93)
+    let sway=strip_wave_phase(now,1.32)
+    FestivalRig{sine:std.f64.sin(sway),cosine:std.f64.cos(sway),wash:primary[index.to_u64()],edge:side[index.to_u64()],white:warm,day:day,
+        swing:w*0.24,spread:0.59+0.18*k,centre:0.5+0.36*std.f64.sin(strip_wave_phase(now,0.84))}
+}
+
+// A held clock can span minutes per frame. Use the slower visual clock
+// for light movement and blend the two poses on release. Interpolate sine
+// and cosine separately so a wrap never spins the front row around.
+fn festival_motion(f:Festival,phase:i64,day:i32,join:MotionJoin)->FestivalRig {
+    let r=festival_rig(f,phase,day)
+    if join.weight>0 && join.outgoing!=phase {
+        let old=festival_rig(f,join.outgoing,day)
+        if join.weight==256 {return old}
+        let t=join.weight.to_f64()/256.0
+        r.swing+=t*(old.swing-r.swing)
+        r.spread+=t*(old.spread-r.spread)
+        r.centre+=t*(old.centre-r.centre)
+        r.sine+=t*(old.sine-r.sine)
+        r.cosine+=t*(old.cosine-r.cosine)
+    }
+    r
+}
+
+// Colour the temporary decks, service lanes and light on the ground
+// before projection. Fine railings, lamps and people follow the glyphs.
+priv fn festival_fill(original:u32,f:Festival,r:FestivalRig,u:f64,v:f64,x:i32,y:i32)->u32 {
+    let edge=std.num.min(std.num.min(u,1.0-u),std.num.min(v,1.0-v))
+    if edge<=0.006 {return original}
+    let power=std.num.min(256,((edge-0.006)*12500.0).to_i32())*f.structure/256
+    let grit=grain(x,y)
+    let deck=twilight(0xada49e,0x2a2331,r.day.to_u32())
+    let c=tint(deck,grit%20-10)
+    let across=std.f64.abs(u-0.5)
+    if v>0.785 && across<0.388 {
+        let iron=twilight(0x473f49,0x0d1124,r.day.to_u32())
+        c=if v>0.925 {twilight(0x726d72,0x252640,r.day.to_u32())} else {iron}
+        if across<0.31 && v>0.820 && v<0.920 {
+            let d=std.f64.abs(u-r.centre)
+            let stripes=std.num.clamp((196.0-600.0*d).to_i32(),0,180)
+            c=plus_light(c,r.wash,(120+stripes)*f.stage/256)
+            c=plus_light(c,r.edge,stripes*f.stage/256)
+        }
+    } else if v<0.091 || (u<0.102 && v>0.33 && v<0.68) {
+        c=if grit%7==0 {deck} else {twilight(0xf3e2b9,0x8f6647,r.day.to_u32())}
+    } else if v<0.785 && v>0.14 && across<0.38 {
+        let tone=tint(0x231927,grit%26-13)
+        c=twilight(tone,c,f.people.to_u32())
+        let d=0.785-v
+        let lamp=0.5+r.swing*d
+        let beam=std.f64.abs(std.f64.abs(u-lamp)-d*r.spread)
+        let focus=std.num.max(0,(128.0-760.0*beam).to_i32())
+        let wash=(42+(108.0*v).to_i32()+grit%38)*f.stage/256
+        c=plus_light(c,r.wash,wash)
+        c=plus_light(c,r.edge,focus*f.stage/256)
+    } else {
+        c=plus_light(c,r.white,26*f.entrance/256)
+    }
+    twilight(c,original,power.to_u32())
+}
+
+fn festival_floor(mut view:[u32],mut marks:[u64],pan:Pan,f:Festival,r:FestivalRig) {
+    if f.structure==0 || view.len()!=1280*832 {return}
+    let left=std.num.max(0,155-pan.x/2)
+    let right=std.num.min(1280,207-pan.x/2)
+    let top=std.num.max(0,-1297-pan.y/2)
+    let bottom=std.num.min(832,-1253-pan.y/2)
+    if left>=right || top>=bottom {return}
+    for y in top..bottom {
+        for x in left..right {
+            let wx=2*x+pan.x
+            let wy=2*y+pan.y
+            let uv=festival_address(wx.to_f64()*0.5,wy.to_f64()*0.5)
+            if uv.0<=0.0 || uv.0>=1.0 || uv.1<=0.0 || uv.1>=1.0 {continue}
+            let i=(1280*y+x).to_u64()
+            view[i]=festival_fill(view[i],f,r,uv.0,uv.1,wx/2,wy/2)
+        }
+        if marks.len()==832 {
+            let k=y.to_u64()
+            for g in left/20..=(right-1)/20 {marks[k]=marks[k]|(1u64<<g.to_u64())}
+        }
+    }
+}

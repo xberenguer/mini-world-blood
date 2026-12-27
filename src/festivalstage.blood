@@ -1,0 +1,128 @@
+namespace projector
+
+// Small railings and light heads use the same subpixel ink and dirty
+// glyph convention as the Westgate train. Segment ends are in world
+// samples. Heights are already projected in the y coordinate.
+priv fn festival_stroke(mut pix:[u32],pan:Pan,a:(f64,f64),b:(f64,f64),hue:u32,strength:i32) {
+    if strength<=0 {return}
+    let x=a.0*2.0+0.5-pan.x.to_f64()
+    let y=a.1*2.0+0.5-pan.y.to_f64()
+    let dx=2.0*(b.0-a.0)
+    let dy=2.0*(b.1-a.1)
+    let steps=std.num.max(1,(std.num.max(std.f64.abs(dx),std.f64.abs(dy))*1.4).to_i32())
+    for j in 0i32..=steps {
+        let u=j.to_f64()/steps.to_f64()
+        plume_dot(mut pix,x+dx*u,y+dy*u,hue,strength)
+    }
+}
+
+fn festival_damage(mut keys:[u64],mut tiles:u64,pan:Pan,box:MapBox) {
+    let a=std.num.max(0,box.left*2-pan.x)
+    let b=std.num.min(2559,box.right*2-pan.x)
+    let c=std.num.max(0,box.top*2-pan.y)
+    let d=std.num.min(1663,box.bottom*2-pan.y)
+    if a>b || c>d {return}
+    for y in (c+1)/7..=(d+1)/7 {
+        for x in a/5..=b/5 {
+            mark_foreground(mut keys,x,y)
+            tiles=tiles|(1u64<<(8*(y/34)+x/64).to_u64())
+        }
+    }
+}
+
+// Illustrative silhouettes on the open floor. Preserve access aisles
+// and the line of vendors at Fremont. Fill near the stage first and
+// gradually extend toward Fremont. No attendee records are used.
+priv fn festival_floor_crowd(mut pix:[u32],pan:Pan,f:Festival,r:FestivalRig) {
+    if f.people<=0 {return}
+    let hue=[0xffddb8u32,0x70dee1,0x96a7ff,0xeb9165,0xd2c6dc,0xfbd882]
+    for row in 0i32..14 {
+        let shift=0.56*row.to_f64()
+        let lift=r.sine*std.f64.cos(shift)+r.cosine*std.f64.sin(shift)
+        for col in 0i32..17 {
+            if col==8 {continue}
+            let seed=auto_seed(row.to_i64(),617+col)
+            let threshold=seed%131+(13-row)*7
+            let weight=std.num.clamp((f.people-threshold)*9,0,240)
+            if weight==0 {continue}
+            let u=0.16+col.to_f64()*0.042+(seed/31%27).to_f64()*0.001
+            let v=0.194+row.to_f64()*0.040+(seed/370%23).to_f64()*0.001
+            let p=festival_ground(u,v)
+            let x=p.0*2.0+0.5-pan.x.to_f64()
+            let y=p.1*2.0+0.5-pan.y.to_f64()
+            let offset=lift*(if seed%2==1 {0.38} else {-0.27})
+            let body=twilight(r.wash,0x211728,(f.stage/4).to_u32())
+            let head=twilight(hue[(seed%6).to_u64()],r.edge,170)
+            plume_dot(mut pix,x,y,body,weight)
+            plume_dot(mut pix,x+offset,y-0.9,head,weight*3/4)
+            if seed%19==0 {plume_dot(mut pix,x+offset+0.9,y-1.47,0xbcf1ff,weight)}
+        }
+    }
+}
+
+priv fn festival_deck(mut pix:[u32],pan:Pan,f:Festival,r:FestivalRig) {
+    let frame=twilight(0x3b3841,0x141426,r.day.to_u32())
+    let edge=twilight(0x988d86,0x837e92,r.day.to_u32())
+    let main=twilight(r.edge,frame,f.stage.to_u32())
+    let pins=twilight(0xffefcb,edge,f.entrance.to_u32())
+    // The main stage is at the Ogden end, facing the open floor.
+    for side in [0.145f64,0.855] {
+        let post=festival_ground(side,0.831)
+        festival_stroke(mut pix,pan,post,(post.0,post.1-4.4),frame,f.structure)
+        festival_stroke(mut pix,pan,(post.0+0.6,post.1),(post.0+0.6,post.1-4.4),edge,f.structure)
+    }
+    let a=festival_ground(0.136,0.832)
+    let b=festival_ground(0.864,0.832)
+    for j in 0i32..6 {
+        let h=4.0+0.49*j.to_f64()
+        let ink=if j==1 {edge} else {frame}
+        festival_stroke(mut pix,pan,(a.0,a.1-h),(b.0,b.1-h),ink,f.structure*7/8)
+    }
+    // An original light pattern. During a changeover only the rail
+    // lamps and work lights remain. No music or recorded content.
+    for i in 0i32..29 {
+        let u=0.152+i.to_f64()*0.0248
+        let p=festival_ground(u,0.832)
+        let height=std.f64.max(0.27,1.0-std.f64.abs(u-r.centre)*2.1)
+        let ink=if i%4==0 {main} else {r.wash}
+        festival_stroke(mut pix,pan,(p.0,p.1-0.7),(p.0,p.1-0.7-2.9*height),ink,f.stage*7/8)
+        if i%3==0 {
+            festival_stroke(mut pix,pan,(p.0,p.1-3.8),(p.0+0.12,p.1-3.82),pins,f.structure*3/4)
+        }
+    }
+    if f.stage>0 {
+        for i in 0i32..5 {
+            let u=(i-2).to_f64()
+            let top=festival_ground(0.5+u*0.095,0.837)
+            let end=festival_ground(0.5+u*r.spread*0.143+r.swing*0.61,0.200+0.061*std.f64.abs(u))
+            let beam=if i%2==0 {r.edge} else {0xffd6ce}
+            // Fade across four contiguous spans over the dance floor.
+            let x=top.0
+            let y=top.1-3.24
+            for j in 1i32..=4 {
+                let d=j.to_f64()*0.25
+                let next=(top.0+(end.0-top.0)*d,top.1-3.24+(end.1-top.1+3.24)*d)
+                festival_stroke(mut pix,pan,(x,y),next,beam,f.stage*(91-19*j)/256)
+                x=next.0
+                y=next.1
+            }
+        }
+    }
+    // Quiet, warm service lights under the food trucks and stalls.
+    for i in 0i32..6 {
+        let u=0.068+0.15*i.to_f64()
+        let a=festival_ground(u,0.064)
+        let b=festival_ground(u+0.113,0.064)
+        festival_stroke(mut pix,pan,a,b,frame,f.structure)
+        festival_stroke(mut pix,pan,(a.0,a.1-0.65),(b.0,b.1-0.65),pins,f.structure*7/8)
+    }
+}
+
+fn festival_stage(mut pix:[u32],mut keys:[u64],mut tiles:u64,pan:Pan,f:Festival,r:FestivalRig) {
+    if f.day==0 || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    if f.structure>0 {
+        festival_floor_crowd(mut pix,pan,f,r)
+        festival_deck(mut pix,pan,f,r)
+        festival_damage(mut keys,mut tiles,pan,MapBox{left:153,right:208,top: -1301,bottom: -1253})
+    }
+}

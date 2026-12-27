@@ -38,6 +38,10 @@ The Linux wallpaper can now present the city through shared GL textures. It keep
 
 On [Aria Place](https://www.openstreetmap.org/way/52133906), up to three cabs slow, wait and leave in order. On I‑15, a disabled sedan occasionally draws a service pickup onto the shoulder. The incidents and dispatches are simulated.
 
+### East Fremont weekend
+
+The [Llama Lot](docs/FESTIVAL.md) follows the December 26–27 outdoor and indoor timetable. The lot fills, the stage goes dark between sets, and groups gradually turn back toward Fremont. Cars wait at the three published pickup streets. Lighting, passenger timing and crowd density are simulated. All 43 comparison images matched across hosts. Each northern map version passed 884 local redraw and movement checks. Verify through traffic before extending the short curb routes.
+
 ### West Fremont and the airport
 
 [Circa, Plaza and Golden Nugget](docs/FREMONT-HOTELS.md) have separate silhouettes and lighting. Look east of Westgate for the [Joe W. Brown Drive cyclists](docs/NORTHWALK.md#cycling-by-westgate). The [airport](docs/AIRPORT.md) now has surveyed taxiway paint, a parallel arrival and short ground-service trips. Regenerate the southern map to see the taxiway surface changes.
