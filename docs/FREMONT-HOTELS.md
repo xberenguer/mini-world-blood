@@ -1,0 +1,46 @@
+# West Fremont hotel architecture
+
+The [northern map](NORTH.md) shows three more recognizable hotels around the western end of the canopy. Look near the middle of `north_pan(-1540,-3212)`. The existing city alphabet spells the names on the buildings. No photographs, traced logos, show material or extra map files are needed.
+
+## What was measured
+
+The surveyed footprints are © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The reference Nevada extract was stamped 2026-12-26 21:21:21 UTC. Roof heights come from the public [USGS 3DEP point cloud](https://registry.opendata.aws/usgs-lidar/), work unit `NV_ClarkCo_2_B22`. The [Clark County collection report](https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/metadata/NV_ClarkCounty_B22/USGS_NV_ClarkCounty_B22_Project_Report.pdf) gives July 8 through August 1, 2022 as the acquisition dates.
+
+For each property, group returns inside the footprint by height above the local median of classified ground returns within 150 m. Inspect sustained roof bands in a grid rotated 27.85° clockwise from east, aligned with Fremont. Ignore isolated high returns, antennas and thin equipment. Project the approximate stepped volumes through `strip_xy` using the map's 0.275 samples per vertical metre. The dimensions below are approximate roof levels in metres above ground.
+
+| Property and survey | Median ground | Visible architecture |
+| --- | ---: | --- |
+| [Circa](https://www.openstreetmap.org/way/316174410) | 616.5 m | A narrow tower at 124–134 m behind decks at 21–26 m. The simple OSM block has a single 152.4 m height. The model keeps that outer silhouette and recesses the backdrop around the smaller glass tower. |
+| [Plaza](https://www.openstreetmap.org/way/33967431) | 617.1 m | The [north wing](https://www.openstreetmap.org/way/34000107) at 56–57 m and [south slab](https://www.openstreetmap.org/way/206291998) at 71–75 m flank an 18 m roof deck. The small Main Street dome projects near (−227, −1177). |
+| [Golden Nugget](https://www.openstreetmap.org/way/206151446) | 615.5 m | The Rush wing at 76–78 m and the [Carson return](https://www.openstreetmap.org/way/206151448) near 62 m. The Tank courtyard, garage and other wings retain their survey shading. |
+
+The tower boxes, materials, window patterns, lettering placement and bulb counts are scale interpretations. The inset treatment leaves the existing survey outline, cast shadows and neighbouring occlusions in place. This limits the visible height of some wings. No current hotel occupancy or display feeds are inferred.
+
+## Lighting and local time
+
+* [Circa's December 2020 opening announcement](https://www.prnewswire.com/news-releases/now-open-vegas-circa-resort--casino-debuts-hotel-tower--legacy-club-rooftop-lounge-301198567.html) describes a tapered tower and 458 ft overall height. [The lighting supplier](https://www.illuminationphysics.com/projects/hotels-and-casinos/circa-las-vegas/) describes 28 south-facing LED bands with a gradient towards the west. The model pairs bands at this scale and uses an original six-minute blue wash at night.
+* [Stadium Swim](https://www.circalasvegas.com/stadium-swim/) lists six pools on three levels and ordinary hours of 09:00–19:00 Monday through Friday and 08:00–21:00 Saturday and Sunday, checked December 27, 2026. The small water highlights fade over ten minutes inside each window. The screen faces the pools, so only its rear frame is visible. Sports extensions and private closures are unknown.
+* The Plaza described its [rooftop deck in July 2016](https://www.plazahotelcasino.com/blog/everything-you-need-know-new-rooftop-pool/) and the [June 2023 reopening of the Main Street entrance](https://www.plazahotelcasino.com/press-room/plaza-hotel-casino-debuts-reimagined-main-street-facade-as-new-downtown-destination-for-cocktails-gaming-and-dining/). Warm perimeter bulbs suggest the retained lighting above Carousel Bar.
+* [Kirksey's December 2009 release](https://www.kirksey.com/about-us/news-media/for-immediate-release/rush-tower-opens-at-the-golden-nugget) dates the Rush addition. The [hotel's 2025 property map](https://www.goldennugget.com/globalassets/las-vegas/_pdf/3212917-gnlv-property-maps-april-2025-10_ae20251215.pdf) and [architectural history](https://sah-archipedia.org/buildings/NV-01-SO06) inform the layout and white and gold palette.
+
+All lighting uses the selected Las Vegas time and the normal day/night blend. A rewind restores the same treatment.
+
+## Cache and visibility
+
+After the standard header, CRC and colour checks, `fremont_hotels` identifies each property separately from the two decoded exposures. A mismatch leaves that site unchanged and suppresses its lights and letters. The model modifies only the in-memory exposures during load. Neither the on-disk cache nor the map preparation path changes.
+
+`hotel_inside` encloses 5,635 registered source positions, each with all four subpixels on the same topmost hotel. `hotel_surface` reserves a further three columns and four rows against adjacent owners. This covers the full reach of one five-by-seven glyph and a half-sample camera step. Fine detail uses physical pixels in the larger verified area and records foreground damage before the existing aircraft pass.
+
+To refresh the registration after a survey change, use a private bake recording the winning OSM way at each half-sample, including foreground roofs, walls and canopy supports. Check every position in `hotel_inside` against the intended owner. For each position in `hotel_surface`, require the same owner throughout x ± 3 and y ± 4. Only then recalculate the fingerprints with `hotel_stamp` on the unmodified exposures. Keep ownership arrays, imagery, local extracts and proofs outside Git.
+
+## Verification
+
+On Blood 0.0.22, run `blood test --release`, `python3 tools/vegas_check.py` and the [registered map checks](NORTH.md). The registration and clipping tests need no personal data. The native-size comparison below used the source at `0ce7e9b` with and without the hotel hooks, the same local north cache (SHA-256 `2f2239d7a447dc0f76783ee477fede3abe6f3690b69d0e8ed501e5bb4728204f`) and no live observations.
+
+* Run `--north-check` on both builds. At `north_pan(-1540,-3212)` the finished frames differed by 17,286 physical pixels at noon and 17,267 each at sunset, night, during the show and after it. The STRAT and seam outputs matched exactly. Scalar terrain comparisons passed for all 36 views. Adding the two mixed camera parities to the existing full redraw loop passed all 54 comparisons.
+* For each of noon, sunset and 12.181 seconds into the 22:00 show, compare full frames at offsets `(-1540-i,-3212-j)` with i from 0 through 9 and j from 0 through 13. This covers every glyph alignment and camera parity. Also clip the view at `(-437,-2470)`, `(-408,-2384)`, `(-358,-2323)`, `(-384,-2382)` and `(-328,-2326)`. For each changed physical pixel (x, y), examine the winning way at half-sample (x + pan.x + 1734, y + pan.y + 3328). All 435 comparisons stayed on the three hotel owners. None reached the canopy, a road or a pedestrian path.
+* To exercise fallback, toggle the low bit of a decoded colour before registration at (−210, −1234), (−229, −1150) and (−175, −1161), alternating day and night. In all eight combinations each changed site retained its input pixels. Sites with both exposures intact still activated.
+
+A release macOS comparison used two ordinary offscreen `WindowCity` instances, one with the hotel hooks active and one with the undecorated exposures. Neither allocated the offline terrain capture. Alternating the order over 1,536 pairs at each time, the median paired cost at `(-1541,-3213)` was +16.5 µs around noon and +23.4 µs during the show. Preparing all three sites took a median 0.72 ms over 24 warm repetitions. These are local measurements of the shared renderer, excluding display upload. Different machine load and camera positions change them.
+
+The next useful check is a new elevation survey or a changed OSM building part. At that point inspect the roof levels, occlusion and pool layout again before updating the site registration.
