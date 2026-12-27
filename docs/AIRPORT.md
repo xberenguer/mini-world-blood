@@ -2,11 +2,19 @@
 
 ## What moves
 
-The extended map shows KLAS at its registered scale. **Amber tails** mark simulated aircraft. In the offline city and time previews, four aircraft take turns landing on 26R, taxiing to the D gates, holding at the stand, pushing back and leaving again. It schedules fewer turns early in the morning. Flight assignments, speeds, taxi choices, occupancy and timing are simulated.
+The extended map shows KLAS at its registered scale. **Amber tails** mark simulated aircraft. In the offline city and time previews, aircraft land on 26L or 26R, taxi to four D gates, hold at the stand, push back and leave on 26R. Fewer of these trips run overnight. Flight assignments, speeds, taxi choices, occupancy and timing are simulated.
 
 **Cyan tails** mark reported aircraft on the airport view. Live mode uses a short playback buffer to interpolate positions. A missing report never turns into a simulated flight. On startup the runway can be empty until two usable observations bracket the display time. Stale tracks fade out. No callsigns, registrations or raw reports go into city history.
 
 This is an illustrative desktop scene. It cannot establish current runway use, air traffic clearances or flight status.
+
+## Parallel arrivals
+
+The airport’s [Q3 2026 runway chart, page 14](https://assets.ctfassets.net/2pnrhs9eukyp/72fAkrHm4REz16qkpQOEcw/3a03c79e2e2f6e439b62a7c9b0c83357/2026_3rd_Quarter_Noise_Complaint_and_Land_Use_Review_Report.pdf#page=14) groups 26L and 26R together. The pair handled 78%, 81% and 82% of arrivals over 75,000 pounds in July, August and September. The [FAA overview](https://www.fly.faa.gov/ois/static/html/Information/west/zla/las/las_tm.htm) describes 26L arrivals and 26R departures among several configurations. The public totals do not tell us how to split arrivals between the two.
+
+This scene illustrates one westbound pattern. In a full 40-minute cycle the D41 arrival uses 26R and the other three use 26L. That choice preserves the original flight and shows the longer trip from the southern runway. Weather and live reports never select or redirect an offline route.
+
+The [26L path](../src/parallelarrival.blood) follows the curved A5 exit. The aircraft stops for ten seconds with its nose about 14 m short of the mapped holding position. It crosses the empty 26R pavement and joins the D-gate path 58 seconds later than a 26R arrival. The extra taxi time comes out of the stay at the stand. Service lasts 22 minutes 48 seconds to 24 minutes, then each departure keeps its original time.
 
 ## Gates and service vehicles
 
@@ -14,9 +22,15 @@ Mapped parking positions are independent of radio coverage. Many stopped aircraf
 
 The builder pairs lead-ins with jet bridges, checks the swept area against adjacent stands, service roads, taxiways and structures, and leaves the four complete turns clear. The December 26 extract yielded 57 usable stands. That number describes a subset of the model. It is neither the airport capacity nor a current gate count.
 
+## Overnight activity
+
 The airport’s [Q3 2026 report, page 11](https://assets.ctfassets.net/2pnrhs9eukyp/72fAkrHm4REz16qkpQOEcw/3a03c79e2e2f6e439b62a7c9b0c83357/2026_3rd_Quarter_Noise_Complaint_and_Land_Use_Review_Report.pdf#page=11) and [Q4 2025 report, page 10](https://assets.ctfassets.net/2pnrhs9eukyp/3JMfY9T4nEOeoMktd2Krsn/6b7d994872d889990cdf71dcd462b609/4th_Quarter_and_Annual_Noise_Complaint_and_Land_Use_Report.pdf#page=10) give monthly average operations for aircraft over 75,000 pounds. Night runs between evening and morning civil twilight.
 
-The two quarters suggest a civil-night share of about 18% for those movements. We used that broad split to shape an illustrative [hourly curve](../src/klasrhythm.blood). Parked occupancy has its own curve. Stays can span the clock change overnight. The 90-minute daytime windows are staggered by stand. Pushback, service visits, aircraft type at a stand and occupancy are estimates.
+Across these six months the reported daily averages sum to 4,984 movements by day and 1,096 by night, about 18% overnight. This guides the broad balance of traffic. The model represents a small sample of the airport. Its counts and [hourly curve](../src/klasrhythm.blood) are illustrative.
+
+Each ten-minute opportunity either admits or skips a complete turn. We sample the city’s sky halfway between touchdown and liftoff, using [civil twilight](https://aa.usno.navy.mil/faq/RST_defs) at a solar altitude of −6°. All daylight slots run. The overnight fraction varies with day length, allowing about 27 minutes of twilight at each end and accounting for trips that straddle a boundary. A sequence indexed by elapsed time spreads those trips across the night. A restart, a seek or a repeated Pacific hour gives the same aircraft at the same instant.
+
+Parked occupancy has its own curve. Stays can span the clock change overnight. The 90-minute daytime windows are staggered by stand. Pushback, service visits, aircraft type at a stand and occupancy are estimates.
 
 ## Approach lighting
 
@@ -43,7 +57,7 @@ Departures on taxiway C brake before the turn onto 26R. The modeled jet waits ni
 ## Sources
 
 - Airport ground geometry and the simplified coordinates in the model come from [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright), via the [Geofabrik Nevada extract](https://download.geofabrik.de/north-america/us/nevada.html) dated December 26, 2026. The derived coordinates are available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The extract, raster and rendered frames stay local.
-- The [FAA NASR airport data for December 24, 2026](https://www.faa.gov/air_traffic/flight_info/aeronav/Aero_Data/NASR_Subscription/2026-12-24/) lists the 26R landing threshold 1,399 ft west of the pavement end. The model interpolates elevation between both ends and both displaced thresholds of 08L/26R (`APT_RWY_END`, LAS). The drawing compresses altitude and uses that slope across the whole airport.
+- The [FAA NASR airport data for December 24, 2026](https://www.faa.gov/air_traffic/flight_info/aeronav/Aero_Data/NASR_Subscription/2026-12-24/) lists a 1,399 ft displacement at 26R and no displacement at 26L. The model interpolates elevation between both ends and both displaced thresholds of 08L/26R (`APT_RWY_END`, LAS). The drawing compresses altitude and uses that slope across the whole airport.
 - The model aims for touchdown 305 m past the usable threshold, near the [FAA aiming point markings](https://www.faa.gov/air_traffic/publications/aim_html/chap2_section_3.html).
 - [adsb.fi](https://adsb.fi/) provides optional live positions for personal, noncommercial use under its [terms](https://github.com/adsbfi/opendata#terms). The [readsb field definitions](https://github.com/wiedehopf/readsb/blob/dev/README-json.md) distinguish surface reports, true heading, track and the age of a position.
 - [FAA airport supplement](https://aeronav.faa.gov/afd/19MAR2026/SW_399_19MAR2026.pdf#page=1), [pavement endpoints](https://www.airnav.com/airport/KLAS), [FAA lighting guidance](https://www.faa.gov/air_traffic/publications/aim_html/chap2_section_1.html) and [FAA lighting systems](https://www.faa.gov/documentLibrary/media/Order/FAA_Order_6850.2C.pdf) guide the layout.
@@ -71,8 +85,26 @@ For a repeatable visual inspection, use the offline airport camera at screen off
 | 2,140 | Takeoff roll |
 | 2,180 | Climb |
 
+Run `blood test --release -k 'KLAS 26L'` for the second approach, airframe size, shadow, stop, runway occupancy, civil-night share, Pacific clock changes and separation from live reports. At the same camera use December 26, 2026 at 12:10 or 18:50 local time, Unix time `1798315800000` or `1798339800000` ms. Add these offsets to either start.
+
+| Elapsed seconds | 26L arrival |
+| --- | --- |
+| 12.45 | Over the threshold about 47 ft above the modeled surface |
+| 17 | Touch down near the aiming marks |
+| 42 | Enter the A5 exit |
+| 93–103 | Wait between the parallel runways |
+| 122.53 | Cross the 26R centerline |
+| 133 | Join the original inbound taxi path |
+| 214 | Enter the apron |
+| 292 | Park at the stand |
+| 1,660 | Begin pushback |
+
 ## Progress and next steps
 
 The taxiway bake preserved all 57 surveyed stand positions, both I-15 routes and every original plate sample in the December 26 extract. Between 2,002 and 2,094 seconds, the revised departure path stayed within one meter of the mapped C centerline at all 9,201 samples. This measures model fit to the extract. The [hold tests](../src/holdtests.blood) also check other simulated turns, wing clearance and the separation of reports from modeled aircraft.
 
-The offline path, gate clearance and stale-frame restoration passed on Apple silicon. A separate four-packet check against adsb.fi reached 12 interpolated tracks, including seven surface aircraft. Counts vary with receiver coverage. The demonstration covers one runway and four stands. The next extension should add a second runway flow and check crossing movements against the first one.
+The 26L path stayed within 0.82 m of the mapped centerlines in 11,601 samples from touchdown through the A5 merge. The [crossing test](../src/paralleltests.blood) checks both expanded runway footprints together every tenth of a second, including the cycle boundary. All three simulated crossings cleared, with more than 90 seconds between different aircraft using the pavements. For slots starting in UTC year 2026 the model put 12,359 of 68,752 touchdowns and liftoffs in civil night (17.98%).
+
+On Apple silicon, 92 redraws and 48 fresh loads matched pixel for pixel across day, night, reverse seeks, partial pans and feed changes. Releasing a time shift in either direction also matched the expected frames at 36 points before and after the transition. An earlier four-packet check against adsb.fi reached 12 interpolated tracks, including seven surface aircraft. Counts vary with receiver coverage.
+
+A future extension could add a northbound pattern if the next survey supports a continuous route to the stands. Check it against both existing paths and include the crossing and restart tests before scheduling it.
