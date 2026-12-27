@@ -47,3 +47,11 @@ To check the boundary independently, take the inclusive rows from `stadium_bound
 A separate replay compared 624 complete warm frames to forced redraws at 24 poses, including clipped starts, reversals, all four pan parities and off-site views. A further 630 frames matched during accelerated time and release in both directions. These counts describe a local validation run. The committed tests use synthetic buffers so they can run without maps.
 
 The release suite passed 650 native tests. The portable check passed 629 tests and two 56-frame window replays. Pattern and City 1 input both retained their show and New Year proof hashes. For a future survey, check the occlusion mask first, then revisit the ribbon turns and glazing against updated measurements. A camera facing the north end would need a separate model for the operable doors.
+
+## Drawing cost
+
+The detail cache stores 16,922 nonempty strokes in scanline order for these dimensions. Compact row offsets let partial views skip hidden rows and stop after the last visible column. A full view can reuse the relative glyph mask when translated by whole characters. All colors still come from the current time and the pixels currently under the stroke.
+
+I timed the fine pass alone in one release binary against `a3d9575`, alternating both implementations in 18 pairs of 400 draws per camera case. Each draw varied exposure. On this shared Mac the median cost fell from 234 to 113 µs at a fixed camera and from 219 to 115 µs while panning. The two clipped cases fell from 80 to 69 µs and from 52 to 32 µs. These are local timings for the detail layer only.
+
+All 41 offline images remained identical to `a3d9575`. A separate 385-view comparison exercised all 35 offsets within a character, whole-character translations, edge clipping and re-entry. It matched pixels, keys, sparse rows and upload masks exactly.

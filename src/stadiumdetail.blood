@@ -102,18 +102,32 @@ priv fn stadium_glazing(x:f64,y:f64,c:StadiumColumn,bands:(f64,f64))->u32 {
     0
 }
 
-priv fn stadium_trim(mut trim:Vec<u32>) {
-    for x in 2436i32..2628 {
-        let bounds=stadium_bounds(x/2)
-        let u=x.to_f64()*0.5-0.25
-        let c=stadium_column(u)
-        let bands=stadium_bands(u)
-        for y in 2*bounds.0..2*bounds.1+2 {
-            let v=y.to_f64()*0.5-0.25
-            let ink=if v<c.lip {stadium_seam(stadium_surface(u,v))} else {stadium_glazing(u,v,c,bands)}
-            if ink!=0 {trim.push(ink|((y-2286).to_u32()<<8)|(x-2436).to_u32())}
+priv fn stadium_trim(mut trim:Vec<u32>,mut starts:[u16]) {
+    // Emit in scanline order for sequential writes. Keep the column
+    // geometry on the stack while building the patch. All 192 × 190
+    // pixels would fit in a 16-bit offset. The final entry is a sentinel.
+    let edge=[(0i32,0i32);96]
+    let columns=[stadium_column(1217.75);192]
+    let ribbons=[stadium_bands(1217.75);192]
+    for i in 0u64..192 {
+        let u=1217.75+i.to_f64()*0.5
+        if i<96 {edge[i]=stadium_bounds(1218+i.to_i32())}
+        columns[i]=stadium_column(u)
+        ribbons[i]=stadium_bands(u)
+    }
+    for y in 0i32..190 {
+        starts[y.to_u64()]=trim.len().to_u16()
+        let v=1142.75+y.to_f64()*0.5
+        for i in 0u64..192 {
+            let b=edge[i/2]
+            if 1143+y/2<b.0 || 1143+y/2>b.1 {continue}
+            let u=1217.75+i.to_f64()*0.5
+            let c=columns[i]
+            let ink=if v<c.lip {stadium_seam(stadium_surface(u,v))} else {stadium_glazing(u,v,c,ribbons[i])}
+            if ink!=0 {trim.push(ink|(y.to_u32()<<8)|i.to_u32())}
         }
     }
+    starts[190]=trim.len().to_u16()
 }
 
 priv fn stadium_palette(sky:SkyBands,gates:u32)->[u32;13] {
@@ -133,27 +147,47 @@ priv fn stadium_palette(sky:SkyBands,gates:u32)->[u32;13] {
 fn stadium_details(mut pix:[u32],mut prev:[u64],mut tiles:u64,pan:Pan,level:i32,mut panels:LandmarkPanels) {
     if !beyond_plate(pan) || pan.x>2627 || pan.x< -123 || pan.y<623 {return}
     if pix.len()!=2560*1664 || prev.len()<512*238 {return}
-    if panels.trim.len()==0 {stadium_trim(mut panels.trim)}
+    if panels.trim.len()==0 {stadium_trim(mut panels.trim,mut panels.trim_start)}
     let ink=stadium_palette(sky_bands(level),panels.state.gates.to_u32())
     // Invalidate each covered glyph once. The 192 by 190 pixel patch
     // spans at most 40 columns and 28 rows including partial cells.
-    let marks=[0u64;28]
     let left=2436-pan.x
     let top=2286-pan.y
     let first=std.num.max(0,left/5)
     let start=std.num.max(0,(top+1)/7)
-    for word in panels.trim {
-        let x=(word&255).to_i32()+left
-        let y=((word>>8)&255).to_i32()+top
-        if x<0 || x>=2560 || y<0 || y>=1664 {continue}
-        let color=ink[((word>>16)&255).to_u64()]
-        let k=(y*2560+x).to_u64()
-        pix[k]=twilight(color,pix[k],word>>24)
-        let r=((y+1)/7-start).to_u64()
-        marks[r]=marks[r]|(1u64<<(x/5-first).to_u64())
+    let full=left>=0 && left<=2560-192 && top>=0 && top<=1664-190
+    // All 35 possible origins within a glyph. Only a full patch
+    // may reuse the relative marks left by a previous projection.
+    let phase=left%5+5*((top+1)%7)
+    if full && panels.trim_phase==phase {
+        // Whole-glyph translations preserve all relative damage bits.
+        let base=(top*2560+left).to_u64()
+        for word in panels.trim {
+            let k=base+((word&255)+((word>>8)&255)*2560).to_u64()
+            pix[k]=twilight(ink[((word>>16)&255).to_u64()],pix[k],word>>24)
+        }
+    } else {
+        panels.trim_phase=if full {phase} else { -1}
+        panels.trim_rows=[0u64;28]
+        for line in std.num.max(0,-top)..std.num.min(190,1664-top) {
+            let y=line+top
+            let r=((y+1)/7-start).to_u64()
+            let a=panels.trim_start[line.to_u64()].to_u64()
+            let b=panels.trim_start[line.to_u64()+1].to_u64()
+            let bits=panels.trim_rows[r]
+            for word in panels.trim[a..b] {
+                let x=(word&255).to_i32()+left
+                if x<0 {continue}
+                if x>=2560 {break}
+                let k=(y*2560+x).to_u64()
+                pix[k]=twilight(ink[((word>>16)&255).to_u64()],pix[k],word>>24)
+                bits=bits|(1u64<<(x/5-first).to_u64())
+            }
+            panels.trim_rows[r]=bits
+        }
     }
-    for i in 0u64..marks.len() {
-        let bits=marks[i]
+    for i in 0u64..panels.trim_rows.len() {
+        let bits=panels.trim_rows[i]
         let row=start+i.to_i32()
         while bits!=0 {
             let col=first+std.u64.trailing_zeros(bits).to_i32()
