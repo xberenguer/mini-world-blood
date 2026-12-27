@@ -53,24 +53,33 @@ fn apron_position(path:[RampKnot],sec:f64,back:bool,stopped:f64)->Plane {
         track:track,opacity:256,ground:true}
 }
 
+// Seconds from the start of a simulated turn. Use the same movement
+// times to place the wheels, estimate overnight demand and draw the jet.
+const KLAS_TOUCHDOWN:i32=17
+const KLAS_LIFTOFF:i32=2159
+
+// The model uses a single grade below both pavements. Taper visual
+// lift continuously to zero at contact so the silhouette and shadow
+// agree on that first ground sample.
+fn approach_lift(mut p:Plane,t:f64) {
+    if t<=0.0 {return}
+    p.feet+=12.6*t*t/(1.0+t)
+    p.ground=false
+}
+
 // 26R, then the curved exit north of the runway to B and C5.
 // The first 1,399 ft of pavement precede the landing threshold.
 // Cross it still airborne and touch down by the 1,000 ft aiming marks.
 fn land_jet(s:f64)->Plane {
-    let touchdown=17i32
     let p=apron_position([
-        knot(0,3078,-397,-741,-1),knot(touchdown,1872,-400,-680,-1),
+        knot(0,3078,-397,-741,-1),knot(KLAS_TOUCHDOWN,1872,-400,-680,-1),
         knot(56,436,-401,-110,0),knot(60,395,-399,-96,8),
         knot(67,334,-370,-57,72),knot(75,311,-310,0,67),
         knot(88,352,-255,58,0),
         knot(116,599,-275,88,-1),knot(131,720,-275,60,5),
         knot(141,757,-236,0,60),knot(156,757,-142,0,60)
     ],s,false,270.0)
-    if s<touchdown.to_f64() {
-        let t=touchdown.to_f64()-s
-        p.feet+=12.6*t*t/(1.0+t)
-        p.ground=false
-    }
+    approach_lift(mut p,KLAS_TOUCHDOWN.to_f64()-s)
     p
 }
 
@@ -130,18 +139,20 @@ fn gate_out(slot:i32,s:f64)->Plane {
         knot(1903,1348,-193,53,0),meet],s,false,90.0)
 }
 
-// East on C, hold, line up and leave westward. Accelerate through
-// rotation and keep the same paint and identity after liftoff.
+// East on C. Brake on the diagonal, hold for nine seconds, then round
+// the bend onto 26R. At the mapped hold (2584.35, -308.01), the stopped
+// jet's nose is about 13 m short. Keep the original takeoff and rotation.
 fn depart_jet(s:f64)->Plane {
     let p=apron_position([knot(1928,1496,-192,53,0),knot(1957,1750,-192,115,0),
-        knot(2002,2250,-192,105,0),knot(2026,2426,-192,0,0),
-        knot(2035,2426,-192,0,0),knot(2044,2442,-192,34,0),knot(2053,2473,-205,35,-27),
-        knot(2071,2567,-282,39,-32),knot(2079,2584,-309,5,-37),
+        knot(2002,2250,-192,105,0),knot(2026,2442,-192,54,0),
+        knot(2033,2473,-205,42,-34),knot(2051,2551,-268,44,-35),
+        knot(2059,2568,-282,0,0),knot(2068,2568,-282,0,0),
+        knot(2079,2584,-309,9,-41),knot(2082,2585,-321,0,-42),
         knot(2094,2585,-374,0,-26),knot(2109,2561,-398,-26,0),
-        knot(2117,2548,-398,0,0),knot(2159,918,-400,-776,-1),knot(2209,-3580,-405,-1020,-1)
-    ],s,false,if s<2070.0 {90.0} else {270.0})
-    if s>2159.0 {
-        let t=s-2159.0
+        knot(2117,2548,-398,0,0),knot(KLAS_LIFTOFF,918,-400,-776,-1),knot(2209,-3580,-405,-1020,-1)
+    ],s,false,if s<2094.0 {132.0} else {270.0})
+    if s>KLAS_LIFTOFF.to_f64() {
+        let t=s-KLAS_LIFTOFF.to_f64()
         p.feet+=26.0*t*t/(t+3.0)
         p.ground=false
     }
@@ -162,20 +173,20 @@ fn gate_turn(slot:i32,now:i64)->GateTurn {
     let anchor=1798315200000i64+600000*slot.to_i64()
     let age=((now-anchor)%2400000+2400000)%2400000
     let turn=GateTurn{start:now-age,slot:slot}
-    if age>=2209000 {return turn}
-    if slot%2==1 {
-        let hour=vegas_date(turn.start).hour
-        if hour>=1 && hour<5 {return turn}
-    }
+    if age>=2209000 || !turn_booked(turn.start) {return turn}
     let sec=age.to_f64()/1000.0
     let push=if slot==3 {1766.0} else {1660.0}
     let dock=[220i32,234,218,316]
-    if sec<156.0 {
-        turn.plane=land_jet(sec)
-        turn.phase=if !turn.plane.ground {TurnPhase.Approach} else if sec<56.0 {TurnPhase.Landing} else {TurnPhase.TaxiIn}
+    // Only the arrival leg changes. Keep each departure in its old
+    // interval, regardless of the runway or an overnight schedule gap.
+    let incoming=if slot==0 {sec} else {sec-A5_DELAY}
+    if incoming<156.0 {
+        turn.plane=if slot==0 {land_jet(sec)} else {parallel_arrival(sec)}
+        let exit=if slot==0 {56.0} else {42.0}
+        turn.phase=if !turn.plane.ground {TurnPhase.Approach} else if sec<exit {TurnPhase.Landing} else {TurnPhase.TaxiIn}
     } else if sec<push {
-        turn.plane=gate_in(slot,sec)
-        turn.phase=if sec<dock[slot.to_u64()].to_f64() {TurnPhase.TaxiIn} else {TurnPhase.Gate}
+        turn.plane=gate_in(slot,incoming)
+        turn.phase=if incoming<dock[slot.to_u64()].to_f64() {TurnPhase.TaxiIn} else {TurnPhase.Gate}
     } else if sec<push+95.0 {
         turn.plane=gate_push(slot,sec-push)
         turn.phase=TurnPhase.Pushback
@@ -184,7 +195,7 @@ fn gate_turn(slot:i32,now:i64)->GateTurn {
         turn.phase=TurnPhase.TaxiOut
     } else {
         turn.plane=depart_jet(sec)
-        turn.phase=if sec<=2117.0 {TurnPhase.TaxiOut} else if sec<=2159.0 {TurnPhase.Takeoff} else {TurnPhase.Climb}
+        turn.phase=if sec<=2117.0 {TurnPhase.TaxiOut} else if sec<=KLAS_LIFTOFF.to_f64() {TurnPhase.Takeoff} else {TurnPhase.Climb}
     }
     turn
 }

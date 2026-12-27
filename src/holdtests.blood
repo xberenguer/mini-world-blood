@@ -1,0 +1,104 @@
+namespace projector
+
+test "KLAS taxiway C keeps the complete jet short of the mapped hold, then crosses once" {
+    // Independent tangent from the OSM hold and its previous node on C.
+    // © OpenStreetMap contributors, ODbL 1.0. See docs/AIRPORT.md.
+    let mark=airport_site(36.0772251,-115.1212850)
+    let prev=airport_site(36.0772880,-115.1213149)
+    let east=mark.0-prev.0
+    let north=mark.1-prev.1
+    let length=std.f64.sqrt(east*east+north*north)
+    let prior=depart_jet(2002.0)
+    let crossed=false
+    for tick in 1i32..=9200 {
+        let sec=2002.0+tick.to_f64()*0.01
+        let p=depart_jet(sec)
+        let at=airport_site(p.lat,p.lon)
+        let gap=((mark.0-at.0)*east+(mark.1-at.1)*north)/length
+        let h=p.track*std.f64.PI/180.0
+        let x=std.f64.sin(h)
+        let y=std.f64.cos(h)
+        let nose=gap-(east*x+north*y)/length*p.model.length.to_f64()/200.0
+        let wing=std.f64.abs(east*y-north*x)/length*p.model.span.to_f64()/200.0
+        if tick>=5700 && tick<=6600 {
+            assert p.speed<0.00001 && p.track==132.0
+            assert nose>12.0 && nose<14.0
+            // Even the bounding rectangle stays behind the drawn band.
+            assert nose-wing>4.5
+        } else {assert p.speed>0.00001}
+        if nose>0.0 {assert !crossed}
+        else if !crossed {
+            assert sec>2073.0 && sec<2075.0
+            crossed=true
+        }
+        assert p.ground && std.f64.abs(p.track-prior.track)*100.0<8.0
+        assert std.f64.abs(p.speed-prior.speed)*1852.0/36.0<1.0
+        prior=p
+    }
+    assert crossed
+}
+
+test "KLAS taxiway C stays clear of all other gate turns and never replaces a report" {
+    for slot in 0i32..4 {
+        let start=1798315200000i64+slot.to_i64()*600000
+        for tick in 0i64..=920 {
+            let now=start+2002000+tick*100
+            let turn=gate_turn(slot,now)
+            let p=turn.plane
+            assert turn.phase==.TaxiOut
+            for j in 0i32..4 {
+                if j==slot {continue}
+                let other=gate_turn(j,now).plane
+                if other.opacity==0 {continue}
+                let x=(p.lon-other.lon)*90000.0
+                let y=(p.lat-other.lat)*111000.0
+                assert x*x+y*y>60.0*60.0
+            }
+        }
+        let now=start+2064000
+        let pool=FlightPool{tracking:true,stamp:now}
+        let batch=[RampJet{};8]
+        let report=gate_turn(slot,now).plane
+        report.track=141.0
+        assert apron_turns(mut batch,[],0,now,4000,720,pool,true)==0
+        assert apron_turns(mut batch,[report],1,now,4000,720,pool,true)==1
+        assert batch[0].style==.Reported && batch[0].p.track==141.0
+        assert gate_turn(slot,start+2117001).phase==.Takeoff
+        assert gate_turn(slot,start+2159001).phase==.Climb
+    }
+}
+
+test "KLAS holding jets keep both position lights and the beacon while the taxi beam fades" {
+    let p=depart_jet(2064.0)
+    let off=Vec.filled(1280*832,0u32)
+    let held=Vec.filled(1280*832,0u32)
+    let flash=Vec.filled(1280*832,0u32)
+    paint_jet(mut off,p,450,0,640.0,416.0,.Stand)
+    paint_jet(mut held,p,450,0,640.0,416.0,.Model)
+    paint_jet(mut flash,p,0,0,640.0,416.0,.Model)
+    let red=false
+    let green=false
+    let pulse=false
+    for y in 404u64..428 {
+        for x in 628u64..652 {
+            let k=y*1280+x
+            if (held[k]>>16)>(off[k]>>16)+32 {red=true}
+            if ((held[k]>>8)&255)>((off[k]>>8)&255)+32 {green=true}
+            if (flash[k]>>16)>(held[k]>>16)+16 {pulse=true}
+        }
+    }
+    assert red && green && pulse
+    assert taxi_beam(0.0)==0 && taxi_beam(1.0)==128 && taxi_beam(2.0)==256
+    let prior=0i32
+    for i in 0i32..301 {
+        let beam=taxi_beam(i.to_f64()*0.01)
+        assert beam>=prior && beam<=256 && beam-prior<=2
+        prior=beam
+    }
+    // A stationary report remains independent of the model's power.
+    for v in mut off {v=0}
+    for v in mut held {v=0}
+    paint_jet(mut off,p,450,0,640.0,416.0,.Reported)
+    paint_jet(mut held,p,0,0,640.0,416.0,.Reported)
+    for k in 0u64..off.len() {assert off[k]==held[k]}
+}

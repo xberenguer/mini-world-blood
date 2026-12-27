@@ -1,0 +1,131 @@
+namespace projector
+
+test "The airport service lanes keep their tow points on all three mapped traces" {
+    for k in 0i32..3 {
+        let span=service_length(k)
+        let prior=service_pin(k,0)
+        let length=0.0f64
+        for j in 1i32..=(span/100+1) {
+            let p=service_pin(k,j*100)
+            let d=std.f64.sqrt(gate_sq(gate_metres(p,prior)))
+            assert d<0.104
+            length+=d
+            prior=p
+        }
+        assert std.f64.abs(length-span.to_f64()/1000.0)<0.2
+    }
+    assert service_length(3)==0 && service_run(-1,100000).power==0
+    assert service_run(0,-5000).power==0
+    let bend=service_pin(1,41156)
+    let tow=service_pin(1,41156-3*3780)
+    let guide=service_pin(1,41156+3*3780)
+    assert bend.x==2611.468 && bend.y==594.340
+    assert tow.y-bend.y>1.5 && bend.y-guide.y<0.6
+}
+
+test "Whole baggage trains fade inside the road and keep an absolute clock through midnight" {
+    let zero=1798358400000i64
+    for k in 0i32..3 {
+        let light=0i32
+        let dark=0i32
+        let kinds=0u32
+        let directions=0u32
+        let prev=ServiceRun{}
+        for j in 0i64..86400 {
+            let time=zero+j*1000
+            let live=service_run(k,time)
+            if live.power>0 {
+                assert live.power<=256 && live.carts>=0 && live.carts<=3
+                assert live.step>1500 && live.step<service_length(k)-1500
+                let tail=live.step+(if live.back {3780i32} else { -3780})*live.carts
+                assert tail>1500 && tail<service_length(k)-1500
+                assert (k==2)==(live.carts==0)
+                if j>=43200 && j<57600 {light+=1}
+                if j<14400 {dark+=1}
+                kinds=kinds|(1u32<<live.carts.to_u32())
+                directions=directions|(if live.back {1u32} else {2u32})
+                if prev.power>0 {
+                    let delta=if live.back {prev.step-live.step} else {live.step-prev.step}
+                    assert prev.code==live.code && delta>=3099 && delta<=6570
+                }
+                assert service_run(k,time)==live
+            }
+            prev=live
+        }
+        assert light>dark*2 && dark>0 && directions==3
+        if k==2 {assert kinds==1} else {assert kinds==14}
+    }
+}
+
+test "Simulated ramp equipment yields to nearby aircraft and marks every affected tile at odd offsets" {
+    let image=Vec.filled(1280*832,0u32)
+    let mask=[0u64;832]
+    let pan=south_pan(3923,661)
+    for k in 0i32..3 {
+        let run=ServiceRun{code:13,step:40100,power:256,carts:if k==2 {0i32} else {3}}
+        let near=[service_pin(k,run.step)]
+        let _=service_road(mut image,pan,k,run,128,near,mut mask)
+        for v in mask {assert v==0}
+        for p in image {assert p==0}
+        for day in [0i32,256] {
+            for back in [false,true] {
+                run.back=back
+                let _=service_road(mut image,pan,k,run,day,[],mut mask)
+                let count=0i32
+                for j in 0u64..image.len() {
+                    if image[j]==0 {continue}
+                    count+=1
+                    assert (mask[j/1280]&(1u64<<((j%1280)/20)))!=0
+                    image[j]=0
+                }
+                assert count>=5
+                for v in mut mask {v=0}
+            }
+        }
+    }
+    let empty=ServiceScene{}
+    airport_service(mut image,north_pan(0,0),1798401600000,100,[],mut mask,mut empty)
+    for v in mask {assert v==0}
+}
+
+test "The cart roofs follow a held view across daylight, departure, clock changes and aircraft cover" {
+    let terrain=Vec.filled(1280*832,0x181925u32)
+    let result=Vec.filled(2560*1664,0u32)
+    let clean=Vec.filled(result.len(),0u32)
+    let sample=Vec.filled(result.len(),0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let _=project(mut result,terrain,mut keys,mut tiles)
+    copy_pixels(mut clean,0,result,0,result.len())
+    for pan in [south_pan(3900,538),south_pan(3901,537),south_pan(2665,1299)] {
+        for ms in [1798406339689i64,1798426427968] {
+            let m=[0u64;832]
+            let rows=[0u64;238]
+            let light=vegas_date(ms).daylight
+            let scene=ServiceScene{}
+            let base=Vec.filled(terrain.len(),0u32)
+            airport_service(mut base,pan,ms,light,[],mut m,mut scene)
+            service_details(mut result,mut keys,mut tiles,light,ServiceScene{},scene,0)
+            assert tiles!=0
+            copy_pixels(mut sample,0,result,0,result.len())
+            for j in 0u64..832 {
+                let a=(2*j+1)/7
+                let b=(2*j+2)/7
+                rows[a]=rows[a]|m[j]
+                rows[b]=rows[b]|m[j]
+            }
+            let _=project_rows(mut result,terrain,mut keys,mut tiles,rows)
+            let changed=0i32
+            for i in 0u64..clean.len() {
+                assert result[i]==clean[i]
+                if sample[i]!=clean[i] {changed+=1}
+            }
+            assert changed>5
+            for w in [128u32,256] {
+                service_details(mut result,mut keys,mut tiles,light,scene,if w==128 {scene} else {ServiceScene{}},w)
+                for i in 0u64..clean.len() {assert result[i]==sample[i]}
+                let _=project_rows(mut result,terrain,mut keys,mut tiles,rows)
+            }
+        }
+    }
+}
