@@ -2,6 +2,7 @@ namespace projector
 
 // Synthetic arrival changes on the real service calendar. Never request
 // an external feed. Exercise both a replacement and per-trip expiry.
+@derive(Copy)
 struct RideCounts {
     begun:i32=0,rerouted:i32=0,expired:i32=0,orphan:i32=0,closed:i32=0
     ticks:i32=0,drift:i32=0,lost:i32=0,backwards:i32=0,red:i32=0,abrupt:i32=0
@@ -23,8 +24,10 @@ fn ride_trace(mut result:RideCounts,row:[i32],j:u64,epoch:i64,stops:[i32],code:i
     let leg=[StopLine{};8]
     let dwell=12000+auto_seed(row[2].to_i64(),j.to_i32())%6001
     let n=coach_plan(mut leg,sb,j,epoch,begin,end,dwell)
-    if n<2 || leg[1].signal!=code {result.lost=result.lost+1;return}
-    let release=epoch+leg[1].depart.to_i64()
+    let gate=1u64
+    while gate<n && leg[gate].signal!=code {gate=gate+1}
+    if gate>=n {result.lost=result.lost+1;return}
+    let release=epoch+leg[gate].depart.to_i64()
     let start=release/1000*1000+3000
     if diverted(vegas_date(start)) || diverted(vegas_date(start+15000)) ||
         service_fade(start,true)<256 || service_fade(start+15000,true)<256 {
@@ -81,7 +84,9 @@ fn ride_trace(mut result:RideCounts,row:[i32],j:u64,epoch:i64,stops:[i32],code:i
 }
 fn ride_check()->i32 needs {std.sys.Stdio,std.sys.Fs} {
     let rtc=rtc_load()
-    let result=RideCounts{}
+    let count=[RideCounts{};14]
+    let total=0i32
+    let failed=false
     let stops=[0i32;8]
     for day in 0i64..364 {
         let utc=1787443200000i64+day*86400000
@@ -94,17 +99,33 @@ fn ride_check()->i32 needs {std.sys.Stdio,std.sys.Fs} {
             if row[0]!=service {continue}
             let sb=row[1]==1
             coach_arrivals(mut stops,row,epoch)
-            for code in [11i32,12] {
-                let j=if code==11 {if sb {0u64} else {6u64}} else if sb {2u64} else {4u64}
-                ride_trace(mut result,row,j,epoch,stops,code,false)
-                ride_trace(mut result,row,j,epoch,stops,code,true)
+            // Select every stop line strictly between adjacent berths.
+            // The final northbound segment includes two such crossings.
+            for g in 0u64..6 {
+                let gate=coach_gate(sb,g)
+                for j in 0u64..7 {
+                    let a=coach_stop_y(sb,j)
+                    let b=coach_stop_y(sb,j+1)
+                    if gate.y<=std.num.min(a,b) || gate.y>=std.num.max(a,b) {continue}
+                    let code=gate.signal
+                    ride_trace(mut count[code.to_u64()],row,j,epoch,stops,code,false)
+                    ride_trace(mut count[code.to_u64()],row,j,epoch,stops,code,true)
+                    break
+                }
             }
         }
     }
-    std.sys.Stdio.eprintln("Ride-through · ${result.begun} traces · ${result.closed} closure or fade exclusions · ${result.rerouted} replacements · ${result.expired} expiries · ${result.ticks} measured steps")
-    std.sys.Stdio.eprintln("Mid-crossing · ${result.lost} lost · ${result.drift} off trajectory · ${result.backwards} backwards · ${result.red} on red")
-    std.sys.Stdio.eprintln("Past far curb · ${result.orphan} missing published rows · ${result.abrupt} abrupt exits")
-    if result.begun+result.closed!=92955*4 || result.rerouted==0 || result.expired==0 {return 2}
-    if result.drift+result.lost+result.backwards+result.red+result.abrupt!=0 {return 3}
+    for code in [1u64,11,2,13,12,3,4] {
+        let result=count[code]
+        std.sys.Stdio.eprintln("Ride-through ${code} · ${result.begun} traces · ${result.closed} closure or fade exclusions · ${result.rerouted} replacements · ${result.expired} expiries · ${result.ticks} measured steps")
+        std.sys.Stdio.eprintln("Mid-crossing · ${result.lost} lost · ${result.drift} off trajectory · ${result.backwards} backwards · ${result.red} on red")
+        std.sys.Stdio.eprintln("Past far curb · ${result.orphan} missing published rows · ${result.abrupt} abrupt exits")
+        total=total+result.begun+result.closed
+        if result.rerouted==0 || result.expired==0 ||
+            result.drift+result.lost+result.backwards+result.red+result.abrupt!=0 {failed=true}
+    }
+    std.sys.Stdio.eprintln("Calendar · ${total} crossing scenarios")
+    if total!=511281*2 {return 2}
+    if failed {return 3}
     0
 }

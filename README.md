@@ -30,7 +30,7 @@ Open `proof.ppm` to check a frame without starting a wallpaper. The live view ne
 
 Run `./projector --city` offline or `./projector --city-weather` for [optional live data](DATA.md). Click or drag within 200 pixels of an exposed edge to pan. The current map has room to move horizontally.
 
-Once the city clock is ready, it accepts `SIGUSR1` for two hours earlier, `SIGUSR2` for two hours later and `SIGWINCH` for live time. No global shortcuts are installed.
+Once the city clock is ready, it accepts `SIGUSR1` for one hour earlier, `SIGUSR2` for one hour later and `SIGWINCH` for live time. No global shortcuts are installed.
 
 ## Source
 

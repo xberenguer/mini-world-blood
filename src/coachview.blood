@@ -52,6 +52,14 @@ fn space_coaches(mut fleet:[Coach],previous:[Coach],kept:[bool],n:u64) {
                 if kept[i] {best=i}
                 continue
             }
+            // Protect the visible queue before admitting a new estimate.
+            // A second trip can be reported inside an occupied berth.
+            let known=previous[i].trip>0 && previous[i].entry>0
+            let incumbent=previous[best].trip>0 && previous[best].entry>0
+            if known!=incumbent {
+                if known {best=i}
+                continue
+            }
             let a=fleet[i]
             let b=fleet[best]
             if a.sb!=b.sb {continue}
@@ -65,17 +73,30 @@ fn space_coaches(mut fleet:[Coach],previous:[Coach],kept:[bool],n:u64) {
         let nose=if bus.crossing.signal==0 {tail} else {bus.crossing.finish*1000*dir}
         let old=previous[best]
         let blocked=false
+        let limit=0i32
+        let pedal=0i32
         let can_wait=old.entry>0 && old.trip==bus.trip && old.crossing.signal==0
         for j in 0u64..n {
             let lead=fleet[j]
             if !done[j] || lead.entry==0 || lead.sb!=bus.sb {continue}
             let front=lead.y*dir
             let beyond=if lead.crossing.signal==0 {front} else {lead.crossing.finish*1000*dir}
-            if nose+10000>front && tail<beyond+10000 {blocked=true}
+            if nose+10000>front && tail<beyond+10000 {
+                if !blocked || front-10000<limit {
+                    limit=front-10000
+                    pedal=lead.brake
+                }
+                blocked=true
+            }
             if old.y*dir+10000>front {can_wait=false}
         }
         if blocked {
-            if can_wait {
+            // Match the leading coach continuously at walking speed.
+            // Rolling forward cannot grant a missed crossing permission.
+            if can_wait && bus.crossing.signal==0 && limit>old.y*dir {
+                fleet[best].y=limit*dir
+                fleet[best].brake=std.num.max(bus.brake,pedal)
+            } else if can_wait {
                 fleet[best]=old
                 fleet[best].brake=256
             } else {fleet[best].entry=0}
@@ -97,7 +118,10 @@ fn glide_coaches(mut view:CoachView,mut fleet:[Coach],size:i32,now:i64)->i32 {
         for j in 0i32..view.size {
             let old=view.vehicles[j.to_u64()]
             let carry=old.entry>0 && old.crossing.signal!=0
-            let curb=view.cleared[j.to_u64()]
+            // Start a missing curb report at its last displayed frame.
+            // Reuse the far-curb expiry clock so the fade cannot restart.
+            let released=view.cleared[j.to_u64()]
+            let curb=if released==0 && old.wait>0 {view.last} else {released}
             let fade=old.entry>0 && curb>0 && now-curb<940
             let k=used
             for i in 0u64..used {
@@ -107,6 +131,7 @@ fn glide_coaches(mut view:CoachView,mut fleet:[Coach],size:i32,now:i64)->i32 {
             if k<used {previous[k]=old}
             if k==used && (carry || fade) {
                 if used>=fleet.len() || used>=16 || diverted(vegas_date(now)) {continue}
+                previous[k]=old
                 used=used+1
                 // A late trip may outlive its timetable entry. After the
                 // crossing, ease out at the far curb for at most 940 ms.

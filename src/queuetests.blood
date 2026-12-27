@@ -1,0 +1,118 @@
+namespace projector
+
+test "Held queue lamps stay bright while the first driver releases at Venetian and Flamingo" {
+    for lane in [1i32,0,9,8] {
+        let pace=lane_pace(lane)
+        let gap=(if lane<2 {5350000i32} else {6100000})/pace
+        for flag in [12i32,4,10,18] {
+            if (flag<10 || flag==12)!=(lane<2) {continue}
+            let probe=1798423287391i64
+            let base=signal_window(if flag==10 || flag==18 {4i32} else {flag},probe)
+            let at=probe-base.phase
+            let green=at+signal_wait(at,flag).to_i64()
+            let free=green-10609
+            assert signal_wait(free,flag)==10609
+            for tick in 0i64..=380 {
+                let now=green+tick*4
+                let leader=queue_stop(now,flag,(free-now).to_i32(), -2000000,0,pace)
+                let next=queue_stop(now,flag,(free+3500-now).to_i32(),leader.crossing,leader.rank,pace)
+                let held=follow_gap(-3500-next.lost,next.brake,-leader.lost-gap,leader.brake)
+                assert held.1==next.brake
+            }
+        }
+    }
+}
+
+test "Held queue keeps a boarding coach when a fresh estimate appears in its berth" {
+    let start=1798423287391i64
+    for sb in [true,false] {
+        let y=if sb {352000i32} else {533000i32}
+        let direction=if sb {1i32} else {-1i32}
+        let leader=Coach{trip:100,block:99,y:y,sb:sb,brake:256,wait:14000}
+        for swap in [false,true] {
+            let view=CoachView{}
+            let fleet=[Coach{};16]
+            fleet[0]=leader
+            assert glide_coaches(mut view,mut fleet,1,start)==1
+            let i=if swap {1u64} else {0u64}
+            for tick in 1i64..=93 {
+                fleet[i]=leader
+                fleet[1-i]=Coach{trip:80,block:79,y:y+direction*3200,sb:sb}
+                assert glide_coaches(mut view,mut fleet,2,start+16*tick)==2
+                assert fleet[i].entry==256 && fleet[i].y==y
+                assert fleet[1-i].entry==0
+            }
+            fleet[i]=leader
+            fleet[1-i]=Coach{trip:80,block:79,y:y+direction*11000,sb:sb}
+            assert glide_coaches(mut view,mut fleet,2,start+16*94)==2
+            assert fleet[i].entry==256 && fleet[1-i].entry>0 && fleet[1-i].entry<=5
+        }
+    }
+}
+
+test "Held queue eases out an expired curb estimate and resumes it on a prompt return" {
+    let start=1798423287391i64
+    let parked=Coach{trip:12,block:5,sb:false,y:533000,brake:256,wait:16000}
+    for resume in [false,true] {
+        let view=CoachView{}
+        let fleet=[Coach{};16]
+        fleet[0]=parked
+        assert glide_coaches(mut view,mut fleet,1,start)==1
+        let last=256i32
+        for t in 1i64..=65 {
+            let back=resume && t>=20
+            if back {fleet[0]=parked}
+            let n=glide_coaches(mut view,mut fleet,if back {1i32} else {0i32},start+16*t)
+            if !resume && t*16>=940 {assert n==0; continue}
+            assert n==1 && fleet[0].trip==parked.trip && fleet[0].y==parked.y && fleet[0].brake==256
+            let alpha=fleet[0].entry
+            if back {assert alpha>=last && alpha-last<=5}
+            else {assert alpha<last && last-alpha<=5}
+            last=alpha
+        }
+        if resume {assert last==256} else {assert last<=5}
+    }
+}
+
+test "Held queue follows a slow rolling bus without pulsing its brake every few frames" {
+    let start=1798423287391i64
+    for sb in [true,false] {
+        let dir=if sb {1i32} else {-1i32}
+        let y=if sb {172000i32} else {533000i32}
+        let fleet=[Coach{};16]
+        let view=CoachView{}
+        for i in 0i32..=90 {
+            let at=y+dir*i*16
+            let pedal=if i>60 {136i32} else {0i32}
+            fleet[0]=Coach{trip:111,block:99,y:at,sb:sb,brake:pedal}
+            fleet[1]=Coach{trip:222,block:98,y:at-dir*(if i==0 {10000i32} else {9000}),sb:sb}
+            assert glide_coaches(mut view,mut fleet,2,start+16*i.to_i64())==2
+            assert fleet[0].entry==256 && fleet[1].entry==256
+            assert fleet[1].y==at-dir*10000 && fleet[1].brake==pedal
+        }
+    }
+}
+
+fn curb_sample(road:[i32],y:f64,dir:f64,offset:f64)->RoadPoint {
+    let k=0u64
+    while y>road[k+4].to_f64() {k=k+3}
+    let f=(y-road[k+1].to_f64())/(road[k+4]-road[k+1]).to_f64()
+    lane_point(road,k,f,dir,offset,0.0)
+}
+
+test "Flamingo and Paris leave room for passing cars alongside a held coach" {
+    let road=strip_path()
+    for stop in [493i32,512,533] {
+        let dir=if stop==493 {1.0f64} else {-1.0}
+        let bus=curb_sample(road,stop.to_f64(),dir,strip_coach_offset())
+        for j in -720i32..=720 {
+            let car=curb_sample(road,stop.to_f64()+j.to_f64()/100.0,dir,strip_car_offset())
+            let dx=car.x-bus.x
+            let dy=car.y-bus.y
+            if std.f64.abs(dx*bus.dx+dy*bus.dy)>6.97 {continue}
+            let twist=std.f64.abs(car.dx*bus.dy-car.dy*bus.dx)
+            // Half widths, plus a conservative allowance for a rotated roof.
+            assert std.f64.abs(dx*bus.dy-dy*bus.dx)>1.50+1.42+2.46*twist
+        }
+    }
+}
