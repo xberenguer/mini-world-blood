@@ -1,0 +1,82 @@
+namespace projector
+
+// Same calibration and sample spacing as the v1 Strip map. Pack the
+// extra area as a full-width northern band and the uncropped west flank.
+// Keep both exposures outside south.bin so older installations still work.
+const WEST_COLS:i32=768
+const NORTH_LEFT:i32=MAP_LEFT-WEST_COLS
+const NORTH_COLS:i32=MAP_RIGHT-NORTH_LEFT
+const NORTH_ROWS:i32=1664
+const NORTH_TOP:i32= -NORTH_ROWS
+const NORTH_BAND:u64=4224*1664
+const NORTH_SIZE:u64=NORTH_BAND+768*1536
+const NORTH_FILE:u64=36+8*NORTH_SIZE
+const PAN_NORTH:i32=2*NORTH_TOP
+const PAN_WEST:i32=2*NORTH_LEFT
+
+struct North {light:Vec<u32>,dark:Vec<u32>}
+
+fn north_ready(map:South)->bool {
+    let .Some(north)=map.north else {return false}
+    map.current.len()==CROP_SIZE && map.light.len()==SOUTH_SIZE && map.dark.len()==SOUTH_SIZE &&
+        north.light.len()==NORTH_SIZE && north.dark.len()==NORTH_SIZE
+}
+
+// MWLN v1, little endian. Cover the header as well as both exposures.
+// Never trust a size or a channel encoding from an unverified cache.
+fn north_header(bytes:[u8])->bool {
+    if bytes.len()<32 || std.bytes.load_u32_le(bytes,0)!=0x4e4c574d ||
+        std.bytes.load_u32_le(bytes,4)!=1 ||
+        std.bytes.load_u32_le(bytes,8)!=NORTH_COLS.to_u32() ||
+        std.bytes.load_u32_le(bytes,12)!=NORTH_ROWS.to_u32() ||
+        std.bytes.load_u32_le(bytes,16)!=WEST_COLS.to_u32() ||
+        std.bytes.load_u32_le(bytes,20)!=MAP_H.to_u32() {return false}
+    let stamp=std.bytes.load_u64_le(bytes,24)
+    stamp>0 && stamp<=4102444800
+}
+fn north_valid(bytes:[u8])->bool {
+    if bytes.len()!=NORTH_FILE || !north_header(bytes) ||
+        std.bytes.load_u32_le(bytes,NORTH_FILE-4)!=std.hash.crc32c(bytes[..NORTH_FILE-4]) {return false}
+    for i in 0u64..(2*NORTH_SIZE) {if bytes[35+4*i]!=0 {return false}}
+    true
+}
+
+fn north_load()->Option<North> needs {std.sys.Fs,std.sys.Stdio} {
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("north.bin",NORTH_FILE)?}
+        catch {std.sys.IoError {..}=>return Option.None}
+    let raw=bytes.view_of()
+    if !north_valid(raw) {
+        std.sys.Stdio.eprintln("Ignoring incomplete north.bin · run --north-prepare to rebuild")
+        return Option.None
+    }
+    let n=North{light:Vec.filled(NORTH_SIZE,0u32),dark:Vec.filled(NORTH_SIZE,0u32)}
+    for i in 0u64..NORTH_SIZE {
+        n.light[i]=std.bytes.load_u32_le(raw,32+4*i)
+        n.dark[i]=std.bytes.load_u32_le(raw,32+4*(NORTH_SIZE+i))
+    }
+    std.sys.Stdio.eprintln("North Strip and Downtown · © OpenStreetMap contributors · https://www.openstreetmap.org/copyright")
+    Option.Some(n)
+}
+
+fn north_store(n:North,timestamp:i64)->i32 needs {std.sys.Fs,std.sys.Stdio} {
+    if n.light.len()!=NORTH_SIZE || n.dark.len()!=NORTH_SIZE || timestamp<=0 || timestamp>4102444800 {return 3}
+    let bytes=Vec.with_capacity<u8>(NORTH_FILE)
+    bytes.push_u32_le(0x4e4c574d)
+    bytes.push_u32_le(1)
+    bytes.push_u32_le(NORTH_COLS.to_u32())
+    bytes.push_u32_le(NORTH_ROWS.to_u32())
+    bytes.push_u32_le(WEST_COLS.to_u32())
+    bytes.push_u32_le(MAP_H.to_u32())
+    bytes.push_u64_le(timestamp.to_u64())
+    for c in n.light {bytes.push_u32_le(c)}
+    for c in n.dark {bytes.push_u32_le(c)}
+    let crc=std.hash.crc32c(bytes)
+    bytes.push_u32_le(crc)
+    if !north_valid(bytes) {return 3}
+    if !write_map_cache("north.bin",NORTH_FILE,bytes) {
+        std.sys.Stdio.eprintln("Cannot create north.bin or existing cache differs. Prepare and check the new extract in a separate directory.")
+        return 3
+    }
+    std.sys.Stdio.eprintln("Prepared north.bin · ${NORTH_COLS} × ${NORTH_ROWS} plus ${WEST_COLS} × ${MAP_H} · day and night")
+    0
+}

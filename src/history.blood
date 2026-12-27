@@ -37,10 +37,10 @@ struct Ledger {
     version:i32=1, epoch:i64=0, pan_x:i32=0,pan_y:i32=0
     observation:i64=0,direction:i32=0,knots:i32=0,clouds:i32=0,rain:bool=false,storm:bool=false
     guests:Vec<GuestMemory>,drivers:TrafficHistory,rooms:Vec<RoomReturn>,samples:Vec<Interval>
-    map_pan:Option<StoredPan>
+    map_pan:Option<StoredPan>,north_pan:Option<StoredPan>
 }
 fn blank_ledger()->Ledger {
-    Ledger{map_pan:.None,guests:Vec.filled(0,GuestMemory{}),drivers:TrafficHistory{},rooms:Vec.filled(0,RoomReturn{}),samples:Vec.filled(0,Interval{})}
+    Ledger{map_pan:.None,north_pan:.None,guests:Vec.filled(0,GuestMemory{}),drivers:TrafficHistory{},rooms:Vec.filled(0,RoomReturn{}),samples:Vec.filled(0,Interval{})}
 }
 fn valid_ledger(a:Ledger)->bool {
     if a.version!=1 || a.epoch<1577836800000 || a.epoch>4102444800000 {return false}
@@ -48,6 +48,13 @@ fn valid_ledger(a:Ledger)->bool {
     if a.map_pan is .Some(p) {
         if p.x< -198 || p.x>PAN_EAST || p.y<0 || p.y>PAN_SOUTH {return false}
         if a.pan_x!=camera_x(p.x) || a.pan_y!=0 {return false}
+    }
+    if a.north_pan is .Some(p) {
+        if p.x<PAN_WEST || p.x>PAN_EAST || p.y<PAN_NORTH || p.y>PAN_SOUTH ||
+            (p.x>= -198 && p.y>=0) || a.pan_x!=camera_x(p.x) || a.pan_y!=0 {return false}
+        let fallback=restored_pan(a,true)
+        let clipped=south_pan(p.x,p.y)
+        if fallback.x!=clipped.x || fallback.y!=clipped.y {return false}
     }
     if a.observation<0 || a.observation>a.epoch+30000 || a.knots<0 || a.knots>32 ||
         a.clouds<0 || a.clouds>8 || a.direction<0 || a.direction>360 {return false}
@@ -116,8 +123,15 @@ fn restored_pan(a:Ledger,expanded:bool)->Pan {
     south_pan(camera_x(a.pan_x),0)
 }
 
+fn restored_camera(a:Ledger,expanded:bool,north:bool)->Pan {
+    if !expanded || !north {return restored_pan(a,expanded)}
+    if a.north_pan is .Some(p) {return north_pan(p.x,p.y)}
+    let camera=restored_pan(a,true)
+    north_pan(camera.x,camera.y)
+}
+
 fn camera_moved(a:Ledger,p:Pan)->bool {
-    let before=restored_pan(a,p.extended)
+    let before=restored_camera(a,p.extended,p.north)
     p.x!=before.x || p.y!=before.y
 }
 
@@ -126,13 +140,23 @@ fn remember_pan(mut a:Ledger,p:Pan) {
     // A deliberate move on either map supersedes it.
     if !camera_moved(a,p) {return}
     a.map_pan=.None
-    if p.extended && (p.x!=camera_x(p.x) || p.y!=0) {
-        a.pan_x=camera_x(p.x)
+    a.north_pan=.None
+    let x=p.x
+    let y=p.y
+    if p.extended && p.north && (p.x< -198 || p.y<0) {
+        a.north_pan=.Some(StoredPan{x:p.x,y:p.y})
+        // Leave a usable position for both older v1 readers.
+        let fallback=south_pan(x,y)
+        x=fallback.x
+        y=fallback.y
+    }
+    if p.extended && (x!=camera_x(x) || y!=0) {
+        a.pan_x=camera_x(x)
         a.pan_y=0
-        a.map_pan=.Some(StoredPan{x:p.x,y:p.y})
+        a.map_pan=.Some(StoredPan{x:x,y:y})
     } else {
-        a.pan_x=p.x
-        a.pan_y=p.y
+        a.pan_x=x
+        a.pan_y=y
     }
 }
 fn add_return(mut rooms:Vec<RoomReturn>,r:RoomReturn) {

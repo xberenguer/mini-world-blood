@@ -1,0 +1,43 @@
+# North Strip and Downtown
+
+The optional `north.bin` adds Fremont Street, the north Strip and a western flank to the existing South Strip and airport. It uses the same `strip_xy` calibration as [the southern map](../MAP.md). The camera moves across a single rectangle at fixed scale. The original origin stays at `(0,0)`.
+
+## Prepare locally
+
+Use the release executable in a private working directory with a registered `strip.png` and `margins.png`. Use the sorted [Geofabrik Nevada extract](https://download.geofabrik.de/north-america/us/nevada.html) named `nevada-latest.osm.pbf`. Keep the extract, map caches and proof files outside Git.
+
+```sh
+./projector --south-prepare
+./projector --north-prepare
+./projector --north-check
+./projector --south-check
+```
+
+Skip the first command if you already have a validated `south.bin`. Use the same extract for both preparations where possible. Each command that prepares a map accepts a byte-identical repeat and refuses to replace different content. To try another extract, prepare and check it in a fresh directory.
+
+The simulator reads the optional map only with usable margins and a valid v1 southern map. A missing, unreadable or invalid northern map keeps the previous southern limits. Without the southern map, only the original camera is available. Neither platform downloads a map at runtime.
+
+## Coordinates and storage
+
+| Region | World x inclusive | World y inclusive |
+| --- | --- | --- |
+| Original image plus wings | −99 to 1379 | 0 to 831 |
+| Southern v1 map | −99 to 3356 | 0 to 1535 |
+| New northern band | −867 to 3356 | −1664 to −1 |
+| New western band | −867 to −100 | 0 to 1535 |
+
+Each camera unit is half a source sample. Full travel spans x −1734 to 4154 and y −3328 to 1408. Try `north_pan(-1540,-3212)` for Fremont and `north_pan(-730,-1824)` for the STRAT. The sampler floors negative offsets, then blends horizontal neighbours before vertical ones. A visible portion of the original city comes from the moving plate every frame. Only a completely exterior camera may skip that work.
+
+Linux history keeps its existing version. A position outside the southern bounds saves an optional `north_pan` and a clipped fallback for older hosts. Sampling without the extension preserves the wider view until a deliberate move. Mac window input uses the same geometry without writing a checkpoint.
+
+The new cache stores two RGB exposures of 8,208,384 samples each in 65,667,108 bytes. The 32-byte little-endian header contains `MWLN`, version 1, the dimensions of both bands and the source timestamp. A trailing CRC32C covers both the header and samples. Loading rejects unsupported sizes, timestamps, checksums and colour encodings before allocating the decoded pair. The airport gate metadata remains exclusively in `south.bin`. Both maps share the existing 1281 × 833 crop buffer.
+
+## Data, limits and checks
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License. The reader retains complete ways for mapped streets, paths, waterways, building footprints and land uses. It checks occupancy in 38 districts, arterial crossings at both joins and buildings at the two destinations. The renderer infers missing heights, materials, parked vehicles and lamps. Light levels beyond the existing VIIRS calibration use its nearest edge. The stylized perspective, inferred details, omitted relations and small registration differences at the artwork boundary limit geographic accuracy.
+
+The 26 December 2026 Nevada extract yielded 109,414 ways and 820,690 retained point references for the extension. The Blood preparation renders two guarded sheets in sequence. A local native release run used about 501 MiB peak resident memory. The southern preparation remained byte-identical to the gate-aware v1 build, including 57 surveyed positions and four runways.
+
+`--north-check` compares all 1,064,960 source samples in 36 views against independent geographic lookups at noon, sunset and night. It writes nine local PPMs covering Fremont, the STRAT and the join. `--south-check` still verifies 24 views and five offline aircraft stages. Tests also exercise signed half steps, reciprocal drags and taps, interrupted input, corrupt caches and history fallbacks.
+
+Next work includes distinguishing landmark silhouettes, checking sight lines for pedestrian and traffic overlays and refining illumination beyond the current calibration.

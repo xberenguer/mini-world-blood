@@ -1,7 +1,7 @@
 namespace projector
 
 // Offline reader for Geofabrik's sorted Nevada OSM PBF. Keep only
-// DenseNodes and Ways around the Strip and KLAS. Reuse the bounded GTFS
+// DenseNodes and Ways around the requested survey. Reuse the bounded GTFS
 // wire reader for protobuf tags, lengths and packed varints.
 // https://wiki.openstreetmap.org/wiki/PBF_Format
 fn map_delta(buf:[u8],mut cursor:u64,mut value:i64)->bool {
@@ -12,7 +12,10 @@ fn map_delta(buf:[u8],mut cursor:u64,mut value:i64)->bool {
     value>= -100000000000 && value<=100000000000
 }
 
-fn map_nodes(mut nodes:std.Map<i64,MapPin>,buf:[u8])->bool {
+fn map_nodes(mut nodes:std.Map<i64,MapPin>,buf:[u8],north:bool)->bool {
+    let west=if north {-1152700000i64} else {-1152470000}
+    let east=if north {-1150300000i64} else {-1150830000}
+    let high=if north {362200000i64} else {361550000}
     let ids=rt_pick(buf,10)
     let lat=rt_pick(buf,66)
     let lon=rt_pick(buf,74)
@@ -26,13 +29,15 @@ fn map_nodes(mut nodes:std.Map<i64,MapPin>,buf:[u8])->bool {
     while a<ids.b {
         if !map_delta(buf[..ids.b],mut a,mut id) || !map_delta(buf[..lat.b],mut b,mut y) ||
             !map_delta(buf[..lon.b],mut c,mut x) || id<1 {return false}
-        if y<360200000 || y>361550000 || x< -1152470000 || x> -1150830000 {continue}
+        if y<360200000 || y>high || x<west || x>east {continue}
         let pt=strip_xy(y.to_f64()*0.0000001,x.to_f64()*0.0000001)
         // Include wide bends, shadows and roofs just outside the frame.
-        if pt.x>= -350.0 && pt.y>= -200.0 && pt.x<3650.0 && pt.y<1820.0 {
-            if nodes.len()>=2000000 {return false}
-            nodes.insert(id,pt)
-        }
+        if north {
+            if pt.x< -1200.0 || pt.x>=3700.0 || pt.y< -2000.0 || pt.y>=1900.0 ||
+                (pt.x>=250.0 && pt.y>=350.0) {continue}
+        } else if pt.x< -350.0 || pt.y< -200.0 || pt.x>=3650.0 || pt.y>=1820.0 {continue}
+        if nodes.len()>=2000000 {return false}
+        nodes.insert(id,pt)
     }
     b==lat.b && c==lon.b
 }
@@ -100,7 +105,7 @@ fn map_block(mut out:Survey,mut nodes:std.Map<i64,MapPin>,buf:[u8])->bool {
             } else if item.tag==18 {
                 if out.phase>18 {return false}
                 out.phase=18
-                if !map_nodes(mut nodes,buf[item.a..item.b]) {return false}
+                if !map_nodes(mut nodes,buf[item.a..item.b],out.north) {return false}
             } else if item.tag==26 {
                 if out.phase!=18 && out.phase!=26 {return false}
                 out.phase=26
@@ -156,17 +161,24 @@ fn map_decode(mut out:Survey,buf:[u8])->bool {
         }
         else if !map_block(mut out,mut nodes,block) {return false}
     }
-    survey_complete(out)
+    if out.north {north_complete(out)} else {survey_complete(out)}
+}
+
+// Release the PBF and the decoder's node table before allocating the
+// supersampled raster. The old and new preparations are independent.
+fn read_survey(mut data:Survey)->bool needs {std.sys.Fs,std.sys.Stdio} {
+    let raw=try {std.sys.Fs.read_regular_bounded_nofollow("nevada-latest.osm.pbf",268435456)?}
+        catch {std.sys.IoError {..}=>{std.sys.Stdio.eprintln("Need Geofabrik's nevada-latest.osm.pbf");return false}}
+    if !map_decode(mut data,raw.view_of()) {
+        std.sys.Stdio.eprintln("Unsupported or incomplete Nevada extract · ${data.points.len()} points · ${data.ways.len()} ways")
+        return false
+    }
+    std.sys.Stdio.eprintln("OpenStreetMap · ${data.timestamp} · ${data.points.len()} points · ${data.ways.len()} ways")
+    true
 }
 
 fn prepare_south()->i32 needs {std.sys.Fs,std.sys.Stdio} {
-    let raw=try {std.sys.Fs.read_regular_bounded_nofollow("nevada-latest.osm.pbf",268435456)?}
-        catch {std.sys.IoError {..}=>{std.sys.Stdio.eprintln("Need Geofabrik's nevada-latest.osm.pbf");return 3}}
     let data=survey()
-    if !map_decode(mut data,raw.view_of()) {
-        std.sys.Stdio.eprintln("Unsupported or incomplete Nevada extract · ${data.points.len()} points · ${data.ways.len()} ways")
-        return 3
-    }
-    std.sys.Stdio.eprintln("OpenStreetMap · ${data.timestamp} · ${data.points.len()} points · ${data.ways.len()} ways")
+    if !read_survey(mut data) {return 3}
     bake_south(data)
 }
