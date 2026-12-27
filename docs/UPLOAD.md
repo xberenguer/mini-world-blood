@@ -32,6 +32,19 @@ Process CPU includes the host loop and excludes WindowServer. Upload includes pa
 
 The final two columns count transferred KiB and fallback copies in that interval. Each duration is rounded down independently to whole microseconds. The summary excludes the test's pixel comparison from both draw and upload. Check the rows around a long gap before attributing it to resizing. The timing table runs only in this diagnostic mode.
 
+Two 1× window checks on a shared Apple silicon Mac both detected animation and all four backing sizes. Both used one scanline per copy during complete uploads. Times below are wall milliseconds.
+
+| Frame | Interval, run 1 | Interval, run 2 | Selected operation | Run 1 | Run 2 |
+| ---: | ---: | ---: | --- | ---: | ---: |
+| 1 | 56.46 | 68.22 | First layer transaction | 43.68 | 47.51 |
+| 2 | 62.76 | 72.16 | Event polling after show | 40.44 | 49.03 |
+| 3 | 30.22 | 42.61 | Event dispatch | 18.18 | 25.25 |
+| 25 | 17.72 | 19.13 | Resize to 820 × 384 | 2.56 | 4.00 |
+| 49 | 16.43 | 17.91 | Resize to 430 × 550 | 2.05 | 2.25 |
+| 73 | 16.15 | 17.74 | Resize to 800 × 520 | 2.15 | 2.56 |
+
+The two runs recorded two and four intervals above 25 ms. All occurred by frame 16. The sole fallback copy took place in a 17.79 ms interval. No scripted resize crossed the gap threshold. A prolonged mouse drag and a move between displays of different scales still need separate checks.
+
 ## Ownership and correctness
 
 [macimage.blood](../src/macimage.blood) allocates up to three private BGRA surfaces on demand. The full pool holds 48.75 MiB of pixels and 5,712 bytes of damage masks, excluding system bookkeeping. Each slot tracks 238 rows of 64 bits. Each bit spans eight glyphs, including any foreground paint or erasure.
