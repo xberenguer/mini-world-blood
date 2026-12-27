@@ -1,0 +1,98 @@
+namespace projector
+
+// Signed clearance in 1/256 of a source pixel. Zero includes both
+// parapets. Negative is the NW approach, positive the SE approach.
+// The three foreground roads are independent of the curved Sands ramp.
+fn freeway_edge(d:i32,lo:i32,hi:i32)->i32 {
+    if d<lo {d-lo} else if d>hi {d-hi} else {0}
+}
+fn freeway_gap(x:i32,y:i32)->i32 {
+    if x>=120 && x<=188 && y>=253 && y<=321 {
+        return freeway_edge(10*(x-154)+3*(y-287),-68,67)*25
+    }
+    if x>=590 && x<=658 && y>=606 && y<=674 {
+        return freeway_edge(6*(x-624)+7*(y-640),-51,57)*28
+    }
+    if x>=782 && x<=850 && y>=742 && y<=810 {
+        return freeway_edge(7*(x-816)+11*(y-776),-57,47)*20
+    }
+    8192
+}
+// The deck itself clips an individual sample. Even the deepest visible
+// shade keeps half the lamp output. Recover in 2.5 px NW and 4 px SE.
+fn freeway_shade(gap:i32)->i32 {
+    if gap==0 {return 0}
+    if gap<= -640 || gap>=1024 {return 256}
+    if gap<0 {128-gap/5} else {128+gap/8}
+}
+fn freeway_cover_power(x:i32,y:i32)->i32 {
+    freeway_shade(freeway_gap(x,y))
+}
+
+// Thin overhead sign faces, not full-width bridges. Leave their original
+// silhouette and shadow untouched. The other pair is in sands_cover.
+fn freeway_gantry(x:i32,y:i32)->bool {
+    let spans=[17i32,6,27,5, 28,72,41,69, 27,95,36,94, 48,161,57,159,
+        97,232,110,228, 377,468,387,461, 475,529,485,522, 545,592,554,587,
+        643,655,649,650, 681,693,690,686, 709,702,717,696]
+    for j in 0u64..spans.len()/4 {
+        let i=4*j
+        if x<spans[i] || x>spans[i+2] {continue}
+        let dx=spans[i+2]-spans[i]
+        let side=dx*(y-spans[i+1])-(spans[i+3]-spans[i+1])*(x-spans[i])
+        if std.i32.abs(side)*2<=3*dx {return true}
+    }
+    false
+}
+
+// Run once on the two in-memory central exposures after bloom, before
+// joining the south survey. Rows scan only the painted freeway corridor.
+// The visible median follows the same bend and widening as lane_point.
+fn freeway_depth(mut day:[u32],mut night:[u32]) {
+    if day.len()!=1280*832 || night.len()!=day.len() {return}
+    let road=freeway_path()
+    for j in 1u64..road.len()/3 {
+        let i=3*j
+        let ax=road[i-3]
+        let bx=road[i]
+        let ay=road[i-2].to_f64()+std.num.clamp(ax-833,0,53).to_f64()*2.0/53.0
+        let by=road[i+1].to_f64()+std.num.clamp(bx-833,0,53).to_f64()*2.0/53.0
+        let dx=(bx-ax).to_f64()
+        let dy=by-ay
+        let scale=256.0*dy/std.f64.sqrt(dx*dx+dy*dy)
+        let first=std.num.max(0,std.f64.ceil(ay).to_i32())
+        let end=std.num.min(832,std.f64.ceil(by).to_i32())
+        for y in first..end {
+            let center=ax.to_f64()+dx*(y.to_f64()-ay)/dy
+            let cx=std.f64.round(center).to_i32()
+            let wide=std.num.clamp(cx-750,0,40)*358/40+std.num.clamp(cx-833,0,53)*102/53
+            for x in std.num.max(0,cx-17)..=std.num.min(1279,cx+17) {
+                // Positive normal is towards the camera (lower left).
+                let q=std.f64.round((center-x.to_f64())*scale).to_i32()
+                if std.i32.abs(q)>1856+wide {continue}
+                let gap=freeway_gap(x,y)
+                if gap==0 || road_cover(x,y) || freeway_gantry(x,y) {continue}
+                let shade=256-freeway_shade(gap)
+                // A warm top, a recessed cool face. Preserve the sandy
+                // interior between the two lips of the widening median.
+                let lip=std.num.max(0,272-std.i32.abs(std.i32.abs(q+80)-wide))
+                let foot=std.num.max(0,242-std.i32.abs(q-150-wide))
+                // Low retaining walls taper out within 13 px of a mouth.
+                let ramp=std.num.max(0,3328-std.i32.abs(gap))
+                if ramp>0 {
+                    let edge=wide+1640
+                    lip=lip+std.num.max(0,228-std.i32.abs(std.i32.abs(q)-edge))*ramp/4096
+                    foot=foot+std.num.max(0,232-std.i32.abs(std.i32.abs(q-128)-edge))*ramp/4096
+                }
+                if lip+foot+shade==0 {continue}
+                let at=(y*1280+x).to_u64()
+                let a=day[at]
+                let b=night[at]
+                let sun=twilight(0xf6dfc1,a,(lip/2).to_u32())
+                let dusk=twilight(0xd9ad79,b,(lip/3).to_u32())
+                day[at]=(a&0xff000000)|twilight(0x322f3e,sun,(foot*5/12+shade*3/4).to_u32())
+                night[at]=(b&0xff000000)|twilight(0x100f1c,dusk,(foot/2+shade/2).to_u32())
+            }
+        }
+    }
+}

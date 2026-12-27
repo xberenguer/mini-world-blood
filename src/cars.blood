@@ -112,29 +112,40 @@ fn auto_lamps(mut buf:[u32],cx:i32,cy:i32,dx:i32,dy:i32,paint:i32,day:i32,brake:
     auto_body(mut buf,cx,cy,dx,dy,paint,day,brake,fade,false)
 }
 fn auto_body(mut buf:[u32],cx:i32,cy:i32,dx:i32,dy:i32,paint:i32,day:i32,brake:i32,fade:i32,under:bool) {
+    fleet_body(mut buf,cx,cy,dx,dy,paint,day,brake,fade,under,0)
+}
+fn fleet_body(mut buf:[u32],cx:i32,cy:i32,dx:i32,dy:i32,paint:i32,day:i32,brake:i32,fade:i32,under:bool,id:i32) {
+    if fade<=0 {return}
     let roof=car_roof(paint,day)
-    let shape=car_shape(paint)
+    let model=fleet_model(id,paint)
+    let radius=fleet_reach(model)
     // Lamp hue describes the light before it mixes with road colour.
     let head=if paint%6==0 {0xe8f1fau32} else {twilight(0xffefd3,0xfff6e4,(paint%257).to_u32())}
-    let visible=car_lamps(dy,day,brake)
+    let visible=fleet_lamps(model,paint,dy,day,brake)
     let shine=visible.0
     let tail=visible.1
     let glass=rear_glass(brake,day)
     let run=street_span(buf.len(),cx/16)
-    for y in std.num.max(0,cy/16-5)..=std.num.min(831,cy/16+5) {
-        for x in std.num.max(run.lo,cx/16-5)..=std.num.min(run.hi,cx/16+5) {
+    // The I-15 camera also uses a short scratch buffer at 1280 pitch.
+    let last=std.num.min(832u64,buf.len()/run.pitch.to_u64()).to_i32()-1
+    for y in std.num.max(0,cy/16-radius)..=std.num.min(last,cy/16+radius) {
+        for x in std.num.max(run.lo,cx/16-radius)..=std.num.min(run.hi,cx/16+radius) {
             let u=x*16-cx
             let v=y*16-cy
             let along=(u*dx+v*dy)/16
             let across=(v*dx-u*dy)/16
             let d=across*across
-            let body=std.num.clamp(384-(along*along*shape.0+d*shape.1)/16,0,250)
-            let nose=(along-21)*(along-21)+d
-            let back=(along+21)*(along+21)+d
+            let body=fleet_coverage(model,along,across)
+            let nose=(along-model.front)*(along-model.front)+d
+            let back=(along+model.rear)*(along+model.rear)+d
             if body==0 && nose>=3000 && back>=3136 {continue}
             if vehicle_cover(x,y,under) {continue}
             let k=(run.pitch*y+x+run.shift).to_u64()
-            let c=twilight(roof,buf[k],(body*fade/256).to_u32())
+            let c=buf[k]
+            if body>0 {
+                let metal=if id>0 {fleet_metal(model,roof,along,across,day)} else {roof}
+                c=twilight(metal,c,(body*fade/256).to_u32())
+            }
             if nose<3000 {
                 let beam=(3000-nose)*shine/(3000+nose*(5+day/64))
                 c=plus_light(c,head,beam*fade/256)
@@ -525,27 +536,31 @@ fn street_lane(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offse
         }
         let j=segment
         let k=j*3-3
-        if path[k+2]== -1 {continue}
+        let motorway=lane>=2 && lane<=5 && n==37 && path[0]==15
+        // Keep the negative ownership flags for incident routing and
+        // curb lights. The freeway decks clip the actual car samples.
+        if !motorway && path[k+2]== -1 {continue}
         let f=(at-times[j-1]).to_f64()/(times[j]-times[j-1]).to_f64()
         let dir=if reverse {-1.0} else {1.0}
         // These four streams continue onto the mapped I-15 south of
         // the painted edge. Keep both halves at full opacity there.
-        let through=lane>=2 && lane<=5 && j+1==n && path[k+4]>=840
+        let through=motorway && j>1
         let edge=if through {8.0} else {vehicle_margin(path,k,f)}
         let fade=std.num.clamp(((edge-4.0)*64.0).to_i32(),0,visible)
         if fade==0 {continue}
         let extra=if lane>=2 && lane<=5 {1.4} else {0.0}
         let pos=lane_point(path,k,f,dir,offset,extra)
         pos.under=lane>=12
+        pos.freeway=motorway
         if buf.len()==0 {
-            if roof_visible(pos,trip.paint) {visible_trip(mut log,trip,lane)}
+            if fleet_visible(pos,trip.paint,trip.id) {visible_trip(mut log,trip,lane)}
             continue
         }
-        // Include the five-sample tail halo and fractional rounding.
-        if pos.x> -7.0 && pos.x<1286.0 {
+        // Include large-vehicle lamps and fractional rounding.
+        if pos.x> -9.0 && pos.x<1288.0 {
             street_car(mut buf,ms,day,trip,pos,braking,fade)
         }
-        if sides.len()==199*832 && (pos.x<6.0 || pos.x>=1274.0) {
+        if sides.len()==199*832 && (pos.x<8.0 || pos.x>=1272.0) {
             street_car(mut sides,ms,day,trip,pos,braking,fade)
         }
         if branch>=0 {turn_lamp(mut buf,ms,day,trip,pos,approach,fade)}
@@ -605,17 +620,7 @@ fn street_routes(mut buf:[u32],ms:i64,light:i32,hour:i32,buses:[Coach],count:i32
         for lane in 12i32..14 {street_lane(mut buf,ms,day,forced,cross,lane,2.0,mut log,mut rows,mut sides)}
         for i in 0i32..count {draw_coach(mut buf,buses[i.to_u64()],strip,day)}
     }
-    // I-15 behind the elevated ramps, Flamingo Road and resort access.
-    let freeway=[
-        15i32,-9,0, 17,0,0, 27,47,0, 38,99,0, 43,120,0,
-        50,141,0, 58,160,0, 67,178,0, 76,195,0, 88,214,0,
-        99,230,0, 115,249,0, 125,260,0, 141,277,-1, 169,302,0,
-        192,320,0, 205,330,0, 220,340,0, 239,353,-2, 294,393,0,
-        350,434,0, 400,471,0, 450,509,0, 500,546,0, 530,568,0,
-        555,587,0, 580,606,0, 610,628,-1, 638,648,0, 690,685,0,
-        730,715,0, 780,750,0, 800,765,-1, 833,788,0, 850,800,0,
-        886,825,0, 903,840,0
-    ]
+    let freeway=freeway_path()
     for lane in 2i32..6 {
         street_lane(mut buf,ms,day,forced,freeway,lane,freeway_offset(lane),mut log,mut rows,mut sides)
     }
@@ -638,12 +643,26 @@ fn street_routes(mut buf:[u32],ms:i64,light:i32,hour:i32,buses:[Coach],count:i32
 
 }
 
+fn freeway_path()->[i32;111] {
+    // I-15 behind the elevated ramps, Flamingo Road and resort access.
+    [
+        15i32,-9,0, 17,0,0, 27,47,0, 38,99,0, 43,120,0,
+        50,141,0, 58,160,0, 67,178,0, 76,195,0, 88,214,0,
+        99,230,0, 115,249,0, 125,260,0, 141,277,-1, 169,302,0,
+        192,320,0, 205,330,0, 220,340,0, 239,353,-2, 294,393,0,
+        350,434,0, 400,471,0, 450,509,0, 500,546,0, 530,568,0,
+        555,587,0, 580,606,0, 610,628,-1, 638,648,0, 690,685,0,
+        730,715,0, 780,750,0, 800,765,-1, 833,788,0, 850,800,0,
+        886,825,0, 903,840,0
+    ]
+}
+
 fn north_path()->[i32;96] {
     [
         -109i32,478,0, -81,462,0, -44,440,0, -6,417,0,
         60,379,0, 97,357,0, 116,345,0, 131,333,0,
-        142,318,0, 145,307,0, 148,294,0, 151,287,0, 154,276,0,
-        161,260,0, 171,244,0, 184,230,0, 204,211,0, 218,197,0,
+        142,318,0, 146,307,0, 151,294,0, 154,287,0, 157,276,0,
+        162,260,0, 171,244,0, 184,230,0, 204,211,0, 218,197,0,
         240,176,0, 258,162,0, 279,151,0, 298,143,0, 317,135,0,
         335,127,0, 350,117,0, 378,100,0, 396,89,0, 415,78,0,
         431,67,0, 449,56,0, 466,44,0, 473,40,0
@@ -729,7 +748,7 @@ fn curb_lamps_at(mut buf:[u32],p:[i32],lane:i32,origin:i32) {
 // One tangent at each control point keeps both ends of adjacent offsets
 // coincident. Look across short intermediate segments before fading lights.
 @derive(Copy)
-struct RoadPoint {x:f64,y:f64,dx:f64,dy:f64,under:bool=false}
+struct RoadPoint {x:f64,y:f64,dx:f64,dy:f64,under:bool=false,freeway:bool=false}
 fn lane_point(p:[i32],k:u64,f:f64,dir:f64,offset:f64,extra:f64)->RoadPoint {
     let l=if k==0 {k} else {k-3}
     let r=if k+6>=p.len() {k+3} else {k+6}

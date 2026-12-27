@@ -1,0 +1,142 @@
+namespace projector
+
+// Illustrated fleet, assigned once per booking identity. Counts are
+// simulated. Lengths and widths use sixteenths of a source sample.
+@derive(Copy,Eq)
+enum FleetKind { Compact,Sedan,Utility,Pickup,Panel,Bike,Box,Rig }
+@derive(Copy,Eq)
+struct FleetModel {
+    kind:FleetKind=FleetKind.Sedan
+    front:i32=21,rear:i32=21,width:i32=22
+    length_factor:i32=5,width_factor:i32=13
+}
+
+fn fleet_model(id:i32,paint:i32)->FleetModel {
+    let shape=car_shape(paint)
+    let m=FleetModel{length_factor:shape.0,width_factor:shape.1}
+    if shape.0==6 {m.kind=FleetKind.Compact;m.width=20}
+    if shape.0==4 {m.kind=FleetKind.Utility}
+    // Preserve ordinary bodies for legacy samples, service lights and
+    // custom door sills. The same rule holds on the return journey.
+    if id<100000 || paint%89==13 || service_vehicle(id)!=0 {return m}
+    let pick=auto_seed(68237,id)%1000
+    if pick<21 {return FleetModel{kind:FleetKind.Bike,front:14,rear:14,width:12,length_factor:10,width_factor:40}}
+    // The two freeway roster pairs are lanes 2/3 and 4/5. Their
+    // minimum dispatch gap after both pace corrections exceeds 13 px.
+    // These long bodies must never enter a city signal queue or turn.
+    if id>=130000 && id<190000 {
+        if pick>=900 && pick<945 {return FleetModel{kind:FleetKind.Box,front:40,rear:40,width:22}}
+        if pick>=945 {return FleetModel{kind:FleetKind.Rig,front:50,rear:50,width:22}}
+    }
+    // Pickups and delivery vans take some existing long reservations.
+    // Tiny hotel driveways which only admit short cars stay unchanged.
+    if shape.0==4 {
+        if pick<283 {m.kind=FleetKind.Pickup}
+        else if pick<405 {m.kind=FleetKind.Panel}
+    }
+    m
+}
+
+fn fleet_reach(m:FleetModel)->i32 {
+    if m.kind==.Box || m.kind==.Rig {7} else {5}
+}
+
+// Match the old ellipse on ordinary cars. Give utilities, vans and
+// pickups squarer shoulders inside the same proven turning envelope.
+fn fleet_coverage(m:FleetModel,a:i32,b:i32)->i32 {
+    if m.kind==.Box || m.kind==.Rig {
+        let half=if m.kind==.Box {54i32} else {67}
+        let end=half-std.i32.abs(a)
+        let side=m.width-std.i32.abs(b)
+        // A slightly narrower tractor and clipped bumper corners.
+        if m.kind==.Rig && a>16 {side-=2}
+        let corner=std.num.max(0,7-side)
+        return std.num.clamp(std.num.min(side,end-corner)*24,0,250)
+    }
+    let q=a*a*m.length_factor+b*b*m.width_factor
+    if q>=6144 {return 0}
+    if m.kind==.Panel || m.kind==.Pickup {return std.num.min(250,(6144-q+10)/11)}
+    std.num.min(250,384-q/16)
+}
+
+@inline
+fn fleet_strip(d:i32,width:i32)->u32 {
+    std.num.clamp((width-std.i32.abs(d))*256/width,0,256).to_u32()
+}
+
+// Light and dark glazing follow the driver, not the camera. Mix each
+// detail across a fraction of a sample so it slides through the final
+// ASCII area filter. Keep the actual enamel on the cab and bed rails.
+fn fleet_metal(m:FleetModel,roof:u32,a:i32,b:i32,day:i32)->u32 {
+    let side=std.i32.abs(b)
+    let sun=day.to_u32()
+    let glass=twilight(0x344966,0x121723,sun)
+    let bright=twilight(0xcdd8df,0x444456,sun)
+    if m.kind==.Bike {
+        let wheels=twilight(0x242735,0x141321,sun)
+        let tank=twilight(roof,wheels,std.num.clamp((19-std.i32.abs(a))*24,0,256).to_u32())
+        let helmet=std.num.clamp((128-(a+3)*(a+3)-b*b)*2,0,222)
+        return twilight(bright,tank,helmet.to_u32())
+    }
+    let grille=29i32
+    let screen=14i32
+    let c=roof
+    if m.kind==.Compact {
+        grille=25
+        screen=12
+        c=twilight(glass,c,fleet_strip(a+15,12)*2/3)
+    } else if m.kind==.Sedan {
+        c=twilight(glass,c,fleet_strip(a+19,12)*3/5)
+    } else if m.kind==.Utility {
+        screen=18
+        grille=33
+        c=twilight(glass,c,fleet_strip(a+26,11)*3/4)
+        c=twilight(bright,c,fleet_strip(side-13,6)/3)
+    } else if m.kind==.Pickup {
+        screen=19
+        grille=33
+        let bed=std.num.clamp(std.num.min(std.num.min(-a-4,a+35),17-side)*33,0,240)
+        let liner=twilight(0x303640,0x171622,sun)
+        c=twilight(liner,c,bed.to_u32())
+        c=twilight(bright,c,fleet_strip(a+33,6)/2)
+    } else if m.kind==.Panel {
+        screen=21
+        grille=33
+        let panel=twilight(bright,roof,65)
+        let weight=std.num.clamp((15-a)*19,0,256)
+        c=twilight(panel,c,weight.to_u32())
+        c=twilight(glass,c,fleet_strip(a+28,8)/3)
+    } else {
+        let rig=m.kind==.Rig
+        screen=if rig {47} else {34}
+        grille=if rig {59} else {46}
+        let split=if rig {18i32} else {9}
+        let end=if rig {59i32} else {46}
+        // Painted tractor, dark coupling and a separate pale cargo box.
+        let box=twilight(bright,roof,if rig {198u32} else {151})
+        box=twilight(glass,box,fleet_strip(side-17,7)/2)
+        let cover=std.num.clamp((split-a+4)*26,0,256)
+        c=twilight(box,roof,cover.to_u32())
+        c=twilight(glass,c,fleet_strip(a-split,if rig {13i32} else {9}))
+        // A faint pair of amber clearance markers on the trailer only.
+        let lamp=std.i32.abs(side-13)+std.i32.abs(a+end)
+        if lamp<14 {c=plus_light(c,0xffac46,(14-lamp)*(256-day)/74)}
+    }
+    let windshield=fleet_strip(a-screen,12)*std.num.clamp((21-side)*24,0,218).to_u32()/256
+    c=twilight(glass,c,windshield)
+    twilight(bright,c,fleet_strip(a-grille,8)/2)
+}
+
+// Keep the two long profiles on through lanes. A stable local road
+// ticket chooses the body independently from the paint number.
+fn surface_profile(car:SouthCar)->FleetModel {
+    let id=200000+auto_seed(car.ticket,431)%90000
+    fleet_model(id,car.paint)
+}
+fn fleet_lamps(model:FleetModel,paint:i32,dy:i32,day:i32,brake:i32)->(i32,i32) {
+    let light=driver_lamps(paint,dy,day,brake)
+    if model.kind!=.Bike || day<=72 {return light}
+    // A single conspicuous forward lamp. No extra rear glow.
+    let low_beam=car_lamps(dy,day,brake)
+    (std.num.max(light.0,low_beam.0*3/4),light.1)
+}

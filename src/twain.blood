@@ -1,0 +1,130 @@
+namespace projector
+
+// One visible section of West Twain Avenue across South Valley View.
+// The Nevada map identifies both cycle lanes and the
+// signal. © OpenStreetMap contributors, https://www.openstreetmap.org/copyright
+// Fit the wheel paths independently to the original 1280 × 832 plate.
+// The local 74 s clock, green, demand, riders and visits are estimates.
+@derive(Copy,Eq)
+struct TwainRide {
+    id:i32=0,east:bool=false,start:i64=0,pace:i32=0
+    line:i32=0,roll:i32=0,finish:i32=0
+}
+fn twain_visit(slot:i64)->i64 {[8i64,12,20,32][(slot%4).to_u64()]}
+
+fn twain_plan(id:i32,east:bool,start:i64,pace:i32)->TwainRide {
+    // 88 horizontal samples represent about 316 m. Times are relative
+    // to entry. The near edges of the junction are x136 EB and x151 WB.
+    let line=pace*(if east {31i32} else {42})
+    let phase=((start+line.to_i64()+23000)%74000).to_i32()
+    let roll=0i32
+    let finish=88*pace
+    // A through rider must clear the far line and tail in this green.
+    // A rider braking to a halt reaches the line 1.4 s later than at
+    // cruise. The same half-ramp loss is paid once when moving off.
+    if phase+17*pace>34000 {
+        let response=370+auto_seed(6301,id)%371
+        roll=line+std.num.max(1400,74000-phase)+response
+        finish+=roll-line+1400
+    }
+    TwainRide{id:id,east:east,start:start,pace:pace,line:line,roll:roll,finish:finish}
+}
+
+// Each four-minute dispatch has at most one outward and one returning
+// rider. Every visit spans a multiple of four slots, so the inverse
+// booking recovers the original identity, direction and decision.
+fn twain_book(slot:i64,home:bool)->TwainRide {
+    if slot<32 {return TwainRide{}}
+    let first=if home {slot-twain_visit(slot)} else {slot}
+    if first<32 {return TwainRide{}}
+    let id=7100+(first%360).to_i32()
+    let seed=auto_seed(first,id)
+    let leave=first*240000+1000+(seed%42001).to_i64()
+    let hour=vegas_date(leave).hour
+    let demand=if hour<5 {5i32} else if hour<7 {26} else if hour<10 {62}
+        else if hour<15 {36} else if hour<19 {61} else if hour<22 {29} else {12}
+    if auto_seed(first,id+317)%100>=demand {return TwainRide{}}
+    let start=if home {slot*240000+46000+(auto_seed(first,id+61)%34001).to_i64()} else {leave}
+    let pace=690+auto_seed(3497,id)%201+(if home {seed%41} else {0})
+    twain_plan(id,(first%2==0)!=home,start,pace)
+}
+
+// Return traveled milliseconds at cruise pace. The two quadratic
+// pieces meet the stationary interval at zero speed and the road at
+// cruise speed. Driving the pedals by distance freezes them at red.
+fn twain_progress(ride:TwainRide,age:i32)->f64 {
+    let t=std.num.clamp(age,0,ride.finish)
+    if ride.roll==0 || t<=ride.line-1400 {return t.to_f64()}
+    if t<ride.line+1400 {
+        let left=(ride.line+1400-t).to_f64()
+        return ride.line.to_f64()-left*left/5600.0
+    }
+    if t<=ride.roll {return ride.line.to_f64()}
+    let moving=t-ride.roll
+    if moving<2800 {return ride.line.to_f64()+moving.to_f64()*moving.to_f64()/5600.0}
+    (ride.line+moving-1400).to_f64()
+}
+
+fn twain_contact(east:bool,along:f64)->(f64,f64) {
+    let x=if east {105.0+along} else {193.0-along}
+    let y=715.45-0.665*x+if east {1.35} else { -1.35}
+    (x,y)
+}
+
+fn twain_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,ride:TwainRide,
+        ms:i64,light:i32,px:i32,py:i32,weight:i32) {
+    if ride.id==0 || ms<=ride.start || ms>=ride.start+ride.finish.to_i64() {return}
+    let age=(ms-ride.start).to_i32()
+    let alpha=weight*lamp_fade(std.num.min(age,ride.finish-age),2700)/256
+    if alpha==0 {return}
+    let along=twain_progress(ride,age)/ride.pace.to_f64()
+    let p=twain_contact(ride.east,along)
+    let screen=place_guest(2.0*p.0+0.5,2.0*p.1+0.5,px,py)
+    let x=screen.0
+    let y=screen.1
+    if x< -3.0 || y< -3.0 {return}
+    let dir=if ride.east {1.0f64} else { -1.0}
+    let s=std.num.clamp(light,0,256)
+    let top=[0xffbb56u32,0x8ce8eb,0xff8267,0xbbe67f,0xb1bffa][(ride.id%5).to_u64()]
+    let tread=twilight(0x191620,0x524d60,s.to_u32())
+    // Tiny leaning rider, two road contacts and reflectors. At night
+    // white follows the front fork and red stays at the rear.
+    for side in [-1i32,1] {
+        let v=dir*side.to_f64()
+        let tx=x+1.24*v
+        let ty=y-0.8246*v
+        plume_dot(mut pix,tx,ty,tread,alpha)
+        plume_dot(mut pix,tx,ty-0.66,tread,alpha*3/4)
+        let lamp=if side==1 {0xfff5d7u32} else {0xff3b23}
+        plume_dot(mut pix,tx+0.24*v,ty-0.79,lamp,alpha*(265-s*4/5)/266)
+    }
+    let pedal=std.f64.sin(along*4.1)
+    plume_dot(mut pix,x-0.18*dir,y-0.76,0x1a1622,alpha)
+    plume_dot(mut pix,x+0.42*dir*pedal,y-0.33-0.20*pedal,top,alpha*3/5)
+    plume_dot(mut pix,x-0.18*dir,y-1.62,top,alpha)
+    plume_dot(mut pix,x+0.36*dir,y-2.05,top,alpha*7/8)
+    plume_dot(mut pix,x+0.61*dir,y-2.98,0xfff2ce,alpha)
+    // The bilinear strokes touch at most two neighboring columns
+    // and two glyph rows. Invalidate every one before the next frame.
+    let cx=std.f64.floor(x).to_i32()
+    let cy=std.f64.floor(y).to_i32()
+    for row in std.num.max(0,cy-2)/7..=std.num.min(1664,cy+3)/7 {
+        for col in std.num.max(0,cx-2)/5..=std.num.min(2559,cx+3)/5 {
+            mark_foreground(mut keys,col,row)
+            tiles=tiles|(1u64<<(row/34*8+col/64).to_u64())
+        }
+    }
+}
+
+fn twain_bikes(mut pix:[u32],mut keys:[u64],mut tiles:u64,phase:i64,light:i32,px:i32,py:i32,join:MotionJoin) {
+    if px>=391 || py>=1298 || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    for pass in 0i32..2 {
+        let weight=if pass==0 {join.weight.to_i32()} else {256-join.weight.to_i32()}
+        if weight<=0 {continue}
+        let at=if pass==0 {join.outgoing} else {phase}
+        for home in [false,true] {
+            let ride=twain_book(at/240000,home)
+            twain_draw(mut pix,mut keys,mut tiles,ride,at,light,px,py,weight)
+        }
+    }
+}
