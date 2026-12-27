@@ -1,0 +1,259 @@
+namespace projector
+
+// Small-scale lines sit above the projected terrain. Store endpoints
+// in display coordinates so every origin and clock uses the same steel.
+@derive(Copy)
+struct YardBeam {a:MapPin,b:MapPin,day:u32,night:u32,alpha:i32}
+struct YardSteel {stage:YardStage,lines:Vec<YardBeam>,back:u64=0,paint:YardInk}
+
+priv fn yard_line(mut sketch:YardSteel,a:MapPin,b:MapPin,day:u32,night:u32,alpha:i32) {
+    sketch.lines.push(YardBeam{a:a,b:b,day:day,night:night,alpha:alpha})
+}
+
+priv fn yard_ring(origin:MapPin,i:i32,r:f64,h:f64)->MapPin {
+    let angle=std.f64.PI*(i%64).to_f64()/32.0
+    site_point(origin,r*std.f64.cos(angle),r*std.f64.sin(angle),h)
+}
+
+priv fn yard_piers(mut sketch:YardSteel,o:MapPin) {
+    let floors=if sketch.stage.shoring {4i32} else {1}
+    for i in 0i32..64 {
+        let a=std.f64.PI*i.to_f64()/32.0
+        let far=std.f64.sin(a)+std.f64.cos(a)>0.0
+        let entrance=std.f64.sin(a)-0.19*std.f64.cos(a)>0.69
+        let levels=if entrance {1i32} else {floors}
+        let r=YARD_RADIUS
+        let height=levels.to_f64()*9.0
+        let foot=yard_ring(o,i,r,0.2)
+        let crown=yard_ring(o,i,r,height)
+        let cap=yard_ring(o,i+1,r,height)
+        // Dark recessed bays between pale bands. The open outfield
+        // edge faces north with a clear view over the low concourse.
+        if !far {
+            for floor in 0i32..levels {
+                let h=9.0*floor.to_f64()
+                let lo=yard_ring(o,i,r,h+4.5)
+                let hi=yard_ring(o,i+1,r,h+4.5)
+                let night=if (2*i+floor)%9==1 {0xb57a40u32} else {0x171727}
+                yard_line(mut sketch,lo,hi,0x332f36,night,173)
+                if floor>0 {
+                    yard_line(mut sketch,yard_ring(o,i,r,h),yard_ring(o,i+1,r,h),0xe8cdb1,0x998472,188)
+                }
+            }
+            yard_line(mut sketch,foot,crown,0x4b4350,0x1c1a29,188)
+            yard_line(mut sketch,MapPin{x:foot.x+1.0,y:foot.y},MapPin{x:crown.x+1.0,y:crown.y},
+                0xd8c7af,0x897465,220)
+        }
+        yard_line(mut sketch,crown,cap,0xf1e1c6,0xad9881,239)
+        let inner=yard_ring(o,i,93.0,height)
+        yard_line(mut sketch,inner,yard_ring(o,i+1,93.0,height),0x61565b,0x232231,221)
+        if i%2==0 {
+            yard_line(mut sketch,crown,inner,0x9a8b7a,0x575463,188)
+            if far && levels>1 {
+                yard_line(mut sketch,inner,yard_ring(o,i,65.0,0.5),0xf2e2ce,0x6f5e57,160)
+            }
+        }
+    }
+}
+
+// Model the chord direction from the eastern supports toward the
+// western rim. Local v increases toward the outfield window.
+priv fn yard_axis(o:MapPin,u:f64,v:f64,h:f64)->MapPin {
+    site_point(o,0.981627*u+0.190809*v,0.981627*v-0.190809*u,h)
+}
+
+priv fn yard_span(i:i32)->(f64,f64,f64) {
+    match i {
+        0=>(-64.0,86.2,64.0),
+        1=>(-24.0,105.0,81.0),
+        2=>(15.0,106.6,88.392),
+        3=>(54.0,93.0,76.0),
+        _=>(84.0,67.0,57.0)
+    }
+}
+
+// Normalized chord parameter +1 lies at the east abutment. Place
+// the laced lower chord inboard, leaving a triangular section.
+priv fn yard_arch(o:MapPin,i:i32,q:f64,web:i32)->MapPin {
+    let (v,r,top)=yard_span(i)
+    let k=1.0-q*q
+    let height=32.0+(top-32.0)*(k+0.31*k*q*q)
+    let drop=if web==0 {0.0f64} else {3.8+5.4*k}
+    let side=if web==0 {0.0f64} else if web==1 {3.2} else { -3.2}
+    yard_axis(o,q*(r-0.48*drop),v+side,height-drop)
+}
+
+// Near edge of the 93 m inner rim, 36 m up. Eliminate north from
+// site_point and take the nearer of the two circle intersections.
+// The lower part of a temporary tower is behind the precast tiers.
+fn yard_lip(o:MapPin,x:f64)->f64 {
+    let dx=x-o.x
+    let u=dx/0.77063279287
+    let h=std.f64.sqrt(std.f64.max(0.0,93.0*93.0-u*u))
+    o.y+0.53994709247*h+0.00444590025*dx-0.55*36.0
+}
+
+priv fn yard_tower(mut sketch:YardSteel,o:MapPin,i:i32,q:f64) {
+    let (v,r,top)=yard_span(i)
+    let y=yard_arch(o,i,q,1)
+    let foot=yard_axis(o,q*r,v,0.0)
+    let h=std.f64.min(60.96,std.f64.max(8.0,(foot.y-y.y)/0.55-1.0))
+    let cap=yard_axis(o,q*r,v,h)
+    let x=cap.x
+    let lip=std.f64.min(yard_lip(o,x-3.2),yard_lip(o,x+3.2))
+    foot.y=std.f64.min(foot.y,lip-0.7)
+    if foot.y<=cap.y {return}
+    let l=MapPin{x:x-3.2,y:cap.y}
+    let b=MapPin{x:x-3.2,y:foot.y}
+    let d=MapPin{x:x+3.2,y:foot.y}
+    let a=MapPin{x:x+3.2,y:cap.y}
+    yard_line(mut sketch,foot,cap,0x16382f,0x0f2d2e,229)
+    yard_line(mut sketch,b,l,0x126044,0x125344,254)
+    yard_line(mut sketch,d,a,0x4dbe73,0x45a167,251)
+    let count=std.num.max(1i32,((foot.y-cap.y)/6.0).to_i32())
+    for k in 0i32..count {
+        let lo=cap.y+(foot.y-cap.y)*k.to_f64()/count.to_f64()
+        let hi=cap.y+(foot.y-cap.y)*(k+1).to_f64()/count.to_f64()
+        yard_line(mut sketch,MapPin{x:l.x,y:lo},MapPin{x:a.x,y:hi},0x125537,0x0e492f,245)
+        yard_line(mut sketch,MapPin{x:a.x,y:lo},MapPin{x:l.x,y:hi},0x45ac63,0x28734a,220)
+        yard_line(mut sketch,MapPin{x:l.x,y:lo},MapPin{x:a.x,y:lo},0x379666,0x1c6a4a,211)
+    }
+    yard_line(mut sketch,cap,y,0x574a43,0x8c6952,255)
+    yard_line(mut sketch,l,a,0xd9ac4a,0xebb863,250)
+}
+
+priv fn yard_truss(mut sketch:YardSteel,o:MapPin,i:i32,parts:i32) {
+    let last=parts*5
+    for j in 0i32..last {
+        let q=1.0-j.to_f64()*0.08
+        let a=yard_arch(o,i,q,0)
+        let b=yard_arch(o,i,q-0.08,0)
+        let c=yard_arch(o,i,q-0.04,2)
+        let d=yard_arch(o,i,q,2)
+        let e=yard_arch(o,i,q-0.08,2)
+        let far=yard_arch(o,i,q,1)
+        let near=yard_arch(o,i,q-0.08,1)
+        yard_line(mut sketch,far,near,0x404655,0x141b2b,238)
+        yard_line(mut sketch,d,near,0x333b43,0x18192a,185)
+        yard_line(mut sketch,d,e,0x353643,0x161623,252)
+        yard_line(mut sketch,MapPin{x:d.x,y:d.y+1.0},MapPin{x:e.x,y:e.y+1.0},0xc6c4bb,0x786350,196)
+        yard_line(mut sketch,a,c,0x393a43,0x242434,253)
+        yard_line(mut sketch,c,b,0xd8d3ca,0x9d8576,231)
+        yard_line(mut sketch,MapPin{x:a.x,y:a.y+1.0},MapPin{x:b.x,y:b.y+1.0},0x30303d,0x181622,256)
+        yard_line(mut sketch,a,b,0xfcf8e5,0xdbc29e,256)
+        if j%5==0 {yard_line(mut sketch,far,a,0xb17330,0xf0a03f,250)}
+        if j==0 || j==24 {
+            let end=if j==0 {a} else {b}
+            let web=if j==0 {d} else {e}
+            let foot=MapPin{x:end.x,y:end.y+17.0}
+            yard_line(mut sketch,end,foot,0x4b454a,0x161824,236)
+            yard_line(mut sketch,web,foot,0xf5dda8,0xb1784d,240)
+        }
+    }
+}
+
+priv fn yard_cross_ties(mut sketch:YardSteel,o:MapPin,i:i32) {
+    for j in 1i32..12 {
+        let q=1.0-j.to_f64()/6.0
+        let a=yard_arch(o,i,q,0)
+        let b=yard_arch(o,i-1,q,0)
+        let c=yard_arch(o,i,q,2)
+        let d=yard_arch(o,i-1,q,1)
+        yard_line(mut sketch,c,d,0x43424a,0x242131,179)
+        yard_line(mut sketch,c,b,0x374854,0x373042,175)
+        yard_line(mut sketch,a,d,0x9c988f,0x6f7375,150)
+        yard_line(mut sketch,a,b,0xe4dfd5,0xbb955f,209)
+    }
+}
+
+// Ribbed lower panels on the southwest edge. Only fill the strip
+// between the first two arches, keeping the interior visible.
+priv fn yard_panels(mut sketch:YardSteel,o:MapPin) {
+    for i in 0i32..52 {
+        let q= -0.94+i.to_f64()*0.0078
+        let a=yard_arch(o,0,q,0)
+        let b=yard_arch(o,1,q,0)
+        let rib=i%10==0
+        let bias=if rib { -60i32} else {2*(i%10)}
+        yard_line(mut sketch,a,b,tint(0xb9bdc3,bias),tint(0x635766,bias/2),236)
+        if i%10==2 {
+            yard_line(mut sketch,a,b,0xf5f6f3,0xe1b579,216)
+        }
+    }
+}
+
+fn yard_steel(stage:YardStage)->YardSteel {
+    let o=yard_origin()
+    let sketch=YardSteel{stage:stage,lines:Vec.with_capacity<YardBeam>(2200),paint:yard_ink()}
+    yard_lot(mut sketch,o)
+    if stage.slab {yard_piers(mut sketch,o)}
+    if !stage.shoring {
+        yard_compile(mut sketch.paint,sketch.lines)
+        return sketch
+    }
+    for k in 0i32..4 {
+        let i=3-k
+        if i>stage.spans {continue}
+        yard_tower(mut sketch,o,i,0.50)
+        yard_tower(mut sketch,o,i,-0.50)
+    }
+    sketch.back=sketch.lines.len()
+    // One reported piece on the fifth arch, by the outfield window.
+    // Keep the rest of that span open until there is a dated update.
+    if stage.spans==4 && stage.end_pieces>0 {yard_truss(mut sketch,o,4,stage.end_pieces)}
+    for k in 0i32..4 {
+        let i=3-k
+        if i<stage.spans {
+            yard_truss(mut sketch,o,i,5)
+            if stage.panels && i>0 {yard_cross_ties(mut sketch,o,i)}
+        } else if i==stage.spans && stage.end_pieces>0 {
+            yard_truss(mut sketch,o,i,stage.end_pieces)
+        }
+    }
+    if stage.panels {yard_panels(mut sketch,o)}
+    yard_compile(mut sketch.paint,sketch.lines)
+    sketch
+}
+
+fn yard_detail(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,cache:YardCache,level:i32,
+        clock:DistrictClock,t:VegasTime,join:MotionJoin) {
+    let .Some(d)=cache.steel else {return}
+    let sky=sky_bands(level)
+    let origin=yard_origin()
+    let shift=yard_shift(t,clock.sky)
+    let old=if join.outgoing==clock.phase || join.weight>256 {0i32} else {join.weight.to_i32()}
+    if d.stage.shoring && cache.deck is .Some(deck) {
+        let sun=air_sun(t,level)
+        if sun.power>0.0 {
+            for i in 0i32..3 {
+                if old>0 {
+                    yard_crane_shade(mut pix,mut keys,mut tiles,p,origin,deck.ground,sun,
+                        i,yard_lift(i,join.outgoing,shift),old)
+                }
+                if old<256 {
+                    yard_crane_shade(mut pix,mut keys,mut tiles,p,origin,deck.ground,sun,
+                        i,yard_lift(i,clock.phase,shift),256-old)
+                }
+            }
+        }
+    }
+    yard_damage(mut keys,mut tiles,p,d.paint.rows)
+    yard_paint(mut pix,p,sky,d,0,d.back)
+    if d.stage.shoring {
+        if shift>0.0 {
+            if old>0 {
+                yard_crew(mut pix,mut keys,mut tiles,p,origin,join.outgoing,(shift*old.to_f64()).to_i32())
+            }
+            if old<256 {
+                yard_crew(mut pix,mut keys,mut tiles,p,origin,clock.phase,(shift*(256-old).to_f64()).to_i32())
+            }
+        }
+        for i in 0i32..3 {
+            if i==1 {yard_paint(mut pix,p,sky,d,d.back,d.lines.len())}
+            if old>0 {yard_crane(mut pix,mut keys,mut tiles,p,origin,i,join.outgoing,shift,sky,old)}
+            if old<256 {yard_crane(mut pix,mut keys,mut tiles,p,origin,i,clock.phase,shift,sky,256-old)}
+        }
+    } else {
+        yard_paint(mut pix,p,sky,d,d.back,d.lines.len())
+    }
+}
