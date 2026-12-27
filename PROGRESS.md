@@ -2,6 +2,10 @@
 
 ## 27 December 2026
 
+### Small aircraft
+
+[Light aircraft and business jets](docs/AIRPORT.md#light-aircraft-and-business-jets) use four additional reported types. A Skyhawk now has straight wings, a King Air has twin nacelles and both Citations carry their engines near the tail. Their shadows turn with them.
+
 ### Helicopters
 
 [Reported rotorcraft](docs/AIRPORT.md#helicopters) use a short cabin, tail boom, rotor disc and compact shadow. A slow hover stays visible with fresh reports. The New Year update also includes the Plaza and four more Strip launches.
@@ -118,6 +122,12 @@ Late aircraft observations no longer pull a fading flight forward. A short delay
 
 The combined code passed 327 Linux tests and 318 portable tests. Four fixed images and two 56-frame window runs passed with the updated walker positions. The Apple silicon host compiled to ARM64 objects. The airport integration below includes these changes on both hosts.
 
+### Main Street, Fourth Street and Casino Center
+
+[Downtown drivers](docs/NORTHROADS.md) follow eight streams with 61 directional signals. Three Nevada DOT stations shape the hourly demand. The selected clock diverts traffic around Fremont on New Year’s Eve and holds remaining traffic for the Plaza. The exact turns, signals and extra hold are estimates. Rebuild `north.bin` in a separate directory to add street coverage. The old map still loads with its original traffic.
+
+On `24141f5`, 635 macOS, 632 ARM64 Linux and 614 portable tests passed. Both caches and 37 images matched. All 117 northern redraws passed. A full simulated week produced 214,185 crossings, within 15 of the three scaled daily counts over seven days. The same counts set demand. The figure tests the implementation, and is not an independent traffic forecast. Next, check the effect of real side-street turns and new counts on queue lengths around the canopy.
+
 ### North Strip and Downtown
 
 The [optional extension](docs/NORTH.md) adds 8,208,384 source samples. Both hosts can pan from KLAS through the original Strip to the STRAT and Downtown. The older southern map keeps its original file format. The baker recognizes mapped roof and wall colors. A further 500 satellite radiance samples guide the night exposure. [Forty routes](docs/NORTHWALK.md) bring visitors to sidewalks, crossings, photo stops, Container Park and the hourly Fremont shows.
@@ -158,6 +168,12 @@ The headless Wayland check reached the far corner (+4154, +1408), restored the a
 ### Southern display cost
 
 The southern stops reuse projected stadium letters, the stadium shell and the Luxor glass while the relevant lighting is unchanged. Painting outside the visible city is limited without discarding offscreen traffic history. A [paired comparison](docs/PERFORMANCE.md#southern-stops-and-travel) against the Sahara integration matched 4,096 frames and reduced mean CPU time from 5.97 to 5.17 ms on the sampled full tour. The next target is character selection during a pan. Check that it also works on sparse stationary frames.
+
+### Visible rows on the way north
+
+[The northern crop](docs/PERFORMANCE.md#mixed-northern-views) retains the neighbouring source pixels on half-step pans and skips work hidden beyond the edge. Across 7,372 paired frames the complete output and traffic state matched. Two independent release binaries used about 5% less process CPU on a noon trip from the centre to The STRAT, 8% less at dusk and 57% less at the last mixed row. Longer controls at the centre and Tropicana stayed within 0.3%.
+
+With the Westgate monorail from `24141f5`, 629 macOS, 626 ARM64 Linux and 608 portable tests passed. Two map preparations and 37 fixed images matched across systems. Next, measure display transfers independently of the offline scene.
 
 ### Southern traffic CPU
 

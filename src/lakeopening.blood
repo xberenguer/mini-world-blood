@@ -116,10 +116,17 @@ fn plume_dot(mut pix:[u32],x:f64,y:f64,hue:u32,weight:i32) {
         }
     }
 }
+// Both paint passes can skip the lake above source row 400. Nozzle
+// rows start at 533. The 10.5 launch peaks below 37 rows, with less
+// than 10 s in flight. Allow 50 rows of tilt, 20 of wind and 7 of
+// spread. Fall back to full paint for stronger northward gusts.
+fn above_lake(bottom_px:i32,sky:Conditions)->bool {
+    bottom_px<=800 && breeze(sky).1>= -2000
+}
 fn spray_marks(mut pix:[u32],mut prev:[u64],mut tiles:u64,ms:i64,d:VegasTime,pan_x:i32,pan_y:i32,sky:Conditions) {
     let age=show_age(d,ms)
     if age<=0 || pix.len()!=2560*1664 || prev.len()<512*238 {return}
-    if pan_x>=1830 || pan_y>=1225 {return}
+    if pan_x>=1830 || pan_y>=1225 || above_lake(pan_y+1664,sky) {return}
     spray_pass(mut pix,age,d.daylight,sky,ms-age,pan_x,pan_y)
     // Repaint only the short rows around the lake on the next refresh.
     // Clear even the last falling dots when a show ends or the camera moves.
@@ -129,6 +136,28 @@ fn spray_marks(mut pix:[u32],mut prev:[u64],mut tiles:u64,ms:i64,d:VegasTime,pan
             tiles=tiles|(1u64<<(row/34*8+col/64).to_u64())
         }
     }
+}
+
+test "Northern views above the lake miss both passes even in a strong headwind" {
+    let wind=Conditions{interpolated:true,south: -2000}
+    assert above_lake(800,wind)
+    assert !above_lake(801,wind)
+    assert !above_lake(800,Conditions{interpolated:true,south: -2001})
+    let start=1798358400000i64
+    let base=0x142438u32
+    let frame=Vec.filled(1280*832,base)
+    let pixels=Vec.filled(2560*1664,base)
+    let prev=Vec.filled(512*238,0u64)
+    let tiles=0u64
+    for age in [3200i64,13500,44000,82300,105257,199500,202700,206800] {
+        bellagio_jets(mut frame,age,0,wind,start)
+        spray_pass(mut pixels,age,0,wind,start,0,-864)
+        spray_marks(mut pixels,mut prev,mut tiles,start+age,vegas_date(start+age),0,-864,wind)
+    }
+    assert tiles==0
+    for key in prev {assert key==0}
+    for i in 0u64..400*1280 {assert frame[i]==base}
+    for c in pixels {assert c==base}
 }
 
 test "The jet highlights clear after a gust, a camera move and the closing shot" {
