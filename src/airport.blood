@@ -58,6 +58,10 @@ test "KLAS runway, taxiway and gate anchors match the extended plate within one 
     assert !on_airfield(36.1142, -115.1728) && !on_airfield(36.212, -115.194)
 }
 
+// Cover the original camera wings plus the 20-sample aircraft margin.
+const STRIP_AIR_EAST:f64=1400.0
+const STRIP_AIR_SOUTH:f64=852.0
+
 // Preserve the two original camera wings exactly. Beyond those wings
 // converge to the calibrated map, blending by world position so a pan
 // never makes a plane change course. Height is compressed above KLAS.
@@ -69,7 +73,7 @@ fn apron_height(p:Plane)->f64 {
 
 fn apron_world(p:Plane)->(f64,f64) {
     let old=air_xy(p)
-    let beyond=std.f64.max((old.0-1400.0)/260.0,(old.1-852.0)/220.0)
+    let beyond=std.f64.max((old.0-STRIP_AIR_EAST)/260.0,(old.1-STRIP_AIR_SOUTH)/220.0)
     let u=std.f64.min(1.0,std.f64.max(0.0,beyond))
     if u<=0.0 {return old}
     let k=u*u*(3.0-2.0*u)
@@ -80,7 +84,7 @@ fn apron_world(p:Plane)->(f64,f64) {
 @derive(Copy)
 struct RampJet {
     p:Plane=Plane{},x:f64=0.0,y:f64=0.0,style:PlanePaint=PlanePaint.Strip
-    flash:i64=0,shade:JetShade=JetShade{}
+    detail:i32=256,flash:i64=0,shade:JetShade=JetShade{}
 }
 fn apron_extent(x:f64,y:f64)->bool {
     x>= -20.0 && x<1300.0 && y>= -20.0 && y<852.0
@@ -99,9 +103,11 @@ fn camera_jet(mut batch:[RampJet],mut count:u64,p:Plane,pan:Pan,style:PlanePaint
     let y=pos.1-pan.y.to_f64()/2.0
     // South of the full Strip footprint a westbound flight can pass
     // x=1400 without losing its detail, lights or detached shadow.
-    let strip=pos.0<1400.0 && (!pan.valley || pos.1<852.0)
+    let strip=pos.0<STRIP_AIR_EAST && (!pan.valley || pos.1<STRIP_AIR_SOUTH)
     let paint=if strip {PlanePaint.Strip} else {style}
-    let shade=if paint==.Strip {JetShade{}} else {aircraft_cast(sun,p,x,y)}
+    let detail=if pan.valley && style==.Reported {report_detail(pos.0,pos.1)} else {256i32}
+    let shade=if paint==.Strip || detail==0 {JetShade{}} else {aircraft_cast(sun,p,x,y)}
+    if detail<256 {shade.power=(shade.power*detail+128)/256}
     // Only the shorter legacy approach needs to introduce a detached
     // shadow before its nose. The valley approach starts fully off map.
     if !pan.valley && paint==.Model && pos.0>MAP_RIGHT.to_f64() {
@@ -109,7 +115,7 @@ fn camera_jet(mut batch:[RampJet],mut count:u64,p:Plane,pan:Pan,style:PlanePaint
         shade.power=(shade.power.to_f64()*edge+0.5).to_i32()
     }
     if !apron_extent(x,y) && shade.power<=0 {return}
-    batch[count]=RampJet{p:p,x:x,y:y,style:paint,flash:flash,shade:shade}
+    batch[count]=RampJet{p:p,x:x,y:y,style:paint,detail:detail,flash:flash,shade:shade}
     count+=1
 }
 
@@ -191,7 +197,7 @@ fn paint_apron(mut map:[u32],jets:[RampJet],now:i64,daylight:i32,reported:bool,m
     for j in jets {
         if !apron_extent(j.x,j.y) {continue}
         if marks.len()==832 {mark_apron(mut marks,j.x,j.y)}
-        paint_jet(mut map,j.p,now+j.flash,daylight,j.x,j.y,j.style)
+        paint_ramp(mut map,j,now,daylight)
         if j.p.opacity>=32 && j.x>= -0.25 && j.x<1279.75 && j.y>= -0.25 && j.y<831.75 {seen+=1}
     }
     if reported {seen} else {0}
