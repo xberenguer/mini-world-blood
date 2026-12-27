@@ -2,6 +2,16 @@
 
 ## 27 December 2026
 
+### Rio and T-Mobile Arena
+
+[The Rio](docs/VENUE.md) now links each simulated group's ride, parking, walk and departure to a single dated booking. [Arena](docs/ARENA.md) arrivals, pickups and departures also affect the [approach roads](docs/SOUTHROADS.md). The [event replay](DATA.md#event-checks) covers a late departure after midnight and a quiet evening at the same local hour. The dates come from public calendars. The people, vehicles, queue lengths, signals and [marquees](docs/MARQUEES.md) are simulated.
+
+The shared district pass preserves the surveyed stands, runway lights and aircraft silhouettes during time changes. On maps prepared with freeway data the original I-15 drivers cross the image edge. Older files use the alternative through routes. The renderer always chooses one source for that road.
+
+The integrated release passed 418 tests on the Mac, 414 on ARM64 Linux and 401 in the portable suite. The twelve southern frames, airport proof, two center captures and five event frames matched on both systems. Two independently prepared caches contained all four runways, 57 aircraft stands and both freeway directions. The five-event comparison excludes I-15. At 18:15 on January 2 the game raised the simulated local count from 351 to 422. At 21:55 it rose from 262 to 347. At 18:15 on January 3 both counts were 337.
+
+Both 96-frame Mac launches animated through four backing sizes with the menu controls. The runs each had five submission gaps over 25 ms, including scripted resizes. All 180 scene frames changed, 15 of the 480 pan frames exceeded 16.67 ms and the motion check found no outliers. The moving portion of the eight-view tour averaged 11.24 ms on the Mac and 8.60 ms on Linux. These timings include competing workloads. The next performance check isolates fixed-size display uploads.
+
 ### East and south map edges
 
 The join now follows local changes in the ground instead of cutting a straight line across the city. Both hosts use the same path at every hour. We checked 24 map views across noon, sunset and night, camera limits in eight directions and a restart at the airport. The white roof on Trump Tower stays visible at night. A planned Linux update can carry a preview through a single restart. A normal launch still follows Las Vegas time.
@@ -60,9 +70,9 @@ The opt-in network checks during integration received four aircraft packets each
 ### Next checks
 
 1. Verify physical 2× backing on a suitable screen. Measure steady macOS uploads and actual display gaps for [performance](https://github.com/xberenguer/mini-world-blood/issues/6). Continue testing Linux presentation separately.
-2. [Venue crowds](https://github.com/xberenguer/mini-world-blood/issues/5) need dated events, shared parking and walking routes, midnight departures and quiet days. Connect these to measured road demand in the south.
+2. Extend event travel to the stadium. Verify pedestrian approaches, game-day congestion and parking against a quiet date. Keep calendar releases distinct from estimates.
 3. Check the [Caesars and Flamingo facades](https://github.com/xberenguer/mini-world-blood/issues/4) at all exposures against dated references. Audit masks around roads and foreground objects.
-4. Add published runway markings and work-zone dates. Distinguish dated arrangements from simulated incidents. Test expiry, rewind and restart.
+4. Verify mapped taxiway connections and add published work-zone dates. Distinguish dated arrangements from simulated incidents. Test expiry, rewind and restart.
 
 Keep the source art, map extracts, generated caches, local feeds, history, credentials and test captures outside Git. Record reproducible checks and public sources here or in the linked notes.
 

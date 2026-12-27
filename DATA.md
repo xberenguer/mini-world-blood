@@ -44,7 +44,7 @@ Run `./projector --data-check` once with an internet connection and a current ti
 
 ## Event checks
 
-With the extended map, `--event-check` writes five 2560 × 1664 frames and prints the number of southern cars with and without the arena demand at the same instant. All times are Pacific. No timetable, saved history, input feed or active display is required.
+With the extended map, `--event-check` writes five 2560 × 1664 frames and prints the number of local cars with and without the arena demand at the same instant. The counts exclude I-15 so they are comparable with or without the optional freeway survey. All times are Pacific. No timetable, saved history, input feed or active display is required.
 
 | File | Date and time | What to inspect |
 | --- | --- | --- |
