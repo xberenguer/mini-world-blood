@@ -50,6 +50,14 @@ The joint build passed 588 Linux and 570 portable tests, 36 geographic camera ch
 
 The combined build passed 560 Linux and 542 portable tests. All 81 cached redraws matched new projections, including the instant the last row of the original Strip leaves the screen. Replaying two Saturday Deuce trips in half-second increments showed three riders waiting at each stop. One rider left the bus at Paris and two at Park MGM. These are simulated passenger counts.
 
+### Town Square, Sunset Park, Silverton and South Point
+
+The [valley map](docs/VALLEY.md) brings the survey to 5760 × 4864 without rescaling the original scene. A local optional cache adds 14,499,840 samples, 959 satellite light medians and an [8.5 km I-15 continuation](docs/VALLEYROADS.md) each way. The new band recognizes the actual bank and island at Sunset Lake. The [Silverton lodge](docs/SILVERTON.md) includes a seasonal pool and timed curb visits. On the Mac desktop choose any of the four destinations or use the 480-second tour. On either host, drag from a border.
+
+The standalone branch at `0c81741` passed 693 macOS, 689 Linux arm64 and 671 portable checks. The three cache files and 55 fixed images matched across hosts. The valley replay verified 120 full ground views and 121 cold redraws. In the larger integration, held views exposed two stale edges around the stadium and field apron. After correcting both, 765 Mac, 761 Linux and 740 portable checks passed. Two Mac launches animated through all four sizes. The slowest submission gaps were 185 and 111 ms under concurrent builds. A subsequent packaged launch reached 66 ms. In headless Sway the corner at (7226, 4736) survived restart, temporary fallback to (4154, 1408) and the return of the full map.
+
+Next, extend the active routes through the I-215 junction, compare the park pitches with published field plans and measure the longer tour separately from presentation overhead.
+
 ### A continuous camera to Downtown
 
 [North Strip and Downtown](docs/NORTH.md) now work with the vehicle variants, the southern road updates and native gesture timestamps. Western I-15 bridge openings use the same half-sample rounding as the map. On the northern extract, the eight-level parking structure at SAHARA keeps its parking facade and the Convention Center can preserve separate wall and roof colors. Rebuild the northern cache in an empty working directory to see those two survey changes.
