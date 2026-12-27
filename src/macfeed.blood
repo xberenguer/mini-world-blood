@@ -1,0 +1,381 @@
+namespace projector
+
+// NSURLSession transports the same three fixed feeds as the Linux
+// renderer. Foundation owns all callback storage. No pointer into a
+// Blood slice or local variable survives a synchronous call.
+@derive(Copy,Eq)
+enum MacSource { Air, Bus, Sky }
+// Each nonzero handle owns one release. Keep these structs move-only.
+struct MacPull {task:u64=0,due:i64=0,deadline:i64=0,status:i64=0}
+struct MacFeeds {
+    session:u64=0,retry:i64=0
+    air:MacPull=MacPull{},bus:MacPull=MacPull{},sky:MacPull=MacPull{}
+}
+
+@target(os: "macos")
+extern service MacFeedNet {
+    @objc_class("NSWorkspace") fn workspace()->MacObject
+    @objc("sharedWorkspace") fn shared(c:MacObject)->MacObject
+    @objc("openURL:") fn visit(w:MacObject,url:MacObject)->i8
+    @objc_class("NSObject") fn root()->MacObject
+    fn lookup(name:std.ffi.CStr)->Option<MacObject>="objc_lookUpClass"
+    fn allocate(parent:MacObject,name:std.ffi.CStr,extra:u64)->Option<MacObject>="objc_allocateClassPair"
+    fn install(cls:MacObject,selector:u64,implementation:std.ffi.CFn<fn(u64,u64,u64,u64,u64)->()>,types:std.ffi.CStr)->u8="class_addMethod"
+    fn register(cls:MacObject)="objc_registerClassPair"
+    fn dispose(cls:MacObject)="objc_disposeClassPair"
+    @c_symbol("mw_feed_receive") fn receive()->std.ffi.CFn<fn(u64,u64,u64,u64,u64)->()>
+    @c_symbol("mw_feed_finish") fn finish()->std.ffi.CFn<fn(u64,u64,u64,u64,u64)->()>
+    fn attach(o:MacObject,key:u64,value:u64,policy:u64)="objc_setAssociatedObject"
+    fn field(o:MacObject,key:u64)->Option<MacObject>="objc_getAssociatedObject"
+    @objc("retain") fn keep(o:MacObject)->MacObject
+    @objc("isEqual:") fn equal(a:MacObject,b:MacObject)->i8
+    @objc("isKindOfClass:") fn is_a(o:MacObject,cls:MacObject)->i8
+    @objc_class("NSNumber") fn numbers()->MacObject
+    @objc("numberWithLongLong:") fn number(c:MacObject,n:i64)->MacObject
+    @objc("longLongValue") fn value(n:MacObject)->i64
+    @objc_class("NSURLSessionConfiguration") fn configurations()->MacObject
+    @objc("ephemeralSessionConfiguration") fn ephemeral(c:MacObject)->MacObject
+    @objc("setURLCache:") fn cache(config:MacObject,cache:u64)
+    @objc("setHTTPCookieStorage:") fn cookies(config:MacObject,store:u64)
+    @objc("setHTTPShouldSetCookies:") fn save_cookies(config:MacObject,yes:i8)
+    @objc("setURLCredentialStorage:") fn credentials(config:MacObject,store:u64)
+    @objc("setRequestCachePolicy:") fn policy(config:MacObject,behavior:u64)
+    @objc("setTimeoutIntervalForRequest:") fn request_timeout(config:MacObject,sec:f64)
+    @objc("setTimeoutIntervalForResource:") fn total_timeout(config:MacObject,sec:f64)
+    @objc("setHTTPMaximumConnectionsPerHost:") fn connections(config:MacObject,count:i64)
+    @objc("setWaitsForConnectivity:") fn wait_for_link(config:MacObject,yes:i8)
+    @objc_class("NSOperationQueue") fn queues()->MacObject
+    @objc("mainQueue") fn main_queue(c:MacObject)->MacObject
+    @objc_class("NSURLSession") fn sessions()->MacObject
+    @objc("sessionWithConfiguration:delegate:delegateQueue:") fn open(c:MacObject,config:MacObject,delegate:MacObject,queue:MacObject)->Option<MacObject>
+    @objc("invalidateAndCancel") fn invalidate(session:MacObject)
+    @objc_class("NSURL") fn urls()->MacObject
+    @objc("URLWithString:") fn url(c:MacObject,address:MacObject)->Option<MacObject>
+    @objc_class("NSMutableURLRequest") fn requests()->MacObject
+    @objc("requestWithURL:cachePolicy:timeoutInterval:") fn request(c:MacObject,url:MacObject,policy:u64,timeout:f64)->Option<MacObject>
+    @objc("setValue:forHTTPHeaderField:") fn header(request:MacObject,value:MacObject,name:MacObject)
+    @objc("dataTaskWithRequest:") fn task(session:MacObject,request:MacObject)->Option<MacObject>
+    @objc("resume") fn start(task:MacObject)
+    @objc("cancel") fn cancel(task:MacObject)
+    @objc("originalRequest") fn original(task:MacObject)->Option<MacObject>
+    @objc("response") fn response(task:MacObject)->Option<MacObject>
+    @objc("URL") fn address(request:MacObject)->Option<MacObject>
+    @objc_class("NSHTTPURLResponse") fn http()->MacObject
+    @objc("statusCode") fn status(response:MacObject)->i64
+    @objc("expectedContentLength") fn expected(response:MacObject)->i64
+    @objc_class("NSMutableData") fn buffers()->MacObject
+    @objc("data") fn empty(c:MacObject)->MacObject
+    @objc("length") fn size(o:MacObject)->u64
+    @objc("appendData:") fn append(o:MacObject,data:MacObject)
+    @objc("getBytes:length:") fn copy(o:MacObject,@ptr mut dest:[u8],n:u64)
+    @objc_class("NSRunLoop") fn loops()->MacObject
+    @objc("currentRunLoop") fn current(c:MacObject)->MacObject
+    @objc("runMode:beforeDate:") fn pump(runloop:MacObject,mode:MacObject,until:MacObject)->i8
+}
+
+// Store an immutable limit, the accumulating response and a completion
+// marker on each task. The serial main queue is the only reader/writer.
+fn mac_feed_body(task:MacObject)->Option<MacObject> needs {MacFeedNet,Cocoa} {
+    MacFeedNet.field(task,Cocoa.selector(c"mwFeedBody"))
+}
+fn mac_feed_number(task:MacObject,key:std.ffi.CStr,n:i64) needs {MacFeedNet,Cocoa} {
+    let value=MacFeedNet.number(MacFeedNet.numbers(),n)
+    MacFeedNet.attach(task,Cocoa.selector(key),value.raw,1)
+}
+fn mac_feed_read(task:MacObject,key:std.ffi.CStr)->i64 needs {MacFeedNet,Cocoa} {
+    let .Some(n)=MacFeedNet.field(task,Cocoa.selector(key)) else {return -1}
+    MacFeedNet.value(n)
+}
+
+fn mac_http_status(task:MacObject)->i64 needs {MacFeedNet} {
+    let .Some(reply)=MacFeedNet.response(task) else {return 0}
+    if MacFeedNet.is_a(reply,MacFeedNet.http())==0 {return 0}
+    let .Some(request)=MacFeedNet.original(task) else {return 0}
+    let .Some(requested)=MacFeedNet.address(request) else {return 0}
+    let .Some(received)=MacFeedNet.address(reply) else {return 0}
+    if MacFeedNet.equal(requested,received)==0 {return 0}
+    MacFeedNet.status(reply)
+}
+fn mac_feed_fits(limit:u64,declared:i64,length:u64,chunk:u64)->bool {
+    limit>0 && declared>= -1 && declared<=limit.to_i64() && length<=limit && chunk<=limit-length
+}
+
+fn mac_feed_chunk(task:MacObject,chunk:MacObject,code:i64,declared:i64) needs {MacFeedNet,Cocoa} {
+    let .Some(buf)=mac_feed_body(task) else {return}
+    let limit=mac_feed_read(task,c"mwFeedLimit")
+    if code!=200 || limit<=0 ||
+        !mac_feed_fits(limit.to_u64(),declared,MacFeedNet.size(buf),MacFeedNet.size(chunk)) {
+        // A later completion cannot publish a truncated prefix or drop
+        // an HTTP throttle when Foundation reports task cancellation.
+        MacFeedNet.attach(task,Cocoa.selector(c"mwFeedBody"),0,1)
+        mac_feed_number(task,c"mwFeedDone",if code==200 {0} else {code})
+        MacFeedNet.cancel(task)
+        return
+    }
+    MacFeedNet.append(buf,chunk)
+}
+
+@target(os: "macos")
+@c_fn("mw_feed_receive")
+fn mac_feed_receive(o:u64,cmd:u64,session:u64,task:u64,data:u64) {
+    provide {MacFeedNet,Cocoa} {
+        if o==0 || cmd==0 || session==0 || task==0 || data==0 {return}
+        let t=MacObject{raw:task}
+        let declared=if MacFeedNet.response(t) is .Some(reply) {MacFeedNet.expected(reply)} else {-2i64}
+        mac_feed_chunk(t,MacObject{raw:data},mac_http_status(t),declared)
+    }
+}
+
+@target(os: "macos")
+@c_fn("mw_feed_finish")
+fn mac_feed_finish(o:u64,cmd:u64,session:u64,task:u64,error:u64) {
+    provide {MacFeedNet,Cocoa} {
+        if o==0 || cmd==0 || session==0 || task==0 {return}
+        let t=MacObject{raw:task}
+        if mac_feed_read(t,c"mwFeedDone")>=0 {return}
+        let code=mac_http_status(t)
+        if code==200 && (error!=0 || mac_feed_body(t) is .None) {code=0}
+        mac_feed_number(t,c"mwFeedDone",code)
+    }
+}
+
+fn mac_feed_delegate()->Option<MacObject> needs {MacFeedNet,Cocoa} {
+    let name=c"MWBloodObservationDelegate"
+    if MacFeedNet.lookup(name) is .Some(cls) {return Option.Some(Cocoa.new(cls))}
+    let .Some(cls)=MacFeedNet.allocate(MacFeedNet.root(),name,0) else {return Option.None}
+    let data=Cocoa.selector(c"URLSession:dataTask:didReceiveData:")
+    let done=Cocoa.selector(c"URLSession:task:didCompleteWithError:")
+    if MacFeedNet.install(cls,data,MacFeedNet.receive(),c"v@:@@@")==0 ||
+        MacFeedNet.install(cls,done,MacFeedNet.finish(),c"v@:@@@")==0 {
+        MacFeedNet.dispose(cls)
+        return Option.None
+    }
+    MacFeedNet.register(cls)
+    Option.Some(Cocoa.new(cls))
+}
+
+fn mac_feed_open()->u64 needs {MacFeedNet,Cocoa} {
+    let .Some(delegate)=mac_feed_delegate() else {return 0}
+    defer Cocoa.release(delegate)
+    let config=MacFeedNet.ephemeral(MacFeedNet.configurations())
+    MacFeedNet.cache(config,0)
+    MacFeedNet.policy(config,1)
+    MacFeedNet.credentials(config,0)
+    MacFeedNet.save_cookies(config,0)
+    MacFeedNet.cookies(config,0)
+    MacFeedNet.wait_for_link(config,0)
+    MacFeedNet.request_timeout(config,7.5)
+    MacFeedNet.total_timeout(config,9.0)
+    MacFeedNet.connections(config,1)
+    let queue=MacFeedNet.main_queue(MacFeedNet.queues())
+    let .Some(session)=MacFeedNet.open(MacFeedNet.sessions(),config,delegate,queue) else {return 0}
+    MacFeedNet.keep(session).raw
+}
+
+fn mac_feed_url(kind:MacSource)->std.ffi.CStr {
+    match kind {
+        .Air=>c"https://opendata.adsb.fi/api/v3/lat/36.08/lon/-115.15/dist/8",
+        .Bus=>c"https://developer.rtcsnv.com/transitData/tripUpdates.pb",
+        .Sky=>c"https://aviationweather.gov/api/data/metar?ids=KLAS&format=json"
+    }
+}
+
+fn mac_feed_limit(kind:MacSource)->u64 {
+    match kind {.Air=>262143u64,.Bus=>1048575,.Sky=>16383}
+}
+
+// A suspended task lets us install the body and limit before starting
+// the transfer. There is one owned reference until completion or cancel.
+fn mac_feed_task(session:MacObject,kind:MacSource)->u64 needs {MacFeedNet,Cocoa} {
+    let .Some(url)=MacFeedNet.url(MacFeedNet.urls(),mac_text(mac_feed_url(kind))) else {return 0}
+    let .Some(req)=MacFeedNet.request(MacFeedNet.requests(),url,1,7.5) else {return 0}
+    MacFeedNet.header(req,mac_text(c"LivingLasVegas/1.0 (private desktop wallpaper)"),mac_text(c"User-Agent"))
+    let .Some(task)=MacFeedNet.task(session,req) else {return 0}
+    let body=MacFeedNet.empty(MacFeedNet.buffers())
+    MacFeedNet.attach(task,Cocoa.selector(c"mwFeedBody"),body.raw,1)
+    mac_feed_number(task,c"mwFeedLimit",mac_feed_limit(kind).to_i64())
+    MacFeedNet.keep(task).raw
+}
+
+fn mac_feed_cancel(mut pull:MacPull) needs {MacFeedNet,Cocoa} {
+    if pull.task==0 {return}
+    let task=MacObject{raw:pull.task}
+    MacFeedNet.attach(task,Cocoa.selector(c"mwFeedBody"),0,1)
+    MacFeedNet.cancel(task)
+    Cocoa.release(task)
+    pull.task=0
+    pull.deadline=0
+}
+
+fn mac_feed_close(mut feeds:MacFeeds) needs {MacFeedNet,Cocoa} {
+    mac_feed_cancel(mut feeds.air)
+    mac_feed_cancel(mut feeds.bus)
+    mac_feed_cancel(mut feeds.sky)
+    if feeds.session!=0 {
+        let session=MacObject{raw:feeds.session}
+        MacFeedNet.invalidate(session)
+        Cocoa.release(session)
+        feeds.session=0
+    }
+}
+
+// Preserve a valid prior sample through a transient miss. Each shared
+// parser applies its own timestamp, schema and source checks.
+fn mac_feed_sky_current(stamp:i64,now:i64)->bool {
+    stamp>0 && now<=stamp+5400000 && now>=stamp-30000
+}
+fn mac_feed_accept(kind:MacSource,raw:[u8],mut live:Observations,mut sky:Conditions,now:i64,rtc:Timetable)->bool {
+    if raw.len()==0 || raw.len()>mac_feed_limit(kind) {return false}
+    match kind {
+        .Air=>{
+            if !update_flights(mut live.flights,std.text.from_utf8_slice(raw) ?? "",now) {return false}
+            live.reports=std.num.min(999,live.reports+1)
+            true
+        },
+        .Bus=>{
+            let entries=[DeuceTrip{};64]
+            let feed=deuce_load(mut entries,raw,now,rtc)
+            if feed.stamp>live.feed.stamp {live.updates=entries;live.feed=feed}
+            feed.stamp>0
+        },
+        .Sky=>{
+            let sample=parse_sky(std.text.from_utf8_slice(raw) ?? "",now)
+            if !mac_feed_sky_current(sample.at,now) {return false}
+            if sample.at>sky.at {sky=sample}
+            true
+        }
+    }
+}
+
+fn mac_feed_expire(mut live:Observations,mut sky:Conditions,now:i64) {
+    if sky.at!=0 && !mac_feed_sky_current(sky.at,now) {sky=Conditions{}}
+    if live.feed.stamp!=0 && !rt_fresh(live.feed.stamp,now) {
+        live.feed=DeuceFeed{}
+        live.updates=[DeuceTrip{};64]
+    }
+    let stamp=live.flights.stamp
+    if stamp!=0 && (now>stamp+16000 || now<stamp-2000) {
+        live.flights.stamp=0
+        live.flights.lines=[AirLine{};48]
+    }
+}
+
+fn mac_feed_delay(kind:MacSource,code:i64,accepted:bool)->i64 {
+    // Treat any client error as a long cooldown. Repeating a 400 or 404
+    // counts against the aircraft service's invalid-request limit too.
+    if code>=400 && code<500 {return 1800000}
+    if code!=200 {return 120000}
+    if !accepted {return if kind==.Air {20000} else {120000}}
+    match kind {.Air=>5000i64,.Bus=>35000,.Sky=>1800000}
+}
+
+fn mac_feed_ready(due:i64,now:i64)->bool {
+    now>=due || due-now>3600000
+}
+
+fn mac_feed_publish(kind:MacSource,task:MacObject,mut live:Observations,mut sky:Conditions,now:i64,rtc:Timetable)->bool needs {MacFeedNet,Cocoa,std.sys.Stdio} {
+    let .Some(buf)=mac_feed_body(task) else {return false}
+    let size=MacFeedNet.size(buf)
+    if size==0 || size>mac_feed_limit(kind) {return false}
+    let bytes=Vec.filled(size,0u8)
+    MacFeedNet.copy(buf,mut bytes,size)
+    let first=live.feed.stamp==0
+    let last=sky.at
+    if !mac_feed_accept(kind,bytes,mut live,mut sky,now,rtc) {return false}
+    if kind==.Air && live.reports==1 {
+        std.sys.Stdio.eprintln("adsb.fi · fresh Las Vegas aircraft data · https://adsb.fi/")
+    } else if kind==.Bus && first {
+        std.sys.Stdio.eprintln("RTC · ${live.feed.count} route reports · age ${(now-live.feed.stamp)/1000} s · predictions")
+    } else if kind==.Sky && sky.at>last {
+        std.sys.Stdio.eprintln("NOAA KLAS ${sky.at/1000} · wind from ${sky.direction} degrees ${sky.speed} kt · cover ${sky.clouds}/8 · rain ${sky.rain} · thunder ${sky.storm}")
+    }
+    true
+}
+
+fn mac_feed_step(mut pull:MacPull,kind:MacSource,session:MacObject,mut live:Observations,mut sky:Conditions,now:i64,rtc:Timetable) needs {MacFeedNet,Cocoa,std.sys.Stdio} {
+    if pull.task==0 {
+        if !mac_feed_ready(pull.due,now) {return}
+        pull.due=now+120000
+        pull.task=mac_feed_task(session,kind)
+        if pull.task!=0 {
+            pull.deadline=now+10000
+            MacFeedNet.start(MacObject{raw:pull.task})
+        } else {pull.status=0}
+        return
+    }
+    let task=MacObject{raw:pull.task}
+    let code=mac_feed_read(task,c"mwFeedDone")
+    if now>=pull.deadline || now<pull.deadline-11000 {
+        mac_feed_cancel(mut pull)
+        pull.status=0
+        pull.due=now+mac_feed_delay(kind,code,false)
+        return
+    }
+    if code<0 {return}
+    defer Cocoa.release(task)
+    defer MacFeedNet.attach(task,Cocoa.selector(c"mwFeedBody"),0,1)
+    pull.task=0
+    pull.deadline=0
+    pull.status=code
+    let accepted=code==200 && mac_feed_publish(kind,task,mut live,mut sky,now,rtc)
+    pull.due=now+mac_feed_delay(kind,code,accepted)
+}
+
+// Call only in live mode, from the main event loop with real UTC
+// milliseconds. No network wait, sleeps or run-loop recursion here.
+fn mac_feed_tick(mut feeds:MacFeeds,mut live:Observations,mut sky:Conditions,now:i64,rtc:Timetable) needs {MacFeedNet,Cocoa,std.sys.Stdio} {
+    mac_feed_expire(mut live,mut sky,now)
+    if feeds.session==0 {
+        if !mac_feed_ready(feeds.retry,now) {return}
+        feeds.session=mac_feed_open()
+        if feeds.session==0 {feeds.retry=now+120000;return}
+    }
+    let session=MacObject{raw:feeds.session}
+    mac_feed_step(mut feeds.air,.Air,session,mut live,mut sky,now,rtc)
+    mac_feed_step(mut feeds.bus,.Bus,session,mut live,mut sky,now,rtc)
+    mac_feed_step(mut feeds.sky,.Sky,session,mut live,mut sky,now,rtc)
+}
+
+fn mac_feed_problem(source:str,status:i64) needs {std.sys.Stdio} {
+    if status>0 {
+        std.sys.Stdio.eprintln("${source} missing or stale (last HTTP status ${status})")
+    } else {
+        std.sys.Stdio.eprintln("${source} missing or stale (no complete response)")
+    }
+}
+
+// A headless probe uses the same tick, requests, delegate, timeouts and
+// decoders as the window. Only the command itself pumps Foundation.
+fn mac_data_check()->i32 needs {MacFeedNet,Cocoa,MacImage,std.sys.Fs,std.sys.Stdio} {
+    let pool=Cocoa.new(Cocoa.pool())
+    defer Cocoa.drain(pool)
+    let rtc=rtc_load()
+    let live=Observations{}
+    let sky=Conditions{}
+    let feeds=MacFeeds{}
+    defer mac_feed_close(mut feeds)
+    let runloop=MacFeedNet.current(MacFeedNet.loops())
+    let mode=mac_text(c"kCFRunLoopDefaultMode")
+    let plane=[Plane{};48]
+    let most=0i32
+    let start=MacImage.clock(4)
+    while MacImage.clock(4)-start<16800000000 {
+        let inner=Cocoa.new(Cocoa.pool())
+        defer Cocoa.drain(inner)
+        let now=(MacImage.clock(0)/1000000).to_i64()
+        mac_feed_tick(mut feeds,mut live,mut sky,now,rtc)
+        most=std.num.max(most,flight_points(mut plane,live.flights,now))
+        let _=MacFeedNet.pump(runloop,mode,Cocoa.after(Cocoa.date(),0.02))
+    }
+    let now=(MacImage.clock(0)/1000000).to_i64()
+    mac_feed_expire(mut live,mut sky,now)
+    let list=[Coach{};16]
+    let n=deuce_predictions(mut list,live.updates,live.feed,now)
+    let fresh=live.flights.stamp>0 && now<=live.flights.stamp+12600
+    if n<0 {mac_feed_problem("RTC trip updates",feeds.bus.status)}
+    else {std.sys.Stdio.eprintln("RTC ${live.feed.count} reports, ${n} in-frame estimates")}
+    std.sys.Stdio.eprintln("adsb.fi ${live.reports} packets, ${most} regional tracks, fresh ${fresh}")
+    if live.reports<2 || !fresh {mac_feed_problem("adsb.fi observations",feeds.air.status)}
+    if sky.at==0 {mac_feed_problem("NOAA KLAS weather",feeds.sky.status)}
+    if n>=0 && live.reports>=2 && fresh && sky.at>0 {0} else {1}
+}

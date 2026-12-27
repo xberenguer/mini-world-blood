@@ -9,7 +9,7 @@ struct WindowCity {
     cache:ProjectionCache,edge:WingCache=WingCache{},level:i32= -1
     memory:Ledger,alternate:Ledger,rooms:RoomClock=RoomClock{},visits:RoomClock=RoomClock{}
     pan:Pan=Pan{},dial:CityDial=CityDial{},bus:CoachView=CoachView{}
-    now:i64=0,phase:i64=0
+    now:i64=0,phase:i64=0,reported:i32=0
 }
 
 fn window_city()->WindowCity {
@@ -43,22 +43,44 @@ fn window_controls(mut city:WindowCity,real:i64,ms:i64,keys:[u64],pointer:[u64])
 // Supply empty slices for both margins for a locked central view. Keep
 // buffers until the next frame. Copy pixels if presentation is asynchronous.
 fn window_frame(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],rtc:Timetable,real:i64,ms:i64,keys:[u64],pointer:[u64])->bool {
+    if !window_start(mut city,day,night,md,mn,real,ms,keys,pointer) {return false}
+    window_observations(mut city,day,night,md,mn,rtc,real,Conditions{},Observations{})
+    true
+}
+
+// Advance the dial before polling so the first preview frame is offline.
+fn window_start(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],real:i64,ms:i64,keys:[u64],pointer:[u64])->bool {
     if day.len()!=1280*832 || night.len()!=day.len() {return false}
     if md.len()!=mn.len() || (md.len()!=0 && md.len()!=day.len()) {return false}
     window_controls(mut city,real,ms,keys,pointer)
     if md.len()==0 {city.pan=Pan{}}
-    let t=vegas_date(city.now)
-    update_wings(mut city.wings,md,mn,mut city.edge,city.pan.x,t.sunlight)
-    prepare_light(mut city.cache,mut city.base,mut city.frame,day,night,city.level,t.sunlight)
-    city.level=t.sunlight
-    advance_rooms(mut city.rooms,mut city.memory,real)
-    let live=city.dial.value==0 && !city.dial.running
-    if !live {preview_rooms(mut city.visits,mut city.alternate,city.now,t)}
-    let stays=if live {city.rooms.stays[..city.rooms.size]} else {city.visits.stays[..city.visits.size]}
-    let _=draw_view(mut city.frame,mut city.view,city.base,day,city.wings,city.now,city.phase,t,
-        Conditions{},rtc,city.pan,stays,Observations{},mut city.bus,mut city.pixels,mut city.keys,
-        mut city.damage,mut city.cache,mut city.sides)
     true
+}
+
+fn current_clock(dial:CityDial)->bool {dial.value==0 && !dial.running}
+
+// The host supplies observations on the wall clock. One gate protects
+// all consumers, including the first frame of a hold and the return to live.
+fn window_observations(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],rtc:Timetable,real:i64,sky:Conditions,reports:Observations) {
+    advance_rooms(mut city.rooms,mut city.memory,real)
+    let t=vegas_date(city.now)
+    if current_clock(city.dial) {
+        window_scene(mut city,day,night,md,mn,rtc,t,sky,reports)
+    } else {
+        preview_rooms(mut city.visits,mut city.alternate,city.now,t)
+        window_scene(mut city,day,night,md,mn,rtc,t,Conditions{},Observations{})
+    }
+}
+
+priv fn window_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],rtc:Timetable,t:VegasTime,sky:Conditions,reports:Observations) {
+    let light=conditions_light(t,sky)
+    update_wings(mut city.wings,md,mn,mut city.edge,city.pan.x,light)
+    prepare_light(mut city.cache,mut city.base,mut city.frame,day,night,city.level,light)
+    city.level=light
+    let stays=if current_clock(city.dial) {city.rooms.stays[..city.rooms.size]} else {city.visits.stays[..city.visits.size]}
+    city.reported=draw_view(mut city.frame,mut city.view,city.base,day,city.wings,city.now,city.phase,t,
+        sky,rtc,city.pan,stays,reports,mut city.bus,mut city.pixels,mut city.keys,
+        mut city.damage,mut city.cache,mut city.sides)
 }
 
 
@@ -146,4 +168,36 @@ test "Missing margins keep the original camera locked and still expose a shifted
     assert city.pan.x==0 && city.pan.tx==0 && city.level>0
     assert window_frame(mut city,day,night,[],[],rtc,real+17,17,[3],[])
     assert city.level==0 && city.damage!=0
+}
+
+test "A preview hides current aircraft and airport weather on the first frame and restores both on live reset" {
+    let day=Vec.filled(1280*832,0xdda467u32)
+    let night=Vec.filled(day.len(),0x141331u32)
+    let city=window_city()
+    let offline=window_city()
+    let rtc=empty_rtc()
+    let reports=Observations{}
+    let real=1798401600000i64
+    let a=Plane{lat:36.1142,lon: -115.1728,feet:4200.0,speed:160.0,track:315.0}
+    let b=a
+    b.lat+=0.001
+    reports.flights.stamp=real-8500
+    air_insert(mut reports.flights,1,AirFix{at:real-13500,point:a})
+    air_insert(mut reports.flights,1,AirFix{at:real-8500,point:b})
+    let sky=Conditions{at:real,clouds:8,speed:13,rain:true}
+    for i in 0i64..4 {
+        let key=if i==1 {1u64} else if i==2 {3} else {0}
+        let elapsed=if i==3 {12000i64} else {i*17}
+        let at=real+elapsed
+        assert window_start(mut city,day,night,[],[],at,elapsed,[key],[])
+        window_observations(mut city,day,night,[],[],rtc,at,sky,reports)
+        assert window_frame(mut offline,day,night,[],[],rtc,at,elapsed,[key],[])
+        if i==1 {
+            assert !current_clock(city.dial) && city.level==offline.level && city.reported==0
+            for k in 0u64..city.pixels.len() {assert city.pixels[k]==offline.pixels[k]}
+        } else {
+            assert current_clock(city.dial) && city.level<offline.level
+            assert city.reported==(if i==3 {0i32} else {1i32})
+        }
+    }
 }

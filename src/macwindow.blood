@@ -169,8 +169,8 @@ fn mac_present(layer:MacObject,rgb:u64,pix:[u32],scale:f64)->bool needs {Cocoa,M
     true
 }
 
-fn mac_window(day:[u32],night:[u32],margins:[u32],dark:[u32],kind:MacMode)->i32 needs {Cocoa,MacImage,std.sys.Fs,std.sys.Stdio} {
-    let desktop=kind==.Desktop || kind==.Tour
+fn mac_window(day:[u32],night:[u32],margins:[u32],dark:[u32],kind:MacMode)->i32 needs {Cocoa,MacImage,MacFeedNet,std.sys.Fs,std.sys.Stdio} {
+    let desktop=kind==.Desktop || kind==.Tour || kind==.LiveTour
     let pool=Cocoa.new(Cocoa.pool())
     defer Cocoa.drain(pool)
     let app=Cocoa.shared(Cocoa.app())
@@ -218,8 +218,8 @@ fn mac_window(day:[u32],night:[u32],margins:[u32],dark:[u32],kind:MacMode)->i32 
 
 // The shared renderer owns all simulation and projection state, including
 // separate live and preview histories. Keep it across layer resizes.
-fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],margins:[u32],dark:[u32],kind:MacMode)->i32 needs {Cocoa,MacImage,std.sys.Fs,std.sys.Stdio} {
-    let desktop=kind==.Desktop || kind==.Tour
+fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],margins:[u32],dark:[u32],kind:MacMode)->i32 needs {Cocoa,MacImage,MacFeedNet,std.sys.Fs,std.sys.Stdio} {
+    let desktop=kind==.Desktop || kind==.Tour || kind==.LiveTour
     let check=kind==.Check
     if check && !mac_menu_check(app) {return 4}
     // Use the display's color space for presentation only. This avoids
@@ -237,8 +237,11 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
         city.pan.extended=city.cache.south.current.len()==CROP_SIZE
     }
     let menu:Option<MacMenu>=if desktop {.Some(mac_status(app,city.pan.extended))} else {.None}
-    let nav=MacNavigation{}
-    if kind==.Tour && city.pan.extended {
+    let nav=MacNavigation{online:kind==.LiveTour || kind==.Weather}
+    let data=MacReports{}
+    defer mac_feed_close(mut data.feeds)
+    if nav.online {city_credits()}
+    if (kind==.Tour || kind==.LiveTour) && city.pan.extended {
         nav.choice=13
         nav.start_ms=(MacImage.clock(4)/1000000).to_i64()
     }
@@ -271,7 +274,14 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
                 Cocoa.update(app)
             }
             if menu is .Some(m) {
+                let was_online=nav.online
                 mac_commands(mut nav,mut city,m,(MacImage.clock(4)/1000000).to_i64())
+                if was_online!=nav.online {
+                    if !nav.online {mac_disconnect(mut data)}
+                    else {city_credits()}
+                    city.bus.last=0
+                    data.last_second= -1
+                }
             }
             let asleep=Cocoa.mini(w)!=0 || Cocoa.hidden(app)!=0
             if !desktop && (asleep || Cocoa.key_window(w)==0) {mac_blur(mut input)}
@@ -282,6 +292,7 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
                 if menu is .Some(m) {
                     let wall=(MacImage.clock(0)/1000000).to_i64()
                     mac_labels(m,mut labels,selected_time(wall,city.dial),city.dial.value,nav.choice)
+                    mac_report_labels(m,mut data,nav.online,current_clock(city.dial),wall,0,true)
                 }
                 next=tick+150000000
                 continue
@@ -302,10 +313,16 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
         let real=(MacImage.clock(0)/1000000).to_i64()
         if nav.choice==13 {city.pan=mac_camera(nav.choice,ms-nav.start_ms)}
         mac_pulse(mut input,ms)
-        if !window_frame(mut city,day,night,margins,dark,rtc,real,ms,
+        if !window_start(mut city,day,night,margins,dark,real,ms,
             input.keys.events[..input.keys.count],input.pointer.events[..input.pointer.count]) {return 3}
         mac_clear(mut input)
-        if menu is .Some(m) {mac_labels(m,mut labels,city.now,city.dial.value,nav.choice)}
+        let current=current_clock(city.dial)
+        if nav.online {mac_observe(mut data,real,rtc,current)}
+        window_observations(mut city,day,night,margins,dark,rtc,real,data.effective,data.live)
+        if menu is .Some(m) {
+            mac_labels(m,mut labels,city.now,city.dial.value,nav.choice)
+            mac_report_labels(m,mut data,nav.online,current,real,city.reported,false)
+        }
         let size=Cocoa.backing(w,Cocoa.bounds(Cocoa.view(w)))
         let changed=size.w!=last.w || size.h!=last.h
         if changed {

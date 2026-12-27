@@ -1,0 +1,224 @@
+namespace projector
+
+@target(os: "macos")
+extern service MacFeedChecks {
+    @objc("configuration") fn config(session:MacObject)->MacObject
+    @objc("URLCache") fn cache(config:MacObject)->Option<MacObject>
+    @objc("HTTPCookieStorage") fn cookies(config:MacObject)->Option<MacObject>
+    @objc("URLCredentialStorage") fn credentials(config:MacObject)->Option<MacObject>
+    @objc("HTTPShouldSetCookies") fn save_cookies(config:MacObject)->i8
+    @objc("requestCachePolicy") fn policy(config:MacObject)->u64
+    @objc("timeoutIntervalForResource") fn total_timeout(config:MacObject)->f64
+    @objc("appendBytes:length:") fn append_bytes(o:MacObject,@ptr bytes:[u8],n:u64)
+    @objc("state") fn state(task:MacObject)->i64
+}
+
+@target(os: "macos")
+test "Mac feed ephemeral session restarts without a network request" {
+    provide {Cocoa,MacFeedNet,MacFeedChecks} {
+        let pool=Cocoa.new(Cocoa.pool())
+        defer Cocoa.drain(pool)
+        let feeds=MacFeeds{}
+        defer mac_feed_close(mut feeds)
+        assert feeds.session==0 && feeds.air.task==0
+        for i in 0i32..2 {
+            feeds.session=mac_feed_open()
+            assert feeds.session!=0
+            let session=MacObject{raw:feeds.session}
+            let config=MacFeedChecks.config(session)
+            assert MacFeedChecks.cache(config) is .None
+            assert MacFeedChecks.cookies(config) is .None
+            assert MacFeedChecks.credentials(config) is .None
+            assert MacFeedChecks.save_cookies(config)==0
+            assert MacFeedChecks.policy(config)==1
+            assert MacFeedChecks.total_timeout(config)==9.0
+            feeds.air.task=mac_feed_task(session,.Air)
+            assert feeds.air.task!=0
+            let task=MacObject{raw:feeds.air.task}
+            assert MacFeedChecks.state(task)==1
+            assert mac_feed_body(task) is .Some(_)
+            assert mac_feed_read(task,c"mwFeedLimit")==262143
+            assert mac_feed_read(task,c"mwFeedDone")== -1
+            assert mac_http_status(task)==0
+            mac_feed_close(mut feeds)
+            assert feeds.session==0 && feeds.air.task==0
+        }
+    }
+}
+
+test "Mac feed bounded chunks handle missing lengths and reject clipped or oversized bodies" {
+    let limit=mac_feed_limit(.Sky)
+    assert limit==16383
+    assert mac_feed_fits(limit,-1,0,limit)
+    assert mac_feed_fits(limit,16383,16382,1)
+    assert !mac_feed_fits(limit,16384,0,1)
+    assert !mac_feed_fits(limit,0,16383,1)
+    assert !mac_feed_fits(limit,-2,1,1)
+    assert !mac_feed_fits(limit,-1,std.u64.MAX,2)
+    assert !mac_feed_fits(limit,-1,1,std.u64.MAX)
+    assert !mac_feed_fits(0,-1,0,0)
+}
+
+test "Mac feed scheduling skips missed intervals, retries slowly and honors throttles" {
+    let now=1798361742000i64
+    assert !mac_feed_ready(now+1,now)
+    assert mac_feed_ready(now,now)
+    assert mac_feed_ready(now-3600000,now)
+    assert mac_feed_ready(now+3600001,now)
+    assert mac_feed_delay(.Air,200,true)==5000
+    assert mac_feed_delay(.Bus,200,true)==35000
+    assert mac_feed_delay(.Sky,200,true)==1800000
+    assert mac_feed_delay(.Air,200,false)==20000
+    assert mac_feed_delay(.Air,0,false)==120000
+    assert mac_feed_delay(.Bus,503,false)==120000
+    assert mac_feed_delay(.Sky,204,false)==120000
+    for code in [400i64,401,403,404,429] {
+        assert mac_feed_delay(.Air,code,false)==1800000
+        assert mac_feed_delay(.Bus,code,false)==1800000
+        assert mac_feed_delay(.Sky,code,false)==1800000
+    }
+}
+
+test "Mac feed decoders preserve last good samples and drop stale reports" {
+    let live=Observations{}
+    let sky=Conditions{}
+    let now=1798361742500i64
+    let rtc=empty_rtc()
+    let metar=r#"[{"icaoId":"KLAS","obsTime":1798361742,"wdir":230,"wspd":10}]"#
+    let air=test_air_packet()
+    assert mac_feed_accept(.Air,std.bytes.of_str(air),mut live,mut sky,now,rtc)
+    assert !mac_feed_accept(.Air,std.bytes.of_str(air),mut live,mut sky,now,rtc)
+    assert !mac_feed_accept(.Air,b"stray byte",mut live,mut sky,now,rtc)
+    assert live.flights.stamp==now && live.reports==1 && live.flights.lines[0].key!=0
+    assert mac_feed_accept(.Sky,std.bytes.of_str(metar),mut live,mut sky,now,rtc)
+    assert !mac_feed_accept(.Sky,b"[]",mut live,mut sky,now,rtc)
+    assert !mac_feed_accept(.Sky,[255u8],mut live,mut sky,now,rtc)
+    assert sky.at==now-500 && sky.direction==230
+    mac_feed_expire(mut live,mut sky,now+16000)
+    assert live.flights.stamp==now
+    mac_feed_expire(mut live,mut sky,now+16001)
+    assert live.flights.stamp==0 && live.flights.lines[0].key==0
+    assert sky.speed==10
+    mac_feed_expire(mut live,mut sky,now+5400000)
+    assert sky.at==0
+    assert !mac_feed_accept(.Sky,std.bytes.of_str(metar),mut live,mut sky,now+5400000,rtc)
+}
+
+test "Mac feed RTC headers expire even with no matching local timetable" {
+    let now=1798358400000i64
+    let live=Observations{}
+    let sky=Conditions{}
+    let rtc=empty_rtc()
+    let header=[10u8,13,10,3,50,46,48,16,0,24,128,139,195,217,6]
+    assert mac_feed_accept(.Bus,header,mut live,mut sky,now,rtc)
+    assert !mac_feed_accept(.Bus,header[..13],mut live,mut sky,now,rtc)
+    assert live.feed.stamp==now && live.feed.count==0
+    mac_feed_expire(mut live,mut sky,now+90000)
+    assert live.feed.stamp==now
+    mac_feed_expire(mut live,mut sky,now+90001)
+    assert live.feed.stamp==0
+    assert !mac_feed_accept(.Bus,header,mut live,mut sky,now+90001,rtc)
+}
+
+@target(os: "macos")
+test "Mac feed cancelled, over-limit and throttled tasks never publish a prefix" {
+    provide {Cocoa,MacFeedNet,MacFeedChecks} {
+        let pool=Cocoa.new(Cocoa.pool())
+        defer Cocoa.drain(pool)
+        let feeds=MacFeeds{session:mac_feed_open()}
+        defer mac_feed_close(mut feeds)
+        assert feeds.session!=0
+        let session=MacObject{raw:feeds.session}
+        let chunk=MacFeedNet.empty(MacFeedNet.buffers())
+        MacFeedChecks.append_bytes(chunk,b"hello",5)
+        feeds.bus.task=mac_feed_task(session,.Bus)
+        assert feeds.bus.task!=0
+        let bus=MacObject{raw:feeds.bus.task}
+        mac_feed_number(bus,c"mwFeedLimit",9)
+        mac_feed_chunk(bus,chunk,200,-1)
+        let .Some(prefix)=mac_feed_body(bus) else {assert false;return}
+        assert MacFeedNet.size(prefix)==5
+        mac_feed_chunk(bus,chunk,200,-1)
+        assert mac_feed_body(bus) is .None
+        assert mac_feed_read(bus,c"mwFeedDone")==0
+
+        feeds.air.task=mac_feed_task(session,.Air)
+        assert feeds.air.task!=0
+        let air=MacObject{raw:feeds.air.task}
+        mac_feed_chunk(air,chunk,429,5)
+        assert mac_feed_read(air,c"mwFeedDone")==429
+        assert mac_feed_body(air) is .None
+
+        feeds.sky.task=mac_feed_task(session,.Sky)
+        assert feeds.sky.task!=0
+        let sky=MacObject{raw:feeds.sky.task}
+        mac_feed_chunk(sky,chunk,200,16384)
+        assert mac_feed_body(sky) is .None
+        assert mac_feed_read(sky,c"mwFeedDone")==0
+    }
+}
+
+@target(os: "macos")
+test "Mac feed runtime rejects a timed out or clock-shifted task without starting a replacement" {
+    provide {Cocoa,MacFeedNet,std.sys.Host} {
+        let pool=Cocoa.new(Cocoa.pool())
+        defer Cocoa.drain(pool)
+        let feeds=MacFeeds{session:mac_feed_open()}
+        defer mac_feed_close(mut feeds)
+        assert feeds.session!=0
+        let session=MacObject{raw:feeds.session}
+        let live=Observations{}
+        let sky=Conditions{}
+        let rtc=empty_rtc()
+        let now=1798361742500i64
+        feeds.air.task=mac_feed_task(session,.Air)
+        feeds.air.deadline=now
+        feeds.bus.task=mac_feed_task(session,.Bus)
+        feeds.bus.deadline=now+11001
+        feeds.sky.due=now+150000
+        assert feeds.air.task!=0 && feeds.bus.task!=0
+        mac_feed_tick(mut feeds,mut live,mut sky,now,rtc)
+        assert feeds.air.task==0 && feeds.air.due==now+120000
+        assert feeds.bus.task==0 && feeds.bus.due==now+120000
+        assert feeds.sky.task==0 && feeds.sky.due==now+150000
+        assert live.reports==0 && live.feed.stamp==0 && sky.at==0
+    }
+}
+
+@target(os: "macos")
+test "Mac feed native chunks publish once and preserve good data across transport errors" {
+    provide {Cocoa,MacFeedNet,MacFeedChecks,std.sys.Host} {
+        let pool=Cocoa.new(Cocoa.pool())
+        defer Cocoa.drain(pool)
+        let feeds=MacFeeds{session:mac_feed_open()}
+        defer mac_feed_close(mut feeds)
+        assert feeds.session!=0
+        let session=MacObject{raw:feeds.session}
+        let live=Observations{reports:1}
+        let sky=Conditions{}
+        let rtc=empty_rtc()
+        let now=1798361742500i64
+        for i in 0i32..2 {
+            // Test a complete JSON body even when a late error makes
+            // that valid-looking prefix unusable. Never resume the task.
+            feeds.air.task=mac_feed_task(session,.Air)
+            feeds.air.deadline=now+10000
+            assert feeds.air.task!=0
+            let task=MacObject{raw:feeds.air.task}
+            let sample=if i==0 {test_air_packet()} else {test_air_packet().replace("1742500","1743500")}
+            let raw=std.bytes.of_str(sample)
+            let first=MacFeedNet.empty(MacFeedNet.buffers())
+            let second=MacFeedNet.empty(MacFeedNet.buffers())
+            MacFeedChecks.append_bytes(first,raw[..9],9)
+            MacFeedChecks.append_bytes(second,raw[9..],raw.len()-9)
+            mac_feed_chunk(task,first,200,-1)
+            mac_feed_chunk(task,second,200,-1)
+            mac_feed_number(task,c"mwFeedDone",if i==0 {200} else {0})
+            mac_feed_step(mut feeds.air,.Air,session,mut live,mut sky,now,rtc)
+            assert feeds.air.task==0 && feeds.air.deadline==0
+            assert feeds.air.status==if i==0 {200i64} else {0i64}
+            assert feeds.air.due==now+if i==0 {5000i64} else {120000i64}
+            assert live.reports==2 && live.flights.stamp==now
+        }
+    }
+}
