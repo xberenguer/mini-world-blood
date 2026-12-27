@@ -1,0 +1,89 @@
+namespace projector
+
+// Compute the surveyed positions only when a compatible map is loaded.
+fn north_lines()->Vec<NorthLine> {
+    let lines=Vec.with_capacity<NorthLine>(NORTH_STREAMS)
+    for id in 0i32..NORTH_ROADS {
+        let lanes=if id<3 {2i32} else {1}
+        for track in 0i32..lanes {
+            let line=north_line(id)
+            line.track=track
+            // Two through lanes are represented on Main and Fourth.
+            // Shift on the ground, before projecting at the oblique angle.
+            if lanes==2 {
+                let offset=if track==0 {-1.75} else {1.75}
+                for k in 0u64..line.road.size {
+                    line.road.path[k].x+=line.road.path[k].nx*offset
+                    line.road.path[k].y+=line.road.path[k].ny*offset
+                }
+            }
+            lines.push(line)
+        }
+    }
+    lines
+}
+
+fn north_aspect(phase:i32)->u32 {
+    if phase<NORTH_GREEN {0x44ffad} else if phase<NORTH_GREEN+4000 {0xffbf30} else {0xff3231}
+}
+
+fn north_traffic(mut view:[u32],mut marks:[u64],map:South,pan:Pan,selected:i64,motion:i64,t:VegasTime)->i32 {
+    if !pan.north || pan.y> -1080 || pan.x>550 || view.len()!=1280*832 {return 0}
+    let .Some(n)=map.north else {return 0}
+    let .Some(cover)=n.cover else {return 0}
+    let .Some(lines)=n.roads else {return 0}
+    if cover.len()!=NORTH_BAND || lines.len()!=NORTH_STREAMS {return 0}
+    let clock=south_clock(motion,(0,0))
+    let day=std.num.clamp(t.daylight,0,256)
+    let signal=(motion%96000).to_i32()
+    let left=pan.x.to_f64()*0.5-4.0
+    let top=pan.y.to_f64()*0.5-4.0
+    let cars=[SouthCar{};256]
+    let bands=[SouthBand{};16]
+    let total=0i32
+    for id in 0u64..lines.len() {
+        let road=lines[id].road
+        if !south_in_frame(road,pan) {continue}
+        let plan=north_diversion(road.id,lines[id].track,selected)
+        if plan.strength!=0 {north_barriers(mut view,mut marks,pan,road,plan,cover,day)}
+        let demand=north_demand(lines[id],clock)
+        let count=north_lane(mut cars,lines[id],motion,demand)
+        let segment=road.size-2
+        for j in 0u64..count {
+            let car=cars[j]
+            let p=south_lane_point(road,car.metres,0.0,mut segment)
+            let route=256i32
+            if plan.strength!=0 {
+                let access=north_access(road,plan,car.metres,p)
+                if access.1==0 {continue}
+                p=access.0
+                route=access.1
+            }
+            if p.x<left || p.y<top || p.x>left+1288.0 || p.y>top+840.0 {continue}
+            let metre=car.metres.to_i32()
+            let exposed=south_bands(mut bands,road,0,metre)
+            if exposed<0 {continue}
+            let edge=std.num.min(metre,road.length-metre)
+            let fade=if edge>=16 {256i32} else {lamp_fade(edge,16)}
+            if fade<=0 {continue}
+            if road_car_pixels(mut view,pan,p,car,day,fade*route/256,bands[..exposed.to_u64()],cover) {
+                total+=1
+                region_mark(mut marks,p.x.to_i32()-pan.x/2,p.y.to_i32()-pan.y/2,5)
+            }
+        }
+        // Place a single curb indication outside the rightmost lane.
+        if lines[id].track+1!=lines[id].count.lanes {continue}
+        for j in 0u64..lines[id].stops {
+            let g=lines[id].gates[j]
+            if south_sight(road,0,g.metre)==0 {continue}
+            let curb=4.25
+            let p=south_point(road,g.metre.to_f64(),curb)
+            if p.x<left || p.y<top || p.x>left+1288.0 || p.y>top+840.0 {continue}
+            let closed=road.id!=32 && plan.closed && g.metre>=plan.first && g.metre<=plan.last
+            let hue=if closed {0xff3231u32} else {north_aspect(north_signal_phase(signal,g,0))}
+            region_mark(mut marks,p.x.to_i32()-pan.x/2,p.y.to_i32()-pan.y/2,4)
+            road_lamp(mut view,pan,p,hue,290-day/3,cover)
+        }
+    }
+    total
+}

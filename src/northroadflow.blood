@@ -1,0 +1,92 @@
+namespace projector
+
+// Downtown uses the same illustrative 96-second clock as the Strip.
+// Through traffic has 47 seconds of green, four seconds of amber and
+// nine seconds to clear before the next crossing interval.
+const NORTH_CYCLE:i32=96000
+const NORTH_GREEN:i32=47000
+
+@inline
+@overflow(wrap)
+fn north_signal_phase(clock:i32,g:SouthGate,delay:i32)->i32 {
+    let phase=(clock+delay-g.start)%NORTH_CYCLE
+    if phase<0 {phase+=NORTH_CYCLE}
+    phase
+}
+
+@inline
+@overflow(wrap)
+fn north_release(clock:i32,g:SouthGate,arrival:i32,prior:SignalStop,space:i32,limit:i32,gap:i32,speed:i32)->SignalStop {
+    let ready=std.num.max(space,std.num.max(arrival,prior.crossing+SOUTH_HEADWAY))
+    let phase=north_signal_phase(clock,g,ready)
+    let launch=if phase<NORTH_GREEN {ready} else {ready+NORTH_CYCLE-phase}
+    arterial_stop(launch,arrival,prior,limit,gap,speed)
+}
+
+// Reconstruct the queue directly from the motion clock. Stop lines,
+// downstream storage and all acceleration decisions are independent of
+// the pan and of how many frames were displayed before a seek. The
+// longest surveyed approach has 17 signals and a horizon below one hour.
+@overflow(wrap)
+fn north_lane(mut cars:[SouthCar],line:NorthLine,motion:i64,demand:SouthDemand)->u64 {
+    let road=line.road
+    if road.lanes!=1 || line.stops==0 || line.stops>32 || road.speed<=0 || road.slot<7500 {return 0}
+    let speed=road.speed
+    let duration=south_duration(road.length,speed)
+    let gap=10700000/speed
+    let span=(line.stops.to_i32()+2)*NORTH_CYCLE
+    let horizon=duration+span+road.slot
+    let clock=(motion%96000).to_i32()
+    let approach=[0i32;32]
+    let storage=[16i32;32]
+    let previous=[SignalStop{crossing: -4000000};32]
+    let space=[-4000000i32;512]
+    for i in 0u64..line.stops {
+        approach[i]=south_duration(line.gates[i].metre-3,speed)
+        if i!=0 {
+            let block=line.gates[i].metre-line.gates[i-1].metre
+            // Reserve the first 32 m for the intersection and both
+            // crosswalks. Sixteen spaces fit an entire dispatch wave.
+            storage[i]=std.num.clamp((block-32)*10/107,1,16)
+        }
+    }
+    let ordinal=0i32
+    let front=duration+2*span+60000
+    let pedal=0i32
+    let stream=400+road.id*4+line.track
+    let slot=road.slot.to_i64()
+    let epoch=motion+86400000-auto_seed(4197,stream).to_i64()%slot
+    let last=epoch/slot
+    let first=last-(horizon/road.slot+2).to_i64()
+    let count=0u64
+    for ticket in first..=last {
+        let random=auto_seed(ticket,stream)
+        let age=(epoch-ticket*slot).to_i32()-random%(road.slot/3)
+        if age<0 || age>horizon || random/100>=south_chance(demand,age) {continue}
+        let travel=age
+        let delay=0i32
+        let brake=0i32
+        for i in 0u64..line.stops {
+            let arrival=approach[i]+delay-age
+            let open=if i+1<line.stops && storage[i+1]<16 {
+                space[(i+1)*16+(ordinal%storage[i+1]).to_u64()]
+            } else {-4000000i32}
+            let stop=north_release(clock,line.gates[i],arrival,previous[i],open,storage[i]-1,gap,speed)
+            if storage[i]<16 {space[i*16+(ordinal%storage[i]).to_u64()]=stop.crossing}
+            previous[i]=stop
+            travel-=stop.lost
+            delay+=stop.crossing-arrival
+            brake=std.num.max(brake,stop.brake)
+        }
+        ordinal+=1
+        let safe=follow_gap(travel,brake,front-gap,pedal)
+        front=safe.0
+        pedal=safe.1
+        if front<0 || front>=duration {continue}
+        if count>=cars.len() {break}
+        cars[count]=SouthCar{ticket:ticket,metres:front.to_f64()*speed.to_f64()/1000000.0,
+            paint:auto_seed(ticket,stream+159)/100,brake:pedal}
+        count+=1
+    }
+    count
+}

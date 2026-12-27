@@ -1,0 +1,95 @@
+namespace projector
+
+// City of Las Vegas street notice for the December 31, 2026 Fremont
+// countdown. Pacific 17:00 until 04:00 the next morning. The Strip
+// diversion has different hours. See docs/NORTHROADS.md and source map.
+const FREMONT_CLOSED:i64=1798765200000
+const FREMONT_REOPEN:i64=1798804800000
+
+@derive(Copy)
+struct NorthDiversion {
+    // Street entrances and the shorter marked barricade section, metres.
+    approach:i32=0,returning:i32=0,first:i32=0,last:i32=0
+    out:i32=1,into:i32=1,closed:bool=false,strength:i32=0
+}
+
+fn north_diversion(road:i32,track:i32,now:i64)->NorthDiversion {
+    if now<=FREMONT_CLOSED-8192 || now>=FREMONT_REOPEN+8192 {return NorthDiversion{}}
+    let plan=match road {
+        // Main retains a northbound through lane and both southbound
+        // lanes. Only the east curb lane diverts at Carson Avenue.
+        32=>if track==1 {NorthDiversion{approach:2538,returning:2837,first:2652,last:2709}}
+            else {NorthDiversion{}},
+        // Fourth is a northbound one-way street. One turn each way.
+        34=>if track==0 {NorthDiversion{approach:1798,returning:2086,first:1918,last:1967,out: -1,into: -1}}
+            else {NorthDiversion{approach:1792,returning:2094,first:1918,last:1967}},
+        // Casino Center closes from Carson to Ogden in both directions.
+        35=>NorthDiversion{approach:1274,returning:1575,first:1291,last:1558},
+        36=>NorthDiversion{approach:120,returning:416,first:138,last:405,into: -1},
+        _=>NorthDiversion{}
+    }
+    if plan.first==0 {return plan}
+    plan.closed=now>=FREMONT_CLOSED && now<FREMONT_REOPEN
+    // Clear the affected cars before closing, then restore traffic only
+    // after reopening. Hold and release both use the selected calendar.
+    plan.strength=if now<FREMONT_CLOSED {256-((FREMONT_CLOSED-now)/32).to_i32()}
+        else if now>=FREMONT_REOPEN {256-((now-FREMONT_REOPEN)/32).to_i32()} else {256}
+    plan
+}
+
+// The city specifies the affected streets. The turns are an illustration
+// of access to the open blocks, not official detour instructions.
+// A quadratic turn has continuous position and tangent at both ends.
+// Apply lateral distance in metres using the surveyed road normal.
+// The upper end enters from a side street, reversing the same geometry.
+fn north_corner(road:SouthRoad,station:f64,centre:i32,side:i32,sign:i32)->RoadPoint {
+    let direction=sign.to_f64()
+    let start=centre.to_f64()-direction*10.0
+    let metres=std.f64.max(0.0,direction*(station-start))
+    let u=std.f64.min(1.0,metres/20.0)
+    let forward=start+direction*10.0*u*(2.0-u)
+    let across=side.to_f64()*(10.0*u*u+std.f64.max(0.0,metres-20.0))
+    let p=south_point(road,forward,0.0)
+    let a=south_point(road,centre.to_f64(),0.0)
+    let b=south_point(road,centre.to_f64(),1.0)
+    let rx=b.x-a.x
+    let ry=b.y-a.y
+    let along=(1.0-u)*0.3
+    let turn=u*direction*side.to_f64()
+    let dx=along*p.dx+rx*turn
+    let dy=along*p.dy+ry*turn
+    let scale=std.f64.max(0.001,std.f64.sqrt(dx*dx+dy*dy))
+    RoadPoint{x:p.x+across*rx,y:p.y+across*ry,dx:dx/scale,dy:dy/scale}
+}
+
+fn north_access(road:SouthRoad,plan:NorthDiversion,station:f64,straight:RoadPoint)->(RoadPoint,i32) {
+    let a=station-plan.approach.to_f64()
+    let b=plan.returning.to_f64()-station
+    let along=std.f64.min(a,b)
+    if along<= -10.0 {return (straight,256)}
+    // Switch at zero brightness. Avoid sliding a vehicle diagonally
+    // across the block, or popping it into the new lane at the boundary.
+    // Before the turn the two paths coincide and remain fully lit.
+    if plan.strength<=128 {
+        let distance=std.num.clamp(((along+10.0)*32.0).to_i32(),0,256)
+        return (straight,256-distance*plan.strength/128)
+    }
+    if along>=46.0 {return (straight,0)}
+    let split=std.num.clamp(((along+10.0)*32.0).to_i32(),0,256)
+    let show=256-split*(256-plan.strength)/128
+    let alpha=lamp_fade((46.0-along).to_i32(),18)*show/256
+    if a<b {(north_corner(road,station,plan.approach,plan.out,1),alpha)}
+    else {(north_corner(road,station,plan.returning,plan.into,-1),alpha)}
+}
+
+// Two steady amber lamps per closed approach. Do not illuminate the
+// roof of the canopy when a closure sits behind it.
+fn north_barriers(mut view:[u32],mut marks:[u64],pan:Pan,road:SouthRoad,plan:NorthDiversion,
+        cover:[u8],day:i32) {
+    if plan.strength==0 {return}
+    for station in [plan.first,plan.last] {
+        let p=south_point(road,station.to_f64(),0.0)
+        region_mark(mut marks,p.x.to_i32()-pan.x/2,p.y.to_i32()-pan.y/2,4)
+        road_lamp(mut view,pan,p,0xffaa24,(215-day/6)*plan.strength/256,cover)
+    }
+}

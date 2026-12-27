@@ -1,0 +1,226 @@
+namespace projector
+
+test "Downtown roads keep their surveyed endpoints, mapped controls and underpasses" {
+    let lines=north_lines()
+    assert lines.len()==NORTH_STREAMS
+    let lengths=[4516i32,2701,2299,2070,1696]
+    let total=0u64
+    for id in 0u64..NORTH_STREAMS {
+        let line=lines[id]
+        let r=line.road
+        assert r.id>=32 && r.id<=36 && r.length==lengths[(r.id-32).to_u64()]
+        assert r.lanes==1 && line.track<line.count.lanes
+        assert r.path[0].metre==0 && r.path[r.size-1].metre==r.length
+        assert r.size<=80 && line.stops<=32
+        assert south_duration(r.length,r.speed)+(line.stops.to_i32()+2)*NORTH_CYCLE+r.slot<3600000
+        for i in 0u64..r.size {
+            let p=r.path[i]
+            if i>0 {assert p.metre>r.path[i-1].metre}
+            assert p.x> -857.0 && p.x<266.0 && p.y> -1656.0 && p.y< -547.0
+        }
+        for j in 0u64..r.covers {
+            let deck=r.decks[j]
+            assert deck.first>0 && deck.last>deck.first && deck.last<r.length
+            assert south_sight(r,0,deck.first)==0 && south_sight(r,0,deck.last)==0
+        }
+        for j in 0u64..line.stops {
+            let g=line.gates[j]
+            assert g.metre>0 && g.metre<r.length && g.start>=0 && g.start<NORTH_CYCLE
+            if j>0 {assert g.metre-line.gates[j-1].metre>=95}
+            if line.track==0 {total+=1}
+        }
+        if line.track==1 {
+            let left=lines[id-1].road
+            assert left.id==r.id && left.size==r.size
+            for k in 0u64..left.size {
+                let a=left.path[k]
+                let b=r.path[k]
+                assert a.metre==b.metre
+                assert std.f64.abs((b.x-a.x)-3.5*b.nx)<0.000001
+                assert std.f64.abs((b.y-a.y)-3.5*b.ny)<0.000001
+            }
+        }
+    }
+    assert total==61
+    // Pair controls at Ogden, Fremont and Carson on both two-way roads.
+    for i in 0u64..3 {
+        assert lines[0].gates[13-i].start==lines[2].gates[3+i].start
+        assert lines[6].gates[10-i].start==lines[7].gates[i].start
+    }
+}
+
+test "Downtown directed counts retain the station totals and both clock changes" {
+    let sums=[44870i32,56202,63359,19447,39074]
+    let volumes=[14000i32,14000,8750,7850,7850]
+    for i in 0u64..5 {
+        let line=north_line(i.to_i32())
+        let sum=0i32
+        let expected=0i64
+        for j in 0u64..168 {
+            sum+=line.count.hourly[j]
+            let t=VegasTime{weekday:(j/24).to_i32(),hour:(j%24).to_i32()}
+            let rate=north_rate(line,t)
+            assert rate>0 && rate<10000
+            expected+=rate.to_i64()*line.count.lanes.to_i64()*360
+        }
+        assert sum==sums[i] && line.count.daily==volumes[i]
+        assert line.count.week==if i<2 {101072} else if i==2 {63359} else {58521}
+        let volume=sum.to_i64()*line.count.daily.to_i64()*7/line.count.week.to_i64()
+        let dispatch=expected/line.road.slot.to_i64()
+        assert dispatch>=volume-4 && dispatch<=volume+4
+        for stamp in [1772964000000i64,1793523600000,1798358400000] {
+            let at=south_clock(stamp,(0,0))
+            if stamp==1772964000000 {assert at.current.hour==1 && at.after.hour==3}
+            if stamp==1793523600000 {assert at.current.hour==1 && at.after.hour==1 && at.current.offset!=at.after.offset}
+            if stamp==1798358400000 {assert at.current.weekday==6 && at.after.weekday==0}
+            let ticket=stamp-37291
+            let start=south_chance(north_demand(line,south_clock(ticket,(0,0))),0)
+            for dt in [0i32,1799999,1800000,1800001,2010000] {
+                let now=stamp+dt.to_i64()
+                assert south_chance(north_demand(line,south_clock(now,(0,0))),(now-ticket).to_i32())==start
+            }
+        }
+    }
+    let fourth=north_count(2)
+    assert fourth.hourly[86]==543 && fourth.hourly[87]==530
+}
+
+test "Downtown queues do not teleport, enter on red or collapse into the preceding vehicle" {
+    let was=[SouthCar{};256]
+    let now=[SouthCar{};256]
+    let lines=north_lines()
+    let crossing=0i32
+    let stopped=0i32
+    for line in lines {
+        let road=line.road
+        let advance=road.speed.to_f64()*0.00025+0.04
+        let count=0u64
+        let demand=SouthDemand{before:10000,current:10000,after:10000,elapsed:0}
+        for j in 0i64..=384 {
+            let ms=1798505779334+j*250
+            let n=north_lane(mut now,line,ms,demand)
+            assert n>0 && n<128
+            let k=0u64
+            for i in 0u64..n {
+                let a=now[i]
+                if i>0 {
+                    assert now[i-1].ticket<a.ticket && now[i-1].metres-a.metres>10.68
+                }
+                if j==0 {continue}
+                while k<count && was[k].ticket<a.ticket {
+                    assert was[k].metres>=road.length.to_f64()-advance
+                    k+=1
+                }
+                if k>=count || was[k].ticket!=a.ticket {assert a.metres<=advance;continue}
+                let b=was[k]
+                assert a.paint==b.paint && a.metres>=b.metres && a.metres<=b.metres+advance
+                if a.metres==b.metres && a.brake>0 {stopped+=1}
+                k+=1
+                for g in line.gates[..line.stops] {
+                    let station=g.metre.to_f64()
+                    if b.metres<station && a.metres>=station {
+                        assert north_signal_phase((ms%96000).to_i32(),g,0)<51000
+                        crossing+=1
+                    }
+                }
+            }
+            let _=std.slice.copy_from(mut was[..n],now[..n])
+            count=n
+        }
+    }
+    assert crossing>400 && stopped>1000
+}
+
+test "Downtown access follows the December 2026 street notice, including the open Main lanes" {
+    let start=vegas_date(FREMONT_CLOSED)
+    let end=vegas_date(FREMONT_REOPEN)
+    assert start.year==2026 && start.month==12 && start.day==31 && start.hour==17 && start.minute==0
+    assert end.year==2027 && end.month==1 && end.day==1 && end.hour==4 && end.minute==0
+    let lines=north_lines()
+    let diverted=0i32
+    for line in lines {
+        let r=line.road
+        let active=north_diversion(r.id,line.track,FREMONT_CLOSED)
+        let affected=r.id>=34 || (r.id==32 && line.track==1)
+        assert active.closed==affected
+        assert !north_diversion(r.id,line.track,FREMONT_CLOSED-1).closed
+        assert !north_diversion(r.id,line.track,FREMONT_REOPEN).closed
+        assert north_diversion(r.id,line.track,FREMONT_REOPEN-1).closed==affected
+        assert north_diversion(r.id,line.track,FREMONT_CLOSED-8192).strength==0
+        assert north_diversion(r.id,line.track,FREMONT_REOPEN+8192).strength==0
+        assert north_diversion(r.id,line.track,FREMONT_CLOSED+31536000000).strength==0
+        if !affected {assert active.strength==0;continue}
+        diverted+=1
+        assert active.approach<active.first && active.last<active.returning && active.returning<r.length
+        let mid=(active.approach+active.returning).to_f64()*0.5
+        let p=south_point(r,mid,0.0)
+        assert north_access(r,active,mid,p).1==0
+        for shift in [-8192i64,-4096,0,4096,8192] {
+            let closing=north_diversion(r.id,line.track,FREMONT_CLOSED+shift)
+            let opening=north_diversion(r.id,line.track,FREMONT_REOPEN-shift)
+            assert closing.strength==opening.strength
+            if shift== -4096 {assert north_access(r,closing,mid,p).1==0}
+        }
+        for sign in [1i32,-1] {
+            let centre=if sign==1 {active.approach} else {active.returning}
+            let last=south_point(r,(centre-10*sign).to_f64(),0.0)
+            let strength=256i32
+            for step in 0i32..224 {
+                let station=centre.to_f64()+sign.to_f64()*(step.to_f64()*0.25-10.0)
+                let turn=north_access(r,active,station,south_point(r,station,0.0))
+                let q=turn.0
+                let dx=q.x-last.x
+                let dy=q.y-last.y
+                assert dx*dx+dy*dy<0.02
+                assert std.f64.abs(q.dx*q.dx+q.dy*q.dy-1.0)<0.000001
+                assert turn.1>=0 && turn.1<=strength
+                strength=turn.1
+                last=q
+            }
+            assert strength==0
+        }
+    }
+    assert diverted==5
+}
+
+test "Downtown headlights, stop lamps and barriers respect roofs and mark every changed group" {
+    let map=no_extension()
+    let view=Vec.filled(1280*832,0x160d11u32)
+    let marks=[0u64;832]
+    let now=FREMONT_CLOSED+16341135
+    let t=vegas_date(now)
+    let pan=north_pan(-1541,-3213)
+    assert north_traffic(mut view,mut marks,map,pan,now,now,t)==0
+    // An old map should still draw without a mask or traffic.
+    let n=North{light:Vec.filled(0,0u32),dark:Vec.filled(0,0u32)}
+    map.north=.Some(n)
+    assert north_traffic(mut view,mut marks,map,pan,now,now,t)==0
+    let mask=Vec.filled(NORTH_BAND,0u8)
+    // Several narrow roofs in a staggered pattern. Include the
+    // vehicle cells, lights and their neighbouring half samples.
+    for y in 0u64..832 {
+        for x in 0u64..1280 {
+            let v=(pan.y/2-NORTH_TOP).to_u64()+y
+            let u=(pan.x/2-NORTH_LEFT).to_u64()+x
+            if (x+2*y)%17==0 {mask[v*4224+u]=4}
+        }
+    }
+    let with_roads=North{light:Vec.filled(0,0u32),dark:Vec.filled(0,0u32),
+        cover:.Some(mask),roads:.Some(north_lines())}
+    map.north=.Some(with_roads)
+    let .Some(city)=map.north else {assert false;return}
+    let .Some(roofs)=city.cover else {assert false;return}
+    let count=north_traffic(mut view,mut marks,map,pan,now,now,t)
+    assert count>20
+    let dots=0i32
+    for y in 0u64..832 {
+        for x in 0u64..1280 {
+            if view[1280*y+x]==0x160d11 {continue}
+            let bit=1u64<<(x/20)
+            assert marks[y]&bit!=0
+            assert north_ground_open(roofs,2*x.to_i32()+pan.x,2*y.to_i32()+pan.y)
+            dots+=1
+        }
+    }
+    assert dots>300
+}
