@@ -1,0 +1,59 @@
+namespace projector
+
+// The two strips are supersampled separately. Keep a halo wider than
+// the largest roof projection, then discard it on all four edges.
+fn valley_rgb(mut raw:[u8],dest:u64,color:[u32]) {
+    for i in 0u64..color.len() {
+        let at=dest+i*3
+        raw[at]=color[i].to_u8()
+        raw[at+1]=(color[i]>>8).to_u8()
+        raw[at+2]=(color[i]>>16).to_u8()
+    }
+}
+
+fn valley_band(mut raw:[u8],data:Survey,east:bool) {
+    let width=if east {VALLEY_EAST} else {VALLEY_W}
+    let height=if east {NORTH_ROWS+MAP_H} else {VALLEY_SOUTH}
+    let left=(if east {MAP_RIGHT} else {NORTH_LEFT})-128
+    let top=(if east {NORTH_TOP} else {MAP_H})-128
+    let cols=width+256
+    let rows=height+256
+    let sheet=survey_cut(data,left,top,cols,rows)
+    let field=terrain_sheet(cols,rows)
+    draw_blocks(mut field,sheet)
+    streetscape(mut field,sheet)
+    map_shadows(mut field)
+    let light=Vec.filled((cols*rows).to_u64(),0u32)
+    let dark=Vec.filled(light.len(),0u32)
+    map_project(mut light,mut dark,field,sheet)
+    survey_night(light,mut dark,cols,rows,left,top,[],true)
+    let base=if east {0u64} else {VALLEY_BAND}
+    for y in 0u64..height.to_u64() {
+        let start=(y+128)*cols.to_u64()+128
+        let end=start+width.to_u64()
+        let dest=32+3*(base+y*width.to_u64())
+        valley_rgb(mut raw,dest,light[start..end])
+        valley_rgb(mut raw,dest+3*VALLEY_SIZE,dark[start..end])
+    }
+}
+
+fn prepare_valley()->i32 needs {std.sys.Fs,std.sys.Stdio} {
+    let data=survey()
+    data.valley=true
+    if !read_survey(mut data) || data.timestamp>4102444800 {return 3}
+    let raw=Vec.filled(VALLEY_FILE,0u8)
+    let header=[0x454c574du32,1,VALLEY_EAST.to_u32(),(NORTH_ROWS+MAP_H).to_u32(),
+        VALLEY_W.to_u32(),VALLEY_SOUTH.to_u32(),data.timestamp.to_u32(),0]
+    for i in 0u64..header.len() {std.bytes.store_u32_le_slice(mut raw,4*i,header[i])}
+    valley_band(mut raw,data,true)
+    valley_band(mut raw,data,false)
+    let crc=std.hash.crc32c(raw[..VALLEY_FILE-4])
+    std.bytes.store_u32_le_slice(mut raw,VALLEY_FILE-4,crc)
+    if !valley_valid(raw) {return 3}
+    if !write_map_cache("valley.bin",VALLEY_FILE,raw) {
+        std.sys.Stdio.eprintln("Cannot create valley.bin or existing map differs. Check a new survey in a separate directory.")
+        return 3
+    }
+    std.sys.Stdio.eprintln("Prepared valley.bin · ${VALLEY_SIZE} new samples · ${VALLEY_W} × ${VALLEY_H} total with north and south")
+    0
+}

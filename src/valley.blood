@@ -1,0 +1,52 @@
+namespace projector
+
+// Two disjoint strips of the same survey grid. East spans every row
+// in the previous release. The new bottom band includes both corners.
+const VALLEY_EAST:i32=1536
+const VALLEY_SOUTH:i32=1664
+const VALLEY_W:i32=NORTH_COLS+VALLEY_EAST
+const VALLEY_H:i32=NORTH_ROWS+MAP_H+VALLEY_SOUTH
+const VALLEY_RIGHT:i32=MAP_RIGHT+VALLEY_EAST
+const VALLEY_BASE:i32=MAP_H+VALLEY_SOUTH
+const VALLEY_BAND:u64=1536*3200
+const VALLEY_SIZE:u64=VALLEY_BAND+5760*1664
+const VALLEY_FILE:u64=36+6*VALLEY_SIZE
+const PAN_FAR_EAST:i32=2*(VALLEY_RIGHT-1280)
+const PAN_FAR_SOUTH:i32=2*(VALLEY_BASE-832)
+
+fn valley_node(pt:MapPin)->bool {
+    // Keep a generous halo for complete ways near the three joins.
+    pt.x>=NORTH_LEFT.to_f64()-480.0 && pt.x<VALLEY_RIGHT.to_f64()+480.0 &&
+        pt.y>=NORTH_TOP.to_f64()-480.0 && pt.y<VALLEY_BASE.to_f64()+480.0 &&
+        (pt.x>=MAP_RIGHT.to_f64()-480.0 || pt.y>=MAP_H.to_f64()-480.0)
+}
+
+// MWLE v1 stores two little-endian RGB24 exposures. Keep the verified
+// input as-is. The high byte of each former u32 would add 27.7 MiB.
+struct Valley {bytes:Vec<u8>}
+
+fn valley_header(raw:[u8])->bool {
+    if raw.len()<32 || std.bytes.load_u32_le(raw,0)!=0x454c574d ||
+        std.bytes.load_u32_le(raw,4)!=1 || std.bytes.load_u32_le(raw,8)!=VALLEY_EAST.to_u32() ||
+        std.bytes.load_u32_le(raw,12)!=(MAP_H+NORTH_ROWS).to_u32() ||
+        std.bytes.load_u32_le(raw,16)!=VALLEY_W.to_u32() ||
+        std.bytes.load_u32_le(raw,20)!=VALLEY_SOUTH.to_u32() {return false}
+    let stamp=std.bytes.load_u64_le(raw,24)
+    stamp>0 && stamp<=4102444800
+}
+
+fn valley_valid(raw:[u8])->bool {
+    raw.len()==VALLEY_FILE && valley_header(raw) &&
+        std.bytes.load_u32_le(raw,VALLEY_FILE-4)==std.hash.crc32c(raw[..VALLEY_FILE-4])
+}
+
+fn valley_load()->Option<Valley> needs {std.sys.Fs,std.sys.Stdio} {
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("valley.bin",VALLEY_FILE)?}
+        catch {std.sys.IoError {..}=>return Option.None}
+    if !valley_valid(bytes.view_of()) {
+        std.sys.Stdio.eprintln("Ignoring incomplete valley.bin · run --valley-prepare to rebuild")
+        return Option.None
+    }
+    std.sys.Stdio.eprintln("East and south valley · © OpenStreetMap contributors · https://www.openstreetmap.org/copyright")
+    Option.Some(Valley{bytes:std.bytes.Bytes.into_vec(move bytes)})
+}
