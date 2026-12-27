@@ -37,13 +37,13 @@ Run `./projector --city-weather` on either platform to add [live observations](D
 
 ### macOS
 
-Run `./projector --city` or just `./projector` for a resizable, offline window. The full 2560 × 1664 raster fits inside the window at its original aspect ratio. Click or drag near any edge to pan. Vertical travel requires the optional map. Tap ← or → for one minute earlier or later. Hold either arrow to scroll through the last 24 hours. Press **L** for live time or **Esc**, **⌘W** or **⌘Q** to quit. Restarting restores the current clock and centered view.
+Run `./projector --city` or just `./projector` for a resizable, offline window. The full 2560 × 1664 raster fits inside the window at its original aspect ratio. Tap near an edge to move one step, hold to keep moving or drag to position the view. Vertical travel requires the optional map. Tap ← or → for one minute earlier or later. Hold either arrow to scroll through the last 24 hours. Press **L** for live time or **Esc**, **⌘W** or **⌘Q** to quit. Restarting restores the current clock and centered view.
 
 `./projector --desktop` opens a click-through window behind the desktop icons. With the extended map, `--desktop-tour` moves between districts offline. Use `--desktop-live` for the same tour with observations. The **LV** menu changes district, moves time by an hour, resets to now or switches the live feeds on and off. It shows feed status and source credits. Choose **LV → Quit Mini World** in the menu bar to remove it. The app never changes the wallpaper, installs a login item or saves settings. The window targets 60 updates per second and desktop mode targets 30. Both suspend drawing while hidden or fully covered.
 
 ### Linux
 
-Run `./projector --city` offline or `./projector --city-weather` for [optional live data](DATA.md). The wallpaper needs Wayland layer shell and defaults to `eDP-1` at 2560 × 1664. Set `MINI_WORLD_OUTPUT` to another connector name if needed. Click or drag within 200 pixels of an exposed edge to pan. Corners move diagonally when the map extends in both directions.
+Run `./projector --city` offline or `./projector --city-weather` for [optional live data](DATA.md). The wallpaper needs Wayland layer shell and defaults to `eDP-1` at 2560 × 1664. Set `MINI_WORLD_OUTPUT` to another connector name if needed. Within 200 pixels of an exposed edge, tap to move one step, hold to keep moving or drag to position the view. Corners move diagonally when the map extends in both directions.
 
 Once the clock is ready, it accepts `SIGUSR1` for one minute earlier, `SIGUSR2` for one minute later and `SIGWINCH` for live time. No global shortcuts are installed.
 
