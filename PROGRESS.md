@@ -2,6 +2,10 @@
 
 ## 27 December 2026
 
+### Helicopters
+
+[Reported rotorcraft](docs/AIRPORT.md#helicopters) use a short cabin, tail boom, rotor disc and compact shadow. A slow hover stays visible with fresh reports. The New Year update also includes the Plaza and four more Strip launches.
+
 ### North Strip Monorail
 
 Four-car trains move between SAHARA and the Convention Center and pause at Westgate. [Both guideways](docs/NORTH.md#monorail) follow mapped curves. The release also includes solar aircraft shadows and the faster shared character renderer.

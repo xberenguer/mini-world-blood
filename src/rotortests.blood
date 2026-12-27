@@ -1,0 +1,87 @@
+namespace projector
+
+test "Rotorcraft type, category and heading survive a hover and missing follow-up metadata" {
+    let a=airframe("EC30","A7")
+    let b=airframe("AS50","")
+    assert a.rotor && b.rotor && a.span==1069 && b.span==1069
+    assert a.length==1068 && b.length==1093 && a.quality==2
+    assert airframe("","A7").rotor && airframe("","A7").quality==1
+    assert !airframe("B738","A7").rotor && !airframe("","A3").rotor
+    let first=r#"{"now":1798361742500,"ac":[{"hex":"ffFACE","lat":36.115,"lon":-115.17,"alt_baro":2900,"gs":0,"true_heading":89,"t":"EC30","category":"A7","seen_pos":0.5}]}"#
+    let next=first.replace("1742500","1747500").replace("EC30","").replace("89","91")
+    let t=1798361742000i64
+    let pool=FlightPool{}
+    let out=[Plane{};4]
+    assert update_flights(mut pool,first,t+600)
+    assert update_flights(mut pool,next,t+5600)
+    assert flight_points(mut out,pool,t+13500)==1
+    let p=out[0]
+    assert p.model==a && p.opacity==256 && p.speed==0.0 && p.track==90.0
+    let map=Vec.filled(1280*832,0u32)
+    assert airborne(mut map,out,1,t,256)==1
+    let batch=[RampJet{};2]
+    let count=0u64
+    apron_mark(mut batch,mut count,p,0,0,.Reported,0,AircraftSun{})
+    assert count==1 && batch[0].style==.Strip
+    let fixed=p
+    fixed.model=airframe("B738","")
+    apron_mark(mut batch,mut count,fixed,0,0,.Reported,0,AircraftSun{})
+    assert count==1
+    assert flight_points(mut out,pool,t+19000)==0
+}
+
+test "Rotorcraft cabin, tail and blurred disc are much smaller than a passenger jet" {
+    let pix=Vec.filled(2560*1664,0x122033u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let count=0i32
+    for rotor in [true,false] {
+        let model=if rotor {airframe("AS50","A7")} else {airframe("B738","A3")}
+        let j=RampJet{x:640.0,y:416.0,style:.Reported,p:Plane{model:model,track:65.0,opacity:256,speed:62.0}}
+        let tiles=0u64
+        airframe_detail(mut pix,mut keys,mut tiles,j,256)
+        assert tiles!=0
+        let touched=0i32
+        for y in 785u64..880 {
+            for x in 1224u64..1336 {
+                let i=y*2560+x
+                if pix[i]==0x122033 {continue}
+                if rotor {assert x>=1272 && x<=1289 && y>=825 && y<=840}
+                touched+=1
+                pix[i]=0x122033
+            }
+        }
+        if rotor {assert touched>=20;count=touched}
+        else {assert touched>2*count}
+    }
+    assert rotor_silhouette(5.0,0.0)>0.0 && rotor_silhouette(-12.0,0.0)>0.0
+    assert rotor_silhouette(0.0,8.0)<0.0 && rotor_silhouette(0.0,11.0)<0.0
+}
+
+test "Rotorcraft paint marks the precise dirty groups at all screen edges" {
+    let base=0x341239u32
+    let pix=Vec.filled(2560*1664,base)
+    let keys=Vec.filled(patch_cells(),0u64)
+    for k in 0u64..4 {
+        let p=Plane{track:55.0*k.to_f64(),opacity:256,model:airframe("","A7"),ground:k%2==0}
+        let x=[0.0f64,1279.5,730.25,120.25][k]
+        let y=[30.25f64,615.75,0.0,831.5][k]
+        let j=RampJet{x:x,y:y,style:.Strip,p:p}
+        for cell in 0u64..512*238 {keys[cell]=1}
+        clear_damage(mut keys)
+        let tiles=0u64
+        airframe_detail(mut pix,mut keys,mut tiles,j,0)
+        let count=0i32
+        for i in 0u64..pix.len() {
+            if pix[i]==base {continue}
+            let row=(i/2560+1)/7
+            let col=i%2560/5
+            assert keys[row*512+col]==0
+            assert damaged(keys,row/17*16+col/32)
+            assert keys[patch_rows()+row]&(1u64<<(col/8))!=0
+            assert tiles&(1u64<<(row/34*8+col/64))!=0
+            count+=1
+            pix[i]=base
+        }
+        assert count>0 && count<120
+    }
+}
