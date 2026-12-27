@@ -2,6 +2,12 @@
 
 ## 27 December 2026
 
+### Northbound to Sahara
+
+[Las Vegas Boulevard traffic](docs/NORTHTRAFFIC.md) keeps its body, driver, lane and clock across the map boundary. A northbound queue clears the Sahara crossing on the same simulated 96-second cycle as the pedestrians. The southbound lane enters below that crossing. The local timetable also drives [boarding and exits at Paris and Park MGM](docs/RIDERS.md).
+
+The combined build passed 560 Linux and 542 portable tests. All 81 cached redraws matched new projections, including the instant the last row of the original Strip leaves the screen. Replaying two Saturday Deuce trips in half-second increments showed three riders waiting at each stop. One rider left the bus at Paris and two at Park MGM. These are simulated passenger counts.
+
 ### A continuous camera to Downtown
 
 [North Strip and Downtown](docs/NORTH.md) now work with the vehicle variants, the southern road updates and native gesture timestamps. Western I-15 bridge openings use the same half-sample rounding as the map. On the northern extract, the eight-level parking structure at SAHARA keeps its parking facade and the Convention Center can preserve separate wall and roof colors. Rebuild the northern cache in an empty working directory to see those two survey changes.
@@ -17,6 +23,12 @@ Eight chassis now support twelve additional finishes or equipment layouts. Look 
 At East Flamingo and Koval, walkers wait at two curbs, cross with parallel traffic and return eleven cycles later. The south walk gets more visitors, informed by a [Clark County study](https://www.clarkcountynv.gov/assets/documents/government/departments/public_works_department/240430-flamingo-koval-bridge-final-study.pdf#page=11). [North](https://www.openstreetmap.org/way/1436536639) and [south](https://www.openstreetmap.org/way/1436536640) crossing references © OpenStreetMap contributors. The 74 s cycle and pedestrian timings are modeled.
 
 Harrah’s south frontage has a violet ledge and an animated panel beside Carnaval Court. [Caesars](https://caesars.gcs-web.com/node/30911) and [Daktronics](https://www.daktronics.com/news/caesars-entertainment-partners-with-vision-sign-and-daktronics-for-multiple-las-vegas-marquee-renovations) describe the lighting. Three local color fields stand in for ads.
+
+### Waiting for the Deuce
+
+Watch northbound at Paris and southbound at Park MGM. With a local RTC timetable, [people gather on the curb](docs/RIDERS.md), wait for the coach to stop, board at the front and step away from the rear. A delayed coach keeps the line waiting. People stay off the bus when it skips their stop. The schedule and stop locations come from RTC. Group sizes, door locations and dwell are estimates.
+
+The next step is to survey a stop where a changing foreground can hide part of the platform. Check the passing coach and the waiting riders against the same obstruction before extending service there.
 
 ### Wynn podium and Linux frame delivery
 

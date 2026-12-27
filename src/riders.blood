@@ -1,0 +1,175 @@
+namespace projector
+
+// Right-hand curb of the illustrated coach. Reference the same station,
+// tangent and lane offset as draw_coach. See docs/RIDERS.md for the two
+// visible frontages and the registration to the local RTC timetable.
+priv fn rider_stop(park:bool)->i32 {if park {6} else {3}}
+
+// A corrected arrival can reach the timetable before its gliding coach
+// reaches the curb. Start boarding on the first stationary frame in
+// that case. Keep the planned departure and never reopen a closed door.
+// A seek has no previous coach and uses the original stop timing.
+priv fn rider_dock(mut bus:Coach,old:Coach,last:i64,now:i64) {
+    if bus.index!=rider_stop(bus.sb) || old.entry<=0 || old.trip!=bus.trip ||
+        old.sb!=bus.sb || bus.stop_at<=0 || bus.stop_at>last {return}
+    let y=coach_stop_y(bus.sb,bus.index.to_u64())*1000
+    let sign=if bus.sb {1i32} else {-1i32}
+    if bus.y*sign<y*sign {return}
+    let close=bus.stop_at+bus.doors.to_i64()
+    if old.index==bus.index && old.y*sign>=y*sign && old.stop_at>0 {
+        bus.stop_at=old.stop_at
+        bus.doors=if old.stop_at+old.doors.to_i64()<=last {old.doors}
+            else {std.num.clamp(close-old.stop_at,0i64,900000).to_i32()}
+    } else {
+        bus.stop_at=now
+        bus.doors=if bus.y==y && bus.wait>0 {std.num.clamp(close-now,0i64,900000).to_i32()} else {0}
+    }
+}
+
+priv fn rider_berth(park:bool)->RoadPoint {
+    let y=coach_stop_y(park,rider_stop(park).to_u64())
+    let road=strip_path()
+    for j in 1u64..road.len()/3 {
+        let k=j*3-3
+        if y>road[k+4] {continue}
+        let f=(y-road[k+1]).to_f64()/(road[k+4]-road[k+1]).to_f64()
+        if road[k+2]== -1 || vehicle_margin(road,k,f)<11.0 {break}
+        return lane_point(road,k,f,if park {1.0} else {-1.0},strip_coach_offset(),0.0)
+    }
+    RoadPoint{x:0.0,y:0.0,dx:0.0,dy:0.0,under:true}
+}
+
+// In source samples, progress zero is the vehicle side at the door.
+// Turn at 2.4 samples onto the parallel sidewalk. Passengers approaching
+// the front and leaving from the rear use opposite ends of the platform.
+priv fn rider_point(bus:RoadPoint,progress:f64,front:bool)->(f64,f64) {
+    let away=std.f64.max(0.0,progress-2.4)
+    let along=if front {3.2+away} else {-1.6-away}
+    let edge=1.5+std.f64.min(2.4,progress)
+    (bus.x+along*bus.dx-edge*bus.dy,bus.y+along*bus.dy+edge*bus.dx)
+}
+
+@derive(Copy)
+struct RiderCall {
+    seed:i32=0, entry:i32=0, age:i32=0, lead:i32=0, doors:i32=0,
+    boarding:i32=0, exiting:i32=0
+}
+
+// Prefer an occupied berth over an approaching coach. If two estimates
+// bunch, only the nearer arrival gets a line. Retain departing walkers
+// independently until they clear the frontage.
+priv fn rider_call(park:bool,bus:Coach,phase:i64)->RiderCall {
+    let j=rider_stop(park)
+    let current=bus.index==j
+    if bus.entry<=0 || bus.trip<=0 || bus.sb!=park ||
+        (!current && bus.next_stop!=j) || bus.next_at<=bus.stop_at {return RiderCall{}}
+    let at=if current {bus.stop_at} else {bus.next_at}
+    let delta=phase-at
+    if delta< -200000 || delta>bus.doors.to_i64()+40000 ||
+        (current && delta<0) || (!current && delta>=0) {return RiderCall{}}
+    let age=delta.to_i32()
+    if current {
+        let y=coach_stop_y(park,j.to_u64())*1000
+        let reached=if park {bus.y>=y} else {bus.y<=y}
+        // The smoother can still be catching up to a revised estimate.
+        // A wait at a light or behind a second coach cannot open doors.
+        if !reached || (age<bus.doors && (bus.y!=y || bus.wait<=0 || bus.crossing.signal!=0)) {
+            age= -1
+        }
+    }
+    let seed=auto_seed(bus.trip.to_i64(),if park {1378} else {1332})
+    let hour=vegas_date(at).hour
+    let busy=hour>=17 || hour==0
+    let n=if busy {2+seed%2} else if hour>=8 {1+seed%2} else {seed%2}
+    let m=if busy {1+seed/7%2} else if hour>=8 {1} else {seed/7%2}
+    let available=std.num.clamp(at-bus.stop_at-25000,0i64,180000)
+    RiderCall{seed:seed,entry:bus.entry,age:age,doors:bus.doors,
+        lead:std.num.min(available.to_i32(),145000+seed%30000),boarding:n,exiting:m}
+}
+
+// Use thousandths of a source sample. The curbside glyphs share the
+// double-decker's enlarged scale, then slow to the normal street scale.
+// Fade into the open door and at either distant end of the walkway.
+priv fn rider_walk(call:RiderCall,k:i32)->Walker {
+    let front=k<3
+    let d=0i32
+    let still=false
+    let step=0i32
+    if front {
+        if k>=call.boarding {return Walker{}}
+        let place=2400+3200*k
+        let start=650+960*k
+        d=place
+        if call.age<0 {
+            let early=std.num.max(0,-call.age-call.lead*(100-31*k)/100)
+            d+=early*47/100
+            still=early<=1
+            step=200000-early
+        } else if start+place+400<=call.doors {
+            step=std.num.max(0,call.age-start)
+            d-=step
+            still=step==0
+        } else {
+            // A very short reported stop may leave no time to board.
+            // Those still waiting turn away, the outside person first.
+            step=std.num.max(0,call.age-call.doors-8000+k*1100)
+            d+=step*47/100
+            still=step==0
+        }
+    } else {
+        if k-3>=call.exiting {return Walker{}}
+        let start=900+(k-3)*7300
+        if start+1100>call.doors || call.age<start {return Walker{}}
+        step=call.age-start
+        d=std.num.min(step,2400)+std.num.max(0,step-2400)*47/100
+    }
+    if d<=0 || d>=12000 {return Walker{}}
+    let shade=std.num.min(lamp_fade(d,880),lamp_fade(12000-d,1700))
+    Walker{tag:call.seed*5+k,step:step.to_i64(),still:still,progress:d.to_f64()/1000.0,
+        shade:shade*call.entry/256}
+}
+
+priv fn rider_platform(mut pix:[u32],mut prev:[u64],mut tiles:u64,pan:Pan,ms:i64,
+        t:VegasTime,phase:i64,fleet:[Coach],weight:i32) {
+    if fleet.len()==0 || weight<=0 {return}
+    for park in [false,true] {
+        let arrive=RiderCall{}
+        let depart=RiderCall{}
+        for bus in fleet {
+            let call=rider_call(park,bus,phase)
+            if call.entry<=0 {continue}
+            if call.age<0 {
+                if arrive.entry==0 || call.age>arrive.age {arrive=call}
+            } else if depart.entry==0 || call.age<depart.age {depart=call}
+        }
+        if depart.entry>0 && (depart.age<depart.doors ||
+            (depart.boarding>0 && rider_walk(depart,depart.boarding-1).shade>0)) {arrive=depart}
+        if arrive.entry==0 && depart.entry==0 {continue}
+        let berth=rider_berth(park)
+        if berth.under {continue}
+        for k in 0i32..5 {
+            let guest=rider_walk(if k<3 {arrive} else {depart},k)
+            guest.shade=(guest.shade*weight+128)/256
+            if guest.shade==0 {continue}
+            let p=rider_point(berth,guest.progress,k<3)
+            draw_person(mut pix,mut prev,mut tiles,ms,t,pan.x,pan.y,p,guest)
+        }
+    }
+}
+
+fn rider_overlay(mut pix:[u32],mut prev:[u64],mut tiles:u64,pan:Pan,ms:i64,t:VegasTime,
+        coaches:CoachView,rtc:Timetable,join:MotionJoin) {
+    let old=join.weight.to_i32()
+    if old==0 && coaches.size==0 {return}
+    if pan.x>2210 || pan.y>1460 || pan.y< -660 || pan.x< -900 || party_closure(t) {return}
+    if old>0 {
+        let fleet=[Coach{};16]
+        let at=join.outgoing
+        let n=rtc_active(mut fleet,rtc.calendar,rtc.times,vegas_date(at),at)
+        rider_platform(mut pix,mut prev,mut tiles,pan,ms,t,at,fleet[..n.to_u64()],old)
+    }
+    if coaches.size>0 && coaches.size<=16 && old<256 {
+        rider_platform(mut pix,mut prev,mut tiles,pan,ms,t,coaches.last,
+            coaches.vehicles[..coaches.size.to_u64()],256-old)
+    }
+}

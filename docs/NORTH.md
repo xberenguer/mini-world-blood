@@ -2,6 +2,8 @@
 
 The optional `north.bin` adds Fremont Street, the north Strip and a western flank to the existing South Strip and airport. It uses the same `strip_xy` calibration as [the southern map](../MAP.md). The camera moves across a single rectangle at fixed scale. The original origin stays at `(0,0)`.
 
+The [Sahara approach](NORTHTRAFFIC.md) carries traffic in both directions above the original map edge.
+
 ## Prepare locally
 
 Use the release executable in a private working directory with a registered `strip.png` and `margins.png`. Use the sorted [Geofabrik Nevada extract](https://download.geofabrik.de/north-america/us/nevada.html) named `nevada-latest.osm.pbf`. Keep the extract, map caches and proof files outside Git.
@@ -78,6 +80,6 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 
 The 26 December 2026 Nevada extract yielded 109,414 ways and 820,690 retained point references for the extension. The Blood preparation renders two guarded sheets in sequence. A local native release run used about 501 MiB peak resident memory. The southern preparation remained byte-identical to the gate-aware v1 build, including 57 surveyed positions and four runways.
 
-`--north-check` compares all 1,064,960 source samples in 36 views against independent geographic lookups at noon, sunset and night. It writes nine local PPMs covering Fremont, the STRAT and the join, then two more for the show and the street after it ends. It also compares 36 warmed frames with fresh projections around 22:00, including fades, a rewind and half-step offsets. `--south-check` still verifies 24 views and five offline aircraft stages. Tests also exercise signed half steps, reciprocal drags and taps, interrupted input, corrupt caches and history fallbacks.
+`--north-check` compares all 1,064,960 source samples in 36 views against independent geographic lookups at noon, sunset and night. It writes nine local PPMs covering Fremont, the STRAT and the join, then two more for the show and the street after it ends. It also compares 81 warmed frames with fresh projections around 22:00, including fades, a rewind and half-step offsets. `--south-check` still verifies 24 views and five offline aircraft stages. Tests also exercise signed half steps, reciprocal drags and taps, interrupted input, corrupt caches and history fallbacks.
 
 With both caches present, `--tour-check` adds six timed sections to the original eight. These cover the northern Strip, downtown, the show, the join, camera movement between the STRAT and Fremont and a return to the central Strip. Next, check mapped traffic against the protected crossings and overhead structures.

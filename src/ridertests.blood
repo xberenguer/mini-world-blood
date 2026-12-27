@@ -1,0 +1,251 @@
+namespace projector
+
+// Two actual Saturday trips in the pinned release. The second reaches
+// Park MGM after midnight, 24:07:41 on the same service day.
+priv fn rider_fixture(park:bool)->[i32;12] {
+    if park {[2i32,1,358044880,356100873,85809,86018,86205,86323,86428,86760,86861,86945]}
+    else {[2i32,0,358044751,356100883,85800,85968,86182,86340,86737,86884,87240,87475]}
+}
+
+test "The same queue arrives before Paris and Park MGM then boards on the admitted clock" {
+    let day=1798272000000i64
+    for park in [false,true] {
+        let row=rider_fixture(park)
+        let stop=if park {1798358861000i64} else {1798358340000i64}
+        let index=rider_stop(park)
+        let seen=[Coach{};16]
+        let previous=RiderCall{}
+        for dt in [-10000i64,-1,0,1,1000,4000,7500,11999,19000,31000] {
+            let now=stop+dt
+            let n=rtc_active(mut seen,[202612262i32,202612273],row,vegas_date(now),now)
+            assert n==1 && seen[0]==rtc_bus_at(row,(now-day).to_i32(),day)
+            let b=seen[0]
+            let r=rider_call(park,b,now)
+            assert r.age==dt.to_i32() && r.boarding>=2 && r.exiting>=1
+            assert rider_call(!park,b,now).entry==0
+            if dt<0 {
+                assert b.next_at==stop && b.next_stop==index && b.index==index-1
+                assert rider_walk(r,0).still && rider_walk(r,0).shade==256
+                assert rider_walk(r,3).shade==0
+                previous=r
+            } else {
+                assert b.index==index && b.stop_at==stop && b.doors>=12000
+                assert r.seed==previous.seed && r.boarding==previous.boarding
+                if dt==0 {
+                    assert b.wait==r.doors && b.y==coach_stop_y(park,index.to_u64())*1000
+                    for k in 0i32..r.boarding {
+                        let a=rider_walk(previous,k)
+                        let z=rider_walk(r,k)
+                        assert z.tag==a.tag && z.progress==a.progress && z.still && z.shade==256
+                    }
+                }
+                if dt==1000 {
+                    assert !rider_walk(r,0).still && rider_walk(r,1).still
+                    assert rider_walk(r,3).shade>0 && rider_walk(r,4).shade==0
+                }
+                if dt==4000 {assert rider_walk(r,0).shade==0 && rider_walk(r,1).shade>0}
+                if dt>=11999 {for k in 0i32..3 {assert rider_walk(r,k).shade==0}}
+                if dt==19000 {assert b.wait==0 && rider_walk(r,3).shade==256}
+                if dt==31000 {for k in 0i32..5 {assert rider_walk(r,k).shade==0}}
+            }
+        }
+        assert rtc_active(mut seen,[],row,vegas_date(stop),stop)==0
+        assert rtc_active(mut seen,[202612262i32],row,vegas_date(stop+86400000),stop+86400000)==0
+    }
+}
+
+test "A revised arrival cannot open doors while still in traffic or at a skipped stop" {
+    let at=1798358861000i64
+    let t=DeuceTrip{id:358044880,block:356100873,sb:true,stamp:at}
+    t.at[5]=at-101000
+    t.at[6]=at
+    t.at[7]=at+84000
+    t.leave[6]=at+2000
+    let now=at+1400
+    let parked=predict_trip(t,now)
+    assert parked.y==706000 && parked.wait==600 && parked.doors==2000
+    let short=rider_call(true,parked,now)
+    assert rider_walk(short,0).still && rider_walk(short,0).shade==256
+    assert rider_walk(short,3).shade>0
+    let later=at+13000
+    let missed=rider_call(true,predict_trip(t,later),later)
+    assert !rider_walk(missed,0).still && rider_walk(missed,0).progress>2.4
+    t.leave[6]=at+15000
+    let expected=predict_trip(t,now)
+    assert expected.wait==13600 && expected.doors==15000
+    for state in 0i32..3 {
+        let bus=expected
+        if state==0 {bus.y-=1} else if state==1 {bus.wait=0} else {bus.crossing.signal=4}
+        let delayed=rider_call(true,bus,now)
+        assert rider_walk(delayed,0).still && rider_walk(delayed,3).shade==0
+    }
+    let line=rider_call(true,expected,now)
+    assert !rider_walk(line,0).still && rider_walk(line,3).shade>0
+    t.at[6]= -1
+    let through=predict_trip(t,now)
+    assert through.trip==t.id && through.index==5 && through.next_stop==7
+    assert rider_call(true,through,now).entry==0
+    assert rider_call(true,Coach{trip:t.id,sb:true,index:6,y:706000,wait:20000},now).entry==0
+    let hidden=expected
+    hidden.entry=0
+    assert rider_call(true,hidden,now).entry==0
+}
+
+test "Visible boarding paths stay on the right beyond the traffic and the existing promenades" {
+    let road=strip_path()
+    for park in [false,true] {
+        let b=rider_berth(park)
+        assert !b.under
+        let expected=if park {(1085.73f64,710.08f64)} else {(856.27f64,529.01f64)}
+        assert std.f64.abs(b.x-expected.0)<0.01 && std.f64.abs(b.y-expected.1)<0.01
+        for front in [false,true] {
+            for i in 0i32..=120 {
+                let d=i.to_f64()*0.1
+                let p=rider_point(b,d,front)
+                let x=std.f64.round(p.0).to_i32()
+                let y=std.f64.round(p.1).to_i32()
+                let side=(p.1-b.y)*b.dx-(p.0-b.x)*b.dy
+                let along=(p.0-b.x)*b.dx+(p.1-b.y)*b.dy
+                assert side>=1.499 && (d<2.4 || side>=3.899)
+                assert if front {along>=3.19} else {along<= -1.59}
+                assert !show_water(x,y) && !road_cover(x,y)
+                for j in 1u64..road.len()/3 {
+                    let k=j*3-3
+                    if road[k+1]>y+12 || road[k+4]<y-12 {continue}
+                    for n in 0i32..=60 {
+                        let car=lane_point(road,k,n.to_f64()/60.0,if park {1.0} else {-1.0},strip_car_offset(),0.0)
+                        let u=p.0-car.x
+                        let v=p.1-car.y
+                        assert u*u+v*v>16.0
+                    }
+                }
+                for lane in 0i32..guest_lanes() {
+                    let walk=footpath(lane)
+                    for k in 0i32..=24 {
+                        let q=walk_point(walk,k.to_f64()/24.0)
+                        assert std.f64.abs(q.0-p.0)>=2.0 || std.f64.abs(q.1-p.1)>=2.5
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "Five riders keep both doorways clear and step through in order" {
+    for park in [false,true] {
+        let bus=rider_berth(park)
+        let r=RiderCall{seed:713,entry:256,lead:145000,doors:12000,boarding:3,exiting:2}
+        let steps=[0i32;5]
+        for i in 0i32..=5000 {
+            r.age=i*41-170000
+            for k in 0i32..5 {
+                let a=rider_walk(r,k)
+                if a.shade==0 {continue}
+                steps[k.to_u64()]+=1
+                if a.progress<2.4 {assert r.age>0 && r.age<r.doors}
+                let p=rider_point(bus,a.progress,k<3)
+                for j in 0i32..k {
+                    let b=rider_walk(r,j)
+                    if b.shade==0 {continue}
+                    let q=rider_point(bus,b.progress,j<3)
+                    assert std.f64.abs(q.0-p.0)>=2.0 || std.f64.abs(q.1-p.1)>=2.5
+                    if k<3 {assert a.progress>b.progress}
+                    if k>=3 && j>=3 {assert a.progress<b.progress}
+                }
+            }
+        }
+        for n in steps {assert n>460}
+    }
+}
+
+test "A delayed coach starts boarding on its first visible stop and never reopens" {
+    let at=1798358861000i64
+    for park in [false,true] {
+        let view=CoachView{}
+        let j=rider_stop(park)
+        let y=coach_stop_y(park,j.to_u64())*1000
+        let sign=if park {1i32} else {-1i32}
+        let bus=Coach{trip:368011,sb:park,index:j-1,y:y-sign*8000,
+            stop_at:at-120000,next_at:at+3000,next_stop:j,doors:17000}
+        let fleet=[bus]
+        assert glide_coaches(mut view,mut fleet,1,at)==1
+        for i in 1i64..=16 {
+            let now=at+i*1000
+            let close=if i<=14 {14000i32} else {17000}
+            fleet[0]=Coach{trip:bus.trip,sb:park,index:j,y:y,wait:close-i.to_i32()*1000,
+                stop_at:at,next_at:at+90000,next_stop:j+1,doors:close}
+            assert glide_coaches(mut view,mut fleet,1,now)==1
+            let shown=fleet[0]
+            let q=rider_call(park,shown,now)
+            if i==1 {
+                assert shown.y==y-sign*4000
+                assert rider_walk(q,0).still && rider_walk(q,3).shade==0
+            } else {
+                assert shown.y==y && shown.stop_at==at+2000
+                assert shown.doors==12000
+                if i==2 {assert q.age==0 && rider_walk(q,0).still && rider_walk(q,3).shade==0}
+                if i==3 {assert !rider_walk(q,0).still && rider_walk(q,3).shade>0}
+                if i>=14 {assert rider_walk(q,0).shade==0}
+            }
+        }
+    }
+}
+
+test "A platform survives release on the matching bus clock and leaves no foreground ink" {
+    let rtc=rt_test_table()
+    let at=1798358342300i64
+    let t=vegas_date(at)
+    let coaches=CoachView{last:at}
+    coaches.size=rtc_active(mut coaches.vehicles,rtc.calendar,rtc.times,t,at)
+    assert coaches.size==1
+    let ground=Vec.filled(1280*832,0x807974u32)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let mask=0u64
+    let _=project(mut pix,ground,mut keys,mut mask)
+    let clean=Vec.filled(pix.len(),0u32)
+    let old=Vec.filled(pix.len(),0u32)
+    copy_pixels(mut clean,0,pix,0,pix.len())
+    for x in [-197i32,0,199] {
+        let pan=Pan{x:x}
+        rider_overlay(mut pix,mut keys,mut mask,pan,at,t,coaches,rtc,MotionJoin{})
+        copy_pixels(mut old,0,pix,0,pix.len())
+        let rows=[0u64;238]
+        foreground_rows(mut rows,keys)
+        assert project_rows(mut pix,ground,mut keys,mut mask,rows)>0
+        for k in 0u64..pix.len() {assert pix[k]==clean[k]}
+        let join=MotionJoin{outgoing:at,weight:256}
+        rider_overlay(mut pix,mut keys,mut mask,pan,at,t,CoachView{},rtc,join)
+        for k in 0u64..pix.len() {assert pix[k]==old[k]}
+        let _=project(mut pix,ground,mut keys,mut mask)
+    }
+    mask=0
+    rider_overlay(mut pix,mut keys,mut mask,Pan{},at,t,CoachView{},empty_rtc(),MotionJoin{})
+    rider_overlay(mut pix,mut keys,mut mask,Pan{x:2350},at,t,coaches,rtc,MotionJoin{})
+    let closed=1798790400000i64
+    rider_overlay(mut pix,mut keys,mut mask,Pan{},closed,vegas_date(closed),coaches,rtc,MotionJoin{})
+    assert mask==0
+    for k in 0u64..pix.len() {assert pix[k]==clean[k]}
+}
+
+test "Early service carries a smaller sample and a second approaching coach shares the same line" {
+    let at=1798272000000i64
+    let row=[2i32,0,358044637,356100873,14040,14152,14295,14400,14638,14726,14940,15129]
+    let quiet=rider_call(false,rtc_bus_at(row,14399000,at),at+14399000)
+    assert quiet.entry==256 && quiet.age== -1000 && quiet.boarding<=1 && quiet.exiting<=1
+    let now=1798358330000i64
+    let first=rtc_bus_at(rider_fixture(false),86330000,at)
+    let next=first
+    next.trip+=1
+    next.next_at+=25000
+    next.y+=18000
+    let blank=Vec.filled(2560*1664,0u32)
+    let pair=Vec.filled(blank.len(),0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let mask=0u64
+    let t=vegas_date(now)
+    rider_platform(mut blank,mut keys,mut mask,Pan{},now,t,now,[first],256)
+    assert mask!=0
+    rider_platform(mut pair,mut keys,mut mask,Pan{},now,t,now,[next,first],256)
+    for i in 0u64..pair.len() {assert pair[i]==blank[i]}
+}

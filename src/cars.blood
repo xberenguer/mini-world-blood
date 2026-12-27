@@ -356,9 +356,15 @@ fn booked_lane(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offse
     street_lane(mut buf,ms,day,forced,path,lane,offset,mut log,mut rows,mut empty)
 }
 fn street_lane(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offset:f64,mut log:TrafficHistory,mut rows:[Reservation],mut sides:[u32]) {
-    clipped_lane(mut buf,ms,day,forced,path,lane,offset,mut log,mut rows,mut sides,PlateClip{})
+    street_batch(mut buf,ms,day,forced,path,lane,offset,mut log,mut rows,mut sides,false)
+}
+fn street_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offset:f64,mut log:TrafficHistory,mut rows:[Reservation],mut sides:[u32],north:bool) {
+    clipped_batch(mut buf,ms,day,forced,path,lane,offset,mut log,mut rows,mut sides,north,PlateClip{})
 }
 fn clipped_lane(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offset:f64,mut log:TrafficHistory,mut rows:[Reservation],mut sides:[u32],clip:PlateClip) {
+    clipped_batch(mut buf,ms,day,forced,path,lane,offset,mut log,mut rows,mut sides,false,clip)
+}
+fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offset:f64,mut log:TrafficHistory,mut rows:[Reservation],mut sides:[u32],north:bool,clip:PlateClip) {
     if ms== -1 {
         if lane%2==0 && lane!=4 {curb_lamps(mut buf,path,lane)}
         return
@@ -411,7 +417,9 @@ fn clipped_lane(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offs
     let base=lane.to_u64()*192
     // The dial can change traffic demand before the next dispatch.
     // Never share a warmed preview lane with a different hour or live trip.
-    let reuse=cache && rows[base].batch==newest && rows[base].batch_hour==forced
+    let preview=north && cache && lane==0 && count+NORTH_BOOK_AHEAD<=192
+    let reuse=cache && rows[base].batch==newest && rows[base].batch_hour==forced &&
+        (!preview || rows[base].north)
     let hours=[DispatchHour{};41]
     let local=FirstLight{at:gates[0],signal:green[0]}
     // Only an invalidated batch asks for a new booking. In particular
@@ -433,7 +441,10 @@ fn clipped_lane(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offs
     let last=[-2000000i32;6]
     let rank=[0i32;6]
     let segment=if reverse {1u64} else {n-1}
-    for slot in 0i32..count {
+    // The north extension can reserve a few later entries without
+    // replacing any live slot. Only its cold pass needs these plans.
+    let ahead=if preview && !reuse {NORTH_BOOK_AHEAD} else {0}
+    for slot in 0i32..(count+ahead) {
         let ticket=newest-(count-1-slot).to_i64()
         let index=if cache {base+(ticket%192).to_u64()} else {0u64}
         let trip=if reuse {rows[index].trip}
@@ -601,7 +612,11 @@ fn clipped_lane(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offs
         }
         if branch>=0 {turn_lamp(mut buf,ms,day,trip,pos,approach,fade)}
     }
-    if cache {rows[base].batch=newest;rows[base].batch_hour=forced}
+    if cache && !reuse {
+        rows[base].batch=newest
+        rows[base].batch_hour=forced
+        rows[base].north=preview
+    }
 }
 
 fn cars(mut buf:[u32],ms:i64,light:i32,hour:i32) {
