@@ -30,6 +30,14 @@ The [site registration guide](VALLEYSITES.md) shows how the renderer checks a de
 
 The [aircraft model](AIRPORT.md) can follow the longer approaches into the valley. The original Strip boundary no longer determines whether a whole aircraft or shadow is visible. The report query and its coverage stay the same. See [travel](TRAVEL.md) and [fixed cameras](QUIETVIEWS.md) for the separate rendering measurements.
 
+## Follow a journey
+
+[RTC Route 117](RTC117.md) now reaches South Point on the published timetable. Look for people waiting at the curb, boarding and leaving the hotel stop. On I-15 a simulated [two-car stop](INCIDENTS.md) can narrow the road. Passing traffic slows, makes space and returns to speed after the lane opens. These scenes use aggregate traffic and service data. They do not reproduce individual trips or live incidents.
+
+Use `./projector --valley-events` alongside the map checks above. It needs the December 26 registered valley v2, the matching south and north maps and the original city inputs. It writes 24 local 960 × 672 crops named `activity-*.ppm` (about 45 MiB). Use identical inputs on both systems, including the optional bus timetable. No display, network or saved camera is needed.
+
+The [replay](../src/valleyactivity.blood) samples Town Square, Sunset Park, the South Point curb and parking, northbound takeoffs and all four stages of a freeway call. Five views follow a [simulated 01L arrival](AIRPORT.md) from the south valley through landing, waiting for a crossing, taxi and gate arrival. The same airport view in January, April and July exercises the separate runway shares for daylight and civil night. The test changes both camera parities and compares 234 complete frames to forced redraws. Three scenes also drive the time controls through a hold, release and return to real time. A missing site or an unregistered road fails the check before rendering.
+
 ## Terrain and water
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Keep the extract, prepared art, raster caches and proof images local.
