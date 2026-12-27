@@ -1,22 +1,47 @@
 namespace projector
 
-// Keep the 56-bit summary used in proofs. Live frames have four
-// additional words after their glyph keys for 16 × 14 damage bits.
-// One changed glyph repaints a 160 × 119 patch. The first and last
-// rows each lose one scanline. Guests and jets mark their own patches.
-fn patch_cells()->u64 {512*238+4}
+// Keep the 56-bit proof summary and the original four words of 16 × 14
+// desktop damage at the same offsets. Live frames append one word per
+// glyph row to remember foreground ink until the next projection.
+fn damage_cells()->u64 {512*238+4}
+fn patch_cells()->u64 {damage_cells()+238}
 fn clear_damage(mut keys:[u64]) {
-    if keys.len()!=patch_cells() {return}
-    for i in 512u64*238..patch_cells() {keys[i]=0}
+    if keys.len()!=patch_cells() && keys.len()!=damage_cells() {return}
+    for i in 512u64*238..keys.len() {keys[i]=0}
 }
 fn mark_damage(mut keys:[u64],x:i32,y:i32) {
-    if keys.len()!=patch_cells() {return}
+    if keys.len()!=patch_cells() && keys.len()!=damage_cells() {return}
     let index=(y/17*16+x/32).to_u64()
     let i=512*238+index/64
     keys[i]=keys[i]|(1u64<<(index%64))
 }
 fn damaged(keys:[u64],i:u64)->bool {
-    keys.len()==patch_cells() && (keys[512*238+i/64]&(1u64<<(i%64)))!=0
+    (keys.len()==patch_cells() || keys.len()==damage_cells()) && (keys[512*238+i/64]&(1u64<<(i%64)))!=0
+}
+
+// A zero key forces replacement of the clean glyph below a walker or
+// jet. Record the eight-glyph projection group separately from desktop
+// damage, which also includes ordinary glyph updates.
+fn mark_foreground(mut keys:[u64],x:i32,y:i32) {
+    keys[(512*y+x).to_u64()]=0
+    mark_damage(mut keys,x,y)
+    if keys.len()==patch_cells() {
+        let i=damage_cells()+y.to_u64()
+        keys[i]=keys[i]|(1u64<<(x/8).to_u64())
+    }
+}
+
+// Read before project_rows clears the prior frame's damage. Keep the
+// existing key scan for plain glyph arrays and the four-word layout.
+fn foreground_rows(mut rows:[u64],keys:[u64]) {
+    if keys.len()==patch_cells() {
+        let first=damage_cells()
+        for y in 0u64..238 {rows[y]=rows[y]|keys[first+y]}
+        return
+    }
+    for k in 0u64..512*238 {
+        if keys[k]==0 {rows[k/512]=rows[k/512]|(1u64<<((k%512)/8))}
+    }
 }
 fn tile_y(t:u64)->u64 {
     if t<16 {0} else {119*(t/16)-1}
@@ -109,4 +134,55 @@ test "Incremental updates across tile seams match fresh renders at all edges" {
         assert convert(mut reference,source,mut all)==512*238
         for k in 0u64..frame.len() {assert shown[k]==reference[k]}
     }
+}
+
+test "Foreground groups match the plain scan while desktop damage retains its original four words" {
+    let keys=Vec.filled(patch_cells(),1u64)
+    let prior=Vec.filled(512*238+4,1u64)
+    let plain=Vec.filled(512*238,1u64)
+    clear_damage(mut keys)
+    clear_damage(mut prior)
+    let cached=[0u64;238]
+    let scanned=[0u64;238]
+    let old=[0u64;238]
+    for y in 0i32..238 {
+        // A separate source edit must survive a foreground merge.
+        let mask=1u64<<((y+33)%64).to_u64()
+        cached[y.to_u64()]=mask
+        scanned[y.to_u64()]=mask
+        old[y.to_u64()]=mask
+        if y%3==1 {continue}
+        let x=(y*173+7)%512
+        mark_foreground(mut keys,x,y)
+        mark_foreground(mut keys,x,y)
+        mark_foreground(mut prior,x,y)
+        plain[(512*y+x).to_u64()]=0
+    }
+    for x in [0i32,7,8,31,32,255,256,503,504,511] {
+        for y in [0i32,16,17,236,237] {
+            mark_foreground(mut keys,x,y)
+            mark_foreground(mut prior,x,y)
+            plain[(512*y+x).to_u64()]=0
+        }
+    }
+    // A normal glyph repaint dirties a desktop patch only.
+    mark_damage(mut keys,99,1)
+    mark_damage(mut prior,99,1)
+    foreground_rows(mut cached,keys)
+    foreground_rows(mut old,prior)
+    foreground_rows(mut scanned,plain)
+    for y in 0u64..238 {assert cached[y]==scanned[y] && old[y]==scanned[y]}
+    assert cached[1]==(1u64<<34)
+    for j in 0u64..prior.len() {assert keys[j]==prior[j]}
+    for i in 0u64..224 {
+        assert damaged(keys,i)==damaged(prior,i)
+        assert !damaged(plain,i)
+    }
+    assert damaged(keys,0) && damaged(keys,223)
+    clear_damage(mut keys)
+    let cleared=[0u64;238]
+    foreground_rows(mut cleared,keys)
+    for bits in cleared {assert bits==0}
+    for i in 0u64..224 {assert !damaged(keys,i)}
+    assert keys[0]==0 && keys[1]==1
 }

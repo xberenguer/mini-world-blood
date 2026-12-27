@@ -9,10 +9,10 @@ struct Plane {
     ground:bool=false
 }
 @derive(Copy)
-struct AirFix { at:i64=0, point:Plane=Plane{} }
+struct AirFix { at:i64=0, point:Plane=Plane{}, segment:i64=0, hold:i64=0 }
 @derive(Copy)
 struct AirLine {
-    key:i32=0, start:i64=0, fixes:[AirFix;6]=[AirFix{};6]
+    key:i32=0, fixes:[AirFix;6]=[AirFix{};6]
 }
 struct FlightPool { stamp:i64=0, tracking:bool=false, lines:[AirLine;48]=[AirLine{};48] }
 
@@ -35,7 +35,11 @@ fn air_key(row:std.json.DocNode)->i32 {
     }
     key
 }
+// Synthetic callers supply observations without transport delay.
 fn air_insert(mut flights:FlightPool,key:i32,fix:AirFix) {
+    air_receive(mut flights,key,fix,fix.at)
+}
+fn air_receive(mut flights:FlightPool,key:i32,fix:AirFix,now:i64) {
     let slot=flights.lines.len()
     for i in 0u64..flights.lines.len() {
         if flights.lines[i].key==key {slot=i;break}
@@ -46,9 +50,7 @@ fn air_insert(mut flights:FlightPool,key:i32,fix:AirFix) {
     let last=line.fixes[0]
     let dt=fix.at-last.at
     if dt<500 {return}
-    if line.key==0 || dt>11000 {
-        line=AirLine{key:key,start:fix.at}
-    } else {
+    if line.key!=0 && dt<=11000 {
         // Drop implausible jumps. A future valid fix can still bridge one miss.
         let dx=(fix.point.lon-last.point.lon)*90000.0
         let dy=(fix.point.lat-last.point.lat)*111000.0
@@ -63,7 +65,17 @@ fn air_insert(mut flights:FlightPool,key:i32,fix:AirFix) {
         let n=line.fixes.len()-j
         line.fixes[n]=line.fixes[n-1]
     }
-    line.fixes[0]=fix
+    // Playback may already be holding the last observed position. An
+    // interpolation from that fix would then skip ahead on arrival.
+    // Retain its fading tail in the same six slots, separate from the
+    // new segment. Absorb a couple of frames of network jitter only
+    // while the old lamp is still at full brightness. Shorten the
+    // interpolation by at most 4% and still reach the next fix on time.
+    let lag=std.num.max(0i64,now-11000-last.at)
+    let split=line.key==0 || dt>11000 || lag>std.num.min(40i64,dt/25)
+    line.key=key
+    line.fixes[0]=AirFix{at:fix.at,point:fix.point,segment:if split {fix.at} else {last.segment},
+        hold:if split {0i64} else {lag}}
     flights.lines[slot]=line
 }
 fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
@@ -107,7 +119,7 @@ fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
         let key=air_key(row)
         let at=stamp-std.f64.round(age*1000.0).to_i64()
         if key==0 || at<now-11000 {continue}
-        air_insert(mut flights,key,AirFix{at:at,point:Plane{lat:lat,lon:lon,feet:ft,track:track,speed:gs,ground:ground}})
+        air_receive(mut flights,key,AirFix{at:at,point:Plane{lat:lat,lon:lon,feet:ft,track:track,speed:gs,ground:ground}},now)
     }
     true
 }
@@ -130,16 +142,20 @@ fn flight_points(mut out:[Plane],flights:FlightPool,now:i64)->i32 {
         if count.to_u64()>=out.len() {break}
         let line=flights.lines[i]
         let latest=line.fixes[0].at
-        if line.key==0 || t<=line.start || t>=latest+1600 || line.fixes[1].at==0 {continue}
-        let appear=lamp_fade(std.num.min(t-line.start,1000).to_i32(),1000)
-        let fade=lamp_fade((latest+1600-t).to_i32(),1600)
-        let opacity=appear*fade/256
-        if opacity<=0 {continue}
+        if line.key==0 || t>=latest+1600 || line.fixes[1].at==0 {continue}
         for j in 1u64..line.fixes.len() {
             let a=line.fixes[j]
             let b=line.fixes[j-1]
-            if a.at==0 || t<a.at {continue}
-            let f=std.f64.min(1.0,(t-a.at).to_f64()/(b.at-a.at).to_f64())
+            if a.at==0 || t>=b.at+1600 {break}
+            if t<a.at || t<=a.segment || a.segment!=b.segment {continue}
+            // Search newest first. Within an interval the fade is full.
+            // Beyond a segment, only its final pair can produce a tail.
+            let appear=lamp_fade(std.num.min(t-a.segment,1000).to_i32(),1000)
+            let fade=lamp_fade((b.at+1600-t).to_i32(),1600)
+            let opacity=appear*fade/256
+            if opacity<=0 {break}
+            let start=a.at+b.hold
+            let f=std.f64.min(1.0,std.num.max(0i64,t-start).to_f64()/(b.at-start).to_f64())
             let p=a.point
             let q=b.point
             let heading=bearing_blend(p.track,q.track,f)

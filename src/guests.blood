@@ -161,9 +161,10 @@ fn lookout(lane:i32,w:Walk,ms:i64,d:VegasTime)->Walker {
 struct Outing {
     tag:i32=0, size:i32=0, age:i64=0, home:bool=false
     trip:i64=0, dwell:i64=0, depart:i64=0, toward_show:bool=false
+    spacing:i64=0
 }
-// At the slowest pace the next guest still has 5.0 px of clear
-// longitudinal space after the 3.4 second pause at the far end.
+// Reservation allowance per additional guest. Preserve the six booked
+// return slots, the hotel's arrival time and the separate Sphere timetable.
 fn walk_gap()->i64 {14800}
 fn walk_slot(w:Walk)->i64 {
     (walk_length(w)*100000.0/46.0).to_i64()+7600+(w.capacity-1).to_i64()*walk_gap()
@@ -171,13 +172,66 @@ fn walk_slot(w:Walk)->i64 {
 fn outing(lane:i32,w:Walk,ms:i64)->Outing {
     let m=guest_memory(lane,ms)
     let age=ms-m.depart-(if m.home {6*walk_slot(w)} else {0})
-    Outing{tag:m.tag,size:m.size,age:age,home:m.home,trip:trip_duration(w,m),
+    let o=Outing{tag:m.tag,size:m.size,age:age,home:m.home,trip:trip_duration(w,m),
         dwell:trip_dwell(m),depart:m.depart,toward_show:m.show>0}
+    if m.size<2 {return o}
+    walking_party(o,w,m.choice)
+}
+
+// Each entry is a conservative arc separation in booking pixels. Project
+// both masks at every bend, including the shorter retraced golf walks.
+// Lanes 3..12 retain 2.5 horizontal samples. Elsewhere two horizontal
+// or 2.5 vertical samples suffice. A narrow diagonal needs a larger gap.
+fn walking_clearance(lane:i32)->f64 {
+    let distances=[
+        0.0f64,0.0,0.0,3.6,5.1,3.2,3.25,3.3,2.8,2.8,
+        3.75,3.2,3.3,2.6,3.8,2.4,4.55,2.55,2.7,2.4,
+        4.4,2.8,3.0,3.1,2.9,2.95,3.8,2.8,2.8,3.4,
+        3.7,3.1,4.0,2.95
+    ]
+    if lane<3 || lane.to_u64()>=distances.len() {return 0.0}
+    distances[lane.to_u64()]
+}
+
+// Spend the group's spare time walking together. Keep the first entry
+// and last exit exact, so the return light still follows the final guest.
+// The same people make space on the same turns when heading back.
+fn walking_party(o:Outing,w:Walk,choice:i32)->Outing {
+    let clearance=walking_clearance(w.trace)
+    if clearance==0.0 || o.size<2 {return o}
+    let roll=auto_seed(o.depart/1000,o.tag+813)
+    let pause=(900+roll%401).to_i64()
+    let following=(o.size-1).to_i64()
+    let budget=o.trip+2*(o.dwell-pause)+following*walk_gap()
+    let length=walk_length(w)
+    let drift=if following>1 {650i64} else {0}
+    // The tightest pair must stay separated during the end pauses.
+    // length*(gap-pause-350-drift) >= clearance*(trip-700).
+    // Solve for gap with trip = budget - following*gap.
+    let numerator=length*(pause+350+drift).to_f64()+clearance*(budget-700).to_f64()
+    let required=(numerator/(length+clearance*following.to_f64())).to_i64()+1
+    if required+drift>walk_gap() {return o}
+    // Returning friends keep close. Sightseers give each other more room.
+    let variation=if choice==3 {450i32} else if choice==2 {850} else {1500}
+    let extra=(roll/401%variation).to_i64()
+    let gap=std.num.min(walk_gap()-drift,required+extra)
+    let group=o
+    group.spacing=gap
+    group.dwell=pause
+    group.trip=budget-following*gap
+    group
+}
+fn companion_delay(o:Outing,k:i32)->i64 {
+    if o.spacing==0 {return walk_gap()*k.to_i64()}
+    let offset=o.spacing*k.to_i64()
+    if k==0 || k==o.size-1 {return offset}
+    offset+(auto_seed(o.depart/1000,o.tag+k)%651).to_i64()
 }
 fn companion(o:Outing,k:i32)->Walker {
-    let elapsed=o.age-walk_gap()*k.to_i64()
+    if k>=o.size {return Walker{}}
+    let elapsed=o.age-companion_delay(o,k)
     let left=o.trip+2*o.dwell-elapsed
-    if k>=o.size || elapsed<0 || left<=0 {return Walker{}}
+    if elapsed<0 || left<=0 {return Walker{}}
     let part=std.num.clamp(elapsed-o.dwell,0i64,o.trip)
     // Ease the first and last 0.7 seconds without changing trip length.
     let edge=std.num.min(part,o.trip-part)
@@ -231,8 +285,7 @@ fn person_glyph(mut pix:[u32],mut prev:[u64],mut tiles:u64,x:f64,y:f64,step:i32,
             // Keep a half-covered stroke legible without extending a foot.
             let coverage=alpha+alpha*(block-alpha)/384
             pix[at]=twilight(ink,ground,coverage.to_u32())
-            prev[(512*row+col).to_u64()]=0
-            mark_damage(mut prev,col,row)
+            mark_foreground(mut prev,col,row)
             tiles=tiles|(1u64<<(8*(row/34)+col/64).to_u64())
         }
         above=bits

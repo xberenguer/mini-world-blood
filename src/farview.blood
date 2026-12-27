@@ -1,0 +1,122 @@
+namespace projector
+
+// At 2759 the very first sample still blends x=1379 with x=1380.
+// At 2760 and beyond no original road, house, weather ink, guest or
+// fountain mark can reach the viewport. The extended map has its own
+// exact sky exposure. Airborne observations remain in world coordinates.
+fn far_camera(pan:Pan,capacity:u64)->bool {
+    pan.extended && pan.x>=2760 && pan.x<=PAN_EAST && pan.y>=0 && pan.y<=PAN_SOUTH && capacity==CROP_SIZE
+}
+
+// Skip the two hidden exposures, retaining the actual clean_level and
+// wing keys. prepare_light and update_wings compare these on re-entry.
+fn far_light(mut cache:ProjectionCache,pan:Pan,last:i32,level:i32)->bool {
+    if !far_camera(pan,cache.south.current.len()) {return false}
+    cache.prepared=false
+    cache.dense=std.i32.abs(last-level)>=32
+    true
+}
+
+// Replace only the old aircraft groups. The clean 1281-pitch crop is
+// immutable at a fixed origin and light. Match the horizontal then
+// vertical half steps of south_view, including all four edge samples.
+fn clear_overflight(mut view:[u32],clean:[u32],dirty:[u64],mut rows:[u64],pan:Pan) {
+    for y in 0u64..832 {
+        let bits=dirty[y]
+        if bits==0 {continue}
+        let a=(2*y+1)/7
+        let b=(2*y+2)/7
+        rows[a]=rows[a]|bits
+        rows[b]=rows[b]|bits
+        for group in 0u64..64 {
+            if (bits&(1u64<<group))==0 {continue}
+            for x in 20*group..20*group+20 {
+                let at=1281*y+x
+                let c=clean[at]
+                if pan.x%2!=0 {c=camera_half(c,clean[at+1])}
+                if pan.y%2!=0 {
+                    let d=clean[at+1281]
+                    if pan.x%2!=0 {d=camera_half(d,clean[at+1282])}
+                    c=camera_half(c,d)
+                }
+                view[1280*y+x]=c
+            }
+        }
+    }
+}
+
+// Include the fine silhouette and its displaced daylight shadow. Groups
+// use viewport coordinates and clip at the four edges before any shift.
+fn mark_apron(mut rows:[u64],mut marks:[u64],x:f64,y:f64) {
+    if x< -16.0 || x>=1296.0 || y< -16.0 || y>=848.0 {return}
+    let left=std.num.max(0,x.to_i32()-16)/20
+    let right=std.num.min(1279,x.to_i32()+16)/20
+    let bits=0u64
+    for g in left..=right {bits=bits|(1u64<<g.to_u64())}
+    let top=std.num.max(0,y.to_i32()-16).to_u64()
+    let end=std.num.min(832,y.to_i32()+17).to_u64()
+    for r in top..end {
+        marks[r]=marks[r]|bits
+        let a=(2*r+1)/7
+        let b=(2*r+2)/7
+        rows[a]=rows[a]|bits
+        rows[b]=rows[b]|bits
+    }
+}
+
+// As with pix and prev, the host retains the same private view buffer
+// with this cache. dirty is in camera space while far is true. All
+// transitions to another mode have aligned=false, forcing a clean world.
+fn far_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p:ProjectionCache,
+        pan:Pan,level:i32,points:[Plane],count:i32,now:i64,daylight:i32,flights:FlightPool)->i32 {
+    let held=p.far && p.x==pan.x && p.y==pan.y && p.south.level==level
+    p.far=true
+    p.prepared=false
+    p.aligned=false
+    let rows=[0u64;238]
+    let marks=[0u64;832]
+    if held {
+        clear_overflight(mut view,p.south.current,p.dirty,mut rows,pan)
+    } else {
+        south_view(mut view,[],[],mut p.south,pan,level)
+    }
+    if p.terrain.len()==view.len() {copy_pixels(mut p.terrain,0,view,0,view.len())}
+    let batch=[RampJet{};48]
+    let size=apron_fleet(mut batch,points,count,now,pan.x,pan.y,flights)
+    for j in batch[..size] {
+        mark_apron(mut rows,mut marks,j.x,j.y)
+        if daylight>0 && j.style!=.Strip && !j.p.ground {
+            let lift=apron_height(j.p)
+            if lift<28.0 {mark_apron(mut rows,mut marks,j.x-0.9-lift*0.6,j.y+0.7+lift*1.1)}
+        }
+    }
+    let seen=paint_apron(mut view,batch[..size],now,daylight,flights.stamp>0)
+    if held {
+        let changed=0u64
+        for i in 0u64..238 {changed=changed|rows[i]}
+        if changed==0 {
+            // No old or new aircraft footprint. Clear only the upload
+            // flags, just as a complete projection of identical ink does.
+            clear_damage(mut prev)
+            tiles=0
+            return seen
+        }
+        // Keep the cached comparison exact if a later sparse exposure
+        // lands on this same view. Update old and new footprints together.
+        if p.valid {
+            for y in 0u64..832 {p.dirty[y]=p.dirty[y]|marks[y]}
+            aligned_base(mut p.source,view,p.dirty,0)
+        }
+        let _=project_rows(mut pix,view,mut prev,mut tiles,rows)
+    } else if p.dense {
+        p.x=pan.x
+        p.y=pan.y
+        p.valid=false
+        let _=project(mut pix,view,mut prev,mut tiles)
+    } else {
+        let _=project_cached(mut pix,view,mut prev,mut tiles,mut p,pan.x,pan.y)
+    }
+    p.dirty=marks
+    for j in batch[..size] {airframe_detail(mut pix,mut prev,mut tiles,j,daylight)}
+    seen
+}

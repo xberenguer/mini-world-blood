@@ -18,7 +18,7 @@ fn booked_scene(mut out:[u32],base:[u32],day:[u32],ms:i64,t:VegasTime,rtc:Timeta
     paint_services(mut out,base,day,ms,t,Conditions{},buses,count,mut rows)
 }
 fn paint_services(mut out:[u32],base:[u32],day:[u32],ms:i64,t:VegasTime,sky:Conditions,buses:[Coach],count:i32,mut rows:[Reservation]) {
-    copy_pixels(mut out,0,base,0,1280*832)
+    for i in 0u64..1280*832 {out[i]=base[i]}
     let empty=Vec.filled(0,0u32)
     service_layers(mut out,day,ms,ms,t,sky,buses,count,mut rows,mut empty)
 }
@@ -41,11 +41,6 @@ fn service_layers(mut out:[u32],day:[u32],ms:i64,phase:i64,t:VegasTime,sky:Condi
     bellagio_jets(mut out,age,t.daylight,sky,ms-age)
     rain_light(mut out,sky,ms)
     party(mut out,ms,t)
-}
-// World x=1380 is the first sample entirely beyond the eastern
-// margin. At x=2759 the interpolation still needs the last Strip sample.
-fn outside_strip(pan:Pan,south:South)->bool {
-    pan.extended && pan.x>=2760 && south.current.len()==CROP_SIZE
 }
 fn run_city(window:u64,monitor:u64,picture:u64,mut frame:[u32],day:[u32],night:[u32],mut pix:[u32],mut prev:[u64],online:bool,margin_day:[u32],margin_night:[u32])->i32 needs {Weather,Routes,Back,Monitor,Plate,Edge,Diary,Gst,std.sys.Stdio,std.sys.Fs} {
     let rtc=rtc_load()
@@ -111,7 +106,6 @@ fn run_city(window:u64,monitor:u64,picture:u64,mut frame:[u32],day:[u32],night:[
         std.sys.Stdio.eprintln("City history · restored ${resumed} · ${memory.samples.len()} samples · camera ${pan.x},${pan.y}")
     }
     let live=Observations{}
-    live.flights.tracking=online
     defer close_observations(mut live)
     let coachview=CoachView{}
     let air=Vec.filled(262144,0u8)
@@ -191,7 +185,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,mut frame:[u32],day:[u32],night:[
         // A key changes the entire exposure on this frame. Real twilight
         // and motion while scrolling still use the continuous solar curve.
         let light=conditions_light(t,climate)
-        if !outside_strip(pan,snapshot.south) {
+        if !far_light(mut snapshot,pan,level,light) {
             update_wings(mut wings,margin_day,margin_night,mut wing_cache,pan.x,light)
             prepare_light(mut snapshot,mut base,mut frame,day,night,level,light)
         }
@@ -212,7 +206,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,mut frame:[u32],day:[u32],night:[
         }
         if !overflight && airborne_count>0 {
             overflight=true
-            std.sys.Stdio.eprintln("adsb.fi · first aircraft report rendered inside the active camera")
+            std.sys.Stdio.eprintln("adsb.fi · first airborne report rendered inside the active camera")
         }
         if tiles!=0 && paint_picture(picture,builder,pix,prev)==0 {return 1}
         // Update at most once per two-minute slot or after a finished
@@ -246,41 +240,44 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
     let n=deuce_predictions(mut estimates,live.updates,live.feed,now)
     let size=if n>0 {reconcile(mut fleet,original,estimates,n)} else {original}
     let drawn=glide_coaches(mut coachview,mut fleet,size,phase)
-    let aligned=pan.y==0 && (pan.x==0 || pan.x==200)
-    let join=snapshot.join
-    let outside=outside_strip(pan,snapshot.south)
-    if !outside {
-        if snapshot.prepared {
-            snapshot.prepared=false
-        } else if !snapshot.dense && pan.y==0 && snapshot.aligned && snapshot.valid && snapshot.x==pan.x && snapshot.y==0 {
-            aligned_base(mut frame,base,snapshot.dirty,if pan.x==200 {100u64} else {0})
-        } else {
-            clean_world(mut frame,base)
-        }
-        // Render a trip only once. At the centre no margin work is needed.
-        let extent=if pan.x==0 {0u64} else {sides.len()}
-        restore_sides(mut sides,wings,pan.x)
-        if join.weight!=0 {
-            // view is idle until projection. Both passes begin with the exact
-            // exposed plate, even on the first dense frame after a clock jump.
-            clean_world(mut view,frame)
-            if snapshot.prior_rows.len()==0 {snapshot.prior_rows=Vec.filled(14*192,Reservation{})}
-            if extent>0 && snapshot.prior_sides.len()!=extent {snapshot.prior_sides=Vec.filled(extent,0u32)}
-            restore_sides(mut snapshot.prior_sides,wings,pan.x)
-            let previous=[Coach{};16]
-            let count=rtc_active(mut previous,rtc.calendar,rtc.times,vegas_date(join.outgoing),join.outgoing)
-            service_layers(mut view,day,now,join.outgoing,t,sky,previous,count,mut snapshot.prior_rows,mut snapshot.prior_sides[..extent])
-        }
-        service_layers(mut frame,day,now,phase,t,sky,fleet,drawn,mut snapshot.bookings,mut sides[..extent])
-        if join.weight!=0 {
-            join_pixels(mut frame,view,join.weight)
-            join_pixels(mut sides[..extent],snapshot.prior_sides[..extent],join.weight)
-        }
-        home_lights(mut frame,rooms,now,t.daylight)
-    } else {
-        snapshot.prepared=false
-        snapshot.aligned=false
+    // Keep coach continuity and the history count even when the original
+    // streets are out of frame. All other city marks are reconstructed
+    // from the current clocks when any original column comes back.
+    if far_camera(pan,snapshot.south.current.len()) {
+        let points=[Plane{};48]
+        let count=flight_points(mut points,live.flights,now)
+        return far_view(mut view,mut pix,mut prev,mut tiles,mut snapshot,pan,conditions_light(t,sky),points,count,phase,t.daylight,live.flights)
     }
+    snapshot.far=false
+    let aligned=pan.y==0 && (pan.x==0 || pan.x==200)
+    if snapshot.prepared {
+        snapshot.prepared=false
+    } else if !snapshot.dense && pan.y==0 && snapshot.aligned && snapshot.valid && snapshot.x==pan.x && snapshot.y==0 {
+        aligned_base(mut frame,base,snapshot.dirty,if pan.x==200 {100u64} else {0})
+    } else {
+        clean_world(mut frame,base)
+    }
+    // Render a trip only once. At the centre no margin work is needed.
+    let extent=if pan.x==0 {0u64} else {sides.len()}
+    restore_sides(mut sides,wings,pan.x)
+    let join=snapshot.join
+    if join.weight!=0 {
+        // view is idle until projection. Both passes begin with the exact
+        // exposed plate, even on the first dense frame after a clock jump.
+        clean_world(mut view,frame)
+        if snapshot.prior_rows.len()==0 {snapshot.prior_rows=Vec.filled(14*192,Reservation{})}
+        if extent>0 && snapshot.prior_sides.len()!=extent {snapshot.prior_sides=Vec.filled(extent,0u32)}
+        restore_sides(mut snapshot.prior_sides,wings,pan.x)
+        let previous=[Coach{};16]
+        let count=rtc_active(mut previous,rtc.calendar,rtc.times,vegas_date(join.outgoing),join.outgoing)
+        service_layers(mut view,day,now,join.outgoing,t,sky,previous,count,mut snapshot.prior_rows,mut snapshot.prior_sides[..extent])
+    }
+    service_layers(mut frame,day,now,phase,t,sky,fleet,drawn,mut snapshot.bookings,mut sides[..extent])
+    if join.weight!=0 {
+        join_pixels(mut frame,view,join.weight)
+        join_pixels(mut sides[..extent],snapshot.prior_sides[..extent],join.weight)
+    }
+    home_lights(mut frame,rooms,now,t.daylight)
     let points=[Plane{};48]
     let count=flight_points(mut points,live.flights,now)
     let seen=0i32
@@ -318,7 +315,7 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
         if count>0 {seen=aircraft_in_view(mut view,points,count,now,t.daylight,pan.x,pan.y)}
         let _=project_cached(mut pix,view,mut prev,mut tiles,mut snapshot,pan.x,pan.y)
     }
-    if !outside {foreground_join(mut pix,mut prev,mut tiles,now,phase,t,pan.x,pan.y,sky,join)}
+    foreground_join(mut pix,mut prev,mut tiles,now,phase,t,pan.x,pan.y,sky,join)
     seen
 }
 fn city_check(day:[u32],night:[u32])->i32 needs {Back,std.sys.Clock,std.sys.Stdio,std.sys.Fs} {

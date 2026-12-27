@@ -2,6 +2,14 @@
 
 ## 27 December 2026
 
+### Walking parties and flights
+
+Hotel guests now share a walking pace and leave space for each other on bends. Their first departure and final room arrival are unchanged. The two center reference frames changed by 778 and 361 pixels with City 1. Every difference was inside the old or new footprints of a walking party.
+
+Late aircraft observations no longer pull a fading flight forward. A short delay can be absorbed while the lamp is fully lit. Longer gaps finish the previous fade and require two fresh positions. The airport view reuses unchanged ground and restores the last aircraft marks before projecting new ones. On the original Strip, a row mask tracks the figures and fountain spray that need erasing.
+
+The combined code passed 327 Linux tests and 318 portable tests. Four fixed images and two 56-frame window runs passed with the updated walker positions. The Apple silicon host compiled to ARM64 objects. A native window check is still due for this revision.
+
 ### North Strip pedestrians
 
 Ten short routes around Wynn, Encore, Fashion Show, Treasure Island, Palazzo and the Venetian add up to 28 walking slots. Guests keep the same small glyph, pause, walk in groups and return to their rooms. The two new decks follow the road occlusion masks. Occupancy is simulated.
