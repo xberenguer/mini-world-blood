@@ -1,11 +1,27 @@
 namespace projector
 
+// Signed distances in the local airframe. Use the same fuselage, wing,
+// stabilizer and engine footprints on the pavement and in the fine pass.
+@derive(Copy)
+struct AirOutline {body:f64,fin:f64,engine:f64,edge:f64}
+@inline
+fn air_outline(a:f64,v:f64)->AirOutline {
+    let nose=std.f64.max(0.0,a-12.0)
+    let tail=std.f64.max(0.0,-8.0-a)
+    let body=std.f64.min(16.2-std.f64.abs(a),1.8-v-0.09*nose*nose-0.16*tail)
+    let main=std.f64.min(14.0-v,2.8-0.135*v-std.f64.abs(a+0.42*v-2.0))
+    let fin=std.f64.min(5.0-v,1.5-0.12*v-std.f64.abs(a+11.9+0.4*v))
+    let engine=std.f64.min(1.55-std.f64.abs(a-3.1),1.12-std.f64.abs(v-4.9))
+    let shape=std.f64.max(std.f64.max(body,main),std.f64.max(fin,engine))
+    AirOutline{body:body,fin:fin,engine:engine,edge:shape}
+}
+
 // A 38 m airframe spans only a handful of projected glyphs. As with the
 // walkers, give it fine, subpixel strokes over the shared ASCII shading.
 // Invert forward/starboard on the ground plane. Turning changes the
 // foreshortening of the wing and fuselage independently.
 fn airframe_detail(mut pix:[u32],mut prev:[u64],mut tiles:u64,j:RampJet,light:i32) {
-    if j.style==.Strip {return}
+    if j.style==.Strip || j.p.opacity<=0 || !apron_extent(j.x,j.y) {return}
     let axes=air_shape(j.p)
     let ux=axes.u
     let uy=axes.v
@@ -34,22 +50,16 @@ fn airframe_detail(mut pix:[u32],mut prev:[u64],mut tiles:u64,j:RampJet,light:i3
             let a=(dx*vy-dy*vx)*inv
             let b=(dy*ux-dx*uy)*inv
             let v=std.f64.abs(b)
-            // Distances in the aircraft's local coordinates. Each ramp
-            // fades over a screen pixel instead of snapping during a pan.
-            let nose=std.f64.max(0.0,a-12.0)
-            let tail=std.f64.max(0.0,-8.0-a)
-            let body=std.f64.min(16.2-std.f64.abs(a),1.8-v-0.09*nose*nose-0.16*tail)
-            let main=std.f64.min(14.0-v,2.8-0.135*v-std.f64.abs(a+0.42*v-2.0))
-            let fin=std.f64.min(5.0-v,1.5-0.12*v-std.f64.abs(a+11.9+0.4*v))
-            let engine=std.f64.min(1.55-std.f64.abs(a-3.1),1.12-std.f64.abs(v-4.9))
-            let shape=std.f64.max(std.f64.max(body,main),std.f64.max(fin,engine))
+            let outline=air_outline(a,v)
+            let shape=outline.edge
+            let body=outline.body
             if shape<= -1.55 {continue}
             let c=wing
             if body> -0.2 {
                 c=if a< -9.0 {ink} else if b>0.95 {belly} else {top}
                 if a>12.0 && a<13.8 && v<1.2 {c=0x363d5b}
-            } else if fin> -0.4 {c=ink}
-            else if engine> -0.4 {c=if a>3.6 {0x414561} else {belly}}
+            } else if outline.fin> -0.4 {c=ink}
+            else if outline.engine> -0.4 {c=if a>3.6 {0x414561} else {belly}}
             else if active && v>12.8 {c=if b<0.0 {0xff3f29} else {0x3df682}}
             let k=(2560*y+x).to_u64()
             let a0=std.f64.min(0.58,std.f64.max(0.0,(shape+1.55)*0.62))
@@ -68,6 +78,7 @@ fn airframe_detail(mut pix:[u32],mut prev:[u64],mut tiles:u64,j:RampJet,light:i3
 priv fn airport_details(mut pix:[u32],mut prev:[u64],mut tiles:u64,points:[Plane],n:i32,now:i64,t:VegasTime,dx:i32,dy:i32,flights:FlightPool) {
     if pix.len()!=2560*1664 || prev.len()<512*238 {return}
     let batch=[RampJet{};48]
-    let count=apron_fleet(mut batch,points,n,now,dx,dy,flights)
+    let count=lit_turns(mut batch,points,n,now,dx,dy,flights,false,air_sun(t,t.sunlight))
+    for j in batch[..count] {paint_air_shadow(mut pix,mut prev,mut tiles,j.p,j.shade)}
     for j in batch[..count] {airframe_detail(mut pix,mut prev,mut tiles,j,t.daylight)}
 }
