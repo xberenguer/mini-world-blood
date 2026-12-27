@@ -72,7 +72,12 @@ extern service Cocoa {
     @objc("setHasShadow:") fn shadow(w:MacObject,on:i8)
     @objc("setCollectionBehavior:") fn behavior(w:MacObject,flags:u64)
     @objc("setCanHide:") fn can_hide(w:MacObject,on:i8)
-    @objc("orderFrontRegardless") fn behind(w:MacObject)
+    @objc("orderFrontRegardless") fn front(w:MacObject)
+    @objc("orderWindow:relativeTo:") fn order(w:MacObject,location:i64,other:i64)
+    @objc("setRestorable:") fn restore(w:MacObject,enabled:i8)
+    @objc("isRestorable") fn restorable(w:MacObject)->i8
+    @objc("isActive") fn active(app:MacObject)->i8
+    @objc("subtype") fn subtype(e:MacObject)->i16
     fn window_level(key:i32)->i32="CGWindowLevelForKey"
     @objc("makeKeyAndOrderFront:") fn show(w:MacObject,sender:u64)
     @objc("isVisible") fn visible(w:MacObject)->i8
@@ -188,13 +193,13 @@ fn mac_present(mut state:MacUploads,layer:MacObject,rgb:u64,pix:[u32],keys:[u64]
 }
 
 fn mac_application(kind:MacMode)->Option<MacObject> needs {Cocoa,std.sys.Stdio} {
-    let desktop=kind==.Desktop || kind==.Tour || kind==.LiveTour
     let app=Cocoa.shared(Cocoa.app())
-    let policy=if desktop || mac_steady(kind) {1i64} else {0}
+    let policy=mac_launch_policy(kind)
     if Cocoa.current_policy(app)!=policy && Cocoa.policy(app,policy)==0 {
         std.sys.Stdio.eprintln("AppKit refused the requested activation policy")
         return .None
     }
+    if kind==.Check && (Cocoa.current_policy(app)!=2 || Cocoa.active(app)!=0) {return .None}
     Cocoa.launch(app)
     .Some(app)
 }
@@ -214,6 +219,13 @@ fn mac_window(mut day:[u32],mut night:[u32],mut margins:[u32],mut dark:[u32],kin
         (mac_application(kind),loaded)
     }
     let .Some(app)=pending else {return 2}
+    // Finish a CLI check launch under the prohibited activation policy.
+    // Switch only this process to accessory before creating the window.
+    if kind==.Check && (Cocoa.current_policy(app)!=2 || Cocoa.active(app)!=0 ||
+            Cocoa.policy(app,1)==0 || Cocoa.current_policy(app)!=1 || Cocoa.active(app)!=0) {
+        std.sys.Stdio.eprintln("Window check could not start as an inactive accessory")
+        return 4
+    }
     let .Some(screen)=Cocoa.main_screen(Cocoa.screen()) else {return 2}
     let area=Cocoa.frame(screen)
     let width=std.f64.min(1280.0,std.f64.min(area.w*0.8,area.h*0.75/0.65))
@@ -222,6 +234,12 @@ fn mac_window(mut day:[u32],mut night:[u32],mut margins:[u32],mut dark:[u32],kin
     let .Some(w)=Cocoa.init(Cocoa.alloc(Cocoa.window()),rect,if desktop {0} else {15},2,0) else {return 2}
     Cocoa.auto_close(w,0)
     defer Cocoa.release(w)
+    if kind==.Check {
+        Cocoa.restore(w,0)
+        Cocoa.click_through(w,1)
+        Cocoa.set_level(w,MAC_CHECK_LEVEL)
+        if !mac_check_window(app,w) {return 4}
+    }
     Cocoa.title(w,mac_text(c"Mini World — Las Vegas"))
     Cocoa.background(w,Cocoa.black(Cocoa.color()))
     if desktop {
@@ -323,6 +341,10 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
         let pool=Cocoa.new(Cocoa.pool())
         defer Cocoa.drain(pool)
         if check && MacImage.clock(4)-start>15000000000 {return 4}
+        if check && !mac_check_window(app,w) {
+            std.sys.Stdio.eprintln("Window check lost background placement after ${frames} submissions")
+            return 4
+        }
         if steady && MacImage.clock(4)-start>40000000000 {return 4}
         if frames>0 {
             let monotonic=MacImage.clock(4)
@@ -331,6 +353,11 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
             let pending=Cocoa.event(app,std.u64.MAX,until,mode,1)
             let polled=if check {MacImage.clock(4)} else {0u64}
             if pending is .Some(event) {
+                // An AppKit-defined activation event would promote the test.
+                if check && Cocoa.kind(event)==13 && Cocoa.subtype(event)==1 {
+                    std.sys.Stdio.eprintln("Window check refused activation after ${frames} submissions")
+                    return 4
+                }
                 if desktop || steady || !mac_event(mut input,w,event,ready) {Cocoa.send(app,event)}
                 Cocoa.update(app)
             }
@@ -428,11 +455,14 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
             }
             if frames==0 {
                 let showing=if check {MacImage.clock(4)} else {0u64}
-                if desktop || steady {Cocoa.behind(w)} else {Cocoa.show(w,0)}
+                if desktop || steady {Cocoa.front(w)}
+                else if check {Cocoa.order(w,MAC_CHECK_BACK,0)}
+                else {Cocoa.show(w,0)}
                 if check {
                     let shown=MacImage.clock(4)
                     trace[1].show=shown-showing
                     ordered=shown-setup.opened
+                    if Cocoa.visible(w)==0 || !mac_check_window(app,w) {return 4}
                 }
             }
             frames=frames+1
@@ -468,6 +498,8 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
             if check && frames==MAC_WINDOW_FRAMES {
                 let elapsed=(MacImage.clock(4)-start)/1000000
                 let cpu=(MacImage.clock(12)-cpu_start)/(frames*1000)
+                if !mac_check_window(app,w) {return 4}
+                std.sys.Stdio.eprintln("Window check · accessory behind ordinary windows · click-through · no activation or restoration")
                 std.sys.Stdio.eprintln("Window startup through order ${ordered/1000} µs · setup ${(start-setup.opened)/1000} µs including ${setup.polls} launch polls in ${setup.pump/1000} µs")
                 mac_check_report(trace)
                 std.sys.Stdio.eprintln("${frames} updates in ${elapsed} ms · ${resized} backing sizes · RGB changed ${animated} · ${work/(frames*1000)} µs draw · ${uploads/(frames*1000)} µs upload")

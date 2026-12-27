@@ -82,3 +82,50 @@ test "Window check includes repeated polls and attributes the previous resize to
     assert rows[1].pack==2 && rows[1].transaction==7 && mac_check_other(rows[1])==2
     assert rows[1].bytes-rows[0].bytes==700 && rows[1].spills==1
 }
+
+// Diagnostic windows must not take focus or participate in restoration.
+// NSWindowBelow relative to window zero puts the check at the back of
+// its own level. Use a level below ordinary app windows as well.
+const MAC_CHECK_LEVEL:i64= -1
+const MAC_CHECK_BACK:i64= -1
+
+fn mac_launch_policy(kind:MacMode)->i64 {
+    if kind==.Check {return 2}
+    if kind==.Desktop || kind==.Tour || kind==.LiveTour || mac_steady(kind) {return 1}
+    0
+}
+
+@derive(Copy)
+struct MacCheckOrder {
+    level:i64,policy:i64,active:bool,key:bool,ignores:bool,restores:bool
+}
+fn mac_check_ordered(state:MacCheckOrder)->bool {
+    state.level==MAC_CHECK_LEVEL && state.policy==1 && state.ignores &&
+        !state.active && !state.key && !state.restores
+}
+fn mac_check_window(app:MacObject,w:MacObject)->bool needs {Cocoa} {
+    mac_check_ordered(MacCheckOrder{level:Cocoa.level(w),policy:Cocoa.current_policy(app),
+        active:Cocoa.active(app)!=0,key:Cocoa.key_window(w)!=0,
+        ignores:Cocoa.ignores(w)!=0,restores:Cocoa.restorable(w)!=0})
+}
+
+test "Window check is nonactivating without changing normal and desktop policies" {
+    for kind in [MacMode.Window,.Weather] {assert mac_launch_policy(kind)==0}
+    for kind in [MacMode.Desktop,.Tour,.LiveTour,.SteadyWindow,.SteadyCopy,.SteadyTrip] {
+        assert mac_launch_policy(kind)==1
+    }
+    assert mac_launch_policy(.Check)==2
+    assert MAC_CHECK_BACK== -1 && MAC_CHECK_LEVEL<0
+    let state=MacCheckOrder{level: -1,policy:1,active:false,key:false,ignores:true,restores:false}
+    assert mac_check_ordered(state)
+    for i in 0i32..6 {
+        let invalid=state
+        if i==0 {invalid.level=0}
+        if i==1 {invalid.policy=0}
+        if i==2 {invalid.active=true}
+        if i==3 {invalid.key=true}
+        if i==4 {invalid.ignores=false}
+        if i==5 {invalid.restores=true}
+        assert !mac_check_ordered(invalid)
+    }
+}
