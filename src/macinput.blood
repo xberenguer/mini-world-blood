@@ -1,0 +1,164 @@
+namespace projector
+
+// Keep press and release in order even when AppKit delivers both before
+// the next refresh. Reuse each queue's storage after window_frame.
+struct MacQueue {events:Vec<u64>,count:u64=0}
+struct MacInput {
+    keys:MacQueue,pointer:MacQueue,quit:bool=false
+    active:u64=0,pressed:i64=0,due:i64=0,expires:i64=0
+    captured:bool=false,start_x:f64=0.0,start_y:f64=0.0
+}
+
+fn mac_input()->MacInput {
+    MacInput{keys:MacQueue{events:Vec.filled(8,0u64)},pointer:MacQueue{events:Vec.filled(16,0u64)}}
+}
+fn mac_push(mut q:MacQueue,event:u64) {
+    if q.count==q.events.len() {q.events.push(event)}
+    else {q.events[q.count]=event}
+    q.count=q.count+1
+}
+fn mac_clear(mut input:MacInput) {
+    input.keys.count=0
+    input.pointer.count=0
+}
+
+fn mac_release(mut input:MacInput) {
+    if input.active==0 {return}
+    input.active=0
+    mac_push(mut input.keys,5)
+}
+fn mac_blur(mut input:MacInput) {
+    mac_release(mut input)
+    if input.captured {
+        // A press in the interior drops the camera grab without turning
+        // an interrupted click into a nudge.
+        mac_push(mut input.pointer,message(1,1280,832))
+        input.captured=false
+    }
+}
+
+// Only the active arrow owns the hold. A late key-up from the previous
+// direction cannot end the new one. Native repeats never add extra taps.
+fn mac_key(mut input:MacInput,key:u16,down:bool,repeated:bool,ms:i64)->bool {
+    let code=match key {123=>1u64,124=>2,37=>3,_=>0}
+    if code==0 {return false}
+    if !down {
+        if input.active==code {mac_release(mut input)}
+        return true
+    }
+    if repeated || input.active==code {return true}
+    mac_push(mut input.keys,code)
+    if code==3 {input.active=0;return true}
+    input.active=code
+    input.pressed=ms
+    input.due=ms+250
+    input.expires=ms+500
+    true
+}
+
+fn mac_pulse(mut input:MacInput,ms:i64) {
+    if input.active==0 {return}
+    if ms<input.pressed || ms>=input.expires || ms-input.pressed>=18000 {
+        mac_release(mut input)
+        return
+    }
+    if ms<input.due {return}
+    mac_push(mut input.keys,4)
+    input.expires=ms+350
+    // Preserve cadence on ordinary frames. Never replay missed pulses.
+    input.due=if input.due+140>ms {input.due+140} else {ms+140}
+}
+
+// Coordinates have already been mapped through the layer's aspect fit.
+// Send cumulative drag distances, including a release outside the image.
+fn mac_mouse(mut input:MacInput,kind:u64,x:f64,y:f64)->bool {
+    if kind==1 {
+        if x<0.0 || y<0.0 || x>=2560.0 || y>=1664.0 {return false}
+        let d=direction(x.to_i32(),y.to_i32())
+        if d.0==0 && d.1==0 {return false}
+        input.captured=true
+        input.start_x=x
+        input.start_y=y
+        mac_push(mut input.pointer,message(1,x.to_i32(),y.to_i32()))
+        return true
+    }
+    if !input.captured || (kind!=2 && kind!=6) {return false}
+    let dx=std.f64.round(x-input.start_x).to_i32()
+    let dy=std.f64.round(y-input.start_y).to_i32()
+    mac_push(mut input.pointer,message(if kind==2 {3} else {2},dx,dy))
+    if kind==2 {input.captured=false}
+    true
+}
+
+test "Mac taps and changes of direction survive one refresh without native repeats" {
+    let input=mac_input()
+    assert !mac_key(mut input,7,true,false,0)
+    for i in 0i64..5 {
+        assert mac_key(mut input,123,true,false,i)
+        assert mac_key(mut input,123,true,true,i)
+        assert mac_key(mut input,123,false,false,i)
+    }
+    assert input.keys.count==10
+    let clock=CityDial{}
+    for event in input.keys.events[..input.keys.count] {dial_key(mut clock,event,5)}
+    assert clock.value== -300000 && clock.direction==0
+    mac_clear(mut input)
+    assert mac_key(mut input,123,true,false,10)
+    assert mac_key(mut input,124,true,false,11)
+    assert mac_key(mut input,123,false,false,12)
+    mac_pulse(mut input,260)
+    assert input.active==2 && input.keys.count==2
+    mac_pulse(mut input,261)
+    mac_pulse(mut input,400)
+    assert input.keys.count==3 && input.keys.events[2]==4
+    mac_pulse(mut input,401)
+    assert input.keys.count==4 && input.keys.events[3]==4
+    assert mac_key(mut input,37,true,false,402)
+    assert mac_key(mut input,124,true,true,410)
+    mac_pulse(mut input,550)
+    assert input.active==0 && input.keys.count==5 && input.keys.events[4]==3
+}
+
+test "Mac focus loss and expired contacts cannot revive a hold" {
+    for stop in [250i64,600] {
+        let input=mac_input()
+        assert mac_key(mut input,123,true,false,0)
+        mac_pulse(mut input,250)
+        assert input.keys.count==2
+        mac_clear(mut input)
+        if stop==250 {mac_blur(mut input)}
+        mac_pulse(mut input,stop)
+        mac_blur(mut input)
+        assert mac_key(mut input,123,true,true,stop+5)
+        mac_pulse(mut input,stop+250)
+        assert input.active==0 && input.keys.count==1 && input.keys.events[0]==5
+    }
+    let input=mac_input()
+    assert mac_key(mut input,124,true,false,0)
+    mac_pulse(mut input,500)
+    assert input.active==0 && input.keys.count==2 && input.keys.events[1]==5
+}
+
+test "Mac border clicks and out-of-view drags use the shared camera" {
+    let input=mac_input()
+    assert !mac_mouse(mut input,1,-0.5,100.0)
+    assert !mac_mouse(mut input,1,200.0,800.0)
+    assert mac_mouse(mut input,1,2360.0,800.0)
+    assert mac_mouse(mut input,2,2360.0,800.0)
+    let pan=Pan{}
+    for event in input.pointer.events[..input.pointer.count] {gesture_event(mut pan,event,0)}
+    tick_pan(mut pan,320)
+    assert pan.x==100 && !pan.held
+    mac_clear(mut input)
+    assert mac_mouse(mut input,1,100.0,800.0)
+    assert mac_mouse(mut input,6,240.0,800.0)
+    assert mac_mouse(mut input,2,-10.0,800.0)
+    for event in input.pointer.events[..input.pointer.count] {gesture_event(mut pan,event,330)}
+    assert pan.x==200 && !pan.held
+    mac_clear(mut input)
+    assert mac_mouse(mut input,1,10.0,800.0)
+    mac_blur(mut input)
+    assert !mac_mouse(mut input,2,10.0,800.0)
+    for event in input.pointer.events[..input.pointer.count] {gesture_event(mut pan,event,350)}
+    assert !pan.held && pan.tx==200
+}

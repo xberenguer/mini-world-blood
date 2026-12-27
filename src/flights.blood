@@ -3,10 +3,6 @@ namespace projector
 // adsb.fi v3. All timestamps are Unix milliseconds, including the timestamp
 // of a fix, which can predate the response by seen_pos seconds. Only keep
 // the few fixes needed for playback. No callsigns, registration or disk I/O.
-extern service FlightJSON {
-    fn number(v:u64)->f64="json_object_get_double"
-    fn length(v:u64)->i32="json_object_get_string_len"
-}
 @derive(Copy)
 struct Plane {
     lat:f64=0.0,lon:f64=0.0,feet:f64=0.0,track:f64=0.0,speed:f64=0.0,opacity:i32=0
@@ -19,19 +15,15 @@ struct AirLine {
 }
 struct FlightPool { stamp:i64=0, lines:[AirLine;48]=[AirLine{};48] }
 
-fn air_number(row:u64,field:std.ffi.CStr)->f64 needs {Weather,FlightJSON} {
-    let value=Weather.field(row,field)
-    if value==0 || (Weather.kind(value)!=2 && Weather.kind(value)!=3) {return -9999999.0}
-    FlightJSON.number(value)
+fn air_number(row:std.json.DocNode,field:str)->f64 {
+    let .Some(v)=row.get(field) else {return -9999999.0}
+    v.as_f64() ?? -9999999.0
 }
 // The ephemeral matching key distinguishes non-ICAO tracks with the ~ prefix.
-fn air_key(row:u64)->i32 needs {Weather,FlightJSON} {
-    let h=Weather.field(row,c"hex")
-    if h==0 || Weather.kind(h)!=6 {return 0}
-    let n=FlightJSON.length(h)
-    if n!=6 && n!=7 {return 0}
-    let data=std.bytes.of_str(report_text(row,c"hex"))
-    if data.len()!=n.to_u64() || (n==7 && data[0]!=126) {return 0}
+fn air_key(row:std.json.DocNode)->i32 {
+    let data=std.bytes.of_str(report_text(row,"hex"))
+    let n=data.len()
+    if n!=6 && n!=7 || (n==7 && data[0]!=126) {return 0}
     let key=if n==7 {2i32} else {1i32}
     for i in (data.len()-6)..data.len() {
         let v=data[i].to_i32()
@@ -69,32 +61,28 @@ fn air_insert(mut flights:FlightPool,key:i32,fix:AirFix) {
     line.fixes[0]=fix
     flights.lines[slot]=line
 }
-fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool needs {Weather,FlightJSON} {
+fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
     if raw.len()<10 || raw.len()>1048576 || raw.contains("\0") {return false}
-    let data=std.bytes.of_str(raw)
-    data.push(0)
-    let root=Weather.json(data)
-    if root==0 {return false}
-    defer Weather.free(root)
-    if Weather.kind(root)!=4 {return false}
-    let rows=Weather.field(root,c"ac")
-    let clock=Weather.field(root,c"now")
-    if rows==0 || Weather.kind(rows)!=5 || Weather.count(rows)>1024 || clock==0 || Weather.kind(clock)!=3 {return false}
-    let stamp=Weather.num(clock)
+    let doc=try {std.json.Doc.parse(raw)?} catch {std.json.Bad {..}=>return false}
+    let root=doc.root()
+    let .Some(rows)=root.get("ac") else {return false}
+    if !rows.is_array() || rows.len()>1024 {return false}
+    let stamp=report_int(root,"now")
     if stamp<=0 || stamp<now-11000 || stamp>now+2000 || stamp<=flights.stamp {return false}
     flights.stamp=stamp
     for i in 0u64..flights.lines.len() {
         if flights.lines[i].key!=0 && flights.lines[i].fixes[0].at<stamp-16000 {flights.lines[i]=AirLine{}}
     }
-    for i in 0u64..Weather.count(rows) {
-        let row=Weather.at(rows,i)
-        if row==0 || Weather.kind(row)!=4 {continue}
-        let lat=air_number(row,c"lat")
-        let lon=air_number(row,c"lon")
-        let ft=air_number(row,c"alt_baro")
-        let gs=air_number(row,c"gs")
-        let track=air_number(row,c"track")
-        let age=air_number(row,c"seen_pos")
+    let entries=rows.elems()
+    while true {
+        let .Some(row)=entries.next(rows) else {break}
+        if !row.is_object() {continue}
+        let lat=air_number(row,"lat")
+        let lon=air_number(row,"lon")
+        let ft=air_number(row,"alt_baro")
+        let gs=air_number(row,"gs")
+        let track=air_number(row,"track")
+        let age=air_number(row,"seen_pos")
         // Numeric alt_baro is required. Excludes "ground" and stale
         // lastPosition records, even if other metadata is recent.
         if !(lat>=35.5 && lat<=36.6 && lon>=-115.8 && lon<=-114.5 &&
@@ -150,75 +138,81 @@ fn test_air_packet()->str {
     r#"{"now":1798361742500,"ac":[{"hex":"ffFACE","lat":36.080,"lon":-115.15,"alt_baro":2800,"gs":115.5,"track":359.0,"seen_pos":0.5}]}"#
 }
 test "Airborne position time, fractional speed and north wrap survive a skipped poll" {
-    provide {Weather,FlightJSON} {
-        let flights=FlightPool{}
-        let first=test_air_packet()
-        let second=first.replace("1742500","1747500").replace("36.080","36.083").replace("2800","3000").replace("115.5","118.5").replace("359.0","1.0").replace("ffFACE","ffface")
-        let third=second.replace("1747500","1757500").replace("36.083","36.088")
-        let t=1798361742000i64
-        let out=[Plane{};4]
-        assert update_flights(mut flights,first,t+600)
-        assert flight_points(mut out,flights,t+12000)==0
-        assert update_flights(mut flights,second,t+5700)
-        assert !update_flights(mut flights,first,t+6000)
-        assert !update_flights(mut flights,second,t+6000)
-        assert flight_points(mut out,flights,t+11000)==0
-        assert flight_points(mut out,flights,t+11500)==1 && out[0].opacity==128
-        assert flight_points(mut out,flights,t+13500)==1
-        let p=out[0]
-        assert p.feet==2900.0 && p.speed==117.0 && p.track==0.0 && p.opacity==256
-        assert std.f64.abs(p.lat-36.0815)<0.000001 && p.lon== -115.15
-        assert update_flights(mut flights,third,t+15700)
-        assert flight_points(mut out,flights,t+21000)==1 && std.f64.abs(out[0].lat-36.0855)<0.000001
-        assert flight_points(mut out,flights,t+26800)==1 && out[0].opacity==128 && out[0].lat==36.088
-        assert flight_points(mut out,flights,t+27600)==0
-        assert flight_points(mut out,flights,t)==0
-    }
+    let flights=FlightPool{}
+    let first=test_air_packet()
+    let second=first.replace("1742500","1747500").replace("36.080","36.083").replace("2800","3000").replace("115.5","118.5").replace("359.0","1.0").replace("ffFACE","ffface")
+    let third=second.replace("1747500","1757500").replace("36.083","36.088")
+    let t=1798361742000i64
+    let out=[Plane{};4]
+    assert update_flights(mut flights,first,t+600)
+    assert flight_points(mut out,flights,t+12000)==0
+    assert update_flights(mut flights,second,t+5700)
+    assert !update_flights(mut flights,first,t+6000)
+    assert !update_flights(mut flights,second,t+6000)
+    assert flight_points(mut out,flights,t+11000)==0
+    assert flight_points(mut out,flights,t+11500)==1 && out[0].opacity==128
+    assert flight_points(mut out,flights,t+13500)==1
+    let p=out[0]
+    assert p.feet==2900.0 && p.speed==117.0 && p.track==0.0 && p.opacity==256
+    assert std.f64.abs(p.lat-36.0815)<0.000001 && p.lon== -115.15
+    assert update_flights(mut flights,third,t+15700)
+    assert flight_points(mut out,flights,t+21000)==1 && std.f64.abs(out[0].lat-36.0855)<0.000001
+    assert flight_points(mut out,flights,t+26800)==1 && out[0].opacity==128 && out[0].lat==36.088
+    assert flight_points(mut out,flights,t+27600)==0
+    assert flight_points(mut out,flights,t)==0
 }
 
 test "Flight feed skips bad metadata, age, ground and teleporting tracks without inventing positions" {
-    provide {Weather,FlightJSON} {
-        let flights=FlightPool{}
-        let raw=test_air_packet()
-        let t=1798361742500i64
-        let out=[Plane{};1]
-        assert !update_flights(mut flights,raw,t+13000)
-        assert !update_flights(mut flights,raw,t-10000)
-        assert !update_flights(mut flights,raw.replace("ac","old"),t)
-        assert !update_flights(mut flights,raw.replace("now","ctime"),t)
-        assert !update_flights(mut flights,"no response!",t)
-        assert update_flights(mut flights,raw.replace("2800",r#""ground""#),t)
-        assert update_flights(mut flights,raw.replace("1742500","1744500").replace("ffFACE","zzzzzz"),t+2000)
-        assert update_flights(mut flights,raw.replace("1742500","1746500").replace("0.5","20.5"),t+4000)
-        assert update_flights(mut flights,raw.replace("1742500","1748500").replace("lat","a"),t+6000)
-        assert update_flights(mut flights,raw.replace("1742500","1750500").replace("359.0","380"),t+8000)
-        assert flights.lines[0].key==0
-        assert update_flights(mut flights,raw.replace("1742500","1752500"),t+10000)
-        assert update_flights(mut flights,raw.replace("1742500","1757500").replace("36.080","36.390"),t+15000)
-        assert flight_points(mut out,flights,t+23800)==0
-        assert update_flights(mut flights,raw.replace("1742500","1767500"),t+25000)
-        assert flight_points(mut out,flights,t+36000)==0
-        assert update_flights(mut flights,r#"{"now":1798361790000,"ac":[]}"#,t+48000)
-        assert flights.lines[0].key==0
-    }
+    let flights=FlightPool{}
+    let raw=test_air_packet()
+    let t=1798361742500i64
+    let out=[Plane{};1]
+    assert !update_flights(mut flights,raw,t+13000)
+    assert !update_flights(mut flights,raw,t-10000)
+    assert !update_flights(mut flights,raw.replace("ac","old"),t)
+    assert !update_flights(mut flights,raw.replace("now","ctime"),t)
+    assert !update_flights(mut flights,"no response!",t)
+    assert update_flights(mut flights,raw.replace("2800",r#""ground""#),t)
+    assert update_flights(mut flights,raw.replace("1742500","1744500").replace("ffFACE","zzzzzz"),t+2000)
+    assert update_flights(mut flights,raw.replace("1742500","1746500").replace("0.5","20.5"),t+4000)
+    assert update_flights(mut flights,raw.replace("1742500","1748500").replace("lat","a"),t+6000)
+    assert update_flights(mut flights,raw.replace("1742500","1750500").replace("359.0","380"),t+8000)
+    assert flights.lines[0].key==0
+    assert update_flights(mut flights,raw.replace("1742500","1752500"),t+10000)
+    assert update_flights(mut flights,raw.replace("1742500","1757500").replace("36.080","36.390"),t+15000)
+    assert flight_points(mut out,flights,t+23800)==0
+    assert update_flights(mut flights,raw.replace("1742500","1767500"),t+25000)
+    assert flight_points(mut out,flights,t+36000)==0
+    assert update_flights(mut flights,r#"{"now":1798361790000,"ac":[]}"#,t+48000)
+    assert flights.lines[0].key==0
 }
 
 test "Concurrent airborne tracks retain separate histories, in order and within the output slice" {
-    provide {Weather,FlightJSON} {
-        let flights=FlightPool{}
-        let t=1798361742500i64
-        let raw=test_air_packet().replace("]}",r#",{"hex":"~ffFACE","lat":36.12,"lon":-115.16,"alt_baro":4200,"gs":235,"track":90,"seen_pos":0}]}"#)
-        let out=[Plane{};3]
-        for j in 0i64..12 {
-            let now=t+j*5000
-            let packet=raw.replace("1798361742500","${now}")
-            assert update_flights(mut flights,packet,now)
-            if j>=3 {
-                assert flight_points(mut out,flights,now)==2
-                assert out[0].feet==2800.0 && out[1].feet==4200.0
-                assert out[0].opacity==256 && out[1].opacity==256
-                assert flight_points(mut out[..1],flights,now)==1
-            }
+    let flights=FlightPool{}
+    let t=1798361742500i64
+    let raw=test_air_packet().replace("]}",r#",{"hex":"~ffFACE","lat":36.12,"lon":-115.16,"alt_baro":4200,"gs":235,"track":90,"seen_pos":0}]}"#)
+    let out=[Plane{};3]
+    for j in 0i64..12 {
+        let now=t+j*5000
+        let packet=raw.replace("1798361742500","${now}")
+        assert update_flights(mut flights,packet,now)
+        if j>=3 {
+            assert flight_points(mut out,flights,now)==2
+            assert out[0].feet==2800.0 && out[1].feet==4200.0
+            assert out[0].opacity==256 && out[1].opacity==256
+            assert flight_points(mut out[..1],flights,now)==1
         }
     }
+}
+
+test "Bad JSON and non-numeric timestamps cannot advance the observation clock" {
+    let flights=FlightPool{}
+    let t=1798361742500i64
+    let raw=test_air_packet()
+    assert !update_flights(mut flights,raw.replace("1798361742500",r#""1798361742500""#),t)
+    assert !update_flights(mut flights,raw.replace("}]", "},]"),t)
+    assert !update_flights(mut flights,raw.replace("}]", "}],"),t)
+    assert flights.stamp==0
+    assert update_flights(mut flights,raw,t)
+    assert flights.stamp==t
 }

@@ -1,6 +1,6 @@
 # Renderer and host
 
-The shared simulation, lighting, movement, clock and ASCII drawing are in Blood. The current desktop host targets ARM64 Linux with Wayland. Keep platform-specific display, input, image decoding and file access separate from the simulation. Start the [macOS port](https://github.com/xberenguer/mini-world-blood/issues/1) with a resizable window. A window can run the same city without changing desktop settings.
+The simulation, lighting, clock, input and ASCII drawing are written in Blood. Linux uses Wayland and GTK. Apple silicon uses AppKit and Core Animation. Both hosts share the same rendering and control code. The macOS window runs offline without changing desktop settings.
 
 ## Frame path
 
@@ -21,6 +21,8 @@ The [City 1 artwork](https://themini.world/wallpapers/#las_vegas) fits a 1479 ×
 
 ## Window host
 
+[macwindow.blood](src/macwindow.blood) runs the macOS event loop. [macinput.blood](src/macinput.blood) converts local arrows, live reset and mouse gestures into shared commands. Focus loss ends a hold. The host generates its own repeat cadence so the system keyboard delay does not affect scrolling. Use `--window-check` on macOS to check resizing and presentation. Run it on both standard and Retina displays when possible.
+
 [windowcity.blood](src/windowcity.blood) provides a persistent, offline window renderer. No desktop or network call is required. Create one `window_city()` for a given set of prepared images. Replace it when loading a different map. [offline_motion](tools/offline.blood.in) exercises a complete input and drawing loop.
 
 1. Prepare `day` and `night` as 1280 × 832 BGRx buffers. For the full Strip, supply the packed `md` and `mn` margins of the same dimensions. Compute `registered_night` once. A center-only host can use `strip_lighting` and two empty margin slices. Keep these images immutable.
@@ -32,7 +34,7 @@ Use [windowfit.blood](src/windowfit.blood) for display and input. Convert AppKit
 
 ## Offline verification
 
-Run `python3 tools/vegas_check.py` from the checkout with Blood 0.0.22. The helper assembles a temporary package without the Linux host or feed bindings. It fails if a source boundary moves. [The Blood entry point](tools/offline.blood.in) runs the same fixed-time proofs as the Linux host with an empty timetable, a central view and registered side lighting. Python prepares the test data and compares the PPM hashes. The same command exercises 56 animated frames with a pan, rewind, release and live reset. The tests do not open a window or use saved history. The portable package currently includes 278 tests.
+Run `python3 tools/vegas_check.py` from the checkout with Blood 0.0.22. The helper assembles a temporary package without either native window host or network bindings. It fails if a source boundary moves. [The Blood entry point](tools/offline.blood.in) runs the same fixed-time proofs as the Linux host with an empty timetable, a central view and registered side lighting. Python prepares the test data and compares the PPM hashes. The same command exercises 56 animated frames with a pan, rewind, release and live reset. The tests do not open a window or use saved history. The portable package currently includes 288 tests.
 
 To check the original illustration as well, prepare `strip.png` and `margins.png` using the [build instructions](README.md). With ImageMagick, join the two margins and center in this order.
 
@@ -47,6 +49,6 @@ The input is 3,691,584 bytes of row-major RGB8. Keep that file private. The hash
 
 ## Linux verification
 
-The Linux reference passed 286 tests with Blood 0.0.22. Run the tests from a clean checkout and follow [the data notes](DATA.md) for optional inputs. Keep local media, timetables, credentials and saved history outside version control. A fresh checkout has no live state.
+The Linux reference passed 294 tests with Blood 0.0.22. Run the tests from a clean checkout and follow [the data notes](DATA.md) for optional inputs. Keep local media, timetables, credentials and saved history outside version control. A fresh checkout has no live state.
 
 Use `--motion-check` to compare nine locations across eighteen boundaries, including midnight and the two-minute loop. Use `--pan-check` for camera movement, `--sweep-check` for exposure transitions and `--city-check` for steady animation. Pan and sweep require valid registered margins. Compare fixed proofs only with identical map, margins and timetable inputs. Measure presentation separately from frame generation. Verify direction changes, live reset during a hold, lost release, frame pacing, resize, application restart and exclusive ownership of saved state.

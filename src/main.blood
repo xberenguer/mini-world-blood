@@ -1,22 +1,23 @@
 namespace projector
 
-fn backdrop(sink:u64,mut source:[u32],day:[u32],night:[u32],start_light:i32,animate:bool,online:bool,md:[u32],mn:[u32])->i32 needs {Back,Gst,Monitor,Weather,Routes,FlightJSON,Plate,Edge,Diary,std.sys.Stdio,std.sys.Fs} {
+fn backdrop(sink:u64,mut source:[u32],day:[u32],night:[u32],start_light:i32,animate:bool,online:bool,md:[u32],mn:[u32])->i32 needs {Back,Gst,Monitor,Weather,Routes,Plate,Edge,Diary,std.sys.Stdio,std.sys.Fs,std.sys.Env} {
     if Back.init()==0 || Back.supported()==0 {
         std.sys.Stdio.eprintln("The projector requires Wayland layer shell")
         return 1
     }
+    let output=std.sys.Env.var("MINI_WORLD_OUTPUT") ?? "eDP-1"
     let models=Back.monitors(Back.display())
     let laptop=0u64
     for i in 0u32..Back.count(models) {
         let m=Back.get(models,i)
         if m==0 {continue}
-        if Back.valid(m)!=0 && (Back.connector(m).to_str() ?? "")=="eDP-1" {
+        if Back.valid(m)!=0 && (Back.connector(m).to_str() ?? "")==output {
             laptop=m
             break
         }
         Back.unref(m)
     }
-    if laptop==0 {std.sys.Stdio.eprintln("MacBook display eDP-1 unavailable");return 1}
+    if laptop==0 {std.sys.Stdio.eprintln("Wayland display ${output} unavailable");return 1}
     defer Back.unref(laptop)
 
     let window=Back.retain(Back.window())
@@ -161,8 +162,11 @@ fn probe(sink:u64,mut source:[u32],limit:i32,pattern:bool) ->i32 needs {Back,Gst
     if seen<1 || (pattern && (seen<2 || moved==0)) {return 6}
     0
 }
-pub fn main()->u8{
-    provide {Diary,Edge,Film,std.sys.Host,Back,Gst,Plate,Monitor,Weather,Routes,FlightJSON} {
+pub fn main()->u8 {
+    if std.os.target() is .MacOs {
+        provide {std.sys.Host,Cocoa,MacImage,Film,Back} {return mac_main()}
+    }
+    provide {std.sys.Host,Diary,Edge,Film,Back,Gst,Plate,Monitor,Weather,Routes} {
         let empty=Vec.filled(0,0u32)
         let args=std.os.args()
         if args.len()==1 && args[0]=="--credits" {city_credits();return 0}
@@ -199,20 +203,14 @@ pub fn main()->u8{
             if city && args[0]=="--camera-demo" {return footage(day,night).to_u8()}
             if city && (args[0]=="--sweep-check" || args[0]=="--sweep-film") {return sweep_probe(day,night,args[0]=="--sweep-film",md[..width],mn[..width]).to_u8()}
             if city && args[0]=="--city-check" {return city_check(day,night).to_u8()}
-            let now=if city && args[0]=="--show-proof" {1798357582000i64} else if city && args[0]=="--nye-proof" {1798790877600i64} else {vegas_now()}
+            if city && !online && args[0]!="--city" {return city_proof(day,night,args[0],vegas_now()).to_u8()}
+            let now=vegas_now()
             let t=vegas_date(now)
             report_time(t)
             if city && (online || args[0]=="--city") {
                 return backdrop(0,mut mix,day,night,t.daylight,true,online,md[..width],mn[..width]).to_u8()
             }
             expose(mut mix,day,night,t.daylight)
-            if city {
-                let base=Vec.filled(1280*832,0u32)
-                expose_sky(mut base,day,night,t.sunlight)
-                scene(mut mix,base,day,now,t,rtc_load())
-                std.sys.Stdio.eprintln("Local animated city · Bellagio elapsed ms ${show_age(t,now)}")
-                if !online && args[0]!="--city" {return proof_at(mix,now).to_u8()}
-            }
             if args[0]=="--pair-proof" || args[0]=="--local-proof" {return proof(mix).to_u8()}
             return backdrop(0,mut mix,day,night,t.daylight,city,online,md[..width],mn[..width]).to_u8()
         }

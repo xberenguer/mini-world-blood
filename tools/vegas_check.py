@@ -16,26 +16,24 @@ import tempfile
 # The source mixes pure declarations with the Linux
 # host in these files. Select whole declarations in a throwaway package.
 # Anchors deliberately fail on layout changes rather than changing the repo.
-OMIT = {"back", "main", "pacing", "review", "onepic", "sweep"}
+OMIT = {"back", "main", "pacing", "review", "onepic", "sweep", "mac", "macimage", "macwindow"}
 REMOVE = {
     "camera": [("extern service Film", "fn edge_side("),
                ("fn panorama(", "fn panel("), ("fn footage(", "test ")],
     "controls": [("extern service Edge", "fn message("),
-                 ("@c_fn(", "struct Pan "), ("fn handle_border(", 'test "Nudging')],
-    "flights": [("extern service FlightJSON", "@derive("),
-                ("fn air_number(", "fn air_insert("),
-                ("fn update_flights(", "fn flight_points("), ("fn test_air_packet(", None)],
+                 ("@target(", "struct Pan "), ("fn handle_border(", 'test "Nudging')],
     "history": [("extern service Diary", "@derive(")],
     "living": [("fn run_city(", "fn draw_view("), ("fn city_check(", None)],
     "margins": [("fn prepare_margins(", "fn shade_margins(")],
-    "plate": [("extern service Plate", "fn proof(")],
-    "shift": [("@c_fn(", "@derive("), ("fn dial_inode(", "fn motion_time(")],
+    "plate": [("extern service Plate", "fn proof_time(")],
+    "shift": [("@target(", "@derive("), ("fn dial_inode(", "fn motion_time(")],
     "stream": [("extern service Gst", "fn source_width("), ("fn stream_open(", None)],
     "tiles": [("fn mount_tiles(", "test ")],
     "time": [("fn vegas_now(", "@derive(")],
     "updates": [("extern service Routes", "struct Observations "), ("fn close_observations(", None)],
     "weather": [("extern service Weather", "@derive("),
-                ("fn stop_weather(", "fn conditions_light(")],
+                ("fn stop_weather(", "fn report_text("),
+                ("fn weather_tick(", 'test "Weather expires')],
 }
 
 
