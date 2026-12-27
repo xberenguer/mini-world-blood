@@ -79,3 +79,7 @@ Two independent map builds matched byte for byte with all four runway axes recog
 ### Surveyed stands and approach lights
 
 The December 26 Nevada extract produced 51,442 ways, 389,504 point references and 57 accepted aircraft positions. Two preparations matched. A week of five-minute samples averaged 32.77 simulated parked aircraft and 3.94 active carts. A nearby reported plane suppresses its parked counterpart. The sparse airport renderer matched a full redraw through arrivals, departures and approach pulses at odd camera offsets. The current build passed 375 Linux and 362 portable tests.
+
+### I-15 to the southern edge
+
+The four streams keep their lamp direction at the join. The tested Nevada extract preserved every ground RGB value and gate byte. The sparse view matched full redraws after a camera move, a time change, release and rewind. All four center proof hashes remain the same. 379 Linux and 366 portable tests passed.

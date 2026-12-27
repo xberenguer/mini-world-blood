@@ -1,0 +1,150 @@
+namespace projector
+
+// Synthetic approaches with one full-width bridge. No extract required.
+priv fn i15_fixture()->[u32;1408] {
+    let rows=[0u32;1408]
+    for d in [0u64,704] {
+        for j in 0u64..704 {
+            let x=(if d==0 {882u64} else {899})*16+j*546/25
+            let mask=if j>=120 && j<140 {0u32} else {0xffff0000}
+            rows[d+j]=mask|x.to_u32()
+        }
+    }
+    rows
+}
+
+test "The freeway cache leaves RGB unchanged and rejects stale, absent or incomplete data" {
+    let road=MapWay{kind:MapKind.Freeway,one_way:true,lanes:6}
+    map_tag(mut road,"ref","I 215")
+    assert !i15_main(road)
+    map_tag(mut road,"ref","I 15")
+    assert i15_main(road)
+    road.kind=.Slip
+    assert !i15_main(road)
+    let rows=i15_fixture()
+    assert i15_valid(rows)
+    let back=i15_fixture()
+    let raw=Vec.filled(32+4*5644,0u8)
+    i15_load(mut back,raw)
+    assert back[0]==0 && back[1407]==0
+    let stamp=1798320081i64
+    let light=Vec.filled(5644,0x112233u32)
+    i15_pack(mut light,rows,stamp)
+    for j in 0u64..light.len() {
+        assert (light[j]&0xffffff)==0x112233
+        std.bytes.store_u32_le_slice(mut raw,32+4*j,light[j])
+    }
+    i15_load(mut back,raw)
+    assert back[0]==0
+    std.bytes.store_u32_le_slice(mut raw,16,stamp.to_u32())
+    i15_load(mut back,raw)
+    for j in 0u64..1408 {assert back[j]==rows[j]}
+    i15_load(mut back,raw[..raw.len()-1])
+    assert back[0]==0
+    raw[47]=9
+    i15_load(mut back,raw)
+    assert back[0]==0
+    raw[47]=1
+    for j in [0u64,1,703,704,705,1407] {
+        let k=35+16*(j+3)
+        let was=raw[k+4]
+        raw[k+4]=0
+        i15_load(mut back,raw)
+        assert back[0]==0 && back[1407]==0
+        raw[k+4]=was
+    }
+    for j in 0u64..1408 {rows[j]=rows[j]|0xffff0000}
+    assert !i15_valid(rows)
+}
+
+test "Both carriageways line up with the old plate and maintain visible separation" {
+    let route=i15_fixture()
+    for lane in 2i32..6 {
+        let d=if lane%2==0 {0u64} else {704}
+        let line=route[d..d+704]
+        let entry=i15_pose(line,lane,0.0)
+        assert std.f64.abs(entry.x-i15_contact(lane).1)<0.0001 && entry.y==832.0
+        let prior=entry
+        for j in 1i32..7000 {
+            let p=i15_pose(line,lane,j.to_f64()*0.17)
+            let step=std.f64.sqrt((p.x-prior.x)*(p.x-prior.x)+(p.y-prior.y)*(p.y-prior.y))
+            assert step>0.15 && step<0.19 && p.x>prior.x && p.y>prior.y
+            assert (p.dx>0.0)==(d==0) && (p.dy>0.0)==(d==0)
+            prior=p
+        }
+    }
+    for j in 0i32..704 {
+        let y=j.to_f64()
+        let a=i15_trace(route[..704],2,y)
+        let b=i15_trace(route[..704],4,y)
+        let c=i15_trace(route[704..],5,y)
+        let d=i15_trace(route[704..],3,y)
+        assert b-a>4.8 && c-b>7.0 && d-c>4.8
+    }
+}
+
+test "Seams, half-step pans and deck masks cover roofs and lamps without history or trails" {
+    let route=i15_fixture()
+    let empty=[0u32;1408]
+    let pan=south_pan(1201,PAN_SOUTH-1)
+    let old=Vec.filled(1280*832,0u32)
+    let image=Vec.filled(1280*832,0u32)
+    let ms=1798417980000i64
+    let marks=[0u64;832]
+    southern_flow(mut image,empty,pan,ms,0,MotionJoin{},mut marks)
+    southern_flow(mut image,route,south_pan(0,0),ms,0,MotionJoin{},mut marks)
+    for c in image {assert c==0}
+    southern_flow(mut image,route,pan,ms,0,MotionJoin{},mut marks)
+    southern_flow(mut old,route,pan,ms+3600000,0,MotionJoin{weight:256,outgoing:ms},mut marks)
+    let moving=0i32
+    let outside=0i32
+    for y in 0i32..832 {
+        let span=i15_span(route,pan,y)
+        let j=y+pan.y/2-832
+        for x in 0i32..1280 {
+            let k=(y*1280+x).to_u64()
+            assert image[k]==old[k]
+            if image[k]==0 {continue}
+            moving+=1
+            assert (marks[y.to_u64()]&(1u64<<(x.to_u64()/20)))!=0
+            if x<span.0 || x>span.1 || j<0 || (j>=119 && j<140) {outside+=1}
+        }
+    }
+    assert moving>60 && outside==0
+    let v=south_pan(1380*2,PAN_SOUTH)
+    assert i15_span(route,v,831).1>0
+    assert i15_span(route,south_pan(PAN_EAST,PAN_SOUTH),831).1<0
+}
+
+test "Both I-15 directions stay on the same pixels through the far camera, release and rewind" {
+    let city=window_city()
+    let ref=window_city()
+    let route=i15_fixture()
+    city.cache.south=South{light:Vec.filled(SOUTH_SIZE,0x888991u32),dark:Vec.filled(SOUTH_SIZE,0x101020u32),
+        current:Vec.filled(CROP_SIZE,0u32),route:route}
+    let fixed=1798417980000i64
+    let noflight=FlightPool{tracking:true}
+    let changed=0i32
+    for x in [2760i32,2761,3095,4154] {
+        let p=south_pan(x,1407)
+        for i in [0i64,17,153,1900,8280,12600,0] {
+            let now=fixed+i
+            let join=if i==1900 {MotionJoin{outgoing:now+23400000,weight:119}} else {MotionJoin{}}
+            city.cache.join=join
+            let n=far_view(mut city.view,mut city.pixels,mut city.keys,mut city.damage,mut city.cache,
+                p,0,[],0,now,0,noflight)
+            assert n==0
+            south_view(mut ref.view,[],[],mut city.cache.south,p,0)
+            let marks=[0u64;832]
+            southern_flow(mut ref.view,route,p,now,0,join,mut marks)
+            let _=project(mut ref.pixels,ref.view,mut ref.keys,mut ref.damage)
+            assert city.damage==ref.damage
+            for j in 0u64..city.view.len() {
+                assert city.view[j]==ref.view[j]
+                if city.view[j]!=0x101020 {changed+=1;assert x<4154}
+            }
+            for j in 0u64..city.pixels.len() {assert city.pixels[j]==ref.pixels[j]}
+        }
+    }
+    assert changed>1000
+}

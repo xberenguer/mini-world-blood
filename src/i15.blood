@@ -1,0 +1,131 @@
+namespace projector
+
+// Contacts of lanes 2..5 with y=832 on the original freeway, from the
+// same rounded segment clocks, lane_point, offsets and widened median.
+// NB reaches the join just after dispatch, SB near the end of its trip.
+fn i15_contact(lane:i32)->(i64,f64) {
+    match lane {
+        2=>(134702i64,881.113), 3=>(788i64,902.087),
+        4=>(114338i64,886.240), _=>(1045i64,897.100)
+    }
+}
+fn i15_trace(line:[u32],lane:i32,y:f64)->f64 {
+    let i=std.num.clamp(y.to_i32(),0,702).to_u64()
+    let a=(line[i]&65535).to_f64()
+    let b=(line[i+1]&65535).to_f64()
+    let center=(a+(b-a)*(y-i.to_f64()))/16.0
+    // Two illustrated streams per carriageway. Keep the right-hand
+    // stream outside the faster one. Ease out of the old lane offsets.
+    let outer=lane==2 || lane==5
+    let shift=if outer {-2.80} else {2.80}
+    let start=i15_contact(lane).1
+    let t=std.f64.min(1.0,std.f64.max(0.0,y/26.0))
+    let blend=t*t*(3.0-2.0*t)
+    center+shift+(start-(line[0]&65535).to_f64()/16.0-shift)*(1.0-blend)
+}
+// Invert distance projected onto the common freeway axis. Two small
+// corrections account for lane bends. Use a four-sample tangent so the
+// lamps stay steady across sixteenth-sample quantisation.
+fn i15_pose(line:[u32],lane:i32,distance:f64)->RoadPoint {
+    let origin=i15_contact(lane).1
+    let target=distance*0.5910
+    let y=target
+    for i in 0i32..2 {
+        let bend=i15_trace(line,lane,y)-origin-1.365*y
+        y=target-0.47675*bend
+    }
+    let slope=(i15_trace(line,lane,y+2.0)-i15_trace(line,lane,y-2.0))/4.0
+    let dy=(if lane%2==0 {1.0} else {-1.0})/std.f64.sqrt(1.0+slope*slope)
+    RoadPoint{x:i15_trace(line,lane,y),y:832.0+y,dx:dy*slope,dy:dy}
+}
+
+// Conservative inclusive bounds, in source samples relative to the camera.
+// Includes previous car positions and both lamp halos for dirty tracking.
+fn i15_span(route:[u32],pan:Pan,row:i32)->(i32,i32) {
+    let j=pan.y/2+row-832
+    if !pan.extended || route.len()!=1408 || route[0]==0 || j<0 || j>=704 {return (0,-1)}
+    let left=(pan.x+198)/2-99
+    let lo=i15_x(route[j.to_u64()])-8-left
+    let hi=i15_x(route[j.to_u64()+704])+7-left
+    if lo>=1280 || hi<0 {return (0,-1)}
+    (std.num.max(0,lo),std.num.min(1279,hi))
+}
+fn i15_visible(line:[u32],pan:Pan,x:i32,y:i32)->bool {
+    let j=y+pan.y/2-832
+    if j<0 || j>=704 {return false}
+    let a=x+(pan.x+198)/2-99
+    let b=a+std.i32.abs(pan.x%2)
+    let i=j.to_u64()
+    if !i15_open(line[i],a) || !i15_open(line[i],b) {return false}
+    if pan.y%2==0 {return true}
+    i+1<704 && i15_open(line[i+1],a) && i15_open(line[i+1],b)
+}
+
+// Reuse the original finish, roof, beams, sill and responder code. A small
+// scratch corner at its native 1280 pitch avoids applying old world-space
+// overpasses in camera coordinates. No change to the static exposure cache.
+fn i15_car(mut out:[u32],mut tile:[u32],line:[u32],pan:Pan,point:RoadPoint,trip:CarTrip,ms:i64,day:i32,fade:i32,mut marks:[u64]) {
+    let pos=point
+    pos.x-=pan.x.to_f64()*0.5
+    pos.y-=pan.y.to_f64()*0.5
+    if pos.x< -6.0 || pos.x>1285.0 || pos.y< -6.0 || pos.y>837.0 {return}
+    let left=std.f64.floor(pos.x).to_i32()-5
+    let top=std.f64.floor(pos.y).to_i32()-5
+    pos.x-=left.to_f64()
+    pos.y-=top.to_f64()
+    let x0=std.num.max(0,left)
+    let x1=std.num.min(1280,left+12)
+    let y0=std.num.max(0,top)
+    let y1=std.num.min(832,top+12)
+    for y in y0..y1 {
+        for x in x0..x1 {tile[((y-top)*1280+x-left).to_u64()]=out[(y*1280+x).to_u64()]}
+    }
+    street_car(mut tile,ms,day,trip,pos,0,fade)
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let a=tile[((y-top)*1280+x-left).to_u64()]
+            let k=(y*1280+x).to_u64()
+            if out[k]!=a && i15_visible(line,pan,x,y) {
+                out[k]=a
+                let row=y.to_u64()
+                if row<marks.len() {marks[row]=marks[row]|(1u64<<(x.to_u64()/20))}
+            }
+        }
+    }
+}
+
+fn southern_flow(mut out:[u32],route:[u32],pan:Pan,phase:i64,day:i32,join:MotionJoin,mut marks:[u64]) {
+    if !pan.extended || pan.y<2 || route.len()!=1408 || route[0]==0 || out.len()!=1280*832 {return}
+    if (pan.x+198)/2-99>i15_x(route[1407])+7 {return}
+    let tile=[0u32;15360]
+    let hours=[DispatchHour{};41]
+    for pass in 0i32..2 {
+        let fade=if pass==0 {256-join.weight.to_i32()} else {join.weight.to_i32()}
+        if fade<=0 {continue}
+        let ms=if pass==0 {phase} else {join.outgoing}
+        let work=overnight_work(ms)
+        // Original lane 5 drain from the Flamingo hidden approach.
+        let gate=LaneGate{work:work,drain:36890}
+        for lane in 2i32..6 {
+            let reverse=lane%2==1
+            let d=if reverse {704u64} else {0}
+            let pace=lane_pace(lane)
+            let anchor=ms-i15_contact(lane).0
+            let span=1230000000/pace
+            let first=driver_ticket(anchor-(if reverse {2000i64} else {span.to_i64()}),lane)
+            let last=driver_ticket(anchor+(if reverse {span.to_i64()} else {2000i64}),lane)
+            let path=[0i32,0,0,1,1,0]
+            let clocks=[0i32,span]
+            for ticket in first..=last {
+                let car=driver_trip(ticket,lane,FirstLight{},FirstLight{},-1,mut hours)
+                if car.id==0 || (lane==5 && routed_around(gate,car.start,0)) {continue}
+                let age=if reverse {car.start-anchor} else {anchor-car.start}
+                if age< -2000 || age>span.to_i64() {continue}
+                let at=freeway_progress(age.to_i32(),car.id,path,clocks)
+                let line=route[d..d+704]
+                let point=i15_pose(line,lane,at.to_f64()*pace.to_f64()/1000000.0)
+                i15_car(mut out,mut tile,line,pan,point,car,ms,std.num.clamp(day,0,256),fade,mut marks)
+            }
+        }
+    }
+}
