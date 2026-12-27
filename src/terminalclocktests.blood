@@ -1,0 +1,150 @@
+namespace projector
+
+test "Terminal timetable reproduces the three public service patterns" {
+    let start=1798444800000i64
+    let totals=[283i32,275,269]
+    let first=[1392853i64,1361456,1320098]
+    let second=[1419550729i64,1405448164,1352805110]
+    for day in 0u64..3 {
+        let count=0i32
+        let a=0i64
+        let b=0i64
+        for k in 0i64..56 {
+            let open=start+k*1800000
+            let calls=TerminalCalls{}
+            terminal_day(mut calls,day.to_i32()+1,start,open+900000)
+            assert calls.size<calls.slots.len()
+            for call in calls.slots[..calls.size] {
+                if call.due<open || call.due>=open+1800000 {continue}
+                let minute=(call.due-start)/60000
+                count+=1
+                a+=minute*(call.profile+1).to_i64()
+                b+=minute*minute*(call.profile+1).to_i64()
+            }
+        }
+        assert count==totals[day] && a==first[day] && b==second[day]
+    }
+    assert terminal_service(VegasTime{year:2026,month:12,day:24,weekday:4})==2
+    assert terminal_service(VegasTime{year:2026,month:12,day:25,weekday:5})==3
+    assert terminal_service(VegasTime{year:2027,month:7,day:5,weekday:1})==2
+    assert terminal_service(VegasTime{year:2027,month:7,day:6,weekday:2})==1
+}
+
+test "Terminal service spans midnight and both Pacific clock changes without duplicate dispatch" {
+    let spring=1804982400000i64+550*60000
+    let autumn=1793491200000i64+610*60000
+    // At the spring change an extended Saturday and early Sunday
+    // initially share one timetable minute. They depart separately.
+    let calls=terminal_calls(spring)
+    let matches=0i32
+    for call in calls.slots[..calls.size] {
+        if call.due==spring && call.profile==5 {matches+=1}
+    }
+    assert matches==2
+    let queue=terminal_queue(calls)
+    for j in 1u64..queue.size {assert queue.trips[j].berth>=queue.trips[j-1].leave+23000}
+    let ready=terminal_calls(autumn)
+    let seen=0i32
+    for call in ready.slots[..ready.size] {
+        if call.due==autumn && call.profile==5 {seen+=1}
+    }
+    assert seen==1
+    let tail=1798358400000i64+18*60000
+    let rows=terminal_calls(tail)
+    let overnight=false
+    for call in rows.slots[..rows.size] {
+        if call.due==tail && call.profile==8 {overnight=true}
+    }
+    assert overnight
+    assert terminal_calls(-1).size==0
+}
+
+test "Terminal 108 coaches stay through the layover and a queued bus clears before boarding" {
+    let start=1798444800000i64
+    let v=TerminalVisit{inbound:2,outbound:1,approach:start,berth:start,leave:start+180000}
+    let trip=terminal_run(v)
+    for offset in [5000i64,60000,177000] {
+        let p=terminal_position(trip,start+offset)
+        assert p.doors && p.at==0.0 && p.speed==0.0 && p.power==256
+    }
+    let blocked=TerminalVisit{inbound:7,outbound:7,approach:start+105000,
+        berth:start+203000,leave:start+225000}
+    let red=terminal_run(blocked)
+    let wait=terminal_position(red,start+101000)
+    assert wait.at== -192.0 && wait.brake && !wait.doors && wait.speed==0.0
+    assert terminal_position(red,start+211000).doors
+    assert terminal_position(trip,start+211000).at>100.0
+    assert terminal_position(trip,start-120000).at< -408.0
+    assert terminal_position(trip,start+60000).doors
+}
+
+test "Terminal running profiles are continuous, bounded and land on every stop" {
+    let epoch=1798358400000i64
+    for code in 0i32..11 {
+        let v=TerminalVisit{inbound:code,outbound:if code==2 || code==3 {code-2} else {code},
+            approach:epoch,berth:epoch+60000,leave:epoch+(if code<4 {180000i64} else {82000})}
+        let r=terminal_run(v)
+        assert r.size>=5 && r.size<r.knots.len()
+        for i in 1u64..r.size {
+            let a=r.knots[i-1]
+            let b=r.knots[i]
+            assert a.at<b.at && a.metre<=b.metre
+            let first=terminal_move(a,b,a.at)
+            let end=terminal_move(a,b,b.at)
+            assert std.f64.abs(first.at-a.metre.to_f64())<0.001
+            assert std.f64.abs(end.at-b.metre.to_f64())<0.001
+            assert std.f64.abs(first.speed-a.speed.to_f64())<0.001
+            assert std.f64.abs(end.speed-b.speed.to_f64())<0.001
+            let prior=first
+            let stamp=a.at
+            while stamp<b.at {
+                let p=terminal_move(a,b,stamp)
+                assert p.at>=prior.at && p.speed>=0.0 && p.speed<=23.0
+                assert std.f64.abs(p.speed-prior.speed)<0.85
+                prior=p
+                stamp+=250
+            }
+        }
+    }
+}
+
+test "Terminal berth and shared lane spacing survive weekdays, weekends and daylight changes" {
+    for day in [1798416000000i64,1798243200000,1798329600000,1804982400000,1793491200000] {
+        let moved=0i32
+        let waits=0i32
+        let most=0u64
+        for tick in 0i64..2880 {
+            let epoch=day+28800000+tick*30000
+            let events=terminal_calls(epoch)
+            assert events.size<events.slots.len()
+            let q=terminal_queue(events)
+            let pos=[0.0f64;8]
+            let lines=[0i32;8]
+            let size=0u64
+            let prior=0i64
+            for v in q.trips[..q.size] {
+                assert v.berth>=prior+23000 && v.leave>=v.berth+22000
+                prior=v.leave
+                let p=terminal_position(terminal_run(v),epoch)
+                if p.power==0 {continue}
+                let line=terminal_line(v.inbound)
+                if p.at== -192.0 && p.speed==0.0 {waits+=1}
+                for j in 0u64..size {
+                    if line!=lines[j] {
+                        let lo=if line>=2 && lines[j]>=2 {-606.0} else {-408.0}
+                        let hi=if line==3 || lines[j]==3 {279.0} else {854.0}
+                        if pos[j]<lo || pos[j]>hi || p.at<lo || p.at>hi {continue}
+                    }
+                    assert pos[j]-p.at>=22.0
+                }
+                assert size<pos.len()
+                pos[size]=p.at
+                lines[size]=line
+                size+=1
+                moved+=1
+            }
+            most=std.num.max(most,size)
+        }
+        assert moved>7000 && waits>5 && most==5
+    }
+}

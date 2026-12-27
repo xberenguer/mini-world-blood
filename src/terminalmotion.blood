@@ -1,0 +1,132 @@
+namespace projector
+
+// Signed distance from the Level Zero stop. The speed at a through
+// point is in metres per second. Zero speed at both ends of a dwell.
+@derive(Copy)
+struct TerminalKnot {at:i64=0,metre:i32=0,speed:i32=0,doors:bool=false}
+struct TerminalRun {knots:[TerminalKnot;24]=[TerminalKnot{};24],size:u64=0}
+
+fn terminal_knot(mut r:TerminalRun,at:i64,metre:i32,speed:i32) {
+    r.knots[r.size]=TerminalKnot{at:at,metre:metre,speed:speed}
+    r.size+=1
+}
+fn terminal_stopover(mut r:TerminalRun,at:i64,metre:i32) {
+    terminal_knot(mut r,at-4000,metre,0)
+    r.knots[r.size-1].doors=true
+    terminal_knot(mut r,at+4000,metre,0)
+}
+
+// Times at street stops come from the profile. The intermediate speeds,
+// merge slots, dwell and terminal access times are modelled. The queue
+// moves a whole visit together once delayed, without racing to catch up.
+fn terminal_run(v:TerminalVisit)->TerminalRun {
+    let r=TerminalRun{}
+    let line=terminal_line(v.inbound)
+    let enter=v.approach+11000
+    let out=v.leave-11000
+    if line==1 {
+        terminal_knot(mut r,v.approach-(if v.inbound==2 {213000i64} else {170000}),-1391,0)
+    } else if line==2 {
+        let slow=v.inbound==4
+        let third=enter-(if slow {459000i64} else {418000})
+        let start=enter-(if slow {660000i64} else {600000})
+        // The first 7 m at SSTT are obscured by the shelter.
+        terminal_knot(mut r,start-16000,-6446,0)
+        r.knots[0].doors=true
+        terminal_knot(mut r,start,-6446,0)
+        terminal_stopover(mut r,enter-(if slow {583000i64} else {530000}),-5717)
+        terminal_stopover(mut r,third,-4528)
+        terminal_knot(mut r,third+68000,-3860,14)
+        terminal_knot(mut r,third+171000,-1980,17)
+    } else if line==3 {
+        let fast=v.inbound==8
+        terminal_knot(mut r,enter-(if fast {540000i64} else {600000}),-3936,0)
+        terminal_stopover(mut r,enter-(if fast {506000i64} else {562000}),-3675)
+        terminal_stopover(mut r,enter-(if fast {439000i64} else {487000}),-3192)
+        terminal_stopover(mut r,enter-(if fast {397000i64} else {440000}),-2860)
+    }
+    if line>=2 {terminal_knot(mut r,v.approach-114000,-606,6)}
+    if line!=0 {
+        terminal_knot(mut r,v.approach-81000,-408,6)
+        if v.berth>v.approach {
+            terminal_knot(mut r,v.approach-45000,-192,0)
+            terminal_knot(mut r,v.berth-45000,-192,0)
+        } else {terminal_knot(mut r,v.berth-45000,-192,5)}
+    }
+    terminal_knot(mut r,v.berth,0,0)
+    r.knots[r.size-1].doors=true
+    terminal_knot(mut r,v.leave,0,0)
+    terminal_knot(mut r,v.leave+50000,279,6)
+    if line!=3 {terminal_knot(mut r,v.leave+142000,854,6)}
+    if line<2 {
+        terminal_knot(mut r,v.leave+(if v.outbound==0 {300000i64} else {257000}),1632,0)
+    } else if line==2 {
+        let fast=v.outbound==5
+        terminal_stopover(mut r,out+(if fast {285000i64} else {321000}),1784)
+        terminal_stopover(mut r,out+(if fast {364000i64} else {410000}),2270)
+        terminal_stopover(mut r,out+(if fast {432000i64} else {486000}),2701)
+        terminal_knot(mut r,out+(if fast {480000i64} else {540000}),2982,0)
+    } else {
+        let times=match v.outbound {
+            8 | 10=>(293i64,349i64,420i64),
+            9=>(377i64,449i64,540i64),
+            _=>(335i64,399i64,480i64)
+        }
+        terminal_knot(mut r,v.leave+99000,799,13)
+        terminal_knot(mut r,v.leave+173000,2140,17)
+        terminal_stopover(mut r,out+1000*times.0,3188)
+        terminal_stopover(mut r,out+1000*times.1,3832)
+        // The front door reaches the bay before the centre of the coach.
+        terminal_knot(mut r,out+1000*times.2,4607,0)
+        r.knots[r.size-1].doors=true
+        terminal_knot(mut r,out+1000*times.2+18000,4607,0)
+    }
+    r
+}
+
+@derive(Copy)
+struct TerminalPosition {
+    at:f64=0.0,speed:f64=0.0,power:i32=0,doors:bool=false,brake:bool=false
+}
+
+// Integrate a trapezoidal speed profile. Solving for cruise speed from
+// the available time and distance makes arrival and endpoint velocity
+// exact even after a seek or after several missed frames.
+fn terminal_move(a:TerminalKnot,b:TerminalKnot,phase:i64)->TerminalPosition {
+    if b.at<=a.at || phase<a.at || phase>b.at {return TerminalPosition{}}
+    let stamp=(phase-a.at).to_f64()/1000.0
+    let period=(b.at-a.at).to_f64()/1000.0
+    if a.metre==b.metre {
+        return TerminalPosition{at:a.metre.to_f64(),power:256,brake:true,
+            doors:a.doors && stamp>1.0 && stamp<period-1.0}
+    }
+    let length=(b.metre-a.metre).to_f64()
+    let accel=std.f64.min(12.0,period*0.25)
+    let u=a.speed.to_f64()
+    let w=b.speed.to_f64()
+    let cruise=(length-0.5*accel*(u+w))/(period-accel)
+    let tail=period-stamp
+    let speed=cruise
+    let distance=cruise*(stamp-accel*0.5)+u*accel*0.5
+    if stamp<accel {
+        speed=u+(cruise-u)*stamp/accel
+        distance=(u+speed)*stamp*0.5
+    } else if tail<accel {
+        speed=w+(cruise-w)*tail/accel
+        distance=length-(w+speed)*tail*0.5
+    }
+    TerminalPosition{at:a.metre.to_f64()+distance,speed:speed,power:256,
+        brake:(w<cruise && tail<accel) || speed<0.12}
+}
+
+fn terminal_position(r:TerminalRun,phase:i64)->TerminalPosition {
+    if r.size<2 || phase<r.knots[0].at || phase>=r.knots[r.size-1].at {return TerminalPosition{}}
+    for i in 1u64..r.size {
+        if phase>=r.knots[i].at {continue}
+        let p=terminal_move(r.knots[i-1],r.knots[i],phase)
+        let edge=std.num.min(phase-r.knots[0].at,r.knots[r.size-1].at-phase)
+        p.power=std.num.min(256i64,edge*256/3500).to_i32()
+        return p
+    }
+    TerminalPosition{}
+}
