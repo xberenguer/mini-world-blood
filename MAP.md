@@ -19,7 +19,7 @@ The importer checks for roads across the east and south joins, southern building
 
 ## What moves
 
-- Click near an edge or drag from the border. Drag up and left to look southeast. The center remains at the original scale. A tap moves 320 display pixels horizontally or 224 vertically. A return tap stops at zero before crossing over.
+- Hold a border to travel continuously toward it. The view accelerates to 720 display pixels per second, with the same speed on diagonals. Release to stop. To grab the map directly, drag from the border. Drag up and left to look southeast. The center remains at the original scale. A tap moves 320 display pixels horizontally or 224 vertically. A return tap stops at zero before crossing over.
 - Both systems use a 1280 × 832 viewport into a 3456 × 1536 world. Camera offsets in display pixels range from −198 through 4154 horizontally and 0 through 1408 vertically. Odd offsets interpolate halfway between adjacent samples. Changing the host window size only changes how the raster fits the window.
 - On macOS, `--desktop` starts at the original center. The **LV** menu selects the center, southern resorts, airport or tour and can step or reset the simulated clock. `--desktop-tour` starts the offline tour directly. `--desktop-live` adds current observations from [adsb.fi](https://adsb.fi/), RTC and NOAA. Each stop lasts 88 seconds and the move to the next stop takes 8 seconds. Quit from the same menu.
 
