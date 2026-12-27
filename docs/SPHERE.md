@@ -4,6 +4,10 @@
 
 The screen is about 25 by 17 characters at the standard camera distance. Blood evaluates the visible hemisphere on a finer grid before choosing characters. The curved lip, roof in front and glass highlights stay in place. Only the broad color of the display lights the pavement.
 
+## The plaza in the gallery
+
+The map gives the Sphere a circular footprint and a height. Extruding that outline straight up left the rim of a flat roof visible above the display. [Survey preparation](../src/surveyglass.blood) checks [the mapped building](https://www.openstreetmap.org/way/976405284), gives it a curved height profile for the shadow, then draws a single glass surface over the concourse. The surrounding color is light reflected off the ground. The registered central city artwork already has its own roof and uses its original mask.
+
 ## What the references tell us
 
 The [official gallery](https://www.thesphere.com/partnerships/gallery) shows examples of the exterior displays. It provides no running schedule. The game has its own drawings, paths, colors and timing. It does not stream, record or redistribute the shows. The small yellow faces are original pictograms. They interpret documented actions without copying the venue’s mascot.

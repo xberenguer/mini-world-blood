@@ -2,7 +2,7 @@
 
 [Back to the project](../README.md) · Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)
 
-These are still frames from the offline Blood renderer. The gallery uses the optional survey across the whole view, including the central Strip. The Sphere uses a neutral glass backing for its shader. No downloaded wallpaper, desktop capture, live aircraft reports or saved user history appear here.
+These are still frames from the offline Blood renderer. The gallery uses the optional survey across the whole view, including the central Strip. The Sphere uses a curved glass surface above the surveyed plaza. Its shadow comes from a rounded roof profile. No downloaded wallpaper, desktop capture, live aircraft reports or saved user history appear here.
 
 <a href="gallery/vegas.webp"><img src="gallery/vegas.webp" alt="Wide aerial view showing the Rio, central Strip, Sphere and freeway in a single frame" width="100%"></a>
 
