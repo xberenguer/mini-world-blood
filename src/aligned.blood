@@ -1,0 +1,117 @@
+namespace projector
+
+// frame is private to draw_view. The base comes from expose_sky and changes
+// only at a new exposure. Restore every overpainted group, even if its ink
+// stayed *identical* from one tick to the next (e.g. a stationary lamp).
+fn aligned_base(mut frame:[u32],base:[u32],dirty:[u64],shift:u64) {
+    for line in 0u64..832 {
+        let start=line*1280
+        // Keep the hidden western strip valid for scene drawing that reads
+        // neighbours. It is not part of the projected cache at the east stop.
+        for i in start..start+shift {frame[i]=base[i]}
+        let mask=dirty[line]
+        let j=start+shift
+        while mask!=0 {
+            if (mask&255)==0 {mask=mask>>8;j=j+160;continue}
+            if (mask&1)!=0 {
+                for i in j..j+20 {frame[i]=base[i]}
+            }
+            mask=mask>>1
+            j=j+20
+        }
+    }
+}
+
+// A moving aircraft can straddle the seam. It is painted directly
+// into the retained camera plate. Project all groups that its lights or
+// fuselage could touch. The next comparison naturally removes old ink.
+// air_scale <= 1, ground transform <= 1.182 per unit, longest vector < 9,
+// lamp radius <= 4 and subpixel support <= 1. Allow a 20 sample guard.
+fn shifted_planes(mut rows:[u64],mut dirty:[u64],points:[Plane],n:i32,pan:i32) {
+    for i in 0i32..n {
+        let p=points[i.to_u64()]
+        if p.feet<2070.0 || p.speed<15.0 || p.opacity<=0 {continue}
+        let pos=air_xy(p)
+        let x=pos.0-pan.to_f64()*0.5
+        let y=pos.1
+        if x< -18.0 || x>1297.0 || y< -18.0 || y>849.0 {continue}
+        let left=std.num.max(0,x.to_i32()-20)/20
+        let right=std.num.min(1279,x.to_i32()+20)/20
+        let bits=0u64
+        for g in left..=right {bits=bits|(1u64<<g.to_u64())}
+        let top=std.num.max(0,y.to_i32()-20).to_u64()
+        let end=std.num.min(832,y.to_i32()+21).to_u64()
+        // At +200 the first 59 groups already track shifted world
+        // samples. Other views keep world-aligned restore masks. Map
+        // the affected groups back through both half-sample neighbors,
+        // so old aircraft are erased even on a motionless scene.
+        let restore=if pan==200 {bits&0x07ffffffffffffffu64} else {settled_bits(bits,-pan)}
+        for j in top..end {
+            dirty[j]=dirty[j]|restore
+            let a=(2*j+1)/7
+            let b=(2*j+2)/7
+            rows[a]=rows[a]|bits
+            rows[b]=rows[b]|bits
+        }
+    }
+}
+
+// 200 physical pixels shift by exactly five comparison groups. The
+// projection cache now doubles as the shifted plate. At the centre,
+// aircraft are already included in the ordinary world comparison.
+fn aligned_project(mut out:[u32],world:[u32],base:[u32],wings:[u32],mut prev:[u64],mut tiles:u64,mut p:ProjectionCache,x:i32,points:[Plane],n:i32,ms:i64,light:i32)->i32 {
+    let shift=if x==0 {0u64} else {100}
+    let width=if x==0 {64u64} else {59}
+    let seed= !p.valid || p.x!=x || p.y!=0
+    let reset=seed || !p.aligned
+    let rows=[0u64;238]
+    for line in 0u64..832 {
+        let bits=0u64
+        let dirty=if reset {0u64} else {p.dirty[line]}
+        let row=line*1280
+        for g in 0u64..width {
+            let dst=row+20*g
+            let src=dst+shift
+            let diff=changed_group(p.source,dst,world,src)
+            if diff || reset {
+                let flag=1u64<<g
+                if diff {
+                    bits=bits|flag
+                    for j in 0u64..20 {p.source[dst+j]=world[src+j]}
+                }
+                if changed_group(base,src,world,src) {dirty=dirty|flag}
+                else {dirty=dirty&(0xffffffffffffffffu64^flag)}
+            }
+        }
+        p.dirty[line]=dirty
+        if shift!=0 {
+            for g in 0u64..5 {
+                let dst=row+1180+g*20
+                let src=line*199+99+g*20
+                if changed_group(p.source,dst,wings,src) {
+                    bits=bits|(1u64<<(59+g))
+                    for j in 0u64..20 {p.source[dst+j]=wings[src+j]}
+                }
+            }
+        }
+        let a=(2*line+1)/7
+        let b=(2*line+2)/7
+        rows[a]=rows[a]|bits
+        rows[b]=rows[b]|bits
+    }
+    let seen=0i32
+    if x==200 && n>0 {
+        shifted_planes(mut rows,mut p.dirty,points,n,200)
+        seen=aircraft_in_view(mut p.source,points,n,ms,light,200,0)
+    }
+    p.x=x;p.y=0;p.valid=true;p.aligned=true
+    if seed {
+        let _=project(mut out,p.source,mut prev,mut tiles)
+    } else {
+        for k in 0u64..512*238 {
+            if prev[k]==0 {rows[k/512]=rows[k/512]|(1u64<<((k%512)/8))}
+        }
+        let _=project_rows(mut out,p.source,mut prev,mut tiles,rows)
+    }
+    seen
+}

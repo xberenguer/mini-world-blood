@@ -2,7 +2,7 @@ namespace projector
 
 // The clock shortcuts send requests only to the main service process.
 // GLib dispatches on the same thread as the frame clock. No desktop
-// keyboard focus, polling, changes to system time or extra writer.
+// keyboard focus, changes to system time or extra writer.
 
 // SIGWINCH is ignored by older releases and this layer does not have
 // a terminal. Reset is absolute, including repeated calls at live time.
@@ -21,59 +21,140 @@ fn clock_next(queue:u64)->i32 {
     provide {Edge} {Edge.send(queue,2)}
     1
 }
-fn shift_hours(hours:i32,button:u64)->i32 {
-    if button==3 {return 0}
-    let inc=if button==1 {-1i32} else if button==2 {1} else {0}
-    (hours+inc)%24
+// A press selects one minute. The compositor confirms continued contact
+// after the initial delay. Integrate a velocity curve on monotonic time so
+// dropped frames and the keyboard repeat preference cannot change distance.
+@derive(Copy)
+struct CityDial {
+    value:i64=0,origin:i64=0,start:i64=0,pulse:i64=0
+    direction:i64=0,running:bool=false,notify:bool=false,serial:i32=0
 }
-fn city_moment(now:i64,hours:i32)->i64 {now+hours.to_i64()*3600000}
-fn clock_requests(queue:u64,hours:i32)->i32 needs {Edge} {
-    let offset=hours
+
+fn city_moment(real:i64,value:i64)->i64 {
+    let relative=value%86400000
+    real+if relative>0 {relative-86400000} else {relative}
+}
+
+fn selected_time(real:i64,dial:CityDial)->i64 {
+    city_moment(real,dial.value)
+}
+
+fn dial_distance(age:i64)->i64 {
+    let ms=std.num.clamp(age,0i64,18000i64)
+    let ramp=std.num.min(ms,1600i64)
+    // 6 min/s to 90 min/s in 1.6 s. Stop after one complete turn,
+    // counting the initial one-minute tap.
+    std.num.min(86340000i64,360*ms+5040*ramp*ramp/3200+5040*(ms-ramp))
+}
+
+fn finish_dial(mut d:CityDial) {
+    if d.running {
+        // Keep the exact last frame. Rounding here could jump across
+        // a complete Sphere reel, an intersection, or a fountain cue.
+        d.notify=true
+    }
+    d.direction=0
+    d.running=false
+}
+
+fn dial_tick(mut d:CityDial,ms:i64) {
+    if !d.running {return}
+    if ms<d.start || ms-d.pulse>=350 {finish_dial(mut d);return}
+    let moved=dial_distance(ms-d.start)
+    d.value=(d.origin+d.direction*moved)%86400000
+    if moved>=86340000 {finish_dial(mut d)}
+}
+
+fn dial_key(mut d:CityDial,key:u64,ms:i64) {
+    if key==5 {finish_dial(mut d);return}
+    if key==4 {
+        if d.direction==0 {return}
+        // A pulse is delivered before dial_tick. Do not let it revive a
+        // hold that would already have stopped on a timely frame.
+        let timeout=if d.running {350i64} else {500i64}
+        if ms<d.pulse || ms-d.pulse>=timeout {finish_dial(mut d);return}
+        if !d.running {d.start=ms;d.running=true}
+        d.pulse=ms
+        return
+    }
+    if key<1 || key>3 {return}
+    finish_dial(mut d)
+    if key==3 {d.value=0}
+    else {
+        d.direction=if key==1 {-1i64} else {1}
+        d.value=(d.value+d.direction*60000)%86400000
+        d.origin=d.value
+        d.pulse=ms
+    }
+    d.notify=true
+}
+
+// A tiny ordered queue in the user's private runtime directory keeps
+// taps intact when several events arrive between frames. Ignore
+// old input on startup. A stale previous session never changes the time.
+fn dial_packet(mut d:CityDial,raw:[u8],ms:i64,initial:bool) {
+    if raw.len()<2 || raw.len()>33 {return}
+    for i in 1u64..raw.len() {if raw[i]<1 || raw[i]>5 {return}}
+    let serial=raw[0].to_i32()
+    let n=((serial+256-d.serial)%256).to_u64()
+    d.serial=serial
+    if initial || n==0 {return}
+    let first=raw.len()
+    if n>raw.len()-1 {
+        finish_dial(mut d)
+        // Relative input before a gap is unknowable. The last retained
+        // reset is absolute, so it and all later keys are safe to replay.
+        for i in 1u64..raw.len() {if raw[i]==3 {first=i}}
+    } else {first=raw.len()-n}
+    for i in first..raw.len() {dial_key(mut d,raw[i].to_u64(),ms)}
+}
+
+// The shortcut writer atomically replaces this one private tmpfs file.
+// Check its inode once on each existing frame tick. No blocking waits,
+// additional timer, directory scan or delayed file monitor notifications.
+// A stationary clock needs no file reads or allocations.
+fn dial_inode(dir:i32)->u64 needs {Gst} {
+    if dir<0 {return 0}
+    let info=[0u64;32]
+    // Linux AT_SYMLINK_NOFOLLOW, STATX_INO, stx_ino at byte 32.
+    if Gst.stat(dir,c"vegas-ascii.clock",0x100,0x100,mut info)!=0 || (info[0]&0x100)==0 {return 0}
+    info[4]
+}
+
+fn read_dial(mut d:CityDial,ms:i64,initial:bool) needs {Edge,std.sys.Fs} {
+    let base=Edge.runtime_dir().to_str() ?? ""
+    if base=="" {return}
+    let msg=try {std.sys.Fs.read_regular_bounded_nofollow("${base}/vegas-ascii.clock",33)?}
+        catch {std.sys.IoError {..}=>return}
+    let packet=std.bytes.Bytes.into_vec(move msg)
+    dial_packet(mut d,packet,ms,initial)
+}
+fn clock_requests(queue:u64,mut d:CityDial,ms:i64,dir:i32,mut last:u64) needs {Edge,Gst,std.sys.Fs} {
+    d.notify=false
+    let inode=dial_inode(dir)
+    if inode!=last {
+        last=inode
+        if inode!=0 {read_dial(mut d,ms,false)}
+    }
     while true {
         let k=Edge.read(queue)
         if k==0 {break}
-        offset=shift_hours(offset,k)
+        dial_key(mut d,k,ms)
+        finish_dial(mut d)
     }
-    offset
-}
-test "One-hour keys move the city alone and return to live time on a full turn" {
-    for direction in [1u64,2] {
-        let offset=0i32
-        for i in 1i32..=24 {
-            offset=shift_hours(offset,direction)
-            let expected=if direction==1 { -i} else {i}
-            assert offset==expected%24
-            let now=1798358400123i64
-            assert city_moment(now,offset)%1000==123
-            assert city_moment(now+17,offset)==city_moment(now,offset)+17
-            if i<24 {assert shift_hours(offset,3-direction)==expected-(if direction==1 { -1} else {1})}
-        }
-        assert offset==0
-    }
-    let next=vegas_date(city_moment(1798358400000,12))
-    let before=vegas_date(city_moment(1798358400000,-1))
-    assert next.hour==12 && next.daylight==256
-    assert before.hour==23 && before.day==26 && before.daylight==0
+    if d.direction!=0 && !d.running && ms-d.pulse>=500 {finish_dial(mut d)}
+    dial_tick(mut d,ms)
 }
 
-test "Live key clears every positive and negative offset even at a Pacific time change" {
-    for stamp in [1772963999999i64,1772964000000,1793523599999,1793523600000,1798423298111] {
-        for i in -23i32..=23 {
-            let hours=shift_hours(i,3)
-            assert hours==0 && city_moment(stamp,hours)==stamp
-            assert shift_hours(hours,3)==0
-            assert shift_hours(hours,1)== -1 && shift_hours(hours,2)==1
-        }
-    }
-}
-
-test "One key press moves by exactly 3600 seconds across midnight and both Pacific clock changes" {
-    for now in [1772963999999i64,1772964000000,1793523599999,1793523600000,1798358400123] {
-        let back=shift_hours(0,1)
-        let ahead=shift_hours(0,2)
-        assert city_moment(now,back)==now-3600000
-        assert city_moment(now,ahead)==now+3600000
-        assert shift_hours(back,2)==0 && shift_hours(ahead,1)==0
-        assert shift_hours(ahead,0)==1 && shift_hours(back,9)== -1
-    }
+// A full-speed dial skips 90 simulated seconds per refresh. Sampling
+// the Sphere or a passing car at that stride aliases into random flashes.
+// Run continuous detail at 3.8x through 15x in the direction of travel.
+// Subtract age before wrapping, so forward travel from live starts at
+// yesterday's tap and reverse visibly runs backwards from the first pulse.
+// The date, sunlight, bookings and timed events use selected_time throughout.
+fn motion_time(real:i64,dial:CityDial,monotonic:i64)->i64 {
+    if !dial.running {return selected_time(real,dial)}
+    let age=std.num.clamp(monotonic-dial.start,0i64,18000i64)
+    let start=city_moment(real-age,dial.origin)
+    start+dial.direction*(age*3+dial_distance(age)/450)
 }

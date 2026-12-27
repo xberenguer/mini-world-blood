@@ -38,20 +38,32 @@ fn choose(ul:i32,ur:i32,dl:i32,dr:i32,mid:i32,level:i32)->i32{
 // Each source sample covers two physical pixels along each axis. A five
 // pixel-wide character therefore overlaps three source columns, either
 // 2+2+1 or 1+2+2. The seven pixel height alternates 1+2+2+2 and 2+2+2+1.
-// Splitting channels into 16-bit lanes keeps sums exact across cell edges.
+// The two original RGB lanes are already 16 bits apart. Only green
+// needs to move. Sum order from low to high is blue, red, green.
 fn wide(pixel:u32)->u64 {
     let c=pixel.to_u64()
-    (c&255)|((c&0xff00)<<8)|((c&0xff0000)<<16)
+    (c&0xff00ff)|((c&0xff00)<<24)
 }
+// Interior cells have one short edge. The outermost cells have three
+// equal rows, with b and c pointing at the same middle sample.
 fn band(a:u32,b:u32,c:u32,d:u32,top:u64,bottom:u64)->u64{
-    wide(a)*top+(wide(b)+wide(c))*2+wide(d)*bottom
+    let first=wide(a)
+    let center=wide(b)
+    let last=wide(d)
+    let short=if top==1 {first} else if bottom==1 {last} else {center*2}
+    (first+center+wide(c)+last)*2-short
 }
+// For a rounded numerator n <= 255*d+floor(d/2), floor(n/d) equals
+// (n*ceil(2^18/d))>>18. The excess in n*gain*d over n*2^18 is
+// <= 7665*26 for d=30 and <= 8942*6 for d=35, both below 2^18.
+// The green and blue products fit independently in 32 bits.
 fn area(l:u64,m:u64,r:u64,even:bool,divisor:u64)->u32{
-    let sum=l+m*2+r+(if even {l} else {r})
-    let red=((sum>>32)+divisor/2)/divisor
-    let green=(((sum>>16)&65535)+divisor/2)/divisor
-    let blue=((sum&65535)+divisor/2)/divisor
-    (red<<16|green<<8|blue).to_u32()
+    let gain=if divisor==30 {8739u64} else {7490}
+    let bias=if divisor==30 {0x000f000f000fu64} else {0x001100110011u64}
+    let sum=l+m*2+r+(if even {l} else {r})+bias
+    let gb=(sum&0xffff0000ffff)*gain
+    let red=(sum&0xffff0000)*gain
+    (((gb>>18)&255)|((gb>>42)&0xff00)|((red>>18)&0xff0000)).to_u32()
 }
 fn coverage(bits:u64)->i32 {
     let n=bits
@@ -138,12 +150,9 @@ fn project_rows(mut out:[u32],src:[u32],mut prev:[u64],mut tiles:u64,rows:[u64])
                 let dl=avg(src[e],src[n])&0xffffff
                 let dr=avg(src[e+2],src[n+2])&0xffffff
                 let center=avg(avg(src[s+1],src[e+1]),avg(src[m+1],src[n+1]))&0xffffff
-                // At the two outer edges m and n coincide. Count the shared
-                // middle sample only once in the three-row footprint.
-                let adjust=if cropped {2u64} else {0}
-                let l=band(src[s],src[m],src[n],src[e],first,last)-adjust*wide(src[m])
-                let middle=band(src[s+1],src[m+1],src[n+1],src[e+1],first,last)-adjust*wide(src[m+1])
-                let r=band(src[s+2],src[m+2],src[n+2],src[e+2],first,last)-adjust*wide(src[m+2])
+                let l=band(src[s],src[m],src[n],src[e],first,last)
+                let middle=band(src[s+1],src[m+1],src[n+1],src[e+1],first,last)
+                let r=band(src[s+2],src[m+2],src[n+2],src[e+2],first,last)
                 let base=area(l,middle,r,x%2==0,divisor)
                 let level=luma(base)
                 let ch=choose(luma(ul),luma(ur),luma(dl),luma(dr),luma(center),level)

@@ -1,0 +1,86 @@
+namespace projector
+
+// Each mapped window keeps its own colour and routine. A little variation
+// from one night to the next, with a shared evening for each small house.
+// Use a local noon boundary so midnight doesn't reshuffle lit apartments.
+@derive(Copy)
+struct HomeNight {evening:i64,second:i32,weekend:bool}
+
+fn home_night(ms:i64,t:VegasTime)->HomeNight {
+    let afternoon=t.hour>=12
+    let since=(if afternoon {0i32} else {86400000})+minute_ms(t,ms).to_i32()
+    let weekday=(t.weekday+(if afternoon {0i32} else {6}))%7
+    HomeNight{evening:(ms+t.offset.to_i64()*60000-43200000)/86400000,
+        second:since/1000,weekend:weekday==5 || weekday==6}
+}
+
+// The length of the visible fades is independent of rendering speed.
+// All times are Pacific seconds since midnight of the preceding evening.
+fn home_interval(at:i32,first:i32,last:i32)->i32 {
+    lamp_fade(std.num.min(at-first,last-at),28)
+}
+fn home_power(n:HomeNight,unit:i32,room:i32)->i32 {
+    let family=auto_seed(7861,unit)
+    let night=auto_seed(n.evening,unit)
+    if night%12==0 || family%20==0 {return 0}
+    let fixture=auto_seed(3151,room)
+    let daily=auto_seed(n.evening+421,room)
+    let late=family%9==1
+    let after=if n.weekend {2400i32} else {0}
+    let at=n.second
+    let arrival=if late {79000i32} else {56100}
+    let start=arrival+family%9900+night%3600+daily%2700
+    let finish=(if late {96700i32} else {75200})+family%11500+after+daily%3000
+    let brightness=home_interval(at,start,finish)
+    // A reading lamp or kitchen can go out ahead of the main room.
+    let break_at=start+1800+daily%5200
+    if fixture%3!=0 {
+        let quiet=home_interval(at,break_at,break_at+1200+fixture%2700)
+        brightness=brightness*(256-quiet)/256
+    }
+    if late || fixture%7==0 {
+        let lamp=home_interval(at,finish-90,finish+600+daily%4600)
+        brightness=std.num.max(brightness,lamp*2/3)
+    }
+    let morning=86400+15800+family%9300+night%1200+after
+    if !late && daily%4!=0 {
+        brightness=std.num.max(brightness,home_interval(at,morning,morning+1200+daily%3300))
+    }
+    brightness*(70+fixture%47)/256
+}
+
+fn house_lamp(mut out:[u32],x:i32,y:i32,hue:u32,power:i32) {
+    let run=street_span(out.len(),x)
+    for j in std.num.max(0,y-1)..=std.num.min(831,y+1) {
+        for i in std.num.max(run.lo,x-1)..=std.num.min(run.hi,x+1) {
+            let k=(j*run.pitch+i+run.shift).to_u64()
+            let dist=std.i32.abs(i-x)+std.i32.abs(j-y)
+            let glow=if dist==0 {power} else if dist==1 {power/4} else {power/10}
+            out[k]=plus_light(out[k],hue,glow)
+        }
+    }
+}
+
+fn house_lights(mut out:[u32],mut sides:[u32],ms:i64,t:VegasTime) {
+    if out.len()!=1280*832 || t.daylight>=256 {return}
+    let n=home_night(ms,t)
+    let sites=home_sites()
+    let warm=[0xffdca8u32,0xffc486,0xffda9d,0xffe6bf,0xffdfa7,0xc0dafb]
+    for i in 0u64..sites.len()/6 {
+        let k=i*6
+        let cols=sites[k+5]
+        for row in 0i32..sites[k+4] {
+            for j in 0i32..cols {
+                let x=sites[k]+sites[k+2]*j/(cols-1)
+                let y=sites[k+1]+sites[k+3]*j/(cols-1)+3*row
+                let key=(x+99)+1479*y
+                let unit=if cols>2 || sites[k+4]>1 {key} else {sites[k]+99+1479*sites[k+1]}
+                let power=home_power(n,unit,key)*(256-t.daylight)/256
+                if power==0 {continue}
+                let hue=warm[(auto_seed(2819,key)%6).to_u64()]
+                if x>= -1 && x<=1280 {house_lamp(mut out,x,y,hue,power)}
+                if (x<1 || x>=1279) && sides.len()==199*832 {house_lamp(mut sides,x,y,hue,power)}
+            }
+        }
+    }
+}

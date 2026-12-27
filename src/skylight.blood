@@ -1,0 +1,96 @@
+namespace projector
+
+// Dense preview frames need an exposed, writable world exactly once.
+// Preserve the last clean base until a sparse frame needs to restore it.
+// The last displayed level is not necessarily the level of the clean base.
+fn prepare_light(mut cache:ProjectionCache,mut base:[u32],mut frame:[u32],day:[u32],night:[u32],last:i32,light:i32) {
+    cache.dense=std.i32.abs(last-light)>=32
+    cache.prepared=cache.dense
+    if cache.dense {
+        cache.aligned=false
+        expose_sky(mut frame,day,night,light)
+    } else if cache.clean_level!=light {
+        cache.aligned=false
+        cache.clean_level=light
+        expose_sky(mut base,day,night,light)
+    }
+}
+
+test "Sky exposure is exact for every source byte pair, including negative differences, full sun and a short final block" {
+    let day=Vec.filled(65537,0u32)
+    let night=Vec.filled(day.len(),0u32)
+    let out=Vec.filled(day.len(),0u32)
+    for i in 0u64..day.len() {
+        let a=(i&255).to_u32()
+        let b=((i>>8)&255).to_u32()
+        day[i]=0xff000000|(a<<16)|((255-a)<<8)|a
+        night[i]=(b<<16)|((255-b)<<8)|b
+    }
+    for level in [0i32,1,31,542,3111,12500,21350,32767,32768,45200,65535,65536] {
+        expose_sky(mut out,day,night,level)
+        let k=sky_bands(level)
+        for i in 0u64..day.len() {
+            let a=day[i]
+            let b=night[i]
+            let expected=(lit_pixel(a,b,k.r)&0xff0000)|(lit_pixel(a,b,k.g)&0xff00)|(lit_pixel(a,b,k.b)&255)
+            assert out[i]==expected
+        }
+    }
+}
+
+test "Accelerated light, abrupt live reset and the first quiet frames match the full redraw at both camera limits" {
+    let out=Vec.filled(2560*1664,0u32)
+    let expected=Vec.filled(2560*1664,0u32)
+    let day=Vec.filled(1280*832,0u32)
+    let night=Vec.filled(1280*832,0u32)
+    for i in 0u64..day.len() {
+        day[i]=((i*19131+632173)&0xffffff).to_u32()
+        night[i]=((i*735281+7731)&0xffffff).to_u32()
+    }
+    let base=Vec.filled(day.len(),0u32)
+    let full=Vec.filled(day.len(),0u32)
+    let frame=Vec.filled(day.len(),0u32)
+    let other=Vec.filled(day.len(),0u32)
+    let view=Vec.filled(day.len(),0u32)
+    let a=Vec.filled(patch_cells(),0u64)
+    let b=Vec.filled(patch_cells(),0u64)
+    let wings=Vec.filled(199*832,0u32)
+    let sides=Vec.filled(wings.len(),0u32)
+    let reference=Vec.filled(wings.len(),0u32)
+    let cv=CoachView{}
+    let cache=projection_cache()
+    let margin=WingCache{}
+    let rtc=empty_rtc()
+    let live=Observations{}
+    let prev= -1i32
+    let ma=0u64
+    let mb=0u64
+    let now=1798437600000i64
+    for x in [0i32,200,199, -198] {
+        for light in [0i32,32,64,64,65,96,128,97,65,65,0,65536,65536] {
+            let t=vegas_date(now)
+            t.sunlight=light
+            t.daylight=(light+128)/256
+            prepare_light(mut cache,mut base,mut frame,day,night,prev,light)
+            update_wings(mut wings,day,night,mut margin,x,light)
+            let _=draw_view(mut frame,mut view,base,day,wings,now,now,t,Conditions{},rtc,Pan{x:x},[],live,mut cv,mut out,mut a,mut ma,mut cache,mut sides)
+            assert !cache.prepared
+            expose_sky(mut full,day,night,light)
+            if !cache.dense {
+                assert cache.clean_level==light
+                for i in 0u64..base.len() {assert base[i]==full[i]}
+            }
+            for i in 0u64..reference.len() {reference[i]=wings[i]}
+            let empty=[Reservation{};1]
+            service_layers(mut full,day,now,now,t,Conditions{},[],0,mut empty,mut reference)
+            viewport(mut other,full,reference,x,0)
+            let _=project(mut expected,other,mut b,mut mb)
+            foreground(mut expected,mut b,mut mb,now,t,x,0,Conditions{})
+            assert ma==mb
+            for i in 0u64..a.len() {assert a[i]==b[i]}
+            for i in 0u64..out.len() {assert out[i]==expected[i]}
+            prev=light
+            now=now+17
+        }
+    }
+}

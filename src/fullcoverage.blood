@@ -1,0 +1,55 @@
+namespace projector
+
+// One uninterrupted rectangle at the Strip's native sample density.
+// (x0,y0) is the source sample at the top left of the original 1280x832
+// plate. Offsets are physical display pixels, positive right and down.
+@derive(Copy,Eq)
+struct CitySource {width:i32,height:i32,x0:i32,y0:i32}
+@derive(Copy,Eq)
+struct MapOffset {valid:bool=false,x:i32=0,y:i32=0}
+
+fn coverage_camera(map:CitySource,x:i32,y:i32)->MapOffset {
+    if map.width<1280 || map.height<832 || map.x0<0 || map.y0<0 {return MapOffset{}}
+    if map.x0>map.width-1280 || map.y0>map.height-832 {return MapOffset{}}
+    let dx=std.num.clamp(x.to_i64(),-2i64*map.x0.to_i64(),2i64*(map.width-1280-map.x0).to_i64())
+    let dy=std.num.clamp(y.to_i64(),-2i64*map.y0.to_i64(),2i64*(map.height-832-map.y0).to_i64())
+    MapOffset{valid:true,x:dx.to_i32(),y:dy.to_i32()}
+}
+
+// Keep post-projection marks at their original size. Coordinates supplied
+// here use the original screen's physical pixels, including off-screen ones.
+fn registered_guest(x:f64,y:f64,pan:MapOffset)->(f64,f64) {
+    (x-pan.x.to_f64(),y-pan.y.to_f64())
+}
+
+// Reject malformed buffers before writing. Clamp before halving so a
+// negative odd request uses the preceding sample and its real neighbour.
+// Both limits are even, so an odd coordinate always has a neighbour.
+fn registered_view(mut view:[u32],source:[u32],map:CitySource,x:i32,y:i32)->MapOffset {
+    let pan=coverage_camera(map,x,y)
+    if !pan.valid || view.len()!=1280*832 {return MapOffset{}}
+    let pitch=map.width.to_u64()
+    if source.len()!=pitch*map.height.to_u64() {return MapOffset{}}
+    let left=(map.x0.to_i64()*2+pan.x.to_i64()).to_u64()
+    let top=(map.y0.to_i64()*2+pan.y.to_i64()).to_u64()
+    let start=top/2*pitch+left/2
+    for j in 0u64..832 {
+        let a=start+j*pitch
+        let row=j*1280
+        if top%2==0 && left%2==0 {
+            for i in 0u64..1280 {view[row+i]=source[a+i]}
+        } else if top%2==0 || left%2==0 {
+            let step=if top%2==0 {1u64} else {pitch}
+            for i in 0u64..1280 {view[row+i]=camera_half(source[a+i],source[a+i+step])}
+        } else {
+            // Round vertical pairs first. Reuse each shared column.
+            let prior=camera_half(source[a],source[a+pitch])
+            for i in 0u64..1280 {
+                let next=camera_half(source[a+i+1],source[a+i+pitch+1])
+                view[row+i]=camera_half(prior,next)
+                prior=next
+            }
+        }
+    }
+    pan
+}

@@ -1,16 +1,29 @@
 namespace projector
 
 struct ProjectionCache {
-    bookings:Vec<Reservation>,source:Vec<u32>,x:i32=0,y:i32=0,valid:bool=false
+    bookings:Vec<Reservation>,source:Vec<u32>,x:i32=0,y:i32=0,valid:bool=false,
+    clean_level:i32= -1,prepared:bool=false,dense:bool=false,aligned:bool=false,dirty:[u64;832]=[0u64;832]
 }
 fn projection_cache()->ProjectionCache {
     ProjectionCache{bookings:Vec.filled(14*192,Reservation{}),source:Vec.filled(1280*832,0u32)}
+}
+
+// Both offsets point to complete twenty-sample groups. Keep the
+// vector reduction free of per-iteration index overflow traps. A
+// short final group can never pass as a match.
+@overflow(wrap)
+fn changed_group(a:[u32],at:u64,b:[u32],bt:u64)->bool {
+    if at>a.len() || bt>b.len() || a.len()-at<20 || b.len()-bt<20 {return true}
+    let diff=0u32
+    for i in 0u64..20 {diff=diff|(a[at+i]^b[bt+i])}
+    diff!=0
 }
 
 // Exactly eight 5 px cells cover twenty source samples, with no
 // horizontal overlap across groups. One source row may affect two
 // glyph rows due to the half-pixel baseline at the top and bottom.
 fn project_cached(mut out:[u32],src:[u32],mut prev:[u64],mut tiles:u64,mut p:ProjectionCache,x:i32,y:i32)->i32 {
+    p.aligned=false
     if p.x!=x || p.y!=y || src.len()!=1280*832 {
         p.x=x;p.y=y;p.valid=false
         return project(mut out,src,mut prev,mut tiles)
@@ -117,4 +130,27 @@ test "Sparse and full projection agree after alternating dense changes, dusk and
             for i in 0u64..src.len() {assert snapshot.source[i]==src[i]}
         }
     }
+}
+
+// Run on complete 1280 × 832 plates. Match both slice lengths once
+// so the clean frame can be restored as a single contiguous transfer.
+fn clean_world(mut frame:[u32],base:[u32]) {
+    if frame.len()!=base.len() {return}
+    for i in 0u64..base.len() {frame[i]=base[i]}
+}
+
+test "Every lane of an unaligned comparison block contributes to the dirty result" {
+    let last=[0x274686u32;40]
+    let now=[0x274686u32;40]
+    for left in 0u64..=20 {
+        for right in 0u64..=20 {
+            assert !changed_group(last,left,now,right)
+            for i in 0u64..20 {
+                now[right+i]=now[right+i]^0x88020304
+                assert changed_group(last,left,now,right)
+                now[right+i]=last[0]
+            }
+        }
+    }
+    assert changed_group(last,21,now,0) && changed_group(last,0,now,21)
 }

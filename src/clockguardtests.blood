@@ -1,0 +1,95 @@
+namespace projector
+
+test "A first hold pulse has 500 ms but a running contact expires at 350 ms even if input arrives before the next frame" {
+    for age in [349i64,350,400,499,500] {
+        let d=CityDial{}
+        dial_key(mut d,2,0)
+        dial_key(mut d,4,age)
+        assert d.running==(age<500)
+        assert d.value==60000
+        let held=CityDial{}
+        dial_key(mut held,2,0)
+        dial_key(mut held,4,250)
+        dial_tick(mut held,500)
+        assert held.value==248437
+        // The compositor skipped the expiry frame. clock_requests
+        // always reads the pulse before ticking at the same timestamp.
+        dial_key(mut held,4,250+age)
+        dial_tick(mut held,250+age)
+        if age<350 {
+            assert held.running && held.pulse==599
+            assert held.value==60000+dial_distance(age)
+        } else {
+            assert !held.running && held.direction==0 && held.value==248437
+            dial_key(mut held,4,1000)
+            dial_tick(mut held,1000)
+            assert held.value==248437 && !held.running
+        }
+    }
+}
+
+test "Releasing a hold, a backwards pulse and a backwards monotonic tick keep the exact last displayed instant" {
+    for mode in 0i32..3 {
+        let d=CityDial{}
+        dial_key(mut d,1,1000)
+        dial_key(mut d,4,1250)
+        dial_tick(mut d,1500)
+        assert d.running && d.value== -248437
+        if mode==0 {dial_key(mut d,5,1501)}
+        else if mode==1 {dial_key(mut d,4,1249)}
+        else {dial_tick(mut d,1249)}
+        assert !d.running && d.direction==0 && d.value== -248437
+        dial_key(mut d,4,1550)
+        dial_tick(mut d,1550)
+        assert !d.running && d.value== -248437
+    }
+}
+
+test "An overrun preserves the final reset and stops the active hold" {
+    let d=CityDial{}
+    dial_key(mut d,1,0)
+    dial_key(mut d,4,250)
+    dial_tick(mut d,500)
+    let raw=[4u8;33]
+    raw[0]=33
+    raw[32]=3
+    d.notify=false
+    dial_packet(mut d,raw,1000,false)
+    assert d.notify && d.value==0 && d.serial==33
+    assert d.direction==0 && !d.running
+}
+
+test "After byte rollover only the last retained reset and subsequent tap survive an overrun" {
+    let d=CityDial{serial:254,value:180000}
+    let raw=[4u8;33]
+    raw[0]=31
+    raw[1]=3
+    raw[2]=1
+    raw[30]=3
+    raw[31]=2
+    raw[32]=5
+    dial_packet(mut d,raw,1000,false)
+    assert d.serial==31 && d.value==60000 && d.direction==0 && !d.running
+    d.notify=false
+    dial_packet(mut d,raw,1016,false)
+    assert !d.notify && d.value==60000
+    raw[0]=65
+    let fresh=CityDial{}
+    dial_packet(mut fresh,raw,0,true)
+    dial_packet(mut fresh,raw,1016,false)
+    assert fresh.serial==65 && !fresh.notify && fresh.value==0
+    assert !fresh.running && fresh.direction==0
+}
+
+test "An overrun without a reset cannot apply an unanchored relative tap" {
+    let d=CityDial{value:120000}
+    let raw=[4u8;33]
+    raw[0]=35
+    raw[31]=1
+    raw[32]=5
+    dial_packet(mut d,raw,2000,false)
+    assert d.serial==35 && d.value==120000 && !d.notify && !d.running
+    // A later intact packet still works.
+    dial_packet(mut d,[37u8,1,5],2016,false)
+    assert d.value==60000 && d.direction==0
+}

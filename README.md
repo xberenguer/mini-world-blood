@@ -8,7 +8,7 @@ This is an independent project. The base illustration is [Mini World](https://th
 
 ## Build
 
-Tested on ARM64 Linux with Blood 0.0.22, LLVM, Clang and LLD. The native dependencies are GTK 4, gtk4-layer-shell, GdkPixbuf, GLib, Cairo, GStreamer with gstapp, libcurl and json-c. See [package.blood](package.blood).
+Tested on ARM64 Linux with Blood 0.0.22, LLVM, Clang and LLD. The native dependencies are GTK 4.16 or newer, gtk4-layer-shell, GdkPixbuf, GLib, Cairo, GStreamer with gstapp, libcurl and json-c. See [package.blood](package.blood).
 
 ```sh
 blood test --release
@@ -30,8 +30,12 @@ Open `proof.ppm` to check a frame without starting a wallpaper. The live view ne
 
 Run `./projector --city` offline or `./projector --city-weather` for [optional live data](DATA.md). Click or drag within 200 pixels of an exposed edge to pan. The current map has room to move horizontally.
 
-Once the city clock is ready, it accepts `SIGUSR1` for one hour earlier, `SIGUSR2` for one hour later and `SIGWINCH` for live time. No global shortcuts are installed.
+Once the city clock is ready, it accepts `SIGUSR1` for one minute earlier, `SIGUSR2` for one minute later and `SIGWINCH` for live time. No global shortcuts are installed. The Blood input code also supports presses, renewals and releases from a host. A hold travels through the past 24 hours in either direction. Release keeps the selected instant and advances at 1×.
+
+## Development status
+
+The current host uses Wayland on Linux. The [macOS window](https://github.com/xberenguer/mini-world-blood/issues/1) is open development work. See [the development notes](DEVELOPMENT.md) for rendering, platform boundaries, data and tests.
 
 ## Source
 
-[main.blood](src/main.blood) selects the output mode. [living.blood](src/living.blood) advances the scene and [tiles.blood](src/tiles.blood) updates the display. The clock, roads and landmarks are specific to Las Vegas. [Data and checks](DATA.md) covers the timetable, feeds and offline diagnostics.
+[main.blood](src/main.blood) selects the output mode. [living.blood](src/living.blood) advances the scene and [onepic.blood](src/onepic.blood) updates the display. The clock, roads and landmarks are specific to Las Vegas. [Data and checks](DATA.md) covers the timetable, feeds and offline diagnostics.
