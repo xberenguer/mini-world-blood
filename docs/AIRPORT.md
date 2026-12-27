@@ -31,7 +31,26 @@ The simulation repeats this historical year. It represents the northbound share 
 
 Flights due to lift off in the same six-hour Pacific period use the same pattern. The four daily periods sample the monthly proportion at evenly spaced points that rotate each day. The choice stays with the aircraft from its arrival through its departure, even if the clock passes a period boundary while it is on the ground.
 
-In the [northbound animation](../src/northflight.blood) three tugs face the jets west. The easternmost aircraft goes around the end of the concourse. They follow the mapped bend in taxiway C, wait on D before crossing the vacant westbound pavement and pause again before lining up. The longer trip adds 28 seconds from each of the three near stands and 138 seconds from the eastern stand. The departure climbs toward the top of the scene, fading on the extended map after clearing the original frame.
+In the [northbound animation](../src/northflight.blood) three tugs face the jets west. The easternmost aircraft goes around the end of the concourse. They follow the mapped bend in taxiway C, wait on D before crossing the vacant westbound pavement and pause again before lining up. The longer trip adds 28 seconds from each of the three near stands and 138 seconds from the eastern stand. On maps without the northern survey the departing aircraft fades beyond the original frame.
+
+## Northbound climb
+
+With the northern map loaded, the amber jet continues on a broad curve east and leaves through the top of the map. This is one illustrated path. The FAA’s December 2026 [NIITZ Four](https://aeronav.faa.gov/d-tpp/2613/00662niitz_c2.pdf) and [RADYR Two](https://aeronav.faa.gov/d-tpp/2613/00662radyr_c2.pdf) show that departures can turn in different directions after the same runway. The scene never assigns either procedure to a reported aircraft.
+
+The curve uses the Clark County Department of Aviation’s [planning figures](https://www.harryreidairport.com/business/planning/realtor-information). [Figure 3](https://assets.ctfassets.net/2pnrhs9eukyp/30DD6ZnoDyKXBEwyMrQdbF/1195317251f185e5c34e06b633a02e44/Figure_3.pdf) shows the 01/26 configuration over October 27–28, 2022. Of the 474 departure lines, 290 crossed map row zero and then reached the northern edge farther east. This comparison uses the original northern survey width, from column −867 through 3356. These counts describe lines on a two-day planning map. They do not measure today’s traffic or the odds of a particular turn.
+
+At 53 ground rows, spaced 32 samples apart from 0 to −1664, the model follows the median crossing position of that group. Every modeled crossing lay within the middle half of the corresponding sample. The largest horizontal difference from the median was 10.2 map samples. Only the horizontal shape comes from that comparison. Speed, height and timing are illustrative. The continuation starts at the existing jet’s position and velocity and clears the full drawing margin before the next booking, even after the longest taxi.
+
+For a separate check, the same 53 positions were compared with [Figure 2](https://assets.ctfassets.net/2pnrhs9eukyp/1VZsQYfDYUmBCC90EVTWiN/44a9d75a2f4005b36bf56906abd934f5/Figure_2.pdf), which shows departures on January 9–11, 2023. That PDF lacks the geographic reference of Figure 3. After aligning three fixed contour points, all 53 positions fell on red departure ink without adjusting the curve. Overlapping strokes and the approximate registration limit this to a check of the broad path.
+
+Run `blood test --release --guard -k 'KLAS 01R'` for the route, clock, clearance and report checks. Local Apple silicon comparisons matched 864 forced redraws, including 240 time-shift blends and 180 frames with synthetic reports. On December 27, 2026, the following offline camera positions show the same departure.
+
+| Camera | Unix milliseconds | Visible action |
+| --- | ---: | --- |
+| (1770, −1470) | 1798405744000 | Jet turning beyond the older fade |
+| (2191, −2181) | 1798405761000 | Jet reaching the eastward leg |
+| (3151, −3211) | 1798405779000 | Climb across the northern survey |
+| (4140, −3328) | 1798405797000 | Last visible seconds near the upper edge |
 
 ## Flights over the extended valley
 
@@ -53,7 +72,7 @@ Run `blood test --release --guard -k 'Valley flights'` without maps or network a
 | (1591, 2401) | 1798317415000 | The first jet climbs beyond the former southern edge |
 | (−1734, 4736) | 1798317484000 | The climb continues through the far southwest corner |
 
-A local Apple silicon comparison with Blood 0.0.22 matched 864 forced redraws, including 240 time-shift blends, 328 visible synthetic reports and four detached shadows with the aircraft outside the crop. A synthetic low pass sampled 0.0002 map units to either side of each detail boundary had previously changed 671 and 685 display pixels. With the transition, the largest change in any colour channel was one step out of 255. The remaining northbound fade follows the older survey and can be checked separately.
+A local Apple silicon comparison with Blood 0.0.22 matched 864 forced redraws, including 240 time-shift blends, 328 visible synthetic reports and four detached shadows with the aircraft outside the crop. A synthetic low pass sampled 0.0002 map units to either side of each detail boundary had previously changed 671 and 685 display pixels. With the transition, the largest change in any colour channel was one step out of 255. A future model could add the westward branch after checking its turns against another georeferenced sample.
 
 ## Gates and service vehicles
 
