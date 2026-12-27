@@ -254,6 +254,10 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
     let interval=if desktop {33333333u64} else {16666667}
     let original=Vec.filled(if check {2560*1664} else {0},0u32)
     let animated=false
+    let nominal=0u64
+    let submissions=MacSubmissions{}
+    // CLOCK_PROCESS_CPUTIME_ID on macOS. Sample only the diagnostic run.
+    let cpu_start=if check {MacImage.clock(12)} else {0u64}
     while !input.quit {
         let pool=Cocoa.new(Cocoa.pool())
         defer Cocoa.drain(pool)
@@ -284,8 +288,7 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
             }
         }
         let tick=MacImage.clock(4)
-        // Never run a catch-up burst after a resize, wake or hidden window.
-        next=if next+interval<tick {tick+interval} else {next+interval}
+        next=mac_deadline(mut nominal,tick,interval)
         if desktop && frames%30==0 {
             if Cocoa.main_screen(Cocoa.screen()) is .Some(display) {
                 let bounds=Cocoa.frame(display)
@@ -317,6 +320,7 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
             if check {
                 work=work+(drawn-tick)
                 uploads=uploads+(sent-drawn)
+                mac_submitted(mut submissions,sent,interval)
             }
             if frames==0 {
                 if desktop {Cocoa.behind(w)} else {Cocoa.show(w,0)}
@@ -336,7 +340,9 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
             if frames==72 {Cocoa.resize(w,MacPair{x:800.0,y:520.0})}
             if frames==96 {
                 let elapsed=(MacImage.clock(4)-start)/1000000
+                let cpu=(MacImage.clock(12)-cpu_start)/(frames*1000)
                 std.sys.Stdio.eprintln("${frames} updates in ${elapsed} ms · ${resized} backing sizes · RGB changed ${animated} · ${work/96000} µs draw · ${uploads/96000} µs upload")
+                std.sys.Stdio.eprintln("Submission gaps over 1.5 intervals ${submissions.gaps} · worst ${submissions.worst/1000} µs · ${cpu} µs process CPU/update")
                 return if resized>=4 && animated {0} else {4}
             }
         }

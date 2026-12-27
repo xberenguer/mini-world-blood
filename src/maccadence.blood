@@ -1,0 +1,76 @@
+namespace projector
+
+// Keep the nominal schedule separate from the next allowed draw. A
+// delayed event may recover its phase over several ticks, but never at
+// more than 1.5 times the requested rate. A whole missed interval or
+// a wake starts fresh. Both modes use monotonic nanoseconds.
+fn mac_deadline(mut target:u64,now:u64,interval:u64)->u64 {
+    if target==0 || now<target || now-target>=interval {target=now}
+    target+=interval
+    std.num.max(target,now+interval-interval/3)
+}
+
+// Measure completed submissions. Core Animation can still hold a frame
+// after the transaction returns, so this cannot confirm display times.
+struct MacSubmissions {last:u64=0,worst:u64=0,gaps:u64=0}
+fn mac_submitted(mut stats:MacSubmissions,sent:u64,interval:u64) {
+    if stats.last!=0 && sent>=stats.last {
+        let gap=sent-stats.last
+        stats.worst=std.num.max(stats.worst,gap)
+        if gap>interval+interval/2 {stats.gaps+=1}
+    }
+    stats.last=sent
+}
+
+test "Mac submission deadlines absorb small wake-up delays without drift at 30 and 60 Hz" {
+    for interval in [16666667u64,33333333] {
+        let start=9000000000u64
+        let target=0u64
+        let due=mac_deadline(mut target,start,interval)
+        for i in 1u64..601 {
+            assert due==start+i*interval
+            let tick=due+(i*71201)%(interval/3+1)
+            due=mac_deadline(mut target,tick,interval)
+            assert due-tick>=interval-interval/3
+        }
+    }
+}
+
+test "A stalled Mac draw, resize or wake never queues an immediate catch-up frame" {
+    let due=4000000000u64
+    for interval in [16666667u64,33333333] {
+        for late in [interval/3+1,interval/2,interval-1,interval,interval+1,150000000,48000000000] {
+            let target=due
+            let tick=due+late
+            let next=mac_deadline(mut target,tick,interval)
+            if late<interval {
+                assert next==tick+interval-interval/3
+                assert target==due+interval
+            } else {
+                assert next==tick+interval && next==target
+            }
+            // A fractional stall recovers its ideal phase once the timer
+            // is punctual again. A full missed tick stays on the new phase.
+            for i in 0i32..3 {
+                let before=next
+                next=mac_deadline(mut target,before,interval)
+                assert next-before>=interval-interval/3
+            }
+            assert next==target
+        }
+    }
+}
+
+test "Submission gaps exclude startup and count only intervals longer than one and a half periods" {
+    for interval in [16666667u64,33333333] {
+        let stats=MacSubmissions{}
+        let start=8000000000u64
+        let limit=interval+interval/2
+        mac_submitted(mut stats,start,interval)
+        assert stats.worst==0 && stats.gaps==0
+        mac_submitted(mut stats,start+limit,interval)
+        mac_submitted(mut stats,start+2*limit+1,interval)
+        mac_submitted(mut stats,start+2*limit+1+interval,interval)
+        assert stats.worst==limit+1 && stats.gaps==1
+    }
+}
