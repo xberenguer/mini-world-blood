@@ -32,6 +32,12 @@ Linux history keeps its existing version. A position outside the southern bounds
 
 The new cache stores two RGB exposures of 8,208,384 samples each in 65,667,108 bytes. The 32-byte little-endian header contains `MWLN`, version 1, the dimensions of both bands and the source timestamp. A trailing CRC32C covers both the header and samples. Loading rejects unsupported sizes, timestamps, checksums and colour encodings before allocating the decoded pair. The airport gate metadata remains exclusively in `south.bin`. Both maps share the existing 1281 × 833 crop buffer.
 
+## Fremont Street coordinates
+
+The [mapped roof footprint](https://www.openstreetmap.org/way/1428180251) gives the axis from Main Street to 4th Street. The [operator](https://fremontstreetexperience.com/the-canopy/) lists a 1,375-foot canopy. Its [published dimensions](https://fremontstreetexperience.com/vivatest/) put the screen 90 feet above Fremont Street. The model places the crown 7.55 samples above ground, with estimated curvature and [eight pairs of supports](https://fremontstreetexperience.com/doing-business/sponsor-advertising-opportunities/).
+
+Use `fremont_ground(u,v)` and `fremont_roof(u,v)` with u from 0 at the west end to 1 at the east end and v from −0.5 to 0.5 across the roof. `fremont_uv(x,y)` reverses the roof projection for a world coordinate. Some of the roof is hidden behind buildings in this perspective.
+
 ## Data, limits and checks
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License. The reader retains complete ways for mapped streets, paths, waterways, building footprints and land uses. It checks occupancy in 38 districts, arterial crossings at both joins and buildings at the two destinations. The renderer infers missing heights, materials, parked vehicles and lamps. Light levels beyond the existing VIIRS calibration use its nearest edge. The stylized perspective, inferred details, omitted relations and small registration differences at the artwork boundary limit geographic accuracy.
