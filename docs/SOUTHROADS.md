@@ -36,3 +36,46 @@ Run `blood test --release -k 'South road'`. The tests cover signed lane travel, 
 A ticket samples event demand at dispatch. An attendance change cannot retroactively admit traffic in front of an existing queue. The two route origins inside an intersection, Russell westbound and Sinatra northbound, reserve entry against the opposing light. Each surveyed cover interval now clips individual body and lamp samples at each lip. The old full-vehicle disappearance remains only when every visible part is behind the deck.
 
 An earlier offline stress run on the initial routes checked 32 starting times and four admission levels across all lanes. It sampled 13,394,392 matched vehicle intervals and 72,579 stop-line crossings. The checks found no backward movement, mid-route appearances or entries during red. The smallest observed same-lane separation was 10.7 metres. Useful next work includes turning movements at Russell and measured local signal splits.
+
+## Queue and paint costs
+
+Each road still uses the same admissions, tickets, vehicle profiles, stop lines and bridge masks. The queue replay skips a road only when every segment lies outside the visible extension. An eight-sample margin covers the projected lane offset, the 54/16-sample lamp radius, the survey coordinate rounding and center quantization. Curb signals and overnight work lights retain their own visibility checks.
+
+Reservations reduce the clock modulo the signal cycle before adding relative arrival times. Elapsed delay is zero before braking and reaches the full delay after launch. The intermediate calculation still runs throughout the stop and covers the 120 ms brake-light tail. Only short blocks read or write reservations in the circular buffer. Cars arrive in order from front to back, so the draw pass traverses each lane's survey knots once. It clips offscreen points before testing bridge lips, retaining the original per-pixel exposure for every visible sample.
+
+Run `blood test --release --guard -k 'South road'` to check the [paint, culling and signal tests](../src/southcosttests.blood) alongside the queue, signal, closure, calendar and deck tests. For a whole-frame comparison, build at `51e369c` and the updated revision and use identical prepared plates in separate directories. Compare the PPM files from `--show-proof`, `--nye-proof`, `--event-check` and `--south-check`, keeping each proof before the next overwrites it. Use `--tour-check` to check redraws after movement.
+
+The offline check used Blood 0.0.22 on Apple silicon. All 455 native release tests with guards and 438 portable tests passed, including 20 targeted `South road` cases. Both portable proof hashes matched. Twenty native proof files on an older map and twenty on a fresh map with surveyed I-15 were byte-identical between revisions.
+
+### Verification against the prior renderer
+
+A local comparison build compiled the original functions from `51e369c` and the updated functions into one release process with separate buffers. It checked the following cases.
+
+- All 24 lane groups, 576 timestamps per group and four admission patterns gave 55,296 lane replays. The 2,714,679 output vehicles had identical tickets, distances, paint and brake levels. The cases included full and partial queues, changing event attendance, the final game tail, both daylight saving transitions and shortened output buffers.
+- Each of the 124 covered interval edges was sampled from 20 metres before to 20 metres after the edge in quarter-metre steps. Both versions rejected the same 100 deeply covered samples. All 79,456 remaining comparisons matched across the four pan parities and all six local vehicle profiles.
+- Fourteen camera and clock cases ran twice, once with local freeway traffic and once with it disabled for the surveyed I-15. They included the extension edge, Tropicana, the airport, the moving camera, arrival and departure waves, a demand step, a dial hold, midnight, dusk, overnight work, the New Year closure and varied dates and views. All 18,200 full 1280 × 832 road buffers, painted counts and requested damage masks matched. These comparisons covered 5,604,663 painted vehicles including the warm-up frames.
+
+### Local road CPU
+
+The comparison alternated the two functions within each frame and used process CPU time. Each case had 10 warm-up frames and 640 measured frames. The median reduction over 28 cases was 31.9%, ranging from 27.0% to 70.3%. The table reports representative cases with the survey flag enabled. It isolates `south_driving` and excludes the separate I-15 stream, terrain, aircraft, glyphs and display. Absolute timings vary with host load.
+
+| Camera and instant | Prior mean | Updated mean |
+| --- | ---: | ---: |
+| Edge at (202, 1), noon | 656 µs | 203 µs |
+| Tropicana at (1360, 1060), noon | 1,405 µs | 909 µs |
+| KLAS at (3430, 765), noon | 573 µs | 405 µs |
+| Tropicana to KLAS | 946 µs | 635 µs |
+| Arena arrivals at (1740, 1408), 18:15 | 1,441 µs | 954 µs |
+| Arena departures, 21:55 | 1,103 µs | 751 µs |
+
+A second run with 480 measured frames per case saved a median of 32.8% (27.3–71.4%). It checked all painted counts and marks, and compared the raster every 32 frames.
+
+### Whole-frame cost and limits
+
+A paired release build rendered two independent window states at each instant. The views, glyph keys, damage masks and full 2560 × 1664 pixels agreed on all 1,800 frames. The first eight cases used the tour locations and times. Four more covered arena arrival, arena departure, a held dial and dispersed pans and dates. Each stop included 30 warm-up frames and 120 measured frames. Comparisons ran outside the CPU timers.
+
+Mean CPU per frame for the eight tour views fell from 5.32 to 5.08 ms (4.5%). Tropicana fell from 6.92 to 6.42 ms and the moving view from 12.97 to 12.60 ms. Center changed by less than 0.01 ms and the return to Center took 0.03 ms longer. These are offline renderer timings on one machine. They exclude presentation, live observations and other host work.
+
+Two separate `--tour-check` runs per revision passed the cold redraws. The machine was shared and elapsed times varied. The prior runs had 77 and 5 frames above 16.67 ms out of 960 each. The updated runs had 38 and 0. Worst times reached 141.83 and 73.84 ms respectively. These measurements do not establish a sustained display cadence.
+
+When adding lanes or new vehicle types, recheck the eight-sample survey margin, lamp reach, roof bounds and replay horizon. Future admission changes should keep the event window on each demand record and evaluate attendance at dispatch.
