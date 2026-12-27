@@ -6,7 +6,7 @@ The shared simulation, lighting, movement, clock and ASCII drawing are in Blood.
 
 * `living.blood` brings together the calendar, lighting, road traffic, feeds and presentation. `run_city` is the Linux host loop. `draw_view` renders one frame. `onepic.blood` owns the immutable GTK texture. The display is 2560 × 1664 BGRx, with 512 × 238 ASCII cells. Preserve the aspect ratio on Retina displays and convert pointer coordinates into this space before hit-testing.
 * `shift.blood` handles one-minute taps, holds and live reset. A host sends 1 for earlier, 2 for later and 3 for reset. Send 4 after 250 ms of continuous contact and every 140 ms thereafter. Send 5 immediately on release, modifier release or focus loss. Use a monotonic clock in milliseconds. Advance the dial once each frame. The first press takes effect before any repeat.
-* `selected_time` gives Pacific calendar events, solar exposure, the traffic demand hour, parking and home windows. `motion_time` advances shorter animation cycles in the chosen direction at roughly 3.8× to 15× during a hold. Without this limit a single frame at 60 Hz can skip 90 seconds of street movement. Release resolves the scene at the exact selected time. Current aircraft, transit updates and weather belong only to live time.
+* `selected_time` gives Pacific calendar events, solar exposure, parking and home windows. `motion_time` advances shorter animation cycles in the chosen direction at roughly 3.8× to 15× during a hold. Without this limit a single frame at 60 Hz can skip 90 seconds of street movement. During a hold, each vehicle keeps its original departure hour. On release the selected clock runs at 1× immediately. The renderer blends the last moving scene into the selected one over 500 ms, before ASCII projection. A new press or live reset cancels the blend. Current aircraft, transit updates and weather belong only to live time.
 * `homesites.blood` locates 369 window positions on 135 residential-style façades. The routines in `houses.blood` are simulated. Hotel room assignments and returning guests use their own clocks. Vehicle reactions, lane occupancy and traffic light phases are estimates. The light shows are original local interpretations.
 
 ## Coverage
@@ -32,7 +32,7 @@ Use [windowfit.blood](src/windowfit.blood) for display and input. Convert AppKit
 
 ## Offline verification
 
-Run `python3 tools/vegas_check.py` from the checkout with Blood 0.0.22. The helper assembles a temporary package without the Linux host or feed bindings. It fails if a source boundary moves. [The Blood entry point](tools/offline.blood.in) runs the same fixed-time proofs as the Linux host with an empty timetable, a central view and registered side lighting. Python prepares the test data and compares the PPM hashes. The same command exercises 56 animated frames with a pan, rewind, release and live reset. The tests do not open a window or use saved history. The portable package currently includes 274 tests.
+Run `python3 tools/vegas_check.py` from the checkout with Blood 0.0.22. The helper assembles a temporary package without the Linux host or feed bindings. It fails if a source boundary moves. [The Blood entry point](tools/offline.blood.in) runs the same fixed-time proofs as the Linux host with an empty timetable, a central view and registered side lighting. Python prepares the test data and compares the PPM hashes. The same command exercises 56 animated frames with a pan, rewind, release and live reset. The tests do not open a window or use saved history. The portable package currently includes 278 tests.
 
 To check the original illustration as well, prepare `strip.png` and `margins.png` using the [build instructions](README.md). With ImageMagick, join the two margins and center in this order.
 
@@ -47,6 +47,6 @@ The input is 3,691,584 bytes of row-major RGB8. Keep that file private. The hash
 
 ## Linux verification
 
-The Linux reference passed 282 tests with Blood 0.0.22. Run the tests from a clean checkout and follow [the data notes](DATA.md) for optional inputs. Keep local media, timetables, credentials and saved history outside version control. A fresh checkout has no live state.
+The Linux reference passed 286 tests with Blood 0.0.22. Run the tests from a clean checkout and follow [the data notes](DATA.md) for optional inputs. Keep local media, timetables, credentials and saved history outside version control. A fresh checkout has no live state.
 
 Use `--motion-check` to compare nine locations across eighteen boundaries, including midnight and the two-minute loop. Use `--pan-check` for camera movement, `--sweep-check` for exposure transitions and `--city-check` for steady animation. Pan and sweep require valid registered margins. Compare fixed proofs only with identical map, margins and timetable inputs. Measure presentation separately from frame generation. Verify direction changes, live reset during a hold, lost release, frame pacing, resize, application restart and exclusive ownership of saved state.

@@ -1,0 +1,50 @@
+namespace projector
+
+// The end of a hold has two legitimate clocks. The dial selects the
+// calendar instant immediately. Short movements ran at a readable speed,
+// so resume those tracks at 1x and dissolve into the selected ones.
+// Only the last frame actually drawn can provide the outgoing phase.
+@derive(Copy)
+struct MotionJoin {
+    contact:u64=0,held:bool=false,previous:i64=0,stamp:i64=0
+    start:i64=0,from:i64=0,outgoing:i64=0,weight:u32=0
+}
+fn release_span()->i64 {500}
+
+fn release_motion(mut join:MotionJoin,d:CityDial,real:i64,ms:i64) {
+    // Another press, including an explicit live reset, always wins.
+    if d.contact!=join.contact || ms<join.stamp || ms-join.stamp>=release_span() {
+        join=MotionJoin{contact:d.contact}
+    }
+    if d.running {
+        join.held=true
+        join.previous=motion_time(real,d,ms)
+        join.weight=0
+    } else if join.held {
+        join.held=false
+        join.start=ms
+        join.from=join.previous+ms-join.stamp
+        join.outgoing=join.from
+        join.weight=if join.outgoing==selected_time(real,d) {0u32} else {256}
+    } else if join.weight!=0 {
+        let age=ms-join.start
+        let span=release_span()
+        if age>=span {join.weight=0}
+        else {
+            join.outgoing=join.from+age
+            // Smoothstep, evaluated once per frame on the monotonic clock.
+            let cube=span*span*span
+            join.weight=256-((256*age*age*(3*span-2*age)+cube/2)/cube).to_u32()
+        }
+    }
+    join.stamp=ms
+}
+
+// Blend before ASCII sampling. Stationary roofs, the changing sky and
+// scheduled shows are shared by both layers. Never touch an invalid span.
+fn join_pixels(mut scene:[u32],other:[u32],weight:u32) {
+    if weight==0 || weight>256 || scene.len()!=other.len() {return}
+    for i in 0u64..scene.len() {
+        if scene[i]!=other[i] {scene[i]=twilight(other[i],scene[i],weight)}
+    }
+}

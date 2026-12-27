@@ -30,7 +30,7 @@ Open `proof.ppm` to check a frame without starting a wallpaper. The live view ne
 
 Run `./projector --city` offline or `./projector --city-weather` for [optional live data](DATA.md). Click or drag within 200 pixels of an exposed edge to pan. The current map has room to move horizontally.
 
-Once the city clock is ready, it accepts `SIGUSR1` for one minute earlier, `SIGUSR2` for one minute later and `SIGWINCH` for live time. No global shortcuts are installed. The Blood input code also supports presses, renewals and releases from a host. A hold travels through the past 24 hours in either direction. Release keeps the selected instant and advances at 1×.
+Once the city clock is ready, it accepts `SIGUSR1` for one minute earlier, `SIGUSR2` for one minute later and `SIGWINCH` for live time. No global shortcuts are installed. The Blood input code also supports presses, renewals and releases from a host. A hold travels through the past 24 hours in either direction. Release keeps the selected instant and advances at 1×. Moving details settle over half a second. A new press takes effect immediately.
 
 ## Shared renderer check
 

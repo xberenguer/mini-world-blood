@@ -26,7 +26,9 @@ fn service_layers(mut out:[u32],day:[u32],ms:i64,phase:i64,t:VegasTime,sky:Condi
     house_lights(mut out,mut sides,ms,t)
     rio_towers(mut out,phase,t.daylight)
     let log=TrafficHistory{}
-    street_routes(mut out,phase,t.daylight,t.hour,buses,count,party_closure(t),mut log,mut rows,mut sides)
+    // Keep departures, signal phases and queues on one road clock. Forcing
+    // the dial hour here would reseed whole lines of cars on each hour.
+    street_routes(mut out,phase,t.daylight,-1,buses,count,party_closure(t),mut log,mut rows,mut sides)
     resort_lights(mut out,phase,t.daylight)
     north_signs_at(mut out,ms,phase,t)
     south_displays(mut out,phase,t.daylight)
@@ -154,6 +156,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,mut frame:[u32],day:[u32],night:[
         let previous=dial.value
         let held=dial.running
         clock_requests(time_queue,mut dial,monotonic,runtime,mut last_inode)
+        release_motion(mut snapshot.join,dial,real,monotonic)
         let live_time=dial.value==0 && !dial.running
         let shifted=dial.notify && (previous!=dial.value || held)
         if shifted || dial.running {coachview.last=0}
@@ -245,7 +248,23 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
     // Render a trip only once. At the centre no margin work is needed.
     let extent=if pan.x==0 {0u64} else {sides.len()}
     restore_sides(mut sides,wings,pan.x)
+    let join=snapshot.join
+    if join.weight!=0 {
+        // view is idle until projection. Both passes begin with the exact
+        // exposed plate, even on the first dense frame after a clock jump.
+        clean_world(mut view,frame)
+        if snapshot.prior_rows.len()==0 {snapshot.prior_rows=Vec.filled(14*192,Reservation{})}
+        if extent>0 && snapshot.prior_sides.len()!=extent {snapshot.prior_sides=Vec.filled(extent,0u32)}
+        restore_sides(mut snapshot.prior_sides,wings,pan.x)
+        let previous=[Coach{};16]
+        let count=rtc_active(mut previous,rtc.calendar,rtc.times,vegas_date(join.outgoing),join.outgoing)
+        service_layers(mut view,day,now,join.outgoing,t,sky,previous,count,mut snapshot.prior_rows,mut snapshot.prior_sides[..extent])
+    }
     service_layers(mut frame,day,now,phase,t,sky,fleet,drawn,mut snapshot.bookings,mut sides[..extent])
+    if join.weight!=0 {
+        join_pixels(mut frame,view,join.weight)
+        join_pixels(mut sides[..extent],snapshot.prior_sides[..extent],join.weight)
+    }
     home_lights(mut frame,rooms,now,t.daylight)
     let points=[Plane{};48]
     let count=flight_points(mut points,live.flights,now)
@@ -274,7 +293,7 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
         if count>0 {seen=aircraft_in_view(mut view,points,count,now,t.daylight,pan.x,pan.y)}
         let _=project_cached(mut pix,view,mut prev,mut tiles,mut snapshot,pan.x,pan.y)
     }
-    foreground_at(mut pix,mut prev,mut tiles,now,phase,t,pan.x,pan.y,sky)
+    foreground_join(mut pix,mut prev,mut tiles,now,phase,t,pan.x,pan.y,sky,join)
     seen
 }
 fn city_check(day:[u32],night:[u32])->i32 needs {Back,std.sys.Stdio,std.sys.Fs} {
