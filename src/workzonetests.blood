@@ -1,0 +1,229 @@
+namespace projector
+
+test "South road work covers 17 Pacific shifts, holiday gaps, early Fridays and a finite tail" {
+    let monday=1797235200000i64 // Monday, December 14, 2026 at 00:00 PST
+    let hours=[9i32,9,9,9,8,0,0, 9,9,9,0,0,0,0, 9,9,9,9,0,0,0, 9,9,9,9,8,0,0]
+    for i in 0u64..hours.len() {
+        let start=monday+i.to_i64()*86400000
+        let end=start+hours[i].to_i64()*3600000
+        assert workzone_shift(start-1,vegas_date(start-1))==StripShift{}
+        assert workzone_finish(vegas_date(start))==hours[i]
+        if hours[i]==0 {
+            assert workzone_shift(start+7200000,vegas_date(start+7200000))==StripShift{}
+            continue
+        }
+        assert workzone_shift(start,vegas_date(start)).power==0
+        assert workzone_shift(start+45000,vegas_date(start+45000)).power==128
+        assert workzone_shift(start+90000,vegas_date(start+90000)).power==256
+        assert workzone_shift(end-90000,vegas_date(end-90000)).power==256
+        assert workzone_shift(end-45000,vegas_date(end-45000)).power==128
+        let cleared=workzone_shift(end,vegas_date(end))
+        assert cleared.power==0 && cleared.finish==cleared.elapsed && cleared.finish!=0
+        let quiet=end+SOUTH_EVENT_TAIL.to_i64()
+        assert workzone_shift(quiet,vegas_date(quiet))==StripShift{}
+    }
+    for now in [1798776000000i64,1798790400000,1798797599999] {
+        let t=vegas_date(now)
+        assert party_closure(t) && workzone_finish(t)==0
+    }
+    for when in [monday-604800000,monday+28*86400000,monday+365*86400000] {
+        assert workzone_finish(vegas_date(when))==0
+    }
+}
+
+test "South road work keeps two through groups clear of cones, signals and overpasses" {
+    let count=0i32
+    for id in [SOUTH_STRIP_SB,SOUTH_STRIP_NB] {
+        let r=south_route(id)
+        for i in 0u64..r.stops {assert workzone_offset(id,r.gates[i].metre.to_f64(),256)==0.0}
+        for k in 0i32..3 {
+            let b=workzone_bay(id,k)
+            if b.first==0 {break}
+            let prev=0.0
+            assert workzone_taper(b,(b.first+48).to_f64())==1.0
+            for m in b.first..=b.last {
+                let d=m.to_f64()
+                let offset=workzone_offset(id,d,256)
+                assert offset<=0.0 && offset>= -1.60 && std.f64.abs(offset-prev)<0.08
+                assert workzone_offset(id,d,128)==offset/2.0 && workzone_offset(id,d,0)==0.0
+                assert south_sight(r,0,m)==256 && south_sight(r,1,m)==256
+                let edge=south_offset(r,1)+offset
+                assert 7.1-2.9*workzone_taper(b,d)-edge>2.84
+                assert edge-(south_offset(r,0)+offset)>5.89
+                prev=offset
+            }
+            count+=1+(b.last-b.first)/10
+        }
+    }
+    assert count==104
+    assert workzone_walk(0)==14.0 && workzone_walk(9000)==7.0 && workzone_walk(18000)==0.0
+    assert workzone_walk(-9000)==7.0 && workzone_walk(36000)==14.0
+}
+
+test "South road work slows reservations by one third only inside the dated blocks" {
+    let s=StripShift{elapsed:7200000,finish:32400000,power:256}
+    let d=workzone_delay(s,6000,30800,0)
+    assert d.lost==11000 && d.ramp==1400
+    let brake=0i32
+    assert workzone_travel(d,6000,mut brake)==6000 && brake==0
+    assert workzone_travel(d,7400,mut brake)<7400 && brake>0
+    let start=workzone_travel(d,12000,mut brake)
+    assert workzone_travel(d,21000,mut brake)-start==6000
+    assert workzone_travel(d,41800,mut brake)==30800
+    // Entering the block before midnight preserves the reservation.
+    assert workzone_delay(s,6000,30800,-s.elapsed-6001)==StripDelay{}
+    s.elapsed=s.finish-11800
+    let short=workzone_delay(s,6000,30800,0)
+    assert short.lost>0 && short.lost<d.lost
+    assert workzone_travel(short,11800,mut brake)==11800-short.lost
+    s.elapsed=s.finish
+    assert workzone_delay(s,6000,30800,0)==StripDelay{}
+    assert workzone_delay(s,6000,30800,-70000)==d
+}
+
+test "South road work affects only Las Vegas Boulevard and expires even for a full stream" {
+    let now=1798444800000i64+2*3600000
+    let shift=workzone_shift(now,vegas_date(now))
+    let a=[SouthCar{};256]
+    let b=[SouthCar{};256]
+    for id in 0i32..SOUTH_ROUTES {
+        let r=south_route(id)
+        for lane in 0i32..r.lanes {
+            let d=SouthDemand{before:10000,current:10000,after:10000,elapsed:0}
+            let n=south_lane(mut a,r,lane,now,d)
+            d.shift=shift
+            if id<=SOUTH_STRIP_NB {
+                // Even with the queue tail present, tickets entering
+                // these blocks after the last worker leaves travel as usual.
+                d.shift.elapsed=d.shift.finish+SOUTH_EVENT_TAIL-1
+            }
+            assert n==south_lane(mut b,r,lane,now,d)
+            for j in 0u64..n {
+                assert a[j].ticket==b[j].ticket && a[j].metres==b[j].metres
+                assert a[j].paint==b[j].paint && a[j].brake==b[j].brake
+            }
+        }
+    }
+}
+
+test "South road work queues stay ordered through activation and removal in both directions" {
+    let start=1798444800000i64
+    let a=[SouthCar{};256]
+    let b=[SouthCar{};256]
+    for id in [SOUTH_STRIP_SB,SOUTH_STRIP_NB] {
+        let r=south_route(id)
+        let entry=if id==SOUTH_STRIP_SB {1u64} else {5}
+        for lane in 0i32..r.lanes {
+            let speed=south_speed(r,lane).to_f64()/1000.0
+            let slower=0i32
+            let passed=0i32
+            for when in [start-30000,start+5760000,start+32330000] {
+                let d=SouthDemand{before:10000,current:10000,after:10000,elapsed:0}
+                d.shift=workzone_shift(when,vegas_date(when))
+                let size=south_lane(mut a,r,lane,when,d)
+                for step in 1i64..=144 {
+                    let now=when+step*1000
+                    d.shift=workzone_shift(now,vegas_date(now))
+                    let n=south_lane(mut b,r,lane,now,d)
+                    let k=0u64
+                    for j in 0u64..n {
+                        let car=b[j]
+                        if j>0 {assert b[j-1].metres-car.metres>10.6}
+                        while k<size && a[k].ticket<car.ticket {k+=1}
+                        if k==size || a[k].ticket!=car.ticket {
+                            assert car.metres<speed+0.02
+                            continue
+                        }
+                        let before=a[k].metres
+                        let moved=car.metres-before
+                        assert moved>=0.0 && moved<speed+0.02
+                        for g in entry..=entry+2 {
+                            let line=(r.gates[g].metre-3).to_f64()
+                            if before<=line && car.metres>line {
+                                assert south_phase(now,r.gates[g])<SOUTH_GREEN+1000
+                                passed+=1
+                            }
+                            if g!=entry && d.shift.power==256 && before>line-280.0 && car.metres<line-110.0 {
+                                if std.f64.abs(moved-speed*2.0/3.0)<0.02 {slower+=1}
+                            }
+                        }
+                    }
+                    for j in 0u64..n {a[j]=b[j]}
+                    size=n
+                }
+            }
+            assert passed>120 && slower>100
+        }
+    }
+}
+
+test "South road work crews, half pans and a dial release match full projections on every jump" {
+    let city=window_city()
+    let full=window_city()
+    city.cache.south=South{light:Vec.filled(SOUTH_SIZE,0x91886du32),dark:Vec.filled(SOUTH_SIZE,0x212435u32),
+        current:Vec.filled(CROP_SIZE,0u32)}
+    // Force equal exposure across dates. An exposure change would
+    // otherwise invalidate the cache, concealing stale foreground ink.
+    let now=1798444800000i64+900000
+    let flights=FlightPool{}
+    for pan in [south_pan(2760,1160),south_pan(2761,1160),south_pan(2760,1161),south_pan(2761,1161)] {
+        for delta in [0i64,87,12345,86400000*4,777,0] {
+            let clock=DistrictClock{now:now+delta,phase:now+delta}
+            let t=vegas_date(clock.now)
+            let join=MotionJoin{}
+            if delta==12345 {join=MotionJoin{outgoing:now+100,weight:137}}
+            city.cache.join=join
+            let _=district_view(mut city.view,mut city.pixels,mut city.keys,mut city.damage,mut city.cache,
+                pan,0,[],0,clock,t,flights)
+            assert city.cache.far
+            south_view(mut full.view,[],[],mut city.cache.south,pan,0)
+            let old=DistrictPlanes{}
+            let layers=DistrictPlanes{}
+            let none=[0u64;1]
+            if join.weight!=0 {
+                copy_pixels(mut full.frame,0,full.view,0,full.view.len())
+                let outgoing=DistrictClock{now:clock.now,phase:join.outgoing}
+                let _=district_layer(mut full.frame,mut none[..0],mut old,pan,outgoing,t,[],0,flights,city.cache.south.gates,[])
+            }
+            let _=district_layer(mut full.view,mut none[..0],mut layers,pan,clock,t,[],0,flights,city.cache.south.gates,[])
+            if join.weight!=0 {join_pixels(mut full.view,full.frame,join.weight)}
+            let _=project(mut full.pixels,full.view,mut full.keys,mut full.damage)
+            workzone_detail(mut full.pixels,mut full.keys,mut full.damage,pan,clock,t,join)
+            district_details(mut full.pixels,mut full.keys,mut full.damage,t.daylight,old,layers,join.weight)
+            assert city.damage==full.damage
+            for k in 0u64..city.view.len() {assert city.view[k]==full.view[k]}
+            for k in 0u64..city.keys.len() {assert city.keys[k]==full.keys[k]}
+            for k in 0u64..city.pixels.len() {assert city.pixels[k]==full.pixels[k]}
+        }
+    }
+}
+
+test "South road work clips cleanly on an odd camera and never reaches City 1" {
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(a.len(),0u32)
+    let marks=[0u64;832]
+    let route=south_route(SOUTH_STRIP_SB)
+    let now=1798461000000i64
+    for p in [Pan{x:1541,y:1121},south_pan(0,0),south_pan(PAN_EAST,PAN_SOUTH)] {
+        assert !workzone_visible(p)
+        workzone_paint(mut a,mut marks,p,route,now,0,256)
+    }
+    let left=south_pan(117,125)
+    let right=south_pan(119,127)
+    workzone_paint(mut a,mut marks,left,route,now,0,0)
+    for c in a {assert c==0}
+    for row in marks {assert row==0}
+    workzone_paint(mut a,mut marks,left,route,now,0,256)
+    workzone_paint(mut b,mut marks,right,route,now,0,256)
+    let visible=0i32
+    for y in 0i32..832 {
+        for x in 0i32..1280 {
+            let k=(y*1280+x).to_u64()
+            if x>0 && y>0 {assert a[k]==b[k-1281]}
+            if a[k]==0 {continue}
+            assert 2*y+left.y>=1664 && marks[y.to_u64()]&(1u64<<(x/20).to_u64())!=0
+            visible+=1
+        }
+    }
+    assert visible>0
+}
