@@ -1,0 +1,84 @@
+namespace projector
+
+// One interval ends when mac_present returns. The initial show and each
+// scripted resize happen after a submission, so charge them to the next
+// one. Polling and dispatch may occur many times between the two.
+const MAC_WINDOW_FRAMES:u64=96
+@derive(Copy)
+struct MacCheckFrame {
+    interval:u64=0,show:u64=0,resize:u64=0,poll:u64=0,dispatch:u64=0,
+    draw:u64=0,proof:u64=0,pack:u64=0,transaction:u64=0,
+    bytes:u64=0,spills:u64=0
+}
+
+fn mac_check_rgb(mut original:[u32],pixels:[u32],first:bool)->bool {
+    if first {
+        copy_pixels(mut original,0,pixels,0,pixels.len())
+        return false
+    }
+    for k in 0u64..pixels.len() {
+        if (original[k]^pixels[k])&0xffffff!=0 {return true}
+    }
+    false
+}
+
+fn mac_check_submit(mut row:MacCheckFrame,previous:u64,drawn:u64,packed:u64,sent:u64,bytes:u64,spills:u64) {
+    row.interval=sent-previous
+    row.pack=packed-drawn
+    row.transaction=sent-packed
+    row.bytes=bytes
+    row.spills=spills
+}
+
+fn mac_check_other(r:MacCheckFrame)->u64 {
+    r.interval-(r.show+r.resize+r.poll+r.dispatch+r.draw+r.proof+r.pack+r.transaction)
+}
+
+// Keep stderr output outside the measurement, including the final frame.
+fn mac_check_report(rows:[MacCheckFrame]) needs {std.sys.Stdio} {
+    std.sys.Stdio.eprintln("Window intervals in µs · frame interval show resize poll dispatch draw proof pack transaction other KiB fallbacks")
+    let bytes=0u64
+    let spills=0u64
+    for i in 0u64..rows.len() {
+        let r=rows[i]
+        std.sys.Stdio.eprintln("Window frame ${i+1} ${r.interval/1000} ${r.show/1000} ${r.resize/1000} ${r.poll/1000} ${r.dispatch/1000} ${r.draw/1000} ${r.proof/1000} ${r.pack/1000} ${r.transaction/1000} ${mac_check_other(r)/1000} ${(r.bytes-bytes)/1024} ${r.spills-spills}")
+        bytes=r.bytes
+        spills=r.spills
+    }
+}
+
+test "Window check keeps the original RGB frame before presenting it and ignores padding" {
+    let pixels=[0x00102030u32;17]
+    let original=[0u32;17]
+    assert !mac_check_rgb(mut original,pixels,true)
+    pixels[0]=0xff102030
+    pixels[16]=0x7f102030
+    assert !mac_check_rgb(mut original,pixels,false)
+    for i in [0u64,8,16] {
+        for channel in [1u32,256,65536] {
+            pixels[i]=original[i]^channel
+            assert mac_check_rgb(mut original,pixels,false)
+            assert original[i]==0x00102030
+            pixels[i]=original[i]
+        }
+    }
+}
+
+test "Window check includes repeated polls and attributes the previous resize to the next submission" {
+    let rows=[MacCheckFrame{};2]
+    rows[0].draw=11
+    rows[0].proof=7
+    mac_check_submit(mut rows[0],100,118,121,123,1000,0)
+    assert rows[0].interval==23 && rows[0].pack==3 && mac_check_other(rows[0])==0
+    rows[1].resize=12
+    for i in 0u64..3 {
+        rows[1].poll+=5+i
+        rows[1].dispatch+=2
+    }
+    rows[1].draw=3
+    mac_check_submit(mut rows[1],123,164,166,173,1700,1)
+    assert rows[0].resize==0 && rows[1].interval==50
+    assert rows[1].poll==18 && rows[1].dispatch==6
+    assert rows[1].pack==2 && rows[1].transaction==7 && mac_check_other(rows[1])==2
+    assert rows[1].bytes-rows[0].bytes==700 && rows[1].spills==1
+}
