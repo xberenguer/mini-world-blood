@@ -69,6 +69,12 @@ The combined build passed 318 Linux tests and 309 portable tests. The new map co
 
 The [second map revision](https://github.com/xberenguer/mini-world-blood/commit/6144988f3167356f7504887561fda39074493783) passed 303 native tests on each platform and 296 shared tests. Its macOS checks exercised resizing and the detached menu. The subsequent integration keeps its three-channel twilight on both sides of each join. An independent per-channel calculation now checks all sampled pixels at sunset. The return-trip test checks every output pixel after moving the camera, scrolling and returning to live time.
 
+### Mac frame delivery
+
+The [Mac window and desktop layer](docs/UPLOAD.md) reuse up to three private surfaces and retain a full-copy fallback. At fixed size, two offline center runs used 22.5% and 24.7% of one CPU core at 60 Hz. Full copies used 41.7% and 50.7%. The trip to the airport used 26.5% at 30 Hz. None of the 3,000 steady submissions exceeded 1.5 nominal intervals. Two resize runs showed six such gaps in 192 submissions. The 20% target and physical Retina checks remain open.
+
+The traffic integration at `e3ef13f` plus the upload changes passed 448 Mac, 443 Linux and 428 portable tests. Five Mac-only checks were skipped on Linux. Both hosts reproduced the two center proofs, twelve southern views, airport view and five event frames. Two 96-update Mac launches showed four backing sizes apiece. Sway preserved the camera and rejected a second history writer. Next, profile traffic and moving views on the extended map.
+
 ### Parallel macOS and Linux verification
 
 [The map follow-up](https://github.com/xberenguer/mini-world-blood/pull/8) uses the same three-channel sky on either side of the original image. An independent scalar check verifies all samples in 24 views. The [round trip test](src/southtests.blood) checks every pixel on return to the original district across a clock hold, release and reset.
