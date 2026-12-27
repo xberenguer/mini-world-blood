@@ -2,6 +2,12 @@
 
 ## 27 December 2026
 
+### West Fremont and the airport
+
+[Circa, Plaza and Golden Nugget](docs/FREMONT-HOTELS.md) have separate silhouettes and lighting. Look east of Westgate for the [Joe W. Brown Drive cyclists](docs/NORTHWALK.md#cycling-by-westgate). The [airport](docs/AIRPORT.md) now has surveyed taxiway paint, a parallel arrival and short ground-service trips. Regenerate the southern map to see the taxiway surface changes.
+
+The joint build passed 588 Linux and 570 portable tests, 36 geographic camera checks and 81 redraws. Two independently generated southern maps matched byte for byte. Across the nine affected views of stadium events, every changed character sampled a changed part of the airport. The three service paths kept the same terrain in both exposures.
+
 ### Northbound to Sahara
 
 [Las Vegas Boulevard traffic](docs/NORTHTRAFFIC.md) keeps its body, driver, lane and clock across the map boundary. A northbound queue clears the Sahara crossing on the same simulated 96-second cycle as the pedestrians. The southbound lane enters below that crossing. The local timetable also drives [boarding and exits at Paris and Park MGM](docs/RIDERS.md).

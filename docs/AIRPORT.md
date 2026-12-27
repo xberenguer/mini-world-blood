@@ -22,6 +22,18 @@ Mapped parking positions are independent of radio coverage. Many stopped aircraf
 
 The builder pairs lead-ins with jet bridges, checks the swept area against adjacent stands, service roads, taxiways and structures, and leaves the four complete turns clear. The December 26 extract yielded 57 usable stands. That number describes a subset of the model. It is neither the airport capacity nor a current gate count.
 
+### Baggage carts and vans
+
+Between the parked aircraft, a tug pulls one to three carts along either of two short service roads at Concourse D. A van uses a third road by Terminal 3. The carts follow the bend in sequence. A few fine roof pixels keep the drawbars visible at desktop scale. A reported aircraft nearby fades the entire vehicle and its trailers together.
+
+| Road | Traced length | Motion |
+| --- | ---: | --- |
+| [D west](https://www.openstreetmap.org/way/28573706) | 109 m | Tug with carts |
+| [D north](https://www.openstreetmap.org/way/183285259) | 67 m | Tug and articulated turn |
+| [Terminal 3](https://www.openstreetmap.org/way/1305751820) | 116 m | Van |
+
+The geometry comes from the same Nevada extract, © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Service vehicles are independent of the flight data. Their colors, headways and loads are simulated. Each departure uses the local activity curve below. For a daylight check, look near camera (3900,538) at 1798406339689 ms UTC. The evening sample is 1798426427968 ms. The [tests](../src/serviceroadtests.blood) cover daytime and overnight demand, tow spacing, camera clipping, damage and rewind.
+
 ## Overnight activity
 
 The airport’s [Q3 2026 report, page 11](https://assets.ctfassets.net/2pnrhs9eukyp/72fAkrHm4REz16qkpQOEcw/3a03c79e2e2f6e439b62a7c9b0c83357/2026_3rd_Quarter_Noise_Complaint_and_Land_Use_Review_Report.pdf#page=11) and [Q4 2025 report, page 10](https://assets.ctfassets.net/2pnrhs9eukyp/3JMfY9T4nEOeoMktd2Krsn/6b7d994872d889990cdf71dcd462b609/4th_Quarter_and_Annual_Noise_Complaint_and_Land_Use_Report.pdf#page=10) give monthly average operations for aircraft over 75,000 pounds. Night runs between evening and morning civil twilight.
