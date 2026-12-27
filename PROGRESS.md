@@ -2,6 +2,10 @@
 
 ## 27 December 2026
 
+### North Strip Monorail
+
+Four-car trains move between SAHARA and the Convention Center and pause at Westgate. [Both guideways](docs/NORTH.md#monorail) follow mapped curves. The release also includes solar aircraft shadows and the faster shared character renderer.
+
 ### Linux display
 
 The Linux wallpaper can now present the city through shared GL textures. It keeps the existing memory path for displays without desktop GL and for slow readers. See the [comparison and pixel test](docs/PERFORMANCE.md#shared-gl-textures).
