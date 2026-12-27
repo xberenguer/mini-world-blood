@@ -14,6 +14,10 @@ A simulation check sampled the centre view every five seconds on Sunday, 27 Dece
 
 [Light aircraft and business jets](docs/AIRPORT.md#light-aircraft-and-business-jets) use four additional reported types. A Skyhawk now has straight wings, a King Air has twin nacelles and both Citations carry their engines near the tail. Their shadows turn with them.
 
+### Terminal 1 buses
+
+[Route 108 and RED LINE](docs/TERMINAL.md) meet at Level Zero. A coach waits on the approach while another boards. A fresh southern bake adds the four routes and hides vehicles behind roofs and inside the tunnel. Old maps remain usable without the buses. The shared schedule has 827 calls across the three daily patterns. Movement is simulated. Two new bakes and 43 comparison scenes matched across macOS and Linux. Recheck the service calendar and mapped branches at the next data update.
+
 ### Helicopters
 
 [Reported rotorcraft](docs/AIRPORT.md#helicopters) use a short cabin, tail boom, rotor disc and compact shadow. A slow hover stays visible with fresh reports. The New Year update also includes the Plaza and four more Strip launches.

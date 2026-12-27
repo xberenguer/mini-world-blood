@@ -1,0 +1,100 @@
+namespace projector
+
+// Synthetic bend in the shared arrival and departure lane.
+fn terminal_paint_rows()->Vec<u32> {
+    let roads=Vec.filled(TERMINAL_SAMPLES,0u32)
+    for line in 0i32..4 {
+        let berth=terminal_stop(line)
+        for station in -260i32..48 {
+            let m=station+berth
+            if m<0 || m>terminal_length(line) {continue}
+            let east=if station<0 {0.18} else {-0.26}
+            let delta=gate_pixels(east*station.to_f64(),-0.96*station.to_f64())
+            roads[terminal_base(line)+m.to_u64()]=terminal_code(MapPin{x:2308.04+delta.x,y:721.04+delta.y})
+        }
+    }
+    roads
+}
+
+test "Terminal queue shows a waiting articulated coach, a layover and a clear roof gap" {
+    let roads=terminal_paint_rows()
+    let pan=south_pan(3312,645)
+    let view=Vec.filled(1280*832,0x343538u32)
+    let hits=[0u64;832]
+    let scene=TerminalScene{}
+    terminal_scene(mut view,pan,1798482080000,208,roads,mut hits,mut scene)
+    assert scene.size==2
+    let single=scene.fleet[0]
+    let red=scene.fleet[1]
+    assert !single.red && single.doors && single.brake
+    assert red.red && !red.doors && red.brake
+    assert single.dots[0].power==0 && single.dots[3].power==256
+    assert red.dots[0].power==256 && red.dots[18].power==256
+    let changed=0i32
+    for i in 0u64..view.len() {
+        if view[i]==0x343538 {continue}
+        assert (hits[i/1280]&(1u64<<(i%1280/20)))!=0
+        changed+=1
+    }
+    assert changed>=4
+    let base=terminal_base(3)+terminal_stop(3).to_u64()-192
+    for k in base-9..base {roads[k]=0}
+    terminal_scene(mut view,pan,1798482080000,0,roads,mut hits,mut scene)
+    assert scene.size==2 && scene.fleet[1].dots[7].power==0 && scene.fleet[1].dots[10].power==256
+    for k in base..base+11 {roads[k]=0}
+    terminal_scene(mut view,pan,1798482080000,0,roads,mut hits,mut scene)
+    assert scene.size==1 && !scene.fleet[0].red
+    roads[0]=0
+    terminal_scene(mut view,pan,1798482080000,0,roads,mut hits,mut scene)
+    assert scene.size==0 && scene.count==0
+    terminal_scene(mut view,pan,1798482080000,0,[],mut hits,mut scene)
+    assert scene.size==0 && scene.count==0
+}
+
+test "Terminal coaches and boarding riders clip to an exact crop and mark every touched glyph" {
+    let roads=terminal_paint_rows()
+    let pixels=Vec.filled(2560*1664,0x142235u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let view=Vec.filled(1280*832,0u32)
+    let marks=[0u64;1]
+    let at=1798482213000i64
+    let reference=[0u32;1089]
+    let fresh=true
+    for x in [100i32,-4,0,2,5,2554,2559,2562] {
+        for y in [100i32,-3,0,4,7,1661,1663,1666] {
+            let pan=Pan{x:4616-x,y:1442-y,extended:true}
+            let scene=TerminalScene{}
+            terminal_scene(mut view,pan,at,0,roads,mut marks[..0],mut scene)
+            if fresh {assert scene.size==1 && scene.count>0}
+            let bits=0u64
+            for k in 0u64..512*238 {keys[k]=9}
+            clear_damage(mut keys)
+            let weight=if fresh {0u32} else {103}
+            terminal_details(mut pixels,mut keys,mut bits,0,scene,scene,weight)
+            let changed=0i32
+            for j in -16i32..=16 {
+                let yy=y+j
+                if yy<0 || yy>=1664 {continue}
+                for i in -16i32..=16 {
+                    let xx=x+i
+                    if xx<0 || xx>=2560 {continue}
+                    let k=(2560*yy+xx).to_u64()
+                    let sample=((j+16)*33+i+16).to_u64()
+                    if fresh {reference[sample]=pixels[k]}
+                    else {assert pixels[k]==reference[sample]}
+                    if pixels[k]==0x142235 {continue}
+                    let col=xx/5
+                    let row=(yy+1)/7
+                    let cell=(512*row+col).to_u64()
+                    assert keys[cell]==0 && damaged(keys,(row/17*16+col/32).to_u64())
+                    assert keys[damage_cells()+row.to_u64()]&(1u64<<(col/8).to_u64())!=0
+                    assert bits&(1u64<<(row/34*8+col/64).to_u64())!=0
+                    pixels[k]=0x142235
+                    changed+=1
+                }
+            }
+            if fresh {assert changed>20}
+            fresh=false
+        }
+    }
+}

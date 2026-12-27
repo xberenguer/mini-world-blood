@@ -1,0 +1,134 @@
+namespace projector
+
+test "Terminal road import is limited to linked busways and connector ramps" {
+    let w=MapWay{id:1430375995}
+    map_tag(mut w,"highway","busway")
+    assert w.kind==.Lane
+    let v=MapWay{id:179220481}
+    map_tag(mut v,"highway","secondary_link")
+    assert v.kind==.Slip
+    let spare=MapWay{id:9}
+    map_tag(mut spare,"highway","busway")
+    map_tag(mut spare,"highway","secondary_link")
+    assert spare.kind==.Ignore
+    let paths=[0i64;96]
+    for line in 0i32..4 {
+        let n=terminal_path(line,mut paths)
+        assert n>10 && n<=paths.len()
+        assert terminal_base(line+1)-terminal_base(line)==terminal_length(line).to_u64()+1
+        let tunnel=0i32
+        let berth=0i32
+        for id in paths[..n] {
+            if id==0 {tunnel+=1}
+            if id==1430375995 {berth+=1}
+        }
+        assert berth==1 && tunnel==(if line<2 {0i32} else {1})
+    }
+    assert terminal_base(4)==TERMINAL_SAMPLES
+}
+
+test "Terminal survey rejects a split link and a reversed one-way approach" {
+    let data=survey()
+    let origin=MapPin{x:2308.0,y:721.0}
+    data.points.push(origin)
+    for step in [800.0f64,800.0,1632.0] {
+        let m=gate_pixels(step,0.0)
+        data.points.push(MapPin{x:origin.x+m.x,y:origin.y+m.y})
+    }
+    data.ways.push(MapWay{id:1,kind:.Road,start:0,end:2,one_way:true})
+    data.ways.push(MapWay{id:2,kind:.Road,start:2,end:4,one_way:true})
+    let index=std.Map.with_capacity<i64,u64>(2)
+    index.insert(1,0)
+    index.insert(2,1)
+    let dots=Vec.filled(1633,TerminalPoint{})
+    assert terminal_trace(mut dots,0,[1i64,2],index,data)
+    assert !terminal_trace(mut dots,0,[1i64,-2],index,data)
+    assert !terminal_trace(mut dots,0,[1i64,3],index,data)
+    data.points[2].x+=1.0
+    assert !terminal_trace(mut dots,0,[1i64,2],index,data)
+}
+
+test "Terminal pavement refuses roof occlusion, unrelated decks, edges and uncovered gaps" {
+    let field=terrain_sheet(16,16)
+    let p=MapPin{x: -94.25,y:4.75}
+    let dots=[TerminalPoint{layer:0};24]
+    let at=330u64
+    assert !terminal_clear(field,p,dots,12)
+    field.zone[at]=129
+    assert terminal_clear(field,p,dots,12)
+    field.zone[at]=145
+    assert !terminal_clear(field,p,dots,12)
+    dots[21].layer=1
+    assert terminal_clear(field,p,dots,12)
+    field.height[at+4*32]=4u32<<24
+    assert !terminal_clear(field,p,dots,12)
+    field.height[at+4*32]=3u32<<24
+    assert terminal_clear(field,p,dots,12)
+    field.height[at]=1u32<<24
+    assert !terminal_clear(field,p,dots,12)
+    assert !terminal_clear(field,MapPin{x: -100.0,y:4.75},dots,12)
+}
+
+// A made-up road with a kilometre of straight travel and a hidden
+// approach. No OSM geometry, artwork or private cache in the fixture.
+fn terminal_fixture()->Vec<u32> {
+    let rows=Vec.filled(TERMINAL_SAMPLES,0u32)
+    for j in 0u64..terminal_base(1) {
+        if j>=530 && j<604 {continue}
+        let d=gate_pixels(j.to_f64(),0.0)
+        rows[j]=terminal_code(MapPin{x:2308.0+d.x,y:721.0+d.y})
+    }
+    rows
+}
+
+test "Terminal cache retains RGB and older metadata, checks the stamp and rejects detached roads" {
+    let rows=terminal_fixture()
+    let day=Vec.filled(TERMINAL_LIMIT,0x5641288du32)
+    terminal_pack(mut day,rows,1800000000)
+    let bytes=Vec.with_capacity<u8>(32+4*day.len())
+    for j in 0i32..8 {bytes.push_u32_le(if j==4 {1800000000u32} else {0})}
+    assert GATE_LIMIT<TERMINAL_META
+    for j in 0u64..day.len() {
+        if j<TERMINAL_META {assert day[j]==0x5641288d}
+        assert day[j]&0xffffff==0x41288d
+        bytes.push_u32_le(day[j])
+    }
+    assert terminal_load(bytes[..bytes.len()-1]) is .None
+    let .Some(restored)=terminal_load(bytes) else {assert false;return}
+    for j in 0u64..rows.len() {assert rows[j]==restored[j]}
+    bytes[16]=bytes[16]^1
+    assert terminal_load(bytes) is .None
+    bytes[16]=bytes[16]^1
+    let base=35+4*TERMINAL_META
+    bytes[base]=0
+    assert terminal_load(bytes) is .None
+    bytes[base]=82
+    bytes[base+16*(400+4)+4]=255
+    assert terminal_load(bytes) is .None
+    assert no_extension().terminal is .None
+}
+
+test "Terminal left exits taper into the diverging lane without crossing the through stream" {
+    // Local linear approximations to the three measured slip angles.
+    // The car group travels at offset zero on Wayne Newton Boulevard.
+    let last= -3.36
+    for m in 520u64..585 {
+        let u=terminal_turn(1,m,if m<550 {3.36} else {0.0})
+        let fork=if m>550 {-0.20*(m-550).to_f64()} else {0.0}
+        assert u+fork< -2.9 && std.f64.abs(u-last)<0.3
+        last=u
+    }
+    assert last==0.0
+    for m in 2780u64..3110 {
+        let usual=if m<2816 {0.0} else if m<=2960 {3.36} else {1.68}
+        let u=terminal_turn(3,m,usual)
+        let fork=if m<2816 {-0.236*(2816-m).to_f64()} else if m>2960 {-0.215*(m-2960).to_f64()} else {0.0}
+        assert u+fork< -2.9 && std.f64.abs(u-last)<0.3
+        assert terminal_turn(0,m,usual)==usual && terminal_turn(2,m,usual)==usual
+        last=u
+    }
+    assert last==1.68
+    assert terminal_turn(1,90,5.04)== -5.04
+    assert terminal_turn(1,1300,0.0)==0.0
+    assert terminal_turn(3,3800,0.0)==0.0
+}
