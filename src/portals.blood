@@ -1,0 +1,203 @@
+namespace projector
+
+// Signed clearance to the stacked decks at Spring Mountain. Distances
+// are measured normal to the painted edges, in 1/256 source samples.
+priv fn loop_gap(x:i32,y:i32)->i32 {
+    if x<227 || x>322 || y<354 || y>402 {return 8192}
+    let d=x-285
+    freeway_edge(220*(y-374)-88+d*d,-560,560)*11/10
+}
+priv fn spring_gap(x:i32,y:i32)->i32 {
+    if x<252 || x>303 || y<357 || y>409 {return 8192}
+    freeway_edge(100*(y-334),71*(x-227),2180+74*(x-227))*2
+}
+
+// Narrow footbridges. Do not treat the hotel silhouettes, billboards
+// or the dark patch on the Flamingo pavement as bridge entrances.
+priv fn walkway_gap(x:i32,y:i32)->i32 {
+    if x>=562 && x<=582 && y>=174 && y<=188 {
+        return freeway_edge(15*(y-182)+2*(x-564),-23,23)*17
+    }
+    if x>=604 && x<=624 && y>=282 && y<=299 {
+        return freeway_edge(11*(y-293)+3*(x-606),-19,19)*22
+    }
+    if x<784 || x>834 || y<483 || y>527 {return 8192}
+    if x>=788 && x<=800 && y<500 {return freeway_edge(y,488,491)*256}
+    if x>800 && x<=814 && y<501 {return freeway_edge(6*(y-489)-3*(x-801),-12,12)*38}
+    if x>=814 && y>=501 {return freeway_edge(3*(y-516)+2*(x-821),-6,6)*71}
+    if x<=797 && y>=505 {return freeway_edge(3*(y-518)-2*(x-790),-7,7)*71}
+    8192
+}
+fn portal_power(x:i32,y:i32,pos:RoadPoint)->i32 {
+    if pos.freeway {
+        if x>=227 && x<=322 {return freeway_shade(loop_gap(x,y))}
+        return freeway_cover_power(x,y)
+    }
+    if pos.under && x>=227 && x<=322 {
+        return std.num.min(freeway_shade(spring_gap(x,y)),freeway_shade(loop_gap(x,y)))
+    }
+    freeway_shade(walkway_gap(x,y))
+}
+priv fn near_portal(x:i32,y:i32,pos:RoadPoint)->bool {
+    if pos.freeway {
+        return (x>=122 && x<=187 && y>=254 && y<=320) ||
+            (x>=219 && x<=330 && y>=346 && y<=410) ||
+            (x>=590 && x<=658 && y>=606 && y<=674) ||
+            (x>=782 && x<=850 && y>=742 && y<=810)
+    }
+    if pos.under && x>=219 && x<=330 && y>=346 && y<=417 {return true}
+    (x>=554 && x<=590 && y>=166 && y<=196) ||
+        (x>=596 && x<=632 && y>=274 && y<=307) ||
+        (x>=776 && x<=842 && y>=475 && y<=535)
+}
+
+// Preserve the shaded pavement and any earlier traffic, then attenuate
+// only this vehicle's contribution. The two road levels must never
+// share the same mask, even when both vehicles occupy the same sample.
+fn street_car(mut out:[u32],ms:i64,day:i32,trip:CarTrip,pos:RoadPoint,braking:i32,fade:i32) {
+    let cx=std.f64.round(pos.x).to_i32()
+    let cy=std.f64.round(pos.y).to_i32()
+    if out.len()!=1280*832 || !near_portal(cx,cy,pos) {
+        paint_street_car(mut out,ms,day,trip,pos,braking,fade)
+        return
+    }
+    let old=[0u32;225]
+    for dy in 0i32..15 {
+        let at=((cy+dy-7)*1280+cx-7).to_u64()
+        for dx in 0u64..15 {old[dy.to_u64()*15+dx]=out[at+dx]}
+    }
+    paint_street_car(mut out,ms,day,trip,pos,braking,fade)
+    for dy in 0i32..15 {
+        let y=cy+dy-7
+        let at=(y*1280+cx-7).to_u64()
+        for dx in 0u64..15 {
+            let k=at+dx
+            let before=old[dy.to_u64()*15+dx]
+            if before==out[k] {continue}
+            let power=portal_power(cx+dx.to_i32()-7,y,pos)
+            if power==0 {out[k]=before}
+            else if power<256 {out[k]=twilight(out[k],before,power.to_u32())}
+        }
+    }
+}
+
+// The upper lip of a concrete parapet catches light. The near face and
+// the tarmac beside the opening fall into shade at different depths.
+priv fn deck_relief(mut day:[u32],mut night:[u32],x:i32,y:i32,gap:i32,edge:i32) {
+    let clearance=std.i32.abs(gap)
+    if clearance>=1024 {return}
+    let k=(y*1280+x).to_u64()
+    let a=day[k]
+    let b=night[k]
+    let sun=0i32
+    let shade=0i32
+    if gap==0 {
+        if edge>300 {return}
+        sun=std.num.max(0,300-edge)*2/5
+        shade=std.num.max(0,196-std.i32.abs(edge-248))/3
+    } else {
+        shade=256-freeway_shade(gap)
+        if shade==0 {return}
+    }
+    let rim=twilight(0xffe7bf,a,sun.to_u32())
+    let amber=twilight(0xddbd91,b,(sun*2/3).to_u32())
+    day[k]=(a&0xff000000)|twilight(0x221f31,rim,shade.to_u32())
+    night[k]=(b&0xff000000)|twilight(0x060813,amber,(shade*3/4).to_u32())
+}
+priv fn spring_relief(mut day:[u32],mut night:[u32]) {
+    for x in 227i32..=322 {for y in 354i32..=409 {
+        let d=x-285
+        let ramp=loop_gap(x,y)
+        let below=spring_gap(x,y)
+        // The lower street runs NE, under both carriageways. Only
+        // mark the openings where there is an actual visible approach.
+        if std.i32.abs(100*(y-382)+62*(x-281))<=946 && std.i32.abs(ramp)>360 {
+            let edge=std.num.min(100*(y-334)-71*(x-227),2180+74*(x-227)-100*(y-334))*2
+            deck_relief(mut day,mut night,x,y,below,edge)
+        }
+        let lip=(560-std.i32.abs(220*(y-374)-88+d*d))*11/10
+        deck_relief(mut day,mut night,x,y,ramp,lip)
+    }}
+}
+priv fn raised_walk(mut day:[u32],mut night:[u32],x:i32,y:i32) {
+    let gap=walkway_gap(x,y)
+    if gap==0 || road_cover(x,y) {return}
+    deck_relief(mut day,mut night,x,y,gap*3/2,0)
+}
+
+// Short raised or planted islands only. Leave the mouths of junctions,
+// the gaps behind buildings and the turn lanes open.
+priv fn boulevard_refuge(mut day:[u32],mut night:[u32]) {
+    let path=strip_path()
+    let runs=[44i32,86,108,128,155,188,226,265,300,311,451,466,534,557,600,612,687,701,747,759]
+    for j in 0u64..runs.len()/2 {
+        let first=runs[2*j]
+        let end=runs[2*j+1]
+        let i=0u64
+        for y in first..=end {
+            while path[i+4]<y {i=i+3}
+            let dy=path[i+4]-path[i+1]
+            let dx=path[i+3]-path[i]
+            let center=path[i]*256+256*dx*(y-path[i+1])/dy
+            let norm=std.f64.round(256.0*dy.to_f64()/path_len(path,i)).to_i32()
+            let taper=std.num.min(4,std.num.min(y-first+1,end-y+1))
+            for x in (center/256-3)..=(center/256+3) {
+                let q=(x*256-center)*norm/256
+                let lip=std.num.max(0,224-std.i32.abs(q-84))*taper/11
+                let bed=std.num.max(0,260-std.i32.abs(q+120))*taper/9
+                if lip+bed==0 || road_cover(x,y) {continue}
+                let k=(y*1280+x).to_u64()
+                let a=day[k]
+                let b=night[k]
+                let green=if (x+y/2)%5<2 {0x444735u32} else {0x323439u32}
+                let sun=twilight(0xffdfac,a,lip.to_u32())
+                let dusk=twilight(0xd1a06c,b,(lip/2).to_u32())
+                day[k]=(a&0xff000000)|twilight(green,sun,bed.to_u32())
+                night[k]=(b&0xff000000)|twilight(0x111326,dusk,bed.to_u32())
+            }
+        }
+    }
+}
+fn road_relief(mut day:[u32],mut night:[u32]) {
+    if day.len()!=1280*832 || night.len()!=day.len() {return}
+    freeway_depth(mut day,mut night)
+    deck_faces(mut day,mut night)
+    boulevard_refuge(mut day,mut night)
+    spring_relief(mut day,mut night)
+    for x in 562i32..=582 {for y in 174i32..=188 {raised_walk(mut day,mut night,x,y)}}
+    for x in 604i32..=624 {for y in 282i32..=299 {raised_walk(mut day,mut night,x,y)}}
+    for x in 784i32..=834 {for y in 483i32..=527 {raised_walk(mut day,mut night,x,y)}}
+}
+
+// The cross street remains open on top. Draw two narrow concrete edges
+// across the width of the cut. The vertical face below each edge is
+// cooler than the sunlit cap. A little reflected light on the parapet
+// keeps the deck legible through the large ASCII cells at night.
+priv fn deck_faces(mut day:[u32],mut night:[u32]) {
+    let xs=[154i32,624,816]
+    let ys=[287i32,640,776]
+    let nx=[10i32,6,7]
+    let ny=[3i32,7,11]
+    let lo=[-68i32,-51,-57]
+    let hi=[67i32,57,47]
+    let gain=[25i32,28,20]
+    for n in 0u64..3 {
+        for y in (ys[n]-22)..=(ys[n]+22) {for x in (xs[n]-22)..=(xs[n]+22) {
+            let along=(nx[n]*(y-ys[n])-ny[n]*(x-xs[n]))*gain[n]
+            let taper=lamp_fade(4370-std.i32.abs(along),1540)
+            if taper==0 {continue}
+            let q=nx[n]*(x-xs[n])+ny[n]*(y-ys[n])
+            let depth=std.num.min(q-lo[n],hi[n]-q)*gain[n]
+            if depth< -230 || depth>550 {continue}
+            let light=std.num.max(0,363-std.i32.abs(depth-208))*taper/256
+            let face=std.num.max(0,285-std.i32.abs(depth+67))*taper/256
+            let k=(y*1280+x).to_u64()
+            let a=day[k]
+            let b=night[k]
+            let cap=twilight(0xffe8c8,a,(light*4/9).to_u32())
+            let gold=twilight(0xd8b07d,b,(light*3/10).to_u32())
+            day[k]=(a&0xff000000)|twilight(0x28283a,cap,(face/2).to_u32())
+            night[k]=(b&0xff000000)|twilight(0x080919,gold,(face/2).to_u32())
+        }}
+    }
+}

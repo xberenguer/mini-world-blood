@@ -2,13 +2,21 @@
 
 ## 27 December 2026
 
+### Traffic and underpasses
+
+The central roads and the extension share six short body types. I-15 adds box trucks and tractor-trailers. A booking keeps its paint, front running lights and switching threshold for the return trip. Some vehicles run unlit by day. Other drivers leave the front or both sets of lights on. Braking adds rear red light independently. The simulated mix and paint finishes are visual choices. The marked West Twain bike lanes carry occasional cyclists in both directions with a modeled stop at South Valley View.
+
+A narrow curb and its contact shadow separate the two streams. At the three original I-15 crossings the hidden run now follows the width of the illustrated deck, about 9 to 15 source samples. Lamps fade into shade and individual samples pass under the upper road. The same rule applies to the stacked Spring Mountain crossing and the [southern lane masks](docs/SOUTHROADS.md).
+
+The combined build passed 441 Linux tests and 428 portable tests. Both camera hosts use the same road relief. In four center replay comparisons all changed cells lay in the traffic and crossing corridors. Independent southern map preparations retained the surveyed geometry, changed only the freeway corridor and gave identical output. The game replay now holds each ticket's event demand fixed at entry. The tests cover the instant a pulse change used to move an active car backwards.
+
 ### Rio and T-Mobile Arena
 
 [The Rio](docs/VENUE.md) now links each simulated group's ride, parking, walk and departure to a single dated booking. [Arena](docs/ARENA.md) arrivals, pickups and departures also affect the [approach roads](docs/SOUTHROADS.md). The [event replay](DATA.md#event-checks) covers a late departure after midnight and a quiet evening at the same local hour. The dates come from public calendars. The people, vehicles, queue lengths, signals and [marquees](docs/MARQUEES.md) are simulated.
 
 The shared district pass preserves the surveyed stands, runway lights and aircraft silhouettes during time changes. On maps prepared with freeway data the original I-15 drivers cross the image edge. Older files use the alternative through routes. The renderer always chooses one source for that road.
 
-The integrated release passed 418 tests on the Mac, 414 on ARM64 Linux and 401 in the portable suite. The twelve southern frames, airport proof, two center captures and five event frames matched on both systems. Two independently prepared caches contained all four runways, 57 aircraft stands and both freeway directions. The five-event comparison excludes I-15. At 18:15 on January 2 the game raised the simulated local count from 351 to 422. At 21:55 it rose from 262 to 347. At 18:15 on January 3 both counts were 337.
+The initial event integration passed 418 tests on the Mac, 414 on ARM64 Linux and 401 in the portable suite. The twelve southern frames, airport proof, two center captures and five event frames matched on both systems. Two independently prepared caches contained all four runways, 57 aircraft stands and both freeway directions. The five-event comparison excludes I-15. At 18:15 on January 2 the game raised the simulated local count from 351 to 422. At 21:55 it rose from 262 to 347. At 18:15 on January 3 both counts were 337.
 
 Both 96-frame Mac launches animated through four backing sizes with the menu controls. The runs each had five submission gaps over 25 ms, including scripted resizes. All 180 scene frames changed, 15 of the 480 pan frames exceeded 16.67 ms and the motion check found no outliers. The moving portion of the eight-view tour averaged 11.24 ms on the Mac and 8.60 ms on Linux. These timings include competing workloads. The next performance check isolates fixed-size display uploads.
 
@@ -93,3 +101,7 @@ The December 26 Nevada extract produced 51,442 ways, 389,504 point references an
 ### I-15 to the southern edge
 
 The four streams keep their lamp direction at the join. The tested Nevada extract preserved every ground RGB value and gate byte. The sparse view matched full redraws after a camera move, a time change, release and rewind. All four center proof hashes remain the same. 379 Linux and 366 portable tests passed.
+
+### Caesars Palace and Flamingo
+
+[The facade survey](docs/FACADES.md) records the dated references, visible surfaces and a reproducible before-and-after comparison. All four fixed proofs changed in the same 19 character cells. The full daylight image held, the loop closed and the two-way coach masks passed. The integration passed 387 native macOS tests, 383 on Linux and 370 portable tests. Recheck the southeast corner when the source illustration includes the new pylon.
