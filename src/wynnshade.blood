@@ -1,0 +1,117 @@
+namespace projector
+
+// Sweep the height above a receiving surface, in metres. Convert the
+// ground offset with the same registration as aircraft and streets.
+// A grazing ray stops lengthening below four degrees while its direct
+// component fades to zero. Keep the full vector until rasterization.
+fn solar_shift(t:VegasTime,height:f64)->MapPin {
+    if t.sun_up<=0 || height<=0.0 {return MapPin{}}
+    let scale=height/std.num.max(70000,t.sun_up).to_f64()
+    let east=scale*t.cast_east.to_f64()
+    let north=scale*t.cast_north.to_f64()
+    let a=strip_xy(36.1142,-115.1728)
+    let b=strip_xy(36.1142+north/111000.0,-115.1728+east/90000.0)
+    MapPin{x:b.x-a.x,y:b.y-a.y}
+}
+fn roof_curve(a:f64)->f64 {
+    let z=std.f64.min(1.0,std.f64.max(0.0,a))
+    z*z*(3.0-2.0*z)
+}
+
+@derive(Copy)
+struct RoofBand {foot:f64=103.0,top:f64=9999.0,bottom:f64= -9999.0}
+
+// Each panel and its displaced copy form a parallelogram. Intersect the
+// swept curved face with a source column. The lower glass edge is the
+// same trace as north_glass, before the short right-hand return.
+fn wynn_band(col:i32,shift:MapPin)->RoofBand {
+    let face=[607i32,109,614,110,622,112,630,113,637,115,
+              644,119,652,123,660,129,666,136,670,141]
+    let band=RoofBand{}
+    for i in 1u64..face.len()/2 {
+        let k=i*2
+        let left=face[k-2]
+        let right=face[k]
+        let slope=(face[k+1]-face[k-1]).to_f64()/(right-left).to_f64()
+        let base=face[k-1].to_f64()+(col-left).to_f64()*slope
+        if col>=left && col<=right {band.foot=base}
+        if std.f64.abs(shift.x)<0.000001 {
+            if col>=left && col<=right {
+                band.top=base+std.f64.min(0.0,shift.y)
+                band.bottom=base+std.f64.max(0.0,shift.y)
+            }
+            continue
+        }
+        let a=(col-left).to_f64()/shift.x
+        let b=(col-right).to_f64()/shift.x
+        let begin=std.f64.max(0.0,std.f64.min(a,b))
+        let end=std.f64.min(1.0,std.f64.max(a,b))
+        if begin>=end {continue}
+        let rise=shift.y-slope*shift.x
+        let y0=base+begin*rise
+        let y1=base+end*rise
+        band.top=std.f64.min(band.top,std.f64.min(y0,y1))
+        band.bottom=std.f64.max(band.bottom,std.f64.max(y0,y1))
+    }
+    band
+}
+
+fn roof_cover(b:RoofBand,y:f64)->f64 {
+    if b.top>=b.bottom {return 0.0}
+    // Subtract two soft edges. A vanishing sliver has zero coverage.
+    roof_curve((y-b.top+2.2)/4.4)-roof_curve((y-b.bottom+2.2)/4.4)
+}
+
+// Colour-gate using only the pristine source, never the previous frame.
+// Neutral, cool roof samples receive a warm additive exposure, retaining
+// the small seams and variations. Dark vents, blue insets, green planting
+// and the bronze glass have no exposure adjustment.
+fn wynn_receiver(c:u32,dx:i32,room:f64)->f64 {
+    if dx<0 || room<0.0 {return 0.0}
+    let r=((c>>16)&255).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    if g<77 || r<83 || r>163 || b<87 || b>166 || g>153 ||
+        r-g>25 || g-r>5 || b-r>26 || r-b>19 {return 0.0}
+    let mask=std.f64.min(1.0,(room+0.6)/1.75)
+    mask=std.f64.min(mask,(dx.to_f64()+0.6)/1.8)
+    mask=std.f64.min(mask,(g-77).to_f64()/15.0)
+    mask=std.f64.min(mask,(r-83).to_f64()/16.0)
+    mask=std.f64.min(mask,(26+r-b).to_f64()/8.0)
+    mask=std.f64.min(mask,(25-r+g).to_f64()/7.0)
+    std.f64.min(mask,(5+r-g).to_f64()/7.0)
+}
+
+fn wynn_roof(mut out:[u32],day:[u32],t:VegasTime,sky:Conditions) {
+    if t.sunlight<=0 || day.len()!=1280*832 || out.len()!=day.len() {return}
+    // Only the exposed low roof below the crescent, one interval per
+    // source row from 107 to 148. The painted 44–46 pixel façade above
+    // it suggests about 162 metres at 0.275 source pixels per metre.
+    let roof=[603i32,605,600,606,598,607,597,610,597,615,596,620,595,631,
+        595,633,595,636,595,639,600,642,602,644,604,646,605,648,
+        605,650,605,651,605,652,606,654,607,656,608,658,608,659,
+        607,660,606,661,605,662,605,663,605,664,608,665,610,666,
+        610,666,610,666,610,666,611,662,612,658,612,658,612,658,
+        612,658,613,656,615,639,617,639,617,642,618,638,621,638]
+    let sun=solar_shift(t,162.0)
+    let cover=if sky.interpolated {sky.cover} else {sky.clouds*256}
+    let clouds=std.num.clamp(cover,0,2048).to_f64()/2048.0
+    let up=t.sun_up.to_f64()/1000000.0
+    let direct=roof_curve(up/0.26)*(1.0-0.82*clouds)
+    let power=(25.0+45.0*roof_curve(up/0.44))*t.sunlight.to_f64()/65536.0*(1.0-0.25*clouds)
+    for x in 595i32..=666 {
+        let band=wynn_band(x,sun)
+        for i in 0u64..roof.len()/2 {
+            let k=i*2
+            let dx=std.num.min(x-roof[k],roof[k+1]-x)
+            if dx<0 {continue}
+            let y=107+i.to_i32()
+            let j=(1280*y+x).to_u64()
+            let mask=wynn_receiver(day[j],dx,y.to_f64()-band.foot)
+            if mask<=0.0 {continue}
+            let shade=roof_cover(band,y.to_f64())
+            let gain=std.f64.round(mask*power*(1.0-0.85*shade*direct)).to_i32()
+            if gain>0 {out[j]=plus_light(out[j],0xffd778,gain)}
+        }
+    }
+}
