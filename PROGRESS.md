@@ -34,6 +34,12 @@ Four-car trains move between SAHARA and the Convention Center and pause at Westg
 
 The Linux wallpaper can now present the city through shared GL textures. It keeps the existing memory path for displays without desktop GL and for slow readers. See the [comparison and pixel test](docs/PERFORMANCE.md#shared-gl-textures).
 
+### Allegiant field and rail bed
+
+The [natural-grass tray](docs/FIELD.md) moves over 65 minutes on eight dated Raiders bookings. UNLV and the December concert shorten the modelled lead. The 2022 elevation survey and the December map fix its position. Transfer hours and work lights are estimates. The existing South Strip file is sufficient.
+
+macOS passed 671 release tests, Linux passed 667 and the portable suite passed 650. Both host bakes and 43 fixed pictures matched. Another 916 held, clipped and time-changing frames matched fresh renders. Next, check the field schedule against any newly published changeover times and verify the December 27 finish when the game book is available.
+
 ### Taxis and roadside assistance
 
 On [Aria Place](https://www.openstreetmap.org/way/52133906), up to three cabs slow, wait and leave in order. On I‑15, a disabled sedan occasionally draws a service pickup onto the shoulder. The incidents and dispatches are simulated.
