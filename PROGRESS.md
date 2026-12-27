@@ -8,6 +8,8 @@ A few of the existing long vehicles on I-15 now carry charter passengers, campin
 
 The [vehicle model](src/fleettrim.blood) assigns the same appearance to both legs of a booking. The mix is illustrative. These vehicles reuse existing freeway space and keep the same clearance, corner markers, brake response and dispatch times. [Fleet checks](src/fleettrimtests.blood) cover 15 equipment layouts on eight headings after ASCII projection. A repeatable view at 10:55 and 18:55 Pacific on 27 December 2026 includes all three additions along I-15.
 
+A simulation check sampled the centre view every five seconds on Sunday, 27 December 2026, Pacific time. Among 49,940 distinct I-15 legs seen at least once, 189 were charter coaches, 205 were motorhomes and 175 were flatbeds (142 loaded, 33 empty). All three appeared in every hour. Across the 14 central road streams, 25,647 driver IDs appeared on both outward and return legs. Every one kept its vehicle, equipment and paint. The count uses the lane, scheduled start and booking ID for each leg. It excludes the separate RTC bus, south and north traffic layers. These are simulation checks, not observed traffic volumes.
+
 ### Small aircraft
 
 [Light aircraft and business jets](docs/AIRPORT.md#light-aircraft-and-business-jets) use four additional reported types. A Skyhawk now has straight wings, a King Air has twin nacelles and both Citations carry their engines near the tail. Their shadows turn with them.
