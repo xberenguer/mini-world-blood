@@ -1,0 +1,187 @@
+namespace projector
+
+// A simulated gate turn on the KLAS model. Simplified anchor coordinates
+// derived from © OpenStreetMap contributors, ODbL 1.0. See docs/AIRPORT.md.
+// All timings, motion and gate assignments are illustrative.
+@derive(Copy)
+struct RampKnot {
+    sec:i32,east:i32,north:i32,de:i32,dn:i32
+}
+fn knot(sec:i32,east:i32,north:i32,de:i32,dn:i32)->RampKnot {
+    RampKnot{sec:sec,east:east,north:north,de:de,dn:dn}
+}
+
+// Cubic Hermite position and its derivative. The tangent is given in
+// tenths of metres per second. Neighboring segments share a tangent, so
+// a curve through a runway exit never rotates the entire jet in one frame.
+fn ramp_axis(a:i32,b:i32,va:i32,vb:i32,d:f64,t:f64)->(f64,f64) {
+    let x=(b-a).to_f64()
+    let u=va.to_f64()*d/10.0
+    let v=vb.to_f64()*d/10.0
+    let c=3.0*x-2.0*u-v
+    let e=u+v-2.0*x
+    (a.to_f64()+t*(u+t*(c+t*e)),(u+t*(2.0*c+t*3.0*e))/d)
+}
+
+fn apron_position(path:[RampKnot],sec:f64,back:bool,stopped:f64)->Plane {
+    if path.len()<2 {return Plane{}}
+    let last=1u64
+    while last+1<path.len() && path[last].sec.to_f64()<sec {last+=1}
+    let a=path[last-1]
+    let b=path[last]
+    let d=(b.sec-a.sec).to_f64()
+    if d<=0.0 {return Plane{}}
+    let t=std.f64.max(0.0,std.f64.min(1.0,(sec-a.sec.to_f64())/d))
+    let x=ramp_axis(a.east,b.east,a.de,b.de,d,t)
+    let y=ramp_axis(a.north,b.north,a.dn,b.dn,d,t)
+    let ll=airport_geo(x.0,y.0)
+    let speed=std.f64.sqrt(x.1*x.1+y.1*y.1)
+    let track=stopped
+    if speed>0.000001 {
+        track=std.f64.atan2(x.1,y.1)*180.0/std.f64.PI
+        if back {track+=180.0}
+        if track<0.0 {track+=360.0}
+        if track>=360.0 {track-=360.0}
+        // As the wheels stop, the tangent loses precision. Ease onto
+        // the fixed stand heading for the final centimetres.
+        if speed<0.7 {
+            let k=speed/0.7
+            track=bearing_blend(stopped,track,k*k*(3.0-2.0*k))
+        }
+    }
+    Plane{lat:ll.0,lon:ll.1,feet:airport_level(ll.1),speed:speed*3600.0/1852.0,
+        track:track,opacity:256,ground:true}
+}
+
+// 26R, then the curved exit north of the runway to B and C5.
+fn land_jet(s:f64)->Plane {
+    let p=apron_position([
+        knot(0,3078,-397,-741,-1),knot(11,2279,-399,-710,-1),
+        knot(56,436,-401,-110,0),knot(60,395,-399,-96,8),
+        knot(67,334,-370,-57,72),knot(75,311,-310,0,67),
+        knot(88,352,-255,58,0),
+        knot(116,599,-275,88,-1),knot(131,720,-275,60,5),
+        knot(141,757,-236,0,60),knot(156,757,-142,0,60)
+    ],s,false,270.0)
+    if s<11.0 {
+        let t=11.0-s
+        p.feet+=12.6*t*t/(1.0+t)
+        p.ground=false
+    }
+    p
+}
+
+fn gate_heading(slot:i32)->f64 {
+    match slot {0=>25.201,1=>352.47,2=>59.66,_=>0.99}
+}
+
+// Touch the painted lead-in, then stop the aircraft center 16 m short
+// of the nose mark. Adjacent swept wings need that clearance.
+fn gate_in(slot:i32,s:f64)->Plane {
+    let first=knot(156,757,-142,0,60)
+    let bend=knot(168,803,-102,52,0)
+    let heading=gate_heading(slot)
+    match slot {
+        0=>apron_position([first,bend,knot(177,848,-99,42,14),knot(185,868,-80,13,27),
+            knot(220,892,-29,0,0)],s,false,heading),
+        1=>apron_position([first,bend,knot(188,902,-102,43,0),knot(205,942,-66,-5,37),
+            knot(234,935,-13,0,0)],s,false,heading),
+        2=>apron_position([first,knot(166,761,-92,20,41),knot(176,792,-59,33,31),
+            knot(187,827,-28,31,18),knot(218,868,-4,0,0)],s,false,heading),
+        _=>apron_position([first,bend,knot(194,955,-102,54,0),knot(202,991,-81,40,40),
+            knot(222,1075,4,39,38),knot(230,1110,18,47,0),knot(237,1140,8,37,-37),
+            knot(258,1235,-87,38,-38),knot(267,1276,-101,47,0),
+            knot(284,1321,-71,0,36),knot(316,1322,-13,0,0)],s,false,heading)
+    }
+}
+
+fn gate_release(slot:i32)->i32 {
+    match slot {0=>824,1=>897,2=>764,_=>1282}
+}
+
+fn gate_push(slot:i32,s:f64)->Plane {
+    let x=gate_release(slot)
+    let end=knot(80,x,-102,0,0)
+    let heading=if s<20.0 {gate_heading(slot)} else {90.0}
+    match slot {
+        0=>apron_position([knot(0,892,-29,0,0),knot(43,868,-80,-7,-15),
+            knot(66,841,-102,-17,0),end],s,true,heading),
+        1=>apron_position([knot(0,935,-13,0,0),knot(41,942,-66,2,-15),
+            knot(63,919,-102,-17,0),end],s,true,heading),
+        2=>apron_position([knot(0,868,-4,0,0),knot(36,827,-28,-16,-9),
+            knot(52,808,-59,-11,-23),knot(72,773,-102,-23,0),end],s,true,heading),
+        _=>apron_position([knot(0,1322,-13,0,0),knot(44,1321,-71,0,-19),
+            knot(63,1302,-101,-17,0),knot(80,1282,-101,0,0)],s,true,heading)
+    }
+}
+
+fn gate_out(slot:i32,s:f64)->Plane {
+    let meet=knot(1928,1496,-192,53,0)
+    if slot==3 {
+        return apron_position([knot(1861,1282,-101,0,0),knot(1894,1409,-101,44,0),
+            knot(1911,1461,-144,0,-39),knot(1916,1461,-159,1,-34),meet],s,false,90.0)
+    }
+    apron_position([knot(1755,gate_release(slot),-102,0,0),knot(1798,955,-102,35,0),
+        knot(1808,991,-81,32,32),knot(1831,1075,4,35,35),knot(1840,1110,18,42,0),
+        knot(1848,1140,8,31,-31),knot(1893,1318,-171,35,-35),
+        knot(1903,1348,-193,53,0),meet],s,false,90.0)
+}
+
+// East on C, hold, line up and leave westward. Accelerate through
+// rotation and keep the same paint and identity after liftoff.
+fn depart_jet(s:f64)->Plane {
+    let p=apron_position([knot(1928,1496,-192,53,0),knot(1957,1750,-192,115,0),
+        knot(2002,2250,-192,105,0),knot(2026,2426,-192,0,0),
+        knot(2035,2426,-192,0,0),knot(2044,2442,-192,34,0),knot(2053,2473,-205,35,-27),
+        knot(2071,2567,-282,39,-32),knot(2079,2584,-309,5,-37),
+        knot(2094,2585,-374,0,-26),knot(2109,2561,-398,-26,0),
+        knot(2117,2548,-398,0,0),knot(2159,918,-400,-776,-1),knot(2209,-3580,-405,-1020,-1)
+    ],s,false,if s<2070.0 {90.0} else {270.0})
+    if s>2159.0 {
+        let t=s-2159.0
+        p.feet+=26.0*t*t/(t+3.0)
+        p.ground=false
+    }
+    p
+}
+
+@derive(Copy,Eq)
+enum TurnPhase {Away,Approach,Landing,TaxiIn,Gate,Pushback,TaxiOut,Takeoff,Climb}
+@derive(Copy)
+struct GateTurn {
+    start:i64=0,slot:i32=0,phase:TurnPhase=TurnPhase.Away,plane:Plane=Plane{}
+}
+
+fn gate_turn(slot:i32,now:i64)->GateTurn {
+    if slot<0 || slot>3 {return GateTurn{}}
+    // Forty minutes per stand, staggered by ten. Use elapsed time
+    // across daylight-saving changes, and thin the overnight bank.
+    let anchor=1798315200000i64+600000*slot.to_i64()
+    let age=((now-anchor)%2400000+2400000)%2400000
+    let turn=GateTurn{start:now-age,slot:slot}
+    if age>=2209000 {return turn}
+    if slot%2==1 {
+        let hour=vegas_date(turn.start).hour
+        if hour>=1 && hour<5 {return turn}
+    }
+    let sec=age.to_f64()/1000.0
+    let push=if slot==3 {1766.0} else {1660.0}
+    let dock=[220i32,234,218,316]
+    if sec<156.0 {
+        turn.plane=land_jet(sec)
+        turn.phase=if sec<11.0 {TurnPhase.Approach} else if sec<56.0 {TurnPhase.Landing} else {TurnPhase.TaxiIn}
+    } else if sec<push {
+        turn.plane=gate_in(slot,sec)
+        turn.phase=if sec<dock[slot.to_u64()].to_f64() {TurnPhase.TaxiIn} else {TurnPhase.Gate}
+    } else if sec<push+95.0 {
+        turn.plane=gate_push(slot,sec-push)
+        turn.phase=TurnPhase.Pushback
+    } else if sec<1928.0 {
+        turn.plane=gate_out(slot,sec)
+        turn.phase=TurnPhase.TaxiOut
+    } else {
+        turn.plane=depart_jet(sec)
+        turn.phase=if sec<=2117.0 {TurnPhase.TaxiOut} else if sec<=2159.0 {TurnPhase.Takeoff} else {TurnPhase.Climb}
+    }
+    turn
+}

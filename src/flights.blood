@@ -6,6 +6,7 @@ namespace projector
 @derive(Copy)
 struct Plane {
     lat:f64=0.0,lon:f64=0.0,feet:f64=0.0,track:f64=0.0,speed:f64=0.0,opacity:i32=0
+    ground:bool=false
 }
 @derive(Copy)
 struct AirFix { at:i64=0, point:Plane=Plane{} }
@@ -13,7 +14,7 @@ struct AirFix { at:i64=0, point:Plane=Plane{} }
 struct AirLine {
     key:i32=0, start:i64=0, fixes:[AirFix;6]=[AirFix{};6]
 }
-struct FlightPool { stamp:i64=0, lines:[AirLine;48]=[AirLine{};48] }
+struct FlightPool { stamp:i64=0, tracking:bool=false, lines:[AirLine;48]=[AirLine{};48] }
 
 fn air_number(row:std.json.DocNode,field:str)->f64 {
     let .Some(v)=row.get(field) else {return -9999999.0}
@@ -51,7 +52,11 @@ fn air_insert(mut flights:FlightPool,key:i32,fix:AirFix) {
         // Drop implausible jumps. A future valid fix can still bridge one miss.
         let dx=(fix.point.lon-last.point.lon)*90000.0
         let dy=(fix.point.lat-last.point.lat)*111000.0
-        let reach=65.0+dt.to_f64()*(0.08+0.0006*std.f64.max(fix.point.speed,last.point.speed))
+        let speed=std.f64.max(fix.point.speed,last.point.speed)
+        let reach=if fix.point.ground && last.point.ground {
+            // A taxiing jet cannot cross the terminal between polls.
+            22.0+dt.to_f64()*(0.004+0.00070*speed)
+        } else {65.0+dt.to_f64()*(0.08+0.0006*speed)}
         if dx*dx+dy*dy>reach*reach || std.f64.abs(fix.point.feet-last.point.feet)>250.0+dt.to_f64()*0.3 {return}
     }
     for j in 1u64..line.fixes.len() {
@@ -62,6 +67,8 @@ fn air_insert(mut flights:FlightPool,key:i32,fix:AirFix) {
     flights.lines[slot]=line
 }
 fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
+    // A failed request must never turn on the offline demonstration.
+    flights.tracking=true
     if raw.len()<10 || raw.len()>1048576 || raw.contains("\0") {return false}
     let doc=try {std.json.Doc.parse(raw)?} catch {std.json.Bad {..}=>return false}
     let root=doc.root()
@@ -70,8 +77,8 @@ fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
     let stamp=report_int(root,"now")
     if stamp<=0 || stamp<now-11000 || stamp>now+2000 || stamp<=flights.stamp {return false}
     flights.stamp=stamp
-    for i in 0u64..flights.lines.len() {
-        if flights.lines[i].key!=0 && flights.lines[i].fixes[0].at<stamp-16000 {flights.lines[i]=AirLine{}}
+    for line in mut flights.lines {
+        if line.key!=0 && line.fixes[0].at<stamp-16000 {line=AirLine{}}
     }
     let entries=rows.elems()
     while true {
@@ -83,17 +90,35 @@ fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
         let gs=air_number(row,"gs")
         let track=air_number(row,"track")
         let age=air_number(row,"seen_pos")
-        // Numeric alt_baro is required. Excludes "ground" and stale
-        // lastPosition records, even if other metadata is recent.
+        // Surface reports usually omit track, even while moving. Prefer
+        // true heading to ground track, especially during pushback.
+        let ground=report_text(row,"alt_baro")=="ground"
+        if ground {
+            let category=report_text(row,"category")
+            if category.starts_with("C") || category.starts_with("D") ||
+                !on_airfield(lat,lon) || gs>240.0 {continue}
+            let heading=air_number(row,"true_heading")
+            if heading>=0.0 && heading<=360.0 {track=heading}
+            ft=airport_level(lon)
+        }
         if !(lat>=35.5 && lat<=36.6 && lon>=-115.8 && lon<=-114.5 &&
             ft>0.0 && ft<=65000.0 && gs>=0.0 && gs<=1000.0 && track>=0.0 && track<=360.0 &&
             age>=0.0 && age<=10.0) {continue}
         let key=air_key(row)
         let at=stamp-std.f64.round(age*1000.0).to_i64()
         if key==0 || at<now-11000 {continue}
-        air_insert(mut flights,key,AirFix{at:at,point:Plane{lat:lat,lon:lon,feet:ft,track:track,speed:gs}})
+        air_insert(mut flights,key,AirFix{at:at,point:Plane{lat:lat,lon:lon,feet:ft,track:track,speed:gs,ground:ground}})
     }
     true
+}
+fn bearing_blend(a:f64,b:f64,k:f64)->f64 {
+    let turn=b-a
+    if turn>180.0 {turn-=360.0}
+    if turn< -180.0 {turn+=360.0}
+    let heading=a+turn*k
+    if heading>=360.0 {heading-=360.0}
+    if heading<0.0 {heading+=360.0}
+    heading
 }
 // Display eleven seconds behind UTC so a pair of observations, even with
 // one skipped poll, can define the path. Never extrapolate into empty sky.
@@ -117,14 +142,10 @@ fn flight_points(mut out:[Plane],flights:FlightPool,now:i64)->i32 {
             let f=std.f64.min(1.0,(t-a.at).to_f64()/(b.at-a.at).to_f64())
             let p=a.point
             let q=b.point
-            let turn=q.track-p.track
-            if turn>180.0 {turn=turn-360.0}
-            if turn< -180.0 {turn=turn+360.0}
-            let heading=p.track+turn*f
-            if heading>=360.0 {heading=heading-360.0}
-            if heading<0.0 {heading=heading+360.0}
+            let heading=bearing_blend(p.track,q.track,f)
             out[count.to_u64()]=Plane{lat:p.lat+(q.lat-p.lat)*f,lon:p.lon+(q.lon-p.lon)*f,
-                feet:p.feet+(q.feet-p.feet)*f,track:heading,speed:p.speed+(q.speed-p.speed)*f,opacity:opacity}
+                feet:p.feet+(q.feet-p.feet)*f,track:heading,speed:p.speed+(q.speed-p.speed)*f,opacity:opacity,
+                ground:if f>=1.0 {q.ground} else if f<=0.0 {p.ground} else {p.ground && q.ground}}
             count=count+1
             break
         }
@@ -162,7 +183,7 @@ test "Airborne position time, fractional speed and north wrap survive a skipped 
     assert flight_points(mut out,flights,t)==0
 }
 
-test "Flight feed skips bad metadata, age, ground and teleporting tracks without inventing positions" {
+test "Flight feed skips bad metadata, age, distant ground and teleporting tracks without inventing positions" {
     let flights=FlightPool{}
     let raw=test_air_packet()
     let t=1798361742500i64
@@ -172,7 +193,7 @@ test "Flight feed skips bad metadata, age, ground and teleporting tracks without
     assert !update_flights(mut flights,raw.replace("ac","old"),t)
     assert !update_flights(mut flights,raw.replace("now","ctime"),t)
     assert !update_flights(mut flights,"no response!",t)
-    assert update_flights(mut flights,raw.replace("2800",r#""ground""#),t)
+    assert update_flights(mut flights,raw.replace("2800",r#""ground""#).replace("36.080","36.180"),t)
     assert update_flights(mut flights,raw.replace("1742500","1744500").replace("ffFACE","zzzzzz"),t+2000)
     assert update_flights(mut flights,raw.replace("1742500","1746500").replace("0.5","20.5"),t+4000)
     assert update_flights(mut flights,raw.replace("1742500","1748500").replace("lat","a"),t+6000)
