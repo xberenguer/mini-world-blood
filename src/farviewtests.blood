@@ -1,0 +1,84 @@
+namespace projector
+
+test "The first half sample spanning the last east column still needs the original city" {
+    assert !far_camera(south_pan(2759,PAN_SOUTH),CROP_SIZE)
+    assert !far_camera(Pan{x:2760},CROP_SIZE)
+    assert !far_camera(south_pan(2760,0),0)
+    assert far_camera(south_pan(2760,0),CROP_SIZE)
+    assert far_camera(south_pan(PAN_EAST,PAN_SOUTH),CROP_SIZE)
+}
+
+test "Airport holds, clipped and stale flights, changing sky and a Strip return match a full projection" {
+    let city=window_city()
+    let full=window_city()
+    let day=Vec.filled(1280*832,0xc18463u32)
+    let night=Vec.filled(day.len(),0x172735u32)
+    let rtc=empty_rtc()
+    city.cache.south=South{light:Vec.filled(SOUTH_SIZE,0u32),dark:Vec.filled(SOUTH_SIZE,0u32),
+        current:Vec.filled(CROP_SIZE,0u32)}
+    for k in 0u64..SOUTH_SIZE {
+        let v=((k*8331+46789)&0xffffff).to_u32()
+        city.cache.south.light[k]=v
+        city.cache.south.dark[k]=(v&0xfefefe)>>1
+    }
+    let xs=[200i32,2759,2760,2760,3431,3431,3431,3431,3431,3431,3431,3431,3431,
+        PAN_EAST,PAN_EAST,PAN_EAST,2759,200,0,0]
+    for i in 0u64..xs.len() {
+        let x=xs[i]
+        let y=if x==3431 {765i32} else if x==PAN_EAST {PAN_SOUTH} else {0}
+        let p=south_pan(x,y)
+        let now=1798361742000i64+i.to_i64()*127
+        let t=vegas_date(now)
+        t.sunlight=if i<6 {32768i32} else if i<11 {32769} else {65536}
+        t.daylight=(t.sunlight+128)/256
+        let sky=Conditions{rain:i>=11,clouds:if i>=11 {5i32} else {0}}
+        let level=conditions_light(t,sky)
+        let live=Observations{}
+        if i==2 || i==4 || i==5 || i==7 || i==8 || i==9 || i==11 || i==13 {
+            let j=1i32
+            live.flights.stamp=now-8500
+            for cx in [-1.0f64,19.9,630.0,1279.5,1350.0] {
+                let px=x.to_f64()*0.5+cx
+                let py=y.to_f64()*0.5+(if j==1 {0.5f64} else if j==4 {830.5f64} else {i.to_f64()*21.0})
+                air_insert(mut live.flights,j,AirFix{at:now-13500,point:air_fixture(px-3.0,py)})
+                air_insert(mut live.flights,j,AirFix{at:now-8500,point:air_fixture(px+3.0,py)})
+                j=j+1
+            }
+        }
+        if i==9 {live.flights.stamp=now-12601}
+        if !far_light(mut city.cache,p,city.level,level) {
+            prepare_light(mut city.cache,mut city.base,mut city.frame,day,night,city.level,level)
+            update_wings(mut city.wings,day,night,mut city.edge,x,level)
+        }
+        city.level=level
+        let seen=draw_view(mut city.frame,mut city.view,city.base,day,city.wings,now,now,t,sky,rtc,p,[],
+            live,mut city.bus,mut city.pixels,mut city.keys,mut city.damage,mut city.cache,mut city.sides)
+        assert city.cache.far==(x>=2760)
+        assert !city.cache.prepared
+        // Regenerate all original layers and the entire camera, sharing
+        // only the immutable south sources and their exposed crop.
+        expose_sky(mut full.frame,day,night,level)
+        update_wings(mut full.sides,day,night,mut full.edge,x,level)
+        for k in 0u64..full.sides.len() {full.wings[k]=full.sides[k]}
+        let extent=if x==0 {0u64} else {full.wings.len()}
+        service_layers(mut full.frame,day,now,now,t,sky,[],0,mut full.cache.bookings,mut full.wings[..extent])
+        home_lights(mut full.frame,[],now,t.daylight)
+        world_view(mut full.view,full.frame,full.wings,mut city.cache.south,p,level)
+        let points=[Plane{};48]
+        let count=flight_points(mut points,live.flights,now)
+        let expected=aircraft_in_view(mut full.view,points,count,now,t.daylight,x,y)
+        let _=project(mut full.pixels,full.view,mut full.keys,mut full.damage)
+        foreground(mut full.pixels,mut full.keys,mut full.damage,now,t,x,y,sky)
+        assert expected==seen && city.damage==full.damage
+        if count>0 {assert seen==3}
+        if i==10 || i==15 {assert city.damage==0}
+        if city.cache.far {
+            for k in 0u64..city.view.len() {
+                assert city.view[k]==full.view[k]
+                if city.cache.valid {assert city.cache.source[k]==full.view[k]}
+            }
+        }
+        for k in 0u64..city.keys.len() {assert city.keys[k]==full.keys[k]}
+        for k in 0u64..city.pixels.len() {assert city.pixels[k]==full.pixels[k]}
+    }
+}
