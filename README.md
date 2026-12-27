@@ -31,13 +31,15 @@ Save the original [Las Vegas City 1 desktop wallpaper](https://themini.world/wal
 
 Open `proof.ppm` to check a frame without starting a window or desktop layer. Keep the source image, prepared PNGs, optional timetable and output files local.
 
-For the southern resorts, Allegiant Stadium and airport, follow [the optional map instructions](MAP.md). The extra coverage is drawn locally from OpenStreetMap data. Both platforms can pan in two dimensions when it is present.
+For the southern resorts, Allegiant Stadium and airport, follow [the optional map instructions](MAP.md). The extra coverage is drawn locally from OpenStreetMap data. Both platforms can pan in two dimensions when it is present. The [airport model](docs/AIRPORT.md) follows aircraft through landing, taxi, parking and takeoff.
+
+Run `./projector --city-weather` on either platform to add [live observations](DATA.md#live-inputs) to the city. Flight data from [adsb.fi](https://adsb.fi/) is for personal, noncommercial use. In the airport view, **cyan tails** identify reported aircraft. **Amber tails** identify simulated ones in offline mode or time previews. Live mode leaves gaps when reports are missing.
 
 ### macOS
 
 Run `./projector --city` or just `./projector` for a resizable, offline window. The full 2560 × 1664 raster fits inside the window at its original aspect ratio. Click or drag near any edge to pan. Vertical travel requires the optional map. Tap ← or → for one minute earlier or later. Hold either arrow to scroll through the last 24 hours. Press **L** for live time or **Esc**, **⌘W** or **⌘Q** to quit. Restarting restores the current clock and centered view.
 
-`./projector --desktop` opens a click-through window behind the desktop icons. With the extended map, `--desktop-tour` moves between districts. Use **LV** to change the view or clock. Choose **LV → Quit Mini World** in the menu bar to remove it. Neither mode changes the wallpaper, installs a login item or saves settings. The window targets 60 updates per second and desktop mode targets 30. Both suspend drawing while hidden or fully covered.
+`./projector --desktop` opens a click-through window behind the desktop icons. With the extended map, `--desktop-tour` moves between districts offline. Use `--desktop-live` for the same tour with observations. The **LV** menu changes district, moves time by an hour, resets to now or switches the live feeds on and off. It shows feed status and source credits. Choose **LV → Quit Mini World** in the menu bar to remove it. The app never changes the wallpaper, installs a login item or saves settings. The window targets 60 updates per second and desktop mode targets 30. Both suspend drawing while hidden or fully covered.
 
 ### Linux
 
@@ -53,6 +55,7 @@ Run `python3 tools/vegas_check.py` with Blood on your path to test the shared re
 
 - On either system, run `./projector --show-proof` and `./projector --nye-proof` separately. Each overwrites `proof.ppm`. Compare it before the next run. For a direct comparison, use identical `strip.png` and `margins.png` on both systems and omit `deuce.json`. Native JPEG decoding and resampling can produce different input pixels.
 - On macOS, run `./projector --window-check` twice to exercise startup, animation, three resizes and clean exit. Each run requires 96 updates, changing frame pixels and at least four distinct backing sizes.
+- Run `./projector --frame-check` to compare the Strip at fixed times. With the extended map, `./projector --tour-check` also measures moving and stationary views, then checks each final frame against a full redraw. See [timing notes](docs/PERFORMANCE.md).
 - See [data and checks](DATA.md) for offline diagnostics and the optional Deuce timetable.
 
 ## Source
