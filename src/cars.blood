@@ -114,6 +114,26 @@ fn auto_lamps(mut buf:[u32],cx:i32,cy:i32,dx:i32,dy:i32,paint:i32,day:i32,brake:
 fn auto_body(mut buf:[u32],cx:i32,cy:i32,dx:i32,dy:i32,paint:i32,day:i32,brake:i32,fade:i32,under:bool) {
     fleet_body(mut buf,cx,cy,dx,dy,paint,day,brake,fade,under,0)
 }
+// Broad phase for the deck, ramp, sign and tower masks. Expand each
+// cluster by the entire sprite radius, including freight lamp halos.
+// vehicle_cover remains authoritative at the individual sample.
+fn fleet_near_cover(x:i32,y:i32,r:i32)->bool {
+    if y+r<132 || y-r>763 || x+r<227 || x-r>835 {return false}
+    if y+r>=132 && y-r<=251 && x+r>=392 && x-r<=658 {return true}
+    if y+r>=287 && y-r<=332 && x+r>=604 && x-r<=656 {return true}
+    if y+r>=354 && y-r<=409 && x-r<=322 {return true}
+    if y+r>=487 && y-r<=524 && x+r>=783 {return true}
+    y+r>=750 && x+r>=760 && x-r<=774
+}
+
+// Exclusive squared-distance limit for a lamp. The original integer
+// quotient (r-d)*power/(r+d*slope) reaches need exactly when
+// d*(power+slope*need) <= r*(power-need). No falloff approximation.
+fn fleet_limit(r:i32,slope:i32,power:i32,need:i32)->i32 {
+    if power<need {return 0}
+    1+r*(power-need)/(power+slope*need)
+}
+
 fn fleet_body(mut buf:[u32],cx:i32,cy:i32,dx:i32,dy:i32,paint:i32,day:i32,brake:i32,fade:i32,under:bool,id:i32) {
     if fade<=0 {return}
     let roof=car_roof(paint,day)
@@ -124,6 +144,12 @@ fn fleet_body(mut buf:[u32],cx:i32,cy:i32,dx:i32,dy:i32,paint:i32,day:i32,brake:
     let visible=fleet_lamps(model,paint,dy,day,brake)
     let shine=visible.0
     let tail=visible.1
+    // At power one each white channel is still <256 before division.
+    // A red power of one can already tint the lens via twilight.
+    let falloff=5+day/64
+    let front_limit=fleet_limit(3000,falloff,shine,511/fade+1)
+    let rear_limit=fleet_limit(3136,6,tail,255/fade+1)
+    let check_cover=fleet_near_cover(cx/16,cy/16,radius)
     let glass=rear_glass(brake,day)
     let run=street_span(buf.len(),cx/16)
     // The I-15 camera also uses a short scratch buffer at 1280 pitch.
@@ -132,33 +158,38 @@ fn fleet_body(mut buf:[u32],cx:i32,cy:i32,dx:i32,dy:i32,paint:i32,day:i32,brake:
         for x in std.num.max(run.lo,cx/16-radius)..=std.num.min(run.hi,cx/16+radius) {
             let u=x*16-cx
             let v=y*16-cy
-            let along=(u*dx+v*dy)/16
             let across=(v*dx-u*dy)/16
             let d=across*across
-            let body=fleet_coverage(model,along,across)
+            if d>=3136 {continue}
+            let along=(u*dx+v*dy)/16
+            let body=if d<=484 {fleet_coverage(model,along,across)} else {0i32}
             let nose=(along-model.front)*(along-model.front)+d
             let back=(along+model.rear)*(along+model.rear)+d
-            if body==0 && nose>=3000 && back>=3136 {continue}
-            if vehicle_cover(x,y,under) {continue}
             let k=(run.pitch*y+x+run.shift).to_u64()
+            if body==0 && nose>=front_limit && back>=rear_limit {
+                // plus_light also drops a non-RGB high byte at zero power.
+                if nose<3000 && buf[k]>0xffffff && (!check_cover || !vehicle_cover(x,y,under)) {
+                    buf[k]=buf[k]&0xffffff
+                }
+                continue
+            }
+            if check_cover && vehicle_cover(x,y,under) {continue}
             let c=buf[k]
             if body>0 {
                 let metal=if id>0 {fleet_metal(model,roof,along,across,day)} else {roof}
                 c=twilight(metal,c,(body*fade/256).to_u32())
             }
-            if nose<3000 {
-                let beam=(3000-nose)*shine/(3000+nose*(5+day/64))
+            if nose<front_limit {
+                let beam=(3000-nose)*shine/(3000+nose*falloff)
                 c=plus_light(c,head,beam*fade/256)
             }
-            if back<3136 {
+            if back<rear_limit {
                 let red=(3136-back)*tail/(3136+back*6)
                 // Retain the same lens footprint and falloff. Only the
                 // rear-facing component changes as the driver brakes.
                 let intensity=red*fade/256
-                if intensity>0 {
-                    c=twilight(0x492132,c,std.num.clamp(intensity,0,95).to_u32())
-                    c=plus_light(c,glass,intensity)
-                }
+                c=twilight(0x492132,c,std.num.clamp(intensity,0,95).to_u32())
+                c=plus_light(c,glass,intensity)
             }
             buf[k]=c
         }
@@ -443,7 +474,7 @@ fn street_lane(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offse
                     available=passed[slot]
                 }
                 let limit=if spaces[s]>0 {spaces[s]-1} else {16}
-                let stop=approach_stop(ms,green[s],arrival,last[s],rank[s],pace,available,limit)
+                let stop=booked_stop(ms,green[s],arrival,last[s],rank[s],pace,available,limit,trip.id)
                 let yield_time=drive_delay(trip,lane,green[s],ms+stop.crossing.to_i64())
                 if yield_time>0 {
                     stop=approach_stop(ms,green[s],arrival,last[s],rank[s],pace,stop.crossing+yield_time,limit)
@@ -723,6 +754,11 @@ fn curb_lamps_at(mut buf:[u32],p:[i32],lane:i32,origin:i32) {
             let side=if (phase+f)%2==1 {offset} else {-offset}
             let x=p[i]+std.f64.round((dx.to_f64()*f.to_f64()-dy.to_f64()*side)/dist).to_i32()
             let y=p[i+1]+std.f64.round((dy.to_f64()*f.to_f64()+dx.to_f64()*side)/dist).to_i32()
+            if lane==0 && p[i]>=703 && p[i]<815 {
+                let q=lane_point(p,i,f.to_f64()/dist,1.0,side,0.0)
+                x=std.f64.round(q.x).to_i32()
+                y=std.f64.round(q.y).to_i32()
+            }
             if y<4 || y>827 {continue}
             if (lane==0 || lane==2) && (x<4 || x>1275) {continue}
             let shade=if lane==0 && side<0.0 {0xffc8afu32} else {0xffb257}
@@ -759,6 +795,14 @@ fn lane_point(p:[i32],k:u64,f:f64,dir:f64,offset:f64,extra:f64)->RoadPoint {
     let dy=dir*ty/len
     let x=p[k].to_f64()+(p[k+3]-p[k]).to_f64()*f
     let y=p[k+1].to_f64()+(p[k+4]-p[k+1]).to_f64()*f
+    // The surveyed centerline here diverges from the timetable stations.
+    if x>703.0 && x<815.0 && p.len()==159 && p[0]==494 && p[1]== -8 {
+        let q=flamingo_approach(x,y,dx,dy)
+        x=q.x
+        y=q.y
+        dx=q.dx
+        dy=q.dy
+    }
     let spread=std.f64.min(1.0,std.f64.max(0.0,(x-750.0)/40.0))
     // Beyond the southern overpass the median widens and bends a little
     // lower on the plate. Register the lanes without retiming any trip.
@@ -823,8 +867,7 @@ fn curb_signals(mut out:[u32],ms:i64,light:i32,points:[i32]) {
         let j=i*3
         let flag=points[j+2]
         if i==0 || flag!=points[j-1] {
-            c=if signal_wait(ms,flag)>0 {0xff2010u32}
-                else if signal_wait(ms+2400,flag)>0 {0xff9a1a} else {0x1fff98}
+            c=junction_lamp(ms,flag)
         }
         let power=if flag==4 || flamingo_signal(flag) {333-light/2} else {174-light/3}
         if out.len()==199*832 {side_lens(mut out,points[j],points[j+1],c,power)}
