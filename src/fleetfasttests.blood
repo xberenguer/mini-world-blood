@@ -1,0 +1,148 @@
+namespace projector
+
+// Original front and rear arithmetic, independent of the broad phase and
+// lamp limits. Compare every sample, including lanes with an upper byte.
+fn full_fleet_reference(mut buf:[u32],cx:i32,cy:i32,dx:i32,dy:i32,paint:i32,day:i32,brake:i32,fade:i32,under:bool,id:i32) {
+    if fade<=0 {return}
+    let roof=car_roof(paint,day)
+    let model=fleet_model(id,paint)
+    let radius=fleet_reach(model)
+    // Lamp hue describes the light before it mixes with road colour.
+    let head=if paint%6==0 {0xe8f1fau32} else {twilight(0xffefd3,0xfff6e4,(paint%257).to_u32())}
+    let visible=fleet_lamps(model,paint,dy,day,brake)
+    let shine=visible.0
+    let tail=visible.1
+    let glass=rear_glass(brake,day)
+    let run=street_span(buf.len(),cx/16)
+    // The I-15 camera also uses a short scratch buffer at 1280 pitch.
+    let last=std.num.min(832u64,buf.len()/run.pitch.to_u64()).to_i32()-1
+    for y in std.num.max(0,cy/16-radius)..=std.num.min(last,cy/16+radius) {
+        for x in std.num.max(run.lo,cx/16-radius)..=std.num.min(run.hi,cx/16+radius) {
+            let u=x*16-cx
+            let v=y*16-cy
+            let along=(u*dx+v*dy)/16
+            let across=(v*dx-u*dy)/16
+            let d=across*across
+            let body=fleet_coverage(model,along,across)
+            let nose=(along-model.front)*(along-model.front)+d
+            let back=(along+model.rear)*(along+model.rear)+d
+            if body==0 && nose>=3000 && back>=3136 {continue}
+            if vehicle_cover(x,y,under) {continue}
+            let k=(run.pitch*y+x+run.shift).to_u64()
+            let c=buf[k]
+            if body>0 {
+                let metal=if id>0 {fleet_metal(model,roof,along,across,day)} else {roof}
+                c=twilight(metal,c,(body*fade/256).to_u32())
+            }
+            if nose<3000 {
+                let beam=(3000-nose)*shine/(3000+nose*(5+day/64))
+                c=plus_light(c,head,beam*fade/256)
+            }
+            if back<3136 {
+                let red=(3136-back)*tail/(3136+back*6)
+                // Retain the same lens footprint and falloff. Only the
+                // rear-facing component changes as the driver brakes.
+                let intensity=red*fade/256
+                if intensity>0 {
+                    c=twilight(0x492132,c,std.num.clamp(intensity,0,95).to_u32())
+                    c=plus_light(c,glass,intensity)
+                }
+            }
+            buf[k]=c
+        }
+    }
+}
+
+test "Every road mask sample still qualifies at the limit of the sprite radius" {
+    for y in 0i32..832 {
+        for x in -99i32..1380 {
+            // The underpass case is a strict superset of ordinary cover.
+            if !vehicle_cover(x,y,true) {continue}
+            for r in [5i32,7] {
+                for cy in (y-r)..=(y+r) {
+                    for cx in (x-r)..=(x+r) {assert fleet_near_cover(cx,cy,r)}
+                }
+            }
+        }
+    }
+    for id in fleet_examples() {
+        let model=fleet_model(id,auto_seed(5401,id)/100)
+        for b in 23i32..=120 {
+            for a in -120i32..=120 {assert fleet_coverage(model,a,b)==0}
+        }
+    }
+}
+
+test "Lamp cutoff agrees with both integer divisions at fade and daylight boundaries" {
+    for fade in [1i32,2,15,31,64,127,128,201,255,256] {
+        for power in [0i32,1,2,3,8,26,49,72,115,156,205] {
+            let rear=fleet_limit(3136,6,power,255/fade+1)
+            for d in 0i32..=3136 {
+                let red=(3136-d)*power/(3136+6*d)
+                assert (d<rear)==(red*fade/256>0)
+            }
+            for slope in 5i32..=9 {
+                let front=fleet_limit(3000,slope,power,511/fade+1)
+                for d in 0i32..=3000 {
+                    let white=(3000-d)*power/(3000+slope*d)
+                    assert (d<front)==(white*fade/256>1)
+                }
+            }
+        }
+    }
+}
+
+fn fleet_compare_area(mut a:[u32],mut b:[u32],x:i32,y:i32) {
+    let run=street_span(a.len(),x)
+    let last=(a.len()/run.pitch.to_u64()).to_i32()-1
+    let lo=std.num.max(run.lo,x-7)
+    let hi=std.num.min(run.hi,x+7)
+    let top=std.num.max(0,y-7)
+    let bottom=std.num.min(last,y+7)
+    for id in fleet_examples() {
+        let paint=auto_seed(5401,id)/100
+        for day in [0i32,73,159,256] {
+            for fade in [1i32,64,201,255,256] {
+                for j in top..=bottom {
+                    for i in lo..=hi {
+                        let k=(j*run.pitch+i+run.shift).to_u64()
+                        let base=if (k+fade.to_u64())%2==0 {0xff123456u32} else {0x99aabbu32}
+                        a[k]=base
+                        b[k]=base
+                    }
+                }
+                let dy=if day%2==0 {10i32} else {-10i32}
+                let cx=x*16+id%13
+                let cy=y*16+fade%13
+                let brake=if fade==256 {0i32} else {256i32}
+                let under=fade%2==0
+                full_fleet_reference(mut a,cx,cy,13,dy,paint,day,brake,fade,under,id)
+                fleet_body(mut b,cx,cy,13,dy,paint,day,brake,fade,under,id)
+                for j in top..=bottom {
+                    for i in lo..=hi {
+                        let k=(j*run.pitch+i+run.shift).to_u64()
+                        assert a[k]==b[k]
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "Full sprites preserve every sample on both deck levels, apron, shoulders and margins" {
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(1280*832,0u32)
+    fleet_compare_area(mut a,mut b,0,0)
+    fleet_compare_area(mut a,mut b,1279,831)
+    fleet_compare_area(mut a,mut b,1193,247)
+    fleet_compare_area(mut a,mut b,274,380)
+    fleet_compare_area(mut a,mut b,771,754)
+    fleet_compare_area(mut a,mut b,804,491)
+    fleet_compare_area(mut a,mut b,564,182)
+    let c=Vec.filled(199*832,0u32)
+    let d=Vec.filled(199*832,0u32)
+    for x in [-99i32,-1,1280,1379] {fleet_compare_area(mut c,mut d,x,417)}
+    let e=Vec.filled(1280*16,0u32)
+    let f=Vec.filled(1280*16,0u32)
+    fleet_compare_area(mut e,mut f,7,15)
+}

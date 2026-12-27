@@ -69,12 +69,12 @@ def test_pattern():
     return (period * (3691584 // len(period) + 1))[:3691584]
 
 SYNTHETIC = {
-    "--show-proof": "33fc4027008d509b8e1017f3e0057db016b4652e0ec6385cb1f79e6d4200f76b",
-    "--nye-proof": "0416db1fd04b5f1b69d19f4692d5e1d4c902a25e3d30b121cb560546aa0457d0",
+    "--show-proof": "244a4be371ab9a1016f107fb536ed0b8195b916dc7e9cdd49901b7f1cc48ab31",
+    "--nye-proof": "970f4ee8d5805a260745270b849f80d68d5ca5c628c0c3b3fa604576eeb32283",
 }
 CITY = {
-    "--show-proof": "d3cbf3906a4b827084a453ed612d8f63fca82530bfa1e320945a70d4467fb4f2",
-    "--nye-proof": "94ec61b1757c8fd84da1e2070340dc65b6a991ab09dfa689d2dc33377f28ef9d",
+    "--show-proof": "835303ffeff57129d2447eae7526e4e4826f86663047f2d0f743381eab0d82dd",
+    "--nye-proof": "491e5bfd927f25db48ffc2c0732eaebfbdcab6ea189c96fb898fe60de3a28632",
 }
 RGB = "887085f2748ee4a02fa30f6504d4e1772d7885676c51962d15c229c54995ca33"
 

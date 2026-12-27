@@ -1,0 +1,102 @@
+namespace projector
+
+// The median visible north of the Flamingo bridges runs about four
+// source pixels southwest of the route as it emerges from behind the
+// resort. Follow it, then meet the existing junction exactly. Differentiate
+// the displacement to keep cars and double-deckers parallel on the bend.
+// This changes only drawn positions. The original arc lengths, station
+// coordinates, stop lines and schedules still govern bookings and waits.
+fn flamingo_approach(x:f64,y:f64,dx:f64,dy:f64)->RoadPoint {
+    let h=3.86-0.028*(x-733.0)
+    let slope= -0.028f64
+    let shift=h
+    if x<733.0 {
+        let t=(x-703.0)/30.0
+        shift=h*t*t*(3.0-2.0*t)
+        slope=slope*t*t*(3.0-2.0*t)+h*t*(1.0-t)*0.2
+    } else if x>784.0 {
+        let t=(815.0-x)/31.0
+        shift=h*t*t*(3.0-2.0*t)
+        slope=slope*t*t*(3.0-2.0*t)-h*t*(1.0-t)*(6.0/31.0)
+    }
+    let u=dx*(1.0-0.6*slope)
+    let v=dy+0.8*dx*slope
+    let norm=std.f64.sqrt(u*u+v*v)
+    RoadPoint{x:x-0.6*shift,y:y+0.8*shift,dx:u/norm,dy:v/norm}
+}
+
+test "Flamingo north approach follows the plate median with both carriageways clear" {
+    let road=strip_path()
+    // Painted median samples read on the (-0.6,0.8) normal from the
+    // unadjusted stations. The plate has already been cropped to 1280x832.
+    let samples=[743.0f64,3.8, 751.0,3.5, 759.0,3.3, 763.0,3.2, 783.0,2.6, 789.0,2.4]
+    for i in 0u64..samples.len()/2 {
+        let x=samples[2*i]
+        let y=if x<=760.0 {447.0+(x-740.0)*0.75} else if x<=780.0 {462.0+(x-760.0)*0.65}
+            else {475.0+(x-780.0)*8.0/11.0}
+        let a=curb_sample(road,y,1.0,strip_car_offset())
+        let b=curb_sample(road,y,-1.0,strip_car_offset())
+        let d=0.8*((a.y+b.y)*0.5-y)-0.6*((a.x+b.x)*0.5-x)
+        assert std.f64.abs(d-samples[2*i+1])<0.45
+        for dir in [1.0f64,-1.0] {
+            let car=curb_sample(road,y,dir,strip_car_offset())
+            let bus=curb_sample(road,y,dir,strip_coach_offset())
+            let separation=(bus.y-car.y)*car.dx-(bus.x-car.x)*car.dy
+            assert separation>3.29 && separation<3.31
+        }
+    }
+}
+
+test "Flamingo registration joins both original stations and moves continuously" {
+    let road=strip_path()
+    let start=curb_sample(road,416.0,1.0,0.0)
+    let end=curb_sample(road,503.0,1.0,0.0)
+    assert start.x==703.0 && start.y==416.0 && end.x==815.0 && end.y==503.0
+    for dir in [1.0f64,-1.0] {
+        let last=curb_sample(road,416.0,dir,strip_coach_offset())
+        for step in 4161i32..=5030 {
+            let next=curb_sample(road,step.to_f64()/10.0,dir,strip_coach_offset())
+            let dx=next.x-last.x
+            let dy=next.y-last.y
+            assert dx>0.0 && dy>0.0 && dx*dx+dy*dy<0.08
+            last=next
+        }
+    }
+}
+
+// Invert the bend once at startup for each row of the raised island.
+// Rendering the nominal station here would put it in a traffic lane.
+fn flamingo_median(path:[i32],y:i32)->i32 {
+    let lo=y.to_f64()-5.0
+    let hi=y.to_f64()
+    let x=0.0f64
+    for _ in 0i32..12 {
+        let t=(lo+hi)*0.5
+        let i=0u64
+        while path[i+4].to_f64()<t {i+=3}
+        let f=(t-path[i+1].to_f64())/(path[i+4]-path[i+1]).to_f64()
+        let p=lane_point(path,i,f,1.0,0.0,0.0)
+        if p.y<y.to_f64() {lo=t} else {hi=t}
+        x=p.x
+    }
+    std.f64.round(x*256.0).to_i32()
+}
+
+test "The raised Flamingo island stays between the two projected car lanes" {
+    let path=strip_path()
+    for y in 451i32..=466 {
+        let x=flamingo_median(path,y).to_f64()/256.0
+        let nearest=100.0f64
+        let nearest_car=100.0f64
+        for tick in 0i32..=100 {
+            let t=y.to_f64()-tick.to_f64()*0.05
+            for sign in -1i32..=1 {
+                let p=curb_sample(path,t,1.0,sign.to_f64()*strip_car_offset())
+                let d=(x-p.x)*(x-p.x)+(y.to_f64()-p.y)*(y.to_f64()-p.y)
+                if sign==0 {nearest=std.f64.min(nearest,d)}
+                else {nearest_car=std.f64.min(nearest_car,d)}
+            }
+        }
+        assert nearest<0.01 && nearest_car>2.25
+    }
+}

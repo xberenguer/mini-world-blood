@@ -1,0 +1,185 @@
+namespace projector
+
+test "Sands uses the existing clearance for yellow and both axes remain red before opposing release" {
+    // Sample all eight dated cross-street plans and both Pacific clock
+    // changes. The last car at full speed needs to move 11.8 samples
+    // from the line plus 7.32 for the box and 2.46 for its rear.
+    let sat=1798272000000i64-plan_offset(2)
+    let mon=sat+172800000
+    let stamps=[mon,mon+27000000,mon+39600000,mon+72000000,
+        sat,sat+43200000,sat+72000000,sat+90000000,
+        1772964000000,1793523600000,mon+23399999,mon+50399999]
+    let lamps=Vec.filled(1280*832,0u32)
+    let flags=[2i32,13,14,15]
+    let lanes=[0i32,1,12,13]
+    let pixels=[206u64*1280+572,212*1280+592,211*1280+597,211*1280+567]
+    for stamp in stamps {
+        let w=signal_window(13,stamp)
+        let zero=stamp-w.phase
+        for j in 0u64..4 {
+            let flag=flags[j]
+            let pace=lane_pace(lanes[j])
+            let cut=zero+(if j<2 {w.cycle} else {sands_phase(w,j==3).closes})
+            assert signal_wait(cut-1,flag)==0 && signal_wait(cut,flag)>6000
+            let last=booked_stop(cut,flag,-1,-2000000,0,pace,-2000000,16,280497)
+            assert last.crossing== -1 && last.hold==0
+            assert 6000*pace>21580000
+            for dt in [-2400i64,-1,0,3999,4000,5999] {
+                let color=if dt<0 {0x1fff98u32} else if dt<4000 {0xff9a1a} else {0xff2010}
+                let i=pixels[j]
+                lamps[i]=0
+                crossing_lights(mut lamps,cut+dt,0)
+                assert lamps[i]==plus_light(0,color,174)
+                if dt>=0 {
+                    for other in flags {
+                        if sands(flag)!=sands(other) || dt>=4000 {
+                            assert junction_lamp(cut+dt,other)==0xff2010
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "A held head reacts once and followers keep their own slots on all four Sands approaches" {
+    let stamp=1798507619600i64
+    let w=signal_window(13,stamp)
+    let zero=stamp-w.phase
+    for lane in [0i32,1,12,13] {
+        let pace=lane_pace(lane)
+        let flag=lane_signal(if lane<2 {2i32} else {14},lane)
+        let open=zero+signal_wait(zero,flag).to_i64()
+        let first=booked_stop(open,flag,-12000,-2000000,0,pace,-2000000,9,280497)
+        let other=booked_stop(open,flag,-12000,-2000000,0,pace,-2000000,9,280691)
+        assert first.crossing==1224 && other.crossing==1183 && first.rank==0
+        assert first.brake==256 && first.lost==12000
+        let second=booked_stop(open,flag,-5000,first.crossing,first.rank,pace,-2000000,9,280691)
+        assert second.rank==1 && second.crossing-first.crossing==release_gap(flag)
+        assert signal_wait(open+second.crossing.to_i64(),flag)==0
+        // A brief slowdown and a driver waiting for downstream space
+        // on a green do not take a second reaction interval.
+        let short=booked_stop(open,flag,-1200,-2000000,0,pace,-2000000,9,280497)
+        let blocked=booked_stop(open,flag,-6000,-2000000,0,pace,3000,9,280497)
+        assert short.crossing==600 && blocked.crossing==3600
+    }
+    let other=stamp+signal_wait(stamp,11).to_i64()
+    assert booked_stop(other,11,-12000,-2000000,0,4390,-2000000,9,280497).crossing==600
+}
+
+test "The westbound booking on December 28 releases its brake at the same time after rewind" {
+    // Westbound approach reaches the line at 17:24:59.839 Pacific.
+    // The next westbound through green starts at 17:26:59.600.
+    let ticket=175862513i64
+    let index=13u64*192+(ticket%192).to_u64()
+    let open=1798507619600i64
+    let path=sands_path()
+    let rows=Vec.filled(14*192,Reservation{})
+    let probe=Vec.filled(0,0u32)
+    assert signal_wait(open-1,15)==1 && signal_wait(open,15)==0
+    assert first_light(path,13).at==12672
+    for dt in [0i64,624,744,1824, -11000,624,0] {
+        let now=open+dt
+        let log=TrafficHistory{}
+        booked_lane(mut probe,now,0,-1,path,13,2.0,mut log,mut rows)
+        let car=rows[index].trip
+        let plan=rows[index].plan
+        assert rows[index].ticket==ticket && car.id==280497 && car.start==1798507487167
+        assert plan.size>0 && plan.marks[0].reach==12672 && plan.marks[0].cost==120985
+        let at=replay_queue(plan,(now-car.start).to_i32())
+        if dt<=624 {assert at.0==12672 && at.1==256}
+        if dt==744 {assert at.0==12678 && at.1==0}
+        if dt==1824 {assert at.0==13272 && at.1==0}
+    }
+}
+
+test "Bellagio amber follows the last green admission and covers the beginning of clearance" {
+    let saturday=1798272000000i64-plan_offset(4)
+    let monday=saturday+172800000
+    let lamps=Vec.filled(1280*832,0u32)
+    let flags=[4i32,18,10]
+    let sites=[501u64*1280+803,493*1280+816,513*1280+814]
+    for t in [saturday,saturday+50120000,saturday+86400000+37799999,
+              monday,monday+33440000,monday+50400000,1772964000000,1793523600000] {
+        let w=signal_window(4,t)
+        let at=t-w.phase
+        for j in 0u64..3 {
+            let flag=flags[j]
+            let end=at+if j==0 {w.cycle} else {[65600i64,70400,80500][w.plan]}
+            assert signal_wait(end-1,flag)==0 && signal_wait(end,flag)>=6000
+            for dt in [-2400i64,-1,0,3999,4000,5999] {
+                let hue=if dt<0 {0x1fff98u32} else if dt<4000 {0xff9a1a} else {0xff2010}
+                assert junction_lamp(end+dt,flag)==hue
+                if dt>=0 {
+                    for other in flags {
+                        if (flag==4)!=(other==4) || dt>=4000 {
+                            assert junction_lamp(end+dt,other)==0xff2010
+                        }
+                    }
+                }
+                let px=sites[j]
+                lamps[px]=0
+                crossing_lights(mut lamps,end+dt,0)
+                assert lamps[px]==plus_light(0,hue,333)
+            }
+        }
+    }
+}
+
+test "A four car Bellagio launch follows green and settles to the existing discharge gap" {
+    let at=1798444800000i64-plan_offset(4)+50400000
+    for lane in [0i32,1,8,9] {
+        let flag=if lane<2 {4i32} else {lane_signal(10,lane)}
+        let pace=lane_pace(lane)
+        let gap=release_gap(flag)
+        let open=at+signal_wait(at,flag).to_i64()
+        let ready=320+auto_seed(2132,101231)%321
+        for dt in [0i32,-2400,250,3700,13500,1200,0] {
+            let now=open+dt.to_i64()
+            let prior= -2000000i32
+            let depth=0i32
+            for j in 0i32..6 {
+                let free= -75000+10500*j-dt
+                let car=booked_stop(now,flag,free,prior,depth,pace,-2000000,16,101231+j)
+                let extra=[0i32,360,580,680,680,680][j.to_u64()]
+                assert car.crossing+dt==ready+600+j*gap+extra
+                assert car.rank==j && signal_wait(now+car.crossing.to_i64(),flag)==0
+                if dt==0 {assert car.brake==256}
+                prior=car.crossing
+                depth=car.rank
+            }
+        }
+        // Already rolling, an independent wait for space, a cutoff, and a
+        // later platoon on an established green keep their original slots.
+        let rolling=booked_stop(open,flag,-2100,-2000000,0,pace,-2000000,16,101231)
+        let blocked=booked_stop(open,flag,-7000,-2000000,0,pace,3000,16,101231)
+        let moving=booked_stop(open,flag,7000,9000,0,pace,-2000000,16,101231)
+        assert rolling.crossing==600 && blocked.crossing==3600 && moving.crossing==9000+gap
+        let w=signal_window(4,at)
+        let cut=at+if flag==4 {w.cycle} else {80500i64}
+        assert booked_stop(cut,flag,-1,-2000000,0,pace,-2000000,16,101231).crossing== -1
+        let next=booked_stop(cut,flag,0,-2000000,0,pace,-2000000,16,101231)
+        assert next.crossing==signal_wait(cut,flag)+ready+600
+    }
+}
+
+test "Each other Strip head stays green through admission and uses its existing red for clearance" {
+    let flags=[1i32,11,12,3]
+    let sites=[23u64*1280+498,136*1280+543,319*1280+626,405*1280+680]
+    let lamps=Vec.filled(1280*832,0u32)
+    for i in 0u64..4 {
+        let flag=flags[i]
+        for at in [1798272000000i64,1798322120000,1798358400000,1798495200000,1772964000000,1793523600000] {
+            let w=signal_window(flag,at)
+            let end=at-w.phase+w.cycle
+            assert signal_wait(end-1,flag)==0 && signal_wait(end,flag)>=6000
+            for dt in [-2400i64,-1,0,3999,4000,5999] {
+                let hue=if dt<0 {0x1fff98u32} else if dt<4000 {0xff9a1a} else {0xff2010}
+                let px=sites[i]
+                lamps[px]=0
+                crossing_lights(mut lamps,end+dt,0)
+                assert lamps[px]==plus_light(0,hue,174)
+            }
+        }
+    }
+}
