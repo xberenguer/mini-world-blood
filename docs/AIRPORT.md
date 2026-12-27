@@ -11,7 +11,8 @@ This is an illustrative desktop scene. It cannot establish current runway use, a
 ## Sources
 
 - Airport ground geometry and the simplified coordinates in the model come from [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright), via the [Geofabrik Nevada extract](https://download.geofabrik.de/north-america/us/nevada.html) dated December 26, 2026. The derived coordinates are available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The extract, raster and rendered frames stay local.
-- A linear slope between the 08L and 26R threshold elevations in the [FAA Nevada AIP, KLAS AD 2.12](https://www.faa.gov/air_traffic/publications/atpubs/aip_html/part3_ad_2.0_nevada.html) approximates ground elevation for display. The drawing compresses altitude.
+- The [FAA NASR airport data for December 24, 2026](https://www.faa.gov/air_traffic/flight_info/aeronav/Aero_Data/NASR_Subscription/2026-12-24/) lists the 26R landing threshold 1,399 ft west of the pavement end. The model interpolates elevation between both ends and both displaced thresholds of 08L/26R (`APT_RWY_END`, LAS). The drawing compresses altitude and uses that slope across the whole airport.
+- The model aims for touchdown 305 m past the usable threshold, near the [FAA aiming point markings](https://www.faa.gov/air_traffic/publications/aim_html/chap2_section_3.html).
 - [adsb.fi](https://adsb.fi/) provides optional live positions for personal, noncommercial use under its [terms](https://github.com/adsbfi/opendata#terms). The [readsb field definitions](https://github.com/wiedehopf/readsb/blob/dev/README-json.md) distinguish surface reports, true heading, track and the age of a position.
 
 ## Verification
@@ -23,7 +24,8 @@ For a repeatable visual inspection, use the offline airport camera at screen off
 | Seconds after noon | Expected action |
 | --- | --- |
 | 3 | Approach from the right |
-| 11 | Touchdown |
+| 12.6 | Cross the displaced 26R threshold about 45 ft above the pavement |
+| 17 | Touchdown |
 | 67 | Turn off the runway |
 | 156 | Enter the apron |
 | 220 | At D41 |
