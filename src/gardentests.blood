@@ -1,0 +1,119 @@
+namespace projector
+
+test "Garden honors the 2026 season, winter exceptions and ordinary local access" {
+    let sky=Conditions{}
+    let hours=0i32
+    let evenings=0i32
+    let first=1793926800000i64
+    for i in -1i64..61 {
+        let start=first+i*86400000
+        let t=vegas_date(start)
+        assert t.offset== -480 && t.hour==17
+        let date=100*t.month+t.day
+        let closed=i<0 || i>=60 || date==1201 || date==1225
+        let night=garden_show(t,sky)
+        assert !garden_show(vegas_date(start-1),sky).lights
+        assert night.lights!=closed
+        if closed {continue}
+        let duration=if date==1224 || date==1231 || date==101 {3i32} else {5}
+        let end=start+duration.to_i64()*3600000
+        assert garden_show(vegas_date(end-1),sky).lights
+        assert garden_show(vegas_date(end),sky)==GardenShow{}
+        hours+=duration
+        evenings+=1
+    }
+    assert evenings==58 && hours==284
+    assert garden_show(vegas_date(1798246800000-14400000),sky)==GardenShow{}
+    assert garden_show(vegas_date(1796173200000),sky)==GardenShow{}
+    for k in [1798594200000i64-365*86400000,1798594200000+365*86400000,1815692400000] {
+        let t=vegas_date(k)
+        let open=k-(t.hour.to_i64()-9)*3600000-t.minute.to_i64()*60000
+        assert !garden_show(t,sky).lights
+        assert garden_show(vegas_date(open-1),sky)==GardenShow{}
+        assert garden_show(vegas_date(open+3600000),sky).walkers>0
+        assert garden_show(vegas_date(open+46800000),sky)==GardenShow{}
+    }
+}
+
+test "Garden December 29 snow and screening each start once and end before closing" {
+    let at=1798594200000i64
+    let sky=Conditions{}
+    for i in -54i64..6 {
+        let t=at+i*86400000
+        assert garden_show(vegas_date(t-1),sky).snow==0
+        assert (garden_show(vegas_date(t),sky).snow>0)==(i==0)
+        assert (garden_show(vegas_date(t+1799999),sky).snow>0)==(i==0)
+        assert !garden_show(vegas_date(t+1799999),sky).screen
+        assert garden_show(vegas_date(t+1800000),sky).screen==(i==0)
+        assert garden_show(vegas_date(t+1800000),sky).snow==0
+        assert garden_show(vegas_date(t+7199999),sky).screen==(i==0)
+        assert !garden_show(vegas_date(t+7200000),sky).screen
+    }
+    let early=garden_show(vegas_date(at-1000000),sky)
+    let peak=garden_show(vegas_date(at+900000),sky)
+    let end=garden_show(vegas_date(at+7615000),sky)
+    assert early.seats>0 && early.seats<peak.seats && peak.seats==256 && peak.snow==256
+    assert end.seats<peak.seats && end.seats>0 && garden_show(vegas_date(at+8030000),sky).seats==0
+    assert peak.walkers>early.walkers
+    let t=vegas_date(at+900000)
+    let wet=garden_show(t,Conditions{rain:true})
+    assert wet==garden_show(t,Conditions{interpolated:true,wet:256})
+    assert wet.seats<peak.seats && wet.walkers<peak.walkers && wet.snow==peak.snow
+    assert garden_show(t,Conditions{at:at,speed:18,direction:90}).seats<peak.seats
+    assert garden_show(t,Conditions{speed:18,direction:90})==peak
+    let empty=garden_show(t,Conditions{storm:true})
+    assert empty.lights && empty.walkers==0 && empty.seats==0
+}
+
+test "Garden day and holiday plans share one registered silhouette" {
+    assert garden_stamp([])==0
+    let .None=garden_model(0x981a9599a7f94165u64) else {assert false;return}
+    let .Some(site)=garden_model(0x981a9599a7f94164u64) else {assert false;return}
+    let origin=garden_origin()
+    assert std.f64.abs(origin.x-9101.389587)<0.001 && std.f64.abs(origin.y+639.501298)<0.001
+    let active=0i32
+    for i in 0u64..site.mask.len() {
+        if site.mask[i]==.Outside {continue}
+        let x=i.to_i32()%GARDEN_W
+        let y=i.to_i32()/GARDEN_W
+        assert x>0 && x<GARDEN_W-1 && y>0 && y<GARDEN_H-1
+        let q=site_base(origin,x+GARDEN_X,y+GARDEN_Y)
+        assert garden_inside(q.x,q.y) || garden_pavilion(q.x,q.y)
+        active+=1
+    }
+    assert active==4184
+    for i in 0u64..5 {assert site.regular.first[i]==site.holiday.first[i]}
+    assert site.cells.len()==site.regular.colors.len()
+    for i in 0u64..site.cells.len() {
+        let a=site.regular.colors[i]
+        let b=site.holiday.colors[i]
+        assert a.x==b.x && a.y==b.y && a.day==b.day && a.alpha==b.alpha
+    }
+    for q in site.marks {
+        assert garden_part(site,q.x,q.y)==q.tile.part && q.tile.part!=.Outside && q.group<17
+    }
+}
+
+test "Garden walking loops close at a steady pace with short stops" {
+    let p=garden_paths()
+    assert p.first==52 && p.second-p.first==16
+    for j in 0i32..2 {
+        let a=if j==0 {0u64} else {p.first}
+        let b=if j==0 {p.first} else {p.second}
+        let path=p.legs[a..b]
+        let cycle=path[path.len()-1].end.to_i64()
+        assert cycle==(if j==0 {407220i64} else {123044})
+        let paused=0i32
+        for q in path {paused+=q.end-q.at-q.travel}
+        assert paused==(if j==0 {14210i32} else {5250})
+        for i in -2i64..cycle/200+2 {
+            let t=i*200
+            let q=garden_walk(path,t)
+            let r=garden_walk(path,t+200)
+            let prior=garden_walk(path,t-cycle)
+            assert q.x==prior.x && q.y==prior.y
+            assert garden_near(path,q.x,q.y)<0.000001
+            assert (r.x-q.x)*(r.x-q.x)+(r.y-q.y)*(r.y-q.y)<0.033
+        }
+    }
+}
