@@ -1,0 +1,106 @@
+namespace projector
+
+// The schedule below is illustrative. A single reservation can be
+// reconstructed from either motion clock, including over midnight.
+// Calendar time controls arrivals. A guest already here retains the
+// same bay, vehicle, walking pace and departure as demand changes.
+@derive(Copy,Eq)
+struct WelcomeTrip {
+    bay:i32= -1,seed:i32=0,age:i32=0,stay:i32=0,demand:i32=0,arrived:bool=false
+}
+
+priv fn welcome_demand(t:VegasTime)->i32 {
+    let anchors=[375i32,240,122,67,49,75,129,202,324,513,690,811,
+        894,935,945,926,903,876,848,783,730,676,565,471,375]
+    let h=std.num.clamp(t.hour,0,23).to_u64()
+    let base=anchors[h]+(anchors[h+1]-anchors[h])*t.minute/60
+    let weekend=t.weekday==0 || t.weekday==6
+    std.num.min(if weekend {base*11/10} else {base},991)
+}
+
+fn welcome_trip(clock:DistrictClock,back:i32)->WelcomeTrip {
+    if back<0 || back>28 {return WelcomeTrip{}}
+    let phase=std.num.clamp(clock.phase,0i64,253402300799999i64)
+    let ticket=phase/60000-back.to_i64()
+    let age=(phase%60000).to_i32()+back*60000
+    let now=std.num.clamp(clock.now,0i64,253402300799999i64)
+    let demand=welcome_demand(vegas_date(now-age.to_i64()))
+    // The 31 ordinary spaces are visited once each before reuse.
+    // Each stay preserves its minute modulo four. Distinct entry
+    // slots therefore have distinct departure slots, even on a full day.
+    let bay=2+(((ticket%31+31)*11)%31).to_i32()
+    let duration=[12i32,20,28,28]
+    let stay=duration[((ticket%4+4)%4).to_u64()]*60000
+    let seed=auto_seed(ticket,302)
+    WelcomeTrip{bay:bay,seed:seed,age:age,stay:stay,demand:demand,arrived:seed%1000<demand}
+}
+
+@derive(Copy)
+struct WelcomeCar {
+    x:f64=0.0,y:f64=0.0,e:f64=0.0,s:f64=1.0,power:i32=0
+    moving:bool=false,reverse:bool=false
+}
+
+priv fn welcome_lane_position(trip:WelcomeTrip)->f64 {
+    let bay=welcome_bay(trip.bay)
+    bay.y-35.2-(if bay.x>0.0 {8.5f64} else {6.5})
+}
+priv fn welcome_delay(t:WelcomeTrip)->i32 {t.seed/250}
+fn welcome_settled(t:WelcomeTrip)->i32 {
+    8000+welcome_delay(t)+std.f64.round(280.0*(welcome_lane_position(t)-24.0)).to_i32()+6200
+}
+
+// Blend a turn into the diagonal stall. On departure back along the
+// same path, brake, then pull forward in the direction of the aisle.
+priv fn welcome_turn(t:WelcomeTrip,age:i32,reverse:bool)->WelcomeCar {
+    let p=welcome_bay(t.bay)
+    let q=welcome_drive(welcome_lane_position(t))
+    let east=p.x>0.0
+    let reach=if east {4.0f64} else {3.5}
+    let length=if east {2.5f64} else {2.0}
+    let b=MapPin{x:q.x,y:q.y+reach}
+    let c=MapPin{x:p.x-(if east {length} else { -length}),y:p.y-length}
+    let u=std.f64.clamp(age.to_f64()/6200.0,0.0,1.0)
+    // Match the incoming lane speed. Reverse starts and ends at rest.
+    let rate=if reverse {0.0f64} else {6200.0/(3.0*reach*280.0)}
+    let t=u*(rate+u*(3.0-2.0*rate+u*(rate-2.0)))
+    let v=1.0-t
+    let x=q.x*v*v*v+3.0*b.x*v*v*t+3.0*c.x*v*t*t+p.x*t*t*t
+    let y=q.y*v*v*v+3.0*b.y*v*v*t+3.0*c.y*v*t*t+p.y*t*t*t
+    let e=2.0*v*t*(c.x-b.x)+t*t*(p.x-c.x)
+    let s=v*v*reach+2.0*v*t*(c.y-b.y)+t*t*length
+    let norm=std.f64.sqrt(e*e+s*s)
+    WelcomeCar{x:x,y:y,e:e/norm,s:s/norm,power:256,moving:age<6200,reverse:reverse}
+}
+
+priv fn welcome_lane(d:f64,power:i32)->WelcomeCar {
+    let p=welcome_drive(d)
+    let a=welcome_drive(d-1.0)
+    let b=welcome_drive(d+1.0)
+    let e=(b.x-a.x)*0.5
+    let s=(b.y-a.y)*0.5
+    WelcomeCar{x:p.x,y:p.y,e:e,s:s,power:power,moving:true}
+}
+
+fn welcome_car(t:WelcomeTrip)->WelcomeCar {
+    if !t.arrived || t.bay<2 || t.bay>=WELCOME_BAYS {return WelcomeCar{}}
+    let active=t.age-welcome_delay(t)
+    if active<8000 {return WelcomeCar{}}
+    let turn=welcome_settled(t)-6200
+    if t.age<turn {
+        let travel=active-8000
+        return welcome_lane(24.0+travel.to_f64()/280.0,lamp_fade(travel,2200))
+    }
+    let leave=active-t.stay
+    if leave<=0 {
+        if t.age<turn+6200 {return welcome_turn(t,t.age-turn,false)}
+        let p=welcome_bay(t.bay)
+        return WelcomeCar{x:p.x,y:p.y,e:if p.x>0.0 {0.70710678f64} else { -0.70710678},s:0.70710678,power:256}
+    }
+    if leave<6200 {return welcome_turn(t,6200-leave,true)}
+    let elapsed=(leave-6200).to_f64()
+    let travel=if elapsed<3000.0 {elapsed*elapsed/6000.0} else {elapsed-1500.0}
+    let d=welcome_lane_position(t)+travel/280.0
+    if d>=199.0 {return WelcomeCar{}}
+    welcome_lane(d,lamp_fade(((199.0-d)*280.0).to_i32(),2200))
+}

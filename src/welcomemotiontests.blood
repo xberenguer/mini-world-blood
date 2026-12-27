@@ -1,0 +1,133 @@
+namespace projector
+
+// Compact 4.2 m × 1.8 m cars. Positive separation on any axis
+// excludes contact even while a car rotates between the other bays.
+priv fn welcome_gap(a:WelcomeCar,b:WelcomeCar,e:f64,s:f64)->f64 {
+    let d=std.f64.abs((a.x-b.x)*e+(a.y-b.y)*s)
+    for car in [a,b] {
+        d-=2.1*std.f64.abs(car.e*e+car.s*s)+0.9*std.f64.abs(car.s*e-car.e*s)
+    }
+    d
+}
+priv fn welcome_clear(a:WelcomeCar,b:WelcomeCar)->bool {
+    welcome_gap(a,b,a.e,a.s)>0.26 || welcome_gap(a,b,a.s,-a.e)>0.26 ||
+        welcome_gap(a,b,b.e,b.s)>0.26 || welcome_gap(a,b,b.s,-b.e)>0.26
+}
+
+test "Welcome parking turns clear adjacent stalls and reverse onto the one way aisle" {
+    let parked=[WelcomeCar{};33]
+    for i in 2i32..WELCOME_BAYS {
+        parked[i.to_u64()]=welcome_car(WelcomeTrip{bay:i,age:90000,stay:720000,arrived:true})
+    }
+    for i in 2i32..WELCOME_BAYS {
+        let car=parked[i.to_u64()]
+        for j in 0i32..=300 {
+            let p=welcome_walk(j.to_f64()*0.5,false)
+            let dx=car.x-p.x
+            let dy=car.y-p.y
+            assert std.f64.abs(dx*car.e+dy*car.s)>2.65 || std.f64.abs(dx*car.s-dy*car.e)>1.45
+        }
+        let t=WelcomeTrip{bay:i,stay:720000,arrived:true}
+        let end=welcome_settled(t)
+        assert end>12000 && end<60000
+        for j in 0i32..=62 {
+            t.age=end-6200+j*100
+            let a=welcome_car(t)
+            t.age=t.stay+6200-j*100
+            let b=welcome_car(t)
+            assert a.power==256 && b.power==256
+            // Entry joins at cruise speed. Reverse starts at rest.
+            // The endpoints agree even though the speeds differ.
+            if j==0 || j==62 {
+                assert std.f64.abs(a.x-b.x)<0.001 && std.f64.abs(a.y-b.y)<0.001
+            } else {assert a.moving && b.moving && !a.reverse && b.reverse}
+            for k in 2i32..WELCOME_BAYS {
+                if k!=i {assert welcome_clear(a,parked[k.to_u64()]) && welcome_clear(b,parked[k.to_u64()])}
+            }
+        }
+        t.age=t.stay+56000
+        assert welcome_car(t).power==0
+    }
+}
+
+test "Welcome arrivals keep their tickets through midnight, DST and full parking turnover" {
+    for at in [1798444800000i64,1805018400000,1825578000000] {
+        let before=DistrictClock{now:at-1,phase:at-1}
+        let after=DistrictClock{now:at,phase:at}
+        for back in 0i32..28 {
+            let old=welcome_trip(before,back)
+            old.age+=1
+            assert old==welcome_trip(after,back+1)
+        }
+    }
+    // 31 non-reserved bays × four distinct stay residues.
+    let seen=[false;31]
+    let departing=[false;152]
+    for i in 0i32..124 {
+        let now=1798401600000i64+i.to_i64()*60000
+        let t=welcome_trip(DistrictClock{now:now,phase:now},0)
+        assert t.bay>=2 && t.bay<33 && t.stay>=720000 && t.stay<=1680000
+        let k=(i+t.stay/60000).to_u64()
+        assert !departing[k]
+        departing[k]=true
+        // Assume every offer is taken, including the earlier car
+        // leaving during this arrival minute.
+        let outgoing=welcome_trip(DistrictClock{now:now,phase:now},t.stay/60000)
+        outgoing.arrived=true
+        t.arrived=true
+        for step in 0i32..120 {
+            t.age=500*step
+            outgoing.age=outgoing.stay+t.age
+            let a=welcome_car(t)
+            let b=welcome_car(outgoing)
+            if a.power>0 && b.power>0 {assert welcome_clear(a,b)}
+        }
+        if i%31==0 {for s in mut seen {s=false}}
+        assert !seen[(t.bay-2).to_u64()]
+        seen[(t.bay-2).to_u64()]=true
+    }
+    for time in [-1i64,0,253402300799999,253402300800000] {
+        let clock=DistrictClock{now:time,phase:time}
+        assert welcome_trip(clock,-1).bay== -1 && welcome_trip(clock,29).bay== -1
+        assert welcome_trip(clock,28).stay>0
+    }
+}
+
+test "Welcome lawn alternates parties, leaves the path clear, and falls quiet overnight" {
+    let noon=1798401600000i64
+    let quiet=1798370220000i64
+    let trip=welcome_trip(DistrictClock{now:noon,phase:noon},6)
+    assert trip.arrived && trip.age==360000
+    let pose=welcome_visitor(trip,false,0)
+    assert pose.posing && !pose.waiting && pose.lawn==1.0
+    trip.age+=3985
+    assert welcome_visitor(trip,false,0).flash==256
+    trip.age+=250
+    assert welcome_visitor(trip,false,0).flash==0
+    trip.age=382000
+    let returning=welcome_visitor(trip,false,0)
+    assert !returning.posing && returning.x>pose.x && returning.y>pose.y
+    assert returning.lawn==0.0 && returning.power==256
+    for now in [quiet,noon,noon+14000,noon+34500] {
+        let clock=DistrictClock{now:now,phase:now}
+        let cars=0i32
+        let waiting=0i32
+        let posing=0i32
+        let line=0i32
+        for i in 0i32..29 {
+            let t=welcome_trip(clock,28-i)
+            if welcome_car(t).power>0 {cars+=1}
+            for walkin in [false,true] {
+                let p=welcome_visitor(t,walkin,line)
+                line+=p.rank
+                if p.waiting {waiting+=1}
+                if p.posing {posing+=1}
+                if p.power>0 {assert p.y>29.8 && p.y<188.0}
+            }
+        }
+        if now==quiet {assert cars<5 && waiting<=1 && posing==0}
+        else {assert cars>17 && waiting>2 && posing<=1}
+        if now==noon || now==noon+34500 {assert posing==1}
+        if now==noon+14000 {assert posing==0}
+    }
+}

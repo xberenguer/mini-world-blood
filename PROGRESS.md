@@ -76,6 +76,12 @@ The [Llama Lot](docs/FESTIVAL.md) follows the December 26–27 outdoor and indoo
 
 The joint build passed 588 Linux and 570 portable tests, 36 geographic camera checks and 81 redraws. Two independently generated southern maps matched byte for byte. Across the nine affected views of stadium events, every changed character sampled a changed part of the airport. The three service paths kept the same terrain in both exposures.
 
+### Welcome sign and photo line
+
+[The visitor island](docs/WELCOME.md) now has a measured sign, three solar trees, 33 parking spaces, arriving and departing cars, and parties waiting to pose. A companion steps aside to take a photo. The approach stays clear of moving road traffic. Occupancy and visitor timing are modelled. Try December 27 at noon and watch the lawn for four seconds.
+
+The release suite passed 671 tests on macOS, 667 on ARM64 Linux, and 650 portable tests. Both maps and 43 fixed pictures matched between hosts. All changes against the previous pictures stayed on the island and 1,948 full frames matched fresh redraws. Next, check sidewalk signals, turning phases and the exact accessible spaces before extending the paths beyond the parking lot.
+
 ### Northbound to Sahara
 
 [Las Vegas Boulevard traffic](docs/NORTHTRAFFIC.md) keeps its body, driver, lane and clock across the map boundary. A northbound queue clears the Sahara crossing on the same simulated 96-second cycle as the pedestrians. The southbound lane enters below that crossing. The local timetable also drives [boarding and exits at Paris and Park MGM](docs/RIDERS.md).
