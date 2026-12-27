@@ -36,6 +36,6 @@ Compare 10 seconds before arrival, 2.4 seconds and 8 seconds into the stop, then
 
 ## Verification on December 27
 
-On the branch including main through `2137a20`, the release suites passed 504 macOS, 501 Linux and 484 portable tests. The native builds agreed on all 26 fixed scenes. With the private RTC schedule, both replayed 92,955 trips and 1,022,562 intersection traces. The crossing checks found no lost coaches, reverse motion, departures from the expected path or entries on red.
+On the branch including main through `2137a20`, the release suites passed 504 macOS, 501 Linux and 484 portable tests. The native builds agreed on all 26 fixed scenes. With the private RTC schedule, both replayed 92,955 trips and 1,022,562 crossing scenarios. Of these, 1,021,286 initiated a trace and 1,276 fell within a closure or fade. The crossing checks found no lost coaches, reverse motion, departures from the expected path or entries on red.
 
-A separate stop-level replay covered 906 frames and compared 102 against fresh redraws. Among 768 alternating pairs per stop the median extra work was about 2.4 microseconds per frame. This measures the two small foreground groups on the development machine, without network or presentation cost.
+A separate stop-level replay covered 906 frames and compared 102 against fresh redraws. Among 768 alternating pairs the median extra work was about 2.4 microseconds per frame. This measures the two small foreground groups on the development machine, without network or presentation cost.
