@@ -256,6 +256,16 @@ Ten short routes around Wynn, Encore, Fashion Show, Treasure Island, Palazzo and
 
 The new paths passed 315 Linux tests and 307 portable tests. The shared and Linux renderers produced matching reference frames. Compared with the map merge, changes in the two City 1 proofs were confined to the north Strip.
 
+### Life in the expanded valley
+
+The 15-stop tour now passes [shoppers and a timed noon celebration](docs/TOWNSQUARE.md), [eleven Sunset Park diamonds](docs/SUNSET.md) and [South Point parking and arena arrivals](docs/SOUTHPOINT.md). [I-215 and the airport connector](docs/BELTWAY.md) carry traffic across Exit 10. Aircraft continue across the original boundaries, including a detached sun shadow. Venue calendars and measured paths constrain the simulations. No live visitor or crash reports are used.
+
+The release source at `be104f0` passed 810 macOS tests, 805 Linux tests and 784 portable tests. All 55 rendered comparisons matched across ARM64 hosts, including 139 northern redraw checks, 120 independent valley terrain checks and 121 full valley redraws. Both Mac window launches animated for 96 frames and changed size three times. Sway accepted regular and delayed input and restored all three camera ranges, including the fallback for missing, linked or short valley files. A clean preparation on both hosts produced identical maps. The transit audit covered 92,955 trips and 1,022,562 crossing scenarios.
+
+[Projection measurements](docs/TRAVEL.md) found 12.3% less process CPU in the median camera movement run and 7.2% less over 14,400 complete tour frames. The isolated comparison kept the inputs fixed. Changing whether the bus timetable was installed changed 13 of 54 common views. Repeating all 55 image comparisons with matching inputs restored exact agreement.
+
+Next, connect scheduled Route 117 calls to the South Point entrance, check northern departure turns against measured flight tracks and make simulated roadside assistance affect passing drivers.
+
 ### Combined city replay
 
 The combined branch keeps the heads of #31 through #49 as merge parents on top of `1a928d2`. It resolves overlaps in the order of the map layers, weather observations, terminal forecasts, moving crowds, field tray, foreground damage and camera reuse. The two hosts share the same Blood simulation. Source and documentation are sufficient for review. The existing preparation steps still need the local input files.
