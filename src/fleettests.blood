@@ -1,0 +1,134 @@
+namespace projector
+
+// Fixed simulated booking identifiers with the same white enamel.
+// Visual differences here cannot be supplied by random paint colors.
+fn fleet_examples()->[i32;8] {
+    [100066i32,100186,100124,102332,100044,103118,131780,138246]
+}
+
+test "All eight fleet profiles keep their own finish and both legs of a reservation" {
+    let ids=fleet_examples()
+    let kinds=[FleetKind.Compact,FleetKind.Sedan,FleetKind.Utility,FleetKind.Pickup,
+        FleetKind.Panel,FleetKind.Bike,FleetKind.Box,FleetKind.Rig]
+    for j in 0u64..ids.len() {
+        let paint=auto_seed(5401,ids[j])/100
+        assert paint%20==0 && fleet_model(ids[j],paint).kind==kinds[j]
+    }
+    let totals=[0i32;8]
+    let all=0i32
+    let highway=0i32
+    for lane in [0i32,2,4,6,8,10,12] {
+        let start=driver_ticket(1798358400000,lane)
+        for j in 0i64..lane_slots(lane).to_i64()*24 {
+            let out=car_plan(start+j,lane)
+            if out.home {continue}
+            let back=car_plan(out.first+out.visit,lane+1)
+            let paint=auto_seed(5401,out.id)/100
+            let a=fleet_model(out.id,paint)
+            assert back.home && out.id==back.id && a==fleet_model(back.id,auto_seed(5401,back.id)/100)
+            if lane==2 || lane==4 {highway+=1}
+            if a.kind==.Rig || a.kind==.Box {assert lane==2 || lane==4}
+            if sill_tint(out.id,paint)!=0 || service_vehicle(out.id)!=0 {
+                assert a.kind==.Compact || a.kind==.Sedan || a.kind==.Utility
+            }
+            for k in 0u64..kinds.len() {if a.kind==kinds[k] {totals[k]=totals[k]+1}}
+            all+=1
+        }
+    }
+    assert totals[3]*100>all*8 && totals[3]*100<all*14
+    assert totals[4]*100>all*3 && totals[4]*100<all*7
+    assert totals[5]*100>all && totals[5]*100<all*4
+    assert (totals[6]+totals[7])*100>highway*7 && (totals[6]+totals[7])*100<highway*14
+}
+
+test "Pickup bed, panel roof, windshield, hitch and trailer reflectors survive the body filter" {
+    let white=car_roof(0,256)
+    let pickup=fleet_model(102332,3660)
+    let van=fleet_model(100044,8260)
+    let rig=fleet_model(138246,900)
+    let truck=fleet_model(131780,5180)
+    assert luma(fleet_metal(pickup,white,-16,0,256))+95<luma(fleet_metal(van,white,-16,0,256))
+    assert luma(fleet_metal(pickup,white,16,0,256))+65<luma(fleet_metal(pickup,white,0,0,256))
+    assert luma(fleet_metal(rig,white,16,0,256))+95<luma(fleet_metal(rig,white,-16,0,256))
+    assert fleet_coverage(rig,64,0)>0 && fleet_coverage(truck,64,0)==0
+    let black=car_roof(0,0)
+    let marker=fleet_metal(rig,black,-59,13,0)
+    let hull=fleet_metal(rig,black,-45,13,0)
+    assert (marker>>16)>(hull>>16)+32 && (marker>>16)<110
+}
+
+test "City bodies fit the old turning envelope and I-15 freight fits the worst dispatch gap" {
+    let ids=fleet_examples()
+    for i in 0u64..ids.len() {
+        let m=fleet_model(ids[i],auto_seed(5401,ids[i])/100)
+        for a in -74i32..=74 {
+            for b in -27i32..=27 {
+                let weight=fleet_coverage(m,a,b)
+                assert weight>=0 && weight<=250
+                if weight==0 {continue}
+                if i<6 {assert a*a*4+b*b*12<6144}
+                else {assert a*a+b*b<71*71}
+            }
+        }
+    }
+    // Radius 71/16 plus direction and centre rounding fits 4.8
+    // samples per truck, even under the slowest freeway pace.
+    for lane in 2i32..6 {
+        let headway=3600000/lane_slots(lane)
+        let minimum=headway-headway*347/1000-1-900
+        assert minimum*lane_pace(lane)>13000000
+    }
+}
+
+test "Fleet sprites obey both overpass levels, tile bounds, wings and fade" {
+    let undercoat=0x192631u32
+    let map=Vec.filled(1280*832,undercoat)
+    let side=Vec.filled(199*832,undercoat)
+    let tile=Vec.filled(1280*16,undercoat)
+    let empty=Vec.filled(1280*16,undercoat)
+    let ids=fleet_examples()
+    for id in ids {
+        let paint=auto_seed(5401,id)/100
+        for light in [0i32,256] {
+            fleet_body(mut map,274*16,380*16,13,-10,paint,light,256,256,true,id)
+            fleet_body(mut map,771*16,754*16,13,10,paint,light,256,256,false,id)
+            assert map[380u64*1280+274]==undercoat && map[754u64*1280+771]==undercoat
+            fleet_body(mut empty,7*16,7*16,13,10,paint,light,256,0,false,id)
+            assert empty[7u64*1280+7]==undercoat
+            for x in [-99i32,1379] {
+                fleet_body(mut side,x*16,831*16,-16,0,paint,light,256,256,false,id)
+            }
+            let center=if light==0 {0i32} else {15}
+            fleet_body(mut tile,7*16,center*16,0,16,paint,light,256,256,false,id)
+        }
+    }
+    for y in 0u64..832 {
+        for x in 0u64..199 {
+            if x>7 && x<191 || y<824 {assert side[199*y+x]==undercoat}
+        }
+    }
+    assert side[199u64*831]!=undercoat && side[199u64*832-1]!=undercoat
+}
+
+test "South surface traffic keeps short bodies in queues with the same motorcycle light policy" {
+    let seen=[0i32;6]
+    for k in 1i32..3001 {
+        let car=SouthCar{ticket:k.to_i64(),paint:auto_seed(k.to_i64(),159)/100}
+        let model=surface_profile(car)
+        car.brake=256
+        car.metres=548.25
+        assert model==surface_profile(car) && fleet_reach(model)==5
+        let e=match model.kind {
+            .Compact=>0u64, .Sedan=>1, .Utility=>2, .Pickup=>3, .Panel=>4, .Bike=>5,
+            _=>6
+        }
+        assert e<6
+        seen[e]+=1
+        if model.kind==.Bike {
+            let head=fleet_lamps(model,car.paint,15,256,0)
+            let back=fleet_lamps(model,car.paint,-15,256,0)
+            assert head.0>0 && back.1==driver_lamps(car.paint,-15,256,0).1
+        }
+    }
+    for count in seen {assert count>0}
+}

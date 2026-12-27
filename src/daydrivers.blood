@@ -1,0 +1,68 @@
+namespace projector
+
+// A vehicle keeps its paint, running-light package and twilight threshold
+// on both legs. These are illustrative proportions, not a registration
+// survey. No per-frame random numbers, input history or extra clocks.
+fn daylight_package(paint:i32)->i32 {
+    let k=auto_seed(71821,paint)%100
+    if k<41 {0} else if k<92 {1} else {2}
+}
+fn driver_lamps(paint:i32,dy:i32,day:i32,brake:i32)->(i32,i32) {
+    let lamps=car_lamps(dy,day,brake)
+    if day<=72 {return lamps}
+    let mode=daylight_package(paint)
+    if mode==2 {return lamps}
+    let seed=auto_seed(50091,paint)
+    // Early and late switching respond independently to solar altitude.
+    let mix=lamp_fade(day-72-seed%51,80)
+    let head=if mode==0 {0i32} else {110+seed/51%101}
+    let pedal=stop_gain(dy,day,brake)
+    let front=(lamps.0*(65536-(256-head)*mix)+32768)/65536
+    let back=pedal+((lamps.1-pedal)*(256-mix)+128)/256
+    (front,back)
+}
+fn day_enamel(paint:i32,base:u32)->u32 {
+    let code=auto_seed(1447,paint)
+    // Rare factory and custom colors among the common neutral finishes.
+    if code<34000 {
+        return [0x247bc4u32,0xd86b37,0x2e5c47,0xb4c943,0xaa252f,0x7665a0,0x48a9ad,0xe6c543][(code%8).to_u64()]
+    }
+    let gloss=if code%2==0 {0xfff8e9u32} else {0x101526u32}
+    twilight(gloss,base,(code/2%44).to_u32())
+}
+
+test "Daytime drivers can be unlit, front only or fully lit and all show their brakes" {
+    let counts=[0i32;3]
+    for paint in 0i32..10000 {
+        let mode=daylight_package(paint)
+        counts[mode.to_u64()]=counts[mode.to_u64()]+1
+        let head=driver_lamps(paint,15,256,0).0
+        let tail=driver_lamps(paint,-15,256,0).1
+        if mode==0 {assert head==0 && tail==0}
+        if mode==1 {assert head>0 && head<car_lamps(15,256,0).0 && tail==0}
+        if mode==2 {assert head>0 && tail>0}
+        assert driver_lamps(paint,15,256,256).0==head
+        assert driver_lamps(paint,-15,256,256).1==tail+stop_gain(-15,256,256)
+        for dy in [-16i32,0,16] {
+            for pedal in [0i32,256] {
+                let dark=driver_lamps(paint,dy,0,pedal)
+                let prior=car_lamps(dy,0,pedal)
+                assert dark.0==prior.0 && dark.1==prior.1
+            }
+        }
+    }
+    assert counts[0]>3700 && counts[0]<4500 && counts[1]>4600 && counts[1]<5600
+    assert counts[2]>550 && counts[2]<1050
+}
+
+test "Automatic lamps respond gradually and reversibly across a whole day" {
+    for paint in 0i32..120 {
+        let prev=driver_lamps(paint,0,0,0)
+        for day in 1i32..257 {
+            let at=driver_lamps(paint,0,day,0)
+            assert at.0<=prev.0 && at.1<=prev.1
+            assert prev.0-at.0<=4 && prev.1-at.1<=4
+            prev=at
+        }
+    }
+}

@@ -43,19 +43,55 @@ priv fn stadium_pulse(age:i32,a:i32,b:i32,c:i32,d:i32)->i32 {
     lamp_fade(d*60000-age,(d-c)*60000)
 }
 
-priv fn stadium_state(ms:i64,t:VegasTime)->StadiumState {
-    // The last cars from late shows leave after local midnight.
+// The slot belongs to the local date of the start, including for cars
+// leaving a late show. Age and finish are milliseconds relative to the
+// start and end. Lots and doors are signed minutes relative to the start.
+@derive(Copy)
+struct StadiumWindow {
+    slot:StadiumSlot=StadiumSlot{}, date:i32=0, age:i32=0, finish:i32=0,
+    lots:i32=0, doors:i32=0
+}
+
+fn stadium_window(ms:i64,t:VegasTime)->StadiumWindow {
     let carry=t.hour<3
-    let date=if carry {vegas_date(ms-43200000)} else {t}
-    let slot=stadium_slot(date.year*10000+date.month*100+date.day)
-    if slot.start==0 {return StadiumState{}}
+    let day=if carry {vegas_date(ms-43200000)} else {t}
+    let date=day.year*10000+day.month*100+day.day
+    let slot=stadium_slot(date)
+    if slot.start==0 {return StadiumWindow{}}
     let lots=if slot.lots>0 {slot.lots-slot.start} else {-180}
     let doors=if slot.doors>0 {slot.doors-slot.start} else {-90}
-    let minute=t.hour*60+t.minute+if carry {1440+date.offset-t.offset} else {0}
+    let minute=t.hour*60+t.minute+if carry {1440+day.offset-t.offset} else {0}
     let age=(minute-slot.start)*60000+t.second*1000+(ms%1000).to_i32()
     let finish=age-slot.minutes*60000
-    if age<(lots-30)*60000 || finish>=145*60000 {return StadiumState{}}
+    if age<(lots-30)*60000 || finish>=145*60000 {return StadiumWindow{}}
+    StadiumWindow{slot:slot,date:date,age:age,finish:finish,lots:lots,doors:doors}
+}
 
+// Keep the fixture visible to admissions over the full replay horizon.
+// Tail tickets use their own entry times, even after the last lights fade.
+fn stadium_admission(ms:i64,t:VegasTime)->StadiumWindow {
+    let game=stadium_window(ms,t)
+    if game.slot.start!=0 {return game}
+    let before=ms-SOUTH_EVENT_TAIL.to_i64()
+    let prior=stadium_window(before,vegas_date(before))
+    if prior.slot.start!=0 {
+        prior.age+=SOUTH_EVENT_TAIL
+        prior.finish+=SOUTH_EVENT_TAIL
+    }
+    prior
+}
+
+priv fn stadium_state(ms:i64,t:VegasTime)->StadiumState {
+    stadium_flow(stadium_window(ms,t))
+}
+
+fn stadium_flow(w:StadiumWindow)->StadiumState {
+    let slot=w.slot
+    if slot.start==0 {return StadiumState{}}
+    let age=w.age
+    let finish=w.finish
+    let doors=w.doors
+    let lots=w.lots
     let early=stadium_pulse(age,lots-30,lots+20,lots+20,doors+20)
     let main=stadium_pulse(age,doors-60,-60,-60,25)
     let entry=main+(256-main)*early/512

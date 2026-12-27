@@ -1,0 +1,100 @@
+namespace projector
+
+test "Twain bookings keep the outward decision, identity and return after a Pacific clock change" {
+    let rides=0i32
+    let waits=0i32
+    let fast=0i32
+    let slow=0i32
+    for first in [1772956800000i64,1793516400000,1798358400000] {
+        let base=first/240000
+        for slot in base..base+360 {
+            let ride=twain_book(slot,false)
+            let earlier=twain_book(slot,true)
+            let home=twain_book(slot+twain_visit(slot),true)
+            assert home.id==ride.id
+            if ride.id==0 {continue}
+            if earlier.id>0 {assert earlier.id!=ride.id && earlier.east!=ride.east}
+            assert home.east!=ride.east && home.start>ride.start+ride.finish.to_i64()
+            assert twain_book(slot,false)==ride
+            for r in [ride,home] {
+                rides+=1
+                assert r.pace>=690 && r.pace<=930
+                if r.pace<740 {fast+=1}
+                if r.pace>845 {slow+=1}
+                assert r.start%240000+r.finish.to_i64()<240000
+                let launch=if r.roll==0 {r.line} else {r.roll}
+                let phase=(r.start+launch.to_i64()+23000)%74000
+                let clear=17*r.pace+if r.roll==0 {0i32} else {1400}
+                assert phase+clear.to_i64()<=34000
+                if r.roll>0 {
+                    waits+=1
+                    assert r.roll>r.line+1400
+                    assert twain_progress(r,r.line+1400)==r.line.to_f64()
+                    assert twain_progress(r,r.roll)==r.line.to_f64()
+                }
+                assert twain_progress(r,r.finish)==(r.pace*88).to_f64()
+            }
+        }
+    }
+    assert rides>400 && waits>100 && waits<rides && fast>40 && slow>40
+}
+
+test "West Twain wheels slow before the near signal and stay on their own side at all speeds" {
+    for east in [true,false] {
+        for pace in [690i32,930] {
+            let line=pace*(if east {31i32} else {42})
+            for phase in [0i32,34000-17*pace,34001-17*pace,47000,73999] {
+                let start=74000i64*100+(phase-line-23000).to_i64()
+                let ride=twain_plan(7351,east,start,pace)
+                assert (ride.roll==0)==(phase+17*pace<=34000)
+                let last=0.0f64
+                let age=0i32
+                while age<=ride.finish+17 {
+                    let now=twain_progress(ride,age)
+                    assert now>=last && now-last<=17.00001
+                    let p=twain_contact(east,now/pace.to_f64())
+                    assert p.0>=105.0 && p.0<=193.0 && p.1>585.0 && p.1<647.0
+                    assert (p.1+0.665*p.0>715.45)==east
+                    if ride.roll>0 && age>=line+1400 && age<=ride.roll {
+                        assert p.0==if east {136.0} else {151.0}
+                    }
+                    last=now
+                    age+=17
+                }
+            }
+        }
+    }
+}
+
+test "A held Twain rider marks all changed glyphs at night and clips at the viewport edges" {
+    let now=1798387547792i64
+    let ride=twain_book(now/240000,true)
+    assert ride.id==7329 && ride.east
+    let age=(now-ride.start).to_i32()
+    assert age>ride.line+1400 && age<ride.roll
+    let pix=Vec.filled(2560*1664,0x333044u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    twain_bikes(mut pix,mut keys,mut tiles,now,0,391,0,MotionJoin{})
+    assert tiles==0
+    for shift in [0i32,1,272] {
+        let y0=if shift==272 {1248i32} else {0}
+        tiles=0
+        twain_bikes(mut pix,mut keys,mut tiles,now+150000,0,shift,y0,MotionJoin{outgoing:now,weight:256})
+        assert tiles!=0
+        let changed=0i32
+        for y in std.num.max(0,1167-y0)..1299-y0 {
+            for x in std.num.max(0,206-shift)..391-shift {
+                let index=(y*2560+x).to_u64()
+                if pix[index]==0x333044 {continue}
+                changed+=1
+                let row=(y+1)/7
+                let col=x/5
+                assert keys[(512*row+col).to_u64()]==0
+                assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+                pix[index]=0x333044
+            }
+        }
+        assert changed>0 && changed<100
+    }
+}
