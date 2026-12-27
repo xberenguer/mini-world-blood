@@ -21,27 +21,30 @@ fn valley_node(pt:MapPin)->bool {
         (pt.x>=MAP_RIGHT.to_f64()-480.0 || pt.y>=MAP_H.to_f64()-480.0)
 }
 
-// MWLE v1 stores two little-endian RGB24 exposures. Keep the verified
-// input as-is. The high byte of each former u32 would add 27.7 MiB.
+// MWLE v1 stores two little-endian RGB24 exposures. Version 2 adds
+// the southern I-15 survey immediately before the combined checksum.
 struct Valley {bytes:Vec<u8>}
 
 fn valley_header(raw:[u8])->bool {
     if raw.len()<32 || std.bytes.load_u32_le(raw,0)!=0x454c574d ||
-        std.bytes.load_u32_le(raw,4)!=1 || std.bytes.load_u32_le(raw,8)!=VALLEY_EAST.to_u32() ||
+        std.bytes.load_u32_le(raw,8)!=VALLEY_EAST.to_u32() ||
         std.bytes.load_u32_le(raw,12)!=(MAP_H+NORTH_ROWS).to_u32() ||
         std.bytes.load_u32_le(raw,16)!=VALLEY_W.to_u32() ||
         std.bytes.load_u32_le(raw,20)!=VALLEY_SOUTH.to_u32() {return false}
+    let version=std.bytes.load_u32_le(raw,4)
+    if version!=1 && version!=2 {return false}
     let stamp=std.bytes.load_u64_le(raw,24)
     stamp>0 && stamp<=4102444800
 }
 
 fn valley_valid(raw:[u8])->bool {
-    raw.len()==VALLEY_FILE && valley_header(raw) &&
-        std.bytes.load_u32_le(raw,VALLEY_FILE-4)==std.hash.crc32c(raw[..VALLEY_FILE-4])
+    if !valley_header(raw) {return false}
+    let n=if std.bytes.load_u32_le(raw,4)==2 {VALLEY_DRIVE_FILE} else {VALLEY_FILE}
+    raw.len()==n && std.bytes.load_u32_le(raw,n-4)==std.hash.crc32c(raw[..n-4])
 }
 
 fn valley_load()->Option<Valley> needs {std.sys.Fs,std.sys.Stdio} {
-    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("valley.bin",VALLEY_FILE)?}
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("valley.bin",VALLEY_DRIVE_FILE)?}
         catch {std.sys.IoError {..}=>return Option.None}
     if !valley_valid(bytes.view_of()) {
         std.sys.Stdio.eprintln("Ignoring incomplete valley.bin · run --valley-prepare to rebuild")

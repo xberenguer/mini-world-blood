@@ -1,0 +1,86 @@
+namespace projector
+
+// The old map ends at row 1535. The longer two-way survey has one
+// continuous line per direction, from the original join to row 3199.
+// A valley file stores just its 1664 new rows per carriageway.
+const I15_JOIN_ROWS:u64=704+1664
+const VALLEY_DRIVE_BYTES:u64=2*1664*4
+const VALLEY_DRIVE_FILE:u64=VALLEY_FILE+VALLEY_DRIVE_BYTES
+
+// x reaches 4139, beyond an absolute unsigned 12.4 coordinate. Encode
+// the deviation from x=872+1.375*j in sixteenths, biased by 128 samples.
+// Bits 12..15 are the lane count on disk and the offset correction in
+// memory. Bits 16..31 keep the original per-sample deck ownership mask.
+fn valley_reference_x(j:u64)->i32 {872*16+22*j.to_i32()-2048}
+fn valley_x(word:u32,j:u64)->i32 {valley_reference_x(j)+(word&4095).to_i32()}
+
+fn valley_route_valid(rows:[u32])->bool {
+    if rows.len()!=3328 {return false}
+    for d in [0u64,1664] {
+        let exposed=0i32
+        let prior=0i32
+        for k in 0u64..1664 {
+            let word=rows[d+k]
+            let n=(word>>12)&15
+            if n<3 || n>8 {return false}
+            let x=valley_x(word,k+704)
+            if k==0 && std.i32.abs(x-16*(if d==0 {1841i32} else {1858}))>48 {return false}
+            if k>0 && (x-prior<14 || x-prior>28) {return false}
+            if d!=0 {
+                let gap=x-valley_x(rows[k],k+704)
+                if gap<11*16 || gap>24*16 {return false}
+            }
+            prior=x
+            if (word&0x01800000)!=0 {exposed+=1}
+        }
+        // Require a complete mainline with both open spans and decks.
+        if exposed<1500 || exposed>1644 || std.i32.abs(prior-4131*16)>32*16 {return false}
+    }
+    true
+}
+
+fn valley_spacing(row:u32)->i32 {
+    let lanes=(row>>12)&15
+    if lanes==3 {0} else if lanes==4 {5} else if lanes==5 {9} else {13}
+}
+
+// Keep the two old illustrated streams, easing them closer together
+// where lanes end. Smooth over 25 surveyed rows before playback.
+// Index 5 keeps the upstream pitch. The narrowest setting still
+// leaves separate truck roofs on the oblique three-lane pavement.
+fn valley_link(route:[u32],tail:[u32])->Option<Vec<u32>> {
+    if !i15_valid(route) || !valley_route_valid(tail) {return .None}
+    let full=Vec.filled(I15_JOIN_ROWS*2,0u32)
+    for d in 0u64..2 {
+        let start=d*I15_JOIN_ROWS
+        let first=valley_x(tail[d*1664],704)
+        let step=first-(route[d*704+703]&65535).to_i32()
+        if step<14 || step>28 {return .None}
+        for j in 0u64..704 {
+            let old=route[d*704+j]
+            let delta=(old&65535).to_i32()-valley_reference_x(j)
+            if delta<0 || delta>=4096 {return .None}
+            full[start+j]=(old&0xffff0000)|0x5000|delta.to_u32()
+        }
+        for k in 0u64..1664 {
+            let word=tail[d*1664+k]
+            let sum=0i32
+            for i in -12i32..=12 {
+                let row=k.to_i32()+i
+                sum+=if row<0 {5} else {valley_spacing(tail[1664*d+std.num.min(row,1663).to_u64()])}
+            }
+            full[start+704+k]=(word&0xffff0fff)|(((sum+12)/25).to_u32()<<12)
+        }
+    }
+    .Some(full)
+}
+
+// Called only after both maps have passed their size and CRC checks.
+// Keep the original freeway whenever the stamps or the surveys differ.
+fn valley_join(raw:[u8],route:[u32],stamp:u64)->Option<Vec<u32>> {
+    if raw.len()!=VALLEY_DRIVE_FILE || std.bytes.load_u32_le(raw,4)!=2 ||
+        stamp==0 || std.bytes.load_u64_le(raw,24)!=stamp {return .None}
+    let tail=[0u32;3328]
+    for j in 0u64..tail.len() {tail[j]=std.bytes.load_u32_le(raw,VALLEY_FILE-4+4*j)}
+    valley_link(route,tail)
+}
