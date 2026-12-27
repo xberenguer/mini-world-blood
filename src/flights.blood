@@ -6,7 +6,7 @@ namespace projector
 @derive(Copy)
 struct Plane {
     lat:f64=0.0,lon:f64=0.0,feet:f64=0.0,track:f64=0.0,speed:f64=0.0,opacity:i32=0
-    ground:bool=false
+    ground:bool=false,surface_pair:bool=false,model:Airframe=Airframe{}
 }
 @derive(Copy)
 struct AirFix { at:i64=0, point:Plane=Plane{}, segment:i64=0, hold:i64=0 }
@@ -73,8 +73,17 @@ fn air_receive(mut flights:FlightPool,key:i32,fix:AirFix,now:i64) {
     // interpolation by at most 4% and still reach the next fix on time.
     let lag=std.num.max(0i64,now-11000-last.at)
     let split=line.key==0 || dt>11000 || lag>std.num.min(40i64,dt/25)
+    let point=fix.point
+    // Before the first pair appears, accept its best available size.
+    // After that the silhouette is fixed for the entire segment even
+    // if later records omit the type or change their emitter category.
+    if !split {
+        if last.at==last.segment && point.model.quality>last.point.model.quality {
+            line.fixes[1].point.model=point.model
+        } else {point.model=last.point.model}
+    }
     line.key=key
-    line.fixes[0]=AirFix{at:fix.at,point:fix.point,segment:if split {fix.at} else {last.segment},
+    line.fixes[0]=AirFix{at:fix.at,point:point,segment:if split {fix.at} else {last.segment},
         hold:if split {0i64} else {lag}}
     flights.lines[slot]=line
 }
@@ -105,8 +114,8 @@ fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
         // Surface reports usually omit track, even while moving. Prefer
         // true heading to ground track, especially during pushback.
         let ground=report_text(row,"alt_baro")=="ground"
+        let category=report_text(row,"category")
         if ground {
-            let category=report_text(row,"category")
             if category.starts_with("C") || category.starts_with("D") ||
                 !on_airfield(lat,lon) || gs>240.0 {continue}
             let heading=air_number(row,"true_heading")
@@ -119,7 +128,8 @@ fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
         let key=air_key(row)
         let at=stamp-std.f64.round(age*1000.0).to_i64()
         if key==0 || at<now-11000 {continue}
-        air_receive(mut flights,key,AirFix{at:at,point:Plane{lat:lat,lon:lon,feet:ft,track:track,speed:gs,ground:ground}},now)
+        air_receive(mut flights,key,AirFix{at:at,point:Plane{lat:lat,lon:lon,feet:ft,track:track,speed:gs,
+            ground:ground,model:airframe(report_text(row,"t"),category)}},now)
     }
     true
 }
@@ -161,6 +171,7 @@ fn flight_points(mut out:[Plane],flights:FlightPool,now:i64)->i32 {
             let heading=bearing_blend(p.track,q.track,f)
             out[count.to_u64()]=Plane{lat:p.lat+(q.lat-p.lat)*f,lon:p.lon+(q.lon-p.lon)*f,
                 feet:p.feet+(q.feet-p.feet)*f,track:heading,speed:p.speed+(q.speed-p.speed)*f,opacity:opacity,
+                model:p.model,surface_pair:p.ground || q.ground,
                 ground:if f>=1.0 {q.ground} else if f<=0.0 {p.ground} else {p.ground && q.ground}}
             count=count+1
             break
