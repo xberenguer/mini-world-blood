@@ -235,6 +235,10 @@ fn mac_window(mut day:[u32],mut night:[u32],mut margins:[u32],mut dark:[u32],kin
     Cocoa.auto_close(w,0)
     defer Cocoa.release(w)
     if kind==.Check {
+        // A bundled process can receive the launch hide notification
+        // on the first poll. Only this diagnostic stays ordered behind
+        // normal windows, without unhiding or activating the app.
+        Cocoa.can_hide(w,0)
         Cocoa.restore(w,0)
         Cocoa.click_through(w,1)
         Cocoa.set_level(w,MAC_CHECK_LEVEL)
@@ -340,7 +344,10 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
     while !input.quit {
         let pool=Cocoa.new(Cocoa.pool())
         defer Cocoa.drain(pool)
-        if check && MacImage.clock(4)-start>15000000000 {return 4}
+        if check && MacImage.clock(4)-start>15000000000 {
+            std.sys.Stdio.eprintln("Window check timed out after ${frames} submissions")
+            return 4
+        }
         if check && !mac_check_window(app,w) {
             std.sys.Stdio.eprintln("Window check lost background placement after ${frames} submissions")
             return 4
@@ -371,9 +378,14 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
                     data.last_second= -1
                 }
             }
-            let asleep=Cocoa.mini(w)!=0 || Cocoa.hidden(app)!=0
+            let visible=Cocoa.visible(w)!=0
+            let asleep=mac_window_asleep(check,Cocoa.mini(w)!=0,Cocoa.hidden(app)!=0)
+            if check && (!visible || asleep || !mac_check_window(app,w)) {
+                std.sys.Stdio.eprintln("Window check lost its visible, inactive window after ${frames} submissions")
+                return 4
+            }
             if !desktop && (asleep || Cocoa.key_window(w)==0) {mac_blur(mut input)}
-            if input.quit || (!asleep && Cocoa.visible(w)==0) {break}
+            if input.quit || (!asleep && !visible) {break}
             let tick=MacImage.clock(4)
             if check {
                 trace[frames].poll+=polled-monotonic
@@ -498,7 +510,7 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
             if check && frames==MAC_WINDOW_FRAMES {
                 let elapsed=(MacImage.clock(4)-start)/1000000
                 let cpu=(MacImage.clock(12)-cpu_start)/(frames*1000)
-                if !mac_check_window(app,w) {return 4}
+                if !mac_check_window(app,w) || Cocoa.visible(w)==0 || Cocoa.mini(w)!=0 {return 4}
                 std.sys.Stdio.eprintln("Window check · accessory behind ordinary windows · click-through · no activation or restoration")
                 std.sys.Stdio.eprintln("Window startup through order ${ordered/1000} µs · setup ${(start-setup.opened)/1000} µs including ${setup.polls} launch polls in ${setup.pump/1000} µs")
                 mac_check_report(trace)
