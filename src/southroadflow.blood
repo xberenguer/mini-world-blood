@@ -16,7 +16,7 @@ fn south_clock(phase:i64,pressure:(i32,i32))->SouthClock {
         elapsed:elapsed,ingress:std.num.clamp(pressure.0,0,256),egress:std.num.clamp(pressure.1,0,256)}
 }
 
-@derive(Copy)
+@derive(Copy,Eq)
 struct SouthDemand {
     before:i32,current:i32,after:i32,elapsed:i32
     event:ArenaGame=ArenaGame{},route:i32=0,stadium:StadiumWindow=StadiumWindow{}
@@ -124,9 +124,15 @@ fn south_duration(metres:i32,speed:i32)->i32 {
 @inline
 @overflow(wrap)
 fn south_release(now:i64,g:SouthGate,arrival:i32,prior:SignalStop,space:i32,limit:i32,gap:i32,speed:i32)->SignalStop {
-    let ready=std.num.max(space,std.num.max(arrival,prior.crossing+SOUTH_HEADWAY))
-    let launch=ready+south_wait(now,g,ready)
+    let launch=south_launch(now,g,arrival,prior,space)
     arterial_stop(launch,arrival,prior,limit,gap,speed)
+}
+
+@inline
+@overflow(wrap)
+fn south_launch(now:i64,g:SouthGate,arrival:i32,prior:SignalStop,space:i32)->i32 {
+    let ready=std.num.max(space,std.num.max(arrival,prior.crossing+SOUTH_HEADWAY))
+    ready+south_wait(now,g,ready)
 }
 
 // Both signal plans use the same stopping, brake lights and launch.
@@ -157,6 +163,32 @@ fn arterial_stop(launch:i32,arrival:i32,prior:SignalStop,limit:i32,gap:i32,speed
 @derive(Copy)
 struct SouthCar {ticket:i64=0,metres:f64=0.0,paint:i32=0,brake:i32=0}
 
+// Drivers still follow the preceding car at the exact animation time,
+// including vehicles that have already passed out of view.
+struct SouthQueue {
+    speed:i32,gap:i32,duration:i32,span:i32,stream:i32
+    front:i32,pedal:i32=0,count:u64=0
+}
+fn south_queue(road:SouthRoad,lane:i32)->SouthQueue {
+    let speed=south_speed(road,lane)
+    let duration=south_duration(road.length,speed)
+    let span=if road.stops>0 {(road.stops.to_i32()+2)*SOUTH_CYCLE} else {0}
+    SouthQueue{speed:speed,gap:10700000/speed,duration:duration,span:span,
+        stream:400+road.id*4+lane,front:duration+2*span+60000}
+}
+@inline
+fn south_follow(mut cars:[SouthCar],mut q:SouthQueue,ticket:i64,travel:i32,brake:i32)->bool {
+    let safe=follow_gap(travel,brake,q.front-q.gap,q.pedal)
+    q.front=safe.0
+    q.pedal=safe.1
+    if q.front<0 || q.front>=q.duration {return true}
+    if q.count>=cars.len() {return false}
+    cars[q.count]=SouthCar{ticket:ticket,metres:q.front.to_f64()*q.speed.to_f64()/1000000.0,
+        paint:auto_seed(ticket,q.stream+159)/100,brake:q.pedal}
+    q.count+=1
+    true
+}
+
 // The two surveys start inside an existing conflict box. Use the
 // phase of the opposite approach for these outbound releases only.
 // The queue is upstream of metre zero and has no extra signal artwork.
@@ -174,12 +206,21 @@ fn south_entry(id:i32)->i32 {
 // the i64 dispatch clock and ticket numbers use absolute times.
 @overflow(wrap)
 fn south_lane(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:SouthDemand)->u64 {
-    if lane<0 || lane>=road.lanes {return 0}
-    let speed=south_speed(road,lane)
-    let duration=south_duration(road.length,speed)
-    let gap=10700000/speed
-    let span=if road.stops>0 {(road.stops.to_i32()+2)*SOUTH_CYCLE} else {0}
-    let horizon=duration+span+road.slot
+    let empty=[SouthRide{};1]
+    let count=0u64
+    let life=0i32
+    south_dispatch(mut cars,road,lane,motion,demand,false,mut empty[..0],mut count,mut life)
+}
+
+@inline
+@overflow(wrap)
+fn south_dispatch(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:SouthDemand,
+        record:bool,mut rides:[SouthRide],mut used:u64,mut life:i32)->u64 {
+    if lane<0 || lane>=road.lanes {life=0;return 0}
+    let q=south_queue(road,lane)
+    let speed=q.speed
+    let gap=q.gap
+    let horizon=q.duration+q.span+road.slot
     let entry=south_entry(road.id)
     let upstream=SignalStop{crossing: -4000000}
     let line=[0i32;10]
@@ -201,25 +242,36 @@ fn south_lane(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:Sout
     let start_pad=if working {south_duration(60,speed)} else {0}
     let end_pad=if working {south_duration(18,speed)} else {0}
     let ordinal=0i32
-    let front=duration+2*span+60000
-    let pedal=0i32
-    let stream=400+road.id*4+lane
+    let stream=q.stream
     let slot=road.slot.to_i64()
     let clock=motion+86400000-auto_seed(4197,stream).to_i64()%slot
     let last=clock/slot
     let first=last-(horizon/road.slot+2).to_i64()
-    let count=0u64
+    // A new slot can change the entire queue, even if its jittered
+    // departure has yet to arrive. Never reuse across that boundary.
+    if record {life=road.slot-(clock-last*slot).to_i32()}
     for ticket in first..=last {
         let random=auto_seed(ticket,stream)
         let age=(clock-ticket*slot).to_i32()-random%(road.slot/3)
-        if age<0 || age>horizon || random/100>=south_chance(demand,age) {continue}
+        // Bound reuse by both jittered ends of the ticket window,
+        // including rejected departures and the final inclusive age.
+        if age<0 {
+            if record {life=std.num.min(life,-age)}
+            continue
+        }
+        if age>horizon {continue}
+        if record {life=std.num.min(life,horizon-age+1)}
+        if random/100>=south_chance(demand,age) {continue}
+        let ride=SouthRide{ticket:ticket,travel:age}
         let travel=age
         // Signed dispatch relative to this frame, adjusted at each gate.
         let departure= -age
         let brake=0i32
         if entry>=0 {
             let open=if storage[0]<24 {space[(ordinal%storage[0]).to_u64()]} else {-4000000i32}
-            upstream=south_release(motion,SouthGate{start:entry},-age,upstream,open,23,gap,speed)
+            let launch=south_launch(motion,SouthGate{start:entry},-age,upstream,open)
+            upstream=arterial_stop(launch,-age,upstream,23,gap,speed)
+            if record && life>0 && launch!= -age {book_stop(mut ride,mut life,-age,launch,upstream,gap,speed)}
             travel-=upstream.lost
             departure=upstream.crossing
             brake=upstream.brake
@@ -237,7 +289,9 @@ fn south_lane(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:Sout
             // already fit the entire wave. A fixed reservation count
             // there would throttle long stretches of free-flow traffic.
             let open=if i+1<road.stops && storage[i+1]<24 {space[(i+1)*24+(ordinal%storage[i+1]).to_u64()]} else {-4000000i32}
-            let stop=south_release(motion,road.gates[i],arrival,previous[i],open,storage[i]-1,gap,speed)
+            let launch=south_launch(motion,road.gates[i],arrival,previous[i],open)
+            let stop=arterial_stop(launch,arrival,previous[i],storage[i]-1,gap,speed)
+            if record && life>0 && launch!=arrival {book_stop(mut ride,mut life,arrival,launch,stop,gap,speed)}
             if storage[i]<24 {space[i*24+(ordinal%storage[i]).to_u64()]=stop.crossing}
             previous[i]=stop
             travel-=stop.lost
@@ -249,14 +303,11 @@ fn south_lane(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:Sout
             travel=workzone_travel(first_block,travel,mut brake)
             travel=workzone_travel(second_block,travel,mut brake)
         }
-        let safe=follow_gap(travel,brake,front-gap,pedal)
-        front=safe.0
-        pedal=safe.1
-        if front<0 || front>=duration {continue}
-        if count>=cars.len() {break}
-        cars[count]=SouthCar{ticket:ticket,metres:front.to_f64()*speed.to_f64()/1000000.0,
-            paint:auto_seed(ticket,stream+159)/100,brake:pedal}
-        count+=1
+        if record && life>0 {
+            if used==rides.len() {life=0}
+            else {rides[used]=ride;used+=1}
+        }
+        if !south_follow(mut cars,mut q,ticket,travel,brake) {life=0;break}
     }
-    count
+    q.count
 }

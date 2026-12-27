@@ -1,0 +1,100 @@
+namespace projector
+
+// Absolute dispatch, signal and downstream reservations stay fixed while
+// the same tickets occupy the reconstruction window. Keep their travel
+// times relative to the first frame, including the off-screen leaders.
+@derive(Copy)
+struct SouthRide {
+    ticket:i64=0,travel:i32=0
+    reach:i32=0,hold:i32=0,extra:i32=0
+}
+// Three independent lanes per surveyed road. A fourth lane would
+// render normally without sharing any slot from the following road.
+const SOUTH_BOOK_LANES:i32=3
+@derive(Copy)
+struct SouthBook {
+    at:i64= -1,until:i64=0,stream:i32= -1
+    demand:SouthDemand=SouthDemand{before:0,current:0,after:0,elapsed:0}
+    rides:[SouthRide;384]=[SouthRide{};384],size:u64=0
+}
+
+// Every ticket age increases by the same amount as motion. Admission
+// is unchanged only when the half-hour anchor and both event clocks
+// agree with that advance. A dial hold can move them independently.
+fn same_south_demand(before:SouthDemand,now:SouthDemand,elapsed:i32)->bool {
+    let next=before
+    next.elapsed+=elapsed
+    if next.event.fans!=0 {next.event.age+=elapsed}
+    if next.stadium.slot.start!=0 {
+        next.stadium.age+=elapsed
+        next.stadium.finish+=elapsed
+    }
+    next==now
+}
+
+// Completed stops contribute a constant delay. For a stop ahead of
+// the replay interval there is no delay yet. Keep one active stop and
+// shorten the interval before another can start braking.
+@inline
+fn book_stop(mut ride:SouthRide,mut life:i32,arrival:i32,launch:i32,stop:SignalStop,gap:i32,speed:i32) {
+    let hold=launch-arrival
+    let extra=stop.crossing-launch
+    let reach=arrival-stop.rank*gap
+    let roll=std.num.min(speed/4,hold/2)
+    if reach+hold+extra<= -roll-120 {
+        ride.travel-=hold+extra
+        return
+    }
+    // At equality the ramp has zero influence. The first affected
+    // millisecond sets an exclusive limit. Zero means rebuild next frame.
+    let first=reach-std.num.min(speed/5,hold/2)+1
+    if first>=life {return}
+    if ride.hold>0 {life=std.num.max(0,first);return}
+    ride.reach=reach
+    ride.hold=hold
+    ride.extra=extra
+}
+
+fn replay_south(mut cars:[SouthCar],rides:[SouthRide],step:i32,road:SouthRoad,lane:i32)->u64 {
+    let q=south_queue(road,lane)
+    let speed=q.speed
+    for r in rides {
+        let travel=r.travel+step
+        let brake=0i32
+        if r.hold>0 {
+            let reach=r.reach-step
+            let ramp=std.num.min(speed/5,r.hold/2)
+            let roll=std.num.min(speed/4,r.hold/2)
+            travel-=auto_ramp(-reach,ramp)-auto_ramp(-reach-r.hold-r.extra,roll)
+            brake=pedal_light(reach,r.hold,r.extra,ramp,roll)
+        }
+        if !south_follow(mut cars,mut q,r.ticket,travel,brake) {break}
+    }
+    q.count
+}
+
+// One slot per fixed survey route and lane. Work-zone queues include
+// additional velocity ramps and keep their complete reconstruction.
+fn booked_south(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:SouthDemand,mut book:SouthBook)->u64 {
+    // Avoid preparing a snapshot on each jump of a moving dial or
+    // when motion plus the dispatch epoch would wrap around.
+    let stream=400+road.id*4+lane
+    let record=motion>=0 && motion<std.i64.MAX-86400000 && demand.shift.finish==0
+    if record && book.at>=0 {
+        record=stream==book.stream && motion>=book.at && motion-book.at<road.slot.to_i64() &&
+            same_south_demand(book.demand,demand,(motion-book.at).to_i32())
+        if record && motion<book.until {
+            return replay_south(mut cars,book.rides[..book.size],(motion-book.at).to_i32(),road,lane)
+        }
+    }
+    book.stream=stream
+    book.at=motion
+    book.until=motion
+    book.demand=demand
+    book.size=0
+    if !record {return south_lane(mut cars,road,lane,motion,demand)}
+    let life=road.slot
+    let count=south_dispatch(mut cars,road,lane,motion,demand,true,mut book.rides,mut book.size,mut life)
+    book.until=motion+life.to_i64()
+    count
+}
