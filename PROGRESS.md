@@ -2,6 +2,12 @@
 
 ## 27 December 2026
 
+### A continuous camera to Downtown
+
+[North Strip and Downtown](docs/NORTH.md) now work with the vehicle variants, the southern road updates and native gesture timestamps. Western I-15 bridge openings use the same half-sample rounding as the map. On the northern extract, the eight-level parking structure at SAHARA keeps its parking facade and the Convention Center can preserve separate wall and roof colors. Rebuild the northern cache in an empty working directory to see those two survey changes.
+
+Replays cover a tap spanning native clock wrap, a hold through the northern boundary, a drag, a cancelled gesture, a missing map and a damaged primary checkpoint. The same route can be restored after temporarily running with a smaller map.
+
 ### Vehicles and the Koval crossings
 
 Eight chassis now support twelve additional finishes or equipment layouts. Look for white taxis with colored roofs, passenger shuttles, black cars, convertibles, glass roofs, touring motorcycles, two kinds of pickup beds, ladders on work vans, refrigerated trucks, containers and tankers. Short bookings favor cabs along Las Vegas Boulevard. The paint and equipment follow each driver home. Vehicle dimensions and queue spacing stay unchanged.
