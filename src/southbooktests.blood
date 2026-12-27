@@ -1,0 +1,90 @@
+namespace projector
+
+priv fn book_demand(road:SouthRoad,selected:i64,motion:i64)->SouthDemand {
+    let d=south_demand(road,south_clock(motion,(0,0)))
+    let t=vegas_date(selected)
+    d.route=road.id
+    d.stadium=stadium_admission(selected,t)
+    d.event=south_event(selected)
+    if road.id<=SOUTH_STRIP_NB {d.shift=workzone_shift(selected,t)}
+    d
+}
+
+priv fn check_booking(mut book:SouthBook,road:SouthRoad,lane:i32,now:i64,d:SouthDemand) {
+    let reference=[SouthCar{};256]
+    let cached=[SouthCar{};256]
+    let n=south_lane(mut reference,road,lane,now,d)
+    assert booked_south(mut cached,road,lane,now,d,mut book)==n
+    for i in 0u64..n {
+        let a=reference[i]
+        let b=cached[i]
+        assert a.ticket==b.ticket && a.paint==b.paint && a.metres==b.metres && a.brake==b.brake
+    }
+}
+
+test "South bookings replay every lane through overlapping games and the exact window boundary" {
+    // 31 December, 12:00 PST. Both calendar pulses affect dispatch.
+    let start=1798747200337i64
+    for id in 0i32..SOUTH_ROUTES {
+        let r=south_route(id)
+        let d=book_demand(r,start,start)
+        assert d.event.fans>0 && d.stadium.slot.start!=0
+        for lane in 0i32..r.lanes {
+            let book=SouthBook{}
+            check_booking(mut book,r,lane,start,d)
+            let end=book.until
+            assert end>start && end<=start+r.slot.to_i64()
+            for at in [start,(start+end)/2,end-1] {
+                check_booking(mut book,r,lane,at,book_demand(r,at,at))
+                assert book.at==start
+            }
+            check_booking(mut book,r,lane,end,book_demand(r,end,end))
+            assert book.at==end
+            check_booking(mut book,r,lane,start,d)
+            assert book.at==start && book.until==start
+        }
+    }
+}
+
+test "South bookings respect a faster dial, another lane, half hours, work and both DST transitions" {
+    let r=south_route(SOUTH_STRIP_SB)
+    let book=SouthBook{}
+    let t=1798747200337i64
+    check_booking(mut book,r,0,t,book_demand(r,t,t))
+    check_booking(mut book,r,1,t+1,book_demand(r,t+1,t+1))
+    assert book.until==t+1
+    check_booking(mut book,r,1,t+2,book_demand(r,t+1777,t+2))
+    assert book.until==t+2
+    for at in [1798399800000i64,1793523600000,1805018400000,1797235203000] {
+        for step in [-100i64,-99,-1,0,1,17,100] {
+            let now=at+step
+            let d=book_demand(r,now,now)
+            check_booking(mut book,r,0,now,d)
+            if d.shift.finish!=0 {assert book.until==now}
+        }
+    }
+}
+
+test "South bookings fall back on overlapping ramps or insufficient ticket storage" {
+    let ride=SouthRide{travel:1000}
+    let life=5000i32
+    book_stop(mut ride,mut life,0,5000,SignalStop{crossing:7500},890,12000)
+    assert life==5000 && ride.hold==5000 && ride.extra==2500
+    book_stop(mut ride,mut life,4400,9200,SignalStop{crossing:11600},890,12000)
+    assert life==2001
+    book_stop(mut ride,mut life,0,6000,SignalStop{crossing:9000},890,12000)
+    assert life==0
+
+    let r=south_route(SOUTH_RUSSELL_WB)
+    let now=1798401600000i64
+    let d=SouthDemand{before:10000,current:10000,after:10000,elapsed:0}
+    let short=[SouthRide{};1]
+    let count=0u64
+    let full=[SouthCar{};256]
+    let n=south_dispatch(mut full,r,0,now,d,true,mut short,mut count,mut life)
+    assert n>1 && count==1 && life==0
+    let clipped=[SouthCar{};1]
+    let book=SouthBook{}
+    assert booked_south(mut clipped,r,0,now,d,mut book)==1 && book.until==now
+    assert clipped[0].ticket==full[0].ticket && clipped[0].metres==full[0].metres
+}
