@@ -1,6 +1,6 @@
 # New Year’s Eve 2026–27
 
-Select **January 1, 2027 at 00:00 Pacific** (08:00 UTC). From the Strip centre, move east for MGM Grand. A little north of the original map, `north_pan(-730,-1420)` frames the three northern launches. Downtown, `north_pan(-1540,-3212)` includes the Plaza and Fremont canopy. The northern sites require [the registered map](NORTH.md). The original central view works without a map cache.
+The scene starts on **January 1, 2027 at 00:00 Pacific** (08:00 UTC). The dial replays the preceding 24 hours. Use the fixed-time checks below to inspect the scene outside that interval. From the Strip centre, move east for MGM Grand. A little north of the original map, `north_pan(-730,-1420)` frames the three northern launches. Downtown, `north_pan(-1540,-3212)` includes the Plaza and Fremont canopy. The northern sites require [the registered map](NORTH.md). The original central view works without a map cache.
 
 ## What was announced
 
@@ -24,9 +24,17 @@ Project the building footprints through `strip_xy`, then subtract 0.275 source s
 
 The northern positions were checked against the visible owner at all four map subsamples. The [Plaza model](FREMONT-HOTELS.md) resolves the upper wing inside the [larger hotel footprint](https://www.openstreetmap.org/way/33967431). Its registration flag must be present. At each other northern roof the two exposures in a 3 × 3 patch must match the reference bake. A different roof loses only its own launch. Recheck any changed surface before updating its stamp. MGM Grand uses the registered Strip coordinates and continues across the packed east margin when available.
 
+## Watching from the Plaza
+
+The [City’s December notice](https://content.govdelivery.com/accounts/NVLASVEGAS/bulletins/43379b1) sets the Fremont closures from 17:00 on December 31 until 04:00 on January 1. It specifies a portion of the east lane on Main. The [ticketed Fremont event](https://fremontstreetexperience.com/countdown-under-the-canopy/) opens at 19:00. Its existing [canopy spectators](NORTHWALK.md) are separate from the people who stop for fireworks near the Plaza.
+
+Two pairs use the west [Main Street footway](https://www.openstreetmap.org/way/1433849879). They start arriving from the north about three minutes before midnight, watch the Plaza show, then continue south in stages. The first pair leaves soon after the modelled finale. The second lingers about a minute. All four symbols clear the path by 00:02:38 PST. These are illustrative passersby, with expanded spacing for legibility. The timing, group sizes and 1.24 m/s walking pace are estimates. No crowd occupies a vehicle lane or implies an additional closure.
+
+Follow stations 25 through 61 m along the mapped way, beginning at its northern end. At 2.5 cm steps, all 1,441 sampled positions fell on paving or curb. Each full four-by-five-dot pedestrian symbol cleared all elevated surfaces and the path stayed at least 6.9 m from the nearest mapped vehicle centreline. If the Plaza fails map registration, the group stays hidden.
+
 ## Replay and comparison
 
-The motion is stateless. Each frame reconstructs the current and previous phrases, so seeking, reversing, pausing or releasing the time dial cannot replay missed bursts. An accelerated street phase has no effect on launch timing. Northern lights mark touched groups of 20 source samples for sparse restores and projection. A private native run checked 256 full redraws against warm frames at 32 cameras, including clips, all four half-step combinations, centre, east seam and both end times.
+The motion is stateless. Each frame reconstructs the current and previous phrases, so seeking, reversing, pausing or releasing the time dial cannot replay missed bursts. An accelerated street phase has no effect on launch timing. Northern lights mark touched groups of 20 source samples for sparse restores and projection. A private native run checked 256 full redraws against warm frames at 32 cameras, including clips, all four half-step combinations, centre, east seam and both end times. Another 279 warm redraws at nine downtown cameras matched with the sidewalk group present. Comparing 120 crops before and after the group was added, at most 78 dots changed and the symbols remained clear of all elevated surfaces. A further 630 full frames matched during forward and reverse holds and release across midnight and the end of each display.
 
 The two `--nye-proof` checks intentionally change at 00:07:57.600 PST. The only added light in this view comes from MGM Grand. Run `python3 tools/vegas_check.py` with Blood 0.0.22, optionally adding `--rgb` and the private registered input described in [DEVELOPMENT.md](../DEVELOPMENT.md). Compare to commit `efeb262` in a separate clean checkout.
 
@@ -44,7 +52,7 @@ To isolate the changes, compare the 1280 × 832 frames just before `proof_at`. D
 
 Both source differences fit x 1242–1279 and y 604–661. The independent margin test adds 813 lit samples on the east side and zero on the west. Both `--show-proof` frames are byte-identical to the originals. Keep all proof inputs and images private.
 
-The native macOS release suite passed 594 tests with two Linux-only skips. All 35 PPMs from `--event-check`, `--north-check` and `--south-check` matched the clean baseline. The portable run passed 573 tests, both 56-frame motion runs and all four image checks. On this Mac, 5,000 isolated draws per camera averaged about 0.09 ms for MGM, 0.07 ms for the Plaza and 0.28 ms with all three northern Strip sites visible. The latter averaged 0.34 ms during the last four phrases. These times exclude the rest of the scene and projection.
+The native macOS release suite passed 595 tests with two Linux-only skips. All 35 PPMs from `--event-check`, `--north-check` and `--south-check` matched the clean baseline. The portable run passed 574 tests, both 56-frame motion runs and all four image checks. On this Mac, 5,000 isolated draws per camera averaged about 0.09 ms for MGM, 0.07 ms for the Plaza and 0.28 ms with all three northern Strip sites visible. The latter averaged 0.34 ms during the last four phrases. These times exclude the rest of the scene and projection.
 
 ## Next checks
 
