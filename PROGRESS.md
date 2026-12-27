@@ -184,6 +184,12 @@ Fans cross [Hacienda](docs/HACIENDA.md) toward Allegiant Stadium before ten date
 
 The join now follows local changes in the ground instead of cutting a straight line across the city. Both hosts use the same path at every hour. We checked 24 map views across noon, sunset and night, camera limits in eight directions and a restart at the airport. The white roof on Trump Tower stays visible at night. A planned Linux update can carry a preview through a single restart. A normal launch still follows Las Vegas time.
 
+### Character shading during camera travel
+
+[Full projections](docs/PERFORMANCE.md#glyph-projection-during-travel) now reuse the same brightness levels for cells with equal peak channel and ink coverage. In a paired 384-second tour, mean CPU per travel frame fell from 11.675 to 9.773 ms. Across all 11,520 frames including stops it fell from 4.532 to 4.173 ms. These measurements end before upload. Sparse updates keep the direct calculation.
+
+On the isolated branch, 668 Mac, 664 Linux arm64 and 647 portable tests passed. Both hosts reproduced the two map caches and all 43 images. The next comparison should include the additional camera routes as the map grows and keep submission latency separate from rendering CPU.
+
 ### Mac surface uploads
 
 Each Mac surface now remembers which parts of the city changed while the compositor held it. This frees 2,918,832 bytes per full pool and avoids a complete glyph comparison on each submission. [Paired window measurements](docs/UPLOAD.md#paired-appkit-runs) show a 20% and a 37% saving in trip upload CPU. Total process CPU varied at center. The next check is an idle-machine run on a physical Retina display.

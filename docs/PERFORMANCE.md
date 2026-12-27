@@ -75,6 +75,50 @@ Run `blood test --release --guard -k 'Packed'` to check every RGB luminance, str
 
 On `a4f96b5` with this change, 556 guarded macOS tests passed and two Linux-only tests were skipped. The portable suite passed 535 tests and both reference patterns. Cross-compiling the isolated renderer produced x86-64 and ARM64 Linux objects. Linux execution and presentation require a separate host check.
 
+## Ink lookup during camera movement
+
+A full frame can change all 121,856 glyphs. [The shared rasterizer](../src/screen.blood) prepares one pair of foreground and background adjustments for each ink count from 0 to 34 and each effective peak channel from 155 to 255. Every peak below 155 allows the same maximum boost. A second table holds each printable shape and its offset into the first table. Sparse projection uses the same integer formulas directly.
+
+The temporary arrays occupy 8,086 bytes per full projection and add no persistent state. In an isolated arm64 build, Clang reported 4,352 bytes of stack for the test entry point plus the raster function before this change and 12,576 after. Across four standalone `--tour-check` runs per build, the median peak resident set was 308.70 MiB before and 308.64 MiB after. The corresponding median peak memory footprints were 291.19 and 291.14 MiB. These process-wide maxima include the maps and runtime.
+
+### Measurements
+
+Private Blood 0.0.22 release replays on a shared Apple silicon development Mac alternated which renderer went first on each frame. These are mean process CPU times. They exclude GPU work, uploads, scheduling and presentation.
+
+The first comparison used eight offline views and four runs per case. It checked the pixels, changed count, glyph keys and damage after every update, including six warm-ups per run.
+
+| View | Updates | Before, ms CPU | After, ms CPU | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Moving view | 320 | 6.534 | 5.423 | -17.0% |
+| Sparse moving groups | 320 | 0.735 | 0.738 | +0.4% |
+| Forced full redraw of repeated view | 320 | 3.415 | 3.441 | +0.8% |
+| Sparse foreground | 320 | 0.570 | 0.566 | -0.6% |
+| Mixed groups | 320 | 3.092 | 3.090 | -0.1% |
+
+The [eight-stop tour](#eight-stop-desktop-tour) used the same maps, timetable and synthetic aircraft and weather as the [northern reservation comparison](NORTHROADS.md#shared-reservations). It ran at 30 updates per simulated second for 384 seconds.
+
+| View | Updates | Before, ms CPU | After, ms CPU | Change |
+| --- | ---: | ---: | ---: | ---: |
+| MGM ↔ KLAS | 480 | 12.524 | 10.621 | -15.2% |
+| MGM ↔ center | 480 | 13.074 | 11.084 | -15.2% |
+| Center ↔ STRAT | 480 | 11.503 | 9.660 | -16.0% |
+| STRAT ↔ Fremont | 480 | 9.601 | 7.727 | -19.5% |
+| Dwell | 9,600 | 3.104 | 3.053 | -1.6% |
+| Travel | 1,920 | 11.675 | 9.773 | -16.3% |
+| Entire tour | 11,520 | 4.532 | 4.173 | -7.9% |
+
+Four longer 24-second moves used the same map and camera easing. They joined Fremont, KLAS and the southwest and northeast corners. The times included dusk and midnight at New Year. Across 2,880 updates, mean process CPU changed from 11.242 to 9.279 ms. These direct crossings are a stress test outside the normal tour.
+
+In a further 2,880 scene pairs with terrain capture, the mean changed from 12.484 to 10.609 ms for irregular camera and clock jumps, 13.522 to 11.614 ms alternating Fremont and MGM on every frame and 5.979 to 5.928 ms during a storm at the Plaza.
+
+### Verification
+
+Run `blood test --release --guard -k 'Ink table'` for [all printable shapes, every peak channel and alternating full and sparse rasters on a padded plate](../src/inktabletests.blood). A private exhaustive check matched both colors across all 16,777,216 RGB values and all 35 supported ink counts, 587,202,560 pairs in total.
+
+All 17,280 scene pairs matched final pixels, projection keys, damage, map samples, traffic reservations, coach state and reported aircraft counts. Independent builds matched 43 RGB proofs. The guarded release suite passed 742 tests with two Linux-only skips. The portable suite passed 718. The isolated renderer also compiled to Linux arm64 and x86-64 objects. Check runtime behavior on Linux separately.
+
+An initial standalone run during other builds had 57 of 1,680 measured frames over 16.67 ms, with a worst time of 125.2 ms. Four subsequent runs per build, with each version going first twice, recorded 110 of 6,720 measured frames over 16.67 ms before and 10 after. The worst frame on the revised renderer ranged from 8.6 to 104.6 ms across these runs. Host load varied. Use the paired process CPU measurements to compare the renderers. Check display cadence and memory on the target hosts and repeat the paired tour as the survey grows.
+
 ## Presentation
 
 On macOS, run `--window-check` twice to include process startup and restart. Each run requires animation and four backing sizes over 96 submissions. It reports time spent drawing and uploading, process CPU per update, gaps over 1.5 target intervals and the worst submission gap. Core Animation can present later. An invisible or covered desktop suspends rendering. The desktop uses 30 updates per second and the ordinary window targets 60.
