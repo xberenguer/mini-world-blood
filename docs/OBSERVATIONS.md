@@ -20,7 +20,7 @@ Rain and drizzle use the same faint streaks across the original Strip, both marg
 
 Run `blood test --release --guard -k 'KLAS rain' -k 'KLAS solar' -k 'New reports' -k 'Airport holds' -k 'Aligned live' -k 'A preview hides'` without connecting to any feed. The synthetic reports cover opposing winds, cloud transitions and a return to dry weather. The checks compare held cameras and fractional pans with fresh projections.
 
-An offline v2 map replay of `aa6ad6b` matched a fresh projection on all 1,452 frames across 17 cases, including the Fremont New Year event and the return from a clock shift. Compared with `e5fa7f7`, 935 shifted frames gained or repositioned precipitation and cloud light. The other 517 matched exactly. Vehicle reservations, bus state and reported aircraft counts agreed throughout.
+An offline v2 map replay of `7ba9117` matched a fresh projection on all 1,452 frames across 17 cases, including the Fremont New Year event and the return from a clock shift. Compared with `e5fa7f7`, 935 shifted frames gained or repositioned precipitation and cloud light. The other 517 matched exactly. Vehicle reservations, bus state and reported aircraft counts agreed throughout.
 
 On a shared Apple silicon machine, two release passes measured CPU time inside `window_observations` with cloud cover set to 6/8, no aircraft reports and an empty timetable. Each scene ran for 12 warm-ups followed by 120 measured steps around noon at a simulated 30 Hz. KLAS averaged 3.80 ms dry and 7.33 ms with rain. Fremont averaged 0.93 ms dry and 4.66 ms with rain. A separate 28-step glow over KLAS with rain averaged 10.34 ms. These timings exclude display upload. The next check is to measure delivery during a shower on each host.
 

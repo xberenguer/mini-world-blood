@@ -14,6 +14,10 @@
 
 Four-car trains move between SAHARA and the Convention Center and pause at Westgate. [Both guideways](docs/NORTH.md#monorail) follow mapped curves. The release also includes solar aircraft shadows and the faster shared character renderer.
 
+### Rain on the extended map
+
+[Rain, drizzle and diffuse light](docs/OBSERVATIONS.md#weather-across-the-map) now follow the camera across the margins, KLAS and Downtown. One station at the airport drives the whole map, so local showers can differ. Current weather stays out of clock previews. Both hosts matched 43 offline scenes and the wet replay matched 1,452 fresh redraws. Measure frame delivery on each host during a shower.
+
 ### Linux display
 
 The Linux wallpaper can now present the city through shared GL textures. It keeps the existing memory path for displays without desktop GL and for slow readers. See the [comparison and pixel test](docs/PERFORMANCE.md#shared-gl-textures).
