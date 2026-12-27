@@ -75,6 +75,12 @@ The headless Wayland check reached the far corner (+4154, +1408), restored the a
 
 - [Southern coverage](https://github.com/xberenguer/mini-world-blood/issues/2) passed 240 release tests on macOS and ARM64 Linux. Two independent map preparations and the three 2560 × 1664 seam proofs matched byte for byte. The camera check covered 15 views. The original center proofs still matched #1. A headless Wayland pointer test reached (+320, +224) with a corner click and (+2560, +1408) with a drag, then reset the clock and relaunched. The Mac test exercised earlier, later, live, four camera choices and resizing.
 
+### Southern traffic CPU
+
+[Local road timings and coverage](docs/SOUTHROADS.md) compare the same vehicle tickets, masks and rendering before and after clipping unseen lanes, walking the route knots once and reducing repeated work in the traffic queue. Two paired runs measured median CPU reductions of 31.9% and 32.8% for the local roads. The eight full tour views used 4.5% less CPU on average. This leaves the 20% whole-app target open.
+
+The integration on `2137a20` retained the Allegiant and arena calendars. Release tests passed on macOS (502 with two Linux-only skips), Linux (499 with five Mac-only skips) and the portable build (482). The two native hosts matched 26 images. Both Sway launches agreed on the camera after a drag. Next, profile the cost of drawing and projecting parts of the original Strip outside the viewport.
+
 ### Parallel renderer comparison
 
 The combined build passed 318 Linux tests and 309 portable tests. The new map colors change all four southern sunset views while preserving the eight noon and night views byte for byte. The extended camera recovered its position after a restart and a missing map. The merged e40bd2a revision subsequently passed all 318 native macOS tests. The matching Linux run, two 96-update window checks at four backing sizes and both fixed center images passed.
