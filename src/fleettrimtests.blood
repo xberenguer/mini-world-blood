@@ -1,0 +1,137 @@
+namespace projector
+
+fn trim_examples()->[i32;12] {
+    [100001i32,100017,100026,100060,100000,100159,
+        100156,100002,100022,130056,130050,130190]
+}
+
+test "Hospitality vehicles, work pickups and freight reuse round-trip rosters" {
+    let trims=[FleetTrim.Taxi,.Shuttle,.Executive,.Open,.Panoramic,.Touring,
+        .Toolbox,.Canopy,.Ladder,.Chilled,.Container,.Tanker]
+    let ids=trim_examples()
+    for i in 0u64..ids.len() {
+        let id=ids[i]
+        let paint=auto_seed(5401,id)/100
+        let model=fleet_model(id,paint)
+        assert model.trim==trims[i]
+        let base=fleet_chassis(id,paint)
+        assert model.kind==base.kind && model.front==base.front && model.rear==base.rear
+        assert model.length_factor==base.length_factor && model.width_factor==base.width_factor
+        for a in -68i32..69 {
+            for b in -24i32..25 {
+                assert fleet_coverage(model,a,b)==fleet_coverage(base,a,b)
+            }
+        }
+        for brake in [0i32,72,256] {
+            for day in [0i32,96,181,256] {
+                for dy in [-16i32,0,16] {
+                    assert fleet_lamps(model,paint,dy,day,brake)==fleet_lamps(base,paint,dy,day,brake)
+                }
+            }
+        }
+    }
+    let totals=[0i32;12]
+    let cabs=0i32
+    let departures=0i32
+    for lane in [0i32,2,4,6,8,10,12] {
+        let start=driver_ticket(1798358400000,lane)
+        for j in 0i64..lane_slots(lane).to_i64()*24 {
+            let plan=car_plan(start+j,lane)
+            if plan.home {continue}
+            let id=plan.id
+            let back=car_plan(plan.first+plan.visit,lane+1)
+            let paint=auto_seed(5401,id)/100
+            let m=fleet_model(id,paint)
+            assert back.home && plan.role==id%8/2 && m==fleet_model(back.id,paint)
+            if service_vehicle(id)!=0 || sill_tint(id,paint)!=0 {assert m.trim==.Standard}
+            if m.trim==.Taxi {
+                assert plan.role==0 && lane!=2 && lane!=4 && (m.kind==.Sedan || m.kind==.Utility)
+            }
+            if m.trim==.Shuttle {
+                assert plan.role<=1 && lane!=2 && lane!=4 && (m.kind==.Panel || m.kind==.Utility)
+            }
+            if m.trim==.Chilled || m.trim==.Container || m.trim==.Tanker {assert lane==2 || lane==4}
+            if lane==0 {
+                departures+=1
+                if m.trim==.Taxi {cabs+=1}
+            }
+            for k in 0u64..trims.len() {if m.trim==trims[k] {totals[k]+=1}}
+        }
+    }
+    for n in totals {assert n>=10}
+    assert cabs*100>departures*6 && cabs*100<departures*14
+}
+
+test "Cab roof colors stay distinct at noon and the night lamp is confined to the cabin" {
+    let seen=[0u32;8]
+    let ids=[100008i32,100009,100024,100041,100001,100065,100064,100096]
+    for i in 0u64..ids.len() {
+        let id=ids[i]
+        let paint=auto_seed(5401,id)/100
+        let m=fleet_model(id,paint)
+        assert m.trim==.Taxi && m.accent!=0
+        seen[i]=fleet_metal(m,car_roof(paint,256),-2,0,256)
+        for j in 0u64..i {assert seen[j]!=seen[i]}
+        let low=car_roof(paint,0)
+        let sign=fleet_metal(m,low,-2,0,0)
+        let glass=fleet_metal(m,low,16,0,0)
+        assert luma(sign)>luma(glass)+96 && luma(sign)<220
+        assert luma(fleet_metal(m,low,-2,18,0))<80
+    }
+}
+
+test "Every trim changes physical output after 5 by 7 glyph projection" {
+    let before=Vec.filled(1280*832,0x454658u32)
+    let after=Vec.filled(1280*832,0x454658u32)
+    let x=Vec.filled(2560*1664,0u32)
+    let y=Vec.filled(2560*1664,0u32)
+    let kx=Vec.filled(patch_cells(),0u64)
+    let ky=Vec.filled(patch_cells(),0u64)
+    let ids=trim_examples()
+    for i in 0u64..ids.len() {
+        let id=ids[i]
+        let paint=auto_seed(5401,id)/100
+        let model=fleet_model(id,paint)
+        let stock=fleet_chassis(id,paint)
+        let roof=car_roof(paint,256)
+        for heading in 0i32..8 {
+            let cx=120+heading*30
+            let cy=70+i.to_i32()*30
+            let dx=[16i32,13,9,4,0,-7,-12,-16][heading.to_u64()]
+            let dy=[0i32,9,13,15,16,14,11,0][heading.to_u64()]
+            for v in -6i32..=6 {
+                for u in -6i32..=6 {
+                    let a=((u*16-heading)*dx+(v*16-2*heading)*dy)/16
+                    let b=((v*16-2*heading)*dx-(u*16-heading)*dy)/16
+                    let coverage=fleet_coverage(model,a,b).to_u32()
+                    if coverage==0 {continue}
+                    let q=((cy+v)*1280+cx+u).to_u64()
+                    before[q]=twilight(fleet_metal(stock,roof,a,b,256),before[q],coverage)
+                    after[q]=twilight(fleet_metal(model,roof,a,b,256),after[q],coverage)
+                }
+            }
+        }
+    }
+    let _=convert(mut x,before,mut kx)
+    let _=convert(mut y,after,mut ky)
+    for i in 0u64..ids.len() {
+        let count=0i32
+        for heading in 0u64..8 {
+            let cx=240+heading*60
+            let cy=140+i*60
+            let peak=0i32
+            for row in cy-18..cy+19 {
+                for col in cx-20..cx+21 {
+                    let at=row*2560+col
+                    for sh in [0u32,8,16] {
+                        let a=((x[at]>>sh)&255).to_i32()
+                        let b=((y[at]>>sh)&255).to_i32()
+                        peak=std.num.max(peak,std.i32.abs(a-b))
+                    }
+                }
+            }
+            if peak>=5 {count+=1}
+        }
+        assert count==8
+    }
+}
