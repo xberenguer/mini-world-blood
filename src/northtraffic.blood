@@ -1,0 +1,212 @@
+namespace projector
+
+// Preserve the original Strip ticket epochs. An incoming car already
+// exists north of the old first knot before the reserved entry time.
+// At 384 slots/h even the last 108 s of travel fit in 13 spare slots.
+const NORTH_BOOK_AHEAD:i32=13
+
+// Native street_lane rounds travel independently for every segment.
+// Return full through time and the two segment clocks bordering row zero.
+@derive(Copy)
+struct BoulevardClock {duration:i32,first:i32,second:i32}
+fn boulevard_clocks(road:[i32],lane:i32)->BoulevardClock {
+    let pace=lane_pace(lane).to_f64()
+    let duration=0i32
+    let first=0i32
+    let second=0i32
+    for k in 1u64..(road.len()/3) {
+        let seconds=path_len(road,3*k-3)*1000.0/pace
+        let step=std.f64.round(seconds*1000.0).to_i32()
+        duration+=step
+        if k==1 {first=step}
+        if k==2 {second=step}
+    }
+    BoulevardClock{duration:duration,first:first,second:second}
+}
+
+// Projected OSM Las Vegas Boulevard South carriageways, tenths of a
+// source sample at 20-row intervals. Geometry © OpenStreetMap contributors.
+// https://www.openstreetmap.org/copyright
+fn boulevard_pose(road:[i32],lane:i32,at:i32,first:i32,second:i32)->RoadPoint {
+    let dir=if lane==0 {1.0} else {-1.0}
+    if at>=0 && (lane==1 || at>=first) {
+        if at<=first {return lane_point(road,0,at.to_f64()/first.to_f64(),dir,strip_car_offset(),0.0)}
+        return lane_point(road,3,(at-first).to_f64()/second.to_f64(),dir,strip_car_offset(),0.0)
+    }
+    let sb=[4929i32,4840,4765,4691,4608,4527,4445,4363,4281,4197,4113,4027,
+        3942,3861,3776,3687,3598,3520,3445,3371,3294,3215,3134]
+    let nb=[5000i32,4915,4841,4759,4678,4595,4513,4431,4350,4266,4182,4097,
+        4012,3927,3846,3765,3686,3604,3522,3437,3353,3269,3185]
+    let seam=lane_point(road,0,0.0,dir,strip_car_offset(),0.0)
+    let d= -at.to_f64()*lane_pace(lane).to_f64()/1000000.0
+    let native=if at>0 {lane_point(road,0,at.to_f64()/first.to_f64(),dir,strip_car_offset(),0.0)} else {seam}
+    if at>0 && native.y>=0.0 {return native}
+    let u=if at>0 { -native.y} else {std.f64.min(439.99,-seam.y+0.924*d)}
+    let k=(u/20.0).to_u64()
+    let x0=if lane==0 {sb[k]} else {nb[k]}
+    let x1=if lane==0 {sb[k+1]} else {nb[k+1]}
+    let slope=(x0-x1).to_f64()/200.0
+    let mapped=x0.to_f64()*0.1-(u-k.to_f64()*20.0)*slope
+    // The old illustration combines the two wider real carriageways.
+    // Ease the last 1–3 samples of lateral offset into its exact normal.
+    // The raised median starts at y=-1. Widen the SB trace outside
+    // the original plate, before its hidden knot at y=-7.4, so the
+    // approach stays on the pavement in both camera parities.
+    let straight=if at>0 {native.x} else {seam.x-(u+seam.y)*0.375}
+    let span=if lane==0 {9.0} else {28.0}
+    let q=std.f64.min(1.0,(if lane==0 {u} else {u+seam.y})/span)
+    let weight=q*q*(3.0-2.0*q)
+    let x=straight+(mapped-straight)*weight
+    let tangent=native.dx/native.dy
+    let tx=tangent+(slope-tangent)*weight+(straight-mapped)*6.0*q*(1.0-q)/span
+    let dy=dir/std.f64.sqrt(1.0+tx*tx)
+    RoadPoint{x:x,y: -u,dx:tx*dy,dy:dy}
+}
+
+// The north-side Sahara crosswalk uses the shared 96-second simulated
+// cycle. Walkers finish by 31 s. Allow 5 s before launching and at
+// least 13 s at the end to clear the intersection and crosswalk. These
+// timings are illustrative. No field timing plan or new green claims.
+fn boulevard_stop(ms:i64,arrival:i32,previous:i32,depth:i32)->SignalStop {
+    let ready=std.num.max(arrival,previous+1800)
+    let phase=north_walk_phase(0,ms+ready.to_i64())
+    let wait=if phase<36000 {36000-phase} else if phase>=83000 {132000-phase} else {0}
+    let release=ready+wait
+    let hold=release-arrival
+    if hold==0 {return SignalStop{crossing:arrival}}
+    let rank=if release==previous+1800 {std.num.min(24,depth+1)} else {0}
+    let reach=arrival-rank*5500000/lane_pace(1)
+    let ramp=std.num.min(1720,hold/2)
+    let launch=std.num.min(600,ramp)
+    let extra=if rank==0 {launch} else {0}
+    let lost=auto_ramp(-reach,ramp)-auto_ramp(-reach-hold-extra,launch)
+    let brake=pedal_light(reach,hold,extra,ramp,launch)
+    SignalStop{crossing:release+extra,rank:rank,lost:lost,brake:brake,hold:hold}
+}
+
+// A single curb indication for northbound through traffic, just
+// inside the east edge of the road. Walkers retain the sidewalk.
+fn boulevard_lamp(ms:i64)->u32 {
+    let phase=north_walk_phase(0,ms)
+    if phase>=36000 && phase<83000 {0x1fff98}
+    else if phase>=83000 && phase<87000 {0xff9a1a}
+    else {0xff2010}
+}
+
+// Half-source units. Mask the projected high-rise west of the Strip
+// including the part of its roof crossing the northbound carriageway.
+// Use the same silhouette in every exposure. No changes on row zero.
+fn boulevard_clear(x:i32,y:i32)->bool {
+    if y>=0 {return false}
+    if y< -526 || y> -412 {return true}
+    if y<= -460 {return x>816}
+    if y<= -422 {return x>812}
+    x>806
+}
+priv fn boulevard_car(mut out:[u32],mut tile:[u32],pan:Pan,point:RoadPoint,
+        trip:CarTrip,ms:i64,day:i32,brake:i32,fade:i32,mut marks:[u64]) {
+    let pos=point
+    pos.x-=pan.x.to_f64()*0.5
+    pos.y-=pan.y.to_f64()*0.5
+    if pos.x< -8.0 || pos.x>1287.0 || pos.y< -8.0 || pos.y>839.0 {return}
+    let left=std.f64.floor(pos.x).to_i32()-7
+    let top=std.f64.floor(pos.y).to_i32()-7
+    pos.x-=left.to_f64()
+    pos.y-=top.to_f64()
+    let x0=std.num.max(0,left)
+    let x1=std.num.min(1280,left+16)
+    let y0=std.num.max(0,top)
+    let y1=std.num.min(832,top+16)
+    for y in y0..y1 {
+        for x in x0..x1 {tile[((y-top)*1280+x-left).to_u64()]=out[(y*1280+x).to_u64()]}
+    }
+    street_car(mut tile,ms,day,trip,pos,brake,fade)
+    for y in y0..y1 {
+        let wy=pan.y+2*y
+        if wy>=0 {break}
+        for x in x0..x1 {
+            let a=tile[((y-top)*1280+x-left).to_u64()]
+            let k=(y*1280+x).to_u64()
+            if out[k]==a || !boulevard_clear(pan.x+2*x,wy) {continue}
+            out[k]=if wy== -1 {camera_half(a,out[k])} else {a}
+            let row=y.to_u64()
+            if row<marks.len() {marks[row]=marks[row]|(1u64<<(x.to_u64()/20))}
+        }
+    }
+}
+
+fn north_driving(mut view:[u32],pan:Pan,ms:i64,t:VegasTime,mut rows:[Reservation],mut marks:[u64]) {
+    if !pan.north || !pan.extended || pan.y>=0 || pan.y< -2530 || pan.x>1030 ||
+        view.len()!=1280*832 || rows.len()!=14*192 || ms<0 || party_closure(t) {return}
+    let day=std.num.clamp(t.daylight,0,256)
+    let visible=service_fade(ms,false)
+    if visible==0 {return}
+    let sx=349.0-pan.x.to_f64()*0.5
+    let sy= -375.0-pan.y.to_f64()*0.5
+    if sx>= -2.0 && sx<=1281.0 && sy>= -2.0 && sy<=833.0 {
+        moving_spot(mut view,sx,sy,2,boulevard_lamp(ms),(174-day/4)*visible/256)
+        region_mark(mut marks,sx.to_i32(),sy.to_i32(),3)
+    }
+    let road=strip_path()
+    let tile=[0u32;20480]
+    for lane in 0i32..2 {
+        let base=lane.to_u64()*192
+        let newest=driver_ticket(ms,lane)
+        // Fully northern cameras skip the native plate. Regenerate the
+        // same two booking batches only when their dispatch changes.
+        if rows[base].batch!=newest || rows[base].batch_hour!= -1 || (lane==0 && !rows[base].north) {
+            let probe=Vec.filled(0,0u32)
+            let log=TrafficHistory{}
+            let empty=Vec.filled(0,0u32)
+            street_batch(mut probe,ms,day,-1,road,lane,strip_car_offset(),mut log,mut rows,mut empty,true)
+        }
+        let clocks=boulevard_clocks(road,lane)
+        let duration=clocks.duration
+        let window=duration+152000+6*155000
+        let count=window/(3600000/lane_slots(lane))+2
+        let ahead=if lane==0 {NORTH_BOOK_AHEAD} else {0}
+        if newest<count.to_i64() || count+ahead>192 || rows[base].batch!=newest {continue}
+        let front=window+100000
+        let pedal=0i32
+        let gap=5350000/lane_pace(lane)
+        let last= -2000000i32
+        let depth=0i32
+        for slot in 0i32..(count+ahead) {
+            let ticket=newest-(count-1-slot).to_i64()
+            let k=base+(ticket%192).to_u64()
+            let trip=rows[k].trip
+            if rows[k].ticket!=ticket || trip.id==0 {continue}
+            let age=(ms-trip.start).to_i32()
+            let elapsed=age-rows[k].plan.delay
+            let brake=0i32
+            if age<rows[k].plan.clear {
+                let motion=replay_queue(rows[k].plan,age)
+                elapsed=motion.0
+                brake=motion.1
+            }
+            let branch=rows[k].plan.branch
+            if branch>=0 && elapsed-branch>=3500 {continue}
+            if lane==1 && branch<0 {
+                // 89.6 s from the first knot to the near-side line.
+                // Book only through cars. Never delay original trips.
+                let arrival=duration+89600+rows[k].plan.delay-age
+                let stop=boulevard_stop(ms,arrival,last,depth)
+                elapsed-=stop.lost
+                brake=std.num.max(brake,stop.brake)
+                last=stop.crossing
+                depth=stop.rank
+            }
+            let held=follow_gap(elapsed,brake,front-gap,pedal)
+            front=held.0
+            pedal=held.1
+            let at=if lane==0 {front} else {duration-front}
+            if at>4600 || at< -106000 || (lane==1 && branch>=0) {continue}
+            let pos=boulevard_pose(road,lane,at,clocks.first,clocks.second)
+            // Southbound enters below the protected crossing. Northbound
+            // clears it before fading short of the next pedestrian gate.
+            let end=if lane==0 {374.0} else {425.0}
+            let fade=std.num.clamp(((end+pos.y)*16.0).to_i32(),0,visible)
+            if fade>0 {boulevard_car(mut view,mut tile,pan,pos,trip,ms,day,pedal,fade,mut marks)}
+        }
+    }
+}

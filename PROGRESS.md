@@ -2,6 +2,12 @@
 
 ## 27 December 2026
 
+### Northbound to Sahara
+
+[Las Vegas Boulevard traffic](docs/NORTHTRAFFIC.md) keeps its body, driver, lane and clock across the map boundary. A northbound queue clears the Sahara crossing on the same simulated 96-second cycle as the pedestrians. The southbound lane enters below that crossing. The local timetable also drives [boarding and exits at Paris and Park MGM](docs/RIDERS.md).
+
+The combined build passed 560 Linux and 542 portable tests. All 81 cached redraws matched new projections, including the instant the last row of the original Strip leaves the screen. Replaying two Saturday Deuce trips in half-second increments showed three riders waiting at each stop. One rider left the bus at Paris and two at Park MGM. These are simulated passenger counts.
+
 ### A continuous camera to Downtown
 
 [North Strip and Downtown](docs/NORTH.md) now work with the vehicle variants, the southern road updates and native gesture timestamps. Western I-15 bridge openings use the same half-sample rounding as the map. On the northern extract, the eight-level parking structure at SAHARA keeps its parking facade and the Convention Center can preserve separate wall and roof colors. Rebuild the northern cache in an empty working directory to see those two survey changes.
