@@ -1,0 +1,129 @@
+namespace projector
+
+test "South road signal cycles and light tails agree with both full velocity ramps" {
+    let gate=SouthGate{metre:190,start:131000}
+    for now in [0i64,130999,131000,1798942500000] {
+        for ready in [-4000000i32,-144001,-144000,-1,0,1,60999,61000,143999,144000,2150000] {
+            let phase=south_phase(now+ready.to_i64(),gate)
+            let wait=if phase<SOUTH_GREEN {0i32} else {SOUTH_CYCLE-phase}
+            assert south_wait(now,gate,ready)==wait
+        }
+    }
+    let speed=13000i32
+    let gap=10700000/speed
+    for hold in [1i32,2,119,120,121,420,970,5199,6500,83000] {
+        let ramp=std.num.min(speed/5,hold/2)
+        let roll=std.num.min(speed/4,hold/2)
+        for rank in [0i32,1,5,23] {
+            let extra=if rank==0 {roll} else {0}
+            let end= -hold-extra-roll-120
+            for reach in [end-1,end,end+1,end+120,-hold-extra,-ramp,0,ramp-1,ramp,ramp+1] {
+                let arrival=reach+rank*gap
+                let ready=arrival+hold
+                let now=1440000i64+gate.start.to_i64()-ready.to_i64()
+                let prior=if rank==0 {SignalStop{crossing: -4000000}} else {
+                    SignalStop{crossing:ready-SOUTH_HEADWAY,rank:rank-1}
+                }
+                let s=south_release(now,gate,arrival,prior,ready,23,gap,speed)
+                assert s.crossing==ready+extra && s.rank==rank
+                assert s.lost==auto_ramp(-reach,ramp)-auto_ramp(-reach-hold-extra,roll)
+                assert s.brake==pedal_light(reach,hold,extra,ramp,roll)
+            }
+        }
+    }
+}
+
+test "South road lamp saturation and roof bounds match the original per-channel paint" {
+    for power in 0i32..512 {
+        for color in [0u32,0xffffff,0xd9ecff,0x492132,0xff1711,0x44ffad,0xffbf30] {
+            for base in [0u32,0x123456,0xfa9081,0xffffff,0xc2a3be42] {
+                assert south_beam(base,color,power)==plus_light(base,color,power)
+            }
+        }
+    }
+    let ids=fleet_examples()
+    for id in ids[..6] {
+        let m=fleet_model(id,auto_seed(5401,id)/100)
+        let offset=if m.kind==.Bike {10i32} else {15}
+        assert m.length_factor>=4 && m.width_factor>=4
+        for a in -110i32..=110 {
+            for b in -110i32..=110 {
+                let body=384-(a*a*(m.length_factor+1)+b*b*(m.width_factor+9))/8
+                if body>0 {assert (a-offset)*(a-offset)+b*b<1480 || (a+offset)*(a+offset)+b*b<1320}
+            }
+        }
+    }
+}
+
+test "South road segment culling leaves no car or halo on an exposed map edge" {
+    let view=Vec.filled(1280*832,0x172332u32)
+    let car=SouthCar{paint:835,brake:256}
+    let skipped=0i32
+    for id in 0i32..SOUTH_ROUTES {
+        let road=south_route(id)
+        for lane in 0i32..road.lanes {
+            let duration=south_duration(road.length,south_speed(road,lane))
+            let span=if road.stops>0 {(road.stops.to_i32()+2)*SOUTH_CYCLE} else {0}
+            assert duration+span+road.slot<SOUTH_EVENT_TAIL
+            let offset=south_offset(road,lane)
+            for knot in road.path[..road.size] {
+                assert std.f64.abs(knot.nx*offset)<3.5 && std.f64.abs(knot.ny*offset)<3.5
+            }
+            for pan in [south_pan(201,1),south_pan(202,1),south_pan(-197,2),south_pan(2761,1361),
+                    south_pan(3431,765),south_pan(PAN_EAST,PAN_SOUTH)] {
+                if !south_in_frame(road,pan) || south_cars_visible(road,pan) {continue}
+                skipped+=1
+                for metre in 0i32..road.length {
+                    let p=south_point(road,metre.to_f64(),offset)
+                    assert !south_auto(mut view,pan,p,car,0,256)
+                }
+            }
+        }
+    }
+    assert skipped>0
+}
+
+test "South road unlit samples clear the spare byte but hidden ones preserve it" {
+    let pan=south_pan(2760,1408)
+    let base=0xd7345689u32
+    let out=Vec.filled(1280*832,base)
+    let car=SouthCar{ticket:42}
+    for paint in 0i32..200 {
+        car.paint=paint
+        if daylight_package(paint)==0 && surface_profile(car).kind!=.Bike {break}
+    }
+    let light=fleet_lamps(surface_profile(car),car.paint,0,256,0)
+    assert light==(0,0)
+    let p=RoadPoint{x:1400.5,y:744.0,dx:1.0,dy:0.0}
+    // The sample at x=23 lies 40 sixteenths ahead of the car.
+    // Its lamp halo reaches the surface but the roof stops short.
+    let k=40u64*1280+23
+    assert south_auto(mut out,pan,p,car,256,256)
+    assert out[k]==(base&0xffffff) && out[k+2]==base
+    out[k]=base
+    let band=[SouthBand{a:SouthLip{x:256,d:1395*512},b:SouthLip{x:256,d:1407*512}}]
+    assert !south_car_pixels(mut out,pan,p,car,256,256,band)
+    assert out[k]==base
+}
+
+test "South road lane traversal matches random lookup at each bend and on both sides" {
+    for id in 0i32..SOUTH_ROUTES {
+        let road=south_route(id)
+        assert road.size>=2
+        for lane in 0i32..road.lanes {
+            let offset=south_offset(road,lane)
+            let segment=road.size-2
+            for j in 0u64..road.size {
+                let at=road.path[road.size-1-j].metre.to_f64()
+                for delta in [0.25f64,0.0,-0.25] {
+                    let metres=at+delta
+                    if metres<0.0 || metres>road.length.to_f64() {continue}
+                    let a=south_lane_point(road,metres,offset,mut segment)
+                    let b=south_point(road,metres,offset)
+                    assert a.x==b.x && a.y==b.y && a.dx==b.dx && a.dy==b.dy
+                }
+            }
+            assert segment==0
+        }
+    }
+}
