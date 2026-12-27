@@ -1,0 +1,103 @@
+namespace projector
+
+// West Mandalay Bay Road to the sidewalk along Allegiant Stadium Way.
+// Plan and timing sources, including the dated exceptions, are in
+// docs/HACIENDA.md. No closure is inferred from a concert listing.
+@derive(Copy)
+struct CrossingDay {
+    restriction:i32=0,entry:i32=0,depart:i32=0,capacity:i32=0
+    // Elapsed ms relative to the start and finish of the game.
+    age:i32=0,finish:i32=0,lead:i32=0
+}
+
+// Model the pedestrian restriction separately from the crowd. For the
+// college championship the bridge is closed on several non-game days.
+// Those dates are known to day precision only.
+fn hacienda_day(ms:i64,t:VegasTime)->CrossingDay {
+    let date=t.year*10000+t.month*100+t.day
+    let college=date>=20270118 && date<=20270127
+    let w=stadium_window(ms,t)
+    let h=CrossingDay{}
+    if college {h.restriction=256}
+    if w.slot.start==0 {return h}
+    let raiders=w.slot.paid>0 || w.date==20261227
+    if !raiders && w.date!=20261231 && w.date!=20270125 {return h}
+    // RTC reports on December 13 and 20. Use their rounded midpoint,
+    // 09:24 local, for the other afternoon home games. For the bowls
+    // use an estimated start at lot opening for the arrival wave.
+    let start=match w.date {
+        20261213=>571i32,20261220=>556,
+        _=>if raiders {564} else {w.slot.lots}
+    }
+    h.lead=(w.slot.start-start)*60000
+    h.age=w.age
+    h.finish=w.finish
+    h.entry=w.age+h.lead
+    h.depart=w.finish+840000
+    if !college {
+        let edge=std.num.min(h.entry,4200000-w.finish)
+        h.restriction=lamp_fade(edge,12500)
+    }
+    // Historical fixtures scale by paid attendance. Future fixtures
+    // use the normalized peak. This is a relative demand multiplier.
+    h.capacity=if w.slot.paid>0 {std.num.min(256,(w.slot.paid*256+32500)/65000)} else {256}
+    h
+}
+
+// A sampled guest stream. One marker stands for a group of visitors.
+// Each party takes the admission level at the instant it enters the
+// route. Do not drop a visitor midway as the queue at the curb empties.
+@derive(Copy)
+struct CrossingFlow {
+    departure:bool,trip:i32,step:i32,since:i32,rise:i32,fall:i32,end:i32,peak:i32
+}
+fn hacienda_flow(h:CrossingDay,departure:bool)->CrossingFlow {
+    // The two shoulders of a smoothstep enclose half their duration.
+    // Pick a ticket interval for about 525 visible groups per game at
+    // full demand, then thin tickets with a stable seed.
+    if departure {
+        // -14, +7, +19 and +54 minutes after the estimated finish.
+        return CrossingFlow{departure:true,trip:673000,step:4571,since:h.depart,
+            rise:1260000,fall:1980000,end:4080000,peak:h.capacity}
+    }
+    // From the start of the pedestrian wave, peak 84 to 52 minutes
+    // before kickoff, no new arrivals after two minutes of play.
+    let rise=std.num.max(1,h.lead-5040000)
+    let fall=rise+1920000
+    CrossingFlow{departure:false,trip:624000,step:(rise/2+3540000)/525,since:h.entry,
+        rise:rise,fall:fall,end:fall+3240000,peak:h.capacity}
+}
+fn hacienda_admit(flow:CrossingFlow,age:i32,seed:i32)->i32 {
+    if age<0 || age>=flow.trip || flow.peak==0 {return 0}
+    let when=flow.since-age
+    if when<=0 || when>=flow.end {return 0}
+    let up=lamp_fade(when,flow.rise)
+    let down=lamp_fade(flow.end-when,flow.end-flow.fall)
+    let demand=std.num.min(up,down)*flow.peak/256
+    let weight=lamp_fade(demand-seed%241,16)
+    weight*lamp_fade(std.num.min(age,flow.trip-age),17500)/256
+}
+
+// Match both day and night exposures along the sidewalk, turn, bridge
+// deck and approaches. Metadata in the high byte is already unpacked.
+@overflow(wrap)
+fn hacienda_registered(map:South)->bool {
+    if map.light.len()!=SOUTH_SIZE || map.dark.len()!=SOUTH_SIZE {return false}
+    let pins=[1189i32,1141,1190,1139,1190,1143,1193,1135,1197,1147,1198,1130,
+        1205,1125,1205,1153,1226,1110,1226,1111,1249,1096,1249,1098,
+        1272,1081,1272,1082,1276,1078,1284,1072,1299,1058]
+    let stamp=14695981039346656037u64
+    for j in 0u64..pins.len()/2 {
+        let i=(pins[2*j+1]*MAP_W+pins[2*j]-MAP_LEFT).to_u64()
+        let pair=map.light[i].to_u64()|(map.dark[i].to_u64()<<24)
+        stamp=(stamp^pair)*1099511628211
+    }
+    stamp==0x8234cbad023fef1a
+}
+
+fn hacienda_visible(map:South,pan:Pan,now:i64,t:VegasTime)->CrossingDay {
+    if !beyond_plate(pan) || pan.x>=2618 || pan.x+2560<=2362 || pan.y+1664<=2098 {return CrossingDay{}}
+    let h=hacienda_day(now,t)
+    if h.restriction==0 || !hacienda_registered(map) {return CrossingDay{}}
+    h
+}

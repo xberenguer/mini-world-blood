@@ -1,0 +1,160 @@
+namespace projector
+
+priv fn crossing_at(stamp:i64)->CrossingDay {
+    hacienda_day(stamp,vegas_date(stamp))
+}
+
+test "Hacienda restricts vehicle access on the dated games and keeps setup separate" {
+    // Two RTC reports, a modelled 09:24 and the Vegas Bowl lot opening.
+    for start in [1797183060000i64,1797786960000,1798392240000,1798734600000] {
+        assert crossing_at(start-1).restriction==0
+        assert crossing_at(start).entry==0
+        assert crossing_at(start+6250).restriction==128
+        assert crossing_at(start+12500).restriction==256
+    }
+    let game=1798405500000i64
+    let h=crossing_at(game)
+    assert h.age==0 && h.lead==221*60000 && h.finish== -185*60000 && h.capacity==256
+    assert crossing_at(game+255*60000-12500).restriction==256
+    assert crossing_at(game+255*60000).restriction==0
+    // A regular day, the three rugby fixtures, a concert and the same
+    // date a year later do not inherit an NFL pedestrian window.
+    for ms in [game-86400000,game+86400000,1803773700000,1810949400000,game+31536000000] {
+        assert crossing_at(ms).restriction==0
+    }
+    let start=1800259200000i64
+    let end=1801123200000i64
+    assert crossing_at(start-1).restriction==0 && crossing_at(end).restriction==0
+    for day in 0i64..10 {
+        let closed=crossing_at(start+day*86400000)
+        assert closed.restriction==256 && closed.capacity==0
+    }
+    let college=crossing_at(1800923400000)
+    assert college.age==0 && college.capacity==256 && college.lead==390*60000
+    assert crossing_at(end-1).restriction==256 && crossing_at(end-1).capacity==0
+}
+
+test "Hacienda maps both landings and the bend without cutting the last corner" {
+    let east=hacienda_point(-5.0,0.0)
+    let west=hacienda_point(500.0,0.0)
+    assert std.f64.abs(east.x-1299.3)<0.001 && std.f64.abs(east.y-1057.568)<0.001
+    assert std.f64.abs(west.x-1204.797)<0.001 && std.f64.abs(west.y-1153.16)<0.001
+    let a=hacienda_point(110.9,0.0)
+    let b=hacienda_point(277.4,0.0)
+    assert std.f64.abs(a.x-1272.169)<0.001 && std.f64.abs(b.y-1111.426)<0.001
+    for side in [-6.13f64,-1.86,0.0,1.86,6.13] {
+        let before=hacienda_point(0.0,side)
+        for i in 1i32..=4863 {
+            let here=hacienda_point(i.to_f64()*0.1,side)
+            let dx=here.x-before.x
+            let dy=here.y-before.y
+            let d2=dx*dx+dy*dy
+            assert d2>0.0001 && d2<0.0036 && dy>0.0
+            if i<4159 {assert dx<0.0}
+            if i>4324 {assert dx>0.0}
+            before=here
+        }
+    }
+}
+
+test "Hacienda samples the same arrivals over a whole crossing and spreads the exit wave" {
+    // Model admission at the start of each trip. In every replay the
+    // same ticket must still be present at the other end after the
+    // crowd has thinned. Each ticket represents a group of visitors.
+    for kickoff in [1789331100000i64,1791145500000,1792355100000,1792959900000,1794776700000,
+            1797195900000,1797801900000,1798405500000,1798749900000,1800923400000] {
+        let h=crossing_at(kickoff)
+        assert h.age==0 && h.restriction==256 && h.capacity>=245 && h.capacity<=256
+        for dir in [false,true] {
+            let flow=hacienda_flow(h,dir)
+            let origin=kickoff-flow.since.to_i64()
+            let step=flow.step.to_i64()
+            let trip=flow.trip.to_i64()
+            assert trip>=600000 && trip<=900000
+            assert step>=4150 && dir==(step<6000)
+            let total=0i32
+            let previous=0i64
+            for k in origin/step-1..=(origin+flow.end.to_i64())/step+1 {
+                let seed=auto_seed(k,if dir {956} else {962})
+                let start=k*step+(seed%421-210).to_i64()
+                flow.since=(start+20000-origin).to_i32()
+                let early=hacienda_group(flow,start+20000,k)
+                flow.since=(start+trip-20000-origin).to_i32()
+                let late=hacienda_group(flow,start+trip-20000,k)
+                assert early.power==late.power
+                assert hacienda_group(flow,start+trip,k).power==0
+                assert hacienda_group(flow,start-1,k).power==0
+                if early.power==0 {continue}
+                assert early.seed==late.seed && early.age==20000 && late.age==flow.trip-20000
+                assert dir==(early.at.y>late.at.y)
+                assert start>=origin && start<origin+flow.end.to_i64()
+                assert start-previous>=step-420
+                previous=start
+                total+=early.power
+            }
+            assert total>460*256 && total<560*256
+            assert previous+trip<kickoff+4200000-h.finish.to_i64()
+        }
+    }
+}
+
+test "Hacienda skips missing surveys and marks every changed foreground cell on clipped cameras" {
+    let now=1798405500000i64+200*60000
+    let t=vegas_date(now)
+    let h=crossing_at(now)
+    let empty=no_extension()
+    assert !hacienda_registered(empty)
+    assert hacienda_visible(empty,south_pan(1360,1060),now,t).restriction==0
+    assert hacienda_visible(empty,south_pan(0,0),now,t).restriction==0
+    let ink=Vec.filled(2560*1664,0x464749u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let clock=DistrictClock{now:now,phase:now}
+    for pan in [south_pan(1360,1060),south_pan(2499,550),south_pan(-70,560),south_pan(3011,1150)] {
+        for key in mut keys {key=0}
+        tiles=0
+        hacienda_draw(mut ink,mut keys,mut tiles,pan,h,t.daylight,clock,MotionJoin{outgoing:now-66000,weight:100})
+        let count=0u64
+        for k in 0u64..ink.len() {
+            if ink[k]==0x464749 {continue}
+            let x=k%2560
+            let y=k/2560
+            let col=x/5
+            let row=(y+1)/7
+            assert damaged(keys,(row/17)*16+col/32)
+            assert keys[patch_rows()+row]&(1u64<<(col/8))!=0
+            assert keys[damage_cells()+row]&(1u64<<(col/8))!=0
+            assert tiles&(1u64<<(8*(row/34)+col/64))!=0
+            count+=1
+            ink[k]=0x464749
+        }
+        if pan.x==3011 {assert count==0 && tiles==0} else {assert count>30}
+    }
+}
+
+test "Hacienda preserves the outgoing walk on release and returns to the dial time" {
+    let now=1798405500000i64-64*60000
+    let then=now-51247
+    let h=crossing_at(now)
+    let p=south_pan(1360,1060)
+    let ink=Vec.filled(2560*1664,0x464749u32)
+    let saved=Vec.filled(ink.len(),0x464749u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let clock=DistrictClock{now:now,phase:now}
+    hacienda_draw(mut ink,mut keys,mut tiles,p,h,256,clock,MotionJoin{outgoing:then,weight:256})
+    hacienda_draw(mut saved,mut keys,mut tiles,p,h,256,DistrictClock{now:now,phase:then},MotionJoin{})
+    for k in 0u64..ink.len() {
+        assert saved[k]==ink[k]
+        ink[k]=0x464749
+    }
+    hacienda_draw(mut ink,mut keys,mut tiles,p,h,256,clock,MotionJoin{outgoing:then})
+    let changes=0i32
+    for k in 0u64..ink.len() {
+        if ink[k]!=saved[k] {changes+=1}
+        saved[k]=0x464749
+    }
+    assert changes>100
+    hacienda_draw(mut saved,mut keys,mut tiles,p,h,256,clock,MotionJoin{})
+    for k in 0u64..ink.len() {assert saved[k]==ink[k]}
+}
