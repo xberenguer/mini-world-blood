@@ -1,0 +1,101 @@
+namespace projector
+
+// Public Reynolds Hall and Myron's listings, local minutes. Double
+// bills keep both clocks. Never carry a performance to another date.
+@derive(Copy,Eq)
+struct SymphonyBills {first:i32=0,second:i32=0,span:i32=0}
+
+fn symphony_bills(date:i32,club:bool)->SymphonyBills {
+    if club {
+        // Round the midpoint of the operator's 75–90 minute range.
+        return match date {
+            20270108|20270113|20270115|20270125|20270126|20270129|20270130=>
+                SymphonyBills{first:1140,span:83},
+            20270109|20270116|20270123=>SymphonyBills{first:1020,second:1200,span:83},
+            20270117=>SymphonyBills{first:1080,span:83},
+            _=>SymphonyBills{}
+        }
+    }
+    // Running times include intermissions. Five Philharmonic dates
+    // without a published duration use the estimates below.
+    match date {
+        20261227=>SymphonyBills{first:840,span:120},
+        20270116=>SymphonyBills{first:1170,span:100},
+        20270213|20270313|20270522=>SymphonyBills{first:1170,span:110},
+        20270402|20270403=>SymphonyBills{first:1170,span:145},
+        20270119|20270120|20270121|20270122=>SymphonyBills{first:1170,span:145},
+        20270123|20270124=>SymphonyBills{first:840,second:1170,span:145},
+        20270302|20270303|20270304|20270305|20270511|20270512|20270513|20270514=>
+            SymphonyBills{first:1170,span:150},
+        20270306|20270307|20270515|20270516=>SymphonyBills{first:840,second:1170,span:150},
+        20270608|20270609|20270610|20270611=>SymphonyBills{first:1170,span:100},
+        20270612|20270613=>SymphonyBills{first:840,second:1170,span:100},
+        _=>SymphonyBills{}
+    }
+}
+
+@derive(Copy,Eq)
+struct SymphonyGate {
+    light:i32=0,arrival:i32=0,departure:i32=0,curb:i32=0,cart:i32=0
+}
+
+priv fn symphony_peak(age:i32,early:i32,peak:i32,late:i32)->i32 {
+    if age<peak {lamp_fade(age-early,peak-early)} else {lamp_fade(late-age,late-peak)}
+}
+
+fn symphony_gate(bills:SymphonyBills,now:i32,wet:i32)->SymphonyGate {
+    let g=SymphonyGate{}
+    for start in [bills.first,bills.second] {
+        if start==0 {continue}
+        let age=now-60*start
+        let end=age-60*bills.span
+        if age< -7200 || end>=3000 {continue}
+        // Parking and box office at two hours. The event rate remains
+        // available for new arrivals until 15 minutes after curtain.
+        let arriving=symphony_peak(age,-7200,-1710,900)
+        let leaving=symphony_peak(end,-300,420,2580)
+        let light=std.num.min(lamp_fade(age+7200,2700),lamp_fade(3000-end,2100))
+        let flow=std.num.max(arriving,leaving)
+        let walk=256-wet/4
+        let hires=symphony_peak(age,-3900,-960,360)
+        let pickups=symphony_peak(end,-400,690,2040)
+        g.light=std.num.max(g.light,light)
+        g.arrival=std.num.max(g.arrival,arriving*walk/256)
+        g.departure=std.num.max(g.departure,leaving*walk/256)
+        g.curb=std.num.max(g.curb,std.num.max(hires,pickups))
+        g.cart=std.num.max(g.cart,std.num.min(256,flow*(256+wet/3)/256))
+    }
+    g
+}
+
+// The City publishes service windows. The relative spacing follows an
+// older timetable which ended June 30, 2025. These are modelled calls.
+fn symphony_loop(t:VegasTime,ms:i64)->i32 {
+    let evening=t.weekday==5 || t.weekday==6
+    let open=if evening {15i32} else {11}
+    if t.hour<open || t.hour>=open+7 {return 900000}
+    let minutes=(t.hour-open)*60+t.minute
+    let elapsed=minutes*60000+t.second*1000+((ms%1000+1000)%1000).to_i32()
+    let closest=900000i32
+    for offset in [4i32,21,39,55,72,101,117,134,152,168,185,203,
+            219,236,265,281,298,316,332,349,367,383,400,418] {
+        let age=elapsed-offset*60000
+        if std.i32.abs(age)<std.i32.abs(closest) {closest=age}
+    }
+    closest
+}
+
+@derive(Copy,Eq)
+struct SymphonyDay {
+    hall:SymphonyGate=SymphonyGate{},club:SymphonyGate=SymphonyGate{},loop_age:i32=900000
+}
+
+fn symphony_day(t:VegasTime,clock:DistrictClock)->SymphonyDay {
+    let date=t.year*10000+t.month*100+t.day
+    let time=3600*t.hour+60*t.minute+t.second
+    let rain=if clock.sky.interpolated {std.num.clamp(clock.sky.wet,0,256)}
+        else if clock.sky.rain {256i32} else {0}
+    SymphonyDay{hall:symphony_gate(symphony_bills(date,false),time,rain),
+        club:symphony_gate(symphony_bills(date,true),time,rain),
+        loop_age:symphony_loop(t,clock.now)}
+}

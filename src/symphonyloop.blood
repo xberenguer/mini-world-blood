@@ -1,0 +1,101 @@
+namespace projector
+
+@derive(Copy)
+struct SymphonyStop {
+    at:SymphonyPoint=SymphonyPoint{},alpha:i32=0,doors:i32=0
+}
+
+// A northbound shuttle on Promenade Place, ways 1426509227 and
+// 1426509228. Use the mapped 2026 platform, not a retired stop on
+// Grand Central. Approach and withdrawal stop short of both crossings.
+fn symphony_stop(age:i32)->SymphonyStop {
+    if age<= -22000 || age>=30000 {return SymphonyStop{}}
+    let position=32.2f64
+    if age<0 {
+        let left= -age.to_f64()/1000.0
+        let d=if left<9.0 {left*left/18.0} else {left-4.5}
+        position-=d*112.2/17.5
+    } else if age>20000 {
+        let t=(age-20000).to_f64()/1000.0
+        position+=if t<5.0 {0.42*t*t} else {4.2*(t-2.5)}
+    }
+    let transfer=std.num.min(lamp_fade(age+6500,6000),lamp_fade(26500-age,6000))
+    let open=std.num.min(lamp_fade(age-300,1000),lamp_fade(19500-age,1200))
+    let alpha=std.num.min(lamp_fade(age+22000,2200),lamp_fade(30000-age,2500))
+    let curb= -88.6+0.004*(position+5.0)+0.8*transfer.to_f64()/256.0
+    SymphonyStop{at:SymphonyPoint{u:curb,v:position},alpha:alpha,doors:open}
+}
+
+fn symphony_offset(q:SymphonyPoint,along:f64,right:f64,h:f64)->MapPin {
+    symphony_pin(q.u+q.du*along+q.dv*right,q.v+q.dv*along-q.du*right,h)
+}
+
+priv fn symphony_bus_body(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SymphonySite,
+        p:Pan,bus:SymphonyStop) {
+    let a=bus.alpha
+    if a==0 {return}
+    let q=bus.at
+    for i in -3i32..4 {
+        let d=i.to_f64()
+        let stripe=if i==3 {0xeb9a35u32} else if i== -3 {0xd73c36} else {0x1d5460}
+        symphony_tap(mut pix,mut keys,mut tiles,site,p,symphony_offset(q,d,0.0,0.0),0x191422,a)
+        symphony_tap(mut pix,mut keys,mut tiles,site,p,symphony_offset(q,d,1.0,1.2),stripe,a)
+    }
+    for i in -3i32..4 {
+        let roof=if i== -1 || i==0 {0xabbfc0u32} else {0xfff0d4}
+        symphony_tap(mut pix,mut keys,mut tiles,site,p,symphony_offset(q,i.to_f64(),0.0,2.8),roof,a)
+    }
+    symphony_tap(mut pix,mut keys,mut tiles,site,p,symphony_offset(q,3.5,0.0,0.8),0xffedba,a)
+    symphony_tap(mut pix,mut keys,mut tiles,site,p,symphony_offset(q,-3.5,0.0,0.8),0xd02936,a)
+    symphony_tap(mut pix,mut keys,mut tiles,site,p,symphony_offset(q,1.7,1.1,1.3),0xffc772,bus.doors)
+}
+
+priv fn symphony_board(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SymphonySite,
+        p:Pan,age:i32,extra:i32) {
+    if age< -232000 || age>=18600 {return}
+    for j in 0i32..4 {
+        let a=if j<2 {256i32} else {lamp_fade(extra-(j-2)*105,106)}
+        let walk=age+232000-j*53000
+        let boarding=age-8100-j*2000
+        a=a*lamp_fade(walk,3100)/256*lamp_fade(4300-boarding,1400)/256
+        if a==0 {continue}
+        let v=33.9-j.to_f64()*1.9
+        let along=std.f64.clamp(walk.to_f64()/21300.0,0.0,1.0)
+        let through=std.f64.clamp(boarding.to_f64()/4200.0,0.0,1.0)
+        let curb=if j%2==0 {-22.0f64} else {23.0}
+        let q=SymphonyPoint{u: -82.1-2.3*along-2.0*through,
+            v:v+curb*(1.0-along)+(33.9-v)*through}
+        symphony_guest(mut pix,mut keys,mut tiles,site,p,q,j+10,false,a)
+    }
+}
+
+priv fn symphony_alight(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SymphonySite,
+        p:Pan,age:i32,extra:i32) {
+    let path=site.paths[5]
+    if age<1500 || age>path.time+11000 {return}
+    for i in 0i32..3 {
+        let elapsed=age-1500-2100*i
+        let weight=if i==0 {256i32} else {lamp_fade(extra-(i-1)*92,112)}
+        let end=if i==0 {29000i32} else {path.time+2300}
+        let a=weight*lamp_fade(elapsed,600)/256*lamp_fade(end-elapsed,3600)/256
+        if a==0 {continue}
+        let q=symphony_position(path,elapsed-2300)
+        let k=lamp_fade(2300-elapsed,2300).to_f64()/256.0
+        q.u-=k*2.0
+        q.v+=k*1.8
+        symphony_guest(mut pix,mut keys,mut tiles,site,p,q,i+4,false,a)
+    }
+}
+
+// Timetable, dwell, boarding and exit all use the selected clock.
+// A dial jump cannot separate a boarding group from its own shuttle.
+fn symphony_platform(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SymphonySite,
+        p:Pan,day:SymphonyDay) {
+    let age=day.loop_age
+    if age< -232000 || age>=98000 {return}
+    symphony_bus_body(mut pix,mut keys,mut tiles,site,p,symphony_stop(age))
+    let inbound=std.num.max(day.hall.arrival,day.club.arrival/2)
+    let outbound=std.num.max(day.hall.departure,day.club.departure/2)
+    symphony_board(mut pix,mut keys,mut tiles,site,p,age,outbound)
+    symphony_alight(mut pix,mut keys,mut tiles,site,p,age,inbound)
+}
