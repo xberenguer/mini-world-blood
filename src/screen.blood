@@ -34,21 +34,26 @@ fn density(l:i32)->i32{
 @inline
 @overflow(wrap)
 fn choose(ul:i32,ur:i32,dl:i32,dr:i32,mid:i32,level:i32)->i32{
-    let x=ur+dr-ul-dl
+    let upper=ur-ul
+    let lower=dr-dl
+    let x=upper+lower
     let y=dl+dr-ul-ur
-    let cross=ul+dr-dl-ur
+    let cross=lower-upper
     let ax=if x>0 {x} else {-x}
     let ay=if y>0 {y} else {-y}
-    if cross>60 && cross>ax && cross>ay {return 92}
-    if cross< -60 && -cross>ax && -cross>ay {return 47}
-    if ax+ay>78 {
-        if ax>ay*2 {return if x>0 {93} else {91}}
-        if ay>ax*2 {return if y>0 {95} else {94}}
-        return if (x>0)==(y>0) {47} else {92}
-    }
-    if mid>level+38 {return 42}
-    if mid+38<level {return 79}
-    density(level)
+    let ac=if cross>0 {cross} else {-cross}
+    // Choose the direction and the tone independently. A dominant
+    // diagonal wins first, followed by the edge and center contrasts.
+    let threshold=std.num.max(60,std.num.max(ax,ay))
+    let diagonal=if (x>0)==(y>0) {47i32} else {92}
+    let h=if x>0 {93i32} else {91}
+    let v=if y>0 {95i32} else {94}
+    let edge=if ax>ay*2 {h} else if ay>ax*2 {v} else {diagonal}
+    let tone=density(level)
+    let center=if mid>level+38 {42} else if mid+38<level {79} else {tone}
+    let stroke=if ax+ay>78 {edge} else {center}
+    let corner=if cross>0 {92i32} else {47}
+    if ac>threshold {corner} else {stroke}
 }
 // Each source sample covers two physical pixels along each axis. A five
 // pixel-wide character therefore overlaps three source columns, either
@@ -59,19 +64,41 @@ fn wide(pixel:u32)->u64 {
     let c=pixel.to_u64()
     (c&0xff00ff)|((c&0xff00)<<24)
 }
-// Interior cells have one short edge. The outermost cells have three
-// equal rows, with b and c pointing at the same middle sample.
-fn band(a:u32,b:u32,c:u32,d:u32,top:u64,bottom:u64)->u64{
+// The packed B, R, G bytes sit at bits 0, 16, 32. Multiplying by
+// 183 + 54*2^16 + 19*2^32 gives 19B + 54R + 183G in the third
+// 16-bit lane. Each lower lane sums to at most
+// 255*(183+54), so no carry reaches the 16-bit dot product at bit
+// 32. The high byte is luma. Products above bit 63 are discarded.
+@inline
+@overflow(wrap)
+fn wide_luma(c:u64)->i32 {
+    ((c*0x0013003600b7u64>>40)&255).to_i32()
+}
+fn half_channels(sum:u64)->u64 {
+    (sum>>1)&0xff00ff00ff
+}
+// Return the weighted area and two channel averages. The outer
+// columns pair the upper and lower rows separately. The center pairs
+// the two outside rows and the two inside rows to keep both original
+// rounding steps. At cropped edges b and c are the same sample.
+// The largest intermediate channel is 8*255, well below 2^16.
+@inline
+@overflow(wrap)
+fn sample_band(a:u32,b:u32,c:u32,d:u32,top:u64,bottom:u64,middle:bool)->(u64,u64,u64) {
     let first=wide(a)
     let center=wide(b)
+    let other=wide(c)
     let last=wide(d)
+    let p=first+(if middle {last} else {center})
+    let q=other+(if middle {center} else {last})
     let short=if top==1 {first} else if bottom==1 {last} else {center*2}
-    (first+center+wide(c)+last)*2-short
+    ((p+q)*2-short,half_channels(p),half_channels(q))
 }
 // For a rounded numerator n <= 255*d+floor(d/2), floor(n/d) equals
 // (n*ceil(2^18/d))>>18. The excess in n*gain*d over n*2^18 is
 // <= 7665*26 for d=30 and <= 8942*6 for d=35, both below 2^18.
 // The green and blue products fit independently in 32 bits.
+@overflow(wrap)
 fn area(l:u64,m:u64,r:u64,even:bool,divisor:u64)->u32{
     let gain=if divisor==30 {8739u64} else {7490}
     let bias=if divisor==30 {0x000f000f000fu64} else {0x001100110011u64}
@@ -96,7 +123,7 @@ fn colours(base:u32,mask:u64)->(u32,u32) {
     let area=coverage(mask)
     let field=35-area
     let boost=std.num.min(256*255/maxc-256,165-3*area)
-    let dim=std.num.clamp((boost*area+field/2)/field,48,132)
+    let dim=std.num.min(132,std.num.max(48,(boost*area+field/2)/field))
     (ink_tone(base,(256+boost).to_u32()),ink_tone(base,(256-dim).to_u32()))
 }
 // The top cell loses its first scanline and the bottom cell its last.
@@ -106,11 +133,12 @@ fn ink_cell(mut out:[u32],start:u64,rows:i32,ink:u64,fg:u32,bg:u32) {
     let at=start
     let bits=ink
     for j in 0i32..rows {
-        out[at+4]=if bits&16!=0 {fg} else {bg}
-        out[at+3]=if bits&8!=0 {fg} else {bg}
-        out[at+2]=if bits&4!=0 {fg} else {bg}
-        out[at+1]=if bits&2!=0 {fg} else {bg}
-        out[at]=if bits&1!=0 {fg} else {bg}
+        let row=bits.to_u32()
+        out[at+4]=if row&16!=0 {fg} else {bg}
+        out[at+3]=if row&8!=0 {fg} else {bg}
+        out[at+2]=if row&4!=0 {fg} else {bg}
+        out[at+1]=if row&2!=0 {fg} else {bg}
+        out[at]=if row&1!=0 {fg} else {bg}
         at=at+2560
         bits=bits>>5
     }
@@ -151,23 +179,23 @@ fn project_rows(mut out:[u32],src:[u32],mut prev:[u64],mut tiles:u64,rows:[u64])
             let block=std.u64.trailing_zeros(row_bits).to_i32()
             row_bits=row_bits&(row_bits-1)
             let before=count
-            for x in block*8..block*8+8 {
-                let offset=(x*5/2).to_u64()
-                let s=a+offset
-                let m=b+offset
-                let n=c+offset
-                let e=d+offset
-                let ul=avg(src[s],src[m])&0xffffff
-                let ur=avg(src[s+2],src[m+2])&0xffffff
-                let dl=avg(src[e],src[n])&0xffffff
-                let dr=avg(src[e+2],src[n+2])&0xffffff
-                let center=avg(avg(src[s+1],src[e+1]),avg(src[m+1],src[n+1]))&0xffffff
-                let l=band(src[s],src[m],src[n],src[e],first,last)
-                let middle=band(src[s+1],src[m+1],src[n+1],src[e+1],first,last)
-                let r=band(src[s+2],src[m+2],src[n+2],src[e+2],first,last)
-                let base=area(l,middle,r,x%2==0,divisor)
-                let level=luma(base)
-                let ch=choose(luma(ul),luma(ur),luma(dl),luma(dr),luma(center),level)
+            // Each eight-cell group spans exactly twenty samples. Slice
+            // once per source row so every access stays within its group.
+            let at=(block*20).to_u64()
+            let s=src[a+at..a+at+20]
+            let m=src[b+at..b+at+20]
+            let n=src[c+at..c+at+20]
+            let e=src[d+at..d+at+20]
+            for cell in 0i32..8 {
+                let x=block*8+cell
+                let i=(cell*5/2).to_u64()
+                let l=sample_band(s[i],m[i],n[i],e[i],first,last,false)
+                let middle=sample_band(s[i+1],m[i+1],n[i+1],e[i+1],first,last,true)
+                let r=sample_band(s[i+2],m[i+2],n[i+2],e[i+2],first,last,false)
+                let base=area(l.0,middle.0,r.0,x%2==0,divisor)
+                let center=half_channels(middle.1+middle.2)
+                let ch=choose(wide_luma(l.1),wide_luma(r.1),wide_luma(l.2),wide_luma(r.2),
+                    wide_luma(center),wide_luma(wide(base)))
                 let k=(y*512+x).to_u64()
                 let key=((ch.to_u64()<<24)|base.to_u64())+1
                 if prev[k]==key {continue}
