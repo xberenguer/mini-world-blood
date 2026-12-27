@@ -6,14 +6,14 @@ fn air_fixture(x:f64,y:f64)->Plane {
     let origin=air_xy(p)
     let xx=x-origin.0
     let yy=y-origin.1
-    p.lon=p.lon+(0.187*xx-0.257*yy)/(0.098059*90000.0)
-    p.lat=p.lat-(0.180*xx+0.277*yy)/(0.098059*111000.0)
+    p.lon=p.lon+(0.195327*xx-0.267761*yy)/(0.104025233969*90000.0)
+    p.lat=p.lat-(0.186376*xx+0.277079*yy)/(0.104025233969*111000.0)
     p
 }
 
 test "A flight over either margin appears on its real side of the selected camera" {
-    let west=Plane{lat:36.1287514496,lon: -115.1908461611,feet:4500.0,speed:160.0,opacity:256}
-    let east=Plane{lat:36.1059631834,lon: -115.1616476401,feet:4500.0,speed:160.0,opacity:256}
+    let west=Plane{lat:36.12891574756,lon: -115.19058276776,feet:4500.0,speed:160.0,opacity:256}
+    let east=Plane{lat:36.10667355869,lon: -115.16183326837,feet:4500.0,speed:160.0,opacity:256}
     let map=Vec.filled(1280*832,0u32)
     assert airborne(mut map,[west,east],2,100,0)==0
     assert aircraft_in_view(mut map,[west,east],2,100,0,-198,0)==1
@@ -98,12 +98,80 @@ test "Aircraft silhouette changes smoothly through old speed and altitude bounda
     assert std.f64.abs(previous-0.76)<0.00001
 }
 
-test "KLAS stays outside the art even at the eastern camera stop" {
+test "KLAS is outside City 1 and appears at the registered half-sample airport camera" {
     let p=Plane{lat:36.080043889,lon: -115.152234722,feet:2181.0,speed:160.0,opacity:256}
     let q=air_xy(p)
-    assert q.0>2301.0 && q.0<2303.0 && q.1>877.0 && q.1<879.0
+    assert std.f64.abs(q.0-2358.833)<0.001 && std.f64.abs(q.1-909.393)<0.001
     let map=Vec.filled(1280*832,0u32)
     assert aircraft_in_view(mut map,[p],1,100,0,200,0)==0
+    for c in map {assert c==0}
+    // The desktop landmark is expressed in display pixels. The source
+    // centre is (643.833, 526.893) after the 1715 by 382.5 sample shift.
+    assert aircraft_in_view(mut map,[p],1,100,0,3430,765)==1
+    assert map[527u64*1280+644]!=0
+    p.speed=14.0
+    assert aircraft_in_view(mut map,[p],1,100,0,3430,765)==0
+    p.speed=160.0
+    p.feet=2069.0
+    assert aircraft_in_view(mut map,[p],1,100,0,3430,765)==0
+}
+
+test "A flight crosses the southeast artwork corner at half-pixel camera offsets" {
+    let map=Vec.filled(1280*832,0u32)
+    let p=air_fixture(1380.0,832.0)
+    assert aircraft_in_view(mut map,[p],1,100,0,200,0)==0
+    // One physical pixel on each axis brings the projected centre inside.
+    let fresh=Vec.filled(1280*832,0u32)
+    assert aircraft_in_view(mut fresh,[p],1,100,0,201,1)==1
+    assert fresh[832u64*1280-1]!=0 && fresh[0]==0
+    let same=Vec.filled(1280*832,0u32)
+    assert aircraft_in_view(mut same,[p],1,100,0,1480,832)==1
+    assert same[416u64*1280+640]!=0
+}
+
+test "The same compressed altitude follows both sides of the Tropicana and airport joins" {
+    let controls=[
+        36.1146811f64,-115.1728808,815.0,505.0,
+        36.1008668,-115.1729582,1223.0,806.0,
+        36.0936037,-115.1729117,1440.0,962.0,
+        36.080043889,-115.152234722,2358.83,909.39
+    ]
+    for k in 0u64..4 {
+        let i=4*k
+        let p=Plane{lat:controls[i],lon:controls[i+1],feet:2181.0}
+        let a=air_xy(p)
+        assert std.f64.abs(a.0-controls[i+2])<0.6 && std.f64.abs(a.1-controls[i+3])<0.6
+        p.feet=2070.0
+        let low=air_xy(p)
+        assert low.0==a.0 && low.1==a.1
+        p.feet=4281.0
+        let b=air_xy(p)
+        assert a.0==b.0 && std.f64.abs(a.1-b.1-41.0)<0.000001
+        p.feet=65000.0
+        let c=air_xy(p)
+        assert a.0==c.0 && c.1<b.1 && c.1>a.1-82.0
+    }
+}
+
+test "Forward and starboard track the actual projected direction inside the cached aircraft guard" {
+    let p=Plane{lat:36.080043889,lon: -115.152234722,feet:4200.0}
+    let a=air_xy(p)
+    for degree in 0i32..361 {
+        let track=degree.to_f64()
+        let hd=track*std.f64.PI/180.0
+        let axes=air_axes(track)
+        let right=air_axes(track+90.0)
+        let q=p
+        q.lon=q.lon+std.f64.sin(hd)*25.0/90000.0
+        q.lat=q.lat+std.f64.cos(hd)*25.0/111000.0
+        let b=air_xy(q)
+        assert std.f64.abs(b.0-a.0-axes.u*0.3284*25.0)<0.000001
+        assert std.f64.abs(b.1-a.1-axes.v*0.3284*25.0)<0.000001
+        assert std.f64.abs(right.u-axes.right_x)<0.000001
+        assert std.f64.abs(right.v-axes.right_y)<0.000001
+        assert axes.u*axes.right_y-axes.v*axes.right_x>0.0
+        assert axes.u*axes.u+axes.v*axes.v<1.182*1.182
+    }
 }
 
 test "Camera wings carry a fresh flight through ASCII projection and stale frames clear it" {

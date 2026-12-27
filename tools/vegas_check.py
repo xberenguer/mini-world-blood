@@ -16,7 +16,7 @@ import tempfile
 # The source mixes pure declarations with the Linux
 # host in these files. Select whole declarations in a throwaway package.
 # Anchors deliberately fail on layout changes rather than changing the repo.
-OMIT = {"back", "main", "pacing", "review", "onepic", "sweep", "mac", "macimage", "macwindow"}
+OMIT = {"back", "main", "pacing", "review", "onepic", "sweep", "mac", "macimage", "macwindow", "macmenu"}
 REMOVE = {
     "camera": [("extern service Film", "fn edge_side("),
                ("fn panorama(", "fn panel("), ("fn footage(", "test ")],

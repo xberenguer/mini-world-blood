@@ -1,0 +1,39 @@
+# Southern Strip and airport map
+
+## Build a local map
+
+The [City 1 wallpaper](https://themini.world/wallpapers/#las_vegas) covers the original 1479 × 832 area. Keep the original source image and its two prepared PNGs local. The surrounding area uses [OpenStreetMap data](https://www.openstreetmap.org/copyright) © OpenStreetMap contributors, available under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The [Geofabrik Nevada download](https://download.geofabrik.de/north-america/us/nevada.html) supplies geometry. The Blood program draws its own roads, structures and lighting. It does not fetch map tiles or copy other wallpapers.
+
+Prepare the original Strip as described in [the README](README.md), then run these commands in the same directory.
+
+```sh
+curl -fLO https://download.geofabrik.de/north-america/us/nevada-latest.osm.pbf
+./projector --south-prepare
+./projector --south-check
+./projector --city
+```
+
+The first command downloads the public extract. Preparation is offline. [The reader](src/osm.blood) expects the sorted, zlib-compressed DenseNodes and Ways in the standard Geofabrik extract. It keeps only a local spatial index and the tags needed for drawing. The relation section confirms the end of the way stream. The renderer omits relations, underground roads and incomplete ways. The input limit is 256 MiB. The output is a local, versioned `south.bin` with two exposures and a checksum. The viewer reads this cache and the two original PNGs. It does not need the PBF at runtime. Without a valid cache, the original pan range applies.
+
+The importer checks for roads across the east and south joins, southern buildings, a road near Mandalay Bay, runway and taxiway geometry, and points distributed across all twelve map regions. It requires at least 25,000 retained ways and 180,000 point references. These are coverage checks. A PBF lacks a final file manifest, so they cannot verify the exact download. Repeating a byte-identical preparation succeeds. A different `south.bin` stays untouched. For an updated extract, prepare in a separate directory with the same original PNGs and compare both sets of proofs before switching.
+
+## What moves
+
+- Click near an edge or drag from the border. Drag up and left to look southeast. The center remains at the original scale. A tap moves 320 display pixels horizontally or 224 vertically. A return tap stops at zero before crossing over.
+- Both systems use a 1280 × 832 viewport into a 3456 × 1536 world. Camera offsets in display pixels range from −198 through 4154 horizontally and 0 through 1408 vertically. Odd offsets interpolate halfway between adjacent samples. Changing the host window size only changes how the raster fits the window.
+- On macOS, `--desktop` starts at the original center. The **LV** menu selects the center, southern resorts, airport or tour and can step or reset the simulated clock. `--desktop-tour` starts the tour directly. Each stop lasts 88 seconds and the move to the next stop takes 8 seconds. Quit from the same menu.
+
+## Registration and visual checks
+
+[The ground transform](src/mapdata.blood) fits an affine projection to the Strip and adjacent road network. The origin is the upper left of the original center. The west margin begins at x = −99. The original scene and its lit margins take precedence over every corresponding map sample. The extension fills only points outside that rectangle.
+
+| Intersection on Las Vegas Boulevard | Approximate source x | Approximate source y |
+| --- | ---: | ---: |
+| Flamingo Road | 815 | 505 |
+| Harmon Avenue | 988 | 634 |
+| Tropicana Avenue | 1223 | 806 |
+| Mandalay Bay Road | 1440 | 962 |
+
+`--south-check` compares every source sample in eight views at noon, sunset and night on 27 December 2026 with an independent lookup. It writes twelve PPMs (about 146 MiB). For each time, inspect the composite join (`south-noon.ppm`), the east join (`south-east-noon.ppm`), the lower join (`south-bottom-noon.ppm`) and the airport (`south-klas-noon.ppm`). Repeat with the `sunset` and `night` suffixes. Check continuity of boulevards, freeway lanes and ramps at the center of the relevant join frames. Compare on both platforms with the same extract, PNGs and timetable. Use `--show-proof` and `--nye-proof` without a timetable to check the center separately. [Camera tests](src/southtests.blood) exercise both joins, every corner, clipping, interpolation and saved limits.
+
+The extension is an interpretation of mapped geometry. The original artwork and the extract reflect different dates. Unmapped heights are estimated from storeys and building type. Trees, parked cars, exterior finishes, window occupancy and lamp placement are illustrative. The map alone supplies no current traffic, construction status or aircraft positions. The airport depiction is for the simulation only.

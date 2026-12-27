@@ -27,18 +27,28 @@ struct Interval {
     epoch:i64=0, people:i32=0, watching:i32=0, buses:i32=0, cars:i32=0
     brakes:i32=0, performance:bool=false
 }
+// Keep both v1 generations readable by the original centre-only host.
+// It validates the two legacy coordinates and skips unknown JSON keys.
+@derive(Copy,Eq,std.Json)
+struct StoredPan {x:i32,y:i32}
+
 @derive(std.Json)
 struct Ledger {
     version:i32=1, epoch:i64=0, pan_x:i32=0,pan_y:i32=0
     observation:i64=0,direction:i32=0,knots:i32=0,clouds:i32=0,rain:bool=false,storm:bool=false
     guests:Vec<GuestMemory>,drivers:TrafficHistory,rooms:Vec<RoomReturn>,samples:Vec<Interval>
+    map_pan:Option<StoredPan>
 }
 fn blank_ledger()->Ledger {
-    Ledger{guests:Vec.filled(0,GuestMemory{}),drivers:TrafficHistory{},rooms:Vec.filled(0,RoomReturn{}),samples:Vec.filled(0,Interval{})}
+    Ledger{map_pan:.None,guests:Vec.filled(0,GuestMemory{}),drivers:TrafficHistory{},rooms:Vec.filled(0,RoomReturn{}),samples:Vec.filled(0,Interval{})}
 }
 fn valid_ledger(a:Ledger)->bool {
     if a.version!=1 || a.epoch<1577836800000 || a.epoch>4102444800000 {return false}
     if a.pan_x< -760 || a.pan_x>760 || a.pan_y< -336 || a.pan_y>336 {return false}
+    if a.map_pan is .Some(p) {
+        if p.x< -198 || p.x>PAN_EAST || p.y<0 || p.y>PAN_SOUTH {return false}
+        if a.pan_x!=camera_x(p.x) || a.pan_y!=0 {return false}
+    }
     if a.observation<0 || a.observation>a.epoch+30000 || a.knots<0 || a.knots>32 ||
         a.clouds<0 || a.clouds>8 || a.direction<0 || a.direction>360 {return false}
     if a.rooms.len()>96 || a.samples.len()>60 || a.guests.len()>64 {return false}
@@ -97,6 +107,34 @@ fn saved_pan(a:Ledger)->Pan {
     let x=camera_x(a.pan_x)
     Pan{x:x,tx:x,sx:x}
 }
+// The host passes expanded only after validating the margins and map.
+// Old checkpoint coordinates use their original crop and zero vertical
+// travel, even when the new map happens to be installed.
+fn restored_pan(a:Ledger,expanded:bool)->Pan {
+    if !expanded {return saved_pan(a)}
+    if a.map_pan is .Some(p) {return south_pan(p.x,p.y)}
+    south_pan(camera_x(a.pan_x),0)
+}
+
+fn camera_moved(a:Ledger,p:Pan)->bool {
+    let before=restored_pan(a,p.extended)
+    p.x!=before.x || p.y!=before.y
+}
+
+fn remember_pan(mut a:Ledger,p:Pan) {
+    // A periodic sample in fallback mode must keep the last map position.
+    // A deliberate move on either map supersedes it.
+    if !camera_moved(a,p) {return}
+    a.map_pan=.None
+    if p.extended && (p.x!=camera_x(p.x) || p.y!=0) {
+        a.pan_x=camera_x(p.x)
+        a.pan_y=0
+        a.map_pan=.Some(StoredPan{x:p.x,y:p.y})
+    } else {
+        a.pan_x=p.x
+        a.pan_y=p.y
+    }
+}
 fn add_return(mut rooms:Vec<RoomReturn>,r:RoomReturn) {
     for old in rooms {if old.tag==r.tag && old.arrival==r.arrival {return}}
     if rooms.len()<96 {rooms.push(r)}
@@ -142,7 +180,8 @@ fn sample_city(mut a:Ledger,now:i64,t:VegasTime,p:Pan,sky:Conditions,count:i32) 
     a.samples=move history
     a.guests=move roster
     a.drivers=drivers
-    a.pan_x=p.x;a.pan_y=p.y;a.epoch=now
+    remember_pan(mut a,p)
+    a.epoch=now
     a.observation=sky.at;a.direction=sky.direction;a.knots=sky.speed;a.clouds=sky.clouds
     a.rain=sky.rain;a.storm=sky.storm
 }

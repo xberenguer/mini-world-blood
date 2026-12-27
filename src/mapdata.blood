@@ -1,0 +1,158 @@
+namespace projector
+
+// The City 1 plate starts at x = -99. Coordinates below are in its
+// source samples, before projection to the 5 × 7 character grid.
+const MAP_W:i32=3456
+const MAP_H:i32=1536
+const MAP_LEFT:i32= -99
+const MAP_RIGHT:i32=MAP_W+MAP_LEFT
+
+@derive(Copy)
+struct MapPin {x:f64=0.0,y:f64=0.0}
+
+fn strip_xy(lat:f64,lon:f64)->MapPin {
+    // Local affine registration to Las Vegas Blvd, Flamingo, Koval,
+    // I-15 and the surrounding road grid. No scaling as the camera moves.
+    let e=(lon+115.1728)*90000.0
+    let n=(lat-36.1142)*111000.0
+    MapPin{x:830.8245+0.277079*e-0.267761*n,y:513.8031-0.186376*e-0.195327*n}
+}
+
+@derive(Copy,Eq)
+enum MapKind {
+    Ignore,Block,Lawn,Sand,Lot,Pool,Pond,Pitch,
+    Tower,Garage,Arena,Site,Apron,Runway,Taxi,Jetway,
+    Lane,Street,Road,Freeway,Slip,Trail,Rail,Tram,Bridge,Palms
+}
+@derive(Copy,Eq)
+enum Finish {Stone,Glass,Gold,Pyramid,Dark,Silver,Brick,Turret,Hotel}
+@derive(Copy)
+struct MapWay {
+    surface:Finish=Finish.Stone,id:u64=0,start:u64=0,end:u64=0,kind:MapKind=MapKind.Ignore
+    rise:i32=0,floors:i32=0,layer:i32=0,lanes:i32=0,width:i32=0
+    aisle:bool=false,part:bool=false,closed:bool=false,one_way:bool=false
+}
+struct Survey {
+    points:Vec<MapPin>,ways:Vec<MapWay>,timestamp:i64=0
+    phase:u64=0
+}
+fn survey()->Survey {
+    Survey{points:Vec.with_capacity<MapPin>(524288),ways:Vec.with_capacity<MapWay>(65536)}
+}
+
+// Numeric prefixes in metres, floors or lanes. Decimal values round to
+// the nearest integer. Heights explicitly in feet are converted to metres.
+fn map_measure(s:str)->i32 {
+    let sign=if s.starts_with("-") {-1i32} else {1}
+    let i=if sign<0 {1u64} else {0}
+    let m=0i32
+    while i<s.len() && s.byte(i)>=48 && s.byte(i)<=57 {
+        m=m*10+s.byte(i).to_i32()-48
+        if m>10000 {return 0}
+        i+=1
+    }
+    if i+1<s.len() && s.byte(i)==46 && s.byte(i+1)>=53 && s.byte(i+1)<=57 {m+=1}
+    if s.ends_with("ft") || s.ends_with("'") {m=(m*3048+5000)/10000}
+    sign*m
+}
+
+fn map_tag(mut w:MapWay,key:str,v:str) {
+    match key {
+        "roof:shape"=>{
+            if v=="pyramidal" {w.surface=Finish.Pyramid}
+            if v=="conical" || v=="cone" {w.surface=Finish.Turret}
+        },
+        "building:material"=>{
+            if w.surface==.Stone || w.surface==.Hotel {
+                if v=="glass" {w.surface=Finish.Glass}
+                if v=="brick" {w.surface=Finish.Brick}
+            }
+        },
+        "building:colour"=>{
+            if w.surface!=.Pyramid && w.surface!=.Turret {
+                w.surface=match v {
+                    "#FFD700" | "gold"=>Finish.Gold,
+                    "#000000" | "black"=>Finish.Dark,
+                    _=>w.surface
+                }
+            }
+        },
+        "roof:colour"=>{if v=="#C0C9D1" {w.surface=Finish.Silver}},
+        "tourism"=>{if v=="hotel" && w.surface==.Stone {w.surface=Finish.Hotel}},
+        "height"=>w.rise=std.num.clamp(map_measure(v),0,400),
+        "building:levels"=>w.floors=std.num.clamp(map_measure(v),0,100),
+        "layer"=>w.layer=std.num.clamp(map_measure(v),-3,6),
+        "lanes"=>w.lanes=std.num.clamp(map_measure(v),0,12),
+        "width"=>w.width=std.num.clamp(map_measure(v),0,100),
+        "oneway"=>w.one_way=v=="yes" || v=="1",
+        "bridge"=>{if v!="no" && w.layer==0 {w.layer=1}},
+        "building" | "building:part"=>{
+            if v=="no" {return}
+            w.part=w.part || key=="building:part"
+            if w.kind!=.Arena && w.kind!=.Garage {
+                w.kind=match v {
+                    "stadium" | "sports_hall"=>MapKind.Arena,
+                    "parking" | "garage" | "garages"=>MapKind.Garage,
+                    "construction"=>MapKind.Site,
+                    _=>MapKind.Tower
+                }
+            }
+        },
+        "service"=>w.aisle=v=="parking_aisle",
+        "parking"=>{if v=="multi-storey" {w.kind=MapKind.Garage}},
+        "railway"=>{
+            if v=="rail" {w.kind=MapKind.Rail}
+            if v=="monorail" || v=="light_rail" || v=="funicular" {w.kind=MapKind.Tram}
+        },
+        "aeroway"=>{
+            w.kind=match v {
+                "runway"=>MapKind.Runway,
+                "taxiway" | "taxilane"=>MapKind.Taxi,
+                "apron"=>MapKind.Apron,
+                "jet_bridge"=>MapKind.Jetway,
+                "terminal"=>MapKind.Tower,
+                _=>w.kind
+            }
+        },
+        "highway"=>{
+            w.kind=match v {
+                "motorway"=>MapKind.Freeway,
+                "motorway_link" | "trunk_link" | "primary_link"=>MapKind.Slip,
+                "primary" | "secondary" | "trunk" | "tertiary"=>MapKind.Road,
+                "residential" | "unclassified" | "living_street"=>MapKind.Street,
+                "service"=>MapKind.Lane,
+                "footway" | "pedestrian" | "path" | "cycleway" | "steps"=>MapKind.Trail,
+                _=>w.kind
+            }
+        },
+        _=>{
+            if w.kind!=.Ignore && w.kind!=.Block {return}
+            if key=="natural" || key=="landuse" || key=="landcover" || key=="leisure" || key=="amenity" || key=="man_made" {
+                w.kind=match v {
+                    "park" | "recreation_ground" | "grass" | "garden" | "golf_course" | "scrub" | "meadow" | "shrubbery"=>MapKind.Lawn,
+                    "sand" | "bare_rock" | "brownfield" | "construction"=>MapKind.Sand,
+                    "pitch" | "track"=>MapKind.Pitch,
+                    "tree_row"=>MapKind.Palms,
+                    "stadium"=>MapKind.Arena,
+                    "fountain" | "swimming_pool"=>MapKind.Pool,
+                    "water"=>MapKind.Pond,
+                    "bridge"=>MapKind.Bridge,
+                    "parking"=>MapKind.Lot,
+                    "commercial" | "residential" | "retail" | "industrial"=>MapKind.Block,
+                    _=>w.kind
+                }
+            }
+        }
+    }
+}
+
+test "South map measurements stay within the scale of the source plate" {
+    assert map_measure("111 m")==111 && map_measure("4.5")==5
+    assert map_measure("350 ft")==107 && map_measure("-1")== -1
+    assert map_measure("")==0 && map_measure("999999999999")==0
+    let w=MapWay{}
+    map_tag(mut w,"building","yes")
+    map_tag(mut w,"parking","multi-storey")
+    map_tag(mut w,"building:levels","8")
+    assert w.kind==.Garage && w.floors==8
+}

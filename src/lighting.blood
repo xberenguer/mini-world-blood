@@ -71,6 +71,37 @@ fn facade(mut buf:[u32],path:[i32],height:i32,hue:u32) {
         }
     }
 }
+fn dusk_sample(c:u32,east:i32,south:i32,world:i32,y:i32,radiance:i32)->u32 {
+    let lum=luma(c)
+    let r=(c>>16).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    let edge=std.num.max(lum-east,lum-south)
+    let seed=((world*167+y*383+world*y*17+(world/3)*653+(y/2)*117)%101+101)%101
+    // Compress highlights. Use measured intensity to set the frequency
+    // and colour of lit edges, preserving unlit ground, glass and parks.
+    let zone=std.num.clamp((radiance-70)*256/(radiance+150),0,222)
+    let green=g>r && g>b
+    let water=b>r+18 && g>r+17
+    // Keep pitched roofs blue, shade the lit corridor in warmer light.
+    let warm=zone*4/5
+    let dark=rgb_lamp(5+lum*lum/1430+r/18+warm*r/1430,
+        8+lum*lum/1550+g/15+warm*g/2320,16+lum/5+b/12+warm*b/5350)
+    if green {dark=rgb_lamp(lum/14,lum/5,lum/4)}
+    if water {dark=rgb_lamp(r/9,g/3,b/2+12)}
+    // Expose the unlit layer before the window lights, facades
+    // and LED panels. Preserve the water and tree palettes.
+    if !green && !water {
+        dark=ink_tone(dark,(218+zone/14).to_u32())
+    }
+    if edge>38 && !green && !water {
+        let v=std.num.min(255,edge+8)
+        let amt=if seed<19+zone/14 {v*(540+zone)/256} else {v*(52+zone/7)/256}
+        let col=if seed%9<2 {0x90ccffu32} else if seed%8==5 {0xff7272} else {0xffc06d}
+        dark=plus_light(dark,col,amt)
+    }
+    dark
+}
 fn dusk_field(day:[u32],mut buf:[u32],origin:i32) {
     dusk_sources(day,mut buf,origin,[],0,1280)
     if origin!=0 {
@@ -84,43 +115,13 @@ fn dusk_sources(day:[u32],mut buf:[u32],origin:i32,next:[u32],first:i32,end:i32)
         for x in first..end {
             let idx=(y*1280+x).to_u64()
             let c=day[idx]&0xffffff
-            let lum=luma(c)
-            let r=(c>>16).to_i32()
-            let g=((c>>8)&255).to_i32()
-            let b=(c&255).to_i32()
             // Continue the three-sample edge test across a registered seam.
             // Only the actual far east of the source lacks a neighbour.
             let east=if x<1277 {luma(day[idx+3])}
                 else if next.len()!=0 {luma(next[(y*1280+1180+x-1277).to_u64()])}
-                else {lum}
+                else {luma(c)}
             let south=luma(day[if y<829 {idx+3840} else {idx}])
-            let edge=std.num.max(lum-east,lum-south)
-            let world=x+origin
-            let seed=((world*167+y*383+world*y*17+(world/3)*653+(y/2)*117)%101+101)%101
-            let radiance=district_at(grid,world,y)
-            // Compress highlights. Use measured intensity to set the frequency
-            // and colour of lit edges, preserving unlit ground, glass and parks.
-            let zone=std.num.clamp((radiance-70)*256/(radiance+150),0,222)
-            let green=g>r && g>b
-            let water=b>r+18 && g>r+17
-            // Keep pitched roofs blue, shade the lit corridor in warmer light.
-            let warm=zone*4/5
-            let dark=rgb_lamp(5+lum*lum/1430+r/18+warm*r/1430,
-                8+lum*lum/1550+g/15+warm*g/2320,16+lum/5+b/12+warm*b/5350)
-            if green {dark=rgb_lamp(lum/14,lum/5,lum/4)}
-            if water {dark=rgb_lamp(r/9,g/3,b/2+12)}
-            // Expose the unlit layer before the window lights, facades
-            // and LED panels. Preserve the water and tree palettes.
-            if !green && !water {
-                dark=ink_tone(dark,(218+zone/14).to_u32())
-            }
-            if edge>38 && !green && !water {
-                let v=std.num.min(255,edge+8)
-                let amt=if seed<19+zone/14 {v*(540+zone)/256} else {v*(52+zone/7)/256}
-                let col=if seed%9<2 {0x90ccffu32} else if seed%8==5 {0xff7272} else {0xffc06d}
-                dark=plus_light(dark,col,amt)
-            }
-            buf[idx]=dark
+            buf[idx]=dusk_sample(c,east,south,x+origin,y,district_at(grid,x+origin,y))
         }
     }
     neighborhoods(mut buf,origin)
@@ -230,9 +231,14 @@ fn night_bloom(mut buf:[u32]) {
 }
 // Pitch is a multiple of four. Interpolation is aligned to world x=0.
 fn bloom_grid(mut buf:[u32],pitch:u64) {
+    bloom_field(mut buf,pitch,832)
+}
+fn bloom_field(mut buf:[u32],pitch:u64,height:u64) {
+    if pitch<4 || height<4 || pitch%4!=0 || height%4!=0 || buf.len()/pitch!=height {return}
+    let rows=height/4
     let columns=pitch/4
-    let glow=Vec.filled(columns*208,0u32)
-    for y in 0u64..208 {
+    let glow=Vec.filled(columns*rows,0u32)
+    for y in 0u64..rows {
         for x in 0u64..columns {
             let r=0i32
             let g=0i32
@@ -249,10 +255,10 @@ fn bloom_grid(mut buf:[u32],pitch:u64) {
             glow[y*columns+x]=rgb_lamp(r/1900,g/1900,b/1900)
         }
     }
-    for y in 0u64..832 {
+    for y in 0u64..height {
         for x in 0u64..pitch {
             let ax=std.num.min(x/4+1,columns-1)
-            let by=std.num.min(y/4+1,207)*columns
+            let by=std.num.min(y/4+1,rows-1)*columns
             let a=y/4*columns
             let h=(x%4).to_u32()*64
             let up=twilight(glow[a+ax],glow[a+x/4],h)

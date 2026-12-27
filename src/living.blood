@@ -55,11 +55,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,mut frame:[u32],day:[u32],night:[
     let backup="../../State/previous.json"
     let memory=if fd>=0 {load_ledger(file,backup)} else {blank_ledger()}
     let room_clock=RoomClock{}
-    let pan=saved_pan(memory)
-    let resumed=memory.epoch>0
-    if fd>=0 {
-        std.sys.Stdio.eprintln("City history · restored ${resumed} · ${memory.samples.len()} samples · camera ${pan.x},${pan.y}")
-    }
+    let pan=Pan{}
     let queue=Edge.queue()
     defer Edge.free(queue)
     let time_queue=Edge.queue()
@@ -95,12 +91,19 @@ fn run_city(window:u64,monitor:u64,picture:u64,mut frame:[u32],day:[u32],night:[
     let rim=Back.empty()
     defer Back.clear(rim)
     let ready=begin!=0 && motion!=0 && finish!=0 && border(rim) && margin_day.len()==1280*832 && margin_night.len()==margin_day.len()
+    let snapshot=projection_cache()
     if ready {
+        snapshot.south=south_load()
+        pan=restored_pan(memory,snapshot.south.current.len()==CROP_SIZE)
         Back.input(Back.surface(window),rim)
         std.sys.Stdio.eprintln("Camera ready · 200 px border · fixed scale · click or drag")
     } else {
         pan=Pan{}
         std.sys.Stdio.eprintln("Camera unavailable · using the click-through center view")
+    }
+    let resumed=memory.epoch>0
+    if fd>=0 {
+        std.sys.Stdio.eprintln("City history · restored ${resumed} · ${memory.samples.len()} samples · camera ${pan.x},${pan.y}")
     }
     let live=Observations{}
     defer close_observations(mut live)
@@ -111,7 +114,6 @@ fn run_city(window:u64,monitor:u64,picture:u64,mut frame:[u32],day:[u32],night:[
     let sky=if online {remembered_sky(memory,first)} else {Conditions{}}
     let base=Vec.filled(1280*832,0u32)
     let level= -1i32
-    let snapshot=projection_cache()
     let tiles=0u64
     let first_date=vegas_date(first)
     let initial=conditions_light(first_date,sky)
@@ -208,14 +210,13 @@ fn run_city(window:u64,monitor:u64,picture:u64,mut frame:[u32],day:[u32],night:[
         // Update at most once per two-minute slot or after a finished
         // gesture. Keep FS work out of the interaction and first refresh.
         if saving && !pan.held && pan.x==pan.tx && pan.y==pan.ty && Back.now()/1000-pan.when>=1300 {
-            let moved=pan.x!=memory.pan_x || pan.y!=memory.pan_y
+            let moved=camera_moved(memory,pan)
             if (moved || (live_time && real>=next_sample)) && real>=memory.epoch && (live_time || memory.epoch>0) {
                 if live_time {sample_city(mut memory,real,vegas_date(real),pan,sky,coachview.size)}
                 else {
                     // Save only a camera change on the original timeline.
                     // Never persist synthetic times, drivers or visitors.
-                    memory.pan_x=pan.x
-                    memory.pan_y=pan.y
+                    remember_pan(mut memory,pan)
                 }
                 if !commit_ledger(file,backup,memory) {
                     std.sys.Stdio.eprintln("History unavailable · protected existing generations")
@@ -278,7 +279,7 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
             if count>0 {seen=airborne(mut frame,points,count,now,t.daylight)}
             let _=project(mut pix,frame,mut prev,mut tiles)
         } else {
-            viewport(mut view,frame,sides,pan.x,pan.y)
+            world_view(mut view,frame,sides,mut snapshot.south,pan,conditions_light(t,sky))
             if count>0 {seen=aircraft_in_view(mut view,points,count,now,t.daylight,pan.x,pan.y)}
             let _=project(mut pix,view,mut prev,mut tiles)
         }
@@ -289,7 +290,7 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
     } else if pan.y==0 && snapshot.y==0 && snapshot.x==pan.x && pan.x==camera_x(pan.x) {
         seen=settled_project(mut pix,frame,base,sides,mut prev,mut tiles,mut snapshot,pan.x,points,count,now,t.daylight)
     } else {
-        viewport(mut view,frame,sides,pan.x,pan.y)
+        world_view(mut view,frame,sides,mut snapshot.south,pan,conditions_light(t,sky))
         if count>0 {seen=aircraft_in_view(mut view,points,count,now,t.daylight,pan.x,pan.y)}
         let _=project_cached(mut pix,view,mut prev,mut tiles,mut snapshot,pan.x,pan.y)
     }
