@@ -65,6 +65,18 @@ Parked occupancy has its own curve. Stays can span the clock change overnight. T
 
 The [FAA approach system description](https://www.faa.gov/documentLibrary/media/Order/FAA_Order_6850.2C.pdf#page=16) distinguishes steady 26R from the two sequenced installations. The three outer stations on 01L and 26L sweep inward twice per second. Edge lamps stay steady. Dusk activation, phase and pulse shaping are illustrative. [Actual use](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap3_section_4.html) depends on weather and operational decisions.
 
+## Aircraft shadows
+
+The [aircraft renderer](../src/airshadow.blood) projects the swept wings, engines, fuselage and stabilizers onto the ground opposite the Las Vegas sun. It uses the selected sky on both sides of a time shift. The aircraft can approach more slowly while the sky advances. Morning and afternoon shadows change direction, and overcast conditions reduce their contrast. The original Strip camera keeps its own aircraft treatment.
+
+The surface reference is 3.85 m above the wheels. In the [Airbus A320 ground clearance table](https://www.airbus.com/sites/g/files/jlcbta136/files/2023-05/Airbus-techdata-AC-A320_0523.pdf), section 2-3-0, page 3, the 78,400 kg aft configuration gives 1.792 m and 5.904 m at F2 and F4. Their midpoint rounds to 3.85 m. All aircraft borrow that single height while their lengths and wingspans vary.
+
+The shadow starts at the ground fix, before the camera compresses altitude. Airborne height uses the estimated runway grade. The shadow softens and fades between 25 and 140 m above the surface or when its horizontal reach grows from 125 to 240 m. The renderer caps grazing rays near four degrees and fades them out at the horizon. These are visual estimates. The model has no building occlusion, cloud positions or detailed terrain beyond the runway. A future survey could add a separate body height for the heaviest aircraft.
+
+Run `blood test --release -k 'KLAS solar'` to check the ground projection, cloud transitions, every crop edge, an offscreen report and a time-shift release. For a daytime comparison use the offline camera at (4153, 721) on December 26, 2026. Compare the 26R arrival at `1798315208500` ms and `1798315217000` ms. The shadow starts clear of the wings and draws underneath the aircraft at touchdown.
+
+On Apple silicon the shadow checks matched every pixel across 296 full redraw comparisons, 80 fresh map loads and 60 time-shift release frames. The release frames included 24 intermediate blends. The cases covered half-sample pans, seeks in both directions, day, night, cloud changes and the arrival or loss of a synthetic report.
+
 ## Scale and pavement
 
 When a report carries a supported ICAO aircraft type, wings and fuselage use separate dimensions. The camera projects them along the heading and across it. A weight class alone gives only a rough size. Without either, the drawing uses a representative narrowbody. Aircraft stay visible through a slow ground transition even if the last airborne sample is below the usual speed cutoff. The airborne or ground flag still comes from the report.

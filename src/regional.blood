@@ -4,7 +4,7 @@ namespace projector
 // short movements readable while the dial accelerates. The two agree
 // outside a hold and its half-second release.
 @derive(Copy)
-struct DistrictClock {now:i64,phase:i64}
+struct DistrictClock {now:i64,phase:i64,sun:Option<AircraftSun>=.None}
 
 struct DistrictPlanes {
     service:ServiceScene=ServiceScene{}
@@ -49,48 +49,51 @@ fn cached_district_layer(mut view:[u32],mut marks:[u64],mut batch:DistrictPlanes
     if through {southern_flow(mut view,route,pan,phase,t.daylight,MotionJoin{},mut marks)}
     let _=south_driving(mut view,pan,clock.now,phase,t,south_event(clock.now),mut marks,through)
     if gates.size>0 {approach_lights(mut view,pan,phase,t.daylight,mut marks)}
-    let parked=gate_scene(mut view,gates,points,count,phase,t,pan,mut marks,mut batch.jets[..128],mut batch.service)
-    batch.size=parked+apron_turns(mut batch.jets[parked..parked+48],points,count,phase,pan.x,pan.y,flights,gates.size>0)
-    if marks.len()!=0 {
-        for j in batch.jets[parked..batch.size] {
-            mark_apron(mut marks,j.x,j.y)
-            if t.daylight>0 && j.style!=.Strip && !j.p.ground {
-                let lift=apron_height(j.p)
-                if lift<28.0 {
-                    mark_apron(mut marks,j.x-0.9-lift*0.6,j.y+0.7+lift*1.1)
-                }
-            }
-        }
-    }
-    paint_apron(mut view,batch.jets[parked..batch.size],phase,t.daylight,flights.stamp>0)
+    let sun=clock.sun ?? air_sun(t,t.sunlight)
+    let parked=gate_scene(mut view,gates,points,count,phase,t,pan,mut marks,mut batch.jets[..128],mut batch.service,sun)
+    batch.size=parked+lit_turns(mut batch.jets[parked..parked+48],points,count,phase,pan.x,pan.y,flights,gates.size>0,sun)
+    paint_apron(mut view,batch.jets[parked..batch.size],phase,t.daylight,flights.stamp>0,mut marks)
 }
 
-// An aircraft remaining at the same stand through both passes gets
-// a single full-strength outline, even in the middle of a time change.
+// A stand occupied through both passes gets a single full-strength
+// outline and shadow. Resolve the weights once before the two layers.
+priv fn fade_jet(mut jet:RampJet,weight:u32,shade:u32) {
+    jet.p.opacity=(jet.p.opacity*weight.to_i32()+128)/256
+    jet.shade.power=(jet.shade.power*shade.to_i32()+128)/256
+}
 fn district_details(mut pix:[u32],mut prev:[u64],mut tiles:u64,day:i32,
-        prior:DistrictPlanes,current:DistrictPlanes,weight:u32) {
-    service_details(mut pix,mut prev,mut tiles,day,prior.service,current.service,weight)
+        mut prior:DistrictPlanes,mut current:DistrictPlanes,weight:u32) {
     if weight!=0 {
-        for jet in prior.jets[..prior.size] {
-            let match_here=for active in current.jets[..current.size] {
-                if same_outline(active,jet) {break true}
-            } else {false}
-            if match_here {continue}
-            let faded=jet
-            faded.p.opacity=(jet.p.opacity*weight.to_i32()+128)/256
-            if faded.p.opacity>0 {airframe_detail(mut pix,mut prev,mut tiles,faded,day)}
-        }
-    }
-    for jet in current.jets[..current.size] {
-        let faded=jet
-        if weight!=0 {
-            faded.p.opacity=(jet.p.opacity*(256-weight.to_i32())+128)/256
-            for old in prior.jets[..prior.size] {
-                if same_outline(old,jet) {faded.p.opacity=jet.p.opacity;break}
+        let shared=[false;176]
+        let fixed=[false;176]
+        for j in 0u64..prior.size {
+            let power=weight
+            let shade=weight
+            for i in 0u64..current.size {
+                if same_outline(current.jets[i],prior.jets[j]) {
+                    shared[i]=true
+                    power=0
+                    let a=current.jets[i].shade
+                    let b=prior.jets[j].shade
+                    if a.x==b.x && a.y==b.y && a.power==b.power && a.soft==b.soft {
+                        fixed[i]=true
+                        shade=0
+                    }
+                    break
+                }
             }
+            fade_jet(mut prior.jets[j],power,shade)
         }
-        if faded.p.opacity>0 {airframe_detail(mut pix,mut prev,mut tiles,faded,day)}
+        for i in 0u64..current.size {
+            fade_jet(mut current.jets[i],if shared[i] {256u32} else {256-weight},if fixed[i] {256u32} else {256-weight})
+        }
     }
+    service_details(mut pix,mut prev,mut tiles,day,prior.service,current.service,weight)
+    // Shadows fall on the terrain underneath all aircraft.
+    for j in prior.jets[..prior.size] {paint_air_shadow(mut pix,mut prev,mut tiles,j.p,j.shade)}
+    for j in current.jets[..current.size] {paint_air_shadow(mut pix,mut prev,mut tiles,j.p,j.shade)}
+    for j in prior.jets[..prior.size] {airframe_detail(mut pix,mut prev,mut tiles,j,day)}
+    for j in current.jets[..current.size] {airframe_detail(mut pix,mut prev,mut tiles,j,day)}
 }
 
 priv fn same_outline(a:RampJet,b:RampJet)->bool {
