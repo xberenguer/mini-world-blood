@@ -6,7 +6,7 @@ The scene starts on **January 1, 2027 at 00:00 Pacific** (08:00 UTC). The dial r
 
 The [LVCVA announcement of December 17, 2026](https://press.lvcva.com/news-releases/countdown-to-2027-las-vegas-delivers-skyline-fireworks-and-star-studded-stages-this-new-years-eve/s/7b810432-c3b2-41dd-8f7c-ef05846533ad) lists nine Strip resorts for a midnight launch. The [December 21 guide](https://www.visitlasvegas.com/experience/post/cue-the-fireworks/) specifies eight minutes, blue and silver colours and several ring effects. The original scene already includes Treasure Island, The Venetian, Caesars Palace, Planet Hollywood and ARIA. This extension adds the other four.
 
-The [Plaza’s 2027 celebration page](https://www.plazahotelcasino.com/entertainment/new-years-eve/) separately confirms a downtown show at midnight. It gives no exact duration or firing position. The simulation uses eight illustrative phrases over the **first 64 seconds** and a warmer palette. The Plaza timing is independent of the Strip finale.
+The [Plaza’s 2027 celebration page](https://www.plazahotelcasino.com/entertainment/new-years-eve/) separately confirms a downtown show at midnight. It gives no exact duration or firing position. The simulation uses eight illustrative phrases over the **first 64 seconds** and a warmer palette. The Plaza timing is independent of the Strip finale. Ten to fourteen white-tipped stars leave gold and red trails up to 936 ms long. Wider spacing keeps the burst legible against the downtown streetlights.
 
 All five additions use the selected instant, beginning at Unix millisecond `1798790400000`. They never repeat on another day or in another year. The Strip stops at 00:08:00 PST. Lift paths, effects, smoke, timing within each eight-second phrase, and final colours are illustrative. The simulation has no live firing data or cancellation feed.
 
@@ -67,7 +67,7 @@ To isolate the changes, compare the 1280 × 832 frames just before `proof_at`. D
 
 Both source differences fit x 1242–1279 and y 604–661. The independent margin test adds 813 lit samples on the east side and zero on the west. Both `--show-proof` frames are byte-identical to the originals. Keep all proof inputs and images private.
 
-The native macOS release suite passed 595 tests with two Linux-only skips. All 35 PPMs from `--event-check`, `--north-check` and `--south-check` matched the clean baseline. The portable run passed 574 tests, both 56-frame motion runs and all four image checks. On this Mac, 5,000 isolated draws per camera averaged about 0.09 ms for MGM, 0.07 ms for the Plaza and 0.28 ms with all three northern Strip sites visible. The latter averaged 0.34 ms during the last four phrases. These times exclude the rest of the scene and projection.
+The native macOS release suite passed 595 tests with two Linux-only skips. All 35 PPMs from `--event-check`, `--north-check` and `--south-check` matched the clean baseline. The portable run passed 574 tests, both 56-frame motion runs and all four image checks. On this Mac, 5,000 isolated draws per camera averaged about 0.07 ms for MGM, 0.05 ms for the Plaza and 0.15 ms with all three northern Strip sites visible. The latter averaged 0.31 ms during the last four phrases. These times exclude the rest of the scene and projection.
 
 ## Next checks
 
