@@ -115,6 +115,8 @@ Run `./projector --city` offline or `./projector --city-weather` for [optional l
 
 Once the clock is ready, it accepts `SIGUSR1` for one minute earlier, `SIGUSR2` for one minute later and `SIGWINCH` for live time. No global shortcuts are installed.
 
+[Optional Super + F3 shortcut](docs/CAMERA.md) · On an Apple keyboard, press **Command + F3** when configured.
+
 Hosts can send action `6` to return to the original Strip and Sphere framing at `(0, 0)`. It cancels an edge hold, drag or glide, leaves the map loaded and preserves the selected time. On Linux the action uses the same [ordered input queue](src/shift.blood) as the clock controls. The window host can pass it to `window_controls`.
 
 Both platforms run at real speed. A held key accelerates through the previous 24 hours. Release to keep the selected time running at 1×. Moving details settle over half a second. A new press or live reset takes effect immediately.
