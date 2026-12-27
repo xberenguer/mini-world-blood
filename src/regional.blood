@@ -1,0 +1,79 @@
+namespace projector
+
+// One clock selects the calendar, light and occupancy. The second keeps
+// short movements readable while the dial accelerates. The two agree
+// outside a hold and its half-second release.
+@derive(Copy)
+struct DistrictClock {now:i64,phase:i64}
+
+struct DistrictPlanes {
+    jets:[RampJet;48]=[RampJet{};48],size:u64=0
+}
+
+// A dirty bit represents twenty terrain samples in one camera row. A
+// frame with a new camera needs no mask until it first becomes reusable.
+fn region_mark(mut marks:[u64],x:i32,y:i32,r:i32) {
+    if marks.len()!=832 || x< -r || x>=1280+r || y< -r || y>=832+r {return}
+    let left=std.num.max(0,x-r)/20
+    let right=std.num.min(1279,x+r)/20
+    let bits=0u64
+    for g in left..=right {bits=bits|(1u64<<g.to_u64())}
+    for line in std.num.max(0,y-r)..std.num.min(832,y+r+1) {
+        let at=line.to_u64()
+        marks[at]=marks[at]|bits
+    }
+}
+
+fn district_layer(mut view:[u32],mut marks:[u64],mut batch:DistrictPlanes,pan:Pan,
+        clock:DistrictClock,t:VegasTime,points:[Plane],count:i32,flights:FlightPool)->i32 {
+    let phase=clock.phase
+    marquee_draw(mut view,pan,phase,t.daylight,mut marks)
+    // All three garage approaches are west of the far-camera boundary.
+    arena_overlay(mut view,pan,clock.now,phase,t.daylight)
+    let _=south_driving(mut view,pan,clock.now,phase,t,arena_pressure(clock.now),mut marks)
+    batch.size=apron_fleet(mut batch.jets,points,count,phase,pan.x,pan.y,flights)
+    if marks.len()!=0 {
+        for j in batch.jets[..batch.size] {
+            region_mark(mut marks,j.x.to_i32(),j.y.to_i32(),16)
+            if t.daylight>0 && j.style!=.Strip && !j.p.ground {
+                let lift=apron_height(j.p)
+                if lift<28.0 {
+                    region_mark(mut marks,(j.x-0.9-lift*0.6).to_i32(),(j.y+0.7+lift*1.1).to_i32(),16)
+                }
+            }
+        }
+    }
+    paint_apron(mut view,batch.jets[..batch.size],phase,t.daylight,flights.stamp>0)
+}
+
+// An aircraft remaining at the same stand through both passes gets
+// a single full-strength outline, even in the middle of a time change.
+fn district_details(mut pix:[u32],mut prev:[u64],mut tiles:u64,day:i32,
+        prior:DistrictPlanes,current:DistrictPlanes,weight:u32) {
+    if weight!=0 {
+        for jet in prior.jets[..prior.size] {
+            let match_here=false
+            for active in current.jets[..current.size] {
+                if same_outline(active,jet) {match_here=true;break}
+            }
+            if match_here {continue}
+            let faded=jet
+            faded.p.opacity=(jet.p.opacity*weight.to_i32()+128)/256
+            if faded.p.opacity>0 {airframe_detail(mut pix,mut prev,mut tiles,faded,day)}
+        }
+    }
+    for jet in current.jets[..current.size] {
+        let faded=jet
+        if weight!=0 {
+            faded.p.opacity=(jet.p.opacity*(256-weight.to_i32())+128)/256
+            for old in prior.jets[..prior.size] {
+                if same_outline(old,jet) {faded.p.opacity=jet.p.opacity;break}
+            }
+        }
+        if faded.p.opacity>0 {airframe_detail(mut pix,mut prev,mut tiles,faded,day)}
+    }
+}
+
+priv fn same_outline(a:RampJet,b:RampJet)->bool {
+    a.x==b.x && a.y==b.y && a.style==b.style && a.p.track==b.p.track && a.p.opacity==b.p.opacity
+}

@@ -17,10 +17,10 @@ fn far_light(mut cache:ProjectionCache,pan:Pan,last:i32,level:i32)->bool {
     true
 }
 
-// Replace only the old aircraft groups. The clean 1281-pitch crop is
+// Replace groups touched by vehicles, signs and aircraft. The clean 1281-pitch crop is
 // immutable at a fixed origin and light. Match the horizontal then
 // vertical half steps of south_view, including all four edge samples.
-fn clear_overflight(mut view:[u32],clean:[u32],dirty:[u64],mut rows:[u64],pan:Pan) {
+fn clear_district(mut view:[u32],clean:[u32],dirty:[u64],mut rows:[u64],pan:Pan) {
     for y in 0u64..832 {
         let bits=dirty[y]
         if bits==0 {continue}
@@ -28,8 +28,10 @@ fn clear_overflight(mut view:[u32],clean:[u32],dirty:[u64],mut rows:[u64],pan:Pa
         let b=(2*y+2)/7
         rows[a]=rows[a]|bits
         rows[b]=rows[b]|bits
-        for group in 0u64..64 {
-            if (bits&(1u64<<group))==0 {continue}
+        let remaining=bits
+        while remaining!=0 {
+            let group=std.u64.trailing_zeros(remaining)
+            remaining=remaining&(remaining-1)
             for x in 20*group..20*group+20 {
                 let at=1281*y+x
                 let c=clean[at]
@@ -45,57 +47,49 @@ fn clear_overflight(mut view:[u32],clean:[u32],dirty:[u64],mut rows:[u64],pan:Pa
     }
 }
 
-// Include the fine silhouette and its displaced daylight shadow. Groups
-// use viewport coordinates and clip at the four edges before any shift.
-fn mark_apron(mut rows:[u64],mut marks:[u64],x:f64,y:f64) {
-    if x< -16.0 || x>=1296.0 || y< -16.0 || y>=848.0 {return}
-    let left=std.num.max(0,x.to_i32()-16)/20
-    let right=std.num.min(1279,x.to_i32()+16)/20
-    let bits=0u64
-    for g in left..=right {bits=bits|(1u64<<g.to_u64())}
-    let top=std.num.max(0,y.to_i32()-16).to_u64()
-    let end=std.num.min(832,y.to_i32()+17).to_u64()
-    for r in top..end {
-        marks[r]=marks[r]|bits
-        let a=(2*r+1)/7
-        let b=(2*r+2)/7
-        rows[a]=rows[a]|bits
-        rows[b]=rows[b]|bits
-    }
-}
-
 // As with pix and prev, the host retains the same private view buffer
 // with this cache. dirty is in camera space while far is true. All
 // transitions to another mode have aligned=false, forcing a clean world.
-fn far_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p:ProjectionCache,
-        pan:Pan,level:i32,points:[Plane],count:i32,now:i64,daylight:i32,flights:FlightPool)->i32 {
-    let held=p.far && p.x==pan.x && p.y==pan.y && p.south.level==level
-    p.far=true
+fn district_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p:ProjectionCache,
+        pan:Pan,level:i32,points:[Plane],count:i32,clock:DistrictClock,t:VegasTime,flights:FlightPool)->i32 {
+    let far=far_camera(pan,p.south.current.len())
+    let held=far && p.far && p.x==pan.x && p.y==pan.y && p.south.level==level
+    p.far=far
     p.prepared=false
     p.aligned=false
     let rows=[0u64;238]
     let marks=[0u64;832]
     if held {
-        clear_overflight(mut view,p.south.current,p.dirty,mut rows,pan)
-    } else {
+        clear_district(mut view,p.south.current,p.dirty,mut rows,pan)
+    } else if far {
         south_view(mut view,[],[],mut p.south,pan,level)
     }
     if p.terrain.len()==view.len() {copy_pixels(mut p.terrain,0,view,0,view.len())}
-    let batch=[RampJet{};48]
-    let size=apron_fleet(mut batch,points,count,now,pan.x,pan.y,flights)
-    for j in batch[..size] {
-        mark_apron(mut rows,mut marks,j.x,j.y)
-        if daylight>0 && j.style!=.Strip && !j.p.ground {
-            let lift=apron_height(j.p)
-            if lift<28.0 {mark_apron(mut rows,mut marks,j.x-0.9-lift*0.6,j.y+0.7+lift*1.1)}
-        }
+    let batch=DistrictPlanes{}
+    let old=DistrictPlanes{}
+    let extent=if far {832u64} else {0}
+    let join=p.join
+    if join.weight!=0 {
+        if p.prior_view.len()!=view.len() {p.prior_view=Vec.filled(view.len(),0u32)}
+        copy_pixels(mut p.prior_view,0,view,0,view.len())
+        let outgoing=DistrictClock{now:clock.now,phase:join.outgoing}
+        let _=district_layer(mut p.prior_view,mut marks[..extent],mut old,pan,outgoing,t,points,count,flights)
     }
-    let seen=paint_apron(mut view,batch[..size],now,daylight,flights.stamp>0)
+    let seen=district_layer(mut view,mut marks[..extent],mut batch,pan,clock,t,points,count,flights)
+    if join.weight!=0 {join_pixels(mut view,p.prior_view,join.weight)}
     if held {
+        for y in 0u64..832 {
+            let bits=marks[y]
+            if bits==0 {continue}
+            let a=(2*y+1)/7
+            let b=(2*y+2)/7
+            rows[a]=rows[a]|bits
+            rows[b]=rows[b]|bits
+        }
         let changed=0u64
         for i in 0u64..238 {changed=changed|rows[i]}
         if changed==0 {
-            // No old or new aircraft footprint. Clear only the upload
+            // No old or new moving marks. Clear only the upload
             // flags, just as a complete projection of identical ink does.
             clear_damage(mut prev)
             tiles=0
@@ -116,7 +110,7 @@ fn far_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p:Proj
     } else {
         let _=project_cached(mut pix,view,mut prev,mut tiles,mut p,pan.x,pan.y)
     }
-    p.dirty=marks
-    for j in batch[..size] {airframe_detail(mut pix,mut prev,mut tiles,j,daylight)}
+    if far {p.dirty=marks}
+    district_details(mut pix,mut prev,mut tiles,t.daylight,old,batch,join.weight)
     seen
 }
