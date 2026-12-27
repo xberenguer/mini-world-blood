@@ -1,0 +1,120 @@
+# Ballpark construction at Tropicana
+
+Choose **LV → Tropicana & Ballpark** on the Mac desktop or move to
+(1360, 1060) on either host with the registered south map. Look just
+above the middle of the frame. The clearing at Las Vegas Boulevard
+and Tropicana changes with the selected Las Vegas date.
+
+This is a reconstruction from public milestones. Cranes, loads, worker
+positions, deliveries and timing within a shift are simulated. No camera,
+tracking feed or private construction plan is involved. The latest modeled
+roof has four complete arches, one end section of the fifth and a strip
+of southwest panels. It stops there even on a future date.
+
+## Ground plan
+
+The lot follows [way 698245953](https://www.openstreetmap.org/way/698245953)
+and the stadium area follows [way 1468590525](https://www.openstreetmap.org/way/1468590525),
+with an inset for the sidewalks and lanes. Geometry ©
+[OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
+ODbL 1.0. The [registration test](../src/ballpark.blood) checks the
+December 26, 2026 extract (1798320081) and 24 day/night samples just
+outside the original illustration. A missing or mismatched map keeps
+its old terrain. No new cache file is required.
+
+[Exhibit B of the development agreement](https://www.lvstadiumauthority.com/docs/2024/12/05/mlb/Item%209%20Attchmt%20-%20Stadium%20Development%20Agreement.pdf#page=96)
+gives the nine-acre parcel a 353.25 ft radius. The circular model uses that
+107.6706 m radius as the outside of the seating structure. The legal
+parcel and the constructed wall can differ. The center is 36.099264,
+−115.169953, or about (2692, 1580) in world display pixels. That point
+comes from stadium record 32-104290 in the December 22, 2026
+[FAA Daily Digital Obstacle File](https://www.faa.gov/air_traffic/flight_info/aeronav/digital_products/dailydof/).
+The five nearby records 32-104286 through 32-104290 carry the
+[unverified flag](https://www.faa.gov/air_traffic/flight_info/aeronav/obst_data/doffaqs/).
+The center and roughly 11-degree rotation are fitting aids. The
+obstruction height does not set the steel height.
+
+The [Stadium Authority design update](https://www.lvstadiumauthority.com/docs/2025/03/06/mlb/Stadium%20Design%20Update%20Resized%20-%20March%206%2C%202025%20SA.pdf#page=28)
+and [structural engineer’s account](https://www.thorntontomasetti.com/news/las-vegas-ballpark-roof-structure-reaches-major-milestone)
+guide the open side, the five spans and the scale. The tallest modeled
+chord rises 88.392 m (290 ft) above the field. The third span measures
+213.2 m, just under 700 ft. Individual chords, taper, connection details,
+tower positions, slab heights and the work yard are approximations.
+
+## Dates in the scene
+
+Each step begins at local midnight. Some reports give only a month,
+or show work already in progress. Dates in the table indicate when the
+model changes, with estimates called out.
+
+| Effective date | Evidence and interpretation |
+| --- | --- |
+| June 23, 2025 | [Groundbreaking](https://www.mlb.com/news/a-s-break-ground-on-new-las-vegas-stadium). A cleared, terraced lot replaces the prior ground. |
+| September 1, 2025 | Estimated start of the first concrete tier. A [fall site visit](https://www.mlb.com/news/david-forst-on-athletics-offseason-plans-las-vegas-progress) describes columns for the lower concourse. |
+| April 22, 2026 | [Green towers and crawler cranes](https://www.reviewjournal.com/sports/athletics/as-las-vegas-ballpark-construction-hitting-milestones-photos-3791458/). One machine stands inside and two work outside. The model groups months of rising concrete into this change. |
+| June 1 | [Initial steel lift](https://www.reviewjournal.com/?p=3831873). The first model section appears on the east support. |
+| July 1 and 21 | The [July report](https://www.reviewjournal.com/sports/athletics/raising-the-roof-crews-install-second-truss-at-as-vegas-ballpark-3853142/) places the first arch in June. July 1 represents the end of that month. Two sections start the second span on July 21. |
+| August 18 | [Second arch complete](https://www.reviewjournal.com/sports/athletics/truss-the-process-2nd-as-las-vegas-ballpark-roof-arch-installation-complete-3865626/). |
+| October 7 | [Third arch complete](https://www.reviewjournal.com/?p=3896712), reaching the high point. |
+| October 27 and November 13 | [Two sections on the fourth span](https://www.reviewjournal.com/sports/athletics/temporary-plaza-at-athletics-ballpark-weighed-as-funding-remains-uncertain-3909916/) and a [dated independent observation](https://www.youtube.com/watch?v=Ej7MdW61JuM) of the completed arch. |
+| December 10 | [A December 14 report](https://x.com/mickakers/status/2132624228595990963) describes the first piece of the final span going up the previous Thursday. The modeled end and section length are estimates. |
+| December 23 | [Site update](https://www.reviewjournal.com/sports/athletics/as-ballpark-set-to-hit-major-construction-milestone-in-early-2027-3930786/) and a [southwest panel observation](https://www.youtube.com/watch?v=Kkh0hhlDwOM). Several towers remain. The forecast of a January completion leaves the outfield arch open in the model. |
+
+Small geometric blocks of color on the fence mark the mural phases
+reported in [July](https://www.fox5vegas.com/2026/07/17/mlb-meets-local-art-murals-coming-vegas-stadium-site/),
+[September](https://www.fox5vegas.com/2026/09/23/las-vegas-athletics-complete-second-phase-stadium-mural-project/)
+and [November](https://www.fox5vegas.com/2026/11/18/unveil-third-new-mural-future-las-vegas-ballpark-site/).
+The wall uses original shapes and colors. No image, logo or mural is
+copied into the source or caches.
+
+## Watching the work
+
+Compare Sunday, December 27 and Monday, December 28, 2026 at 11:35 PST.
+The Sunday cranes are parked. On Monday the interior machine raises a
+small load, rotates after the hook clears, lowers it, and returns empty.
+The three twelve-minute cycles start at different times. They represent
+routine handling of material. Major roof sections take much longer to set.
+
+The simulated shift runs 05:30–17:00 Monday to Saturday from June 1, 2026
+through January 31, 2027, with Thanksgiving, Christmas and New Year’s Day
+off. Movement fades at both ends of a shift. Strong modeled wind and
+thunderstorms reduce it further. These are visual rules, independent of
+the site's actual work schedule and operating limits. A few moving hard
+hats stand for teams on designated walks.
+
+Each eight-minute delivery slot has a reproducible delay. The flatbed
+passes the west gap in the south fence, follows two 18 m turns and leaves
+through the east gap. At the loading bay the forklift approaches only
+after the truck stops. It carries the load toward a stack and clears
+the lane before the truck moves. Compare 16:20 and 17:00 to see the
+hoists park and the yard lights take over. Lamps at the crane tips
+continue overnight.
+
+## Checks and costs
+
+Run `blood test --release --guard -k Ballpark`. The checks include a full
+second-by-second lift for each crane, 360 wind directions, six consecutive
+freight slots at 100 ms intervals, calendar transitions and every 5 × 7
+glyph alignment plus eight clipped views. Run [the activity replay](VALLEY.md#follow-a-journey)
+on both hosts to compare dates, motion through a time hold and the
+return to the live clock.
+
+The terrain uses the same four half-step footprints as the valley
+landmarks. It fades in over the first 80 display pixels beyond City 1.
+Slab shadows reuse the projected solar offset rounded to half a metre.
+The moving booms project separately, clipped to the lot. The ground
+mask excludes walls, offices and material stacks.
+
+Static line samples and their covered glyphs compile once per stage.
+At draw time each stroke blends against the current background in its
+original order. A paired Apple silicon run on the four-arch model before
+adding ground crews and boom shadows used the full damage array, two full
+views, two clipped views and a motion blend every ninth frame. Across 600
+measured frames per light level, the fine-detail pass went from 1.33 to
+0.48 ms at noon, 1.31 to 0.47 ms at dusk and 1.31 to 0.46 ms at night.
+All compared pixels, key words and tile masks matched. These timings
+exclude the terrain pass and the rest of the city.
+
+The next survey should confirm how much of the last arch has risen,
+which temporary towers have come down and how far the roof panels extend.
+Replace the estimated transitions only with dated evidence.
