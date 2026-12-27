@@ -44,12 +44,26 @@ The [STRAT footprint](https://www.openstreetmap.org/way/135457469) supplies the 
 
 The baker checks both mapped footprints and retains ordinary buildings if a future survey moves or removes either landmark. It samples the canopy and tower at four points per source pixel, testing the height of buildings in front of each surface. This keeps the two hotels in front of parts of the canopy and preserves visible pavement below the supports. Painted skylight, column lighting, shadows and simulated spill use local geometry. No screen content, photographs or logos are included.
 
+## Night lighting
+
+This product was made utilizing [VIIRS Nighttime Lights](https://eogdata.mines.edu/products/vnl/) data produced by the Earth Observation Group, Payne Institute for Public Policy, Colorado School of Mines. See the [EOG data notice](https://eogdata.mines.edu/files/EOG_products_CC_License.pdf), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and [Elvidge et al., 2017](https://doi.org/10.1080/01431161.2017.1342050).
+
+The [new table](../src/northradiance.blood) adds 500 area medians to the [240 existing measurements](../src/districts.blood). All 240 original values reproduced exactly in a separate comparison. Each 15-arcsecond cell covers about 375 × 462.5 m. These satellite composites describe broad patterns of brightness over several blocks. The program still simulates individual lamps, signs, window activity and time-of-day changes.
+
+To reproduce the measurements, use the [Esri NighttimeLightsMDNB service](https://di-lawimagery1.img.arcgis.com/arcgis/rest/services/NighttimeLightsMDNB/ImageServer) numeric samples for the January, June, August, October and December 2025 V1 monthly cloud-free composites, `vcmslcfg` with stray-light correction.
+
+1. For table column i and row j, sample longitude `−115 − 12.5/60 + (i+0.5)/240` and latitude `36.15 − (j+0.5)/240`. Use nearest-neighbour raw values.
+2. Check for a positive cloud-free observation count in every month. Take the median of the five radiance values in nW/cm²/sr. Round to the nearest integer with ties to even and cap at 1,400.
+3. Invert `strip_xy` to interpolate the four nearest cells at each new map sample. Blend over 24 source samples on the extension side of the join. The original and southern exposures are unchanged.
+
+Only the derived numeric medians are embedded in Blood. No service connection, source raster, account or private position is needed to prepare or run the map.
+
 ## Data, limits and checks
 
-Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License. The reader retains complete ways for mapped streets, paths, waterways, building footprints and land uses. It checks occupancy in 38 districts, arterial crossings at both joins and buildings at the two destinations. The renderer infers missing heights, materials, parked vehicles and lamps. Light levels beyond the existing VIIRS calibration use its nearest edge. The stylized perspective, inferred details, omitted relations and small registration differences at the artwork boundary limit geographic accuracy.
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License. The reader retains complete ways for mapped streets, paths, waterways, building footprints and land uses. It checks occupancy in 38 districts, arterial crossings at both joins and buildings at the two destinations. The renderer infers missing heights, materials, parked vehicles and lamps. The stylized perspective, inferred details, omitted relations and small registration differences at the artwork boundary limit geographic accuracy.
 
 The 26 December 2026 Nevada extract yielded 109,414 ways and 820,690 retained point references for the extension. The Blood preparation renders two guarded sheets in sequence. A local native release run used about 501 MiB peak resident memory. The southern preparation remained byte-identical to the gate-aware v1 build, including 57 surveyed positions and four runways.
 
 `--north-check` compares all 1,064,960 source samples in 36 views against independent geographic lookups at noon, sunset and night. It writes nine local PPMs covering Fremont, the STRAT and the join. `--south-check` still verifies 24 views and five offline aircraft stages. Tests also exercise signed half steps, reciprocal drags and taps, interrupted input, corrupt caches and history fallbacks.
 
-Next work includes checking sight lines for pedestrian and traffic overlays, using mapped material colours and refining illumination beyond the current calibration.
+Next work includes checking sight lines for pedestrian and traffic overlays and using mapped material colours.
