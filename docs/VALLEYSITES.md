@@ -27,6 +27,16 @@ models and outdoor spaces on both bands of the map.
    its touched groups for restoration. Apply native details with normal
    damage tracking before `district_details` so aircraft remain above them.
 
+For sites close to roads, a covered source sample can still influence an
+entire five-by-seven character across the kerb. The optional
+[cell guard](../src/valleycells.blood) rejects those samples. Before
+discarding the raster, call `site_cells(palette, tones, x, y, width)`.
+Keep its result and pass it as the last argument to `site_ground_cells`
+in place of the ordinary `site_ground` call. Each sample holds a bit for
+every phase of the character grid. A bit is set only when every pixel of
+every affected character lies within the opaque site. Native details can
+still follow the boundary exactly.
+
 The [shared checks](../src/valleysitetests.blood) exercise joins, odd
 origins, negative camera coordinates and projection. A site also needs
 a before/after comparison covering all four camera alignments, clipped
