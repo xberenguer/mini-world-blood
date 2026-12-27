@@ -1,0 +1,106 @@
+namespace projector
+
+// Two native screen pixels per source sample. The 1479-column desktop supplies
+// 99 extra samples to the west, 100 to the east and no spare rows on this plate.
+fn camera_x(x:i32)->i32 {std.num.clamp(x,-198,200)}
+fn place_guest(x:f64,y:f64,pan_x:i32,pan_y:i32)->(f64,f64) {
+    (x-camera_x(pan_x).to_f64(),y)
+}
+
+// Whole-sample horizontal pans are just three contiguous runs per row.
+fn viewport_shift(mut view:[u32],image:[u32],wings:[u32],dx:i32) {
+    let left=std.num.max(0,-dx).to_u64()
+    let right=std.num.max(0,dx).to_u64()
+    let n=1280-left-right
+    for y in 0u64..832 {
+        let row=y*1280
+        let edge=y*199+99
+        for i in 0u64..left {view[row+i]=wings[edge-left+i]}
+        for i in 0u64..n {view[row+left+i]=image[row+right+i]}
+        for i in 0u64..right {view[row+1280-right+i]=wings[edge+i]}
+    }
+}
+
+fn viewport(mut view:[u32],image:[u32],wings:[u32],pan_x:i32,pan_y:i32) {
+    let dx=camera_x(pan_x)
+    if dx%2==0 {
+        viewport_shift(mut view,image,wings,dx/2)
+        return
+    }
+    // Odd screen offsets are exactly halfway between two source centres.
+    let line=[0u32;1479]
+    let start=((198+dx)/2).to_u64()
+    for y in 0u64..832 {
+        let row=1280*y
+        for x in 0u64..99 {line[x]=wings[y*199+x]}
+        for x in 0u64..100 {line[1379+x]=wings[y*199+99+x]}
+        for x in 0u64..1280 {line[x+99]=image[row+x]}
+        for x in 0u64..1280 {
+            view[row+x]=twilight(line[start+x+1],line[start+x],128)
+        }
+    }
+}
+
+// A continuous, non-black test plate with different colours in both wings.
+fn viewport_marker(x:i32,y:i32)->u32 {
+    let tag=if x<0 {0x180000u32} else if x>=1280 {0xd80000} else {0x680000}
+    tag|(((x+99)*11%256).to_u32()<<8)|(y*19%256).to_u32()
+}
+
+test "Viewport fills the raster and both side seams sample the correct neighbours" {
+    let plate=Vec.filled(1280*832,0u32)
+    let edges=Vec.filled(199*832,0u32)
+    let out=Vec.filled(1280*832,0u32)
+    for y in 0i32..832 {
+        for x in 0i32..1280 {plate[(1280*y+x).to_u64()]=viewport_marker(x,y)}
+        for x in 0i32..100 {
+            if x<99 {edges[(199*y+x).to_u64()]=viewport_marker(x-99,y)}
+            edges[(199*y+99+x).to_u64()]=viewport_marker(1280+x,y)
+        }
+    }
+    let cases=[0i32,0, -190,0, 190,0, -1,0, 1,0, -189,0, 189,0,
+        -190,-1, 190,1, -190,96, 190,-96, -95,-37, 57,59,
+        -198,0, -197,0, 199,0, 200,0, -199,0, 201,0, -191,0, 191,0, -192,0, 192,0, -475,161, 475,-162,
+        -760,0, 760,0, 0,-336, 0,336, -760,-336, 760,336, -760,336, 760,-336,
+        -760,-322, 760,-323, -760,322, 760,323]
+    for p in 0u64..cases.len()/2 {
+        let dx=cases[p*2]
+        let dy=cases[p*2+1]
+        viewport(mut out,plate,edges,dx,dy)
+        for y in [0i32,1,35,414,416,655,830,831] {
+            for x in [0i32,1,47,93,94,95,96,638,639,640,1183,1184,1185,1186,1232,1278,1279] {
+                let sx=x.to_f64()+std.num.clamp(dx,-198,200).to_f64()/2.0
+                let sy=y.to_f64()
+                let u=std.num.clamp(std.f64.round((sx+99.0)*256.0).to_i32(),0,1478*256)
+                let v=std.num.clamp(std.f64.round(sy*256.0).to_i32(),0,831*256)
+                let i=u/256-99
+                let j=v/256
+                let ky=(v%256).to_u32()
+                let a=twilight(viewport_marker(i,j+1),viewport_marker(i,j),ky)
+                let b=twilight(viewport_marker(i+1,j+1),viewport_marker(i+1,j),ky)
+                let expected=twilight(b,a,(u%256).to_u32())
+                assert out[(y*1280+x).to_u64()]==expected
+                let q=place_guest(2.0*sx+0.5,2.0*sy+0.5,dx,dy)
+                assert std.f64.abs(q.0-2.0*x.to_f64()-0.5)<0.00001
+                assert std.f64.abs(q.1-2.0*y.to_f64()-0.5)<0.00001
+            }
+        }
+        for i in 0u64..out.len() {
+            assert out[i]!=0
+            if p==0 {assert out[i]==plate[i]}
+            out[i]=0
+        }
+    }
+}
+
+test "Drags past the last sample leave buildings and guest spacing at native scale" {
+    for x in -800i32..801 {
+        for y in [-336i32,0,336] {
+            let a=place_guest(217.0,62.0,x,y)
+            let b=place_guest(1241.0,1012.0,x,y)
+            assert b.0-a.0==1024.0 && b.1-a.1==950.0 && a.1==62.0
+            if x>=200 {assert a.0==17.0}
+            if x<= -198 {assert a.0==415.0}
+        }
+    }
+}

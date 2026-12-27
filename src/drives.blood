@@ -1,0 +1,100 @@
+namespace projector
+
+// A turning driver retains the original booking, wait and history.
+// -1 means through. A non-negative result requests the right turn
+// after any additional yield at the line. The calendar is evaluated
+// at this driver's release, never at an unrelated render timestamp.
+fn drive_delay(trip:CarTrip,lane:i32,signal:i32,at:i64)->i32 {
+    if lane>1 || (signal!=11 && signal!=12) || !trip.home || trip.show {return -1}
+    if signal==12 {
+        // One in four eligible return bookings enters the Venetian.
+        if lane!=1 || auto_seed(trip.start,trip.id+97)%4!=0 || service_vehicle(trip.id)!=0 {return -1}
+        let w=signal_window(12,at)
+        let left=w.cycle-w.phase
+        return if w.phase>=w.red && left>=4100 && left<=6000 {0} else { -1}
+    }
+    if service_vehicle(trip.id)!=0 {return -1}
+    if lane==0 {return if fashion_release(at) {0} else { -1}}
+    // The narrow Wynn drive takes compact cars and a subset of sedans.
+    // A car a few seconds early can yield for the last coach to pass.
+    // Include the yield in the same queue, so the follower also waits.
+    // After the yield, the 1.5 s window fits just one 1.61 s headway.
+    if trip.paint/20%5>1 {return -1}
+    let w=signal_window(11,at)
+    let left=w.cycle-w.phase
+    if w.phase<w.red || left<5000 || left>9500 {return -1}
+    std.num.max(0i64,left-6500).to_i32()
+}
+
+// Both eastern branches begin on the offset northbound path. Only
+// the foreground samples are hidden behind the tower, trees and trim.
+fn drive_car(mut buf:[u32],ms:i64,day:i32,trip:CarTrip,lane:i32,signal:i32,step:i32,brake:i32,visible:i32,mut log:TrafficHistory) {
+    if lane==0 {
+        fashion_car(mut buf,ms,day,trip,step,brake,visible,mut log)
+        return
+    }
+    let wynn=signal==11
+    if step<0 || step>=(if wynn {5109i32} else {7202}) {return}
+    let distance=step.to_f64()*0.00439
+    let pos=if wynn {wynn_point(distance)} else {venetian_point(distance)}
+    // Fade at the tree line, or once the last roof sample is behind
+    // the bell tower. Use the same clipping for body, sills and lamps.
+    let fade=std.num.min(visible,if wynn {lamp_fade(5109-step,705)} else {lamp_fade(7202-step,802)})
+    paint_trip(mut buf,ms,day,trip,lane,pos,step,brake,fade,mut log)
+}
+
+fn paint_trip(mut buf:[u32],ms:i64,day:i32,trip:CarTrip,lane:i32,pos:RoadPoint,step:i32,pedal:i32,fade:i32,mut log:TrafficHistory) {
+    if buf.len()==0 {
+        count_trip(mut log,trip,pedal)
+        if fade>0 && roof_visible(pos,trip.paint) {visible_trip(mut log,trip,lane)}
+        return
+    }
+    if fade<=0 {return}
+    car_sills(mut buf,pos,trip.id,trip.paint,day,fade)
+    auto_body(mut buf,std.f64.round(pos.x*16.0).to_i32(),std.f64.round(pos.y*16.0).to_i32(),
+        std.f64.round(pos.dx*16.0).to_i32(),std.f64.round(pos.dy*16.0).to_i32(),
+        trip.paint,day,pedal,fade,false)
+    turn_lamp(mut buf,ms,day,trip,pos,step,fade)
+}
+
+// Keep one amber lens inside the turning car's right corner. Its
+// cadence follows the booking clock, so waiting does not freeze a
+// blink and an interrupted frame or a replay preserves the phase.
+// The bus lane, idle through traffic and roads outside these three
+// right turns receive no extra light.
+fn indicator_level(age:i64,id:i32,step:i32)->i32 {
+    if step<= -5600 || step>=3580 {return 0}
+    let seed=auto_seed(7331,id)
+    let period=680+seed%137
+    let phase=((age+seed.to_i64())%period.to_i64()).to_i32()
+    let pulse=lamp_fade(std.num.min(phase,period/2-phase),92)
+    let envelope=lamp_fade(std.num.min(step+5600,3580-step),280)
+    pulse*envelope/256
+}
+fn turn_lamp(mut buf:[u32],ms:i64,day:i32,trip:CarTrip,pos:RoadPoint,step:i32,fade:i32) {
+    if step<= -5600 || step>=3580 || fade<=0 {return}
+    let pulse=indicator_level(ms-trip.start,trip.id,step)
+    if pulse==0 {return}
+    let power=(98+day/6)*pulse*fade/65536
+    let front=lamp_fade(std.f64.round(pos.dy*16.0).to_i32()+10,20)
+    for k in 0i32..2 {
+        let end=if k==0 {1.35f64} else { -1.35}
+        let amount=power*(if k==0 {front} else {256-front})/256
+        if amount==0 {continue}
+        let cx=pos.x+pos.dx*end-pos.dy*0.90
+        let cy=pos.y+pos.dy*end+pos.dx*0.90
+        let x0=cx.to_i32()
+        let y0=cy.to_i32()
+        for y in y0..=y0+1 {
+            for x in x0..=x0+1 {
+                if x<0 || x>=1280 || y<0 || y>=832 || vehicle_cover(x,y,pos.under) {continue}
+                let weight=(1.0-std.f64.abs(x.to_f64()-cx))*(1.0-std.f64.abs(y.to_f64()-cy))
+                let strength=std.f64.round(weight*amount.to_f64()).to_i32()
+                if strength<=0 {continue}
+                let i=(1280*y+x).to_u64()
+                buf[i]=plus_light(twilight(0xe08929,buf[i],strength.to_u32()),0xffad33,strength/2)
+            }
+        }
+    }
+}
+

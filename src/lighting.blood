@@ -1,0 +1,235 @@
+namespace projector
+
+// Optional illumination for the downloaded central Strip daytime wallpaper.
+// Coordinates refer to the full-screen crop of the December 2026 City 1 file.
+// Never used by the frame projector or the paired-source mode.
+fn rgb_lamp(r:i32,g:i32,b:i32)->u32 {
+    (std.num.clamp(r,0,255).to_u32()<<16) | (std.num.clamp(g,0,255).to_u32()<<8) | std.num.clamp(b,0,255).to_u32()
+}
+fn plus_light(base:u32,hue:u32,power:i32)->u32{
+    let u=base.to_i32()&0xffffff
+    let v=hue.to_i32()
+    rgb_lamp((u>>16)+(v>>16)*power/256,((u>>8)&255)+((v>>8)&255)*power/256,(u&255)+(v&255)*power/256)
+}
+fn light_spot(mut buf:[u32],x:i32,y:i32,r:i32,hue:u32,power:i32) {
+    let rr=r*r
+    for j in std.num.max(0,y-r)..=std.num.min(831,y+r) {
+        for i in std.num.max(0,x-r)..=std.num.min(1279,x+r) {
+            let q=(j-y)*(j-y)+(i-x)*(i-x)
+            if q>=rr {continue}
+            let v=(rr-q)*power/(rr+5*q)
+            let idx=(j*1280+i).to_u64()
+            buf[idx]=plus_light(buf[idx],hue,v)
+        }
+    }
+}
+fn light_line(mut buf:[u32],path:[i32],shade:u32,power:i32,spacing:i32) {
+    let traveled=0i32
+    let last=0i32
+    for i in 1u64..path.len()/2 {
+        let x=path[i*2-2]
+        let y=path[i*2-1]
+        let dx=path[i*2]-x
+        let dy=path[i*2+1]-y
+        let steps=std.num.max(std.i32.abs(dx),std.i32.abs(dy))
+        for j in 0i32..steps {
+            let a=x+j*dx/steps
+            let b=y+j*dy/steps
+            if a<0 || b<0 || a>=1280 || b>=832 {continue}
+            let at=(b*1280+a).to_u64()
+            buf[at]=plus_light(buf[at],shade,power/2)
+            if traveled%2==0 {light_spot(mut buf,a,b,5,shade,power/6)}
+            if traveled>=last {
+                light_spot(mut buf,a,b,10,shade,power/3)
+                light_spot(mut buf,a,b,3,shade,power*2)
+                last=traveled+spacing+(traveled*269+31)%4
+            }
+            traveled=traveled+1
+        }
+    }
+}
+fn facade(mut buf:[u32],path:[i32],height:i32,hue:u32) {
+    light_line(mut buf,path,hue,155,4)
+    for i in 1u64..path.len()/2 {
+        let x=path[i*2-2]
+        let y=path[i*2-1]
+        let dx=path[i*2]-x
+        let dy=path[i*2+1]-y
+        let n=std.num.max(std.i32.abs(dx),std.i32.abs(dy))
+        for j in 1i32..n {
+            if j%3==0 {continue}
+            let a=x+j*dx/n
+            for k in 3i32..height {
+                if k%4==0 {continue}
+                let b=y+j*dy/n+k
+                if a<0 || b<0 || a>=1280 || b>=832 {continue}
+                let q=((a/3)*671+(k/4)*7813+(a/3)*(k/4)*41)%101
+                if q<26 {continue}
+                let idx=(b*1280+a).to_u64()
+                buf[idx]=plus_light(buf[idx],if q>88 {0xffd9a0} else {hue},q*2+3)
+            }
+        }
+    }
+}
+fn dusk_field(day:[u32],mut buf:[u32],origin:i32) {
+    let grid=vegas_radiance()
+    for y in 0i32..832 {
+        for x in 0i32..1280 {
+            let idx=(y*1280+x).to_u64()
+            let c=day[idx]&0xffffff
+            let lum=luma(c)
+            let r=(c>>16).to_i32()
+            let g=((c>>8)&255).to_i32()
+            let b=(c&255).to_i32()
+            let east=luma(day[if x<1277 {idx+3} else {idx}])
+            let south=luma(day[if y<829 {idx+3840} else {idx}])
+            let edge=std.num.max(lum-east,lum-south)
+            let world=x+origin
+            let seed=((world*167+y*383+world*y*17+(world/3)*653+(y/2)*117)%101+101)%101
+            let radiance=district_at(grid,world,y)
+            // Compress highlights. Use measured intensity to set the frequency
+            // and colour of lit edges, preserving unlit ground, glass and parks.
+            let zone=std.num.clamp((radiance-70)*256/(radiance+150),0,222)
+            let green=g>r && g>b
+            let water=b>r+18 && g>r+17
+            // Keep pitched roofs blue, shade the lit corridor in warmer light.
+            let warm=zone*4/5
+            let dark=rgb_lamp(5+lum*lum/1430+r/18+warm*r/1430,
+                8+lum*lum/1550+g/15+warm*g/2320,16+lum/5+b/12+warm*b/5350)
+            if green {dark=rgb_lamp(lum/14,lum/5,lum/4)}
+            if water {dark=rgb_lamp(r/9,g/3,b/2+12)}
+            // Expose the unlit layer before the window lights, facades
+            // and LED panels. Preserve the water and tree palettes.
+            if !green && !water {
+                dark=ink_tone(dark,(218+zone/14).to_u32())
+            }
+            if edge>38 && !green && !water {
+                let v=std.num.min(255,edge+8)
+                let amt=if seed<19+zone/14 {v*(540+zone)/256} else {v*(52+zone/7)/256}
+                let col=if seed%9<2 {0x90ccffu32} else if seed%8==5 {0xff7272} else {0xffc06d}
+                dark=plus_light(dark,col,amt)
+            }
+            buf[idx]=dark
+        }
+    }
+    neighborhoods(mut buf,origin)
+    if origin!=0 {pool_lights(day,mut buf,origin)}
+}
+fn strip_lighting(day:[u32],mut buf:[u32]) {
+    dusk_field(day,mut buf,0)
+    // Freeway carriageways, flyovers and surface streets follow the photo.
+    let gold=0xffb154u32
+    let rose=0xff6386u32
+    let ice=0x62e5ffu32
+    let cream=0xffdc91u32
+    let orchid=0xdc6bffu32
+    street_lamps(mut buf)
+    facade(mut buf,[364i32,132,371,139,393,124],41,gold)
+    north_glass(mut buf,day)
+    facade(mut buf,[654i32,166,670,174,692,168],49,rose)
+    facade(mut buf,[516i32,260,520,262,541,248,572,248],25,rose)
+    facade(mut buf,[674i32,279,705,261,741,261],22,cream)
+    facade(mut buf,[697i32,313,718,311,751,289],22,ice)
+    facade(mut buf,[529i32,407,557,380,597,380],24,gold)
+    facade(mut buf,[775i32,427,803,442,848,419],19,rose)
+    facade(mut buf,[871i32,496,876,498,907,478],19,ice)
+    facade(mut buf,[630i32,509,636,514,651,504,665,497,676,489],20,cream)
+    facade(mut buf,[674i32,545,680,550,711,530],18,cream)
+    facade(mut buf,[714i32,520,721,522,738,512,755,502],21,cream)
+    facade(mut buf,[730i32,596,760,568,777,583,810,592],22,gold)
+    facade(mut buf,[852i32,631,868,624,889,618,907,608],30,ice)
+    facade(mut buf,[899i32,663,910,676,920,692,932,701,950,706],38,orchid)
+    facade(mut buf,[1011i32,668,1035,674,1052,666],29,ice)
+    facade(mut buf,[1008i32,769,1030,755,1064,760],22,0xabb6ff)
+    // The paddock carries a narrow illuminated outline above the track.
+    light_line(mut buf,[1229i32,422,1241,430],0xff5341,80,8)
+    light_line(mut buf,[1234i32,429,1234,448,1242,453],0xff5341,68,9)
+    light_line(mut buf,[1239i32,432,1239,446],0xff5341,65,10)
+    court_lights(mut buf)
+    light_line(mut buf,[802i32,564,808,538,822,523,845,538,883,569,900,581,888,595,854,591,831,582,812,572,802,564],0x46dce7,82,7)
+    light_spot(mut buf,848,564,50,0x0081b6,55)
+    light_spot(mut buf,650,399,64,0xe75051,36)
+    light_spot(mut buf,916,577,63,0xfa4eab,40)
+    light_spot(mut buf,748,504,46,0xffb04b,46)
+    light_spot(mut buf,997,636,51,0x516afd,49)
+    light_spot(mut buf,689,225,57,0xe45523,44)
+    light_spot(mut buf,770,593,43,0xe9b660,38)
+    light_spot(mut buf,541,260,39,0xfe4781,35)
+    // Long, warm lobby windows, a pool of reflected light on the court.
+    let roofs=resort_roofs()
+    for n in 0u64..roofs.len()/4 {
+        let i=n*4
+        let x=roofs[i]
+        let y=roofs[i+1]
+        let dx=roofs[i+2]
+        let dy=roofs[i+3]
+        let k=std.num.max(std.i32.abs(dx),std.i32.abs(dy))
+        let tint=if n%5==2 {0xff81aau32} else if n%7==0 {0x84bfff} else {0xffba65}
+        // Short faces on the same tower share a lobby wash.
+        let group=x>=852 && x<955 || x>=979 && x<1053
+        light_spot(mut buf,x+dx/2,y+dy/2+13,if group {29} else {43},tint,if group {16} else {31})
+        for col in 0i32..k {
+            let a=x+col*dx/k
+            let b=y+col*dy/k
+            if col%5==0 {light_spot(mut buf,a,b+17,10,0xffbd66,if group {19} else {35})}
+            for j in 0i32..20 {
+                let id=((b+j)*1280+a).to_u64()
+                let side=if col%3==1 {25i32} else {6}
+                buf[id]=plus_light(buf[id],tint,side+j)
+            }
+        }
+    }
+    night_bloom(mut buf)
+    // Add surveyed pools after bloom so the glow stays inside the water.
+    pool_lights(day,mut buf,0)
+    // The dome is already present in the source. Keep its silhouette.
+    light_spot(mut buf,889,177,82,0x4a75c1,28)
+    for y in 139i32..203 {
+        for x in 854i32..928 {
+            let dx=x-890
+            let dy=y-171
+            let r=dx*dx+dy*dy*5/4
+            let at=(y*1280+x).to_u64()
+            if r>1000 || luma(day[at])>133 {continue}
+            let k=std.num.clamp(205+dx*5+dy*4-r/5,0,256)
+            let col=twilight(0x41dafa,0x7734c6,k.to_u32())
+            buf[at]=brighten(col,(300-r/7).to_u32())
+        }
+    }
+}
+
+// Two low-resolution light fields cost nothing per animated frame.
+// Seed them from actual bright pixels and roll off before white clips.
+fn night_bloom(mut buf:[u32]) {
+    let glow=Vec.filled(320*208,0u32)
+    for y in 0u64..208 {
+        for x in 0u64..320 {
+            let r=0i32
+            let g=0i32
+            let b=0i32
+            for j in 0u64..4 {
+                for i in 0u64..4 {
+                    let c=buf[(4*y+j)*1280+x*4+i]
+                    let q=std.num.max(luma(c)-58,0)
+                    r=r+((c>>16)&255).to_i32()*q
+                    g=g+((c>>8)&255).to_i32()*q
+                    b=b+(c&255).to_i32()*q
+                }
+            }
+            glow[y*320+x]=rgb_lamp(r/1900,g/1900,b/1900)
+        }
+    }
+    for y in 0u64..832 {
+        for x in 0u64..1280 {
+            let ax=std.num.min(x/4+1,319)
+            let by=std.num.min(y/4+1,207)*320
+            let a=y/4*320
+            let h=(x%4).to_u32()*64
+            let up=twilight(glow[a+ax],glow[a+x/4],h)
+            let down=twilight(glow[by+ax],glow[by+x/4],h)
+            let tint=twilight(down,up,(y%4).to_u32()*64)
+            let at=y*1280+x
+            buf[at]=plus_light(buf[at],tint,150-luma(buf[at])*5/9)
+        }
+    }
+}

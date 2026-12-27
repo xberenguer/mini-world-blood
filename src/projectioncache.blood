@@ -1,0 +1,84 @@
+namespace projector
+
+struct ProjectionCache {
+    bookings:Vec<Reservation>,source:Vec<u32>,x:i32=0,y:i32=0,valid:bool=false
+}
+fn projection_cache()->ProjectionCache {
+    ProjectionCache{bookings:Vec.filled(14*192,Reservation{}),source:Vec.filled(1280*832,0u32)}
+}
+
+// Exactly eight 5 px cells cover twenty source samples, with no
+// horizontal overlap across groups. One source row may affect two
+// glyph rows due to the half-pixel baseline at the top and bottom.
+fn project_cached(mut out:[u32],src:[u32],mut prev:[u64],mut tiles:u64,mut p:ProjectionCache,x:i32,y:i32)->i32 {
+    if p.x!=x || p.y!=y || src.len()!=1280*832 {
+        p.x=x;p.y=y;p.valid=false
+        return project(mut out,src,mut prev,mut tiles)
+    }
+    if !p.valid {
+        for i in 0u64..src.len() {p.source[i]=src[i]}
+        p.valid=true
+        return project(mut out,src,mut prev,mut tiles)
+    }
+    let rows=[0u64;238]
+    for line in 0u64..832 {
+        let bits=0u64
+        for group in 0u64..64 {
+            let start=line*1280+group*20
+            let delta=0u32
+            for i in start..start+20 {
+                let value=src[i]
+                delta=delta|(p.source[i]^value)
+                p.source[i]=value
+            }
+            if delta!=0 {bits=bits|(1u64<<group)}
+        }
+        let a=(2*line+1)/7
+        let b=(2*line+2)/7
+        rows[a]=rows[a]|bits
+        rows[b]=rows[b]|bits
+    }
+    // Foreground walkers and fountain strokes clear every glyph they
+    // touch. Force those groups to restore the clean base on this frame.
+    for k in 0u64..512*238 {
+        if prev[k]==0 {rows[k/512]=rows[k/512]|(1u64<<((k%512)/8))}
+    }
+    project_rows(mut out,src,mut prev,mut tiles,rows)
+}
+
+test "Cached projection matches every tile, key and pixel across shared lines, guests, jets and pan" {
+    let src=Vec.filled(1280*832,0x153445u32)
+    let fast=Vec.filled(2560*1664,0u32)
+    let slow=Vec.filled(2560*1664,0u32)
+    let a=Vec.filled(512*238,0u64)
+    let b=Vec.filled(512*238,0u64)
+    let snapshot=projection_cache()
+    let ta=0u64
+    let tb=0u64
+    let start=1798358400000i64
+    for i in 0i32..18 {
+        let pan=if i<5 || i>=13 {0i32} else if i<9 { -198} else {200}
+        if i==2 || i==7 || i==11 || i==15 {
+            for y in 0i32..832 {
+                let x=(y*173+19)%1280
+                let k=(1280*y+x).to_u64()
+                src[k]=src[k]^0xfefdff
+            }
+            for x in 0i32..1280 {
+                let y=if x%2==0 {0i32} else {831}
+                let k=(1280*y+x).to_u64()
+                src[k]=src[k]^0x80ffe8
+            }
+        }
+        let n=project_cached(mut fast,src,mut a,mut ta,mut snapshot,pan,0)
+        let m=project(mut slow,src,mut b,mut tb)
+        assert n==m && ta==tb
+        let ms=start+(if i<15 {i.to_i64()*13500} else {211000i64})
+        let t=vegas_date(ms)
+        guests_at(mut fast,mut a,mut ta,ms,t,pan,0)
+        guests_at(mut slow,mut b,mut tb,ms,t,pan,0)
+        assert ta==tb
+        for k in 0u64..a.len() {assert a[k]==b[k]}
+        for k in 0u64..fast.len() {assert fast[k]==slow[k]}
+    }
+}

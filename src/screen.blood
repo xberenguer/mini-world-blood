@@ -1,0 +1,202 @@
+namespace projector
+
+// A 1280 by 832 sample region centered on the BGRx source covers the
+// 512 by 238 cells of the 2560x1664 screen. Wide feeds keep square pixels.
+fn luma(col:u32)->i32 {
+    (((col&255)*19+((col>>8)&255)*183+((col>>16)&255)*54)>>8).to_i32()
+}
+fn avg(a:u32,b:u32)->u32{
+    (a&b)+(((a^b)&0xfefefe)>>1)
+}
+fn brighten(c:u32,n:u32)->u32{
+    let r=std.num.min(255u32,((c>>16)&255)*n/256)
+    let g=std.num.min(255u32,((c>>8)&255)*n/256)
+    let b=std.num.min(255u32,(c&255)*n/256)
+    (r<<16)|(g<<8)|b
+}
+fn density(l:i32)->i32{
+    let s=" .,:;-~+=!*co%O0X8M#@@"
+    s.byte((l*21/255).to_u64()).to_i32()
+}
+fn choose(ul:i32,ur:i32,dl:i32,dr:i32,mid:i32,level:i32)->i32{
+    let x=ur+dr-ul-dl
+    let y=dl+dr-ul-ur
+    let cross=ul+dr-dl-ur
+    let ax=if x>0 {x} else {-x}
+    let ay=if y>0 {y} else {-y}
+    if cross>60 && cross>ax && cross>ay {return 92}
+    if cross< -60 && -cross>ax && -cross>ay {return 47}
+    if ax+ay>78 {
+        if ax>ay*2 {return if x>0 {93} else {91}}
+        if ay>ax*2 {return if y>0 {95} else {94}}
+        return if (x>0)==(y>0) {47} else {92}
+    }
+    if mid>level+38 {return 42}
+    if mid+38<level {return 79}
+    density(level)
+}
+// Each source sample covers two physical pixels along each axis. A five
+// pixel-wide character therefore overlaps three source columns, either
+// 2+2+1 or 1+2+2. The seven pixel height alternates 1+2+2+2 and 2+2+2+1.
+// Splitting channels into 16-bit lanes keeps sums exact across cell edges.
+fn wide(pixel:u32)->u64 {
+    let c=pixel.to_u64()
+    (c&255)|((c&0xff00)<<8)|((c&0xff0000)<<16)
+}
+fn band(a:u32,b:u32,c:u32,d:u32,top:u64,bottom:u64)->u64{
+    wide(a)*top+(wide(b)+wide(c))*2+wide(d)*bottom
+}
+fn area(l:u64,m:u64,r:u64,even:bool,divisor:u64)->u32{
+    let sum=l+m*2+r+(if even {l} else {r})
+    let red=((sum>>32)+divisor/2)/divisor
+    let green=(((sum>>16)&65535)+divisor/2)/divisor
+    let blue=((sum&65535)+divisor/2)/divisor
+    (red<<16|green<<8|blue).to_u32()
+}
+fn coverage(bits:u64)->i32 {
+    let n=bits
+    n=n-((n>>1)&0x5555555555)
+    n=(n&0x3333333333)+((n>>2)&0x3333333333)
+    n=(n+(n>>4))&0x0f0f0f0f0f
+    ((n+(n>>8)+(n>>16)+(n>>24)+(n>>32))&63).to_i32()
+}
+// The boost limit in colours keeps every channel product at or
+// below 255 * 256. Red and blue fit in independent 16-bit lanes.
+fn ink_tone(base:u32,factor:u32)->u32 {
+    let rb=((base&0xff00ff)*factor>>8)&0xff00ff
+    let g=((base&0xff00)*factor>>8)&0xff00
+    rb|g
+}
+// Ink on bright roofs must not lose the contour to an artificially dark
+// cell background. Balance the two tones against actual letter coverage.
+fn colours(base:u32,mask:u64)->(u32,u32) {
+    let maxc=std.num.max(base&255,std.num.max((base>>8)&255,(base>>16)&255)).to_i32()
+    if maxc==0 {return (0,0)}
+    let area=coverage(mask)
+    let field=35-area
+    let boost=std.num.min(256*255/maxc-256,165-3*area)
+    let dim=std.num.clamp((boost*area+field/2)/field,48,132)
+    (ink_tone(base,(256+boost).to_u32()),ink_tone(base,(256-dim).to_u32()))
+}
+// The top cell loses its first scanline and the bottom cell its last.
+// Only the fixed-width row is expanded. Each store selects one mask bit.
+fn ink_cell(mut out:[u32],start:u64,rows:i32,ink:u64,fg:u32,bg:u32) {
+    let at=start
+    let bits=ink
+    for j in 0i32..rows {
+        out[at+4]=if bits&16!=0 {fg} else {bg}
+        out[at+3]=if bits&8!=0 {fg} else {bg}
+        out[at+2]=if bits&4!=0 {fg} else {bg}
+        out[at+1]=if bits&2!=0 {fg} else {bg}
+        out[at]=if bits&1!=0 {fg} else {bg}
+        at=at+2560
+        bits=bits>>5
+    }
+}
+fn convert(mut out:[u32],src:[u32],mut prev:[u64])->i32 {
+    let tiles=0u64
+    project(mut out,src,mut prev,mut tiles)
+}
+fn project(mut out:[u32],src:[u32],mut prev:[u64],mut tiles:u64)->i32 {
+    let all=[0xffffffffffffffffu64;238]
+    project_rows(mut out,src,mut prev,mut tiles,all)
+}
+fn project_rows(mut out:[u32],src:[u32],mut prev:[u64],mut tiles:u64,rows:[u64])->i32 {
+    tiles=0
+    clear_damage(mut prev)
+    let pitch=(src.len()/832).to_i32()
+    if pitch<1280 || src.len()%832!=0 {return 0}
+    let left=(pitch-1280)/2
+    let count=0i32
+    for y in 0i32..238 {
+        let tile_base=(y/34*8).to_u64()
+        let row=y*7-1
+        let top=std.num.max(0,row/2)
+        let bot=std.num.min(831,(row+6)/2)
+        let cropped=y==0 || y==237
+        let start=std.num.max(0,row)*2560
+        let height=if cropped {6i32} else {7}
+        let skip=if y==0 {5u64} else {0}
+        let first=if cropped {2u64} else if y%2==0 {1} else {2}
+        let last=if cropped {2u64} else if y%2==1 {1} else {2}
+        let divisor=if cropped {30u64} else {35}
+        let a=(top*pitch+left).to_u64()
+        let b=((top+1)*pitch+left).to_u64()
+        let c=((bot-1)*pitch+left).to_u64()
+        let d=(bot*pitch+left).to_u64()
+        let row_bits=rows[y.to_u64()]
+        for block in 0i32..64 {
+            if (row_bits & (1u64<<block.to_u64()))==0 {continue}
+            for x in block*8..block*8+8 {
+                let offset=(x*5/2).to_u64()
+                let s=a+offset
+                let m=b+offset
+                let n=c+offset
+                let e=d+offset
+                let ul=avg(src[s],src[m])&0xffffff
+                let ur=avg(src[s+2],src[m+2])&0xffffff
+                let dl=avg(src[e],src[n])&0xffffff
+                let dr=avg(src[e+2],src[n+2])&0xffffff
+                let center=avg(avg(src[s+1],src[e+1]),avg(src[m+1],src[n+1]))&0xffffff
+                // At the two outer edges m and n coincide. Count the shared
+                // middle sample only once in the three-row footprint.
+                let adjust=if cropped {2u64} else {0}
+                let l=band(src[s],src[m],src[n],src[e],first,last)-adjust*wide(src[m])
+                let middle=band(src[s+1],src[m+1],src[n+1],src[e+1],first,last)-adjust*wide(src[m+1])
+                let r=band(src[s+2],src[m+2],src[n+2],src[e+2],first,last)-adjust*wide(src[m+2])
+                let base=area(l,middle,r,x%2==0,divisor)
+                let level=luma(base)
+                let ch=choose(luma(ul),luma(ur),luma(dl),luma(dr),luma(center),level)
+                let k=(y*512+x).to_u64()
+                let key=((ch.to_u64()<<24)|base.to_u64())+1
+                if prev[k]==key {continue}
+                prev[k]=key
+                mark_damage(mut prev,x,y)
+                tiles=tiles|(1u64<<(tile_base+(x/64).to_u64()))
+                count=count+1
+                let mask=glyph(ch)
+                let palette=colours(base,mask)
+                ink_cell(mut out,(start+x*5).to_u64(),height,mask>>skip,palette.0,palette.1)
+            }
+        }
+    }
+    count
+}
+test "A source frame projects once and holds steady without animation added" {
+    let prev=Vec.filled(512*238,0u64)
+    let src=Vec.filled(1280*832,0x3264aau32)
+    let pix=Vec.filled(2560*1664,0u32)
+    assert convert(mut pix,src,mut prev)==512*238
+    assert convert(mut pix,src,mut prev)==0
+    src[0]=0xffffff
+    src[1280*832-1]=0
+    assert convert(mut pix,src,mut prev)==2
+    for a in prev {assert ((a-1)>>24)>=32 && ((a-1)>>24)<=126}
+}
+test "White stays white, black stays black and diagonal edges have direction" {
+    assert luma(0xffffff)==255 && luma(0)==0
+    assert brighten(0xffffff,320)==0xffffff && brighten(0,468)==0
+    assert choose(235,0,0,222,95,110)==92
+    assert choose(0,231,230,0,95,110)==47
+}
+
+test "Area weighting shares one bright sample evenly across the two adjoining cells" {
+    let white=wide(0xffffff)
+    assert area(white*7,0,0,true,35)==0x666666
+    assert area(white*7,0,0,false,35)==0x333333
+    assert area(0,0,white*7,true,35)==0x333333
+    assert area(0,white*7,0,true,35)==0x666666
+    assert area(white*6,white*6,white*6,true,30)==0xffffff
+}
+
+test "Packed glyph colours match independent clamped channels at every legal gain" {
+    for gain in 124u32..=421 {
+        for level in 0u32..=255 {
+            if gain*level>255*256 {continue}
+            let pair=(level<<16)|(level/2<<8)|level
+            let left=(level<<16)|(level<<8)|(level/3)
+            let right=(level/3<<16)|(level<<8)|level
+            for c in [pair,left,right] {assert ink_tone(c,gain)==brighten(c,gain)}
+        }
+    }
+}

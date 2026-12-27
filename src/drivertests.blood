@@ -1,0 +1,85 @@
+namespace projector
+
+test "All vehicle IDs have exclusive slots on both sides across a full day" {
+    let midnight=1798358400000i64
+    for pair in 0i32..7 {
+        let seen=Vec.filled(30000,0i64)
+        let lane=pair*2
+        let rate=lane_slots(lane)
+        let begin=driver_ticket(midnight,lane)
+        for tick in 0i64..rate.to_i64()*25 {
+            let ticket=begin+tick
+            for side in 0i32..2 {
+                let p=car_plan(ticket,lane+side)
+                let k=(p.id-100000-30000*pair).to_u64()
+                let at=ticket_time(ticket,lane)
+                // Shortest interval is half an hour, well above even the
+                // longest movement and all four traffic signal queues.
+                assert at-seen[k]>=1800000
+                seen[k]=at
+                let back=car_plan(p.first+p.visit,lane+(p.first%2).to_i32()^1)
+                assert back.home && back.id==p.id && back.first==p.first
+                assert car_plan(ticket+p.rotation,lane+side).id==p.id
+            }
+        }
+    }
+}
+test "The same cars cross midnight on return with their paint and outbound history" {
+    let road=strip_path()
+    let south=first_light(road,0)
+    let north=first_light(road,1)
+    let hours=[DispatchHour{};41]
+    let start=driver_ticket(1798358400000,0)
+    let paired=0i32
+    let skipped=0i32
+    let displaced=0i32
+    let cancelled=0i32
+    let last=0i64
+    for ticket in start-1999..start+2001 {
+        let plan=car_plan(ticket,0)
+        let car=driver_trip(ticket,0,south,north,-1,mut hours)
+        if car.id!=0 {
+            assert car.start-last>=2900
+            last=car.start
+        }
+        if plan.home {continue}
+        let back=driver_trip(ticket+plan.visit,1,north,south,-1,mut hours)
+        assert car.id==back.id && car.paint==back.paint
+        if car.id==0 {skipped=skipped+1}
+        else {
+            assert back.previous==car.start && back.start>car.start
+            assert back.wait==driver_red(car.start,south)
+            assert back.prior==car.prior+1 && back.home
+            paired=paired+1
+        }
+        let clear=driver_trip(ticket,0,FirstLight{},FirstLight{},-1,mut hours)
+        if clear.id>0 && car.id>0 && car.start<clear.start {displaced=displaced+1}
+        if clear.id>0 && car.id==0 {cancelled=cancelled+1}
+    }
+    assert paired>500 && skipped>50 && displaced>50 && cancelled>0
+}
+test "Traffic history follows checkouts, late shows and closures through a restart" {
+    let midnight=1798358400000i64
+    let quiet=traffic_history(midnight+14400000)
+    let rush=traffic_history(midnight+39600000)
+    let after=traffic_history(midnight-600000)
+    assert quiet.active>0 && after.active>quiet.active && after.visible<after.active
+    assert rush.hotel>quiet.hotel && rush.show==0 && after.show>0
+    assert after.returning>0 && after.sample_previous>0 && after.sample_previous<after.sample_start
+    assert after.delayed>0 && after.prior_trips>after.returning
+    let closed=traffic_history(1798790400000i64)
+    assert closed.active>0 && closed.sample_lane>=2
+    assert traffic_history(midnight-600000)==after
+}
+test "Roster hour cache keeps both Pacific clock changes and the show boundary" {
+    let hours=[DispatchHour{};41]
+    for edge in [1793523600000i64,1805018400000,1798358400000] {
+        for dt in [-900000i64,-31,0,1,3199,209999,210001,3456789,3600000] {
+            let ms=edge+dt
+            let a=dispatch_clock(mut hours,ms)
+            let b=vegas_date(ms)
+            assert a.offset==b.offset && minute_ms(a,ms)==minute_ms(b,ms)
+            assert show_age(a,ms)==show_age(b,ms) && a.day==b.day
+        }
+    }
+}

@@ -1,0 +1,91 @@
+namespace projector
+
+// One slot for each illustrated car at the Sphere. The booking clock
+// stays relative to the event even through a restart after midnight.
+// Only the open approach is visible. The rest of the trip is indoors
+// or hidden by the cars, buildings and canopies on the registered map.
+@derive(Copy,Eq)
+struct PlazaVisit {
+    tag:i32=0, people:i32=0, inbound:i32=0, outbound:i32=0, trip:i32=0, span:i32=0
+}
+
+fn plaza_bookings(e:SphereVisit)->[PlazaVisit;18] {
+    let result=[PlazaVisit{};18]
+    if e.minutes==0 {return result}
+    let seed=e.start/60000
+    for j in 0u64..18 {
+        let i=j.to_i32()
+        let b=sphere_bay(e,i)
+        if b.x==0 {continue}
+        let r=auto_seed(seed,i+203)
+        let people=if r%100<34 {1i32} else if r%100<83 {2} else {3}
+        let trip=(if i<10 {50700i32} else {57900})+r/100%4001
+        let span=trip+3400+(people-1)*walk_gap().to_i32()
+        let arrive=b.enter+29000+auto_seed(seed,i+223)%45001
+        let leave=b.leave-31000-auto_seed(seed,i+243)%52001-span
+        // On each short path give the previous party room to clear.
+        // Offset arrivals later and returns earlier. A conflict can
+        // move a party into another slot, so scan the short row again.
+        let start=if i<10 {0u64} else {10}
+        for k in start..j {
+            let moved=false
+            for n in start..j {
+                let o=result[n]
+                if o.people==0 {continue}
+                if arrive<o.inbound+o.span+1700 && arrive+span+1700>o.inbound {
+                    arrive=o.inbound+o.span+1700
+                    moved=true
+                }
+                if leave<o.outbound+o.span+1700 && leave+span+1700>o.outbound {
+                    leave=o.outbound-span-1700
+                    moved=true
+                }
+            }
+            if !moved {break}
+        }
+        // Show both walks or neither. Never leave a guest beside an
+        // empty bay or place a late group on screen during the event.
+        if arrive+span> -60000 || leave<e.minutes*60000+60000 {continue}
+        let tag=1810000000+(seed%4000000).to_i32()*64+3*i
+        result[j]=PlazaVisit{tag:tag,people:people,inbound:arrive,outbound:leave,trip:trip,span:span}
+    }
+    result
+}
+
+// East of the Sphere, stay between the base of the display and the
+// equipment island. On the south approach, pass west of the canopy.
+fn plaza_point(north:bool,f:f64)->(f64,f64) {
+    if north {return traced_walk([924.82f64,144.63,922.82,148.0,923.38,153.86,928.92,156.27,931.4,159.0,930.84,160.68,926.67,163.33],f)}
+    traced_walk([927.62f64,208.27,922.7,206.54,919.91,203.84,925.11,198.74,928.39,193.54,930.41,190.26,933.01,187.66],f)
+}
+fn plaza_guest(p:PlazaVisit,age:i32,k:i32)->Walker {
+    let home=age>0
+    let elapsed=age-(if home {p.outbound} else {p.inbound})
+    if p.people==0 || elapsed<0 || elapsed>=p.span {return Walker{}}
+    let party=Outing{tag:p.tag,size:p.people,age:elapsed.to_i64(),home:home,
+        trip:p.trip.to_i64(),dwell:1700,toward_show:true}
+    companion(party,k)
+}
+
+@derive(Copy)
+struct PlazaGroup {
+    guests:[Walker;6]=[Walker{};6],north:[bool;6]=[false;6],size:u64=0
+}
+fn plaza_crowd(ms:i64,d:VegasTime)->PlazaGroup {
+    let result=PlazaGroup{}
+    let e=sphere_visit(ms,d)
+    if e.minutes==0 || (e.age>= -60000 && e.age<=e.minutes*60000+60000) {return result}
+    let booked=plaza_bookings(e)
+    for j in 0u64..18 {
+        let p=booked[j]
+        for k in 0i32..p.people {
+            let g=plaza_guest(p,e.age,k)
+            if g.shade==0 {continue}
+            result.guests[result.size]=g
+            result.north[result.size]=j<10
+            result.size=result.size+1
+        }
+    }
+    result
+}
+

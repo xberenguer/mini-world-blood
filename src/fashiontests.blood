@@ -1,0 +1,168 @@
+namespace projector
+
+test "Fashion Show turn retains the original strip stop and heading and never turns on red" {
+    let p=strip_path()
+    assert p[17]==11 && lane_pace(0)==4070
+    let start=lane_point(p,12,7780.0/10679.0,1.0,strip_car_offset(),0.0)
+    let join=fashion_point(0.0)
+    assert std.f64.abs(start.x-join.x)<0.0001 && std.f64.abs(start.y-join.y)<0.0001
+    assert start.dx*join.dx+start.dy*join.dy>0.99999
+    assert release_gap(11)>1500 && coach_green(11)==13500
+    let cursor=1798272000000i64-plan_offset(11)
+    for j in 0i32..1800 {
+        let w=signal_window(11,cursor)
+        let end=cursor+w.cycle-w.phase
+        assert !fashion_release(end-6501) && fashion_release(end-6500)
+        assert fashion_release(end-5000) && !fashion_release(end-4999)
+        assert signal_wait(end-6500,11)==0 && signal_wait(end-5000,11)==0
+        assert !fashion_release(end) && coach_wait(11,end-6500)>0
+        cursor=end
+    }
+}
+
+test "A late westbound turn separates from both the final moving coach and the waiting coach" {
+    let path=strip_path()
+    let line=coach_gate(true,1)
+    assert line.y==126 && line.signal==11 && coach_clear_y(line,true)==154
+    let waiting=lane_point(path,12,0.65,1.0,strip_coach_offset(),0.0)
+    for step in 0i32..=4800 {
+        let pos=fashion_point(fashion_distance(step))
+        let x=pos.x-waiting.x
+        let y=pos.y-waiting.y
+        let side=x*waiting.dy-y*waiting.dx
+        let ahead=x*waiting.dx+y*waiting.dy
+        // 4.5 px coach longitudinal half-size and 2.46 px car radius.
+        // While abreast the parallel half-widths sum to less than 3 px.
+        assert ahead>7.0 || side>3.0
+        let age=coach_green(11)-6500+step
+        let v=126.0+28.0*rtc_progress(age,coach_green(11)-400,0.0,1.0)
+        let last=if v<=140.0 {lane_point(path,12,(v-100.0)/40.0,1.0,strip_coach_offset(),0.0)}
+            else {lane_point(path,15,(v-140.0)/38.0,1.0,strip_coach_offset(),0.0)}
+        assert (last.x-pos.x)*last.dx+(last.y-pos.y)*last.dy>9.3
+    }
+    assert fashion_point(fashion_distance(5000)).x<538.0
+}
+
+test "The hotel turn has bounded velocity and separates from all existing guest paths" {
+    let before=fashion_point(0.0)
+    for j in 1i32..2417 {
+        let point=fashion_point(fashion_distance(20*j))
+        let x=point.x-before.x
+        let y=point.y-before.y
+        assert x*x+y*y>=0.0015 && x*x+y*y<0.0070
+        assert point.dx*before.dx+point.dy*before.dy>0.9988
+        if j%40==0 {
+            for lane in 0i32..24 {
+                let w=footpath(lane)
+                for q in 0i32..=12 {
+                    let feet=walk_point(w,q.to_f64()/12.0)
+                    let a=feet.0-point.x
+                    let b=feet.1-point.y
+                    assert a*a+b*b>144.0
+                }
+            }
+        }
+        before=point
+    }
+    assert before.x<397.1 && before.y<180.2
+}
+
+test "Fashion Show preserves foreground lamps and roofs with a single driver across the turn" {
+    let scene=Vec.filled(1280*832,0x172841u32)
+    let probe=Vec.filled(0,0u32)
+    let trip=CarTrip{id:100001,start:1798272000000,paint:7}
+    let log=TrafficHistory{}
+    assert road_cover(540,141) && !road_cover(540,140)
+    assert road_cover(401,183) && road_cover(514,145) && road_cover(467,151)
+    for step in 0i32..484 {
+        let t=step*100
+        fashion_car(mut scene,trip.start+t.to_i64(),0,trip,t,0,256,mut log)
+    }
+    let painted=0i32
+    for y in 124i32..193 {
+        for x in 391i32..556 {
+            let ink=scene[(1280*y+x).to_u64()]
+            if fashion_cover(x,y) {assert ink==0x172841}
+            if ink!=0x172841 {painted=painted+1}
+        }
+    }
+    assert painted>450 && log.active==0
+    fashion_car(mut probe,trip.start+11000,0,trip,11000,0,256,mut log)
+    assert log.active==1 && log.visible==1 && log.sample_id==trip.id && log.sample_lane==0
+    fashion_car(mut probe,trip.start+48100,0,trip,48100,0,256,mut log)
+    assert log.active==2 && log.visible==1
+    fashion_car(mut probe,trip.start+48320,0,trip,48320,0,256,mut log)
+    assert log.active==2
+}
+
+// Compare the *rasterized* bodies at the tightest possible queue spacing,
+// allowing the soft lamp reflections to share asphalt.
+fn fashion_body_sample(p:RoadPoint,x:i32,y:i32)->bool {
+    let u=x*16-std.f64.round(p.x*16.0).to_i32()
+    let v=y*16-std.f64.round(p.y*16.0).to_i32()
+    let dx=std.f64.round(p.dx*16.0).to_i32()
+    let dy=std.f64.round(p.dy*16.0).to_i32()
+    let a=(u*dx+v*dy)/16
+    let b=(v*dx-u*dy)/16
+    a*a*4+b*b*12<6144
+}
+test "The largest car clears a straight follower at queue and cruising distances" {
+    let path=strip_path()
+    let length=path_len(path,12)
+    for step in 0i32..=450 {
+        let d=fashion_distance(step*10)
+        let lead=fashion_point(d)
+        for offset in 0i32..=26 {
+            let gap=5.35+offset.to_f64()*0.05
+            let follow=lane_point(path,12,1.0+(d-gap-11.8)/length,1.0,strip_car_offset(),0.0)
+            let xx=lead.x.to_i32()
+            let yy=lead.y.to_i32()
+            for y in yy-3..=yy+3 {
+                for x in xx-3..=xx+3 {
+                    if fashion_body_sample(lead,x,y) {assert !fashion_body_sample(follow,x,y)}
+                }
+            }
+        }
+    }
+}
+
+test "The same returning driver turns on two dated bookings in the full southbound queue" {
+    let path=strip_path()
+    let local=first_light(path,0)
+    let away=first_light(path,1)
+    let hours=[DispatchHour{};41]
+    let rendered=Vec.filled(1280*832,0x283848u32)
+    let sample=Vec.filled(1280*832,0x283848u32)
+    let log=TrafficHistory{}
+    for stamp in [1798402248229i64,1798438248876] {
+        let day=vegas_date(stamp).daylight
+        let trip=CarTrip{}
+        for i in 0i64..12 {
+            let c=driver_trip(driver_ticket(stamp,0)-i,0,local,away,-1,mut hours)
+            if c.id==100641 {trip=c}
+        }
+        assert trip.id==100641 && trip.home && trip.previous>0 && !trip.show
+        assert fashion_release(stamp)
+        for step in [37000i32,12000,6500,43200,28000,12000,9200] {
+            let ms=stamp+step.to_i64()
+            for y in 125u64..192 {
+                for x in 391u64..541 {
+                    rendered[y*1280+x]=0x283848
+                    sample[y*1280+x]=0x283848
+                }
+            }
+            auto_lane(mut rendered,ms,day,-1,path,0,strip_car_offset(),mut log)
+            fashion_car(mut sample,ms,day,trip,step,0,256,mut log)
+            let changed=0i32
+            for y in 125u64..192 {
+                for x in 391u64..541 {
+                    let i=y*1280+x
+                    assert rendered[i]==sample[i]
+                    if sample[i]!=0x283848 {changed=changed+1}
+                }
+            }
+            if step!=6500 {assert changed>3}
+        }
+    }
+}
+

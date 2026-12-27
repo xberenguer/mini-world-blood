@@ -1,0 +1,160 @@
+namespace projector
+
+// The scene clock drives arrivals regardless of the availability and
+// cadence of disk writes. Keep a short list of recently active bookings.
+// The 21 current lanes intersect at most 207 slots in 570 seconds, and
+// a restored version 1 checkpoint can supply up to 96 additional records.
+struct RoomClock {
+    last:i64=0, next:i64=0, boundary:[i64;24]=[0i64;24]
+    size:u64=0, stays:[RoomReturn;320]=[RoomReturn{};320]
+}
+
+fn room_lifetime()->i64 {570000}
+
+// Keep newest first with a stable tie-break, so a cold reconstruction and
+// an incremental one light exactly the same windows in the same order.
+fn remember_return(mut clock:RoomClock,r:RoomReturn) {
+    if clock.size>=clock.stays.len() {return}
+    let k=clock.size
+    while k>0 {
+        let old=clock.stays[k-1]
+        if old.arrival==r.arrival && old.tag==r.tag {return}
+        if old.arrival>r.arrival || (old.arrival==r.arrival && old.tag<r.tag) {break}
+        k=k-1
+    }
+    let i=clock.size
+    while i>k {clock.stays[i]=clock.stays[i-1];i=i-1}
+    clock.stays[k]=r
+    clock.size=clock.size+1
+}
+
+fn advance_rooms(mut clock:RoomClock,mut memory:Ledger,now:i64) {
+    if clock.last!=0 && now>=clock.last && now<clock.next {clock.last=now;return}
+    let cutoff=now-room_lifetime()
+    let rebuild=clock.last==0 || now<clock.last || clock.last<=cutoff
+    if rebuild {
+        clock.size=0
+        for r in memory.rooms {
+            if r.arrival>cutoff && r.arrival<=now+86400000 {remember_return(mut clock,r)}
+        }
+    } else {
+        while clock.size>0 && clock.stays[clock.size-1].arrival<=cutoff {clock.size=clock.size-1}
+    }
+    clock.next=now+86400000
+    for lane in 3i32..guest_lanes() {
+        let i=lane.to_u64()
+        if rebuild || clock.boundary[i]<=now {
+            let slot=walk_slot(footpath(lane))
+            // Walk backward across *slots*, never frames. The oldest
+            // intersecting slot may have begun before the cutoff.
+            let since=if rebuild {cutoff} else {clock.last}
+            let at=now
+            while at>=since {
+                let m=guest_memory(lane,at)
+                let begin=if m.home {m.depart+6*slot} else {m.depart}
+                if at==now {clock.boundary[i]=begin+slot}
+                if m.home && m.size>0 && m.arrival>cutoff {
+                    remember_return(mut clock,RoomReturn{tag:m.tag,roof:m.hotel,room:m.room,
+                        people:m.size,arrival:m.arrival})
+                }
+                if begin<=since {break}
+                at=begin-1
+            }
+        }
+        clock.next=std.num.min(clock.next,clock.boundary[i])
+    }
+    if clock.size>0 {
+        clock.next=std.num.min(clock.next,clock.stays[clock.size-1].arrival+room_lifetime())
+    }
+    clock.last=now
+    // Version 1 readers still get the newest 96 records. The full set is
+    // reconstructible from the clock on a cold start, including after sleep.
+    let recent=Vec.filled(0,RoomReturn{})
+    for i in 0u64..std.num.min(clock.size,96u64) {recent.push(clock.stays[i])}
+    memory.rooms=move recent
+}
+
+fn event_count(stays:[RoomReturn],tag:i32,at:i64)->i32 {
+    let count=0i32
+    for r in stays {if r.tag==tag && r.arrival==at {count=count+1}}
+    count
+}
+
+test "Room lights follow a short return between saves, even with no writer" {
+    let before=1798357740000i64
+    let now=before+120000
+    let visit=guest_memory(9,before+40000)
+    let slot=walk_slot(footpath(9))
+    assert visit.home && visit.size>0 && visit.depart+6*slot>before && visit.depart+7*slot<now
+    assert now-visit.arrival>42000 && now-visit.arrival<room_lifetime()
+    let clock=RoomClock{}
+    let memory=blank_ledger()
+    advance_rooms(mut clock,mut memory,before)
+    assert event_count(clock.stays[..clock.size],visit.tag,visit.arrival)==0
+    advance_rooms(mut clock,mut memory,now)
+    assert memory.epoch==0 && memory.samples.len()==0
+    assert event_count(clock.stays[..clock.size],visit.tag,visit.arrival)==1
+    let lit=Vec.filled(1280*832,0u32)
+    for i in 0u64..clock.size {
+        let r=clock.stays[i]
+        if r.tag==visit.tag && r.arrival==visit.arrival {
+            assert r.roof==visit.hotel && r.room==visit.room && r.people==visit.size
+            home_lights(mut lit,[r],now,0)
+        }
+    }
+    let changed=0i32
+    for c in lit {if c!=0 {changed=changed+1}}
+    assert changed>0
+    advance_rooms(mut clock,mut memory,visit.arrival+room_lifetime())
+    assert event_count(clock.stays[..clock.size],visit.tag,visit.arrival)==0
+}
+
+test "Cold launch, slept city and decoded room history agree through each boundary" {
+    let now=1798357860000i64
+    let cold=RoomClock{}
+    let a=blank_ledger()
+    advance_rooms(mut cold,mut a,now)
+    assert cold.size>0 && cold.next>now
+    let awake=RoomClock{}
+    let b=blank_ledger()
+    advance_rooms(mut awake,mut b,now-3600000)
+    advance_rooms(mut awake,mut b,now)
+    assert awake.size==cold.size
+    for i in 0u64..cold.size {assert awake.stays[i]==cold.stays[i]}
+    a.epoch=now
+    let c=try {std.json.decode<Ledger>(std.json.encode(a))?} catch {std.json.Bad {..}=>blank_ledger()}
+    assert valid_ledger(c)
+    let resumed=RoomClock{}
+    advance_rooms(mut resumed,mut c,now)
+    assert resumed.size==cold.size
+    for j in 0i64..12 {
+        let at=now+17171*j
+        advance_rooms(mut resumed,mut c,at)
+        advance_rooms(mut resumed,mut c,at)
+        let fresh=RoomClock{}
+        let d=blank_ledger()
+        advance_rooms(mut fresh,mut d,at)
+        assert resumed.size==fresh.size && resumed.next==fresh.next
+        for i in 0u64..fresh.size {assert resumed.stays[i]==fresh.stays[i]}
+    }
+}
+
+test "Return cache handles duplicates and preserves the version 1 checkpoint bound" {
+    let now=1798357860000i64
+    let clock=RoomClock{}
+    let a=blank_ledger()
+    a.epoch=now
+    for k in 0i32..96 {
+        let r=RoomReturn{tag:500+k,roof:674,room:k%21,people:2,arrival:now-1000-k.to_i64()}
+        add_return(mut a.rooms,r)
+    }
+    advance_rooms(mut clock,mut a,now)
+    assert clock.size>96 && a.rooms.len()==96 && valid_ledger(a)
+    for k in 0i32..96 {assert event_count(clock.stays[..clock.size],500+k,now-1000-k.to_i64())==1}
+    let n=clock.size
+    let duplicate=clock.stays[0]
+    remember_return(mut clock,duplicate)
+    assert clock.size==n
+    advance_rooms(mut clock,mut a,now+room_lifetime())
+    assert event_count(clock.stays[..clock.size],500,now-1000)==0
+}

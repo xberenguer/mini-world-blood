@@ -1,0 +1,108 @@
+namespace projector
+
+// Local ground transform anchored at Flamingo/Strip, checked against
+// the Sphere, High Roller and Tropicana. Altitude is artistically
+// compressed to keep the overflight above the street it actually crosses.
+fn air_xy(p:Plane)->(f64,f64) {
+    let e=90000.0*(p.lon+115.1728)
+    let n=111000.0*(p.lat-36.1142)
+    let h=std.f64.max(0.0,p.feet-2150.0)
+    (815.0+0.277*e-0.257*n,503.0-0.180*e-0.187*n-82.0*h/(h+2100.0))
+}
+// The speed and altitude observations give a size cue, not an airframe
+// type. Smooth both ranges so one knot cannot resize the wings in a frame.
+fn air_scale(p:Plane)->f64 {
+    let speed=std.f64.min(1.0,std.f64.max(0.0,(p.speed-75.0)/70.0))
+    let high=std.f64.min(1.0,std.f64.max(0.0,(p.feet-9000.0)/22000.0))
+    let size=0.54+0.46*speed*speed*(3.0-2.0*speed)
+    size*(1.0-0.24*high*high*(3.0-2.0*high))
+}
+// A wing can still be visible with its centre outside the camera. Split
+// the last partial sample instead of letting it wrap into the next row.
+fn air_ink(mut map:[u32],x:f64,y:f64,hue:u32,alpha:i32) {
+    if x<= -1.0 || y<= -1.0 || x>=1280.0 || y>=832.0 {return}
+    let ix=std.f64.min(std.f64.max(0.0,x),1279.0)
+    let iy=std.f64.min(std.f64.max(0.0,y),831.0)
+    let cover=(1.0-std.f64.abs(x-ix))*(1.0-std.f64.abs(y-iy))
+    jet_ink(mut map,ix,iy,hue,(alpha.to_f64()*cover).to_i32())
+}
+fn airborne(mut map:[u32],points:[Plane],n:i32,ms:i64,light:i32)->i32 {
+    aircraft_in_view(mut map,points,n,ms,light,0,0)
+}
+// Draw on the selected plate after the horizontal viewport transform.
+// The original centre and its two registered margins share one world.
+fn aircraft_in_view(mut map:[u32],points:[Plane],n:i32,ms:i64,light:i32,dx_view:i32,dy_view:i32)->i32 {
+    let painted=0i32
+    for i in 0i32..n {
+        let p=points[i.to_u64()]
+        if p.feet<2070.0 || p.speed<15.0 || p.opacity<=0 {continue}
+        let pos=air_xy(p)
+        let screen=place_guest(2.0*pos.0+0.5,2.0*pos.1+0.5,dx_view,dy_view)
+        let x=(screen.0-0.5)/2.0
+        let y=(screen.1-0.5)/2.0
+        if x< -16.0 || x>1295.0 || y< -16.0 || y>847.0 {continue}
+        let a=p.opacity
+        let hd=p.track*std.f64.PI/180.0
+        let e=std.f64.sin(hd)
+        let north=std.f64.cos(hd)
+        // Apply the local ground transform to forward and starboard
+        // independently, including foreshortening on diagonal headings.
+        let s=air_scale(p)/0.32
+        let u=(0.277*e-0.257*north)*s
+        let v=( -0.180*e-0.187*north)*s
+        let right_x=(0.277*north+0.257*e)*s
+        let right_y=( -0.180*north+0.187*e)*s
+        let white=twilight(0xf9eee3,0xa4b4d9,light.to_u32())
+        for k in -8i32..9 {
+            let d=k.to_f64()
+            air_ink(mut map,x+d*u,y+d*v,white,a)
+            air_ink(mut map,x+d*u+right_x*0.9,y+d*v+right_y*0.9,0x77849d,a*2/3)
+            if k>= -7 && k<=7 {
+                let back=std.f64.abs(d)*0.42-1.0
+                air_ink(mut map,x+d*right_x-u*back,y+d*right_y-v*back,white,a)
+                if k>= -2 && k<=2 {
+                    air_ink(mut map,x+d*right_x-u*6.5,y+d*right_y-v*6.5,white,a)
+                }
+            }
+        }
+        let t=ms%1270
+        let flash=if t<120 || (t>213 && t<300) {208i32} else {0}
+        for side in [-1.0f64,1.0] {
+            let w=6.8*side
+            let back=std.f64.abs(w)*0.42-1.0
+            let col=if side<0.0 {0xff261au32} else {0x18f183}
+            moving_spot(mut map,x+w*right_x-u*back,y+w*right_y-v*back,3,col,(280-light/3)*a/256)
+        }
+        moving_spot(mut map,x+7.5*u,y+7.5*v,4,0xf5fbff,(210+flash-light/2)*a/256)
+        if a>=32 && screen.0>=0.0 && screen.0<2560.0 && screen.1>=0.0 && screen.1<1664.0 {
+            painted=painted+1
+        }
+    }
+    painted
+}
+
+test "An overhead pass follows the Strip registration and clears expired tracks" {
+    let p=Plane{lat:36.1142,lon: -115.1728,feet:4450.0,opacity:256,speed:185.0,track:351.0}
+    let c=air_xy(p)
+    assert std.f64.abs(c.0-815.0)<0.1 && c.1>455.0 && c.1<470.0
+    let map=Vec.filled(1280*832,0u32)
+    let planes=[p,Plane{lat:36.26,lon: -115.191,feet:6000.0,speed:300.0,opacity:256}]
+    assert airborne(mut map,planes,2,177,0)==1
+    let hits=0i32
+    for x in map {if x!=0 {hits=hits+1}}
+    assert hits>35 && hits<250
+    planes[0].opacity=0
+    assert airborne(mut map,planes,2,277,0)==0
+}
+
+test "A fresh airborne fix counts only in cameras which contain it" {
+    let map=Vec.filled(1280*832,0u32)
+    let points=[Plane{lat:36.1142,lon: -115.1563,feet:4800.0,opacity:256,speed:145.0,track:90.0}]
+    assert aircraft_in_view(mut map,points,1,45,0,0,0)==1
+    assert aircraft_in_view(mut map,points,1,45,0,-190,0)==0
+    assert aircraft_in_view(mut map,points,1,45,0,190,0)==1
+    assert aircraft_in_view(mut map,points,1,45,0,-760,0)==0
+    assert aircraft_in_view(mut map,points,1,45,0,760,0)==1
+    points[0].speed=0.0
+    assert aircraft_in_view(mut map,points,1,45,0,760,0)==0
+}

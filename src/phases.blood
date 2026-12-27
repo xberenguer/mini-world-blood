@@ -1,0 +1,306 @@
+namespace projector
+
+// RTC FAST, local Dec 14–22 and 26, 2026. Repeat representative plans,
+// never controller state. Phase zero closes the preceding through green.
+@derive(Copy)
+struct SignalWindow {phase:i64,red:i64,cycle:i64,plan:u64=0,cross:u64=0}
+// The survey uses 2 for Sands in both directions. Code 13 represents
+// its northbound through movement, not a seventh Strip intersection.
+fn sands(i:i32)->bool {i==2 || i==13}
+fn strip_signal(i:i32,northbound:bool)->i32 {
+    if i==2 && northbound {13} else {i}
+}
+fn corridor(i:i32)->bool {(i>=1 && i<=4) || i==11 || i==12 || i==13}
+fn plan_offset(i:i32)->i64 {
+    if sands(i) {30000i64} else if i==3 {125500i64}
+    else if i==11 {26000i64} else if i==12 {24000i64}
+    else {i.to_i64()*23741}
+}
+
+// Normal clocks repeat the measured cycle. In a non-integral block,
+// adjust the last few cycles by at most 20 seconds each, without ever
+// cutting short the green. Offsets and transition cycles are estimates.
+fn block_window(at:i64,length:i64,plan:u64,open:i64)->SignalWindow {
+    let t=at
+    let period=if plan==0 {140000i64} else if plan==1 {160000i64} else {180000i64}
+    let count=std.num.max(1i64,(length+period/2)/period)
+    let delta=length-count*period
+    if delta!=0 {
+        let n=std.num.min(count,(std.i64.abs(delta)+19999)/20000)
+        let start=(count-n)*period
+        if t>=start {
+            t=t-start
+            let tail=length-start
+            period=tail/n
+            // Split any leftover milliseconds over the first few
+            // adjusted cycles, even for a future irregular boundary.
+            let longer=(tail%n)*(period+1)
+            if t<longer {period=period+1} else {t=t-longer}
+        }
+    }
+    SignalWindow{phase:t%period,cycle:period,red:period-open,plan:plan}
+}
+
+fn signal_window(i:i32,now:i64)->SignalWindow {
+    let stamp=now+plan_offset(i)
+    if !corridor(i) {
+        return SignalWindow{phase:((stamp%74000)+74000)%74000,red:25500,cycle:74000}
+    }
+    // Find the local day, including the previous evening after UTC
+    // midnight. Use elapsed time until 03:00 on a DST Sunday so the
+    // repeated hour plays continuously and the missing hour is skipped.
+    let day=((stamp+86400000)/86400000-1).to_i32()
+    let yr=vegas_year(day)
+    let jan=vegas_january(yr)
+    let leap=vegas_january(yr+1)-jan-365
+    let spring=vegas_sunday(jan+59+leap)+7
+    let autumn=vegas_sunday(jan+304+leap)
+    let summer=day>=spring && day<autumn
+    let prior=day>spring && day<=autumn
+    let clock=stamp-day.to_i64()*86400000-(if summer {25200000i64} else {28800000i64})
+    let shift=if prior==summer {0i64} else if summer {3600000} else {-3600000}
+    let elapsed=clock-shift
+    let weekday=(day+(if elapsed<0 {3} else {4}))%7
+    if elapsed<0 {clock=elapsed+86400000}
+    let work=weekday>=1 && weekday<=5
+    // Split times include clearance. For 2192 weekend plan 30 the Dec 26
+    // phase 6/2 averages were 56.0/50.5 s. Estimate a 5.5 s northbound
+    // lead with a common close, retaining the same plan 29/26 windows.
+    // On plan 16, Dec 22 recorded 57.2 vs 50.6 s. The five
+    // weekday diagrams also show 37–39% north vs 33–34% south.
+    let open=if sands(i) {if work {[if i==13 {51500i64} else {45000},45000,54000]}
+        else if i==13 {[36000i64,50500,46000]} else {[36000i64,45000,46000]}}
+        else if i==4 {[37000i64,49000,58000]}
+        else if i==11 {[76000i64,80000,92000]}
+        else if i==12 {[76000i64,78000,82000]}
+        else if i==3 {[94000i64,106000,124000]}
+        else {[91000i64,71000,89000]}
+    let w=through_window(i,weekday,clock,elapsed,shift,open)
+    if i==4 && work {
+        // Tag only weekday Flamingo plans with a measured pair of
+        // east/west splits. Keep the whole 160 s cycle on one plan.
+        w.cross=if w.plan==2 {21u64} else if clock-w.phase<33300000 {17} else {18}
+    }
+    if i==13 {
+        // Keep the cross street on this same grid, including the
+        // 17→18 split inside the continuous 160 s weekday program.
+        if work {
+            w.cross=if w.plan==0 {0u64} else if w.plan==2 {3}
+                else if clock-w.phase<33300000 {1} else {2}
+        } else {
+            w.cross=if w.plan==0 {4u64} else if w.plan==2 {6}
+                else if weekday==0 && clock<10800000 {7} else {5}
+        }
+    }
+    w
+}
+
+fn through_window(i:i32,weekday:i32,clock:i64,elapsed:i64,shift:i64,open:[i64])->SignalWindow {
+    let work=weekday>=1 && weekday<=5
+    if weekday==0 {
+        if clock<10800000 {return block_window(elapsed,10800000-shift,1,open[1])}
+        if clock<37800000 {return block_window(clock-10800000,27000000,0,open[0])}
+        if i!=4 {return block_window(clock-37800000,48600000,1,open[1])}
+        // 2132 has a Sunday afternoon rush plan missing at 2192.
+        if clock>=68400000 {return block_window(clock-68400000,18000000,1,open[1])}
+        if clock>=50400000 {return block_window(clock-50400000,18000000,2,open[2])}
+    } else if clock>=50400000 {return block_window(clock-50400000,36000000,2,open[2])}
+    else if work {
+        if i==4 {return block_window(clock,50400000,1,open[1])}
+        if clock<23400000 {return block_window(clock,23400000,0,open[0])}
+        // The weekday 17→18 switch at about 09:15 retains a 160 s
+        // grid. Dec 22 averages for phases 6/2 changed from 51.2/51.4
+        // to 60.1/51.0 s. Estimate a 9 s lead only on cycles starting
+        // in plan 18. Both directions still end together at every red.
+        let w=block_window(clock-23400000,27000000,1,open[1])
+        if i==13 && clock-w.phase>=33300000 {w.red=w.red-9000}
+        return w
+    } else if clock<37800000 {return block_window(clock,37800000,0,open[0])}
+    block_window(clock-37800000,12600000,1,open[1])
+}
+
+fn signal_phase(i:i32,now:i64)->i64 {signal_window(i,now).phase}
+
+test "Saturday at Sands repeats three measured cycle lengths with distinct red intervals" {
+    let midnight=1798272000000i64-plan_offset(2)
+    for j in 0u64..3 {
+        let clock=[7200000i64,43200000,72000000]
+        let cycles=[140000i64,160000,180000]
+        let reds=[104000i64,115000,134000]
+        let now=midnight+clock[j]
+        let w=signal_window(2,now)
+        let origin=now-w.phase
+        assert w.cycle==cycles[j] && w.red==reds[j] && w.plan==j
+        assert signal_wait(origin,2)==reds[j].to_i32()
+        assert signal_wait(origin+reds[j]-1,2)==1
+        assert signal_wait(origin+reds[j],2)==0 && signal_wait(origin+w.cycle-1,2)==0
+        assert signal_wait(origin+w.cycle,2)==reds[j].to_i32()
+    }
+}
+
+test "Flamingo uses the plan through a short midday cycle and a spring clock change" {
+    let late=1798272000000i64+50120000-plan_offset(4)
+    let spring=1772964000000i64-7200000-plan_offset(4)
+    assert signal_window(4,late).cycle==140000 && signal_window(4,late).plan==1
+    assert signal_wait(late,10)==19000 && signal_wait(late+70399,10)==0
+    assert signal_window(4,spring).cycle==160000 && signal_window(4,spring).plan==1
+    assert signal_wait(spring,10)==19000 && signal_wait(spring+70400,10)>0
+}
+
+test "Pacific changes and plan switches always finish the previous cycle" {
+    for at in [1772964000000i64,1793523600000,1798358400000,1798790400000] {
+        for code in [1i32,2,3,4,11,12,13] {
+            let cursor=at-10800000
+            for j in 0i32..720 {
+                let w=signal_window(code,cursor)
+                let end=cursor+w.cycle-w.phase
+                assert w.phase>=0 && w.phase<w.cycle && w.red>0
+                assert signal_window(code,end-1).phase==w.cycle-1
+                assert signal_window(code,end).phase==0
+                let wait=signal_wait(end-1,10)
+                assert signal_wait(end-1+wait.to_i64(),10)==0
+                cursor=end
+            }
+        }
+    }
+}
+
+test "The same intersection uses different weekday, Saturday and Sunday clocks" {
+    let sunday=1798358400000i64
+    let hours=[1i64,4,8,12,15,21]
+    let wynn=[160i64,140,140,160,160,160]
+    let flamingo=[160i64,140,140,160,180,160]
+    let weekday=[140i64,140,160,160,180,180]
+    for j in 0u64..6 {
+        let time=sunday+hours[j]*3600000
+        assert signal_window(2,time).cycle==1000*wynn[j]
+        assert signal_window(4,time).cycle==1000*flamingo[j]
+        for n in 1i64..6 {
+            let at=time+n*86400000
+            let north=signal_window(2,at)
+            let south=signal_window(4,at)
+            assert north.cycle==1000*weekday[j]
+            assert north.cycle-north.red==if j<4 {45000} else {54000}
+            assert south.cycle==if j<4 {160000} else {180000}
+        }
+    }
+}
+
+test "Sunday and weekday transitions leave the full clearance for both directions" {
+    let sunday=1798358400000i64
+    for gate in [1i32,2,3,4,11,12,13] {
+        let clear=coach_green(gate).to_i64()
+        let cursor=sunday-86400000-plan_offset(gate)
+        let finish=cursor+86400000*8
+        while cursor<finish {
+            let w=signal_window(gate,cursor)
+            assert w.phase==0 && w.cycle>=120000 && w.cycle<=180000
+            assert w.red>0 && w.red+clear<w.cycle
+            let end=cursor+w.cycle
+            assert signal_window(gate,end-1).phase==w.cycle-1
+            assert coach_wait(gate,end-clear)==0
+            let next=signal_window(gate,end)
+            assert coach_wait(gate,end-clear+1).to_i64()==clear-1+next.red
+            assert coach_latest(gate,end+next.red-1).to_i64()==next.red-1+clear
+            if gate==4 {
+                let enter=cursor+signal_wait(cursor,10).to_i64()
+                assert signal_wait(enter,10)==0 && enter>=cursor+7000
+                let close=enter+[44600i64,51400,59500][w.plan]
+                assert signal_wait(close-1,10)==0 && signal_wait(close,10)>0
+                assert close+5200<=cursor+w.red
+                assert signal_wait(close+signal_wait(close,10).to_i64(),10)==0
+            }
+            cursor=end
+        }
+        assert cursor==finish
+    }
+}
+
+
+test "A fractional plan remainder still lands on the next full boundary" {
+    for duration in [27000000i64,27001999,26879999,26880001,26902013] {
+        let cursor=0i64
+        while cursor<duration {
+            let w=block_window(cursor,duration,1,45000)
+            let end=cursor+w.cycle
+            assert w.phase==0 && w.cycle>=140000 && w.cycle<=180000
+            assert w.cycle-w.red==45000
+            assert block_window(end-1,duration,1,45000).phase==w.cycle-1
+            cursor=end
+        }
+        assert cursor==duration
+    }
+}
+
+test "Sands preserves one cycle grid across the weekday and weekend through splits" {
+    let sat=1798272000000i64-plan_offset(2)
+    let sun=sat+86400000
+    let mon=sun+86400000
+    // The 06:30 grid's first cycle at or past 09:15 starts 20 s later.
+    let morning=mon+33320000
+    let times=[sat+37799999,sat+37800000,sat+50399999,sat+50400000,
+        sun,sun+10800000,sun+37800000,sun+86399999,
+        mon,mon+23399999,mon+23400000,mon+33300000,morning-1,morning,mon+50399999,mon+50400000]
+    let leads=[0i64,5500,5500,0,5500,0,5500,5500,6500,6500,0,0,0,9000,9000,0]
+    for j in 0u64..times.len() {
+        let now=times[j]
+        let nb=signal_window(13,now)
+        let sb=signal_window(2,now)
+        assert nb.phase==sb.phase && nb.cycle==sb.cycle && nb.plan==sb.plan
+        assert sb.red-nb.red==leads[j]
+        let origin=now-nb.phase
+        let start=origin+nb.red
+        assert signal_wait(start-1,13)==1 && signal_wait(start,13)==0
+        assert signal_wait(start,2).to_i64()==leads[j]
+        assert signal_window(13,origin).red==nb.red
+        assert signal_window(13,origin+nb.cycle-1).red==nb.red
+    }
+    assert signal_window(13,morning).phase==0
+    assert signal_window(13,morning).red==106000
+}
+
+test "Sands applies its northbound lead to cars and the east curb while keeping queue limits" {
+    let path=[570i32,178,0,582,209,2,601,256,0]
+    let nb=first_light(path,1)
+    let sb=first_light(path,0)
+    assert nb.signal==13 && sb.signal==2
+    assert corridor(13) && release_gap(13)==release_gap(2) && queue_pitch(13)==queue_pitch(2)
+    let begin=1798444800000i64-plan_offset(2)+33320000
+    let green=begin+106000
+    let front=queue_stop(green,nb.signal,-5000,-100000,0,lane_pace(1))
+    let opposite=queue_stop(green,sb.signal,-5000,-100000,0,lane_pace(0))
+    assert front.crossing==600 && opposite.crossing==9600
+    let lamps=Vec.filled(1280*832,0u32)
+    crossing_lights(mut lamps,green,0)
+    assert lamps[212u64*1280+592]==plus_light(0,0x1fff98,174)
+    assert lamps[206u64*1280+572]==plus_light(0,0xff2010,174)
+    for code in [2i32,13] {
+        assert signal_wait(begin+159999,code)==0
+        assert signal_wait(begin+160000,code)>0
+    }
+}
+
+test "Sands northbound Deuce and prediction take the first complete green without losing clearance" {
+    let nb=coach_gate(false,3)
+    let sb=coach_gate(true,2)
+    assert nb.y==223 && nb.signal==13 && sb.y==195 && sb.signal==2
+    assert coach_green(nb.signal)==13500 && coach_clear_y(nb,false)==195
+    let green=1798444800000i64-plan_offset(2)+33320000+106000
+    // 2 s dwell, 84 y pixels at 330 ms to the line, then 68 to the stop.
+    let epoch=green-29720
+    assert coach_earliest(false,307,155,epoch,0)==52160
+    assert coach_earliest(false,307,155,epoch-1,0)==52161
+    let leg=[StopLine{};8]
+    let n=coach_plan(mut leg,false,5,epoch,0,52160,2000)
+    assert n==2 && leg[1].signal==13 && leg[1].depart==29720
+    assert coach_wait(sb.signal,green)==9000 && coach_wait(nb.signal,green)==0
+    let report=DeuceTrip{id:358044936,sb:false,stamp:green}
+    report.at[5]=epoch
+    report.at[6]=epoch+52160
+    report.leave[5]=epoch+2000
+    let bus=predict_trip(report,green)
+    assert bus.trip==report.id && bus.y==223000 && bus.crossing.signal==13
+    assert predict_trip(report,green+13499).y<=195000
+    report.at[6]=report.at[6]-1
+    assert predict_trip(report,green).trip==0
+}

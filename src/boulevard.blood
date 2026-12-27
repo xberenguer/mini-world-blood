@@ -1,0 +1,159 @@
+namespace projector
+
+// Keep the exact angular speeds, referenced to the midnight used by the
+// saved show proofs. Reduce by whole revolutions only, never by wall minutes.
+fn strip_wave_phase(ms:i64,rate:f64)->f64 {
+    let phase=(ms-1798272000000i64).to_f64()/1000.0*rate
+    phase-std.f64.TAU*std.f64.round(phase/std.f64.TAU)
+}
+fn lamp_fade(elapsed:i32,duration:i32)->i32 {
+    let v=std.num.clamp(elapsed,0,duration).to_f64()/duration.to_f64()
+    std.f64.round(256.0*v*v*(3.0-2.0*v)).to_i32()
+}
+// Same occupancy window as visitor departures, with millisecond fades.
+fn room_phase(ms:i64,x:i32,n:i32)->i32 {
+    ((ms+x.to_i64()*23000+n.to_i64()*391000)%367000).to_i32()
+}
+fn resort_roofs()->[i32;124] {
+    [549i32,2,57,0,610,64,52,23,656,166,32,4,515,264,27,-16,542,248,29,0,
+        674,279,32,-18,706,261,34,0,697,313,21,-2,718,311,33,-22,529,407,28,-27,
+        557,380,40,0,775,427,28,15,804,442,44,-23,870,500,35,-20,911,487,24,0,
+        629,515,46,-26,673,552,38,-22,724,521,30,-19,730,596,30,-28,777,583,33,9,
+        852,631,16,-7,868,624,21,-6,889,618,18,-10,
+        899,663,11,13,910,676,10,16,920,692,12,9,932,701,18,5,
+        979,668,8,-3,1011,668,24,6,1035,674,17,-8,1012,766,18,-11]
+}
+fn resort_lights(mut buf:[u32],ms:i64,light:i32) {
+    let roofs=resort_roofs()
+    if light<256 {
+        for i in 0u64..roofs.len()/4 {
+            let j=i*4
+            let x=roofs[j]
+            let y=roofs[j+1]
+            let dx=roofs[j+2]
+            let dy=roofs[j+3]
+            // Hotel rooms change independently over minutes.
+            for n in 0i32..21 {
+                let loc=(n*41+x)%101
+                let xx=x+dx*loc/101
+                let yy=y+dy*loc/101+3+4*((i.to_i32()+n*3)%5)
+                let timer=room_phase(ms,x,n)
+                if timer<82000 {
+                    let level=std.num.min(5000,std.num.min(timer,82000-timer))*(256-light)/5000
+                    light_spot(mut buf,xx,yy,3,0xffcf8f,level*3/4)
+                }
+            }
+        }
+    }
+    harmon_screen(mut buf,ms,light)
+}
+fn wheel_hours(t:VegasTime)->bool {
+    if t.year==2027 && t.month==1 {
+        if t.day==1 && t.hour<12 {return t.hour<1}
+        if (t.day==22 && t.hour>=12) || (t.day>=23 && t.day<=25) {return false}
+    }
+    t.hour>=12 || (t.hour<2 && (t.weekday<=1 || t.weekday==6))
+}
+fn paris_hours(t:VegasTime)->bool {
+    let start=t.hour*60+t.minute/30*30
+    (start>=t.sunset || start==0) && t.minute%30<5
+}
+// The schedule changes only at the hour. Keep full power at ordinary
+// hour boundaries and ease cabin light through actual opening and closing.
+fn cabin_power(ms:i64,t:VegasTime)->i32 {
+    let dim=156-t.daylight/2
+    if !wheel_hours(t) {return dim}
+    let full=256-t.daylight*3/4
+    let part=(ms%3600000).to_i32()
+    let edge=std.num.min(part,3600000-part)
+    if edge>=12000 {return full}
+    let next=vegas_date(if part<12000 {ms-12000} else {ms+12000})
+    if wheel_hours(next) {return full}
+    dim+(full-dim)*lamp_fade(edge,12000)/256
+}
+fn paris_lamps(mut buf:[u32],ms:i64,t:VegasTime) {
+    if t.daylight>=256 {return}
+    let age=(ms%1800000).to_i32()
+    let sec=age.to_f64()/1000.0
+    let show=if paris_hours(t) {lamp_fade(std.num.min(age,300000-age),2400)} else {0}
+    let k=256-t.daylight
+    for j in 0i32..52 {
+        let width=1+j*j*j/12200
+        let stripe=if j<16 {0x217dffu32} else if j<32 {0xfffce9} else {0xff254a}
+        let col=twilight(stripe,0xffaf39,show.to_u32())
+        let sparkle=if show>0 {wave(sec*2.9-j.to_f64()/5.0)*show/256} else {0}
+        let power=k*(128+sparkle)/256
+        for side in [-1i32,1] {
+            let x=899+side*width
+            let y=495+j
+            light_spot(mut buf,x,y,3,col,power/2)
+            let p=(y*1280+x).to_u64()
+            buf[p]=plus_light(buf[p],col,power)
+        }
+    }
+    light_spot(mut buf,899,495,4,0xff3127,k*wave((ms%2000).to_f64()*std.f64.TAU/2000.0)/192)
+}
+test "Paris waits for the half-hour and the wheel observes late weekend close" {
+    let d=VegasTime{year:2026,month:12,day:26,weekday:6,hour:16,minute:34,sunset:993}
+    assert !paris_hours(d)
+    d.hour=17;d.minute=4
+    assert paris_hours(d)
+    d.minute=5
+    assert !paris_hours(d)
+    d.hour=1
+    assert wheel_hours(d)
+    d.weekday=2
+    assert !wheel_hours(d)
+    d.weekday=1
+    assert wheel_hours(d)
+    d.hour=2
+    assert !wheel_hours(d)
+}
+
+test "Panel moves through seams while the idle lake is still" {
+    let earlier=Vec.filled(1280*832,0x16151du32)
+    let after=Vec.filled(1280*832,0x16151du32)
+    for ms in [1798358160000i64,1798358100000,1798358400000,1798790400000] {
+        resort_lights(mut earlier,ms-17,0)
+        resort_lights(mut after,ms,0)
+        for panel in [true,false] {
+            let x=if panel {994i32} else {813}
+            let y=if panel {613i32} else {530}
+            let w=if panel {28i32} else {80}
+            let changes=0i32
+            let h=if panel {8i32} else {61}
+            for b in y..y+h {
+                for a in x..x+w {
+                    let k=(b*1280+a).to_u64()
+                    if earlier[k]!=after[k] {changes=changes+1}
+                    for shift in [0u32,8,16] {
+                        let u=((earlier[k]>>shift)&255).to_i32()
+                        let v=((after[k]>>shift)&255).to_i32()
+                        assert std.i32.abs(u-v)<=20
+                    }
+                    earlier[k]=0x16151d
+                    after[k]=0x16151d
+                }
+            }
+            if panel {assert changes>60} else {assert changes==0}
+        }
+    }
+}
+test "Room light phase matches the guest decision down to one millisecond" {
+    for ms in [1798358399999i64,1798358400000,1798358400001,1798632500123] {
+        for n in 0i32..21 {
+            let age=room_phase(ms,673,n)
+            assert age/1000==((ms/1000+673*23+n.to_i64()*391)%367).to_i32()
+            assert age%1000==(ms%1000).to_i32()
+            assert room_phase(ms+367000,673,n)==age
+        }
+    }
+}
+test "Cabins ease only at the edge of a real operating window" {
+    for ms in [1798358400000i64,1798365600000,1798401600000,1798531200000] {
+        assert cabin_power(ms-1,vegas_date(ms-1))==cabin_power(ms,vegas_date(ms))
+    }
+    let ordinary=1798358400000i64
+    assert cabin_power(ordinary,vegas_date(ordinary))==256
+    assert cabin_power(ordinary+7200000,vegas_date(ordinary+7200000))==156
+}

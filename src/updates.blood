@@ -1,0 +1,105 @@
+namespace projector
+
+// The fixed requests contain no user coordinates or browsing state.
+// Single in-flight request per service, bounded body and a failure cooldown.
+extern service Routes {
+    fn status(h:u64,info:i32,@ptr mut response:[i64])->i32="curl_easy_getinfo"
+    fn sleep(us:u64)="g_usleep"
+}
+fn open_report(mut req:Fetch,mut bytes:[u8],air:bool)->bool needs {Weather} {
+    req.file=Weather.memory(mut bytes,bytes.len(),c"w")
+    let h=Weather.easy()
+    req.easy=h
+    req.group=Weather.group()
+    if h==0 || req.group==0 || req.file==0 {return false}
+    if air {
+        if Weather.text(h,10002,b"https://opendata.adsb.fi/api/v3/lat/36.08/lon/-115.15/dist/8\0")!=0 {return false}
+    } else {
+        if Weather.text(h,10002,b"https://developer.rtcsnv.com/transitData/tripUpdates.pb\0")!=0 {return false}
+    }
+    if Weather.text(h,10018,b"LivingLasVegas/1.0 (private desktop wallpaper)\0")!=0 {return false}
+    if Weather.option(h,10001,req.file)!=0 || Weather.option(h,114,bytes.len()-1)!=0 {return false}
+    if Weather.option(h,99,1)!=0 || Weather.option(h,45,1)!=0 {return false}
+    if Weather.option(h,155,8500)!=0 || Weather.option(h,156,4300)!=0 {return false}
+    Weather.add(req.group,h)==0
+}
+fn fetch_report(mut req:Fetch,mut bytes:[u8],now:i64,air:bool)->u64 needs {Weather,Routes} {
+    if req.group==0 {
+        if now<req.due && req.due-now<3600000 {return 0}
+        req.due=now+120000
+        req.end=now+10000
+        if !open_report(mut req,mut bytes,air) {stop_weather(mut req);return 0}
+    }
+    let active=[1i32;1]
+    if now>req.end || now<req.end-11000 || Weather.poll(req.group,mut active)!=0 {stop_weather(mut req);return 0}
+    if active[0]!=0 {return 0}
+    let code=[0i64;1]
+    let ok=Routes.status(req.easy,0x200002,mut code)==0 && code[0]==200 && Weather.flush(req.file)==0
+    let n=Weather.size(req.file)
+    stop_weather(mut req)
+    if code[0]==429 || code[0]==403 || code[0]==401 {req.due=now+1800000}
+    if !ok || n<=0 || n.to_u64()+1>=bytes.len() {return 0}
+    n.to_u64()
+}
+struct Observations {
+    flights:FlightPool=FlightPool{},feed:DeuceFeed=DeuceFeed{}
+    updates:[DeuceTrip;64]=[DeuceTrip{};64]
+    air:Fetch=Fetch{},rtc:Fetch=Fetch{},reports:i32=0
+}
+fn close_observations(mut live:Observations) needs {Weather} {
+    stop_weather(mut live.air)
+    stop_weather(mut live.rtc)
+}
+fn live_tick(mut live:Observations,mut air:[u8],mut bus:[u8],now:i64,rtc:Timetable) needs {Weather,FlightJSON,Routes,std.sys.Stdio} {
+    let size=fetch_report(mut live.air,mut air,now,true)
+    if size>0 {
+        if update_flights(mut live.flights,std.text.from_utf8_slice(air[..size]) ?? "",now) {
+            live.air.due=now+5000
+            if live.reports==0 {std.sys.Stdio.eprintln("adsb.fi · fresh Las Vegas aircraft data · https://adsb.fi/")}
+            live.reports=std.num.min(999,live.reports+1)
+        } else {live.air.due=now+20000}
+    }
+    let len=fetch_report(mut live.rtc,mut bus,now,false)
+    if len>0 {
+        let entries=[DeuceTrip{};64]
+        let feed=deuce_load(mut entries,bus[..len],now,rtc)
+        if feed.stamp>0 {
+            live.rtc.due=now+35000
+            if live.feed.stamp==0 {
+                std.sys.Stdio.eprintln("RTC · ${feed.count} route reports · age ${(now-feed.stamp)/1000} s · predictions")
+            }
+            if feed.stamp>live.feed.stamp {live.updates=entries;live.feed=feed}
+        }
+    }
+}
+fn data_check()->i32 needs {Back,Weather,FlightJSON,Routes,std.sys.Stdio,std.sys.Fs} {
+    let rtc=rtc_load()
+    let live=Observations{}
+    defer close_observations(mut live)
+    let air=Vec.filled(262144,0u8)
+    let bus=Vec.filled(1048576,0u8)
+    let req=Fetch{}
+    defer stop_weather(mut req)
+    let weather=Vec.filled(16384,0u8)
+    let sky=Conditions{}
+    let end=Back.now()+16800000
+    let most=0i32
+    let onscreen=0i32
+    let plane=[Plane{};48]
+    let map=Vec.filled(1280*832,0u32)
+    while Back.now()<end {
+        let now=vegas_now()
+        live_tick(mut live,mut air,mut bus,now,rtc)
+        weather_tick(mut req,mut weather,mut sky,now)
+        let count=flight_points(mut plane,live.flights,now)
+        most=std.num.max(most,count)
+        let seen=airborne(mut map,plane,count,now,vegas_date(now).daylight)
+        onscreen=std.num.max(onscreen,seen)
+        Routes.sleep(20000)
+    }
+    let now=vegas_now()
+    let list=[Coach{};16]
+    let n=deuce_predictions(mut list,live.updates,live.feed,now)
+    std.sys.Stdio.eprintln("RTC ${live.feed.count} reports, ${n} in-frame estimates · adsb.fi ${live.reports} packets, ${most} regional airborne, ${onscreen} in frame · KLAS ${sky.at/1000}")
+    if n>=0 && live.reports>=2 && sky.at>0 {0} else {1}
+}

@@ -1,0 +1,783 @@
+namespace projector
+
+// Kinematics use the source photograph's scale. Travel is evaluated at a
+// wall-clock instant, so suspending the laptop never requires a replay.
+@overflow(wrap)
+fn auto_seed(t:i64,route:i32)->i32 {
+    let z=t.to_u32()*2654435761u32+route.to_u32()*793317991u32
+    z=(z^(z>>16))*2246822519u32
+    ((z^(z>>13))%1000000).to_i32()
+}
+
+// The camera looks toward the top of the photograph. Use the signed
+// depth component of the road tangent. A side view catches both running
+// lights obliquely. Neither disappears abruptly as the car rounds a bend.
+fn visible_lamps(dy:i32,day:i32,brake:i32)->(i32,i32) {
+    let view=std.num.clamp(dy,-10,10)
+    let front=lamp_fade(view+10,20)
+    let rear=256-front
+    let head=(2+front*142/256)*(304-day)/304
+    let tail=(3+rear*(111+54*brake/256)/256)*(330-day)/330
+    (head,tail)
+}
+
+// Seen from above, braking adds a compact, more saturated red source
+// to the running light. The pedal operates in daylight too. Keep the
+// ivory headlamp exactly as before, even while a car is slowing down.
+fn stop_gain(dy:i32,day:i32,brake:i32)->i32 {
+    let rear=256-lamp_fade(std.num.clamp(dy,-10,10)+10,20)
+    (rear*brake*(74-day/16)+32768)/65536
+}
+fn car_lamps(dy:i32,day:i32,brake:i32)->(i32,i32) {
+    let base=visible_lamps(dy,day,0)
+    let front=lamp_fade(std.num.clamp(dy,-10,10)+10,20)
+    let night=256-day
+    (base.0+(12*front*night+32768)/65536,
+        base.1+(17*(256-front)*night+32768)/65536+stop_gain(dy,day,brake))
+}
+fn rear_glass(brake:i32,day:i32)->u32 {
+    let running=twilight(0xe04a48,0xe93732,day.to_u32())
+    twilight(0xff1711,running,brake.to_u32())
+}
+
+// The first ramp centres on free arrival, the second on the release.
+// Light before the loss of speed is conspicuous, hold during the actual
+// standstill, release as the car starts rolling. A brief adjustment in
+// an already moving queue should never flash a full stop signal.
+fn pedal_light(reach:i32,hold:i32,extra:i32,ramp:i32,launch:i32)->i32 {
+    let since=ramp-reach
+    let to_roll=reach+hold+extra-launch
+    if since<=0 || to_roll<= -120 {return 0}
+    let up=if since>=96 {256i32} else {lamp_fade(since,96)}
+    let down=if to_roll>=0 {256i32} else {256-lamp_fade(-to_roll,120)}
+    let strength=std.num.min(256,hold*256/420)
+    std.num.min(up,down)*strength/256
+}
+
+// The four narrow foreground crossings around Flamingo are separate
+// silhouettes in strip.png. Keep their edges fixed in source coordinates.
+// Cover individual body and lamp samples, leaving the road visible between
+// the spans. The dark patch at (818,507) is a shadow on the asphalt.
+fn road_cover(x:i32,y:i32)->bool {
+    if x>=563 && x<=572 && y>=132 && y<=146 && wynn_cover(x,y) {return true}
+    if x>=638 && x<=656 && y>=310 && y<=332 && venetian_cover(x,y) {return true}
+    if y>=141 && y<=189 && x>=392 && x<=554 && fashion_cover(x,y) {return true}
+    if x>=227 && x<=658 && y>=180 && y<=402 && sands_cover(x,y) {return true}
+    if y>524 {
+        // Tip of the foreground tower in front of the outer I-15 lane.
+        if x<760 || x>774 || y<750 || y>763 {return false}
+        let top=if x<769 {752+(769-x)/2} else if x<774 {750+std.i32.abs(x-771)/2} else {756}
+        return y>=top
+    }
+    // Two thin north Strip spans cross visible carriageways. Clip only
+    // the painted deck, including the edges beyond the road centreline.
+    if x>=562 && x<=582 && std.i32.abs(15*(y-182)+2*(x-564))<=23 {return true}
+    if x>=604 && x<=624 && std.i32.abs(11*(y-293)+3*(x-606))<=19 {return true}
+    if y<487 || x<783 || x>835 {return false}
+    // North walkway bends into the corner of the hotel.
+    if x>=788 && x<=800 && y>=488 && y<=491 {return true}
+    if x>800 && x<=814 && std.i32.abs(6*(y-489)-3*(x-801))<=12 {return true}
+    // Southeast pedestrian deck and the sign above the east approach.
+    if x>=814 && x<=834 && std.i32.abs(3*(y-516)+2*(x-821))<=6 {return true}
+    if x>=830 && x<=835 && y>=490 && y<=501 {return true}
+    if x>=826 && x<830 && y>=489 && y<=493+(x-826) {return true}
+    // West bridge crosses both carriageways.
+    x<=797 && std.i32.abs(3*(y-518)-2*(x-790))<=7
+}
+
+// A coach spans several samples on both sides of a deck. Its roof and
+// both halos use shared city drawing routines. Preserve only the covered
+// pixels beneath their 19 x 19 bounding square.
+fn coach_cover(mut buf:[u32],mut saved:[u32],cx:i32,cy:i32,restore:bool) {
+    let north=cx>=553 && cx<=591 && cy>=169 && cy<=193
+    let south=cx>=595 && cx<=633 && cy>=278 && cy<=304
+    let sands=cx>=549 && cx<=602 && cy>=188 && cy<=254
+    let fashion=cx>=517 && cx<=563 && cy>=132 && cy<=159
+    let wynn=cx>=554 && cx<=581 && cy>=123 && cy<=155
+    let venetian=cx>=629 && cx<=665 && cy>=301 && cy<=341
+    if !north && !south && !fashion && !wynn && !venetian && !sands && (cy<478 || cy>533 || cx<774 || cx>844) {return}
+    for y in (cy-9)..=(cy+9) {
+        for x in (cx-9)..=(cx+9) {
+            if !road_cover(x,y) {continue}
+            let i=(1280*y+x).to_u64()
+            let j=((y-cy+9)*19+x-cx+9).to_u64()
+            if restore {buf[i]=saved[j]} else {saved[j]=buf[i]}
+        }
+    }
+}
+
+// Screen position and heading in sixteenths of one source pixel. Tint
+// individual samples before the area filter integrates them into glyphs.
+fn auto_lamps(mut buf:[u32],cx:i32,cy:i32,dx:i32,dy:i32,paint:i32,day:i32,brake:i32,fade:i32) {
+    auto_body(mut buf,cx,cy,dx,dy,paint,day,brake,fade,false)
+}
+fn auto_body(mut buf:[u32],cx:i32,cy:i32,dx:i32,dy:i32,paint:i32,day:i32,brake:i32,fade:i32,under:bool) {
+    let roof=car_roof(paint,day)
+    let shape=car_shape(paint)
+    // Lamp hue describes the light before it mixes with road colour.
+    let head=if paint%6==0 {0xe8f1fau32} else {twilight(0xffefd3,0xfff6e4,(paint%257).to_u32())}
+    let visible=car_lamps(dy,day,brake)
+    let shine=visible.0
+    let tail=visible.1
+    let glass=rear_glass(brake,day)
+    for y in std.num.max(0,cy/16-5)..=std.num.min(831,cy/16+5) {
+        for x in std.num.max(0,cx/16-5)..=std.num.min(1279,cx/16+5) {
+            let u=x*16-cx
+            let v=y*16-cy
+            let along=(u*dx+v*dy)/16
+            let across=(v*dx-u*dy)/16
+            let d=across*across
+            let body=std.num.clamp(384-(along*along*shape.0+d*shape.1)/16,0,250)
+            let nose=(along-21)*(along-21)+d
+            let back=(along+21)*(along+21)+d
+            if body==0 && nose>=3000 && back>=3136 {continue}
+            if vehicle_cover(x,y,under) {continue}
+            let k=(1280*y+x).to_u64()
+            let c=twilight(roof,buf[k],(body*fade/256).to_u32())
+            if nose<3000 {
+                let beam=(3000-nose)*shine/(3000+nose*(5+day/64))
+                c=plus_light(c,head,beam*fade/256)
+            }
+            if back<3136 {
+                let red=(3136-back)*tail/(3136+back*6)
+                // Retain the same lens footprint and falloff. Only the
+                // rear-facing component changes as the driver brakes.
+                let intensity=red*fade/256
+                if intensity>0 {
+                    c=twilight(0x492132,c,std.num.clamp(intensity,0,95).to_u32())
+                    c=plus_light(c,glass,intensity)
+                }
+            }
+            buf[k]=c
+        }
+    }
+}
+
+// Cars and coaches share the modelled Strip phases. Local roads keep
+// their independent 74-second clocks except at the Flamingo crossing.
+fn flamingo_signal(flag:i32)->bool {flag==10 || flag==18}
+fn flamingo_start(w:SignalWindow,west:bool)->i64 {
+    // RTC FAST 2132, Tue Dec 22. Mean split 6 minus 2 was
+    // +2.6, +2.5 and -5.1 s. Estimate a common close and retain
+    // paired weekend timing where no westbound split was captured.
+    if west {
+        if w.cross==17 {return 16400}
+        if w.cross==18 {return 16500}
+        if w.cross==21 {return 26100}
+    }
+    if w.plan==1 {19000i64} else {21000}
+}
+fn signal_wait(at:i64,signal:i32)->i32 {
+    if signal==16 {return mall_wait(at)}
+    if signal==14 || signal==15 {return sands_wait(at,signal==15)}
+    if flamingo_signal(signal) {
+        let w=signal_window(4,at)
+        let end=if w.plan==2 {80500i64} else if w.plan==1 {70400i64} else {65600i64}
+        // Flamingo through traffic starts after the protected turn interval.
+        let start=flamingo_start(w,signal==18)
+        if w.phase<start {return (start-w.phase).to_i32()}
+        if w.phase<end {return 0}
+        let left=w.cycle-w.phase
+        let next=signal_window(4,at+left)
+        return (left+flamingo_start(next,signal==18)).to_i32()
+    }
+    let w=signal_window(signal,at)
+    std.num.max(0i64,w.red-w.phase).to_i32()
+}
+
+// Only called for an open road. Blend out before the existing whole-hour
+// closure and back in after reopening. Other hour boundaries are unchanged.
+fn service_fade(ms:i64,coach:bool)->i32 {
+    let part=(ms%3600000).to_i32()
+    let edge=std.num.min(part,3600000-part)
+    if edge>=8192 {return 256}
+    let nearby=vegas_date(if part<8192 {ms-8192} else {ms+8192})
+    let shut=if coach {diverted(nearby)} else {party_closure(nearby)}
+    if shut {edge/32} else {256}
+}
+
+// Continuous ramp into and out of a stationary queue.
+fn auto_ramp(t:i32,r:i32)->i32 {
+    if t<= -r {return 0}
+    if t>=r {return t}
+    (t+r)*(t+r)/(4*r)
+}
+
+// When a queue spills into the previous block the headway constraint
+// can take over for several seconds. Blend both the position and the
+// pedal on that transition. A follower back at speed should no longer
+// show a fictitious brake application from its unconstrained route.
+fn follow_gap(at:i32,braking:i32,limit:i32,leader:i32)->(i32,i32) {
+    let d=at-limit
+    let r=280i32
+    if d<= -r {return (at,braking)}
+    if d>=r {return (limit,leader)}
+    (at-auto_ramp(d,r),(braking*(r-d)+leader*(r+d)+r)/(2*r))
+}
+
+// All times are relative to the current frame. crossing is the time
+// the car clears the stop line at cruise pace, including acceleration.
+// The lead car must remain stationary until green. Centring its release
+// ramp on green instead lets it creep past the line during the final red.
+@derive(Copy)
+struct SignalStop {
+    crossing:i32=0, rank:i32=0, lost:i32=0, brake:i32=0
+}
+// At gates 2 and 11 the short block has to discharge before the next
+// opposing red. Even at 1.61 s, moving centres remain at least 6.55 px
+// apart. A standing queue on the Strip leaves 0.6 px between 4.9 px cars.
+fn release_gap(flag:i32)->i32 {
+    if flag==14 || flag==15 {1800} else if flamingo_signal(flag) {1640} else if sands(flag) || flag==4 || flag==11 {1610} else {2180}
+}
+fn queue_pitch(flag:i32)->i32 {
+    if corridor(flag) {5500000} else {6600000}
+}
+fn strip_spaces(travel:i32,pace:i32,flag:i32)->i32 {
+    // Clear the prior stop line (11.8 px), conflict zone (7.32 px)
+    // and the trailing half of a body (2.46 px).
+    // Reserve one extra vehicle and braking room on the long links.
+    // Otherwise a departing queue can briefly stall above the stop box.
+    // Northbound past Fashion Show, the wave from Sands can reach a
+    // stopped queue before its tail clears the previous intersection.
+    // Hold three extra places here until a downstream car has left.
+    // Westbound on Spring Mountain, the discharge from the Strip
+    // can catch a full line waiting at the mall access. Reserve
+    // braking space there too so the tail stays beyond the crossing.
+    let reserve=if flag==1 {45080000i32} else if flag==16 {39500000} else if travel*pace>90000000 {28580000} else {21580000}
+    std.num.clamp(1+(travel*pace-reserve)/queue_pitch(flag),1,24)
+}
+fn queue_stop(ms:i64,flag:i32,arrival:i32,previous:i32,depth:i32,pace:i32)->SignalStop {
+    approach_stop(ms,flag,arrival,previous,depth,pace,-2000000,16)
+}
+fn approach_stop(ms:i64,flag:i32,arrival:i32,previous:i32,depth:i32,pace:i32,space:i32,limit:i32)->SignalStop {
+    let spacing=release_gap(flag)
+    let ready=std.num.max(space,std.num.max(arrival,previous+spacing))
+    let release=ready+signal_wait(ms+ready.to_i64(),flag)
+    // A downstream slot can become free during the very last amber.
+    // Reserve enough green for the leader's acceleration too.
+    if release==space && release>previous+spacing && release>arrival {
+        let wait=signal_wait(ms+release.to_i64()+600,flag)
+        if wait>0 {release=release+600+wait}
+    }
+    let hold=release-arrival
+    if hold==0 {return SignalStop{crossing:arrival}}
+    // A car held into the next cycle heads a new queue. Followers may
+    // roll forward sooner but reach the line only in their assigned slot.
+    let rank=if release==previous+spacing {std.num.min(limit,depth+1)} else {0}
+    let reach=arrival-rank*queue_pitch(flag)/pace
+    let ramp=std.num.min(1720,hold/2)
+    let launch=std.num.min(600,ramp)
+    let extra=if rank==0 {launch} else {0}
+    let lost=auto_ramp(-reach,ramp)-auto_ramp(-reach-hold-extra,launch)
+    let pedal=pedal_light(reach,hold,extra,ramp,launch)
+    SignalStop{crossing:release+extra,rank:rank,lost:lost,brake:pedal}
+}
+
+// Each survey point is x,y,flag. -1 hides the following span beneath a
+// crossing or a tower. -2 clips individual pixels under narrow decks while
+// retaining the unlit curb gap. Positive flags are signalised roads.
+// Opposite lanes honour paired visits. A stopped car waits for
+// its predecessor to pull away before accelerating through the junction.
+fn auto_lane(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offset:f64,mut log:TrafficHistory) {
+    let bare=[Reservation{};1]
+    booked_lane(mut buf,ms,day,forced,path,lane,offset,mut log,mut bare)
+}
+fn booked_lane(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offset:f64,mut log:TrafficHistory,mut rows:[Reservation]) {
+    if ms== -1 {
+        if lane%2==0 && lane!=4 {curb_lamps(mut buf,path,lane)}
+        return
+    }
+    let pace=lane_pace(lane)
+    let headway=3600000/lane_slots(lane)
+    let visible=if lane<2 || lane>=12 {service_fade(ms,false)} else {256}
+    let reverse=lane%2==1
+    let n=path.len()/3
+    let times=[0i32;64]
+    let gates=[0i32;6]
+    let green=[0i32;6]
+    let lamps=0u64
+    for j in 1u64..n {
+        let dx=(path[j*3]-path[j*3-3]).to_f64()
+        let dy=(path[j*3+1]-path[j*3-2]).to_f64()
+        let seconds=std.f64.sqrt(dx*dx+dy*dy)*1000.0/pace.to_f64()
+        times[j]=times[j-1]+std.f64.round(seconds*1000.0).to_i32()
+    }
+    let duration=times[n-1]
+    let frontage=bellagio_frontage(mut buf,ms,lane,path,times)
+    let gate=lane_gate(ms,lane,path,times)
+    if gate.work.origin!=0 {work_lamps(mut buf,gate,path,ms,lane,offset)}
+    for j in 1u64..(n-1) {
+        let k=if reverse {n-1-j} else {j}
+        let flag=path[k*3+2]
+        if flag>0 {
+            let at=if reverse {duration-times[k]} else {times[k]}
+            gates[lamps]=at-11800000/pace
+            green[lamps]=lane_signal(flag,lane)
+            lamps=lamps+1
+        }
+    }
+    let hours=[DispatchHour{};41]
+    let local=FirstLight{at:gates[0],signal:green[0]}
+    let opposite=first_light(path,lane^1)
+    // Reserve a place beyond the crossing before entering. The ring
+    // stores each downstream departure until its slot can be reused.
+    // The short block between 2 and 11 holds just ten queued cars.
+    let spaces=[0i32;6]
+    let passed=[-2000000i32;144]
+    // Count only cars that use each block. A turning vehicle never
+    // consumes space on later approaches beyond its exit.
+    let ordinal=[0i32;6]
+    if lane<2 || lane>=12 {
+        for s in 1u64..lamps {
+            spaces[s]=strip_spaces(gates[s]-gates[s-1],pace,green[s])
+        }
+    }
+    let last=[-2000000i32;6]
+    let rank=[0i32;6]
+    // Reconstruct complete earlier queues. Allow the full RTC-derived
+    // evening red and the next departure wave at the busiest signals.
+    let window=duration+152000+lamps.to_i32()*155000
+    // The first reservation may have left long ago. Start beyond the
+    // whole replay horizon to avoid trapping it on the visible road.
+    let front=window+100000
+    let front_brake=0i32
+    let gap=(if lane<2 {5350000i32} else {6100000})/pace
+    let count=window/headway+2
+    let newest=driver_ticket(ms,lane)
+    for slot in 0i32..count {
+        let ticket=newest-(count-1-slot).to_i64()
+        let trip=booking(ticket,lane,local,opposite,forced,mut hours,mut rows)
+        if trip.id==0 || ms<trip.start {continue}
+        let age=(ms-trip.start).to_i32()
+        let elapsed=age
+        let delay=0i32
+        let braking=0i32
+        let approach=0i32
+        let branch= -1i32
+        let turn=0i32
+        for s in 0u64..lamps {
+            // Arrival and exit are signed times relative to now. Keep the
+            // entire queue history even if this car has left the picture.
+            let arrival=gates[s]+delay-age
+            let available= -2000000i32
+            if s+1<lamps && spaces[s+1]>0 {
+                let slot=(s+1)*24+(ordinal[s+1]%spaces[s+1]).to_u64()
+                available=passed[slot]
+            }
+            let limit=if spaces[s]>0 {spaces[s]-1} else {16}
+            let stop=approach_stop(ms,green[s],arrival,last[s],rank[s],pace,available,limit)
+            let yield_time=drive_delay(trip,lane,green[s],ms+stop.crossing.to_i64())
+            if yield_time>0 {
+                stop=approach_stop(ms,green[s],arrival,last[s],rank[s],pace,stop.crossing+yield_time,limit)
+            }
+            if spaces[s]>0 {passed[s*24+(ordinal[s]%spaces[s]).to_u64()]=stop.crossing}
+            rank[s]=stop.rank
+            last[s]=stop.crossing
+            elapsed=elapsed-stop.lost
+            braking=std.num.max(braking,stop.brake)
+            delay=delay+stop.crossing-arrival
+            ordinal[s]=ordinal[s]+1
+            if yield_time>=0 {
+                approach= -stop.crossing
+                branch=gates[s]
+                turn=green[s]
+                break
+            }
+        }
+        if branch<0 && frontage.travel>0 {
+            let entered=trip.start+(delay+frontage.start).to_i64()
+            let drag=frontage_drag(entered,elapsed-frontage.start,frontage.travel)
+            elapsed=elapsed-drag.0
+            braking=std.num.max(braking,drag.1)
+        }
+        // Clearing the curb releases the parent lane, including its
+        // front-gap constraint. Never queue a car behind an exited one.
+        if branch>=0 && elapsed-branch>=3500 {
+            drive_car(mut buf,ms,day,trip,lane,turn,elapsed-branch,braking,visible,mut log)
+            continue
+        }
+        if lane>=2 && lane<=5 && lamps==0 && elapsed<duration {
+            let at=if reverse {duration-elapsed} else {elapsed}
+            let varied=freeway_progress(at,trip.id,path,times)
+            elapsed=if reverse {duration-varied} else {varied}
+        }
+        // A wave reaching the next queue can never advance through its
+        // predecessor, even at a change of lights or on the last amber.
+        let held=follow_gap(elapsed,braking,front-gap,front_brake)
+        elapsed=held.0
+        braking=held.1
+        front=elapsed
+        front_brake=braking
+        // Stay on the original line during a long red. The launch
+        // curve starts no earlier than 600 ms before the assigned crossing.
+        if branch>=0 && elapsed>=branch && approach>= -600 {
+            drive_car(mut buf,ms,day,trip,lane,turn,elapsed-branch,braking,visible,mut log)
+            continue
+        }
+        if elapsed<0 || elapsed>=duration {continue}
+        let at=if reverse {duration-elapsed} else {elapsed}
+        if gate.work.origin!=0 && routed_around(gate,trip.start,at) {continue}
+        if buf.len()==0 {
+            count_trip(mut log,trip,braking)
+            for s in 0u64..lamps {
+                if green[s]!=4 && !flamingo_signal(green[s]) {continue}
+                let delta=elapsed-gates[s]
+                let box=std.i32.abs(delta-11800000/pace)<7320000/pace
+                let line=braking>128 && delta<=500 && delta> -97000000/pace
+                if green[s]==4 {
+                    if box {log.strip_box=log.strip_box+1}
+                    if line {log.strip_line=log.strip_line+1}
+                } else {
+                    if box {log.side_box=log.side_box+1}
+                    if line {log.side_line=log.side_line+1}
+                }
+            }
+        }
+        for j in 1u64..n {
+            if at>times[j] {continue}
+            let k=j*3-3
+            if path[k+2]== -1 {break}
+            let f=(at-times[j-1]).to_f64()/(times[j]-times[j-1]).to_f64()
+            let dir=if reverse {-1.0} else {1.0}
+            let edge=vehicle_margin(path,k,f)
+            let fade=std.num.clamp(((edge-4.0)*64.0).to_i32(),0,visible)
+            if fade==0 {break}
+            let extra=if lane>=2 && lane<=5 {1.4} else {0.0}
+            let pos=lane_point(path,k,f,dir,offset,extra)
+            pos.under=lane>=12
+            if buf.len()==0 {
+                if roof_visible(pos,trip.paint) {visible_trip(mut log,trip,lane)}
+                break
+            }
+            car_sills(mut buf,pos,trip.id,trip.paint,day,fade)
+            auto_body(mut buf,std.f64.round(pos.x*16.0).to_i32(),std.f64.round(pos.y*16.0).to_i32(),
+                std.f64.round(pos.dx*16.0).to_i32(),std.f64.round(pos.dy*16.0).to_i32(),
+                trip.paint,day,braking,fade,pos.under)
+            responder_lights(mut buf,ms,trip.id,pos,day,fade)
+            if branch>=0 {turn_lamp(mut buf,ms,day,trip,pos,approach,fade)}
+            break
+        }
+    }
+}
+
+fn cars(mut buf:[u32],ms:i64,light:i32,hour:i32) {
+    let empty=[Coach{};1]
+    road_service(mut buf,ms,light,hour,empty,0,party_closure(vegas_date(ms)))
+}
+// Separate the double-decker and car paths by a full 3.3 source pixels.
+// The median keeps opposing traffic the same distance apart.
+fn freeway_offset(lane:i32)->f64 {if lane<4 {5.1} else {1.8}}
+fn strip_car_offset()->f64 {1.65}
+fn strip_coach_offset()->f64 {4.95}
+fn strip_path()->[i32;159] {
+    [
+        494i32,-8,0, 497,0,0, 508,27,1, 520,57,0, 537,100,0,
+        554,140,11, 570,178,-2, 573,186,0, 582,209,2, 601,256,0,
+        612,288,-2, 617,297,0, 626,320,0, 628,323,12, 632,331,0, 637,340,0,
+        643,350,0, 652,360,-1, 660,370,-1, 667,380,0, 680,393,0,
+        690,402,3, 703,416,-1, 733,442,0, 740,447,0, 760,462,0,
+        780,475,0, 791,483,-2, 806,495,0, 815,503,4, 816,504,-2,
+        830,515,0, 840,523,0, 860,538,0, 880,552,0, 903,569,-1,
+        936,596,0, 960,613,0, 972,623,-1, 994,639,0, 1020,657,0,
+        1030,665,-1, 1057,685,0, 1068,692,0, 1090,707,0, 1116,725,-1,
+        1132,739,0, 1150,754,0, 1177,772,-1, 1184,777,0, 1196,784,-1, 1206,792,0,
+        1218,802,0
+    ]
+}
+
+fn road_service(mut buf:[u32],ms:i64,light:i32,hour:i32,buses:[Coach],count:i32,closed:bool) {
+    let log=TrafficHistory{}
+    drive_routes(mut buf,ms,light,hour,buses,count,closed,mut log)
+}
+fn drive_routes(mut buf:[u32],ms:i64,light:i32,hour:i32,buses:[Coach],count:i32,closed:bool,mut log:TrafficHistory) {
+    let bare=[Reservation{};1]
+    booked_routes(mut buf,ms,light,hour,buses,count,closed,mut log,mut bare)
+}
+fn booked_routes(mut buf:[u32],ms:i64,light:i32,hour:i32,buses:[Coach],count:i32,closed:bool,mut log:TrafficHistory,mut rows:[Reservation]) {
+    let day=std.num.clamp(light,0,256)
+    // Tests can vary only demand at a fixed instant. Live traffic always
+    // uses the local time of the original dispatch, even for return legs.
+    let forced=if ms>=0 && vegas_date(ms).hour!=hour {hour} else {-1}
+    // Las Vegas Boulevard southbound. The hotel fronts, walkways and
+    // pedestrian decks mask stretches of the continuously simulated road.
+    let strip=strip_path()
+    if !closed {
+        booked_lane(mut buf,ms,day,forced,strip,0,strip_car_offset(),mut log,mut rows)
+        booked_lane(mut buf,ms,day,forced,strip,1,strip_car_offset(),mut log,mut rows)
+        let cross=sands_path()
+        for lane in 12i32..14 {booked_lane(mut buf,ms,day,forced,cross,lane,2.0,mut log,mut rows)}
+        for i in 0i32..count {draw_coach(mut buf,buses[i.to_u64()],strip,day)}
+    }
+    // I-15 behind the elevated ramps, Flamingo Road and resort access.
+    let freeway=[
+        15i32,-9,0, 17,0,0, 27,47,0, 38,99,0, 43,120,0,
+        50,141,0, 58,160,0, 67,178,0, 76,195,0, 88,214,0,
+        99,230,0, 115,249,0, 125,260,0, 141,277,-1, 169,302,0,
+        192,320,0, 205,330,0, 220,340,0, 239,353,-2, 294,393,0,
+        350,434,0, 400,471,0, 450,509,0, 500,546,0, 530,568,0,
+        555,587,0, 580,606,0, 610,628,-1, 638,648,0, 690,685,0,
+        730,715,0, 780,750,0, 800,765,-1, 833,788,0, 850,800,0,
+        886,825,0, 903,840,0
+    ]
+    for lane in 2i32..6 {
+        booked_lane(mut buf,ms,day,forced,freeway,lane,freeway_offset(lane),mut log,mut rows)
+    }
+    let north=[
+        -6i32,417,0, 60,379,0, 97,357,0, 116,345,0, 131,333,0,
+        142,318,0, 145,307,0, 148,294,0, 151,287,0, 154,276,0,
+        161,260,0, 171,244,0, 184,230,0, 204,211,0, 218,197,0,
+        240,176,0, 258,162,0, 279,151,0, 298,143,0, 317,135,0,
+        335,127,0, 350,117,0, 378,100,0, 396,89,0, 415,78,0,
+        431,67,0, 449,56,0, 466,44,0, 473,40,0
+    ]
+    booked_lane(mut buf,ms,day,forced,north,6,2.0,mut log,mut rows)
+    booked_lane(mut buf,ms,day,forced,north,7,2.0,mut log,mut rows)
+    let flamingo=[
+        341i32,780,0, 370,767,0, 391,755,0, 416,743,0, 441,732,5,
+        485,715,0, 530,700,0, 560,688,0, 580,676,0, 600,660,0,
+        645,622,6, 688,586,0, 711,568,0, 742,549,-1, 758,539,0,
+        784,523,-2, 797,514,0, 815,503,10, 830,495,-2, 838,490,0,
+        855,479,0, 869,470,-1, 955,417,0, 987,395,0, 1039,361,9, 1058,349,-1,
+        1094,326,0, 1116,312,0, 1161,283,8, 1216,247,0, 1285,205,0
+    ]
+    booked_lane(mut buf,ms,day,forced,flamingo,8,2.0,mut log,mut rows)
+    booked_lane(mut buf,ms,day,forced,flamingo,9,2.0,mut log,mut rows)
+    let east=[
+        1039i32,41,0, 1067,61,7, 1102,88,0, 1148,122,0, 1180,142,0,
+        1213,160,0, 1249,175,0, 1287,190,0
+    ]
+    booked_lane(mut buf,ms,day,forced,east,10,1.8,mut log,mut rows)
+    booked_lane(mut buf,ms,day,forced,east,11,1.8,mut log,mut rows)
+    if ms>=0 && buf.len()>0 {
+        if !closed {crossing_lights(mut buf,ms,day)}
+        local_lights(mut buf,ms,day)
+    }
+
+}
+
+fn street_lamps(mut buf:[u32]) {
+    let empty=[Coach{};1]
+    road_service(mut buf,-1,0,0,empty,0,false)
+}
+// Curb lights and vehicles share each traced road and the gaps behind roofs.
+// Leave clear space at bridges and intersections, and avoid continuous strokes.
+fn curb_lamps(mut buf:[u32],p:[i32],lane:i32) {
+    // Project overlapping pools of warm light on the outside edges.
+    // Keep the two rows of red and white points for moving traffic.
+
+    let offset=if lane==2 {5.4} else if lane==0 {4.6} else {3.1}
+    let covered=0i32
+    for j in 1u64..p.len()/3 {
+        let i=3*j-3
+        let dx=p[i+3]-p[i]
+        let dy=p[i+4]-p[i+1]
+        let dist=std.f64.sqrt((dx*dx+dy*dy).to_f64())
+        let steps=std.f64.round(dist).to_i32()
+        let phase=covered
+        covered=covered+steps
+        if p[i+2]<0 || steps<1 {continue}
+        for f in 0i32..steps {
+
+            if (p[i+2]>0 || (i>0 && p[i-1]<0)) && f<7 {continue}
+            if p[i+5]!=0 && steps-f<7 {continue}
+            let side=if (phase+f)%2==1 {offset} else {-offset}
+            let x=p[i]+std.f64.round((dx.to_f64()*f.to_f64()-dy.to_f64()*side)/dist).to_i32()
+            let y=p[i+1]+std.f64.round((dy.to_f64()*f.to_f64()+dx.to_f64()*side)/dist).to_i32()
+            if x<4 || y<4 || x>1275 || y>827 {continue}
+            let shade=if lane==0 && side<0.0 {0xffc8afu32} else {0xffb257}
+            let tint=if lane==2 {0xffd6a2u32} else {shade}
+            // Alternate the pools between the two shoulders in world
+            // space. Keep through lanes dark and foreground roofs opaque.
+            let run=(phase+f)%13
+            let high=if run<=2 {2-run} else if run==12 {1} else {0}
+            if lane==0 || lane==12 {
+                let base=if lane==0 {23i32} else {19}
+                avenue_lamp(mut buf,x,y,tint,base+4*high)
+                continue
+            }
+            if lane==2 {
+                light_spot(mut buf,x,y,4,tint,29+high*6)
+                light_spot(mut buf,x,y,6,0xffdfb3,7+high)
+            } else {
+                let base=if lane==8 {16i32} else {10}
+                light_spot(mut buf,x,y,4,tint,base+high*5)
+            }
+        }
+    }
+}
+
+// One tangent at each control point keeps both ends of adjacent offsets
+// coincident. Look across short intermediate segments before fading lights.
+@derive(Copy)
+struct RoadPoint {x:f64,y:f64,dx:f64,dy:f64,under:bool=false}
+fn lane_point(p:[i32],k:u64,f:f64,dir:f64,offset:f64,extra:f64)->RoadPoint {
+    let l=if k==0 {k} else {k-3}
+    let r=if k+6>=p.len() {k+3} else {k+6}
+    let tx=(p[k+3]-p[l]).to_f64()*(1.0-f)+(p[r]-p[k]).to_f64()*f
+    let ty=(p[k+4]-p[l+1]).to_f64()*(1.0-f)+(p[r+1]-p[k+1]).to_f64()*f
+    let len=std.f64.max(0.00001,std.f64.sqrt(tx*tx+ty*ty))
+    let dx=dir*tx/len
+    let dy=dir*ty/len
+    let x=p[k].to_f64()+(p[k+3]-p[k]).to_f64()*f
+    let y=p[k+1].to_f64()+(p[k+4]-p[k+1]).to_f64()*f
+    let spread=std.f64.min(1.0,std.f64.max(0.0,(x-750.0)/40.0))
+    // Beyond the southern overpass the median widens and bends a little
+    // lower on the plate. Register the lanes without retiming any trip.
+    let south=if extra>0.0 {std.f64.min(1.0,std.f64.max(0.0,(x-833.0)/53.0))} else {0.0}
+    y=y+2.0*south
+    let shift=offset+extra*spread+0.4*south
+    RoadPoint{x:x-dy*shift,y:y+dx*shift,dx:dx,dy:dy}
+}
+fn path_len(p:[i32],k:u64)->f64 {
+    let x=p[k+3]-p[k]
+    let y=p[k+4]-p[k+1]
+    std.f64.sqrt((x*x+y*y).to_f64())
+}
+// A walkway ends the open street for the walkers' clearance check. A
+// car continues under it until it reaches a fully occluded span.
+fn track_margin(p:[i32],k:u64,f:f64)->f64 {
+    road_margin(p,k,f,false)
+}
+fn vehicle_margin(p:[i32],k:u64,f:f64)->f64 {
+    road_margin(p,k,f,true)
+}
+fn road_margin(p:[i32],k:u64,f:f64,under_decks:bool)->f64 {
+    let part=path_len(p,k)
+    let before=part*f
+    let after=part*(1.0-f)
+    let a=k
+    let b=k+3
+    while before<13.0 && a>=3 && (p[a-1]>=0 || (under_decks && p[a-1]== -2)) {a=a-3;before=before+path_len(p,a)}
+    while after<13.0 && b+3<p.len() && (p[b+2]>=0 || (under_decks && p[b+2]== -2)) {after=after+path_len(p,b);b=b+3}
+    std.f64.min(before,after)
+}
+test "Short segments share a lane normal and a continuous distance to cover" {
+    let road=[0i32,0,0,15,15,0,16,16,-1,27,22,0,40,31,0]
+    let a=lane_point(road,0,1.0,1.0,3.0,0.0)
+    let b=lane_point(road,3,0.0,1.0,3.0,0.0)
+    assert std.f64.abs(a.x-b.x)+std.f64.abs(a.y-b.y)<0.00001
+    assert track_margin(road,0,1.0)<2.0 && track_margin(road,3,0.0)<2.0
+}
+
+// Simulated signal indications follow the same stop times as the cars.
+// A little falloff on the adjacent curb, no solid UI symbols.
+fn crossing_lights(mut out:[u32],ms:i64,light:i32) {
+    let points=[
+        803i32,501,4, 827,504,4, 816,493,18, 814,513,10,
+        498,23,1, 517,25,1, 572,206,2, 592,212,13, 680,405,3, 700,399,3,
+        543,136,11, 565,144,11, 626,319,12, 639,326,12,
+        597,211,14, 567,211,15, 478,267,16, 491,278,16, 20,538,17, 42,539,17
+    ]
+    curb_signals(mut out,ms,light,points)
+}
+// The local streets remain open during the pedestrian-only Strip event.
+// Skip gate 6, where the map shows the freeway deck rather than a curb.
+fn local_lights(mut out:[u32],ms:i64,light:i32) {
+    let points=[433i32,728,5, 449,733,5, 1059,61,7, 1075,61,7,
+                1159,278,8, 1176,280,8, 1029,359,9, 1048,361,9]
+    curb_signals(mut out,ms,light,points)
+}
+fn curb_signals(mut out:[u32],ms:i64,light:i32,points:[i32]) {
+    for i in 0u64..points.len()/3 {
+        let j=i*3
+        let flag=points[j+2]
+        let c=if signal_wait(ms,flag)>0 {0xff2010u32}
+            else if signal_wait(ms+2400,flag)>0 {0xff9a1a} else {0x1fff98}
+        let power=if flag==4 || flamingo_signal(flag) {333-light/2} else {174-light/3}
+        light_spot(mut out,points[j],points[j+1],3,c,power)
+    }
+}
+test "A queued vehicle checks its own green and both axes clear first" {
+    let open=0i32
+    for ms in 0i64..180000 {
+        if signal_wait(ms,10)==0 {
+            open=open+1
+            assert signal_wait(ms-7000,4)>0 && signal_wait(ms+5200,4)>0
+        }
+        for code in 1i32..=13 {
+            let wait=signal_wait(ms,code)
+            assert wait>=0 && wait<180000 && signal_wait(ms+wait.to_i64(),code)==0
+        }
+    }
+    assert open==59500
+}
+
+test "Cars collect, discharge, and never occupy both axes at once over ten complete cycles" {
+    let strip=0i32
+    let side=0i32
+    let released_a=false
+    let released_b=false
+    for i in 0i64..7200 {
+        let ms=1798349400000+i*250
+        let rec=traffic_history(ms)
+        if rec.strip_box>0 {assert signal_wait(ms,10)>0 && signal_wait(ms,18)>0}
+        if rec.side_box>0 {assert signal_wait(ms,4)>0}
+        assert rec.strip_box==0 || rec.side_box==0
+        strip=std.num.max(strip,rec.strip_line)
+        side=std.num.max(side,rec.side_line)
+        if strip>=3 && rec.strip_box>0 && rec.strip_line==0 {released_a=true}
+        if side>=3 && rec.side_box>0 && rec.side_line==0 {released_b=true}
+    }
+    assert strip>=3 && side>=3 && released_a && released_b
+}
+
+test "Tangent selects front or rear across bends with no abrupt colour swap" {
+    let previous=visible_lamps(-16,0,0)
+    for dy in -16i32..=16 {
+        let lamps=visible_lamps(dy,0,0)
+        let bright=visible_lamps(dy,0,256)
+        let day=visible_lamps(dy,256,0)
+        assert lamps.0>=previous.0 && lamps.1<=previous.1
+        assert lamps.0-previous.0<=42 && previous.1-lamps.1<=36
+        assert bright.0==lamps.0 && bright.1>=lamps.1
+        assert day.0<lamps.0 && day.1<lamps.1
+        if dy>=7 {assert lamps.0>lamps.1*8}
+        if dy<= -7 {assert lamps.1>lamps.0*7}
+        if dy==0 {assert lamps.0>=65 && lamps.1>=50}
+        assert lamps.0<=144 && lamps.1<=114 && bright.1<=168
+        previous=lamps
+    }
+}
+
+test "Only the approaching headlights read white in projected moving cars" {
+    let map=Vec.filled(1280*832,0x111320u32)
+    let frame=Vec.filled(2560*1664,0u32)
+    let cache=Vec.filled(512*238,0u64)
+    let tiles=0u64
+    for i in 0i32..8 {
+        let x=150+31*i
+        let y=200+i%5
+        auto_lamps(mut map,x*16,y*16,12,10,7+i*17,0,0,256)
+        auto_lamps(mut map,x*16,(y+36)*16,-12,-10,7+i*17,0,0,256)
+        auto_lamps(mut map,x*16,(y+72)*16,-12,-10,7+i*17,0,256,256)
+    }
+    let _=project(mut frame,map,mut cache,mut tiles)
+    let reds=[0i32;3]
+    let greens=[0i32;3]
+    for j in 0u64..3 {
+        for y in 385+72*j..429+72*j {for x in 280u64..760 {
+            let c=frame[2560*y+x]
+            reds[j]=reds[j]+std.num.max(0,(c>>16).to_i32()-28)
+            greens[j]=greens[j]+std.num.max(0,((c>>8)&255).to_i32()-28)
+        }}
+    }
+    assert greens[0]*3>reds[0]*2 && greens[0]>5000 && greens[0]<36000
+    assert reds[1]>greens[1]*2 && reds[1]>4000 && reds[1]<26000
+    assert reds[2]>reds[1] && reds[2]<reds[1]*2 && reds[2]>greens[2]*2
+}
+
+test "Rear glass brightens independently of the headlights and keeps daylight running levels" {
+    for dy in -16i32..=16 {
+        let car=car_lamps(dy,0,0)
+        let base=visible_lamps(dy,0,0)
+        let stop=car_lamps(dy,0,256)
+        let day=car_lamps(dy,256,0)
+        let day_base=visible_lamps(dy,256,0)
+        assert day.0==day_base.0 && day.1==day_base.1
+        assert car.0>=base.0 && car.0<=base.0+12
+        assert car.1>=base.1 && car.1<=base.1+17
+        assert stop.0==car.0 && stop.1-car.1==stop_gain(dy,0,256)
+        if dy>=10 {assert car.0==156 && car.1==3}
+        if dy<= -10 {assert car.1==131 && car.0==2 && stop.1==205}
+    }
+}

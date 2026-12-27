@@ -1,0 +1,491 @@
+namespace projector
+
+// RTC Southern Nevada, GTFS August 2026_20261103, route 4778.
+// Each row is service, direction, trip_id, block_id and eight arrival times
+// in seconds since the start of the service day. Keep 24:xx–27:xx intact.
+// NB: 1371 5485 1366 1332 1356 1377 1353 1395
+// SB: 1360 1354 1403 1376 1339 3590 1378 1351
+@derive(std.Json)
+struct Timetable {calendar:Vec<i32>, times:Vec<i32>}
+fn empty_rtc()->Timetable {Timetable{calendar:Vec.filled(0,0i32),times:Vec.filled(0,0i32)}}
+fn rtc_load()->Timetable needs {std.sys.Fs,std.sys.Stdio} {
+    let raw=try {std.sys.Fs.read_regular_bounded_nofollow("deuce.json",100000)?.to_str() ?? ""}
+        catch {std.sys.IoError {..}=>return empty_rtc()}
+    let data=try {std.json.decode<Timetable>(raw)?} catch {std.json.Bad {..}=>return empty_rtc()}
+    if data.times.len()%12!=0 {return empty_rtc()}
+    for i in 0u64..data.times.len()/12 {
+        let p=12*i
+        if data.times[p]<1 || data.times[p]>3 || data.times[p+1]<0 || data.times[p+1]>1 {return empty_rtc()}
+        let time=0i32
+        for j in 4u64..12 {
+            let a=data.times[p+j]
+            if a>120000 || a<time+20 {return empty_rtc()}
+            time=a
+        }
+    }
+    std.sys.Stdio.eprintln("RTC Deuce · ${data.times.len()/12} trip patterns · ${data.calendar.len()} service dates")
+    data
+}
+fn rtc_calendar(days:[i32],d:VegasTime)->i32 {
+    let date=(d.year*10000+d.month*100+d.day)*10
+    for key in days {if key/10==date/10 {return key%10}}
+    0
+}
+fn diverted(d:VegasTime)->bool {
+    party_closure(d) || (d.year==2026 && d.month==12 && d.day==31 && d.hour>=17)
+}
+fn stop_y(sb:bool,j:u64)->i32 {
+    let n=[759i32,686,595,533,381,319,155,-55]
+    let s=[35i32,172,285,352,412,577,706,816]
+    if sb {s[j]} else {n[j]}
+}
+// The northbound Venetian boarding curb extends beyond the intersection.
+// Keep stop 1377 and its GPS registration intact. Park the illustrated
+// coach farther along that curb so its rear clears the crossing.
+fn coach_stop_y(sb:bool,j:u64)->i32 {
+    if !sb && j==5 {307} else {stop_y(sb,j)}
+}
+// Interpolate each moving segment with short ramps into and out of cruise.
+// At a green light both adjacent segments use the same crossing speed.
+fn rtc_progress(elapsed:i32,duration:i32,enter:f64,exit:f64)->f64 {
+    if elapsed<=0 {return 0.0}
+    if elapsed>=duration {return 1.0}
+    let f=elapsed.to_f64()/duration.to_f64()
+    let cruise=(1.0-0.05*(enter+exit))/0.9
+    if f<0.1 {enter*f+5.0*f*f*(cruise-enter)}
+    else if f>0.9 {1.0-exit*(1.0-f)-5.0*(1.0-f)*(1.0-f)*(cruise-exit)}
+    else {0.05*enter+(f-0.05)*cruise}
+}
+// Carry just the current green crossing through a feed correction.
+// All times are relative to release, including across a service-day boundary.
+@derive(Copy,Eq)
+struct CoachCrossing {
+    signal:i32=0,start:i32=0,finish:i32=0,elapsed:i32=0,duration:i32=0
+    enter:f64=0.0,exit:f64=0.0,brake_stop:i32=0
+}
+@derive(Copy,Eq)
+struct Coach {
+    trip:i32=0, block:i32=0, sb:bool=false, y:i32=0, wait:i32=0, index:i32=0, entry:i32=256
+    brake:i32=0,crossing:CoachCrossing=CoachCrossing{}
+}
+@derive(Copy)
+struct StopLine {y:i32=0,signal:i32=0,arrive:i32=0,depart:i32=0}
+// Stop the coach centre 15 path pixels before the junction so its nose
+// lines up with cars. Rounded y in travel order on strip_path().
+fn coach_gate(sb:bool,i:u64)->StopLine {
+    let ids=[1i32,11,2,12,3,4]
+    let south=[13i32,126,195,309,392,493]
+    let north=[41i32,154,223,336,413,512]
+    let j=if sb {i} else {5-i}
+    StopLine{y:if sb {south[j]} else {north[j]},signal:strip_signal(ids[j],!sb)}
+}
+// The northern crossings cover more vertical pixels in this projection.
+// Southbound at signal 3, leave room to brake for the stop at y=412.
+fn coach_green(signal:i32)->i32 {
+    if signal==1 || sands(signal) || signal==11 || signal==12 {13500} else {10000}
+}
+fn coach_clear_y(gate:StopLine,sb:bool)->i32 {
+    let dy=if gate.signal==1 || sands(gate.signal) || gate.signal==11 {28i32}
+        else if gate.signal==12 {27}
+        else if gate.signal==3 && sb {18} else {20}
+    if sb {gate.y+dy} else {gate.y-dy}
+}
+// A departure at cycle minus clearance is legal. The interval ends at
+// the next red, so the last occupied millisecond is one earlier.
+fn coach_latest(signal:i32,time:i64)->i32 {
+    let w=signal_window(signal,time)
+    let clear=coach_green(signal).to_i64()
+    if w.phase<w.red {(w.phase+clear).to_i32()}
+    else {std.num.max(0,w.phase+clear-w.cycle).to_i32()}
+}
+fn coach_wait(signal:i32,time:i64)->i32 {
+    let w=signal_window(signal,time)
+    if w.phase<w.red {(w.red-w.phase).to_i32()}
+    else if w.phase+coach_green(signal).to_i64()>w.cycle {
+        let left=w.cycle-w.phase
+        (left+signal_window(signal,time+left).red).to_i32()
+    } else {0}
+}
+fn coach_plan(mut leg:[StopLine],sb:bool,j:u64,epoch:i64,begin:i32,end:i32,dwell:i32)->u64 {
+    coach_span(mut leg,sb,coach_stop_y(sb,j),coach_stop_y(sb,j+1),epoch,begin,end,dwell)
+}
+fn coach_span(mut leg:[StopLine],sb:bool,a:i32,b:i32,epoch:i64,begin:i32,end:i32,dwell:i32)->u64 {
+    let length=std.i32.abs(b-a)
+    if length==0 || dwell<0 {return 0}
+    let n=1u64
+    for i in 0u64..6 {
+        let gate=coach_gate(sb,i)
+        if gate.y>std.num.min(a,b) && gate.y<std.num.max(a,b) {
+            leg[n]=gate
+            n=n+1
+        }
+    }
+    leg[n]=StopLine{y:b,arrive:end,depart:end}
+    // Backward pass. Store the latest usable green at each gate in
+    // depart. Reserve 330 ms per y pixel between consecutive gates.
+    let k=n
+    while k>1 {
+        k=k-1
+        let g=leg[k]
+        let next=leg[k+1]
+        let deadline=next.depart-std.i32.abs(next.y-g.y)*330
+        leg[k].depart=deadline-coach_latest(g.signal,epoch+deadline.to_i64())
+    }
+    let room=leg[1].depart-std.i32.abs(leg[1].y-a)*330-begin
+    // An incompatible ETA must never turn a signal into an open road.
+    if room<2000 {return 0}
+    let leave=begin+std.num.min(dwell,room)
+    leg[0]=StopLine{y:a,arrive:begin,depart:leave}
+    // Forward pass. Follow the nominal schedule as far as possible, then
+    // wait for a complete crossing window. The backward pass guarantees
+    // that this green still leaves enough time for each later junction.
+    for j in 1u64..n {
+        let g=leg[j]
+        let earliest=leg[j-1].depart+std.i32.abs(g.y-leg[j-1].y)*330
+        let nominal=leave+((end-leave).to_i64()*std.i32.abs(g.y-a).to_i64()/length.to_i64()).to_i32()
+        // The northbound Venetian and southbound signal 3 berths are
+        // just two y pixels past the clear point. Take spare time on the
+        // approach instead of crawling that last distance for a minute.
+        if j+1==n && std.i32.abs(b-coach_clear_y(g,sb))==2 {
+            nominal=std.num.max(nominal,end-(coach_green(g.signal)-400)-3000)
+        }
+        let touch=std.num.clamp(nominal,earliest,g.depart)
+        leg[j].arrive=touch
+        leg[j].depart=touch+coach_wait(g.signal,epoch+touch.to_i64())
+    }
+    n
+}
+fn coach_speed(a:StopLine,b:StopLine)->f64 {
+    std.i32.abs(b.y-a.y).to_f64()/(b.arrive-a.depart).to_f64()
+}
+// A stop lamp comes on before a required halt and stays on throughout
+// boarding. Release in less time than the short roll from y155 to y154.
+// Use the same elapsed time for a crossing carried past a report change.
+fn coach_brake(age:i32,leaving:bool,stop:i32)->i32 {
+    let release=if leaving {256-lamp_fade(age,260)} else {0}
+    let arrival=if stop>0 {lamp_fade(age-stop+3400,320)} else {0}
+    std.num.max(release,arrival)
+}
+fn coach_position(mut bus:Coach,gates:[StopLine],count:u64,at:i32) {
+    // A waypoint beyond each crossing keeps timetable slack outside
+    // the junction. Preserve rolling speed unless waiting at the curb.
+    let leg=[StopLine{};14]
+    let n=0u64
+    for j in 0u64..count {
+        let a=gates[j]
+        let b=gates[j+1]
+        leg[n]=a
+        n=n+1
+        let distance=std.i32.abs(b.y-a.y)
+        if a.signal>0 {
+            let y=coach_clear_y(a,b.y>a.y)
+            let run=std.i32.abs(y-a.y)
+            if run>=distance {continue}
+            let share=((b.arrive-a.depart).to_i64()*run.to_i64()/distance.to_i64()).to_i32()
+            let travel=std.num.min(coach_green(a.signal)-400,share)
+            let through=a.depart+travel
+            // If the last green was much earlier than boarding, hold
+            // beyond the intersection, then ease into the marked berth.
+            let dock=if j+1==count && distance-run==2 && b.arrive-through>6500 {
+                b.arrive-3000
+            } else {through}
+            leg[n]=StopLine{y:y,arrive:through,depart:dock}
+            n=n+1
+        }
+    }
+    leg[n]=gates[count]
+    // Northbound stop 1353 and the Fashion Show wait line are just one
+    // y pixel apart. Combine adjacent waits, then ease up to the line as
+    // the light changes. The planned release itself stays fixed.
+    if n>1 && leg[0].y==155 && leg[1].signal==11 {
+        leg[0].depart=std.num.max(leg[0].depart,leg[1].depart-900)
+        leg[1].arrive=leg[1].depart
+    }
+    bus.crossing=CoachCrossing{}
+    for k in 0u64..n {
+        let a=leg[k]
+        let b=leg[k+1]
+        if at>=b.arrive {continue}
+        let v=coach_speed(a,b)
+        let rolling_in=k>0 && a.arrive==a.depart
+        let rolling_out=k+1<n && b.arrive==b.depart
+        let enter=if rolling_in {std.f64.min(1.0,coach_speed(leg[k-1],a)/v)} else {0.0}
+        let exit=if rolling_out {std.f64.min(1.0,coach_speed(b,leg[k+2])/v)} else {0.0}
+        // A clear point can be just two pixels before the boarding
+        // stop. Look through it when rolling. A held three-second
+        // pull-in keeps the lamps on through the entire curb move.
+        let dest=if rolling_out {k+2} else {k+1}
+        let target=leg[dest]
+        let boarding=dest==n && target.y!=stop_y(true,7) && target.y!=stop_y(false,7)
+        let stop=if boarding || target.depart>target.arrive {target.arrive-a.depart} else {0}
+        if a.signal>0 && at>=a.depart {
+            bus.crossing=CoachCrossing{signal:a.signal,start:a.y,finish:b.y,elapsed:at-a.depart,
+                duration:b.arrive-a.depart,enter:enter,exit:exit,brake_stop:stop}
+        }
+        let f=rtc_progress(at-a.depart,b.arrive-a.depart,enter,exit)
+        let y=a.y.to_f64()+(b.y-a.y).to_f64()*f
+        bus.y=std.f64.round(1000.0*y).to_i32()
+        bus.wait=std.num.max(0,a.depart-at)
+        bus.brake=coach_brake(at-a.depart,a.depart>a.arrive,stop)
+        return
+    }
+}
+// A simulated coach cannot run ahead of the published timetable. If
+// necessary, hold for the next usable green, carry the minimum delay
+// forward, and consume it in later scheduled slack. The raw GTFS row,
+// trip limits and explicit realtime predictions always stay unchanged.
+fn coach_earliest(sb:bool,a:i32,b:i32,epoch:i64,enter:i32)->i32 {
+    let leave=enter+2000
+    let prev=a
+    for i in 0u64..6 {
+        let gate=coach_gate(sb,i)
+        if gate.y>std.num.min(a,b) && gate.y<std.num.max(a,b) {
+            leave=leave+std.i32.abs(gate.y-prev)*330
+            leave=leave+coach_wait(gate.signal,epoch+leave.to_i64())
+            prev=gate.y
+        }
+    }
+    leave+std.i32.abs(b-prev)*330
+}
+fn coach_arrivals(mut stops:[i32],row:[i32],epoch:i64) {
+    let sb=row[1]==1
+    stops[0]=row[4]*1000
+    for j in 0u64..7 {
+        let floor=coach_earliest(sb,coach_stop_y(sb,j),coach_stop_y(sb,j+1),epoch,stops[j])
+        stops[j+1]=std.num.max(row[5+j]*1000,floor)
+    }
+}
+fn rtc_bus_at(row:[i32],at:i32,epoch:i64)->Coach {
+    if at<row[4]*1000 || at>=row[11]*1000 {return Coach{}}
+    let sb=row[1]==1
+    let stops=[0i32;8]
+    coach_arrivals(mut stops,row,epoch)
+    for j in 0u64..7 {
+        let end=stops[j+1]
+        if at>=end {continue}
+        let begin=stops[j]
+        let dwell=12000+auto_seed(row[2].to_i64(),j.to_i32())%6001
+        let leg=[StopLine{};8]
+        let n=coach_plan(mut leg,sb,j,epoch,begin,end,dwell)
+        if n==0 {return Coach{}}
+        let bus=Coach{trip:row[2],block:row[3],sb:sb,index:j.to_i32(),
+            entry:std.num.min(256,(at-row[4]*1000)/6)}
+        coach_position(mut bus,leg,n,at)
+        return bus
+    }
+    Coach{}
+}
+fn rtc_bus(row:[i32],at:i32)->Coach {rtc_bus_at(row,at,0)}
+fn rtc_active(mut buses:[Coach],days:[i32],table:[i32],d:VegasTime,ms:i64)->i32 {
+    if diverted(d) || table.len()==0 {return 0}
+    let visible=service_fade(ms,true)
+    let used=0i32
+    let now=minute_ms(d,ms)
+    // GTFS day zero is local noon minus twelve hours, including DST changes.
+    let noon=vegas_date(ms-now+43200000)
+    let anchor=ms-now+(d.offset-noon.offset).to_i64()*60000
+    for prior in 0i64..2 {
+        if prior==1 && now>36000000 {break}
+        let date=if prior==0 {noon} else {vegas_date(anchor-43200000)}
+        let service=rtc_calendar(days,date)
+        if service==0 {continue}
+        let start=anchor-prior*86400000+(noon.offset-date.offset).to_i64()*60000
+        let elapsed=(ms-start).to_i32()
+        for i in 0u64..table.len()/12 {
+            let p=i*12
+            if table[p]!=service || elapsed<table[p+4]*1000 || elapsed>=table[p+11]*1000 {continue}
+            let bus=rtc_bus_at(table[p..p+12],elapsed,start)
+            if bus.trip!=0 && used.to_u64()<buses.len() {
+                bus.entry=std.num.min(visible,bus.entry)
+                buses[used.to_u64()]=bus
+                used=used+1
+            }
+        }
+    }
+    used
+}
+// Follow the street used by cars. Keep the double deckers in the curb lane,
+// hidden behind the same elevated walkways, signs and resort façades.
+fn draw_coach(mut buf:[u32],bus:Coach,path:[i32],light:i32) {
+    let y=bus.y.to_f64()/1000.0
+    if y<9.0 || y>783.0 {return}
+    for j in 1u64..path.len()/3 {
+        let k=j*3-3
+        if y>path[k+4].to_f64() {continue}
+        if path[k+2]== -1 {return}
+        let f=(y-path[k+1].to_f64())/(path[k+4]-path[k+1]).to_f64()
+        let edge=std.f64.min(vehicle_margin(path,k,f),std.f64.min(y-2.0,790.0-y))
+        let fade=std.num.clamp(((edge-7.0)*64.0).to_i32(),0,bus.entry)
+        if fade==0 {return}
+        let pos=lane_point(path,k,f,if bus.sb {1.0} else {-1.0},strip_coach_offset(),0.0)
+        let dx=pos.dx
+        let dy=pos.dy
+        let u=pos.x
+        let v=pos.y
+        let saved=[0u32;361]
+        coach_cover(mut buf,mut saved,u.to_i32(),v.to_i32(),false)
+        let top=twilight(0xffcf72,0xa87843,light.to_u32())
+        for i in -4i32..5 {
+            let a=u+i.to_f64()*dx
+            let b=v+i.to_f64()*dy
+            for j in -1i32..2 {
+                let col=if j==0 {top} else if i%2==0 {0xefffff} else {0x34a6c2}
+                jet_ink(mut buf,a+j.to_f64()*dy,b-j.to_f64()*dx,col,240*fade/256)
+            }
+        }
+        let angle=std.f64.round(dy*16.0).to_i32()
+        let lamps=visible_lamps(angle,light,0)
+        let rear=lamps.1+stop_gain(angle,light,bus.brake)*3/4
+        moving_spot(mut buf,u+4.5*dx,v+4.5*dy,4,0xffefd3,lamps.0*fade/256)
+        moving_spot(mut buf,u-4.5*dx,v-4.5*dy,4,rear_glass(bus.brake,light),rear*fade/256)
+        coach_cover(mut buf,mut saved,u.to_i32(),v.to_i32(),true)
+        return
+    }
+}
+test "Deuce reaches Paris at the published second and holds before moving north" {
+    let row=[2i32,0,358044751,356100883,85800,85968,86182,86340,86737,86884,87240,87475]
+    let at=rtc_bus(row,86340000)
+    assert at.trip==358044751 && at.block==356100883 && at.wait>=12000
+    assert at.y==533000 && rtc_bus(row,86349000).y==at.y
+    assert rtc_bus(row,86400000).y<at.y
+    assert rtc_bus(row,87475000).trip==0
+}
+test "After midnight the active trip is still Saturday's, including its block" {
+    let row=[2i32,1,358044880,356100873,85809,86018,86205,86323,86428,86760,86861,86945]
+    let days=[202612262i32,202612273]
+    let buses=[Coach{};16]
+    let t=1798358760000i64
+    assert rtc_active(mut buses,days,row,vegas_date(t),t)==1
+    assert buses[0].sb && buses[0].index==5 && buses[0].wait>0 && buses[0].y==577000
+    assert rtc_active(mut buses,days,row,vegas_date(t+86400000),t+86400000)==0
+}
+
+fn check_rtc()->i32 needs {std.sys.Fs,std.sys.Stdio} {
+    let table=rtc_load()
+    if table.times.len()!=785*12 || table.calendar.len()!=355 {return 1}
+    let buses=[Coach{};16]
+    let arrivals=0i32
+    for time in [1798358160000i64,1798358340000i64,1798358760000i64] {
+        let n=rtc_active(mut buses,table.calendar,table.times,vegas_date(time),time)
+        if n<1 || n>=16 {return 2}
+        for i in 0i32..n {
+            let bus=buses[i.to_u64()]
+            if bus.wait>0 {
+                std.sys.Stdio.eprintln("RTC ${bus.trip}, block ${bus.block}, sb ${bus.sb}, y ${bus.y/1000}")
+                if time==1798358160000 && bus.trip==358044879 && bus.y==577000 {arrivals=arrivals+1}
+                if time==1798358340000 && bus.trip==358044751 && bus.y==533000 {arrivals=arrivals+1}
+                if time==1798358760000 && bus.trip==358044880 && bus.y==577000 {arrivals=arrivals+1}
+            }
+        }
+    }
+    if arrivals!=3 {return 3}
+    let t=1798790400000i64
+    if rtc_active(mut buses,table.calendar,table.times,vegas_date(t),t)!=0 {return 4}
+    audit_coaches(table.calendar,table.times)
+}
+
+// Check the stored timetable independently of which trips are visible
+// today. Service days without a row are never filled with guessed service.
+fn audit_coaches(calendar:[i32],table:[i32])->i32 needs {std.sys.Stdio} {
+    let trips=0i32
+    let gates=0i32
+    let waits=0i32
+    let flamingo=0i32
+    let skipped=0i32
+    let rejected=0i32
+    let delayed=0i32
+    let loss=0i64
+    let peak=0i32
+    let curb_holds=0i32
+    let leg=[StopLine{};8]
+    // 2026-08-23 through 2027-08-21. Sample after both possible DST changes.
+    for day in 0i64..364 {
+        let utc=1787443200000i64+day*86400000
+        let d=vegas_date(utc+72000000)
+        let service=rtc_calendar(calendar,d)
+        if service==0 {continue}
+        let epoch=utc-d.offset.to_i64()*60000
+        for q in 0u64..table.len()/12 {
+            let i=q*12
+            if table[i]!=service {continue}
+            let sb=table[i+1]==1
+            let crossings=0i32
+            let row=table[i..i+12]
+            let stops=[0i32;8]
+            coach_arrivals(mut stops,row,epoch)
+            if stops[0]!=row[4]*1000 || stops[7]!=row[11]*1000 {return 14}
+            for j in 0u64..7 {
+                let begin=stops[j]
+                let end=stops[j+1]
+                let late=end-row[j+5]*1000
+                if late<0 || late>95000 {return 15}
+                if late>0 {
+                    // The independent backwards planner must reject even
+                    // one millisecond less delay. Verify both sides of the
+                    // revised arrival in the same sampler used on screen.
+                    if coach_plan(mut leg,sb,j,epoch,begin,end-1,2000)!=0 {return 16}
+                    let before=rtc_bus_at(row,end-1,epoch)
+                    let after=rtc_bus_at(row,end,epoch)
+                    if before.trip!=row[2] || before.index!=j.to_i32() || after.trip!=before.trip ||
+                        after.index!=before.index+1 || after.wait<2000 || after.y!=coach_stop_y(sb,j+1)*1000 ||
+                        std.i32.abs(after.y-before.y)>4 {return 17}
+                    peak=std.num.max(peak,late)
+                    loss=loss+late.to_i64()
+                    delayed=delayed+1
+                }
+                let dwell=12000+auto_seed(table[i+2].to_i64(),j.to_i32())%6001
+                let n=coach_plan(mut leg,sb,j,epoch,begin,end,dwell)
+                if n==0 || leg[0].arrive!=begin || leg[n].arrive!=end || leg[0].depart<begin+2000 {return 5}
+                for k in 1u64..=n {
+                    let a=leg[k-1]
+                    let b=leg[k]
+                    if b.arrive-a.depart<std.i32.abs(a.y-b.y)*330 || b.depart<b.arrive {return 6}
+                    if k<n {
+                        let time=epoch+b.depart.to_i64()
+                        let last=b.depart+coach_green(b.signal)-1
+                        if signal_wait(time,b.signal)!=0 || signal_wait(epoch+last.to_i64(),b.signal)!=0 {return 7}
+                        let check=std.num.min(last,leg[k+1].arrive-1)
+                        let bus=Coach{}
+                        coach_position(mut bus,leg,n,check)
+                        let clear=coach_clear_y(b,sb)*1000
+                        if (sb && bus.y<clear) || (!sb && bus.y>clear) {return 11}
+                        if k+1==n && std.i32.abs(leg[n].y*1000-clear)==2000 {
+                            coach_position(mut bus,leg,n,end-6500)
+                            if (sb && bus.y>clear) || (!sb && bus.y<clear) {return 13}
+                            if bus.y==clear && bus.wait>0 {curb_holds=curb_holds+1}
+                        }
+                        if b.signal==4 {flamingo=flamingo+1}
+                        if b.depart>b.arrive {waits=waits+1}
+                        crossings=crossings+1
+                    }
+                }
+                // Keep strict realtime rejection at original published
+                // endpoints. Independently check whether the skipped
+                // span is physically possible, then require all spans to
+                // fit between the corresponding simulated arrival times.
+                for k in (j+2)..8 {
+                    let a=coach_stop_y(sb,j)
+                    let b=coach_stop_y(sb,k)
+                    let from=row[4+j]*1000
+                    let to=row[4+k]*1000
+                    let exact=coach_span(mut leg,sb,a,b,epoch,from,to,dwell)
+                    if exact==0 {
+                        if coach_earliest(sb,a,b,epoch,from)<=to {return 18}
+                        rejected=rejected+1
+                    } else if leg[exact].arrive!=to {return 19}
+                    let finish=stops[k]
+                    let span=if begin==from && finish==to {exact}
+                        else {coach_span(mut leg,sb,a,b,epoch,begin,finish,dwell)}
+                    if span==0 || leg[span].arrive!=finish {return 12}
+                    skipped=skipped+1
+                }
+            }
+            if crossings!=if sb {5} else {6} {return 8}
+            trips=trips+1
+            gates=gates+crossings
+        }
+    }
+    std.sys.Stdio.eprintln("RTC schedule audit · ${trips} trips · ${gates} verified signal clearances · ${waits} signal holds · ${curb_holds} curb holds · ${flamingo} Flamingo clearances · ${skipped} skipped-stop spans")
+    std.sys.Stdio.eprintln("Signal delays · ${delayed} of ${trips*7} stop arrivals · ${loss} ms total · ${peak} ms maximum · all trips on time at last stop · ${rejected} incompatible raw skip predictions")
+    if trips==92955 && gates==511281 && flamingo==trips && skipped==21*trips {0} else {9}
+}

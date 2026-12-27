@@ -1,0 +1,141 @@
+namespace projector
+
+// Caesars specifies a sunset start. Martin describes night illumination,
+// separately coloured upper/lower halves and frequent returns to white.
+// The palette, 3-minute sequence and 24-second fades are local choices.
+// Passenger hours drive cabin motion and brightness independently.
+fn roller_dusk(ms:i64,t:VegasTime)->i32 {
+    let part=t.second*1000+(ms%1000).to_i32()
+    let minute=t.hour*60+t.minute
+    let elapsed=std.num.max((minute-t.sunset)*60000+part,(t.dawn-minute)*60000-part)
+    lamp_fade(elapsed,24000)
+}
+
+fn roller_colour(ms:i64,v:f64)->u32 {
+    // v is vertical in the plane of the rim. Screen y alone would split
+    // the near and far halves on the diagonal of the isometric projection.
+    let age=((ms%180000)+18000).to_i32()%180000
+    let step=age%60000
+    let wash=lamp_fade(std.num.min(step,60000-step)-2500,8000)
+    let ice=0xf3f7ffu32
+    if wash==0 {return ice}
+    let top=[0x39ddffu32,0xffba52,0xa364ff]
+    let low=[0xec41cfu32,0xfb396e,0x22e5d5]
+    let slot=(age/60000).to_u64()
+    let split=lamp_fade(std.f64.round(128.0-560.0*v).to_i32(),256)
+    let hue=twilight(top[slot],low[slot],split.to_u32())
+    twilight(hue,ice,wash.to_u32())
+}
+
+fn roller(mut buf:[u32],ms:i64,t:VegasTime) {
+    let cx=843.0
+    let cy=337.0
+    let run=wheel_hours(t)
+    let angle=if run {(ms%1800000).to_f64()*std.f64.TAU/1800000.0} else {0.0}
+    let night=roller_dusk(ms,t)
+    let k=cabin_power(ms,t)*night/256
+    // The artwork already carries the daytime steel. Keep the rim wash
+    // anchored in world space as the cabins pass through it.
+    if night>0 {
+        let crest=(ms%24000).to_f64()*std.f64.TAU/24000.0
+        for i in 0i32..168 {
+            let phase=i.to_f64()*std.f64.TAU/168.0
+            let u=std.f64.cos(phase)
+            let v=std.f64.sin(phase)
+            let x=cx+20.7*u
+            let y=cy+15.7*u+20.7*v
+            let arc=wave(2.0*phase-crest)
+            let hue=roller_colour(ms,v)
+            jet_ink(mut buf,x,y,hue,night*(140+arc*arc/1024)/256)
+        }
+        light_spot(mut buf,843,337,5,0xb4dbff,k*3/4)
+    }
+    // Cabin paint remains visible during the day without any glow.
+    let shell=twilight(0xfff5e9,0xa99b96,night.to_u32())
+    for i in 0i32..28 {
+        let phase=angle+i.to_f64()*std.f64.TAU/28.0
+        let u=std.f64.cos(phase)
+        let v=std.f64.sin(phase)
+        let x=cx+20.7*u
+        let y=cy+15.7*u+20.7*v
+        jet_ink(mut buf,x,y,shell,132+k*3/8)
+        if night==0 {continue}
+        moving_spot(mut buf,x,y,4,roller_colour(ms,v),k*3/4)
+        if i%2==0 {
+            for f in 1i32..20 {
+                let w=f.to_f64()/20.0
+                jet_ink(mut buf,cx+(x-cx)*w,cy+(y-cy)*w,0xa1b5ca,k/6)
+            }
+        }
+    }
+}
+
+test "High Roller follows Pacific summer and winter sunset independently of boarding" {
+    for midnight in [1798272000000i64,1782025200000] {
+        let t=vegas_date(midnight)
+        let dusk=midnight+t.sunset.to_i64()*60000
+        let dawn=midnight+t.dawn.to_i64()*60000
+        for dt in [0i64,12000,24000] {
+            let value=if dt==0 {0i32} else if dt==12000 {128} else {256}
+            assert roller_dusk(dusk+dt,vegas_date(dusk+dt))==value
+            assert roller_dusk(dawn-dt,vegas_date(dawn-dt))==value
+        }
+        assert roller_dusk(dusk-1,vegas_date(dusk-1))==0
+        assert wheel_hours(vegas_date(dusk-1))
+        assert roller_dusk(dawn+1,vegas_date(dawn+1))==0
+        assert !wheel_hours(vegas_date(dawn-24000))
+    }
+}
+
+test "High Roller keeps two world-space washes with white rests and a clean loop" {
+    for cycle in [0i64,60000,120000] {
+        assert roller_colour(cycle,-0.8)!=roller_colour(cycle,0.8)
+        for v in [-1.0f64,-0.1,0.0,0.4,1.0] {
+            assert roller_colour(cycle,v)==roller_colour(cycle+180000,v)
+            assert roller_colour(cycle+41999,v)==0xf3f7ff
+            assert roller_colour(cycle+42000,v)==0xf3f7ff
+        }
+    }
+}
+
+test "High Roller daytime cabins move without lamp glow and return in thirty minutes" {
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(1280*832,0u32)
+    let c=Vec.filled(1280*832,0u32)
+    let ms=1798401600000i64
+    roller(mut a,ms,vegas_date(ms))
+    roller(mut b,ms+30000,vegas_date(ms+30000))
+    roller(mut c,ms+1800000,vegas_date(ms+1800000))
+    let changes=0i32
+    let paint=0i32
+    for p in 0u64..a.len() {
+        assert a[p]==c[p]
+        if a[p]!=b[p] {changes=changes+1}
+        if a[p]!=0 {paint=paint+1}
+    }
+    assert changes>60 && paint>28 && paint<=28*4
+    assert a[337u64*1280+843]==0
+}
+
+test "High Roller stays inside registered bounds across dusk, closing and white transitions" {
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(1280*832,0u32)
+    let dusk=1798272000000i64+vegas_date(1798272000000i64).sunset.to_i64()*60000
+    for ms in [dusk,dusk+12000,dusk+24000,1798358400000,1798358442000,1798358448000,1798365600000,1798401600000,1798790400000] {
+        roller(mut a,ms-17,vegas_date(ms-17))
+        roller(mut b,ms,vegas_date(ms))
+        for y in 307i32..=367 {
+            for x in 818i32..=868 {
+                let p=(y*1280+x).to_u64()
+                for s in [0u32,8,16] {
+                    let u=((a[p]>>s)&255).to_i32()
+                    let v=((b[p]>>s)&255).to_i32()
+                    assert std.i32.abs(u-v)<=10
+                }
+                a[p]=0
+                b[p]=0
+            }
+        }
+    }
+    for p in 0u64..a.len() {assert a[p]==0 && b[p]==0}
+}

@@ -1,0 +1,101 @@
+namespace projector
+
+test "The Venetian leader holds a deep red at the curb and the following car releases later" {
+    let free=1798423287391i64
+    let red_end=1798423298000i64
+    let start=free-1720
+    assert signal_wait(free,12)==(red_end-free).to_i32()
+    for now in [start-200,start,start+48,start+96,free,free+1720,red_end-1,red_end,red_end+60,red_end+120,red_end+928] {
+        let stop=queue_stop(now,12,(free-now).to_i32(), -2000000,0,lane_pace(1))
+        assert now+stop.crossing.to_i64()==red_end+600
+        let level=if now<=start {0i32} else if now==start+48 || now==red_end+60 {128} else if now>=red_end+120 {0} else {256}
+        assert stop.brake==level
+        if now>=free+1720 && now<=red_end {assert stop.lost==(now-free).to_i32()}
+        let next=queue_stop(now,12,(free+3500-now).to_i32(),stop.crossing,stop.rank,lane_pace(1))
+        if now>=red_end && now<=red_end+928 {assert next.brake==256}
+    }
+    assert pedal_light(0,40,20,20,20)<32
+}
+
+test "A receding driver has stronger red while braking in full sun, twilight and darkness" {
+    for day in 0i32..=256 {
+        let last=car_lamps(-15,day,0)
+        let front=car_lamps(15,day,0)
+        for level in 1i32..=256 {
+            let next=car_lamps(-15,day,level)
+            assert next.0==last.0 && next.1>=last.1 && next.1<=205
+            let incoming=car_lamps(15,day,level)
+            assert incoming.0==front.0 && incoming.1==front.1
+            last=next
+        }
+        assert last.1-car_lamps(-15,day,0).1>=58
+        let a=rear_glass(0,day)
+        let b=rear_glass(256,day)
+        assert b>>16>a>>16 && (b&255)<(a&255)
+    }
+}
+
+test "Spillback brake follows the limiting car through a second stop" {
+    let last= -1000i32
+    let before=0i32
+    for i in -700i32..=700 {
+        let motion=follow_gap(i,0,0,256)
+        assert motion.0<=i && motion.0<=0 && motion.0>=last
+        if i> -700 {assert motion.0-last<=1}
+        assert motion.1>=before && motion.1<=before+1
+        last=motion.0
+        before=motion.1
+    }
+    assert before==256
+    for i in 0i32..11000 {
+        let cruise=follow_gap(i+4100,256,i,0)
+        assert cruise.1==0 && cruise.0==i
+    }
+}
+
+test "Strip shoulder lamps do not light the foreground canopy, foliage or arch" {
+    let buf=Vec.filled(1280*832,0u32)
+    curb_lamps(mut buf,strip_path(),0)
+    let lit=0i32
+    for y in 0i32..832 {
+        for x in 0i32..1280 {
+            let c=buf[(1280*y+x).to_u64()]
+            if c==0 {continue}
+            assert !road_cover(x,y)
+            lit=lit+1
+        }
+    }
+    assert lit>3000
+}
+
+test "Warm bookings and incremental 160 px tiles reconstruct the complete reference through clock jumps" {
+    let base=Vec.filled(1280*832,0x221e24u32)
+    let source=Vec.filled(1280*832,0u32)
+    let reference=Vec.filled(1280*832,0u32)
+    let frame=Vec.filled(2560*1664,0u32)
+    let shown=Vec.filled(2560*1664,0u32)
+    let prev=Vec.filled(patch_cells(),0u64)
+    let scratch=Vec.filled(160*119,0u32)
+    let snapshot=projection_cache()
+    let mask=0u64
+    let buses=[Coach{};1]
+    for ms in [1798423284791i64,1798423284808,1798423285671,1798423285767,1798423298000,1798423298060,1798423298120,1798467300000,1798444800000,1798357523000,1798357523017,1798358500000,1798789500000,1798423284791] {
+        let d=vegas_date(ms)
+        render_services(mut reference,base,base,ms,d,Conditions{},buses,0)
+        paint_services(mut source,base,base,ms,d,Conditions{},buses,0,mut snapshot.bookings)
+        for k in 0u64..source.len() {assert source[k]==reference[k]}
+        let _=project_cached(mut frame,source,mut prev,mut mask,mut snapshot,0,0)
+        guests(mut frame,mut prev,mut mask,ms,d)
+        let fine=0u64
+        for i in 0u64..224 {
+            if !damaged(prev,i) {continue}
+            fine=fine|(1u64<<((i/32)*8+i%16/2))
+            let n=pack_tile(frame,mut scratch,i)
+            for k in 0u64..n {
+                shown[(tile_y(i)+k/160)*2560+(i%16)*160+k%160]=scratch[k]
+            }
+        }
+        assert fine==mask
+        for k in 0u64..frame.len() {assert shown[k]==frame[k]}
+    }
+}

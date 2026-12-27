@@ -1,0 +1,154 @@
+namespace projector
+
+test "Sands opens each direction on its dated phase grid and clears before Strip traffic" {
+    let saturday=1798272000000i64-plan_offset(2)
+    let monday=saturday+172800000
+    let stamps=[monday,monday+27000000,monday+39600000,monday+72000000,
+        saturday,saturday+43200000,saturday+72000000,saturday+90000000]
+    let east=[26900i64,31000,26100,36100,32000,26000,39900,22100]
+    let west=[24400i64,35800,35700,29600,33200,35300,51000,18900]
+    let end=[69100i64,83900,73600,89000,69200,73300,94100,73300]
+    for i in 0u64..stamps.len() {
+        let w=signal_window(13,stamps[i])
+        let zero=stamps[i]-w.phase
+        assert w.cross==i
+        assert signal_wait(zero,14).to_i64()==east[i] && signal_wait(zero,15).to_i64()==west[i]
+        for signal in [14i32,15] {
+            let open=if signal==14 {east[i]} else {west[i]}
+            assert signal_wait(zero+open-1,signal)==1 && signal_wait(zero+open,signal)==0
+            assert signal_wait(zero+end[i]-1,signal)==0 && signal_wait(zero+end[i],signal)>0
+        }
+    }
+    // Walk every cycle across Pacific clock changes, midnight and the
+    // consecutive weekday programs that share a 160 s period.
+    for stamp in [1772964000000i64,1793523600000,1798358400000,1798790400000] {
+        let at=stamp-54000000
+        for cycle in 0i32..1200 {
+            let w=signal_window(13,at)
+            let start=at-w.phase
+            let close=start+w.cycle
+            assert w.red<=signal_window(2,at).red
+            for side in [14i32,15] {
+                let a=sands_phase(w,side==15)
+                assert a.opens>=18000 && a.closes+8000<=w.red && a.closes-a.opens>28000
+                let t=start+a.closes
+                let wait=signal_wait(t,side).to_i64()
+                assert t+wait>close && signal_wait(t+wait,side)==0 && signal_wait(t+wait-1,side)==1
+                assert signal_wait(close-1,side).to_i64()==t+wait-close+1
+                assert signal_wait(start+a.opens,2)>0 && signal_wait(t+7999,13)>0
+                let left=queue_stop(start,side,a.opens.to_i32()-1500,-2000000,0,4510)
+                assert left.crossing==a.opens.to_i32()+600
+            }
+            assert signal_wait(close-36001,16)==0 && signal_wait(close-36000,16)==36000
+            assert signal_wait(close-1,16)==1 && signal_wait(close,16)==0
+            at=close
+        }
+    }
+}
+
+test "The new street uses its own counter, individual returns and New Year diversion" {
+    let p=sands_path()
+    let a=first_light(p,12)
+    let b=first_light(p,13)
+    assert a.signal==17 && b.signal==15 && a.at>0 && b.at>0
+    let now=1798358400000i64
+    let hours=[DispatchHour{};41]
+    let start=driver_ticket(now,12)
+    let requests=0i32
+    for i in start-2000..start {
+        let out=car_plan(i,12)
+        if out.home {continue}
+        let car=driver_trip(i,12,a,b,-1,mut hours)
+        let home=driver_trip(i+out.visit,13,b,a,-1,mut hours)
+        assert car.id==home.id && car.paint==home.paint
+        if car.id==0 {continue}
+        assert home.previous==car.start && home.wait==driver_red(car.start,a)
+        assert home.start>car.start && home.home && !car.home
+        requests=requests+1
+    }
+    assert requests>150
+    let d=VegasTime{weekday:1,minute:30}
+    assert street_demand(12,d,8)==1699*95/2090
+    assert street_demand(13,d,16)==2325*95/2325
+    let closed=1798790400000i64
+    let dark=Vec.filled(1280*832,0u32)
+    cars(mut dark,closed,0,0)
+    for y in 190u64..250 {
+        for x in 524u64..650 {assert dark[1280*y+x]==0}
+    }
+    for j in 0i64..100 {
+        let ticket=driver_ticket(closed,12)-j
+        assert driver_trip(ticket,12,a,b,-1,mut hours).id==0
+        assert driver_trip(ticket,13,b,a,-1,mut hours).id==0
+    }
+}
+
+test "Spring Mountain passes beneath both freeway decks while I-15 remains above it" {
+    let buf=Vec.filled(1280*832,0u32)
+    for day in [0i32,256] {
+        for pt in [272380i32,282381] {
+            let x=pt/1000
+            let y=pt%1000
+            let k=(1280*y+x).to_u64()
+            assert vehicle_cover(x,y,true) && !vehicle_cover(x,y,false)
+            auto_body(mut buf,x*16,y*16,14,-8,13,day,256,256,true)
+            assert buf[k]==0
+            auto_body(mut buf,x*16,y*16,13,10,13,day,256,256,false)
+            assert buf[k]!=0
+            buf[k]=0
+        }
+    }
+    // The concrete rim and the road surface align to the source.
+    assert vehicle_cover(270,387,true) && vehicle_cover(274,390,true)
+    assert !vehicle_cover(270,391,true) && vehicle_cover(289,374,false)
+    assert !roof_visible(RoadPoint{x:274.0,y:380.0,dx:0.8,dy: -0.6,under:true},5)
+    assert roof_visible(RoadPoint{x:274.0,y:380.0,dx:0.8,dy:0.6},5)
+    assert !roof_visible(RoadPoint{x:539.0,y:240.0,dx:0.8,dy: -0.6,under:true},5)
+    assert !roof_visible(RoadPoint{x:646.0,y:188.0,dx:1.0,dy:0.0,under:true},5)
+}
+
+test "Avenue lights, roofs and responders stay under the arch, towers and elevated walkways" {
+    let buf=Vec.filled(1280*832,0u32)
+    let id=100000i32
+    while service_vehicle(id)==0 {id=id+1}
+    let ms=1798358400000i64
+    let p=sands_path()
+    curb_lamps(mut buf,p,12)
+    let sample=[539240i32,561214,563228,575218,606194,608201,610200,629194,644188,274390]
+    for q in sample {
+        let x=q/1000
+        let y=q%1000
+        assert vehicle_cover(x,y,true)
+        let at=(1280*y+x).to_u64()
+        let pos=RoadPoint{x:x.to_f64(),y:y.to_f64(),dx:0.8,dy: -0.6,under:true}
+        for light in [0i32,256] {
+            auto_body(mut buf,x*16,y*16,13,-10,13,light,256,256,true)
+            responder_lights(mut buf,ms,id,pos,light,256)
+            car_sills(mut buf,pos,100000,13,light,256)
+            assert buf[at]==0
+        }
+    }
+    assert !vehicle_cover(559,220,true) && !vehicle_cover(603,198,true)
+}
+
+test "Each curb signal on Sands follows its direction and keeps a clear lens" {
+    let zero=1798272000000i64-plan_offset(2)+37800000
+    let lamps=Vec.filled(1280*832,0u32)
+    crossing_lights(mut lamps,zero+29000,0)
+    assert lamps[211u64*1280+597]==plus_light(0,0x1fff98,174)
+    assert lamps[211u64*1280+567]==plus_light(0,0xff2010,174)
+    let path=sands_path()
+    for i in 1u64..path.len()/3 {
+        for j in 0i32..51 {
+            let f=j.to_f64()/50.0
+            for dir in [-1.0f64,1.0] {
+                let a=lane_point(path,i*3-3,f,dir,2.0,0.0)
+                for m in [597211i32,567211,478267,491278,20538,42539] {
+                    let dx=a.x-(m/1000).to_f64()
+                    let dy=a.y-(m%1000).to_f64()
+                    assert dx*dx+dy*dy>=3.3*3.3
+                }
+            }
+        }
+    }
+}

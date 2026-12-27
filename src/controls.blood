@@ -1,0 +1,187 @@
+namespace projector
+
+// The compositor sees exactly the border. Nothing listens globally and the
+// application never requests keyboard focus or space for a panel.
+fn direction(x:i32,y:i32)->(i32,i32) {
+    if x<0 || x>=2560 || y<0 || y>=1664 {return (0,0)}
+    let dx=if x<200 {-1i32} else if x>=2360 {1} else {0}
+    let dy=if y<200 {-1i32} else if y>=1464 {1} else {0}
+    (dx,dy)
+}
+extern service Edge {
+    @c_symbol("vegas_clock_live") fn reset_live()->std.ffi.CFn<fn(u64)->i32>
+    @c_symbol("vegas_clock_back") fn back()->std.ffi.CFn<fn(u64)->i32>
+    @c_symbol("vegas_clock_next") fn next()->std.ffi.CFn<fn(u64)->i32>
+    fn watch_clock(sig:i32,cb:std.ffi.CFn<fn(u64)->i32>,data:u64)->u32="g_unix_signal_add"
+    fn drop_clock(source:u32)->i32="g_source_remove"
+
+    fn rect(r:u64,@ptr box:[i32])->i32="cairo_region_union_rectangle"
+    fn inside(r:u64,x:i32,y:i32)->i32="cairo_region_contains_point"
+    fn gesture()->u64="gtk_gesture_drag_new"
+    fn primary(g:u64,b:u32)="gtk_gesture_single_set_button"
+    fn phase(g:u64,stage:i32)="gtk_event_controller_set_propagation_phase"
+    fn attach(w:u64,g:u64)="gtk_widget_add_controller"
+    fn queue()->u64="g_queue_new"
+    fn free(q:u64)="g_queue_free"
+    fn send(q:u64,event:u64)="g_queue_push_tail"
+    fn read(q:u64)->u64="g_queue_pop_head"
+    @c_symbol("vegas_gesture_begin") fn begin()->std.ffi.CFn<fn(u64,f64,f64,u64)->()>
+    @c_symbol("vegas_gesture_motion") fn motion()->std.ffi.CFn<fn(u64,f64,f64,u64)->()>
+    @c_symbol("vegas_gesture_end") fn end()->std.ffi.CFn<fn(u64,f64,f64,u64)->()>
+    fn connect(g:u64,name:std.ffi.CStr,handler:std.ffi.CFn<fn(u64,f64,f64,u64)->()>,q:u64,d:u64,flags:u32)->u64="g_signal_connect_data"
+    fn remove(g:u64,id:u64)="g_signal_handler_disconnect"
+}
+fn border(r:u64)->bool needs {Edge} {
+    Edge.rect(r,[0i32,0,2560,200])==0 && Edge.rect(r,[0i32,1464,2560,200])==0 &&
+    Edge.rect(r,[0i32,200,200,1264])==0 && Edge.rect(r,[2360i32,200,200,1264])==0
+}
+// GTK delivers all three events on the main thread. Preserve a complete
+// click even if press and release fall in the same frame-clock interval.
+fn message(kind:u64,x:i32,y:i32)->u64 {
+    (kind<<32)|((std.num.clamp(x,-8192,8191)+8192).to_u64()<<16)|(std.num.clamp(y,-8192,8191)+8192).to_u64()
+}
+@c_fn("vegas_gesture_begin")
+fn gesture_begin(g:u64,x:f64,y:f64,q:u64) {
+    provide {Edge} {if g!=0 {Edge.send(q,message(1,x.to_i32(),y.to_i32()))}}
+}
+@c_fn("vegas_gesture_motion")
+fn gesture_motion(g:u64,x:f64,y:f64,q:u64) {
+    provide {Edge} {if g!=0 {Edge.send(q,message(2,std.f64.round(x).to_i32(),std.f64.round(y).to_i32()))}}
+}
+@c_fn("vegas_gesture_end")
+fn gesture_end(g:u64,x:f64,y:f64,q:u64) {
+    provide {Edge} {if g!=0 {Edge.send(q,message(3,std.f64.round(x).to_i32(),std.f64.round(y).to_i32()))}}
+}
+
+struct Pan {
+    x:i32=0,y:i32=0, tx:i32=0,ty:i32=0, sx:i32=0,sy:i32=0
+    when:i64=0, dx:i32=0,dy:i32=0,held:bool=false,moved:bool=false
+}
+fn tick_pan(mut p:Pan,now:i64) {
+    if p.held || (p.x==p.tx && p.y==p.ty) {return}
+    let age=std.num.clamp(now-p.when,0i64,320i64).to_i32()
+    p.x=p.sx+pan_ease(age,0,320,p.tx-p.sx)
+    p.y=p.sy+pan_ease(age,0,320,p.ty-p.sy)
+}
+fn nudge(current:i32,dir:i32)->i32 {
+    // Each complete side is exactly two taps. Use the current side
+    // when coming back so the 99/100 asymmetry never misses zero.
+    let step=if current<0 || (current==0 && dir<0) {99i32} else {100}
+    let next=camera_x(current+dir*step)
+    // Make the exact original framing reachable after any free drag.
+    if (current<0 && next>0) || (current>0 && next<0) {0} else {next}
+}
+fn gesture_event(mut p:Pan,event:u64,now:i64) {
+    let kind=event>>32
+    let x=((event>>16)&65535).to_i32()-8192
+    let y=(event&65535).to_i32()-8192
+    if kind==1 {
+        // A missed frame can leave the prior glide one pixel short.
+        // Settle an expired glide before capturing the drag origin,
+        // while a press during the glide still grabs the visible view.
+        if !p.held && now-p.when>=320 {tick_pan(mut p,now)}
+        let dir=direction(x,y)
+        p.dx=dir.0;p.dy=dir.1
+        p.held=p.dx!=0 || p.dy!=0
+        p.moved=false
+        if p.held {p.sx=p.x;p.sy=p.y}
+        return
+    }
+    if !p.held {return}
+    if std.i32.abs(x)>=5 || std.i32.abs(y)>=5 {p.moved=true}
+    if p.moved {
+        p.x=camera_x(p.sx-x)
+        p.y=0
+        p.tx=p.x;p.ty=p.y
+    }
+    if kind!=3 {return}
+    p.held=false
+    if !p.moved {
+        // Repeated taps accumulate from the pending destination. Starting
+        // a drag during a glide instead takes hold at the visible position.
+        p.tx=nudge(p.tx,p.dx)
+        p.ty=0
+        p.when=now
+    }
+}
+fn handle_border(mut p:Pan,q:u64,now:i64) needs {Edge,std.sys.Stdio} {
+    while true {
+        let event=Edge.read(q)
+        if event==0 {break}
+        gesture_event(mut p,event,now)
+        if event>>32==3 {
+            p.when=now
+            let action=if p.moved {"drag"} else {"click"}
+            std.sys.Stdio.eprintln("Camera ${action} to ${p.tx},${p.ty}")
+        }
+    }
+    tick_pan(mut p,now)
+}
+
+test "Eight directions cover exactly the 200 px border with click-through center" {
+    provide {Back,Edge} {
+        let r=Back.empty()
+        defer Back.clear(r)
+        assert border(r)
+        for x in [-1i32,0,199,200,1280,2359,2360,2559,2560] {
+            for y in [-1i32,0,199,200,832,1463,1464,1663,1664] {
+                let d=direction(x,y)
+                assert (Edge.inside(r,x,y)!=0)==(d.0!=0 || d.1!=0)
+            }
+        }
+    }
+    for dx in -1i32..2 {for dy in -1i32..2 {
+        let p=Pan{}
+        for press in 0i32..10 {
+            gesture_event(mut p,message(1,1280+dx*1200,832+dy*740),0)
+            gesture_event(mut p,message(3,2,-2),0)
+            tick_pan(mut p,320)
+            let step=if dx<0 {99i32} else {100}
+            assert p.x==dx*step*std.num.min(press+1,2)
+            assert p.y==0
+        }
+    }}
+}
+test "Rapid clicks survive a shared frame and a returning drag never turns into a click" {
+    provide {Edge,std.sys.Host} {
+        let q=Edge.queue()
+        defer Edge.free(q)
+        let p=Pan{}
+        for n in 0u64..2 {
+            gesture_begin(n+1,2400.0,202.0,q)
+            gesture_end(n+1,1.0,1.0,q)
+        }
+        handle_border(mut p,q,0)
+        tick_pan(mut p,160)
+        assert p.x==100 && p.y==0
+        gesture_begin(1,1300.0,128.0,q)
+        gesture_motion(1,440.0,360.0,q)
+        handle_border(mut p,q,161)
+        assert p.x== -198 && p.y==0
+        gesture_end(1,0.0,0.0,q)
+        handle_border(mut p,q,321)
+        assert p.x==100 && p.y==0 && p.tx==100 && p.ty==0
+    }
+}
+
+
+test "Nudging across a free drag reaches the precise original view" {
+    let p=Pan{x:43,y: -4,tx:43,ty: -4}
+    gesture_event(mut p,message(1,8,1550),1)
+    gesture_event(mut p,message(3,0,0),1)
+    tick_pan(mut p,400)
+    assert p.x==0 && p.y==0
+}
+
+test "The first drag after a missed final glide frame starts at the settled position" {
+    for side in [-1i32,1] {
+        let p=Pan{x:side,sx:side*99,tx:0,when:100}
+        gesture_event(mut p,message(1,2440,1504),420)
+        gesture_event(mut p,message(3,-95,-48),500)
+        assert p.x==95 && p.tx==95 && p.y==0
+        p=Pan{x:side,sx:side*99,tx:0,when:100}
+        gesture_event(mut p,message(1,2440,1504),400)
+        gesture_event(mut p,message(3,-95,-48),500)
+        assert p.x==95+side && p.tx==95+side
+    }
+}

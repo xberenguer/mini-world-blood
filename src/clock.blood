@@ -1,0 +1,66 @@
+namespace projector
+
+// Blend registered day and night views by solar altitude at the Strip.
+// Round to 256 steps. Read the system clock afresh after sleep or a time jump.
+@overflow(wrap)
+fn twilight(a:u32,b:u32,k:u32)->u32 {
+    let u=256-k
+    let rb=(((a&0xff00ff)*k+(b&0xff00ff)*u+0x800080)>>8)&0xff00ff
+    let g=(((a&0xff00)*k+(b&0xff00)*u+0x8000)>>8)&0xff00
+    rb|g
+}
+fn expose(mut frame:[u32],day:[u32],night:[u32],light:i32) {
+    let k=std.num.clamp(light,0,256).to_u32()
+    for i in 0u64..frame.len() {frame[i]=twilight(day[i],night[i],k)}
+}
+fn report_time(t:VegasTime) needs {std.sys.Stdio} {
+    std.sys.Stdio.eprintln("Las Vegas ${t.year}-${t.month}-${t.day} ${t.hour}:${t.minute} · UTC offset ${t.offset} minutes · sunrise ${t.dawn/60}:${t.dawn%60} · sunset ${t.sunset/60}:${t.sunset%60} · daylight ${t.daylight}/256")
+}
+test "Day and night retain the original views and twilight respects the channels" {
+    assert twilight(0xff123456,0x112233,256)==0x123456
+    assert twilight(0x123456,0xff112233,0)==0x112233
+    assert twilight(0xff0084,0x00ff04,128)==0x808044
+    for k in 0u32..257 {assert twilight(0xffffff,0xffffff,k)==0xffffff}
+}
+
+test "Strip projection darkens once at dusk and returns to the unmodified day" {
+    // Local midnight on 26 Dec 2026, then 24 hours at five-minute intervals.
+    let midnight=1798272000000i64
+    let day=[0xffa544u32,0xccdddd]
+    let night=[0x090a14u32,0x162640]
+    let view=[0u32;2]
+    let prior=0i32
+    let dawn_steps=0i32
+    let dusk_steps=0i32
+    for i in 0i64..289 {
+        let t=vegas_date(midnight+i*300000)
+        expose(mut view,day,night,t.daylight)
+        if t.hour==0 || t.hour==23 {assert view[0]==night[0] && view[1]==night[1]}
+        if t.hour==12 {assert view[0]==day[0] && view[1]==day[1]}
+        if t.daylight>prior {assert t.hour<12;dawn_steps=dawn_steps+1}
+        if t.daylight<prior {assert t.hour>=12;dusk_steps=dusk_steps+1}
+        prior=t.daylight
+    }
+    assert dawn_steps>12 && dusk_steps>12
+}
+
+// The whole map used to jump at a single integer sun threshold. Blend the
+// background at 16-bit precision and keep the original endpoints exact.
+fn lit_pixel(day:u32,night:u32,k:u32)->u32 {
+    let u=65536-k
+    let r=(((day>>16)&255)*k+((night>>16)&255)*u+32768)&0xff0000
+    let g=((((day>>8)&255)*k+((night>>8)&255)*u+32768)>>8)&0xff00
+    let b=((day&255)*k+(night&255)*u+32768)>>16
+    r|g|b
+}
+fn expose_sky(mut frame:[u32],day:[u32],night:[u32],light:i32) {
+    let k=std.num.clamp(light,0,65536).to_u32()
+    for i in 0u64..frame.len() {frame[i]=lit_pixel(day[i],night[i],k)}
+}
+test "Subsecond solar exposure is continuous and agrees exactly at the old samples" {
+    for k in 0u32..257 {assert lit_pixel(0xff3bc6a7,0x8decdd,k*256)==twilight(0xff3bc6a7,0x8decdd,k)}
+    for ms in [1798387348000i64,1798413680000,1798416020000] {
+        let t=vegas_date(ms)
+        assert std.i32.abs(t.sunlight-vegas_date(ms-17).sunlight)<=1
+    }
+}

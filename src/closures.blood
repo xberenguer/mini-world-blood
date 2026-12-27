@@ -1,0 +1,207 @@
+namespace projector
+
+// All times Pacific. No traffic feed. The model keeps published and
+// simulated restrictions separate so offline replays use the same plan.
+// origin 1 = simulated overnight work, 2 = dated NDOT notice,
+// 3 = local diversion around the published 2026 Strip celebration.
+@derive(Copy,Eq)
+struct RoadWindow {origin:i32=0,begin:i64=0,end:i64=0}
+
+// NDOT, September 10, 2025, northbound I-15, Tropicana to Flamingo.
+// https://www.dot.nv.gov/Home/Components/News/News/8538/395
+// The notice reduced capacity from 20:00 Sep 11 to 06:00 Sep 12.
+// Represent that as one of the two illustrated northbound streams.
+// Later dates are fictional maintenance, never a reported closure.
+fn overnight_work(ms:i64)->RoadWindow {
+    if ms<0 {return RoadWindow{}}
+    // Name an overnight shift by its local evening. At eligible hours
+    // this reference is on that same date with the correct Pacific offset.
+    // Saturday nights, including both clock changes, are excluded.
+    let reference=ms-43200000
+    let d=vegas_date(reference)
+    let date=d.year*10000+d.month*100+d.day
+    let midnight=reference-minute_ms(d,reference)
+    if date==20250911 {
+        return RoadWindow{origin:2,begin:midnight+72000000,end:midnight+108000000}
+    }
+    if d.year<2026 || d.weekday>=5 || holiday(d) || (d.month==12 && d.day==31) {return RoadWindow{}}
+    let draw=auto_seed(date.to_i64(),1506)
+    // Roughly one eligible night in five, 90–240 minutes inside the
+    // historic overnight window. Frequency and duration are local choices.
+    if draw%5!=0 {return RoadWindow{}}
+    let begin=midnight+75600000+(draw/5%12).to_i64()*900000
+    RoadWindow{origin:1,begin:begin,end:begin+5400000+(draw/60%11).to_i64()*900000}
+}
+
+// https://www.visitlasvegas.com/experience/post/cue-the-fireworks/
+// LVCVA, Dec 21, 2026. Russell to Sahara access may start closing at
+// 17:30, fully closed by 20:00. 02:00 is the typical reopening, modelled
+// in party_closure. The stagger and ten-minute queue clearance are ours.
+// RTC's separate 17:00 to 02:00 Deuce detour remains in diverted().
+// https://www.rtcsnv.com/ways-to-travel/new-years-eve-transit-detours/
+fn strip_diversion(d:VegasTime,id:i32)->bool {
+    if party_closure(d) {return true}
+    if d.year!=2026 || d.month!=12 || d.day!=31 {return false}
+    let minute=d.hour*60+d.minute
+    minute>=1050+auto_seed(20261231,id)%141
+}
+
+@derive(Copy)
+struct LaneGate {
+    work:RoadWindow=RoadWindow{}, lower:i32=0,upper:i32=0,drain:i32=0
+}
+// Interrupt only a section with existing hidden approaches. The rest
+// of the same driver's trip continues, on the same clock. The inner I-15
+// lane re-enters at the Flamingo overpass. The parallel lane stays open.
+fn lane_gate(ms:i64,lane:i32,path:[i32],times:[i32])->LaneGate {
+    if lane!=5 && lane!=8 && lane!=9 {return LaneGate{}}
+    let window=if lane==5 {overnight_work(ms)}
+        else {RoadWindow{origin:3,begin:1798776000000,end:1798797600000}}
+    if window.origin==0 || ms<window.begin-600000 || ms>=window.end+600000 {return LaneGate{}}
+    let n=path.len()/3
+    let lo=0i32
+    let hi=0i32
+    for j in 0u64..(n-1) {
+        if path[3*j+2]!= -1 {continue}
+        let x=path[3*j]
+        if lane==5 && x==610 {
+            let span=times[n-1]-times[j]
+            // This uninterrupted freeway segment has no signals.
+            return LaneGate{work:window,lower:times[j],upper:times[n-1],drain:span+2000}
+        }
+        // The cross street cannot pass through a pedestrian-only Strip.
+        // The two hidden approaches model local turns and access, not a
+        // published order to close all of Flamingo or its freeway ramps.
+        if x==742 {lo=times[j]}
+        if x==869 {hi=times[j+1]}
+    }
+    if lane!=5 && lo>0 && hi>lo {return LaneGate{work:window,lower:lo,upper:hi,drain:600000}}
+    LaneGate{}
+}
+
+fn routed_around(g:LaneGate,entered:i64,at:i32)->bool {
+    g.work.origin!=0 && entered>=g.work.begin-g.drain.to_i64() && entered<g.work.end &&
+        at>=g.lower && at<=g.upper
+}
+
+// Small steady amber delineators on the closed lane's own centreline.
+// Do not draw in static road-light mode, under decks or on a side road.
+fn work_lamps(mut buf:[u32],gate:LaneGate,path:[i32],ms:i64,lane:i32,offset:f64) {
+    let w=gate.work
+    if w.origin==0 || ms<=w.begin || ms>=w.end || buf.len()!=1280*832 {return}
+    let edge=std.num.min(ms-w.begin,w.end-ms)
+    let fade=lamp_fade(edge.to_i32(),8500)
+    let dir=if lane%2==0 {1.0} else {-1.0}
+    for j in 1u64..path.len()/3 {
+        let k=3*j-3
+        let x=path[k]
+        let mark=if lane==5 {x==638 || x==690 || x==850}
+            else if lane==8 {x==758} else {x==855}
+        if !mark || path[k+2]<0 {continue}
+        let count=if lane==5 {3i32} else {2}
+        for u in 0i32..count {
+            let t=(u.to_f64()+0.5)/count.to_f64()
+            let p=lane_point(path,k,t,dir,offset,if lane==5 {1.4} else {0.0})
+            if vehicle_margin(path,k,t)<8.0 || road_cover(p.x.to_i32(),p.y.to_i32()) {continue}
+            moving_spot(mut buf,p.x,p.y,3,0xff9828,fade*58/256)
+            jet_ink(mut buf,p.x,p.y,0xffbe56,fade*164/256)
+        }
+    }
+}
+
+test "Published and modelled work keep separate dates across Pacific midnight" {
+    let archived=overnight_work(1757646000000)
+    assert archived.origin==2 && archived.begin==1757646000000 && archived.end==1757682000000
+    assert overnight_work(archived.end-5)==archived
+    let local=overnight_work(1798443900000)
+    assert local.origin==1 && local.begin==1798443900000 && local.end==1798457400000
+    assert overnight_work(local.begin-60000)==local && overnight_work(local.end+60000)==local
+    assert overnight_work(1798790400000).origin==0
+    assert !diverted(vegas_date(local.begin))
+    let nights=0i32
+    for j in 0i64..365 {
+        let period=overnight_work(1798786800000+j*86400000)
+        if period.origin==0 {continue}
+        let start=vegas_date(period.begin)
+        let finish=vegas_date(period.end)
+        assert start.hour>=21 && start.weekday<5 && !holiday(start)
+        assert finish.hour<5 || finish.hour>=22
+        assert overnight_work(period.end-1)==period
+        nights=nights+1
+    }
+    assert nights>12 && nights<100
+}
+
+test "Northbound lane drains to Flamingo, keeps through traffic and reopens in order" {
+    let path=[530i32,568,0,555,587,0,580,606,0,610,628,-1,638,648,0,690,685,0,
+        730,715,0,780,750,0,800,765,-1,833,788,0,850,800,0,886,825,0,903,840,0]
+    let ms=1798443900000i64
+    let work=overnight_work(ms)
+    let times=[0i32;13]
+    for j in 1u64..13 {
+        times[j]=times[j-1]+std.f64.round(path_len(path,3*j-3)*1000000.0/lane_pace(5).to_f64()).to_i32()
+    }
+    let gate=lane_gate(ms,5,path,times)
+    assert gate.work==work && gate.lower==times[3] && gate.upper==times[12]
+    let cut=ms-gate.drain.to_i64()
+    assert !routed_around(gate,cut-1,times[6]) && routed_around(gate,cut,times[6])
+    assert !routed_around(gate,cut,times[2]) && routed_around(gate,work.end-1,times[8])
+    assert !routed_around(gate,work.end,times[8])
+    for lane in [0i32,1,2,3,4,6,7,8,9,10,11] {assert lane_gate(ms,lane,path,times).work.origin==0}
+    let empty=Vec.filled(0,0u32)
+    let prior=TrafficHistory{}
+    let during=TrafficHistory{}
+    let parallel=TrafficHistory{}
+    let after=TrafficHistory{}
+    for i in 0i64..25 {
+        let dt=i*701
+        auto_lane(mut empty,cut-20000+dt,0,21,path,5,freeway_offset(5),mut prior)
+        auto_lane(mut empty,ms+90000+dt,0,21,path,5,freeway_offset(5),mut during)
+        auto_lane(mut empty,ms+90000+dt,0,21,path,3,freeway_offset(3),mut parallel)
+        auto_lane(mut empty,work.end+90000+dt,0,21,path,5,freeway_offset(5),mut after)
+    }
+    assert during.visible>0 && during.active*2<prior.active
+    assert parallel.visible>during.visible && after.visible>during.visible
+    assert traffic_history(ms+150000)==traffic_history(ms+150000)
+    let amber=Vec.filled(1280*832,0u32)
+    work_lamps(mut amber,gate,path,ms,5,freeway_offset(5))
+    work_lamps(mut amber,gate,path,work.end,5,freeway_offset(5))
+    for c in amber {assert c==0}
+    work_lamps(mut amber,gate,path,ms+10000,5,freeway_offset(5))
+    let lit=0i32
+    for i in 0u64..amber.len() {
+        let c=amber[i]
+        if c==0 {continue}
+        let x=(i%1280).to_i32()
+        let y=(i/1280).to_i32()
+        assert !road_cover(x,y) && x>637 && x<890 && y>640 && y<830
+        assert ((c>>16)&255)>=((c>>8)&255) && luma(c)<185
+        lit=lit+1
+    }
+    assert lit>24 && lit<300
+}
+
+test "New Year approaches taper before the published Strip shutdown and resume on the next clock" {
+    let eve=1798776000000i64
+    let reopen=1798797600000i64
+    let admitted=0i32
+    for id in 100000i32..100200 {
+        assert !strip_diversion(vegas_date(1798766999999),id)
+        if !strip_diversion(vegas_date(eve-4500000),id) {admitted=admitted+1}
+        assert strip_diversion(vegas_date(eve-600000),id)
+        assert strip_diversion(vegas_date(reopen-1),id) && !strip_diversion(vegas_date(reopen),id)
+    }
+    assert admitted>15 && admitted<190
+    let empty=Vec.filled(0,0u32)
+    let log=TrafficHistory{}
+    let strip=strip_path()
+    for lane in 0i32..2 {auto_lane(mut empty,eve-1,0,-1,strip,lane,strip_car_offset(),mut log)}
+    assert log.active==0
+    for lane in 0i32..2 {auto_lane(mut empty,reopen+180000,0,-1,strip,lane,strip_car_offset(),mut log)}
+    assert log.active>0
+    let image=Vec.filled(1280*832,0u32)
+    for j in 0i64..12 {cars(mut image,eve+1200000+3711*j,0,20)}
+    for y in 489i32..517 {
+        for x in 795i32..835 {assert image[(y*1280+x).to_u64()]==0}
+    }
+}

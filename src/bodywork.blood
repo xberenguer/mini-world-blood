@@ -1,0 +1,119 @@
+namespace projector
+
+// The roster already gives every driver a stable paint number in 0..9999.
+// Keep that finish, shape and optional sill light for the return journey.
+fn car_roof(paint:i32,day:i32)->u32 {
+    let enamel=[0xe2e6e8u32,0x24273c,0xb0bed1,0xf1d29e,0x476688,
+        0xc34939,0xfef6e6,0x2b3444,0xf5ab31,0x7a9297,
+        0xedeae3,0x313741,0xa6a9ad,0xd9e5ef,0x374a61,
+        0x752f44,0xf3f2ee,0x4b5961,0x36706e,0xa07558]
+    let base=enamel[(paint%20).to_u64()]
+    twilight(base,twilight(base,0x211e2e,36),day.to_u32())
+}
+// A larger coefficient gives a shorter or narrower body. Compact,
+// standard and long roofs stay inside the old 4.9 x 2.83 px ellipse.
+// Keep both lamp centres fixed to preserve the night footprint.
+fn car_shape(paint:i32)->(i32,i32) {
+    let family=paint/20%5
+    if family==0 {(6,16)} else if family<=2 {(5,13)} else {(4,12)}
+}
+fn sill_tint(id:i32,paint:i32)->u32 {
+    if id<=0 || paint%89!=13 || service_vehicle(id)!=0 {return 0}
+    [0x23dab1u32,0xae74ef,0xf8aa51][(paint/89%3).to_u64()]
+}
+// A steady reflection under the two doors. Paint the road first so
+// the body masks its own light. No flash, separate timer or extra pass
+// over the street. The only additional samples are on the rare lit cars.
+fn car_sills(mut buf:[u32],pos:RoadPoint,id:i32,paint:i32,day:i32,fade:i32) {
+    if day>=208 || fade<=0 {return}
+    let hue=sill_tint(id,paint)
+    if hue==0 {return}
+    let power=(208-day)*68*fade/(208*256)
+    let cx=std.f64.round(pos.x).to_i32()
+    let cy=std.f64.round(pos.y).to_i32()
+    for y in std.num.max(0,cy-3)..=std.num.min(831,cy+3) {
+        for x in std.num.max(0,cx-3)..=std.num.min(1279,cx+3) {
+            let u=x.to_f64()-pos.x
+            let v=y.to_f64()-pos.y
+            let along=u*pos.dx+v*pos.dy
+            let side=std.f64.abs(v*pos.dx-u*pos.dy)-1.375
+            let weight=1.0-0.30*along*along-1.05*side*side
+            if weight<=0.0 || vehicle_cover(x,y,pos.under) {continue}
+            let k=(1280*y+x).to_u64()
+            buf[k]=plus_light(buf[k],hue,std.f64.round(weight*power.to_f64()).to_i32())
+        }
+    }
+}
+
+test "Return journeys keep one body and finish and rare accents exclude both responder types" {
+    let seen=[0i32;3]
+    let tint=[0i32;3]
+    let total=0i32
+    let count=0i32
+    for lane in [0i32,2,4,6,8,10,12] {
+        let start=driver_ticket(1798358400000,lane)
+        for j in 0i64..lane_slots(lane).to_i64()*24 {
+            let out=car_plan(start+j,lane)
+            if out.home {continue}
+            let back=car_plan(out.first+out.visit,lane+1)
+            let a=auto_seed(5401,out.id)/100
+            let b=auto_seed(5401,back.id)/100
+            let body=car_shape(a)
+            assert a==b && back.home && back.id==out.id
+            assert body.0>=4 && body.0<=6 && body.1>=12 && body.1<=16
+            let k=(body.0-4).to_u64()
+            seen[k]=seen[k]+1
+            total=total+1
+            let hue=sill_tint(out.id,a)
+            assert hue==sill_tint(back.id,b)
+            if hue!=0 {
+                assert service_vehicle(back.id)==0
+                count=count+1
+                let slot=(a/89%3).to_u64()
+                tint[slot]=tint[slot]+1
+            }
+        }
+    }
+    for i in 0u64..3 {assert seen[i]*10>total && tint[i]>0}
+    assert count*200>total && count*50<total
+    for id in [253149i32,223541] {assert service_vehicle(id)!=0 && sill_tint(id,13)==0}
+}
+test "Body widths stay within the original ellipse and paint remains legible at dusk" {
+    for paint in [0i32,20,60] {
+        let s=car_shape(paint)
+        for x in 0i32..=41 {for y in 0i32..=25 {
+            let old=std.num.clamp(384-(x*x/3+y*y)*3/4,0,250)
+            let body=std.num.clamp(384-(x*x*s.0+y*y*s.1)/16,0,250)
+            assert body<=old
+        }}
+        assert car_roof(paint,0)!=car_roof(paint+1,0)
+        assert car_roof(paint,256)!=car_roof(paint+1,256)
+        assert car_roof(paint,128)==twilight(car_roof(paint,256),car_roof(paint,0),128)
+    }
+}
+test "Sill reflections stay at the doors and obey light, service fade and bridges" {
+    let buf=Vec.filled(1280*832,0u32)
+    let id=100000i32
+    let p=RoadPoint{x:410.0,y:710.0,dx:1.0,dy:0.0}
+    let k=1280u64*710+410
+    car_sills(mut buf,p,id,13,256,256)
+    car_sills(mut buf,p,id,13,0,0)
+    car_sills(mut buf,p,id,14,0,256)
+    assert buf[k+1280]==0
+    car_sills(mut buf,p,id,13,0,256)
+    let power=(buf[k+1280]>>8)&255
+    assert power>=30 && power<60 && buf[k-1280]==buf[k+1280]
+    assert buf[k]==0 && buf[k+2]==0 && buf[k-2]==0 && buf[k+3840]==0
+    buf[k+1280]=0
+    car_sills(mut buf,p,id,13,0,128)
+    let half=(buf[k+1280]>>8)&255
+    assert half>0 && half<power
+    for deck in [564182i32,606293,790490,816520,771754] {
+        let x=deck/1000
+        let y=deck%1000
+        assert road_cover(x,y)
+        let point=RoadPoint{x:x.to_f64(),y:(y-1).to_f64(),dx:1.0,dy:0.0}
+        car_sills(mut buf,point,id,13,0,256)
+        assert buf[(y*1280+x).to_u64()]==0
+    }
+}

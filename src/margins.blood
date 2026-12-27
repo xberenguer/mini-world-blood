@@ -1,0 +1,116 @@
+namespace projector
+
+// Cache the 99 west and 100 east columns in their original column positions
+// within the −99 and +100 source views. The left crop needs three extra samples for
+// dusk_field's eastward edge test. The empty centre compresses to almost
+// nothing and lets the standard image reader load this file.
+fn pack_margin(mut packed:[u32],view:[u32],side:i32) {
+    let first=if side==0 {0u64} else {1180}
+    let last=if side==0 {102u64} else {1280}
+    for y in 0u64..832 {
+        for x in first..last {packed[1280*y+x]=view[1280*y+x]}
+    }
+}
+fn prepare_margins()->i32 needs {Back,Plate,std.sys.Stdio} {
+    let w=[0i32;1]
+    let h=[0i32;1]
+    if Plate.size(c"strip-8k.jpg",mut w,mut h)==0 || w[0]!=7680 || h[0]!=4320 {
+        std.sys.Stdio.eprintln("Need the private 7680 × 4320 Strip City 1 source")
+        return 3
+    }
+    let packed=Vec.filled(1280*832,0u32)
+    let view=Vec.filled(1280*832,0u32)
+    for side in 0i32..2 {
+        if !read_offset(mut view,c"strip-8k.jpg",false,199*side-99) {return 3}
+        pack_margin(mut packed,view,side)
+    }
+    let data=Back.bytes(packed,packed.len()*4)
+    if data==0 {return 3}
+    defer Back.free(data)
+    let tex=Back.texture(1280,832,29,data,1280*4)
+    if tex==0 {return 3}
+    defer Back.unref(tex)
+    if Plate.save(tex,c"margins.png")==0 {return 3}
+    0
+}
+
+fn load_margins(mut day:[u32],mut night:[u32])->bool needs {Back,Plate,std.sys.Stdio} {
+    if day.len()!=1280*832 || night.len()!=day.len() {return false}
+    let w=[0i32;1]
+    let h=[0i32;1]
+    if Plate.size(c"margins.png",mut w,mut h)==0 || w[0]!=1280 || h[0]!=832 {return false}
+    if !read_image(mut day,c"margins.png",false) {return false}
+    shade_margins(day,mut night)
+}
+fn shade_margins(day:[u32],mut night:[u32])->bool {
+    let west_rgb=0u32
+    let east_rgb=0u32
+    for y in 0u64..832 {
+        // Check the newly recovered columns to reject the old ±95 cache.
+        west_rgb=west_rgb|day[1280*y+98]
+        east_rgb=east_rgb|day[1280*y+1180]
+        for x in 102u64..1180 {if day[1280*y+x]&0xffffff!=0 {return false}}
+    }
+    if west_rgb&0xffffff==0 || east_rgb&0xffffff==0 {return false}
+    let east=Vec.filled(1280*832,0u32)
+    dusk_field(day,mut night,-99)
+    dusk_field(day,mut east,100)
+    for y in 0u64..832 {
+        for x in 1180u64..1280 {night[1280*y+x]=east[1280*y+x]}
+    }
+    true
+}
+
+// Expose the registered side samples before camera resampling and projection.
+// Each row extends the centre's x=0..1279 with x=-99..-1 and x=1280..1379.
+fn fill_margins(mut wings:[u32],day:[u32],night:[u32],light:i32) {
+    if wings.len()!=199*832 || day.len()!=1280*832 || night.len()!=day.len() {return}
+    let k=std.num.clamp(light,0,256).to_u32()
+    for y in 0u64..832 {
+        for x in 0u64..99 {
+            let i=y*1280+x
+            wings[199*y+x]=twilight(day[i],night[i],k)
+        }
+        for x in 0u64..100 {
+            let i=y*1280+x+1180
+            wings[199*y+99+x]=twilight(day[i],night[i],k)
+        }
+    }
+}
+
+test "Both packed margins preserve the registration and lighting of separate offset views" {
+    let day=Vec.filled(1280*832,0u32)
+    let night=Vec.filled(1280*832,0u32)
+    let west=Vec.filled(1280*832,0u32)
+    let east=Vec.filled(1280*832,0u32)
+    let reference=Vec.filled(1280*832,0u32)
+    let wings=Vec.filled(199*832,0u32)
+    for i in 0u64..west.len() {
+        west[i]=((i*72673+19225)&0xffffff).to_u32()
+        east[i]=(((i+199)*72673+19225)&0xffffff).to_u32()
+    }
+    pack_margin(mut day,west,0)
+    assert !shade_margins(day,mut night)
+    pack_margin(mut day,east,1)
+    assert shade_margins(day,mut night)
+    for side in 0u64..2 {
+        if side==0 {dusk_field(west,mut reference,-99)}
+        else {dusk_field(east,mut reference,100)}
+        for k in [0i32,64,128,256] {
+            fill_margins(mut wings,day,night,k)
+            for y in 0u64..832 {
+                for x in 0u64..(99+side) {
+                    let i=y*1280+x+1180*side
+                    let sample=if side==0 {west[i]} else {east[i]}
+                    assert wings[y*199+x+side*99]==twilight(sample,reference[i],k.to_u32())
+                }
+            }
+        }
+    }
+    // Verify that an old packed file with missing inner edge samples is refused.
+    for y in 0u64..832 {day[1280*y+1180]=0}
+    assert !shade_margins(day,mut night)
+    pack_margin(mut day,east,1)
+    day[640]=0x112233
+    assert !shade_margins(day,mut night)
+}

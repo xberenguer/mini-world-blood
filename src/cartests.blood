@@ -1,0 +1,230 @@
+namespace projector
+
+test "Vehicle lamps move on the Strip and I-15 but stay off the Sphere" {
+    let now=1798349400000i64
+    let a=Vec.filled(1280*832,0x111520u32)
+    let b=Vec.filled(1280*832,0x111520u32)
+    cars(mut a,now,0,21)
+    cars(mut b,now+750,0,21)
+    let strip=0i32
+    let freeway=0i32
+    for y in 0u64..316 {
+        for x in 0u64..116 {
+            let k=y*1280+x
+            if y<250 && a[k]!=b[k] {freeway=freeway+1}
+        }
+        if y>=48 {
+            for x in 495u64..641 {
+                let k=y*1280+x
+                if a[k]!=b[k] {strip=strip+1}
+            }
+        }
+    }
+    assert strip>40 && freeway>40
+    for y in 138u64..204 {
+        for x in 850u64..930 {
+            let k=y*1280+x
+            assert a[k]==0x111520 && b[k]==0x111520
+        }
+    }
+}
+
+test "Traffic at the same instant is reproducible after a time jump" {
+    let now=1798316345123i64
+    let a=Vec.filled(1280*832,0x817569u32)
+    let b=Vec.filled(1280*832,0x817569u32)
+    cars(mut a,now,256,12)
+    cars(mut b,now+43200000,0,0)
+    for i in 0u64..b.len() {b[i]=0x817569}
+    cars(mut b,now,256,12)
+    let painted=0i32
+    for i in 0u64..a.len() {
+        assert a[i]==b[i]
+        if a[i]!=0x817569 {painted=painted+1}
+    }
+    assert painted>100
+}
+
+test "Evening demand lights more road than the quiet pre-dawn hour" {
+    // Hold the departure sequence and ambient light constant to isolate demand.
+    let now=1798349400000i64
+    let early=Vec.filled(1280*832,0u32)
+    let late=Vec.filled(1280*832,0u32)
+    cars(mut early,now,0,4)
+    cars(mut late,now,0,21)
+    let quiet=0i32
+    let busy=0i32
+    for i in 0u64..early.len() {
+        if luma(early[i])>60 {quiet=quiet+1}
+        if luma(late[i])>60 {busy=busy+1}
+    }
+    assert quiet>0 && busy*3>quiet*4
+}
+
+test "No curb or moving car light on foreground towers, flyovers, lake or disused line" {
+    let buf=Vec.filled(1280*832,0u32)
+    street_lamps(mut buf)
+    let start=1798357500000i64
+    for frame in 0i64..75 {cars(mut buf,start+frame*2909,0,23)}
+    // The old blank 261..274 x 360..375 rectangle also contained
+    // open I-15 pavement above the curved ramp. Check the painted
+    // ramp edge at each column, and prove the road beside it moves.
+    let ridge=[372i32,372,372,372,373,373,373,373,373,373,374,374,374,374]
+    let active=0i32
+    for x in 261i32..275 {
+        let mid=ridge[(x-261).to_u64()]
+        for y in 360i32..376 {
+            let value=buf[(1280*y+x).to_u64()]
+            if std.i32.abs(y-mid)<=2 {assert value==0}
+            if y<mid-3 && value!=0 {active=active+1}
+        }
+    }
+    assert active>8
+    let clear=[711i32,421,724,436, 909,574,929,591,
+        1067,338,1081,351, 840,550,860,571, 470,148,487,166,
+        1090,526,1113,536, 995,475,1011,486]
+    for i in 0u64..clear.len()/4 {
+        let r=i*4
+        for y in clear[r+1]..clear[r+3] {
+            for x in clear[r]..clear[r+2] {assert buf[(1280*y+x).to_u64()]==0}
+        }
+    }
+}
+test "New Year closure leaves the freeway open and the Strip empty of vehicles" {
+    let buf=Vec.filled(1280*832,0u32)
+    let f=1798790400000i64
+    for i in 0i64..8 {cars(mut buf,f+i*4000,0,0)}
+    let through=0i32
+    for y in 50i32..174 {
+        for x in 480i32..580 {assert buf[(1280*y+x).to_u64()]==0}
+        for x in 10i32..90 {if buf[(1280*y+x).to_u64()]!=0 {through=through+1}}
+    }
+    assert through>0
+}
+test "Wheel leans with the original cabins and Eiffel tip stays off the east roof" {
+    let buf=Vec.filled(1280*832,0u32)
+    let t=vegas_date(1798358400000i64)
+    roller(mut buf,1798358400000,t)
+    paris_lamps(mut buf,1798358400000,t)
+    assert buf[337u64*1280+843]!=0 && buf[495u64*1280+899]!=0
+    assert buf[481u64*1280+918]==0 && buf[361u64*1280+825]==0
+    assert buf[353u64*1280+863]!=0
+}
+
+test "Strip car and coach bodies have lateral clearance on both bends and straight spans" {
+    let strip=strip_path()
+    for j in 1u64..strip.len()/3 {
+        let k=3*j-3
+        if strip[k+2]<0 {continue}
+        for i in 0i32..21 {
+            let f=i.to_f64()/20.0
+            for dir in [-1.0f64,1.0] {
+                let a=lane_point(strip,k,f,dir,strip_car_offset(),0.0)
+                let b=lane_point(strip,k,f,dir,strip_coach_offset(),0.0)
+                let c=lane_point(strip,k,f,-dir,strip_car_offset(),0.0)
+                for q in [b,c] {
+                    let across=(q.x-a.x)*a.dy-(q.y-a.y)*a.dx
+                    assert std.f64.abs(across)>3.29
+                }
+            }
+        }
+    }
+}
+test "Coach bodies and lamps pass behind Strip bridges, hotel signs and towers" {
+    let strip=strip_path()
+    let buf=Vec.filled(1280*832,0u32)
+    for i in 0i32..3200 {
+        for sb in [true,false] {
+            draw_coach(mut buf,Coach{sb:sb,y:i*250,brake:256},strip,0)
+        }
+    }
+    street_lamps(mut buf)
+    for i in 0i64..50 {cars(mut buf,1798357500000+i*2879,0,23)}
+    let decks=[564i32,182,579,180, 606,293,617,290, 1193,794,1207,783]
+    for j in 0u64..decks.len()/4 {
+        let k=j*4
+        for i in 0i32..101 {
+            let x=decks[k]+(decks[k+2]-decks[k])*i/100
+            let y=decks[k+1]+(decks[k+3]-decks[k+1])*i/100
+            assert buf[(1280*y+x).to_u64()]==0
+        }
+    }
+    let clear=[654i32,366,662,374, 711,421,724,436, 909,574,929,591, 840,550,860,571]
+    for i in 0u64..clear.len()/4 {
+        let k=i*4
+        for y in clear[k+1]..clear[k+3] {
+            for x in clear[k]..clear[k+2] {assert buf[(1280*y+x).to_u64()]==0}
+        }
+    }
+}
+test "A tight Deuce leg uses every feasible phase and rejects impossible timings" {
+    let rejected=0i32
+    let held=0i32
+    let leg=[StopLine{};8]
+    for phase in 0i64..150 {
+        let epoch=1787468400000i64+phase*1000
+        let n=coach_plan(mut leg,true,3,epoch,0,52000,18000)
+        // Earliest = 2 s dwell + 40 y at 330 ms. Latest leaves 20 y
+        // for the next stop. All phase boundaries lie on the 100 ms grid.
+        let feasible=false
+        for tick in 152i64..455 {
+            let at=epoch+tick*100
+            if signal_wait(at,3)==0 && signal_wait(at+9999,3)==0 {feasible=true;break}
+        }
+        assert (n>0)==feasible
+        if n==0 {
+            rejected=rejected+1
+            let t=DeuceTrip{id:358044767,sb:true,stamp:epoch}
+            t.at[3]=epoch
+            t.at[4]=epoch+52000
+            assert predict_trip(t,epoch).trip==0
+            continue
+        }
+        assert n==2 && leg[1].signal==3
+        assert leg[0].depart>=2000 && leg[2].arrive==52000
+        assert signal_wait(epoch+leg[1].depart.to_i64(),3)==0
+        let bus=Coach{}
+        let prev=352000i32
+        for tick in 0i32..520 {
+            coach_position(mut bus,leg,n,tick*100)
+            assert bus.y>=prev && bus.y-prev<=338
+            prev=bus.y
+        }
+        coach_position(mut bus,leg,n,51999)
+        assert bus.y==412000
+        if leg[1].depart>leg[1].arrive {
+            held=held+1
+            coach_position(mut bus,leg,n,leg[1].arrive)
+            assert bus.y==392000 && bus.wait>0 && bus.brake==256
+        }
+    }
+    assert rejected>0 && held>0 && held+rejected<150
+}
+test "One trip keeps its position and block across midnight and both DST transitions" {
+    let days=[202610312i32,202612262,202703132]
+    let buses=[Coach{};4]
+    for epoch in [1798358400000i64,1793523600000,1805018400000] {
+        let sec=if epoch==1798358400000 {86400i32} else {93600}
+        let row=[2i32,0,1,88,sec-690,sec-500,sec-300,sec-150,sec+170,sec+300,sec+600,sec+900]
+        let before=epoch-8
+        let after=epoch+9
+        assert rtc_active(mut buses,days,row,vegas_date(before),before)==1
+        let a=buses[0]
+        assert rtc_active(mut buses,days,row,vegas_date(after),after)==1
+        let b=buses[0]
+        assert a.block==88 && a.trip==b.trip && a.index==3 && b.index==3
+        assert a.y>=b.y && a.y-b.y<60
+        assert rtc_active(mut buses,days,row,vegas_date(before),before)==1 && buses[0]==a
+    }
+}
+test "New Year traffic fades only where the modelled route actually closes" {
+    let nye=1798790400000i64
+    let coach=nye-7*3600000
+    let strip=nye-4*3600000
+    assert service_fade(coach-1,true)==0 && service_fade(coach-1,false)==256
+    assert service_fade(strip-1,false)==0 && service_fade(strip-4096,false)==128
+    assert service_fade(strip-8192,false)==256
+    assert service_fade(nye+7200000,true)==0 && service_fade(nye+7200000,false)==0
+    let ordinary=1798358400000i64
+    assert service_fade(ordinary-1,true)==256 && service_fade(ordinary,false)==256
+}

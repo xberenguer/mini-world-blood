@@ -1,0 +1,180 @@
+namespace projector
+
+// Replace by block or trip, so a revised prediction can never draw
+// a second bus on top of its own scheduled counterpart.
+fn reconcile(mut scheduled:[Coach],size:i32,reports:[Coach],n:i32)->i32 {
+    let used=size
+    for j in 0i32..n {
+        let b=reports[j.to_u64()]
+        if b.trip<=0 || b.block<=0 {continue}
+        let index=used
+        for i in 0i32..used {
+            let a=scheduled[i.to_u64()]
+            if a.block==b.block || a.trip==b.trip {index=i;break}
+        }
+        if index.to_u64()>=scheduled.len() {continue}
+        if index==used {used=used+1}
+        scheduled[index.to_u64()]=b
+    }
+    used
+}
+struct CoachView {
+    last:i64=0,size:i32=0,vehicles:[Coach;16]=[Coach{};16]
+    cleared:[i64;16]=[0i64;16]
+}
+// Finish an admitted crossing with the same acceleration, speed and
+// deceleration that its timetable authorized, even after a feed change.
+fn crossing_step(old:Coach,dt:i32)->Coach {
+    let bus=old
+    let c=old.crossing
+    let age=c.elapsed+dt
+    let f=rtc_progress(age,c.duration,c.enter,c.exit)
+    let y=c.start.to_f64()+(c.finish-c.start).to_f64()*f
+    bus.y=std.f64.round(1000.0*y).to_i32()
+    bus.brake=coach_brake(std.num.min(age,c.duration),c.enter==0.0,c.brake_stop)
+    bus.wait=0
+    if age<c.duration {bus.crossing.elapsed=age}
+    else {bus.crossing=CoachCrossing{}}
+    bus
+}
+// Accept leaders first. A moving coach reserves the rest of its
+// crossing, so a conflicting arrival cannot box it in at the far curb.
+// A following coach waits in its last safe place. An impossible second
+// estimate at the same position stays hidden until there is space.
+fn space_coaches(mut fleet:[Coach],previous:[Coach],kept:[bool],n:u64) {
+    let done=[false;16]
+    for round in 0u64..n {
+        let best=n
+        for i in 0u64..n {
+            if done[i] || fleet[i].entry==0 {continue}
+            if best==n {best=i;continue}
+            if kept[i]!=kept[best] {
+                if kept[i] {best=i}
+                continue
+            }
+            let a=fleet[i]
+            let b=fleet[best]
+            if a.sb!=b.sb {continue}
+            let advance=(a.y-b.y)*(if a.sb {1i32} else {-1i32})
+            if advance>0 || (advance==0 && a.trip<b.trip) {best=i}
+        }
+        if best==n {break}
+        let bus=fleet[best]
+        let dir=if bus.sb {1i32} else {-1i32}
+        let tail=bus.y*dir
+        let nose=if bus.crossing.signal==0 {tail} else {bus.crossing.finish*1000*dir}
+        let old=previous[best]
+        let blocked=false
+        let can_wait=old.entry>0 && old.trip==bus.trip && old.crossing.signal==0
+        for j in 0u64..n {
+            let lead=fleet[j]
+            if !done[j] || lead.entry==0 || lead.sb!=bus.sb {continue}
+            let front=lead.y*dir
+            let beyond=if lead.crossing.signal==0 {front} else {lead.crossing.finish*1000*dir}
+            if nose+10000>front && tail<beyond+10000 {blocked=true}
+            if old.y*dir+10000>front {can_wait=false}
+        }
+        if blocked {
+            if can_wait {
+                fleet[best]=old
+                fleet[best].brake=256
+            } else {fleet[best].entry=0}
+        }
+        done[best]=true
+    }
+}
+// Only ease positional corrections outside a junction. A correction
+// into a crossing cannot borrow a release that the displayed coach missed.
+// After suspend the current clock and the normal timetable win.
+fn glide_coaches(mut view:CoachView,mut fleet:[Coach],size:i32,now:i64)->i32 {
+    let delta=now-view.last
+    let used=size.to_u64()
+    let kept=[false;16]
+    let cleared=[0i64;16]
+    let previous=[Coach{};16]
+    if view.last!=0 && delta>=0 && delta<1500 {
+        let dt=delta.to_i32()
+        for j in 0i32..view.size {
+            let old=view.vehicles[j.to_u64()]
+            let carry=old.entry>0 && old.crossing.signal!=0
+            let curb=view.cleared[j.to_u64()]
+            let fade=old.entry>0 && curb>0 && now-curb<940
+            let k=used
+            for i in 0u64..used {
+                if fleet[i].trip==old.trip && fleet[i].sb==old.sb {k=i;break}
+                if (carry || fade) && old.block>0 && fleet[i].block==old.block {k=i;break}
+            }
+            if k<used {previous[k]=old}
+            if k==used && (carry || fade) {
+                if used>=fleet.len() || used>=16 || diverted(vegas_date(now)) {continue}
+                used=used+1
+                // A late trip may outlive its timetable entry. After the
+                // crossing, ease out at the far curb for at most 940 ms.
+                if fade {
+                    let power=((940-(now-curb))*256+939)/940
+                    fleet[k]=old
+                    fleet[k].entry=std.num.min(old.entry,std.num.min(power.to_i32(),service_fade(now,true)))
+                    cleared[k]=curb
+                    continue
+                }
+            }
+            if !carry {continue}
+            let moved=crossing_step(old,dt)
+            if moved.crossing.signal==0 {cleared[k]=now}
+            let goal=fleet[k]
+            let dir=if old.sb {1i32} else {-1i32}
+            // Use the exact post-crossing position on an unchanged trip.
+            let step=(goal.y-old.y)*dir
+            if moved.crossing.signal!=0 || goal.trip!=old.trip || goal.sb!=old.sb ||
+                (goal.y-moved.y)*dir<0 || step>dt*4 {
+                fleet[k]=moved
+                fleet[k].entry=std.num.min(service_fade(now,true),std.num.min(256,old.entry+dt*256/980))
+            }
+            kept[k]=true
+        }
+        for k in 0u64..used {
+            if kept[k] || cleared[k]>0 {continue}
+            let goal=fleet[k]
+            let old=previous[k]
+            let natural=std.num.clamp(goal.entry,0,256)
+            let alpha=if old.trip==goal.trip {old.entry} else {0}
+            if alpha==0 {
+                fleet[k].entry=if goal.crossing.signal!=0 {0} else {std.num.min(natural,std.num.max(1,dt*256/980))}
+                continue
+            }
+            let sign=if old.sb {1i32} else {-1}
+            let diff=(goal.y-old.y)*sign
+            let missed=goal.crossing.signal!=0 && (diff<0 || diff>dt*4)
+            if missed || diff< -2500 || diff>8500 {
+                fleet[k]=old
+                fleet[k].entry=std.num.max(0,alpha-std.num.max(1,dt*256/940))
+            } else {
+                fleet[k].y=old.y+sign*std.num.clamp(diff,0,dt*4)
+                fleet[k].entry=std.num.min(natural,alpha+std.num.max(1,dt*256/980))
+            }
+        }
+    }
+    if used>1 {space_coaches(mut fleet,previous,kept,used)}
+    view.last=now
+    view.cleared=cleared
+    view.size=used.to_i32()
+    for i in 0u64..used {view.vehicles[i]=fleet[i]}
+    view.size
+}
+test "A new estimate replaces a scheduled block, easing movement without reversing" {
+    let view=CoachView{}
+    let buses=[Coach{block:91,trip:123,sb:true,y:500000},Coach{}]
+    glide_coaches(mut view,mut buses,1,100000)
+    let newer=[Coach{block:91,trip:123,sb:true,y:500700}]
+    assert reconcile(mut buses,1,newer,1)==1
+    glide_coaches(mut view,mut buses,1,100016)
+    assert buses[0].y==500064
+    newer[0].y=440000
+    for i in 1i64..140 {
+        let prev=buses[0]
+        assert reconcile(mut buses,1,newer,1)==1
+        glide_coaches(mut view,mut buses,1,100016+16*i)
+        if prev.entry>0 {assert buses[0].y>=prev.y}
+    }
+    assert buses[0].y==440000 && buses[0].entry==256
+}

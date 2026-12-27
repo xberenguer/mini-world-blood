@@ -1,0 +1,68 @@
+namespace projector
+
+// The clock shortcuts send requests only to the main service process.
+// GLib dispatches on the same thread as the frame clock. No desktop
+// keyboard focus, polling, changes to system time or extra writer.
+
+// SIGWINCH is ignored by older releases and this layer does not have
+// a terminal. Reset is absolute, including repeated calls at live time.
+@c_fn("vegas_clock_live")
+fn clock_live(queue:u64)->i32 {
+    provide {Edge} {Edge.send(queue,3)}
+    1
+}
+@c_fn("vegas_clock_back")
+fn clock_back(queue:u64)->i32 {
+    provide {Edge} {Edge.send(queue,1)}
+    1
+}
+@c_fn("vegas_clock_next")
+fn clock_next(queue:u64)->i32 {
+    provide {Edge} {Edge.send(queue,2)}
+    1
+}
+fn shift_hours(hours:i32,button:u64)->i32 {
+    if button==3 {return 0}
+    let inc=if button==1 {-2i32} else if button==2 {2} else {0}
+    (hours+inc)%24
+}
+fn city_moment(now:i64,hours:i32)->i64 {now+hours.to_i64()*3600000}
+fn clock_requests(queue:u64,hours:i32)->i32 needs {Edge} {
+    let offset=hours
+    while true {
+        let k=Edge.read(queue)
+        if k==0 {break}
+        offset=shift_hours(offset,k)
+    }
+    offset
+}
+test "Two-hour keys move the city alone and return to live time on a full turn" {
+    for direction in [1u64,2] {
+        let offset=0i32
+        for i in 1i32..=12 {
+            offset=shift_hours(offset,direction)
+            let expected=if direction==1 { -2*i} else {2*i}
+            assert offset==expected%24
+            let now=1798358400123i64
+            assert city_moment(now,offset)%1000==123
+            assert city_moment(now+17,offset)==city_moment(now,offset)+17
+            if i<12 {assert shift_hours(offset,3-direction)==expected-(if direction==1 { -2} else {2})}
+        }
+        assert offset==0
+    }
+    let next=vegas_date(city_moment(1798358400000,12))
+    let before=vegas_date(city_moment(1798358400000,-2))
+    assert next.hour==12 && next.daylight==256
+    assert before.hour==22 && before.day==26 && before.daylight==0
+}
+
+test "Live key clears every positive and negative offset even at a Pacific time change" {
+    for stamp in [1772963999999i64,1772964000000,1793523599999,1793523600000,1798423298111] {
+        for i in -11i32..=11 {
+            let hours=shift_hours(2*i,3)
+            assert hours==0 && city_moment(stamp,hours)==stamp
+            assert shift_hours(hours,3)==0
+            assert shift_hours(hours,1)== -2 && shift_hours(hours,2)==2
+        }
+    }
+}

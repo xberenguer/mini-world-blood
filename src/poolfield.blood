@@ -1,0 +1,134 @@
+namespace projector
+
+// Trace a pool from a surveyed wet point, once when building the night
+// plate. A blue window or another basin across a deck needs its own seed.
+// Distances below are in source samples, before ASCII projection.
+fn pool_water(c:u32)->bool {
+    let r=((c>>16)&255).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    g-r>=14 && b-r>=14 && g+b>114 && std.i32.abs(g-b)<55
+}
+fn pool_terrace(x:i32,y:i32)->bool {
+    // At this one roof deck the umbrellas share the water's hue. Follow
+    // the exposed inner edge of the pool as it turns past the parasols.
+    if y<705 || y>711 {return false}
+    let west=[847i32,846,845,844,843,843,843]
+    let east=[847i32,847,847,847,847,846,845]
+    let j=(y-705).to_u64()
+    x>=west[j] && x<=east[j]
+}
+fn pool_basin(day:[u32],mut buf:[u32],origin:i32,seed:i32,level:i32)->i32 {
+    let x=seed/1000-origin
+    let y=seed%1000
+    if x<0 || x>=1280 || y<0 || y>=832 {return 0}
+    if !pool_water(day[(1280*y+x).to_u64()]) {return 0}
+    // Flood in four directions. A dry diagonal, tree or railing never
+    // links two surfaces. Reject unbounded patches instead of clipping a
+    // square into a blue facade if the plate registration ever changes.
+    let visited=[false;625]
+    let queue=[0i32;625]
+    queue[0]=312
+    visited[312]=true
+    let head=0i32
+    let count=1i32
+    while head<count {
+        let cell=queue[head.to_u64()]
+        head=head+1
+        let cx=cell%25
+        let cy=cell/25
+        if cx==0 || cy==0 || cx==24 || cy==24 || count>150 {return 0}
+        for delta in [1i32,-1,25,-25] {
+            let p=cell+delta
+            if visited[p.to_u64()] {continue}
+            let a=x+p%25-12
+            let b=y+p/25-12
+            if a<0 || a>=1280 || b<0 || b>=832 {continue}
+            if seed==846709 && !pool_terrace(a+origin,b) {continue}
+            if !pool_water(day[(1280*b+a).to_u64()]) {continue}
+            visited[p.to_u64()]=true
+            queue[count.to_u64()]=p
+            count=count+1
+        }
+    }
+    if count<4 {return 0}
+    // Keep total added light below the old small lamp. Wide water reads
+    // softly, with the shoreline attenuated and the daylight hue retained.
+    let power=std.num.min(level,4950/count)
+    let tones=[0x62bdb1u32,0x4595c9,0x5898b9,0x4abcb8,0x6aafcf]
+    let tint=tones[((seed/1000*11+y*37)%5).to_u64()]
+    for i in 0i32..count {
+        let p=queue[i.to_u64()]
+        let a=x+p%25-12
+        let b=y+p/25-12
+        let k=(1280*b+a).to_u64()
+        let neighbors=0i32
+        for d in [1i32,-1,25,-25] {
+            if visited[(p+d).to_u64()] {neighbors=neighbors+1}
+        }
+        let c=twilight(day[k],tint,89)
+        let shade=std.num.clamp(307-luma(buf[k]),90,256)
+        let q=power*(104+38*neighbors)*shade/65536
+        buf[k]=plus_light(buf[k],c,q)
+    }
+    count
+}
+fn pool_lights(day:[u32],mut buf:[u32],origin:i32) {
+    if day.len()!=1280*832 || buf.len()!=day.len() {return}
+    // Each surveyed wet seed is paired with its own restrained exposure.
+    // The gridded skylight, uncertain turquoise roof ornament and Wynn's
+    // separate Lake of Dreams performance receive no added pool lighting.
+    let basins=[385178i32,66,685120,61,684132,48,699139,74,708150,58,
+        634203,64,645216,82,654547,44,672546,67,753485,42,520462,58,
+        542459,65,558440,55,574439,71,549294,61,749811,69,778827,58,
+        835414,50,969386,64,968268,57,991241,38,1024220,51,1057243,42,
+        1059301,46,1019450,53,917523,58,959578,72,982596,80,1131603,60,
+        1088576,62,1119824,70,880775,50,897767,69,900783,54,920768,55,
+        942614,47,310540,63,379690,68,388675,51,401676,61,399659,56,
+        846709,51,1317354,42,1320358,47,1324358,37,1335464,62,1370438,56]
+    for i in 0u64..basins.len()/2 {
+        let _=pool_basin(day,mut buf,origin,basins[2*i],basins[2*i+1])
+    }
+}
+
+test "A pool follows connected water, preserves shade gaps and rejects a blue glass plane" {
+    let day=Vec.filled(1280*832,0x4e5a3du32)
+    let night=Vec.filled(1280*832,0x0b1425u32)
+    let k=1280u64*178+385
+    for d in [0u64,1,2,1280,1282,2560,2561,2562,3843] {day[k+d]=0x60c6c1}
+    assert pool_basin(day,mut night,0,385178,67)==8
+    assert night[k]!=0x0b1425 && night[k+2562]!=0x0b1425
+    assert night[k+1281]==0x0b1425 && night[k+3843]==0x0b1425
+    assert night[k-1]==0x0b1425 && night[k-1280]==0x0b1425
+    for y in 148u64..202 {for x in 370u64..400 {day[1280*y+x]=0x3c7da9}}
+    assert pool_basin(day,mut night,0,385178,67)==0
+    assert night[k-1]==0x0b1425
+}
+test "Pool exposure varies, clips parasols and leaves the lake, roofs and fountains unchanged" {
+    let day=Vec.filled(1280*832,0u32)
+    let night=Vec.filled(1280*832,0u32)
+    for seed in [609155i32,382642,493802,846709,520462,542459,843555] {
+        for j in -4i32..5 {for a in -4i32..5 {
+            day[(1280*(seed%1000+j)+seed/1000+a).to_u64()]=0x68cbd3
+        }}
+    }
+    pool_lights(day,mut night,0)
+    for seed in [609155i32,382642,493802,843555] {
+        assert night[(1280*(seed%1000)+seed/1000).to_u64()]==0
+    }
+    assert night[1280*709+846]>0 && night[1280*709+849]==0
+    assert night[1280*462+520]!=night[1280*459+542]
+    assert luma(night[1280*462+520])>luma(night[1280*458+516])
+    for p in night {assert luma(p)<60}
+}
+test "East deck registration stays relative to world x at both supported margin origins" {
+    let day=Vec.filled(1280*832,0u32)
+    let night=Vec.filled(1280*832,0u32)
+    for origin in [95i32,100] {
+        let k=(1280*438+1370-origin).to_u64()
+        for d in [0u64,1,1280,1281] {day[k+d]=0x4b9db9}
+        pool_lights(day,mut night,origin)
+        assert night[k]>0 && night[k+1281]>0
+        assert night[k-1]==0 && night[k+2]==0
+    }
+}

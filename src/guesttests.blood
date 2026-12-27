@@ -1,0 +1,206 @@
+namespace projector
+
+test "Each lookout stops on cue and releases independently including at midnight" {
+    for start in [1798357500000i64,1798358400000i64,1798790400000i64] {
+        for lane in 0i32..3 {
+            let w=footpath(lane)
+            let a=lookout(lane,w,start,vegas_date(start))
+            let stop=start+watch_stay(a.tag)
+            let b=lookout(lane,w,stop-1,vegas_date(stop-1))
+            let c=lookout(lane,w,stop,vegas_date(stop))
+            assert a.still && b.still && a.watching && b.watching && !c.watching
+            assert a.progress==b.progress && b.progress==c.progress
+            assert promenade_clock(start-1,vegas_date(start-1),a.tag)+1==promenade_clock(start,vegas_date(start),a.tag)
+            assert promenade_clock(stop+1,vegas_date(stop+1),a.tag)==promenade_clock(start,vegas_date(start),a.tag)+1
+        }
+    }
+    for t in [1772964000000i64,1793523600000i64] {
+        assert promenade_clock(t,vegas_date(t),1)==promenade_clock(t-1,vegas_date(t-1),1)+1
+    }
+}
+test "Hotel departures and return trips reconstruct the same party even across midnight" {
+    let paired=0i32
+    let quiet=0i32
+    let busy=0i32
+    for lane in 3i32..13 {
+        let w=footpath(lane)
+        let slot=walk_slot(w)
+        for i in 0i64..48 {
+            let t=1798358400000i64+(i-24)*slot
+            let o=outing(lane,w,t)
+            if o.home {continue}
+            let back=outing(lane,w,t+6*slot)
+            assert back.home && back.tag==o.tag && back.age==o.age && back.depart==o.depart
+            assert o.trip==back.trip && o.dwell==back.dwell && o.size==back.size
+            assert o.size<=w.capacity
+            if o.size==0 {continue}
+            paired=paired+1
+            o.age=o.dwell+o.trip/4
+            back.age=o.age
+            let a=companion(o,0)
+            let b=companion(back,0)
+            assert a.tag==b.tag && a.shade==256 && b.shade==256
+            assert std.f64.abs(a.progress+b.progress-1.0)<0.00001
+            o.age=o.dwell-1
+            assert companion(o,0).still
+            o.age=o.dwell
+            assert !companion(o,0).still
+            o.age=o.dwell+o.trip-1
+            assert !companion(o,0).still
+            o.age=o.dwell+o.trip
+            assert companion(o,0).still
+            o.age=slot-1
+            assert companion(o,o.size-1).shade==0
+        }
+        for tick in 0i64..120 {
+            let delta=tick*30000
+            quiet=quiet+outing(lane,w,1798358400000i64+14400000+delta).size
+            busy=busy+outing(lane,w,1798358400000i64+75600000+delta).size
+        }
+    }
+    assert paired>100 && busy>quiet*3/2
+}
+test "Staggered departures keep silhouettes apart on bends and short decks" {
+    for lane in 3i32..13 {
+        let w=footpath(lane)
+        let slot=walk_slot(w)
+        // Slowest pace with longest dwell gives the tightest spacing.
+        let o=Outing{tag:1037,size:w.capacity,trip:(walk_length(w)*100000.0/46.0).to_i64(),dwell:3400}
+        for j in 0i64..501 {
+            o.age=j*slot/500
+            for k in 1i32..w.capacity {
+                let a=companion(o,k-1)
+                let b=companion(o,k)
+                if a.shade>0 && b.shade>0 {
+                    let p=walk_point(w,a.progress)
+                    let q=walk_point(w,b.progress)
+                    assert std.f64.abs(p.0-q.0)>=2.5
+                }
+            }
+        }
+    }
+}
+test "Guest footpaths clear the lake mask, open lanes and full length double deckers" {
+    let road=strip_path()
+    let traffic=Vec.filled(1280*832,0u32)
+    for j in 0i64..65 {cars(mut traffic,1798357500000i64+j*3023,0,23)}
+    for lane in 0i32..13 {
+        let w=footpath(lane)
+        for sample in 0i32..201 {
+            let p=walk_point(w,sample.to_f64()/200.0)
+            let x=std.f64.round(p.0).to_i32()
+            let y=std.f64.round(p.1).to_i32()
+            assert x>2 && x<1277 && y>8 && y<822
+            for i in -1i32..2 {assert !show_water(x+i,y)}
+            assert traffic[(y*1280+x).to_u64()]==0
+            for j in 1u64..road.len()/3 {
+                let k=j*3-3
+                if road[k+2]<0 || road[k+1]-y>15 || y-road[k+4]>15 {continue}
+                let n=1+(path_len(road,k)*4.0).to_i32()
+                for s in 0i32..=n {
+                    let f=s.to_f64()/n.to_f64()
+                    let margin=track_margin(road,k,f)
+                    if margin<=4.0 {continue}
+                    for dir in [-1.0f64,1.0] {
+                        let car=lane_point(road,k,f,dir,strip_car_offset(),0.0)
+                        let dx=p.0-car.x
+                        let dy=p.1-car.y
+                        assert dx*dx+dy*dy>12.25
+                        if margin<=7.0 {continue}
+                        let bus=lane_point(road,k,f,dir,strip_coach_offset(),0.0)
+                        let along=std.f64.max(-4.0,std.f64.min(4.0,(p.0-bus.x)*bus.dx+(p.1-bus.y)*bus.dy))
+                        let u=p.0-bus.x-along*bus.dx
+                        let v=p.1-bus.y-along*bus.dy
+                        assert u*u+v*v>12.25
+                    }
+                }
+            }
+        }
+    }
+}
+test "Single miniature letter guests invalidate all covered cells without leaving a trail" {
+    let base=Vec.filled(1280*832,0x7280acu32)
+    let pix=Vec.filled(2560*1664,0u32)
+    let prev=Vec.filled(512*238,0u64)
+    let tiles=0u64
+    let t=1798358400000i64
+    let _=project(mut pix,base,mut prev,mut tiles)
+    tiles=0
+    guests(mut pix,mut prev,mut tiles,t,vegas_date(t))
+    assert tiles!=0
+    let n=project(mut pix,base,mut prev,mut tiles)
+    assert n>0
+    let reference=Vec.filled(2560*1664,0u32)
+    let clean=Vec.filled(512*238,0u64)
+    let _=project(mut reference,base,mut clean,mut tiles)
+    for i in 0u64..pix.len() {assert pix[i]==reference[i]}
+}
+
+test "A pedestrian stays inside three by four physical pixels before coverage" {
+    for i in [-1i32,0,1] {
+        let m=little_i(i)
+        assert m>>20==0 && m&31==2 && (m>>5)&31==0 && (m>>10)&31==2
+        assert (m>>15)&2==2 && m>>15<8
+    }
+    assert little_i(-1)!=little_i(1)
+}
+
+test "The Bellagio walk tracks the paved south bank and keeps its previous bookings" {
+    let w=footpath(17)
+    assert walk_slot(w)==112908
+    // A real 0235 departure used to run over the van at (878,605)
+    // and the car at (866,606). Keep all four guests on this booking.
+    let first=guest_memory(17,1798315481241)
+    let later=guest_memory(17,1798315503170)
+    assert first==later && first.tag==165922508 && first.size==4
+    assert first.room==16 && first.depart==1798315466321 && first.arrival==1798316247643
+    // Contiguous pavement rows traced from the registered plate, x872–899.
+    let low=[596i32,596,597,597,596,596,596,596,596,596,595,595,595,595,595,
+        594,594,593,593,593,592,592,591,591,590,589,589,588]
+    let high=[596i32,597,597,597,597,598,598,598,598,598,598,597,597,597,598,
+        596,596,596,596,596,596,596,595,594,593,593,592,592]
+    let last=walk_point(w,0.0)
+    for i in 0i32..=560 {
+        let p=walk_point(w,i.to_f64()/560.0)
+        let x=std.f64.round(p.0).to_i32()
+        let y=std.f64.round(p.1).to_i32()
+        assert x>=872 && x<=899
+        let k=(x-872).to_u64()
+        assert y>=low[k] && y<=high[k]
+        for dx in -1i32..=1 {assert !show_water(x+dx,y)}
+        if i>0 {
+            let dx=p.0-last.0
+            let dy=p.1-last.1
+            assert std.f64.abs(std.f64.sqrt(dx*dx+dy*dy)*560.0-walk_length(w))<0.00001
+        }
+        last=p
+    }
+}
+
+// Compare to the previous release's original reservation lengths in ms.
+test "Every revised walk preserves bookings and leaves space around turns on both legs" {
+    let slots=[257840i64,52600,80076,56772,51968,55297,47186,
+        53143,63417,61105,140678,97327,99792,56772,
+        112908,59801,148537,54717,61771,49639,90891]
+    for lane in 3i32..24 {
+        let w=footpath(lane)
+        let slot=walk_slot(w)
+        assert slot==slots[(lane-3).to_u64()]
+        for back in [false,true] {
+            let o=Outing{tag:1037,size:w.capacity,home:back,
+                trip:(walk_length(w)*100000.0/46.0).to_i64(),dwell:3400}
+            for j in 0i64..501 {
+                o.age=j*slot/500
+                for k in 1i32..w.capacity {
+                    let a=companion(o,k-1)
+                    let b=companion(o,k)
+                    if a.shade>0 && b.shade>0 {
+                        let p=walk_point(w,a.progress)
+                        let q=walk_point(w,b.progress)
+                        assert std.f64.abs(p.0-q.0)>=2.0 || std.f64.abs(p.1-q.1)>=2.5
+                    }
+                }
+            }
+        }
+    }
+}

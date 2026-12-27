@@ -1,0 +1,289 @@
+namespace projector
+
+// Reconstruct each watcher's time spent at the railing from the local
+// show schedule. Account for the midnight performance exactly once.
+fn watch_stay(id:i32)->i64 {180000i64+(id%6).to_i64()*5000}
+fn promenade_clock(ms:i64,d:VegasTime,id:i32)->i64 {
+    let begin=if d.weekday==0 || d.weekday==6 || holiday(d) {12i64} else {15}
+    let now=minute_ms(d,ms)
+    let stay=watch_stay(id)
+    let attended=std.num.min(now,stay)
+    if now>=begin*3600000 {
+        let pm=std.num.min(now,72000000i64)-begin*3600000
+        attended=attended+pm/1800000*stay+std.num.min(stay,pm%1800000)
+    }
+    if now>=72000000 {
+        let eve=now-72000000
+        attended=attended+eve/900000*stay+std.num.min(stay,eve%900000)
+    }
+    // Recover on the early walk when no performances run. This removes
+    // the entire offset before the next date, even on a clock-change day.
+    let lost=(1+(20-begin)*2+16)*stay
+    let recovery=lost*std.num.clamp(now-14400000,0i64,25200000i64)/25200000
+    ms-attended+recovery
+}
+
+@derive(Copy)
+struct Walk {
+    x:i32=0, y:i32=0, u:i32=0, v:i32=0, capacity:i32=1
+    hotel:i32=0, bend:bool=false, shore:bool=false, trace:i32= -1
+}
+
+// Original booking chords in the 1280×832 plate. Keep even historical
+// chords when walk_point replaces the actual ground trace. These short
+// visible spans are separated by hotel interiors and hidden approaches.
+// The first two walks split one lookout, leaving room to turn separately.
+fn footpath(lane:i32)->Walk {
+    let w=match lane {
+        0 => Walk{x:824,y:523,u:826,v:525},
+        1 => Walk{x:830,y:528,u:832,v:529},
+        2 => Walk{x:896,y:579,u:900,v:584},
+        3 => Walk{x:650,y:598,u:724,v:552,capacity:5,hotel:673,bend:true},
+        4 => Walk{x:626,y:339,u:633,v:351,capacity:2,hotel:674},
+        5 => Walk{x:731,y:464,u:748,v:474,capacity:3,hotel:775},
+        6 => Walk{x:816,y:520,u:829,v:511,capacity:2,hotel:870},
+        7 => Walk{x:786,y:514,u:797,v:522,capacity:2,hotel:724},
+        8 => Walk{x:564,y:182,u:579,v:180,capacity:2,hotel:656},
+        9 => Walk{x:606,y:293,u:617,v:290,capacity:2,hotel:697},
+        10 => Walk{x:1018,y:627,u:1028,v:637,capacity:2,hotel:1011},
+        11 => Walk{x:1110,y:736,u:1126,v:726,capacity:2,hotel:1035},
+        12 => Walk{x:1193,y:794,u:1207,v:783,capacity:2,hotel:1012},
+        // Resort courts, Sphere plaza and two compact golf paths.
+        13 => Walk{x:538,y:420,u:578,v:412,capacity:4,hotel:557},
+        14 => Walk{x:934,y:211,u:955,v:193,capacity:3,hotel:706},
+        15 => Walk{x:571,y:79,u:598,v:69,capacity:3,hotel:549},
+        16 => Walk{x:625,y:179,u:638,v:170,capacity:2,hotel:610},
+        17 => Walk{x:872,y:596,u:899,v:591,capacity:4,hotel:852,shore:true},
+        18 => Walk{x:1124,y:616,u:1138,v:606,capacity:2,hotel:979},
+        19 => Walk{x:702,y:110,u:728,v:146,capacity:4,hotel:610},
+        20 => Walk{x:838,y:75,u:848,v:64,capacity:2,hotel:610},
+        21 => Walk{x:877,y:89,u:895,v:91,capacity:2,hotel:610},
+        22 => Walk{x:811,y:615,u:822,v:609,capacity:2,hotel:777},
+        _ => Walk{x:490,y:457,u:511,v:444,capacity:3,hotel:529},
+    }
+    w.trace=lane
+    w
+}
+fn walk_length(w:Walk)->f64 {
+    // Lane 17 uses its original 28-by-1 chord as the new arc length.
+    // This keeps the booking clock, identities and return times stable.
+    if w.shore {return std.f64.sqrt(785.0)}
+    if w.bend {return std.f64.sqrt(338.0)+std.f64.sqrt(1585.0)+std.f64.sqrt(881.0)}
+    let dx=w.u-w.x
+    let dy=w.v-w.y
+    std.f64.sqrt((dx*dx+dy*dy).to_f64())
+}
+// Preserve the original clock for guests already checked in. The
+// traced ground geometry is separate from the booking distance. Walk
+// the segments in proportion to their lengths, with one speed on both
+// sides of a bend. A knot belongs to the preceding segment.
+fn traced_walk(coords:[f64],f:f64)->(f64,f64) {
+    let n=coords.len()/2-1
+    let extent=[0.0f64;8]
+    let length=0.0f64
+    for i in 0u64..n {
+        let dx=coords[2*i+2]-coords[2*i]
+        let dy=coords[2*i+3]-coords[2*i+1]
+        extent[i]=std.f64.sqrt(dx*dx+dy*dy)
+        length=length+extent[i]
+    }
+    let left=f*length
+    for i in 0u64..n {
+        if left<=extent[i] {
+            let k=i*2
+            let a=left/extent[i]
+            return (coords[k]+(coords[k+2]-coords[k])*a,coords[k+1]+(coords[k+3]-coords[k+1])*a)
+        }
+        left=left-extent[i]
+    }
+    (coords[2*n],coords[2*n+1])
+}
+fn walk_point(w:Walk,f:f64)->(f64,f64) {
+    // The three existing overpasses keep their original lengths.
+    if w.trace==4 {return (625.8+7.0*f,339.1+12.0*f)}
+    if w.trace==7 {return (785.88+11.0*f,514.20+8.0*f)}
+    if w.trace==12 {return (1193.0+14.5*f,794.0-std.f64.sqrt(106.75)*f)}
+    // Mirage pool fence, Encore apron, Wynn courtyard and east garage.
+    if w.trace==13 {return (558.0+34.3*f,462.0-22.1*f)}
+    if w.trace==14 {return traced_walk([932.33f64,209.33,940.61,201.72,949.38,195.85,951.01,191.61],f)}
+    if w.trace==15 {return traced_walk([569.42f64,90.31,582.71,85.11,596.38,79.52],f)}
+    if w.trace==16 {return traced_walk([685.38f64,129.69,687.93,129.23,691.03,128.45,695.62,126.65,696.28,124.2],f)}
+    if w.trace==18 {return (1129.8+14.3*f,614.6-9.7*f)}
+    if w.trace==19 {return traced_walk([734.84f64,214.53,744.67,214.53,757.18,213.57,768.16,211.64,777.79,209.33],f)}
+    // Stay on the golf paths around the plantings and on the west
+    // resort apron. The slightly shorter routes keep existing bookings.
+    if w.trace==20 {return traced_walk([835.6f64,70.5,840.5,66.8,843.7,62.5],f)}
+    if w.trace==21 {return traced_walk([879.5f64,88.4,885.0,89.9,894.2,91.0],f)}
+    if w.trace==22 {return traced_walk([771.27f64,633.0,777.42,629.15,781.05,625.89],f)}
+    if w.trace==23 {return traced_walk([451.7f64,454.8,464.0,451.1,470.5,447.2],f)}
+    if w.shore {
+        // The promenade curves along the south hedge. The straight
+        // service drive below the wall contains two parked vehicles.
+        let angle= -0.135+f*walk_length(w)/41.3
+        return (877.5+41.3*std.f64.sin(angle),555.5+41.3*std.f64.cos(angle))
+    }
+    if w.bend {return traced_walk([651.65f64,597.21,665.32,585.66,699.0,568.15,724.0,552.15],f)}
+    // Adjacent viewing positions share the paved balcony, avoiding
+    // the hedge and the tree to the east.
+    if w.trace==26 {return (855.4+0.19*f,548.1+1.16*f)}
+    if w.trace==27 {return (858.48-0.19*f,549.83+0.97*f)}
+    (w.x.to_f64()+(w.u-w.x).to_f64()*f,w.y.to_f64()+(w.v-w.y).to_f64()*f)
+}
+
+@derive(Copy)
+struct Walker {
+    tag:i32=0, progress:f64=0.0, shade:i32=0, step:i64=0
+    still:bool=false, watching:bool=false
+}
+fn lookout(lane:i32,w:Walk,ms:i64,d:VegasTime)->Walker {
+    let id=1+lane*20
+    let seed=auto_seed(21317,id)
+    let trip=(walk_length(w)*100000.0/(40+seed%17).to_f64()).to_i64()
+    let dwell=(4100+seed%17900).to_i64()
+    let time=promenade_clock(ms,d,id)+seed.to_i64()*439
+    let phase=time%(2*(trip+dwell))
+    let part=phase%(trip+dwell)
+    let p=std.num.min(trip,part).to_f64()/trip.to_f64()
+    let age=show_age(d,ms)
+    let watching=age>=0 && age<watch_stay(id)
+    Walker{tag:id,progress:if phase<trip+dwell {p} else {1.0-p},
+        step:part,still:part>=trip || watching,watching:watching,shade:256}
+}
+
+// Schedule six departures and then the same six returns. Reconstruct the
+// original departure on both legs, including the local hour and the hotel
+// window that was lit when the party left. A change midway through an outing
+// cannot delete a traveller or create an orphaned return after a restart.
+@derive(Copy)
+struct Outing {
+    tag:i32=0, size:i32=0, age:i64=0, home:bool=false
+    trip:i64=0, dwell:i64=0, depart:i64=0, toward_show:bool=false
+}
+// At the slowest pace the next guest still has 5.0 px of clear
+// longitudinal space after the 3.4 second pause at the far end.
+fn walk_gap()->i64 {14800}
+fn walk_slot(w:Walk)->i64 {
+    (walk_length(w)*100000.0/46.0).to_i64()+7600+(w.capacity-1).to_i64()*walk_gap()
+}
+fn outing(lane:i32,w:Walk,ms:i64)->Outing {
+    let m=guest_memory(lane,ms)
+    let age=ms-m.depart-(if m.home {6*walk_slot(w)} else {0})
+    Outing{tag:m.tag,size:m.size,age:age,home:m.home,trip:trip_duration(w,m),
+        dwell:trip_dwell(m),depart:m.depart,toward_show:m.show>0}
+}
+fn companion(o:Outing,k:i32)->Walker {
+    let elapsed=o.age-walk_gap()*k.to_i64()
+    let left=o.trip+2*o.dwell-elapsed
+    if k>=o.size || elapsed<0 || left<=0 {return Walker{}}
+    let part=std.num.clamp(elapsed-o.dwell,0i64,o.trip)
+    // Ease the first and last 0.7 seconds without changing trip length.
+    let edge=std.num.min(part,o.trip-part)
+    let m=edge.to_f64()
+    let dist=if edge<700 {m*m/1400.0} else {m-350.0}
+    let f=dist/(o.trip-700).to_f64()
+    let t=if part*2<=o.trip {f} else {1.0-f}
+    let backward=o.home!=(!o.toward_show && o.tag%4==0)
+    let shade=std.num.min(256i64,256*std.num.min(elapsed,left)/o.dwell).to_i32()
+    Walker{tag:o.tag+k,step:part,shade:shade,still:elapsed<o.dwell || left<=o.dwell,
+        progress:if backward {1.0-t} else {t}}
+}
+
+// A miniature lowercase i. The dot, clear row, torso and two-pixel
+// baseline fit in a single character. The small stride moves the feet
+// one pixel without changing the guest's centre on the footpath.
+fn little_i(step:i32)->u64 {
+    let foot=if step==0 {2u64} else if step<0 {3u64} else {6u64}
+    2u64|(2u64<<10)|(foot<<15)
+}
+fn person_glyph(mut pix:[u32],mut prev:[u64],mut tiles:u64,x:f64,y:f64,step:i32,ink:u32,shade:i32,daylight:i32) {
+    let mask=little_i(step)
+    if x<= -6.0 || y<= -7.0 || x>=2560.0 || y>=1664.0 {return}
+    let px=std.f64.floor(x).to_i32()
+    let py=std.f64.floor(y).to_i32()
+    let fx=((x-px.to_f64())*256.0).to_i32()
+    let fy=((y-py.to_f64())*256.0).to_i32()
+    // Suppress competing marks within this one small character. The
+    // clear row between head and shoulders uses the same fractional
+    // coverage as the ink, so neither edge snaps to the pixel grid.
+    let paper=twilight(0xffeacc,0x100e21,daylight.to_u32())
+    let above=0u64
+    for j in 0i32..5 {
+        // Last row and column only catch fractional coverage.
+        let height=if j==0 {256-fy} else if j==4 {fy} else {256}
+        let bits=(mask>>(5*j).to_u64())&31
+        if py+j<0 || py+j>=1664 {above=bits;continue}
+        let row=(py+j+1)/7
+        let last=0i32
+        for i in 0i32..4 {
+            let here=((bits>>i.to_u64())&1).to_i32()*(256-fy)+((above>>i.to_u64())&1).to_i32()*fy
+            let alpha=((here*(256-fx)+last*fx)*shade+32768)/65536
+            last=here
+            if px+i<0 || px+i>=2560 {continue}
+            let width=if i==0 {256-fx} else if i==3 {fx} else {256}
+            let block=(width*height*shade+32768)/65536
+            if block==0 {continue}
+            let at=((py+j)*2560+px+i).to_u64()
+            let col=(px+i)/5
+            let ground=twilight(paper,pix[at],((block-alpha)/2).to_u32())
+            // Keep a half-covered stroke legible without extending a foot.
+            let coverage=alpha+alpha*(block-alpha)/384
+            pix[at]=twilight(ink,ground,coverage.to_u32())
+            prev[(512*row+col).to_u64()]=0
+            mark_damage(mut prev,col,row)
+            tiles=tiles|(1u64<<(8*(row/34)+col/64).to_u64())
+        }
+        above=bits
+    }
+}
+fn guests(mut pixels:[u32],mut prev:[u64],mut tiles:u64,ms:i64,d:VegasTime) {
+    guests_at(mut pixels,mut prev,mut tiles,ms,d,0,0)
+}
+fn guests_at(mut pixels:[u32],mut prev:[u64],mut tiles:u64,ms:i64,d:VegasTime,pan_x:i32,pan_y:i32) {
+    foreground(mut pixels,mut prev,mut tiles,ms,d,pan_x,pan_y,Conditions{})
+}
+fn foreground(mut pixels:[u32],mut prev:[u64],mut tiles:u64,ms:i64,d:VegasTime,pan_x:i32,pan_y:i32,sky:Conditions) {
+    spray_marks(mut pixels,mut prev,mut tiles,ms,d,pan_x,sky)
+    for lane in 0i32..guest_lanes() {
+        let w=footpath(lane)
+        let party=if lane<3 {Outing{}} else {outing(lane,w,ms)}
+        for k in 0i32..w.capacity {
+            let guest=if lane<3 {lookout(lane,w,ms,d)} else {companion(party,k)}
+            if guest.shade==0 {continue}
+            draw_guest(mut pixels,mut prev,mut tiles,ms,d,pan_x,pan_y,w,guest)
+        }
+    }
+    let crowd=plaza_crowd(ms,d)
+    for i in 0u64..crowd.size {
+        let guest=crowd.guests[i]
+        let p=plaza_point(crowd.north[i],guest.progress)
+        draw_person(mut pixels,mut prev,mut tiles,ms,d,pan_x,pan_y,p,guest)
+    }
+    for lane in [3i32,6,17] {
+        let guest=rail_guest(lane,ms,d)
+        if guest.shade!=0 {draw_guest(mut pixels,mut prev,mut tiles,ms,d,pan_x,pan_y,rail_path(lane),guest)}
+    }
+}
+fn draw_guest(mut pixels:[u32],mut prev:[u64],mut tiles:u64,ms:i64,d:VegasTime,pan_x:i32,pan_y:i32,w:Walk,guest:Walker) {
+    draw_person(mut pixels,mut prev,mut tiles,ms,d,pan_x,pan_y,walk_point(w,guest.progress),guest)
+}
+fn draw_person(mut pixels:[u32],mut prev:[u64],mut tiles:u64,ms:i64,d:VegasTime,pan_x:i32,pan_y:i32,p:(f64,f64),guest:Walker) {
+    let palette=[0xffcd6fu32,0x86e8ff,0xff7b60,0xa7f6da,0xe68ae2,0xf6e0b5,0xff7659,0x89adfc]
+    let r=auto_seed(21317,guest.tag)
+    let screen=place_guest(p.0*2.0+0.5,p.1*2.0+0.5,pan_x,pan_y)
+    let x=screen.0
+    let y=screen.1
+    let flash=guest.watching && (ms+1071*guest.tag.to_i64())%39467<195
+    let stride=(445+r%211).to_i64()
+    let step=if guest.still {0i32} else if (guest.step/stride+guest.tag.to_i64())%2==0 {-1} else {1}
+    let cloth=palette[(r%8).to_u64()]
+    let jacket=twilight(twilight(0x120e22,cloth,204),twilight(0xfff6ef,cloth,32),d.daylight.to_u32())
+    person_glyph(mut pixels,mut prev,mut tiles,x-1.0,y-3.0,step,
+        if flash {0xfffbe7} else {jacket},if flash {guest.shade} else {248*guest.shade/256},d.daylight)
+}
+test "Lake guests pause for the jets and continue at walking pace" {
+    let time=1798357500000i64
+    let a=promenade_clock(time,vegas_date(time),7)
+    let b=promenade_clock(time+90000,vegas_date(time+90000),7)
+    let c=promenade_clock(time+210000,vegas_date(time+210000),7)
+    assert a==b && c-a==25000
+}

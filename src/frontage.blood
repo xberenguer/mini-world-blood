@@ -1,0 +1,134 @@
+namespace projector
+
+// RTC Seeing Orange, local dates in the Dec 24–30, 2026 weekly notice.
+// https://www.seeingorangenv.com/traffic-alerts/page/4/
+// Bellagio Fountain Club. Only part of the southbound carriageway
+// is restricted. Keep the through lane and stop 3590 open. No live feed.
+@derive(Copy,Eq)
+struct FrontageNotice {lanes:i32=0,begin:i64=0,end:i64=0}
+fn bellagio_notice(ms:i64)->FrontageNotice {
+    // Inclusive all-day dates, translated to Pacific midnight intervals.
+    if ms>=1798272000000 && ms<1798617600000 {
+        return FrontageNotice{lanes:1,begin:1798272000000,end:1798617600000}
+    }
+    if ms>=1795420800000 && ms<1798185600000 {
+        return FrontageNotice{lanes:2,begin:1795420800000,end:1798185600000}
+    }
+    FrontageNotice{}
+}
+
+@derive(Copy)
+struct Frontage {start:i32=0,travel:i32=0}
+
+// The source plate compresses several car lanes into one stream. Use
+// steady amber curb markers at each end of the frontage, away from the
+// north pedestrian deck, the three watchers, and the south bus stop.
+fn bellagio_frontage(mut buf:[u32],ms:i64,lane:i32,path:[i32],times:[i32])->Frontage {
+    if lane!=0 || ms<1795420800000 || ms>=1798618200000 {return Frontage{}}
+    let notice=bellagio_notice(ms)
+    let from=0i32
+    for j in 1u64..(path.len()/3-1) {
+        let k=j*3
+        if path[k]==840 && path[k+1]==523 {from=times[j]}
+        if from==0 {continue}
+        if path[k]==903 && path[k+1]==569 {return Frontage{start:from,travel:times[j]-from}}
+        if notice.lanes==0 || buf.len()!=1280*832 || (path[k]!=840 && path[k]!=880) {continue}
+        let edge=std.num.min(ms-notice.begin,notice.end-ms)
+        let fade=lamp_fade(edge.to_i32(),8500)
+        for t in [0.15f64,0.50] {
+            let p=lane_point(path,k,t,1.0,7.7,0.0)
+            moving_spot(mut buf,p.x,p.y,2,0xff9828,fade*56/256)
+            jet_ink(mut buf,p.x,p.y,0xffbe56,fade*172/256)
+        }
+    }
+    Frontage{}
+}
+
+// The posted restriction covers lane counts and dates. The taper,
+// slowdown and marker positions are local simulation. Use the time the
+// car reaches the work zone, so reopening never teleports a car already
+// past it. The slowdown begins beyond the Flamingo intersection.
+fn frontage_drag(entered:i64,step:i32,travel:i32)->(i32,i32) {
+    if step<= -1500 || travel<=0 {return (0,0)}
+    let w=bellagio_notice(entered)
+    if w.lanes==0 {return (0,0)}
+    let edge=std.num.min(entered-w.begin,w.end-entered)
+    let fade=lamp_fade(edge.to_i32(),90000)
+    let extra=(if w.lanes==1 {travel/5} else {travel/3})*fade/256
+    let run=travel+extra
+    let section=auto_ramp(step,1500)-auto_ramp(step-run,1500)
+    let brake=std.num.clamp(1500-std.i32.abs(step),0,1500)*fade/3000
+    (section*extra/run,brake)
+}
+
+test "Bellagio one-lane restriction uses the published dates, direction and open Deuce stop" {
+    let now=1798366260000i64
+    let old=bellagio_notice(1795420800000)
+    let current=bellagio_notice(now)
+    assert current.lanes==1 && old.lanes==2 && old.end<current.begin
+    for w in [old,current] {
+        assert bellagio_notice(w.begin-1).lanes==0 && bellagio_notice(w.begin)==w
+        assert bellagio_notice(w.end-1)==w && bellagio_notice(w.end).lanes==0
+        assert vegas_date(w.begin).hour==0 && vegas_date(w.end).hour==0
+        assert !party_closure(vegas_date(w.begin)) && !diverted(vegas_date(w.end-1))
+    }
+    assert current.end-current.begin==4*86400000
+    assert vegas_date(current.begin).day==26 && vegas_date(current.end).day==30
+    assert bellagio_notice(1798228800000).lanes==0 && bellagio_notice(1798776000000).lanes==0
+    assert coach_stop_y(true,5)==577 && !diverted(vegas_date(now))
+    let path=strip_path()
+    let times=[0i32;64]
+    for j in 1u64..path.len()/3 {
+        times[j]=times[j-1]+std.f64.round(path_len(path,3*j-3)*1000000.0/lane_pace(0).to_f64()).to_i32()
+    }
+    let scene=Vec.filled(1280*832,0u32)
+    let _=bellagio_frontage(mut scene,current.begin,0,path,times)
+    let _=bellagio_frontage(mut scene,current.end,0,path,times)
+    for lane in 1i32..12 {assert bellagio_frontage(mut scene,now,lane,path,times).travel==0}
+    for ink in scene {assert ink==0}
+    let work=bellagio_frontage(mut scene,now,0,path,times)
+    assert work.start>0 && work.travel>18000 && work.travel<20000
+    let lit=0i32
+    for i in 0u64..scene.len() {
+        let ink=scene[i]
+        if ink==0 {continue}
+        let x=(i%1280).to_i32()
+        let y=(i/1280).to_i32()
+        assert !show_water(x,y) && !road_cover(x,y)
+        assert x>835 && x<890 && y>528 && y<570
+        assert luma(ink)<200 && ((ink>>16)&255)>=((ink>>8)&255)
+        lit=lit+1
+    }
+    assert lit>=14 && lit<=56
+    let log=traffic_history(now)
+    assert log.active>0 && traffic_history(now+86400000).active>0 && traffic_history(now)==log
+}
+
+test "The Bellagio taper clears Flamingo, keeps vehicle order and survives reopening" {
+    let now=1798366260000i64
+    let work=bellagio_notice(now)
+    let last= -10000i32
+    for t in -10000i32..40000 {
+        let drag=frontage_drag(now,t,19000)
+        let position=t-drag.0
+        assert position>=last && position-last<=1
+        if t<= -1500 {assert position==t && drag.1==0}
+        if t==0 {assert drag.1>0}
+        if t>=25000 {assert drag.0==3800 && drag.1==0}
+        last=position
+    }
+    assert frontage_drag(work.begin-1,30000,19000).0==0
+    assert frontage_drag(work.end,30000,19000).0==0
+    assert frontage_drag(1795421800000,30000,19000).0>3800
+    for at in [work.begin,now,work.end-90000] {
+        for t in 0i32..100 {
+            let enter=at+t.to_i64()*1000
+            for j in 0i32..150 {
+                let step=j*250
+                let a=step-frontage_drag(enter,step,19000).0
+                let b=step-2180-frontage_drag(enter+2180,step-2180,19000).0
+                assert (a-b)*lane_pace(0)>=5350000
+            }
+        }
+    }
+}

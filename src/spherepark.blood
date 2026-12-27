@@ -1,0 +1,240 @@
+namespace projector
+
+// Sphere, Ticketmaster and CES listings checked 27 Dec 2026. Times are
+// local minutes after midnight. Positive = 75 min film, negative = stage
+// event. Dated starts are published. No live occupancy, attendance or
+// parking capacity is inferred. After January, replay sample film patterns.
+@derive(Copy,Eq)
+struct SphereBill {
+    starts:[i32;5]=[0i32;5], listed:bool=true
+}
+fn sphere_bill(t:VegasTime)->SphereBill {
+    let date=t.year*10000+t.month*100+t.day
+    if date>=20261226 && date<=20261231 {
+        if t.day==28 || t.day==30 {return SphereBill{starts:[600i32,780,960,1140,1320]}}
+        if t.day==31 {return SphereBill{starts:[660i32,840,1020,-1320,0]}}
+        return SphereBill{starts:[660i32,840,-1200,0,0]}
+    }
+    if t.year==2027 && t.month==1 {
+        let d=t.day
+        if d<=2 {return SphereBill{starts:[660i32,840,-1200,0,0]}}
+        if d==3 || d==24 {return SphereBill{starts:[660i32,840,1020,1200,0]}}
+        if d==5 {return SphereBill{}}
+        if d==6 {return SphereBill{starts:[-1020i32,0,0,0,0]}}
+        if d==8 || d==9 || d==15 || d==16 || d==22 || d==23 {
+            return SphereBill{starts:[660i32,825,-1230,0,0]}
+        }
+        if d==10 || d==18 {return SphereBill{starts:[840i32,1020,1200,0,0]}}
+        if d==17 || d==31 {return SphereBill{starts:[660i32,840,1020,0,0]}}
+        if d==25 {return SphereBill{starts:[840i32,1020,0,0,0]}}
+        if d==28 {return SphereBill{starts:[840i32,-1230,0,0,0]}}
+        if d==30 {return SphereBill{starts:[660i32,840,-1230,0,0]}}
+        return SphereBill{starts:[1020i32,1200,0,0,0]}
+    }
+    // Historical examples only. Never repeat a dated concert.
+    if t.weekday==0 || t.weekday==6 {
+        return SphereBill{starts:[660i32,840,1020,1200,0],listed:false}
+    }
+    SphereBill{starts:[1020i32,1200,0,0,0],listed:false}
+}
+
+@derive(Copy,Eq)
+struct SphereVisit {
+    start:i64=0, age:i32=0, minutes:i32=0, stage:bool=false, listed:bool=false
+}
+fn sphere_visit(ms:i64,t:VegasTime)->SphereVisit {
+    if t.hour>=2 && t.hour<9 {return SphereVisit{}}
+    // The NYE concert begins the evening before its last cars leave.
+    let carry=t.hour<2
+    let local=if carry {vegas_date(ms-14400000)} else {t}
+    let bill=sphere_bill(local)
+    let clock=((if carry {1440i32} else {0})+t.hour*60+t.minute)*60000+t.second*1000+(ms%1000).to_i32()
+    for slot in bill.starts {
+        if slot==0 {break}
+        let age=clock-std.i32.abs(slot)*60000
+        // 135 minutes for concert dwell is a model, not a scheduled end.
+        let duration=if slot== -1020 {90i32} else if slot<0 {135} else {75}
+        let early=if slot<0 {98i32} else {52}
+        let late=if slot<0 {55i32} else {36}
+        if age< -early*60000 || age>=(duration+late)*60000 {continue}
+        return SphereVisit{start:ms-age.to_i64(),age:age,minutes:duration,stage:slot<0,listed:bill.listed}
+    }
+    SphereVisit{}
+}
+
+// A sample of parked cars, not a site plan. Two short pairs of rows
+// follow the paved areas visible beside Sands at Manhattan and on the
+// small S lot toward Westchester. The eastern rideshare lane, entrance
+// promenade, canopies and the footpath starting at 934,211 stay clear.
+@derive(Copy,Eq)
+struct SphereBay {
+    x:i32=0, y:i32=0, vx:i32=0, vy:i32=0
+    paint:i32=0, enter:i32=0, leave:i32=0
+}
+fn sphere_bay(ev:SphereVisit,i:i32)->SphereBay {
+    let seed=ev.start/60000
+    let pick=auto_seed(seed,i)
+    let busy=if !ev.listed {57i32} else if ev.stage {87} else {66}
+    if ev.minutes==0 || pick%100>=busy+auto_seed(seed,29)%12 {return SphereBay{}}
+    let arrive=auto_seed(seed,40+i)
+    let depart=auto_seed(seed,70+i)
+    let b=SphereBay{paint:pick/100%10}
+    // Distribute arrivals through the pre-show window and allow a walk
+    // back after the performance. The same driver retains the same bay.
+    b.enter=if ev.stage { -840000-5*arrive} else { -420000-27*arrive/10}
+    b.leave=ev.minutes*60000+(if ev.stage {600000+27*depart/10} else {300000+18*depart/10})
+    if i<10 {
+        b.x=913+3*(i%5)+5*(i/5)
+        b.y=135-2*(i%5)+4*(i/5)
+        b.vx=if i<5 { -4} else {4}
+        b.vy=if i<5 { -3} else {3}
+    } else {
+        let j=i-10
+        b.x=913+3*(j%4)-4*(j/4)
+        b.y=212+2*(j%4)+4*(j/4)
+        b.vx=if j<4 {4} else { -4}
+        b.vy=if j<4 { -3} else {3}
+    }
+    b
+}
+
+fn sphere_parked(mut out:[u32],b:SphereBay,age:i32,day:i32) {
+    let edge=std.num.min(age-b.enter,b.leave-age)
+    if edge<=0 || b.x==0 {return}
+    let alpha=lamp_fade(edge,3200)
+    let lamp=lamp_fade(7100-edge,2900)
+    // Ease into the final metre of the bay. Parked cars stay dark.
+    let travel=(256-lamp_fade(edge,5200)).to_f64()/1280.0
+    let u=b.vx.to_f64()/5.0
+    let v=b.vy.to_f64()/5.0
+    let x=b.x.to_f64()-travel*b.vx.to_f64()
+    let y=b.y.to_f64()-travel*b.vy.to_f64()
+    let paint=[0xf8f2ebu32,0x32405a,0x9eafc5,0xffffff,0xba4d42,0x24303b,0xebd7b8,0x6588a2,0xd4d9e1,0x79787d]
+    let colour=paint[b.paint.to_u64()]
+    let roof=brighten(colour,(182+day*74/256).to_u32())
+    let glass=twilight(0x323d4e,0x101421,day.to_u32())
+    for k in [-1.0f64,0.0,1.0] {
+        let a=x+u*k
+        let c=y+v*k
+        jet_ink(mut out,a,c+0.96,0x141422,alpha*7/8)
+        jet_ink(mut out,a,c,if k==0.0 {roof} else {glass},alpha)
+        jet_ink(mut out,a,c-0.35,roof,alpha*3/4)
+    }
+    // One pale edge catches the overhead lot lights after sunset.
+    let glint=twilight(0xffebbd,roof,116)
+    jet_ink(mut out,x-0.24,y-0.63,glint,alpha*(256-day)/384)
+    if lamp>0 {
+        let level=lamp*alpha/256*(320-day)/320
+        jet_ink(mut out,x+u,y+v,0xffefbb,level)
+        jet_ink(mut out,x-u,y-v,0xff5443,level)
+    }
+}
+fn sphere_parking(mut out:[u32],ms:i64,t:VegasTime) {
+    let ev=sphere_visit(ms,t)
+    if ev.minutes==0 {return}
+    for i in 0i32..18 {sphere_parked(mut out,sphere_bay(ev,i),ev.age,t.daylight)}
+}
+
+test "Sphere calendar covers 75-minute films, concerts, CES and historical weekends" {
+    let first=1798272000000i64
+    for n in 0i64..37 {
+        let midnight=first+n*86400000
+        let bill=sphere_bill(vegas_date(midnight))
+        assert bill.listed
+        let last= -1i32
+        for slot in bill.starts {
+            if slot==0 {break}
+            let minute=std.i32.abs(slot)
+            let ms=midnight+minute.to_i64()*60000
+            let visit=sphere_visit(ms,vegas_date(ms))
+            assert visit.age==0 && visit.start==ms && visit.listed
+            assert visit.stage==(slot<0)
+            assert visit.minutes==(if slot>0 {75} else if slot== -1020 {90} else {135})
+            assert minute-(if slot<0 {98} else {52})>=last
+            last=minute+visit.minutes+(if slot<0 {55} else {36})
+        }
+    }
+    let five=sphere_bill(vegas_date(1798444800000))
+    assert five.starts==[600i32,780,960,1140,1320]
+    let special=sphere_bill(vegas_date(1798783200000))
+    assert special.starts==[660i32,840,1020,-1320,0]
+    assert sphere_visit(1799283600000,vegas_date(1799283600000)).minutes==90
+    assert sphere_visit(1799444700000,vegas_date(1799444700000)).age==0
+    for ms in [1802134800000i64,1805058000000,1825624800000] {
+        let visit=sphere_visit(ms,vegas_date(ms))
+        assert visit.minutes==75 && visit.age==0 && !visit.listed && !visit.stage
+    }
+}
+
+test "Sphere drivers arrive and clear separately, keep their bay over New Year and leave before dawn" {
+    let midnight=1798790400000i64
+    let a=sphere_visit(midnight-1,vegas_date(midnight-1))
+    let b=sphere_visit(midnight,vegas_date(midnight))
+    assert a.start==1798783200000 && b.start==a.start && b.age==a.age+1
+    let arrivals=0i32
+    let departures=0i32
+    let occupied=0i32
+    for i in 0i32..18 {
+        let bay=sphere_bay(a,i)
+        assert bay==sphere_bay(b,i)
+        if bay.x==0 {continue}
+        occupied=occupied+1
+        assert bay.enter<0 && bay.leave>135*60000
+        if bay.enter< -56*60000 {arrivals=arrivals+1}
+        if bay.leave<167*60000 {departures=departures+1}
+        for dt in [bay.enter,bay.leave-1] {
+            let ms=a.start+dt.to_i64()
+            let ev=sphere_visit(ms,vegas_date(ms))
+            assert ev.age==dt && ev.start==a.start
+            assert sphere_bay(ev,i)==bay
+        }
+    }
+    assert arrivals>0 && arrivals<occupied && departures>0 && departures<occupied
+    for minute in [70i64,120,210,300,480] {
+        let ms=midnight+minute*60000
+        assert sphere_visit(ms,vegas_date(ms)).minutes==0
+    }
+}
+
+test "Sphere car paint and arrivals stay within paved areas clear of the plaza and access lanes" {
+    let out=Vec.filled(1280*832,0u32)
+    let ev=sphere_visit(1798783200000,vegas_date(1798783200000))
+    for i in 0i32..18 {
+        let b=sphere_bay(ev,i)
+        if b.x==0 {continue}
+        for dt in [1200i32,3200,4000,6000,121000] {
+            sphere_parked(mut out,b,b.enter+dt,0)
+            sphere_parked(mut out,b,b.leave-dt,256)
+        }
+    }
+    let count=0i32
+    for i in 0u64..out.len() {
+        if out[i]==0 {continue}
+        let x=(i%1280).to_i32()
+        let y=(i/1280).to_i32()
+        let north=x>=911 && x<=932 && y>=125 && y<=142 && 2*x+3*y>=2224 && 2*x+3*y<=2262
+        let south=x>=907 && x<=924 && y>=210 && y<=225 && 3*y-2*x>= -1197 && 3*y-2*x<= -1161
+        assert north || south
+        count=count+1
+    }
+    assert count>80
+}
+
+test "Sphere lots survive final ASCII projection, retain stationary cars and empty at night" {
+    let out=Vec.filled(1280*832,0x705d51u32)
+    let pix=Vec.filled(2560*1664,0u32)
+    let cache=Vec.filled(512*238,0u64)
+    let _=convert(mut pix,out,mut cache)
+    for ms in [1798398900000i64,1798790400000] {
+        let t=vegas_date(ms)
+        sphere_parking(mut out,ms,t)
+        let changed=convert(mut pix,out,mut cache)
+        assert changed>15 && changed<112
+        for i in 0u64..out.len() {out[i]=0x705d51}
+        sphere_parking(mut out,ms+15000,t)
+        assert convert(mut pix,out,mut cache)==0
+        for i in 0u64..out.len() {out[i]=0x705d51}
+        sphere_parking(mut out,1798801200000,vegas_date(1798801200000))
+        assert convert(mut pix,out,mut cache)==changed
+    }
+}

@@ -1,0 +1,151 @@
+namespace projector
+
+// Invert the fixed local transform only for synthetic camera tests.
+fn air_fixture(x:f64,y:f64)->Plane {
+    let p=Plane{lat:36.1142,lon: -115.1728,feet:4500.0,speed:160.0,track:90.0,opacity:256}
+    let origin=air_xy(p)
+    let xx=x-origin.0
+    let yy=y-origin.1
+    p.lon=p.lon+(0.187*xx-0.257*yy)/(0.098059*90000.0)
+    p.lat=p.lat-(0.180*xx+0.277*yy)/(0.098059*111000.0)
+    p
+}
+
+test "A flight over either margin appears on its real side of the selected camera" {
+    let west=Plane{lat:36.1287514496,lon: -115.1908461611,feet:4500.0,speed:160.0,opacity:256}
+    let east=Plane{lat:36.1059631834,lon: -115.1616476401,feet:4500.0,speed:160.0,opacity:256}
+    let map=Vec.filled(1280*832,0u32)
+    assert airborne(mut map,[west,east],2,100,0)==0
+    assert aircraft_in_view(mut map,[west,east],2,100,0,-198,0)==1
+    assert map[450u64*1280+49]!=0 && map[450u64*1280+1228]==0
+    assert aircraft_in_view(mut map,[west,east],2,100,0,200,0)==1
+    assert map[450u64*1280+1228]!=0
+}
+
+test "A flight crosses both original plate seams continuously including half-sample pans" {
+    let map=Vec.filled(1280*832,0u32)
+    for dx in [-198i32,-197,199,200] {
+        let seam=if dx<0 {0.0f64} else {1280.0}
+        for tick in -80i32..81 {
+            let x=seam+tick.to_f64()*0.5
+            let y=325.0
+            let p=air_fixture(x,y)
+            assert aircraft_in_view(mut map,[p],1,500,0,dx,0)==1
+            let screen=x-dx.to_f64()/2.0
+            assert map[325u64*1280+screen.to_u64()]!=0
+        }
+    }
+}
+
+test "An aircraft edge clips individual wing samples without row wrap or a false centre count" {
+    let map=Vec.filled(1280*832,0u32)
+    let partial=air_fixture(-2.0,444.0)
+    assert airborne(mut map,[partial],1,10,0)==0
+    let hits=0i32
+    for y in 428u64..461 {
+        for x in 0u64..1280 {
+            if map[y*1280+x]==0 {continue}
+            assert x<16
+            hits=hits+1
+        }
+    }
+    assert hits>0
+    for angle in 0i32..36 {
+        for x in [-6.0f64,-0.1,1279.1,1285.0] {
+            for y in [-4.0f64,-0.1,831.1,836.0] {
+                let p=air_fixture(x,y)
+                p.track=angle.to_f64()*10.0
+                let _=airborne(mut map,[p],1,144,0)
+            }
+        }
+    }
+}
+
+test "Two fixes are required on a camera wing and stale data leaves the frame untouched" {
+    let p=air_fixture(-40.0,481.0)
+    let t=1798361742000i64
+    let pool=FlightPool{stamp:t}
+    let points=[Plane{};4]
+    let map=Vec.filled(1280*832,0u32)
+    air_insert(mut pool,1,AirFix{at:t,point:p})
+    assert flight_points(mut points,pool,t+12000)==0
+    pool.stamp=t+5000
+    air_insert(mut pool,1,AirFix{at:t+5000,point:air_fixture(-33.0,480.0)})
+    assert flight_points(mut points,pool,t+13500)==1
+    assert aircraft_in_view(mut map,points,1,t+13500,0,-198,0)==1
+    let stale=flight_points(mut points,pool,t+17601)
+    let clean=Vec.filled(1280*832,0u32)
+    assert stale==0 && aircraft_in_view(mut clean,points,stale,t+17601,0,-198,0)==0
+    for pixel in clean {assert pixel==0}
+}
+
+test "Aircraft silhouette changes smoothly through old speed and altitude boundaries" {
+    let p=air_fixture(500.0,400.0)
+    let previous=0.54f64
+    for i in 0i32..201 {
+        p.speed=i.to_f64()
+        let scale=air_scale(p)
+        assert scale>=previous && scale-previous<0.010
+        previous=scale
+    }
+    assert previous==1.0
+    for j in 0i32..651 {
+        p.feet=j.to_f64()*100.0
+        let scale=air_scale(p)
+        assert scale<=previous && previous-scale<0.002
+        previous=scale
+    }
+    assert std.f64.abs(previous-0.76)<0.00001
+}
+
+test "KLAS stays outside the art even at the eastern camera stop" {
+    let p=Plane{lat:36.080043889,lon: -115.152234722,feet:2181.0,speed:160.0,opacity:256}
+    let q=air_xy(p)
+    assert q.0>2301.0 && q.0<2303.0 && q.1>877.0 && q.1<879.0
+    let map=Vec.filled(1280*832,0u32)
+    assert aircraft_in_view(mut map,[p],1,100,0,200,0)==0
+}
+
+test "Camera wings carry a fresh flight through ASCII projection and stale frames clear it" {
+    let frame=Vec.filled(1280*832,0u32)
+    let view=Vec.filled(1280*832,0u32)
+    let base=Vec.filled(1280*832,0x122534u32)
+    let wings=Vec.filled(199*832,0x162638u32)
+    let pix=Vec.filled(2560*1664,0u32)
+    let prev=Vec.filled(512*238,0u64)
+    let mask=0u64
+    let cv=CoachView{}
+    let source_cache=projection_cache()
+    let t=1798361742000i64
+    let now=t+13500
+    let date=vegas_date(now)
+    let rtc=empty_rtc()
+    for dx in [-198i32,200] {
+        let pan=Pan{x:dx}
+        let x=if dx<0 {-50.0f64} else {1328.0}
+        let left=if dx<0 {58u64} else {2416u64}
+        let live=Observations{}
+        let snapshot=Vec.filled(80*80,0u32)
+        for step in 0i32..3 {
+            if step==1 {
+                live.flights.stamp=t+5000
+                air_insert(mut live.flights,1,AirFix{at:t,point:air_fixture(x-3.0,450.0)})
+                air_insert(mut live.flights,1,AirFix{at:t+5000,point:air_fixture(x+3.0,450.0)})
+            }
+            if step==2 {live.flights.stamp=now-12601}
+            let seen=draw_view(mut frame,mut view,base,base,wings,now,date,Conditions{},rtc,pan,[],
+                live,mut cv,mut pix,mut prev,mut mask,mut source_cache)
+            assert seen==(if step==1 {1i32} else {0i32})
+            let changed=0i32
+            for j in 0u64..80 {
+                for i in 0u64..80 {
+                    let color=pix[(860+j)*2560+left+i]
+                    if step==0 {snapshot[80*j+i]=color}
+                    else if snapshot[80*j+i]!=color {changed=changed+1}
+                }
+            }
+            if step==1 {assert changed>50 && changed<2400}
+            if step==2 {assert changed==0}
+        }
+    }
+}

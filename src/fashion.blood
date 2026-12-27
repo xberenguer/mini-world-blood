@@ -1,0 +1,105 @@
+namespace projector
+
+// Simulated right turn into Fashion Show Drive from the southbound lane.
+// Decide on the assigned absolute release once per trip, including replay.
+// The last coach must leave the curb 13.5 s before red. The next coach
+// remains behind y126. One eligible car fits in this 1.5 s window.
+fn fashion_release(release:i64)->bool {
+    let w=signal_window(11,release)
+    let left=w.cycle-w.phase
+    w.phase>=w.red && left>=5000 && left<=6500
+}
+
+// Foreground samples on the registered plate, including the two white
+// lamp heads and the palms that hide the final hotel driveway.
+fn fashion_cover(x:i32,y:i32)->bool {
+    if y<141 || y>189 || x<392 || x>554 {return false}
+    if y>=174 {return x<=401 || (x==402 && y<=182)}
+    if y==151 && x>=466 && x<=467 {return true}
+    if (y==145 || y==146) && x>=513 && x<=515 {return true}
+    if y>150 || x<531-(y-139)/2 {return false}
+    let right=if y<=143 {547-(y-141)} else {548+(y-144)}
+    x<=right
+}
+
+// Cumulative chord distance, vehicle centre and unit tangents. The first
+// point has the millisecond-rounded stop setback and 1.65 px lane offset baked in.
+// Cubic Hermite interpolation keeps position, heading and velocity
+// continuous at the compact turn, the long bend and the hotel entrance.
+fn fashion_point(distance:f64)->RoadPoint {
+    let path=[
+        0.000000f64,547.863383342,129.779283448,0.386653383,0.922225114,
+        3.692386,549.250000,133.200000,0.340467,0.940257,
+        4.742339,549.570000,134.200000,0.235201,0.971947,
+        5.654753,549.720000,135.100000, -0.010770,0.999942,
+        6.570668,549.550000,136.000000, -0.284657,0.958630,
+        7.489907,549.200000,136.850000, -0.519144,0.854687,
+        8.497577,548.550000,137.620000, -0.742337,0.670026,
+        9.526606,547.700000,138.200000, -0.867022,0.498269,
+        10.689576,546.650000,138.700000, -0.935214,0.354083,
+        11.885988,545.500000,139.030000, -0.973344,0.229350,
+        17.479770,540.000000,140.050000, -0.981932,0.189235,
+        24.618397,533.000000,141.450000, -0.983432,0.181277,
+        32.731504,525.000000,142.800000, -0.987539,0.157376,
+        42.843378,515.000000,144.300000, -0.992889,0.119041,
+        52.883796,505.000000,145.200000, -0.995974,0.089638,
+        67.944424,490.000000,146.550000, -0.995871,0.090777,
+        80.999691,477.000000,147.750000, -0.990985,0.133974,
+        88.110422,470.000000,149.000000, -0.965607,0.260004,
+        95.560422,463.000000,151.550000, -0.914553,0.404467,
+        102.337037,457.000000,154.700000, -0.861078,0.508473,
+        114.318689,447.000000,161.300000, -0.830442,0.557105,
+        127.632216,436.000000,168.800000, -0.829150,0.559026,
+        138.448870,427.000000,174.800000, -0.834055,0.551682,
+        157.586529,411.000000,185.300000, -0.873382,0.487035,
+        159.241824,409.500000,186.000000, -0.945089,0.326813,
+        160.782116,408.000000,186.350000, -0.999487,0.032036,
+        162.302807,406.500000,186.100000, -0.950983, -0.309244,
+        164.203464,404.800000,185.250000, -0.863464, -0.504410,
+        166.616450,402.800000,183.900000, -0.803269, -0.595617,
+        168.678003,401.200000,182.600000, -0.809022, -0.587779,
+        170.702849,399.500000,181.500000, -0.856474, -0.516190,
+        173.568158,397.000000,180.100000, -0.872506, -0.488603,
+    ]
+    turn_point(path,distance)
+}
+
+fn turn_point(path:[f64],distance:f64)->RoadPoint {
+    let i=0u64
+    while i+10<path.len() && distance>path[i+5] {i=i+5}
+    let length=path[i+5]-path[i]
+    let t=std.f64.max(0.0,std.f64.min(1.0,(distance-path[i])/length))
+    let a=1.0-t
+    let f=t*t*(3.0-2.0*t)
+    let j=a*a*t*length
+    let k= -a*t*t*length
+    let x=path[i+1]+f*(path[i+6]-path[i+1])+j*path[i+3]+k*path[i+8]
+    let y=path[i+2]+f*(path[i+7]-path[i+2])+j*path[i+4]+k*path[i+9]
+    let df=6.0*t*a/length
+    let dj=a*(1.0-3.0*t)
+    let dk=t*(3.0*t-2.0)
+    let dx=df*(path[i+6]-path[i+1])+dj*path[i+3]+dk*path[i+8]
+    let dy=df*(path[i+7]-path[i+2])+dj*path[i+4]+dk*path[i+9]
+    let norm=std.f64.sqrt(dx*dx+dy*dy)
+    RoadPoint{x:x,y:y,dx:dx/norm,dy:dy/norm}
+}
+
+// Use the parent queue's continuous elapsed time at release. Keep the
+// existing lane pace, then ease down to 2.03 px/s before the hotel drive.
+fn fashion_distance(step:i32)->f64 {
+    let t=std.num.clamp(step,0,48320).to_f64()/1000.0
+    if t<=35.0 {4.07*t}
+    else if t<39.0 {4.07*t-0.255*(t-35.0)*(t-35.0)}
+    else {154.65+2.03*(t-39.0)}
+}
+
+// Invoke instead of the Strip draw on the same reservation, including
+// the zero-length snapshot buffer. Keep the original lane and driver ID.
+fn fashion_car(mut buf:[u32],ms:i64,day:i32,trip:CarTrip,step:i32,braking:i32,visible:i32,mut log:TrafficHistory) {
+    if step<0 || step>=48320 {return}
+    let d=fashion_distance(step)
+    let pos=fashion_point(d)
+    let fade=std.num.clamp(((172.5-d)*64.0).to_i32(),0,visible)
+    let pedal=std.num.max(braking,std.num.clamp(2000-std.i32.abs(step-37000),0,1500)*112/1500)
+    paint_trip(mut buf,ms,day,trip,0,pos,step,pedal,fade,mut log)
+}

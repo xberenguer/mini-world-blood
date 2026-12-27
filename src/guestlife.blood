@@ -1,0 +1,140 @@
+namespace projector
+
+// The same booking is queried by the walk, the viewing rail and saved
+// snapshots. Timestamps are absolute milliseconds. Zero means no event.
+// The two counters and previous refer only to earlier completed outings.
+@derive(Copy,Eq,std.Json)
+struct GuestMemory {
+    tag:i32=0, hotel:i32=0, room:i32=0, size:i32=0, trips:i32=0, shows:i32=0
+    crowd:i32=0, choice:i32=0, pace:i32=0, companions:i32=0
+    checkin:i64=0, depart:i64=0, previous:i64=0, show:i64=0, arrival:i64=0
+    home:bool=false
+}
+
+fn guest_lanes()->i32 {24}
+
+// The time slots leave space for the last companion, an off-screen walk
+// around the shore, at least a minute at the jets and a return by foot.
+// Local quarter hours align to absolute ones on both Pacific offsets.
+fn rail_walk(lane:i32)->i64 {
+    if lane==3 {270000i64} else if lane==6 {96000} else if lane==17 {190000} else {0}
+}
+fn show_trip(lane:i32,depart:i64,slot:i64)->i64 {
+    let walk=rail_walk(lane)
+    if walk==0 {return 0}
+    let first=depart+slot+walk
+    let last=depart+6*slot-walk-60000
+    let at=((first+899999)/900000)*900000
+    while at<=last {
+        if show_age(vegas_date(at),at)==0 {return at}
+        at=at+900000
+    }
+    0
+}
+
+// Model the pressure to go outside from neighbouring rooms and the
+// Bellagio schedule. Each companion independently decides whether to join.
+// Choices: 0 remain in, 1 walk, 2 fountains, 3 reconnect with past company.
+fn choose_outing(mut m:GuestMemory,lane:i32,w:Walk,slot:i64) {
+    let d=vegas_date(m.depart)
+    let h=d.hour
+    let demand=if h>=18 {91i32} else if h>=10 {77} else if h>=7 || h<2 {54} else {14}
+    let roll=auto_seed(m.depart/1000,m.tag)
+    let open=room_phase(m.depart,w.hotel,m.room)<82000
+    let possible=show_trip(lane,m.depart,slot)
+    let busy=0i32
+    for n in 1i32..7 {
+        if room_phase(m.depart,w.hotel,(m.room+n*3)%21)<82000 {busy=busy+1}
+    }
+    let crowd=busy+(if h>=17 || h<1 {2} else {0})+(if possible>0 {3} else {0})
+    // After a show groups favour a quiet walk. A long rest restores
+    // willingness to go out, and remembered company encourages a reunion.
+    let recent=m.previous>0 && m.depart-m.previous<5400000
+    let rested=m.previous>0 && m.depart-m.previous>=7200000
+    let keen=std.num.clamp(demand+(if open {13} else {0})+(if rested {7} else if recent { -9} else {0}),7,100)
+    let visit=possible>0 && (m.shows==0 || (roll/100)%100<36)
+    let social=m.companions>0 && (roll/1000)%100<65
+    let closed=(lane==20 || lane==21) && (d.daylight<100 || vegas_date(m.depart+7*slot).daylight<100)
+    let go=!closed && (visit || roll%100<keen)
+    m.crowd=crowd
+    m.show=if visit {possible} else {0}
+    m.choice=if !go {0} else if visit {2} else if social {3} else {1}
+    m.size=if go {1} else {0}
+    if go {
+        for k in 1i32..w.capacity {
+            let friend=auto_seed(m.depart/1000,m.tag+k)
+            let invited=if social && k<=m.companions {35i32} else {0}
+            if !(social && k==1) && friend%100>=demand/2+crowd*3+invited {break}
+            m.size=m.size+1
+        }
+    }
+    let hurried=if visit {6i32} else if social { -3} else {0}
+    m.pace=std.num.clamp(51+auto_seed(7315,m.tag)%10+hurried-crowd-std.num.max(0,m.size-1),46,60)
+}
+fn trip_duration(w:Walk,m:GuestMemory)->i64 {
+    (walk_length(w)*100000.0/m.pace.to_f64()).to_i64()
+}
+fn trip_dwell(m:GuestMemory)->i64 {
+    if m.choice==2 {1900i64} else if m.choice==3 {3400} else {(2100+auto_seed(792,m.tag)%1000).to_i64()}
+}
+
+// Six departure slots, matched by six return slots. Each party has a
+// recurring reservation every 48 slots. Stagger check-ins so whole hotels
+// never change occupants together. Replay only this stay, bounded to 12
+// decisions even after a reboot or a long sleep. No second save writer.
+fn guest_memory(lane:i32,ms:i64)->GuestMemory {
+    if lane<3 || lane>=guest_lanes() {return GuestMemory{}}
+    let w=footpath(lane)
+    let slot=walk_slot(w)
+    let clock=ms+auto_seed(6823,lane).to_i64()*173
+    let ticket=clock/slot
+    let home=ticket%12>=6
+    let depart=ms-clock%slot-(if home {6*slot} else {0})
+    let group=(ticket/12%4*6+ticket%6).to_i32()
+    let shift=ticket/48+(auto_seed(817,lane*30+group)%12).to_i64()
+    let prior=shift%12
+    let id=(shift/12%300000).to_i32()*6000+1000+lane*200+group*6
+    let start=depart-prior*48*slot
+    let m=GuestMemory{checkin:start,hotel:w.hotel,room:auto_seed(7315,id)%21,tag:id,home:home}
+    for j in 0i64..=prior {
+        m.depart=start+j*48*slot
+        choose_outing(mut m,lane,w,slot)
+        if j<prior && m.size>0 {
+            m.previous=m.depart
+            m.trips=m.trips+1
+            if m.show>0 {m.shows=m.shows+1}
+            m.companions=m.size-1
+        }
+    }
+    if m.size>0 {
+        m.arrival=depart+6*slot+trip_duration(w,m)+2*trip_dwell(m)+(m.size-1).to_i64()*walk_gap()
+    }
+    m
+}
+
+// Three finite lookout spaces between the hedges. Show one representative
+// from the earliest confirmed party for each. Leave time to walk home.
+fn rail_path(lane:i32)->Walk {
+    if lane==3 {Walk{x:847,y:540,u:848,v:541}}
+    else if lane==6 {Walk{x:857,y:548,u:856,v:549,trace:26}}
+    else {Walk{x:862,y:551,u:860,v:550,trace:27}}
+}
+fn rail_guest(lane:i32,ms:i64,d:VegasTime)->Walker {
+    let age=show_age(d,ms)
+    if age<0 {return Walker{}}
+    let start=ms-age
+    let slot=walk_slot(footpath(lane))
+    for j in 1i64..6 {
+        let m=guest_memory(lane,start-(6-j)*slot)
+        if m.home || m.show!=start || m.size==0 {continue}
+        let walk=rail_walk(lane)
+        let stay=std.num.min(watch_stay(m.tag),m.depart+6*slot-walk-start)
+        if age>=stay {return Walker{}}
+        let edge=std.num.min(age,stay-age)
+        let approach=if lane==17 {4500i64} else {2800}
+        let watch=edge>=approach
+        return Walker{tag:m.tag,progress:std.f64.min(1.0,edge.to_f64()/approach.to_f64()),
+            shade:lamp_fade(edge.to_i32(),1700),step:age,still:watch,watching:watch}
+    }
+    Walker{}
+}

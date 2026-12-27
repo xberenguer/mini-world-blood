@@ -1,0 +1,110 @@
+namespace projector
+
+// Keep the 56-bit summary used in proofs. Live frames have four
+// additional words after their glyph keys for 16 × 14 damage bits.
+// One changed glyph repaints a 160 × 119 patch. The first and last
+// rows each lose one scanline. Guests and jets mark their own patches.
+fn patch_cells()->u64 {512*238+4}
+fn clear_damage(mut keys:[u64]) {
+    if keys.len()!=patch_cells() {return}
+    for i in 512u64*238..patch_cells() {keys[i]=0}
+}
+fn mark_damage(mut keys:[u64],x:i32,y:i32) {
+    if keys.len()!=patch_cells() {return}
+    let index=(y/17*16+x/32).to_u64()
+    let i=512*238+index/64
+    keys[i]=keys[i]|(1u64<<(index%64))
+}
+fn damaged(keys:[u64],i:u64)->bool {
+    keys.len()==patch_cells() && (keys[512*238+i/64]&(1u64<<(i%64)))!=0
+}
+fn tile_y(t:u64)->u64 {
+    if t<16 {0} else {119*(t/16)-1}
+}
+fn tile_height(t:u64)->u64 {
+    if t<16 || t>=208 {118} else {119}
+}
+fn pack_tile(pixels:[u32],mut scratch:[u32],tile:u64)->u64 {
+    let start=tile_y(tile)*2560+(tile%16)*160
+    let h=tile_height(tile)
+    for y in 0u64..h {
+        let p=start+y*2560
+        let dest=y*160
+        for x in 0u64..160 {scratch[dest+x]=pixels[p+x]}
+    }
+    h*160
+}
+fn mount_tiles(window:u64,mut pictures:[u64]) needs {Back} {
+    let grid=Back.grid()
+    for i in 0u64..224 {
+        let pic=Back.image()
+        Back.fixed(pic,0)
+        Back.cell(grid,pic,(i%16).to_i32(),(i/16).to_i32(),1,1)
+        pictures[i]=pic
+    }
+    Back.child(window,grid)
+}
+// GDK keeps its own reference to the immutable bytes. A zero picture
+// tests exactly the same memory textures without opening a desktop layer.
+fn paint_tiles(pictures:[u64],pix:[u32],mut scratch:[u32],keys:[u64])->u64 needs {Back} {
+    let total=0u64
+    for i in 0u64..224 {
+        if !damaged(keys,i) {continue}
+        let bytes=pack_tile(pix,mut scratch,i)*4
+        let copy=Back.bytes(scratch,bytes)
+        let texture=Back.texture(160,tile_height(i).to_i32(),29,copy,640)
+        Back.free(copy)
+        if pictures[i]!=0 {Back.set(pictures[i],texture)}
+        Back.unref(texture)
+        total=total+bytes
+    }
+    total
+}
+
+test "Packing a full frame reproduces every physical pixel at its original location" {
+    let pix=Vec.filled(2560*1664,0u32)
+    for i in 0u64..pix.len() {pix[i]=(i+1).to_u32()}
+    let tmp=Vec.filled(160*119,0u32)
+    let scan=0u64
+    for row in 0u64..14 {
+        let h=if row==0 || row==13 {118u64} else {119}
+        for col in 0u64..16 {
+            let tile=row*16+col
+            assert pack_tile(pix,mut tmp,tile)==h*160
+            for n in 0u64..h*160 {
+                let expected=1+(scan+n/160)*2560+160*col+n%160
+                assert tmp[n].to_u64()==expected
+            }
+        }
+        scan=scan+h
+    }
+    assert scan==1664
+}
+test "Incremental updates across tile seams match fresh renders at all edges" {
+    let source=Vec.filled(1280*832,0x5c4236u32)
+    let reference=Vec.filled(2560*1664,0u32)
+    let frame=Vec.filled(2560*1664,0u32)
+    let shown=Vec.filled(2560*1664,0u32)
+    let history=Vec.filled(patch_cells(),0u64)
+    let tmp=Vec.filled(160*119,0u32)
+    let mask=0u64
+    let offsets=[0u64,118*1280+159,118*1280+160,119*1280+160,1279,831*1280,832*1280-1]
+    for step in 0u64..9 {
+        if step>0 && step<=7 {source[offsets[step-1]]=0xffffff}
+        let changes=project(mut frame,source,mut history,mut mask)
+        if step==0 {assert changes==512*238 && mask==(1u64<<56)-1}
+        if step==1 {assert changes>0 && mask==1}
+        if step==2 {assert mask==257}
+        if step==3 {assert mask==514}
+        if step==7 {assert mask==1u64<<55}
+        if step==8 {assert changes==0 && mask==0}
+        for i in 0u64..224 {
+            if !damaged(history,i) {continue}
+            let n=pack_tile(frame,mut tmp,i)
+            for k in 0u64..n {shown[(tile_y(i)+k/160)*2560+(i%16)*160+k%160]=tmp[k]}
+        }
+        let all=Vec.filled(512*238,0u64)
+        assert convert(mut reference,source,mut all)==512*238
+        for k in 0u64..frame.len() {assert shown[k]==reference[k]}
+    }
+}

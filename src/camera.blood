@@ -1,0 +1,152 @@
+namespace projector
+
+// Private camera comparison, streamed to an encoder. Does not install input
+// handlers or touch the compositor. Each complete frame stays at native size.
+extern service Film {
+    fn output(fd:i32,m:std.ffi.CStr)->u64="fdopen"
+    fn send(@ptr data:[u32],each:u64,count:u64,s:u64)->u64="fwrite"
+    fn flush(s:u64)->i32="fflush"
+}
+
+fn edge_side(x:i32,y:i32)->i32 {
+    if y<416 || y>=1248 || x<0 || x>=2560 {return 0}
+    if x<40 {-1} else if x>=2520 {1} else {0}
+}
+fn edge_target(pan:i32,side:i32,delta:i32)->i32 {
+    if side==0 {return pan}
+    std.num.clamp(pan+(if std.i32.abs(delta)<5 {95*side} else {-delta}),-190,190)
+}
+fn pan_view(mut image:[u32],world:[u32],sides:[u32],pan:i32) {
+    let shift=std.num.clamp(pan,-190,190)
+    for y in 0i32..1664 {
+        let start=y*2560
+        let low=std.num.max(0,-shift)
+        let high=std.num.min(2560,2560-shift)
+        for x in 0i32..low {image[(start+x).to_u64()]=sides[(y*380+x+190+shift).to_u64()]}
+        for x in low..high {image[(start+x).to_u64()]=world[(start+x+shift).to_u64()]}
+        for x in high..2560 {image[(start+x).to_u64()]=sides[(y*380+x+190+shift-2560).to_u64()]}
+    }
+}
+fn panorama(mut wings:[u32])->bool needs {Back,Plate,std.sys.Stdio} {
+    let color=Vec.filled(1280*832,0u32)
+    let night=Vec.filled(1280*832,0u32)
+    let view=Vec.filled(2560*1664,0u32)
+    let prev=Vec.filled(512*238,0u64)
+    for side in 0i32..2 {
+        let offset=190*side-95
+        if !read_offset(mut color,c"strip-8k.jpg",false,offset) {return false}
+        dusk_field(color,mut night,offset)
+        let _=convert(mut view,night,mut prev)
+        for y in 0i32..1664 {
+            for x in 0i32..190 {
+                wings[(380*y+190*side+x).to_u64()]=view[(2560*y+2370*side+x).to_u64()]
+            }
+        }
+    }
+    true
+}
+fn panel(mut out:[u32],x:i32,y:i32,w:i32,h:i32,ink:u32,a:u32) {
+    for j in std.num.max(0,y)..std.num.min(1664,y+h) {
+        for i in std.num.max(0,x)..std.num.min(2560,x+w) {
+            let k=(j*2560+i).to_u64()
+            out[k]=twilight(ink,out[k],a)
+        }
+    }
+}
+fn lettering(mut out:[u32],x:i32,y:i32,scale:i32,ink:u32,s:str) {
+    for j in 0u64..s.len() {
+        let shape=glyph(s.byte(j).to_i32())
+        for i in 0i32..35 {
+            if (shape&(1u64<<i.to_u64()))!=0 {
+                panel(mut out,x+scale*(6*j.to_i32()+i%5),y+scale*(i/5),scale,scale,ink,256)
+            }
+        }
+    }
+}
+fn pan_guide(mut out:[u32],at:i32,offset:i32,cursor:i32) {
+    // Guide marks are shown only in the comparison.
+    let click=at<3600
+    let press=(at>=1150 && at<1380) || (at>=4680 && at<6960)
+    let mint=0x64ffdbu32
+    let sand=0xffca76u32
+    let hue=if click {mint} else {sand}
+    if at<7700 {
+        for side in 0i32..2 {
+            let x=side*2520
+            let chosen=(side==1)==click
+            let col=if chosen {hue} else {0xb6c9e5}
+            panel(mut out,x,416,40,832,col,if chosen {90} else {31})
+            panel(mut out,side*2556,416,4,832,col,233)
+            panel(mut out,x,416,40,3,col,231)
+            panel(mut out,x,1245,40,3,col,231)
+            panel(mut out,x,790,40,84,0x081427,230)
+            lettering(mut out,x+10,818,4,col,if side==1 {">"} else {"<"})
+        }
+        let x=if click {1960i32} else {82}
+        panel(mut out,x,551,518,152,0x050f1d,241)
+        panel(mut out,x,551,518,4,hue,256)
+        lettering(mut out,x+26,580,3,hue,if click {"01  /  CLICK THE EDGE"} else {"02  /  HOLD AND DRAG"})
+        lettering(mut out,x+26,636,4,0xf7fcff,if click {"NUDGE 95 PX"} else {"GRAB THE MAP"})
+        panel(mut out,1020,1474,520,110,0x050f1d,244)
+        lettering(mut out,1062,1496,3,0xf7fcff,"LEFT      CENTER    RIGHT")
+        panel(mut out,1070,1551,420,3,0x8499aa,210)
+        for i in -2i32..3 {panel(mut out,1278+i*105,1544,4,17,0xc1cfdd,235)}
+        panel(mut out,1269+offset*210/190,1541,22,22,hue,256)
+        let cx=cursor
+        let cy=899
+        for j in -32i32..33 {for i in -32i32..33 {
+            let r=i*i+j*j
+            if r<780 && r>=590 {panel(mut out,cx+i,cy+j,1,1,hue,256)}
+            if r<400 {panel(mut out,cx+i,cy+j,1,1,0x03111d,230)}
+            if r<(if press {265} else {84}) {panel(mut out,cx+i,cy+j,1,1,0xffffff,256)}
+        }}
+    }
+}
+fn pan_ease(t:i32,from:i32,span:i32,n:i32)->i32 {
+    let f=std.num.clamp(t-from,0,span).to_f64()/span.to_f64()
+    std.f64.round(n.to_f64()*f*f*(3.0-2.0*f)).to_i32()
+}
+fn footage(day:[u32],night:[u32])->i32 needs {Film,Back,Plate,std.sys.Fs,std.sys.Stdio} {
+    let wings=Vec.filled(380*1664,0u32)
+    if !panorama(mut wings) {return 3}
+    let out=Film.output(1,c"wb")
+    if out==0 {return 3}
+    let pix=Vec.filled(2560*1664,0u32)
+    let view=Vec.filled(2560*1664,0u32)
+    let prev=Vec.filled(512*238,0u64)
+    let image=Vec.filled(1280*832,0u32)
+    let rtc=rtc_load()
+    for frame in 0i64..540 {
+        let at=(frame*1000/60).to_i32()
+        let ms=1798357576000i64+at.to_i64()
+        let t=vegas_date(ms)
+        scene(mut image,night,day,ms,t,rtc)
+        let mask=0u64
+        let _=project(mut pix,image,mut prev,mut mask)
+        guests(mut pix,mut prev,mut mask,ms,t)
+        let click=edge_target(0,edge_side(2540,899),0)
+        let travel=pan_ease(at,4750,2010,285)
+        let offset=if at<4750 {pan_ease(at,1250,460,click)}
+            else if travel<5 {click} else {edge_target(click,edge_side(20,899),travel)}
+        let cursor=if at<3600 {2250+pan_ease(at,380,700,290)} else {20+travel}
+        pan_view(mut view,pix,wings,offset)
+        pan_guide(mut view,at,offset,cursor)
+        if Film.send(view,4,view.len(),out)!=view.len() {return 1}
+    }
+    if Film.flush(out)==0 {0} else {1}
+}
+test "Only the middle half of each edge offers a nudge or a horizontal drag" {
+    assert edge_side(0,415)==0 && edge_side(10,1248)==0 && edge_side(2559,1650)==0
+    assert edge_side(39,416)== -1 && edge_side(2520,1247)==1 && edge_side(40,780)==0
+    assert edge_side(2519,560)==0 && edge_target(0,1,3)==95
+    assert edge_target(95,-1,285)== -190 && edge_target(95,1,-750)==190
+    let screen=Vec.filled(2560*1664,0x123u32)
+    let wings=Vec.filled(380*1664,0x456u32)
+    let out=Vec.filled(2560*1664,0u32)
+    for x in [-190i32,-95,0,95,190] {
+        pan_view(mut out,screen,wings,x)
+        assert out[1280]==0x123
+        assert (out[0]==0x456)==(x<0)
+        assert (out[2560*1664-1]==0x456)==(x>0)
+    }
+}

@@ -1,0 +1,202 @@
+namespace projector
+
+// Opposing lanes share a dispatch clock. An even or odd slot sends one
+// driver out and reserves the opposite lane for an earlier driver's return.
+// Rates approximate the original headways. Multiples of 16 preserve the
+// driver's side and class even for the shortest half-hour visit.
+fn lane_slots(lane:i32)->i32 {
+    // One illustrated through lane per direction. Cap its reservations
+    // at 384/h so that even full attendance clears the short links
+    // under the long measured evening plan. NDOT still shapes demand.
+    let rates=[384i32,960,720,464,464,432,352]
+    rates[(lane/2).to_u64()]
+}
+fn lane_pace(lane:i32)->i32 {
+    let pace=[4070i32,4390,9230,8880,10910,10370,6340,6040,4960,4640,4550,4670,4510,4920]
+    pace[lane.to_u64()]
+}
+fn driver_ticket(ms:i64,lane:i32)->i64 {
+    (ms+86400000)*lane_slots(lane).to_i64()/3600000
+}
+fn ticket_time(ticket:i64,lane:i32)->i64 {
+    ticket*3600000/lane_slots(lane).to_i64()-86400000
+}
+@derive(Copy)
+struct TripPlan {
+    id:i32=0, shift:i32=0, role:i32=0, home:bool=false
+    first:i64=0, visit:i64=0, rotation:i64=0
+}
+fn car_plan(ticket:i64,lane:i32)->TripPlan {
+    let role=(ticket%8/2).to_i32()
+    let home=ticket%2!=(lane%2).to_i64()
+    // Short pickups, hotel errands, outings and shifts. A roster repeats
+    // after 2, 4, 8 or 24 hours. Assign one identifier across all cycles.
+    let visits=[1i64,2,4,12]
+    let repeat=[2i64,4,8,24]
+    let turns=[4i64,3,2,2]
+    let slot=role.to_u64()
+    let rate=lane_slots(lane).to_i64()
+    let visit=visits[slot]*rate/2
+    let rotation=repeat[slot]*rate
+    let first=if home {ticket-visit} else {ticket}
+    let id=100000+30000*(lane/2)+(first%rotation).to_i32()
+    TripPlan{id:id,shift:(first/rotation%turns[slot]).to_i32(),role:role,
+        home:home,first:first,visit:visit,rotation:rotation}
+}
+
+@derive(Copy)
+struct FirstLight {at:i32=0,signal:i32=0}
+// Use exactly the first stop line that auto_lane encounters. This memory
+// records red time at free arrival, excluding additional queuing behind cars.
+fn first_light(path:[i32],lane:i32)->FirstLight {
+    let pace=lane_pace(lane)
+    let n=path.len()/3
+    let elapsed=0i32
+    for j in 1u64..n {
+        let k=if lane%2==0 {j-1} else {n-1-j}
+        let seconds=path_len(path,3*k)*1000.0/pace.to_f64()
+        elapsed=elapsed+std.f64.round(seconds*1000.0).to_i32()
+        let v=if lane%2==0 {k+1} else {k}
+        let flag=path[3*v+2]
+        if flag>0 {return FirstLight{at:elapsed-11800000/pace,signal:lane_signal(flag,lane)}}
+    }
+    FirstLight{}
+}
+fn driver_red(start:i64,light:FirstLight)->i32 {
+    if light.signal==0 {return 0}
+    signal_wait(start+light.at.to_i64(),light.signal)
+}
+
+@derive(Copy,Eq)
+struct CarTrip {
+    id:i32=0, paint:i32=0, prior:i32=0, wait:i32=0
+    start:i64=0, previous:i64=0, home:bool=false, hotel:bool=false, show:bool=false
+}
+// Select an entry within the first 47% of the reserved slot. A driver
+// delayed at a red starts earlier next time, never inside a neighbour's gap.
+fn driver_start(ticket:i64,lane:i32,id:i32,wait:i32)->i64 {
+    let shake=auto_seed(ticket,id)%348
+    let offset=122+shake-std.num.min(wait/210,121)
+    ticket_time(ticket,lane)+(3600000/lane_slots(lane)*offset/1000).to_i64()
+}
+// A lane may evaluate hundreds of reservations but only a handful of
+// civil hours. Keep that lookup local to this frame, indexed by UTC hour
+// so the two Pacific 1 AMs remain distinct. No solar values are sampled.
+@derive(Copy)
+struct DispatchHour {utc:i64= -1,clock:VegasTime=VegasTime{}}
+fn dispatch_clock(mut hours:[DispatchHour],ms:i64)->VegasTime {
+    if ms<=0 {return vegas_date(0)}
+    let hour=ms/3600000
+    let k=(hour%hours.len().to_i64()).to_u64()
+    if hours[k].utc!=hour {hours[k]=DispatchHour{utc:hour,clock:vegas_date(ms)}}
+    let d=hours[k].clock
+    d.minute=(ms/60000%60).to_i32()
+    d.second=(ms/1000%60).to_i32()
+    d
+}
+// Hotel and fountain requests are local estimates. Make the choice at
+// dispatch and honour it for both legs, even after the hour or date changes.
+fn driver_trip(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced:i32,mut hours:[DispatchHour])->CarTrip {
+    let plan=car_plan(ticket,lane)
+    let profile=auto_seed(5401,plan.id)
+    let out=if plan.home {opposite} else {local}
+    let back=if plan.home {local} else {opposite}
+    let flow=[75i32,64,51,41,36,43,53,72,81,77,78,82,85,86,88,92,94,98,96,92,96,99,94,87]
+    let hotels=[673i32,674,775,870,724,656,697,1011,1035,1012]
+    let near=lane<2 || lane==8 || lane==9 || lane>=12
+    let car=CarTrip{id:plan.id,paint:profile/100,home:plan.home}
+    // Bounded replay of this individual roster, including missed bookings.
+    // The previous return affects both willingness and the next departure.
+    for turn in 0i32..=plan.shift {
+        let first=plan.first-(plan.shift-turn).to_i64()*plan.rotation
+        let start=driver_start(first,lane,plan.id,car.wait)
+        let wait=driver_red(start,out)
+        let home=driver_start(first+plan.visit,lane,plan.id,wait)
+        let d=dispatch_clock(mut hours,start)
+        let h=if forced>=0 {forced} else {d.hour}
+        let hotel=near && room_phase(start,hotels[(profile%10).to_u64()],profile%21)<82000
+        let checkout=near && h>=10 && h<12 && plan.role<=1
+        let show=near && plan.role<=1 && show_age(dispatch_clock(mut hours,start-210000),start-210000)>=0
+        let request=(if hotel {10i32} else {0})+(if checkout {16i32} else {0})+(if show {14i32} else {0})
+        let break_time=if car.wait>14000 && car.prior>=2 {12i32} else {0}
+        let sample=street_demand(if plan.home {lane^1} else {lane},d,h)
+        let demand=if forced>=0 {flow[h.to_u64()]} else {(sample*9+flow[h.to_u64()])/10}
+        let interest=demand+profile%13-6+request-break_time
+        let take=auto_seed(first,plan.id+13)%100<interest
+        // A leg must not be booked on the Strip while it is diverted.
+        if (lane<2 || lane>=12) && (strip_diversion(d,plan.id) || strip_diversion(dispatch_clock(mut hours,home),plan.id)) {take=false}
+        if !take {
+            if turn==plan.shift {return CarTrip{}}
+            continue
+        }
+        if turn==plan.shift {
+            car.hotel=hotel || checkout
+            car.show=show
+            car.start=if plan.home {home} else {start}
+            if plan.home {car.previous=start;car.wait=wait;car.prior=car.prior+1}
+            return car
+        }
+        car.prior=car.prior+2
+        car.previous=home
+        car.wait=driver_red(home,back)
+    }
+    CarTrip{}
+}
+
+// Snapshot only cars on the simulated roads, including those under
+// bridges. RTC vehicles have their own trip and block identifiers.
+@derive(Copy,Eq,std.Json)
+struct TrafficHistory {
+    active:i32=0,visible:i32=0,returning:i32=0,braking:i32=0
+    strip_box:i32=0,side_box:i32=0,strip_line:i32=0,side_line:i32=0
+    hotel:i32=0,show:i32=0,delayed:i32=0,prior_trips:i32=0
+    sample_id:i32=0,sample_lane:i32=0,sample_wait:i32=0
+    sample_start:i64=0,sample_previous:i64=0
+}
+fn count_trip(mut log:TrafficHistory,car:CarTrip,braking:i32) {
+    log.active=log.active+1
+    if braking>0 {log.braking=log.braking+1}
+    if car.home {log.returning=log.returning+1}
+    if car.hotel {log.hotel=log.hotel+1}
+    if car.show {log.show=log.show+1}
+    if car.wait>0 {log.delayed=log.delayed+1}
+    log.prior_trips=log.prior_trips+car.prior
+}
+fn visible_trip(mut log:TrafficHistory,car:CarTrip,lane:i32) {
+    log.visible=log.visible+1
+    // The ID retains the side chosen for the outward journey. Prefer
+    // one visible return so its earlier leg is useful in the city log.
+    if log.sample_id==0 || (car.home && log.sample_id%2==log.sample_lane%2) {
+        log.sample_id=car.id
+        log.sample_lane=lane
+        log.sample_start=car.start
+        log.sample_previous=car.previous
+        log.sample_wait=car.wait
+    }
+}
+fn traffic_history(ms:i64)->TrafficHistory {
+    let t=vegas_date(ms)
+    let empty=[Coach{};1]
+    let probe=Vec.filled(0,0u32)
+    let log=TrafficHistory{}
+    drive_routes(mut probe,ms,t.daylight,t.hour,empty,0,party_closure(t),mut log)
+    log
+}
+
+// A reservation is fixed at dispatch. The minute-by-minute roster is
+// expensive to reconstruct 60 times a second. Keep both accepted and
+// skipped bookings in a bounded ring per lane. Signal phases, preceding
+// cars, brake inputs and current positions are still evaluated every tick.
+// Empty storage is the uncached reference path for history and checks.
+@derive(Copy)
+struct Reservation { ticket:i64= -1, trip:CarTrip=CarTrip{} }
+fn booking(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced:i32,mut hours:[DispatchHour],mut rows:[Reservation])->CarTrip {
+    if rows.len()!=14*192 || forced!= -1 || ticket<0 {
+        return driver_trip(ticket,lane,local,opposite,forced,mut hours)
+    }
+    let k=lane.to_u64()*192+(ticket%192).to_u64()
+    if rows[k].ticket!=ticket {
+        rows[k]=Reservation{ticket:ticket,trip:driver_trip(ticket,lane,local,opposite,forced,mut hours)}
+    }
+    rows[k].trip
+}

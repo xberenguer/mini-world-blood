@@ -1,0 +1,203 @@
+namespace projector
+
+// One fixed public NOAA station. No coordinates or user state in the request.
+// Multi performs a little work per paint. The backing array lives in run_city.
+extern service Weather {
+    fn easy()->u64 = "curl_easy_init"
+    fn clean(h:u64) = "curl_easy_cleanup"
+    fn option(h:u64,key:i32,n:u64)->i32 = "curl_easy_setopt"
+    fn text(h:u64,key:i32,@ptr bytes:[u8])->i32 = "curl_easy_setopt"
+    fn group()->u64 = "curl_multi_init"
+    fn destroy(g:u64)->i32 = "curl_multi_cleanup"
+    fn add(g:u64,h:u64)->i32 = "curl_multi_add_handle"
+    fn remove(g:u64,h:u64)->i32 = "curl_multi_remove_handle"
+    fn poll(g:u64,@ptr mut count:[i32])->i32 = "curl_multi_perform"
+    fn memory(@ptr mut buf:[u8],size:u64,mode:std.ffi.CStr)->u64 = "fmemopen"
+    fn flush(f:u64)->i32 = "fflush"
+    fn size(f:u64)->i64 = "ftell"
+    fn close(f:u64)->i32 = "fclose"
+    fn json(@ptr s:[u8])->u64 = "json_tokener_parse"
+    fn free(v:u64)->i32 = "json_object_put"
+    fn kind(v:u64)->i32 = "json_object_get_type"
+    fn field(v:u64,name:std.ffi.CStr)->u64 = "json_object_object_get"
+    fn count(v:u64)->u64 = "json_object_array_length"
+    fn at(v:u64,i:u64)->u64 = "json_object_array_get_idx"
+    fn strval(v:u64)->std.ffi.CStr = "json_object_get_string"
+    fn num(v:u64)->i64 = "json_object_get_int64"
+}
+@derive(Copy,Eq)
+struct Conditions {
+    at:i64=0, direction:i32=0, speed:i32=0, clouds:i32=0,
+    rain:bool=false, storm:bool=false,
+    interpolated:bool=false, east:i32=0, south:i32=0, cover:i32=0, wet:i32=0, storm_light:i32=0
+}
+struct Fetch {
+    easy:u64=0, group:u64=0, file:u64=0, due:i64=0, end:i64=0
+}
+fn stop_weather(mut req:Fetch) needs {Weather} {
+    if req.group!=0 {
+        if req.easy!=0 {let _=Weather.remove(req.group,req.easy)}
+        let _=Weather.destroy(req.group)
+        req.group=0
+    }
+    if req.easy!=0 {Weather.clean(req.easy);req.easy=0}
+    if req.file!=0 {let _=Weather.close(req.file);req.file=0}
+}
+fn start_weather(mut req:Fetch,mut data:[u8])->bool needs {Weather} {
+    req.file=Weather.memory(mut data,data.len(),c"w")
+    let h=Weather.easy()
+    req.easy=h
+    req.group=Weather.group()
+    if h==0 || req.group==0 || req.file==0 {return false}
+    if Weather.text(h,10002,b"https://aviationweather.gov/api/data/metar?ids=KLAS&format=json\0")!=0 {return false}
+    if Weather.text(h,10018,b"LasVegasClock/1.0 (local private artwork)\0")!=0 {return false}
+    if Weather.option(h,10001,req.file)!=0 || Weather.option(h,114,16383)!=0 {return false}
+    if Weather.option(h,99,1)!=0 || Weather.option(h,45,1)!=0 {return false}
+    if Weather.option(h,155,7500)!=0 || Weather.option(h,156,4000)!=0 {return false}
+    Weather.add(req.group,h)==0
+}
+fn report_text(obj:u64,key:std.ffi.CStr)->str needs {Weather} {
+    let item=Weather.field(obj,key)
+    if item==0 || Weather.kind(item)!=6 {return ""}
+    Weather.strval(item).to_str() ?? ""
+}
+fn parse_sky(raw:str,now:i64)->Conditions needs {Weather} {
+    let none=Conditions{}
+    if raw.len()<10 || raw.len()>16383 || raw.contains("\0") {return none}
+    let data=std.bytes.of_str(raw)
+    data.push(0)
+    let root=Weather.json(data)
+    if root==0 {return none}
+    defer Weather.free(root)
+    if Weather.kind(root)!=5 || Weather.count(root)<1 {return none}
+    let obj=Weather.at(root,0)
+    if obj==0 || Weather.kind(obj)!=4 || report_text(obj,c"icaoId")!="KLAS" {return none}
+    let epoch=Weather.num(Weather.field(obj,c"obsTime"))
+    if epoch>now/1000+30 || epoch<now/1000-5400 || epoch<=0 {return none}
+    let knots=Weather.num(Weather.field(obj,c"wspd"))
+    let dir=Weather.num(Weather.field(obj,c"wdir"))
+    if knots<0 || knots>180 || dir<0 || dir>360 {return none}
+    let wind=if dir>0 {std.num.min(32i32,knots.to_i32())} else {0i32}
+    let wx=report_text(obj,c"wxString")
+    let sky=report_text(obj,c"cover")
+    let cover=match sky {"OVC"=>8i32,"BKN"=>6,"SCT"=>4,"FEW"=>2,_=>0}
+    Conditions{at:epoch*1000,direction:dir.to_i32(),speed:wind,clouds:cover,
+        rain:wx.contains("RA") || wx.contains("DZ"),storm:wx.contains("TS")}
+}
+fn weather_tick(mut req:Fetch,mut data:[u8],mut sky:Conditions,ms:i64) needs {Weather,std.sys.Stdio} {
+    if sky.at!=0 && (ms-sky.at>5400000 || ms<sky.at-30000) {sky=Conditions{}}
+    if req.group==0 {
+        if ms<req.due && req.due-ms<=1800000 {return}
+        // A network miss at login used to suppress weather for 30 minutes.
+        // Keep the most recent good report. Retry a miss after two minutes.
+        req.due=ms+120000
+        req.end=ms+9000
+        if !start_weather(mut req,mut data) {stop_weather(mut req);return}
+    }
+    let active=[1i32;1]
+    if ms>=req.end || Weather.poll(req.group,mut active)!=0 {stop_weather(mut req);return}
+    if active[0]!=0 {return}
+    let success=Weather.flush(req.file)==0
+    let n=Weather.size(req.file)
+    stop_weather(mut req)
+    if success && n>0 && n<16384 {
+        let sample=parse_sky(std.text.from_utf8_slice(data[..n.to_u64()]) ?? "",ms)
+        if sample.at>0 {req.due=ms+1800000}
+        if sample.at>sky.at {
+            sky=sample
+            std.sys.Stdio.eprintln("NOAA KLAS ${sky.at/1000} · wind from ${sky.direction} degrees ${sky.speed} kt · cover ${sky.clouds}/8 · rain ${sky.rain} · thunder ${sky.storm}")
+        }
+    }
+}
+
+test "Weather expires, requires the actual airport and distinguishes dry reports from rain" {
+    provide {Weather} {
+        let line=r#"[{"icaoId":"KLAS","obsTime":1798354560,"wdir":240,"wspd":4,"cover":"BKN","wxString":"-TSRA"}]"#
+        let now=1798354600000i64
+        let sky=parse_sky(line,now)
+        assert sky.speed==4 && sky.direction==240 && sky.rain && sky.storm && sky.clouds==6
+        assert parse_sky(line,now+5500000).at==0 && parse_sky(line,now-80000).at==0
+        assert parse_sky(line.replace("KLAS","XXXX"),now).at==0
+        assert !parse_sky(line.replace("-TSRA","BR"),now).rain
+        assert parse_sky("[]",now).at==0
+    }
+}
+
+fn conditions_light(t:VegasTime,sky:Conditions)->i32 {
+    let cover=if sky.interpolated {sky.cover} else {sky.clouds*256}
+    t.sunlight-t.sunlight*cover/(56*256)
+}
+fn breeze(sky:Conditions)->(i32,i32) {
+    if sky.interpolated {return (sky.east,sky.south)}
+    if sky.at==0 || sky.speed==0 {return (0,0)}
+    let a=sky.direction.to_f64()*std.f64.PI/180.0
+    let wind=std.num.min(18,sky.speed).to_f64()*90.0
+    ((wind*(std.f64.cos(a)-std.f64.sin(a))).to_i32(),
+     (wind*(std.f64.cos(a)+std.f64.sin(a))*0.69).to_i32())
+}
+fn settled(sky:Conditions)->Conditions {
+    let v=breeze(sky)
+    Conditions{at:sky.at,interpolated:true,east:v.0,south:v.1,cover:sky.clouds*256,
+        wet:if sky.rain {256} else {0},storm_light:if sky.storm {256} else {0}}
+}
+fn blend_value(a:i32,b:i32,k:i32)->i32 {(a*(30000-k)+b*k)/30000}
+fn soften(from:Conditions,to:Conditions,age:i64)->Conditions {
+    let fresh=settled(to)
+    let k=std.num.clamp(age,0i64,30000i64).to_i32()
+    Conditions{at:to.at,interpolated:true,east:blend_value(from.east,fresh.east,k),
+        south:blend_value(from.south,fresh.south,k),cover:blend_value(from.cover,fresh.cover,k),
+        wet:blend_value(from.wet,fresh.wet,k),storm_light:blend_value(from.storm_light,fresh.storm_light,k)}
+}
+fn rain_light(mut out:[u32],sky:Conditions,ms:i64) {
+    let wet=if sky.interpolated {sky.wet} else if sky.rain {256} else {0}
+    let thunder=if sky.interpolated {sky.storm_light} else if sky.storm {256} else {0}
+    if wet>0 {
+        let drift=breeze(sky).0.to_f64()/8500.0
+        for i in 0i32..1200 {
+            let r=auto_seed(2088,i)
+            let rate=(305+r%426).to_i64()
+            let phase=(ms*rate+r.to_i64()*83)%848000
+            let y=phase.to_f64()/1000.0-8.0
+            if y<1.0 || y>825.0 {continue}
+            let x=(r*13%1270).to_f64()+drift*(y-416.0)
+            if x<3.0 || x>1274.0 {continue}
+            for j in 0i32..5 {
+                jet_ink(mut out,x+drift*j.to_f64(),y+j.to_f64(),0xa4cbe5,(14+8*j)*wet/256)
+            }
+        }
+    }
+    if thunder>0 {
+        // Very occasional diffuse, low intensity cloud illumination.
+        let offset=(ms%157000).to_i32()-auto_seed(ms/157000,3)%151000
+        if offset>=0 && offset<920 {
+            let power=(920-offset)*std.num.min(240,offset)/12500*thunder/256
+            for i in 0u64..out.len() {out[i]=plus_light(out[i],0xa1abdd,power)}
+        }
+    }
+}
+
+test "Airport wind shifts the jet mist and a dry night adds no weather graphics" {
+    let buf=Vec.filled(1280*832,0u32)
+    let sky=Conditions{at:1,direction:240,speed:4,clouds:6}
+    rain_light(mut buf,sky,84542)
+    for c in buf {assert c==0}
+    let calm=Vec.filled(1280*832,0u32)
+    jets(mut buf,82000,0,sky)
+    jets(mut calm,82000,0,Conditions{at:1})
+    let diff=0i32
+    for i in 0u64..buf.len() {if buf[i]!=calm[i] {diff=diff+1}}
+    assert diff>0
+}
+
+test "New reports turn the projected wind smoothly and ease into rain" {
+    let a=settled(Conditions{at:1,direction:90,speed:12})
+    let b=Conditions{at:2,direction:270,speed:12,clouds:8,rain:true}
+    let mid=soften(a,b,15000)
+    assert mid.east==0 && mid.wet==128 && mid.cover==1024
+    assert soften(a,b,31000)==settled(b)
+    let buf=Vec.filled(1280*832,0u32)
+    rain_light(mut buf,mid,12000)
+    let lit=0i32
+    for c in buf {if c>0 {lit=lit+1}}
+    assert lit>2000
+}

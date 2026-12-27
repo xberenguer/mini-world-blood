@@ -1,0 +1,256 @@
+namespace projector
+
+// Bounded protobuf reader for GTFS Realtime 2.0. Wire tags include the
+// low three type bits. Never allocate or seek outside the current message.
+@derive(Copy)
+struct RtField {tag:u64=0,n:u64=0,a:u64=0,b:u64=0}
+fn rt_number(data:[u8],mut p:u64)->u64 {
+    let v=0u64
+    for shift in 0u64..10 {
+        if p>=data.len() || (shift==9 && data[p]>1) {p=data.len()+1;return 0}
+        let b=data[p].to_u64()
+        p=p+1
+        v=v|((b&127)<<(shift*7))
+        if b<128 {return v}
+    }
+    p=data.len()+1
+    0
+}
+fn rt_next(data:[u8],mut p:u64)->RtField {
+    let tag=rt_number(data,mut p)
+    if tag<8 || tag>4294967295 || p>data.len() {return RtField{}}
+    let wire=tag&7
+    if wire==0 {
+        let n=rt_number(data,mut p)
+        if p>data.len() {return RtField{}}
+        return RtField{tag:tag,n:n}
+    }
+    if wire!=1 && wire!=2 && wire!=5 {return RtField{}}
+    let size=if wire==2 {rt_number(data,mut p)} else if wire==1 {8u64} else {4}
+    if p>data.len() || size>data.len()-p {return RtField{}}
+    let a=p
+    p=p+size
+    RtField{tag:tag,a:a,b:p}
+}
+fn rt_pick(data:[u8],tag:u64)->RtField {
+    let found=RtField{}
+    let p=0u64
+    while p<data.len() {
+        let item=rt_next(data,mut p)
+        if item.tag==0 {return RtField{}}
+        if item.tag==tag {
+            if found.tag!=0 {return RtField{}}
+            found=item
+        }
+    }
+    found
+}
+fn rt_digits(bytes:[u8])->i32 {
+    if bytes.len()==0 || bytes.len()>9 {return -1}
+    let n=0i32
+    for byte in bytes {
+        if byte<48 || byte>57 {return -1}
+        n=n*10+byte.to_i32()-48
+    }
+    n
+}
+fn rt_ms(seconds:u64)->i64 {
+    if seconds<1577836800 || seconds>4102444800 {return 0}
+    seconds.to_i64()*1000
+}
+fn rt_fresh(stamp:i64,now:i64)->bool {
+    stamp>0 && now>=stamp-5000 && now<=stamp+90000
+}
+fn rt_header(raw:[u8],now:i64)->i64 {
+    if raw.len()>2097152 {return 0}
+    let head=rt_pick(raw,10)
+    let data=raw[head.a..head.b]
+    let stamp=0i64
+    let version=false
+    let mode=false
+    let p=0u64
+    while p<data.len() {
+        let f=rt_next(data,mut p)
+        if f.tag==0 {return 0}
+        if f.tag==10 {
+            if version || f.b-f.a!=3 || data[f.a]!=50 || data[f.a+1]!=46 || data[f.a+2]!=48 {return 0}
+            version=true
+        } else if f.tag==16 {
+            if mode || f.n!=0 {return 0}
+            mode=true
+        } else if f.tag==24 {
+            if stamp!=0 || rt_ms(f.n)==0 {return 0}
+            stamp=rt_ms(f.n)
+        } else if f.tag<32 {return 0}
+    }
+    if version && rt_fresh(stamp,now) {stamp} else {0}
+}
+
+@derive(Copy)
+struct DeuceFeed {stamp:i64=0,count:i32=0}
+@derive(Copy)
+struct DeuceTrip {
+    id:i32=0,block:i32=0,sb:bool=false,stamp:i64=0,origin:i64=0
+    at:[i64;8]=[0i64;8],leave:[i64;8]=[0i64;8]
+}
+fn rt_trip(descriptor:[u8],stamp:i64,rtc:Timetable)->DeuceTrip {
+    let id=rt_pick(descriptor,10)
+    let route=rt_pick(descriptor,42)
+    let dir=rt_pick(descriptor,48)
+    let date=rt_pick(descriptor,26)
+    let trip=rt_digits(descriptor[id.a..id.b])
+    if trip<=0 || (route.tag!=0 && rt_digits(descriptor[route.a..route.b])!=4778) {return DeuceTrip{}}
+    if rt_pick(descriptor,32).n!=0 || dir.n>1 {return DeuceTrip{}}
+    let when=rt_digits(descriptor[date.a..date.b])
+    for k in 0u64..rtc.times.len()/12 {
+        let i=k*12
+        if rtc.times[i+2]!=trip {continue}
+        if dir.tag!=0 && dir.n.to_i32()!=rtc.times[i+1] {return DeuceTrip{}}
+        // Same noon-minus-twelve-hours service day as rtc_active. Include
+        // yesterday's 24:xx–27:xx runs and require the correct service.
+        let d=vegas_date(stamp)
+        let midnight=stamp-minute_ms(d,stamp)
+        for day in 0i64..2 {
+            let noon=vegas_date(midnight+43200000-day*86400000)
+            if date.tag!=0 && when!=noon.year*10000+noon.month*100+noon.day {continue}
+            if rtc_calendar(rtc.calendar,noon)!=rtc.times[i] {continue}
+            let origin=midnight-day*86400000+(d.offset-noon.offset).to_i64()*60000
+            let elapsed=(stamp-origin)/1000
+            if elapsed<rtc.times[i+4].to_i64()-5400 || elapsed>rtc.times[i+11].to_i64()+5400 {continue}
+            let tripdata=DeuceTrip{id:trip,block:rtc.times[i+3],sb:rtc.times[i+1]==1,stamp:stamp,origin:origin}
+            for j in 0u64..8 {tripdata.at[j]=origin+rtc.times[i+4+j].to_i64()*1000}
+            return tripdata
+        }
+        break
+    }
+    DeuceTrip{}
+}
+fn rt_stop(sb:bool,stop:[u8])->i32 {
+    let north=[1371i32,5485,1366,1332,1356,1377,1353,1395]
+    let south=[1360i32,1354,1403,1376,1339,3590,1378,1351]
+    let name=rt_pick(stop,34)
+    let id=rt_digits(stop[name.a..name.b])
+    let sequence=rt_pick(stop,8)
+    for j in 0u64..8 {
+        let seq=if sb {12+j} else {6+j}
+        if sequence.tag!=0 && sequence.n!=seq {continue}
+        if name.tag!=0 && id!=if sb {south[j]} else {north[j]} {continue}
+        if name.tag!=0 || sequence.tag!=0 {return j.to_i32()}
+    }
+    -1
+}
+fn rt_event(stop:[u8],tag:u64)->i64 {
+    let event=rt_pick(stop,tag)
+    rt_ms(rt_pick(stop[event.a..event.b],16).n)
+}
+fn rt_update(data:[u8],now:i64,header:i64,rtc:Timetable)->DeuceTrip {
+    let stamp=rt_ms(rt_pick(data,32).n)
+    if !rt_fresh(stamp,now) || stamp>header+5000 {return DeuceTrip{}}
+    let desc=rt_pick(data,10)
+    let trip=rt_trip(data[desc.a..desc.b],stamp,rtc)
+    if trip.id==0 {return trip}
+    let scheduled=trip.at
+    trip.at=[0i64;8]
+    let p=0u64
+    let first=8u64
+    let previous=0i64
+    while p<data.len() {
+        let item=rt_next(data,mut p)
+        if item.tag==0 {return DeuceTrip{}}
+        if item.tag!=18 {continue}
+        let stop=data[item.a..item.b]
+        let index=rt_stop(trip.sb,stop)
+        if index<0 {continue}
+        let j=index.to_u64()
+        if trip.at[j]!=0 {return DeuceTrip{}}
+        let relation=rt_pick(stop,40).n
+        if relation==1 {trip.at[j]= -1;continue}
+        if relation!=0 {trip.at[j]= -2;continue}
+        let a=rt_event(stop,18)
+        let b=rt_event(stop,26)
+        if a==0 {trip.at[j]= -2;continue}
+        if a<=previous || std.i64.abs(a-scheduled[j])>5400000 || (b!=0 && (b<a || b-a>900000)) {return DeuceTrip{}}
+        trip.at[j]=a
+        trip.leave[j]=b
+        first=std.num.min(first,j)
+        previous=std.num.max(a,b)
+    }
+    if first>=8 {return DeuceTrip{}}
+    // RTC often drops the last stop from its update. Only reconstruct the
+    // immediately preceding served stop, using the next arrival's delay.
+    if trip.at[first]>stamp && first>0 {
+        let prev=first-1
+        while prev>0 && trip.at[prev]== -1 {prev=prev-1}
+        if trip.at[prev]==0 {trip.at[prev]=trip.at[first]-scheduled[first]+scheduled[prev]}
+    }
+    trip
+}
+// Called once per completed HTTP response. Only timed regular Deuce trips
+// from the matching local timetable can replace estimated movements.
+fn deuce_load(mut updates:[DeuceTrip],raw:[u8],now:i64,rtc:Timetable)->DeuceFeed {
+    let stamp=rt_header(raw,now)
+    if stamp==0 {return DeuceFeed{}}
+    let count=0u64
+    let p=0u64
+    while p<raw.len() {
+        let top=rt_next(raw,mut p)
+        if top.tag==0 {return DeuceFeed{}}
+        if top.tag!=18 {continue}
+        let entity=raw[top.a..top.b]
+        if rt_pick(entity,16).n!=0 {continue}
+        let item=rt_pick(entity,26)
+        if item.tag==0 {continue}
+        let trip=rt_update(entity[item.a..item.b],now,stamp,rtc)
+        if trip.id==0 {continue}
+        let at=count
+        for i in 0u64..count {if updates[i].id==trip.id {at=i;break}}
+        if at<count && trip.stamp<=updates[at].stamp {continue}
+        if at>=updates.len() {return DeuceFeed{}}
+        updates[at]=trip
+        if at==count {count=count+1}
+    }
+    DeuceFeed{stamp:stamp,count:count.to_i32()}
+}
+fn predict_trip(trip:DeuceTrip,now:i64)->Coach {
+    if !rt_fresh(trip.stamp,now) {return Coach{}}
+    let bus=Coach{trip:trip.id,block:trip.block,sb:trip.sb}
+    for j in 0u64..7 {
+        let t=trip.at[j]
+        if t<=0 || t>now {continue}
+        let k=j+1
+        while k<8 && trip.at[k]== -1 {k=k+1}
+        if k==8 || trip.at[k]<=now {continue}
+        let duration=trip.at[k]-t
+        if duration<20000 || duration>1800000 {return Coach{}}
+        let a=coach_stop_y(trip.sb,j)
+        let b=coach_stop_y(trip.sb,k)
+        let leg=[StopLine{};8]
+        let stay=if trip.leave[j]>0 {(trip.leave[j]-t).to_i32()} else {12000+auto_seed(trip.id.to_i64(),j.to_i32())%6001}
+        let n=coach_span(mut leg,trip.sb,a,b,t,0,duration.to_i32(),stay)
+        // Only assumed dwell can be shortened. An explicit departure or
+        // a span with no legal release must leave the scheduled trip intact.
+        if n==0 || (trip.leave[j]>0 && leg[0].depart!=stay) {return Coach{}}
+        coach_position(mut bus,leg,n,(now-t).to_i32())
+        bus.index=j.to_i32()
+        bus.entry=service_fade(now,true)
+        if trip.at[0]>0 {bus.entry=std.num.min(bus.entry,((now-trip.at[0])/6).to_i32())}
+        return bus
+    }
+    Coach{}
+}
+// Cheap per-frame estimate based on current arrival predictions, not GPS.
+fn deuce_predictions(mut result:[Coach],updates:[DeuceTrip],feed:DeuceFeed,now:i64)->i32 {
+    if !rt_fresh(feed.stamp,now) || feed.count<0 || feed.count.to_u64()>updates.len() {return -1}
+    if diverted(vegas_date(now)) {return 0}
+    let used=0u64
+    for k in 0u64..feed.count.to_u64() {
+        let bus=predict_trip(updates[k],now)
+        if bus.trip==0 || bus.y<9000 || bus.y>783000 {continue}
+        let conflict=false
+        for i in 0u64..used {if result[i].block==bus.block {conflict=true}}
+        if conflict || used>=result.len() {continue}
+        result[used]=bus
+        used=used+1
+    }
+    used.to_i32()
+}

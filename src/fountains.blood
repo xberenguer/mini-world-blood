@@ -1,0 +1,293 @@
+namespace projector
+
+// Bellagio at the angle of strip.png. The submerged pipe enters at the
+// narrow north tip, bends round two rings and follows the southern shore.
+// Only the jets’ reflections are clipped to the water. Spray can
+// be silhouetted against the far shore.
+fn show_water(x:i32,y:i32)->bool {
+    if y<526 || y>592 {return false}
+    let west=if y<540 {818i32} else if y<546 {815} else if y<564 {812} else if y<580 {813+(y-564)*3/2} else {837+2*(y-580)}
+    let east=if y<582 {818+(y-523)*5/4} else if y<588 {893} else {892-3*(y-588)}
+    x>=west && x<=east
+}
+fn jet_glimmer(mut buf:[u32],x:i32,y:i32,hue:u32,power:i32) {
+    if power<=0 || !show_water(x,y) {return}
+    let k=(1280*y+x).to_u64()
+    buf[k]=plus_light(buf[k],hue,power)
+}
+
+// Reconstruct a soft core between pixels. The falloff lets individual
+// droplets travel through a glyph instead of snapping between glyphs.
+fn jet_ink(mut buf:[u32],x:f64,y:f64,hue:u32,alpha:i32) {
+    let ix=x.to_i32()
+    let iy=y.to_i32()
+    let fx=((x-ix.to_f64())*256.0).to_i32()
+    let fy=((y-iy.to_f64())*256.0).to_i32()
+    for j in 0i32..2 {
+        let a=if j==0 {256-fy} else {fy}
+        for i in 0i32..2 {
+            let b=if i==0 {256-fx} else {fx}
+            let power=std.num.min(256,(a*b*alpha)>>16)
+            if power<1 {continue}
+            let k=((iy+j)*1280+ix+i).to_u64()
+            buf[k]=twilight(hue,buf[k],power.to_u32())
+        }
+    }
+}
+
+// Break up a vertical reflection without snapping it across the waterline.
+fn jet_mirror(mut buf:[u32],x:f64,y:f64,c:u32,p:i32) {
+    if p<1 {return}
+    let i=x.to_i32()
+    let j=y.to_i32()
+    let u=((x-i.to_f64())*256.0).to_i32()
+    let v=((y-j.to_f64())*256.0).to_i32()
+    jet_glimmer(mut buf,i,j,c,((256-u)*(256-v)*p)>>16)
+    jet_glimmer(mut buf,i+1,j,c,(u*(256-v)*p)>>16)
+    jet_glimmer(mut buf,i,j+1,c,((256-u)*v*p)>>16)
+    jet_glimmer(mut buf,i+1,j+1,c,(u*v*p)>>16)
+}
+// Original silent choreography. Five running orders advance on both the
+// 15 and 30 minute schedules. Pick once by start time, including at midnight.
+// At this scale one stream represents a bank of adjacent real nozzles.
+fn bellagio_order(start:i64)->i32 {
+    ((start/900000%5+5)%5).to_i32()
+}
+fn jet_scene(birth:i32,order:i32)->i32 {
+    // Sweep, crowns, crossing fans, echoes, double curtain, then the finale.
+    let sections=[0i32,1,3,2,4,0,3]
+    if birth>=175000 {return 5}
+    (sections[(birth/25000).to_u64()]+order)%5
+}
+
+// A short vertical shot. Water from the first pressure front reaches the
+// full height. The tail follows at falling pressure and fills in the column.
+// With h = v*t - 1.09*t², speeds 5.36, 7.26 and 10.5 give 120:220:460 ft.
+fn jet_burst(t:i32,speed:f64)->f64 {
+    if t<0 || t>=2400 {return 0.0}
+    if t<720 {return speed}
+    speed*(2400-t).to_f64()/1680.0
+}
+fn jet_shooter(id:i32,t:i32,scene:i32,order:i32)->f64 {
+    // 48–50 are the three hubs. Other upright shooters share the main
+    // pipe with the swivelling banks, but never inherit their direction.
+    let center=id==48
+    let side=id==49 || id==50
+    let lag=if order%2==0 {id} else {19-id}
+    if scene==5 {
+        if center {return std.f64.max(jet_burst(t-5300,7.26),jet_burst(t-23700+order*320,10.5))}
+        if side {return std.f64.max(jet_burst(t-11500,7.26),jet_burst(t-23800+order*650,7.26))}
+        let delay=if order==0 {std.i32.abs(19-2*id)*320} else if order==1 {id*340}
+            else if order==2 {(19-id)*340} else if order==3 {std.i32.abs(19-2*id)*235}
+            else {(19-std.i32.abs(19-2*id))*310}
+        return std.f64.max(jet_burst(t-1300-delay,5.36),
+            std.f64.max(jet_burst(t-11100-delay,7.26),jet_burst(t-23000+order*370,7.26)))
+    }
+    if center {
+        let at=match scene {0=>10000i32,1=>15800,2=>5500,3=>13200,_=>3400}
+        return jet_burst(t-at,if scene==1 {10.5} else {7.26})
+    }
+    if side {
+        let end=if id==49 {0i32} else {1}
+        if scene==3 {return std.f64.max(jet_burst(t-2400-end*5100,7.26),jet_burst(t-18600,5.36))}
+        if scene==2 || scene==4 {return jet_burst(t-13500,7.26)}
+        return jet_burst(t-4500-end*2800,5.36)
+    }
+    let from_end=std.i32.abs(2*id-19)
+    if scene==0 {return jet_burst(t-3100-lag*820,5.36)}
+    if scene==1 {return jet_burst(t-16600-from_end*250,5.36)}
+    if scene==2 {return jet_burst(t-9500+from_end*330,7.26)}
+    if scene==3 {
+        if id%4!=0 {return 0.0}
+        return jet_burst(t-15600-lag*270,7.26)
+    }
+    std.f64.max(jet_burst(t-5000-from_end*210,5.36),jet_burst(t-18200+from_end*210,7.26))
+}
+
+// Lower Oarsmen swivel in opposed pairs and counter-rotating circles.
+// The vertical component never exceeds the projected 77 ft class.
+fn jet_oar(id:i32,t:i32,scene:i32,angle:f64,order:i32)->(f64,f64) {
+    let line=id<20
+    let inner=id>=32 && id<38
+    let sense=if order%2==0 {1.0} else {-1.0}
+    let q=if line {(id.to_f64()-9.5)*0.10526} else {angle}
+    let sec=t.to_f64()/1000.0
+    let end=if scene==5 {29.7} else {25.0}
+    let edge=std.f64.min(1.0,std.f64.min(sec*1.2,(end-sec)*0.84))
+    let speed=0.0
+    let tilt=0.0
+    if scene==0 {
+        let sweep=if line {q*3.9} else {q}
+        let wave=std.f64.sin(sec*1.08-sweep*sense)
+        speed=2.4+1.9*wave
+        tilt=1.32*wave
+    } else if scene==1 {
+        let phase=if inner {-q} else {q}
+        speed=if line {1.25+1.65*std.f64.cos(sec+q*4.5)} else {3.1+1.2*std.f64.sin(sec*1.7+phase)}
+        tilt=if inner {-1.08} else {1.2*std.f64.sin(sec*0.84+phase)}
+    } else if scene==2 {
+        let turn=std.f64.cos(0.88*sec-1.8*std.f64.abs(q))
+        speed=if line {4.3-0.95*turn*turn} else {2.3+1.6*turn}
+        tilt=1.85*turn
+    } else if scene==3 {
+        let side=if line {q} else if id<38 {0.0} else if id<43 {-1.0} else {1.0}
+        let wave=std.f64.cos(sec*0.69-side*sense*2.5)
+        speed=1.6+2.7*wave
+        tilt= -side*1.48
+    } else {
+        let sign=if id%2==0 {1.0} else {-1.0}
+        let wave=std.f64.sin(sec*1.43+sign*1.04+q)
+        speed=if scene==5 {3.9+0.4*wave} else {3.3+wave}
+        tilt=if scene==5 {wave*(29.7-sec)*0.047} else {1.2*wave}
+    }
+    if !line && scene!=5 {
+        let weave=std.f64.cos(sec*1.25+(if inner {-q} else {q}))
+        if id<38 {speed=speed*(0.7+0.3*weave)}
+        else {speed=speed*(0.8+0.2*weave)}
+    }
+    (speed*edge,tilt)
+}
+
+// Reconstruct the flight from exact, staggered birth times. A cue can
+// change the next launch, never a particle already travelling through air.
+fn jet_stream(mut buf:[u32],x:i32,y:i32,id:i32,angle:f64,upright:bool,now:i32,
+        order:i32,light:i32,wind_x:f64,wind_y:f64,pan:i32) {
+    let hue=twilight(0xcbf4ff,0xffe9c1,light.to_u32())
+    let foam=twilight(0xffffff,hue,152)
+    let mist=twilight(0xb1e5ff,hue,154)
+    let sign=if id%2==0 {1.0} else {-1.0}
+    let east=if id<20 {sign*(if id<4 {0.46} else if id<11 {0.92} else {0.55})} else {std.f64.cos(angle)}
+    let south=if id<20 {-sign*(if id<11 {0.27} else {0.58})} else {std.f64.sin(angle)*0.72}
+    let step=if upright {64i32} else {109}
+    let offset=(now+id*73)%step
+    let count=if !upright {41i32} else if id==48 {168} else {116}
+    let wet=0i32
+    let haze=0i32
+    for j in 0i32..count {
+        let elapsed=offset+step*j
+        let birth=now-elapsed
+        if birth<0 {break}
+        if birth>=204700 {continue}
+        let scene=jet_scene(birth,order)
+        let t=if scene==5 {birth-175000} else {birth%25000}
+        let v=0.0
+        let tilt=0.0
+        let opening=birth<50000
+        if opening {
+            let launch=opening_vector(birth,id,angle,upright)
+            v=launch.0
+            tilt=launch.1
+        } else if upright {
+            v=jet_shooter(id,t,scene,order)
+        } else {
+            let launch=jet_oar(id,t,scene,angle,order)
+            v=launch.0
+            tilt=launch.1
+        }
+        let age=elapsed.to_f64()/1090.0
+        let height=projected_jet(v,age)
+        if v<0.65 || height<=0.0 {continue}
+        let fraction=age*1.09/v
+        let k=birth/step+id*133
+        let rnd=(k*7919+(k%71)*813+(k%103)*377)%997
+        let sideways=(rnd-498).to_f64()/498.0
+        let fan=fraction*fraction
+        let row=opening && id<20
+        let u=if row {0.72} else {east}
+        let w=if row {0.48} else {south}
+        let spread=if opening {1.32} else {2.66}
+        let hub=if row && !upright {opening_origin(id)} else {(x.to_f64(),y.to_f64())}
+        let xx=hub.0+age*tilt*u+wind_x*age*age+sideways*(0.08+fan*spread)
+        let yy=hub.1+age*tilt*w+wind_y*age*age
+        let tip=yy-height
+        // Fade in at the nozzle, diffuse on descent and disappear at impact.
+        let opacity=std.f64.min(1.0,age*4.6)*std.f64.min(1.0,(1.0-fraction)*7.0)
+        let power=if opening {if upright {211.0} else if row {241.0} else {162.0}} else if upright {359.0} else if id>=20 {118.0} else {161.0}
+        let alpha=(power*(1.0-0.64*fraction)*opacity).to_i32()
+        if !show_water(xx.to_i32(),yy.to_i32()) && fraction>0.65 {
+            alpha=(alpha.to_f64()*std.f64.max(0.0,(0.9-fraction)*4.0)).to_i32()
+        }
+        if alpha<1 {continue}
+        let c=twilight(mist,foam,std.num.clamp(((fraction-0.34)*988.0).to_i32(),0,256).to_u32())
+        if buf.len()==2560*1664 {
+            // A soft stroke of white ink like the dot of the walking i.
+            // Use the same water parcel as the normal glyph pass.
+            let weight=if upright {148} else if opening {194} else {135}
+            let edge=std.num.min(220,alpha*weight/190)
+            plume_dot(mut buf,xx*2.0+0.5-pan.to_f64(),tip*2.0+0.5,c,edge)
+            continue
+        }
+        jet_ink(mut buf,xx,tip,c,if opening {alpha*5/8} else {alpha*4/5})
+        if !opening && (upright || id<20) {
+            let edge=if upright {alpha/2} else {(alpha.to_f64()*std.f64.min(0.5,std.f64.max(0.0,(0.45-fraction)*2.5))).to_i32()}
+            jet_ink(mut buf,xx+0.92,tip,foam,edge)
+            jet_ink(mut buf,xx-0.92,tip,hue,edge)
+        }
+        if k%3==0 && upright && !opening {
+            moving_spot(mut buf,xx,tip,4,hue,alpha/10)
+        }
+        let shine=(if opening {34-light/10} else if upright {80-light/6} else {48-light/10})*(1000-rnd)/1000
+        jet_mirror(mut buf,xx+sideways*2.1,yy+height*0.58,hue,shine*alpha/256)
+        wet=std.num.max(wet,(v*std.f64.max(0.0,1.0-1.84*fraction)*alpha.to_f64()/17.0).to_i32())
+        haze=std.num.max(haze,(v*fan*alpha.to_f64()/18.0).to_i32())
+    }
+    if wet>0 {
+        light_spot(mut buf,x,y,if upright {6} else {4},hue,wet*(310-light/2)/256)
+    }
+    if haze>0 {
+        moving_spot(mut buf,x.to_f64()+wind_x*13.0,y.to_f64()-1.8+wind_y*13.0,6,mist,haze)
+    }
+}
+
+fn fountains(mut buf:[u32],ms:i64,light:i32) {
+    jets(mut buf,ms,light,Conditions{})
+}
+fn jets(mut buf:[u32],ms:i64,light:i32,sky:Conditions) {
+    bellagio_jets(mut buf,ms,light,sky,0)
+}
+fn bellagio_jets(mut buf:[u32],ms:i64,light:i32,sky:Conditions,start:i64) {
+    if ms<=0 || ms>=210000 || buf.len()!=1280*832 {return}
+    spray_pass(mut buf,ms,light,sky,start,0)
+}
+fn spray_pass(mut buf:[u32],ms:i64,light:i32,sky:Conditions,start:i64,pan:i32) {
+    let wind=breeze(sky)
+    let wind_x=wind.0.to_f64()/10000.0
+    let wind_y=wind.1.to_f64()/10000.0
+    let now=ms.to_i32()
+    let order=bellagio_order(start)
+    let xs=[822i32,823,824,825,826,828,830,832,833,834,841,845,848,851,855,859,864,869,874,878]
+    let ys=[533i32,536,539,542,545,548,551,554,557,560,568,570,573,576,579,581,584,586,587,588]
+    for i in 0u64..20 {
+        jet_stream(mut buf,xs[i],ys[i],i.to_i32(),0.0,false,now,order,light,wind_x,wind_y,pan)
+        if i%2==0 {
+            jet_stream(mut buf,xs[i],ys[i],i.to_i32(),0.0,true,now,order,light,wind_x,wind_y,pan)
+        }
+    }
+    if now>=11000 && now<21500 {
+        // Three gaps along the curved join between arms. Thin nozzles
+        // bridge them during the curtain only, in fixed positions.
+        jet_stream(mut buf,837,564,9,0.0,true,now,order,light,wind_x,wind_y,pan)
+        jet_stream(mut buf,845,570,11,0.0,true,now,order,light,wind_x,wind_y,pan)
+        jet_stream(mut buf,878,588,19,0.0,true,now,order,light,wind_x,wind_y,pan)
+    }
+    // Two concentric groups in the middle, with a smaller circle on each
+    // arm. The south circle is approximated along the visible submerged pipe.
+    let cx=[832i32,832,824,859]
+    let cy=[567i32,567,553,581]
+    let rx=[7.2f64,3.75,3.55,4.2]
+    let ry=[5.4f64,2.8,2.5,2.8]
+    let sizes=[12i32,6,5,5]
+    let first=20i32
+    for ring in 0u64..4 {
+        for i in 0i32..sizes[ring] {
+            let a=i.to_f64()*std.f64.TAU/sizes[ring].to_f64()
+            let x=cx[ring]+std.f64.round(rx[ring]*std.f64.cos(a)).to_i32()
+            let y=cy[ring]+std.f64.round(ry[ring]*std.f64.sin(a)).to_i32()
+            jet_stream(mut buf,x,y,first+i,a,false,now,order,light,wind_x,wind_y,pan)
+        }
+        first=first+sizes[ring]
+        if ring>0 {
+            jet_stream(mut buf,cx[ring],cy[ring],ring.to_i32()+47,0.0,true,now,order,light,wind_x,wind_y,pan)
+        }
+    }
+}

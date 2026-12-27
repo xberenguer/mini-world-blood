@@ -1,0 +1,37 @@
+# Mini World Blood
+
+An ASCII live wallpaper written in [Blood](https://blood-lang.org/). The first city is Las Vegas.
+
+The central Strip runs on Las Vegas time. Daylight follows the sun. Cars queue at signals, brake lights brighten as they slow, and people walk between hotels. The Sphere, Rio and Bellagio fountains have their own animations. Traffic and shows are simulated.
+
+This is an independent project. The base illustration is [Mini World](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira, with map data © Google. The artwork is downloaded separately.
+
+## Build
+
+Tested on ARM64 Linux with Blood 0.0.22, LLVM, Clang and LLD. The native dependencies are GTK 4, gtk4-layer-shell, GdkPixbuf, GLib, Cairo, GStreamer with gstapp, libcurl and json-c. See [package.blood](package.blood).
+
+```sh
+blood test --release
+blood build --release -o projector
+./projector --time
+```
+
+## Las Vegas
+
+Save the original [Las Vegas City 1 desktop wallpaper](https://themini.world/wallpapers/#las_vegas) at 7680 × 4320 as `strip-8k.jpg` in the project directory. Use it under the creator’s terms.
+
+```sh
+./projector --prepare
+./projector --pan-prepare
+./projector --city-proof
+```
+
+Open `proof.ppm` to check a frame without starting a wallpaper. The live view needs Wayland layer shell and targets `eDP-1` at 2560 × 1664, a grid of 512 × 238 characters.
+
+Run `./projector --city` offline or `./projector --city-weather` for [optional live data](DATA.md). Click or drag within 200 pixels of an exposed edge to pan. The current map has room to move horizontally.
+
+Once the city clock is ready, it accepts `SIGUSR1` for two hours earlier, `SIGUSR2` for two hours later and `SIGWINCH` for live time. No global shortcuts are installed.
+
+## Source
+
+[main.blood](src/main.blood) selects the output mode. [living.blood](src/living.blood) advances the scene and [tiles.blood](src/tiles.blood) updates the display. The clock, roads and landmarks are specific to Las Vegas. [Data and checks](DATA.md) covers the timetable, feeds and offline diagnostics.

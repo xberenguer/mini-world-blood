@@ -1,0 +1,167 @@
+namespace projector
+
+test "All red boundaries agree with the common phase clock to the millisecond" {
+    for flag in 1i32..=13 {
+        if flag==10 {continue}
+        let zero= -signal_phase(flag,0)
+        let red=signal_window(flag,0).red
+        let period=signal_window(flag,0).cycle
+        assert signal_wait(zero-1,flag)==0
+        assert signal_wait(zero,flag)==red.to_i32()
+        assert signal_wait(zero+red-1,flag)==1
+        assert signal_wait(zero+red,flag)==0
+        assert signal_wait(zero+period-1,flag)==0
+        assert signal_wait(zero+period,flag)==red.to_i32()
+    }
+    let zero= -signal_phase(4,0)
+    assert signal_wait(zero,10)==21000 && signal_wait(zero+20999,10)==1
+    assert signal_wait(zero+21000,10)==0 && signal_wait(zero+80499,10)==0
+    assert signal_wait(zero+80500,10)==120500 && signal_wait(zero+200999,10)==1
+    assert signal_wait(zero+201000,10)==0
+}
+
+test "Cars wait at the line for the entire red and ease forward only on green" {
+    for flag in 1i32..=13 {
+        let zero=if flag==10 {80500-signal_phase(4,0)} else {-signal_phase(flag,0)}
+        let green=zero+signal_wait(zero,flag).to_i64()
+        for left in [1i32,2,50,200,600,1200,3600,25000] {
+            let start=green-left.to_i64()
+            for dt in [-600i32,-199,-80,-1,0,1,160,600,1200,2000] {
+                let now=green+dt.to_i64()
+                let arrival=(start-now).to_i32()
+                let stop=queue_stop(now,flag,arrival,-2000000,0,4070)
+                let travel= -arrival-stop.lost
+                if dt<=0 {assert travel<=0}
+                if dt>=160 {assert travel>0}
+                if dt==0 {assert travel==0}
+                if left>=3600 && dt<0 {assert travel==0}
+                assert signal_wait(now+stop.crossing.to_i64(),flag)==0
+            }
+        }
+    }
+}
+
+test "Four hours of fully booked departures keep the replay bound and green slots" {
+    // Every roster slot, even those normally skipped. Use both corridors
+    // and both directions with their full range of dispatch jitter.
+    for lane in [0i32,1,8,9] {
+        let pace=lane_pace(lane)
+        let begin=driver_ticket(1798349400000,lane)
+        let epoch=ticket_time(begin,lane)
+        for flag in 1i32..=13 {
+            if (lane<2 && flag>4 && flag<11) || (lane>=8 && (flag<5 || flag>10)) {continue}
+            if (lane==0 && flag==13) || (lane==1 && flag==2) {continue}
+            let previous= -2000000i32
+            let depth=0i32
+            let slow=0i32
+            let lead=0i32
+            let followers=0i32
+            for j in 0i64..lane_slots(lane).to_i64()*4 {
+                let ticket=begin+j
+                let car=car_plan(ticket,lane)
+                let at=driver_start(ticket,lane,car.id,auto_seed(ticket,flag)%75000)
+                let arrival=(at-epoch).to_i32()
+                let stop=queue_stop(epoch,flag,arrival,previous,depth,pace)
+                let gap=release_gap(flag)
+                assert stop.crossing-previous>=gap && stop.crossing>=arrival
+                assert signal_wait(epoch+stop.crossing.to_i64(),flag)==0
+                slow=std.num.max(slow,stop.crossing-arrival)
+                if stop.rank>0 {
+                    followers=followers+1
+                    for dt in [-1i32,0,1] {
+                        let shift=stop.crossing+dt
+                        let frame=queue_stop(epoch+shift.to_i64(),flag,arrival-shift,previous-shift,depth,pace)
+                        assert shift-arrival-frame.lost==dt
+                    }
+                } else if stop.crossing>arrival {lead=lead+1}
+                previous=stop.crossing
+                depth=stop.rank
+            }
+            assert slow<155000 && lead>=75 && followers>=100
+        }
+    }
+}
+
+test "The north decks mask only their silhouettes on both coach lanes" {
+    let strip=strip_path()
+    let base=0x162043u32
+    let image=Vec.filled(1280*832,base)
+    for sb in [true,false] {
+        for y in [182i32,291,335] {
+            for q in -50i32..=50 {
+                draw_coach(mut image,Coach{sb:sb,y:y*1000+q*250,brake:256},strip,0)
+            }
+        }
+    }
+    let centers=[572i32,181,614,291,635,335]
+    for j in 0u64..3 {
+        let cx=centers[j*2]
+        let cy=centers[j*2+1]
+        let covered=0i32
+        let seen=0i32
+        for y in cy-6..=cy+6 {
+            for x in cx-10..=cx+10 {
+                let c=image[(y*1280+x).to_u64()]
+                if road_cover(x,y) {
+                    covered=covered+1
+                    assert c==base
+                } else if c!=base {seen=seen+1}
+            }
+        }
+        if j<2 {assert covered>55} else {assert covered==0}
+        assert seen>100
+    }
+}
+
+test "The short north block stores ten stopped cars without spilling into the previous box" {
+    let path=strip_path()
+    for lane in [0i32,1] {
+        let pace=lane_pace(lane)
+        let flag=if lane==0 {2i32} else {11}
+        let travel=0i32
+        for j in 1u64..path.len()/3 {
+            let k=3*j
+            if path[k-2]<140 || path[k+1]>209 {continue}
+            travel=travel+std.f64.round(path_len(path,k-3)*1000000.0/pace.to_f64()).to_i32()
+        }
+        let places=strip_spaces(travel,pace,flag)
+        assert places==10 && queue_pitch(flag)>4900000
+        let remaining=travel*pace-(places-1)*queue_pitch(flag)
+        assert remaining>=21580000 && remaining-queue_pitch(flag)<21580000
+        // A downstream place opens partway through the green. The
+        // eleventh car must remain outside the crossing until then.
+        let red= -signal_phase(flag,0)
+        let opening=red-9000
+        for dt in [-3000i32,-1,0,200,1200] {
+            let arrival= -6000-dt
+            let stop=approach_stop(opening+dt.to_i64(),flag,arrival,-100000,0,pace,-dt,16)
+            let delta= -arrival-stop.lost
+            if dt<=0 {assert delta==0} else {assert delta>0}
+            assert stop.crossing+dt==600
+        }
+        // A place becoming free too late for acceleration waits a cycle.
+        let held=approach_stop(red,flag,-8000,-100000,0,pace,-300,16)
+        assert held.crossing==signal_window(flag,0).red.to_i32()+600 && held.lost==8000
+    }
+}
+
+test "The northbound wave can leave Fashion Show before the next red queue" {
+    let path=strip_path()
+    let pace=lane_pace(1)
+    let travel=0i32
+    for j in 1u64..path.len()/3 {
+        let k=3*j
+        if path[k-2]<27 || path[k+1]>140 {continue}
+        travel=travel+std.f64.round(path_len(path,k-3)*1000000.0/pace.to_f64()).to_i32()
+    }
+    let places=strip_spaces(travel,pace,1)
+    assert places==14 && travel*pace-(places-1)*queue_pitch(1)>=45080000
+    // The attempted fifteenth vehicle still occupies the old line
+    // while the first of the downstream vehicles waits to leave.
+    for ms in [1798408200000i64,1798368300000] {
+        let green=ms+signal_wait(ms,11).to_i64()
+        let stop=approach_stop(green,11,-2200,-100000,0,pace,1300,9)
+        assert stop.crossing>=1900 && stop.lost==2200
+        assert signal_wait(green+stop.crossing.to_i64(),11)==0
+    }
+}

@@ -1,0 +1,275 @@
+namespace projector
+
+// Synthetic wire messages anchored to the real Saturday service row.
+fn rt_test_table()->Timetable {
+    let rows=[2i32,0,358044751,356100883,85800,85968,86182,86340,86737,86884,87240,87475]
+    let times=Vec.filled(12,0i32)
+    for k in 0u64..12 {times[k]=rows[k]}
+    Timetable{calendar:Vec.filled(1,202612262i32),times:times}
+}
+test "RTC absolute predictions follow prior service after midnight and expire independently" {
+    let now=1798358400000i64
+    let updates=[DeuceTrip{};64]
+    let buses=[Coach{};16]
+    let rtc=rt_test_table()
+    let raw=[10u8,13,10,3,50,46,48,16,0,24,128,139,195,217,6,18,85,10,4,116,101,115,116,26,77,
+        10,29,10,9,51,53,56,48,52,52,55,53,49,26,8,50,48,50,54,49,50,50,54,42,4,52,55,55,56,48,0,
+        18,18,8,9,18,6,16,206,138,195,217,6,34,4,49,51,51,50,40,0,
+        18,18,8,10,18,6,16,172,141,195,217,6,34,4,49,51,53,54,40,0,32,252,138,195,217,6]
+    let f=deuce_load(mut updates,raw,now,rtc)
+    assert f.count==1 && f.stamp==now
+    assert updates[0].at[3]==now-50000 && updates[0].at[4]==now+300000
+    assert deuce_predictions(mut buses,updates,f,now)==1
+    let a=buses[0]
+    assert a.trip==358044751 && a.block==356100883 && a.index==3 && !a.sb
+    assert a.y<533000 && a.y>381000
+    assert deuce_predictions(mut buses,updates,f,now+86001)==0
+    assert deuce_predictions(mut buses,updates,f,now+90001)== -1
+    assert deuce_positions(mut buses,raw,now,rtc)==0
+    for k in 0u64..raw.len() {
+        let cut=deuce_load(mut updates,raw[..k],now,rtc)
+        assert cut.count==0
+    }
+    raw[96]=40
+    assert deuce_load(mut updates,raw,now,rtc).count==0
+    raw[96]=32
+    raw[53]=55
+    assert deuce_load(mut updates,raw,now,rtc).count==0
+}
+test "GPS must include a current position on a compatible trip inside the Deuce corridor" {
+    let now=1798358400000i64
+    let buses=[Coach{};16]
+    let rtc=rt_test_table()
+    let raw=[10u8,13,10,3,50,46,48,16,0,24,128,139,195,217,6,18,61,10,4,116,101,115,116,34,53,
+        10,29,10,9,51,53,56,48,52,52,55,53,49,26,8,50,48,50,54,49,50,50,54,42,4,52,55,55,56,48,0,
+        18,10,13,54,115,16,66,21,112,88,230,194,24,9,32,1,40,254,138,195,217,6]
+    assert deuce_positions(mut buses,raw,now,rtc)==1
+    assert buses[0].trip==358044751 && !buses[0].sb && buses[0].brake==256
+    assert std.i32.abs(buses[0].y-533000)<500
+    assert deuce_positions(mut buses,raw,now+88001,rtc)==0
+    assert deuce_positions(mut buses,raw,now-5001,rtc)== -1
+    assert deuce_positions(mut buses,raw,now+90001,rtc)== -1
+    for i in [47u64,53,55,62,65,72] {
+        let invalid=raw
+        invalid[i]=invalid[i]+1
+        assert deuce_positions(mut buses,invalid,now,rtc)==0
+    }
+    raw[9]=32
+    assert deuce_positions(mut buses,raw,now,rtc)== -1
+    assert deuce_station(true,36.110565,-115.18)== -1
+    assert deuce_station(true,36.110565,-115.175)== -1
+    assert deuce_station(false,36.119215,-115.1738)== -1
+}
+test "All 16 RTC stops map within 1.2 metres of their published shape distances" {
+    let points=[36102653i32,-115172671,59809,36105725,-115172720,63249,36109652,-115172706,67649,
+        36112511,-115172729,70860,36119215,-115172542,78395,36121572,-115171591,81196,
+        36126887,-115168166,87912,36133257,-115164016,95942,
+        36130604,-115166181,53504,36126454,-115168908,58756,36122751,-115171364,63453,
+        36120245,-115172562,66423,36117870,-115173037,69074,36110565,-115173240,77257,
+        36104699,-115173275,83817,36099836,-115173216,89267]
+    for j in 0u64..16 {
+        let at=deuce_station(j>=8,points[j*3].to_f64()/1000000.0,points[j*3+1].to_f64()/1000000.0)
+        assert std.i32.abs(at-points[j*3+2])<=12
+    }
+}
+test "GTFS rejects malformed lengths, differential streams and oversized varints" {
+    let now=1798358400000i64
+    assert rt_header([10u8,13,10,3,50,46,48,16,1,24,128,139,195,217,6],now)==0
+    assert rt_header([10u8,255,255,255,255,255,255,255,255,255,1],now)==0
+    assert rt_header([10u8,255,255,255,255,255,255,255,255,255,8],now)==0
+    assert rt_header([255u8,255,255,255,255,255,255,255,255,2],now)==0
+}
+test "An explicit skipped stop is bypassed while missing predictions stay missing" {
+    let now=1798361803000i64
+    let t=DeuceTrip{id:358044886,sb:true,stamp:now}
+    t.at[2]=now-100000
+    t.at[3]= -1
+    t.at[4]=now+180000
+    let bus=predict_trip(t,now)
+    assert bus.trip==358044886 && bus.y>285000 && bus.y<412000
+    t.at[3]= -2
+    assert predict_trip(t,now).trip==0
+    t.at[3]=0
+    assert predict_trip(t,now).trip==0
+    assert rt_header([10u8,15,10,3,50,46,48,16,1,16,0,24,203,165,195,217,6],now)==0
+}
+
+test "Both August 23 red-crossing regressions clear Flamingo on green in either timetable" {
+    let epoch=1787468400000i64
+    let north=[3i32,0,358044936,356100899,43440,43589,43780,43920,44211,44319,44580,44815]
+    let south=[3i32,1,358045051,356100895,35842,36035,36208,36317,36414,36720,36839,36938]
+    for sb in [true,false] {
+        let row=if sb {south} else {north}
+        let j=if sb {4u64} else {3u64}
+        let dir=if sb {1i32} else {-1i32}
+        let t=DeuceTrip{id:row[2],block:row[3],sb:sb}
+        let leg=[StopLine{};8]
+        let start=row[4+j]*1000
+        let end=row[5+j]*1000
+        t.at[j]=epoch+start.to_i64()
+        t.at[j+1]=epoch+end.to_i64()
+        let dwell=12000+auto_seed(row[2].to_i64(),j.to_i32())%6001
+        let n=coach_plan(mut leg,sb,j,epoch,start,end,dwell)
+        assert n>=2 && leg[1].signal==4
+        let prev=leg[1].y*1000
+        for tick in 0i32..101 {
+            let at=leg[1].depart+tick*100
+            let expected=rtc_bus_at(row,at,epoch)
+            t.stamp=epoch+at.to_i64()
+            let bus=predict_trip(t,t.stamp)
+            assert bus==expected && bus.trip==row[2] && bus.wait==0
+            assert (bus.y-prev)*dir>=0 && (bus.y-prev)*dir<=338
+            if tick<100 {assert signal_wait(t.stamp,4)==0}
+            if tick==96 {assert (bus.y-leg[1].y*1000)*dir==20000 && bus.brake==0}
+            prev=bus.y
+        }
+    }
+}
+
+test "A skipped-stop prediction must fit every signal and its explicit departure" {
+    for sb in [true,false] {
+        let a=stop_y(sb,0)
+        let b=stop_y(sb,7)
+        let dir=if sb {1i32} else {-1i32}
+        let leg=[StopLine{};8]
+        for phase in 0i64..540 {
+            let base=if phase<180 {0i64} else if phase<360 {43200000} else {64800000}
+            let epoch=1787468400000i64+base+(phase%180)*1000
+            let floor=coach_earliest(sb,a,b,epoch,0)
+            let duration=std.num.max(400000,floor)
+            // Preserve the 400-second probe even where a longer red
+            // makes the raw ETA impossible. Realtime must reject it.
+            if floor>400000 {
+                assert coach_span(mut leg,sb,a,b,epoch,0,400000,2000)==0
+                let short=DeuceTrip{id:358044936,sb:sb,stamp:epoch}
+                short.at[0]=epoch
+                for z in 1u64..7 {short.at[z]= -1}
+                short.at[7]=epoch+400000
+                assert predict_trip(short,epoch).trip==0
+            }
+            assert coach_span(mut leg,sb,a,b,epoch,0,floor-1,2000)==0
+            // Request a long dwell to find the latest legal departure.
+            let n=coach_span(mut leg,sb,a,b,epoch,0,duration,duration)
+            assert n==(if sb {6u64} else {7u64}) && leg[n].arrive==duration
+            let t=DeuceTrip{id:358044936,sb:sb}
+            t.at[0]=epoch
+            t.leave[0]=epoch+leg[0].depart.to_i64()
+            for i in 1u64..7 {t.at[i]= -1}
+            t.at[7]=epoch+duration.to_i64()
+            for k in 1u64..=n {
+                let p=leg[k-1]
+                let q=leg[k]
+                assert q.arrive-p.depart>=330*std.i32.abs(q.y-p.y)
+                if p.signal==0 {continue}
+                let start=epoch+p.depart.to_i64()
+                let last=p.depart+coach_green(p.signal)-1
+                let now=epoch+std.num.min(q.arrive-1,last).to_i64()
+                t.stamp=now
+                let bus=predict_trip(t,now)
+                let clear=coach_clear_y(p,sb)
+                assert bus.trip==t.id && (bus.y-clear*1000)*dir>=0
+                assert signal_wait(start,p.signal)==0 && signal_wait(epoch+last.to_i64(),p.signal)==0
+            }
+            t.leave[0]=t.leave[0]+1
+            assert predict_trip(t,t.stamp).trip==0
+        }
+    }
+}
+
+test "Each legal release includes the very last complete crossing window" {
+    for i in [1i32,11,2,13,12,3,4] {
+        let cycle=signal_window(i,0).cycle
+        let red=signal_window(i,0).red
+        let clear=coach_green(i).to_i64()
+        let origin= -signal_phase(i,0)
+        let last=origin+cycle-clear
+        assert signal_phase(i,origin)==0 && signal_phase(i,origin-1)==cycle-1
+        assert coach_wait(i,origin+red-1)==1 && coach_wait(i,origin+red)==0
+        assert coach_wait(i,last)==0 && coach_latest(i,last)==0
+        assert coach_wait(i,last+1).to_i64()==red+clear-1
+        assert coach_latest(i,last+1)==1
+        assert coach_latest(i,origin+red-1).to_i64()==red+clear-1
+        assert signal_wait(last+clear-1,i)==0 && signal_wait(last+clear,i)>0
+    }
+}
+
+test "Venetian uses the far curb for waiting without shifting the RTC source point" {
+    let epoch=1787468400000i64
+    let row=[3i32,0,358044936,356100899,43440,43589,43780,43920,44211,44319,44580,44815]
+    let now=epoch+row[9].to_i64()*1000
+    let stop=rtc_bus_at(row,row[9]*1000,epoch)
+    assert stop_y(false,5)==319 && stop.index==5 && stop.wait>0 && stop.y==307000
+    let report=DeuceTrip{id:row[2],block:row[3],stamp:now}
+    report.at[4]=epoch+row[8].to_i64()*1000
+    report.at[5]=now
+    report.at[6]=epoch+row[10].to_i64()*1000
+    assert predict_trip(report,now)==stop
+    let leg=[StopLine{};8]
+    let n=coach_plan(mut leg,false,4,epoch,row[8]*1000,row[9]*1000,15000)
+    assert n==2 && leg[1].signal==12 && leg[1].y==336 && leg[2].y==307
+    assert coach_clear_y(leg[1],false)==309 && leg[2].arrive==row[9]*1000
+}
+
+test "One boarding wait flows into a northbound Fashion Show departure" {
+    let leg=[StopLine{};8]
+    let held=0i32
+    for phase in 0i64..150 {
+        let start=1787468400000i64+phase*1000
+        let n=coach_plan(mut leg,false,6,start,0,235000,15000)
+        assert n==3 && leg[1].signal==11 && leg[1].y==154 && leg[2].signal==1
+        let t=leg[1].depart
+        if t-leg[1].arrive<2000 {continue}
+        held=held+1
+        let bus=Coach{}
+        coach_position(mut bus,leg,n,t-1000)
+        assert bus.y==155000 && bus.wait==100 && bus.brake==256
+        coach_position(mut bus,leg,n,t-450)
+        assert bus.y<155000 && bus.y>154000 && bus.wait==0
+        coach_position(mut bus,leg,n,t)
+        assert bus.y==154000 && bus.crossing.signal==11 && bus.wait==0
+        assert signal_wait(start+t.to_i64(),11)==0
+        coach_position(mut bus,leg,n,t+13499)
+        assert bus.y<=126000
+    }
+    assert held>0 && held<150
+}
+
+test "A coach catches only a full green on each side of an RTC plan change" {
+    let epoch=1798272000000i64
+    for code in [1i32,11,2,13,12,3,4] {
+        let clear=coach_green(code).to_i64()
+        for wall in [0i64,37800000,50120000,50400000,86400000] {
+            let change=epoch+wall-plan_offset(code)
+            let prev=signal_window(code,change-1)
+            let next=signal_window(code,change)
+            assert prev.phase==prev.cycle-1 && next.phase==0
+            let last=change-clear
+            assert coach_wait(code,last)==0 && coach_latest(code,last)==0
+            assert coach_wait(code,last+1).to_i64()==clear-1+next.red
+            assert coach_latest(code,change+next.red-1).to_i64()==clear+next.red-1
+            assert coach_wait(code,change+next.red)==0
+            assert signal_wait(change-1,code)==0 && signal_wait(change,code)==next.red.to_i32()
+        }
+    }
+}
+
+test "A Deuce missing two Sunday greens uses only the necessary delay and recovers by Bellagio" {
+    let row=[3i32,1,358045029,356100896,13984,14088,14181,14240,14292,14460,14538,14603]
+    // Shift this synthetic departure 20 s to match the Sunday 03:00 anchor.
+    let epoch=1787468420000i64
+    let stops=[0i32;8]
+    coach_arrivals(mut stops,row,epoch)
+    assert stops[1]==14088000 && stops[2]==14243700 && stops[3]==14334190
+    assert stops[4]==14355990 && stops[5]==14460000 && stops[7]==14603000
+    let t=DeuceTrip{id:row[2],block:row[3],sb:true,stamp:epoch+14181000}
+    t.at[1]=epoch+14088000
+    t.at[2]=t.stamp
+    assert predict_trip(t,t.stamp-1000).trip==0
+    assert rtc_bus_at(row,14181000,epoch).index==1
+    for j in 2u64..6 {
+        let bus=rtc_bus_at(row,stops[j],epoch)
+        assert bus.trip==row[2] && bus.block==row[3] && bus.y==coach_stop_y(true,j)*1000 && bus.wait>=2000
+        let prev=rtc_bus_at(row,stops[j]-1,epoch)
+        assert prev.trip==bus.trip && prev.y<=bus.y && bus.y-prev.y<=4
+    }
+}

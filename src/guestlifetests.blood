@@ -1,0 +1,146 @@
+namespace projector
+
+test "Stored guest identity, room and remembered decisions round trip and continue across a restart" {
+    let changes=0i32
+    let plans=0i32
+    let company=0i32
+    let t=1798351200000i64
+    for lane in 3i32..guest_lanes() {
+        let w=footpath(lane)
+        let slot=walk_slot(w)
+        for i in 0i64..72 {
+            let m=guest_memory(lane,t+slot*i)
+            if m.home {continue}
+            let back=guest_memory(lane,m.depart+6*slot)
+            assert back.home
+            back.home=false
+            assert m==back
+            if m.size>0 {
+                assert m.arrival>m.depart+6*slot && m.arrival<m.depart+7*slot
+                assert m.choice>0 && m.size<=w.capacity
+                if m.choice==3 {assert m.companions>0 && m.size>=2;company=company+1}
+            } else {assert m.arrival==0 && m.choice==0}
+            if m.show!=0 {
+                assert m.choice==2 && show_age(vegas_date(m.show),m.show)==0
+                assert m.show>m.depart+slot && m.show+60000<=m.depart+6*slot
+                plans=plans+1
+            }
+            let next=guest_memory(lane,m.depart+48*slot)
+            if next.tag!=m.tag {
+                assert next.checkin==next.depart && next.trips==0 && next.shows==0
+                continue
+            }
+            assert next.trips==m.trips+(if m.size>0 {1} else {0})
+            assert next.shows==m.shows+(if m.show>0 {1} else {0})
+            assert next.previous==(if m.size>0 {m.depart} else {m.previous})
+            let new_guest=GuestMemory{tag:next.tag,hotel:next.hotel,room:next.room,depart:next.depart}
+            choose_outing(mut new_guest,lane,w,slot)
+            if next.choice!=new_guest.choice || next.size!=new_guest.size {changes=changes+1}
+        }
+        let m=guest_memory(lane,t)
+        let raw=std.json.encode(m)
+        let restored=try {std.json.decode<GuestMemory>(raw)?} catch {std.json.Bad {..}=>GuestMemory{}}
+        assert restored==m
+    }
+    assert plans>0 && company>0 && changes>0
+}
+
+test "Watching visitors come from confirmed parties, walk back and stay off closed paths" {
+    let midnight=1798358400000i64
+    for lane in [3i32,6,17] {
+        let slot=walk_slot(footpath(lane))
+        let seen=0i32
+        for i in 0i64..96 {
+            let ms=midnight+i*900000+20000
+            let v=rail_guest(lane,ms,vegas_date(ms))
+            if v.shade==0 {continue}
+            seen=seen+1
+            assert v.still && v.watching && show_age(vegas_date(ms),ms)==20000
+            let booked=false
+            for j in 1i64..6 {
+                let o=guest_memory(lane,ms-20000-slot*j)
+                if o.tag!=v.tag {continue}
+                assert o.show==ms-20000 && !o.home && o.size>0
+                let home=guest_memory(lane,o.depart+6*slot)
+                assert home.tag==v.tag && home.home && home.arrival>ms
+                booked=true
+            }
+            assert booked
+        }
+        assert seen>0
+    }
+    for lane in [20i32,21] {
+        for k in 0i64..12 {
+            let m=guest_memory(lane,midnight+60000*k)
+            assert m.size==0
+        }
+    }
+}
+
+test "Extra terraces and viewing spots remain clear of cars, bus bodies and lake" {
+    let traffic=Vec.filled(1280*832,0u32)
+    let road=strip_path()
+    for j in 0i64..75 {cars(mut traffic,1798357500000i64+j*3023,0,23)}
+    let rails=[3i32,6,17]
+    for lane in 13i32..guest_lanes()+3 {
+        let w=if lane<guest_lanes() {footpath(lane)} else {rail_path(rails[(lane-guest_lanes()).to_u64()])}
+        for s in 0i32..201 {
+            let p=walk_point(w,s.to_f64()/200.0)
+            let x=std.f64.round(p.0).to_i32()
+            let y=std.f64.round(p.1).to_i32()
+            assert traffic[(y*1280+x).to_u64()]==0
+            for i in -1i32..2 {assert !show_water(x+i,y)}
+            for j in 1u64..road.len()/3 {
+                let k=j*3-3
+                if road[k+2]<0 || road[k+1]-y>15 || y-road[k+4]>15 {continue}
+                let n=1+(path_len(road,k)*4.0).to_i32()
+                for a in 0i32..=n {
+                    let f=a.to_f64()/n.to_f64()
+                    let margin=track_margin(road,k,f)
+                    if margin<=4.0 {continue}
+                    for dir in [-1.0f64,1.0] {
+                        let car=lane_point(road,k,f,dir,strip_car_offset(),0.0)
+                        let dx=p.0-car.x
+                        let dy=p.1-car.y
+                        assert dx*dx+dy*dy>12.25
+                        if margin<=7.0 {continue}
+                        let bus=lane_point(road,k,f,dir,strip_coach_offset(),0.0)
+                        let along=std.f64.max(-4.0,std.f64.min(4.0,(p.0-bus.x)*bus.dx+(p.1-bus.y)*bus.dy))
+                        let u=p.0-bus.x-along*bus.dx
+                        let v=p.1-bus.y-along*bus.dy
+                        assert u*u+v*v>12.25
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "The full guest mask stays clear of neighbours and clips at all four raster edges" {
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(512*238,1u64)
+    let stamp=1798358482000i64
+    let mask=0u64
+    for x in [-760i32,0,760] {
+        for y in [-336i32,0,336] {guests_at(mut pix,mut keys,mut mask,stamp,vegas_date(stamp),x,y)}
+    }
+    for x in [-0.5f64,2558.5] {
+        for y in [-1.5f64,1660.5] {person_glyph(mut pix,mut keys,mut mask,x,y,1,0xffffff,256,0)}
+    }
+    let edges=1u64|(1u64<<7)|(1u64<<48)|(1u64<<55)
+    assert mask&edges==edges
+    let rails=[3i32,6,17]
+    for i in 0i32..guest_lanes()+3 {
+        let a=if i<guest_lanes() {footpath(i)} else {rail_path(rails[(i-guest_lanes()).to_u64()])}
+        for j in 0i32..i {
+            let b=if j<guest_lanes() {footpath(j)} else {rail_path(rails[(j-guest_lanes()).to_u64()])}
+            for t in 0i32..41 {
+                let p=walk_point(a,t.to_f64()/40.0)
+                for s in 0i32..41 {
+                    let q=walk_point(b,s.to_f64()/40.0)
+                    assert std.f64.abs(p.0-q.0)>=2.5 || std.f64.abs(p.1-q.1)>=6.5
+                }
+            }
+        }
+    }
+}

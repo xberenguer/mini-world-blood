@@ -1,0 +1,128 @@
+namespace projector
+
+// RTC August 2026_20261103. The two published regular shapes follow
+// the same centreline in reverse. Microdegrees followed by cumulative
+// decimetres along shape 15247 (north) and shape 15249 (south).
+fn deuce_station(sb:bool,lat:f64,lon:f64)->i32 {
+    if lat<36.098 || lat>36.135 || lon< -115.175 || lon> -115.162 {return -1}
+    let path=[
+        36098767i32,-115172927,55459,90467, 36100609,-115172949,57519,88407,
+        36100810,-115172949,57739,88187, 36103724,-115172957,61009,84917,
+        36108027,-115172969,65829,80097, 36109227,-115172973,67169,78757,
+        36109226,-115172972,67169,78757, 36111181,-115172979,69359,76567,
+        36111341,-115172980,69539,76386, 36111690,-115172964,69929,75996,
+        36113446,-115172888,71891,74035, 36113960,-115172852,72471,73454,
+        36113960,-115172853,72471,73454, 36114570,-115172836,73151,72774,
+        36114701,-115172838,73301,72624, 36117371,-115172854,76292,69634,
+        36117908,-115172857,76892,69034, 36118584,-115172776,77655,68271,
+        36119006,-115172699,78130,67795, 36119525,-115172580,78720,67205,
+        36119808,-115172504,79046,66880, 36119807,-115172504,79046,66880,
+        36120044,-115172427,79315,66610, 36120200,-115172377,79502,66423,
+        36120792,-115172157,80189,65737, 36121137,-115172005,80603,65322,
+        36121395,-115171884,80913,65012, 36121727,-115171710,81312,64613,
+        36122094,-115171506,81764,64161, 36122144,-115171475,81828,64098,
+        36122342,-115171353,82074,63852, 36122342,-115171354,82074,63852,
+        36122582,-115171189,82382,63543, 36123289,-115170725,83273,62653,
+        36124304,-115170058,84552,61373, 36124524,-115169928,84829,61096,
+        36125328,-115169392,85845,60081, 36125329,-115169393,85845,60081,
+        36125459,-115169297,86019,59906, 36125625,-115169174,86230,59695,
+        36126064,-115168885,86785,59140, 36127673,-115167828,88825,57101,
+        36129432,-115166673,91039,54887, 36129668,-115166522,91343,54582,
+        36129771,-115166456,91464,54462, 36130295,-115166114,92130,53795,
+        36130398,-115166047,92264,53661, 36130864,-115165742,92850,53075,
+        36130863,-115165742,92850,53075, 36131004,-115165646,93025,52900,
+        36131062,-115165606,93101,52824, 36131121,-115165564,93182,52743,
+        36131294,-115165461,93392,52533, 36131509,-115165320,93665,52260,
+        36131754,-115165159,93969,51956, 36132550,-115164639,94985,50941,
+        36132551,-115164639,94985,50941, 36133588,-115163961,96291,49635,
+        36133588,-115163960,96291,49635, 36134232,-115163535,97105,48821,
+        36134439,-115163399,97364,48561, 36134659,-115163256,97646,48279
+    ]
+    let best=45.0*45.0
+    let station= -1i32
+    let dir=if sb {3u64} else {2}
+    for j in 1u64..path.len()/4 {
+        let i=4*j-4
+        let x=(lon*1000000.0-path[i+1].to_f64())*0.0899
+        let y=(lat*1000000.0-path[i].to_f64())*0.111
+        let dx=(path[i+5]-path[i+1]).to_f64()*0.0899
+        let dy=(path[i+4]-path[i]).to_f64()*0.111
+        let len=dx*dx+dy*dy
+        if len<0.01 {continue}
+        let f=std.f64.min(1.0,std.f64.max(0.0,(x*dx+y*dy)/len))
+        let d=(x-dx*f)*(x-dx*f)+(y-dy*f)*(y-dy*f)
+        if d<best {
+            best=d
+            station=path[i+dir]+std.f64.round(f*(path[i+4+dir]-path[i+dir]).to_f64()).to_i32()
+        }
+    }
+    station
+}
+// Stop times contain the distance travelled along the corresponding
+// shape. Their mapped y coordinates remain estimates on the artwork.
+fn gps_coach(trip:DeuceTrip,lat:f64,lon:f64)->Coach {
+    let north=[59809i32,63249,67649,70860,78395,81196,87912,95942]
+    let south=[53504i32,58756,63453,66423,69074,77257,83817,89267]
+    let pos=deuce_station(trip.sb,lat,lon)
+    let stops=if trip.sb {south} else {north}
+    for j in 0u64..7 {
+        if pos<stops[j] || pos>stops[j+1] {continue}
+        let f=(pos-stops[j]).to_f64()/(stops[j+1]-stops[j]).to_f64()
+        let y=stop_y(trip.sb,j).to_f64()+(stop_y(trip.sb,j+1)-stop_y(trip.sb,j)).to_f64()*f
+        if y<=9.0 || y>=783.0 {break}
+        return Coach{trip:trip.id,sb:trip.sb,block:trip.block,index:j.to_i32(),y:std.f64.round(y*1000.0).to_i32()}
+    }
+    Coach{}
+}
+// Accept only the IEEE-754 binary32 ranges containing the Strip. This
+// excludes NaN, infinities, mirrored coordinates and missing components.
+fn gps_value(data:[u8],latitude:bool)->f64 {
+    if data.len()!=4 {return 0.0}
+    let u=0u32
+    for k in 0u64..4 {u=u|(data[k].to_u32()<<(k*8).to_u32())}
+    let v=(u&8388607).to_f64()
+    if latitude && u>>23==132 {return 32.0+v/262144.0}
+    if !latitude && u>>23==389 {return -64.0-v/131072.0}
+    0.0
+}
+// Optional authorized VehiclePositions file. Never derive coordinates
+// from TripUpdates or replace a missing measurement time with feed time.
+fn deuce_positions(mut result:[Coach],raw:[u8],now:i64,rtc:Timetable)->i32 {
+    let header=rt_header(raw,now)
+    if header==0 {return -1}
+    if diverted(vegas_date(now)) {return 0}
+    let times=[0i64;64]
+    let used=0u64
+    let p=0u64
+    while p<raw.len() {
+        let top=rt_next(raw,mut p)
+        if top.tag==0 {return -1}
+        if top.tag!=18 {continue}
+        let entity=raw[top.a..top.b]
+        if rt_pick(entity,16).n!=0 {continue}
+        let item=rt_pick(entity,34)
+        if item.tag==0 {continue}
+        let vehicle=entity[item.a..item.b]
+        let stamp=rt_ms(rt_pick(vehicle,40).n)
+        if !rt_fresh(stamp,now) || stamp>header+5000 {continue}
+        let desc=rt_pick(vehicle,10)
+        let trip=rt_trip(vehicle[desc.a..desc.b],stamp,rtc)
+        if trip.id==0 {continue}
+        let loc=rt_pick(vehicle,18)
+        let pos=vehicle[loc.a..loc.b]
+        let lat=rt_pick(pos,13)
+        let lon=rt_pick(pos,21)
+        let bus=gps_coach(trip,gps_value(pos[lat.a..lat.b],true),gps_value(pos[lon.a..lon.b],false))
+        if bus.trip==0 {continue}
+        if rt_pick(vehicle,24).n>0 && rt_pick(vehicle,32).n==1 {bus.brake=256}
+        let at=used
+        for i in 0u64..used {
+            if result[i].trip==trip.id || result[i].block==trip.block {at=i;break}
+        }
+        if at>=result.len() || at>=times.len() || times[at]>=stamp {continue}
+        times[at]=stamp
+        result[at]=bus
+        if at==used {used=used+1}
+    }
+    used.to_i32()
+}

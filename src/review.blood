@@ -1,0 +1,168 @@
+namespace projector
+
+// Inspect final ASCII RGB values, after incremental projection and guests.
+// Rectangles are in source coordinates. Each step is one refresh.
+fn step_rgb(pix:[u32],mut prior:[u32],x:i32,y:i32,w:i32,h:i32)->i64 {
+    let diff=0i64
+    for j in 2*y..2*(y+h) {
+        for i in 2*x..2*(x+w) {
+            let k=(2560*j+i).to_u64()
+            let a=pix[k]
+            let b=prior[k]
+            prior[k]=a
+            if a==b {continue}
+            for s in [0u32,8,16] {
+                diff=diff+std.i32.abs(((a>>s)&255).to_i32()-((b>>s)&255).to_i32()).to_i64()
+            }
+        }
+    }
+    diff
+}
+
+fn motion_check(day:[u32],night:[u32],film:bool)->i32 needs {Film,std.sys.Fs,std.sys.Stdio} {
+    let rtc=rtc_load()
+    let base=Vec.filled(1280*832,0u32)
+    let image=Vec.filled(1280*832,0u32)
+    let pix=Vec.filled(2560*1664,0u32)
+    let prior=Vec.filled(2560*1664,0u32)
+    let cache=Vec.filled(512*238,0u64)
+    let snapshot=projection_cache()
+    let mask=0u64
+    let level= -1i32
+    let sink=if film {Film.output(1,c"wb")} else {0u64}
+    if film && sink==0 {return 2}
+    // Disjoint crops so prior always contains the preceding frame.
+    let regions=[993i32,612,30,10, 812,530,78,63, 608,60,63,46, 695,279,60,48,
+        858,140,65,62, 856,205,65,21, 883,489,34,41, 817,305,53,64, 302,650,144,76]
+    let names=["panel","lake","roof1","roof2","sphere","halo","tower","wheel","rio"]
+    let stamps=[1798358400000i64,1798358160000,1798358100000,1798358220000,
+        1798315440000,1798331640000,1798296600000,1798790400000,1796112000000,
+        1798358435394,1798358435819,1798358700000,1798365600000,1798387348000,
+        1798413680000,1798416020000,1798401600000,1798531200000]
+    let failed=0i32
+    for center in stamps {
+        let edge=[0i64;9]
+        let peak=[0i64;9]
+        let sum=[0i64;9]
+        let span=if film {120i64} else {30i64}
+        for f in 0i64..=span*2 {
+            let ms=center-span*1000/60+f*1000/60
+            let t=vegas_date(ms)
+            if t.sunlight!=level {level=t.sunlight;expose_sky(mut base,day,night,level)}
+            scene(mut image,base,day,ms,t,rtc)
+            let _=project_cached(mut pix,image,mut cache,mut mask,mut snapshot,0,0)
+            guests(mut pix,mut cache,mut mask,ms,t)
+            if film {
+                if f<span*2 && Film.send(pix,4,pix.len(),sink)!=pix.len() {return 3}
+                continue
+            }
+            for n in 0u64..names.len() {
+                let r=n*4
+                let delta=step_rgb(pix,mut prior,regions[r],regions[r+1],regions[r+2],regions[r+3])
+                if f==span {edge[n]=delta}
+                else if f>0 {
+                    peak[n]=std.num.max(peak[n],delta)
+                    sum[n]=sum[n]+delta
+                }
+            }
+            if f==span {
+                // Re-render with an empty glyph cache. Restoring the same
+                // clock must also reproduce people over unchanged scenery.
+                let clean=Vec.filled(2560*1664,0u32)
+                let history=Vec.filled(512*238,0u64)
+                let _=project(mut clean,image,mut history,mut mask)
+                guests(mut clean,mut history,mut mask,ms,t)
+                for p in 0u64..pix.len() {if pix[p]!=clean[p] {return 4}}
+            }
+        }
+        if film {return if Film.flush(sink)==0 {0} else {1}}
+        for n in 0u64..names.len() {
+            let avg=sum[n]/(2*span-1)
+            std.sys.Stdio.eprintln("${center} ${names[n]} ${edge[n]} ${avg} ${peak[n]}")
+            if edge[n]>peak[n]*2+3000 {failed=failed+1}
+        }
+    }
+    std.sys.Stdio.eprintln("Outliers above twice ordinary peak + 3000 RGB units: ${failed}")
+    if failed>0 {5} else {0}
+}
+
+// Exercise the same messages, clock, sampler, guest positions and GTK
+// texture preparation without a layer. Stream the final view only on request.
+fn pan_probe(day:[u32],night:[u32],film:bool)->i32 needs {Film,Back,Plate,std.sys.Stdio,std.sys.Fs} {
+    let rtc=rtc_load()
+    let margin_day=Vec.filled(1280*832,0u32)
+    let margin_night=Vec.filled(1280*832,0u32)
+    if !load_margins(mut margin_day,mut margin_night) {return 3}
+    let wings=Vec.filled(199*832,0u32)
+    fill_margins(mut wings,margin_day,margin_night,0)
+    let image=Vec.filled(1280*832,0u32)
+    let view=Vec.filled(1280*832,0u32)
+    let pix=Vec.filled(2560*1664,0u32)
+    let scratch=Vec.filled(160*119,0u32)
+    let pics=[0u64;224]
+    let prev=Vec.filled(patch_cells(),0u64)
+    let fresh=Vec.filled(2560*1664,0u32)
+    let snapshot=projection_cache()
+    let mask=0u64
+    let p=Pan{}
+    let sink=if film {Film.output(1,c"wb")} else {0u64}
+    if film && sink==0 {return 2}
+    let elapsed=[0i64;4]
+    let slow=[0i32;4]
+    let count=[0i32;4]
+    let bounds=[0i32;4]
+    let names=["center","click","drag","rest"]
+    for i in 0i32..480 {
+        let start=Back.now()
+        let now=i.to_i64()*1000/60
+        let ms=1798357580000i64+now
+        let t=vegas_date(ms)
+        if i==60 || i==120 || i==180 || i==240 {
+            let x=if i==60 || i==120 {2470i32} else {110}
+            let y=if i==60 {830i32} else if i==120 {108} else if i==180 {1550} else {860}
+            gesture_event(mut p,message(1,x,y),now)
+            gesture_event(mut p,message(3,0,0),now)
+        }
+        if i==300 {gesture_event(mut p,message(1,81,145),now)}
+        if i>=300 && i<=420 {
+            let v=std.num.min(i-300,420-i)
+            gesture_event(mut p,message(if i==420 {3} else {2},pan_ease(v,0,60,760),pan_ease(v,0,60,-336)),now)
+        }
+        tick_pan(mut p,now)
+        booked_scene(mut image,night,day,ms,t,rtc,mut snapshot.bookings)
+        if p.x==0 && p.y==0 {
+            let _=project_cached(mut pix,image,mut prev,mut mask,mut snapshot,p.x,p.y)
+        } else {
+            viewport(mut view,image,wings,p.x,p.y)
+            let _=project_cached(mut pix,view,mut prev,mut mask,mut snapshot,p.x,p.y)
+        }
+        guests_at(mut pix,mut prev,mut mask,ms,t,p.x,p.y)
+        let _=paint_tiles(pics,pix,mut scratch,prev)
+        let took=Back.now()-start
+        let group=if i>=300 && i<=420 {2u64} else if i>=60 && i<300 && i%60<20 {1}
+            else if p.x==0 && p.y==0 {0} else {3}
+        elapsed[group]=elapsed[group]+took
+        count[group]=count[group]+1
+        if took>16667 {slow[group]=slow[group]+1}
+        bounds[0]=std.num.min(bounds[0],p.x)
+        bounds[1]=std.num.max(bounds[1],p.x)
+        bounds[2]=std.num.min(bounds[2],p.y)
+        bounds[3]=std.num.max(bounds[3],p.y)
+        if i%30==0 || i==479 {
+            let clean=Vec.filled(512*238,0u64)
+            viewport(mut view,image,wings,p.x,p.y)
+            let _=project(mut fresh,view,mut clean,mut mask)
+            guests_at(mut fresh,mut clean,mut mask,ms,t,p.x,p.y)
+            for k in 0u64..pix.len() {if pix[k]!=fresh[k] {return 4}}
+        }
+        if film && Film.send(pix,4,pix.len(),sink)!=pix.len() {return 1}
+    }
+    if film && Film.flush(sink)!=0 {return 2}
+    for j in 0u64..4 {
+        if count[j]==0 {return 5}
+        let avg=elapsed[j]/count[j].to_i64()
+        std.sys.Stdio.eprintln("${names[j]} · ${count[j]} frames at ${avg} us/frame · ${slow[j]} over 16.67 ms")
+    }
+    if p.x!=0 || p.y!=0 || bounds[0]!= -198 || bounds[1]!=200 || bounds[2]!=0 || bounds[3]!=0 {return 6}
+    0
+}

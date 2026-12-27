@@ -1,0 +1,131 @@
+namespace projector
+
+// Synthetic BGRx in, displayed RGB pixels out. The cache is opaque.
+test "Four source corners reach the cropped outer cells and X padding is invisible" {
+    let src=Vec.filled(1280*832,0x5a000000u32)
+    let pix=Vec.filled(2560*1664,0xdeadbeefu32)
+    let prev=Vec.filled(512*238,0u64)
+    src[0]=0x89ff0000
+    src[1279]=0x7400ff00
+    src[831*1280]=0x260000ff
+    src[832*1280-1]=0x87ffffff
+    assert convert(mut pix,src,mut prev)==512*238
+    for i in 0u64..1280*832 {src[i]=src[i]^0xff000000}
+    assert convert(mut pix,src,mut prev)==0
+    for y in 0u64..1664 {
+        for x in 0u64..2560 {
+            let c=pix[y*2560+x]
+            if (x>=5 && x<2555) || (y>=6 && y<1658) {assert c==0}
+            else if y<6 && x<5 {assert c>0 && (c&0xff0000)==c}
+            else if y<6 {assert c>0 && (c&0x00ff00)==c}
+            else if x<5 {assert c>0 && (c&0x0000ff)==c}
+            else {assert c>0 && c==(c&255)*65793}
+        }
+    }
+}
+
+test "Solid BGRx swatches preserve channel order and both calibrated ink and ground" {
+    let src=Vec.filled(1280*832,0u32)
+    let pix=Vec.filled(2560*1664,0u32)
+    let prev=Vec.filled(512*238,0u64)
+    let swatch=[0x00ff0000u32,0x9900ff00,0x450000ff,0xffffffff,0x51ff3060]
+    let ink=[0xff0000u32,0x00ff00,0x0000ff,0xffffff,0xff3060]
+    let ground=[0xcf0000u32,0x00cf00,0x0000cf,0xcfcfcf,0xcf274e]
+    for k in 0u64..5 {
+        for y in 416u64..420 {
+            for i in 0u64..3 {src[y*1280+640+5*k+i]=swatch[k]}
+        }
+    }
+    let _=convert(mut pix,src,mut prev)
+    for k in 0u64..5 {
+        let dots=0i32
+        for y in 832u64..839 {
+            for i in 0u64..5 {
+                let c=pix[y*2560+1280+10*k+i]
+                assert c==ink[k] || c==ground[k]
+                if c==ink[k] {dots=dots+1}
+            }
+        }
+        assert dots>0 && dots<35
+    }
+    // The red patch and this dark green have identical integer luma, 53.
+    for y in 416u64..420 {for x in 640u64..643 {src[y*1280+x]=0x004b00}}
+    assert convert(mut pix,src,mut prev)>0
+    let c=pix[832*2560+1280]
+    assert c>0 && (c&0xff00)==c
+}
+
+test "A one-pixel light walks right then down across shared samples without a trail" {
+    let src=Vec.filled(1280*832,0u32)
+    let pix=Vec.filled(2560*1664,0u32)
+    let prev=Vec.filled(512*238,0u64)
+    let _=convert(mut pix,src,mut prev)
+    let xs=[641u64,642,643,643,643]
+    let ys=[418u64,418,418,419,420]
+    for k in 0u64..5 {
+        let at=ys[k]*1280+xs[k]
+        src[at]=0xffffff
+        assert convert(mut pix,src,mut prev)>0
+        assert convert(mut pix,src,mut prev)==0
+        for y in 830u64..848 {
+            for x in 1278u64..1292 {
+                let across=(x>=1280 && x<1285 && k<=1) || (x>=1285 && x<1290 && k>=1)
+                let down=(y>=832 && y<839 && k<=3) || (y>=839 && y<846 && k>=3)
+                assert (pix[y*2560+x]!=0)==(across && down)
+            }
+        }
+        src[at]=0
+    }
+    assert convert(mut pix,src,mut prev)>0
+    for c in pix {assert c==0}
+}
+
+test "Mirroring a diagonal changes the stroke even with the same average colour" {
+    let src=Vec.filled(1280*832,0u32)
+    let pix=Vec.filled(2560*1664,0u32)
+    let prev=Vec.filled(512*238,0u64)
+    for mirror in [false,true] {
+        for y in 416u64..420 {
+            let left=(y<418)!=mirror
+            src[y*1280+640]=if left {0xffffff} else {0}
+            src[y*1280+642]=if left {0} else {0xffffff}
+        }
+        assert convert(mut pix,src,mut prev)>0
+        let a=pix[832*2560+1280]
+        let b=pix[832*2560+1283]
+        assert (mirror && a<b) || (!mirror && a>b)
+    }
+}
+
+test "All printable shapes balance their ink and ground by coverage" {
+    for ch in 32i32..=126 {
+        let mask=glyph(ch)
+        let actual=0i32
+        for b in 0u64..35 {if mask&(1u64<<b)!=0 {actual=actual+1}}
+        assert coverage(mask)==actual
+        assert actual<35
+        let p=colours(0x888888,mask)
+        let mean=((p.0&255).to_i32()*actual+(p.1&255).to_i32()*(35-actual))/35
+        assert mean>=108 && mean<=145
+    }
+}
+
+test "Wide frames fill the display and omit only the two margins" {
+    let pix=Vec.filled(2560*1664,0u32)
+    let prev=Vec.filled(512*238,0u64)
+    let full=Vec.filled(1280*832,0xffaa77u32)
+    assert convert(mut pix,full,mut prev)==512*238
+    for kind in [3i32,4,5] {
+        let w=source_width(kind)
+        let start=(w-1280)/2
+        let wide=Vec.filled(w*832,0x0055ffu32)
+        for y in 0u64..832 {
+            for x in 0u64..1280 {wide[y*w+start+x]=0xffaa77}
+        }
+        assert convert(mut pix,wide,mut prev)==0
+        wide[start]=0
+        wide[831*w+start+1279]=0
+        assert convert(mut pix,wide,mut prev)==2
+        assert convert(mut pix,full,mut prev)==2
+    }
+}

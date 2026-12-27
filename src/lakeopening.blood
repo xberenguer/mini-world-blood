@@ -1,0 +1,160 @@
+namespace projector
+
+// Estimated from the continuous lake view in Shivi and JD Vlogs,
+// t-P8hvsVmGg from 00:24. The cut is mid-sweep. Give the first pair
+// a cold start and treat the footage offsets as approximate visual marks.
+// The early lean is collective. Water already launched stays on its arc.
+fn pressure(t:i32,from:i32,span:i32)->f64 {
+    let u=std.num.clamp(t-from,0,span).to_f64()/span.to_f64()
+    u*u*(3.0-2.0*u)
+}
+fn opening_lean(t:i32)->f64 {
+    let turn=pressure(t,2830,1810)-pressure(t,6850,1760)
+    let shift=pressure(t,9810,1450)
+    let second=pressure(t,20100,2410)-pressure(t,25300,2290)+pressure(t,30600,2210)
+    -1.0+2.0*turn+shift+(2.0*second-1.0)*pressure(t,22400,1840)
+}
+
+// Seven spaced banks on the long run. A small cluster contains two
+// swivelling jets, later joined by a centre jet. Other pumps stay dark
+// until the straight curtain rises. The ring transition after the end
+// of the sampled shot is an original handover to the rest of the show.
+fn opening_vector(t:i32,id:i32,angle:f64,vertical:bool)->(f64,f64) {
+    if t<0 || t>=50000 {return (0.0,0.0)}
+    if id>=20 {
+        if vertical || t<36800 {return (0.0,0.0)}
+        let outer=id<32
+        let delay=if outer {37500i32} else if id<38 {43000} else {39900}
+        let on=pressure(t,delay,1550)*(1.0-pressure(t,46400,2300))
+        let wave=std.f64.cos(angle*2.0-(t-delay).to_f64()*0.00155)
+        let radial=if outer {1.24} else {0.48}
+        return ((3.64+0.57*wave)*on,radial+0.37*wave)
+    }
+    if vertical {
+        let pressure_front=pressure(t,11000,480)-pressure(t,14600,940)
+        return (pressure_front*5.36,0.0)
+    }
+    let wall=pressure(t,10950,620)-pressure(t,14960,930)
+    let low=pressure(t,33600,360)-pressure(t,34280,620)
+    let member=id%3-1
+    let center=member== -1
+    let partner=member==0
+    let teams=pressure(t,13030,2240)
+    let on=if center {1.0} else if partner {0.94} else {teams*0.82}
+    let shoulder=if center {-1.0} else if partner {1.0} else {0.0}
+    let fade=pressure(t,0,630)*(1.0-pressure(t,35800,2470))
+    let fan=pressure(t,15700,1230)-pressure(t,22300,1980)
+    let swing=opening_lean(t)
+    let side=2.65*swing+shoulder*(0.31+fan*1.91)
+    let lift=pressure(t,2220,1030)-pressure(t,4260,1290)
+    let aim=3.82-0.61*lift+0.36*fan+0.29*std.f64.sin(t.to_f64()*0.00151)
+    let speed=std.f64.max(1.94*low,std.f64.max(4.2*wall,on*aim*fade))
+    (speed,side*(1.0-wall))
+}
+
+// One high jet should be visibly shorter than the wheel. The High Roller
+// rim spans ~41.4 source rows for 520 ft. Peak height is proportional to
+// launch speed squared. Scale flight time independently of the projection.
+fn projected_jet(v:f64,age:f64)->f64 {(v-1.09*age)*age*1.45}
+
+test "The lake opens with separated groups, turns together and clears before the rings" {
+    for t in [1300i32,5300,9000] {
+        let count=0i32
+        for i in 0i32..51 {
+            assert opening_vector(t,i,0.0,true).0==0.0
+            let stream=opening_vector(t,i,0.0,false)
+            if stream.0>0.0 {
+                count=count+1
+                assert i<20
+                if t==5300 {assert stream.1>1.0} else {assert stream.1< -1.0}
+            }
+        }
+        assert count==14
+    }
+    for i in 0i32..20 {
+        assert opening_vector(12500,i,0.0,true).0==5.36
+        assert opening_vector(16700,i,0.0,true).0==0.0
+    }
+    for i in 20i32..48 {
+        assert opening_vector(35000,i,0.0,false).0==0.0
+        assert opening_vector(45200,i,0.0,false).0>2.0
+    }
+    for v in [4.3f64,5.36,7.26,10.5] {
+        let feet=if v<5.0 {77.0} else if v<6.0 {120.0} else if v<9.0 {220.0} else {460.0}
+        let apex=projected_jet(v,v/2.18)
+        assert std.f64.abs(apex-feet*41.4/520.0)<0.14
+        assert std.f64.abs(projected_jet(v,v/1.09))<0.000001
+    }
+}
+
+fn opening_origin(id:i32)->(f64,f64) {
+    // The swivelling pairs form seven banks along the same pipe.
+    // During the full curtain the nozzles on the original run take over.
+    let group=(id/3).to_u64()
+    let xs=[823i32,827,832,839,850,863,876]
+    let ys=[537i32,546,555,565,573,580,586]
+    let side=if id%3==0 {-1.0} else if id%3==1 {1.0} else {0.0}
+    let x0=xs[group].to_f64()+side*(if id<8 {0.81} else {1.46})
+    let y0=ys[group].to_f64()+side*(if id<8 {1.38} else {0.86})
+    (x0,y0)
+}
+
+fn plume_dot(mut pix:[u32],x:f64,y:f64,hue:u32,weight:i32) {
+    let ix=x.to_i32()
+    let iy=y.to_i32()
+    let fx=((x-ix.to_f64())*256.0).to_i32()
+    let fy=((y-iy.to_f64())*256.0).to_i32()
+    for j in 0i32..2 {
+        let a=if j==0 {256-fy} else {fy}
+        for i in 0i32..2 {
+            let b=if i==0 {256-fx} else {fx}
+            let k=((iy+j)*2560+ix+i).to_u64()
+            let dot=((a*b*weight+32768)>>16).to_u32()
+            if dot>0 {pix[k]=twilight(hue,pix[k],dot)}
+        }
+    }
+}
+fn spray_marks(mut pix:[u32],mut prev:[u64],mut tiles:u64,ms:i64,d:VegasTime,pan_x:i32,sky:Conditions) {
+    let age=show_age(d,ms)
+    if age<=0 || pix.len()!=2560*1664 || prev.len()<512*238 {return}
+    let pan=camera_x(pan_x)
+    spray_pass(mut pix,age,d.daylight,sky,ms-age,pan)
+    // Repaint only the short rows around the lake on the next refresh.
+    // Clear even the last falling dots when a show ends or the camera moves.
+    for row in 141i32..175 {
+        for col in ((1550-pan)/5)..((1830-pan)/5) {
+            prev[(512*row+col).to_u64()]=0
+            mark_damage(mut prev,col,row)
+            tiles=tiles|(1u64<<(row/34*8+col/64).to_u64())
+        }
+    }
+}
+
+test "The jet highlights clear after a gust, a camera move and the closing shot" {
+    let src=Vec.filled(1280*832,0x142438u32)
+    let prev=Vec.filled(512*238,0u64)
+    let pristine=Vec.filled(512*238,0u64)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let reference=Vec.filled(2560*1664,0u32)
+    let tiles=0u64
+    let start=1798358400000i64
+    let _=project(mut pixels,src,mut prev,mut tiles)
+    let _=convert(mut reference,src,mut pristine)
+    for at in [3100i64,12800,20300,44500,82800,202700,206800,210001] {
+        for dx in [-198i32,95,200] {
+            let sky=Conditions{at:start,speed:18,direction:if dx<0 {45} else {135}}
+            let ms=start+at
+            tiles=0
+            spray_marks(mut pixels,mut prev,mut tiles,ms,vegas_date(ms),dx,sky)
+            if at<210000 {assert tiles!=0} else {assert tiles==0}
+            let keys=project(mut pixels,src,mut prev,mut tiles)
+            if at<210000 {assert keys>0 && keys<2100} else {assert keys==0}
+            for y in 950u64..1270 {
+                for x in 1340u64..2040 {
+                    let k=y*2560+x
+                    assert pixels[k]==reference[k]
+                }
+            }
+        }
+    }
+}

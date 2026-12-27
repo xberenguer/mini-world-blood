@@ -1,0 +1,107 @@
+namespace projector
+
+extern service Gst {
+    fn open(path:std.ffi.CStr,flags:i32)->i32 = "open"
+    fn close(fd:i32)->i32 = "close"
+    fn stat(fd:i32,path:std.ffi.CStr,flags:i32,mask:u32,@ptr mut info:[u64])->i32 = "statx"
+    fn set_int(o:u64,k:std.ffi.CStr,v:i32,end:u64) = "g_object_set"
+    fn init(argc:u64,argv:u64,error:u64)->i32 = "gst_init_check"
+    fn launch(spec:std.ffi.CStr,context:u64,flags:i32,error:u64)->u64 = "gst_parse_launch_full"
+    fn state(pipe:u64,value:i32)->i32 = "gst_element_set_state"
+    fn find(pipe:u64,name:std.ffi.CStr)->u64 = "gst_bin_get_by_name"
+    fn parent(sink:u64)->u64 = "gst_object_get_parent"
+    fn bus(pipe:u64)->u64 = "gst_element_get_bus"
+    fn poll(bus:u64,mask:u32)->u64 = "gst_bus_pop_filtered"
+    fn release_message(message:u64) = "gst_message_unref"
+    fn pull(sink:u64,timeout:u64)->u64 = "gst_app_sink_try_pull_sample"
+    fn eos(sink:u64)->i32 = "gst_app_sink_is_eos"
+    fn buffer(sample:u64)->u64 = "gst_sample_get_buffer"
+    fn size(buffer:u64)->u64 = "gst_buffer_get_size"
+    fn extract(buffer:u64,offset:u64,@ptr mut pixels:[u32],length:u64)->u64 = "gst_buffer_extract"
+    fn release_sample(sample:u64) = "gst_sample_unref"
+    fn unref(obj:u64) = "gst_object_unref"
+}
+
+// Restrict the named source to a FIFO on this Linux system. Use the same
+// checked descriptor for GStreamer so the path cannot change under playback.
+fn fifo()->i32 needs {Gst}{
+    // Linux/arm64 O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, read only.
+    let fd=Gst.open(c"frames.bgrx",0x88800)
+    if fd<0 {return -1}
+    let info=[0u64;32]
+    // AT_EMPTY_PATH with STATX_TYPE. stx_mode occupies bytes 28 and 29.
+    if Gst.stat(fd,c"",0x1000,1,mut info)!=0 || (info[0]&1)==0 || ((info[3]>>32)&0xf000)!=0x1000 {
+        let _=Gst.close(fd)
+        return -1
+    }
+    fd
+}
+
+// Producers own the clock. A stalled producer never causes a backlog.
+// Size wide sources to the display height. The projector samples the
+// central 1280 columns without stretching the city or adding borders.
+fn source_width(kind:i32)->u64 {
+    match kind {3=>1988,4=>1479,5=>1479,_=>1280}
+}
+fn stream_open(kind:i32,fd:i32)->u64 needs {Gst} {
+    if kind<0 || kind>5 || Gst.init(0,0,0)==0 {return 0}
+    let spec=match kind {
+        0=>c"videotestsrc is-live=true pattern=ball animation-mode=frames motion=sweep ! video/x-raw,format=BGRx,width=1280,height=832,pixel-aspect-ratio=1/1,framerate=60/1 ! appsink name=frames sync=true max-buffers=1 leaky-type=downstream enable-last-sample=false wait-on-eos=false",
+        1=>c"fdsrc name=feed fd=0 blocksize=266240 ! rawvideoparse format=bgrx width=1280 height=832 framerate=60/1 pixel-aspect-ratio=1/1 ! appsink name=frames sync=false max-buffers=1 leaky-type=downstream enable-last-sample=false wait-on-eos=false",
+        2=>c"fdsrc name=feed fd=0 blocksize=266240 ! rawvideoparse format=bgrx width=2560 height=1664 framerate=60/1 pixel-aspect-ratio=1/1 ! videoconvertscale add-borders=false method=bilinear ! video/x-raw,format=BGRx,width=1280,height=832,pixel-aspect-ratio=1/1 ! appsink name=frames sync=false max-buffers=1 leaky-type=downstream enable-last-sample=false wait-on-eos=false",
+        3=>c"fdsrc name=feed fd=0 blocksize=266240 ! rawvideoparse format=bgrx width=3440 height=1440 framerate=60/1 pixel-aspect-ratio=1/1 ! videoconvertscale add-borders=false method=bilinear ! video/x-raw,format=BGRx,width=1988,height=832,pixel-aspect-ratio=1/1 ! appsink name=frames sync=false max-buffers=1 leaky-type=downstream enable-last-sample=false wait-on-eos=false",
+        4=>c"fdsrc name=feed fd=0 blocksize=266240 ! rawvideoparse format=bgrx width=1920 height=1080 framerate=60/1 pixel-aspect-ratio=1/1 ! videoconvertscale add-borders=false method=bilinear ! video/x-raw,format=BGRx,width=1479,height=832,pixel-aspect-ratio=1/1 ! appsink name=frames sync=false max-buffers=1 leaky-type=downstream enable-last-sample=false wait-on-eos=false",
+        _=>c"fdsrc name=feed fd=0 blocksize=266240 ! rawvideoparse format=bgrx width=2560 height=1440 framerate=60/1 pixel-aspect-ratio=1/1 ! videoconvertscale add-borders=false method=bilinear ! video/x-raw,format=BGRx,width=1479,height=832,pixel-aspect-ratio=1/1 ! appsink name=frames sync=false max-buffers=1 leaky-type=downstream enable-last-sample=false wait-on-eos=false"
+    }
+    // GST_PARSE_FLAG_FATAL_ERRORS rejects partially built pipelines.
+    let pipe=Gst.launch(spec,0,1,0)
+    if pipe==0 {return 0}
+    if fd>=0 {
+        let feed=Gst.find(pipe,c"feed")
+        if feed==0 {Gst.unref(pipe);return 0}
+        Gst.set_int(feed,c"fd",fd,0)
+        Gst.unref(feed)
+    }
+    if Gst.state(pipe,4)==0 {
+        let _=Gst.state(pipe,1)
+        Gst.unref(pipe)
+        return 0
+    }
+    pipe
+}
+
+fn stream_sink(pipe:u64)->u64 needs {Gst} {
+    if pipe==0 {return 0}
+    Gst.find(pipe,c"frames")
+}
+
+fn stream_next(sink:u64,mut pixels:[u32],wait:u64)->bool needs {Gst} {
+    if sink==0 || pixels.len()<1280*832 {return false}
+    let sample=Gst.pull(sink,wait)
+    if sample==0 {return false}
+    defer Gst.release_sample(sample)
+    let buffer=Gst.buffer(sample)
+    let bytes=pixels.len()*4
+    if buffer==0 || Gst.size(buffer)!=bytes {return false}
+    Gst.extract(buffer,0,mut pixels,bytes)==bytes
+}
+
+fn stream_status(sink:u64)->i32 needs {Gst} {
+    if sink==0 {return 2}
+    // Decoder failure can arrive asynchronously without an EOS on appsink.
+    let pipe=Gst.parent(sink)
+    if pipe==0 {return 2}
+    defer Gst.unref(pipe)
+    let bus=Gst.bus(pipe)
+    if bus==0 {return 2}
+    defer Gst.unref(bus)
+    let error=Gst.poll(bus,2)
+    if error!=0 {Gst.release_message(error);return 2}
+    if Gst.eos(sink)!=0 {1} else {0}
+}
+
+fn stream_close(pipe:u64,sink:u64) needs {Gst} {
+    if pipe!=0 {let _=Gst.state(pipe,1)}
+    if sink!=0 {Gst.unref(sink)}
+    if pipe!=0 {Gst.unref(pipe)}
+}

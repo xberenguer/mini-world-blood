@@ -1,0 +1,110 @@
+namespace projector
+
+// Synthetic arrival changes on the real service calendar. Never request
+// an external feed. Exercise both a replacement and per-trip expiry.
+struct RideCounts {
+    begun:i32=0,rerouted:i32=0,expired:i32=0,orphan:i32=0,closed:i32=0
+    ticks:i32=0,drift:i32=0,lost:i32=0,backwards:i32=0,red:i32=0,abrupt:i32=0
+}
+fn ride_update(row:[i32],j:u64,epoch:i64,begin:i32,end:i32,stamp:i64)->DeuceTrip {
+    let t=DeuceTrip{id:row[2],block:row[3],sb:row[1]==1,stamp:stamp}
+    t.at[j]=epoch+begin.to_i64()
+    t.at[j+1]=epoch+end.to_i64()
+    t
+}
+fn ride_trace(mut result:RideCounts,row:[i32],j:u64,epoch:i64,stops:[i32],code:i32,expiry:bool) {
+    // The synthetic delay is still 150 seconds. It no longer equals one
+    // cycle, so plan a separate crossing and compare the entire curve.
+    let sb=row[1]==1
+    let shift=if expiry {150000i32} else {0i32}
+    let begin=stops[j]+shift
+    let floor=coach_earliest(sb,coach_stop_y(sb,j),coach_stop_y(sb,j+1),epoch,begin)
+    let end=std.num.max(stops[j+1]+shift,floor)
+    let leg=[StopLine{};8]
+    let dwell=12000+auto_seed(row[2].to_i64(),j.to_i32())%6001
+    let n=coach_plan(mut leg,sb,j,epoch,begin,end,dwell)
+    if n<2 || leg[1].signal!=code {result.lost=result.lost+1;return}
+    let release=epoch+leg[1].depart.to_i64()
+    let start=release/1000*1000+3000
+    if diverted(vegas_date(start)) || diverted(vegas_date(start+15000)) ||
+        service_fade(start,true)<256 || service_fade(start+15000,true)<256 {
+        result.closed=result.closed+1
+        return
+    }
+    let early=ride_update(row,j,epoch,begin,end,start-90000)
+    let later=ride_update(row,j,epoch,stops[j]+5000,stops[j+1]+5000,start)
+    let view=CoachView{}
+    let fleet=[Coach{};16]
+    let first=if expiry {predict_trip(early,start)}
+        else {rtc_bus_at(row,(start-epoch).to_i32(),epoch)}
+    if first.trip!=row[2] || first.crossing.signal!=code {
+        result.lost=result.lost+1
+        return
+    }
+    fleet[0]=first
+    let _=glide_coaches(mut view,mut fleet,1,start)
+    let until=release+first.crossing.duration.to_i64()
+    let prev=first
+    let now=start
+    let dir=if first.sb {1i32} else {-1i32}
+    let revised=false
+    result.begun=result.begun+1
+    if expiry {result.expired=result.expired+1}
+    while now<until {
+        now=std.num.min(until,now+971)
+        let published=rtc_bus_at(row,(now-epoch).to_i32(),epoch)
+        let update=predict_trip(if expiry {early} else {later},now)
+        if update.trip!=0 {revised=true}
+        fleet[0]=if update.trip!=0 {update} else {published}
+        let size=if fleet[0].trip==0 {0i32} else {1i32}
+        let drawn=glide_coaches(mut view,mut fleet,size,now)
+        let expected=Coach{}
+        coach_position(mut expected,leg,n,(now-epoch).to_i32())
+        result.ticks=result.ticks+1
+        let bus=fleet[0]
+        if drawn==0 || bus.trip!=first.trip || bus.entry<=0 {result.lost=result.lost+1}
+        if bus.y!=expected.y {result.drift=result.drift+1}
+        if (bus.y-prev.y)*dir<0 {result.backwards=result.backwards+1}
+        if signal_wait(now,first.crossing.signal)>0 {result.red=result.red+1}
+        prev=bus
+    }
+    if revised {result.rerouted=result.rerouted+1}
+    if expiry {
+        now=now+16
+        fleet[0]=rtc_bus_at(row,(now-epoch).to_i32(),epoch)
+        if fleet[0].trip==0 {
+            result.orphan=result.orphan+1
+            let drawn=glide_coaches(mut view,mut fleet,0,now)
+            if drawn==0 || fleet[0].entry<prev.entry-8 {result.abrupt=result.abrupt+1}
+        }
+    }
+}
+fn ride_check()->i32 needs {std.sys.Stdio,std.sys.Fs} {
+    let rtc=rtc_load()
+    let result=RideCounts{}
+    let stops=[0i32;8]
+    for day in 0i64..364 {
+        let utc=1787443200000i64+day*86400000
+        let d=vegas_date(utc+72000000)
+        let service=rtc_calendar(rtc.calendar,d)
+        if service==0 {continue}
+        let epoch=utc-d.offset.to_i64()*60000
+        for q in 0u64..rtc.times.len()/12 {
+            let row=rtc.times[q*12..q*12+12]
+            if row[0]!=service {continue}
+            let sb=row[1]==1
+            coach_arrivals(mut stops,row,epoch)
+            for code in [11i32,12] {
+                let j=if code==11 {if sb {0u64} else {6u64}} else if sb {2u64} else {4u64}
+                ride_trace(mut result,row,j,epoch,stops,code,false)
+                ride_trace(mut result,row,j,epoch,stops,code,true)
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("Ride-through · ${result.begun} traces · ${result.closed} closure or fade exclusions · ${result.rerouted} replacements · ${result.expired} expiries · ${result.ticks} measured steps")
+    std.sys.Stdio.eprintln("Mid-crossing · ${result.lost} lost · ${result.drift} off trajectory · ${result.backwards} backwards · ${result.red} on red")
+    std.sys.Stdio.eprintln("Past far curb · ${result.orphan} missing published rows · ${result.abrupt} abrupt exits")
+    if result.begun+result.closed!=92955*4 || result.rerouted==0 || result.expired==0 {return 2}
+    if result.drift+result.lost+result.backwards+result.red+result.abrupt!=0 {return 3}
+    0
+}

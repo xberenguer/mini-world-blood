@@ -1,0 +1,289 @@
+namespace projector
+
+// Two Sunday rows from 2026-08-23. Synthetic reports keep the published
+// leg durations and an explicit 15 s dwell. A delay of 143 s SB or 121 s NB
+// leaves one second or less before the final safe release at Flamingo.
+fn glide_sunday(sb:bool,now:i64)->Coach {
+    let north=[3i32,0,358044936,356100899,43440,43589,43780,43920,44211,44319,44580,44815]
+    let south=[3i32,1,358045051,356100895,35842,36035,36208,36317,36414,36720,36839,36938]
+    let epoch=1787468400000i64
+    let row=if sb {south} else {north}
+    rtc_bus_at(row,(now-epoch).to_i32(),epoch)
+}
+fn glide_report(sb:bool,stamp:i64,shift:i64)->DeuceTrip {
+    let j=if sb {4u64} else {3u64}
+    let t=if sb {DeuceTrip{id:358045051,block:356100895,sb:true}}
+        else {DeuceTrip{id:358044936,block:356100899}}
+    t.stamp=stamp
+    t.at[j]=(if sb {1787504957000i64} else {1787512441000i64})+shift
+    t.leave[j]=t.at[j]+15000
+    t.at[j+1]=t.at[j]+if sb {306000} else {291000}
+    t
+}
+// Follow the production order with the scheduled row and whichever
+// stop reports are still fresh. Never construct an artificial bus position.
+fn glide_frame(mut view:CoachView,sb:bool,updates:[DeuceTrip],header:i64,now:i64)->Coach {
+    let fleet=[Coach{};16]
+    let estimates=[Coach{};16]
+    fleet[0]=glide_sunday(sb,now)
+    let feed=DeuceFeed{stamp:header,count:updates.len().to_i32()}
+    let n=deuce_predictions(mut estimates,updates,feed,now)
+    let size=if n>0 {reconcile(mut fleet,1,estimates,n)} else {1}
+    assert size==1
+    glide_coaches(mut view,mut fleet,size,now)
+    fleet[0]
+}
+
+test "Flamingo glide keeps a committed coach visible when a report expires" {
+    for sb in [true,false] {
+        let view=CoachView{}
+        let expiry=if sb {1787505120000i64} else {1787512499000i64}
+        let stamp=expiry-90000
+        let report=glide_report(sb,stamp,0)
+        let dir=if sb {1i32} else {-1i32}
+        let line=if sb {493000i32} else {512000i32}
+        let first=glide_frame(mut view,sb,[report],stamp,expiry)
+        assert first.entry==256 && first.y>499000 && first.y<505000
+        let prev=first
+        for frame in 1i64..380 {
+            let now=expiry+frame*16
+            let bus=glide_frame(mut view,sb,[report],stamp,now)
+            if (prev.y-line)*dir<20000 {
+                let step=(bus.y-prev.y)*dir
+                assert bus.entry>0 && step>=0 && step<=64
+            }
+            if signal_wait(now,4)>0 {assert (bus.y-line)*dir>=20000}
+            prev=bus
+        }
+    }
+}
+
+test "Flamingo glide never parks beyond the stop line when a second changes the release" {
+    for sb in [true,false] {
+        let view=CoachView{}
+        let now=if sb {1787505115604i64} else {1787512494881i64}
+        let header=now/1000*1000
+        let before=glide_report(sb,header-35000,0)
+        let after=glide_report(sb,header,1000)
+        let dir=if sb {1i32} else {-1i32}
+        let line=if sb {493000i32} else {512000i32}
+        let first=glide_frame(mut view,sb,[before],before.stamp,now)
+        assert (first.y-line)*dir>0 && (first.y-line)*dir<2500
+        for frame in 1i64..680 {
+            let at=now+frame*16
+            let bus=glide_frame(mut view,sb,[after],header,at)
+            if signal_wait(at,4)>0 {
+                assert predict_trip(after,at).y==line
+                assert bus.entry==0 || bus.y==line || (bus.y-line)*dir>=20000
+            }
+        }
+    }
+}
+
+test "Flamingo glide clears before red even if a late report expires at the phase change" {
+    let view=CoachView{}
+    // A northbound 04:40 trip. A later ETA allows a following green,
+    // then the per-trip stamp expires 36 ms before the phase changes.
+    let expiry=1798288845000i64
+    let epoch=1798272000000i64
+    let row=[3i32,0,358044902,356100894,16440,16552,16695,16800,16985,17053,17220,17387]
+    let report=DeuceTrip{id:row[2],block:row[3],stamp:expiry-90000}
+    report.at[3]=epoch+16800000
+    report.leave[3]=report.at[3]+15000
+    report.at[4]=epoch+17020000
+    let feed=DeuceFeed{stamp:expiry-1000,count:1}
+    let fleet=[Coach{};16]
+    let estimates=[Coach{};16]
+    for frame in 0i64..78 {
+        let now=expiry-992+frame*16
+        let scheduled=rtc_bus_at(row,(now-epoch).to_i32(),epoch)
+        fleet[0]=scheduled
+        let n=deuce_predictions(mut estimates,[report],feed,now)
+        if frame>0 && now<=expiry {
+            assert n==1 && estimates[0].y==512000
+            let found=reconcile(mut fleet,1,estimates,n)
+            assert found==1
+            assert fleet[0].y==512000
+        }
+        glide_coaches(mut view,mut fleet,1,now)
+        let bus=fleet[0]
+        if frame==0 {assert bus.y>492000 && bus.y<493000}
+        if signal_wait(now,4)>0 {
+            assert scheduled.y<=492000
+            assert bus.entry==0 || bus.y>=512000 || bus.y<=492000
+        }
+    }
+}
+
+test "Flamingo glide prevents same-direction coaches merging after a catch-up report" {
+    for sb in [true,false] {
+        let view=CoachView{}
+        let start=if sb {1787505120000i64} else {1787512499000i64}
+        let fleet=[Coach{};16]
+        let estimates=[Coach{};16]
+        for frame in 0i64..880 {
+            let stamp=if frame==0 {start-35000} else {start}
+            let now=start+frame*16
+            // Preceding trip delayed by one headway. The following trip's
+            // ETA advances 21 s so the two now have identical predictions.
+            let lead=glide_report(sb,stamp,0)
+            lead.id=if sb {358045050} else {358044935}
+            lead.block=if sb {356100893} else {356100903}
+            let next=glide_report(sb,stamp,if frame==0 {21000} else {0})
+            let feed=DeuceFeed{stamp:stamp,count:2}
+            let n=deuce_predictions(mut estimates,[lead,next],feed,now)
+            fleet[0]=glide_sunday(sb,now)
+            let size=reconcile(mut fleet,1,estimates,n)
+            assert size==2
+            glide_coaches(mut view,mut fleet,size,now)
+            let a=fleet[0]
+            let b=fleet[1]
+            assert a.entry>0 || b.entry>0
+            // Even a minimal nine-pixel body spans about six y pixels here.
+            if a.entry>0 && b.entry>0 {assert std.i32.abs(a.y-b.y)>=6000}
+        }
+    }
+}
+
+test "An expired unscheduled correction finishes each crossing on its original curve" {
+    let epoch=1787468400000i64
+    let north=[3i32,0,358044936,356100899,43440,43589,43780,43920,44211,44319,44580,44815]
+    let south=[3i32,1,358045051,356100895,35842,36035,36208,36317,36414,36720,36839,36938]
+    let checked=0i32
+    for sb in [true,false] {
+        let row=if sb {south} else {north}
+        for j in 0u64..7 {
+            let leg=[StopLine{};8]
+            let dwell=12000+auto_seed(row[2].to_i64(),j.to_i32())%6001
+            let n=coach_plan(mut leg,sb,j,epoch,row[4+j]*1000,row[5+j]*1000,dwell)
+            for k in 1u64..n {
+                let departure=leg[k].depart
+                let start=epoch+departure.to_i64()
+                let view=CoachView{}
+                let fleet=[Coach{};16]
+                let bus=rtc_bus_at(row,departure,epoch)
+                assert bus.crossing.signal==leg[k].signal
+                fleet[0]=bus
+                assert glide_coaches(mut view,mut fleet,1,start)==1
+                let elapsed=0i32
+                while elapsed<bus.crossing.duration {
+                    elapsed=std.num.min(bus.crossing.duration,elapsed+731)
+                    fleet[0]=Coach{}
+                    let now=start+elapsed.to_i64()
+                    assert glide_coaches(mut view,mut fleet,0,now)==1
+                    let expected=rtc_bus_at(row,departure+elapsed,epoch)
+                    assert fleet[0].y==expected.y && fleet[0].trip==expected.trip
+                    assert fleet[0].entry==256 && signal_wait(now,leg[k].signal)==0
+                }
+                assert fleet[0].crossing.signal==0
+                assert glide_coaches(mut view,mut fleet,0,start+elapsed.to_i64()+16)==1
+                assert fleet[0].entry>=250 && fleet[0].entry<256
+                assert glide_coaches(mut view,mut fleet,0,start+elapsed.to_i64()+940)==0
+                checked=checked+1
+            }
+        }
+    }
+    assert checked==11
+}
+
+test "An opposite-direction lane stays open and suspend discards old crossings" {
+    let now=1787505120000i64
+    let bus=predict_trip(glide_report(true,now,0),now)
+    assert bus.crossing.signal==4
+    let other=bus
+    other.trip=358044936
+    other.block=356100899
+    other.sb=false
+    other.crossing=CoachCrossing{}
+    let fleet=[bus,other]
+    let view=CoachView{}
+    assert glide_coaches(mut view,mut fleet,2,now)==2
+    assert fleet[0].entry>0 && fleet[1].entry>0
+    assert glide_coaches(mut view,mut fleet,0,now+1500)==0
+}
+
+test "An expired Fashion Show estimate keeps its last full frame and eases off beyond the far curb" {
+    // The published trip ends at 03:32:09. The late estimate is still
+    // crossing north when its feed expires two 140 s cycles late.
+    let epoch=1787468400000i64
+    let row=[3i32,0,358044898,356100893,11640,11752,11895,12000,12238,12326,12540,12729]
+    let expiry=1787481244000i64
+    let report=DeuceTrip{id:row[2],block:row[3],stamp:expiry-90000}
+    report.at[6]=epoch+12820000
+    report.at[7]=epoch+13009000
+    let feed=DeuceFeed{stamp:report.stamp,count:1}
+    let view=CoachView{}
+    let fleet=[Coach{};16]
+    let estimates=[Coach{};16]
+    let previous=256i32
+    let clear=0i64
+    for tick in 0i64..720 {
+        let now=expiry+tick*1000/60
+        assert rtc_bus_at(row,(now-epoch).to_i32(),epoch).trip==0
+        let n=deuce_predictions(mut estimates,[report],feed,now)
+        assert n==(if tick==0 {1i32} else {-1i32})
+        let count=if n>0 {reconcile(mut fleet,0,estimates,n)} else {0}
+        let shown=glide_coaches(mut view,mut fleet,count,now)
+        if shown==0 {
+            assert clear>0 && now-clear>=900 && previous<=6
+            previous=0
+            continue
+        }
+        let bus=fleet[0]
+        assert bus.trip==report.id && bus.entry>0
+        if bus.y>126000 {
+            assert clear==0 && bus.entry==256 && signal_wait(now,11)==0
+            assert bus.y==rtc_bus_at(row,(now-epoch-280000).to_i32(),epoch).y
+        } else {
+            if clear==0 {clear=now}
+            assert bus.entry<=previous && previous-bus.entry<=6
+            previous=bus.entry
+        }
+    }
+    assert previous==0
+}
+
+test "Updated Venetian and Fashion Show reports follow one uninterrupted crossing at 60 Hz" {
+    let epoch=1787468400000i64
+    let north=[3i32,0,358044936,356100899,43440,43589,43780,43920,44211,44319,44580,44815]
+    let south=[3i32,1,358045051,356100895,35842,36035,36208,36317,36414,36720,36839,36938]
+    for sb in [true,false] {
+        let row=if sb {south} else {north}
+        for code in [11i32,12] {
+            let j=if code==11 {if sb {0u64} else {6u64}} else if sb {2u64} else {4u64}
+            let leg=[StopLine{};8]
+            let dwell=12000+auto_seed(row[2].to_i64(),j.to_i32())%6001
+            let n=coach_plan(mut leg,sb,j,epoch,row[4+j]*1000,row[5+j]*1000,dwell)
+            assert n>1 && leg[1].signal==code
+            let departure=leg[1].depart
+            let stamp=epoch+(departure/1000).to_i64()*1000
+            let report=DeuceTrip{id:row[2],block:row[3],sb:sb,stamp:stamp}
+            report.at[j]=epoch+row[4+j].to_i64()*1000+5000
+            report.at[j+1]=epoch+row[5+j].to_i64()*1000+5000
+            let feed=DeuceFeed{stamp:stamp,count:1}
+            let view=CoachView{}
+            let fleet=[Coach{};16]
+            let estimates=[Coach{};16]
+            let admitted=false
+            let duration=rtc_bus_at(row,departure,epoch).crossing.duration
+            for frame in 0i32..800 {
+                let elapsed=frame*1000/60
+                if elapsed>=duration {break}
+                let now=epoch+(departure+elapsed).to_i64()
+                let expected=rtc_bus_at(row,departure+elapsed,epoch)
+                fleet[0]=expected
+                if frame>=30 {
+                    let m=deuce_predictions(mut estimates,[report],feed,now)
+                    if m>0 {
+                        assert reconcile(mut fleet,1,estimates,m)==1
+                        if fleet[0].y!=expected.y {admitted=true}
+                    }
+                }
+                assert glide_coaches(mut view,mut fleet,1,now)==1
+                assert fleet[0].entry==256 && fleet[0].y==expected.y
+                assert signal_wait(now,code)==0
+            }
+            assert admitted
+        }
+    }
+}

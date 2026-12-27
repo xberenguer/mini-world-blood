@@ -1,0 +1,248 @@
+namespace projector
+
+// Private local checkpoint. Only a live release with the marker beside
+// Releases/ can acquire this lock. Proofs and simulations never open it.
+extern service Diary {
+    fn lock(fd:i32,op:i32)->i32="flock"
+}
+fn lock_state()->i32 needs {Gst,Diary,std.sys.Fs} {
+    let marker=try {std.sys.Fs.read_regular_bounded_nofollow("../../State/LIVING-VEGAS",64)?.to_str() ?? ""}
+        catch {std.sys.IoError {..}=>return -1}
+    if marker!="personal-strip-v1\n" {return -1}
+    // Linux ARM64, O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC. Directory flock
+    // guards both generations of the file through each atomic rename.
+    let fd=Gst.open(c"../../State",0x8c000)
+    if fd<0 {return -1}
+    if Diary.lock(fd,6)==0 {return fd}
+    let _=Gst.close(fd)
+    -2
+}
+
+@derive(Copy,Eq,std.Json)
+struct RoomReturn {
+    tag:i32=0,roof:i32=0,room:i32=0,people:i32=0,arrival:i64=0
+}
+@derive(Copy,std.Json)
+struct Interval {
+    epoch:i64=0, people:i32=0, watching:i32=0, buses:i32=0, cars:i32=0
+    brakes:i32=0, performance:bool=false
+}
+@derive(std.Json)
+struct Ledger {
+    version:i32=1, epoch:i64=0, pan_x:i32=0,pan_y:i32=0
+    observation:i64=0,direction:i32=0,knots:i32=0,clouds:i32=0,rain:bool=false,storm:bool=false
+    guests:Vec<GuestMemory>,drivers:TrafficHistory,rooms:Vec<RoomReturn>,samples:Vec<Interval>
+}
+fn blank_ledger()->Ledger {
+    Ledger{guests:Vec.filled(0,GuestMemory{}),drivers:TrafficHistory{},rooms:Vec.filled(0,RoomReturn{}),samples:Vec.filled(0,Interval{})}
+}
+fn valid_ledger(a:Ledger)->bool {
+    if a.version!=1 || a.epoch<1577836800000 || a.epoch>4102444800000 {return false}
+    if a.pan_x< -760 || a.pan_x>760 || a.pan_y< -336 || a.pan_y>336 {return false}
+    if a.observation<0 || a.observation>a.epoch+30000 || a.knots<0 || a.knots>32 ||
+        a.clouds<0 || a.clouds>8 || a.direction<0 || a.direction>360 {return false}
+    if a.rooms.len()>96 || a.samples.len()>60 || a.guests.len()>64 {return false}
+    for r in a.rooms {
+        if r.arrival<a.epoch-3600000 || r.arrival>a.epoch+86400000 || r.roof<=0 ||
+            r.roof>=1280 || r.room<0 || r.room>20 || r.people<1 || r.people>12 {return false}
+    }
+    let previous=0i64
+    for item in a.samples {
+        if item.epoch<=previous || item.epoch>a.epoch || item.people<0 || item.people>1024 || item.watching<0 ||
+            item.watching>item.people || item.buses<0 || item.buses>16 || item.cars<0 || item.cars>4096 {return false}
+        previous=item.epoch
+    }
+    true
+}
+fn read_ledger(path:str)->Option<Ledger> needs {std.sys.Fs} {
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow(path,131072)?.to_str() ?? ""}
+        catch {std.sys.IoError {..}=>return .None}
+    let val=try {std.json.decode<Ledger>(bytes)?} catch {std.json.Bad {..}=>return .None}
+    if !valid_ledger(val) {return .None}
+    .Some(val)
+}
+fn valid_copy(path:str)->bool needs {std.sys.Fs} {
+    let .Some(a)=read_ledger(path) else {return false}
+    a.epoch>0
+}
+fn load_ledger(file:str,bak:str)->Ledger needs {std.sys.Fs,std.sys.Stdio} {
+    if read_ledger(file) is .Some(a) {return a}
+    if read_ledger(bak) is .Some(b) {
+        std.sys.Stdio.eprintln("Recovered the previous verified city checkpoint")
+        return b
+    }
+    blank_ledger()
+}
+fn commit_ledger(file:str,bak:str,a:Ledger)->bool needs {std.sys.Fs,std.sys.Stdio} {
+    if !valid_ledger(a) {return false}
+    let content=std.json.encode(a)
+    if content.len()>131072 {return false}
+    try {
+        if read_ledger(file) is .Some(old) {
+            if old.epoch>a.epoch {return false}
+            std.sys.Fs.write_atomic(bak,std.bytes.of_str(std.json.encode(old)))?
+        } else if std.sys.Fs.exists(file)? && !valid_copy(bak) {
+            // Neither generation decodes. Preserve the originals for review.
+            return false
+        }
+        std.sys.Fs.write_atomic(file,std.bytes.of_str(content))?
+    } catch {e=>{std.sys.Stdio.eprintln("City checkpoint failed ${e}");return false}}
+    true
+}
+fn remembered_sky(a:Ledger,now:i64)->Conditions {
+    if a.observation==0 || a.observation>now+30000 || now-a.observation>5400000 {return Conditions{}}
+    Conditions{at:a.observation,direction:a.direction,speed:a.knots,clouds:a.clouds,rain:a.rain,storm:a.storm}
+}
+fn saved_pan(a:Ledger)->Pan {
+    let x=camera_x(a.pan_x)
+    Pan{x:x,tx:x,sx:x}
+}
+fn add_return(mut rooms:Vec<RoomReturn>,r:RoomReturn) {
+    for old in rooms {if old.tag==r.tag && old.arrival==r.arrival {return}}
+    if rooms.len()<96 {rooms.push(r)}
+}
+fn sample_city(mut a:Ledger,now:i64,t:VegasTime,p:Pan,sky:Conditions,count:i32) {
+    let roster=Vec.filled(0,GuestMemory{})
+    let guests=0i32
+    let watching=0i32
+    for lane in 0i32..3 {
+        let g=lookout(lane,footpath(lane),now,t)
+        if g.shade>0 {guests=guests+1}
+        if g.watching {watching=watching+1}
+    }
+    for lane in 3i32..guest_lanes() {
+        let m=guest_memory(lane,now)
+        roster.push(m)
+        let o=outing(lane,footpath(lane),now)
+        for k in 0i32..o.size {
+            let g=companion(o,k)
+            if g.shade>0 {guests=guests+1}
+            if g.watching {watching=watching+1}
+        }
+    }
+    for lane in [3i32,6,17] {
+        let g=rail_guest(lane,now,t)
+        if g.shade>0 {guests=guests+1}
+        if g.watching {watching=watching+1}
+    }
+    guests=guests+plaza_crowd(now,t).size.to_i32()
+    let drivers=traffic_history(now)
+    let history=Vec.filled(0,Interval{})
+    // A camera move can replace this same two-minute entry. Drop the
+    // oldest only if a new bucket would actually exceed the limit.
+    let first=if a.samples.len()==60 && a.samples[59].epoch/120000<now/120000 {1u64} else {0}
+    for i in first..a.samples.len() {
+        let point=a.samples[i]
+        if point.epoch<now && point.epoch>=now-7200000 && point.epoch/120000!=now/120000 {
+            history.push(point)
+        }
+    }
+    history.push(Interval{epoch:now,people:guests,watching:watching,buses:count,cars:drivers.visible,
+        brakes:drivers.braking,performance:show_age(t,now)>=0})
+    a.samples=move history
+    a.guests=move roster
+    a.drivers=drivers
+    a.pan_x=p.x;a.pan_y=p.y;a.epoch=now
+    a.observation=sky.at;a.direction=sky.direction;a.knots=sky.speed;a.clouds=sky.clouds
+    a.rain=sky.rain;a.storm=sky.storm
+}
+
+// A returning party switches on its assigned window. Allow time for the
+// elevator. Light the actual sloping facade and ease back into regular
+// room activity after a few minutes, even across a process restart.
+fn home_lights(mut out:[u32],rooms:[RoomReturn],now:i64,light:i32) {
+    if light>=256 || rooms.len()==0 {return}
+    let roofs=resort_roofs()
+    for r in rooms {
+        let age=now-r.arrival-30000
+        if age<=0 || age>=room_lifetime()-30000 {continue}
+        let span=std.num.min(12000i64,std.num.min(age,room_lifetime()-30000-age)).to_i32()
+        let amount=(256-light)*span/12000
+        if amount<2 {continue}
+        for i in 0u64..roofs.len()/4 {
+            let j=i*4
+            if roofs[j]!=r.roof {continue}
+            let loc=(r.room*41+r.roof)%101
+            let xx=r.roof+roofs[j+2]*loc/101
+            let yy=roofs[j+1]+roofs[j+3]*loc/101+3+4*((i.to_i32()+r.room*3)%5)
+            light_spot(mut out,xx,yy,3,0xffd499,amount*(112+std.num.min(r.people,5)*11)/256)
+            break
+        }
+    }
+}
+
+test "History keeps the last good generation and leaves unreadable pairs intact" {
+    provide {std.sys.Host} {
+        provide {std.sys.MemFs} {
+            let a=blank_ledger()
+            let f="checkpoint.json"
+            let b="previous.json"
+            let time=1798358400000i64
+            let sky=Conditions{at:time-16000,direction:260,speed:13,rain:true}
+            sample_city(mut a,time,vegas_date(time),Pan{x:285,y: -48},sky,0)
+            assert commit_ledger(f,b,a)
+            sample_city(mut a,time+125000,vegas_date(time+125000),Pan{x:10},sky,0)
+            assert commit_ledger(f,b,a)
+            assert load_ledger(f,b).pan_x==10
+            try {std.sys.Fs.write(f,b"{")?} catch {std.sys.IoError {..}=>assert false}
+            let restored=load_ledger(f,b)
+            assert restored.epoch==time && restored.samples.len()==1
+            assert saved_pan(restored).tx==200 && saved_pan(restored).y==0
+            assert remembered_sky(restored,time)==sky && remembered_sky(restored,time+5400000).at==0
+            assert commit_ledger(f,b,a)
+            assert valid_copy(b)
+            a.pan_y=337
+            assert !commit_ledger(f,b,a)
+            a.pan_y=0
+            try {std.sys.Fs.write(f,b"not JSON")?;std.sys.Fs.write(b,b"bad")?} catch {std.sys.IoError {..}=>assert false}
+            assert !commit_ledger(f,b,a)
+        }
+    }
+}
+test "A stored hotel return lights the correct room on both sides of a restart" {
+    let now=1798358400000i64
+    let a=blank_ledger()
+    a.epoch=now
+    let r=RoomReturn{tag:1050,roof:674,room:1,people:2,arrival:now-60000}
+    add_return(mut a.rooms,r)
+    add_return(mut a.rooms,r)
+    assert a.rooms.len()==1
+    let decoded=try {std.json.decode<Ledger>(std.json.encode(a))?} catch {std.json.Bad {..}=>blank_ledger()}
+    assert valid_ledger(decoded) && decoded.rooms.len()==1
+    let lit=Vec.filled(1280*832,0u32)
+    let again=Vec.filled(1280*832,0u32)
+    home_lights(mut lit,a.rooms,now,0)
+    home_lights(mut again,decoded.rooms,now,0)
+    let changed=0i32
+    for k in 0u64..lit.len() {
+        assert lit[k]==again[k]
+        if lit[k]!=0 {
+            changed=changed+1
+            assert k%1280>=671 && k%1280<708 && k/1280>=260 && k/1280<=300
+        }
+        again[k]=0
+    }
+    assert changed>0 && changed<38
+    home_lights(mut again,decoded.rooms,now-45000,0)
+    home_lights(mut again,decoded.rooms,now,256)
+    home_lights(mut again,decoded.rooms,now+600000,0)
+    for c in again {assert c==0}
+}
+
+test "Panning and reloading within one interval keep a full two hours of history" {
+    let a=blank_ledger()
+    let start=1798358400000i64
+    for j in 0i64..60 {a.samples.push(Interval{epoch:start+j*120000})}
+    let now=start+59*120000+41000
+    sample_city(mut a,now,vegas_date(now),Pan{x:100},Conditions{},1)
+    assert a.samples.len()==60 && a.samples[0].epoch==start
+    assert a.samples[59].epoch==now && a.samples[59].buses==1
+    let b=try {std.json.decode<Ledger>(std.json.encode(a))?} catch {std.json.Bad {..}=>blank_ledger()}
+    assert valid_ledger(b) && saved_pan(b).tx==100
+    sample_city(mut b,now,vegas_date(now),Pan{x:0},Conditions{},2)
+    assert b.samples.len()==60 && b.samples[0].epoch==start && b.samples[59].buses==2
+    let next=start+7200000
+    sample_city(mut b,next,vegas_date(next),Pan{},Conditions{},0)
+    assert valid_ledger(b) && b.samples.len()==60
+    assert b.samples[0].epoch==start+120000 && b.samples[59].epoch==next
+}

@@ -1,0 +1,152 @@
+namespace projector
+
+// Match auto_lane's segment-by-segment rounding before applying the
+// northbound setback. The line lies past the first short approach segment.
+fn venetian_probe_through(path:[i32],step:i32)->RoadPoint {
+    let pace=lane_pace(1)
+    let left=11800000/pace-step
+    let k=39u64
+    while left<0 {
+        k=k-3
+        left=left+std.f64.round(path_len(path,k)*1000000.0/pace.to_f64()).to_i32()
+    }
+    let span=std.f64.round(path_len(path,k)*1000000.0/pace.to_f64()).to_i32()
+    while left>span {
+        left=left-span
+        k=k+3
+        span=std.f64.round(path_len(path,k)*1000000.0/pace.to_f64()).to_i32()
+    }
+    lane_point(path,k,left.to_f64()/span.to_f64(),-1.0,strip_car_offset(),0.0)
+}
+fn venetian_probe_bus(path:[i32],y:f64)->RoadPoint {
+    let k=33u64
+    while y>path[k+4].to_f64() {k=k+3}
+    let f=(y-path[k+1].to_f64())/(path[k+4]-path[k+1]).to_f64()
+    lane_point(path,k,f,-1.0,strip_coach_offset(),0.0)
+}
+
+test "Venetian gate 12 joins the northbound stop without a position or heading jump" {
+    let road=strip_path()
+    assert road[41]==12 && lane_pace(1)==4390
+    let p=venetian_probe_through(road,0)
+    let q=venetian_point(0.0)
+    assert std.f64.abs(p.x-q.x)<0.00001 && std.f64.abs(p.y-q.y)<0.00001
+    assert p.dx*q.dx+p.dy*q.dy>0.99999
+    let before=venetian_probe_through(road,-1)
+    let dx=q.x-before.x
+    let dy=q.y-before.y
+    assert dx*dx+dy*dy>0.000016 && dx*dx+dy*dy<0.000025
+    assert dx*q.dx+dy*q.dy>0.004
+}
+
+test "The Venetian turning car clears the waiting coach and the last legal northbound coach" {
+    let path=strip_path()
+    let line=coach_gate(false,2)
+    assert line.signal==12 && line.y==336 && coach_clear_y(line,false)==309
+    assert coach_stop_y(false,5)==307 && coach_green(12)==13500 && release_gap(12)>1900
+    let waiting=venetian_probe_bus(path,336.0)
+    for step in 0i32..=4800 {
+        let pos=venetian_point(step.to_f64()*0.00439)
+        let u=pos.x-waiting.x
+        let v=pos.y-waiting.y
+        assert u*waiting.dx+v*waiting.dy>7.0 || u*waiting.dy-v*waiting.dx>3.0
+        // Earliest admitted car, slowest coach, latest admissible release.
+        let age=coach_green(12)-6000+step
+        let y=336.0-27.0*rtc_progress(age,coach_green(12)-400,0.0,1.0)
+        let last=venetian_probe_bus(path,y)
+        assert (last.x-pos.x)*last.dx+(last.y-pos.y)*last.dy>9.3
+    }
+}
+
+test "A maximum size northbound follower stays clear until the Venetian turn leaves the queue" {
+    let path=strip_path()
+    let gap=5350000/lane_pace(1)
+    assert gap==1218
+    for i in 0i32..=350 {
+        let p=venetian_point(i.to_f64()*0.0439)
+        let xx=p.x.to_i32()
+        let yy=p.y.to_i32()
+        for j in 0i32..=49 {
+            let delay=std.num.min(gap+j*20,release_gap(12))
+            let follow=venetian_probe_through(path,i*10-delay)
+            for y in yy-3..=yy+3 {
+                for x in xx-3..=xx+3 {
+                    if fashion_body_sample(p,x,y) {assert !fashion_body_sample(follow,x,y)}
+                }
+            }
+        }
+    }
+    // Once the turn releases the lane at 3500 ms, even the nearest
+    // through position is more than a full car length from the branch.
+    let p=venetian_point(15.365)
+    for i in 0i32..=500 {
+        let q=venetian_probe_through(path,i*10)
+        let x=p.x-q.x
+        let y=p.y-q.y
+        assert x*x+y*y>36.0
+    }
+}
+
+test "The Venetian drive bends smoothly and clears the signals and all guest paths" {
+    let p=venetian_point(0.0)
+    for i in 0i32..=360 {
+        let q=venetian_point(i.to_f64()*0.0878)
+        if i>0 {
+            let x=q.x-p.x
+            let y=q.y-p.y
+            assert x*x+y*y>0.0076 && x*x+y*y<0.0079
+            assert q.dx*p.dx+q.dy*p.dy>0.9994
+        }
+        assert (q.x-639.0)*(q.x-639.0)+(q.y-326.0)*(q.y-326.0)>31.0
+        assert (q.x-626.0)*(q.x-626.0)+(q.y-319.0)*(q.y-319.0)>47.0
+        if i%5==0 {
+            for lane in 0i32..24 {
+                let w=footpath(lane)
+                for j in 0i32..=12 {
+                    let feet=walk_point(w,j.to_f64()/12.0)
+                    let x=q.x-feet.0
+                    let y=q.y-feet.1
+                    assert x*x+y*y>121.0
+                }
+            }
+        }
+        p=q
+    }
+    assert p.x>651.98 && p.y>319.79 && p.y<319.81
+}
+
+test "The Venetian tower hides the whole car without covering the coach or the road shadow" {
+    assert venetian_cover(638,316) && !venetian_cover(638,317)
+    assert venetian_cover(640,323) && !venetian_cover(640,331)
+    assert venetian_cover(647,320) && !venetian_cover(646,320)
+    let road=strip_path()
+    // Check all four bilinear neighbours of every coach roof sample.
+    for i in 3070i32..=3420 {
+        let bus=venetian_probe_bus(road,i.to_f64()/10.0)
+        for j in -4i32..=4 {
+            for k in -1i32..=1 {
+                let x=(bus.x+j.to_f64()*bus.dx+k.to_f64()*bus.dy).to_i32()
+                let y=(bus.y+j.to_f64()*bus.dy-k.to_f64()*bus.dx).to_i32()
+                assert !venetian_cover(x,y) && !venetian_cover(x+1,y)
+                assert !venetian_cover(x,y+1) && !venetian_cover(x+1,y+1)
+            }
+        }
+    }
+    for i in 0i32..=360 {
+        let p=venetian_point(i.to_f64()*0.0878)
+        let xx=p.x.to_i32()
+        let yy=p.y.to_i32()
+        let seen=0i32
+        let hidden=0i32
+        for y in yy-3..=yy+3 {
+            for x in xx-3..=xx+3 {
+                if !fashion_body_sample(p,x,y) {continue}
+                if venetian_cover(x,y) {hidden=hidden+1} else {seen=seen+1}
+            }
+        }
+        assert seen+hidden>0
+        if i<=260 {assert hidden==0}
+        if i==300 {assert seen>0 && hidden>0}
+        if i>=320 {assert seen==0}
+    }
+}

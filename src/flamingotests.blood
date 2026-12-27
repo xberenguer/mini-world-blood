@@ -1,0 +1,96 @@
+namespace projector
+
+test "Flamingo weekday arrivals and curb lamps use the same directional split" {
+    let path=[797i32,514,0,815,503,10,830,495,0]
+    let eb=first_light(path,8)
+    let wb=first_light(path,9)
+    assert eb.signal==10 && wb.signal==18
+    assert release_gap(18)==1640 && queue_pitch(18)==queue_pitch(10)
+    let mon=1798444800000i64-plan_offset(4)
+    let starts=[mon,mon+33440000,mon+50400000]
+    let east=[19000i64,19000,21000]
+    let west=[16400i64,16500,26100]
+    let close=[70400i64,70400,80500]
+    let lamps=Vec.filled(1280*832,0u32)
+    let top=493u64*1280+816
+    let bottom=513u64*1280+814
+    // The last plan 17 cycle spans 09:15. The next cycle starts
+    // at 09:17:20 on the shifted grid.
+    assert signal_window(4,mon+33300000).cross==17
+    for i in 0u64..starts.len() {
+        let origin=starts[i]
+        assert signal_window(4,origin).phase==0
+        let first=std.num.min(east[i],west[i])
+        for lane in [8i32,9] {
+            let side=lane_signal(10,lane)
+            let open=if lane==8 {east[i]} else {west[i]}
+            assert signal_wait(origin-1,side).to_i64()==open+1
+            assert signal_wait(origin,side).to_i64()==open
+            assert signal_wait(origin+open-1,side)==1 && signal_wait(origin+open,side)==0
+            let leader=queue_stop(origin,side,-2000,-2000000,0,lane_pace(lane))
+            assert leader.crossing.to_i64()==open+600
+        }
+        // Replay the actual weekday queues around each opening and
+        // the return to Strip traffic, including the lead direction.
+        for edge in [origin+first,origin+signal_window(4,origin).red] {
+            for tick in -24i64..=32 {
+                let ms=edge+tick*250
+                let rec=traffic_history(ms)
+                if rec.strip_box>0 {assert signal_wait(ms,10)>0 && signal_wait(ms,18)>0}
+                if rec.side_box>0 {assert signal_wait(ms,4)>0}
+                assert rec.strip_box==0 || rec.side_box==0
+            }
+        }
+        for light in [0i32,256] {
+            let power=333-light/2
+            lamps[top]=0
+            lamps[bottom]=0
+            crossing_lights(mut lamps,origin+first,light)
+            let green=plus_light(0,0x1fff98,power)
+            let red=plus_light(0,0xff2010,power)
+            assert lamps[top]==if i==2 {red} else {green}
+            assert lamps[bottom]==if i==2 {green} else {red}
+            lamps[top]=0
+            lamps[bottom]=0
+            crossing_lights(mut lamps,origin+close[i]-2400,light)
+            assert lamps[top]==plus_light(0,0xff9a1a,power) && lamps[bottom]==lamps[top]
+        }
+    }
+}
+
+test "Both Flamingo approaches clear Strip cars and coaches across every plan transition" {
+    // Fri to Tue includes two paired weekend days, the 120 s transition
+    // and both directions of the weekday/weekend handoff.
+    let fri=1798185600000i64-plan_offset(4)
+    let at=fri
+    let shortest=180000i64
+    while at<fri+345600000 {
+        let w=signal_window(4,at)
+        assert w.phase==0
+        let end=at+w.cycle
+        let close=at+[65600i64,70400,80500][w.plan]
+        let strip=at+w.red
+        shortest=std.num.min(shortest,strip-close)
+        let weekend=at>=fri+86400000 && at<fri+259200000
+        if weekend {assert signal_wait(at,10)==signal_wait(at,18)}
+        for side in [10i32,18] {
+            let open=at+signal_wait(at,side).to_i64()
+            assert open>=at+16400 && open<close
+            assert signal_wait(open-1,side)==1 && signal_wait(open,side)==0
+            assert signal_wait(close-1,side)==0 && signal_wait(close,side)>0
+            let next=close+signal_wait(close,side).to_i64()
+            assert next==end+signal_wait(end,side).to_i64()
+            assert signal_wait(next-1,side)==1 && signal_wait(next,side)==0
+            // Project the last admitted car's rear beyond the box and
+            // check the final legal coach departure before the red.
+            let pace=lane_pace(if side==10 {8} else {9})
+            assert signal_wait(open-21580000i64/4070-1,4)>0
+            assert signal_wait(close+21580000i64/pace.to_i64(),4)>0
+            assert coach_wait(4,strip)==0 && coach_wait(4,close-1)>0
+            assert coach_wait(4,end-coach_green(4).to_i64())==0
+            assert coach_wait(4,end-coach_green(4).to_i64()+1)>0
+        }
+        at=end
+    }
+    assert at==fri+345600000 && shortest==17400
+}

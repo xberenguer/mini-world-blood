@@ -1,0 +1,139 @@
+namespace projector
+
+// The only wall-clock read. Everything below is deterministic in the same
+// Unix instant, irrespective of the host's locale, time zone and frame rate.
+fn vegas_now()->i64 needs {Back} {Back.wall()/1000}
+
+@derive(Copy,Eq)
+struct VegasTime {
+    year:i32=1970, month:i32=1, day:i32=1
+    hour:i32=0, minute:i32=0, second:i32=0
+    weekday:i32=4, offset:i32= -480, season:i32=0
+    dawn:i32=0, sunset:i32=0, daylight:i32=0
+    sunlight:i32=0, altitude:i32=0, azimuth:i32=0
+}
+
+fn vegas_january(y:i32)->i32 {
+    let p=y-1
+    (y-1970)*365+p/4-p/100+p/400-477
+}
+fn vegas_year(d:i32)->i32 {
+    let y=1970+(d.to_i64()*400/146097).to_i32()
+    if d<vegas_january(y) {y-1} else if d>=vegas_january(y+1) {y+1} else {y}
+}
+fn vegas_sunday(d:i32)->i32 {d+(7-(d+4)%7)%7}
+
+// US Naval Observatory approximate solar coordinates, evaluated at local
+// noon. Flat horizon, apparent sunrise and sunset at centre altitude -0.833°.
+// Azimuth is clockwise from true north. Site is Las Vegas Blvd at Flamingo.
+fn vegas_sky(mut a:VegasTime,d:i32,noon_offset:i32,millis:i64) {
+    let rad=std.f64.PI/180.0
+    let lat=36.1142*rad
+    let lon= -115.1728
+    let since=d.to_f64()-10957.0-noon_offset.to_f64()/1440.0
+    let g=(357.529+0.98560028*since)*rad
+    let q=280.459+0.98564736*since
+    let e=(23.439-0.00000036*since)*rad
+    let arc=(q+1.915*std.f64.sin(g)+0.020*std.f64.sin(2.0*g))*rad
+    let ra=std.f64.atan2(std.f64.cos(e)*std.f64.sin(arc),std.f64.cos(arc))/rad
+    let eq=4.0*(q-ra-360.0*std.f64.round((q-ra)/360.0))
+    let dec=std.f64.asin(std.f64.sin(e)*std.f64.sin(arc))
+    let a0=std.f64.sin(lat)*std.f64.sin(dec)
+    let a1=std.f64.cos(lat)*std.f64.cos(dec)
+    let half=4.0*std.f64.acos((std.f64.sin(-0.833*rad)-a0)/a1)/rad
+    let midday=720.0-4.0*lon-eq
+    let noon=midday+noon_offset.to_f64()
+    a.dawn=std.f64.round(noon-half).to_i32()
+    a.sunset=std.f64.round(noon+half).to_i32()
+
+    // The current offset can differ from the offset at noon on clock-change
+    // Sundays. Using the instant's own offset keeps sunlight continuous.
+    let utc=(60*a.hour+a.minute-a.offset).to_f64()+(a.second.to_f64()+millis.to_f64()/1000.0)/60.0
+    let h=(utc-midday)*rad/4.0
+    let alt=std.f64.asin(a0+a1*std.f64.cos(h))/rad
+    let west=std.f64.sin(h)*std.f64.cos(dec)
+    let south=std.f64.sin(lat)*std.f64.cos(dec)*std.f64.cos(h)-std.f64.cos(lat)*std.f64.sin(dec)
+    a.altitude=std.f64.round(alt).to_i32()
+    a.azimuth=(180+std.f64.round(std.f64.atan2(west,south)/rad).to_i32())%360
+    let light=(alt+8.0)/22.0
+    a.sunlight=if light<=0.0 {0} else if light>=1.0 {65536}
+        else {std.f64.round(65536.0*light*light*(3.0-2.0*light)).to_i32()}
+    a.daylight=(a.sunlight+128)/256
+}
+
+fn vegas_date(epoch:i64)->VegasTime {
+    let stamp=std.num.clamp(epoch,0i64,253402300799999i64)
+    let utc_day=(stamp/86400000).to_i32()
+    let utc_sec=((stamp%86400000)/1000).to_i32()
+    let yr=vegas_year(utc_day)
+    let jan=vegas_january(yr)
+    let leap=vegas_january(yr+1)-jan-365
+    // US Pacific rules since 2007. The spring change is 10:00 UTC on the
+    // second Sunday in March, the fall change 09:00 UTC on November's first.
+    let spring=vegas_sunday(jan+59+leap)+7
+    let autumn=vegas_sunday(jan+304+leap)
+    let after=utc_day>spring || (utc_day==spring && utc_sec>=36000)
+    let before=utc_day<autumn || (utc_day==autumn && utc_sec<32400)
+    let offset=if after && before {-420i32} else {-480}
+    let seconds=utc_sec+offset*60
+    let d=utc_day
+    if seconds<0 {d=d-1;seconds=seconds+86400}
+    let y=vegas_year(d)
+    let start=vegas_january(y)
+    let feb=vegas_january(y+1)-start-337
+    let lengths=[31i32,feb,31,30,31,30,31,31,30,31,30,31]
+    let ordinal=d-start
+    let month=1i32
+    for n in lengths {
+        if ordinal<n {break}
+        ordinal=ordinal-n
+        month=month+1
+    }
+    // Sunday = 0. Meteorological seasons start in December, March, June
+    // and September. Local dates may be a year behind UTC on New Year's Eve.
+    let a=VegasTime{year:y,month:month,day:ordinal+1,weekday:(d+4)%7,
+        hour:seconds/3600,minute:seconds/60%60,second:seconds%60,
+        offset:offset,season:(month%12)/3}
+    let noon_offset=if d>=spring && d<autumn {-420i32} else {-480}
+    vegas_sky(mut a,d,noon_offset,stamp%1000)
+    a
+}
+
+test "Pacific spring gap and repeated fall hour preserve the solar day" {
+    let a=vegas_date(1772963999999i64)
+    let b=vegas_date(1772964000000i64)
+    assert a.year==2026 && a.month==3 && a.day==8 && a.weekday==0
+    assert a.hour==1 && a.minute==59 && a.second==59 && a.offset== -480
+    assert b.hour==3 && b.minute==0 && b.second==0 && b.offset== -420
+    assert a.dawn==b.dawn && a.sunset==b.sunset && a.season==1
+    let c=vegas_date(1793523599999i64)
+    let d=vegas_date(1793523600000i64)
+    assert c.month==11 && c.day==1 && c.weekday==0 && c.season==3
+    assert c.hour==1 && c.minute==59 && c.offset== -420
+    assert d.hour==1 && d.minute==0 && d.offset== -480
+    assert c.dawn==d.dawn && c.sunset==d.sunset
+}
+
+test "Pacific New Year and Gregorian leap days use the local calendar" {
+    let a=vegas_date(1767254399000i64)
+    assert a.year==2025 && a.month==12 && a.day==31 && a.hour==23 && a.weekday==3
+    let b=vegas_date(1709193600000i64)
+    assert b.year==2024 && b.month==2 && b.day==29 && b.weekday==4
+    let c=vegas_date(4107571200000i64)
+    assert c.year==2100 && c.month==3 && c.day==1 && c.hour==0
+}
+
+test "Strip daylight at the solstices and sunrise" {
+    let june=vegas_date(1782070920000i64)
+    let dec=vegas_date(1797881880000i64)
+    assert june.season==2 && june.daylight==256 && june.altitude==77
+    assert june.dawn>=322 && june.dawn<=327 && june.sunset>=1198 && june.sunset<=1204
+    assert dec.season==0 && dec.altitude>=30 && dec.altitude<=31
+    assert dec.dawn>=405 && dec.dawn<=410 && dec.sunset>=986 && dec.sunset<=992
+    assert june.azimuth>=175 && june.azimuth<=185
+    let rise=vegas_date(1782044640000i64)
+    assert rise.altitude>= -2 && rise.altitude<=0 && rise.azimuth>=58 && rise.azimuth<=64
+    assert rise.daylight>0 && rise.daylight<128
+    let dark=vegas_date(1782025200000i64)
+    assert dark.hour==0 && dark.daylight==0 && dark.altitude<0
+}
