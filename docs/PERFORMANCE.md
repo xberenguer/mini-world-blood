@@ -152,6 +152,29 @@ A paired ARM64 run with the same Strip data and timetable compared this change a
 
 In a separate isolated Wayland test with local data only, two nine-second samples per build averaged 30.2% and 26.9% of one core respectively. The four runs reported 359 presentations each with zero discards. Short samples vary with load and CPU scheduling. A diagnostic build downloaded all 1,200 frames on the eight-scene tour from GDK and compared every RGB pixel with the renderer, including camera travel, while holding older pictures for 33 frames at a time. All matched.
 
+## Parked aircraft on the desktop tour
+
+A profile of the eight-stop tour with the Terminal 1 tram layer found that aircraft bodies and shadows together took about 2 ms per held KLAS frame. The sun moved between almost every daytime update. [Stand drawing](../src/standstamp.blood) now retains the body colour and both blend weights for each covered pixel. It still computes every shadow and reads the actual underlying pixel after the moving ground and service layers. Changes of airframe, livery, location, heading, opacity or daylight require a new outline. Moving cameras, reports, pushbacks that change position, motion releases and full buffers use the complete renderer.
+
+The first held stand allocates 128 slots of 256 paint records, 384 KiB of records plus keys and counts. Filling a slot forces a full redraw on its next use. This storage belongs to the projection cache. It never records or writes a background image.
+
+A private Blood 0.0.22 release comparison on a shared Apple silicon Mac replayed the same 384-second tour with the tram layer, both map caches, the timetable, synthetic aircraft and a fixed initial local noon on December 27, 2026. Each pair alternated execution order. Times are mean process CPU per frame for shared scene rendering, excluding input, display and pacing.
+
+| Camera | Updates | Before | After |
+| --- | ---: | ---: | ---: |
+| KLAS | 1,200 | 2.581 ms | 2.103 ms |
+| MGM and Tropicana | 2,400 | 4.283 ms | 4.272 ms |
+| Center | 2,400 | 3.545 ms | 3.546 ms |
+| STRAT | 2,400 | 0.593 ms | 0.593 ms |
+| Fremont | 1,200 | 1.348 ms | 1.348 ms |
+| All holds | 9,600 | 2.596 ms | 2.534 ms |
+| All moves | 1,920 | 9.449 ms | 9.401 ms |
+| Entire tour | 11,520 | 3.739 ms | 3.679 ms |
+
+The KLAS hold used 18.5% less CPU. Its share of the tour limits the overall saving to about 1.6%. Differences outside KLAS were small. Another 1,800 paired KLAS frames covered noon, sunset, a storm and night, with and without synthetic tracks. The measured saving ranged from 5.6% during stormy sunset to 26.8% at night without reports. Absolute times vary with concurrent work on this host.
+
+All 13,320 pairs matched the final pixels, keys, damage, map samples, vehicle reservations, coach state and reported aircraft counts. Separate release binaries matched all 24 RGB proofs. Run `blood test --release --guard -k 'Held KLAS'` for changing pavement, clipped wings, a release, a covered gate, order changes and deliberate slot overflow. Check live presentation separately. The next shared bottleneck to measure is repeated south road reservation work at MGM and KLAS.
+
 ## Southern stops and travel
 
 At the Tropicana stop (1360, 1060) only the lower-right 600 × 302 samples of the original 1280 × 832 plate are visible, plus 100 columns of the east wing. A noon profile of `2137a20` with the road changes in `639ae7c` averaged 4.52 ms of process CPU on a return to that stop. After 30 warm-up frames it measured 240 steps at a simulated 30 Hz with no timetable. Restoring the plate took 0.33 ms, its service layers 1.13 ms, the survey crop 0.39 ms and the southern layers 1.58 ms. The glyph renderer compared source strips in 0.33 ms and resampled 741 of 15,232 glyph groups in 0.31 ms. It already reuses most glyphs, so this change leaves those comparisons intact.
