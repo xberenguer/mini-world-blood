@@ -1,0 +1,123 @@
+namespace projector
+
+// The survey extends under the painting. Join their static surfaces along
+// a low-contrast path through that overlap, once, before any animation.
+// Weight both exposures on the same path so it never moves under the sun.
+fn join_cost(a:u32,b:u32)->i32 {
+    let r=std.i32.abs((a>>16).to_i32()-(b>>16).to_i32())
+    let g=std.i32.abs(((a>>8)&255).to_i32()-((b>>8)&255).to_i32())
+    let blue=std.i32.abs((a&255).to_i32()-(b&255).to_i32())
+    (r+2*g+blue)/4
+}
+
+// Pack the east and west ends in the same coordinates as update_wings.
+fn join_address(x:i32,y:i32)->(u64,u64) {
+    let col=if x<0 {x+99} else if x>=1280 {x-100} else {x}
+    ((1280*y+col).to_u64(),(MAP_W*y+x-MAP_LEFT).to_u64())
+}
+fn join_band(mut day:[u32],mut night:[u32],mut md:[u32],mut mn:[u32],map:South,east:bool) {
+    let span=if east {832i32} else {1479}
+    let width=if east {54i32} else {20}
+    let margin=if east {11i32} else {5}
+    let previous=[0i32;64]
+    let next=[0i32;64]
+    let path=Vec.filled((width*span).to_u64(),0u8)
+    for i in 0i32..span {
+        for d in 0i32..width {
+            let j=d.to_u64()
+            let x=if east {1379-margin-d} else {i-99}
+            let y=if east {i} else {831-margin-d}
+            let wing=x<0 || x>=1280
+            let index=join_address(x,y)
+            let a=index.0
+            let b=index.1
+            let cost=join_cost(if wing {md[a]} else {day[a]},map.light[b])
+            cost+=join_cost(if wing {mn[a]} else {night[a]},map.dark[b])*2
+            // Modest preference for keeping the painted edge, while
+            // cutting beside a bright roof rather than through its face.
+            let best=previous[j]
+            let from=d
+            if d>0 && previous[j-1]+6<best {from=d-1;best=previous[j-1]+6}
+            if d+1<width && previous[j+1]+6<best {from=d+1;best=previous[j+1]+6}
+            path[(i*width+d).to_u64()]=from.to_u8()
+            next[j]=best+cost+d/3
+        }
+        previous=next
+    }
+    let depth=0i32
+    for d in 1i32..width {
+        if previous[d.to_u64()]<previous[depth.to_u64()] {depth=d}
+    }
+    for step in 0i32..span {
+        let i=span-step-1
+        let radius=if east {10i32} else {5}
+        let edge=depth+margin
+        for d in 0i32..edge+radius {
+            let x=if east {1379-d} else {i-99}
+            let y=if east {i} else {831-d}
+            let index=join_address(x,y)
+            let a=index.0
+            let b=index.1
+            let old=lamp_fade(d-edge+radius,2*radius).to_u32()
+            if x<0 || x>=1280 {
+                md[a]=twilight(md[a],map.light[b],old)
+                mn[a]=twilight(mn[a],map.dark[b],old)
+            } else {
+                day[a]=twilight(day[a],map.light[b],old)
+                night[a]=twilight(night[a],map.dark[b],old)
+            }
+        }
+        depth=path[(i*width+depth).to_u64()].to_i32()
+    }
+}
+fn local_map(mut day:[u32],mut night:[u32],mut md:[u32],mut mn:[u32])->South needs {std.sys.Fs,std.sys.Stdio} {
+    let map=south_load()
+    if map.current.len()==CROP_SIZE && day.len()==1280*832 && night.len()==day.len() &&
+        md.len()==day.len() && mn.len()==day.len() {
+        join_band(mut day,mut night,mut md,mut mn,map,true)
+        join_band(mut day,mut night,mut md,mut mn,map,false)
+    }
+    map
+}
+
+test "Both daylight and night hand off together before the last row and column without touching the interior" {
+    let day=Vec.filled(1280*832,0x14283cu32)
+    let night=Vec.filled(day.len(),0x3c2814u32)
+    let md=day.clone()
+    let mn=night.clone()
+    let map=South{light:Vec.filled(SOUTH_SIZE,0xc8dcf0u32),dark:Vec.filled(SOUTH_SIZE,0xf0dcc8u32),
+        current:Vec.filled(0,0u32)}
+    join_band(mut day,mut night,mut md,mut mn,map,true)
+    join_band(mut day,mut night,mut md,mut mn,map,false)
+    for y in 0i32..832 {
+        for x in -99i32..1380 {
+            let idx=join_address(x,y)
+            let a=idx.0
+            let b=idx.1
+            let wing=x<0 || x>=1280
+            let d=if wing {md[a]} else {day[a]}
+            let n=if wing {mn[a]} else {night[a]}
+            if x==1379 || y==831 {assert d==map.light[b] && n==map.dark[b]}
+            if x<=1305 && y<=802 {assert d==0x14283c && n==0x3c2814}
+            assert (d>>16)==(n&255) && (d&255)==(n>>16)
+        }
+    }
+    for y in [0i32,51,481,780] {
+        let previous=20i32
+        for x in 1300i32..1380 {
+            let v=(md[join_address(x,y).0]>>16).to_i32()
+            assert v>=previous && v-previous<=15
+            previous=v
+        }
+    }
+    for i in [-99i32,-1,0,629,1279,1280,1290] {
+        let previous=20i32
+        for j in 797i32..832 {
+            let a=join_address(i,j).0
+            let v=if i<0 || i>=1280 {md[a]} else {day[a]}
+            let k=(v>>16).to_i32()
+            assert k>=previous && k-previous<=28
+            previous=k
+        }
+    }
+}

@@ -2,6 +2,10 @@
 
 ## 27 December 2026
 
+### East and south map edges
+
+The join now follows local changes in the ground instead of cutting a straight line across the city. Both hosts use the same path at every hour. We checked 24 map views across noon, sunset and night, camera limits in eight directions and a restart at the airport. The white roof on Trump Tower stays visible at night. A planned Linux update can carry a preview through a single restart. A normal launch still follows Las Vegas time.
+
 ### Walking parties and flights
 
 Hotel guests now share a walking pace and leave space for each other on bends. Their first departure and final room arrival are unchanged. The two center reference frames changed by 778 and 361 pixels with City 1. Every difference was inside the old or new footprints of a walking party.
@@ -61,3 +65,9 @@ The opt-in network checks during integration received four aircraft packets each
 4. Add published runway markings and work-zone dates. Distinguish dated arrangements from simulated incidents. Test expiry, rewind and restart.
 
 Keep the source art, map extracts, generated caches, local feeds, history, credentials and test captures outside Git. Record reproducible checks and public sources here or in the linked notes.
+
+### Shared airport integration
+
+The airport and the macOS observation work now share the latest terrain join, guest and clock changes. Linux initializes the flight mode before the first frame. A live startup waits for reports, including when the network is unavailable. Time previews start with the offline model.
+
+The integrated build passed 354 Linux and 341 portable tests. Both fixed artwork frames and both synthetic frames retained their approved hashes. The 960 timed tour frames and eight clean redraws passed. On Linux ARM64, the airport view averaged 384 µs of CPU drawing per frame at noon and 626 µs near sunset. Moving between neighborhoods averaged 3,838 µs. Display composition and the network are outside those timings. The Darwin cross-build produced 70 ARM64 objects. Native window checks remain separate.

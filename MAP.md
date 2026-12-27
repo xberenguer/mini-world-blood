@@ -25,7 +25,7 @@ The importer checks for roads across the east and south joins, southern building
 
 ## Registration and visual checks
 
-[The ground transform](src/mapdata.blood) fits an affine projection to the Strip and adjacent road network. The origin is the upper left of the original center. The west margin begins at x = −99. The original scene and its lit margins take precedence over every corresponding map sample. The extension fills only points outside that rectangle.
+[The ground transform](src/mapdata.blood) fits an affine projection to the Strip and adjacent road network. The origin is the upper left of the original center. The west margin begins at x = −99. The original scene keeps its framing. At its east and south edges, [joinmap](src/joinmap.blood) finds a low-contrast path through the overlapping survey. Day and night share the same path. The transition is prepared in memory once, before moving traffic, people and aircraft are drawn.
 
 | Intersection on Las Vegas Boulevard | Approximate source x | Approximate source y |
 | --- | ---: | ---: |
