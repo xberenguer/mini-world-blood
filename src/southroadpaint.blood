@@ -8,9 +8,26 @@ fn south_pixel(pan:Pan,x:i32,y:i32)->bool {
     2*x+pan.x>=2760 || 2*y+pan.y>=1664
 }
 
+// These signal and vehicle powers are nonnegative and below 512.
+// Each channel product fits in 17 bits. Truncating by eight bits
+// and saturating at 255 gives the same RGB as plus_light.
+@inline
+@overflow(wrap)
+fn south_beam(base:u32,hue:u32,power:i32)->u32 {
+    let k=power.to_u32()
+    let r=std.num.min(255u32,((base>>16)&255)+(((hue>>16)*k)>>8))
+    let g=std.num.min(255u32,((base>>8)&255)+((((hue>>8)&255)*k)>>8))
+    let b=std.num.min(255u32,(base&255)+(((hue&255)*k)>>8))
+    (r<<16)|(g<<8)|b
+}
+
 fn south_auto(mut out:[u32],pan:Pan,p:RoadPoint,car:SouthCar,day:i32,fade:i32)->bool {
     south_car_pixels(mut out,pan,p,car,day,fade,[])
 }
+
+// The unit tangent is quantized to ±16, and the clipped radius
+// is 54 sixteenths. Products and squared distances fit in i32.
+@overflow(wrap)
 fn south_car_pixels(mut out:[u32],pan:Pan,p:RoadPoint,car:SouthCar,day:i32,fade:i32,bands:[SouthBand])->bool {
     let cx=std.f64.round(p.x*16.0).to_i32()-pan.x*8
     let cy=std.f64.round(p.y*16.0).to_i32()-pan.y*8
@@ -42,27 +59,36 @@ fn south_car_pixels(mut out:[u32],pan:Pan,p:RoadPoint,car:SouthCar,day:i32,fade:
             let a=(u*dx+v*dy)/16
             let b=(v*dx-u*dy)/16
             let side=b*b
+            let base=a*a+side+nose_at*nose_at
+            let offset=2*nose_at*a
+            let nose=base-offset
+            let back=base+offset
+            // Every nonzero body has 5*(a²+b²)<3072. The nearer
+            // lamp is at most a²+b²+225 away in squared units,
+            // including on motorcycles with the shorter spacing.
+            if nose>=1480 && back>=1320 {continue}
             let body=std.num.clamp(384-(a*a*(model.length_factor+1)+side*(model.width_factor+9))/8,0,248)
-            let nose=(a-nose_at)*(a-nose_at)+side
-            let back=(a+nose_at)*(a+nose_at)+side
-            if body==0 && nose>=1480 && back>=1320 {continue}
             let weight=if bands.len()==0 {fade} else {fade*south_exposure(bands,2*x+pan.x,2*y+pan.y)/256}
             if weight<=0 {continue}
             let i=(y*1280+x).to_u64()
-            let c=out[i]
+            // The original lamp path cleared the high byte even
+            // for a driver with both running lights off by day.
+            let c=out[i]&0xffffff
             if body!=0 {
                 let metal=fleet_metal(model,roof,a*8/5,b*9/5,day)
                 c=twilight(metal,c,(body*weight/256).to_u32())
             }
-            if nose<1480 {
+            if nose<1480 && white!=0 {
                 let beam=white*(1480-nose)/(1480+4*nose)
-                c=plus_light(c,head,beam*weight/256)
+                if beam!=0 {c=south_beam(c,head,beam*weight/256)}
             }
-            if back<1320 {
+            if back<1320 && ruby!=0 {
                 let brake=ruby*(1320-back)/(1320+4*back)
                 let red=brake*weight/256
-                c=twilight(0x492132,c,std.num.min(red,100).to_u32())
-                c=plus_light(c,tail,red)
+                if red!=0 {
+                    c=twilight(0x492132,c,std.num.min(red,100).to_u32())
+                    c=south_beam(c,tail,red)
+                }
             }
             out[i]=c
             drew=true
@@ -71,6 +97,7 @@ fn south_car_pixels(mut out:[u32],pan:Pan,p:RoadPoint,car:SouthCar,day:i32,fade:
     drew
 }
 
+@overflow(wrap)
 fn south_lamp(mut out:[u32],pan:Pan,p:RoadPoint,hue:u32,power:i32) {
     let cx=std.f64.round(p.x*16.0).to_i32()-pan.x*8
     let cy=std.f64.round(p.y*16.0).to_i32()-pan.y*8
@@ -84,7 +111,7 @@ fn south_lamp(mut out:[u32],pan:Pan,p:RoadPoint,hue:u32,power:i32) {
             if rr>=1024 {continue}
             let i=(y*1280+x).to_u64()
             let glow=power*(1024-rr)/(1024+5*rr)
-            out[i]=plus_light(twilight(0x252337,out[i],std.num.min(176,glow).to_u32()),hue,glow)
+            out[i]=south_beam(twilight(0x252337,out[i],std.num.min(176,glow).to_u32()),hue,glow)
         }
     }
 }
@@ -119,6 +146,10 @@ fn south_driving(mut view:[u32],pan:Pan,selected:i64,motion:i64,t:VegasTime,even
     let restriction=if party_closure(t) {SouthRestriction.StripDiversion} else {SouthRestriction.Open}
     let work=overnight_work(selected)
     let shift=work.origin!=0 && selected>=work.begin && selected<work.end
+    // Skip offscreen deck work. The 54/16-sample halo and rounding
+    // both fit inside a four-sample border. The pixel pass clips exactly.
+    let left=pan.x.to_f64()*0.5-4.0
+    let top=pan.y.to_f64()*0.5-4.0
     let cars=[SouthCar{};256]
     let bands=[SouthBand{};16]
     let total=0i32
@@ -131,21 +162,25 @@ fn south_driving(mut view:[u32],pan:Pan,selected:i64,motion:i64,t:VegasTime,even
         let demand=south_demand(road,clock)
         demand.route=id
         demand.event=event
-        for lane in 0i32..road.lanes {
+        // Curb signals and work lights have separate footprints.
+        let lanes=if south_cars_visible(road,pan) {road.lanes} else {0}
+        for lane in 0i32..lanes {
             let offset=south_offset(road,lane)
             let route=if shift && lane==0 && id==SOUTH_I15_NB {SouthRestriction.I15Work} else {SouthRestriction.Open}
             let n=south_lane(mut cars,road,lane,motion,demand)
+            let segment=road.size-2
             for j in 0u64..n {
                 let car=cars[j]
                 let metre=car.metres.to_i32()
                 let rule=if id<=SOUTH_STRIP_NB && strip_diversion(t,car.paint) {SouthRestriction.StripDiversion} else {route}
                 if !south_open(id,metre,rule) {continue}
+                let p=south_lane_point(road,car.metres,offset,mut segment)
+                if (p.x<1376.0 && p.y<828.0) || p.x<left || p.y<top || p.x>left+1288.0 || p.y>top+840.0 {continue}
                 let exposed=south_bands(mut bands,road,lane,metre)
                 if exposed<0 {continue}
                 let edge=std.num.min(metre,road.length-metre)
                 let fade=if edge>=16 {256i32} else {lamp_fade(edge,16)}
                 if fade<=0 {continue}
-                let p=south_point(road,car.metres,offset)
                 if south_car_pixels(mut view,pan,p,car,day,fade,bands[..exposed.to_u64()]) {
                     total+=1
                     region_mark(mut marks,p.x.to_i32()-pan.x/2,p.y.to_i32()-pan.y/2,5)
