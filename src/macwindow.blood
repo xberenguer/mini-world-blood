@@ -102,6 +102,8 @@ extern service Cocoa {
     @objc("sendEvent:") fn send(app:MacObject,e:MacObject)
     @objc("updateWindows") fn update(app:MacObject)
     @objc("type") fn kind(e:MacObject)->u64
+    @objc("isARepeat") fn repeated(e:MacObject)->i8
+    @objc("isKeyWindow") fn key_window(w:MacObject)->i8
     @objc("keyCode") fn key(e:MacObject)->u16
     @objc("modifierFlags") fn modifiers(e:MacObject)->u64
     @objc("locationInWindow") fn point(e:MacObject)->MacPair
@@ -130,43 +132,27 @@ fn mac_pointer(size:MacRect,point:MacPair)->MacPair {
     MacPair{x:(point.x-size.w*0.5)/scale+1280.0,y:(size.h*0.5-point.y)/scale+832.0}
 }
 
-struct MacInput {
-    pan:Pan=Pan{},start:MacPair=MacPair{},hours:i32=0,quit:bool=false,choice:i64=10,start_ms:i64=0
-}
-
-fn mac_event(mut input:MacInput,w:MacObject,e:MacObject,ready:bool) ->bool needs {Cocoa,MacImage} {
+fn mac_event(mut input:MacInput,w:MacObject,e:MacObject,ready:bool)->bool needs {Cocoa,MacImage} {
     let kind=Cocoa.kind(e)
-    if kind==10 {
+    if kind==10 || kind==11 {
         let key=Cocoa.key(e)
-        if key==53 || (Cocoa.modifiers(e)&(1u64<<20)!=0 && (key==12 || key==13)) {
+        if kind==10 && (key==53 || (Cocoa.modifiers(e)&(1u64<<20)!=0 && (key==12 || key==13))) {
             input.quit=true
             return true
         }
-        let button=match key {123=>1u64,124=>2,37=>3,_=>0}
-        if button==0 {return false}
-        input.hours=shift_hours(input.hours,button)
-        return true
+        if Cocoa.key_window(w)==0 {return false}
+        let repeated=kind==10 && Cocoa.repeated(e)!=0
+        return mac_key(mut input,key,kind==10,repeated,(MacImage.clock(4)/1000000).to_i64())
     }
     if !ready || (kind!=1 && kind!=2 && kind!=6) {return false}
     let .Some(owner)=Cocoa.owner(e) else {return false}
     if owner.raw!=w.raw {return false}
-    let now=(MacImage.clock(4)/1000000).to_i64()
     let size=Cocoa.bounds(Cocoa.view(w))
     let point=Cocoa.point(e)
     // Let AppKit take the outside resize handle before the pan gesture.
     if kind==1 && (point.x<6.0 || point.x>=size.w-6.0 || point.y<6.0 || point.y>=size.h-6.0) {return false}
     let p=mac_pointer(size,point)
-    if kind==1 {
-        if p.x<0.0 || p.y<0.0 || p.x>=2560.0 || p.y>=1664.0 {return false}
-        input.start=p
-        gesture_event(mut input.pan,message(1,p.x.to_i32(),p.y.to_i32()),now)
-        return input.pan.held
-    }
-    if !input.pan.held {return false}
-    let dx=std.f64.round(p.x-input.start.x).to_i32()
-    let dy=std.f64.round(p.y-input.start.y).to_i32()
-    gesture_event(mut input.pan,message(if kind==2 {3} else {2},dx,dy),now)
-    true
+    mac_mouse(mut input,kind,p.x,p.y)
 }
 
 fn mac_present(layer:MacObject,rgb:u64,pix:[u32],scale:f64)->bool needs {Cocoa,MacImage} {
@@ -183,7 +169,7 @@ fn mac_present(layer:MacObject,rgb:u64,pix:[u32],scale:f64)->bool needs {Cocoa,M
     true
 }
 
-fn mac_window(day:[u32],night:[u32],kind:MacMode)->i32 needs {Cocoa,MacImage,std.sys.Fs,std.sys.Stdio} {
+fn mac_window(day:[u32],night:[u32],margins:[u32],dark:[u32],kind:MacMode)->i32 needs {Cocoa,MacImage,std.sys.Fs,std.sys.Stdio} {
     let desktop=kind==.Desktop || kind==.Tour
     let pool=Cocoa.new(Cocoa.pool())
     defer Cocoa.drain(pool)
@@ -225,14 +211,14 @@ fn mac_window(day:[u32],night:[u32],kind:MacMode)->i32 needs {Cocoa,MacImage,std
     let view=Cocoa.view(w)
     Cocoa.host(view,layer)
     Cocoa.enable(view,1)
-    let code=mac_loop(app,w,layer,day,night,kind)
+    let code=mac_loop(app,w,layer,day,night,margins,dark,kind)
     if Cocoa.visible(w)!=0 || Cocoa.mini(w)!=0 {Cocoa.close(w)}
     code
 }
 
-// The window owns no simulated objects. It passes the same clock, room
-// history, pan, optional timetable and projection cache into draw_view.
-fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],kind:MacMode)->i32 needs {Cocoa,MacImage,std.sys.Fs,std.sys.Stdio} {
+// The shared renderer owns all simulation and projection state, including
+// separate live and preview histories. Keep it across layer resizes.
+fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],margins:[u32],dark:[u32],kind:MacMode)->i32 needs {Cocoa,MacImage,std.sys.Fs,std.sys.Stdio} {
     let desktop=kind==.Desktop || kind==.Tour
     let check=kind==.Check
     if check && !mac_menu_check(app) {return 4}
@@ -244,33 +230,21 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],kind
     defer MacImage.drop(rgb)
     let mode=mac_text(c"kCFRunLoopDefaultMode")
     let rtc=rtc_load()
-    let margins=Vec.filled(1280*832,0u32)
-    let dark=Vec.filled(1280*832,0u32)
-    let ready=mac_margins(mut margins,mut dark)
-    let wings=Vec.filled(199*832,0u32)
-    let base=Vec.filled(1280*832,0u32)
-    let frame=Vec.filled(1280*832,0u32)
-    let view=Vec.filled(1280*832,0u32)
-    let pix=Vec.filled(2560*1664,0u32)
-    let prev=Vec.filled(patch_cells(),0u64)
-    let snapshot=projection_cache()
-    let rooms=RoomClock{}
-    let memory=blank_ledger()
-    let coaches=CoachView{}
-    let live=Observations{}
-    let tiles=0u64
-    let level= -1i32
-    let south=if ready {south_load()} else {no_extension()}
-    let input=MacInput{}
-    input.pan.extended=south.current.len()==CROP_SIZE
-    let menu:Option<MacMenu>=if desktop {.Some(mac_status(app,input.pan.extended))} else {.None}
-    if kind==.Tour && input.pan.extended {
-        input.choice=13
-        input.start_ms=(MacImage.clock(4)/1000000).to_i64()
+    let ready=margins.len()!=0
+    let city=window_city()
+    if ready {
+        city.cache.south=south_load()
+        city.pan.extended=city.cache.south.current.len()==CROP_SIZE
+    }
+    let menu:Option<MacMenu>=if desktop {.Some(mac_status(app,city.pan.extended))} else {.None}
+    let nav=MacNavigation{}
+    if kind==.Tour && city.pan.extended {
+        nav.choice=13
+        nav.start_ms=(MacImage.clock(4)/1000000).to_i64()
     }
     let last_minute= -1i64
     let last_choice=0i64
-    let hours=0i32
+    let input=mac_input()
     let next=0u64
     let frames=0u64
     let last=MacRect{}
@@ -294,10 +268,11 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],kind
                 Cocoa.update(app)
             }
             if menu is .Some(m) {
-                mac_commands(mut input,m,(MacImage.clock(4)/1000000).to_i64())
+                mac_commands(mut nav,mut city,m,(MacImage.clock(4)/1000000).to_i64())
             }
             let asleep=Cocoa.mini(w)!=0 || Cocoa.hidden(app)!=0
-            if !asleep && Cocoa.visible(w)==0 {break}
+            if !desktop && (asleep || Cocoa.key_window(w)==0) {mac_blur(mut input)}
+            if input.quit || (!asleep && Cocoa.visible(w)==0) {break}
             let tick=MacImage.clock(4)
             if tick<next {continue}
             if asleep || (!check && Cocoa.visibility(w)&2==0) {
@@ -317,28 +292,18 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],kind
                 }
             }
         }
-        if input.choice==13 {input.pan=mac_tour((tick/1000000).to_i64()-input.start_ms)}
-        else {tick_pan(mut input.pan,(tick/1000000).to_i64())}
-        if input.hours!=hours {
-            hours=input.hours
-            coaches=CoachView{}
-            rooms=RoomClock{}
-            memory=blank_ledger()
+        let ms=(tick/1000000).to_i64()
+        let real=(MacImage.clock(0)/1000000).to_i64()
+        if nav.choice==13 {city.pan=mac_tour(ms-nav.start_ms)}
+        mac_pulse(mut input,ms)
+        if !window_frame(mut city,day,night,margins,dark,rtc,real,ms,
+            input.keys.events[..input.keys.count],input.pointer.events[..input.pointer.count]) {return 3}
+        mac_clear(mut input)
+        if city.now/60000!=last_minute || nav.choice!=last_choice {
+            if menu is .Some(m) {mac_clock_label(m,vegas_date(city.now),city.dial.value,nav.choice)}
+            last_minute=city.now/60000
+            last_choice=nav.choice
         }
-        let now=city_moment((MacImage.clock(0)/1000000).to_i64(),hours)
-        let t=vegas_date(now)
-        if now/60000!=last_minute || input.choice!=last_choice {
-            if menu is .Some(m) {mac_clock_label(m,t,hours,input.choice)}
-            last_minute=now/60000
-            last_choice=input.choice
-        }
-        if level!=t.sunlight {
-            if ready {let _=refresh_margins(mut wings,margins,dark,level,t.sunlight)}
-            level=t.sunlight
-            expose_sky(mut base,day,night,level)
-        }
-        advance_rooms(mut rooms,mut memory,now)
-        let _=draw_view(mut frame,mut view,base,day,wings,mut south,now,t,Conditions{},rtc,input.pan,rooms.stays[..rooms.size],live,mut coaches,mut pix,mut prev,mut tiles,mut snapshot)
         let size=Cocoa.backing(w,Cocoa.bounds(Cocoa.view(w)))
         let changed=size.w!=last.w || size.h!=last.h
         if changed {
@@ -346,9 +311,9 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],kind
             last=size
             std.sys.Stdio.eprintln("Backing ${size.w} × ${size.h} @${Cocoa.scale(w)} · camera ${ready}")
         }
-        if tiles!=0 || changed {
+        if city.damage!=0 || changed {
             let drawn=MacImage.clock(4)
-            if !mac_present(layer,rgb,pix,Cocoa.scale(w)) {return 2}
+            if !mac_present(layer,rgb,city.pixels,Cocoa.scale(w)) {return 2}
             let sent=MacImage.clock(4)
             if check {
                 work=work+(drawn-tick)
@@ -361,10 +326,10 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],kind
         }
         if check {
             if frames==1 {
-                for k in 0u64..pix.len() {original[k]=pix[k]}
+                for k in 0u64..city.pixels.len() {original[k]=city.pixels[k]}
             } else if !animated {
-                for k in 0u64..pix.len() {
-                    if (original[k]^pix[k])&0xffffff!=0 {animated=true;break}
+                for k in 0u64..city.pixels.len() {
+                    if (original[k]^city.pixels[k])&0xffffff!=0 {animated=true;break}
                 }
             }
             if frames==24 {Cocoa.resize(w,MacPair{x:820.0,y:384.0})}

@@ -1,0 +1,149 @@
+namespace projector
+
+// A window keeps one instance per immutable set of prepared plates.
+// The host supplies timestamps, local input and presentation only. No file,
+// display, keyboard, network or save owner is opened by this path.
+struct WindowCity {
+    base:Vec<u32>,frame:Vec<u32>,view:Vec<u32>,wings:Vec<u32>,sides:Vec<u32>
+    pixels:Vec<u32>,keys:Vec<u64>,damage:u64=0
+    cache:ProjectionCache,edge:WingCache=WingCache{},level:i32= -1
+    memory:Ledger,alternate:Ledger,rooms:RoomClock=RoomClock{},visits:RoomClock=RoomClock{}
+    pan:Pan=Pan{},dial:CityDial=CityDial{},bus:CoachView=CoachView{}
+    now:i64=0,phase:i64=0
+}
+
+fn window_city()->WindowCity {
+    let cells=1280u64*832
+    WindowCity{
+        base:Vec.filled(cells,0u32),frame:Vec.filled(cells,0u32),view:Vec.filled(cells,0u32),
+        wings:Vec.filled(199*832,0u32),sides:Vec.filled(199*832,0u32),
+        pixels:Vec.filled(2560*1664,0u32),keys:Vec.filled(patch_cells(),0u64),
+        cache:projection_cache(),memory:blank_ledger(),alternate:blank_ledger()
+    }
+}
+
+// Call once per refresh, even on frames with no input. Deliver local key
+// codes in arrival order, including short presses released between frames.
+fn window_controls(mut city:WindowCity,real:i64,ms:i64,keys:[u64],pointer:[u64]) {
+    for event in pointer {gesture_event(mut city.pan,event,ms)}
+    tick_pan(mut city.pan,ms)
+    let previous=city.dial.value
+    let held=city.dial.running
+    city.dial.notify=false
+    for k in keys {dial_key(mut city.dial,k,ms)}
+    if city.dial.direction!=0 && !city.dial.running && ms-city.dial.pulse>=500 {finish_dial(mut city.dial)}
+    dial_tick(mut city.dial,ms)
+    if city.dial.running || (city.dial.notify && (held || previous!=city.dial.value)) {city.bus.last=0}
+    release_motion(mut city.cache.join,city.dial,real,ms)
+    city.now=selected_time(real,city.dial)
+    city.phase=motion_time(real,city.dial,ms)
+}
+
+// The two day/night pairs are the original centre and packed margins.
+// Supply empty slices for both margins for a locked central view. Keep
+// buffers until the next frame. Copy pixels if presentation is asynchronous.
+fn window_frame(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],rtc:Timetable,real:i64,ms:i64,keys:[u64],pointer:[u64])->bool {
+    if day.len()!=1280*832 || night.len()!=day.len() {return false}
+    if md.len()!=mn.len() || (md.len()!=0 && md.len()!=day.len()) {return false}
+    window_controls(mut city,real,ms,keys,pointer)
+    if md.len()==0 {city.pan=Pan{}}
+    let t=vegas_date(city.now)
+    update_wings(mut city.wings,md,mn,mut city.edge,city.pan.x,t.sunlight)
+    prepare_light(mut city.cache,mut city.base,mut city.frame,day,night,city.level,t.sunlight)
+    city.level=t.sunlight
+    advance_rooms(mut city.rooms,mut city.memory,real)
+    let live=city.dial.value==0 && !city.dial.running
+    if !live {preview_rooms(mut city.visits,mut city.alternate,city.now,t)}
+    let stays=if live {city.rooms.stays[..city.rooms.size]} else {city.visits.stays[..city.visits.size]}
+    let _=draw_view(mut city.frame,mut city.view,city.base,day,city.wings,city.now,city.phase,t,
+        Conditions{},rtc,city.pan,stays,Observations{},mut city.bus,mut city.pixels,mut city.keys,
+        mut city.damage,mut city.cache,mut city.sides)
+    true
+}
+
+
+test "The local host handles fast taps and a hold in both directions before a live reset" {
+    let city=window_city()
+    let real=1798357582000i64
+    window_controls(mut city,real,0,[2,5],[])
+    assert city.now==real-86340000 && city.phase==city.now
+    window_controls(mut city,real+17,17,[1,5],[])
+    assert city.now==real+17
+    window_controls(mut city,real+30,30,[1],[])
+    assert city.now==real+30-60000
+    window_controls(mut city,real+280,280,[4],[])
+    let start=city.phase
+    window_controls(mut city,real+420,420,[4],[])
+    assert city.dial.running && city.phase<start && city.now<city.phase
+    window_controls(mut city,real+437,437,[5],[])
+    let parked=city.now
+    assert !city.dial.running && city.phase==parked
+    window_controls(mut city,real+537,537,[],[])
+    assert city.now==parked+100
+    window_controls(mut city,real+550,550,[2],[])
+    window_controls(mut city,real+800,800,[4],[])
+    let anchor=city.phase
+    window_controls(mut city,real+910,910,[4],[])
+    assert city.dial.running && city.phase>anchor && city.now>city.phase
+    window_controls(mut city,real+927,927,[3],[])
+    assert city.now==real+927 && city.phase==city.now && !city.dial.running
+    window_controls(mut city,real+940,940,[1],[])
+    window_controls(mut city,real+1440,1440,[],[])
+    assert city.dial.direction==0
+}
+
+test "A moving window with a panned view and no network matches an independent redraw after reset" {
+    let city=window_city()
+    let day=Vec.filled(1280*832,0xffb09e85u32)
+    let night=Vec.filled(day.len(),0x271a23u32)
+    let rtc=empty_rtc()
+    let time=1798357582000i64
+    let east=[message(1,2559,600),message(3,0,0)]
+    assert !window_frame(mut city,day,night,[],night,rtc,time,0,[1],east)
+    assert city.now==0 && city.pan.tx==0
+    assert window_frame(mut city,day,night,day,night,rtc,time,0,[1],east)
+    assert city.now==time-60000 && city.pan.tx==100 && city.damage!=0
+    assert window_frame(mut city,day,night,day,night,rtc,time+250,250,[4],[])
+    let prior=city.phase
+    assert window_frame(mut city,day,night,day,night,rtc,time+390,390,[4],[])
+    assert city.phase<prior && city.pan.x==100 && city.damage!=0
+    let now=time+407
+    assert window_frame(mut city,day,night,day,night,rtc,now,407,[3],[])
+    assert city.now==now && city.phase==now && city.damage!=0
+    let t=vegas_date(now)
+    let world=Vec.filled(day.len(),0u32)
+    let view=Vec.filled(day.len(),0u32)
+    let sides=Vec.filled(199*832,0u32)
+    let mask=0u64
+    let pix=Vec.filled(2560*1664,0u32)
+    let prev=Vec.filled(patch_cells(),0u64)
+    let rows=[Reservation{};1]
+    let rooms=RoomClock{}
+    let memory=blank_ledger()
+    advance_rooms(mut rooms,mut memory,now)
+    expose_sky(mut world,day,night,t.sunlight)
+    fill_margins(mut sides,day,night,t.daylight)
+    service_layers(mut world,day,now,now,t,Conditions{},[],0,mut rows,mut sides)
+    home_lights(mut world,rooms.stays[..rooms.size],now,t.daylight)
+    viewport(mut view,world,sides,100,0)
+    let _=project(mut pix,view,mut prev,mut mask)
+    foreground(mut pix,mut prev,mut mask,now,t,100,0,Conditions{})
+    for i in 0u64..pix.len() {assert city.pixels[i]==pix[i]}
+    assert window_frame(mut city,day,night,day,night,rtc,now+50,457,[],[])
+    let changed=0u64
+    for i in 0u64..pix.len() {if city.pixels[i]!=pix[i] {changed=changed+1}}
+    assert changed>0
+}
+
+test "Missing margins keep the original camera locked and still expose a shifted sunset" {
+    let city=window_city()
+    let day=Vec.filled(1280*832,0xff9ea798u32)
+    let night=Vec.filled(day.len(),0x100d09u32)
+    let rtc=empty_rtc()
+    let real=1798357582000i64
+    city.dial.value= -25800000
+    assert window_frame(mut city,day,night,[],[],rtc,real,0,[],[message(1,1,50),message(3,0,0)])
+    assert city.pan.x==0 && city.pan.tx==0 && city.level>0
+    assert window_frame(mut city,day,night,[],[],rtc,real+17,17,[3],[])
+    assert city.level==0 && city.damage!=0
+}

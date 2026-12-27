@@ -1,0 +1,162 @@
+namespace projector
+
+// Independent reference on one 1479-column canvas, without a seam,
+// crop, local origin, per-wing lamp counter or production curb painter.
+// Always traverse the whole path. Only the unoccluded ends are compared.
+fn curb_atlas(mut image:[u32],path:[i32],lane:i32) {
+    let tick=0i32
+    for v in 0u64..(path.len()/3-1) {
+        let k=3*v
+        let dx=(path[k+3]-path[k]).to_f64()
+        let dy=(path[k+4]-path[k+1]).to_f64()
+        let length=std.f64.sqrt(dx*dx+dy*dy)
+        let n=std.f64.round(length).to_i32()
+        for i in 0i32..n {
+            let phase=tick
+            tick=tick+1
+            if path[k+2]<0 {continue}
+            if i<7 && (path[k+2]>0 || (v>0 && path[k-1]<0)) {continue}
+            if n-i<7 && path[k+5]!=0 {continue}
+            let side=if phase%2==0 {-3.1f64} else {3.1}
+            let x=99+path[k]+std.f64.round((i.to_f64()*dx-side*dy)/length).to_i32()
+            let y=path[k+1]+std.f64.round((i.to_f64()*dy+side*dx)/length).to_i32()
+            if y<4 || y>827 {continue}
+            let pulse=std.num.max(0,2-std.num.min(phase%13,13-phase%13))
+            let power=if lane==12 {19+4*pulse} else if lane==8 {16+5*pulse} else {10+5*pulse}
+            for j in -3i32..=3 {
+                for a in -3i32..=3 {
+                    let d=a*a+j*j
+                    if d>=16 || x+a<0 || x+a>=1479 {continue}
+                    let p=(16-d)*power/(16+5*d)
+                    let index=((y+j)*1479+x+a).to_u64()
+                    let old=image[index]
+                    let r=std.num.min(255,(old>>16).to_i32()+255*p/256)
+                    let g=std.num.min(255,((old>>8)&255).to_i32()+178*p/256)
+                    let b=std.num.min(255,(old&255).to_i32()+87*p/256)
+                    image[index]=((r<<16)|(g<<8)|b).to_u32()
+                }
+            }
+        }
+    }
+}
+
+// The flat test plate has luma 108, a green surface with no sun-facing
+// edges or surveyed water. Its exact unlit RGB is (7,21,27). The only
+// other layer here is neighborhoods. Copy each half through an unbroken
+// offset view, with the join near the middle of the city, far from roads
+// under test. This includes the registered annex lights crossing x=1280.
+fn seam_ground(mut atlas:[u32],mut scratch:[u32]) {
+    for offset in [-99i32,100] {
+        for j in 0u64..scratch.len() {scratch[j]=0x07151b}
+        neighborhoods(mut scratch,offset)
+        let lo=if offset<0 {0u64} else {739}
+        let hi=if offset<0 {739u64} else {1479}
+        let shift=(offset+99).to_u64()
+        for y in 0u64..832 {
+            for x in lo..hi {atlas[1479*y+x]=scratch[1280*y+x-shift]}
+        }
+    }
+}
+
+// Independent 16-bit exposure. Keep the two products separate and round
+// each RGB component once. Blend the fractional camera sample only after
+// exposure, as required at an odd physical pixel offset.
+fn seam_sun(night:u32,bands:SkyBands)->u32 {
+    let r=(64*bands.r+(night>>16)*(65536-bands.r)+32768)>>16
+    let g=(128*bands.g+((night>>8)&255)*(65536-bands.g)+32768)>>16
+    let b=(53*bands.b+(night&255)*(65536-bands.b)+32768)>>16
+    (r<<16)|(g<<8)|b
+}
+
+test "All four curbs cross both camera seams from one continuous world through twilight" {
+    let day=Vec.filled(1280*832,0x408035u32)
+    let dark=Vec.filled(1280*832,0u32)
+    let side=Vec.filled(1280*832,0u32)
+    let frame=Vec.filled(1280*832,0u32)
+    let view=Vec.filled(1280*832,0u32)
+    let atlas=Vec.filled(1479*832,0u32)
+    let wings=Vec.filled(199*832,0x7fabcdefu32)
+    let sides=Vec.filled(199*832,0x7f223344u32)
+    let cache=WingCache{}
+
+    // First test the independently generated curb strips in isolation.
+    curb_atlas(mut atlas,north_path(),6)
+    curb_atlas(mut atlas,sands_path(),12)
+    curb_atlas(mut atlas,flamingo_path(),8)
+    curb_atlas(mut atlas,east_path(),10)
+    for road in [414i32,558,207,189] {
+        let seam=if road>300 {99i32} else {1379}
+        for x in (seam-6)..(seam+6) {
+            let lit=0i32
+            for y in (road-9)..=(road+9) {
+                if atlas[(y*1479+x).to_u64()]!=0 {lit=lit+1}
+            }
+            assert lit>0
+        }
+    }
+
+    // Register the other static lamps and add the four road corridors.
+    seam_ground(mut atlas,mut view)
+    curb_atlas(mut atlas,north_path(),6)
+    curb_atlas(mut atlas,sands_path(),12)
+    curb_atlas(mut atlas,flamingo_path(),8)
+    curb_atlas(mut atlas,east_path(),10)
+    dusk_field(day,mut dark,0)
+    street_lamps(mut dark)
+    dusk_field(day,mut side,-99)
+    dusk_field(day,mut view,100)
+    for y in 0u64..832 {
+        for x in 1180u64..1280 {side[y*1280+x]=view[y*1280+x]}
+    }
+    // Check the untouched margin and centre samples before any camera
+    // interpolation. The bands exclude I-15 and the central Strip.
+    for y in 0u64..832 {
+        for x in 0u64..199 {
+            let east=x>=99
+            let src=if east {x+1081} else {x}
+            let world=if east {x+1280} else {x}
+            assert side[1280*y+src]==atlas[1479*y+world]
+        }
+        for i in 0u64..16 {
+            if y>=380 && y<650 {assert dark[1280*y+i]==atlas[1479*y+99+i]}
+            if y>=100 && y<280 {assert dark[1280*y+1264+i]==atlas[1479*y+1363+i]}
+        }
+    }
+
+    let positions=[-198i32,200,-197,199, -1,1,0, -5,5, -198,200, -197,199]
+    let levels=[0i32,0,1973,12451,30470,30470,65536,30474,30474,30474,30474,65536,65536]
+    let resolved=0i32
+    for j in 0u64..positions.len() {
+        let pan=positions[j]
+        let level=levels[j]
+        let bands=sky_bands(level)
+        expose_sky(mut frame,day,dark,level)
+        update_wings(mut wings,day,side,mut cache,pan,level)
+        restore_sides(mut sides,wings,pan)
+        viewport(mut view,frame,sides,pan,0)
+        let left=(198+pan)/2
+        let odd=pan%2!=0
+        let first=if pan<0 {0i32} else {1164}
+        let last=if pan<0 {116i32} else {1280}
+        for y in 0u64..832 {
+            for col in first..last {
+                let at=left+col
+                if pan<0 {
+                    if y<380 || y>=650 || at>113 {continue}
+                } else {
+                    if y<100 || y>=280 || at<1363 {continue}
+                }
+                let k=1479*y+at.to_u64()
+                let a=seam_sun(atlas[k],bands)
+                let expected=a
+                if odd {
+                    let b=seam_sun(atlas[k+1],bands)
+                    expected=((a&0xfefefe)>>1)+((b&0xfefefe)>>1)+((a|b)&0x010101)
+                }
+                assert view[1280*y+col.to_u64()]==expected
+                if level==30474 && a!=seam_sun(atlas[k],sky_bands(30464)) {resolved=resolved+1}
+            }
+        }
+    }
+    assert resolved>0
+}

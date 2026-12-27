@@ -19,27 +19,34 @@ fn booked_scene(mut out:[u32],base:[u32],day:[u32],ms:i64,t:VegasTime,rtc:Timeta
 }
 fn paint_services(mut out:[u32],base:[u32],day:[u32],ms:i64,t:VegasTime,sky:Conditions,buses:[Coach],count:i32,mut rows:[Reservation]) {
     for i in 0u64..1280*832 {out[i]=base[i]}
-    rio_towers(mut out,ms,t.daylight)
+    let empty=Vec.filled(0,0u32)
+    service_layers(mut out,day,ms,ms,t,sky,buses,count,mut rows,mut empty)
+}
+fn service_layers(mut out:[u32],day:[u32],ms:i64,phase:i64,t:VegasTime,sky:Conditions,buses:[Coach],count:i32,mut rows:[Reservation],mut sides:[u32]) {
+    house_lights(mut out,mut sides,ms,t)
+    rio_towers(mut out,phase,t.daylight)
     let log=TrafficHistory{}
-    booked_routes(mut out,ms,t.daylight,t.hour,buses,count,party_closure(t),mut log,mut rows)
-    resort_lights(mut out,ms,t.daylight)
-    north_signs(mut out,ms,t)
-    south_displays(mut out,ms,t.daylight)
-    paris_lamps(mut out,ms,t)
-    paris_balloon(mut out,ms,t)
-    roller(mut out,ms,t)
+    // Keep departures, signal phases and queues on one road clock. Forcing
+    // the dial hour here would reseed whole lines of cars on each hour.
+    street_routes(mut out,phase,t.daylight,-1,buses,count,party_closure(t),mut log,mut rows,mut sides)
+    resort_lights(mut out,phase,t.daylight)
+    north_signs_at(mut out,ms,phase,t)
+    south_displays(mut out,phase,t.daylight)
+    paris_lamps_at(mut out,ms,phase,t)
+    paris_balloon(mut out,phase,t)
+    roller_at(mut out,ms,phase,t)
     sphere_parking(mut out,ms,t)
-    exosphere(mut out,day,ms,t)
+    exosphere(mut out,day,phase,t)
     let age=show_age(t,ms)
     bellagio_jets(mut out,age,t.daylight,sky,ms-age)
     rain_light(mut out,sky,ms)
     party(mut out,ms,t)
 }
-fn run_city(window:u64,monitor:u64,pictures:[u64],mut frame:[u32],day:[u32],night:[u32],mut pix:[u32],mut prev:[u64],mut scratch:[u32],online:bool)->i32 needs {Weather,Routes,Back,Monitor,Plate,Edge,Diary,Gst,std.sys.Stdio,std.sys.Fs} {
+fn run_city(window:u64,monitor:u64,picture:u64,mut frame:[u32],day:[u32],night:[u32],mut pix:[u32],mut prev:[u64],online:bool,margin_day:[u32],margin_night:[u32])->i32 needs {Weather,Routes,Back,Monitor,Plate,Edge,Diary,Gst,std.sys.Stdio,std.sys.Fs} {
     let rtc=rtc_load()
-    let margin_day=Vec.filled(1280*832,0u32)
-    let margin_night=Vec.filled(1280*832,0u32)
     let wings=Vec.filled(199*832,0u32)
+    let sides=Vec.filled(199*832,0u32)
+    let wing_cache=WingCache{}
     let view=Vec.filled(1280*832,0u32)
     let fd=lock_state()
     if fd== -2 {std.sys.Stdio.eprintln("City already has an active writer");return 2}
@@ -50,9 +57,6 @@ fn run_city(window:u64,monitor:u64,pictures:[u64],mut frame:[u32],day:[u32],nigh
     let room_clock=RoomClock{}
     let pan=saved_pan(memory)
     let resumed=memory.epoch>0
-    if fd>=0 {
-        std.sys.Stdio.eprintln("City history · restored ${resumed} · ${memory.samples.len()} samples · camera ${pan.x},${pan.y}")
-    }
     let queue=Edge.queue()
     defer Edge.free(queue)
     let time_queue=Edge.queue()
@@ -64,8 +68,14 @@ fn run_city(window:u64,monitor:u64,pictures:[u64],mut frame:[u32],day:[u32],nigh
     defer {if later!=0 {let _=Edge.drop_clock(later)}}
     defer {if earlier!=0 {let _=Edge.drop_clock(earlier)}}
     if reset==0 || earlier==0 || later==0 {return 3}
-    std.sys.Stdio.eprintln("City clock ready · one hour per step · restore live · live on startup")
-    let hours=0i32
+    let dial=CityDial{}
+    // O_PATH | O_CLOEXEC. The app instance holding the private ledger
+    // consumes the key stream. Skip the pre-existing commands on restart.
+    let runtime=if fd>=0 {Gst.open(Edge.runtime_dir(),0x280000)} else {-1i32}
+    defer close_feed(runtime)
+    let last_inode=dial_inode(runtime)
+    if last_inode!=0 {read_dial(mut dial,0,true)}
+    std.sys.Stdio.eprintln("City clock ready · one minute per tap · hold enabled ${runtime>=0} · live on startup")
     let alternate=blank_ledger()
     let visits=RoomClock{}
     let empty=Observations{}
@@ -81,9 +91,7 @@ fn run_city(window:u64,monitor:u64,pictures:[u64],mut frame:[u32],day:[u32],nigh
     defer Edge.remove(gesture,finish)
     let rim=Back.empty()
     defer Back.clear(rim)
-    let ready=begin!=0 && motion!=0 && finish!=0 && border(rim) && load_margins(mut margin_day,mut margin_night)
-    let south=if ready {south_load()} else {no_extension()}
-    if south.current.len()==CROP_SIZE {pan=south_pan(memory.pan_x,memory.pan_y)}
+    let ready=begin!=0 && motion!=0 && finish!=0 && border(rim) && margin_day.len()==1280*832 && margin_night.len()==margin_day.len()
     if ready {
         Back.input(Back.surface(window),rim)
         std.sys.Stdio.eprintln("Camera ready · 200 px border · fixed scale · click or drag")
@@ -101,15 +109,26 @@ fn run_city(window:u64,monitor:u64,pictures:[u64],mut frame:[u32],day:[u32],nigh
     let base=Vec.filled(1280*832,0u32)
     let level= -1i32
     let snapshot=projection_cache()
+    if ready {
+        snapshot.south=south_load()
+        if snapshot.south.current.len()==CROP_SIZE {pan=south_pan(memory.pan_x,memory.pan_y)}
+    }
+    if fd>=0 {
+        std.sys.Stdio.eprintln("City history · restored ${resumed} · ${memory.samples.len()} samples · camera ${pan.x},${pan.y}")
+    }
     let tiles=0u64
     let first_date=vegas_date(first)
     let initial=conditions_light(first_date,sky)
     expose_sky(mut base,day,night,initial)
-    let _=refresh_margins(mut wings,margin_day,margin_night,level,initial)
+    update_wings(mut wings,margin_day,margin_night,mut wing_cache,pan.x,initial)
     level=initial
+    snapshot.clean_level=initial
     advance_rooms(mut room_clock,mut memory,first)
-    let _=draw_view(mut frame,mut view,base,day,wings,mut south,first,first_date,sky,rtc,pan,room_clock.stays[..room_clock.size],live,mut coachview,mut pix,mut prev,mut tiles,mut snapshot)
-    let _=paint_tiles(pictures,pix,mut scratch,prev)
+    let _=draw_view(mut frame,mut view,base,day,wings,first,first,first_date,sky,rtc,pan,room_clock.stays[..room_clock.size],live,mut coachview,mut pix,mut prev,mut tiles,mut snapshot,mut sides)
+    let builder=picture_builder()
+    if builder==0 {return 1}
+    defer Back.unref(builder)
+    if paint_picture(picture,builder,pix,prev)==0 {return 1}
     Back.show(window,1)
     let fc=Back.clock(window)
     if fc==0 {return 1}
@@ -125,7 +144,6 @@ fn run_city(window:u64,monitor:u64,pictures:[u64],mut frame:[u32],day:[u32],nigh
     let effective=before
     let stats=Pacing{}
     let tick=Back.frame(clock)
-    let show=false
     let logged=false
     let overflight=false
     let next_sample=first+2000
@@ -138,14 +156,23 @@ fn run_city(window:u64,monitor:u64,pictures:[u64],mut frame:[u32],day:[u32],nigh
         record_frame(mut stats,clock,counter)
         handle_border(mut pan,queue,Back.now()/1000)
         let real=vegas_now()
-        let offset=clock_requests(time_queue,hours)
-        if hours!=offset {
-            hours=offset
-            coachview=CoachView{}
-            let when=vegas_date(city_moment(real,hours))
-            std.sys.Stdio.eprintln("City offset ${hours} h · Vegas ${when.year}-${when.month}-${when.day} ${when.hour}:${when.minute}")
+        let monotonic=Back.now()/1000
+        let previous=dial.value
+        let held=dial.running
+        clock_requests(time_queue,mut dial,monotonic,runtime,mut last_inode)
+        release_motion(mut snapshot.join,dial,real,monotonic)
+        let live_time=dial.value==0 && !dial.running
+        let shifted=dial.notify && (previous!=dial.value || held)
+        if shifted || dial.running {coachview.last=0}
+        if dial.notify {
+            let minutes=dial.value/60000
+            let elapsed=(city_moment(real,dial.value)-real)/60000
+            let when=vegas_date(city_moment(real,dial.value))
+            std.sys.Stdio.eprintln("City offset ${minutes} min · Vegas ${when.year}-${when.month}-${when.day} ${when.hour}:${when.minute} · UTC offset ${when.offset} min · elapsed ${elapsed} min")
         }
-        let now=city_moment(real,hours)
+        // The dial is sampled on every frame. Its origin belongs only
+        // to the acceleration curve, never to the city or its schedules.
+        let now=selected_time(real,dial)
         let t=vegas_date(now)
         let report=sky.at
         if online {
@@ -156,41 +183,38 @@ fn run_city(window:u64,monitor:u64,pictures:[u64],mut frame:[u32],day:[u32],nigh
         effective=soften(before,sky,real-changed)
         // No current flights, weather or arrival predictions masquerade
         // as historical observations. All dated activity follows city time.
-        let climate=if hours==0 {effective} else {Conditions{}}
+        let climate=if live_time {effective} else {Conditions{}}
+        // A key changes the entire exposure on this frame. Real twilight
+        // and motion while scrolling still use the continuous solar curve.
         let light=conditions_light(t,climate)
-        if level!=light {
-            let _=refresh_margins(mut wings,margin_day,margin_night,level,light)
-            level=light
-            expose_sky(mut base,day,night,level)
-        }
-        let jets=show_age(t,now)>=0
-        if jets!=show {
-            show=jets
-            if !logged && show {
-                logged=true
-                std.sys.Stdio.eprintln("First fountain performance at ${t.hour}:${t.minute}:${t.second} Pacific")
-                stats=Pacing{}
-            }
+        update_wings(mut wings,margin_day,margin_night,mut wing_cache,pan.x,light)
+        prepare_light(mut snapshot,mut base,mut frame,day,night,level,light)
+        level=light
+        if !logged && live_time && show_age(t,now)>=0 {
+            logged=true
+            std.sys.Stdio.eprintln("First fountain performance at ${t.hour}:${t.minute}:${t.second} Pacific")
+            stats=Pacing{}
         }
         advance_rooms(mut room_clock,mut memory,real)
         let airborne_count=0i32
-        if hours==0 {
-            airborne_count=draw_view(mut frame,mut view,base,day,wings,mut south,now,t,climate,rtc,pan,room_clock.stays[..room_clock.size],live,mut coachview,mut pix,mut prev,mut tiles,mut snapshot)
+        if live_time {
+            airborne_count=draw_view(mut frame,mut view,base,day,wings,now,now,t,climate,rtc,pan,room_clock.stays[..room_clock.size],live,mut coachview,mut pix,mut prev,mut tiles,mut snapshot,mut sides)
         } else {
-            advance_rooms(mut visits,mut alternate,now)
-            let _=draw_view(mut frame,mut view,base,day,wings,mut south,now,t,climate,rtc,pan,visits.stays[..visits.size],empty,mut coachview,mut pix,mut prev,mut tiles,mut snapshot)
+            let phase=motion_time(real,dial,monotonic)
+            preview_rooms(mut visits,mut alternate,now,t)
+            let _=draw_view(mut frame,mut view,base,day,wings,now,phase,t,climate,rtc,pan,visits.stays[..visits.size],empty,mut coachview,mut pix,mut prev,mut tiles,mut snapshot,mut sides)
         }
         if !overflight && airborne_count>0 {
             overflight=true
             std.sys.Stdio.eprintln("adsb.fi · first airborne report rendered inside the active camera")
         }
-        if tiles!=0 {let _=paint_tiles(pictures,pix,mut scratch,prev)}
+        if tiles!=0 && paint_picture(picture,builder,pix,prev)==0 {return 1}
         // Update at most once per two-minute slot or after a finished
         // gesture. Keep FS work out of the interaction and first refresh.
         if saving && !pan.held && pan.x==pan.tx && pan.y==pan.ty && Back.now()/1000-pan.when>=1300 {
             let moved=pan.x!=memory.pan_x || pan.y!=memory.pan_y
-            if (moved || (hours==0 && real>=next_sample)) && real>=memory.epoch {
-                if hours==0 {sample_city(mut memory,real,t,pan,sky,coachview.size)}
+            if (moved || (live_time && real>=next_sample)) && real>=memory.epoch && (live_time || memory.epoch>0) {
+                if live_time {sample_city(mut memory,real,vegas_date(real),pan,sky,coachview.size)}
                 else {
                     // Save only a camera change on the original timeline.
                     // Never persist synthetic times, drivers or visitors.
@@ -201,35 +225,83 @@ fn run_city(window:u64,monitor:u64,pictures:[u64],mut frame:[u32],day:[u32],nigh
                     std.sys.Stdio.eprintln("History unavailable · protected existing generations")
                     saving=false
                 }
-                if hours==0 {next_sample=real+120000}
+                if live_time {next_sample=real+120000}
             }
         }
     }
     0
 }
-fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],mut south:South,now:i64,t:VegasTime,sky:Conditions,rtc:Timetable,pan:Pan,rooms:[RoomReturn],live:Observations,mut coachview:CoachView,mut pix:[u32],mut prev:[u64],mut tiles:u64,mut snapshot:ProjectionCache)->i32 {
+fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now:i64,phase:i64,t:VegasTime,sky:Conditions,rtc:Timetable,pan:Pan,rooms:[RoomReturn],live:Observations,mut coachview:CoachView,mut pix:[u32],mut prev:[u64],mut tiles:u64,mut snapshot:ProjectionCache,mut sides:[u32])->i32 {
     let fleet=[Coach{};16]
     let estimates=[Coach{};16]
-    let original=rtc_active(mut fleet,rtc.calendar,rtc.times,t,now)
+    // Buses, vehicles and signals share one road clock. A preview
+    // cannot inherit a crossing or a prediction from a live trip.
+    let road=if phase==now {t} else {vegas_date(phase)}
+    let original=rtc_active(mut fleet,rtc.calendar,rtc.times,road,phase)
     let n=deuce_predictions(mut estimates,live.updates,live.feed,now)
     let size=if n>0 {reconcile(mut fleet,original,estimates,n)} else {original}
-    let drawn=glide_coaches(mut coachview,mut fleet,size,now)
-    paint_services(mut frame,base,day,now,t,sky,fleet,drawn,mut snapshot.bookings)
+    let drawn=glide_coaches(mut coachview,mut fleet,size,phase)
+    let aligned=pan.y==0 && (pan.x==0 || pan.x==200)
+    if snapshot.prepared {
+        snapshot.prepared=false
+    } else if !snapshot.dense && pan.y==0 && snapshot.aligned && snapshot.valid && snapshot.x==pan.x && snapshot.y==0 {
+        aligned_base(mut frame,base,snapshot.dirty,if pan.x==200 {100u64} else {0})
+    } else {
+        clean_world(mut frame,base)
+    }
+    // Render a trip only once. At the centre no margin work is needed.
+    let extent=if pan.x==0 {0u64} else {sides.len()}
+    restore_sides(mut sides,wings,pan.x)
+    let join=snapshot.join
+    if join.weight!=0 {
+        // view is idle until projection. Both passes begin with the exact
+        // exposed plate, even on the first dense frame after a clock jump.
+        clean_world(mut view,frame)
+        if snapshot.prior_rows.len()==0 {snapshot.prior_rows=Vec.filled(14*192,Reservation{})}
+        if extent>0 && snapshot.prior_sides.len()!=extent {snapshot.prior_sides=Vec.filled(extent,0u32)}
+        restore_sides(mut snapshot.prior_sides,wings,pan.x)
+        let previous=[Coach{};16]
+        let count=rtc_active(mut previous,rtc.calendar,rtc.times,vegas_date(join.outgoing),join.outgoing)
+        service_layers(mut view,day,now,join.outgoing,t,sky,previous,count,mut snapshot.prior_rows,mut snapshot.prior_sides[..extent])
+    }
+    service_layers(mut frame,day,now,phase,t,sky,fleet,drawn,mut snapshot.bookings,mut sides[..extent])
+    if join.weight!=0 {
+        join_pixels(mut frame,view,join.weight)
+        join_pixels(mut sides[..extent],snapshot.prior_sides[..extent],join.weight)
+    }
     home_lights(mut frame,rooms,now,t.daylight)
     let points=[Plane{};48]
     let count=flight_points(mut points,live.flights,now)
     let seen=0i32
-    if pan.x==0 && pan.y==0 {
-        if count>0 {seen=airborne(mut frame,points,count,now,t.daylight)}
-        let _=project_cached(mut pix,frame,mut prev,mut tiles,mut snapshot,pan.x,pan.y)
+    if beyond_plate(pan) && snapshot.south.current.len()==CROP_SIZE {
+        south_view(mut view,frame,sides,mut snapshot.south,pan,conditions_light(t,sky))
+        if count>0 {seen=aircraft_in_view(mut view,points,count,now,t.daylight,pan.x,pan.y)}
+        let _=project_cached(mut pix,view,mut prev,mut tiles,mut snapshot,pan.x,pan.y)
+    } else if snapshot.dense {
+        // Most pixels changed. Preserve glyph keys, avoid a full source
+        // scan and a second copy, then seed the cache again on settlement.
+        snapshot.aligned=false
+        snapshot.valid=false
+        if pan.x==0 && pan.y==0 {
+            if count>0 {seen=airborne(mut frame,points,count,now,t.daylight)}
+            let _=project(mut pix,frame,mut prev,mut tiles)
+        } else {
+            viewport(mut view,frame,sides,pan.x,pan.y)
+            if count>0 {seen=aircraft_in_view(mut view,points,count,now,t.daylight,pan.x,pan.y)}
+            let _=project(mut pix,view,mut prev,mut tiles)
+        }
+    } else if aligned {
+        if pan.x==0 && count>0 {seen=airborne(mut frame,points,count,now,t.daylight)}
+        let east=aligned_project(mut pix,frame,base,sides,mut prev,mut tiles,mut snapshot,pan.x,points,count,now,t.daylight)
+        if pan.x==200 {seen=east}
+    } else if pan.y==0 && snapshot.y==0 && snapshot.x==pan.x && pan.x==camera_x(pan.x) {
+        seen=settled_project(mut pix,frame,base,sides,mut prev,mut tiles,mut snapshot,pan.x,points,count,now,t.daylight)
     } else {
-        if beyond_plate(pan) && south.current.len()==CROP_SIZE {
-            south_view(mut view,frame,wings,mut south,pan,conditions_light(t,sky))
-        } else {viewport(mut view,frame,wings,pan.x,pan.y)}
+        viewport(mut view,frame,sides,pan.x,pan.y)
         if count>0 {seen=aircraft_in_view(mut view,points,count,now,t.daylight,pan.x,pan.y)}
         let _=project_cached(mut pix,view,mut prev,mut tiles,mut snapshot,pan.x,pan.y)
     }
-    foreground(mut pix,mut prev,mut tiles,now,t,pan.x,pan.y,sky)
+    foreground_join(mut pix,mut prev,mut tiles,now,phase,t,pan.x,pan.y,sky,join)
     seen
 }
 fn city_check(day:[u32],night:[u32])->i32 needs {Back,std.sys.Clock,std.sys.Stdio,std.sys.Fs} {
@@ -237,11 +309,12 @@ fn city_check(day:[u32],night:[u32])->i32 needs {Back,std.sys.Clock,std.sys.Stdi
     let base=Vec.filled(1280*832,0u32)
     let image=Vec.filled(1280*832,0u32)
     let pix=Vec.filled(2560*1664,0u32)
-    let scratch=Vec.filled(160*119,0u32)
+    let builder=if std.os.target() is .Linux {picture_builder()} else {0u64}
+    if std.os.target() is .Linux && builder==0 {return 1}
+    defer {if std.os.target() is .Linux {Back.unref(builder)}}
     let prev=Vec.filled(patch_cells(),0u64)
     let snapshot=projection_cache()
     let tiles=0u64
-    let pictures=[0u64;224]
     let last= -1i32
     let drawn=0i32
     let elapsed=0i64
@@ -262,7 +335,11 @@ fn city_check(day:[u32],night:[u32])->i32 needs {Back,std.sys.Clock,std.sys.Stdi
         guests(mut pix,mut prev,mut tiles,time,d)
         if count>0 {drawn=drawn+1}
         changed=changed+count.to_i64()
-        volume=volume+check_tiles(pictures,pix,mut scratch,prev)
+        if std.os.target() is .Linux && tiles!=0 {
+            let written=paint_picture(0,builder,pix,prev)
+            if written==0 {return 1}
+            volume=volume+written
+        }
         let took=(std.sys.Clock.now()/1000).to_i64()-start
         if took>16667 {slow=slow+1}
         elapsed=elapsed+took

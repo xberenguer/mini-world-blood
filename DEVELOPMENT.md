@@ -1,0 +1,54 @@
+# Renderer and host
+
+The simulation, lighting, clock, input and ASCII drawing are written in Blood. Linux uses Wayland and GTK. Apple silicon uses AppKit and Core Animation. Both hosts share the same rendering and control code. The macOS window runs offline without changing desktop settings.
+
+## Frame path
+
+* `living.blood` brings together the calendar, lighting, road traffic, feeds and presentation. `run_city` is the Linux host loop. `draw_view` renders one frame. `onepic.blood` owns the immutable GTK texture. The display is 2560 × 1664 BGRx, with 512 × 238 ASCII cells. Preserve the aspect ratio on Retina displays and convert pointer coordinates into this space before hit-testing.
+* `shift.blood` handles one-minute taps, holds and live reset. A host sends 1 for earlier, 2 for later and 3 for reset. Send 4 after 250 ms of continuous contact and every 140 ms thereafter. Send 5 immediately on release, modifier release or focus loss. Use a monotonic clock in milliseconds. Advance the dial once each frame. The first press takes effect before any repeat.
+* `selected_time` gives Pacific calendar events, solar exposure, parking and home windows. `motion_time` advances shorter animation cycles in the chosen direction at roughly 3.8× to 15× during a hold. Without this limit a single frame at 60 Hz can skip 90 seconds of street movement. During a hold, each vehicle keeps its original departure hour. On release the selected clock runs at 1× immediately. The renderer blends the last moving scene into the selected one over 500 ms, before ASCII projection. A new press or live reset cancels the blend. Current aircraft, transit updates and weather belong only to live time.
+* `homesites.blood` locates 369 window positions on 135 residential-style façades. The routines in `houses.blood` are simulated. Hotel room assignments and returning guests use their own clocks. Vehicle reactions, lane occupancy and traffic light phases are estimates. The light shows are original local interpretations.
+
+## Coverage
+
+The [City 1 artwork](https://themini.world/wallpapers/#las_vegas) fits a 1479 × 832 rectangle. The center view starts at sample (99, 0) and spans 1280 × 832 samples. One sample equals two screen pixels on each axis. The 200-pixel input border allows horizontal motion from −198 to +200 pixels. The source supplies no vertical travel. The [optional local map](MAP.md) adds space east and south at the same scale, including KLAS. Without it, the original limits apply.
+
+`fullcoverage.blood` handles fixed-scale registration, clamping and sampling in two dimensions. Its larger tests use synthetic inputs. The optional map uses `ProjectionCache.south` for the two base exposures and one visible crop with a one-sample border. Load it after validating the original margins and set `Pan.extended` only when `south.current.len()==CROP_SIZE`. Original center and wing samples take priority, including moving traffic, throughout the shared area. Both hosts use the same three-channel solar exposure. Guest and fountain coordinates follow the camera after projection. See [the seam tests](src/southtests.blood) for clipping, half pixels and a return to the original view during a clock change.
+
+## Checking a larger map
+
+`register_strip` in [register.blood](src/register.blood) checks a candidate image against every original sample in the 1479 × 832 reference. Set `CitySource.x0` and `y0` to the candidate coordinates of the original **central** view’s top-left pixel. The leftmost 99 samples of the reference lie to its west. `register_packed_strip` accepts the existing validated center and packed margins and cross-checks the seam. Both ignore the unused high byte. They require exact RGB values at the original spacing. A color conversion or a different JPEG resampling filter may fail even when the geography is correct. Check the conversion before changing any camera limits.
+
+## Window host
+
+[macwindow.blood](src/macwindow.blood) runs the macOS event loop. [macinput.blood](src/macinput.blood) converts local arrows, live reset and mouse gestures into shared commands. Focus loss ends a hold. The host generates its own repeat cadence so the system keyboard delay does not affect scrolling. Use `--window-check` on macOS to check resizing and presentation. Run it on both standard and Retina displays when possible.
+
+[windowcity.blood](src/windowcity.blood) provides a persistent, offline window renderer. No desktop or network call is required. Create one `window_city()` for a given set of prepared images. Replace it when loading a different map. [offline_motion](tools/offline.blood.in) exercises a complete input and drawing loop.
+
+1. Prepare `day` and `night` as 1280 × 832 BGRx buffers. For the full Strip, supply the packed `md` and `mn` margins of the same dimensions. Compute `registered_night` once. A center-only host can use `strip_lighting` and two empty margin slices. Keep these images immutable.
+2. Each refresh, collect ordered local key codes and pointer messages. Pass empty arrays when idle. Keep the window responsive during holds. Supply Unix epoch milliseconds for `real` and monotonic milliseconds for `ms`. The Blood code handles Las Vegas time, seasonal changes, motion, camera easing and lost releases. Plain `empty_rtc()` works without a timetable.
+3. Call `window_frame(mut city,day,night,md,mn,rtc,real,ms,keys,pointer)`. A false result means a buffer size is invalid. On success, read `city.pixels`. A nonzero `city.damage` indicates a refresh. Repaint the last frame on a resize, even if the city has not changed.
+4. Present 2560 × 1664 opaque BGRx pixels with a 10,240-byte row stride. Ignore the fourth byte. Copy pixels before asynchronous presentation. Retain the city between frames, including across resizes. The window renderer keeps state in memory. Saved history, live feeds and platform callbacks still need a native host.
+
+Use [windowfit.blood](src/windowfit.blood) for display and input. Convert AppKit points to backing pixels relative to the top left, including the vertical axis. Draw inside `fitted_canvas(width,height)`. Map a press using `canvas_press(fit,x,y)` and skip invalid points in the bars. Save that fit for the entire gesture. Feed `message(1,x,y)` for the mapped press. Convert cumulative displacements using `canvas_drag(fit,dx,dy)`, then send `message(2,x,y)` during the drag and `message(3,x,y)` on release. Send zero displacement for a simple click. The middle passes through and camera motion stops at the source bounds.
+
+## Offline verification
+
+Run `python3 tools/vegas_check.py` from the checkout with Blood 0.0.22. The helper assembles a temporary package without either native window host or network bindings. It fails if a source boundary moves. [The Blood entry point](tools/offline.blood.in) runs the same fixed-time proofs as the Linux host with an empty timetable, a central view and registered side lighting. Python prepares the test data and compares the PPM hashes. The same command exercises 56 animated frames with a pan, rewind, release and live reset. The tests do not open a window or use saved history. The portable package currently includes 296 tests.
+
+To check the original illustration as well, prepare `strip.png` and `margins.png` using the [build instructions](README.md). With ImageMagick, join the two margins and center in this order.
+
+```sh
+magick \( margins.png -crop 99x832+0+0 +repage \) strip.png \
+  \( margins.png -crop 100x832+1180+0 +repage \) \
+  +append -alpha off -depth 8 RGB:strip.rgb
+python3 tools/vegas_check.py --rgb strip.rgb
+```
+
+The input is 3,691,584 bytes of row-major RGB8. Keep that file private. The hashes in the checker apply to this branch and include the changed edge lighting. For an independent comparison run `./projector --show-proof` and `./projector --nye-proof` in an isolated copy with both prepared images and no `deuce.json`. Hash `proof.ppm` immediately after each command. The live window also includes returning guests and smoothed transit.
+
+## Linux verification
+
+See [the test log](PROGRESS.md) for the Mac and Linux results with Blood 0.0.22. Run the tests from a clean checkout and follow [the data notes](DATA.md) for optional inputs. Keep local media, timetables, credentials and saved history outside version control. A fresh checkout has no live state.
+
+Use `--motion-check` to compare nine locations across eighteen boundaries, including midnight and the two-minute loop. Use `--pan-check` for camera movement, `--sweep-check` for exposure transitions and `--city-check` for steady animation. Pan and sweep require valid registered margins. Compare fixed proofs only with identical map, margins and timetable inputs. Measure presentation separately from frame generation. Verify direction changes, live reset during a hold, lost release, frame pacing, resize, application restart and exclusive ownership of saved state.

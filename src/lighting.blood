@@ -103,21 +103,47 @@ fn dusk_sample(c:u32,east:i32,south:i32,world:i32,y:i32,radiance:i32)->u32 {
     dark
 }
 fn dusk_field(day:[u32],mut buf:[u32],origin:i32) {
+    dusk_sources(day,mut buf,origin,[],0,1280)
+    if origin!=0 {
+        pool_lights(day,mut buf,origin)
+        margin_lamps(mut buf,origin)
+    }
+}
+fn dusk_sources(day:[u32],mut buf:[u32],origin:i32,next:[u32],first:i32,end:i32) {
     let grid=vegas_radiance()
     for y in 0i32..832 {
-        for x in 0i32..1280 {
+        for x in first..end {
             let idx=(y*1280+x).to_u64()
             let c=day[idx]&0xffffff
-            let east=luma(day[if x<1277 {idx+3} else {idx}])
+            let lum=luma(c)
+            // Continue the three-sample edge test across a registered seam.
+            // Only the actual far east of the source lacks a neighbour.
+            let east=if x<1277 {luma(day[idx+3])}
+                else if next.len()!=0 {luma(next[(y*1280+1180+x-1277).to_u64()])}
+                else {lum}
             let south=luma(day[if y<829 {idx+3840} else {idx}])
             buf[idx]=dusk_sample(c,east,south,x+origin,y,district_at(grid,x+origin,y))
         }
     }
     neighborhoods(mut buf,origin)
-    if origin!=0 {pool_lights(day,mut buf,origin)}
+}
+fn margin_lamps(mut buf:[u32],origin:i32) {
+    // The centre receives these same routes in street_lamps.
+    if origin<0 {
+        curb_lamps_at(mut buf,sands_path(),12,origin)
+        curb_lamps_at(mut buf,north_path(),6,origin)
+    } else {
+        curb_lamps_at(mut buf,flamingo_path(),8,origin)
+        curb_lamps_at(mut buf,east_path(),10,origin)
+    }
 }
 fn strip_lighting(day:[u32],mut buf:[u32]) {
     dusk_field(day,mut buf,0)
+    strip_sources(day,mut buf)
+    night_bloom(mut buf)
+    strip_finish(day,mut buf)
+}
+fn strip_sources(day:[u32],mut buf:[u32]) {
     // Freeway carriageways, flyovers and surface streets follow the photo.
     let gold=0xffb154u32
     let rose=0xff6386u32
@@ -180,7 +206,8 @@ fn strip_lighting(day:[u32],mut buf:[u32]) {
             }
         }
     }
-    night_bloom(mut buf)
+}
+fn strip_finish(day:[u32],mut buf:[u32]) {
     // Add surveyed pools after bloom so the glow stays inside the water.
     pool_lights(day,mut buf,0)
     // The dome is already present in the source. Keep its silhouette.
@@ -199,42 +226,46 @@ fn strip_lighting(day:[u32],mut buf:[u32]) {
     }
 }
 
-// Two low-resolution light fields cost nothing per animated frame.
-// Seed them from actual bright pixels and roll off before white clips.
-fn night_bloom(mut buf:[u32]) {bloom_field(mut buf,1280,832)}
-
-fn bloom_field(mut buf:[u32],width:u64,height:u64) {
-    if width<4 || height<4 || width%4!=0 || height%4!=0 || buf.len()!=width*height {return}
-    let cols=width/4
+// Keep the centre-only mode available when no margins were supplied.
+fn night_bloom(mut buf:[u32]) {
+    bloom_grid(mut buf,1280)
+}
+// Pitch is a multiple of four. Interpolation is aligned to world x=0.
+fn bloom_grid(mut buf:[u32],pitch:u64) {
+    bloom_field(mut buf,pitch,832)
+}
+fn bloom_field(mut buf:[u32],pitch:u64,height:u64) {
+    if pitch<4 || height<4 || pitch%4!=0 || height%4!=0 || buf.len()!=pitch*height {return}
     let rows=height/4
-    let glow=Vec.filled(cols*rows,0u32)
+    let columns=pitch/4
+    let glow=Vec.filled(columns*rows,0u32)
     for y in 0u64..rows {
-        for x in 0u64..cols {
+        for x in 0u64..columns {
             let r=0i32
             let g=0i32
             let b=0i32
             for j in 0u64..4 {
                 for i in 0u64..4 {
-                    let c=buf[(4*y+j)*width+x*4+i]
+                    let c=buf[(4*y+j)*pitch+x*4+i]
                     let q=std.num.max(luma(c)-58,0)
                     r=r+((c>>16)&255).to_i32()*q
                     g=g+((c>>8)&255).to_i32()*q
                     b=b+(c&255).to_i32()*q
                 }
             }
-            glow[y*cols+x]=rgb_lamp(r/1900,g/1900,b/1900)
+            glow[y*columns+x]=rgb_lamp(r/1900,g/1900,b/1900)
         }
     }
     for y in 0u64..height {
-        for x in 0u64..width {
-            let ax=std.num.min(x/4+1,cols-1)
-            let by=std.num.min(y/4+1,rows-1)*cols
-            let a=y/4*cols
+        for x in 0u64..pitch {
+            let ax=std.num.min(x/4+1,columns-1)
+            let by=std.num.min(y/4+1,rows-1)*columns
+            let a=y/4*columns
             let h=(x%4).to_u32()*64
             let up=twilight(glow[a+ax],glow[a+x/4],h)
             let down=twilight(glow[by+ax],glow[by+x/4],h)
             let tint=twilight(down,up,(y%4).to_u32()*64)
-            let at=y*width+x
+            let at=y*pitch+x
             buf[at]=plus_light(buf[at],tint,150-luma(buf[at])*5/9)
         }
     }

@@ -1,0 +1,103 @@
+namespace projector
+
+// One fixed-size texture, with the same BGRx layout used by the tile path.
+fn picture_builder()->u64 needs {Back} {
+    let b=Back.builder()
+    if b!=0 {
+        Back.width(b,2560)
+        Back.height(b,1664)
+        Back.stride(b,10240)
+        Back.format(b,29)
+    }
+    b
+}
+
+// The existing 16 by 14 damage map includes foreground marks and their
+// erasure. A missing, empty or complete map requests a full refresh.
+fn picture_region(keys:[u64])->u64 needs {Back} {
+    let boxes=[0i32;896]
+    let n=0u64
+    for i in 0u64..224 {
+        if !damaged(keys,i) {continue}
+        boxes[n*4]=(i%16*160).to_i32()
+        boxes[n*4+1]=tile_y(i).to_i32()
+        boxes[n*4+2]=160
+        boxes[n*4+3]=tile_height(i).to_i32()
+        n=n+1
+    }
+    if n==0 || n==224 {return 0}
+    let r=Back.rectangles(boxes,n.to_i32())
+    if r!=0 && Back.region_status(r)!=0 {Back.clear(r);return 0}
+    r
+}
+
+// Builder owns the last published texture until its replacement. The
+// bytes are an immutable copy so later writes to pix cannot affect it.
+// A null picture exercises the same update chain with no GTK window.
+fn paint_picture(pic:u64,b:u64,pix:[u32],keys:[u64])->u64 needs {Back} {
+    if b==0 || pix.len()!=2560*1664 {return 0}
+    let bytes=Back.bytes(pix,pix.len()*4)
+    if bytes==0 {return 0}
+    Back.pixels(b,bytes)
+    Back.free(bytes)
+    let r=if Back.previous(b)!=0 {picture_region(keys)} else {0u64}
+    if r!=0 {Back.picture_damage(b,r);Back.clear(r)}
+    else {Back.update(b,0)}
+    let texture=Back.build(b)
+    // Bytes must stay non-null until their replacement or builder disposal.
+    if r!=0 {Back.picture_damage(b,0)}
+    if texture==0 {return 0}
+    if pic!=0 {Back.set(pic,texture)}
+    Back.update(b,texture)
+    Back.unref(texture)
+    pix.len()*4
+}
+
+test "The single picture covers the exact clipped edge rows and all tile seams" {
+    if std.os.target() is .MacOs {return}
+    provide {Back,Edge} {
+        let keys=Vec.filled(patch_cells(),0u64)
+        assert picture_region(keys)==0
+        for i in 0u64..224 {
+            if i%3==0 || i==223 {mark_damage(mut keys,(i%16*32).to_i32(),(i/16*17).to_i32())}
+        }
+        let r=picture_region(keys)
+        assert r!=0
+        defer Back.clear(r)
+        for i in 0u64..224 {
+            let x=(i%16*160).to_i32()
+            let y=tile_y(i).to_i32()
+            let end=y+tile_height(i).to_i32()-1
+            for a in [x,x+159] {
+                for b in [y,end] {assert (Edge.inside(r,a,b)!=0)==(i%3==0 || i==223)}
+            }
+            mark_damage(mut keys,(i%16*32).to_i32(),(i/16*17).to_i32())
+        }
+        assert Edge.inside(r,2559,1663)!=0 && Edge.inside(r,2559,1664)==0
+        assert picture_region(keys)==0
+    }
+}
+
+test "The headless picture retains immutable, independent old and updated textures" {
+    if std.os.target() is .MacOs {return}
+    provide {Back,Plate} {
+        let b=picture_builder()
+        assert b!=0 && Back.previous(b)==0
+        defer Back.unref(b)
+        let keys=Vec.filled(patch_cells(),0u64)
+        let pix=Vec.filled(2560*1664,0x123456u32)
+        assert paint_picture(0,b,pix,keys)==17039360
+        assert Back.previous(b)!=0
+        let first=Back.retain(Back.previous(b))
+        defer Back.unref(first)
+        let last=pix.len()-1
+        pix[last]=0xfedcba
+        mark_damage(mut keys,511,237)
+        assert paint_picture(0,b,pix,keys)==17039360
+        assert Back.previous(b)!=0 && Back.previous(b)!=first
+        Plate.rgb(first,mut pix,10240)
+        assert (pix[last]&0xffffff)==0x123456
+        Plate.rgb(Back.previous(b),mut pix,10240)
+        assert (pix[0]&0xffffff)==0x123456 && (pix[last]&0xffffff)==0xfedcba
+    }
+}

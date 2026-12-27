@@ -1,0 +1,63 @@
+namespace projector
+
+// The two source crops use their own 1280-column local coordinates.
+// Keep the original grid phase by padding one column to the west.
+// The duplicated leftmost sample is never displayed.
+fn map_bloom(mut west:[u32],mut center:[u32],mut east:[u32]) {
+    let map=Vec.filled(1480*832,0u32)
+    for y in 0u64..832 {
+        let a=y*1280
+        let b=y*1480
+        map[b]=west[a]
+        for x in 0u64..99 {map[b+1+x]=west[a+x]}
+        for x in 0u64..1280 {map[b+100+x]=center[a+x]}
+        for x in 0u64..100 {map[b+1380+x]=east[a+1180+x]}
+    }
+    bloom_grid(mut map,1480)
+    for y in 0u64..832 {
+        let a=y*1280
+        let b=y*1480
+        for x in 0u64..99 {west[a+x]=map[b+1+x]}
+        for x in 0u64..1280 {center[a+x]=map[b+100+x]}
+        for x in 0u64..100 {east[a+1180+x]=map[b+1380+x]}
+    }
+}
+
+// mday is the validated, unmodified packed City 1 day image. Its west
+// x=99..101 already contains the first three central samples. Supply the
+// east crop to the centre so the same rule holds at world x=1277..1279.
+fn registered_night(day:[u32],mut night:[u32],mday:[u32],mut mnight:[u32])->bool {
+    if day.len()!=1280*832 || night.len()!=day.len() || mday.len()!=day.len() || mnight.len()!=day.len() {return false}
+    dusk_sources(day,mut night,0,mday,0,1280)
+    strip_sources(day,mut night)
+    let east=Vec.filled(1280*832,0u32)
+    dusk_sources(mday,mut mnight,-99,[],0,99)
+    margin_lamps(mut mnight,-99)
+    dusk_sources(mday,mut east,100,[],1180,1280)
+    margin_lamps(mut east,100)
+    map_bloom(mut mnight,mut night,mut east)
+    strip_finish(day,mut night)
+    // Keep the two local coordinate systems separate until after the
+    // survey masks. Water does not seed bloom on either side of a seam.
+    pool_lights(mday,mut mnight,-99)
+    pool_lights(mday,mut east,100)
+    for y in 0u64..832 {
+        let a=y*1280
+        for x in 99u64..1180 {mnight[a+x]=0}
+        for x in 1180u64..1280 {mnight[a+x]=east[a+x]}
+    }
+    true
+}
+
+// Reject stale margin caches even when both have the right dimensions.
+// The three guard samples are the same source pixels as the left edge.
+fn registered_overlap(day:[u32],mday:[u32])->bool {
+    if day.len()!=1280*832 || mday.len()!=day.len() {return false}
+    for y in 0u64..832 {
+        let row=y*1280
+        for x in 0u64..3 {
+            if ((day[row+x]^mday[row+99+x])&0xffffff)!=0 {return false}
+        }
+    }
+    true
+}

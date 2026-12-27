@@ -1,0 +1,48 @@
+namespace projector
+
+// Preserve world coordinates for headings, road masks and lamp falloff.
+// Only the final pixel address changes. A car can occupy both sides of
+// one seam but never both of the disjoint side strips.
+@derive(Copy)
+struct StreetSpan {lo:i32=0,hi:i32=1279,pitch:i32=1280,shift:i32=0}
+fn street_span(size:u64,x:i32)->StreetSpan {
+    if size!=199*832 {return StreetSpan{}}
+    if x<640 {StreetSpan{lo: -99,hi: -1,pitch:199,shift:99}}
+    else {StreetSpan{lo:1280,hi:1379,pitch:199,shift: -1181}}
+}
+
+// Copy only the columns about to reach viewport or aligned_project.
+// The registered, exposed wings buffer always stays free of moving ink.
+fn restore_sides(mut sides:[u32],wings:[u32],x:i32) {
+    let dx=camera_x(x)
+    if dx==0 || sides.len()!=199*832 || wings.len()!=sides.len() {return}
+    let n=((std.i32.abs(dx)+1)/2).to_u64()
+    let first=if dx<0 {99-n} else {99u64}
+    for y in 0u64..832 {
+        let start=199*y+first
+        for i in start..start+n {sides[i]=wings[i]}
+    }
+}
+
+// Same radius-three falloff as the other curb lamps. Keep a world-space
+// centre so an outer lens can never wrap from one wing into the other.
+fn side_lens(mut out:[u32],x:i32,y:i32,hue:u32,power:i32) {
+    let run=street_span(out.len(),x)
+    for j in std.num.max(0,y-2)..=std.num.min(831,y+2) {
+        for i in std.num.max(run.lo,x-2)..=std.num.min(run.hi,x+2) {
+            let q=(j-y)*(j-y)+(i-x)*(i-x)
+            let at=(j*run.pitch+i+run.shift).to_u64()
+            out[at]=plus_light(out[at],hue,(9-q)*power/(9+5*q))
+        }
+    }
+}
+
+// Paint one previously computed pose. No second reservation, clock or
+// animation phase is involved when the car straddles an edge.
+fn street_car(mut out:[u32],ms:i64,day:i32,trip:CarTrip,pos:RoadPoint,braking:i32,fade:i32) {
+    car_sills(mut out,pos,trip.id,trip.paint,day,fade)
+    auto_body(mut out,std.f64.round(pos.x*16.0).to_i32(),std.f64.round(pos.y*16.0).to_i32(),
+        std.f64.round(pos.dx*16.0).to_i32(),std.f64.round(pos.dy*16.0).to_i32(),
+        trip.paint,day,braking,fade,pos.under)
+    responder_lights(mut out,ms,trip.id,pos,day,fade)
+}

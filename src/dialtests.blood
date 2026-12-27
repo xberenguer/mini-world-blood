@@ -1,0 +1,162 @@
+namespace projector
+
+test "One minute selects the past, advancing wraps to yesterday, real time stays 1x" {
+    let d=CityDial{}
+    for now in [1772963999999i64,1772964000000,1793523599999,1793523600000,1798358400123] {
+        dial_key(mut d,1,1000)
+        assert d.value== -60000 && city_moment(now,d.value)==now-60000
+        dial_key(mut d,2,1200)
+        assert d.value==0 && city_moment(now,d.value)==now
+        dial_key(mut d,2,1400)
+        assert d.value==60000 && city_moment(now,d.value)==now-86340000
+        for i in -1439i64..1440 {
+            let x=city_moment(now,i*60000)
+            assert x<=now && x>now-86400000
+            assert city_moment(now+23456,i*60000)==x+23456
+        }
+        dial_key(mut d,3,1500)
+        assert d.value==0 && !d.running
+    }
+    let stamp=1798358400000i64
+    let next=vegas_date(city_moment(stamp,60000))
+    let prev=vegas_date(city_moment(stamp,-60000))
+    assert next.day==26 && next.hour==0 && next.minute==1
+    assert prev.day==26 && prev.hour==23 && prev.minute==59
+}
+
+test "Taps stay exact and a complete hold stops automatically at its starting minute" {
+    for direction in [1u64,2] {
+        for fps in [30i64,60,120] {
+            let d=CityDial{}
+            dial_key(mut d,direction,0)
+            dial_tick(mut d,249)
+            assert std.i64.abs(d.value)==60000 && !d.running
+            dial_key(mut d,4,250)
+            let old=0i64
+            for frame in 0i64..fps*18 {
+                let t=250+frame*1000/fps
+                if t-d.pulse>=125 {dial_key(mut d,4,t)}
+                dial_tick(mut d,t)
+                if t<16980 {
+                    let here=std.i64.abs(d.value)
+                    assert here>=old && here-old<=185000
+                    old=here
+                }
+                if t>=17020 {assert d.value==0 && !d.running}
+            }
+            assert d.direction==0
+        }
+    }
+}
+
+test "Stop keeps the displayed instant and ignores old heartbeats, reversal and reset win" {
+    let d=CityDial{}
+    dial_key(mut d,2,0)
+    dial_key(mut d,4,250)
+    dial_tick(mut d,500)
+    assert d.running && d.value>60000
+    let seen=d.value
+    dial_key(mut d,5,501)
+    assert !d.running && d.value==seen
+    let saved=d.value
+    dial_key(mut d,4,532)
+    dial_tick(mut d,900)
+    assert d.value==saved && !d.running
+    dial_key(mut d,2,1000)
+    dial_key(mut d,4,1250)
+    dial_tick(mut d,1300)
+    dial_key(mut d,1,1301)
+    assert !d.running && d.direction== -1
+    dial_key(mut d,4,1551)
+    dial_tick(mut d,1902)
+    assert !d.running && d.direction==0
+    dial_key(mut d,3,2000)
+    dial_key(mut d,4,2050)
+    dial_tick(mut d,2400)
+    assert d.value==0 && !d.running
+}
+
+test "The input ring preserves rapid taps across byte rollover and skips stale commands on restart" {
+    let d=CityDial{}
+    dial_packet(mut d,[254u8,1,5,2,5],100,true)
+    assert d.serial==254 && d.value==0
+    dial_packet(mut d,[2u8,1,5,2,5,2,5,2,5],110,false)
+    assert d.serial==2 && d.value==120000
+    dial_packet(mut d,[2u8,2,5,2,5],120,false)
+    dial_packet(mut d,[3u8,255],121,false)
+    assert d.serial==2 && d.value==120000
+    dial_packet(mut d,[3u8,2,5,3],122,false)
+    assert d.value==0 && !d.running
+}
+
+
+test "Continuous motion follows both directions, across a day wrap, at any frame rate" {
+    let real=1798358400123i64
+    for key in [1u64,2] {
+        for fps in [30i64,60,120] {
+            let d=CityDial{value:if key==1 {144000i64} else { -144000}}
+            dial_key(mut d,key,0)
+            let initial=motion_time(real,d,0)
+            assert initial==selected_time(real,d)
+            dial_key(mut d,4,250)
+            let last=initial+250
+            for f in 1i64..fps*5 {
+                let time=250+f*1000/fps
+                if time-d.pulse>=140 {dial_key(mut d,4,time)}
+                dial_tick(mut d,time)
+                let detail=motion_time(real+time,d,time)
+                assert d.running
+                assert selected_time(real+time,d)==city_moment(real+time,d.value)
+                let delta=d.direction*(detail-last)
+                assert delta>=3000/fps && delta<=15000/fps+16
+                last=detail
+            }
+            let now=real+5250
+            let target=selected_time(now,d)
+            dial_key(mut d,5,5250)
+            assert motion_time(now,d,5250)==target
+            assert selected_time(now+6111,d)==target+6111
+            dial_key(mut d,3,5251)
+            assert selected_time(now,d)==now && motion_time(now,d,5251)==now
+        }
+    }
+}
+
+test "Every held frame advances both the Sphere and vehicles before release in either direction" {
+    let real=1798436087000i64
+    let day=Vec.filled(1280*832,0x212128u32)
+    let out=Vec.filled(1280*832,0u32)
+    let old=Vec.filled(1280*832,0u32)
+    let rows=Vec.filled(14*192,Reservation{})
+    let empty=Vec.filled(0,0u32)
+    for key in [1u64,2] {
+        let d=CityDial{}
+        dial_key(mut d,key,0)
+        dial_key(mut d,4,250)
+        for f in 0i64..13 {
+            let stamp=250+f*1000/60
+            if stamp-d.pulse>=140 {dial_key(mut d,4,stamp)}
+            dial_tick(mut d,stamp)
+            let city=selected_time(real+stamp,d)
+            let phase=motion_time(real+stamp,d,stamp)
+            let date=vegas_date(city)
+            let log=TrafficHistory{}
+            clean_world(mut out,day)
+            street_routes(mut out,phase,date.daylight,date.hour,[],0,false,mut log,mut rows,mut empty)
+            let changes=0i32
+            for i in 0u64..out.len() {
+                if out[i]!=old[i] && i%1280<700 {changes=changes+1}
+            }
+            exosphere(mut out,day,phase,date)
+            let sphere=0i32
+            for y in 145u64..195 {for x in 865u64..915 {
+                let k=y*1280+x
+                if out[k]!=old[k] {sphere=sphere+1}
+            }}
+            if f>0 {assert d.running && changes>100 && sphere>50}
+            clean_world(mut old,out)
+        }
+        dial_key(mut d,3,458)
+        assert !d.running && motion_time(real,d,458)==real && selected_time(real,d)==real
+    }
+}

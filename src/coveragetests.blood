@@ -1,0 +1,83 @@
+namespace projector
+
+// Synthetic coordinates only. The two markers stand for an upper tower
+// and a southern airport on a possible extended source.
+fn coverage_fixture(mut src:[u32]) {
+    for i in 0u64..src.len() {src[i]=((i*91771+37423)&0xffffff).to_u32()}
+}
+fn reference_half(a:u32,b:u32)->u32 {
+    let c=0u32
+    for s in [0u32,8,16] {c=c|(((((a>>s)&255)+((b>>s)&255)+1)/2)<<s)}
+    c
+}
+fn check_coverage(view:[u32],src:[u32],map:CitySource,dx:i32,dy:i32) {
+    for y in [0i32,1,204,415,416,830,831] {
+        for x in [0i32,1,98,99,100,639,640,1179,1180,1278,1279] {
+            let u=2*(map.x0+x)+dx
+            let v=2*(map.y0+y)+dy
+            let a=(v/2*map.width+u/2).to_u64()
+            let b=a+(v%2*map.width).to_u64()
+            let r=(u%2).to_u64()
+            let l=reference_half(src[a],src[b])
+            let h=reference_half(src[a+r],src[b+r])
+            assert view[(1280*y+x).to_u64()]==reference_half(l,h)
+        }
+    }
+}
+
+test "All 1479 existing columns are reachable at native scale and the original centre is exact" {
+    let map=CitySource{width:1479,height:832,x0:99,y0:0}
+    let src=Vec.filled(1479*832,0u32)
+    let view=Vec.filled(1280*832,0u32)
+    coverage_fixture(mut src)
+    for x in [-900i32,-197,-1,0,1,199,900] {
+        let pan=registered_view(mut view,src,map,x,987)
+        assert pan.valid && pan.x==std.num.clamp(x,-198,200) && pan.y==0
+        check_coverage(view,src,map,pan.x,pan.y)
+        if pan.x%2==0 {
+            let first=((198+pan.x)/2).to_u64()
+            for i in 0u64..view.len() {assert view[i]==src[(i/1280)*1479+first+i%1280]}
+        }
+    }
+}
+
+test "A synthetic taller rectangle reaches upper towers and southern airport with fixed registration" {
+    let map=CitySource{width:1647,height:1363,x0:119,y0:145}
+    let src=Vec.filled(1647*1363,0u32)
+    let view=Vec.filled(1280*832,0u32)
+    coverage_fixture(mut src)
+    src[27*1647+631]=0xffca72
+    src[1303*1647+1118]=0x42e4a9
+    for x in [-10000i32,-237,-1,0,1,495,10000] {
+        for y in [-9999i32,-289,0,771,9999] {
+            let pan=registered_view(mut view,src,map,x,y)
+            assert pan.valid && pan.x==std.num.clamp(x,-238,496) && pan.y==std.num.clamp(y,-290,772)
+            check_coverage(view,src,map,pan.x,pan.y)
+            let mark=registered_guest(1024.5,-235.5,pan)
+            assert mark.0+pan.x.to_f64()==1024.5 && mark.1+pan.y.to_f64()== -235.5
+            if pan.x==0 && pan.y== -290 {assert view[27*1280+512]==0xffca72}
+            if pan.x==0 && pan.y==772 {assert view[772*1280+999]==0x42e4a9}
+        }
+    }
+}
+
+test "Invalid registration, missing rows and truncated buffers leave the destination untouched" {
+    let map=CitySource{width:1280,height:832,x0:0,y0:0}
+    let src=Vec.filled(1280*832,0x102030u32)
+    let view=Vec.filled(1280*832,0x345678u32)
+    let same=coverage_camera(map,-1,1)
+    assert same.valid && same.x==0 && same.y==0
+    for bad in [CitySource{width:1279,height:832,x0:0,y0:0},CitySource{width:1280,height:831,x0:0,y0:0},
+        CitySource{width:1280,height:832,x0:1,y0:0},CitySource{width:1280,height:832,x0:0,y0:1},
+        CitySource{width:1280,height:832,x0: -1,y0:0},CitySource{width:1280,height:832,x0:0,y0: -1},
+        CitySource{width:2147483647,height:2147483647,x0:1234567890,y0:1}] {
+        let bounds=coverage_camera(bad,0,0)
+        assert bounds.valid==(bad.width==2147483647)
+        let result=registered_view(mut view,src,bad,0,0)
+        assert !result.valid
+    }
+    let a=registered_view(mut view,src[..1280*832-1],map,0,0)
+    let b=registered_view(mut view[..1280*832-1],src,map,0,0)
+    assert !a.valid && !b.valid
+    for pixel in view {assert pixel==0x345678}
+}

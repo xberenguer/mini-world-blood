@@ -1,0 +1,75 @@
+namespace projector
+
+// Reflect more amber from daylight surfaces while the sun is low.
+// After sunset the cool sky is the last ambient source. Electric signs
+// remain distinct. Only the daylight contribution changes its color.
+@derive(Copy)
+struct SkyBands {r:u32,g:u32,b:u32}
+fn sky_bands(level:i32)->SkyBands {
+    let k=std.num.clamp(level,0,65536).to_f64()/65536.0
+    let amber=std.f64.max(0.0,1.0-std.f64.abs((k-0.60)/(if k<0.60 {0.39f64} else {0.40})))
+    let blue=std.f64.max(0.0,1.0-std.f64.abs((k-0.19)/(if k<0.19 {0.19f64} else {0.25})))
+    let warm=amber*amber*(3.0-2.0*amber)
+    let cool=blue*blue*(3.0-2.0*blue)
+    SkyBands{r:std.f64.round(65536.0*(k+0.176*warm-0.036*cool)).to_u32(),
+             g:std.f64.round(65536.0*(k+0.016*warm+0.008*cool)).to_u32(),
+             b:std.f64.round(65536.0*(k-0.114*warm+0.085*cool)).to_u32()}
+}
+// All channels stay between 0 and 255 inclusive after rounding.
+// Use unsigned lanes so this inner loop needs no signed conversions.
+// The subtraction can wrap. Adding the scaled night value reconstructs
+// the exact numerator in 32768..16744448 before any bits are discarded.
+@overflow(wrap)
+fn sun_pixel(day:u32,night:u32,k:SkyBands)->u32 {
+    let a=(night>>16)&255
+    let b=(night>>8)&255
+    let c=night&255
+    let red=(a<<16)+32768+(((day>>16)&255)-a)*k.r
+    let green=(b<<16)+32768+(((day>>8)&255)-b)*k.g
+    let blue=(c<<16)+32768+((day&255)-c)*k.b
+    (red&0xff0000)|((green>>8)&0xff00)|(blue>>16)
+}
+
+test "F6 and minute taps target the correct sun and sky on the first frame, even from a hold" {
+    let midnight=1798358400000i64
+    for now in [midnight,midnight+42750000,midnight+59800000] {
+        let d=CityDial{value: -43200000}
+        let climate=Conditions{clouds:6}
+        dial_key(mut d,2,0)
+        dial_key(mut d,4,250)
+        dial_tick(mut d,390)
+        assert d.running
+        let preview=selected_time(now,d)
+        assert preview==city_moment(now,d.value) && preview!=city_moment(now,d.origin)
+        for key in [3u64,1,3,2,3] {
+            dial_key(mut d,key,400)
+            let delta=if key==1 {-60000i64} else if key==2 {-86340000} else {0}
+            let target=vegas_date(now+delta)
+            let current=vegas_date(selected_time(now,d))
+            let weather=if key==3 {climate} else {Conditions{}}
+            let light=conditions_light(current,weather)
+            assert !d.running && current==target
+            assert light==conditions_light(target,weather)
+            if key==3 {assert d.value==0 && d.direction==0}
+        }
+    }
+}
+
+test "Solar grades keep an unbroken ramp from cool twilight through warm low sun to white" {
+    let last=sky_bands(0)
+    for key in 1i32..=65536 {
+        let k=sky_bands(key)
+        assert k.r>=last.r && k.g>=last.g && k.b>=last.b
+        assert k.r-last.r<=2 && k.g-last.g<=2 && k.b-last.b<=2
+        last=k
+    }
+    for color in [0x103254u32,0xeee4f5,0x895f43] {
+        assert sun_pixel(color,0x221a30,sky_bands(65536))==color
+        assert sun_pixel(color,0x221a30,sky_bands(0))==0x221a30
+    }
+    let blue=sky_bands(12500)
+    let gold=sky_bands(39000)
+    assert blue.b>blue.g && blue.g>blue.r
+    assert gold.r>gold.g && gold.g>gold.b
+}
+

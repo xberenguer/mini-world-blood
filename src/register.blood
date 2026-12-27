@@ -1,0 +1,140 @@
+namespace projector
+
+// Both rectangles locate the same central Strip origin in source samples.
+// Check fits by subtraction before forming any offsets. Positive i32 areas
+// fit in u64 even for malformed metadata near the signed limit.
+fn registration_fits(source:[u32],map:CitySource,known:CitySource)->bool {
+    if known.width<=0 || known.height<=0 || known.x0<0 || known.y0<0 {return false}
+    if known.x0>=known.width || known.y0>=known.height {return false}
+    if map.width<known.width || map.height<known.height {return false}
+    if map.x0<known.x0 || map.y0<known.y0 {return false}
+    if map.x0-known.x0>map.width-known.width || map.y0-known.y0>map.height-known.height {return false}
+    source.len()==map.width.to_u64()*map.height.to_u64()
+}
+
+// Input is BGRx. The padding byte has no bearing on the displayed RGB.
+fn registration_row(a:[u32],b:[u32])->bool {
+    if a.len()!=b.len() {return false}
+    for i in 0u64..a.len() {if ((a[i]^b[i])&0xffffff)!=0 {return false}}
+    true
+}
+
+// Compare every existing sample at unit stride, never a resized preview.
+// Newly supplied pixels outside the overlap are intentionally unconstrained.
+fn register_rectangle(source:[u32],map:CitySource,plate:[u32],known:CitySource)->bool {
+    if !registration_fits(source,map,known) {return false}
+    let w=known.width.to_u64()
+    let h=known.height.to_u64()
+    if plate.len()!=w*h {return false}
+    let left=(map.x0-known.x0).to_u64()
+    let top=(map.y0-known.y0).to_u64()
+    for row in 0u64..h {
+        let i=(top+row)*map.width.to_u64()+left
+        let k=row*w
+        if !registration_row(source[i..i+w],plate[k..k+w]) {return false}
+    }
+    true
+}
+
+fn strip_extent()->CitySource {CitySource{width:1479,height:832,x0:99,y0:0}}
+
+fn register_strip(source:[u32],map:CitySource,full:[u32])->bool {
+    register_rectangle(source,map,full,strip_extent())
+}
+
+// Accept the existing validated daytime plates directly, without allocating
+// a stitched reference. West includes the three redundant seam samples.
+// The empty packed interval 102..1180 is not part of the city.
+fn register_packed_strip(source:[u32],map:CitySource,day:[u32],mday:[u32])->bool {
+    if day.len()!=1280*832 || mday.len()!=day.len() {return false}
+    if !registration_fits(source,map,strip_extent()) {return false}
+    for y in 0u64..832 {
+        let i=(map.y0.to_u64()+y)*map.width.to_u64()+map.x0.to_u64()
+        let k=y*1280
+        if !registration_row(source[i-99..i+3],mday[k..k+102]) {return false}
+        if !registration_row(source[i..i+1280],day[k..k+1280]) {return false}
+        if !registration_row(source[i+1280..i+1380],mday[k+1180..k+1280]) {return false}
+    }
+    true
+}
+
+test "Native overlap follows the shared anchor and detects single-row, column and scale errors" {
+    let known=CitySource{width:5,height:3,x0:1,y0:1}
+    let map=CitySource{width:12,height:8,x0:3,y0:2}
+    let plate=[0u32;15]
+    let src=[0u32;96]
+    for i in 0u64..15 {
+        plate[i]=0xff000000|(i+1).to_u32()
+        src[(1+i/5)*12+2+i%5]=(i+1).to_u32()
+    }
+    src[0]=0x123abc
+    assert register_rectangle(src,map,plate,known)
+    for delta in [-1i32,1] {
+        let shifted=map
+        shifted.x0=map.x0+delta
+        assert !register_rectangle(src,shifted,plate,known)
+        shifted.x0=map.x0
+        shifted.y0=map.y0+delta
+        assert !register_rectangle(src,shifted,plate,known)
+    }
+    // Enlarge both axes by two without changing the overlap's top left.
+    for y in 0u64..6 {
+        for x in 0u64..10 {src[(y+1)*12+x+2]=plate[y/2*5+x/2]}
+    }
+    assert !register_rectangle(src,map,plate,known)
+}
+
+test "Registration rejects truncated storage, invalid anchors and overflowing dimensions before sampling" {
+    let known=CitySource{width:3,height:2,x0:1,y0:0}
+    let plate=[0x311083u32;6]
+    assert register_rectangle(plate,known,plate,known)
+    assert !register_rectangle(plate[..5],known,plate,known)
+    assert !register_rectangle(plate,known,plate[..5],known)
+    for bad in [CitySource{width:3,height:2,x0:0,y0:0},CitySource{width:3,height:2,x0:2,y0:0},
+        CitySource{width:3,height:2,x0:1,y0:1},CitySource{width:3,height:2,x0:1,y0: -1},
+        CitySource{width: -1,height:2,x0:1,y0:0},CitySource{width:0,height:0,x0:0,y0:0},
+        CitySource{width:2147483647,height:2147483647,x0:2147483646,y0:0}] {
+        assert !register_rectangle(plate,bad,plate,known)
+        assert !register_rectangle(plate,known,plate,bad)
+    }
+    assert !register_strip(plate,known,plate)
+}
+
+test "Full Strip registration covers both outer edges, seam guards, centre and last row" {
+    let map=strip_extent()
+    let src=Vec.filled(1479*832,0x133057u32)
+    let day=Vec.filled(1280*832,0xff133057u32)
+    let md=Vec.filled(1280*832,0u32)
+    for y in 0u64..832 {
+        let a=y*1479
+        let b=y*1280
+        for i in 0u64..102 {
+            let color=(1+y*102+i).to_u32()
+            src[a+i]=color
+            md[b+i]=color
+            if i>=99 {day[b+i-99]=color}
+        }
+        for i in 0u64..100 {
+            let color=(0x800000+y*100+i).to_u32()
+            src[a+1379+i]=color
+            md[b+1180+i]=color
+        }
+    }
+    let larger=CitySource{width:1481,height:834,x0:100,y0:1}
+    let full=Vec.filled(1481*834,0xaaaaaau32)
+    for y in 0u64..832 {
+        for x in 0u64..1479 {full[(y+1)*1481+x+1]=src[y*1479+x]}
+    }
+    assert register_strip(full,larger,src)
+    assert register_packed_strip(full,larger,day,md)
+    assert register_packed_strip(src,map,day,md)
+    assert !register_strip(src,CitySource{width:1479,height:832,x0:100,y0:0},src)
+    for i in [0u64,98,99,831*1479+1378,831*1479+1379,832*1479-1,410*1479+699] {
+        src[i]=src[i]^1
+        assert !register_packed_strip(src,map,day,md)
+        assert !register_strip(full,larger,src)
+        src[i]=src[i]^1
+    }
+    md[99]=md[99]^0x10000
+    assert !register_packed_strip(src,map,day,md)
+}

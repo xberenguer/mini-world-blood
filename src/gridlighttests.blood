@@ -1,0 +1,94 @@
+namespace projector
+
+fn grid_swatch(world:i32,y:i32)->u32 {
+    let x=std.num.max(-99,world)+100
+    ((x*8191+y*130007+x*y*119)&0xffffff).to_u32()
+}
+
+test "The full bloom grid matches uninterrupted four-aligned reference crops through both seams and all four outer corners" {
+    let west=Vec.filled(1280*832,0u32)
+    let center=Vec.filled(1280*832,0u32)
+    let east=Vec.filled(1280*832,0u32)
+    let crop=Vec.filled(1280*832,0u32)
+    for y in 0i32..832 {
+        let row=y.to_u64()*1280
+        for x in 0i32..1280 {center[row+x.to_u64()]=grid_swatch(x,y)}
+        for x in 0i32..99 {west[row+x.to_u64()]=grid_swatch(x-99,y)}
+        for x in 1180i32..1280 {east[row+x.to_u64()]=grid_swatch(x+100,y)}
+    }
+    map_bloom(mut west,mut center,mut east)
+    // Two overlapping, unbroken 1280-column views. The join at world
+    // x=100 is far from the cropped end of the first reference.
+    for origin in [-100i32,100] {
+        for y in 0i32..832 {
+            for x in 0i32..1280 {crop[(1280*y+x).to_u64()]=grid_swatch(origin+x,y)}
+        }
+        night_bloom(mut crop)
+        for y in 0u64..832 {
+            let row=1280*y
+            if origin<0 {
+                for x in 0u64..99 {assert west[row+x]==crop[row+1+x]}
+                for x in 0u64..100 {assert center[row+x]==crop[row+100+x]}
+            } else {
+                for x in 100u64..1280 {assert center[row+x]==crop[row+x-100]}
+                for x in 1180u64..1280 {assert east[row+x]==crop[row+x]}
+            }
+        }
+    }
+}
+
+test "The right edge looks into the registered day margin and preserves every unaffected central sample" {
+    let day=Vec.filled(1280*832,0xe0e0e0u32)
+    let mday=Vec.filled(1280*832,0u32)
+    let night=Vec.filled(1280*832,0u32)
+    let mnight=Vec.filled(1280*832,0u32)
+    let old=Vec.filled(1280*832,0u32)
+    for y in 0u64..832 {
+        let row=1280*y
+        for x in 0u64..102 {mday[row+x]=day[row]}
+        for x in 1180u64..1280 {mday[row+x]=0x181818}
+        // Only world x=1281 stays bright. It is the neighbour of x=1278.
+        mday[row+1181]=day[row]
+    }
+    assert valid_margin_day(mday)
+    assert !registered_night(day,mut night,[],mut mnight)
+    dusk_field(day,mut old,0)
+    dusk_sources(day,mut night,0,mday,0,1280)
+    let changed=0i32
+    for y in 0u64..832 {
+        let row=1280*y
+        for x in 0u64..1280 {
+            if old[row+x]!=night[row+x] {
+                assert x==1277 || x==1279
+                changed=changed+1
+            }
+        }
+    }
+    assert changed>1000
+    strip_lighting(day,mut old)
+    assert registered_night(day,mut night,mday,mut mnight)
+    let spill=0i32
+    for y in 0u64..832 {
+        let row=1280*y
+        for x in 0u64..1273 {assert old[row+x]==night[row+x]}
+        for x in 1273u64..1277 {
+            if old[row+x]!=night[row+x] {spill=spill+1}
+        }
+    }
+    assert spill>0
+}
+
+test "Only the three shared source columns establish a registered western overlap" {
+    let day=Vec.filled(1280*832,0xff109ac4u32)
+    let side=Vec.filled(1280*832,0x109ac4u32)
+    side[98]=0
+    side[102]=0
+    assert registered_overlap(day,side)
+    for x in 99u64..102 {
+        let i=831*1280+x
+        side[i]=0x119ac4
+        assert !registered_overlap(day,side)
+        side[i]=0x109ac4
+    }
+    assert !registered_overlap([],side)
+}

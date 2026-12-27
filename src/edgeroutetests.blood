@@ -1,0 +1,114 @@
+namespace projector
+
+test "Booked cars span both camera seams, continue through the margins and clear the east junction" {
+    // Night roofs on white. Additive signal lights, headlamps and street
+    // lighting cannot darken the plate. Require two adjacent roof samples
+    // on the SAME row, then an empty probe as the vehicle moves away.
+    let white=0xffffffu32
+    let core=Vec.filled(1280*832,white)
+    let sides=Vec.filled(199*832,white)
+    let rows=Vec.filled(14*192,Reservation{})
+    let empty=[Coach{};1]
+    // Four seam pairs, then a pair 64–70 samples into each continuation.
+    // Side columns 35, 98, 99, 169 are world x = -64, -1, 1280, 1350.
+    let y0=[414i32,558,207,189,452,598,148,218]
+    let state=[0i32;8]
+    let done=0i32
+    let through=false
+    let cross=false
+    let cleared=0i32
+    let stamp=1798437600000i64
+    let origin=stamp-signal_phase(19,stamp)
+    // One 74 s local cycle at most. Reset only the sampled columns.
+    for tick in 0i64..185 {
+        let ms=origin+tick*400
+        let t=vegas_date(ms)
+        let log=TrafficHistory{}
+        street_routes(mut core,ms,0,t.hour,empty,0,false,mut log,mut rows,mut sides)
+        for k in 0u64..8 {
+            if state[k]==2 {continue}
+            let hit=false
+            for y in (y0[k]-6)..=(y0[k]+6) {
+                let s=y.to_u64()*199
+                let c=y.to_u64()*1280
+                if k<4 {
+                    let a=s+(if k<2 {98u64} else {99})
+                    let b=c+(if k<2 {0u64} else {1279})
+                    if luma(sides[a])<175 && luma(core[b])<175 {hit=true}
+                    sides[a]=white
+                    core[b]=white
+                } else {
+                    let a=s+(if k<6 {35u64} else {169})
+                    if luma(sides[a])<175 && luma(sides[a+1])<175 {hit=true}
+                    sides[a]=white
+                    sides[a+1]=white
+                }
+            }
+            if hit {state[k]=1}
+            else if state[k]==1 {state[k]=2;done=done+1}
+        }
+        // Sample the centre line across both offset lanes. Each street
+        // must carry real roofs, and both must be gone around the instant
+        // the opposing release opens, before its first car can reach us.
+        let occupied=false
+        for y in 193u64..=199 {
+            let p=y*199+115
+            if luma(sides[p])<175 {occupied=true}
+            sides[p]=white
+        }
+        let phase=signal_phase(19,ms)
+        if std.i64.abs(phase-30000)<=400 || std.i64.abs(phase-70000)<=400 {
+            assert !occupied
+            cleared=cleared+1
+        }
+        if occupied && signal_wait(ms,19)==0 {through=true}
+        if occupied && signal_wait(ms,20)==0 {cross=true}
+        if done==8 && through && cross && cleared==6 {break}
+    }
+    assert state[0]==2 && state[1]==2 && state[2]==2 && state[3]==2
+    assert state[4]==2 && state[5]==2 && state[6]==2 && state[7]==2
+    assert through && cross && cleared==6
+}
+
+test "A split car matches every pixel of an unsplit car in both directions with brake, sills and emergency lights" {
+    let field=0x212836u32
+    let world=Vec.filled(1280*832,field)
+    let side=Vec.filled(199*832,field)
+    let now=1798437600000i64
+    for kind in 0i32..3 {
+        let id=1i32
+        while service_vehicle(id)!=kind {id=id+1}
+        let trip=CarTrip{id:id,paint:13}
+        for edge in [0i32,1280] {
+            for light in [0i32,256] {
+                for dir in [-1.0f64,1.0] {
+                    for n in -28i32..=28 {
+                        let f=n.to_f64()/8.0
+                        let pos=RoadPoint{x:edge.to_f64()+f,y:441.25,dx:0.8*dir,dy: -0.6*dir}
+                        let ref=pos
+                        ref.x=440.0+f
+                        street_car(mut world,now,light,trip,ref,256,256)
+                        street_car(mut world,now,light,trip,pos,256,256)
+                        street_car(mut side,now,light,trip,pos,256,256)
+                        for y in 435u64..=447 {
+                            for dx in -10i32..=10 {
+                                let x=edge+dx
+                                let k=1280*y+(440+dx).to_u64()
+                                if x>=0 && x<1280 {
+                                    let a=1280*y+x.to_u64()
+                                    assert world[k]==world[a]
+                                    world[a]=field
+                                } else {
+                                    let a=199*y+(99+dx).to_u64()
+                                    assert world[k]==side[a]
+                                    side[a]=field
+                                }
+                                world[k]=field
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

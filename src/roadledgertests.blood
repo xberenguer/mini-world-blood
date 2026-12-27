@@ -1,0 +1,78 @@
+namespace projector
+
+// Isolate one real returning booking in the replay ring. At 8.5 s it
+// has entered the registered margin and cannot yet reach any stop line.
+// Check the exact same replay in the renderer and the saved-history path.
+fn check_road_ledger(path:[i32],lane:i32,offset:f64) {
+    let first=first_light(path,lane)
+    let other=first_light(path,lane^1)
+    let hours=[DispatchHour{};41]
+    let start=driver_ticket(1798437600000,lane)
+    let ticket=start
+    let trip=CarTrip{}
+    for k in start..start+48 {
+        let candidate=driver_trip(k,lane,first,other,-1,mut hours)
+        if candidate.id!=0 && candidate.home && service_vehicle(candidate.id)==0 {
+            trip=candidate
+            ticket=k
+            break
+        }
+    }
+    assert trip.home && trip.previous>0 && trip.previous<trip.start
+    let ms=trip.start+8500
+    let rows=Vec.filled(14*192,Reservation{})
+    let base=lane.to_u64()*192
+    rows[base+(ticket%192).to_u64()]=Reservation{ticket:ticket,trip:trip}
+    rows[base].batch=driver_ticket(ms,lane)
+    let core=Vec.filled(1280*832,0xffffffu32)
+    let sides=Vec.filled(199*832,0xffffffu32)
+    let probe=Vec.filled(0,0u32)
+    let log=TrafficHistory{}
+    street_lane(mut core,ms,0,-1,path,lane,offset,mut log,mut rows,mut sides)
+    let painted=0i32
+    for pixel in core {assert pixel==0xffffff}
+    for pixel in sides {if luma(pixel)<175 {painted=painted+1}}
+    assert painted>=2
+    booked_lane(mut probe,ms,0,-1,path,lane,offset,mut log,mut rows)
+    assert log.active==1 && log.visible==1 && log.returning==1
+    assert log.sample_id==trip.id && log.sample_lane==lane
+    assert log.sample_start==trip.start && log.sample_previous==trip.previous
+    assert log.sample_wait==trip.wait && log.prior_trips==trip.prior
+}
+
+test "All four margin-only return trips count once and retain their prior booking" {
+    check_road_ledger(north_path(),6,2.0)
+    check_road_ledger(sands_path(),12,2.0)
+    check_road_ledger(flamingo_path(),9,2.0)
+    check_road_ledger(east_path(),11,1.8)
+    for x in [-99.0f64,-1.0,0.0,1279.0,1280.0,1379.0] {
+        assert roof_visible(RoadPoint{x:x,y:204.0,dx:1.0,dy:0.0},1)
+    }
+    // A halo reaching the last column without a roof cannot count.
+    for x in [-102.0f64,1382.0] {
+        assert !roof_visible(RoadPoint{x:x,y:204.0,dx:1.0,dy:0.0},1)
+    }
+}
+
+test "Saved counts and sample identity survive a side trip, restart and a change of camera" {
+    provide {std.sys.Host} {
+        provide {std.sys.MemFs} {
+            let ms=1798437600000i64
+            let prior=blank_ledger()
+            sample_city(mut prior,ms,vegas_date(ms),Pan{x:200},Conditions{},0)
+            let h=traffic_history(ms)
+            assert h.visible>0 && h.sample_id!=0 && h.visible<=h.active
+            assert prior.samples[0].cars==h.visible && prior.drivers==h
+            assert commit_ledger("city.json","bak.json",prior)
+            let next=load_ledger("city.json","bak.json")
+            assert next.drivers==h && next.samples[0].cars==h.visible
+            sample_city(mut next,ms,vegas_date(ms),Pan{x: -198},Conditions{},0)
+            assert next.drivers==h && next.samples.len()==1 && next.samples[0].cars==h.visible
+            let after=ms+120000
+            sample_city(mut next,after,vegas_date(after),Pan{x: -198},Conditions{},0)
+            sample_city(mut prior,after,vegas_date(after),Pan{x:200},Conditions{},0)
+            assert next.drivers==prior.drivers && next.samples.len()==2
+            assert next.samples[1].cars==prior.samples[1].cars
+        }
+    }
+}

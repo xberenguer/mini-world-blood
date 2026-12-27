@@ -1,6 +1,6 @@
 namespace projector
 
-fn backdrop(sink:u64,mut source:[u32],day:[u32],night:[u32],start_light:i32,animate:bool,online:bool)->i32 needs {Back,Gst,Monitor,Weather,Routes,Plate,Edge,Diary,std.sys.Stdio,std.sys.Fs,std.sys.Env} {
+fn backdrop(sink:u64,mut source:[u32],day:[u32],night:[u32],start_light:i32,animate:bool,online:bool,md:[u32],mn:[u32])->i32 needs {Back,Gst,Monitor,Weather,Routes,Plate,Edge,Diary,std.sys.Stdio,std.sys.Fs,std.sys.Env} {
     if Back.init()==0 || Back.supported()==0 {
         std.sys.Stdio.eprintln("The projector requires Wayland layer shell")
         return 1
@@ -32,7 +32,11 @@ fn backdrop(sink:u64,mut source:[u32],day:[u32],night:[u32],start_light:i32,anim
     for i in 0i32..4 {Back.anchor(window,i,1)}
     Back.resize(window,2560,1664)
     let pictures=[0u64;224]
-    mount_tiles(window,mut pictures)
+    let picture=if animate {Back.image()} else {0u64}
+    if animate {
+        Back.fixed(picture,0)
+        Back.child(window,picture)
+    } else {mount_tiles(window,mut pictures)}
     Back.realize(window)
     let surface=Back.surface(window)
     if surface==0 {return 1}
@@ -42,8 +46,8 @@ fn backdrop(sink:u64,mut source:[u32],day:[u32],night:[u32],start_light:i32,anim
 
     let pix=Vec.filled(2560*1664,0u32)
     let prev=Vec.filled(patch_cells(),0u64)
+    if animate {return run_city(window,laptop,picture,mut source,day,night,mut pix,mut prev,online,md,mn)}
     let scratch=Vec.filled(160*119,0u32)
-    if animate {return run_city(window,laptop,pictures,mut source,day,night,mut pix,mut prev,mut scratch,online)}
     let tiles=0u64
     let _=project(mut pix,source,mut prev,mut tiles)
     let _=paint_tiles(pictures,pix,mut scratch,prev)
@@ -165,16 +169,16 @@ pub fn main()->u8 {
     provide {std.sys.Host,Diary,Edge,Film,Back,Gst,Plate,Monitor,Weather,Routes} {
         let empty=Vec.filled(0,0u32)
         let args=std.os.args()
-        if args.len()==1 && args[0]=="--south-prepare" {return prepare_south().to_u8()}
         if args.len()==1 && args[0]=="--credits" {city_credits();return 0}
         if args.len()==1 && args[0]=="--data-check" {return data_check().to_u8()}
         if args.len()==1 && args[0]=="--time" {report_time(vegas_date(vegas_now()));return 0}
         if args.len()==1 && args[0]=="--rtc-check" {return check_rtc().to_u8()}
         if args.len()==1 && args[0]=="--ride-check" {return ride_check().to_u8()}
         if args.len()==1 && args[0]=="--pan-prepare" {return prepare_margins().to_u8()}
+        if args.len()==1 && args[0]=="--south-prepare" {return prepare_south().to_u8()}
         let online=args.len()==1 && args[0]=="--city-weather"
         if online {city_credits()}
-        let city=online || args.len()==1 && (args[0]=="--city" || args[0]=="--city-proof" || args[0]=="--city-check" || args[0]=="--show-proof" || args[0]=="--nye-proof" || args[0]=="--camera-demo" || args[0]=="--motion-check" || args[0]=="--motion-film" || args[0]=="--pan-check" || args[0]=="--pan-film" || args[0]=="--south-check")
+        let city=online || args.len()==1 && (args[0]=="--city" || args[0]=="--city-proof" || args[0]=="--south-check" || args[0]=="--city-check" || args[0]=="--sweep-check" || args[0]=="--sweep-film" || args[0]=="--show-proof" || args[0]=="--nye-proof" || args[0]=="--camera-demo" || args[0]=="--motion-check" || args[0]=="--motion-film" || args[0]=="--pan-check" || args[0]=="--pan-film")
         let lit=city || args.len()==1 && (args[0]=="--local" || args[0]=="--local-proof")
         if lit || (args.len()==1 && (args[0]=="--pair" || args[0]=="--pair-proof")) {
             let day=Vec.filled(1280*832,0u32)
@@ -184,36 +188,45 @@ pub fn main()->u8 {
                 std.sys.Stdio.eprintln("Needs matching day and night files. No layer created.")
                 return 3
             }
-            if lit {strip_lighting(day,mut night);std.sys.Stdio.eprintln("Local lighting on the downloaded central Strip")}
-            if city && args[0]=="--south-check" {
-                let margins=Vec.filled(1280*832,0u32)
-                let dark=Vec.filled(1280*832,0u32)
-                if !load_margins(mut margins,mut dark) {return 3}
-                return south_check(day,night,margins,dark).to_u8()
+            let extent=if city {1280u64*832} else {0}
+            let md=Vec.filled(extent,0u32)
+            let mn=Vec.filled(extent,0u32)
+            let ready=city && load_margin_day(mut md) && registered_overlap(day,md) &&
+                registered_night(day,mut night,md,mut mn)
+            let width=if ready {extent} else {0u64}
+            if ready {std.sys.Stdio.eprintln("Local lighting across the registered 1479-column Strip")}
+            else if lit {
+                strip_lighting(day,mut night)
+                std.sys.Stdio.eprintln("Local lighting on the central Strip only")
             }
-            if city && (args[0]=="--pan-check" || args[0]=="--pan-film") {return pan_probe(day,night,args[0]=="--pan-film").to_u8()}
+            if city && args[0]=="--south-check" {
+                if !ready {return 3}
+                return south_check(day,night,md,mn).to_u8()
+            }
+            if city && (args[0]=="--pan-check" || args[0]=="--pan-film") {return pan_probe(day,night,args[0]=="--pan-film",md[..width],mn[..width]).to_u8()}
             if city && (args[0]=="--motion-check" || args[0]=="--motion-film") {return motion_check(day,night,args[0]=="--motion-film").to_u8()}
             if city && args[0]=="--camera-demo" {return footage(day,night).to_u8()}
+            if city && (args[0]=="--sweep-check" || args[0]=="--sweep-film") {return sweep_probe(day,night,args[0]=="--sweep-film",md[..width],mn[..width]).to_u8()}
             if city && args[0]=="--city-check" {return city_check(day,night).to_u8()}
             if city && !online && args[0]!="--city" {return city_proof(day,night,args[0],vegas_now()).to_u8()}
             let now=vegas_now()
             let t=vegas_date(now)
             report_time(t)
             if city && (online || args[0]=="--city") {
-                return backdrop(0,mut mix,day,night,t.daylight,true,online).to_u8()
+                return backdrop(0,mut mix,day,night,t.daylight,true,online,md[..width],mn[..width]).to_u8()
             }
             expose(mut mix,day,night,t.daylight)
             if args[0]=="--pair-proof" || args[0]=="--local-proof" {return proof(mix).to_u8()}
-            return backdrop(0,mut mix,day,night,t.daylight,city,online).to_u8()
+            return backdrop(0,mut mix,day,night,t.daylight,city,online,md[..width],mn[..width]).to_u8()
         }
-        if args.len()<1 || args.len()>2 {std.sys.Stdio.eprintln("Use --credits, --pan-check, --pan-film, --motion-check, --motion-film, --pan-prepare, --south-prepare, --south-check, --camera-demo, --rtc-check, --ride-check, --nye-proof, --city-weather, --city, --city-proof, --show-proof, --city-check, --time, --prepare, --still, --proof, --pair, --pair-proof, --local, --local-proof, --test or one of --check-input, --check-pipe, --stdin, --pipe [frame size]");return 1}
+        if args.len()<1 || args.len()>2 {std.sys.Stdio.eprintln("Use --credits, --sweep-check, --sweep-film, --pan-check, --pan-film, --motion-check, --motion-film, --pan-prepare, --south-prepare, --south-check, --camera-demo, --rtc-check, --ride-check, --nye-proof, --city-weather, --city, --city-proof, --show-proof, --city-check, --time, --prepare, --still, --proof, --pair, --pair-proof, --local, --local-proof, --test or one of --check-input, --check-pipe, --stdin, --pipe [frame size]");return 1}
         if args.len()==1 && (args[0]=="--prepare" || args[0]=="--still" || args[0]=="--proof") {
             let image=Vec.filled(1280*832,0u32)
             if !plate(mut image,args[0]=="--prepare") {
                 std.sys.Stdio.eprintln("Cannot read the local Strip image")
                 return 3
             }
-            if args[0]=="--still" {return backdrop(0,mut image,empty,empty,-1,false,false).to_u8()}
+            if args[0]=="--still" {return backdrop(0,mut image,empty,empty,-1,false,false,[],[]).to_u8()}
             return proof(image).to_u8()
         }
         let test_mode=args[0]=="--test"
@@ -241,7 +254,7 @@ pub fn main()->u8 {
             return 3
         }
         if test_mode || check {return probe(sink,mut frame,if test_mode {120} else {60},test_mode).to_u8()}
-        backdrop(sink,mut frame,empty,empty,-1,false,false).to_u8()
+        backdrop(sink,mut frame,empty,empty,-1,false,false,[],[]).to_u8()
     }
 }
 

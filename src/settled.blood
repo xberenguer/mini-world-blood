@@ -1,0 +1,140 @@
+namespace projector
+
+// One world group is 20 samples = 40 physical pixels. A fractional
+// group translation can affect two adjacent camera groups, including
+// both cells on either side of an odd half-sample. No shift exceeds 5.
+@overflow(wrap)
+fn settled_bits(bits:u64,pan:i32)->u64 {
+    let amount=std.i32.abs(pan)
+    let shift=(amount/40).to_u64()
+    if pan<0 {
+        let first=bits<<shift
+        if amount%40==0 {return first}
+        return first|(first<<1)
+    }
+    let first=bits>>shift
+    if amount%40==0 {return first}
+    first|(first>>1)
+}
+
+// ceil((a+b)/2) per channel, ignoring alpha. Equivalent to twilight at
+// 128 but without multiplying or relying on overflow. The per-channel
+// subtrahend never exceeds the OR, so no borrow can cross a channel.
+@overflow(wrap)
+fn camera_half(a:u32,b:u32)->u32 {
+    ((a|b)&0xffffff)-(((a^b)&0xfefefe)>>1)
+}
+
+// Compare the prior, projected camera sample, not just the input. Small
+// changes can cancel each other after the half-sample blend.
+@overflow(wrap)
+fn settled_span(mut dst:[u32],to:u64,src:[u32],at:u64,odd:bool)->u32 {
+    let diff=0u32
+    if odd {
+        // Twenty overlapping pairs require exactly 21 source samples.
+        // A short span must signal damage without partially updating dst.
+        if at>src.len() || to>dst.len() || src.len()-at<21 || dst.len()-to<20 {return 1}
+        for j in 0u64..20 {
+            let c=camera_half(src[at+j],src[at+j+1])
+            diff=diff|(dst[to+j]^c)
+            dst[to+j]=c
+        }
+    } else {
+        if changed_group(dst,to,src,at) {
+            diff=1
+            for j in 0u64..20 {dst[to+j]=src[at+j]}
+        }
+    }
+    diff
+}
+
+// At most one group per row straddles a wing seam. Handle that group
+// separately, retaining the 21st sample only for half-pixel offsets.
+fn settled_group(mut dst:[u32],world:[u32],sides:[u32],line:u64,col:u64,offset:i32,odd:bool)->u32 {
+    let row=1280*line
+    let edge=199*line
+    let a=offset+col.to_i32()
+    let b=a+(if odd {20i32} else {19})
+    if a>=0 && b<1280 {return settled_span(mut dst,row+col,world,row+a.to_u64(),odd)}
+    if b<0 {return settled_span(mut dst,row+col,sides,edge+(a+99).to_u64(),odd)}
+    if a>=1280 {return settled_span(mut dst,row+col,sides,edge+(a-1181).to_u64(),odd)}
+    let seam=[0u32;21]
+    for i in a..=b {
+        seam[(i-a).to_u64()]=if i<0 {sides[edge+(i+99).to_u64()]}
+            else if i>=1280 {sides[edge+(i-1181).to_u64()]}
+            else {world[row+i.to_u64()]}
+    }
+    settled_span(mut dst,row+col,seam,0,odd)
+}
+
+// For a stationary unaligned camera the retained p.source is the exact
+// prior viewport, including aircraft. p.dirty covers the unshifted world,
+// even off-camera, so aligned_base with a zero shift restores every inked
+// sample. Current OR previous dirty groups include all possible changes
+// while the base is stable. A new exposure invalidates this shortcut.
+fn settled_project(mut out:[u32],world:[u32],base:[u32],sides:[u32],mut prev:[u64],mut tiles:u64,mut p:ProjectionCache,x:i32,points:[Plane],n:i32,ms:i64,light:i32)->i32 {
+    let pan=camera_x(x)
+    let offset=(198+pan)/2-99
+    let odd=pan%2!=0
+    let extent=((std.i32.abs(pan)+39)/40).to_u64()
+    let wing=if extent==0 {0u64} else if pan<0 {(1u64<<extent)-1} else {((1u64<<extent)-1)<<(64-extent)}
+    let seed= !p.valid || p.x!=x || p.y!=0
+    let reset=seed || !p.aligned
+    let rows=[0u64;238]
+    if seed {viewport(mut p.source,world,sides,pan,0)}
+    for line in 0u64..832 {
+        let ink=0u64
+        for g in 0u64..64 {
+            let at=1280*line+20*g
+            if changed_group(world,at,base,at) {ink=ink|(1u64<<g)}
+        }
+        let mask=if reset {0xffffffffffffffffu64} else {wing|settled_bits(ink|p.dirty[line],pan)}
+        p.dirty[line]=ink
+        if seed {continue}
+        let bits=0u64
+        let g=0u64
+        while mask!=0 {
+            if (mask&255)==0 {mask=mask>>8;g=g+8;continue}
+            if (mask&1)!=0 {
+                if settled_group(mut p.source,world,sides,line,20*g,offset,odd)!=0 {bits=bits|(1u64<<g)}
+            }
+            mask=mask>>1
+            g=g+1
+        }
+        let a=(2*line+1)/7
+        let b=(2*line+2)/7
+        rows[a]=rows[a]|bits
+        rows[b]=rows[b]|bits
+    }
+    let seen=0i32
+    if n>0 {
+        shifted_planes(mut rows,mut p.dirty,points,n,pan)
+        seen=aircraft_in_view(mut p.source,points,n,ms,light,pan,0)
+    }
+    p.x=x;p.y=0;p.valid=true;p.aligned=true
+    if seed {
+        let _=project(mut out,p.source,mut prev,mut tiles)
+    } else {
+        for k in 0u64..512*238 {
+            if prev[k]==0 {rows[k/512]=rows[k/512]|(1u64<<((k%512)/8))}
+        }
+        let _=project_rows(mut out,p.source,mut prev,mut tiles,rows)
+    }
+    seen
+}
+
+test "Half-sample camera spans reject short and wrapped offsets before writing" {
+    let src=[0x81376491u32;22]
+    let dst=[0x7f5a2199u32;21]
+    src[21]=0xffcefbed
+    for bad in [2u64,21,22,23,0xffffffffffffffffu64] {
+        assert settled_span(mut dst,1,src,bad,true)!=0
+        assert settled_span(mut dst,bad,src,1,true)!=0
+        for c in dst {assert c==0x7f5a2199}
+    }
+    // One sample of padding on the left, none remaining on the right.
+    assert settled_span(mut dst,1,src,1,true)!=0
+    assert dst[0]==0x7f5a2199
+    for j in 1u64..21 {assert dst[j]==twilight(src[j],src[j+1],128)}
+    assert settled_span(mut dst,1,src,1,true)==0
+}

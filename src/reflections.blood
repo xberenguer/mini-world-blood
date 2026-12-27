@@ -1,0 +1,70 @@
+namespace projector
+
+// One guard bit above each channel makes overflow explicit. A set
+// guard minus its bit eight places below fills that channel with 255.
+// Discard the input alpha, as in plus_light.
+fn add_rgb(base:u32,light:u32)->u32 {
+    let rb=(base&0xff00ff)+(light&0xff00ff)
+    let g=(base&0xff00)+(light&0xff00)
+    let carry=(rb&0x1000100)|(g&0x10000)
+    (rb&0xff00ff)|(g&0xff00)|(carry-(carry>>8))
+}
+
+// Both reflected pools fit entirely inside the central plate. Each
+// radius and intensity has four mirror positions with identical light.
+// Share the exact integer falloff, and only scale each shade once.
+fn sphere_reflection(mut out:[u32],x:i32,y:i32,r:i32,hue:u32,power:i32) {
+    if r<1 || r>88 || x<r || x>=1280-r || y<r || y>=832-r || power<0 || power>170 || hue>0xffffff {
+        light_spot(mut out,x,y,r,hue,power)
+        return
+    }
+    let shades=[0u32;171]
+    for i in 0u32..=power.to_u32() {shades[i.to_u64()]=ink_tone(hue,i)}
+    let rr=r*r
+    for v in 0i32..r {
+        let north=(y-v)*1280+x
+        let south=(y+v)*1280+x
+        for u in 0i32..r {
+            let q=v*v+u*u
+            if q>=rr {break}
+            let shade=shades[((rr-q)*power/(rr+5*q)).to_u64()]
+            let nw=(north-u).to_u64()
+            let ne=(north+u).to_u64()
+            let sw=(south-u).to_u64()
+            let se=(south+u).to_u64()
+            out[nw]=add_rgb(out[nw],shade)
+            if u!=0 {out[ne]=add_rgb(out[ne],shade)}
+            if v!=0 {
+                out[sw]=add_rgb(out[sw],shade)
+                if u!=0 {out[se]=add_rgb(out[se],shade)}
+            }
+        }
+    }
+}
+
+test "Sphere reflections keep exact falloff at every radius, including the axes and alpha" {
+    let original=Vec.filled(1280*832,0u32)
+    let fast=Vec.filled(1280*832,0u32)
+    for j in 95u64..275 {for i in 800u64..979 {
+        let k=j*1280+i
+        original[k]=((k*8675309)&0xffffffff).to_u32()
+        fast[k]=original[k]
+    }}
+    for power in [0i32,1,37,85,169,170] {
+        let hue=if power%2==0 {0xff8afau32} else {0x19e4cd}
+        light_spot(mut original,889,185,88,hue,power)
+        sphere_reflection(mut fast,889,185,88,hue,power)
+        light_spot(mut original,886,201,53,hue,power/2)
+        sphere_reflection(mut fast,886,201,53,hue,power/2)
+        for k in 0u64..original.len() {assert original[k]==fast[k]}
+    }
+}
+test "Split RGB overflow never spills into the adjacent channel" {
+    for n in 0u32..65536 {
+        let i=n&255
+        let j=n>>8
+        let base=0xff000000|(i<<16)|((255-i)<<8)|j
+        let hue=(j<<16)|((255-j)<<8)|i
+        assert add_rgb(base,hue)==plus_light(base,hue,256)
+    }
+}

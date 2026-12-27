@@ -1,0 +1,79 @@
+namespace projector
+
+// Matched sunlight and motion on both sides. Advance the whole city by one minute
+// per sample. Every scheduled layer follows the selected time.
+// The last two passes stay at one real-time twilight and in full darkness.
+fn sweep_probe(day:[u32],night:[u32],film:bool,md:[u32],mn:[u32])->i32 needs {Film,Back,Plate,std.sys.Stdio,std.sys.Fs} {
+    if md.len()!=1280*832 || mn.len()!=md.len() {return 3}
+    let rtc=rtc_load()
+    let wings=Vec.filled(199*832,0u32)
+    let sides=Vec.filled(199*832,0u32)
+    let cache=WingCache{}
+    let base=Vec.filled(1280*832,0u32)
+    let frame=Vec.filled(1280*832,0u32)
+    let view=Vec.filled(1280*832,0u32)
+    let pix=Vec.filled(2560*1664,0u32)
+    let builder=picture_builder()
+    if builder==0 {return 1}
+    defer Back.unref(builder)
+    let prev=Vec.filled(patch_cells(),0u64)
+    let snapshot=projection_cache()
+    let tiles=0u64
+    let coach=CoachView{}
+    let live=Observations{}
+    let sink=if film {Film.output(1,c"wb")} else {0u64}
+    if film && sink==0 {return 2}
+    let crop=Vec.filled(480*400,0u32)
+    let level= -1i32
+    let times=Vec.filled(6*240*5,0i64)
+    let rooms=RoomClock{}
+    let memory=blank_ledger()
+    let midnight=1798358400000i64
+    for group in 0i64..6 {
+        if film && group>=4 {break}
+        let p=Pan{x:if group<2 { -198i32} else {200}}
+        let minute=if group==4 {993i64} else if group==5 {1320} else if group%2==0 {320} else {843}
+        for i in 0i64..240 {
+            let at=Back.now()
+            let real=midnight+minute*60000+i*1000/60+43200000
+            let dial=CityDial{running:group<4,direction:1,origin: -43200000,value:if group<4 {i*60000-43200000} else { -43200000}}
+            let ms=selected_time(real,dial)
+            let phase=motion_time(real,dial,i*1000/60)
+            let t=vegas_date(ms)
+            if dial.running {coach.last=0}
+            preview_rooms(mut rooms,mut memory,ms,t)
+            let light=conditions_light(t,Conditions{})
+            update_wings(mut wings,md,mn,mut cache,p.x,light)
+            prepare_light(mut snapshot,mut base,mut frame,day,night,level,light)
+            level=light
+            let exposed=Back.now()
+            let _=draw_view(mut frame,mut view,base,day,wings,ms,phase,t,Conditions{},rtc,p,rooms.stays[..rooms.size],live,mut coach,mut pix,mut prev,mut tiles,mut snapshot,mut sides)
+            let rendered=Back.now()
+            if tiles!=0 && paint_picture(0,builder,pix,prev)==0 {return 1}
+            let sent=Back.now()
+            let k=((group*240+i)*5).to_u64()
+            times[k]=light.to_i64()
+            times[k+1]=exposed-at
+            times[k+2]=rendered-exposed
+            times[k+3]=sent-rendered
+            times[k+4]=sent-at
+            if film {
+                let x0=if group<2 {0u64} else {2080}
+                let y0=if group<2 {838u64} else {208}
+                for y in 0u64..400 {
+                    let src=(y+y0)*2560+x0
+                    for x in 0u64..480 {crop[y*480+x]=pix[src+x]}
+                }
+                if Film.send(crop,4,crop.len(),sink)!=crop.len() {return 1}
+            }
+        }
+    }
+    if film && Film.flush(sink)!=0 {return 2}
+    if !film {
+        for sample in 0u64..1440 {
+            let k=sample*5
+            std.sys.Stdio.eprintln("Sample ${sample/240} ${sample%240} ${times[k]} ${times[k+1]} ${times[k+2]} ${times[k+3]} ${times[k+4]}")
+        }
+    }
+    0
+}
