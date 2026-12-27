@@ -38,6 +38,12 @@ The [mapped roof footprint](https://www.openstreetmap.org/way/1428180251) gives 
 
 Use `fremont_ground(u,v)` and `fremont_roof(u,v)` with u from 0 at the west end to 1 at the east end and v from −0.5 to 0.5 across the roof. `fremont_uv(x,y)` reverses the roof projection for a world coordinate. Some of the roof is hidden behind buildings in this perspective.
 
+## STRAT and canopy rendering
+
+The [STRAT footprint](https://www.openstreetmap.org/way/135457469) supplies the tower center and a height of 350 m. The [tower description](https://www.firehouse.com/home/news/10544018/the-stratosphere-tower) places the observation pod above roughly 236 m of concrete supports. The [engineers’ account](https://cppwind.com/wp-content/uploads/2019/08/StratosphereTower.pdf) places the lattice mast between elevations of 280 m and 350 m. The model estimates the radial profile, tripod angles and window bands from those constraints. Its 0.275-sample vertical scale matches nearby roofs.
+
+The baker checks both mapped footprints and retains ordinary buildings if a future survey moves or removes either landmark. It samples the canopy and tower at four points per source pixel, testing the height of buildings in front of each surface. This keeps the two hotels in front of parts of the canopy and preserves visible pavement below the supports. Painted skylight, column lighting, shadows and simulated spill use local geometry. No screen content, photographs or logos are included.
+
 ## Data, limits and checks
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License. The reader retains complete ways for mapped streets, paths, waterways, building footprints and land uses. It checks occupancy in 38 districts, arterial crossings at both joins and buildings at the two destinations. The renderer infers missing heights, materials, parked vehicles and lamps. Light levels beyond the existing VIIRS calibration use its nearest edge. The stylized perspective, inferred details, omitted relations and small registration differences at the artwork boundary limit geographic accuracy.
@@ -46,4 +52,4 @@ The 26 December 2026 Nevada extract yielded 109,414 ways and 820,690 retained po
 
 `--north-check` compares all 1,064,960 source samples in 36 views against independent geographic lookups at noon, sunset and night. It writes nine local PPMs covering Fremont, the STRAT and the join. `--south-check` still verifies 24 views and five offline aircraft stages. Tests also exercise signed half steps, reciprocal drags and taps, interrupted input, corrupt caches and history fallbacks.
 
-Next work includes distinguishing landmark silhouettes, checking sight lines for pedestrian and traffic overlays and refining illumination beyond the current calibration.
+Next work includes checking sight lines for pedestrian and traffic overlays, using mapped material colours and refining illumination beyond the current calibration.
