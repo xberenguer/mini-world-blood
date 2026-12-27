@@ -1,0 +1,196 @@
+namespace projector
+
+test "Arena hockey uses only the listed Las Vegas dates across the spring clock change" {
+    let nhl=0i32
+    let pwhl=0i32
+    for day in 0i64..107 {
+        let sample=1798315200000i64+day*86400000
+        let local=vegas_date(sample)
+        let slot=arena_slot(local.year*10000+local.month*100+local.day)
+        if slot==0 {
+            assert arena_game(sample).fans==0
+            continue
+        }
+        if slot>0 {nhl+=1} else {pwhl+=1}
+        let start=sample+(std.i32.abs(slot)-local.hour*60).to_i64()*60000
+        let g=arena_game(start)
+        assert g.start==start && g.age==0 && g.fans>0 && g.fans<=17500
+        assert arena_game(start-120*60000-1).fans==0
+        assert arena_game(start+(g.minutes+124).to_i64()*60000).fans==0
+        let inbound=arena_pressure(start-45*60000)
+        let outbound=arena_pressure(start+(g.minutes+15).to_i64()*60000)
+        assert inbound.0==outbound.1 && inbound.1==0 && outbound.0==0
+        assert inbound.0==(if slot>0 {256i32} else {128})
+        assert arena_pressure(start+60*60000)==(0,0)
+    }
+    assert nhl==22 && pwhl==10
+    for t in [1798329600000i64,1798599600000,1798747200000,1798945200000,
+              1799375400000,1804993200000,1805162400000,1807410600000] {
+        assert arena_game(t).start==t
+    }
+    assert arena_game(1798599600000).doors==60 && arena_game(1798747200000).doors==75
+    assert vegas_date(1804993200000).offset== -480 && vegas_date(1805162400000).offset== -420
+    let last=1807410600000i64
+    let midnight=last+270*60000
+    assert vegas_date(midnight).hour==0 && arena_game(midnight).start==last
+    assert arena_game(midnight-1).age+1==arena_game(midnight).age
+    assert arena_pressure(midnight).1>0 && arena_game(midnight+14*60000).fans==0
+    for quiet in [0i64,1798491600000,1798686000000,1807410600000+365*86400000] {
+        assert arena_game(quiet).fans==0 && arena_pressure(quiet)==(0,0)
+    }
+}
+
+test "Arena garages fill progressively, keep each stall and clear the south deck last" {
+    for stamp in [1798599600000i64,1798747200000,1798945200000] {
+        let g=arena_game(stamp)
+        let total=[0i32;3]
+        let early=0i32
+        let near=0i32
+        let late=0i32
+        for i in 0i32..80 {
+            let b=arena_bay(g,i)
+            if b.x==0.0 {continue}
+            let deck=if i<10 {0u64} else if i<40 {1} else {2}
+            total[deck]+=1
+            assert b.y>834.0 && b.y<980.0 && b.x>=950.0 && b.x<1170.0
+            assert b.enter>= -118*60000 && b.enter<16*60000
+            assert b.leave>=(g.minutes+(if deck==2 {14i32} else {6}))*60000
+            assert b.leave<(g.minutes+124)*60000
+            assert b==arena_bay(arena_game(stamp+5400000),i)
+            if b.enter< -80*60000 {early+=1}
+            if b.enter< -20*60000 {near+=1}
+            if b.leave>(g.minutes+60)*60000 {late+=1}
+            for j in 0i32..i {
+                let a=arena_bay(g,j)
+                let x=a.x-b.x
+                let y=a.y-b.y
+                assert x*x+y*y>10.0
+            }
+        }
+        let scale=g.fans/8000
+        assert total[0]==scale*5 && total[1]==scale*15 && total[2]==scale*20
+        assert total[2]*25<=3000 && (total[0]+total[1]+total[2])*25==g.fans/8
+        assert early>0 && early<near && near<40*scale && late>0 && late<near
+    }
+}
+
+test "Arena map pins and approaches remain on the registered side of the seam" {
+    // Footprint centroids in the same Nevada extract used by the map.
+    let pins=[36.10276926f64,-115.17824203,1034.85,852.92,
+              36.10452259,-115.17871429,970.97,822.83,
+              36.10201423,-115.17658664,1098.58,841.52,
+              36.09843521,-115.17936282,1135.72,965.69]
+    for k in 0u64..4 {
+        let i=k*4
+        let p=strip_xy(pins[i],pins[i+1])
+        assert std.f64.abs(p.x-pins[i+2])<0.1 && std.f64.abs(p.y-pins[i+3])<0.1
+    }
+    let p=south_pan(1840,1300)
+    let t=1798945200000i64-45*60000
+    let base=0x17212du32
+    let a=Vec.filled(1280*832,base)
+    let b=Vec.filled(a.len(),base)
+    let half=Vec.filled(a.len(),base)
+    arena_overlay(mut a,p,t,t,0)
+    arena_overlay(mut b,south_pan(1842,1302),t,t,0)
+    arena_overlay(mut half,south_pan(1841,1301),t,t,0)
+    let lit=0i32
+    let partial=0i32
+    for i in 0u64..a.len() {
+        if a[i]==base && b[i]==base && half[i]==base {continue}
+        let x=920+i%1280
+        let y=650+i/1280
+        assert x>=947 && x<1173 && y>=832 && y<978
+        assert a[i]==b[i-1281]
+        if a[i]!=base {lit+=1}
+        if a[i]!=half[i] {partial+=1}
+    }
+    assert lit>500 && partial>300
+    let scratch=[base;12]
+    arena_overlay(mut scratch,p,t,t,0)
+    for q in scratch {assert q==base}
+}
+
+test "Arena animation uses selected time for occupancy and reversible phase for movement" {
+    let start=1798747200000i64
+    let rush=start-45*60000
+    let play=start+80*60000
+    let out=start+170*60000
+    let pan=south_pan(1840,1300)
+    let base=0x1a182du32
+    let a=Vec.filled(1280*832,base)
+    let b=Vec.filled(a.len(),base)
+    let pix=Vec.filled(2560*1664,0u32)
+    let prev=Vec.filled(512*238,0u64)
+    assert convert(mut pix,a,mut prev)==512*238
+    for time in [start-86400000,start+300*60000] {
+        arena_overlay(mut a,pan,time,rush,256)
+    }
+    for p in [south_pan(0,0),south_pan(500,1),south_pan(PAN_EAST,PAN_SOUTH)] {
+        arena_overlay(mut a,p,rush,rush,256)
+    }
+    for q in a {assert q==base}
+    for time in [rush,play,out] {
+        arena_overlay(mut a,pan,time,rush,256)
+        let changed=convert(mut pix,a,mut prev)
+        assert changed>80 && changed<480
+        arena_overlay(mut b,pan,time,rush-3500,256)
+        let shifted=convert(mut pix,b,mut prev)
+        if time==play {assert shifted==0} else {assert shifted>70}
+        assert convert(mut pix,a,mut prev)==shifted
+        assert convert(mut pix,a,mut prev)==0
+        for i in 0u64..b.len() {b[i]=base}
+        arena_overlay(mut b,pan,time,rush,256)
+        for i in 0u64..b.len() {
+            assert a[i]==b[i]
+            a[i]=base
+            b[i]=base
+        }
+        assert convert(mut pix,a,mut prev)==changed
+    }
+}
+
+test "Arena curb loading pauses and successive vehicles clear the same stop" {
+    let path=arena_drive()
+    let a=arena_point(path,41600,false,0.0)
+    let b=arena_point(path,43600,false,0.0)
+    assert a.x==1093.0 && a.y==858.0 && b.x==a.x && b.y==a.y
+    for reverse in [true,false] {
+        let age=0i32
+        let gap=path[path.len()-1]/7
+        while age+gap<path[path.len()-1] {
+            let lead=arena_point(path,age+gap,reverse,0.84)
+            let next=arena_point(path,age,reverse,0.84)
+            let x=lead.x-next.x
+            let y=lead.y-next.y
+            assert x*x+y*y>24.0
+            age+=71
+        }
+    }
+}
+
+test "Arena garage traffic clips exactly on partial viewports during accelerated playback" {
+    let base=0x201525u32
+    let full=Vec.filled(1280*832,base)
+    let crop=Vec.filled(full.len(),base)
+    let start=1798945200000i64
+    let shown=0i32
+    for dt in [-45i64,7,65,175] {
+        let selected=start+dt*60000
+        let phase=start+dt*193
+        arena_overlay(mut full,south_pan(1841,1301),selected,phase,0)
+        arena_overlay(mut crop,south_pan(2185,161),selected,phase,0)
+        for y in 750u64..832 {
+            for x in 0u64..110 {
+                let i=y*1280+x
+                let k=(y-570)*1280+x+172
+                assert crop[i]==full[k]
+                if crop[i]!=base {shown+=1}
+                full[k]=base
+                crop[i]=base
+            }
+        }
+        for x in 0u64..110 {assert crop[x]==base}
+    }
+    assert shown>500
+}

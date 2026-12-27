@@ -2,7 +2,7 @@
 
 An animated ASCII city written in [Blood](https://blood-lang.org/). The first city is Las Vegas.
 
-The central Strip runs on Las Vegas time. Daylight follows the sun. Cars queue at signals, brake lights brighten as they slow, and people walk between hotels. The Sphere, Rio and Bellagio fountains have their own animations. Traffic and shows are simulated.
+The central Strip runs on Las Vegas time. Daylight follows the sun. Cars queue at signals, brake lights brighten as they slow, and people walk between hotels. The Sphere, Rio and Bellagio fountains have their own animations. Dated events at the [Rio](docs/VENUE.md) and [T-Mobile Arena](docs/ARENA.md) draw guests to parking lots, cabs and walks. On the extended map, [traffic](docs/SOUTHROADS.md) builds before the start and clears after the crowd leaves. [Four signs](docs/MARQUEES.md) rotate original displays. Traffic, attendance and visual effects are simulated. See [what the data represents](DATA.md#what-is-real).
 
 This is an independent project. The base illustration is [Mini World](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira, with map data © Google. The artwork is downloaded separately.
 
@@ -55,6 +55,7 @@ Run `python3 tools/vegas_check.py` with Blood on your path to test the shared re
 
 - On either system, run `./projector --show-proof` and `./projector --nye-proof` separately. Each overwrites `proof.ppm`. Compare it before the next run. For a direct comparison, use identical `strip.png` and `margins.png` on both systems and omit `deuce.json`. Native JPEG decoding and resampling can produce different input pixels.
 - On macOS, run `./projector --window-check` twice to exercise startup, animation, three resizes and clean exit. Each run requires 96 updates, changing frame pixels and at least four distinct backing sizes.
+- With the extended map, run `./projector --event-check` for a Rio arrival, after-midnight lounge departure, pregame rush, postgame exit and quiet evening. Inspect the five local `event-*.ppm` files.
 - Run `./projector --frame-check` to compare the Strip at fixed times. With the extended map, `./projector --tour-check` also measures moving and stationary views, then checks each final frame against a full redraw. See [timing notes](docs/PERFORMANCE.md).
 - See [data and checks](DATA.md) for offline diagnostics and the optional Deuce timetable.
 

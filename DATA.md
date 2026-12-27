@@ -1,5 +1,21 @@
 # Las Vegas data
 
+## What is real
+
+This is a stylized view of Las Vegas. The time, geometry and schedules come from different sources and dates. A simulated detail can appear beside an observation.
+
+| What you see | Basis | Limit |
+| --- | --- | --- |
+| Local time and daylight | Pacific calendar, solar calculation and optional KLAS weather | Colors, shadows and effects are visual approximations |
+| City blocks and pavement | Original artwork and a [dated OpenStreetMap survey](MAP.md) | The artwork and current construction can differ |
+| Air traffic | [adsb.fi](https://adsb.fi/) in live mode | 11-second delay, subject to coverage. Amber aircraft are simulated |
+| Deuce buses | RTC schedule and optional trip predictions | Interpolated positions between stops |
+| Show and game times | [Rio listings](docs/VENUE.md) and [arena calendar](docs/ARENA.md) | Dates expire. End times, groups, parking and routes are modeled |
+| Southern traffic | [Road geometry, NDOT counts and hourly profiles](docs/SOUTHROADS.md) | Individual cars, queues and signal colors are simulated |
+| Digital signs | [Surveyed locations and tower occlusion](docs/MARQUEES.md) | Original animated graphics, no advertising feed |
+
+No attendance, individual movement, private address or parking account is needed. Real observations are available only at the present time. The user can select another hour to explore the model.
+
 ## Transit
 
 The Deuce uses [RTC Southern Nevada](https://www.rtcsnv.com/ways-to-travel/transit-services/for-developers/) stop times and route geometry. The optional timetable importer uses Python 3 and the standard library. It expects the **August 2026_20261103** release of [google_transit.zip](https://developer.rtcsnv.com/transitData/google_transit.zip).
@@ -25,6 +41,18 @@ Run `./projector --data-check` once with an internet connection and a current ti
 * [NDOT TRINA](https://gis.dot.nv.gov/agsphs/rest/services/TRINA_Stations/FeatureServer/0) hourly counts inform traffic demand. [RTC FAST](https://challenger.nvfast.org/SPM/) observations inform representative signal cycles. Neither reports the current traffic light color.
 * [Bellagio’s schedule](https://bellagio.mgmresorts.com/en/entertainment/fountains-of-bellagio.html) sets show times. Jet patterns and building displays are local animations.
 * [District lighting](src/districts.blood) uses [VIIRS Nighttime Lights](https://eogdata.mines.edu/products/vnl/) data produced by the Earth Observation Group, Payne Institute for Public Policy, Colorado School of Mines. The grid combines five monthly composites from 2025 via [Esri](https://di-lawimagery1.img.arcgis.com/arcgis/rest/services/NighttimeLightsMDNB/ImageServer), taking rounded, capped medians. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Elvidge et al., 2017](https://doi.org/10.1080/01431161.2017.1342050).
+
+## Event checks
+
+With the extended map, `--event-check` writes five 2560 × 1664 frames and prints the number of local cars with and without the arena demand at the same instant. The counts exclude I-15 so they are comparable with or without the optional freeway survey. All times are Pacific. No timetable, saved history, input feed or active display is required.
+
+| File | Date and time | What to inspect |
+| --- | --- | --- |
+| `event-rio.ppm` | January 2, 2027 at 18:55 | Theatre arrivals in the Rio lot |
+| `event-lounge.ppm` | January 1 at 01:09 | Departures from the previous night's party |
+| `event-arrival.ppm` | January 2 at 18:15 | Arena access, road buildup and cab arrivals |
+| `event-exit.ppm` | January 2 at 21:55 | Return walks, pickup traffic and exit queues |
+| `event-quiet.ppm` | January 3 at 18:15 | No extra demand from either venue |
 
 ## Offline checks
 

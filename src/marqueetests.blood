@@ -1,0 +1,157 @@
+namespace projector
+
+test "Marquee holds survive scrubbing, replay and a complete loop" {
+    let faces=marquee_faces()
+    for f in faces {
+        for card in 0i32..4 {
+            let start=(f.slot*card-f.lead).to_i64()
+            for elapsed in [0i64,1,7100,f.slot.to_i64()-640] {
+                for cycles in [-7i64,0,30000000] {
+                    let tick=marquee_slot(f,start+elapsed+cycles*4*f.slot.to_i64())
+                    assert tick.0==card && tick.1==0
+                }
+            }
+            let edge=start+f.slot.to_i64()
+            let prev=0u32
+            for ms in edge-640..edge {
+                let tick=marquee_slot(f,ms)
+                assert tick.0==card && tick.1>=prev && tick.1<=256
+                prev=tick.1
+            }
+            assert prev==256
+            let next=marquee_slot(f,edge)
+            assert next.0==(card+1)%4 && next.1==0
+        }
+    }
+    // Roadside boards tell successive parts of the same story in
+    // northbound order at the simulated I-15 free-flow speed.
+    for t in -32000i64..32000 {
+        let a=marquee_slot(faces[3],t)
+        let b=marquee_slot(faces[2],t+9000)
+        assert b.0==(a.0+1)%4 && a.1==b.1
+    }
+}
+
+test "The west pylon and stadium boards stay in their surveyed outlines" {
+    // Independent spans after removing the stadium roof and cutting
+    // back the two columns above Frank Sinatra Drive. Both ends included.
+    let spans=[
+        1382i32,1156,1161, 1383,1156,1162, 1384,1155,1163, 1385,1154,1163,
+        1386,1154,1163, 1387,1153,1162, 1388,1152,1165,
+        1286,1143,1146, 1287,1142,1147, 1288,1141,1147, 1289,1141,1148, 1290,1140,1148,
+        1256,1129,1130, 1257,1128,1130, 1258,1128,1129, 1259,1127,1128,
+        1315,1175,1176, 1316,1174,1176, 1317,1174,1175, 1318,1173,1174
+    ]
+    let marker=0xfedcba98u32
+    let a=Vec.filled(1280*832,marker)
+    let b=Vec.filled(1280*832,marker)
+    let pan=south_pan(2000,1400)
+    marquee_overlay(mut a,pan,0,0)
+    marquee_overlay(mut b,pan,15000,0)
+    let moving=0i32
+    let fixed=0i32
+    for i in 0u64..spans.len()/3 {
+        let x=spans[i*3]
+        for y in spans[i*3+1]..=spans[i*3+2] {
+            let k=((y-700)*1280+x-1000).to_u64()
+            assert a[k]<0x1000000 && b[k]<0x1000000
+            if a[k]!=b[k] {moving+=1} else {fixed+=1}
+            a[k]=marker
+            b[k]=marker
+        }
+    }
+    assert moving==58 && fixed==60
+    for k in 0u64..a.len() {assert a[k]==marker && b[k]==marker}
+}
+
+test "The camera clips the boards and interpolates each half step only once" {
+    let bg=0x253144u32
+    let scene=Vec.filled(1280*832,bg)
+    let view=Vec.filled(1280*832,bg)
+    let phase=1798437600375i64
+    marquee_overlay(mut scene,south_pan(2000,1400),phase,81)
+    for p in [south_pan(2000,1401),south_pan(2001,1400),south_pan(2001,1401),
+            south_pan(2769,643),south_pan(17,627),south_pan(2000,591)] {
+        for c in mut view {c=bg}
+        marquee_overlay(mut view,p,phase,81)
+        let count=0i32
+        for j in 0i32..832 {
+            let y=j+p.y/2
+            for i in 0i32..1280 {
+                let x=i+p.x/2
+                let expected=bg
+                if x>=1254 && x<=1390 && y>=1125 && y<=1178 {
+                    let k=((y-700)*1280+x-1000).to_u64()
+                    expected=scene[k]
+                    if p.x%2!=0 {expected=twilight(expected,scene[k+1],128)}
+                    if p.y%2!=0 {
+                        let lower=scene[k+1280]
+                        if p.x%2!=0 {lower=twilight(lower,scene[k+1281],128)}
+                        expected=twilight(expected,lower,128)
+                    }
+                    if expected!=bg {count+=1}
+                }
+                assert view[(1280*j+i).to_u64()]==expected
+            }
+        }
+        assert count>0
+    }
+    for c in mut view {c=bg}
+    marquee_overlay(mut view,Pan{x:2000,y:1400},phase,81)
+    marquee_overlay(mut view,south_pan(0,0),phase,81)
+    marquee_overlay(mut view[..700000],south_pan(2000,1400),phase,81)
+    for c in view {assert c==bg}
+}
+
+test "Day, sunset and night keep the same isolated ASCII footprint" {
+    let bg=0x152436u32
+    let src=Vec.filled(1280*832,bg)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let prev=Vec.filled(512*238,0u64)
+    for light in [0i32,81,256] {
+        for p in [south_pan(1240,920),south_pan(200,832)] {
+            for c in mut src {c=bg}
+            let _=convert(mut pixels,src,mut prev)
+            let count=if p.x==1240 {29i32} else {17}
+            marquee_overlay(mut src,p,0,light)
+            assert convert(mut pixels,src,mut prev)==count
+            marquee_overlay(mut src,p,1000,light)
+            assert convert(mut pixels,src,mut prev)==0
+            marquee_overlay(mut src,p,15000,light)
+            let updates=convert(mut pixels,src,mut prev)
+            assert updates>0 && updates<count
+            assert convert(mut pixels,src,mut prev)==0
+        }
+    }
+}
+
+test "Marquee centres and cap heights still match the surveyed skyline" {
+    let pins=[
+        strip_xy(36.089509,-115.180016),strip_xy(36.091530,-115.181513),
+        strip_xy(36.092501,-115.181558),strip_xy(36.090441,-115.181650)
+    ]
+    let heights=[56.0f64,37.8,12.5,12.5]
+    let crown=[4i32,2,1,1]
+    let faces=marquee_faces()
+    for i in 0u64..faces.len() {
+        let x=faces[i].x.to_f64()+1.5
+        let top=(faces[i].y-crown[i]).to_f64()
+        assert std.f64.abs(x-pins[i].x)<1.5
+        assert std.f64.abs(top-(pins[i].y-heights[i]*0.275))<1.0
+    }
+}
+
+test "The screens dim gradually after sunset and each story still changes colour" {
+    for bay in [true,false] {
+        for card in 0i32..4 {
+            let night=marquee_ink(bay,(card,0u32),1,2,0)
+            let noon=marquee_ink(bay,(card,0u32),1,2,256)
+            assert luma(night)>30 && luma(night)<luma(noon)
+            assert night!=marquee_ink(bay,((card+1)%4,0u32),1,2,0)
+            for step in 1u32..257 {
+                let v=marquee_ink(bay,(card,0u32),1,2,step)
+                assert v==twilight(noon,night,step)
+            }
+        }
+    }
+}

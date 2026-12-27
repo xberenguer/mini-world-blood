@@ -23,6 +23,8 @@ The importer checks for roads across the east and south joins, southern building
 - Both systems use a 1280 × 832 viewport into a 3456 × 1536 world. Camera offsets in display pixels range from −198 through 4154 horizontally and 0 through 1408 vertically. Odd offsets interpolate halfway between adjacent samples. Changing the host window size only changes how the raster fits the window.
 - On macOS, `--desktop` starts at the original center. The **LV** menu selects the center, southern resorts, airport or tour and can step or reset the simulated clock. `--desktop-tour` starts the offline tour directly. `--desktop-live` adds current observations from [adsb.fi](https://adsb.fi/), RTC and NOAA. Each stop lasts 88 seconds and the move to the next stop takes 8 seconds. Quit from the same menu.
 
+The southern districts include [arena approaches](docs/ARENA.md), [surveyed road routes](docs/SOUTHROADS.md) and [digital signs](docs/MARQUEES.md). These layers run on both hosts. Use [the event comparison](DATA.md#event-checks) to see the same area before and after a game and on a quiet date.
+
 ## Registration and visual checks
 
 [The ground transform](src/mapdata.blood) fits an affine projection to the Strip and adjacent road network. The origin is the upper left of the original center. The west margin begins at x = −99. The original scene keeps its framing. At its east and south edges, [joinmap](src/joinmap.blood) finds a low-contrast path through the overlapping survey. Day and night share the same path. The transition is prepared in memory once, before moving traffic, people and aircraft are drawn.

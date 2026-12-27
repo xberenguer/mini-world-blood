@@ -1,0 +1,117 @@
+namespace projector
+
+// Route space uses metres along the surveyed centre line. A directed
+// road keeps its own origin, numbered lanes from left to right and
+// signal locations even when the car is hidden behind a building.
+@derive(Copy)
+struct SouthKnot {
+    metre:i32=0,x:f64=0.0,y:f64=0.0,nx:f64=0.0,ny:f64=0.0
+}
+@derive(Copy)
+struct SouthGate {metre:i32=0,start:i32=0}
+@derive(Copy)
+struct SouthDeck {lane:i32=0,first:i32=0,last:i32=0}
+struct SouthRoad {
+    id:i32,lanes:i32=0,speed:i32=0,slot:i32=0,profile:i32=0,peak:i32=0
+    path:[SouthKnot;80]=[SouthKnot{};80],size:u64=0,length:i32=0
+    gates:[SouthGate;10]=[SouthGate{};10],stops:u64=0
+    decks:[SouthDeck;16]=[SouthDeck{};16],covers:u64=0
+    left:i32=MAP_RIGHT,right:i32=MAP_LEFT,top:i32=MAP_H,bottom:i32=0
+}
+
+// Speeds in millimetres/second, dispatch intervals in milliseconds.
+// Apply an illustrative peak-hour directional fraction to the station
+// count. Divide between the drawn through lanes and cap at one car per
+// slot. The existing hourly profiles shape demand below this peak.
+fn south_spec(mut road:SouthRoad,lanes:i32,speed:i32,slot:i32,profile:i32,aadt:i32,permille:i32) {
+    road.lanes=lanes
+    road.speed=speed
+    road.slot=slot
+    road.profile=profile
+    let vehicles=aadt*permille/1000
+    road.peak=std.num.min(9600,vehicles*slot/(360*lanes))
+}
+
+fn south_survey(mut road:SouthRoad,marks:[i32]) {
+    road.size=marks.len()/3
+    for i in 0u64..road.size {
+        let k=i*3
+        let lon= -115.1728+marks[k+1].to_f64()/900000.0
+        let lat=36.1142+marks[k+2].to_f64()/1110000.0
+        let p=strip_xy(lat,lon)
+        // Project a metre to the driver's right before the camera
+        // compresses north and east. A screen normal would drift off
+        // the asphalt through a bend or across an oblique bridge.
+        let a=if i>0 {k-3} else {k}
+        let b=if i+1<road.size {k+3} else {k}
+        let east=(marks[b+1]-marks[a+1]).to_f64()
+        let north=(marks[b+2]-marks[a+2]).to_f64()
+        let length=std.f64.max(1.0,std.f64.sqrt(east*east+north*north))
+        let right=strip_xy(lat-east/length/111000.0,lon+north/length/90000.0)
+        road.path[i]=SouthKnot{metre:marks[k],x:p.x,y:p.y,nx:right.x-p.x,ny:right.y-p.y}
+        road.left=std.num.min(road.left,p.x.to_i32()-8)
+        road.right=std.num.max(road.right,p.x.to_i32()+8)
+        road.top=std.num.min(road.top,p.y.to_i32()-8)
+        road.bottom=std.num.max(road.bottom,p.y.to_i32()+8)
+    }
+    road.length=road.path[road.size-1].metre
+}
+
+// Alternating pairs of surveyed stop position and modelled green
+// offset in seconds. Opposing directions share the same offset.
+fn south_stops(mut road:SouthRoad,values:[i32]) {
+    road.stops=values.len()/2
+    for i in 0u64..road.stops {
+        road.gates[i]=SouthGate{metre:values[2*i],start:values[2*i+1]*1000}
+    }
+}
+
+// Intervals of lost line of sight from the map renderer's winning
+// half-sample road IDs. Each lane can enter a diagonal deck separately.
+fn south_decks(mut road:SouthRoad,values:[i32]) {
+    road.covers=values.len()/3
+    for i in 0u64..road.covers {
+        road.decks[i]=SouthDeck{lane:values[3*i],first:values[3*i+1],last:values[3*i+2]}
+    }
+}
+
+fn south_offset(road:SouthRoad,lane:i32)->f64 {
+    let spacing=if road.lanes==3 {6.8} else {5.9}
+    (2*lane-road.lanes+1).to_f64()*0.5*spacing
+}
+fn south_point(road:SouthRoad,metres:f64,offset:f64)->RoadPoint {
+    let lo=0u64
+    let hi=road.size-1
+    while hi>lo+1 {
+        let mid=(lo+hi)/2
+        if metres<road.path[mid].metre.to_f64() {hi=mid} else {lo=mid}
+    }
+    let a=road.path[lo]
+    let b=road.path[hi]
+    let f=(metres-a.metre.to_f64())/(b.metre-a.metre).to_f64()
+    let x=a.x+a.nx*offset
+    let y=a.y+a.ny*offset
+    let dx=b.x+b.nx*offset-x
+    let dy=b.y+b.ny*offset-y
+    let length=std.f64.max(0.01,std.f64.sqrt(dx*dx+dy*dy))
+    RoadPoint{x:x+dx*f,y:y+dy*f,dx:dx/length,dy:dy/length}
+}
+
+fn south_sight(road:SouthRoad,lane:i32,metre:i32)->i32 {
+    let edge=std.num.min(metre,road.length-metre)
+    if edge<=0 {return 0}
+    let fade=if edge>=16 {256i32} else {lamp_fade(edge,16)}
+    for j in 0u64..road.covers {
+        let d=road.decks[j]
+        if d.lane!=lane {continue}
+        let near=std.num.max(d.first-metre,metre-d.last)
+        if near<=0 {return 0}
+        if near<5 {fade=std.num.min(fade,lamp_fade(near,5))}
+    }
+    fade
+}
+
+fn south_in_frame(road:SouthRoad,pan:Pan)->bool {
+    road.lanes>0 && 2*road.right>=pan.x && 2*road.left<pan.x+2560 &&
+        2*road.bottom>=pan.y && 2*road.top<pan.y+1664
+}

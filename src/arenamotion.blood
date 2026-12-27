@@ -1,0 +1,129 @@
+namespace projector
+
+// x, y, elapsed milliseconds along the visible part of each approach.
+// Local road and footway references are listed in docs/ARENA.md. Leave
+// Frank Sinatra, Tropicana and the ramp junctions to regional traffic.
+priv fn arena_drive()->[i32;33] {
+    [1046i32,892,0, 1051,890,2400, 1057,890,5100, 1070,888,10900,
+     1084,881,17400, 1096,872,23900, 1105,866,29800, 1099,862,35000,
+     1093,858,41600, 1093,858,43600, 1087,853,50500]
+}
+priv fn arena_excalibur()->[i32;24] {
+    [1168i32,874,0, 1154,884,6200, 1126,903,18800, 1123,906,20600,
+     1121,913,23800, 1123,924,28400, 1121,931,32400, 1120,932,34000]
+}
+priv fn arena_bruno()->[i32;6] {
+    [970i32,856,0, 999,836,15500]
+}
+priv fn arena_west_walk()->[i32;6] {
+    [975i32,857,0, 1003,838,81000]
+}
+priv fn arena_east_walk()->[i32;15] {
+    [1098i32,864,0, 1095,862,8800, 1085,855,38200, 1081,853,48500, 1078,850,59000]
+}
+priv fn arena_south_walk()->[i32;21] {
+    [1116i32,933,0, 1119,928,14100, 1120,923,26300, 1118,913,50500,
+        1120,907,65000, 1122,903,75200, 1115,898,95300]
+}
+
+// Reverse the same ground trace on departure. The road interpolator
+// blends the neighboring tangents, including the bend at the NYNY curb.
+priv fn arena_point(path:[i32],age:i32,reverse:bool,offset:f64)->RoadPoint {
+    let t=if reverse {path[path.len()-1]-age} else {age}
+    let k=0u64
+    while k+6<path.len() && t>path[k+5] {k+=3}
+    let frac=(t-path[k+2]).to_f64()/(path[k+5]-path[k+2]).to_f64()
+    lane_point(path,k,frac,if reverse { -1.0f64} else {1.0},offset,0.0)
+}
+
+priv fn arena_car(mut view:[u32],c:ArenaCrop,p:RoadPoint,key:i32,cab:bool,brake:i32,fade:i32) {
+    let paint=[0xe1e1e8u32,0xb1ceda,0xa44e4d,0x868091,0x423f53,0xf0ede4]
+    let color=if cab {0xffb637u32} else {paint[(key%6).to_u64()]}
+    let dark=256-c.light
+    let top=ink_tone(color,(256-dark/3).to_u32())
+    let front=fade*(64+dark*3/4)/256
+    let normal=fade*(90+dark/3)/256
+    let tail=normal+(fade-normal)*brake/256
+    if dark>0 {
+        let u=p.x-c.left
+        let v=p.y-c.top
+        moving_spot(mut view,u+1.38*p.dx,v+1.38*p.dy,2,0xfff3d0,front*dark/580)
+        moving_spot(mut view,u-1.13*p.dx,v-1.13*p.dy,2,0xff3523,tail*dark/850)
+    }
+    arena_ink(mut view,c,p.x,p.y+0.77,0x161422,fade)
+    arena_ink(mut view,c,p.x+0.64*p.dx,p.y+0.64*p.dy,0x182532,fade)
+    arena_ink(mut view,c,p.x-0.64*p.dx,p.y-0.64*p.dy,0x253748,fade)
+    arena_ink(mut view,c,p.x,p.y-0.33,top,fade)
+    arena_ink(mut view,c,p.x+1.13*p.dx,p.y+1.13*p.dy,0xfff2c0,front)
+    arena_ink(mut view,c,p.x-1.13*p.dx,p.y-1.13*p.dy,0xff2917,tail)
+    if cab {arena_ink(mut view,c,p.x,p.y-0.68,0xffc846,fade*7/8)}
+}
+
+priv fn arena_party(mut view:[u32],c:ArenaCrop,p:RoadPoint,key:i32,fade:i32,age:i32) {
+    let colors=[0xffcc57u32,0xe4efff,0x8bcce8,0xd882ae,0x9b80d3,0xff7750]
+    let pace=(age+key)%980
+    let stride=(std.i32.abs(pace-490)-245).to_f64()/980.0
+    let side=if key%2==0 {0.28f64} else { -0.28}
+    let x=p.x+side*p.dy
+    let y=p.y-side*p.dx
+    arena_ink(mut view,c,x+stride*p.dx,y+0.3+stride*p.dy,0x171429,fade)
+    arena_ink(mut view,c,x,y-0.37,colors[(key%6).to_u64()],fade)
+    if key%4!=0 {
+        arena_ink(mut view,c,x-0.87*p.dx,y-0.87*p.dy-0.23,colors[((key+1)%6).to_u64()],fade*7/8)
+    }
+}
+
+// A fixed set of phase offsets keeps existing cars and walkers in place
+// as more groups join them. Ease across both ends of the visible span.
+// The curb lane stages empty cabs for pickup after the final horn.
+priv fn arena_stream(mut view:[u32],c:ArenaCrop,path:[i32],phase:i64,seed:i32,
+        demand:i32,reverse:bool,walk:bool,curb:bool,count:i32) {
+    if demand==0 {return}
+    let period=path[path.len()-1]
+    let cycle=(phase%period.to_i64()).to_i32()+period
+    for i in 0i32..count {
+        let level=lamp_fade(demand*count-i*256,256)
+        if level==0 {break}
+        let key=auto_seed(seed.to_i64(),i)
+        let slot=(i*5)%count
+        let age=(cycle+slot*period/count+seed%period+(if reverse {period/3} else {0}))%period
+        let edge=std.num.min(age,period-age)
+        let fade=level*lamp_fade(edge,if walk {3700} else {1760})/256
+        if fade==0 {continue}
+        let p=arena_point(path,age,reverse,if walk {0.0} else {0.84})
+        if walk {
+            arena_party(mut view,c,p,key,fade,age)
+        } else {
+            let cab=curb && i%3==0
+            let clock=if reverse {period-age} else {age}
+            let braking=if curb {lamp_fade(std.num.min(clock-39200,44000-clock),450)}
+                else if reverse {0} else {lamp_fade(age-period*3/4,800)}
+            arena_car(mut view,c,p,key,cab,braking,fade)
+        }
+    }
+}
+
+fn arena_overlay(mut view:[u32],pan:Pan,ms:i64,phase:i64,light:i32) {
+    if view.len()!=1280*832 || !pan.extended || pan.y<1 || pan.x>2400 {return}
+    let g=arena_game(ms)
+    if g.fans==0 {return}
+    let c=ArenaCrop{left:pan.x.to_f64()*0.5,top:pan.y.to_f64()*0.5,light:std.num.clamp(light,0,256)}
+    for i in 0i32..80 {arena_parked(mut view,c,arena_bay(g,i),g.age)}
+
+    let load=arena_demand(g)
+    let seed=auto_seed(g.start/60000,513)
+    for back in [false,true] {
+        let cars=if back {load.1} else {load.0}
+        let cabs=if back {load.0*2/5} else {load.1*3/5}
+        arena_stream(mut view,c,arena_drive(),phase,seed,std.num.max(cabs,cars),back,false,true,7)
+        arena_stream(mut view,c,arena_excalibur(),phase,seed+3311,cars,back,false,false,8)
+        arena_stream(mut view,c,arena_bruno(),phase,seed+4210,cars,back,false,false,3)
+        let walk=if back {arena_wave(g.age-g.minutes*60000,-9,8,53)}
+            else {std.num.max(arena_wave(g.age,-g.doors-30,-g.doors+8,7),
+                    arena_wave(g.age,-g.doors+3,-15,20)*7/8)}
+        let crowd=walk*g.fans/16000
+        arena_stream(mut view,c,arena_west_walk(),phase,seed+7213,crowd,back,true,false,14)
+        arena_stream(mut view,c,arena_east_walk(),phase,seed+1013,crowd,back,true,false,9)
+        arena_stream(mut view,c,arena_south_walk(),phase,seed+5921,crowd,back,true,false,13)
+    }
+}

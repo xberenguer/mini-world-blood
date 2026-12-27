@@ -1,0 +1,83 @@
+namespace projector
+
+test "A dated game changes southern road demand in each direction and leaves the quiet day alone" {
+    let view=Vec.filled(1280*832,0x192743u32)
+    let pan=south_pan(1740,1408)
+    for now in [1798942500000i64,1798955700000,1799028900000] {
+        let t=vegas_date(now)
+        let pressure=arena_pressure(now)
+        let quiet=south_traffic(mut view,pan,now,now,t,(0,0))
+        let busy=south_traffic(mut view,pan,now,now,t,pressure)
+        if t.day==3 {
+            assert quiet==busy && pressure.0==0 && pressure.1==0
+        } else {
+            assert busy>quiet+40
+            if t.hour==18 {assert pressure.0>200 && pressure.1==0}
+            else {assert pressure.1>200 && pressure.0==0}
+        }
+    }
+}
+
+test "The district camera restores cars, signs and aircraft between both clocks on release" {
+    let city=window_city()
+    let sample=0x122431u32
+    city.cache.south=South{light:Vec.filled(SOUTH_SIZE,sample),dark:Vec.filled(SOUTH_SIZE,sample),
+        current:Vec.filled(CROP_SIZE,0u32)}
+    let current=Vec.filled(1280*832,sample)
+    let before=Vec.filled(1280*832,sample)
+    let flights=FlightPool{}
+    for pan in [south_pan(1741,1407),south_pan(2761,1361),south_pan(3431,765)] {
+        for w in [0u32,256,184,128,49,1,0] {
+            let now=1798942500000i64+w.to_i64()*19
+            let outgoing=now+11999963
+            let local=vegas_date(now)
+            let clock=DistrictClock{now:now,phase:now}
+            city.cache.join=MotionJoin{outgoing:outgoing,weight:w}
+            for x in mut current {x=sample}
+            for x in mut before {x=sample}
+            if !far_camera(pan,CROP_SIZE) {
+                copy_pixels(mut city.view,0,current,0,current.len())
+            }
+            assert district_view(mut city.view,mut city.pixels,mut city.keys,mut city.damage,mut city.cache,
+                pan,0,[],0,clock,local,flights)==0
+            // Use the independent, ungated drawing entry points. The
+            // selected date applies to both sets of parking and routes.
+            marquee_overlay(mut current,pan,now,local.daylight)
+            arena_overlay(mut current,pan,now,now,local.daylight)
+            let _=south_traffic(mut current,pan,now,now,local,arena_pressure(now))
+            assert airport_scene(mut current,[],0,now,local,pan.x,pan.y,flights)==0
+            marquee_overlay(mut before,pan,outgoing,local.daylight)
+            arena_overlay(mut before,pan,now,outgoing,local.daylight)
+            let _=south_traffic(mut before,pan,now,outgoing,local,arena_pressure(now))
+            assert airport_scene(mut before,[],0,outgoing,local,pan.x,pan.y,flights)==0
+            let changed=0i32
+            for k in 0u64..current.len() {
+                let expected=if current[k]==before[k] {current[k]} else {twilight(before[k],current[k],w)}
+                assert city.view[k]==expected
+                if expected!=sample {changed+=1}
+            }
+            assert changed>100
+        }
+    }
+}
+
+test "Sparse street footprints contain every modified sample at the edge of the airport" {
+    let base=0x2a3344u32
+    let view=Vec.filled(1280*832,base)
+    let now=1798942500000i64
+    let t=vegas_date(now)
+    for pan in [south_pan(2760,1408),south_pan(2761,1407),south_pan(3431,765),south_pan(PAN_EAST,PAN_SOUTH)] {
+        let mask=[0u64;832]
+        for x in mut view {x=base}
+        marquee_draw(mut view,pan,now,t.daylight,mut mask)
+        let _=south_driving(mut view,pan,now,now,t,arena_pressure(now),mut mask,false)
+        let marked=0i32
+        for k in 0u64..view.len() {
+            if view[k]==base {continue}
+            let group=(k%1280)/20
+            assert (mask[k/1280]&(1u64<<group))!=0
+            marked+=1
+        }
+        assert marked>0
+    }
+}
