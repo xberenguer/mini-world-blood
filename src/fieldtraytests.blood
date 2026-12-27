@@ -1,0 +1,127 @@
+namespace projector
+
+priv fn tray_at(now:i64)->TrayPosition {tray_position(now,vegas_date(now))}
+
+test "Allegiant field visits only the eight dated Raiders fixtures and clears other bookings" {
+    let kickoffs=[1789331100000i64,1791145500000,1792355100000,1792959900000,
+        1794776700000,1797195900000,1797801900000,1798405500000]
+    let leads=[2880i64,955,2880,2880,2880,1625,2880,2880]
+    let durations=[183i64,199,187,190,172,185,181,185]
+    for i in 0u64..kickoffs.len() {
+        let start=kickoffs[i]
+        let a=start-leads[i]*60000
+        let b=start+(durations[i]+180)*60000
+        assert tray_at(a-240000)==TrayPosition{}
+        assert tray_at(a).advance==0 && tray_at(a).work==256
+        assert tray_at(a+TRAY_SPAN/2).advance==TRAY_RUN/2
+        assert tray_at(a+TRAY_SPAN).advance==TRAY_RUN
+        assert tray_at(start-14400000)==TrayPosition{advance:TRAY_RUN}
+        assert tray_at(start)==TrayPosition{advance:TRAY_RUN}
+        assert tray_at(b).advance==TRAY_RUN && tray_at(b).work==256
+        assert tray_at(b+TRAY_SPAN/2).advance==TRAY_RUN/2
+        assert tray_at(b+TRAY_SPAN+240000)==TrayPosition{}
+        for t in 0i64..=65 {
+            assert tray_at(a+t*60000).advance==tray_at(b+TRAY_SPAN-t*60000).advance
+        }
+    }
+    // The October 3 UNLV game, December 11 concert and the two
+    // bowl dates do not operate the Raiders' field in this calendar.
+    for stamp in [kickoffs[1]-86400000,kickoffs[5]-156000000,1798749900000i64,
+            1800923400000,1803773700000,1810949400000,kickoffs[7]+31536000000] {
+        assert tray_at(stamp)==TrayPosition{}
+    }
+}
+
+test "Allegiant field takes 65 minutes on thirteen rails with symmetric starts and stops" {
+    assert tray_progress(-1000)==0 && tray_progress(TRAY_SPAN+1000)==TRAY_RUN
+    let last=0i32
+    for k in 0i64..=39000 {
+        let next=tray_progress(k*100)
+        assert next>=last && next<=last+1
+        assert next+tray_progress(TRAY_SPAN-k*100)==TRAY_RUN
+        last=next
+    }
+    assert last==TRAY_RUN
+    assert tray_progress(1000)<tray_progress(61000)-tray_progress(60000)
+    for i in -6i32..=6 {
+        let rail=i.to_f64()*(16.0/3.0)
+        assert std.f64.abs(tray_rail(rail))<0.000001
+        assert std.f64.abs(tray_rail(rail+0.95)-0.95)<0.000001
+    }
+    assert tray_rail(37.0)==5.0 && tray_rail(-37.0)== -5.0
+}
+
+test "Allegiant field stays on the surveyed axis and disappears behind the walkway" {
+    let middle=tray_local(1296.6947,1262.1662)
+    assert std.f64.abs(middle.u)<0.01 && std.f64.abs(middle.v+246.5)<0.01
+    let light=sky_bands(65536)
+    for u in [-28.0f64,-12.0,0.0,12.0,28.0] {
+        for v in [-313.0f64,-227.0,-167.0] {
+            let pt=tray_local(1266.054+0.3647157*u-0.1243029*v,1199.0395-0.0854719*u-0.2560922*v)
+            assert std.f64.abs(pt.u-u)<0.001 && std.f64.abs(pt.v-v)<0.001
+        }
+        for n in 0i32..=32 {
+            let position=TrayPosition{advance:n*TRAY_RUN/32,work:256}
+            let closed=TrayPoint{u:u,v: -154.9}
+            assert tray_base(closed,position,light)==0 && tray_mark(closed,position,light)==0
+        }
+    }
+    let outside=tray_base(middle,TrayPosition{},light)
+    let inside=tray_base(middle,TrayPosition{advance:TRAY_RUN},light)
+    assert (outside>>8&255)>(outside>>16&255)
+    assert (inside>>8&255)<(inside>>16&255)
+    assert !tray_registered(no_extension())
+    assert !tray_reaches(south_pan(0,0)) && !tray_reaches(south_pan(2760,980))
+    assert tray_reaches(south_pan(1360,1060))
+}
+
+test "Allegiant field reuses only identical light and motion and keeps a transparent border" {
+    let cache=empty_tray()
+    for position in [TrayPosition{},TrayPosition{advance:1697,work:256},
+            TrayPosition{advance:TRAY_RUN},TrayPosition{advance:1697,work:256},TrayPosition{}] {
+        for level in [0i32,21809,65536,65536,0] {
+            tray_prepare(mut cache,position,level)
+            let fresh=empty_tray()
+            tray_prepare(mut fresh,position,level)
+            let dots=0i32
+            for k in 0u64..cache.pad.len() {
+                assert cache.pad[k]==fresh.pad[k]
+                if k<54 || k>=54*51 || k%54==0 || k%54==53 {assert cache.pad[k]==0}
+            }
+            for k in 0u64..cache.marks.len() {
+                assert cache.marks[k]==fresh.marks[k]
+                if k<108 || k>=108*103 || k%108==0 || k%108==107 {assert cache.marks[k]==0}
+                if cache.marks[k]!=0 {dots+=1}
+            }
+            assert dots>650 && dots<5000
+        }
+    }
+}
+
+test "Allegiant field marks every touched cell and upload region across clipped cameras" {
+    let cache=empty_tray()
+    tray_prepare(mut cache,TrayPosition{advance:1180,work:256},63000)
+    let pix=Vec.filled(2560*1664,0x525469u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    for pan in [south_pan(1360,1060),south_pan(1361,1061),south_pan(2591,870),
+            south_pan(22,855),south_pan(2101,820),south_pan(2901,1054)] {
+        for k in 0u64..512*238 {keys[k]=1}
+        clear_damage(mut keys)
+        let count=0i32
+        let tiles=0u64
+        tray_detail(mut pix,mut keys,mut tiles,pan,cache)
+        for k in 0u64..pix.len() {
+            if pix[k]==0x525469 {continue}
+            let row=(k/2560+1)/7
+            let col=(k%2560)/5
+            assert keys[512*row+col]==0
+            assert keys[patch_rows()+row]&(1u64<<(col/8))!=0
+            assert keys[damage_cells()+row]&(1u64<<(col/8))!=0
+            assert damaged(keys,row/17*16+col/32)
+            assert tiles&(1u64<<(row/34*8+col/64))!=0
+            pix[k]=0x525469
+            count+=1
+        }
+        if pan.x==2901 {assert count==0 && tiles==0} else {assert count>8}
+    }
+}

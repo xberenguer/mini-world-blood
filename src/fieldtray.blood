@@ -1,0 +1,108 @@
+namespace projector
+
+// A movable natural-grass field in the open bay south of Allegiant.
+// One unit of travel is 1/32 m. Draw against the selected clock, not
+// the short-motion clock. The full journey takes 65 minutes, including
+// the portion hidden under the stadium. See docs/FIELD.md.
+const TRAY_RUN:i32=7888
+const TRAY_SPAN:i64=3900000
+
+@derive(Copy,Eq)
+struct TrayPosition {
+    advance:i32=0,work:i32=0
+}
+
+fn tray_progress(elapsed:i64)->i32 {
+    let span=TRAY_SPAN
+    if elapsed<=0 {return 0}
+    if elapsed>=span {return TRAY_RUN}
+    // Thirty seconds of acceleration at either end. Integrate the
+    // trapezoid once, symmetrically, so rewind visits the same points.
+    let m=std.num.min(elapsed,span-elapsed)
+    let ramp=30000i64
+    let area=if m<ramp {m*m} else {(2*m-ramp)*ramp}
+    let divisor=2*ramp*(span-ramp)
+    let steps=((area*TRAY_RUN.to_i64()+divisor/2)/divisor).to_i32()
+    if m==elapsed {steps} else {TRAY_RUN-steps}
+}
+
+priv fn tray_work(ms:i64)->i32 {
+    if ms< -240000 || ms>=TRAY_SPAN+240000 {return 0}
+    lamp_fade((std.num.min(ms,TRAY_SPAN-ms)+240000).to_i32(),180000)
+}
+
+fn tray_position(ms:i64,t:VegasTime)->TrayPosition {
+    if t.year!=2026 || t.month<9 {return TrayPosition{}}
+    let elapsed=(t.hour*3600+t.minute*60+t.second).to_i64()*1000+ms%1000
+    for ahead in 0i64..3 {
+        let day=if ahead==0 {t} else {vegas_date(ms+ahead*86400000)}
+        let date=day.year*10000+day.month*100+day.day
+        // Only verified Raiders fixtures in this edition of the
+        // calendar. Other bookings do not imply use of this field.
+        let lead=match date {
+            20260913 | 20261018 | 20261025 | 20261115 | 20261220 | 20261227=>2880i32,
+            // Oct 3 UNLV vs Cal and Dec 11 concert changeovers.
+            20261004=>955,20261213=>1625,
+            _=>0
+        }
+        if lead==0 {continue}
+        let slot=stadium_slot(date)
+        if slot.start==0 {continue}
+        let until=ahead*86400000+slot.start.to_i64()*60000-elapsed+
+            (t.offset-day.offset).to_i64()*60000
+        let arriving=lead.to_i64()*60000-until
+        let leaving= -until-(slot.minutes+180).to_i64()*60000
+        return TrayPosition{advance:tray_progress(arriving)-tray_progress(leaving),
+            work:std.num.max(tray_work(arriving),tray_work(leaving))}
+    }
+    TrayPosition{}
+}
+
+// These are existing ground samples in both exposures, after the
+// high-byte map metadata has been unpacked. Decline a changed survey
+// instead of painting a tray where the lawn may no longer be visible.
+@overflow(wrap)
+fn tray_registered(map:South)->bool {
+    if map.light.len()!=SOUTH_SIZE || map.dark.len()!=SOUTH_SIZE {return false}
+    let pins=[1279i32,1251,1284,1250,1290,1248,1296,1247,1301,1246,
+        1283,1259,1288,1258,1294,1256,1300,1255,1305,1254,
+        1291,1275,1295,1274,1301,1272,1308,1271,1313,1270,
+        1293,1279,1297,1278,1303,1276,1310,1275,1315,1274]
+    let hash=14695981039346656037u64
+    for i in 0u64..pins.len()/2 {
+        let k=(pins[2*i+1]*MAP_W+pins[2*i]-MAP_LEFT).to_u64()
+        let pair=map.light[k].to_u64()|(map.dark[k].to_u64()<<24)
+        hash=(hash^pair)*1099511628211
+    }
+    hash==0xe6df76414463309a
+}
+
+// Inverse of the local ground projection, with the long field axis
+// 25.2 degrees east of north. Positive v moves toward the stadium.
+@derive(Copy)
+struct TrayPoint {u:f64,v:f64}
+
+fn tray_local(x:f64,y:f64)->TrayPoint {
+    let dx=x-1266.054
+    let dy=y-1199.0395
+    TrayPoint{u:2.4618276*dx-1.1949302*dy,v: -0.8216454*dx-3.5060307*dy}
+}
+
+// The rounded bed and the tray are slightly different sizes. Use a
+// signed edge in metres for the narrow metal rim and soft coverage.
+priv fn tray_edge(x:f64,y:f64,half:f64,long:f64)->f64 {
+    let a=std.f64.abs(x)-half+7.0
+    let b=std.f64.abs(y)-long+7.0
+    if a<=0.0 || b<=0.0 {return 7.0-std.f64.max(a,b)}
+    7.0-std.f64.sqrt(a*a+b*b)
+}
+
+priv fn tray_rail(u:f64)->f64 {
+    // Thirteen tracks. Signed distance to the nearest rail.
+    let line=std.num.clamp(std.f64.round(u*0.1875),-6.0,6.0)
+    u-line*(16.0/3.0)
+}
+
+priv fn tray_reaches(p:Pan)->bool {
+    beyond_plate(p) && p.x<2644 && p.x+2560>2536 && p.y+1664>2466 && p.y<2570
+}
