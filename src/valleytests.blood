@@ -58,3 +58,65 @@ test "Valley clicks holds and grabs keep the joins and the last visible neighbou
     assert !far_available(p,no_extension())
     assert pan_south(north_pan(0,0))==PAN_SOUTH && pan_east(south_pan(0,0))==PAN_EAST
 }
+
+test "Valley relations recover an unpainted shoreline and a separately tagged islet" {
+    let data=survey()
+    data.valley=true
+    let nodes=std.Map.with_capacity<i64,MapPin>(16)
+    let ids=[2i32,2,22,2,22,22,2,22,9,9,15,9,15,15,9,15]
+    for i in 0u64..8 {
+        nodes.insert(i.to_i64()+1,MapPin{x:(ids[2*i]+MAP_LEFT).to_f64(),y:ids[2*i+1].to_f64()})
+    }
+    let tab=["","type","multipolygon","natural","water","outer","inner","place","islet"]
+    // Keep a role-free exterior and a way with only place=islet.
+    assert map_way(mut data,nodes,[8u8,11,66,5,2,2,2,2,5],tab)
+    assert map_way(mut data,nodes,[8u8,12,18,1,7,26,1,8,66,5,10,2,2,2,5],tab)
+    assert data.ways.len()==2 && data.ways[1].kind==.Ignore && data.ways[1].closed
+    data.rings=.Some(valley_index(data.ways))
+    let msg=[8u8,30,18,2,1,3,26,2,2,4,66,2,5,6,74,2,22,2,82,2,1,1]
+    for skip in [11u64,12,13,16,17,20,21] {
+        let bad=msg
+        bad[skip]=if skip==12 || skip==13 {5u8} else {3}
+        if skip==12 {bad[12]=6}
+        let _=valley_relation(mut data,bad,tab)
+        assert data.ways.len()==2 && data.points.len()==10
+    }
+    assert valley_relation(mut data,msg,tab)
+    assert data.ways.len()==3 && data.ways[2].kind==.Pond
+    let field=terrain_sheet(24,24)
+    let hits=Vec.filled(64,0i32)
+    valley_blocks(mut field,data,mut hits)
+    let wet=0i32
+    for y in 0u64..48 {for x in 0u64..48 {
+        let pond=x>=5 && x<45 && y>=5 && y<45 && !(x>=19 && x<31 && y>=19 && y<31)
+        assert (field.zone[y*48+x]==4)==pond
+        if pond {wet+=1}
+    }}
+    assert wet==1456
+}
+
+test "Valley parks dry washes and playing surfaces keep independent meanings" {
+    let t=ValleyTags{}
+    valley_tag(mut t,"intermittent","yes")
+    let dry=MapWay{kind:.Pond}
+    valley_land(mut dry,t)
+    assert dry.kind==.Sand && dry.land==.Wash
+    let pond=MapWay{kind:.Pond}
+    valley_tag(mut t,"intermittent","no")
+    valley_land(mut pond,ValleyTags{})
+    assert pond.kind==.Pond && pond.land==.Plain
+    let park=MapWay{kind:.Lawn}
+    valley_land(mut park,ValleyTags{park:true})
+    let lawn=MapWay{kind:.Lawn}
+    let ball=MapWay{kind:.Pitch}
+    valley_tag(mut t,"sport","baseball")
+    valley_land(mut ball,t)
+    assert ball.land==.Ball && valley_order(park)<valley_order(lawn)
+    assert valley_order(ball)>valley_order(lawn) && valley_order(ball)<valley_order(pond)
+    let scrub=MapWay{kind:.Lawn}
+    valley_land(mut scrub,ValleyTags{scrub:true})
+    assert scrub.kind==.Sand && scrub.land==.Scrub
+    let building=MapWay{kind:.Tower}
+    valley_land(mut building,ValleyTags{scrub:true,park:true,dry:true,golf:.Bunker})
+    assert building.kind==.Tower && building.land==.Plain
+}

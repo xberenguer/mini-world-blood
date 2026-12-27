@@ -52,6 +52,7 @@ fn map_way(mut out:Survey,nodes:std.Map<i64,MapPin>,buf:[u8],strings:[str])->boo
     let p=refs.a
     if !map_delta(buf[..refs.b],mut p,mut id) {return false}
     let .Some(first)=nodes.lookup(id) else {return true}
+    let land=ValleyTags{}
     let w=MapWay{id:rt_pick(buf,8).n}
     if w.id==0 {return false}
     let keys=rt_pick(buf,18)
@@ -62,12 +63,16 @@ fn map_way(mut out:Survey,nodes:std.Map<i64,MapPin>,buf:[u8],strings:[str])->boo
         let key=rt_number(buf[..keys.b],mut k)
         let val=rt_number(buf[..vals.b],mut v)
         if k>keys.b || v>vals.b || key>=strings.len() || val>=strings.len() {return false}
+        if out.valley {valley_tag(mut land,strings[key],strings[val])}
         if out.north {north_venue_tag(mut w,strings[key],strings[val])}
         map_tag(mut w,strings[key],strings[val])
         if out.north || out.valley {north_material(mut w,strings[key],strings[val])}
     }
     if v!=vals.b {return false}
-    if w.kind==.Ignore || w.layer<0 {return true}
+    if out.valley {valley_land(mut w,land)}
+    // A closed member can have only descriptive tags (e.g. place=islet).
+    // Keep it for the bounded relation pass, never as standalone terrain.
+    if (w.kind==.Ignore && !out.valley) || w.layer<0 {return true}
     w.start=out.points.len()
     if w.start>=4000000 || out.ways.len()>=300000 {return false}
     out.points.push(first)
@@ -81,6 +86,7 @@ fn map_way(mut out:Survey,nodes:std.Map<i64,MapPin>,buf:[u8],strings:[str])->boo
     }
     w.closed=id==initial
     w.end=out.points.len()
+    if w.kind==.Ignore && (!w.closed || w.end-w.start<4) {out.points.truncate(w.start);return true}
     if w.end-w.start>1 {out.ways.push(w)} else {out.points.truncate(w.start)}
     true
 }
@@ -101,11 +107,23 @@ fn map_block(mut out:Survey,mut nodes:std.Map<i64,MapPin>,buf:[u8])->bool {
         while p<field.b {
             let item=rt_next(buf[..field.b],mut p)
             if item.tag==0 {return false}
+            if strings.len()==0 && (item.tag==26 || (out.valley && item.tag==34)) {
+                let i=table.a
+                while i<table.b {
+                    let s=rt_next(buf[..table.b],mut i)
+                    if s.tag!=10 || strings.len()>=200000 {return false}
+                    strings.push(std.text.from_utf8_slice(buf[s.a..s.b]) ?? "")
+                }
+            }
             // In the sorted Nevada export a relation after the ways
             // confirms that a whole-blob cut inside the way stream
             // cannot pass merely by having enough central Strip roads.
             if item.tag==34 {
                 if out.phase<26 || rt_pick(buf[item.a..item.b],8).n==0 {return false}
+                if out.valley {
+                    if out.phase==26 {out.rings=.Some(valley_index(out.ways))}
+                    if !valley_relation(mut out,buf[item.a..item.b],strings) {return false}
+                }
                 out.phase=34
             } else if item.tag==18 {
                 if out.phase>18 {return false}
@@ -115,14 +133,6 @@ fn map_block(mut out:Survey,mut nodes:std.Map<i64,MapPin>,buf:[u8])->bool {
             } else if item.tag==26 {
                 if out.phase!=18 && out.phase!=26 {return false}
                 out.phase=26
-                if strings.len()==0 {
-                    let i=table.a
-                    while i<table.b {
-                        let s=rt_next(buf[..table.b],mut i)
-                        if s.tag!=10 || strings.len()>=200000 {return false}
-                        strings.push(std.text.from_utf8_slice(buf[s.a..s.b]) ?? "")
-                    }
-                }
                 if !map_way(mut out,nodes,buf[item.a..item.b],strings) {return false}
             }
         }
