@@ -1,0 +1,93 @@
+namespace projector
+
+// The solar clock keeps running during a key press. Only the displayed
+// exposure follows a short eased path to the new sun position. Never
+// run traffic, the show schedule or real observations at accelerated time.
+struct SkyGlide {
+    start:i64=0,span:i64=0,from:i32=0,base:i32=0
+    sun:i32=0,light:i32=0
+}
+fn sky_step(mut sky:SkyGlide,changed:bool,at:i64,sun:i32,light:i32) {
+    if changed {
+        sky.from=sky.sun
+        sky.base=sky.light
+        sky.start=at
+        let extent=std.num.max(std.i32.abs(sky.sun-sun),std.i32.abs(sky.light-light))
+        sky.span=if extent==0 {0i64} else {1050+extent.to_i64()*2050/65536}
+    }
+    let age=at-sky.start
+    if sky.span==0 || age<0 || age>=sky.span {
+        sky.span=0
+        sky.sun=sun
+        sky.light=light
+        return
+    }
+    let u=age.to_f64()/sky.span.to_f64()
+    let a=u*u*(3.0-2.0*u)
+    sky.sun=sky.from+std.f64.round(a*(sun-sky.from).to_f64()).to_i32()
+    sky.light=sky.base+std.f64.round(a*(light-sky.base).to_f64()).to_i32()
+}
+
+// Reflect more amber from daylight surfaces while the sun is low.
+// After sunset the cool sky is the last ambient source. Electric signs
+// remain distinct. Only the daylight contribution changes its color.
+@derive(Copy)
+struct SkyBands {r:u32,g:u32,b:u32}
+fn sky_bands(level:i32)->SkyBands {
+    let k=std.num.clamp(level,0,65536).to_f64()/65536.0
+    let amber=std.f64.max(0.0,1.0-std.f64.abs((k-0.60)/(if k<0.60 {0.39f64} else {0.40})))
+    let blue=std.f64.max(0.0,1.0-std.f64.abs((k-0.19)/(if k<0.19 {0.19f64} else {0.25})))
+    let warm=amber*amber*(3.0-2.0*amber)
+    let cool=blue*blue*(3.0-2.0*blue)
+    SkyBands{r:std.f64.round(65536.0*(k+0.176*warm-0.036*cool)).to_u32(),
+             g:std.f64.round(65536.0*(k+0.016*warm+0.008*cool)).to_u32(),
+             b:std.f64.round(65536.0*(k-0.114*warm+0.085*cool)).to_u32()}
+}
+fn sun_pixel(day:u32,night:u32,k:SkyBands)->u32 {
+    let r=(((day>>16)&255)*k.r+((night>>16)&255)*(65536-k.r)+32768)&0xff0000
+    let g=((((day>>8)&255)*k.g+((night>>8)&255)*(65536-k.g)+32768)>>8)&0xff00
+    let b=((day&255)*k.b+(night&255)*(65536-k.b)+32768)>>16
+    r|g|b
+}
+
+test "Hour keys ease from the visible frame even on reversals and reset" {
+    let s=SkyGlide{}
+    sky_step(mut s,true,4000,65536,59000)
+    assert s.sun==0 && s.light==0
+    let prev=0i32
+    for tick in 1i64..=76 {
+        sky_step(mut s,false,4000+tick*17,65536,59000)
+        assert s.sun>=prev && s.sun-prev<550 && s.light<=s.sun
+        prev=s.sun
+    }
+    let here=s.light
+    sky_step(mut s,true,5300,0,0)
+    assert s.sun==prev && s.light==here
+    for tick in 1i64..=200 {
+        sky_step(mut s,false,5300+tick*17,0,0)
+        assert s.sun<=prev && prev-s.sun<550
+        prev=s.sun
+    }
+    assert s.sun==0 && s.light==0 && s.span==0
+    sky_step(mut s,false,9000,42137,40021)
+    assert s.sun==42137 && s.light==40021
+}
+
+test "Solar grades keep an unbroken ramp from cool twilight through warm low sun to white" {
+    let last=sky_bands(0)
+    for key in 1i32..=65536 {
+        let k=sky_bands(key)
+        assert k.r>=last.r && k.g>=last.g && k.b>=last.b
+        assert k.r-last.r<=2 && k.g-last.g<=2 && k.b-last.b<=2
+        last=k
+    }
+    for color in [0x103254u32,0xeee4f5,0x895f43] {
+        assert sun_pixel(color,0x221a30,sky_bands(65536))==color
+        assert sun_pixel(color,0x221a30,sky_bands(0))==0x221a30
+    }
+    let blue=sky_bands(12500)
+    let gold=sky_bands(39000)
+    assert blue.b>blue.g && blue.g>blue.r
+    assert gold.r>gold.g && gold.g>gold.b
+}
+

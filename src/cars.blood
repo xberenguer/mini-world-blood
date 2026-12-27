@@ -225,7 +225,7 @@ fn follow_gap(at:i32,braking:i32,limit:i32,leader:i32)->(i32,i32) {
 // ramp on green instead lets it creep past the line during the final red.
 @derive(Copy)
 struct SignalStop {
-    crossing:i32=0, rank:i32=0, lost:i32=0, brake:i32=0
+    crossing:i32=0, rank:i32=0, lost:i32=0, brake:i32=0, hold:i32=0
 }
 // At gates 2 and 11 the short block has to discharge before the next
 // opposing red. Even at 1.61 s, moving centres remain at least 6.55 px
@@ -274,7 +274,28 @@ fn approach_stop(ms:i64,flag:i32,arrival:i32,previous:i32,depth:i32,pace:i32,spa
     let extra=if rank==0 {launch} else {0}
     let lost=auto_ramp(-reach,ramp)-auto_ramp(-reach-hold-extra,launch)
     let pedal=pedal_light(reach,hold,extra,ramp,launch)
-    SignalStop{crossing:release+extra,rank:rank,lost:lost,brake:pedal}
+    SignalStop{crossing:release+extra,rank:rank,lost:lost,brake:pedal,hold:hold}
+}
+
+// Evaluate the original ramps at the exact clock. The stored total
+// includes any extra 600 ms at the head of the queue. A completed mark
+// costs this entire interval, and a future mark costs nothing.
+fn replay_queue(p:QueuePlan,age:i32)->(i32,i32) {
+    if age>=p.clear {return (age-p.delay,0)}
+    let elapsed=age
+    let brake=0i32
+    for i in 0u64..p.size {
+        let m=p.marks[i]
+        let reach=m.reach-age
+        if reach>=1720 {continue}
+        if reach+m.cost<= -600 {elapsed=elapsed-m.cost;continue}
+        let ramp=std.num.min(1720,m.hold/2)
+        let launch=std.num.min(600,ramp)
+        let lost=auto_ramp(-reach,ramp)-auto_ramp(-reach-m.cost,launch)
+        elapsed=elapsed-lost
+        brake=std.num.max(brake,pedal_light(reach,m.hold,m.cost-m.hold,ramp,launch))
+    }
+    (elapsed,brake)
 }
 
 // Each survey point is x,y,flag. -1 hides the following span beneath a
@@ -348,10 +369,24 @@ fn booked_lane(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offse
     let gap=(if lane<2 {5350000i32} else {6100000})/pace
     let count=window/headway+2
     let newest=driver_ticket(ms,lane)
+    // Routes here are immutable per lane. Advance or rewind by one
+    // ticket and even the oldest prior reservation can change, so
+    // invalidate the entire lane. The two -2000000 sentinels cannot
+    // affect a real arrival within this bounded replay horizon.
+    let cache=rows.len()==14*192 && forced== -1 && count<=192 &&
+        newest>=count.to_i64() && window+3*headway<1900000
+    let base=lane.to_u64()*192
+    let reuse=cache && rows[base].batch==newest
     for slot in 0i32..count {
         let ticket=newest-(count-1-slot).to_i64()
-        let trip=booking(ticket,lane,local,opposite,forced,mut hours,mut rows)
-        if trip.id==0 || ms<trip.start {continue}
+        let index=if cache {base+(ticket%192).to_u64()} else {0u64}
+        let trip=if reuse {rows[index].trip}
+            else if cache {booking(ticket,lane,local,opposite,forced,mut hours,mut rows)}
+            else {driver_trip(ticket,lane,local,opposite,forced,mut hours)}
+        // The newest booking may start later in its slot. Plan it last,
+        // so the cold frame can precede its start without missing a car
+        // on later warm frames. Its motion never enters the lane early.
+        if trip.id==0 || (ms<trip.start && (!cache || reuse)) {continue}
         let age=(ms-trip.start).to_i32()
         let elapsed=age
         let delay=0i32
@@ -359,34 +394,62 @@ fn booked_lane(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offse
         let approach=0i32
         let branch= -1i32
         let turn=0i32
-        for s in 0u64..lamps {
-            // Arrival and exit are signed times relative to now. Keep the
-            // entire queue history even if this car has left the picture.
-            let arrival=gates[s]+delay-age
-            let available= -2000000i32
-            if s+1<lamps && spaces[s+1]>0 {
-                let slot=(s+1)*24+(ordinal[s+1]%spaces[s+1]).to_u64()
-                available=passed[slot]
+        if reuse {
+            if lamps>0 {
+                let plan=rows[index].plan
+                let motion=replay_queue(plan,age)
+                elapsed=motion.0
+                braking=motion.1
+                delay=plan.delay
+                branch=plan.branch
+                turn=plan.turn
+                if branch>=0 {approach=age-branch-delay}
             }
-            let limit=if spaces[s]>0 {spaces[s]-1} else {16}
-            let stop=approach_stop(ms,green[s],arrival,last[s],rank[s],pace,available,limit)
-            let yield_time=drive_delay(trip,lane,green[s],ms+stop.crossing.to_i64())
-            if yield_time>0 {
-                stop=approach_stop(ms,green[s],arrival,last[s],rank[s],pace,stop.crossing+yield_time,limit)
+        } else {
+            let plan=QueuePlan{}
+            for s in 0u64..lamps {
+                // Arrival and exit are signed times relative to now. Keep the
+                // entire queue history even if this car has left the picture.
+                let arrival=gates[s]+delay-age
+                let available= -2000000i32
+                if s+1<lamps && spaces[s+1]>0 {
+                    let slot=(s+1)*24+(ordinal[s+1]%spaces[s+1]).to_u64()
+                    available=passed[slot]
+                }
+                let limit=if spaces[s]>0 {spaces[s]-1} else {16}
+                let stop=approach_stop(ms,green[s],arrival,last[s],rank[s],pace,available,limit)
+                let yield_time=drive_delay(trip,lane,green[s],ms+stop.crossing.to_i64())
+                if yield_time>0 {
+                    stop=approach_stop(ms,green[s],arrival,last[s],rank[s],pace,stop.crossing+yield_time,limit)
+                }
+                if spaces[s]>0 {passed[s*24+(ordinal[s]%spaces[s]).to_u64()]=stop.crossing}
+                rank[s]=stop.rank
+                last[s]=stop.crossing
+                if cache && stop.hold>0 {
+                    let reach=arrival+age-stop.rank*queue_pitch(green[s])/pace
+                    let cost=stop.crossing-arrival
+                    plan.marks[plan.size]=QueueMark{reach:reach,hold:stop.hold,cost:cost}
+                    plan.size=plan.size+1
+                    plan.clear=std.num.max(plan.clear,reach+cost+600)
+                }
+                elapsed=elapsed-stop.lost
+                braking=std.num.max(braking,stop.brake)
+                delay=delay+stop.crossing-arrival
+                ordinal[s]=ordinal[s]+1
+                if yield_time>=0 {
+                    approach= -stop.crossing
+                    branch=gates[s]
+                    turn=green[s]
+                    break
+                }
             }
-            if spaces[s]>0 {passed[s*24+(ordinal[s]%spaces[s]).to_u64()]=stop.crossing}
-            rank[s]=stop.rank
-            last[s]=stop.crossing
-            elapsed=elapsed-stop.lost
-            braking=std.num.max(braking,stop.brake)
-            delay=delay+stop.crossing-arrival
-            ordinal[s]=ordinal[s]+1
-            if yield_time>=0 {
-                approach= -stop.crossing
-                branch=gates[s]
-                turn=green[s]
-                break
+            if cache && lamps>0 {
+                plan.delay=delay
+                plan.branch=branch
+                plan.turn=turn
+                rows[index].plan=plan
             }
+            if ms<trip.start {continue}
         }
         if branch<0 && frontage.travel>0 {
             let entered=trip.start+(delay+frontage.start).to_i64()
@@ -462,6 +525,7 @@ fn booked_lane(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offse
             break
         }
     }
+    if cache {rows[base].batch=newest}
 }
 
 fn cars(mut buf:[u32],ms:i64,light:i32,hour:i32) {
