@@ -1,0 +1,123 @@
+namespace projector
+
+test "The Strip and crossing streets register at the same scale beyond Tropicana" {
+    // Intersection centroids from the Dec 2026 Nevada OSM release.
+    let controls=[
+        36.1146811f64,-115.1728808,815.0,505.0,
+        36.1087726,-115.1729777,988.0,634.0,
+        36.1145132,-115.1640361,1040.0,360.0,
+        36.1155598,-115.1900926,359.0,774.0,
+        36.1008668,-115.1729582,1223.0,806.0,
+        36.0936037,-115.1729117,1440.0,962.0
+    ]
+    for k in 0u64..controls.len()/4 {
+        let i=4*k
+        let p=strip_xy(controls[i],controls[i+1])
+        assert std.f64.abs(p.x-controls[i+2])<0.6 && std.f64.abs(p.y-controls[i+3])<0.6
+    }
+}
+
+test "A corner drag reaches every extent and a tap glides back toward the Strip" {
+    let p=south_pan(0,0)
+    gesture_event(mut p,message(1,2450,1570),1000)
+    gesture_event(mut p,message(3,-5900,-4500),1100)
+    assert p.x==PAN_EAST && p.y==PAN_SOUTH
+    assert p.tx==p.x && p.ty==p.y && !p.held
+    gesture_event(mut p,message(1,42,70),1200)
+    gesture_event(mut p,message(3,0,0),1220)
+    tick_pan(mut p,1600)
+    assert p.x==PAN_EAST-320 && p.y==PAN_SOUTH-224
+    gesture_event(mut p,message(1,42,70),1800)
+    gesture_event(mut p,message(3,8000,8000),1900)
+    assert p.x== -198 && p.y==0
+    gesture_event(mut p,message(1,2460,500),2050)
+    gesture_event(mut p,message(3,0,0),2070)
+    tick_pan(mut p,2600)
+    assert p.x==0 && p.y==0
+    let q=south_pan(1811,1051)
+    let a=place_guest(2330.0,1300.0,q.x,q.y)
+    let b=place_guest(2899.0,2020.0,q.x,q.y)
+    assert a.0==519.0 && a.1==249.0 && b.0-a.0==569.0 && b.1-a.1==720.0
+}
+
+test "Map wire input rejects truncated fields and caches without valid headers" {
+    let data=survey()
+    assert !map_decode(mut data,b"\x00\x00\x00\x09bad")
+    assert !map_decode(mut data,b"\x00\x01\x00\x01")
+    assert !south_valid(b"MWLV")
+    let i=0u64
+    let n=0i64
+    assert map_delta(b"\x02\x03\x80",mut i,mut n) && n==1
+    assert map_delta(b"\x02\x03\x80",mut i,mut n) && n== -1
+    assert !map_delta(b"\x02\x03\x80",mut i,mut n)
+}
+
+test "The pyramid apex projects higher than its four corners and floor estimates stay local" {
+    let b=MapBox{left:100,right:298,top:270,bottom:410}
+    assert pyramid_sample(b,199,340,61).0==61
+    assert pyramid_sample(b,298,340,61).0==1
+    assert pyramid_sample(b,199,270,61).0==1
+    assert layer_height(MapWay{rise:146,floors:44})==80
+    assert layer_height(MapWay{floors:20})==39
+}
+
+priv fn corner_color(x:i32,y:i32)->u32 {
+    if y<832 && x<1380 {return viewport_marker(x,y)}
+    0x450000|((y*3%256).to_u32()<<8)|((x+101)%256).to_u32()
+}
+
+test "The original rectangle wins at both joins, four corners and half pixels on both axes" {
+    let frame=Vec.filled(1280*832,0u32)
+    let wings=Vec.filled(199*832,0u32)
+    let out=Vec.filled(1280*832,0u32)
+    let map=South{light:Vec.filled(SOUTH_SIZE,0u32),dark:Vec.filled(SOUTH_SIZE,0u32),current:Vec.filled(CROP_SIZE,0u32)}
+    for y in 0i32..MAP_H {
+        for x in MAP_LEFT..MAP_RIGHT {
+            let k=(y*MAP_W+x-MAP_LEFT).to_u64()
+            if y>=832 || x>=1380 {map.light[k]=corner_color(x,y);continue}
+            // Any accidental replacement of original artwork will be visible.
+            map.light[k]=0xff00aa
+            if x<0 {wings[(y*199+99+x).to_u64()]=viewport_marker(x,y)}
+            else if x>=1280 {wings[(y*199+99+x-1280).to_u64()]=viewport_marker(x,y)}
+            else {frame[(y*1280+x).to_u64()]=viewport_marker(x,y)}
+        }
+    }
+    for x in [-198i32,-197,-1,0,199,200,201,1241,2583,PAN_EAST-1,PAN_EAST] {
+        for y in [0i32,1,481,PAN_SOUTH-1,PAN_SOUTH] {
+            let pan=south_pan(x,y)
+            south_view(mut out,frame,wings,mut map,pan,65536)
+            let left=(x+198)/2-99
+            let top=y/2
+            for j in [0i32,1,100,414,830,831,831-top] {
+                for i in [0i32,1,100,639,1278,1279,1279-left,1379-left] {
+                    if i<0 || i>=1280 {continue}
+                    let a=left+i
+                    let b=top+j
+                    let c=corner_color(a,b)
+                    if x%2!=0 {c=twilight(c,corner_color(a+1,b),128)}
+                    if y%2!=0 {
+                        let d=corner_color(a,b+1)
+                        if x%2!=0 {d=twilight(d,corner_color(a+1,b+1),128)}
+                        c=twilight(c,d,128)
+                    }
+                    assert out[(j*1280+i).to_u64()]==c
+                }
+            }
+        }
+    }
+    let p=south_pan(PAN_EAST,PAN_SOUTH)
+    for light in [0i32,16384,64000,65536] {
+        south_view(mut out,frame,wings,mut map,p,light)
+        assert out[1280*832-1]==lit_pixel(corner_color(MAP_RIGHT-1,MAP_H-1),0,light.to_u32())
+    }
+}
+
+test "Foreground fountain droplets clip at every edge and never wrap to the next row" {
+    let pixels=Vec.filled(2560*1664,0u32)
+    plume_dot(mut pixels,-0.5,-0.5,0xffffff,256)
+    assert pixels[0]==0x404040 && pixels[2559]==0
+    plume_dot(mut pixels,2559.5,1663.5,0xffffff,256)
+    assert pixels[pixels.len()-1]==0x404040 && pixels[2560*1663]==0
+    plume_dot(mut pixels,-800.0,-200.0,0xffffff,256)
+    assert pixels[0]==0x404040
+}

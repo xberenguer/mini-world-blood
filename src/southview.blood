@@ -1,0 +1,74 @@
+namespace projector
+
+const PAN_EAST:i32=2*(MAP_RIGHT-1280)
+const PAN_SOUTH:i32=2*(MAP_H-832)
+const CROP_SIZE:u64=1281*833
+
+fn beyond_plate(pan:Pan)->bool {pan.extended && (pan.y>0 || pan.x>200)}
+
+fn south_pan(x:i32,y:i32)->Pan {
+    let dx=std.num.clamp(x,-198,PAN_EAST)
+    let dy=std.num.clamp(y,0,PAN_SOUTH)
+    Pan{x:dx,y:dy,tx:dx,ty:dy,sx:dx,sy:dy,extended:true}
+}
+
+fn map_step(value:i32,step:i32,lo:i32,hi:i32)->i32 {
+    let next=std.num.clamp(value+step,lo,hi)
+    if (value<0 && next>0) || (value>0 && next<0) {0} else {next}
+}
+
+// Cache a visible window plus the one neighbour needed by a half-sample
+// pan. Re-expose only the new map, at the same 16-bit light as City 1.
+fn south_crop(mut map:South,left:i32,top:i32,level:i32) {
+    let key=(top*MAP_W+left-MAP_LEFT).to_u64()
+    if map.level==level && map.origin==key {return}
+    let light=std.num.clamp(level,0,65536).to_u32()
+    for y in 0u64..833 {
+        let row=std.num.min(y+top.to_u64(),(MAP_H-1).to_u64())
+        let first=if row<832 {std.num.clamp(1380-left,0,1281).to_u64()} else {0u64}
+        let start=row*MAP_W.to_u64()+(left-MAP_LEFT).to_u64()
+        for x in first..1281 {
+            let k=std.num.min(start+x,(row+1)*MAP_W.to_u64()-1)
+            map.current[1281*y+x]=lit_pixel(map.light[k],map.dark[k],light)
+        }
+    }
+    map.origin=key
+    map.level=level
+}
+
+// Overwrite the original rectangle last, including street activity,
+// lights and buses. No stretch, crop-to-fill or duplicate interpolation.
+fn south_view(mut view:[u32],image:[u32],wings:[u32],mut map:South,pan:Pan,level:i32) {
+    let dx=std.num.clamp(pan.x,-198,PAN_EAST)
+    let dy=std.num.clamp(pan.y,0,PAN_SOUTH)
+    let left=(dx+198)/2-99
+    let top=dy/2
+    south_crop(mut map,left,top,level)
+    let west=std.num.max(0,-left).to_u64()
+    let centre=std.num.clamp(1280-left,0,1281).to_u64()
+    let east=std.num.clamp(1380-left,0,1281).to_u64()
+    for y in 0u64..(832-top).to_u64() {
+        let row=y+top.to_u64()
+        let dest=1281*y
+        let src=row*1280+std.num.max(left,0).to_u64()
+        for x in 0u64..west {map.current[dest+x]=wings[row*199+99-west+x]}
+        for x in west..centre {map.current[dest+x]=image[src+x-west]}
+        let offset=row*199+99+std.num.max(left-1280,0).to_u64()
+        for x in centre..east {map.current[dest+x]=wings[offset+x-centre]}
+    }
+    for y in 0u64..832 {
+        let line=1281*y
+        let row=1280*y
+        for x in 0u64..1280 {
+            let k=line+x
+            let a=map.current[k]
+            if dx%2!=0 {a=twilight(a,map.current[k+1],128)}
+            if dy%2!=0 {
+                let b=map.current[k+1281]
+                if dx%2!=0 {b=twilight(b,map.current[k+1282],128)}
+                a=twilight(a,b,128)
+            }
+            view[row+x]=a
+        }
+    }
+}

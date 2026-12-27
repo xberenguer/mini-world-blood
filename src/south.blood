@@ -1,0 +1,67 @@
+namespace projector
+
+// A local cache of the two exposures, independent of the private City 1
+// artwork. Read only after validating the size, format and checksum.
+const SOUTH_SIZE:u64=3456*1536
+const SOUTH_FILE:u64=32+8*SOUTH_SIZE
+
+struct South {
+    light:Vec<u32>,dark:Vec<u32>,current:Vec<u32>,level:i32= -1,origin:u64=0
+}
+fn no_extension()->South {
+    South{light:Vec.filled(0,0u32),dark:Vec.filled(0,0u32),current:Vec.filled(0,0u32)}
+}
+fn south_valid(bytes:[u8])->bool {
+    bytes.len()==SOUTH_FILE && std.bytes.load_u32_le(bytes,0)==0x564c574d &&
+        std.bytes.load_u32_le(bytes,4)==1 && std.bytes.load_u32_le(bytes,8)==MAP_W.to_u32() &&
+        std.bytes.load_u32_le(bytes,12)==MAP_H.to_u32() && std.bytes.load_u32_le(bytes,24)==std.hash.crc32c(bytes[32..])
+}
+fn south_load()->South needs {std.sys.Fs,std.sys.Stdio} {
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("south.bin",SOUTH_FILE)?}
+        catch {std.sys.IoError {..}=>return no_extension()}
+    let raw=bytes.view_of()
+    if !south_valid(raw) {
+        std.sys.Stdio.eprintln("Ignoring incomplete south.bin · run --south-prepare to rebuild")
+        return no_extension()
+    }
+    let map=South{light:Vec.filled(SOUTH_SIZE,0u32),dark:Vec.filled(SOUTH_SIZE,0u32),current:Vec.filled(CROP_SIZE,0u32)}
+    for i in 0u64..SOUTH_SIZE {
+        map.light[i]=std.bytes.load_u32_le(raw,32+4*i)&0xffffff
+        map.dark[i]=std.bytes.load_u32_le(raw,32+4*(SOUTH_SIZE+i))&0xffffff
+    }
+    std.sys.Stdio.eprintln("South Strip · © OpenStreetMap contributors · https://www.openstreetmap.org/copyright")
+    map
+}
+
+fn south_store(light:[u32],dark:[u32],timestamp:i64)->i32 needs {std.sys.Fs,std.sys.Stdio} {
+    if light.len()!=SOUTH_SIZE || dark.len()!=SOUTH_SIZE {return 3}
+    let bytes=Vec.with_capacity<u8>(SOUTH_FILE)
+    bytes.push_u32_le(0x564c574d)
+    bytes.push_u32_le(1)
+    bytes.push_u32_le(MAP_W.to_u32())
+    bytes.push_u32_le(MAP_H.to_u32())
+    bytes.push_u64_le(timestamp.to_u64())
+    bytes.push_u32_le(0)
+    bytes.push_u32_le(0)
+    for c in light {bytes.push_u32_le(c)}
+    for c in dark {bytes.push_u32_le(c)}
+    let crc=std.hash.crc32c(bytes[32..])
+    std.bytes.store_u32_le_slice(mut bytes,24,crc)
+    if !south_valid(bytes) {return 3}
+    try {std.sys.Fs.write_atomic("south.bin",bytes)?}
+    catch {std.sys.IoError {..}=>{std.sys.Stdio.eprintln("Unable to write south.bin");return 3}}
+    std.sys.Stdio.eprintln("Prepared south.bin · ${MAP_W} × ${MAP_H} · day and night")
+    0
+}
+
+fn bake_south(data:Survey)->i32 needs {std.sys.Fs,std.sys.Stdio} {
+    let field=map_terrain()
+    draw_blocks(mut field,data)
+    streetscape(mut field,data)
+    map_shadows(mut field)
+    let light=Vec.filled(SOUTH_SIZE,0u32)
+    let dark=Vec.filled(SOUTH_SIZE,0u32)
+    map_project(mut light,mut dark,field,data)
+    map_night(light,mut dark)
+    south_store(light,dark,data.timestamp)
+}

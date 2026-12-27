@@ -1,0 +1,129 @@
+namespace projector
+
+@derive(Copy)
+struct MapBrush {
+    radius:f64=0.0,edge:f64=0.0,asphalt:u32=0,curb:u32=0
+    lanes:i32=1
+}
+
+fn road_brush(w:MapWay)->MapBrush {
+    let count=if w.lanes>0 {w.lanes} else {match w.kind {
+        .Freeway=>4, .Road=>if w.one_way {3} else {4}, .Street=>2, _=>1
+    }}
+    let meters=if w.width>0 {w.width} else {match w.kind {
+        .Freeway=>count*4+4, .Slip=>count*4+3, .Road=>count*4+1, .Street=>8,
+        .Trail=>2, .Rail=>4, .Tram=>3, .Runway=>46, .Taxi=>19, .Jetway=>4, _=>5
+    }}
+    let border=match w.kind {
+        .Freeway | .Road=>2.5, .Lane | .Trail=>0.5, .Taxi=>1.5,
+        .Runway=>3.0, .Rail | .Tram=>1.1, _=>1.75
+    }
+    let base=match w.kind {
+        .Street | .Lane=>0x887873u32, .Road=>0x766661, .Freeway | .Slip=>0x786b68,
+        .Trail=>0xd8bda2, .Rail=>0x584d4d, .Tram=>0xd8cbc0,
+        .Runway=>0x655c5a, .Taxi=>0x9b9089, .Jetway=>0xe6dcce, _=>0x908279
+    }
+    let edge=match w.kind {
+        .Runway | .Taxi=>0xa39789u32, .Rail=>0x716667, .Tram=>0x5b5152,
+        .Trail=>0xc8ab92, _=>if w.layer>0 {0x605152} else {0xd3b6a0}
+    }
+    MapBrush{radius:meters.to_f64()*0.323,edge:border,asphalt:base,curb:edge,lanes:count}
+}
+
+fn stripe(w:MapWay,b:MapBrush,across:f64,d:f64,x:i32,y:i32)->u32 {
+    let side=std.f64.abs(across)
+    let line=b.radius-side
+    let along=d.to_i32()
+    if w.kind==.Runway {
+        if line<0.9 || (side<0.82 && along%32<18) {return 0xece6d9}
+        if d>24.0 && d<45.0 && line>3.0 && side>2.0 && side.to_i32()%3<2 {return 0xf5eada}
+    } else if w.kind==.Taxi {
+        if side<0.64 {return 0xedd285}
+    } else if w.kind==.Rail || w.kind==.Tram {
+        if side>0.5 || along%4==0 {return 0xa49785}
+    } else if w.kind==.Freeway || w.kind==.Road || w.kind==.Slip {
+        if line<0.74 {return if across<0.0 {0xe1be86} else {0xe5d1bf}}
+        if b.lanes>1 && along%11<4 {
+            let each=b.radius*2.0/b.lanes.to_f64()
+            let lane=(across+b.radius)/each
+            if std.f64.abs(std.f64.round(lane)-lane)*each<0.44 {return 0xcebaad}
+        }
+    }
+    tint(b.asphalt,grain(x,y)%13-6)
+}
+
+// A distance test against the nearest point on each segment gives
+// round caps. Carry the chainage across bends for lane paint.
+fn lay_road(mut f:MapField,points:[MapPin],w:MapWay,casing:bool) {
+    let b=road_brush(w)
+    let radius=b.radius+if casing {b.edge} else {0.0}
+    let offset=0.0
+    let a=field_pin(points[0])
+    for j in 1u64..points.len() {
+        let z=field_pin(points[j])
+        let dx=z.x-a.x
+        let dy=z.y-a.y
+        let n=std.f64.sqrt(dx*dx+dy*dy)
+        if n<0.01 {a=z;continue}
+        let u=dx/n
+        let v=dy/n
+        let x0=std.num.max(0,(std.f64.min(a.x,z.x)-radius).to_i32())
+        let x1=std.num.min(FIELD_W-1,(std.f64.max(a.x,z.x)+radius).to_i32())
+        let y0=std.num.max(0,(std.f64.min(a.y,z.y)-radius).to_i32())
+        let y1=std.num.min(FIELD_H-1,(std.f64.max(a.y,z.y)+radius).to_i32())
+        for y in y0..=y1 {
+            let ey=y.to_f64()-a.y
+            for x in x0..=x1 {
+                let ex=x.to_f64()-a.x
+                let cross=u*ey-v*ex
+                if std.f64.abs(cross)>radius {continue}
+                let along=ex*u+ey*v
+                let cap=std.f64.max(0.0,std.f64.max(-along,along-n))
+                if cross*cross+cap*cap>radius*radius {continue}
+                let k=(y*FIELD_W+x).to_u64()
+                f.zone[k]=if casing && w.kind!=.Taxi && w.kind!=.Runway {8} else {1}
+                f.ground[k]=if casing {b.curb} else {stripe(w,b,cross,offset+std.f64.max(0.0,along),x,y)}
+            }
+        }
+        offset+=n
+        a=z
+    }
+}
+
+fn ground_order(kind:MapKind)->i32 {
+    match kind {
+        .Block | .Sand=>0, .Lot | .Apron | .Site=>1,
+        .Lawn | .Pitch=>2, .Pond | .Pool=>3,
+        .Trail | .Lane | .Taxi=>4, .Street | .Rail=>5,
+        .Road | .Slip=>6, .Freeway | .Runway=>7, .Tram | .Jetway=>8,
+        .Bridge=>9, .Tower | .Garage | .Arena=>10, _=>11
+    }
+}
+
+fn draw_blocks(mut f:MapField,data:Survey) {
+    let hits=Vec.filled(4096,0i32)
+    for pass in 0i32..4 {
+        for i in 0u64..data.ways.len() {
+            if ground_order(data.ways[i].kind)==pass {map_area(mut f,data,i,mut hits,false)}
+        }
+    }
+    for layer in 0i32..7 {
+        for i in 0u64..data.ways.len() {
+            let w=data.ways[i]
+            if w.kind==.Bridge && w.layer==layer {map_area(mut f,data,i,mut hits,false)}
+        }
+        for pass in 4i32..9 {
+            for casing in [true,false] {
+                for w in data.ways {
+                    if w.layer==layer && ground_order(w.kind)==pass {
+                        lay_road(mut f,data.points[w.start..w.end],w,casing)
+                    }
+                }
+            }
+        }
+    }
+    for i in 0u64..data.ways.len() {
+        let w=data.ways[i]
+        if ground_order(w.kind)==10 {map_area(mut f,data,i,mut hits,true)}
+    }
+}

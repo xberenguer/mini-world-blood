@@ -1,0 +1,160 @@
+namespace projector
+
+// Offline reader for Geofabrik's sorted Nevada OSM PBF. Keep only
+// DenseNodes and Ways around the Strip and KLAS. Reuse the bounded GTFS
+// wire reader for protobuf tags, lengths and packed varints.
+// https://wiki.openstreetmap.org/wiki/PBF_Format
+fn map_delta(buf:[u8],mut cursor:u64,mut value:i64)->bool {
+    let v=rt_number(buf,mut cursor)
+    if cursor>buf.len() || v>200000000000 {return false}
+    let n=(v>>1).to_i64()
+    value+=if v&1==0 {n} else {-1-n}
+    value>= -100000000000 && value<=100000000000
+}
+
+fn map_nodes(mut nodes:std.Map<i64,MapPin>,buf:[u8])->bool {
+    let ids=rt_pick(buf,10)
+    let lat=rt_pick(buf,66)
+    let lon=rt_pick(buf,74)
+    if ids.tag==0 || lat.tag==0 || lon.tag==0 {return false}
+    let a=ids.a
+    let b=lat.a
+    let c=lon.a
+    let id=0i64
+    let y=0i64
+    let x=0i64
+    while a<ids.b {
+        if !map_delta(buf[..ids.b],mut a,mut id) || !map_delta(buf[..lat.b],mut b,mut y) ||
+            !map_delta(buf[..lon.b],mut c,mut x) || id<1 {return false}
+        if y<360200000 || y>361550000 || x< -1152470000 || x> -1150830000 {continue}
+        let pt=strip_xy(y.to_f64()*0.0000001,x.to_f64()*0.0000001)
+        // Include wide bends, shadows and roofs just outside the frame.
+        if pt.x>= -350.0 && pt.y>= -200.0 && pt.x<3650.0 && pt.y<1820.0 {
+            if nodes.len()>=2000000 {return false}
+            nodes.insert(id,pt)
+        }
+    }
+    b==lat.b && c==lon.b
+}
+
+fn map_way(mut out:Survey,nodes:std.Map<i64,MapPin>,buf:[u8],strings:[str])->bool {
+    let refs=rt_pick(buf,66)
+    if refs.tag==0 || refs.a==refs.b {return true}
+    let id=0i64
+    let p=refs.a
+    if !map_delta(buf[..refs.b],mut p,mut id) {return false}
+    let .Some(first)=nodes.lookup(id) else {return true}
+    let w=MapWay{id:rt_pick(buf,8).n}
+    let keys=rt_pick(buf,18)
+    let vals=rt_pick(buf,26)
+    let k=keys.a
+    let v=vals.a
+    while k<keys.b {
+        let key=rt_number(buf[..keys.b],mut k)
+        let val=rt_number(buf[..vals.b],mut v)
+        if k>keys.b || v>vals.b || key>=strings.len() || val>=strings.len() {return false}
+        map_tag(mut w,strings[key],strings[val])
+    }
+    if v!=vals.b {return false}
+    if w.kind==.Ignore || w.layer<0 {return true}
+    w.start=out.points.len()
+    if w.start>=4000000 || out.ways.len()>=300000 {return false}
+    out.points.push(first)
+    let initial=id
+    while p<refs.b {
+        if !map_delta(buf[..refs.b],mut p,mut id) {return false}
+        let .Some(pt)=nodes.lookup(id) else {out.points.truncate(w.start);return true}
+        if out.points.len()-w.start>=4096 {out.points.truncate(w.start);return true}
+        out.points.push(pt)
+    }
+    w.closed=id==initial
+    w.end=out.points.len()
+    if w.end-w.start>1 {out.ways.push(w)} else {out.points.truncate(w.start)}
+    true
+}
+
+fn map_block(mut out:Survey,mut nodes:std.Map<i64,MapPin>,buf:[u8])->bool {
+    // Geofabrik uses decimicrodegrees and no coordinate offsets.
+    let step=rt_pick(buf,136)
+    if (step.tag!=0 && step.n!=100) || rt_pick(buf,152).n!=0 || rt_pick(buf,160).n!=0 {return false}
+    let table=rt_pick(buf,10)
+    if table.tag==0 {return false}
+    let strings=Vec.with_capacity<str>(1024)
+    let pos=0u64
+    while pos<buf.len() {
+        let field=rt_next(buf,mut pos)
+        if field.tag==0 {return false}
+        if field.tag!=18 {continue}
+        let p=field.a
+        while p<field.b {
+            let item=rt_next(buf[..field.b],mut p)
+            if item.tag==0 {return false}
+            if item.tag==18 {
+                if !map_nodes(mut nodes,buf[item.a..item.b]) {return false}
+            } else if item.tag==26 {
+                if strings.len()==0 {
+                    let i=table.a
+                    while i<table.b {
+                        let s=rt_next(buf[..table.b],mut i)
+                        if s.tag!=10 || strings.len()>=200000 {return false}
+                        strings.push(std.text.from_utf8_slice(buf[s.a..s.b]) ?? "")
+                    }
+                }
+                if !map_way(mut out,nodes,buf[item.a..item.b],strings) {return false}
+            }
+        }
+    }
+    true
+}
+
+fn map_decode(mut out:Survey,buf:[u8])->bool {
+    let nodes=std.Map.with_capacity<i64,MapPin>(524288)
+    let p=0u64
+    let bytes=0u64
+    while p<buf.len() {
+        if p+4>buf.len() {return false}
+        let size=std.bytes.load_u32_be(buf,p).to_u64()
+        let first=p==0
+        p+=4
+        if size==0 || size>=65536 || size>buf.len()-p {return false}
+        let header=buf[p..p+size]
+        let name=rt_pick(header,10)
+        let kind=std.text.from_utf8_slice(header[name.a..name.b]) ?? ""
+        let n=rt_pick(header,24).n
+        p+=size
+        if n==0 || n>33554432 || n>buf.len()-p || kind!=(if first {"OSMHeader"} else {"OSMData"}) {return false}
+        let blob=buf[p..p+n]
+        p+=n
+        let raw=rt_pick(blob,16).n
+        let data=rt_pick(blob,26)
+        if raw==0 || raw>33554432 || data.tag==0 {return false}
+        bytes+=raw
+        if bytes>1073741824 {return false}
+        let block=try {std.compress.deflate.inflate_zlib(blob[data.a..data.b],std.compress.deflate.Options{max_out:raw,size_hint:raw})?}
+            catch {
+                std.compress.deflate.Error.Malformed | std.compress.deflate.Error.Truncated |
+                std.compress.deflate.Error.OutputTooLarge | std.compress.deflate.Error.ChecksumMismatch |
+                std.compress.deflate.Error.BlockLimit | std.compress.deflate.Error.UnsupportedDictionary=>return false
+            }
+        if block.len()!=raw {return false}
+        if first {
+            let stamp=rt_pick(block,256).n
+            if stamp>4102444800 {return false}
+            out.timestamp=stamp.to_i64()
+        }
+        else if !map_block(mut out,mut nodes,block) {return false}
+    }
+    out.ways.len()>10000
+}
+
+fn prepare_south()->i32 needs {std.sys.Fs,std.sys.Stdio} {
+    let raw=try {std.sys.Fs.read_regular_bounded_nofollow("nevada-latest.osm.pbf",268435456)?}
+        catch {std.sys.IoError {..}=>{std.sys.Stdio.eprintln("Need Geofabrik's nevada-latest.osm.pbf");return 3}}
+    let data=survey()
+    if !map_decode(mut data,raw.view_of()) {
+        std.sys.Stdio.eprintln("Unsupported or incomplete Nevada extract · ${data.points.len()} points · ${data.ways.len()} ways")
+        return 3
+    }
+    std.sys.Stdio.eprintln("OpenStreetMap · ${data.timestamp} · ${data.points.len()} points · ${data.ways.len()} ways")
+    bake_south(data)
+}

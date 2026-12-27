@@ -1,0 +1,171 @@
+namespace projector
+
+// Directional occlusion in the same coordinates as the height field.
+// Scan from the sun towards the shade. The running horizon falls by one
+// projected half-sample at each column, stepping down one row in three.
+fn map_shadows(mut f:MapField) {
+    let horizon=Vec.filled(FIELD_H.to_u64(),0i32)
+    for n in 0i32..FIELD_W {
+        let x=FIELD_W-1-n
+        for row in 0i32..FIELD_H {
+            let y=FIELD_H-1-row
+            let k=(y*FIELD_W+x).to_u64()
+            let z=(f.height[k]>>24).to_i32()
+            let from=if x%3==0 && y>0 {y-1} else {y}
+            let sun=horizon[from.to_u64()]-1
+            if sun>z {
+                let edge=if sun-z>2 {150u32} else {187}
+                f.ground[k]=twilight(ink_tone(f.ground[k],edge),0x403e64,221)
+            }
+            horizon[y.to_u64()]=std.num.max(sun,z)
+        }
+    }
+}
+
+fn roof_night(hue:u32)->u32 {
+    // The same dark ground palette as the central plate. Individual
+    // window and runway lights are added separately from this exposure.
+    let l=luma(hue)
+    let r=(hue>>16).to_i32()
+    let g=((hue>>8)&255).to_i32()
+    let b=(hue&255).to_i32()
+    if g>r && g>b {return rgb_lamp(l/14,l/5,l/4)}
+    if b>r+18 && g>r+17 {return rgb_lamp(r/9,g/3,b/2+12)}
+    rgb_lamp(4+l*l/1660+r/9,7+l*l/1850+g/10,14+l/6+b/12)
+}
+
+fn tower_day(w:MapWay,h:i32,shade:bool)->u32 {
+    let c=match w.surface {
+        .Gold=>0xe3ad59u32, .Brick=>0xc28265, .Glass=>0x73a3ab,
+        .Dark=>0x454455, .Silver=>0xb1b0b1, .Hotel=>0xe2c8ac,
+        _=>if w.kind==.Arena {0xbd815a} else if w.kind==.Garage {0xb2a4a0}
+            else if h>18 {0xe2d6cf} else {0xbea498}
+    }
+    if shade {twilight(ink_tone(c,185),0x484260,188)} else {c}
+}
+
+fn tower_neon(w:MapWay,x:i32,y:i32)->u32 {
+    if w.surface==.Gold {return 0xffbd49}
+    if w.surface==.Dark || w.surface==.Silver {return 0x94cbff}
+    if w.kind==.Arena {return 0xff4684}
+    if w.surface==.Glass {return 0x76edf7}
+    if w.surface==.Turret || (x>=2540 && x<2740 && y>=1710 && y<1860) {
+        return if w.id%2==0 {0xee465a} else {0x719fff}
+    }
+    if w.id%3==1 {0xff9d75} else {0xffdfa1}
+}
+
+fn map_column(mut day:[u32],mut night:[u32],f:MapField,data:Survey,x:i32) {
+    let filled=FIELD_H
+    for step in 0i32..FIELD_H {
+        let y=FIELD_H-1-step
+        let k=(y*FIELD_W+x).to_u64()
+        let info=f.height[k]
+        let h=(info>>24).to_i32()
+        let top=y-h
+        if top>=filled {continue}
+        let color=f.ground[k]
+        let roof=roof_night(color)
+        if h==0 {
+            let glow=f.glow[(y/2*MAP_W+x/2).to_u64()]
+            if glow!=0 {roof=plus_light(roof,glow,256)}
+        }
+        if h>0 {
+            let w=data.ways[(info&0xffffff).to_u64()]
+            let west=if x>0 {(f.height[k-1]>>24).to_i32()} else {0}
+            let east=if x+1<FIELD_W {(f.height[k+1]>>24).to_i32()} else {0}
+            let corner=west<h || east<h
+            let edge=top<filled-1 || corner
+            let neon=tower_neon(w,x,y)
+            if edge && h>=13 {roof=twilight(neon,roof,if h>=24 {252} else {164})}
+            if w.surface==.Pyramid {
+                color=f.ground[k]
+                roof=if edge {0x8d7967} else {ink_tone(color,99)}
+            } else if edge {color=tint(color,16)}
+            if top+1<filled {
+                let side=tower_day(w,h,west<east || (west==east && grain(x/17,y/10)%5==0))
+                let ambient=ink_tone(roof_night(side),179)
+                let vertical=(x+(w.id%17).to_i32())%9
+                for yy in std.num.max(0,top+1)..filled {
+                    let z=yy-top
+                    let panel=grain(x/3+(w.id%123).to_i32(),z/2)
+                    let d=side
+                    let n=ambient
+                    if w.kind==.Garage {
+                        if z%4<2 {d=ink_tone(side,138);n=0x120f1c}
+                        if x%7==0 {d=0xbca99d}
+                        if z%4==0 && x%19==1 {n=0xffcd81}
+                    } else if h>=12 {
+                        let window=z%2==0 && vertical!=0
+                        if window {
+                            d=twilight(side,if h>=27 {0x46627b} else {0x50485a},if w.surface==.Gold {205} else {147})
+                            if panel%11<6 {
+                                n=match panel%7 {
+                                    1=>0xc4eaff, 2=>0xff9e59, 3=>0xffd297,
+                                    _=>0xffedc2
+                                }
+                                n=ink_tone(n,181+(panel%75).to_u32())
+                            }
+                        }
+                        if vertical==0 {d=tint(side,16)}
+                        if (h>=20 || w.kind==.Arena) && (z==2 || (corner && vertical==0)) {n=neon}
+                        if w.kind==.Arena && z>h/2 {d=ink_tone(d,160);n=twilight(neon,ambient,94)}
+                    } else {
+                        if z>1 && (x/2)%5==1 {d=ink_tone(d,166)}
+                        if (x+y*2)%13==0 && z==h-1 {n=0xffce8a}
+                    }
+                    day[yy.to_u64()]=d
+                    night[yy.to_u64()]=n
+                }
+            }
+        }
+        if top>=0 {
+            day[top.to_u64()]=color
+            night[top.to_u64()]=roof
+        }
+        filled=top
+        if filled<=0 {break}
+    }
+}
+
+fn map_project(mut light:[u32],mut dark:[u32],f:MapField,data:Survey) {
+    let day=Vec.filled(FIELD_H.to_u64(),0u32)
+    let night=Vec.filled(FIELD_H.to_u64(),0u32)
+    for x in 0i32..FIELD_W {
+        map_column(mut day,mut night,f,data,x)
+        for y in 0i32..MAP_H {
+            let k=(y*MAP_W+x/2).to_u64()
+            let j=(2*y).to_u64()
+            let c=avg(day[j],day[j+1])
+            let n=avg(night[j],night[j+1])
+            light[k]=if x%2==0 {c} else {day_grade(avg(light[k],c))}
+            dark[k]=if x%2==0 {n} else {avg(dark[k],n)}
+        }
+    }
+}
+
+// Use the same definition of a lit material edge and the same halo
+// as the central Strip. The building and street passes already have
+// explicit lamps. Retain their excess over the local ambient exposure.
+fn map_night(light:[u32],mut dark:[u32]) {
+    let width=MAP_W.to_u64()
+    let grid=vegas_radiance()
+    for y in 0i32..MAP_H {
+        for x in 0i32..MAP_W {
+            let world=x+MAP_LEFT
+            let k=(y*MAP_W+x).to_u64()
+            let c=light[k]
+            let east=luma(light[if x+3<MAP_W {k+3} else {k}])
+            let south=luma(light[if y+3<MAP_H {k+width*3} else {k}])
+            let surface=dusk_sample(c,east,south,world,y,district_at(grid,world,y))
+            let ambient=roof_night(c)
+            let lamp=dark[k]
+            let r=(lamp>>16).to_i32()-(ambient>>16).to_i32()
+            let g=((lamp>>8)&255).to_i32()-((ambient>>8)&255).to_i32()
+            let b=(lamp&255).to_i32()-(ambient&255).to_i32()
+            let extra=rgb_lamp(r-3,g-3,b-3)
+            dark[k]=plus_light(surface,extra,if luma(extra)>55 {365} else {230})
+        }
+    }
+    bloom_field(mut dark,width,MAP_H.to_u64())
+}

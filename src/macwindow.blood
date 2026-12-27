@@ -22,6 +22,18 @@ extern service Cocoa {
     @objc("statusItemWithLength:") fn status(bar:MacObject,width:f64)->MacObject
     @objc("button") fn button(item:MacObject)->MacObject
     @objc("setToolTip:") fn tip(o:MacObject,s:MacObject)
+    @objc_class("NSMutableArray") fn mutable_array()->MacObject
+    @objc("array") fn array(c:MacObject)->MacObject
+    @objc("count") fn count(q:MacObject)->u64
+    @objc("objectAtIndex:") fn object(q:MacObject,n:u64)->MacObject
+    @objc("removeObjectAtIndex:") fn remove(q:MacObject,n:u64)
+    @objc("setTag:") fn tag(o:MacObject,code:i64)
+    @objc("tag") fn number(o:MacObject)->i64
+    @objc_class("NSMenuItem") fn item_class()->MacObject
+    @objc("separatorItem") fn separator(c:MacObject)->MacObject
+    @objc("performActionForItemAtIndex:") fn choose(menu:MacObject,index:i64)
+    @objc("addItem:") fn append(menu:MacObject,item:MacObject)
+    @objc("initWithBytes:length:encoding:") fn string_bytes(o:MacObject,@ptr data:[u8],size:u64,encoding:u64)->Option<MacObject>
     @objc_class("NSMenu") fn menu_type()->MacObject
     @objc("addItemWithTitle:action:keyEquivalent:") fn add(menu:MacObject,title:MacObject,action:u64,key:MacObject)->MacObject
     @objc("setTarget:") fn target(item:MacObject,app:MacObject)
@@ -110,20 +122,6 @@ fn mac_resources()->bool needs {Cocoa} {
     Cocoa.folder(Cocoa.path(dir))==0
 }
 
-// Accessory windows have no Dock icon. Give them a visible quit action
-// for this session without installing a login item, agent or shortcut.
-fn mac_status(app:MacObject) needs {Cocoa} {
-    let item=Cocoa.status(Cocoa.status_bar(Cocoa.bar()), -1.0)
-    let button=Cocoa.button(item)
-    Cocoa.title(button,mac_text(c"LV"))
-    Cocoa.tip(button,mac_text(c"Mini World — Las Vegas"))
-    let menu=Cocoa.new(Cocoa.menu_type())
-    defer Cocoa.release(menu)
-    let quit=Cocoa.add(menu,mac_text(c"Quit Mini World"),Cocoa.selector(c"terminate:"),mac_text(c"q"))
-    Cocoa.target(quit,app)
-    Cocoa.menu(item,menu)
-}
-
 // Invert resizeAspect, including the empty bars on either axis and
 // the change of origin between AppKit points and projector pixels.
 fn mac_pointer(size:MacRect,point:MacPair)->MacPair {
@@ -133,7 +131,7 @@ fn mac_pointer(size:MacRect,point:MacPair)->MacPair {
 }
 
 struct MacInput {
-    pan:Pan=Pan{},start:MacPair=MacPair{},hours:i32=0,quit:bool=false
+    pan:Pan=Pan{},start:MacPair=MacPair{},hours:i32=0,quit:bool=false,choice:i64=10,start_ms:i64=0
 }
 
 fn mac_event(mut input:MacInput,w:MacObject,e:MacObject,ready:bool) ->bool needs {Cocoa,MacImage} {
@@ -186,7 +184,7 @@ fn mac_present(layer:MacObject,rgb:u64,pix:[u32],scale:f64)->bool needs {Cocoa,M
 }
 
 fn mac_window(day:[u32],night:[u32],kind:MacMode)->i32 needs {Cocoa,MacImage,std.sys.Fs,std.sys.Stdio} {
-    let desktop=kind==.Desktop
+    let desktop=kind==.Desktop || kind==.Tour
     let pool=Cocoa.new(Cocoa.pool())
     defer Cocoa.drain(pool)
     let app=Cocoa.shared(Cocoa.app())
@@ -217,7 +215,6 @@ fn mac_window(day:[u32],night:[u32],kind:MacMode)->i32 needs {Cocoa,MacImage,std
         Cocoa.can_hide(w,0)
         Cocoa.place(w,area,1)
         if Cocoa.ignores(w)==0 || Cocoa.level(w)!=level || level>=Cocoa.window_level(18).to_i64() {return 2}
-        mac_status(app)
         std.sys.Stdio.eprintln("Desktop · level ${level} below icons · click-through")
     } else {
         Cocoa.minimum(w,MacPair{x:320.0,y:208.0})
@@ -236,8 +233,9 @@ fn mac_window(day:[u32],night:[u32],kind:MacMode)->i32 needs {Cocoa,MacImage,std
 // The window owns no simulated objects. It passes the same clock, room
 // history, pan, optional timetable and projection cache into draw_view.
 fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],kind:MacMode)->i32 needs {Cocoa,MacImage,std.sys.Fs,std.sys.Stdio} {
-    let desktop=kind==.Desktop
+    let desktop=kind==.Desktop || kind==.Tour
     let check=kind==.Check
+    if check && !mac_menu_check(app) {return 4}
     // Use the display's color space for presentation only. This avoids
     // a full color conversion on the CPU for every new CALayer image.
     let profile=MacImage.profile(MacImage.display())
@@ -262,7 +260,16 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],kind
     let live=Observations{}
     let tiles=0u64
     let level= -1i32
+    let south=if ready {south_load()} else {no_extension()}
     let input=MacInput{}
+    input.pan.extended=south.current.len()==CROP_SIZE
+    let menu:Option<MacMenu>=if desktop {.Some(mac_status(app,input.pan.extended))} else {.None}
+    if kind==.Tour && input.pan.extended {
+        input.choice=13
+        input.start_ms=(MacImage.clock(4)/1000000).to_i64()
+    }
+    let last_minute= -1i64
+    let last_choice=0i64
     let hours=0i32
     let next=0u64
     let frames=0u64
@@ -286,6 +293,9 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],kind
                 if desktop || !mac_event(mut input,w,event,ready) {Cocoa.send(app,event)}
                 Cocoa.update(app)
             }
+            if menu is .Some(m) {
+                mac_commands(mut input,m,(MacImage.clock(4)/1000000).to_i64())
+            }
             let asleep=Cocoa.mini(w)!=0 || Cocoa.hidden(app)!=0
             if !asleep && Cocoa.visible(w)==0 {break}
             let tick=MacImage.clock(4)
@@ -307,7 +317,8 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],kind
                 }
             }
         }
-        tick_pan(mut input.pan,(tick/1000000).to_i64())
+        if input.choice==13 {input.pan=mac_tour((tick/1000000).to_i64()-input.start_ms)}
+        else {tick_pan(mut input.pan,(tick/1000000).to_i64())}
         if input.hours!=hours {
             hours=input.hours
             coaches=CoachView{}
@@ -316,13 +327,18 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],kind
         }
         let now=city_moment((MacImage.clock(0)/1000000).to_i64(),hours)
         let t=vegas_date(now)
+        if now/60000!=last_minute || input.choice!=last_choice {
+            if menu is .Some(m) {mac_clock_label(m,t,hours,input.choice)}
+            last_minute=now/60000
+            last_choice=input.choice
+        }
         if level!=t.sunlight {
             if ready {let _=refresh_margins(mut wings,margins,dark,level,t.sunlight)}
             level=t.sunlight
             expose_sky(mut base,day,night,level)
         }
         advance_rooms(mut rooms,mut memory,now)
-        let _=draw_view(mut frame,mut view,base,day,wings,now,t,Conditions{},rtc,input.pan,rooms.stays[..rooms.size],live,mut coaches,mut pix,mut prev,mut tiles,mut snapshot)
+        let _=draw_view(mut frame,mut view,base,day,wings,mut south,now,t,Conditions{},rtc,input.pan,rooms.stays[..rooms.size],live,mut coaches,mut pix,mut prev,mut tiles,mut snapshot)
         let size=Cocoa.backing(w,Cocoa.bounds(Cocoa.view(w)))
         let changed=size.w!=last.w || size.h!=last.h
         if changed {
