@@ -72,6 +72,12 @@ Late aircraft observations no longer pull a fading flight forward. A short delay
 
 The combined code passed 327 Linux tests and 318 portable tests. Four fixed images and two 56-frame window runs passed with the updated walker positions. The Apple silicon host compiled to ARM64 objects. The airport integration below includes these changes on both hosts.
 
+### North Strip and Downtown
+
+The [optional extension](docs/NORTH.md) adds 8,208,384 source samples. Both hosts can pan from KLAS through the original Strip to the STRAT and Downtown. The older southern map keeps its original file format. The baker recognizes mapped roof and wall colors. A further 500 satellite radiance samples guide the night exposure. [Forty routes](docs/NORTHWALK.md) bring visitors to sidewalks, crossings, photo stops, Container Park and the hourly Fremont shows.
+
+The test build based on `853d482` passed 503 native Mac, 498 ARM64 Linux and 482 portable tests. Five Mac tests were skipped on Linux. Both native hosts built identical northern caches and matched 11 northern images, 36 scalar comparisons, 36 forced redraws and all 14 tour redraws. The moving northern segment averaged 6.194 ms on the Mac and 6.780 ms on Debian. Two Mac launches reached four backing sizes, with three submission gaps over 25 ms across 192 updates. Sway also restored the negative camera after restart on the previous display integration. Next, check northbound traffic against the surveyed crossings and refine the downtown hotel silhouettes.
+
 ### North Strip pedestrians
 
 Ten short routes around Wynn, Encore, Fashion Show, Treasure Island, Palazzo and the Venetian add up to 28 walking slots. Guests keep the same small glyph, pause, walk in groups and return to their rooms. The two new decks follow the road occlusion masks. Occupancy is simulated.

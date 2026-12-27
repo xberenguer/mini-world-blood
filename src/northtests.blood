@@ -1,0 +1,222 @@
+namespace projector
+
+test "North travel returns to the exact center after taps or a grabbed glide" {
+    let p=north_pan(0,0)
+    for i in 0i64..5 {
+        gesture_event(mut p,message(1,42,70),i*500)
+        gesture_event(mut p,message(3,0,0),i*500)
+        tick_pan(mut p,i*500+320)
+    }
+    assert p.x== -1600 && p.y== -1120
+    for i in 5i64..10 {
+        gesture_event(mut p,message(1,2460,1590),i*500)
+        gesture_event(mut p,message(3,0,0),i*500)
+        tick_pan(mut p,i*500+320)
+    }
+    assert p.x==0 && p.y==0 && !p.held
+    // Two taps within one frame accumulate. A new drag grabs the
+    // visible midpoint, never the pending destination.
+    for i in 0i32..2 {
+        gesture_event(mut p,message(1,42,70),5000)
+        gesture_event(mut p,message(3,0,0),5000)
+    }
+    tick_pan(mut p,5160)
+    assert p.x== -320 && p.y== -224
+    gesture_event(mut p,message(1,42,70),5160)
+    gesture_event(mut p,message(2,1414,3104),5161)
+    assert p.x==PAN_WEST && p.y==PAN_NORTH
+    gesture_event(mut p,message(3,-320,-224),5162)
+    assert p.x==0 && p.y==0 && p.tx==0 && p.ty==0 && !p.held
+    gesture_event(mut p,message(1,42,70),5500)
+    gesture_event(mut p,message(3,8000,8000),5501)
+    assert p.x==PAN_WEST && p.y==PAN_NORTH
+    gesture_event(mut p,message(1,42,70),5502)
+    gesture_event(mut p,message(3,-8000,-8000),5503)
+    assert p.x==PAN_EAST && p.y==PAN_SOUTH
+    let old=south_pan(-900,-801)
+    assert !old.north && old.x== -198 && old.y==0
+}
+
+test "North checkpoints preserve both older reader positions and ignore fallback samples" {
+    let a=blank_ledger()
+    a.epoch=1798358400000
+    for p in [north_pan(-1541,-3211),north_pan(3200,-331),north_pan(PAN_WEST,PAN_SOUTH),
+            north_pan(PAN_WEST,PAN_NORTH),north_pan(-1,-1)] {
+        remember_pan(mut a,p)
+        assert valid_ledger(a) && a.north_pan is .Some(_)
+        let wire=std.json.encode(a)
+        let original=camera_legacy(wire)
+        assert valid_ledger(original) && original.pan_x==camera_x(p.x) && original.pan_y==0
+        a=camera_decode(wire)
+        let legacy=restored_camera(a,false,true)
+        let south=restored_camera(a,true,false)
+        assert !legacy.extended && !legacy.north && !south.north
+        assert legacy.x==camera_x(p.x) && legacy.y==0
+        assert south.x==std.num.max(-198,p.x) && south.y==std.num.max(0,p.y)
+        remember_pan(mut a,legacy)
+        remember_pan(mut a,south)
+        let restored=restored_camera(a,true,true)
+        assert restored.north && restored.extended && restored.x==p.x && restored.y==p.y
+        assert restored.tx==p.x && restored.ty==p.y && !restored.held
+    }
+    remember_pan(mut a,south_pan(300,502))
+    assert a.north_pan is .None && valid_ledger(a)
+    a.north_pan=.Some(StoredPan{x:300,y: -1})
+    assert !valid_ledger(a)
+    a.north_pan=.Some(StoredPan{x:300,y:502})
+    assert !valid_ledger(a)
+    a.north_pan=.Some(StoredPan{x:PAN_WEST-1,y:PAN_NORTH})
+    assert !valid_ledger(a)
+    a.north_pan=.Some(StoredPan{x:PAN_EAST,y:PAN_NORTH-1})
+    assert !valid_ledger(a)
+}
+
+test "North survey checks both joins, buildings and every district independently" {
+    let c=NorthCoverage{}
+    let street=MapWay{kind:.Road}
+    north_feature(mut c,street,[MapPin{x:340.0,y: -1.0},MapPin{x:340.0,y:0.0}])
+    north_feature(mut c,street,[MapPin{x: -100.0,y:180.0},MapPin{x: -99.0,y:180.0}])
+    assert c.north_join && c.west_join && !north_covered(c)
+    for y in 0i32..32 {
+        for x in 0i32..64 {
+            north_point(mut c,MapPin{x:(NORTH_LEFT+66*x).to_f64(),y:(NORTH_TOP+52*y).to_f64()})
+        }
+    }
+    for y in 0i32..24 {
+        for x in 0i32..16 {
+            north_point(mut c,MapPin{x:(NORTH_LEFT+48*x).to_f64(),y:(64*y).to_f64()})
+        }
+    }
+    for value in c.bins {assert std.u64.popcount(value)==64}
+    assert !north_covered(c)
+    c.fremont=20
+    c.strat=4
+    assert north_covered(c)
+    for i in 0u64..38 {
+        let part=c.bins[i]
+        c.bins[i]=1
+        assert !north_covered(c)
+        c.bins[i]=part
+    }
+    c.west_join=false
+    assert !north_covered(c)
+}
+
+test "North cache rejects unsupported encodings even at a valid byte count" {
+    assert !north_valid(b"") && !north_valid(b"MWLN")
+    let bytes=Vec.filled(NORTH_FILE,0u8)
+    let header=[0x4e4c574du32,1,4224,1664,768,1536,1798320081,0]
+    for i in 0u64..8 {std.bytes.store_u32_le_slice(mut bytes,i*4,header[i])}
+    let crc=std.hash.crc32c(bytes[..NORTH_FILE-4])
+    std.bytes.store_u32_le_slice(mut bytes,NORTH_FILE-4,crc)
+    assert north_valid(bytes) && !north_valid(bytes[..NORTH_FILE-1])
+    for i in 0u64..8 {
+        std.bytes.store_u32_le_slice(mut bytes,i*4,0xffffffff)
+        assert !north_header(bytes)
+        std.bytes.store_u32_le_slice(mut bytes,i*4,header[i])
+    }
+    bytes[32]=1
+    assert !north_valid(bytes)
+    bytes[NORTH_FILE-5]=255
+    let updated=std.hash.crc32c(bytes[..NORTH_FILE-4])
+    std.bytes.store_u32_le_slice(mut bytes,NORTH_FILE-4,updated)
+    assert !north_valid(bytes)
+}
+
+test "North signed crop agrees with an independent sampler at joins, limits and return visits" {
+    let frame=Vec.filled(1280*832,0xfeeabdu32)
+    let wings=Vec.filled(199*832,0x344763u32)
+    let view=Vec.filled(1280*832,0u32)
+    let map=South{light:Vec.filled(SOUTH_SIZE,0x78aa22u32),dark:Vec.filled(SOUTH_SIZE,0x172013u32),
+        current:Vec.filled(CROP_SIZE,0u32)}
+    assert !north_ready(map)
+    assert !far_available(north_pan(12,-1664),map)
+    assert far_available(south_pan(2760,0),map)
+    for i in 0u64..frame.len() {frame[i]=((i*12717)&0xffffff).to_u32()}
+    for i in 0u64..wings.len() {wings[i]=((i*5549)&0xffffff).to_u32()}
+    let n=North{light:Vec.filled(NORTH_SIZE,0u32),dark:Vec.filled(NORTH_SIZE,0u32)}
+    for i in 0u64..NORTH_SIZE {
+        n.light[i]=((i*8053)&0xffffff).to_u32()
+        n.dark[i]=((i*8189+23)&0xffffff).to_u32()
+    }
+    map.north=.Some(n)
+    assert north_ready(map)
+    assert !far_available(north_pan(2759,-1663),map)
+    assert far_available(north_pan(2760,-1663),map)
+    assert far_available(north_pan(PAN_WEST,-1664),map)
+    let count=0i32
+    for p in [north_pan(PAN_WEST,PAN_NORTH),north_pan(PAN_WEST+1,PAN_NORTH+1),
+        north_pan(PAN_EAST,PAN_NORTH),north_pan(PAN_EAST-1,PAN_NORTH+1),
+        north_pan(-126,-1664),north_pan(-126,-1663),north_pan(-125,-1663),
+        north_pan(-1,-1),north_pan(0,-1),north_pan(1,-1),north_pan(-199,-1),
+        north_pan(-199,0),north_pan(-199,1),north_pan(-199,1),
+        north_pan(2759,-1663),north_pan(2760,-1663),north_pan(PAN_EAST,-1),
+        north_pan(PAN_WEST,PAN_SOUTH),north_pan(PAN_WEST+1,PAN_SOUTH-1),
+        north_pan(3438,986),north_pan(-1541,-3211),north_pan(-1541,-3211)] {
+        let light=if count<3 {0i32} else if count<14 {65536} else {36971}
+        frame[0]=frame[0]^0xffff77
+        wings[0]=wings[0]^0x77ffff
+        if far_available(p,map) {world_view(mut view,[],[],mut map,p,light)}
+        else {world_view(mut view,frame,wings,mut map,p,light)}
+        assert survey_matches(view,frame,wings,map,p,light)
+        count+=1
+    }
+}
+
+test "North camera and dial both release on window focus loss" {
+    let input=mac_input()
+    let city=window_city()
+    city.pan=north_pan(-731,-1825)
+    assert mac_key(mut input,124,true,false,0)
+    mac_pulse(mut input,250)
+    assert mac_mouse(mut input,1,18.0,18.0)
+    assert mac_mouse(mut input,6,149.0,217.0)
+    let real=1798401600000i64
+    window_controls(mut city,real,250,input.keys.events[..input.keys.count],input.pointer.events[..input.pointer.count])
+    assert city.pan.held && city.pan.x== -862 && city.pan.y== -2024
+    mac_clear(mut input)
+    mac_blur(mut input)
+    window_controls(mut city,real+10,260,input.keys.events[..input.keys.count],input.pointer.events[..input.pointer.count])
+    assert !city.pan.held && city.pan.x== -862 && city.pan.y== -2024
+    assert !city.dial.running && city.dial.direction==0 && !input.captured && input.active==0
+}
+
+test "North presets fall back to validated travel when an extension is unavailable" {
+    let city=window_city()
+    let frame=Vec.filled(1280*832,0x202735u32)
+    let now=1798401600000i64
+    city.pan=north_pan(-1540,-3212)
+    assert window_start(mut city,frame,frame,frame,frame,now,0,[],[])
+    assert !city.pan.extended && !city.pan.north && city.pan.x== -198 && city.pan.y==0
+    city.cache.south.current=Vec.filled(CROP_SIZE,0u32)
+    city.pan=north_pan(-1540,-3212)
+    assert window_start(mut city,frame,frame,frame,frame,now,1,[],[])
+    assert city.pan.extended && !city.pan.north && city.pan.x== -198 && city.pan.y==0
+    city.pan=north_pan(3438,-1130)
+    assert window_start(mut city,frame,frame,frame,frame,now,2,[],[])
+    assert city.pan.extended && !city.pan.north && city.pan.x==3438 && city.pan.y==0
+    city.pan=north_pan(-1540,-3212)
+    assert window_start(mut city,frame,frame,[],[],now,3,[],[])
+    assert !city.pan.extended && !city.pan.north && city.pan.x==0 && city.pan.y==0
+}
+
+test "Continuous north and west holds release without drifting into the southern limits" {
+    let pan=north_pan(0,0)
+    gesture_event(mut pan,message(1,20,10),1000)
+    tick_pan(mut pan,2000)
+    assert pan.scrolling && pan.x< -198 && pan.y<0 && pan.x==pan.y
+    tick_pan(mut pan,5500)
+    assert pan.x==PAN_WEST && pan.y>PAN_NORTH
+    tick_pan(mut pan,9500)
+    gesture_event(mut pan,message(3,0,0),9500)
+    tick_pan(mut pan,20000)
+    assert !pan.held && pan.x==PAN_WEST && pan.y==PAN_NORTH
+    gesture_event(mut pan,message(1,2450,1550),20500)
+    gesture_event(mut pan,message(3,0,0),20568)
+    tick_pan(mut pan,21000)
+    assert pan.x==PAN_WEST+320 && pan.y==PAN_NORTH+224
+    let short=south_pan(0,0)
+    gesture_event(mut short,message(1,20,10),1000)
+    tick_pan(mut short,9500)
+    assert short.x== -198 && short.y==0 && !short.north
+}
