@@ -1,0 +1,143 @@
+namespace projector
+
+// Local minutes after midnight, from the dated Allegiant Stadium and NRL
+// listings in docs/LANDMARKS.md. Only the seven entries with a paid
+// attendance have official NFL durations. Other durations and missing
+// (zero) opening times are simulated.
+@derive(Copy)
+struct StadiumSlot {
+    start:i32=0, lots:i32=0, doors:i32=0, minutes:i32=0,
+    concert:bool=false, triple:bool=false, paid:i32=0
+}
+
+priv fn stadium_slot(date:i32)->StadiumSlot {
+    match date {
+        20260913=>StadiumSlot{start:805,lots:540,doors:685,minutes:183,paid:62541},
+        20261004=>StadiumSlot{start:805,lots:540,doors:685,minutes:199,paid:62593},
+        20261018=>StadiumSlot{start:805,lots:540,doors:685,minutes:187,paid:62618},
+        20261025=>StadiumSlot{start:805,lots:540,doors:685,minutes:190,paid:62550},
+        20261115=>StadiumSlot{start:785,lots:540,doors:665,minutes:172,paid:62624},
+        20261213=>StadiumSlot{start:785,lots:540,doors:665,minutes:185,paid:62411},
+        20261220=>StadiumSlot{start:805,lots:540,doors:685,minutes:181,paid:62553},
+        // The median of the seven completed home games above.
+        20261227=>StadiumSlot{start:785,lots:540,doors:665,minutes:185},
+        20261231=>StadiumSlot{start:765,lots:510,doors:675,minutes:220},
+        20270125=>StadiumSlot{start:990,lots:600,doors:810,minutes:235},
+        20270227=>StadiumSlot{start:960,minutes:375,triple:true},
+        20270521=>StadiumSlot{start:1110,minutes:210,concert:true},
+        20271009=>StadiumSlot{start:1170,minutes:210,concert:true},
+        _=>StadiumSlot{}
+    }
+}
+
+@derive(Copy,Eq)
+struct StadiumState {
+    entry:i32=0, exit:i32=0, gates:i32=0, field:i32=0, concert:bool=false
+}
+
+// All stops are in minutes relative to kickoff or the estimated finish.
+// A zero-width plateau gives a single peak with smooth shoulders.
+priv fn stadium_pulse(age:i32,a:i32,b:i32,c:i32,d:i32)->i32 {
+    if age<a*60000 || age>=d*60000 {return 0}
+    if age<b*60000 {return lamp_fade(age-a*60000,(b-a)*60000)}
+    lamp_fade(d*60000-age,(d-c)*60000)
+}
+
+// The slot belongs to the local date of the start, including for cars
+// leaving a late show. Age and finish are milliseconds relative to the
+// start and end. Lots and doors are signed minutes relative to the start.
+@derive(Copy)
+struct StadiumWindow {
+    slot:StadiumSlot=StadiumSlot{}, date:i32=0, age:i32=0, finish:i32=0,
+    lots:i32=0, doors:i32=0
+}
+
+fn stadium_window(ms:i64,t:VegasTime)->StadiumWindow {
+    let carry=t.hour<3
+    let day=if carry {vegas_date(ms-43200000)} else {t}
+    let date=day.year*10000+day.month*100+day.day
+    let slot=stadium_slot(date)
+    if slot.start==0 {return StadiumWindow{}}
+    let lots=if slot.lots>0 {slot.lots-slot.start} else {-180}
+    let doors=if slot.doors>0 {slot.doors-slot.start} else {-90}
+    let minute=t.hour*60+t.minute+if carry {1440+day.offset-t.offset} else {0}
+    let age=(minute-slot.start)*60000+t.second*1000+(ms%1000).to_i32()
+    let finish=age-slot.minutes*60000
+    if age<(lots-30)*60000 || finish>=145*60000 {return StadiumWindow{}}
+    StadiumWindow{slot:slot,date:date,age:age,finish:finish,lots:lots,doors:doors}
+}
+
+// Keep the fixture visible to admissions over the full replay horizon.
+// Tail tickets use their own entry times, even after the last lights fade.
+fn stadium_admission(ms:i64,t:VegasTime)->StadiumWindow {
+    let game=stadium_window(ms,t)
+    if game.slot.start!=0 {return game}
+    let before=ms-SOUTH_EVENT_TAIL.to_i64()
+    let prior=stadium_window(before,vegas_date(before))
+    if prior.slot.start!=0 {
+        prior.age+=SOUTH_EVENT_TAIL
+        prior.finish+=SOUTH_EVENT_TAIL
+    }
+    prior
+}
+
+priv fn stadium_state(ms:i64,t:VegasTime)->StadiumState {
+    stadium_flow(stadium_window(ms,t))
+}
+
+fn stadium_flow(w:StadiumWindow)->StadiumState {
+    let slot=w.slot
+    if slot.start==0 {return StadiumState{}}
+    let age=w.age
+    let finish=w.finish
+    let doors=w.doors
+    let lots=w.lots
+    let early=stadium_pulse(age,lots-30,lots+20,lots+20,doors+20)
+    let main=stadium_pulse(age,doors-60,-60,-60,25)
+    let entry=main+(256-main)*early/512
+    let rush=stadium_pulse(finish,-20,22,22,110)
+    let late=stadium_pulse(finish,32,80,80,145)/4
+    let exit=std.num.max(rush,late)
+    // Paid attendance scales only the historical replays. Listings
+    // without counts use the full normalized curve.
+    if slot.paid>0 {
+        let paid=std.num.min(slot.paid,65000)
+        entry=(entry*paid+32500)/65000
+        exit=(exit*paid+32500)/65000
+    }
+    if slot.triple {
+        // Also allow smaller changes of spectators for the second
+        // and third rugby starts at 18:15 and 20:30 Pacific.
+        for gap in [135i32,270] {
+            let next=age-gap*60000
+            entry=std.num.max(entry,stadium_pulse(next,-95,-50,-50,10)/4)
+            exit=std.num.max(exit,stadium_pulse(next,-45,-15,-15,35)/8)
+        }
+    }
+    StadiumState{entry:entry,exit:exit,concert:slot.concert,
+        gates:stadium_pulse(age,doors-35,doors,slot.minutes+45,slot.minutes+100),
+        field:stadium_pulse(age,-50,-10,slot.minutes+12,slot.minutes+45)}
+}
+
+// Regional traffic uses two independent 0..256 demand pulses. Pass the
+// selected Unix time, even when motion has its own rate or is paused.
+fn stadium_pressure(ms:i64)->(i32,i32) {
+    let state=stadium_state(ms,vegas_date(ms))
+    (state.entry,state.exit)
+}
+
+// Russell at the southwest edge of the site takes the strongest pulse.
+// These are admission probabilities per 10,000 candidate tickets, not
+// measured flows. The terminal approaches and continuous I-15 stay clear.
+fn stadium_surge(id:i32,enter:i32,leave:i32)->i32 {
+    if enter==0 && leave==0 {return 0}
+    let towards=id==SOUTH_RUSSELL_WB || id==SOUTH_TROP_EAST_WB ||
+        id==SOUTH_TROP_WEST_WB || id==SOUTH_SINATRA_SB || id==SOUTH_STRIP_SB
+    let major=if towards {enter} else {leave}
+    let minor=if towards {leave} else {enter}
+    if id==SOUTH_RUSSELL_WB || id==SOUTH_RUSSELL_EB {return (major*4050+minor*1440)/256}
+    if id==SOUTH_SINATRA_SB || id==SOUTH_SINATRA_NB {return (major*2180+minor*760)/256}
+    if id>=SOUTH_TROP_WEST_EB && id<=SOUTH_TROP_EAST_WB {return (major*1710+minor*535)/256}
+    if id==SOUTH_STRIP_NB || id==SOUTH_STRIP_SB {return (major*1210+minor*390)/256}
+    0
+}
