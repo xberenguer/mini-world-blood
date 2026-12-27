@@ -31,7 +31,7 @@ Save the original [Las Vegas City 1 desktop wallpaper](https://themini.world/wal
 
 Open `proof.ppm` to check a frame without starting a window or desktop layer. Keep the source image, prepared PNGs, optional timetable and output files local.
 
-For the southern resorts, Allegiant Stadium and airport, follow [the optional map instructions](MAP.md). The extra coverage is drawn locally from OpenStreetMap data. Both platforms can pan in two dimensions when it is present. The [airport model](docs/AIRPORT.md) follows aircraft through landing, taxi, parking and takeoff.
+For the southern resorts, Allegiant Stadium and airport, follow [the optional map instructions](MAP.md). The extra coverage is drawn locally from OpenStreetMap data. Both platforms can pan in two dimensions when it is present. The [Luxor beam and stadium lights](docs/LANDMARKS.md) follow sunset and dated fixtures. On game days, [lots and pickup areas](docs/STADIUMLOTS.md) fill and empty around Allegiant. The [airport model](docs/AIRPORT.md) follows aircraft through landing, taxi, parking and takeoff.
 
 Run `./projector --city-weather` on either platform to add [live observations](DATA.md#live-inputs) to the city. Flight data from [adsb.fi](https://adsb.fi/) is for personal, noncommercial use. In the airport view, **cyan tails** identify reported aircraft. **Amber tails** identify simulated aircraft. Parked aircraft and service carts follow a model even when reports are on. A nearby report takes priority. Only the offline city and time previews use the simulated runway traffic.
 
@@ -59,7 +59,7 @@ Run `python3 tools/vegas_check.py` with Blood on your path to test the shared re
 
 - On either system, run `./projector --show-proof` and `./projector --nye-proof` separately. Each overwrites `proof.ppm`. Compare it before the next run. For a direct comparison, use identical `strip.png` and `margins.png` on both systems and omit `deuce.json`. Native JPEG decoding and resampling can produce different input pixels.
 - On macOS, run `./projector --window-check` twice to exercise startup, animation, three resizes and clean exit. Each run requires 96 updates, changing frame pixels and at least four distinct backing sizes.
-- With the extended map, run `./projector --event-check` for a Rio arrival, after-midnight lounge departure, pregame rush, postgame exit and quiet evening. Inspect the five local `event-*.ppm` files.
+- With the extended map, run `./projector --event-check` for a Rio arrival, after-midnight lounge departure, pregame rush, postgame exit and quiet evening. Inspect the five local `event-*.ppm` files and six `stadium-*.ppm` frames covering game day, a concert and a quiet evening.
 - Run `./projector --frame-check` to compare the Strip at fixed times. With the extended map, `./projector --tour-check` also measures moving and stationary views, then checks each final frame against a full redraw. See [timing notes](docs/PERFORMANCE.md).
 - With the north extension, `./projector --north-check` verifies the map, redraws the show and exports eleven local views. The tour check then covers 14 scenes.
 - See [data and checks](DATA.md) for offline diagnostics and the optional Deuce timetable.

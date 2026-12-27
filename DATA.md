@@ -45,7 +45,7 @@ Run `./projector --data-check` once with an internet connection and a current ti
 
 ## Event checks
 
-With the extended map, `--event-check` writes five 2560 × 1664 frames and prints the number of local cars with and without the arena demand at the same instant. The counts exclude I-15 so they are comparable with or without the optional freeway survey. All times are Pacific. No timetable, saved history, input feed or active display is required.
+With the extended map, `--event-check` writes eleven 2560 × 1664 frames and prints the number of local cars with and without the arena demand at the same instant. The counts exclude I-15 so they are comparable with or without the optional freeway survey. All times are Pacific. No timetable, saved history, input feed or active display is required.
 
 | File | Date and time | What to inspect |
 | --- | --- | --- |
@@ -54,6 +54,14 @@ With the extended map, `--event-check` writes five 2560 × 1664 frames and print
 | `event-arrival.ppm` | January 2 at 18:15 | Arena access, road buildup and cab arrivals |
 | `event-exit.ppm` | January 2 at 21:55 | Return walks, pickup traffic and exit queues |
 | `event-quiet.ppm` | January 3 at 18:15 | No extra demand from either venue |
+| `stadium-arrival.ppm` | December 27, 2026 at 12:03 | Inbound traffic, pregame stands and growing crowds |
+| `stadium-kickoff.ppm` | December 27 at 13:05 | Full rows, bright roof and gates |
+| `stadium-exit.ppm` | December 27 at 16:32 | Return walks and peak outbound pressure |
+| `stadium-cleared.ppm` | December 27 at 17:10 | Empty event markers with lingering road demand |
+| `stadium-concert.ppm` | October 9, 2027 at 21:10 | Concert wash over the roof, evening beam and parked cars |
+| `stadium-quiet.ppm` | October 10 at 21:10 | Same clock without concert lights or arrivals |
+
+The stadium log reports the number of terrain samples touched by [parking, pickups, coaches and pedestrians](docs/STADIUMLOTS.md). One marker can represent many visitors. Arrival and departure pressure run from zero to 256. The [calendar](docs/LANDMARKS.md) distinguishes actual game durations and attendance from estimates.
 
 ## Offline checks
 

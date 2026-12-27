@@ -1,0 +1,99 @@
+namespace projector
+
+// Local reporting describes about eight hours after sunset. Work in
+// elapsed time from that sunset across midnight and the two clock changes.
+// The low-level edge lights have their own twilight control.
+priv fn luxor_beam(ms:i64,t:VegasTime)->i32 {
+    let minute=t.hour*60+t.minute
+    let elapsed=minute-t.sunset
+    if t.hour<6 {
+        let yesterday=vegas_date(ms-43200000)
+        elapsed=minute+1440-yesterday.sunset+yesterday.offset-t.offset
+    }
+    if elapsed<0 || elapsed>=480 {return 0}
+    let age=(elapsed*60+t.second)*1000+(ms%1000).to_i32()
+    lamp_fade(std.num.min(age,28800000-age),120000)
+}
+
+priv fn luxor_beacon(mut view:[u32],pan:Pan,ms:i64,t:VegasTime) {
+    let power=luxor_beam(ms,t)
+    if power==0 {return}
+    // Half-sample centre at (1312.5, 941). Only the haze nearest
+    // the lamp is visible from the map. It fades before the tram.
+    let cx=2625-pan.x
+    let cy=1882-pan.y
+    for y in std.num.max(0,(cy-64)/2)..std.num.min(832,(cy+16)/2+1) {
+        let h=cy-2*y
+        if h>64 || h< -16 {continue}
+        let length=std.num.clamp(64-h,0,64)
+        let haze=length*length*power/(64*64)
+        for x in std.num.max(0,(cx-14)/2)..std.num.min(1280,(cx+14)/2+1) {
+            let d=2*x-cx
+            let q=d*d
+            let rr=q+h*h
+            let spot=if rr<196 {(196-rr)*power/(196+5*rr)} else {0}
+            let line=if h>=0 && q<196 {haze*7*(196-q)/(196*(6+q+h*h/96))} else {0}
+            if line+spot==0 {continue}
+            let i=(y*1280+x).to_u64()
+            // Keep the hotel drive legible through the upper haze.
+            let scattered=twilight(0xdfecff,view[i],std.num.min(256,line).to_u32())
+            view[i]=plus_light(scattered,0xc9eaff,spot)
+        }
+    }
+}
+
+// Distance down each glass plane in tenths of a source sample. Rows
+// slope towards the middle ridge. The narrow rear facets sit above
+// the inclined braces as seen from this nearly overhead camera.
+priv fn luxor_panel(x:i32,y:i32,sky:SkyBands,led:i32)->u32 {
+    let u=2*x-2625
+    let v=10*(y-941)
+    let side=std.i32.abs(u)
+    let slope=v-3*side
+    let back=slope<0
+    let depth=std.num.clamp(v+(7*side)/2,0,640)
+    let row=depth*30/640
+    let col=(x+row/3)/3
+    let panel=grain(col,row)
+    let seam=if depth%43<7 {14i32} else {0}
+    let stripe=std.i32.abs(2*depth-650+u*2)
+    let reflection=std.num.max(0,240-stripe)*std.num.max(0,240-stripe)/1700
+    let variation=reflection+panel%10-5-seam
+    let day=tint(if u<0 {0x253149u32} else {0x495e75},variation)
+    let night=tint(if u<0 {0x08101eu32} else {0x111b2f},variation/3)
+    if back {
+        day=if u<0 {0x151b2cu32} else {0x29465b}
+        night=0x070b18
+    } else if panel%19==0 && row>4 && depth%21>8 {
+        night=if panel%2==0 {0x987557u32} else {0x6986a4}
+    }
+    // The apparent middle ridge moves one sample to the left as it
+    // approaches the front corner. All four ridges meet at the beam.
+    let centre=std.i32.abs(5*u+v/80)
+    let d=std.num.min(centre,std.i32.abs(slope))
+    let trim=std.num.max(0,224-d*15)
+    if trim>0 {day=twilight(0x9aafc3,day,(trim/2).to_u32())}
+    let glass=sun_pixel(day,night,sky)
+    if led==0 || d>=47 {return glass}
+    let halo=led*150/(130+d*d)
+    plus_light(plus_light(glass,0x207aff,halo),0x90dbff,trim*led/512)
+}
+
+priv fn luxor_glass(mut view:[u32],pan:Pan,sky:SkyBands,t:VegasTime) {
+    let far=[1264i32,969,1313,936,1361,970]
+    // Preserve the foreground roofs along the poolside of the pyramid.
+    let near=[1264i32,970,1283,984,1285,983,1290,985,1291,989,1295,992,1297,990,
+        1300,992,1301,996,1311,1004,1326,995,1336,987,1361,971]
+    let led=lamp_fade(30000-t.sunlight,18500)
+    let patch=[0u32;7100]
+    let left=(pan.x+198)/2-99
+    let top=pan.y/2
+    for x in std.num.max(1264i32,left)..std.num.min(1362,left+1281) {
+        let a=std.num.max(top,landmark_limit(x,far,true))
+        let b=std.num.min(top+832,landmark_limit(x,near,false))
+        for y in a..=b {
+            patch[((y-935)*100+x-1263).to_u64()]=luxor_panel(x,y,sky,led)
+        }
+    }
+    landmark_stamp(mut view,pan,1263,935,100,patch)
+}
