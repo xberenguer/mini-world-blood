@@ -38,6 +38,8 @@ The [reader](../src/taxisurvey.blood) selects runway holds and explicitly green 
 
 For the December 26, 2026 extract, the builder classified 346 of 376 OpenStreetMap ways as full-width and 30 as narrow. After grouping nearby symbols and excluding crossings, the bake retained 60 runway holds, 59 green center lights and six yellow ones. These are counts of visible symbols in a partial survey. They do not indicate runway status or clearance. Never use this scene for navigation.
 
+Departures on taxiway C brake before the turn onto 26R. The modeled jet waits nine seconds with its nose about 13 m behind the hold marking. Its position lights and beacon remain active as the forward taxi light fades. [FAA AIM 4-3-24](https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap4_section_3.html) informs this visual distinction. Timing and clearance are illustrative. The hold applies only to simulated flights.
+
 ## Sources
 
 - Airport ground geometry and the simplified coordinates in the model come from [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright), via the [Geofabrik Nevada extract](https://download.geofabrik.de/north-america/us/nevada.html) dated December 26, 2026. The derived coordinates are available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The extract, raster and rendered frames stay local.
@@ -64,11 +66,13 @@ For a repeatable visual inspection, use the offline airport camera at screen off
 | 156 | Enter the apron |
 | 220 | At D41 |
 | 1,690 | Pushback |
+| 2,059–2,068 | Hold on taxiway C |
+| 2,074 | Nose crosses the marking |
 | 2,140 | Takeoff roll |
 | 2,180 | Climb |
 
 ## Progress and next steps
 
-The taxiway bake preserved all 57 surveyed stand positions, both I-15 routes and every original plate sample in the December 26 extract. The next step is to align the simulated departure pause with the hold on taxiway C.
+The taxiway bake preserved all 57 surveyed stand positions, both I-15 routes and every original plate sample in the December 26 extract. Between 2,002 and 2,094 seconds, the revised departure path stayed within one meter of the mapped C centerline at all 9,201 samples. This measures model fit to the extract. The [hold tests](../src/holdtests.blood) also check other simulated turns, wing clearance and the separation of reports from modeled aircraft.
 
 The offline path, gate clearance and stale-frame restoration passed on Apple silicon. A separate four-packet check against adsb.fi reached 12 interpolated tracks, including seven surface aircraft. Counts vary with receiver coverage. The demonstration covers one runway and four stands. The next extension should add a second runway flow and check crossing movements against the first one.
