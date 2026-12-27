@@ -12,6 +12,7 @@ This is a stylized view of Las Vegas. The time, geometry and schedules come from
 | Deuce buses | RTC schedule and optional trip predictions | Interpolated positions between stops |
 | Show and game times | [Rio listings](docs/VENUE.md) and [arena calendar](docs/ARENA.md) | Dates expire. End times, groups, parking and routes are modeled |
 | Southern traffic | [Road geometry, NDOT counts and hourly profiles](docs/SOUTHROADS.md) | Individual cars, queues and signal colors are simulated |
+| North Strip and Fremont | [OpenStreetMap and VIIRS](docs/NORTH.md), [venue hours and paths](docs/NORTHWALK.md) | Crowd sizes, light patterns and crossing phases are simulated |
 | Digital signs | [Surveyed locations and tower occlusion](docs/MARQUEES.md) | Original animated graphics, no advertising feed |
 
 No attendance, individual movement, private address or parking account is needed. Real observations are available only at the present time. The user can select another hour to explore the model.

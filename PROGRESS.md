@@ -2,6 +2,12 @@
 
 ## 27 December 2026
 
+### A continuous camera to Downtown
+
+[North Strip and Downtown](docs/NORTH.md) now work with the vehicle variants, the southern road updates and native gesture timestamps. Western I-15 bridge openings use the same half-sample rounding as the map. On the northern extract, the eight-level parking structure at SAHARA keeps its parking facade and the Convention Center can preserve separate wall and roof colors. Rebuild the northern cache in an empty working directory to see those two survey changes.
+
+Replays cover a tap spanning native clock wrap, a hold through the northern boundary, a drag, a cancelled gesture, a missing map and a damaged primary checkpoint. The same route can be restored after temporarily running with a smaller map.
+
 ### Vehicles and the Koval crossings
 
 Eight chassis now support twelve additional finishes or equipment layouts. Look for white taxis with colored roofs, passenger shuttles, black cars, convertibles, glass roofs, touring motorcycles, two kinds of pickup beds, ladders on work vans, refrigerated trucks, containers and tankers. Short bookings favor cabs along Las Vegas Boulevard. The paint and equipment follow each driver home. Vehicle dimensions and queue spacing stay unchanged.
@@ -58,6 +64,12 @@ The integration with `51e369c` passed 467 Mac, 463 Linux and 450 portable tests.
 
 The join now follows local changes in the ground instead of cutting a straight line across the city. Both hosts use the same path at every hour. We checked 24 map views across noon, sunset and night, camera limits in eight directions and a restart at the airport. The white roof on Trump Tower stays visible at night. A planned Linux update can carry a preview through a single restart. A normal launch still follows Las Vegas time.
 
+### Camera input during slow frames
+
+[Pointer timing](DEVELOPMENT.md#pointer-timing) now uses native press and release timestamps. One busy Linux session had turned a short press into a hold. On the corrected build, headless Sway reported a 122 ms click to (320, 224), a drag to (2560, 1408) and the same camera on restart. Deliberately suspending the test client across a release and then an entire hold produced a 128 ms click and a 259 ms hold with the expected 99-pixel displacement.
+
+Tests on `2137a20` passed on the Mac (504, two Linux-only skips), Debian (501, five Mac-only skips) and the portable runner (484). Both native hosts matched 26 fixed images. Next, compare event timestamps under a variable physical display refresh rate.
+
 ### Walking parties and flights
 
 Hotel guests now share a walking pace and leave space for each other on bends. Their first departure and final room arrival are unchanged. The two center reference frames changed by 778 and 361 pixels with City 1. Every difference was inside the old or new footprints of a walking party.
@@ -65,6 +77,12 @@ Hotel guests now share a walking pace and leave space for each other on bends. T
 Late aircraft observations no longer pull a fading flight forward. A short delay can be absorbed while the lamp is fully lit. Longer gaps finish the previous fade and require two fresh positions. The airport view reuses unchanged ground and restores the last aircraft marks before projecting new ones. On the original Strip, a row mask tracks the figures and fountain spray that need erasing.
 
 The combined code passed 327 Linux tests and 318 portable tests. Four fixed images and two 56-frame window runs passed with the updated walker positions. The Apple silicon host compiled to ARM64 objects. The airport integration below includes these changes on both hosts.
+
+### North Strip and Downtown
+
+The [optional extension](docs/NORTH.md) adds 8,208,384 source samples. Both hosts can pan from KLAS through the original Strip to the STRAT and Downtown. The older southern map keeps its original file format. The baker recognizes mapped roof and wall colors. A further 500 satellite radiance samples guide the night exposure. [Forty routes](docs/NORTHWALK.md) bring visitors to sidewalks, crossings, photo stops, Container Park and the hourly Fremont shows.
+
+The test build based on `853d482` passed 503 native Mac, 498 ARM64 Linux and 482 portable tests. Five Mac tests were skipped on Linux. Both native hosts built identical northern caches and matched 11 northern images, 36 scalar comparisons, 36 forced redraws and all 14 tour redraws. The moving northern segment averaged 6.194 ms on the Mac and 6.780 ms on Debian. Two Mac launches reached four backing sizes, with three submission gaps over 25 ms across 192 updates. Sway also restored the negative camera after restart on the previous display integration. Next, check northbound traffic against the surveyed crossings and refine the downtown hotel silhouettes.
 
 ### North Strip pedestrians
 
@@ -84,6 +102,12 @@ The headless Wayland check reached the far corner (+4154, +1408), restored the a
 - The local [Nevada extract](https://download.geofabrik.de/north-america/us/nevada.html) dated 26 December yielded 51,245 ways and 388,888 point references in the Strip and airport region. The Blood importer produced both exposures of a 3456 × 1536 map. The counts depend on the extract date. See [map preparation and limitations](MAP.md).
 
 - [Southern coverage](https://github.com/xberenguer/mini-world-blood/issues/2) passed 240 release tests on macOS and ARM64 Linux. Two independent map preparations and the three 2560 × 1664 seam proofs matched byte for byte. The camera check covered 15 views. The original center proofs still matched #1. A headless Wayland pointer test reached (+320, +224) with a corner click and (+2560, +1408) with a drag, then reset the clock and relaunched. The Mac test exercised earlier, later, live, four camera choices and resizing.
+
+### Southern traffic CPU
+
+[Local road timings and coverage](docs/SOUTHROADS.md) compare the same vehicle tickets, masks and rendering before and after clipping unseen lanes, walking the route knots once and reducing repeated work in the traffic queue. Two paired runs measured median CPU reductions of 31.9% and 32.8% for the local roads. The eight full tour views used 4.5% less CPU on average. This leaves the 20% whole-app target open.
+
+The integration on `2137a20` retained the Allegiant and arena calendars. Release tests passed on macOS (502 with two Linux-only skips), Linux (499 with five Mac-only skips) and the portable build (482). The two native hosts matched 26 images. Both Sway launches agreed on the camera after a drag. Next, profile the cost of drawing and projecting parts of the original Strip outside the viewport.
 
 ### Parallel renderer comparison
 

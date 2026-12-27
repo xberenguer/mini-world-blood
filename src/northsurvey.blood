@@ -1,0 +1,75 @@
+namespace projector
+
+// A pile of duplicate nodes cannot make one corner pass as a complete
+// map. Divide each band into districts and each district into 8 × 8
+// cells. Check for through roads and actual buildings at both targets.
+struct NorthCoverage {
+    bins:[u64;38]=[0u64;38]
+    north_join:bool=false,west_join:bool=false
+    fremont:i32=0,strat:i32=0
+}
+
+fn north_point(mut c:NorthCoverage,p:MapPin) {
+    if p.x<NORTH_LEFT.to_f64() || p.x>=MAP_RIGHT.to_f64() ||
+        p.y<NORTH_TOP.to_f64() || p.y>=MAP_H.to_f64() {return}
+    let col=(p.x-NORTH_LEFT.to_f64()).to_u64()
+    let x=0u64
+    let y=0u64
+    let i=0u64
+    if p.y<0.0 {
+        // Clamp after translation in case a value immediately below a
+        // boundary rounds up when the origin is added.
+        x=std.num.min(63u64,col/66)
+        y=std.num.min(31u64,(p.y-NORTH_TOP.to_f64()).to_u64()/52)
+        i=x/8+8*(y/8)
+    } else {
+        if p.x>=MAP_LEFT.to_f64() {return}
+        x=std.num.min(15u64,col/48)
+        y=p.y.to_u64()/64
+        i=32+x/8+2*(y/8)
+    }
+    c.bins[i]=c.bins[i]|(1u64<<(x%8+8*(y%8)))
+}
+
+fn north_feature(mut c:NorthCoverage,w:MapWay,points:[MapPin]) {
+    if points.len()<2 {return}
+    let a=points[0]
+    let downtown=false
+    let gateway=false
+    for b in points {
+        north_point(mut c,b)
+        if b.x>= -300.0 && b.x<125.0 && b.y>= -1300.0 && b.y< -1060.0 {downtown=true}
+        if b.x>=200.0 && b.x<320.0 && b.y>= -570.0 && b.y< -410.0 {gateway=true}
+        if w.kind==.Road || w.kind==.Freeway {
+            if (a.y<0.0)!=(b.y<0.0) {
+                let x=a.x-(b.x-a.x)*a.y/(b.y-a.y)
+                if x>= -99.0 && x<1380.0 {c.north_join=true}
+            }
+            if (a.x< -99.0)!=(b.x< -99.0) {
+                let y=a.y+(b.y-a.y)*(-99.0-a.x)/(b.x-a.x)
+                if y>=0.0 && y<832.0 {c.west_join=true}
+            }
+        }
+        a=b
+    }
+    if w.closed && points.len()>=4 && (w.kind==.Tower || w.kind==.Garage) {
+        if downtown {c.fremont+=1}
+        if gateway {c.strat+=1}
+    }
+}
+
+fn north_covered(c:NorthCoverage)->bool {
+    if !c.north_join || !c.west_join || c.fremont<20 || c.strat<4 {return false}
+    for mask in c.bins {if std.u64.popcount(mask)<24 {return false}}
+    true
+}
+
+fn north_complete(out:Survey)->bool {
+    if out.phase!=34 || out.timestamp<=0 || out.ways.len()<35000 || out.points.len()<240000 {return false}
+    let c=NorthCoverage{}
+    for w in out.ways {
+        if w.end<=w.start || w.end>out.points.len() {return false}
+        north_feature(mut c,w,out.points[w.start..w.end])
+    }
+    north_covered(c)
+}

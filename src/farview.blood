@@ -5,13 +5,22 @@ namespace projector
 // fountain mark can reach the viewport. The extended map has its own
 // exact sky exposure. Airborne observations remain in world coordinates.
 fn far_camera(pan:Pan,capacity:u64)->bool {
-    pan.extended && pan.x>=2760 && pan.x<=PAN_EAST && pan.y>=0 && pan.y<=PAN_SOUTH && capacity==CROP_SIZE
+    if !pan.extended || capacity!=CROP_SIZE || pan.x>PAN_EAST || pan.y>PAN_SOUTH {return false}
+    if pan.north && pan.x>=PAN_WEST && pan.y>=PAN_NORTH {
+        // At -1663 the last visible row blends in row zero of the
+        // original image. At -1664 the extra neighbour is unused.
+        return pan.y<= -1664 || pan.x>=2760
+    }
+    pan.x>=2760 && pan.y>=0
+}
+fn far_available(pan:Pan,map:South)->bool {
+    far_camera(pan,map.current.len()) && (pan.y>=0 || north_ready(map))
 }
 
 // Skip the two hidden exposures, retaining the actual clean_level and
 // wing keys. prepare_light and update_wings compare these on re-entry.
 fn far_light(mut cache:ProjectionCache,pan:Pan,last:i32,level:i32)->bool {
-    if !far_camera(pan,cache.south.current.len()) {return false}
+    if !far_available(pan,cache.south) {return false}
     cache.prepared=false
     cache.dense=std.i32.abs(last-level)>=32
     true
@@ -58,7 +67,7 @@ fn mark_apron(mut marks:[u64],x:f64,y:f64) {
 // transitions to another mode have aligned=false, forcing a clean world.
 fn district_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p:ProjectionCache,
         pan:Pan,level:i32,points:[Plane],count:i32,clock:DistrictClock,t:VegasTime,flights:FlightPool)->i32 {
-    let far=far_camera(pan,p.south.current.len())
+    let far=far_available(pan,p.south)
     let held=far && p.far && p.x==pan.x && p.y==pan.y && p.south.level==level
     p.far=far
     p.prepared=false
@@ -67,8 +76,9 @@ fn district_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p
     let marks=[0u64;832]
     if held {
         clear_district(mut view,p.south.current,p.dirty,mut rows,pan)
+        if pan.north && pan.y<0 {foreground_rows(mut rows,prev)}
     } else if far {
-        south_view(mut view,[],[],mut p.south,pan,level)
+        world_view(mut view,[],[],mut p.south,pan,level)
     }
     if p.terrain.len()==view.len() {copy_pixels(mut p.terrain,0,view,0,view.len())}
     let exposure=t
@@ -77,6 +87,7 @@ fn district_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p
     let old=DistrictPlanes{}
     let extent=if far {832u64} else {0}
     let join=p.join
+    if pan.north && pan.y<0 {fremont_show(mut view,mut marks[..extent],p.south,pan,clock.now,clock.phase,t,join)}
     if join.weight!=0 {
         if p.prior_view.len()!=view.len() {p.prior_view=Vec.filled(view.len(),0u32)}
         copy_pixels(mut p.prior_view,0,view,0,view.len())

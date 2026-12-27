@@ -1,0 +1,74 @@
+namespace projector
+
+test "Fremont only lights exposed screen samples and keeps the two sides of a color loop together" {
+    let count=0i32
+    for y in -1219i32.. -1172 {
+        for x in -212i32.. -51 {
+            let c=[0u32;4]
+            for i in 0i32..4 {
+                let xx=x.to_f64()+if i%2==0 {-0.25} else {0.25}
+                let yy=y.to_f64()+if i<2 {-0.25} else {0.25}
+                c[i.to_u64()]=fremont_sample(xx,yy).day
+            }
+            let intact=avg(avg(c[0],c[2]),avg(c[1],c[3]))
+            let lit=fremont_lamp(x,y,intact)
+            if lit.strength>0 {
+                count+=1
+                assert lit.strength<=208
+                for hue in c {assert hue!=0}
+                assert fremont_lamp(x,y,0x1d243a).strength==0
+            }
+        }
+    }
+    assert count>600 && count<1500
+    for u in [0i32,180,400,768,1024] {
+        let a=fremont_hue(u,31999)
+        let b=fremont_hue(u,0)
+        for shift in [0u32,8,16] {
+            let gap=((a>>shift)&255).to_i32()-((b>>shift)&255).to_i32()
+            assert std.i32.abs(gap)<=2
+        }
+    }
+    assert fremont_lamps([]).len()==0
+}
+
+test "Fremont spill restores its terrain at every pan parity when a show stops or is rewound" {
+    let city=window_city()
+    let bg=0x091625u32
+    let points=Vec.with_capacity<FremontLamp>(100)
+    for ix in 0i32..100 {
+        points.push(FremontLamp{x: -210+ix,y: -1188-ix/5,u:ix*10,strength:195})
+    }
+    let n=North{light:Vec.filled(NORTH_SIZE,bg),dark:Vec.filled(NORTH_SIZE,bg),lamps:.Some(points)}
+    city.cache.south=South{light:Vec.filled(SOUTH_SIZE,bg),dark:Vec.filled(SOUTH_SIZE,bg),
+        current:Vec.filled(CROP_SIZE,0u32),north:.Some(n)}
+    let clean=Vec.filled(1280*832,bg)
+    let clear=Vec.filled(1280*832,bg)
+    let full=window_city()
+    let start=1798437600000i64
+    assert vegas_date(start).hour==22
+    for p in [north_pan(-1540,-3212),north_pan(-1541,-3212),north_pan(-1540,-3213),north_pan(-1541,-3213)] {
+        for delta in [0i64,13012,14995,15248,419999,420000,15248,-1] {
+            let now=start+delta
+            let t=vegas_date(now)
+            let join=MotionJoin{outgoing:now+80637,weight:if delta==14995 {150u32} else {0}}
+            city.cache.join=join
+            let c=DistrictClock{now:now,phase:now}
+            let _=district_view(mut city.view,mut city.pixels,mut city.keys,mut city.damage,mut city.cache,
+                p,0,[],0,c,t,FlightPool{tracking:true})
+            copy_pixels(mut clean,0,clear,0,clear.len())
+            let marks=[0u64;832]
+            fremont_show(mut clean,mut marks,city.cache.south,p,now,now,t,join)
+            let lit=0i32
+            for k in 0u64..clean.len() {
+                assert city.view[k]==clean[k]
+                if clean[k]==bg {continue}
+                lit+=1
+                assert (marks[k/1280]&(1u64<<((k%1280)/20)))!=0
+            }
+            if delta>0 && delta<419999 {assert lit>=100} else {assert lit==0}
+            let _=project(mut full.pixels,clean,mut full.keys,mut full.damage)
+            for k in 0u64..full.pixels.len() {assert city.pixels[k]==full.pixels[k]}
+        }
+    }
+}

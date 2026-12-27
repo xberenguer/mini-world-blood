@@ -1,0 +1,65 @@
+namespace projector
+
+// OSM building:colour and roof:colour are independent. Keep a presence
+// bit in the tag, separate from the low 24 bits, so true black survives.
+// Ignore unsupported spellings instead of treating them as black.
+fn north_colour(value:str)->u32 {
+    if value.len()==7 && value.byte(0)==35 {
+        let rgb=0u32
+        for i in 1u64..7 {
+            let c=value.byte(i).to_u32()
+            let digit=if c>=48 && c<=57 {c-48}
+                else if c>=65 && c<=70 {c-55}
+                else if c>=97 && c<=102 {c-87}
+                else {return 0}
+            rgb=rgb*16+digit
+        }
+        return 0x1000000|rgb
+    }
+    match value {
+        "black"=>0x1000000u32,"white"=>0x1ffffff,
+        "grey" | "gray"=>0x1808080,"brown"=>0x1a52a2a,
+        "red"=>0x1ff0000,"green"=>0x1008000,"blue"=>0x10000ff,
+        "gold"=>0x1ffd700,_=>0
+    }
+}
+
+fn north_material(mut w:MapWay,key:str,value:str) {
+    if key=="building:colour" || key=="building:color" {w.facade=north_colour(value)}
+    if key=="roof:colour" || key=="roof:color" {w.roof=north_colour(value)}
+    if key=="material" && (value=="glass" || value=="mirror") && (w.surface==.Stone || w.surface==.Hotel) {
+        w.surface=.Glass
+    }
+}
+
+// A tall glass wall catches more sky near the parapet. Broad reflected
+// bands move with the building in world space, independent of the crop.
+fn north_glass_tone(w:MapWay,x:i32,z:i32,h:i32,pigment:u32)->u32 {
+    let hue=pigment
+    if w.surface==.Glass {
+        let position=(x+(w.id%91).to_i32())%91
+        let strip=std.num.max(0,24-std.i32.abs(position-45))
+        let sky=29*(h-z)/std.num.max(1,h)
+        hue=twilight(hue,0xb6d7ee,(245-strip-std.num.max(0,sky)).to_u32())
+    }
+    if h>=40 && z%5==0 {hue=ink_tone(hue,224)}
+    hue
+}
+
+test "North tags keep black, missing, roof and facade colours distinct" {
+    assert north_colour("")==0 && north_colour("000000")==0
+    assert north_colour("#000000")!=0 && north_colour("#000000")==north_colour("black")
+    assert north_colour("#24qFF0")==0 && north_colour("#88A9999")==0
+    assert north_colour("#F7BE81")==north_colour("#f7be81")
+    let w=MapWay{kind:.Tower,surface:.Hotel}
+    let base=tower_day(w,50,false)
+    north_material(mut w,"building:colour","#02468D")
+    north_material(mut w,"material","glass")
+    let blue=tower_day(w,50,false)
+    assert w.surface==.Glass && w.roof==0 && blue!=base
+    assert (blue&255)>(blue>>16) && blue<0x1000000
+    north_material(mut w,"roof:colour","grey")
+    assert w.roof==0x1808080 && w.facade==0x102468d && tower_day(w,50,false)==blue
+    north_material(mut w,"building:colour","unknown")
+    assert w.facade==0 && w.roof==0x1808080
+}

@@ -1,0 +1,85 @@
+namespace projector
+
+// Retain the ordinary building bake unless the extract still contains
+// each surveyed footprint in its expected location. No tower or canopy
+// is invented when a future extract removes or replaces that feature.
+@derive(Copy)
+struct NorthSites {
+    canopy:bool=false,strat:bool=false,base:MapPin=MapPin{},spike:f64=0.0
+}
+
+fn north_sites(mut sheet:Survey)->NorthSites {
+    let sites=NorthSites{}
+    for w in mut sheet.ways {
+        if !w.closed || w.kind!=.Tower || w.end-w.start<4 {continue}
+        if w.id!=1428180251 && w.id!=135457469 {continue}
+        let x0=4000.0
+        let y0=2000.0
+        let x1= -1000.0
+        let y1= -2000.0
+        for p in sheet.points[w.start..w.end] {
+            let x=p.x-WEST_COLS.to_f64()
+            let y=p.y+NORTH_TOP.to_f64()
+            x0=std.f64.min(x0,x)
+            y0=std.f64.min(y0,y)
+            x1=std.f64.max(x1,x)
+            y1=std.f64.max(y1,y)
+        }
+        if w.id==1428180251 && std.f64.abs(x0+211.56)<2.0 && std.f64.abs(y0+1211.90)<2.0 &&
+            std.f64.abs(x1+52.48)<2.0 && std.f64.abs(y1+1174.35)<2.0 {
+            sites.canopy=true
+            w.kind=.Ignore
+        }
+        if w.id==135457469 && w.rise>=345 && w.rise<=355 &&
+            std.f64.abs(x0-264.75)<2.0 && std.f64.abs(y0+503.0)<2.0 &&
+            std.f64.abs(x1-284.65)<2.0 && std.f64.abs(y1+489.1)<2.0 {
+            sites.strat=true
+            sites.base=MapPin{x:(x0+x1)*0.5,y:(y0+y1)*0.5}
+            sites.spike=w.rise.to_f64()*0.275
+            w.kind=.Ignore
+        }
+    }
+    sites
+}
+
+@derive(Copy)
+struct NorthInk {day:u32=0,night:u32=0,lift:f64=0.0,weight:u32=0}
+
+fn north_ink(day:u32,night:u32,lift:f64)->NorthInk {
+    NorthInk{day:day,night:night,lift:lift,weight:256}
+}
+
+// Test depth at the same four subpixel positions as the terrain bake.
+// A foreground wall that projects over the sample hides even a light.
+// A building behind a high roof must never erase the roof itself.
+fn north_hidden(f:MapField,x:i32,y:i32,lift:f64)->bool {
+    let first=y+(lift*2.0).to_i32()+1
+    for j in first..std.num.min(y+226,f.rows) {
+        if (f.height[(j*f.cols+x).to_u64()]>>24).to_i32()>=j-y {return true}
+    }
+    false
+}
+
+fn north_structure(mut light:[u32],mut dark:[u32],f:MapField,sites:NorthSites,strat:bool) {
+    let box=if strat {MapBox{left:260,right:291,top: -600,bottom: -484}}
+        else {MapBox{left: -214,right: -50,top: -1221,bottom: -1171}}
+    for y in box.top..box.bottom {
+        for x in box.left..box.right {
+            let col=x-NORTH_LEFT
+            let row=y-NORTH_TOP
+            let k=(row*(f.cols/2)+col).to_u64()
+            let day=[light[k];4]
+            let night=[dark[k];4]
+            for i in 0i32..4 {
+                let xx=x.to_f64()+if i%2==0 {-0.25} else {0.25}
+                let yy=y.to_f64()+if i<2 {-0.25} else {0.25}
+                let ink=if strat {strat_sample(sites,xx,yy)} else {fremont_sample(xx,yy)}
+                if ink.weight==0 || north_hidden(f,col*2+i%2,row*2+i/2,ink.lift) {continue}
+                day[i.to_u64()]=twilight(ink.day,light[k],ink.weight)
+                night[i.to_u64()]=twilight(ink.night,dark[k],ink.weight)
+            }
+            light[k]=avg(avg(day[0],day[2]),avg(day[1],day[3]))
+            dark[k]=avg(avg(night[0],night[2]),avg(night[1],night[3]))
+        }
+    }
+}
