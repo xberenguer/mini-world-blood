@@ -1,0 +1,209 @@
+namespace projector
+
+// Henderson botanical garden and rear pavilion. Metres east and north
+// of the local origin. Pixels count world half-samples throughout.
+const GARDEN_X:i32=9024
+const GARDEN_Y:i32= -696
+const GARDEN_W:i32=128
+const GARDEN_H:i32=100
+
+fn garden_origin()->MapPin {site_origin(36.07417,-115.07135)}
+
+fn garden_visible(p:Pan)->bool {
+    p.valley && p.x>GARDEN_X-2560 && p.x<GARDEN_X+GARDEN_W &&
+        p.y>GARDEN_Y-1664 && p.y<GARDEN_Y+GARDEN_H
+}
+
+fn garden_stamp(bytes:[u8])->u64 {site_stamp(bytes,[4506i32,-350],76,56)}
+
+@derive(Copy,Eq)
+enum GardenPart {Outside,Bed,Walk,Tree,Cactus,Shell,Seat,Patio,Turf}
+
+@derive(Copy)
+struct GardenTile {
+    part:GardenPart=.Outside,day:u32=0,night:u32=0,holiday:u32=0
+    lamp:u32=0,alpha:i32=0
+}
+@derive(Copy)
+struct GardenDetail {x:i32,y:i32,tile:GardenTile,group:u64}
+
+struct CactusGarden {
+    regular:SitePalette,holiday:SitePalette,cells:Vec<u64>,paths:GardenPaths
+    mask:Vec<GardenPart>,marks:Vec<GardenDetail>
+}
+
+priv fn garden_pavilion(e:f64,n:f64)->bool {
+    n>=46.0 && site_inside([-300i32,520,-310,910,-280,980,-190,1030,50,1040,
+        160,1020,180,950,190,680,150,580,30,530,-30,500,-90,460,-240,480],e,n)
+}
+
+// Garden way 549569799 and the two visible east faces of factory
+// 100499178. Exclude both projected wall strips, even over footways.
+priv fn garden_inside(e:f64,n:f64)->bool {
+    if n<=24.0 && e+0.305*n<=(if n< -22.0 {-46.5f64} else {-28.5}) {return false}
+    site_inside([-38i32,579,-368,582,-380,463,-383,246,-265,-194,-432,-245,-326,-592,
+        -193,-603,-41,-553,126,-484,278,-401,338,-389,371,-315,487,-274,511,392,
+        272,383,99,383,13,487],e,n)
+}
+
+priv fn garden_bulb(x:i32,y:i32)->u32 {
+    let colors=[0xff603eu32,0x53ffc9,0xffbf36,0xdc75ff,0x4298ff,0xff7491,0xffeb9f]
+    let patch=x/10-y/13
+    colors[((patch*3+x/24)%7).to_u64()]
+}
+
+priv fn garden_tile(e:f64,n:f64,x:i32,y:i32,paths:GardenPaths)->GardenTile {
+    let back=garden_pavilion(e,n)
+    if !back && !garden_inside(e,n) {return GardenTile{}}
+    let grain=(x*47-y*37+x*y%79)%23
+    if back {
+        // The shell reaches roughly six metres above the seating.
+        // Undo the three-sample rise before testing its rounded rim.
+        let u=(e-3.86+14.8)/10.3
+        let back_n=n-4.0
+        let v=(back_n-91.5)/10.8
+        if u*u+v*v<1.0 && back_n>=88.0 {
+            let rim=if u*u+v*v>0.67 || back_n<90.4 {0xb69362u32} else {0xefdbc7}
+            return GardenTile{part:.Shell,day:rim,night:0x4c454b,holiday:0xb08f72,
+                lamp:if back_n<90.4 {0xffedb6u32} else {0},alpha:158}
+        }
+        if e>= -25.1 && e<= -3.5 && n>=62.0 && n<88.0 {
+            let row=((n-62.0)*10.0).to_i32()%41
+            let day=if row<21 {0x8c7568u32} else {0xcead86}
+            return GardenTile{part:.Seat,day:day,night:0x242432,holiday:0x694141,alpha:128}
+        }
+        if e>= -2.8 && e<=17.0 && n>54.0 && n<99.0 {
+            return GardenTile{part:.Turf,day:tint(0x759056,grain-11),night:0x182328,holiday:0x2d4850}
+        }
+    }
+    let d=garden_near(paths.legs,e,n)
+    if d<2.8 {
+        let rim=d>0.88
+        let light=if rim && (x-y*3)%5<2 {0xffdc80u32} else {0}
+        return GardenTile{part:.Walk,day:if rim {0xc69465u32} else {0xe4c495},
+            night:0x463b42,holiday:if rim {0xbf7441u32} else {0x855444},
+            lamp:light,alpha:if rim {115} else {138}}
+    }
+    if back {
+        return GardenTile{part:.Patio,day:0xd0aa86,night:0x382833,holiday:0x543d45}
+    }
+    let hue=garden_bulb(x,y)
+    let glow=twilight(hue,0x1f1923,47)
+    GardenTile{part:.Bed,day:tint(0xc39970,grain-12),night:0x1d1c26,holiday:glow,
+        lamp:if grain==4 {hue} else {0}}
+}
+
+// Retained canopy peaks, decimetres east, north and above nearby
+// ground, measured from 2022 3DEP returns. Only the silhouettes are
+// interpreted. No species or individual holiday pattern is inferred.
+priv fn garden_peaks()->[i32;111] {
+    [-205i32,225,184, -85,335,166, -115,265,162, -345,555,164, -345,435,149,
+        -225,345,146, -155,5,120, -225,445,135, -165,-535,115, -85,415,109,
+        -205,105,107, 55,-205,109, -5,-475,100, 225,-315,91, 135,-445,93,
+        45,-345,88, 365,325,88, 175,105,86, 475,-105,93, 155,335,86,
+        265,-65,83, 325,105,87, 385,-265,77, 415,105,75, -55,515,75,
+        365,-145,76, 165,-205,68, -85,-295,66, 175,205,61, 15,25,72,
+        475,365,109, -355,-305,52, -235,-315,55, 175,-135,59, -155,-165,43,
+        -295,-55,55, -365,205,43]
+}
+
+priv fn garden_trees(mut plan:[GardenTile]) {
+    let peaks=garden_peaks()
+    let origin=garden_origin()
+    for j in 0u64..peaks.len()/3 {
+        let h=peaks[3*j+2].to_f64()/10.0
+        let base=site_point(origin,peaks[3*j].to_f64()/10.0,peaks[3*j+1].to_f64()/10.0,0.0)
+        let x=std.f64.round(base.x).to_i32()
+        let y=std.f64.round(base.y).to_i32()
+        let height=std.f64.round(h*0.55).to_i32()
+        let radius=0.7+h*0.21
+        let hue=garden_bulb(x,y)
+        for v in -height..=0 {
+            for u in -5i32..=5 {
+                let a=x+u-GARDEN_X
+                let b=y+v-GARDEN_Y
+                if a<0 || b<0 || a>=GARDEN_W || b>=GARDEN_H {continue}
+                let k=(b*GARDEN_W+a).to_u64()
+                if plan[k].part==.Outside {continue}
+                let seed=(a*13+b*11+a*b)%17
+                let r=u.to_f64()/radius
+                let w=(v+height).to_f64()/radius-0.7
+                let bark=u==0 && v> -height/2
+                let crown=r*r+w*w*1.7<0.85+0.017*seed.to_f64()
+                if !crown && !bark {continue}
+                let day=if crown {tint(0x48663b,seed*2-15-u*5)} else {0x655039u32}
+                let light=if bark || (seed%3==0 && crown) {hue}
+                    else if crown && v== -height && u==0 {0xffe59bu32} else {0u32}
+                plan[k]=GardenTile{part:.Tree,day:day,night:0x141f25,holiday:twilight(hue,0x10252d,63),
+                    alpha:151,lamp:light}
+            }
+        }
+    }
+}
+
+priv fn garden_cacti(mut plan:[GardenTile]) {
+    // Small sculptural plant groups in the remaining open beds.
+    // Keep them clear of all paths and the registered canopy.
+    for i in 0i32..55 {
+        let k=auto_seed(549569799,i)
+        let x=4+k%(GARDEN_W-8)
+        let y=6+(k/401)%(GARDEN_H-9)
+        let h=3+(i%2)
+        let a=(y*GARDEN_W+x).to_u64()
+        let b=((y-h)*GARDEN_W+x).to_u64()
+        if plan[a].part!=.Bed || plan[b].part!=.Bed {continue}
+        let hue=garden_bulb(x+GARDEN_X,y+GARDEN_Y)
+        for v in 0i32..=h {
+            for u in -1i32..=1 {
+                if u!=0 && (v<1 || v>h-1 || (v==h-1 && u<0)) {continue}
+                let k=((y-v)*GARDEN_W+x+u).to_u64()
+                if plan[k].part!=.Bed {continue}
+                plan[k]=GardenTile{part:.Cactus,day:0x397c63,night:0x152729,alpha:181,
+                    holiday:twilight(hue,0x192125,92),
+                    lamp:if v==h {0xffec9bu32} else if u==0 || v==2 {hue} else {0u32}}
+            }
+        }
+    }
+}
+
+fn garden_model(stamp:u64)->Option<CactusGarden> {
+    if stamp!=0x981a9599a7f94164u64 {return .None}
+    let origin=garden_origin()
+    let paths=garden_paths()
+    let size=(GARDEN_W*GARDEN_H).to_u64()
+    let plan=Vec.filled(size,GardenTile{})
+    for i in 0u64..size {
+        let x=i.to_i32()%GARDEN_W+GARDEN_X
+        let y=i.to_i32()/GARDEN_W+GARDEN_Y
+        let q=site_base(origin,x,y)
+        plan[i]=garden_tile(q.x,q.y,x,y,paths)
+    }
+    garden_trees(mut plan)
+    garden_cacti(mut plan)
+    let normal=Vec.filled(size,SiteTone{})
+    let lights=Vec.filled(size,SiteTone{})
+    let parts=Vec.filled(size,GardenPart.Outside)
+    let marks=Vec.with_capacity<GardenDetail>(2400)
+    for i in 0u64..size {
+        let q=plan[i]
+        parts[i]=q.part
+        if q.part==.Outside {continue}
+        normal[i]=SiteTone{day:q.day,night:q.night}
+        lights[i]=SiteTone{day:q.day,night:q.holiday}
+        if q.alpha==0 && q.lamp==0 {continue}
+        let x=i.to_i32()%GARDEN_W+GARDEN_X
+        let y=i.to_i32()/GARDEN_W+GARDEN_Y
+        marks.push(GardenDetail{x:x,y:y,tile:q,group:((x*19-y*11)%17).to_u64()})
+    }
+    let regular=site_palette(normal,GARDEN_X,GARDEN_Y,GARDEN_W,4550)
+    let holiday=site_palette(lights,GARDEN_X,GARDEN_Y,GARDEN_W,4550)
+    let cells=site_cells(regular,normal,GARDEN_X,GARDEN_Y,GARDEN_W)
+    .Some(CactusGarden{regular:regular,holiday:holiday,cells:cells,paths:paths,mask:parts,marks:marks})
+}
+
+fn garden_part(site:CactusGarden,x:i32,y:i32)->GardenPart {
+    let u=x-GARDEN_X
+    let v=y-GARDEN_Y
+    if u<0 || v<0 || u>=GARDEN_W || v>=GARDEN_H {return .Outside}
+    site.mask[(GARDEN_W*v+u).to_u64()]
+}

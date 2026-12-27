@@ -1,0 +1,91 @@
+namespace projector
+
+test "Garden snow, walkers and seated audience never overwrite other surfaces" {
+    let .Some(g)=garden_model(0x981a9599a7f94164u64) else {assert false;return}
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let bits=0u64
+    let p=valley_pan(7226,-1400)
+    let at=1798595100000i64
+    let show=garden_show(vegas_date(at),Conditions{})
+    for i in 0i32..4 {
+        let target=if i==0 {GardenPart.Turf} else if i==1 {GardenPart.Walk} else {GardenPart.Seat}
+        if i==0 {garden_snow(mut pix,mut keys,mut bits,g,p,show,at,256)}
+        if i==1 {garden_groups(mut pix,mut keys,mut bits,g,p,g.paths.legs[..g.paths.first],
+            31,show.walkers,at,256)}
+        if i==2 {garden_seating(mut pix,mut keys,mut bits,g,p,show)}
+        if i==3 {garden_seating(mut pix,mut keys,mut bits,g,p,GardenShow{screen:true})}
+        let count=0i32
+        for j in 0u64..pix.len() {
+            if pix[j]==0 {continue}
+            assert garden_part(g,j.to_i32()%2560+p.x,j.to_i32()/2560+p.y)==target
+            pix[j]=0
+            count+=1
+        }
+        assert count>16
+    }
+}
+
+test "Garden projection restores all four camera parities and two clipped edges" {
+    let .Some(g)=garden_model(0x981a9599a7f94164u64) else {assert false;return}
+    let bg=0x281903u32
+    let view=Vec.filled(1280*832,bg)
+    let clean=Vec.filled(CROP_SIZE,bg)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let ref=Vec.filled(g.mask.len(),0u32)
+    let at=1798595100000i64
+    for off in [Pan{},north_pan(-1540,-3212),valley_pan(6464,-1400),
+            valley_pan(7226,-2360),valley_pan(7226,-596),valley_pan(4195,3805)] {
+        assert !garden_visible(off)
+    }
+    for i in 0i32..11 {
+        let p=if i==9 {valley_pan(6533,-2301)} else if i==10 {valley_pan(7110,-650)}
+            else {valley_pan(7224+i%2,-1400+i/2%2)}
+        let now=if i==6 {1798596000000i64} else if i==7 {1798776000000}
+            else if i==8 {1798401600000} else {at}
+        let t=vegas_date(now)
+        let show=garden_show(t,Conditions{})
+        let phase=if i==4 || i==5 {at+2511} else {now}
+        let clock=DistrictClock{now:now,phase:phase}
+        let join=if i==4 {MotionJoin{outgoing:at,weight:256}} else {MotionJoin{}}
+        let marks=[0u64;832]
+        let rows=[0u64;238]
+        assert garden_visible(p)
+        garden_ground(mut view,mut marks,g,p,t.sunlight,show)
+        let ground=0i32
+        for v in view {if v!=bg {ground+=1}}
+        if i<9 {assert ground>450 && ground<1180}
+        clear_district(mut view,clean,marks,mut rows,p)
+        for v in view {assert v==bg}
+        let bits=0u64
+        for key in mut keys {key=1}
+        clear_damage(mut keys)
+        garden_foreground(mut pix,mut keys,mut bits,g,p,clock,t.sunlight,show,join)
+        let changed=0i32
+        let count=0i32
+        let ink=[0u64;238]
+        foreground_rows(mut ink,keys)
+        for j in 0u64..ref.len() {
+            let x=GARDEN_X+j.to_i32()%GARDEN_W-p.x
+            let y=GARDEN_Y+j.to_i32()/GARDEN_W-p.y
+            if x<0 || x>=2560 || y<0 || y>=1664 {continue}
+            let k=(2560*y+x).to_u64()
+            if i==0 {ref[j]=pix[k]}
+            if ref[j]!=pix[k] {changed+=1}
+            if pix[k]==0 {continue}
+            count+=1
+            let row=(y+1)/7
+            let col=x/5
+            assert g.mask[j]!=.Outside
+            assert keys[(row*512+col).to_u64()]==0
+            assert (ink[row.to_u64()]&(1u64<<(col/8).to_u64()))!=0
+            assert (bits&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            pix[k]=0
+        }
+        if i>=5 && i<=8 {assert changed>18} else {assert changed==0}
+        assert count>0 && count<2000
+        for color in pix {assert color==0}
+    }
+}
