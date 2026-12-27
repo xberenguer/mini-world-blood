@@ -2,6 +2,12 @@
 
 ## 27 December 2026
 
+### North Strip pedestrians
+
+Ten short routes around Wynn, Encore, Fashion Show, Treasure Island, Palazzo and the Venetian add up to 28 walking slots. Guests keep the same small glyph, pause, walk in groups and return to their rooms. The two new decks follow the road occlusion masks. Occupancy is simulated.
+
+The new paths passed 315 Linux tests and 307 portable tests. The shared and Linux renderers produced matching reference frames. Compared with the map merge, changes in the two City 1 proofs were confined to the north Strip.
+
 ### Integration checks
 
 The combined window and map passed 313 Linux tests and 305 portable tests. The original center proofs held with the same artwork, prepared margins and timetable. Native macOS testing of this combined revision is still open. The Apple silicon entry compiled into ARM64 objects on Linux.
