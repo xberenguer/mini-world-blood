@@ -128,6 +128,12 @@ The [county look-aheads](docs/WORKZONES.md) schedule 17 overnight shifts between
 
 On `6e700f4`, the release suites passed 598 Mac, 595 Linux and 577 portable checks. The hosts matched all 37 fixed scenes. A separate 192-frame comparison covered four camera parities with the roadworks active. For a future update, compare the next dated plans with both work blocks and holiday exceptions before extending the calendar.
 
+### Southern demand through the week
+
+[NDOT counts](docs/SOUTHROADS.md#counts-and-dates) now set separate hourly profiles for each direction on the South Strip and the two airport approaches. Friday, Saturday and Sunday differ from the Monday–Thursday median. Russell weekend hours use scaled West Tropicana counts. These historical patterns estimate through traffic at the map scale. Reported incidents and live congestion remain unavailable.
+
+The release passed 671 Mac, 667 Linux and 650 portable tests with matching caches and 43 matching pictures across platforms. A seven-day replay measured 1,594,247 crossings against 1,594,261 expected with the freeway fallback. Next, compare the I-15 joins on the wider map and replace the two partial station profiles when complete weeks become available.
+
 ### Traffic and underpasses
 
 The central roads and the extension share six short body types. I-15 adds box trucks and tractor-trailers. A booking keeps its paint, front running lights and switching threshold for the return trip. Some vehicles run unlit by day. Other drivers leave the front or both sets of lights on. Braking adds rear red light independently. The simulated mix and paint finishes are visual choices. The marked West Twain bike lanes carry occasional cyclists in both directions with a modeled stop at South Valley View.
