@@ -299,6 +299,12 @@ The combined build passed 318 Linux tests and 309 portable tests. The new map co
 
 The [second map revision](https://github.com/xberenguer/mini-world-blood/commit/6144988f3167356f7504887561fda39074493783) passed 303 native tests on each platform and 296 shared tests. Its macOS checks exercised resizing and the detached menu. The subsequent integration keeps its three-channel twilight on both sides of each join. An independent per-channel calculation now checks all sampled pixels at sunset. The return-trip test checks every output pixel after moving the camera, scrolling and returning to live time.
 
+### Mac display checks and startup
+
+The [desktop](docs/UPLOAD.md#desktop-display-checks) now checks for a display bounds change once per elapsed second, independent of whether a new image was submitted. At one quiet stop the previous counter waited 755 ticks in a 30 Hz replay. The replacement waited 30. A normal window still uses AppKit's sizing events.
+
+The isolated release passed 670 Mac, 666 Linux arm64 and 649 portable tests. The two map caches and 43 frame proofs matched. Two AppKit restarts at `d432078` each animated 96 submissions through four backing sizes. All six resize intervals lasted 15.72–18.98 ms. Both launches had an 85 ms gap immediately after the initial show. The interval trace is only enabled by `--window-check`. Follow up with physical display attachment and removal on a multi-display setup and keep comparing startup against steady operation.
+
 ### Mac frame delivery
 
 The [Mac window and desktop layer](docs/UPLOAD.md) reuse up to three private surfaces and retain a full-copy fallback. At fixed size, two offline center runs used 22.5% and 24.7% of one CPU core at 60 Hz. Full copies used 41.7% and 50.7%. The trip to the airport used 26.5% at 30 Hz. None of the 3,000 steady submissions exceeded 1.5 nominal intervals. Two resize runs showed six such gaps in 192 submissions. The 20% target and physical Retina checks remain open.

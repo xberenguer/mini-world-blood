@@ -17,6 +17,40 @@ The sustained runs skip 30 warm-up submissions. The first measured simulation st
 
 Process CPU includes the host loop and excludes WindowServer. Upload includes packing, the transaction and the flush. A gap means consecutive completed submissions took over 1.5 nominal periods. Core Animation can still hold an image after submission. These timings cannot establish physical scanout times.
 
+### Reading the window check
+
+`--window-check` buffers one row per submission and writes all 96 rows to stderr after measuring the run. Each `Window frame` row starts with its frame number and elapsed interval in microseconds. Row 1 starts at the loop timer and ends with the first submission. Only intervals from row 2 onward count toward the worst gap. Row 2 includes the initial window show. Rows 25, 49 and 73 include the three scripted resize calls, which follow submissions 24, 48 and 72.
+
+| Columns | Wall time included |
+| --- | --- |
+| `show`, `resize` | Time inside the initial AppKit show or the preceding size request |
+| `poll`, `dispatch` | Waiting for events or a deadline, then handling events and checking the window, accumulated across early wakes |
+| `draw` | Scene, raster and backing checks, including any draw with no submission |
+| `proof` | Snapshot of the first raster before submission, then RGB comparisons until the first visible change |
+| `pack`, `transaction` | Preparing the surface or fallback image, then handing it to the layer and flushing the transaction |
+| `other` | Remaining interval time, including loop bookkeeping and autorelease pool drains |
+
+The final two columns count transferred KiB and fallback copies in that interval. Each duration is rounded down independently to whole microseconds. The summary excludes the test's pixel comparison from both draw and upload. Check the rows around a long gap before attributing it to resizing. The timing table runs only in this diagnostic mode.
+
+Two 1× window checks on a shared Apple silicon Mac both detected animation and all four backing sizes. Both used one scanline per copy during complete uploads. Times below are wall milliseconds.
+
+| Frame | Interval, run 1 | Interval, run 2 | Selected operation | Run 1 | Run 2 |
+| ---: | ---: | ---: | --- | ---: | ---: |
+| 1 | 56.46 | 68.22 | First layer transaction | 43.68 | 47.51 |
+| 2 | 62.76 | 72.16 | Event polling after show | 40.44 | 49.03 |
+| 3 | 30.22 | 42.61 | Event dispatch | 18.18 | 25.25 |
+| 25 | 17.72 | 19.13 | Resize to 820 × 384 | 2.56 | 4.00 |
+| 49 | 16.43 | 17.91 | Resize to 430 × 550 | 2.05 | 2.25 |
+| 73 | 16.15 | 17.74 | Resize to 800 × 520 | 2.15 | 2.56 |
+
+The two runs recorded two and four intervals above 25 ms. All occurred by frame 16. The sole fallback copy took place in a 17.79 ms interval. No scripted resize crossed the gap threshold. A prolonged mouse drag and a move between displays of different scales still need separate checks.
+
+### Desktop display checks
+
+The desktop window checks the main display bounds on the first active tick after a second has elapsed, even when the view is quiet or fully covered. This lets the window recover if a display change leaves it off screen. Hidden and minimized windows pause the check. On return, one check covers the elapsed time. The host resizes only its own window when the bounds differ.
+
+Previously the host used every thirtieth image submission as the trigger. A stationary scene can leave the count unchanged, either missing the check or repeating it on every tick. In a private replay of a 15-stop valley preview, 11,502 of 14,400 ticks submitted an image. Replaying this sequence at 30 Hz reduced the longest interval between checks from 755 ticks to 30. Run `blood test --release --guard -k 'Desktop display checks'` to exercise quiet time, covered windows and restart with a simulated clock.
+
 ## Ownership and correctness
 
 [macimage.blood](../src/macimage.blood) allocates up to three private BGRA surfaces on demand. The full pool holds 48.75 MiB of pixels and 5,712 bytes of damage masks, excluding system bookkeeping. Each slot tracks 238 rows of 64 bits. Each bit spans eight glyphs, including any foreground paint or erasure.
