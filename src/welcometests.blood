@@ -1,0 +1,90 @@
+namespace projector
+
+test "Welcome sign registration stays inside the four Strip lanes at every camera parity" {
+    let sign=welcome_point(2.385,25.6077,0.0)
+    let node=strip_xy(36.0820593,-115.1727735)
+    assert std.f64.abs(sign.x-2.0*node.x-0.5)<0.01 && std.f64.abs(sign.y-2.0*node.y-0.5)<0.01
+    assert !welcome_registered([0u32;2],[])
+    let samples=0i32
+    for id in [SOUTH_STRIP_SB,SOUTH_STRIP_NB] {
+        let road=south_route(id)
+        for lane in 0i32..road.lanes {
+            let off=south_offset(road,lane)
+            for i in 1u64..road.size {
+                let p=south_point(road,road.path[i-1].metre.to_f64(),off)
+                let q=south_point(road,road.path[i].metre.to_f64(),off)
+                if std.f64.min(p.x,q.x)>1855.0 || std.f64.max(p.x,q.x)<1771.0 {continue}
+                let dx=q.x-p.x
+                let dy=q.y-p.y
+                let len=dx*dx+dy*dy
+                for x in 3556i32..3698 {
+                    for y in 2396i32..2522 {
+                        if welcome_edge(x,y)==0 {continue}
+                        for k in 0i32..4 {
+                            // This pixel can fall on either half of a traffic sample.
+                            let u=(x-k%2).to_f64()*0.5-p.x
+                            let v=(y-k/2).to_f64()*0.5-p.y
+                            let t=std.f64.clamp((u*dx+v*dy)/len,0.0,1.0)
+                            let a=u-dx*t
+                            let b=v-dy*t
+                            assert a*a+b*b>1.33*1.33
+                            samples+=1
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert samples>=1490*4*4
+}
+
+test "Visitor island clips, marks exactly the foreground and rejoins outgoing light and motion" {
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    let ref=Vec.filled(142*126,0u32)
+    let now=1798401603985i64
+    let count=0i32
+    for n in 0i32..9 {
+        let x=if n==4 {3610i32} else {2350+n%2}
+        let y=if n==5 {790i32} else {1408-n/2%2}
+        let frame=WelcomeFrame{x:x,y:y,sky:sky_bands(if n==8 {0} else {65536})}
+        let clock=DistrictClock{now:now,phase:if n==6 || n==7 {now+11512} else {now}}
+        let join=if n==6 {MotionJoin{outgoing:now,weight:256}} else {MotionJoin{}}
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        tiles=0
+        welcome_ground(mut pix,mut keys,mut tiles,frame)
+        welcome_people(mut pix,mut keys,mut tiles,frame,clock,join)
+        welcome_sign(mut pix,mut keys,mut tiles,frame,clock.phase,join)
+        let groups=[0u64;238]
+        foreground_rows(mut groups,keys)
+        let changed=0i32
+        let live=0i32
+        for i in 0u64..ref.len() {
+            let u=3556+(i%142).to_i32()-x
+            let v=2396+(i/142).to_i32()-y
+            if u<0 || v<0 || u>=2560 || v>=1664 {continue}
+            let j=(2560*v+u).to_u64()
+            if n==0 {ref[i]=pix[j]}
+            if ref[i]!=pix[j] {changed+=1}
+            if pix[j]==0 {continue}
+            assert welcome_edge(u+x,v+y)>0
+            pix[j]=0
+            live+=1
+            let col=u/5
+            let row=(v+1)/7
+            let k=(row*512+col).to_u64()
+            assert keys[k]==0
+            assert (groups[row.to_u64()]&(1u64<<(col/8).to_u64()))!=0
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+        }
+        if n==0 {count=live}
+        if n==4 || n==5 {assert live>0 && live<count}
+        else {assert live>750 && live<1400}
+        if n<7 {assert changed==0}
+        else if n==7 {assert changed>25}
+        else {assert changed>650}
+    }
+}

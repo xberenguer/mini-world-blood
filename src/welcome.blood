@@ -1,0 +1,87 @@
+namespace projector
+
+// Las Vegas Boulevard South, from the photo lawn to the return bend.
+// Site fingerprint in RGB only, independent of route metadata. Read
+// the in-memory exposures. Neither the disk nor the map is changed.
+@overflow(wrap)
+fn welcome_registered(day:[u32],night:[u32])->bool {
+    if day.len()!=SOUTH_SIZE || night.len()!=SOUTH_SIZE {return false}
+    let h=14695981039346656037u64
+    for y in 1198i32..1256 {
+        for x in 1777i32..1846 {
+            let k=(y*MAP_W+x-MAP_LEFT).to_u64()
+            let pair=(day[k]&0xffffff).to_u64()|((night[k]&0xffffff).to_u64()<<24)
+            h=(h^pair)*1099511628211
+        }
+    }
+    h==0xc1a2934a99834af7u64
+}
+
+@derive(Copy)
+struct WelcomeFrame {x:i32,y:i32,sky:SkyBands}
+
+// Local metres east and south from 36.08229, -115.1728. Project
+// directly into world half-samples with the same centre as guests.
+fn welcome_point(e:f64,s:f64,h:f64)->MapPin {
+    MapPin{x:3558.973279+0.554158*e+0.535522*s,
+        y:2411.806575-0.372752*e+0.390654*s-0.55*h}
+}
+
+// Both carriageways have two moving lanes. Keep the native pixels
+// inside a narrow diagonal band surveyed against all four centre lines.
+// Partial coverage at the edges lets passing headlights show through.
+@inline
+@overflow(wrap)
+fn welcome_edge(x:i32,y:i32)->i32 {
+    if x<3556 || x>=3698 || y<2396 || y>=2522 {return 0}
+    let v=(y-2421)*1000-709*(x-3574)
+    let margin=std.num.min(5300-v,5200+v)
+    if margin<0 {return 0}
+    std.num.min(256,88+margin/8)
+}
+
+@inline
+@overflow(wrap)
+priv fn welcome_dot(mut pix:[u32],mut keys:[u64],mut tiles:u64,f:WelcomeFrame,x:i32,y:i32,c:u32,power:i32) {
+    let a=(power*welcome_edge(x,y)+128)/256
+    if a<=0 {return}
+    let i=x-f.x
+    let j=y-f.y
+    if i<0 || j<0 || i>=2560 || j>=1664 {return}
+    // The aisle, paint and car glints often touch the same 5 × 7 glyph.
+    // A zero key in this frame's marked row group already has both tile
+    // bits. Groups align to 8 columns, tiles to 32 and 64.
+    let col=i/5
+    let row=(j+1)/7
+    if keys.len()==patch_cells() && keys[(512*row+col).to_u64()]==0 &&
+        (keys[damage_cells()+row.to_u64()]&(1u64<<(col/8).to_u64()))!=0 {
+        let k=(2560*j+i).to_u64()
+        pix[k]=twilight(c,pix[k],a.to_u32())
+    } else {hotel_dot(mut pix,mut keys,mut tiles,i,j,c,a.to_u32())}
+}
+
+@inline
+@overflow(wrap)
+priv fn welcome_ink(mut pix:[u32],mut keys:[u64],mut tiles:u64,f:WelcomeFrame,p:MapPin,c:u32,power:i32) {
+    if power<=0 {return}
+    let u=std.f64.floor(p.x)
+    let v=std.f64.floor(p.y)
+    let fx=std.f64.round((p.x-u)*256.0).to_i32()
+    let fy=std.f64.round((p.y-v)*256.0).to_i32()
+    for j in 0i32..2 {
+        for i in 0i32..2 {
+            let w=(power*(if i==0 {256-fx} else {fx})*(if j==0 {256-fy} else {fy})+32768)/65536
+            if w>0 {welcome_dot(mut pix,mut keys,mut tiles,f,u.to_i32()+i,v.to_i32()+j,c,w)}
+        }
+    }
+}
+
+fn welcome_island(mut pix:[u32],mut keys:[u64],mut tiles:u64,map:South,pan:Pan,
+        clock:DistrictClock,level:i32,join:MotionJoin) {
+    if !pan.extended || pan.x<3556-2559 || pan.y<2396-1663 || pan.x>=3698 || pan.y>=2522 ||
+        pix.len()!=2560*1664 || keys.len()<512*238 || !welcome_registered(map.light,map.dark) {return}
+    let f=WelcomeFrame{x:pan.x,y:pan.y,sky:sky_bands(level)}
+    welcome_ground(mut pix,mut keys,mut tiles,f)
+    welcome_people(mut pix,mut keys,mut tiles,f,clock,join)
+    welcome_sign(mut pix,mut keys,mut tiles,f,clock.phase,join)
+}
