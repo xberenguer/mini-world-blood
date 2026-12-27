@@ -16,14 +16,6 @@ extern service Weather {
     fn flush(f:u64)->i32 = "fflush"
     fn size(f:u64)->i64 = "ftell"
     fn close(f:u64)->i32 = "fclose"
-    fn json(@ptr s:[u8])->u64 = "json_tokener_parse"
-    fn free(v:u64)->i32 = "json_object_put"
-    fn kind(v:u64)->i32 = "json_object_get_type"
-    fn field(v:u64,name:std.ffi.CStr)->u64 = "json_object_object_get"
-    fn count(v:u64)->u64 = "json_object_array_length"
-    fn at(v:u64,i:u64)->u64 = "json_object_array_get_idx"
-    fn strval(v:u64)->std.ffi.CStr = "json_object_get_string"
-    fn num(v:u64)->i64 = "json_object_get_int64"
 }
 @derive(Copy,Eq)
 struct Conditions {
@@ -56,30 +48,30 @@ fn start_weather(mut req:Fetch,mut data:[u8])->bool needs {Weather} {
     if Weather.option(h,155,7500)!=0 || Weather.option(h,156,4000)!=0 {return false}
     Weather.add(req.group,h)==0
 }
-fn report_text(obj:u64,key:std.ffi.CStr)->str needs {Weather} {
-    let item=Weather.field(obj,key)
-    if item==0 || Weather.kind(item)!=6 {return ""}
-    Weather.strval(item).to_str() ?? ""
+// Shared parser for offline checks and live observations. Only the
+// transport depends on the host. A variable wind has no fixed direction.
+fn report_text(row:std.json.DocNode,key:str)->str {
+    let .Some(v)=row.get(key) else {return ""}
+    v.as_str() ?? ""
 }
-fn parse_sky(raw:str,now:i64)->Conditions needs {Weather} {
+fn report_int(row:std.json.DocNode,key:str)->i64 {
+    let .Some(v)=row.get(key) else {return 0}
+    v.as_i64() ?? 0
+}
+fn parse_sky(raw:str,now:i64)->Conditions {
     let none=Conditions{}
     if raw.len()<10 || raw.len()>16383 || raw.contains("\0") {return none}
-    let data=std.bytes.of_str(raw)
-    data.push(0)
-    let root=Weather.json(data)
-    if root==0 {return none}
-    defer Weather.free(root)
-    if Weather.kind(root)!=5 || Weather.count(root)<1 {return none}
-    let obj=Weather.at(root,0)
-    if obj==0 || Weather.kind(obj)!=4 || report_text(obj,c"icaoId")!="KLAS" {return none}
-    let epoch=Weather.num(Weather.field(obj,c"obsTime"))
+    let doc=try {std.json.Doc.parse(raw)?} catch {std.json.Bad {..}=>return none}
+    let .Some(obj)=doc.root().at(0) else {return none}
+    if report_text(obj,"icaoId")!="KLAS" {return none}
+    let epoch=report_int(obj,"obsTime")
     if epoch>now/1000+30 || epoch<now/1000-5400 || epoch<=0 {return none}
-    let knots=Weather.num(Weather.field(obj,c"wspd"))
-    let dir=Weather.num(Weather.field(obj,c"wdir"))
+    let knots=report_int(obj,"wspd")
+    let dir=report_int(obj,"wdir")
     if knots<0 || knots>180 || dir<0 || dir>360 {return none}
     let wind=if dir>0 {std.num.min(32i32,knots.to_i32())} else {0i32}
-    let wx=report_text(obj,c"wxString")
-    let sky=report_text(obj,c"cover")
+    let wx=report_text(obj,"wxString")
+    let sky=report_text(obj,"cover")
     let cover=match sky {"OVC"=>8i32,"BKN"=>6,"SCT"=>4,"FEW"=>2,_=>0}
     Conditions{at:epoch*1000,direction:dir.to_i32(),speed:wind,clouds:cover,
         rain:wx.contains("RA") || wx.contains("DZ"),storm:wx.contains("TS")}
@@ -111,16 +103,14 @@ fn weather_tick(mut req:Fetch,mut data:[u8],mut sky:Conditions,ms:i64) needs {We
 }
 
 test "Weather expires, requires the actual airport and distinguishes dry reports from rain" {
-    provide {Weather} {
-        let line=r#"[{"icaoId":"KLAS","obsTime":1798354560,"wdir":240,"wspd":4,"cover":"BKN","wxString":"-TSRA"}]"#
-        let now=1798354600000i64
-        let sky=parse_sky(line,now)
-        assert sky.speed==4 && sky.direction==240 && sky.rain && sky.storm && sky.clouds==6
-        assert parse_sky(line,now+5500000).at==0 && parse_sky(line,now-80000).at==0
-        assert parse_sky(line.replace("KLAS","XXXX"),now).at==0
-        assert !parse_sky(line.replace("-TSRA","BR"),now).rain
-        assert parse_sky("[]",now).at==0
-    }
+    let line=r#"[{"icaoId":"KLAS","obsTime":1798354560,"wdir":240,"wspd":4,"cover":"BKN","wxString":"-TSRA"}]"#
+    let now=1798354600000i64
+    let sky=parse_sky(line,now)
+    assert sky.speed==4 && sky.direction==240 && sky.rain && sky.storm && sky.clouds==6
+    assert parse_sky(line,now+5500000).at==0 && parse_sky(line,now-80000).at==0
+    assert parse_sky(line.replace("KLAS","XXXX"),now).at==0
+    assert !parse_sky(line.replace("-TSRA","BR"),now).rain
+    assert parse_sky("[]",now).at==0
 }
 
 fn conditions_light(t:VegasTime,sky:Conditions)->i32 {
@@ -200,4 +190,13 @@ test "New reports turn the projected wind smoothly and ease into rain" {
     let lit=0i32
     for c in buf {if c>0 {lit=lit+1}}
     assert lit>2000
+}
+
+test "Variable wind and missing optional fields leave no false direction or storm" {
+    let line=r#"[{"icaoId":"KLAS","obsTime":1798354560,"wdir":"VRB","wspd":4}]"#
+    let now=1798354600000i64
+    let sky=parse_sky(line,now)
+    assert sky.at==1798354560000 && sky.speed==0 && sky.direction==0
+    assert !sky.rain && !sky.storm && sky.clouds==0
+    assert parse_sky(line.replace("}]", "},]"),now).at==0
 }

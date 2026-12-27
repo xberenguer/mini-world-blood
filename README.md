@@ -1,6 +1,6 @@
 # Mini World Blood
 
-An ASCII live wallpaper written in [Blood](https://blood-lang.org/). The first city is Las Vegas.
+An animated ASCII city written in [Blood](https://blood-lang.org/). The first city is Las Vegas.
 
 The central Strip runs on Las Vegas time. Daylight follows the sun. Cars queue at signals, brake lights brighten as they slow, and people walk between hotels. The Sphere, Rio and Bellagio fountains have their own animations. Traffic and shows are simulated.
 
@@ -8,7 +8,10 @@ This is an independent project. The base illustration is [Mini World](https://th
 
 ## Build
 
-Tested on ARM64 Linux with Blood 0.0.22, LLVM, Clang and LLD. The native dependencies are GTK 4, gtk4-layer-shell, GdkPixbuf, GLib, Cairo, GStreamer with gstapp, libcurl and json-c. See [package.blood](package.blood).
+Use Blood 0.0.22. Both targets use the same simulation, clock, projection and ASCII renderer. See [package.blood](package.blood) for the native links.
+
+- On Apple silicon, install the Xcode Command Line Tools. Blood calls AppKit, Core Graphics, Image I/O and Core Animation directly.
+- On ARM64 Linux, install LLVM, Clang, LLD, GTK 4 (tested with 4.24.1), gtk4-layer-shell, GdkPixbuf, GLib, Cairo, GStreamer with gstapp and libcurl.
 
 ```sh
 blood test --release
@@ -26,12 +29,26 @@ Save the original [Las Vegas City 1 desktop wallpaper](https://themini.world/wal
 ./projector --city-proof
 ```
 
-Open `proof.ppm` to check a frame without starting a wallpaper. The live view needs Wayland layer shell and targets `eDP-1` at 2560 × 1664, a grid of 512 × 238 characters.
+Open `proof.ppm` to check a frame without starting a window or desktop layer. Keep the source image, prepared PNGs, optional timetable and output files local.
 
-Run `./projector --city` offline or `./projector --city-weather` for [optional live data](DATA.md). Click or drag within 200 pixels of an exposed edge to pan. The current map has room to move horizontally.
+### macOS
 
-Once the city clock is ready, it accepts `SIGUSR1` for one hour earlier, `SIGUSR2` for one hour later and `SIGWINCH` for live time. No global shortcuts are installed.
+Run `./projector --city` or just `./projector` for a resizable, offline window. The full 2560 × 1664 raster fits inside the window at its original aspect ratio. Click or drag near a left or right edge to pan. Use the left and right arrow keys to step through Las Vegas time one hour at a time. Press **L** for live time or **Esc**, **⌘W** or **⌘Q** to quit. Restarting restores the current clock and centered view.
+
+Only `./projector --desktop` opens a click-through window behind the desktop icons. Choose **LV → Quit Mini World** in the menu bar to remove it. Neither mode changes the wallpaper, installs a login item or saves settings. The window targets 60 updates per second and desktop mode targets 30. Both suspend drawing while hidden or fully covered.
+
+### Linux
+
+Run `./projector --city` offline or `./projector --city-weather` for [optional live data](DATA.md). The wallpaper needs Wayland layer shell and defaults to `eDP-1` at 2560 × 1664. Set `MINI_WORLD_OUTPUT` to another connector name if needed. Click or drag within 200 pixels of an exposed edge to pan horizontally.
+
+Once the clock is ready, it accepts `SIGUSR1` for one hour earlier, `SIGUSR2` for one hour later and `SIGWINCH` for live time. No global shortcuts are installed.
+
+## Verification
+
+- On either system, run `./projector --show-proof` and `./projector --nye-proof` separately. Each overwrites `proof.ppm`. Compare it before the next run. For the [Linux reference frames](https://github.com/xberenguer/mini-world-blood/issues/1), use the same Linux-prepared `strip.png` on both systems and omit `deuce.json`. Native JPEG decoding and resampling can produce different input pixels.
+- On macOS, run `./projector --window-check` twice to exercise startup, animation, three resizes and clean exit. Each run requires 96 updates, changing frame pixels and at least four distinct backing sizes.
+- See [data and checks](DATA.md) for offline diagnostics and the optional Deuce timetable.
 
 ## Source
 
-[main.blood](src/main.blood) selects the output mode. [living.blood](src/living.blood) advances the scene and [tiles.blood](src/tiles.blood) updates the display. The clock, roads and landmarks are specific to Las Vegas. [Data and checks](DATA.md) covers the timetable, feeds and offline diagnostics.
+[main.blood](src/main.blood) selects the output mode. [living.blood](src/living.blood) advances the scene and [macwindow.blood](src/macwindow.blood) or [tiles.blood](src/tiles.blood) presents the output. The clock, roads and landmarks are specific to Las Vegas. [Data and checks](DATA.md) covers the timetable, feeds and offline diagnostics.

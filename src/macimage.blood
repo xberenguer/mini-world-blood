@@ -1,0 +1,112 @@
+namespace projector
+
+// 64-bit AppKit and Core Graphics geometry is measured in points. Only
+// the last presentation step scales the 2560 by 1664 ASCII raster.
+@derive(Copy)
+@repr(C)
+struct MacRect {x:f64=0.0,y:f64=0.0,w:f64=0.0,h:f64=0.0}
+
+@target(os: "macos")
+extern service MacImage {
+    fn path(allocator:u64,@ptr name:[u8],length:i64,directory:u8)->u64="CFURLCreateFromFileSystemRepresentation"
+    fn source(url:u64,options:u64)->u64="CGImageSourceCreateWithURL"
+    fn decode(src:u64,index:u64,options:u64)->u64="CGImageSourceCreateImageAtIndex"
+    fn width(img:u64)->u64="CGImageGetWidth"
+    fn height(img:u64)->u64="CGImageGetHeight"
+    fn display()->u32="CGMainDisplayID"
+    fn profile(display:u32)->u64="CGDisplayCopyColorSpace"
+    fn rgb()->u64="CGColorSpaceCreateDeviceRGB"
+    fn bitmap(@ptr mut frame:[u32],w:u64,h:u64,bits:u64,stride:u64,rgb:u64,format:u32)->u64="CGBitmapContextCreate"
+    fn draw(context:u64,move bounds:MacRect,img:u64)="CGContextDrawImage"
+    fn quality(context:u64,level:i32)="CGContextSetInterpolationQuality"
+    fn data(allocator:u64,@ptr pix:[u32],bytes:i64)->u64="CFDataCreate"
+    fn provider(data:u64)->u64="CGDataProviderCreateWithCFData"
+    fn image(w:u64,h:u64,bits:u64,pixel:u64,stride:u64,rgb:u64,format:u32,provider:u64,decode:u64,smooth:u8,intent:i32)->u64="CGImageCreate"
+    fn text(allocator:u64,name:std.ffi.CStr,encoding:u32)->u64="CFStringCreateWithCString"
+    fn destination(url:u64,kind:u64,count:u64,options:u64)->u64="CGImageDestinationCreateWithURL"
+    fn add(dest:u64,img:u64,options:u64)="CGImageDestinationAddImage"
+    fn finish(dest:u64)->u8="CGImageDestinationFinalize"
+    fn drop(ref:u64)="CFRelease"
+    fn clock(id:i32)->u64="clock_gettime_nsec_np"
+}
+
+// Core Animation may retain an image across frames. CFDataCreate copies
+// the pixels before the renderer reuses its buffer. The upper byte of
+// Blood's 0x00RRGGBB is padding, never an alpha channel.
+fn mac_image(pix:[u32],w:u64,h:u64,rgb:u64)->u64 needs {MacImage} {
+    if w==0 || h==0 || w>2560 || h>1664 || pix.len()!=w*h {return 0}
+    let data=MacImage.data(0,pix,(pix.len()*4).to_i64())
+    if data==0 {return 0}
+    defer MacImage.drop(data)
+    let provider=MacImage.provider(data)
+    if provider==0 {return 0}
+    defer MacImage.drop(provider)
+    MacImage.image(w,h,8,32,4*w,rgb,0x2006,provider,0,1,0)
+}
+
+fn mac_load(mut frame:[u32],name:[u8],prepare:bool,pan:i32)->bool needs {MacImage} {
+    if frame.len()!=1280*832 || pan< -99 || pan>100 {return false}
+    let url=MacImage.path(0,name,name.len().to_i64(),0)
+    if url==0 {return false}
+    defer MacImage.drop(url)
+    let src=MacImage.source(url,0)
+    if src==0 {return false}
+    defer MacImage.drop(src)
+    let img=MacImage.decode(src,0,0)
+    if img==0 {return false}
+    defer MacImage.drop(img)
+    let w=MacImage.width(img)
+    let h=MacImage.height(img)
+    if prepare {
+        if w!=7680 || h!=4320 {return false}
+    } else if w!=1280 || h!=832 || pan!=0 {return false}
+    let rgb=MacImage.rgb()
+    if rgb==0 {return false}
+    defer MacImage.drop(rgb)
+    let ctx=MacImage.bitmap(mut frame,1280,832,8,5120,rgb,0x2006)
+    if ctx==0 {return false}
+    defer MacImage.drop(ctx)
+    // Fit the same 1479 × 832 panorama, including 99 west and 100 east.
+    let left=if prepare {99+pan} else {0}
+    let width=if prepare {1479.0} else {1280.0}
+    MacImage.quality(ctx,if prepare {3} else {1})
+    MacImage.draw(ctx,MacRect{x: -left.to_f64(),w:width,h:832.0},img)
+    true
+}
+
+fn mac_save(frame:[u32],name:[u8])->bool needs {MacImage} {
+    let rgb=MacImage.rgb()
+    if rgb==0 {return false}
+    defer MacImage.drop(rgb)
+    let img=mac_image(frame,1280,832,rgb)
+    if img==0 {return false}
+    defer MacImage.drop(img)
+    let url=MacImage.path(0,name,name.len().to_i64(),0)
+    if url==0 {return false}
+    defer MacImage.drop(url)
+    let png=MacImage.text(0,c"public.png",0x08000100)
+    if png==0 {return false}
+    defer MacImage.drop(png)
+    let dest=MacImage.destination(url,png,1,0)
+    if dest==0 {return false}
+    defer MacImage.drop(dest)
+    MacImage.add(dest,img,0)
+    MacImage.finish(dest)!=0
+}
+
+fn mac_margins(mut day:[u32],mut night:[u32])->bool needs {MacImage} {
+    mac_load(mut day,b"margins.png",false,0) && shade_margins(day,mut night)
+}
+
+fn mac_prepare(margins:bool)->bool needs {MacImage} {
+    let frame=Vec.filled(1280*832,0u32)
+    if !margins {
+        return mac_load(mut frame,b"strip-8k.jpg",true,0) && mac_save(frame,b"strip.png")
+    }
+    let packed=Vec.filled(1280*832,0u32)
+    for side in 0i32..2 {
+        if !mac_load(mut frame,b"strip-8k.jpg",true,199*side-99) {return false}
+        pack_margin(mut packed,frame,side)
+    }
+    mac_save(packed,b"margins.png")
+}

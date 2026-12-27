@@ -14,7 +14,7 @@ The importer verifies the archive and the generated `deuce.json` against known h
 
 ## Live inputs
 
-`--city-weather` can fetch [NOAA airport weather](https://aviationweather.gov/data/api/) for KLAS, [RTC trip updates](https://hub-rtcsnv.opendata.arcgis.com/pages/gtfs) and aircraft near Las Vegas from [adsb.fi](https://adsb.fi/). Flight data is for personal, noncommercial use under [adsb.fi’s terms](https://github.com/adsbfi/opendata#terms). Bus locations between stops are estimates. Shifted time omits current observations.
+On Linux, `--city-weather` can fetch [NOAA airport weather](https://aviationweather.gov/data/api/) for KLAS, [RTC trip updates](https://hub-rtcsnv.opendata.arcgis.com/pages/gtfs) and aircraft near Las Vegas from [adsb.fi](https://adsb.fi/). Flight data is for personal, noncommercial use under [adsb.fi’s terms](https://github.com/adsbfi/opendata#terms). Bus locations between stops are estimates. Shifted time omits current observations.
 
 ## Local simulation
 
@@ -26,4 +26,4 @@ The importer verifies the archive and the generated `deuce.json` against known h
 
 After preparing the map, `--city-check` exercises the scene, `--motion-check` checks animation seams and `--pan-check` measures camera updates. These modes run without a desktop layer.
 
-A normal checkout keeps history in memory. For persistent history, [history.blood](src/history.blood) expects a dedicated release directory with a matching marker in `../../State`. Only one process can hold the write lock.
+A normal checkout keeps history in memory. For persistent history on Linux, [history.blood](src/history.blood) expects a dedicated release directory with a matching marker in `../../State`. Only one process can hold the write lock.
