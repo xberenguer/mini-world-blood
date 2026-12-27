@@ -1,0 +1,84 @@
+namespace projector
+
+fn north_pan(x:i32,y:i32)->Pan {
+    let dx=std.num.clamp(x,PAN_WEST,PAN_EAST)
+    let dy=std.num.clamp(y,PAN_NORTH,PAN_SOUTH)
+    Pan{x:dx,y:dy,tx:dx,ty:dy,sx:dx,sy:dy,extended:true,north:true}
+}
+
+fn north_span(mut crop:[u32],at:u64,light:[u32],dark:[u32],src:u64,count:u64,level:i32) {
+    if level==0 {copy_pixels(mut crop,at,dark,src,count)}
+    else if level==65536 {copy_pixels(mut crop,at,light,src,count)}
+    else {expose_sky(mut crop[at..at+count],light[src..src+count],dark[src..src+count],level)}
+}
+
+// A crop intersects at most two stored row spans. Skip the part supplied
+// by the moving Strip below. The right and bottom lookaheads are unused
+// at the exact travel limits and clamp to the last surveyed sample.
+fn north_crop(mut crop:[u32],light:[u32],dark:[u32],n:North,left:i32,top:i32,level:i32) {
+    let limit=std.num.min(1281,MAP_RIGHT-left)
+    let west=std.num.max(0,MAP_LEFT-left)
+    for y in 0i32..833 {
+        let row=std.num.min(top+y,MAP_H-1)
+        let dest=(1281*y).to_u64()
+        if row<0 {
+            let start=((row-NORTH_TOP)*NORTH_COLS+left-NORTH_LEFT).to_u64()
+            north_span(mut crop,dest,n.light,n.dark,start,limit.to_u64(),level)
+        } else {
+            if west>0 {
+                let start=NORTH_BAND+(row*WEST_COLS+left-NORTH_LEFT).to_u64()
+                north_span(mut crop,dest,n.light,n.dark,start,west.to_u64(),level)
+            }
+            let first=if row<832 {std.num.max(0,1380-left)} else {west}
+            if first<limit {
+                let start=(row*MAP_W+left+first-MAP_LEFT).to_u64()
+                north_span(mut crop,dest+first.to_u64(),light,dark,start,(limit-first).to_u64(),level)
+            }
+        }
+        if limit<1281 {crop[dest+1280]=crop[dest+1279]}
+    }
+}
+
+// Intersect all three parts of the original plate in signed coordinates.
+// Refresh the intersection on every frame, including a last half-visible
+// neighbour at either seam. Completely exterior views pass empty slices.
+fn north_plate(mut crop:[u32],image:[u32],wings:[u32],left:i32,top:i32,across:bool,down:bool) {
+    let right=left+(if across {1281} else {1280})
+    let bottom=top+(if down {833} else {832})
+    if right<= -99 || left>=1380 || bottom<=0 || top>=832 {return}
+    let west=std.num.max(left,-99)
+    let center=std.num.max(left,0)
+    let east=std.num.max(left,1280)
+    for y in std.num.max(0,top)..std.num.min(832,bottom) {
+        let row=(y-top)*1281
+        if west<0 {
+            copy_pixels(mut crop,(row+west-left).to_u64(),wings,(y*199+99+west).to_u64(),(-west).to_u64())
+        }
+        if center<1280 {
+            let width=std.num.min(right,1280)-center
+            copy_pixels(mut crop,(row+center-left).to_u64(),image,(y*1280+center).to_u64(),width.to_u64())
+        }
+        if east<right {
+            let width=std.num.min(right,1380)-east
+            copy_pixels(mut crop,(row+east-left).to_u64(),wings,(y*199+99+east-1280).to_u64(),width.to_u64())
+        }
+    }
+}
+
+fn north_view(mut view:[u32],image:[u32],wings:[u32],mut map:South,pan:Pan,level:i32) {
+    let .Some(n)=map.north else {return}
+    let dx=std.num.clamp(pan.x,PAN_WEST,PAN_EAST)
+    let dy=std.num.clamp(pan.y,PAN_NORTH,PAN_SOUTH)
+    // Floor negative odd offsets by subtracting the even world origin
+    // before halving. Keep keys disjoint from all v1 south_crop origins.
+    let left=NORTH_LEFT+(dx-PAN_WEST)/2
+    let top=NORTH_TOP+(dy-PAN_NORTH)/2
+    let key=SOUTH_SIZE+((top-NORTH_TOP)*NORTH_COLS+left-NORTH_LEFT).to_u64()
+    if map.level!=level || map.origin!=key {
+        north_crop(mut map.current,map.light,map.dark,n,left,top,level)
+        map.level=level
+        map.origin=key
+    }
+    north_plate(mut map.current,image,wings,left,top,dx%2!=0,dy%2!=0)
+    sample_south(mut view,map.current,dx%2!=0,dy%2!=0)
+}

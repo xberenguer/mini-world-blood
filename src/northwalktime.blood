@@ -1,0 +1,96 @@
+namespace projector
+
+// Shared by the boulevard vehicles and people, in milliseconds on the
+// motion clock. 0 Sahara, 1 Bob Stupak, 2 Fremont. The 96 s cycle
+// and the offsets are simulation choices.
+fn north_walk_phase(crossing:i32,phase:i64)->i32 {
+    let offset=match crossing {1=>31000i32,2=>64000,_=>0}
+    ((phase%96000).to_i32()+96000+offset)%96000
+}
+
+priv fn north_show_hour(ms:i64,t:VegasTime)->bool {
+    if t.hour>2 && t.hour<18 {return false}
+    // Run each advertised hour once. Spring has no 02:00, and for
+    // autumn's repeated 01:00 use its first occurrence only.
+    if t.hour==1 && t.offset== -480 && t.month==11 {
+        let previous=vegas_date(ms-3600000)
+        if previous.hour==t.hour && previous.offset!=t.offset {return false}
+    }
+    true
+}
+
+// The selected clock controls the event even during an accelerated pan.
+// Seven minutes is a representative reel length. No recordings are used.
+fn canopy_age(ms:i64,t:VegasTime)->i32 {
+    if t.minute>=7 || !north_show_hour(ms,t) {return -1}
+    (t.minute*60+t.second)*1000+(ms%1000).to_i32()
+}
+
+@derive(Copy)
+struct NorthFootfall {
+    strip:i32=0, arts:i32=0, downtown:i32=0, park:i32=0,
+    // Signed milliseconds around an hourly show for arrivals and exits.
+    show:i32= -3600000, span:i32=420000
+}
+
+priv fn north_window(at:i32,open:i32,last:i32,ramp:i32)->i32 {
+    lamp_fade(std.num.min(at-open,last-at),ramp)
+}
+
+priv fn north_footfall(ms:i64,t:VegasTime)->NorthFootfall {
+    let now=t.hour*60+t.minute
+    let after=now<240
+    let prior=if after {vegas_date(ms-43200000)} else {t}
+    let minute=now+(if after {1440+prior.offset-t.offset} else {0})
+    let evening=if after {(t.weekday+6)%7} else {t.weekday}
+    let weekend=evening==5 || evening==6
+    let sec=60*minute+t.second
+    let morning=north_window(sec,360*60,1210*60,240*60)
+    let dinner=north_window(sec,930*60,1530*60,150*60)
+    let late=north_window(sec,1080*60,1640*60,185*60)
+    let away=if weekend {late*45/256} else {0}
+    let day=morning*109/256
+    let strip=std.num.min(256,30+day+dinner*108/256+late*60/256+away)
+    let arts=std.num.min(256,9+day+dinner*146/256+away)
+    let town=std.num.min(256,26+day+dinner*91/256+late*101/256+away)
+
+    // Retail hours and the Mantis at the 7th Street entrance. The
+    // sunset gathering is weather permitting. See docs/NORTHWALK.md.
+    let open=if evening>=1 && evening<=4 {690i32} else {660}
+    let close=if weekend {1260i32} else {1200}
+    let shops=north_window(sec,(open-20)*60,(close+20)*60,45*60)
+    let fire=0i32
+    let holiday=prior.year==2026 && prior.month==12
+    if evening==0 || evening>=3 {
+        // The Dec 27 listing gives 16:30 to 23:00, extending that
+        // Sunday's prospective audience an hour past the usual end.
+        let extended=holiday && prior.day==27
+        let dark=if extended {990i32} else {prior.sunset}
+        let last=if extended {1380i32} else if weekend {1500} else {1320}
+        fire=north_window(sec,(dark-20)*60,(last+15)*60,25*60)
+    }
+    let park=std.num.min(256,10+shops*109/256+fire*139/256)
+    if holiday && prior.day==24 {
+        // The park closed early on Christmas Eve and all of Christmas.
+        park=10+(park-10)*lamp_fade(17*3600-sec,15*60)/256
+    } else if holiday && prior.day==25 {park=10}
+    let elapsed=(t.minute*60+t.second)*1000+(ms%1000).to_i32()
+    let show= -3600000i32
+    if t.minute<22 && north_show_hour(ms,t) {
+        show=elapsed
+    } else if t.minute>=45 {
+        let next=ms+(3600000-elapsed).to_i64()
+        if north_show_hour(next,vegas_date(next)) {show=elapsed-3600000}
+    }
+    // The 2026 year-end party has four stages from 19:00. Model
+    // continuous viewing until 01:00 with extra street demand either side.
+    let span=420000i32
+    if holiday && prior.day==31 {
+        town=std.num.min(256,town+north_window(sec,1065*60,1590*60,75*60)/3)
+        if minute>=1110 && minute<1530 {
+            show=(sec-19*3600)*1000+(ms%1000).to_i32()
+            span=6*3600000
+        }
+    }
+    NorthFootfall{strip:strip,arts:arts,downtown:town,park:park,show:show,span:span}
+}

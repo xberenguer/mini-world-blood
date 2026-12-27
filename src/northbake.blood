@@ -1,0 +1,77 @@
+namespace projector
+
+// Translate at bake time only. Preserve vertex order and whole ways,
+// including closed polygons whose vertices are all outside the sheet.
+// field_pin() uses MAP_LEFT as its zero and an origin at y = 0.
+fn north_cut(data:Survey,top:i32,cols:i32,rows:i32)->Survey {
+    let sheet=survey()
+    sheet.north=true
+    let left=NORTH_LEFT.to_f64()-24.0
+    let right=(NORTH_LEFT+cols).to_f64()+24.0
+    let low=top.to_f64()-24.0
+    let high=(top+rows).to_f64()+24.0
+    for way in data.ways {
+        let pts=data.points[way.start..way.end]
+        let west=true
+        let east=true
+        let above=true
+        let below=true
+        for p in pts {
+            west=west && p.x<left
+            east=east && p.x>=right
+            above=above && p.y<low
+            below=below && p.y>=high
+        }
+        if west || east || above || below {continue}
+        let w=way
+        w.start=sheet.points.len()
+        for p in pts {
+            sheet.points.push(MapPin{x:p.x+WEST_COLS.to_f64(),y:p.y-top.to_f64()})
+        }
+        w.end=sheet.points.len()
+        sheet.ways.push(w)
+    }
+    sheet
+}
+
+// Bake one half at a time. A guard wider than the highest building
+// projection (225 half-samples) carries roofs, shadows and lamp halos
+// over the cut. Crop that guard away before saving either band.
+fn north_band(mut n:North,data:Survey,west:bool) {
+    let cols=if west {WEST_COLS+128} else {NORTH_COLS}
+    let rows=if west {MAP_H+128} else {NORTH_ROWS+128}
+    let top=if west {-128i32} else {NORTH_TOP}
+    let sheet=north_cut(data,top,cols,rows)
+    let sites=if west {NorthSites{}} else {north_sites(mut sheet)}
+    let field=terrain_sheet(cols,rows)
+    draw_blocks(mut field,sheet)
+    streetscape(mut field,sheet)
+    map_shadows(mut field)
+    if sites.canopy {fremont_cast(mut field)}
+    if sites.strat {strat_cast(mut field,sites)}
+    let light=Vec.filled((cols*rows).to_u64(),0u32)
+    let dark=Vec.filled(light.len(),0u32)
+    map_project(mut light,mut dark,field,sheet)
+    if sites.canopy {north_structure(mut light,mut dark,field,sites,false)}
+    if sites.strat {north_structure(mut light,mut dark,field,sites,true)}
+    sheet_night(light,mut dark,cols,rows,NORTH_LEFT,top)
+    let width=if west {WEST_COLS.to_u64()} else {NORTH_COLS.to_u64()}
+    let first=if west {128u64} else {0}
+    let base=if west {NORTH_BAND} else {0}
+    for y in 0u64..(rows-128).to_u64() {
+        let start=(y+first)*cols.to_u64()
+        let dest=base+y*width
+        copy_pixels(mut n.light,dest,light,start,width)
+        copy_pixels(mut n.dark,dest,dark,start,width)
+    }
+}
+
+fn prepare_north()->i32 needs {std.sys.Fs,std.sys.Stdio} {
+    let data=survey()
+    data.north=true
+    if !read_survey(mut data) {return 3}
+    let n=North{light:Vec.filled(NORTH_SIZE,0u32),dark:Vec.filled(NORTH_SIZE,0u32)}
+    north_band(mut n,data,false)
+    north_band(mut n,data,true)
+    north_store(n,data.timestamp)
+}
