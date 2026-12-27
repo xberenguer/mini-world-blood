@@ -44,6 +44,10 @@ The [STRAT footprint](https://www.openstreetmap.org/way/135457469) supplies the 
 
 The baker checks both mapped footprints and retains ordinary buildings if a future survey moves or removes either landmark. It samples the canopy and tower at four points per source pixel, testing the height of buildings in front of each surface. This keeps the two hotels in front of parts of the canopy and preserves visible pavement below the supports. Painted skylight, column lighting, shadows and simulated spill use local geometry. No screen content, photographs or logos are included.
 
+## Mapped materials
+
+The optional bake uses OSM `building:colour` and `roof:colour` independently. It accepts six-digit hexadecimal colours and a small set of names. Unknown values keep the existing material estimates. A tag supplies a starting pigment. Simulated skylight, shaded faces and window bands then modify it. For example, [Fontainebleau’s mapped hotel tower](https://www.openstreetmap.org/way/134068318) uses a blue glass tag and [the Resorts World building part](https://www.openstreetmap.org/way/316303708) supplies separate wall and roof colours. These are interpretations of the extract, which can differ from current appearances.
+
 ## Night lighting
 
 This product was made utilizing [VIIRS Nighttime Lights](https://eogdata.mines.edu/products/vnl/) data produced by the Earth Observation Group, Payne Institute for Public Policy, Colorado School of Mines. See the [EOG data notice](https://eogdata.mines.edu/files/EOG_products_CC_License.pdf), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and [Elvidge et al., 2017](https://doi.org/10.1080/01431161.2017.1342050).
@@ -66,4 +70,4 @@ The 26 December 2026 Nevada extract yielded 109,414 ways and 820,690 retained po
 
 `--north-check` compares all 1,064,960 source samples in 36 views against independent geographic lookups at noon, sunset and night. It writes nine local PPMs covering Fremont, the STRAT and the join. `--south-check` still verifies 24 views and five offline aircraft stages. Tests also exercise signed half steps, reciprocal drags and taps, interrupted input, corrupt caches and history fallbacks.
 
-Next work includes checking sight lines for pedestrian and traffic overlays and using mapped material colours.
+Next work includes checking sight lines for pedestrian and traffic overlays against the projected rooftops.
