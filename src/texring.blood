@@ -1,0 +1,206 @@
+namespace projector
+
+// Keep three independent opaque textures. Each pixel unpack buffer
+// retains its last image. stage_picture accumulates the damage since
+// that slot was last displayed, including erased lights and traffic.
+// The 2560 by 1664 view is already BGRx. GL_BGRA into RGB8 drops x.
+struct Ring {
+    c:u64=0,b:u64=0,previous:bool=false
+    copy:[u32;3]=[0u32;3],data:[u64;3]=[0u64;3],sync:[u64;3]=[0u64;3],texture:[u32;3]=[0u32;3]
+    rows:[u64;714]=[0u64;714]
+}
+fn gl_restore(c:u64) needs {Back} {
+    if c==0 {Back.gl_clear()} else {Back.gl_set(c)}
+}
+fn ring_end(mut g:Ring,pic:u64) needs {Back} {
+    if g.c==0 {return}
+    if pic!=0 {Back.set(pic,0)}
+    let was=Back.gl_get()
+    if g.b!=0 {Back.gl_update(g.b,0);Back.unref(g.b);g.b=0}
+    Back.gl_set(g.c)
+    for i in 0u64..3 {
+        if g.data[i]==0 {continue}
+        // If GDK has kept a snapshot alive, let it keep its own pixels
+        // before deleting the texture. The weak handle never pins a slot.
+        let weak=g.data[i]+8
+        let kept=Back.weak_get(weak)
+        if kept!=0 {
+            Back.preserve_texture(kept)
+            Back.unref(kept)
+            Back.gl_set(g.c)
+        }
+        Back.weak_clear(weak)
+        if Back.gl_get()==g.c {
+            if g.copy[i]!=0 {Back.free_unpack(1,[g.copy[i]])}
+        }
+        if Back.gl_get()==g.c && Back.frame_held(g.data[i])==0 {
+            if g.sync[i]!=0 {Back.unsync(g.sync[i])}
+            if g.texture[i]!=0 {Back.del_texture(1,[g.texture[i]])}
+        }
+        Back.unref_frame(g.data[i])
+    }
+    gl_restore(was)
+    Back.unref(g.c)
+    g.c=0
+}
+
+fn ring_init(mut g:Ring)->bool needs {Back} {
+    let was=Back.gl_get()
+    g.c=Back.context(Back.display(),0)
+    if g.c==0 {return false}
+    defer gl_restore(was)
+    Back.prefer(g.c,1)
+    Back.require_gl(g.c,3,2)
+    if Back.ready(g.c,0)==0 || Back.api(g.c)!=1 {return false}
+    Back.gl_set(g.c)
+    if Back.gl_get()!=g.c {return false}
+    g.b=Back.gl_builder()
+    if g.b==0 {return false}
+    Back.gl_context(g.b,g.c)
+    Back.gl_width(g.b,2560)
+    Back.gl_height(g.b,1664)
+    Back.gl_format(g.b,7)
+    for i in 0u64..3 {
+        g.data[i]=Back.alloc_frame(16)
+        if g.data[i]==0 {return false}
+        Back.weak_init(g.data[i]+8,0)
+        let tex=[0u32;1]
+        Back.gen_texture(1,mut tex)
+        g.texture[i]=tex[0]
+        Back.texture_target(0x0de1,tex[0])
+        for k in [0x2801u32,0x2800] {Back.configure_texture(0x0de1,k,0x2600)}
+        for k in [0x2802u32,0x2803] {Back.configure_texture(0x0de1,k,0x812f)}
+        Back.init_texture(0x0de1,0,0x8051,2560,1664,0,0x80e1,0x1401,0)
+        if Back.status()!=0 || tex[0]==0 {return false}
+        Back.gen_unpack(1,mut tex)
+        g.copy[i]=tex[0]
+        Back.unpack(0x88ec,g.copy[i])
+        Back.storage(0x88ec,2560*1664*4,0,0x88e0)
+        Back.unpack(0x88ec,0)
+        if Back.status()!=0 || tex[0]==0 {return false}
+    }
+    Back.row_pitch(0x0cf2,2560)
+    for r in mut g.rows {r=0xffffffffffffffffu64}
+    Back.texture_target(0x0de1,0)
+    Back.status()==0
+}
+
+fn update_ring_pixels(pix:[u32],mut marks:[u64],buffer:u32)->u64 needs {Back} {
+    Back.unpack(0x88ec,buffer)
+    defer Back.unpack(0x88ec,0)
+    let addr=Back.map_region(0x88ec,0,2560*1664*4,2)
+    if addr==0 {return 0}
+    let len=copy_picture(addr,pix,mut marks)
+    if Back.unmap(0x88ec)==0 {return 0}
+    Back.upload(0x0de1,0,0,0,2560,1664,0x80e1,0x1401,0)
+    len
+}
+
+fn ring_offer(mut g:Ring,pic:u64,pix:[u32],keys:[u64])->u64 needs {Back} {
+    if g.b==0 || pix.len()!=2560*1664 {return 0}
+    stage_picture(mut g.rows,keys)
+    let was=Back.gl_get()
+    defer gl_restore(was)
+    Back.gl_set(g.c)
+    if Back.gl_get()!=g.c {return 0}
+    for i in 0u64..3 {
+        if Back.frame_held(g.data[i])!=0 {continue}
+        if g.sync[i]!=0 {Back.unsync(g.sync[i]);g.sync[i]=0}
+        Back.texture_target(0x0de1,g.texture[i])
+        let size=update_ring_pixels(pix,mut g.rows[i*238..i*238+238],g.copy[i])
+        Back.texture_target(0x0de1,0)
+        if size==0 || Back.status()!=0 {return 0}
+        let fence=Back.fence(0x9117,0)
+        g.sync[i]=fence
+        if fence==0 || Back.status()!=0 {return 0}
+        Back.flush_gl()
+        Back.gl_id(g.b,g.texture[i])
+        Back.gl_sync(g.b,fence)
+        let damage_area=if g.previous {picture_region(keys)} else {0u64}
+        if damage_area!=0 {Back.gl_region(g.b,damage_area);Back.clear(damage_area)}
+        else {Back.gl_update(g.b,0)}
+        Back.hold_frame(g.data[i],1)
+        let next=Back.gl_build(g.b,Back.returned(),Back.ref_frame(g.data[i]))
+        Back.gl_sync(g.b,0)
+        Back.gl_region(g.b,0)
+        if next==0 {
+            Back.hold_frame(g.data[i],0)
+            Back.unref_frame(g.data[i])
+            return 0
+        }
+        Back.weak_track(g.data[i]+8,next)
+        gl_restore(was)
+        if pic!=0 {Back.set(pic,next)}
+        Back.gl_update(g.b,next)
+        Back.unref(next)
+        g.previous=true
+        return size
+    }
+    0
+}
+
+// A failed upload, unavailable desktop GL or three outstanding readers
+// switches to independent memory textures. A new pool slot always starts
+// with a complete copy, even if this frame only changed one lamp.
+fn deliver_picture(mut g:Ring,mut pool:PicturePool,pic:u64,b:u64,pix:[u32],keys:[u64])->u64 needs {Back} {
+    if g.b!=0 {
+        let bytes=ring_offer(mut g,pic,pix,keys)
+        if bytes!=0 {return bytes}
+        ring_end(mut g,0)
+    }
+    upload_picture(mut pool,pic,b,pix,keys)
+}
+
+// No window or external data. Exercise every edge of the upload and
+// hold three snapshots until the producer has fallen back to memory.
+fn check_textures()->u8 needs {Back,Plate,std.sys.Stdio} {
+    if Back.init()==0 {std.sys.Stdio.eprintln("A GDK display is required");return 2}
+    let g=Ring{}
+    defer ring_end(mut g,0)
+    let pool=PicturePool{}
+    defer release_pictures(mut pool)
+    let b=picture_builder()
+    if b==0 {return 1}
+    defer Back.unref(b)
+    let pixels=Vec.filled(2560*1664,0x102030u32)
+    let downloaded=Vec.filled(pixels.len(),0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let full=pixels.len()*4
+    if !ring_init(mut g) {
+        ring_end(mut g,0)
+        if deliver_picture(mut g,mut pool,0,b,pixels,keys)!=full {return 1}
+        if !picture_matches(Back.previous(b),pixels,mut downloaded) {return 1}
+        std.sys.Stdio.eprintln("GL unavailable. Memory fallback matches.")
+        return 2
+    }
+    let pinned=[0u64;3]
+    defer {for slot in 0u64..3 {if pinned[slot]!=0 {Back.unref(pinned[slot])}}}
+    for i in 0u64..1200 {
+        clear_damage(mut keys)
+        let x=if i%4==0 {0u64} else if i%4==1 {511u64} else {(i*71)%512}
+        let y=if i%5==0 {0u64} else if i%5==1 {237u64} else {(i*97)%238}
+        let j=if i%2==0 {band_start(y)*2560+x*5} else {(band_start(y+1)-1)*2560+x*5+4}
+        pixels[j]=(i*4277+0x552211).to_u32()
+        mark_damage(mut keys,x.to_i32(),y.to_i32())
+        if ring_offer(mut g,0,pixels,keys)==0 {std.sys.Stdio.eprintln("Upload failed at ${i}");return 1}
+        if !picture_matches(Back.gl_previous(g.b),pixels,mut downloaded) {
+            std.sys.Stdio.eprintln("Readback mismatch at ${i}")
+            return 1
+        }
+    }
+    for k in 0u64..3 {
+        pixels[0]=0x231a40u32+k.to_u32()
+        mark_damage(mut keys,0,0)
+        if ring_offer(mut g,0,pixels,keys)==0 {return 1}
+        pinned[k]=Back.retain(Back.gl_previous(g.b))
+    }
+    pixels[0]=0xaa4412
+    if deliver_picture(mut g,mut pool,0,b,pixels,keys)!=full || g.b!=0 {return 1}
+    if !picture_matches(Back.previous(b),pixels,mut downloaded) {return 1}
+    for k in 0u64..3 {
+        pixels[0]=0x231a40u32+k.to_u32()
+        if !picture_matches(pinned[k],pixels,mut downloaded) {return 1}
+    }
+    std.sys.Stdio.eprintln("Matched 1200 GL frames, 3 retained snapshots and memory fallback")
+    0
+}
