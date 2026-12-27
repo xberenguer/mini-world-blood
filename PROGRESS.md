@@ -122,6 +122,10 @@ The initial event integration passed 418 tests on the Mac, 414 on ARM64 Linux an
 
 Both 96-frame Mac launches animated through four backing sizes with the menu controls. The runs each had five submission gaps over 25 ms, including scripted resizes. All 180 scene frames changed, 15 of the 480 pan frames exceeded 16.67 ms and the motion check found no outliers. The moving portion of the eight-view tour averaged 11.24 ms on the Mac and 8.60 ms on Linux. These timings include competing workloads. The next performance check isolates fixed-size display uploads.
 
+### Allegiant Stadium exterior
+
+[Allegiant’s roof and glass](docs/STADIUM.md) now follow the surveyed 25.2° axis, curved membrane and outward lean. The southwest ribbons pick up a moving highlight and the opening under the south lip stays in shadow. The gate lights draw on the same fixture calendar as the parking lots. Blood passed 669 native tests on macOS, 665 on Linux and 648 portable checks. Both map caches and all 43 scene comparisons matched across systems. The local replay also matched 624 warm frames and 630 frames through time changes and release. The next detail to check is the natural grass field tray on the south apron, including which fixtures use it.
+
 ### Allegiant Stadium and Luxor
 
 [The southern landmarks](docs/LANDMARKS.md) use measured footprints and heights. The stadium has an inset, curved skylight, dark glass, white trim and two arcs of lettering. The Luxor beam follows elapsed time since sunset. Thirteen dated fixtures animate the gate lighting, [parking, coaches and walks](docs/STADIUMLOTS.md). Seven historical replays use published durations and paid attendance. The other finishes, individual visits and route demand are estimates.
