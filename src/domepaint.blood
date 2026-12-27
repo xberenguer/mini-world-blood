@@ -1,0 +1,294 @@
+namespace projector
+
+// Original simulated Exosphere surfaces. The host supplies seconds in
+// the current reel and keeps advancing the old reel during a dissolve.
+// Sines and cosines are frame values. Short spatial waves use a C1
+// cubic with matching value and slope on both sides of each turn.
+@inline
+fn xo_wave(turns:f64)->f64 {
+    let d=2.0*std.f64.abs(turns-std.f64.round(turns))
+    1.0-2.0*d*d*(3.0-2.0*d)
+}
+fn xo_pose(kind:i32,s:f64)->DomePose {
+    let p=DomePose{kind:kind,s:s}
+    let rate=if kind==6 {0.114f64} else if kind==7 {0.079} else if kind==9 {0.215} else {0.149}
+    p.sine=std.f64.sin(rate*s)
+    p.cosine=std.f64.cos(rate*s)
+    p.light=std.f64.sin(0.37*s+0.6)
+    p.drift=std.f64.sin(0.78*s)
+    if kind==10 {
+        p.light=0.29*std.f64.sin(0.159*s-1.04)-0.14
+        p.gaze=0.44*std.f64.sin(0.108*s-1.23)
+    }
+    if kind==12 {
+        p.pupil=std.f64.sin(1.70*s)
+        p.tilt=std.f64.cos(1.70*s)
+    }
+    if kind==13 {
+        let t=s/4.65+0.44
+        p.gaze=t-std.f64.floor(t)
+        p.tilt=t+0.5-std.f64.floor(t+0.5)
+    }
+    p
+}
+
+// The pool at the base follows broad hues alone. The narrow highlights
+// and the flight of individual sparks stay on the hemisphere.
+fn xo_glow(kind:i32,s:f64)->u32 {
+    let a=[0xffb738u32,0xffb17a,0x66ebfa,0xffcb76,0xff9662,0x5bc8df,0xff8de6,0xf39d55]
+    let b=[0xf2490eu32,0xa64738,0xc35efe,0x659cd1,0x754bb4,0x7357d7,0x385cb5,0x5056a4]
+    let k=std.num.clamp(kind-6,0,7).to_u64()
+    let f=if kind==13 {xo_wave(s/4.65-0.05)} else {xo_wave(0.054*s+0.18*kind.to_f64())}
+    twilight(a[k],b[k],dome_mix(0.5+0.34*f))
+}
+
+// Solar granules drift with the surface. The hot threads shear at
+// another rate, opening and closing around two cooler sunspots.
+fn xo_sun(p:DomePose,x:f64,y:f64,q:f64,z:f64)->u32 {
+    let a=xo_wave(1.31*x-0.77*y+0.61*q+0.071*p.s)
+    let b=xo_wave(1.57*y+0.87*q-0.22*a-0.037*p.s)
+    let cells=xo_wave(3.60*x+1.4*y+1.17*q+0.17*b)
+    let veins=xo_wave(3.23*y-1.76*x-0.26*a+0.18*cells+0.056*p.s)
+    let heat=0.33+0.24*a+0.23*b+0.21*cells+0.19*veins+0.31*z
+    let col=twilight(0xff9a13,0xc82b0a,dome_mix(heat))
+    col=twilight(0xfff48e,col,dome_mix(0.8*heat+0.59*veins-0.38))
+    let spot=std.f64.max(dome_oval(x,y,-0.42,-0.13,0.14,0.093),
+        dome_oval(x,y,-0.20,-0.065,0.075,0.057))
+    col=twilight(0x922016,col,dome_mix(0.34+spot)*dome_mix(3.1*q)/256)
+    twilight(0xffc844,col,dome_mix((0.40-z)*4.0)*3/4)
+}
+
+// A warm rocky world. A canyon, two impact basins and polar ice rotate
+// as a single relief field through a separately moving terminator.
+fn xo_rock(p:DomePose,x:f64,y:f64,q:f64,u:f64,v:f64,z:f64)->u32 {
+    let a=xo_wave(0.97*x+1.16*y+0.77*q)
+    let b=xo_wave(2.46*y-1.28*q+0.72*x+0.22*a)
+    let grit=xo_wave(4.4*x+2.47*q-3.88*y+0.19*b)
+    let stone=twilight(0xffc579,0xc35026,dome_mix(0.52+0.32*a+0.24*b+0.13*grit))
+    let cut=std.f64.abs(y+0.24*x-0.12*q+0.051*b+0.029*grit)
+    stone=twilight(0x813424,stone,dome_mix(1.19-9.0*cut+0.28*a))
+    let impact=std.f64.max(dome_oval(x,y,-0.24,0.44,0.24,0.20),
+        dome_oval(x,y,0.39,-0.48,0.18,0.14))
+    stone=twilight(0x983a24,stone,dome_mix(impact*1.35)*3/4)
+    stone=twilight(0xffdaa1,stone,dome_mix(0.87-1.48*std.f64.abs(impact)))
+    stone=twilight(0xfff0dc,stone,dome_mix(10.0*(std.f64.abs(y)-0.74)+0.54*b))
+    let day=dome_mix(0.61+1.31*(0.61*z-0.76*u-0.24*v+0.28*p.light))
+    let planet=twilight(stone,0x32203f,day)
+    twilight(0xff9d72,planet,dome_mix((0.35-z)*3.7)*day/256)
+}
+
+// A film with a reflected skyline. Double the components of the
+// reflection vector to make a broad displaced caustic inside the rim.
+fn xo_opal(p:DomePose,u:f64,v:f64,z:f64)->u32 {
+    let x=2.0*z*u
+    let y=2.0*z*v
+    let depth=2.0*z*z-1.0
+    let arc=x*p.sine+y*p.cosine+0.38*depth+0.13*p.drift
+    let film=xo_wave(0.76*arc-0.53*depth+0.063*p.s)
+    let glow=xo_wave(0.36*x+0.71*y+0.84*depth-0.041*p.s)
+    let col=twilight(0x27e3ed,0x273588,dome_mix(0.48+0.64*film))
+    col=twilight(0xff77cb,col,dome_mix(0.27+0.66*glow-0.24*film))
+    col=twilight(0xffecd0,col,dome_mix(1.18-5.7*std.f64.abs(arc-0.38)))
+    let ray=dome_oval(u-0.39*v,v,-0.23+0.18*p.light,-0.47,0.36,0.104)
+    let rim=dome_mix(1.14-4.6*std.f64.abs(z-0.39))
+    twilight(0xecffff,col,std.num.max(rim*3/4,dome_mix(ray+0.27)))
+}
+
+// Nest two metal hoops over a lit ceramic core. The bright edge belongs
+// to the metal. A slow, broader reflection travels across the bevel.
+fn xo_hoop(base:u32,hue:u32,d:f64,l:f64)->u32 {
+    if std.f64.abs(d)>=0.258 {return base}
+    let face=xo_wave(1.41*d+0.31*l)
+    let band=twilight(hue,0x253049,dome_mix(0.66+0.47*face))
+    band=twilight(0xfffee8,band,dome_mix((face-0.65)*2.66))
+    band=twilight(0xffeabb,band,dome_mix((0.062-std.f64.abs(d+0.152))*17.0))
+    twilight(band,base,dome_mix((0.258-std.f64.abs(d))*10.4))
+}
+fn xo_metal(p:DomePose,x:f64,y:f64,q:f64,u:f64,v:f64,z:f64)->u32 {
+    let low=twilight(0x35d7e2,0x101333,dome_mix(1.1*z-0.7*u-0.47*v-0.44))
+    let spot=1.21*u-0.68*v+0.40*p.light
+    let inner=xo_hoop(low,0xb6d6ed,0.77*q-0.638*y,spot)
+    xo_hoop(inner,0xffb63b,0.86*x+0.51*y,spot-0.74)
+}
+
+// A high desert horizon wraps down towards the viewer. Further mesas
+// scroll more slowly than the near ridge, and cloud wisps cross the sun.
+fn xo_desert(p:DomePose,u:f64,v:f64,z:f64)->u32 {
+    let x=u*(1.26-0.26*z)
+    let y=0.971*v-0.239*z
+    let orb=dome_oval(x,y,p.gaze,p.light,0.239,0.239)
+    let dusk=dome_mix(0.47+1.62*p.light)
+    let top=twilight(0x231758,0x485cbd,dusk)
+    let col=twilight(0xff705d,top,dome_mix(1.02+y))
+    col=twilight(0xffc660,col,dome_mix(1.0-1.99*std.f64.abs(y+0.06)+0.078*orb))
+    col=twilight(0xfff8bd,col,dome_mix(0.60+2.02*orb))
+    let cloud=xo_wave(3.96*y+0.17*x+0.10*xo_wave(0.68*x-0.056*p.s))
+    col=twilight(0xffbd96,col,dome_mix(1.25*cloud+0.56*xo_wave(1.15*x-0.081*p.s)-0.86)*2/3)
+    let a=x+0.019*p.s
+    let b=x+0.038*p.s
+    let far=0.074+0.104*xo_wave(0.91*a)+0.046*xo_wave(2.37*a)
+    let mid=0.219+0.116*xo_wave(0.73*b+0.34)+0.064*xo_wave(1.89*b)
+    let near=0.418+0.109*xo_wave(0.86*x+0.066*p.s)+0.083*x
+    col=twilight(0xb23955,col,dome_mix(0.5+13.6*(y-far)))
+    col=twilight(0x632563,col,dome_mix(0.5+14.8*(y-mid)))
+    twilight(0x281b4a,col,dome_mix(0.5+17.0*(y-near)))
+}
+
+// Twenty triangular faces. The normal with the largest dot product
+// wins. Four families of absolute dots stand in for all twenty normals.
+// Distance to the runner-up, including sign changes, bevels every join.
+fn xo_gem(p:DomePose,x:f64,y:f64,q:f64,u:f64,v:f64)->u32 {
+    let a=std.f64.abs(x)
+    let b=std.f64.abs(y)
+    let c=std.f64.abs(q)
+    let m=a+b+c
+    let n=0.618034*b+1.618034*c
+    let r=0.618034*c+1.618034*a
+    let t=0.618034*a+1.618034*b
+    let left=std.f64.max(m,n)
+    let right=std.f64.max(r,t)
+    let top=std.f64.max(left,right)
+    let second=std.f64.max(std.f64.min(left,right),std.f64.max(std.f64.min(m,n),std.f64.min(r,t)))
+    second=std.f64.max(second,m-2.0*std.f64.min(a,std.f64.min(b,c)))
+    second=std.f64.max(second,n-1.236068*b)
+    second=std.f64.max(second,r-1.236068*c)
+    second=std.f64.max(second,t-1.236068*a)
+    let gap=top-second
+    let cold=twilight(0x16f4db,0x3758e1,dome_mix(0.5+6.2*(m-n)))
+    let hot=twilight(0xf054bd,0xffad56,dome_mix(0.5+6.2*(r-t)))
+    let col=twilight(hot,cold,dome_mix(0.5+6.2*(right-left)))
+    let flash=xo_wave(0.23*u+0.26*v+0.57*top+0.079*p.s)
+    col=twilight(0xe5fffb,col,dome_mix(1.94*flash+0.68*gap-1.35))
+    col=twilight(0xb2e4ff,col,dome_mix(1.0-13.5*std.f64.abs(gap-0.135))*3/5)
+    twilight(0x25135e,col,dome_mix(0.97-9.72*gap)*3/4)
+}
+
+// The bell contracts just before the upward stroke. Vertical phase
+// lag along the long tentacles lets them follow rather than translate.
+fn xo_medusa(p:DomePose,u:f64,v:f64,z:f64)->u32 {
+    let a=u*(1.24-0.24*z)
+    let shaft=xo_wave(1.48*a+0.42*v+0.14*p.light)
+    let col=twilight(0x1569a1,0x131144,dome_mix(0.36-0.44*v+0.18*shaft))
+    let y=v+0.11+0.11*p.pupil+0.095*p.light
+    let x=a-0.23*p.cosine+0.113*y*p.drift
+    let w=0.491-0.058*p.tilt
+    let h=0.408+0.053*p.tilt
+    let shell=dome_oval(x,y,0.0,0.06,w,h)
+    let lip=0.036+0.079*shell+0.031*xo_wave(4.15*x)
+    if y> -0.14 {
+        let wave=xo_wave(1.26*y-0.184*p.s)
+        let b=x+0.091*y*wave+0.047*xo_wave(1.56*y-0.24*p.s)
+        let strands=xo_wave(5.7*b+0.19*wave+0.21*y)
+        let veil=dome_mix((0.43-0.084*y-std.f64.abs(b))*8.5)
+        let reach=dome_mix((1.05-y+0.15*strands)*2.7)*dome_mix((y+0.14)*5.6)/256
+        let fiber=twilight(0xff92d7,0x985dff,dome_mix(0.51+0.46*wave))
+        let lum=dome_mix(0.56+0.61*strands+0.28*xo_wave(2.3*b-0.31*y))
+        col=twilight(fiber,col,veil*lum*reach/65536)
+    }
+    let edge=std.f64.min(shell*2.16,(lip-y)*11.6)
+    let ribs=xo_wave(3.5*x*(0.98-y)+0.19*x)
+    let pearl=twilight(0xff91db,0xa636bc,dome_mix(0.41+0.31*ribs-y))
+    pearl=twilight(0xffedc8,pearl,dome_mix(0.82-1.39*std.f64.abs(edge-0.34)))
+    pearl=twilight(0xfffaff,pearl,dome_mix(0.23+dome_oval(x,y,-0.15,-0.18,0.19,0.064)))
+    twilight(pearl,col,dome_mix(0.52+edge))
+}
+
+// Two staggered sky blooms. Each shell decelerates and sags under
+// gravity. Double-angle identities provide eight split radial trails,
+// keeping the centre finite and avoiding a polar angle per sample.
+fn xo_shell(base:u32,t:f64,x:f64,y:f64,tint:u32)->u32 {
+    if t<0.20 {
+        let launch=1.03-5.15*t
+        let tail=dome_mix(0.93-6.6*std.f64.abs(y-launch-0.11))
+        let flare=dome_mix(1.18-12.5*std.f64.abs(x))*tail/256
+        return twilight(0xffdfa7,base,flare*dome_mix(t*14.0)*dome_mix((0.20-t)*20.0)/256/256)
+    }
+    let age=(t-0.20)*1.25
+    let radius=0.08+0.68*age*(2.0-age)
+    let dy=y-0.49*age*age
+    let d2=x*x+dy*dy+0.0005
+    let d=std.f64.sqrt(d2)
+    let two=(x*x-dy*dy)/d2
+    let four=2.0*two*two-1.0
+    let eight=2.0*four*four-1.0
+    let trail=radius-d-0.075*four
+    let outer=dome_mix(1.21-5.1*std.f64.abs(trail-0.085))
+    let inner=dome_mix(1.11-6.6*std.f64.abs(d-0.57*radius))
+    let spark=std.num.max(outer*dome_mix(0.34+0.81*eight),
+        inner*dome_mix(0.16-0.90*eight))/256
+    let core=dome_mix(1.12-2.15*d-1.07*age)
+    let fade=dome_mix(6.4*age)*dome_mix(2.77*(1.0-age))/256
+    let haze=twilight(tint,base,core*fade/480)
+    let tip=twilight(0xffffe2,tint,dome_mix(1.07-9.0*std.f64.abs(trail)))
+    twilight(tip,haze,spark*fade/256)
+}
+
+fn xo_face(pose:DomePose,u:f64,v:f64,z:f64)->u32 {
+    let k=pose.kind
+    if k==8 {return xo_opal(pose,u,v,z)}
+    if k==10 {return xo_desert(pose,u,v,z)}
+    if k==12 {return xo_medusa(pose,u,v,z)}
+    if k==13 {
+        let sky=twilight(0x672b83,0x151345,dome_mix(0.47+0.34*v+0.13*pose.light))
+        let x=u*(1.26-0.26*z)
+        let y=v+0.12*z
+        let a=xo_shell(sky,pose.gaze,x+0.25-0.16*pose.cosine,y+0.10*pose.light,0xff9742)
+        return xo_shell(a,pose.tilt,x-0.28+0.13*pose.light,y+0.12-0.13*pose.sine,0x49edfe)
+    }
+    // Spin the unit normal on a tipped axis. The same transform carries
+    // the pattern over the crown and foreshortens it towards either rim.
+    let axis=0.940*u+0.341174*v
+    let y=0.940*v-0.341174*u
+    let x=axis*pose.cosine-z*pose.sine
+    let q=axis*pose.sine+z*pose.cosine
+    if k==6 {return xo_sun(pose,x,y,q,z)}
+    if k==7 {return xo_rock(pose,x,y,q,u,v,z)}
+    if k==9 {return xo_metal(pose,x,y,q,u,v,z)}
+    xo_gem(pose,x,y,q,u,v)
+}
+
+test "Eight Exosphere surfaces retain broad moving features at the registered sampling pitch" {
+    let samples=[0u32;8]
+    for k in 6i32..14 {
+        let a=xo_pose(k,1.71)
+        let b=xo_pose(k,4.38)
+        let moved=0i32
+        let dark=255i32
+        let bright=0i32
+        for y in 142i32..199 {for x in 858i32..923 {
+            let u=(x-890).to_f64()/30.9
+            let v=(y.to_f64()-171.8)/30.9
+            let r=u*u+v*v
+            if r>1.0 || v>0.88-0.27*u*u {continue}
+            let z=std.f64.sqrt(1.0-r)
+            let c=xo_face(a,u,v,z)
+            let d=xo_face(b,u,v,z)
+            assert c<=0xffffff && d<=0xffffff
+            dark=std.num.min(dark,luma(c))
+            bright=std.num.max(bright,luma(c))
+            if std.i32.abs(luma(c)-luma(d))>10 {moved+=1}
+        }}
+        assert bright-dark>65 && moved>140
+        let center=xo_face(a,0.0,0.0,1.0)
+        for j in 6i32..k {assert samples[(j-6).to_u64()]!=center}
+        samples[(k-6).to_u64()]=center
+    }
+}
+
+test "Exosphere spark resets stay dark and reflected light does not flash" {
+    for t in [0.0f64,0.20,1.0] {
+        assert xo_shell(0x241345,t,0.0,0.0,0xffaae1)==0x241345
+    }
+    for k in 6i32..14 {
+        let old=xo_glow(k,0.0)
+        for frame in 1i32..1801 {
+            let now=xo_glow(k,frame.to_f64()/60.0)
+            for ch in [0u32,8,16] {
+                let a=((now>>ch)&255).to_i32()
+                let b=((old>>ch)&255).to_i32()
+                assert std.i32.abs(a-b)<=3
+            }
+            old=now
+        }
+    }
+}
