@@ -1,0 +1,104 @@
+namespace projector
+
+// Subpixel motion in native coordinates. Only the stair tread and
+// open pavement receive pedestrians, even for a partly hidden group.
+fn mack_tap(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:MackSite,p:Pan,
+        q:MapPin,color:u32,alpha:i32) {
+    if alpha<=0 {return}
+    let x=std.f64.floor(q.x).to_i32()
+    let y=std.f64.floor(q.y).to_i32()
+    let u=((q.x-x.to_f64())*256.0).to_i32()
+    let v=((q.y-y.to_f64())*256.0).to_i32()
+    for j in 0i32..2 {
+        for i in 0i32..2 {
+            let part=mack_part(site,x+i,y+j)
+            if part!=.Outside && part!=.Stairs {continue}
+            let a=(if i==0 {256-u} else {u})*(if j==0 {256-v} else {v})/256
+            let power=std.num.min(256,a*(426-a*170/256)/256)*alpha/256
+            if power>0 {hotel_dot(mut pix,mut keys,mut tiles,x+i-p.x,y+j-p.y,color,power.to_u32())}
+        }
+    }
+}
+
+priv fn mack_party(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:MackSite,p:Pan,
+        foot:MapPin,n:i32,alpha:i32) {
+    let colors=[0xffebe1u32,0xcb1b26,0x524861,0xf95e44,0x6fa3b9,0xffca78,0xe8dddd]
+    let size=if n%3==0 {1i32} else {2}
+    for i in 0i32..size {
+        let at=MapPin{x:foot.x+1.14*i.to_f64(),y:foot.y}
+        mack_tap(mut pix,mut keys,mut tiles,site,p,at,0x201a21,alpha)
+        at.y-=0.91
+        mack_tap(mut pix,mut keys,mut tiles,site,p,at,colors[((n+i)%7).to_u64()],alpha)
+    }
+}
+
+priv fn mack_wait(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:MackSite,p:Pan,
+        path:MackPath,flow:MackFlow,now:i64) {
+    if flow.waiting<=0 {return}
+    // At doors, advance one place at a time. Carry the same clothing
+    // and party sizes forward when the next group takes the lead.
+    let elapsed=if flow.doors {(flow.age+3600)*1000+((now%1000+1000)%1000).to_i32()} else {0i32}
+    let passed=elapsed/10500
+    let advance=lamp_fade(elapsed%10500-1800,6700)
+    for j in 0i32..9 {
+        let weight=lamp_fade(flow.waiting-(j*256-advance)*211/2048,32)
+        if weight==0 {break}
+        if j==0 {weight=weight*(256-advance)/256}
+        if j==8 {weight=weight*advance/256}
+        let pt=mack_walk(path,path.stairs-1180-j*2940+advance*2940/256)
+        mack_party(mut pix,mut keys,mut tiles,site,p,pt,(j+30-passed%21)%21,weight)
+    }
+}
+
+priv fn mack_stream(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:MackSite,p:Pan,
+        path:MackPath,flow:MackFlow,count:i32,phase:i64,blend:i32) {
+    let level=std.num.max(flow.enter,flow.leave)
+    if level==0 || blend==0 {return}
+    let cycle=path.time
+    let tick=((phase%cycle.to_i64()).to_i32()+cycle)%cycle
+    for j in 0i32..count {
+        let strength=lamp_fade(level-j*220/count,36)
+        if strength==0 {break}
+        let age=(tick+cycle*((5*j)%count)/count)%cycle
+        let t=if flow.leave>0 {cycle-age} else {age}
+        let weight=lamp_fade(std.num.min(t,cycle-t),3200)*strength/256*blend/256
+        if flow.enter>0 {
+            // A moving party reaches only the back of the line until
+            // doors open. Clear the stairs progressively after release.
+            let wait=std.num.min(8*2940,flow.waiting*8*2940/211)
+            let before=lamp_fade(path.stairs-wait-t,4100)
+            if !flow.doors {
+                weight=weight*before/256
+            } else {
+                let through=std.num.max(before,lamp_fade(t-path.stairs,2400))
+                let visible=256-(256-through)*lamp_fade(flow.waiting,25)/256
+                weight=weight*visible/256
+                weight=weight*lamp_fade(path.stairs+(flow.age+3600)*1000-t,3100)/256
+            }
+        }
+        if weight==0 {continue}
+        let at=mack_walk(path,t)
+        mack_party(mut pix,mut keys,mut tiles,site,p,at,j,weight)
+    }
+}
+
+fn mack_visitors(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:MackSite,p:Pan,
+        day:MackDay,clock:DistrictClock,join:MotionJoin) {
+    if day.arena.enter+day.arena.leave+day.arena.waiting+
+       day.side.enter+day.side.leave+day.side.waiting==0 {return}
+    let old=if join.outgoing==clock.phase || join.weight>256 {0i32} else {join.weight.to_i32()}
+    let sizes=[17i32,11,7]
+    for i in 0u64..3 {
+        let flow=if i==2 {day.side} else {day.arena}
+        let path=site.paths[i]
+        mack_wait(mut pix,mut keys,mut tiles,site,p,path,flow,clock.now)
+        let bias=i.to_i64()*8341
+        let period=path.time.to_i64()
+        if old>0 {
+            mack_stream(mut pix,mut keys,mut tiles,site,p,path,flow,sizes[i],
+                join.outgoing%period+bias,old)
+        }
+        mack_stream(mut pix,mut keys,mut tiles,site,p,path,flow,sizes[i],
+            clock.phase%period+bias,256-old)
+    }
+}
