@@ -40,6 +40,10 @@ When a native timestamp is available, send `timed_message(kind,x,y,stamp)` with 
 
 The camera previews a stationary press on every frame. The first qualifying drag or release resolves that preview at the event's own time. Below 165 ms a tap still advances one step and a drag uses the original grab point. From 165 ms onward a hold advances by its duration and a drag takes over from that position. A delayed release can still complete a short tap after the display has previewed a longer hold.
 
+GTK can combine several movements into one refresh. On Linux, read the [motion history](https://docs.gtk.org/gdk4/method.Event.get_history.html) while the controller still holds the current event. Preserve the first movement reaching 5 pixels and, if distinct, the first reaching 10. These are the two tolerances used by the camera before and after the hold threshold. Each retained point has its own timestamp. The final displacement always follows, even if the history is absent. The callback never saves input beyond the ordinary frame queue.
+
+Records use the GTK 4 [GdkTimeCoord layout](https://docs.gtk.org/gdk4/struct.TimeCoord.html). The Linux host reads the first 32 bytes through axis Y of each 104-byte record. It checks both axis flags and subtracts the current surface position to recover widget-relative displacement. A new GTK ABI would require verifying these offsets before enabling the path.
+
 Run `blood test --release --guard -k Pointer` for [late and batched events](src/contacttests.blood), clock rollover, focus loss and repeated taps. The tests vary delivery times across all eight directions and every whole millisecond from 0 to 500. For a host check with the extended map, start centered. Tap (2450, 1590) for about 120 ms and let the glide settle at (320, 224). Drag from (2440, 1580) to (200, 108), beginning motion within 100 ms. The view should reach (2560, 1408). Then hold the left edge away from the corners. A 250 ms contact moves 92 pixels west. The Linux camera log reports the measured duration when available. Check that duration because the compositor round trip can lengthen a synthetic press.
 
 ## Timed district activity
