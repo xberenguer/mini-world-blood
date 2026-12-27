@@ -1,0 +1,66 @@
+namespace projector
+
+fn point_mask(site:PointSite,x:i32,y:i32)->PointPart {
+    let u=x-POINT_X
+    let v=y-POINT_Y
+    if u<0 || u>=POINT_W || v<0 || v>=POINT_H {return .Open}
+    site.mask[(v*POINT_W+u).to_u64()]
+}
+
+// Interleave the city's own room phases with long vertical piers and
+// a brighter crown. The late night change affects occupied rooms only.
+priv fn point_facade(mut pix:[u32],mut keys:[u64],mut tiles:u64,
+        site:PointSite,p:Pan,now:i64,t:VegasTime,level:i32) {
+    let sky=sky_bands(level)
+    let dusk=256-std.num.clamp(level/256,0,256)
+    let sec=t.hour*3600+t.minute*60+t.second
+    let asleep=lamp_fade(sec,11700)-lamp_fade(sec-20400,7200)
+    let lights=dusk*(256-asleep*3/4)/256
+    // Accents are sorted by row. Most window taps share a glyph
+    // with their neighbours. Mark its damage once, then blend directly.
+    let seen=[0u64;2]
+    let row= -1i32
+    let first=std.num.max(0,POINT_X-p.x)/5
+    for edge in site.details {
+        let x=edge.x-p.x
+        let y=edge.y-p.y
+        if x<0 || x>=2560 || y<0 || y>=1664 {continue}
+        let color=if level>=65536 {edge.tone.day} else if level<=0 {edge.tone.night}
+            else {sun_pixel(edge.tone.day,edge.tone.night,sky)}
+        let power=edge.power
+        let k=edge.room
+        if k>0 && lights>0 && k%100<66 {
+            let phase=room_phase(now,edge.x,edge.y)
+            let on=lamp_fade(phase,17500)-lamp_fade(phase-188000-k%105000,19500)
+            let lamp=if k%11==1 {0xb2d6ffu32} else if k%3==1 {0xffcc69} else {0xffedc8}
+            let a=on*lights/256
+            color=twilight(lamp,color,a.to_u32())
+            power+=(a*9/20).to_u32()
+        }
+        let r=(y+1)/7
+        if row!=r {seen[0]=0;seen[1]=0;row=r}
+        let col=x/5-first
+        let i=(col/64).to_u64()
+        let bit=1u64<<(col%64).to_u64()
+        if (seen[i]&bit)==0 {
+            seen[i]=seen[i]|bit
+            hotel_dot(mut pix,mut keys,mut tiles,x,y,color,power)
+        } else {
+            let j=(y*2560+x).to_u64()
+            pix[j]=twilight(color,pix[j],power)
+        }
+    }
+}
+
+fn point_foreground(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:PointSite,
+        p:Pan,clock:DistrictClock,t:VegasTime,level:i32,join:MotionJoin) {
+    if !point_visible(p) || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    point_facade(mut pix,mut keys,mut tiles,site,p,clock.now,t,level)
+    let sky=sky_bands(level)
+    let weather=if clock.sky.interpolated {clock.sky} else {settled(clock.sky)}
+    let flow=point_flow(t,weather)
+    point_parking_rows(mut pix,mut keys,mut tiles,site,p,t,flow,sky,clock.now)
+    let old=if join.outgoing==clock.phase || join.weight>256 {0i32} else {join.weight.to_i32()}
+    if old>0 {point_activity(mut pix,mut keys,mut tiles,site,p,join.outgoing,flow,sky,old)}
+    if old<256 {point_activity(mut pix,mut keys,mut tiles,site,p,clock.phase,flow,sky,256-old)}
+}

@@ -1,0 +1,98 @@
+namespace projector
+
+test "South Point relief keeps all four camera phases inside the site and restores clipped views" {
+    let .Some(site)=point_model(0x176f9b437a4162c8u64) else {assert false;return}
+    for pan in [Pan{},valley_pan(0,0),valley_pan(4195,3805),
+            valley_pan(6072,365),valley_pan(4824,4100),valley_pan(6428,3764)] {
+        assert !point_visible(pan)
+    }
+    let stop=point_pin(163.0,-46.0,1.5)
+    assert point_mask(site,std.f64.round(stop.x).to_i32(),std.f64.round(stop.y).to_i32())==.Valet
+    assert site.mask.len()==(POINT_W*POINT_H).to_u64()
+    let bg=0x392341u32
+    let view=Vec.filled(1280*832,bg)
+    let clean=Vec.filled(CROP_SIZE,bg)
+    for p in [valley_pan(6428,4736),valley_pan(6429,4736),valley_pan(6428,4735),
+            valley_pan(6429,4735),valley_pan(4901,4400),valley_pan(5150,3900),
+            valley_pan(7100,3901),valley_pan(PAN_FAR_EAST,PAN_FAR_SOUTH)] {
+        assert point_visible(p)
+        let marks=[0u64;832]
+        let expected=[0u64;832]
+        let rows=[0u64;238]
+        site_ground_cells(mut view,mut marks,site.palette,p,65536,site.cells)
+        let bit=site_cell_bit(p.x,p.y)
+        let offset=(p.x%2+2*(p.y%2)).to_u64()
+        let n=0i32
+        let total=0i32
+        for i in site.palette.first[offset]..site.palette.first[offset+1] {
+            if (site.cells[i]&bit)==0 {continue}
+            let q=site.palette.colors[i]
+            let x=(q.x-p.x)/2
+            let y=(q.y-p.y)/2
+            assert q.alpha==256 && point_mask(site,q.x,q.y)!=.Open
+            total+=1
+            if x<0 || x>=1280 || y<0 || y>=832 {continue}
+            assert (q.x-p.x)%2==0 && (q.y-p.y)%2==0
+            assert view[(y*1280+x).to_u64()]==q.day
+            let row=y.to_u64()
+            expected[row]=expected[row]|(1u64<<(x/20).to_u64())
+            n+=1
+        }
+        assert n>0 && total>10000
+        if p.y>=4735 {assert n==total} else {assert n<total}
+        for j in 0u64..832 {assert marks[j]==expected[j]}
+        clear_district(mut view,clean,marks,mut rows,p)
+        for color in view {assert color==bg}
+    }
+}
+
+test "South Point walls, arrivals and release motion preserve world positions and report native damage" {
+    let .Some(site)=point_model(0x176f9b437a4162c8u64) else {assert false;return}
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let ref=Vec.filled(site.mask.len(),0u32)
+    let at=1798486920000i64
+    for i in 0i32..10 {
+        let p=if i==7 {valley_pan(4901,4400)} else if i==8 {valley_pan(5150,3900)}
+            else if i==9 {valley_pan(7100,3901)} else {valley_pan(6428+i%2,4736-i/2%2)}
+        let now=if i==6 {1798611000000i64} else {at}
+        let t=vegas_date(now)
+        let clock=DistrictClock{now:now,phase:if i==4 || i==5 {at+9420} else {now}}
+        let join=if i==4 {MotionJoin{outgoing:at,weight:256}} else {MotionJoin{}}
+        let bits=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        point_foreground(mut pix,mut keys,mut bits,site,p,clock,t,t.sunlight,join)
+        let rows=[0u64;238]
+        foreground_rows(mut rows,keys)
+        let changes=0i32
+        let hits=0i32
+        let lane=0i32
+        for j in 0u64..ref.len() {
+            let x=POINT_X+j.to_i32()%POINT_W-p.x
+            let y=POINT_Y+j.to_i32()/POINT_W-p.y
+            if x<0 || x>=2560 || y<0 || y>=1664 {continue}
+            let k=(2560*y+x).to_u64()
+            if i==0 {ref[j]=pix[k]}
+            if ref[j]!=pix[k] {changes+=1}
+            if pix[k]==0 {continue}
+            if site.mask[j]==.Open {
+                let q=point_base(x+p.x,y+p.y)
+                assert q.x>=146.0 && q.x<=264.0 && q.y> -84.0 && q.y<102.0
+                lane+=1
+            }
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(row*512+col).to_u64()]==0
+            assert (rows[row.to_u64()]&(1u64<<(col/8).to_u64()))!=0
+            assert (bits&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            pix[k]=0
+            hits+=1
+        }
+        if i==5 || i==6 {assert changes>10} else {assert changes==0}
+        if i<7 {assert lane>100 && hits>18000}
+        assert hits>0
+        for color in pix {assert color==0}
+    }
+}
