@@ -44,13 +44,38 @@ fn fetch_report(mut req:Fetch,mut bytes:[u8],now:i64,air:bool)->u64 needs {Weath
 struct Observations {
     flights:FlightPool=FlightPool{},feed:DeuceFeed=DeuceFeed{}
     updates:[DeuceTrip;64]=[DeuceTrip{};64]
+    terminal:TerminalFeed=TerminalFeed{}
     air:Fetch=Fetch{},rtc:Fetch=Fetch{},reports:i32=0
 }
+fn rtc_counts(live:Observations,now:i64)->str {
+    let count=terminal_forecasts(live.terminal,now)
+    "RTC · ${live.feed.count} Deuce updates · ${count} T1 forecasts (±20 min)"
+}
+
+// Both hosts publish one RTC response atomically. A full, fresh feed
+// may contain zero Deuce trips and still predict terminal service.
+fn rtc_publish(mut live:Observations,raw:[u8],now:i64,rtc:Timetable)->DeuceFeed {
+    if raw.len()>1048575 {return DeuceFeed{}}
+    let entries=[DeuceTrip{};64]
+    let feed=deuce_load(mut entries,raw,now,rtc)
+    if feed.stamp>live.feed.stamp {
+        let next=terminal_reports(raw,now,feed.stamp)
+        let prior=live.terminal.current
+        live.terminal=TerminalFeed{current:next,changed:now,
+            previous:if prior.expires>now {prior} else {TerminalSet{}}}
+        live.updates=entries
+        live.feed=feed
+    }
+    feed
+}
+
 fn close_observations(mut live:Observations) needs {Weather} {
+    live.terminal=TerminalFeed{}
     stop_weather(mut live.air)
     stop_weather(mut live.rtc)
 }
 fn live_tick(mut live:Observations,mut air:[u8],mut bus:[u8],now:i64,rtc:Timetable) needs {Weather,Routes,std.sys.Stdio} {
+    terminal_expire(mut live.terminal,now)
     let size=fetch_report(mut live.air,mut air,now,true)
     if size>0 {
         if update_flights(mut live.flights,std.text.from_utf8_slice(air[..size]) ?? "",now) {
@@ -61,14 +86,13 @@ fn live_tick(mut live:Observations,mut air:[u8],mut bus:[u8],now:i64,rtc:Timetab
     }
     let len=fetch_report(mut live.rtc,mut bus,now,false)
     if len>0 {
-        let entries=[DeuceTrip{};64]
-        let feed=deuce_load(mut entries,bus[..len],now,rtc)
+        let initial=live.feed.stamp==0
+        let feed=rtc_publish(mut live,bus[..len],now,rtc)
         if feed.stamp>0 {
             live.rtc.due=now+35000
-            if live.feed.stamp==0 {
-                std.sys.Stdio.eprintln("RTC · ${feed.count} route reports · age ${(now-feed.stamp)/1000} s · predictions")
+            if initial {
+                std.sys.Stdio.eprintln("${rtc_counts(live,now)} · age ${(now-feed.stamp)/1000} s")
             }
-            if feed.stamp>live.feed.stamp {live.updates=entries;live.feed=feed}
         }
     }
 }
@@ -100,6 +124,6 @@ fn data_check()->i32 needs {Back,Weather,Routes,std.sys.Stdio,std.sys.Fs} {
     let now=vegas_now()
     let list=[Coach{};16]
     let n=deuce_predictions(mut list,live.updates,live.feed,now)
-    std.sys.Stdio.eprintln("RTC ${live.feed.count} reports, ${n} in-frame estimates · adsb.fi ${live.reports} packets, ${most} regional tracks, ${onscreen} in frame · KLAS ${sky.at/1000}")
+    std.sys.Stdio.eprintln("${rtc_counts(live,now)} · ${n} in-frame Deuce estimates · adsb.fi ${live.reports} packets, ${most} regional tracks, ${onscreen} in frame · KLAS ${sky.at/1000}")
     if n>=0 && live.reports>=2 && airport_mode(live.flights,now)==.Reports && sky.at>0 {0} else {1}
 }

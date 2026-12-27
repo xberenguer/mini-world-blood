@@ -57,3 +57,43 @@ A headless model check sampled the three weekly service patterns on December 26â
 For direct comparisons use camera (3312, 645) at Unix milliseconds `1798533181268` for the 108 exit, `1798510603862` for the RED LINE merge and `1798421406083` for the RED LINE exit.
 
 The correction changed only the local route metadata. Both map exposures, the other surveys and all 24 fixed proof images were identical. The [lane tests](../src/terminalmaptests.blood) also check the direction and smoothness of the three tapers using synthetic ramps. Future survey updates should recheck these short merges and the passenger paths at the curb.
+
+## Live timing at Terminal 1
+
+In live mode the [existing RTC reader](OBSERVATIONS.md) shares one [RTC Southern Nevada](https://www.rtcsnv.com/ways-to-travel/transit-services/for-developers/) [GTFS Realtime trip update](https://gtfs.org/documentation/realtime/reference/) response between the Deuce and the airport. Both hosts use the [same decoder](../src/terminalfeed.blood). This adds no requests and requires no new files. The terminal schedule is built in. A map with the terminal road survey is required to see the coaches.
+
+The macOS menu and the headless checks report separate Deuce and T1 totals. A **T1 forecast** counts a matched arrival, departure or through call scheduled within 20 minutes either side of now. One physical 108 coach can have both an arrival and a departure forecast. Some calls are outside the picture. All coach positions between stops are simulated. No GPS fixes or counts of real vehicles or passengers are inferred.
+
+Two public snapshots on December 27, 2026 at 18:33:57 and 18:34:36 UTC contained 997 and 994 entities. Each had 49 fresh updates for these services. Ten T1 calls were scheduled in each 40-minute window. Eight had matching descriptors and five included a direct Level Zero event, covering all four movements. The second sample had matching direction and scheduled start fields on all 49 updates. These are aggregate spot checks. Coverage changes throughout the day.
+
+| Service | Public route ID | Direction ID | Stop sequence at 1785 | Timing used |
+| --- | ---: | ---: | ---: | --- |
+| 108 departing | 4759 | 0 | 1 | Departure |
+| 108 arriving | 4759 | 1 | 21 | Arrival |
+| RED LINE north | 4760 | 0 | 4 | Midpoint |
+| RED LINE south | 4760 | 1 | 24 | Midpoint |
+
+The [start-minute table](../src/terminalorigin.blood) uses the schedule release above. Route, direction, service date and start minute uniquely identify each of the 827 weekly pattern calls, including after midnight. The decoder requires an ordinary scheduled trip, the exact stop ID and sequence, and an absolute event time within five minutes of schedule. With just one through event, the other end uses the modelled 22-second dwell. The latest fresh trip clock wins. A repeated stop or conflicting copies with the same timestamp suppress the correction. Missed, skipped, canceled, stale and unmatched calls fall back to the timetable. A cancellation therefore does not remove the simulated service.
+
+The forecast fixes timing for the whole modelled trip. The [dispatcher](../src/terminalclock.blood) pairs the two legs of each 108 before applying either correction. A late arrival can yield its turn to a through coach. The curb clearance and minimum boarding time still apply. Vehicles on the same approach with different running profiles have at least 105 seconds between approaches and 160 seconds between departures. This accommodates the fastest follower on the slowest profile.
+
+Each new publication builds one queue with an extra ten minutes of scheduled calls on either side. The renderer keeps that queue fixed until the next update. [Transitions](../src/terminalblend.blood) blend the changed visits over 1.2 seconds while unchanged coaches stay opaque. The earlier of the feed and oldest contributing trip clock limits the whole queue to 90 seconds, including its fade back to schedule. This also retires the delays of vehicles queued behind an expired forecast. The simulation discards previous schedules after the transition. Only local timing and visit data survive the decoder in memory. Terminal forecasts retain no trip or vehicle IDs.
+
+The first preview frame, accelerated holds and their release use scheduled service. A live reset can restore only forecasts still within their lifetime. The weekly simulation continues outside the published date range. A future timetable change requires checking route, direction and stop sequences again, regenerating the start-minute offsets and rechecking the per-day totals and keys before extending the live date range.
+
+### Prediction checks
+
+Run `blood test --release -k 'Terminal predictions'` offline. The [fixtures](../src/terminalfeedtests.blood) generate their own wire messages. They exercise missing and conflicting predictions, shared Deuce updates, expiry, delayed turns, calendar boundaries and full-frame comparisons during acceleration and live reset. At camera (3312, 645) and Unix milliseconds `1798482080000`, the delayed-turn example moves the 108 arrival three minutes later and its departure two minutes later. The RED LINE then serves the curb first.
+
+On Apple silicon with Blood 0.0.22, the release suite passed 675 tests with two Linux-only skips. Linux x86-64 IR emission succeeded. The same local map passed `--south-check`, `--north-check` and 117 redraw comparisons. All 24 fixed images matched the preceding release. In a separate headless probe with invented predictions, 186 warm redraws and 24 map reloads matched every pixel across corrections, expiry, half-sample camera offsets and clipping.
+
+The five service-day windows above were also replayed at one-second intervals with 30 hypothetical correction patterns per window, including opposing five-minute shifts. In 12,338,468 comparisons on shared lanes the smallest centre separation was 62.25 m. No reversing or discontinuous coach motion was observed in the fixed-pattern runs. The original dispatcher and this one produced identical visits in 93,717 uncorrected comparisons.
+
+| Headless measurement | Baseline median / p95 | With terminal predictions |
+| --- | ---: | ---: |
+| Decode 997 synthetic entities, 236,627 bytes, five direct calls | 0.320 / 0.332 ms | 0.458 / 0.479 ms |
+| KLAS frame with a delayed 108 | 2.068 / 2.990 ms | 2.093 / 2.974 ms |
+| KLAS frame midway through a correction | 1.923 / 2.615 ms | 1.935 / 2.613 ms |
+| KLAS frame after expiry | 1.899 / 2.245 ms | 1.893 / 2.238 ms |
+
+Each row used 600 alternating pairs after warmup. The decoder baseline handled only the Deuce with an empty local table. The frame baseline used the same binary and map with scheduled service. These timings exclude network transfers and desktop presentation.

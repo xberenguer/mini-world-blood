@@ -1,0 +1,73 @@
+namespace projector
+
+// Minutes from the public departure stop to Terminal 1, grouped by
+// the first affected airport call. RTC GTFS August 2026_20261103.
+// Routing, service date and start time are unique together within
+// each direction. No trip or vehicle identifier is retained.
+priv fn origin_minutes(due:i32,bands:[i32])->i32 {
+    let i=0u64
+    let result=0i32
+    while i+1<bands.len() && bands[i]<=due {
+        result=bands[i+1]
+        i+=2
+    }
+    result
+}
+fn terminal_lead(profile:i32,service:i32,due:i32)->i32 {
+    let line=terminal_line(profile)
+    if line==0 {return 0}
+    if line==2 {return if profile==4 {11i32} else {10}}
+    if line==1 {
+        return match service {
+            1=>origin_minutes(due,[296i32,26, 353,27, 410,30, 440,31, 470,34, 681,35, 709,36,
+                837,38, 1129,37, 1188,35, 1215,33, 1356,30, 1385,27, 1533,25]),
+            2=>origin_minutes(due,[296i32,26, 410,28, 441,30, 500,32, 529,30, 560,31, 620,33,
+                708,34, 857,37, 1220,33, 1363,30, 1388,27, 1533,25]),
+            _=>origin_minutes(due,[296i32,25, 355,26, 416,27, 444,29, 587,32, 646,33, 759,34,
+                1119,33, 1151,34, 1179,33, 1356,29, 1385,27, 1533,25])
+        }
+    }
+    match service {
+        1=>origin_minutes(due,[218i32,38, 279,41, 341,45, 405,48, 454,51, 539,52, 598,53,
+            849,55, 1076,53, 1135,50, 1198,49, 1256,45, 1320,44, 1378,42, 1438,41, 1508,38]),
+        2=>origin_minutes(due,[218i32,38, 298,40, 360,42, 414,45, 474,46, 535,47, 596,49,
+            717,50, 897,52, 1077,51, 1137,50, 1198,48, 1256,45, 1320,44, 1378,42, 1438,41, 1508,38]),
+        _=>origin_minutes(due,[218i32,38, 308,40, 369,41, 407,45, 536,46, 596,47, 717,48,
+            837,49, 897,50, 1137,49, 1202,47, 1261,45, 1320,44, 1378,42, 1438,41, 1508,38])
+    }
+}
+
+@derive(Copy,Eq)
+struct TerminalOrigin {date:i32=0,line:i32=0,minute:i32=0}
+
+fn terminal_origin(call:TerminalCall)->TerminalOrigin {
+    let t=vegas_date(call.origin+43200000)
+    let date=10000*t.year+100*t.month+t.day
+    // Outside this published timetable only the weekly animation repeats.
+    if date<20260823 || date>20270821 {return TerminalOrigin{}}
+    let due=((call.due-call.origin)/60000).to_i32()
+    let lead=terminal_lead(call.profile,terminal_service(t),due)
+    TerminalOrigin{date:date,line:terminal_line(call.profile),minute:due-lead}
+}
+
+// RTC publishes minute-aligned starts, including the service day's
+// 24:xx tail. A missing direction must never be guessed as northbound.
+fn terminal_origin_wire(descriptor:[u8])->TerminalOrigin {
+    let route=rt_pick(descriptor,42)
+    let code=rt_digits(descriptor[route.a..route.b])
+    if route.b-route.a!=4 || (code!=4759 && code!=4760) {return TerminalOrigin{}}
+    let dir=rt_pick(descriptor,48)
+    let clock=rt_pick(descriptor,18)
+    let day=rt_pick(descriptor,26)
+    let trip=rt_pick(descriptor,10)
+    if dir.tag==0 || dir.n>1 || day.b-day.a!=8 || clock.b-clock.a!=8 || trip.a==trip.b {
+        return TerminalOrigin{}
+    }
+    let hms=descriptor[clock.a..clock.b]
+    let hour=rt_digits(hms[..2])
+    let minute=rt_digits(hms[3..5])
+    if hms[2]!=58 || hms[5]!=58 || hour<0 || hour>27 || minute<0 || minute>59 ||
+        rt_digits(hms[6..])!=0 {return TerminalOrigin{}}
+    let line=dir.n.to_i32()+(if code==4760 {2i32} else {0})
+    TerminalOrigin{date:rt_digits(descriptor[day.a..day.b]),line:line,minute:60*hour+minute}
+}

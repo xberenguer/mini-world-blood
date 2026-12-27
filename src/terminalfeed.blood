@@ -1,0 +1,182 @@
+namespace projector
+
+// The shared trip-update reader supplies one already validated full
+// response. Retain only scheduled T1 slots, bounded timing shifts
+// and the resulting visits. No raw records or identifiers survive.
+@derive(Copy)
+struct TerminalTip {due:i64=0,line:i32=0,shift:i32=0}
+@derive(Copy)
+struct TerminalSet {
+    tips:[TerminalTip;20]=[TerminalTip{};20],size:u64=0,expires:i64=0
+    queue:TerminalQueue=TerminalQueue{}
+}
+@derive(Copy)
+struct TerminalFeed {previous:TerminalSet=TerminalSet{},current:TerminalSet=TerminalSet{},changed:i64=0}
+
+@derive(Copy,Eq)
+struct TerminalCandidate {stamp:i64=0,shift:i32=0,valid:bool=false}
+
+// Deleted, added, skipped and no-data records cannot retime a call.
+// Reject repeated status fields and malformed optional fields too.
+priv fn terminal_regular(bytes:[u8],tag:u64)->bool {
+    let p=0u64
+    let seen=0u64
+    while p<bytes.len() {
+        let f=rt_next(bytes,mut p)
+        if f.tag==0 {return false}
+        // FeedEntity, TripDescriptor and StopTimeUpdate each have
+        // singular core fields. Skip future extension field numbers.
+        let number=f.tag>>3
+        if number<16 {
+            let bit=1u64<<number
+            if seen&bit!=0 {return false}
+            seen=seen|bit
+        }
+        if number==tag>>3 && (f.tag!=tag || f.n!=0) {return false}
+    }
+    true
+}
+
+// A 108 has a terminus arrival or departure. A through service uses
+// the centre of a reported stop. If only one end is present, keep
+// the modelled 22 s dwell on the appropriate side of that event.
+fn terminal_event(line:i32,due:i64,stop:[u8],stamp:i64)->TerminalCandidate {
+    let bad=TerminalCandidate{stamp:stamp}
+    if !terminal_regular(stop,40) {return bad}
+    let arrival=rt_event(stop,18)
+    let departure=rt_event(stop,26)
+    if arrival==0 && departure==0 {return bad}
+    if (rt_pick(stop,18).tag!=0 && arrival==0) || (rt_pick(stop,26).tag!=0 && departure==0) {return bad}
+    if (arrival>0 && std.i64.abs(arrival-due)>300000) ||
+        (departure>0 && std.i64.abs(departure-due)>300000) {return bad}
+    if arrival!=0 && departure!=0 && (departure<arrival || departure-arrival>300000) {return bad}
+    let at=if line==0 {departure} else if line==1 {arrival}
+        else if arrival==0 {departure-11000} else if departure==0 {arrival+11000}
+        else {(arrival+departure)/2}
+    if at<=0 || std.i64.abs(at-due)>300000 {return bad}
+    TerminalCandidate{stamp:stamp,shift:(at-due).to_i32(),valid:true}
+}
+
+fn terminal_prediction(trip:[u8],line:i32,due:i64,stamp:i64)->TerminalCandidate {
+    let sequence=[1u64,21,4,24][line.to_u64()]
+    let p=0u64
+    let bad=TerminalCandidate{stamp:stamp}
+    let answer=bad
+    let found=false
+    while p<trip.len() {
+        let f=rt_next(trip,mut p)
+        if f.tag==0 {return bad}
+        if f.tag!=18 {continue}
+        let stop=trip[f.a..f.b]
+        let seq=rt_pick(stop,8)
+        let code=rt_pick(stop,34)
+        let id=rt_digits(stop[code.a..code.b])
+        if seq.n!=sequence && id!=1785 {continue}
+        if found || seq.n!=sequence || code.b-code.a!=4 || id!=1785 {return bad}
+        found=true
+        answer=terminal_event(line,due,stop,stamp)
+    }
+    answer
+}
+
+fn terminal_report(mut candidates:[TerminalCandidate],origins:[TerminalOrigin],calls:TerminalCalls,
+        entity:[u8],now:i64,header:i64) {
+    let f=rt_pick(entity,26)
+    let trip=entity[f.a..f.b]
+    let d=rt_pick(trip,10)
+    let description=trip[d.a..d.b]
+    let departure=terminal_origin_wire(description)
+    if departure.date<=0 {return}
+    let index=calls.size
+    for i in 0u64..calls.size {
+        if origins[i]==departure {
+            if index!=calls.size {return}
+            index=i
+        }
+    }
+    if index==calls.size {return}
+    let stamp=rt_ms(rt_pick(trip,32).n)
+    let prior=candidates[index]
+    if !rt_fresh(stamp,now) || stamp>header+5000 || stamp<prior.stamp {return}
+    let sample=TerminalCandidate{stamp:stamp}
+    if terminal_regular(entity,16) && terminal_regular(description,32) {
+        sample=terminal_prediction(trip,departure.line,calls.slots[index].due,stamp)
+    }
+    // A newer update wins. Equal-time disagreement is ambiguous in
+    // either order, so neither report gets to move the coach.
+    if stamp==prior.stamp && sample!=prior {sample=TerminalCandidate{stamp:stamp}}
+    candidates[index]=sample
+}
+
+fn terminal_reports(raw:[u8],now:i64,header:i64)->TerminalSet {
+    if raw.len()>1048575 || !rt_fresh(header,now) {return TerminalSet{}}
+    // The accepted window is ±20 minutes. An extra ten minutes of
+    // unmodified service on either side keeps layovers and downstream
+    // queues complete through the 90 s lifetime of this publication.
+    let calls=terminal_horizon(now,1800000)
+    let candidates=[TerminalCandidate{};20]
+    let origins=[TerminalOrigin{};20]
+    for i in 0u64..calls.size {
+        if std.i64.abs(calls.slots[i].due-now)<=1200000 {origins[i]=terminal_origin(calls.slots[i])}
+    }
+    let p=0u64
+    while p<raw.len() {
+        let top=rt_next(raw,mut p)
+        if top.tag==0 {return TerminalSet{}}
+        if top.tag==18 {terminal_report(mut candidates,origins,calls,raw[top.a..top.b],now,header)}
+    }
+    let next=TerminalSet{expires:header+90000}
+    let shifts=[0i32;20]
+    for i in 0u64..calls.size {
+        let entry=candidates[i]
+        if !entry.valid {continue}
+        shifts[i]=entry.shift
+        next.tips[next.size]=TerminalTip{due:calls.slots[i].due,line:origins[i].line,shift:entry.shift}
+        next.size+=1
+        next.expires=std.num.min(next.expires,entry.stamp+90000)
+    }
+    if next.size>0 {next.queue=terminal_dispatch(calls,shifts)}
+    next
+}
+
+// A revision fades between two complete queues. The earliest expiry
+// also withdraws the dependent timing of coaches waiting behind it.
+fn terminal_gain(ms:i64)->i32 {
+    let x=std.num.clamp(ms,0i64,1200)
+    (256*x*x*(3600-2*x)/1728000000).to_i32()
+}
+fn terminal_weights(feed:TerminalFeed,now:i64)->(i32,i32) {
+    if feed.changed==0 || now<feed.changed {return (0i32,0i32)}
+    let rise=terminal_gain(now-feed.changed)
+    let prior=if feed.previous.size==0 {0i32} else {
+        (256-rise)*terminal_gain(feed.previous.expires-now)/256
+    }
+    let next=if feed.current.size==0 {0i32} else {
+        rise*terminal_gain(feed.current.expires-now)/256
+    }
+    (prior,next)
+}
+
+// Drop old schedules as soon as their final transition is over. A
+// backward wall-clock jump also invalidates this publication.
+fn terminal_expire(mut feed:TerminalFeed,now:i64) {
+    if feed.changed==0 {return}
+    if now<feed.changed || now>=std.num.max(feed.current.expires,feed.previous.expires) {
+        feed=TerminalFeed{}
+        return
+    }
+    if feed.previous.size>0 && (now-feed.changed>=1200 || now>=feed.previous.expires) {
+        feed.previous=TerminalSet{}
+    }
+    if feed.current.size>0 && now>=feed.current.expires {feed.current=TerminalSet{}}
+    if feed.previous.size==0 && feed.current.size==0 {feed.changed=0}
+}
+
+fn terminal_forecasts(feed:TerminalFeed,now:i64)->u64 {
+    if feed.changed==0 || now<feed.changed || now>=feed.current.expires {return 0}
+    let n=0u64
+    for tip in feed.current.tips[..feed.current.size] {
+        if std.i64.abs(now-tip.due)<=1200000 {n+=1}
+    }
+    n
+}

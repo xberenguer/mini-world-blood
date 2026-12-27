@@ -8,7 +8,7 @@ The [Mac reader](../src/macfeed.blood) polls three fixed HTTPS endpoints in live
 | [RTC Southern Nevada](https://www.rtcsnv.com/ways-to-travel/transit-services/for-developers/) GTFS Realtime trip updates | 35 s | 1,048,575 bytes | Positions between stops are estimates. Feed and trip timestamps must each be fresh within 90 s. |
 | [NOAA Aviation Weather Center](https://aviationweather.gov/data/api/) KLAS METAR | 30 min | 16,383 bytes | Airport wind, cloud cover, rain and thunder expire after 90 min. |
 
-The [adsb.fi terms](https://github.com/adsbfi/opendata#terms) allow personal, noncommercial use and require attribution. RTC needs the matching local [Deuce timetable](../DATA.md#transit) to place buses. A fresh RTC header can have zero matching trips.
+The [adsb.fi terms](https://github.com/adsbfi/opendata#terms) allow personal, noncommercial use and require attribution. The Deuce needs the matching local [timetable](../DATA.md#transit). The same response also supplies [direct Terminal 1 forecasts](TERMINAL.md#live-timing-at-terminal-1) for the 108 and RED LINE using their built-in schedule. The **LV** menu counts near-term T1 calls separately from Deuce trip updates. Neither total measures vehicles in view. A fresh header can have zero matches.
 
 ## Data handling
 
