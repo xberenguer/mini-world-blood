@@ -1,0 +1,148 @@
+namespace projector
+
+// The two surveyed gantries meet above Las Vegas Boulevard by the STRAT.
+// Cache the silhouette once at load, in world half-samples like pedestrians.
+// Day and night are separate so neither brightness nor motion needs a rebake.
+@derive(Copy)
+struct GatewayDot {
+    x:i32, y:i32, day:u32, night:u32, ink:i32, lit:i32
+    accent:u32=0, lag:i32=0
+}
+
+// The map CRC validates the file. This second check identifies the actual
+// site, including the neighbouring tower and the road under the span.
+@overflow(wrap)
+fn gateway_stamp(day:[u32],night:[u32])->u64 {
+    if day.len()<NORTH_BAND || night.len()<NORTH_BAND {return 0}
+    let h=14695981039346656037u64
+    for y in -502i32.. -482 {
+        for x in 284i32..307 {
+            let k=((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()
+            let pair=(day[k]&0xffffff).to_u64()|((night[k]&0xffffff).to_u64()<<24)
+            h=(h^pair)*1099511628211
+        }
+    }
+    h
+}
+
+// Shared fit to 3DEP returns on the two crossing ribs. The horizontal
+// coordinate is in 70 ft units from the crown. At 1.06 the visible steel
+// meets the pedestals. Project relative to 36.1469408, -115.1552590.
+priv fn gateway_knot(arm:i32,i:i32)->(f64,f64) {
+    let u=std.num.clamp(i,-12,12).to_f64()*1.06/12.0
+    let h=if std.i32.abs(i)>12 {0.0} else {24.737-u*u*(15.128+3.369*u*u)}
+    let x=590.786+u*(if arm==0 {10.199} else {-15.451})
+    let y= -980.080+u*(if arm==0 {-8.991} else {-4.009})-0.55*h
+    (x,y)
+}
+
+// Measure once against the nearest segment. This keeps smooth joins and
+// avoids adding the bloom twice where the beams cross.
+priv fn gateway_steel(x:i32,y:i32)->GatewayDot {
+    let best=12.25
+    let lag=0i32
+    let top=false
+    let base=false
+    for arm in 0i32..2 {
+        let a=gateway_knot(arm,-13)
+        for i in -13i32..13 {
+            let b=gateway_knot(arm,i+1)
+            let dx=b.0-a.0
+            let dy=b.1-a.1
+            let rx=x.to_f64()-a.0
+            let ry=y.to_f64()-a.1
+            let f=std.f64.clamp((rx*dx+ry*dy)/(dx*dx+dy*dy),0.0,1.0)
+            let u=rx-f*dx
+            let v=ry-f*dy
+            let d=u*u+v*v
+            if d<best {
+                best=d
+                top=v<0.0
+                base=i== -13 || i==12
+                lag=arm*3000+((12.0-std.f64.abs(i.to_f64()+f))*950.0).to_i32()
+            }
+            a=b
+        }
+    }
+    let r=(std.f64.sqrt(best)*256.0).to_i32()
+    let core=std.num.clamp(350-r,0,256)
+    let rim=std.num.clamp(232-r,0,220).to_u32()
+    let day=twilight(if top {0x539ccbu32} else {0x2065aa},0x0f2c54,rim)
+    let night=twilight(0x68d5ff,0x154dff,rim)
+    let wash=twilight(0xe2fcff,0x367cff,rim)
+    let halo=(896-r)*(896-r)/8704
+    if base {
+        let alpha=std.num.clamp(425-r,0,256)
+        return GatewayDot{x:x,y:y,day:0x738196,night:0x3e62a1,ink:alpha,lit:alpha}
+    }
+    GatewayDot{x:x,y:y,day:day,night:night,accent:wash,lag:lag,
+        ink:core,lit:core+halo*(256-core)/256}
+}
+
+// About nine by four pixels at this angle. A new miniature block LV
+// sits on a pink suspended panel, with two stays to the crown.
+priv fn gateway_panel(mut dots:Vec<GatewayDot>) {
+    for x in [589i32,593] {
+        for y in -993i32.. -989 {
+            dots.push(GatewayDot{x:x,y:y,day:0x36384b,night:0x91a3d7,ink:179,lit:149})
+        }
+    }
+    for i in -5i32..=5 {
+        let y= -988-(i*2)/7
+        for j in -2i32..=2 {
+            let edge=std.i32.abs(j)==2 || std.i32.abs(i)==5
+            if edge && std.i32.abs(i)+std.i32.abs(j)>=7 {continue}
+            let letter=(i== -3 || (i== -2 && j==1) ||
+                ((i==1 || i==3) && j<=0) || (i==2 && j==1)) && !edge
+            let day=if edge {0x4a3549u32} else if letter {0xfff3ea} else {0xc33167}
+            let night=if edge {0xc94687u32} else if letter {0xfffbe9} else {0xff669e}
+            dots.push(GatewayDot{x:591+i,y:y+j,day:day,night:night,
+                ink:if edge {169i32} else {248},lit:if edge {193i32} else {256}})
+        }
+    }
+}
+
+fn gateway_model(stamp:u64)->Option<Vec<GatewayDot>> {
+    if stamp!=0xb5cf804ed789cdaau64 {return Option.None}
+    let dots=Vec.with_capacity<GatewayDot>(640)
+    // Only the two near legs overlap the panel at this angle. The
+    // southwest arc masks a corner of its west edge as it climbs.
+    gateway_panel(mut dots)
+    for y in -1000i32.. -966 {
+        for x in 570i32..612 {
+            let p=gateway_steel(x,y)
+            if p.ink!=0 || p.lit!=0 {dots.push(p)}
+        }
+    }
+    Option.Some(dots)
+}
+
+// A slow illustrative blue-white sweep from the four legs to the crown.
+// Use the same release crossfade as Fremont when returning from the dial.
+priv fn gateway_wave(lag:i32,clock:i32)->u32 {
+    let d=std.i32.abs((clock+30000-lag)%30000-15000)
+    lamp_fade(7600-d,7600).to_u32()
+}
+
+fn gateway_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,dots:[GatewayDot],
+        pan:Pan,daylight:i32,phase:i64,join:MotionJoin) {
+    if !pan.north || !pan.extended || pan.x>=612 || pan.x<=570-2560 ||
+        pan.y>= -966 || pan.y<= -1000-1664 || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let sun=std.num.clamp(daylight,0,256)
+    let now=((phase%30000+30000)%30000).to_i32()
+    let old=((join.outgoing%30000+30000)%30000).to_i32()
+    for p in dots {
+        let k=(p.ink*sun+p.lit*(256-sun)+128)/256
+        if k==0 {continue}
+        let night=p.night
+        if p.accent!=0 && sun<256 {
+            let pulse=gateway_wave(p.lag,now)
+            if join.weight!=0 {
+                pulse=(pulse*(256-join.weight)+gateway_wave(p.lag,old)*join.weight+128)/256
+            }
+            night=twilight(p.accent,night,pulse)
+        }
+        let c=twilight(p.day,night,sun.to_u32())
+        hotel_dot(mut pix,mut keys,mut tiles,p.x-pan.x,p.y-pan.y,c,k.to_u32())
+    }
+}

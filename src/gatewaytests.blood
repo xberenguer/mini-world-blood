@@ -1,0 +1,103 @@
+namespace projector
+
+test "Gateway Arches share one surveyed crown and four independent footings" {
+    let stamp=0xb5cf804ed789cdaau64
+    let short=gateway_stamp([0u32;4],[0u32;4])
+    for unknown in [short,stamp^1,stamp^0x8000000000000000] {
+        let .None=gateway_model(unknown) else {assert false;return}
+    }
+    let feet:[(f64,f64);4]=[(579.975,-970.550),(601.597,-989.610),(607.164,-975.831),(574.408,-984.329)]
+    for arm in 0i32..2 {
+        let peak=gateway_knot(arm,0)
+        assert std.f64.abs(peak.0-590.786)<0.01
+        assert std.f64.abs(peak.1+993.685)<0.01
+        for side in 0i32..2 {
+            let q=gateway_knot(arm,26*side-13)
+            let foot=feet[(arm*2+side).to_u64()]
+            assert std.f64.abs(q.0-foot.0)<0.02 && std.f64.abs(q.1-foot.1)<0.02
+        }
+    }
+    let .Some(points)=gateway_model(stamp) else {assert false;return}
+    assert points.len()>200 && points.len()<640
+    for p in points {
+        assert p.x>=570 && p.x<612 && p.y>= -1000 && p.y< -966
+        assert p.ink>=0 && p.ink<=256 && p.lit>=0 && p.lit<=256
+        if p.accent!=0 {assert p.lag>=0 && p.lag<=14400}
+    }
+}
+
+test "Gateway lights have continuous motion, exact release and steady daylight" {
+    let .Some(points)=gateway_model(0xb5cf804ed789cdaa) else {assert false;return}
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    let base=[0u32;1428]
+    let day=[0u32;1428]
+    let pan=north_pan(570,-1000)
+    for i in 0i32..7 {
+        let light=if i>=5 {256i32} else {0}
+        let phase=if i==1 || i==3 || i==6 {15000i64} else if i==2 {-30000} else if i==4 {30000} else {0}
+        let join=if i==3 {MotionJoin{outgoing:0,weight:256}} else {MotionJoin{}}
+        gateway_draw(mut pix,mut keys,mut tiles,points,pan,light,phase,join)
+        let moving=0i32
+        for j in 0u64..base.len() {
+            let k=(j/42)*2560+j%42
+            let color=pix[k]
+            pix[k]=0
+            if i==0 {base[j]=color}
+            if i==5 {day[j]=color}
+            if color!=base[j] {moving+=1}
+            if i==6 {assert day[j]==color}
+        }
+        if i==1 || i>=5 {assert moving>40} else {assert moving==0}
+    }
+    for lag in [0i32,7500,14400] {
+        assert gateway_wave(lag,29999)<=256
+        let a=gateway_wave(lag,29999).to_i32()
+        let b=gateway_wave(lag,0).to_i32()
+        assert std.i32.abs(a-b)<=1
+    }
+}
+
+test "Gateway edges clip in world coordinates and invalidate every covered glyph and tile" {
+    let .Some(points)=gateway_model(0xb5cf804ed789cdaa) else {assert false;return}
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    let ref=[0u32;1428]
+    for p in [north_pan(612,-1700),north_pan(0,-966),north_pan(0,-2664),Pan{}] {
+        gateway_draw(mut pix,mut keys,mut tiles,points,p,0,21563,MotionJoin{})
+    }
+    assert tiles==0
+    let count=0i32
+    for n in 0i32..7 {
+        let pan=if n==4 {north_pan(591,-1824)} else if n==5 {north_pan(-730,-989)}
+            else if n==6 {north_pan(-730,-2652)} else {north_pan(-730-n%2,-1824-n/2)}
+        clear_damage(mut keys)
+        tiles=0
+        gateway_draw(mut pix,mut keys,mut tiles,points,pan,0,21563,MotionJoin{})
+        let groups=[0u64;238]
+        foreground_rows(mut groups,keys)
+        let live=0i32
+        for k in 0u64..ref.len() {
+            let x=570+(k%42).to_i32()-pan.x
+            let y= -1000+(k/42).to_i32()-pan.y
+            if x<0 || y<0 || x>=2560 || y>=1664 {continue}
+            let j=(2560*y+x).to_u64()
+            if n==0 {ref[k]=pix[j]}
+            assert pix[j]==ref[k]
+            if pix[j]==0 {continue}
+            pix[j]=0
+            live+=1
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(512*row+col).to_u64()]==0
+            assert (groups[row.to_u64()]&(1u64<<(col/8).to_u64()))!=0
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            assert damaged(keys,(y+1).to_u64()/119*16+x.to_u64()/160)
+        }
+        if n==0 {count=live}
+        if n<4 {assert live>200 && live==count}
+        else {assert live>0 && live<count}
+    }
+}

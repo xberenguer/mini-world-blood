@@ -16,6 +16,10 @@ The [vehicle model](src/fleettrim.blood) assigns the same appearance to both leg
 
 [Reported rotorcraft](docs/AIRPORT.md#helicopters) use a short cabin, tail boom, rotor disc and compact shadow. A slow hover stays visible with fresh reports. The New Year update also includes the Plaza and four more Strip launches.
 
+### Gateway Arches and west sidewalk
+
+The [arches and suspended sign](docs/GATEWAY.md) cross Las Vegas Boulevard beside the STRAT. Pedestrians can continue from the Bob Stupak crossing toward the hotel and pause for a photo. Laser survey points constrain the two curves. The lamp animation, foot traffic and photo stops are estimates. Both hosts matched 43 offline scenes. Verify the platform approach and give walkers priority before adding hotel turns.
+
 ### North Strip Monorail
 
 Four-car trains move between SAHARA and the Convention Center and pause at Westgate. [Both guideways](docs/NORTH.md#monorail) follow mapped curves. The release also includes solar aircraft shadows and the faster shared character renderer.
