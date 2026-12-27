@@ -119,6 +119,27 @@ All 17,280 scene pairs matched final pixels, projection keys, damage, map sample
 
 An initial standalone run during other builds had 57 of 1,680 measured frames over 16.67 ms, with a worst time of 125.2 ms. Four subsequent runs per build, with each version going first twice, recorded 110 of 6,720 measured frames over 16.67 ms before and 10 after. The worst frame on the revised renderer ranged from 8.6 to 104.6 ms across these runs. Host load varied. Use the paired process CPU measurements to compare the renderers. Check display cadence and memory on the target hosts and repeat the paired tour as the survey grows.
 
+### Extended valley comparison
+
+The first survey extending the map east and south used a 15-stop desktop tour. Each stop lasted 24 seconds and each move took 8 seconds, giving 14,400 frames over 480 seconds at 30 updates per second. Both renderers followed the same route using the same bus timetable, simulated aircraft and simulated weather. Compare the mean process CPU times within each row because the survey and host load changed between runs.
+
+| View | Updates | Before, ms CPU | After, ms CPU | Change |
+| --- | ---: | ---: | ---: | ---: |
+| KLAS ↔ Sunset Park | 480 | 10.345 | 8.881 | -14.2% |
+| KLAS → Town Square → MGM | 480 | 10.830 | 9.419 | -13.0% |
+| Town Square ↔ Silverton | 480 | 8.972 | 7.559 | -15.7% |
+| Silverton ↔ South Point | 480 | 8.715 | 7.254 | -16.8% |
+| Other travel | 1,680 | 10.403 | 9.011 | -13.4% |
+| Dwell | 10,800 | 2.093 | 2.088 | -0.3% |
+| Travel | 3,600 | 10.036 | 8.620 | -14.1% |
+| Entire tour | 14,400 | 4.079 | 3.721 | -8.8% |
+
+A separate stress run followed four 24-second moves through the expanded east and south limits, reaching the southwest and northeast corners. Mean CPU changed from 9.538 to 8.049 ms. Across these two additional runs all 17,280 pairs matched final pixels, keys, damage, map samples and traffic state.
+
+With the additional terrain loaded, four `--valley-check` runs per release build measured median peak resident sets of 386.23 and 386.08 MiB, respectively. Peak memory footprint medians were 368.99 and 368.83 MiB. These differences were within run-to-run variation.
+
+Each valley run checked 120 views against independent ground samples. Both builds passed 117 northern redraw comparisons and produced 36 matching RGB proofs across `--north-check`, `--south-check` and `--valley-check`, including all 12 for the extension. Repeat the tour with new ground details, active streets and venue overlays before estimating their cost.
+
 ## Presentation
 
 On macOS, run `--window-check` twice to include process startup and restart. Each run requires animation and four backing sizes over 96 submissions. It reports time spent drawing and uploading, process CPU per update, gaps over 1.5 target intervals and the worst submission gap. Core Animation can present later. An invisible or covered desktop suspends rendering. The desktop uses 30 updates per second and the ordinary window targets 60.
