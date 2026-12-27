@@ -1,0 +1,110 @@
+namespace projector
+
+test "Walking together preserves every hotel arrival and the original solo and plaza clocks" {
+    let parties=0i32
+    let close=0i32
+    let varied=0i32
+    for lane in 3i32..guest_lanes() {
+        let w=footpath(lane)
+        let slot=walk_slot(w)
+        for j in 0i64..24 {
+            let m=guest_memory(lane,1798432800000+slot*j)
+            if m.home || m.size==0 {continue}
+            let entry=m.depart+6*slot
+            let a=outing(lane,w,m.depart)
+            let b=outing(lane,w,entry)
+            assert !a.home && b.home && a.tag==m.tag && b.tag==m.tag
+            assert a.trip==b.trip && a.spacing==b.spacing && a.dwell==b.dwell
+            assert companion_delay(a,0)==0
+            let k=m.size-1
+            let finish=companion_delay(b,k)+b.trip+2*b.dwell
+            assert finish==m.arrival-entry && finish<slot
+            b.age=finish-20
+            assert companion(b,k).shade>0
+            b.age=finish
+            assert companion(b,k).shade==0
+            if m.size==1 {
+                assert a.spacing==0 && a.dwell==trip_dwell(m) && a.trip==trip_duration(w,m)
+                continue
+            }
+            parties+=1
+            if a.spacing>0 && a.spacing<11000 {close+=1}
+            if k>1 && companion_delay(b,1)*2!=companion_delay(b,2) {varied+=1}
+            for n in 1i32..m.size {
+                let offset=companion_delay(b,n)
+                let gap=offset-companion_delay(b,n-1)
+                assert gap>0 && gap<=walk_gap()
+                assert offset==companion_delay(a,n)
+                a.age=offset+a.dwell+a.trip/3
+                b.age=a.age
+                let out=companion(a,n)
+                let back=companion(b,n)
+                assert out.tag==m.tag+n && back.tag==out.tag
+                assert std.f64.abs(out.progress+back.progress-1.0)<0.00001
+            }
+        }
+    }
+    assert parties>40 && close>parties/2 && varied>0
+    let plaza=Outing{tag:1810000257,size:3,trip:54700,dwell:1700,toward_show:true}
+    assert companion_delay(plaza,1)==14800 && companion_delay(plaza,2)==29600
+}
+
+// Estimate actual walk length with the inverse of the local strip_xy
+// registration, in metres. Sample each bend rather than the booking chord.
+fn measured_walk(w:Walk)->f64 {
+    let origin=strip_xy(36.1142, -115.1728)
+    let east=strip_xy(36.1142, -115.1728+1.0/90000.0)
+    let north=strip_xy(36.1142+1.0/111000.0, -115.1728)
+    let a=east.x-origin.x
+    let b=north.x-origin.x
+    let c=east.y-origin.y
+    let d=north.y-origin.y
+    let det=a*d-b*c
+    let length=0.0f64
+    let last=walk_point(w,0.0)
+    for i in 1i32..=200 {
+        let p=walk_point(w,i.to_f64()/200.0)
+        let dx=p.0-last.0
+        let dy=p.1-last.1
+        let e=(d*dx-b*dy)/det
+        let n=(a*dy-c*dx)/det
+        length=length+std.f64.sqrt(e*e+n*n)
+        last=p
+    }
+    length
+}
+
+test "Full groups on every retraced walk retain human pace and clear silhouettes on both legs" {
+    for lane in 3i32..guest_lanes() {
+        let w=footpath(lane)
+        let metres=measured_walk(w)
+        assert walking_clearance(lane)>0.0
+        for pace in [46i32,58] {
+            let old=Outing{tag:1037+lane,size:w.capacity,depart:1798432800000,
+                trip:(walk_length(w)*100000.0/pace.to_f64()).to_i64(),
+                dwell:if pace==46 {3400i64} else {2100}}
+            let o=walking_party(old,w,if pace==46 {3} else {1})
+            let speed=metres*1000.0/(o.trip-700).to_f64()
+            assert speed>0.75 && speed<2.0
+            let span=o.trip+2*o.dwell+companion_delay(o,o.size-1)
+            assert span==old.trip+2*old.dwell+(old.size-1).to_i64()*walk_gap()
+            for back in [false,true] {
+                o.home=back
+                for j in 0i64..=240 {
+                    o.age=span*j/240
+                    for k in 1i32..o.size {
+                        let lead=companion(o,k-1)
+                        let next=companion(o,k)
+                        if lead.shade==0 || next.shade==0 {continue}
+                        let p=walk_point(w,lead.progress)
+                        let q=walk_point(w,next.progress)
+                        let dx=std.f64.abs(p.0-q.0)
+                        let dy=std.f64.abs(p.1-q.1)
+                        if lane<13 {assert dx>=2.5}
+                        else {assert dx>=2.0 || dy>=2.5}
+                    }
+                }
+            }
+        }
+    }
+}
