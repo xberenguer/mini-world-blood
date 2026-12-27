@@ -1,10 +1,66 @@
 # Mini World Blood
 
-An animated ASCII city written in [Blood](https://blood-lang.org/). The first city is Las Vegas.
+An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas keeps local time, down to the queues at traffic lights and the last fountain show at midnight.
 
-The central Strip runs on Las Vegas time. Daylight follows the sun. Cars queue at signals, brake lights brighten as they slow, and people walk between hotels. The Sphere, Rio and Bellagio fountains have their own animations. Dated events at the [Rio](docs/VENUE.md) and [T-Mobile Arena](docs/ARENA.md) draw guests to parking lots, cabs and walks. On the extended map, [traffic](docs/SOUTHROADS.md) builds before the start and clears after the crowd leaves. [Four signs](docs/MARQUEES.md) rotate original displays. Traffic, attendance and visual effects are simulated. See [what the data represents](DATA.md#what-is-real).
+[Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
 
-This is an independent project. The base illustration is [Mini World](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira, with map data © Google. The artwork is downloaded separately.
+<a href="docs/gallery/strip.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/strip.webp"><img src="docs/gallery/strip.gif" alt="A spiral on the Sphere above the High Roller, the Strip and Bellagio fountains" width="100%"></picture></a>
+
+[Open the wide view](docs/gallery/vegas.webp) · Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)
+
+These clips show the Blood renderer running offline on OpenStreetMap terrain. Some sequences are sped up. The desktop version uses [Mini World](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira for the central Strip, with map data © Google. That artwork is downloaded separately. This is an independent project.
+
+## On the Strip
+
+| Bellagio fountains | Sphere |
+|:---:|:---:|
+| <a href="docs/gallery/bellagio.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/bellagio.webp"><img src="docs/gallery/bellagio.gif" alt="Banks of white jets arc across the blue lake, then fall away in sequence" width="100%"></picture></a> | <a href="docs/gallery/sphere.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/sphere.webp"><img src="docs/gallery/sphere.gif" alt="A selection of original Sphere animations, from a turning globe to a solar eclipse" width="100%"></picture></a> |
+
+| Rio | High Roller |
+|:---:|:---:|
+| <a href="docs/gallery/rio.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/rio.webp"><img src="docs/gallery/rio.gif" alt="Violet and blue light travels up the two curved Rio towers" width="100%"></picture></a> | <a href="docs/gallery/high-roller.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/high-roller.webp"><img src="docs/gallery/high-roller.gif" alt="Colored cabin lights rotate around the High Roller observation wheel" width="100%"></picture></a> |
+
+The fountain banks sweep across the lake in groups. The Sphere runs a rotating program of original graphics. The two Rio towers share a lighting sequence, while the High Roller follows its own opening hours.
+
+## New Year’s Eve
+
+| Midnight on the Sphere | Plaza fireworks |
+|:---:|:---:|
+| <a href="docs/gallery/midnight.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/midnight.webp"><img src="docs/gallery/midnight.gif" alt="The last seconds of the year count down to a burst of color on the Sphere" width="100%"></picture></a> | <a href="docs/gallery/plaza.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/plaza.webp"><img src="docs/gallery/plaza.gif" alt="Gold and pink fireworks expand above Downtown Las Vegas near the Plaza" width="100%"></picture></a> |
+
+| Fontainebleau | Fremont Street |
+|:---:|:---:|
+| <a href="docs/gallery/rink.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/rink.webp"><img src="docs/gallery/rink.gif" alt="Skaters move across a lit winter rink beside the blue hotel tower" width="100%"></picture></a> | <a href="docs/gallery/fremont.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/fremont.webp"><img src="docs/gallery/fremont.gif" alt="Light patterns move down the Fremont Street canopy between downtown hotels" width="100%"></picture></a> |
+
+At midnight the Sphere finishes its countdown and fireworks rise over the Plaza. Downtown, the [street closures](docs/NEWYEAR.md) change where cars and pedestrians can go. The [winter rink](docs/OASIS.md) occupies the same deck as the summer pool.
+
+## From the airport to the Strip
+
+| Harry Reid International Airport | I-15 |
+|:---:|:---:|
+| <a href="docs/gallery/landing.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/landing.webp"><img src="docs/gallery/landing.gif" alt="A simulated jet touches down and rolls along the runway in daylight" width="100%"></picture></a> | <a href="docs/gallery/assistance.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/assistance.webp"><img src="docs/gallery/assistance.gif" alt="Emergency lights mark a simulated roadside stop beside passing traffic" width="100%"></picture></a> |
+
+| Las Vegas Boulevard | Arena traffic |
+|:---:|:---:|
+| <a href="docs/gallery/boulevard.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/boulevard.webp"><img src="docs/gallery/boulevard.gif" alt="Headlights approach a queue near the Bellagio lake as brake lights brighten" width="100%"></picture></a> | <a href="docs/gallery/traffic.webp"><img src="docs/gallery/traffic.webp" alt="Traffic entering the south Strip and parking areas before an arena event" width="100%"></a> |
+
+Follow a simulated [aircraft](docs/AIRPORT.md) from the runway to a gate. On the freeway, a [roadside incident](docs/INCIDENTS.md) can close a lane. Closer to the Strip, brake lights brighten as cars slow. [Arena events](docs/ARENA.md) change demand on the approach roads.
+
+## Game day and after dark
+
+| Kickoff at Allegiant | An evening concert |
+|:---:|:---:|
+| <a href="docs/gallery/gameday.webp"><img src="docs/gallery/gameday.webp" alt="A brightly lit stadium roof and full parking lots during a daytime game" width="100%"></a> | <a href="docs/gallery/concert.webp"><img src="docs/gallery/concert.webp" alt="The same arena after dark with a violet concert glow beneath the roof" width="100%"></a> |
+
+| Summer at the pool | Winter at the rink |
+|:---:|:---:|
+| <a href="docs/gallery/summer.webp"><img src="docs/gallery/summer.webp" alt="A blue curving tower and the Fontainebleau pool deck in summer daylight" width="100%"></a> | <a href="docs/gallery/winter.webp"><img src="docs/gallery/winter.webp" alt="The same deck lit up for skating in winter" width="100%"></a> |
+
+The [stadium calendar](docs/LANDMARKS.md) changes the roof lighting, crowds and parking. Arrivals fill the [lots](docs/STADIUMLOTS.md) before kickoff. After the game, traffic reverses.
+
+<a href="docs/gallery/south-strip.webp"><img src="docs/gallery/south-strip.webp" alt="Las Vegas Boulevard at night, from Bellagio to the beam on Luxor" width="100%"></a>
+
+[See the Luxor beam up close](docs/gallery/luxor.webp) · [Explore Downtown](docs/gallery/downtown.webp) · [View the airport](docs/gallery/airfield.webp)
 
 ## Build
 
@@ -29,7 +85,7 @@ Save the original [Las Vegas City 1 desktop wallpaper](https://themini.world/wal
 ./projector --city-proof
 ```
 
-Open `proof.ppm` to check a frame without starting a window or desktop layer. Keep the source image, prepared PNGs, optional timetable and output files local.
+Open `proof.ppm` to check a frame without starting a window or desktop layer. Keep the source illustration, prepared PNGs, optional timetable and any renders containing the downloaded illustration local.
 
 For the southern resorts, Allegiant Stadium and airport, follow [the optional map instructions](MAP.md). The extra coverage is drawn locally from OpenStreetMap data. Both platforms can pan in two dimensions when it is present. The [Luxor beam and stadium lights](docs/LANDMARKS.md) follow sunset and dated fixtures. On game days, [lots and pickup areas](docs/STADIUMLOTS.md) fill and empty around Allegiant. The [airport model](docs/AIRPORT.md) follows aircraft through landing, taxi, parking and takeoff.
 
