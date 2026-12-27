@@ -104,6 +104,12 @@ A narrow curb and its contact shadow separate the two streams. At the three orig
 
 The combined build passed 441 Linux tests and 428 portable tests. Both camera hosts use the same road relief. In four center replay comparisons all changed cells lay in the traffic and crossing corridors. Independent southern map preparations retained the surveyed geometry, changed only the freeway corridor and gave identical output. The game replay now holds each ticket's event demand fixed at entry. The tests cover the instant a pulse change used to move an active car backwards.
 
+### South road reservation reuse
+
+The [lane dispatcher](docs/SOUTHROADS.md#reservation-reuse) reuses future signal and queue reservations up to the next exact boundary. It reevaluates position and following distance on every frame. Work zones, overlapping stops, capacity limits and outgoing clock blends retain the full planner. No map or save format changes.
+
+The private eight-stop replay took 5.2% less shared CPU overall and 0.9% more on an accelerated clock. All 13,680 frame pairs matched. The standalone branch passed 669 macOS, 665 Linux and 648 portable release tests. Both maps and all 43 fixed pictures matched the baseline. Next, exercise the eight northern streams and the Plaza closure without evicting active southern plans.
+
 ### Rio and T-Mobile Arena
 
 [The Rio](docs/VENUE.md) now links each simulated group's ride, parking, walk and departure to a single dated booking. [Arena](docs/ARENA.md) arrivals, pickups and departures also affect the [approach roads](docs/SOUTHROADS.md). The [event replay](DATA.md#event-checks) covers a late departure after midnight and a quiet evening at the same local hour. The dates come from public calendars. The people, vehicles, queue lengths, signals and [marquees](docs/MARQUEES.md) are simulated.
