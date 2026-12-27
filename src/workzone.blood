@@ -1,0 +1,66 @@
+namespace projector
+
+// Clark County Las Vegas Boulevard C/D look-aheads. The two through
+// groups in each direction stay open. Work windows use the selected
+// Pacific date, while the existing motion clock still drives signals.
+// All these shifts are in PST. No weekday rule extends past January 8.
+@derive(Copy,Eq)
+struct StripShift {elapsed:i32=0,finish:i32=0,power:i32=0}
+
+fn workzone_finish(t:VegasTime)->i32 {
+    if party_closure(t) {return 0}
+    let d=t.day
+    if t.year==2026 && t.month==12 {
+        if d==18 {return 8}
+        if (d>=14 && d<=17) || (d>=21 && d<=23) || (d>=28 && d<=31) {return 9}
+    }
+    if t.year==2027 && t.month==1 {
+        if d==8 {return 8}
+        if d>=4 && d<=7 {return 9}
+    }
+    0
+}
+
+fn workzone_shift(selected:i64,t:VegasTime)->StripShift {
+    let finish=workzone_finish(t)*3600000
+    if finish==0 {return StripShift{}}
+    let now=minute_ms(t,selected).to_i32()
+    // Remember the restriction for tickets still downstream. Do not
+    // move the old queue to a different signal when the cones clear.
+    if now<0 || now>=finish+SOUTH_EVENT_TAIL {return StripShift{}}
+    let power=lamp_fade(std.num.min(now,finish-now),90000)
+    StripShift{elapsed:now,finish:finish,power:power}
+}
+
+// The signed gate reservations already reconstruct each car's actual
+// entry time. Insert additional driving time only over the two affected
+// blocks. Front and rear ramps each last 2*w. In the middle the car
+// covers two thirds of its usual distance per second. This is a local
+// speed estimate, not a posted limit or observed journey time.
+@derive(Copy,Eq)
+struct StripDelay {first:i32=0,lost:i32=0,ramp:i32=0}
+
+fn workzone_delay(s:StripShift,start:i32,end:i32,departure:i32)->StripDelay {
+    let enter=s.elapsed+departure+start
+    // A driver already inside when the shift starts retains this
+    // block's reservation, including a possible stop in a long queue.
+    // Its next block is evaluated independently at the next entrance.
+    if enter<0 {return StripDelay{}}
+    let length=end-start
+    let available=s.finish-enter
+    if length<12 || available<12 {return StripDelay{}}
+    let w=std.num.min(1400,std.num.min(length,available)/6)
+    // Free time + lost time = 3*lost + 2*w while the shift lasts.
+    // Either the car clears the block first or the shift ends first.
+    let lost=std.num.min((length-2*w)/2,(available-2*w)/3)
+    StripDelay{first:start+w,lost:lost,ramp:w}
+}
+
+fn workzone_travel(d:StripDelay,travel:i32,mut brake:i32)->i32 {
+    let u=travel-d.first
+    if d.lost==0 || u<= -d.ramp {return travel}
+    let v=u-3*d.lost
+    if v>=d.ramp {return travel-d.lost}
+    if u<d.ramp {brake=std.num.max(brake,128*(d.ramp-std.i32.abs(u))/d.ramp)}
+    travel-(auto_ramp(u,d.ramp)-auto_ramp(v,d.ramp))/3
+}

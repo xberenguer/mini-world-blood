@@ -87,3 +87,42 @@ A paired ARM64 run with the same Strip data and timetable compared this change a
 | Reusable blocks | 1,486,276 | 4.104 ms |
 
 In a separate isolated Wayland test with local data only, two nine-second samples per build averaged 30.2% and 26.9% of one core respectively. The four runs reported 359 presentations each with zero discards. Short samples vary with load and CPU scheduling. A diagnostic build downloaded all 1,200 frames on the eight-scene tour from GDK and compared every RGB pixel with the renderer, including camera travel, while holding older pictures for 33 frames at a time. All matched.
+
+## Southern stops and travel
+
+At the Tropicana stop (1360, 1060) only the lower-right 600 × 302 samples of the original 1280 × 832 plate are visible, plus 100 columns of the east wing. A noon profile of `2137a20` with the road changes in `639ae7c` averaged 4.52 ms of process CPU on a return to that stop. After 30 warm-up frames it measured 240 steps at a simulated 30 Hz with no timetable. Restoring the plate took 0.33 ms, its service layers 1.13 ms, the survey crop 0.39 ms and the southern layers 1.58 ms. The glyph renderer compared source strips in 0.33 ms and resampled 741 of 15,232 glyph groups in 0.31 ms. It already reuses most glyphs, so this change leaves those comparisons intact.
+
+- [Plate clipping](../src/plateclip.blood) restores the visible rectangle including both neighbours of a half step. It skips the Wynn roof, Rio towers and Sphere when each is fully hidden. Cars beyond a nine-sample margin skip painting on the original plate. Dispatch, reservations, history, traffic lights, coach positions and independent wing paint continue. Hidden scratch pixels may be stale until the next view restores them. The original center and cameras outside the southern bounds use their existing paths.
+- [Roof lettering](../src/stadiumlettering.blood) retains 742 nonempty world-space samples. The renderer still blends each visible stroke at the current exposure and marks its glyph dirty. In an isolated 2,000-call run after 10 warm-ups, lettering fell from 188 to 13 µs per call.
+- [Luxor and Allegiant](../src/landmarks.blood) retain the clipped glass and shell only at identical camera coordinates and sunlight. The stadium also checks its event state. Transparent edges still sample the current background and the beacon still uses elapsed time. The three arrays together held up to 70,176 bytes of sample data per renderer, excluding vector and allocator overhead.
+
+### Paired CPU measurements
+
+These offline release checks ran on a **shared Apple silicon development host**. A private instrumented build ran two independent cities with `ab537ab` plus `639ae7c`, adding the three changes above only to the second path. Each frame alternated which city went first. Local dates run from December 2026 to May 2027. The table gives mean process CPU in milliseconds around `window_observations`, including scene, projection and foreground. Each run discarded 12 warm-ups and measured 100 frames per case, or 240 over eight seconds for each moving leg. The simulated step was 1/30 second. Change compares the sums of both run means. Wall time, display submission, polling and input handling are outside this measurement.
+
+| Scene | Before 1 | After 1 | Before 2 | After 2 | Change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Tropicana, Dec 27 noon | 6.643 | 4.146 | 6.718 | 4.398 | −36.1% |
+| Tropicana, Dec 28 quiet | 5.741 | 3.342 | 6.157 | 3.494 | −42.5% |
+| Tropicana, Jan 2 arrivals | 7.347 | 4.752 | 7.887 | 5.037 | −35.7% |
+| Tropicana, Dec 27 kickoff | 7.758 | 4.439 | 7.135 | 4.014 | −43.2% |
+| Tropicana, May 21 concert | 10.088 | 6.956 | 9.466 | 6.328 | −32.1% |
+| Tropicana, half step at dusk | 11.499 | 8.664 | 11.939 | 8.967 | −24.8% |
+| Tropicana, storm with aircraft | 8.957 | 6.424 | 8.662 | 6.163 | −28.6% |
+| Tropicana to airport | 13.823 | 12.522 | 13.808 | 12.583 | −9.1% |
+| Airport to Tropicana | 13.978 | 12.766 | 13.993 | 12.728 | −8.9% |
+| Airport hold | 2.626 | 2.660 | 2.819 | 2.842 | +1.0% |
+| Center, noon | 3.349 | 3.357 | 3.431 | 3.443 | +0.3% |
+| Center, New Year's Eve | 3.996 | 3.909 | 3.796 | 3.830 | −0.7% |
+
+The airport and central controls varied by about 1% or less. Heavy mixed views and travel still exceed the 60 Hz CPU target before presentation. Profile moving projection and the remaining visible road work next. Repeat the native presentation measurements on a quiet machine before estimating whole-process load.
+
+Both runs matched across 23 cases and 5,712 paired frames including warm-ups. The checks compared every final pixel, the source view, projection keys, dirty regions, terrain when enabled, active and outgoing reservations, coach state and reported aircraft counts. Cases included clipped lettering, crossing x=2760 in both directions, irregular camera and clock jumps, synthetic aircraft, a timetable fixture, rain and time controls. Returning to the Strip also checked the complete backing plate.
+
+Use `blood test --release --guard` to repeat the synthetic checks, or filter with `-k 'South plate'`, `-k 'Cached stadium'`, `-k 'Cached landmark'` and `-k 'Airport holds'`. With the same local inputs, run `--frame-check` and `--tour-check`. The tour now also discards the two panels and roof lettering before each final cold redraw. Compare the output of `--show-proof`, `--nye-proof`, `--event-check` and `--south-check` between release builds in separate directories. The paired check matched all 26 RGB files byte for byte.
+
+A separate comparison on `a4f96b5` included northern and western map coverage, the Harrah’s entrance and the evening coupe. It matched another 1,488 paired frames across 30 cases. These included both sides of y=−1664 and x=−198, the eight-stop tour sampled every 960 ms, and frequent jumps between Downtown, Tropicana and the center. With both maps installed, all 14 `--tour-check` cases and the 36 views and 36 full redraw comparisons in `--north-check` passed.
+
+The final integration at `524daa4` uses the north preview flag and the new traffic batches from `1bfb330`. A separate 4,096-frame paired run compared both sets of reservations, vehicle state, source samples, final RGB, projection keys and damage, including jumps across the boundary at Sahara. Every pair matched. With a 960 ms sample interval on the 384-second tour, mean process CPU time per frame fell from 5.970 to 5.168 ms. Tropicana at noon fell from 7.441 to 4.889 ms. Sahara itself varied from 5.136 to 5.149 ms by day and 6.838 to 6.925 ms at night. The development Mac was also running other builds. These figures exclude the display server.
+
+The macOS and Linux release suites passed 567 and 564 cases. The portable suite passed 546, both 56-frame simulations and four reference images. The native builds matched all 37 fixed scenes and both terrain caches.

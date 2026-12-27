@@ -1,0 +1,113 @@
+namespace projector
+
+// A simulated roadside call, independent of the through-lane roster.
+// No collision, lane closure or claim of a live incident. The short
+// approach and exit are the portion visible on the painted shoulder.
+@derive(Copy,Eq)
+struct ShoulderVisit {minute:i32=0,meet:i32=0,leave:i32=0,paint:i32=0}
+
+fn shoulder_visit(t:VegasTime)->ShoulderVisit {
+    // Start after the Pacific clock changes and finish before 21:00.
+    // Each six-hour window has at most one visit. Keep NYE clear.
+    if t.year<2026 || t.hour<4 || t.hour>=21 || (t.month==12 && t.day==31) {return ShoulderVisit{}}
+    let slot=(t.hour-4)/6
+    let date=t.year*10000+t.month*100+t.day
+    let draw=auto_seed(date.to_i64(),4960+slot)
+    if draw%100>=42 {return ShoulderVisit{}}
+    let minute=260+360*slot+draw/100%263
+    let wait=210000+auto_seed(draw.to_i64(),1)%181000
+    let help=390000+auto_seed(draw.to_i64(),2)%241000
+    ShoulderVisit{minute:minute,meet:wait,leave:wait+help,paint:20+draw%20}
+}
+
+// Immediately south of the Spring Mountain ramps. The right shoulder
+// widens before the sign at (377,468). This narrow inner strip is
+// entirely on the original asphalt, including both amber reflections.
+fn shoulder_road(x:i32,y:i32)->bool {
+    x>=328 && x<=375 && std.i32.abs(64*(y-440)-47*(x-344)-8)<=100
+}
+
+@derive(Copy)
+struct ShoulderStop {
+    x:f64=0.0,fade:i32=0,running:i32=0,hazard:i32=0,work:i32=0
+}
+
+fn shoulder_stop(v:ShoulderVisit,age:i32,pickup:bool,preview:bool)->ShoulderStop {
+    if v.minute==0 || age<=0 || age>=v.leave+25000 {return ShoulderStop{}}
+    let since=if pickup {age-v.meet} else {age}
+    // Give the sedan time to clear the entire shoulder first.
+    let go=if pickup {v.leave+13000} else {v.leave}
+    let after=age-go
+    let depart=if pickup {12000i32} else {10000}
+    if since<=0 || after>=depart {return ShoulderStop{}}
+    let arrive=if pickup {7200i32} else {9600}
+    let stop=if pickup {340.25} else {348.0}
+    let enter=std.num.max(0,arrive-since).to_f64()/arrive.to_f64()
+    let exit=std.num.max(0,after).to_f64()/depart.to_f64()
+    let x=stop-(stop-326.0)*enter*enter+(377.0-stop)*exit*exit
+    let fade=lamp_fade(std.num.min(since,depart-after),1700)
+    let running=std.num.max(256-lamp_fade(since-arrive,2400),lamp_fade(after+2200,1900))
+    // Soft low-contrast lamps. Hold their mean during accelerated
+    // scrubbing so fast playback cannot turn them into a strobe.
+    let half=if pickup {970i32} else {815}
+    let at=since%(half*2)
+    let pulse=if preview {128i32} else {lamp_fade(std.num.min(at,2*half-at),half)}
+    let hazard=(48+pulse*110/256)*(256-lamp_fade(after+1200,3400))/256
+    let work=if pickup {lamp_fade(std.num.min(since-19500,v.leave-age-12000),4700)} else {0}
+    ShoulderStop{x:x,fade:fade,running:running,hazard:hazard,work:work}
+}
+
+priv fn shoulder_glow(c:u32,hue:u32,q:i32,power:i32)->u32 {
+    if q>=920 || power<=0 {return c}
+    plus_light(c,hue,power*(920-q)/(920+5*q))
+}
+
+// Use the same 1/16 sample coverage, glass and enamel as street traffic.
+// A low task lamp illuminates the gap only while the pickup is working.
+fn shoulder_vehicle(mut out:[u32],pose:ShoulderStop,paint:i32,pickup:bool,day:i32) {
+    if pose.fade<=0 || out.len()!=1280*832 {return}
+    let model=if pickup {FleetModel{kind:.Pickup,trim:.Toolbox,length_factor:4,width_factor:12}} else {FleetModel{}}
+    let roof=if pickup {trim_color(0xf6ebd3,day.to_u32())} else {car_roof(paint,day)}
+    let cy=440.125+(pose.x-344.0)*47.0/64.0
+    let head=pose.running*(306-day)/640
+    let amber=pose.hazard*(352-day/2)/352
+    let work=pose.work*(266-day)/1024
+    for y in cy.to_i32()-5..=cy.to_i32()+5 {
+        for x in pose.x.to_i32()-5..=pose.x.to_i32()+5 {
+            if !shoulder_road(x,y) {continue}
+            let u=x.to_f64()-pose.x
+            let v=y.to_f64()-cy
+            let a=std.f64.round(12.897*u+9.471*v).to_i32()
+            let b=std.f64.round(12.897*v-9.471*u).to_i32()
+            let k=(y*1280+x).to_u64()
+            let old=out[k]
+            let c=old
+            let body=fleet_coverage(model,a,b)
+            if body>0 {c=twilight(fleet_metal(model,roof,a,b,day),c,body.to_u32())}
+            let d=b*b
+            c=shoulder_glow(c,0xffedd1,(a-26)*(a-26)+d,head)
+            c=shoulder_glow(c,0xffdb9f,(a-56)*(a-56)+d,work)
+            if pickup {
+                c=shoulder_glow(c,0xff9f27,(a-4)*(a-4)+d,amber)
+            } else {
+                let end=std.i32.abs(a)-23
+                let side=std.i32.abs(b)-10
+                c=shoulder_glow(c,0xff9224,2*(end*end+side*side),amber)
+            }
+            if ((c^old)&0xffffff)!=0 {out[k]=twilight(c,old,pose.fade.to_u32())}
+        }
+    }
+}
+
+// Same detail clock as street_routes. On release service_layers already
+// paints the outgoing and incoming clocks and joins them before ASCII.
+fn i15_assistance(mut out:[u32],ms:i64,phase:i64,t:VegasTime) {
+    let road=if phase==ms {t} else {vegas_date(phase)}
+    let visit=shoulder_visit(road)
+    if visit.minute==0 {return}
+    let age=minute_ms(road,phase).to_i32()-visit.minute*60000
+    if age<=0 || age>=visit.leave+25000 {return}
+    let day=std.num.clamp(t.daylight,0,256)
+    shoulder_vehicle(mut out,shoulder_stop(visit,age,false,phase!=ms),visit.paint,false,day)
+    shoulder_vehicle(mut out,shoulder_stop(visit,age,true,phase!=ms),visit.paint,true,day)
+}

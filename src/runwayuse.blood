@@ -1,0 +1,50 @@
+namespace projector
+
+// Historical LAS share of large departures on 01L and 01R together,
+// by month. Clark County reports for October 2025 through September
+// 2026, runway-use charts. See docs/AIRPORT.md. These observations
+// inform the illustration only. There is no live runway selection.
+fn north_share(month:i32)->i32 {
+    if month<1 || month>12 {return 0}
+    [76i32,55,44,17,13,2,0,0,15,51,84,84][month.to_u64()-1]
+}
+
+@derive(Copy)
+struct DeparturePlan {north:bool=false,delay:i32=0,booked:bool=false}
+
+fn departure_plan(slot:i32,start:i64)->DeparturePlan {
+    // Use a single pattern for each six-hour local period. Space the
+    // four samples of a day evenly and rotate the set between days.
+    // The extra taxi time never crosses a period boundary. Even for
+    // the longest route the nominal :55:59 becomes :58:17.
+    let stamp=start+KLAS_LIFTOFF.to_i64()*1000
+    let t=vegas_date(stamp)
+    let day=(stamp+t.offset.to_i64()*60000)/86400000
+    let block=((t.hour/6+2)%4).to_i64()
+    let phase=((day*381966+block*250000)%1000000+1000000)%1000000
+    let north=phase<north_share(t.month).to_i64()*10000
+    let delay=if north {north_delay(slot)} else {0i32}
+    DeparturePlan{north:north,delay:delay,booked:turn_booked(start,delay)}
+}
+
+// Book a complete turn against the solar instant midway between touchdown
+// and liftoff. Use elapsed time from the absolute slot, even across DST.
+// In vegas_sky an altitude of -6 degrees gives 6816/65536. LAS reports
+// suggest roughly 18% of large-carrier movements at civil night.
+fn turn_booked(start:i64,delay:i32)->bool {
+    let sample=vegas_date(start+(KLAS_TOUCHDOWN+KLAS_LIFTOFF+delay).to_i64()*500)
+    if sample.sunlight>=6816 {return true}
+    // Allow about 27 minutes of civil twilight at either horizon to
+    // estimate daily capacity. For day and night lengths D and N,
+    // half-turn h and retained fraction p of night slots, night share
+    // is (h+p*(N-h))/(D+p*N). Pairs within h of an edge straddle it.
+    let day=(sample.sunset-sample.dawn+54).to_i64()
+    let half=(KLAS_LIFTOFF+delay-KLAS_TOUCHDOWN).to_i64()*50/60 // hundredths of a minute
+    let wanted=18*day-half
+    let available=82*(1440-day)-half
+    // Step the phase by a golden angle per ten-minute slot. This spreads
+    // bookings without random state, timezone folds or frame dependence.
+    let index=((start/600000)%1000000+1000000)%1000000
+    let phase=index*381966%1000000
+    phase*available < 1000000*wanted
+}
