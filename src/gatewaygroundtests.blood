@@ -1,0 +1,143 @@
+namespace projector
+
+test "Gateway shadow projects the crown in ground metres and fades toward low sun" {
+    let peak=gateway_rib(0,0)
+    let foot=MapPin{x:peak.0/2.0,y:peak.1/2.0}
+    let noon=1798401600000i64
+    for delta in [-7200000i64,0,7200000] {
+        let t=vegas_date(noon+delta)
+        let sun=air_sun(t,t.sunlight)
+        let at=MapPin{x:foot.x+peak.2*sun.x,y:foot.y+peak.2*sun.y}
+        let metres=gate_metres(at,foot)
+        assert std.f64.abs(metres.x-24.737*t.cast_east.to_f64()/t.sun_up.to_f64())<0.001
+        assert std.f64.abs(metres.y-24.737*t.cast_north.to_f64()/t.sun_up.to_f64())<0.001
+        if delta!=0 {assert (metres.x<0.0)==(delta<0)}
+        let x=std.f64.round(2.0*at.x).to_i32()-ARCH_LEFT
+        let y=std.f64.round(2.0*at.y).to_i32()-ARCH_TOP
+        let k=(y*ARCH_WIDTH+x).to_u64()
+        let prior=85u8
+        for cloud in 0i32..=8 {
+            let shade=ArchShade{}
+            let visible=air_sun(t,conditions_light(t,Conditions{clouds:cloud}))
+            arch_segment(mut shade,visible,peak,gateway_rib(0,1))
+            let first=shade.mask[k]
+            assert first>0 && first<prior
+            prior=first
+            arch_segment(mut shade,visible,peak,gateway_rib(0,1))
+            assert shade.mask[k]==first
+        }
+    }
+    let long=ArchShade{}
+    arch_segment(mut long,AircraftSun{x:1.0,y:0.5,reach:4.0,power:1.0},peak,gateway_rib(0,1))
+    for alpha in long.mask {assert alpha==0}
+}
+
+test "Gateway ground light requires clear receivers and follows the same dial release as the steel" {
+    let mask=Vec.filled(NORTH_BAND,15u8)
+    let base=0x604040u32
+    let pix=Vec.filled(2560*1664,base)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    let noon=vegas_date(1798401600000)
+    let sun=air_sun(noon,noon.sunlight)
+    let pan=north_pan(ARCH_LEFT,ARCH_TOP)
+    gateway_ground(mut pix,mut keys,mut tiles,[],pan,sun,256,0,MotionJoin{})
+    gateway_ground(mut pix,mut keys,mut tiles,mask,pan,sun,256,0,MotionJoin{})
+    gateway_ground(mut pix,mut keys,mut tiles,mask,pan,AircraftSun{},0,0,MotionJoin{})
+    assert tiles==0
+    for i in 0u64..mask.len() {mask[i]=0}
+    let ref=Vec.filled(25600,base)
+    for i in 0i32..5 {
+        let phase=if i==0 {0i64} else if i==1 {-30000} else {15000}
+        let join=if i==2 {MotionJoin{weight:256,outgoing:0}} else {MotionJoin{}}
+        let p=if i==4 {north_pan(591,-982)} else {north_pan(ARCH_LEFT-i,ARCH_TOP-i)}
+        gateway_ground(mut pix,mut keys,mut tiles,mask,p,AircraftSun{},0,phase,join)
+        let active=0i32
+        let changed=0i32
+        for j in 0u64..ref.len() {
+            let x=ARCH_LEFT+(j%160).to_i32()-p.x
+            let y=ARCH_TOP+(j/160).to_i32()-p.y
+            if x<0 || y<0 {continue}
+            let k=(y*2560+x).to_u64()
+            let c=pix[k]
+            pix[k]=base
+            if i==0 || i==3 {
+                if i==3 && c!=ref[j] {changed+=1}
+                ref[j]=c
+            } else {assert c==ref[j]}
+            if c!=base {
+                active+=1
+                assert c>base && (c&255)>(base&255)
+            }
+        }
+        if i==3 {assert changed>100}
+        if i==4 {assert active>0 && active<200} else {assert active>200}
+    }
+}
+
+test "Gateway cast clips at half steps, preserves roofs and invalidates every touched group" {
+    let mask=Vec.filled(NORTH_BAND,0u8)
+    for y in 0i32..60 {
+        let k=((-516+y-NORTH_TOP)*NORTH_COLS+285-NORTH_LEFT).to_u64()
+        mask[k]=1
+    }
+    let pix=Vec.filled(2560*1664,0xffffffu32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    let t=vegas_date(1798401600000)
+    let sun=air_sun(t,t.sunlight)
+    let ref=Vec.filled(25600,0u32)
+    for i in 0i32..6 {
+        let p=if i==4 {north_pan(591,-1825)} else if i==5 {north_pan(-731,-985)}
+            else {north_pan(-730-i%2,-1824-i/2)}
+        clear_damage(mut keys)
+        tiles=0
+        gateway_ground(mut pix,mut keys,mut tiles,mask,p,sun,256,i.to_i64()*7500,MotionJoin{})
+        let active=0i32
+        for j in 0u64..ref.len() {
+            let u=ARCH_LEFT+(j%160).to_i32()
+            let v=ARCH_TOP+(j/160).to_i32()
+            let x=u-p.x
+            let y=v-p.y
+            if x<0 || y<0 {continue}
+            let k=(y*2560+x).to_u64()
+            let c=pix[k]
+            pix[k]=0xffffff
+            if i==0 {ref[j]=c} else {assert c==ref[j]}
+            if c==0xffffff {continue}
+            active+=1
+            assert north_ground_open(mask,u,v) && c>=0xaaaaaa
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(512*row+col).to_u64()]==0
+            assert keys[damage_cells()+row.to_u64()]&(1u64<<(col/8).to_u64())!=0
+            assert tiles&(1u64<<(8*(row/34)+col/64).to_u64())!=0
+            assert damaged(keys,(y+1).to_u64()/119*16+x.to_u64()/160)
+        }
+        if i<4 {assert active>200} else {assert active>0 && active<250}
+    }
+}
+
+test "Gateway afternoon shade can reach a held frame before the arches enter" {
+    let pan=north_pan(-731,-2664)
+    let site=0xb5cf804ed789cdaau64
+    let map=no_extension()
+    assert !gateway_reaches(map,pan)
+    map.north=.Some(North{light:Vec.filled(0,0u32),dark:Vec.filled(0,0u32),gateway:gateway_model(site)})
+    assert !gateway_reaches(map,pan)
+    map.north=.Some(North{light:Vec.filled(0,0u32),dark:Vec.filled(0,0u32),gateway:gateway_model(site),
+        cover:.Some(Vec.filled(NORTH_BAND,0u8))})
+    assert gateway_reaches(map,pan)
+    assert !gateway_reaches(map,north_pan(-1541,-3213))
+    let .Some(n)=map.north else {assert false;return}
+    let .Some(dots)=n.gateway else {assert false;return}
+    let .Some(mask)=n.cover else {assert false;return}
+    let pix=Vec.filled(2560*1664,0xffffffu32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    gateway_draw(mut pix,mut keys,mut tiles,dots,pan,256,0,MotionJoin{})
+    assert tiles==0
+    let t=vegas_date(1798401600000+7200000)
+    gateway_ground(mut pix,mut keys,mut tiles,mask,pan,air_sun(t,t.sunlight),t.daylight,0,MotionJoin{})
+    assert tiles!=0
+}
