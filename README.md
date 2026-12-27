@@ -16,11 +16,15 @@ These clips show the Blood renderer running offline on OpenStreetMap terrain. So
 |:---:|:---:|
 | <a href="docs/gallery/bellagio.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/bellagio.webp"><img src="docs/gallery/bellagio.gif" alt="Banks of white jets arc across the blue lake, then fall away in sequence" width="100%"></picture></a> | <a href="docs/gallery/sphere.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/sphere.webp"><img src="docs/gallery/sphere.gif" alt="A selection of original Sphere animations, from a turning globe to a solar eclipse" width="100%"></picture></a> |
 
+| Snoozing and smiling | Around the Sphere |
+|:---:|:---:|
+| <a href="docs/gallery/expressions.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/expressions.webp"><img src="docs/gallery/expressions.gif" alt="The yellow face dozes, wakes, takes a sip of coffee and changes with the seasons" width="100%"></picture></a> | <a href="docs/gallery/exhibits.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/exhibits.webp"><img src="docs/gallery/exhibits.gif" alt="A rotating soccer ball, a baseball, popcorn, Earth, glowing coral and a winter scene" width="100%"></picture></a> |
+
 | Rio | High Roller |
 |:---:|:---:|
 | <a href="docs/gallery/rio.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/rio.webp"><img src="docs/gallery/rio.gif" alt="Violet and blue light travels up the two curved Rio towers" width="100%"></picture></a> | <a href="docs/gallery/high-roller.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/high-roller.webp"><img src="docs/gallery/high-roller.gif" alt="Colored cabin lights rotate around the High Roller observation wheel" width="100%"></picture></a> |
 
-The fountain banks sweep across the lake in groups. The Sphere runs a rotating program of original graphics. The two Rio towers share a lighting sequence, while the High Roller follows its own opening hours.
+The fountain banks sweep across the lake in groups. The [Sphere program](docs/SPHERE.md) includes the morning coffee, holiday faces and rotating sports displays. The clips here cut between different times and seasons. The two Rio towers share a lighting sequence, while the High Roller follows its own opening hours.
 
 ## New Year’s Eve
 

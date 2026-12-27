@@ -12,6 +12,10 @@ These are still frames from the offline Blood renderer. The gallery uses the opt
 |:---:|:---:|
 | <a href="gallery/bellagio.webp"><img src="gallery/bellagio.webp" alt="Banks of white jets arc across the blue lake, then fall away in sequence" width="100%"></a> | <a href="gallery/sphere.webp"><img src="gallery/sphere.webp" alt="A selection of original Sphere animations, from a turning globe to a solar eclipse" width="100%"></a> |
 
+| Snoozing and smiling | Around the Sphere |
+|:---:|:---:|
+| <a href="gallery/expressions.webp"><img src="gallery/expressions.webp" alt="The yellow face dozes, wakes, takes a sip of coffee and changes with the seasons" width="100%"></a> | <a href="gallery/exhibits.webp"><img src="gallery/exhibits.webp" alt="A rotating soccer ball, a baseball, popcorn, Earth, glowing coral and a winter scene" width="100%"></a> |
+
 | Rio | High Roller |
 |:---:|:---:|
 | <a href="gallery/rio.webp"><img src="gallery/rio.webp" alt="Violet and blue light travels up the two curved Rio towers" width="100%"></a> | <a href="gallery/high-roller.webp"><img src="gallery/high-roller.webp" alt="Colored cabin lights rotate around the High Roller observation wheel" width="100%"></a> |
