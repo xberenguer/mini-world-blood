@@ -151,6 +151,12 @@ The southern stops reuse projected stadium letters, the stadium shell and the Lu
 
 The integration on `2137a20` retained the Allegiant and arena calendars. Release tests passed on macOS (502 with two Linux-only skips), Linux (499 with five Mac-only skips) and the portable build (482). The two native hosts matched 26 images. Both Sway launches agreed on the camera after a drag. Next, profile the cost of drawing and projecting parts of the original Strip outside the viewport.
 
+### Faster camera travel
+
+[Shared glyph projection](docs/PERFORMANCE.md#glyph-projection-during-travel) reuses RGB sums for edge selection and colour while preserving both rounding steps. All 1,290 isolated comparisons and 9,200 full frames matched their earlier builds. On Apple silicon the airport trips took 12–13% less process CPU and the two northern trips about 20% less. The centre at noon was essentially unchanged. These measurements exclude display submission.
+
+With the airport, construction and assisted taxi changes from `08da970`, 617 macOS, 614 ARM64 Linux and 596 portable tests passed. The two systems built identical map caches and matched all 37 fixed images. Next, sample the steady window and Wayland layer separately and check CPU on the busiest camera transitions.
+
 ### Parallel renderer comparison
 
 The combined build passed 318 Linux tests and 309 portable tests. The new map colors change all four southern sunset views while preserving the eight noon and night views byte for byte. The extended camera recovered its position after a restart and a missing map. The merged e40bd2a revision subsequently passed all 318 native macOS tests. The matching Linux run, two 96-update window checks at four backing sizes and both fixed center images passed.

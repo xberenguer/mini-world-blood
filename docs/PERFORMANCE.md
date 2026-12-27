@@ -13,6 +13,39 @@ Run the checks in the prepared image directory. Both diagnostics use fixed Pacif
 - With both map caches installed, `--tour-check` also covers six northern cases. [The north checks](NORTH.md) include scalar comparisons and cold redraws across a local show hour.
 - `--south-check` verifies terrain samples before aircraft and writes fixed RGB frames including a [gate turn](AIRPORT.md). Tests also compare late reports, changing observation modes, clipped wings, moving shadows and the return to the original Strip against full redraws.
 
+## Glyph projection during travel
+
+[The renderer](../src/screen.blood) groups eight cells into twenty source columns. For every active group it takes four bounded row slices once. Each column uses the same channel sums for area-weighted color and for the contrast samples that select the glyph. The middle column still rounds twice. Packed luminance uses the original integer coefficients for blue, red and green. The character grid, tone thresholds, masks, damage layout and frame dimensions stay unchanged.
+
+These private Blood 0.0.22 release comparisons ran on a **shared Apple silicon development host**. Each frame alternated which implementation went first. Timings are mean process CPU in milliseconds. The first check measured `project_rows` separately. The changing inputs rotated through eight day and night views from `a4f96b5`. These included the center, Tropicana, an intermediate camera position, the airport and northern landmarks. Each of three runs discarded six warm-ups and measured 80 frames per case. All 1,290 paired frames including warm-ups matched every pixel, key, change count and damage bit.
+
+| Projection case | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| All groups, changing source | 5.400 | 4.260 | −21.1% |
+| 27 of 64 groups per row, changing source | 2.604 | 2.140 | −17.8% |
+| 3 of 64 groups per row, changing source | 0.421 | 0.360 | −14.5% |
+| 3 of 64 groups per row, foreground invalidations | 0.371 | 0.306 | −17.7% |
+| Forced full scan of an unchanged source | 3.512 | 2.277 | −35.1% |
+
+A second offline comparison timed `window_observations` against `524daa4`, including the shared simulation, lighting and foreground. Each run covered 35 cases with 12 warm-ups per case. The travel legs measured 240 frames over eight simulated seconds at 30 Hz. The stationary cases shown here used 100 measured frames each. The two runs saw different host loads. Change compares the sums of both run means.
+
+| Full renderer | Before 1 | After 1 | Before 2 | After 2 | Change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Tropicana to airport | 13.030 | 11.303 | 11.425 | 9.928 | −13.2% |
+| Airport to Tropicana | 13.080 | 11.542 | 10.485 | 9.205 | −12.0% |
+| Strat to Downtown | 9.339 | 7.423 | 9.736 | 7.831 | −20.0% |
+| Downtown to Strat | 7.704 | 6.120 | 10.001 | 8.084 | −19.8% |
+| Tropicana, noon | 5.477 | 5.303 | 2.930 | 2.862 | −2.9% |
+| Center, noon | 3.572 | 3.640 | 2.242 | 2.182 | +0.1% |
+| Center, New Year's Eve | 4.379 | 4.191 | 3.152 | 3.011 | −4.4% |
+| Airport hold | 3.102 | 3.008 | 2.925 | 2.867 | −2.5% |
+
+Across 9,200 paired frames both cities matched on final pixels, source views, keys, damage, captured terrain, reservations, coach state and reported aircraft counts. Inputs included simulated storm conditions and aircraft, a timetable fixture and offline clocks. The unchanged-source projection check forces work a stationary camera normally skips. Travel still exceeds the 60 Hz CPU budget in these samples. Measure display submission and sustained cadence separately on both hosts before estimating whole-process load.
+
+Run `blood test --release --guard -k 'Packed'` to check every RGB luminance, strict contrast ties, both edge crops and an independent 5 × 7 pixel walk over a padded 1479-column source. `--frame-check` reports the isolated glyph stage and `--tour-check` compares the complete final raster with a cold redraw. The same local artwork and map caches produced 37 byte-identical RGB files across `--show-proof`, `--nye-proof`, `--event-check`, `--south-check` and `--north-check`.
+
+On `a4f96b5` with this change, 556 guarded macOS tests passed and two Linux-only tests were skipped. The portable suite passed 535 tests and both reference patterns. Cross-compiling the isolated renderer produced x86-64 and ARM64 Linux objects. Linux execution and presentation require a separate host check.
+
 ## Presentation
 
 On macOS, run `--window-check` twice to include process startup and restart. Each run requires animation and four backing sizes over 96 submissions. It reports time spent drawing and uploading, process CPU per update, gaps over 1.5 target intervals and the worst submission gap. Core Animation can present later. An invisible or covered desktop suspends rendering. The desktop uses 30 updates per second and the ordinary window targets 60.
