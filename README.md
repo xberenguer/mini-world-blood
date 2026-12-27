@@ -11,7 +11,7 @@ This is an independent project. The base illustration is [Mini World](https://th
 Use Blood 0.0.22. Both targets use the same simulation, clock, projection and ASCII renderer. See [package.blood](package.blood) for the native links.
 
 - On Apple silicon, install the Xcode Command Line Tools. Blood calls AppKit, Core Graphics, Image I/O and Core Animation directly.
-- On ARM64 Linux, install LLVM, Clang, LLD, GTK 4.16 or newer, gtk4-layer-shell, GdkPixbuf, GLib, Cairo, GStreamer with gstapp and libcurl.
+- On ARM64 Linux, install LLVM, Clang, LLD, GTK 4.16 or newer, gtk4-layer-shell, GdkPixbuf, GLib, Cairo, libGL, GStreamer with gstapp and libcurl.
 
 ```sh
 blood test --release

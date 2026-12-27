@@ -1,0 +1,169 @@
+namespace projector
+
+test "KLAS 01R and 26R stay fixed within each departure period, including Pacific clock changes" {
+    // Noon on two consecutive Pacific dates, with different departure
+    // patterns and all four slots active. All four arrival times stay put.
+    for slot in 0i32..4 {
+        let west=1798315200000i64+slot.to_i64()*600000
+        let north=west+86400000
+        let a=departure_plan(slot,west)
+        let b=departure_plan(slot,north)
+        assert a.booked && !a.north && a.delay==0
+        assert b.booked && b.north && b.delay==if slot==3 {138} else {28}
+        for age in [12450i64,17000,98000,220000,418000,1659999] {
+            let x=gate_turn(slot,west+age)
+            let y=gate_turn(slot,north+age)
+            assert x.phase==y.phase && x.plane.lat==y.plane.lat && x.plane.lon==y.plane.lon
+        }
+        let push=if slot==3 {1766000i64} else {1660000}
+        assert gate_turn(slot,north+push-1).phase==.Gate
+        assert gate_turn(slot,north+push).phase==.Pushback
+    }
+    for change in [1772964000000i64,1793523600000] {
+        let first=departure_plan(0,change-3600000)
+        for n in -6i64..6 {
+            let offset=(n+8)%4
+            let plan=departure_plan(offset.to_i32(),change+n*600000)
+            assert plan.north==first.north
+        }
+    }
+}
+
+test "KLAS 01R holds leave the complete aircraft behind both mapped markings" {
+    // Simplified © OpenStreetMap contributors, ODbL 1.0. See docs/AIRPORT.md.
+    let marks=[airport_site(36.0772657,-115.1635288),airport_site(36.0740159,-115.1665070)]
+    let starts=[1999i32,2070]
+    let stops=[2008i32,2078]
+    for i in 0u64..2 {
+        let crossed=false
+        for tick in starts[i]*10-30..=stops[i]*10+130 {
+            let p=north_jet(tick.to_f64()/10.0)
+            let at=airport_site(p.lat,p.lon)
+            let a=p.track*std.f64.PI/180.0
+            let east=marks[i].0-at.0
+            let north=marks[i].1-at.1
+            let nose=east*std.f64.sin(a)+north*std.f64.cos(a)-p.model.length.to_f64()/200.0
+            assert p.ground
+            if tick>=starts[i]*10 && tick<=stops[i]*10 {
+                assert p.speed<0.00001 && nose>13.0 && nose<16.0
+                assert std.f64.abs(east*std.f64.cos(a)-north*std.f64.sin(a))<1.0
+            }
+            if nose<=0.0 {assert tick>stops[i]*10;crossed=true}
+            else {assert !crossed}
+        }
+        assert crossed
+    }
+    let taxi=north_jet(2025.84)
+    let crossing=airport_site(36.0763735,-115.1640407)
+    let at=airport_site(taxi.lat,taxi.lon)
+    assert std.f64.abs(crossing.0-at.0)<0.4 && std.f64.abs(crossing.1-at.1)<0.4
+}
+
+test "KLAS 01R motion stays continuous through tug release, holds, rotation and the edge of the map" {
+    let runway=rwy_axis(3)
+    for slot in 0i32..4 {
+        let start=1798401600000i64+slot.to_i64()*600000
+        let delay=north_delay(slot)
+        let prior=gate_turn(slot,start+1659900).plane
+        let lift=0.0
+        for tick in 16600i32..(2202+delay)*10 {
+            let p=gate_turn(slot,start+tick.to_i64()*100).plane
+            let sec=tick-delay*10
+            let dx=(p.lon-prior.lon)*90000.0
+            let dy=(p.lat-prior.lat)*111000.0
+            let turn=std.f64.abs(p.track-prior.track)
+            let speed=std.f64.sqrt(dx*dx+dy*dy)*10.0
+            assert speed<103.0 && std.f64.abs(p.speed-prior.speed)*1852.0/360.0<2.0
+            assert std.f64.min(turn,360.0-turn)<1.2
+            assert p.ground==(sec<=21590) && p.opacity<=prior.opacity
+            if sec<21170 {assert speed<16.0}
+            if sec>=21170 && sec<=21590 {
+                let line=rwy_local(runway,field_pin(strip_xy(p.lat,p.lon)))
+                assert std.f64.abs(line.y)<3.0 && line.x>0.0 && line.x<runway.feet
+            }
+            let height=apron_height(p)
+            let at=apron_world(p)
+            assert height>=lift && height-lift<0.3 && at.0>1435.0
+            if sec<=21960 {assert p.opacity==256}
+            else {assert at.1< -20.0 && prior.opacity-p.opacity<=7}
+            prior=p
+            lift=height
+        }
+        assert lift>40.0 && prior.opacity<=1
+        assert gate_turn(slot,start+(2202+delay).to_i64()*1000).phase==.Away
+    }
+}
+
+test "KLAS 01R departures leave every crossing clear even across mixed runway periods" {
+    let axes=[rwy_axis(0),rwy_axis(1),rwy_axis(2),rwy_axis(3)]
+    let first= -1i64
+    let last= -10000i64
+    let prior= -1i32
+    let covered=[false;4]
+    let crossings=0i32
+    let crossing=false
+    // Consider both departure choices for each slot at every sample.
+    // The union covers changes of pattern and every possible night gap.
+    for tick in 0i64..24000 {
+        let occupant= -1i32
+        let on_d=false
+        let jets=[Plane{};8]
+        for i in 0u64..8 {
+            let slot=(i/2).to_i32()
+            let now=1798315200000i64+(i%2).to_i64()*86400000+tick*100
+            let turn=gate_turn(slot,now)
+            if turn.phase==.Away {continue}
+            let p=turn.plane
+            for j in 0u64..i {
+                if j/2==i/2 || jets[j].opacity==0 {continue}
+                let dx=(p.lon-jets[j].lon)*90000.0
+                let dy=(p.lat-jets[j].lat)*111000.0
+                assert dx*dx+dy*dy>=34.0*34.0
+            }
+            jets[i]=p
+            let at=field_pin(strip_xy(p.lat,p.lon))
+            for a in axes {
+                if !parallel_occupied(a,at) {continue}
+                assert occupant<0 || occupant==slot
+                occupant=slot
+                if i%2==1 && turn.phase==.Takeoff && a.id==3 {covered[i/2]=true}
+                if i%2==1 && turn.phase==.TaxiOut && a.id==0 && p.lon> -115.165 {on_d=true}
+            }
+        }
+        if occupant>=0 {
+            if first<0 {first=tick}
+            if occupant!=prior {assert tick-last>900}
+            prior=occupant
+            last=tick
+        }
+        if on_d && !crossing {crossings+=1}
+        crossing=on_d
+    }
+    assert first>=0 && first+24000-last>900 && crossings==4
+    for used in covered {assert used}
+}
+
+test "KLAS 01R offline movement stays separate from empty, stale and reported tracks" {
+    let batch=[RampJet{};8]
+    for start in [1798402200000i64,1798339800000] {
+        for age in [2031000i64,2053840,2102000,2163000,2197000] {
+            let now=start+age
+            let report=gate_turn(1,now).plane
+            let live=FlightPool{tracking:true,stamp:now}
+            report.track=136.0
+            assert apron_turns(mut batch,[],0,now,2960,1100,live,true)==0
+            assert apron_turns(mut batch,[report],1,now,2960,1100,live,true)==1
+            assert batch[0].style==.Reported && batch[0].p.track==136.0
+            assert apron_turns(mut batch,[report],1,now+12601,2960,1100,live,true)==0
+            let n=apron_turns(mut batch,[],0,now,2960,1100,FlightPool{},true)
+            let count=0i32
+            for j in batch[..n] {
+                if j.p.lat==report.lat && j.p.lon==report.lon {
+                    assert j.style==.Model && j.p.track!=report.track
+                    count+=1
+                }
+            }
+            assert count==1
+        }
+    }
+}

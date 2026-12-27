@@ -53,8 +53,8 @@ fn apron_position(path:[RampKnot],sec:f64,back:bool,stopped:f64)->Plane {
         track:track,opacity:256,ground:true}
 }
 
-// Seconds from the start of a simulated turn. Use the same movement
-// times to place the wheels, estimate overnight demand and draw the jet.
+// Nominal seconds from the start of a turn. The longer northbound taxi
+// shifts liftoff and the overnight demand calculation by the same delay.
 const KLAS_TOUCHDOWN:i32=17
 const KLAS_LIFTOFF:i32=2159
 
@@ -151,12 +151,14 @@ fn depart_jet(s:f64)->Plane {
         knot(2094,2585,-374,0,-26),knot(2109,2561,-398,-26,0),
         knot(2117,2548,-398,0,0),knot(KLAS_LIFTOFF,918,-400,-776,-1),knot(2209,-3580,-405,-1020,-1)
     ],s,false,if s<2094.0 {132.0} else {270.0})
-    if s>KLAS_LIFTOFF.to_f64() {
-        let t=s-KLAS_LIFTOFF.to_f64()
-        p.feet+=26.0*t*t/(t+3.0)
-        p.ground=false
-    }
+    departure_lift(mut p,s-KLAS_LIFTOFF.to_f64())
     p
+}
+
+fn departure_lift(mut p:Plane,t:f64) {
+    if t<=0.0 {return}
+    p.feet+=26.0*t*t/(t+3.0)
+    p.ground=false
 }
 
 @derive(Copy,Eq)
@@ -173,12 +175,14 @@ fn gate_turn(slot:i32,now:i64)->GateTurn {
     let anchor=1798315200000i64+600000*slot.to_i64()
     let age=((now-anchor)%2400000+2400000)%2400000
     let turn=GateTurn{start:now-age,slot:slot}
-    if age>=2209000 || !turn_booked(turn.start) {return turn}
+    let plan=departure_plan(slot,turn.start)
+    let end=if plan.north {NORTH_EXIT+plan.delay} else {2209i32}
+    if age>=end.to_i64()*1000 || !plan.booked {return turn}
     let sec=age.to_f64()/1000.0
     let push=if slot==3 {1766.0} else {1660.0}
     let dock=[220i32,234,218,316]
-    // Only the arrival leg changes. Keep each departure in its old
-    // interval, regardless of the runway or an overnight schedule gap.
+    // The longer inbound path uses some time at the stand. Outbound
+    // travel gets its own clock, independent of overnight gaps.
     let incoming=if slot==0 {sec} else {sec-A5_DELAY}
     if incoming<156.0 {
         turn.plane=if slot==0 {land_jet(sec)} else {parallel_arrival(sec)}
@@ -187,15 +191,21 @@ fn gate_turn(slot:i32,now:i64)->GateTurn {
     } else if sec<push {
         turn.plane=gate_in(slot,incoming)
         turn.phase=if incoming<dock[slot.to_u64()].to_f64() {TurnPhase.TaxiIn} else {TurnPhase.Gate}
-    } else if sec<push+95.0 {
-        turn.plane=gate_push(slot,sec-push)
-        turn.phase=TurnPhase.Pushback
-    } else if sec<1928.0 {
-        turn.plane=gate_out(slot,sec)
-        turn.phase=TurnPhase.TaxiOut
     } else {
-        turn.plane=depart_jet(sec)
-        turn.phase=if sec<=2117.0 {TurnPhase.TaxiOut} else if sec<=KLAS_LIFTOFF.to_f64() {TurnPhase.Takeoff} else {TurnPhase.Climb}
+        let release=if plan.north {north_taxi_start(slot).to_f64()} else {push+95.0}
+        let outbound=sec-plan.delay.to_f64()
+        let merge=if plan.north {NORTH_MERGE.to_f64()} else {1928.0}
+        if sec<release {
+            turn.plane=if plan.north {north_push(slot,sec-push)} else {gate_push(slot,sec-push)}
+            turn.phase=TurnPhase.Pushback
+        } else if outbound<merge {
+            turn.plane=if plan.north {north_taxi(slot,sec)} else {gate_out(slot,sec)}
+            turn.phase=TurnPhase.TaxiOut
+        } else {
+            turn.plane=if plan.north {north_jet(outbound)} else {depart_jet(outbound)}
+            turn.phase=if outbound<=2117.0 {TurnPhase.TaxiOut}
+                else if outbound<=KLAS_LIFTOFF.to_f64() {TurnPhase.Takeoff} else {TurnPhase.Climb}
+        }
     }
     turn
 }

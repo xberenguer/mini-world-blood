@@ -2,6 +2,14 @@
 
 ## 27 December 2026
 
+### Linux display
+
+The Linux wallpaper can now present the city through shared GL textures. It keeps the existing memory path for displays without desktop GL and for slow readers. See the [comparison and pixel test](docs/PERFORMANCE.md#shared-gl-textures).
+
+### Taxis and roadside assistance
+
+On [Aria Place](https://www.openstreetmap.org/way/52133906), up to three cabs slow, wait and leave in order. On I‑15, a disabled sedan occasionally draws a service pickup onto the shoulder. The incidents and dispatches are simulated.
+
 ### West Fremont and the airport
 
 [Circa, Plaza and Golden Nugget](docs/FREMONT-HOTELS.md) have separate silhouettes and lighting. Look east of Westgate for the [Joe W. Brown Drive cyclists](docs/NORTHWALK.md#cycling-by-westgate). The [airport](docs/AIRPORT.md) now has surveyed taxiway paint, a parallel arrival and short ground-service trips. Regenerate the southern map to see the taxiway surface changes.
@@ -53,6 +61,12 @@ The north approach follows the bend of the median. Cars, the Deuce, the raised i
 Each ten-minute block selects 20 different animations from a library of 26. A scene lasts 21–39 seconds. Seeking to the same instant restores the same scene. An analog clock opens the hour, with digital fireworks taking precedence at New Year. Solar scenes follow the local sunrise and sunset. If either coincides with the hour the clock plays first.
 
 The [Sphere gallery](https://www.thesphere.com/partnerships/gallery) and [XO/Art](https://www.thesphere.com/xo-art) inspired the subjects. The last 30 seconds of the year and two July 4 openings draw on the [2024 countdown](https://www.sphereentertainmentco.com/sphere-new-years-eve-celebration/) and [anniversary program](https://www.sphereentertainmentco.com/sphere-to-celebrate-one-year-anniversary-of-the-exospheres-illumination-with-dazzling-fourth-of-july-exosphere-show-and-launch-of-xo-stream-and-xo-audio/). Blood draws the images procedurally. The schedule is a local interpretation of those events.
+
+### Dated Strip construction
+
+The [county look-aheads](docs/WORKZONES.md) schedule 17 overnight shifts between Reno Avenue and Four Seasons Drive. The scene keeps two through lanes in each direction, slows approaching cars and shows equipment and crews in the work area. Visit December 28 at 04:30 Pacific, then repeat after 09:00 to see the road clear. No further shifts are generated after January 8 without a new schedule.
+
+On `6e700f4`, the release suites passed 598 Mac, 595 Linux and 577 portable checks. The hosts matched all 37 fixed scenes. A separate 192-frame comparison covered four camera parities with the roadworks active. For a future update, compare the next dated plans with both work blocks and holiday exceptions before extending the calendar.
 
 ### Traffic and underpasses
 
@@ -127,6 +141,10 @@ The headless Wayland check reached the far corner (+4154, +1408), restored the a
 
 - [Southern coverage](https://github.com/xberenguer/mini-world-blood/issues/2) passed 240 release tests on macOS and ARM64 Linux. Two independent map preparations and the three 2560 × 1664 seam proofs matched byte for byte. The camera check covered 15 views. The original center proofs still matched #1. A headless Wayland pointer test reached (+320, +224) with a corner click and (+2560, +1408) with a drag, then reset the clock and relaunched. The Mac test exercised earlier, later, live, four camera choices and resizing.
 
+### Southern display cost
+
+The southern stops reuse projected stadium letters, the stadium shell and the Luxor glass while the relevant lighting is unchanged. Painting outside the visible city is limited without discarding offscreen traffic history. A [paired comparison](docs/PERFORMANCE.md#southern-stops-and-travel) against the Sahara integration matched 4,096 frames and reduced mean CPU time from 5.97 to 5.17 ms on the sampled full tour. The next target is character selection during a pan. Check that it also works on sparse stationary frames.
+
 ### Southern traffic CPU
 
 [Local road timings and coverage](docs/SOUTHROADS.md) compare the same vehicle tickets, masks and rendering before and after clipping unseen lanes, walking the route knots once and reducing repeated work in the traffic queue. Two paired runs measured median CPU reductions of 31.9% and 32.8% for the local roads. The eight full tour views used 4.5% less CPU on average. This leaves the 20% whole-app target open.
@@ -181,6 +199,12 @@ Keep the source art, map extracts, generated caches, local feeds, history, crede
 The airport and the macOS observation work now share the latest terrain join, guest and clock changes. Linux initializes the flight mode before the first frame. A live startup waits for reports, including when the network is unavailable. Time previews start with the offline model.
 
 The integrated build passed 354 Linux and 341 portable tests. Both fixed artwork frames and both synthetic frames retained their approved hashes. The 960 timed tour frames and eight clean redraws passed. On Linux ARM64, the airport view averaged 384 µs of CPU drawing per frame at noon and 626 µs near sunset. Moving between neighborhoods averaged 3,838 µs. Display composition and the network are outside those timings. The Darwin cross-build produced 70 ARM64 objects. Native window checks remain separate.
+
+### Northbound departures
+
+Watch the D gates before a northbound roll. The modeled aircraft wait on D, cross an empty 26R, stop again and depart on 01R. [The seasonal schedule](docs/AIRPORT.md#seasonal-departures) uses published 01L and 01R shares together. The six-hour choice and the specific 01R assignment are illustrative. They do not prescribe the track of a reported plane.
+
+On `07c1836`, 596 Mac, 593 Linux and 575 portable checks passed. All 37 fixed frames and both map caches agreed between hosts. The next check is shadow shape and fade at low sun, including views showing only the shadow.
 
 ### Runways and aircraft size
 
