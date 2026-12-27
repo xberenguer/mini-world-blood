@@ -30,6 +30,14 @@ The map builder checks all four runway axes against the survey, including split 
 
 For existing maps, build a new cache with `--south-prepare` in a separate directory. Preserve the old one until the replacement passes `--south-check`. A log mask of 15 means the survey covered all four runways.
 
+## Taxiway paint and lights
+
+A complete four-runway survey also traces the taxiways in both exposures. The [paving pass](../src/taxipaint.blood) keeps the strongest coverage at each join so one segment cannot erase another’s centerline. Narrow lanes to the stands have darker pavement and a finer stripe. The builder suppresses inferred city window lights on the taxi pavement. All of this happens during preparation. Existing caches and runtime memory requirements stay the same.
+
+The [reader](../src/taxisurvey.blood) selects runway holds and explicitly green or yellow taxiway centerline lights from the same local OpenStreetMap extract. The [fixture pass](../src/taxifixtures.blood) requires a full-width taxiway within three meters and skips runway crossings, roofs and overlapping symbols. The nearest runway and taxiway tangent give an estimated hold direction. At this scale the two pairs of [FAA holding lines](https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap2_section_3.html) become a solid yellow band facing the approaching aircraft and a broken band toward the runway. Paint widths and [lamp brightness](https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap2_section_1.html) are illustrative.
+
+For the December 26, 2026 extract, the builder classified 346 of 376 OpenStreetMap ways as full-width and 30 as narrow. After grouping nearby symbols and excluding crossings, the bake retained 60 runway holds, 59 green center lights and six yellow ones. These are counts of visible symbols in a partial survey. They do not indicate runway status or clearance. Never use this scene for navigation.
+
 ## Sources
 
 - Airport ground geometry and the simplified coordinates in the model come from [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright), via the [Geofabrik Nevada extract](https://download.geofabrik.de/north-america/us/nevada.html) dated December 26, 2026. The derived coordinates are available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The extract, raster and rendered frames stay local.
@@ -42,6 +50,8 @@ For existing maps, build a new cache with `--south-prepare` in a separate direct
 ## Verification
 
 Run `blood test --release -k KLAS` without artwork or a network connection. The suite checks six location anchors, 88,356 samples across four gate turns, separation of simultaneous turns, mixed airborne and ground reports, stale data, camera clipping and removal of old pixels.
+
+Run `blood test --release -k 'KLAS taxi'` to isolate tag decoding, overlap, heading, light coverage and paint contrast across 65,537 sky levels. In a new `--south-check` proof, look west of 01L in `south-klas-night.ppm` for green and yellow lights. Compare the narrow lanes southwest of the runway with their noon and sunset views.
 
 For a repeatable visual inspection, use the offline airport camera at screen offset (4000, 720). The first turn starts at noon in Las Vegas on December 26, 2026, Unix time `1798315200000` ms.
 
@@ -58,5 +68,7 @@ For a repeatable visual inspection, use the offline airport camera at screen off
 | 2,180 | Climb |
 
 ## Progress and next steps
+
+The taxiway bake preserved all 57 surveyed stand positions, both I-15 routes and every original plate sample in the December 26 extract. The next step is to align the simulated departure pause with the hold on taxiway C.
 
 The offline path, gate clearance and stale-frame restoration passed on Apple silicon. A separate four-packet check against adsb.fi reached 12 interpolated tracks, including seven surface aircraft. Counts vary with receiver coverage. The demonstration covers one runway and four stands. The next extension should add a second runway flow and check crossing movements against the first one.
