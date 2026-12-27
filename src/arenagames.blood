@@ -1,0 +1,74 @@
+namespace projector
+
+// Local minutes after midnight. Positive starts are Golden Knights games,
+// negative starts are Vanguards games. Dated home games at T-Mobile Arena
+// only. See docs/ARENA.md for the 27 December 2026 source snapshot.
+priv fn arena_slot(date:i32)->i32 {
+    match date {
+        20261226=> -960,  // Boston, replay
+        20261229=> -1140, // New York
+        20261231=>720,    // St. Louis, noon
+        20270102=>1140, 20270107=>1110, 20270109=>1140,
+        20270110=> -840, 20270120=>1140, 20270121=> -1140,
+        20270122=>1140, 20270124=> -780, 20270127=> -1140,
+        20270128=>1140, 20270130=>1140,
+        20270211=> -1140, 20270213=>1140, 20270215=>1140,
+        20270218=>1140, 20270219=> -1140, 20270223=> -1140,
+        20270224=>1110, 20270226=>1080,
+        20270309=>1170, 20270311=>1140, 20270313=>1140,
+        20270315=>1140, 20270317=>1140, 20270331=>1170,
+        20270402=>1140, 20270406=>1170, 20270407=> -1140,
+        20270410=>1170,
+        _=>0
+    }
+}
+
+@derive(Copy,Eq)
+struct ArenaGame {
+    start:i64=0, age:i32=0, fans:i32=0, doors:i32=0, minutes:i32=0
+}
+
+priv fn arena_game(ms:i64)->ArenaGame {
+    // Skip every date outside the published interval before solar work.
+    // The last garage departures can cross midnight after a 19:30 game.
+    let first=1798329600000i64 // 26 Dec 2026, 16:00 PST
+    let last=1807410600000i64  // 10 Apr 2027, 19:30 PDT
+    if ms<first-120*60000 || ms>=last+(160+124)*60000 {return ArenaGame{}}
+    let t=vegas_date(ms)
+    let carry=t.hour==0
+    let d=if carry {vegas_date(ms-7200000)} else {t}
+    let slot=arena_slot(d.year*10000+d.month*100+d.day)
+    if slot==0 {return ArenaGame{}}
+    let minute=(if carry {1440i32} else {0})+t.hour*60+t.minute
+    let age=(minute-std.i32.abs(slot))*60000+t.second*1000+(ms%1000).to_i32()
+    // Hockey capacity 17,500. Attendance, time to final horn and travel
+    // beyond the doors are estimates. Never repeat a missing fixture.
+    let nhl=slot>0
+    let span=if nhl {160i32} else {145}
+    if age< -120*60000 || age>=(span+124)*60000 {return ArenaGame{}}
+    ArenaGame{start:ms-age.to_i64(),age:age,minutes:span,
+        fans:if nhl {16000} else {8000},doors:if nhl {75} else {60}}
+}
+
+// Inputs are minutes relative to the published start. The pulse has
+// zero slope at each end and its peak. Each direction has a separate
+// envelope so the last returning cars never refill the inbound lanes.
+priv fn arena_wave(age:i32,first:i32,peak:i32,last:i32)->i32 {
+    if age<first*60000 || age>=last*60000 {return 0}
+    if age<peak*60000 {lamp_fade(age-first*60000,(peak-first)*60000)}
+    else {lamp_fade(last*60000-age,(last-peak)*60000)}
+}
+priv fn arena_demand(g:ArenaGame)->(i32,i32) {
+    if g.fans==0 {return (0,0)}
+    let exit=g.age-g.minutes*60000
+    let arrivals=arena_wave(g.age,-120,-45,15)
+    let rush=arena_wave(exit,-20,15,75)
+    let late=arena_wave(exit,20,58,124)/6
+    (arrivals*g.fans/16000,std.num.max(rush,late)*g.fans/16000)
+}
+
+// Regional traffic consumes these 0..256 pulses on the selected clock.
+// The animation clock only controls motion within a visible lane.
+fn arena_pressure(ms:i64)->(i32,i32) {
+    arena_demand(arena_game(ms))
+}

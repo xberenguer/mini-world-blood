@@ -1,0 +1,99 @@
+namespace projector
+
+@derive(Copy)
+struct ArenaCrop {left:f64, top:f64, light:i32}
+
+// Keep sub-sample motion on the 1280 x 832 source grid. Pan coordinates
+// count display pixels. Match jet_ink's two-dimensional rounding but
+// clip each of the four taps at the edges of the moving viewport.
+priv fn arena_ink(mut view:[u32],c:ArenaCrop,x:f64,y:f64,hue:u32,alpha:i32) {
+    let u=x-c.left
+    let v=y-c.top
+    if alpha<=0 || u<= -1.0 || u>=1280.0 || v<= -1.0 || v>=832.0 {return}
+    let x0=if u<0.0 { -1i32} else {u.to_i32()}
+    let y0=if v<0.0 { -1i32} else {v.to_i32()}
+    let fx=((u-x0.to_f64())*256.0).to_i32()
+    let fy=((v-y0.to_f64())*256.0).to_i32()
+    for j in 0i32..2 {
+        if y0+j<0 || y0+j>=832 {continue}
+        let a=if j==0 {256-fy} else {fy}
+        for i in 0i32..2 {
+            if x0+i<0 || x0+i>=1280 {continue}
+            let power=(a*(if i==0 {256-fx} else {fx})*alpha)>>16
+            if power==0 {continue}
+            let k=((y0+j)*1280+x0+i).to_u64()
+            view[k]=twilight(hue,view[k],power.to_u32())
+        }
+    }
+}
+
+@derive(Copy,Eq)
+struct ArenaBay {
+    x:f64=0.0, y:f64=0.0, enter:i32=0, leave:i32=0, paint:i32=0
+}
+
+// One roof marker represents 25 vehicles across the garage. At the
+// busier games the three allocations are 250, 750 and 1,000 vehicles.
+// The rows fit inside the projected roofs, including the height offset.
+// Way IDs, capacity references and assumptions are in docs/ARENA.md.
+priv fn arena_bay(g:ArenaGame,i:i32)->ArenaBay {
+    if g.fans==0 || i<0 || i>=80 {return ArenaBay{}}
+    let seed=g.start/60000
+    if g.fans==8000 && (i+auto_seed(seed,481))%2!=0 {return ArenaBay{}}
+    let b=ArenaBay{}
+    if i<10 {
+        // Park MGM. Only the south tip of this roof clears City 1.
+        let row=if i<5 {0i32} else if i<8 {1} else {2}
+        let j=(if row==0 {i} else if row==1 {i-5} else {i-8}).to_f64()
+        b.x=952.0+2.8*j+7.0*row.to_f64()
+        b.y=834.5+1.95*j
+    } else if i<40 {
+        // New York-New York, eight storeys.
+        let row=if i<20 {0u64} else if i<28 {1} else if i<35 {2} else {3}
+        let start=[10i32,20,28,35]
+        let j=(i-start[row]).to_f64()
+        b.x=1088.0+3.0*j+8.0*row.to_f64()
+        b.y=835.0+2.1*j
+    } else {
+        // Event garage on the Excalibur campus.
+        let row=((i-40)/10).to_f64()
+        let j=(i%10).to_f64()
+        b.x=1119.5+3.15*j-3.5*row
+        b.y=937.2+2.17*j+2.45*row
+    }
+    // Triangular arrival distribution. The longer walk back to the
+    // south deck delays its first departures. A few visitors linger.
+    b.enter= -118*60000+4*(auto_seed(seed,i)+auto_seed(seed,90+i))
+    let q=auto_seed(seed,180+i)/1000
+    let walk=if i<10 {8i32} else if i<40 {6} else {14}
+    b.leave=(g.minutes+walk)*60000+q*q*q/160
+    b.paint=auto_seed(seed,270+i)
+    b
+}
+
+priv fn arena_parked(mut view:[u32],c:ArenaCrop,b:ArenaBay,age:i32) {
+    let edge=std.num.min(age-b.enter,b.leave-age)
+    if edge<=0 || b.y-c.top>835.0 || b.x-c.left< -3.0 {return}
+    let level=lamp_fade(edge,6500)
+    let slide=(256-lamp_fade(edge,9000)).to_f64()/384.0
+    let dx=if b.paint%2==0 {0.82f64} else { -0.82}
+    let dy= -0.69*dx
+    let x=b.x-slide*dx
+    let y=b.y-slide*dy
+    let colors=[0xeff1f5u32,0x516173,0xcbd4d7,0x953839,0xfaf8f2,0x8b908e,0x263443,0xebe0c0]
+    let roof=ink_tone(colors[(b.paint/2%8).to_u64()],(200+c.light/5).to_u32())
+    let glass=twilight(0x314e5d,0x121628,c.light.to_u32())
+    arena_ink(mut view,c,x,y+0.75,0x13131f,level*7/8)
+    for dir in [-0.83f64,0.83] {
+        arena_ink(mut view,c,x+dir*dx,y+dir*dy,glass,level)
+    }
+    arena_ink(mut view,c,x,y-0.23,roof,level)
+    arena_ink(mut view,c,x+0.16,y-0.52,roof,level*2/3)
+    arena_ink(mut view,c,x-0.28,y-0.59,twilight(0xffde96,roof,124),level*(256-c.light)/360)
+    // Light only during the final parking maneuver or a fresh departure.
+    let power=lamp_fade(19000-edge,8500)*level/256
+    if power>0 {
+        arena_ink(mut view,c,x+dx,y+dy,0xffedb9,power)
+        arena_ink(mut view,c,x-dx,y-dy,0xff4326,power)
+    }
+}
