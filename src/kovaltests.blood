@@ -1,0 +1,103 @@
+namespace projector
+
+test "Koval stays green through car admission then uses the existing pause for amber" {
+    let open=1798478051831i64
+    let end=open+48500
+    let lamps=Vec.filled(1280*832,0u32)
+    for dt in [-48501i64,-48500,-2400,-1,0,3999,4000,25499,25500] {
+        let now=end+dt
+        let green=(dt>= -48500 && dt<0) || dt>=25500
+        assert (signal_wait(now,9)==0)==green
+        let hue=if green {0x1fff98u32} else if dt>=0 && dt<4000 {0xff9a1a} else {0xff2010}
+        for light in [0i32,256] {
+            let a=1280u64*362+1026
+            let b=1280u64*359+1052
+            lamps[a]=0
+            lamps[b]=0
+            local_lights(mut lamps,now,light)
+            assert lamps[a]==plus_light(0,hue,174-light/3) && lamps[b]==lamps[a]
+        }
+    }
+}
+
+test "Both Koval walks retain identity at the return, stay at the curb on red and clear early" {
+    for stamp in [1772964000000i64,1793523600000,1798358400000] {
+        let origin=(stamp+plan_offset(9))/74000/2*2
+        let counts=[0i32;2]
+        for i in -6i64..594 {
+            let open=(origin+2*i)*74000-plan_offset(9)+25500
+            for j in 0u64..2 {
+                let south=j==1
+                let out=koval_plan(open,south)
+                let back=koval_plan(open+11*74000,south)
+                assert out.size==back.size
+                if out.size==0 {continue}
+                counts[j]+=1
+                assert out.size==1 && out.tag==back.tag && !out.home && back.home
+                assert out.trip==back.trip && out.trip>=25200 && out.trip<=31600
+                let before=companion(out,0)
+                let returned=companion(back,0)
+                assert before.still && returned.still && before.shade>0 && returned.shade>0
+                assert before.progress+returned.progress==1.0
+                for trip in [out,back] {
+                    let step_at=trip.depart+trip.dwell
+                    let green=trip.depart+trip.age
+                    assert step_at>=green+650 && step_at<=green+2850
+                    assert signal_wait(green-1,9)==1 && signal_wait(step_at,9)==0
+                    assert step_at+trip.trip+trip.dwell<green+48500
+                    let done=koval_plan(step_at+trip.trip+trip.dwell,south)
+                    assert companion(done,0).shade==0
+                }
+            }
+        }
+        assert counts[0]>100 && counts[1]>counts[0]
+    }
+}
+
+test "The two Koval crossings clear both Flamingo lanes and the curb lights" {
+    let road=flamingo_path()
+    assert road[74]==9
+    for south in [false,true] {
+        for step in 0i32..=50 {
+            let p=koval_point(south,step.to_f64()/50.0)
+            for west in [true,false] {
+                let x=p.0-(if west {1026.0} else {1052.0})
+                let y=p.1-(if west {362.0} else {359.0})
+                assert x*x+y*y>14.0
+            }
+            for k in [69u64,72] {
+                for j in 0i32..=100 {
+                    for d in [1.0f64,-1.0] {
+                        let car=lane_point(road,k,j.to_f64()/100.0,d,2.0,0.0)
+                        let a=p.0-car.x
+                        let b=p.1-car.y
+                        assert a*a+b*b>22.0
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "Koval walkers follow motion during a clock join and invalidate both glyph trails" {
+    let open=1798478051831i64
+    let at=open+15000
+    let t=vegas_date(at)
+    let pixels=Vec.filled(2560*1664,0x102030u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    koval_walkers(mut pixels,mut keys,mut tiles,at,t,2110,0,MotionJoin{})
+    assert tiles==0
+    koval_walkers(mut pixels,mut keys,mut tiles,open+51000,t,1,1,MotionJoin{outgoing:at,weight:256})
+    assert tiles!=0
+    let north=0i32
+    let south=0i32
+    for y in 696i32..746 {
+        for x in 2048i32..2108 {
+            if pixels[(2560*y+x).to_u64()]==0x102030 {continue}
+            assert keys[(512*((y+1)/7)+x/5).to_u64()]==0
+            if y<720 {north+=1} else {south+=1}
+        }
+    }
+    assert north>2 && south>2
+}

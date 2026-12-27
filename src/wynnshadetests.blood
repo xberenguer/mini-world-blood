@@ -1,0 +1,73 @@
+namespace projector
+
+test "Wynn daylight uses continuous solar direction and the same ground registration as the camera" {
+    for ms in [1797869700000i64,1797878100000,1797883200000,1782068400000,1782070920000] {
+        let t=vegas_date(ms)
+        let e=t.cast_east.to_f64()
+        let n=t.cast_north.to_f64()
+        let z=t.sun_up.to_f64()
+        let length=std.f64.sqrt(e*e+n*n+z*z)
+        assert std.f64.abs(length-1000000.0)<2.0
+        let rad=std.f64.PI/180.0
+        assert std.f64.abs(std.f64.asin(z/1000000.0)/rad-t.altitude.to_f64())<0.51
+        let bearing=std.f64.atan2(-e,-n)/rad
+        let angle=if bearing<0.0 {bearing+360.0} else {bearing}
+        assert std.f64.abs(angle-t.azimuth.to_f64())<0.51
+        let a=strip_xy(36.1142,-115.1728)
+        let b=strip_xy(36.1142+162.0*n/z/111000.0,-115.1728+162.0*e/z/90000.0)
+        let shift=solar_shift(t,162.0)
+        assert std.f64.abs(shift.x+a.x-b.x)<0.000001 && std.f64.abs(shift.y+a.y-b.y)<0.000001
+        let future=solar_shift(vegas_date(ms+17),162.0)
+        assert std.f64.abs(future.x-shift.x)<0.01 && std.f64.abs(future.y-shift.y)<0.01
+    }
+    let low=solar_shift(vegas_date(1797883200000),162.0)
+    let high=solar_shift(vegas_date(1782070920000),162.0)
+    assert low.x<0.0 && low.y<0.0 && high.x<0.0 && high.y<0.0
+    assert low.x*low.x+low.y*low.y>16.0*(high.x*high.x+high.y*high.y)
+    assert solar_shift(vegas_date(1797904800000),162.0).x==0.0
+}
+
+test "Wynn moving shade crosses the receiving terrace and clears the bronze facade before noon" {
+    let early=solar_shift(vegas_date(1797869700000),162.0)
+    let later=solar_shift(vegas_date(1797878100000),162.0)
+    let noon=solar_shift(vegas_date(1797883200000),162.0)
+    assert roof_cover(wynn_band(610,early),119.0)>0.95
+    assert roof_cover(wynn_band(610,later),119.0)<0.05
+    assert roof_cover(wynn_band(638,later),119.0)>0.95
+    assert roof_cover(wynn_band(638,noon),119.0)<0.05
+    assert roof_cover(wynn_band(638,MapPin{}),119.0)==0.0
+    // A fringe with zero physical width cannot leave a half-lit stripe.
+    assert roof_cover(RoofBand{top:120.0,bottom:120.00001},120.0)<0.00001
+}
+
+test "Wynn recovery respects vents, blue insets, plantings, tower, night and cloudy ambient light" {
+    let day=Vec.filled(1280*832,0x74687au32)
+    let out=Vec.filled(1280*832,0u32)
+    let probes=[608i32,114,634,118,639,125,651,127,616,137,632,145,640,137,644,145]
+    let colors=[0x3a475eu32,0x2e3a44,0x32425b,0x3d4e59,0x3a516d,0x3a5371,0x1b2822,0x3a4926]
+    for j in 0u64..colors.len() {
+        day[(probes[j*2+1]*1280+probes[j*2]).to_u64()]=colors[j]
+    }
+    let p=125u64*1280+628
+    let early=vegas_date(1797869700000)
+    wynn_roof(mut out,day,vegas_date(1797904800000),Conditions{})
+    for c in out {assert c==0}
+    wynn_roof(mut out,day,early,Conditions{})
+    let shade=out[p]
+    out[p]=0
+    wynn_roof(mut out,day,early,Conditions{clouds:8})
+    assert out[p]>shade
+    for i in 0u64..out.len() {out[i]=0}
+    wynn_roof(mut out,day,vegas_date(1797883200000),Conditions{})
+    assert out[p]>shade && (out[p]>>16)<=70
+    for j in 0u64..colors.len() {
+        assert out[(probes[j*2+1]*1280+probes[j*2]).to_u64()]==0
+    }
+    for y in 0u64..832 {
+        for x in 0u64..1280 {
+            if out[y*1280+x]==0 {continue}
+            assert x>=595 && x<=666 && y>=107 && y<=148
+            assert y.to_f64()>=wynn_band(x.to_i32(),MapPin{}).foot
+        }
+    }
+}
