@@ -1,0 +1,180 @@
+namespace projector
+
+test "LAS tram alternates T1 departures and holds both ends inside the stations" {
+    for line in 0i32..4 {
+        let wait=apm_interval(line).to_i64()
+        let travel=apm_travel(line).to_i64()
+        let reference=1798491600000i64
+        let launch=reference-reference%(wait*2)+(line%2).to_i64()*wait
+        let leaving=apm_trip(line,launch)
+        let far=apm_trip(line,launch+travel)
+        let home=apm_trip(line,launch+wait+travel)
+        assert !leaving.parked && leaving.outbound && !home.outbound
+        assert leaving.centre==home.centre && leaving==apm_trip(line,launch+2*wait)
+        assert !apm_trip(line^1,launch).outbound && apm_trip(line^1,launch+wait).outbound
+        assert far==apm_trip(line,launch+wait-1) && home==apm_trip(line,launch+2*wait-1)
+        for endpoint in [0i32,apm_span(line)*64] {
+            assert apm_slice(line,home,endpoint).amount==0
+            assert apm_slice(line,far,endpoint).amount==0
+        }
+        let prev=leaving.centre
+        for j in 1i64..=travel/100 {
+            let now=apm_trip(line,launch+100*j)
+            let reverse=apm_trip(line,launch+wait+travel-100*j)
+            let delta=now.centre-prev
+            // One 1/64 m tick of rounding at the 34 mph ceiling.
+            assert delta>=0 && delta<=98 && now.centre==reverse.centre
+            if j==1 || j==travel/100 {assert delta<=1}
+            prev=now.centre
+        }
+    }
+}
+
+test "LAS tram keeps complete trips across Pacific clock changes and planned pauses" {
+    for line in 0i32..4 {
+        for at in [1772964000000i64,1793523600000,1798444800000,1798461000000,1796205600000,1796628600000] {
+            let one=apm_trip(line,at-1)
+            let two=apm_trip(line,at)
+            assert std.i32.abs(one.centre-two.centre)<=1
+        }
+        assert apm_trip(line,1798445400000).parked==(line%2==1)
+        assert !apm_trip(line,1798461600000).parked
+        for start in [1796205600000i64,1796292000000,1796628600000,1798011000000] {
+            let span=if start<1796600000000 {1800000i64} else {16200000}
+            for n in 0i64..=24 {
+                assert apm_trip(line,start+n*(span-1)/24).parked
+            }
+        }
+        assert !apm_trip(line,1798097400000).parked
+    }
+    let t=VegasTime{year:2026,month:12,day:3,hour:1,minute:56}
+    assert !apm_closure(t,240) && apm_closure(t,241)
+    t.hour=2
+    t.minute=30
+    assert !apm_closure(t,240)
+}
+
+test "LAS tram car ends have opposing lamps and clip separately at each portal" {
+    for line in 0i32..4 {
+        let cars=if line<2 {2i32} else {3}
+        let half=(APM_BODY+(cars-1)*APM_PITCH)/2
+        let train=ApmTrain{centre:0}
+        let edge=apm_slice(line,train,0)
+        if line<2 {assert edge.amount<128} else {assert edge.amount==256}
+        for j in 0i32..cars {
+            assert apm_slice(line,train,j*APM_PITCH+APM_BODY/2-half).amount==256
+        }
+        for s in [0i32,apm_span(line)*64] {
+            train.centre=s-half
+            assert apm_slice(line,train,s).head
+            train.outbound=false
+            assert apm_slice(line,train,s).tail
+            train.centre=s+half
+            assert apm_slice(line,train,s).head
+            train.outbound=true
+            assert apm_slice(line,train,s).tail
+            train.centre=s+half+46
+            assert apm_slice(line,train,s).amount==0
+        }
+    }
+}
+
+test "LAS tram masks every changed pixel and cuts the same slice at all viewport edges" {
+    let base=0x223141u32
+    let reference=Vec.filled(2560*1664,base)
+    let display=Vec.filled(reference.len(),base)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let map=no_extension()
+    let tiles=0u64
+    let clock=1798483224000i64
+    let origin=south_pan(3313,645)
+    apm_render(mut reference,mut keys,mut tiles,map,origin,clock,255,MotionJoin{})
+    assert tiles==0
+    map.apm=.Some(apm_fixture())
+    apm_render(mut reference,mut keys,mut tiles,map,origin,clock,255,MotionJoin{})
+    assert tiles!=0
+    for shift in [(0i32,0i32),(1481,0),(-1094,0),(0,904),(0,-786)] {
+        let pan=Pan{x:origin.x+shift.0,y:origin.y+shift.1,extended:true}
+        for c in mut display {c=base}
+        for k in 0u64..keys.len() {keys[k]=if k<512*238 {1u64} else {0}}
+        tiles=0
+        let join=MotionJoin{outgoing:clock,weight:256}
+        apm_render(mut display,mut keys,mut tiles,map,pan,clock+18000,255,join)
+        let changed=0i32
+        for y in 0i32..1664 {
+            for x in 0i32..2560 {
+                let u=x+shift.0
+                let v=y+shift.1
+                let c=display[(y*2560+x).to_u64()]
+                if u>=0 && u<2560 && v>=0 && v<1664 {
+                    assert c==reference[(v*2560+u).to_u64()]
+                } else {assert c==base}
+                if c==base {continue}
+                changed+=1
+                assert x+pan.x!=4766
+                let row=(y+1)/7
+                let col=x/5
+                assert keys[(512*row+col).to_u64()]==0
+                assert damaged(keys,(row/17*16+col/32).to_u64())
+                assert keys[damage_cells()+row.to_u64()]&(1u64<<(col/8).to_u64())!=0
+                assert keys[patch_rows()+row.to_u64()]&(1u64<<(col/8).to_u64())!=0
+                assert tiles&(1u64<<(row/34*8+col/64).to_u64())!=0
+            }
+        }
+        assert changed>50
+    }
+}
+
+test "LAS tram held projections, overnight seeks and clock fades agree with a fresh draw" {
+    let map=no_extension()
+    map.apm=.Some(apm_fixture())
+    let terrain=Vec.filled(1280*832,0x464452u32)
+    let fast=Vec.filled(2560*1664,0u32)
+    let cold=Vec.filled(fast.len(),0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let refreshed=Vec.filled(patch_cells(),0u64)
+    let pan=south_pan(3312,645)
+    let tiles=0u64
+    let other=0u64
+    let _=project(mut fast,terrain,mut keys,mut tiles)
+    let held=ApmHold{}
+    // At the overnight closure there is no train ink at all. Resume
+    // on a same-light seek, add an overlapping aircraft, then rewind.
+    let idle=1796205600000i64
+    let night=1798524174000i64
+    let day=1798483224000i64
+    for stamp in [idle,idle+1,night,night+2400,night+6400,idle,day,day+1100,day+1100,night] {
+        let light=vegas_date(stamp).daylight
+        let join=MotionJoin{outgoing:stamp+23000,weight:if light>0 {121u32} else {0}}
+        let rows=[0u64;238]
+        let reuse=apm_reuse(mut rows,keys,held,map,pan,stamp,light,join)
+        if !reuse {foreground_rows(mut rows,keys)}
+        let x=4752i32-pan.x
+        let y=1543i32-pan.y
+        let row=((y+1)/7).to_u64()
+        let bit=1u64<<(x/40).to_u64()
+        if stamp==night+2400 {
+            // A ground overlay intersects a stationary guideway.
+            terrain[(1280*(y/2)+x/2).to_u64()]=0x8e3421
+            rows[row]=rows[row]|bit
+        }
+        let _=project_rows(mut fast,terrain,mut keys,mut tiles,rows)
+        for k in mut refreshed {k=0}
+        let _=project(mut cold,terrain,mut refreshed,mut other)
+        apm_layer(mut fast,mut keys,mut tiles,map,pan,stamp,light,join,
+            rows[..if reuse {238u64} else {0}],mut held)
+        apm_render(mut cold,mut refreshed,mut other,map,pan,stamp,light,join)
+        if stamp==night+2400 {
+            mark_foreground(mut keys,x/5,row.to_i32())
+            mark_foreground(mut refreshed,x/5,row.to_i32())
+            fast[(y*2560+x).to_u64()]=0xffdd44
+            cold[(y*2560+x).to_u64()]=0xffdd44
+        }
+        apm_seal(mut keys,mut held)
+        if stamp==idle+1 {assert reuse && tiles==0}
+        if stamp==night+2400 {assert held.stable[row]&bit==0}
+        for i in 0u64..fast.len() {assert fast[i]==cold[i]}
+        for i in 0u64..512*238 {assert keys[i]==refreshed[i]}
+        for i in damage_cells()..patch_rows() {assert keys[i]==refreshed[i]}
+    }
+}
