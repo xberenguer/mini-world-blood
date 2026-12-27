@@ -1,6 +1,6 @@
 # Live observations on macOS
 
-The [Mac reader](../src/macfeed.blood) sends three fixed HTTPS requests in live mode. It uses the same [airport weather](../src/weather.blood), [trip update](../src/rtfeed.blood) and [aircraft](../src/flights.blood) parsers as Linux. All scheduling, filtering and animation logic is Blood. Foundation handles HTTPS with its default certificate checks.
+The [Mac reader](../src/macfeed.blood) polls three fixed HTTPS endpoints in live mode. Start a window with `--city-weather` or a click-through tour with `--desktop-live`. The **LV** menu reports source age or availability. You can switch to offline mode and quit from this menu. It uses the same [airport weather](../src/weather.blood), [trip update](../src/rtfeed.blood) and [aircraft](../src/flights.blood) parsers as Linux. All scheduling, filtering and animation logic is Blood. Foundation handles HTTPS with its default certificate checks.
 
 | Source | Next request after success | Maximum body | Display |
 | --- | ---: | ---: | --- |
@@ -26,4 +26,4 @@ The `mac_data_check` handler for `--data-check` runs for about 17 seconds withou
 
 On Apple silicon with Blood 0.0.22 the eight transport tests passed in both development and release builds. A headless check correctly returned failure when only RTC and KLAS had current reports. After a two-minute cooldown the next check received four aircraft packets, ten matching RTC trip updates and fresh KLAS weather. These are sample counts. Availability varies.
 
-Call `mac_feed_tick` from the main event loop using real UTC milliseconds and `mac_feed_close` when leaving live mode. Omit current observations while previewing another hour. A useful follow-up is to measure frame times during refresh and after sleep with real map rendering enabled.
+The [host loop](../src/macwindow.blood) calls `mac_feed_tick` using real UTC milliseconds and closes the session when leaving live mode. During a clock preview, the renderer omits current observations. Covered windows pause polling. A useful follow-up is to measure frame times during refresh and after sleep with real map rendering enabled.
