@@ -15,18 +15,34 @@ fn join_address(x:i32,y:i32)->(u64,u64) {
     let col=if x<0 {x+99} else if x>=1280 {x-100} else {x}
     ((1280*y+col).to_u64(),(MAP_W*y+x-MAP_LEFT).to_u64())
 }
-fn join_band(mut day:[u32],mut night:[u32],mut md:[u32],mut mn:[u32],map:South,east:bool) {
-    let span=if east {832i32} else {1479}
-    let width=if east {54i32} else {20}
-    let margin=if east {11i32} else {5}
+// The west and north edges become visible only with the northern
+// survey. Their overlap is inside the original southern cache, too.
+// Keep the western transition within the 99-column margin and the
+// northern one close to the edge to preserve high Strip silhouettes.
+const JOIN_EAST:i32=0
+const JOIN_SOUTH:i32=1
+const JOIN_WEST:i32=2
+const JOIN_NORTH:i32=3
+priv fn join_xy(edge:i32,i:i32,d:i32)->(i32,i32) {
+    if edge==JOIN_WEST {return (MAP_LEFT+d,i)}
+    if edge==JOIN_EAST {return (1379-d,i)}
+    (i+MAP_LEFT,if edge==JOIN_NORTH {d} else {831-d})
+}
+fn join_band(mut day:[u32],mut night:[u32],mut md:[u32],mut mn:[u32],map:South,side:i32) {
+    let vertical=side==JOIN_EAST || side==JOIN_WEST
+    let span=if vertical {832i32} else {1479}
+    let width=if vertical {54i32} else if side==JOIN_NORTH {10} else {20}
+    let radius=if vertical {10i32} else if side==JOIN_NORTH {4} else {5}
+    let margin=if vertical {11i32} else {radius}
     let previous=[0i32;64]
     let next=[0i32;64]
     let path=Vec.filled((width*span).to_u64(),0u8)
     for i in 0i32..span {
         for d in 0i32..width {
             let j=d.to_u64()
-            let x=if east {1379-margin-d} else {i-99}
-            let y=if east {i} else {831-margin-d}
+            let xy=join_xy(side,i,margin+d)
+            let x=xy.0
+            let y=xy.1
             let wing=x<0 || x>=1280
             let index=join_address(x,y)
             let a=index.0
@@ -50,11 +66,11 @@ fn join_band(mut day:[u32],mut night:[u32],mut md:[u32],mut mn:[u32],map:South,e
     }
     for step in 0i32..span {
         let i=span-step-1
-        let radius=if east {10i32} else {5}
         let edge=depth+margin
         for d in 0i32..edge+radius {
-            let x=if east {1379-d} else {i-99}
-            let y=if east {i} else {831-d}
+            let xy=join_xy(side,i,d)
+            let x=xy.0
+            let y=xy.1
             let index=join_address(x,y)
             let a=index.0
             let b=index.1
@@ -74,8 +90,12 @@ fn local_map(mut day:[u32],mut night:[u32],mut md:[u32],mut mn:[u32])->South nee
     let map=south_load()
     if map.current.len()==CROP_SIZE && day.len()==1280*832 && night.len()==day.len() &&
         md.len()==day.len() && mn.len()==day.len() {
-        join_band(mut day,mut night,mut md,mut mn,map,true)
-        join_band(mut day,mut night,mut md,mut mn,map,false)
+        join_band(mut day,mut night,mut md,mut mn,map,JOIN_EAST)
+        join_band(mut day,mut night,mut md,mut mn,map,JOIN_SOUTH)
+        if north_ready(map) {
+            join_band(mut day,mut night,mut md,mut mn,map,JOIN_WEST)
+            join_band(mut day,mut night,mut md,mut mn,map,JOIN_NORTH)
+        }
     }
     map
 }
@@ -87,8 +107,8 @@ test "Both daylight and night hand off together before the last row and column w
     let mn=night.clone()
     let map=South{light:Vec.filled(SOUTH_SIZE,0xc8dcf0u32),dark:Vec.filled(SOUTH_SIZE,0xf0dcc8u32),
         current:Vec.filled(0,0u32)}
-    join_band(mut day,mut night,mut md,mut mn,map,true)
-    join_band(mut day,mut night,mut md,mut mn,map,false)
+    join_band(mut day,mut night,mut md,mut mn,map,JOIN_EAST)
+    join_band(mut day,mut night,mut md,mut mn,map,JOIN_SOUTH)
     for y in 0i32..832 {
         for x in -99i32..1380 {
             let idx=join_address(x,y)
@@ -118,6 +138,33 @@ test "Both daylight and night hand off together before the last row and column w
             let k=(v>>16).to_i32()
             assert k>=previous && k-previous<=28
             previous=k
+        }
+    }
+}
+
+test "Northern and western joins share one day and night path and protect the core artwork" {
+    let day=Vec.filled(1280*832,0x14283cu32)
+    let night=Vec.filled(day.len(),0x3c2814u32)
+    let md=day.clone()
+    let mn=night.clone()
+    let map=South{light:Vec.filled(SOUTH_SIZE,0xc8dcf0u32),dark:Vec.filled(SOUTH_SIZE,0xf0dcc8u32),
+        current:Vec.filled(0,0u32)}
+    for edge in [JOIN_WEST,JOIN_NORTH] {
+        join_band(mut day,mut night,mut md,mut mn,map,edge)
+    }
+    for y in 0i32..832 {
+        let last=200i32
+        for x in MAP_LEFT..1380 {
+            let idx=join_address(x,y)
+            let wing=x<0 || x>=1280
+            let d=if wing {md[idx.0]} else {day[idx.0]}
+            let n=if wing {mn[idx.0]} else {night[idx.0]}
+            if x==MAP_LEFT || y==0 {assert d==map.light[idx.1] && n==map.dark[idx.1]}
+            if x>= -25 && y>=17 {assert d==0x14283c && n==0x3c2814}
+            assert (d>>16)==(n&255) && (d&255)==(n>>16)
+            let red=(d>>16).to_i32()
+            if y>=17 {assert red<=last && last-red<=15}
+            last=red
         }
     }
 }

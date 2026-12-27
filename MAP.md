@@ -43,7 +43,7 @@ The southern districts include [arena approaches](docs/ARENA.md), [surveyed road
 
 ## Registration and visual checks
 
-[The ground transform](src/mapdata.blood) fits an affine projection to the Strip and adjacent road network. The origin is the upper left of the original center. The west margin begins at x = −99. The original scene keeps its framing. At its east and south edges, [joinmap](src/joinmap.blood) finds a low-contrast path through the overlapping survey. Day and night share the same path. The transition is prepared in memory once, before moving traffic, people and aircraft are drawn.
+[The ground transform](src/mapdata.blood) fits an affine projection to the Strip and adjacent road network. The origin is the upper left of the original center. The west margin begins at x = −99. The original scene keeps its framing. [The renderer](src/joinmap.blood) finds a low-contrast path through the overlapping survey on the east and south edges. When the northern survey is available, it also blends the west margin and the top edge. The western transition stays inside the margin. The northern transition is at most 17 source rows deep to preserve the Strip skyline. Day and night share the same paths. The transition is prepared in memory once, before moving traffic, people and aircraft are drawn.
 
 | Intersection on Las Vegas Boulevard | Approximate source x | Approximate source y |
 | --- | ---: | ---: |
