@@ -195,6 +195,10 @@ The southern stops reuse projected stadium letters, the stadium shell and the Lu
 
 With the Westgate monorail from `24141f5`, 629 macOS, 626 ARM64 Linux and 608 portable tests passed. Two map preparations and 37 fixed images matched across systems. Next, measure display transfers independently of the offline scene.
 
+### Parked aircraft
+
+[Stationary aircraft](docs/PERFORMANCE.md#parked-aircraft-on-the-desktop-tour) reuse body colour and coverage while the ground, light and shadows continue to change. On a shared Apple silicon Mac, the paired 384-second scene replay used 18.5% less CPU over KLAS and 1.6% less across the tour. The comparison matched 13,320 paired frames. The standalone build passed 667 native macOS tests, 663 Linux tests and 646 portable checks. Both bakes and 43 scene comparisons matched. Next, profile the southern signals and keep cold and fast-seek timings separate.
+
 ### Southern traffic CPU
 
 [Local road timings and coverage](docs/SOUTHROADS.md) compare the same vehicle tickets, masks and rendering before and after clipping unseen lanes, walking the route knots once and reducing repeated work in the traffic queue. Two paired runs measured median CPU reductions of 31.9% and 32.8% for the local roads. The eight full tour views used 4.5% less CPU on average. This leaves the 20% whole-app target open.
