@@ -61,9 +61,44 @@ The layer's current surface is excluded from writes. The host checks [IOSurfaceI
 
 When every slot is busy or the surface layout or profile is unavailable, the host sends an immutable Core Graphics copy. A failed allocation limits the pool to earlier slots for the rest of that run. Shutdown releases the host's references while other owners retain their own.
 
-Run `blood test --release --guard -k 'Retained Mac surfaces' -k 'Upload keys' -k 'The steady Mac windows'` without artwork. The native checks deliberately hold all slots, inspect the old copy after a source change, verify the exact size and contents of a catch-up update, cover absent row metadata and restart while an old image is retained. They simulate pressure without exhausting system memory.
+Run `blood test --release --guard -k 'Retained Mac surfaces' -k 'Upload keys' -k 'Mac upload pairs' -k 'The steady Mac windows'` without artwork. The native checks deliberately hold all slots, inspect the old copy after a source change, verify the exact size and contents of a catch-up update, cover absent row metadata and restart while an old image is retained. They simulate pressure without exhausting system memory.
 
 ## Measurements and next steps
+
+### Pairing full scanlines
+
+When all 64 groups in a band need updating, the Mac upload path joins it to any following full bands. The source and locked surface both have a stride of 2,560 pixels, so one copy can span two complete scanlines. A run with an odd number of lines ends in a single-line copy. Partial bands still use horizontal spans. A complete image takes 832 copies instead of 1,664, with the same bytes transferred. The temporary array grows from 10 to 20 KiB per active upload. The surface pool keeps its existing size. Clang reported 12,368 and 22,624 bytes of stack in an isolated arm64 packing test before and after the change.
+
+A private Blood 0.0.22 release replay on a shared Apple silicon Mac used the eight-stop tour at `1a928d2` and a separate 15-stop valley preview. Each route ran twice at 30 updates per simulated second, with the same maps, Deuce timetable, simulated aircraft and simulated weather for each pair. Both upload functions processed the same input on every changed frame. They alternated which went first and reversed that order on the second pass.
+
+The table combines both passes per route. Times are mean process CPU microseconds per simulated tick for `mac_surface`, including the pool, lock, packing and unlock. An unchanged frame with no backing change skips the upload and contributes zero. Scene drawing, readback, AppKit, Core Animation and GPU work are excluded.
+
+| Tour | Camera | Ticks | Uploads per version | Before, µs | After, µs | Change |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Eight stops | Dwell | 19,200 | 19,200 | 336.1 | 308.9 | -8.1% |
+| Eight stops | Travel | 3,840 | 3,840 | 2,500.2 | 1,892.5 | -24.3% |
+| Eight stops | All | 23,040 | 23,040 | 696.8 | 572.9 | -17.8% |
+| Fifteen stops | Dwell | 21,600 | 15,840 | 194.6 | 196.3 | +0.8% |
+| Fifteen stops | Travel | 7,200 | 7,164 | 2,447.1 | 1,870.9 | -23.5% |
+| Fifteen stops | All | 28,800 | 23,004 | 757.7 | 614.9 | -18.8% |
+
+All 46,044 uploads per version agreed on byte counts. The other 5,796 ticks required no surface work. At 30 ticks per second the mean savings correspond to about 0.37 and 0.43 percentage points of one CPU core across the respective tours. The largest gains came during camera travel.
+
+Separate tests alternated the two implementations on the same surface with fixed damage patterns. Each transfer included a lock and unlock. The masks below control exactly which pixels were eligible for copying.
+
+| Damage | Transfers per version | KiB per transfer | Before, µs | After, µs | Change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Complete frame | 160 | 16,640.0 | 1,529.0 | 931.1 | -39.1% |
+| One gap every third band | 160 | 16,552.8 | 1,537.3 | 1,219.9 | -20.7% |
+| Short spans in two of three bands | 480 | 682.5 | 53.1 | 53.2 | +0.2% |
+| Scattered groups and isolated full bands | 480 | 4,835.3 | 946.8 | 889.2 | -6.1% |
+| Complete bands near the edges | 480 | 680.0 | 41.1 | 35.9 | -12.8% |
+| One or two groups every fifth band | 480 | 103.6 | 10.3 | 10.4 | +1.7% |
+| Alternating groups on every band | 160 | 8,320.0 | 1,232.5 | 1,281.5 | +4.0% |
+
+Short sparse updates changed by about 0.1 µs. The most fragmented case cost 49 µs more per transfer. Its alternating groups leave no complete bands to combine. Host load varied across trials. Compare within each row.
+
+In a separate readback over 1,472 ticks, all 1,348 submitted frames from both versions matched the source with opaque alpha. The synthetic checks also compared untouched pixels against the prior surface contents. Check sustained CPU and presentation gaps on a visible display after changes to the survey or compositor.
 
 ### Shared damage masks
 

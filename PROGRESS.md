@@ -198,6 +198,12 @@ The join now follows local changes in the ground instead of cutting a straight l
 
 On the isolated branch, 668 Mac, 664 Linux arm64 and 647 portable tests passed. Both hosts reproduced the two map caches and all 43 images. The next comparison should include the additional camera routes as the map grows and keep submission latency separate from rendering CPU.
 
+### Paired scanlines on the Mac
+
+The [Mac upload loop](docs/UPLOAD.md#pairing-full-scanlines) stages up to two complete scanlines per copy, leaving partial rows and their gaps intact. In two paired tours, mean surface CPU per tick fell 17.8% for eight stops and 18.8% for fifteen stops. The measured differences correspond to about 0.37 and 0.43 percentage points of one core at 30 Hz. This uses 10 KiB more temporary storage. A deliberately alternating damage pattern took 4% longer.
+
+The isolated build passed 667 Mac, 662 Linux arm64 and 645 portable tests. The two native builds reproduced both maps and 43 fixed images. Two AppKit launches passed animation, four backing sizes and restart, with peak submission gaps of 188 and 123 ms during builds. The CPU replay matched 46,044 upload sizes and 5,796 idle ticks. All 1,348 independent pixel readbacks matched. Continue checking sparse damage during busy events and actual presentation cadence separately from upload CPU.
+
 ### Mac surface uploads
 
 Each Mac surface now remembers which parts of the city changed while the compositor held it. This frees 2,918,832 bytes per full pool and avoids a complete glyph comparison on each submission. [Paired window measurements](docs/UPLOAD.md#paired-appkit-runs) show a 20% and a 37% saving in trip upload CPU. Total process CPU varied at center. The next check is an idle-machine run on a physical Retina display.
