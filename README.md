@@ -65,6 +65,7 @@ Run `python3 tools/vegas_check.py` with Blood on your path to test the shared re
 - Run `./projector --frame-check` to compare the Strip at fixed times. With the extended map, `./projector --tour-check` also measures moving and stationary views, then checks each final frame against a full redraw. See [timing notes](docs/PERFORMANCE.md).
 - With the north extension, `./projector --north-check` verifies the map, redraws the show and exports eleven local views. The tour check then covers 14 scenes.
 - With all three maps, run `./projector --valley-check` for 120 ground comparisons, 121 full redraws and twelve pictures of the eastern and southern valley.
+- Use `./projector --valley-events` on the [registered v2 survey](docs/VALLEY.md#follow-a-journey) to check 24 dated views. Follow a [KLAS landing](docs/AIRPORT.md), [Route 117 at South Point](docs/RTC117.md) or a [simulated freeway clearance](docs/INCIDENTS.md).
 - With both extensions, run `./projector --newyear-check` to inspect six [fixed New Year views](docs/NEWYEAR.md#inspect-the-scene-offline) at any time. The `newyear-*.ppm` files stay local.
 - See [data and checks](DATA.md) for offline diagnostics and the optional Deuce timetable.
 

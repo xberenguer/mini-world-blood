@@ -256,6 +256,18 @@ Ten short routes around Wynn, Encore, Fashion Show, Treasure Island, Palazzo and
 
 The new paths passed 315 Linux tests and 307 portable tests. The shared and Linux renderers produced matching reference frames. Compared with the map merge, changes in the two City 1 proofs were confined to the north Strip.
 
+### Air and road traffic in the valley
+
+At South Point, [Route 117](docs/RTC117.md) now turns in for 14,809 scheduled visits over the published service year. Passengers alight and walk toward the hotel while other groups board. [I-15 traffic](docs/INCIDENTS.md) slows and moves around two vehicles and a service pickup. The model uses direction, hour and clearance distributions from 396 qualifying NDOT records. A five-year replay generated 406 fictional stops. Individual trips, delays and incidents are simulated.
+
+[Airport traffic](docs/AIRPORT.md) follows a northbound departure arc and can arrive from the southern valley on 01L. The aircraft exits onto M, waits for the crossing and reaches its stand. Against the historical inputs for 48 monthly day and night runway percentages, mean absolute error fell from 2.64 to 0.44 percentage points. [Paired aircraft shadow tests](docs/SHADOWS.md) saved 2.1% of renderer CPU on a complete 480-second replay. The largest gains were at the airport in daylight.
+
+The `5074754` release passed 833 Mac, 828 Linux arm64 and 807 portable tests. Both hosts built identical map caches and agreed on 79 image comparisons plus two proofs with the optional timetable. The new [activity replay](docs/VALLEY.md#follow-a-journey) matched 234 full redraws, including 42 held frames and 21 release blends. The trip and crossing checks covered 92,955 scheduled Deuce trips and 1,022,562 scenarios.
+
+Three Mac launches animated 96 frames each across four backing sizes. They had 6, 4 and 6 gaps over 25 ms, all within their first 23 frames. The longest gap was 211 ms. A separate steady window ran 600 submissions in 10 seconds after warmup with no gaps over 25 ms and no fallback copies. Those are application timings on a shared Mac. Linux ran under headless Sway in an ARM64 guest. Pointer, hold, time reset, restart, southern and northern limits and fallback with absent, linked or truncated valley files passed.
+
+Next, compare congestion near the beltway to published speed data, trace arrivals from the north, and check the Tropicana ballpark against dated construction milestones. Keep all local inputs, renderings and device state out of Git.
+
 ### Life in the expanded valley
 
 The 15-stop tour now passes [shoppers and a timed noon celebration](docs/TOWNSQUARE.md), [eleven Sunset Park diamonds](docs/SUNSET.md) and [South Point parking and arena arrivals](docs/SOUTHPOINT.md). [I-215 and the airport connector](docs/BELTWAY.md) carry traffic across Exit 10. Aircraft continue across the original boundaries, including a detached sun shadow. Venue calendars and measured paths constrain the simulations. All visitors are simulated.
