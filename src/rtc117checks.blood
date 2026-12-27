@@ -1,0 +1,110 @@
+namespace projector
+
+test "Route 117 coordinates both zebra crossings with every minute of the walking cycle" {
+    // The 270 s cycle and whole minute calls have nine alignments.
+    // Use the distance to the complete 12 m centre segment.
+    let closest=99.0
+    for i in 0i64..9 {
+        let due=1798493040000/270000*270000+i*30000
+        let run=rtc117_run(TerminalCall{due:due,profile:4})
+        for tick in 0i64..171 {
+            let phase=due-34000+tick*100
+            let bus=rtc117_bus(terminal_position(run,phase).at)
+            for g in 0i32..12 {
+                for exit in [false,true] {
+                    let arm=(g+(if exit {0i32} else {3}))%4
+                    let head=point_passage(phase,g,exit,due)
+                    for j in 0i32..2+g%3 {
+                        let d=head+(if exit {1.84f64} else { -1.84})*j.to_f64()
+                        if d< -38.0 || d>38.0 {continue}
+                        let q=point_walk(arm,d)
+                        let h=point_walk(arm,d+0.8)
+                        let side=(if exit {0.67f64} else { -0.67})+(if j%2==0 { -0.38f64} else {0.38})
+                        let u=q.x+side*(h.y-q.y)-bus.u
+                        let v=q.y-side*(h.x-q.x)-bus.v
+                        let t=std.f64.clamp(u*bus.x+v*bus.y,-6.0,6.0)
+                        let x=u-t*bus.x
+                        let y=v-t*bus.y
+                        closest=std.f64.min(closest,x*x+y*y)
+                    }
+                }
+            }
+        }
+    }
+    assert closest>2.9*2.9 && closest<4.0*4.0
+    // Jan 16, 07:14. A pair coming from the north row waits at the
+    // car, then crosses after the coach. Same walk on a quiet minute.
+    let due=1800112440000i64
+    let visit=point_visit(vegas_date(due),0)
+    let age=26040000-22700-visit.arrive*1000-36600-point_pause(visit,50.4,false)
+    assert rtc117_wait(due-22700,age,false,50.4)==9000
+    assert rtc117_wait(due-22700+600000,age,false,50.4)==0
+}
+
+test "Route 117 front and rear doors serve the west curb even between events" {
+    assert rtc117_rider(-125000,true,0,0).alpha==0
+    assert rtc117_rider(-20000,true,0,0).alpha==256
+    assert rtc117_rider(-20000,true,1,0).alpha==0
+    assert rtc117_rider(-20000,true,2,256).alpha==256
+    assert rtc117_rider(-4000,false,0,256).alpha==0
+    assert rtc117_rider(11000,false,0,256).alpha==0
+    assert rtc117_rider(11000,false,2,256).alpha>0
+    assert rtc117_rider(13450,false,2,256).alpha==0
+    for i in 0i32..3 {
+        let before=rtc117_rider(-4000,true,i,256)
+        let door=rtc117_rider(-700+i*1630,true,i,256)
+        assert before.u<=185.4 && before.v<= -107.1 && before.alpha==256
+        assert door.u>189.4 && std.f64.abs(door.v+107.0)<0.10
+        assert rtc117_rider(4000,true,i,256).alpha==0
+        let back=rtc117_rider(-3600+i*1500,false,i,256)
+        let away=rtc117_rider(9700+i*1500,false,i,256)
+        assert back.u>189.4 && std.f64.abs(back.v+102.0)<0.10
+        assert away.u<184.0 && away.v> -89.0
+    }
+}
+
+test "Route 117 clips at all camera phases with exact foreground damage and a clear valet roof" {
+    let .Some(site)=point_model(0x176f9b437a4162c8u64) else {assert false;return}
+    assert !site.rtc117 && rtc117_stamp([])==0
+    assert !rtc117_visible(valley_pan(6428,3732)) && !rtc117_visible(Pan{})
+    assert point_visible(valley_pan(6428,3742)) && point_visible(valley_pan(6428,4736))
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let ref=Vec.filled(204*198,0u32)
+    let due=1798400880000i64
+    let flow=PointFlow{lot:0,deck:0,enter:0,leave:0,valet:0}
+    for dt in [-61800i64,-28100,-15700,0,23200,44500] {
+        let now=due+dt
+        let call=rtc117_call(now)
+        for j in 0i32..8 {
+            let p=if j==4 {valley_pan(5189,3883)} else if j==5 {valley_pan(5310,3748)}
+                else if j==6 {Pan{x:7749,y:5547,valley:true}}
+                else if j==7 {Pan{x:7718,y:5524,valley:true}}
+                else {valley_pan(6428+j%2,4736-j/2)}
+            let bits=0u64
+            for k in mut keys {k=1}
+            clear_damage(mut keys)
+            rtc117_activity(mut pix,mut keys,mut bits,site,p,flow,now,256,call,sky_bands(65536))
+            let hits=0i32
+            for i in 0u64..ref.len() {
+                let x=7676+i.to_i32()%204-p.x
+                let y=5396+i.to_i32()/204-p.y
+                if x<0 || x>=2560 || y<0 || y>=1664 {continue}
+                let k=(2560*y+x).to_u64()
+                if j==0 {ref[i]=pix[k]}
+                assert ref[i]==pix[k]
+                if pix[k]==0 {continue}
+                assert point_mask(site,x+p.x,y+p.y)==.Open
+                let col=x/5
+                let row=(y+1)/7
+                assert keys[(row*512+col).to_u64()]==0
+                assert (bits&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+                assert damaged(keys,(row/17*16+col/32).to_u64())
+                pix[k]=0
+                hits+=1
+            }
+            if j<4 {assert hits>15}
+        }
+    }
+    for color in pix {assert color==0}
+}

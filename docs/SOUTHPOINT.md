@@ -72,8 +72,8 @@ city motion clock and blend on release. Groups use separate crossing
 intervals around the driveway. Wet weather discourages exposed parking
 and raises curbside demand. Visitor counts, space choices, weather
 responses and dwell times are estimates. No live attendance or vehicle
-records enter the renderer. Road traffic beyond the private approaches
-is independent.
+records enter the renderer. The [Route 117 coach](RTC117.md) calls
+on the hotel drive and shares these crossings.
 
 ## Geometry and light
 
@@ -145,4 +145,4 @@ Local macOS results with Blood 0.0.22 and the December 26 survey follow.
   during a motion blend. These exclude window presentation and upload.
 
 Next steps include verifying later showroom listings, checking subsequent
-pool reopening notices and connecting the transit stops along the boulevard.
+pool reopening notices and extending the bus route along the boulevard.
