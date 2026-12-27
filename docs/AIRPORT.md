@@ -8,13 +8,34 @@ The extended map shows KLAS at its registered scale. **Amber tails** mark simula
 
 This is an illustrative desktop scene. It cannot establish current runway use, air traffic clearances or flight status.
 
+## Aircraft sizes in the offline fleet
+
+The four moving D-gate flights draw from eight [narrowbody sizes](../src/turnfleet.blood). Each booking keeps its length and span from the first approach sample through the last climb, even when the Pacific clock changes. The body, lamps and shadow use those dimensions. Speed, turn time and paint remain illustrative. The 57 independent parked visits keep their compact shape. [Reported aircraft](#scale-and-pavement) retain their separate type and category rules.
+
+The [Bureau of Transportation Statistics T-100 Segment table, all carriers](https://www.transtats.bts.gov/DL_SelectFields.aspx?QO_fu146_anzr=Nv4+Pn44vr45&gnoyr_VQ=FMG) provides monthly traffic by aircraft type. For Nevada, October 2025 through September 2026, select destination LAS, [scheduled passenger/cargo service F](https://www.transtats.bts.gov/Download_Lookup.asp?Y11x72=Y_fReiVPR_PYNff) and [passenger configuration 1](https://www.transtats.bts.gov/Download_Lookup.asp?Y11x72=Y_NVePeNSg_PbaSVT). Sum `DEPARTURES_PERFORMED` for each [type code](https://www.transtats.bts.gov/Download_Lookup.asp?Y11x72=Y_NVePeNSg_glcR). Each performed segment into LAS counts once. The selected families account for 168,287 of 184,706 arrivals in this sample, or 91.1%. These airport-wide totals do not specify individual gates or assignments.
+
+| Representative size | BTS codes | Length × span, m | Share within the eight groups |
+| --- | --- | ---: | ---: |
+| 737-700 | 612 | 33.60 × 35.80 | 18.77% |
+| A319 | 698, 719 | 33.84 × 35.80 | 3.21% |
+| A320 | 694, 722 | 37.57 × 35.80 | 7.20% |
+| 737-800 | 614 | 39.50 × 35.80 | 18.91% |
+| 737 MAX 8 | 838 | 39.50 × 35.90 | 24.08% |
+| 737-900 | 634, 888 | 42.10 × 35.80 | 6.38% |
+| 737 MAX 9 | 839 | 42.10 × 35.90 | 3.35% |
+| A321 | 699, 721 | 44.51 × 35.80 | 18.09% |
+
+Some type codes cover several variants. Dimensions use nominal examples from [Airbus and Boeing](#sources). The model normalizes each month separately and rounds cumulative shares to 0.01 percentage point. It samples each of 73 equal intervals once in a shuffled block of ten-minute slots. That block drifts across the day and four stand rotations. Skipped overnight bookings leave the other draws intact. No aircraft records, airline names or extra network queries are needed at runtime.
+
+Run `blood test --release --guard -k 'KLAS fleet'`. At camera (4803, 372) on the valley map compare the shorter 737 at `1782926417000` ms and the A321 at `1782938417000` ms. Both are modeled 26R touchdowns on July 1, 2026. Add 203,000 ms and use (4062, 593) to see the same aircraft docked at D41.
+
 ## Parallel arrivals
 
 The airport’s [Q3 2026 runway chart, page 14](https://assets.ctfassets.net/2pnrhs9eukyp/72fAkrHm4REz16qkpQOEcw/3a03c79e2e2f6e439b62a7c9b0c83357/2026_3rd_Quarter_Noise_Complaint_and_Land_Use_Review_Report.pdf#page=14) groups 26L and 26R together. The pair handled 78%, 81% and 82% of arrivals over 75,000 pounds in July, August and September. The [FAA overview](https://www.fly.faa.gov/ois/static/html/Information/west/zla/las/las_tm.htm) describes 26L arrivals and 26R departures among several configurations. The public totals do not tell us how to split arrivals between the two.
 
 All arrivals on the shorter map approach from the east. In a full 40-minute cycle the D41 arrival uses 26R and the other three use 26L. The valley map also uses this arrangement during westbound departure periods, with some flights arriving from the north as described below. That choice preserves the original flight and shows the longer trip from the southern runway. Weather and live reports never select or redirect an offline route.
 
-The [26L path](../src/parallelarrival.blood) follows the curved A5 exit. The aircraft stops for ten seconds with its nose about 14 m short of the mapped holding position. It crosses the empty 26R pavement and joins the D-gate path 58 seconds later than a 26R arrival. The extra taxi time comes out of the stay at the stand. Service lasts 22 minutes 48 seconds to 24 minutes. Each aircraft keeps its original pushback time.
+The [26L path](../src/parallelarrival.blood) follows the curved A5 exit. The aircraft stops for ten seconds with its nose roughly 12–17 m short of the mapped holding position. It crosses the empty 26R pavement and joins the D-gate path 58 seconds later than a 26R arrival. The extra taxi time comes out of the stay at the stand. Service lasts 22 minutes 48 seconds to 24 minutes. Each aircraft keeps its original pushback time.
 
 ## Arrivals from the south
 
@@ -33,7 +54,7 @@ The [runway model](../src/runwayuse.blood) uses the separate [daylight and civil
 
 The [southern path](../src/southflight.blood) extends the surveyed runway axis. As a check, the county’s [Figure 3, October 27–28, 2022](https://assets.ctfassets.net/2pnrhs9eukyp/30DD6ZnoDyKXBEwyMrQdbF/1195317251f185e5c34e06b633a02e44/Figure_3.pdf) had 1,179 arrival lines. Of those, 165 passed within 45 horizontal map samples of that axis at ground rows 1,270 and 1,316. All 165 extended to the southern edge. Across 62 evenly spaced rows from 1,270 to 3,199, the group’s median offset varied by at most 1.4 samples from its value near the threshold. The offset itself was roughly nine samples, so this comparison checks the shape of the approach only.
 
-The jet crosses the [586 ft displaced threshold](https://www.airnav.com/airport/KLAS) airborne. It rolls onto M, stops with its nose about 17 m short of the mapped hold, crosses the empty 01R pavement and follows D, G and C to C5. The survey geometry comes from © OpenStreetMap contributors under [ODbL 1.0](https://www.openstreetmap.org/copyright). The illustrated route reaches the shared gate path 221 seconds later than a 26R arrival. The jet spends 20 minutes 5 seconds to 20 minutes 29 seconds at the stand, keeping the original gate and pushback time.
+The jet crosses the [586 ft displaced threshold](https://www.airnav.com/airport/KLAS) airborne. It rolls onto M, stops with its nose roughly 14–19.5 m short of the mapped hold, crosses the empty 01R pavement and follows D, G and C to C5. The survey geometry comes from © OpenStreetMap contributors under [ODbL 1.0](https://www.openstreetmap.org/copyright). The illustrated route reaches the shared gate path 221 seconds later than a 26R arrival. The jet spends 20 minutes 5 seconds to 20 minutes 29 seconds at the stand, keeping the original gate and pushback time.
 
 Run `blood test --release --guard -k 'KLAS 01L'` and the mixed test under `-k 'KLAS 01R'`. These offline camera offsets follow one flight on December 27, 2026. Add 36,000,000 ms to repeat the same modeled route at night.
 
@@ -57,7 +78,7 @@ The model samples the [daylight or civil-night share](#overnight-activity) at th
 
 Clark County’s [Figure 1, December 25–27, 2022](https://assets.ctfassets.net/2pnrhs9eukyp/5HUOEN2b2STqkWCTrTbKc0/1f435086dde426feb408331f5abe1ab2/Figure_1.pdf) shows the historical bend. The fit uses a common perimeter to align this map with the georeferenced [Figure 3](#northbound-climb). At both ground rows 544 and 640, 68 lines passed within 35 horizontal map samples of the 19R axis. Of these, 52 entered from east of column 1800 at the northern edge. Their median crossed the runway area about seven samples to the right of the mapped axis. After removing that constant offset, the modeled path was within 2.5 samples of the median across 148 rows spaced 16 samples apart from −1664 to 688. This measures the shape of one group on a three-day planning map. The simulation supplies speed, altitude and timing.
 
-The jet flies over the [783 ft displaced threshold](https://www.airnav.com/airport/KLAS), touches down about 340 m beyond it and rolls onto [Y](https://www.openstreetmap.org/way/183146309). It waits nine seconds with about 15 m between its nose and the surveyed marking, crosses 19L and follows [B](https://www.openstreetmap.org/way/183141449) to the original C5 turn. Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0. The longer taxi leaves 21 minutes 11 seconds to 21 minutes 35 seconds at the same stand.
+The jet flies over the [783 ft displaced threshold](https://www.airnav.com/airport/KLAS), touches down about 340 m beyond it and rolls onto [Y](https://www.openstreetmap.org/way/183146309). It waits nine seconds with roughly 12–18 m between its nose and the surveyed marking, crosses 19L and follows [B](https://www.openstreetmap.org/way/183141449) to the original C5 turn. Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0. The longer taxi leaves 21 minutes 11 seconds to 21 minutes 35 seconds at the same stand.
 
 Run `blood test --release --guard -k 'KLAS 19R'` and the mixed test under `-k 'KLAS 01R'`. Use these offline camera offsets on July 5, 2026. Subtract 230,400,000 ms for the same approach at night on July 2.
 
@@ -202,7 +223,7 @@ The [reader](../src/taxisurvey.blood) selects runway holds and explicitly green 
 
 For the December 26, 2026 extract, the builder classified 346 of 376 OpenStreetMap ways as full-width and 30 as narrow. After grouping nearby symbols and excluding crossings, the bake retained 60 runway holds, 59 green center lights and six yellow ones. These are counts of visible symbols in a partial survey. They do not indicate runway status or clearance. Never use this scene for navigation.
 
-Westbound departures on taxiway C brake before the turn onto 26R. The modeled jet waits nine seconds with its nose about 13 m behind the hold marking. Its position lights and beacon remain active as the forward taxi light fades. [FAA AIM 4-3-24](https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap4_section_3.html) informs this visual distinction. Timing and clearance are illustrative. The hold applies only to simulated flights.
+Westbound departures on taxiway C brake before the turn onto 26R. The modeled jet waits nine seconds with its nose roughly 10–15 m behind the hold marking. Its position lights and beacon remain active as the forward taxi light fades. [FAA AIM 4-3-24](https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap4_section_3.html) informs this visual distinction. Timing and clearance are illustrative. The hold applies only to simulated flights.
 
 ## Sources
 
@@ -262,11 +283,13 @@ Run `blood test --release -k 'KLAS 01R'` for the alternate departures and the mi
 
 ## Progress and next steps
 
+For the eight-size fleet, all 34,371 turns in the UTC 2026 replay kept their original bookings. The largest difference from a monthly type share was 0.81 percentage points. Each annual share was within 0.34 points. A local Apple silicon check matched 1,944 held frames against fresh redraws, including 540 clock blends and 316 frames with visible synthetic reports. In a separate size-only comparison, 32 of 36 standard views stayed identical. Every changed pixel in the other four fell within the aircraft’s projected text cells or fine detail and shadow masks. One next step is to measure the outlines of the smaller regional types omitted here.
+
 The taxiway bake preserved all 57 surveyed stand positions, both I-15 routes and every original plate sample in the December 26 extract. Between 2,002 and 2,094 seconds, the revised departure path stayed within one meter of the mapped C centerline at all 9,201 samples. This measures model fit to the extract. The [hold tests](../src/holdtests.blood) also check other simulated turns, wing clearance and the separation of reports from modeled aircraft.
 
 The 26L path stayed within 0.82 m of the mapped centerlines in 11,601 samples from touchdown through the A5 merge. The [crossing test](../src/paralleltests.blood) checks both expanded runway footprints together every tenth of a second, including the cycle boundary. All three simulated crossings cleared, with more than 90 seconds between different aircraft using the pavements. For slots starting in UTC year 2026 the model put 12,356 of 68,742 touchdowns and liftoffs in civil night (17.97%). Each month's simulated share of northbound departures was within two percentage points of the corresponding historical share.
 
-From tug release through liftoff, all 166,104 samples of the four northbound trips were within 0.95 m of the December 26 survey lines. The [mixed test](../src/northflighttests.blood) examines both departure choices for every slot against all four runway footprints. Changing the departure pattern or skipping overnight turns still leaves more than 90 seconds between different aircraft using those footprints. The two modeled stops leave about 13 m and 15.5 m between the nose and the surveyed markings.
+From tug release through liftoff, all 166,104 samples of the four northbound trips were within 0.95 m of the December 26 survey lines. The [mixed test](../src/northflighttests.blood) examines both departure choices for every slot against all four runway footprints. Changing the departure pattern or skipping overnight turns still leaves more than 90 seconds between different aircraft using those footprints. The two modeled stops leave roughly 10–16 m and 13–18 m between the nose and the surveyed markings, depending on aircraft length.
 
 The 01L trajectory stayed within 0.95 m of the mapped lines from touchdown to C5 when sampled every 2.5 ms. The mixed test checked all four approaches with both departures across a full cycle at 100 ms intervals. Different aircraft used the expanded runway footprints at least 119.7 seconds apart. Of 34,371 simulated bookings starting in UTC year 2026, 5,001 used 01L. Each month was within 1.4 percentage points of the historical pair share. On Apple silicon, 1,512 cached frames matched fresh redraws, including 420 motion blends, 292 frames with synthetic reports and two with a detached shadow at the edge.
 
