@@ -4,6 +4,8 @@ Use Blood 0.0.22 in release mode and identical local inputs for both hosts. Clos
 
 For fixed-size AppKit tests of the same scene with and without the private surface pool, see [Mac frame delivery](UPLOAD.md). The measurements include separate draw and upload CPU times, transfer volume and submission gaps.
 
+See [Projecting a moving camera](TRAVEL.md) for the four-lane projection measurements across all 15 stops and 3,600 travel frames.
+
 ## CPU work
 
 Run the checks in the prepared image directory. Both diagnostics use fixed Pacific instants, an empty timetable, no network and no history writer. They warm up for 30 frames per case and measure 120 more. Each step advances the clock at 60 Hz regardless of how quickly the machine renders.
