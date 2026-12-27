@@ -1,0 +1,56 @@
+namespace projector
+
+// South cache v1 stores day RGB only. Reserve 2,064 high bytes starting
+// at day sample 8,192. This deliberately leaves I-15's first 5,644 alone.
+// The cache CRC covers this optional metadata, including its version and
+// source timestamp. Never interpret unverified bytes as a usable stand.
+const GATE_BASE:u64=8192
+const GATE_LIMIT:u64=8192+16*129
+fn gate_put(mut day:[u32],i:u64,word:u32) {
+    for j in 0u64..4 {
+        let k=GATE_BASE+4*i+j
+        day[k]=(day[k]&0xffffff)|(((word>>(8*j).to_u32())&255)<<24)
+    }
+}
+fn gate_get(raw:[u8],i:u64)->u32 {
+    let v=0u32
+    for j in 0u64..4 {
+        v=v|(raw[35+4*(GATE_BASE+4*i+j)].to_u32()<<(8*j).to_u32())
+    }
+    v
+}
+fn gate_pack(mut light:[u32],gates:GateMap,stamp:i64) {
+    if light.len()<GATE_LIMIT || gates.size==0 || gates.size>gates.stands.len() {return}
+    for i in 0u64..gates.size {
+        let g=gates.stands[i]
+        if !gate_valid(g) {return}
+        let j=4+4*i
+        let e=std.f64.round(32768.0+32760.0*g.east).to_u32()
+        let n=std.f64.round(32768.0+32760.0*g.north).to_u32()
+        gate_put(mut light,j,g.key.to_u32())
+        gate_put(mut light,j+1,std.f64.round(g.at.x*128.0).to_u32())
+        gate_put(mut light,j+2,std.f64.round(g.at.y*128.0).to_u32())
+        gate_put(mut light,j+3,(n<<16)|e)
+    }
+    gate_put(mut light,0,0x01455447)
+    gate_put(mut light,1,(stamp.to_u64()&0xffffffff).to_u32())
+    gate_put(mut light,2,(stamp.to_u64()>>32).to_u32())
+    gate_put(mut light,3,gates.size.to_u32())
+}
+fn gate_load(mut gates:GateMap,raw:[u8]) {
+    gates.size=0
+    if raw.len()<32+4*GATE_LIMIT || gate_get(raw,0)!=0x01455447 {return}
+    if gate_get(raw,1)!=std.bytes.load_u32_le(raw,16) || gate_get(raw,2)!=std.bytes.load_u32_le(raw,20) {return}
+    let n=gate_get(raw,3).to_u64()
+    if n>gates.stands.len() {return}
+    for i in 0u64..n {
+        let j=4+4*i
+        let u=gate_get(raw,j+3)
+        let p=MapPin{x:gate_get(raw,j+1).to_f64()/128.0,y:gate_get(raw,j+2).to_f64()/128.0}
+        let g=GateStand{at:p,key:gate_get(raw,j).to_i32(),east:((u&65535).to_f64()-32768.0)/32760.0,
+            north:((u>>16).to_f64()-32768.0)/32760.0}
+        if !gate_valid(g) || !gate_space(g,gates) {gates.size=0;return}
+        gates.stands[i]=g
+        gates.size+=1
+    }
+}

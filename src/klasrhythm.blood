@@ -1,0 +1,49 @@
+namespace projector
+
+// Pacific wall time. Interpolate between hourly knots, including 23→00.
+// A flat 01–03 interval keeps both Pacific clock transitions continuous.
+priv fn klas_weight(t:VegasTime,knots:[i32])->i32 {
+    let h=t.hour.to_u64()
+    let s=t.minute*60+t.second
+    (knots[h]*(3600-s)+knots[(h+1)%24]*s+1800)/3600
+}
+
+// A local scheduling weight for fictional movements. LAS noise reports
+// Q3 2026 p.11 and Q4 2025 p.10 suggest roughly 18% of large-carrier
+// movements occur at night. Only the broad balance is data-informed.
+// The hour-by-hour shape is illustrative. Apply once at booking time.
+// https://www.harryreidairport.com/business/planning/noise-reports
+fn klas_activity(t:VegasTime)->i32 {
+    klas_weight(t,[32i32,16,16,16,20,40,85,188,215,236,249,241,
+        232,229,232,245,256,246,206,145,111,82,55,41])
+}
+
+// Independent idle-stand target, in occupied minutes per 256 eligible
+// minutes. Parked aircraft may remain overnight without generating trips.
+// No measured gate allocation or live occupancy is implied.
+fn klas_occupancy(t:VegasTime)->i32 {
+    klas_weight(t,[164i32,168,168,168,168,162,144,126,118,122,128,134,
+        136,140,138,139,144,148,147,148,150,153,157,160])
+}
+
+test "KLAS keeps overnight parking separate from movement and preserves Pacific clock edges" {
+    let total=0i32
+    for h in 0i32..24 {
+        let t=VegasTime{hour:h}
+        let before=VegasTime{hour:(h+23)%24,minute:59,second:59}
+        assert klas_activity(before)==klas_activity(t)
+        assert klas_occupancy(before)==klas_occupancy(t)
+        assert klas_activity(t)>0 && klas_activity(t)<=256
+        assert klas_occupancy(t)>=118 && klas_occupancy(t)<=168
+        total+=klas_activity(t)
+    }
+    assert total==3434
+    for ms in [1772964000000i64,1793523600000] {
+        let a=vegas_date(ms-1)
+        let b=vegas_date(ms)
+        assert klas_activity(a)==16 && klas_activity(b)==16
+        assert klas_occupancy(a)==168 && klas_occupancy(b)==168
+    }
+    assert klas_activity(VegasTime{hour:16})==256
+    assert klas_occupancy(VegasTime{hour:8})==118
+}

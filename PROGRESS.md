@@ -75,3 +75,7 @@ The integrated build passed 354 Linux and 341 portable tests. Both fixed artwork
 ### Runways and aircraft size
 
 Two independent map builds matched byte for byte with all four runway axes recognized. The aircraft tests include late metadata, both directions of the slow ground transition, moving shadows, wing clipping and redraws at 36 headings. The combined build passed 363 Linux tests, 350 portable tests and the eight-view tour. Four AppKit network tests are specific to macOS.
+
+### Surveyed stands and approach lights
+
+The December 26 Nevada extract produced 51,442 ways, 389,504 point references and 57 accepted aircraft positions. Two preparations matched. A week of five-minute samples averaged 32.77 simulated parked aircraft and 3.94 active carts. A nearby reported plane suppresses its parked counterpart. The sparse airport renderer matched a full redraw through arrivals, departures and approach pulses at odd camera offsets. The current build passed 375 Linux and 362 portable tests.

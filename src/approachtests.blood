@@ -1,0 +1,92 @@
+namespace projector
+
+test "KLAS flashers sweep inward every half second on only the two MALSF ends" {
+    for id in [1i32,2] {
+        for j in 0i32..3 {
+            let ms=(50*(j+1)).to_i64()+if id==1 {250i64} else {0}
+            let top=malsf_level(id,j,ms,0)
+            assert top>0 && top<=88
+            assert malsf_level(id,j,ms+500,0)==top
+            assert malsf_level(id,j,ms-500,0)==top
+            assert malsf_level(id,j,ms+86400000,0)==top
+            assert malsf_level(id,j,ms-50,0)==0 && malsf_level(id,j,ms+50,0)==0
+            assert malsf_level(id,j,ms-17,0)<top && malsf_level(id,j,ms+17,0)>0
+            assert malsf_level(id,j,ms,104)==top/2 && malsf_level(id,j,ms,256)==0
+        }
+    }
+    for t in 0i64..500 {
+        let lit=0i32
+        for j in 0i32..4 {
+            assert malsf_level(0,j,t,0)==0 && malsf_level(3,j,t,0)==0
+            for id in [1i32,2] {
+                if malsf_level(id,j,t,0)>0 {assert j<3;lit+=1}
+            }
+        }
+        assert lit<=2
+        if t<6 || t>=445 {assert lit==0}
+    }
+}
+
+test "KLAS pulses match the six baked lamp centers in inward order and leave steady bars alone" {
+    let view=Vec.filled(1280*832,0u32)
+    let none=Vec.filled(0,0u64)
+    // Screen samples at (3000,1408) and (4154,0), including displaced 01L.
+    let x=[578u64,570,563,1248,1231,1214]
+    let y=[675u64,659,644,525,536,548]
+    for i in 0u64..6 {
+        let pan=if i<3 {south_pan(3000,1408)} else {south_pan(4154,0)}
+        let at=y[i]*1280+x[i]
+        let t=[50i64,100,150,300,350,400][i]
+        assert view[at]==0
+        approach_lights(mut view,pan,t,0,mut none)
+        assert view[at]>view[at+1] && view[at+1]>0 && view[at+3]==0
+    }
+    // 26R has MALS with no flash. A single row of lights on a runway
+    // or a brightened side bar would also exceed this footprint.
+    assert view[465*1280+1167]==0
+    let total=0i32
+    for c in view {if c!=0 {total+=1}}
+    assert total==3*21+3*13
+}
+
+test "Half sample pans keep exact 20 sample groups across seams and clipped corners" {
+    let view=Vec.filled(1280*832,0u32)
+    let clean=Vec.filled(CROP_SIZE,0u32)
+    let rows=[0u64;238]
+    let marks=[0u64;832]
+    marks[675]=1
+    let pan=south_pan(2997,1407)
+    approach_lights(mut view,pan,50,0,mut marks)
+    let c=view[675*1280+579]
+    assert c>0 && c==view[676*1280+580]
+    assert marks[675]==(1u64|(1u64<<28)|(1u64<<29))
+    // The far lens is clipped at the upper right. Even the outermost
+    // camera group must survive the u64 shift.
+    approach_lights(mut view,south_pan(4092,1051),300,0,mut marks)
+    assert view[1279]!=0 && marks[0]==(1u64<<63)
+    for y in 0u64..832 {
+        let bits=if y==675 {1u64} else {0}
+        for x in 0u64..1280 {
+            if view[y*1280+x]!=0 {bits=bits|(1u64<<(x/20))}
+        }
+        assert bits==marks[y]
+    }
+    clear_district(mut view,clean,marks,mut rows,pan)
+    for c in view {assert c==0}
+}
+
+test "Daytime, saturated white, off camera and idle phases leave the cache clean" {
+    let view=Vec.filled(1280*832,0u32)
+    let marks=[0u64;832]
+    let pan=south_pan(3000,1408)
+    approach_lights(mut view,pan,50,256,mut marks)
+    approach_lights(mut view,pan,0,0,mut marks)
+    approach_lights(mut view,pan,300,0,mut marks)
+    approach_lights(mut view,south_pan(0,0),50,0,mut marks)
+    for c in view {assert c==0}
+    for y in 672u64..679 {
+        for x in 575u64..582 {view[y*1280+x]=0xffffff}
+    }
+    approach_lights(mut view,pan,50,0,mut marks)
+    for row in marks {assert row==0}
+}

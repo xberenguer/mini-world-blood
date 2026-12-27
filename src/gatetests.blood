@@ -1,0 +1,153 @@
+namespace projector
+
+// Synthetic geometry only. This fixture has no relationship to the
+// actual passenger bridges or their identifiers.
+fn sample_gate()->GateStand {
+    let p=MapPin{x:1730.25,y:328.75}
+    let d=gate_pixels(60.0,0.0)
+    let a=MapPin{x:p.x-d.x,y:p.y-d.y}
+    gate_fit([a,p],[p],173)
+}
+
+test "Gate axes use the projection in metres and choose the actual bridge end" {
+    let m=strip_xy(36.10,-115.17)
+    let q=strip_xy(36.10+17.0/111000.0,-115.17+31.0/90000.0)
+    let delta=gate_metres(q,m)
+    assert std.f64.abs(delta.x-31.0)<0.001 && std.f64.abs(delta.y-17.0)<0.001
+    let g=sample_gate()
+    assert gate_valid(g) && g.east==1.0 && g.north==0.0
+    let nose=gate_at(g,-18.5)
+    assert std.f64.abs(nose.x-1730.25)<0.005 && std.f64.abs(nose.y-328.75)<0.005
+    let end=gate_at(g,9.0)
+    assert !gate_separate(g.at,end,gate_at(g,48.0),gate_at(g,57.0))
+    assert gate_separate(g.at,end,gate_at(g,52.0),gate_at(g,61.0))
+    assert !gate_valid(gate_fit([m,q],[],34))
+    let bad=g
+    bad.at.x=1390.0
+    assert !gate_valid(bad)
+    let way=MapWay{}
+    map_tag(mut way,"aeroway","parking_position")
+    assert way.kind==.Stand
+}
+
+test "Private gate cache preserves RGB and I-15 bytes and rejects mismatched stamps and corrupt vectors" {
+    let map=GateMap{}
+    map.size=1
+    map.stands[0]=sample_gate()
+    let packed=Vec.filled(GATE_LIMIT,0x3215aaf1u32)
+    gate_pack(mut packed,map,1789000000)
+    let bytes=Vec.with_capacity<u8>(32+4*GATE_LIMIT)
+    for i in 0i32..8 {bytes.push_u32_le(if i==4 {1789000000u32} else {0})}
+    for j in 0u64..packed.len() {
+        if j<GATE_BASE {assert packed[j]==0x3215aaf1}
+        assert packed[j]&0xffffff==0x15aaf1
+        bytes.push_u32_le(packed[j])
+    }
+    let restored=GateMap{}
+    gate_load(mut restored,bytes)
+    assert restored.size==1 && restored.stands[0].key==173
+    assert restored.stands[0].at.x==map.stands[0].at.x && restored.stands[0].east==1.0
+    let saved=bytes[16]
+    bytes[16]=saved^1
+    gate_load(mut restored,bytes)
+    assert restored.size==0
+    bytes[16]=saved
+    bytes[35+4*(GATE_BASE+31)]=0
+    gate_load(mut restored,bytes)
+    assert restored.size==0
+    gate_load(mut restored,bytes[..128])
+    assert restored.size==0
+}
+
+test "Gate overnight stays follow both Pacific clock changes without replacing the aircraft" {
+    for stamp in [1772964000000i64,1793523600000] {
+        let a=gate_bank(stamp-1)
+        let b=gate_bank(stamp)
+        assert a.night && b.night && a.start==b.start && a.span==b.span
+        assert b.span==(if stamp==1772964000000 {18000000i64} else {25200000})
+        let prev=gate_bank(a.start-1)
+        let n=0i32
+        for id in 1i32..=100 {
+            let first=gate_visit(id,stamp-1,a,prev)
+            let next=gate_visit(id,stamp,b,prev)
+            if first.power==0 {continue}
+            assert first.code==next.code && next.age==first.age+1
+            assert first.back==0.0 && next.back==0.0
+            assert std.i32.abs(gate_cart(next).1-gate_cart(first).1)<=1
+            n+=1
+        }
+        assert n>0 && n<100
+    }
+}
+
+test "Gate visits reverse smoothly at the terminal and reconstruct from one slot" {
+    let b=GateBank{start:1798315200000,span:5400000,demand:244,occupancy:144}
+    let count=0i32
+    for i in 1i32..=100 {
+        let now=b.start+gate_delay(i)+500000
+        let mid=gate_visit(i,now,b,b)
+        if mid.power==0 {continue}
+        let begin=now-mid.age
+        let end=begin+mid.span
+        assert gate_visit(i,begin,b,b).power==0 && gate_visit(i,end,b,b).power==0
+        assert mid.power==256 && mid.back==0.0 && end<b.start+b.span+gate_delay(i)
+        let last=9.0f64
+        let after=9.0f64
+        for s in 1i64..=40 {
+            let a=gate_visit(i,begin+1000*s,b,b)
+            let z=gate_visit(i,end-1000*s,b,b)
+            assert a.code==mid.code && z.code==mid.code
+            assert a.back<=last && last-a.back<0.9 && z.back<=after && after-z.back<0.9
+            after=z.back
+            last=a.back
+        }
+        let cart=gate_visit(i,begin+185000,b,b)
+        assert gate_cart(cart).1>0
+        count+=1
+    }
+    assert count>65
+}
+
+test "Gate ink marks every changed group on odd pans and fades before a reported wing arrives" {
+    let g=sample_gate()
+    let v=GateVisit{code:804,age:170000,span:2900000,power:256}
+    assert gate_weight(g.at,[g.at])==0
+    assert gate_weight(g.at,[gate_at(g,59.0)])==0
+    let mix=gate_weight(g.at,[gate_at(g,72.0)])
+    assert mix>0 && mix<256 && gate_weight(g.at,[gate_at(g,85.0)])==256
+    let out=Vec.filled(1280*832,0u32)
+    let marks=[0u64;832]
+    for x in [-0.75f64,219.5,1279.75] {
+        for y in [-0.5f64,128.5,831.5] {
+            gate_marks(mut marks,x,y)
+            gate_jet(mut out,g,v,x,y,0)
+        }
+    }
+    let touched=0i32
+    for y in 0u64..832 {
+        for x in 0u64..1280 {
+            if out[1280*y+x]==0 {continue}
+            assert marks[y]&(1u64<<(x/20))!=0
+            touched+=1
+        }
+    }
+    assert touched>40 && marks[0]&1!=0 && marks[831]>>63==1
+}
+
+
+test "Overnight service calls are brief and never shift an aircraft" {
+    let v=GateVisit{code:393929,span:21000000,power:256}
+    let active=false
+    let calls=0i32
+    let seconds=0i32
+    for tick in 1200i64..19800 {
+        v.age=tick*1000
+        let seen=gate_cart(v).1>0
+        if seen {
+            seconds+=1
+            if !active {calls+=1}
+        }
+        active=seen
+    }
+    assert calls==3 && seconds>=390 && seconds<=640 && v.back==0.0
+}

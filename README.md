@@ -33,7 +33,7 @@ Open `proof.ppm` to check a frame without starting a window or desktop layer. Ke
 
 For the southern resorts, Allegiant Stadium and airport, follow [the optional map instructions](MAP.md). The extra coverage is drawn locally from OpenStreetMap data. Both platforms can pan in two dimensions when it is present. The [airport model](docs/AIRPORT.md) follows aircraft through landing, taxi, parking and takeoff.
 
-Run `./projector --city-weather` on either platform to add [live observations](DATA.md#live-inputs) to the city. Flight data from [adsb.fi](https://adsb.fi/) is for personal, noncommercial use. In the airport view, **cyan tails** identify reported aircraft. **Amber tails** identify simulated ones in offline mode or time previews. Live mode leaves gaps when reports are missing.
+Run `./projector --city-weather` on either platform to add [live observations](DATA.md#live-inputs) to the city. Flight data from [adsb.fi](https://adsb.fi/) is for personal, noncommercial use. In the airport view, **cyan tails** identify reported aircraft. **Amber tails** identify simulated aircraft. Parked aircraft and service carts follow a model even when reports are on. A nearby report takes priority. Only the offline city and time previews use the simulated runway traffic.
 
 ### macOS
 
