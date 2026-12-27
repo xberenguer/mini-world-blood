@@ -68,6 +68,8 @@ The [stadium calendar](docs/LANDMARKS.md) changes the roof lighting, crowds and 
 
 ## Build
 
+The final frame is a 512 × 238 character grid. Everything shares one printable 5 × 7 ASCII font, including the airport trains, planes, pedestrians and fountain jets. Motion is sampled between cells, then resolved to a character, ink and background for each affected cell. The top and bottom rows lose one scanline each to fit 2560 × 1664.
+
 Use Blood 0.0.22. Both targets use the same simulation, clock, projection and ASCII renderer. See [package.blood](package.blood) for the native links.
 
 - On Apple silicon, install the Xcode Command Line Tools. Blood calls AppKit, Core Graphics, Image I/O and Core Animation directly.
@@ -119,6 +121,7 @@ Both platforms run at real speed. A held key accelerates through the previous 24
 
 Run `python3 tools/vegas_check.py` with Blood on your path to test the shared renderer offline. It exercises 56 moving frames and two fixed scenes without a display or artwork.
 
+- Run `./projector --ascii-check` with the registered city and prepared valley, including the airport people mover, to verify each character in the finished frames.
 - On either system, run `./projector --show-proof` and `./projector --nye-proof` separately. Each overwrites `proof.ppm`. Compare it before the next run. For a direct comparison, use identical `strip.png` and `margins.png` on both systems and omit `deuce.json`. Native JPEG decoding and resampling can produce different input pixels.
 - On macOS, run `./projector --window-check` twice to exercise startup, animation, three resizes and clean exit. Each run requires 96 updates, changing frame pixels and at least four distinct backing sizes.
 - With the extended map, run `./projector --event-check` for a Rio arrival, after-midnight lounge departure, pregame rush, postgame exit and quiet evening. Inspect the five local `event-*.ppm` files and six `stadium-*.ppm` frames covering game day, a concert and a quiet evening.

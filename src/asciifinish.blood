@@ -1,0 +1,174 @@
+namespace projector
+
+// No detail gets a separate pixel layer on the display. Fine strokes
+// are coverage samples for a final printable cell, including the first
+// and last partial rows. A zero key still forces the clean city back
+// under moving subjects on the next frame.
+@inline
+priv fn letter_mean(total:u64,count:u64)->u32 {
+    let half=count/2
+    let b=((total&65535)+half)/count
+    let r=(((total>>16)&65535)+half)/count
+    let g=(((total>>32)&65535)+half)/count
+    ((r<<16)|(g<<8)|b).to_u32()
+}
+
+// Choose the glyph whose ink best separates the two fields. Compare
+// squared correlation by cross multiplication. Testing the sign gives
+// light-on-dark and dark-on-light at the cost of one font search.
+priv fn letter_fit(mask:u64,n:i32,shapes:[u64],skip:u64)->(u64,bool) {
+    let bits=(1u64<<n.to_u64())-1
+    let area=coverage(mask)
+    let best=0u64
+    let reverse=false
+    let score= -1i32
+    let spread=1i32
+    for i in 0u64..shapes.len() {
+        let q=(shapes[i]>>skip)&bits
+        if q==mask {return (q,false)}
+        if (bits^q)==mask {return (q,true)}
+        let b=coverage(q)
+        let var=b*(n-b)
+        if var==0 {continue}
+        let gain=n*coverage(mask&q)-area*b
+        let rank=gain*gain
+        if rank*spread<=score*var {continue}
+        score=rank
+        spread=var
+        best=q
+        reverse=gain<0
+    }
+    (best,reverse)
+}
+
+priv fn letter_finish(mut out:[u32],x:u64,y:u64,shapes:[u64]) {
+    let start=std.num.max(0,y.to_i32()*7-1).to_u64()*2560+x*5
+    let rows=if y==0 || y==237 {6i32} else {7}
+    let n=rows*5
+    let skip=if y==0 {5u64} else {0}
+    let pixels=[0u32;35]
+    let r0=255u32
+    let g0=255u32
+    let b0=255u32
+    let r1=0u32
+    let g1=0u32
+    let b1=0u32
+    let total=0u64
+    for j in 0u64..rows.to_u64() {
+        let at=start+j*2560
+        for k in 0u64..5 {
+            let c=out[at+k]&0xffffff
+            pixels[j*5+k]=c
+            let r=c>>16
+            let g=(c>>8)&255
+            let b=c&255
+            r0=std.num.min(r0,r)
+            g0=std.num.min(g0,g)
+            b0=std.num.min(b0,b)
+            r1=std.num.max(r1,r)
+            g1=std.num.max(g1,g)
+            b1=std.num.max(b1,b)
+            total+=wide(c)
+        }
+    }
+    if r0==r1 && g0==g1 && b0==b1 {return}
+    let shift=8u32
+    let mid=g1+g0
+    if r1-r0>g1-g0 {shift=16;mid=r1+r0}
+    if b1-b0>std.num.max(r1-r0,g1-g0) {shift=0;mid=b1+b0}
+    let mask=0u64
+    let high=0u64
+    for i in 0u64..n.to_u64() {
+        let c=pixels[i]
+        if 2*((c>>shift)&255)<=mid {continue}
+        high+=wide(c)
+        mask=mask|(1u64<<i)
+    }
+    let count=coverage(mask).to_u64()
+    let a=letter_mean(high,count)
+    let b=letter_mean(total-high,n.to_u64()-count)
+    let result=letter_fit(mask,n,shapes,skip)
+    if result.1 {ink_cell(mut out,start,rows,result.0,b,a)}
+    else {ink_cell(mut out,start,rows,result.0,a,b)}
+}
+
+fn ascii_finish(mut out:[u32],keys:[u64]) {
+    let shapes=[0u64;95]
+    for i in 0u64..95 {shapes[i]=glyph(32+i.to_i32())}
+    let rows=[0u64;238]
+    foreground_rows(mut rows,keys)
+    for y in 0u64..238 {
+        let changed=rows[y]
+        if keys.len()==patch_cells() {changed=changed&keys[patch_rows()+y]}
+        while changed!=0 {
+            let x=std.u64.trailing_zeros(changed)*8
+            changed=changed&(changed-1)
+            for col in x..x+8 {
+                if keys[y*512+col]==0 {letter_finish(mut out,col,y,shapes)}
+            }
+        }
+    }
+}
+
+// Check actual presentation data rather than the source characters.
+// A valid cell is a single printable 5x7 glyph and at most two colors.
+// A uniform rectangle represents a space with that background.
+fn ascii_frame(pix:[u32])->bool {
+    if pix.len()!=2560*1664 {return false}
+    let font=[0u64;95]
+    for i in 0u64..95 {font[i]=glyph(i.to_i32()+32)}
+    for row in 0u64..238 {
+        let rows=if row==0 || row==237 {6u64} else {7}
+        let start=std.num.max(0,row.to_i32()*7-1).to_u64()*2560
+        let skip=if row==0 {5u64} else {0}
+        let bits=(1u64<<(rows*5))-1
+        for col in 0u64..512 {
+            let top=start+col*5
+            let a=pix[top]&0xffffff
+            let b=a
+            let mask=0u64
+            for j in 0u64..rows {
+                let at=top+j*2560
+                for k in 0u64..5 {
+                    let c=pix[at+k]&0xffffff
+                    if c==a {continue}
+                    if b!=a && c!=b {return false}
+                    b=c
+                    mask=mask|(1u64<<(5*j+k))
+                }
+            }
+            if mask==0 {continue}
+            let found=false
+            for shape in font {
+                let ink=(shape>>skip)&bits
+                if mask==ink || mask==(ink^bits) {found=true;break}
+            }
+            if !found {return false}
+        }
+    }
+    true
+}
+
+test "ASCII finish is lossless on printable cells at all three row heights" {
+    let pixels=Vec.filled(2560*1664,0x11032cu32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    clear_damage(mut keys)
+    for i in 0i32..95 {
+        for row in [0i32,114,237] {
+            let at=(std.num.max(0,7*row-1)*2560+5*i).to_u64()
+            let shape=glyph(32+i)>>(if row==0 {5u64} else {0})
+            ink_cell(mut pixels,at,if row==114 {7} else {6},shape,0xe02236,0x09cfe6)
+            mark_foreground(mut keys,i,row)
+        }
+    }
+    let expected=Vec.filled(pixels.len(),0u32)
+    copy_pixels(mut expected,0,pixels,0,pixels.len())
+    ascii_finish(mut pixels,keys)
+    assert ascii_frame(pixels)
+    for i in 0u64..pixels.len() {assert pixels[i]==expected[i]}
+    pixels[0]=0xf98210
+    pixels[1]=0x36f060
+    assert !ascii_frame(pixels)
+    ascii_finish(mut pixels,keys)
+    assert ascii_frame(pixels) && keys[0]==0
+}
