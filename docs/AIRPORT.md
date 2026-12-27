@@ -168,3 +168,16 @@ The northbound path left the prepared `south.bin` byte-identical, including all 
 [Emitter category A7](https://support.adsbexchange.com/hc/en-us/articles/44705224053517-Emitter-Category-ADS-B-DO-260B-2-2-3-2-5-2) selects a helicopter when no more specific model is known. The [AS50 and EC30 type designators](https://skybrary.aero/sites/default/files/bookshelf/1810.pdf#page=45) use representative fuselage and rotor dimensions from the Airbus [H125](https://www.airbus.com/sites/g/files/jlcbta136/files/2025-01/master-ground-rescue-booklet-h125.pdf#page=3) and [H130](https://www.airbus.com/sites/g/files/jlcbta136/files/2025-01/master-ground-rescue-booklet-h130.pdf#page=4). The generic fallback uses an 11 m body and rotor diameter.
 
 Fresh rotorcraft positions can remain visible below 15 knots, including a hover. The renderer prefers true heading to ground track when available and keeps the airframe through an interpolated segment. At this scale a spinning rotor is a faint disc. Blade shape at rest and the airport silhouette height are illustrative. The same track buffer and expiry rules apply. No scheduled helicopter is added to the offline airport.
+
+## Light aircraft and business jets
+
+A reported [aircraft type](https://www.faa.gov/media/70716) can identify an airframe much smaller than an airliner. Four more types now use the same ground projection as the larger jets. Each row gives a representative length and wingspan in metres. The BE20 designator covers several King Air variants.
+
+| Designator | Reference | Length | Span | Visible feature |
+| --- | --- | ---: | ---: | --- |
+| C172 | [Cessna Skyhawk](https://cessna.txtav.com/en/piston/cessna-skyhawk) | 8.30 | 11.00 | Straight wing and single nose engine |
+| BE20 | [King Air 260](https://beechcraft.txtav.com/en/king-air-260) | 13.40 | 17.65 | Two nacelles ahead of the wing |
+| C25C | [Citation CJ4](https://cessna.txtav.com/en/citation/cj4-gen2) | 16.30 | 15.77 | Swept wing and aft engines |
+| C68A | [Citation Latitude](https://cessna.txtav.com/en/citation/latitude) | 19.00 | 22.05 | Wider span and aft engines |
+
+The outlines, colours and body heights are approximations. The shadow and foreground share one outline. The detail pass samples four positions per pixel because a wing can be narrower than a pixel. A smaller lighting footprint keeps the nose and tail from blending together. An unknown type keeps the existing size fallback. A report must be fresh to add a light aircraft, just as for the other reported traffic.

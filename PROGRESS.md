@@ -2,6 +2,10 @@
 
 ## 27 December 2026
 
+### Small aircraft
+
+[Light aircraft and business jets](docs/AIRPORT.md#light-aircraft-and-business-jets) use four additional reported types. A Skyhawk now has straight wings, a King Air has twin nacelles and both Citations carry their engines near the tail. Their shadows turn with them.
+
 ### Helicopters
 
 [Reported rotorcraft](docs/AIRPORT.md#helicopters) use a short cabin, tail boom, rotor disc and compact shadow. A slow hover stays visible with fresh reports. The New Year update also includes the Plaza and four more Strip launches.
