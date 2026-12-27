@@ -126,6 +126,12 @@ Around the western end of the canopy, look for the blue fins on Circa, the Plaza
 
 On `607e35d`, 558 macOS, 555 Linux and 537 portable checks passed. The native builds agreed on all 37 scenes. Before extending the model, verify the next tower's visible surfaces against the same street, canopy and pedestrian masks.
 
+### New Year 2026–27
+
+[The midnight previews](docs/NEWYEAR.md) include MGM Grand, Resorts World, Fontainebleau, The STRAT and the separate Plaza celebration. The Strip runs for the announced eight minutes. The downtown sequence runs for an estimated 64 seconds. Four simulated spectators use the west sidewalk. Use `--newyear-check` to see six fixed views without changing the system clock.
+
+Both map caches and 43 images matched on macOS and ARM64 Linux with `8701e23`. The release suites passed 618 Mac, 615 Linux and 597 portable tests. The only central reference changes came from the MGM burst at the east margin during `--nye-proof`. Recheck the independent downtown duration and event status when new information is available.
+
 ### North Strip pedestrians
 
 Ten short routes around Wynn, Encore, Fashion Show, Treasure Island, Palazzo and the Venetian add up to 28 walking slots. Guests keep the same small glyph, pause, walk in groups and return to their rooms. The two new decks follow the road occlusion masks. Occupancy is simulated.

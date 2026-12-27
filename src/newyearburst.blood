@@ -1,0 +1,156 @@
+namespace projector
+
+// Relative offsets use sixteenths of a source sample. Subtract the
+// camera only after rounding so clipping an arc never changes its phase.
+@derive(Copy)
+struct NewYearOrigin {x:i32,y:i32,plaza:bool}
+
+priv fn newyear_light(mut dst:[u32],mut sides:[u32],mut marks:[u64],at:NewYearOrigin,
+        x:f64,y:f64,r:i32,hue:u32,power:i32) {
+    if power<=0 {return}
+    let xx=at.x+std.f64.round(x*16.0).to_i32()
+    let yy=at.y+std.f64.round(y*16.0).to_i32()
+    let width=if sides.len()==199*832 {1380i32} else {1280}
+    if xx< -r || xx>=width*16+r || yy< -r || yy>=832*16+r {return}
+    let rr=r*r
+    let fall=if r>48 {5i32} else {0}
+    for j in std.num.max(0,(yy-r)/16)..=std.num.min(831,(yy+r)/16) {
+        let v=j*16-yy
+        let bits=0u64
+        for i in std.num.max(0,(xx-r)/16)..=std.num.min(width-1,(xx+r)/16) {
+            let u=i*16-xx
+            let d=u*u+v*v
+            if d>=rr {continue}
+            let alpha=power*(rr-d)/(rr+fall*d)
+            if alpha<2 {continue}
+            if i<1280 {
+                let k=(1280*j+i).to_u64()
+                dst[k]=plus_light(dst[k],hue,alpha)
+                bits=bits|(1u64<<(i/20).to_u64())
+            } else {
+                let k=(199*j+i-1181).to_u64()
+                sides[k]=plus_light(sides[k],hue,alpha)
+            }
+        }
+        if bits!=0 && marks.len()==832 {
+            let line=j.to_u64()
+            marks[line]=marks[line]|bits
+        }
+    }
+}
+
+// A warm lift slows as it climbs. Re-evaluate the head and a short tail
+// from the selected instant, including the last embers after the burst.
+priv fn newyear_burst(mut dst:[u32],mut sides:[u32],mut marks:[u64],at:NewYearOrigin,
+        age:i32,seed:i32,short:bool,finale:bool) {
+    if age<0 || age>=4320 {return}
+    let rise=if short {930+seed%260} else {1280+seed%351}
+    let height=if short {(39+seed/97%10).to_f64()} else {(53+seed/97%14).to_f64()}
+    if at.plaza {height+=8.0}
+    let drift=(seed/19%23-11).to_f64()
+    let elapsed=age-rise
+    if elapsed<300 {
+        if age<420 {newyear_light(mut dst,mut sides,mut marks,at,0.0,0.0,136,0xffb46f,(420-age)/4)}
+        for k in 0i32..13 {
+            let tick=age-22*k
+            if tick<0 || tick>rise {continue}
+            let u=tick.to_f64()/rise.to_f64()
+            let y= -height*u*(1.67-0.67*u)
+            let power=if k==0 {276i32} else {116-8*k}
+            if k==0 {newyear_light(mut dst,mut sides,mut marks,at,drift*u,y,77,0xffbe60,85)}
+            let core=if at.plaza {31i32} else {22}
+            newyear_light(mut dst,mut sides,mut marks,at,drift*u,y,core,0xffdc91,if at.plaza {power*2} else {power})
+        }
+    }
+    if elapsed<0 {return}
+    let silver=0xdbeeffu32
+    let colors=[0xff615eu32,0x4bbaff,0xffc554,0xbc79ff,0x55efb4]
+    let blue=if seed%3==1 {0x649fffu32} else {0x3472ff}
+    let primary=if at.plaza {0xff174bu32} else if finale {colors[(seed/937%5).to_u64()]} else {blue}
+    let secondary=if at.plaza {if finale {0xff9a4cu32} else {0xffb52c}} else {silver}
+    // A brief brighter core and a wider cloud of illuminated smoke
+    // help the ring read against the street grid and fade independently.
+    if elapsed<1850 {
+        let swell=std.num.min(550,elapsed)
+        let haze=(1850-elapsed)*std.num.min(elapsed,180)/4200
+        let shade=if at.plaza {0xff693cu32} else {primary}
+        newyear_light(mut dst,mut sides,mut marks,at,drift+elapsed.to_f64()*0.001,
+            -height-elapsed.to_f64()*0.0018,240+swell/2,shade,if at.plaza {haze/3} else {haze})
+    }
+    if elapsed<650 {
+        let pulse=(650-elapsed)/6
+        newyear_light(mut dst,mut sides,mut marks,at,drift,-height,290,primary,pulse)
+        if elapsed<170 {newyear_light(mut dst,mut sides,mut marks,at,drift,-height,61,0xfff6db,196-elapsed)}
+    }
+    let shape=if at.plaza {3i32} else {seed/137%5}
+    let size=if short {19+seed/11%6} else {31+seed/11%8}
+    // Fewer stars and longer warm trails separate the downtown
+    // burst from the streetlights behind it at native glyph scale.
+    let count=if at.plaza {if short {10i32} else {14}}
+        else if short {30} else if shape==1 {56} else {42}
+    let samples=if at.plaza {19i32} else {5}
+    let ramp=if at.plaza {240i32} else {155}
+    let tilt=(seed/461%19-9).to_f64()*0.026
+    for k in 0i32..count {
+        let r=auto_seed(seed.to_i64(),k+37)
+        let life=if short {1490+r%610} else {1840+r%751}
+        if elapsed>=life {continue}
+        // A silver ring, nested rings, a tipped bow tie and two loose
+        // peonies share the same rise, drag and gravity.
+        let inner=shape==1 && k>=36
+        let period=if inner {20i32} else if shape==1 {36} else {count}
+        let theta=std.f64.TAU*((k%period).to_f64()+(r%89).to_f64()/300.0)/period.to_f64()
+        let dx=std.f64.cos(theta)
+        let dy=std.f64.sin(theta)*0.85
+        if shape==2 {dy=dy*dx*1.48}
+        let scale=if at.plaza {1.025+(r%239).to_f64()*0.001}
+            else if inner {0.55f64} else if shape>=3 {0.37+(r%610).to_f64()*0.001} else {1.0}
+        let speed=size.to_f64()*scale
+        let vx=(dx-tilt*dy)*speed
+        let vy=(dy+tilt*dx)*speed
+        let pale=inner || (shape>=3 && r%3==0)
+        let hue=if at.plaza && k%4==0 {0xffbf54u32}
+            else if pale || (shape==0 && !finale) {secondary} else {primary}
+        let power=(185+r/23%84)*std.num.min(ramp,elapsed)/ramp*std.num.min(960,life-elapsed)/960
+        for tail in 0i32..samples {
+            let ms=elapsed-tail*52
+            if ms<0 {break}
+            let t=ms.to_f64()*0.001
+            let d=1.48*t/(1.0+0.94*t)
+            let x=drift+vx*d+1.36*t
+            let y= -height+vy*d+3.6*t*t-2.1*t
+            if tail==0 {
+                let halo=if at.plaza {96i32} else {83}
+                newyear_light(mut dst,mut sides,mut marks,at,x,y,halo,hue,if at.plaza {power/2} else {power/3})
+            }
+            let glow=if at.plaza {power*(samples-tail)/8} else if tail==0 {power} else {power/(tail+1)}
+            let ink=if at.plaza && tail<3 {0xfffae6u32} else {hue}
+            let radius=if at.plaza {if tail==0 {41i32} else {25}} else if tail==0 {28} else {20}
+            newyear_light(mut dst,mut sides,mut marks,at,x,y,radius,ink,glow)
+        }
+    }
+}
+
+// Use the same eight-second phrases as the existing five Strip roofs.
+// A second, lower burst follows the leading ring on alternate phrases.
+// The Plaza confirms midnight only. Show eight illustrative phrases.
+fn newyear_salvo(mut dst:[u32],mut sides:[u32],mut marks:[u64],roof:NewYearRoof,pan_x:i32,pan_y:i32,age:i32) {
+    let at=NewYearOrigin{x:16*roof.x-pan_x*8,y:16*roof.y-pan_y*8,plaza:roof.rank==9}
+    let phrases=if at.plaza {PLAZA_SHOW_MS/8000} else {60}
+    if age<0 || age>=phrases*8000 || dst.len()!=1280*832 {return}
+    let current=age/8000
+    for i in std.num.max(0,current-1)..=current {
+        let tick=age-i*8000
+        let key=auto_seed(2027,i)
+        let seed=auto_seed(i.to_i64()+2027,roof.rank+123)
+        let order=if key%2==0 {roof.rank} else {8-roof.rank}
+        let finale=i>=phrases-(if at.plaza {1i32} else {4})
+        let delay=if at.plaza {0i32} else if i==0 {order*215} else if finale {order*241+seed%211}
+            else if key%4==0 {order*361+seed%390} else {order*725+seed%601}
+        newyear_burst(mut dst,mut sides,mut marks,at,tick-delay,seed,false,finale)
+        if finale || at.plaza || i%2==0 {
+            let second=if i==phrases-1 {3520+roof.rank*14} else {delay+3640+seed%320}
+            newyear_burst(mut dst,mut sides,mut marks,at,tick-second,auto_seed(991+i.to_i64(),roof.rank+72),!finale,finale)
+        }
+    }
+}
