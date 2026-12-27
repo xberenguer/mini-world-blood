@@ -1,0 +1,153 @@
+namespace projector
+
+// Independent row spans in source coordinates, including the gap in
+// the Flamingo fan's top edge. 1 = steady, 2 = moving.
+priv fn facade_test_zone(x:i32,y:i32)->i32 {
+    if y>=510 && y<=512 && x>=y+119 && x<=y+120 {return 1}
+    if (y==428 && x>=705 && x<=706) || (y==429 && x>=704 && x<=706) ||
+        (y==430 && x>=703 && x<=704) {return 1}
+    if (y==431 && x>=705 && x<=706) || (y==432 && x>=703 && x<=706) ||
+        (y==433 && x>=703 && x<=705) || (y==434 && x==703) {return 2}
+    if (y==474 && ((x>=794 && x<=796) || x==800)) ||
+        (y==475 && x>=793 && x<=800) || (y==476 && x>=794 && x<=799) ||
+        (y==477 && x>=796 && x<=797) {return 1}
+    0
+}
+
+test "Caesars Palace and Flamingo leave daylight, trim, placard and foreground untouched" {
+    let midnight=1798272000000i64
+    let noon=vegas_date(midnight+12*3600000)
+    let dusk=vegas_date(midnight+noon.sunset.to_i64()*60000)
+    let start=midnight+21*3600000
+    let night=vegas_date(start)
+    assert noon.daylight==256 && dusk.daylight>0 && dusk.daylight<256 && night.daylight==0
+    let base=0x17212du32
+    let day=Vec.filled(1280*832,base)
+    let fixed=Vec.filled(day.len(),base)
+    let scene=Vec.filled(day.len(),base)
+    center_marquees(mut fixed)
+    for t in [noon,dusk,night] {
+        let steady=0i32
+        let moving=0i32
+        expose_sky(mut scene,day,fixed,t.sunlight)
+        caesars_video(mut scene,start,t.daylight)
+        for i in 0u64..scene.len() {
+            if scene[i]==base {continue}
+            let x=(i%1280).to_i32()
+            let y=(i/1280).to_i32()
+            let zone=facade_test_zone(x,y)
+            assert t.daylight<256 && zone>0 && !road_cover(x,y) && !show_water(x,y)
+            if zone==2 {
+                assert fixed[i]==base
+                moving=moving+1
+            } else {
+                assert fixed[i]!=base && (t.daylight==0)==(fixed[i]==scene[i])
+                steady=steady+1
+            }
+        }
+        let n=if t.daylight==256 {0i32} else {1}
+        assert steady==33*n && moving==10*n
+    }
+    let red=scene[510*1280+630]
+    let pink=scene[476*1280+796]
+    assert (red>>16)>((red>>8)&255) && ((red>>8)&255)>(red&255)
+    assert (pink>>16)>(pink&255) && (pink&255)>((pink>>8)&255)
+}
+
+// Clear only the independently traced face. Any spill survives to the
+// full-frame check at the end of the sweep.
+priv fn facade_step(mut a:[u32],mut b:[u32],base:u32,from:i64,to:i64)->(i32,i32) {
+    caesars_video(mut a,from,0)
+    caesars_video(mut b,to,0)
+    let peak=0i32
+    let changed=0i32
+    for y in 431i32..435 {for x in 703i32..707 {
+        if facade_test_zone(x,y)!=2 {continue}
+        let i=(1280*y+x).to_u64()
+        assert a[i]!=base && b[i]!=base
+        if a[i]!=b[i] {changed=changed+1}
+        for bit in [0u32,8,16] {
+            let step=((a[i]>>bit)&255).to_i32()-((b[i]>>bit)&255).to_i32()
+            peak=std.num.max(peak,std.i32.abs(step))
+        }
+        a[i]=base
+        b[i]=base
+    }}
+    (changed,peak)
+}
+
+test "Caesars video changes ten samples, closes its loop and eases through each card" {
+    let base=0x17212du32
+    let a=Vec.filled(1280*832,base)
+    let b=Vec.filled(a.len(),base)
+    let start=1798358400000i64
+    let peak=0i32
+    let at=start
+    while at<start+20000 {
+        let step=facade_step(mut a,mut b,base,at,at+17)
+        peak=std.num.max(peak,step.1)
+        at=at+17
+    }
+    assert peak>0 && peak<=8
+    assert facade_step(mut a,mut b,base,start,start+10000).0==10
+    assert facade_step(mut a,mut b,base,start-17,start).0==0
+    assert facade_step(mut a,mut b,base,start,start+20000).0==0
+    for i in 0u64..a.len() {assert a[i]==base && b[i]==base}
+}
+
+test "The two center signs clear moving cars and the full Deuce body in either direction" {
+    let road=strip_path()
+    let cars_seen=Vec.filled(1280*832,0u32)
+    for j in 0i64..32 {cars(mut cars_seen,1798357500000i64+j*3023,0,23)}
+    let checked=0i32
+    for y in 428i32..513 {for x in 629i32..801 {
+        if facade_test_zone(x,y)==0 {continue}
+        assert cars_seen[(1280*y+x).to_u64()]==0
+        checked=checked+1
+        for j in 1u64..road.len()/3 {
+            let k=j*3-3
+            if road[k+2]== -1 || road[k+1]-y>15 || y-road[k+4]>15 {continue}
+            let n=1+(path_len(road,k)*8.0).to_i32()
+            for s in 0i32..=n {
+                let f=s.to_f64()/n.to_f64()
+                if vehicle_margin(road,k,f)<=7.0 {continue}
+                for dir in [-1.0f64,1.0] {
+                    let p=lane_point(road,k,f,dir,strip_coach_offset(),0.0)
+                    let dx=x.to_f64()-p.x
+                    let dy=y.to_f64()-p.y
+                    let along=std.f64.max(-4.0,std.f64.min(4.0,dx*p.dx+dy*p.dy))
+                    let u=dx-along*p.dx
+                    let v=dy-along*p.dy
+                    // One sample either side, then a bilinear tap (sqrt 2).
+                    assert u*u+v*v>5.84
+                }
+            }
+        }
+    }}
+    assert checked==43
+}
+
+test "Center marquee changes stay inside the 19 intersecting ASCII cells" {
+    let base=0x17212du32
+    let source=Vec.filled(1280*832,base)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let prev=Vec.filled(512*238,0u64)
+    assert convert(mut pixels,source,mut prev)==512*238
+    let empty=prev[10*512+10]
+    center_marquees(mut source)
+    caesars_video(mut source,0,0)
+    assert convert(mut pixels,source,mut prev)==19
+    for i in 512u64..512*237 {
+        if prev[i]==empty {continue}
+        let x=i%512
+        let y=i/512
+        assert (y==145 && x>=251 && x<=252) || (y==146 && x>=251 && x<=253) ||
+            (y>=122 && y<=124 && x>=281 && x<=282) ||
+            (y>=135 && y<=136 && x>=317 && x<=320)
+    }
+    for i in 0u64..source.len() {source[i]=base}
+    center_marquees(mut source)
+    caesars_video(mut source,10000,0)
+    assert convert(mut pixels,source,mut prev)==4
+    assert convert(mut pixels,source,mut prev)==0
+}
