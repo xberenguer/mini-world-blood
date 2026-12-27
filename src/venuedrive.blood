@@ -1,0 +1,178 @@
+namespace projector
+
+@derive(Copy,Eq)
+enum RioStage { Away, Enter, Parked, Reverse, Approach, Waiting, Depart }
+
+@derive(Copy)
+struct RioCar {
+    stage:RioStage=RioStage.Away, point:RoadPoint=RoadPoint{x:0.0,y:0.0,dx:1.0,dy:0.0}
+    visible:i32=0, power:i32=0, brake:i32=0
+}
+
+// Coordinates in source samples. Positive station moves into the lot.
+// The two paths use the north Hotel Rio Drive entrance and the visible
+// approach to the covered parking by Masquerade Tower, respectively.
+fn rio_drive(garage:bool,s:f64)->RoadPoint {
+    if garage {
+        return turn_point([
+            -22.0f64,393.0,616.7,0.983,-0.183,
+            -5.0,409.7,613.6,0.983,-0.183,
+            0.0,414.6,613.2,0.871,0.491,
+            6.0,417.8,618.2,0.375,0.927,
+            17.0,422.3,628.3,0.506,0.862,
+            25.0,427.9,634.0,0.759,0.651,
+            34.0,433.9,640.7,0.844,0.537,
+            39.0,438.7,641.8,0.983,-0.183,
+            46.0,445.6,640.5,0.983,-0.183
+        ],s)
+    }
+    if s>=4.0 {
+        return RoadPoint{x:361.4+0.982*s,y:598.6-0.189*s,dx:0.982,dy: -0.189}
+    }
+    if s<= -4.0 {
+        return RoadPoint{x:361.4+0.40*s,y:598.6+0.917*s,dx:0.40,dy:0.917}
+    }
+    turn_point([ -4.0f64,359.8,594.932,0.40,0.917,
+        4.0,365.328,597.844,0.982,-0.189],s)
+}
+
+// Head in from the west. Reverse out to the east, then point west
+// for the trip back. At either aisle endpoint the tangent matches the
+// through movement. At full depth both curves have the same heading.
+fn rio_turn(bay:i32,f:f64,outbound:bool)->RoadPoint {
+    let sign=if outbound { -1.0} else {1.0}
+    let side=if bay%2==0 { -1.0} else {1.0}
+    let s=rio_station(bay).to_f64()-sign*4.0*(1.0-f)*(1.0-f)
+    let c=side*5.4*f*f
+    let along=sign*8.0*(1.0-f)
+    let across=side*10.8*f
+    let dx=along*0.982+across*0.382
+    let dy= -along*0.189+across*0.924
+    let magnitude=std.f64.sqrt(dx*dx+dy*dy)
+    RoadPoint{x:361.4+s*0.982+c*0.382,y:598.6-s*0.189+c*0.924,
+        dx:dx/magnitude,dy:dy/magnitude}
+}
+
+fn rio_car(e:RioEvent,p:RioParty)->RioCar {
+    let age=e.age
+    if p.people==0 || age<p.arrive || age>=p.release+41000 {return RioCar{}}
+    let c=RioCar{visible:256,power:256}
+    let begin=if e.garage { -22.0} else { -37.0}
+    if age<p.park {
+        c.stage=RioStage.Enter
+        let elapsed=age-p.arrive
+        let left=p.park-age
+        c.visible=lamp_fade(elapsed,2600)
+        if e.garage {
+            c.point=rio_drive(true,begin+68.0*elapsed.to_f64()/44000.0)
+            c.visible=std.num.min(c.visible,lamp_fade(left,2500))
+        } else if left>=8000 {
+            c.point=rio_drive(false,begin+elapsed.to_f64()/620.0)
+        } else {
+            // Match the aisle speed at the start, stop at the back wall.
+            let t=1.0-left.to_f64()/8000.0
+            let u=1.0-t
+            c.point=rio_turn(p.bay,t*t*(3.0-2.0*t)+t*u*u*1000.0/620.0,false)
+            c.brake=lamp_fade(3500-left,1200)
+        }
+        return c
+    }
+    if age<p.leave {
+        c.stage=RioStage.Parked
+        if e.garage {c.visible=0;c.power=0;return c}
+        c.point=rio_turn(p.bay,1.0,false)
+        let edge=std.num.min(age-p.park,p.leave-age)
+        c.power=lamp_fade(1700-edge,1200)
+        c.brake=lamp_fade(500-edge,500)
+        return c
+    }
+    let pulling=age-p.leave
+    if !e.garage && pulling<9000 {
+        c.stage=RioStage.Reverse
+        c.point=rio_turn(p.bay,1.0-pressure(pulling,0,7800),true)
+        c.brake=std.num.max(lamp_fade(500-pulling,500),lamp_fade(pulling-6500,1100))
+        return c
+    }
+    // Independent launch ramps settle onto a stationary FIFO queue.
+    // A driver yields at the driveway, with 5.5 samples between cars.
+    // Releases are simulated and do not change any public-road phase.
+    let first=if e.garage {46.0} else {rio_station(p.bay).to_f64()+4.0}
+    let stop=4.0+p.rank.to_f64()*5.5
+    let elapsed=if e.garage {pulling} else {pulling-9000}
+    let reach=std.f64.round((first-stop)*620.0).to_i32()+900
+    let s=stop
+    if age>=p.release {
+        c.stage=RioStage.Depart
+        let t=age-p.release
+        s-=auto_ramp(t-900,900).to_f64()/620.0
+        if s<=begin {return RioCar{}}
+        c.visible=lamp_fade(((s-begin)*620.0).to_i32(),2600)
+        c.brake=lamp_fade(250-t,250)
+    } else {
+        c.stage=if elapsed>=reach+900 {RioStage.Waiting} else {RioStage.Approach}
+        let traveled=auto_ramp(elapsed-900,900)-auto_ramp(elapsed-reach,900)
+        s=std.f64.max(stop,first-traveled.to_f64()/620.0)
+        c.brake=lamp_fade(elapsed-reach+1060,300)
+        if e.garage {c.visible=lamp_fade(pulling,2600)}
+        else {c.brake=std.num.max(c.brake,lamp_fade(250-elapsed,250))}
+    }
+    c.point=rio_drive(e.garage,s)
+    c.point.dx= -c.point.dx
+    c.point.dy= -c.point.dy
+    c
+}
+
+// A diffuse wash under the lot lamps ramps up before the first arrival.
+// Leave the north island and a gap at each end of the marked rows.
+fn rio_lights(mut out:[u32],e:RioEvent,day:i32) {
+    if e.garage || day==256 {return}
+    let edge=std.num.min(e.age+90*60000,e.duration+24*60000-e.age)
+    let level=(256-day)*lamp_fade(edge,90000)/256
+    for loc in [368598i32,387589,393599,407586,423592,430582] {
+        let x=loc/1000
+        let y=loc%1000
+        light_spot(mut out,x,y,13,0xffcf90,level*63/256)
+        light_spot(mut out,x,y-2,3,0xffe1ae,level*99/256)
+    }
+}
+
+// Keep the same finish through the turn, engine shutdown and return.
+// The two lenses and the reflection travel at sub-sample precision.
+fn rio_motor(mut out:[u32],c:RioCar,paint:i32,day:i32) {
+    if c.visible==0 {return}
+    let p=c.point
+    let roof=car_roof(paint,207+day*49/256)
+    let glint=twilight(0xffedc4,roof,((256-day)/3).to_u32())
+    let glass=twilight(0x455062,0x242330,day.to_u32())
+    let lamps=car_lamps(std.f64.round(p.dy*16.0).to_i32(),day,c.brake)
+    let bright=c.power*c.visible
+    let reverse=c.stage==.Reverse
+    let hue=if reverse {0xffe8d5u32} else {rear_glass(c.brake,day)}
+    let rear=if reverse {148i32} else {lamps.1+41+c.brake/4}
+    for side in [-0.49f64,0.49] {
+        let a=p.x-side*p.dy
+        let b=p.y+side*p.dx
+        for k in [-1.1f64,0.0,1.1] {
+            let x=a+p.dx*k
+            let y=b+p.dy*k
+            jet_ink(mut out,x,y+0.88,0x151928,c.visible*2/3)
+            jet_ink(mut out,x,y,if k==0.0 {roof} else {glass},c.visible)
+            jet_ink(mut out,x,y-0.45,if k==0.0 {glint} else {roof},c.visible*3/4)
+        }
+        if bright==0 {continue}
+        jet_ink(mut out,a+1.54*p.dx,b+1.54*p.dy,0xffefc7,(lamps.0+47)*bright/65536)
+        jet_ink(mut out,a-1.47*p.dx,b-1.47*p.dy,hue,rear*bright/65536)
+        jet_ink(mut out,a+2.46*p.dx,b+2.46*p.dy,0xffe1aa,lamps.0*bright/131072)
+        jet_ink(mut out,a-2.15*p.dx,b-2.15*p.dy,hue,c.brake*bright/196608)
+    }
+}
+
+fn venue_traffic(mut out:[u32],ms:i64,t:VegasTime) {
+    let e=rio_event(ms,t)
+    if e.duration==0 || out.len()!=1280*832 || (e.garage && e.age>=0 && e.age<e.duration) {return}
+    rio_lights(mut out,e,t.daylight)
+    for i in 0i32..rio_slots(e) {
+        let p=rio_party(e,i)
+        rio_motor(mut out,rio_car(e,p),p.paint,t.daylight)
+    }
+}

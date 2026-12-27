@@ -1,0 +1,121 @@
+namespace projector
+
+// Rio's published Teller & Friends starts and New Year's Eve lounge
+// package. The 90-minute theatre stay, guest counts, routes, parking
+// choices and exit service are estimates. See docs/VENUE.md.
+@derive(Copy,Eq)
+struct RioEvent {
+    start:i64=0, age:i32=0, duration:i32=0, garage:bool=false
+}
+
+fn rio_event(ms:i64,t:VegasTime)->RioEvent {
+    let day=t.year*10000+t.month*100+t.day
+    let carry=day==20270101 && t.hour<2
+    let lounge=day==20261231 || carry
+    let theatre=(day>=20261225 && day<=20261230) || day==20270101 || day==20270102
+    if !lounge && !theatre {return RioEvent{}}
+    let clock=minute_ms(t,ms).to_i32()+(if carry {86400000} else {0})
+    let age=clock-(if lounge {21} else {20})*3600000
+    let duration=(if lounge {240} else {90})*60000
+    if age< -90*60000 || age>=duration+24*60000 {return RioEvent{}}
+    RioEvent{start:ms-age.to_i64(),age:age,duration:duration,garage:lounge}
+}
+
+// One independent booking per party. Four cars at a time can approach
+// the yield point. Larger indices within a wave have farther bays.
+// All fields are reconstructed from the start instant and slot number.
+@derive(Copy,Eq)
+struct RioParty {
+    tag:i32=0,paint:i32=0,people:i32=0,bay:i32=0,rank:i32=0
+    arrive:i32=0,park:i32=0,walk_in:i32=0,walk_out:i32=0
+    leave:i32=0,release:i32=0
+}
+
+fn rio_slots(e:RioEvent)->i32 {
+    if e.duration==0 {0} else if e.garage {12} else {20}
+}
+
+fn rio_station(bay:i32)->i32 {
+    // Skip the palm island separating the two marked areas.
+    let j=bay/2
+    11+5*j+(if j>=3 {11} else {0})
+}
+
+fn rio_party(e:RioEvent,i:i32)->RioParty {
+    let slots=rio_slots(e)
+    if i<0 || i>=slots {return RioParty{}}
+    let seed=e.start/60000
+    let rand=auto_seed(seed,100+i)
+    let rank=i%4
+    let wave=i/4
+    let bay=rank*(slots/4)+wave
+    // Seven permutes both the 12- and the 20-party rosters. Each entry
+    // gets its own approach slot, without coupling arrivals to exit order.
+    let order=(i*7+auto_seed(seed,20)%slots)%slots
+    let arrive= -87*60000+order*2140000/slots+rand%9001
+    let park=arrive+(if e.garage {44000} else {(37+rio_station(bay)-4)*620+8000})
+    // Each date has a different pace. Bound the jitter so the last
+    // party can reach its car before the next group enters the aisle.
+    let after=e.duration+wave*(191000+auto_seed(seed,21)%5001)
+    let merge=after+525000+auto_seed(seed,300+wave)%9501
+    let headway=1750+auto_seed(seed,400+wave)%551
+    let seats=if rand%100<23 {1i32} else if rand%100<79 {2} else {3}
+    RioParty{
+        tag:1801000000+(seed%100000).to_i32()*64+i*3,paint:rand%10000,
+        people:seats,bay:bay,rank:rank,arrive:arrive,park:park,
+        walk_in:park+41000+auto_seed(seed,200+i)%42001,
+        walk_out:after+90000+rank*46000,
+        leave:after+450000+rank*8000,release:merge+rank*headway
+    }
+}
+
+// Only the exposed portions of the walks are visible. The hotel doors,
+// tree line and garage hide the remainder. Both outbound and return
+// traces use the same knots, at roughly 0.49 source samples per second.
+fn rio_walk(garage:bool,bay:i32,f:f64)->(f64,f64) {
+    if garage {
+        return traced_walk([438.8f64,646.0,436.8,646.6,435.9,648.2,436.8,650.3,
+            438.37,653.4,437.2,654.5],f)
+    }
+    if bay<6 {
+        return traced_walk([367.7f64,602.3,370.2,608.5,372.9,615.8,373.2,618.3,
+            370.3,619.15,366.9,620.9,365.2,624.6,363.2,625.7],f)
+    }
+    traced_walk([405.25f64,601.7,408.55,610.6,408.15,613.86,380.99,619.03,376.35,621.5,
+        375.58,625.9,371.93,628.51,364.42,630.02,356.33,635.4],f)
+}
+
+fn rio_outing(e:RioEvent,p:RioParty)->Outing {
+    let home=e.age>=e.duration
+    let age=e.age-(if home {p.walk_out} else {p.walk_in})
+    let trip=if e.garage {24600i64} else if p.bay<6 {61700} else {147000}
+    Outing{tag:p.tag,size:p.people,age:age.to_i64(),home:home,trip:trip,dwell:1700,toward_show:true}
+}
+
+fn venue_walkers(mut pixels:[u32],mut prev:[u64],mut tiles:u64,ms:i64,d:VegasTime,pan_x:i32,pan_y:i32)->i32 {
+    let e=rio_event(ms,d)
+    if e.duration==0 || (e.age>=0 && e.age<=e.duration) {return 0}
+    let count=0i32
+    for i in 0i32..rio_slots(e) {
+        let p=rio_party(e,i)
+        let walk=rio_outing(e,p)
+        if walk.age<0 || walk.age>walk.trip+2*walk.dwell+walk_gap()*(walk.size-1).to_i64() {continue}
+        for k in 0i32..p.people {
+            let guest=companion(walk,k)
+            if guest.shade==0 {continue}
+            count+=1
+            if pixels.len()==2560*1664 && prev.len()>=512*238 {
+                let loc=rio_walk(e.garage,p.bay,guest.progress)
+                draw_person(mut pixels,mut prev,mut tiles,ms,d,pan_x,pan_y,loc,guest)
+            }
+        }
+    }
+    count
+}
+
+fn venue_count(ms:i64,d:VegasTime)->i32 {
+    let empty=[0u32;1]
+    let cells=[0u64;1]
+    let tiles=0u64
+    venue_walkers(mut empty,mut cells,mut tiles,ms,d,0,0)
+}

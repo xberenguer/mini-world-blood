@@ -1,0 +1,315 @@
+namespace projector
+
+test "Rio venue uses the dated Pacific bill and stays quiet outside its run" {
+    let first=1798257600000i64
+    for day in 0i64..9 {
+        let ms=first+day*86400000
+        let local=vegas_date(ms)
+        assert local.hour==20 && local.minute==0
+        let start=if day==6 {ms+3600000} else {ms}
+        let e=rio_event(start,vegas_date(start))
+        assert e.start==start && e.age==0 && e.garage==(day==6)
+        assert e.duration==(if e.garage {240} else {90})*60000
+        let before=start-90*60000-1
+        let after=start+e.duration.to_i64()+24*60000
+        assert rio_slots(rio_event(before,vegas_date(before)))==0
+        assert rio_slots(rio_event(after,vegas_date(after)))==0
+    }
+    for ms in [first-86400000,first+9*86400000,first+365*86400000,first+372*86400000] {
+        assert rio_event(ms,vegas_date(ms))==RioEvent{}
+    }
+}
+
+test "Rio venue guests and garage bookings cross New Year once and restart unchanged" {
+    let midnight=1798790400000i64
+    let a=rio_event(midnight-1,vegas_date(midnight-1))
+    let b=rio_event(midnight,vegas_date(midnight))
+    assert a.garage && a.start==midnight-3*3600000 && b.start==a.start && b.age==a.age+1
+    let end=midnight+3600000
+    let c=rio_event(end,vegas_date(end))
+    assert c.garage && c.age==c.duration && c.start==a.start
+    assert rio_slots(a)==12
+    for i in 0i32..rio_slots(a) {
+        let p=rio_party(a,i)
+        assert p==rio_party(b,i) && p==rio_party(c,i)
+        let return_ms=a.start+p.leave.to_i64()
+        assert return_ms>end
+        assert p==rio_party(rio_event(return_ms,vegas_date(return_ms)),i)
+    }
+    let late=end+1800000
+    assert rio_event(late,vegas_date(late))==RioEvent{}
+    let tonight=midnight+20*3600000
+    let next=rio_event(tonight,vegas_date(tonight))
+    assert next.start==tonight && !next.garage && next.age==0
+}
+
+test "Rio venue access retains every bay, tag, approach slot and egress position" {
+    for ms in [1798430400000i64,1798779600000] {
+        let e=rio_event(ms,vegas_date(ms))
+        assert rio_slots(e)>0
+        for i in 0i32..rio_slots(e) {
+            let p=rio_party(e,i)
+            assert p.arrive<0 && p.arrive<p.park && p.park<p.walk_in && p.walk_in<0
+            assert p.walk_out>e.duration && p.leave>p.walk_out && p.release>p.leave
+            for j in 0i32..i {
+                let q=rio_party(e,j)
+                assert q.tag+q.people<=p.tag && q.bay!=p.bay
+                assert p.arrive>q.park || q.arrive>p.park
+                assert q.release<p.release
+            }
+            for edge in [p.arrive,p.park,p.leave,p.release,p.release+41000] {
+                let at=ms+edge.to_i64()
+                let current=rio_event(at,vegas_date(at))
+                assert current.age==edge && current.start==ms
+                assert rio_party(current,i)==p
+            }
+            e.age=p.arrive-1
+            assert rio_car(e,p).stage==.Away
+            e.age=p.arrive+12000
+            assert rio_car(e,p).stage==.Enter
+            e.age=0
+            let parked=rio_car(e,p)
+            assert parked.stage==.Parked && parked.power==0
+            assert parked.visible==(if e.garage {0} else {256})
+            e.age=p.release-1
+            let wait=rio_car(e,p)
+            assert wait.stage==.Waiting && wait.brake==256
+            e.age=p.release+3200
+            assert rio_car(e,p).stage==.Depart
+            e.age=p.release+41000
+            assert rio_car(e,p).stage==.Away
+        }
+    }
+}
+
+test "Rio venue drivers brake, wait in order and ease through turns at frame cadence" {
+    for ms in [1798430400000i64,1798779600000] {
+        let e=rio_event(ms,vegas_date(ms))
+        let waiting=0i32
+        for i in 0i32..rio_slots(e) {
+            let p=rio_party(e,i)
+            for exit in [false,true] {
+                let left=if exit {p.leave-3200} else {p.arrive}
+                let right=if exit {p.release+41000} else {p.park+3200}
+                e.age=left
+                let old=rio_car(e,p)
+                let tick=left+17
+                while tick<right {
+                    e.age=tick
+                    let c=rio_car(e,p)
+                    if old.visible>0 && c.visible>0 {
+                        let dx=c.point.x-old.point.x
+                        let dy=c.point.y-old.point.y
+                        let dot=c.point.dx*old.point.dx+c.point.dy*old.point.dy
+                        assert dx*dx+dy*dy<0.0017 && dot>0.999
+                        assert std.i32.abs(c.visible-old.visible)<=4
+                        assert std.i32.abs(c.power-old.power)<=7
+                        if c.stage==.Waiting && old.stage==.Waiting {
+                            assert dx*dx+dy*dy<0.00001 && c.brake==256
+                            waiting+=1
+                        }
+                    }
+                    old=c
+                    tick+=17
+                }
+            }
+            // All four positions accumulate before the first release.
+            e.age=rio_party(e,4*(i/4)).release-2500
+            assert rio_car(e,p).stage==.Waiting
+        }
+        assert waiting>3000
+    }
+}
+
+test "Rio venue keeps turning cars clear of the other bays and merging traffic" {
+    for ms in [1798430400000i64,1798779600000] {
+        let e=rio_event(ms,vegas_date(ms))
+        assert rio_slots(e)>0
+        for i in 0i32..rio_slots(e) {
+            let p=rio_party(e,i)
+            for exit in [false,true] {
+                let t=if exit {p.leave} else {p.arrive}
+                let end=if exit {p.release+41000} else {p.park+1000}
+                while t<end {
+                    e.age=t
+                    let c=rio_car(e,p)
+                    if c.visible>0 {
+                        assert c.point.x>344.0 && c.point.x<447.0
+                        assert c.point.y>562.0 && c.point.y<643.0
+                        for j in 0i32..rio_slots(e) {
+                            if i==j {continue}
+                            let other=rio_car(e,rio_party(e,j))
+                            if other.visible==0 {continue}
+                            let dx=c.point.x-other.point.x
+                            let dy=c.point.y-other.point.y
+                            assert dx*dx+dy*dy>16.0
+                        }
+                    }
+                    t+=100
+                }
+            }
+        }
+    }
+}
+
+test "Rio venue matches every guest to a parked car and the same walk home" {
+    let riders=0i32
+    for day in 0i64..9 {
+        let ms=1798257600000i64+day*86400000+if day==6 {3600000} else {0}
+        let e=rio_event(ms,vegas_date(ms))
+        for i in 0i32..rio_slots(e) {
+            let p=rio_party(e,i)
+            let walk=rio_outing(e,p)
+            let span=walk.trip.to_i32()+2*walk.dwell.to_i32()+(p.people-1)*walk_gap().to_i32()
+            assert p.walk_in>p.park+40000 && p.walk_in+span<= -30*60000
+            assert p.walk_out>e.duration && p.walk_out+span<p.leave-40000
+            for k in 0i32..p.people {
+                riders+=1
+                let dt=k*walk_gap().to_i32()+walk.trip.to_i32()/3
+                e.age=p.walk_in+dt
+                let inbound=companion(rio_outing(e,p),k)
+                assert rio_car(e,p).stage==.Parked && inbound.shade==256
+                e.age=p.walk_out+dt
+                let home=companion(rio_outing(e,p),k)
+                assert rio_car(e,p).stage==.Parked && home.shade==256
+                assert home.tag==p.tag+k && inbound.tag==home.tag
+                assert std.f64.abs(inbound.progress+home.progress-1.0)<0.000001
+                for start in [p.walk_in,p.walk_out] {
+                    let instant=ms+(start+dt).to_i64()
+                    assert venue_count(instant,vegas_date(instant))>0
+                }
+            }
+        }
+    }
+    assert riders>250
+}
+
+test "Rio venue walkways stay clear of cars, palms and hotel facades" {
+    let walkers=0i32
+    let crowded=0i32
+    for day in 0i64..9 {
+        let ms=1798257600000i64+day*86400000+if day==6 {3600000} else {0}
+        let e=rio_event(ms,vegas_date(ms))
+        for outbound in [false,true] {
+            let age=if outbound {e.duration} else { -90*60000}
+            let end=if outbound {e.duration+24*60000} else {0}
+            while age<end {
+                e.age=age
+                let seen=[(0.0f64,0.0f64);24]
+                let n=0u64
+                for i in 0i32..rio_slots(e) {
+                    let p=rio_party(e,i)
+                    let w=rio_outing(e,p)
+                    for k in 0i32..p.people {
+                        let g=companion(w,k)
+                        if g.shade==0 {continue}
+                        let xy=rio_walk(e.garage,p.bay,g.progress)
+                        if e.garage {
+                            assert xy.0>435.0 && xy.0<439.0 && xy.1>=644.0 && xy.1<655.0
+                        } else {
+                            assert xy.0>356.0 && xy.0<409.0 && xy.1>601.0 && xy.1<636.0
+                            if xy.0<362.0 {assert xy.1>631.0}
+                            if xy.0>390.0 && xy.0<400.0 {assert xy.1>614.0 && xy.1<618.0}
+                        }
+                        for j in 0u64..n {
+                            let dx=seen[j].0-xy.0
+                            let dy=seen[j].1-xy.1
+                            assert dx*dx+dy*dy>12.25
+                        }
+                        seen[n]=xy
+                        n+=1
+                    }
+                }
+                for j in 0i32..rio_slots(e) {
+                    let car=rio_car(e,rio_party(e,j))
+                    if car.visible==0 {continue}
+                    for k in 0u64..n {
+                        let dx=car.point.x-seen[k].0
+                        let dy=car.point.y-seen[k].1
+                        assert dx*dx+dy*dy>12.25
+                    }
+                }
+                walkers+=n.to_i32()
+                if n>=5 {crowded+=1}
+                age+=1000
+            }
+        }
+    }
+    assert walkers>2000 && crowded>80
+}
+
+test "Rio venue lamps, moving cars and parked rows stay on the lit pavement" {
+    let plate=Vec.filled(1280*832,0x201426u32)
+    let ms=1798430400000i64
+    let night=vegas_date(ms)
+    let end=ms+90*60000
+    let parked=0i32
+    let queue=0i32
+    let garage=0i32
+    for ts in [ms, end+522000,1798794522000,1798790877600,1798357582000,ms+7*86400000] {
+        for pixel in mut plate {pixel=0x201426}
+        venue_traffic(mut plate,ts,vegas_date(ts))
+        let marked=0i32
+        for k in 0u64..plate.len() {
+            if plate[k]==0x201426 {continue}
+            let x=(k%1280).to_i32()
+            let y=(k/1280).to_i32()
+            assert x>=342 && x<450 && y>=560 && y<646
+            marked+=1
+        }
+        if ts==ms {parked=marked}
+        else if ts==end+522000 {queue=marked}
+        else if ts==1798794522000 {garage=marked}
+        else {assert marked==0}
+    }
+    assert parked>500 && queue>0 && garage>20
+    let event=rio_event(ms,night)
+    for i in 0i32..rio_slots(event) {
+        let p=rio_party(event,i)
+        let c=rio_car(event,p)
+        assert c.stage==.Parked
+        let x=c.point.x.to_i32()
+        let y=c.point.y.to_i32()
+        for day in [0i32,256] {
+            let target=(1280*y+x).to_u64()
+            let before=plate[target]
+            rio_motor(mut plate,c,p.paint,day)
+            assert plate[target]!=before
+        }
+    }
+}
+
+test "Rio venue survives a checkpoint, follows a pan and leaves clean glyphs" {
+    let ms=1798436322000i64
+    let t=vegas_date(ms)
+    let visible=venue_count(ms,t)
+    assert visible>=4
+    let saved=blank_ledger()
+    sample_city(mut saved,ms,t,Pan{x:100},Conditions{},0)
+    let back=try {std.json.decode<Ledger>(std.json.encode(saved))?} catch {std.json.Bad {..}=>blank_ledger()}
+    assert valid_ledger(back) && back.samples[0].people>=visible
+    assert venue_count(back.epoch,vegas_date(back.epoch))==visible
+    let plate=Vec.filled(1280*832,0x201426u32)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let prev=Vec.filled(512*238,0u64)
+    let mask=0u64
+    let _=project(mut pixels,plate,mut prev,mut mask)
+    let clean=Vec.filled(2560*1664,0u32)
+    for i in 0u64..pixels.len() {clean[i]=pixels[i]}
+    for pan in [ -198i32,0,saved_pan(back).x,200] {
+        mask=0
+        assert venue_walkers(mut pixels,mut prev,mut mask,ms,t,pan,0)==visible
+        assert mask!=0
+        let touched=0i32
+        for i in 0u64..pixels.len() {
+            if pixels[i]==clean[i] {continue}
+            let x=(i%2560).to_i32()+pan
+            let y=(i/2560).to_i32()
+            assert x>=708 && x<824 && y>=1196 && y<1275
+            touched+=1
+        }
+        assert touched>=4*visible
+        let _=project(mut pixels,plate,mut prev,mut mask)
+        for i in 0u64..pixels.len() {assert pixels[i]==clean[i]}
+    }
+}
