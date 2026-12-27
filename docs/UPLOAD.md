@@ -19,15 +19,37 @@ Process CPU includes the host loop and excludes WindowServer. Upload includes pa
 
 ## Ownership and correctness
 
-[macimage.blood](../src/macimage.blood) allocates up to three private BGRA surfaces on demand. The full pool holds about 51.5 MiB of pixels and glyph keys, excluding system bookkeeping. Each slot remembers the character and RGB of each cell it last received. Zero means a foreground mark can cover the cell. Two consecutive zeroes still force a repaint. A delayed slot therefore catches up from its own last image, even after other slots have skipped frames or the camera has moved.
+[macimage.blood](../src/macimage.blood) allocates up to three private BGRA surfaces on demand. The full pool holds 48.75 MiB of pixels and 5,712 bytes of damage masks, excluding system bookkeeping. Each slot tracks 238 rows of 64 bits. Each bit spans eight glyphs, including any foreground paint or erasure.
+
+Every changed frame must reach `mac_surface`, including when all three surfaces are busy. The [shared staging function](../src/onepic.blood) adds its damage to all slots before the host looks for a writable surface. Only the chosen slot clears its rows. A busy slot catches up in one pass when it becomes available. New surfaces and frames with missing or empty damage maps get a complete copy.
 
 The layer's current surface is excluded from writes. The host checks [IOSurfaceIsInUse](https://developer.apple.com/documentation/iosurface/iosurfaceisinuse%28_%3A%29) before locking and again before writing. CPU access ends at unlock. The upper padding byte becomes opaque in the surface. The original display profile is serialized into [IOSurfaceColorSpace](https://developer.apple.com/documentation/iosurface/kiosurfacecolorspace) and checked before the first transfer.
 
 When every slot is busy or the surface layout or profile is unavailable, the host sends an immutable Core Graphics copy. A failed allocation limits the pool to earlier slots for the rest of that run. Shutdown releases the host's references while other owners retain their own.
 
-Run `blood test --release --guard -k 'Retained Mac surfaces' -k 'Upload keys' -k 'The steady Mac windows'` without artwork. The native checks deliberately hold all slots, inspect the old copy after a source change, reuse a slot after skipped frames and restart while an old image is retained. They simulate pressure without exhausting system memory.
+Run `blood test --release --guard -k 'Retained Mac surfaces' -k 'Upload keys' -k 'The steady Mac windows'` without artwork. The native checks deliberately hold all slots, inspect the old copy after a source change, verify the exact size and contents of a catch-up update, cover absent row metadata and restart while an old image is retained. They simulate pressure without exhausting system memory.
 
 ## Measurements and next steps
+
+### Shared damage masks
+
+The previous pool compared 121,856 glyph keys per upload and retained 2,924,544 bytes of keys. The new pool uses the changed groups already produced by projection and foreground painting. A group that changes and then reverts between uses of a slot can now be copied again. The largest increase in average transfer size in these tests was 4.2 KiB at Tropicana.
+
+Two separate Apple silicon release builds compared the upload functions at `24141f5` and `f6bb18b`. A local offline replay alternated builds after every 12 updates, reversed the starting order for the second pass and simulated 30 Hz with an empty timetable. Each pass covered 12 scenes and 2,040 measured updates, with 12 warm-ups per scene. The table shows process CPU in µs per call to `mac_surface` on a shared development machine. It excludes rendering, AppKit and readback. Both passes saw a reduction in every scene.
+
+| Selected scene | Updates per pass | Old, pass 1 | New, pass 1 | Old, pass 2 | New, pass 2 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Center | 120 | 672 | 473 | 647 | 467 |
+| Tropicana | 120 | 760 | 526 | 660 | 442 |
+| Airport | 120 | 325 | 186 | 364 | 183 |
+| Fremont | 120 | 267 | 69 | 205 | 52 |
+| Tropicana to airport | 240 | 3284 | 2994 | 1961 | 1824 |
+| North Strip to Fremont | 240 | 2920 | 2643 | 2081 | 1933 |
+| Center to Tropicana at sunset | 240 | 3104 | 2893 | 2054 | 1891 |
+
+Separate readbacks checked every byte of both surfaces against the renderer with opaque alpha. All 2,496 frames across 24 cases matched on the original map and again with Downtown traffic, including the New Year event. A further 1,120 updates exercised 70 pool restarts and 70 forced copy fallbacks. All 1,050 returned surfaces matched, including the first update after each fallback. The next check is to compare `--steady-window` and `--steady-trip` on the same display with the compositor active.
+
+### Initial comparison
 
 An initial Apple silicon comparison with Blood 0.0.22 and a 1280 × 832 backing used the scene at `6d36a0d`. Each row measured 600 submissions after 30 warm-ups. These prototype runs advanced the scene clock with elapsed time. The commands above now use a fixed simulation step for repeated comparisons.
 
