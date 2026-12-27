@@ -8,12 +8,22 @@ The extended map shows KLAS at its registered scale. **Amber tails** mark the of
 
 This is an illustrative desktop scene. It cannot establish current runway use, air traffic clearances or flight status.
 
+## Scale and pavement
+
+When a report carries a supported ICAO aircraft type, wings and fuselage use separate dimensions. The camera projects them along the heading and across it. A weight class alone gives only a rough size. Without either, the drawing uses a representative narrowbody. Aircraft stay visible through a slow ground transition even if the last airborne sample is below the usual speed cutoff. The airborne or ground flag still comes from the report.
+
+The map builder checks all four runway axes against the survey, including split ways. Each matched pavement gets its own displaced thresholds, painted numbers, crossing treatment and touchdown markings. At night the southwest view shows subdued blue taxiway lamps, three high-intensity runway systems and a quieter 01R/19L. The 26R, 26L and 01L approaches include seven light bars and a wider bank 1,000 feet from the threshold. Nearby lamps are grouped at this scale. Brightness is an artistic estimate. The view cannot tell which circuits the tower has selected.
+
+For existing maps, build a new cache with `--south-prepare` in a separate directory. Preserve the old one until the replacement passes `--south-check`. A log mask of 15 means the survey covered all four runways.
+
 ## Sources
 
 - Airport ground geometry and the simplified coordinates in the model come from [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright), via the [Geofabrik Nevada extract](https://download.geofabrik.de/north-america/us/nevada.html) dated December 26, 2026. The derived coordinates are available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The extract, raster and rendered frames stay local.
 - The [FAA NASR airport data for December 24, 2026](https://www.faa.gov/air_traffic/flight_info/aeronav/Aero_Data/NASR_Subscription/2026-12-24/) lists the 26R landing threshold 1,399 ft west of the pavement end. The model interpolates elevation between both ends and both displaced thresholds of 08L/26R (`APT_RWY_END`, LAS). The drawing compresses altitude and uses that slope across the whole airport.
 - The model aims for touchdown 305 m past the usable threshold, near the [FAA aiming point markings](https://www.faa.gov/air_traffic/publications/aim_html/chap2_section_3.html).
 - [adsb.fi](https://adsb.fi/) provides optional live positions for personal, noncommercial use under its [terms](https://github.com/adsbfi/opendata#terms). The [readsb field definitions](https://github.com/wiedehopf/readsb/blob/dev/README-json.md) distinguish surface reports, true heading, track and the age of a position.
+- [FAA airport supplement](https://aeronav.faa.gov/afd/19MAR2026/SW_399_19MAR2026.pdf#page=1), [pavement endpoints](https://www.airnav.com/airport/KLAS), [FAA lighting guidance](https://www.faa.gov/air_traffic/publications/aim_html/chap2_section_1.html) and [FAA lighting systems](https://www.faa.gov/documentLibrary/media/Order/FAA_Order_6850.2C.pdf) guide the layout.
+- Aircraft dimensions use nominal variants from [Airbus](https://www.airbus.com/sites/default/files/2025-04/Airbus-A320-Family-Facts-and-Figures-April-2025.pdf#page=5) and Boeing's [737 NG](https://www.boeing.com/commercial/737ng), [737 MAX](https://www.boeing.com/commercial/737max.html), [787](https://www.boeing.com/Commercial/787) and [777](https://www.boeing.com/commercial/777) families.
 
 ## Verification
 

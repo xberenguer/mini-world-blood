@@ -1,0 +1,98 @@
+namespace projector
+
+test "One reported aircraft stays visible and keeps its size through slow touchdown and liftoff" {
+    let start=1798361742000i64
+    let packet=r#"{"now":1798361742500,"ac":[{"hex":"fa0bad","lat":36.07640,"lon":-115.13500,"alt_baro":"ground","gs":12.5,"true_heading":271,"seen_pos":0.5,"category":"A3","t":"B738"}]}"#
+    // Only the second fix has a type. The first and third disagree
+    // about the weight class. All three represent one synthetic track.
+    let air=packet.replace(r#""ground""#,"2110").replace("12.5","44.5")
+        .replace("true_heading","track").replace("-115.13500","-115.13410").replace("B738","")
+    let taxi=packet.replace("1742500","1747500")
+    let climb=air.replace("1742500","1752500").replace("-115.13410","-115.13590")
+        .replace("2110","2210").replace("A3","A5")
+    let pool=FlightPool{}
+    let points=[Plane{};2]
+    let batch=[RampJet{};2]
+    assert update_flights(mut pool,air,start+500)
+    assert update_flights(mut pool,taxi,start+5500)
+    assert update_flights(mut pool,climb,start+10500)
+    // 44.5 to 12.5 kt over 5 s passes below 15 kt 390.625 ms
+    // before the ground fix. The reverse crosses it after liftoff.
+    for dt in [14000i64,15609,15610,15999,16000,16001,16390,16391,18000,21000] {
+        let now=start+dt
+        assert flight_points(mut points,pool,now)==1
+        let p=points[0]
+        assert p.model==airframe("B738","") && p.surface_pair && p.opacity==256
+        assert p.ground==(dt==16000)
+        assert (p.speed<15.0)==(dt>=15610 && dt<=16390)
+        assert apron_fleet(mut batch,points,1,now,3431,765,pool)==1
+        assert batch[0].style==.Reported
+    }
+    let slow=points[0]
+    slow.speed=12.5
+    slow.surface_pair=false
+    assert apron_fleet(mut batch,[slow],1,start+21000,3431,765,pool)==0
+    assert flight_points(mut points,pool,start+22600)==0
+}
+
+test "Type, class and unknown aircraft retain projected metres for length and span" {
+    let jet=airframe("B738","A1")
+    let light=airframe("","A1")
+    let fallback=Airframe{}
+    assert jet.length==3950 && jet.span==3580 && jet.quality==2
+    assert light.length==1000 && light.span==1200 && light.quality==1
+    assert airframe("adsb_icao","")==fallback
+    for model in [airframe("B77W",""),airframe("A21N",""),airframe("B738",""),airframe("","A1"),Airframe{}] {
+        let p=Plane{track:90.0,model:model,opacity:256}
+        let a=air_shape(p)
+        let length=model.length.to_f64()/100.0
+        let span=model.span.to_f64()/100.0
+        assert std.f64.abs(a.u*16.0-0.277079*length)<0.00001
+        assert std.f64.abs(a.v*16.0+0.186376*length)<0.00001
+        assert std.f64.abs(a.right_x*14.0-0.267761*span)<0.00001
+        assert std.f64.abs(a.right_y*14.0-0.195327*span)<0.00001
+    }
+}
+
+test "Heavy aircraft fine detail reaches both tips across the old clipping boundary" {
+    let pix=Vec.filled(2560*1664,0u32)
+    let prev=Vec.filled(patch_cells(),1u64)
+    let mask=0u64
+    let p=Plane{speed:140.0,opacity:256,track:134.0,model:airframe("B77W","")}
+    let jet=RampJet{p:p,x:640.0,y:416.0,style:PlanePaint.Reported}
+    airframe_detail(mut pix,mut prev,mut mask,jet,256)
+    let front=0i32
+    let back=0i32
+    for y in 825u64..840 {
+        for x in 1303u64..1314 {
+            if pix[y*2560+x]!=0 {front+=1}
+            if pix[y*2560+2561-x]!=0 {back+=1}
+        }
+    }
+    assert front>0 && back>0 && mask!=0
+}
+
+test "Heavy aircraft and displaced shadows leave no traces after sparse redraw" {
+    let image=Vec.filled(1280*832,0u32)
+    let clean=Vec.filled(CROP_SIZE,0u32)
+    let rows=[0u64;238]
+    let marks=[0u64;832]
+    let pan=south_pan(4001,721)
+    let p=Plane{lat:36.07640,lon: -115.13500,feet:airport_level(-115.13500)+360.0,
+        opacity:256,speed:145.0,model:airframe("B77W","")}
+    let lift=apron_height(p)
+    assert lift<28.0 && lift>20.0
+    for x in [-17.2f64,19.9,640.2,1279.5,1295.5] {
+        for y in [-28.1f64,300.5,830.0] {
+            mark_apron(mut marks,x,y)
+            mark_apron(mut marks,x-0.9-lift*0.6,y+0.7+lift*1.1)
+            for i in 0i32..36 {
+                p.track=i.to_f64()*10.0
+                paint_jet(mut image,p,0,256,x,y,PlanePaint.Reported)
+            }
+        }
+    }
+    assert image[300u64*1280+640]!=0
+    clear_district(mut image,clean,marks,mut rows,pan)
+    for c in image {assert c==0}
+}

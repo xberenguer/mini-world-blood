@@ -71,3 +71,7 @@ Keep the source art, map extracts, generated caches, local feeds, history, crede
 The airport and the macOS observation work now share the latest terrain join, guest and clock changes. Linux initializes the flight mode before the first frame. A live startup waits for reports, including when the network is unavailable. Time previews start with the offline model.
 
 The integrated build passed 354 Linux and 341 portable tests. Both fixed artwork frames and both synthetic frames retained their approved hashes. The 960 timed tour frames and eight clean redraws passed. On Linux ARM64, the airport view averaged 384 µs of CPU drawing per frame at noon and 626 µs near sunset. Moving between neighborhoods averaged 3,838 µs. Display composition and the network are outside those timings. The Darwin cross-build produced 70 ARM64 objects. Native window checks remain separate.
+
+### Runways and aircraft size
+
+Two independent map builds matched byte for byte with all four runway axes recognized. The aircraft tests include late metadata, both directions of the slow ground transition, moving shadows, wing clipping and redraws at 36 headings. The combined build passed 363 Linux tests, 350 portable tests and the eight-view tour. Four AppKit network tests are specific to macOS.

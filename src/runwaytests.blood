@@ -1,0 +1,115 @@
+namespace projector
+
+priv fn rwy_test_source(r:RwyAxis,s:f64,u:f64)->MapPin {
+    let q=rwy_pin(r,s,u)
+    MapPin{x:MAP_LEFT.to_f64()+(q.x-0.5)*0.5,y:(q.y-0.5)*0.5}
+}
+test "KLAS six displacements fit the map and its two 08L crossings" {
+    // Approximate source samples of the eight landing thresholds.
+    let stations=[2201i32,1169,3126,545,2320,1203,3207,605,2024,1270,1701,615,2132,1253,1809,598]
+    for i in 0i32..4 {
+        let r=rwy_axis(i)
+        assert r.det>0.03 && r.dy<0.0 && r.feet>9700.0
+        for end in [false,true] {
+            let k=4*i.to_u64()+if end {2u64} else {0}
+            let s=if end {r.feet-r.far} else {r.near}
+            let q=rwy_test_source(r,s,0.0)
+            assert std.f64.abs(stations[k].to_f64()-q.x)<1.0
+            assert std.f64.abs(stations[k+1].to_f64()-q.y)<1.0
+            for u in [-75.0f64,0.0,75.0] {
+                let p=rwy_local(r,field_pin(rwy_test_source(r,s,u)))
+                assert std.f64.abs(p.x-s)<0.00001 && std.f64.abs(p.y-u)<0.00001
+            }
+        }
+    }
+    let long=rwy_axis(0)
+    assert rwy_cross(15,0,rwy_pin(long,445.0,0.0))
+    assert rwy_cross(15,0,rwy_pin(long,1479.0,0.0))
+    assert !rwy_cross(15,0,rwy_pin(long,2459.0,0.0))
+    // The 26R aiming station is one thousand feet past its displaced end.
+    let aim=rwy_test_source(long,12436.0,0.0)
+    assert std.f64.abs(aim.x-3042.0)<1.0 && std.f64.abs(aim.y-602.0)<1.0
+}
+test "A reversed split at a threshold is one runway and a partial survey stays partial" {
+    let r=rwy_axis(3)
+    let data=Survey{points:Vec.with_capacity<MapPin>(4),ways:Vec.with_capacity<MapWay>(2)}
+    let joint=r.feet-r.far
+    data.points.push(rwy_test_source(r,0.0,0.0))
+    data.points.push(rwy_test_source(r,joint,0.0))
+    data.ways.push(MapWay{kind:MapKind.Runway,start:0,end:2})
+    assert rwy_available(data)==0
+    data.points.push(rwy_test_source(r,r.feet,0.0))
+    data.points.push(rwy_test_source(r,joint,0.0))
+    data.ways.push(MapWay{kind:MapKind.Runway,start:2,end:4})
+    assert rwy_available(data)==8
+    let offset=[rwy_test_source(r,0.0,80.0),rwy_test_source(r,r.feet,80.0)]
+    assert rwy_match(offset).0<0
+}
+
+test "Both thresholds have twelve keys and the three precision approaches use distinct distance groups" {
+    for i in 0i32..4 {
+        let r=rwy_axis(i)
+        assert !rwy_mark(r,-1.0,73.0) && !rwy_mark(r,r.feet+1.0,73.0)
+        for end in [false,true] {
+            let s=if end {r.feet-r.far} else {r.near}
+            let sign=if end {-1.0f64} else {1.0}
+            let count=0i32
+            let last=false
+            for j in -139i32..=139 {
+                let painted=rwy_mark(r,s+sign*85.0,j.to_f64()*0.5)
+                if painted && !last {count+=1}
+                last=painted
+            }
+            assert count==12
+            assert rwy_mark(r,s+sign*420.0,0.0) && rwy_mark(r,s+sign*539.0,0.0)
+            assert !rwy_mark(r,s+sign*540.0,0.0) && rwy_mark(r,s+sign*620.0,0.0)
+            let precise=if end {i==0 || i==1} else {i==2}
+            for side in [-1.0f64,1.0] {
+                assert rwy_mark(r,s+sign*1050.0,side*46.0)
+                assert !rwy_mark(r,s+sign*900.0,side*46.0)
+                assert rwy_mark(r,s+sign*520.0,side*64.0)==precise
+                assert rwy_mark(r,s+sign*1520.0,side*52.0)==precise
+                assert !rwy_mark(r,s+sign*1520.0,side*64.0)
+                assert rwy_mark(r,s+sign*2520.0,side*40.0)==precise
+                assert !rwy_mark(r,s+sign*2520.0,side*52.0)
+            }
+        }
+    }
+}
+test "The fixed viewpoint sees caution and approach colors and excludes taxi lights at crossings" {
+    for i in 0i32..4 {
+        let r=rwy_axis(i)
+        if i!=1 {assert rwy_edge(r,r.near-1.0)==0xff4b38}
+        assert rwy_edge(r,r.near)==0xfff8e9 && rwy_edge(r,r.feet-2001.0)==0xfff8e9
+        assert rwy_edge(r,r.feet-2000.0)==0xffc34a
+        if i!=3 {assert rwy_intensity(i)>rwy_intensity(3)}
+    }
+    let main=MapWay{}
+    let apron=MapWay{}
+    map_tag(mut main,"aeroway","taxiway")
+    map_tag(mut apron,"aeroway","taxilane")
+    assert main.kind==.Taxi && apron.kind==.Taxi && road_brush(main).radius>road_brush(apron).radius
+    let f=MapField{ground:Vec.filled(0,0u32),height:Vec.filled(70000,0u32),
+        zone:Vec.filled(70000,0u8),glow:Vec.filled(30000,0u32)}
+    let j=(8*FIELD_W+6).to_u64()
+    let k=(4*MAP_W+3).to_u64()
+    f.zone[j]=1
+    rwy_taxi_lamp(mut f,6,8)
+    assert f.glow[k]==0
+    f.zone[j]=0
+    rwy_taxi_lamp(mut f,6,8)
+    assert (f.glow[k]&255)>(f.glow[k]>>16)
+}
+
+test "KLAS approach bars meet their own displaced threshold from the correct direction" {
+    for j in 0i32..3 {
+        let r=rwy_axis(j)
+        let threshold=if j==2 {r.near} else {r.feet-r.far}
+        for n in 1i32..=7 {
+            let t=rwy_local(r,rwy_approach(r,200.0*n.to_f64(),0.0))
+            let distance=if j==2 {threshold-t.x} else {t.x-threshold}
+            assert std.f64.abs(t.y)<0.00001
+            assert std.f64.abs(distance-200.0*n.to_f64())<0.00001
+        }
+    }
+}
