@@ -2,6 +2,10 @@
 
 ## 27 December 2026
 
+### Linux display
+
+The Linux wallpaper can now present the city through shared GL textures. It keeps the existing memory path for displays without desktop GL and for slow readers. See the [comparison and pixel test](docs/PERFORMANCE.md#shared-gl-textures).
+
 ### Taxis and roadside assistance
 
 On [Aria Place](https://www.openstreetmap.org/way/52133906), up to three cabs slow, wait and leave in order. On I‑15, a disabled sedan occasionally draws a service pickup onto the shoulder. The incidents and dispatches are simulated.

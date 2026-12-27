@@ -93,3 +93,13 @@ A separate comparison on `a4f96b5` included northern and western map coverage, t
 The final integration at `524daa4` uses the north preview flag and the new traffic batches from `1bfb330`. A separate 4,096-frame paired run compared both sets of reservations, vehicle state, source samples, final RGB, projection keys and damage, including jumps across the boundary at Sahara. Every pair matched. With a 960 ms sample interval on the 384-second tour, mean process CPU time per frame fell from 5.970 to 5.168 ms. Tropicana at noon fell from 7.441 to 4.889 ms. Sahara itself varied from 5.136 to 5.149 ms by day and 6.838 to 6.925 ms at night. The development Mac was also running other builds. These figures exclude the display server.
 
 The macOS and Linux release suites passed 567 and 564 cases. The portable suite passed 546, both 56-frame simulations and four reference images. The native builds matched all 37 fixed scenes and both terrain caches.
+
+## Shared GL textures
+
+[texring.blood](../src/texring.blood) keeps three RGB textures and three pixel unpack buffers. Each buffer remembers its last complete image. The renderer copies every changed or erased band since the last time that slot was used. A single upload transfers the complete image from the buffer. The [GDK builder](https://docs.gtk.org/gdk4/method.GLTextureBuilder.build.html) receives a [sync object](https://docs.gtk.org/gdk4/method.GLTextureBuilder.set_sync.html) for that upload. A slot stays busy until the reader releases it.
+
+The Linux executable links libGL. It tries desktop GL 3.2 and can switch to memory textures on startup or mid-frame. A busy third slot or an upload failure starts the memory path with a full copy. The macOS presentation code is separate.
+
+Run `./projector --texture-check` on Linux with a GDK display. This opens no window. It compares 1,200 images against the CPU pixels, holds three snapshots, forces a transition to memory and checks all four images. Exit status 2 means the GL test could not run. The log distinguishes an unavailable display from a verified memory fallback.
+
+Four alternating pairs of nine-second measurements at 2560 × 1664 on an isolated ARM64 Wayland output averaged 19.86% of one CPU core with memory textures and 13.81% with GL. Each sample used the same offline Strip view after a one-second warmup. The compositor ran near 62 Hz. The measurement covers the wallpaper process. GPU energy, driver activity in other processes and the cost of other scenes can differ. Separate screen captures at the Strip, KLAS and Downtown matched all 4,259,840 pixels on both paths.
