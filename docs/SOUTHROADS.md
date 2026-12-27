@@ -23,7 +23,7 @@ The peak fractions are display choices for the subset of lanes drawn at this sca
 
 ## Playback and integration
 
-Call `south_traffic(mut view,pan,now,phase,t,arena_pressure(phase))` on the extended 1280 × 832 map after composing terrain and before drawing aircraft or projecting glyphs. The result counts painted cars. The calendar instant `now` and local `t` select lighting and existing closure rules. The continuous detail clock `phase` drives dispatch, movement, signals and the event pulse during a dial hold. The two clocks coincide during ordinary playback.
+Call `south_traffic(mut view,pan,now,phase,t,arena_pressure(now))` on the extended 1280 × 832 map after composing terrain and before drawing aircraft or projecting glyphs. The result counts painted cars. The calendar instant `now` and local `t` select lighting and existing closure rules. The event pulse and occupancy follow the selected date. The continuous detail clock `phase` drives dispatch, movement and signals during a dial hold. The renderer uses `south_driving` with a row mask in the retained airport view. The two clocks coincide during ordinary playback.
 
 A stable entry slot determines each car's paint and travel time. A bounded replay calculates its queue position, reserves space beyond short intersections and delays release behind the preceding car. Green lasts 61 seconds in a modelled 144-second cycle with four seconds of amber. Perpendicular through movements at the airport approaches and Russell are offset by 72 seconds. A stopped queue leaves about 10.7 metres between centres so individual roofs remain visible. The renderer hides cars in 62 lane-specific intervals identified from bridges, ramps and foreground buildings in the map bake.
 
