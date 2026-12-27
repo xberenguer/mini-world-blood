@@ -1,0 +1,112 @@
+namespace projector
+
+// © OpenStreetMap contributors, ODbL. Only outdoor Green and Blue
+// spans and the two short Blue ramps qualify. See docs/APM.md.
+fn apm_piece(w:MapWay)->i32 {
+    if w.kind!=.Tram || w.enclosed {return -1}
+    let part=match w.id {
+        331917798=>0i32,111339188=>1,179220518=>2,179220519=>3,
+        179220516=>4,34009704=>5,_=> -1
+    }
+    if part<0 || w.viaduct!=(part<4) {return -1}
+    let layer=if part<2 {2i32} else if part<4 {1i32} else {0}
+    if w.layer==layer {part} else {-1}
+}
+
+// The first four unused colour tags belong to guideways. Keep
+// the zone byte free for road surveys. Later streets and roofs
+// overwrite the full colour, so only the winning way retains a tag.
+fn apm_tag(w:MapWay)->u32 {
+    let part=apm_piece(w)
+    let line=if part<4 {part} else {part-2}
+    (line+1).to_u32()<<24
+}
+fn apm_cell(x:i32,y:i32)->bool {
+    x>=APM_X-2*MAP_LEFT && x<APM_X-2*MAP_LEFT+APM_WIDTH && y>=APM_Y && y<1620
+}
+
+// A guideway may pass behind a roof. Keep the first hidden row to
+// cut the pier, deck, cabin and lights against the same silhouette.
+fn apm_horizon(f:MapField,x:i32,y:i32,line:i32)->i32 {
+    if !apm_cell(x,y) {return 0}
+    let k=(y*f.cols+x).to_u64()
+    if f.ground[k]>>24!=(line+1).to_u32() || f.height[k]!=0 {return 0}
+    apm_clearance(f.height[k..],f.cols.to_u64(),y)
+}
+fn apm_clearance(height:[u32],pitch:u64,y:i32)->i32 {
+    let limit=y+11
+    for d in 1u64..266 {
+        let h=(height[d*pitch]>>24).to_i32()
+        if h!=0 {limit=std.num.min(limit,y+d.to_i32()-h)}
+    }
+    limit
+}
+
+fn apm_lift(line:i32,s:f64)->f64 {
+    if line<2 {return 4.0}
+    // A gentle descent onto the short unbridged approach at the
+    // Blue portal. Vertical dimensions are illustrative.
+    let edge=if line==2 {419.0} else {425.0}
+    3.25*std.f64.min(1.0,std.f64.max(0.0,(edge-s)/88.0))
+}
+
+fn apm_axis(mut words:[u32],f:MapField,data:Survey,pieces:[MapWay],line:i32)->bool {
+    let station=0.0
+    let reverse=line%2!=0
+    let previous=MapPin{}
+    let parts=if line<2 {1i32} else {2}
+    for j in 0i32..parts {
+        let w=pieces[(line+2*j).to_u64()]
+        if w.end<=w.start+1 || w.end>data.points.len() {return false}
+        let pts=data.points[w.start..w.end]
+        let a=pts[if reverse {pts.len()-1} else {0}]
+        if j!=0 && (a.x!=previous.x || a.y!=previous.y) {return false}
+        for n in 1u64..pts.len() {
+            let b=pts[if reverse {pts.len()-1-n} else {n}]
+            if b.x<=a.x || a.x<2316.0 || b.x>=2499.0 || a.y<730.0 || b.y<730.0 ||
+                a.y>800.0 || b.y>800.0 {return false}
+            let d=std.f64.sqrt(gate_sq(gate_metres(b,a)))
+            if station+d>460.0 {return false}
+            let p=field_pin(a)
+            let q=field_pin(b)
+            for x in std.f64.ceil(p.x).to_i32()..std.f64.ceil(q.x).to_i32() {
+                let t=(x.to_f64()-p.x)/(q.x-p.x)
+                let s=station+d*t
+                let y=p.y+(q.y-p.y)*t
+                let cut=apm_horizon(f,x,std.f64.round(y).to_i32(),line)
+                let deck=std.f64.round(32.0*(y-apm_lift(line,s))).to_i32()
+                words[apm_index(line,x+2*MAP_LEFT)]=apm_entry(std.f64.round(64.0*s).to_i32(),deck,cut)
+            }
+            station+=d
+            a=b
+        }
+        previous=a
+    }
+    std.f64.abs(station-apm_span(line).to_f64())<3.0
+}
+
+fn apm_survey(mut f:MapField,data:Survey)->Vec<u32> {
+    let words=Vec.filled(APM_SLOTS,0u32)
+    if f.cols!=FIELD_W || f.rows!=FIELD_H {return words}
+    let pieces=[MapWay{};6]
+    let complete=true
+    for w in data.ways {
+        let part=apm_piece(w)
+        if part<0 {continue}
+        if pieces[part.to_u64()].id!=0 {complete=false}
+        pieces[part.to_u64()]=w
+    }
+    for line in 0i32..4 {
+        if !complete || !apm_axis(mut words,f,data,pieces,line) {
+            words.truncate(0)
+            break
+        }
+    }
+    for y in APM_Y..1620 {
+        let k=(y*f.cols+APM_X-2*MAP_LEFT).to_u64()
+        for i in k..k+APM_WIDTH.to_u64() {
+            if f.ground[i]>>24<=4 {f.ground[i]=f.ground[i]&0xffffff}
+        }
+    }
+    words
+}

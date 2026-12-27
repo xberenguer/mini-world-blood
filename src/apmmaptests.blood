@@ -1,0 +1,73 @@
+namespace projector
+
+// Straight synthetic fixtures test encoding and clipping without a PBF.
+fn apm_fixture()->Vec<u32> {
+    let words=Vec.filled(APM_SLOTS,0u32)
+    for line in 0i32..4 {
+        let i=line.to_u64()
+        let first=[4644i32,4641,4661,4657][i]
+        let last=[4894i32,4892,4985,4988][i]
+        let y=[1513i32,1519,1499,1507][i]
+        let target=[1583i32,1588,1469,1472][i]
+        for x in first..=last {
+            let n=x-first
+            let s=n*64*apm_span(line)/(last-first)
+            let v=y*32+n*32*(target-y)/(last-first)
+            words[apm_index(line,x)]=apm_entry(s,v,if x==4766 {0i32} else {1700})
+        }
+    }
+    words
+}
+
+test "LAS tram selects only matching outdoor spans and clips at the nearest roof" {
+    let w=MapWay{id:331917798}
+    map_tag(mut w,"railway","light_rail")
+    map_tag(mut w,"bridge","yes")
+    assert apm_tag(w)==0
+    map_tag(mut w,"layer","2")
+    assert apm_tag(w)==0x01000000 && apm_piece(w)==0
+    for key in ["covered","tunnel","indoor"] {
+        let closed=w
+        map_tag(mut closed,key,"yes")
+        assert apm_tag(closed)==0
+    }
+    w.id=1281976680
+    assert apm_piece(w)<0
+    w=MapWay{id:34009704,kind:.Tram}
+    assert apm_tag(w)==0x04000000 && apm_piece(w)==5
+    assert apm_lift(3,0.0)>apm_lift(3,390.0) && apm_lift(3,426.0)==0.0
+    let roof=[0u32;532]
+    assert apm_clearance(roof,2,1520)==1531
+    roof[4]=0x06000021
+    roof[7]=0x3d000019
+    roof[20]=0x0d000005
+    assert apm_clearance(roof,2,1520)==1516
+    roof[20]=0x13000005
+    assert apm_clearance(roof,2,1520)==1511
+}
+
+test "LAS tram cache preserves prior payload and RGB and rejects broken registration" {
+    let words=apm_fixture()
+    assert apm_valid(words) && apm_clear(words)==1156
+    let day=Vec.filled(APM_LIMIT+1,0x38ec8051u32)
+    assert !apm_pack(mut day[..APM_LIMIT-1],words,4294968174)
+    assert apm_pack(mut day,words,4294968174)
+    let raw=Vec.with_capacity<u8>(32+4*day.len())
+    for i in 0i32..8 {raw.push_u32_le(if i==4 {878u32} else if i==5 {1u32} else {0})}
+    for i in 0u64..day.len() {
+        assert day[i]&0xffffff==0xec8051
+        if i<APM_BASE || i>=APM_LIMIT {assert day[i]==0x38ec8051}
+        raw.push_u32_le(day[i])
+    }
+    let .Some(copy)=apm_load(raw) else {assert false;return}
+    for i in 0u64..words.len() {assert words[i]==copy[i]}
+    assert apm_load(raw[..32+4*APM_LIMIT-1]) is .None
+    for k in [16u64,20,35+4*APM_BASE,35+4*(APM_BASE+4*(3+apm_index(2,4772)))] {
+        raw[k]=raw[k]^128
+        assert apm_load(raw) is .None
+        raw[k]=raw[k]^128
+    }
+    words[apm_index(3,4862)]=0
+    assert !apm_valid(words)
+    assert !apm_pack(mut day,words,4294968174)
+}
