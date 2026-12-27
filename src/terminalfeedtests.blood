@@ -103,13 +103,18 @@ test "Terminal predictions reproduce all 827 direction and service-day departure
     }
 }
 
-test "Terminal predictions match all four directions and expire on the earlier clock" {
-    let now=1798396440000i64
+fn t1_directions(now:i64)->Vec<u8> {
     let raw=t1_header(now)
     t1_record(mut raw,T1Report{stamp:now-13000,arrival:now-150000,leave:now-130000})
     t1_record(mut raw,T1Report{stamp:now-21000,start:585,line:3,arrival:now-100000})
     t1_record(mut raw,T1Report{stamp:now-5000,start:613,line:1,arrival:now+810000})
     t1_record(mut raw,T1Report{stamp:now-4500,start:648,line:0,leave:now+900000})
+    raw
+}
+
+test "Terminal predictions match all four directions and expire on the earlier clock" {
+    let now=1798396440000i64
+    let raw=t1_directions(now)
     let live=Observations{}
     let d=rtc_publish(mut live,raw,now,empty_rtc())
     assert d.stamp==now && d.count==0
@@ -121,11 +126,7 @@ test "Terminal predictions match all four directions and expire on the earlier c
     assert terminal_weights(f,now+1200).1==256 && terminal_weights(f,now+68400).1==128
     assert terminal_weights(f,now+69000).1==0 && terminal_weights(f,now-1).1==0
     assert terminal_forecasts(f,now+2000)==4 && terminal_forecasts(f,now+69000)==0
-    assert mac_rtc_status(live,true,true,false,now+2000)=="RTC · 0 Deuce updates · 4 T1 forecasts (±20 min)"
-    assert mac_rtc_status(live,true,false,false,now+2000)=="RTC · simulated timetables"
-    assert mac_rtc_status(live,true,true,true,now+2000)=="Transit updates paused"
-    assert mac_rtc_status(live,true,true,false,now+69000)=="RTC · 0 Deuce updates · 0 T1 forecasts (±20 min)"
-    assert mac_rtc_status(live,true,true,false,now+91000)=="RTC · awaiting trip updates"
+    assert rtc_counts(live,now+2000)=="RTC · 0 Deuce updates · 4 T1 forecasts (±20 min)"
 }
 
 test "Terminal predictions reject a missing call, mismatched day, stale and invalid clocks" {
@@ -196,27 +197,21 @@ test "Terminal predictions resolve duplicates in either order and keep the last 
     }
 }
 
-test "Terminal predictions retain Sunday service after midnight and stop on preview and expiry" {
+test "Terminal predictions retain Sunday service after midnight and expire stale calls" {
     let now=1798447560000i64
     let raw=t1_header(now)
     t1_record(mut raw,T1Report{line:2,start:1470,stamp:now,arrival:now-321000,leave:now-299000})
     t1_record(mut raw,T1Report{line:3,start:1439,stamp:now,arrival:now-440000})
     let reports=Observations{}
-    let sky=Conditions{}
-    assert mac_feed_accept(.Bus,raw,mut reports,mut sky,now,empty_rtc())
+    assert rtc_publish(mut reports,raw,now,empty_rtc()).stamp==now
     assert terminal_forecasts(reports.terminal,now)==2
     let a=reports.terminal.current.tips[0]
     let b=reports.terminal.current.tips[1]
     assert a.due==b.due && a.due==now-360000 && a.line!=b.line
     assert a.shift+b.shift== -19000
-    for dial in [CityDial{value: -60000},CityDial{running:true},CityDial{}] {
-        let text=mac_rtc_status(reports,true,current_clock(dial),false,now+80000)
-        if current_clock(dial) {assert text=="RTC · 0 Deuce updates · 2 T1 forecasts (±20 min)"}
-        else {assert text=="RTC · simulated timetables"}
-    }
-    mac_feed_expire(mut reports,mut sky,now+91000)
+    assert terminal_forecasts(reports.terminal,now+80000)==2
+    terminal_expire(mut reports.terminal,now+91000)
     assert reports.terminal.current.size==0 && reports.terminal.changed==0
-    assert mac_rtc_status(reports,true,true,false,now+91000)=="RTC · awaiting trip updates"
 }
 
 fn t1_delayed(now:i64)->Observations {
@@ -348,10 +343,7 @@ test "Terminal predictions clear on the first preview frame, through acceleratio
         }
         let forecast=i==0 || i==8
         assert equal!=forecast
-        let status=mac_rtc_status(live,true,enabled,false,t)
-        if forecast {assert status=="RTC · 0 Deuce updates · 2 T1 forecasts (±20 min)"}
-        else if enabled {assert status=="RTC · awaiting trip updates"}
-        else {assert status=="RTC · simulated timetables"}
+        assert forecast==(enabled && terminal_forecasts(live.terminal,t)==2)
     }
 }
 
@@ -376,9 +368,7 @@ test "Terminal predictions and Deuce estimates share one accepted response witho
     let rollback=live.terminal
     terminal_expire(mut rollback,now-1)
     assert rollback.changed==0 && rollback.current.size==0
-    let sky=Conditions{}
-    mac_feed_expire(mut live,mut sky,now+83000)
-    assert live.feed.count==1 && live.terminal.current.size==0
-    mac_feed_expire(mut live,mut sky,now+90001)
-    assert live.feed.count==0
+    terminal_expire(mut live.terminal,now+83000)
+    assert rt_fresh(live.feed.stamp,now+83000) && live.terminal.current.size==0
+    assert !rt_fresh(live.feed.stamp,now+90001)
 }

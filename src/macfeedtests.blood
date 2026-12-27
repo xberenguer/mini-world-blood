@@ -222,3 +222,57 @@ test "Mac feed native chunks publish once and preserve good data across transpor
         }
     }
 }
+
+test "Mac RTC labels count only current terminal visits and respect hidden and preview states" {
+    let now=1798396440000i64
+    let raw=t1_directions(now)
+    let live=Observations{}
+    let sky=Conditions{}
+    assert mac_feed_accept(.Bus,raw,mut live,mut sky,now,empty_rtc())
+    assert mac_rtc_status(live,true,true,false,now+2000)=="RTC · 0 Deuce updates · 4 T1 forecasts (±20 min)"
+    assert mac_rtc_status(live,true,false,false,now+2000)=="RTC · simulated timetables"
+    assert mac_rtc_status(live,true,true,true,now+2000)=="Transit updates paused"
+    assert mac_rtc_status(live,true,true,false,now+69000)=="RTC · 0 Deuce updates · 0 T1 forecasts (±20 min)"
+    assert mac_rtc_status(live,true,true,false,now+91000)=="RTC · awaiting trip updates"
+    mac_feed_expire(mut live,mut sky,now+69000)
+    assert live.feed.stamp==now && live.terminal.current.size==0
+    mac_feed_expire(mut live,mut sky,now+91000)
+    assert live.feed.stamp==0
+}
+
+test "Mac RTC labels follow terminal forecasts through midnight, preview and expiry" {
+    let now=1798447560000i64
+    let raw=t1_header(now)
+    t1_record(mut raw,T1Report{line:2,start:1470,stamp:now,arrival:now-321000,leave:now-299000})
+    t1_record(mut raw,T1Report{line:3,start:1439,stamp:now,arrival:now-440000})
+    let reports=Observations{}
+    let sky=Conditions{}
+    assert mac_feed_accept(.Bus,raw,mut reports,mut sky,now,empty_rtc())
+    assert terminal_forecasts(reports.terminal,now)==2
+    let a=reports.terminal.current.tips[0]
+    let b=reports.terminal.current.tips[1]
+    assert a.due==b.due && a.due==now-360000 && a.line!=b.line
+    assert a.shift+b.shift== -19000
+    for dial in [CityDial{value: -60000},CityDial{running:true},CityDial{}] {
+        let text=mac_rtc_status(reports,true,current_clock(dial),false,now+80000)
+        if current_clock(dial) {assert text=="RTC · 0 Deuce updates · 2 T1 forecasts (±20 min)"}
+        else {assert text=="RTC · simulated timetables"}
+    }
+    mac_feed_expire(mut reports,mut sky,now+91000)
+    assert reports.terminal.current.size==0 && reports.terminal.changed==0
+    assert mac_rtc_status(reports,true,true,false,now+91000)=="RTC · awaiting trip updates"
+}
+
+test "Mac RTC labels return to fresh service only while live forecasts are available" {
+    let real=1798482080000i64
+    let live=t1_delayed(real)
+    for i in 0i64..4 {
+        let t=if i<3 {real+100*i} else {real+91000}
+        let enabled=i!=1
+        let forecast=i==0 || i==2
+        let status=mac_rtc_status(live,true,enabled,false,t)
+        if forecast {assert status=="RTC · 0 Deuce updates · 2 T1 forecasts (±20 min)"}
+        else if enabled {assert status=="RTC · awaiting trip updates"}
+        else {assert status=="RTC · simulated timetables"}
+    }
+}
