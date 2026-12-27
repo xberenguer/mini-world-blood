@@ -76,11 +76,12 @@ fn i15_visible(line:[u32],pan:Pan,x:i32,y:i32)->bool {
 // Reuse the original finish, roof, beams, sill and responder code. A small
 // scratch corner at its native 1280 pitch avoids applying old world-space
 // overpasses in camera coordinates. No change to the static exposure cache.
-fn i15_car(mut out:[u32],mut tile:[u32],line:[u32],pan:Pan,point:RoadPoint,trip:CarTrip,ms:i64,day:i32,fade:i32,mut marks:[u64]) {
+fn i15_car(mut out:[u32],mut tile:[u32],line:[u32],pan:Pan,point:RoadPoint,trip:CarTrip,ms:i64,day:i32,fade:i32,signal:RoadSignal,mut deck:CallDeck,mut marks:[u64]) {
     let pos=point
     pos.x-=pan.x.to_f64()*0.5
     pos.y-=pan.y.to_f64()*0.5
     if pos.x< -8.0 || pos.x>1287.0 || pos.y< -8.0 || pos.y>839.0 {return}
+    if signal.detail>0 {call_record(mut deck,pos,trip,signal,fade*signal.detail/256,line,pan)}
     let left=std.f64.floor(pos.x).to_i32()-7
     let top=std.f64.floor(pos.y).to_i32()-7
     pos.x-=left.to_f64()
@@ -94,7 +95,8 @@ fn i15_car(mut out:[u32],mut tile:[u32],line:[u32],pan:Pan,point:RoadPoint,trip:
     for y in y0..y1 {
         copy_pixels(mut tile,((y-top)*1280+x0-left).to_u64(),out,(y*1280+x0).to_u64(),width)
     }
-    street_car(mut tile,ms,day,trip,pos,0,fade)
+    if signal.kind==0 {street_car(mut tile,ms,day,trip,pos,signal.brake,fade)}
+    else {call_paint(mut tile,pos,trip.paint,day,fade,signal)}
     let clear=i15_clear(line,pan,y0,y1)
     for y in y0..y1 {
         let src=((y-top)*1280+x0-left).to_u64()
@@ -118,7 +120,9 @@ fn i15_car(mut out:[u32],mut tile:[u32],line:[u32],pan:Pan,point:RoadPoint,trip:
     }
 }
 
-fn southern_flow(mut out:[u32],route:[u32],pan:Pan,phase:i64,day:i32,join:MotionJoin,mut marks:[u64]) {
+fn freeway_layer(mut out:[u32],route:[u32],pan:Pan,phase:i64,day:i32,join:MotionJoin,
+        mut deck:CallDeck,mut marks:[u64]) {
+    deck.size=0
     let rows=i15_route_rows(route)
     if !pan.extended || pan.y<2 || rows==0 || out.len()!=1280*832 {return}
     if i15_left(pan.x)>i15_center(route[rows..],rows-1)+7 {return}
@@ -131,6 +135,7 @@ fn southern_flow(mut out:[u32],route:[u32],pan:Pan,phase:i64,day:i32,join:Motion
         let work=overnight_work(ms)
         // Original lane 5 drain from the Flamingo hidden approach.
         let gate=LaneGate{work:work,drain:36890}
+        let calls=[freeway_call(ms,false),freeway_call(ms,true)]
         for lane in 2i32..6 {
             let reverse=lane%2==1
             let d=if reverse {rows} else {0}
@@ -140,6 +145,13 @@ fn southern_flow(mut out:[u32],route:[u32],pan:Pan,phase:i64,day:i32,join:Motion
             let times=if rows==I15_JOIN_ROWS {i15_window(line,lane,pan)}
                 else {(-2000i64,(1230000000/pace).to_i64())}
             if times.1<times.0 {continue}
+            let call=call_traffic(calls[(lane%2).to_u64()],ms,line,lane)
+            if call.event.start!=0 {
+                // Up to 5,525 ms retardation in the direction of travel.
+                if reverse {times=(times.0-5600,times.1)}
+                else {times=(times.0,times.1+5600)}
+                if lane<4 {call_crew(mut out,mut tile,line,pan,call,ms,std.num.clamp(day,0,256),fade,mut deck,mut marks)}
+            }
             let first=driver_ticket(anchor+(if reverse {times.0} else {-times.1}),lane)
             let last=driver_ticket(anchor+(if reverse {times.1} else {-times.0}),lane)
             for ticket in first..=last {
@@ -148,8 +160,16 @@ fn southern_flow(mut out:[u32],route:[u32],pan:Pan,phase:i64,day:i32,join:Motion
                 let age=if reverse {car.start-anchor} else {anchor-car.start}
                 if age<times.0 || age>times.1 {continue}
                 let at=i15_progress(age.to_i32(),car.id,pace)
-                let point=i15_pose(line,lane,at.to_f64()*pace.to_f64()/1000000.0)
-                i15_car(mut out,mut tile,line,pan,point,car,ms,std.num.clamp(day,0,256),fade,mut marks)
+                let travel=if call.event.start!=0 {call_progress(call,at,lane<4)} else {(at,0i32)}
+                let point=i15_pose(line,lane,travel.0.to_f64()*pace.to_f64()/1000000.0)
+                let detail=0i32
+                if call.event.start!=0 {
+                    call_steer(mut point,call,line,lane)
+                    let delta=std.f64.abs(point.y-832.0-call.event.row.to_f64())
+                    detail=(174.0*call.edge*call_smooth((19.0-delta)/7.0)).to_i32()
+                }
+                i15_car(mut out,mut tile,line,pan,point,car,ms,std.num.clamp(day,0,256),fade,
+                    RoadSignal{brake:travel.1,detail:detail},mut deck,mut marks)
             }
         }
     }

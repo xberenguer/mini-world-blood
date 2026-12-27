@@ -1,0 +1,92 @@
+namespace projector
+
+priv fn call_fixture(north:bool,j:i32)->FreewayCall {
+    FreewayCall{start:120000,help:200000,open:1200000,clear:1560000,
+        row:j,seed:11845,north:north}
+}
+
+test "Freeway call delay preserves the original clock outside the approach and a truck length inside" {
+    let .Some(full)=valley_link(valley_test_core(),valley_test_tail()) else {assert false;return}
+    for lane in 2i32..6 {
+        let north=lane%2==1
+        let base=if north {I15_JOIN_ROWS} else {0}
+        let line=full[base..base+I15_JOIN_ROWS]
+        let outer=lane<4
+        let dir=if north {-1i32} else {1}
+        let e=call_fixture(north,480)
+        let pace=lane_pace(lane)
+        let stop=call_traffic(e,330000,line,lane)
+        assert stop.center>73000
+        assert call_progress(stop,stop.center-dir*7000,outer)==(stop.center-dir*7000,0)
+        assert call_progress(stop,stop.center+dir*73000,outer)==(stop.center+dir*73000,0)
+        assert call_progress(stop,stop.center-3000*dir,outer).1>100
+        let exit=call_traffic(call_fixture(north,1799),330000,line,lane)
+        assert i15_road_time(line,lane,2367)-exit.center.to_i64()>73000
+        assert call_traffic(e,e.start-1,line,lane).event.start==0
+        assert call_traffic(e,e.clear,line,lane).event.start==0
+        for ms in [120000i64,124000,142500,156000,189000,330000,1172000,1195000,1200000,1505000,1559999] {
+            let c=call_traffic(e,ms,line,lane)
+            let x= -8600
+            let last=call_progress(c,c.center+x,outer).0
+            let slowed=false
+            while x<75000 {
+                x+=50
+                let at=c.center+dir*x
+                let y=call_progress(c,at,outer)
+                let rear=call_progress(c,at-dir*1540,outer)
+                assert y.1>=0 && y.1<=256
+                // The shortest nominal headway after individual pace
+                // corrections is still at least 1,540 milliseconds.
+                let gap=(y.0-rear.0)*dir
+                assert gap.to_i64()*pace.to_i64()>7800000
+                assert (at-y.0)*dir>=0 && (at-y.0)*dir<=5525
+                if gap<1530 {slowed=true}
+                if x> -8500 {
+                    let step=(y.0-last)*dir
+                    assert step>=28 && step<=70
+                }
+                last=y.0
+            }
+            if ms==330000 {assert slowed}
+            if ms==120000 || ms==1559999 {assert !slowed}
+        }
+    }
+}
+
+test "Freeway call passing spaces stay on open pavement and rejoin their reserved lane" {
+    let .Some(full)=valley_link(valley_test_core(),valley_test_tail()) else {assert false;return}
+    for dir in 0u64..2 {
+        let line=full[dir*I15_JOIN_ROWS..(dir+1)*I15_JOIN_ROWS]
+        let north=dir!=0
+        assert !call_ready(line,call_fixture(north,810))
+        assert !call_ready(line[..704],call_fixture(north,994))
+        for j in [480i32,580,956,1006,1415,1519,1655,1799] {
+            let e=call_fixture(north,j)
+            assert call_ready(line,e)
+            for ms in [120000i64,123500,330000,1195250,1200000,1556500] {
+                let c=call_traffic(e,ms,line,2+dir.to_i32())
+                let sign=if north {1.0} else {-1.0}
+                for k in -380i32..=380 {
+                    let row=j.to_f64()+k.to_f64()/10.0
+                    let inner=0.0
+                    for lane in [4+dir.to_i32(),2+dir.to_i32()] {
+                        let x=i15_trace(line,lane,row)
+                        let p=RoadPoint{x:x,y:832.0+row,dx: -0.807*sign,dy: -0.591*sign}
+                        let prev=p
+                        call_steer(mut p,c,line,lane)
+                        if k<= -370 || k>=370 {
+                            assert p.x==x && p.y==prev.y
+                            assert p.dx==prev.dx && p.dy==prev.dy
+                        }
+                        let dx=p.x-x
+                        let dy=p.y-prev.y
+                        assert std.f64.abs(dx*0.47675+dy*0.34927)<0.00001
+                        assert std.f64.abs(p.dx*p.dx+p.dy*p.dy-1.0)<0.001
+                        let normal=(p.x*0.591-p.y*0.807)*sign
+                        if lane>3 {inner=normal} else {assert normal-inner>2.86}
+                    }
+                }
+            }
+        }
+    }
+}

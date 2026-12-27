@@ -1,0 +1,81 @@
+namespace projector
+
+// Render in the ordinary 16×16 freeway scratch area. The caller applies
+// the same per-pixel survey, portal and damage checks as a moving car.
+@derive(Copy)
+struct RoadSignal {brake:i32=0,kind:i32=0,amber:i32=0,detail:i32=0}
+
+fn call_paint(mut tile:[u32],pos:RoadPoint,paint:i32,day:i32,fade:i32,signal:RoadSignal) {
+    if fade<=0 {return}
+    let service=signal.kind==2
+    let model=if service {FleetModel{kind:.Pickup,trim:.Toolbox,length_factor:4,width_factor:12}}
+        else {FleetModel{}}
+    let roof=if service {trim_color(0xf8eacb,day.to_u32())} else {car_roof(paint,day)}
+    let light=signal.amber*(400-day/2)/400
+    let work=if service {(256-day)/2} else {0i32}
+    for y in 3i32..=12 {
+        for x in 3i32..=12 {
+            let u=x.to_f64()-pos.x
+            let v=y.to_f64()-pos.y
+            let a=std.f64.round((u*pos.dx+v*pos.dy)*16.0).to_i32()
+            let b=std.f64.round((v*pos.dx-u*pos.dy)*16.0).to_i32()
+            let k=(y*1280+x).to_u64()
+            let old=tile[k]
+            let c=old
+            let body=fleet_coverage(model,a,b)
+            if body>0 {c=twilight(fleet_metal(model,roof,a,b,day),old,body.to_u32())}
+            let side=std.i32.abs(b)-10
+            let end=std.i32.abs(a)-22
+            if service {
+                c=shoulder_glow(c,0xffdaa0,(a-42)*(a-42)+b*b,work)
+                c=shoulder_glow(c,0xffa217,(a-3)*(a-3)+side*side,light)
+                c=shoulder_glow(c,0xb23716,(a+25)*(a+25)+side*side,56)
+            } else {
+                c=shoulder_glow(c,0xff8e17,end*end+side*side,light)
+                c=shoulder_glow(c,0xdc2810,(a+24)*(a+24)+b*b,42)
+            }
+            if c!=old {tile[k]=twilight(c,old,fade.to_u32())}
+        }
+    }
+}
+
+// Positive along is downstream. The two cars stand clear of each other
+// and ease to the shoulder before the illustrated running lane reopens.
+// The pickup approaches and leaves behind them, out of the running lane.
+fn call_station(line:[u32],c:CallTraffic,along:f64,service:bool)->RoadPoint {
+    let dir=if c.event.north {-1.0} else {1.0}
+    let y=c.event.row.to_f64()+dir*along*0.591
+    let i=y.to_u64()
+    let x=(i15_axis(line,i).to_f64()+(y-i.to_f64())*
+        (i15_axis(line,i+1).to_f64()-i15_axis(line,i).to_f64()))/16.0
+    let slope=(i15_axis(line,i+2).to_f64()-i15_axis(line,i-2).to_f64())/64.0
+    let dy=dir/std.f64.sqrt(1.0+slope*slope)
+    let shift= -dir*(if service {5.26} else {5.33-0.52*c.lane})
+    RoadPoint{x:x+shift*0.34927,y:y+832.0-shift*0.47675,dx:dy*slope,dy:dy}
+}
+
+fn call_crew(mut out:[u32],mut tile:[u32],line:[u32],pan:Pan,
+        c:CallTraffic,ms:i64,day:i32,fade:i32,mut deck:CallDeck,mut marks:[u64]) {
+    if c.event.start==0 || c.age<=7100 || c.left<=7100 {return}
+    let e=c.event
+    let age=(ms-e.help).to_i32()
+    for i in 0i32..3 {
+        let help=i==2
+        let begin=if help {std.num.min(c.age-7100,age)} else {c.age-7100-i*470}
+        let end=c.left-7100-(2-i)*910
+        let visible=fade*lamp_fade(std.num.min(begin,end),1400)/256
+        if visible<=0 {continue}
+        let along=if i==0 {2.38} else if i==1 {-2.38} else {
+            -8.85-7.0*(1.0-call_smooth(begin.to_f64()/5200.0))-
+                3.6*(1.0-call_smooth(end.to_f64()/4300.0))
+        }
+        let pos=call_station(line,c,along,help)
+        let paint=if i==0 {e.seed%10000} else {auto_seed(e.seed.to_i64(),81)%10000}
+        let period=if help {890i32} else {1031+paint%271}
+        let phase=(c.age+paint)%period
+        let rise=lamp_fade(std.num.min(phase,period-phase),period/2)
+        let signal=RoadSignal{detail:256,kind:if help {2i32} else {1},
+            amber:if help {47+rise*240/256} else {19+rise*184/256}}
+        i15_car(mut out,mut tile,line,pan,pos,CarTrip{paint:paint},ms,day,visible,signal,mut deck,mut marks)
+    }
+}
