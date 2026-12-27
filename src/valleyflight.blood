@@ -1,10 +1,11 @@
 namespace projector
 
-// Continue the existing fictional tangent in local east/north metres.
-// Start beyond the eastern edge, then cross the old map join with the
-// original heading, speed, lift and climb rate. Never extend a report.
+// Approach from the north or south on the measured bends. For both
+// westbound arrivals, continue the existing tangent past the eastern
+// edge in local east/north metres. Never extend a report.
 fn valley_approach(runway:ArrivalRunway,seconds:f64)->Plane {
     if runway==.L01 {return south_arrival(seconds)}
+    if runway==.R19 {return arrival_19r(seconds)}
     let p=if runway==.R26 {land_jet(0.0)} else {parallel_arrival(0.0)}
     valley_offset(mut p,seconds)
     approach_lift(mut p,KLAS_TOUCHDOWN.to_f64()-seconds)
@@ -26,18 +27,20 @@ priv fn valley_offset(mut p:Plane,seconds:f64) {
     p.feet=airport_level(p.lon)
 }
 
-// The two extension windows are disjoint within a 40-minute slot.
-// A long northbound taxi can still leave its jet aloft as the next
-// aircraft approaches. They are separate reservations.
-fn valley_pass(turn:GateTurn,now:i64)->Option<Plane> {
+// The longest inbound leg begins while the previous westbound jet
+// can still be visible in the southwest corner. Evaluate both bookings
+// independently so a new reservation never hides a departing aircraft.
+fn valley_inbound(turn:GateTurn,now:i64)->Option<Plane> {
     let next=turn.start+KLAS_TURN_MS
     let early=now-next
-    if early>= -SOUTH_LEAD_MS && early<0 && departure_plan(turn.slot,next).booked {
-        let runway=arrival_runway(turn.slot,next,true)
-        if early>= -78000 || runway==.L01 {
-            return Option.Some(valley_approach(runway,early.to_f64()*0.001))
-        }
-    }
+    if early< -R19_LEAD_MS || early>=0 || !departure_plan(turn.slot,next).booked {return Option.None}
+    let runway=arrival_runway(turn.slot,next,true)
+    let lead=match runway {.R19=>R19_LEAD_MS,.L01=>SOUTH_LEAD_MS,_=>78000i64}
+    if early< -lead {return Option.None}
+    Option.Some(valley_approach(runway,early.to_f64()*0.001))
+}
+
+fn valley_outbound(turn:GateTurn,now:i64)->Option<Plane> {
     let late=now-turn.start-KLAS_WEST_EXIT.to_i64()*1000
     if late>=0 && late<90000 && turn.phase==.Away {
         let plan=departure_plan(turn.slot,turn.start)
