@@ -92,4 +92,6 @@ with tempfile.TemporaryDirectory() as folder:
 PY
 ```
 
-Next, check the overlays against the Linux host with a moving coach and remeasure the corner when a registered illustration includes the 2026 marquee. A dated operating schedule or continuous footage would let us refine the estimated loop.
+The later `dc24205` integration passed 387 native macOS tests, 383 Linux tests and 370 portable tests. Four Mac-specific checks were skipped on Linux. The two centered proofs, twelve southern views and airport proof matched between ARM64 macOS and Debian. The shared bus test covers the moving coach in both directions.
+
+Next, remeasure the corner when a registered illustration includes the 2026 marquee. A dated operating schedule or continuous footage would let us refine the estimated loop.
