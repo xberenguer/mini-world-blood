@@ -1,0 +1,80 @@
+namespace projector
+
+test "Silverton roof colors clip and damage only their occupied sample groups" {
+    let .Some(site)=silverton_model(0x439151e1b204b758u64) else {assert false;return}
+    let view=Vec.filled(1280*832,0x778899u32)
+    let marks=[0u64;832]
+    for p in [Pan{},valley_pan(2770,3940),valley_pan(4195,2700),valley_pan(5544,3566)] {
+        assert !silver_visible(p)
+        silver_ground(mut view,mut marks,site,p,0)
+    }
+    for m in marks {assert m==0}
+    for p in [valley_pan(4194,3804),valley_pan(4195,3804),valley_pan(4194,3805),
+            valley_pan(4195,3805),valley_pan(5440,3805),valley_pan(4194,4510),
+            valley_pan(2850,3920),valley_pan(4107,2840)] {
+        let expected=[0u64;832]
+        let n=0i32
+        let parity=(p.x%2+2*(p.y%2)).to_u64()
+        silver_ground(mut view,mut marks,site,p,65536)
+        for i in site.palette.first[parity]..site.palette.first[parity+1] {
+            let q=site.palette.colors[i]
+            let x=(q.x-p.x)/2
+            let y=(q.y-p.y)/2
+            if x<0 || y<0 || x>=1280 || y>=832 {continue}
+            let key=(y*1280+x).to_u64()
+            assert view[key]==twilight(q.day,0x778899,q.alpha)
+            view[key]=0x778899
+            expected[y.to_u64()]=expected[y.to_u64()]|(1u64<<(x/20).to_u64())
+            n+=1
+        }
+        for row in 0u64..832 {assert marks[row]==expected[row];marks[row]=0}
+        assert n>0
+        if p.x>=4194 && p.x<=4195 && p.y<=3805 {assert n>2700}
+        else {assert n<2700}
+    }
+    for color in view {assert color==0x778899}
+}
+
+test "Silverton guests rejoin the outgoing motion clock and preserve native foreground damage" {
+    let .Some(site)=silverton_model(0x439151e1b204b758u64) else {assert false;return}
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let bits=0u64
+    let ref=Vec.filled(214*152,0u32)
+    let ms=1783196700000i64
+    for i in 0i32..9 {
+        let p=if i==7 {valley_pan(5472,3640)} else if i==8 {valley_pan(4194,4542)}
+            else {valley_pan(4194+i%2,3804+i/2%2)}
+        let now=if i==6 {1798401600000i64} else {ms}
+        let t=vegas_date(now)
+        let clock=DistrictClock{now:now,phase:if i==4 || i==5 {ms+8400} else {now}}
+        let join=if i==4 {MotionJoin{outgoing:ms,weight:256}} else {MotionJoin{}}
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        bits=0
+        silver_foreground(mut pix,mut keys,mut bits,site,p,clock,t,65536,join)
+        let rows=[0u64;238]
+        foreground_rows(mut rows,keys)
+        let changes=0i32
+        let count=0i32
+        for j in 0u64..ref.len() {
+            let x=SILVER_X+(j%214).to_i32()-p.x
+            let y=SILVER_Y+(j/214).to_i32()-p.y
+            if x<0 || x>=2560 || y<0 || y>=1664 {continue}
+            let k=(2560*y+x).to_u64()
+            if i==0 {ref[j]=pix[k]}
+            if pix[k]!=ref[j] {changes+=1}
+            if pix[k]==0 {continue}
+            count+=1
+            pix[k]=0
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(row*512+col).to_u64()]==0
+            assert (rows[row.to_u64()]&(1u64<<(col/8).to_u64()))!=0
+            assert (bits&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+        }
+        if i==5 || i==6 {assert changes>12} else {assert changes==0}
+        assert count>0 && count<480
+    }
+}

@@ -1,0 +1,91 @@
+namespace projector
+
+// Dated 2026 pool season, including the two Labor Day weekend
+// performances. Other dates have quiet water. No yearly extrapolation.
+@derive(Copy)
+struct SilverPool {
+    open:bool=false,bar:bool=false,kitchen:bool=false,music:bool=false
+    crowd:i32=0
+}
+
+fn silver_pool(t:VegasTime,sky:Conditions)->SilverPool {
+    let date=t.month*100+t.day
+    if t.year!=2026 || date<501 || date>907 || t.hour<9 || t.hour>=21 {return SilverPool{}}
+    let music=(date==905 || date==906) && t.hour>=12 && t.hour<17
+    let seconds=t.hour*3600+t.minute*60+t.second
+    let fill=lamp_fade(seconds-32400,4500)
+    let drain=lamp_fade(75600-seconds,5400)
+    let peak=if music {256i32} else if t.weekday==0 || t.weekday==6 {205} else {148}
+    // Storms suppress outdoor activity. Wind and wet weather thin the
+    // modeled crowd gradually. These are illustrative reactions.
+    let wind=std.num.max(std.i32.abs(sky.east),std.i32.abs(sky.south))
+    let breeze=std.num.clamp((wind-515)/13,0,124)
+    let crowd=peak*std.num.min(fill,drain)/256*(256-breeze)/256
+    crowd=crowd*(256-std.num.clamp(sky.wet,0,256)*7/8)/256
+    if sky.storm_light>0 {crowd=0}
+    SilverPool{open:true,bar:t.hour>=11,kitchen:t.hour>=11 && t.hour<19,music:music,crowd:crowd}
+}
+
+priv fn silver_mark(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SilverSite,p:Pan,
+        q:MapPin,part:SilverPart,color:u32,power:i32) {
+    if power<=0 {return}
+    let x=std.f64.floor(q.x).to_i32()
+    let y=std.f64.floor(q.y).to_i32()
+    let u=((q.x-x.to_f64())*256.0).to_i32()
+    let v=((q.y-y.to_f64())*256.0).to_i32()
+    for j in 0i32..2 {
+        for i in 0i32..2 {
+            if silver_mask(site,x+i,y+j)!=part {continue}
+            let a=power*(if i==0 {256-u} else {u})*(if j==0 {256-v} else {v})/65536
+            if a>0 {hotel_dot(mut pix,mut keys,mut tiles,x+i-p.x,y+j-p.y,color,a.to_u32())}
+        }
+    }
+}
+
+// Keep bright points visible on a dark glyph even mid-way between
+// two native pixels. The small cubic transition is continuous.
+priv fn silver_pin(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SilverSite,p:Pan,
+        q:MapPin,part:SilverPart,color:u32,power:i32) {
+    let x=std.f64.floor(q.x)
+    let y=std.f64.floor(q.y)
+    let u=q.x-x
+    let v=q.y-y
+    let hit=MapPin{x:x+u*u*(3.0-2.0*u),y:y+v*v*(3.0-2.0*v)}
+    silver_mark(mut pix,mut keys,mut tiles,site,p,hit,part,color,power)
+    silver_mark(mut pix,mut keys,mut tiles,site,p,hit,part,color,power*3/4)
+}
+
+priv fn silver_activity(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SilverSite,p:Pan,
+        pool:SilverPool,phase:i64,weather:Conditions,weight:i32) {
+    // Reflections ripple independently of occupancy. Wind changes
+    // contrast and direction, without restarting the cycle.
+    let gust=std.num.clamp(std.i32.abs(weather.east)/16,0,102)
+    for j in 0i32..5 {
+        let period=3600+171*j.to_i64()
+        let ray=(phase%period+period+j.to_i64()*783)%period
+        let fraction=ray.to_f64()/period.to_f64()
+        let u=if weather.east<0 {1.0-fraction} else {fraction}
+        let hit=silver_point(57.4+15.0*u,30.2+1.24*j.to_f64(),0.0)
+        let k=lamp_fade(std.num.min(ray,period-ray).to_i32(),960)
+        silver_mark(mut pix,mut keys,mut tiles,site,p,hit,.Pool,0xb4ffff,(91+gust)*weight*k/65536)
+    }
+    if pool.crowd==0 {return}
+    let paints=[0xffdf98u32,0xf1fdf4,0xff6454,0x6bd7fa,0xe2ff94,0xffbe8a,0xe099f3,0x78fadc]
+    for j in 0i32..8 {
+        let amount=lamp_fade(pool.crowd-30*j,42)*weight/256
+        if amount<=0 {continue}
+        let swim=j==0 || j==3 || j==6
+        let period=if swim {31700i64} else {38600}
+        let ray=(phase%period+period+j.to_i64()*17383)%period
+        let u=std.f64.min(1.0,std.i64.abs(ray-period/2).to_f64()/(period*2/5).to_f64())
+        let k=u*u*(3.0-2.0*u)
+        let hit=if swim {silver_point(59.0+12.2*k,30.9+j.to_f64()*0.58,0.1)}
+            else if j%2==1 {silver_point(45.2+1.12*j.to_f64(),23.0+17.0*k,1.65)}
+            else {silver_point(55.0+12.0*k,23.0+0.6*j.to_f64(),1.65)}
+        let part=if swim {SilverPart.Pool} else {SilverPart.Deck}
+        let color=paints[j.to_u64()]
+        let shade=MapPin{x:hit.x,y:hit.y+0.85}
+        silver_mark(mut pix,mut keys,mut tiles,site,p,shade,part,0x262544,amount)
+        silver_pin(mut pix,mut keys,mut tiles,site,p,hit,part,color,amount)
+    }
+}

@@ -12,9 +12,10 @@ fn map_delta(buf:[u8],mut cursor:u64,mut value:i64)->bool {
     value>= -100000000000 && value<=100000000000
 }
 
-fn map_nodes(mut nodes:std.Map<i64,MapPin>,buf:[u8],north:bool)->bool {
-    let west=if north {-1152700000i64} else {-1152470000}
-    let east=if north {-1150300000i64} else {-1150830000}
+fn map_nodes(mut nodes:std.Map<i64,MapPin>,buf:[u8],north:bool,valley:bool)->bool {
+    let west=if valley {-1153200000i64} else if north {-1152700000i64} else {-1152470000}
+    let east=if valley {-1149900000i64} else if north {-1150300000i64} else {-1150830000}
+    let low=if valley {359500000i64} else {360200000}
     let high=if north {362200000i64} else {361550000}
     let ids=rt_pick(buf,10)
     let lat=rt_pick(buf,66)
@@ -29,10 +30,12 @@ fn map_nodes(mut nodes:std.Map<i64,MapPin>,buf:[u8],north:bool)->bool {
     while a<ids.b {
         if !map_delta(buf[..ids.b],mut a,mut id) || !map_delta(buf[..lat.b],mut b,mut y) ||
             !map_delta(buf[..lon.b],mut c,mut x) || id<1 {return false}
-        if y<360200000 || y>high || x<west || x>east {continue}
+        if y<low || y>high || x<west || x>east {continue}
         let pt=strip_xy(y.to_f64()*0.0000001,x.to_f64()*0.0000001)
         // Include wide bends, shadows and roofs just outside the frame.
-        if north {
+        if valley {
+            if !valley_node(pt) {continue}
+        } else if north {
             if pt.x< -1200.0 || pt.x>=3700.0 || pt.y< -2000.0 || pt.y>=1900.0 ||
                 (pt.x>=250.0 && pt.y>=350.0) {continue}
         } else if pt.x< -350.0 || pt.y< -200.0 || pt.x>=3650.0 || pt.y>=1820.0 {continue}
@@ -49,6 +52,7 @@ fn map_way(mut out:Survey,nodes:std.Map<i64,MapPin>,buf:[u8],strings:[str])->boo
     let p=refs.a
     if !map_delta(buf[..refs.b],mut p,mut id) {return false}
     let .Some(first)=nodes.lookup(id) else {return true}
+    let land=ValleyTags{}
     let w=MapWay{id:rt_pick(buf,8).n}
     if w.id==0 {return false}
     let keys=rt_pick(buf,18)
@@ -59,12 +63,16 @@ fn map_way(mut out:Survey,nodes:std.Map<i64,MapPin>,buf:[u8],strings:[str])->boo
         let key=rt_number(buf[..keys.b],mut k)
         let val=rt_number(buf[..vals.b],mut v)
         if k>keys.b || v>vals.b || key>=strings.len() || val>=strings.len() {return false}
+        if out.valley {valley_tag(mut land,strings[key],strings[val])}
         if out.north {north_venue_tag(mut w,strings[key],strings[val])}
         map_tag(mut w,strings[key],strings[val])
-        if out.north {north_material(mut w,strings[key],strings[val])}
+        if out.north || out.valley {north_material(mut w,strings[key],strings[val])}
     }
     if v!=vals.b {return false}
-    if w.kind==.Ignore || w.layer<0 {return true}
+    if out.valley {valley_land(mut w,land)}
+    // A closed member can have only descriptive tags (e.g. place=islet).
+    // Keep it for the bounded relation pass, never as standalone terrain.
+    if (w.kind==.Ignore && !out.valley) || w.layer<0 {return true}
     w.start=out.points.len()
     if w.start>=4000000 || out.ways.len()>=300000 {return false}
     out.points.push(first)
@@ -78,6 +86,7 @@ fn map_way(mut out:Survey,nodes:std.Map<i64,MapPin>,buf:[u8],strings:[str])->boo
     }
     w.closed=id==initial
     w.end=out.points.len()
+    if w.kind==.Ignore && (!w.closed || w.end-w.start<4) {out.points.truncate(w.start);return true}
     if w.end-w.start>1 {out.ways.push(w)} else {out.points.truncate(w.start)}
     true
 }
@@ -98,28 +107,32 @@ fn map_block(mut out:Survey,mut nodes:std.Map<i64,MapPin>,buf:[u8])->bool {
         while p<field.b {
             let item=rt_next(buf[..field.b],mut p)
             if item.tag==0 {return false}
+            if strings.len()==0 && (item.tag==26 || (out.valley && item.tag==34)) {
+                let i=table.a
+                while i<table.b {
+                    let s=rt_next(buf[..table.b],mut i)
+                    if s.tag!=10 || strings.len()>=200000 {return false}
+                    strings.push(std.text.from_utf8_slice(buf[s.a..s.b]) ?? "")
+                }
+            }
             // In the sorted Nevada export a relation after the ways
             // confirms that a whole-blob cut inside the way stream
             // cannot pass merely by having enough central Strip roads.
             if item.tag==34 {
                 if out.phase<26 || rt_pick(buf[item.a..item.b],8).n==0 {return false}
+                if out.valley {
+                    if out.phase==26 {out.rings=.Some(valley_index(out.ways))}
+                    if !valley_relation(mut out,buf[item.a..item.b],strings) {return false}
+                }
                 out.phase=34
             } else if item.tag==18 {
                 if out.phase>18 {return false}
                 out.phase=18
-                if !map_nodes(mut nodes,buf[item.a..item.b],out.north) {return false}
-                if !out.north && !taxi_nodes(mut out.taxi,nodes,buf[item.a..item.b],buf[table.a..table.b]) {return false}
+                if !map_nodes(mut nodes,buf[item.a..item.b],out.north,out.valley) {return false}
+                if !out.north && !out.valley && !taxi_nodes(mut out.taxi,nodes,buf[item.a..item.b],buf[table.a..table.b]) {return false}
             } else if item.tag==26 {
                 if out.phase!=18 && out.phase!=26 {return false}
                 out.phase=26
-                if strings.len()==0 {
-                    let i=table.a
-                    while i<table.b {
-                        let s=rt_next(buf[..table.b],mut i)
-                        if s.tag!=10 || strings.len()>=200000 {return false}
-                        strings.push(std.text.from_utf8_slice(buf[s.a..s.b]) ?? "")
-                    }
-                }
                 if !map_way(mut out,nodes,buf[item.a..item.b],strings) {return false}
             }
         }
@@ -164,7 +177,7 @@ fn map_decode(mut out:Survey,buf:[u8])->bool {
         }
         else if !map_block(mut out,mut nodes,block) {return false}
     }
-    if out.north {north_complete(out)} else {survey_complete(out)}
+    if out.valley {valley_complete(out)} else if out.north {north_complete(out)} else {survey_complete(out)}
 }
 
 // Release the PBF and the decoder's node table before allocating the

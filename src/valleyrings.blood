@@ -1,0 +1,108 @@
+namespace projector
+
+// The PBF puts relation tags after the ways. An untagged closed way
+// can be the whole shoreline or an island. Index it once, while node
+// IDs and local coordinates are still available. Only complete closed
+// rings with a single exterior and up to seven holes are supported.
+fn valley_index(ways:[MapWay])->std.Map<i64,u64> {
+    let ids=std.Map.with_capacity<i64,u64>(ways.len())
+    for i in 0u64..ways.len() {
+        let w=ways[i]
+        if !w.closed || w.end-w.start<4 || w.id>100000000000 {continue}
+        let key=w.id.to_i64()
+        if ids.lookup(key) is .Some(_) {ids.insert(key,ways.len())}
+        else {ids.insert(key,i)}
+    }
+    ids
+}
+
+// Form a single even-odd outline. Out and back along the same vertical
+// and horizontal legs adds paired intersections at identical x values,
+// preserving the ground inside the holes without an extra mask.
+fn valley_outline(mut data:Survey,w:MapWay,parts:[u64])->bool {
+    if parts.len()==0 || parts.len()>8 || data.ways.len()>=300000 {return false}
+    let size=0u64
+    for index in parts {
+        if index>=data.ways.len() {return false}
+        let part=data.ways[index]
+        if !part.closed || part.end>data.points.len() || part.end<part.start+4 {return false}
+        size+=part.end-part.start
+    }
+    size+=(parts.len()-1)*3
+    if size>4096 || size+data.points.len()>4000000 {return false}
+    let first=data.points[data.ways[parts[0]].start]
+    let joined=w
+    joined.start=data.points.len()
+    for i in 0u64..parts.len() {
+        let part=data.ways[parts[i]]
+        let turn=MapPin{x:first.x,y:data.points[part.start].y}
+        if i>0 {data.points.push(turn)}
+        for j in part.start..part.end {
+            let p=data.points[j]
+            data.points.push(p)
+        }
+        if i>0 {
+            data.points.push(turn)
+            data.points.push(first)
+        }
+    }
+    joined.end=data.points.len()
+    joined.closed=true
+    data.ways.push(joined)
+    true
+}
+
+fn valley_relation(mut data:Survey,buf:[u8],strings:[str])->bool {
+    let keys=rt_pick(buf,18)
+    let vals=rt_pick(buf,26)
+    let w=MapWay{id:rt_pick(buf,8).n}
+    let t=ValleyTags{}
+    let k=keys.a
+    let v=vals.a
+    let area=false
+    while k<keys.b {
+        let key=rt_number(buf[..keys.b],mut k)
+        let val=rt_number(buf[..vals.b],mut v)
+        if k>keys.b || v>vals.b || key>=strings.len() || val>=strings.len() {return false}
+        if strings[key]=="type" && strings[val]=="multipolygon" {area=true}
+        map_tag(mut w,strings[key],strings[val])
+        valley_tag(mut t,strings[key],strings[val])
+    }
+    if v!=vals.b {return false}
+    if !area || w.layer<0 {return true}
+    valley_land(mut w,t)
+    if w.kind!=.Pond && w.kind!=.Pool && w.kind!=.Sand && w.kind!=.Lawn &&
+        w.kind!=.Pitch && w.kind!=.Lot {return true}
+
+    let .Some(ids)=data.rings else {return false}
+    let roles=rt_pick(buf,66)
+    let refs=rt_pick(buf,74)
+    let types=rt_pick(buf,82)
+    let a=roles.a
+    let b=refs.a
+    let c=types.a
+    let id=0i64
+    let parts=[0u64;8]
+    let count=1u64
+    let outer=false
+    while b<refs.b {
+        let role=rt_number(buf[..roles.b],mut a)
+        let kind=rt_number(buf[..types.b],mut c)
+        if a>roles.b || c>types.b || role>=strings.len() ||
+            !map_delta(buf[..refs.b],mut b,mut id) || id<1 {return false}
+        if kind!=1 {return true}
+        let .Some(index)=ids.lookup(id) else {return true}
+        if index>=data.ways.len() {return true}
+        for j in 0u64..count {if (j!=0 || outer) && parts[j]==index {return true}}
+        if strings[role]=="outer" && !outer {
+            parts[0]=index
+            outer=true
+        } else if strings[role]=="inner" && count<8 {
+            parts[count]=index
+            count+=1
+        } else {return true}
+    }
+    if a!=roles.b || c!=types.b {return false}
+    if outer {let _=valley_outline(mut data,w,parts[..count])}
+    true
+}

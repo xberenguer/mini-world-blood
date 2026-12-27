@@ -58,6 +58,8 @@ fn lay_road(mut f:MapField,points:[MapPin],w:MapWay,casing:bool,surveyed:bool) {
     let guide=if w.kind==.Tram && f.cols==FIELD_W && f.rows==FIELD_H {apm_tag(w)} else {0u32}
     let taxi=surveyed && !casing && w.kind==.Taxi && w.layer==0
     let motorway=!casing && i15_main(w)
+    let mainline=f.valley_lanes && valley_main(w)
+    let bridge=mainline && casing && w.layer==1
     let pavement=f.terminal && !casing && (w.kind==.Freeway || w.kind==.Slip ||
         w.kind==.Road || w.kind==.Street || w.kind==.Lane)
     let b=road_brush(w)
@@ -72,6 +74,9 @@ fn lay_road(mut f:MapField,points:[MapPin],w:MapWay,casing:bool,surveyed:bool) {
         if n<0.01 {a=z;continue}
         let u=dx/n
         let v=dy/n
+        let direction=if z.y>a.y {128u8} else {192}
+        let enter=bridge && j==1 && valley_same_road(f,a,direction)
+        let leave=bridge && j+1==points.len() && valley_same_road(f,z,direction)
         let x0=std.num.max(0,(std.f64.min(a.x,z.x)-radius).to_i32())
         let x1=std.num.min(f.cols-1,(std.f64.max(a.x,z.x)+radius).to_i32())
         let y0=std.num.max(0,(std.f64.min(a.y,z.y)-radius).to_i32())
@@ -86,9 +91,15 @@ fn lay_road(mut f:MapField,points:[MapPin],w:MapWay,casing:bool,surveyed:bool) {
                 let cap=std.f64.max(0.0,std.f64.max(-along,along-n))
                 if cross*cross+cap*cap>radius*radius {continue}
                 let k=(y*f.cols+x).to_u64()
+                // Keep the old pavement through the round cap of its own
+                // viaduct. Side curbs and actual underpasses stay opaque.
+                if ((enter && along<0.0) || (leave && along>n)) && f.zone[k]&192==direction {continue}
                 f.zone[k]=if casing && w.kind!=.Taxi && w.kind!=.Runway {8} else {1}
                 if w.layer>0 && y>=1664 {f.zone[k]=i15_tag(f.zone[k],w.layer,y)}
                 if motorway && y>=1664 {f.zone[k]=if z.y>a.y {9} else {10}}
+                // The southern valley sheet has no terminal survey. Its
+                // ground and first deck use only the low six zone bits.
+                if mainline && !casing {f.zone[k]=f.zone[k]|direction}
                 // An opaque bit and deck number only survive where this
                 // road wins. terminal_survey restores the old zone.
                 if pavement && x>=TERMINAL_LEFT && x<TERMINAL_RIGHT && y>=TERMINAL_TOP && y<TERMINAL_BOTTOM {
@@ -117,9 +128,12 @@ fn ground_order(kind:MapKind)->i32 {
 fn draw_blocks(mut f:MapField,data:Survey) {
     let hits=Vec.filled(4096,0i32)
     let airfield=if f.cols==FIELD_W && f.rows==FIELD_H {rwy_available(data)} else {0u32}
-    for pass in 0i32..4 {
-        for i in 0u64..data.ways.len() {
-            if ground_order(data.ways[i].kind)==pass {map_area(mut f,data,i,mut hits,false)}
+    if data.valley {valley_blocks(mut f,data,mut hits)}
+    else {
+        for pass in 0i32..4 {
+            for i in 0u64..data.ways.len() {
+                if ground_order(data.ways[i].kind)==pass {map_area(mut f,data,i,mut hits,false)}
+            }
         }
     }
     for layer in 0i32..7 {
@@ -128,8 +142,10 @@ fn draw_blocks(mut f:MapField,data:Survey) {
             if w.kind==.Bridge && w.layer==layer {map_area(mut f,data,i,mut hits,false)}
         }
         for pass in 4i32..9 {
+            if data.valley && pass==7 {valley_freeway(mut f,data,layer)}
             for casing in [true,false] {
                 for w in data.ways {
+                    if data.valley && (w.kind==.Freeway || w.kind==.Slip) {continue}
                     if w.layer==layer && ground_order(w.kind)==pass {
                         let pts=data.points[w.start..w.end]
                         if layer==0 && w.kind==.Runway && rwy_active(airfield,rwy_match(pts).0) {continue}
