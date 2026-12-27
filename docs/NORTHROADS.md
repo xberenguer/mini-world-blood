@@ -47,3 +47,32 @@ Run `blood test --release --guard -k 'Downtown'`, then `./projector --north-chec
 A private replay counted crossings every two seconds from January 3 to January 10, 2027, starting at midnight Pacific. The counter distances were 2,174.3 and 2,338.9 m on Main, 1,979.4 m on Fourth and 1,332.4 and 363.2 m on Casino Center. It recorded 214,185 crossings across 2,419,208 stream samples, compared with 214,200 expected from the three published daily averages. The same averages set the probabilities, so this checks implementation and sampling. It does not independently validate actual January traffic. Across 36,148,624 vehicle transitions there were no reversals, unexpected mid-route arrivals or departures, or steps beyond the modeled free speed.
 
 A separate 125 ms replay stressed the three affected Main through lanes with observed demand, 40%, 89% and full dispatch. Across 5,396,087 consecutive vehicle transitions, the minimum following distance exceeded 10.68 m. No vehicle entered on red or occupied the viewing block during the modeled fireworks. The separate east lane continued to turn away from the closure.
+
+## Shared reservations
+
+The eight Downtown lanes occupy vacant third-lane positions in the [shared reservation array](SOUTHROADS.md#reservation-reuse), from East Tropicana through KLAS. Northern plans use negative identifiers while dispatch keeps the original positive seeds. A new lane taking one of these positions triggers reconstruction whenever the identifier changes. Earlier maps without street coverage skip the northern reservation work.
+
+The [queue](../src/northroadflow.blood) still applies the 96-second signals, 16-car storage bound and exact following distance at each frame. Its retained tickets expire at the same admission, horizon and braking boundaries as southern traffic. A [Plaza hold](../src/northdiversion.blood) depends separately on the selected date. All affected lanes rebuild throughout its look-ahead and clearance window, even when a held clock moves independently. The outgoing side of a release always uses full reconstruction.
+
+Run `blood test --release --guard -k 'North bookings'` for [checks of the boundary millisecond, full loads, Plaza timing and slot reuse](../src/northbooktests.blood). A private Blood 0.0.22 release replay on a shared Apple silicon development Mac alternated the prior and revised paths. It matched 2,776,593 northern vehicle samples in 144,000 lane evaluations and 20,252,092 southern vehicle samples in 410,400 evaluations. Every visible ticket, position, paint and brake level matched, as did the southern reservation records.
+
+Across all eight lanes, average process CPU per 60 Hz update changed from 145 to 8 µs at noon, 221 to 10 µs at rush hour, 117 to 38 µs during the Plaza hold and 325 to 16 µs under maximum ordinary dispatch. The largest plan had 261 of its 384 positions in use. When clock changes forced reconstruction, the southern lane set changed from 774 to 667 µs. These times exclude painting.
+
+For street rendering alone, 2,880 paired frames with and without access to the cache matched painted counts, full 1280 × 832 arrays and marked groups. With storage enabled the mean per-frame cost fell from 0.333 to 0.234 ms. The checks included both diversion boundaries, the Plaza, rewinds and changing views.
+
+The [384-second desktop tour](PERFORMANCE.md#eight-stop-desktop-tour) used both surveyed maps, a Deuce timetable and synthetic aircraft and weather. The table includes shared scene work at 30 updates per second. It excludes display, uploads and scheduling.
+
+| Camera | Updates | Before, ms CPU | After, ms CPU | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Fremont | 1,200 | 1.453 | 1.293 | -11.0% |
+| STRAT | 2,400 | 1.119 | 0.992 | -11.3% |
+| Southern stops | 3,600 | 4.918 | 4.939 | +0.4% |
+| Center | 2,400 | 3.835 | 3.834 | 0.0% |
+| Travel | 1,920 | 10.056 | 9.991 | -0.6% |
+| Complete tour | 11,520 | 4.396 | 4.349 | -1.1% |
+
+Another 2,880 frames included terrain capture, time changes and both maps. Mean process CPU changed from 14.372 to 14.160 ms when alternating between Fremont and MGM every frame, 10.816 to 10.662 ms every two frames and 7.185 to 7.175 ms every five. At the Plaza during a storm, the mean rose from 4.752 to 4.822 ms. Rapid date and camera jumps increased the cost from 11.858 to 11.984 ms.
+
+All 14,400 scene pairs matched final pixels, projection keys, damage, map samples, active and outgoing traffic reservations, coach state and reported plane counts. Separate release builds matched 24 RGB proofs. The guarded suite passed 730 cases with two Linux-only skips, and the portable suite passed 706.
+
+The first standalone `--tour-check` had 6 of 1,680 measured frames over 16.67 ms, with a worst time of 83.6 ms. In a sequential repeat, one frame exceeded 16.67 ms before the change and four exceeded it after. The worst elapsed times were 26.0 and 23.8 ms. These are elapsed times on a shared host. Check presentation cadence on each host and measure travel again with the next terrain expansion.

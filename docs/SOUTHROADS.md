@@ -43,7 +43,7 @@ The [lane cache](../src/southbook.blood) keeps every admitted ticket in order, i
 
 A lane plan expires at the next dispatch slot, the first pending car’s entry or the first millisecond beyond the oldest ticket’s inclusive horizon, whichever comes first. A second stop shortens this interval before its brake ramp can begin. Overlapping active stops or a short output buffer disable reuse. The half-hour demand anchor and both event ages must advance consistently with motion. Lanes affected by construction and the outgoing side of a clock release use full reconstruction.
 
-Each camera can hold up to 42 lane plans with 384 tickets each. On this arm64 build the 392,784-byte array is allocated on entering a south or east view. A full plan that cannot fit the next ticket is discarded. Reusing a camera requires no saved traffic file. For future incidents, include new variable reservation inputs in `SouthDemand` or run that lane without reuse.
+Each camera can hold up to 42 lane plans with 384 tickets each. On this arm64 build the 392,784-byte array is allocated once a south, east or surveyed northern traffic view needs it. A full plan that cannot fit the next ticket is discarded. Reusing a camera requires no saved traffic file. For future incidents, include new variable reservation inputs in `SouthDemand` or run that lane without reuse.
 
 ### Verification and CPU
 
@@ -65,7 +65,7 @@ The complete 30 Hz [desktop tour](PERFORMANCE.md#eight-stop-desktop-tour) used b
 
 Another 2,160 paired frames included terrain capture. Mean process CPU per frame went from 6.27 to 5.46 ms with two events, 8.60 to 7.93 ms with storm and event traffic, and 7.75 to 7.05 ms during a release. With large date jumps the cost changed from 16.89 to 16.84 ms. An accelerated dial increased it from 5.01 to 5.06 ms. All 13,680 scene pairs matched pixels, projection keys, damage, map samples, prior traffic reservations, coach state and reported aircraft counts.
 
-Separate road-only comparisons with the surveyed freeway enabled and disabled matched 2,880 full 1280 × 832 buffers, painted counts and row masks, covering 935,919 painted vehicles. Including paint, the mean cost of this road pass went from 1.08 to 0.72 ms. Release builds matched all 24 RGB proofs. The guarded suite passed 693 tests with two Linux-only skips. All 672 portable tests passed. The tests exercise scene rendering without measuring real display cadence. Next, check the northern traffic reconstruction independently, including the timed Plaza closure.
+Separate road-only comparisons with the surveyed freeway enabled and disabled matched 2,880 full 1280 × 832 buffers, painted counts and row masks, covering 935,919 painted vehicles. Including paint, the mean cost of this road pass went from 1.08 to 0.72 ms. Release builds matched all 24 RGB proofs. The guarded suite passed 693 tests with two Linux-only skips. All 672 portable tests passed. The tests exercise scene rendering without measuring real display cadence. The [northern comparison](NORTHROADS.md#shared-reservations) covers the shared storage and timed Plaza closure.
 
 ## Queue and paint costs
 
