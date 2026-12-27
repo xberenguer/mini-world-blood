@@ -1,0 +1,122 @@
+namespace projector
+
+priv fn town_roof(e:f64,n:f64,bias:i32)->TownTile {
+    // Four to five metres above the lawn. Facets meet at the peak.
+    if e< -16.9 && n>16.4 && site_inside([-230i32,232, -198,238, -175,211,
+            -187,180, -221,174, -243,200],e,n) {
+        let day=if e+20.9>n-20.5 {0xffca73u32} else {0xc67441}
+        return town_tile(.Stage,day,0xe48939,bias)
+    }
+    if e>8.4 && n>= -0.8 && n<4.5 && site_inside([92i32,-7, 189,10, 184,43,
+            142,36, 141,44, 85,35],e,n) {
+        return town_tile(.Kiosk,0xf1debd,0x835646,bias)
+    }
+    if e>=0.5 && n<= -6.1 && n>= -24.5 {
+        // Secondary sails at roughly four metres, below the higher
+        // lime canopy seen on the south side of the central walkway.
+        if site_inside([132i32,-89, 216,-65, 221,-138, 152,-158],e,n) ||
+                site_inside([12i32,-173, 117,-168, 103,-230, 41,-240],e,n) {
+            return town_tile(.Sail,0x6696ac,0x29425a,bias)
+        }
+    }
+    TownTile{}
+}
+
+priv fn town_canopy(e:f64,n:f64)->bool {
+    site_inside([6i32,-177, 47,-87, 145,-77, 157,-155, 112,-186, 76,-172],e,n)
+}
+
+priv fn town_crown(e:f64,n:f64,bias:i32)->TownTile {
+    if n< -10.4 || n>0.8 || e< -17.0 || e>19.7 {return TownTile{}}
+    // Palm crowns from 3DEP, separated by glimpses of the footpath.
+    for c in [MapPin{x: -14.3,y: -5.6},MapPin{x: -10.7,y: -5.2},
+            MapPin{x: -5.4,y: -5.6},MapPin{x:0.1,y: -6.0},MapPin{x:3.3,y: -2.7},
+            MapPin{x:8.7,y: -7.0},MapPin{x:13.1,y: -6.3},MapPin{x:17.1,y: -5.1}] {
+        let dx=e-c.x
+        let dy=n-c.y
+        let r=dx*dx+dy*dy
+        if r>=6.25 {continue}
+        let day=if dx>dy {0x758f38u32} else {0x304e26}
+        return town_tile(.Palm,day,0x163233,bias*2-(3.0*r).to_i32())
+    }
+    TownTile{}
+}
+
+priv fn town_seat(e:f64,n:f64)->bool {
+    if e>6.0 || n< -1.5 || n>14.5 {return false}
+    // Orange seat canopies beside the lawn. Locations are approximate.
+    for c in [MapPin{x: -23.5,y:10.0},MapPin{x: -23.0,y:5.5},
+            MapPin{x: -20.6,y:1.8},MapPin{x: -16.0,y: -0.2},
+            MapPin{x: -1.0,y:2.7},MapPin{x:0.8,y:6.2},MapPin{x:2.4,y:9.8}] {
+        let dx=e-c.x
+        let dy=n-c.y
+        if dx*dx+dy*dy<2.45 {return true}
+    }
+    false
+}
+
+priv fn town_surface(origin:MapPin,x:i32,y:i32)->TownTile {
+    let p=site_base(origin,x,y)
+    let bias=grain(x,y)%15-7
+    let tile=town_floor(p.x,p.y,bias)
+    if tile.kind==.Outside {return tile}
+    // At this scale the open sails and palm crowns are separated
+    // from the path. Test each upper surface along the viewing ray.
+    let palm=site_base(origin,x,y+6)
+    let leaves=town_crown(palm.x,palm.y,bias)
+    if leaves.kind==.Palm {return leaves}
+    let sail=site_base(origin,x,y+3)
+    if town_canopy(sail.x,sail.y) {
+        let light=if sail.x+sail.y> -4.5 {0xc6df46u32} else {0x99bd31}
+        return town_tile(.Sail,light,0x50683b,bias)
+    }
+    let high=site_base(origin,x,y+2)
+    let roof=town_roof(high.x,high.y,bias)
+    if roof.kind!=.Outside {return roof}
+    let seat=site_base(origin,x,y+1)
+    if town_seat(seat.x,seat.y) {return town_tile(.Seat,0xf57b32,0x98502b,bias)}
+    if p.y>9.3 && p.y<20.9 {
+        let span=std.f64.abs(p.x-town_span(p.y))
+        if span<1.9 {
+            let day=if span<1.2 {0xe8d7b6u32} else {0x654337}
+            return town_tile(.Bridge,day,0xa17048,bias)
+        }
+    }
+    tile
+}
+
+fn town_model(stamp:u64)->Option<TownPark> {
+    // The first terrain and the later wetland correction change the
+    // park fill. Both have the same measured footprint and walkways.
+    if stamp!=0xabc178bcab3ab80eu64 && stamp!=0x2d8d859bea094a23u64 {return .None}
+    let origin=town_origin()
+    let count=(TOWN_W*TOWN_H).to_u64()
+    let tones=Vec.filled(count,SiteTone{})
+    let mask=Vec.filled(count,TownPart.Outside)
+    let edges=Vec.with_capacity<TownEdge>(1030)
+    for i in 0u64..count {
+        let x=TOWN_X+i.to_i32()%TOWN_W
+        let y=TOWN_Y+i.to_i32()/TOWN_W
+        let p=town_surface(origin,x,y)
+        mask[i]=p.kind
+        tones[i]=p.tone
+        // Narrow shapes can be smaller than a single glyph. Keep a
+        // light trace of their silhouettes over the normal city texture.
+        let power=match p.kind {
+            .Bridge=>198u32,.Seat=>177,.Stage=>168,.Water=>143,.Palm=>137,
+            .Sail=>112,.Island=>102,.Jets=>94,.Kiosk=>85,.Play=>72,
+            .Path=>56,.Lawn=>32,.Outside=>0
+        }
+        if power>0 {edges.push(TownEdge{x:x,y:y,tone:p.tone,power:power})}
+    }
+    let palette=site_palette(tones,TOWN_X,TOWN_Y,TOWN_W,1300)
+    let cells=site_cells(palette,tones,TOWN_X,TOWN_Y,TOWN_W)
+    .Some(TownPark{palette:palette,mask:mask,edges:edges,cells:cells})
+}
+
+priv fn town_mask(site:TownPark,x:i32,y:i32)->TownPart {
+    let u=x-TOWN_X
+    let v=y-TOWN_Y
+    if u<0 || u>=TOWN_W || v<0 || v>=TOWN_H {return .Outside}
+    site.mask[(v*TOWN_W+u).to_u64()]
+}
