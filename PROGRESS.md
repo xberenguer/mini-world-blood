@@ -108,7 +108,9 @@ The combined build passed 441 Linux tests and 428 portable tests. Both camera ho
 
 The [lane dispatcher](docs/SOUTHROADS.md#reservation-reuse) reuses future signal and queue reservations up to the next exact boundary. It reevaluates position and following distance on every frame. Work zones, overlapping stops, capacity limits and outgoing clock blends retain the full planner. No map or save format changes.
 
-The private eight-stop replay took 5.2% less shared CPU overall and 0.9% more on an accelerated clock. All 13,680 frame pairs matched. The standalone branch passed 669 macOS, 665 Linux and 648 portable release tests. Both maps and all 43 fixed pictures matched the baseline. Next, exercise the eight northern streams and the Plaza closure without evicting active southern plans.
+The private eight-stop replay took 5.2% less shared CPU overall and 0.9% more on an accelerated clock. All 13,680 frame pairs matched. The standalone branch passed 669 macOS, 665 Linux and 648 portable release tests. Both maps and all 43 fixed pictures matched the baseline.
+
+The [eight northern streams](docs/NORTHROADS.md) now use vacant slots in that same allocation. A new set of 14,400 paired frames matched. Downtown CPU fell 11%, the two STRAT stops fell 11.3% and the whole replay fell 1.1%. A storm at the Plaza cost 1.5% more. The combined branch passed 672 macOS, 668 Linux and 651 portable tests with both caches and all 43 fixed pictures unchanged. Next, profile glyph colours during continuous travel and check memory against the wider valley tour.
 
 ### Rio and T-Mobile Arena
 
