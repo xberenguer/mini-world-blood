@@ -112,9 +112,16 @@ test "The original rectangle wins at both joins, four corners and half pixels on
     out[at]=out[at]^1
     assert !survey_matches(out,frame,wings,map,seam,65536)
     let p=south_pan(PAN_EAST,PAN_SOUTH)
-    for light in [0i32,16384,64000,65536] {
+    // With a neutral source, the warm low sun must affect both sides
+    // of each join in exactly the same way, including cached views.
+    let point=SOUTH_SIZE-2
+    map.light[point]=0xffffff
+    for light in [0i32,16384,32768,64000,65536] {
         south_view(mut out,frame,wings,mut map,p,light)
-        assert out[1280*832-1]==lit_pixel(corner_color(MAP_RIGHT-1,MAP_H-1),0,light.to_u32())
+        let color=out[1280*832-2]
+        if light==32768 {assert color>>16>((color>>8)&255) && ((color>>8)&255)>(color&255)}
+        assert color==survey_color(frame,wings,map,MAP_RIGHT-2,MAP_H-1,sky_bands(light))
+        assert out[1280*832-1]==sun_pixel(corner_color(MAP_RIGHT-1,MAP_H-1),0,sky_bands(light))
     }
 }
 
@@ -192,4 +199,32 @@ test "A changed preparation leaves the prior cache intact and exact repeats are 
             assert write_south_cache(b"first")
         }
     }
+}
+
+test "The extended window returns to exactly the original frame after time and camera motion" {
+    let city=window_city()
+    let plain=window_city()
+    let day=Vec.filled(1280*832,0xeeb987u32)
+    let night=Vec.filled(day.len(),0x221522u32)
+    let rtc=empty_rtc()
+    let real=1798417980000i64
+    city.cache.south=South{light:Vec.filled(SOUTH_SIZE,0x97ccf8u32),
+        dark:Vec.filled(SOUTH_SIZE,0x02080fu32),current:Vec.filled(CROP_SIZE,0u32)}
+    let waits=[0i64,250,390,450,520,710,930,1200,1340,1440]
+    let keys=[1u64,4,4,5,0,0,3,0,0,0]
+    let xs=[0i32,201,3151,1725,200,199,-197,-198,0,0]
+    let ys=[0i32,1,905,1111,0,0,0,0,0,0]
+    let compared=0i32
+    for i in 0u64..waits.len() {
+        let ms=waits[i]
+        city.pan=south_pan(xs[i],ys[i])
+        plain.pan=Pan{x:camera_x(xs[i]),tx:camera_x(xs[i])}
+        assert window_frame(mut city,day,night,day,night,rtc,real+ms,ms,[keys[i]],[])
+        assert window_frame(mut plain,day,night,day,night,rtc,real+ms,ms,[keys[i]],[])
+        if !beyond_plate(city.pan) {
+            for k in 0u64..city.pixels.len() {assert city.pixels[k]==plain.pixels[k]}
+            compared+=1
+        }
+    }
+    assert compared==7 && city.now==real+1440 && city.pan.extended
 }

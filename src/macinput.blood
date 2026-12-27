@@ -5,7 +5,6 @@ namespace projector
 struct MacQueue {events:Vec<u64>,count:u64=0}
 struct MacInput {
     keys:MacQueue,pointer:MacQueue,quit:bool=false
-    choice:i64=10,start_ms:i64=0
     active:u64=0,pressed:i64=0,due:i64=0,expires:i64=0
     captured:bool=false,start_x:f64=0.0,start_y:f64=0.0
 }
@@ -164,40 +163,52 @@ test "Mac border clicks and out-of-view drags use the shared camera" {
     assert !pan.held && pan.tx==200
 }
 
-// The desktop menu makes hour-sized steps. Feed the exact equivalent
-// into the existing minute dial, including its rolling-day convention,
-// then release it in the same refresh. No synthetic keyboard events.
-fn mac_choice(mut input:MacInput,code:i64,ms:i64,expanded:bool) {
-    if code==1 || code==2 {
-        input.active=0
-        for _ in 0i32..60 {mac_push(mut input.keys,code.to_u64())}
-        mac_push(mut input.keys,5)
-    } else if code==3 {
-        input.active=0
-        mac_push(mut input.keys,3)
-    } else if expanded && code>=10 && code<=13 {
-        input.choice=code
-        input.start_ms=ms
+// An LV menu action is a single clock contact. Use the shared reset to
+// cancel any unfinished hold before moving on the same rolling day.
+fn mac_hour(mut d:CityDial,code:i64,ms:i64) {
+    if code<1 || code>3 {return}
+    let value=d.value
+    dial_key(mut d,3,ms)
+    if code!=3 {
+        let amount=if code==1 {-3600000i64} else {3600000i64}
+        d.value=(value+amount)%86400000
     }
 }
 
-test "Mac menu hours, direction changes and reset use the rolling minute dial" {
-    let input=mac_input()
-    let d=CityDial{}
-    let real=1798358400123i64
-    for step in 0u64..4 {
-        let codes=[1i64,2,2,3]
-        let expected=[-3600000i64,0,3600000,0]
-        mac_choice(mut input,codes[step],0,false)
-        for event in input.keys.events[..input.keys.count] {dial_key(mut d,event,0)}
-        mac_clear(mut input)
-        assert d.value==expected[step] && d.direction==0 && !d.running
-        assert selected_time(real,d)<=real
+test "One Mac menu hour matches sixty minute taps across midnight and either day boundary" {
+    for initial in [0i64,60000,-60000,86399999,-86399999,41234567,-41234567] {
+        for code in [1i64,2] {
+            let menu=CityDial{value:initial}
+            let taps=menu
+            mac_hour(mut menu,code,100)
+            for _ in 0i32..60 {
+                dial_key(mut taps,code.to_u64(),100)
+                dial_key(mut taps,5,100)
+            }
+            assert menu.value==taps.value && menu.contact==1
+            assert menu.direction==0 && !menu.running
+            for real in [1798358400123i64,1772964000000,1793523600000] {
+                assert selected_time(real,menu)==selected_time(real,taps)
+                assert selected_time(real,menu)<=real
+            }
+        }
     }
-    mac_choice(mut input,12,40,false)
-    assert input.choice==10 && input.start_ms==0
-    mac_choice(mut input,13,45,true)
-    assert input.choice==13 && input.start_ms==45 && input.keys.count==0
-    mac_choice(mut input,10,65,true)
-    assert input.choice==10 && input.start_ms==65
+}
+
+test "Mac hour steps disarm a hold and preserve subsequent minute taps and live reset" {
+    let d=CityDial{}
+    dial_key(mut d,1,0)
+    dial_key(mut d,4,250)
+    dial_tick(mut d,375)
+    assert d.running
+    let prior=d.value
+    mac_hour(mut d,2,400)
+    assert !d.running && d.direction==0 && d.value==prior+3600000
+    dial_key(mut d,4,420)
+    assert !d.running
+    dial_key(mut d,1,440)
+    dial_key(mut d,5,441)
+    assert d.value==prior+3540000
+    mac_hour(mut d,3,500)
+    assert d.value==0 && selected_time(1798358400123,d)==1798358400123
 }
