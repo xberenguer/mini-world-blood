@@ -12,17 +12,20 @@ fn north_share(month:i32)->i32 {
 @derive(Copy)
 struct DeparturePlan {north:bool=false,delay:i32=0,booked:bool=false}
 
-fn departure_plan(slot:i32,start:i64)->DeparturePlan {
-    // Use a single pattern for each six-hour local period. Space the
-    // four samples of a day evenly and rotate the set between days.
-    // The extra taxi time never crosses a period boundary. Even for
-    // the longest route the nominal :55:59 becomes :58:17.
-    let stamp=start+KLAS_LIFTOFF.to_i64()*1000
-    let t=vegas_date(stamp)
+// Use a single pattern for each six-hour local period. Space the
+// four samples of a day evenly and rotate the set between days.
+priv fn north_pattern(stamp:i64,t:VegasTime)->bool {
     let day=(stamp+t.offset.to_i64()*60000)/86400000
     let block=((t.hour/6+2)%4).to_i64()
     let phase=((day*381966+block*250000)%1000000+1000000)%1000000
-    let north=phase<north_share(t.month).to_i64()*10000
+    phase<north_share(t.month).to_i64()*10000
+}
+
+fn departure_plan(slot:i32,start:i64)->DeparturePlan {
+    // The extra taxi time never crosses a period boundary. Even for
+    // the longest route the nominal :55:59 becomes :58:17.
+    let stamp=start+KLAS_LIFTOFF.to_i64()*1000
+    let north=north_pattern(stamp,vegas_date(stamp))
     let delay=if north {north_delay(slot)} else {0i32}
     DeparturePlan{north:north,delay:delay,booked:turn_booked(start,delay)}
 }
@@ -47,4 +50,33 @@ fn turn_booked(start:i64,delay:i32)->bool {
     let index=((start/600000)%1000000+1000000)%1000000
     let phase=index*381966%1000000
     phase*available < 1000000*wanted
+}
+
+// Historical LAS share of large arrivals on 01L and 01R together.
+// Same Clark County quarters as north_share, see docs/AIRPORT.md.
+fn south_share(month:i32)->i32 {
+    if month<1 || month>12 {return 0}
+    [32i32,26,22,12,10,2,1,1,6,20,31,32][month.to_u64()-1]
+}
+
+@derive(Copy,Eq)
+enum ArrivalRunway {R26,L26,L01}
+
+fn arrival_runway(slot:i32,start:i64,valley:bool)->ArrivalRunway {
+    let west=if slot==0 {ArrivalRunway.R26} else {ArrivalRunway.L26}
+    if !valley {return west}
+    // The booked touchdown fixes the whole approach, even when the
+    // gate departure falls in a different six-hour period.
+    let stamp=start+KLAS_TOUCHDOWN.to_i64()*1000
+    let t=vegas_date(stamp)
+    if !north_pattern(stamp,t) {return west}
+    // Represent the FAA 1/26 pattern with 01L and 26L arrivals.
+    // Scale the monthly share by the frequency of north periods.
+    // Use a separate rotation from overnight booking (sqrt(2)-1).
+    let index=((start/600000)%1000000+1000000)%1000000
+    let phase=index*414214%1000000
+    if phase*north_share(t.month).to_i64()<1000000*south_share(t.month).to_i64() {
+        return ArrivalRunway.L01
+    }
+    ArrivalRunway.L26
 }
