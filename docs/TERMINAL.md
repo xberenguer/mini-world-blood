@@ -30,3 +30,22 @@ RTC’s three weekly patterns have 283 weekday, 275 Saturday and 269 Sunday call
 The [calendar](../src/terminalcalendar.blood) groups calls by headway and eleven sets of inter-stop times. An aggregate check of the feed’s vehicle blocks confirmed that all 126 inbound 108 trips in the three patterns pair with the next outbound trip two to four minutes later. The first outbound trip of each day begins parked. Through RED LINE trips share one visible Level Zero curb. This is a visual approximation of boarding capacity. Their modelled dwell is 22 seconds. A bus leaves at least 23 seconds before another boards. If the curb is busy a bus brakes into the visible approach 192 m upstream and waits. The schedule supplies timing references, with individual lane choices, tapers, stopping times and delays simulated locally.
 
 A separate headless replay checked every second of five 24-hour windows across a weekday, a Saturday, a Sunday and both Pacific clock changes. There were 336,998 same-lane comparisons, a minimum separation of 68.5 m between vehicle centres and no lost or reversing vehicles. The maximum simulated queue wait was 154 seconds and peak centreline speed was 18.73 m/s. The repeatable release tests cover all 827 timetable calls, the three daily patterns and 30-second spacing checks in the same five windows.
+
+## Vehicle detail and viewing times
+
+[RTC’s FY 2026 fleet report, page 25](https://www.rtcsnv.com/about/wp-content/uploads/sites/3/2026/11/FY2026-Audited-Component-unit-Financial-Statements.pdf#page=25) identifies 15 articulated 60-foot hydrogen buses for the Maryland Parkway service. Its fixed-route fleet includes 40-foot CNG coaches. The scene uses the first dimensions for the red articulated vehicles and the latter as a representative size for the blue 108 vehicles. The 108 equipment assignment, colours, door locations, window lights and passenger movements are illustrative.
+
+Each cabin takes its own bearing through a curve. The exposed part of a vehicle can continue past a roof edge while the rest is hidden. A few figures approach the front door and leave by the rear on the right-hand side of the Level Zero curb. The RTC stop location lies about 5.4 m from the road centreline. The surveyed foreground leaves the short walks clear of the terminal and parking deck. The figures fade at the edge of the waiting area. General traffic still has its own timings and can overlap a coach briefly at a merge. No live vehicle positions or passenger observations are used.
+
+On the offline camera at (3312, 645), use December 28, 2026 in Las Vegas.
+
+| Unix milliseconds | Local time | What to look for |
+| ---: | --- | --- |
+| 1798482080000 | 10:21:20 | A blue 108 coach at the curb and a red coach waiting west of the covered approach |
+| 1798482213000 | 10:23:33 | A southbound RED LINE coach boarding at the same curb |
+| 1798488359000 | 12:05:59 | A northbound articulated coach bent around the stop |
+| 1798524000000 | 22:00:00 | Headlights, brake lights and amber door lighting |
+
+The Apple silicon release suite passed 631 tests on the feature branch. A private integration with main through `3e42f9a` passed 645 tests, with two Linux-only cases skipped in each run. The x86-64 Linux IR build emitted 103 shards. The native replay matched 320 forced redraws, 80 restarts and 60 time-shift release frames including 24 blended frames. The clipping checks compare 64 crops at all four edges and verify the damage regions. A 5,000-frame sample at the terminal camera averaged about 25 µs for the added timetable, positioning and detail work combined. Timings depend on host load.
+
+A useful next check is to coordinate the three short merge areas with the general traffic model. Where new road or platform geometry has changed, inspect the visible approach and waiting area again before revising the lane offsets.

@@ -1,0 +1,222 @@
+namespace projector
+
+// One longitudinal sample per metre at the physical 2x display scale.
+// A platform, portal or overpass can hide only part of a coach.
+@derive(Copy,Eq)
+struct TerminalDot {x:i32=0,y:i32=0,power:i32=0}
+@derive(Copy,Eq)
+struct TerminalCoach {
+    dots:[TerminalDot;19]=[TerminalDot{};19]
+    red:bool=false,doors:bool=false,brake:bool=false,visible:bool=false
+}
+struct TerminalScene {
+    fleet:[TerminalCoach;8]=[TerminalCoach{};8],size:u64=0
+    people:[TerminalRider;10]=[TerminalRider{};10],count:u64=0
+}
+
+fn terminal_sample(roads:[u32],line:i32,at:i32)->u32 {
+    let road=if line>=2 {line} else if at<0 {1i32} else {0}
+    let station=terminal_stop(road)+at
+    if station<0 || station>terminal_length(road) {return 0}
+    roads[terminal_base(road)+station.to_u64()]
+}
+fn terminal_dot(a:u32,b:u32,f:i32,pan:Pan,power:i32)->TerminalDot {
+    if a==0 && b==0 {return TerminalDot{}}
+    let p=terminal_pin(if a!=0 {a} else {b})
+    let q=terminal_pin(if b!=0 {b} else {a})
+    let u=f.to_f64()/256.0
+    let x=2.0*(p.x+u*(q.x-p.x))+0.5-pan.x.to_f64()
+    let y=2.0*(p.y+u*(q.y-p.y))+0.5-pan.y.to_f64()
+    // Keep the offscreen end of a visible cabin while fitting its axis.
+    if x< -24.0 || x>2584.0 || y< -24.0 || y>1688.0 {return TerminalDot{}}
+    let alpha=if a==0 {f} else if b==0 {256-f} else {256i32}
+    TerminalDot{x:std.f64.floor(x*256.0+0.5).to_i32(),y:std.f64.floor(y*256.0+0.5).to_i32(),
+        power:(alpha*power+128)/256}
+}
+
+// Fit a short rigid cabin to each side of the articulated joint. Never
+// straighten through a hidden sample or cut a tight turn by over a pixel.
+fn terminal_module(mut dots:[TerminalDot],lo:u64,hi:u64) {
+    for i in lo..=hi {if dots[i].power==0 {return}}
+    let n=(hi-lo).to_i32()
+    for j in lo+1..hi {
+        let d=(j-lo).to_i32()
+        let x=dots[lo].x+d*(dots[hi].x-dots[lo].x)/n
+        let y=dots[lo].y+d*(dots[hi].y-dots[lo].y)/n
+        if std.i32.abs(x-dots[j].x)>192 || std.i32.abs(y-dots[j].y)>192 {continue}
+        dots[j].x=x
+        dots[j].y=y
+    }
+}
+
+fn terminal_coach(roads:[u32],pan:Pan,line:i32,p:TerminalPosition)->TerminalCoach {
+    let bus=TerminalCoach{red:line>=2,doors:p.doors,brake:p.brake}
+    if roads.len()!=TERMINAL_SAMPLES || p.power<=0 || line<0 || line>3 {return bus}
+    // Both legs are needed to keep a 108 coach continuous in its berth.
+    if line<2 && (roads[0]==0 || roads[terminal_base(1)+1391]==0) {return bus}
+    let edge=if bus.red {9i32} else {6}
+    let whole=std.f64.floor(p.at).to_i32()
+    let frac=std.f64.round((p.at-whole.to_f64())*256.0).to_i32()
+    let a=terminal_sample(roads,line,whole-edge)
+    for j in -edge..=edge {
+        let b=terminal_sample(roads,line,whole+j+1)
+        let dot=terminal_dot(a,b,frac,pan,p.power)
+        bus.dots[(j+9).to_u64()]=dot
+        if dot.power>0 && dot.x>= -1024 && dot.x<=2564*256 && dot.y>= -1024 && dot.y<=1669*256 {bus.visible=true}
+        a=b
+    }
+    if bus.visible {
+        if bus.red {
+            terminal_module(mut bus.dots,0,9)
+            terminal_module(mut bus.dots,9,18)
+        } else {terminal_module(mut bus.dots,3,15)}
+    }
+    bus
+}
+
+// The source layer receives the reflected light. The vehicle itself
+// stays legible after the 5x7 glyph projection in terminal_details.
+fn terminal_glow(mut view:[u32],d:TerminalDot,hue:u32,alpha:i32,mut marks:[u64]) {
+    if d.power==0 || alpha<=0 {return}
+    let x=std.f64.floor((d.x.to_f64()+128.0)/512.0).to_i32()
+    let y=std.f64.floor((d.y.to_f64()+128.0)/512.0).to_i32()
+    if x<0 || y<0 || x>=1280 || y>=832 {return}
+    let k=(1280*y+x).to_u64()
+    view[k]=twilight(hue,view[k],((d.power*alpha+128)/256).to_u32())
+    region_mark(mut marks,x,y,0)
+}
+
+fn terminal_scene(mut view:[u32],pan:Pan,phase:i64,day:i32,roads:[u32],
+        mut marks:[u64],mut scene:TerminalScene) {
+    scene.size=0
+    scene.count=0
+    if !pan.extended || pan.x<1128 || pan.y< -1352 || view.len()!=1280*832 || roads.len()!=TERMINAL_SAMPLES {return}
+    let queue=terminal_queue(terminal_calls(phase))
+    for v in queue.trips[..queue.size] {
+        if scene.size==scene.fleet.len() {break}
+        if phase<v.approach-680000 || phase>v.leave+550000 {continue}
+        let pos=terminal_position(terminal_run(v),phase)
+        if pos.power==0 {continue}
+        if phase>=v.berth-19000 && phase<v.leave {terminal_riders(mut scene,roads,pan,v,phase)}
+        let bus=terminal_coach(roads,pan,terminal_line(v.inbound),pos)
+        if !bus.visible {continue}
+        let nose=if bus.red {18u64} else {15}
+        terminal_glow(mut view,bus.dots[nose],0xfff4cf,(256-day)*2/5,mut marks)
+        terminal_glow(mut view,bus.dots[18-nose],0xff331c,if bus.brake {99-day/5} else {48-day/6},mut marks)
+        if bus.doors {terminal_glow(mut view,bus.dots[nose-2],0xffc969,118-day/4,mut marks)}
+        scene.fleet[scene.size]=bus
+        scene.size+=1
+    }
+}
+
+fn terminal_ink(mut pix:[u32],mut keys:[u64],mut tiles:u64,b:TerminalCoach,day:i32,weight:i32) {
+    if weight==0 || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let left=2560i32
+    let top=1664i32
+    let right= -1i32
+    let bottom= -1i32
+    let rim=if b.red {twilight(0xfa3932,0xc42736,day.to_u32())}
+        else {twilight(0x208eb6,0x256d9a,day.to_u32())}
+    let white=twilight(0xfff9e7,0xa2c5da,day.to_u32())
+    let grey=twilight(0xbac1be,0x637d98,day.to_u32())
+    let window=twilight(0x283553,0xffcb83,day.to_u32())
+    let nose=if b.red {18u64} else {15}
+    let tail=18u64-nose
+    // Chassis, wheels and the shaded side. The roof sits about 1.6
+    // physical pixels above the tyres at this projection and map scale.
+    for j in tail..=nose {
+        let d=b.dots[j]
+        let a=(d.power*weight+128)/256
+        if a==0 {continue}
+        let x=d.x.to_f64()/256.0
+        let y=d.y.to_f64()/256.0
+        let ix=std.f64.floor(x).to_i32()
+        let iy=std.f64.floor(y).to_i32()
+        left=std.num.min(left,ix-1)
+        right=std.num.max(right,ix+2)
+        top=std.num.min(top,iy-3)
+        bottom=std.num.max(bottom,iy+2)
+        plume_dot(mut pix,x-0.47,y+0.19,0x15131f,a*3/4)
+        plume_dot(mut pix,x+0.51,y+0.28,0x181827,a*3/4)
+        plume_dot(mut pix,x,y-0.26,0x17192d,a)
+        plume_dot(mut pix,x+0.32,y-0.60,rim,a)
+        if j%3!=1 {
+            plume_dot(mut pix,x-0.19,y-0.57,window,a*3/4)
+        }
+    }
+    if right<0 || bottom<0 || left>=2560 || top>=1664 {return}
+    for j in tail..=nose {
+        let d=b.dots[j]
+        let a=(d.power*weight+128)/256
+        if a==0 {continue}
+        let x=d.x.to_f64()/256.0
+        let y=d.y.to_f64()/256.0
+        let joint=b.red && j==9
+        let trim=if joint {0x252739u32} else {rim}
+        let ac=(j==tail+3 || j==tail+4 || j==nose-4)
+        let roof=if joint {0x323341u32} else if ac {grey}
+            else if j==nose-1 {0x192d48u32} else if b.red && (j<3 || j>=14) {rim} else {white}
+        plume_dot(mut pix,x-0.51,y-1.10,trim,a)
+        plume_dot(mut pix,x+0.45,y-1.22,trim,a)
+        plume_dot(mut pix,x,y-1.67,roof,a)
+        if b.doors && (j==nose-2 || j==tail+5) {
+            let fore=b.dots[j+1]
+            let aft=b.dots[j-1]
+            // Keep offsets in camera subpixels. Floats at an exact
+            // boundary would round differently after a long pan.
+            let dx=fore.x-aft.x
+            let dy=fore.y-aft.y
+            if fore.power>0 && aft.power>0 {
+                plume_dot(mut pix,x-(70*dy/100).to_f64()/256.0,y+(70*dx/100-166).to_f64()/256.0,0xffb448,a)
+                plume_dot(mut pix,x-(88*dy/100).to_f64()/256.0,y+(88*dx/100-33).to_f64()/256.0,0xffdc8b,a)
+            }
+        }
+    }
+    if b.red && b.dots[9].power>0 {
+        let joint=b.dots[9]
+        let a=(joint.power*weight+128)/256
+        let x=joint.x.to_f64()/256.0
+        let y=joint.y.to_f64()/256.0
+        plume_dot(mut pix,x,y-0.40,0x181a2d,a)
+        plume_dot(mut pix,x,y-1.06,0x27283a,a)
+        plume_dot(mut pix,x,y-1.76,0x393b4d,a)
+    }
+    let head=b.dots[nose]
+    let rear=b.dots[tail]
+    if head.power>0 {
+        let a=(head.power*weight+128)/256
+        let x=head.x.to_f64()/256.0
+        let y=head.y.to_f64()/256.0
+        plume_dot(mut pix,x,y-1.27,0xffc452,a*3/4)
+        plume_dot(mut pix,x,y-0.04,0xfff8e5,a*(256-day/2)/256)
+    }
+    if rear.power>0 {
+        let a=(rear.power*weight+128)/256
+        plume_dot(mut pix,rear.x.to_f64()/256.0,rear.y.to_f64()/256.0-0.17,0xff351e,if b.brake {a} else {a*3/5})
+    }
+    for row in (std.num.max(0,top)+1)/7..=(std.num.min(1663,bottom)+1)/7 {
+        for col in std.num.max(0,left)/5..=std.num.min(2559,right)/5 {
+            mark_foreground(mut keys,col,row)
+            tiles=tiles|(1u64<<(row/34*8+col/64).to_u64())
+        }
+    }
+}
+
+fn terminal_details(mut pix:[u32],mut keys:[u64],mut tiles:u64,day:i32,
+        prior:TerminalScene,current:TerminalScene,weight:u32) {
+    let shared=[false;8]
+    if weight!=0 {
+        for bus in prior.fleet[..prior.size] {
+            let found=false
+            for j in 0u64..current.size {
+                if bus==current.fleet[j] {shared[j]=true;found=true;break}
+            }
+            if !found {terminal_ink(mut pix,mut keys,mut tiles,bus,day,weight.to_i32())}
+        }
+    }
+    for i in 0u64..current.size {
+        let amount=if shared[i] {256i32} else {256-weight.to_i32()}
+        terminal_ink(mut pix,mut keys,mut tiles,current.fleet[i],day,amount)
+    }
+    terminal_platform(mut pix,mut keys,mut tiles,day,prior.people[..prior.count],current.people[..current.count],weight)
+}
