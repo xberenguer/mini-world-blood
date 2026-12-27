@@ -4,7 +4,7 @@ Use Blood 0.0.22 in release mode and identical local inputs for both hosts. Clos
 
 For fixed-size AppKit tests of the same scene with and without the private surface pool, see [Mac frame delivery](UPLOAD.md). The measurements include separate draw and upload CPU times, transfer volume and submission gaps.
 
-See [Projecting a moving camera](TRAVEL.md) for the four-lane projection measurements across all 15 stops and 3,600 travel frames.
+See [Projecting a moving camera](TRAVEL.md) for the four-lane projection measurements across the earlier 15 stops and 3,600 travel frames. The [current valley tour](../MAP.md#what-moves) adds three stops.
 
 ## CPU work
 

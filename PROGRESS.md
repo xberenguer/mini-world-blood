@@ -256,6 +256,18 @@ Ten short routes around Wynn, Encore, Fashion Show, Treasure Island, Palazzo and
 
 The new paths passed 315 Linux tests and 307 portable tests. The shared and Linux renderers produced matching reference frames. Compared with the map merge, changes in the two City 1 proofs were confined to the north Strip.
 
+### Seasonal stops and pedestrian work
+
+The [Fontainebleau deck](docs/OASIS.md) has swimmers and 15 scheduled cinema evenings in summer, then skating and a winter viewing party. The [Henderson garden](docs/GARDEN.md) follows the holiday calendar, 38 listed performances and one dated evening with artificial snow. The model uses light on seats and paths. It contains no films, music or source art.
+
+The Mac menu now offers both views. With all maps the tour takes 576 seconds over 18 stops. South-only and north-plus-south tours retain their earlier routes. The [shared replay](docs/VALLEY.md#follow-a-journey) samples the two new venues on both operating systems and moves its test offsets inwards at the limits.
+
+The [pedestrian cache](docs/OUTINGS.md) reuses known parties until their booking expires. In 25,296 paired frames, time jumps, clocks, positions, damage and final pixels matched. Renderer CPU fell 4.0% at center and 1.3% on the earlier 480-second route. The per-frame benchmark now uses the same cache as normal playback and retains an independent uncached reference.
+
+Release `d08723d` passed 852 Mac, 847 Linux ARM64 and 825 portable tests. Three map caches and 89 image checks matched, plus two proofs using the same public bus timetable. Both machines matched 354 complete redraws including 70 held frames and 35 release blends. The two 96-frame Mac launches exercised every menu destination, animated at four sizes and had four and three submission gaps over 25 ms. The longest was 61 ms. The headless Sway guest passed pointer, restart, history and cache-fallback checks. It presented 359 frames with no discards at 16.98 fps in the valley input run. Native Linux GPU performance is unmeasured here.
+
+Next, test the dated construction site near Tropicana, trace arrivals from the north and measure first-window latency independently of steady playback.
+
 ### Air and road traffic in the valley
 
 At South Point, [Route 117](docs/RTC117.md) now turns in for 14,809 scheduled visits over the published service year. Passengers alight and walk toward the hotel while other groups board. [I-15 traffic](docs/INCIDENTS.md) slows and moves around two vehicles and a service pickup. The model uses direction, hour and clearance distributions from 396 qualifying NDOT records. A five-year replay generated 406 fictional stops. Individual trips, delays and incidents are simulated.

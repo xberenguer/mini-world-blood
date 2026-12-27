@@ -26,4 +26,4 @@ A paired release replay on a shared Apple silicon Mac alternated rendering order
 
 All 3,150 foreground comparisons matched across seven `--frame-check` scenarios at 60 Hz, each with 30 warm-ups and 120 timed frames. The diagnostic times cached walks and checks final images against fresh bookings. Its built-in timer uses elapsed time.
 
-Static rows use 260 frames after 10 warm-ups at 30 Hz. These and the foreground row average three paired runs. The full tour covers 14,400 frames in one 480-second replay. Only 2,880 stationary and 1,145 moving frames reach this foreground. Outer views skip these walks. Profile their visible layers separately.
+Static rows use 260 frames after 10 warm-ups at 30 Hz. These and the foreground row average three paired runs. The full tour here covers the previous 15 stops, with 14,400 frames in one 480-second replay. The new 18-stop route takes 576 seconds. Only 2,880 stationary and 1,145 moving frames reach this foreground. Outer views skip these walks. Profile their visible layers separately.
