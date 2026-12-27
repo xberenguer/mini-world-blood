@@ -1,0 +1,121 @@
+namespace projector
+
+// Finish the verified hotel surfaces in memory after loading north.bin.
+// Keep the map writer, source cache and scalar camera path independent.
+// Each bit enables the corresponding fine lettering after projection.
+const CIRCA_SITE:u32=1
+const PLAZA_SITE:u32=2
+const NUGGET_SITE:u32=4
+
+fn hotel_bounds(site:u32)->MapBox {
+    if site==CIRCA_SITE {return MapBox{left: -228,right: -181,top: -1259,bottom: -1187}}
+    if site==PLAZA_SITE {return MapBox{left: -257,right: -210,top: -1191,bottom: -1135}}
+    MapBox{left: -189,right: -110,top: -1174,bottom: -1115}
+}
+
+// Inset parallel to Fremont and Main. These are conservative interiors
+// of the visible walls and roofs, checked at all four survey samples.
+// Exclude the canopy, its columns, the Tank courtyard and both garages.
+fn hotel_inside(site:u32,x:i32,y:i32)->bool {
+    let a=5*y+x
+    let b=5*y-12*x
+    if site==CIRCA_SITE {
+        return x>= -228 && x<= -182 && a>= -6493 && a<= -6154 && b>= -3965 && b<= -3327
+    }
+    if site==PLAZA_SITE {
+        if x>= -230 && x<= -224 && y>= -1179 && y<= -1176 {return true} // Main Street dome
+        return x>= -257 && x<= -211 && a>= -6189 && a<= -5916 && b<= -2836 &&
+            (b>= -3164 || (b>= -3203 && y>= -1174))
+    }
+    if site!=NUGGET_SITE {return false}
+    let rush=x>= -189 && x<= -154 && a>= -6033 && a<= -5924 && b>= -3933 && b<= -3558
+    let carson=x>= -151 && x<= -111 && a>= -5884 && a<= -5715 && b<= -3923 &&
+        (b>= -4125 || a>= -5766)
+    rush || carson
+}
+
+// A changed source sample can affect any dot in its five-by-seven
+// projection cell. An odd pan also blends an adjacent sample. Inset
+// another three source columns and four rows from any other owner,
+// including streets and the live canopy. Fine lettering needs no inset.
+fn hotel_surface(site:u32,x:i32,y:i32)->bool {
+    let a=5*y+x
+    let b=5*y-12*x
+    if site==CIRCA_SITE {
+        return x>= -225 && x<= -185 && a>= -6470 && a<= -6175 && b>= -3910 && b<= -3381
+    }
+    if site==PLAZA_SITE {
+        return x>= -254 && x<= -214 && a>= -6171 && a<= -5935 && b<= -2892 &&
+            (b>= -3103 || (b>= -3153 && y>= -1170))
+    }
+    if site!=NUGGET_SITE {return false}
+    let rush=x>= -185 && x<= -161 && a>= -6016 && a<= -5937 && b>= -3928 && b<= -3613
+    let carson=x>= -147 && x<= -114 && a>= -5876 && a<= -5737 && b<= -3969 &&
+        (b>= -4078 || y>= -1127)
+    rush || carson
+}
+
+// The file CRC covers integrity. These separate site fingerprints
+// identify the geometry and occlusion actually surveyed here. Include
+// both exposures and every covered sample before changing any of them.
+@overflow(wrap)
+fn hotel_stamp(site:u32,day:[u32],night:[u32])->u64 {
+    if day.len()<NORTH_BAND || night.len()<NORTH_BAND {return 0}
+    let box=hotel_bounds(site)
+    let h=14695981039346656037u64
+    for y in box.top..box.bottom {
+        for x in box.left..box.right {
+            if !hotel_inside(site,x,y) {continue}
+            let k=((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()
+            let pair=day[k].to_u64()|(night[k].to_u64()<<24)
+            h=(h^pair)*1099511628211
+        }
+    }
+    h
+}
+
+fn hotel_known(site:u32,stamp:u64)->bool {
+    (site==CIRCA_SITE && stamp==0x07a3821067573e63u64) ||
+        (site==PLAZA_SITE && stamp==0xb3e620e103d854a9u64) ||
+        (site==NUGGET_SITE && stamp==0xf0eb96610248d689u64)
+}
+
+// Rotate the calibrated east/north grid by -27.85 degrees. One local
+// metre parallel to Fremont projects to (+.3701,-.0735), one south
+// along Main to (+.1073,+.2598). Start each ray at street level.
+@derive(Copy)
+struct HotelRay {u:f64,v:f64}
+
+fn hotel_ray(site:u32,x:f64,y:f64)->HotelRay {
+    let dx=x+if site==CIRCA_SITE {228.453} else if site==PLAZA_SITE {261.297} else {194.966}
+    let dy=y+if site==CIRCA_SITE {1211.424} else if site==PLAZA_SITE {1182.231} else {1177.598}
+    HotelRay{u:2.497184*dx-1.031552*dy,v:0.706945*dx+3.557529*dy}
+}
+
+fn fremont_hotels(mut day:[u32],mut night:[u32])->u32 {
+    let flags=0u32
+    for site in [CIRCA_SITE,PLAZA_SITE,NUGGET_SITE] {
+        if !hotel_known(site,hotel_stamp(site,day,night)) {continue}
+        flags=flags|site
+        let box=hotel_bounds(site)
+        for y in box.top..box.bottom {
+            for x in box.left..box.right {
+                if !hotel_surface(site,x,y) {continue}
+                let k=((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()
+                let d=[day[k];4]
+                let n=[night[k];4]
+                for i in 0i32..4 {
+                    let xx=x.to_f64()+if i%2==0 {-0.25} else {0.25}
+                    let yy=y.to_f64()+if i<2 {-0.25} else {0.25}
+                    let ray=hotel_ray(site,xx,yy)
+                    let ink=hotel_sample(site,ray)
+                    d[i.to_u64()]=twilight(ink.day,day[k],ink.weight)
+                    n[i.to_u64()]=twilight(ink.night,night[k],ink.weight)
+                }
+                day[k]=avg(avg(d[0],d[2]),avg(d[1],d[3]))
+                night[k]=avg(avg(n[0],n[2]),avg(n[1],n[3]))
+            }
+        }
+    }
+    flags
+}

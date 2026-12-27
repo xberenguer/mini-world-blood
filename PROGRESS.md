@@ -96,6 +96,12 @@ The [optional extension](docs/NORTH.md) adds 8,208,384 source samples. Both host
 
 The test build based on `853d482` passed 503 native Mac, 498 ARM64 Linux and 482 portable tests. Five Mac tests were skipped on Linux. Both native hosts built identical northern caches and matched 11 northern images, 36 scalar comparisons, 36 forced redraws and all 14 tour redraws. The moving northern segment averaged 6.194 ms on the Mac and 6.780 ms on Debian. Two Mac launches reached four backing sizes, with three submission gaps over 25 ms across 192 updates. Sway also restored the negative camera after restart on the previous display integration. Next, check northbound traffic against the surveyed crossings and refine the downtown hotel silhouettes.
 
+### Fremont Street hotel facades
+
+Around the western end of the canopy, look for the blue fins on Circa, the Plaza deck and the Golden Nugget's Rush Tower. The [facade survey](docs/FREMONT-HOTELS.md) describes the original graphics, pool lighting and limitations. Buildings keep the dimensions in the local map. The changes are drawn at load time, and each hotel falls back independently if the survey no longer matches.
+
+On `607e35d`, 558 macOS, 555 Linux and 537 portable checks passed. The native builds agreed on all 37 scenes. Before extending the model, verify the next tower's visible surfaces against the same street, canopy and pedestrian masks.
+
 ### North Strip pedestrians
 
 Ten short routes around Wynn, Encore, Fashion Show, Treasure Island, Palazzo and the Venetian add up to 28 walking slots. Guests keep the same small glyph, pause, walk in groups and return to their rooms. The two new decks follow the road occlusion masks. Occupancy is simulated.
