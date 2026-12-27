@@ -101,3 +101,7 @@ The December 26 Nevada extract produced 51,442 ways, 389,504 point references an
 ### I-15 to the southern edge
 
 The four streams keep their lamp direction at the join. The tested Nevada extract preserved every ground RGB value and gate byte. The sparse view matched full redraws after a camera move, a time change, release and rewind. All four center proof hashes remain the same. 379 Linux and 366 portable tests passed.
+
+### Caesars Palace and Flamingo
+
+[The facade survey](docs/FACADES.md) records the dated references, visible surfaces and a reproducible before-and-after comparison. All four fixed proofs changed in the same 19 character cells. The full daylight image held, the loop closed and the two-way coach masks passed. The integration passed 387 native macOS tests, 383 on Linux and 370 portable tests. Recheck the southeast corner when the source illustration includes the new pylon.
