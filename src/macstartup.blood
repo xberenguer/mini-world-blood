@@ -1,0 +1,70 @@
+namespace projector
+
+// Start one map read for resizable windows with registered margins.
+// Keep AppKit on its caller's thread. The worker owns its result until
+// the join and never sees a Cocoa object or a borrowed image buffer.
+@derive(Copy)
+struct MacStartup {opened:u64=0,polls:u64=0,pump:u64=0}
+
+fn mac_parallel_window(kind:MacMode,ready:bool)->bool {
+    ready && (kind==.Window || kind==.Weather || kind==.Check)
+}
+
+// Two counts remain before the worker starts, one while it reads
+// and none after it finishes. A queued or inline job needs no polling.
+fn mac_more_launch_events(loading:std.sync.Latch,count:u64,queued:bool)->bool {
+    count<2 && !queued && loading.count()==1
+}
+
+fn mac_load_window(kind:MacMode,mut setup:MacStartup)->(Option<MacObject>,South) needs {Cocoa,MacImage,std.sys.Fs,std.sys.Stdio,std.tasks.Tasks} {
+    scope {
+        let loading=std.sync.Latch.new(2)
+        let job=fork {
+            loading.count_down()
+            let map=south_load()
+            loading.count_down()
+            map
+        }
+        let pending=mac_application(kind)
+        if pending is .Some(app) {
+            // Two cold event polls can run substantial launch work even
+            // with zero wait and no events. Peek only while loading.
+            // Leave the first queued event and all input for mac_loop.
+            let before=if kind==.Check {MacImage.clock(4)} else {0u64}
+            let queued=false
+            while mac_more_launch_events(loading,setup.polls,queued) {
+                let until=Cocoa.after(Cocoa.date(),0.0)
+                let mode=mac_text(c"kCFRunLoopDefaultMode")
+                let event=Cocoa.event(app,std.u64.MAX,until,mode,0)
+                if event is .Some(_) {queued=true}
+                setup.polls+=1
+            }
+            if kind==.Check {setup.pump=MacImage.clock(4)-before}
+        }
+        // Always join, including when AppKit failed to start.
+        let map=std.tasks.Task.join_ok(move job)
+        (pending,map)
+    }
+}
+
+test "Window preflight leaves the desktop and sustained replays alone" {
+    for kind in [MacMode.Window,.Weather,.Check] {
+        assert mac_parallel_window(kind,true) && !mac_parallel_window(kind,false)
+    }
+    for kind in [MacMode.Desktop,.Tour,.LiveTour,.SteadyWindow,.SteadyCopy,.SteadyTrip] {
+        assert !mac_parallel_window(kind,true)
+    }
+}
+
+test "Window preflight stops at the first event, loaded map or second peek" {
+    let loading=std.sync.Latch.new(2)
+    assert !mac_more_launch_events(loading,0,false)
+    loading.count_down()
+    assert mac_more_launch_events(loading,0,false)
+    assert mac_more_launch_events(loading,1,false)
+    assert !mac_more_launch_events(loading,2,false)
+    assert !mac_more_launch_events(loading,1,true)
+    loading.count_down()
+    assert !mac_more_launch_events(loading,0,false)
+    assert !mac_more_launch_events(loading,1,false)
+}

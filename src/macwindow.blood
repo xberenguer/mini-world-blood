@@ -187,17 +187,33 @@ fn mac_present(mut state:MacUploads,layer:MacObject,rgb:u64,pix:[u32],keys:[u64]
     true
 }
 
-fn mac_window(day:[u32],night:[u32],margins:[u32],dark:[u32],kind:MacMode,move map:South)->i32 needs {Cocoa,MacImage,MacFeedNet,std.sys.Fs,std.sys.Stdio} {
+fn mac_application(kind:MacMode)->Option<MacObject> needs {Cocoa,std.sys.Stdio} {
     let desktop=kind==.Desktop || kind==.Tour || kind==.LiveTour
-    let pool=Cocoa.new(Cocoa.pool())
-    defer Cocoa.drain(pool)
     let app=Cocoa.shared(Cocoa.app())
     let policy=if desktop || mac_steady(kind) {1i64} else {0}
     if Cocoa.current_policy(app)!=policy && Cocoa.policy(app,policy)==0 {
         std.sys.Stdio.eprintln("AppKit refused the requested activation policy")
-        return 2
+        return .None
     }
     Cocoa.launch(app)
+    .Some(app)
+}
+
+fn mac_window(mut day:[u32],mut night:[u32],mut margins:[u32],mut dark:[u32],kind:MacMode,opened:u64)->i32 needs {std.tasks.Tasks,Cocoa,MacImage,MacFeedNet,std.sys.Fs,std.sys.Stdio} {
+    let desktop=kind==.Desktop || kind==.Tour || kind==.LiveTour
+    let pool=Cocoa.new(Cocoa.pool())
+    defer Cocoa.drain(pool)
+    let ready=margins.len()!=0
+    let setup=MacStartup{opened:opened}
+    let (pending,map)=if mac_parallel_window(kind,ready) {
+        let (p,loaded)=mac_load_window(kind,mut setup)
+        join_exposures(mut day,mut night,mut margins,mut dark,loaded)
+        (p,loaded)
+    } else {
+        let loaded=if ready {local_map(mut day,mut night,mut margins,mut dark)} else {no_extension()}
+        (mac_application(kind),loaded)
+    }
+    let .Some(app)=pending else {return 2}
     let .Some(screen)=Cocoa.main_screen(Cocoa.screen()) else {return 2}
     let area=Cocoa.frame(screen)
     let width=std.f64.min(1280.0,std.f64.min(area.w*0.8,area.h*0.75/0.65))
@@ -229,7 +245,7 @@ fn mac_window(day:[u32],night:[u32],margins:[u32],dark:[u32],kind:MacMode,move m
     let view=Cocoa.view(w)
     Cocoa.host(view,layer)
     Cocoa.enable(view,1)
-    let code=mac_loop(app,w,layer,day,night,margins,dark,kind,move map)
+    let code=mac_loop(app,w,layer,day,night,margins,dark,kind,move map,setup)
     if Cocoa.visible(w)!=0 || Cocoa.mini(w)!=0 {Cocoa.close(w)}
     code
 }
@@ -245,7 +261,7 @@ fn mac_fit_desktop(w:MacObject) needs {Cocoa} {
 
 // The shared renderer owns all simulation and projection state, including
 // separate live and preview histories. Keep it across layer resizes.
-fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],margins:[u32],dark:[u32],kind:MacMode,move map:South)->i32 needs {Cocoa,MacImage,MacFeedNet,std.sys.Fs,std.sys.Stdio} {
+fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],margins:[u32],dark:[u32],kind:MacMode,move map:South,setup:MacStartup)->i32 needs {Cocoa,MacImage,MacFeedNet,std.sys.Fs,std.sys.Stdio} {
     let desktop=kind==.Desktop || kind==.Tour || kind==.LiveTour
     let check=kind==.Check
     let steady=mac_steady(kind)
@@ -297,6 +313,7 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
     let step=0u64
     let original=Vec.filled(if check {2560*1664} else {0},0u32)
     let trace=Vec.filled(if check {MAC_WINDOW_FRAMES} else {0},MacCheckFrame{})
+    let ordered=0u64
     let animated=false
     let nominal=0u64
     let submissions=MacSubmissions{}
@@ -412,7 +429,11 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
             if frames==0 {
                 let showing=if check {MacImage.clock(4)} else {0u64}
                 if desktop || steady {Cocoa.behind(w)} else {Cocoa.show(w,0)}
-                if check {trace[1].show=MacImage.clock(4)-showing}
+                if check {
+                    let shown=MacImage.clock(4)
+                    trace[1].show=shown-showing
+                    ordered=shown-setup.opened
+                }
             }
             frames=frames+1
             if check && (frames==24 || frames==48 || frames==72) {
@@ -447,6 +468,7 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
             if check && frames==MAC_WINDOW_FRAMES {
                 let elapsed=(MacImage.clock(4)-start)/1000000
                 let cpu=(MacImage.clock(12)-cpu_start)/(frames*1000)
+                std.sys.Stdio.eprintln("Window startup through order ${ordered/1000} µs · setup ${(start-setup.opened)/1000} µs including ${setup.polls} launch polls in ${setup.pump/1000} µs")
                 mac_check_report(trace)
                 std.sys.Stdio.eprintln("${frames} updates in ${elapsed} ms · ${resized} backing sizes · RGB changed ${animated} · ${work/(frames*1000)} µs draw · ${uploads/(frames*1000)} µs upload")
                 std.sys.Stdio.eprintln("Submission gaps over 1.5 intervals ${submissions.gaps} · worst ${submissions.worst/1000} µs · ${cpu} µs process CPU/update")
