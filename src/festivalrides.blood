@@ -1,0 +1,120 @@
+namespace projector
+
+// One short public curb per published pick-up area. Coordinates are
+// registered to the image, even at a half-step offset. The lane side,
+// metering, amount of traffic and stop positions are estimates.
+@derive(Copy)
+struct FestivalCurb {
+    x:f64,y:f64,dx:f64,dy:f64,nx:f64,ny:f64,metres:f64
+}
+fn festival_curb(id:i32)->FestivalCurb {
+    match id {
+        // Carson Avenue, 8th to 7th.
+        0=>FestivalCurb{x:136.43,y: -1205.88,dx: -34.80,dy:6.88,nx: -0.107,ny: -0.260,metres:94.0},
+        // Stewart Avenue, 9th to 8th.
+        1=>FestivalCurb{x:129.81,y: -1327.90,dx: -34.47,dy:6.69,nx: -0.105,ny: -0.260,metres:93.0},
+        // South 11th Street, Fremont to Carson.
+        _=>FestivalCurb{x:254.48,y: -1266.69,dx:13.46,dy:32.72,nx: -0.370,ny:0.073,metres:125.92}
+    }
+}
+
+@derive(Copy)
+struct FestivalRide {
+    position:f64=0.0,strength:i32=0,brake:i32=0,door:i32=0,paint:i32=0
+    boarding:i32=0,leaving:i32=0,elapsed:i32=0
+}
+
+// Distance from rest. Stopping and departure use the same speed curve
+// in opposite directions. Peak acceleration is 1.92 metres/s².
+fn festival_roll(seconds:f64)->f64 {
+    if seconds<=0.0 {0.0} else if seconds<2.5 {0.96*seconds*seconds}
+    else {4.8*(seconds-1.25)}
+}
+fn festival_ride(c:FestivalCurb,id:i32,place:i32,ms:i64,demand:i32)->FestivalRide {
+    let busy=lamp_fade(demand-40*place,48)
+    if busy==0 {return FestivalRide{}}
+    let cycle=68000i64+id.to_i64()*3700
+    let epoch=ms+17173*id.to_i64()
+    let ticket=epoch/cycle
+    let age=(epoch%cycle).to_i32()
+    let station=c.metres-15.0-place.to_f64()*10.9
+    let enter=(place*4100).to_f64()
+    let stop=enter+(station/4.8+1.25)*1000.0
+    let release=(31000+place*3500).to_f64()
+    let to=(stop-age.to_f64())*0.001
+    let away=(age.to_f64()-release)*0.001
+    let s=station-festival_roll(to)+festival_roll(away)
+    if s<=0.0 || s>=c.metres {return FestivalRide{}}
+    let near=std.num.min(s,c.metres-s)
+    let weight=lamp_fade((near*100.0).to_i32(),800)*busy/256
+    let held=festival_pulse(age,stop.to_i32()-2800,release.to_i32()+200,580,400)
+    let door=festival_pulse(age,stop.to_i32()+400,release.to_i32()-1000,500,680)
+    // The rider approaches a stopped car before the door closes, or
+    // steps out as it opens. The two paths never overlap a moving car.
+    let in_car=lamp_fade(age-release.to_i32()+5300,3650)
+    let on_foot=lamp_fade(age-stop.to_i32()-900,3700)
+    FestivalRide{position:s,strength:weight,brake:held,door:door,paint:auto_seed(ticket,813+6*id+place),
+        boarding:in_car,leaving:on_foot,elapsed:age}
+}
+
+priv fn festival_vehicle(mut pix:[u32],pan:Pan,c:FestivalCurb,a:FestivalRide,day:i32,blend:i32) {
+    let strength=a.strength*blend/256
+    if strength==0 {return}
+    let x=c.x+0.5*c.nx+c.dx*(a.position/c.metres)
+    let y=c.y+0.5*c.ny+c.dy*(a.position/c.metres)
+    let dx=c.dx/c.metres
+    let dy=c.dy/c.metres
+    let side=(x+0.65*c.nx,y+0.65*c.ny)
+    let coat=car_roof(a.paint,day)
+    let trim=twilight(0x34435a,0x12152a,day.to_u32())
+    festival_stroke(mut pix,pan,(x-2.2*dx,y-2.2*dy),(x+2.2*dx,y+2.2*dy),trim,strength)
+    festival_stroke(mut pix,pan,(x-1.5*dx,y-1.5*dy-0.3),(x+1.5*dx,y+1.5*dy-0.3),coat,strength)
+    let lamps=256-day/2
+    let tail=twilight(0xff4016,0x9f2034,a.brake.to_u32())
+    let front=(x+2.20*dx,y+2.20*dy)
+    let rear=(x-2.20*dx,y-2.20*dy)
+    festival_stroke(mut pix,pan,front,front,0xfff2ce,strength*lamps/256)
+    festival_stroke(mut pix,pan,rear,rear,tail,strength*(94+a.brake/2)/256)
+    if a.door>0 {
+        let tip=(x+c.nx*2.10,y+c.ny*2.10)
+        festival_stroke(mut pix,pan,side,tip,0xffca63,a.door*strength/300)
+    }
+}
+
+priv fn festival_rider(mut pix:[u32],mut keys:[u64],mut tiles:u64,pan:Pan,c:FestivalCurb,
+        a:FestivalRide,day:i32,blend:i32,outgoing:bool) {
+    if a.door==0 {return}
+    let walk=if outgoing {256-a.boarding} else {a.leaving}
+    let strength=a.strength*blend/256*a.door/256*std.num.min(256,5*std.num.min(walk,256-walk))/256
+    if strength<=0 {return}
+    let side=2.0+walk.to_f64()*0.014
+    let along=(a.position-0.7+walk.to_f64()*0.006)/c.metres
+    let x=c.x+c.nx*side+c.dx*along
+    let y=c.y+c.ny*side+c.dy*along
+    let coat=if a.paint%2==0 {0xffa990u32} else {0x91d9e9}
+    let step=if walk/29%2==0 {1i32} else {-1}
+    person_glyph(mut pix,mut keys,mut tiles,2.0*x-pan.x.to_f64()-1.0,2.0*y-pan.y.to_f64()-2.5,
+        step,coat,strength,day)
+}
+
+fn festival_pickups(mut pix:[u32],mut keys:[u64],mut tiles:u64,pan:Pan,f:Festival,day:i32,phase:i64,weight:i32) {
+    if weight<=0 || f.pickup<=0 {return}
+    for id in 0i32..3 {
+        let c=festival_curb(id)
+        let box=MapBox{left:std.f64.floor(std.num.min(c.x,c.x+c.dx)).to_i32()-4,
+            right:std.f64.ceil(std.num.max(c.x,c.x+c.dx)).to_i32()+4,
+            top:std.f64.floor(std.num.min(c.y,c.y+c.dy)).to_i32()-4,
+            bottom:std.f64.ceil(std.num.max(c.y,c.y+c.dy)).to_i32()+4}
+        if 2*box.right<pan.x || 2*box.left>=pan.x+2560 || 2*box.bottom<pan.y || 2*box.top>=pan.y+1664 {continue}
+        let seen=false
+        for place in 0i32..6 {
+            let ride=festival_ride(c,id,place,phase,f.pickup)
+            if ride.strength==0 {continue}
+            seen=true
+            festival_vehicle(mut pix,pan,c,ride,day,weight)
+            let egress=lamp_fade(f.age-ride.elapsed-12600000,7200000)
+            festival_rider(mut pix,mut keys,mut tiles,pan,c,ride,day,weight,ride.paint%256<egress)
+        }
+        if seen {festival_damage(mut keys,mut tiles,pan,box)}
+    }
+}

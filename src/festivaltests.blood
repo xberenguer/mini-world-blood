@@ -1,0 +1,177 @@
+namespace projector
+
+test "East Fremont closes for the dated weekend only and clears the lot on Monday" {
+    let first=vegas_date(EAST_CLOSED)
+    let last=vegas_date(EAST_OPEN)
+    assert first.year==2026 && first.month==12 && first.day==26 && first.hour==4 && first.minute==0
+    assert last.year==2026 && last.month==12 && last.day==28 && last.hour==15 && last.minute==0
+    for stamp in [EAST_CLOSED-1,EAST_OPEN,EAST_SUNDAY-31536000000,EAST_SUNDAY+31536000000] {
+        let f=east_festival(stamp)
+        assert f.day==0 && f.show<0 && f.vault<0 && f.pickup==0 && f.structure==0
+        assert !festival_in_frame(north_pan(-1540,-3212),stamp)
+    }
+    assert festival_in_frame(north_pan(-1540,-3212),EAST_CLOSED)
+    assert !festival_in_frame(south_pan(0,0),EAST_SUNDAY)
+    assert !festival_in_frame(north_pan(570,-3200),EAST_SUNDAY)
+    assert !festival_registered(North{light:Vec.filled(0,0u32),dark:Vec.filled(0,0u32)})
+    assert east_festival(EAST_CLOSED).structure==0 && east_festival(EAST_OPEN-1).structure==0
+    let dormant=east_festival(EAST_SUNDAY-18000000)
+    assert dormant.structure==256 && dormant.show<0 && dormant.entrance==0
+    assert dormant.stage==0 && dormant.pickup==0 && dormant.people==0
+    for start in [EAST_SATURDAY,EAST_SUNDAY] {
+        let t=vegas_date(start)
+        assert t.hour==17 && t.minute==0 && t.offset== -480
+        let opens=east_festival(start-1800000)
+        assert opens.people==0 && opens.entrance==0 && opens.pickup>0 && opens.show<0
+        let early=east_festival(start-900000)
+        assert early.entrance==256 && early.people>0 && early.show<0
+        let after=east_festival(start+28800000)
+        assert after.people>0 && after.pickup==256 && after.stage==0 && after.vault<0
+        assert east_festival(start+30840000).people==0
+        assert east_festival(start+33300000).pickup==0
+    }
+}
+
+test "East Fremont runs sixteen outdoor slots including handovers, pauses and both local midnights" {
+    // Minute offsets from the two 17:00 published starts.
+    let arrivals=[0i32,42,103,164,225,290,355,420,0,22,83,144,205,270,335,405]
+    let lengths=[41i32,60,60,60,60,60,60,60,22,60,60,60,60,60,60,75]
+    assert festival_slot(0,0).1==0 && festival_slot(3,1).1==0
+    assert festival_slot(1,-1).1==0 && festival_slot(2,8).1==0
+    for i in 0u64..16 {
+        let start=if i<8 {EAST_SATURDAY} else {EAST_SUNDAY}
+        let a=start+arrivals[i].to_i64()*60000
+        let b=a+lengths[i].to_i64()*60000
+        let index=(i%8).to_i32()
+        let f=east_festival(a)
+        assert f.day==(i/8).to_i32()+1 && f.show==index && f.stage==0
+        assert east_festival(a-1).show!=index
+        assert east_festival(a+9000).stage==256 && east_festival(b-7800).stage==256
+        assert east_festival(b-1).show==index && east_festival(b-1).stage==0
+        assert east_festival(b).show!=index
+        let inside=start+index.to_i64()*3600000
+        assert east_festival(inside).vault==index && east_festival(inside+3599999).vault==index
+    }
+    assert east_festival(EAST_SUNDAY+1320000).show==1
+    let gap=east_festival(EAST_SUNDAY+24000000)
+    assert gap.show<0 && gap.stage==0 && gap.vault==6 && gap.people==256
+    assert east_festival(EAST_SATURDAY+25200000).show==7
+}
+
+test "East Fremont maps the surveyed lot corners and preserves access to the public streets" {
+    for i in 0i32..=40 {
+        for j in 0i32..=40 {
+            let a=i.to_f64()*0.025
+            let b=j.to_f64()*0.025
+            let p=festival_ground(a,b)
+            let uv=festival_address(p.0,p.1)
+            assert std.f64.abs(a-uv.0)<0.0001 && std.f64.abs(b-uv.1)<0.0001
+        }
+    }
+    assert std.f64.abs(festival_ground(1.0,1.0).0-190.5283)<0.001
+    assert std.f64.abs(festival_ground(1.0,1.0).1+1294.7326)<0.001
+    let f=east_festival(EAST_SUNDAY+1340000)
+    for p in [north_pan(-1540,-3212),north_pan(-1541,-3213),north_pan(357,-2547)] {
+        let ink=Vec.filled(1280*832,0x506070u32)
+        let marks=[0u64;832]
+        festival_floor(mut ink,mut marks,p,f,festival_rig(f,EAST_SUNDAY+1340000,0))
+        let total=0i32
+        for i in 0u64..ink.len() {
+            if ink[i]==0x506070 {continue}
+            let x=(i%1280).to_i32()
+            let y=(i/1280).to_i32()
+            let uv=festival_address((x*2+p.x).to_f64()*0.5,(y*2+p.y).to_f64()*0.5)
+            assert uv.0>0.0 && uv.0<1.0 && uv.1>0.0 && uv.1<1.0
+            assert marks[i/1280]&(1u64<<((i%1280)/20))!=0
+            total+=1
+        }
+        assert total>90 && total<1250
+    }
+}
+
+test "East Fremont pickup queues slow, serve one rider per stopped car and leave in order" {
+    for id in 0i32..3 {
+        let c=festival_curb(id)
+        let cycle=68000i64+id.to_i64()*3700
+        let start=cycle*123456-17173*id.to_i64()
+        let served=0u32
+        let arrived=0u32
+        let boarded=0u32
+        let last=[FestivalRide{};6]
+        for k in 0i64..=cycle/100 {
+            let ms=start+100*k
+            let front=c.metres+30.0
+            for index in 0u64..6 {
+                let place=index.to_i32()
+                let ride=festival_ride(c,id,place,ms,256)
+                let old=last[index]
+                last[index]=ride
+                assert festival_ride(c,id,place,ms,0).strength==0
+                if ride.strength==0 {continue}
+                assert ride.position>0.0 && ride.position<c.metres
+                assert front-ride.position>=10.89
+                front=ride.position
+                if old.strength>0 {
+                    assert old.paint==ride.paint && ride.position>=old.position
+                    assert ride.position-old.position<=0.48001
+                }
+                if ride.door>0 {
+                    assert ride.brake==256 && ride.position==old.position
+                    let bit=1u32<<index.to_u32()
+                    served=served|bit
+                    if ride.boarding>0 && ride.boarding<256 {boarded=boarded|bit}
+                    if ride.leaving>0 && ride.leaving<256 {arrived=arrived|bit}
+                }
+            }
+        }
+        assert served==63 && boarded==63 && arrived==63
+        for car in last {assert car.strength==0}
+    }
+}
+
+test "East Fremont foreground marks the stage, curbs and walkers for restoration on clipped cameras" {
+    let now=EAST_SUNDAY+1800000
+    let clock=DistrictClock{now:now,phase:now}
+    let f=east_festival(now)
+    let join=MotionJoin{outgoing:now+19754,weight:91}
+    for pan in [north_pan(-1540,-3212),north_pan(361,-2575)] {
+        let pix=Vec.filled(2560*1664,0x364958u32)
+        let keys=Vec.filled(patch_cells(),1u64)
+        clear_damage(mut keys)
+        let tiles=0u64
+        festival_stage(mut pix,mut keys,mut tiles,pan,f,festival_motion(f,now,0,join))
+        east_access(mut pix,mut keys,mut tiles,pan,f,0,clock,join)
+        let rows=[0u64;238]
+        foreground_rows(mut rows,keys)
+        let drawn=0i32
+        for i in 0u64..pix.len() {
+            if pix[i]==0x364958 {continue}
+            drawn+=1
+            let col=(i%2560)/5
+            let row=(i/2560+1)/7
+            assert keys[row*512+col]==0
+            assert rows[row]&(1u64<<(col/8))!=0
+            assert keys[patch_rows()+row]&(1u64<<(col/8))!=0
+            assert tiles&(1u64<<(8*(row/34)+col/64))!=0
+        }
+        assert drawn>100
+    }
+}
+
+test "East Fremont uses the visible motion clock for stage movement through a release" {
+    let now=EAST_SUNDAY+1916666
+    let f=east_festival(now)
+    let slow=now-691237
+    let a=festival_rig(f,slow,0)
+    let b=festival_rig(f,now,0)
+    let start=festival_motion(f,now,0,MotionJoin{outgoing:slow,weight:256})
+    let mid=festival_motion(f,now,0,MotionJoin{outgoing:slow,weight:128})
+    let end=festival_motion(f,now,0,MotionJoin{outgoing:slow,weight:0})
+    assert start.swing==a.swing && start.spread==a.spread && start.centre==a.centre
+    assert start.sine==a.sine && start.cosine==a.cosine && start.wash==b.wash
+    assert end.swing==b.swing && end.centre==b.centre && end.sine==b.sine
+    assert std.f64.abs(mid.centre-(a.centre+b.centre)*0.5)<0.000001
+    assert std.f64.abs(mid.swing-(a.swing+b.swing)*0.5)<0.000001
+    assert std.f64.abs(mid.sine-(a.sine+b.sine)*0.5)<0.000001
+    assert std.f64.abs(mid.cosine-(a.cosine+b.cosine)*0.5)<0.000001
+}
