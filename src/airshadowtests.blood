@@ -1,0 +1,209 @@
+namespace projector
+
+test "KLAS solar displacement agrees in metres across a half-sample pan and touchdown" {
+    let noon=1798315200000i64
+    for delta in [-10800000i64,0,10800000] {
+        let t=vegas_date(noon+delta)
+        let sun=air_sun(t,t.sunlight)
+        assert t.sun_up>70000 && sun.power>0.9
+        for jet in [parallel_arrival(12.45),land_jet(16.999),land_jet(17.0),gate_in(2,218.0)] {
+            let at=apron_world(jet)
+            let foot=strip_xy(jet.lat,jet.lon)
+            let h=3.85+0.3048*(jet.feet-airport_level(jet.lon))
+            for pan in [south_pan(4000,720),south_pan(4001,721)] {
+                let dx=pan.x.to_f64()/2.0
+                let dy=pan.y.to_f64()/2.0
+                let cast=aircraft_cast(sun,jet,at.0-dx,at.1-dy)
+                assert cast.power>0
+                let ground=gate_metres(MapPin{x:cast.x+dx,y:cast.y+dy},foot)
+                assert std.f64.abs(ground.x-h*t.cast_east.to_f64()/t.sun_up.to_f64())<0.001
+                assert std.f64.abs(ground.y-h*t.cast_north.to_f64()/t.sun_up.to_f64())<0.001
+                assert ground.y>0.0
+                if delta!=0 {assert (ground.x<0.0)==(delta<0)}
+            }
+        }
+    }
+}
+
+test "KLAS solar strength follows cloud interpolation and fades at long range, altitude and dusk" {
+    let t=vegas_date(1798315200000)
+    let jet=land_jet(17.0)
+    let prior=108i32
+    for cover in 0i32..=2048 {
+        let level=conditions_light(t,Conditions{cover:cover,interpolated:true})
+        let shade=aircraft_cast(air_sun(t,level),jet,640.0,416.0)
+        assert prior>=shade.power && prior-shade.power<=1
+        if cover%256==0 {assert level==conditions_light(t,Conditions{clouds:cover/256})}
+        prior=shade.power
+    }
+    assert prior==19
+    let summer=vegas_date(1782068400000)
+    let sun=air_sun(summer,summer.sunlight)
+    jet.ground=false
+    prior=108
+    let soft=0.0f64
+    for m in 0i32..=160 {
+        jet.feet=airport_level(jet.lon)+m.to_f64()/0.3048
+        let shade=aircraft_cast(sun,jet,640.0,416.0)
+        if m<=25 {assert shade.power==108}
+        if m>=140 {assert shade.power==0}
+        if shade.power>0 {assert shade.soft>=soft;soft=shade.soft}
+        assert shade.power<=prior && prior-shade.power<=2
+        prior=shade.power
+    }
+    assert soft>2.7
+    jet.feet=airport_level(jet.lon)+65.0/0.3048
+    let low=vegas_date(1798300800000)
+    assert air_sun(low,low.sunlight).power>0.0
+    assert aircraft_cast(air_sun(low,low.sunlight),jet,640.0,416.0).power==0
+    jet.ground=true
+    assert aircraft_cast(air_sun(low,low.sunlight),jet,640.0,416.0).power>0
+    assert aircraft_cast(air_sun(t,0),jet,640.0,416.0).power==0
+    let night=vegas_date(1798351200000)
+    assert aircraft_cast(air_sun(night,night.sunlight),jet,640.0,416.0).power==0
+}
+
+test "KLAS solar clipping marks exactly the touched glyphs through all four edges" {
+    let base=0x00beb8a0u32
+    let pix=Vec.filled(2560*1664,base)
+    let keys=Vec.filled(patch_cells(),0u64)
+    for k in 0u64..512*238 {keys[k]=1}
+    let tiles=0u64
+    let p=Plane{model:airframe("B77W",""),opacity:256}
+    for q in [[-1.5f64,0.1],[1279.8,0.0],[-1.0,831.3],[1280.1,832.0],[640.5,416.5]] {
+        for i in 0i32..36 {
+            p.track=i.to_f64()*10.0
+            paint_air_shadow(mut pix,mut keys,mut tiles,p,JetShade{x:q[0],y:q[1],soft:2.8,power:80})
+        }
+    }
+    let expected=Vec.filled(512*238,false)
+    let glyphs=[0u64;238]
+    let blocks=0u64
+    let count=0i32
+    for i in 0u64..pix.len() {
+        if pix[i]==base {continue}
+        let x=i%2560
+        let y=i/2560
+        assert pix[i]<base
+        assert (x<40 || x>2519) && (y<30 || y>1633) ||
+            (x>1240 && x<1322 && y>802 && y<862)
+        let col=x/5
+        let row=(y+1)/7
+        expected[row*512+col]=true
+        glyphs[row]=glyphs[row]|(1u64<<(col/8))
+        blocks=blocks|(1u64<<(8*(row/34)+col/64))
+        assert damaged(keys,row/17*16+col/32)
+        count+=1
+    }
+    assert count>2000 && blocks==tiles
+    let rows=[0u64;238]
+    foreground_rows(mut rows,keys)
+    for k in 0u64..expected.len() {assert expected[k]==(keys[k]==0)}
+    for k in 0u64..238 {assert rows[k]==glyphs[k] && keys[patch_rows()+k]==glyphs[k]}
+}
+
+test "KLAS solar shadows alone enter, change cover and leave an odd held crop without an extra report" {
+    let city=window_city()
+    city.cache.south=South{light:Vec.filled(SOUTH_SIZE,0xa9b5a3u32),dark:Vec.filled(SOUTH_SIZE,0xa9b5a3u32),
+        current:Vec.filled(CROP_SIZE,0u32)}
+    let pan=south_pan(3931,721)
+    let now=1798304400000i64
+    let t=vegas_date(now)
+    let sun=air_sun(t,t.sunlight)
+    let jet=land_jet(4.7)
+    let hatch=apron_world(jet)
+    let x=hatch.0-pan.x.to_f64()*0.5
+    let y=hatch.1-pan.y.to_f64()*0.5
+    let cast=aircraft_cast(sun,jet,x,y)
+    assert !apron_extent(x,y) && cast.x>1250.0 && cast.x<1270.0 && cast.power>80
+    let at=std.f64.round(2.0*cast.y+0.5).to_u64()*2560+std.f64.round(2.0*cast.x+0.5).to_u64()
+    let clear=0u32
+    let direct=0u32
+    let flights=FlightPool{stamp:now,tracking:true}
+    for i in 0i32..7 {
+        let n=if i>0 && i<6 {1i32} else {0}
+        let sky=Conditions{clouds:if i==3 {8i32} else {0}}
+        let level=conditions_light(t,sky)
+        if i==5 {flights.stamp=now-12601}
+        let clock=DistrictClock{now:now,phase:now}
+        let seen=district_view(mut city.view,mut city.pixels,mut city.keys,mut city.damage,mut city.cache,
+            pan,level,[jet],n,clock,t,flights)
+        let value=city.pixels[at]
+        assert seen==0
+        if i==0 {clear=value}
+        if i==1 {direct=value;assert value<clear}
+        if i==2 || i==4 {assert value==direct}
+        if i==3 {assert value>direct && value<clear}
+        if i>=5 {assert value==clear}
+    }
+    // Model turns only start just outside the east border. Leave the
+    // first detached cast invisible there even with a low morning sun.
+    let batch=[RampJet{};1]
+    let count=0u64
+    let incoming=land_jet(0.0)
+    apron_mark(mut batch,mut count,incoming,PAN_EAST,721,.Model,0,sun)
+    assert count==0 || batch[0].shade.power==0
+    count=0
+    apron_mark(mut batch,mut count,incoming,PAN_EAST,721,.Reported,0,sun)
+    assert count==1 && batch[0].shade.power>0
+}
+
+test "KLAS solar keeps one full shadow for a shared stand through a motion release" {
+    let t=vegas_date(1798315200000)
+    let jet=gate_in(2,218.0)
+    let shade=aircraft_cast(air_sun(t,t.sunlight),jet,640.5,416.5)
+    let j=RampJet{p:jet,x:640.5,y:416.5,style:PlanePaint.Stand,shade:shade}
+    let pixels=Vec.filled(2560*1664,0xccccccu32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    let before=DistrictPlanes{}
+    let after=DistrictPlanes{}
+    before.size=1
+    after.size=1
+    for w in [1u32,64,128,195,256] {
+        before.jets[0]=j
+        after.jets[0]=j
+        district_details(mut pixels,mut keys,mut tiles,t.daylight,mut before,mut after,w)
+        assert before.jets[0].shade.power==0 && before.jets[0].p.opacity==0
+        assert same_outline(j,after.jets[0]) && after.jets[0].shade.power==shade.power
+    }
+    before.jets[0]=j
+    after.jets[0]=j
+    after.jets[0].shade.x+=4.0
+    district_details(mut pixels,mut keys,mut tiles,t.daylight,mut before,mut after,128)
+    assert before.jets[0].shade.power==54 && after.jets[0].shade.power==54
+    assert before.jets[0].p.opacity==0 && after.jets[0].p.opacity==jet.opacity
+}
+
+test "KLAS solar gate shade crosses a crop on its own and withdraws for a nearby report" {
+    let now=1798299000000i64
+    let t=vegas_date(now)
+    let sun=air_sun(t,t.sunlight)
+    let pan=south_pan(3931,721)
+    let mark=MapPin{x:pan.x.to_f64()*0.5+1292.0,y:pan.y.to_f64()*0.5+413.0}
+    let gates=GateMap{size:1}
+    let b=gate_bank(now)
+    let old=gate_bank(b.start-1)
+    for key in 1i32..128 {
+        let visit=gate_visit(key,now,b,old)
+        if visit.power==256 && visit.back==0.0 {
+            gates.stands[0]=GateStand{at:mark,north:1.0,key:key}
+            break
+        }
+    }
+    assert gates.stands[0].key>0 && sun.power>0.0
+    let terrain=Vec.filled(1280*832,0xaabbccu32)
+    let marks=[0u64;832]
+    let service=ServiceScene{}
+    let parked=[RampJet{};1]
+    assert gate_scene(mut terrain,gates,[],0,now,t,pan,mut marks,mut parked,mut service,sun)==1
+    assert parked[0].p.opacity==0 && parked[0].shade.power>0 && parked[0].shade.x<1280.0
+    let site=gate_metres(mark,strip_xy(36.08,-115.15))
+    let ll=airport_geo(site.x,site.y)
+    let report=Plane{lat:ll.0,lon:ll.1,feet:2100.0,ground:true,opacity:256}
+    assert gate_scene(mut terrain,gates,[report],1,now,t,pan,mut marks,mut parked,mut service,sun)==0
+    for y in 390u64..440 {
+        assert (marks[y]&(1u64<<63))==0
+        for x in 1260u64..1280 {assert terrain[1280*y+x]==0xaabbcc}
+    }
+}

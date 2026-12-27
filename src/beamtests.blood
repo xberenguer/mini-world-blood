@@ -1,0 +1,95 @@
+namespace projector
+
+test "North Monorail uses Pacific service nights and keeps the same train at the turnaround" {
+    let noon=1798401600000i64
+    let hour=3600000i64
+    for day in 0i64..7 {
+        let midnight=noon+day*24*hour+12*hour
+        // Sunday night into Monday, Monday into Tuesday, and so on.
+        let limit=[3i64,0,2,2,2,3,3][day.to_u64()]
+        for h in 0i64..8 {
+            let at=midnight+h*hour
+            let b=beam_trip(at,vegas_date(at),false)
+            assert (b.age>=0)==(h<limit || h==7)
+        }
+    }
+    for weekday in 0i64..7 {
+        for offset in 0i64..9 {
+            let start=noon+(weekday*24+offset)*hour
+            let b=beam_trip(start,vegas_date(start),false)
+            assert b.age==0 && b.headway>=240000 && b.headway<=480000
+            assert 3600000%b.headway==0
+            let incoming=start-240000
+            let a=beam_trip(incoming,vegas_date(incoming),true)
+            assert a.age==0 && a.wrap==b.wrap && a.north && !b.north
+            assert beam_trip(incoming+194000,vegas_date(incoming+194000),true).age<0
+        }
+    }
+}
+
+test "Monorail follows both surveyed curves and waits 24 seconds at Westgate" {
+    for north in [false,true] {
+        let last=if north {1565.34} else {0.0}
+        for k in 0i32..=1940 {
+            let b=BeamTrip{age:k*100,north:north}
+            let s=beam_distance(b)
+            let delta=if north {last-s} else {s-last}
+            assert delta>=0.0 && delta<1.15
+            let p=beam_position(north,s)
+            assert p.0>=445.0 && p.0<837.0 && p.1>= -403.0 && p.1< -123.0
+            let stop=if north {980} else {720}
+            if k>=stop && k<=stop+240 {
+                assert s==if north {626.78} else {627.08}
+                assert std.f64.abs(p.0-(if north {644.55} else {642.68}))<0.02
+                assert std.f64.abs(p.1-(if north { -317.75} else { -314.59}))<0.02
+            }
+            last=s
+        }
+        for d in [0.0f64,27.0,310.0,360.0,421.0,1518.0,1558.0] {
+            assert beam_visible(d)==(d==310.0 || d==421.0)
+        }
+    }
+}
+
+test "Train paint clips and accounts for every touched glyph and damage band on all camera edges" {
+    let t=1798401684000i64
+    let base=0x393643u32
+    let pix=Vec.filled(2560*1664,base)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    north_trains(mut pix,mut keys,mut tiles,north_pan(0,0),t,0,MotionJoin{})
+    assert tiles==0
+    for pan in [north_pan(1286,-750),north_pan(-1274,-750),north_pan(1180,-630),
+            north_pan(1180,-2294),north_pan(-57,-1401)] {
+        for i in 0u64..512*238 {keys[i]=1}
+        clear_damage(mut keys)
+        tiles=0
+        north_trains(mut pix,mut keys,mut tiles,pan,t+54000,0,MotionJoin{outgoing:t,weight:256})
+        let count=0u64
+        for i in 0u64..pix.len() {
+            if pix[i]==base {continue}
+            count+=1
+            let col=i%2560/5
+            let row=(i/2560+1)/7
+            assert keys[512*row+col]==0
+            assert damaged(keys,row/17*16+col/32)
+            assert keys[patch_rows()+row]&(1u64<<(col/8))!=0
+            assert tiles&(1u64<<(row/34*8+col/64))!=0
+            pix[i]=base
+        }
+        assert count>0 && count<650
+    }
+}
+
+test "Monorail disappears under the station roof and leaves the normal projection unchanged" {
+    let pix=Vec.filled(2560*1664,0x001122u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let pan=north_pan(5,-1203)
+    // Both trains leave the opposing platform roofs at the busy hour.
+    let at=1798430400000i64
+    north_trains(mut pix,mut keys,mut tiles,pan,at,256,MotionJoin{})
+    assert tiles==0
+    north_trains(mut pix,mut keys,mut tiles,pan,at+80000,256,MotionJoin{})
+    assert tiles!=0
+}

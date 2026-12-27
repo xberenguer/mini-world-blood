@@ -27,7 +27,13 @@ test "Packed bands match independent scalar channels at both interior baselines 
                 let b=((k*939083+137)&0xffffffff).to_u32()
                 let c=if y==2 {b} else {((k*457+55366)&0xffffffff).to_u32()}
                 let d=((k*3877281+98187)&0xffffffff).to_u32()
-                cols[j]=band(a,b,c,d,first,last)
+                let edge=sample_band(a,b,c,d,first,last,false)
+                let center=sample_band(a,b,c,d,first,last,true)
+                assert edge.0==center.0
+                assert edge.1==wide(avg(a,b)) && edge.2==wide(avg(c,d))
+                assert center.1==wide(avg(a,d)) && center.2==wide(avg(b,c))
+                assert half_channels(center.1+center.2)==wide(avg(avg(a,d),avg(b,c)))
+                cols[j]=edge.0
                 let weight=if j==1 || (j==0)==(sample%2==0) {2u64} else {1}
                 for i in 0u64..3 {
                     let shift=8*i
@@ -41,4 +47,100 @@ test "Packed bands match independent scalar channels at both interior baselines 
             assert area(cols[0],cols[1],cols[2],sample%2==0,divisor)==expect.to_u32()
         }
     }
+}
+
+test "Packed luma matches the three scalar coefficients for every RGB value" {
+    for c in 0u32..0x1000000 {
+        assert wide_luma(wide(c|0xde000000))==luma(c)
+    }
+}
+
+// Compare the original threshold order, including strict ties, against
+// the independent direction and tone selections in the hot loop.
+priv fn scalar_glyph(ul:i32,ur:i32,dl:i32,dr:i32,mid:i32,level:i32)->i32 {
+    let x=ur+dr-ul-dl
+    let y=dl+dr-ul-ur
+    let cross=ul+dr-dl-ur
+    let ax=std.i32.abs(x)
+    let ay=std.i32.abs(y)
+    if cross>60 && cross>ax && cross>ay {return 92}
+    if cross< -60 && -cross>ax && -cross>ay {return 47}
+    if ax+ay>78 {
+        if ax>ay*2 {return if x>0 {93} else {91}}
+        if ay>ax*2 {return if y>0 {95} else {94}}
+        return if (x>0)==(y>0) {47} else {92}
+    }
+    if mid>level+38 {return 42}
+    if mid+38<level {return 79}
+    density(level)
+}
+
+test "Packed glyph selection preserves diagonal, axial and center contrast ties" {
+    let values=[0i32,1,30,31,38,39,40,60,61,78,79,127,128,254,255]
+    for a in values {
+        for b in values {
+            for c in values {
+                for d in values {
+                    for mid in [0i32,89,90,128,166,167,255] {
+                        assert choose(a,b,c,d,mid,128)==scalar_glyph(a,b,c,d,mid,128)
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "Packed glyph groups match a physical pixel walk on a padded source" {
+    let pitch=1479u64
+    let source=Vec.filled(pitch*832,0u32)
+    for i in 0u64..source.len() {
+        source[i]=((i*1387079+(i/137)*22751+811)&0xffffffff).to_u32()
+    }
+    let out=Vec.filled(2560*1664,0xdeadbeefu32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let rows=[0u64;238]
+    for y in 0u64..238 {
+        let bit=if y==237 {0u64} else {y%64}
+        rows[y]=(1u64<<bit)|(1u64<<(63-bit))
+    }
+    assert project_rows(mut out,source,mut keys,mut tiles,rows)==238*16
+    for y in 0i32..238 {
+        let top=std.num.max(0,7*y-1).to_u64()
+        let end=std.num.min(1664,7*y+6).to_u64()
+        for x in 0u64..512 {
+            let k=y.to_u64()*512+x
+            if rows[y.to_u64()]&(1u64<<(x/8))==0 {
+                assert keys[k]==0 && out[top*2560+5*x]==0xdeadbeef
+                continue
+            }
+            let sum=[0u32;3]
+            for py in top..end {
+                for px in 5*x..5*x+5 {
+                    let c=source[(py/2)*pitch+99+px/2]
+                    for j in 0u64..3 {sum[j]+=(c>>(8*j.to_u32()))&255}
+                }
+            }
+            let count=((end-top)*5).to_u32()
+            let base=0u32
+            for j in 0u64..3 {base=base|(((sum[j]+count/2)/count)<<(8*j.to_u32()))}
+            let a=(top/2)*pitch+99+5*x/2
+            let b=a+pitch
+            let d=((end-1)/2)*pitch+99+5*x/2
+            let c=d-pitch
+            let mid=avg(avg(source[a+1],source[d+1]),avg(source[b+1],source[c+1]))
+            let code=scalar_glyph(luma(avg(source[a],source[b])),luma(avg(source[a+2],source[b+2])),
+                luma(avg(source[c],source[d])),luma(avg(source[c+2],source[d+2])),luma(mid),luma(base))
+            assert keys[k]==((code.to_u64()<<24)|base.to_u64())+1
+            let mask=glyph(code)
+            let tones=colours(base,mask)
+            for py in top..end {
+                for col in 0u64..5 {
+                    let bit=5*(py+1-7*y.to_u64())+col
+                    assert out[py*2560+5*x+col]==(if mask&(1u64<<bit)!=0 {tones.0} else {tones.1})
+                }
+            }
+        }
+    }
+    assert project_rows(mut out,source,mut keys,mut tiles,rows)==0 && tiles==0
 }

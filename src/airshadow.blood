@@ -1,0 +1,93 @@
+namespace projector
+
+// Project once per selected sky. The moving clock may advance faster
+// during a hold. Both sides of that transition see the same sun.
+@derive(Copy)
+struct AircraftSun {x:f64=0.0,y:f64=0.0,reach:f64=0.0,power:f64=0.0}
+
+fn air_sun(t:VegasTime,level:i32)->AircraftSun {
+    if t.sun_up<=0 || t.sunlight<=0 || level<=0 {return AircraftSun{}}
+    let unit=solar_shift(t,1.0)
+    let east=t.cast_east.to_f64()
+    let north=t.cast_north.to_f64()
+    let reach=std.f64.sqrt(east*east+north*north)/std.num.max(70000,t.sun_up).to_f64()
+    // conditions_light dims full cover by 1/7. Use its interpolated
+    // fraction so a weather transition cannot jump between whole oktas.
+    let cloud=std.f64.min(1.0,std.f64.max(0.0,7.0*(t.sunlight-level).to_f64()/t.sunlight.to_f64()))
+    let k=roof_curve(t.sun_up.to_f64()/260000.0)*(1.0-0.82*cloud)
+    AircraftSun{x:unit.x,y:unit.y,reach:reach,power:k}
+}
+
+// Representative narrowbody fuselage centre above its wheels, in metres.
+// Airbus A320 ACAP §2-3-0, ground clearances F2 and F4. See docs/AIRPORT.md.
+const AIR_BODY_HEIGHT:f64=3.85
+
+@derive(Copy)
+struct JetShade {x:f64=0.0,y:f64=0.0,power:i32=0,soft:f64=1.55}
+
+fn aircraft_cast(sun:AircraftSun,p:Plane,x:f64,y:f64)->JetShade {
+    if sun.power<=0.0 || p.opacity<=0 {return JetShade{}}
+    let above=if p.ground {0.0} else {0.3048*std.f64.max(0.0,p.feet-airport_level(p.lon))}
+    let height=above+AIR_BODY_HEIGHT
+    // Do not extrapolate a runway grade to distant ground. Fewer direct
+    // rays remain credible at altitude or with a long grazing projection.
+    let confidence=(1.0-roof_curve((above-25.0)/115.0))*(1.0-roof_curve((sun.reach*height-125.0)/115.0))
+    let a=(0.42*std.num.min(256,p.opacity).to_f64()*sun.power*confidence+0.5).to_i32()
+    if a==0 {return JetShade{}}
+    // Undo the compressed artwork lift, including its blend at the old
+    // plate edge. Apply the solar displacement to the ground fix itself.
+    let floor=if p.ground {0.0} else {strip_xy(p.lat,p.lon).y-apron_world(p).1}
+    let sx=x+sun.x*height
+    let sy=y+floor+sun.y*height
+    if !apron_extent(sx,sy) {return JetShade{}}
+    JetShade{x:sx,y:sy,power:a,soft:1.55+1.25*roof_curve(above/110.0)}
+}
+
+// The terrain glyphs are wider than the fuselage. Darken their actual
+// pixels in the same subpixel pass as the airframe, leaving the texture
+// beneath the shade intact. Mark only glyphs with a real color change.
+fn paint_air_shadow(mut pix:[u32],mut prev:[u64],mut tiles:u64,p:Plane,s:JetShade) {
+    if s.power<=0 || !apron_extent(s.x,s.y) || pix.len()!=2560*1664 || prev.len()<512*238 {return}
+    let axes=air_shape(p)
+    let inv=1.0/(axes.u*axes.right_y-axes.v*axes.right_x)
+    // Even the softest tail stays inside radius 21 in fine coordinates.
+    // The ground map's axis norms are 0.386 and 0.270 source samples/m.
+    let size=std.f64.max(std.num.clamp(p.model.length,500,7400).to_f64()/3200.0,
+        std.num.clamp(p.model.span,500,6500).to_f64()/2800.0)
+    let rx=(16.2*size+1.0).to_i32()
+    let ry=(11.4*size+1.0).to_i32()
+    let px=2.0*s.x+0.5
+    let py=2.0*s.y+0.5
+    let left=std.num.max(0,px.to_i32()-rx)
+    let right=std.num.min(2559,px.to_i32()+rx)
+    let smooth=0.5/s.soft
+    for y in std.num.max(0,py.to_i32()-ry)..=std.num.min(1663,py.to_i32()+ry) {
+        let dy=y.to_f64()-py
+        let row=(y+1)/7
+        let marked= -1i32
+        for x in left..=right {
+            let dx=x.to_f64()-px
+            let a=(dx*axes.right_y-dy*axes.right_x)*inv
+            let b=(dy*axes.u-dx*axes.v)*inv
+            let u=std.f64.abs(a)
+            let v=std.f64.abs(b)
+            // Outside the stabilizer only the swept wing and engines
+            // remain. Reject empty corners before evaluating the ramps.
+            if u>=16.2+s.soft || v>=14.0+s.soft ||
+                (u>=5.6+s.soft && v>=5.0+s.soft) {continue}
+            let edge=air_outline(a,v).edge
+            if edge<= -s.soft {continue}
+            let alpha=(s.power.to_f64()*roof_curve(0.5+edge*smooth)+0.5).to_u32()
+            let at=(2560*y+x).to_u64()
+            let old=pix[at]
+            let next=twilight(0,old,alpha)|(old&0xff000000)
+            if next==old {continue}
+            pix[at]=next
+            let col=x/5
+            if col==marked {continue}
+            marked=col
+            mark_foreground(mut prev,col,row)
+            tiles=tiles|(1u64<<(8*(row/34)+col/64).to_u64())
+        }
+    }
+}
