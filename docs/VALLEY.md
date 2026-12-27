@@ -21,12 +21,14 @@ Drag up and left from a border to move southeast. Offsets below are display pixe
 
 | View | x | y | Features to inspect |
 | --- | ---: | ---: | --- |
-| Town Square | 3008 | 2196 | Mall blocks, I-15, the airport approaches and interchange decks |
+| [Town Square](TOWNSQUARE.md) | 3008 | 2196 | Park, bridge, shoppers, I-15, airport approaches and [I-215 ramps](BELTWAY.md) |
 | [Sunset Park](SUNSET.md) | 6072 | 365 | Pond and island, lawns, eleven animated diamonds, scrub and eastern road network |
 | [Silverton](SILVERTON.md) | 4195 | 3805 | Hotel, casino, entrance drive, valet shuttles and seasonal pool |
-| South Point | 6428 | 4736 | Resort and the last visible stretch of [the freeway](VALLEYROADS.md) |
+| [South Point](SOUTHPOINT.md) | 6428 | 4736 | Towers, arena visitors, parking, valet and the southern end of [the freeway](VALLEYROADS.md) |
 
-The [site registration guide](VALLEYSITES.md) shows how the renderer checks a detailed building against the local map. The survey describes the road layout. I-15 vehicles continue on the mapped carriageways using simulated times, speeds and lane changes. The new ramps and cross streets are still static. Building outlines and measured lighting guide the image. Many heights, roof details, individual lamps, visitors and schedules are inferred. All individual visits are simulated.
+The [site registration guide](VALLEYSITES.md) shows how the renderer checks a detailed building against the local map. The survey describes the road layout. I-15 vehicles continue on the mapped carriageways using simulated times, speeds and lane changes. Two [Exit 10 ramps](BELTWAY.md) carry traffic between the beltway and Airport Connector. Other ramps and many smaller streets are still static. Building outlines and measured lighting guide the image. Many heights, roof details, individual lamps, visitors and schedules are inferred. All individual visits are simulated.
+
+The [aircraft model](AIRPORT.md) can follow the longer approaches into the valley. The original Strip boundary no longer determines whether a whole aircraft or shadow is visible. The report query and its coverage stay the same. See [travel](TRAVEL.md) and [fixed cameras](QUIETVIEWS.md) for the separate rendering measurements.
 
 ## Terrain and water
 
