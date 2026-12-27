@@ -128,6 +128,10 @@ The join now follows local changes in the ground instead of cutting a straight l
 
 Each Mac surface now remembers which parts of the city changed while the compositor held it. This frees 2,918,832 bytes per full pool and avoids a complete glyph comparison on each submission. [Paired window measurements](docs/UPLOAD.md#paired-appkit-runs) show a 20% and a 37% saving in trip upload CPU. Total process CPU varied at center. The next check is an idle-machine run on a physical Retina display.
 
+### Grouped pointer movements on Linux
+
+A delayed GTK refresh can hide the start of a drag. The Linux host now recovers the first movements that cross the two [camera tolerances](DEVELOPMENT.md#pointer-timing). In eight paired headless Sway runs, both ordinary drags and all six paused cases landed on the pixel predicted by the sender's timestamps. The prior build overshot in all six paused runs. The next check is sustained movement on a physical high-rate pointer with fractional scaling.
+
 ### Camera input during slow frames
 
 [Pointer timing](DEVELOPMENT.md#pointer-timing) now uses native press and release timestamps. One busy Linux session had turned a short press into a hold. On the corrected build, headless Sway reported a 122 ms click to (320, 224), a drag to (2560, 1408) and the same camera on restart. Deliberately suspending the test client across a release and then an entire hold produced a 128 ms click and a 259 ms hold with the expected 99-pixel displacement.
