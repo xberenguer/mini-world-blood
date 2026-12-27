@@ -1,0 +1,178 @@
+namespace projector
+
+// Local traffic is drawn at a few samples per roof. Assign equipment
+// once per booking ID and keep its footprint, turning clearance, lane,
+// dispatch time and lamp direction. Percentages are illustrative.
+@derive(Copy,Eq)
+enum FleetTrim {
+    Standard, Taxi, Shuttle, Executive, Open, Panoramic, Touring,
+    Toolbox, Canopy, Ladder, Chilled, Container, Tanker
+}
+
+fn fleet_trim(id:i32,paint:i32,kind:FleetKind)->FleetTrim {
+    if id<100000 || paint%89==13 || service_vehicle(id)!=0 {return .Standard}
+    let pick=auto_seed(26150,id)%1000
+    let freeway=id>=130000 && id<190000
+    // Short bookings carry hotel and curb traffic. The dispatch period
+    // is always divisible by eight, including on the return leg.
+    let role=id%8/2
+    if kind==.Bike {return if pick<290 {FleetTrim.Touring} else {FleetTrim.Standard}}
+    if kind==.Box || kind==.Rig {
+        if kind==.Rig && pick<135 {return .Tanker}
+        if kind==.Rig && pick<465 {return .Container}
+        if pick>707 {return .Chilled}
+        return .Standard
+    }
+    if kind==.Pickup {
+        if pick<125 {return .Toolbox}
+        if pick<350 {return .Canopy}
+        return .Standard
+    }
+    if kind==.Panel {
+        if !freeway && role<=1 && pick<600 {return .Shuttle}
+        if pick>775 {return .Ladder}
+        return .Standard
+    }
+    let strip=id<130000 || id>=280000
+    if kind!=.Compact && role==0 && !freeway && pick<(if strip {560i32} else {230}) {return .Taxi}
+    if kind==.Utility && role<=1 && !freeway && pick>=570 && pick<720 {return .Shuttle}
+    if kind!=.Compact && role<=1 && pick>=745 && pick<865 {return .Executive}
+    if kind!=.Utility && role==2 && pick<145 {return .Open}
+    if pick>=884 {return .Panoramic}
+    .Standard
+}
+
+// The first eight colors approximate cab roofs from the local operator
+// directory. Passenger vans and containers use their own smaller sets.
+fn fleet_accent(id:i32,trim:FleetTrim)->u32 {
+    if trim==.Taxi {
+        let palette=[0xffbd1bu32,0xbe3634,0x2169b4,0xfc8026,0x3d8863,0xb791cc,0x854db1,0xf8f7ee]
+        return palette[(auto_seed(25140,id)%8).to_u64()]
+    }
+    if trim==.Shuttle {
+        return [0x247892u32,0x354367,0x84304b,0x286857][(auto_seed(25141,id)%4).to_u64()]
+    }
+    if trim==.Container {
+        return [0xaa503cu32,0x2f7168,0x425988,0xa46d46,0x9c3443][(auto_seed(25142,id)%5).to_u64()]
+    }
+    if trim==.Touring {
+        return [0xd7a543u32,0xb94c36,0x487ead,0x9da943][(auto_seed(25144,id)%4).to_u64()]
+    }
+    if trim==.Open {
+        return [0xd7a16fu32,0x683c41,0xb59874][(auto_seed(25143,id)%3).to_u64()]
+    }
+    0
+}
+
+fn fleet_model(id:i32,paint:i32)->FleetModel {
+    let m=fleet_chassis(id,paint)
+    m.trim=fleet_trim(id,paint,m.kind)
+    m.accent=fleet_accent(id,m.trim)
+    m
+}
+
+// Residual luminance in the streetlights. A taxi's sign is confined
+// to the roof. It never contributes to the red brake or forward beams.
+fn trim_color(tone:u32,sun:u32)->u32 {
+    twilight(tone,twilight(tone,0x161a2a,48),sun)
+}
+
+fn trim_metal(m:FleetModel,base:u32,roof:u32,a:i32,b:i32,day:i32)->u32 {
+    let side=std.i32.abs(b)
+    let sun=day.to_u32()
+    let glass=trim_color(0x263648,sun)
+    let silver=trim_color(0xbecad2,sun)
+    let c=base
+    match m.trim {
+        .Taxi => {
+            let porcelain=trim_color(0xf0eee3,sun)
+            let tint=trim_color(m.accent,sun)
+            let cabin=std.num.clamp((18-std.i32.abs(a+2))*33,0,256)
+            c=twilight(tint,porcelain,cabin.to_u32())
+            let visor=std.num.max(fleet_strip(a-15,9),fleet_strip(a+21,9))
+            c=twilight(glass,c,visor*3/4)
+            let sign=std.num.clamp((12-std.i32.abs(a+3))*22,0,216).to_u32()
+            let width=std.num.clamp((17-side)*30,0,256).to_u32()
+            let bulb=twilight(0xffefc8,0xe4b562,sun)
+            c=twilight(bulb,c,sign*width*(512-sun)/131072)
+        }
+        .Shuttle => {
+            let panel=trim_color(0xe2e3de,sun)
+            let edge=std.num.clamp((side-6)*42,0,256).to_u32()
+            c=twilight(trim_color(m.accent,sun),panel,edge)
+            c=twilight(glass,c,fleet_strip(a-19,11)*7/8)
+            c=twilight(glass,c,fleet_strip(a+28,7)*2/3)
+            let vent=std.num.clamp((14-std.i32.abs(a+8)-side/2)*28,0,224)
+            c=twilight(trim_color(0x718590,sun),c,vent.to_u32())
+        }
+        .Executive => {
+            c=twilight(trim_color(0x171c2a,sun),base,229)
+            c=twilight(glass,c,fleet_strip(a,25)/2)
+            c=twilight(silver,c,fleet_strip(side-17,5)/2)
+        }
+        .Open => {
+            let seat=std.num.clamp((15-std.i32.abs(a+4))*42,0,256)
+            c=twilight(glass,base,seat.to_u32())
+            let cushions=std.num.clamp((12-std.i32.abs(side-8)-std.i32.abs(a+6))*34,0,216)
+            c=twilight(trim_color(m.accent,sun),c,cushions.to_u32())
+        }
+        .Panoramic => {
+            let panel=std.num.clamp(std.num.min(22-std.i32.abs(a+3),17-side)*31,0,216)
+            c=twilight(glass,base,panel.to_u32())
+            c=twilight(silver,c,fleet_strip(a-b/2,9)/5)
+        }
+        .Touring => {
+            // Painted top box between the panniers. The bags alone
+            // disappear at this scale on several diagonal headings.
+            let luggage=std.num.clamp((18-std.i32.abs(a+13)-side/3)*24,0,244)
+            c=twilight(trim_color(m.accent,sun),base,luggage.to_u32())
+            c=twilight(silver,c,fleet_strip(a-14,9)*2/3)
+        }
+        .Toolbox => {
+            let lock=fleet_strip(a+10,11)
+            c=twilight(silver,base,lock*7/8)
+            c=twilight(glass,c,fleet_strip(a+24,8)/2)
+        }
+        .Canopy => {
+            let shell=twilight(roof,silver,192)
+            c=twilight(shell,base,std.num.clamp((-a-2)*40,0,256).to_u32())
+            c=twilight(glass,c,fleet_strip(a+29,7)/2)
+        }
+        .Ladder => {
+            let rail=std.num.max(fleet_strip(side-8,8),fleet_strip((a+90)%18-9,7)*2/3)
+            c=twilight(trim_color(0xcc702a,sun),base,rail*7/8)
+        }
+        .Chilled => {
+            let front=if m.kind==.Rig {12i32} else {4}
+            let box=std.num.clamp((front-a)*40,0,256)
+            c=twilight(trim_color(0xf5efe3,sun),base,box.to_u32())
+            c=twilight(glass,c,fleet_strip(a-front+6,7)*3/4)
+        }
+        .Container => {
+            let amount=std.num.clamp((15-a)*30,0,256)
+            let rib=fleet_strip((a+112)%14-7,6)
+            let paint=twilight(silver,trim_color(m.accent,sun),rib/4)
+            c=twilight(paint,base,amount.to_u32())
+        }
+        .Tanker => {
+            let metal=twilight(silver,glass,fleet_strip(b+3,23))
+            let strap=fleet_strip((a+110)%31-15,7)
+            let hull=twilight(glass,metal,strap/2)
+            let shape=std.num.min(16-a,63+a)-side/3
+            c=twilight(hull,base,std.num.clamp(shape*32,0,256).to_u32())
+        }
+        .Standard => {}
+    }
+    if m.kind==.Rig || m.kind==.Box {
+        // Leave the existing trailer reflectors at the far corners.
+        let end=if m.kind==.Rig {59i32} else {46}
+        if std.i32.abs(side-13)+std.i32.abs(a+end)<14 {return base}
+    }
+    c
+}
+
+fn fleet_metal(m:FleetModel,roof:u32,a:i32,b:i32,day:i32)->u32 {
+    let base=fleet_panel(m,roof,a,b,day)
+    if m.trim==.Standard {return base}
+    trim_metal(m,base,roof,a,b,day)
+}
