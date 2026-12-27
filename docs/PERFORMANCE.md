@@ -219,6 +219,8 @@ In a separate isolated Wayland test with local data only, two nine-second sample
 
 ## Parked aircraft on the desktop tour
 
+See [Aircraft shadow cost](SHADOWS.md) for the 15-stop replay and the separate checks for shadows arriving ahead of an aircraft.
+
 A profile of the eight-stop tour with the Terminal 1 tram layer found that aircraft bodies and shadows together took about 2 ms per held KLAS frame. The sun moved between almost every daytime update. [Stand drawing](../src/standstamp.blood) now retains the body colour and both blend weights for each covered pixel. It still computes every shadow and reads the actual underlying pixel after the moving ground and service layers. Changes of airframe, livery, location, heading, opacity or daylight require a new outline. Moving cameras, reports, pushbacks that change position, motion releases and full buffers use the complete renderer.
 
 The first held stand allocates 128 slots of 256 paint records, 384 KiB of records plus keys and counts. Filling a slot forces a full redraw on its next use. This storage belongs to the projection cache. It never records or writes a background image.
