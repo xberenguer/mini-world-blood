@@ -52,6 +52,6 @@ The release suite passed 650 native tests. The portable check passed 629 tests a
 
 The detail cache stores 16,922 nonempty strokes in scanline order for these dimensions. Compact row offsets let partial views skip hidden rows and stop after the last visible column. A full view can reuse the relative glyph mask when translated by whole characters. All colors still come from the current time and the pixels currently under the stroke.
 
-I timed the fine pass alone in one release binary against `a3d9575`, alternating both implementations in 18 pairs of 400 draws per camera case. Each draw varied exposure. On this shared Mac the median cost fell from 234 to 113 µs at a fixed camera and from 219 to 115 µs while panning. The two clipped cases fell from 80 to 69 µs and from 52 to 32 µs. These are local timings for the detail layer only.
+I timed the fine pass alone in one release binary against `2dc279c`, alternating both implementations in 18 pairs of 400 draws per camera case. Each draw varied exposure. On this shared Mac the median cost fell from 234 to 113 µs at a fixed camera and from 219 to 115 µs while panning. The two clipped cases fell from 80 to 69 µs and from 52 to 32 µs. These are local timings for the detail layer only.
 
-All 41 offline images remained identical to `a3d9575`. A separate 385-view comparison exercised all 35 offsets within a character, whole-character translations, edge clipping and re-entry. It matched pixels, keys, sparse rows and upload masks exactly.
+All 41 offline images remained identical to `2dc279c`. A separate 385-view comparison exercised all 35 offsets within a character, whole-character translations, edge clipping and re-entry. It matched pixels, keys, sparse rows and upload masks exactly.
