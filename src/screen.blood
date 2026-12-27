@@ -117,14 +117,18 @@ fn ink_tone(base:u32,factor:u32)->u32 {
 }
 // Ink on bright roofs must not lose the contour to an artificially dark
 // cell background. Balance the two tones against actual letter coverage.
+@inline
+fn ink_levels(ceiling:i32,area:i32)->(i32,i32) {
+    let field=35-area
+    let boost=std.num.min(ceiling,165-3*area)
+    let dim=std.num.min(132,std.num.max(48,(boost*area+field/2)/field))
+    (boost,dim)
+}
 fn colours(base:u32,mask:u64)->(u32,u32) {
     let maxc=std.num.max(base&255,std.num.max((base>>8)&255,(base>>16)&255)).to_i32()
     if maxc==0 {return (0,0)}
-    let area=coverage(mask)
-    let field=35-area
-    let boost=std.num.min(256*255/maxc-256,165-3*area)
-    let dim=std.num.min(132,std.num.max(48,(boost*area+field/2)/field))
-    (ink_tone(base,(256+boost).to_u32()),ink_tone(base,(256-dim).to_u32()))
+    let scale=ink_levels(256*255/maxc-256,coverage(mask))
+    (ink_tone(base,(256+scale.0).to_u32()),ink_tone(base,(256-scale.1).to_u32()))
 }
 // The top cell loses its first scanline and the bottom cell its last.
 // Only the fixed-width row is expanded. Each store selects one mask bit.
@@ -143,15 +147,60 @@ fn ink_cell(mut out:[u32],start:u64,rows:i32,ink:u64,fg:u32,bg:u32) {
         bits=bits>>5
     }
 }
+// Peak channels 0 through 155 all permit the maximum boost of 165.
+// The 101 distinct peaks and 35 possible ink counts (one or more
+// background pixels) need 3535 pairs of byte-sized adjustments.
+fn ink_table(mut table:[u16],mut shapes:[u64]) {
+    for peak in 155i32..256 {
+        let ceiling=256*255/peak-256
+        for n in 0i32..35 {
+            let scale=ink_levels(ceiling,n)
+            table[(101*n+peak-155).to_u64()]=((scale.0<<8)+scale.1).to_u16()
+        }
+    }
+    // The bottom 35 bits select ink pixels. The upper bits locate
+    // this glyph's row of foreground and background adjustments.
+    for ch in 32u64..127 {
+        let mask=glyph(ch.to_i32())
+        shapes[ch]=mask|((coverage(mask).to_u64()*101)<<35)
+    }
+}
+// Each product is bounded by 255*256 and fits one 16-bit lane.
+@inline
+@overflow(wrap)
+fn packed_tone(rgb:u64,gain:u64)->u32 {
+    let product=rgb*gain
+    (((product>>8)&0xff00ff)|((product>>32)&0xff00)).to_u32()
+}
+@inline
+@overflow(wrap)
+fn table_colours(base:u32,row:u64,table:[u16])->(u32,u32) {
+    let peak=std.num.max(base&255,std.num.max((base>>8)&255,(base>>16)&255))
+    let entry=table[row+(std.num.max(155u32,peak)-155).to_u64()]
+    let gain=256u32+(entry>>8).to_u32()
+    let shade=256u32-(entry&255).to_u32()
+    let rgb=wide(base)
+    (packed_tone(rgb,gain.to_u64()),packed_tone(rgb,shade.to_u64()))
+}
 fn convert(mut out:[u32],src:[u32],mut prev:[u64])->i32 {
     let tiles=0u64
     project(mut out,src,mut prev,mut tiles)
 }
+// Whole projections change up to 121856 glyphs. Amortize division
+// and glyph coverage across them with two frame-local tables.
 fn project(mut out:[u32],src:[u32],mut prev:[u64],mut tiles:u64)->i32 {
     let all=[0xffffffffffffffffu64;238]
-    project_rows(mut out,src,mut prev,mut tiles,all)
+    let table=[0u16;3535]
+    let shapes=[0u64;127]
+    ink_table(mut table,mut shapes)
+    raster_rows(mut out,src,mut prev,mut tiles,all,table,shapes)
 }
+// Sparse updates avoid both table builds and keep the direct formula.
 fn project_rows(mut out:[u32],src:[u32],mut prev:[u64],mut tiles:u64,rows:[u64])->i32 {
+    raster_rows(mut out,src,mut prev,mut tiles,rows,[],[])
+}
+priv fn raster_rows(mut out:[u32],src:[u32],mut prev:[u64],mut tiles:u64,
+        rows:[u64],table:[u16],shapes:[u64])->i32 {
     tiles=0
     clear_damage(mut prev)
     let pitch=(src.len()/832).to_i32()
@@ -201,8 +250,10 @@ fn project_rows(mut out:[u32],src:[u32],mut prev:[u64],mut tiles:u64,rows:[u64])
                 if prev[k]==key {continue}
                 prev[k]=key
                 count=count+1
-                let mask=glyph(ch)
-                let palette=colours(base,mask)
+                let shape=if table.len()==0 {glyph(ch)} else {shapes[ch.to_u64()]}
+                let mask=shape&0x7ffffffff
+                let palette=if table.len()==0 {colours(base,mask)}
+                    else {table_colours(base,shape>>35,table)}
                 ink_cell(mut out,(start+x*5).to_u64(),height,mask>>skip,palette.0,palette.1)
             }
             // Each eight-cell block lies wholly within one 32-cell patch

@@ -1,0 +1,56 @@
+namespace projector
+
+test "Ink table preserves every printable shape and every peak channel" {
+    let table=[0u16;3535]
+    let shapes=[0u64;127]
+    ink_table(mut table,mut shapes)
+    for ch in 32u64..127 {
+        let mask=glyph(ch.to_i32())
+        let entry=shapes[ch]
+        let count=coverage(mask)
+        assert (entry&0x7ffffffff)==mask && count<35
+        assert (entry>>35)==count.to_u64()*101
+        for peak in 0u32..256 {
+            let width=35-count
+            let limit=if peak==0 {0i32} else {65280/peak.to_i32()-256}
+            let boost=std.num.min(limit,165-3*count)
+            let shade=std.num.clamp((boost*count+width/2)/width,48,132)
+            let other=(peak*37+ch.to_u32())%(peak+1)
+            let last=peak-other
+            for color in [(peak<<16)|(other<<8)|last,(last<<16)|(peak<<8)|other,(other<<16)|(last<<8)|peak] {
+                let pair=table_colours(color,entry>>35,table)
+                assert pair.0==brighten(color,(256+boost).to_u32())
+                assert pair.1==brighten(color,(256-shade).to_u32())
+            }
+        }
+    }
+}
+
+test "Ink table agrees with sparse projection across crops and reentry" {
+    let pitch=1479u64
+    let source=Vec.filled(pitch*832,0u32)
+    for i in 0u64..source.len() {source[i]=((i*1290173+(i/53)*613+17843)&0xffffffff).to_u32()}
+    let dense=Vec.filled(2560*1664,0u32)
+    let sparse=Vec.filled(dense.len(),0u32)
+    let a=Vec.filled(patch_cells(),0u64)
+    let b=Vec.filled(patch_cells(),0u64)
+    let ta=0u64
+    let tb=0u64
+    let rows=[0xffffffffffffffffu64;238]
+    for step in 0i32..3 {
+        if step==1 {
+            source[99]=0xffffff
+            source[831*pitch+99+1279]=0
+            for y in 0u64..832 {
+                let i=pitch*y+99+(11*y)%1280
+                source[i]=source[i]^0x2875c0
+            }
+        }
+        let n=project(mut dense,source,mut a,mut ta)
+        assert project_rows(mut sparse,source,mut b,mut tb,rows)==n
+        if step==2 {assert n==0 && ta==0}
+        assert ta==tb
+        for i in 0u64..a.len() {assert a[i]==b[i]}
+        for i in 0u64..dense.len() {assert dense[i]==sparse[i]}
+    }
+}
