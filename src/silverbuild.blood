@@ -8,34 +8,17 @@ const SILVER_W:i32=192
 const SILVER_H:i32=152
 
 @derive(Copy)
-struct SilverSample {x:i32,y:i32,day:u32,night:u32,alpha:u32}
-@derive(Copy)
 struct SilverLight {x:i32,y:i32,kind:SilverPart,seed:i32}
 
 struct SilverSite {
-    colors:Vec<SilverSample>,first:[u64;5]=[0u64;5]
+    palette:SitePalette
     mask:Vec<SilverPart>,lights:Vec<SilverLight>
 }
 
-@overflow(wrap)
 fn silver_stamp(bytes:[u8])->u64 {
-    if bytes.len()<VALLEY_FILE {return 0}
     // Four small interior roof patches avoid adjacent street and
     // landscaping changes and do not depend on the night survey.
-    let points=[2698i32,2264, 2722,2243, 2746,2253, 2738,2270]
-    let h=14695981039346656037u64
-    for i in 0u64..4 {
-        for j in 0i32..3 {
-            let y=points[i*2+1]+j-MAP_H
-            let x=points[i*2]-NORTH_LEFT
-            let base=32+3*(VALLEY_BAND+(y*VALLEY_W+x).to_u64())
-            for k in 0u64..5 {
-                let color=std.bytes.load_u32_le(bytes,base+3*k)&0xffffff
-                h=(h^color.to_u64())*1099511628211
-            }
-        }
-    }
-    h
+    site_stamp(bytes,[2698i32,2264, 2722,2243, 2746,2253, 2738,2270],5,3)
 }
 
 priv fn silver_side(kind:SilverPart,x:i32,z:i32)->SilverSurface {
@@ -101,44 +84,19 @@ priv fn silver_column(mut screen:[SilverSurface],mut lamps:Vec<SilverLight>,col:
     }
 }
 
-// Precompute the four possible 2 × 2 footprints of a source sample
-// rather than shifting the result a whole sample on odd camera pans.
-priv fn silver_resolve(mut site:SilverSite,screen:[SilverSurface],index:u64) {
-    site.first[index]=site.colors.len()
-    let y=index.to_i32()/2
-    while y<SILVER_H-1 {
-        let x=index.to_i32()%2
-        while x<SILVER_W-1 {
-            let day=0u32
-            let night=0u32
-            let count=0u32
-            for d in [0i32,1,SILVER_W,SILVER_W+1] {
-                let p=screen[(y*SILVER_W+x+d).to_u64()]
-                if p.kind==.Empty {continue}
-                count+=1
-                let a=256/count
-                day=twilight(p.day,day,a)
-                night=twilight(p.night,night,a)
-            }
-            if count>0 {
-                site.colors.push(SilverSample{x:x+SILVER_X,y:y+SILVER_Y,
-                    day:day,night:night,alpha:count*64})
-            }
-            x+=2
-        }
-        y+=2
-    }
-    site.first[index+1]=site.colors.len()
-}
-
 fn silverton_model(stamp:u64)->Option<SilverSite> {
     if stamp!=0x439151e1b204b758u64 {return .None}
     let count=(SILVER_W*SILVER_H).to_u64()
     let screen=Vec.filled(count,SilverSurface{})
-    let site=SilverSite{colors:Vec.with_capacity<SilverSample>(12000),
-        lights:Vec.with_capacity<SilverLight>(256),mask:Vec.filled(count,SilverPart.Empty)}
-    for x in 0i32..SILVER_W {silver_column(mut screen,mut site.lights,x)}
-    for i in 0u64..count {site.mask[i]=screen[i].kind}
-    for i in 0u64..4 {silver_resolve(mut site,screen,i)}
-    .Some(site)
+    let lights=Vec.with_capacity<SilverLight>(256)
+    let mask=Vec.filled(count,SilverPart.Empty)
+    let tones=Vec.filled(count,SiteTone{})
+    for x in 0i32..SILVER_W {silver_column(mut screen,mut lights,x)}
+    for i in 0u64..count {
+        let p=screen[i]
+        mask[i]=p.kind
+        if p.kind!=.Empty {tones[i]=SiteTone{day:p.day,night:p.night}}
+    }
+    let palette=site_palette(tones,SILVER_X,SILVER_Y,SILVER_W,12000)
+    .Some(SilverSite{palette:palette,lights:lights,mask:mask})
 }
