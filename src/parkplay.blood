@@ -1,0 +1,130 @@
+namespace projector
+
+// A short play on the selected field. Both position coordinates are
+// metres along the base paths. Motion has its own presentation clock
+// so a fast clock hold does not send the ball across several blocks.
+@derive(Copy)
+struct ParkPlay {
+    thrower:MapPin,runner:MapPin,short:MapPin,ball:MapPin
+    height:f64=0.0,throwing:bool=false
+}
+
+priv fn play_line(a:MapPin,b:MapPin,q:f64)->MapPin {
+    MapPin{x:a.x+(b.x-a.x)*q,y:a.y+(b.y-a.y)*q}
+}
+
+fn park_play(f:BallField,phase:i64,seed:i32)->ParkPlay {
+    let period=23200+seed%7701
+    let k=((phase%period.to_i64()).to_i32()+seed)%period
+    let young=f.number<5
+    let side=f.side
+    let speed=if young {4780i32} else {5100}
+    let pitch=if young {8.7} else {10.7}
+    let arm=MapPin{x:pitch,y:pitch}
+    let clip=MapPin{x:side*0.63,y:side*1.42}
+    let pick=MapPin{x:side*(0.32+0.02*(seed%13).to_f64()),y:side*1.33}
+    let first=MapPin{x:side,y:0.0}
+    let half=if young {735i32} else {940}
+    let hit=3500
+    let scoop=hit+1560
+    let catch_at=scoop+1820
+    let reach=lamp_fade(k-hit,1440)-lamp_fade(k-catch_at,2400)
+    let lean=lamp_fade(k-hit+half+560,820)-lamp_fade(k-hit,1750)
+    let runner=lamp_fade(k-hit-70,speed).to_f64()/256.0
+    let play=ParkPlay{thrower:play_line(arm,MapPin{x:pitch-1.0,y:pitch-1.0},lean.to_f64()/256.0),
+        runner:MapPin{x:side*runner,y: -0.45},short:play_line(clip,pick,reach.to_f64()/256.0),ball:MapPin{}}
+    // A batter leaves the first-base path. The next batter walks in
+    // from foul territory independently in the last part of the cycle.
+    if k>hit+speed+70 {
+        play.runner.y= -0.45-3.3*lamp_fade(k-hit-speed-70,1460).to_f64()/256.0
+    }
+    if k>=hit-half && k<hit {
+        let u=(k-hit+half).to_f64()/half.to_f64()
+        play.throwing=true
+        play.ball=play_line(MapPin{x:pitch-1.0,y:pitch-1.0},MapPin{},u)
+        play.height=1.12-0.23*u+4.905*(half.to_f64()/1000.0)*(half.to_f64()/1000.0)*u*(1.0-u)
+    } else if k>=hit && k<scoop {
+        let u=(k-hit).to_f64()/(scoop-hit).to_f64()
+        play.throwing=true
+        play.ball=play_line(MapPin{},pick,u)
+        play.height=0.89-0.57*u+11.937*u*(1.0-u)
+    } else if k>=scoop && k<catch_at {
+        let u=std.f64.max(0.0,(k-scoop-420).to_f64()/1400.0)
+        play.throwing=true
+        play.ball=play_line(pick,first,u)
+        play.height=if k-scoop<420 {0.32+1.28*(k-scoop).to_f64()/420.0} else {1.60-0.35*u+9.614*u*(1.0-u)}
+    }
+    play
+}
+
+priv fn ball_person(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        f:BallField,q:MapPin,t:VegasTime,color:u32,power:i32) {
+    let at=diamond_point(f,q.x,q.y,0.0)
+    let shadow=at
+    if t.sun_up>0 {
+        let length=1.26/std.num.max(t.sun_up,250000).to_f64()
+        shadow=site_point(at,t.cast_east.to_f64()*length,t.cast_north.to_f64()*length,0.0)
+    }
+    park_dot(mut pix,mut keys,mut tiles,p,shadow,0x1d2222,power/2)
+    park_dot(mut pix,mut keys,mut tiles,p,MapPin{x:at.x,y:at.y-0.66},color,power)
+    park_dot(mut pix,mut keys,mut tiles,p,MapPin{x:at.x,y:at.y-1.45},0xffdeaa,power/2)
+}
+
+priv fn park_action(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,f:BallField,
+        t:VegasTime,use:FieldUse,phase:i64,scale:i32) {
+    let power=use.players*scale/256
+    if power==0 {return}
+    let seed=use.session
+    let play=park_play(f,phase,seed)
+    let age=((phase%(23200+seed%7701).to_i64()).to_i32()+seed)%(23200+seed%7701)
+    let side=f.side
+    let team=if seed%2==0 {0xddf6ffu32} else {0x71c7ff}
+    let bat=if seed%2==0 {0xfd755eu32} else {0xffd458}
+    let wide=if f.number<5 {43.0} else {62.0}
+    // Players fan out along two infield paths and the outfield arc.
+    for pt in [play.thrower,play.short,MapPin{x: -0.7,y: -1.4},MapPin{x:side+0.4,y:0.9},
+            MapPin{x:0.4,y:side+1.1},MapPin{x:side*1.24,y:side*0.78},
+            MapPin{x:wide*0.69,y:wide*0.69},MapPin{x:wide*0.31,y:wide*0.91},
+            MapPin{x:wide*0.89,y:wide*0.34}] {
+        ball_person(mut pix,mut keys,mut tiles,p,f,pt,t,team,power)
+    }
+    let fade=256-lamp_fade(age-9430,1450)
+    let walk=lamp_fade(age-12600,2560)
+    if fade>0 {
+        ball_person(mut pix,mut keys,mut tiles,p,f,play.runner,t,bat,power*fade/256)
+    }
+    if walk>0 {
+        let step=play_line(MapPin{x:2.0,y: -3.1},MapPin{x:0.0,y: -0.45},walk.to_f64()/256.0)
+        ball_person(mut pix,mut keys,mut tiles,p,f,step,t,bat,power*walk/256)
+    }
+    if play.throwing {
+        let low=diamond_point(f,play.ball.x,play.ball.y,0.0)
+        let high=diamond_point(f,play.ball.x,play.ball.y,play.height)
+        park_dot(mut pix,mut keys,mut tiles,p,low,0x211c16,power/3)
+        park_dot(mut pix,mut keys,mut tiles,p,high,0xffffa5,power)
+    }
+}
+
+fn park_foreground(mut pix:[u32],mut keys:[u64],mut tiles:u64,park:BallPark,p:Pan,
+        clock:DistrictClock,t:VegasTime,join:MotionJoin) {
+    if pix.len()!=2560*1664 || keys.len()<512*238 || !ball_visible(p) {return}
+    let old=if join.outgoing==clock.phase || join.weight>256 {0i32} else {join.weight.to_i32()}
+    for site in park.sites {
+        let f=site.field
+        if !diamond_visible(f,p) {continue}
+        let use=field_use(t,clock.sky,f.number)
+        let light=std.num.min(256,t.daylight+use.light*7/8)
+        if light==0 {continue}
+        base_lines(mut pix,mut keys,mut tiles,p,f,light)
+        diamond_lamps(mut pix,mut keys,mut tiles,p,f.number,t.daylight,use.light)
+        for i in 0i32..(use.watchers*13/256) {
+            let x=3.4+(i/2).to_f64()*1.9
+            let y= -3.7
+            let q=if i%2==0 {MapPin{x:x,y:y}} else {MapPin{x:y,y:x}}
+            let shade=if (i+use.session)%3==0 {0xd9cb90u32} else {0x594766}
+            ball_person(mut pix,mut keys,mut tiles,p,f,q,t,shade,light*4/5)
+        }
+        if old>0 {park_action(mut pix,mut keys,mut tiles,p,f,t,use,join.outgoing,old*light/256)}
+        if old<256 {park_action(mut pix,mut keys,mut tiles,p,f,t,use,clock.phase,(256-old)*light/256)}
+    }
+}

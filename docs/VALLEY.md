@@ -22,7 +22,7 @@ Drag up and left from a border to move southeast. Offsets below are display pixe
 | View | x | y | Features to inspect |
 | --- | ---: | ---: | --- |
 | Town Square | 3008 | 2196 | Mall blocks, I-15, the airport approaches and interchange decks |
-| Sunset Park | 6072 | 365 | Pond and island, lawns, pitches, scrub and eastern road network |
+| [Sunset Park](SUNSET.md) | 6072 | 365 | Pond and island, lawns, eleven animated diamonds, scrub and eastern road network |
 | [Silverton](SILVERTON.md) | 4195 | 3805 | Hotel, casino, entrance drive, valet shuttles and seasonal pool |
 | South Point | 6428 | 4736 | Resort and the last visible stretch of [the freeway](VALLEYROADS.md) |
 

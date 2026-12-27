@@ -1,0 +1,76 @@
+namespace projector
+
+// Senior Softball USA World Championships, 2026 sessions 1, 2 and
+// 4. At each 90-minute start from 08:00 Pacific, four bits give the
+// scheduled fields 11–14. The earliest slot uses the low nibble.
+// Omit optional bracket games, team breaks and unavailable diamonds.
+fn sunset_sheet(t:VegasTime)->u32 {
+    if t.year!=2026 {return 0}
+    match t.month*100+t.day {
+        917=>0x00ffffff,
+        918=>0x000fffff,
+        919=>0x0fff00ff,
+        921=>0x000ffff5,
+        922=>0x000fffff,
+        923=>0x0000b2fd,
+        1001=>0x000fffff,
+        1002=>0x0000ffff,
+        1003=>0xffdbffff,
+        _=>0
+    }
+}
+
+fn ball_listed(sheet:u32,field:i32,slot:i32)->bool {
+    if field<11 || field>14 || slot<0 || slot>7 {return false}
+    (sheet&(1u32<<(4*slot+field-11).to_u32()))!=0
+}
+
+@derive(Copy,Eq)
+struct FieldUse {
+    listed:bool=false,players:i32=0,watchers:i32=0,light:i32=0,session:i32=0
+}
+
+// Weekends favour mornings, weekday play clusters after school and
+// work. Local play is a seeded model. It never fills a gap in the
+// tournament grid with a made-up fixture.
+priv fn park_local(t:VegasTime,field:i32,slot:i32,seed:i32)->bool {
+    let weekend=t.weekday==0 || t.weekday==6
+    let school=field<=6
+    if school && slot>7 {return false}
+    let demand=if weekend {
+        if slot<4 {61i32} else if slot<7 {42} else {16}
+    } else {
+        if school && slot<6 {return false}
+        if slot<5 {7i32} else if slot<8 {56} else {27}
+    }
+    if t.season==2 && slot>=2 && slot<=5 {demand=demand/4}
+    if t.season==0 {demand=demand*2/3}
+    if t.month==12 && t.day==25 {demand=demand/4}
+    seed%100<demand
+}
+
+fn field_use(t:VegasTime,weather:Conditions,field:i32)->FieldUse {
+    let second=(t.hour*60+t.minute)*60+t.second
+    // The park opens 06:00–23:00. Activity windows include 10 minutes
+    // before a start and up to 80 minutes after it.
+    if second<28200 || second>=76800 || field<3 || field==7 || field>14 {return FieldUse{}}
+    let slot=(second-28200)/5400
+    let age=second-28800-5400*slot
+    let seed=grain((t.year*100+t.month)*100+t.day,slot*16+field)
+    let sheet=sunset_sheet(t)
+    let booked=ball_listed(sheet,field,slot)
+    if !booked {
+        if sheet!=0 && field>=11 {return FieldUse{}}
+        if !park_local(t,field,slot,seed) {return FieldUse{}}
+    }
+    let sky=if weather.interpolated {weather} else {settled(weather)}
+    let wind=std.num.max(std.i32.abs(sky.east),std.i32.abs(sky.south))
+    let dry=256-lamp_fade(sky.wet,208)
+    let outside=if sky.storm_light>0 {0i32} else {dry*(256-lamp_fade(wind-720,695))/256}
+    let stop=if booked {4250i32} else {3350+seed%701}
+    let players=lamp_fade(std.num.min(age+360,stop+240-age),240)*outside/256
+    let crowd=lamp_fade(std.num.min(age+560,stop+530-age),480)*outside/256
+    let lit=lamp_fade(std.num.min(age+600,stop+540-age),180)*(256-t.daylight)/256
+    let fans=if booked {crowd} else {crowd*(83+seed%82)/256}
+    FieldUse{listed:booked,players:players,watchers:fans,light:lit*outside/256,session:seed}
+}
