@@ -17,6 +17,12 @@ The first command downloads the public extract. Preparation is offline. [The rea
 
 The importer checks for roads across the east and south joins, southern buildings, a road near Mandalay Bay, runway and taxiway geometry, and points distributed across all twelve map regions. It requires at least 25,000 retained ways and 180,000 point references. These are coverage checks. A PBF lacks a final file manifest, so they cannot verify the exact download. Repeating a byte-identical preparation succeeds. A different `south.bin` stays untouched. For an updated extract, prepare in a separate directory with the same original PNGs and compare both sets of proofs before switching.
 
+## Extend north and west
+
+The [optional northern map](docs/NORTH.md) uses the same calibration as the south map. It adds 8,208,384 terrain samples without changing the `south.bin` format. With both caches in place the camera spans a 4,224 × 3,200 map. At the original scale, the total area is about 2.55 times that of the south extension and central Strip together.
+
+A valid `north.bin` enables negative camera coordinates beyond the western margin and the top of the original image. Removing it restores the previous bounds. Linux records a clipped fallback position with checkpoints for older versions.
+
 ## What moves
 
 - Hold a border to travel continuously toward it. The view accelerates to 720 display pixels per second, with the same speed on diagonals. Release to stop. To grab the map directly, drag from the border. Drag up and left to look southeast. The center remains at the original scale. A tap moves 320 display pixels horizontally or 224 vertically. A return tap stops at zero before crossing over.

@@ -26,7 +26,7 @@ The simulator reads the optional map only with usable margins and a valid v1 sou
 | New northern band | −867 to 3356 | −1664 to −1 |
 | New western band | −867 to −100 | 0 to 1535 |
 
-Each camera unit is half a source sample. Full travel spans x −1734 to 4154 and y −3328 to 1408. Try `north_pan(-1540,-3212)` for Fremont and `north_pan(-730,-1824)` for the STRAT. The sampler floors negative offsets, then blends horizontal neighbours before vertical ones. A visible portion of the original city comes from the moving plate every frame. Only a completely exterior camera may skip that work.
+Each camera unit is half a source sample. Full travel spans x −1734 to 4154 and y −3328 to 1408. Try `north_pan(-1540,-3212)` for Fremont and `north_pan(-731,-1825)` for the STRAT. The sampler floors negative offsets, then blends horizontal neighbours before vertical ones. A visible portion of the original city comes from the moving plate every frame. Only a completely exterior camera may skip that work.
 
 Linux history keeps its existing version. A position outside the southern bounds saves an optional `north_pan` and a clipped fallback for older hosts. Sampling without the extension preserves the wider view until a deliberate move. Mac window input uses the same geometry without writing a checkpoint.
 
@@ -43,6 +43,16 @@ Use `fremont_ground(u,v)` and `fremont_roof(u,v)` with u from 0 at the west end 
 The [STRAT footprint](https://www.openstreetmap.org/way/135457469) supplies the tower center and a height of 350 m. The [tower description](https://www.firehouse.com/home/news/10544018/the-stratosphere-tower) places the observation pod above roughly 236 m of concrete supports. The [engineers’ account](https://cppwind.com/wp-content/uploads/2019/08/StratosphereTower.pdf) places the lattice mast between elevations of 280 m and 350 m. The model estimates the radial profile, tripod angles and window bands from those constraints. Its 0.275-sample vertical scale matches nearby roofs.
 
 The baker checks both mapped footprints and retains ordinary buildings if a future survey moves or removes either landmark. It samples the canopy and tower at four points per source pixel, testing the height of buildings in front of each surface. This keeps the two hotels in front of parts of the canopy and preserves visible pavement below the supports. Painted skylight, column lighting, shadows and simulated spill use local geometry. No screen content, photographs or logos are included.
+
+## Hourly shows and visitors
+
+The [operator](https://fremontstreetexperience.com/the-canopy/) lists shows on the hour from 18:00 through 02:00 Pacific. The model allows seven minutes, including 6.5-second fades. The exact show length varies. The selected hour determines attendance and whether the show is on. The motion clock drives a repeating 32-second color field. Local clock changes skip the missing spring hour and use only the first 01:00 in autumn.
+
+The LEDs face the people below, so this view shows [original reflected light](../src/fremontshow.blood) along the edge and supports, with faint spill at the spine. See [Watchfire’s account of the panel installation](https://www.watchfire.com/our-work/fremont-street-experience-las-vegas-nv). No venue content is replayed. At load time each candidate lamp must match the four visible daylight samples. Buildings can obscure entire sections. Outgoing and incoming colors blend when a held preview settles.
+
+[Forty walking routes](NORTHWALK.md) follow the Strip and Downtown. Their 6.56 km include hidden and overlapping sections. The model adds curb queues, walking pairs, photo stops, viewers at the hourly canopy shows and a dated year-end gathering. Individual travelers and the 96-second crossing cycle are simulated.
+
+With both extensions available the Mac tour starts in the southern resorts, visits the airport, returns through the southern resorts and center, then travels to the STRAT and Fremont. It comes back through the STRAT and center. Forty seconds at each stop and eight seconds of travel give a 384-second loop. The earlier southern tour remains available when only the southern data is installed.
 
 ## Mapped materials
 
@@ -68,6 +78,6 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 
 The 26 December 2026 Nevada extract yielded 109,414 ways and 820,690 retained point references for the extension. The Blood preparation renders two guarded sheets in sequence. A local native release run used about 501 MiB peak resident memory. The southern preparation remained byte-identical to the gate-aware v1 build, including 57 surveyed positions and four runways.
 
-`--north-check` compares all 1,064,960 source samples in 36 views against independent geographic lookups at noon, sunset and night. It writes nine local PPMs covering Fremont, the STRAT and the join. `--south-check` still verifies 24 views and five offline aircraft stages. Tests also exercise signed half steps, reciprocal drags and taps, interrupted input, corrupt caches and history fallbacks.
+`--north-check` compares all 1,064,960 source samples in 36 views against independent geographic lookups at noon, sunset and night. It writes nine local PPMs covering Fremont, the STRAT and the join, then two more for the show and the street after it ends. It also compares 36 warmed frames with fresh projections around 22:00, including fades, a rewind and half-step offsets. `--south-check` still verifies 24 views and five offline aircraft stages. Tests also exercise signed half steps, reciprocal drags and taps, interrupted input, corrupt caches and history fallbacks.
 
-Next work includes checking sight lines for pedestrian and traffic overlays against the projected rooftops.
+With both caches present, `--tour-check` adds six timed sections to the original eight. These cover the northern Strip, downtown, the show, the join, camera movement between the STRAT and Fremont and a return to the central Strip. Next, check mapped traffic against the protected crossings and overhead structures.

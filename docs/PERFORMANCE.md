@@ -10,6 +10,7 @@ Run the checks in the prepared image directory. Both diagnostics use fixed Pacif
 
 - `--frame-check` splits the Strip scene into lighting and roads, viewport, glyph projection, foreground and copying damaged patches. It reports microseconds per stage at center, west, east, in motion, at twilight, in traffic and at the fountains. The patch copy exercises the layout used by GTK. Both hosts do this same memory copy without a real upload. Each final frame must match a fresh scene with uncached traffic.
 - `--tour-check` requires [the extended map](../MAP.md). It runs the actual offline `window_frame` path including room history in memory, camera sampling, aircraft and foreground restoration. The moving case travels from the southern resorts to the airport in 150 steps. Each case reports elapsed time in microseconds, the 95th percentile, maximum, frames exceeding 16.67 ms and frames with damage. The check clears the projection and exposure caches and compares the final raster with a full redraw.
+- With both map caches installed, `--tour-check` also covers six northern cases. [The north checks](NORTH.md) include scalar comparisons and cold redraws across a local show hour.
 - `--south-check` verifies terrain samples before aircraft and writes fixed RGB frames including a [gate turn](AIRPORT.md). Tests also compare late reports, changing observation modes, clipped wings, moving shadows and the return to the original Strip against full redraws.
 
 ## Presentation
