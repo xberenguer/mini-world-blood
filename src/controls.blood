@@ -21,6 +21,11 @@ extern service Edge {
     fn inside(r:u64,x:i32,y:i32)->i32="cairo_region_contains_point"
     fn gesture()->u64="gtk_gesture_drag_new"
     fn event_time(g:u64)->u32="gtk_event_controller_get_current_event_time"
+    fn current(g:u64)->u64="gtk_event_controller_get_current_event"
+    fn position(e:u64,@ptr mut x:[f64],@ptr mut y:[f64])->i32="gdk_event_get_position"
+    fn history(e:u64,@ptr mut n:[u32])->u64="gdk_event_get_history"
+    fn release_history(h:u64)="g_free"
+    fn read_sample(@ptr mut sample:[MotionSample],src:u64,count:u64)->u64="memcpy"
     fn primary(g:u64,b:u32)="gtk_gesture_single_set_button"
     fn phase(g:u64,stage:i32)="gtk_event_controller_set_propagation_phase"
     fn attach(w:u64,g:u64)="gtk_widget_add_controller"
@@ -66,15 +71,70 @@ fn gesture_age(press:u32,event:u64)->i64 {
     let elapsed=(stamp.to_i64()-press.to_i64()+4294967296)%4294967296
     if elapsed>=2147483648 {-1i64} else {elapsed}
 }
+// GtkGestureDrag receives only the last displacement in a compressed
+// motion. Keep the first displacements that can cross either drag
+// threshold. Otherwise the last stamp may turn a quick drag into a hold.
+// A motion history is expressed in surface coordinates. Translate from
+// the delivered event so an offset from the surface origin cancels.
+@derive(Copy)
+@repr(C)
+struct MotionSample {time:u32=0,flags:u32=0,unused:f64=0.0,x:f64=0.0,y:f64=0.0}
+
+fn drag_sample(s:MotionSample,end:u32,offset_x:f64,offset_y:f64,slop:i32)->u64 {
+    // GDK_AXIS_FLAG_X | GDK_AXIS_FLAG_Y. A partly populated history
+    // cannot establish both axes. The final event always follows.
+    if s.flags&6!=6 || s.time==0 || end==0 || s.time==end {return 0}
+    let dx=s.x+offset_x
+    let dy=s.y+offset_y
+    if !(dx>= -8192.0 && dx<8192.0 && dy>= -8192.0 && dy<8192.0) {return 0}
+    let x=std.f64.round(dx).to_i32()
+    let y=std.f64.round(dy).to_i32()
+    if std.i32.abs(x)<slop && std.i32.abs(y)<slop {return 0}
+    let event=timed_message(2,x,y,s.time)
+    if gesture_age(s.time,timed_message(2,0,0,end))<0 {return 0}
+    event
+}
+
 @target(os: "linux")
 @c_fn("vegas_gesture_begin")
 fn gesture_begin(g:u64,x:f64,y:f64,q:u64) {
     provide {Edge} {if g!=0 {Edge.send(q,timed_message(1,x.to_i32(),y.to_i32(),Edge.event_time(g)))}}
 }
+priv fn earlier_motion(g:u64,x:f64,y:f64,q:u64,end:u32) needs {Edge} {
+    let event=Edge.current(g)
+    if event==0 || end==0 {return}
+    let count=[0u32]
+    let history=Edge.history(event,mut count)
+    if history==0 {return}
+    defer Edge.release_history(history)
+    let a=[0.0f64]
+    let b=[0.0f64]
+    if Edge.position(event,mut a,mut b)==0 {return}
+    // GdkTimeCoord in GTK 4 has two 32-bit fields and twelve doubles.
+    // Copy only its 32-byte prefix through axis Y. Borrow the GdkEvent,
+    // release the history array on every path, enqueue at most two points.
+    let slop=5i32
+    let sample=[MotionSample{}]
+    for i in 0u64..count[0].to_u64() {
+        let _=Edge.read_sample(mut sample,history+104*i,32)
+        let packet=drag_sample(sample[0],end,x-a[0],y-b[0],slop)
+        if packet==0 {continue}
+        Edge.send(q,packet)
+        let dx=((packet>>16)&65535).to_i32()-8192
+        let dy=(packet&16383).to_i32()-8192
+        if slop==10 || std.i32.abs(dx)>=10 || std.i32.abs(dy)>=10 {return}
+        slop=10
+    }
+}
 @target(os: "linux")
 @c_fn("vegas_gesture_motion")
 fn gesture_motion(g:u64,x:f64,y:f64,q:u64) {
-    provide {Edge} {if g!=0 {Edge.send(q,timed_message(2,std.f64.round(x).to_i32(),std.f64.round(y).to_i32(),Edge.event_time(g)))}}
+    if g==0 {return}
+    provide {Edge} {
+        let stamp=Edge.event_time(g)
+        earlier_motion(g,x,y,q,stamp)
+        Edge.send(q,timed_message(2,std.f64.round(x).to_i32(),std.f64.round(y).to_i32(),stamp))
+    }
 }
 @target(os: "linux")
 @c_fn("vegas_gesture_end")

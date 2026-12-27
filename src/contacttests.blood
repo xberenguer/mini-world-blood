@@ -130,3 +130,43 @@ test "Pointer timestamps on the Mac input queue separate a wrapped tap from a sa
     window_controls(mut city,1798401600700,710,[],input.pointer.events[..input.pointer.count])
     assert city.pan.scrolling && city.pan.x==320+border_distance(300,false) && city.pan.y==224
 }
+
+test "Pointer motion history separates a quick drag from a hold batched with the same final point" {
+    for start in [200u32,0xffffffd0] {
+        for age in [8u32,100,164,165,200,436] {
+            let first=((start.to_u64()+age.to_u64())%4294967296).to_u32()
+            let last=((start.to_u64()+700)%4294967296).to_u32()
+            // The origin is displaced in the surface. Translate to the
+            // same cumulative offsets as GtkGestureDrag's final point.
+            let point=MotionSample{time:first,flags:6,x:2340.0,y:1528.0}
+            let packet=drag_sample(point,last,-2480.0,-1620.0,5)
+            assert packet==timed_message(2,-140,-92,first)
+            let p=south_pan(320,224)
+            gesture_event(mut p,timed_message(1,2440,1580,start),900)
+            tick_pan(mut p,1580)
+            gesture_event(mut p,packet,1600)
+            gesture_event(mut p,timed_message(2,-2240,-1472,last),1600)
+            gesture_event(mut p,timed_message(3,-2240,-1472,last),1600)
+            let shift=if age>=165 {border_distance(age.to_i64(),true)} else {0}
+            assert p.moved && !p.held && p.x==2560+shift && p.y==1408
+        }
+    }
+}
+
+test "Pointer history ignores missing axes, invalid times and motion inside each tolerance" {
+    let s=MotionSample{time:120,flags:6,x:5.2,y: -4.2}
+    assert drag_sample(s,125,0.0,0.0,5)==timed_message(2,5,-4,120)
+    assert drag_sample(s,125,0.0,0.0,10)==0
+    assert drag_sample(s,125,0.0,-5.6,10)==timed_message(2,5,-10,120)
+    assert drag_sample(s,125,-1.0,0.0,5)==0
+    assert drag_sample(s,125,8205.0,0.0,5)==0
+    assert drag_sample(s,125,0.0,-8500.0,5)==0
+    for flags in [0u32,2,4,8,16] {
+        s.flags=flags
+        assert drag_sample(s,125,0.0,0.0,5)==0
+    }
+    s.flags=14
+    for last in [0u32,95,120] {assert drag_sample(s,last,0.0,0.0,5)==0}
+    s.time=0
+    assert drag_sample(s,125,0.0,0.0,5)==0
+}
