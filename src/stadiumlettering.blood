@@ -17,18 +17,13 @@ priv fn stadium_type(e:i32,n:i32)->i32 {
     if (mask&(1u64<<(v/20*5+col%6).to_u64()))==0 {0} else {1}
 }
 
-fn stadium_lettering(mut pix:[u32],mut prev:[u64],mut tiles:u64,pan:Pan,level:i32) {
-    if !beyond_plate(pan) || pan.x>2627 || pan.x< -123 || pan.y<621 {return}
-    if pix.len()!=2560*1664 || prev.len()<512*238 {return}
-    let sky=sky_bands(level)
-    let ink=sun_pixel(0xf8fcff,0x647693,sky)
-    // Invert the map calibration at the parapet height. Four quarter
-    // samples cover each output pixel. World-space indexing preserves
-    // the result even when the camera is between terrain samples.
-    for y in std.num.max(2286,pan.y)..std.num.min(2442,pan.y+1664) {
+// The curved lettering is fixed in map coordinates. Keep only its
+// nonempty samples in memory. Each word carries two 12-bit positions
+// followed by the coverage of the four quarter-pixel tests.
+priv fn stadium_letters(mut letters:Vec<u32>) {
+    for y in 2286i32..2442 {
         let dy=2*y-4741
-        let row=(y-pan.y+1)/7
-        for x in std.num.max(2436,pan.x)..std.num.min(2628,pan.x+2560) {
+        for x in 2436i32..2628 {
             let dx=2*x-5063
             let e=(188*dx-257*dy)/40
             if std.i32.abs(e)<682 || std.i32.abs(e)>1260 {continue}
@@ -36,12 +31,79 @@ fn stadium_lettering(mut pix:[u32],mut prev:[u64],mut tiles:u64,pan:Pan,level:i3
             if std.i32.abs(n)>815 {continue}
             let coverage=stadium_type(e-1,n-6)+stadium_type(e+1,n+6)+
                 stadium_type(e-6,n+1)+stadium_type(e+6,n-1)
-            if coverage==0 {continue}
-            let k=((y-pan.y)*2560+x-pan.x).to_u64()
-            pix[k]=twilight(ink,pix[k],(60*coverage).to_u32())
-            let col=(x-pan.x)/5
-            mark_foreground(mut prev,col,row)
-            tiles=tiles|(1u64<<(8*(row/34)+col/64).to_u64())
+            if coverage>0 {letters.push((coverage.to_u32()<<24)|(y.to_u32()<<12)|x.to_u32())}
         }
+    }
+}
+
+fn stadium_caption(mut pix:[u32],mut prev:[u64],mut tiles:u64,pan:Pan,level:i32,mut letters:Vec<u32>) {
+    if !beyond_plate(pan) || pan.x>2627 || pan.x< -123 || pan.y<621 {return}
+    if pix.len()!=2560*1664 || prev.len()<512*238 {return}
+    if letters.len()==0 {stadium_letters(mut letters)}
+    let ink=sun_pixel(0xf8fcff,0x647693,sky_bands(level))
+    // Clip and blend at the current exposure and invalidate the glyph
+    // below each stroke, even after a half step or clock change.
+    for word in letters {
+        let x=(word&4095).to_i32()-pan.x
+        let y=((word>>12)&4095).to_i32()-pan.y
+        if x<0 || x>=2560 || y<0 || y>=1664 {continue}
+        let k=(y*2560+x).to_u64()
+        pix[k]=twilight(ink,pix[k],60*(word>>24))
+        let row=(y+1)/7
+        let col=x/5
+        mark_foreground(mut prev,col,row)
+        tiles=tiles|(1u64<<(8*(row/34)+col/64).to_u64())
+    }
+}
+
+fn stadium_lettering(mut pix:[u32],mut prev:[u64],mut tiles:u64,pan:Pan,level:i32) {
+    let letters=Vec.filled(0,0u32)
+    stadium_caption(mut pix,mut prev,mut tiles,pan,level,mut letters)
+}
+
+test "Cached stadium lettering matches direct coverage after clipped starts, exposure changes and re-entry" {
+    let cache=projection_cache()
+    let pix=Vec.filled(2560*1664,0xd3864281u32)
+    let ref=pix.clone()
+    let keys=Vec.filled(patch_cells(),19u64)
+    let old=keys.clone()
+    let prior=0u64
+    let tiles=0u64
+    stadium_caption(mut pix,mut keys,mut tiles,south_pan(0,0),65536,mut cache.letters)
+    assert cache.letters.len()==0 && tiles==0
+    let poses=[south_pan(2551,705),south_pan(1360,1060),south_pan(-61,1100),
+        south_pan(1361,1061),south_pan(2628,621),south_pan(0,620),south_pan(1240,920)]
+    let levels=[0i32,65536,1024,33997,32768,0,221]
+    let count=0u64
+    for i in 0u64..poses.len() {
+        let p=poses[i]
+        let ink=sun_pixel(0xf8fcff,0x647693,sky_bands(levels[i]))
+        for y in std.num.max(2286,p.y)..std.num.min(2442,p.y+1664) {
+            let dy=2*y-4741
+            for x in std.num.max(2436,p.x)..std.num.min(2628,p.x+2560) {
+                let dx=2*x-5063
+                let e=(188*dx-257*dy)/40
+                let n=(0-179*dx-266*dy)/40
+                if std.i32.abs(e)<682 || std.i32.abs(e)>1260 || std.i32.abs(n)>815 {continue}
+                let coverage=stadium_type(e-1,n-6)+stadium_type(e+1,n+6)+
+                    stadium_type(e-6,n+1)+stadium_type(e+6,n-1)
+                if coverage==0 {continue}
+                let j=((y-p.y)*2560+x-p.x).to_u64()
+                ref[j]=twilight(ink,ref[j],(60*coverage).to_u32())
+                let row=(y-p.y+1)/7
+                let col=(x-p.x)/5
+                mark_foreground(mut old,col,row)
+                prior=prior|(1u64<<(8*(row/34)+col/64).to_u64())
+            }
+        }
+        stadium_caption(mut pix,mut keys,mut tiles,p,levels[i],mut cache.letters)
+        if i==0 {count=cache.letters.len()}
+        assert count>0 && cache.letters.len()==count && tiles==prior
+        for j in 0u64..keys.len() {assert keys[j]==old[j]}
+        for j in 0u64..pix.len() {assert pix[j]==ref[j]}
+        for key in mut keys {key=19}
+        for key in mut old {key=19}
+        tiles=0
+        prior=0
     }
 }
