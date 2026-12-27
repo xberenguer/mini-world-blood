@@ -1,0 +1,80 @@
+namespace projector
+
+// These visits are simulated. Historical activity shapes the likelihood
+// of a new turnaround. It does not identify an actual flight or gate.
+@derive(Copy)
+struct GateBank {start:i64=0,span:i64=0,demand:i32=0,occupancy:i32=0,night:bool=false}
+@derive(Copy)
+struct GateVisit {
+    code:i32=0,age:i64=0,span:i64=0,back:f64=0.0,power:i32=0
+}
+// Twelve daytime windows and one long overnight stay. Use Pacific time
+// at both ends of the overnight window. Its elapsed length is five or
+// seven hours on the clock-change Sundays. Never rebook at the fold.
+fn gate_bank(ms:i64)->GateBank {
+    let offset=vegas_date(ms).offset.to_i64()*60000
+    let local=ms+offset
+    let hour=local%86400000
+    let start=ms-hour+16200000
+    let night=hour<16200000 || hour>=81000000
+    let span=5400000i64
+    if night {
+        let midnight=local-hour+(if hour>=81000000 {86400000i64} else {0})
+        let before=vegas_date(midnight+21600000).offset.to_i64()*60000
+        let after=vegas_date(midnight+46800000).offset.to_i64()*60000
+        start=midnight-5400000-before
+        span=21600000+before-after
+    } else {start=start+((ms-start)/span)*span}
+    let sample=vegas_date(start+span/2)
+    let weight=std.num.clamp(klas_activity(sample),0,256)
+    let stock=std.num.clamp(klas_occupancy(sample),0,256)
+    GateBank{start:start,span:span,demand:weight,occupancy:stock,night:night}
+}
+fn gate_delay(key:i32)->i64 {auto_seed(917,key).to_i64()*54/10}
+fn gate_visit(key:i32,ms:i64,bank:GateBank,prior:GateBank)->GateVisit {
+    let delay=gate_delay(key)
+    let b=if ms>=bank.start+delay {bank} else {prior}
+    let code=auto_seed(b.start/1000,key)
+    let age=ms-b.start-delay
+    // More daytime movements mean more, shorter stops for the same
+    // occupied minutes. Long overnight stays span the quiet hours.
+    let stock=b.occupancy.to_i64()*1000*b.span/256
+    let chance=if b.night {(stock/(b.span-420000)).to_i32()} else {705+b.demand}
+    let roll=auto_seed(b.start/1000+7391,key)
+    if b.occupancy==0 || code%1000>=chance {return GateVisit{}}
+    let wait=(roll%120000).to_i64()
+    let span=if b.night {b.span-180000-(code%480000).to_i64()}
+        else {std.num.clamp(stock/chance.to_i64(),2300000i64,4260000i64)+roll.to_i64()-500000}
+    let elapsed=age-wait
+    if elapsed<=0 || elapsed>=span {return GateVisit{}}
+    let left=span-elapsed
+    let length=if elapsed<left {20500+code%8500} else {26000+code%13000}
+    let edge=std.num.min(elapsed,left)
+    let f=std.f64.min(1.0,edge.to_f64()/length.to_f64())
+    let back=9.0*(1.0-f)*(1.0-f)
+    GateVisit{code:code,age:elapsed,span:span,back:back,power:lamp_fade(edge.to_i32(),8000)}
+}
+
+// A short visit by the baggage cart on the aircraft's starboard side,
+// clear of the passenger bridge. Keep it at the loading door in between.
+// Overnight, intermittent service visits leave the aircraft undisturbed.
+fn gate_cart(v:GateVisit)->(f64,i32) {
+    let side=std.num.min(v.age,v.span-v.age)
+    let wait=(55000+v.code%85000).to_i64()
+    let stop=wait+140000+(v.code%238000).to_i64()
+    if side>1200000 && v.span>=12000000 {
+        // Three short unattended service windows between the ordinary
+        // arrival and departure calls. Stagger them independently for
+        // each long stay, with no new movement or change of identity.
+        let period=(v.span-2400000)/3
+        let at=v.age-1200000
+        let roll=auto_seed(at/period,v.code).to_i64()
+        side=at%period
+        wait=15000+roll*(period-240000)/1000000
+        stop=wait+135000+roll%75000
+    }
+    if side<=wait || side>=stop {return (0.0,0)}
+    let edge=std.num.min(side-wait,stop-side).to_i32()
+    let t=std.f64.min(1.0,edge.to_f64()/14000.0)
+    (13.0-8.5*t*(2.0-t),lamp_fade(edge,3800))
+}

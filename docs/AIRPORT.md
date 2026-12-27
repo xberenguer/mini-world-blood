@@ -2,11 +2,25 @@
 
 ## What moves
 
-The extended map shows KLAS at its registered scale. **Amber tails** mark the offline model. Four aircraft take turns landing on 26R, taxiing to the D gates, holding at the stand, pushing back and leaving again. The model also places parked planes at selected stands. It schedules fewer turns early in the morning. Flight assignments, speeds, taxi choices, occupancy and timing are simulated.
+The extended map shows KLAS at its registered scale. **Amber tails** mark simulated aircraft. In the offline city and time previews, four aircraft take turns landing on 26R, taxiing to the D gates, holding at the stand, pushing back and leaving again. It schedules fewer turns early in the morning. Flight assignments, speeds, taxi choices, occupancy and timing are simulated.
 
-**Cyan tails** mark reported aircraft on the airport view. Live mode uses a short playback buffer to interpolate positions. No simulated plane fills a feed gap. On startup the runway can be empty until two usable observations bracket the display time. Stale tracks fade out. No callsigns, registrations or raw reports go into city history.
+**Cyan tails** mark reported aircraft on the airport view. Live mode uses a short playback buffer to interpolate positions. A missing report never turns into a simulated flight. On startup the runway can be empty until two usable observations bracket the display time. Stale tracks fade out. No callsigns, registrations or raw reports go into city history.
 
 This is an illustrative desktop scene. It cannot establish current runway use, air traffic clearances or flight status.
+
+## Gates and service vehicles
+
+Mapped parking positions are independent of radio coverage. Many stopped aircraft have no useful position report. Even in the live view, the airport uses amber aircraft and occasional service carts at surveyed stands. When a reported aircraft gets close, the simulated one fades out. The observed count only includes actual reports.
+
+The builder pairs lead-ins with jet bridges, checks the swept area against adjacent stands, service roads, taxiways and structures, and leaves the four complete turns clear. The December 26 extract yielded 57 usable stands. That number describes a subset of the model. It is neither the airport capacity nor a current gate count.
+
+The airport’s [Q3 2026 report, page 11](https://assets.ctfassets.net/2pnrhs9eukyp/72fAkrHm4REz16qkpQOEcw/3a03c79e2e2f6e439b62a7c9b0c83357/2026_3rd_Quarter_Noise_Complaint_and_Land_Use_Review_Report.pdf#page=11) and [Q4 2025 report, page 10](https://assets.ctfassets.net/2pnrhs9eukyp/3JMfY9T4nEOeoMktd2Krsn/6b7d994872d889990cdf71dcd462b609/4th_Quarter_and_Annual_Noise_Complaint_and_Land_Use_Report.pdf#page=10) give monthly average operations for aircraft over 75,000 pounds. Night runs between evening and morning civil twilight.
+
+The two quarters suggest a civil-night share of about 18% for those movements. We used that broad split to shape an illustrative [hourly curve](../src/klasrhythm.blood). Parked occupancy has its own curve. Stays can span the clock change overnight. The 90-minute daytime windows are staggered by stand. Pushback, service visits, aircraft type at a stand and occupancy are estimates.
+
+## Approach lighting
+
+The [FAA approach system description](https://www.faa.gov/documentLibrary/media/Order/FAA_Order_6850.2C.pdf#page=16) distinguishes steady 26R from the two sequenced installations. The three outer stations on 01L and 26L sweep inward twice per second. Edge lamps stay steady. Dusk activation, phase and pulse shaping are illustrative. [Actual use](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap3_section_4.html) depends on weather and operational decisions.
 
 ## Scale and pavement
 

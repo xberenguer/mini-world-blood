@@ -1,0 +1,206 @@
+namespace projector
+
+// Offline stand layout. Only the local south.bin retains stand geometry.
+// A stand keeps its ground centre and a unit vector pointing nose-first,
+// in metres east/north. A gate identity seeds visits, never a flight ID.
+@derive(Copy)
+struct GateStand {
+    at:MapPin=MapPin{},east:f64=0.0,north:f64=0.0,key:i32=0
+}
+struct GateMap {size:u64=0,stands:[GateStand;128]=[GateStand{};128]}
+
+// Keep site distances in metres, independent of projected foreshortening.
+// The basis matches strip_xy. The tests compare it against geographic steps.
+fn gate_pixels(e:f64,n:f64)->MapPin {
+    MapPin{x:0.277079*e-0.267761*n,y: -0.186376*e-0.195327*n}
+}
+fn gate_metres(p:MapPin,q:MapPin)->MapPin {
+    let x=p.x-q.x
+    let y=p.y-q.y
+    let det=0.277079*0.195327+0.267761*0.186376
+    MapPin{x:(0.195327*x-0.267761*y)/det,y:(-0.186376*x-0.277079*y)/det}
+}
+fn gate_at(g:GateStand,back:f64)->MapPin {
+    let shift=gate_pixels(g.east*back,g.north*back)
+    MapPin{x:g.at.x-shift.x,y:g.at.y-shift.y}
+}
+fn gate_sq(a:MapPin)->f64 {a.x*a.x+a.y*a.y}
+fn gate_gap(p:MapPin,a:MapPin,b:MapPin)->f64 {
+    let u=gate_metres(p,a)
+    let v=gate_metres(b,a)
+    let k=std.f64.max(0.0,std.f64.min(1.0,(u.x*v.x+u.y*v.y)/std.f64.max(0.000001,gate_sq(v))))
+    let dx=u.x-k*v.x
+    let dy=u.y-k*v.y
+    dx*dx+dy*dy
+}
+// Sweep the last nine metres of the lead-in, in both directions. A jet
+// fits in a 20 m radius, including its swept tips. As one segment is only
+// 9 m long, any crossing also necessarily fails the endpoint tests.
+fn gate_separate(a:MapPin,b:MapPin,c:MapPin,d:MapPin)->bool {
+    gate_gap_clear(a,b,c,d,1764.0)
+}
+fn gate_gap_clear(a:MapPin,b:MapPin,c:MapPin,d:MapPin,gap:f64)->bool {
+    gate_gap(a,c,d)>=gap && gate_gap(b,c,d)>=gap &&
+        gate_gap(c,a,b)>=gap && gate_gap(d,a,b)>=gap
+}
+fn gate_valid(g:GateStand)->bool {
+    let d=g.east*g.east+g.north*g.north
+    g.key>0 && d>=0.9998 && d<=1.0002 &&
+        g.at.x>=1412.0 && g.at.x<MAP_RIGHT.to_f64()-32.0 &&
+        g.at.y>=32.0 && g.at.y<MAP_H.to_f64()-32.0
+}
+fn gate_space(g:GateStand,prior:GateMap)->bool {
+    let end=gate_at(g,9.0)
+    for i in 0u64..prior.size {
+        let h=prior.stands[i]
+        if h.key==g.key || !gate_separate(g.at,end,h.at,gate_at(h,9.0)) {return false}
+    }
+    true
+}
+
+// The bridge can be drawn in either direction. Match the endpoint of
+// a painted lead-in nearest a bridge tip, not its reference string.
+// Use the first ten metres of straight alignment at the terminal end
+// rather than aiming along the chord of the entire curved entry.
+fn gate_fit(points:[MapPin],tips:[MapPin],key:i32)->GateStand {
+    if points.len()<2 {return GateStand{}}
+    let last=points.len()-1
+    if gate_sq(gate_metres(points[0],points[last]))<1444.0 {return GateStand{}}
+    let best=225.0f64
+    let reverse=false
+    for tip in tips {
+        for j in [0u64,last] {
+            let d=gate_sq(gate_metres(tip,points[j]))
+            if d<best {best=d;reverse=j==last}
+        }
+    }
+    if best>=225.0 {return GateStand{}}
+    let nose=if reverse {points[last]} else {points[0]}
+    for i in 1u64..points.len() {
+        let v=gate_metres(nose,points[if reverse {last-i} else {i}])
+        let d=gate_sq(v)
+        if d<100.0 {continue}
+        let n=std.f64.sqrt(d)
+        let g=GateStand{at:nose,east:v.x/n,north:v.y/n,key:key}
+        g.at=gate_at(g,18.5)
+        // Validate the exact decoded coordinates, including near ties.
+        g.at.x=std.f64.round(g.at.x*128.0)/128.0
+        g.at.y=std.f64.round(g.at.y*128.0)/128.0
+        g.east=std.f64.round(g.east*32760.0)/32760.0
+        g.north=std.f64.round(g.north*32760.0)/32760.0
+        return g
+    }
+    GateStand{}
+}
+
+// Some concourses have stand lines and bridges but no apron polygon
+// in the local Survey. Fill only previously bare ground along those
+// lead-ins. Keep road paint, service lanes, jet bridges and roofs intact.
+fn gate_concrete(mut field:MapField,g:GateStand) {
+    let a=gate_at(g,-4.0)
+    let b=gate_at(g,25.0)
+    let c=field_pin(g.at)
+    let x0=c.x.to_i32()
+    let y0=c.y.to_i32()
+    for y in y0-46..=y0+46 {
+        for x in x0-46..=x0+46 {
+            let k=(y*FIELD_W+x).to_u64()
+            if field.zone[k]!=0 || field.height[k]!=0 {continue}
+            let pt=MapPin{x:(x.to_f64()-0.5)*0.5+MAP_LEFT.to_f64(),y:(y.to_f64()-0.5)*0.5}
+            let d=gate_gap(pt,a,b)
+            if d>=729.0 {continue}
+            let bare=grain(x/2,y/2)%12+grain(x,y)%16+grain(x/19,y/11)%7-16
+            if field.ground[k]!=tint(0xd2b59e,bare) {continue}
+            let shade=if (3*x+4*y)%72<3 || (3*x-4*y+40000)%152<3 {0xd6c7b3u32} else {0xb2a198}
+            field.ground[k]=tint(shade,grain(x,y)%17-8)
+            field.zone[k]=1
+        }
+    }
+}
+
+// Buildings behind the nose or in front of a wing can project over a
+// ground sample. Reject the whole swept envelope if a projected column
+// intersects it. The screen margin includes antialiasing and the tug.
+fn gate_exposed(field:MapField,g:GateStand)->bool {
+    let end=gate_at(g,9.0)
+    for step in 0i32..=4 {
+        let centre=gate_at(g,2.25*step.to_f64())
+        let px=field_pin(centre)
+        let ix=std.f64.round(px.x).to_i32()
+        let iy=std.f64.round(px.y).to_i32()
+        if field.zone[(iy*FIELD_W+ix).to_u64()]!=1 {return false}
+    }
+    let a=field_pin(g.at)
+    let b=field_pin(end)
+    let x0=std.f64.min(a.x,b.x).to_i32()-20
+    let x1=std.f64.max(a.x,b.x).to_i32()+20
+    let y0=std.f64.min(a.y,b.y).to_i32()-20
+    let y1=std.f64.max(a.y,b.y).to_i32()+20
+    for y in y0..=std.num.min(FIELD_H-1,y1+225) {
+        for x in x0..=x1 {
+            let h=(field.height[(y*FIELD_W+x).to_u64()]>>24).to_i32()
+            if h==0 || y-h>y1 {continue}
+            // The largest footprint is 8.8 samples including the outer
+            // edge of the amber pool. Test the full projected column.
+            for j in std.num.max(y0,y-h)..=std.num.min(y1,y) {
+                let u=x.to_f64()-a.x
+                let v=j.to_f64()-a.y
+                let dx=b.x-a.x
+                let dy=b.y-a.y
+                let f=std.f64.max(0.0,std.f64.min(1.0,(u*dx+v*dy)/(dx*dx+dy*dy)))
+                let ex=u-f*dx
+                let ey=v-f*dy
+                if ex*ex+ey*ey<309.76 {return false}
+            }
+        }
+    }
+    true
+}
+
+fn gate_lanes_clear(g:GateStand,data:Survey,lanes:[MapWay],reserved:[MapPin])->bool {
+    let end=gate_at(g,9.0)
+    for p in reserved {
+        if gate_gap(p,g.at,end)<2116.0 {return false}
+    }
+    for w in lanes {
+        for i in w.start+1..w.end {
+            let a=data.points[i-1]
+            let b=data.points[i]
+            if std.f64.min(a.x,b.x)>g.at.x+26.0 || std.f64.max(a.x,b.x)<g.at.x-26.0 {continue}
+            // Service roads need space for a cart, while the taxi
+            // route needs room for the full opposing wingspan.
+            let gap=if w.kind==.Lane {529.0f64} else {1764.0}
+            if !gate_gap_clear(g.at,end,a,b,gap) {return false}
+        }
+    }
+    true
+}
+fn gate_survey(mut field:MapField,data:Survey)->GateMap {
+    let gates=GateMap{}
+    let tips=Vec.with_capacity<MapPin>(256)
+    let lanes=Vec.with_capacity<MapWay>(512)
+    for w in data.ways {
+        if w.end<=w.start+1 || w.end>data.points.len() {continue}
+        if w.kind==.Jetway {
+            tips.push(data.points[w.start])
+            tips.push(data.points[w.end-1])
+        }
+        if w.kind==.Taxi || w.kind==.Runway || w.kind==.Road || w.kind==.Street ||
+            w.kind==.Freeway || w.kind==.Slip || w.kind==.Lane {lanes.push(w)}
+    }
+    if tips.len()==0 || lanes.len()==0 {return gates}
+    let reserved=gate_reserve()
+    for w in data.ways {
+        if w.kind!=.Stand || w.closed || w.end<=w.start+1 || w.end>data.points.len() {continue}
+        let key=(w.id%2000000000).to_i32()+1
+        let g=gate_fit(data.points[w.start..w.end],tips,key)
+        if !gate_valid(g) {continue}
+        gate_concrete(mut field,g)
+        if !gate_space(g,gates) {continue}
+        if !gate_lanes_clear(g,data,lanes,reserved) || !gate_exposed(field,g) {continue}
+        gates.stands[gates.size]=g
+        gates.size+=1
+        if gates.size==gates.stands.len() {break}
+    }
+    gates
+}

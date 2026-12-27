@@ -1,0 +1,51 @@
+namespace projector
+
+// MALSF only. 01L and 26L have three sequenced centerline stations.
+// Each end sweeps inward twice a second. The 50 ms steps and the offset
+// between systems are visual estimates, independent of aircraft activity.
+fn malsf_level(id:i32,station:i32,ms:i64,daylight:i32)->i32 {
+    if (id!=1 && id!=2) || station<0 || station>=3 || daylight>=208 {return 0}
+    let phase=((ms%500+500)%500).to_i32()
+    let peak=50+50*station+if id==1 {250i32} else {0}
+    let elapsed=45-std.num.max(phase-peak,peak-phase)
+    if elapsed<=0 {return 0}
+    // Same southwest observer as the baked banks. 26L faces away.
+    let power=if id==2 {88i32} else {46}
+    power*lamp_fade(elapsed,45)*lamp_fade(208-std.num.max(0,daylight),208)/65536
+}
+
+// Match map_lamp's integer source center first, then pan in half samples.
+// Mark only groups with a visible RGB change. Leave existing marks intact.
+priv fn malsf_lens(mut view:[u32],p:MapPin,pan:Pan,power:i32,mut marks:[u64]) {
+    let cx=2*(p.x.to_i32()/2+MAP_LEFT)-pan.x
+    let cy=2*(p.y.to_i32()/2)-pan.y
+    if cx<=-5 || cx>=2*1279+5 || cy<=-5 || cy>=2*831+5 {return}
+    for y in std.num.max(0,cy/2-2)..=std.num.min(831,cy/2+2) {
+        let dy=2*y-cy
+        for x in std.num.max(0,cx/2-2)..=std.num.min(1279,cx/2+2) {
+            let dx=2*x-cx
+            let d=dx*dx+dy*dy
+            if d>=25 {continue}
+            let at=(1280*y+x).to_u64()
+            let color=plus_light(view[at],0xf5faff,power*(25-d)/(25+5*d))
+            if color==view[at] {continue}
+            view[at]=color
+            let row=y.to_u64()
+            if row<marks.len() {marks[row]=marks[row]|(1u64<<(x.to_u64()/20))}
+        }
+    }
+}
+
+fn approach_lights(mut view:[u32],pan:Pan,ms:i64,daylight:i32,mut marks:[u64]) {
+    if !pan.extended || pan.x<1500 || daylight>=208 || view.len()!=1280*832 {return}
+    let phase=((ms%500+500)%500).to_i32()
+    if phase%250<=5 || phase%250>=195 {return}
+    let id=if phase<250 {2i32} else {1}
+    let r=rwy_axis(id)
+    for j in 0i32..3 {
+        let power=malsf_level(id,j,ms,daylight)
+        if power<2 {continue}
+        let p=rwy_approach(r,(1400-200*j).to_f64(),0.0)
+        malsf_lens(mut view,p,pan,power,mut marks)
+    }
+}
