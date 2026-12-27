@@ -2,6 +2,12 @@
 
 ## 27 December 2026
 
+### Waiting for the Deuce
+
+Watch northbound at Paris and southbound at Park MGM. With a local RTC timetable, [people gather on the curb](docs/RIDERS.md), wait for the coach to stop, board at the front and step away from the rear. A delayed coach keeps the line waiting. Cancelled calls and skipped stops have no exchange. The schedule and stop locations come from RTC. Group sizes, door locations and dwell are estimates.
+
+The next step is to survey a stop where a changing foreground can hide part of the platform. Check the passing coach and the waiting riders against the same obstruction before extending service there.
+
 ### Wynn podium and Linux frame delivery
 
 The lower roof below Wynn’s curved glass now follows solar direction. A 162 m height estimate sets the shadow length. Roof color and a traced boundary keep the light off windows, trees and pools. Cloud reduces direct light. The original illustration still supplies the general shading elsewhere.

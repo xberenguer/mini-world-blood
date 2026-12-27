@@ -33,3 +33,9 @@ Run `blood test --release`, then `--rtc-check`, `--ride-check` and `--pan-check`
 | Sunday 00:07:41 | 358044880 | Park MGM | 13.992 s |
 
 Compare 10 seconds before arrival, 2.4 seconds and 8 seconds into the stop, then 19 seconds after arrival. At the last instant departing visitors are walking away and the bus has pulled out.
+
+## Verification on December 27
+
+On the branch including main through `2137a20`, the release suites passed 504 macOS, 501 Linux and 484 portable tests. The native builds agreed on all 26 fixed scenes. With the private RTC schedule, both replayed 92,955 trips and 1,022,562 intersection traces. The crossing checks found no lost coaches, reverse motion, departures from the expected path or entries on red.
+
+A separate stop-level replay covered 906 frames and compared 102 against fresh redraws. Among 768 alternating pairs per stop the median extra work was about 2.4 microseconds per frame. This measures the two small foreground groups on the development machine, without network or presentation cost.

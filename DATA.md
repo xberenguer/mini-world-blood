@@ -18,6 +18,8 @@ No attendance, individual movement, private address or parking account is needed
 
 ## Transit
 
+[Pedestrians at Paris and Park MGM](docs/RIDERS.md) follow the coach's stopping time. RTC supplies the stop location and schedule. The program generates individual riders and their paths. It does not collect passenger counts or device locations.
+
 The Deuce uses [RTC Southern Nevada](https://www.rtcsnv.com/ways-to-travel/transit-services/for-developers/) stop times and route geometry. The optional timetable importer uses Python 3 and the standard library. It expects the **August 2026_20261103** release of [google_transit.zip](https://developer.rtcsnv.com/transitData/google_transit.zip).
 
 ```sh
