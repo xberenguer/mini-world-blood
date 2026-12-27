@@ -2,6 +2,10 @@
 
 ## 27 December 2026
 
+### East and south map edges
+
+The join now follows local changes in the ground instead of cutting a straight line across the city. Both hosts use the same path at every hour. We checked 24 map views across noon, sunset and night, camera limits in eight directions and a restart at the airport. The white roof on Trump Tower stays visible at night. A planned Linux update can carry a preview through a single restart. A normal launch still follows Las Vegas time.
+
 ### Walking parties and flights
 
 Hotel guests now share a walking pace and leave space for each other on bends. Their first departure and final room arrival are unchanged. The two center reference frames changed by 778 and 361 pixels with City 1. Every difference was inside the old or new footprints of a walking party.
