@@ -17,7 +17,7 @@ import tempfile
 # host in these files. Select whole declarations in a throwaway package.
 # Anchors deliberately fail on layout changes rather than changing the repo.
 OMIT = {"back", "main", "pacing", "review", "onepic", "texring", "sweep", "mac", "macimage", "macwindow", "macmenu",
-        "macfeed", "macfeedtests", "macreports"}
+        "macfeed", "macfeedtests", "macreports", "macstartup"}
 REMOVE = {
     "camera": [("extern service Film", "fn edge_side("),
                ("fn panorama(", "fn panel("), ("fn footage(", "test ")],
