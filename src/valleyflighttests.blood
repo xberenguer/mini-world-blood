@@ -154,3 +154,99 @@ test "Valley flights respect skipped bookings and keep the next arrival separate
         assert camera_turns(mut batch,[],0,now,east,feed,true,clear)==0
     }
 }
+
+// Place an artificial low pass in the original projection. The airport
+// height blend begins outside that footprint and is camera independent.
+priv fn valley_test_position(x:f64,y:f64)->Plane {
+    let p=Plane{lat:36.1142,lon: -115.1728,feet:2260.0,speed:155.0,track:90.0,opacity:256}
+    let a=air_xy(p)
+    let d=gate_metres(MapPin{x:x,y:y},MapPin{x:a.0,y:a.1})
+    p.lon+=d.x/90000.0
+    p.lat+=d.y/111000.0
+    p
+}
+
+test "Valley flights ease only the additional airport treatment by world position" {
+    assert report_detail(1432.0,852.0)==128 && report_detail(1400.0,884.0)==128
+    assert report_detail(1432.0,884.0)==192
+    for path in 0i32..3 {
+        let previous=0i32
+        for i in -4i32..=260 {
+            let distance=i.to_f64()*0.25
+            let k=report_detail(if path==0 {1100.0} else {1400.0+distance},
+                if path==1 {600.0} else {852.0+distance})
+            assert k>=previous && k-previous<=3 && k<=256
+            previous=k
+        }
+        assert previous==256
+    }
+    let p=valley_test_position(1432.0,586.01)
+    p.opacity=191
+    let sun=AircraftSun{x: -0.26,y:0.09,reach:1.1,power:1.0}
+    let batch=[RampJet{};4]
+    let n=0u64
+    for i in 0i32..2 {
+        camera_jet(mut batch,mut n,p,valley_pan(1520+i,340+i),.Reported,0,sun)
+    }
+    apron_mark(mut batch,mut n,p,1520,340,.Reported,0,sun)
+    camera_jet(mut batch,mut n,p,valley_pan(1520,340),.Model,0,sun)
+    assert n==4 && batch[2].shade.power>0 && !same_outline(batch[0],batch[2])
+    assert batch[2].detail==256 && batch[3].detail==256 && batch[3].shade.power==batch[2].shade.power
+    for j in batch[..2] {
+        assert j.p.opacity==191 && j.style==.Reported && j.detail==128
+        assert j.shade.power==(batch[2].shade.power+1)/2
+    }
+    assert batch[0].x-batch[1].x==0.5 && batch[0].y-batch[1].y==0.5
+}
+
+test "Valley flights match the Strip raster on both sides of its detail boundary" {
+    let base=0x969696u32
+    let view=Vec.filled(1280*832,base)
+    let pix=Vec.filled(2560*1664,base)
+    let marks=[0u64;832]
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    let ms=1798315200000i64
+    let t=vegas_date(ms)
+    let sun=air_sun(t,t.sunlight)
+    for south in [true,false] {
+        let pan=if south {valley_pan(920,872)} else {valley_pan(1520,340)}
+        for offset in [-0.0002f64,0.0002] {
+            let p=if south {valley_test_position(1100.01,852.0+offset)}
+                else {valley_test_position(1400.0+offset,586.01)}
+            for code in ["","C172","AS50"] {
+                p.model=airframe(code,"")
+                let batch=[RampJet{};1]
+                let n=0u64
+                camera_jet(mut batch,mut n,p,pan,.Reported,0,sun)
+                let j=batch[0]
+                assert n==1 && j.detail==0 && j.shade.power==0 && (j.style==.Strip)==(offset<0.0)
+                assert paint_apron(mut view,batch,ms,256,true,mut marks)==1
+                airframe_detail(mut pix,mut keys,mut tiles,j,256)
+                // Compare to the Strip at the very same subpixel offset.
+                let ref=RampJet{p:p,x:j.x+64.0,y:j.y,style:.Strip}
+                paint_jet(mut view,p,ms,256,ref.x,ref.y,.Strip)
+                airframe_detail(mut pix,mut keys,mut tiles,ref,256)
+                let ink=0i32
+                for y in 396u64..437 {
+                    for x in 620u64..661 {
+                        let k=y*1280+x
+                        assert view[k]==view[k+64]
+                        if view[k]!=base {ink+=1}
+                        view[k]=base
+                        view[k+64]=base
+                    }
+                }
+                assert ink>0
+                for y in 792u64..874 {
+                    for x in 1240u64..1322 {
+                        let k=y*2560+x
+                        assert pix[k]==pix[k+128]
+                        pix[k]=base
+                        pix[k+128]=base
+                    }
+                }
+            }
+        }
+    }
+}

@@ -41,6 +41,8 @@ The [extra legs](../src/valleyflight.blood) continue the illustrated endpoint ve
 
 The existing [adsb.fi search radius](https://github.com/adsbfi/opendata) of eight nautical miles around the fixed airport point contains all four projected corners. Actual reception varies. [Reported flights](OBSERVATIONS.md) still use pairs of observations with an 11-second display delay. Only the offline and preview models receive longer paths. There are no additional feed queries or saved reports.
 
+The original Strip has a simpler drawing for passing airliners. On the valley map, the extra outline, tail markings, engines and shadow appear gradually over 64 map samples east or south of that drawing. Aircraft position, heading and report opacity remain tied to the observations. Compact aircraft keep their fine outlines, and helicopter rotors retain their own shading.
+
 Run `blood test --release --guard -k 'Valley flights'` without maps or network access. For a visual check on December 26, 2026, use these offline camera offsets and Unix milliseconds.
 
 | Camera | Time | Visible action |
@@ -51,7 +53,7 @@ Run `blood test --release --guard -k 'Valley flights'` without maps or network a
 | (1591, 2401) | 1798317415000 | The first jet climbs beyond the former southern edge |
 | (−1734, 4736) | 1798317484000 | The climb continues through the far southwest corner |
 
-A local Apple silicon comparison with Blood 0.0.22 matched 576 forced redraws, including 160 time-shift blends, 112 visible synthetic reports and four detached shadows with the aircraft outside the crop. The next useful check is the transition from the original Strip aircraft treatment to the more detailed airport layer.
+A local Apple silicon comparison with Blood 0.0.22 matched 864 forced redraws, including 240 time-shift blends, 328 visible synthetic reports and four detached shadows with the aircraft outside the crop. A synthetic low pass sampled 0.0002 map units to either side of each detail boundary had previously changed 671 and 685 display pixels. With the transition, the largest change in any colour channel was one step out of 255. The remaining northbound fade follows the older survey and can be checked separately.
 
 ## Gates and service vehicles
 
