@@ -1,0 +1,70 @@
+namespace projector
+
+// Nov 18, 2026 through Jan 4, 2027. All 48 local dates are PST.
+// Keep this fixed to the advertised season. A 2 am finish belongs
+// to the preceding session even when the next date has shorter hours.
+const OASIS_START:i64=NEWYEAR_2027-44*86400000
+const OASIS_END:i64=NEWYEAR_2027+4*86400000
+
+@derive(Copy,Eq)
+struct OasisProgram {
+    winter:bool=false,doors:bool=false,ice:bool=false,tree:bool=false
+    movie:bool=false,party:bool=false,countdown:i32=0
+    skaters:i32=0,guests:i32=0,viewers:i32=0
+}
+
+priv fn oasis_hours(day:i32)->(i32,i32) {
+    if day<0 || day>=48 {return (0,0)}
+    if day==0 {return (17,22)}
+    if day==43 {return (19,25)}
+    if (day>=7 && day<=10) || (day>=31 && day<=45) {return (14,26)}
+    if day==5 || day==6 || (day>=12 && day<=30 && (day-12)%7<5) {return (17,23)}
+    (14,23)
+}
+
+// Model exposure using only the existing optional airport observation.
+// Dampen attendance smoothly. Do not change advertised operating hours.
+priv fn oasis_outside(sky:Conditions)->i32 {
+    let q=if sky.interpolated {sky} else {settled(sky)}
+    let breeze=std.num.max(std.i32.abs(q.east),std.i32.abs(q.south))
+    let dry=256-std.num.clamp(q.wet,0,256)*3/4
+    let calm=256-std.num.clamp((breeze-640)/10,0,140)
+    dry*calm/256*(256-std.num.clamp(q.storm_light,0,256))/256
+}
+
+fn oasis_program(now:i64,sky:Conditions)->OasisProgram {
+    if now<OASIS_START || now>=OASIS_END {return OasisProgram{}}
+    let day=((now-OASIS_START)/86400000).to_i32()
+    let sec=(((now-OASIS_START)%86400000)/1000).to_i32()
+    if sec<7200 && day>0 {
+        day-=1
+        sec+=86400
+    }
+    let slot=oasis_hours(day)
+    let start=slot.0*3600
+    let finish=slot.1*3600
+    if sec<start || sec>=finish {return OasisProgram{winter:true}}
+    let party=day==43
+    let stop=if party {84600i32} else {finish}
+    let opening=day==0
+    let switch=68400i32
+    let count=if opening && sec>=switch-10 && sec<switch {switch-sec} else {0}
+    // Both published Tuesday starts. A 90-minute pool of reflected
+    // light stands in for each screening, with no film content.
+    let movie=day>=6 && day<=41 && (day-6)%7==0 &&
+        ((sec>=61200 && sec<66600) || (sec>=72000 && sec<77400))
+    let outside=oasis_outside(sky)
+    let evening=lamp_fade(sec-57600,7200)-lamp_fade(sec-82800,8400)
+    let busy=if party || opening {256i32} else {std.num.min(256,149+evening/3+(if movie {22} else {0}))}
+    let demand=outside*busy/256
+    let guests=lamp_fade(std.num.min(sec-start,finish-sec),1200)*demand/256
+    let skaters=lamp_fade(std.num.min(sec-start,stop-sec),720)*demand/256
+    // Guests move to the rail when skating stops. Use the same eight
+    // show minutes as newyear_north, then let the line disperse.
+    let watch=if party {lamp_fade(sec-stop,1500)-lamp_fade(sec-86880,900)}
+        else if opening {lamp_fade(sec-switch+1080,960)-lamp_fade(sec-switch-150,540)}
+        else {0}
+    OasisProgram{winter:true,doors:true,ice:sec<stop,party:party,
+        tree:!opening || sec>=switch,countdown:count,movie:movie,guests:guests,
+        skaters:skaters,viewers:guests*watch/256}
+}

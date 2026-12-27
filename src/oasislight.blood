@@ -1,0 +1,114 @@
+namespace projector
+
+// Raised objects can shade the water below them. Ground-level people
+// are always constrained to the terrace or their ice sheet.
+priv fn oasis_lamp(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:OasisPlate,p:Pan,
+        x:i32,y:i32,color:u32,power:i32) {
+    if power<=0 || oasis_part(site,x,y)==.Outside {return}
+    hotel_dot(mut pix,mut keys,mut tiles,x-p.x,y-p.y,color,power.to_u32())
+}
+
+priv fn oasis_palms(mut pix:[u32],mut keys:[u64],mut tiles:u64,
+        site:OasisPlate,p:Pan,level:i32,lights:bool) {
+    let origin=oasis_origin()
+    let bases=[-89i32,-4, -114,-56, -73,-46, -55,-38, -49,-76, -46,-48, -76,-80, -104,-79]
+    let sky=sky_bands(level)
+    let trunk=sun_pixel(0x94734b,if lights {0xffbb56u32} else {0x5a4131},sky)
+    let leaf=sun_pixel(0x34623e,if lights {0x22624cu32} else {0x122f29},sky)
+    for j in 0u64..bases.len()/2 {
+        let q=site_point(origin,bases[2*j].to_f64(),bases[2*j+1].to_f64(),0.0)
+        let x=std.f64.round(q.x).to_i32()
+        let y=std.f64.round(q.y).to_i32()
+        let h=3+j.to_i32()%3
+        for k in 1i32..h {
+            oasis_lamp(mut pix,mut keys,mut tiles,site,p,x,y-k,trunk,if k%2==1 {204} else {120})
+        }
+        for k in -2i32..=2 {
+            let z=y-h+(if k< -1 || k>1 {1i32} else {0})
+            oasis_lamp(mut pix,mut keys,mut tiles,site,p,x+k,z,leaf,195)
+        }
+        oasis_lamp(mut pix,mut keys,mut tiles,site,p,x,y-h-1,leaf,144)
+    }
+}
+
+priv fn oasis_tree(mut pix:[u32],mut keys:[u64],mut tiles:u64,
+        site:OasisPlate,p:Pan,state:OasisProgram,level:i32) {
+    let q=site_point(oasis_origin(),-89.6,-41.0,0.0)
+    let x=std.f64.round(q.x).to_i32()
+    let y=std.f64.round(q.y).to_i32()
+    let dusk=256-std.num.clamp(level/256,0,256)
+    // Represent the opening countdown with ten lamps at the foot of
+    // the tree. Its own lights stay dark until the scheduled switch.
+    if state.countdown>0 {
+        for i in 0i32..state.countdown {
+            oasis_lamp(mut pix,mut keys,mut tiles,site,p,x-5+i,y+1+i%2,0xffc85f,235)
+        }
+    }
+    // 38 feet project to 6.37 samples. Leave one bright tip above
+    // three narrowing tiers. Keep the shape visible before lighting.
+    for j in 0i32..7 {
+        let width=if j<2 {3i32} else if j<4 {2} else if j<6 {1} else {0}
+        for i in -width..=width {
+            let dark=(i+j)%2==0
+            let color=if dark {0x103d31u32} else {0x2e664a}
+            if state.tree && ((i+j+4)%3==0 || j==6) {
+                let lamp=if j==6 {0xfff9c8u32} else if j%2==0 {0xff6347} else {0xffda68}
+                color=twilight(lamp,color,(128+dusk/2).to_u32())
+            }
+            oasis_lamp(mut pix,mut keys,mut tiles,site,p,x+i,y-j,color,232)
+        }
+    }
+}
+
+priv fn oasis_warmth(phase:i64,j:u64)->i32 {
+    let k=phase%7400+j.to_i64()*1060
+    189+std.f64.round(30.0*std.f64.sin(k.to_f64()*std.f64.TAU/1480.0)).to_i32()
+}
+
+priv fn oasis_party(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:OasisPlate,
+        p:Pan,state:OasisProgram,phase:i64,outgoing:i64,old:i32) {
+    if state.guests==0 {return}
+    let origin=oasis_origin()
+    let colors=[0xf9d695u32,0xb74152,0x94d3ef,0xddadad,0x803c66,0xf6f8ee]
+    // A few groups at the firepits, with two on the south promenade.
+    let pits=[-118i32,-67, -107,-80, -97,-80, -69,-47, -49,-39]
+    for j in 0u64..pits.len()/2 {
+        let e=pits[j*2].to_f64()
+        let n=pits[j*2+1].to_f64()
+        let a=lamp_fade(state.guests-j.to_i32()*33,93)
+        if a==0 {break}
+        let warmth=oasis_warmth(phase,j)
+        if old>0 {warmth=(warmth*(256-old)+oasis_warmth(outgoing,j)*old)/256}
+        let fire=site_point(origin,e,n,0.7)
+        for i in 0i32..4 {
+            let g=site_point(origin,e+(if i%2==0 {-2.5f64} else {2.5}),n+(if i<2 {-2.0f64} else {2.0}),1.2)
+            let coat=colors[(j+i.to_u64())%6]
+            let wait=if i<2 {a} else {a*std.num.max(0,180-state.viewers)/256}
+            oasis_tap(mut pix,mut keys,mut tiles,site,p,g,.Stone,coat,wait*3/4)
+            let glow=MapPin{x:fire.x+(if i%2==0 {-0.8f64} else {0.8}),y:fire.y+(if i<2 {-0.5f64} else {0.5})}
+            oasis_tap(mut pix,mut keys,mut tiles,site,p,glow,.Stone,0xf65a12,a*5/16)
+        }
+        oasis_tap(mut pix,mut keys,mut tiles,site,p,fire,.Stone,0xffe36e,a*warmth/256)
+    }
+
+    // On selected Tuesdays the only screen effect is reflected
+    // light by the western rail. No footage, text or audio.
+    if state.movie {
+        for i in 0i32..7 {
+            let lamp=site_point(origin,-115.0+i.to_f64()*1.1,-59.0,2.1)
+            oasis_tap(mut pix,mut keys,mut tiles,site,p,lamp,.Stone,0xa2ecff,state.guests*4/5)
+        }
+    }
+
+    // A small sample of the spectators at the opening switch,
+    // or at the south edge during the rooftop fireworks.
+    for i in 0i32..14 {
+        let a=lamp_fade(state.viewers-i*16,43)
+        if a==0 {break}
+        let k=(i*5)%14
+        let e=if state.party { -116.0+k.to_f64()*2.4} else { -92.0+(k%7).to_f64()*2.2}
+        let n=if state.party { -82.4+(k%2).to_f64()*1.3} else { -43.1+(k/7).to_f64()*3.7}
+        let q=site_point(origin,e,n,1.4)
+        oasis_tap(mut pix,mut keys,mut tiles,site,p,q,.Stone,colors[i.to_u64()%6],a)
+    }
+}

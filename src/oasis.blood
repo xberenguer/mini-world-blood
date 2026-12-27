@@ -1,0 +1,149 @@
+namespace projector
+
+fn oasis_ground(mut view:[u32],mut marks:[u64],deck:OasisDeck,p:Pan,now:i64,level:i32) {
+    if !oasis_visible(p) {return}
+    if now>=OASIS_START && now<OASIS_END {
+        site_ground_cells(mut view,mut marks,deck.rink.palette,p,level,deck.rink.cells)
+    } else {
+        site_ground_cells(mut view,mut marks,deck.pool.palette,p,level,deck.pool.cells)
+    }
+    // The first sliver in a clipped view can contain just rail lights,
+    // before a complete 5 x 7 terrain character is visible.
+    region_mark(mut marks,std.num.clamp((912-p.x)/2,0,1279),std.num.clamp((-411-p.y)/2,0,831),0)
+}
+
+fn oasis_part(site:OasisPlate,x:i32,y:i32)->OasisPart {
+    let a=x-OASIS_X
+    let b=y-OASIS_Y
+    if a<0 || b<0 || a>=OASIS_W || b>=OASIS_H {return .Outside}
+    site.parts[(b*OASIS_W+a).to_u64()]
+}
+
+priv fn oasis_edges(mut pix:[u32],mut keys:[u64],mut tiles:u64,
+        site:OasisPlate,p:Pan,level:i32,state:OasisProgram) {
+    let sky=sky_bands(level)
+    let dusk=256-std.num.clamp(level/256,0,256)
+    for edge in site.edges {
+        let x=edge.x-p.x
+        let y=edge.y-p.y
+        if x<0 || y<0 || x>=2560 || y>=1664 {continue}
+        let color=sun_pixel(edge.tone.day,edge.tone.night,sky)
+        let power=edge.power
+        if state.doors && dusk>0 {
+            if edge.part==.Ice {
+                // The two ice pads are lit separately. The wash on the
+                // near end of the ice changes during the film screenings.
+                let hue=if !state.ice {0x64597du32}
+                    else if state.movie && edge.y> -412 {0x9deafa}
+                    else if edge.x+edge.y<478 {0xb195ff} else {0x67bdff}
+                let a=(dusk*(170+(edge.x*5-edge.y*13)%41)/256).to_u32()
+                color=twilight(hue,color,a)
+                power+=(dusk*3/8).to_u32()
+            } else if edge.part==.Board {
+                color=twilight(0xffd19e,color,dusk.to_u32())
+            }
+        }
+        hotel_dot(mut pix,mut keys,mut tiles,x,y,color,power)
+    }
+}
+
+// Taps for a moving coat or a reflected lamp. Clip each neighbour
+// independently so a gliding visitor can never cross the ice edge.
+priv fn oasis_tap(mut pix:[u32],mut keys:[u64],mut tiles:u64,
+        site:OasisPlate,p:Pan,q:MapPin,part:OasisPart,color:u32,alpha:i32) {
+    if alpha<=0 {return}
+    let x=std.f64.floor(q.x).to_i32()
+    let y=std.f64.floor(q.y).to_i32()
+    let u=((q.x-x.to_f64())*256.0).to_i32()
+    let v=((q.y-y.to_f64())*256.0).to_i32()
+    for j in 0i32..2 {
+        for i in 0i32..2 {
+            if oasis_part(site,x+i,y+j)!=part {continue}
+            let a=(if i==0 {256-u} else {u})*(if j==0 {256-v} else {v})/256
+            let strength=std.num.min(256,a*(422-a*166/256)/256)*alpha/256
+            if strength>0 {hotel_dot(mut pix,mut keys,mut tiles,x+i-p.x,y+j-p.y,color,strength.to_u32())}
+        }
+    }
+}
+
+// Stadium-shaped glides. Each end is a semicircle tangent to both
+// straights. A common speed and staggered spacing prevent passing.
+fn oasis_lane(small:bool,k:i32,phase:i64)->MapPin {
+    let r=oasis_rink(small)
+    let radius=if small {5.6f64} else {5.0}
+    let straight=if small {0.45f64} else {8.1}
+    let period=if small {18400i64} else {25700}
+    let count=if small {4i32} else {7}
+    let age=((phase%period+period+(k.to_i64()*period/count.to_i64()))%period).to_f64()
+    let half=2.0*straight+radius*std.f64.PI
+    let d=2.0*half*age/period.to_f64()
+    let s=if d<half {1.0f64} else {-1.0}
+    let t=if d<half {d} else {d-half}
+    let u=radius
+    let v=t-straight
+    if t>=2.0*straight {
+        let a=(t-2.0*straight)/radius
+        u=radius*std.f64.cos(a)
+        v=straight+radius*std.f64.sin(a)
+    }
+    MapPin{x:r.e+(r.c*u+r.s*v)*s,y:r.n+(r.c*v-r.s*u)*s}
+}
+
+// Narrow aisle between the eastern pool and the cabana row. Leave
+// the two directions a little over two metres apart and clear of water.
+fn oasis_walker(i:i32,phase:i64)->(MapPin,i32) {
+    let t=((phase%45600+45600+i.to_i64()*17423)%45600).to_i32()
+    let k=if i%2==0 {t} else {32000-t}
+    let a=lamp_fade(std.num.min(k,32000-k),3200)
+    let u=std.num.clamp(k,0,32000).to_f64()/32000.0
+    (MapPin{x:if i%2==0 {-49.8f64} else {-47.6},y: -39.0-36.0*u},a)
+}
+
+priv fn oasis_visitors(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:OasisPlate,
+        p:Pan,state:OasisProgram,phase:i64,weight:i32) {
+    if state.guests==0 || weight==0 {return}
+    let origin=oasis_origin()
+    let colors=[0x2a2043u32,0xfc774d,0x104976,0x922d62,0x37492d,0xebc342,0x17182e]
+    let walk=state.guests-state.viewers*3/4
+    for i in 0i32..6 {
+        let q=oasis_walker(i,phase)
+        let a=q.1*lamp_fade(walk-34*i,80)/256*weight/256
+        if a==0 {continue}
+        let foot=site_point(origin,q.0.x,q.0.y,0.0)
+        let coat=MapPin{x:foot.x,y:foot.y-0.79}
+        oasis_tap(mut pix,mut keys,mut tiles,site,p,foot,.Stone,0x1b192f,a)
+        oasis_tap(mut pix,mut keys,mut tiles,site,p,coat,.Stone,if i%2==0 {0xf9d6b4u32} else {0x85cddb},a)
+    }
+    if state.skaters==0 {return}
+    for small in [false,true] {
+        let count=if small {4i32} else {7}
+        for i in 0i32..count {
+            let a=lamp_fade(state.skaters-i*230/count,38)*weight/256
+            if a<=0 {break}
+            let k=(i*5+1)%count
+            let q=oasis_lane(small,k,phase)
+            let foot=site_point(origin,q.x,q.y,0.0)
+            let coat=MapPin{x:foot.x,y:foot.y-0.77}
+            oasis_tap(mut pix,mut keys,mut tiles,site,p,foot,.Ice,0x1b1c3e,a*5/8)
+            oasis_tap(mut pix,mut keys,mut tiles,site,p,coat,.Ice,colors[k.to_u64()],a)
+        }
+    }
+}
+
+fn oasis_foreground(mut pix:[u32],mut keys:[u64],mut tiles:u64,deck:OasisDeck,p:Pan,
+        clock:DistrictClock,level:i32,join:MotionJoin) {
+    if !oasis_visible(p) || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let state=oasis_program(clock.now,clock.sky)
+    if !state.winter {
+        oasis_edges(mut pix,mut keys,mut tiles,deck.pool,p,level,state)
+        oasis_palms(mut pix,mut keys,mut tiles,deck.pool,p,level,false)
+        return
+    }
+    oasis_edges(mut pix,mut keys,mut tiles,deck.rink,p,level,state)
+    let old=if join.outgoing==clock.phase || join.weight>256 {0i32} else {join.weight.to_i32()}
+    if old>0 {oasis_visitors(mut pix,mut keys,mut tiles,deck.rink,p,state,join.outgoing,old)}
+    if old<256 {oasis_visitors(mut pix,mut keys,mut tiles,deck.rink,p,state,clock.phase,256-old)}
+    oasis_party(mut pix,mut keys,mut tiles,deck.rink,p,state,clock.phase,join.outgoing,old)
+    oasis_palms(mut pix,mut keys,mut tiles,deck.rink,p,level,state.doors)
+    oasis_tree(mut pix,mut keys,mut tiles,deck.rink,p,state,level)
+}
