@@ -86,18 +86,25 @@ fn apron_extent(x:f64,y:f64)->bool {
     x>= -20.0 && x<1300.0 && y>= -20.0 && y<852.0
 }
 fn apron_mark(mut batch:[RampJet],mut count:u64,p:Plane,dx:i32,dy:i32,style:PlanePaint,flash:i64,sun:AircraftSun) {
+    camera_jet(mut batch,mut count,p,Pan{x:dx,y:dy},style,flash,sun)
+}
+
+fn camera_jet(mut batch:[RampJet],mut count:u64,p:Plane,pan:Pan,style:PlanePaint,flash:i64,sun:AircraftSun) {
     // Keep mixed landing and departure pairs visible through the
     // 15 kt filter. Their ground state still changes only at a fix.
     if count>=batch.len() || p.opacity<=0 ||
         (!p.ground && (p.feet<1800.0 || (p.speed<15.0 && !p.surface_pair && !p.model.rotor))) {return}
     let pos=apron_world(p)
-    let x=pos.0-dx.to_f64()/2.0
-    let y=pos.1-dy.to_f64()/2.0
-    let paint=if pos.0<1400.0 {PlanePaint.Strip} else {style}
+    let x=pos.0-pan.x.to_f64()/2.0
+    let y=pos.1-pan.y.to_f64()/2.0
+    // South of the full Strip footprint a westbound flight can pass
+    // x=1400 without losing its detail, lights or detached shadow.
+    let strip=pos.0<1400.0 && (!pan.valley || pos.1<852.0)
+    let paint=if strip {PlanePaint.Strip} else {style}
     let shade=if paint==.Strip {JetShade{}} else {aircraft_cast(sun,p,x,y)}
-    // A morning shadow can cross the eastern map edge before the nose.
-    // Fade it in over the first 15 samples of the off-map approach.
-    if paint==.Model && pos.0>MAP_RIGHT.to_f64() {
+    // Only the shorter legacy approach needs to introduce a detached
+    // shadow before its nose. The valley approach starts fully off map.
+    if !pan.valley && paint==.Model && pos.0>MAP_RIGHT.to_f64() {
         let edge=roof_curve((MAP_RIGHT.to_f64()+15.0-pos.0)/15.0)
         shade.power=(shade.power.to_f64()*edge+0.5).to_i32()
     }
@@ -141,20 +148,28 @@ fn apron_turns(mut batch:[RampJet],points:[Plane],n:i32,now:i64,dx:i32,dy:i32,fl
 }
 
 fn lit_turns(mut batch:[RampJet],points:[Plane],n:i32,now:i64,dx:i32,dy:i32,flights:FlightPool,mapped:bool,sun:AircraftSun)->u64 {
+    camera_turns(mut batch,points,n,now,Pan{x:dx,y:dy},flights,mapped,sun)
+}
+
+fn camera_turns(mut batch:[RampJet],points:[Plane],n:i32,now:i64,pan:Pan,flights:FlightPool,mapped:bool,sun:AircraftSun)->u64 {
     let mode=airport_mode(flights,now)
     let count=0u64
     if mode==.Model {
-        if dx<280 {return 0}
-        if !mapped && dx>1600 {parked_fleet(mut batch,mut count,dx,dy,sun)}
+        if pan.x<280 && (!pan.valley || pan.y<=PAN_SOUTH) {return 0}
+        if !mapped && pan.x>1600 {parked_fleet(mut batch,mut count,pan.x,pan.y,sun)}
         for slot in 0i32..4 {
             let turn=gate_turn(slot,now)
+            let flash=317*slot.to_i64()
+            if pan.valley && valley_pass(turn,now) is .Some(extra) {
+                camera_jet(mut batch,mut count,extra,pan,.Model,flash,sun)
+            }
             if turn.phase==.Away {continue}
             let style=if turn.phase==.Gate {PlanePaint.Stand} else {PlanePaint.Model}
-            apron_mark(mut batch,mut count,turn.plane,dx,dy,style,317*slot.to_i64(),sun)
+            camera_jet(mut batch,mut count,turn.plane,pan,style,flash,sun)
         }
     } else if mode==.Reports && n>0 {
         for i in 0u64..std.num.min(n.to_u64(),points.len()) {
-            apron_mark(mut batch,mut count,points[i],dx,dy,PlanePaint.Reported,0,sun)
+            camera_jet(mut batch,mut count,points[i],pan,.Reported,0,sun)
         }
     }
     count
