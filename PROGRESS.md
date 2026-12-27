@@ -256,6 +256,16 @@ Ten short routes around Wynn, Encore, Fashion Show, Treasure Island, Palazzo and
 
 The new paths passed 315 Linux tests and 307 portable tests. The shared and Linux renderers produced matching reference frames. Compared with the map merge, changes in the two City 1 proofs were confined to the north Strip.
 
+### Combined city replay
+
+The combined branch keeps the heads of #31 through #49 as merge parents on top of `1a928d2`. It resolves overlaps in the order of the map layers, weather observations, terminal forecasts, moving crowds, field tray, foreground damage and camera reuse. The two hosts share the same Blood simulation. Source and documentation are sufficient for review. The existing preparation steps still need the local input files.
+
+The combined source at `896ddf9` passed 773 release tests on Apple Silicon, 768 in an ARM64 Linux guest and 747 portable tests. Three independently prepared maps and 55 image comparisons matched across hosts. Replaying movement and clock changes matched 139 northern redraws, 120 independent valley terrain checks and 121 valley redraws. The RTC check covered 92,955 scheduled trips and 1,022,562 crossing scenarios.
+
+Two launches of the resizable Mac window animated for 96 updates each across four backing sizes. The first had three submission intervals over 25 ms and the second had four, with the longest during startup. The headless Sway tests exercised queued and delayed input, a return to live time and restarts at the southern, northern and far valley limits. A missing, symlinked or truncated valley layer fell back to the smaller map. Returning the intact file restored the wider camera position.
+
+Next, check the busiest travel frames and add timed park, shopping district and arena activity to the new map. Record the observations and assumptions behind new events alongside each model.
+
 ### Integration checks
 
 The combined window and map passed 313 Linux tests and 305 portable tests. The original center proofs held with the same artwork, prepared margins and timetable. This early integration run exercised Linux and cross-compiled the Apple silicon entry. Native checks followed after the sky changes.
