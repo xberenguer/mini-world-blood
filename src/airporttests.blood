@@ -1,0 +1,244 @@
+namespace projector
+
+// Synthetic fixes only. Ground packets usually carry true_heading
+// instead of track. No callsigns or captured messages are test inputs.
+priv fn apron_packet()->str {
+    r#"{"now":1798361742500,"ac":[{"hex":"fa0bad","lat":36.07640,"lon":-115.13500,"alt_baro":"ground","gs":12.5,"true_heading":271,"seen_pos":0.5,"category":"A3"}]}"#
+}
+
+test "KLAS keeps one history across touchdown, low speed taxi and a stationary gate" {
+    let pool=FlightPool{}
+    let points=[Plane{};4]
+    let start=1798361742000i64
+    let packet=apron_packet()
+    let rollout=packet.replace(r#""ground""#,"2110").replace("12.5","44.5")
+        .replace("true_heading","track").replace("-115.13500","-115.13410")
+    let taxi=packet.replace("1742500","1747500")
+    let park=packet.replace("1742500","1752500").replace("12.5","0.0").replace("-115.13500","-115.13515")
+    assert update_flights(mut pool,rollout,start+500)
+    assert update_flights(mut pool,taxi,start+5500)
+    assert update_flights(mut pool,park,start+10500)
+    assert pool.tracking && pool.lines[0].fixes[0].segment==start && pool.lines[1].key==0
+    assert flight_points(mut points,pool,start+13500)==1
+    assert !points[0].ground && points[0].speed==28.5 && points[0].track==271.0
+    assert flight_points(mut points,pool,start+16000)==1 && points[0].ground
+    assert points[0].speed==12.5 && points[0].track==271.0
+    assert flight_points(mut points,pool,start+21000)==1 && points[0].ground
+    assert points[0].speed==0.0 && points[0].opacity==256
+    assert flight_points(mut points,pool,start+21800)==1 && points[0].opacity==128
+    assert flight_points(mut points,pool,start+22600)==0
+}
+
+test "KLAS rejects surface vehicles, stale positions, empty heading and ramp jumps" {
+    let start=1798361742500i64
+    let packet=apron_packet()
+    for bad in [
+        packet.replace("A3","C2"),
+        packet.replace("0.5","17.5"),
+        packet.replace("true_heading","mag_heading"),
+        packet.replace("12.5","500.0"),
+        packet.replace("36.07640","36.12000"),
+        packet.replace("ground","unknown")
+    ] {
+        let ignored=FlightPool{}
+        assert update_flights(mut ignored,bad,start)
+        assert ignored.lines[0].key==0 && ignored.tracking
+    }
+    let pool=FlightPool{}
+    let points=[Plane{};4]
+    let later=packet.replace("1742500","1747500")
+    assert !update_flights(mut pool,"",start-5000) && pool.tracking
+    assert update_flights(mut pool,packet,start)
+    assert update_flights(mut pool,later.replace("-115.13500","-115.13900"),start+5000)
+    assert flight_points(mut points,pool,start+13000)==0
+    let miss=later.replace("1747500","1752500").replace("true_heading","track").replace("-115.13500","-115.13568")
+    assert update_flights(mut pool,miss,start+10000)
+    assert flight_points(mut points,pool,start+14000)==1 && points[0].ground
+    assert points[0].lon< -115.135 && points[0].lon> -115.13568
+}
+
+test "KLAS gate turn keeps one plane from final approach through departure" {
+    let phases=[TurnPhase.Approach,TurnPhase.Landing,TurnPhase.TaxiIn,TurnPhase.Gate,
+        TurnPhase.Pushback,TurnPhase.TaxiOut,TurnPhase.Takeoff,TurnPhase.Climb,TurnPhase.Away]
+    let seconds=[1i64,17,130,420,1790,1990,2140,2180,2310]
+    for slot in 0i32..4 {
+        let start=1798315200000i64+slot.to_i64()*600000
+        for i in 0u64..phases.len() {
+            let t=if i==4 && slot!=3 {1690i64} else {seconds[i]}
+            let turn=gate_turn(slot,start+t*1000)
+            assert turn.slot==slot && turn.start==start && turn.phase==phases[i]
+            let p=turn.plane
+            if turn.phase==.Away {assert p.opacity==0;continue}
+            assert p.opacity==256 && p.ground==(i>0 && i<7)
+            if i==3 {
+                assert p.speed==0.0 && p.track==gate_heading(slot)
+                assert on_airfield(p.lat,p.lon)
+            }
+        }
+        assert gate_turn(slot,start+2400000).start==start+2400000
+    }
+}
+
+test "KLAS arrival flies over the displaced 26R threshold before touching down" {
+    // Use published longitudes independently of the model's local knots.
+    let threshold= -115.12581636
+    let start=1798315200000i64
+    let before=gate_turn(0,start+12500)
+    let after=gate_turn(0,start+12600)
+    assert before.plane.lon>threshold && after.plane.lon<threshold
+    for turn in [before,after] {
+        let height=turn.plane.feet-airport_level(turn.plane.lon)
+        assert turn.phase==.Approach && !turn.plane.ground
+        assert height>43.0 && height<49.0
+    }
+    assert gate_turn(0,start+16999).phase==.Approach
+    let landed=gate_turn(0,start+17000)
+    assert landed.phase==.Landing && landed.plane.ground
+    let distance=(threshold-landed.plane.lon)*90000.0
+    assert distance>300.0 && distance<310.0
+    assert std.f64.abs(airport_level(-115.17127366)-2183.1)<0.01
+    assert std.f64.abs(airport_level(-115.16295338)-2154.9)<0.01
+    assert std.f64.abs(airport_level(threshold)-2043.5)<0.01
+    assert std.f64.abs(airport_level(-115.12108302)-2033.0)<0.01
+}
+
+test "KLAS path preserves speed, orientation and pavement throughout each turn" {
+    // Exercise 88,356 positions at 10 Hz, including stops, reversals and
+    // every curve between the measured anchors. Bounds are metres per
+    // second, degrees per second and metres per second squared.
+    for slot in 0i32..4 {
+        let t=1798315200000i64+slot.to_i64()*600000
+        let prior=gate_turn(slot,t).plane
+        for tick in 1i64..22090 {
+            let turn=gate_turn(slot,t+tick*100)
+            let p=turn.plane
+            let dx=(p.lon-prior.lon)*90000.0
+            let dy=(p.lat-prior.lat)*111000.0
+            let speed=10.0*std.f64.sqrt(dx*dx+dy*dy)
+            let diff=std.f64.abs(p.track-prior.track)
+            let spin=std.f64.min(diff,360.0-diff)*10.0
+            let brake=std.f64.abs(p.speed-prior.speed)*1852.0/360.0
+            assert turn.slot==slot && turn.start==t
+            assert p.opacity==256 && p.track>=0.0 && p.track<360.0
+            assert !p.ground || on_airfield(p.lat,p.lon)
+            assert speed<103.0 && spin<12.0 && brake<2.0
+            assert std.f64.abs(p.feet-prior.feet)<3.0
+            prior=p
+        }
+    }
+}
+
+test "KLAS live mode never fills missing positions with a simulated flight" {
+    let now=1798315267000i64
+    let t=vegas_date(now)
+    let image=Vec.filled(1280*832,0u32)
+    let pool=FlightPool{}
+    let batch=[RampJet{};48]
+    let p=gate_turn(0,now).plane
+    assert airport_mode(pool,now)==.Model
+    assert apron_fleet(mut batch,[],0,now,4000,720,pool)>20
+    pool.tracking=true
+    assert airport_mode(pool,now)==.Waiting
+    assert airport_scene(mut image,[],0,now,t,4000,720,pool)==0
+    pool.stamp=now
+    assert airport_mode(pool,now)==.Reports
+    assert apron_fleet(mut batch,[],0,now,4000,720,pool)==0
+    assert airport_scene(mut image,[p],1,now+12601,t,4000,720,pool)==0
+    assert airport_mode(pool,now+12601)==.Stale
+    for c in image {assert c==0}
+    assert apron_fleet(mut batch,[p],1,now,4000,720,pool)==1
+    assert batch[0].style==.Reported
+    assert airport_scene(mut image,[p],1,now,t,4000,720,pool)==1
+    assert image[522u64*1280+607]!=0
+    assert airport_scene(mut image,[p],1,now,t,0,0,pool)==0
+}
+
+test "KLAS gate clearance survives every overlapping pair of departures and arrivals" {
+    let start=1798315200000i64
+    // Swept wing models are about 34 m across. Check the four adjacent
+    // turns every second, including pauses, shared taxi lanes and turns.
+    for second in 0i64..2400 {
+        let now=start+second*1000
+        let jets=[Plane{};4]
+        for slot in 0i32..4 {
+            let p=gate_turn(slot,now).plane
+            if p.opacity==0 {continue}
+            for j in 0i32..slot {
+                let other=jets[j.to_u64()]
+                if other.opacity==0 {continue}
+                let dx=(p.lon-other.lon)*90000.0
+                let dy=(p.lat-other.lat)*111000.0
+                assert dx*dx+dy*dy>=34.0*34.0
+            }
+            jets[slot.to_u64()]=p
+        }
+    }
+    // Enter and leave off the outer edges. No visible time-loop pop.
+    assert apron_world(gate_turn(0,start).plane).0>3370.0
+    assert apron_world(gate_turn(0,start+2208900).plane).1>1550.0
+    assert gate_turn(1,start+14*3600000+600000).phase==.Away
+}
+
+test "KLAS source and fine detail obey half-sample pans, clipping and stale frame restoration" {
+    let now=1798315267000i64
+    let t=vegas_date(now)
+    let pool=FlightPool{stamp:now,tracking:true}
+    let p=gate_turn(0,now).plane
+    let image=Vec.filled(1280*832,0x2d3849u32)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let baseline=Vec.filled(2560*1664,0u32)
+    let prev=Vec.filled(patch_cells(),0u64)
+    let mask=0u64
+    let cache=projection_cache()
+    let dx=4001i32
+    let dy=721i32
+    let _=project_cached(mut pixels,image,mut prev,mut mask,mut cache,dx,dy)
+    let _=project_cached(mut pixels,image,mut prev,mut mask,mut cache,dx,dy)
+    for i in 0u64..pixels.len() {baseline[i]=pixels[i]}
+    let batch=[RampJet{};1]
+    assert apron_fleet(mut batch,[p],1,now,dx,dy,pool)==1
+    let xy=apron_world(p)
+    assert std.f64.abs(batch[0].x-xy.0+2000.5)<0.00001
+    assert std.f64.abs(batch[0].y-xy.1+360.5)<0.00001
+    assert airport_scene(mut image,[p],1,now,t,dx,dy,pool)==1
+    let _=project_cached(mut pixels,image,mut prev,mut mask,mut cache,dx,dy)
+    airport_details(mut pixels,mut prev,mut mask,[p],1,now,t,dx,dy,pool)
+    let marked=0i32
+    for y in 0u64..1664 {for x in 0u64..2560 {
+        let k=y*2560+x
+        if pixels[k]==baseline[k] {continue}
+        assert x>1160 && x<1270 && y>982 && y<1100
+        assert damaged(prev,((y+1)/119)*16+x/160)
+        if prev[((y+1)/7)*512+x/5]==0 {marked+=1}
+    }}
+    assert marked>60 && mask!=0
+    for c in mut image {c=0x2d3849}
+    assert airport_scene(mut image,[p],1,now+12601,t,dx,dy,pool)==0
+    let _=project_cached(mut pixels,image,mut prev,mut mask,mut cache,dx,dy)
+    airport_details(mut pixels,mut prev,mut mask,[p],1,now+12601,t,dx,dy,pool)
+    for i in 0u64..pixels.len() {assert baseline[i]==pixels[i]}
+}
+
+test "KLAS wings clip at each edge without wrapping to another image row" {
+    let pix=Vec.filled(2560*1664,0u32)
+    let prev=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    for x in [-3.2f64,0.0,1279.0,1281.5] {
+        for y in [-1.7f64,0.0,831.0,833.5] {
+            for heading in 0i32..24 {
+                let p=Plane{ground:true,opacity:256,speed:9.0,track:heading.to_f64()*15.0}
+                let jet=RampJet{p:p,x:x,y:y,style:PlanePaint.Model}
+                airframe_detail(mut pix,mut prev,mut tiles,jet,0)
+            }
+        }
+    }
+    let count=0i32
+    for i in 0u64..pix.len() {
+        if pix[i]==0 {continue}
+        let x=i%2560
+        let y=i/2560
+        assert (x<20 || x>2539) && (y<16 || y>1647)
+        count+=1
+    }
+    assert count>120 && count<1280
+}

@@ -64,40 +64,91 @@ fn aircraft_in_view(mut map:[u32],points:[Plane],n:i32,ms:i64,light:i32,dx_view:
         let x=(screen.0-0.5)/2.0
         let y=(screen.1-0.5)/2.0
         if x< -16.0 || x>1295.0 || y< -16.0 || y>847.0 {continue}
+        paint_jet(mut map,p,ms,light,x,y,PlanePaint.Strip)
         let a=p.opacity
-        let axes=air_axes(p.track)
-        let s=air_scale(p)
-        let u=axes.u*s
-        let v=axes.v*s
-        let right_x=axes.right_x*s
-        let right_y=axes.right_y*s
-        let white=twilight(0xf9eee3,0xa4b4d9,light.to_u32())
-        for k in -8i32..9 {
-            let d=k.to_f64()
-            air_ink(mut map,x+d*u,y+d*v,white,a)
-            air_ink(mut map,x+d*u+right_x*0.9,y+d*v+right_y*0.9,0x77849d,a*2/3)
-            if k>= -7 && k<=7 {
-                let back=std.f64.abs(d)*0.42-1.0
-                air_ink(mut map,x+d*right_x-u*back,y+d*right_y-v*back,white,a)
-                if k>= -2 && k<=2 {
-                    air_ink(mut map,x+d*right_x-u*6.5,y+d*right_y-v*6.5,white,a)
-                }
-            }
-        }
-        let t=ms%1270
-        let flash=if t<120 || (t>213 && t<300) {208i32} else {0}
-        for side in [-1.0f64,1.0] {
-            let w=6.8*side
-            let back=std.f64.abs(w)*0.42-1.0
-            let col=if side<0.0 {0xff261au32} else {0x18f183}
-            moving_spot(mut map,x+w*right_x-u*back,y+w*right_y-v*back,3,col,(280-light/3)*a/256)
-        }
-        moving_spot(mut map,x+7.5*u,y+7.5*v,4,0xf5fbff,(210+flash-light/2)*a/256)
         if a>=32 && screen.0>=0.0 && screen.0<2560.0 && screen.1>=0.0 && screen.1<1664.0 {
             painted=painted+1
         }
     }
     painted
+}
+
+@derive(Copy,Eq)
+enum PlanePaint { Strip, Reported, Model, Stand }
+
+// About 38 m nose to tail. Match the common divisor in air_axes.
+const APRON_SCALE:f64=2.42*0.3284
+
+fn paint_jet(mut map:[u32],p:Plane,ms:i64,light:i32,x:f64,y:f64,style:PlanePaint) {
+    let a=p.opacity
+    let local=style!=.Strip
+    // All nose and wing directions follow the registered map. Ground
+    // speed does not change the visible length of a taxiing aircraft.
+    let axes=air_axes(p.track)
+    let s=if local {APRON_SCALE} else {air_scale(p)}
+    let u=axes.u*s
+    let v=axes.v*s
+    let right_x=axes.right_x*s
+    let right_y=axes.right_y*s
+    if local && light>0 {
+        let lift=apron_height(p)
+        let shadow=std.f64.max(0.0,1.0-lift/28.0)*light.to_f64()*a.to_f64()/512.0
+        let sx=x-0.9-lift*0.6
+        let sy=y+0.7+lift*1.1
+        if shadow>0.0 {
+            for k in -8i32..9 {
+                let d=k.to_f64()
+                let back=std.f64.abs(d)*0.42-1.0
+                air_ink(mut map,sx+d*u,sy+d*v,0x191526,shadow.to_i32())
+                air_ink(mut map,sx+d*right_x-u*back,sy+d*right_y-v*back,0x191526,shadow.to_i32())
+            }
+        }
+    }
+    let white=twilight(0xf9eee3,0xa4b4d9,light.to_u32())
+    for k in -8i32..9 {
+        let d=k.to_f64()
+        air_ink(mut map,x+d*u,y+d*v,white,a)
+        air_ink(mut map,x+d*u+right_x*0.9,y+d*v+right_y*0.9,0x77849d,a*2/3)
+        if k>= -7 && k<=7 {
+            let back=std.f64.abs(d)*0.42-1.0
+            air_ink(mut map,x+d*right_x-u*back,y+d*right_y-v*back,white,a)
+            if k>= -2 && k<=2 {
+                air_ink(mut map,x+d*right_x-u*6.5,y+d*right_y-v*6.5,white,a)
+            }
+        }
+    }
+    if local {
+        // The tail distinguishes reports from the modeled fleet without
+        // repurposing the red port or green starboard navigation lights.
+        let tint=if style==.Reported {0x24e8ffu32} else {0xffa133}
+        for k in 5i32..9 {
+            let d=k.to_f64()
+            let drop=(8.0-d)*0.52
+            air_ink(mut map,x-d*u,y-d*v-drop,tint,a)
+            air_ink(mut map,x-d*u,y-d*v-drop-0.9,tint,a*3/4)
+        }
+        for side in [-1.0f64,1.0] {
+            let wx=x+side*2.6*right_x+u
+            let wy=y+side*2.6*right_y+v
+            air_ink(mut map,wx,wy,0x455274,a)
+            air_ink(mut map,wx+u,wy+v,white,a)
+        }
+        if style==.Stand || p.speed<0.5 {return}
+    }
+    let t=ms%1270
+    let flash=if t<120 || (t>213 && t<300) {208i32} else {0}
+    for side in [-1.0f64,1.0] {
+        let w=6.8*side
+        let back=std.f64.abs(w)*0.42-1.0
+        let col=if side<0.0 {0xff261au32} else {0x18f183}
+        moving_spot(mut map,x+w*right_x-u*back,y+w*right_y-v*back,3,col,(280-light/3)*a/256)
+    }
+    if local && p.ground && p.speed<40.0 {
+        moving_spot(mut map,x+7.5*u,y+7.5*v,3,0xffecd8,(158-light/3)*a/256)
+        if flash>0 {moving_spot(mut map,x,y-1.0,2,0xff3325,flash*a/256)}
+    } else {
+        moving_spot(mut map,x+7.5*u,y+7.5*v,4,0xf5fbff,(210+flash-light/2)*a/256)
+    }
 }
 
 test "An overhead pass follows the Strip registration and clears expired tracks" {

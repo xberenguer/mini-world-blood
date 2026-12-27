@@ -1,7 +1,10 @@
 namespace projector
 
 @derive(Copy)
-struct MacMenu {requests:MacObject,label:MacObject,view:MacObject}
+struct MacMenu {
+    requests:MacObject,label:MacObject,view:MacObject
+    air:MacObject,bus:MacObject,sky:MacObject,mode:MacObject
+}
 
 // AppKit sends the selected item to an in-memory array. The main loop
 // drains the array in order. No global shortcut or input tap is needed.
@@ -42,6 +45,14 @@ fn mac_items(app:MacObject,menu:MacObject,expanded:bool)->MacMenu needs {Cocoa} 
         mac_action(menu,q,c"Tour the map",13)
         mac_separator(menu)
     }
+    let air=Cocoa.add(menu,mac_text(c"Aircraft · simulation"),0,mac_text(c""))
+    let bus=Cocoa.add(menu,mac_text(c"Deuce · local schedule"),0,mac_text(c""))
+    let sky=Cocoa.add(menu,mac_text(c"Weather · local sun"),0,mac_text(c""))
+    let mode=Cocoa.add(menu,mac_text(c"Use live feeds"),Cocoa.selector(c"addObject:"),mac_text(c""))
+    Cocoa.tag(mode,20)
+    Cocoa.target(mode,q)
+    mac_separator(menu)
+    mac_action(menu,q,c"Flight data by adsb.fi ↗",21)
     let _=Cocoa.add(menu,mac_text(c"Mini World by Marcelo Eduardo Oliveira"),0,mac_text(c""))
     let _=Cocoa.add(menu,mac_text(c"Map data © Google"),0,mac_text(c""))
     if expanded {
@@ -50,7 +61,7 @@ fn mac_items(app:MacObject,menu:MacObject,expanded:bool)->MacMenu needs {Cocoa} 
     mac_separator(menu)
     let quit=Cocoa.add(menu,mac_text(c"Quit Mini World"),Cocoa.selector(c"terminate:"),mac_text(c"q"))
     Cocoa.target(quit,app)
-    MacMenu{requests:q,label:label,view:view}
+    MacMenu{requests:q,label:label,view:view,air:air,bus:bus,sky:sky,mode:mode}
 }
 
 fn mac_label(item:MacObject,message:str) needs {Cocoa} {
@@ -94,13 +105,19 @@ fn mac_camera(choice:i64,elapsed:i64)->Pan {
 }
 
 @derive(Copy)
-struct MacNavigation {choice:i64=10,start_ms:i64=0}
+struct MacNavigation {choice:i64=10,start_ms:i64=0,online:bool=false}
 
-fn mac_commands(mut nav:MacNavigation,mut city:WindowCity,menu:MacMenu,ms:i64) needs {Cocoa} {
+fn mac_commands(mut nav:MacNavigation,mut city:WindowCity,menu:MacMenu,ms:i64) needs {Cocoa,MacFeedNet} {
     let q=menu.requests
     while Cocoa.count(q)>0 {
         let code=Cocoa.number(Cocoa.object(q,0))
         Cocoa.remove(q,0)
+        if code==20 {nav.online=!nav.online}
+        if code==21 {
+            if MacFeedNet.url(MacFeedNet.urls(),mac_text(c"https://adsb.fi/")) is .Some(url) {
+                let _=MacFeedNet.visit(MacFeedNet.shared(MacFeedNet.workspace()),url)
+            }
+        }
         if code>=1 && code<=3 {
             mac_hour(mut city.dial,code,ms)
             city.bus.last=0
@@ -160,7 +177,7 @@ test "The Mac tour rests at each district, returns to center and never zooms" {
 
 // Exercise the same AppKit target/action delivery in a detached menu.
 // A normal --window-check never puts an extra icon in the menu bar.
-fn mac_menu_check(app:MacObject)->bool needs {Cocoa,std.sys.Stdio} {
+fn mac_menu_check(app:MacObject)->bool needs {Cocoa,MacFeedNet,std.sys.Stdio} {
     let menu=Cocoa.new(Cocoa.menu_type())
     defer Cocoa.release(menu)
     let m=mac_items(app,menu,true)
@@ -184,8 +201,14 @@ fn mac_menu_check(app:MacObject)->bool needs {Cocoa,std.sys.Stdio} {
         let p=mac_landmark(if i==9 {11i64} else {i+4})
         if city.pan.x!=p.x || city.pan.y!=p.y {return false}
     }
+    // The detached check toggles the preference only in memory.
+    for on in [true,false] {
+        Cocoa.choose(menu,14)
+        mac_commands(mut nav,mut city,m,50)
+        if nav.online!=on {return false}
+    }
     mac_clock_label(m,vegas_date(1798401600000),0,13)
-    std.sys.Stdio.eprintln("LV menu · earlier, later, live and four camera choices passed")
+    std.sys.Stdio.eprintln("LV menu · earlier, later, live, four camera choices and feed toggle passed")
     true
 }
 

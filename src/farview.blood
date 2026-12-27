@@ -45,11 +45,30 @@ fn clear_overflight(mut view:[u32],clean:[u32],dirty:[u64],mut rows:[u64],pan:Pa
     }
 }
 
+// Include the fine silhouette and its displaced daylight shadow. Groups
+// use viewport coordinates and clip at the four edges before any shift.
+fn mark_apron(mut rows:[u64],mut marks:[u64],x:f64,y:f64) {
+    if x< -16.0 || x>=1296.0 || y< -16.0 || y>=848.0 {return}
+    let left=std.num.max(0,x.to_i32()-16)/20
+    let right=std.num.min(1279,x.to_i32()+16)/20
+    let bits=0u64
+    for g in left..=right {bits=bits|(1u64<<g.to_u64())}
+    let top=std.num.max(0,y.to_i32()-16).to_u64()
+    let end=std.num.min(832,y.to_i32()+17).to_u64()
+    for r in top..end {
+        marks[r]=marks[r]|bits
+        let a=(2*r+1)/7
+        let b=(2*r+2)/7
+        rows[a]=rows[a]|bits
+        rows[b]=rows[b]|bits
+    }
+}
+
 // As with pix and prev, the host retains the same private view buffer
 // with this cache. dirty is in camera space while far is true. All
 // transitions to another mode have aligned=false, forcing a clean world.
 fn far_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p:ProjectionCache,
-        pan:Pan,level:i32,points:[Plane],count:i32,now:i64,daylight:i32)->i32 {
+        pan:Pan,level:i32,points:[Plane],count:i32,now:i64,daylight:i32,flights:FlightPool)->i32 {
     let held=p.far && p.x==pan.x && p.y==pan.y && p.south.level==level
     p.far=true
     p.prepared=false
@@ -61,11 +80,17 @@ fn far_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p:Proj
     } else {
         south_view(mut view,[],[],mut p.south,pan,level)
     }
-    let seen=0i32
-    if count>0 {
-        plane_damage(mut rows,mut marks,points,count,pan.x,pan.y,true)
-        seen=aircraft_in_view(mut view,points,count,now,daylight,pan.x,pan.y)
+    if p.terrain.len()==view.len() {copy_pixels(mut p.terrain,0,view,0,view.len())}
+    let batch=[RampJet{};48]
+    let size=apron_fleet(mut batch,points,count,now,pan.x,pan.y,flights)
+    for j in batch[..size] {
+        mark_apron(mut rows,mut marks,j.x,j.y)
+        if daylight>0 && j.style!=.Strip && !j.p.ground {
+            let lift=apron_height(j.p)
+            if lift<28.0 {mark_apron(mut rows,mut marks,j.x-0.9-lift*0.6,j.y+0.7+lift*1.1)}
+        }
     }
+    let seen=paint_apron(mut view,batch[..size],now,daylight,flights.stamp>0)
     if held {
         let changed=0u64
         for i in 0u64..238 {changed=changed|rows[i]}
@@ -92,5 +117,6 @@ fn far_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p:Proj
         let _=project_cached(mut pix,view,mut prev,mut tiles,mut p,pan.x,pan.y)
     }
     p.dirty=marks
+    for j in batch[..size] {airframe_detail(mut pix,mut prev,mut tiles,j,daylight)}
     seen
 }

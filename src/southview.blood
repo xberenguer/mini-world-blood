@@ -22,15 +22,23 @@ fn map_step(value:i32,step:i32,lo:i32,hi:i32)->i32 {
 fn south_crop(mut map:South,left:i32,top:i32,level:i32) {
     let key=(top*MAP_W+left-MAP_LEFT).to_u64()
     if map.level==level && map.origin==key {return}
-    let light=sky_bands(level)
     for y in 0u64..833 {
         let row=std.num.min(y+top.to_u64(),(MAP_H-1).to_u64())
         let first=if row<832 {std.num.clamp(1380-left,0,1281).to_u64()} else {0u64}
         let start=row*MAP_W.to_u64()+(left-MAP_LEFT).to_u64()
-        for x in first..1281 {
-            let k=std.num.min(start+x,(row+1)*MAP_W.to_u64()-1)
-            map.current[1281*y+x]=sun_pixel(map.light[k],map.dark[k],light)
+        let limit=std.num.min(1281u64,(row+1)*MAP_W.to_u64()-start)
+        if first<limit {
+            let at=y*1281+first
+            let src=start+first
+            let count=limit-first
+            if level==0 || level==65536 {
+                if level==0 {copy_pixels(mut map.current,at,map.dark,src,count)}
+                else {copy_pixels(mut map.current,at,map.light,src,count)}
+            } else {
+                expose_sky(mut map.current[at..at+count],map.light[src..src+count],map.dark[src..src+count],level)
+            }
         }
+        if limit<1281 {map.current[y*1281+1280]=map.current[y*1281+1279]}
     }
     map.origin=key
     map.level=level
@@ -51,24 +59,33 @@ fn south_view(mut view:[u32],image:[u32],wings:[u32],mut map:South,pan:Pan,level
         let row=y+top.to_u64()
         let dest=1281*y
         let src=row*1280+std.num.max(left,0).to_u64()
-        for x in 0u64..west {map.current[dest+x]=wings[row*199+99-west+x]}
-        for x in west..centre {map.current[dest+x]=image[src+x-west]}
+        copy_pixels(mut map.current,dest,wings,row*199+99-west,west)
+        copy_pixels(mut map.current,dest+west,image,src,centre-west)
         let offset=row*199+99+std.num.max(left-1280,0).to_u64()
-        for x in centre..east {map.current[dest+x]=wings[offset+x-centre]}
+        copy_pixels(mut map.current,dest+centre,wings,offset,east-centre)
     }
+    sample_south(mut view,map.current,dx%2!=0,dy%2!=0)
+}
+
+// Horizontal before vertical, including the rounding of both horizontal
+// neighbours. Validate the two spans once for all three half-sample cases.
+fn sample_south(mut view:[u32],crop:[u32],across:bool,down:bool) {
+    if view.len()<1280*832 || crop.len()<CROP_SIZE {return}
+    let step=if across {1u64} else {1281}
     for y in 0u64..832 {
         let line=1281*y
         let row=1280*y
-        for x in 0u64..1280 {
-            let k=line+x
-            let a=map.current[k]
-            if dx%2!=0 {a=twilight(a,map.current[k+1],128)}
-            if dy%2!=0 {
-                let b=map.current[k+1281]
-                if dx%2!=0 {b=twilight(b,map.current[k+1282],128)}
-                a=twilight(a,b,128)
+        if across && down {
+            for x in 0u64..1280 {
+                let i=line+x
+                let a=camera_half(crop[i],crop[i+1])
+                let b=camera_half(crop[i+1281],crop[i+1282])
+                view[row+x]=camera_half(a,b)
             }
-            view[row+x]=a
+        } else if across || down {
+            for x in 0u64..1280 {view[row+x]=camera_half(crop[line+x],crop[line+x+step])}
+        } else {
+            let _=std.slice.copy_from(mut view[row..row+1280],crop[line..line+1280])
         }
     }
 }

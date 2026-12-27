@@ -14,7 +14,11 @@ The importer verifies the archive and the generated `deuce.json` against known h
 
 ## Live inputs
 
-On Linux, `--city-weather` can fetch [NOAA airport weather](https://aviationweather.gov/data/api/) for KLAS, [RTC trip updates](https://hub-rtcsnv.opendata.arcgis.com/pages/gtfs) and aircraft near Las Vegas from [adsb.fi](https://adsb.fi/). Flight data is for personal, noncommercial use under [adsb.fi’s terms](https://github.com/adsbfi/opendata#terms). Bus locations between stops are estimates. Shifted time omits current observations.
+On macOS and Linux, `--city-weather` can fetch [NOAA airport weather](https://aviationweather.gov/data/api/) for KLAS, [RTC trip updates](https://hub-rtcsnv.opendata.arcgis.com/pages/gtfs) and aircraft near Las Vegas from [adsb.fi](https://adsb.fi/). Flight data is for personal, noncommercial use under [adsb.fi’s terms](https://github.com/adsbfi/opendata#terms). Bus locations between stops are estimates. Shifted time omits current observations. [Airport movements](docs/AIRPORT.md) use an 11-second buffer. Reports can be late, partial or absent.
+
+On macOS, `--desktop-live` starts a live tour. `--city`, `--desktop` and `--desktop-tour` start offline. Use **LV** in desktop mode to switch sources. Requests use fixed Las Vegas locations. The [Mac transport notes](docs/OBSERVATIONS.md) describe limits, storage and source credits. The platform hosts handle HTTPS. Shared Blood code parses and renders the observations.
+
+Run `./projector --data-check` once with an internet connection and a current timetable to check the three inputs without a display. Stop other live copies first to avoid duplicate requests. Compare aggregate freshness and matching trip counts. A zero in-view count can be accurate between flights or buses.
 
 ## Local simulation
 

@@ -1,6 +1,6 @@
 # Renderer and host
 
-The simulation, lighting, clock, input and ASCII drawing are written in Blood. Linux uses Wayland and GTK. Apple silicon uses AppKit and Core Animation. Both hosts share the same rendering and control code. The macOS window runs offline without changing desktop settings.
+The simulation, lighting, clock, input and ASCII drawing are written in Blood. Linux uses Wayland and GTK. Apple silicon uses AppKit and Core Animation. Both hosts share the same rendering and control code. The macOS window defaults to offline mode. Feed transport and native event delivery live in the platform hosts.
 
 ## Frame path
 
@@ -13,7 +13,7 @@ The simulation, lighting, clock, input and ASCII drawing are written in Blood. L
 
 The [City 1 artwork](https://themini.world/wallpapers/#las_vegas) fits a 1479 × 832 rectangle. The center view starts at sample (99, 0) and spans 1280 × 832 samples. One sample equals two screen pixels on each axis. The 200-pixel input border allows horizontal motion from −198 to +200 pixels. The source supplies no vertical travel. Aircraft can cross the original view. The airport is on the [optional southern map](MAP.md).
 
-`fullcoverage.blood` handles fixed-scale registration, clamping and sampling in two dimensions. Its larger tests use synthetic inputs. The optional extension in `southview.blood` fills only the samples outside City 1. Aircraft and the map share `strip_xy`. Ground coordinates, the aircraft silhouette and occlusion masks use source samples. Input and saved offsets use display pixels. Traffic and guests still use the original Strip routes. The airport map shows actual runway geometry with illustrative illumination. Ground vehicles and aircraft at the gates are outside the current simulation.
+`fullcoverage.blood` handles fixed-scale registration, clamping and sampling in two dimensions. Its larger tests use synthetic inputs. The optional extension in `southview.blood` fills only the samples outside City 1. Aircraft and the map share `strip_xy`. Ground coordinates, the aircraft silhouette and occlusion masks use source samples. Input and saved offsets use display pixels. Traffic and guests still use the original Strip routes. The [airport](docs/AIRPORT.md) uses the same projection for its simulated gate turns and reported tracks. At x ≥ 2760 with the new map present, the frame no longer needs any City 1 samples. The renderer can skip its exposure and foreground pass while still advancing room history and transit.
 
 On Linux, a version 1 history stores an optional `map_pan` plus a compatible central fallback. Missing map data preserves that position until the next deliberate move. A release predating the extension can read the fallback and may drop the extended coordinates on its next save.
 
@@ -25,18 +25,18 @@ On Linux, a version 1 history stores an optional `map_pan` plus a compatible cen
 
 [macwindow.blood](src/macwindow.blood) runs the macOS event loop. [macinput.blood](src/macinput.blood) converts local arrows, live reset and mouse gestures into shared commands. Focus loss ends a hold. The host generates its own repeat cadence so the system keyboard delay does not affect scrolling. Use `--window-check` on macOS to check resizing and presentation. Run it on both standard and Retina displays when possible.
 
-[windowcity.blood](src/windowcity.blood) provides a persistent, offline window renderer. No desktop or network call is required. Create one `window_city()` for a given set of prepared images. Replace it when loading a different map. [offline_motion](tools/offline.blood.in) exercises a complete input and drawing loop.
+[windowcity.blood](src/windowcity.blood) provides a persistent window renderer with an offline entry point. No desktop or network call is required. Create one `window_city()` for a given set of prepared images. Replace it when loading a different map. [offline_motion](tools/offline.blood.in) exercises a complete input and drawing loop.
 
 1. Prepare `day` and `night` as 1280 × 832 BGRx buffers. For the full Strip, supply the packed `md` and `mn` margins of the same dimensions. Compute `registered_night` once. A center-only host can use `strip_lighting` and two empty margin slices. Keep these images immutable.
 2. Each refresh, collect ordered local key codes and pointer messages. Pass empty arrays when idle. Keep the window responsive during holds. Supply Unix epoch milliseconds for `real` and monotonic milliseconds for `ms`. The Blood code handles Las Vegas time, seasonal changes, motion, camera easing and lost releases. Plain `empty_rtc()` works without a timetable.
 3. Call `window_frame(mut city,day,night,md,mn,rtc,real,ms,keys,pointer)`. A false result means a buffer size is invalid. On success, read `city.pixels`. A nonzero `city.damage` indicates a refresh. Repaint the last frame on a resize, even if the city has not changed.
-4. Present 2560 × 1664 opaque BGRx pixels with a 10,240-byte row stride. Ignore the fourth byte. Copy pixels before asynchronous presentation. Retain the city between frames, including across resizes. The window renderer keeps state in memory. Saved history, live feeds and platform callbacks still need a native host.
+4. Present 2560 × 1664 opaque BGRx pixels with a 10,240-byte row stride. Ignore the fourth byte. Copy pixels before asynchronous presentation. Retain the city between frames, including across resizes. The window renderer keeps state in memory. For live data, split the frame into `window_start` and `window_observations` with a nonblocking host poll in between. The same `current_clock` gate controls all sources. [Mac transport and storage](docs/OBSERVATIONS.md) are separate from shared simulation state.
 
 Use [windowfit.blood](src/windowfit.blood) for display and input. Convert AppKit points to backing pixels relative to the top left, including the vertical axis. Draw inside `fitted_canvas(width,height)`. Map a press using `canvas_press(fit,x,y)` and skip invalid points in the bars. Save that fit for the entire gesture. Feed `message(1,x,y)` for the mapped press. Convert cumulative displacements using `canvas_drag(fit,dx,dy)`, then send `message(2,x,y)` during the drag and `message(3,x,y)` on release. Send zero displacement for a simple click. The middle passes through and camera motion stops at the source bounds.
 
 ## Offline verification
 
-Run `python3 tools/vegas_check.py` from the checkout with Blood 0.0.22. The helper assembles a temporary package without either native window host or network bindings. It fails if a source boundary moves. [The Blood entry point](tools/offline.blood.in) runs the same fixed-time proofs as the Linux host with an empty timetable, a central view and registered side lighting. Python prepares the test data and compares the PPM hashes. The same command exercises 56 animated frames with a pan, rewind, release and live reset. The tests do not open a window or use saved history. The portable package currently includes 321 tests.
+Run `python3 tools/vegas_check.py` from the checkout with Blood 0.0.22. The helper assembles a temporary package without either native window host or network bindings. It fails if a source boundary moves. [The Blood entry point](tools/offline.blood.in) runs the same fixed-time proofs as the Linux host with an empty timetable, a central view and registered side lighting. Python prepares the test data and compares the PPM hashes. The same command exercises 56 animated frames with a pan, rewind, release and live reset. The tests do not open a window or use saved history. See [the development log](PROGRESS.md) for measured counts on specific revisions.
 
 To check the original illustration as well, prepare `strip.png` and `margins.png` using the [build instructions](README.md). With ImageMagick, join the two margins and center in this order.
 
@@ -51,6 +51,6 @@ The input is 3,691,584 bytes of row-major RGB8. Keep that file private. The hash
 
 ## Linux verification
 
-The Linux reference passed 330 tests with Blood 0.0.22. Run the tests from a clean checkout and follow [the data notes](DATA.md) for optional inputs. Keep local media, timetables, credentials and saved history outside version control. A fresh checkout has no live state.
+Run the Blood 0.0.22 tests from a clean checkout and follow [the data notes](DATA.md) for optional inputs. Keep local media, timetables, credentials and saved history outside version control. A fresh checkout has no live state.
 
 Use `--motion-check` to compare nine locations across eighteen boundaries, including midnight and the two-minute loop. Use `--pan-check` for camera movement, `--sweep-check` for exposure transitions and `--city-check` for steady animation. Pan and sweep require valid registered margins. Compare fixed proofs only with identical map, margins and timetable inputs. Measure presentation separately from frame generation. Verify direction changes, live reset during a hold, lost release, frame pacing, resize, application restart and exclusive ownership of saved state.

@@ -1,0 +1,29 @@
+# Live observations on macOS
+
+The [Mac reader](../src/macfeed.blood) polls three fixed HTTPS endpoints in live mode. Start a window with `--city-weather` or a click-through tour with `--desktop-live`. The **LV** menu reports source age or availability. You can switch to offline mode and quit from this menu. It uses the same [airport weather](../src/weather.blood), [trip update](../src/rtfeed.blood) and [aircraft](../src/flights.blood) parsers as Linux. All scheduling, filtering and animation logic is Blood. Foundation handles HTTPS with its default certificate checks.
+
+| Source | Next request after success | Maximum body | Display |
+| --- | ---: | ---: | --- |
+| [adsb.fi](https://adsb.fi/) within 8 nautical miles of a fixed Las Vegas point | 5 s | 262,143 bytes | Interpolated tracks trail the clock by 11 s. Gaps fade and a packet older than 12.6 s cannot draw a track. |
+| [RTC Southern Nevada](https://www.rtcsnv.com/ways-to-travel/transit-services/for-developers/) GTFS Realtime trip updates | 35 s | 1,048,575 bytes | Positions between stops are estimates. Feed and trip timestamps must each be fresh within 90 s. |
+| [NOAA Aviation Weather Center](https://aviationweather.gov/data/api/) KLAS METAR | 30 min | 16,383 bytes | Airport wind, cloud cover, rain and thunder expire after 90 min. |
+
+The [adsb.fi terms](https://github.com/adsbfi/opendata#terms) allow personal, noncommercial use and require attribution. RTC needs the matching local [Deuce timetable](../DATA.md#transit) to place buses. A fresh RTC header can have zero matching trips.
+
+## Data handling
+
+Each session uses an [ephemeral configuration](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/ephemeral) with the URL cache, cookie storage and credential storage disabled. Requests use fixed Las Vegas coordinates and an application user agent. The services see the requesting IP address. The project saves no response files, aircraft identifiers or credentials.
+
+One request per source can run at a time. Foundation delivers chunks on the main queue while network I/O proceeds asynchronously. The delegate checks the final URL and HTTP status, bounds the accumulated bytes even without a declared content length and discards incomplete responses. Foundation may follow a redirect. A changed final URL cannot publish a sample.
+
+Request inactivity is limited to 7.5 seconds and total transfer time to 9 seconds. The next frame discards tasks reaching 10 seconds or affected by a backward clock jump. Client errors, including HTTP 429, impose a 30-minute cooldown. Other transport failures wait two minutes. Unusable aircraft samples from successful HTTP responses wait 20 seconds. A missed poll never triggers a catch-up burst.
+
+## Verification
+
+Run `blood test --release -k 'Mac feed'` offline. The [tests](../src/macfeedtests.blood) use synthetic data and suspended tasks. They check session privacy, restart, body limits, transport errors, backoff, clock changes and expiry. Foundation tests run only on macOS.
+
+The `mac_data_check` handler for `--data-check` runs for about 17 seconds without opening a window or loading artwork. It uses the same session and polling code as the renderer. Success requires two advancing aircraft packets, current aircraft coverage, a fresh RTC header and a valid recent KLAS observation. It reports aggregate counts. A successful probe can have zero visible aircraft or buses.
+
+On Apple silicon with Blood 0.0.22 the eight transport tests passed in both development and release builds. A headless check correctly returned failure when only RTC and KLAS had current reports. After a two-minute cooldown the next check received four aircraft packets, ten matching RTC trip updates and fresh KLAS weather. These are sample counts. Availability varies.
+
+The [host loop](../src/macwindow.blood) calls `mac_feed_tick` using real UTC milliseconds and closes the session when leaving live mode. During a clock preview, the renderer omits current observations. Covered windows pause polling. A useful follow-up is to measure frame times during refresh and after sleep with real map rendering enabled.

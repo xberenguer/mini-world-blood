@@ -12,7 +12,7 @@ Hotel guests now share a walking pace and leave space for each other on bends. T
 
 Late aircraft observations no longer pull a fading flight forward. A short delay can be absorbed while the lamp is fully lit. Longer gaps finish the previous fade and require two fresh positions. The airport view reuses unchanged ground and restores the last aircraft marks before projecting new ones. On the original Strip, a row mask tracks the figures and fountain spray that need erasing.
 
-The combined code passed 327 Linux tests and 318 portable tests. Four fixed images and two 56-frame window runs passed with the updated walker positions. The Apple silicon host compiled to ARM64 objects. A native window check is still due for this revision.
+The combined code passed 327 Linux tests and 318 portable tests. Four fixed images and two 56-frame window runs passed with the updated walker positions. The Apple silicon host compiled to ARM64 objects. The airport integration below includes these changes on both hosts.
 
 ### North Strip pedestrians
 
@@ -22,7 +22,7 @@ The new paths passed 315 Linux tests and 307 portable tests. The shared and Linu
 
 ### Integration checks
 
-The combined window and map passed 313 Linux tests and 305 portable tests. The original center proofs held with the same artwork, prepared margins and timetable. Native macOS testing of this combined revision is still open. The Apple silicon entry compiled into ARM64 objects on Linux.
+The combined window and map passed 313 Linux tests and 305 portable tests. The original center proofs held with the same artwork, prepared margins and timetable. This early integration run exercised Linux and cross-compiled the Apple silicon entry. Native checks followed after the sky changes.
 
 The headless Wayland check reached the far corner (+4154, +1408), restored the airport (+3438, +986), recovered a backup and retained the position across a missing map. The offline map check compared all samples in 24 views. The airport ground reference and aircraft now share one projection.
 
@@ -35,7 +35,7 @@ The headless Wayland check reached the far corner (+4154, +1408), restored the a
 
 ### Parallel renderer comparison
 
-The combined build passed 318 Linux tests and 309 portable tests. The new map colors change all four southern sunset views while preserving the eight noon and night views byte for byte. The extended camera recovered its position after a restart and a missing map. The AppKit build still needs a native check after integration.
+The combined build passed 318 Linux tests and 309 portable tests. The new map colors change all four southern sunset views while preserving the eight noon and night views byte for byte. The extended camera recovered its position after a restart and a missing map. The merged e40bd2a revision subsequently passed all 318 native macOS tests. The matching Linux run, two 96-update window checks at four backing sizes and both fixed center images passed.
 
 The [second map revision](https://github.com/xberenguer/mini-world-blood/commit/6144988f3167356f7504887561fda39074493783) passed 303 native tests on each platform and 296 shared tests. Its macOS checks exercised resizing and the detached menu. The subsequent integration keeps its three-channel twilight on both sides of each join. An independent per-channel calculation now checks all sampled pixels at sunset. The return-trip test checks every output pixel after moving the camera, scrolling and returning to live time.
 
@@ -47,11 +47,27 @@ The [parallel build](https://github.com/xberenguer/mini-world-blood/commit/24056
 
 Headless Sway accepted a corner click, drag, clock hold, release and live reset. A temporary private history rejected a second writer and restored the camera at (+2560, +1408) on restart. No personal history was read or saved.
 
+### Airport, observations and tour timing
+
+[Airport operations](docs/AIRPORT.md) covers four simulated 26R gate turns and current surface reports. The same track can land, slow down, park and leave. [Mac data](docs/OBSERVATIONS.md) uses the shared aircraft, weather and trip logic. Live airport views label [adsb.fi](https://adsb.fi/) observations with cyan tails. Simulated planes use amber. Current reports disappear in preview.
+
+The combined `6d36a0d` build includes the walking parties and airport updates from `28ba5df`. It passed 355 Apple silicon and 351 ARM64 Linux release tests. Four native Foundation tests apply only to macOS. The portable run passed 338 tests, both 56-frame sequences and all four reference hashes. Independent map preparation, twelve district proofs, the gate-turn proof and both center proofs matched byte for byte. Sample comparisons covered 24 terrain views. A separate paired sampler replay matched 7,280 frames including glyph keys, damage and output pixels.
+
+Each of two AppKit runs animated 96 updates at four sizes including menu controls and feed selection. Physical backing was 1×. The camera check covered 480 positions and all 180 city frames changed. The motion test found zero outliers. Virtual Sway passed click, drag, hold, release, live reset, exclusive writing and restart at (+2560, +1408) with a disposable history. [Timing results](docs/PERFORMANCE.md) include rendering and upload costs. Both AppKit runs showed two long submission gaps.
+
+The opt-in network checks during integration received four aircraft packets each, 22 regional tracks on macOS and 23 on Linux, eight matching RTC trips and KLAS weather. A separate 24-second Mac window check showed up to 15 reported aircraft in view, zero in preview and a return to current reports on reset. These counts depend on coverage. No reports or locations were saved in Git.
+
 ### Next checks
 
-1. Run the merged menu and window tests on macOS, including a physical 2× display. Record display cadence separately from renderer and upload costs.
-2. [Airport operations](https://github.com/xberenguer/mini-world-blood/issues/3) need continuous aircraft identity through landing and taxi, with test cases for missing and stale reports.
-3. [Venue crowds](https://github.com/xberenguer/mini-world-blood/issues/5) need a verified event time, an arrival route, parking, a departure queue and quiet-day and midnight checks.
-4. [Performance](https://github.com/xberenguer/mini-world-blood/issues/6) needs matched frames for the center, pan limits, traffic, twilight and fountains. Measure projection, scene and presentation costs independently and compare pixels and state.
+1. Verify physical 2× backing on a suitable screen. Measure steady macOS uploads and actual display gaps for [performance](https://github.com/xberenguer/mini-world-blood/issues/6). Continue testing Linux presentation separately.
+2. [Venue crowds](https://github.com/xberenguer/mini-world-blood/issues/5) need dated events, shared parking and walking routes, midnight departures and quiet days. Connect these to measured road demand in the south.
+3. Check the [Caesars and Flamingo facades](https://github.com/xberenguer/mini-world-blood/issues/4) at all exposures against dated references. Audit masks around roads and foreground objects.
+4. Add published runway markings and work-zone dates. Distinguish dated arrangements from simulated incidents. Test expiry, rewind and restart.
 
 Keep the source art, map extracts, generated caches, local feeds, history, credentials and test captures outside Git. Record reproducible checks and public sources here or in the linked notes.
+
+### Shared airport integration
+
+The airport and the macOS observation work now share the latest terrain join, guest and clock changes. Linux initializes the flight mode before the first frame. A live startup waits for reports, including when the network is unavailable. Time previews start with the offline model.
+
+The integrated build passed 354 Linux and 341 portable tests. Both fixed artwork frames and both synthetic frames retained their approved hashes. The 960 timed tour frames and eight clean redraws passed. On Linux ARM64, the airport view averaged 384 µs of CPU drawing per frame at noon and 626 µs near sunset. Moving between neighborhoods averaged 3,838 µs. Display composition and the network are outside those timings. The Darwin cross-build produced 70 ARM64 objects. Native window checks remain separate.
