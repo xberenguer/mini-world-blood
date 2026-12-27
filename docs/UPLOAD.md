@@ -4,7 +4,7 @@ The Mac host presents the shared 512 × 238 glyph grid as one 2560 × 1664 image
 
 ## Repeatable checks
 
-Build a release and run these commands from a local directory containing the prepared plates. Each command opens and closes its own normal window. The sustained checks leave the window at its first size and run offline with an empty bus timetable.
+Build a release and run these commands from a local directory containing the prepared plates. Each opens and closes its own resizable window. The sustained checks leave the window at its first size and run offline with an empty bus timetable.
 
 | Command | Scene | Measured submissions |
 | --- | --- | ---: |
@@ -13,11 +13,23 @@ Build a release and run these commands from a local directory containing the pre
 | `./projector --steady-window` | Same central scene using the surface pool | 600 at 60 Hz |
 | `./projector --steady-trip` | Tropicana, eight seconds of travel, then KLAS | 600 at 30 Hz |
 
-The sustained runs skip 30 warm-up submissions. The first measured simulation step is noon in Las Vegas on December 27, 2026. Trip mode needs the prepared southern map. Moving or resizing the window in a way that changes its backing dimensions or scale invalidates the sustained check. Run each mode separately with the window visible.
+The sustained runs skip 30 warm-up submissions. The first measured simulation step is noon in Las Vegas on December 27, 2026. Trip mode needs the prepared southern map. Moving or resizing the window in a way that changes its backing dimensions or scale invalidates the sustained check. Run each sustained mode separately with its window visible.
 
 Process CPU includes the host loop and excludes WindowServer. Upload includes packing, the transaction and the flush. A gap means consecutive completed submissions took over 1.5 nominal periods. Core Animation can still hold an image after submission. These timings cannot establish physical scanout times.
 
+### Resizable window startup
+
+`--city` and `--city-weather` retain their ordinary foreground windows. The scripted `--window-check` uses an accessory window behind normal windows. It ignores clicks, disables restoration for that window and fails if it gains focus. All three modes use the same first-image and resize path.
+
+With registered margins, one [Blood task](../src/macstartup.blood) reads the local map while the main thread starts AppKit. Two immediate event polls can take tens of milliseconds even with no events. The main thread can do this work during an active read. It stops after two peeks, when a queued event appears or when the worker finishes. Peeking leaves input queued. The first draw uses the joined result, including the usual fallback for missing or invalid data. Desktop and sustained runs keep sequential startup.
+
+In four fresh processes per path on a shared Apple silicon Mac, median time through the first raster fell from 434 to 339 ms. The map and AppKit portion fell from 284 to 186 ms. Median peak memory footprint went from 358.5 to 359.2 MiB. One pair reversed by 2.6 ms amid variation in plate decoding time. The comparison alternated order, reused the same local files, left the system file cache alone and kept both paths offscreen.
+
+All 666 paired frames matched across full, south-only, unreadable, corrupt and missing maps and a run without margins. With a single worker and with the inline task provider, another 186 frames per run matched on the full map. A simulated AppKit refusal still joined the worker. Separate releases before and after the change produced 55 byte-identical proof images. Run `blood test --release --guard -k 'Window preflight' -k 'Window check is nonactivating' -k 'An unavailable extension'` to check the launch conditions and fallback.
+
 ### Reading the window check
+
+The startup line measures from command dispatch through the call ordering the window. It includes the time before the loop and reports the number and cost of launch peeks. The 96 intervals still begin at the loop timer. They have no warm-up exclusions.
 
 `--window-check` buffers one row per submission and writes all 96 rows to stderr after measuring the run. Each `Window frame` row starts with its frame number and elapsed interval in microseconds. Row 1 starts at the loop timer and ends with the first submission. Only intervals from row 2 onward count toward the worst gap. Row 2 includes the initial window show. Rows 25, 49 and 73 include the three scripted resize calls, which follow submissions 24, 48 and 72.
 
@@ -32,7 +44,9 @@ Process CPU includes the host loop and excludes WindowServer. Upload includes pa
 
 The final two columns count transferred KiB and fallback copies in that interval. Each duration is rounded down independently to whole microseconds. The summary excludes the test's pixel comparison from both draw and upload. Check the rows around a long gap before attributing it to resizing. The timing table runs only in this diagnostic mode.
 
-Two 1× window checks on a shared Apple silicon Mac both detected animation and all four backing sizes. Both used one scanline per copy during complete uploads. Times below are wall milliseconds.
+On `8d04c56` a 1× check reported 1.296 s through ordering, including 23.36 ms in two launch peeks. The first submission took 37.48 ms. All 96 submissions completed with four backing sizes, RGB animation and no fallback copies. The first resize call took 2.38 ms within a 16.20 ms interval. Frame 2 was the longest gap at 20.70 ms. An earlier instrumented run had one 25.53 ms gap. These accessory checks exclude foreground activation and interactive dragging. Repeat those separately in a regular window.
+
+Two earlier 1× foreground checks on a shared Apple silicon Mac both detected animation and all four backing sizes. Both used one scanline per copy during complete uploads. Times below are wall milliseconds.
 
 | Frame | Interval, run 1 | Interval, run 2 | Selected operation | Run 1 | Run 2 |
 | ---: | ---: | ---: | --- | ---: | ---: |
