@@ -1,0 +1,73 @@
+namespace projector
+
+// Epoch-anchored shuttles on four independent tracks. Historical
+// headways from ACRP Report 37. See docs/APM.md for assumptions.
+@derive(Copy,Eq)
+struct ApmTrain {
+    centre:i32=0,outbound:bool=true,parked:bool=false
+}
+
+fn apm_interval(line:i32)->i32 {if line<2 {78000} else {150000}}
+fn apm_travel(line:i32)->i32 {if line<2 {46000} else {90000}}
+
+// The centre of the train starts and ends inside a station, behind
+// the portal. Distances include the much longer hidden leg to D.
+fn apm_position(line:i32,outbound:bool,age:i32)->i32 {
+    let from=if line<2 {-49i32} else {-52}
+    let to=[372i32,371,995,1005][line.to_u64()]
+    let length=apm_travel(line)
+    let t=if outbound {age} else {length-age}
+    let part=beam_leg(t,length,if line<2 {13000} else {17000})
+    64*from+std.f64.round(part*(64*(to-from)).to_f64()).to_i32()
+}
+
+// Planned December 2026 service pauses. Test both legs against the
+// posted window and hold at T1 if the round trip cannot finish.
+fn apm_closure(t:VegasTime,seconds:i32)->bool {
+    if t.year!=2026 || t.month!=12 {return false}
+    let start=t.hour*3600+t.minute*60+t.second
+    if t.day==2 || t.day==3 {return start<9000 && start+seconds>7200}
+    (t.day>=6 && t.day<=22 && start+seconds>84600) ||
+        (t.day>=7 && t.day<=23 && start<14400)
+}
+
+fn apm_trip(line:i32,ms:i64)->ApmTrain {
+    let wait=apm_interval(line)
+    let cycle=2*wait
+    let stagger=if line%2==0 {0i32} else {wait}
+    let elapsed=((ms%cycle.to_i64()).to_i32()+2*cycle-stagger)%cycle
+    let outbound=elapsed<wait
+    // Simulate reduced overnight service on the second track. Decide
+    // once at the T1 departure for a complete round trip, including
+    // both dwell periods and either Pacific clock change.
+    let start=vegas_date(std.num.max(0i64,ms)-elapsed.to_i64())
+    if (stagger!=0 && start.hour*60+start.minute<270) ||
+        apm_closure(start,(wait+apm_travel(line))/1000) {
+        return ApmTrain{centre:apm_position(line,true,0),parked:true}
+    }
+    ApmTrain{centre:apm_position(line,outbound,elapsed%wait),outbound:outbound}
+}
+
+// 12.8 m bodies with about 0.6 m between cars. A column covers
+// roughly 1.4 m. Feather both ends as they pass through the pixel.
+const APM_BODY:i32=819
+const APM_PITCH:i32=858
+@derive(Copy)
+struct ApmSlice {
+    along:i32=0,amount:u32=0,head:bool=false,tail:bool=false
+}
+
+fn apm_slice(line:i32,train:ApmTrain,s:i32)->ApmSlice {
+    let cars=if line<2 {2i32} else {3}
+    let full=APM_BODY+(cars-1)*APM_PITCH
+    let d=s-train.centre+full/2
+    if train.parked || d<= -46 || d>=full+46 {return ApmSlice{}}
+    let i=std.num.clamp((d+19)/APM_PITCH,0,cars-1)
+    let at=d-i*APM_PITCH
+    let edge=std.num.min(at,APM_BODY-at)
+    let opacity=std.num.clamp((edge+46)*256/92,0,256)
+    let front=if train.outbound {APM_BODY-at} else {at}
+    let first=if train.outbound {cars-1} else {0}
+    ApmSlice{along:at,amount:opacity.to_u32(),head:i==first && front<138,
+        tail:i==cars-1-first && front>APM_BODY-138}
+}
