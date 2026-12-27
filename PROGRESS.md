@@ -114,6 +114,12 @@ Late aircraft observations no longer pull a fading flight forward. A short delay
 
 The combined code passed 327 Linux tests and 318 portable tests. Four fixed images and two 56-frame window runs passed with the updated walker positions. The Apple silicon host compiled to ARM64 objects. The airport integration below includes these changes on both hosts.
 
+### Main Street, Fourth Street and Casino Center
+
+[Downtown drivers](docs/NORTHROADS.md) follow eight streams with 61 directional signals. Three Nevada DOT stations shape the hourly demand. The selected clock diverts traffic around Fremont on New Year’s Eve and holds remaining traffic for the Plaza. The exact turns, signals and extra hold are estimates. Rebuild `north.bin` in a separate directory to add street coverage. The old map still loads with its original traffic.
+
+On `24141f5`, 635 macOS, 632 ARM64 Linux and 614 portable tests passed. Both caches and 37 images matched. All 117 northern redraws passed. A full simulated week produced 214,185 crossings, within 15 of the three scaled daily counts over seven days. The same counts set demand. The figure tests the implementation, and is not an independent traffic forecast. Next, check the effect of real side-street turns and new counts on queue lengths around the canopy.
+
 ### North Strip and Downtown
 
 The [optional extension](docs/NORTH.md) adds 8,208,384 source samples. Both hosts can pan from KLAS through the original Strip to the STRAT and Downtown. The older southern map keeps its original file format. The baker recognizes mapped roof and wall colors. A further 500 satellite radiance samples guide the night exposure. [Forty routes](docs/NORTHWALK.md) bring visitors to sidewalks, crossings, photo stops, Container Park and the hourly Fremont shows.
