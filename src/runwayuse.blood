@@ -9,31 +9,59 @@ fn north_share(month:i32)->i32 {
     [76i32,55,44,17,13,2,0,0,15,51,84,84][month.to_u64()-1]
 }
 
+// vegas_sky maps a solar altitude of −6 degrees to this level.
+const KLAS_CIVIL_LIGHT:i32=6816
+
 @derive(Copy)
 struct DeparturePlan {north:bool=false,delay:i32=0,booked:bool=false}
 
-fn departure_plan(slot:i32,start:i64)->DeparturePlan {
-    // Use a single pattern for each six-hour local period. Space the
-    // four samples of a day evenly and rotate the set between days.
-    // The extra taxi time never crosses a period boundary. Even for
-    // the longest route the nominal :55:59 becomes :58:17.
-    let stamp=start+KLAS_LIFTOFF.to_i64()*1000
-    let t=vegas_date(stamp)
+// Northbound departures and arrivals (%), in calendar order. The same
+// four reports split large carriers by daylight and civil night, p. 10
+// in Q4 2025 and p. 11 in Q1–Q3 2026. Keep the separately rounded
+// monthly figures above and below for independent checks.
+priv fn period_shares(month:i32,night:bool)->(i32,i32) {
+    if month<1 || month>12 {return (0,0)}
+    let i=month.to_u64()-1
+    if night {
+        return [(74i32,31i32),(49,22),(36,18),(25,11),(14,9),(4,3),
+            (3,3),(1,1),(10,5),(30,14),(74,29),(79,30)][i]
+    }
+    [(76i32,33i32),(56,26),(46,23),(15,11),(12,10),(1,2),
+        (0,0),(0,1),(16,6),(56,21),(86,32),(85,32)][i]
+}
+
+// Civil dawn, noon, civil dusk and midnight partition the local day.
+// With n days there are 2n daylight periods and 2n night periods.
+// Step 23 is coprime to each n (28–31). Opposite half-days therefore
+// visit every rank once in each group. Stagger the night by n/2 ranks.
+// The midpoint comparison rounds to a whole number of periods.
+priv fn north_pattern(stamp:i64,t:VegasTime)->bool {
+    let night=t.sunlight<KLAS_CIVIL_LIGHT
+    let share=period_shares(t.month,night).0
+    if share<=0 {return false}
+    let feb=vegas_january(t.year+1)-vegas_january(t.year)-337
+    let n=[31i32,feb,31,30,31,30,31,31,30,31,30,31][t.month.to_u64()-1].to_i64()
     let day=(stamp+t.offset.to_i64()*60000)/86400000
-    let block=((t.hour/6+2)%4).to_i64()
-    let phase=((day*381966+block*250000)%1000000+1000000)%1000000
-    let north=phase<north_share(t.month).to_i64()*10000
+    let offset=(if t.hour<12 {n} else {0})+(if night {n/2} else {0})
+    let rank=((day*23+offset)%(2*n)+2*n)%(2*n)
+    (2*rank+1)*100<4*n*share.to_i64()
+}
+
+fn departure_plan(slot:i32,start:i64)->DeparturePlan {
+    // Commit at nominal liftoff. A longer taxi can straddle twilight,
+    // but it cannot change the route or feed back into its own delay.
+    let stamp=start+KLAS_LIFTOFF.to_i64()*1000
+    let north=north_pattern(stamp,vegas_date(stamp))
     let delay=if north {north_delay(slot)} else {0i32}
     DeparturePlan{north:north,delay:delay,booked:turn_booked(start,delay)}
 }
 
 // Book a complete turn against the solar instant midway between touchdown
 // and liftoff. Use elapsed time from the absolute slot, even across DST.
-// In vegas_sky an altitude of -6 degrees gives 6816/65536. LAS reports
-// suggest roughly 18% of large-carrier movements at civil night.
+// LAS reports suggest roughly 18% of large-carrier movements at civil night.
 fn turn_booked(start:i64,delay:i32)->bool {
     let sample=vegas_date(start+(KLAS_TOUCHDOWN+KLAS_LIFTOFF+delay).to_i64()*500)
-    if sample.sunlight>=6816 {return true}
+    if sample.sunlight>=KLAS_CIVIL_LIGHT {return true}
     // Allow about 27 minutes of civil twilight at either horizon to
     // estimate daily capacity. For day and night lengths D and N,
     // half-turn h and retained fraction p of night slots, night share
@@ -47,4 +75,35 @@ fn turn_booked(start:i64,delay:i32)->bool {
     let index=((start/600000)%1000000+1000000)%1000000
     let phase=index*381966%1000000
     phase*available < 1000000*wanted
+}
+
+// Historical LAS share of large arrivals on 01L and 01R together.
+// Same Clark County quarters as north_share, see docs/AIRPORT.md.
+fn south_share(month:i32)->i32 {
+    if month<1 || month>12 {return 0}
+    [32i32,26,22,12,10,2,1,1,6,20,31,32][month.to_u64()-1]
+}
+
+@derive(Copy,Eq)
+enum ArrivalRunway {R26,L26,L01}
+
+fn arrival_runway(slot:i32,start:i64,valley:bool)->ArrivalRunway {
+    let west=if slot==0 {ArrivalRunway.R26} else {ArrivalRunway.L26}
+    if !valley {return west}
+    // The booked touchdown fixes the whole approach, even when the
+    // gate departure falls in a different solar period.
+    let stamp=start+KLAS_TOUCHDOWN.to_i64()*1000
+    let t=vegas_date(stamp)
+    if !north_pattern(stamp,t) {return west}
+    // Represent the FAA 1/26 pattern with 01L and 26L arrivals.
+    // Scale by the reported frequency of north departures. If a rare
+    // daytime arrival share exceeds it, use every north period.
+    // Use a separate rotation from overnight booking (sqrt(2)-1).
+    let index=((start/600000)%1000000+1000000)%1000000
+    let phase=index*414214%1000000
+    let shares=period_shares(t.month,t.sunlight<KLAS_CIVIL_LIGHT)
+    if phase*shares.0.to_i64()<1000000*shares.1.to_i64() {
+        return ArrivalRunway.L01
+    }
+    ArrivalRunway.L26
 }

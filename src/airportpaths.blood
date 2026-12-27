@@ -171,10 +171,10 @@ struct GateTurn {
 }
 
 fn gate_turn(slot:i32,now:i64)->GateTurn {
-    mapped_turn(slot,now,false)
+    mapped_turn(slot,now,Pan{})
 }
 
-fn mapped_turn(slot:i32,now:i64,north_map:bool)->GateTurn {
+fn mapped_turn(slot:i32,now:i64,pan:Pan)->GateTurn {
     if slot<0 || slot>3 {return GateTurn{}}
     // Forty minutes per stand, staggered by ten. Use elapsed time
     // across daylight-saving changes, and thin the overnight bank.
@@ -182,22 +182,31 @@ fn mapped_turn(slot:i32,now:i64,north_map:bool)->GateTurn {
     let age=((now-anchor)%KLAS_TURN_MS+KLAS_TURN_MS)%KLAS_TURN_MS
     let turn=GateTurn{start:now-age,slot:slot}
     let plan=departure_plan(slot,turn.start)
-    let north_end=if north_map {NORTH_SURVEY_EXIT} else {NORTH_EXIT}
+    let north_end=if pan.north {NORTH_SURVEY_EXIT} else {NORTH_EXIT}
     let end=if plan.north {north_end+plan.delay} else {KLAS_WEST_EXIT}
     if age>=end.to_i64()*1000 || !plan.booked {return turn}
     let sec=age.to_f64()/1000.0
     let push=if slot==3 {1766.0} else {1660.0}
-    let dock=[220i32,234,218,316]
-    // The longer inbound path uses some time at the stand. Outbound
-    // travel gets its own clock, independent of overnight gaps.
-    let incoming=if slot==0 {sec} else {sec-A5_DELAY}
-    if incoming<156.0 {
-        turn.plane=if slot==0 {land_jet(sec)} else {parallel_arrival(sec)}
-        let exit=if slot==0 {56.0} else {42.0}
-        turn.phase=if !turn.plane.ground {TurnPhase.Approach} else if sec<exit {TurnPhase.Landing} else {TurnPhase.TaxiIn}
-    } else if sec<push {
-        turn.plane=gate_in(slot,incoming)
-        turn.phase=if incoming<dock[slot.to_u64()].to_f64() {TurnPhase.TaxiIn} else {TurnPhase.Gate}
+    if sec<push {
+        // Extra inbound time shortens the stay at the stand. After
+        // the slowest trip docks, all three paths are identical.
+        let dock=[220i32,234,218,316][slot.to_u64()].to_f64()
+        if sec>=dock+M_DELAY {
+            turn.plane=gate_in(slot,dock)
+            turn.phase=TurnPhase.Gate
+            return turn
+        }
+        let runway=arrival_runway(slot,turn.start,pan.valley)
+        let delay=match runway {.R26=>0.0,.L26=>A5_DELAY,.L01=>M_DELAY}
+        let incoming=sec-delay
+        if incoming<156.0 {
+            turn.plane=match runway {.R26=>land_jet(sec),.L26=>parallel_arrival(sec),.L01=>south_arrival(sec)}
+            let exit=match runway {.R26=>56.0,.L26=>42.0,.L01=>57.0}
+            turn.phase=if !turn.plane.ground {TurnPhase.Approach} else if sec<exit {TurnPhase.Landing} else {TurnPhase.TaxiIn}
+        } else {
+            turn.plane=gate_in(slot,incoming)
+            turn.phase=if incoming<dock {TurnPhase.TaxiIn} else {TurnPhase.Gate}
+        }
     } else {
         let release=if plan.north {north_taxi_start(slot).to_f64()} else {push+95.0}
         let outbound=sec-plan.delay.to_f64()
@@ -210,7 +219,7 @@ fn mapped_turn(slot:i32,now:i64,north_map:bool)->GateTurn {
             turn.phase=TurnPhase.TaxiOut
         } else {
             turn.plane=if !plan.north {depart_jet(outbound)}
-                else if north_map && outbound>NORTH_FADE.to_f64() {north_climb(outbound-NORTH_FADE.to_f64())}
+                else if pan.north && outbound>NORTH_FADE.to_f64() {north_climb(outbound-NORTH_FADE.to_f64())}
                 else {north_jet(outbound)}
             turn.phase=if outbound<=2117.0 {TurnPhase.TaxiOut}
                 else if outbound<=KLAS_LIFTOFF.to_f64() {TurnPhase.Takeoff} else {TurnPhase.Climb}
