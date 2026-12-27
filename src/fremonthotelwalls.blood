@@ -1,0 +1,153 @@
+namespace projector
+
+// The resort masses are simplified from the 2022 elevation returns.
+// Depth increases towards the southwest along each orthographic ray.
+// Use the same 0.275 sample/metre vertical scale as the city bake.
+@derive(Copy)
+struct HotelWall {u:f64=0.0,v:f64=0.0,z:f64=0.0,top:bool=false,side:bool=false}
+
+fn hotel_wall(ray:HotelRay,west:f64,east:f64,back:f64,front:f64,height:f64)->HotelWall {
+    let z=std.f64.min(height,std.f64.min((ray.u-west)/0.283677,(front-ray.v)/0.978320))
+    let u=ray.u-0.283677*z
+    let v=ray.v+0.978320*z
+    if z<=0.0 || u>east || v<back {return HotelWall{}}
+    HotelWall{u:u,v:v,z:z,top:z>=height,side:u<=west+0.001}
+}
+
+// At this distance each cell groups neighbouring panes. Vary occupied
+// rooms deterministically by bay and floor, leaving architectural light
+// independent of occupancy. The west returns are in deeper shade.
+fn hotel_glass(w:HotelWall,site:u32,cap:f64)->NorthInk {
+    let across=if w.side {w.v} else {w.u}
+    let bay=across/4.1
+    let storey=(cap-w.z)/3.7
+    let vertical=std.f64.abs(bay-std.f64.round(bay))
+    let rail=std.f64.abs(storey-std.f64.round(storey))<0.09
+    let seed=grain(bay.to_i32(),storey.to_i32()+site.to_i32()*31)
+    let warm=if seed%4==0 {0xffda97u32} else if seed%3==0 {0xffb767} else {0xa3c6de}
+    let day=0x41627au32
+    let night=0x172640u32
+    let pane=0i32
+    if site==CIRCA_SITE {
+        // Blue glass above the pool, a dark crown and fine metal fins.
+        let sky=std.num.clamp((w.z*1.6+26.0).to_i32(),0,256)
+        day=twilight(0x72adca,0x29394d,sky.to_u32())
+        if w.z>114.0 {day=0x213a52;night=0x101b32}
+        else if w.z>98.0 {day=twilight(0xffebcd,day,56)}
+        if vertical<0.065 {day=0xc4c7c6;night=0x41608c}
+        else if rail {day=0x2e495c;night=0x275484}
+        else if seed%9<3 && w.z<112.0 {pane=104}
+        if w.u<3.2 || w.z>cap-2.0 || w.u>74.0 {
+            day=0x94aabb;night=0x68d5fa
+        }
+    } else if site==PLAZA_SITE {
+        day=0xa38272;night=0x3a2533
+        if vertical<0.13 || rail {day=0xead7bf;night=0x854237}
+        else if seed%5<2 {pane=159}
+        if w.z>cap-8.0 {day=0xa44835;night=0x842825}
+        if w.z>cap-2.3 || (!w.side && w.u<12.0) {
+            day=0xffe8c7;night=0xff9451
+        }
+    } else {
+        // Rush's bronze glazing and the lighter Carson return.
+        let rush=cap>70.0
+        day=if rush {0x945b42} else {0xc5a580}
+        night=if rush {0x352134} else {0x533139}
+        if rail || vertical<0.09 {day=0xe1c39a;night=0xb7763d}
+        else if seed%7<3 {pane=132}
+        if rush && w.z>47.0 {day=0x71432e;night=0x34202b;pane=0}
+        if w.z>cap-2.2 || vertical<0.04 {day=0xf1ca78;night=0xffb33c}
+    }
+    if w.side {
+        day=twilight(0x30303e,day,128)
+        night=twilight(0x121027,night,76)
+        pane=pane/2
+    }
+    north_ink(tint(day,seed%15-7),twilight(warm,night,pane.to_u32()),w.z)
+}
+
+fn hotel_roof(w:HotelWall,site:u32)->NorthInk {
+    let unit=grain((w.u/6.5).to_i32(),(w.v/5.0).to_i32())
+    let shadow=unit%8==0
+    let day=if site==CIRCA_SITE {0x85919cu32} else {0xd5c1aa}
+    let night=if site==CIRCA_SITE {0x1d2940u32} else {0x382e3a}
+    if shadow {day=tint(day,-35);night=tint(night,-14)}
+    north_ink(tint(day,unit%16-7),night,w.z)
+}
+
+fn circa_ink(r:HotelRay)->NorthInk {
+    let high=hotel_wall(r,1.0,93.0,21.5,46.0,133.0)
+    // Upper returns taper from east to west. The visible south face
+    // sits well back from Fremont, behind the stepped pool terraces.
+    if high.z>25.0 && high.u+0.22*high.z<=105.0 {
+        if high.top {return hotel_roof(high,CIRCA_SITE)}
+        return hotel_glass(high,CIRCA_SITE,133.0)
+    }
+    let deck=hotel_wall(r,0.0,94.0,0.0,120.0,22.0)
+    if deck.top {
+        let u=deck.u
+        let v=deck.v
+        if v>=50.0 && v<111.0 && u>5.0 && u<86.0 {
+            let bay=std.f64.abs(u-46.0)
+            let tier=std.f64.abs((v-61.0)-18.0*std.f64.round((v-61.0)/18.0))
+            if bay<29.0 && bay>4.0 && tier<5.6 {
+                return north_ink(if tier<3.9 {0x26aaba} else {0x89d3cf},0x125076,22.0)
+            }
+            if bay>30.0 && v.to_i32()%6<4 {return north_ink(0x867878,0x934b43,22.0)}
+            return north_ink(0xdbc3aa,0x67404a,22.0)
+        }
+        return north_ink(0x736873,0x2a2135,22.0)
+    }
+    if deck.z>0.0 {
+        let lamp=deck.z>17.5 || deck.u.to_i32()%10<2
+        return north_ink(if lamp {0xb68859} else {0x745143},if lamp {0xf79a4a} else {0x602736},deck.z)
+    }
+    // Preserve the surveyed block's outside silhouette. Recede the
+    // high generic roof behind the narrower measured tower.
+    NorthInk{day:0x736c71,night:0x191b2f,weight:178}
+}
+fn plaza_ink(r:HotelRay)->NorthInk {
+    let south=hotel_wall(r,9.0,87.0,164.0,186.0,74.0)
+    if south.z>0.0 {
+        if south.top {return hotel_roof(south,PLAZA_SITE)}
+        return hotel_glass(south,PLAZA_SITE,74.0)
+    }
+    let north=hotel_wall(r,20.0,65.0,41.0,61.0,56.5)
+    let wing=hotel_wall(r,43.0,66.0,28.0,72.0,56.5)
+    if wing.z>north.z {north=wing}
+    if north.z>14.0 {
+        if north.top {return hotel_roof(north,PLAZA_SITE)}
+        return hotel_glass(north,PLAZA_SITE,56.5)
+    }
+    let deck=hotel_wall(r,9.0,86.0,77.0,164.0,18.4)
+    if deck.top {
+        if deck.u>24.0 && deck.u<53.0 && deck.v>90.0 && deck.v<107.0 {
+            return north_ink(0x529cae,0x20496a,deck.z)
+        }
+        let shade=if deck.u.to_i32()%9<3 {0xb67467u32} else {0xd7b99b}
+        return north_ink(shade,0x50333a,deck.z)
+    }
+    NorthInk{}
+}
+
+fn nugget_ink(r:HotelRay)->NorthInk {
+    let rush=hotel_wall(r,0.5,57.0,81.0,113.0,76.0)
+    if rush.z>11.0 {
+        if rush.top {return hotel_roof(rush,NUGGET_SITE)}
+        return hotel_glass(rush,NUGGET_SITE,76.0)
+    }
+    let carson=hotel_wall(r,74.0,95.0,152.0,264.0,62.0)
+    let wing=hotel_wall(r,96.0,156.0,240.0,263.0,62.0)
+    if wing.z>carson.z {carson=wing}
+    if carson.z>11.0 {
+        if carson.top {return hotel_roof(carson,NUGGET_SITE)}
+        return hotel_glass(carson,NUGGET_SITE,62.0)
+    }
+    NorthInk{}
+}
+
+fn hotel_sample(site:u32,r:HotelRay)->NorthInk {
+    if site==CIRCA_SITE {return circa_ink(r)}
+    if site==PLAZA_SITE {return plaza_ink(r)}
+    nugget_ink(r)
+}

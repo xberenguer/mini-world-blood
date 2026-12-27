@@ -2,6 +2,12 @@
 
 ## 27 December 2026
 
+### West Fremont and the airport
+
+[Circa, Plaza and Golden Nugget](docs/FREMONT-HOTELS.md) have separate silhouettes and lighting. Look east of Westgate for the [Joe W. Brown Drive cyclists](docs/NORTHWALK.md#cycling-by-westgate). The [airport](docs/AIRPORT.md) now has surveyed taxiway paint, a parallel arrival and short ground-service trips. Regenerate the southern map to see the taxiway surface changes.
+
+The joint build passed 588 Linux and 570 portable tests, 36 geographic camera checks and 81 redraws. Two independently generated southern maps matched byte for byte. Across the nine affected views of stadium events, every changed character sampled a changed part of the airport. The three service paths kept the same terrain in both exposures.
+
 ### Northbound to Sahara
 
 [Las Vegas Boulevard traffic](docs/NORTHTRAFFIC.md) keeps its body, driver, lane and clock across the map boundary. A northbound queue clears the Sahara crossing on the same simulated 96-second cycle as the pedestrians. The southbound lane enters below that crossing. The local timetable also drives [boarding and exits at Paris and Park MGM](docs/RIDERS.md).
@@ -96,6 +102,12 @@ The [optional extension](docs/NORTH.md) adds 8,208,384 source samples. Both host
 
 The test build based on `853d482` passed 503 native Mac, 498 ARM64 Linux and 482 portable tests. Five Mac tests were skipped on Linux. Both native hosts built identical northern caches and matched 11 northern images, 36 scalar comparisons, 36 forced redraws and all 14 tour redraws. The moving northern segment averaged 6.194 ms on the Mac and 6.780 ms on Debian. Two Mac launches reached four backing sizes, with three submission gaps over 25 ms across 192 updates. Sway also restored the negative camera after restart on the previous display integration. Next, check northbound traffic against the surveyed crossings and refine the downtown hotel silhouettes.
 
+### Fremont Street hotel facades
+
+Around the western end of the canopy, look for the blue fins on Circa, the Plaza deck and the Golden Nugget's Rush Tower. The [facade survey](docs/FREMONT-HOTELS.md) describes the original graphics, pool lighting and limitations. Buildings keep the dimensions in the local map. The changes are drawn at load time, and each hotel falls back independently if the survey no longer matches.
+
+On `607e35d`, 558 macOS, 555 Linux and 537 portable checks passed. The native builds agreed on all 37 scenes. Before extending the model, verify the next tower's visible surfaces against the same street, canopy and pedestrian masks.
+
 ### North Strip pedestrians
 
 Ten short routes around Wynn, Encore, Fashion Show, Treasure Island, Palazzo and the Venetian add up to 28 walking slots. Guests keep the same small glyph, pause, walk in groups and return to their rooms. The two new decks follow the road occlusion masks. Occupancy is simulated.
@@ -147,7 +159,11 @@ Headless Sway accepted a corner click, drag, clock hold, release and live reset.
 
 ### Airport, observations and tour timing
 
-[Airport operations](docs/AIRPORT.md) covers four simulated 26R gate turns and current surface reports. The same track can land, slow down, park and leave. [Mac data](docs/OBSERVATIONS.md) uses the shared aircraft, weather and trip logic. Live airport views label [adsb.fi](https://adsb.fi/) observations with cyan tails. Simulated planes use amber. Current reports disappear in preview.
+The [airport scene](docs/AIRPORT.md) now includes a curved 26L arrival via A5, a hold short of 26R on taxiway C and quieter nights. The 26L to 26R allocation is illustrative. Official statistics combine those runways. A fresh local `--south-prepare` draws 60 hold markings and 65 centerline lights on the December 26 extract. Prepare in a separate directory to keep the previous terrain available.
+
+The `17c3ee0` integration passed 526 macOS, 523 Linux and 506 portable tests. The two hosts generated identical terrain and 26 fixed scenes. Both Mac window launches changed all four backing sizes, with 96 updates per run. All 180 motion frames changed. Linux restored the dragged camera on restart. The next candidate is a mapped northbound route with a verified crossing sequence.
+
+[Airport operations](docs/AIRPORT.md) covers the four simulated gate turns and current surface reports. The same track can land, slow down, park and leave. [Mac data](docs/OBSERVATIONS.md) uses the shared aircraft, weather and trip logic. Live airport views label [adsb.fi](https://adsb.fi/) observations with cyan tails. Simulated planes use amber. Current reports disappear in preview.
 
 The combined `6d36a0d` build includes the walking parties and airport updates from `28ba5df`. It passed 355 Apple silicon and 351 ARM64 Linux release tests. Four native Foundation tests apply only to macOS. The portable run passed 338 tests, both 56-frame sequences and all four reference hashes. Independent map preparation, twelve district proofs, the gate-turn proof and both center proofs matched byte for byte. Sample comparisons covered 24 terrain views. A separate paired sampler replay matched 7,280 frames including glyph keys, damage and output pixels.
 

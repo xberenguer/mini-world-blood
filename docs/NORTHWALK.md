@@ -21,6 +21,12 @@ The [city's 2008 Scenic Byway Plan, page 38](https://files.lasvegasnevada.gov/pl
 
 Photographers occasionally hold for 6.8–16 seconds on the [hotel approach](https://www.openstreetmap.org/way/1517444867) near the [Gateway Arches](https://www.reviewjournal.com/?p=2740931) or opposite [the Mantis](https://www.openstreetmap.org/node/4728579498) on [East Fremont](https://www.openstreetmap.org/way/1486511274). Both positions are estimated sidewalk viewpoints. Companions stop and resume together.
 
+## Cycling by Westgate
+
+[Joe W. Brown Drive](https://www.openstreetmap.org/way/1450447755) has an asphalt bike lane on a lit two-way road east of the hotel. The [bike model](../src/browncycles.blood) uses 166 m of its surveyed centerline between the service access points. The two tire tracks are offset to the right within the painted street. Lane width, travel speed and rider counts are estimates. Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+
+A rider returns on the other side of the street with the same jersey. Each trip is clocked independently of refresh rate. Look at camera (−731,−1825) near 1798387416128 ms UTC in daylight, or 1798423227206 ms after sunset. The latter return passes at 1798424758246 ms.
+
 ## Local time and attendance
 
 The selected Pacific time drives attendance. The motion clock drives gait and signals, allowing fast time changes without racing across the street. Group counts, walking speeds, fades, pauses, arrival times and weekend demand are simulated. The system uses no visitor tracking or live crowd reports.

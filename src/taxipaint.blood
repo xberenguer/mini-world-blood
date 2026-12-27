@@ -1,0 +1,52 @@
+namespace projector
+
+// Offline only. Until all roads and buildings have been laid, the high
+// byte of the 2x ground layer holds a pavement class and six coverage
+// bits. A later runway, road or roof naturally removes it. The zone used
+// by taxi edge lamps and parking surveys stays unchanged.
+const TAXI_WIDE:u32=0x40000000
+const TAXI_LANE:u32=0x80000000
+const TAXI_HOLD:u32=0xc0000000
+
+fn taxi_kind(tile:u32)->u32 {tile&0xc0000000}
+fn taxi_narrow(w:MapWay)->bool {w.width>0 && w.width<16}
+
+// Never stack the paint at bends and way joins. Use the finite segment
+// distance, including the cap, and retain the strongest sample. Keep a
+// thinner, dimmer line on the narrow approaches to the stands.
+fn taxi_pave(old:u32,d2:f64,narrow:bool,x:i32,y:i32)->u32 {
+    let limit=if narrow {1.13} else {1.38}
+    let full=if narrow {55u32} else {63}
+    let weight=if d2>=limit*limit {0u32}
+        else {std.num.min(full,((limit-std.f64.sqrt(d2))*full.to_f64()+0.5).to_u32())}
+    let prior=(old>>24)&63
+    if prior>weight || (prior==weight && taxi_kind(old)==TAXI_WIDE) {return old}
+    let road=tint(if narrow {0x8b8280} else {0x9b9089},grain(x,y)%13-6)
+    road|(if narrow {TAXI_LANE} else {TAXI_WIDE})|(weight<<24)
+}
+
+fn taxi_color(tile:u32)->(u32,i32) {
+    let tag=taxi_kind(tile)
+    let power=(tile>>24)&63
+    let ink=if tag==TAXI_LANE {0xefc36bu32} else if tag==TAXI_HOLD {0xffdb58} else {0xf6ca55}
+    let reflection=if tag==TAXI_LANE {10u32} else if tag==TAXI_HOLD {16} else {12}
+    (twilight(ink,tile,(power*256+31)/63),((power*reflection+31)/63).to_i32())
+}
+
+// Paved markings already have explicit illumination. Suppress inferred
+// city window lights on these samples only. No mask enters south.bin.
+fn taxi_marked(quiet:[u64],k:u64)->bool {
+    k/64<quiet.len() && quiet[k/64]&(1u64<<(k%64))!=0
+}
+
+fn taxi_resolve(mut f:MapField,mut quiet:[u64]) {
+    for i in 0u64..f.ground.len() {
+        let tile=f.ground[i]
+        if taxi_kind(tile)==0 {continue}
+        let (day,reflected)=taxi_color(tile)
+        f.ground[i]=day
+        let k=(i/FIELD_W.to_u64()/2)*MAP_W.to_u64()+(i%FIELD_W.to_u64())/2
+        quiet[k/64]=quiet[k/64]|(1u64<<(k%64))
+        if reflected>0 {f.glow[k]=plus_light(f.glow[k],0xffc457,reflected)}
+    }
+}

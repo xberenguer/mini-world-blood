@@ -8,7 +8,7 @@ This is a stylized view of Las Vegas. The time, geometry and schedules come from
 | --- | --- | --- |
 | Local time and daylight | Pacific calendar, solar calculation and optional KLAS weather | Colors, shadows and effects are visual approximations |
 | City blocks and pavement | Original artwork and a [dated OpenStreetMap survey](MAP.md) | The artwork and current construction can differ |
-| Air traffic | [adsb.fi](https://adsb.fi/) in live mode | 11-second delay, subject to coverage. Amber aircraft are simulated |
+| Air traffic | [adsb.fi](https://adsb.fi/) in live mode | 11-second delay, subject to coverage. [Amber aircraft](docs/AIRPORT.md) follow simulated gate turns and runway assignments |
 | Deuce buses | RTC schedule and optional trip predictions | Interpolated positions between stops |
 | Show and game times | [Rio listings](docs/VENUE.md) and [arena calendar](docs/ARENA.md) | Dates expire. End times, groups, parking and routes are modeled |
 | Southern traffic | [Road geometry, NDOT counts and hourly profiles](docs/SOUTHROADS.md) | Individual cars, queues and signal colors are simulated |

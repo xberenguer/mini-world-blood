@@ -1,0 +1,126 @@
+namespace projector
+
+test "Downtown hotel stamps are independent and truncated maps fall back untouched" {
+    let day=[0x8f8a71u32;12]
+    let night=[0x182138u32;12]
+    assert fremont_hotels(mut day,mut night)==0
+    assert day[7]==0x8f8a71 && night[3]==0x182138
+    let stamps=[0x07a3821067573e63u64,0xb3e620e103d854a9,0xf0eb96610248d689]
+    for i in 0u64..3 {
+        let bit=1u32<<i.to_u32()
+        assert hotel_known(bit,stamps[i])
+        assert !hotel_known(bit,0) && !hotel_known(bit,stamps[i]^1)
+        assert !hotel_known(bit,stamps[(i+1)%3])
+    }
+}
+
+test "Every projected hotel surface is inside its registered area and clear of Fremont" {
+    for site in [CIRCA_SITE,PLAZA_SITE,NUGGET_SITE] {
+        let box=hotel_bounds(site)
+        let interior=0i32
+        let coverage=0i32
+        for y in -1264i32.. -1110 {
+            for x in -262i32.. -103 {
+                let inside=hotel_inside(site,x,y)
+                if inside {
+                    assert x>=box.left && x<box.right && y>=box.top && y<box.bottom
+                    coverage+=1
+                }
+                if !hotel_surface(site,x,y) {continue}
+                assert inside
+                interior+=1
+                for j in -4i32..5 {
+                    for i in -3i32..4 {
+                        let p=fremont_sample((x+i).to_f64(),(y+j).to_f64())
+                        assert p.weight==0
+                    }
+                }
+            }
+        }
+        if site==CIRCA_SITE {assert coverage==2819 && interior==2082}
+        if site==PLAZA_SITE {assert coverage==1506 && interior==884}
+        if site==NUGGET_SITE {assert coverage==1310 && interior==645}
+    }
+}
+
+test "Fremont towers project the correct roof, illuminated wall and setback" {
+    // Forward-project a point on Circa's south glass, 90 m above grade.
+    let x= -228.453+0.370073*42.0+0.107307*46.0
+    let y= -1211.424-0.073540*42.0+0.259770*46.0-0.275*90.0
+    let r=hotel_ray(CIRCA_SITE,x,y)
+    let glass=hotel_wall(r,1.0,93.0,21.5,46.0,133.0)
+    assert !glass.top && !glass.side && std.f64.abs(glass.z-90.0)<0.001
+    assert std.f64.abs(glass.u-42.0)<0.001
+    let wall=hotel_sample(CIRCA_SITE,r)
+    assert wall.weight==256 && wall.day!=wall.night
+    let roof=hotel_sample(CIRCA_SITE,hotel_ray(CIRCA_SITE,x,y-13.0))
+    assert roof.lift==133.0
+    let deck=hotel_sample(CIRCA_SITE,hotel_ray(CIRCA_SITE,x+3.6,y+28.0))
+    assert deck.lift==22.0
+    let plaza=hotel_sample(PLAZA_SITE,hotel_ray(PLAZA_SITE,-229.0,-1150.0))
+    let rush=hotel_sample(NUGGET_SITE,hotel_ray(NUGGET_SITE,-175.0,-1161.0))
+    assert plaza.lift>18.4 && plaza.lift<=74.0
+    assert rush.lift>11.0 && rush.lift<=76.0
+}
+
+test "Stadium Swim lighting follows the regular local weekday and weekend windows" {
+    for dow in 0i32..7 {
+        let weekend=dow==0 || dow==6
+        let start=if weekend {8i32} else {9}
+        let close=if weekend {21i32} else {19}
+        assert hotel_pool_power(VegasTime{weekday:dow,hour:start-1,minute:59})==0
+        assert hotel_pool_power(VegasTime{weekday:dow,hour:start,minute:5})==128
+        assert hotel_pool_power(VegasTime{weekday:dow,hour:12})==256
+        assert hotel_pool_power(VegasTime{weekday:dow,hour:close-1,minute:55})==128
+        assert hotel_pool_power(VegasTime{weekday:dow,hour:close})==0
+    }
+    // Sunday noon in Las Vegas, followed by a weekday after closure.
+    assert hotel_pool_power(vegas_date(1798401600000))==256
+    assert hotel_pool_power(vegas_date(1798401600000+32*3600000))==0
+}
+
+test "Hotel detail dots stay on their own building and register damage at each half-pan" {
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    let t=VegasTime{weekday:0,hour:18,minute:3,daylight:24}
+    fremont_names(mut pixels,mut keys,mut tiles,0,north_pan(-512,-2500),t)
+    fremont_names(mut pixels,mut keys,mut tiles,7,north_pan(-100,-2400),t)
+    fremont_names(mut pixels,mut keys,mut tiles,7,north_pan(-500,-2200),t)
+    assert tiles==0
+    for site in [CIRCA_SITE,PLAZA_SITE,NUGGET_SITE] {
+        let reference=0i32
+        for i in 0i32..4 {
+            let p=north_pan(-512-i%2,-2500-i/2)
+            clear_damage(mut keys)
+            tiles=0
+            fremont_names(mut pixels,mut keys,mut tiles,site,p,t)
+            let count=0i32
+            let rows=[0u64;238]
+            foreground_rows(mut rows,keys)
+            for y in 0i32..215 {
+                for x in 0i32..205 {
+                    let k=(2560*y+x).to_u64()
+                    if pixels[k]==0 {continue}
+                    pixels[k]=0
+                    count+=1
+                    let xx=NORTH_LEFT+(x+p.x-PAN_WEST)/2
+                    let yy=NORTH_TOP+(y+p.y-PAN_NORTH)/2
+                    assert hotel_inside(site,xx,yy)
+                    let col=x/5
+                    let row=(y+1)/7
+                    assert keys[(512*row+col).to_u64()]==0
+                    assert (rows[row.to_u64()]&(1u64<<(col/8).to_u64()))!=0
+                    assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+                    assert damaged(keys,(y+1).to_u64()/119*16+x.to_u64()/160)
+                }
+            }
+            if i==0 {reference=count}
+            assert count>200 && count==reference
+        }
+    }
+    clear_damage(mut keys)
+    tiles=0
+    fremont_names(mut pixels,mut keys,mut tiles,CIRCA_SITE,north_pan(-437,-2471),t)
+    assert tiles!=0 && damaged(keys,0)
+}

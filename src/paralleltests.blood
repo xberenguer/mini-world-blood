@@ -1,0 +1,206 @@
+namespace projector
+
+test "KLAS 26L arrival passes its own threshold and settles the shadow with a constant airframe" {
+    // FAA NASR 26L physical end. This runway has no displaced threshold.
+    let threshold= -115.12582402
+    let before=parallel_arrival(12.4)
+    let after=parallel_arrival(12.5)
+    assert before.lon>threshold && after.lon<threshold
+    for p in [before,after] {
+        let above=p.feet-airport_level(p.lon)
+        assert !p.ground && above>45.0 && above<49.0
+        assert std.f64.abs(36.07365752-p.lat)*111000.0<1.0
+    }
+    let prior=16.0
+    for tick in 0i32..=170 {
+        let p=parallel_arrival(tick.to_f64()*0.1)
+        let lift=apron_height(p)
+        let screen=apron_world(p)
+        let surface=strip_xy(p.lat,p.lon)
+        assert lift<=prior && lift>=0.0 && prior-lift<2.0
+        assert std.f64.abs(surface.y-lift-screen.1)<0.00001
+        assert p.ground==(tick==170)
+        let shape=air_shape(p)
+        let body=gate_metres(MapPin{x:16.0*shape.u,y:16.0*shape.v},MapPin{})
+        let wing=gate_metres(MapPin{x:14.0*shape.right_x,y:14.0*shape.right_y},MapPin{})
+        assert std.f64.abs(std.f64.sqrt(gate_sq(body))-38.72)<0.001
+        assert std.f64.abs(std.f64.sqrt(gate_sq(wing))-33.88)<0.001
+        prior=lift
+    }
+    assert prior==0.0 && apron_world(parallel_arrival(0.0)).0>3380.0
+    let touchdown=parallel_arrival(17.0)
+    let distance=(threshold-touchdown.lon)*90000.0
+    assert distance>300.0 && distance<310.0
+    // Sample the projected shadow away from the fuselage. No shadow is
+    // left on the same patch at night or after the wheels touch down.
+    let flight=parallel_arrival(4.0)
+    let lift=apron_height(flight)
+    let x=std.f64.round(639.1-0.6*lift).to_u64()
+    let y=std.f64.round(416.7+1.1*lift).to_u64()
+    let frame=Vec.filled(1280*832,0x868686u32)
+    paint_jet(mut frame,flight,450,256,640.0,416.0,.Model)
+    assert luma(frame[y*1280+x])<130
+    for v in mut frame {v=0x868686}
+    paint_jet(mut frame,flight,450,0,640.0,416.0,.Model)
+    assert frame[y*1280+x]==0x868686
+    paint_jet(mut frame,touchdown,450,256,640.0,416.0,.Model)
+    assert frame[y*1280+x]==0x868686
+}
+
+test "KLAS 26L turns leave on A5, wait clear of both pavements, then rejoin the original gate path" {
+    // OSM A5 exit, bend, northern runway crossing and hold.
+    // © OpenStreetMap contributors, ODbL 1.0. See docs/AIRPORT.md.
+    for q in [[42.0f64,36.0736465,-115.1412057],[53.0,36.0738172,-115.1435021],
+              [122.53,36.0763876,-115.1465499]] {
+        let p=parallel_arrival(q[0])
+        assert std.f64.abs(p.lat-q[1])*111000.0<1.0
+        assert std.f64.abs(p.lon-q[2])*90000.0<1.0
+    }
+    let mark=airport_site(36.0755845,-115.1465460)
+    for tenth in 930i32..=1030 {
+        let p=parallel_arrival(tenth.to_f64()/10.0)
+        let at=airport_site(p.lat,p.lon)
+        let nose=mark.1-at.1-p.model.length.to_f64()/200.0
+        assert p.ground && p.speed<0.00001 && p.track==0.0
+        assert nose>14.0 && nose<15.0 && std.f64.abs(at.0-mark.0)<0.3
+    }
+    let a=parallel_arrival(132.999)
+    let b=land_jet(75.0)
+    assert std.f64.abs(a.lon-b.lon)*90000.0<0.01
+    assert std.f64.abs(a.lat-b.lat)*111000.0<0.01
+    assert std.f64.abs(a.speed-b.speed)<0.002 && a.track==b.track
+    let dock=[220i64,292,276,374]
+    for slot in 0i32..4 {
+        let start=1798315200000i64+slot.to_i64()*600000
+        let arrival=gate_turn(slot,start+53000).plane
+        assert (arrival.lat<36.075)==(slot!=0)
+        let parked=dock[slot.to_u64()]*1000
+        let push=if slot==3 {1766000i64} else {1660000}
+        assert push-parked>=1368000 && push-parked<=1440000
+        assert gate_turn(slot,start+parked-1).phase==.TaxiIn
+        assert gate_turn(slot,start+parked).phase==.Gate
+        assert gate_turn(slot,start+push-1).phase==.Gate
+        assert gate_turn(slot,start+push).phase==.Pushback
+        assert gate_turn(slot,start+2117001).phase==.Takeoff
+    }
+}
+
+priv fn parallel_occupied(axis:RwyAxis,at:MapPin)->bool {
+    let q=rwy_local(axis,at)
+    // Include end caps and expand the edges by more than half the model
+    // fuselage. Check both parallel pavements as a single shared area.
+    q.x>= -80.0 && q.x<=axis.feet+80.0 && std.f64.abs(q.y)<155.0
+}
+
+test "KLAS 26L crossings occupy the runway alone throughout a full four-stand cycle" {
+    let right=rwy_axis(0)
+    let left=rwy_axis(1)
+    let previous= -1i32
+    let first= -1i64
+    let last= -10000i64
+    let count=0i32
+    let crossing=false
+    // The busiest daytime pattern repeats every 40 elapsed minutes.
+    // Night bookings can remove turns, never add or shift one.
+    for tick in 0i64..24000 {
+        let now=1798315200000i64+tick*100
+        let occupant= -1i32
+        let a5=false
+        for slot in 0i32..4 {
+            let turn=gate_turn(slot,now)
+            if turn.phase==.Away {continue}
+            let p=field_pin(strip_xy(turn.plane.lat,turn.plane.lon))
+            let on_right=parallel_occupied(right,p)
+            if !on_right && !parallel_occupied(left,p) {continue}
+            assert occupant<0
+            occupant=slot
+            if on_right && slot!=0 && turn.phase==.TaxiIn {a5=true}
+        }
+        if occupant>=0 {
+            if first<0 {first=tick}
+            if previous!=occupant {assert tick-last>900}
+            last=tick
+            previous=occupant
+        }
+        if a5 && !crossing {count+=1}
+        crossing=a5
+    }
+    assert count==3 && first>=0 && first+24000-last>900
+}
+
+test "KLAS 26L demand tracks civil night with a stable booking through both Pacific clock changes" {
+    let start=vegas_january(2026).to_i64()*86400000
+    let total=[0i32;12]
+    let late=[0i32;12]
+    for i in 0i64..52560 {
+        let slot=start+i*600000
+        if !turn_booked(slot) {continue}
+        for age in [17000i64,2159000] {
+            let t=vegas_date(slot+age)
+            let m=t.month.to_u64()-1
+            total[m]+=1
+            if t.sunlight<6816 {late[m]+=1}
+        }
+    }
+    for m in 0u64..12 {
+        assert total[m]>0 && late[m]*100>total[m]*17 && late[m]*100<total[m]*19
+    }
+    for change in [1772964000000i64,1793523600000] {
+        let checked=0i32
+        assert vegas_date(change-1).offset!=vegas_date(change).offset
+        for slot in 0i32..4 {
+            for step in -6i64..=6 {
+                let now=change+step*600000
+                let a=gate_turn(slot,now-1)
+                let b=gate_turn(slot,now)
+                if a.start!=b.start {
+                    assert a.phase==.Away && b.start==now && b.start-a.start==2400000
+                    if b.phase!=.Away {
+                        let off=apron_world(b.plane).0-MAP_RIGHT.to_f64()
+                        assert off-0.9-0.6*apron_height(b.plane)>7.0
+                    }
+                    continue
+                }
+                assert (a.phase==.Away)==(b.phase==.Away)
+                if a.phase==.Away {continue}
+                checked+=1
+                let dx=(b.plane.lon-a.plane.lon)*90000.0
+                let dy=(b.plane.lat-a.plane.lat)*111000.0
+                assert dx*dx+dy*dy<0.011
+            }
+        }
+        assert checked>0
+    }
+}
+
+test "KLAS 26L seeks restore a booked turn and a live feed never borrows it" {
+    let pending=initial_reports(true,CityDial{}).flights
+    let preview=initial_reports(true,CityDial{value: -60000}).flights
+    let batch=[RampJet{};8]
+    let fresh=[RampJet{};8]
+    for start in [1798315800000i64,1798339800000] {
+        assert turn_booked(start)
+        for age in [12450i64,17000,53000,95500,102999,103000,122530,133000,210000,93500] {
+            let now=start+age
+            let n=apron_turns(mut fresh,[],0,now,4000,720,FlightPool{},true)
+            let report=gate_turn(1,now).plane
+            let found=false
+            for j in fresh[..n] {
+                if j.style==.Model && j.p.lat==report.lat && j.p.lon==report.lon {found=true}
+            }
+            assert found
+            report.track=141.0
+            let live=FlightPool{tracking:true,stamp:now}
+            assert apron_turns(mut batch,[report],1,now,4000,720,pending,true)==0
+            assert apron_turns(mut batch,[],0,now,4000,720,live,true)==0
+            assert apron_turns(mut batch,[report],1,now,4000,720,live,true)==1
+            assert batch[0].style==.Reported && batch[0].p.track==141.0
+            assert apron_turns(mut batch,[report],1,now+12601,4000,720,live,true)==0
+            assert apron_turns(mut batch,[report],1,now,4000,720,preview,true)==n
+            for i in 0u64..n {
+                assert same_outline(batch[i],fresh[i])
+                assert batch[i].flash==fresh[i].flash && batch[i].p.ground==fresh[i].p.ground
+            }
+        }
+    }
+}
