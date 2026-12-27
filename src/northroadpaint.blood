@@ -28,7 +28,29 @@ fn north_aspect(phase:i32)->u32 {
 }
 
 fn north_traffic(mut view:[u32],mut marks:[u64],map:South,pan:Pan,selected:i64,motion:i64,t:VegasTime)->i32 {
-    if !pan.north || pan.y> -1080 || pan.x>550 || view.len()!=1280*832 {return 0}
+    let empty=Vec.filled(0,SouthBook{})
+    scheduled_north(mut view,mut marks,map,pan,selected,motion,t,mut empty[..])
+}
+
+fn north_car_view(pan:Pan)->bool {pan.north && pan.y<= -1080 && pan.x<=550}
+
+// Earlier northern maps have no surface streets to reconstruct.
+fn north_has_traffic(map:South,pan:Pan)->bool {
+    if !north_car_view(pan) {return false}
+    let .Some(n)=map.north else {return false}
+    let .Some(lines)=n.roads else {return false}
+    lines.len()==NORTH_STREAMS
+}
+
+// Third lane positions are unused from East Tropicana through KLAS.
+// A future change in the lane count may evict a book, never reuse it
+// across roads. Unallocated slots fall back to ordinary reconstruction.
+fn north_car_slot(index:u64)->u64 {
+    (SOUTH_TROP_EAST_EB.to_u64()+1+index)*SOUTH_BOOK_LANES.to_u64()-1
+}
+
+fn scheduled_north(mut view:[u32],mut marks:[u64],map:South,pan:Pan,selected:i64,motion:i64,t:VegasTime,mut books:[SouthBook])->i32 {
+    if !north_car_view(pan) || view.len()!=1280*832 {return 0}
     let .Some(n)=map.north else {return 0}
     let .Some(cover)=n.cover else {return 0}
     let .Some(lines)=n.roads else {return 0}
@@ -48,7 +70,10 @@ fn north_traffic(mut view:[u32],mut marks:[u64],map:South,pan:Pan,selected:i64,m
         if plan.strength!=0 {north_barriers(mut view,mut marks,pan,road,plan,cover,day)}
         let demand=north_demand(lines[id],clock)
         let hold=north_hold(road.id,lines[id].track,selected)
-        let count=north_lane(mut cars,lines[id],motion,demand,hold)
+        let slot=north_car_slot(id)
+        let count=if slot<books.len() {
+            booked_north(mut cars,lines[id],motion,demand,hold,mut books[slot])
+        } else {north_lane(mut cars,lines[id],motion,demand,hold)}
         let segment=road.size-2
         for j in 0u64..count {
             let car=cars[j]

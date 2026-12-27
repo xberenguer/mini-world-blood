@@ -1,0 +1,78 @@
+namespace projector
+
+priv fn check_north_book(mut book:SouthBook,line:NorthLine,selected:i64,phase:i64,full:bool) {
+    let d=north_demand(line,south_clock(phase,(0,0)))
+    if full {d.before=10000;d.current=10000;d.after=10000}
+    let hold=north_hold(line.road.id,line.track,selected)
+    let expected=[SouthCar{};256]
+    let cached=[SouthCar{};256]
+    let n=north_lane(mut expected,line,phase,d,hold)
+    assert booked_north(mut cached,line,phase,d,hold,mut book)==n
+    for j in 0u64..n {
+        let a=expected[j]
+        let b=cached[j]
+        assert a.ticket==b.ticket && a.paint==b.paint && a.metres==b.metres && a.brake==b.brake
+    }
+    if hold.gate!=0 {assert book.until==phase}
+}
+
+test "North bookings keep the exact signal ramps through the last valid millisecond" {
+    let lines=north_lines()
+    let first=1798505779334i64
+    for line in lines {
+        for full in [false,true] {
+            let book=SouthBook{}
+            check_north_book(mut book,line,first,first,full)
+            let end=book.until
+            assert end>first && end<=first+line.road.slot.to_i64()
+            for phase in [first,(first+end)/2,end-1] {
+                check_north_book(mut book,line,phase,phase,full)
+                assert book.at==first
+            }
+            check_north_book(mut book,line,end,end,full)
+            assert book.at==end
+            check_north_book(mut book,line,first,first,full)
+            assert book.at==first && book.until==first
+        }
+    }
+}
+
+test "North bookings invalidate Plaza approaches as the calendar crosses a held motion clock" {
+    let lines=north_lines()
+    for line in lines {
+        let book=SouthBook{}
+        let phase=1798790402380i64
+        for selected in [PLAZA_SWEEP-96001,PLAZA_SWEEP-96000,PLAZA_SWEEP-1,PLAZA_SWEEP,
+                phase,PLAZA_RESUME-1,PLAZA_RESUME,PLAZA_RESUME+3600000,PLAZA_RESUME+3600001,
+                PLAZA_RESUME+3600002,phase] {
+            check_north_book(mut book,line,selected,phase,true)
+        }
+    }
+}
+
+test "North bookings use vacant southern positions and reject a slot from another district" {
+    let lines=north_lines()
+    let map=no_extension()
+    let p=north_pan(-1540,-3212)
+    assert !north_has_traffic(map,p)
+    map.north=.Some(North{light:Vec.filled(0,0u32),dark:Vec.filled(0,0u32)})
+    assert !north_has_traffic(map,p)
+    let books=Vec.filled((SOUTH_ROUTES*SOUTH_BOOK_LANES).to_u64(),SouthBook{})
+    let phase=1798401600000i64
+    for id in 0u64..lines.len() {
+        let slot=north_car_slot(id)
+        assert slot<books.len() && books[slot].at<0
+        let r=south_route(slot.to_i32()/SOUTH_BOOK_LANES)
+        assert slot.to_i32()%SOUTH_BOOK_LANES>=r.lanes
+        check_north_book(mut books[slot],lines[id],phase,phase,false)
+        assert books[slot].until>phase
+    }
+    let cars=[SouthCar{};256]
+    let route=south_route(SOUTH_TROP_EAST_EB)
+    let d=south_demand(route,south_clock(phase,(0,0)))
+    let slot=north_car_slot(0)
+    let _=booked_south(mut cars,route,0,phase,d,mut books[slot])
+    assert books[slot].until==phase && books[slot].stream>=0
+    check_north_book(mut books[slot],lines[0],phase,phase,false)
+    assert books[slot].until==phase && books[slot].stream<0
+}

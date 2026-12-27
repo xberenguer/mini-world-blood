@@ -32,6 +32,25 @@ fn same_south_demand(before:SouthDemand,now:SouthDemand,elapsed:i32)->bool {
     next==now
 }
 
+// Include rejected entries when bounding both ends of the ticket
+// window. A future admission can change every downstream reservation.
+@inline
+fn road_admitted(age:i32,horizon:i32,random:i32,demand:SouthDemand,record:bool,mut life:i32)->bool {
+    if age<0 {
+        if record {life=std.num.min(life,-age)}
+        return false
+    }
+    if age>horizon {return false}
+    if record {life=std.num.min(life,horizon-age+1)}
+    random/100<south_chance(demand,age)
+}
+
+@inline
+fn append_ride(mut rides:[SouthRide],mut used:u64,mut life:i32,ride:SouthRide) {
+    if used==rides.len() {life=0}
+    else {rides[used]=ride;used+=1}
+}
+
 // Completed stops contribute a constant delay. For a stop ahead of
 // the replay interval there is no delay yet. Keep one active stop and
 // shorten the interval before another can start braking.
@@ -55,8 +74,7 @@ fn book_stop(mut ride:SouthRide,mut life:i32,arrival:i32,launch:i32,stop:SignalS
     ride.extra=extra
 }
 
-fn replay_south(mut cars:[SouthCar],rides:[SouthRide],step:i32,road:SouthRoad,lane:i32)->u64 {
-    let q=south_queue(road,lane)
+fn replay_road(mut cars:[SouthCar],rides:[SouthRide],step:i32,move q:SouthQueue)->u64 {
     let speed=q.speed
     for r in rides {
         let travel=r.travel+step
@@ -73,26 +91,33 @@ fn replay_south(mut cars:[SouthCar],rides:[SouthRide],step:i32,road:SouthRoad,la
     q.count
 }
 
-// One slot per fixed survey route and lane. Work-zone queues include
-// additional velocity ramps and keep their complete reconstruction.
-fn booked_south(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:SouthDemand,mut book:SouthBook)->u64 {
-    // Avoid preparing a snapshot on each jump of a moving dial or
-    // when motion plus the dispatch epoch would wrap around.
-    let stream=400+road.id*4+lane
-    let record=motion>=0 && motion<std.i64.MAX-86400000 && demand.shift.finish==0
+// The two districts may borrow the same slots. A stream identifies
+// one immutable surveyed line and lane across both sets of roads.
+enum RoadPass { Uncached, Record, Reuse }
+fn road_pass(mut book:SouthBook,motion:i64,stream:i32,slot:i32,demand:SouthDemand,blocked:bool)->RoadPass {
+    let record=!blocked && motion>=0 && motion<std.i64.MAX-86400000
     if record && book.at>=0 {
-        record=stream==book.stream && motion>=book.at && motion-book.at<road.slot.to_i64() &&
+        record=stream==book.stream && motion>=book.at && motion-book.at<slot.to_i64() &&
             same_south_demand(book.demand,demand,(motion-book.at).to_i32())
-        if record && motion<book.until {
-            return replay_south(mut cars,book.rides[..book.size],(motion-book.at).to_i32(),road,lane)
-        }
+        if record && motion<book.until {return .Reuse}
     }
     book.stream=stream
     book.at=motion
     book.until=motion
     book.demand=demand
     book.size=0
-    if !record {return south_lane(mut cars,road,lane,motion,demand)}
+    if record {.Record} else {.Uncached}
+}
+
+// Work-zone queues include additional velocity ramps and keep their
+// complete reconstruction.
+fn booked_south(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:SouthDemand,mut book:SouthBook)->u64 {
+    let pass=road_pass(mut book,motion,400+road.id*4+lane,road.slot,demand,demand.shift.finish!=0)
+    match pass {
+        .Reuse=>return replay_road(mut cars,book.rides[..book.size],(motion-book.at).to_i32(),south_queue(road,lane)),
+        .Uncached=>return south_lane(mut cars,road,lane,motion,demand),
+        .Record=>{}
+    }
     let life=road.slot
     let count=south_dispatch(mut cars,road,lane,motion,demand,true,mut book.rides,mut book.size,mut life)
     book.until=motion+life.to_i64()
