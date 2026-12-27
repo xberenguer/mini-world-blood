@@ -1,0 +1,139 @@
+namespace projector
+
+test "A simulated shoulder call recovers by Pacific date and stays clear of clock changes and New Year" {
+    let start=1798511400000i64
+    let v=shoulder_visit(vegas_date(start))
+    assert v.minute==1110 && v.meet==383430 && v.leave==809920 && v.paint==37
+    assert shoulder_visit(vegas_date(start+v.leave.to_i64()+25000))==v
+    for ms in [1772963999999i64,1772964000000,1793523599999,1793523600000,1798789500000] {
+        assert shoulder_visit(vegas_date(ms)).minute==0
+    }
+    let visits=0i32
+    let first=1798315200000i64
+    for d in 0i64..365 {
+        // 06:00, noon, 18:00 PST (one hour later in summer).
+        for h in [-6i64,0,6] {
+            let ms=first+86400000*d+3600000*h
+            let t=vegas_date(ms)
+            let p=shoulder_visit(t)
+            if p.minute==0 {continue}
+            visits+=1
+            let open=ms-minute_ms(t,ms)+p.minute.to_i64()*60000
+            let end=open+p.leave.to_i64()+25000
+            assert p.meet>=210000 && p.meet<=391000
+            assert p.leave-p.meet>=390000 && p.leave-p.meet<=631000
+            assert shoulder_visit(vegas_date(open))==p && shoulder_visit(vegas_date(end))==p
+            assert vegas_date(open).hour>=4 && vegas_date(end).hour<21
+        }
+    }
+    assert visits>350 && visits<550
+}
+
+test "Sedan holds still for the pickup, work lamp ends, and the sedan clears before the pickup leaves" {
+    let v=shoulder_visit(vegas_date(1798511400000))
+    assert shoulder_stop(v,0,false,false).fade==0
+    assert shoulder_stop(v,v.meet,true,false).fade==0
+    let first=shoulder_stop(v,20000,false,false)
+    let tools=shoulder_stop(v,v.meet+30000,true,false)
+    assert first.x==348.0 && first.fade==256 && first.running==0 && first.hazard>0
+    assert tools.x==340.25 && tools.fade==256 && tools.work==256 && tools.running==0
+    assert shoulder_stop(v,v.leave-12000,true,false).work==0
+    assert shoulder_stop(v,v.leave+10000,false,false).fade==0
+    assert shoulder_stop(v,v.leave+13000,true,false).x==tools.x
+    assert shoulder_stop(v,v.leave+25000,true,false).fade==0
+    assert shoulder_stop(v,20000,false,true).hazard==shoulder_stop(v,25000,false,true).hazard
+    for pickup in [false,true] {
+        let begin=if pickup {v.meet} else {0i32}
+        let finish=if pickup {v.leave+13000} else {v.leave}
+        for section in [begin,finish] {
+            for j in 0i32..710 {
+                let age=section+j*17
+                let a=shoulder_stop(v,age,pickup,false)
+                let b=shoulder_stop(v,age+17,pickup,false)
+                assert std.i32.abs(a.fade-b.fade)<=4
+                if a.fade==0 || b.fade==0 {continue}
+                assert b.x>=a.x && b.x-a.x<0.11
+                assert std.i32.abs(a.hazard-b.hazard)<=5
+                if pickup && age<v.leave {assert first.x-a.x>=7.75}
+            }
+        }
+    }
+}
+
+test "Every painted shoulder sample clears I-15 traffic, gantries and elevated decks" {
+    let route=freeway_path()
+    let samples=0i32
+    for x in 328i32..376 {
+        for y in 425i32..467 {
+            if !shoulder_road(x,y) {continue}
+            samples+=1
+            assert !road_cover(x,y) && !freeway_gantry(x,y) && freeway_cover_power(x,y)==256
+        }
+    }
+    assert samples==150
+    let rig=FleetModel{kind:.Rig,front:50,rear:50,width:22}
+    for lane in 2i32..6 {
+        let dir=if lane%2==0 {1.0} else {-1.0}
+        for knot in [19u64,20] {
+            for step in 0i32..=512 {
+                let p=lane_point(route,knot*3,step.to_f64()/512.0,dir,freeway_offset(lane),1.4)
+                let cx=std.f64.round(16.0*p.x).to_i32()
+                let cy=std.f64.round(16.0*p.y).to_i32()
+                let dx=std.f64.round(16.0*p.dx).to_i32()
+                let dy=std.f64.round(16.0*p.dy).to_i32()
+                for x in (cx/16-7)..=(cx/16+7) {
+                    for y in (cy/16-7)..=(cy/16+7) {
+                        if !shoulder_road(x,y) {continue}
+                        let u=x*16-cx
+                        let w=y*16-cy
+                        let a=(u*dx+w*dy)/16
+                        let b=(w*dx-u*dy)/16
+                        assert fleet_coverage(rig,a,b)==0
+                        if std.i32.abs(a)<=67 {assert std.i32.abs(b)>=27}
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "Both vehicles register in ASCII by day and night and leave no residual glyphs on exit or rewind" {
+    let src=Vec.filled(1280*832,0u32)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let mask=0u64
+    let rows=[0u64;238]
+    for i in 121u64..134 {rows[i]=7u64<<16}
+    for start in [1798493760000i64,1798511400000] {
+        let t=vegas_date(start)
+        let v=shoulder_visit(t)
+        assert v.minute>0
+        let base=if t.daylight==0 {0x242630u32} else {0x80736f}
+        for c in mut src {c=base}
+        for k in mut keys {k=0}
+        let _=project_rows(mut pix,src,mut keys,mut mask,rows)
+        let clear=keys[125*512+136]
+        let seen=0u64
+        let both=v.meet+30000
+        for age in [-1i32,20000,both,v.leave+25000,both] {
+            for y in 425u64..467 {
+                for x in 328u64..376 {src[y*1280+x]=base}
+            }
+            let ms=start+age.to_i64()
+            i15_assistance(mut src,ms,ms,vegas_date(ms))
+            let _=project_rows(mut pix,src,mut keys,mut mask,rows)
+            let a=keys[125*512+136]
+            let b=keys[126*512+139]
+            if age<0 || age>v.leave {assert a==clear && b==clear}
+            else if age==20000 {assert a==clear && b!=clear}
+            else {
+                assert a!=clear && b!=clear
+                if seen!=0 {assert seen==a}
+                seen=a
+            }
+        }
+        for i in 0u64..src.len() {
+            if src[i]!=base {assert shoulder_road((i%1280).to_i32(),(i/1280).to_i32())}
+        }
+    }
+}

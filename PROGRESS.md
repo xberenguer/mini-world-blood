@@ -2,6 +2,10 @@
 
 ## 27 December 2026
 
+### Taxis and roadside assistance
+
+On [Aria Place](https://www.openstreetmap.org/way/52133906), up to three cabs slow, wait and leave in order. On I‑15, a disabled sedan occasionally draws a service pickup onto the shoulder. The incidents and dispatches are simulated.
+
 ### West Fremont and the airport
 
 [Circa, Plaza and Golden Nugget](docs/FREMONT-HOTELS.md) have separate silhouettes and lighting. Look east of Westgate for the [Joe W. Brown Drive cyclists](docs/NORTHWALK.md#cycling-by-westgate). The [airport](docs/AIRPORT.md) now has surveyed taxiway paint, a parallel arrival and short ground-service trips. Regenerate the southern map to see the taxiway surface changes.
