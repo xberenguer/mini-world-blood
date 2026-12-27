@@ -113,6 +113,35 @@ fn dial_packet(mut d:CityDial,raw:[u8],ms:i64,initial:bool) {
     for i in first..raw.len() {dial_key(mut d,raw[i].to_u64(),ms)}
 }
 
+// An explicit in-session replacement can pass just the selected offset.
+// Ordinary launches still start live. Use monotonic time and the exact
+// input-file generation so a stale update cannot override a newer key.
+fn update_offset(raw:str,ms:i64,inode:u64)->i64 {
+    if inode==0 || raw.len()>192 || raw.contains("\0") {return 0}
+    let doc=try {std.json.Doc.parse(raw)?} catch {std.json.Bad {..}=>return 0}
+    let row=doc.root()
+    let at=report_int(row,"monotonic_ms")
+    let generation=report_int(row,"input_inode")
+    let value=report_int(row,"offset_ms")
+    if at<=0 || at>ms || ms-at>=10000 || generation<=0 || generation.to_u64()!=inode {return 0}
+    if value<= -86400000 || value>=86400000 {return 0}
+    value
+}
+
+test "A replacement keeps the selected instant only for its own input generation" {
+    let raw=r#"{"monotonic_ms":1111000,"input_inode":23456,"offset_ms":-1198765}"#
+    assert update_offset(raw,1111050,23456)== -1198765
+    assert update_offset(raw.replace("-1198765","450001"),1111050,23456)==450001
+    assert update_offset(raw,1110999,23456)==0
+    assert update_offset(raw,1121000,23456)==0
+    assert update_offset(raw,1111050,23457)==0
+    assert update_offset(raw,1111050,0)==0
+    assert update_offset(raw.replace("-1198765","86400000"),1111050,23456)==0
+    assert update_offset(raw.replace("-1198765","-86400000"),1111050,23456)==0
+    assert update_offset("{}",1111050,23456)==0
+    assert update_offset("broken",1111050,23456)==0
+}
+
 // The shortcut writer atomically replaces this one private tmpfs file.
 // Check its inode once on each existing frame tick. No blocking waits,
 // additional timer, directory scan or delayed file monitor notifications.
@@ -125,6 +154,17 @@ fn dial_inode(dir:i32)->u64 needs {Gst} {
     info[4]
 }
 
+fn take_update(dir:i32,inode:u64,ms:i64)->i64 needs {Edge,Gst,std.sys.Fs} {
+    if dir<0 || inode==0 {return 0}
+    let base=Edge.runtime_dir().to_str() ?? ""
+    if base=="" {return 0}
+    let raw=try {std.sys.Fs.read_regular_bounded_nofollow("${base}/vegas-ascii.update",192)?.to_str() ?? ""}
+        catch {std.sys.IoError {..}=>return 0}
+    let value=update_offset(raw,ms,inode)
+    if value==0 || dial_inode(dir)!=inode {return 0}
+    if Gst.consume(dir,c"vegas-ascii.update",0)!=0 {return 0}
+    value
+}
 fn read_dial(mut d:CityDial,ms:i64,initial:bool) needs {Edge,std.sys.Fs} {
     let base=Edge.runtime_dir().to_str() ?? ""
     if base=="" {return}
