@@ -23,11 +23,11 @@ The peak fractions are display choices for the subset of lanes drawn at this sca
 
 ## Playback and integration
 
-The [district renderer](../src/regional.blood) draws cars on the extended 1280 × 832 map after composing terrain and before drawing aircraft or projecting glyphs. It passes the presence of a surveyed freeway to `south_driving`. The result counts painted cars from the local routes alone. The calendar instant `now` and local `t` select lighting and existing closure rules. The event pulse and occupancy follow the selected date. The continuous detail clock `phase` drives dispatch, movement and signals during a dial hold. The renderer uses `south_driving` with a row mask in the retained airport view. The two clocks coincide during ordinary playback.
+The [district renderer](../src/regional.blood) draws cars on the extended 1280 × 832 map after composing terrain and before drawing aircraft or projecting glyphs. It passes the presence of a surveyed freeway to `scheduled_driving`. The result counts painted cars from the local routes alone. The calendar instant `now` and local `t` select lighting and existing closure rules. The event pulse and occupancy follow the selected date. The continuous detail clock `phase` drives dispatch, movement and signals during a dial hold. The retained airport view uses a row mask. The standalone `south_driving` entry point reconstructs every lane for comparison. The two clocks coincide during ordinary playback.
 
 A stable entry slot determines each car's paint and travel time. A bounded replay calculates its queue position, reserves space beyond short intersections and delays release behind the preceding car. Green lasts 61 seconds in a modelled 144-second cycle with four seconds of amber. Perpendicular through movements at the airport approaches and Russell are offset by 72 seconds. A stopped queue leaves about 10.7 metres between centres so individual roofs remain visible. The renderer hides cars in 62 lane-specific intervals identified from bridges, ramps and foreground buildings in the map bake.
 
-For local incidents use `south_route(id)` and a zero-based lane numbered from the driver's left. `south_point(road,metres,south_offset(road,lane))` returns the projected position and direction. Measure distance from the first point of that directed route. A future blocked lane can reserve a downstream release time in `south_release` so its approach brakes naturally.
+For local incidents use `south_route(id)` and a zero-based lane numbered from the driver's left. `south_point(road,metres,south_offset(road,lane))` returns the projected position and direction. Measure distance from the first point of that directed route. A future blocked lane can reserve a downstream release time in `south_launch` so its approach brakes naturally.
 
 ## Verification
 
@@ -36,6 +36,36 @@ Run `blood test --release -k 'South road'`. The tests cover signed lane travel, 
 A ticket samples event demand at dispatch. An attendance change cannot retroactively admit traffic in front of an existing queue. The two route origins inside an intersection, Russell westbound and Sinatra northbound, reserve entry against the opposing light. Each surveyed cover interval now clips individual body and lamp samples at each lip. The old full-vehicle disappearance remains only when every visible part is behind the deck.
 
 An earlier offline stress run on the initial routes checked 32 starting times and four admission levels across all lanes. It sampled 13,394,392 matched vehicle intervals and 72,579 stop-line crossings. The checks found no backward movement, mid-route appearances or entries during red. The smallest observed same-lane separation was 10.7 metres. Useful next work includes turning movements at Russell and measured local signal splits.
+
+## Reservation reuse
+
+The [lane cache](../src/southbook.blood) keeps every admitted ticket in order, including hidden leaders. A car’s dispatch instant stays fixed as the motion clock advances. Signal crossings and downstream storage therefore stay fixed in absolute time while the same tickets and demand rules apply. Each new frame evaluates the active stop, acceleration, brake lights and following distance at the exact current millisecond.
+
+A lane plan expires at the next dispatch slot, the first pending car’s entry or the first millisecond beyond the oldest ticket’s inclusive horizon, whichever comes first. A second stop shortens this interval before its brake ramp can begin. Overlapping active stops or a short output buffer disable reuse. The half-hour demand anchor and both event ages must advance consistently with motion. Lanes affected by construction and the outgoing side of a clock release use full reconstruction.
+
+Each camera can hold up to 42 lane plans with 384 tickets each. On this arm64 build the 392,784-byte array is allocated on entering a south or east view. A full plan that cannot fit the next ticket is discarded. Reusing a camera requires no saved traffic file. For future incidents, include new variable reservation inputs in `SouthDemand` or run that lane without reuse.
+
+### Verification and CPU
+
+Run `blood test --release --guard -k 'South bookings'` for [the boundary tests](../src/southbooktests.blood). They cover all surveyed lanes through an overlapping game day, the exact expiry instant, independent dial motion, lane changes, both daylight saving transitions, night work, overlapping stops and truncated storage.
+
+A private Blood 0.0.22 release comparison used a shared Apple silicon development Mac. It alternated the order of the original and revised implementations per frame and measured process CPU. Both included the [parked aircraft change](PERFORMANCE.md#parked-aircraft-on-the-desktop-tour). Each of 19 scenarios ran 900 updates across all 24 lane groups, including the older freeway fallback. All 410,400 evaluations matched the count, ticket, exact distance, paint and brake level of 20,252,092 cars. The largest observed reservation list had 313 entries.
+
+Reconstructing all lanes on each 60 Hz step took 733 µs on a game day and 860 µs with simultaneous stadium and arena demand. Reuse reduced these to 59 and 64 µs. During overnight work the same comparison gave 449 and 149 µs. Rapid independent dial changes, repeated backwards jitter and random clock jumps offered almost no reuse. The updated code cost 7–10 µs more per full lane set in these cases, roughly 1%. These figures exclude the road paint pass.
+
+The complete 30 Hz [desktop tour](PERFORMANCE.md#eight-stop-desktop-tour) used both map caches, the timetable, synthetic weather and aircraft, beginning at noon in Las Vegas on December 27, 2026. The comparison below includes all shared scene work but excludes input, uploads, display and scheduling.
+
+| Camera | Updates | Before | After | Change |
+| --- | ---: | ---: | ---: | ---: |
+| MGM and Tropicana | 2,400 | 5.677 ms | 5.019 ms | -11.6% |
+| KLAS | 1,200 | 3.473 ms | 3.041 ms | -12.4% |
+| Northern and central holds | 6,000 | 2.201 ms | 2.194 ms | -0.3% |
+| Travel | 1,920 | 10.544 ms | 10.282 ms | -2.5% |
+| Entire tour | 11,520 | 4.448 ms | 4.219 ms | -5.2% |
+
+Another 2,160 paired frames included terrain capture. Mean process CPU per frame went from 6.27 to 5.46 ms with two events, 8.60 to 7.93 ms with storm and event traffic, and 7.75 to 7.05 ms during a release. With large date jumps the cost changed from 16.89 to 16.84 ms. An accelerated dial increased it from 5.01 to 5.06 ms. All 13,680 scene pairs matched pixels, projection keys, damage, map samples, prior traffic reservations, coach state and reported aircraft counts.
+
+Separate road-only comparisons with the surveyed freeway enabled and disabled matched 2,880 full 1280 × 832 buffers, painted counts and row masks, covering 935,919 painted vehicles. Including paint, the mean cost of this road pass went from 1.08 to 0.72 ms. Release builds matched all 24 RGB proofs. The guarded suite passed 693 tests with two Linux-only skips. All 672 portable tests passed. The tests exercise scene rendering without measuring real display cadence. Next, check the northern traffic reconstruction independently, including the timed Plaza closure.
 
 ## Queue and paint costs
 
