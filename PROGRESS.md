@@ -120,6 +120,10 @@ Both 96-frame Mac launches animated through four backing sizes with the menu con
 
 The integration with `51e369c` passed 467 Mac, 463 Linux and 450 portable tests. The two native hosts matched 26 images, including all six stadium views. Both 96-frame Mac runs cycled through four backing sizes. All 180 animation frames changed, and the motion check reported zero outliers. Under concurrent builds, the resize runs had 11 gaps over 25 ms including one 370 ms stall. A heavily loaded headless Sway session interpreted one 120 ms input as a hold. The shorter 60 ms press clicked as expected. Both sessions restored their recorded camera after restart. Check input timestamps under load and update the calendar as official results arrive.
 
+### Hacienda on game days
+
+Fans cross [Hacienda](docs/HACIENDA.md) toward Allegiant Stadium before ten dated games and walk back toward the Strip in a denser wave after play. Two December reports and the January championship plan anchor the closure calendar. Other access times, crowd counts and staff placements are estimates. The release runs passed 671 checks on macOS, 667 on Linux and 650 in the portable suite. Both bakes and 43 scene comparisons matched. An integrated replay matched 884 fresh redraws through camera and dial changes. Check the west turn when the new north entry opens and update closure times as dated reports become available.
+
 ### East and south map edges
 
 The join now follows local changes in the ground instead of cutting a straight line across the city. Both hosts use the same path at every hour. We checked 24 map views across noon, sunset and night, camera limits in eight directions and a restart at the airport. The white roof on Trump Tower stays visible at night. A planned Linux update can carry a preview through a single restart. A normal launch still follows Las Vegas time.
