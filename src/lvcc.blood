@@ -1,0 +1,173 @@
+namespace projector
+
+// OSM relation 19515850 has two outer members and two inner rings.
+// The original way-only bake includes the entrance roof and the link
+// to North Hall, but misses the hall itself. Check the site, including
+// the bus yard, before filling the gap in the two in-memory exposures.
+// Geometry © OpenStreetMap contributors. See docs/LVCC.md.
+@overflow(wrap)
+fn lvcc_stamp(day:[u32],night:[u32])->u64 {
+    if day.len()<NORTH_BAND || night.len()<NORTH_BAND {return 0}
+    let h=14695981039346656037u64
+    for y in -246i32.. -85 {
+        for x in 524i32..730 {
+            let k=((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()
+            let pair=(day[k]&0xffffff).to_u64()|((night[k]&0xffffff).to_u64()<<24)
+            h=(h^pair)*1099511628211
+        }
+    }
+    h
+}
+
+fn lvcc_known(key:u64)->bool {
+    key==0xe2454ff089f96f68u64 || key==0x4a2a008710d95097u64
+}
+
+// Physical metres east and south of 36.1359826, -115.1595118.
+fn lvcc_xy(e:f64,s:f64,h:f64)->MapPin {
+    MapPin{x:514.782891+0.277079*e+0.267761*s,
+        y: -181.366061-0.186376*e+0.195327*s-0.275*h}
+}
+
+priv fn lvcc_west(s:f64)->f64 {
+    if s<28.5 {return 74.0+0.36*s}
+    if s<68.0 {return 52.3+0.38*(s-28.5)}
+    if s<81.0 {return 67.3+1.42*(s-68.0)}
+    if s<145.0 {return 85.76+0.395*(s-81.0)}
+    if s<174.0 {return 113.85-0.013*(s-159.0)*(s-159.0)}
+    // The four angled sections face Diamond Lot.
+    if s>=297.0 && s<363.0 {
+        let t=(s-297.0)/16.5
+        return 47.0-8.7*t-5.7*(t-std.f64.floor(t))
+    }
+    204.9-0.5302*s
+}
+
+// The asymmetrical crown widens and rises towards the southern plaza.
+// Fit to 3DEP profiles across the canopy, from the atrium to the tip.
+priv fn lvcc_arch(e:f64,s:f64)->f64 {
+    let t=std.f64.clamp((s-325.0)/65.0,-1.0,1.0)
+    let r=t*t
+    let ridge=132.33-11.06*t-0.24*r
+    let u=(e-ridge)/(26.89+17.60*t+5.44*r)
+    let curve=std.f64.max(0.0,1.0-0.48*u*u)
+    return 27.73-0.61*t-0.76*r+(10.42+7.66*t+2.20*r)*curve*curve
+}
+
+priv fn lvcc_top(e:f64,s:f64)->f64 {
+    if s<0.3 || s>=389.2 || e<0.25 || e>380.0 {return 0.0}
+    let w=lvcc_west(s)
+    if e<w {return 0.0}
+    let edge=e-0.365*s
+    if edge>237.6 {return 0.0}
+    if s>367.9 {
+        if e>196.0+0.35*(s-368.0) {return 0.0}
+        if s>386.0+3.2*std.f64.max(0.0,1.0-(e-115.0)*(e-115.0)/3500.0) {return 0.0}
+    }
+    // Both openings through the terrace remain visible beneath its rim.
+    if s>=345.9 && s<367.6 {
+        if e>38.1-std.f64.max(0.0,s-353.3)*0.53 &&
+           e<38.1+1.88*(s-345.9) && e<47.1+std.f64.abs(s-350.6)*0.5 {return 18.7}
+        if s>366.3 && e>=54.5 && e<=57.6 {return 18.7}
+    }
+    if edge>227.5 && s<364.0 {return 9.8+s*0.003}
+    let a=edge-160.5
+    let hall=22.1+0.0044*s-(if a<0.0 { -0.026*a} else {0.014*a})
+    if e>=74.0+0.338*s {return hall}
+    if s<116.0 {return 15.2}
+    if s>246.0 && e>=60.0 && e<194.0 {
+        let h=lvcc_arch(e,s)
+        if s>330.0 {return h}
+        if s>280.0 || e<116.0+(s-220.0)*0.70 {return h}
+    }
+    if s>230.0 || e-w<24.0 {
+        let rise=std.f64.clamp((e-w)*0.07,0.0,4.0)
+        return 24.3+rise
+    }
+    18.7
+}
+
+priv fn lvcc_solid(u:f64,v:f64,z:f64)->bool {
+    let e=u-0.707850*z
+    let s=v+0.732483*z
+    let top=lvcc_top(e,s)
+    if top<=0.0 || z>top {return false}
+    // The front edge projects about 38 m beyond the glass wall.
+    if s>350.7 && e>83.0 && e<190.0 && z<top-5.0 {return false}
+    true
+}
+
+// Keep the complete four-sample contributions from the existing
+// link, Elvis Presley Boulevard, the drive and the west sidewalk.
+// The indoor escalator on way 1549198119 belongs under this roof.
+priv fn lvcc_clear(x:i32,y:i32)->bool {
+    let a=x.to_f64()-514.782891
+    let b=y.to_f64()+181.366061
+    let u=1.87768864*a-2.57400046*b
+    let v=1.79164221*a+2.66357488*b
+    if v< -6.8 || v>386.0 || (x>=668 && v>358.0) {return false}
+    if v>360.0 && u+0.53*v<206.0 {return false}
+    if v<70.0 && u-0.38*v<42.4 {return false}
+    if v>=70.0 && v<155.0 && u-0.38*v<56.2 {return false}
+    true
+}
+
+priv fn lvcc_surface(x:f64,y:f64)->NorthInk {
+    let a=x-514.782891
+    let b=y+181.366061
+    let u=1.87768864*a-2.57400046*b
+    let v=1.79164221*a+2.66357488*b
+    if u<0.0 || u>415.0 || v< -25.0 || v>390.0 {return NorthInk{}}
+    let hi=if v>200.0 && u<240.0 {48.0f64} else {30.0}
+    let lo=hi-3.0
+    while lo>=0.0 && !lvcc_solid(u,v,lo) {
+        hi=lo
+        lo-=3.0
+    }
+    if lo<0.0 {return NorthInk{}}
+    for _ in 0i32..3 {
+        let mid=(hi+lo)*0.5
+        if lvcc_solid(u,v,mid) {lo=mid} else {hi=mid}
+    }
+    let e=u-0.707850*lo
+    let s=v+0.732483*lo
+    let top=lvcc_top(e,s)
+    if top-lo>0.7 {return lvcc_wall(e,s,lo,top)}
+    lvcc_roof(e,s,top)
+}
+
+fn lvcc_install(mut day:[u32],mut night:[u32])->Option<Vec<u32>> {
+    if !lvcc_known(lvcc_stamp(day,night)) {return Option.None}
+    Option.Some(lvcc_relief(mut day,mut night))
+}
+
+priv fn lvcc_relief(mut day:[u32],mut night:[u32])->Vec<u32> {
+    if day.len()<NORTH_BAND || night.len()<NORTH_BAND {return Vec.filled(0,0u32)}
+    let fine=Vec.with_capacity<u32>(11200)
+    for y in -238i32.. -102 {
+        for x in 534i32..721 {
+            if !lvcc_clear(x,y) {continue}
+            let k=((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()
+            let d=[day[k];4]
+            let n=[night[k];4]
+            for j in 0u64..4 {
+                let xx=x.to_f64()+if j%2==0 {-0.25} else {0.25}
+                let yy=y.to_f64()+if j<2 {-0.25} else {0.25}
+                let c=lvcc_surface(xx,yy)
+                if c.weight>0 {
+                    d[j]=c.day
+                    n[j]=c.night
+                    let stroke=lvcc_fine(xx,yy,c.lift)
+                    if stroke!=0 {
+                        let sx=2*(x-534)+(j%2).to_i32()
+                        let sy=2*(y+238)+(j/2).to_i32()
+                        fine.push(stroke|(sy.to_u32()<<9)|sx.to_u32())
+                    }
+                }
+            }
+            day[k]=avg(avg(d[0],d[2]),avg(d[1],d[3]))
+            night[k]=avg(avg(n[0],n[2]),avg(n[1],n[3]))
+        }
+    }
+    fine
+}

@@ -1,0 +1,134 @@
+namespace projector
+
+// CES 2027 hotel shuttles at West Hall, from the organizer's flyer.
+// Jan 5 00:00 Pacific (UTC-8). Dated service, never an annual loop.
+// Direction and headway are published. Phase offsets, curb movements,
+// walking parties and the dwell at this representative bay are modeled.
+const CES_FIRST:i64=1799136000000
+
+@derive(Copy,Eq)
+enum LvccFlow {Inbound,Mixed,Outbound}
+
+@derive(Copy,Eq)
+struct LvccVisit {
+    flow:LvccFlow=LvccFlow.Mixed,route:i32=0,age:i32=0,exhibits:bool=false
+}
+
+fn lvcc_visit(clock:DistrictClock)->LvccVisit {
+    if clock.now<CES_FIRST || clock.now>=CES_FIRST+5*86400000 {return LvccVisit{}}
+    let date=clock.now-(clock.now-CES_FIRST)%86400000
+    let day=((date-CES_FIRST)/86400000).to_i32()
+    let minute=((clock.now-date)/60000).to_i32()
+    let outbound=if day==4 {840i32} else {960}
+    let open=if day==1 {600i32} else {540}
+    let start=480i32
+    let all=true
+    let flow=LvccFlow.Mixed
+    if day==0 {
+        if minute<480 || minute>=1080 {return LvccVisit{}}
+    } else if minute<450 || minute>=outbound+150 {
+        return LvccVisit{}
+    } else if minute<630 {
+        start=450
+        flow=.Inbound
+    } else if minute<outbound {
+        start=630
+        all=false
+    } else {
+        start=outbound
+        flow=.Outbound
+    }
+    // The calendar gates service immediately during a hold. Only short
+    // journeys use the motion clock. Reduce before subtracting.
+    let period=if flow==.Mixed {1800000i64} else {1200000}
+    let delta=clock.phase%period-(date+start.to_i64()*60000)%period
+    let offset=(delta+2*period)%period
+    let spacing=if all {period/8} else {period}
+    // Lead each block with the one through route. Its headway stays
+    // intact when the other seven routes pause or resume.
+    let order=[7i32,1,2,3,4,5,6,8]
+    let route=order[(offset/spacing).to_u64()]
+    LvccVisit{flow:flow,route:route,age:(offset%spacing).to_i32(),
+        exhibits:day>0 && minute>=open && minute<outbound+120}
+}
+
+// Measured station along the one-way drive on OSM ways 948544683 and
+// 948544679. Stop on the straight, well before the fork. Axis and
+// transverse offsets use the same local metres as the hall.
+fn lvcc_drive(station:f64)->MapPin {
+    let a=[0.0f64,-64.2,382.9, 3.2,-63.2,379.9, 8.3,-59.4,376.6,
+           12.9,-55.1,374.9, 46.0,-23.9,363.8, 47.6,-22.6,362.9,
+           49.6,-21.2,361.4, 51.4,-20.3,359.9, 54.9,-19.0,356.6,
+           61.6,-17.4,350.1, 64.8,-16.0,347.2, 72.9,-10.8,341.1,
+           94.5,0.5,322.7, 118.7,12.4,301.5, 138.0,21.4,284.5,
+           163.8,33.6,261.7, 212.4,56.5,218.9, 218.6,59.5,213.4,
+           270.9,84.3,167.4]
+    let d=std.f64.clamp(station,0.0,270.9)
+    let i=0u64
+    while i+6<a.len() && d>a[i+3] {i+=3}
+    let t=(d-a[i])/(a[i+3]-a[i])
+    MapPin{x:a[i+1]+t*(a[i+4]-a[i+1]),y:a[i+2]+t*(a[i+5]-a[i+2])}
+}
+
+// Cruise, brake over eight seconds, dwell for 63 s, then pull away.
+// The visible section ends before the turn onto the north frontage.
+fn lvcc_station(age:i32)->f64 {
+    let s=std.num.clamp(age,0,140000).to_f64()*0.001
+    if s<21.0 {return 12.0+3.6*s}
+    if s<29.0 {return 102.0-0.225*(29.0-s)*(29.0-s)}
+    if s<=92.0 {return 102.0}
+    let leg=s-92.0
+    let speed=158.0/44.0
+    if leg<8.0 {return 102.0+speed*leg*leg/16.0}
+    102.0+speed*(leg-4.0)
+}
+
+// Just outside the front door at station 106.5, across the plaza,
+// then along the west side of footway 1214766439. The 1.4 m offset
+// keeps the entire four-pixel character clear of the hall at this scale.
+const LVCC_LINK:f64=20.2
+const LVCC_NORTH:f64=45.0
+const LVCC_SOUTH:f64=48.7
+
+fn lvcc_apron(metres:f64,south:bool)->MapPin {
+    let d=std.f64.max(0.0,metres)
+    if d<LVCC_LINK {
+        let t=d/LVCC_LINK
+        return MapPin{x:7.7+20.2*t,y:312.9-0.5*t}
+    }
+    if !south {
+        let t=std.f64.min(1.0,(d-LVCC_LINK)/24.8)
+        return MapPin{x:27.9+14.9*t,y:312.4-19.8*t}
+    }
+    if d<36.2 {
+        let t=(d-LVCC_LINK)/16.0
+        return MapPin{x:27.9-7.9*t,y:312.4+13.9*t}
+    }
+    let t=std.f64.min(1.0,(d-36.2)/12.5)
+    MapPin{x:20.0-4.0*t,y:326.3+11.8*t}
+}
+
+// One walker represents one small party. Disperse from the door, or
+// queue and advance as the front groups board. Give both approaches
+// the same arrival cadence at the merge. Negative means off the path.
+fn lvcc_passenger(v:LvccVisit,i:i32,boarding:bool,south:bool)->f64 {
+    if v.route==0 || i<0 || i>=6 || (v.flow==.Mixed && i>=3) {return -1.0}
+    let end=if south {LVCC_SOUTH} else {LVCC_NORTH}
+    if boarding {
+        if v.flow==.Inbound {return -1.0}
+        let first=if v.flow==.Mixed {55000i32} else {45500}
+        let until=first+8150*i-v.age
+        let elapsed=v.age-3300*i
+        if until<=0 || elapsed<0 {return -1.0}
+        let free=LVCC_SOUTH-0.00128*elapsed.to_f64()
+        if free>end {return -1.0}
+        let gap=std.f64.min(3.0+3.8*i.to_f64(),3.8*until.to_f64()/8150.0)
+        return std.f64.max(free,gap)
+    }
+    if v.flow==.Outbound {return -1.0}
+    let elapsed=v.age-32000-5900*i
+    let pace=0.00119+0.000038*((i+v.route)%7).to_f64()
+    let metres=pace*elapsed.to_f64()
+    if elapsed<0 || metres>end {return -1.0}
+    metres
+}

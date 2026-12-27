@@ -34,6 +34,10 @@ The [Gateway Arches](docs/GATEWAY.md#light-on-the-boulevard) now cast their movi
 
 The [arches and suspended sign](docs/GATEWAY.md) cross Las Vegas Boulevard beside the STRAT. Pedestrians can continue from the Bob Stupak crossing toward the hotel and pause for a photo. Laser survey points constrain the two curves. The lamp animation, foot traffic and photo stops are estimates. Both hosts matched 43 offline scenes. Verify the platform approach and give walkers priority before adding hotel turns.
 
+### Convention Center West Hall
+
+The [West Hall survey](docs/LVCC.md) fills the empty patch left when the importer skipped a building relation with two inner openings. The roof and glass entry fit the local height survey. CES shuttles use the published January 5–9, 2027 service blocks. Coach movements and visitor counts are estimates. No map rebuild is needed. The release passed 674 tests on macOS and 670 on Linux. The portable suite passed 653 checks. Both maps and all 43 scene comparisons matched across hosts. A closer check matched 1,922 full redraws and kept the connector and public roads clear. Verify any updated stop assignments, freight windows and service dates against the next event plan.
+
 ### North Strip Monorail
 
 Four-car trains move between SAHARA and the Convention Center and pause at Westgate. [Both guideways](docs/NORTH.md#monorail) follow mapped curves. The release also includes solar aircraft shadows and the faster shared character renderer.
