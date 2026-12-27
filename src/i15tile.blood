@@ -1,0 +1,77 @@
+namespace projector
+
+// One bit per changed sample in a car's scratch row, including the
+// high byte. Keep the common 16-wide reduction at a fixed trip count.
+fn i15_tile_changes(a:[u32],b:[u32])->u32 {
+    let bits=0u32
+    if a.len()==16 && b.len()==16 {
+        for i in 0u64..16 {
+            let bit=if a[i]!=b[i] {1u32<<i.to_u32()} else {0}
+            bits=bits|bit
+        }
+    } else {
+        let width=std.num.min(16u64,std.num.min(a.len(),b.len()))
+        for i in 0u64..width {
+            if a[i]!=b[i] {bits=bits|(1u32<<i.to_u32())}
+        }
+    }
+    bits
+}
+
+// Each survey word holds 16 exposed samples starting at centre - 8.
+// Require both horizontal neighbours before aligning to the tile. The
+// same test on the next row handles a vertical half step.
+priv fn i15_mask_row(line:[u32],pan:Pan,left:i32,j:i32)->u32 {
+    if j<0 || j>=line.len().to_i32() {return 0}
+    let offset=left-i15_center(line,j.to_u64())+8
+    if offset<= -16 || offset>=16 {return 0}
+    let bits=line[j.to_u64()]>>16
+    if pan.x%2!=0 {bits=bits&(bits>>1)}
+    if offset>=0 {bits>>offset.to_u32()} else {(bits<<(-offset).to_u32())&65535}
+}
+
+fn i15_tile_mask(line:[u32],pan:Pan,x:i32,y:i32)->u32 {
+    let left=x+i15_left(pan.x)
+    let j=y+pan.y/2-832
+    let mask=i15_mask_row(line,pan,left,j)
+    if pan.y%2==0 {mask} else {mask&i15_mask_row(line,pan,left,j+1)}
+}
+
+test "I-15 car tiles preserve every difference including clipped high bytes" {
+    let a=[0xff112233u32;16]
+    let b=a
+    for bits in 0u32..65536 {
+        for i in 0u64..16 {
+            let change=if i%2==0 {0xff000000u32} else {1u32}
+            b[i]=if (bits&(1u32<<i.to_u32()))==0 {a[i]} else {a[i]^change}
+        }
+        assert i15_tile_changes(a,b)==bits
+    }
+    for n in 0u64..16 {
+        assert i15_tile_changes(a[..n],b[..n])==(1u32<<n.to_u32())-1
+    }
+}
+
+test "I-15 car tile masks match each scalar deck probe on both surveys" {
+    let route=Vec.filled(I15_JOIN_ROWS,0u32)
+    for j in 0u64..route.len() {
+        let mask=[0xffffu32,0x7c31,0x1fff,0xbfee,0,0xfffe][j%6]
+        route[j]=(mask<<16)|((0x3780+j.to_u32()*15)&65535)
+    }
+    for rows in [704u64,I15_JOIN_ROWS] {
+        let line=route[..rows]
+        for j in [-1i32,0,1,2,3,4,5,rows.to_i32()-1,rows.to_i32()] {
+            let centre=i15_center(line,std.num.clamp(j,0,rows.to_i32()-1).to_u64())
+            for dx in [-199i32,0,1] {for dy in [0i32,1] {
+                let p=Pan{x:dx,y:2*(432+j)+dy,extended:true}
+                for offset in -17i32..=17 {
+                    let x=centre-8-i15_left(dx)+offset
+                    let mask=i15_tile_mask(line,p,x,400)
+                    for i in 0i32..16 {
+                        assert (((mask>>i.to_u32())&1)!=0)==i15_visible(line,p,x+i,400)
+                    }
+                }
+            }}
+        }
+    }
+}

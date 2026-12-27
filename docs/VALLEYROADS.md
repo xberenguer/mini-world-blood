@@ -1,6 +1,8 @@
 # I-15 from Town Square to South Point
 
-The [original freeway](../MAP.md#i-15-south-of-the-original-view) now continues another 8.5 km along each carriageway when the valley survey is present. Follow the mainline through the I-215 interchange, past Silverton and on to South Point. The four illustrated streams keep their upstream drivers, reservations, individual pace, paint, lamps and overnight diversion. The mainline has traffic in both directions. The slips and cross streets remain static.
+The [original freeway](../MAP.md#i-15-south-of-the-original-view) now continues another 8.5 km along each carriageway when the valley survey is present. Follow the mainline through the I-215 interchange, past Silverton and on to South Point. The four illustrated streams keep their upstream drivers, reservations, individual pace, paint, lamps and overnight diversion. The mainline has traffic in both directions. The [beltway and two Exit 10 ramps](BELTWAY.md) carry their own traffic. The I-15 ramps and other cross streets remain static.
+
+See [idle cameras and I-15 redraws](QUIETVIEWS.md) for CPU measurements, simulated flights and weather, and road visibility tests.
 
 ## What is measured
 
@@ -33,4 +35,4 @@ With local maps run `./projector --valley-check`. Compare the Town Square, Silve
 - An unbounded replay and the visible-ticket calculation agreed on 832 road frames. A further 5,504 frames throughout the upstream approach matched the legacy route, including half-step pans. Separately, 840 full-scene comparisons matched cold redraws through holds, clock jumps and releases. These checks included the half-step Silverton camera.
 - The renderer can skip the bridge search if the whole search band is open. In 3,024 paired road frames after warm-up this reduced mean road CPU cost by 16–28% across nine views. At Silverton it fell from 599 to 432 µs. The test timed only I-15. The rendered pixels and redraw marks matched the full search.
 
-Future work can connect surveyed interchange ramps after measuring their local traffic and reserving safe merges. Keep the mainline driver identity across every split and join.
+Future work can connect the I-15 ramps after measuring their local traffic and reserving merges. Keep the mainline driver identity across every split and join.

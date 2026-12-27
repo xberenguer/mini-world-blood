@@ -1,0 +1,109 @@
+namespace projector
+
+// Check all four taps against the projected roof and wall mask. This
+// hides the moving driver as the car passes below the porte-cochère.
+priv fn point_tap(mut pix:[u32],mut keys:[u64],mut tiles:u64,
+        site:PointSite,p:Pan,q:MapPin,color:u32,power:i32) {
+    if power<=0 {return}
+    let x=std.f64.floor(q.x).to_i32()
+    let y=std.f64.floor(q.y).to_i32()
+    let u=lamp_fade(((q.x-x.to_f64())*1000.0).to_i32(),1000)
+    let v=lamp_fade(((q.y-y.to_f64())*1000.0).to_i32(),1000)
+    for j in 0i32..2 {
+        for i in 0i32..2 {
+            if point_mask(site,x+i,y+j)!=.Open {continue}
+            let a=(if i==0 {256-u} else {u})*(if j==0 {256-v} else {v})/256
+            let k=std.num.min(256,a*(400-a*9/16)/256)*power/256
+            if k>0 {hotel_dot(mut pix,mut keys,mut tiles,x+i-p.x,y+j-p.y,color,k.to_u32())}
+        }
+    }
+}
+
+priv fn point_paint(id:i32,sky:SkyBands)->u32 {
+    let color=[0xf9f6edu32,0x984132,0x526476,0xd3d2cc,0xebe9df,0x424253,0x212736,0x8a929e]
+    let c=color[(id%8).to_u64()]
+    sun_pixel(c,twilight(c,0x1c1531,139),sky)
+}
+
+priv fn point_car(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:PointSite,p:Pan,
+        car:PointCar,color:u32,light:bool,weight:i32) {
+    let a=car.amount*weight/256
+    if a==0 {return}
+    for j in -2i32..=2 {
+        let u=car.u+car.x*0.93*j.to_f64()
+        let v=car.v+car.y*0.93*j.to_f64()
+        let roof=if j==1 {0x303248u32} else {color}
+        point_tap(mut pix,mut keys,mut tiles,site,p,point_pin(u,v,0.0),0x121328,a)
+        point_tap(mut pix,mut keys,mut tiles,site,p,point_pin(u,v,1.45),roof,a)
+        if light && std.i32.abs(j)==2 {
+            let hue=if j==2 {0xffedb5u32} else {0xfd4027}
+            point_tap(mut pix,mut keys,mut tiles,site,p,point_pin(u,v,0.75),hue,a)
+        }
+    }
+}
+
+priv fn point_stall(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:PointSite,p:Pan,
+        q:MapPin,deck:bool,sky:SkyBands,seed:i32,load:i32) {
+    let alpha=lamp_fade(load-seed%242,15)
+    if alpha==0 {return}
+    let part=if deck {PointPart.Deck} else {PointPart.Open}
+    let x=std.f64.round(q.x).to_i32()
+    let y=std.f64.round(q.y).to_i32()
+    let side=if deck {1i32} else { -1}
+    let body=point_paint(seed/73,sky)
+    // A 4.5 by 2 m car projects to roughly four native pixels.
+    // Distinguish the roof, windshield, bonnet and shaded flank.
+    for j in 0i32..4 {
+        let u=x+(if j==0 { -1i32} else if j==2 {1} else {0})
+        let v=y+(if j==0 { -side} else if j==2 {side} else if j==3 {1} else {0})
+        if point_mask(site,u,v)!=part {continue}
+        let a=if j==1 {alpha} else if j==3 {alpha*2/3} else {alpha*7/8}
+        let ink=if j==3 {0x111326u32} else if j==2 {0x273044}
+            else if j==0 {twilight(body,0x56464b,199)} else {body}
+        hotel_dot(mut pix,mut keys,mut tiles,u-p.x,v-p.y,ink,a.to_u32())
+    }
+}
+
+// Sparse stall samples leave the aisles open. The first two rows
+// beside aisle 775419073 reserve three places for modeled visits.
+priv fn point_parking_rows(mut pix:[u32],mut keys:[u64],mut tiles:u64,
+        site:PointSite,p:Pan,t:VegasTime,flow:PointFlow,sky:SkyBands,now:i64) {
+    let rows=[212.6f64,218.7,231.5,237.8,252.0,258.0]
+    for i in 0i32..6 {
+        for j in 0i32..20 {
+            if (i==1 && j>=10 && j<=12) || (i==2 && j==10) {continue}
+            let v=if j<10 { -77.9+j.to_f64()*6.5} else {36.3+(j-10).to_f64()*6.2}
+            let q=point_pin(rows[i.to_u64()],v,1.25)
+            point_stall(mut pix,mut keys,mut tiles,site,p,q,false,sky,grain(i+43,j),flow.lot)
+        }
+    }
+    for j in 0i32..8 {
+        let v=64.8+(j/2).to_f64()*18.8+(j%2).to_f64()*13.3
+        for i in 0i32..19 {
+            let u= -72.0+i.to_f64()*6.4
+            if u> -41.0 && u< -34.0 {continue}
+            point_stall(mut pix,mut keys,mut tiles,site,p,point_pin(u,v,24.6),true,sky,
+                grain(i+169,j+40),flow.deck)
+        }
+    }
+    let ms=(t.hour*3600+t.minute*60+t.second)*1000+((now%1000+1000)%1000).to_i32()
+    for i in 0i32..3 {
+        let visit=point_visit(t,i)
+        let car=point_park(i,visit,ms)
+        if car.amount==0 {continue}
+        let moving=ms<visit.arrive*1000+29000 || ms>=visit.leave*1000
+        point_car(mut pix,mut keys,mut tiles,site,p,car,point_paint(i,sky),moving,256)
+        point_party(mut pix,mut keys,mut tiles,site,p,visit,i,ms)
+    }
+}
+
+priv fn point_activity(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:PointSite,
+        p:Pan,phase:i64,flow:PointFlow,sky:SkyBands,weight:i32) {
+    for i in 0i32..4 {
+        let age=((phase%180000).to_i32()+180000-i*45000+180000)%180000
+        let a=lamp_fade(flow.valet-(i*3%4)*65,61)*weight/256
+        if a==0 || age>=76000 {continue}
+        point_car(mut pix,mut keys,mut tiles,site,p,point_valet(age),point_paint(i*3,sky),true,a)
+    }
+    point_walkers(mut pix,mut keys,mut tiles,site,p,flow,phase,weight)
+}

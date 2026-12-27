@@ -1,0 +1,133 @@
+namespace projector
+
+// The free-form pool, wading basin and spa sit in the west courtyard.
+// The venue currently lists a seasonal closure. Keep the water quiet.
+priv fn point_yard(u:f64,v:f64,bias:i32)->PointSurface {
+    if u< -123.0 || u> -16.0 || v< -123.5 || v> -54.0 {return PointSurface{}}
+    for c in [MapPin{x: -119.0,y: -60.0},MapPin{x: -109.0,y: -61.0},
+            MapPin{x: -95.0,y: -61.0},MapPin{x: -85.0,y: -61.0},
+            MapPin{x: -66.0,y: -60.0},MapPin{x: -42.0,y: -105.0},
+            MapPin{x: -113.0,y: -118.0},MapPin{x: -121.0,y: -87.0}] {
+        let r=(u-c.x)*(u-c.x)+(v-c.y)*(v-c.y)
+        if r<19.0 {return point_surface(.Palm,9.1-0.19*r,0x56723c,0x19312d,bias*3,130)}
+    }
+    if (u+108.8)*(u+108.8)+(v+77.9)*(v+77.9)<21.0 ||
+       (u+84.8)*(u+84.8)+(v+75.0)*(v+75.0)<13.0 ||
+       site_inside([-930i32,-880, -890,-850, -750,-860, -720,-810, -740,-710,
+           -690,-700, -680,-760, -640,-770, -560,-700, -580,-820, -560,-830,
+           -560,-910, -660,-890, -700,-950, -800,-940, -850,-980, -930,-960],u,v) {
+        return point_surface(.Pool,0.0,0x28bbcf,0x19748a,bias*2,184)
+    }
+    let gazebo=(u+110.0)*(u+110.0)+(v+102.0)*(v+102.0)
+    if gazebo<54.0 {return point_surface(.Yard,5.6-0.05*gazebo,0xcf8751,0x713d2c,bias,151)}
+    let shade=u< -99.0 || v> -64.0
+    point_surface(.Yard,0.0,if shade {0xab9567u32} else {0xe2bc96},0x423342,bias,47)
+}
+
+fn point_floor(u:f64,v:f64,bias:i32)->PointSurface {
+    if v< -123.5 && u< -18.0 && u> -42.1 {return PointSurface{}}
+    if point_hotel(u,v) {return point_tower(u,v,bias)}
+    if point_casino(u,v) {return point_resort(u,v,bias)}
+    if point_halls(u,v) {return point_hall_roof(u,v,bias)}
+    if point_garage(u,v) {return point_parking(u,v,bias)}
+    point_yard(u,v,bias)
+}
+
+priv fn point_wall(part:PointPart,x:i32,z:i32,shade:bool)->PointSurface {
+    let post=x%8==0
+    let line=z%2==0
+    if part==.Wing || part==.Crown {
+        let trim=z==1 || part==.Crown
+        let room=!trim && !post && line
+        let seed=grain(x/2,z/2)
+        let warm=if shade {0xaa7350u32} else {0xe5b37a}
+        let glass=if shade {0x444256u32} else {0x82604e}
+        let day=if trim {0xecc591u32} else if post {tint(warm,29)} else if room {glass} else {warm}
+        let night=if trim {0xffba64u32} else if post {0xc67c3b} else if room {0x211e30} else {0x79412a}
+        let accent=if room {132i32} else if trim || post {187} else {102}
+        let p=point_surface(part,0.0,day,night,if room {seed%23-11} else {0},accent)
+        if room && x%2!=0 {p.room=1+seed}
+        return p
+    }
+    if part==.Deck {
+        let floor=line && !post
+        let day=if floor {0x5c5255u32} else {0xb5a396}
+        let night=if floor && x%9==0 {0xffcd88u32} else if floor {0x141524} else {0x48323a}
+        return point_surface(.Garage,0.0,day,night,0,139)
+    }
+    if part==.Palm {return point_surface(part,0.0,0x444f30,0x15212c,0,79)}
+    let hall=part==.Hall || part==.SouthHall
+    let top=z==1 || post
+    let day=if hall {0xb99e86u32} else {0xc18655}
+    let night=if z==1 {0xf09e49u32} else if post {0x885337} else {0x492c34}
+    let bias=(if shade { -31i32} else {0})+(if top {12i32} else { -9})
+    point_surface(part,0.0,day,night,bias,if top {144i32} else {74})
+}
+
+// Align the local shadows with the field's east-to-west horizon.
+// A projected wall need never paint over the nearer roof in its column.
+priv fn point_column(ground:[PointSurface],mut screen:[PointSurface],
+        mut shadow:[i32],col:i32) {
+    let x=POINT_X+col
+    let limit=POINT_H
+    for i in 0i32..POINT_H {
+        let y=POINT_H-1-i
+        let row=y.to_u64()
+        let k=(y*POINT_W+col).to_u64()
+        let p=ground[k]
+        let from=if (x-2*(NORTH_LEFT-128))%3==0 && y>0 {row-1} else {row}
+        let sun=shadow[from]-1
+        shadow[row]=std.num.max(sun,p.rise)
+        if p.part==.Open {continue}
+        let top=y-p.rise
+        if top<0 || top>=limit {continue}
+        if sun>p.rise {
+            p.tone.day=twilight(ink_tone(p.tone.day,166),0x403e64,225)
+        }
+        let at=(top*POINT_W+col).to_u64()
+        let wall=std.num.min(limit,y+1)-top
+        if wall>2 || ground[k-1].part==.Open || ground[k+1].part==.Open {
+            p.ink=std.num.max(p.ink,157)
+            if p.part==.Wing {p.tone.night=0xffda7e}
+        }
+        screen[at]=p
+        let shade=ground[k-1].rise<ground[k+1].rise
+        for z in 1i32..wall {
+            screen[at+(z*POINT_W).to_u64()]=point_wall(p.part,x,z,shade)
+        }
+        limit=top
+    }
+}
+
+fn point_model(stamp:u64)->Option<PointSite> {
+    if stamp!=0x176f9b437a4162c8u64 {return .None}
+    let count=(POINT_W*POINT_H).to_u64()
+    let ground=Vec.filled(count,PointSurface{})
+    for y in 1i32..POINT_H-1 {
+        for x in 1i32..POINT_W-1 {
+            let q=point_base(x+POINT_X,y+POINT_Y)
+            ground[(y*POINT_W+x).to_u64()]=point_floor(q.x,q.y,grain(x,y)%15-7)
+        }
+    }
+    let screen=Vec.filled(count,PointSurface{})
+    let shadow=Vec.filled(POINT_H.to_u64(),0i32)
+    for i in 1i32..POINT_W-1 {
+        point_column(ground,mut screen,mut shadow,POINT_W-1-i)
+    }
+    let tones=Vec.filled(count,SiteTone{})
+    let mask=Vec.filled(count,PointPart.Open)
+    let accents=Vec.with_capacity<PointAccent>(23000)
+    for i in 0u64..count {
+        let q=screen[i]
+        if q.part==.Open {continue}
+        tones[i]=q.tone
+        mask[i]=q.part
+        if q.ink>0 {
+            accents.push(PointAccent{x:POINT_X+i.to_i32()%POINT_W,y:POINT_Y+i.to_i32()/POINT_W,
+                tone:q.tone,power:q.ink.to_u32(),room:q.room})
+        }
+    }
+    let palette=site_palette(tones,POINT_X,POINT_Y,POINT_W,46000)
+    let cells=site_cells(palette,tones,POINT_X,POINT_Y,POINT_W)
+    .Some(PointSite{palette:palette,cells:cells,mask:mask,details:accents})
+}

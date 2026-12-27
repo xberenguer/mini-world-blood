@@ -1,0 +1,94 @@
+namespace projector
+
+@derive(Copy)
+struct PointCar {u:f64=0.0,v:f64=0.0,x:f64=0.0,y:f64=0.0,amount:i32=0}
+
+// The private one-way lane passes below the east porte-cochère. OSM
+// 1030290736, 775419092, 1030290737, 775419093 and 775419094.
+fn point_valet(ms:i32)->PointCar {
+    if ms<0 || ms>=76000 {return PointCar{}}
+    let s=ms.to_f64()/1000.0
+    let d=if s<26.0 {4.31*s}
+        else if s<34.0 {129.3-0.269375*(34.0-s)*(34.0-s)}
+        else if s<52.0 {129.3}
+        else if s<58.0 {129.3+0.23*(s-52.0)*(s-52.0)}
+        else {137.58+2.76*(s-58.0)}
+    let lane=[0.0f64,160.5,83.3, 85.2,162.3,-1.9, 129.3,163.0,-46.0,
+        146.8,163.2,-63.5, 152.4,163.2,-69.1, 155.1,163.6,-71.8, 156.8,164.7,-73.1,
+        159.7,167.4,-74.3, 164.5,172.0,-75.5, 185.2,192.7,-75.8]
+    if d>=185.2 {return PointCar{}}
+    let i=0u64
+    while i+6<lane.len() && lane[i+3]<d {i+=3}
+    let len=lane[i+3]-lane[i]
+    let x=(lane[i+4]-lane[i+1])/len
+    let y=(lane[i+5]-lane[i+2])/len
+    let edge=std.f64.min(d,185.2-d)
+    PointCar{u:lane[i+1]+x*(d-lane[i]),v:lane[i+2]+y*(d-lane[i]),
+        x:x,y:y,amount:lamp_fade((edge*1000.0).to_i32(),5600)}
+}
+
+@derive(Copy,Eq)
+struct PointVisit {arrive:i32=0,leave:i32=0}
+
+// Reserve two alternating stalls for examples from different games,
+// and a third for the smaller showroom. The visit is reconstructed
+// directly from the local date and second, including a time jump.
+fn point_visit(t:VegasTime,bay:i32)->PointVisit {
+    if bay==2 && point_shows(t) {return PointVisit{arrive:66900,leave:74520}}
+    if bay==0 && t.year==2027 && t.month==1 && t.day>=12 && t.day<=16 {
+        let enter=if t.day==12 {24300i32} else if t.day==16 {25920} else {27420}
+        return PointVisit{arrive:enter,leave:if t.day==12 {69600i32} else {62400}}
+    }
+    let games=point_games(t)
+    let s=t.hour*3600+t.minute*60+t.second
+    for i in 0i32..games.1 {
+        if i%2!=bay {continue}
+        let tip=games.0*60+i*7200
+        let leave=if i+1==games.1 {games.2*60+780} else {tip+6700}
+        if s>=tip-1500 && s<leave+40 {return PointVisit{arrive:tip-1500,leave:leave}}
+    }
+    PointVisit{}
+}
+
+priv fn point_bay(bay:i32)->MapPin {
+    MapPin{x:if bay==1 {231.5f64} else {218.7},y:if bay==2 {44.1f64} else {36.3}}
+}
+
+// OSM aisle 775419073. Start five metres inside the lot edge so
+// the entire projected vehicle stays within the surveyed parking.
+// Pull in from the north, turn into the marked
+// row, back out the other way, pause and depart heading north.
+fn point_park(bay:i32,visit:PointVisit,ms:i32)->PointCar {
+    let age=ms-visit.arrive*1000
+    let exit=ms-visit.leave*1000
+    if visit.arrive==0 || age<0 || exit>=40000 {return PointCar{}}
+    let b=point_bay(bay)
+    let sign=if bay==1 {1.0f64} else {-1.0}
+    let r=6.4
+    if age<18000 {
+        let remaining=(18000-age).to_f64()/18000.0
+        let run=97.0-b.y-r
+        let d=remaining*(25.2+(run-25.2)*remaining)
+        return PointCar{u:225.1,v:b.y+r+d,x:0.0,y: -1.0,amount:lamp_fade(age,2300)}
+    }
+    if age<29000 {
+        let a=(age-18000).to_f64()/11000.0
+        let angle=std.f64.TAU*0.25*a*(1.54-0.08*a-0.46*a*a)
+        let x=std.f64.sin(angle)
+        let y=std.f64.cos(angle)
+        return PointCar{u:b.x-sign*r*y,v:b.y+r-r*x,x:sign*x,y: -y,amount:256}
+    }
+    if exit<=0 {return PointCar{u:b.x,v:b.y,x:sign,y:0.0,amount:256}}
+    if exit<15000 {
+        let a=exit.to_f64()/15000.0
+        let angle=std.f64.TAU*0.25*a*a*(3.0-2.0*a)
+        let x=std.f64.sin(angle)
+        let y=std.f64.cos(angle)
+        return PointCar{u:b.x-sign*r*x,v:b.y-r+r*y,x:sign*y,y:x,amount:256}
+    }
+    let seconds=std.f64.max(0.0,(exit-16000).to_f64()/1000.0)
+    let d=if seconds<5.0 {0.36*seconds*seconds} else {3.6*(seconds-2.5)}
+    let v=b.y-r+d
+    let fade=lamp_fade(((97.0-v)*1000.0).to_i32(),7200)
+    PointCar{u:225.1,v:v,x:0.0,y:1.0,amount:fade}
+}
