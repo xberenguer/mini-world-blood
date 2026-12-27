@@ -1,0 +1,56 @@
+namespace projector
+
+// Check the actual ground layer before the building pass obscures it.
+// The road class includes an edge as well as a paved centre. A thick
+// roof may conceal a whole turn, so ignore samples the camera cannot see.
+fn north_paved(zone:[u8],mask:[u8],p:RoadPoint)->bool {
+    let x=std.f64.round(2.0*(p.x-NORTH_LEFT.to_f64())+0.5).to_i32()
+    let y=std.f64.round(2.0*(p.y-NORTH_TOP.to_f64())+0.5).to_i32()
+    if x<0 || x>=2*NORTH_COLS || y<0 || y>=2*NORTH_ROWS {return false}
+    let i=(y*2*NORTH_COLS+x).to_u64()
+    let k=(y/2*NORTH_COLS+x/2).to_u64()
+    if i>=zone.len() || k>=mask.len() {return false}
+    if mask[k]&(1u8<<(2*(y%2)+x%2).to_u8())!=0 {return true}
+    let kind=zone[i]
+    kind==1 || kind==8 || kind==9 || kind==10
+}
+
+// At preparation only. Keep rendering the map with the v1 camera and
+// existing traffic if a resurvey moves or closes one of these streets.
+fn north_survey_matches(zone:[u8],mask:[u8])->bool {
+    if zone.len()<NORTH_BAND*4 || mask.len()!=NORTH_BAND {return false}
+    let lines=north_lines()
+    for line in lines {
+        let road=line.road
+        for metre in 0i32..=road.length {
+            let p=south_point(road,metre.to_f64(),0.0)
+            if !north_paved(zone,mask,p) {return false}
+        }
+        let plan=north_diversion(road.id,line.track,FREMONT_CLOSED)
+        if !plan.closed {continue}
+        for m in -10i32..46 {
+            let a=north_corner(road,(plan.approach+m).to_f64(),plan.approach,plan.out,1)
+            let b=north_corner(road,(plan.returning-m).to_f64(),plan.returning,plan.into,-1)
+            if !north_paved(zone,mask,a) || !north_paved(zone,mask,b) {return false}
+        }
+    }
+    true
+}
+
+test "Downtown roads require matching uncovered pavement before enabling a new survey" {
+    let mask=Vec.filled(NORTH_BAND,0u8)
+    let zone=Vec.filled(4*NORTH_BAND,1u8)
+    assert !north_survey_matches([],mask)
+    assert !north_survey_matches(zone,[])
+    assert north_survey_matches(zone,mask)
+    let road=north_line(3).road
+    let p=south_point(road,1316.0,0.0)
+    let x=std.f64.round(2.0*(p.x-NORTH_LEFT.to_f64())+0.5).to_i32()
+    let y=std.f64.round(2.0*(p.y-NORTH_TOP.to_f64())+0.5).to_i32()
+    let i=(y*2*NORTH_COLS+x).to_u64()
+    zone[i]=0
+    assert !north_survey_matches(zone,mask)
+    north_screen(mut mask,NORTH_COLS,x,y)
+    assert north_survey_matches(zone,mask)
+    assert !north_paved(zone,mask,RoadPoint{x: -1000.0,y: -1130.0,dx:1.0,dy:0.0})
+}
