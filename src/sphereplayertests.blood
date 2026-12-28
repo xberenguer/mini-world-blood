@@ -18,9 +18,9 @@ test "The public reel and mixed-rate local pack share one tick clock" {
     let a=led_fixture(false)
     let span=24*5005i64+30*4000
     assert led_duration(a)==span
-    let public_span=FACES_SPAN+DRAIN_SPAN+BEPIS_SPAN
+    let public_span=FACES_SPAN+BEPIS_SPAN
     let cycle=public_span+span
-    let t0=SPHERE_EPOCH+89967
+    let t0=SPHERE_EPOCH+86967
     let at=sphere_phase(t0,cycle)-public_span
     assert at==40 && led_at(a,at,[],true)==(32u64,256u32)
     assert led_at(a,24*5005-1,[],true).0==32+23*LED_STRIDE
@@ -66,10 +66,13 @@ test "One explicit catalogue visit survives a pan and expires without shuffling"
     assert sphere_link(SPHERE_EPOCH,0,0)==DomeCut{}
 }
 
-test "A drawn letter uses the recorded glass, edge mask and reflected colour" {
-    let data=Vec.filled(BEPIS_HEAD+2*3778,32u8)
+test "The running player crosses 89 to 90 with the glass, mask and reflection intact" {
+    // Put the first sample in the last clear exposure of the draining pool.
+    // The next exposure moves it without rewinding to drawing zero.
+    let land=DRAIN_SPAN-BEPIS_STEP
+    let first=BEPIS_HEAD+(land/BEPIS_STEP).to_u64()*3778
+    let data=Vec.filled(first+2*3778,32u8)
     let paint=[102u8,54,51,99,48,48]
-    let first=BEPIS_HEAD
     for i in 0u64..6 {
         data[first+1+i]=paint[i]
         data[8+94*6+i]=paint[i]
@@ -79,19 +82,52 @@ test "A drawn letter uses the recorded glass, edge mask and reflected colour" {
     let spot=first+8+30*65+32
     data[spot]=126
     data[spot+1]=126
+    // Give 90 a positive witness absent from both 0 and 89.
+    data[spot+3778+2]=126
     let day=Vec.filled(1280*274,0x303030u32)
     let center=172u64*1280+890
     day[center+1]=0xffffff
     let out=Vec.filled(day.len(),0u32)
     // A foreground cell still gets the reflected glow, never the
-    // letter painted on the glass behind it.
+    // sample painted on the glass behind it.
     let spill=out.clone()
     sphere_reflection(mut spill,889,185,88,0xf63c00,170)
     sphere_reflection(mut spill,886,201,53,0xf63c00,85)
-    bepis_draw(mut out,day,VegasTime{},data,0,256)
+    let cells=[0u32;3712]
+    assert bepis_reveal(mut cells,data,356000)==0xf63c00
+    assert cells[30*64+32]==0xf63c00
+    assert bepis_reveal(mut cells,data,360000)==0
+    assert cells[30*64+32]==0 && cells[30*64+34]==0xf63c00
+    let edition:Option<Vec<u8>> = .Some(move data)
+    sphere_player(mut out,day,SPHERE_EPOCH-1,VegasTime{},.None,edition,DomeCut{})
     assert out[center]==twilight(day[center],0xf63c00,5)
     assert out[center+1]==spill[center+1] && spill[center+1]!=0
     assert out[211*1280+889]!=0 && out[246*1280+886]!=0
-    bepis_draw(mut out,day,VegasTime{},data,4000,256)
+    sphere_player(mut out,day,SPHERE_EPOCH,VegasTime{},.None,edition,DomeCut{})
     assert out[center]==twilight(day[center],0,5)
+    assert out[center+2]==twilight(day[center+2],0xf63c00,5)
+    sphere_player(mut out,day,SPHERE_EPOCH-33,VegasTime{},.None,edition,DomeCut{})
+    assert out[center]==twilight(day[center],0xf63c00,5)
+    assert out[center+2]==twilight(day[center+2],0,5)
+}
+
+test "Drawings advance behind the receding water and match a rewind" {
+    // An alternating pair of swatches on the exposed upper glass
+    // catches a frozen decoder even if the surface itself moves.
+    let data=Vec.filled(BEPIS_HEAD+91*3778,32u8)
+    let white=8u64+94*6
+    for i in 0u64..6 {data[white+i]=102}
+    for n in 0u64..91 {
+        let start=BEPIS_HEAD+n*3778
+        data[start]=65
+        for i in 0u64..6 {data[start+1+i]=if n%2==0 {102u8} else {48u8}}
+        data[start+8+10*65+32]=if n%2==0 {126u8} else {32u8}
+    }
+    let q=[0u32;3712]
+    for n in [63i64,64,65,77,78,88,89,90,89,77,64] {
+        let hue=bepis_reveal(mut q,data,n*BEPIS_STEP)
+        let color=if n%2==0 {0xffffffu32} else {0u32}
+        assert q[10*64+32]==color
+        if n>=89 {assert hue==color}
+    }
 }

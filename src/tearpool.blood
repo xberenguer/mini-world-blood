@@ -1,37 +1,56 @@
 namespace projector
 
-// The first cry leaves a shallow pool. The second fills the sphere past
-// the eyes while both streams are still running. Height is independent
-// of the face's turns, and remains a pure function of presentation time.
+// The first streams run off the glass. The pool starts at the bottom
+// after the second sob breaks. Keep it level as the head turns.
+const TEAR_FILL:i32=23000
 const DRAIN_SPAN:i64=3*LED_HZ
+// Last whole millisecond before exposure 89 at 30 fps.
+const DRAIN_LAND:i32=41966
 
 fn tear_level(ms:i32)->f64 {
-    0.94-0.225*crying_ease(ms,10100,18400)-
-        0.97*crying_ease(ms,22300,36000)-0.86*crying_ease(ms,33400,38800)
+    // Start below even the highest ripple. The first lift catches
+    // the ribbons, then the rising pool covers the still-crying eyes.
+    0.98-0.22*crying_ease(ms,TEAR_FILL,25700)-
+        1.04*crying_ease(ms,23900,35100)-0.835*crying_ease(ms,33000,38800)
 }
 
-// In the opening drawing, only the lower coloured band is liquid.
+// In each moving drawing, only the lower coloured band is liquid.
 // Each column has its own lip and bottom. Do not reveal the band as
 // a second image behind the pool while the surface is still in motion.
 @derive(Copy)
 struct WaterColumn {first:u64=58,last:u64=58}
 
+@inline
+priv fn pool_blue(c:u32)->bool {
+    let b=c&255
+    b>(c>>16)+39 && b>((c>>8)&255)+32
+}
+
 fn pool_band(label:[u32],i:u64)->WaterColumn {
     let band=WaterColumn{}
     for j in 43u64..58 {
         let c=label[j*64+i]
-        let b=c&255
-        if b>(c>>16)+39 && b>((c>>8)&255)+32 {
+        if pool_blue(c) {
             if band.first==58 {band.first=j}
             band.last=j
         } else if band.first<58 {break}
+    }
+    // As the tilted band leaves the bottom of the glass, the last
+    // central sample can be mostly a pale reflection. Accept that
+    // contact only at the foot of the badge, never on the side rims.
+    if band.first==58 && i>=22 && i<=42 {
+        let q=label[56*64+i]
+        let b=q&255
+        if b>(q>>16)+33 && b>((q>>8)&255)+26 {
+            return WaterColumn{first:56,last:56}
+        }
     }
     band
 }
 
 // Expand the blue band up to the travelling waterline. Its vertical
 // coordinates contract with that same waterline until they coincide
-// exactly with the original samples at the first BEPIS exposure.
+// exactly with the moving samples by the end of the drain.
 priv fn pool_fold(label:[u32],i:u64,band:WaterColumn,depth:f64,scale:f64)->u32 {
     let row=std.num.clamp(band.first.to_f64()-0.5+depth*scale,band.first.to_f64(),band.last.to_f64())
     let j=row.to_u64()
@@ -44,12 +63,19 @@ fn tear_pool(mut pixels:[u32],label:[u32],ms:i32)->u32 {
     let top=tear_level(ms)
     let s=ms.to_f64()*0.001
     let drain=label.len()==3712
-    let drop=crying_ease(ms,39000,42000)
-    let settle=crying_ease(ms,40700,42000)
-    let dye=crying_ease(ms,40050,41870)
+    let drop=crying_ease(ms,39000,DRAIN_LAND)
+    let settle=crying_ease(ms,40700,DRAIN_LAND)
+    let dye=dome_mix(crying_ease(ms,40050,41870))
+    let rim=dome_mix(crying_ease(ms,40050,41000))
     let crest=crying_ease(ms,34600,38900)
-    let blue_mid=if drain {label[54*64+32]} else {0u32}
-    let detail=dome_mix(crying_ease(ms,41000,42000))
+    // This point stays within the rotating blue band for the entire
+    // reveal. The middle of the glass turns white as the mark tilts.
+    let blue_mid=0u32
+    if drain {
+        blue_mid=label[54*64+24]
+        if !pool_blue(blue_mid) {blue_mid=label[54*64+32]}
+    }
+    let detail=dome_mix(crying_ease(ms,41000,DRAIN_LAND))
     let red=0u32
     let green=0u32
     let blue=0u32
@@ -93,16 +119,13 @@ fn tear_pool(mut pixels:[u32],label:[u32],ms:i32)->u32 {
                     // The pool is wider than the ink band until the
                     // last slosh. Carry its mid-blue to the sides too.
                     let ink=blue_mid
-                    if band.first<58 {
-                        // The rim may carry a coloured reflection below
-                        // the blue band. Restore that sample as it settles.
-                        if j>band.last {ink=label[at]}
-                        else {
-                            let sample=pool_fold(label,i,band,depth,scale)
-                            ink=twilight(sample,blue_mid,detail)
-                        }
+                    // Keep rim reflections local. A single edge sample
+                    // cannot supply a whole column of moving liquid.
+                    if j>band.last {ink=label[at]}
+                    else if band.first<58 && (band.first!=band.last || j>=band.first) {
+                        ink=twilight(pool_fold(label,i,band,depth,scale),blue_mid,detail)
                     }
-                    sea=twilight(ink,sea,dome_mix(dye))
+                    sea=twilight(ink,sea,if j>band.last {rim} else {dye})
                 }
                 c=twilight(sea,c,dome_mix(0.5+depth*(17.5+13.4*settle)))
             }
