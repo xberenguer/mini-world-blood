@@ -1,0 +1,125 @@
+namespace projector
+
+test "Fashion red requires the diverted curb, a leader, clear paths and a full red margin" {
+    let at=1798765905267i64
+    let w=signal_window(11,at)
+    assert w.phase==11267 && w.red==88000
+    let zero=at-w.phase
+    let normal=SignalStop{crossing:77333,hold:76733}
+    assert !fashion_red_gap(zero+3999,0,-35000,-30000,normal,false)
+    assert !fashion_red_gap(zero+5999,0,-35000,-30000,normal,false)
+    assert fashion_red_gap(zero+6000,0,-35000,-30000,normal,false)
+    assert fashion_red_gap(zero+73000,0,-95000,-30000,normal,false)
+    assert !fashion_red_gap(zero+73001,0,-95000,-30000,normal,false)
+    assert !fashion_red_gap(zero+88000,0,-95000,-30000,normal,false)
+    assert !fashion_red_gap(at,0,-17767,-30000,normal,false)
+    assert fashion_red_gap(at,0,-17768,-5000,normal,false)
+    assert !fashion_red_gap(at,0,-17768,-4999,normal,false)
+    assert !fashion_red_gap(at,0,-25000,-30000,normal,true)
+    assert !fashion_red_gap(at-86400000,0,-25000,-30000,normal,false)
+    assert !fashion_red_gap(at+1440000,0,-25000,-30000,normal,false)
+    assert !fashion_red_gap(at,0,-25000,-30000,SignalStop{rank:1,hold:20000},false)
+    assert !fashion_red_gap(at,0,-25000,-30000,SignalStop{hold:14999},false)
+    assert fashion_foot_conflict(549.2,135.1) && fashion_foot_conflict(545.2,140.2)
+    assert fashion_walk_clear()
+}
+
+test "Fashion red uses the existing outer offset before stopping and rejoins without a jump" {
+    let road=strip_path()
+    let last=lane_point(road,12,2780.0/10679.0,1.0,strip_car_offset(),0.0)
+    for step in -4999i32..=4500 {
+        let p=last
+        if step<=0 {
+            let f=(7780+step).to_f64()/10679.0
+            p=fashion_approach(lane_point(road,12,f,1.0,strip_car_offset(),0.0),step)
+            if step>= -1000 {
+                let outer=lane_point(road,12,f,1.0,strip_coach_offset(),0.0)
+                assert std.f64.abs(p.x-outer.x)<0.00001 && std.f64.abs(p.y-outer.y)<0.00001
+            }
+            if step==0 {
+                let join=fashion_curb_point(0.0)
+                assert std.f64.abs(p.x-join.x)<0.00001 && std.f64.abs(p.y-join.y)<0.00001
+                assert (549.2-p.x)*p.dx+(135.1-p.y)*p.dy>5.0
+            }
+        } else {
+            p=fashion_curb_point(fashion_distance(step))
+        }
+        let x=p.x-last.x
+        let y=p.y-last.y
+        assert x*x+y*y>0.000003 && x*x+y*y<0.000022
+        assert p.dx*last.dx+p.dy*last.dy>0.9999
+        assert (p.x-543.0)*(p.x-543.0)+(p.y-136.0)*(p.y-136.0)>12.0
+        assert fashion_foot_conflict(p.x,p.y)
+        last=p
+    }
+    let end=fashion_point(fashion_distance(4500))
+    assert last.x==end.x && last.y==end.y
+}
+
+test "Fashion red two dated bookings brake to rest and release on red across rewind and coach veto" {
+    let road=strip_path()
+    let rows=Vec.filled(14*192,Reservation{})
+    let empty=Vec.filled(0,0u32)
+    let scene=Vec.filled(1280*832,0x384044u32)
+    let tickets=[191877575i64,191877613]
+    let ids=[107367i32,102797]
+    let arrivals=[1798765905267i64,1798766262013]
+    let followers=[191877576i64,191877615]
+    for j in 0u64..2 {
+        let ticket=tickets[j]
+        let at=arrivals[j]
+        let index=(ticket%192).to_u64()
+        for dt in [-5000i64,1720,4499,4500,5100,7350,8600,54000,7350,1720] {
+            let now=at+dt
+            let live=TrafficHistory{}
+            let cold=TrafficHistory{}
+            booked_lane(mut empty,now,0,-1,road,0,strip_car_offset(),mut live,mut rows)
+            auto_lane(mut empty,now,0,-1,road,0,strip_car_offset(),mut cold)
+            assert live==cold
+            let r=rows[index]
+            assert r.ticket==ticket && r.trip.id==ids[j] && r.trip.start==at-36342
+            assert r.plan.curb && r.plan.branch==36342 && r.plan.turn==11 && r.plan.delay==5100
+            let motion=replay_queue(r.plan,(now-r.trip.start).to_i32())
+            if dt>=1720 && dt<=4500 {assert motion.0==36342 && motion.1==256}
+            if dt==5100 {assert motion.0==36492}
+            if dt>=5700 {assert motion.0==36342+dt.to_i32()-5100}
+            if dt>=0 && dt<=8600 {assert junction_lamp(now,11)==0xff2010}
+            let f=rows[(followers[j]%192).to_u64()]
+            assert f.ticket==followers[j] && !f.plan.curb
+            let behind=replay_queue(f.plan,(now-f.trip.start).to_i32())
+            if dt<=8600 {assert behind.0+5350000/4070<=motion.0}
+        }
+        // Unknown fleet inputs do not acquire a turn when the last
+        // coach disappears. Calendar-backed service is a separate input.
+        let log=TrafficHistory{}
+        let fleet=[Coach{trip:1,block:1,sb:true,y:126000}]
+        let now=at+7350
+        let raw=Vec.filled(14*192,Reservation{})
+        let delay=0i32
+        for count in [0i32,1,0,1,0] {
+            booked_routes(mut scene,now,0,-1,fleet,count,false,mut log,mut raw)
+            let plan=raw[index].plan
+            assert raw[0].coach_veto && !plan.curb && plan.turn==0
+            if delay==0 {delay=plan.delay}
+            assert delay>5100 && plan.delay==delay
+        }
+        let t=vegas_date(now)
+        let sides=Vec.filled(0,0u32)
+        for count in [1i32,0,1] {
+            clipped_routes(mut scene,now,0,-1,fleet,deuce_plate_count(t,count),false,mut log,mut rows,mut sides,PlateClip{},diverted(t))
+            assert !rows[0].coach_veto && rows[index].plan.curb
+        }
+        // Isolate the SB layer so a lamp or opposing car cannot fake ink.
+        for y in 137u64..=140 {
+            for x in 545u64..=547 {scene[y*1280+x]=0x384044}
+        }
+        booked_lane(mut scene,now,0,-1,road,0,strip_car_offset(),mut log,mut rows)
+        let hits=0i32
+        for y in 137u64..=140 {
+            for x in 545u64..=547 {
+                if scene[y*1280+x]!=0x384044 {hits+=1}
+            }
+        }
+        assert hits>0
+    }
+}

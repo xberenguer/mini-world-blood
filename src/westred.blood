@@ -1,0 +1,143 @@
+namespace projector
+
+// One modeled decision per circular red, keyed to the motion clock.
+// Eastbound Washington to southbound N Valley View only. No assertion
+// about a posted control, measured turning share or current signal.
+@derive(Copy)
+struct ValleyTurn {at:i64=0,car:SouthCar=SouthCar{}}
+
+@derive(Copy,Eq)
+enum ValleyFace {Unknown,Circular,Arrow,Prohibited}
+@derive(Copy,Eq)
+enum ValleyUser {Walk,Cycle,Bus,Priority,Traffic,Receiver}
+@derive(Copy)
+struct ValleyBlock {user:ValleyUser,first:i64,last:i64}
+
+// The two crossings, the bike lane, all conflicting approaches and
+// the receiving segment form ONE exclusive resource. Through the tail
+// of every actor, including anyone waiting or obscured. No gap chaining.
+fn valley_blocked(at:i64,blocks:[ValleyBlock])->bool {
+    if blocks.len()>64 {return true}
+    for b in blocks {
+        if b.last<=b.first || (b.first<at+27000 && b.last>at-4000) {return true}
+    }
+    false
+}
+
+// Baseline west has four moving streams here. Expand a snapshot of
+// every body upstream by more than 31 s at the fastest lane speed
+// (13.9 m/s), plus 60 m for the box, vehicle tails and rounding.
+// Following and braking only reduce progress. No offscreen culling.
+fn valley_zone(metres:f64,gate:i32,source:bool)->bool {
+    let d=metres-gate.to_f64()
+    let low=if source { -550.0} else { -500.0}
+    d<=60.0 && d>=low
+}
+
+priv fn valley_cold(mut cars:[SouthCar],line:NorthLine,lane:i32,t:i64)->u64 {
+    south_lane(mut cars,line.road,lane,t,north_demand(line,south_clock(t,(0,0))))
+}
+
+// This branch cannot take a queued follower. Check the same stopped
+// head twice on the flat part of the queue trajectory, not its lights
+// alone. Confirm the straight version drains before the next review.
+fn valley_offer(at:i64,line:NorthLine,face:ValleyFace,blocks:[ValleyBlock])->ValleyTurn {
+    let no=ValleyTurn{at:at}
+    if face!=.Circular || at<86400000 || at>4102444800000 || valley_blocked(at,blocks) {return no}
+    let road=line.road
+    if road.id!=WEST_ROAD_FIRST+1 || road.slot!=8600 || road.lanes!=2 || road.stops!=3 ||
+        road.length!=3024 || road.speed!=13500 || road.gates[1].metre!=1666 ||
+        road.gates[1].start!=95000 || SOUTH_CYCLE!=144000 || SOUTH_GREEN!=61000 {return no}
+    let gate=road.gates[1]
+    if south_signal(south_phase(at,gate))!=0xff3231 || south_phase(at,gate)!=117000 ||
+        south_phase(at-4000,gate)<65000 || south_phase(at+26999,gate)!=143999 {return no}
+    let cars=[SouthCar{};128]
+    let k=SouthCar{}
+    let n=valley_cold(mut cars,line,1,at-4000)
+    if n==cars.len() {return no}
+    for i in 0u64..n {
+        let c=cars[i]
+        if !valley_zone(c.metres,1666,true) {continue}
+        if k.ticket!=0 || c.ticket<=0 || c.brake!=256 ||
+            std.f64.abs(c.metres-1662.9926)>0.00001 {return no}
+        k=c
+    }
+    if k.ticket==0 {return no}
+    let origin=south_point(road,k.metres,west_offset(1,1))
+    let corner=valley_pose(0.0)
+    if std.f64.abs(origin.x-corner.x)>0.00001 || std.f64.abs(origin.y-corner.y)>0.00001 ||
+        std.f64.abs(origin.dx-corner.dx)>0.00001 || std.f64.abs(origin.dy-corner.dy)>0.00001 {return no}
+    let kind=surface_profile(k).kind
+    let id=200000+auto_seed(k.ticket,431)%90000
+    if (kind!=.Compact && kind!=.Sedan) || service_vehicle(id)!=0 ||
+        auto_seed(68237,id)%1000<21 {return no}
+    let found=false
+    let m=valley_cold(mut cars,line,1,at)
+    for i in 0u64..m {
+        let c=cars[i]
+        if c.ticket==k.ticket && c.metres==k.metres && c.paint==k.paint && c.brake==256 {found=true}
+    }
+    if !found || m==cars.len() {return no}
+    for side in 0i32..2 {
+        let other=NorthLine{road:west_road(side),count:west_count(side)}
+        if other.road.lanes!=2 || other.road.speed!=13500 || other.road.slot!=8600 ||
+            other.road.gates[1].start!=95000 {return no}
+        for lane in 0i32..2 {
+            if side==1 && lane==1 {continue}
+            let size=valley_cold(mut cars,other,lane,at-4000)
+            if size==cars.len() {return no}
+            for j in 0u64..size {
+                if valley_zone(cars[j].metres,other.road.gates[1].metre,false) {return no}
+            }
+        }
+    }
+    // Beyond the exit a vehicle still counted as a through leader
+    // could reappear when the memo expires. Reject that scenario.
+    let size=valley_cold(mut cars,line,1,at+139999)
+    if size==cars.len() {return no}
+    for j in 0u64..size {if cars[j].ticket==k.ticket {return no}}
+    ValleyTurn{at:at,car:k}
+}
+
+fn valley_plan(line:NorthLine,motion:i64,mut books:[SouthBook])->ValleyTurn {
+    if motion<90000000 || motion>4102444800000 {return ValleyTurn{}}
+    let at=motion-(motion-68000)%144000
+    let slot=west_car_slot(1,1)
+    if slot<books.len() && books[slot].valley_turn.at==at {return books[slot].valley_turn}
+    // Model a circular face only at this registered junction.
+    // The 207 and Meadows traces stay south of this receiver. The 202
+    // is at Gold Coast. Only the four Washington streams enter here.
+    // Any new overlapping path needs reservations and a new cache key.
+    let turn=valley_offer(at,line,.Circular,[])
+    if slot<books.len() {books[slot].valley_turn=turn}
+    turn
+}
+
+fn valley_split(mut cars:[SouthCar],r:SouthRoad,motion:i64,demand:SouthDemand,
+        turn:ValleyTurn,mut moved:bool)->u64 {
+    let empty=[SouthRide{};1]
+    let used=0u64
+    let life=0i32
+    south_split(mut cars,r,1,motion,demand,false,mut empty[..0],mut used,mut life,turn.car.ticket,mut moved)
+}
+
+// Use the normal booked replay on the split lane. A separate key keeps
+// its reservations isolated from a through pass on either side of a
+// seek. Cap replay at the next decision even on consecutive turns.
+fn valley_booked(mut cars:[SouthCar],r:SouthRoad,motion:i64,demand:SouthDemand,
+        turn:ValleyTurn,mut book:SouthBook,mut moved:bool)->u64 {
+    let pass=road_pass(mut book,motion, -597,r.slot,demand,false)
+    match pass {
+        .Reuse=>{
+            moved=true
+            return replay_road(mut cars,book.rides[..book.size],(motion-book.at).to_i32(),south_queue(r,1))
+        },
+        .Uncached=>return valley_split(mut cars,r,motion,demand,turn,mut moved),
+        .Record=>{}
+    }
+    let life=r.slot
+    let n=south_split(mut cars,r,1,motion,demand,true,mut book.rides,mut book.size,mut life,
+        turn.car.ticket,mut moved)
+    if moved {book.until=std.num.min(turn.at+144000,motion+life.to_i64())}
+    n
+}
