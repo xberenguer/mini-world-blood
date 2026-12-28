@@ -21,6 +21,7 @@ Move left past the former Downtown edge. On a Mac the **LV → West valley** sub
 | North Las Vegas Airport | −6388 | −3316 |
 | [Springs Preserve train](PRESERVE.md) | −3760 | −1592 |
 | Lake Sahara | −6714 | 3096 |
+| [Desert Breeze skatepark](BREEZE.md) | −5358 | 3115 |
 
 The camera can reach −7110 horizontally. Home returns to the Strip and keeps the extended travel range. On Linux the existing local checkpoint owner records a western position and a legal fallback for each earlier map size. A missing or invalid western layer leaves the previous bounds intact. The Mac viewer can receive a position from an updating launcher. It writes no preference.
 
