@@ -1,0 +1,138 @@
+namespace projector
+
+// Microsoft USBuildingFootprints, Nevada, March 2021 v2 archive.
+// The preparation step reads the original uncompressed file. No JSON
+// tree or second statewide coordinate array. See docs/NEVADAROOFS.md.
+const NEVADA_ROOF_BYTES:u64=310487266
+const NEVADA_ROOF_RECORDS:u64=1006278
+const NEVADA_ROOF_ID:u64=0x4000000000000000
+
+priv fn nevada_token(data:[u8],mut cursor:u64,word:str)->bool {
+    if cursor>data.len() || word.len()>data.len()-cursor {return false}
+    for i in 0u64..word.len() {
+        if data[cursor+i]!=word.byte(i) {return false}
+    }
+    cursor+=word.len()
+    true
+}
+
+// Positive magnitudes. Up to three integral digits and fifteen
+// fractional digits fit in a u64. Zero cannot be in the Nevada box.
+priv fn nevada_degree(data:[u8],mut cursor:u64)->f64 {
+    let start=cursor
+    if start>=data.len() || data[start]<49 || data[start]>57 {return 0.0}
+    let value=0u64
+    let p=start
+    while p<data.len() && data[p]>=48 && data[p]<=57 {
+        if p-start==3 {return 0.0}
+        value=value*10+(data[p]-48).to_u64()
+        p+=1
+    }
+    if p>=data.len() || data[p]!=46 {return 0.0}
+    p+=1
+    let scale=1u64
+    while p<data.len() && data[p]>=48 && data[p]<=57 {
+        if scale==1000000000000000 {return 0.0}
+        value=value*10+(data[p]-48).to_u64()
+        scale*=10
+        p+=1
+    }
+    if scale==1 {return 0.0}
+    cursor=p
+    value.to_f64()/scale.to_f64()
+}
+
+fn nevada_near(lat:f64,lon:f64)->bool {
+    let east=(lon+115.228384)*90000.0
+    let north=(lat-36.091667)*111000.0
+    let trail_east=(lon+115.261717)*90000.0
+    let trail_north=(lat-36.095271)*111000.0
+    east*east+north*north<=2550.0*2550.0 ||
+        trail_east*trail_east+trail_north*trail_north<=2550.0*2550.0
+}
+
+// Ignore release and capture dates after checking the bounded syntax
+// used in this archive. Other GeoJSON layouts require a new survey.
+priv fn nevada_properties(data:[u8],mut p:u64)->bool {
+    if !nevada_token(data,mut p,"]]},\"properties\":{\"release\":") ||
+            p>=data.len() || (data[p]!=49 && data[p]!=50) {return false}
+    p+=1
+    if !nevada_token(data,mut p,",\"capture_dates_range\":\"") {return false}
+    let start=p
+    while p<data.len() && data[p]!=34 {
+        let c=data[p]
+        if p-start>=32 || ((c<48 || c>57) && c!=47 && c!=45) {return false}
+        p+=1
+    }
+    nevada_token(data,mut p,"\"}}")
+}
+
+priv fn nevada_ring(mut out:Survey,data:[u8],mut p:u64,number:u64)->bool {
+    if !nevada_token(data,mut p,"    {\"type\":\"Feature\",\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[") {return false}
+    let start=out.points.len()
+    let first=MapPin{}
+    let prior=MapPin{}
+    let keep=false
+    let count=0u64
+    let area=0.0f64
+    while true {
+        if count>=33 || p+2>data.len() || data[p]!=91 || data[p+1]!=45 {return false}
+        p+=2
+        let x= -nevada_degree(data,mut p)
+        if x< -121.0 || x> -113.0 || p>=data.len() || data[p]!=44 {return false}
+        p+=1
+        let y=nevada_degree(data,mut p)
+        if y<34.0 || y>43.0 || p>=data.len() || data[p]!=93 {return false}
+        p+=1
+        if count==0 {
+            first=MapPin{x:x,y:y}
+            keep=nevada_near(y,x)
+        } else {
+            area+=(prior.x-first.x)*(y-first.y)-(x-first.x)*(prior.y-first.y)
+        }
+        prior=MapPin{x:x,y:y}
+        if keep {
+            if out.points.len()>=154577 {return false}
+            out.points.push(strip_xy(y,x))
+        }
+        count+=1
+        if p>=data.len() || data[p]!=44 {break}
+        p+=1
+    }
+    if count<4 || prior.x!=first.x || prior.y!=first.y || area==0.0 ||
+            !nevada_properties(data,mut p) {return false}
+    if keep {
+        if out.ways.len()>=19986 {return false}
+        out.ways.push(MapWay{id:NEVADA_ROOF_ID+number,start:start,end:out.points.len(),
+            kind:.Tower,closed:true})
+    }
+    true
+}
+
+priv fn nevada_collection(data:[u8],records:u64)->Option<Survey> {
+    if data.len()>NEVADA_ROOF_BYTES || records==0 || records>NEVADA_ROOF_RECORDS {return .None}
+    let p=0u64
+    if !nevada_token(data,mut p,"{\r\n  \"type\":\"FeatureCollection\",\r\n  \"features\":\r\n  [\r\n") {return .None}
+    let out=Survey{points:Vec.with_capacity<MapPin>(std.num.min(records*8,154577)),
+        ways:Vec.with_capacity<MapWay>(std.num.min(records,19986))}
+    for i in 1u64..=records {
+        if !nevada_ring(mut out,data,mut p,i) {return .None}
+        if i<records && !nevada_token(data,mut p,",") {return .None}
+        if !nevada_token(data,mut p,"\r\n") {return .None}
+    }
+    if !nevada_token(data,mut p,"  ]\r\n}\r\n") || p!=data.len() || out.ways.len()==0 {return .None}
+    .Some(move out)
+}
+
+fn nevada_roofs(data:[u8])->Option<Survey> {
+    if data.len()!=NEVADA_ROOF_BYTES || std.hash.crc32c(data)!=0x05ab3c07 {return .None}
+    let .Some(out)=nevada_collection(data,NEVADA_ROOF_RECORDS) else {return .None}
+    if out.ways.len()!=19986 || out.points.len()!=154577 {return .None}
+    .Some(move out)
+}
+
+fn read_nevada_roofs(file:str)->Option<Survey> needs {std.sys.Fs} {
+    let raw=try {std.sys.Fs.read_regular_bounded_nofollow(file,NEVADA_ROOF_BYTES)?}
+        catch {std.sys.IoError{..}=>return .None}
+    nevada_roofs(raw.view_of())
+}
