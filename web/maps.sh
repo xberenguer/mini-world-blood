@@ -5,7 +5,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 site=$(realpath -- "${1:?Pass the site directory created by web/build.sh}")
 [[ "$site" != "$root" && "$site" != "$root/"* && -s "$site/vegas.wasm" && ! -L "$site/vegas.wasm" ]]
-maps=(south north valley sun west)
+maps=(south north valley sun west summerlin)
 case ${DISTRICT-0} in
     0) builder=survey
        [[ -z ${DISTRICT_INPUTS+x} ]] || { echo 'DISTRICT_INPUTS requires DISTRICT=1' >&2; exit 1; } ;;
@@ -45,8 +45,10 @@ fi
 echo '9c3bddcb5d2fcbc0c648e59301325a34def8986118c1943c26db9afa77ee3c25  nevada-latest.osm.pbf' | sha256sum -c -
 blood build projector.main --release -o survey
 ./survey
+# Check the complete survey, including the paired v2 western sheets.
+# No local desktop map is used by this build.
+sha256sum -c "$root/web/build/$builder.sha256"
 if [[ $builder == district ]]; then
-    sha256sum -c "$root/web/build/district.sha256"
     sed '/<!-- district-credit -->/c\          District outlines © <a href="https://github.com/microsoft/USBuildingFootprints" target="_blank" rel="noopener noreferrer">Microsoft</a> (ODbL 1.0), checked against USDA NAIP 2024.' "$site/index.html" > index.html
 fi
 for map in "${maps[@]}"; do

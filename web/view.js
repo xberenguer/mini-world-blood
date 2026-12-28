@@ -10,7 +10,8 @@ const destinations = [
   [16, 'Town Square', 3], [17, 'Sunset Park', 3], [18, 'Silverton', 3],
   [19, 'South Point', 3], [23, 'Cactus Garden', 3],
   [31, 'St John the Baptist', 3], [32, 'Spanish Trail', 4],
-  [26, 'North Las Vegas Airport', 4], [27, 'Springs Preserve', 4], [28, 'Lake Sahara', 4]
+  [26, 'North Las Vegas Airport', 4], [27, 'Springs Preserve', 4], [28, 'Lake Sahara', 4],
+  [29, 'Las Vegas Ballpark', 5], [30, 'Desert Shores', 5]
 ];
 for (const [code, name] of destinations) place.add(new Option(name, code));
 const dateOptions = {
@@ -30,6 +31,7 @@ const controls = document.querySelectorAll('.controls :is(button, select, input)
 const enable = on => controls.forEach(el => { el.disabled = !on; });
 enable(false);
 let requested = 1, layer = 0, waiting = 0, frames = 0, pointer, deferred, fallback, lastMinute, errorTimer;
+let maxLayer = 4;
 const edition = document.documentElement.dataset.edition;
 const illustrated = new URL(location.href).searchParams.get('map') !== 'survey';
 const worker = new Worker(new URL('./worker.js', import.meta.url));
@@ -61,22 +63,29 @@ function notice(message, fatal = false) {
 }
 
 function send(code, a, b = 0, time = performance.now()) {
+  if ((code === 4 || code === 6) && (waiting || deferred)) cancelPending();
+  // A left step can be clipped at the exact end of a linked west view.
+  if ((code === 5 && a === 100) || (code === 1 && a < 1280)) entry = undefined;
   tell({ type: 'input', event: [code, a, b, Math.round(time)] });
 }
 
 // Only transport decimal integers that fit the bridge. Blood checks the
 // Las Vegas calendar, the survey limits and the required map coverage.
 function linkedView() {
-  const match = /^#view=(\d{13}),(-?\d{1,4}),(-?\d{1,4})$/.exec(location.hash);
+  const match = /^#view=(\d{13}),(-1\d{4}|-?\d{1,4}),(-?\d{1,4})$/.exec(location.hash);
   return match?.slice(1).map(Number);
 }
 
-let entry = linkedView();
+let entry = linkedView(), edgeLoad = false;
 
 function cancelPending() {
-  if (waiting) tell({ type: 'view' });
+  if (waiting || deferred) {
+    tell({ type: 'view' });
+    requested = layer;
+  }
   waiting = 0;
   deferred = null;
+  edgeLoad = false;
   if (layer) loading.hidden = true;
 }
 
@@ -89,6 +98,13 @@ function explore(count, retry = false) {
 }
 
 function loadDestination(required) {
+  // A cached worker can still navigate its original maps. It silently
+  // clamps requests to its last sheet, so don't wait on a newer one.
+  if (required > maxLayer) {
+    cancelPending();
+    notice('Summerlin needs an updated viewer. Reload to try again.');
+    return;
+  }
   loading.hidden = false;
   byId('message').textContent = 'Loading more of Las Vegas…';
   byId('progress').removeAttribute('value');
@@ -110,12 +126,17 @@ function present(data) {
     fallback.putImageData(new ImageData(data.pixels, city.width, city.height), 0, 0);
   }
   if (!layer) {
+    maxLayer = data.maxLayer ?? 4;
     enable(true);
     weather.disabled = data.observed === undefined;
     loading.hidden = true;
     if (!navigator.connection?.saveData) explore(2);
   }
   layer = data.layer;
+  if (edgeLoad && (layer >= 5 || data.place !== 104 || data.x > -7110)) {
+    edgeLoad = false;
+    if (!deferred && !waiting) loading.hidden = true;
+  }
   const needed = data.view > 1 ? data.view : 0;
   if (needed !== waiting) {
     waiting = needed;
@@ -137,6 +158,12 @@ function present(data) {
   if (!atEntry && !waiting) {
     if (data.y >= 1200 || data.x >= 3900) explore(3);
     if (data.place === 104 && data.x <= -1450) explore(4);
+    // Only manual travel to the old end, a chosen destination or a
+    // checked replay may request Summerlin. A tour needs no extra map.
+    if (data.place === 104 && layer === 4 && data.x === -7110 && maxLayer >= 5 && requested < 5 && !deferred) {
+      edgeLoad = true;
+      loadDestination(5);
+    }
   }
   const minute = Math.floor(data.now / 60000);
   const preview = data.shift !== 0 || data.view === 1;
@@ -193,15 +220,18 @@ function present(data) {
 
 worker.onmessage = ({ data }) => {
   if (data.type === 'frame') present(data);
-  if (data.type === 'progress' && (!layer || deferred || waiting)) {
-    const names = ['', 'the Strip', 'Downtown', 'the valley', 'the west valley'];
+  if (data.type === 'progress' && (!layer || deferred || waiting || edgeLoad)) {
+    const names = ['', 'the Strip', 'Downtown', 'the valley', 'the west valley', 'Summerlin'];
     byId('message').textContent = 'Loading ' + names[data.index] + '…';
     byId('progress').value = data.progress / 100;
   }
-  if (data.type === 'unavailable' && (deferred || waiting)) {
+  if (data.type === 'unavailable' && (deferred || waiting || edgeLoad)) {
     const retry = waiting ? 'Reload to retry this view.' : 'Select a destination to retry.';
     cancelPending();
-    notice('Map extension unavailable. ' + retry);
+    // Do not retry a failed edge automatically on every stationary frame.
+    requested = data.index;
+    notice(data.oldWest ? 'Summerlin needs a newer west map. Reload to check for an update.'
+      : 'Map extension unavailable. ' + retry);
   }
   if (data.type === 'error') notice('Couldn’t start the city. Reload to retry. ' + data.message, true);
 };
