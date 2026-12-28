@@ -1,0 +1,256 @@
+namespace projector
+
+// Deliberately synthetic leap-day observation. No downloaded reports.
+priv fn nws_fixture()->str {
+    r#"{"type":"Feature","properties":{"stationId":"KLAS","timestamp":"2024-02-29T12:34:56Z","windSpeed":{"value":18.52,"unitCode":"wmoUnit:km_h-1"},"windDirection":{"value":123,"unitCode":"wmoUnit:degree_(angle)"},"cloudLayers":[{"amount":"BKN"}],"presentWeather":[{"weather":"rain","rawString":"-TSRA"}]}}"#
+}
+
+priv fn nws_test(raw:str)->NwsObservation {
+    nws_sample(std.bytes.of_str(raw),1709210096000)
+}
+
+test "NWS KLAS translates an explicit observation time without guessing missing sky" {
+    let raw=nws_fixture()
+    let report=nws_sample(std.bytes.of_str(raw),1709210096000)
+    assert report.sky.at==1709210096000
+    assert report.sky.direction==123 && report.sky.speed==10 && report.sky.clouds==6
+    assert report.sky.rain && report.sky.storm
+    assert report.temperature_tenths is .None && report.visibility_m is .None
+}
+
+test "NWS KLAS accepts actual offset times and rejects conflicting or stale station data" {
+    let raw=nws_fixture()
+    let at=1709210096000i64
+    for t in ["2024-02-29T12:34:56+00:00","2024-02-29T04:34:56-08:00","2024-03-01T00:34:56+12:00"] {
+        assert nws_test(raw.replace("2024-02-29T12:34:56Z",t)).sky.at==at
+    }
+    assert nws_test(raw.replace("56Z","56.123Z")).sky.at==at+123
+    for bad in ["2024-02-30T12:34:56Z","2023-02-29T12:34:56Z","2024-02-29T12:34:56",
+            "2024-02-29T12:34:56+24:00","2024-02-29T12:34:60Z","9999-01-01T00:00:00Z",""] {
+        assert nws_test(raw.replace("2024-02-29T12:34:56Z",bad)).sky.at==0
+    }
+    let bytes=std.bytes.of_str(raw)
+    for now in [at-30000,at,at+5400000] {assert nws_sample(bytes,now).sky.at==at}
+    for now in [0i64,at-30001,at+5400001,9223372036854775807] {assert nws_sample(bytes,now).sky.at==0}
+    let station=r#""stationId":"KLAS""#
+    let url=r#""station":"https://api.weather.gov/stations/KLAS""#
+    assert nws_test(raw.replace(station,url)).sky.at==at
+    for bad in [r#""stationId":"KLAX""#,r#""stationId":null"#,r#""airport":"KLAS""#,
+            r#""station":"https://api.weather.gov/stations/KLAS2""#,
+            r#""stationId":"KLAS","station":"https://api.weather.gov/stations/KVGT""#,
+            r#""stationId":"KLAS","stationId":"KVGT""#,
+            r#""stationId":"KLAS","station\u0049d":"KVGT""#] {
+        assert nws_test(raw.replace(station,bad)).sky.at==0
+    }
+}
+
+test "NWS KLAS keeps unit conversion, missing metadata, bad quality and variable wind distinct" {
+    let raw=nws_fixture()
+    let extra=r#""temperature":{"value":-3.27,"unitCode":"wmoUnit:degC","qualityControl":"V"},"visibility":{"value":2500.6,"unitCode":"wmoUnit:m","qualityControl":"C"},"stationId""#
+    let complete=raw.replace(r#""stationId""#,extra)
+    let measured=nws_test(complete)
+    assert measured.temperature_tenths==.Some( -33) && measured.visibility_m==.Some(2501)
+    let none=nws_test(complete.replace("-3.27","null").replace("2500.6","null"))
+    assert none.sky==measured.sky && none.temperature_tenths is .None && none.visibility_m is .None
+    let low=nws_test(complete.replace("-3.27","0").replace("2500.6","0"))
+    assert low.temperature_tenths==.Some(0) && low.visibility_m==.Some(0)
+    for bad in ["X","Q","B","Z","other"] {
+        let qc=complete.replace(r#""V""#,"\"${bad}\"").replace(r#""C""#,"\"${bad}\"")
+        let unknown=nws_test(qc)
+        assert unknown.sky==measured.sky && unknown.temperature_tenths is .None && unknown.visibility_m is .None
+    }
+    let invalid=nws_test(complete.replace("wmoUnit:degC","fahrenheit").replace("wmoUnit:m","feet"))
+    assert invalid.temperature_tenths is .None && invalid.visibility_m is .None
+    for u in ["wmoUnit:m.s-1","wmoUnit:m_s-1"] {
+        assert nws_test(raw.replace("wmoUnit:km_h-1",u).replace("18.52","5.14444")).sky.speed==10
+    }
+    let knots=raw.replace("wmoUnit:km_h-1","wmoUnit:kt")
+    assert nws_test(knots.replace("18.52","140")).sky.speed==32
+    assert nws_test(knots.replace("18.52","181")).sky.at==0
+    for bad in ["null","-1","1e999","\"4\"","false"] {
+        assert nws_test(raw.replace("18.52",bad)).sky.at==0
+    }
+    assert nws_test(raw.replace("wmoUnit:km_h-1","miles/h")).sky.at==0
+    assert nws_test(raw.replace("18.52",r#"18.52,"qualityControl":"X""#)).sky.at==0
+    assert nws_test(raw.replace("18.52",r#"18.52,"value":0"#)).sky.at==0
+    assert nws_test(raw.replace("123","361")).sky.at==0
+    assert nws_test(raw.replace("windDirection","heading")).sky.at==0
+    for v in ["0","null"] {
+        let sky=nws_test(raw.replace("123",v)).sky
+        assert sky.at!=0 && sky.direction==0 && sky.speed==0
+    }
+}
+
+test "NWS KLAS requires explicit coverage and reads compound weather without parsing remarks" {
+    let raw=nws_fixture()
+    let layers=r#"[{"amount":"BKN"}]"#
+    let weather=r#"[{"weather":"rain","rawString":"-TSRA"}]"#
+    let dry=raw.replace(weather,"[]")
+    let clear=nws_test(dry.replace("BKN","CLR")).sky
+    assert clear.at>0 && !clear.rain && !clear.storm && clear.clouds==0
+    for item in [("SKC",0i32),("FEW",2),("SCT",4),("BKN",6),("OVC",8),("VV",8)] {
+        let sky=nws_test(raw.replace("BKN",item.0)).sky
+        assert sky.at>0 && sky.clouds==item.1
+    }
+    let mixed=r#"[{"amount":"SCT"},{"amount":"OVC"},{"amount":"FEW"}]"#
+    assert nws_test(raw.replace(layers,mixed)).sky.clouds==8
+    for bad in ["null","[]","{}","[{}]",r#"[{"amount":"other"}]"#,r#"[{"amount":"CLR"},{"amount":"FEW"}]"#] {
+        assert nws_test(raw.replace(layers,bad)).sky.at==0
+    }
+    assert nws_test(raw.replace("cloudLayers","clouds")).sky.at==0
+    assert nws_test(raw.replace("presentWeather","textDescription")).sky.at==0
+    for bad in ["null","{}","[{}]",r#"[{"weather":"unknown"}]"#,r#"[{"weather":"rain","rawString":"GUSTS"}]"#] {
+        assert nws_test(raw.replace(weather,bad)).sky.at==0
+    }
+    let drizzle=nws_test(raw.replace(weather,r#"[{"weather":"drizzle","rawString":"-FZDZ"}]"#)).sky
+    assert drizzle.at>0 && drizzle.rain && !drizzle.storm
+    let storm=nws_test(raw.replace(weather,r#"[{"weather":"thunderstorms","rawString":"VCTS"}]"#)).sky
+    assert storm.at>0 && !storm.rain && storm.storm
+    let fog=nws_test(raw.replace(weather,r#"[{"weather":"fog","rawString":"FG"}]"#)).sky
+    assert fog.at>0 && !fog.rain && !fog.storm
+    let remarks=dry.replace(r#""properties":"#,r#""rawMessage":"RMK TSRA","properties":"#)
+    assert nws_test(remarks).sky==nws_test(dry).sky
+}
+
+test "NWS KLAS bounds bytes, nesting and repeated weather entries before delivery" {
+    let raw=nws_fixture()
+    let bytes=std.bytes.of_str(raw)
+    let padded=Vec.filled(NWS_LIMIT+1,32u8)
+    for i in 0u64..bytes.len() {padded[i]=bytes[i]}
+    assert nws_sample(padded[..NWS_LIMIT],1709210096000).sky.at>0
+    assert nws_sample(padded,1709210096000).sky.at==0
+    assert nws_sample(padded[..bytes.len()-1],1709210096000).sky.at==0
+    for bad in [0u8,255] {
+        padded[3]=bad
+        assert nws_sample(padded[..bytes.len()],1709210096000).sky.at==0
+    }
+    assert nws_test(raw.replace("Feature","FeatureCollection")).sky.at==0
+    assert nws_test(raw.replace("KLAS",r#"K\uD800LAS"#)).sky.at==0
+    let deep=raw.replace(r#""properties":"#,r#""x":[[[[[[[[[[[[[[0]]]]]]]]]]]]]],"properties":"#)
+    assert nws_test(deep).sky.at==0
+    let layers=r#"{"amount":"BKN"}"#.clone()
+    for i in 0i32..12 {layers.push(r#",{"amount":"FEW"}"#)}
+    assert nws_test(raw.replace(r#"{"amount":"BKN"}"#,layers)).sky.at==0
+}
+
+test "NWS KLAS holds a valid report through a dial shift and blends from the previous sky" {
+    let at=1709210096000i64
+    let raw=nws_fixture()
+    let state=NwsReports{}
+    assert nws_receive(mut state,std.bytes.of_str(raw),at)
+    let start=nws_conditions(mut state,at,true)
+    assert start.at==at && start.interpolated && start.wet==0 && start.cover==0
+    let half=nws_conditions(mut state,at+15000,true)
+    assert half.wet==128 && half.cover==768 && half.storm_light==128
+    assert nws_conditions(mut state,at+20000,false)==Conditions{} && state.report.sky.at==at
+    assert !nws_receive(mut state,[],at+21000)
+    assert nws_receive(mut state,std.bytes.of_str(raw),at+22000) && state.changed==at
+    assert !nws_receive(mut state,std.bytes.of_str(raw.replace("BKN","SCT")),at+23000)
+    let full=nws_conditions(mut state,at+30000,true)
+    assert full==settled(state.report.sky)
+    let clear=raw.replace("12:34:56","12:35:56").replace("BKN","CLR").replace(
+        r#"[{"weather":"rain","rawString":"-TSRA"}]"#,"[]")
+    assert nws_receive(mut state,std.bytes.of_str(clear),at+60000)
+    assert state.report.sky.at==at+60000 && !state.report.sky.rain
+    assert !nws_receive(mut state,std.bytes.of_str(raw),at+61000)
+    let fading=nws_conditions(mut state,at+75000,true)
+    assert fading.wet==128 && fading.cover==768 && fading.storm_light==128
+    assert nws_conditions(mut state,at+90000,true)==settled(state.report.sky)
+    assert nws_conditions(mut state,at+5460000,true).at==at+60000
+    assert nws_conditions(mut state,at+5460001,true)==Conditions{}
+    assert state.report.sky.at==0 && state.report.temperature_tenths is .None
+}
+
+test "NWS KLAS rapid corrections preserve the visible weather and expire during a hold" {
+    let raw=nws_fixture()
+    let state=NwsReports{}
+    let at=1709210096000i64
+    assert !nws_current(0,0) && !nws_current(1, -1)
+    assert !nws_current(9223372036854775807,0)
+    assert nws_receive(mut state,std.bytes.of_str(raw),at)
+    let partial=nws_conditions(mut state,at+10000,true)
+    let less=raw.replace("12:34:56","12:35:06").replace("BKN","FEW")
+    assert nws_receive(mut state,std.bytes.of_str(less),at+10000)
+    let next=nws_conditions(mut state,at+10000,true)
+    assert next.at==at+10000 && next.cover==partial.cover && next.wet==partial.wet
+    let after=nws_conditions(mut state,at+40000,true)
+    assert after.cover==512 && after.wet==256
+    assert nws_conditions(mut state,at+5410001,false)==Conditions{}
+    assert nws_conditions(mut state,at+40000,true)==Conditions{}
+    assert state.report.sky.at==0
+}
+
+test "NWS KLAS browser only requests in live time and only after an explicit opt-in" {
+    let page=NwsBrowser{}
+    let real=1709210096000i64
+    let raw=std.bytes.of_str(nws_fixture())
+    let n=raw.len().to_i32()
+    let live=CityDial{}
+    let off=nws_browser(mut page,0,real,0,live,n,raw)
+    assert off.request==0 && off.observed==0 && off.sky==Conditions{}
+    for s in [ -86400000i64,60000,86400000] {
+        let preview=nws_browser(mut page,1,real,s,live,0,raw[..0])
+        assert preview.request== -1 && preview.observed== -3 && preview.sky==Conditions{}
+    }
+    for dial in [CityDial{running:true},CityDial{value:60000}] {
+        let holding=nws_browser(mut page,1,real,0,dial,0,raw[..0])
+        assert holding.request== -1 && holding.observed== -3 && holding.sky==Conditions{}
+    }
+    let first=nws_browser(mut page,1,real,0,live,0,raw[..0])
+    assert first.request==16383 && first.observed== -1 && first.sky==Conditions{}
+    assert nws_browser(mut page,1,real+20,0,live,0,raw[..0]).request==0
+    let fresh=nws_browser(mut page,1,real+50,0,live,n,raw)
+    assert fresh.observed==real && fresh.sky.at==real && fresh.sky.wet==0 && fresh.request==0
+    let revisit=nws_browser(mut page,1,real+15050,60000,live,0,raw[..0])
+    assert revisit.sky==Conditions{} && revisit.observed== -3
+    let now=nws_browser(mut page,1,real+30050,0,live,0,raw[..0])
+    assert now.observed==real && now.sky.wet==256 && now.sky.cover==1536
+    assert nws_browser(mut page,1,real+1800049,0,live,0,raw[..0]).request==0
+    let poll=nws_browser(mut page,1,real+1800050,0,live,0,raw[..0])
+    assert poll.request==16383 && poll.observed==real
+    let repeated=nws_browser(mut page,1,real+1800051,0,live,n,raw)
+    assert repeated.sky==now.sky && repeated.observed==real
+    let expired=nws_browser(mut page,1,real+5400001,0,live,0,raw[..0])
+    assert expired.request==16383 && expired.observed== -1 && expired.sky==Conditions{}
+    let stale=nws_browser(mut page,1,real+5400002,0,live,n,raw)
+    assert stale.sky==Conditions{} && stale.observed== -2 && stale.request==0
+}
+
+test "NWS KLAS browser drops invalid refreshes and backs off while simulation continues" {
+    let real=1709210096000i64
+    let raw=std.bytes.of_str(nws_fixture())
+    let n=raw.len().to_i32()
+    let live=CityDial{}
+    for result in [ -1i32,7,n-1,16384] {
+        let page=NwsBrowser{}
+        assert nws_browser(mut page,1,real,0,live,0,raw[..0]).request==16383
+        assert nws_browser(mut page,1,real,0,live,n,raw).observed==real
+        let next=real+1800000
+        assert nws_browser(mut page,1,next,0,live,0,raw[..0]).request==16383
+        let packet=raw[..if result==7 {7u64} else {raw.len()}]
+        let invalid=nws_browser(mut page,1,next,0,live,result,packet)
+        assert invalid.observed== -2 && invalid.sky==Conditions{} && invalid.request==0
+        assert nws_browser(mut page,1,next+3599999,0,live,0,raw[..0]).request==0
+        assert nws_browser(mut page,1,next+3600000,0,live,0,raw[..0]).request==16383
+    }
+}
+
+test "NWS KLAS browser cancels interrupted requests and clears readings between opt-ins" {
+    let real=1709210096000i64
+    let raw=std.bytes.of_str(nws_fixture())
+    let n=raw.len().to_i32()
+    let live=CityDial{}
+    let page=NwsBrowser{}
+    assert nws_browser(mut page,1,real,0,live,0,raw[..0]).request==16383
+    let cancel=nws_browser(mut page,1,real+20,60000,live, -2,raw[..0])
+    assert cancel.observed== -3 && !page.pending
+    assert nws_browser(mut page,1,real+59999,0,live,n,raw).observed== -2
+    assert nws_browser(mut page,1,real+60000,0,live,0,raw[..0]).request==16383
+    assert nws_browser(mut page,1,real+60001,0,live,n,raw).observed==real
+    // Off then on within a single frame must also clear the observation.
+    let fresh=nws_browser(mut page,2,real+61000,0,live,0,raw[..0])
+    assert fresh.request==0 && fresh.observed== -2 && fresh.sky==Conditions{}
+    assert nws_browser(mut page,2,real+120000,0,live,0,raw[..0]).request==16383
+    let off=nws_browser(mut page,0,real+120001,0,live,n,raw)
+    assert off.request==0 && off.observed==0 && !page.pending && page.reports.report.sky.at==0
+}

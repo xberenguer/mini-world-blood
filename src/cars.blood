@@ -134,8 +134,17 @@ fn fleet_limit(r:i32,slope:i32,power:i32,need:i32)->i32 {
     1+r*(power-need)/(power+slope*need)
 }
 
+// Resolve the body finish and the two lamp powers once per vehicle.
+@derive(Copy)
+struct FleetPaint {
+    model:FleetModel,roof:u32,head:u32,glass:u32
+    shine:i32,tail:i32,falloff:i32,front_limit:i32,rear_limit:i32
+    day:i32,fade:i32,cover:bool,under:bool,detailed:bool
+}
+
 fn fleet_body(mut buf:[u32],cx:i32,cy:i32,dx:i32,dy:i32,paint:i32,day:i32,brake:i32,fade:i32,under:bool,id:i32) {
-    if fade<=0 {return}
+    if fade<=0 || fade>256 || day<0 || day>256 || brake<0 || brake>256 {return}
+    if dx< -16 || dx>16 || dy< -16 || dy>16 {return}
     let roof=car_roof(paint,day)
     let model=fleet_model(id,paint)
     let radius=fleet_reach(model)
@@ -154,45 +163,64 @@ fn fleet_body(mut buf:[u32],cx:i32,cy:i32,dx:i32,dy:i32,paint:i32,day:i32,brake:
     let run=street_span(buf.len(),cx/16)
     // The I-15 camera also uses a short scratch buffer at 1280 pitch.
     let last=std.num.min(832u64,buf.len()/run.pitch.to_u64()).to_i32()-1
+    let left=std.num.max(run.lo,cx/16-radius)
+    let right=std.num.min(run.hi,cx/16+radius)
+    if left>right {return}
+    let width=(right-left+1).to_u64()
+    let start=left*16-cx
+    let ink=FleetPaint{model:model,roof:roof,head:head,glass:glass,
+        shine:shine,tail:tail,falloff:falloff,front_limit:front_limit,rear_limit:rear_limit,
+        day:day,fade:fade,cover:check_cover,under:under,detailed:id>0}
     for y in std.num.max(0,cy/16-radius)..=std.num.min(last,cy/16+radius) {
-        for x in std.num.max(run.lo,cx/16-radius)..=std.num.min(run.hi,cx/16+radius) {
-            let u=x*16-cx
-            let v=y*16-cy
-            let across=(v*dx-u*dy)/16
-            let d=across*across
-            if d>=3136 {continue}
-            let along=(u*dx+v*dy)/16
-            let body=if d<=484 {fleet_coverage(model,along,across)} else {0i32}
-            let nose=(along-model.front)*(along-model.front)+d
-            let back=(along+model.rear)*(along+model.rear)+d
-            let k=(run.pitch*y+x+run.shift).to_u64()
-            if body==0 && nose>=front_limit && back>=rear_limit {
-                // plus_light also drops a non-RGB high byte at zero power.
-                if nose<3000 && buf[k]>0xffffff && (!check_cover || !vehicle_cover(x,y,under)) {
-                    buf[k]=buf[k]&0xffffff
-                }
-                continue
+        let at=(run.pitch*y+left+run.shift).to_u64()
+        fleet_row(mut buf[at..at+width],left,y,start,y*16-cy,dx,dy,ink)
+    }
+}
+
+// Only the clipped row uses bounded arithmetic. A radius of at most
+// seven and a centre fraction of at most 15 give |u|, |v| <= 127.
+// Rounded unit tangents have |dx|, |dy| <= 16, so |along|, |across|
+// are at most 254. Lamp offsets are at most 50. Even before clipping,
+// squared distances fit in 304² + 254². Maximum front and rear powers
+// are 156 and 205. Lamp numerators fit in 3136 * 205 and the fade
+// products fit in 256 * 256. No term needs to wrap.
+@inline(always)
+@overflow(wrap)
+priv fn fleet_row(mut row:[u32],left:i32,y:i32,start:i32,v:i32,dx:i32,dy:i32,ink:FleetPaint) {
+    for k in 0u64..row.len() {
+        let x=left+k.to_i32()
+        let u=start+16*k.to_i32()
+        let across=(v*dx-u*dy)/16
+        let d=across*across
+        if d>=3136 {continue}
+        let along=(u*dx+v*dy)/16
+        let body=if d<=484 {fleet_coverage(ink.model,along,across)} else {0i32}
+        let nose=(along-ink.model.front)*(along-ink.model.front)+d
+        let back=(along+ink.model.rear)*(along+ink.model.rear)+d
+        if body==0 && nose>=ink.front_limit && back>=ink.rear_limit {
+            // plus_light also drops a non-RGB high byte at zero power.
+            if nose<3000 && row[k]>0xffffff && (!ink.cover || !vehicle_cover(x,y,ink.under)) {
+                row[k]=row[k]&0xffffff
             }
-            if check_cover && vehicle_cover(x,y,under) {continue}
-            let c=buf[k]
-            if body>0 {
-                let metal=if id>0 {fleet_metal(model,roof,along,across,day)} else {roof}
-                c=twilight(metal,c,(body*fade/256).to_u32())
-            }
-            if nose<front_limit {
-                let beam=(3000-nose)*shine/(3000+nose*falloff)
-                c=plus_light(c,head,beam*fade/256)
-            }
-            if back<rear_limit {
-                let red=(3136-back)*tail/(3136+back*6)
-                // Retain the same lens footprint and falloff. Only the
-                // rear-facing component changes as the driver brakes.
-                let intensity=red*fade/256
-                c=twilight(0x492132,c,std.num.clamp(intensity,0,95).to_u32())
-                c=plus_light(c,glass,intensity)
-            }
-            buf[k]=c
+            continue
         }
+        if ink.cover && vehicle_cover(x,y,ink.under) {continue}
+        let c=row[k]
+        if body>0 {
+            let metal=if ink.detailed {fleet_metal(ink.model,ink.roof,along,across,ink.day)} else {ink.roof}
+            c=twilight(metal,c,(body*ink.fade/256).to_u32())
+        }
+        if nose<ink.front_limit {
+            let beam=(3000-nose)*ink.shine/(3000+nose*ink.falloff)
+            c=plus_light(c,ink.head,beam*ink.fade/256)
+        }
+        if back<ink.rear_limit {
+            let red=(3136-back)*ink.tail/(3136+back*6)
+            let intensity=red*ink.fade/256
+            c=twilight(0x492132,c,std.num.clamp(intensity,0,95).to_u32())
+            c=plus_light(c,ink.glass,intensity)
+        }
+        row[k]=c
     }
 }
 
@@ -273,14 +301,15 @@ struct SignalStop {
 }
 // At gates 2 and 11 the short block has to discharge before the next
 // opposing red. Even at 1.61 s, moving centres remain at least 6.55 px
-// apart. A standing queue on the Strip leaves 0.6 px between 4.9 px cars.
+// apart. The 5.5 px nominal pitch sizes the reservation ring. Individual
+// standstill positions use the remaining room on the actual link.
 fn release_gap(flag:i32)->i32 {
     if flag==14 || flag==15 {1800} else if flamingo_signal(flag) {1640} else if sands(flag) || flag==4 || flag==11 {1610} else {2180}
 }
 fn queue_pitch(flag:i32)->i32 {
     if corridor(flag) {5500000} else {6600000}
 }
-fn strip_spaces(travel:i32,pace:i32,flag:i32)->i32 {
+fn strip_reserve(travel:i32,pace:i32,flag:i32)->i32 {
     // Clear the prior stop line (11.8 px), conflict zone (7.32 px)
     // and the trailing half of a body (2.46 px).
     // Reserve one extra vehicle and braking room on the long links.
@@ -291,13 +320,20 @@ fn strip_spaces(travel:i32,pace:i32,flag:i32)->i32 {
     // Westbound on Spring Mountain, the discharge from the Strip
     // can catch a full line waiting at the mall access. Reserve
     // braking space there too so the tail stays beyond the crossing.
-    let reserve=if flag==1 {45080000i32} else if flag==16 {39500000} else if travel*pace>90000000 {28580000} else {21580000}
+    if flag==1 {45080000i32} else if flag==16 {39500000} else if travel*pace>90000000 {28580000} else {21580000}
+}
+fn strip_spaces(travel:i32,pace:i32,flag:i32)->i32 {
+    let reserve=strip_reserve(travel,pace,flag)
     std.num.clamp(1+(travel*pace-reserve)/queue_pitch(flag),1,24)
 }
 fn queue_stop(ms:i64,flag:i32,arrival:i32,previous:i32,depth:i32,pace:i32)->SignalStop {
     approach_stop(ms,flag,arrival,previous,depth,pace,-2000000,16)
 }
 fn approach_stop(ms:i64,flag:i32,arrival:i32,previous:i32,depth:i32,pace:i32,space:i32,limit:i32)->SignalStop {
+    let stop=approach_ticket(ms,flag,arrival,previous,depth,space,limit)
+    uniform_stop(stop,arrival,queue_pitch(flag),pace)
+}
+fn approach_ticket(ms:i64,flag:i32,arrival:i32,previous:i32,depth:i32,space:i32,limit:i32)->SignalStop {
     let spacing=release_gap(flag)
     let ready=std.num.max(space,std.num.max(arrival,previous+spacing))
     let release=ready+signal_wait(ms+ready.to_i64(),flag)
@@ -307,21 +343,32 @@ fn approach_stop(ms:i64,flag:i32,arrival:i32,previous:i32,depth:i32,pace:i32,spa
         let wait=signal_wait(ms+release.to_i64()+600,flag)
         if wait>0 {release=release+600+wait}
     }
+    signal_ticket(arrival,previous,depth,spacing,release,limit)
+}
+fn signal_ticket(arrival:i32,previous:i32,depth:i32,spacing:i32,release:i32,limit:i32)->SignalStop {
     let hold=release-arrival
     if hold==0 {return SignalStop{crossing:arrival}}
     // A car held into the next cycle heads a new queue. Followers may
     // roll forward sooner but reach the line only in their assigned slot.
     let rank=if release==previous+spacing {std.num.min(limit,depth+1)} else {0}
-    let reach=arrival-rank*queue_pitch(flag)/pace
-    let ramp=std.num.min(1720,hold/2)
-    let launch=std.num.min(600,ramp)
-    let extra=if rank==0 {launch} else {0}
-    let lost=auto_ramp(-reach,ramp)-auto_ramp(-reach-hold-extra,launch)
-    let pedal=pedal_light(reach,hold,extra,ramp,launch)
-    SignalStop{crossing:release+extra,rank:rank,lost:lost,brake:pedal,hold:hold}
+    let extra=if rank==0 {std.num.min(600,hold/2)} else {0}
+    SignalStop{crossing:release+extra,rank:rank,hold:hold}
 }
 
-// Evaluate the original ramps at the exact clock. The stored total
+// Scalar stop queries lack a predecessor body and a measured block.
+// The booked route fits its queue before sampling the same ticket.
+fn uniform_stop(ticket:SignalStop,arrival:i32,pitch:i32,pace:i32)->SignalStop {
+    if ticket.hold==0 {return ticket}
+    let mark=QueueMark{reach:arrival-ticket.rank*pitch/pace,hold:ticket.hold,
+        cost:ticket.crossing-arrival,launch:std.num.min(600,ticket.hold/2)}
+    let motion=street_motion(mark,0)
+    let stop=ticket
+    stop.lost=motion.0
+    stop.brake=motion.1
+    stop
+}
+
+// Evaluate the booked ramps at the exact clock. The stored total
 // includes any extra 600 ms at the head of the queue. A completed mark
 // costs this entire interval, and a future mark costs nothing.
 fn replay_queue(p:QueuePlan,age:i32)->(i32,i32) {
@@ -329,15 +376,9 @@ fn replay_queue(p:QueuePlan,age:i32)->(i32,i32) {
     let elapsed=age
     let brake=0i32
     for i in 0u64..p.size {
-        let m=p.marks[i]
-        let reach=m.reach-age
-        if reach>=1720 {continue}
-        if reach+m.cost<= -600 {elapsed=elapsed-m.cost;continue}
-        let ramp=std.num.min(1720,m.hold/2)
-        let launch=std.num.min(600,ramp)
-        let lost=auto_ramp(-reach,ramp)-auto_ramp(-reach-m.cost,launch)
-        elapsed=elapsed-lost
-        brake=std.num.max(brake,pedal_light(reach,m.hold,m.cost-m.hold,ramp,launch))
+        let motion=street_motion(p.marks[i],age)
+        elapsed=elapsed-motion.0
+        brake=std.num.max(brake,motion.1)
     }
     (elapsed,brake)
 }
@@ -412,7 +453,10 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
     // ticket and even the oldest prior reservation can change, so
     // invalidate the entire lane. The two -2000000 sentinels cannot
     // affect a real arrival within this bounded replay horizon.
-    let cache=rows.len()==14*192 && count<=192 &&
+    // Lane 9 records membership only at its registered offset.
+    // Alternate probes take the uncached path in both directions of a seek.
+    let paired=flamingo_pair_site(path,lane,offset)
+    let cache=rows.len()==14*192 && count<=192 && (lane!=9 || paired) &&
         newest>=count.to_i64() && window+3*headway<1900000
     let base=lane.to_u64()*192
     // The dial can change traffic demand before the next dispatch.
@@ -433,13 +477,19 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
     // Count only cars that use each block. A turning vehicle never
     // consumes space on later approaches beyond its exit.
     let ordinal=[0i32;6]
-    if !reuse && (lane<2 || lane>=12) {
-        for s in 1u64..lamps {
-            spaces[s]=strip_spaces(gates[s]-gates[s-1],pace,green[s])
+    let blocks=[StreetBlock{};6]
+    if !reuse {
+        for s in 0u64..lamps {
+            let travel=if s==0 {0i32} else {gates[s]-gates[s-1]}
+            if s>0 && (lane<2 || lane>=12) {
+                spaces[s]=strip_spaces(travel,pace,green[s])
+            }
+            let limit=if spaces[s]>0 {spaces[s]-1} else {16}
+            blocks[s]=street_block(travel,pace,green[s],limit)
         }
     }
-    let last=[-2000000i32;6]
-    let rank=[0i32;6]
+    let lines=[StreetLine{};6]
+    let prior_outer=false
     let segment=if reverse {1u64} else {n-1}
     // The north extension can reserve a few later entries without
     // replacing any live slot. Only its cold pass needs these plans.
@@ -461,7 +511,13 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
         let approach=0i32
         let branch= -1i32
         let turn=0i32
+        let pair=0i32
+        let parallel_mark=QueueMark{}
         if reuse {
+            if paired {
+                pair=rows[index].plan.pair
+                if pair>0 {parallel_mark=rows[index].plan.marks[(pair-1).to_u64()]}
+            }
             if lamps>0 {
                 delay=rows[index].plan.delay
                 branch=rows[index].plan.branch
@@ -478,6 +534,7 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
             }
         } else {
             let plan=QueuePlan{}
+            let driver=if lamps>0 {street_driver(trip)} else {StreetDriver{}}
             for s in 0u64..lamps {
                 // Arrival and exit are signed times relative to now. Keep the
                 // entire queue history even if this car has left the picture.
@@ -487,25 +544,33 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
                     let slot=(s+1)*24+(ordinal[s+1]%spaces[s+1]).to_u64()
                     available=passed[slot]
                 }
-                let limit=if spaces[s]>0 {spaces[s]-1} else {16}
-                let stop=booked_stop(ms,green[s],arrival,last[s],rank[s],pace,available,limit,trip.id)
+                let prev=lines[s]
+                let limit=blocks[s].limit
+                let stop=booked_ticket(ms,green[s],arrival,prev.last,prev.rank,available,limit,trip.id)
                 let yield_time=drive_delay(trip,lane,green[s],ms+stop.crossing.to_i64())
                 if yield_time>0 {
-                    stop=approach_stop(ms,green[s],arrival,last[s],rank[s],pace,stop.crossing+yield_time,limit)
+                    stop=approach_ticket(ms,green[s],arrival,prev.last,prev.rank,stop.crossing+yield_time,limit)
                 }
                 if spaces[s]>0 {passed[s*24+(ordinal[s]%spaces[s]).to_u64()]=stop.crossing}
-                rank[s]=stop.rank
-                last[s]=stop.crossing
-                if cache && stop.hold>0 {
-                    let reach=arrival+age-stop.rank*queue_pitch(green[s])/pace
-                    let cost=stop.crossing-arrival
-                    plan.marks[plan.size]=QueueMark{reach:reach,hold:stop.hold,cost:cost}
-                    plan.size=plan.size+1
-                    plan.clear=std.num.max(plan.clear,reach+cost+600)
+                let mark=street_mark(mut lines[s],blocks[s],driver,arrival,stop,yield_time>=0)
+                if paired && green[s]==6 {
+                    pair=flamingo_pair_slot(stop,prior_outer,trip.id,plan.size)
+                    if pair>0 {pair=flamingo_pair_fit(pair,stop.rank,arrival-mark.reach)}
+                    prior_outer=pair!=0
                 }
-                elapsed=elapsed-stop.lost
-                braking=std.num.max(braking,stop.brake)
-                delay=delay+stop.crossing-arrival
+                if stop.hold>0 {
+                    mark.reach+=age
+                    if paired && green[s]==6 && pair>0 {parallel_mark=mark}
+                    let motion=street_motion(mark,age)
+                    elapsed-=motion.0
+                    braking=std.num.max(braking,motion.1)
+                    if cache {
+                        plan.marks[plan.size]=mark
+                        plan.size+=1
+                        plan.clear=std.num.max(plan.clear,mark.reach+mark.cost+600)
+                    }
+                }
+                delay+=mark.cost
                 ordinal[s]=ordinal[s]+1
                 if yield_time>=0 {
                     approach= -stop.crossing
@@ -518,6 +583,7 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
                 plan.delay=delay
                 plan.branch=branch
                 plan.turn=turn
+                plan.pair=pair
                 rows[index].plan=plan
             }
             if ms<trip.start {continue}
@@ -542,10 +608,17 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
         // A wave reaching the next queue can never advance through its
         // predecessor, even at a change of lights or on the last amber.
         let held=follow_gap(elapsed,braking,front-gap,front_brake)
-        elapsed=held.0
-        braking=held.1
-        front=elapsed
-        front_brake=braking
+        front=held.0
+        front_brake=held.1
+        if pair>0 {
+            let motion=flamingo_pair_motion(parallel_mark,age,elapsed,front,front_brake,
+                duration-times[10]-11800000/pace)
+            elapsed=motion.0
+            braking=motion.1
+        } else {
+            elapsed=front
+            braking=front_brake
+        }
         // Stay on the original line during a long red. The launch
         // curve starts no earlier than 600 ms before the assigned crossing.
         if branch>=0 && elapsed>=branch && approach>= -600 {
@@ -571,8 +644,8 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
                 }
             }
         }
-        // follow_gap caps each elapsed time at front-gap. Thus the
-        // selected path position can move only toward the lane entrance.
+        // The parallel approach recovers at most 1100 ms of the
+        // 1314 ms westbound gap. Positions remain in traversal order.
         // Keep equality on the earlier segment as in a full forward scan.
         if reverse {
             while segment+1<n && at>times[segment] {segment=segment+1}
@@ -595,6 +668,7 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
         if fade==0 {continue}
         let extra=if lane>=2 && lane<=5 {1.4} else {0.0}
         let pos=lane_point(path,k,f,dir,offset,extra)
+        if pair!=0 {pos=flamingo_pair_pose(pos,at-times[10])}
         pos.under=lane>=12
         pos.freeway=motorway
         if buf.len()==0 {
@@ -611,7 +685,13 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
         if sides.len()==199*832 && (pos.x<8.0 || pos.x>=1272.0) {
             street_car(mut sides,ms,day,trip,pos,braking,fade)
         }
-        if branch>=0 {turn_lamp(mut buf,ms,day,trip,pos,approach,fade)}
+        if branch>=0 {
+            // At Wynn a driver can yield on green. Use the actual
+            // distance to the turn even when the booking includes
+            // a wait. The blink still follows the trip clock.
+            let step=if lane==1 && turn==11 {elapsed-branch} else {approach}
+            turn_lamp(mut buf,ms,day,trip,pos,step,fade)
+        }
     }
     if cache && !reuse {
         rows[base].batch=newest

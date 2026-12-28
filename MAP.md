@@ -29,7 +29,7 @@ The [valley extension](docs/VALLEY.md) uses the same extract to add 14,499,840 s
 
 ## What moves
 
-- Hold a border to travel continuously toward it. The view accelerates to 1,280 display pixels per second, with the same speed on diagonals. Release to stop. To grab the map directly, drag from the border. Drag up and left to look southeast. The center remains at the original scale. A tap moves 320 display pixels horizontally or 224 vertically. A return tap stops at zero before crossing over.
+- Hold either half of a border to travel diagonally toward its nearest corner. The view accelerates to 1,280 display pixels per second. Release to stop. To grab the map directly, drag from the border. Drag up and left to look southeast. The center remains at the original scale. A tap moves 320 display pixels horizontally and 215 or 233 vertically, depending on the street direction, subject to the map limits. A return tap stops at zero before crossing over.
 - Both systems use a 1280 × 832 viewport. Odd offsets interpolate halfway between adjacent samples. Changing the host window size only changes how the raster fits the window.
 - On macOS, `--desktop` starts at the original center. The **LV** menu selects the center, southern resorts, airport or tour and can step or reset the simulated clock. `--desktop-tour` starts the offline tour directly. `--desktop-live` adds current observations from [adsb.fi](https://adsb.fi/), RTC and NOAA. The tour adapts to installed caches. Every move takes eight seconds. A repeated stop on the return journey counts as a separate visit. Quit from the same menu.
 

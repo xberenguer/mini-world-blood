@@ -5,7 +5,8 @@ namespace projector
 // keyboard focus, changes to system time or extra writer.
 
 // SIGWINCH is ignored by older releases and this layer does not have
-// a terminal. Reset is absolute, including repeated calls at live time.
+// a terminal. The programmatic reset stays absolute. The clock shortcut
+// has its own behavior in the Linux input packet below.
 @target(os: "linux")
 @c_fn("vegas_clock_live")
 fn clock_live(queue:u64)->i32 {
@@ -95,6 +96,16 @@ fn dial_key(mut d:CityDial,key:u64,ms:i64) {
     d.notify=true
 }
 
+// Command-F6 and the top-row alias arrive as the same one-shot
+// shortcut. Use the existing rolling day so minute steps, holds,
+// weather, aircraft and scheduled events all see the same instant.
+// The absolute command used by other hosts and SIGWINCH stays idempotent.
+fn clock_shortcut(mut d:CityDial,key:u64,ms:i64) {
+    let opposite=key==3 && d.value==0 && d.direction==0 && !d.running
+    dial_key(mut d,key,ms)
+    if opposite {d.value= -43200000}
+}
+
 // A tiny ordered queue in the user's private runtime directory keeps
 // taps intact when several events arrive between frames. Ignore
 // old input on startup. A stale previous session never changes the time.
@@ -108,14 +119,16 @@ fn dial_packet(mut d:CityDial,raw:[u8],ms:i64,initial:bool) {
     let first=raw.len()
     if n>raw.len()-1 {
         finish_dial(mut d)
-        // Relative input before a gap is unknowable. The last retained
-        // reset is absolute, so it and all later keys are safe to replay.
+        // If events were lost, the state before a toggle is unknown.
+        // Recover at live time on the last retained F6, then apply only
+        // its intact suffix. Never jump twelve hours on missing history.
         for i in 1u64..raw.len() {
             if raw[i]==3 {first=i}
             if raw[i]==6 {d.home=true}
         }
+        if first<raw.len() {dial_key(mut d,3,ms);first+=1}
     } else {first=raw.len()-n}
-    for i in first..raw.len() {dial_key(mut d,raw[i].to_u64(),ms)}
+    for i in first..raw.len() {clock_shortcut(mut d,raw[i].to_u64(),ms)}
 }
 
 // An explicit in-session replacement can pass just the selected offset.

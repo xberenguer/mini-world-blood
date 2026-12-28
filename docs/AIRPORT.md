@@ -6,7 +6,7 @@ The extended map shows KLAS at its registered scale. **Amber tails** mark simula
 
 **Cyan tails** mark reported aircraft on the airport view. Live mode uses a short playback buffer to interpolate positions. A missing report never turns into a simulated flight. On startup the runway can be empty until two usable observations bracket the display time. Stale tracks fade out. No callsigns, registrations or raw reports go into city history.
 
-The renderer recognizes [487 aircraft designators](jettypes.md), including [eleven four-engine variants](jetdetail.md) and [23 helicopter families and a gyroplane](ROTORCRAFT.md). Length and span follow representative models. [Engine layouts](ENGINELAYOUTS.md), [light aircraft](LIGHTPROFILES.md) and [jet lighting](FLIGHT-LIGHTS.md) use the same profiles when drawing a flight and its shadow. The [paint lookup](airpaint.md) distinguishes 15 dated commercial aircraft assignments from 15 estimated operator palettes. It uses neutral colors when there is no match. Logos and fine lettering fall below the character grid. Modeled turns can carry the [standard operator colors](airpaint.md#simulated-arrivals-and-stays) on approach and departure. The source marker stays amber.
+The renderer recognizes [487 aircraft designators](jettypes.md), including [eleven four-engine variants](jetdetail.md) and [23 helicopter families and a gyroplane](ROTORCRAFT.md). Length and span follow representative models. [Engine layouts](ENGINELAYOUTS.md), [light aircraft](LIGHTPROFILES.md) and [jet lighting](FLIGHT-LIGHTS.md) use the same profiles when drawing a flight and its shadow. The [paint lookup](airpaint.md) distinguishes 22 dated commercial aircraft assignments from 15 estimated operator palettes. It uses neutral colors when there is no match. Logos and fine lettering fall below the character grid. Modeled turns can carry the [standard operator colors](airpaint.md#simulated-arrivals-and-stays) on approach and departure. The source marker stays amber.
 
 This is an illustrative desktop scene. It cannot establish current runway use, air traffic clearances or flight status.
 
@@ -242,7 +242,7 @@ The [shared catalog](jettypes.md) covers 487 ICAO designators. The table below l
 | Swept wing, underwing engines | BCS1, BCS3, E170, E75S, E75L, E190, E195, E290, E295, B752, B753, B762, B763, B764, A332, A333, A339, A359, A35K |
 | [Regional jet, aft engines](REGIONALJETS.md) | E135, E145, CRJ1, CRJ2, CRJ7, CRJ9 |
 | Regional turboprop | AT43, AT44, AT45, AT46, AT72, AT73, AT75, AT76, DH8A, DH8B, DH8C, DH8D |
-| Small business jet | BE40, C56X, C680, C700, H25B, E55P, CL30, CL35 |
+| [Small business jet](BUSINESSJETS.md) | BE40, C56X, C680, C700, H25B, E55P, CL30, CL35 |
 | Long, swept business jet | C750, GLEX, GL5T, GL7T, GLF4, GLF5, GLF6, GA5C, GA6C |
 
 Most dimensions come from the October 2024 [FAA Aircraft Characteristics Database](https://www.faa.gov/airports/engineering/aircraft_char_database). In the [spreadsheet](https://www.faa.gov/airports/engineering/aircraft_char_database/aircraft_data), join `ACD_Data` on `ICAO_Code`. Use `Length_ft` and the wingspan with winglets or sharklets when given, otherwise the plain span. Multiply feet by 30.48 and round to centimetres. A shared code such as E135 represents a family. Its FAA row gives 28.47 × 20.06 m, which can differ from the individual aircraft.

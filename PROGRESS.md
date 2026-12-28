@@ -2,6 +2,58 @@
 
 ## 27 December 2026
 
+### Printable gallery
+
+Rebuilt the [20 stills](docs/GALLERY.md) and nine animated examples from the public survey. The rink, skaters, lights and credit go through the same 5 × 7 font as the city. [The gallery check](DEVELOPMENT.md#ascii-gallery) passed all 650 decoded frames and 3,328,342 cells. It rejected the previous rink and a third colour introduced into the final cell of a test animation.
+
+For future scenes, check a full frame in motion and at rest. Regenerate any affected gallery views and inspect them at native size before publishing.
+
+### Illustrated browser scene
+
+Built [the illustrated edition](docs/BROWSER.md#illustrated-edition) in a clean Linux ARM64 directory. Both registered image planes agree with the reference desktop across all 8,519,680 bytes. The published RTC archive yields the same 785 trip patterns. A fresh browser loaded both without file selection. Phone and desktop checks covered the survey link, airport jump, manual override, time step, reset, reload, independent missing files, modified data, truncation and a stalled transfer. The source JPEG and personal files stay out of the release.
+
+[The deployed preview](https://github.com/xberenguer/mini-world-blood/actions/runs/52230279169) at `3fa3e90` matched 124 fixed desktop frames across 528,220,160 pixels at the same simulated clock, with observations off. Chrome passed fresh desktop and phone-sized visits. Selecting the survey and blocking, changing, damaging or delaying either optional download preserved the expected scene. The matching preview uses a labelled simulated Sphere fallback in the absence of a local recording.
+
+### Optional airport weather in the browser
+
+[Use airport weather](docs/NWS.md) is off on a fresh visit. Blood validates a single public NWS reading and uses it for live exposure, cloud cover, wind and precipitation. The switch sends no device location. Moving the clock restores simulated weather.
+
+The Linux Wasm build, 50 focused native release guards and 14 intercepted Chromium cases passed. A separate check used an actual KLAS response, entered a preview and returned to the current clock with one GET. Browser tests covered a phone-sized screen, the byte limit, interrupted and expired requests, late replies, clock changes, timeouts and reloads. Changing the weather back restored all 4,259,840 pixels at a fixed clock.
+
+Next, recheck the opt-in and the response timestamp on the published illustrated build. Keep the desktop and web observation sources explicit when comparing live frames.
+
+### Spanish Trail Country Club
+
+[Spanish Trail](docs/SPANISHTRAIL.md) now spans the West and Valley surveys. Public course geometry, measured surface colours and clubhouse heights guide the scene. Daylight, wind and rain affect simulated groups and carts. A date-specific event uses the organizer's published start time. Older sheets still load and only matching areas show activity.
+
+On macOS, 100 focused guards passed. All 143 moving and stationary ASCII frames matched cold redraws across current, older, mixed and Valley-only maps. The prepared survey passed the 80-frame ASCII check.
+
+Debian ARM64 passed 144 focused guards and all 9,748,480 cells in the 80-frame check. The five rebuilt files matched macOS byte for byte. A full gallery refresh with the two new input digests reproduced all 29 committed files exactly.
+
+Next, confirm course visibility when the browser attaches the West layer after the Valley. Compare the nearby public parks against their own surveys before extending this treatment.
+
+### Memory during map loads
+
+[Incremental northern decoding](docs/BROWSER.md) brought the Wasm allocation at the first northern frame from 269.81 to 207.19 MiB and after opening the west from 432.50 to 382.88 MiB. All 156 paired frames matched, including failed transfers and retries, the previous northern layer and missing sunlight data. The mixed-version check covered another 33 frames in each worker and program combination. Four paired browser launches had overlapping startup times.
+
+Next, replay the five new layers with matching desktop inputs, then test the failed-load controls on the actual public build.
+
+### North Las Vegas Airport and the western join
+
+The [airport bake and renderer](docs/VGTHOURS.md) matched 13 frames and the full western cache on macOS and Linux ARM64. A held camera crossed a simulated pilot-light expiry and rewound. All seven frames matched cold redraws. A six-strip layout, cut twice through the airport, gave the same file as the usual four. This survey has 449 blue fixtures and 171 runway lights. Daytime and after-hours demand are modeled.
+
+The [north](docs/NORTH.md) and [southern](docs/VALLEY.md) fixes recover roof and land-use context across the old survey boundary. The measured daytime change across the boundary fell from 22.87 to 19.15 in average absolute luma difference, compared with 18.85 for nearby columns. Regenerating all three earlier maps and the shared Sun file preserved the central south map and produced 595,785 ground corrections.
+
+Next, compare the combined five maps, test daylight and after-hours seeks in the browser, and check the stationary Mac camera before updating the local preview.
+
+### West valley rollout and the next comparison
+
+The [public viewer](https://xberenguer.github.io/mini-world-blood/) at `d2e59ff` and the [native build](https://github.com/xberenguer/mini-world-blood/commit/1e3b464) reached all three western stops. The desktop release passed 1,147 macOS, 1,142 Linux ARM64 and 1,106 portable tests. The replay covered 708 activity frames, 140 held views and 70 release blends. Two native windows each animated through four backing sizes and 96 updates. The signed app also passed a restart with a held camera. One update in the signed launch check took 54.8 ms. The CPU timings in [the fleet comparison](docs/PERFORMANCE.md) exclude app startup, display transfers and presentation.
+
+The hosted page passed the western trip, clock, manual tour and exit, phone layout and restart. With matched local assets, all 58 full frames agreed across native and browser builds. The two [western arterials](docs/WESTTRAFFIC.md), [business jets](docs/BUSINESSJETS.md) and [latest sign evidence](docs/STRIP-LIGHTS.md) are separate changes for the next comparison. In four fixed scenes the 525 changed pixels in each integrated sign frame matched the RGB differences on main exactly.
+
+Next, repeat the five-map comparison with the [western edge correction](docs/NORTH.md) and test the lighting of the three North Las Vegas runways during tower and quieter hours.
+
 ### Browser travel beyond Downtown
 
 The [browser](docs/BROWSER.md#reaching-the-west-valley) now streams North Las Vegas Airport, Springs Preserve and Lake Sahara on demand. The public staging build passed all three destinations, a manual crossing and return, camera cancellation, clock controls, seven solar failure cases and five rejected west transfers. With matching private inputs, all 58 frames matched the native renderer. The [Pages file list](https://github.com/xberenguer/mini-world-blood/pull/77) accepts both previous releases and the extra public survey.

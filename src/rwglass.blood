@@ -101,9 +101,35 @@ priv fn rwglass_place(mut view:[u32],mut marks:[u64],pan:Pan,before:[u32],after:
     }
 }
 
-// One selected-time pass before the motion fork and printable projection.
+// Match survey_span before the camera half steps. Registration and
+// the glass shader still use both original survey colors. Never accept
+// an arbitrary current pixel as the baseline for an earlier overlay.
+@inline
+priv fn rwglass_base(day:u32,night:u32,sky:SkyBands,level:i32)->u32 {
+    if level==65536 {return day}
+    let dark=night_exposure(night)
+    if level==0 {return dark}
+    sun_pixel(day,dark,sky)
+}
+
+// The final odd step still blends the rim with its neighbor. A camera
+// one pixel farther out has no part of the facade left to draw.
+priv fn rwglass_intersects(x:i32,y:i32)->bool {
+    x>= -1873 && x<=861 && y>= -1869 && y<= -61
+}
+
+test "Resorts World retains the last half step on both sides of the facade" {
+    assert survey_left(861)==430 && survey_left(862)==431
+    assert survey_left( -1873)+1280==343 && survey_left( -1874)+1279==342
+    assert rwglass_intersects(861, -880) && !rwglass_intersects(862, -880)
+    assert rwglass_intersects( -1873, -879) && !rwglass_intersects( -1874, -879)
+    assert rwglass_intersects( -400, -1869) && !rwglass_intersects( -400, -1870)
+    assert rwglass_intersects( -400, -61) && !rwglass_intersects( -400, -60)
+}
+
+// One motion-time pass before the motion fork and printable projection.
 fn rwglass(mut view:[u32],mut marks:[u64],map:South,pan:Pan,ms:i64,level:i32) {
-    if !pan.north || !pan.extended || pan.x>860 || pan.y> -61 || pan.y< -1869 ||
+    if !pan.north || !pan.extended || !rwglass_intersects(pan.x,pan.y) ||
         view.len()!=1280*832 || !north_ready(map) {return}
     let .Some(n)=map.north else {return}
     if !rwglass_registered(n) {return}
@@ -117,18 +143,55 @@ fn rwglass(mut view:[u32],mut marks:[u64],map:South,pan:Pan,ms:i64,level:i32) {
         let i=wall_at(b,ms)
         b[i..i+150]
     } else {empty[..0]}
+    if pan.x%2!=0 || pan.y%2!=0 {
+        rwglass_mixed(mut view,mut marks,n,pan,sky,level,west,east)
+        return
+    }
+    // Aligned cameras have one source per destination. Unpainted guard
+    // cells cannot change, and occupied cells need no glass shading.
+    let left=pan.x/2
+    let top=pan.y/2
+    let crown=rwglass_crown()
+    for x in std.num.max(343,left)..std.num.min(431,left+1280) {
+        let start=crown[(x-343).to_u64()]
+        let frame=if x>=429 {east} else {west}
+        let col=(x-left).to_u64()
+        let bit=1u64<<(col/20)
+        for y in std.num.max(start,top)..std.num.min(start+50,top+832) {
+            let at=((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()
+            let row=(y-top).to_u64()
+            let dest=row*1280+col
+            let day=n.light[at]
+            let night=n.dark[at]
+            let old=rwglass_base(day,night,sky,level)
+            if view[dest]!=old {continue}
+            let next=rwglass_pane(x,y-start,day,night,sky,frame)
+            if old==next {continue}
+            view[dest]=next
+            if marks.len()==832 {marks[row]=marks[row]|bit}
+        }
+    }
+}
+
+priv fn rwglass_mixed(mut view:[u32],mut marks:[u64],n:North,pan:Pan,sky:SkyBands,
+        level:i32,west:[u8],east:[u8]) {
     let crown=rwglass_crown()
     let before=[0u32;6840]
     let after=[0u32;6840]
-    for x in 342i32..=431 {
+    // Include only the crop and the extra neighbor used on each odd axis.
+    let left=survey_left(pan.x)
+    let top=NORTH_TOP+(pan.y-PAN_NORTH)/2
+    let right=left+(if pan.x%2!=0 {1281i32} else {1280})
+    let bottom=top+(if pan.y%2!=0 {833i32} else {832})
+    for x in std.num.max(342,left)..std.num.min(432,right) {
         let frame=if x>=429 {east} else {west}
         let start=if x>=343 && x<=430 {crown[(x-343).to_u64()]} else {0i32}
-        for y in -104i32.. -28 {
+        for y in std.num.max( -104,top)..std.num.min( -28,bottom) {
             let at=((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()
             let k=((y+104)*90+x-342).to_u64()
             let day=n.light[at]
             let night=n.dark[at]
-            before[k]=sun_pixel(day,night,sky)
+            before[k]=rwglass_base(day,night,sky,level)
             let z=y-start
             after[k]=if z>=0 && z<50 {rwglass_pane(x,z,day,night,sky,frame)} else {before[k]}
         }
@@ -243,4 +306,46 @@ test "Resorts World motion stays on the two registered faces during seeks" {
         let b=rwglass_pane(x,z,0xdbb083,0x261e29,sky,face)
         if rwglass_mesh(x,z) {assert a!=b} else {assert a==b}
     }}
+}
+
+test "Resorts World compares the exposed camera baseline at sunset and overnight" {
+    let light=[0xdbb083u32,0x804838,0x503422,0xd0bf9d]
+    let dark=[0x261e29u32,0x0b0b17,0xfed428,0x30303a]
+    let expected=[0u32;4]
+    let pair=[0u32;92]
+    for level in [65536i32,65535,32768,1,0,32768,65536,0] {
+        survey_span(mut expected,0,light,dark,0,4,level)
+        let sky=sky_bands(level)
+        for i in 0u64..4 {
+            let old=rwglass_base(light[i],dark[i],sky,level)
+            assert old==expected[i]
+            pair[90*(i/2)+i%2]=old
+        }
+        let top=camera_half(expected[0],expected[1])
+        let bottom=camera_half(expected[2],expected[3])
+        assert rwglass_sample(pair,0,true,true)==camera_half(top,bottom)
+        if level==0 {
+            assert expected[0]!=dark[0]
+            let black=[0u8;1725]
+            assert rwglass_video(black,350,13)==.Some(0u32)
+            assert rwglass_video(black,350,14) is .None
+            assert rwglass_pane(350,13,light[0],dark[0],sky,black)!=expected[0]
+        }
+    }
+}
+
+test "Resorts World West 30 fps offsets span the last exposure and long seeks" {
+    // Offset arithmetic only. This header is never loaded as a recording.
+    let h=[0u8;20]
+    std.bytes.store_u32_le_slice(mut h,4,1)
+    std.bytes.store_u32_le_slice(mut h,8,3898)
+    std.bytes.store_u32_le_slice(mut h,12,4000)
+    assert wall_at(h,129933)==16+3897*1725
+    assert wall_at(h,129934)==16
+    assert wall_at(h,-1)==16+3897*1725
+    for ms in [1798444799999i64,1798444800000,1798444800034,4102444800000,1577836800000] {
+        let frame=(ms*30/1000)%3898
+        assert wall_at(h,ms)==16+1725*frame.to_u64()
+        assert wall_at(h,ms-389800000)==wall_at(h,ms)
+    }
 }

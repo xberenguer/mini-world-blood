@@ -1,4 +1,10 @@
-# Swept widebody detail
+# Swept jet detail
+
+## Reported 737-800 and MAX 8
+
+The [737-800 with winglets, section 2.2.12](https://www.boeing.com/content/dam/boeing/v2/airports/acaps/737_RevA.pdf#page=60) and [737-8, section 2.2.2](https://www.boeing.com/content/dam/boeing/v2/airports/acaps/737MAX_RevK.pdf#page=26) both show a 3.76 m fuselage width. For the exact B738 and B38M shape records the body half-width in fine units is 14 times 376 cm divided by the catalog span in cm. The map side stroke uses half that offset. The fine pass and shadow share the new plan. The soft rim, length, wings, engines and tail approximation remain unchanged. Generic, category and scheduled shapes retain their old width.
+
+## Widebodies
 
 A342, A343, A345, A346, A388, B741 to B744, B748 and BLCF use two nacelles per wing. The A333 and A343 share 6370 × 6029 cm in the local table. Only the A343 sets the alternate flag to keep their records distinct. The renderer compares complete named records once per pass. Future records that duplicate a quad's size, quality, form and flags need disambiguation too. Category-only reports retain the generic swept outline.
 

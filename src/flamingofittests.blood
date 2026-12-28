@@ -1,0 +1,165 @@
+namespace projector
+
+test "Flamingo deep fourth keeps the brake guard and ordinary following clearance" {
+    assert flamingo_pair_fit(0,3,5600)==0
+    assert flamingo_pair_fit(-1,0,0)== -1
+    assert flamingo_pair_fit(3,3,4480)==3
+    assert flamingo_pair_fit(3,3,4481)== -1
+    assert flamingo_pair_fit(3,3,5600)== -1
+    assert flamingo_pair_fit(3,3,5920)== -1
+    assert flamingo_pair_fit(3,3,5921)==0
+    assert flamingo_pair_fit(3,1,4481)==0
+    let s=SignalStop{rank:3,hold:5000}
+    assert flamingo_pair_slot(s,true,220947,2)==0
+    s.hold=4999
+    assert flamingo_pair_slot(s,false,220947,2)==0
+    s.hold=5000
+    assert flamingo_pair_slot(s,false,220947,2)==3
+    // At the old cap switch the ordinary mark has one uninterrupted fade.
+    let m=QueueMark{reach: -5600,hold:10000,cost:10000,launch:400}
+    let previous=256i32
+    for t in 4000i32..=5400 {
+        let motion=street_motion(m,t)
+        assert motion.1<=previous
+        previous=motion.1
+        if t==4060 {assert motion.1==128}
+        if t>=4120 {assert motion.1==0}
+    }
+}
+
+// Use the renderer's signed sixteenth-pixel rounding and the actual body.
+// Halos and the projection filter are deliberately outside this test.
+fn flamingo_fit_ink(p:RoadPoint,model:FleetModel,x:i32,y:i32)->bool {
+    let u=x*16-std.f64.round(p.x*16.0).to_i32()
+    let v=y*16-std.f64.round(p.y*16.0).to_i32()
+    let dx=std.f64.round(p.dx*16.0).to_i32()
+    let dy=std.f64.round(p.dy*16.0).to_i32()
+    fleet_coverage(model,(u*dx+v*dy)/16,(v*dx-u*dy)/16)>0
+}
+
+test "Flamingo deep fourth clears both rows and the common exit on the original clock" {
+    let open=1798438015054i64
+    let road=flamingo_path()
+    let gap=6100000/lane_pace(9)
+    let block=street_block(44815,lane_pace(9),6,16)
+    let queue=StreetLine{last: -25528,rank:9}
+    let ids=[220712i32,220017,220482,220947]
+    let backs=[120i32,1601,3106,4528]
+    let marks=[QueueMark{};4]
+    let plan=[0i32;4]
+    let models=[FleetModel{};4]
+    let poses=[RoadPoint{x:0.0,y:0.0,dx:1.0,dy:0.0};4]
+    let outer=false
+    for j in 0u64..4 {
+        let arrival= -28068+1640*j.to_i32()
+        let trip=CarTrip{id:ids[j],paint:auto_seed(5401,ids[j])/100}
+        models[j]=fleet_model(trip.id,trip.paint)
+        let s=booked_ticket(open,6,arrival,queue.last,queue.rank,-2000000,16,trip.id)
+        assert s.rank==j.to_i32() && s.crossing==600+2180*j.to_i32()
+        marks[j]=street_mark(mut queue,block,street_driver(trip),arrival,s,false)
+        assert queue.back==backs[j]
+        let slot=flamingo_pair_slot(s,outer,trip.id,2)
+        plan[j]=if slot>0 {flamingo_pair_fit(slot,s.rank,queue.back)} else {slot}
+        outer=plan[j]!=0
+    }
+    assert plan[0]==0 && plan[1]>0 && plan[2]==0 && plan[3]== -1
+    let prior= -100000i32
+    let light=256i32
+    let west=std.f64.round(path_len(road,27)*1000000.0/4640.0).to_i32()
+    for t in -100i32..=9700 {
+        let front=100000i32
+        let pedal=0i32
+        let previous=front
+        for j in 0u64..4 {
+            let m=marks[j]
+            let motion=street_motion(m,t)
+            let raw=t+28068-1640*j.to_i32()-motion.0
+            let held=follow_gap(raw,motion.1,front-gap,pedal)
+            let actual=if plan[j]>0 {flamingo_pair_motion(m,t,raw,held.0,held.1,0)} else {held}
+            assert previous-actual.0>=(if plan[j]>0 {214i32} else {gap})
+            if j==3 {
+                assert actual.0==held.0 && actual.1==held.1
+                assert actual.1<=light && actual.0>=prior
+                if t> -100 {assert actual.0-prior<=1}
+                if t== -100 {assert actual.0== -4556 && actual.1==256}
+                if t==2170 {assert actual.1==256}
+                if t>=2290 {assert actual.1==0}
+                if t<7140 {assert actual.0<0} else {assert actual.0==t-7140}
+                if t>=9683 {assert actual.0>=2543}
+                prior=actual.0
+                light=actual.1
+            }
+            previous=actual.0
+            front=held.0
+            pedal=held.1
+            if (t+100)%17!=0 && t!=9683 {continue}
+            let up=2543-actual.0
+            let p=if up>=0 {lane_point(road,30,up.to_f64()/12086.0,-1.0,2.0,0.0)}
+                else {lane_point(road,27,1.0+up.to_f64()/west.to_f64(),-1.0,2.0,0.0)}
+            poses[j]=if plan[j]!=0 {flamingo_pair_pose(p,up)} else {p}
+            if j!=3 {continue}
+            let side=(poses[j].y-p.y)*p.dx-(poses[j].x-p.x)*p.dy
+            if t== -100 {assert std.f64.abs(side-3.3)<0.00001}
+            if up<=0 {assert side==0.0}
+            let x=std.f64.round(poses[j].x).to_i32()
+            let y=std.f64.round(poses[j].y).to_i32()
+            let ink=0i32
+            for v in (y-3)..=(y+3) {
+                for u in (x-3)..=(x+3) {
+                    if !flamingo_fit_ink(poses[j],models[j],u,v) {continue}
+                    ink+=1
+                    for k in 0u64..3 {assert !flamingo_fit_ink(poses[k],models[k],u,v)}
+                }
+            }
+            assert ink>0
+        }
+    }
+}
+
+test "Flamingo deep fourth paints on the outer track on cold and replayed bookings" {
+    let now=1798438014954i64
+    let ticket=231809779i64
+    let road=flamingo_path()
+    let rows=Vec.filled(14*192,Reservation{})
+    let empty=Vec.filled(0,0u32)
+    let actual=Vec.filled(1280*832,0x302220u32)
+    let expected=Vec.filled(1280*832,0x302220u32)
+    let position=lane_point(road,30,7099.0/12086.0,-1.0,5.3,0.0)
+    for dt in [0i64,17,12000,0] {
+        let cached=TrafficHistory{}
+        let cold=TrafficHistory{}
+        booked_lane(mut empty,now+dt,0,21,road,9,2.0,mut cached,mut rows)
+        auto_lane(mut empty,now+dt,0,21,road,9,2.0,mut cold)
+        assert cold==cached
+        if dt>17 {continue}
+        let row=rows[1728+(ticket%192).to_u64()]
+        assert row.ticket==ticket && row.trip.id==220947 && row.plan.pair== -1
+        assert row.trip.start==1798437750454 && row.plan.branch<0
+        let day=if dt==0 {0i32} else {256}
+        for y in 595u64..599 {
+            for x in 665u64..669 {
+                actual[1280*y+x]=0x302220
+                expected[1280*y+x]=0x302220
+            }
+        }
+        let log=TrafficHistory{}
+        booked_lane(mut actual,now+dt,day,21,road,9,2.0,mut log,mut rows)
+        street_car(mut expected,now+dt,day,row.trip,position,256,256)
+        let ink=0i32
+        for y in 596u64..599 {
+            for x in 666u64..669 {
+                let k=1280*y+x
+                assert actual[k]==expected[k]
+                if actual[k]!=0x302220 {ink+=1}
+            }
+        }
+        assert ink>=4
+        for y in 596u64..599 {
+            for x in 666u64..669 {actual[1280*y+x]=0x302220}
+        }
+        auto_lane(mut actual,now+dt,day,21,road,9,2.0,mut log)
+        for y in 596u64..599 {
+            for x in 666u64..669 {assert actual[1280*y+x]==expected[1280*y+x]}
+        }
+    }
+}

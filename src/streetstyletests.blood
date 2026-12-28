@@ -1,0 +1,208 @@
+namespace projector
+
+// Saturate each internal link with long bodies requesting maximum room.
+// Include the final follower blend in the measured standstill position.
+fn streetstyle_storage(path:[i32],lane:i32) {
+    let pace=lane_pace(lane)
+    let floor=if lane<2 {5350000i32} else {6100000}
+    let n=path.len()/3
+    let travel=0i32
+    let prior=0i32
+    for j in 1u64..(n-1) {
+        let k=if lane%2==0 {j} else {n-1-j}
+        let leg=if lane%2==0 {k-1} else {k}
+        travel+=std.f64.round(path_len(path,3*leg)*1000000.0/pace.to_f64()).to_i32()
+        if path[3*k+2]<=0 {continue}
+        let flag=lane_signal(path[3*k+2],lane)
+        if prior!=0 {
+            let limit=if lane<2 || lane>=12 {strip_spaces(travel,pace,flag)-1} else {16}
+            if (prior==11 && flag==2) || (prior==13 && flag==11) {assert limit==9}
+            if prior==11 && flag==1 {assert limit==13}
+            let b=street_block(travel,pace,flag,limit)
+            assert b.span>=limit*b.gap && b.gap*pace>=floor
+            let q=StreetLine{}
+            let front=100000i32
+            let roll= -1000i32
+            for slot in 0i32..=limit {
+                let arrival= -60000+slot*2000
+                let release=if slot==0 {0i32} else {q.last+b.spacing}
+                let ticket=signal_ticket(arrival,q.last,q.rank,b.spacing,release,limit)
+                let driver=StreetDriver{half:2460,room:3020,line:716,reaction:300*(slot%2)}
+                let before=q.back
+                let m=street_mark(mut q,b,driver,arrival,ticket,false)
+                assert q.rank==slot && q.back+(limit-slot)*b.gap<=b.span
+                if slot>0 {assert (q.back-before)*pace>=floor}
+                let start=m.reach+m.cost-m.launch
+                assert start>=roll+125 && m.launch>=220 && m.launch<=600
+                roll=start
+                let motion=street_motion(m,0)
+                // Even if the previous pedal has already gone dark, a
+                // stationary driver keeps full brake until its own roll.
+                let held=follow_gap(-arrival-motion.0,motion.1,front-floor/pace,0)
+                assert held.1==256 && front-held.0>=floor/pace
+                front=held.0
+            }
+            assert (travel+front)*pace>=strip_reserve(travel,pace,flag)
+        }
+        prior=flag
+        travel=0
+    }
+}
+
+test "Street style retains full short blocks and conflict clearance in both directions" {
+    for lane in [0i32,1] {streetstyle_storage(strip_path(),lane)}
+    for lane in [8i32,9] {streetstyle_storage(flamingo_path(),lane)}
+    for lane in [10i32,11] {streetstyle_storage(east_path(),lane)}
+    for lane in [12i32,13] {streetstyle_storage(sands_path(),lane)}
+}
+
+test "Street style uses both silhouettes and stable personal waits inside the same green ticket" {
+    let b=street_block(23054,lane_pace(1),12,13)
+    let open=1798423298000i64
+    let head=booked_ticket(open,12,-10609,-2000000,0,-2000000,b.limit,100001)
+    assert head.crossing==600 && head.rank==0
+    let early=1000i32
+    let late=0i32
+    let near=1000i32
+    let far=0i32
+    for id in 100000i32..100032 {
+        let paint=auto_seed(5401,id)/100
+        let d=street_driver(CarTrip{id:id,paint:paint})
+        let home=street_driver(CarTrip{id:id,paint:paint,home:true,wait:42000})
+        assert d.half==home.half && d.room==home.room && d.reaction==home.reaction && d.line==home.line
+        let q=StreetLine{}
+        let m=street_mark(mut q,b,d,-10609,head,false)
+        let start=m.reach+m.cost-m.launch
+        assert start>=0 && start<=200 && q.back>0
+        let red=street_motion(m,-1)
+        assert 10608-red.0== -q.back && red.1==256
+        early=std.num.min(early,start)
+        late=std.num.max(late,start)
+        near=std.num.min(near,q.back)
+        far=std.num.max(far,q.back)
+    }
+    assert late-early>=100 && far-near>=70
+    let lead=StreetDriver{half:2460,room:1000,line:320,reaction:60}
+    let a=StreetLine{}
+    let _=street_mark(mut a,b,lead,-10609,head,false)
+    let c=a
+    let second=booked_ticket(open,12,-5000,a.last,a.rank,-2000000,b.limit,100002)
+    let short=StreetDriver{half:2000,room:1000,line:320,reaction:60}
+    let small=street_mark(mut a,b,short,-5000,second,false)
+    let large=street_mark(mut c,b,lead,-5000,second,false)
+    assert small.cost==large.cost && small.reach>large.reach && c.back>a.back
+}
+
+test "Street style starts a forward wave at Sands with one brake release and exact follower crossings" {
+    let clock=1798507619600i64
+    let zero=clock-signal_window(2,clock).phase
+    let green=zero+signal_wait(zero,2).to_i64()
+    let pace=lane_pace(0)
+    let b=street_block(18297,pace,2,9)
+    let q=StreetLine{}
+    let marks=[QueueMark{};4]
+    let roll= -1000i32
+    for j in 0u64..4 {
+        let id=100010+j.to_i32()
+        let d=street_driver(CarTrip{id:id,paint:auto_seed(5401,id)/100})
+        let arrival= -27000+5000*j.to_i32()
+        let ticket=booked_ticket(green,2,arrival,q.last,q.rank,-2000000,b.limit,id)
+        let original=920+auto_seed(2192,100010)%321+1610*j.to_i32()
+        assert ticket.crossing==original && signal_wait(green+original.to_i64(),2)==0
+        let m=street_mark(mut q,b,d,arrival,ticket,false)
+        let start=m.reach+m.cost-m.launch
+        assert start>=roll+125 && street_motion(m,start).1==256
+        assert street_motion(m,start+120).1==0
+        roll=start
+        marks[j]=m
+    }
+    let last=[-100000i32;4]
+    let pedal=[256i32;4]
+    let gap=5350000/pace
+    for t in -500i32..=7500 {
+        let front=100000i32
+        let brake=0i32
+        for j in 0u64..4 {
+            let arrival= -27000+5000*j.to_i32()
+            let m=marks[j]
+            let motion=street_motion(m,t)
+            let held=follow_gap(t-arrival-motion.0,motion.1,front-gap,brake)
+            assert front-held.0>=gap && held.1<=pedal[j]
+            if t> -500 {assert held.0>=last[j] && held.0-last[j]<=1}
+            if t<=0 {assert held.0<=0 && held.1==256}
+            if j>0 && t==arrival+m.cost {assert held.0==0}
+            last[j]=held.0
+            pedal[j]=held.1
+            front=held.0
+            brake=held.1
+        }
+    }
+    for level in pedal {assert level==0}
+}
+
+test "Street style replays individual launch ramps after warm frames and a full ring rewind" {
+    let road=strip_path()
+    let rows=Vec.filled(14*192,Reservation{})
+    let probe=Vec.filled(0,0u32)
+    let start=1798423298000i64
+    let selected=Reservation{}
+    let index=0u64
+    for dt in [0i64,17,211, -173,2110000,0] {
+        let at=start+dt
+        let warm=TrafficHistory{}
+        let cold=TrafficHistory{}
+        booked_lane(mut probe,at,0,-1,road,1,strip_car_offset(),mut warm,mut rows)
+        auto_lane(mut probe,at,0,-1,road,1,strip_car_offset(),mut cold)
+        assert warm==cold
+        if dt!=0 {continue}
+        if selected.ticket<0 {
+            for k in 192u64..384 {
+                let r=rows[k]
+                if r.trip.id==0 {continue}
+                for i in 0u64..r.plan.size {
+                    let m=r.plan.marks[i]
+                    if m.hold>=3440 && m.launch<600 {selected=r;index=i;break}
+                }
+                if selected.ticket>=0 {break}
+            }
+            assert selected.ticket>=0
+        } else {
+            let r=rows[192+(selected.ticket%192).to_u64()]
+            assert r.ticket==selected.ticket && r.trip==selected.trip && r.plan.size==selected.plan.size
+            let m=selected.plan.marks[index]
+            let n=r.plan.marks[index]
+            assert n.hold==m.hold && n.cost==m.cost && n.reach==m.reach && n.launch==m.launch
+            for step in [0i32,60,120,1000, -1,0] {
+                let age=m.reach+m.cost-m.launch+step
+                let a=replay_queue(selected.plan,age)
+                let b=replay_queue(r.plan,age)
+                assert a.0==b.0 && a.1==b.1
+                if step<=0 {assert a.1==256}
+                if step>=120 {assert a.1==0}
+            }
+        }
+    }
+}
+
+test "Street style keeps Sahara on its own walking clock through a last green and a new red" {
+    let b=boulevard_block()
+    let q=StreetLine{}
+    let roll=35000i32
+    for j in 0i32..6 {
+        let arrival=2000+j*4000
+        let ticket=boulevard_ticket(0,arrival,q.last,q.rank)
+        let d=street_driver(CarTrip{id:101002+j,paint:60})
+        let m=street_mark(mut q,b,d,arrival,ticket,false)
+        assert ticket.crossing==36600+j*1800
+        let start=m.reach+m.cost-m.launch
+        assert start>=36000 && start>=roll+125
+        assert street_motion(m,35999).1==256 && street_motion(m,start+120).1==0
+        roll=start
+    }
+    let last=boulevard_ticket(0,82999,q.last,q.rank)
+    assert last.crossing==82999 && last.hold==0
+    let _=street_mark(mut q,b,street_driver(CarTrip{id:101098,paint:35}),82999,last,false)
+    let next=boulevard_ticket(0,83000,q.last,q.rank)
+    let m=street_mark(mut q,b,street_driver(CarTrip{id:101099,paint:15}),83000,next,false)
+    assert next.rank==0 && next.crossing==132600 && m.reach+m.cost-m.launch>=132000
+}

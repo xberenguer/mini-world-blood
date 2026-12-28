@@ -1,5 +1,20 @@
 namespace projector
 
+// Tower staffing is the only scheduled window. Keep unobserved
+// pilot calls inside the isolated offline expiry proof.
+priv fn vgt_scheduled(t:VegasTime)->bool {
+    t.hour>=6 && t.hour<(if t.month>=4 && t.month<=9 {21i32} else {20})
+}
+
+test "VGT ordinary views respect the seasonal staffing boundaries" {
+    for close in [1775012400000i64,1775102400000,1790827200000,1790910000000] {
+        assert vgt_scheduled(vegas_date(close-1)) && !vgt_scheduled(vegas_date(close))
+        let open=close-(vegas_date(close).hour-6).to_i64()*3600000
+        assert !vgt_scheduled(vegas_date(open-1)) && vgt_scheduled(vegas_date(open))
+    }
+    assert !vgt_scheduled(vegas_date(1798444871223))
+}
+
 // At 2759 the very first sample still blends x=1379 with x=1380.
 // At 2760 and beyond no original road, house, weather ink, guest or
 // fountain mark can reach the viewport. The extended map has its own
@@ -92,6 +107,7 @@ fn district_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p
     let exposure=t
     exposure.sunlight=level
     let batch=DistrictPlanes{}
+    let golf=spanish_view(p.south,pan,t,clock.sky,level)
     let pond=if pond_visible(pan) {pond_run(t,clock)} else {PondRun{}}
     let launch=if p.west_example && sahara_visible(pan) {sahara_outing(t,clock)} else {SaharaOuting{}}
     let old=DistrictPlanes{}
@@ -155,6 +171,7 @@ fn district_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p
         else {p.south.route[..]}
     let belt=belt_visible(pan) && belt_registered(p.south)
     let west=west_traffic_visible(pan) && west_ready(p.south)
+    if pan.west && (p.vgt_replay || vgt_scheduled(t)) {vgt_ground(mut view,mut marks[..extent],pan,p.south.vgt,t,clock.now)}
     if pan.north && pan.y<0 {fremont_show(mut view,mut marks[..extent],p.south,pan,clock.now,clock.phase,t,join)}
     if join.weight!=0 {
         if p.prior_view.len()!=view.len() {p.prior_view=Vec.filled(view.len(),0u32)}
@@ -197,7 +214,9 @@ fn district_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p
         }
         let changed=0u64
         for i in 0u64..238 {changed=changed|rows[i]}
-        if changed==0 && old.size==0 && batch.size==0 && old.buses.size==0 && batch.buses.size==0 &&
+        // A cart can arrive on an otherwise unchanged, held survey.
+        if changed==0 && golf.power==0 && old.size==0 && batch.size==0 &&
+                old.buses.size==0 && batch.buses.size==0 &&
                 old.buses.count==0 && batch.buses.count==0 && old.calls.size==0 && batch.calls.size==0 &&
                 pond.power==0 && launch.power==0 && !gateway_reaches(p.south,pan) {
             // No old or new moving marks. Clear only the upload
@@ -277,6 +296,9 @@ fn district_view(mut view:[u32],mut pix:[u32],mut prev:[u64],mut tiles:u64,mut p
     }
     if town_visible(pan) && p.south.valley is .Some(v) && v.town is .Some(park) {
         town_foreground(mut pix,mut prev,mut tiles,park,pan,clock,t,level,join)
+    }
+    if golf.power>0 {
+        spanish_foreground(mut pix,mut prev,mut tiles,pan,t,clock,golf,join)
     }
     if launch.power>0 && p.south.west is .Some(bytes) {
         sahara_foreground(mut pix,mut prev,mut tiles,bytes,pan,t,clock,join,launch)

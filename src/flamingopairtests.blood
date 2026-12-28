@@ -1,0 +1,164 @@
+namespace projector
+
+test "The second Flamingo track is confined to the westbound ramp approach" {
+    let p=flamingo_path()
+    for i in 0i32..14 {assert flamingo_pair_site(p,i,2.0)==(i==9)}
+    assert !flamingo_pair_site(strip_path(),0,strip_car_offset())
+    assert !flamingo_pair_site(p,9,strip_coach_offset())
+    assert lane_signal(10,9)==18 && lane_signal(6,9)==6
+    assert lane_pace(9)==4640 && 11800000/lane_pace(9)==2543
+    let last=RoadPoint{x:0.0,y:0.0,dx:1.0,dy:0.0}
+    let length=std.f64.round(path_len(p,30)*1000000.0/4640.0).to_i32()
+    let next=std.f64.round(path_len(p,33)*1000000.0/4640.0).to_i32()
+    for up in 0i32..=12900 {
+        let k=if up<=length {30u64} else {33}
+        let f=if k==30 {up.to_f64()/length.to_f64()} else {(up-length).to_f64()/next.to_f64()}
+        let a=lane_point(p,k,f,-1.0,2.0,0.0)
+        let b=flamingo_pair_pose(a,up)
+        let side=(b.y-a.y)*a.dx-(b.x-a.x)*a.dy
+        assert side>= -0.00001 && side<=3.30001
+        if up>=2543 && up<=8743 {assert side>3.29999}
+        if up==0 || up==12900 {assert a.x==b.x && a.y==b.y && a.dx==b.dx && a.dy==b.dy}
+        assert std.f64.abs(b.dx*b.dx+b.dy*b.dy-1.0)<0.00001
+        if up>0 {
+            let dx=last.x-b.x
+            let dy=last.y-b.y
+            assert dx*b.dx+dy*b.dy>0.0 && dx*dx+dy*dy<0.000027
+            assert last.dx*b.dx+last.dy*b.dy>0.99999
+        }
+        last=b
+    }
+}
+
+test "Two queued pairs use separate brake and roll times and retain four original merge slots" {
+    let pace=lane_pace(9)
+    let gap=6100000/pace
+    let block=street_block(44800,pace,6,16)
+    let open=(1798423298000i64+plan_offset(6))/74000*74000-plan_offset(6)+25500
+    let line=StreetLine{}
+    let marks=[QueueMark{};4]
+    let accepted=[false;4]
+    let outer=false
+    for i in 0u64..4 {
+        let arrival= -20000+5000*i.to_i32()
+        let id=220100+i.to_i32()
+        let s=booked_ticket(open,6,arrival,line.last,line.rank,-2000000,16,id)
+        assert s.rank==i.to_i32() && s.crossing==600+2180*i.to_i32()
+        assert signal_wait(open+s.crossing.to_i64(),6)==0
+        let slot=flamingo_pair_slot(s,outer,id,2)
+        assert slot==(if i%2==1 {3i32} else {0})
+        assert flamingo_pair_slot(s,true,id,2)==0
+        outer=slot>0
+        accepted[i]=outer
+        let d=StreetDriver{half:2460,room:720,line:320,reaction:90}
+        marks[i]=street_mark(mut line,block,d,arrival,s,false)
+    }
+    let last=[-100000i32;4]
+    for t in -24000i32..=10500 {
+        let front=100000i32
+        let pedal=0i32
+        let previous=front
+        for i in 0u64..4 {
+            let m=marks[i]
+            let raw=street_motion(m,t)
+            let start= -20000+5000*i.to_i32()
+            let at=t-start-raw.0
+            let held=follow_gap(at,raw.1,front-gap,pedal)
+            let actual=if accepted[i] {flamingo_pair_motion(m,t,at,held.0,held.1,0)} else {held}
+            let gain=actual.0-held.0
+            assert gain>=0 && gain<=1100
+            if gain>0 {assert actual.0>= -6200 && actual.0<=0 && accepted[i]}
+            if t> -24000 {assert actual.0>=last[i] && actual.0-last[i]<=2}
+            if t== -100 && accepted[i] {
+                assert actual.1==256 && gain>=700 && previous-actual.0<gap
+            }
+            if t==m.reach+m.cost-m.launch+140 && accepted[i] {
+                assert raw.1==0 && actual.1==256
+            }
+            if !accepted[i] {assert actual.0==held.0 && actual.1==held.1}
+            else if t<start+m.cost {assert actual.0<=0}
+            else {assert actual.0==t-start-m.cost && actual.1==0}
+            if previous-actual.0<gap {assert accepted[i] && previous-actual.0>=214}
+            last[i]=actual.0
+            previous=actual.0
+            front=held.0
+            pedal=held.1
+        }
+    }
+}
+
+test "A booked westbound pair survives cold replay, a future slot, preview and rewind" {
+    let p=flamingo_path()
+    let rows=Vec.filled(14*192,Reservation{})
+    let probe=Vec.filled(0,0u32)
+    let chosen=Reservation{}
+    let start=1798423298000i64
+    for dt in [0i64,17, -1,1800000,0] {
+        let now=start+dt
+        for hour in [21i32,21,4, -1,21] {
+            let warm=TrafficHistory{}
+            let cold=TrafficHistory{}
+            booked_lane(mut probe,now,0,hour,p,9,2.0,mut warm,mut rows)
+            auto_lane(mut probe,now,0,hour,p,9,2.0,mut cold)
+            assert warm==cold
+            if dt!=0 || hour!=21 {continue}
+            if chosen.ticket<0 {
+                for j in 1728u64..1920 {
+                    let r=rows[j]
+                    if r.trip.id==0 || r.plan.pair<=0 {continue}
+                    assert r.plan.pair.to_u64()<=r.plan.size
+                    assert r.plan.branch<0 && r.plan.marks[(r.plan.pair-1).to_u64()].hold>=5000
+                    chosen=r
+                    break
+                }
+                assert chosen.ticket>=0
+            } else {
+                let r=rows[1728+(chosen.ticket%192).to_u64()]
+                assert r.ticket==chosen.ticket && r.trip==chosen.trip
+                assert r.plan.pair==chosen.plan.pair && r.plan.delay==chosen.plan.delay
+            }
+        }
+    }
+}
+
+// Isolate a stopped pair in the same ring used by the renderer. The
+// reference writes each body directly at the expected station and normal.
+test "Two real car stamps share one approach without duplicating the history" {
+    let p=flamingo_path()
+    let line= -2543i32
+    for j in 10u64..36 {
+        let seconds=path_len(p,3*j)*1000.0/4640.0
+        line+=std.f64.round(seconds*1000.0).to_i32()
+    }
+    let now=1798423298000i64
+    let rows=Vec.filled(14*192,Reservation{})
+    let expected=Vec.filled(1280*832,0x302220u32)
+    let actual=Vec.filled(1280*832,0x302220u32)
+    let ticket=driver_ticket(now-(line+2000).to_i64(),9)
+    for j in 0i32..2 {
+        let trip=CarTrip{id:220100+j,paint:65+j,start:now-(line+8000-6000*j).to_i64()}
+        let t=ticket-1+j.to_i64()
+        let cost=13820-3820*j
+        let plan=QueuePlan{size:1,pair:j,delay:cost,clear:line+15000}
+        plan.marks[0]=QueueMark{reach:line-100-1400*j,hold:cost,cost:cost,launch:500}
+        rows[1728+(t%192).to_u64()]=Reservation{ticket:t,trip:trip,plan:plan}
+        let f=(2643+600*j).to_f64()/12086.0
+        let point=lane_point(p,30,f,-1.0,if j==0 {2.0} else {5.3},0.0)
+        street_car(mut expected,now,0,trip,point,256,256)
+    }
+    rows[1728].batch=driver_ticket(now,9)
+    let log=TrafficHistory{}
+    booked_lane(mut actual,now,0,-1,p,9,2.0,mut log,mut rows)
+    let painted=0i32
+    for y in 590u64..630 {
+        for x in 633u64..680 {
+            let k=y*1280+x
+            assert expected[k]==actual[k]
+            if actual[k]!=0x302220 {painted+=1}
+        }
+    }
+    assert painted>10
+    let probe=Vec.filled(0,0u32)
+    booked_lane(mut probe,now,0,-1,p,9,2.0,mut log,mut rows)
+    assert log.active==2 && log.visible==2 && log.braking==2 && log.sample_lane==9
+}
