@@ -1,0 +1,101 @@
+namespace projector
+
+// A short uphill passage near Calico I on the one-way Scenic Drive.
+// The pair and its pace are simulated. See docs/CALICO.md.
+const CALICO_MS:i32=150000
+const CALICO_GAP_MS:i32=3600
+
+priv fn calico_close(t:VegasTime)->i32 {
+    if (t.month==11 && t.weekday==4 && t.day>=22 && t.day<=28) ||
+            (t.month==12 && t.day==25) {return 720}
+    if t.month==3 || t.month==10 {1140} else if t.month>=4 && t.month<=9 {1200} else {1020}
+}
+
+// One chance per ten local minutes. Even a late draw and the second
+// rider fit inside the block, so a seek never relies on a previous tick.
+priv fn calico_age(t:VegasTime,ms:i64)->i32 {
+    let minute=t.hour*60+t.minute
+    let block=minute/10*10
+    let seed=auto_seed((t.year*512+t.month*32+t.day).to_i64(),block+14291)
+    let start=block+1+seed%6
+    let end=start+3
+    if start<std.num.max(380,t.dawn+15) || end>std.num.min(calico_close(t)-60,t.sunset-45) {return -1}
+    if t.month>=6 && t.month<=8 && start<1080 && end>600 {return -1}
+    let cool=t.month<=4 || t.month>=10
+    let chance=if cool {110i32} else {55}
+    if start<600 || start>=900 {chance*=2}
+    if t.weekday==6 || t.weekday==0 {chance+=chance/2}
+    if seed/1000>=chance {return -1}
+    let age=(minute-start)*60000+(ms%60000).to_i32()
+    if age<0 || age>=CALICO_MS+CALICO_GAP_MS { -1} else {age}
+}
+
+// This entire run is in one VRD1 section. Read the actual line work
+// only after checking its local record count and fingerprint.
+priv fn calico_registered(roads:[u8],s:ValleyRoads)->bool {
+    if s.count!=26 || s.first>=524288 {return false}
+    let first=VALLEY_ROAD_DATA+12*s.first
+    let last=first+12*s.count
+    if roads.len()<last+4 {return false}
+    std.hash.crc32c(roads[first..last])==0xfee6a4f7u32
+}
+
+// Distances in decimetres along way 14290995, records 3 through 23.
+// © OpenStreetMap contributors, ODbL 1.0. Interpolate by distance.
+// The riders gain a little speed as the grade eases.
+priv fn calico_leg(age:i32)->(u64,f64) {
+    let marks=[0i32,129,965,1232,1372,1682,2282,2598,2637,3162,3489,
+        3567,3863,4191,4356,4610,5102,5404,5449,5533,5661,5787]
+    let t=age.to_f64()/CALICO_MS.to_f64()
+    let distance=5787.0*t*(0.85+0.15*t)
+    let leg=0u64
+    while leg<20 && distance>marks[leg+1].to_f64() {leg+=1}
+    let f=(distance-marks[leg].to_f64())/(marks[leg+1]-marks[leg]).to_f64()
+    (leg+3,f)
+}
+
+// Valley weather is a visual proxy. Ease off in a rain or storm
+// transition without claiming a closure at the canyon.
+priv fn calico_dry(sky:Conditions)->i32 {
+    if sky.interpolated {return 256-std.num.clamp(std.num.max(sky.wet,sky.storm_light),0,256)}
+    if sky.rain || sky.storm {0} else {256}
+}
+
+priv fn calico_jersey(mut grid:[u32],s:MapBox,r:ValleyRoad,f:f64,age:i32,c:u32,dry:i32)->bool {
+    let x= -6656.0+r.x0+(r.x1-r.x0)*f
+    let y=4096.0+r.y0+(r.y1-r.y0)*f
+    let light=std.num.min(256,std.num.min(age,CALICO_MS-age)*256/3000)*dry/256
+    // At city scale one jersey is about a sample. Use the same
+    // fractional four-sample coverage as a distant boat. Dark wheels
+    // below the jacket separate it from the ochre rock.
+    let wheel=basin_ink(mut grid,s,x,y+0.32,0x251c1d,light*3/4)
+    let coat=basin_ink(mut grid,s,x,y-0.24,c,light)
+    let cap=basin_ink(mut grid,s,x-0.17,y-0.53,c,light*3/4)
+    wheel || coat || cap
+}
+
+// Called once on the freshly copied source, before camera sampling.
+// Never write the stored terrain tile or an already fitted cell.
+fn valley_calico(mut grid:[u32],source:MapBox,ms:i64,roads:[u8],t:VegasTime,sky:Conditions)->bool {
+    if source.left>= -6424 || source.right<= -6649 || source.top>=4175 || source.bottom<=4154 ||
+        source.left<VALLEY_TILE_LEFT || source.top<VALLEY_TILE_TOP ||
+        source.right>VALLEY_TILE_RIGHT || source.bottom>VALLEY_TILE_BOTTOM ||
+        source.left>=source.right || source.top>=source.bottom || source.right-source.left>1281 ||
+        source.bottom-source.top>833 || grid.len()!=1281*833 || ms<0 || ms>253402300799999 {return false}
+    let age=calico_age(t,ms)
+    if age<=0 {return false}
+    let dry=calico_dry(sky)
+    if dry==0 {return false}
+    let section=valley_roads(roads,-6656,4096)
+    if !calico_registered(roads,section) {return false}
+    let hit=false
+    for k in 0i32..2 {
+        let a=age-k*CALICO_GAP_MS
+        if a<=0 || a>=CALICO_MS {continue}
+        let (index,f)=calico_leg(a)
+        let r=valley_road(roads,section,index)
+        let color=if k==0 {0xff4d23u32} else {0x16fdea}
+        if calico_jersey(mut grid,source,r,f,a,color,dry) {hit=true}
+    }
+    hit
+}

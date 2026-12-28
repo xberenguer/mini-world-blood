@@ -1,0 +1,170 @@
+namespace projector
+
+test "Cliff 215 curves cross the signed survey edge in order and terminate beneath both decks" {
+    let bands=cliff_decks()
+    for north in [false,true] {
+        let road=cliff_road(north)
+        assert road.length==(if north {1551} else {1534})
+        for lane in 0i32..3 {
+            let path=belt_line(road,3.6*(lane-1).to_f64(),.None)
+            let halfway=cliff_cross(north,lane)
+            let pin=belt_pose(path,halfway,false)
+            assert std.f64.abs(pin.x+6243.0)<0.003
+            assert (pin.dx<0.0)==north && (pin.dy<0.0)==north
+            let centre=if north {692.812} else {708.187}
+            assert std.f64.abs(pin.y-centre)<2.1
+            if lane==1 {assert std.f64.abs(pin.y-centre)<0.25}
+            let previous=belt_pose(path,0.0,false)
+            for metre in 0i32..=road.length {
+                let p=belt_pose(path,metre.to_f64(),false)
+                if metre!=0 {
+                    assert (p.x<previous.x)==north && (p.y<previous.y)==north
+                    assert p.dx*previous.dx+p.dy*previous.dy>0.999
+                }
+                assert (p.x< -6243.0)==((metre.to_f64()>halfway)==north)
+                if metre==0 || metre==road.length || metre==600 {
+                    let x=std.f64.round(2.0*p.x).to_i32()
+                    let y=std.f64.round(2.0*p.y).to_i32()
+                    for a in -7i32..=7 {
+                        for b in -7i32..=7 {
+                            if a*a+b*b<=49 {
+                                assert south_exposure(bands,x+a,y+b)==(if metre==600 {256} else {0})
+                            }
+                        }
+                    }
+                }
+                previous=p
+            }
+        }
+    }
+}
+
+test "Cliff 215 preserves hourly totals and same-lane order for an ordinary week" {
+    let week=0i64
+    let prev=[0i64;6]
+    for d in 0i64..7 {
+        let day=0i64
+        for hr in 0i64..24 {
+            let hour=1798444800000i64/3600000+d*24+hr
+            let t=vegas_date(hour*3600000)
+            assert t.hour==hr.to_i32()
+            for north in [false,true] {
+                let total=cliff_hour(t,north)
+                let served=0i64
+                for lane in 0i32..3 {
+                    let k=lane.to_u64()+(if north {3u64} else {0})
+                    let n=cliff_slots(hour,total,lane)
+                    assert n>0 && n<=542
+                    for j in 0i64..n {
+                        let q=cliff_trip(hour,north,lane,n,j)
+                        assert q.at/3600000==hour && q.at-prev[k]>=2950
+                        prev[k]=q.at
+                    }
+                    served+=n
+                }
+                assert served==total.to_i64()
+                day+=served
+            }
+        }
+        assert day==(match d {4=>38262i64,5=>32873,6=>25600,_=>36529})
+        week+=day
+    }
+    assert week==34693*7
+    let am=vegas_date(1798471800000)
+    let pm=vegas_date(1798507800000)
+    assert cliff_hour(am,false)==1614 && cliff_hour(am,true)==836
+    assert cliff_hour(pm,false)==1064 && cliff_hour(pm,true)==1625
+}
+
+test "Cliff 215 keeps distinct rosters at both changes of Pacific time" {
+    for boundary in [1772964000000i64,1793523600000] {
+        let prior=vegas_date(boundary-1)
+        let next=vegas_date(boundary)
+        assert prior.hour==1 && next.hour==(if prior.offset== -480 {3} else {1})
+        let hour=boundary/3600000
+        let n=cliff_slots(hour-1,cliff_hour(prior,true),0)
+        let old=cliff_trip(hour-1,true,0,n,n-1)
+        let fresh=cliff_trip(hour,true,0,cliff_slots(hour,cliff_hour(next,true),0),0)
+        assert fresh.at>boundary && old.at<boundary && fresh.ticket!=old.ticket
+        let z=cliff_cross(true,0)
+        assert cliff_distance(old,boundary,true,0)>z && cliff_distance(fresh,boundary,true,0)<z
+        assert cliff_distance(fresh,fresh.at,true,0)==z
+        assert cliff_distance(fresh,fresh.at-42000,true,0)<0.0
+        assert cliff_distance(fresh,fresh.at+42000,true,0)>1551.0
+    }
+}
+
+test "Cliff 215 requires an installed mountain region and clipped portal paint" {
+    let p=ridge_pan( -13700,600)
+    assert cliff_visible(p) && !cliff_ready(p,no_extension()) && cliff_stamp([])==0
+    assert !cliff_visible(summerlin_pan(PAN_SUMMERLIN,600))
+    assert !cliff_visible(ridge_pan( -14394,7460)) && !cliff_visible(ridge_pan( -15590,600))
+    assert cliff_visible(ridge_pan(PAN_SUMMERLIN,600)) && cliff_visible(ridge_pan( -15046,600))
+    let scene=Vec.filled(1280*832,0u32)
+    let spare=[0u64;1]
+    let now=1798507770074i64
+    let t=vegas_date(now)
+    assert cliff_flow(mut scene,mut spare[..0],summerlin_pan(PAN_SUMMERLIN,600),now,t,0)==0
+    assert cliff_flow(mut scene,mut spare[..0],ridge_pan( -14394,7460),now,t,0)==0
+    let bands=cliff_decks()
+    for north in [false,true] {
+        let r=cliff_road(north)
+        for lane in 0i32..3 {
+            let line=belt_line(r,3.6*(lane-1).to_f64(),.None)
+            for d in [0i32,line.length] {
+                let pos=belt_pose(line,d.to_f64(),false)
+                assert !road_fleet_pixels(mut scene,p,pos,SouthCar{ticket:9},0,256,bands,[],false)
+            }
+        }
+    }
+    // The unregistered city shader retains its original south cut.
+    let pos=RoadPoint{x: -6243.0,y:693.0,dx: -0.65,dy: -0.76}
+    assert !south_car_pixels(mut scene,p,pos,SouthCar{ticket:9},0,256,bands)
+    for c in scene {assert c==0}
+}
+
+test "Cliff 215 marks every lit or shaded sample on both sheets and repeats after camera movement" {
+    let blank=0x242123u32
+    let a=Vec.filled(1280*832,blank)
+    let b=Vec.filled(a.len(),blank)
+    let marks=[0u64;832]
+    let decks=cliff_decks()
+    for now in [1798507770074i64,1798479100640] {
+        let t=vegas_date(now)
+        let level=t.sunlight
+        for odd in 0i32..2 {
+            let p=ridge_pan( -13700-odd,600+odd)
+            let n=cliff_flow(mut a,mut marks,p,now,t,level)
+            assert n>12 && n<65
+            let seam=[0i32;2]
+            for i in 0u64..a.len() {
+                if a[i]==blank {continue}
+                let x=(i%1280).to_i32()
+                let y=(i/1280).to_i32()
+                assert (marks[i/1280]&(1u64<<((i%1280)/20)))!=0
+                assert south_exposure(decks,2*x+p.x,2*y+p.y)>0
+                if std.i32.abs(2*x+p.x-PAN_SUMMERLIN)<8 {
+                    let side=if 2*x+p.x<PAN_SUMMERLIN {0u64} else {1}
+                    seam[side]+=1
+                }
+            }
+            assert seam[0]>0 && seam[1]>0
+            let shift=ridge_pan(p.x+262,p.y+154)
+            let _=cliff_flow(mut b,mut marks[..0],shift,now,t,level)
+            for y in 0u64..755 {for x in 0u64..1149 {
+                assert a[(y+77)*1280+x+131]==b[y*1280+x]
+            }}
+            for c in mut b {c=blank}
+            let _=cliff_flow(mut b,mut marks[..0],p,now+1250,t,level)
+            let changed=0i32
+            for i in 0u64..a.len() {
+                if a[i]!=b[i] {changed+=1}
+                b[i]=blank
+            }
+            assert changed>n*2
+            assert cliff_flow(mut b,mut marks[..0],p,now,t,level)==n
+            for i in 0u64..a.len() {assert a[i]==b[i];a[i]=blank;b[i]=blank}
+            for row in mut marks {row=0}
+        }
+    }
+}
