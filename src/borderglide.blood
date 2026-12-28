@@ -1,0 +1,130 @@
+namespace projector
+
+// All velocities are in screen pixels per millisecond. Keep the unrounded
+// velocity across a press or release. Only the final crop uses integer pixels.
+struct BorderGlide {
+    vx:f64=0.0,vy:f64=0.0
+    from_x:f64=0.0,from_y:f64=0.0
+    run_x:f64=0.0,run_y:f64=0.0
+    peak_x:i32=0,peak_y:i32=0
+    rise:i32=0,cruise:i32=0,fall:i32=0,total:i32=0
+}
+
+fn left_stop(p:Pan)->i32 {if p.north {PAN_WEST} else {-198}}
+fn right_stop(p:Pan)->i32 {if p.extended {pan_east(p)} else {200}}
+fn top_stop(p:Pan)->i32 {if p.north {PAN_NORTH} else {0}}
+fn bottom_stop(p:Pan)->i32 {if p.extended {pan_south(p)} else {0}}
+
+// Integral of a smoothstep velocity ramp followed by constant speed.
+// Solving from elapsed time avoids accumulating a rounding error every frame.
+fn edge_ramp(a:f64,b:f64,ms:i32,span:i32)->(f64,f64) {
+    let t=ms.to_f64()
+    if ms>=span {return (b*t+(a-b)*span.to_f64()*0.5,b)}
+    let f=t/span.to_f64()
+    (t*(a+(b-a)*f*f*(1.0-0.5*f)),a+(b-a)*f*f*(3.0-2.0*f))
+}
+// A tap and a new hold start on the same gentle ramp. Only a sustained
+// press gets the second ramp, up to half a display width per second.
+fn border_speed(diagonal:bool)->f64 {if diagonal {0.565685424949238} else {0.8}}
+fn hold_ramp(launch:f64,speed:f64,ms:i32)->(f64,f64) {
+    let entry=if launch*speed>0.0 && std.f64.abs(launch)>std.f64.abs(speed) {launch} else {speed}
+    if ms<=180 {return edge_ramp(launch,entry,ms,180)}
+    let next=edge_ramp(entry,speed*1.6,ms-180,360)
+    (90.0*(launch+entry)+next.0,next.1)
+}
+fn border_distance(age:i64,diagonal:bool)->i32 {
+    let ms=std.num.clamp(age,0i64,32000i64).to_i32()
+    std.f64.round(hold_ramp(0.0,border_speed(diagonal),ms).0).to_i32()
+}
+
+// Compress just the last part of the path near a map limit. The normal
+// component comes to rest while the other axis keeps sliding at full speed.
+fn held_axis(origin:i32,launch:f64,speed:f64,ms:i32,lo:i32,hi:i32)->(i32,f64) {
+    let delta=hold_ramp(launch,speed,ms)
+    let sign=if delta.0<0.0 { -1.0 } else {1.0}
+    let room=if sign<0.0 {origin-lo} else {hi-origin}
+    let distance=delta.0*sign
+    let width=std.num.min(room,104).to_f64()
+    let start=room.to_f64()-width
+    if distance>=start+2.0*width {return (if sign<0.0 {lo} else {hi},0.0)}
+    if distance<=start {return (origin+std.f64.round(delta.0).to_i32(),delta.1)}
+    let f=(distance-start)/(2.0*width)
+    (origin+std.f64.round(sign*(start+width*f*(2.0-f))).to_i32(),delta.1*(1.0-f))
+}
+fn held_sample(p:Pan,age:i64)->(i32,i32,f64,f64) {
+    let ms=std.num.clamp(age,0i64,32000i64).to_i32()
+    let speed=border_speed(p.dx!=0 && p.dy!=0)
+    let x=held_axis(p.sx,p.glide.from_x,p.dx.to_f64()*speed,ms,left_stop(p),right_stop(p))
+    let y=held_axis(p.sy,p.glide.from_y,p.dy.to_f64()*speed,ms,top_stop(p),bottom_stop(p))
+    (x.0,y.0,x.1,y.1)
+}
+fn tick_hold(mut p:Pan,age:i64) {
+    let pos=held_sample(p,age)
+    p.x=pos.0;p.y=pos.1;p.glide.vx=pos.2;p.glide.vy=pos.3
+    p.scrolling=age>=BORDER_HOLD
+}
+fn coast_stop(x:i32,speed:f64,lo:i32,hi:i32)->i32 {
+    std.num.clamp(x+std.f64.round(64.0*speed).to_i32(),lo,hi)
+}
+
+// The velocity ramps share a single cruise duration for both axes. Solve
+// for the middle velocity after subtracting the incoming momentum. Even a
+// string of taps or a reversal stays below the same vector speed limit.
+fn start_glide(mut p:Pan) {
+    let dx=(p.tx-p.x).to_f64()
+    let dy=(p.ty-p.y).to_f64()
+    let extent=std.f64.sqrt(dx*dx+dy*dy)
+    let bounce=if p.scrolling {0.08} else {0.045}
+    let bound=if p.scrolling {5.0} else {14.0}
+    let scale=bound/std.f64.max(bound/bounce,extent)
+    let px=std.num.clamp(p.tx+std.f64.round(dx*scale).to_i32(),left_stop(p),right_stop(p))
+    let py=std.num.clamp(p.ty+std.f64.round(dy*scale).to_i32(),top_stop(p),bottom_stop(p))
+    let vx=p.glide.vx
+    let vy=p.glide.vy
+    p.sx=p.x;p.sy=p.y
+    if extent==0.0 && vx==0.0 && vy==0.0 {p.glide=BorderGlide{};return}
+    let rise=if p.scrolling {90i32} else {150}
+    let fall=if p.scrolling {118i32} else {174}
+    let rx=(px-p.x).to_f64()-vx*rise.to_f64()*0.5
+    let ry=(py-p.y).to_f64()-vy*rise.to_f64()*0.5
+    let half=(rise+fall)/2
+    let cruise=std.num.max(0,std.f64.ceil(std.f64.sqrt(rx*rx+ry*ry)/0.96).to_i32()-half)
+    let duration=(half+cruise).to_f64()
+    let tail=if px==p.tx && py==p.ty {0i32} else {210}
+    p.glide=BorderGlide{vx:vx,vy:vy,from_x:vx,from_y:vy,run_x:rx/duration,run_y:ry/duration,
+        peak_x:px,peak_y:py,rise:rise,cruise:cruise,fall:fall,total:rise+cruise+fall+tail}
+}
+fn glide_axis(g:BorderGlide,start:i32,peak:i32,goal:i32,v:f64,run:f64,t:i32)->(i32,f64) {
+    let stop=g.rise+g.cruise
+    if t<stop {
+        let sample=edge_ramp(v,run,t,g.rise)
+        return (start+std.f64.round(sample.0).to_i32(),sample.1)
+    }
+    // Read the deceleration backwards from its exact landing position.
+    if t<stop+g.fall {
+        let sample=edge_ramp(0.0,run,stop+g.fall-t,g.fall)
+        return (peak-std.f64.round(sample.0).to_i32(),sample.1)
+    }
+    let back=if std.i32.abs(goal-peak)<9 {goal} else {goal+std.f64.round((goal-peak).to_f64()/6.0).to_i32()}
+    let age=t-stop-g.fall
+    let from=if age<124 {peak} else {back}
+    let to=if age<124 {back} else {goal}
+    let span=if age<124 {124i32} else {86}
+    let f=if age<124 {age.to_f64()/124.0} else {(age-124).to_f64()/86.0}
+    let speed=(to-from).to_f64()*6.0*f*(1.0-f)/span.to_f64()
+    (from+std.f64.round((to-from).to_f64()*f*f*(3.0-2.0*f)).to_i32(),speed)
+}
+fn tick_glide(mut p:Pan,now:i64) {
+    let elapsed=std.num.max(0i64,now-p.when)
+    if elapsed>=p.glide.total.to_i64() {
+        p.x=p.tx;p.y=p.ty;p.sx=p.x;p.sy=p.y
+        p.glide=BorderGlide{}
+        return
+    }
+    let t=elapsed.to_i32()
+    let x=glide_axis(p.glide,p.sx,p.glide.peak_x,p.tx,p.glide.from_x,p.glide.run_x,t)
+    let y=glide_axis(p.glide,p.sy,p.glide.peak_y,p.ty,p.glide.from_y,p.glide.run_y,t)
+    pan_position(mut p,x.0,y.0)
+    p.glide.vx=if p.x==x.0 {x.1} else {0.0}
+    p.glide.vy=if p.y==y.0 {y.1} else {0.0}
+}
