@@ -12,7 +12,9 @@ The [field guide](docs/EVENTS.md) has 142 entries and 121 distinct, paired brows
 
 At `018f8ac`, macOS and Linux ARM64 passed 1,448 and 1,443 guarded release tests. Both matched on all 97 fixed views and passed animation, resize and restart checks. The full ASCII sweep covered 180 frames and 21,934,080 cells. The staged illustrated browser matched all 233 Mac frames, or 992,542,720 pixels. Comparisons used identical maps, timetables and times, with external observations disabled. The two gallery checks passed all 31 public files and all 86 illustrated site files.
 
-Next, check the [hosted release](https://github.com/xberenguer/mini-world-blood/actions/runs/52248494602) and the guide links against the same builds. Keep the western edge continuous as Summerlin and Las Vegas Ballpark come forward. Recheck the public hours for the smaller park and neighborhood scenes. Track dated changes separately from recurring activities.
+The [hosted release](https://github.com/xberenguer/mini-world-blood/actions/runs/52248494602) matched the same 233 frames. All 121 guide links and 30 additional animation starts landed on the selected place and time, then advanced with the clock. The browser used a non-Pacific timezone during the test. The western map transferred once.
+
+Next, keep the western edge continuous as Summerlin and Las Vegas Ballpark come forward. Recheck the public hours for the smaller park and neighborhood scenes. Track dated changes separately from recurring activities.
 
 ### A continuous landscape toward Los Angeles
 
