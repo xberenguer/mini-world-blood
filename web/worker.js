@@ -23,7 +23,8 @@ let bepisFetch;
 // Level 6 is opt-in. Blood owns validation, staging and the final atlas.
 // Keep this separate from ordinary automatic travel through level 5.
 // Keep the base offer and travel level 6 compatible with six-file sites.
-// A c page and matching bridge can request two independent supplements.
+// The c protocol negotiates traffic and lamps. Details have a separate
+// capability and never require the newer lots file.
 const rimFiles = [
   ['mountain-traffic-bad85f46c30b1cdb1744694df1aff9b9a09f38477a6394017e10e279f3c9c004', 10646156, 26],
   ['mountain-lamps-19cbe4cf43e3401464c3e74d974788fd2943f73dfecbba51c102d974b6d00b88', 31704, 31],
@@ -38,6 +39,22 @@ const nextLots = {
   sha256: '77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef',     // lowercase raw SHA-256, also the directory suffix
 };
 let newerLots = false, offeredHomes;
+// Keep these three pins in sync with RIM_DETAILS, RIM_DETAIL_CRC and
+// the data-details suffix. Only this locally pinned digest forms the path.
+// The SHA-256 covers decoded bytes. Blood checks the same edition and layout.
+const detailFile = {
+  bytes: 23180,
+  crc32c: 0xec70b081,
+  sha256: 'f87797b44e6cfedf0f73fb472ea114b23e31ba94f157a3e767196ffdf370db20',
+};
+let offeredDetails, detailProbe = 38, supportsDetails = false;
+function detailAdvertised() {
+  const { bytes, crc32c, sha256 } = detailFile;
+  return offerRim && Number.isInteger(bytes) && bytes > 0 && bytes < 200 * 1024 &&
+    Number.isInteger(crc32c) && crc32c > 0 && crc32c <= 0xffffffff &&
+    typeof sha256 === 'string' && /^[0-9a-f]{64}$/.test(sha256) &&
+    offeredDetails === 'mountain-details-' + sha256;
+}
 const regionFiles = [
   ['season', 4149144, 16], ['mountain-roads', 2149888, 17],
   ['mountain-streets', 1665044, 18], ['ridge', 352548900, 19], ['basin', 401313492, 20],
@@ -283,6 +300,26 @@ async function readRegionFile(job, [name, size, part], cache = 'default') {
   }
 }
 
+// Consume the complete bounded gzip stream and check its raw digest before
+// the only transfer. A cancelled reader or delayed digest cannot touch a retry.
+async function readDetails(job, signal) {
+  const file = 'mountain-details-' + detailFile.sha256 + '/mountain-details.bin.gz';
+  const response = await fetch('./' + file, {
+    signal, mode: 'same-origin', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer'
+  });
+  if (job !== regionJob || signal.aborted || response.status !== 200 || !response.body) {
+    response.body?.cancel().catch(() => {});
+    throw new Error('Missing regional details');
+  }
+  const bytes = await decodeEdition(response, file, detailFile.bytes, detailFile.sha256, signal);
+  if (job !== regionJob || signal.aborted || failed) return;
+  regionAck = 0;
+  transfer(37, bytes);
+  if (failed || regionAck !== 21) throw new Error('Rejected regional details');
+  job.loaded += bytes.length;
+  postMessage({ type: 'progress', layer: 6, loaded: job.loaded, total: job.total });
+}
+
 // A hung or rejected supplement cannot invalidate the six reviewed layers.
 // A late read holds the old signal even after we start the next file.
 async function readSupplement(job, file) {
@@ -291,6 +328,10 @@ async function readSupplement(job, file) {
   try {
     const deadline = new Promise(resolve => {
       controller.signal.addEventListener('abort', () => resolve(false), { once: true });
+      if (file === detailFile) {
+        timeout = setTimeout(() => controller.abort(), 5000);
+        return;
+      }
       // Count a stall, not a slow connection. One timer per file is
       // sufficient. Progress earns another interval within two minutes.
       const started = performance.now();
@@ -307,7 +348,8 @@ async function readSupplement(job, file) {
       timeout = setTimeout(stalled, 15000);
     });
     return await Promise.race([
-      readRegionFile(job, file).then(() => job === regionJob && !controller.signal.aborted),
+      (file === detailFile ? readDetails(job, controller.signal) : readRegionFile(job, file))
+        .then(() => job === regionJob && !controller.signal.aborted),
       deadline,
     ]);
   } catch {
@@ -341,7 +383,8 @@ async function loadRegion() {
     job.reserved = true;
     let extras = false;
     if (supportsRim) {
-      // Both byte vectors plus the optional outgoing clock crop fit 16 MiB.
+      // The three bounded vectors, outgoing crop and lot bits fit 16 MiB.
+      // web/mountains.blood.in checks this budget independently.
       try {
         const extra = (1424 * MiB - memory.buffer.byteLength) / 65536;
         if (extra > 0) memory.grow(extra);
@@ -349,6 +392,8 @@ async function loadRegion() {
       } catch { /* Keep the six-file reservation. */ }
       if (extras) job.total += rimFiles[0][1] + rimFiles[1][1];
     }
+    const details = extras && supportsDetails && detailAdvertised();
+    if (details) job.total += detailFile.bytes;
     let roofs = lots;
     if (extras && newerLots) {
       const delta = nextLots.bytes - lots[1];
@@ -375,6 +420,11 @@ async function loadRegion() {
         const ok = await readSupplement(job, rimFiles[i]);
         if (job !== regionJob || failed) return;
         if (ok) accepted |= 1 << i;
+      }
+      if (details) {
+        const ok = await readSupplement(job, detailFile);
+        if (job !== regionJob || failed) return;
+        if (ok) accepted |= 4;
       }
       // The last chunk alone cannot prove that gzip and HTTP both ended.
       rimEOF = accepted;
@@ -501,13 +551,23 @@ const env = {
       newerLots = true;
       return 1;
     }
+    // Independently of the lots edition, require all four probes in order.
+    if (length === 0 && part >= 38 && part <= 41) {
+      if (!supportsRim || !detailAdvertised() || part !== detailProbe) return 0;
+      detailProbe++;
+      if (part === 38) return detailFile.bytes;
+      if (part === 39) return detailFile.crc32c & 65535;
+      if (part === 40) return detailFile.crc32c >>> 16;
+      supportsDetails = true;
+      return 1;
+    }
     if (part === 28 && length === 0) {
       const checked = supportsRim ? rimEOF : 0;
       rimEOF = 0;
       return checked;
     }
     if (length === 0 && ((transferring >= 16 && transferring <= 20) ||
-        transferring === 24 || transferring === 26 || transferring === 31 || transferring === 32)) {
+        transferring === 24 || transferring === 26 || transferring === 31 || transferring === 32 || transferring === 37)) {
       if (part === 23) return regionJob?.reserved ? 1 : 0;
       if (part === 21 || part === 22) {
         regionAck = part;
@@ -645,17 +705,28 @@ function draw() {
 async function editionBytes(file, length, expected, signal) {
   const response = await fetch('./' + file, { signal, mode: 'same-origin', redirect: 'error' });
   if (!response.ok || !response.body) throw new Error('Missing city layer');
+  return decodeEdition(response, file, length, expected);
+}
+
+async function decodeEdition(response, file, length, expected, signal) {
   let stream = response.body;
   if (file.endsWith('.gz') && !response.headers.get('Content-Encoding')?.includes('gzip')) {
     stream = stream.pipeThrough(new DecompressionStream('gzip'));
   }
   const reader = stream.getReader();
   const bytes = new Uint8Array(length);
-  let at = 0;
+  let at = 0, yieldAfter = signal ? performance.now() + 8 : Infinity;
   try {
     while (true) {
       const chunk = await reader.read();
+      if (signal && performance.now() >= yieldAfter) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        yieldAfter = performance.now() + 8;
+      }
+      if (signal?.aborted) throw new Error('Canceled edition');
       if (chunk.done) break;
+      // Bound pathological fragmentation on the optional details reader.
+      if (signal && !chunk.value.length) throw new Error('Empty regional chunk');
       if (chunk.value.length > length - at) throw new Error('Oversize city layer');
       bytes.set(chunk.value, at);
       at += chunk.value.length;
@@ -668,7 +739,7 @@ async function editionBytes(file, length, expected, signal) {
     reader.releaseLock();
   }
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-  if (digest.some((n, i) => n !== parseInt(expected.slice(2 * i, 2 * i + 2), 16))) {
+  if (digest.length !== 32 || digest.some((n, i) => n !== parseInt(expected.slice(2 * i, 2 * i + 2), 16))) {
     throw new Error('Mismatched city layer');
   }
   return bytes;
@@ -713,7 +784,8 @@ async function loadEdition(illustrated, signal) {
 
 async function start(canvas, edition, illustrated) {
   screen = canvas?.getContext('2d', { alpha: false });
-  const code = offerRim && offeredHomes === 'lots-' + nextLots.sha256 ? './vegas.wasm?v=20261228d'
+  const code = detailAdvertised() ? './vegas.wasm?v=20261228e'
+    : offerRim && offeredHomes === 'lots-' + nextLots.sha256 ? './vegas.wasm?v=20261228d'
     : offerRim ? './vegas.wasm?v=20261228c' : './vegas.wasm';
   const loadCode = fetch(code).then(async response => {
     if (!response.ok) throw new Error('Unable to load Blood.');
@@ -756,6 +828,7 @@ self.onmessage = ({ data }) => {
       offerRegion = data.region === '20261228b';
       offerRim = offerRegion && data.supplements === '20261228c';
       offeredHomes = data.lots;
+      offeredDetails = data.details;
       replay = data.view;
       hidden = data.hidden;
       start(data.canvas, data.edition, data.illustrated).catch(stop);

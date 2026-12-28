@@ -693,20 +693,27 @@ test('show timeout and fatal worker guard discard even a late successful respons
 // synchronous Wasm boundary so the low-memory CI run needs no public data.
 const regionOrder = ['season', 'mountain-roads', 'mountain-streets', 'ridge', 'basin', 'lots'];
 
-function regionalFixture({ version = '20261228b', supports = true, memory = true, edition, probe = 'both', intervals, roof } = {}) {
+function regionalFixture({ version = '20261228b', supports = true, memory = true, edition, probe = 'both', intervals, roof, detail, deadlines, hash } = {}) {
   const requests = [], posts = [], calls = [];
   const host = {
     self: {}, AbortController, performance, DecompressionStream, clearTimeout,
     // Drain the cooperative chunk yields before turn() advances the fixture.
     setTimeout: (fn, ms) => ms === 0 ? queueMicrotask(fn) :
+      ms === 5000 && deadlines ? deadlines.push(fn) :
       ms === 15000 && intervals ? intervals.push(fn) :
       ms === 15000 && probe === 'timeout' ? setTimeout(fn, 0) : setTimeout(fn, ms),
-    postMessage: event => posts.push(event), calls, memory, version, supports, edition, probe, roof,
+    postMessage: event => posts.push(event), calls, memory, version, supports, edition, probe, roof, detail,
+    crypto: { subtle: { digest: hash ?? ((algorithm, data) => {
+      assert.equal(algorithm, 'SHA-256');
+      return createHash('sha256').update(data).digest();
+    }) } },
     fetch: (url, options) => new Promise((resolve, reject) => requests.push({url, options, resolve, reject})),
   };
   vm.runInNewContext(source + `
     start = async () => {};
-    self.onmessage({data: {type: 'start', region: version, supplements: edition, lots: roof?.edition ?? (roof && 'lots-' + roof.sha256), hidden: false}});
+    if (detail) Object.assign(detailFile, detail.pin);
+    self.onmessage({data: {type: 'start', region: version, supplements: edition, details: detail?.tag,
+      lots: roof?.edition ?? (roof && 'lots-' + roof.sha256), hidden: false}});
     level = requested = 5;
     running = true;
     // Four bytes per ordinary file, twelve for the larger VLT1 fixture.
@@ -728,6 +735,7 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
       const count = env.vegas_web_data(part, 0, 0);
       if (!count || !env.vegas_web_data(part, used, count)) throw new Error('no chunk');
       used += count;
+      if (part === 37 && detail?.bridge === 'silent') return;
       if (used === (part === 32 ? 12 : 4)) {
         env.vegas_web_data(new Uint8Array(buffer)[0] === 255 ? 22 : 21, 0, 0);
         used = 0;
@@ -748,6 +756,14 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
           env.vegas_web_data(34, 0, 0) === 0x1234 &&
           env.vegas_web_data(35, 0, 0) === 0xfeed) env.vegas_web_data(36, 0, 0);
       nextLots.bytes = 12;
+    }
+    if (detail && detail.bridge !== 'old') {
+      if (detail.bridge === 'confirm-only') env.vegas_web_data(41, 0, 0);
+      else if (env.vegas_web_data(38, 0, 0) === 4 &&
+               env.vegas_web_data(39, 0, 0) === 0x8765 &&
+               env.vegas_web_data(40, 0, 0) === 0xf321 && detail.bridge !== 'partial') {
+        env.vegas_web_data(41, 0, 0);
+      }
     }
     for (const file of rimFiles) file[1] = 4;
     globalThis.take = () => env.vegas_web_data(28, 0, 0);
@@ -1081,5 +1097,184 @@ test('only matched c hosts substitute the pinned larger VLT1 and wait for EOF', 
       assert.equal(f.requests.length, 0);
     }
     f.cancel();
+  }
+});
+
+// A synthetic four-byte detail pack shares the real region transport.
+const tinyRoad = Uint8Array.of(4,3,2,1);
+function roadPin(bytes = tinyRoad) {
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  return { pin: { bytes: 4, crc32c: 0xf3218765, sha256 }, tag: 'mountain-details-' + sha256 };
+}
+async function finishRim(f, keep = 3) {
+  for (const [i,name] of [rimTraffic,rimLights].entries()) {
+    const stream = f.supply(name, keep & (1 << i) ? 200 : 404);
+    if (stream) { stream.enqueue(tinyRoad); stream.close(); }
+    await turn();
+  }
+}
+function roadStream(f, detail, status = 200, encoding = 'gzip') {
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.requests[0].options.referrerPolicy, 'no-referrer');
+  return f.supply(detail.tag + '/mountain-details', status, encoding);
+}
+async function checkPublished(f, bits) {
+  for (let i = 0; i < 100 && f.status().regionJob; i++) await new Promise(resolve => setTimeout(resolve, 1));
+  assert.equal(f.status().incoming, 6);
+  assert.equal(f.status().failed, false);
+  assert.equal(f.take(), bits);
+  assert.equal(f.take(), 0);
+  assert.equal(f.requests.length, 0);
+  assert.ok(!f.posts.some(p => p.type === 'error' || p.type === 'unavailable'));
+  f.cancel();
+}
+
+test('details require opt-in, c pairing, bounded pins and matching ordered probes', async () => {
+  const detail = roadPin();
+  const waiting = regionalFixture({edition:'20261228c',detail});
+  waiting.send({type:'layers',count:6});
+  assert.equal(waiting.requests.length,0);
+  for (const options of [{edition:'20261228b'}, {memory:'six'}, {probe:'none'}, {probe:'wrong'}]) {
+    const f = await throughSurvey({detail,...options});
+    await checkPublished(f,0);
+  }
+  for (const bad of [{bridge:'old'}, {bridge:'partial'}, {bridge:'confirm-only'},
+      {tag:''}, {tag:detail.tag + '/extra'}, {tag:'mountain-details-' + 'a'.repeat(64)},
+      ...[{bytes:3},{bytes:0},{bytes:204800},{bytes:1.5},{crc32c:0},{crc32c:0xf3218766},
+          {crc32c:0xf3208765},{crc32c:2**32},{sha256:'invalid'}].map(part => ({pin:{...detail.pin,...part}}))]) {
+    const f=await throughSurvey({detail:{...detail,...bad}});
+    await finishRim(f);
+    assert.ok(!f.calls.includes(37));
+    await checkPublished(f,3);
+  }
+});
+
+test('details work with both lots editions, old-lots fallback and all independent EOF masks', async () => {
+  const detail = roadPin();
+  const roof = {bytes:8482516,crc32c:0xfeed1234,sha256:'a'.repeat(64)};
+  for (const [mode,keep] of [['old',0],['new',1],['404',2],['roof-cap',3]]) {
+    const f = regionalFixture({edition:'20261228c',detail,roof:mode==='old'?undefined:roof,
+      memory:mode==='roof-cap'?'rim':true});
+    const upgraded = mode==='new' || mode==='404';
+    let lotsStream=await reachLots(f,mode==='404'?404:200,'gzip',upgraded?'lots-'+roof.sha256+'/lots':'lots');
+    if (mode==='404') { await turn(); lotsStream=f.supply('lots'); }
+    lotsStream.enqueue(new Uint8Array(mode==='new'?12:4));
+    lotsStream.close();
+    await turn();
+    assert.equal(f.calls.at(-1),mode==='new'?32:24);
+    await finishRim(f,keep);
+    const stream=roadStream(f,detail);
+    stream.enqueue(tinyRoad.subarray(0,1));
+    stream.enqueue(tinyRoad.subarray(1));
+    await turn();
+    assert.equal(f.status().incoming,0);
+    assert.ok(!f.calls.includes(37));
+    assert.equal(f.take(),0);
+    stream.close();
+    await turn();
+    assert.deepEqual(f.calls.filter(p => p===37),[37]);
+    await checkPublished(f,keep|4);
+  }
+});
+
+test('details checksum, EOF, HTTP, gzip and validation failures preserve both sibling bits', async () => {
+  for (const mode of ['valid-gzip','gzip','short','empty','long','wrong','404','206','offline','reject','silent','digest-failure']) {
+    const bytes=mode==='reject'?Uint8Array.of(255,3,2,1):tinyRoad;
+    const detail=roadPin(bytes);
+    if (mode==='silent') detail.bridge='silent';
+    const hash=mode==='digest-failure'?()=>Promise.reject(new Error('no digest')):undefined;
+    const f=await throughSurvey({detail,hash});
+    await finishRim(f);
+    const status=mode==='offline'?mode:['404','206'].includes(mode)?Number(mode):200;
+    const stream=roadStream(f,detail,status,mode.endsWith('gzip')?null:'gzip');
+    if (stream) {
+      const gz=gzipSync(bytes);
+      if (mode.endsWith('gzip')) stream.enqueue(mode==='gzip'?gz.subarray(0,-3):gz);
+      else if (mode==='short') stream.enqueue(bytes.subarray(0,-1));
+      else if (mode==='empty') { stream.enqueue(new Uint8Array(0)); stream.enqueue(bytes); }
+      else if (mode==='wrong') stream.enqueue(Uint8Array.of(2,3,2,1));
+      else { stream.enqueue(bytes); if(mode==='long') stream.enqueue(Uint8Array.of(1)); }
+      stream.close();
+    }
+    await checkPublished(f,mode==='valid-gzip'?7:3);
+    assert.equal(f.calls.includes(37),['valid-gzip','reject','silent'].includes(mode));
+  }
+});
+
+test('a hung detail file, canceled digest or late callback cannot publish into a retry', async () => {
+  const detail=roadPin();
+  for (const phase of ['headers','body','digest','cancel','ready']) {
+    const deadlines=[];
+    let finish;
+    const hash=['digest','cancel'].includes(phase) ? () => new Promise(resolve => {finish=resolve;}) : undefined;
+    const f=await throughSurvey({detail,deadlines,hash});
+    await finishRim(f);
+    const req=f.requests[0];
+    let stream;
+    if (phase==='headers') f.requests.shift();
+    else {
+      stream=roadStream(f,detail);
+      stream.enqueue(tinyRoad);
+      if (phase!=='body') stream.close();
+    }
+    await turn();
+    if (phase==='cancel' || phase==='ready') {
+      assert.equal(f.status().incoming,phase==='ready'?6:0);
+      f.cancel();
+      assert.equal(f.calls.at(-1),15);
+      assert.equal(f.take(),0);
+      f.start();
+      finish?.(createHash('sha256').update(tinyRoad).digest());
+      await turn();
+      assert.equal(f.calls.at(-1),15);
+      assert.equal(f.status().incoming,0);
+      assert.equal(f.requests.at(-1).url,'./season.bin.gz');
+      f.cancel();
+    } else {
+      assert.equal(deadlines.length,1);
+      deadlines[0]();
+      await turn();
+      assert.equal(req.options.signal.aborted,true);
+      if (phase==='headers') req.resolve({status:404});
+      if (phase==='body') stream.close();
+      finish?.(createHash('sha256').update(tinyRoad).digest());
+      await turn();
+      assert.ok(!f.calls.includes(37));
+      await checkPublished(f,3);
+    }
+  }
+});
+
+test('page offer and deployed worker pins agree without fetching or exposing arbitrary URLs', () => {
+  const view = readFileSync(new URL('../web/view.js', import.meta.url), 'utf8');
+  const pins = vm.runInNewContext(source + '\ndetailFile', {self:{}});
+  assert.match(pins.sha256,/^[0-9a-f]{64}$/);
+  assert.ok(Number.isInteger(pins.bytes) && pins.bytes > 0 && pins.bytes < 204800);
+  assert.ok(Number.isInteger(pins.crc32c) && pins.crc32c > 0 && pins.crc32c <= 0xffffffff);
+  const marker = 'mountain-details-' + pins.sha256;
+  for (const [tag,version,open,match] of [
+    [marker,'20261228c',true,true], [undefined,'20261228c',true,false],
+    [marker,'20261228b',true,false], [marker,'20261228c',false,false],
+    [marker + '/invalid','20261228c',true,false],
+    ['mountain-details-' + (pins.sha256[0] === 'a' ? 'b' : 'a').repeat(64),'20261228c',true,false],
+  ]) {
+    const host = {document:{documentElement:{dataset:{region:version,details:tag}},hidden:true},
+      self:{}, dialog:open ? {showModal(){}} : {},canvas:null,edition:'',illustrated:false,entry:null};
+    const offered = vm.runInNewContext(
+      view.slice(view.indexOf('const regionVersion ='),view.indexOf('const destinations =')) +
+      view.slice(view.indexOf('const lotEdition ='),view.indexOf('const worker = new Worker')) +
+      'let message; const worker = {postMessage: m => message=m};' +
+      view.slice(view.indexOf("worker.postMessage({ type: 'start'"),view.indexOf('function cancelPointer')) +
+      '({message,workerPath})',host);
+    if (match) assert.equal(offered.workerPath,'./worker.js?v=20261228e');
+    const probes = vm.runInNewContext(source + `
+      start=async()=>{};
+      self.onmessage({data:message});
+      const check = n => env.vegas_web_data(n,0,0);
+      [13,25,15,27,30,29].forEach(check);
+      self.onmessage({data:{type:'wall', part:37, bytes:new Uint8Array(40)}});
+      [38,39,40,41,37].map(check);
+    `,{self:{},message:offered.message});
+    assert.deepEqual([...probes],match?[pins.bytes,pins.crc32c&65535,pins.crc32c>>>16,1,0]:[0,0,0,0,0]);
   }
 });
