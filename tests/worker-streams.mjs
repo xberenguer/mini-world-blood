@@ -11,12 +11,13 @@ import vm from 'node:vm';
 const source = readFileSync(process.argv[2] || 'web/worker.js', 'utf8');
 const turn = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture() {
+function fixture(mode) {
   const requests = [], posts = [], staged = [];
   let resets = 0, state = 0, drawing;
   const buffer = new ArrayBuffer(8192);
   const host = {
-    self: {}, AbortController, DecompressionStream, setTimeout, clearTimeout, performance,
+    mode, self: {}, AbortController, DecompressionStream, setTimeout, clearTimeout,
+    performance: mode ? { now: () => 0 } : performance,
     postMessage: msg => posts.push(msg),
     fetch: (url, options) => new Promise(resolve => requests.push({ url, options, resolve })),
   };
@@ -26,12 +27,21 @@ function fixture() {
       level = requested = 3;
       running = true;
       layers[4][1] = 4; // Four bytes stand in for the full decoded West file.
-      env.vegas_web_data(9, 0, 0);
+      if (!mode) env.vegas_web_data(9, 0, 0);
+      else {
+        // Tiny decoded files. Simulate the startup probe before first presentation.
+        layers[2][1] = layers[3][1] = layers[5][1] = 4;
+        level = 0;
+        if (mode === 'merged') env.vegas_web_data(12, 0, 0);
+        if (mode === 'old-cast') env.vegas_web_data(11, 0, 0);
+        level = requested = 1;
+      }
+      const presented = n => { level = n; };
       const north = () => { level = requested = 1; layers[2][1] = 4; };
       const frame = () => { draw(); clearTimeout(timer); };
-      return { env, readWeather, north, frame, status: () => ({ loading, incoming, requested, failed }) };
+      return { env, readWeather, north, frame, presented, status: () => ({ level, loading, incoming, requested, failed }) };
     };`, host);
-  const { env, readWeather, north, frame, status } = host.bind({
+  const { env, readWeather, north, frame, presented, status } = host.bind({
     memory: { buffer },
     asyncify_start_rewind() { state = 2; },
     asyncify_get_state() { return state; },
@@ -46,11 +56,12 @@ function fixture() {
         return;
       }
       assert.equal(env.vegas_web_next(0, 268), 2);
-      const n = env.vegas_web_data(9, 0, 0);
+      const part = status().level === 4 ? 11 : 9;
+      const n = env.vegas_web_data(part, 0, 0);
       if (n === -1) { staged.length = 0; resets++; }
       else {
         assert.ok(n > 0);
-        assert.equal(env.vegas_web_data(9, 1100, n), 1);
+        assert.equal(env.vegas_web_data(part, 1100, n), 1);
         staged.push(...new Uint8Array(buffer, 1100, n));
       }
       assert.equal(env.vegas_web_next(0, 268), 0);
@@ -83,7 +94,22 @@ function fixture() {
     return new Int32Array(buffer, 0, 268);
   }
   const rejectNorth = () => { drawing = () => {}; frame(); drawing = undefined; };
-  return { west, discarded, next, send, status, staged, readWeather, requests, env, buffer,
+  function accept(n) {
+    drawing = () => {
+      assert.equal(new Int32Array(buffer)[4], n);
+      if (n <= 3) assert.equal(env.vegas_web_data(n, 1100, 4), 1);
+      if (n === 2 && mode === 'merged') assert.equal(env.vegas_web_data(12, 1200, 76), 1);
+      if (n === 2 && mode === 'old-cast') assert.equal(env.vegas_web_data(11, 0, 0), 0);
+      if (n === 3) env.vegas_web_data(9, 0, 0);
+      if (n === 4 && (mode === 'merged' || mode === 'summer-only')) env.vegas_web_data(11, 0, 0);
+      presented(n); // stand in for Browser.picture after the eligibility probe
+    };
+    frame();
+    drawing = undefined;
+    assert.equal(status().failed, false);
+    assert.equal(status().level, n);
+  }
+  return { west, discarded, next, send, status, staged, readWeather, requests, env, buffer, accept,
     posts, north, rejectNorth };
 }
 
@@ -328,3 +354,57 @@ test('a complete-looking companion with a trailing byte stays unavailable until 
   ordinary(f);
   assert.equal(body.locked, false);
 });
+
+async function reachWest(mode) {
+  const f = fixture(mode);
+  f.send({ type: 'layers', count: 5 });
+  if (mode === 'merged') {
+    const cast = f.requests.shift();
+    assert.equal(cast.url, './northcast.bin.gz');
+    reply(cast, envelope());
+  }
+  for (const [n, name] of [[2, 'north'], [3, 'valley'], [4, 'west']]) {
+    assert.deepEqual(f.requests.map(r => r.url), ['./' + name + '.bin.gz']);
+    reply(f.requests.shift(), northBytes);
+    await turn();
+    assert.equal(f.status().incoming, n);
+    assert.equal(f.requests.length, 0);
+    if (n === 4) assert.deepEqual(f.staged.splice(0), [...northBytes]);
+    f.accept(n);
+  }
+  await turn();
+  return f;
+}
+
+test('North file 12 is optional, Summerlin file 11 streams only after West', async () => {
+  for (const mode of ['merged', 'summer-only']) {
+    const f = await reachWest(mode);
+    assert.deepEqual(f.requests.map(r => r.url), ['./summerlin.bin.gz']);
+    reply(f.requests.shift(), Uint8Array.of(5, 6));
+    await turn();
+    assert.equal(f.status().level, 4);
+    assert.equal(f.status().requested, 4);
+    assert.equal(f.posts.at(-1).oldWest, false);
+    assert.deepEqual(f.staged, []);
+    f.send({ type: 'layers', count: 5 });
+    assert.deepEqual(f.requests.map(r => r.url), ['./summerlin.bin.gz']);
+    reply(f.requests.shift(), Uint8Array.of(11, 12, 13, 14));
+    await turn();
+    assert.deepEqual(f.staged, [11, 12, 13, 14]);
+    f.accept(5);
+    assert.equal(f.requests.length, 0);
+  }
+});
+
+for (const mode of ['west-v1', 'old-cast']) {
+  test(mode + ' cannot authorize Summerlin with no post-West probe', async () => {
+    const f = await reachWest(mode);
+    for (const job of f.requests) job.resolve({ ok: false });
+    assert.deepEqual(f.requests.map(r => r.url), []);
+    assert.equal(f.status().level, 4);
+    assert.equal(f.status().requested, 4);
+    assert.equal(f.posts.at(-1).type, 'unavailable');
+    assert.equal(f.posts.at(-1).index, 5);
+    assert.equal(f.posts.at(-1).oldWest, true);
+  });
+}

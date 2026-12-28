@@ -205,7 +205,10 @@ const env = {
     }
     const bytes = maps.get(part);
     if ((part === 9 || part === 11) && length === 0) {
-      streamed.add(part);
+      // An older bridge probed 11 for North lighting at startup and
+      // during North. Accept it only while committing West, before
+      // vegas_web_present changes the last published level from 3 to 4.
+      if (part === 9 || level === 3) streamed.add(part);
       return bytes?.length ?? (transferring === part ? -1 : 0);
     }
     if ((part === 4 || part === 2) && length === 0) return bytes?.length ?? 0;

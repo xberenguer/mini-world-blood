@@ -39,7 +39,7 @@ The [valley extension](docs/VALLEY.md) uses the same extract to add 14,499,840 s
 | South and north | 4224 × 3200 | −1734 to 4154 | −3328 to 1408 | 8 × 40 s | 384 s |
 | South, north and valley | 5760 × 4864 | −1734 to 7226 | −3328 to 4736 | 20 × 24 s | 640 s |
 
-The optional [West valley layer](docs/WEST.md) adds 2688 × 4864 samples. The combined width reaches 8448 and the western camera stop extends to −7110. The new positions are available by hand.
+The optional [West valley layer](docs/WEST.md) adds 2688 × 4864 samples. The combined width reaches 8448 and the western camera stop extends to −7110. The [Summerlin layer](docs/SUMMERLIN.md) adds a further 2688 × 4864 samples for a total of 11136 × 4864 and a western camera stop at −12486. Both extensions are available by hand.
 
 The southern districts include [ballpark construction](docs/BALLPARK.md), [the UNLV arenas](docs/MACK.md), [arena approaches](docs/ARENA.md), [surveyed road routes](docs/SOUTHROADS.md) and [digital signs](docs/MARQUEES.md). These layers run on both hosts. Use [the event comparison](DATA.md#event-checks) to see the same area before and after a game and on a quiet date.
 
