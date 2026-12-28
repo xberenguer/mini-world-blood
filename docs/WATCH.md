@@ -1,6 +1,6 @@
 # Watch Las Vegas move
 
-[Open the map](https://xberenguer.github.io/mini-world-blood/) · [118 timed replays](REPLAYS.md) · [City details](DETAILS.md) · [All stills](GALLERY.md) · [What’s next](IDEAS.md)
+[Open the map](https://xberenguer.github.io/mini-world-blood/) · [119 timed replays](REPLAYS.md) · [City details](DETAILS.md) · [All stills](GALLERY.md) · [What’s next](IDEAS.md)
 
 Choose a full view to enlarge it, or a close-up to open the animation. The full view and the close-up share a camera. **Play** opens the city at the start of the scene at normal speed. Times are local to Las Vegas. The speed shown below applies to the small preview only.
 

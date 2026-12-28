@@ -167,18 +167,23 @@ struct SouthCar {ticket:i64=0,metres:f64=0.0,paint:i32=0,brake:i32=0}
 // including vehicles that have already passed out of view.
 struct SouthQueue {
     speed:i32,gap:i32,duration:i32,span:i32,stream:i32
-    front:i32,pedal:i32=0,count:u64=0
+    front:i32,pedal:i32=0,count:u64=0,runout:i32=0
 }
 fn south_queue(road:SouthRoad,lane:i32)->SouthQueue {
     let speed=south_speed(road,lane)
     let duration=south_duration(road.length,speed)
     let span=if road.stops>0 {(road.stops.to_i32()+2)*SOUTH_CYCLE} else {0}
-    SouthQueue{speed:speed,gap:10700000/speed,duration:duration,span:span,
+    let runout=if SOUTH_TERMINAL_COAST==1 {terminal_start(road,lane)} else {0i32}
+    SouthQueue{speed:speed,gap:10700000/speed,duration:duration,span:span,runout:runout,
         stream:400+road.id*4+lane,front:duration+2*span+60000}
 }
 @inline
 fn south_follow(mut cars:[SouthCar],mut q:SouthQueue,ticket:i64,travel:i32,brake:i32)->bool {
-    let safe=follow_gap(travel,brake,q.front-q.gap,q.pedal)
+    // Shared by cold solves and booked replay. Leave follow_gap last.
+    let at=if SOUTH_TERMINAL_COAST==1 && q.runout>0 && travel>q.runout {
+        travel-terminal_lag(travel-q.runout,road_preference(ticket,q.stream))
+    } else {travel}
+    let safe=follow_gap(at,brake,q.front-q.gap,q.pedal)
     q.front=safe.0
     q.pedal=safe.1
     if q.front<0 || q.front>=q.duration {return true}
@@ -236,12 +241,22 @@ fn south_split(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:Sou
     let entry=south_entry(road.id)
     let upstream=SignalStop{crossing: -4000000}
     let line=[0i32;10]
+    let run=[0i32;10]
     let storage=[24i32;10]
     let previous=[SignalStop{crossing: -4000000};10]
     let space=[-4000000i32;240]
     for i in 0u64..road.stops {
         // The centre stops three metres short of the surveyed line.
         line[i]=south_duration(road.gates[i].metre-3,speed)
+        // Keep the Valley View turn decision and both possible work
+        // stretches invariant, including when the calendar switches.
+        let work=(road.id==SOUTH_STRIP_SB && (i==2 || i==3)) ||
+            (road.id==SOUTH_STRIP_NB && (i==6 || i==7))
+        let turn=(road.id==WEST_ROAD_FIRST || road.id==WEST_ROAD_FIRST+1) && i==1
+        if !work && !turn {
+            let begin=if i==0 {0i32} else {line[i-1]}
+            run[i]=line[i]-begin-7000
+        }
         if i>0 || entry>=0 {
             let block=road.gates[i].metre-(if i==0 {0} else {road.gates[i-1].metre})
             storage[i]=std.num.clamp((block-56)*10/107,1,24)
@@ -297,7 +312,9 @@ fn south_split(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:Sou
             let open=if i+1<road.stops && storage[i+1]<24 {space[(i+1)*24+(ordinal%storage[i+1]).to_u64()]} else {-4000000i32}
             let launch=south_launch(motion,road.gates[i],arrival,previous[i],open)
             let stop=arterial_stop(launch,arrival,previous[i],storage[i]-1,gap,speed)
-            if record && life>0 && launch!=arrival {book_stop(mut ride,mut life,arrival,launch,stop,gap,speed)}
+            if launch!=arrival {
+                stop=road_approach(mut ride,mut life,record,arrival,launch,stop,gap,speed,run[i],stream)
+            }
             if storage[i]<24 {space[i*24+(ordinal%storage[i]).to_u64()]=stop.crossing}
             previous[i]=stop
             travel-=stop.lost

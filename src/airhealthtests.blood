@@ -91,3 +91,37 @@ test "Linux air health credits first acceptance once and rearms after recovery" 
         assert finish_air_report(mut live,good,true,t+60000)=="" && live.reports==999
     }
 }
+
+// Pure scheduling and playback. The existing synthetic fixes precede
+// their packets by 500 ms. The last fix therefore expires first.
+test "Linux air continuity separates HTTP throttling from stale playback" {
+    let t=1798361742000i64
+    let live=initial_reports(true,CityDial{})
+    let out=[Plane{};2]
+    assert airport_mode(live.flights,t)==.Waiting
+    let first=test_air_packet()
+    let next=first.replace("1742500","1747500").replace("36.080","36.083")
+    let good=ReportRead{code:200,size:first.len()}
+    assert update_flights(mut live.flights,first,t+600)
+    let _=finish_air_report(mut live,good,true,t+600)
+    assert report_start(mut live.air,t+5600)
+    assert update_flights(mut live.flights,next,t+5700)
+    let _=finish_air_report(mut live,good,true,t+5700)
+    assert report_start(mut live.air,t+10700)
+    let limited=report_finish(mut live.air,t+11000,429,false,0,262144)
+    assert finish_air_report(mut live,limited,false,t+11000).contains("1800 s")
+    assert live.air_outage && live.air.due==t+1811000 && live.reports==2
+    assert airport_mode(live.flights,t+20500)==.Reports
+    assert flight_points(mut out,live.flights,t+20500)==1 && out[0].opacity==256
+    assert flight_points(mut out,live.flights,t+23800)==1 && out[0].opacity==128
+    assert flight_points(mut out,live.flights,t+24600)==0
+    assert airport_mode(live.flights,t+25100)==.Reports
+    assert airport_mode(live.flights,t+25101)==.Stale
+    assert flight_points(mut out,live.flights,t+25101)==0
+    assert !report_start(mut live.air,t+1810999)
+    // Bare construction has never carried either state across a restart.
+    let fresh=initial_reports(true,CityDial{})
+    assert airport_mode(fresh.flights,t+25101)==.Waiting
+    assert report_start(mut fresh.air,t+25101)
+    assert report_start(mut live.air,t+1811000)
+}

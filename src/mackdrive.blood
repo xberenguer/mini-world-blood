@@ -9,46 +9,71 @@ struct MackRide {
     alpha:i32=0,lights:i32=0,reverse:bool=false
 }
 
+// One simulated driver per existing paint slot, consistent across
+// fixtures and clock jumps. Milliseconds except cruise (metres/sec).
+@derive(Copy)
+struct MackHabit {
+    approach:i32,turn:i32,check:i32,back:i32,shift:i32,ramp:i32,cruise:f64
+}
+priv fn mack_habit(east:bool,id:i32)->MackHabit {
+    // Same index as the seven paint colours in mack_rides.
+    let i=if east {4+id} else {id}
+    match i {
+        0=>MackHabit{approach:11600,turn:12200,check:1850,back:13150,shift:2150,ramp:6500,cruise:3.05},
+        1=>MackHabit{approach:12800,turn:10000,check:350,back:10800,shift:730,ramp:4050,cruise:4.25},
+        2=>MackHabit{approach:18800,turn:10600,check:820,back:12300,shift:1350,ramp:4900,cruise:3.70},
+        3=>MackHabit{approach:23500,turn:11200,check:1250,back:13200,shift:1600,ramp:5250,cruise:3.80},
+        4=>MackHabit{approach:9950,turn:10100,check:150,back:11150,shift:650,ramp:3700,cruise:4.10},
+        5=>MackHabit{approach:16800,turn:12500,check:2180,back:12700,shift:2400,ramp:6000,cruise:3.10},
+        _=>MackHabit{approach:19500,turn:11000,check:1100,back:11900,shift:1150,ramp:4700,cruise:3.50}
+    }
+}
+
 fn mack_drive(east:bool,id:i32,age:i32)->MackRide {
     let r=5.7f64
     let bay=(if east {45.6f64} else {39.9})+17.1*id.to_f64()
     let enter=age+(if east {882000i32} else {890000})+75000*id
     let exit=age-(if east {6781000i32} else {7343000})-75000*id
     if enter<0 || exit>=46000 {return MackRide{}}
-    let approach=10000+4000*id
+    let habit=mack_habit(east,id)
+    let approach=habit.approach
     let turn=enter-approach
-    let lights=if exit>= -3000 {lamp_fade(exit+3000,1500)} else {lamp_fade(13000-turn,2500)}
+    let lights=if exit>= -3000 {lamp_fade(exit+3000,1500)} else {lamp_fade(habit.turn+3000-turn,2500)}
     let car=MackRide{alpha:lamp_fade(enter,2300),lights:lights}
     if turn<0 {
-        // Slow to 1.79 m/s at the start of the 5.7 m radius turn.
+        // Match the initial tangent speed of this driver's eased quarter turn.
         let u=enter.to_f64()/approach.to_f64()
         let distance=bay-2.0*r
-        let end=0.0017907*approach.to_f64()
+        let end=std.f64.PI*r*approach.to_f64()/habit.turn.to_f64()
         car.s=r+(2.0*distance-end)*u+(end-distance)*u*u
-    } else if turn<10000 {
-        let u=turn.to_f64()/10000.0
-        let angle=1.570796326795*u*(2.0-u)
+    } else if turn<habit.turn {
+        let u=turn.to_f64()/habit.turn.to_f64()
+        let angle=(std.f64.PI*0.5)*u*(2.0-u)
         car.forward=std.f64.cos(angle)
         car.right=std.f64.sin(angle)
         car.s=bay-r+r*car.right
         car.d=r*(1.0-car.forward)
-    } else if exit<0 {
+    } else if exit<habit.check {
+        // Tail lamps stay red during the initial stationary check.
         car.s=bay
         car.d=r
         car.forward=0.0
         car.right=1.0
-    } else if exit<15000 {
-        let u=exit.to_f64()/15000.0
-        let angle=1.570796326795*u*u*(3.0-2.0*u)
+    } else if exit<habit.check+habit.back {
+        let u=(exit-habit.check).to_f64()/habit.back.to_f64()
+        let angle=(std.f64.PI*0.5)*u*u*(3.0-2.0*u)
         car.forward= -std.f64.sin(angle)
         car.right=std.f64.cos(angle)
         car.s=bay+r*(1.0-car.right)
         car.d=r*(1.0+car.forward)
         car.reverse=true
     } else {
-        // Pause a second to change gear. Ease up to 3.6 m/s.
-        let t=std.num.max(0,exit-16000).to_f64()/1000.0
-        car.s=bay+r-(if t<5.0 {0.36*t*t} else {3.6*(t-2.5)})
+        // Hold the aisle centre through the gear change, then match
+        // the terminal speed and distance at the end of the ramp.
+        let t=std.num.max(0,exit-habit.check-habit.back-habit.shift).to_f64()/1000.0
+        let ramp=habit.ramp.to_f64()/1000.0
+        let run=if t<ramp {t*t/(2.0*ramp)} else {t-0.5*ramp}
+        car.s=bay+r-habit.cruise*run
         car.forward= -1.0
         car.alpha=lamp_fade(((car.s-r)*1000.0).to_i32(),7200)
     }

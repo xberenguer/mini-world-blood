@@ -26,6 +26,8 @@ The [Las Vegas Review-Journal](https://neon.reviewjournal.com/?p=2279594) descri
 
 [Drawing and clipping](../src/pondink.blood) use the existing [pond](https://www.openstreetmap.org/relation/3214896), [shore](https://www.openstreetmap.org/way/27696978) and [island](https://www.openstreetmap.org/way/238471947) from © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Four small registration patches recognize the original day survey and its measured 2024 water palette. Unknown terrain stays untouched. Every sample under a changed 5 × 7 glyph must be water, including adjacent samples on half-step pans.
 
+Follow the [outside wake through both bends](MOMENTS.md#sunset-park) in the one-lap heat on April 12, 2026.
+
 ## Checks
 
 Run `blood test --release --guard -k 'Sunset models'`. On the valley map use camera offset (6072, 365). The following times are Unix milliseconds.

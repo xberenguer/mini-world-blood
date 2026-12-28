@@ -113,6 +113,8 @@ The three garages retain all 7,623 original occluding pixels. The same
 depth test applies to the school coach and pedestrians. As elsewhere,
 a finished ASCII cell can span more than one surface.
 
+Watch the [last pair pause beside the school coach](MOMENTS.md#discovery) on the simulated January 5, 2027 return.
+
 ## Verification and next steps
 
 Run `blood test --release --guard -k Discovery` for six checks and
