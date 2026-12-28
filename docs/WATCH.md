@@ -304,6 +304,22 @@ Find the cones and the crew by Mandalay Bay. [Play](https://xberenguer.github.io
 |:---:|:---:|
 | <a href="https://xberenguer.github.io/mini-world-blood/gallery/lagoon-view.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/lagoon-view.webp?v=017087a" alt="Full view of Lagoon Beach Park" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/lagoon.gif?v=017087a"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/lagoon.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/lagoon.gif?v=017087a" alt="Trace the wake of a gold paddle boat on Lake Jacqueline. Three swimmers follow separate paths in the lagoon." width="100%"></picture></a> |
 
+### Winter laps at the west gate
+
+[**Year-round swimming**](GATEPOOLS.md) · The red cap turns at the end of the pool by the courts. The other pool across the fairways is quiet in winter. [Play](https://xberenguer.github.io/mini-world-blood/#view=1798391228000,-2880,3984) · Dec 27, 2026 · 9:07:08 AM
+
+| Full view · lower left | Close-up · 5× speed |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/west-laps-view.webp?v=095ddea"><img src="https://xberenguer.github.io/mini-world-blood/gallery/west-laps-view.webp?v=095ddea" alt="Full view of Winter laps at the west gate" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/west-laps.gif?v=095ddea"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/west-laps.webp?v=095ddea"><img src="https://xberenguer.github.io/mini-world-blood/gallery/west-laps.gif?v=095ddea" alt="The red cap turns at the end of the pool by the courts. The other pool across the fairways is quiet in winter." width="100%"></picture></a> |
+
+### Summer at the east gate
+
+[**Two swimmers in step**](GATEPOOLS.md) · A violet cap and a pink cap move together. The pool by the east courts opens from April through October. [Play](https://xberenguer.github.io/mini-world-blood/#view=1783267628000,-2880,3984) · Jul 5, 2026 · 9:07:08 AM
+
+| Full view · upper middle | Close-up · 5× speed |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/east-pair-view.webp?v=095ddea"><img src="https://xberenguer.github.io/mini-world-blood/gallery/east-pair-view.webp?v=095ddea" alt="Full view of Summer at the east gate" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/east-pair.gif?v=095ddea"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/east-pair.webp?v=095ddea"><img src="https://xberenguer.github.io/mini-world-blood/gallery/east-pair.gif?v=095ddea" alt="A violet cap and a pink cap move together. The pool by the east courts opens from April through October." width="100%"></picture></a> |
+
 ### St John’s courtyard
 
 [**A small red book**](BOOKSTORE.md) · Find the violet coat on the path. A red book appears when the visitor comes back from the shop. [Play](https://xberenguer.github.io/mini-world-blood/#view=1798399815000,-1052,3036) · Dec 27, 2026 · 11:30:15 AM
