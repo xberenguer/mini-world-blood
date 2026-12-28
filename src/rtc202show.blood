@@ -130,8 +130,7 @@ fn gold202_layer(mut pix:[u32],mut keys:[u64],mut tiles:u64,map:South,
     if pass202.span==0 || map.current.len()!=CROP_SIZE ||
         map.survey_time!=1798320081 || pix.len()!=2560*1664 || keys.len()<512*238 {return}
     let .Some(raw)=map.solar.data else {return}
-    if raw.len()!=SOLAR_BASE || std.bytes.load_u32_le(raw,0)!=0x314e5553 ||
-        std.bytes.load_u32_le(raw,4)!=1798320081 {return}
+    if !solar_grid_matches(raw,map.survey_time) {return}
     let bus=gold202_coach(pass202,p)
     if !bus.visible {return}
     // Same short coach and damage protocol as the Meadows route.
@@ -143,7 +142,7 @@ fn gold202_layer(mut pix:[u32],mut keys:[u64],mut tiles:u64,map:South,
     let n=0u64
     for y in std.num.max(0,cy-8)..std.num.min(1664,cy+9) {
         for x in std.num.max(0,cx-8)..std.num.min(2560,cx+9) {
-            if gold202_open(raw,x+p.x,y+p.y) {continue}
+            if gold202_open(raw[..SOLAR_BASE],x+p.x,y+p.y) {continue}
             let k=(y*2560+x).to_u64()
             hidden[n]=(k<<32)|pix[k].to_u64()
             n+=1
@@ -220,5 +219,52 @@ test "RTC 202 west departures use their own interval and retain both directions"
         let east=gold202_east(both,p)
         let west=gold202_coach(gold202_pass(both,p,true),p)
         assert east.visible && west.visible && east.dots[9].x-west.dots[9].x>16*256
+    }
+}
+
+// A streamed SUN1 layer retains a 12-byte restoration entry and its CRC.
+// Both loaders already verified the full source before installing this grid.
+priv fn gold202_test_mask(n:u64,stamp:u32)->Vec<u8> {
+    let mask=Vec.filled(n,15u8)
+    std.bytes.store_u32_le_slice(mut mask,0,0x314e5553)
+    std.bytes.store_u32_le_slice(mut mask,4,stamp)
+    mask
+}
+
+test "RTC 202 draws the same coach on desktop and streamed SUN1 masks" {
+    let map=no_extension()
+    map.current=Vec.filled(CROP_SIZE,0u32)
+    map.survey_time=1798320081
+    let p=south_pan(0,96)
+    let first=Vec.filled(2560*1664,0x201d19u32)
+    let second=first.clone()
+    let a=Vec.filled(512*238,1u64)
+    let b=a.clone()
+    for west in [false,true] {
+        let at=if west {1798436002500i64} else {1798435486000}
+        let coach=gold202_pass(at,p,west)
+        assert coach.span>0 && gold202_coach(coach,p).visible
+        let ta=0u64
+        let tb=0u64
+        map.solar.data=.Some(gold202_test_mask(SOLAR_BASE,1798320081))
+        gold202_layer(mut first,mut a,mut ta,map,p,coach,0)
+        map.solar.data=.Some(gold202_test_mask(SOLAR_BASE+16,1798320081))
+        gold202_layer(mut second,mut b,mut tb,map,p,coach,0)
+        assert ta!=0 && ta==tb
+        let changed=0i32
+        for y in 1558u64..1618 {
+            for x in 482u64..568 {
+                let k=y*2560+x
+                assert first[k]==second[k]
+                if first[k]!=0x201d19 {changed+=1}
+            }
+        }
+        assert changed>0
+    }
+    for pair in [(SOLAR_BASE+15,1798320081u32),(SOLAR_BASE-1,1798320081),(SOLAR_BASE+16,1798320082)] {
+        map.solar.data=.Some(gold202_test_mask(pair.0,pair.1))
+        let tiles=0u64
+        gold202_layer(mut first,mut a,mut tiles,map,p,gold202_pass(1798435486000,p,false),0)
+        assert tiles==0
     }
 }
