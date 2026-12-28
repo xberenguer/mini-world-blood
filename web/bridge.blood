@@ -1,0 +1,138 @@
+namespace projector
+
+// The browser owns input, local files and the screen. Everything between
+// the action and the final RGB buffer uses the same Blood city as AppKit
+// and Wayland. Suspend in one place so the city stays alive between ticks.
+extern service Browser {
+    fn next(mut events:[i32])->i32="vegas_web_next"
+    fn data(layer:i32,mut bytes:[u8])->i32="vegas_web_data"
+    fn plates(mut strip:[u32],mut margins:[u32])->i32="vegas_web_plates"
+    fn picture(colors:[u32],now:i64,x:i32,y:i32,shift:i64,place:i32,layer:i32,art:i32)="vegas_web_present"
+}
+
+fn web_south()->South needs {Browser} {
+    let bytes=Vec.filled(SOUTH_FILE,0u8)
+    if Browser.data(1,mut bytes)==0 || !south_valid(bytes) {return no_extension()}
+    south_from_cache(bytes)
+}
+
+fn web_extend(mut map:South,part:i32)->bool needs {Browser} {
+    if part==2 {
+        let bytes=Vec.filled(NORTH_FILE,0u8)
+        if Browser.data(2,mut bytes)==0 || !north_valid(bytes) {return false}
+        map.north=north_from_cache(bytes)
+        return north_ready(map)
+    }
+    if part==3 && north_ready(map) {
+        let bytes=Vec.filled(VALLEY_DRIVE_FILE,0u8)
+        if Browser.data(3,mut bytes)==0 || !valley_valid(bytes) {return false}
+        map.valley=valley_from_cache(move bytes)
+        if map.valley is .Some(v) {map.joined=valley_join(v.bytes,map.route,map.survey_time)}
+        return valley_ready(map)
+    }
+    false
+}
+
+fn web_ground(mut day:[u32],mut night:[u32],mut md:[u32],mut mn:[u32],map:South)->i32 needs {Browser} {
+    let art=Browser.plates(mut day,mut md)
+    if art==1 && valid_margin_day(md) && registered_overlap(day,md) && registered_night(day,mut night,md,mut mn) {
+        road_relief(mut day,mut night)
+        join_exposures(mut day,mut night,mut md,mut mn,map)
+        return 1
+    }
+    if !web_terrain(mut day,mut night,mut md,mut mn,map) {return -2}
+    if art==0 {0} else {-1}
+}
+
+// A tap inside the frame chooses the dominant direction. Border holds,
+// tap distance, glide, drag slop and Home all use the native gestures.
+fn web_contact(x:i32,y:i32,stamp:u32)->u64 {
+    let dir=direction(x,y)
+    if dir.0!=0 || dir.1!=0 {return timed_message(1,x,y,stamp)}
+    let horizontal=std.i32.abs(x-1280)*832>std.i32.abs(y-832)*1280
+    if horizontal {return mac_edge(if x<1280 {MAC_LEFT} else {MAC_RIGHT},stamp)}
+    mac_edge(if y<832 {MAC_UP} else {MAC_DOWN},stamp)
+}
+
+fn web_dispatch(mut city:WindowCity,mut nav:MacNavigation,mut offset:i64,events:[i32],ms:i64) {
+    let n=std.num.clamp(events[3],0,64).to_u64()
+    for i in 0u64..n {
+        let k=8+4*i
+        let code=events[k]
+        let a=events[k+1]
+        let b=events[k+2]
+        let stamp=events[k+3].to_u32()
+        if code==1 {
+            if nav.choice==13 {mac_navigate(mut nav,mut city,MAC_MANUAL,ms)}
+            nav.choice=MAC_MANUAL
+            gesture_event(mut city.pan,web_contact(a,b,stamp),ms)
+        } else if code==2 || code==3 {
+            gesture_event(mut city.pan,timed_message(code.to_u64(),a,b,stamp),ms)
+        } else if code==4 {
+            // Calendar preview advances across midnight and DST by elapsed
+            // time. The next frame still uses the ordinary shared clock.
+            if a==0 {offset=0} else {offset=std.num.clamp(offset+a.to_i64()*60000,-31536000000i64,31536000000i64)}
+            dial_key(mut city.dial,3,ms)
+            city.dial.value=offset%86400000
+            city.bus.last=0
+        } else if code==5 {
+            mac_navigate(mut nav,mut city,a.to_i64(),ms)
+        }
+    }
+}
+
+// Classic ImageData expects tightly packed RGBA8. Keep the native frame
+// intact because the dirty-region renderer will reuse it on the next tick.
+fn web_rgba(mut dst:[u32],pixels:[u32]) {
+    for i in 0u64..pixels.len() {
+        let c=pixels[i]
+        dst[i]=0xff000000u32|((c&255)<<16)|(c&65280)|((c>>16)&255)
+    }
+}
+
+@export("vegas_web_run")
+pub fn browser()->i32 needs {Browser} {
+    let city=window_city()
+    city.cache.south=web_south()
+    if city.cache.south.current.len()!=CROP_SIZE {return 1}
+    city.pan=south_pan(0,0)
+    let day=Vec.filled(1280*832,0u32)
+    let night=Vec.filled(1280*832,0u32)
+    let md=Vec.filled(1280*832,0u32)
+    let mn=Vec.filled(1280*832,0u32)
+    let canvas=Vec.filled(2560*1664,0u32)
+    let rtc=empty_rtc()
+    let events=[0i32;264]
+    let blank=[0u64;1]
+    let nav=MacNavigation{}
+    let offset=0i64
+    let layer=1i32
+    let art=web_ground(mut day,mut night,mut md,mut mn,city.cache.south)
+    while Browser.next(mut events)>0 {
+        let real=events[0].to_i64()*86400000+events[1].to_i64()
+        let ms=events[2].to_i64()
+        let extra=events[4]==layer+1
+        if extra {
+            if !web_extend(mut city.cache.south,layer+1) {return 3}
+            layer+=1
+            city.pan.north=layer>=2
+            city.pan.valley=layer>=3
+        }
+        if events[5]!=0 || extra {
+            if events[5]!=0 || art!=0 {art=web_ground(mut day,mut night,mut md,mut mn,city.cache.south)}
+            city.cache.valid=false
+            city.cache.prepared=false
+            city.cache.clean_level= -1
+            city.level= -1
+            city.edge=WingCache{}
+        }
+        if art== -2 {return 4}
+        web_dispatch(mut city,mut nav,mut offset,events,ms)
+        if nav.choice==13 {city.pan=mac_map_camera(13,ms-nav.start_ms,city.pan.north,city.pan.valley)}
+        let wall=real+offset-city_moment(0,city.dial.value)
+        if !window_frame(mut city,day,night,md,mn,rtc,wall,ms,blank[..0],blank[..0]) {return 2}
+        web_rgba(mut canvas,city.pixels)
+        Browser.picture(canvas,city.now,city.pan.x,city.pan.y,offset,nav.choice.to_i32(),layer,art)
+    }
+    0
+}
