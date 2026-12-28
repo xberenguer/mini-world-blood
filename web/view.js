@@ -99,6 +99,14 @@ function present(data) {
     if (data.leds === 1) byId('led-tip').textContent = 'Playing your local Sphere pack.';
     if (data.leds === -1) notice('Invalid Sphere pack. Keeping the previous display.');
   }
+  const walls = data.walls & 3;
+  if (city.dataset.walls !== String(walls)) {
+    city.dataset.walls = walls;
+    if (walls) byId('wall-tip').textContent = [
+      '', 'West wall loaded.', 'East wall loaded.', 'Both walls loaded.'
+    ][walls] + ' Files stay on this device.';
+  }
+  if (data.walls & 4) notice('Invalid tower pack. The affected wall kept its previous display.');
   if (city.dataset.trips !== String(data.trips)) {
     city.dataset.trips = data.trips;
     if (data.trips) byId('rtc-tip').textContent = 'Local Deuce schedule loaded.';
@@ -281,13 +289,34 @@ byId('leds').onchange = async e => {
   const [file] = e.target.files;
   e.target.value = '';
   if (!file) return;
-  if (!file.size || file.size > 32 * 1024 * 1024) return notice('Choose a valid Sphere pack up to 32 MiB.');
+  if (!file.size || file.size > 64 * 1024 * 1024) return notice('Choose a valid Sphere pack up to 64 MiB.');
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     worker.postMessage({ type: 'leds', bytes }, [bytes.buffer]);
     help.open = false;
   } catch {
     notice('Could not read the Sphere pack.');
+  }
+};
+
+byId('walls').onchange = async e => {
+  const files = Array.from(e.target.files);
+  e.target.value = '';
+  if (!files.length) return;
+  const names = ['rwwest.bin', 'rweast.bin'];
+  const sides = files.map(file => names.indexOf(file.name.toLowerCase()));
+  if (new Set(sides).size !== files.length || sides.includes(-1) ||
+      files.some(file => file.size < 20 || file.size > 32 * 1024 * 1024)) {
+    return notice('Choose rwwest.bin, rweast.bin or both, up to 32 MiB each.');
+  }
+  try {
+    const clips = await Promise.all(files.map(file => file.arrayBuffer()));
+    clips.forEach((buffer, i) => worker.postMessage({
+      type: 'wall', part: 7 + sides[i], bytes: new Uint8Array(buffer)
+    }, [buffer]));
+    help.open = false;
+  } catch {
+    notice('Could not read the tower files.');
   }
 };
 

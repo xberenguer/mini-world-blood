@@ -7,7 +7,7 @@ extern service Browser {
     fn next(mut events:[i32])->i32="vegas_web_next"
     fn data(layer:i32,mut bytes:[u8])->i32="vegas_web_data"
     fn plates(mut strip:[u32],mut margins:[u32])->i32="vegas_web_plates"
-    fn picture(colors:[u32],now:i64,x:i32,y:i32,shift:i64,place:i32,layer:i32,art:i32,leds:i32,trips:i32)="vegas_web_present"
+    fn picture(colors:[u32],now:i64,x:i32,y:i32,shift:i64,place:i32,layer:i32,art:i32,leds:i32,trips:i32,walls:i32)="vegas_web_present"
 }
 
 fn web_south()->South needs {Browser} {
@@ -153,13 +153,16 @@ pub fn browser()->i32 needs {Browser} {
     let mn=Vec.filled(1280*832,0u32)
     let canvas=Vec.filled(2560*1664,0u32)
     let rtc=empty_rtc()
-    let events=[0i32;264]
+    // The original input queue still occupies words 8..263. File lengths
+    // follow the queue, so older workers safely leave both faces blank.
+    let events=[0i32;266]
     let blank=[0u64;1]
     let nav=MacNavigation{}
     let input=mac_input()
     let offset=0i64
     let layer=1i32
     let leds=0i32
+    let walls=0i32
     let art=web_ground(mut day,mut night,mut md,mut mn,city.cache.south)
     while Browser.next(mut events)>0 {
         let real=events[0].to_i64()*86400000+events[1].to_i64()
@@ -198,6 +201,24 @@ pub fn browser()->i32 needs {Browser} {
                 leds=1
             } else {leds= -1}
         }
+        // Keep clips local to their source wall. Replacing one must not
+        // erase a valid clip for either wall if a new file is malformed.
+        walls=walls&3
+        for k in 0u64..2 {
+            let size=events[264+k]
+            if size==0 {continue}
+            let face=k.to_u32()+1
+            if size<20 || size.to_u64()>WALL_LIMIT {walls=walls|4;continue}
+            let pack=Vec.filled(size.to_u64(),0u8)
+            if Browser.data(7+k.to_i32(),mut pack)!=1 || !wall_valid(pack,face) {
+                walls=walls|4
+                continue
+            }
+            if k==0 {city.cache.south.rw_west=.Some(pack)}
+            else {city.cache.south.rw_east=.Some(pack)}
+            walls=walls|face.to_i32()
+            city.cache.valid=false
+        }
         mac_clear(mut input)
         web_dispatch(mut city,mut nav,mut input,mut offset,events,ms,real)
         mac_pulse(mut input,ms)
@@ -208,7 +229,7 @@ pub fn browser()->i32 needs {Browser} {
         let wall=real+preview.1
         if !window_frame(mut city,day,night,md,mn,rtc,wall,ms,keys,blank[..0]) {return 2}
         web_rgba(mut canvas,city.pixels)
-        Browser.picture(canvas,city.now,city.pan.x,city.pan.y,offset,nav.choice.to_i32(),layer,art,leds,(rtc.times.len()/12).to_i32())
+        Browser.picture(canvas,city.now,city.pan.x,city.pan.y,offset,nav.choice.to_i32(),layer,art,leds,(rtc.times.len()/12).to_i32(),walls)
     }
     0
 }

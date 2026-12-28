@@ -23,6 +23,10 @@ Open **?** to select the matching `strip.png` and `margins.png` from [desktop pr
 
 The initial Strip download is about 23 MB of compressed map data plus the program. Downtown adds about 39 MB. Exploring the outer valley adds about 53 MB. A current browser with WebAssembly SIMD and gzip decompression is required.
 
+### Local screens
+
+Under **?**, the Sphere accepts a [local motion pack](SPHERE.md) up to 64 MiB. Each Resorts World tower accepts its own [local wall pack](rwglass.md) up to 32 MiB. Select `rwwest.bin` and `rweast.bin` separately or together. A file for the wrong wall or a damaged clip leaves the previous display intact. Both towers follow the same Las Vegas clock as the rest of the city. The files stay in memory on your device until you close or reload the page.
+
 ## Publishing a build
 
 The [first release](https://github.com/xberenguer/mini-world-blood/tree/da77ae6dca1bef66610c811ec9ecf9e1fe441442/web) includes the browser bridge, controls and Linux build instructions in source form. Development continues on [the browser branch](https://github.com/xberenguer/mini-world-blood/tree/codex/browser-city/web). Each release selects a full tested commit so a newer desktop branch does not change what visitors see until it has been checked.
