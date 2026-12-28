@@ -23,7 +23,7 @@ Keep the existing city available while validating the larger one.
 ## Reproduce the regional baseline
 
 The [terrain and season recipe](TERRAIN-BUILD.md) now supplies both missing
-layers. The December 28 reference build regenerated **all five files** from
+layers. The December 28 reference build regenerated **the five base files** from
 the pinned public numerical inputs, outside the project. The four relief
 windows, two land-cover tiles, 67 paired spectral windows and 127 available
 MODIS composites are reproducible inputs. This is a typical seasonal
@@ -36,6 +36,9 @@ landscape. It does not claim current snow, lake levels or plant conditions.
 | `mountain-roads.bin` | 2,149,888 | `3cdbf2b86f988a9e30b528a4347b888cd71f42b2cfd50ff228a46a1288ab0a13` |
 | `mountain-streets.bin` | 1,665,044 | `009acc00dbc9a9b7d121dcc4cca4590998e6ad8b319199f0c6fbc78756fc0b59` |
 | `basin.bin` | 401,313,492 | `a29d891b7703517cfb97a8b04c539471fc9b982d91368861aca02df17a2c26b1` |
+| `lots.bin` | 8,482,508 | `01b42c809f653e28ea32269e97d6e51588bf50d5967a31ada44cd7d21ed47fae` |
+
+The sixth layer uses the [Microsoft Nevada footprints and registration recipe](OUTERHOMES.md#install-or-reproduce). Extract the pinned `Nevada.geojson` into the survey directory before running the following commands. Install NumPy and Shapely 2.1 or later in your preparation environment.
 
 Start with a registered city including both western surveys. To generate
 the optional files locally, run the terrain recipe into a separate
@@ -48,6 +51,8 @@ export OSMIUM_POOL_THREADS=1
 python3 -B tools/valley_roads.py "$survey/nevada-latest.osm.pbf" "$survey/mountain-roads.bin"
 python3 -B tools/valley_streets.py "$survey/nevada-latest.osm.pbf" "$survey/mountain-roads.bin" "$survey/mountain-streets.bin"
 tools/prepare-neighborhoods.sh "$survey"
+python3 -B tools/terrain/lots.py "$survey/Nevada.geojson" "$survey" "$survey/lots.bin"
+python3 -B tools/terrain/audit_lots.py "$survey"
 python3 -B tools/terrain/export.py "$survey" --to ../regional-gzip
 python3 -B tools/terrain/export.py ../regional-gzip --check
 ```
@@ -66,14 +71,14 @@ these numeric layers.
 
 ### Download prepared data
 
-To skip the source bake, download the [December 2026 map layers](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-region-20261228) with the command below. Run it from the project root against an existing, separate directory outside the checkout. It checks the size and SHA-256 of each archive and each decoded file. It refuses to overwrite an existing layer.
+To skip the source bake, download the [December 2026 map layers](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-region-20261228) and the [outer building layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-lots-20261228) with the command below. Run it from the project root against an existing, separate directory outside the checkout. It checks the size and SHA-256 of each archive and each decoded file. It refuses to overwrite an existing layer.
 
 ```sh
 mkdir ../valley-layers
 python3 -B tools/terrain/stage.py native ../valley-layers
 ```
 
-For an offline install, add `--source /path/to/archives` with all five original gzip files. Place the verified contents in a separate prepared city directory. The browser uses the same decoded bytes in [an optional download](BROWSER.md#mountains-and-lake-mead).
+For an offline install, add `--source /path/to/archives` with the five base archives plus `lots.bin.gz`. Place the verified contents in a separate prepared city directory. The browser uses the same decoded bytes in [an optional download](BROWSER.md#mountains-and-lake-mead).
 
 ## Exploring the full rectangle
 
@@ -83,10 +88,10 @@ For an offline install, add `--source /path/to/archives` with all five original 
 
 [Explore the boundaries and replay guide](VALLEYPLAN.md)
 
-Place the five uncompressed files beside the existing district files in
+Place the six uncompressed files beside the existing district files in
 a separate test installation. Start the ordinary city window. On macOS,
 choose **LV → Mountains & Lake Mead**. The browser has the same group in
-**Destinations**. The 18 stops now include Cliff Shadows, Alexander and
+**Destinations**. The 22 regional stops include [four new neighborhoods](OUTERHOMES.md), Cliff Shadows, Alexander and
 Hualapai, Gilcrease Orchard, Las Vegas Motor Speedway, Railroad Pass,
 Hemenway Valley Park and Boulder Basin. A destination changes the view
 and keeps the selected time. Use a [dated replay](VALLEYPLAN.md) to see
@@ -106,8 +111,8 @@ color of open ground, density of houses or local road detail. Check
 A missing or corrupt main terrain, seasonal grid or road table keeps
 travel within the ordinary city. Without the extra streets or neighborhoods
 the valid terrain still runs at reduced detail. Keep incomplete downloads
-out of active installations. The five files occupy about 726.5 MiB
-uncompressed. The full native app peaked around 1.5 GiB in one cold proof.
+out of active installations. Without `lots.bin` the five base layers still work. The six files occupy about 734.6 MiB
+uncompressed. The earlier five-file app peaked around 1.5 GiB in one cold proof.
 This measurement includes the rest of the city and is machine-dependent.
 
 ## Native verification and handoff

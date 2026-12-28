@@ -6,6 +6,12 @@
 
 ## 28 December 2026
 
+### Outer neighborhoods and Henderson traffic
+
+[Visit the new blocks](docs/OUTERHOMES.md) and [replay the freeway](docs/OUTERHOMES.md#past-college-drive). The six-layer survey adds 197,237 building outlines. At 4,441,907 distinct ground samples the offline audit found no conflict with road cores, roof tags, water tags or the original city. The road finish keeps the mapped width through the neighborhood layer. The Speedway now has pit road and three frontstretch seating sections.
+
+Next, check recent subdivisions where the land-cover year disagrees with the outlines, then verify more through roads and ramps against counts. Keep the annual volume, hourly samples, and estimates of individual movement separate. Preserve manual panning and whole-cell ASCII captures on every host.
+
 ### Scenes in the guides
 
 The [place guide](docs/EVENTS.md) and [replay calendar](docs/REPLAYS.md)

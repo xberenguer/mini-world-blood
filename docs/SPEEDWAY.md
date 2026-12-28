@@ -32,6 +32,10 @@ cars approach. Frame 56 catches the pack.
 
 ## Along the frontstretch
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1791150738500,-930,-12108"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-speedway-stands.webp?v=28n1" alt="The infield pit road runs across from the frontstretch seating sections on race day." width="840"></a>
+
+[Inspect the Speedway grounds](https://xberenguer.github.io/mini-world-blood/#view=1791150738500,-930,-12108) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-speedway-stands.webp?v=28n1) · Oct 4, 2026 · 2:52 PM PDT
+
 Keep the same camera and look at the left side of the oval. The wider
 curve is the grandstand. The narrow, striped road on the infield side
 of the grass is pit road. Use whole-cell crop `200 83 48 71` to frame
