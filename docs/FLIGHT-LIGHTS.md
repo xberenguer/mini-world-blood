@@ -1,6 +1,6 @@
-# Lights on moving jets at Harry Reid
+# Aircraft lights at Harry Reid and North Las Vegas
 
-Both aircraft passes read one [Blood snapshot](../src/flightlights.blood) at the motion clock for each swept-wing jet. It follows the simulated [D-gate turn](../src/airportpaths.blood), including the longer valley approaches and climbs. Parked stands stay dark. [Reported Cessnas](#reported-high-wing-cessnas) and [helicopters](ROTORCRAFT.md#simulated-lighting) use their own lamp positions.
+Both aircraft passes read one [Blood snapshot](../src/flightlights.blood) at the motion clock for each swept-wing jet. It follows the simulated [D-gate turn](../src/airportpaths.blood), including the longer valley approaches and climbs. Parked stands stay dark. [ERJ-140 and ERJ-145 profiles](REGIONALJETS.md#reported-lights), [reported Cessnas](#reported-high-wing-cessnas) and [helicopters](ROTORCRAFT.md#simulated-lighting) use their own lamp positions.
 
 ## Operating assumptions
 
@@ -39,7 +39,7 @@ After the existing position filters, the [renderer](../src/trainerlights.blood) 
 
 A roll activates the landing light and any wingtip strobes. Airborne reports keep the strobes and use a steady landing light below 10,000 ft, even in daylight. This follows the visibility principle in [FAA AIM 4-3-24](https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap4_section_3.html). The existing simulated circuit has a known touch-and-go and keeps landing lights throughout. Only the drawing and pulse model are shared. A temporary slot sets the phase. Daylight reduces the glow of the lamps. No intensity, aircraft fit, engine state or clearance can be measured from a position report.
 
-Run `blood test --release --guard -k Cessna`. The [Cessna checks](../src/cessnalighttests.blood) compare each lamp group independently at eight headings and two offsets on solid dark and pale backgrounds. All 448 active pairs differed after ASCII projection. All 192 stopped or unequipped controls matched. In 431 active pairs at least one pixel reached a summed absolute red, green and blue difference of 24. The taxi lamp reached that threshold in 94 of 96 pairs. These checks measure visibility over flat backgrounds. Nearby lights can merge over textured ground.
+Run `blood test --release --guard -k Cessna`. The [Cessna checks](../src/cessnalighttests.blood) and [shared raster test](../src/reportlighttests.blood) compare each lamp group independently at eight headings and two offsets on solid dark and pale backgrounds. All 448 active pairs differed after ASCII projection. All 192 stopped or unequipped controls matched. In 431 active pairs at least one pixel reached a summed absolute red, green and blue difference of 24. The taxi lamp reached that threshold in 94 of 96 pairs. These checks measure visibility over flat backgrounds. Nearby lights can merge over textured ground.
 
 ## Checks
 
