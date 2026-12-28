@@ -1,0 +1,201 @@
+// The browser provides files, a clock, input and a place to present pixels.
+// Blood owns a single long-lived city, including rendering and camera motion.
+const layers = [null, ['south', 42467360], ['north', 65667108], ['valley', 87012388], ['sun', 68008356]];
+let wasm, stack, screen, running = false, hidden = false, timer, failed = false;
+let level = 0, requested = 1, incoming = 0, loading = false;
+let artwork, artworkChanged = false;
+const maps = new Map(), events = [];
+
+async function readLayer(index, signal) {
+  const [name, size] = layers[index];
+  const response = await fetch('./' + name + '.bin.gz', { signal });
+  if (!response.ok) throw new Error('Could not load ' + name + ' map.');
+  // Some HTTP hosts decode gzip themselves. Use the decoded bytes in that case.
+  let stream = response.body;
+  if (!response.headers.get('Content-Encoding')?.includes('gzip')) {
+    stream = stream.pipeThrough(new DecompressionStream('gzip'));
+  }
+  const reader = stream.getReader();
+  // The final layer has a variable-length table of ground corrections.
+  // Grow only as needed and enforce the Blood decoder's upper bound.
+  const variable = index === 4;
+  let bytes = new Uint8Array(variable ? 22 * 1024 * 1024 : size);
+  let used = 0, last = -1;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (used + value.length > size) throw new Error('Unexpected map size.');
+      if (used + value.length > bytes.length) {
+        const next = new Uint8Array(Math.min(size, Math.max(used + value.length, bytes.length * 2)));
+        next.set(bytes);
+        bytes = next;
+      }
+      bytes.set(value, used);
+      used += value.length;
+      const progress = Math.floor(100 * used / size);
+      if (!variable && progress !== last) postMessage({ type: 'progress', index, progress });
+      last = progress;
+    }
+  } finally {
+    if (used !== size) await reader.cancel().catch(() => {});
+  }
+  if (variable ? used < 14008356 : used !== size) throw new Error('Incomplete map.');
+  maps.set(index, bytes.subarray(0, used));
+}
+
+async function extend() {
+  if (!running || hidden || loading || incoming || level === 0 || level >= requested) return;
+  loading = true;
+  const index = level + 1;
+  try {
+    await readLayer(index);
+    incoming = index;
+  } catch {
+    requested = level;
+    postMessage({ type: 'unavailable', index });
+  } finally {
+    loading = false;
+  }
+}
+
+const env = {
+  vegas_web_data(part, pointer, length) {
+    const bytes = maps.get(part);
+    if (part === 4 && length === 0) return bytes?.length ?? 0;
+    if (bytes?.length !== length) return 0;
+    new Uint8Array(wasm.memory.buffer, pointer, length).set(bytes);
+    maps.delete(part);
+    return 1;
+  },
+  vegas_web_plates(day, n, margins, m) {
+    if (!artwork || artwork[0].length !== n || artwork[1].length !== m) return 0;
+    new Uint32Array(wasm.memory.buffer, day, n).set(artwork[0]);
+    new Uint32Array(wasm.memory.buffer, margins, m).set(artwork[1]);
+    return 1;
+  },
+  vegas_web_next(pointer, length) {
+    if (wasm.asyncify_get_state() !== 2) {
+      wasm.asyncify_start_unwind(stack);
+      return 0;
+    }
+    wasm.asyncify_stop_rewind();
+    const words = new Int32Array(wasm.memory.buffer, pointer, length);
+    const now = Date.now();
+    words.fill(0);
+    words[0] = Math.floor(now / 86400000);
+    words[1] = now % 86400000;
+    words[2] = Math.floor(performance.now());
+    words[3] = Math.min(64, events.length);
+    words[4] = incoming;
+    words[5] = +artworkChanged;
+    words[6] = maps.get(6)?.length ?? 0;
+    words[7] = maps.get(5)?.length ?? 0;
+    incoming = 0;
+    artworkChanged = false;
+    for (let i = 0; i < words[3]; i++) words.set(events.shift(), 8 + 4 * i);
+    return 1;
+  },
+  vegas_web_present(pointer, length, now, x, y, shift, place, layer, art, leds, trips) {
+    if (length !== 2560 * 1664) throw new Error('Unexpected frame size.');
+    // A WebAssembly allocation can replace its memory buffer between frames.
+    const view = new Uint8ClampedArray(wasm.memory.buffer, pointer, length * 4);
+    const frame = { type: 'frame', now: Number(now), shift: Number(shift), x, y, place, layer, art, leds, trips };
+    if (screen) {
+      screen.putImageData(new ImageData(view, 2560, 1664), 0, 0);
+      postMessage(frame);
+    } else {
+      frame.pixels = view.slice();
+      postMessage(frame, [frame.pixels.buffer]);
+    }
+    level = layer;
+  },
+};
+
+function suspend() {
+  const result = wasm.vegas_web_run();
+  if (wasm.asyncify_get_state() !== 1) throw new Error('City stopped (' + result + ').');
+  wasm.asyncify_stop_unwind();
+}
+
+function stop(error) {
+  running = false;
+  failed = true;
+  clearTimeout(timer);
+  postMessage({ type: 'error', message: error.message });
+}
+
+function draw() {
+  if (!running || hidden) return;
+  const start = performance.now();
+  try {
+    wasm.asyncify_start_rewind(stack);
+    suspend();
+    extend();
+    timer = setTimeout(draw, Math.max(0, 1000 / 30 - (performance.now() - start)));
+  } catch (error) {
+    stop(error);
+  }
+}
+
+async function start(canvas) {
+  screen = canvas?.getContext('2d', { alpha: false });
+  const loadCode = fetch('./vegas.wasm').then(async response => {
+    if (!response.ok) throw new Error('Unable to load Blood.');
+    return WebAssembly.instantiate(await response.arrayBuffer(), { env });
+  });
+  // Give the smaller companion the whole map download plus a short grace
+  // period. An unresponsive server must never block the first frame.
+  const optional = new AbortController();
+  const sunlight = readLayer(4, optional.signal).catch(() => {});
+  const [{ instance }] = await Promise.all([loadCode, readLayer(1)]).catch(error => {
+    optional.abort();
+    throw error;
+  });
+  const grace = setTimeout(() => optional.abort(), 2500);
+  await sunlight;
+  clearTimeout(grace);
+  wasm = instance.exports;
+  wasm.__wasm_call_ctors?.();
+  const bytes = 512 * 1024;
+  stack = wasm.blood_alloc(bytes, 16) >>> 0;
+  if (!stack) throw new Error('No memory for the city.');
+  new Uint32Array(wasm.memory.buffer, stack, 2).set([stack + 8, stack + bytes]);
+  suspend();
+  running = true;
+  draw();
+}
+
+self.onmessage = ({ data }) => {
+  if (failed) return;
+  switch (data.type) {
+    case 'start':
+      hidden = data.hidden;
+      start(data.canvas).catch(stop);
+      break;
+    case 'visibility':
+      hidden = data.hidden;
+      clearTimeout(timer);
+      if (running && !hidden) draw();
+      break;
+    case 'input':
+      // A drag provides its full displacement, so only its latest sample is needed.
+      if (data.event[0] === 2 && events.at(-1)?.[0] === 2) events.pop();
+      events.push(data.event);
+      break;
+    case 'layers':
+      requested = Math.max(requested, data.count);
+      extend();
+      break;
+    case 'timetable':
+      maps.set(6, data.bytes);
+      break;
+    case 'leds':
+      maps.set(5, data.bytes);
+      break;
+    case 'art':
+      artwork = data.art;
+      artworkChanged = true;
+      break;
+  }
+};

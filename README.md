@@ -22,7 +22,7 @@ The [browser view](docs/BROWSER.md) runs the Blood simulation on a public map. I
 |:---:|:---:|
 | <a href="docs/gallery/rio.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/rio.webp"><img src="docs/gallery/rio.gif" alt="Violet and blue light travels up the two curved Rio towers" width="100%"></picture></a> | <a href="docs/gallery/high-roller.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/high-roller.webp"><img src="docs/gallery/high-roller.gif" alt="Colored cabin lights rotate around the High Roller observation wheel" width="100%"></picture></a> |
 
-The fountain banks sweep across the lake in groups. [Sphere playback](docs/SPHERE.md) uses reviewed local stills and video excerpts. The public gallery leaves its glass unlit. See the [Paris tower, hotel and Strip lighting notes](docs/STRIP-LIGHTS.md). The clips here cut between different times and seasons. The two Rio towers share a lighting sequence, while the High Roller follows its own opening hours.
+The fountain banks sweep across the lake in groups. [Sphere playback](docs/SPHERE.md) uses reviewed motion recordings at their source frame rates. The preview runs a simulated show when a local recording is unavailable. See the [Paris tower, hotel and Strip lighting notes](docs/STRIP-LIGHTS.md). The clips here cut between different times and seasons. The two Rio towers share a lighting sequence, while the High Roller follows its own opening hours.
 
 ## New Year’s Eve
 

@@ -21,7 +21,9 @@ The public release runs a local simulation. It does not stream anyone’s deskto
 
 Open **?** to select the matching `strip.png` and `margins.png` from [desktop preparation](../README.md#las-vegas) together. Only use artwork you have permission to use. Your browser reads both locally. The default public map needs no personal files.
 
-The initial Strip download is about 23 MB of compressed map data plus the program. Downtown adds about 39 MB. Exploring the outer valley adds about 53 MB. A current browser with WebAssembly SIMD and gzip decompression is required.
+The Strip opens with about 23 MB of compressed map data, a 5.6 MB shadow layer and the program. Downtown adds about 39 MB. Exploring the outer valley adds about 53 MB. A current browser with WebAssembly SIMD and gzip decompression is required.
+
+The public survey casts shadows across the central Strip and outlying districts. The direction follows Las Vegas solar time. Direct sunlight fades toward sunset and stays off overnight. Local illustrations keep their own lighting. The browser checks the shadow layer against each map as it arrives. A missing, slow, corrupt or outdated layer leaves the affected area on its original exposure.
 
 ## Publishing a build
 
@@ -43,3 +45,11 @@ Visit the local site. Test a stationary scene, both directions of motion, the cl
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The [survey build](https://github.com/xberenguer/mini-world-blood/blob/da77ae6dca1bef66610c811ec9ecf9e1fe441442/web/maps.sh) verifies the [December 26 Nevada extract](https://download.geofabrik.de/north-america/us/nevada-261226.osm.pbf) from Geofabrik, then projects the south, north and valley layers and their solar companion. An identical local extract can be passed via an absolute `PBF` path. No desktop wallpaper is used to build these layers.
 
 This product was made utilizing [VIIRS Nighttime Lights](https://eogdata.mines.edu/products/vnl/) data produced by the Earth Observation Group, Payne Institute for Public Policy, Colorado School of Mines. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Elvidge et al., 2017](https://doi.org/10.1080/01431161.2017.1342050). The [lighting model](NORTH.md) interpolates medians of five 2025 monthly radiance composites to guide simulated street lighting.
+
+## December 27, 2026 rendering checks
+
+The browser and native renderer agreed on all 195,952,640 output pixels across 46 full frames with the same local plates, bus schedule and simulated observations. The sequence covered the central Strip, airport, UNLV, Fremont, Sunset Park, South Point and Cactus Garden at several hours, including the evening and New Year. The 1,057 macOS release checks included the survey bridge and the band boundary tests. An independent Linux build produced the same four uncompressed map hashes.
+
+The public map reached the outer valley and accepted a clock step in seven additional browser runs. Those runs covered an absent, truncated, corrupt or stalled shadow file and a valid file with an outdated checksum for each of the three map layers. Browser checks also covered both pan directions, an explicit tour and manual stop, dragging, time holds, the Las Vegas clock, reload and phone layouts.
+
+Future checks should compare the public map on either side of the centre crop at the same instant, then measure drawing costs on low-memory devices. Keep the optional original artwork, observations and local playback files out of the public release.

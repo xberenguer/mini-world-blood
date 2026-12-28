@@ -1,34 +1,75 @@
 namespace projector
 
-// LED2. The little-endian directory holds (source number, frame count).
-// Each frame is the measured average RGB followed by a curved 64 x 58
-// RGB8 crop. Still images hold for 15 s. Clips play once at 8 fps.
+// Each source frame contains its measured average and a curved 64 × 58
+// RGB8 sample. LED3 adds exact exposure duration to each directory entry.
+// 120,000 ticks/sec represents both 24 fps and 24000/1001 fps exactly.
+// A legacy LED2 recording has 15,000 ticks per exposure (8 fps).
 const LED_STRIDE:u64=11139
-const LED_LIMIT:u64=32*1024*1024
+const LED_LIMIT:u64=64*1024*1024
+const LED_HZ:i64=120000
+@inline
+priv fn led_entry(data:[u8])->u64 {
+    if std.bytes.load_u32_le(data,0)==0x3344454c {12u64} else {8}
+}
+@inline
+priv fn led_period(data:[u8],row:u64,width:u64)->i64 {
+    if width==8 {15000i64} else {std.bytes.load_u32_le(data,row+8).to_i64()}
+}
+
+// Screen motion must occur on the actual cap. Ignore edge padding and
+// the three reflection bytes. Skip most rows on ordinary moving footage
+// by returning as soon as a changed sample is found.
+priv fn led_changed(data:[u8],at:u64)->bool {
+    for y in 2i32..56 {
+        let dy=y-30
+        for x in 4i32..61 {
+            let dx=x-32
+            if dx*dx+dy*dy>=841 {continue}
+            let p=at+3+(y*64+x).to_u64()*3
+            let q=p-LED_STRIDE
+            if data[p]!=data[q] || data[p+1]!=data[q+1] || data[p+2]!=data[q+2] {return true}
+        }
+    }
+    false
+}
+
 fn led_valid(data:[u8])->bool {
-    if data.len()<12 || data.len()>LED_LIMIT || std.bytes.load_u32_le(data,0)!=0x3244454c {return false}
+    if data.len()<12 || data.len()>LED_LIMIT {return false}
+    let magic=std.bytes.load_u32_le(data,0)
+    if magic!=0x3344454c && magic!=0x3244454c {return false}
+    let width=led_entry(data)
     let count=std.bytes.load_u32_le(data,4).to_u64()
-    if count==0 || count>512 || data.len()<12+8*count {return false}
-    let end=12+8*count
+    if count==0 || count>512 || data.len()<12+width*count {return false}
+    let end=8+width*count
     let prev=0u32
     for i in 0u64..count {
-        let id=std.bytes.load_u32_le(data,8+8*i)
-        let frames=std.bytes.load_u32_le(data,12+8*i).to_u64()
-        if id<=prev || frames==0 || frames>480 {return false}
+        let row=8+width*i
+        let id=std.bytes.load_u32_le(data,row)
+        let frames=std.bytes.load_u32_le(data,row+4).to_u64()
+        let ticks=led_period(data,row,width)
+        if id<=prev || frames<2 || (width==8 && frames>480) ||
+                ticks<2000 || ticks>15000 || frames.to_i64()*ticks<LED_HZ {return false}
+        let start=end
         end+=LED_STRIDE*frames
+        if end>data.len()-4 {return false}
+        let still=ticks
+        for j in 1u64..frames {
+            if led_changed(data,start+j*LED_STRIDE) {still=ticks} else {still+=ticks}
+            if still>=LED_HZ {return false}
+        }
         prev=id
     }
-    end==data.len() && std.hash.crc32c(data[..end-4])==std.bytes.load_u32_le(data,end-4)
+    end+4==data.len() && std.hash.crc32c(data[..end])==std.bytes.load_u32_le(data,end)
 }
 fn local_led()->Option<Vec<u8>> needs {std.sys.Fs,std.sys.Stdio} {
     let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("xoled.bin",LED_LIMIT)?}
         catch {std.sys.IoError {..}=>return .None}
     if !led_valid(bytes.view_of()) {
-        std.sys.Stdio.eprintln("Rejected invalid local display references")
+        std.sys.Stdio.eprintln("Rejected invalid or stationary local display references")
         return .None
     }
     let count=std.bytes.load_u32_le(bytes.view_of(),4)
-    std.sys.Stdio.eprintln("Sphere · ${count} registered sources · local rotation")
+    std.sys.Stdio.eprintln("Sphere · ${count} registered sources · recorded motion only")
     .Some(std.bytes.Bytes.into_vec(move bytes))
 }
 
@@ -37,50 +78,39 @@ priv fn led_rgb(data:[u8],i:u64)->u32 {
     (data[i].to_u32()<<16)|(data[i+1].to_u32()<<8)|data[i+2].to_u32()
 }
 
-@derive(Copy)
-struct LedSample {index:u64,prior:u64,mix:u32}
-
-// Compute from the selected clock on every frame. No playback cursor can
-// go stale after a hold, reversal, camera change or resume from sleep.
-fn led_sample(data:[u8],ms:i64)->LedSample {
+// Sample exactly one real exposure. No generated transition, held last
+// image or stateful cursor. Reduce before multiplying for very long runs,
+// reverse seeks and a return from a hold anywhere inside a clip.
+fn led_sample(data:[u8],ms:i64)->u64 {
     let n=std.bytes.load_u32_le(data,4).to_u64()
+    let width=led_entry(data)
     let cycle=0i64
     for i in 0u64..n {
-        let frames=std.bytes.load_u32_le(data,12+8*i).to_i64()
-        cycle+=if frames==1 {15000i64} else {frames*125}
+        let row=8+width*i
+        let frames=std.bytes.load_u32_le(data,row+4).to_i64()
+        cycle+=frames*led_period(data,row,width)
     }
-    let at=(ms%cycle+cycle)%cycle
-    let start=8+8*n
+    let at=((ms%cycle)*120%cycle+cycle)%cycle
+    let start=8+width*n
     for i in 0u64..n {
-        let frames=std.bytes.load_u32_le(data,12+8*i).to_u64()
-        let duration=if frames==1 {15000i64} else {frames.to_i64()*125}
-        if at<duration {
-            let frame=if frames==1 {0u64} else {(at/125).to_u64()}
-            let last=if i==0 {data.len()-4-LED_STRIDE} else {start-LED_STRIDE}
-            let mix=if n==1 {256u32} else {lamp_fade(at.to_i32(),std.num.min(900,duration.to_i32()/2)).to_u32()}
-            return LedSample{index:start+frame*LED_STRIDE,prior:last,mix:mix}
-        }
+        let row=8+width*i
+        let frames=std.bytes.load_u32_le(data,row+4).to_u64()
+        let ticks=led_period(data,row,width)
+        let duration=frames.to_i64()*ticks
+        if at<duration {return start+(at/ticks).to_u64()*LED_STRIDE}
         start+=frames*LED_STRIDE
         at-=duration
     }
-    // Validated nonempty directories cover the entire reduced cycle.
-    LedSample{index:8+8*n,prior:8+8*n,mix:256}
+    8+width*n
 }
 
-@inline
-priv fn measured_color(data:[u8],p:LedSample,offset:u64)->u32 {
-    let c=led_rgb(data,p.index+offset)
-    if p.mix==256 {return c}
-    twilight(c,led_rgb(data,p.prior+offset),p.mix)
-}
-
-// A validated local pack wins. With no pack, render the shared simulated show.
+// Use the preview animation when no verified local recording is available.
 fn led_screen(mut out:[u32],day:[u32],ms:i64,t:VegasTime,pack:Option<Vec<u8>>) {
     let .Some(data)=pack else {exosphere(mut out,day,ms,t);return}
     let face=led_sample(data,ms)
     let power=256-t.daylight
     if power>1 {
-        let hue=measured_color(data,face,0)
+        let hue=led_rgb(data,face)
         sphere_reflection(mut out,889,185,88,hue,power*2/3)
         sphere_reflection(mut out,886,201,53,hue,power/3)
     }
@@ -90,7 +120,7 @@ fn led_screen(mut out:[u32],day:[u32],ms:i64,t:VegasTime,pack:Option<Vec<u8>>) {
         let v=(y.to_f64()-171.8)/30.9
         let r=u*u+v*v
         if r>1.0 || v>0.88-0.27*u*u || luma(day[at])>119 {continue}
-        let c=measured_color(data,face,3+3*((y-142)*64+x-858).to_u64())
+        let c=led_rgb(data,face+3+3*((y-142)*64+x-858).to_u64())
         let lit=twilight(day[at]&0xffffff,c,(t.daylight/5+5).to_u32())
         let cover=dome_mix(std.f64.min((1.0-r)*15.0,(0.88-0.27*u*u-v)*32.0))
         out[at]=twilight(lit,out[at],cover)

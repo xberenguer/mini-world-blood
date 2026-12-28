@@ -1,0 +1,142 @@
+namespace projector
+
+// Reuse the public survey under the entire starting view. The scene reads
+// 99 west and 100 east columns in the packed margins' native positions,
+// with three extra west guard samples overlapping the centre. Both exposures
+// already include the survey renderer's lighting, including the glass roof.
+fn web_terrain(mut day:[u32],mut night:[u32],mut md:[u32],mut mn:[u32],map:South)->bool {
+    if map.light.len()!=SOUTH_SIZE || map.dark.len()!=SOUTH_SIZE || day.len()!=1280*832 ||
+        night.len()!=day.len() || md.len()!=day.len() || mn.len()!=day.len() {return false}
+    for y in 0u64..832 {
+        let row=y*1280
+        let survey=y*MAP_W.to_u64()+(-MAP_LEFT).to_u64()
+        for x in 0u64..1280 {
+            day[row+x]=map.light[survey+x]&0xffffff
+            night[row+x]=map.dark[survey+x]&0xffffff
+            if x<102 || x>=1180 {
+                let edge=if x<102 {survey+x-99} else {survey+x+100}
+                md[row+x]=map.light[edge]&0xffffff
+                mn[row+x]=map.dark[edge]&0xffffff
+            } else {
+                md[row+x]=0
+                mn[row+x]=0
+            }
+        }
+    }
+    true
+}
+
+test "Public survey keeps every centre and wing sample registered in both exposures and twilight" {
+    let map=South{light:Vec.filled(SOUTH_SIZE,0u32),dark:Vec.filled(SOUTH_SIZE,0u32),
+        current:Vec.filled(0,0u32)}
+    // Unique positions in RGB; the high byte of a raw survey can carry metadata.
+    for i in 0u64..SOUTH_SIZE {
+        map.light[i]=0x80000000|i.to_u32()
+        map.dark[i]=0xffffffff^i.to_u32()
+    }
+    let day=Vec.filled(1280*832,0xffffffffu32)
+    let night=day.clone()
+    let md=day.clone()
+    let mn=day.clone()
+    assert web_terrain(mut day,mut night,mut md,mut mn,map)
+    for y in 0u64..832 {
+        let row=y*1280
+        for x in 0u64..1280 {
+            let p=(y*3456+99+x).to_u32()
+            assert day[row+x]==p && night[row+x]==(p^0xffffff)
+        }
+        for x in 0u64..3 {
+            assert md[row+99+x]==day[row+x] && mn[row+99+x]==night[row+x]
+        }
+        for x in 102u64..1180 {assert md[row+x]==0 && mn[row+x]==0}
+    }
+    let wings=Vec.filled(199*832,0xffffffffu32)
+    let cache=WingCache{}
+    for level in [0i32,38721,65536] {
+        for offset in [-1i32,1,-197,199,-198,200] {
+            update_wings(mut wings,md,mn,mut cache,offset,level)
+        }
+        let bands=sky_bands(level)
+        for y in 0u64..832 {
+            for x in 0u64..199 {
+                let p=(y*3456+x+if x<99 {0u64} else {1280}).to_u32()
+                assert wings[199*y+x]==sun_pixel(p,p^0xffffff,bands)
+            }
+        }
+    }
+}
+
+test "Public survey refuses missing exposures and incomplete output buffers before writing" {
+    let day=Vec.filled(1280*832,1u32)
+    let night=day.clone()
+    let md=day.clone()
+    let mn=day.clone()
+    let map=no_extension()
+    assert !web_terrain(mut day,mut night,mut md,mut mn,map)
+    map.light=Vec.filled(SOUTH_SIZE,0u32)
+    assert !web_terrain(mut day,mut night,mut md,mut mn,map)
+    map.dark=Vec.filled(SOUTH_SIZE,0u32)
+    let end=day.len()-1
+    assert !web_terrain(mut day[..end],mut night,mut md,mut mn,map)
+    assert !web_terrain(mut day,mut night[..end],mut md,mut mn,map)
+    assert !web_terrain(mut day,mut night,mut md[..end],mut mn,map)
+    assert !web_terrain(mut day,mut night,mut md,mut mn[..end],map)
+    for i in 0u64..day.len() {assert day[i]==1 && night[i]==1 && md[i]==1 && mn[i]==1}
+}
+
+// The public map replaces the illustration and its two margins with the
+// same surveyed ground as the surrounding sheets. Expose those samples
+// before traffic and lighting, just as the exterior crop does. Invalidate
+// the cached plate only when light or solar coverage changes.
+fn web_sunlight(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32]) {
+    if city.cache.south.solar.data is .None {return}
+    let t=vegas_date(city.now)
+    let ox=city.cache.south.solar.x
+    let oy=city.cache.south.solar.y
+    let changed=solar_update(mut city.cache.south.solar,city.pan,t,Conditions{},city.now)
+    let moved=ox!=city.cache.south.solar.x || oy!=city.cache.south.solar.y
+    if changed {city.cache.south.level= -1}
+    if changed || moved {
+        city.cache.clean_level= -1
+        city.cache.aligned=false
+        city.edge=WingCache{}
+    }
+    if city.cache.south.solar.strength==0 || far_available(city.pan,city.cache.south) {return}
+    let level=conditions_light(t,Conditions{})
+    if city.cache.clean_level==level {return}
+    expose_sky(mut city.base,day,night,level)
+    city.edge=WingCache{}
+    update_wings(mut city.wings,md,mn,mut city.edge,-198,level)
+    update_wings(mut city.wings,md,mn,mut city.edge,200,level)
+    for y in 0u64..832 {
+        let center=y*1280
+        let side=y*199
+        solar_row(mut city.base[center..center+1280],0,y.to_i32(),city.cache.south.solar)
+        solar_row(mut city.wings[side..side+99],MAP_LEFT,y.to_i32(),city.cache.south.solar)
+        solar_row(mut city.wings[side+99..side+199],1280,y.to_i32(),city.cache.south.solar)
+    }
+    city.level=level
+    city.cache.clean_level=level
+    city.cache.aligned=false
+}
+
+// Each streamed map carries its own CRC. A stale band and all further
+// extensions keep their original baked exposure. No correction table
+// is applied to samples from a different generation.
+fn web_solar_match(data:[u8],part:i32,bytes:[u8])->bool {
+    part>=2 && part<=3 && data.len()>=SOLAR_BASE+4 && bytes.len()>=36 &&
+        std.bytes.load_u32_le(data,(4+4*part).to_u64())==std.bytes.load_u32_le(bytes,bytes.len()-4)
+}
+
+test "Web sunlight binds each streamed band to its own checksum" {
+    let raw=Vec.filled(SOLAR_BASE+4,0u8)
+    let small=[0u8;36]
+    std.bytes.store_u32_le_slice(mut raw,12,1502)
+    std.bytes.store_u32_le_slice(mut raw,16,9234)
+    std.bytes.store_u32_le_slice(mut small,32,1502)
+    assert web_solar_match(raw,2,small) && !web_solar_match(raw,3,small)
+    std.bytes.store_u32_le_slice(mut small,32,9234)
+    assert !web_solar_match(raw,2,small) && web_solar_match(raw,3,small)
+    assert !web_solar_match(raw,1,small) && !web_solar_match(raw,4,small)
+    assert !web_solar_match(raw[..32],3,small) && !web_solar_match(raw,3,small[..35])
+}
