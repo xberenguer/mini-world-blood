@@ -1,0 +1,108 @@
+namespace projector
+
+test "KLAS operator sizes recover represented T-100 arrivals by reporting carrier" {
+    let carriers=[Airline.Southwest,Airline.American,Airline.Delta,Airline.United,Airline.Frontier,
+        Airline.Allegiant,Airline.Alaska,Airline.JetBlue,Airline.Breeze,Airline.Viva]
+    let annual=[
+        [30918i32,0,0,20261,34888,0,0,0],
+        [0,115,32,3817,1639,0,0,8307],
+        [0,71,186,1926,0,3945,0,5289],
+        [0,1,5,2440,2705,4279,3587,1830],
+        [0,0,5390,0,0,0,0,7973],
+        [0,5040,1914,0,0,0,0,0],
+        [6,0,0,1563,338,2315,1868,273],
+        [0,0,27,0,0,0,0,4001],
+        [0,0,0,0,0,0,0,0],
+        [0,0,239,0,0,0,0,732]
+    ]
+    for i in 0u64..carriers.len() {
+        let count=[0i32;8]
+        for m in 1i32..=12 {
+            let row=operator_mix(carriers[i],m)
+            for k in 0u64..8 {count[k]+=row[k]}
+        }
+        for k in 0u64..8 {assert count[k]==annual[i][k]}
+    }
+}
+
+test "KLAS operator draws stay within each berth and use neutral sizing at uncertain gates" {
+    let known=0i32
+    for i in 0u64..57 {
+        let hint=gate_operator(i)
+        let carrier=gate_fleet_operator(i)
+        let room=gate_berth(i).1
+        let limit=if room<3.0 {0u64} else if room<9.0 {2} else if room<14.0 {5} else {8}
+        let supported=true
+        for m in 1i32..=12 {
+            let row=operator_mix(hint,m)
+            let n=0i32
+            for k in 0u64..limit {n+=row[k]}
+            if n==0 {supported=false}
+            if carrier==.Unknown {
+                for roll in [0i32,1,932,2990,4730,5985,7532,9054,9999] {
+                    assert gate_size_for(i,m,room,roll)==gate_size(m,room,roll)
+                }
+                continue
+            }
+            assert n>0 && carrier==hint
+            // Check both edges of every nonempty interval in the
+            // 10,000 possible draws, including months with zeros.
+            let left=0i32
+            for k in 0u64..limit {
+                if row[k]==0 {continue}
+                let first=(left*10000+n-1)/n
+                left+=row[k]
+                let last=(left*10000-1)/n
+                assert first<=last
+                for roll in [first,last] {
+                    let f=gate_size_for(i,m,room,roll)
+                    assert f==fleet_measure(k) && f.quality==0
+                }
+            }
+            assert left==n
+        }
+        assert supported==(carrier!=.Unknown)
+        if supported {known+=1}
+    }
+    assert known==39
+    assert gate_fleet_operator(57)==.Unknown
+}
+
+test "KLAS operator turns track monthly Delta and American shares without changing reservations" {
+    let first=vegas_january(2026).to_i64()*86400000
+    let counts=[0i32;192]
+    let accepted=[0i32;24]
+    let sizes=[0u32;4]
+    for i in 0i64..52560 {
+        let start=first+i*600000
+        let slot=(i%4).to_i32()
+        let turn=gate_turn(slot,start)
+        assert (turn.phase!=.Away)==departure_plan(slot,start).booked
+        if turn.phase==.Away {continue}
+        let month=vegas_date(start+KLAS_TOUCHDOWN.to_i64()*1000).month
+        let k=parked_kind(turn.plane.model)-1
+        assert k<8 && turn.plane.model==fleet_measure(k)
+        let g=if slot==3 {12u64} else {0}
+        let j=g+month.to_u64()-1
+        counts[j*8+k]+=1
+        accepted[j]+=1
+        sizes[slot.to_u64()]=sizes[slot.to_u64()]|(1u32<<k.to_u32())
+    }
+    for i in 0u64..4 {assert sizes[i]==(if i==3 {158u32} else {174u32})}
+    for j in 0u64..24 {
+        let carrier=if j<12 {Airline.Delta} else {Airline.American}
+        let row=operator_mix(carrier,(j%12).to_i32()+1)
+        let total=0i32
+        for n in row {total+=n}
+        assert total>0 && accepted[j]>0
+        for k in 0u64..8 {
+            let n=counts[j*8+k]
+            if row[k]==0 {assert n==0}
+            // Within two percentage points of the operator's
+            // monthly distribution among the supported sizes.
+            let diff=n*total-row[k]*accepted[j]
+            assert std.i32.abs(diff)*50<accepted[j]*total
+        }
+    }
+    for slot in [-1i32,4] {assert turn_size_for(first,slot)==turn_airframe(first)}
+}
