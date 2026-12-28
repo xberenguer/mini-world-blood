@@ -46,7 +46,9 @@ The lighting follows the Las Vegas clock and solar direction. Clouds soften the 
 
 Between College Drive and Horizon Drive, the two directions of I‑11 follow separate curves. Watch for vehicles disappearing under the Horizon decks. Just to the right of center, the green patch is [McCullough Vista Park](https://www.openstreetmap.org/way/469217443).
 
-[NDOT station 0030912](https://gis.dot.nv.gov/trina/) reported a 2025 annual average of 76,000 vehicles per day. The [directional report](https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0030912.pdf) covers May 12–19, 2025. The [Blood model](../src/valleycollege.blood) joins the two parts of Monday, averages Monday through Thursday and keeps separate Friday, Saturday and Sunday profiles. The resulting week has 532,000 simulated passages. Three lanes in each direction share the flow. Speeds, spacing and lane assignment are estimates. The episode covers the through lanes only.
+[NDOT station 0030912](https://gis.dot.nv.gov/agsphs/rest/services/TRINA_Stations/FeatureServer/0/query?where=Name%3D%270030912%27&outFields=Name%2CLOCATION_D%2CAADT_2025&returnGeometry=false&f=json) lists 76,000 vehicles per day in its 2025 annual field. The [directional report](https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0030912.pdf) gives a more precise road figure of 76,229. We use the station field for the annual target and the report’s May 12–19, 2025 counts to distribute the traffic by hour and direction.
+
+The [Blood model](../src/valleycollege.blood) joins the two parts of Monday, averages Monday through Thursday and keeps separate Friday, Saturday and Sunday profiles. The resulting week has 532,000 simulated passages. Three lanes in each direction share the flow. Speeds, spacing and lane assignment are estimates. The episode covers the through lanes only.
 
 ## South to Anthem Highlands
 
@@ -59,6 +61,17 @@ Follow [Bicentennial and Anthem Highlands](https://www.openstreetmap.org/node/13
 ## What the data can tell us
 
 The outer map now has **197,237 additional building outlines**. They include homes and larger structures. Heights, wall finishes, roof colors, vents and window schedules are illustrative. Microsoft inferred the outlines from imagery of different dates. The land-cover check can miss newer buildings. Some apparent gaps are survey gaps.
+
+The four stops cover very different street patterns. Here is the count of **additional outlines** whose center falls within each full 1,280 × 832 survey view. The count excludes buildings that were already on the map. One outline may cover several homes or an entire commercial building.
+
+| Stop | Additional outlines |
+| --- | ---: |
+| [Highlands Gardens Park](#homes-and-streets-beyond-the-original-city) | 7,568 |
+| [Warm Springs and Racetrack](#east-along-warm-springs) | 4,417 |
+| [McCullough Vista Park](#past-college-drive) | 5,141 |
+| [Bicentennial and Anthem Highlands](#south-to-anthem-highlands) | 5,796 |
+
+Across the full expansion, the new survey passed the following checks.
 
 | Local check | Result |
 | --- | ---: |
