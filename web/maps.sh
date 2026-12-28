@@ -27,29 +27,36 @@ for map in "${maps[@]}" northcast; do
 done
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
-mkdir "$work/src"
-cp "$root"/src/*.blood "$work/src/"
-cp "$root/web/build/$builder.blood.in" "$work/src/survey.blood"
-sed '/^pub fn main(/,/^}/d' "$root/src/main.blood" > "$work/src/main.blood"
-sed -e '/linux: Link/d' "$root/package.blood" > "$work/package.blood"
-cd "$work"
-if [[ $builder == district ]]; then
+if [[ ${PUBLISHED_DISTRICT:-0} == 1 ]]; then
+    [[ $builder == district ]] || { echo 'PUBLISHED_DISTRICT requires DISTRICT=1' >&2; exit 1; }
+    cd "$work"
     python3 -I "$root/web/build/district.py"
-elif [[ -n ${PBF:-} ]]; then
-    cp -- "$PBF" nevada-latest.osm.pbf
 else
-    # The runner can lose the connection before the first HTTP reply.
-    # Retry only this public GET and still require the pinned digest.
-    curl -fLsS --retry 5 --retry-all-errors --retry-max-time 240 \
-        --connect-timeout 15 --max-time 240 -o nevada-latest.osm.pbf \
-        https://download.geofabrik.de/north-america/us/nevada-261226.osm.pbf
+    [[ ${PUBLISHED_DISTRICT:-0} == 0 ]] || { echo 'Invalid PUBLISHED_DISTRICT value' >&2; exit 1; }
+    mkdir "$work/src"
+    cp "$root"/src/*.blood "$work/src/"
+    cp "$root/web/build/$builder.blood.in" "$work/src/survey.blood"
+    sed '/^pub fn main(/,/^}/d' "$root/src/main.blood" > "$work/src/main.blood"
+    sed -e '/linux: Link/d' "$root/package.blood" > "$work/package.blood"
+    cd "$work"
+    if [[ $builder == district ]]; then
+        python3 -I "$root/web/build/district.py"
+    elif [[ -n ${PBF:-} ]]; then
+        cp -- "$PBF" nevada-latest.osm.pbf
+    else
+        # The runner can lose the connection before the first HTTP reply.
+        # Retry only this public GET and still require the pinned digest.
+        curl -fLsS --retry 5 --retry-all-errors --retry-max-time 240 \
+            --connect-timeout 15 --max-time 240 -o nevada-latest.osm.pbf \
+            https://download.geofabrik.de/north-america/us/nevada-261226.osm.pbf
+    fi
+    echo '9c3bddcb5d2fcbc0c648e59301325a34def8986118c1943c26db9afa77ee3c25  nevada-latest.osm.pbf' | sha256sum -c -
+    blood build projector.main --release -o survey
+    ./survey
+    # Check the complete survey, including the paired v2 western sheets.
+    # No local desktop map is used by this build.
+    sha256sum -c "$root/web/build/$builder.sha256"
 fi
-echo '9c3bddcb5d2fcbc0c648e59301325a34def8986118c1943c26db9afa77ee3c25  nevada-latest.osm.pbf' | sha256sum -c -
-blood build projector.main --release -o survey
-./survey
-# Check the complete survey, including the paired v2 western sheets.
-# No local desktop map is used by this build.
-sha256sum -c "$root/web/build/$builder.sha256"
 if [[ $builder == district ]]; then
     # Only the current district bake can supply this optional companion.
     # Pin the uncompressed bytes after all six mandatory maps have passed.
@@ -61,7 +68,9 @@ if [[ $builder == district ]]; then
     sed '/<!-- district-credit -->/c\          District outlines © <a href="https://github.com/microsoft/USBuildingFootprints" target="_blank" rel="noopener noreferrer">Microsoft</a> (ODbL 1.0), checked against USDA NAIP 2024.' "$site/index.html" > index.html
 fi
 for map in "${maps[@]}"; do
-    gzip -n -9 -c "$map.bin" > "$map.bin.gz"
+    if [[ ${PUBLISHED_DISTRICT:-0} != 1 ]]; then
+        gzip -n -9 -c "$map.bin" > "$map.bin.gz"
+    fi
     gzip -dc "$map.bin.gz" | cmp - "$map.bin"
 done
 for map in "${maps[@]}"; do mv -- "$map.bin.gz" "$site/"; done

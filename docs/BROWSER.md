@@ -106,6 +106,32 @@ Only this opt-in step retrieves the extra [Microsoft outlines and USDA NAIP expo
 
 The same district bake can also produce an optional `northcast.bin` for the STRAT and Fremont canopy. After all six maps pass verification, the packager checks the 5,716-byte file against its pinned SHA-256 and adds only `northcast.bin.gz`. A missing companion preserves the six-map release. A present but invalid one stops packaging. The ordinary survey omits it. The illustrated option is independent. The browser and the native preview generator apply the correction only to matching maps. If a browser cannot fetch it in time, the original North lighting stays in place.
 
+### Reuse the published district
+
+If a source service is unreachable, a release with an unchanged map can
+use the previous public edition. Enable both the district option and
+**Reuse the seven verified public district files** in the manual release.
+The equivalent map step on Linux, after building a fresh viewer, is
+
+```sh
+DISTRICT=1 PUBLISHED_DISTRICT=1 web/maps.sh "$site"
+```
+
+This checks each archive against its recorded byte count and SHA-256,
+then checks the decoded map against the six district hashes and the
+separate northern shadow companion. It reads only those seven public
+files. It never imports artwork, observations or browser state. A missing
+file, redirect, changed digest or local input stops the release before
+any transfer to the site directory. The viewer, timetable, optional
+regional layers and ASCII gallery still go through the usual build.
+
+Leave reuse off when updating the survey. Rebuild from sources, verify
+the new map and then refresh the archive sizes and digests in
+[`district.py`](../web/build/district.py) from the published edition.
+The default source build works independently of an earlier deployment.
+
+### Local district inputs
+
 For a fully offline map step, use `DISTRICT=1 DISTRICT_INPUTS=/absolute/input/directory web/maps.sh "$site"` with the same newly built viewer. The directory must contain `nevada-latest.osm.pbf`, `Nevada.geojson.zip` and the eight named PNGs under `naip/` from the [Linux recipe](NEVADAROOFS.md#optional-linux-district-bake). An absolute `PBF` can supply the same extract from another directory. Supplying only `PBF` in district mode stops the build to prevent unexpected network access.
 
 Help credits the additional building outlines © [Microsoft](https://github.com/microsoft/USBuildingFootprints), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/), checked against USDA NAIP imagery from May 2024. The imagery and the outline cache stay out of the viewer. The ordinary survey remains available through `web/maps.sh "$site"` with no district variables.
