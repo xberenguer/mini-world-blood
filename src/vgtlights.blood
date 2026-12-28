@@ -1,0 +1,106 @@
+namespace projector
+
+// Store the footprint once per west load. Positions are eighths of a
+// terrain sample so an odd camera offset moves a lamp by half a sample.
+@derive(Copy)
+struct VgtLamp {x:i32,y:i32,hue:u32,power:i32}
+
+const VGT_BLUE:u32=0x347bff
+const VGT_WHITE:u32=0xfff4d9
+const VGT_YELLOW:u32=0xffbd3e
+const VGT_GREEN:u32=0x43f694
+const VGT_RED:u32=0xff442c
+
+priv fn vgt_clear(id:i32,p:MapPin)->bool {
+    for i in 0i32..3 {
+        if i==id {continue}
+        let r=vgt_axis(i)
+        let q=rwy_local(r,p)
+        if q.x>= -10.0 && q.x<=r.feet+10.0 && std.f64.abs(q.y)<=46.0 {return false}
+    }
+    true
+}
+
+priv fn vgt_add(mut out:Vec<VgtLamp>,r:RwyAxis,s:f64,u:f64,hue:u32,power:i32) {
+    let p=rwy_pin(r,s,u)
+    if vgt_clear(r.id,p) {
+        out.push(VgtLamp{x:std.f64.round(4.0*p.x).to_i32(),y:std.f64.round(4.0*p.y).to_i32(),
+            hue:hue,power:power})
+    }
+}
+
+// A fixed view of the 7, 12R and 12L faces. The red row marks the
+// physical far end. The displaced landing threshold applies to the
+// reciprocal 30R, whose green face points away from this view.
+fn vgt_edges(mut out:Vec<VgtLamp>,r:RwyAxis) {
+    let intervals=(r.feet.to_i32()+199)/200
+    for j in 1i32..intervals {
+        let s=j.to_f64()*r.feet/intervals.to_f64()
+        let hue=if r.id!=0 && r.feet-s<=2000.0 {VGT_YELLOW} else {VGT_WHITE}
+        for side in [-42.5f64,42.5] {
+            vgt_add(mut out,r,s,side,hue,246)
+        }
+    }
+    for u in [-35.0f64, -23.0, -11.0,11.0,23.0,35.0] {
+        vgt_add(mut out,r, -3.0,u,VGT_GREEN,212)
+        vgt_add(mut out,r,r.feet+3.0,u,VGT_RED,212)
+    }
+}
+
+// Only a surveyed bake with all three axes sets fixture bits. Read the
+// small airport rectangle and ignore older maps, which keep their own
+// baked taxiway lights. Bound both memory and per-frame drawing cost.
+fn vgt_lights(tiles:[u8])->Vec<VgtLamp> {
+    let out=Vec.with_capacity<VgtLamp>(0)
+    if tiles.len()!=WEST_SUN_BYTES {return out}
+    for row in ( -1450-NORTH_TOP)/2..( -954-NORTH_TOP)/2 {
+        for col in ( -2975-WEST_LEFT)/2..( -2145-WEST_LEFT)/2 {
+            let mask=tiles[2*(row*WEST_SUN_W+col).to_u64()+1]
+            let lamps=(mask>>4)&mask
+            if lamps==0 {continue}
+            for bit in 0i32..4 {
+                if lamps&(1u8<<bit.to_u8())==0 {continue}
+                if out.len()>=2048 {return Vec.with_capacity<VgtLamp>(0)}
+                let x=WEST_LEFT+col*2+bit%2
+                let y=NORTH_TOP+row*2+bit/2
+                out.push(VgtLamp{x:8*x+2,y:8*y+2,hue:VGT_BLUE,power:119})
+            }
+        }
+    }
+    if out.len()<100 {return Vec.with_capacity<VgtLamp>(0)}
+    for i in 0i32..3 {vgt_edges(mut out,vgt_axis(i))}
+    out
+}
+
+fn vgt_gain(t:VegasTime,ms:i64)->i32 {
+    let dark=256-lamp_fade(t.sun_up+50000,120000)
+    if dark==0 {return 0}
+    dark*vgt_activation(t,ms)/256
+}
+
+fn vgt_ground(mut view:[u32],mut marks:[u64],pan:Pan,lamps:[VgtLamp],t:VegasTime,ms:i64) {
+    if lamps.len()==0 || pan.x>= -4280 || pan.y>= -1900 ||
+            pan.x<= -8520 || pan.y<= -4574 {return}
+    let gain=vgt_gain(t,ms)
+    if gain==0 {return}
+    for lamp in lamps {
+        let x8=lamp.x-4*pan.x-2
+        let y8=lamp.y-4*pan.y-2
+        if x8< -20 || y8< -20 || x8>=8*1280+20 || y8>=8*832+20 {continue}
+        let x=(x8+24)/8-3
+        let y=(y8+24)/8-3
+        let power=lamp.power*gain/256
+        let rr=if lamp.hue==VGT_BLUE {252i32} else {384}
+        for j in std.num.max(0,y-2)..std.num.min(832,y+4) {
+            let dy=8*j-y8
+            for i in std.num.max(0,x-2)..std.num.min(1280,x+4) {
+                let dx=8*i-x8
+                let d=dx*dx+dy*dy
+                if d>=rr {continue}
+                let k=(j*1280+i).to_u64()
+                view[k]=plus_light(view[k],lamp.hue,power*(rr-d)/(rr+6*d))
+            }
+        }
+        region_mark(mut marks,x,y,3)
+    }
+}
