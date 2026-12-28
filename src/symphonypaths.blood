@@ -1,0 +1,117 @@
+namespace projector
+
+@derive(Copy)
+struct SymphonyStep {
+    u:f64,v:f64,du:f64,dv:f64,start:i32,end:i32
+}
+struct SymphonyPath {legs:Vec<SymphonyStep>,pace:f64,time:i32=0}
+struct SymphonyRoutes {
+    walks:[SymphonyPath;6],platform:[SymphonyPath;2],ride:SymphonyPath,links:[SymphonyPath;2]
+}
+
+// Consecutive local u,v pairs in decimetres. Route distances and the
+// travel times are calculated once when the registered survey loads.
+priv fn symphony_route(points:[i32],pace:f64)->SymphonyPath {
+    let path=SymphonyPath{legs:Vec.with_capacity<SymphonyStep>(points.len()/2),pace:pace}
+    for i in 1u64..points.len()/2 {
+        let u=points[2*i-2].to_f64()/10.0
+        let v=points[2*i-1].to_f64()/10.0
+        let du=points[2*i].to_f64()/10.0-u
+        let dv=points[2*i+1].to_f64()/10.0-v
+        let length=std.f64.sqrt(du*du+dv*dv)
+        let span=std.f64.round(length*pace).to_i32()
+        if span<=0 {continue}
+        path.legs.push(SymphonyStep{u:u,v:v,du:du/length,dv:dv/length,
+            start:path.time,end:path.time+span})
+        path.time+=span
+    }
+    path
+}
+
+@derive(Copy)
+struct SymphonyPoint {u:f64=0.0,v:f64=0.0,du:f64=0.0,dv:f64=1.0}
+
+// Round the intersection of two straight legs with a short quadratic.
+// Tangents stay continuous so a cart's lights or the second guest in
+// a pair cannot jump sideways at a corner. Never borrow more than
+// half of either leg, even on the short curb connections.
+priv fn symphony_corner(a:SymphonyStep,b:SymphonyStep,pace:f64,time:i32)->Option<SymphonyPoint> {
+    let half=std.num.min(770,std.num.min(a.end-a.start,b.end-b.start)/2)
+    if half<=0 || std.i32.abs(time-b.start)>half {return .None}
+    let f=(half+time-b.start).to_f64()/(2.0*half.to_f64())
+    let back=(1.0-f)*(1.0-f)*half.to_f64()/pace
+    let next=f*f*half.to_f64()/pace
+    let du=(1.0-f)*a.du+f*b.du
+    let dv=(1.0-f)*a.dv+f*b.dv
+    let norm=std.f64.sqrt(du*du+dv*dv)
+    if norm<0.001 {return .None}
+    .Some(SymphonyPoint{u:b.u-back*a.du+next*b.du,v:b.v-back*a.dv+next*b.dv,du:du/norm,dv:dv/norm})
+}
+
+fn symphony_position(path:SymphonyPath,age:i32)->SymphonyPoint {
+    let t=std.num.clamp(age,0,path.time)
+    for i in 0u64..path.legs.len() {
+        let s=path.legs[i]
+        if t>s.end {continue}
+        if i>0 && t-s.start<=770 {
+            if symphony_corner(path.legs[i-1],s,path.pace,t) is .Some(q) {return q}
+        }
+        if i+1<path.legs.len() && s.end-t<=770 {
+            if symphony_corner(s,path.legs[i+1],path.pace,t) is .Some(q) {return q}
+        }
+        let d=(t-s.start).to_f64()/path.pace
+        return SymphonyPoint{u:s.u+d*s.du,v:s.v+d*s.dv,du:s.du,dv:s.dv}
+    }
+    SymphonyPoint{}
+}
+
+fn symphony_paths()->SymphonyRoutes {
+    // From the north end of Promenade Garage, 1219476842 and
+    // 1472871143 lead to crosswalk 1219476843 and sidewalk 1433849876.
+    let west=symphony_route([-1085i32,-148,-1022,-141,-1023,-48,-1025,521,-1025,653,
+        -1012,702,-967,700,-902,701,-817,702,-505,696,-173,699,-173,666],820.0)
+    // At the other end the venue recommends the crossing in front
+    // of Vic's, 1410327591. Follow 1410327587 by the museum garage.
+    // The short connections inside the plaza are estimates.
+    let vic=symphony_route([-1088i32,-850,-1009,-850,-993,-929,-958,-928,-911,-926,
+        -850,-924,-820,-922,-793,-912,-819,-861,-825,-825,-827,-464,-834,90,
+        -824,139,-558,138,-377,144,-370,290,-370,638,-351,698,-173,699,-173,666],820.0)
+    let museum=symphony_route([-800i32,-390,-827,-390,-834,90,-824,139,-558,138,
+        -377,144,-370,290,-370,638,-351,698,-173,699,-173,666],820.0)
+    // North-side ride share. Walk via 1435023396, 1435069887 and
+    // the zebra crossing at 1435069888 to the eastern entrance.
+    let park=symphony_route([-50i32,1307,-45,1272,326,1265,368,1038,353,891,
+        312,817,307,769,304,736,300,703,177,702,177,666],820.0)
+    let club=symphony_route([-1085i32,-148,-1022,-141,-1023,-48,-1025,521,-1025,653,
+        -1012,702,-967,700,-902,701,-817,702,-680,699,-630,668],820.0)
+    // Northbound Downtown Loop platform 13113989175 to the theatre
+    // sidewalk, and the short connection from the northeast drop.
+    let bus=symphony_route([-844i32,321,-822,501,-817,702,-505,696,-173,699,-173,666],820.0)
+    let curb=symphony_route([438i32,581,354,581,354,692,300,703,177,702,177,666],820.0)
+    let pickup=symphony_route([368i32,715,354,692,300,703,177,702,177,666],820.0)
+    // City Parkway Garage via 1435070667, crossing 1435069890,
+    // 1435024859, the crosswalk on City Parkway and the park diagonal.
+    let city=symphony_route([674i32,105,569,106,563,326,566,597,585,724,
+        583,768,582,802,578,873,587,896,623,992,643,1057,643,1094,611,1193,
+        588,1271,492,1272,388,1270,326,1265,368,1038,353,891,312,817,307,769,
+        304,736,300,703,177,702,177,666],820.0)
+    // Both Boman Pavilion audiences use the same entrance. A second
+    // walking stream comes from the museum garage on Promenade Place.
+    let studio=symphony_route([-800i32,-390,-827,-390,-834,90,-824,139,-822,501,
+        -817,702,-680,699,-630,668],820.0)
+    let pavilion=symphony_route([-844i32,321,-822,501,-817,702,-680,699,-630,668],820.0)
+    SymphonyRoutes{walks:[west,vic,museum,city,club,studio],platform:[bus,pavilion],
+        ride:park,links:[curb,pickup]}
+}
+
+// A possible garage cart approach on aisles 1074242267 and 1074242264,
+// then west on 808269304 to the northeast drop and South City Parkway.
+// After a show take the eastbound approach back to the garage. Leave
+// the crosswalks at the front of the building clear of turning vehicles.
+fn symphony_carts()->[SymphonyPath;2] {
+    let arrival=symphony_route([916i32,158,916,208,918,287,928,601,930,723,916,756,
+        878,775,598,780,574,780,523,780,490,765,468,740,453,710,444,652,445,581],365.0)
+    let exit=symphony_route([368i32,739,400,739,492,740,583,747,854,741,891,724,
+        899,705,900,610,896,290,895,165],365.0)
+    [arrival,exit]
+}

@@ -1,0 +1,111 @@
+namespace projector
+
+test "Symphony paths end at the right entrances and turn continuously" {
+    let routes=symphony_paths()
+    let times=[145978i32,216116,145326,187810,106519,107911]
+    let doors=[-17.3f64,-17.3,-17.3,17.7,-63.0,-63.0]
+    for i in 0u64..routes.walks.len() {
+        let walk=routes.walks[i]
+        assert walk.time==times[i]
+        let end=symphony_position(walk,walk.time)
+        assert std.f64.abs(end.u-doors[i])<0.001
+        assert std.f64.abs(end.v-(if i>=4 {66.8} else {66.6}))<0.001
+        for back in [true,false] {
+            let stream=symphony_stream(walk,i.to_i32(),back,-1103501)
+            let seen=0u64
+            for j in 0i32..stream.count {
+                let slot=(j*stream.spread)%stream.count
+                let bit=1u64<<slot.to_u64()
+                assert (seen&bit)==0
+                seen=seen|bit
+            }
+        }
+    }
+    assert routes.platform[0].time==86877 && routes.platform[1].time==47418
+    assert routes.links[0].time==33547 && routes.links[1].time==19765
+    assert routes.ride.time==93748
+    let carts=symphony_carts()
+    for path in routes.walks {check_symphony_corners(path)}
+    for path in routes.platform {check_symphony_corners(path)}
+    for path in routes.links {check_symphony_corners(path)}
+    for path in carts {check_symphony_corners(path)}
+    check_symphony_corners(routes.ride)
+}
+
+priv fn check_symphony_corners(path:SymphonyPath) {
+    for leg in path.legs {
+        for t in [leg.start-770,leg.start,leg.start+770,leg.end] {
+            let a=symphony_position(path,t-1)
+            let b=symphony_position(path,t+1)
+            assert std.f64.abs(a.u-b.u)<0.008 && std.f64.abs(a.v-b.v)<0.008
+            assert std.f64.abs(a.du-b.du)<0.012 && std.f64.abs(a.dv-b.dv)<0.012
+            assert std.f64.abs(a.du*a.du+a.dv*a.dv-1.0)<0.00001
+        }
+    }
+}
+
+test "Symphony garage parties clear both cart routes throughout their joint cycle" {
+    let carts=symphony_carts()
+    let routes=symphony_paths()
+    let walk=routes.walks[3]
+    assert carts[0].time==44946 && carts[1].time==39701
+    assert walk.legs[4].end==63022
+    for back in [true,false] {
+        let path=carts[if back {1u64} else {0}]
+        let parked=symphony_cart(path,0,back)
+        let leave=symphony_cart(path,12000,back)
+        assert parked.alpha==256 && parked.brake==256
+        assert parked.at.u==leave.at.u && parked.at.v==leave.at.v
+        // Three 132 s cart cycles and two 198 s walking cycles.
+        for i in 0i64..3960 {
+            let phase=i*100
+            let age=symphony_tick(phase,132000)-59000
+            let vehicle=symphony_cart(path,age,back)
+            if vehicle.alpha==0 {continue}
+            let stream=symphony_stream(walk,3,back,phase)
+            assert stream.period==198000 && stream.count==6
+            for j in 0i32..stream.count {
+                let t=symphony_walker_time(stream,j)
+                if t<0 || t>walk.time {continue}
+                let q=symphony_position(walk,t)
+                for offset in [0.0f64,1.35] {
+                    let du=q.u+offset*q.dv-vehicle.at.u
+                    let dv=q.v-offset*q.du-vehicle.at.v
+                    assert du*du+dv*dv>25.0
+                }
+            }
+        }
+    }
+    assert symphony_tick(-1,108000)==107999
+    assert symphony_tick(-270000,108000)==54000
+    assert symphony_car(-9000).alpha==0 && symphony_car(29000).alpha==0
+    let drop=symphony_car(0)
+    assert drop.at.u== -5.0 && drop.at.v==133.5 && drop.brake==256
+    assert symphony_car(17500).at.u==drop.at.u && symphony_car(17500).brake==256
+    let u=20.0f64
+    for i in -90i32..291 {
+        let car=symphony_car(i*100)
+        assert car.at.u<=u && u-car.at.u<=0.4
+        assert car.at.u-2.2> -82.1 && car.at.u+2.2<31.8
+        u=car.at.u
+    }
+}
+
+test "Symphony Loop riders wait for the right door and use their own theater" {
+    let .Some(g)=symphony_model(0x43d2184fc3d272fcu64) else {assert false;return}
+    let first=symphony_wait(g,-120877,2)
+    let second=symphony_wait(g,-71418,3)
+    assert std.f64.abs(first.u+17.3)<0.001 && std.f64.abs(second.u+63.0)<0.001
+    let door=symphony_stop(9100)
+    for j in 0i32..4 {
+        let pending=symphony_wait(g,0,j)
+        let start=8100+j*2000
+        let next=symphony_wait(g,start,j)
+        assert pending.u==next.u && pending.v==next.v
+        assert std.f64.abs(pending.u+84.4)<0.001
+        let waiting=symphony_wait(g,start+4200,j)
+        assert symphony_stop(start).doors==256 && symphony_stop(start+4200).doors==256
+        assert std.f64.abs(waiting.u-door.at.u-1.1)<0.2
+        assert std.f64.abs(waiting.v-door.at.v-1.7)<0.001
+    }
+}
