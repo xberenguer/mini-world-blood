@@ -2,13 +2,15 @@
 
 An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas keeps local time, down to the queues at traffic lights and the last fountain show at midnight.
 
-[Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
+**[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
 
-<a href="docs/gallery/vegas.webp"><img src="docs/gallery/strip.webp" alt="Central Las Vegas on the public survey at night" width="100%"></a>
+<a href="https://xberenguer.github.io/mini-world-blood/"><img src="docs/gallery/strip.webp" alt="Central Las Vegas on the public survey at night" width="100%"></a>
 
 [Open the wide view](docs/gallery/vegas.webp) · Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)
 
-These clips show the Blood renderer running offline on OpenStreetMap terrain. Some sequences are sped up. The desktop version uses [Mini World](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira for the central Strip, with map data © Google. That artwork is downloaded separately. This is an independent project.
+Click or drag to move. Tap a time arrow for one minute, hold to speed up, or pick a time on the clock. **Now** takes you back to Vegas time. Try **Destinations → City tour** to explore hands-free.
+
+The [browser view](docs/BROWSER.md) runs the Blood simulation on a public map. It uses the current clock and simulated traffic. The desktop can also use live observations and [Mini World](https://themini.world/wallpapers/#las_vegas) artwork by Marcelo Eduardo Oliveira, with map data © Google. To see your own desktop artwork in the browser, open **?** and choose your local files. This is an independent project.
 
 ## On the Strip
 

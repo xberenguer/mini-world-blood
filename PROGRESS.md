@@ -2,6 +2,12 @@
 
 ## 27 December 2026
 
+### Browser launch
+
+[Explore the city](https://xberenguer.github.io/mini-world-blood/) in a regular browser. The [release notes](docs/BROWSER.md) explain how to reproduce the public map, load personal artwork locally and verify a release. GitHub Pages built the Blood renderer and map from pinned public inputs on Linux x86-64. The published app passed a Chrome walkthrough from the Strip to Downtown and Sunset Park, with time shifts, touch movement and a clean restart.
+
+Next, compare the locally supplied Strip and bus timetable with the desktop at fixed times. Check night water and shoreline lighting across the public view, then record frame intervals while the map moves.
+
 ### I-15 coaches, motorhomes and flatbeds
 
 A few of the existing long vehicles on I-15 now carry charter passengers, camping equipment or flatbed loads. Coaches have a continuous roof, dark glass, paired air conditioners and soft cabin light after dusk. Motorhomes have a short cab, roof vent and offset solar panel. Flatbeds can run empty, carry strapped lumber or take a covered load. The details are easier to see in daylight. At night, head and tail lamps remain the strongest cues.
