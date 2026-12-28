@@ -2,6 +2,12 @@
 
 ## Echo Trail Park
 
+A small crowd gathers on the oval lawn beside the sandy expanse of Echo Trail Park.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1775327413200,-2512,4419"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/echo-trail.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/echo-trail.gif?v=vegas1" alt="Visitors gather near the green oval and play area at Echo Trail Park." width="675"></picture></a>
+
+[Visit the Day of Play](https://xberenguer.github.io/mini-world-blood/#view=1775327413200,-2512,4419) · April 4, 2026 at 11:30 a.m.
+
 Clark County [lists the park at 5655 Buffalo Drive](https://parkslocator.clarkcountynv.gov/Search/ParkDetail?parkId=119).
 The [county expansion announcement](https://www.clarkcountynv.gov/news/090226-echo-trail-community-center)
 describes a tennis and pickleball court, play area, splash pad and walking
@@ -73,6 +79,12 @@ held views, weather and clock handoffs. The prepared survey also passed
 the 80-frame ASCII check.
 
 ## Paul Meyer Park
+
+Below the ballfield, a tiny ball crosses the blue court and comes back.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1797115504500,-3168,3222"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/meyer.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/meyer.gif?v=vegas1" alt="Two players trade shots on the blue courts at Paul Meyer Park." width="680"></picture></a>
+
+[Follow the rally](https://xberenguer.github.io/mini-world-blood/#view=1797115504500,-3168,3222) · December 12, 2026 at 2:45 p.m.
 
 Clark County lists [Paul Meyer Park](https://parkslocator.clarkcountynv.gov/Search/ParkDetail?parkId=71)
 and the [Helen Meyer Community Center](https://www.clarkcountynv.gov/government/departments/parks___recreation/facilities/helen-meyer).

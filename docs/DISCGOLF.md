@@ -1,5 +1,11 @@
 # First drive at Sunset Park
 
+A pink disc bends away from the long tee and skips across the grass.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1774713605300,6072,365"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/long-drive.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/long-drive.gif?v=75324cd" alt="A pink disc crosses the green fairway from the upper right toward the basket at lower left." width="650"></picture></a>
+
+[Replay the opening drive](https://xberenguer.github.io/mini-world-blood/#view=1774713605300,6072,365) · The long tee at the March 28 Spring Fling.
+
 Use pan `6072 365` with the Valley map. The whole-cell crop
 `195 104 34 17` frames the lawn between the pickleball courts and
 their western parking lot. Follow a pink disc from upper right to

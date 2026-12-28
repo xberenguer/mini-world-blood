@@ -1,5 +1,11 @@
 # The Llama Lot on East Fremont
 
+A fan of violet light sweeps the lot above a line of amber lamps.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798430560000,-1540,-3212"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/llama-lot.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/llama-lot.gif?v=vegas1" alt="Stage lights change color over the crowd between Fremont Street and Ogden Avenue." width="660"></picture></a>
+
+[Open the evening set](https://xberenguer.github.io/mini-world-blood/#view=1798430560000,-1540,-3212) · December 27, 2026 just after 8 p.m. The stage is silent.
+
 Choose Downtown and Fremont Street. The lot is to the right of the canopy, between Fremont Street and Ogden Avenue. In a fixed view at `north_pan(-1540,-3212)` the main stage sits near pixel (1888,637). Look for warm vendor lamps along the lower edge, a changing fan of light from the upper edge and queues on three nearby streets. The scene is silent.
 
 ## When to look

@@ -1,5 +1,11 @@
 # Two nights at the Magical Forest
 
+A pale headlamp threads through the holiday trees with two colored carriages behind it.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798427054000,-4860,540"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/oakey.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/oakey.gif?v=75324cd" alt="A miniature train winds through the lit grove at Opportunity Village." width="680"></picture></a>
+
+[Ride through the Magical Forest](https://xberenguer.github.io/mini-world-blood/#view=1798427054000,-4860,540) · December 27, 2026 shortly after 7 p.m.
+
 Pan to `-4860 540` on the matching West survey. Look just above West
 Oakey Boulevard for a patch of holiday lights. On the left, an ivory
 headlamp pulls two colored carriages through the grove. The diagonal

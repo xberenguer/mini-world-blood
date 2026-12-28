@@ -1,5 +1,11 @@
 # The little train to Boomtown
 
+A red engine leads three turquoise coaches around the bend toward Boomtown.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798401765000,-3760,-1592"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/boomtown.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/boomtown.gif?v=vegas1" alt="The train curves between two stations at Springs Preserve and returns with the engine in front." width="740"></picture></a>
+
+[Find the upper bend](https://xberenguer.github.io/mini-world-blood/#view=1798401765000,-3760,-1592) · The clip condenses both legs of the trip into eight seconds.
+
 On a [prepared west map](WEST.md), stop at Springs Preserve. On macOS
 choose **LV > West valley > Springs Preserve**. Look just above and left
 of the centre of the view. A red engine pulls three turquoise coaches

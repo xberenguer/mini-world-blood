@@ -1,5 +1,11 @@
 # A game of chase in Spring Valley
 
+Red takes the wide turn. Cyan follows, then both dogs circle back to the handler.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798408800000,-3940,3011"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/dogrun.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/dogrun.gif?v=vegas1" alt="Two small dogs in red and cyan chase each other around a person in violet." width="658"></picture></a>
+
+[Watch the chase](https://xberenguer.github.io/mini-world-blood/#view=1798408800000,-3940,3011) · A cool December afternoon in Spring Valley.
+
 With the [western survey](WEST.md) loaded, use camera **-3940 3011**.
 At 2 p.m. on Sunday, December 27, 2026, look in the sandy clearing
 between the dark trees. Find the violet jacket just left of centre.

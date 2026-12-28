@@ -1,5 +1,11 @@
 # The Mantis at Downtown Container Park
 
+One antenna flares, then the other. The pavement catches the glow.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798425000200,-1088,-3276"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/mantis.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/mantis.gif?v=vegas1" alt="Twin orange plumes rise over the Mantis at the Container Park entrance." width="650"></picture></a>
+
+[Replay both bursts](https://xberenguer.github.io/mini-world-blood/#view=1798425000200,-1088,-3276) · Give the sculpture four seconds after opening the scene.
+
 Follow [East Fremont's walkers](NORTHWALK.md) toward 7th Street.
 At display pan `-1088 -3276`, watch the small green lights near the
 middle of the view. Try Sunday, December 27, 2026 at 6:30 p.m.

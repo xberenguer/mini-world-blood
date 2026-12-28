@@ -1,5 +1,11 @@
 # Four kart tracks on Rainbow
 
+Pick a color and follow it through the hairpin onto the straight.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798425065000,-7068,-626"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/karts.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/karts.gif?v=75324cd" alt="Bright karts weave through the bends on the lit tracks beside Rainbow Boulevard." width="640"></picture></a>
+
+[Follow the karts](https://xberenguer.github.io/mini-world-blood/#view=1798425065000,-7068,-626) · An evening heat on December 27, 2026.
+
 Use camera **-7068 -626** on the [western survey](WEST.md). Try
 Sunday, December 27, 2026 at 6:31 p.m. Las Vegas time. The winding
 course on the left has the red kart. The road course sits above and
