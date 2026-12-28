@@ -2,6 +2,12 @@
 
 ## 27 December 2026
 
+### Browser travel beyond Downtown
+
+The [browser](docs/BROWSER.md#reaching-the-west-valley) now streams North Las Vegas Airport, Springs Preserve and Lake Sahara on demand. The public staging build passed all three destinations, a manual crossing and return, camera cancellation, clock controls, seven solar failure cases and five rejected west transfers. With matching private inputs, all 58 frames matched the native renderer. The [Pages file list](https://github.com/xberenguer/mini-world-blood/pull/77) accepts both previous releases and the extra public survey.
+
+Next, check memory use on a physical mobile device and measure map transition timing independently of network speed. A phone-sized desktop browser only checks layout and input.
+
 ### West valley, camera handoff and browser checks
 
 The optional [western map](docs/WEST.md) adds 13,074,432 ground samples. Six guarded tests exercised coverage, camera bounds, manual destination selection, the final half sample of the left wing and checkpoint compatibility. The first complete Mac and Linux ARM64 renders matched all nine fixed frames and the new map file. Each platform passed 120 independent crop checks and 144 cold redraws.

@@ -8,7 +8,8 @@ const destinations = [
   [14, 'The STRAT', 2], [22, 'Fontainebleau', 2], [15, 'Fremont Street', 2],
   [12, 'Harry Reid Airport', 1], [25, 'Allegiant Stadium', 3], [24, 'UNLV', 2],
   [16, 'Town Square', 3], [17, 'Sunset Park', 3], [18, 'Silverton', 3],
-  [19, 'South Point', 3], [23, 'Cactus Garden', 3]
+  [19, 'South Point', 3], [23, 'Cactus Garden', 3],
+  [26, 'North Las Vegas Airport', 4], [27, 'Springs Preserve', 4], [28, 'Lake Sahara', 4]
 ];
 for (const [code, name] of destinations) place.add(new Option(name, code));
 const format = new Intl.DateTimeFormat('en-US', {
@@ -21,7 +22,7 @@ const localTime = new Intl.DateTimeFormat('en-GB', {
 const controls = document.querySelectorAll('.controls :is(button, select, input)');
 const enable = on => controls.forEach(el => { el.disabled = !on; });
 enable(false);
-let layer = 0, frames = 0, pointer, deferred, fallback, lastMinute, errorTimer;
+let requested = 1, layer = 0, frames = 0, pointer, deferred, fallback, lastMinute, errorTimer;
 const worker = new Worker(new URL('./worker.js', import.meta.url));
 const tell = data => worker.postMessage(data);
 
@@ -49,6 +50,14 @@ function cancelPending() {
   if (layer) loading.hidden = true;
 }
 
+// Ask only once while travelling along an edge. Failed transfers stay
+// paused until a destination is explicitly selected again.
+function explore(count, retry = false) {
+  if (count <= layer || (!retry && count <= requested)) return;
+  requested = count;
+  tell({ type: 'layers', count });
+}
+
 function navigate(code, required = 1) {
   cancelPending();
   if (layer >= required) send(5, code);
@@ -57,7 +66,7 @@ function navigate(code, required = 1) {
     loading.hidden = false;
     byId('message').textContent = 'Loading more of Las Vegas…';
     byId('progress').removeAttribute('value');
-    tell({ type: 'layers', count: required });
+    explore(required, true);
   }
 }
 
@@ -69,11 +78,12 @@ function present(data) {
   if (!layer) {
     enable(true);
     loading.hidden = true;
-    if (!navigator.connection?.saveData) tell({ type: 'layers', count: 2 });
+    if (!navigator.connection?.saveData) explore(2);
   }
   layer = data.layer;
   if (deferred && layer >= deferred.required) navigate(deferred.code);
-  if (layer < 3 && (data.y >= 1200 || data.x >= 3900)) tell({ type: 'layers', count: 3 });
+  if (data.y >= 1200 || data.x >= 3900) explore(3);
+  if (data.place === 104 && data.x <= -1450) explore(4);
   const minute = Math.floor(data.now / 60000);
   if (minute !== lastMinute) {
     clock.dateTime = new Date(data.now).toISOString();
@@ -122,7 +132,7 @@ function present(data) {
 worker.onmessage = ({ data }) => {
   if (data.type === 'frame') present(data);
   if (data.type === 'progress' && (!layer || deferred)) {
-    const names = ['', 'the Strip', 'Downtown', 'the valley'];
+    const names = ['', 'the Strip', 'Downtown', 'the valley', 'the west valley'];
     byId('message').textContent = 'Loading ' + names[data.index] + '…';
     byId('progress').value = data.progress / 100;
   }
@@ -156,7 +166,7 @@ city.addEventListener('pointerdown', e => {
   const x = Math.min(2559, Math.max(0, Math.floor((e.clientX - left) * 2560 / width)));
   const y = Math.min(1663, Math.max(0, Math.floor((e.clientY - top) * 1664 / height)));
   pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: 2560 / r.width, sy: 1664 / r.height };
-  if (layer < 2) tell({ type: 'layers', count: 2 });
+  if (layer < 2) explore(2);
   send(1, x, y, e.timeStamp);
 });
 
