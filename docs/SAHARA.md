@@ -4,7 +4,7 @@
 
 ## What moves
 
-One [simulated electric launch](../src/saharaboats.blood) at most visits the main channel. Its 4.8 m hull first appears about 19 m off the mapped [slipway](https://www.openstreetmap.org/way/1312131907) and returns to the same water. A 1.39 km circuit takes 19 min 45 s to 23 min 50 s. Speed eases near the slipway and stays below 1.5 m/s. A faint wake follows the stern through bends. Red port, green starboard and all-round white lights come on as the sun sets. The route, hull, speed and timings are estimates. There are no real boat tracks or dock assignments.
+One [simulated electric launch](../src/saharaboats.blood) at most visits the main channel. Its 4.8 m hull first appears about 20 m off the mapped [slipway](https://www.openstreetmap.org/way/1312131907) and returns to the same water. A 1.39 km circuit takes 19 min 45 s to 23 min 50 s. Speed eases near the slipway and stays below 1.5 m/s. A faint wake follows the stern through bends. Red port, green starboard and all-round white lights come on as the sun sets. The route, hull, speed and timings are estimates. There are no real boat tracks or dock assignments.
 
 The local date selects occasional morning, midday, sunset and evening outings. Weekends are busier, winter is quieter and summer midday trips are rare. The simulation stays clear from 10 p.m. to 8 a.m. and suppresses activity in rain, thunderstorms and strong winds. The same clock instant recovers the same trip after a restart or rewind with matching weather.
 
@@ -19,4 +19,4 @@ Run `blood test --release --guard -k 'Lake Sahara'` for [calendar, motion, weath
 | December 27, 2026, 12:06 p.m. | 1798401960000 | Daytime hull and wake |
 | January 30, 2027, 5:58 p.m. | 1801360680000 | Running lights |
 
-A local west survey check sampled both full outings once a second on four camera alignments. All 10,792 visible frames kept the centre glyph on water. Both examples passed ASCII projection and restored their original pixels when cleared. On the next survey, verify the four patches and repeat this sweep before accepting a changed palette or shoreline.
+A local west survey check sampled both full outings once a second on four camera alignments. All 10,792 frames kept the centre glyph on water. Sampling the course at 1 cm intervals and checking each new centre pixel across all 140 camera and glyph alignments gave 152,040 successful checks. Both examples changed three printable glyphs and restored their original pixels when cleared. On the next survey, verify the four patches and repeat this sweep before accepting a changed palette or shoreline.
