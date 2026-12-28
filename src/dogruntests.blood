@@ -1,0 +1,117 @@
+namespace projector
+
+priv fn dog_at(ms:i64)->DogVisit {
+    dog_visit(vegas_date(ms),DistrictClock{now:ms,phase:ms})
+}
+
+test "Spring Valley dogs use the county gates through both clock changes and a new year" {
+    for open in [1798380000000i64,1772974800000,1793541600000,1784379600000] {
+        let close=open+17*3600000
+        assert dog_at(open-1).open==0 && dog_at(open).open==1
+        assert dog_at(open).lead==0 && dog_at(close-1).lead==0
+        assert dog_at(close-1).open==1 && dog_at(close).open==0
+        assert dog_at(close+1)==DogVisit{}
+    }
+    for ms in [1798790399999i64,1798790400000,1798790400001] {
+        assert dog_at(ms)==DogVisit{}
+    }
+    let leap=dog_at(1709224200000)
+    assert leap.open==1 && leap.heat>440 && leap.heat<710
+    assert !dog_registered([]) && !dog_registered([1u8,2,3])
+    assert !dog_visible(Pan{}) && !dog_visible(west_pan(0,0))
+}
+
+test "Spring Valley dogs run in winter sun and sit out the summer heat and storms" {
+    let then=1798408807400i64
+    let pair=dog_at(then)
+    assert pair.open==1 && pair.lead==256 && pair.pal==256
+    let dawn=dog_at(1784383200000)
+    let hot=dog_at(1784412000000)
+    let late=dog_at(1784430000000)
+    assert dawn.heat<840 && dawn.lead==256 && dawn.pal==256
+    assert hot.open==1 && hot.heat>=1030 && hot.lead==0 && hot.pal==0
+    assert late.open==1 && late.heat>=930 && late.lead==0 && late.pal==0
+    let solo=dog_at(1784435400000)
+    assert solo.heat<930 && solo.lead==256 && solo.pal==0
+    assert dog_at(1798409160000).lead==0
+    assert dog_at(1798142400000).lead==0 && dog_at(1798228800000).pal==256
+    assert dog_at(1798495200000).lead==0
+    let t=vegas_date(then)
+    for sky in [Conditions{rain:true},Conditions{storm:true}] {
+        let v=dog_visit(t,DistrictClock{now:then,phase:then,sky:sky})
+        assert v.open==1 && v.lead==0 && v.pal==0
+    }
+    assert dog_at(then)==pair
+}
+
+test "Spring Valley dogs wait, give chase inside the mapped fence and come back" {
+    let first=dog_pose(0,false)
+    assert dog_pose(1800,false).bow>0.9
+    assert dog_pose(3000,true).e==dog_pose(0,true).e && dog_pose(3000,false).e>first.e
+    assert dog_pose(7700,false).e>13.9 && std.f64.abs(dog_pose(15000,false).e-first.e)<0.0001
+    assert dog_pose( -22300,false).e==dog_pose(7700,false).e
+    let last=first
+    for i in 0i64..=3000 {
+        let a=dog_pose(i*10,false)
+        let b=dog_pose(i*10,true)
+        // Surveyed rectangle within the outer fence. Leave room for
+        // the tail, shadow and subcell exposure test on every side.
+        for q in [a,b] {
+            assert q.e>= -16.0 && q.e<=16.0 && q.n>= -18.0 && q.n<=4.0
+        }
+        let e=a.e-b.e
+        let n=a.n-b.n
+        assert e*e+n*n>4.0
+        let dx=a.e-last.e
+        let dy=a.n-last.n
+        assert dx*dx+dy*dy<0.15*0.15
+        last=a
+    }
+}
+
+test "Spring Valley dogs mark clipped, moving and held ASCII cells and blend a released clock" {
+    let pix=Vec.filled(2560*1664,0x20321bu32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let mask=Vec.filled(WEST_SUN_BYTES,0u8)
+    let ref=Vec.filled(40*30,0x20321bu32)
+    let at=1798408807400i64
+    let t=vegas_date(at)
+    for i in 0i32..13 {
+        if i==1 {for value in mut mask {value=255}}
+        let p=match i {
+            8=>west_pan( -2660,3011),9=>west_pan( -5220,3011),
+            10=>west_pan( -3940,3845),11=>west_pan( -3940,2181),
+            _=>west_pan( -3940+i%2,3011+(i/2)%2)
+        }
+        let phase=if i>=5 && i<=7 {at-6400} else {at}
+        let join=if i==5 || i==7 {MotionJoin{outgoing:at,weight:if i==5 {256} else {128}}}
+            else {MotionJoin{}}
+        let tiles=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        dog_draw(mut pix,mut keys,mut tiles,p,mask,t,DistrictClock{now:at,phase:phase},join,dog_at(at))
+        let count=0i32
+        let changed=0i32
+        for j in 0u64..ref.len() {
+            let x= -2680+(j%40).to_i32()-p.x
+            let y=3830+(j/40).to_i32()-p.y
+            if x<0 || y<0 || x>=2560 || y>=1664 {continue}
+            let k=(2560*y+x).to_u64()
+            if i==1 {ref[j]=pix[k]}
+            if pix[k]!=ref[j] {changed+=1}
+            if pix[k]==0x20321b {continue}
+            count+=1
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(512*row+col).to_u64()]==0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            if i!=12 {pix[k]=0x20321b}
+        }
+        if i==0 {assert count==0 && tiles==0}
+        else if i>=8 && i<=11 {assert count>0} else {assert count>28}
+        if i==6 || i==7 {assert changed>20} else {assert changed==0}
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+}
