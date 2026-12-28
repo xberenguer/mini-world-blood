@@ -1,12 +1,20 @@
 # Sun and building shadows
 
+[Compare winter and summer](WATCH.md#follow-the-sun) · [Open the map](https://xberenguer.github.io/mini-world-blood/) · [Seasonal plants](GARDENS.md)
+
+| Allegiant Stadium | Ethel Pearson Park |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/sun-stadium.gif?v=c892542"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/sun-stadium.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sun-stadium.gif?v=c892542" alt="Stadium shade crosses the surrounding pavement" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/sun-grove.gif?v=c892542"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/sun-grove.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sun-grove.gif?v=c892542" alt="Tree shadows stretch on both sides of solar noon" width="100%"></picture></a> |
+
+[Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira · Map data © Google and [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)
+
 The survey supports an optional fourth file. In a fresh working directory, put the [same OpenStreetMap extract](../MAP.md) at `nevada-latest.osm.pbf` and run `./projector --sun-prepare`. Use the new `south.bin`, `north.bin`, `valley.bin` and `sun.bin` together. The preparation step refuses to replace conflicting maps. Existing three-file installations retain their baked exposures until the companion is installed. A damaged or mismatched companion is ignored.
 
-The [map builder](../src/solarbake.blood) records the tallest caster and four visible ground bits per two-by-two tile. It also records the unshaded daylight value of each ground sample darkened during the old bake. On load the renderer restores only exact matches. The night exposure, walls, roofs and original central illustration use separate lighting rules. Heights follow survey tags and the existing estimates for unmapped heights. [South Point](pointshade.md) also casts local shadows across the stepped roofs.
+The [map builder](../src/solarbake.blood) records the tallest caster and four visible ground bits per two-by-two tile. It also records the unshaded daylight value of each ground sample darkened during the old bake. On load the renderer restores only exact matches. The central illustration uses the same horizon on a narrower set of surfaces. Walls, roofs and the night exposure have their own lighting rules. Heights follow survey tags and the existing estimates for unmapped heights. [South Point](pointshade.md) also casts local shadows across the stepped roofs.
 
 The [horizon pass](../src/solarfield.blood) uses the sun direction at the middle of each ten-second interval. The clock, solar intensity and cloud cover determine contrast. At night no direct shadow remains. Parallel rays start far enough outside the camera to include upstream buildings. Each ray keeps the farthest projected shadow tip. Its index is tied to the survey so panning cannot change the samples along a ray.
 
-Check the three [hotel views](pointshade.md) and compare fixed and moving cameras using `--south-check`, `--north-check`, `--valley-check` and `--ascii-check`. Compare the geometric sun direction against the [US Naval Observatory](https://aa.usno.navy.mil/data/celnav) at 36.1142° N, 115.1728° W on March 20, June 21, September 22 and December 21, 2026, at 8 AM, noon and 4 PM Pacific. The 12 direction differences averaged 0.0045° and stayed under 0.007°. These are checks of the solar model. Local building heights, the grid, low-angle limits and projected distances still introduce visual approximation.
+Check the three [hotel views](pointshade.md) and compare fixed and moving cameras using `--south-check`, `--north-check`, `--valley-check` and `--ascii-check`. With the matching solar layer installed, the ASCII check counts genuinely darkened ground in the illustration and both side strips. It compares a cold frame against the same clock after panning, advancing, rewinding and returning from night.
 
 ## Keeping casts out of the night exposure
 
@@ -14,18 +22,28 @@ A [temporary mask](../src/mapcast.blood) stores four bits per terrain half-sampl
 
 With the December 26 Nevada extract all 28,016,640 daylight values, road metadata, horizon tiles and 595,785 ground corrections matched the preceding bake at `db9a017`. The canopy and mast require separate compositing on partially covered samples. The change affected 1,045,023 southern, 2,848,389 northern and 2,401,007 outer night values including the lamp halo. Affected sites retain checks for the complete earlier and new color pairs. Rebuild the three survey files even when running without the companion. Simply adding a new sun file to old exposures cannot change an old night bake.
 
-Run `blood test --release --guard -k 'Day casts' -k 'Solar field' -k 'Survey water'` for synthetic checks. A tower on a test street changes the daylight pavement without affecting either the lamp buffer or the final night samples. The original central illustration, painted details and permanent building recesses have separate shading. This change concerns casts from the survey height field.
+Run `blood test --release --guard -k 'Day casts' -k 'Solar field' -k 'Survey water'` for synthetic checks. A tower on a test street changes the daylight pavement without affecting either the lamp buffer or the final night samples. Use the tests matching `Illustration` to check active casts on the painted surface and lamps in both packed sides at dusk.
 
 ## Registered central surfaces
 
-The survey cannot be projected wholesale onto the separately painted center. It would place ground shadows on taller facades. Four local treatments run before final printable projection.
+### What moves at Home
+
+Try [winter morning](https://xberenguer.github.io/mini-world-blood/#view=1798390800000,0,0), [winter afternoon](https://xberenguer.github.io/mini-world-blood/#view=1798408800000,0,0) and [June noon](https://xberenguer.github.io/mini-world-blood/#view=1782068400000,0,0) at the same zoom. Follow an edge of shadow on the light pavement. The colors of the roads can stay much the same for hours while that edge travels.
+
+The [illustrated ground pass](../src/stripsun.blood) checks several landmarks before accepting the artwork. A sample must be open ground in the survey and match neighboring pavement, planted ground or water in the original day image. Windows and bright roofs, painted lettering and local lighting masks are left alone. Water and plants take less shade than pavement.
+
+The camera and both side strips share a world-anchored horizon. The cache follows the solar interval, direct light strength, camera coverage and sky exposure. Moving cars and lights go on top. Even at dusk, the shadow changes only the daylight part of each pixel. The night lighting stays intact. Seasonal changes on [planted ground](GARDENS.md) are applied once after the daylight cast, including on the two side strips.
+
+### Local corrections
+
+Several sites have enough detail for individual masks. A small interior patch of [sand](../src/stripsun.blood) uses measured color differences on the same ground to restore part of the daylight where the survey ray clears.
 
 - [Caesars](../src/solarplate.blood) rechecks the asphalt colors and corresponding exposed ground bits in the solar map. A ray aimed toward the sun finds the strongest obstruction. A signed correction to the restored daylight recovers texture in the previous fixed shade. The identity of the caster painted in the original is uncertain.
 - [Paris](../src/solarparis.blood) verifies the low roof and pavement independently. Each has a small mask. The tower and hotel projections share one maximum coverage, retaining the existing eaves and foreground.
 - [Bordeaux](../src/bordeauxshadow.blood) projects the front wing onto the recessed masonry piers. The wall remains distinct from the lower roof.
-- [Night paving](../src/pavementnight.blood) estimates nearby pavement brightness within a small registered patch after bloom. This reduces the daytime shadow carried into the night exposure. It leaves the exterior lamps and source artwork unchanged.
+- [East-side paving](../src/pavementnight.blood) restores part of a painted shadow on a small patch where the horizon shows open sky. A separate nighttime correction uses the surrounding pavement after bloom. Both preserve lamps and the dark contact edge by the building.
 
-These corrections are local estimates. Compare a clear morning, solar noon, afternoon, overcast, night and a half-step pan. Some fixed shading remains elsewhere on the original artwork.
+The painting and the survey differ in perspective and detail. Fixed shading remains on some walls, recesses and ground whose surface is uncertain. Missing heights, trees smaller than a cell and low-angle reach limits also affect cast length. Sun direction can be checked more precisely than any individual building silhouette.
 
 # Aircraft shadow cost
 
@@ -56,6 +74,8 @@ Both renderers matched on pixels, retained source views, keys, damage, clocks an
 
 ## Selected solar direction
 
-The [clock](../src/time.blood) evaluates the Sun at the selected UTC instant, including fractional seconds. Dawn and sunset still use Pacific noon for the local day. Twelve reference points from the [US Naval Observatory](https://aa.usno.navy.mil/data/celnav) cover 08, 12 and 16 Pacific on March 20, June 21, September 22 and December 21, 2026, at 36.1142° N and 115.1728° W. The maximum direction error is under 0.0072°. Separate checks cover both midnights and both daylight saving transitions.
+The [clock](../src/time.blood) evaluates the Sun at the selected UTC instant, including fractional seconds. Dawn and sunset still use Pacific noon for the local day. The [US Naval Observatory](https://aa.usno.navy.mil/data/celnav) provides independent solar altitude and azimuth at 36.1142° N, 115.1728° W. The 36 checks in 2026 cover 8 AM, noon and 4 PM Pacific on the 15th of each month except March 20, June 21, September 22 and December 21. The mean direction error was 0.005° and the maximum was below 0.01° at those instants. Repeating the comparison at the midpoint of each ten-second rendering interval gave a maximum below 0.026°. For a [June example](https://aa.usno.navy.mil/api/celnav?date=2026-06-21&time=19:00:00&coords=36.1142,-115.1728), use 19:00 UTC to get local noon during daylight saving time.
+
+At local noon on level ground a vertical 10 m post would cast approximately 2.8 m on June 21 and 17.2 m on December 21. The shortest shadow of each day comes at solar transit, which can differ from noon on the clock. The [annual regression tests](../src/solarannualtests.blood) use 48 calculated 2027 reference times, including transit, and exercise ground offsets, aircraft, twilight, midnight and the spring and autumn clock changes.
 
 The airport test uses a January 2026 dusk and April 2027 dawn when the simulated taxi crosses civil twilight. The departure keeps its original runway.

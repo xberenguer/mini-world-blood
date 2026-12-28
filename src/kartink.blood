@@ -1,0 +1,95 @@
+namespace projector
+
+// The west survey has a plain amusement lot here. Reconstruct only
+// the surveyed concrete ribbons, with the west roof mask still in force.
+priv fn kart_concrete(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],
+        origin:MapPin,path:[(i32,i32,i32)],light:i32,day:KartDay) {
+    let dry=256-day.wet/3
+    let value=std.num.max(light,day.lights)*dry/256
+    let stone=twilight(0x49495b,0x868791,light.to_u32())
+    let middle=twilight(stone,0x151621,value.to_u32())
+    let edge=twilight(0xdad3b2,0x28272b,value.to_u32())
+    let a=kart_point(origin,path[0])
+    for i in 1u64..path.len() {
+        let b=kart_point(origin,path[i])
+        let dx=b.x-a.x
+        let dy=b.y-a.y
+        let across=std.f64.abs(dx)>=std.f64.abs(dy)
+        let steps=std.num.max(1i32,std.f64.ceil(std.f64.max(std.f64.abs(dx),std.f64.abs(dy))).to_i32())
+        for j in 0i32..steps {
+            let u=j.to_f64()/steps.to_f64()
+            let x=std.f64.round(a.x+u*dx).to_i32()
+            let y=std.f64.round(a.y+u*dy).to_i32()
+            for side in -1i32..=1 {
+                let ex=if across {x} else {x+side}
+                let ey=if across {y+side} else {y}
+                if !west_ground_open(mask,ex,ey) {continue}
+                let marker=side==1 && i%4==0
+                let ink=if marker {edge} else {middle}
+                hotel_dot(mut pix,mut keys,mut tiles,ex-p.x,ey-p.y,ink,256)
+            }
+        }
+        a=b
+    }
+}
+
+priv fn kart_heat(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],origin:MapPin,
+        path:[(i32,i32,i32)],day:KartDay,phase:i64,lane:i32,weight:i32) {
+    let count=kart_entries(day,phase,lane)
+    let age=kart_age(phase,lane)
+    let lap=path[path.len()-1].2
+    let last=12000+kart_duration(lap)+(count-1)*3200
+    let power=weight*(256-day.wet)/256*lamp_fade(std.num.min(age,last+18000-age),4200)/256
+    if count==0 || power==0 {return}
+    let gate=kart_point(origin,path[0])
+    let signal=if age<10000 || age>=last {0xff3211u32} else if age<12000 {0xffba00} else {0x00ff62}
+    for y in [ -2.7f64, -3.4] {
+        for x in [ -0.7f64,0.0,0.7] {
+            let bulb=MapPin{x:gate.x+x,y:gate.y+y}
+            preserve_dot(mut pix,mut keys,mut tiles,p,mask,bulb,signal,power)
+        }
+    }
+    let colours=[0xff140bu32,0x00ebff,0xffcc00,0xee34ff]
+    for driver in 0i32..count {
+        let travel=kart_travel(age,lap,driver)
+        let where=kart_pose(origin,path,travel)
+        let body=colours[((driver+lane)%4).to_u64()]
+        let behind=kart_pose(origin,path,travel-140)
+        let ahead=kart_pose(origin,path,travel+140)
+        let dx=ahead.x-behind.x
+        let dy=ahead.y-behind.y
+        let span=std.f64.max(0.01,std.f64.sqrt(dx*dx+dy*dy))
+        let u=dx/span
+        let v=dy/span
+        for along in [ -1.48f64, -1.0, -0.5,0.0,0.5,1.0,1.48] {
+            let x=where.x+u*along
+            let y=where.y+v*along
+            preserve_dot(mut pix,mut keys,mut tiles,p,mask,MapPin{x:x,y:y+0.69},0x171318,power)
+            for width in [ -0.8f64, -0.26,0.26,0.8] {
+                let chassis=MapPin{x:x-v*width,y:y+u*width-0.39}
+                preserve_dot(mut pix,mut keys,mut tiles,p,mask,chassis,body,power)
+            }
+        }
+        let helmet=MapPin{x:where.x-0.34*u,y:where.y-0.34*v-1.17}
+        preserve_dot(mut pix,mut keys,mut tiles,p,mask,helmet,0xfff8c2,power)
+    }
+}
+
+priv fn kart_course(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],
+        path:[(i32,i32,i32)],t:VegasTime,clock:DistrictClock,join:MotionJoin,day:KartDay,lane:i32) {
+    let origin=site_origin(36.188025, -115.243585)
+    kart_concrete(mut pix,mut keys,mut tiles,p,mask,origin,path,t.daylight,day)
+    let old=if join.outgoing==clock.phase || join.weight>256 {0i32} else {join.weight.to_i32()}
+    if old>0 {kart_heat(mut pix,mut keys,mut tiles,p,mask,origin,path,day,join.outgoing,lane,old)}
+    if old<256 {kart_heat(mut pix,mut keys,mut tiles,p,mask,origin,path,day,clock.phase,lane,256-old)}
+}
+
+fn kart_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],t:VegasTime,
+        clock:DistrictClock,join:MotionJoin,day:KartDay) {
+    if !kart_visible(p) || mask.len()!=WEST_SUN_BYTES ||
+            pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    kart_course(mut pix,mut keys,mut tiles,p,mask,kart_euro(),t,clock,join,day,0)
+    kart_course(mut pix,mut keys,mut tiles,p,mask,kart_road(),t,clock,join,day,1)
+    kart_course(mut pix,mut keys,mut tiles,p,mask,kart_sprint(),t,clock,join,day,2)
+    kart_course(mut pix,mut keys,mut tiles,p,mask,kart_junior(),t,clock,join,day,3)
+}
