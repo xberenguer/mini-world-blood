@@ -1,55 +1,101 @@
 namespace projector
 
-priv fn led_fixture()->Vec<u8> {
-    let data=Vec.filled(24+LED_STRIDE*3,255u8)
-    std.bytes.store_u32_le_slice(mut data,0,0x3244454c)
+// Two short recordings with different exact frame periods. A single
+// moving sample exercises the validator independently of the sky mask.
+priv fn led_fixture(legacy:bool)->Vec<u8> {
+    let width=if legacy {8u64} else {12}
+    let head=8+width*2
+    let data=Vec.filled(head+LED_STRIDE*54,255u8)
+    std.bytes.store_u32_le_slice(mut data,0,if legacy {0x3244454cu32} else {0x3344454c})
     std.bytes.store_u32_le_slice(mut data,4,2)
     std.bytes.store_u32_le_slice(mut data,8,2)
-    std.bytes.store_u32_le_slice(mut data,12,1)
-    std.bytes.store_u32_le_slice(mut data,16,65)
-    std.bytes.store_u32_le_slice(mut data,20,2)
+    std.bytes.store_u32_le_slice(mut data,12,24)
+    std.bytes.store_u32_le_slice(mut data,8+width,65)
+    std.bytes.store_u32_le_slice(mut data,12+width,30)
+    if !legacy {
+        std.bytes.store_u32_le_slice(mut data,16,5005)
+        std.bytes.store_u32_le_slice(mut data,28,4000)
+    }
+    for k in 0u64..54 {data[head+LED_STRIDE*k+3+3*(64*30+32)]=k.to_u8()}
     let crc=std.hash.crc32c(data)
     data.push_u32_le(crc)
     data
 }
-
-test "Gallery requires distinct sources, complete frames and a matching checksum" {
-    let bytes=led_fixture()
-    assert led_valid(bytes)
-    assert !led_valid(bytes[..bytes.len()-1])
-    bytes[29]=2
-    assert !led_valid(bytes)
-    bytes[8]=65
-    let hash=std.hash.crc32c(bytes[..bytes.len()-4])
-    let end=bytes.len()-4
-    std.bytes.store_u32_le_slice(mut bytes,end,hash)
-    assert !led_valid(bytes)
-    assert !led_valid(bytes[..12])
+priv fn led_seal(mut data:[u8]) {
+    let end=data.len()-4
+    let hash=std.hash.crc32c(data[..end])
+    std.bytes.store_u32_le_slice(mut data,end,hash)
 }
 
-test "Source-only Sphere replay handles frame boundaries, reverse and loop" {
-    let data=led_fixture()
-    let a=led_sample(data,0)
-    assert a.index==24 && a.prior==24+2*LED_STRIDE && a.mix==0
-    let b=led_sample(data,14999)
-    assert b.index==24 && b.mix==256
-    assert led_sample(data,15000).index==24+LED_STRIDE
-    assert led_sample(data,15124).index==24+LED_STRIDE
-    assert led_sample(data,15125).index==a.prior
-    assert led_sample(data,-1).index==a.prior
-    assert led_sample(data,15250).index==a.index
+test "Sphere motion requires distinct IDs, complete changing data and a matching checksum" {
+    for legacy in [false,true] {
+        let bytes=led_fixture(legacy)
+        assert led_valid(bytes)
+        assert !led_valid(bytes[..bytes.len()-1])
+        bytes[66]=2
+        assert !led_valid(bytes)
+        bytes[8]=65
+        led_seal(mut bytes)
+        assert !led_valid(bytes)
+        assert !led_valid(bytes[..12])
+        bytes[8]=2
+        // One still and one recording with the same combined byte length.
+        std.bytes.store_u32_le_slice(mut bytes,12,1)
+        let row=12+led_entry(bytes)
+        std.bytes.store_u32_le_slice(mut bytes,row,53)
+        led_seal(mut bytes)
+        assert !led_valid(bytes)
+    }
+}
+test "Sphere motion rejects frozen footage even with changes to padding or reflected light" {
+    let a=led_fixture(false)
+    for i in 0u64..24 {
+        let frame=32+LED_STRIDE*i
+        a[frame]=i.to_u8()
+        a[frame+3]=i.to_u8()
+        a[frame+3+3*(64*30+32)]=101
+    }
+    led_seal(mut a)
+    assert !led_valid(a)
+    for ticks in [0u32,1999,15001,4294967295] {
+        let b=led_fixture(false)
+        std.bytes.store_u32_le_slice(mut b,16,ticks)
+        led_seal(mut b)
+        assert !led_valid(b)
+    }
+}
+test "Sphere motion plays 24000 over 1001 and 30 fps without retiming, slides or a frozen cut" {
+    let data=led_fixture(false)
+    let first=32u64
+    let second=first+24*LED_STRIDE
+    assert led_sample(data,0)==first
+    assert led_sample(data,41)==first
+    assert led_sample(data,42)==first+LED_STRIDE
+    assert led_sample(data,1000)==second-LED_STRIDE
+    assert led_sample(data,1001)==second
+    assert led_sample(data,1034)==second
+    assert led_sample(data,1035)==second+LED_STRIDE
+    assert led_sample(data,2000)==second+29*LED_STRIDE
+    assert led_sample(data,2001)==first
+    assert led_sample(data,-1)==second+29*LED_STRIDE
+    for stamp in [0i64,1,999,1001,2000,1798423245000,-1798423245000] {
+        assert led_sample(data,stamp)==led_sample(data,stamp+2001*371)
+        assert led_sample(data,stamp)==led_sample(data,stamp-2001)
+    }
+    let old=led_fixture(true)
+    assert led_sample(old,124)==24 && led_sample(old,125)==24+LED_STRIDE
+    assert led_sample(old,6750)==24 && led_sample(old,-1)==24+53*LED_STRIDE
 }
 
-test "Gallery gives a validated local Sphere pack priority over simulated shows" {
-    let data=led_fixture()
+test "Gallery keeps the skyline and roof masks when recorded motion is present" {
+    let data=led_fixture(false)
     let day=Vec.filled(1280*832,0u32)
     let buf=Vec.filled(1280*832,0u32)
     let center=172u64*1280+890
     day[center+1]=0xffffff
     let t=VegasTime{daylight:256}
     led_screen(mut buf,day,5000,t,.Some(data))
-    assert buf[center]==twilight(0,0xffffff,56)
-    assert buf[center+1]==0 && buf[0]==0
+    assert buf[center]!=0 && buf[center+1]==0 && buf[0]==0
 }
 
 test "Sphere falls back to the original simulated show on both sides of midnight" {

@@ -1,6 +1,6 @@
 # Live observations on macOS
 
-The [Mac reader](../src/macfeed.blood) polls three fixed HTTPS endpoints in live mode. Start a window with `--city-weather` or a click-through tour with `--desktop-live`. The **LV** menu reports source age or availability. You can switch to offline mode and quit from this menu. It uses the same [airport weather](../src/weather.blood), [trip update](../src/rtfeed.blood) and [aircraft](../src/flights.blood) parsers as Linux. All scheduling, filtering and animation logic is Blood. Foundation handles HTTPS with its default certificate checks.
+The [Mac reader](../src/macfeed.blood) polls three fixed HTTPS endpoints in live mode. Start a window with `--city-weather` or a click-through desktop with `--desktop-live`. The desktop opens on the central Strip and keeps the camera still until you move it or explicitly select a tour. The **LV** menu reports source age or availability. You can switch to offline mode and quit from this menu. It uses the same [airport weather](../src/weather.blood), [trip update](../src/rtfeed.blood) and [aircraft](../src/flights.blood) parsers as Linux. All scheduling, filtering and animation logic is Blood. Foundation handles HTTPS with its default certificate checks.
 
 | Source | Next request after success | Maximum body | Display |
 | --- | ---: | ---: | --- |

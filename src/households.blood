@@ -1,0 +1,100 @@
+namespace projector
+
+// One block reproduces Clark County's 2025 ACS 1-year size and vehicle
+// margins. Only aggregate estimates enter this synthetic population.
+// docs/HOUSEHOLDS.md records the sources, caps and allocation rules.
+const HOUSEHOLD_COUNT:i32=893378
+const HOUSEHOLD_BASE:i32=1048576
+
+@derive(Copy,Eq)
+struct Household {
+    id:i32=0,home:i32=0,members:i32=0,drivers:i32=0,cars:i32=0
+}
+
+// Shuffle small blocks before spreading them around the county totals.
+// 113 divides the population. Every nonzero stride permutes a block
+// because 113 is prime. The outer stride is coprime to 893378. Neither
+// step needs the runtime population size, event date or frame clock.
+priv fn household_rank(index:i32)->i32 {
+    let block=index/113
+    let seed=auto_seed(block.to_i64(),8917)
+    let slot=((index%113)*(1+seed%112)+seed/112)%113
+    (((block*113+slot).to_i64()*552137+156421)%893378).to_i32()
+}
+
+// Model thresholds for at least 1, 2, ... dependents by household size,
+// calibrated to B11005, B09001 and B09019. Adults occupy the first slots.
+// 31991 is coprime to each size count, so related car and size ranks
+// do not put every dependent into the first vehicle bracket.
+priv fn household_dependents(size:i32,rank:i32)->i32 {
+    if size<2 {return 0}
+    let sizes=[302433i32,132426,105836,57491,23188,17642]
+    let thresholds=[59891i32,
+        52449,25174,
+        62877,45873,14485,
+        45540,39136,21403,5035,
+        18368,17025,12065,5199,975,
+        13975,13444,10991,6463,2284,356]
+    let count=sizes[(size-2).to_u64()]
+    let p=((rank.to_i64()*31991+13711)%count.to_i64()).to_i32()
+    let first=(size-1)*(size-2)/2
+    let n=0i32
+    while n<size-1 && p<thresholds[(first+n).to_u64()] {n+=1}
+    n
+}
+
+// Each household owns sixteen IDs. The household itself has offset 0,
+// its people 1..7, cars 8..11 and home 12. Zero is always absent.
+fn household(index:i32)->Household {
+    if index<0 || index>(2147483647-HOUSEHOLD_BASE-15)/16 {return Household{}}
+    let id=HOUSEHOLD_BASE+index*16
+    let p=household_rank(index)
+    // B08201, cumulative cells by size (1/2/3/4+) then vehicles (0..4+).
+    let counts=[39510i32,215204,246631,252556,254362,
+        270246,369404,521402,549337,556795,
+        563628,592411,650346,680677,689221,
+        696219,725803,798710,851325,893378]
+    let row=if p<counts[4] {0u64} else if p<counts[9] {5} else if p<counts[14] {10} else {15}
+    let cars=0i32
+    while p>=counts[row+cars.to_u64()] {cars+=1}
+    let size=1+(row/5).to_i32()
+    let rank=if row==0 {p} else {p-counts[row-1]}
+    if size==4 {
+        // B11016 splits the last row into 4, 5, 6 and 7+ members.
+        // The split within each vehicle class is an estimate.
+        rank=((rank.to_i64()*126175+57841)%204157).to_i32()
+        for count in [105836i32,57491,23188] {
+            if rank<count {break}
+            rank-=count
+            size+=1
+        }
+    }
+    Household{id:id,home:id+12,members:size,cars:cars,drivers:size-household_dependents(size,rank)}
+}
+
+fn household_person(h:Household,slot:i32)->i32 {
+    if slot<0 || slot>=h.members {0} else {h.id+1+slot}
+}
+
+fn household_car(h:Household,slot:i32)->i32 {
+    if slot<0 || slot>=h.cars {0} else {h.id+8+slot}
+}
+
+fn household_can_drive(h:Household,member:i32)->bool {
+    member>=0 && member<h.drivers
+}
+
+// Resolve any of the four ID kinds. Unused slots have no owner.
+fn household_owner(id:i32)->Household {
+    if id<HOUSEHOLD_BASE {return Household{}}
+    let h=household((id-HOUSEHOLD_BASE)/16)
+    let k=id-h.id
+    if k<=h.members || (k>=8 && k<8+h.cars) || k==12 {h} else {Household{}}
+}
+
+// A caller may provide a list of building or neighborhood anchors.
+// Multiple homes can share an anchor. Home IDs remain distinct.
+fn household_site(h:Household,count:i32)->i32 {
+    if h.id==0 || count<=0 {return -1}
+    (auto_seed(6449,h.home).to_i64()*count.to_i64()/1000000).to_i32()
+}

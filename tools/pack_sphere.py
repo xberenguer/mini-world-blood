@@ -1,5 +1,6 @@
-"""Pack reviewed 64 × 58 RGB8 data. No downloading or automatic approval."""
+"""Build a private, motion-only Sphere pack from reviewed 64 × 58 RGB8 recordings."""
 import argparse
+from fractions import Fraction
 import hashlib
 import json
 import os
@@ -8,8 +9,9 @@ import struct
 import tempfile
 
 FRAME = 64 * 58 * 3
-LIMIT = 32 * 1024 * 1024
-MASK = [3 * (64 * y + x) for y in range(58) for x in range(64)
+LIMIT = 64 * 1024 * 1024
+HZ = 120000
+MASK = [3 * (64 * y + x) for y in range(2, 56) for x in range(4, 61)
         if (x - 32) ** 2 + (y - 30) ** 2 < 29 ** 2]
 
 
@@ -25,37 +27,68 @@ def crc32c(data):
     return crc ^ 0xFFFFFFFF
 
 
+def period(rate):
+    if type(rate) not in (int, str):
+        raise ValueError("Use a positive integer or exact source rate such as 24000/1001")
+    try:
+        ticks = HZ / Fraction(rate)
+    except (ValueError, ZeroDivisionError) as exc:
+        raise ValueError("Invalid recording rate") from exc
+    if ticks.denominator != 1 or not 2000 <= ticks <= 15000:
+        raise ValueError("Rate must be exact on the 120 kHz clock and within 8–60 fps")
+    return int(ticks)
+
+
 def pack(manifest):
     items = json.loads(manifest.read_text(encoding="utf-8"))
-    if not 1 <= len(items) <= 512:
-        raise ValueError("Expected 1–512 entries")
-    directory = bytearray(struct.pack("<4sI", b"LED2", len(items)))
-    data = bytearray()
+    if not isinstance(items, list) or not 1 <= len(items) <= 512:
+        raise ValueError("Expected 1–512 recordings")
+    if any(not isinstance(item, dict) or type(item.get("id")) is not int for item in items):
+        raise ValueError("Each recording requires an integer ID")
+    header = 8 + 12 * len(items)
+    data = bytearray(header)
+    struct.pack_into("<4sI", data, 0, b"LED3", len(items))
     last = 0
-    for item in sorted(items, key=lambda row: row["id"]):
+    for i, item in enumerate(sorted(items, key=lambda row: row["id"])):
         key = item["id"]
         if not (last < key <= 0xFFFFFFFF and item.get("verified") is True
-                and item.get("source") and item.get("title")):
-            raise ValueError(f"Missing verification, attribution or unique ID for {key}")
+                and item.get("motion_reviewed") is True and item.get("source")
+                and item.get("title") and item.get("file")):
+            raise ValueError(f"Missing motion review, attribution or unique ID for {key}")
         last = key
-        path = manifest.parent / item["file"]
+        path = (manifest.parent / item["file"]).resolve()
+        if not path.is_relative_to(manifest.parent.resolve()) or not path.is_file():
+            raise ValueError(f"Expected a local recording under the manifest directory for {key}")
+        ticks = period(item.get("fps"))
         size = path.stat().st_size
         count, remainder = divmod(size, FRAME)
-        if remainder or not 1 <= count <= 480 or item["fps"] != (8 if count > 1 else 0):
-            raise ValueError(f"Invalid frame count or rate for {key}")
-        if 12 + 8 * len(items) + len(data) + count * (FRAME + 3) > LIMIT:
-            raise ValueError("Pack exceeds 32 MiB")
-        raw = path.read_bytes()
-        if len(raw) != size or hashlib.sha256(raw).hexdigest() != item["sha256"]:
-            raise ValueError(f"Unreviewed pixels for {key}")
-        directory += struct.pack("<II", key, count)
-        for start in range(0, size, FRAME):
-            frame = raw[start:start + FRAME]
-            data.extend(sum(frame[i + c] for i in MASK) // len(MASK) for c in range(3))
-            data.extend(frame)
-    directory.extend(data)
-    directory.extend(struct.pack("<I", crc32c(directory)))
-    return directory
+        if remainder or count * ticks < HZ:
+            raise ValueError(f"Expected at least one second of complete video frames for {key}")
+        if len(data) + count * (FRAME + 3) + 4 > LIMIT:
+            raise ValueError("Pack exceeds 64 MiB")
+        struct.pack_into("<III", data, 8 + 12 * i, key, count, ticks)
+        digest = hashlib.sha256()
+        prior = None
+        held = 0
+        with path.open("rb") as stream:
+            for frame_no in range(count):
+                frame = stream.read(FRAME)
+                if len(frame) != FRAME:
+                    raise ValueError(f"Truncated recording {key}")
+                digest.update(frame)
+                changed = prior is None or any(
+                    frame[p:p+3] != prior[p:p+3] for p in MASK
+                )
+                held = ticks if changed else held + ticks
+                if held >= HZ:
+                    raise ValueError(f"Frozen screen in {key} at frame {frame_no}")
+                prior = frame
+                data.extend(sum(frame[p + c] for p in MASK) // len(MASK) for c in range(3))
+                data.extend(frame)
+            if stream.read(1) or digest.hexdigest() != item.get("sha256"):
+                raise ValueError(f"Unreviewed pixels for {key}")
+    data.extend(struct.pack("<I", crc32c(data)))
+    return data
 
 
 def main():
@@ -64,10 +97,11 @@ def main():
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
     payload = pack(args.manifest)
-    with tempfile.NamedTemporaryFile(dir=args.output.parent, delete=False) as stream:
-        temp = Path(stream.name)
-        stream.write(payload)
+    stream = tempfile.NamedTemporaryFile(dir=args.output.parent, delete=False)
+    temp = Path(stream.name)
     try:
+        with stream:
+            stream.write(payload)
         os.replace(temp, args.output)
     finally:
         temp.unlink(missing_ok=True)
