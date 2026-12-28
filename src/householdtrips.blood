@@ -1,0 +1,102 @@
+namespace projector
+
+// Times are absolute milliseconds. The lead member is a zero-based
+// slot. Companions is a bit mask of additional household member slots.
+@derive(Copy,Eq)
+struct HouseholdRequest {
+    member:i32=0,companions:i32=0,place:i32=0,drive:bool=true
+    leave:i64=0,arrive:i64=0,exit:i64=0,back:i64=0
+}
+@derive(Copy,Eq)
+enum HouseholdMode {Invalid,OutOfOrder,NeedsEscort,Busy,Other,Drive,NoCar,CarBusy}
+@derive(Copy,Eq)
+enum HouseholdPhase {Home,Outbound,AtDestination,Returning}
+@derive(Copy,Eq)
+struct HouseholdTrip {
+    person:i32=0,home:i32=0,car:i32=0
+    mode:HouseholdMode=HouseholdMode.Invalid,request:HouseholdRequest=HouseholdRequest{}
+}
+
+// Stack scratch for one household's ordered requests. Keep the resulting
+// trips for arbitrary playback. Rebuild the plan if requests change.
+struct HouseholdPlan {
+    h:Household=Household{},last:i64= -1
+    people:[i64;7]=[0i64;7],cars:[i64;4]=[0i64;4]
+}
+
+fn household_plan(h:Household)->HouseholdPlan {
+    if h.id<=0 || h.members<1 || h.members>7 || h.drivers<1 || h.drivers>h.members ||
+        h.cars<0 || h.cars>4 {return HouseholdPlan{}}
+    HouseholdPlan{h:h}
+}
+
+fn household_accepted(t:HouseholdTrip)->bool {
+    t.mode==.Drive || t.mode==.Other || t.mode==.NoCar || t.mode==.CarBusy
+}
+
+// Process requests in departure order, with input order breaking ties.
+// A conflict with another passenger rejects the whole request. A missing
+// car leaves an accepted trip by other means, without claiming a vehicle.
+fn household_book(mut plan:HouseholdPlan,r:HouseholdRequest)->HouseholdTrip {
+    let h=plan.h
+    let trip=HouseholdTrip{home:h.home,person:household_person(h,r.member),request:r}
+    if trip.person==0 || r.companions<0 || r.companions>=(1i32<<h.members) ||
+        r.leave<0 || r.leave>r.arrive || r.arrive>r.exit || r.exit>r.back || r.leave==r.back {return trip}
+    if r.leave<plan.last {trip.mode=.OutOfOrder;return trip}
+    if !household_can_drive(h,r.member) {trip.mode=.NeedsEscort;return trip}
+    plan.last=r.leave
+    let party=r.companions|(1i32<<r.member)
+    for i in 0i32..h.members {
+        if (party&(1i32<<i))!=0 && plan.people[i.to_u64()]>r.leave {
+            trip.mode=.Busy
+            return trip
+        }
+    }
+    for i in 0i32..h.members {
+        if (party&(1i32<<i))!=0 {plan.people[i.to_u64()]=r.back}
+    }
+    if !r.drive {trip.mode=.Other;return trip}
+    if h.cars==0 {trip.mode=.NoCar;return trip}
+    // Start with this member's usual slot, then try the other cars.
+    for i in 0i32..h.cars {
+        let slot=(r.member+i)%h.cars
+        if plan.cars[slot.to_u64()]>r.leave {continue}
+        plan.cars[slot.to_u64()]=r.back
+        trip.car=household_car(h,slot)
+        trip.mode=.Drive
+        return trip
+    }
+    trip.mode=.CarBusy
+    trip
+}
+
+fn household_phase(t:HouseholdTrip,at:i64)->HouseholdPhase {
+    let r=t.request
+    if !household_accepted(t) || at<r.leave || at>=r.back {return .Home}
+    if at<r.arrive {.Outbound} else if at<r.exit {.AtDestination} else {.Returning}
+}
+
+// One bit per slot currently at home. Query the recorded intervals
+// directly, even when midnight or a later reservation falls between
+// two calls. Requests from other homes and rejected trips are inert.
+@derive(Copy,Eq)
+struct HouseholdState {people:i32=0,cars:i32=0}
+
+fn household_at(h:Household,trips:[HouseholdTrip],at:i64)->HouseholdState {
+    let state=HouseholdState{people:(1i32<<h.members)-1,cars:(1i32<<h.cars)-1}
+    for t in trips {
+        if t.home!=h.home || household_phase(t,at)==.Home {continue}
+        let party=t.request.companions|(1i32<<t.request.member)
+        state.people=state.people&(~party)
+        if t.car!=0 {
+            let slot=t.car-h.id-8
+            state.cars=state.cars&(~(1i32<<slot))
+        }
+    }
+    state
+}
+
+fn household_car_home(h:Household,trips:[HouseholdTrip],slot:i32,at:i64)->bool {
+    if slot<0 || slot>=h.cars {return false}
+    (household_at(h,trips,at).cars&(1i32<<slot))!=0
+}
