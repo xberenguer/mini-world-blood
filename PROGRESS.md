@@ -2,6 +2,12 @@
 
 ## 27 December 2026
 
+### Unlit blocks and park lighting
+
+A [night exposure curve](docs/NIGHT.md) keeps saturated lamps bright while lowering the gray floor in the city, fields and airport. The 17:41 Sunset Park view showed fields 8 and 10 in use and 9 quiet. The lit outfield samples dropped from median luma 69.9 and 67.9 to 41.4 and 35.3 in the field lighting comparison. The schedule and surface reflectance are simulated.
+
+The 1,027 macOS release tests passed. The four updated portable proofs agreed on macOS and Linux ARM64. Next, test the same camera positions with separate daytime casts and apron lighting, including poses after a clock rewind.
+
 ### Sunset Park night seam
 
 The [shared radiance grid](docs/VALLEY.md#night-light) now includes 82 missing medians derived from 410 VIIRS monthly readings. A single world lookup covers the central view and all three surveys. A strip of airport pavement used to transition away from a distant cell at the edge of the original plate. Its two neighbouring samples now both read 67. All 28,016,640 day samples and the road metadata remained identical after a fresh bake.

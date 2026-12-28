@@ -1,0 +1,81 @@
+namespace projector
+
+// The unilluminated sky contribution should be a few display levels
+// above black. Roll it off below the shoulders of the street lights.
+// Protect saturated lamps even when their weighted luminance is low.
+@inline(always)
+fn night_exposure(c:u32)->u32 {
+    let peak=std.num.max((c>>16)&255,std.num.max((c>>8)&255,c&255))
+    let code=std.num.max(luma(c).to_u32(),peak*2/3)
+    let x=std.num.clamp(code,16,80)-16
+    let gain=40+((216*x*x*(192-2*x)+131072)>>18)
+    (c&0xff000000)|ink_tone(c,gain)
+}
+
+fn night_plate(mut night:[u32],mut margins:[u32]) {
+    for sample in mut night {sample=night_exposure(sample)}
+    if margins.len()!=1280*832 {return}
+    for y in 0u64..832 {
+        let row=y*1280
+        for x in 0u64..99 {margins[row+x]=night_exposure(margins[row+x])}
+        for x in 1180u64..1280 {margins[row+x]=night_exposure(margins[row+x])}
+    }
+}
+
+test "Night exposure keeps lamps and map flags intact and has no brightness reversals" {
+    let last=0u32
+    for i in 0u32..256 {
+        let gray=i*0x010101
+        let adjusted=night_exposure(gray)
+        assert adjusted>=last && adjusted<=gray && adjusted-last<=3*0x010101
+        assert adjusted%0x010101==0
+        if i>=80 {assert adjusted==gray}
+        last=adjusted
+    }
+    assert night_exposure(0)==0
+    assert luma(night_exposure(0x202030))>=8 && luma(night_exposure(0x202030))<=11
+    for r in 0u32..256 {
+        for g in 0u32..256 {
+            for b in [0u32,15,16,48,79,80,119,120,154,254,255] {
+                let c=0xb3000000|(r<<16)|(g<<8)|b
+                let n=night_exposure(c)
+                assert n>>24==0xb3
+                if luma(c)>=80 || r>=120 || g>=120 || b>=120 {assert n==c}
+                assert ((n>>16)&255)<=r && ((n>>8)&255)<=g && (n&255)<=b
+            }
+        }
+    }
+}
+
+test "Night exposure has identical endpoints on both wings and the pan cache" {
+    let pixels=Vec.filled(1280*832,0x221934u32)
+    let margins=pixels.clone()
+    let raw=[0x221934u32,0x334154,0x07aa0c,0xe51380,0x0f0b0c,0x211128]
+    for y in 0u64..832 {
+        for x in 0u64..1280 {
+            let i=1280*y+x
+            pixels[i]=raw[i%6]
+            margins[i]=raw[i%6]
+        }
+    }
+    night_plate(mut pixels,mut margins)
+    for y in 0u64..832 {
+        for x in 0u64..1280 {
+            let i=1280*y+x
+            let c=raw[i%6]
+            assert pixels[i]==night_exposure(c)
+            assert margins[i]==(if x<99 || x>=1180 {pixels[i]} else {c})
+        }
+    }
+    let day=[0x101112u32,0x554444,0x101114,0x056640,0xfe8713,0x07ac21]
+    for k in [0i32,1,3500,15781,52311,65535,65536] {
+        let view=[0xabcdefu32;8]
+        survey_span(mut view,1,day,raw,0,2,k)
+        survey_span(mut view,3,day,raw,2,4,k)
+        assert view[0]==0xabcdef && view[7]==0xabcdef
+        for i in 0u64..6 {
+            assert view[i+1]==sun_pixel(day[i],pixels[i],sky_bands(k))
+            if k==65536 {assert view[i+1]==day[i]}
+        }
+    }
+}
