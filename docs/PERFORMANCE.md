@@ -6,6 +6,12 @@ For fixed-size AppKit tests of the same scene with and without the private surfa
 
 See [Projecting a moving camera](TRAVEL.md) for the four-lane projection measurements across the earlier 15 stops and 3,600 travel frames. The [current valley tour](../MAP.md#what-moves) adds three stops.
 
+## Character coverage
+
+Run `./projector --ascii-check` on a prepared city with the airport guideways, north and valley maps. This checks 65 completed frames across 13 views. It reads each cell back from the presentation buffer, rejects a third color and matches the remaining pattern against [the printable font](../src/font.blood). One-color cells are spaces. Both cropped outer rows are included.
+
+[Foreground drawing](../src/asciifinish.blood) uses the same grid as the terrain. The camera and vehicles can still move in fractions of a cell. Fine samples such as a train window or a light on a wing influence the ink and glyph, then disappear into that cell. The resolver visits only the foreground cells marked for repaint. The full-frame verifier runs only in checks.
+
 ## CPU work
 
 Run the checks in the prepared image directory. Both diagnostics use fixed Pacific instants, an empty timetable, no network and no history writer. They warm up for 30 frames per case and measure 120 more. Each step advances the clock at 60 Hz regardless of how quickly the machine renders.

@@ -132,7 +132,7 @@ The north approach follows the bend of the median. Cars, the Deuce, the raised i
 
 ### Sphere
 
-Each ten-minute block selects 20 different animations from a library of 26. A scene lasts 21–39 seconds. Seeking to the same instant restores the same scene. An analog clock opens the hour, with digital fireworks taking precedence at New Year. Solar scenes follow the local sunrise and sunset. If either coincides with the hour the clock plays first.
+Each ten-minute block selects 20 different animations from a [library of 56](docs/SPHERE.md), including 18 yellow-face sequences. A scene lasts 21–39 seconds. Seeking to the same instant restores the same scene. An analog clock opens the hour, with digital fireworks taking precedence at New Year. Solar scenes follow the local sunrise and sunset. If either coincides with the hour the clock plays first.
 
 The [Sphere gallery](https://www.thesphere.com/partnerships/gallery) and [XO/Art](https://www.thesphere.com/xo-art) inspired the subjects. The last 30 seconds of the year and two July 4 openings draw on the [2024 countdown](https://www.sphereentertainmentco.com/sphere-new-years-eve-celebration/) and [anniversary program](https://www.sphereentertainmentco.com/sphere-to-celebrate-one-year-anniversary-of-the-exospheres-illumination-with-dazzling-fourth-of-july-exosphere-show-and-launch-of-xo-stream-and-xo-audio/). Blood draws the images procedurally. The schedule is a local interpretation of those events.
 

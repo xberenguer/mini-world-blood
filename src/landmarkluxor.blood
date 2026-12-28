@@ -18,8 +18,8 @@ priv fn luxor_beam(ms:i64,t:VegasTime)->i32 {
 priv fn luxor_beacon(mut view:[u32],pan:Pan,ms:i64,t:VegasTime) {
     let power=luxor_beam(ms,t)
     if power==0 {return}
-    // Half-sample centre at (1312.5, 941). Only the haze nearest
-    // the lamp is visible from the map. It fades before the tram.
+    // Half-sample centre at (1312.5, 941). Keep the local bloom on
+    // the apex separate from the column in the air.
     let cx=2625-pan.x
     let cy=1882-pan.y
     for y in std.num.max(0,(cy-64)/2)..std.num.min(832,(cy+16)/2+1) {
@@ -38,6 +38,52 @@ priv fn luxor_beacon(mut view:[u32],pan:Pan,ms:i64,t:VegasTime) {
             // Keep the hotel drive legible through the upper haze.
             let scattered=twilight(0xdfecff,view[i],std.num.min(256,line).to_u32())
             view[i]=plus_light(scattered,0xc9eaff,spot)
+        }
+    }
+}
+
+// The lamp above is part of the pyramid. Add scattering through the
+// air once over the assembled street scene, even with the apex below
+// the crop. Coordinates are in display pixels, including half steps.
+// The 199-column fast path packs x=1280..1379 into slots 99..198.
+const LUXOR_REACH:i32=1040
+const LUXOR_SPREAD:i32=38
+fn luxor_sky(mut surface:[u32],mut marks:[u64],pan:Pan,now:i64,t:VegasTime,wing:bool) {
+    if !pan.extended || pan.x<2625-2558-LUXOR_SPREAD || pan.x>2625+LUXOR_SPREAD ||
+        pan.y>1882 || pan.y<1882-1662-LUXOR_REACH {return}
+    let width=if wing {199i32} else {1280}
+    if surface.len()!=(832*width).to_u64() {return}
+    let power=luxor_beam(now,t)
+    if power==0 {return}
+    let cx=2625-(if wing {2362i32} else {pan.x})
+    let cy=1882-pan.y
+    let first=std.num.max(0,(cy-LUXOR_REACH+1)/2)
+    let last=std.num.min(831,cy/2)
+    let left=std.num.max(0,(cx-LUXOR_SPREAD+1)/2)
+    let limit=if wing {std.num.min(198,98+(pan.x+1)/2)} else {width-1}
+    let right=std.num.min(limit,(cx+LUXOR_SPREAD)/2)
+    if first>last || left>right {return}
+    if marks.len()==832 {valley_patch(mut marks,left,first,right,last)}
+    // A nearly parallel white core and wider cool haze. Keep some
+    // colour and detail behind the shaft, especially near street level.
+    for y in first..=last {
+        let h=cy-2*y
+        let remaining=LUXOR_REACH-h
+        let level=power*remaining*remaining/(LUXOR_REACH*LUXOR_REACH)
+        if level==0 {continue}
+        let radius=22+16*h/LUXOR_REACH
+        let spread=radius*radius
+        let focus=18+h/40
+        for x in left..=right {
+            let d=2*x-cx
+            let q=d*d
+            if q>=spread {continue}
+            let white=188*focus/(focus+q)
+            let air=66*spread/(spread+8*q)
+            let weight=((white+air)*(spread-q)/spread)*level/256
+            if weight==0 {continue}
+            let at=(y*width+x).to_u64()
+            surface[at]=twilight(0xe1f4ff,surface[at],weight.to_u32())
         }
     }
 }

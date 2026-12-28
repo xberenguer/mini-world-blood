@@ -1,0 +1,102 @@
+namespace projector
+
+// The generic survey extrudes every footprint into a flat roof. The
+// Sphere is a truncated ball. Keep the full footprint at street level,
+// cast the rounded volume, then project just one curved screen over it.
+// OSM way 976405284, © OpenStreetMap contributors, ODbL 1.0.
+fn globe_registered(data:Survey)->Option<u64> {
+    for i in 0u64..data.ways.len() {
+        let way=data.ways[i]
+        if way.id!=976405284 || !way.closed || way.rise<108 || way.rise>116 ||
+            way.end>data.points.len() || way.end<way.start+12 {continue}
+        let x0=9999.0
+        let x1=0.0
+        let y0=9999.0
+        let y1=0.0
+        for p in data.points[way.start..way.end] {
+            x0=std.f64.min(x0,p.x)
+            x1=std.f64.max(x1,p.x)
+            y0=std.f64.min(y0,p.y)
+            y1=std.f64.max(y1,p.y)
+        }
+        if x0>853.0 && x0<858.0 && x1>920.0 && x1<925.0 &&
+            y0>154.0 && y0<160.0 && y1>202.0 && y1<208.0 {return .Some(i)}
+    }
+    .None
+}
+
+// A vertical metre occupies 0.55 half-samples. The crown rises
+// 112 m. The widest section sits about 35 m above the podium.
+fn globe_rise(x:f64,y:f64)->i32 {
+    let u=(x-889.0)/33.5
+    let v=(y-181.0)/23.8
+    let d=1.0-u*u-v*v
+    if d<0.0 {return 2}
+    19+std.f64.round(43.0*std.f64.sqrt(d)).to_i32()
+}
+fn globe_field(mut f:MapField,way:u64,cast:bool) {
+    if f.cols!=FIELD_W || f.rows!=FIELD_H {return}
+    for y in 306i32..420 {
+        for x in (850-MAP_LEFT)*2..(928-MAP_LEFT)*2 {
+            let at=(y*f.cols+x).to_u64()
+            let raw=f.height[at]
+            if raw>>24==0 || (raw&0xffffff).to_u64()!=way {continue}
+            if cast {
+                let h=globe_rise((x+2*MAP_LEFT).to_f64()*0.5,y.to_f64()*0.5)
+                f.height[at]=(raw&0xffffff)|(h.to_u32()<<24)
+            } else {
+                // A low, dark concourse remains below the swept lower
+                // edge. No vertical hotel walls or windows above it.
+                f.height[at]=0
+                f.ground[at]=tint(0x666879,grain(x/4,y/3)%13-6)
+            }
+        }
+    }
+}
+
+// In survey-only views the day plate is the glass mask used by
+// exosphere(). Keep the rim well within one source sample.
+fn globe_glass(mut day:[u32],mut night:[u32],cols:i32,left:i32,top:i32) {
+    if cols<=0 || day.len()!=night.len() {return}
+    for y in 139i32..202 {
+        for x in 857i32..924 {
+            let u=(x-890).to_f64()/31.4
+            let v=(y.to_f64()-171.8)/31.4
+            let gap=std.f64.min(1.0-u*u-v*v,0.90-0.27*u*u-v)
+            if gap<=0.0 || x<left || x>=left+cols || y<top {continue}
+            let k=((y-top)*cols+x-left).to_u64()
+            if k>=day.len() {continue}
+            let opacity=dome_mix(gap*32.0)
+            let bright=std.f64.sqrt(1.0-u*u-v*v)
+            let gain=100+(125.0*bright-31.0*v).to_i32()
+            day[k]=twilight(brighten(0x495a73,gain.to_u32()),day[k],opacity)
+            night[k]=twilight(brighten(0x252436,gain.to_u32()),night[k],opacity)
+        }
+    }
+}
+
+test "The survey globe has one rounded glass mask and no elevated flat roof" {
+    let day=Vec.filled(100*100,0xedebddu32)
+    let night=Vec.filled(day.len(),0x211729u32)
+    globe_glass(mut day,mut night,100,840,120)
+    assert globe_rise(889.0,181.0)==62
+    assert globe_rise(889.0,181.0)>globe_rise(912.0,181.0)
+    assert globe_rise(890.0,210.0)==2
+    let glass=0i32
+    for y in 120i32..220 {
+        for x in 840i32..940 {
+            let i=((y-120)*100+x-840).to_u64()
+            let u=(x-890).to_f64()/30.9
+            let v=(y.to_f64()-171.8)/30.9
+            if u*u+v*v<1.0 && v<0.88-0.27*u*u {
+                assert luma(day[i])<=119 && night[i]!=0x211729
+                glass+=1
+            }
+            if y<=140 || y>=201 || x<=858 || x>=922 {
+                assert day[i]==0xedebdd && night[i]==0x211729
+            }
+        }
+    }
+    assert glass>2700
+    assert globe_registered(survey()) is .None
+}

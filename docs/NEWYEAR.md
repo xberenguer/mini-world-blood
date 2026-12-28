@@ -82,5 +82,5 @@ The later freeway update places a charter coach in the upper left of the New Yea
 
 | Input | SHA-256 with the coach |
 | --- | --- |
-| Generated pattern | `3223e7e7398ad6301c17b3d67c06c8eb29c88ff92d51230b2c4c2766fcbd9532` |
-| Registered city | `0e0f6db0619de4a1bdae6e4dfdb97ae6e1a41601e14c55071815d739ce8498e9` |
+| Generated pattern | `1f2761c60110e5e621e7358a2bc0e575655546ef0eddaa65c3dc21f677f787fd` |
+| Registered city | `8ca03f651cba6ce386dcbc916333ead0ddbf3771c9a0e41cdbbec932e1177d4e` |
