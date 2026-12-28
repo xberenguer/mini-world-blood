@@ -280,6 +280,14 @@ Find the cones and the crew by Mandalay Bay. [Play](https://xberenguer.github.io
 |:---:|:---:|
 | <a href="https://xberenguer.github.io/mini-world-blood/gallery/aviators-view.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/aviators-view.webp?v=017087a" alt="Full view of Las Vegas Ballpark" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/aviators.gif?v=017087a"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/aviators.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/aviators.gif?v=017087a" alt="Watch the last arrivals at the west gate. The batter and fielders appear fifteen minutes into the sequence." width="100%"></picture></a> |
 
+### Park Centre Drive
+
+[**Eight horses and a red wagon**](PARADE.md) · Watch the four brown pairs at the head of the parade and the flakes beside the floats. On the next evening a gold float leads. [Play](https://xberenguer.github.io/mini-world-blood/#view=1797646076000,-9728,3780) · Dec 18, 2026 · 6:07:56 PM
+
+| Full view · below the field | Close-up · 8× speed |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/parade-view.webp?v=3e573a4"><img src="https://xberenguer.github.io/mini-world-blood/gallery/parade-view.webp?v=3e573a4" alt="Full view of Park Centre Drive" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/parade.gif?v=3e573a4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/parade.webp?v=3e573a4"><img src="https://xberenguer.github.io/mini-world-blood/gallery/parade.gif?v=3e573a4" alt="Watch the four brown pairs at the head of the parade and the flakes beside the floats. On the next evening a gold float leads." width="100%"></picture></a> |
+
 ### Summerlin fairways
 
 [**A year in Summerlin**](SUMMERLIN.md) · Watch the open fairways green up around the smaller greens and ponds, then fade again. [Play](https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-9966,1140) · Jan 1, 2026 · 12:00:00 PM
