@@ -1,0 +1,113 @@
+namespace projector
+
+// A launcher can hand a settled position to a replacement process.
+// No preference domain, file, wall clock or feed controls the anchor.
+@derive(Copy,Eq)
+struct MacAnchor {active:bool=false,x:i32=0,y:i32=0}
+
+fn mac_coordinate(raw:str)->Option<i32> {
+    let minus=raw.starts_with("-")
+    let first=if minus {1u64} else {0}
+    if raw.len()<=first || raw.len()>first+5 {return .None}
+    let n=0i32
+    for i in first..raw.len() {
+        let c=raw.byte(i)
+        if c<48 || c>57 {return .None}
+        n=n*10+c.to_i32()-48
+    }
+    .Some(if minus { -n} else {n})
+}
+
+fn mac_anchor(mode:str,flag:str,raw_x:str,raw_y:str)->Option<MacAnchor> {
+    if (mode!="--desktop-live" && mode!="--desktop") || flag!="--at" {return .None}
+    let .Some(x)=mac_coordinate(raw_x) else {return .None}
+    let .Some(y)=mac_coordinate(raw_y) else {return .None}
+    .Some(MacAnchor{active:true,x:x,y:y})
+}
+
+fn mac_restore(anchor:MacAnchor,mut pan:Pan,ready:bool,mut nav:MacNavigation) {
+    if !anchor.active || !ready {return}
+    let x=anchor.x
+    let y=anchor.y
+    if pan.valley {pan=valley_pan(x,y)}
+    else if pan.north {pan=north_pan(x,y)}
+    else if pan.extended {pan=south_pan(x,y)}
+    else {
+        let a=camera_x(x)
+        pan=Pan{x:a,tx:a,sx:a}
+    }
+    nav.choice=if pan.x==0 && pan.y==0 {10i64} else {MAC_MANUAL}
+}
+
+// Report once per settled manual view, never a tour or a frame in
+// transit. The default desktop is silent. A launcher decides whether
+// to retain this line for its next launch.
+fn mac_settled(mut last:MacAnchor,nav:MacNavigation,p:Pan)->bool {
+    if !last.active || nav.choice==13 || p.held || p.scrolling || p.home_distance!=0 || p.glide.total>0 ||
+        p.x!=p.tx || p.y!=p.ty || (p.x==last.x && p.y==last.y) {return false}
+    last.x=p.x
+    last.y=p.y
+    true
+}
+
+fn mac_report_view(p:MacAnchor) needs {std.sys.Stdio} {
+    try {std.sys.Stdio.write_out("Held view ${p.x} ${p.y}\n")?}
+    catch {std.sys.IoError {..}=>{}}
+}
+
+test "Desktop anchors accept only bounded signed coordinates and never select a tour" {
+    for mode in ["--desktop","--desktop-live"] {
+        let .Some(q)=mac_anchor(mode,"--at","-1734","6400") else {assert false;return}
+        assert q.active && q.x== -1734 && q.y==6400
+        for bad in ["","-"," 1","+7","7.0","0x10","1 ","3ft","--1","123456","-123456"] {
+            assert mac_anchor(mode,"--at",bad,"1") is .None
+            assert mac_anchor(mode,"--at","0",bad) is .None
+        }
+        assert mac_anchor(mode,"--tour","22","13") is .None
+    }
+    for mode in ["--city","--city-weather","--desktop-tour","--window-check","--proof"] {
+        assert mac_anchor(mode,"--at","1","2") is .None
+    }
+}
+
+test "Desktop replacement holds the same position and falls back inside a smaller map" {
+    let q=MacAnchor{active:true,x:6072,y:365}
+    let nav=mac_initial_navigation(.LiveDesktop,true,19)
+    let city=window_city()
+    city.pan=valley_pan(0,0)
+    mac_restore(q,mut city.pan,true,mut nav)
+    assert city.pan.x==6072 && city.pan.y==365 && nav.choice==MAC_MANUAL && nav.online
+    let last=q
+    let quiet=MacAnchor{}
+    for now in [0i64,24000,28000,32000,640000,86400000] {
+        window_controls(mut city,1798425600000+now,now,[],[])
+        assert city.pan.x==q.x && city.pan.y==q.y && !mac_settled(mut last,nav,city.pan)
+    }
+    mac_navigate(mut nav,mut city,MAC_LEFT,86401000)
+    assert !mac_settled(mut last,nav,city.pan)
+    window_controls(mut city,1798512003000,86403000,[],[])
+    assert city.pan.x<q.x && mac_settled(mut last,nav,city.pan)
+    assert !mac_settled(mut last,nav,city.pan) && !mac_settled(mut quiet,nav,city.pan)
+    let passing=valley_pan(128,240)
+    passing.glide.total=200
+    assert !mac_settled(mut last,nav,passing)
+    let replacement=valley_pan(0,0)
+    mac_restore(last,mut replacement,true,mut nav)
+    assert replacement.x==city.pan.x && replacement.y==city.pan.y && replacement.tx==replacement.x
+    let limit=MacAnchor{active:true,x: -99999,y:99999}
+    let north=north_pan(0,0)
+    mac_restore(limit,mut north,true,mut nav)
+    assert north.x==PAN_WEST && north.y==PAN_SOUTH
+    let south=south_pan(0,0)
+    mac_restore(limit,mut south,true,mut nav)
+    assert south.x== -198 && south.y==PAN_SOUTH
+    let small=Pan{}
+    mac_restore(q,mut small,false,mut nav)
+    assert small.x==0 && small.y==0
+    mac_restore(limit,mut small,true,mut nav)
+    assert small.x== -198 && small.y==0 && small.tx==small.x
+    nav.choice=13
+    assert !mac_settled(mut last,nav,small)
+    mac_restore(MacAnchor{active:true},mut small,true,mut nav)
+    assert nav.choice==10 && small.x==0 && small.y==0 && nav.online
+}
