@@ -19,12 +19,15 @@
 | R66 | [R66](https://robinsonstrapistorprod.blob.core.windows.net/uploads/assets/r66_poh_1_79d95f8b27.pdf#page=5) | 8.99 | 10.06 | 2 | Wider turbine cabin, skids |
 | A109 | [A109E Power](https://www.easa.europa.eu/en/downloads/7951/en#page=28) | 11.45 | 11.00 | 4 | Streamlined cabin, retractable wheels |
 | A139 | [AW139](https://www.easa.europa.eu/en/downloads/7949/en#page=5) | 13.53 | 13.80 | 5 | Retractable wheels, conventional tail |
+| S64 | [S-64F Air Crane](https://ericksoninc.com/wp-content/uploads/2023/02/2023_S64F-Spec_Single-Flyer.pdf) | 21.20 | 21.95 | 6 | [Fixed tricycle wheels](https://www.easa.europa.eu/en/downloads/7953/en#page=8), exposed beam, separate pod |
 | S76 | [S-76D](https://www.lockheedmartin.com/content/dam/lockheed-martin/rms/documents/s-76/Sikorsky-S76D-VIP-Brochure.pdf#page=19) | 13.22 | 13.41 | 4 | Long cabin, retractable wheels |
 | H60 | [UH-60M](https://www.lockheedmartin.com/content/dam/lockheed-martin/rms/documents/black-hawk/26-09010_UH-60M_Brochure_10.6.26.pdf#page=8) | 15.24 | 16.36 | 4 | Wide body, large stabilizer, fixed tailwheel |
 
 Earlier EC145 C-2s have an open tail rotor. H145 D-3s have five blades on a 10.80 m disc. Both share EC45 with the D-2. Later H135s have a 10.40 m disc. The H500 code includes multiple MD variants. H60 covers civil and military derivatives. Bell 47 dimensions vary by variant. Use [emitter category A7](https://support.adsbexchange.com/hc/en-us/articles/44705224053517-Emitter-Category-ADS-B-DO-260B-2-2-3-2-5-2) only as an 11 m generic fallback.
 
 The Bo 105 drawing measures to the tail rotor axis. For EC25 the Airbus external drawing shows 16.79 m, while the [EASA type sheet](https://www.easa.europa.eu/en/downloads/7955/en#page=22) lists 16.49 m for the fuselage. The model follows the drawing and uses the type sheet’s five-blade disc.
+
+For S64, the manufacturer’s drawing gives an external fuselage length of 21.20 m. The [EASA sheet](https://www.easa.europa.eu/en/downloads/7953/en#page=8) gives a much longer 27.23 m dimension, close to the full turning envelope. Its 21.95 m rotor diameter agrees with the [Vertical Flight Society](https://vertipedia.vtol.org/aircraft/getAircraft/aircraftID/206) and the nominal 72 ft rotor. We use that value because the metric and imperial rotor diameters on the manufacturer’s sheet disagree. The [air crane](../src/aircrane.blood) has fixed outriggers and an estimated beam centre at 3.2 m above the pavement. No load or mission equipment is assumed.
 
 ## Appearance on the map
 
@@ -36,12 +39,12 @@ The [renderer](../src/rotor.blood) draws these strokes into the existing printab
 
 ## Evidence and checks
 
-Nine complete UTC days from December 17–21 and 23–26, 2026, supplied 216 hourly [world-flights replay](https://huggingface.co/datasets/milleleaf/world-flights) files. Data from [adsb.lol contributors](https://www.adsb.lol/) under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The replay keeps the first position per aircraft in each 30-second interval. We counted observations at or below 12,000 ft within 25 nautical miles of KLAS. These counts depend on receiver coverage and dwell time. They cannot measure unique flights or the local fleet.
+Twelve complete UTC days from December 14–21 and 23–26, 2026, supplied 288 hourly [world-flights replay](https://huggingface.co/datasets/milleleaf/world-flights) files. Data from [adsb.lol contributors](https://www.adsb.lol/) under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The replay keeps the first position per aircraft in each 30-second interval. We counted observations at or below 12,000 ft within 25 nautical miles of KLAS. These counts depend on receiver coverage and dwell time. They cannot measure unique flights or the local fleet.
 
-Fifteen supported helicopter codes accounted for 46,625 of 288,286 observations. The additional profiles beyond AS50 and EC30 matched 17,621 of those observations, including 10,356 within 8 nautical miles. Only aggregate counts informed this check. No flight or operator data is needed to run the renderer.
+Sixteen supported helicopter codes accounted for 61,489 of 405,571 observations. The additional profiles beyond AS50 and EC30 matched 24,893 of those observations, including 13,508 within 8 nautical miles. Only aggregate counts informed this check. No flight or operator data is needed to run the renderer.
 
 Run `blood test --release --guard -k Rotorcraft`. The [tests](../src/rotortests.blood) cover exact size and disc projection, hover heading, protected fields, expiry, clipping at all four edges, damage masks, a repeatable beacon, shadows and printable output for both active and stopped aircraft.
 
-On Apple silicon, all 2,040 cached frames matched fresh ASCII redraws of synthetic reports over the prepared map. These included 510 motion blends and 119 frames with the helicopter centre offscreen and its shadow centre inside the view. The test covered seeks in both directions, daylight, night, hover, stopped rotors, clipped pans and report expiry. In 6,528 separate draws across 16 headings, four offsets, two rotor states and three flat backgrounds, every profile changed the printable output. This checks visibility against flat colours. It cannot guarantee that every detail remains distinct over textured terrain.
+On Apple silicon, all 2,160 cached frames matched fresh ASCII redraws of synthetic reports over the prepared map. These included 540 motion blends and 127 frames with the helicopter centre offscreen and its shadow centre inside the view. The test covered seeks in both directions, daylight, night, hover, stopped rotors, clipped pans and report expiry. In 6,912 separate draws across 16 headings, four offsets, two rotor states and three flat backgrounds, every profile changed the printable output. This checks visibility against flat colours. It cannot guarantee that every detail remains distinct over textured terrain.
 
 Next, compare shadow placement over surveyed elevations away from the airport. Until a reliable elevation is available, keep the existing fade above the runway datum.

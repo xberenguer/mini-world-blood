@@ -6,7 +6,7 @@ The extended map shows KLAS at its registered scale. **Amber tails** mark simula
 
 **Cyan tails** mark reported aircraft on the airport view. Live mode uses a short playback buffer to interpolate positions. A missing report never turns into a simulated flight. On startup the runway can be empty until two usable observations bracket the display time. Stale tracks fade out. No callsigns, registrations or raw reports go into city history.
 
-The renderer recognizes [404 aircraft designators](jettypes.md), including [eleven four-engine variants](jetdetail.md) and [17 helicopter families](ROTORCRAFT.md). Length and span follow representative models. The [paint lookup](airpaint.md) distinguishes 15 dated commercial aircraft assignments from 15 estimated operator palettes. It uses neutral colors when there is no match. Logos and fine lettering fall below the character grid.
+The renderer recognizes [405 aircraft designators](jettypes.md), including [eleven four-engine variants](jetdetail.md) and [18 helicopter families](ROTORCRAFT.md). Length and span follow representative models. The [paint lookup](airpaint.md) distinguishes 15 dated commercial aircraft assignments from 15 estimated operator palettes. It uses neutral colors when there is no match. Logos and fine lettering fall below the character grid.
 
 This is an illustrative desktop scene. It cannot establish current runway use, air traffic clearances or flight status.
 
@@ -149,7 +149,7 @@ The [FAA approach system description](https://www.faa.gov/documentLibrary/media/
 
 The [aircraft renderer](../src/airshadow.blood) projects the swept wings, engines, fuselage and stabilizers onto the ground opposite the Las Vegas sun. It uses the selected sky on both sides of a time shift. The aircraft can approach more slowly while the sky advances. Morning and afternoon shadows change direction, and overcast conditions reduce their contrast. The original Strip camera keeps its own aircraft treatment.
 
-The surface reference is 3.85 m above the wheels. In the [Airbus A320 ground clearance table](https://www.airbus.com/sites/g/files/jlcbta136/files/2023-05/Airbus-techdata-AC-A320_0523.pdf), section 2-3-0, page 3, the 78,400 kg aft configuration gives 1.792 m and 5.904 m at F2 and F4. Their midpoint rounds to 3.85 m. Rotorcraft use an estimated 1.65 m body height. Other categories can override the narrowbody reference.
+The surface reference is 3.85 m above the wheels. In the [Airbus A320 ground clearance table](https://www.airbus.com/sites/g/files/jlcbta136/files/2023-05/Airbus-techdata-AC-A320_0523.pdf), section 2-3-0, page 3, the 78,400 kg aft configuration gives 1.792 m and 5.904 m at F2 and F4. Their midpoint rounds to 3.85 m. Rotorcraft use an estimated 1.65 m body height, rising to 3.2 m for the S-64’s high beam. Other categories can override the narrowbody reference.
 
 The shadow starts at the ground fix, before the camera compresses altitude. Airborne height uses the estimated runway grade. The shadow softens and fades between 25 and 140 m above the surface or when its horizontal reach grows from 125 to 240 m. The renderer caps grazing rays near four degrees and fades them out at the horizon. These are visual estimates. The model has no building occlusion, cloud positions or detailed terrain beyond the runway. A future survey could add a separate body height for the heaviest aircraft.
 
