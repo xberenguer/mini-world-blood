@@ -22,6 +22,10 @@ SUPPLEMENT_ARCHIVES = {
 }
 
 VERSION = "20261228b"
+# Cache the viewer and its WASM contract together irrespective of which
+# optional traffic or housing pack is chosen.
+VIEW_BUILD = "20261228f"
+STREETS_BASE = "https://github.com/xberenguer/mini-world-blood/releases/download/vegas-residential-streets-20261228"
 TAG = "vegas-region-20261228"
 BASE = "https://github.com/xberenguer/mini-world-blood/releases/download/" + TAG
 LOTS_BASE = "https://github.com/xberenguer/mini-world-blood/releases/download/vegas-outer-lots-20261228"
@@ -38,7 +42,7 @@ DETAILS_MARKER = f'data-details="{DETAILS_DIR}"'
 ARCHIVES = {
     "season.bin": (1281794, "d2cef0c05b73918ed13588d6485277bb59d6038e3fd0f5cdec67b8e623bf9999"),
     "mountain-roads.bin": (1081445, "98a3009eec55c4081423a8923b952abd48d21177c1f1f8a145de6b3df826f5ec"),
-    "mountain-streets.bin": (812488, "6c3e0717eebc99585f624566025e6e04e14a7e48c6eac88716b20c9f34025840"),
+    "mountain-streets.bin": (1234609, "a1c19ef0df1c73d353074bcccd947ddff706ea4a4128b6aaf3df671d7762810c"),
     "ridge.bin": (238701002, "f07eac807442ee576f790f1b0379eef453cbc47abee6ec6b614ef4c17891518e"),
     "basin.bin": (188548392, "73cc8136c43cc315de73d525bd0f9bf4cb305623e4f5b18c0b78dcdc1fa2c925"),
     "lots.bin": (5516645, "fce3f008766b215be3c4b293247ae90109d186392496938e5401835e1c9a8988"),
@@ -53,7 +57,9 @@ CREDITS = """Regional elevation from USGS 3DEP.
 
 def download(name, target, size):
     base = LOTS_BASE if name == "lots.bin" else BASE
-    if name == HOMES_KEY:
+    if name.startswith("mountain-streets-"):
+        base = STREETS_BASE
+    elif name == HOMES_KEY:
         base, name = HOMES_BASE, "lots.bin"
     elif name == DETAILS_KEY:
         base, name = DETAILS_BASE, DETAILS[0]
@@ -156,7 +162,7 @@ def supplement_page(doc, wire_size):
         raise ValueError("Review the regional edition and consent text")
     mb = (wire_size + 999999) // 1000000
     return (doc.replace(marker, f'data-region="{SUPPLEMENT_VERSION}"')
-            .replace(script, f'src="./view.js?v={SUPPLEMENT_VERSION}"')
+            .replace(script, f'src="./view.js?v={VIEW_BUILD}"')
             .replace(size, f"<strong>{mb} MB</strong>")
             .replace("Regional elevation from USGS 3DEP.",
                      "Modeled traffic uses OpenStreetMap roads and 2025 NDOT and FHWA counts. "
@@ -226,15 +232,16 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
             if details:
                 marker = HOMES_MARKER if homes else f'data-region="{SUPPLEMENT_VERSION}"'
                 page = page.replace(marker, marker + " " + DETAILS_MARKER)
-                page = page.replace("view.js?v=20261228c", "view.js?v=20261228e")
-            elif homes:
-                page = page.replace("view.js?v=20261228c", "view.js?v=20261228d")
             if homes:
                 page = page.replace("Regional elevation from USGS 3DEP.",
                     "Expanded building footprints and estimated heights from "
                     '<a href="https://docs.overturemaps.org/guides/buildings/">Overture Maps</a>, '
                     'Microsoft and © OpenStreetMap contributors, ODbL.<br>'
                     "Regional elevation from USGS 3DEP.")
+    elif site:
+        mb = (sum(pins[name][0] for name, _, _ in entries) + 999999) // 1000000
+        page = page.replace('src="./view.js"', f'src="./view.js?v={VIEW_BUILD}"')
+        page = page.replace("<strong>436 MB</strong>", f"<strong>{mb} MB</strong>")
     names = [asset(name, digest) + ".gz" if site else Path(name).name for name, _, digest in entries]
     for name in names:
         if os.path.lexists(folder / name):

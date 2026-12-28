@@ -26,11 +26,11 @@ class Pins(unittest.TestCase):
             self.assertEqual(args[args.index("--max-filesize")+1], str(wire))
         both = sum(n for n, _ in stage.ARCHIVES.values()) + sum(n for n, _ in stage.supplement_pins().values()) + wire
         full = both + stage.HOMES_ARCHIVE[0]
-        self.assertEqual((both, full), (440777523, 446933550))
+        self.assertEqual((both, full), (441199644, 447355671))
         with_homes = full - stage.ARCHIVES["lots.bin"][0]
-        self.assertEqual(with_homes, 441416905)
+        self.assertEqual(with_homes, 441839026)
         doc = f'data-region="{stage.VERSION}" <strong>436 MB</strong> src="./view.js"'
-        for total, mb in ((both, 441), (with_homes, 442)):
+        for total, mb in ((both, 442), (with_homes, 442)):
             self.assertIn(f"<strong>{mb} MB</strong>", stage.supplement_page(doc, total))
 
     def test_viewer_must_match_the_pins(self):
@@ -93,7 +93,7 @@ class Details(unittest.TestCase):
             self.assertEqual(page.call_args.args[1], 8*len(fixtures.WIRE) + len(self.wire))
         doc = self.index.read_text()
         self.assertIn('data-region="20261228c"', doc)
-        self.assertIn("view.js?v=20261228e", doc)
+        self.assertIn("view.js?v=20261228f", doc)
         self.assertEqual(doc.count(stage.DETAILS_MARKER), 1)
         self.assertNotIn("data-lots=", doc)
         self.assertEqual(self.public.read_bytes(), self.wire)
@@ -114,7 +114,7 @@ class Details(unittest.TestCase):
                 self.install(homes=True)
                 self.assertEqual(page.call_args.args[1], 7*len(fixtures.WIRE) + len(homes.WIRE) + len(self.wire))
             doc = self.index.read_text()
-            for marker in (stage.HOMES_MARKER, stage.DETAILS_MARKER, "view.js?v=20261228e"):
+            for marker in (stage.HOMES_MARKER, stage.DETAILS_MARKER, "view.js?v=20261228f"):
                 self.assertEqual(doc.count(marker), 1)
             self.assertIn(f'data-region="20261228c" {stage.HOMES_MARKER} {stage.DETAILS_MARKER}', doc)
             self.assertEqual(len(list(self.site.rglob("*.bin.gz"))), 7+10)

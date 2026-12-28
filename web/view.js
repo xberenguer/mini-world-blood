@@ -61,8 +61,7 @@ const illustrated = new URL(location.href).searchParams.get('map') !== 'survey';
 const lotEdition = region && regionVersion === '20261228c' ? document.documentElement.dataset.lots : undefined;
 const detailTag = region && regionVersion === '20261228c' ? document.documentElement.dataset.details : undefined;
 const detailEdition = /^mountain-details-[0-9a-f]{64}$/.test(detailTag) ? detailTag : undefined;
-const workerPath = detailEdition ? './worker.js?v=20261228e' : lotEdition ? './worker.js?v=20261228d' :
-  regionVersion === '20261228c' ? './worker.js?v=20261228c' : './worker.js';
+const workerPath = region ? './worker.js?v=20261228f' : './worker.js';
 const worker = new Worker(new URL(workerPath, import.meta.url));
 const tell = data => worker.postMessage(data);
 const weather = byId('weather'), weatherTip = byId('weather-tip');

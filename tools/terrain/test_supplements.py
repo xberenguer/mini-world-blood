@@ -96,7 +96,7 @@ class Supplements(unittest.TestCase):
     def test_site_and_native_round_trip(self):
         self.run_stage("site", self.site, self.source, supplements=True)
         self.assertIn('data-region="20261228c"', self.index.read_text())
-        self.assertIn("view.js?v=20261228c", self.index.read_text())
+        self.assertIn("view.js?v=20261228f", self.index.read_text())
         self.assertIn("1 MB", self.index.read_text())
         self.assertIn("City of Las Vegas TEFO", self.index.read_text())
         self.assertIn("NDOT and FHWA", self.index.read_text())

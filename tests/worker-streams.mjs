@@ -691,7 +691,7 @@ test('show timeout and fatal worker guard discard even a late successful respons
 
 // Keep the host state machine real. Substitute a tiny consumer at the
 // synchronous Wasm boundary so the low-memory CI run needs no public data.
-const regionOrder = ['season', 'mountain-roads', 'mountain-streets', 'ridge', 'basin', 'lots'];
+const regionOrder = ['season', 'mountain-roads', 'mountain-streets-416178196b9d13c6f96c47749f69b781bfb2a34e14803f3224b7338fb918d04e', 'ridge', 'basin', 'lots'];
 
 function regionalFixture({ version = '20261228b', supports = true, memory = true, edition, probe = 'both', intervals, roof, detail, deadlines, hash } = {}) {
   const requests = [], posts = [], calls = [];
@@ -810,7 +810,7 @@ test('region waits for the sixth EOF, cancels cleanly and retries without old by
   f.send({ type: 'layers', count: 6 });
   assert.equal(f.requests.length, 0);
   f.start();
-  assert.equal(f.posts[0].total, 770308976);
+  assert.equal(f.posts[0].total, 771178352);
   const old = f.requests.shift();
   f.cancel();
   assert.equal(old.options.signal.aborted, true);
@@ -1266,7 +1266,7 @@ test('page offer and deployed worker pins agree without fetching or exposing arb
       'let message; const worker = {postMessage: m => message=m};' +
       view.slice(view.indexOf("worker.postMessage({ type: 'start'"),view.indexOf('function cancelPointer')) +
       '({message,workerPath})',host);
-    if (match) assert.equal(offered.workerPath,'./worker.js?v=20261228e');
+    if (match) assert.equal(offered.workerPath,'./worker.js?v=20261228f');
     const probes = vm.runInNewContext(source + `
       start=async()=>{};
       self.onmessage({data:message});

@@ -25,7 +25,7 @@ SUPPLEMENTS = (
 
 
 def asset(name, digest):
-    if name in ("mountain-traffic.bin", "mountain-lamps.bin"):
+    if name in ("mountain-traffic.bin", "mountain-lamps.bin", "mountain-streets.bin"):
         return f"{name[:-4]}-{digest}.bin"
     return name
 
@@ -33,7 +33,7 @@ def asset(name, digest):
 SURVEY = (
     ("season.bin", 4149144, "0a6172df74983a69ff90f17c754d03903e6d4cb19c19f2f4e1f0433745dce321"),
     ("mountain-roads.bin", 2149888, "3cdbf2b86f988a9e30b528a4347b888cd71f42b2cfd50ff228a46a1288ab0a13"),
-    ("mountain-streets.bin", 1665044, "009acc00dbc9a9b7d121dcc4cca4590998e6ad8b319199f0c6fbc78756fc0b59"),
+    ("mountain-streets.bin", 2534420, "416178196b9d13c6f96c47749f69b781bfb2a34e14803f3224b7338fb918d04e"),
     ("ridge.bin", 352548900, "c6b17916630d5b31a7addf90ad0c2bd529ff23842efa2ee7bb0019f29c8712f2"),
     ("basin.bin", 401313492, "a29d891b7703517cfb97a8b04c539471fc9b982d91368861aca02df17a2c26b1"),
     ("lots.bin", 8482508, "01b42c809f653e28ea32269e97d6e51588bf50d5967a31ada44cd7d21ed47fae"),

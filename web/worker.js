@@ -57,7 +57,7 @@ function detailAdvertised() {
 }
 const regionFiles = [
   ['season', 4149144, 16], ['mountain-roads', 2149888, 17],
-  ['mountain-streets', 1665044, 18], ['ridge', 352548900, 19], ['basin', 401313492, 20],
+  ['mountain-streets-416178196b9d13c6f96c47749f69b781bfb2a34e14803f3224b7338fb918d04e', 2534420, 18], ['ridge', 352548900, 19], ['basin', 401313492, 20],
   lots
 ];
 const regionTotal = regionFiles.reduce((n, file) => n + file[1], 0);
@@ -784,9 +784,7 @@ async function loadEdition(illustrated, signal) {
 
 async function start(canvas, edition, illustrated) {
   screen = canvas?.getContext('2d', { alpha: false });
-  const code = detailAdvertised() ? './vegas.wasm?v=20261228e'
-    : offerRim && offeredHomes === 'lots-' + nextLots.sha256 ? './vegas.wasm?v=20261228d'
-    : offerRim ? './vegas.wasm?v=20261228c' : './vegas.wasm';
+  const code = offerRegion ? './vegas.wasm?v=20261228f' : './vegas.wasm';
   const loadCode = fetch(code).then(async response => {
     if (!response.ok) throw new Error('Unable to load Blood.');
     return WebAssembly.instantiate(await response.arrayBuffer(), { env });

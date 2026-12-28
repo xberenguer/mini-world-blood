@@ -29,7 +29,7 @@ class Staging(unittest.TestCase):
         for name, _, _ in stage.SURVEY:
             raw = name.encode() * 4
             compressed = gzip.compress(raw, mtime=0)
-            (self.source / (name + ".gz")).write_bytes(compressed)
+            (self.source / (stage.asset(name, sha256(raw).hexdigest()) + ".gz")).write_bytes(compressed)
             archives[name] = (len(compressed), sha256(compressed).hexdigest())
             layers.append((name, len(raw), sha256(raw).hexdigest()))
         for name, value in (("SURVEY", layers), ("ARCHIVES", archives)):
@@ -44,10 +44,14 @@ class Staging(unittest.TestCase):
     def test_footprint_release_is_separate_and_required(self):
         self.assertEqual(len(stage.SURVEY), 6)
         with patch.object(stage.subprocess, "run") as execute:
-            for name, size, _ in stage.SURVEY:
-                stage.download(name, "target", size)
+            for name, size, digest in stage.SURVEY:
+                public = stage.asset(name, digest)
+                stage.download(public, "target", size)
                 base = stage.LOTS_BASE if name == "lots.bin" else stage.BASE
-                self.assertEqual(execute.call_args[0][0][-1], f"{base}/{name}.gz")
+                if name == "mountain-streets.bin":
+                    self.assertEqual(public, f"mountain-streets-{digest}.bin")
+                    base = stage.STREETS_BASE
+                self.assertEqual(execute.call_args[0][0][-1], f"{base}/{public}.gz")
         self.assertNotEqual(stage.LOTS_BASE, stage.BASE)
         (self.source / "lots.bin.gz").unlink()
         with self.assertRaises(ValueError):
@@ -61,8 +65,8 @@ class Staging(unittest.TestCase):
         native = self.root / "native"
         native.mkdir()
         stage.stage("native", native, self.source)
-        for name, _, _ in stage.SURVEY:
-            arc = name + ".gz"
+        for name, _, digest in stage.SURVEY:
+            arc = stage.asset(name, digest) + ".gz"
             self.assertEqual((native / name).read_bytes(), name.encode()*4)
             self.assertEqual((self.site / arc).read_bytes(), (self.source / arc).read_bytes())
         with self.assertRaises(ValueError):
