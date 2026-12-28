@@ -22,7 +22,14 @@ priv fn leaf_square(mut day:[u32],mut md:[u32],mut dark:[u32],x:i32,y:i32,paint:
     }
 }
 
-test "Plate plants separates lawns and textured crowns and excludes ambiguous surfaces" {
+priv fn leaf_at(marks:[u32],at:u64)->u32 {
+    for mark in marks {
+        if mark>>8==at.to_u32() {return mark&255}
+    }
+    0
+}
+
+test "Plate plants separate lawns and textured crowns and exclude ambiguous surfaces" {
     let day=Vec.filled(1280*832,0u32)
     let md=Vec.filled(day.len(),0u32)
     let dark=Vec.filled(SOUTH_SIZE,0u32)
@@ -49,14 +56,14 @@ test "Plate plants separates lawns and textured crowns and excludes ambiguous su
         x+=10
     }
     let mask=leaf_scan(day,md,dark)
-    assert mask.len()==2*day.len()
-    assert mask[join_address(360,100).0]==1 && mask[join_address(370,100).0]==2
-    assert mask[join_address(380,100).0]==1 && mask[join_address(400,100).0]==1
-    for i in [390i32,410,420,430,440,450,460,470,480] {assert mask[join_address(i,100).0]==0}
+    assert mask.center.len()>0 && mask.wings.len()==0
+    for i in [360i32,380,400] {assert leaf_at(mask.center,join_address(i,100).0)==GROW_LAWN}
+    assert leaf_at(mask.center,join_address(370,100).0)==GROW_CROWN
+    for i in [390i32,410,420,430,440,450,460,470,480] {assert leaf_at(mask.center,join_address(i,100).0)==0}
     assert day[join_address(360,100).0]==lawn && dark[join_address(360,100).1]==ground
 }
 
-test "Plate plants reads across both packed seams and leaves every possible join and spare column alone" {
+test "Plate plants read across both packed seams and leave every possible join and spare column alone" {
     let day=Vec.filled(1280*832,0u32)
     let md=Vec.filled(day.len(),0u32)
     let dark=Vec.filled(SOUTH_SIZE,0u32)
@@ -66,27 +73,146 @@ test "Plate plants reads across both packed seams and leaves every possible join
     }
     for y in [16i32,803] {leaf_square(mut day,mut md,mut dark,450,y,0x506432,0x07151b)}
     let mask=leaf_scan(day,md,dark)
-    assert mask.len()==2*day.len()
-    let row=day.len()+1280*50
-    assert mask[row+98]==1 && mask[row+1180]==1
-    assert mask[row+73]==0 && mask[row+1206]==0
-    assert mask[1280*16+450]==0 && mask[1280*803+450]==0
-    for i in 99u64..1180 {assert mask[row+i]==0}
+    let row=199u64*50
+    assert mask.wings.len()==2
+    assert leaf_at(mask.wings,row+98)==GROW_LAWN && leaf_at(mask.wings,row+99)==GROW_LAWN
+    assert leaf_at(mask.center,1280*16+450)==0 && leaf_at(mask.center,1280*803+450)==0
+    for i in 1u64..mask.center.len() {assert mask.center[i]>mask.center[i-1]}
 }
 
-test "Plate plants refuses absent, shifted, uniform and unrelated sources" {
+test "Plate plants refuse absent, shifted, uniform and unrelated sources" {
     let day=Vec.filled(1280*832,0u32)
     let md=Vec.filled(day.len(),0u32)
-    assert plate_plants(day,md,no_extension()).len()==0
-    assert leaf_scan(day,md,[]).len()==0 && leaf_scan([],md,[]).len()==0
+    assert plate_plants(day,md,no_extension()).center.len()==0
+    assert leaf_scan(day,md,[]).center.len()==0 && leaf_scan([],md,[]).center.len()==0
     let survey=South{light:Vec.filled(SOUTH_SIZE,0u32),dark:Vec.filled(SOUTH_SIZE,0u32),
         current:Vec.filled(CROP_SIZE,0u32),survey_time:1798320081}
     leaf_checks(mut day,mut survey.dark,4)
-    assert leaf_scan(day,md,survey.dark).len()==0
+    assert leaf_scan(day,md,survey.dark).center.len()==0
     leaf_checks(mut day,mut survey.dark,0)
-    assert leaf_scan(day,md,survey.dark).len()==0
+    assert leaf_scan(day,md,survey.dark).center.len()==0
     survey.dark=Vec.filled(SOUTH_SIZE,0u32)
     leaf_checks(mut day,mut survey.dark,0)
-    assert leaf_scan(day,md,survey.dark).len()==2*day.len()
-    assert plate_plants(day,md,survey).len()==0
+    assert leaf_scan(day,md,survey.dark).center.len()>0
+    assert plate_plants(day,md,survey).center.len()==0
+}
+
+priv fn plate_reference(day:u32,night:u32,t:VegasTime,level:i32,kind:u32)->u32 {
+    let bands=sky_bands(level)
+    let base=wing_reference(day,night,bands)
+    if level<=0 || kind==0 {return base}
+    growing_shift(base,growing_sky(growing_ink(kind,growing_date(t)),bands))
+}
+
+test "Plate plants change on clean and dense exposures, a Strip return and a rewind at identical sunlight" {
+    let city=window_city()
+    let day=Vec.filled(1280*832,0xff557337u32)
+    let night=Vec.filled(day.len(),0x101723u32)
+    let grass=1280u64*89+750
+    let tree=1280u64*430+801
+    city.cache.south.gardens.center.push((grass.to_u32()<<8)|GROW_LAWN)
+    city.cache.south.gardens.center.push((tree.to_u32()<<8)|GROW_CROWN)
+    city.cache.south.current=Vec.filled(CROP_SIZE,0u32)
+    let winter=1768507200000i64
+    let summer=1784145600000i64
+    let leap=1709236800000i64
+    let level=65536i32
+    for view in [(winter,65536i32),(summer,65536),(summer,65536),(leap,65536),
+            (winter,65536),(summer,31234),(summer,31234),(winter,31234),
+            (winter,0),(summer,0),(winter,65536),(winter,65536)] {
+        let t=vegas_date(view.0)
+        let key=city.cache.clean_date
+        let old=city.base[grass]
+        let dense=std.i32.abs(level-view.1)>=32
+        city.cache.aligned=true
+        prepare_light(mut city.cache,mut city.base,mut city.frame,day,night,mut city.wings,day,night,
+            mut city.edge,Pan{},t,level,view.1)
+        assert city.cache.prepared==dense && city.cache.dense==dense
+        if dense {
+            assert city.cache.clean_date==key && city.base[grass]==old
+        } else {
+            assert city.cache.clean_date==growing_key(t,view.1) && city.cache.clean_level==view.1
+        }
+        if key!=growing_key(t,view.1) || view.1!=level {assert !city.cache.aligned}
+        for k in [grass,tree,tree+1] {
+            let kind=if k==grass {GROW_LAWN} else if k==tree {GROW_CROWN} else {0u32}
+            let c=if dense {city.frame[k]} else {city.base[k]}
+            assert c==plate_reference(day[k],night[k],t,view.1,kind)
+        }
+        level=view.1
+    }
+    // A distant view can have the same solar exposure as a different
+    // local date. Its hidden clean base should survive until the return.
+    let old=city.base[grass]
+    let t=vegas_date(summer)
+    prepare_light(mut city.cache,mut city.base,mut city.frame,day,night,mut city.wings,day,night,
+        mut city.edge,south_pan(PAN_EAST,0),t,level,level)
+    assert city.base[grass]==old && city.cache.clean_date==growing_key(vegas_date(winter),level)
+    prepare_light(mut city.cache,mut city.base,mut city.frame,day,night,mut city.wings,day,night,
+        mut city.edge,Pan{},t,level,level)
+    assert city.base[grass]!=old && city.base[grass]==plate_reference(day[grass],night[grass],t,level,GROW_LAWN)
+    assert day[grass]==0xff557337 && night[grass]==0x101723
+}
+
+test "Plate plants grade new wing columns once on either side through odd pans and a date change" {
+    let day=Vec.filled(1280*832,0u32)
+    let night=Vec.filled(day.len(),0u32)
+    wing_fixture(mut day,mut night)
+    let marks=Vec.with_capacity<u32>(199)
+    let row=420u64
+    for col in 0u64..199 {
+        if col%3==0 {continue}
+        let kind=if col%3==1 {GROW_LAWN} else {GROW_CROWN}
+        marks.push((((row*199)+col).to_u32()<<8)|kind)
+    }
+    let wings=Vec.filled(199*832,0x76292242u32)
+    let cache=WingCache{}
+    for visit in [(1768507200000i64,65536i32),(1784145600000,65536),(1784145600000,18283),
+            (1768507200000,18283),(1768507200000,0),(1784145600000,0),(1768507200000,65536)] {
+        let t=vegas_date(visit.0)
+        for x in [-1i32,-7,3,-5,1,15,0,-197,199,200,-198,200,200] {
+            expose_wings(mut wings,day,night,mut cache,x,visit.1,t,marks)
+            for col in 0u64..199 {
+                let world=if col<99 {col.to_i32()-99} else {col.to_i32()+1181}
+                let screen=2*world-x
+                if screen< -1 || screen>2559 {continue}
+                let k=1280*row+if col<99 {col} else {col+1081}
+                let kind=if col%3==1 {GROW_LAWN} else if col%3==2 {GROW_CROWN} else {0u32}
+                assert wings[row*199+col]==plate_reference(day[k],night[k],t,visit.1,kind)
+            }
+        }
+    }
+}
+
+priv fn planted_window()->WindowCity {
+    let city=window_city()
+    city.dial.value= -60000
+    for y in 75u32..83 {
+        for x in 840u32..859 {city.cache.south.gardens.center.push(((1280*y+x)<<8)|GROW_LAWN)}
+        for x in 94u32..105 {city.cache.south.gardens.wings.push(((199*y+x)<<8)|GROW_CROWN)}
+    }
+    city
+}
+
+test "Plate plants give the same final ASCII on a held preview, a rewind and a cold start" {
+    let day=Vec.filled(1280*832,0x507338u32)
+    let night=Vec.filled(day.len(),0x101723u32)
+    let rtc=empty_rtc()
+    let city=planted_window()
+    let winter=1768507200000i64
+    let summer=1784145600000i64
+    let dusk=1798416000123i64
+    let end=1798790400000i64
+    for point in [(winter,0i32),(summer,0),(summer,0),(winter,0),(winter,-9),(summer,-9),
+            (summer,11),(dusk,11),(end-1,11),(end,11),(winter,11),(summer,0)] {
+        let cold=planted_window()
+        let x=point.1
+        let real=point.0+60000
+        city.pan=Pan{x:x,tx:x,sx:x}
+        cold.pan=Pan{x:x,tx:x,sx:x}
+        assert window_frame(mut city,day,night,day,night,rtc,real,0,[],[])
+        assert window_frame(mut cold,day,night,day,night,rtc,real,0,[],[])
+        assert city.now==point.0 && city.pan.x==x && ascii_frame(city.pixels)
+        for i in 0u64..city.pixels.len() {assert city.pixels[i]==cold.pixels[i]}
+    }
 }

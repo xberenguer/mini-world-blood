@@ -1,17 +1,22 @@
 namespace projector
 
-// One-time material index for the illustrated Strip. The two dense planes
-// follow day and md exactly, including the unused middle of the latter.
+// Sorted destination indices with the growing material in the low byte.
+// Keep only matches. The margins already use the exposed 199-column pitch.
+struct PlatePlants {
+    center:Vec<u32>=Vec.with_capacity<u32>(0)
+    wings:Vec<u32>=Vec.with_capacity<u32>(0)
+}
+
 // Inspect the registered exposures before join_band mixes in the survey.
-fn plate_plants(day:[u32],md:[u32],map:South)->Vec<u8> {
+fn plate_plants(day:[u32],md:[u32],map:South)->PlatePlants {
     if map.current.len()!=CROP_SIZE || map.light.len()!=SOUTH_SIZE || map.dark.len()!=SOUTH_SIZE {
-        return Vec.filled(0,0u8)
+        return PlatePlants{}
     }
     let all=MapBox{left:0,top:0,right:1280,bottom:832}
     let strip=lot_stamp(day,all)
     // Original RGB and the same plate after road_relief, respectively.
-    if (strip!=0x2924097a70a54f3f && strip!=0x2d7bd9698111a379) ||
-        lot_stamp(md,all)!=0x6efe0cd2de62183c {return Vec.filled(0,0u8)}
+    if (strip!=0x2924097a70a54f3f && strip!=0x7a317cdf07b1b35a) ||
+        lot_stamp(md,all)!=0x6efe0cd2de62183c {return PlatePlants{}}
     leaf_scan(day,md,map.dark)
 }
 
@@ -34,7 +39,7 @@ priv fn leaf_ground(c:u32)->bool {
     r<=14 && g>=r+6 && b>=g && b<=g+7 && b<=36
 }
 
-priv fn leaf_patch(day:[u32],md:[u32],dark:[u32],x:i32,y:i32,c:u32)->u8 {
+priv fn leaf_patch(day:[u32],md:[u32],dark:[u32],x:i32,y:i32,c:u32)->u32 {
     let greens=0i32
     let painted=0i32
     let low=255i32
@@ -59,9 +64,9 @@ priv fn leaf_patch(day:[u32],md:[u32],dark:[u32],x:i32,y:i32,c:u32)->u8 {
     // Measure variation within the foliage only. A bright adjacent roof
     // or a dark path should never turn a flat lawn into a tree.
     if high-low<=24 {
-        if painted>=7 && g>=r+6 {return 1}
+        if painted>=7 && g>=r+6 {return GROW_LAWN}
     } else if b<=73 && r>=b+12 && g>=b+28 && (g>=r || painted>=7) {
-        return 2
+        return GROW_CROWN
     }
     0
 }
@@ -69,11 +74,11 @@ priv fn leaf_patch(day:[u32],md:[u32],dark:[u32],x:i32,y:i32,c:u32)->u8 {
 // Test the spatial alignment with the survey independently of its date.
 // Enough patches should match, and match better here than when displaced
 // by four source samples in any cardinal direction.
-fn leaf_scan(day:[u32],md:[u32],dark:[u32])->Vec<u8> {
+fn leaf_scan(day:[u32],md:[u32],dark:[u32])->PlatePlants {
     if day.len()!=1280*832 || md.len()!=day.len() || dark.len()!=SOUTH_SIZE {
-        return Vec.filled(0,0u8)
+        return PlatePlants{}
     }
-    let plants=Vec.filled(2*day.len(),0u8)
+    let plants=PlatePlants{center:Vec.with_capacity<u32>(16384)}
     let aligned=0i32
     let west=0i32
     let east=0i32
@@ -95,11 +100,33 @@ fn leaf_scan(day:[u32],md:[u32],dark:[u32])->Vec<u8> {
             if leaf_ground(dark[k+rows]) {south+=1}
             if !leaf_ground(dark[k]) {continue}
             aligned+=1
-            let out=if wing {a.0+day.len()} else {a.0}
-            plants[out]=leaf_patch(day,md,dark,x,y,c)
+            let kind=leaf_patch(day,md,dark,x,y,c)
+            if kind==0 {continue}
+            if wing {
+                let col=if x<0 {x+99} else {x-1280+99}
+                plants.wings.push(((y*199+col).to_u32()<<8)|kind)
+            } else {
+                plants.center.push((a.0.to_u32()<<8)|kind)
+            }
         }
     }
     let other=std.num.max(std.num.max(west,east),std.num.max(north,south))
-    if aligned<8192 || aligned*20<other*21 {return Vec.filled(0,0u8)}
+    if aligned<8192 || aligned*20<other*21 {return PlatePlants{}}
     plants
+}
+
+// Shift only freshly exposed samples, before any lamps or activity.
+// A zero width selects the center. A wing expansion selects only the
+// new columns, so revisiting an exposed span cannot accumulate colour.
+fn leaf_exposure(mut dst:[u32],marks:[u32],t:VegasTime,level:i32,left:u64,width:u64) {
+    if marks.len()==0 || level<=0 {return}
+    let date=growing_date(t)
+    let sky=sky_bands(level)
+    let lawn=growing_sky(growing_ink(GROW_LAWN,date),sky)
+    let crown=growing_sky(growing_ink(GROW_CROWN,date),sky)
+    for mark in marks {
+        let at=(mark>>8).to_u64()
+        if width!=0 && (at%199<left || at%199>=left+width) {continue}
+        dst[at]=growing_shift(dst[at],if (mark&255)==GROW_CROWN {crown} else {lawn})
+    }
 }
