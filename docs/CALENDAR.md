@@ -1,6 +1,6 @@
 # Las Vegas calendar checks
 
-The [visitor guide](EVENTS.md) uses Las Vegas local time. The original checks cover entries 1–123 at `0af59a1` and 124–134 through `c43c2fe`. The linked scene notes cover the revised Sphere and airport entries and additions 135–152. Dates describe the simulation. The review used project records without rechecking outside listings or changing schedules. See [release differences](EVENTS.md#version-differences) for availability.
+The [visitor guide](EVENTS.md) uses Las Vegas local time. The original checks cover entries 1–123 at `0af59a1` and 124–134 through `c43c2fe`. The linked scene notes cover the revised Sphere and airport entries and additions 135–161. Dates describe the simulation. The review used project records without rechecking outside listings or changing schedules. See [release differences](EVENTS.md#version-differences) for availability.
 
 **First check the holiday changes together.** Then look for the next Rio shows and the next county work plan. The Downtown Loop has the oldest timetable gap. The last date in the model never establishes that a place closed.
 
@@ -69,5 +69,14 @@ The [visitor guide](EVENTS.md) uses Las Vegas local time. The original checks co
 | [150](PARADE.md) | The last listed parade was December 19, 2026. Black Friday was excluded. The visiting team was only scheduled for December 18. | Check Downtown Summerlin for a new season and any special appearances. Keep last year’s nine evenings for replay. |
 | [151](BOOKSTORE.md) | Check weekday and Sunday opening with the parish. The January 10, 2026 event specifically included the bookstore. The following Winterfest has no confirmed opening. | Compare a regular Saturday, the published exception and the first return from the shop after Sunday liturgy. |
 | [152](GATEPOOLS.md) | Check the club’s April opening and October close at the east courts. The west pool runs year round. Recheck seasonal changes and whether the published classes move. | Compare both ends of the east season, a winter morning and a hot July afternoon. The adjacent spas are outside the model. |
+| [153](OAKEY.md) | 58 scheduled evenings from October 2, 2026 through January 1, 2027. Tickets stop half an hour before closing. | Check Opportunity Village for new dates, early closes and changes to the train or slide. |
+| [154](ORLEANS.md) | The exterior was checked against operator photos and the March 2026 YESCO repair report. The 24-second display cycle is simulated. | Review the facade and marquee after a refit. The report supplies no blackout dates. |
+| [155](DECATUR.md) | The lobby opens at 6 AM and closes at 10 PM. The drive-through stays open all night. | Check the Decatur restaurant for holiday hours or a revised lane layout. |
+| [156](PUBSHUTTLE.md) | 42 regular-season home games through April 10, 2027. The December 16, 21 and 31 departures have individual listings. | Check the pub calendar and NHL start times again before extending the 90 and 60 minute offsets. |
+| [157](TROPICANA.md) | Nine complete overnight shifts between March 25 and April 5, 2024. The schedule stops at 9:30 AM each morning. | Keep this as a historical replay. Check for a new dated notice before adding a present-day restriction. |
+| [158](TROPICANA.md) | The October 21, 2026 gas relocation report describes a westbound reduction. The model uses only that date and estimates the working hours. | Check Southwest Gas and county records for evidence of additional dates. |
+| [159](TROPICANA.md) | The power work is scheduled around the clock from November 23 through December 30, 2026. Shift changes and cable progress are estimated. | Check the stadium access notices for changes. Keep open access to the connecting streets. |
+| [160](RTC202BRIDGE.md) | RTC lists the detour for the week of December 14–18, 2026. Trips use the service dates and stop times in the matching GTFS edition. | Obtain a matching timetable and notice for the next bridge removal. Signals and boarding are modeled. |
+| [161](DISCGOLF.md) | The two Spring Fling rounds use temporary tees on March 28, 2026. Ordinary play follows separate daylight and heat rules. | Check the county course plan and tournament caddy book before moving another tee. |
 
 When dates change, save the public source and its review date. Check the camera just before opening, during activity and after the final departure. Include an adjacent quiet day, the prior evening for overnight service and a daylight saving change when relevant. Keep past replays intact.
