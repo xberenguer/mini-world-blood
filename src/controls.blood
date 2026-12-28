@@ -156,7 +156,7 @@ struct Pan {
     x:i32=0,y:i32=0, tx:i32=0,ty:i32=0, sx:i32=0,sy:i32=0
     when:i64=0, dx:i32=0,dy:i32=0,held:bool=false,moved:bool=false,extended:bool=false,north:bool=false,valley:bool=false,west:bool=false,summerlin:bool=false,mountains:bool=false
     down:i64=0,scrolling:bool=false,press:u32=0,home_distance:i32=0
-    glide:BorderGlide=BorderGlide{}
+    hand:i32=0,glide:BorderGlide=BorderGlide{}
 }
 // Returning home cancels the press, its tap target and any outstanding
 // edge glide. A late button-up cannot start another trip. The world
@@ -219,7 +219,11 @@ fn nudge(current:i32,dir:i32)->i32 {
     // Make the exact original framing reachable after any free drag.
     if (current<0 && next>0) || (current>0 && next<0) {0} else {next}
 }
+// Fixed geographic steps for menu navigation and scripted camera tours.
 fn gesture_event(mut p:Pan,event:u64,now:i64) {
+    pan_event(mut p,event,now,0)
+}
+fn pan_event(mut p:Pan,event:u64,now:i64,width:i32) {
     let kind=gesture_kind(event)
     let x=((event>>16)&16383).to_i32()-8192
     let y=(event&16383).to_i32()-8192
@@ -230,10 +234,11 @@ fn gesture_event(mut p:Pan,event:u64,now:i64) {
         if p.glide.total>0 {tick_glide(mut p,now)}
         // A fresh edge contact inherits the current speed. A focus
         // cancellation or grabbing the home spring stops the old action.
-        if p.held || p.home_distance>0 {
+        if p.held || p.home_distance>0 || p.hand>0 || width>0 {
             p.home_distance=0;p.tx=p.x;p.ty=p.y
             p.glide=BorderGlide{}
         }
+        p.hand=if active {width} else {0}
         p.dx=dir.0;p.dy=dir.1;p.held=active
         p.moved=false;p.scrolling=false;p.down=now
         p.press=if active {gesture_stamp(event)} else {0}
@@ -257,12 +262,13 @@ fn gesture_event(mut p:Pan,event:u64,now:i64) {
         p.moved=true;p.glide=BorderGlide{}
     }
     if p.moved {
-        pan_position(mut p,p.sx-x,p.sy-y)
+        pan_position(mut p,p.sx-hand_delta(x,p.hand),p.sy-hand_delta(y,p.hand))
         p.tx=p.x;p.ty=p.y
     }
     if kind!=3 {return}
     p.held=false;p.press=0;p.when=now
     if p.moved {return}
+    if p.hand>0 {hand_release(mut p,age,now);return}
     // Event time decides the target, frame time decides what is visible.
     // Never rewind a preview to the release timestamp or skip ahead to
     // the destination when a press and release reach us in one frame.
@@ -286,12 +292,12 @@ fn gesture_event(mut p:Pan,event:u64,now:i64) {
     }
     start_glide(mut p)
 }
-fn handle_border(mut p:Pan,q:u64,now:i64) needs {Edge,std.sys.Stdio} {
+fn handle_border(mut p:Pan,q:u64,now:i64,width:i32) needs {Edge,std.sys.Stdio} {
     while true {
         let event=Edge.read(q)
         if event==0 {break}
         let age=gesture_age(p.press,event)
-        gesture_event(mut p,event,now)
+        hand_contact(mut p,event,now,width)
         if gesture_kind(event)==3 {
             let action=if p.moved {"drag"} else if p.scrolling {"hold"} else {"click"}
             if age>=0 {std.sys.Stdio.eprintln("Camera ${action} to ${p.tx},${p.ty} · pointer ${age} ms")}
@@ -356,24 +362,24 @@ test "Rapid clicks survive a shared frame and a returning drag never turns into 
             gesture_begin(g,2400.0,202.0,q)
             gesture_end(g,1.0,1.0,q)
         }
-        handle_border(mut p,q,0)
+        handle_border(mut p,q,0,128)
         tick_pan(mut p,160)
         assert p.x>0 && p.x<100 && p.tx==200 && p.y==0
         gesture_begin(g,1300.0,128.0,q)
         gesture_motion(g,440.0,360.0,q)
-        handle_border(mut p,q,161)
+        handle_border(mut p,q,161,128)
         let grip=p.sx
         assert p.x== -198 && p.y==0
         gesture_end(g,0.0,0.0,q)
-        handle_border(mut p,q,321)
+        handle_border(mut p,q,321,128)
         assert p.x==grip && p.y==0 && p.tx==grip && p.ty==0
         let east=south_pan(0,0)
         Edge.send(q,timed_message(1,2450,1590,0xffffffc4))
-        handle_border(mut east,q,500)
-        handle_border(mut east,q,670)
+        handle_border(mut east,q,500,128)
+        handle_border(mut east,q,670,128)
         Edge.send(q,timed_message(3,0,0,60))
-        handle_border(mut east,q,700)
-        assert !east.held && !east.scrolling && east.tx==320 && east.ty==233
+        handle_border(mut east,q,700,128)
+        assert !east.held && !east.scrolling && east.tx==128 && east.ty==93
     }
 }
 
