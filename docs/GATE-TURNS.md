@@ -2,7 +2,7 @@
 
 The [57 surveyed parking positions](AIRPORT.md#aircraft-at-the-surveyed-stands) now fill through the evening and empty in a morning rush. Most daytime visits last about an hour. A jet can spend the night at its bridge, with occasional service visits. These are simulated stays in both offline and live views. A nearby aircraft report takes visual priority.
 
-At camera **(3848, 288)**, compare December 30, 2026 at **10:05 a.m. Pacific** (`1798653900000` ms) with **11:05 p.m.** (`1798700700000` ms). In the morning, look for the short regional jet near the center at E9 and the A321 at D35 to its lower right. The evening view has more occupied stands.
+At camera **(3848, 288)**, compare December 30, 2026 at **10:05 a.m. Pacific** (`1798653900000` ms) with **11:05 p.m.** (`1798700700000` ms). In the morning, look for the short regional jet near the center at E9 and the 42.1 m 737 at D35 to its lower right. The evening view has more occupied stands.
 
 ## What the public data measures
 
@@ -44,3 +44,34 @@ A separate Apple silicon replay used all 57 decoded keys and sampled every five 
 The last two targets apply the estimated visit rate to the domestic intervals on an average day. The model tracks the overnight rise but is light around noon and late evening. The next useful check is how much time long layovers actually spend away from the bridge.
 
 A second local check covered 52 camera positions, time seeks and alternating live reports. On Apple silicon, 2,808 frames matched clean redraws in each of the original and ASCII views. Each run included 780 time blends, 316 frames with visible synthetic reports and 20 cases with a visible shadow from a parked aircraft outside the view. The ASCII check also validated the final text grid. The geometry check compared 48,340 poses on the four moving routes with the swept outlines of the parked jets. The smallest gap was 30.61 m. These measurements describe the scene only.
+
+## Aircraft sizes by operator
+
+A parked Southwest aircraft now draws from the three 737 sizes it flew into LAS in this sample. At Frontier's E8 and E10, the model fits its A320 but lacks room for the larger A321. At the four moving stands, Delta supplies the size mix for D41, D40 and D42, and American for D14. These choices estimate what fits the drawing. They do not identify a particular flight.
+
+The [Chockwise LAS survey](https://chockwise.com/airports/las) for November 29 through December 26, 2026 associates a gate with an airline when the airline and its regional partners together flew at least 70% of movements there. It reports activity at 108 gates. The [109-gate airport count](#what-the-public-data-measures) remains the denominator for estimating visits. The survey is a short, rolling sample. Airlines share gates and can change their assignments.
+
+For the [monthly counts](../src/operatorfleet.blood), split the [T-100 arrivals](AIRPORT.md#aircraft-sizes-in-the-offline-fleet) by `UNIQUE_CARRIER`, calendar month and size group. Each row below shows the reporting carrier's totals at LAS from October 2025 through September 2026. Regional carriers retain their own codes. A reporting carrier can cover several brands, so an aircraft size alone cannot confirm the paint. The count in the eight supported groups excludes other sizes before any further limits at the stand. Only the airport-wide fallback includes the E175.
+
+| Gate survey | T-100 code | All arrivals | In eight groups | Parked positions using this mix |
+| --- | --- | ---: | ---: | ---: |
+| [Southwest](https://chockwise.com/airports/las/southwest) | WN | 86,067 | 86,067 | 11 |
+| [Delta](https://chockwise.com/airports/las/delta) | DL | 15,428 | 11,417 | 4 |
+| [United](https://chockwise.com/airports/las/united) | UA | 15,188 | 14,847 | 4 |
+| [American](https://chockwise.com/airports/las/american) | AA | 14,002 | 13,910 | 4 |
+| [Frontier](https://chockwise.com/airports/las/frontier) | F9 | 13,363 | 13,363 | 7 |
+| [Alaska](https://chockwise.com/airports/las/alaska) | AS | 7,250 | 6,363 | 3 |
+| [Allegiant](https://chockwise.com/airports/las/allegiant) | G4 | 6,954 | 6,954 | 4 |
+| [JetBlue](https://chockwise.com/airports/las/jetblue) | B6 | 4,030 | 4,028 | 1 |
+| [Breeze](https://chockwise.com/airports/las/breeze) | MX | 2,003 | 0 | 0 |
+| [Viva Aerobus](https://chockwise.com/airports/las/viva-aerobus) | VB | 971 | 971 | 1 |
+
+Of the 57 positions, 13 lack a clear [operator hint](../src/gateoperators.blood). Five others lack a represented size that fits in every month. The carriers at E9 and D3 have no fitting size. At D5, only American's 115 A319 arrivals would fit, and at E14 only Alaska's six 737-700 arrivals. Both have months with none. Breeze's types at D32 fall outside these eight sizes. All 18 positions keep their previous monthly size selection for the available space.
+
+At the other 39 positions, the simulation drops sizes that exceed the available length, then samples the remaining monthly counts in proportion to their frequency. The same visit keeps the same draw, including overnight and across a change of month. This set of stands has its own mix of operators and space limits, so its combined proportions can differ from the whole airport.
+
+Run `blood test --release --guard -k 'KLAS operator'`. The [tests](../src/operatorfleettests.blood) check annual totals, both ends of each size interval, the 18 fallbacks and a year of moving turns. In a local calendar 2026 replay, 66,280 of the 96,554 visits used operator counts. The other 30,274 retained the original size draw. Weight each position's fitted proportions by the number of visits there that month. Across the 39 positions, the largest difference from the resulting monthly share was 0.82 percentage points or less. The annual difference was below 0.18 points. Single gates vary more.
+
+A second replay used the updated solar clock for UTC 2026. All 34,369 booked turns kept the same size through approach, docking and climb. For the 25,789 modeled Delta turns and 8,580 American turns, monthly shares stayed within 1.06 and 1.33 percentage points of their respective supported mixes. The four routes still run on an accelerated clock. A new run of the 52 camera positions on the ASCII map matched clean redraws on all 2,808 frames.
+
+The next useful refinement is to measure how often a specific operator actually uses each shared gate and check additional aircraft outlines against the bridges. The current model applies each supported hint to every simulated visit there.

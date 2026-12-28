@@ -1,0 +1,105 @@
+namespace projector
+
+// BTS T-100, LAS inbound scheduled passenger segments, Oct 2025 to
+// Sep 2026. Each row holds January through December counts in the
+// same order as turn_model. See docs/GATE-TURNS.md for exclusions.
+priv fn operator_mix(airline:Airline,month:i32)->[i32;8] {
+    let m=(month-1).to_u64()
+    match airline {
+        .Southwest=>[ // WN
+            [2262i32,2149,2633,2751,2817,2637,2663,2469,2301,2755,2646,2835][m],
+            0,0,[1701i32,1625,1891,1688,1676,1622,1681,1599,1446,1777,1765,1790][m],
+            [2669i32,2665,2987,2916,3080,3029,3179,3017,3009,3051,2624,2662][m],0,0,0
+        ],
+        .American=>[ // AA
+            0,[1i32,0,0,1,8,26,24,28,26,0,1,0][m],
+            [0i32,0,0,2,6,4,10,4,3,0,3,0][m],
+            [264i32,335,416,453,400,286,352,221,228,285,263,314][m],
+            [84i32,72,62,97,145,177,215,169,227,213,91,87][m],
+            0,0,[623i32,592,727,729,725,622,604,716,693,800,730,746][m]
+        ],
+        .Delta=>[ // DL
+            0,[4i32,0,22,24,5,0,2,0,0,1,0,13][m],
+            [35i32,28,30,17,1,0,1,0,0,17,18,39][m],
+            [118i32,116,113,137,208,235,238,193,155,148,126,139][m],
+            0,[426i32,349,453,471,351,194,203,226,310,339,311,312][m],
+            0,[554i32,475,565,505,301,279,276,284,262,593,564,631][m]
+        ],
+        .United=>[ // UA
+            0,[0i32,0,0,0,1,0,0,0,0,0,0,0][m],
+            [1i32,0,0,0,0,1,0,1,0,0,0,2][m],
+            [147i32,160,220,137,246,251,326,224,161,186,182,200][m],
+            [143i32,175,222,157,170,293,262,323,368,247,148,197][m],
+            [465i32,360,302,317,350,307,284,286,289,430,470,419][m],
+            [315i32,295,395,372,356,200,201,285,306,314,290,258][m],
+            [179i32,180,191,213,156,99,128,148,142,104,145,145][m]
+        ],
+        .Frontier=>[ // F9
+            0,0,[337i32,199,407,397,430,352,442,455,574,701,628,468][m],
+            0,0,0,0,[587i32,651,669,703,726,859,930,918,841,296,333,460][m]
+        ],
+        .Allegiant=>[ // G4
+            0,[401i32,388,503,425,392,413,463,399,325,385,385,561][m],
+            [124i32,94,100,113,176,184,177,162,160,268,203,153][m],0,0,0,0,0
+        ],
+        .Alaska=>[ // AS
+            [0i32,1,0,0,0,0,0,0,0,0,3,2][m],
+            0,0,[118i32,108,156,166,100,125,142,170,158,82,111,127][m],
+            [21i32,25,33,29,20,12,30,43,74,10,14,27][m],
+            [239i32,176,206,194,195,186,185,196,135,222,203,178][m],
+            [156i32,166,174,166,180,133,160,114,107,169,164,179][m],
+            [34i32,29,30,29,32,30,30,29,30,0,0,0][m]
+        ],
+        .JetBlue=>[ // B6
+            0,0,[0i32,7,8,1,0,1,0,1,3,6,0,0][m],
+            0,0,0,0,[340i32,327,432,395,381,299,280,291,342,295,321,298][m]
+        ],
+        .Viva=>[ // VB
+            0,0,[16i32,10,48,13,6,9,34,17,8,23,22,33][m],
+            0,0,0,0,[70i32,70,32,56,56,62,56,70,79,59,60,62][m]
+        ],
+        _=>[0i32;8]
+    }
+}
+
+// Require a fitting size in every month. E9 and D3 have none for
+// their operators. The only short types at D5 and E14 disappear
+// in some months. D32's operator flies unmodelled types.
+fn gate_fleet_operator(i:u64)->Airline {
+    match i {
+        16|21|22|41|42=>.Unknown,
+        _=>gate_operator(i)
+    }
+}
+
+// Restrict the observed monthly counts to the available length
+// before sampling. Every supported operator has a nonzero total.
+priv fn operator_size(airline:Airline,month:i32,limit:u64,roll:i32)->Airframe {
+    let counts=operator_mix(airline,month)
+    let n=0i32
+    for i in 0u64..limit {n+=counts[i]}
+    let rank=roll*n/10000
+    let k=0u64
+    while k+1<limit && rank>=counts[k] {
+        rank-=counts[k]
+        k+=1
+    }
+    turn_model(k)
+}
+
+priv fn gate_size_for(i:u64,month:i32,room:f64,roll:i32)->Airframe {
+    let airline=gate_fleet_operator(i)
+    if airline==.Unknown {return gate_size(month,room,roll)}
+    operator_size(airline,month,if room<14.0 {5u64} else {8},roll)
+}
+
+fn turn_size_for(start:i64,slot:i32)->Airframe {
+    let airline=turn_operator(slot)
+    if airline==.Unknown {return turn_airframe(start)}
+    // Each 40-minute cycle offers three Delta and one American
+    // booking. Stratify each operator's sequence independently.
+    let cycle=(start/600000-slot.to_i64())/4
+    let ordinal=if slot==3 {cycle} else {cycle*3+slot.to_i64()}
+    let day=vegas_date(start+KLAS_TOUCHDOWN.to_i64()*1000)
+    operator_size(airline,day.month,8,turn_pick(ordinal))
+}
