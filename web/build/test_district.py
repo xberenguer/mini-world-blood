@@ -1,6 +1,7 @@
 """Data-free checks for the district preparation boundary."""
 from email.utils import formatdate
 import errno
+import gzip
 import hashlib
 from http.client import IncompleteRead, RemoteDisconnected
 import io
@@ -25,6 +26,64 @@ class DistrictInputs(unittest.TestCase):
         self.source = Path.cwd() / "input"
         self.source.mkdir()
         self.expected = hashlib.sha256(b"roof").hexdigest()
+
+    @patch("district.fetch", side_effect=AssertionError("unexpected source fetch"))
+    @patch("district.published")
+    def test_only_explicit_published_district(self, restore, fetch):
+        with patch.dict(os.environ, {"PUBLISHED_DISTRICT": "1"}, clear=True):
+            with self.assertRaises(SystemExit):
+                district.main()
+            restore.assert_not_called()
+            os.environ["DISTRICT"] = "1"
+            district.main()
+            restore.assert_called_once_with()
+
+    @patch("district.download", side_effect=AssertionError("unexpected network"))
+    def test_published_never_combines_with_local_inputs(self, download):
+        for key in ("DISTRICT_INPUTS", "PBF"):
+            with patch.dict(os.environ, {key: "local"}, clear=True):
+                with self.assertRaisesRegex(SystemExit, "offline district"):
+                    district.published()
+        download.assert_not_called()
+
+    @patch.dict(os.environ, {}, clear=True)
+    @patch("district.download", side_effect=AssertionError("unexpected network"))
+    def test_incomplete_public_set_is_rejected_before_download(self, download):
+        with patch.dict(district.PUBLIC_MAPS, {}, clear=True):
+            with self.assertRaisesRegex(SystemExit, "registry"):
+                district.published()
+        download.assert_not_called()
+
+    @patch.dict(os.environ, {}, clear=True)
+    def test_only_the_seven_registered_maps_reach_the_decoder(self):
+        files = {"north", "south", "valley", "sun", "west", "summerlin", "northcast"}
+        self.assertEqual(set(district.PUBLIC_MAPS), {f + ".bin" for f in files})
+        archives = []
+
+        def serve(name, url, size, digest):
+            self.assertEqual(url, "https://xberenguer.github.io/mini-world-blood/" + name)
+            self.assertEqual((size, digest), district.PUBLIC_MAPS[name[:-3]][1:])
+            self.assertRegex(digest, r"^[a-f0-9]{64}$")
+            archives.append(name)
+            Path(name).write_bytes(gzip.compress(b"map"))
+
+        with patch("district.download", side_effect=serve), patch("district.copy_checked") as check:
+            district.published()
+        self.assertCountEqual(archives, [f + ".bin.gz" for f in files])
+        self.assertEqual(check.call_count, 7)
+        for call_args in check.call_args_list:
+            _, name, length, digest = call_args.args
+            self.assertEqual(length, district.PUBLIC_MAPS[name][0])
+            self.assertRegex(digest, r"^[a-f0-9]{64}$")
+
+    @patch.dict(os.environ, {}, clear=True)
+    def test_public_archive_still_requires_the_decoded_survey(self):
+        def serve(name, *args):
+            Path(name).write_bytes(gzip.compress(b"road"))
+
+        with patch("district.download", side_effect=serve):
+            with self.assertRaisesRegex(SystemExit, "Short district input"):
+                district.published()
 
     def test_checks_size_and_content_before_consumption(self):
         for n, payload in enumerate((b"", b"roo", b"roof!", b"road")):
