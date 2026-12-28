@@ -2,6 +2,12 @@
 
 ## 27 December 2026
 
+### Aircraft at LAS stands
+
+The [gate survey and operator counts](docs/GATE-TURNS.md) inform 39 of 57 parked positions and four moving turns. The 2026 replay applied monthly operator counts to 66,280 of 96,554 parked visits. The remaining visits retained the airport-wide fallback. All 34,369 moving bookings retained their original size from approach to climb. Annual fitted shares were within 0.18 percentage points in the combined 39-stand sample.
+
+The integrated tree at `1e4bdc9` passed 929 macOS release, 924 ARM64 Linux and 894 portable tests. The four reference images and both 56-frame replays passed. Next, separate the colors of modeled flights from confirmed reports. More complete gate-use evidence would let shared stands handle multiple carriers.
+
 ### Mac camera controls
 
 **LV → Move map** nudges the desktop in four directions or holds the last visible tour frame. **Central Strip** centers the camera independently of the clock. In the focused window, W A S D tap or hold an edge and H or Home recenters. Both use the [shared camera](src/controls.blood). The desktop still passes clicks through to Finder. [Map limits and keyboard scope](docs/CAMERA.md) include the side-only fallback.
