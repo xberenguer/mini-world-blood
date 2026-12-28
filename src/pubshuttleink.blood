@@ -1,0 +1,100 @@
+namespace projector
+
+fn pub_pavement(mask:[u8],x:i32,y:i32)->bool {
+    if mask.len()<SOLAR_BASE || x<830 || x>=870 || y<2616 || y>=2686 {return false}
+    let u=x-2*NORTH_LEFT
+    let v=y-2*NORTH_TOP
+    let a=u/2
+    let b=v/2
+    if !hacienda_traffic_ground(mask,a,b) || (u%2==1 && !hacienda_traffic_ground(mask,a+1,b)) {return false}
+    v%2==0 || (hacienda_traffic_ground(mask,a,b+1) && (u%2==0 || hacienda_traffic_ground(mask,a+1,b+1)))
+}
+
+priv fn pub_dot(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],
+        q:MapPin,color:u32,power:i32) {
+    if power<=0 {return}
+    let x=std.f64.round(q.x).to_i32()
+    let y=std.f64.round(q.y).to_i32()
+    let dx=((q.x-x.to_f64())*32.0).to_i32()
+    let dy=((q.y-y.to_f64())*32.0).to_i32()
+    for j in -1i32..=1 {
+        let v=32*j-dy
+        for i in -1i32..=1 {
+            let u=32*i-dx
+            let d=u*u+v*v
+            if d>=2150 || !pub_pavement(mask,x+i,y+j) {continue}
+            let k=power*std.num.min(1536,2150-d)/1536
+            if k>0 {hotel_dot(mut pix,mut keys,mut tiles,x+i-p.x,y+j-p.y,color,k.to_u32())}
+        }
+    }
+}
+
+priv fn pub_walk(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],
+        origin:MapPin,d:PubTrip,wet:i32) {
+    for i in 0i32..d.people {
+        let age=pub_guest(d.age,i)
+        if age<0 {continue}
+        let dt=age.to_f64()/15100.0
+        let step=roof_curve(dt)
+        let x= -5.0-i.to_f64()*0.32
+        let e=x+step*( -10.7-x)
+        let n=7.8-5.8*step
+        let weight=lamp_fade(std.num.min(age,15100-age),1250+wet*3)*d.power/256
+        let coat=if i%3==0 {0xff2965u32} else if i%3==1 {0x88caff} else {0xffbb2d}
+        let foot=site_point(origin,e,n,0.0)
+        let head=site_point(origin,e,n,1.65)
+        pub_dot(mut pix,mut keys,mut tiles,p,mask,foot,0x421b47,weight)
+        pub_dot(mut pix,mut keys,mut tiles,p,mask,head,coat,weight)
+    }
+}
+
+fn pub_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],
+        t:VegasTime,clock:DistrictClock,d:PubTrip) {
+    if d.power<=0 || !pub_visible(p) || !pub_pavement(mask,848,2638) ||
+            pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let origin=pub_origin()
+    let w=if clock.sky.interpolated {clock.sky} else {settled(clock.sky)}
+    let day=t.daylight.to_u32()
+    let s=pub_distance(d.age)
+    let q=pub_path(s)
+    let a=pub_path(s-3.0)
+    let b=pub_path(s+3.0)
+    let dx=b.x-a.x
+    let dy=b.y-a.y
+    let length=std.f64.sqrt(dx*dx+dy*dy)
+    let u=dx/length
+    let v=dy/length
+    // Estimate the footprint of a 28-seat shuttle. Headlamps and
+    // side windows are grouped to survive the final character fit.
+    let green=twilight(0x117135,0x15de73,day)
+    let trim=twilight(0x07332d,0x092036,day)
+    let lamp=256-t.daylight+w.wet*t.daylight/512
+    let glow=site_point(origin,q.x+u*6.0,q.y+v*6.0,0.0)
+    pub_dot(mut pix,mut keys,mut tiles,p,mask,glow,0xffd773,d.power*lamp/400)
+    for z in 0i32..4 {
+        let h=z.to_f64()*0.91
+        for j in 0i32..9 {
+            let r=j.to_f64()-4.0
+            let x=q.x+u*r
+            let y=q.y+v*r
+            let color=if z==0 {trim} else if z==1 {green}
+                else if z==2 {if j%3==0 {green} else {0x29234cu32}}
+                else if j<7 {0xf3ecd9u32} else {green}
+            for side in [ -1.18f64,0.0,1.18] {
+                let point=site_point(origin,x+side*v,y-side*u,h)
+                pub_dot(mut pix,mut keys,mut tiles,p,mask,point,color,d.power)
+            }
+        }
+    }
+    let tail=site_point(origin,q.x-u*4.25,q.y-v*4.25,1.0)
+    let head=site_point(origin,q.x+u*4.35,q.y+v*4.35,0.7)
+    let braking=if d.age<1400 {256i32} else {114}
+    pub_dot(mut pix,mut keys,mut tiles,p,mask,tail,0xff1019,d.power*braking/256)
+    pub_dot(mut pix,mut keys,mut tiles,p,mask,head,0xffec69,d.power)
+    let door=lamp_fade(std.num.min(d.age+120000, -d.age-3200),3000)
+    if door>0 {
+        let open=site_point(origin,q.x+2.8*u+v,q.y+2.8*v-u,1.4)
+        pub_dot(mut pix,mut keys,mut tiles,p,mask,open,0xffa115,d.power*door/256)
+        pub_walk(mut pix,mut keys,mut tiles,p,mask,origin,d,w.wet)
+    }
+}
