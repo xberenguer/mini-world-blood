@@ -1,0 +1,141 @@
+namespace projector
+
+fn hacienda_traffic_corridor(p:Pan,russell:bool)->bool {
+    if !p.valley {return false}
+    if russell {south_overlap(p, -152,1941,475,2388)}
+    else {south_overlap(p, -367,1784,261,2231)}
+}
+
+fn hacienda_traffic_visible(p:Pan)->bool {
+    hacienda_traffic_corridor(p,false) || hacienda_traffic_corridor(p,true)
+}
+
+// Six 2 x 2 patches per corridor, one near each through approach.
+// All are unchanged by solar_clear. A changed survey can disable
+// one road without forcing an unrelated road to disappear.
+fn hacienda_traffic_registered(raw:[u8],russell:bool)->bool {
+    if (raw.len()!=VALLEY_FILE && raw.len()!=VALLEY_DRIVE_FILE) || !valley_header(raw) {return false}
+    if russell {
+        site_stamp(raw,[381i32,2014,165,2164, -47,2313, -56,2323,160,2172,373,2024],2,2)==0x15a0ebb4e06ac345
+    } else {
+        site_stamp(raw,[172i32,1853, -50,2007, -267,2157, -277,2167, -57,2015,164,1863],2,2)==0x284dd4a6176aac55
+    }
+}
+
+@inline
+priv fn hacienda_traffic_ground(tiles:[u8],x:i32,y:i32)->bool {
+    let k=33+2*((y/2)*SOLAR_W+x/2).to_u64()
+    let bit=1u8<<((x&1)+2*(y&1)).to_u8()
+    tiles[k]&bit!=0
+}
+
+// World coordinates in half-samples. At a half-step a foreground
+// pixel in any one of the contributing cells must block the light.
+fn hacienda_traffic_open(tiles:[u8],x:i32,y:i32)->bool {
+    if tiles.len()!=SOLAR_BASE {return false}
+    let hacienda=x>= -734 && x<=522 && y>=3568 && y<=4462
+    let russell=x>= -304 && x<=950 && y>=3882 && y<=4776
+    if !hacienda && !russell {return false}
+    let u=x-2*NORTH_LEFT
+    let v=y-2*NORTH_TOP
+    let a=u/2
+    let b=v/2
+    if !hacienda_traffic_ground(tiles,a,b) || (u%2==1 && !hacienda_traffic_ground(tiles,a+1,b)) {return false}
+    v%2==0 || (hacienda_traffic_ground(tiles,a,b+1) && (u%2==0 || hacienda_traffic_ground(tiles,a+1,b+1)))
+}
+
+// The same sun direction and cloud attenuation as the valley terrain.
+// Average roof height 1.45 m. Limit the displacement on grazing rays
+// to keep the contact shadow inside the existing damage radius.
+fn hacienda_traffic_shadow(t:VegasTime,strength:i32)->JetShade {
+    if strength<=0 || t.sun_up<=0 {return JetShade{}}
+    let height=1.45*std.f64.min(1.0,t.sun_up.to_f64()/300000.0)
+    let delta=solar_shift(t,height)
+    JetShade{x:delta.x,y:delta.y,power:std.num.min(100,strength)}
+}
+
+priv fn hacienda_traffic_cast(mut view:[u32],tiles:[u8],pan:Pan,p:RoadPoint,
+        shade:JetShade,fade:i32) {
+    let power=shade.power*fade/256
+    if power==0 {return}
+    let x=p.x-0.5*pan.x.to_f64()+shade.x
+    let y=p.y-0.5*pan.y.to_f64()+shade.y
+    for side in [ -0.6f64,0.6] {
+        let a=x+side*p.dx
+        let b=y+side*p.dy
+        let u=std.f64.floor(a).to_i32()
+        let v=std.f64.floor(b).to_i32()
+        for j in std.num.max(0,v)..std.num.min(832,v+2) {
+            let line=(1.0-std.f64.abs(j.to_f64()-b))*power.to_f64()
+            for i in std.num.max(0,u)..std.num.min(1280,u+2) {
+                let alpha=(line*(1.0-std.f64.abs(i.to_f64()-a))).to_i32()
+                if alpha<=0 || !hacienda_traffic_open(tiles,pan.x+2*i,pan.y+2*j) {continue}
+                let k=(1280*j+i).to_u64()
+                view[k]=twilight(0x241e31,view[k],alpha.to_u32())
+            }
+        }
+    }
+}
+
+// Third-lane slots 20,23,..41 are unused on the overlapping southern
+// roads. Downtown reuses them in a disjoint view with other stream IDs.
+fn hacienda_traffic_streets(mut view:[u32],mut marks:[u64],tiles:[u8],pan:Pan,
+        motion:i64,t:VegasTime,shade:JetShade,mut books:[SouthBook],hacienda:bool,russell:bool)->i32 {
+    if view.len()!=1280*832 || tiles.len()!=SOLAR_BASE || (!hacienda && !russell) {return 0}
+    let clock=south_clock(motion,(0,0))
+    let day=std.num.clamp(t.daylight,0,256)
+    let left=pan.x.to_f64()*0.5-4.0
+    let top=pan.y.to_f64()*0.5-4.0
+    let cars=[SouthCar{};256]
+    let bands=[SouthBand{};1]
+    let total=0i32
+    for id in 0i32..4 {
+        if (id<2 && !hacienda) || (id>=2 && !russell) {continue}
+        let line=NorthLine{road:hacienda_traffic_road(id),count:hacienda_traffic_count(id)}
+        if !south_in_frame(line.road,pan) || !south_cars_visible(line.road,pan) {continue}
+        let demand=north_demand(line,clock)
+        for lane in 0i32..line.road.lanes {
+            let slot=north_car_slot((2*id+lane).to_u64())
+            let count=if slot<books.len() {
+                booked_south(mut cars,line.road,lane,motion,demand,mut books[slot])
+            } else {south_lane(mut cars,line.road,lane,motion,demand)}
+            let segment=line.road.size-2
+            let offset=hacienda_traffic_offset(lane)
+            for j in 0u64..count {
+                let car=cars[j]
+                let p=south_lane_point(line.road,car.metres,offset,mut segment)
+                if p.x<left || p.y<top || p.x>left+1288.0 || p.y>top+840.0 {continue}
+                let fade=south_sight(line.road,lane,car.metres.to_i32())
+                if fade==0 {continue}
+                if shade.power>0 {hacienda_traffic_cast(mut view,tiles,pan,p,shade,fade)}
+                if road_car_pixels(mut view,pan,p,car,day,fade,bands[..0],tiles) {total+=1}
+                // The shadow can enter the view ahead of its vehicle.
+                region_mark(mut marks,p.x.to_i32()-pan.x/2,p.y.to_i32()-pan.y/2,5)
+            }
+        }
+        let curb=hacienda_traffic_offset(1)+2.7
+        for i in 0u64..line.road.stops {
+            let g=line.road.gates[i]
+            let p=south_point(line.road,g.metre.to_f64(),curb)
+            if p.x<left || p.y<top || p.x>left+1288.0 || p.y>top+840.0 {continue}
+            let hue=south_signal(south_phase(motion,g))
+            road_lamp(mut view,pan,p,hue,290-day/3,tiles)
+            region_mark(mut marks,p.x.to_i32()-pan.x/2,p.y.to_i32()-pan.y/2,4)
+        }
+    }
+    total
+}
+
+fn scheduled_hacienda(mut view:[u32],mut marks:[u64],map:South,pan:Pan,motion:i64,
+        t:VegasTime,mut books:[SouthBook])->i32 {
+    if !hacienda_traffic_visible(pan) {return 0}
+    let .Some(valley)=map.valley else {return 0}
+    let .Some(tiles)=map.solar.data else {return 0}
+    let raw=valley.bytes[..]
+    if raw.len()<32 || tiles.len()!=SOLAR_BASE || std.bytes.load_u32_le(tiles,0)!=0x314e5553 ||
+            std.bytes.load_u32_le(tiles,4).to_u64()!=std.bytes.load_u64_le(raw,24) {return 0}
+    let hacienda=hacienda_traffic_corridor(pan,false) && hacienda_traffic_registered(raw,false)
+    let russell=hacienda_traffic_corridor(pan,true) && hacienda_traffic_registered(raw,true)
+    let shade=hacienda_traffic_shadow(t,map.solar.strength)
+    hacienda_traffic_streets(mut view,mut marks,tiles,pan,motion,t,shade,mut books,hacienda,russell)
+}

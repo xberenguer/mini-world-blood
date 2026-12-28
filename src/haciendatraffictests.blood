@@ -1,0 +1,237 @@
+namespace projector
+
+test "Hacienda traffic preserves the observed hours, Russell infill and four scaled peaks" {
+    let totals=[37174i32,34598,65167,62423]
+    let order=[3263059i32,3002966,5793801,5401331]
+    let observed=[37174i32,34598,52015,49469]
+    let peak=[89i32,79,136,79]
+    let rates=[36981i64,34419,77814,75000]
+    for id in 0i32..4 {
+        let k=id.to_u64()
+        let line=NorthLine{road:hacienda_traffic_road(id),count:hacienda_traffic_count(id)}
+        assert line.count.lanes==2 && line.road.lanes==2
+        let sum=0i32
+        let actual=0i32
+        let signature=0i32
+        let best=0u64
+        let effective=0i64
+        let capped=0i32
+        for h in 0i32..168 {
+            let v=line.count.hourly[h.to_u64()]
+            assert v>0
+            sum+=v
+            if id<2 || (h>=36 && h<=160) {actual+=v}
+            signature+=(h+1)*v
+            if v>line.count.hourly[best] {best=h.to_u64()}
+            let rate=north_rate(line,VegasTime{weekday:h/24,hour:h%24})
+            if rate==10000 {capped+=1}
+            effective+=rate.to_i64()
+        }
+        assert sum==totals[k] && signature==order[k] && actual==observed[k]
+        assert best.to_i32()==peak[k] && line.count.week==sum+totals[k^1]
+        assert capped==(if id==2 {4i32} else {0})
+        assert effective*720/line.road.slot.to_i64()==rates[k]
+        for seam in [1798446600000i64,1805020200000,1793521800000,1793525400000] {
+            let start=seam-120100
+            let at=north_demand(line,south_clock(start,(0,0)))
+            for age in [120099i32,120100,120101,910000] {
+                let later=north_demand(line,south_clock(start+age.to_i64(),(0,0)))
+                assert south_chance(at,0)==south_chance(later,age)
+            }
+        }
+    }
+}
+
+test "Hacienda traffic follows two parallel through lanes and three opposing signals per road" {
+    assert !hacienda_traffic_visible(Pan{}) && !hacienda_traffic_visible(valley_pan(0,0))
+    assert !hacienda_traffic_visible(Pan{x: -1052,y:3038})
+    let pan=valley_pan( -1052,3038)
+    assert hacienda_traffic_visible(pan) && !west_traffic_visible(pan)
+    for id in 0i32..4 {
+        let r=hacienda_traffic_road(id)
+        let other=hacienda_traffic_road(id^1)
+        assert r.length==(if id==3 {2252i32} else {2251}) && r.stops==3
+        assert south_in_frame(r,pan) && south_cars_visible(r,pan)
+        assert r.top>MAP_H && r.bottom<VALLEY_BASE
+        for x in [2*r.left-2559,2*r.right] {
+            for y in [2*r.top-1663,2*r.bottom] {
+                let edge=Pan{x:x,y:y,valley:true}
+                assert south_in_frame(r,edge) && hacienda_traffic_corridor(edge,id>=2)
+            }
+        }
+        for i in 0u64..3 {
+            let g=r.gates[i]
+            assert g.start==other.gates[2-i].start
+            assert g.metre>280 && g.metre<r.length-280
+            if i>0 {assert g.metre>r.gates[i-1].metre+750}
+            let now=g.start.to_i64()
+            assert south_signal(south_phase(now,g))==0x44ffad
+            assert south_signal(south_phase(now+61000,g))==0xffbf30
+            assert south_signal(south_phase(now+65000,g))==0xff3231
+        }
+        for m in 0i32..r.length {
+            let a=south_point(r,m.to_f64(),hacienda_traffic_offset(0))
+            let b=south_point(r,m.to_f64(),hacienda_traffic_offset(1))
+            let side=gate_metres(MapPin{x:b.x,y:b.y},MapPin{x:a.x,y:a.y})
+            assert gate_sq(side)>3.25*3.25 && gate_sq(side)<3.35*3.35
+            assert (a.dx<0.0)==(id%2==0) && (b.dy>0.0)==(id%2==0)
+            assert (side.y>0.0)==(id%2==0)
+        }
+    }
+}
+
+test "Hacienda traffic stops with brake lights, follows without overlap and releases on paired cycles" {
+    // Two whole 144 s periods at full admission expose the worst
+    // storage demand. Every 500 ms, seek directly from the clock.
+    let full=SouthDemand{before:10000,current:10000,after:10000,elapsed:0}
+    let start=1798358400000i64
+    let older=[SouthCar{};256]
+    let cars=[SouthCar{};256]
+    for id in 0i32..4 {
+        let r=hacienda_traffic_road(id)
+        for lane in 0i32..2 {
+            let speed=south_speed(r,lane)
+            assert speed==(if id<2 {13900i32} else {18000})-800*lane
+            let step=speed.to_f64()/2000.0
+            let n=south_lane(mut older,r,lane,start,full)
+            let stopped=0i32
+            let crossed=[0i32;3]
+            for frame in 1i64..=576 {
+                let at=start+frame*500
+                let count=south_lane(mut cars,r,lane,at,full)
+                assert count>0 && count<cars.len()
+                let k=0u64
+                for j in 0u64..count {
+                    let b=cars[j]
+                    if j>0 {assert cars[j-1].metres-b.metres>10.65}
+                    while k<n && older[k].ticket<b.ticket {k+=1}
+                    if k==n || older[k].ticket!=b.ticket {
+                        assert b.metres<step+0.02
+                        continue
+                    }
+                    let a=older[k]
+                    assert b.paint==a.paint && b.metres>=a.metres && b.metres<=a.metres+step+0.025
+                    if b.metres==a.metres && b.brake>0 {stopped+=1}
+                    for i in 0u64..r.stops {
+                        let g=r.gates[i]
+                        let line=(g.metre-3).to_f64()
+                        if a.metres<=line && b.metres>line {
+                            // Allow one sampling interval after yellow.
+                            assert south_phase(at,g)<SOUTH_GREEN+4500
+                            crossed[i]+=1
+                        }
+                    }
+                }
+                n=count
+                for j in 0u64..n {older[j]=cars[j]}
+            }
+            assert stopped>100
+            for c in crossed {assert c>20}
+        }
+    }
+}
+
+test "Hacienda traffic reuses only spare lane books and matches a cold seek across clock jumps" {
+    let a=[SouthCar{};256]
+    let b=[SouthCar{};256]
+    let start=1798505779334i64
+    for id in 0i32..4 {
+        let line=NorthLine{road:hacienda_traffic_road(id),count:hacienda_traffic_count(id)}
+        let r=line.road
+        for lane in 0i32..2 {
+            let slot=north_car_slot((2*id+lane).to_u64())
+            assert slot==(20+6*id+3*lane).to_u64()
+            let other=south_route((slot/3).to_i32())
+            assert other.lanes<3
+            let book=SouthBook{}
+            let _=booked_south(mut b,other,0,start,south_demand(other,south_clock(start,(0,0))),mut book)
+            for at in [start,start+17,start+2900,start+7200000,start-65003,start] {
+                let demand=north_demand(line,south_clock(at,(0,0)))
+                let n=south_lane(mut a,r,lane,at,demand)
+                assert booked_south(mut b,r,lane,at,demand,mut book)==n
+                assert book.stream==400+r.id*4+lane
+                for j in 0u64..n {
+                    assert a[j].ticket==b[j].ticket && a[j].metres==b[j].metres
+                    assert a[j].brake==b[j].brake && a[j].paint==b[j].paint
+                }
+            }
+        }
+    }
+}
+
+test "Hacienda traffic rejects stale maps and every blocked half-sample under a halo" {
+    let tiles=Vec.filled(SOLAR_BASE,15u8)
+    assert SOLAR_BASE!=WEST_SUN_BYTES && SOLAR_BASE!=NORTH_BAND
+    assert !hacienda_traffic_registered([],true) && !hacienda_traffic_registered([0u8;32],false)
+    assert !hacienda_traffic_open(tiles[..SOLAR_BASE-1],0,4120)
+    assert !hacienda_traffic_open(tiles,0,0) && !hacienda_traffic_open(tiles, -735,4200)
+    assert !hacienda_traffic_open(tiles,800,3700) && !hacienda_traffic_open(tiles, -620,4650)
+    // Probe each of the four flag positions and odd camera origins.
+    for a in 0i32..2 {
+        for b in 0i32..2 {
+            let x=2*NORTH_LEFT+4*425+2*a
+            let y=2*NORTH_TOP+4*1840+2*b
+            let k=33+2*(1840*SOLAR_W+425).to_u64()
+            tiles[k]=15u8^(1u8<<(a+2*b).to_u8())
+            for j in -3i32..=3 {
+                for i in -3i32..=3 {
+                    let open=std.i32.abs(i)>1 || std.i32.abs(j)>1
+                    assert hacienda_traffic_open(tiles,x+i,y+j)==open
+                }
+            }
+            tiles[k]=15
+        }
+    }
+    let view=Vec.filled(1280*832,0u32)
+    let marks=[0u64;832]
+    let at=1798505779334i64
+    let pan=valley_pan( -1051,3039)
+    let books=Vec.filled(0,SouthBook{})
+    assert scheduled_hacienda(mut view,mut marks,no_extension(),pan,at,vegas_date(at),mut books[..])==0
+    assert hacienda_traffic_streets(mut view,mut marks,tiles[..0],pan,at,vegas_date(at),JetShade{},mut books[..],true,true)==0
+    for m in marks {assert m==0}
+}
+
+test "Hacienda traffic projects a short daylight shadow and brakes independently of headlamps" {
+    let day=vegas_date(1798574400000)
+    let night=vegas_date(1798605000000)
+    let shade=hacienda_traffic_shadow(day,100)
+    assert shade.power==100 && shade.x<0.0 && shade.y<0.0
+    assert hacienda_traffic_shadow(day,0).power==0 && hacienda_traffic_shadow(night,100).power==0
+    let low=hacienda_traffic_shadow(VegasTime{sun_up:45000,cast_east:998900},5)
+    assert low.x>0.0 && low.x*low.x+low.y*low.y<4.0 && low.power==5
+    let road=hacienda_traffic_road(0)
+    let p=south_point(road,530.0,hacienda_traffic_offset(0))
+    let pan=valley_pan( -1051,3039)
+    let tiles=Vec.filled(SOLAR_BASE,0u8)
+    let view=Vec.filled(1280*832,0x999999u32)
+    hacienda_traffic_cast(mut view,tiles,pan,p,shade,256)
+    for c in view {assert c==0x999999}
+    let open=Vec.filled(SOLAR_BASE,15u8)
+    hacienda_traffic_cast(mut view,open,pan,p,shade,256)
+    let cast=0i32
+    for c in view {if c!=0x999999 {assert c<0x999999;cast+=1}}
+    assert cast>=2 && cast<=8
+    let cars=[SouthCar{};256]
+    // The eastbound car exposes its rear to the camera. On the
+    // opposite approach the head-on angle can hide both rear lamps.
+    let line=NorthLine{road:hacienda_traffic_road(1),count:hacienda_traffic_count(1)}
+    let at=1798675500000i64
+    let count=south_lane(mut cars,line.road,0,at,north_demand(line,south_clock(at,(0,0))))
+    assert count>4
+    for j in 0u64..count {
+        let car=cars[j]
+        let model=surface_profile(car)
+        let point=south_point(line.road,car.metres,hacienda_traffic_offset(0))
+        let dy=std.f64.round(point.dy*16.0).to_i32()
+        let head=fleet_lamps(model,car.paint,dy,night.daylight,0)
+        assert head.0>=fleet_lamps(model,car.paint,dy,day.daylight,0).0
+        let incoming=fleet_lamps(model,car.paint, -dy,night.daylight,0)
+        assert incoming.0>head.0 && incoming.0>fleet_lamps(model,car.paint, -dy,day.daylight,0).0
+        for light in [day.daylight,night.daylight] {
+            let normal=fleet_lamps(model,car.paint,dy,light,0)
+            let brake=fleet_lamps(model,car.paint,dy,light,256)
+            assert normal.0==brake.0 && normal.1<brake.1
+        }
+    }
+}
