@@ -1,6 +1,6 @@
 # Aircraft type, shape and scale
 
-An exact ICAO designator selects a representative length, wingspan and outline. The model gives the E75L a 31.00 m span and the CRJ9 a 24.84 m span with the engines aft. Taxi speed, altitude, category and camera position have no effect on the selected dimensions.
+An exact ICAO designator selects a representative length, wingspan and outline. Both Embraer 175 configurations are 31.68 m long. The E75L spans 28.65 m with extended tips and the E75S spans 26.00 m with the original winglets. Taxi speed, altitude, category and camera position have no effect on the selected dimensions.
 
 The [FAA Aircraft Characteristics Database](https://www.faa.gov/airports/engineering/aircraft_char_database) supplies the October 2024 reference. Of its 388 designators, 22 already had representative models. The table in `jettypes.blood` adds 364. B3XM, [23 helicopter designs and one gyroplane](ROTORCRAFT.md) and [76 additional fixed-wing designators](LIGHTTYPES.md) bring the total to 487. The [B2 flying wing](https://www.nationalmuseum.af.mil/Visit/Museum-Exhibits/Fact-Sheets/Display/Article/195832/USAFmuseum/northrop-b-2-spirit/) and [V22 tiltrotor](https://www.navy.mil/Resources/Fact-Files/Display-FactFiles/Article/2417719/v-22b-osprey-tilt-rotor-aircraft/v-22b-osprey-tilt-rotor-aircraft/) lack matching outlines. They follow the same category fallback as unknown types.
 
@@ -26,6 +26,8 @@ Match column A exactly. Use length R and span Q with tip devices when given, oth
 | AT75 | 27.17 | 27.05 | [ATR 72-500 drawing](https://www.atr-aircraft.com/wp-content/uploads/2020/07/72-500.pdf#page=1) gives the full span. |
 | B744 | 70.67 | 64.44 | [Boeing 747-400](https://www.boeing.com/content/dam/boeing/v2/airports/acaps/747-400_Rev_F.pdf#page=32) shows the winglet configuration. |
 | B773 | 73.86 | 60.93 | [Boeing 777-300](https://www.boeing.com/content/dam/boeing/boeingdotcom/commercial/airports/faqs/arcandapproachspeeds.pdf#page=3) distinguishes the long body and original wing from the ER wing. |
+| E75L | 31.68 | 28.65 | [Embraer 175 APM 2259, section 2.2.2](https://data.ntsb.gov/Docket/Document/docBLOB?FileExtension=pdf&FileName=DCA20IA014+Attachment+2+-+Embraer+175+Airport+Planning+Manual-Rel.pdf&ID=13691419#page=30) specifies the extended wingtip. |
+| E75S | 31.68 | 26.00 | The same manual, section 2.2.1, specifies the original winglet. [FAA type designators, p. 50](https://www.faa.gov/documentLibrary/media/Order/FAA_Order_JO_7360.1K_Aircraft_Type_Designators.pdf#page=50) distinguish the two wings. |
 
 [Five additional manufacturer measurements](AIRPORT.md#reported-shapes) refine AT46, AT76, BCS1, BCS3 and GLEX. The other designators keep their existing dimensions.
 

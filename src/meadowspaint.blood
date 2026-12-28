@@ -1,0 +1,104 @@
+namespace projector
+
+// Geometry © OpenStreetMap contributors, ODbL 1.0. Local east and north
+// in decimetres. Ignore the unverified link across the parking drive.
+// The approach from 24 m follows an estimated sidewalk to the Red Entrance.
+fn meadows_lane(station:f64,back:bool)->SouthRoad {
+    let road=SouthRoad{id:207,left:0,right:WEST_LEFT,top:0,bottom:NORTH_TOP}
+    if station>=24.0 {
+        south_survey(mut road,[
+            24i32,-21716,62466, 30,-21716,62523, 37,-21723,62597, 47,-21759,62687,
+            55,-21812,62754, 86,-22029,62967, 155,-22513,63458, 162,-22559,63511,
+            167,-22573,63560, 176,-22595,63647, 189,-22588,63779, 200,-22545,63884,
+            213,-22470,63982, 222,-22409,64058, 225,-22408,64084])
+    } else if back {
+        south_survey(mut road,[ -4i32,-21760,62196, 0,-21757,62231])
+    } else {
+        south_survey(mut road,[
+            -55i32,-21440,62035, -53,-21443,62015, -36,-21616,62015, -26,-21616,62108,
+            -23,-21616,62140, -14,-21617,62230, 0,-21757,62231])
+    }
+    road
+}
+
+fn meadows_reaches(map:South,p:Pan)->bool {
+    if !south_overlap(p, -1510, -325, -1419, -290) || !west_bus_reaches(map,p) {return false}
+    let .Some(raw)=map.west else {return false}
+    for q in [( -1445i32, -303i32,0xb39889u32),( -1492, -306,0xb79d8d),
+            ( -1505, -317,0xb69c8c),( -1506, -320,0x98906d)] {
+        let k=32+3*((q.1-NORTH_TOP)*WEST_WIDTH+q.0-WEST_LEFT).to_u64()
+        if (std.bytes.load_u32_le(raw,k)&0xffffff)!=q.2 {return false}
+    }
+    true
+}
+
+fn meadows_person(v:MeadowsVisit,p:Pan,phase:i64)->TerminalRider {
+    let s=meadows_station(v,phase)
+    if s>=219.0 || (s>1.0 && s<24.0) {return TerminalRider{}}
+    let back=phase>=v.trip.request.exit
+    let handoff=if back {v.board+1500-phase} else {phase-v.alight+1500}
+    let range=if s>=24.0 {std.f64.min(s-24.0,219.0-s)} else {1.0-s}
+    let power=std.num.min(lamp_fade(handoff.to_i32(),840),lamp_fade((range*1000.0).to_i32(),1000))
+    if power<=0 {return TerminalRider{}}
+    let q=south_point(meadows_lane(s,back),if s>0.0 && s<24.0 {0.0} else {s},0.0)
+    let x=std.f64.round(q.x*512.0).to_i32()-p.x*256
+    let y=std.f64.round(q.y*512.0).to_i32()-p.y*256
+    if x< -768 || y< -768 || x>2563*256 || y>1667*256 {return TerminalRider{}}
+    let coats=[0xffcc72u32,0x8ee7ed,0xe4c6fb,0xff9570,0x5addbc,0xffe8bd]
+    TerminalRider{x:x,y:y,power:power,shade:coats[(auto_seed(207,v.trip.person)%6).to_u64()]}
+}
+
+// The two shopping windows never share a visible walk. Test the
+// ground at their feet. A roof can mask one tap without hiding the walker.
+fn meadows_rider(cover:[u8],p:Pan,phase:i64)->TerminalRider {
+    let t=vegas_date(phase)
+    if t.hour<11 || t.hour>17 {return TerminalRider{}}
+    for slot in 0i32..2 {
+        if (slot==0 && t.hour>14) || (slot==1 && t.hour<14) {continue}
+        let person=meadows_person(meadows_visit(phase,t,slot),p,phase)
+        if person.power==0 {continue}
+        let x=std.f64.floor(person.x.to_f64()/256.0).to_i32()+p.x
+        let y=std.f64.floor(person.y.to_f64()/256.0).to_i32()+p.y
+        if west_ground_open(cover,x,y) {return person}
+    }
+    TerminalRider{}
+}
+
+fn meadows_pending(map:South,p:Pan,phase:i64,join:MotionJoin)->bool {
+    if !meadows_reaches(map,p) {return false}
+    let .Some(cover)=map.solar.west else {return false}
+    (join.weight<256 && meadows_rider(cover,p,phase).power!=0) ||
+        (join.weight!=0 && meadows_rider(cover,p,join.outgoing).power!=0)
+}
+
+fn meadows_layer(mut pix:[u32],mut keys:[u64],mut tiles:u64,map:South,p:Pan,
+        phase:i64,day:i32,join:MotionJoin) {
+    if !meadows_reaches(map,p) {return}
+    let .Some(cover)=map.solar.west else {return}
+    let now=meadows_rider(cover,p,phase)
+    let before=if join.weight==0 {TerminalRider{}} else {meadows_rider(cover,p,join.outgoing)}
+    meadows_platform(mut pix,mut keys,mut tiles,cover,p,before,now,day,join.weight)
+}
+
+fn meadows_platform(mut pix:[u32],mut keys:[u64],mut tiles:u64,cover:[u8],p:Pan,
+        before:TerminalRider,now:TerminalRider,day:i32,weight:u32) {
+    if (now.power==0 && before.power==0) || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    // Keep individual covered taps intact under the edge of a roof.
+    let hidden=[0u64;30]
+    let n=0u64
+    for r in [before,now] {
+        if r.power==0 {continue}
+        let x=std.f64.floor(r.x.to_f64()/256.0).to_i32()
+        let y=std.f64.floor(r.y.to_f64()/256.0).to_i32()
+        for j in std.num.max(0,y-2)..std.num.min(1664,y+3) {
+            for i in std.num.max(0,x)..std.num.min(2560,x+3) {
+                if west_ground_open(cover,p.x+i,p.y+j) {continue}
+                let k=(j*2560+i).to_u64()
+                hidden[n]=(k<<32)|pix[k].to_u64()
+                n+=1
+            }
+        }
+    }
+    terminal_platform(mut pix,mut keys,mut tiles,day,[before],[now],std.num.min(weight,256u32))
+    for item in hidden[..n] {pix[item>>32]=(item&0xffffffff).to_u32()}
+}
