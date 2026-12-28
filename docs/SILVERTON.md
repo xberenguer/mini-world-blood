@@ -89,6 +89,8 @@ site-specific visibility sensor or live guest counts. It uses only the
 city's existing weather input. Offline checks use calm conditions or
 explicit synthetic test values.
 
+Compare the [empty-handed walk and the return with a tray](MOMENTS.md#silverton) on July 4, 2026.
+
 ## Rendering and verification
 
 The loader checks four interior 5 × 3 daytime roof patches after validating

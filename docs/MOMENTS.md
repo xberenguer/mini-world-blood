@@ -1,0 +1,49 @@
+# Three moments in miniature
+
+Use the [offline camera](../DEVELOPMENT.md#reproduce-a-camera-view-on-linux-or-macos) on a calm day in the simulation. Each pair uses the same pan and crop. Local times are Pacific. The CLI takes Unix milliseconds. Crops use `width × height + left + top` in the original 2560 × 1664 frame and include whole ASCII cells.
+
+| Detail | Pan X, Y | Crop | Quiet | Active |
+| --- | --- | --- | --- | --- |
+| Silverton, July 4, 2026 | `4195 3805` | `90x70+1240+671` | 11:00:21.568 · `1783188021568` | 11:00:46.968 · `1783188046968` |
+| Sunset Park, April 12, 2026 | `6072 365` | `155x98+1350+734` | 08:53:59.000 · `1776009239000` | 08:54:04.450 · `1776009244450` |
+| DISCOVERY, January 5, 2027 | `-1650 -2874` | `80x63+1020+839` | 12:51:53.100 · `1799182313100` | 12:51:50.000 · `1799182310000` |
+
+## Silverton
+
+Find the pale green walker near (1282, 701) on the south deck. The guest crosses the same point empty-handed and then carrying a pale tray with an orange accent. The [summer program](SILVERTON.md#timetables-and-weather) gives the food service hours. The [walk](../src/silverpool.blood) uses the first full circuit after food service opens. The detour, 4.6-second stop under cover and tray are illustrative.
+
+## Sunset Park
+
+Start with clear water. Follow the quickest boat around the upper left bend near (1381, 767). The [wake](../src/pondink.blood) opens on the outside of the turn. Compare the straight at `1776009248900` and the opposite bend near (1470, 800) at `1776009253700`. The [08:54 Sport Hydro results](https://namba19.liverc.com/results/?id=6671088&p=view_race_result) record six boats with one timed lap each. The [replay](SUNSET-MODELS.md#race-records) starts at second zero of the posted minute. Lanes, turn positions and spray are estimates.
+
+## DISCOVERY
+
+Look just right of the yellow coach near (1058, 867). The last pair slows at the bend and holds from 12:51:48.304 to 12:51:50.104. At `1799182312000` the pair is stepping toward the door. In the quiet frame the pair has boarded and the door remains open. Other museum visitors can still pass.
+
+The museum offers [school visits](https://discoverykidslv.org/educators/field-trips/). The [calendar and route notes](DISCOVERY.md#getting-there) explain the school terms and Promenade Place approach. The [coach](../src/discoverycoach.blood), bay, nine parties, stop time and 1.8-second pause are simulated. The museum has supplied no pickup procedure in these sources.
+
+## Reproduce the pairs
+
+Use a prepared private directory with the native projector, matching `strip.png`, `margins.png`, `south.bin`, `north.bin`, `valley.bin` and `sun.bin`. Each successful call replaces `view-proof.ppm`. This Bash example checks success and saves the original before the next call. ImageMagick is optional for a nearest-neighbor enlargement. Keep the images local.
+
+```bash
+(
+  set -e
+  output=$(mktemp -d ./moments.XXXXXXXX)
+  save_moment() {
+    ./projector --view-proof "$2" "$3" "$4"
+    cp view-proof.ppm "$output/$1.ppm"
+    if command -v magick >/dev/null
+    then
+      magick "$output/$1.ppm" -crop "$5" +repage -sample 800% "$output/$1.png"
+    fi
+  }
+  save_moment deck-out 1783188021568 4195 3805 90x70+1240+671
+  save_moment deck-back 1783188046968 4195 3805 90x70+1240+671
+  save_moment pond-clear 1776009239000 6072 365 155x98+1350+734
+  save_moment pond-turn 1776009244450 6072 365 155x98+1350+734
+  save_moment coach-wait 1799182310000 -1650 -2874 80x63+1020+839
+  save_moment coach-aboard 1799182313100 -1650 -2874 80x63+1020+839
+  printf '%s\n' "$output"
+)
+```
