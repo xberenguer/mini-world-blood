@@ -1,0 +1,104 @@
+namespace projector
+
+// The caller validates the Summerlin file. Recheck 2 × 2 patches at
+// the field, home, canopy, first-base seating and both walking paths.
+// Accept either the two retained exposures or the full survey.
+@overflow(wrap)
+fn aviators_stamp(raw:[u8])->u64 {
+    if raw.len()<WEST_CAST {return 0}
+    let hash=14695981039346656037u64
+    for a in [( -4230i32,2301i32),( -4231,2317),( -4251,2319),
+            ( -4207,2311),( -4255,2330),( -4201,2323)] {
+        for j in 0i32..2 {
+            let offset=32+3*((a.1+j-NORTH_TOP)*WEST_WIDTH+a.0+6243).to_u64()
+            for k in [offset,offset+3] {
+                hash=(hash^(std.bytes.load_u32_le(raw,k)&0xffffff).to_u64())*1099511628211
+            }
+        }
+    }
+    hash
+}
+
+@derive(Copy)
+struct AviatorsDot {x:i32,y:i32,tone:SiteTone,lamp:u32,alpha:u32,seat:i32}
+struct AviatorsSite {
+    palette:SitePalette,cells:Vec<u64>,lamps:Vec<u32>,dots:Vec<AviatorsDot>,paths:[MackPath;2]
+}
+
+// Project from the near concourse to deep centre. The outer wall ends
+// at plaza grade, three half-samples higher than the playing surface.
+priv fn aviators_column(mut plan:[AviatorsFace],origin:MapPin,col:i32) {
+    let x=AVIATORS_X+col
+    let limit=AVIATORS_H
+    for j in 0i32..AVIATORS_H {
+        let row=AVIATORS_H-1-j
+        let y=AVIATORS_Y+row
+        let base=site_base(origin,x,y)
+        let face=aviators_floor(base.x,base.y,x,y)
+        if face.part==.Outside {continue}
+        let top=row-face.rise
+        if top<0 || top>=limit {continue}
+        let start=(top*AVIATORS_W+col).to_u64()
+        plan[start]=face
+        let stop=std.num.min(limit,row+1-std.num.min(3,face.rise))
+        for v in top+1..stop {
+            let post=x%5==0 || v==top+1
+            let day=if post {0xad8970u32} else {0x4c5962}
+            let light=if post {0x43352bu32} else {0xa77d56}
+            plan[(v*AVIATORS_W+col).to_u64()]=aviators_face(.Wall,0.0,day,0x181720,light,200)
+        }
+        limit=top
+    }
+}
+
+// Three high clusters of 3DEP returns above the home concourse.
+// Draw short crossbars with a steel support back down to the canopy.
+priv fn aviators_lightbank(mut plan:[AviatorsFace],base:MapPin) {
+    let x=std.f64.round(base.x).to_i32()-AVIATORS_X
+    let y=std.f64.round(base.y).to_i32()-AVIATORS_Y
+    if x<3 || x>=AVIATORS_W-3 || y<2 || y>=AVIATORS_H-11 {return}
+    let k=y*AVIATORS_W+x
+    for i in 1i32..=10 {
+        plan[(k+i*AVIATORS_W).to_u64()]=aviators_face(.Fixture,0.0,0x535661,0x0f1118,0x1e2329,146)
+    }
+    for i in -2i32..=2 {
+        let lit=if i%2==0 {0xf2f4eau32} else {0x797c78}
+        plan[(k+i).to_u64()]=aviators_face(.Fixture,0.0,0x858582,0x101118,lit,220)
+    }
+}
+
+fn aviators_build()->AviatorsSite {
+    let n=(AVIATORS_W*AVIATORS_H).to_u64()
+    let plate=aviators_plate()
+    let plan=Vec.filled(n,AviatorsFace{})
+    for col in 0i32..AVIATORS_W {aviators_column(mut plan,plate,col)}
+    aviators_lightbank(mut plan,site_point(plate,-28.6,46.5,33.4))
+    aviators_lightbank(mut plan,site_point(plate,-30.3,10.8,33.5))
+    aviators_lightbank(mut plan,site_point(plate,12.8,-32.9,33.5))
+    let field=Vec.filled(n,SiteTone{})
+    let lamp=Vec.filled(n,SiteTone{})
+    let dots=Vec.with_capacity<AviatorsDot>(8300)
+    for i in 0u64..n {
+        let q=plan[i]
+        if q.part==.Outside {continue}
+        field[i]=q.tone
+        lamp[i]=SiteTone{day:q.lamp}
+        let x=AVIATORS_X+i.to_i32()%AVIATORS_W
+        let y=AVIATORS_Y+i.to_i32()/AVIATORS_W
+        let seat=if q.part==.Seats {grain(x,y)} else {-1i32}
+        dots.push(AviatorsDot{x:x,y:y,tone:q.tone,lamp:q.lamp,alpha:q.alpha,seat:seat})
+    }
+    // Filter lamp contributions over exactly the same four camera
+    // footprints as the day/night materials. No frame-time allocation.
+    let palette=site_palette(field,AVIATORS_X,AVIATORS_Y,AVIATORS_W,dots.len())
+    let cells=site_cells(palette,field,AVIATORS_X,AVIATORS_Y,AVIATORS_W)
+    let light=site_palette(lamp,AVIATORS_X,AVIATORS_Y,AVIATORS_W,dots.len())
+    let lamps=Vec.with_capacity<u32>(light.colors.len())
+    for sample in light.colors {lamps.push(sample.day)}
+    AviatorsSite{palette:palette,cells:cells,lamps:lamps,dots:dots,paths:aviators_paths()}
+}
+
+fn aviators_site(raw:[u8])->Option<AviatorsSite> {
+    if aviators_stamp(raw)!=0xc9da6383ea774e0du64 {return .None}
+    .Some(aviators_build())
+}
