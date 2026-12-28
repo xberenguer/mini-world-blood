@@ -7,7 +7,7 @@ extern service Browser {
     fn next(mut events:[i32])->i32="vegas_web_next"
     fn data(layer:i32,mut bytes:[u8])->i32="vegas_web_data"
     fn plates(mut strip:[u32],mut margins:[u32])->i32="vegas_web_plates"
-    fn picture(colors:[u32],now:i64,x:i32,y:i32,shift:i64,place:i32,layer:i32,art:i32,leds:i32,trips:i32,walls:i32,request:i32,observed:i64)="vegas_web_present"
+    fn picture(colors:[u32],now:i64,x:i32,y:i32,shift:i64,place:i32,layer:i32,art:i32,leds:i32,trips:i32,walls:i32,request:i32,observed:i64,view:i32)="vegas_web_present"
 }
 
 fn web_south()->South needs {Browser} {
@@ -163,7 +163,42 @@ fn web_contact(x:i32,y:i32,stamp:u32)->u64 {
     mac_edge(if y<832 {MAC_UP} else {MAC_DOWN},stamp)
 }
 
-// Resolve a wall-clock time on today's Las Vegas calendar, independent of
+// Ordinary previews keep their rolling day. A link can start years away
+// and the selected date stays with the clock until an explicit Now.
+struct WebClock {shift:i64=0,replay:bool=false}
+
+fn web_select(mut city:WindowCity,mut input:MacInput,mut clock:WebClock,shift:i64,ms:i64) {
+    mac_release(mut input)
+    input.keys.count=0
+    dial_key(mut city.dial,3,ms)
+    clock.shift=shift
+    city.dial.value=shift%86400000
+    city.bus.last=0
+}
+
+// Four optional words carry UTC day, millisecond within it and signed
+// camera offsets. Ask for the smallest complete map before applying either
+// half of a link. Even a slow transfer must start on the specified instant.
+fn web_view(mut city:WindowCity,mut nav:MacNavigation,mut input:MacInput,mut clock:WebClock,
+        events:[i32],layer:i32,ms:i64,real:i64)->i32 {
+    if events[268]<=0 || events[269]<0 || events[269]>=86400000 {return 0}
+    let at=events[268].to_i64()*86400000+events[269].to_i64()
+    let year=vegas_date(at).year
+    if year<2020 || year>2099 {return 0}
+    let x=events[270]
+    let y=events[271]
+    if x<PAN_FAR_WEST || x>PAN_FAR_EAST || y<PAN_NORTH || y>PAN_FAR_SOUTH {return 0}
+    let first=south_pan(x,y)
+    let need=if x<PAN_WEST {4i32} else if x>PAN_EAST || y>PAN_SOUTH {3}
+        else if first.x!=x || first.y!=y {2} else {1}
+    if layer<need {return need}
+    mac_restore(MacAnchor{active:true,x:x,y:y},mut city.pan,true,mut nav)
+    web_select(mut city,mut input,mut clock,at-real,ms)
+    clock.replay=true
+    0
+}
+
+// Resolve a wall-clock time on the selected Las Vegas calendar, independent of
 // the visitor's local time zone. Prefer the current offset in an autumn fold.
 // Spring's missing hour advances to the corresponding first valid hour.
 fn web_pick_time(real:i64,minutes:i32)->i64 {
@@ -176,7 +211,7 @@ fn web_pick_time(real:i64,minutes:i32)->i64 {
     std.num.max(delta,adjust)
 }
 
-fn web_dispatch(mut city:WindowCity,mut nav:MacNavigation,mut input:MacInput,mut shift:i64,events:[i32],ms:i64,real:i64) {
+fn web_dispatch(mut city:WindowCity,mut nav:MacNavigation,mut input:MacInput,mut clock:WebClock,events:[i32],ms:i64,real:i64) {
     let n=std.num.clamp(events[3],0,64).to_u64()
     for i in 0u64..n {
         let k=8+4*i
@@ -199,24 +234,20 @@ fn web_dispatch(mut city:WindowCity,mut nav:MacNavigation,mut input:MacInput,mut
         } else if code==5 {
             mac_navigate(mut nav,mut city,a.to_i64(),ms)
         } else if code==6 && a>=0 && a<1440 {
-            mac_release(mut input)
-            input.keys.count=0
-            dial_key(mut city.dial,3,ms)
-            shift=web_pick_time(real,a)
-            city.dial.value=shift%86400000
-            city.bus.last=0
+            let base=if clock.replay {clock.shift} else {0i64}
+            web_select(mut city,mut input,mut clock,base+web_pick_time(real+base,a),ms)
         }
     }
 }
 
 // Preserve forward calendar steps in the browser, even across midnight.
 // The native preview is a rolling 24-hour clock, so carry the day separately.
-fn web_clock(dial:CityDial,keys:[u64],shift:i64,ms:i64)->(i64,i64) {
+fn web_clock(dial:CityDial,keys:[u64],mut clock:WebClock,ms:i64)->i64 {
     let sample=dial
-    let offset=shift
+    let offset=clock.shift
     for k in keys {
         dial_key(mut sample,k,ms)
-        if k==1 {offset-=60000} else if k==2 {offset+=60000} else if k==3 {offset=0}
+        if k==1 {offset-=60000} else if k==2 {offset+=60000} else if k==3 {offset=0;clock.replay=false}
     }
     let previous=sample.value
     let direction=sample.direction
@@ -224,8 +255,9 @@ fn web_clock(dial:CityDial,keys:[u64],shift:i64,ms:i64)->(i64,i64) {
     let change=sample.value-previous
     if direction>0 && change<0 {change+=86400000}
     if direction<0 && change>0 {change-=86400000}
-    offset=(offset+change)%86400000
-    (offset,offset-city_moment(0,sample.value))
+    clock.shift=offset+change
+    if !clock.replay {clock.shift=clock.shift%86400000}
+    clock.shift-city_moment(0,sample.value)
 }
 
 // Classic ImageData expects tightly packed RGBA8. Keep the native frame
@@ -264,12 +296,13 @@ pub fn browser()->i32 needs {Browser} {
     // The original input queue still occupies words 8..263. File lengths
     // follow the queue, so older workers safely leave both faces blank.
     // Words 266–267 are zero for older workers and for a fresh visit.
-    let events=[0i32;268]
+    // A worker without replay links also leaves 268–271 zero.
+    let events=[0i32;272]
     let weather=NwsBrowser{}
     let blank=[0u64;1]
     let nav=MacNavigation{}
     let input=mac_input()
-    let offset=0i64
+    let clock=WebClock{}
     let west=Vec.filled(0,0u8)
     let checksum=WestChecksum{}
     let layer=1i32
@@ -351,20 +384,135 @@ pub fn browser()->i32 needs {Browser} {
             city.cache.valid=false
         }
         mac_clear(mut input)
-        web_dispatch(mut city,mut nav,mut input,mut offset,events,ms,real)
+        web_dispatch(mut city,mut nav,mut input,mut clock,events,ms,real)
+        let waiting=web_view(mut city,mut nav,mut input,mut clock,events,layer,ms,real)
         mac_pulse(mut input,ms)
         if nav.choice==13 {city.pan=mac_map_camera(13,ms-nav.start_ms,city.pan.north,city.pan.valley)}
         let keys=input.keys.events[..input.keys.count]
-        let preview=web_clock(city.dial,keys,offset,ms)
-        offset=preview.0
-        let wall=real+preview.1
+        let wall=real+web_clock(city.dial,keys,mut clock,ms)
         if !window_start(mut city,day,night,md,mn,wall,ms,keys,blank[..0]) {return 2}
-        let sample=web_weather(mut weather,events,real,offset,city.dial)
+        // The NWS gate treats any nonzero shift as a preview. A replay
+        // remains a preview even if its instant happens to match the host.
+        let gate=if clock.replay && clock.shift==0 {1i64} else {clock.shift}
+        let sample=web_weather(mut weather,events,real,gate,city.dial)
         if art!=1 {web_sunlight_at(mut city,day,night,md,mn,sample.sky)}
         window_observations(mut city,day,night,md,mn,rtc,wall,sample.sky,Observations{})
         web_rgba(mut canvas,city.pixels)
-        Browser.picture(canvas,city.now,city.pan.x,city.pan.y,offset,nav.choice.to_i32(),layer,art,leds,
-            (rtc.times.len()/12).to_i32(),walls,sample.request,sample.observed)
+        Browser.picture(canvas,city.now,city.pan.x,city.pan.y,clock.shift,nav.choice.to_i32(),layer,art,leds,
+            (rtc.times.len()/12).to_i32(),walls,sample.request,sample.observed,
+            if waiting>0 {waiting} else if clock.replay {1} else {0})
     }
     0
+}
+
+priv fn web_test_link(at:i64,x:i32,y:i32)->[i32;272] {
+    let words=[0i32;272]
+    words[268]=(at/86400000).to_i32()
+    words[269]=(at%86400000).to_i32()
+    words[270]=x
+    words[271]=y
+    words
+}
+
+test "Web replay validates Pacific years and both camera limits before asking for maps" {
+    let city=window_city()
+    city.pan=south_pan(27,65)
+    let nav=MacNavigation{}
+    let input=mac_input()
+    let clock=WebClock{}
+    let real=1798428600000i64
+    let first=1577865600000i64
+    let last=4102473599999i64
+    for bad in [web_test_link(0,0,0),web_test_link(first-1,PAN_FAR_WEST,0),
+            web_test_link(last+1,0,0),web_test_link(real,PAN_FAR_WEST-1,0),
+            web_test_link(real,PAN_FAR_EAST+1,0),web_test_link(real,0,PAN_NORTH-1),
+            web_test_link(real,0,PAN_FAR_SOUTH+1)] {
+        assert web_view(mut city,mut nav,mut input,mut clock,bad,1,0,real)==0
+        assert !clock.replay && clock.shift==0 && city.pan.x==27 && city.pan.y==65
+    }
+    for row in [(first,PAN_FAR_WEST,PAN_NORTH,4i32),(last,PAN_FAR_EAST,PAN_FAR_SOUTH,3),
+            (real,PAN_WEST,0,2),(real,-368,-1243,2),(real,0,0,1)] {
+        let words=web_test_link(row.0,row.1,row.2)
+        for layer in 1i32..row.3 {
+            assert web_view(mut city,mut nav,mut input,mut clock,words,layer,0,real)==row.3
+            assert !clock.replay && city.pan.x==27 && city.pan.y==65
+        }
+        city.pan.north=row.3>=2
+        city.pan.valley=row.3>=3
+        city.pan.west=row.3>=4
+        assert web_view(mut city,mut nav,mut input,mut clock,words,row.3,9000,real+9000)==0
+        let wall=real+9000+web_clock(city.dial,[],mut clock,9000)
+        window_controls(mut city,wall,9000,[],[])
+        assert clock.replay && city.now==row.0 && city.phase==city.now && nav.choice!=13
+        assert city.pan.x==row.1 && city.pan.y==row.2
+        clock=WebClock{}
+        city.pan=south_pan(27,65)
+    }
+}
+
+test "Web replay runs from the requested millisecond and keeps the camera on Now" {
+    let city=window_city()
+    city.pan=north_pan(0,0)
+    let nav=MacNavigation{choice:13}
+    let input=mac_input()
+    let clock=WebClock{}
+    let real=1798428600000i64
+    for at in [1709279981123i64,1798790346456,real-2*86400000,real,real+2*86400000] {
+        let link=web_test_link(at,-368,-1243)
+        assert web_view(mut city,mut nav,mut input,mut clock,link,2,0,real)==0
+        for step in [(0i64,0u64,0i64),(1234,0,0),(1267,2,60000),(1300,1,0),(1333,3,0)] {
+            let keys=[step.1,5u64]
+            let wall=real+step.0+web_clock(city.dial,keys,mut clock,step.0)
+            window_controls(mut city,wall,step.0,keys,[])
+            assert clock.replay==(step.1!=3)
+            assert city.now==(if clock.replay {at+step.0+step.2} else {real+step.0})
+            assert city.phase==city.now && city.pan.x== -368 && city.pan.y== -1243
+        }
+        assert clock.shift==0 && current_clock(city.dial) && nav.choice==MAC_MANUAL
+    }
+    mac_navigate(mut nav,mut city,MAC_RIGHT,1400)
+    tick_pan(mut city.pan,2500)
+    assert city.pan.x> -368 && city.pan.y== -1243
+}
+
+test "Web replay picker keeps leap day and handles both Pacific clock changes" {
+    let city=window_city()
+    city.pan=south_pan(0,0)
+    let nav=MacNavigation{}
+    let input=mac_input()
+    let clock=WebClock{}
+    let real=1798428600000i64
+    let words=[0i32;272]
+    words[3]=1
+    words[8]=6
+    for row in [(1709279981123i64,720i32,1709236841123i64),
+            (1772960400000,150,1772965800000),(1793520000000,90,1793521800000),
+            (1793523600000,90,1793525400000)] {
+        let link=web_test_link(row.0,0,0)
+        assert web_view(mut city,mut nav,mut input,mut clock,link,1,0,real)==0
+        words[9]=row.1
+        web_dispatch(mut city,mut nav,mut input,mut clock,words,0,real)
+        let wall=real+web_clock(city.dial,[],mut clock,0)
+        window_controls(mut city,wall,0,[],[])
+        assert city.now==row.2 && clock.replay
+    }
+}
+
+test "Web replay holds cross whole days without changing the plain clock's rolling range" {
+    let city=window_city()
+    let real=1798428600000i64
+    for sign in [-1i64,1] {
+        let clock=WebClock{shift:sign*(5*86400000-60000),replay:true}
+        city.dial=CityDial{value:clock.shift%86400000}
+        let tap=if sign<0 {1u64} else {2}
+        for step in [(0i64,tap,0i64),(250,4,0),(490,4,240),(510,5,240),(550,3,0)] {
+            let wall=real+step.0+web_clock(city.dial,[step.1],mut clock,step.0)
+            window_controls(mut city,wall,step.0,[step.1],[])
+            let expected=if step.1==3 {0i64} else {sign*(5*86400000+dial_distance(step.2))}
+            assert city.now==real+step.0+expected && clock.shift==expected
+            assert clock.replay==(step.1!=3)
+        }
+        let plain=WebClock{shift:sign*86340000}
+        assert web_clock(CityDial{value:plain.shift},[tap],mut plain,0)==0 && plain.shift==0
+    }
 }
