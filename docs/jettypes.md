@@ -6,7 +6,13 @@ The [FAA Aircraft Characteristics Database](https://www.faa.gov/airports/enginee
 
 ## Gaps in the feed
 
-A bounded table in memory remembers the most recent confirmed dimensions for up to 96 ICAO addresses for 30 minutes after an accepted type report. Entries hold only the address key, time and shape parameters. A new segment still requires two fresh fixes to appear. Its paint is evaluated separately. Missing types can reuse the size. An explicit replacement type supersedes it for the next segment. Category guesses, non-ICAO and restricted reports do not populate the table. Closing the session discards the table.
+For up to 96 public ICAO addresses the renderer remembers the most recent confirmed shape for 30 minutes. Entries contain only the address key, time and shape parameters. Category guesses, non-ICAO addresses and restricted reports cannot populate the table. Closing the session discards it.
+
+Two usable observations start a segment. A missing designator can use the remembered shape. An exact type in either opening observation takes priority over that memory. If both observations specify different exact types, the first sets the outline. The [paint check](airpaint.md) reviews both original observations before the renderer settles the shape. A type correction cannot erase a paint conflict. Once visible, the shape remains stable for the segment. Later accepted types can correct the next segment's memory.
+
+[ADS-B emitter categories](https://support.adsbexchange.com/hc/en-us/articles/44705224053517-Emitter-Category-ADS-B-DO-260B-2-2-3-2-5-2) distinguish airplanes (A1–A6) from rotorcraft (A7). When a missing designator leaves only an explicit category, that distinction takes priority over incompatible memory. Surface vehicles (C1–C2) and obstacles (C3–C5) are excluded even when the report has a numeric altitude.
+
+The opening fix can carry both course over ground and true heading. The renderer keeps the alternate angle only until the pair settles. It prefers true heading for ground movement and rotorcraft, and course for airborne airplanes. When a heading-only hover is corrected to an airborne airplane, the renderer waits for two fixes with valid courses.
 
 ## Reading the table
 
@@ -26,6 +32,8 @@ The map projects length along the heading and span across it. A124, A346, A388, 
 
 ## Reproducible checks
 
-Run `blood test --release --guard -k 'KLAS types'` and the existing `One reported aircraft` test. The latter uses synthetic observations with a designator only at touchdown. Check the `Heavy aircraft`, `KLAS solar` and `Valley flights` cases for clipping and redraws.
+The [opening-pair fixtures](../src/airopeningtests.blood) use synthetic reports. They check an exact replacement after a long gap, both orders of a category conflict, later corrections, rejected headings and stationary aircraft. They also exercise C1 through C5 with ground and numeric altitude fields. All 45 focused release checks passed on Apple silicon, including paint vetoes, the six flight-light checks and the delayed replay cases.
+
+Run `blood test --release --guard -k 'Air opening' -k 'KLAS types'` and the existing `One reported aircraft` test. The latter uses synthetic observations with a designator only at touchdown. Check the `Heavy aircraft`, `KLAS solar` and `Valley flights` cases for clipping and redraws.
 
 For a visual comparison use the synthetic positions in `jettypescheck.blood` at 1798315200000 ms. Compare camera offsets (4000, 720) and (4001, 721). The aircraft and shadows should shift together by one display pixel. Check the PC12, B350, CRJ9, E75L, B763 and A388 at the same heading, then turn through 90 degrees and inspect both tips. Repeat after dark and let the reports expire to check for leftover lights. Run `--ascii-check` on the prepared valley as a separate full-frame check. The offline gate fleet alone does not exercise the type lookup.

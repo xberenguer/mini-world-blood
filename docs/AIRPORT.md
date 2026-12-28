@@ -235,7 +235,7 @@ When a report carries a supported ICAO aircraft type, wings and fuselage use sep
 
 #### Reported shapes
 
-The [shared catalog](jettypes.md) covers 487 ICAO designators. The table below lists the 54 examples in the heading replay. It reads only the optional aircraft model field `t` for these dimensions. The `type` field describes the message source. A category fallback never picks a particular model by chance. A higher quality identification updates the current segment. An absent or unrecognized code on the next fix does not shrink it again.
+The [shared catalog](jettypes.md) covers 487 ICAO designators. The table below lists the 54 examples in the heading replay. It reads only the optional aircraft model field `t` for these dimensions. The `type` field describes the message source. A category fallback never picks a particular model by chance. The [first two usable reports](jettypes.md#gaps-in-the-feed) settle the outline. Fresh types take priority over remembered sizes. Later reports cannot change the outline mid-segment.
 
 | Plan view | Designators checked |
 | --- | --- |

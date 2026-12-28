@@ -294,3 +294,63 @@ test "Air paint checks exact type compatibility even when the opening outlines m
     // Both designators are compatible with this operator's standard scheme.
     check_opening_paint(neo.replace("UAL","DAL"),typed,DAL_NAVY)
 }
+
+priv fn check_a321_special(special:PaintMatch,other:PaintMatch,code:str,want:u8) {
+    let a=Plane{model:airframe("A21N",""),paint:special.paint}
+    let b=Plane{model:airframe(code,""),paint:other.paint}
+    assert air_opening_paint(a,b,special.allowed,other.allowed)==want
+    assert air_opening_paint(b,a,other.allowed,special.allowed)==want
+}
+
+test "Air paint never transfers a type-specific Delta special from an A21N to an explicit A321" {
+    // Supply the palette directly. No registration is needed in this fixture.
+    let named=air_typed_paint(DAL_NAVY,DAL_CENTURY,"A21N")
+    let single=air_typed_paint(0,DAL_CENTURY,"A21N")
+    assert named.paint==DAL_CENTURY && single.paint==DAL_CENTURY
+    let classic=air_typed_paint(0,0,"A321")
+    let ordinary=air_typed_paint(DAL_NAVY,0,"A321")
+    let neo=air_typed_paint(0,0,"A21N")
+    let missing=PaintMatch{allowed:air_carrier_mask(0)}
+    assert airframe("A321","")==airframe("A21N","")
+    for candidate in [named,single] {
+        check_a321_special(candidate,ordinary,"A321",DAL_NAVY)
+        check_a321_special(candidate,neo,"A21N",DAL_CENTURY)
+        check_a321_special(candidate,named,"A21N",DAL_CENTURY)
+        check_a321_special(candidate,missing,"",DAL_CENTURY)
+        check_a321_special(candidate,air_typed_paint(0,0,"ZZZZ"),"ZZZZ",0)
+        check_a321_special(candidate,air_typed_paint(AAL_SILVER,0,"A321"),"A321",0)
+        check_a321_special(candidate,air_typed_paint(DAL_NAVY,0,"A359"),"A359",0)
+        check_a321_special(candidate,PaintMatch{},"A21N",0)
+    }
+    check_a321_special(named,classic,"A321",DAL_NAVY)
+    check_a321_special(single,classic,"A321",0)
+    // Neither extra bit by itself can authorize paint.
+    for hint in [AIR_A321_ONLY,AIR_DAL_CONFIRMED] {
+        assert air_opening_paint(Plane{paint:DAL_NAVY},Plane{},ordinary.allowed,hint)==0
+    }
+}
+
+test "Air paint clears the temporary variant flags after the first pair in both orders" {
+    let t=1798361742500i64
+    let classic=test_air_packet().replace(r#""lat""#,r#""t":"A321","flight":"@1","lat""#).replace("@","DAL")
+    let neo=classic.replace("A321","A21N")
+    for reverse in [true,false] {
+        let pool=FlightPool{}
+        // Inject a synthetic special at the palette boundary. Never
+        // construct a registration or a record from the live feed.
+        if reverse {
+            assert update_flights(mut pool,classic,t)
+            let next=pool.lines[0].fixes[0].point
+            next.paint=DAL_CENTURY
+            next.model=airframe("A21N","")
+            let key=pool.lines[0].key
+            air_insert(mut pool,key,AirFix{point:next,at:t+4500})
+        } else {
+            assert update_flights(mut pool,neo,t)
+            pool.lines[0].fixes[0].point.paint=DAL_CENTURY
+            assert update_flights(mut pool,classic.replace("1742500","1747500"),t+5000)
+        }
+        assert pool.lines[0].opening_allowed==0
+        for fix in pool.lines[0].fixes[..2] {assert fix.point.paint==DAL_NAVY}
+    }
+}

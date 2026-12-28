@@ -141,8 +141,14 @@ struct PaintMatch {paint:u8=0,allowed:u32=0}
 
 // Bits 1 through 15 correspond to the standard palettes. A special
 // belongs to the same operator as its low nibble.
+const AIR_STANDARD_MASK:u32=0xfffe
+// Two temporary flags in the existing mask distinguish an explicit
+// A321 from an A21N and a confirmed operator from a special alone.
+const AIR_A321_ONLY:u32=1u32<<16
+const AIR_DAL_CONFIRMED:u32=1u32<<17
+
 fn air_carrier_mask(paint:u8)->u32 {
-    if paint==0 {return 0xfffe}
+    if paint==0 {return AIR_STANDARD_MASK}
     1u32<<(paint&15).to_u32()
 }
 
@@ -165,17 +171,35 @@ fn air_report_paint(row:std.json.DocNode,code:str,model:Airframe,at:i64)->PaintM
     if code=="B738" || code=="B38M" || code=="B78X" || code=="A21N" || code=="A359" || code=="B77W" {
         special=air_special(air_fleet_index(report_text(row,"r")),code,at/86400000)
     }
+    air_typed_paint(carrier,special,code)
+}
+
+fn air_typed_paint(carrier:u8,special:u8,code:str)->PaintMatch {
+    let hint=if code=="A321" {AIR_A321_ONLY} else {0u32}
     if carrier==0 && special==0 {
         // Equal outlines can have different fleet eligibility (A321 and A21N).
         let allowed=0u32
         for op in 1u32..16 {
             if air_select_paint(op.to_u8(),0,code)!=0 {allowed=allowed|(1u32<<op)}
         }
-        return PaintMatch{allowed:allowed}
+        return PaintMatch{allowed:allowed|hint}
     }
     let paint=air_select_paint(carrier,special,code)
     if paint==0 {return PaintMatch{}}
-    PaintMatch{paint:paint,allowed:air_carrier_mask(paint)}
+    if carrier==DAL_NAVY {hint=hint|AIR_DAL_CONFIRMED}
+    PaintMatch{paint:paint,allowed:air_carrier_mask(paint)|hint}
+}
+
+fn air_opening_paint(a:Plane,b:Plane,first:u32,second:u32)->u8 {
+    if (first&second&AIR_STANDARD_MASK)==0 {return 0}
+    let paint=air_pair_paint(a,b)
+    let hints=first|second
+    // The A321 and A21N share dimensions. Only the latter can carry
+    // this special. Keep standard paint only with direct operator evidence.
+    if paint==DAL_CENTURY && (hints&AIR_A321_ONLY)!=0 {
+        return if (hints&AIR_DAL_CONFIRMED)!=0 {DAL_NAVY} else {0u8}
+    }
+    paint
 }
 
 // Settle the scheme once, when two accepted fixes can first be shown.
