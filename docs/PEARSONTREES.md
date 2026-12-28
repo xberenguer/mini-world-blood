@@ -82,8 +82,10 @@ activates this layer. Inside the park it reconstructs the original
 grass grain beneath 316 green samples including the inferred landscaping
 and shade. It leaves night lighting in place. Both the northern cover
 and solar ground masks must admit all contributors, even on half steps.
-Crown shadows use maximum overlapping coverage and shorten near the
-horizon. Every changed row goes through normal terrain damage and ASCII.
+Overlapping crowns use the strongest coverage. Shadows lengthen as
+the sun drops and fade with direct light. They share the survey’s
+low-angle limit. The temporary drawing area follows the crowns so
+the longer casts can reach the ground beyond the original grove. Every changed row goes through normal terrain damage and ASCII.
 
 For the integrated run, each replacement recovers the original planted
 sample from the [seasonal survey](GROWING.md) before applying the turf
