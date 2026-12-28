@@ -1,0 +1,111 @@
+namespace projector
+
+// MJV1 stores a 200 m UTM 11N grid, from the northwest corner east
+// and south. Both the 30 x 25 tiles and each tile's 64 x 64 sites
+// are in row order. No size or offset comes from untrusted input.
+const MOJAVE_FILE:u64=64+1920*1600*24+4
+
+// Month indices start at zero for January. mix weights the second month.
+@derive(Copy)
+struct MojavePhase {first:u64=0,second:u64=1,mix:f64=0.0}
+
+@derive(Copy)
+struct MojaveSample {
+    height:i32=0,primary:i32=0,secondary:i32=0,weight:i32=255
+    night:i32=0,months:i32=0,green:f64=0.0,snow:f64=0.0
+    // The high nibble of byte 5 holds red-band reflectance in units
+    // of 0.04. A zero code indicates a missing measurement.
+    albedo:i32=0
+}
+
+// Clamp before computing the tile. A slope at the survey boundary
+// should read the same edge site again, never the next tile's row.
+@inline
+fn mojave_cell(x:i32,y:i32)->u64 {
+    let u=std.num.clamp(x,0,1919)
+    let v=std.num.clamp(y,0,1599)
+    let tile=(v/64)*30+u/64
+    let site=(v%64)*64+u%64
+    64+(tile*4096+site).to_u64()*24
+}
+
+@inline
+fn mojave_height(data:[u8],at:u64)->i32 {
+    if data.len()<2 || at>data.len()-2 {return 0}
+    (data[at].to_i32()|(data[at+1].to_i32()<<8))-512
+}
+
+// Check once before sampling. All 256 night values and all combinations
+// of packed four-bit snow frequencies and reflectance codes are valid.
+fn mojave_valid(data:[u8])->bool {
+    if data.len()!=MOJAVE_FILE {return false}
+    let header=[0x31564a4du32,1,64,24,1920,1600,64,200,32611,320000,4032000,2020,2025,0,0,0]
+    for k in 0u64..header.len() {
+        if std.bytes.load_u32_le(data,k*4)!=header[k] {return false}
+    }
+    let end=MOJAVE_FILE-4
+    let at=64u64
+    while at<end {
+        let height=mojave_height(data,at)
+        let classes=data[at+2]
+        if height< -400 || height>5000 || (classes&15)>10 || (classes>>4)>10 ||
+                data[at+3]<128 || (data[at+5]&15)>12 {return false}
+        for i in 6u64..18 {if data[at+i]>240 {return false}}
+        at+=24
+    }
+    std.hash.crc32c(data[..end])==std.bytes.load_u32_le(data,end)
+}
+
+// Under the same Pacific rules as vegas_date, March's second Sunday
+// and November's first Sunday both precede the 15th. Local noon on
+// each monthly anchor is therefore 19 UTC in March–October, 20 otherwise.
+priv fn mojave_noon(day:i32,month:u64)->i64 {
+    let hour=if month>=2 && month<=9 {19i64} else {20}
+    day.to_i64()*86400000+hour*3600000
+}
+
+// Compute once per frame. Interpolating elapsed milliseconds across
+// the actual noons keeps both clock changes continuous. The cubic
+// eases to zero slope at each measurement without overshooting it.
+fn mojave_phase(ms:i64)->MojavePhase {
+    let now=std.num.clamp(ms,0i64,253402300799999i64)
+    let year=vegas_year((now/86400000).to_i32())
+    let jan=vegas_january(year)
+    let feb=vegas_january(year+1)-jan-337
+    let days=[31i32,feb,31,30,31,30,31,31,30,31,30,31]
+    let month=0u64
+    let day=jan+14
+    let start=mojave_noon(day-31,11)
+    let end=mojave_noon(day,month)
+    while now>=end {
+        start=end
+        day+=days[month]
+        month=(month+1)%12
+        end=mojave_noon(day,month)
+    }
+    let f=(now-start).to_f64()/(end-start).to_f64()
+    MojavePhase{first:(month+11)%12,second:month,mix:f*f*(3.0-2.0*f)}
+}
+
+@inline
+priv fn mojave_snow(data:[u8],at:u64,month:u64)->f64 {
+    let pair=data[at+18+month/2]
+    if month%2==0 {(pair&15).to_f64()} else {(pair>>4).to_f64()}
+}
+
+// Use the same phase for vegetation and snow. The count of reliable
+// months is separate from the twelve estimates, including filled months.
+@inline
+fn mojave_sample(data:[u8],at:u64,phase:MojavePhase)->MojaveSample {
+    if data.len()<24 || at>data.len()-24 || phase.first>=12 || phase.second>=12 {return MojaveSample{}}
+    let classes=data[at+2].to_i32()
+    let coverage=data[at+5].to_i32()
+    let green0=data[at+6+phase.first].to_f64()
+    let green1=data[at+6+phase.second].to_f64()
+    let snow0=mojave_snow(data,at,phase.first)
+    let snow1=mojave_snow(data,at,phase.second)
+    MojaveSample{height:mojave_height(data,at),primary:classes&15,secondary:classes>>4,
+        weight:data[at+3].to_i32(),night:data[at+4].to_i32(),months:coverage&15,albedo:coverage>>4,
+        green:(green0+(green1-green0)*phase.mix-40.0)/200.0,
+        snow:(snow0+(snow1-snow0)*phase.mix)/15.0}
+}
