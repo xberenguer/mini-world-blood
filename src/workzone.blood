@@ -38,9 +38,16 @@ fn workzone_shift(selected:i64,t:VegasTime)->StripShift {
 // covers two thirds of its usual distance per second. This is a local
 // speed estimate, not a posted limit or observed journey time.
 @derive(Copy,Eq)
-struct StripDelay {first:i32=0,lost:i32=0,ramp:i32=0}
+struct StripDelay {first:i32=0,lost:i32=0,ramp:i32=0,loss:i32=1,period:i32=3}
 
 fn workzone_delay(s:StripShift,start:i32,end:i32,departure:i32)->StripDelay {
+    workzone_pace(s,start,end,departure,1,3)
+}
+
+// The fraction lost to the speed restriction is loss / period.
+// Preserve the full acceleration and braking distances when possible
+// and shorten both ramps near the real clearing time.
+fn workzone_pace(s:StripShift,start:i32,end:i32,departure:i32,loss:i32,period:i32)->StripDelay {
     let enter=s.elapsed+departure+start
     // A driver already inside when the shift starts retains this
     // block's reservation, including a possible stop in a long queue.
@@ -50,17 +57,17 @@ fn workzone_delay(s:StripShift,start:i32,end:i32,departure:i32)->StripDelay {
     let available=s.finish-enter
     if length<12 || available<12 {return StripDelay{}}
     let w=std.num.min(1400,std.num.min(length,available)/6)
-    // Free time + lost time = 3*lost + 2*w while the shift lasts.
+    // The run covers (period-loss)*units + 2*w of free travel.
     // Either the car clears the block first or the shift ends first.
-    let lost=std.num.min((length-2*w)/2,(available-2*w)/3)
-    StripDelay{first:start+w,lost:lost,ramp:w}
+    let units=std.num.min((length-2*w)/(period-loss),(available-2*w)/period)
+    StripDelay{first:start+w,lost:units*loss,ramp:w,loss:loss,period:period}
 }
 
 fn workzone_travel(d:StripDelay,travel:i32,mut brake:i32)->i32 {
     let u=travel-d.first
     if d.lost==0 || u<= -d.ramp {return travel}
-    let v=u-3*d.lost
+    let v=u-d.period*(d.lost/d.loss)
     if v>=d.ramp {return travel-d.lost}
     if u<d.ramp {brake=std.num.max(brake,128*(d.ramp-std.i32.abs(u))/d.ramp)}
-    travel-(auto_ramp(u,d.ramp)-auto_ramp(v,d.ramp))/3
+    travel-(auto_ramp(u,d.ramp)-auto_ramp(v,d.ramp))*d.loss/d.period
 }

@@ -1,0 +1,124 @@
+namespace projector
+
+// Three different restrictions. See docs/TROPICANA.md for the dated
+// sources, assumptions about staffing and the limits of each replay.
+const TROP_RAIL:i32=1
+const TROP_GAS:i32=2
+const TROP_FEED:i32=3
+const TROP_DRAIN:i32=480000
+
+@derive(Copy,Eq)
+struct TropicanaWork {
+    site:i32=0,shift:StripShift=StripShift{},gear:i32=0,crew:i32=0,stage:i32=0
+}
+
+// Elapsed / remaining can span more than i32 milliseconds on the
+// 24-hour power job. One hour each way exceeds the longest ticket
+// horizon, including its approach and braking ramps. Keep the actual
+// boundaries, even on the last partial cycle of a signal.
+fn tropicana_window(site:i32,now:i64,begin:i64,end:i64,t:VegasTime)->TropicanaWork {
+    let advance=if site==TROP_RAIL {TROP_DRAIN.to_i64()} else {0i64}
+    if now<begin-advance || now>=end+SOUTH_EVENT_TAIL.to_i64() {return TropicanaWork{}}
+    let age=std.num.min(3600000i64,now-begin).to_i32()
+    let left=std.num.min(3600000i64,end-now).to_i32()
+    // First move the lane centres. Only then set out drums and plant.
+    // Reverse this order on teardown, even on a seek into the taper.
+    let edge=std.num.min(age,left)
+    let power=lamp_fade(edge,45000)
+    let gear=lamp_fade(edge-45000,45000)
+    let crew=gear
+    let stage=0i32
+    if site!=TROP_RAIL {
+        // Day crews and staged materials are scene estimates. Lane
+        // control and passive equipment continue beyond the crew call.
+        let ms=minute_ms(t,now).to_i32()
+        let call=if site==TROP_FEED {25200000} else {23400000}
+        crew=std.num.min(gear,lamp_fade(std.num.min(ms-call,59400000-ms),300000))
+        if site==TROP_FEED {
+            if t.weekday==0 || t.weekday==6 || holiday(t) {crew=0}
+            stage=std.num.clamp(((now-begin)/86400000).to_i32()/13,0,2)
+        }
+    }
+    TropicanaWork{site:site,shift:StripShift{elapsed:age,finish:age+left,power:power},gear:gear,crew:crew,stage:stage}
+}
+
+fn tropicana_work(now:i64,t:VegasTime)->TropicanaWork {
+    if t.year==2024 && (t.month==3 || t.month==4) {
+        // The complete Sunday night to Friday morning shifts contained
+        // in March 25 to April 5. All are PDT. No shift crosses a DST fold.
+        let first=1711432800000i64
+        if now<first-TROP_DRAIN.to_i64() || now>=1712334600000+SOUTH_EVENT_TAIL.to_i64() {return TropicanaWork{}}
+        let day=(now-first+TROP_DRAIN.to_i64())/86400000
+        if day==4 || day==5 {return TropicanaWork{}}
+        let start=first+day*86400000
+        return tropicana_window(TROP_RAIL,now,start,start+37800000,t)
+    }
+    if t.year==2026 {
+        if t.month==10 {
+            // Only the reporting date, not every day until the estimate.
+            return tropicana_window(TROP_GAS,now,1792566000000,1792652400000,t)
+        }
+        if t.month>=11 {
+            return tropicana_window(TROP_FEED,now,1795420800000,1798704000000,t)
+        }
+    }
+    TropicanaWork{}
+}
+
+fn tropicana_route(id:i32,site:i32)->bool {
+    if site==TROP_RAIL {return id==SOUTH_TROP_EAST_EB || id==SOUTH_TROP_EAST_WB}
+    if site==TROP_GAS {return id==SOUTH_TROP_EAST_WB}
+    site==TROP_FEED && (id==SOUTH_SINATRA_SB || id==SOUTH_SINATRA_NB)
+}
+
+// A signed, absolute-distance interval per affected block. Never add
+// time across a red light. Northbound Sinatra passes Arena Drive so
+// the second part has its own entry reservation.
+@derive(Copy,Eq)
+struct RoadWorks {
+    exit:u64=0,start:i32=0,end:i32=0,next:i32=0,last:i32=0
+}
+fn south_works(id:i32,site:i32,speed:i32,line:[i32])->RoadWorks {
+    if id<=SOUTH_STRIP_NB && site==0 {
+        let gate=if id==SOUTH_STRIP_SB {2u64} else {6}
+        let pad=south_duration(60,speed)
+        let tip=south_duration(18,speed)
+        return RoadWorks{exit:gate,start:line[gate-1]+pad,end:line[gate]-tip,
+            next:line[gate]+pad,last:line[gate+1]-tip}
+    }
+    if !tropicana_route(id,site) {return RoadWorks{}}
+    if id==SOUTH_TROP_EAST_EB {
+        return RoadWorks{exit:2,start:south_duration(554,speed),end:south_duration(764,speed)}
+    }
+    if site==TROP_GAS {
+        return RoadWorks{exit:6,start:south_duration(2652,speed),end:south_duration(3820,speed)}
+    }
+    if id==SOUTH_TROP_EAST_WB {
+        return RoadWorks{exit:7,start:south_duration(3905,speed),end:south_duration(4156,speed)}
+    }
+    if id==SOUTH_SINATRA_SB {
+        return RoadWorks{exit:1,start:south_duration(448,speed),end:south_duration(891,speed)}
+    }
+    RoadWorks{exit:1,start:south_duration(2310,speed),end:south_duration(2504,speed),
+        next:south_duration(2564,speed),last:south_duration(2740,speed)}
+}
+
+// Eastbound at OYO the inner group empties before the first cones.
+// An unoccupied departure in the open group can take the corresponding
+// inner ticket. A full pair represents diversion upstream of the map,
+// never two cars superimposed in the surviving lane. Freeze this choice
+// at dispatch so clearing a job cannot teleport a car already downstream.
+fn tropicana_inlet(d:SouthDemand,lane:i32,age:i32,ticket:i64,random:i32,stream:i32,slot:i32)->i32 {
+    let entry=d.shift.elapsed-age
+    if entry< -TROP_DRAIN || entry>=d.shift.finish {return random}
+    if lane==0 {return 1000000}
+    // The paired slots have independent phase and jitter. The inner
+    // ticket must itself belong to the closed interval. Otherwise it
+    // can depart in its own lane just after the drums have cleared.
+    let donor=auto_seed(ticket,stream-1)
+    let delta=auto_seed(4197,stream-1)%slot+donor%(slot/3)
+        - auto_seed(4197,stream)%slot-random%(slot/3)
+    let other=entry+delta
+    if other< -TROP_DRAIN || other>=d.shift.finish {return random}
+    std.num.min(random,donor)
+}
