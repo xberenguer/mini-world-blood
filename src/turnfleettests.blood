@@ -1,0 +1,149 @@
+namespace projector
+
+priv fn fleet_measure(i:u64)->Airframe {
+    let known=["B737","A319","A320","B738","B38M","B739","B39M","A321"]
+    let size=airframe(known[i],"")
+    size.quality=0
+    size
+}
+
+test "KLAS fleet fallback follows the monthly airport mix and includes every size" {
+    let expected=[1877i32,321,720,1891,2408,638,335,1809]
+    let first=vegas_january(2026).to_i64()*86400000
+    let monthly=[0i32;96]
+    let year=[0i32;8]
+    let total=[0i32;12]
+    let sizes=[0u32;4]
+    let n=0i32
+    for i in 0i64..52560 {
+        let start=first+600000*i
+        let slot=(i%4).to_i32()
+        let turn=gate_turn(slot,start)
+        if turn.phase==.Away {continue}
+        let frame=turn_airframe(start)
+        let k=0u64
+        while k<8 && frame!=fleet_measure(k) {k+=1}
+        assert k<8 && frame.quality==0
+        assert frame.length<=4451 && frame.span<=3590
+        let m=vegas_date(start+17000).month.to_u64()-1
+        monthly[8*m+k]+=1
+        year[k]+=1
+        total[m]+=1
+        sizes[slot.to_u64()]=sizes[slot.to_u64()]|(1u32<<k.to_u32())
+        n+=1
+    }
+    for mask in sizes {assert mask==255}
+    for k in 0u64..8 {assert std.i32.abs(10000*year[k]-n*expected[k])<50*n}
+    for m in 0u64..12 {
+        let row=turn_mix(m.to_i32()+1)
+        let left=0i32
+        for k in 0u64..8 {
+            let right=if k<7 {row[k]} else {10000i32}
+            let diff=10000*monthly[8*m+k]-(right-left)*total[m]
+            assert right>left && std.i32.abs(diff)<100*total[m]
+            left=right
+        }
+    }
+}
+
+test "KLAS fleet fixes shape across approach, gate, clock changes and reverse seeks" {
+    // Two month seams, New Year, a repeated hour and a skipped hour.
+    // Include the regular noon, 01L and 19R examples in both map modes.
+    let starts=[1785565800000i64,1788244200000,1767253200000,1825576200000,1836466800000,
+        1798315200000,1798315800000,1798402800000,1783286400000,1783056000000]
+    let types=[4u64,3,7,7,5,7,5,3,3,3]
+    for j in 0u64..starts.len() {
+        let start=starts[j]
+        let slot=(start/600000%4).to_i32()
+        let f=fleet_measure(types[j])
+        let config=departure_plan(slot,start)
+        let before=vegas_date(start+17000)
+        let later=vegas_date(start+2159000)
+        if j<3 {assert before.month!=later.month}
+        if j==3 || j==4 {assert before.offset!=later.offset}
+        assert config.booked
+        let lead=start-50000
+        let .Some(p)=valley_inbound(gate_turn(slot,lead),lead) else {assert false;return}
+        assert p.model==f
+        for age in [17000i64,0,600000,15999,1795000,122000,2159000,540000,2195000,1] {
+            let a=mapped_turn(slot,start+age,valley_pan(4201,999))
+            let b=gate_turn(slot,start+age)
+            assert a.phase!=.Away && b.phase!=.Away && a.plane.model==f && b.plane.model==f
+        }
+        if !config.north {
+            let end=start+2250000
+            let .Some(tail)=valley_outbound(gate_turn(slot,end),end) else {assert false;return}
+            assert tail.model==f
+        }
+    }
+}
+
+test "KLAS fleet keeps consecutive bookings separate on the overlapping inbound and climb" {
+    let start=1783286400000i64
+    let ms=start-110000
+    let turn=gate_turn(0,ms)
+    let .Some(incoming)=valley_inbound(turn,ms) else {assert false;return}
+    let .Some(outgoing)=valley_outbound(turn,ms) else {assert false;return}
+    assert incoming.model!=outgoing.model && outgoing.model==turn_size_for(start-KLAS_TURN_MS,0)
+    assert incoming.model==turn_size_for(start,0)
+    let pan=valley_pan(3144,PAN_NORTH)
+    let jets=[RampJet{};16]
+    let fix=incoming
+    fix.model=airframe("B789","")
+    let live=FlightPool{stamp:ms,tracking:true}
+    assert camera_turns(mut jets,[fix],1,ms,pan,live,true,AircraftSun{})==1
+    assert jets[0].style==.Reported && jets[0].p.model==fix.model && jets[0].p.model.quality==2
+    assert camera_turns(mut jets,[],0,ms,pan,live,true,AircraftSun{})==0
+    assert camera_turns(mut jets,[],0,ms,pan,FlightPool{},true,AircraftSun{})==1
+    assert jets[0].style==.Model && jets[0].p.model==incoming.model
+}
+
+test "KLAS fleet blends two different sizes at the same stand without a shared outline" {
+    let a=gate_turn(0,1782929020000)
+    let b=gate_turn(0,1782938620000)
+    assert arrival_runway(0,a.start,true)==.R26 && arrival_runway(0,b.start,true)==.R26
+    assert a.phase==.Gate && b.phase==.Gate
+    assert a.plane.model.length==3950 && b.plane.model.length==4451
+    assert a.plane.lat==b.plane.lat && a.plane.lon==b.plane.lon && a.plane.track==b.plane.track
+    let before=DistrictPlanes{}
+    let after=DistrictPlanes{}
+    before.size=1
+    after.size=1
+    before.jets[0]=RampJet{p:a.plane,x: -0.5,y:831.5,style:.Stand}
+    after.jets[0]=RampJet{p:b.plane,x: -0.5,y:831.5,style:.Stand}
+    assert !same_outline(before.jets[0],after.jets[0])
+    let pixels=Vec.filled(2560*1664,0xccccccu32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    district_details(mut pixels,mut keys,mut tiles,256,mut before,mut after,128)
+    assert before.jets[0].p.opacity==128 && after.jets[0].p.opacity==128
+    assert tiles==(1u64<<48)
+}
+
+test "KLAS fleet leaves all six holding positions clear with the largest swept envelope" {
+    // © OpenStreetMap contributors, ODbL 1.0. The C stop is on a bend,
+    // so take its marking normal from the previous surveyed node.
+    let marks=[airport_site(36.0755845,-115.1465460),airport_site(36.0955300,-115.1564301),
+        airport_site(36.0783067,-115.1663000),airport_site(36.0772657,-115.1635288),
+        airport_site(36.0740159,-115.1665070),airport_site(36.0772251,-115.1212850)]
+    let jets=[parallel_arrival(98.0),south_arrival(104.0),arrival_19r(104.0),
+        north_jet(2004.0),north_jet(2074.0),depart_jet(2064.0)]
+    for i in 0u64..jets.len() {
+        let p=jets[i]
+        assert p.ground && p.speed==0.0
+        let h=p.track*std.f64.PI/180.0
+        let east=std.f64.sin(h)
+        let north=std.f64.cos(h)
+        if i==5 {
+            let prev=airport_site(36.0772880,-115.1213149)
+            let dx=marks[i].0-prev.0
+            let dy=marks[i].1-prev.1
+            let scale=std.f64.sqrt(dx*dx+dy*dy)
+            east=dx/scale
+            north=dy/scale
+        }
+        let at=airport_site(p.lat,p.lon)
+        let gap=(marks[i].0-at.0)*east+(marks[i].1-at.1)*north
+        assert gap-turn_reach(p,east,north)>8.5
+    }
+}

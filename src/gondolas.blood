@@ -1,0 +1,151 @@
+namespace projector
+
+// Venetian outdoor lagoon. Water and bridge locations © OpenStreetMap
+// contributors, ways 115776193 and 543638187. The track, hull, bookings
+// and response to weather are estimates. See docs/GONDOLAS.md.
+@derive(Copy,Eq)
+struct GondolaRide {age:i32=0,party:i32=0}
+
+// At 10:00 through 22:45 Pacific there is a departure opportunity every
+// five minutes. Each eleven-minute trip spends its first and last three
+// minutes out of sight. Adjacent trips never share the open basin.
+priv fn gondola_ride(at:i64,t:VegasTime)->GondolaRide {
+    let since=((t.hour-10)*3600+t.minute*60+t.second-180)*1000+(at%1000).to_i32()
+    if since<0 || since>=154*300000 {return GondolaRide{}}
+    let slot=since/300000
+    let date=(t.year*10000+t.month*100+t.day).to_i64()
+    let peak=slot>=84 && slot<132
+    let weekend=t.weekday==0 || t.weekday==6
+    let chance=(if peak {80i32} else if slot<24 {46} else {66})+
+        (if weekend {13} else {0})-(if t.season==0 {15} else {0})
+    if slot!=0 && slot!=153 && auto_seed(date,8100+slot)%100>=chance {return GondolaRide{}}
+    let n=auto_seed(date,8300+slot)%10
+    GondolaRide{age:since%300000,party:if n<1 {1} else if n<7 {2} else if n<8 {3} else {4}}
+}
+
+// The weather transition carries projected east/south motion instead
+// of knots. Undo the 0.69 vertical scale and the rotated basis in
+// breeze(). Suppress the excursion in rain, thunder or strong wind.
+priv fn gondola_weather(sky:Conditions)->i32 {
+    let speed=std.num.clamp(sky.speed,0,18)
+    let knots2=speed*speed
+    let wet=if sky.rain || sky.storm {256i32} else {0}
+    if sky.interpolated {
+        let across=sky.south*100/69
+        knots2=(sky.east*sky.east+across*across+8100)/16200
+        wet=std.num.max(sky.wet,sky.storm_light)
+    }
+    let calm=256-lamp_fade(knots2-100,155)
+    calm*(256-std.num.clamp(wet,0,256))/256
+}
+
+// Distance, east, north (all metres from the strip_xy origin), then
+// unit tangent. Both ends lie under the footbridge. Use the mapped
+// bend into the wider northern basin for the turn back to the Strip.
+priv fn gondola_path(distance:f64)->RoadPoint {
+    let path=[
+        0.000f64,183.00,881.00,0.00000,1.00000,
+        30.010,183.00,911.00,0.07089,0.99748,
+        37.101,184.00,918.00,0.31259,0.94989,
+        44.584,187.50,924.50,0.76529,0.64368,
+        54.174,196.50,927.50,0.82985,0.55799,
+        58.892,199.50,931.00,0.23859,0.97112,
+        62.332,198.75,934.25, -0.58800,0.80886,
+        66.789,195.00,936.50, -0.96371,0.26693,
+        71.852,190.00,936.50, -0.96125, -0.27568,
+        76.623,186.00,934.00, -0.69302, -0.72092,
+        84.716,182.00,927.00, -0.53536, -0.84462,
+        96.945,175.00,917.00, -0.42457, -0.90539,
+        108.391,172.00,906.00, -0.13273, -0.99115,
+        133.421,172.00,881.00,0.00000, -1.00000,
+    ]
+    turn_point(path,distance)
+}
+
+// Start and end nine metres inside the covered approach.
+priv fn gondola_pose(age:i32)->RoadPoint {
+    gondola_path(9.0+age.to_f64()*(115.421/300000.0))
+}
+
+// Conservative open-water spans in the original plate. The bridge,
+// stone quay and the smaller pools beyond it never receive a stroke.
+priv fn gondola_water(x:i32,y:i32)->bool {
+    if y<293 || y>307 {return false}
+    let limits=[635i32,637, 633,639, 631,640, 629,639, 629,637,
+        629,637, 630,636, 632,637, 631,638, 631,640,
+        632,641, 632,640, 633,639, 633,637, 634,636]
+    let i=(2*(y-293)).to_u64()
+    x>=limits[i] && x<=limits[i+1] && !(x==634 && y==304)
+}
+
+@derive(Copy)
+struct CanalView {px:i32,py:i32,boat:RoadPoint,opacity:i32}
+
+// Clip each of the four coverage samples in world coordinates before
+// applying the camera. A half-sample pan must keep the same waterline.
+priv fn gondola_dab(mut pix:[u32],mut keys:[u64],mut tiles:u64,v:CanalView,
+        along:f64,side:f64,height:f64,color:u32,alpha:i32) {
+    let b=v.boat
+    let n=b.y+b.dy*along-b.dx*side
+    if n<899.0 {return}
+    let e=b.x+b.dx*along+b.dy*side
+    let p=strip_xy(36.1142+n/111000.0, -115.1728+e/90000.0)
+    let fx=2.0*p.x+0.5
+    let fy=2.0*p.y+0.5-height*0.55
+    let x=fx.to_i32()
+    let y=fy.to_i32()
+    let u=((fx-x.to_f64())*256.0).to_i32()
+    let w=((fy-y.to_f64())*256.0).to_i32()
+    for j in 0i32..2 {
+        for i in 0i32..2 {
+            if !gondola_water((x+i)/2,(y+j)/2) {continue}
+            // Let a bright highlight straddle neighboring pixels. Cap
+            // each tap before the weather or clock blend attenuates it.
+            let tap=alpha*(if i==0 {256-u} else {u})*(if j==0 {256-w} else {w})/65536
+            let k=std.num.min(256,tap)*v.opacity/256
+            if k>0 {hotel_dot(mut pix,mut keys,mut tiles,x+i-v.px,y+j-v.py,color,k.to_u32())}
+        }
+    }
+}
+
+priv fn gondola_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,v:CanalView,ride:GondolaRide,day:i32) {
+    let light=std.num.clamp(day,0,256).to_u32()
+    let glint=twilight(0xe8ffff,0xffc673,light)
+    let stroke=std.f64.sin(ride.age.to_f64()*std.f64.TAU/4100.0)
+    for side in [-1.0f64,1.0] {
+        gondola_dab(mut pix,mut keys,mut tiles,v, -5.4,side*1.2,0.0,glint,158)
+        gondola_dab(mut pix,mut keys,mut tiles,v, -6.5,side*1.7,0.0,glint,91)
+    }
+    // Raised ends on a narrow black hull. Bilinear coverage makes a
+    // slow metre-scale crossing readable between successive letters.
+    for i in -6i32..=6 {
+        let z=if std.i32.abs(i)==6 {0.92f64} else {0.20}
+        gondola_dab(mut pix,mut keys,mut tiles,v,i.to_f64()*0.75,0.0,z,0x0a0816,256)
+    }
+    gondola_dab(mut pix,mut keys,mut tiles,v,4.5,0.0,1.1,0xffe3ad,405)
+    gondola_dab(mut pix,mut keys,mut tiles,v, -2.7+1.4*stroke,2.45,0.0,glint,246)
+    gondola_dab(mut pix,mut keys,mut tiles,v, -2.7,0.0,1.95,0xfff4d8,445)
+    for i in 0i32..ride.party {
+        let coat=if i%2==0 {0xe44536u32} else {0xffba58}
+        let side=if i%2==0 { -0.44f64} else {0.44}
+        gondola_dab(mut pix,mut keys,mut tiles,v,1.0-(i/2).to_f64()*1.25,side,1.0,coat,302)
+    }
+}
+
+fn gondolas(mut pix:[u32],mut keys:[u64],mut tiles:u64,ms:i64,phase:i64,d:VegasTime,
+        px:i32,py:i32,sky:Conditions,join:MotionJoin) {
+    if px>=1284 || px<= -1302 || py>=616 || py<= -1078 || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let weather=gondola_weather(sky)
+    if weather==0 {return}
+    for pass in 0i32..2 {
+        let weight=if pass==0 {join.weight.to_i32()} else {256-join.weight.to_i32()}
+        let opacity=weight*weather/256
+        if opacity<=0 {continue}
+        let at=if pass==0 {join.outgoing} else {phase}
+        let t=if at==ms {d} else {vegas_date(at)}
+        let ride=gondola_ride(at,t)
+        if ride.party==0 {continue}
+        let view=CanalView{px:px,py:py,boat:gondola_pose(ride.age),opacity:opacity}
+        gondola_draw(mut pix,mut keys,mut tiles,view,ride,d.daylight)
+    }
+}

@@ -1,0 +1,125 @@
+namespace projector
+
+// One crawler inside, two outside. Positions, sizes and cycle times
+// are illustrative. A lift represents a small bundle of material,
+// not one of the multi-hour truss installations. See BALLPARK.md.
+@derive(Copy)
+struct YardRig {
+    e:f64,n:f64,radius:f64,rise:f64,stow:f64,turn:f64,drop:f64
+}
+@derive(Copy)
+struct YardLift {
+    e:f64,n:f64,height:f64,hook:f64,load:i32,angle:f64
+}
+
+fn yard_machine(i:i32)->YardRig {
+    match i {
+        0=>YardRig{e:0.0,n:63.0,radius:44.0,rise:119.0,stow:0.45,turn: -0.39,drop:80.0},
+        1=>YardRig{e: -166.0,n:46.0,radius:78.0,rise:111.0,stow:1.64,turn: -2.12,drop:53.0},
+        _=>YardRig{e:54.0,n: -148.0,radius:73.0,rise:113.0,stow:0.02,turn:1.26,drop:49.0}
+    }
+}
+
+fn yard_shift(t:VegasTime,weather:Conditions)->f64 {
+    let date=t.year*10000+t.month*100+t.day
+    if date<20260601 || date>20270131 || t.weekday==0 ||
+        date==20261225 || date==20261126 || date==20270101 {return 0.0}
+    let minute=(t.hour*60+t.minute).to_f64()+t.second.to_f64()/60.0
+    let hours=roof_curve((minute-330.0)/25.0)*roof_curve((1020.0-minute)/25.0)
+    if hours==0.0 {return 0.0}
+    let w=if weather.interpolated {weather} else {settled(weather)}
+    let storm=1.0-roof_curve(w.storm_light.to_f64()/256.0)
+    // Undo the two diagonal display factors in breeze. A turn in the
+    // wind at the same speed should not restart a parked crane.
+    let e=w.east.to_f64()
+    let n=w.south.to_f64()/0.69
+    let wind=std.f64.sqrt(0.5*(e*e+n*n))
+    hours*storm*(1.0-roof_curve((wind-1170.0)/445.0))
+}
+
+// The plan angle changes only with the cable pulled up. Both chords
+// and the hook share one rigid tip. Ease into contact at either end,
+// then return empty. Phase is the existing short-motion clock.
+fn yard_lift(i:i32,ms:i64,shift:f64)->YardLift {
+    let r=yard_machine(i)
+    let s=(((ms%720000)+720000+191000*i.to_i64())%720000).to_f64()*0.001
+    let turn=roof_curve((s-202.0)/101.0)-roof_curve((s-449.0)/101.0)
+    let a=r.stow+r.turn*turn*shift
+    let e=r.e+r.radius*std.f64.cos(a)
+    let n=r.n+r.radius*std.f64.sin(a)
+    let up=roof_curve((s-23.0)/175.0)-roof_curve((s-553.0)/161.0)
+    let down=roof_curve((s-306.0)/64.0)-roof_curve((s-383.0)/63.0)
+    let clearance=r.rise-9.0
+    let pick=if i==0 {14.0f64} else {4.0}
+    let h=clearance-shift*((clearance-pick)*(1.0-up)+(clearance-r.drop)*down)
+    let weight=roof_curve((s-10.0)/5.0)*(1.0-roof_curve((s-374.0)/6.0))
+    YardLift{e:e,n:n,height:r.rise,hook:h,load:(256.0*weight*shift+0.5).to_i32(),angle:a}
+}
+
+priv fn yard_move(a:MapPin,x:f64,y:f64)->MapPin {MapPin{x:a.x+x,y:a.y+y}}
+
+priv fn yard_crane(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,o:MapPin,i:i32,
+        ms:i64,shift:f64,sky:SkyBands,alpha:i32) {
+    if alpha<=0 {return}
+    let r=yard_machine(i)
+    let a=yard_lift(i,ms,shift)
+    let foot=site_point(o,r.e,r.n,0.0)
+    let pin=yard_move(foot,0.0,-3.9)
+    let head=site_point(o,a.e,a.n,a.height)
+    let hook=site_point(o,a.e,a.n,a.hook)
+    let back=site_point(o,r.e-16.0*std.f64.cos(a.angle),r.n-16.0*std.f64.sin(a.angle),5.5)
+    let mast=site_point(o,r.e-10.0*std.f64.cos(a.angle),r.n-10.0*std.f64.sin(a.angle),32.0)
+    let yellow=sun_pixel(if i==0 {0xed9e22u32} else {0xf2ae25},0xba6a24,sky)
+    let light=sun_pixel(0xffdf78,0xe4a44e,sky)
+    let shade=sun_pixel(0x613824,0x4c2821,sky)
+    let rope=sun_pixel(0x37353c,0x88736d,sky)
+    let white=sun_pixel(0xfff6cc,0xf6d492,sky)
+    let black=sun_pixel(0x383541,0x181b23,sky)
+    // Paired tracks, counterweight, upper carriage and lit cab.
+    for j in 0i32..4 {
+        let y=j.to_f64()-1.0
+        let c=if j==1 {shade} else {black}
+        park_line(mut pix,mut keys,mut tiles,p,yard_move(foot,-5.0,y),yard_move(foot,5.0,y-1.5),c,alpha)
+    }
+    for j in 0i32..3 {
+        let y=j.to_f64()
+        park_line(mut pix,mut keys,mut tiles,p,yard_move(back,0.0,y),yard_move(pin,0.0,y),
+            if j==0 {light} else {shade},alpha)
+    }
+    park_line(mut pix,mut keys,mut tiles,p,yard_move(pin,-3.0,0.0),yard_move(pin,3.0,0.0),yellow,alpha)
+    park_line(mut pix,mut keys,mut tiles,p,yard_move(pin,-1.0,1.0),yard_move(pin,2.0,1.0),white,alpha)
+    park_line(mut pix,mut keys,mut tiles,p,back,mast,rope,alpha)
+    park_line(mut pix,mut keys,mut tiles,p,pin,mast,yellow,alpha)
+    park_line(mut pix,mut keys,mut tiles,p,mast,head,rope,alpha*3/4)
+    let length=std.f64.sqrt((head.x-pin.x)*(head.x-pin.x)+(head.y-pin.y)*(head.y-pin.y))
+    let nx=1.7*(pin.y-head.y)/std.f64.max(1.0,length)
+    let ny=1.7*(head.x-pin.x)/std.f64.max(1.0,length)
+    for j in 0i32..15 {
+        let u=play_line(pin,head,j.to_f64()/15.0)
+        let v=play_line(pin,head,(j+1).to_f64()/15.0)
+        let joint=j==5 || j==10 || j==14
+        let c=if joint {white} else {yellow}
+        let side=if j%2==0 {1.0f64} else { -1.0}
+        park_line(mut pix,mut keys,mut tiles,p,yard_move(u,-nx,-ny),yard_move(v,-nx,-ny),shade,alpha)
+        park_line(mut pix,mut keys,mut tiles,p,yard_move(u,nx,ny),yard_move(v,nx,ny),c,alpha)
+        park_line(mut pix,mut keys,mut tiles,p,yard_move(u,nx*side,ny*side),yard_move(v,-nx*side,-ny*side),c,alpha)
+    }
+    park_line(mut pix,mut keys,mut tiles,p,head,hook,rope,alpha*4/5)
+    park_line(mut pix,mut keys,mut tiles,p,yard_move(hook,-1.0,0.0),yard_move(hook,1.5,0.0),yellow,alpha)
+    if a.load!=0 {
+        let q=alpha*a.load/256
+        let left=yard_move(hook,-4.5,2.3)
+        let right=yard_move(hook,4.5,2.3)
+        park_line(mut pix,mut keys,mut tiles,p,hook,left,rope,q)
+        park_line(mut pix,mut keys,mut tiles,p,hook,right,rope,q)
+        park_line(mut pix,mut keys,mut tiles,p,left,right,white,q)
+        park_line(mut pix,mut keys,mut tiles,p,yard_move(left,0.0,1.0),yard_move(right,0.0,1.0),black,q)
+    }
+    let pulse=roof_curve((1.0+std.f64.cos(((ms+271*i.to_i64())%1820).to_f64()*std.f64.PI/910.0))*0.5)
+    park_dot(mut pix,mut keys,mut tiles,p,head,0xff392b,alpha)
+    if pulse>0.4 {
+        let q=(pulse*alpha.to_f64()).to_i32()
+        park_dot(mut pix,mut keys,mut tiles,p,yard_move(head,0.0,-1.0),0xff8060,q)
+        park_dot(mut pix,mut keys,mut tiles,p,head,0xffdfb4,q)
+    }
+}

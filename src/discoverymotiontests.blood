@@ -1,0 +1,99 @@
+namespace projector
+
+test "Discovery timed family entries and exits conserve the daily visitor estimate" {
+    let routes=discovery_paths()
+    for now in [1799174188000i64,1798737480000,1798321320000,1798401300000,
+            1798484658000,1805133858000,1811289580000] {
+        let d=discovery_date(vegas_date(now))
+        let groups=d.riders+(if d.coach==0 {0i32} else {9})
+        for i in 0i32..17 {
+            let inbound=discovery_wave(d,i,false)
+            let outbound=discovery_wave(d,i,true)
+            assert inbound.count==outbound.count
+            groups+=inbound.count
+            let previous=0i32
+            for j in 0i32..inbound.count {
+                let arrive=discovery_ticket(inbound,i,j)
+                let leave=discovery_ticket(outbound,i,j)
+                assert arrive>previous && arrive>=d.opens*60000 && leave<=1020*60000
+                assert leave-arrive>=7200000 && leave-arrive<=14400000
+                if i==15 {assert d.noon && arrive<600*60000 && leave>720*60000}
+                if i==16 {assert d.ballet && leave+routes.hall.time<840*60000}
+                previous=arrive
+                for back in [false,true] {
+                    let stamp=if back {leave} else {arrive}
+                    let w=if back {outbound} else {inbound}
+                    let walk=if i==16 && back {routes.hall.time} else {routes.garage.time}
+                    for offset in [0i32,walk/2,walk] {
+                        let (lo,hi)=discovery_range(w,stamp+offset-walk,stamp+offset)
+                        assert lo<=j && hi>j && lo>=0 && hi<=w.count
+                    }
+                }
+            }
+        }
+        assert std.i32.abs(3*groups-d.guests)<=1
+    }
+}
+
+test "Discovery school visitors transfer through an open door clear of the Loop" {
+    let path=discovery_paths()
+    assert path.coach.time==13585 && path.garage.time==32266
+    assert discovery_coach(-15000).alpha==0 && discovery_coach(74000).alpha==0
+    let at=discovery_coach(0).at
+    let door=symphony_position(path.coach,0)
+    assert std.f64.abs(door.u-at.u-1.2)<0.001 && std.f64.abs(door.v-at.v-3.6)<0.001
+    let v= -76.0f64
+    for i in -1499i32..7400 {
+        let bus=discovery_coach(10*i)
+        assert bus.at.v>=v && bus.at.v-v<0.25
+        v=bus.at.v
+        assert v-5.5> -92.6 && v+5.5<70.1
+        if bus.doors>0 {assert bus.at.u==at.u && bus.at.v==at.v}
+        for back in [false,true] {
+            for j in 0i32..9 {
+                let t=discovery_class_time(i*10,j,back)
+                if t<0 || t>path.coach.time {continue}
+                assert bus.doors==256
+            }
+        }
+    }
+    for day in 2i32..6 {
+        for service in [610i32,636,745,771] {
+            for s in -15i32..75 {
+                let time=service*60+s
+                let t=VegasTime{weekday:day,hour:time/3600,minute:time/60%60,second:time%60}
+                assert symphony_stop(symphony_loop(t,0)).alpha==0
+            }
+        }
+    }
+}
+
+test "Discovery Loop guests use a matched return call and the existing boarding queue" {
+    let .Some(g)=symphony_model(0x43d2184fc3d272fcu64) else {assert false;return}
+    let route=g.paths.discovery.platform
+    assert route.time==45380 && g.paths.discovery.hall.time==142575
+    let queue=symphony_wait(g,8100,0)
+    let visitor=discovery_wait(route,8099)
+    assert std.f64.abs(queue.u-visitor.u)<0.001 && std.f64.abs(queue.v-visitor.v)<0.001
+    let calls=symphony_calls()
+    for weekday in 0i32..7 {
+        let date=discovery_date(vegas_date(1805133858000i64+(weekday-1).to_i64()*86400000))
+        let arrivals=0i32
+        let returns=0i32
+        for i in 0u64..calls.len() {
+            let minute=(if weekday>=5 {900i32} else {660})+calls[i]
+            let d=DiscoveryDay{hours:date,ms:minute*60000+33000}
+            let incoming=discovery_loop(d,33000,false)
+            if incoming {
+                arrivals+=1
+                assert i+7<calls.len() && minute>=date.opens
+                let back=DiscoveryDay{hours:date,ms:(660+calls[i+7])*60000-78000}
+                assert discovery_loop(back,-78000,true)
+                assert back.ms-d.ms>=7200000
+            }
+            if discovery_loop(d,33000,true) {returns+=1}
+        }
+        assert arrivals==returns && returns==date.riders
+        if weekday>=5 {assert arrivals==0} else {assert arrivals>0}
+    }
+}

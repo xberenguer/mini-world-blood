@@ -1,0 +1,95 @@
+namespace projector
+
+// A few independently timed cars take the opposite bank in Scarlet Lot.
+// s and d are along and across the aisle, forward and right are the two
+// components of the car's heading, including when the driver backs out.
+@derive(Copy)
+struct MackRide {
+    s:f64=0.0,d:f64=0.0,forward:f64=1.0,right:f64=0.0
+    alpha:i32=0,lights:i32=0,reverse:bool=false
+}
+
+fn mack_drive(east:bool,id:i32,age:i32)->MackRide {
+    let r=5.7f64
+    let bay=(if east {45.6f64} else {39.9})+17.1*id.to_f64()
+    let enter=age+(if east {882000i32} else {890000})+75000*id
+    let exit=age-(if east {6781000i32} else {7343000})-75000*id
+    if enter<0 || exit>=46000 {return MackRide{}}
+    let approach=10000+4000*id
+    let turn=enter-approach
+    let lights=if exit>= -3000 {lamp_fade(exit+3000,1500)} else {lamp_fade(13000-turn,2500)}
+    let car=MackRide{alpha:lamp_fade(enter,2300),lights:lights}
+    if turn<0 {
+        // Slow to 1.79 m/s at the start of the 5.7 m radius turn.
+        let u=enter.to_f64()/approach.to_f64()
+        let distance=bay-2.0*r
+        let end=0.0017907*approach.to_f64()
+        car.s=r+(2.0*distance-end)*u+(end-distance)*u*u
+    } else if turn<10000 {
+        let u=turn.to_f64()/10000.0
+        let angle=1.570796326795*u*(2.0-u)
+        car.forward=std.f64.cos(angle)
+        car.right=std.f64.sin(angle)
+        car.s=bay-r+r*car.right
+        car.d=r*(1.0-car.forward)
+    } else if exit<0 {
+        car.s=bay
+        car.d=r
+        car.forward=0.0
+        car.right=1.0
+    } else if exit<15000 {
+        let u=exit.to_f64()/15000.0
+        let angle=1.570796326795*u*u*(3.0-2.0*u)
+        car.forward= -std.f64.sin(angle)
+        car.right=std.f64.cos(angle)
+        car.s=bay+r*(1.0-car.right)
+        car.d=r*(1.0+car.forward)
+        car.reverse=true
+    } else {
+        // Pause a second to change gear. Ease up to 3.6 m/s.
+        let t=std.num.max(0,exit-16000).to_f64()/1000.0
+        car.s=bay+r-(if t<5.0 {0.36*t*t} else {3.6*(t-2.5)})
+        car.forward= -1.0
+        car.alpha=lamp_fade(((car.s-r)*1000.0).to_i32(),7200)
+    }
+    car
+}
+
+// 272972233 and the straight portion of 272972230. Both paths stay
+// within polygon 135696447, short of the next turns and crosswalks.
+fn mack_ride_pin(east:bool,car:MackRide,offset:f64,h:f64)->MapPin {
+    let x=if east {35.0f64} else {33.8}
+    let y=if east {-246.1f64} else {-221.2}
+    let dx=if east {120.2f64} else {93.4}
+    let dy=if east {120.0f64} else {91.0}
+    let length=std.f64.sqrt(dx*dx+dy*dy)
+    let s=(car.s+offset*car.forward)/length
+    let d=(car.d+offset*car.right)/length
+    mack_pin(x+s*dx+d*dy,y+s*dy-d*dx,h)
+}
+
+fn mack_rides(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:MackSite,
+        p:Pan,day:MackDay,level:i32,now:i64) {
+    if !day.arena.doors && !day.side.doors {return}
+    let sky=sky_bands(level)
+    let colors=[0x7493b3u32,0xdccbbb,0xdb3c48,0xfdf5ed,0x73888f,0xf4f3ef,0x563c44]
+    for i in 0i32..7 {
+        let east=i>=4
+        let flow=if east {day.side} else {day.arena}
+        if !flow.doors {continue}
+        let age=flow.age*1000+((now%1000+1000)%1000).to_i32()
+        let car=mack_drive(east,i%4,age)
+        let a=car.alpha
+        if a<=0 {continue}
+        let body=colors[i.to_u64()]
+        let color=sun_pixel(body,twilight(body,0x232235,140),sky)
+        let front=twilight(0xfff2cf,color,car.lights.to_u32())
+        let tail=twilight(if car.reverse {0xffe1c4} else {0xff322a},0x493142,car.lights.to_u32())
+        mack_tap(mut pix,mut keys,mut tiles,site,p,mack_ride_pin(east,car,0.0,0.0),0x141322,a)
+        mack_tap(mut pix,mut keys,mut tiles,site,p,mack_ride_pin(east,car,-0.9,1.2),color,a)
+        mack_tap(mut pix,mut keys,mut tiles,site,p,mack_ride_pin(east,car,0.9,1.2),0x25233a,a)
+        mack_tap(mut pix,mut keys,mut tiles,site,p,mack_ride_pin(east,car,0.0,1.4),color,a)
+        mack_tap(mut pix,mut keys,mut tiles,site,p,mack_ride_pin(east,car,2.0,0.6),front,a)
+        mack_tap(mut pix,mut keys,mut tiles,site,p,mack_ride_pin(east,car,-2.0,0.6),tail,a)
+    }
+}

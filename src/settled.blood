@@ -29,11 +29,12 @@ fn camera_half(a:u32,b:u32)->u32 {
 // changes can cancel each other after the half-sample blend.
 @overflow(wrap)
 fn settled_span(mut dst:[u32],to:u64,src:[u32],at:u64,odd:bool)->u32 {
+    // Twenty overlapping pairs require one extra sample. Reject a
+    // short span before taking either slice or writing part of a group.
+    let need=if odd {21u64} else {20}
+    if at>src.len() || to>dst.len() || src.len()-at<need || dst.len()-to<20 {return 1}
     let diff=0u32
     if odd {
-        // Twenty overlapping pairs require exactly 21 source samples.
-        // A short span must signal damage without partially updating dst.
-        if at>src.len() || to>dst.len() || src.len()-at<21 || dst.len()-to<20 {return 1}
         for j in 0u64..20 {
             let c=camera_half(src[at+j],src[at+j+1])
             diff=diff|(dst[to+j]^c)
@@ -42,7 +43,7 @@ fn settled_span(mut dst:[u32],to:u64,src:[u32],at:u64,odd:bool)->u32 {
     } else {
         if changed_group(dst,to,src,at) {
             diff=1
-            for j in 0u64..20 {dst[to+j]=src[at+j]}
+            let _=std.slice.copy_from(mut dst[to..to+20],src[at..at+20])
         }
     }
     diff
@@ -92,14 +93,10 @@ fn settled_project(mut out:[u32],world:[u32],base:[u32],sides:[u32],mut prev:[u6
         p.dirty[line]=ink
         if seed {continue}
         let bits=0u64
-        let g=0u64
         while mask!=0 {
-            if (mask&255)==0 {mask=mask>>8;g=g+8;continue}
-            if (mask&1)!=0 {
-                if settled_group(mut p.source,world,sides,line,20*g,offset,odd)!=0 {bits=bits|(1u64<<g)}
-            }
-            mask=mask>>1
-            g=g+1
+            let g=std.u64.trailing_zeros(mask)
+            mask=mask&(mask-1)
+            if settled_group(mut p.source,world,sides,line,20*g,offset,odd)!=0 {bits=bits|(1u64<<g)}
         }
         let a=(2*line+1)/7
         let b=(2*line+2)/7
@@ -125,9 +122,12 @@ test "Half-sample camera spans reject short and wrapped offsets before writing" 
     let src=[0x81376491u32;22]
     let dst=[0x7f5a2199u32;21]
     src[21]=0xffcefbed
-    for bad in [2u64,21,22,23,0xffffffffffffffffu64] {
+    for bad in [2u64,3,21,22,23,0xffffffffffffffffu64] {
         assert settled_span(mut dst,1,src,bad,true)!=0
         assert settled_span(mut dst,bad,src,1,true)!=0
+        assert settled_span(mut dst,bad,src,1,false)!=0
+        // Offset two fits twenty whole samples but lacks the neighbour.
+        if bad>2 {assert settled_span(mut dst,1,src,bad,false)!=0}
         for c in dst {assert c==0x7f5a2199}
     }
     // One sample of padding on the left, none remaining on the right.
@@ -135,4 +135,8 @@ test "Half-sample camera spans reject short and wrapped offsets before writing" 
     assert dst[0]==0x7f5a2199
     for j in 1u64..21 {assert dst[j]==twilight(src[j],src[j+1],128)}
     assert settled_span(mut dst,1,src,1,true)==0
+    assert settled_span(mut dst,1,src,2,false)!=0
+    assert dst[0]==0x7f5a2199
+    for j in 1u64..21 {assert dst[j]==src[j+1]}
+    assert settled_span(mut dst,1,src,2,false)==0
 }

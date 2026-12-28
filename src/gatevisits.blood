@@ -3,56 +3,56 @@ namespace projector
 // These visits are simulated. Historical activity shapes the likelihood
 // of a new turnaround. It does not identify an actual flight or gate.
 @derive(Copy)
-struct GateBank {start:i64=0,span:i64=0,demand:i32=0,occupancy:i32=0,night:bool=false}
+struct GateBank {start:i64=0,span:i64=0,month:i32=1,tomorrow:i32=1}
 @derive(Copy)
 struct GateVisit {
     code:i32=0,age:i64=0,span:i64=0,back:f64=0.0,power:i32=0
+    month:i32=0,model:Airframe=Airframe{length:3400,span:3580},paint:u8=0
 }
-// Twelve daytime windows and one long overnight stay. Use Pacific time
-// at both ends of the overnight window. Its elapsed length is five or
-// seven hours on the clock-change Sundays. Never rebook at the fold.
+// Use an 11:00 Pacific boundary, after the last overnight departure.
+// The earliest new long stay begins at 15:15. The gap is longer than
+// the longest slot, so at most one night can affect a short booking.
 fn gate_bank(ms:i64)->GateBank {
     let offset=vegas_date(ms).offset.to_i64()*60000
-    let local=ms+offset
-    let hour=local%86400000
-    let start=ms-hour+16200000
-    let night=hour<16200000 || hour>=81000000
-    let span=5400000i64
-    if night {
-        let midnight=local-hour+(if hour>=81000000 {86400000i64} else {0})
-        let before=vegas_date(midnight+21600000).offset.to_i64()*60000
-        let after=vegas_date(midnight+46800000).offset.to_i64()*60000
-        start=midnight-5400000-before
-        span=21600000+before-after
-    } else {start=start+((ms-start)/span)*span}
-    let sample=vegas_date(start+span/2)
-    let weight=std.num.clamp(klas_activity(sample),0,256)
-    let stock=std.num.clamp(klas_occupancy(sample),0,256)
-    GateBank{start:start,span:span,demand:weight,occupancy:stock,night:night}
+    let local=ms+offset-660*60000
+    let wall=local-(local%86400000+86400000)%86400000+660*60000
+    // 19:00 UTC lands at 11:00 or noon Pacific on the intended day.
+    let a=vegas_date(wall+28800000)
+    let b=vegas_date(wall+28800000+86400000)
+    GateBank{start:wall-a.offset.to_i64()*60000,span:86400000+(a.offset-b.offset).to_i64()*60000,
+        month:a.month,tomorrow:b.month}
 }
-fn gate_delay(key:i32)->i64 {auto_seed(917,key).to_i64()*54/10}
 fn gate_visit(key:i32,ms:i64,bank:GateBank,prior:GateBank)->GateVisit {
-    let delay=gate_delay(key)
-    let b=if ms>=bank.start+delay {bank} else {prior}
-    let code=auto_seed(b.start/1000,key)
-    let age=ms-b.start-delay
-    // More daytime movements mean more, shorter stops for the same
-    // occupied minutes. Long overnight stays span the quiet hours.
-    let stock=b.occupancy.to_i64()*1000*b.span/256
-    let chance=if b.night {(stock/(b.span-420000)).to_i32()} else {705+b.demand}
-    let roll=auto_seed(b.start/1000+7391,key)
-    if b.occupancy==0 || code%1000>=chance {return GateVisit{}}
-    let wait=(roll%120000).to_i64()
-    let span=if b.night {b.span-180000-(code%480000).to_i64()}
-        else {std.num.clamp(stock/chance.to_i64(),2300000i64,4260000i64)+roll.to_i64()-500000}
-    let elapsed=age-wait
+    let slot=gate_slot(key,ms)
+    let b=if slot.0<bank.start {prior} else {bank}
+    let night=gate_night(b,key)
+    let begin=slot.0
+    let span=0i64
+    let midnight=b.start+780*60000
+    if night.1>night.0 && ms>=night.0 && ms<=night.1 {
+        begin=night.0
+        span=night.1-night.0
+    } else {
+        if ms<=begin {return GateVisit{}}
+        let local=(begin-b.start)/60000+660
+        // The transition occurs at 02:00 on the earlier offset.
+        if local>=1560 {local+=1440-b.span/60000}
+        let hour=(local/60%24).to_i32()
+        let month=if begin<midnight {b.month} else {b.tomorrow}
+        if auto_seed(begin/1000+643,key)>=gate_chance(hour,month,b.month,slot.1) {return GateVisit{}}
+        span=gate_dwell(hour,slot.1,auto_seed(begin/1000+642,key))
+        if night.1>night.0 && begin<night.1+300000 && begin+span>night.0-300000 {return GateVisit{}}
+    }
+    let elapsed=ms-begin
     if elapsed<=0 || elapsed>=span {return GateVisit{}}
+    let code=auto_seed(begin/1000,key)
+    let month=if begin<midnight {b.month} else {b.tomorrow}
     let left=span-elapsed
     let length=if elapsed<left {20500+code%8500} else {26000+code%13000}
     let edge=std.num.min(elapsed,left)
     let f=std.f64.min(1.0,edge.to_f64()/length.to_f64())
     let back=9.0*(1.0-f)*(1.0-f)
-    GateVisit{code:code,age:elapsed,span:span,back:back,power:lamp_fade(edge.to_i32(),8000)}
+    GateVisit{code:code,month:month,age:elapsed,span:span,back:back,power:lamp_fade(edge.to_i32(),8000)}
 }
 
 // A short visit by the baggage cart on the aircraft's starboard side,

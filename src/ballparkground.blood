@@ -1,0 +1,120 @@
+namespace projector
+
+// An inward offset from way 698245953 leaves room for sidewalks and
+// the neighbouring lanes. All local measurements are in metres.
+fn yard_inside(e:f64,n:f64)->bool {
+    if n< -194.0 || n>148.0 || e< -230.0 || e>135.0 {return false}
+    if n>0.0 && e>135.0-n*0.04 {return false}
+    if e< -200.0 && n>118.0 {
+        let dx=e+200.0
+        let dy=n-118.0
+        if dx*dx+dy*dy>900.0 {return false}
+    }
+    true
+}
+
+priv fn yard_tone(day:u32,night:u32,bias:i32)->SiteTone {
+    SiteTone{day:tint(day,bias),night:tint(night,bias/3)}
+}
+
+priv fn yard_soil(e:f64,n:f64,r:f64,floors:i32,noise:i32)->SiteTone {
+    let x=std.f64.floor(e+240.0).to_i32()
+    let y=std.f64.floor(n+210.0).to_i32()
+    let tire=x%22<4 || (y%19<3 && x<312)
+    let bias=noise+(if tire { -6i32} else {0})
+    if e< -226.0 || n>144.0 || n< -190.0 || e>130.0-n*0.025 {
+        return yard_tone(0x635e56,0x373740,noise)
+    }
+    if r<YARD_RADIUS-4.0 {
+        let track=if r>48.0 && r<54.0 { -16i32} else {0}
+        if floors==0 {
+            let terrace=if r>96.0 {23i32} else if r>82.0 { -21} else {0}
+            return yard_tone(0xb1825f,0x442f31,bias+terrace)
+        }
+        if r>75.0 {return yard_tone(0x736761,0x292434,bias)}
+        return yard_tone(0xa88063,0x403244,bias+track)
+    }
+    if r<123.0 || (e< -168.0 && e> -189.0) || (n< -115.0 && n> -133.0) ||
+            (e>81.0 && e<100.0 && n< -126.0) {
+        let stripe=if r>114.0 && r<118.0 {10i32} else {0}
+        return yard_tone(0x87796c,0x373640,bias+stripe)
+    }
+    // Temporary offices, laydown strips, containers and stacked steel.
+    if e< -194.0 && n> -143.0 && n<108.0 && y%43<34 {
+        if x%17<13 {
+            let roof=if x%17<3 {0x918073u32} else {0xded6c7}
+            return yard_tone(roof,0x756761,bias)
+        }
+        return yard_tone(0x5b504d,0x2b2835,bias)
+    }
+    if n< -141.0 && n> -183.0 && x%55<42 && y%13<9 {
+        let blue=x/55%3==1 && y<50
+        return yard_tone(if blue {0x486775u32} else {0x795041},
+            if blue {0x2b3d55u32} else {0x492c2f},noise+2*(y%9))
+    }
+    if e< -125.0 && e> -162.0 && y%56<43 && n> -101.0 && n<117.0 {
+        return yard_tone(0x8e827b,0x444451,noise+7*(x%7)-20)
+    }
+    yard_tone(0xbf9878,0x534443,bias)
+}
+
+// Extrude only the annular terraces, scanning from the nearer lip
+// towards the far side. Floor bands and piers follow the curved edge.
+priv fn yard_column(mut screen:[SiteTone],mut ground:[u8],x:i32,rows:[i32],floors:i32) {
+    let limit=YARD_H
+    for j in 0i32..YARD_H {
+        let y=YARD_H-1-j
+        let rise=rows[y.to_u64()]
+        if rise<=0 {continue}
+        let top=y-rise
+        if top<0 || top>=limit {continue}
+        let k=(top*YARD_W+x).to_u64()
+        let count=std.num.min(y+1,limit)-top
+        ground[k]=0
+        let seam=if (x+y/2)%12<2 { -12i32} else {0}
+        let lip=rise==floors*5
+        screen[k]=if lip {yard_tone(0xc8beb1,0x757282,seam)}
+            else {yard_tone(0xada59d,0x484458,seam+(rise%3)*5)}
+        for i in 1i32..count {
+            let beam=i%5==0
+            let pier=x%10<2
+            let warm=(x/10+i/5)%6==0
+            let wall=if beam {0xb1a79du32} else if pier {0x948776} else {0x453e40}
+            let lit=if beam {0x6a5760u32} else if pier {0x5f5255}
+                else if warm {0xb28146} else {0x191826}
+            let index=k+(i*YARD_W).to_u64()
+            screen[index]=yard_tone(wall,lit,seam)
+            ground[index]=0
+        }
+        limit=top
+    }
+}
+
+struct YardDeck {palette:SitePalette,ground:Vec<u8>}
+
+fn yard_palette(floors:i32)->YardDeck {
+    let origin=yard_origin()
+    let sheet=Vec.filled((YARD_W*YARD_H).to_u64(),SiteTone{})
+    let grade=Vec.filled(sheet.len(),0u8)
+    for x in 1i32..YARD_W-1 {
+        let rows=[0i32;350]
+        for y in 1i32..YARD_H-1 {
+            let b=site_base(origin,x+YARD_LEFT,y+YARD_TOP)
+            if !yard_inside(b.x,b.y) {continue}
+            let radius=std.f64.sqrt(b.x*b.x+b.y*b.y)
+            let noise=grain(x,y)%17-8
+            let k=(y*YARD_W+x).to_u64()
+            let office=b.x< -194.0 && b.y> -143.0 && b.y<108.0
+            let stack=b.y< -151.0 && b.y> -184.0 && b.x> -164.0 && b.x<58.0
+            if !office && !stack {grade[k]=1}
+            sheet[k]=yard_soil(b.x,b.y,radius,floors,noise)
+            if floors==0 || radius>YARD_RADIUS || radius<66.0 {continue}
+            let opening=b.y-0.19*b.x>74.0
+            let cap=if opening {5i32} else {5*floors}
+            rows[y.to_u64()]=std.num.min(cap,1+((radius-66.0)*0.68).to_i32())
+        }
+        if floors>0 {yard_column(mut sheet,mut grade,x,rows,floors)}
+    }
+    yard_security(mut sheet,grade,origin)
+    YardDeck{palette:site_palette(sheet,YARD_LEFT,YARD_TOP,YARD_W,85000),ground:grade}
+}

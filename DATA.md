@@ -10,6 +10,7 @@ This is a stylized view of Las Vegas. The time, geometry and schedules come from
 | City blocks and pavement | Original artwork and a [dated OpenStreetMap survey](MAP.md) | The artwork and current construction can differ |
 | Air traffic | [adsb.fi](https://adsb.fi/) in live mode | 11-second delay, subject to coverage. [Amber aircraft](docs/AIRPORT.md) follow simulated gate turns and runway assignments |
 | Deuce buses | RTC schedule and optional trip predictions | Interpolated positions between stops |
+| Venetian gondolas | [Outdoor ride hours, lagoon and footbridge](docs/GONDOLAS.md) | The route, departures, passengers and weather response are simulated |
 | Show and game times | [Rio listings](docs/VENUE.md) and [arena calendar](docs/ARENA.md) | Dates expire. End times, groups, parking and routes are modeled |
 | New Year 2026–27 | [Nine announced Strip rooftops and a separate Plaza launch](docs/NEWYEAR.md) | Effects, spectators and the downtown duration are illustrated |
 | Southern traffic | [Road geometry, NDOT counts and hourly profiles](docs/SOUTHROADS.md) | Individual cars, queues and signal colors are simulated |
@@ -39,7 +40,7 @@ On macOS and Linux, `--city-weather` can fetch [NOAA airport weather](https://av
 
 On macOS, `--desktop-live` starts a live tour. `--city`, `--desktop` and `--desktop-tour` start offline. Use **LV** in desktop mode to switch sources. Requests use fixed Las Vegas locations. The [Mac transport notes](docs/OBSERVATIONS.md) describe limits, storage and source credits. The platform hosts handle HTTPS. Shared Blood code parses and renders the observations.
 
-Aircraft shape uses the reported [type](docs/jettypes.md) or a size estimate. One session may reuse confirmed dimensions for up to 30 minutes. The operator and a small set of dated commercial registrations can indicate [paint colors](docs/airpaint.md). Received registration strings and callsigns never enter playback or persistent storage. The feed does not report the current paint.
+Aircraft shape uses the reported [type](docs/jettypes.md) or a size estimate. One session may reuse confirmed dimensions for up to 30 minutes. The operator and a small set of dated commercial registrations can indicate [paint colors](docs/airpaint.md). Received registration strings and callsigns never enter playback or persistent storage. The feed does not report the current paint. The Mac **LV** menu and both hosts’ `--data-check` show aggregate regional coverage. Scheduled aircraft separately use compatible [stand and fleet estimates](docs/airpaint.md#simulated-arrivals-and-stays). They cannot receive a special paint assignment.
 
 Run `./projector --data-check` once with an internet connection and a current timetable to check the three inputs without a display. Stop other live copies first to avoid duplicate requests. Compare aggregate freshness and matching trip counts. A zero in-view count can be accurate between flights or buses.
 

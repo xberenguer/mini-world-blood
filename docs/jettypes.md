@@ -2,7 +2,7 @@
 
 An exact ICAO designator selects a representative length, wingspan and outline. The model gives the E75L a 31.00 m span and the CRJ9 a 24.84 m span with the engines aft. Taxi speed, altitude, category and camera position have no effect on the selected dimensions.
 
-The [FAA Aircraft Characteristics Database](https://www.faa.gov/airports/engineering/aircraft_char_database) supplies the October 2024 reference. Of its 388 designators, 22 already had representative models. The table in `jettypes.blood` adds 364. Three other existing designs, AS50, EC30 and B3XM, bring the total to 389. The [B2 flying wing](https://www.nationalmuseum.af.mil/Visit/Museum-Exhibits/Fact-Sheets/Display/Article/195832/USAFmuseum/northrop-b-2-spirit/) and [V22 tiltrotor](https://www.navy.mil/Resources/Fact-Files/Display-FactFiles/Article/2417719/v-22b-osprey-tilt-rotor-aircraft/v-22b-osprey-tilt-rotor-aircraft/) lack matching outlines. They follow the same category fallback as unknown types.
+The [FAA Aircraft Characteristics Database](https://www.faa.gov/airports/engineering/aircraft_char_database) supplies the October 2024 reference. Of its 388 designators, 22 already had representative models. The table in `jettypes.blood` adds 364. B3XM and [22 helicopter designs](ROTORCRAFT.md) bring the total to 409. The [B2 flying wing](https://www.nationalmuseum.af.mil/Visit/Museum-Exhibits/Fact-Sheets/Display/Article/195832/USAFmuseum/northrop-b-2-spirit/) and [V22 tiltrotor](https://www.navy.mil/Resources/Fact-Files/Display-FactFiles/Article/2417719/v-22b-osprey-tilt-rotor-aircraft/v-22b-osprey-tilt-rotor-aircraft/) lack matching outlines. They follow the same category fallback as unknown types.
 
 ## Gaps in the feed
 
@@ -18,7 +18,9 @@ Match column A exactly. Use length R and span Q with tip devices when given, oth
 | B744 | 70.67 | 64.44 | [Boeing 747-400](https://www.boeing.com/content/dam/boeing/v2/airports/acaps/747-400_Rev_F.pdf#page=32) shows the winglet configuration. |
 | B773 | 73.86 | 60.93 | [Boeing 777-300](https://www.boeing.com/content/dam/boeing/boeingdotcom/commercial/airports/faqs/arcandapproachspeeds.pdf#page=3) distinguishes the long body and original wing from the ER wing. |
 
-The renderer shares four approximate fixed-wing silhouettes between aircraft and shadows. The single-propeller shape covers the PC12 and C208. Wing nacelles distinguish the B350, DH8D and [twin-engine Saab 2000](https://www.saab.com/newsroom/stories/2022/march/saab-2000-30-year-anniversary-happy-first-flight-day). The aft-engine shape covers business jets, CRJs and the ERJ 145. E-Jets and larger transports use the swept airliner wing. Eleven types have [four underwing engines](jetdetail.md). Vertical profiles and unusual engine mounts remain simplified.
+[Five additional manufacturer measurements](AIRPORT.md#reported-shapes) refine AT46, AT76, BCS1, BCS3 and GLEX. The other designators keep their existing dimensions.
+
+Aircraft and shadows share seven approximate fixed-wing silhouettes. The single-propeller shape covers the PC12 and C208. Twin nacelles distinguish the B350 and [Saab 2000](https://www.saab.com/newsroom/stories/2022/march/saab-2000-30-year-anniversary-happy-first-flight-day). ATR and Dash 8 types use a longer regional turboprop body and propeller discs. Separate aft-engine shapes distinguish the compact business jet, the long swept-wing jet and the CRJ and ERJ families. E-Jets and larger transports use the swept airliner wing. Eleven types have [four underwing engines](jetdetail.md). Vertical profiles and unusual engine mounts remain simplified.
 
 The map projects length along the heading and span across it. A124, A346, A388, B748, B778 and B779 exceed the 74 m by 65 m redraw area. These six keep their nominal measurements in the table and use one uniform reduction for the body, lights and shadow. All other named types use their nominal sizes.
 

@@ -1,0 +1,182 @@
+namespace projector
+
+priv fn parked_kind(f:Airframe)->u64 {
+    match f.length {
+        3168=>0,3360=>1,3384=>2,3757=>3,3950=>if f.span==3580 {4u64} else {5},
+        4210=>if f.span==3580 {6u64} else {7},4451=>8,
+        _=>{assert false;0}
+    }
+}
+
+test "KLAS parked fallback sizes recover the monthly mix after the shorter stands take their share" {
+    let groups=[0i32;4]
+    for i in 0u64..57 {
+        let length=gate_berth(i).1
+        let k=if length<3.0 {0u64} else if length<9.0 {1} else if length<14.0 {2} else {3}
+        groups[k]+=1
+    }
+    assert groups[0]==1 && groups[1]==4 && groups[2]==11 && groups[3]==41
+    for month in 1i32..=12 {
+        let totals=[0i32;9]
+        for i in 0u64..4 {
+            let room=[2.0f64,3.0,9.5,14.0][i]
+            let mask=0u32
+            for roll in 0i32..10000 {
+                let f=gate_size(month,room,roll)
+                assert f.quality==0 && f.form==.Swept && !f.rotor
+                let k=parked_kind(f)
+                totals[k]+=groups[i]
+                mask=mask|(1u32<<k.to_u32())
+            }
+            assert mask==[1u32,7,62,510][i]
+        }
+        let r=57*[328i32,260,223,212,240,274,264,281,273,396,414,422][(month-1).to_u64()]
+        let row=turn_mix(month)
+        assert std.i32.abs(totals[0]-r)<=3
+        let left=0i32
+        for k in 0u64..8 {
+            let right=if k==7 {10000i32} else {row[k]}
+            let want=((right-left)*(570000-r)+5000)/10000
+            // Three basis points over all 570,000 possible draws.
+            assert std.i32.abs(totals[k+1]-want)<3*57
+            left=right
+        }
+    }
+}
+
+test "KLAS parked visits retain their booked size across month changes and both Pacific clock changes" {
+    let starts=[1785562200000i64,1798785000000,1793511000000,1805005800000]
+    for j in 0u64..starts.len() {
+        let start=starts[j]
+        let b=gate_bank(start)
+        assert b.span==[86400000i64,86400000,90000000,82800000][j]
+        if j<3 {assert b.month!=b.tomorrow}
+        let found=0i32
+        for key in 1i32..128 {
+            let ms=start+10800000
+            let mid=gate_visit(key,ms,b,gate_bank(b.start-1))
+            if mid.power<256 || mid.age<40000 || mid.span<18000000 {continue}
+            gate_dock(mut mid,2,key,ms)
+            let first=ms-mid.age
+            let month=vegas_date(first).month
+            assert month==mid.month
+            for age in [mid.span-1000,mid.span/2,1000i64,mid.span-70000,70000] {
+                let check=first+age
+                let current=gate_bank(check)
+                let v=gate_visit(key,check,current,gate_bank(current.start-1))
+                assert v.code==mid.code && v.month==month && v.power>0
+                gate_dock(mut v,2,key,check)
+                assert v.model==mid.model && v.back>=mid.back
+            }
+            found+=1
+        }
+        assert found>40
+    }
+}
+
+test "KLAS parked jets keep the nose by its bridge and reserve a continuous short reverse" {
+    // The capped positions with the closest bridge and service lane
+    // are D10 and E9. Distances relative to their decoded stop centers
+    // come from © OpenStreetMap contributors, ODbL 1.0.
+    let types=[3168i32,3360,3384,3757,3950,4210,4451]
+    for i in 0u64..57 {
+        let berth=gate_berth(i)
+        for length in types {
+            let limit=if berth.1<3.0 {3168i32} else if berth.1<9.0 {3384} else if berth.1<14.0 {3950} else {4451}
+            if length>limit || (length==3168 && berth.1>=9.0) {continue}
+            let model=Airframe{length:length}
+            let rest=gate_stop(berth,model,0.0)
+            let end=gate_stop(berth,model,9.0)
+            let nose=length.to_f64()*16.2/3200.0-rest
+            assert std.f64.abs(nose+berth.0-17.2125)<0.041
+            assert end-rest>2.99 && end-rest<9.01 && end<24.0
+            assert std.f64.abs(gate_stop(berth,model,4.5)-(rest+end)*0.5)<0.000001
+            if i==55 {assert 13.733-nose>2.5}
+            if i==41 {
+                assert 8.028-nose>2.8
+                assert end+length.to_f64()*16.2/3200.0<29.9
+            }
+        }
+    }
+}
+
+test "KLAS parked large and regional jets clip their carts, wings and lights at all four sides" {
+    let out=Vec.filled(1280*832,0u32)
+    let marks=[0u64;832]
+    let g=sample_gate()
+    let v=GateVisit{code:804,age:170000,span:2900000,power:256}
+    for f in [gate_size(1,2.0,9999),gate_size(1,20.0,9999)] {
+        v.model=f
+        for turn in 0i32..8 {
+            let theta=std.f64.PI*turn.to_f64()/4.0
+            g.east=std.f64.sin(theta)
+            g.north=std.f64.cos(theta)
+            for x in [-1.5f64,218.25,1279.75] {
+                for y in [-0.5f64,23.125,832.25] {
+                    gate_marks(mut marks,x,y)
+                    gate_jet(mut out,g,v,x,y,0)
+                }
+            }
+        }
+    }
+    let touched=0i32
+    for i in 0u64..out.len() {
+        if out[i]==0 {continue}
+        assert marks[i/1280]&(1u64<<((i%1280)/20))!=0
+        touched+=1
+    }
+    assert touched>400
+    assert gate_fade(g.at,[gate_at(g,61.0)],3844.0)==0
+    assert gate_fade(g.at,[gate_at(g,72.0)],3844.0)>0
+}
+
+test "KLAS parked scene keeps the fitted size at a day boundary, yields to reports and accepts an older map" {
+    let pan=south_pan(4000,720)
+    let g=GateStand{at:MapPin{x:2640.0,y:776.0},north:1.0}
+    let gates=GateMap{size:57}
+    let image=Vec.filled(1280*832,0u32)
+    let marks=[0u64;832]
+    let parked=[RampJet{};1]
+    let service=ServiceScene{}
+    // Synthetic stands to the west of the crop. Only the test stand
+    // is in view. Cover a regional jet, a longer 737 and an A321.
+    for i in 0u64..57 {
+        gates.stands[i]=GateStand{at:MapPin{x:1450.0+(i%8).to_f64()*40.0,y:120.0+(i/8).to_f64()*40.0},
+            north:1.0,key:2000+i.to_i32()}
+    }
+    let start=1798657200000i64
+    assert gate_bank(start).start==start
+    for i in [41u64,5,8] {
+        let target=if i==41 {3168i32} else if i==5 {4210} else {4451}
+        g.key=0
+        for key in 1i32..512 {
+            let v=gate_test_visit(key,start)
+            if v.age<40000 || v.span-v.age<40000 {continue}
+            gate_dock(mut v,i,key,start)
+            if v.model.length==target {g.key=key;break}
+        }
+        assert g.key>0
+        gates.stands[i]=g
+        for offset in [0i64,1,-1,0] {
+            let now=start+offset
+            let t=vegas_date(now)
+            let sun=air_sun(t,t.sunlight)
+            for fitted in [true,false] {
+                gates.fitted=fitted
+                assert gate_scene(mut image,gates,[],0,now,t,pan,mut marks,mut parked,mut service,sun)==1
+                let jet=parked[0]
+                let v=gate_test_visit(g.key,now)
+                if fitted {gate_dock(mut v,i,g.key,now)}
+                let p=gate_at(g,v.back)
+                assert jet.p.model.length==(if fitted {target} else {3400})
+                assert jet.p.model==v.model && jet.p.opacity==211 && jet.shade.power>0
+                assert jet.x==p.x-2000.0 && jet.y==p.y-360.0
+                let site=gate_metres(p,strip_xy(36.08,-115.15))
+                let ll=airport_geo(site.x,site.y)
+                let observed=Plane{lat:ll.0,lon:ll.1,feet:2100.0,ground:true,opacity:256}
+                assert gate_scene(mut image,gates,[observed],1,now,t,pan,mut marks,mut parked,mut service,sun)==0
+            }
+        }
+        gates.stands[i]=GateStand{at:MapPin{x:1420.0,y:1020.0},north:1.0,key:3000}
+    }
+}

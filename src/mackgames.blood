@@ -1,0 +1,100 @@
+namespace projector
+
+// Published local starts through the end of the 2026–27 regular
+// season. Counts through December 22 come from UNLV box scores.
+// Later values are estimates for the two separate halls.
+@derive(Copy,Eq)
+struct MackGame {tip:i32=0,people:i32=0}
+
+fn mack_game(date:i32,east:bool)->MackGame {
+    if east {
+        return match date {
+            20261106=>MackGame{tip:1110,people:983},
+            20261110=>MackGame{tip:1110,people:1510},
+            20261117=>MackGame{tip:1110,people:773},
+            20261121=>MackGame{tip:840,people:1213},
+            20261220=>MackGame{tip:780,people:822},
+            20261230|20270113|20270120|20270203=>MackGame{tip:1110,people:983},
+            20270102|20270130|20270227=>MackGame{tip:840,people:983},
+            20270213=>MackGame{tip:1140,people:983},
+            20270224=>MackGame{tip:1050,people:983},
+            _=>MackGame{}
+        }
+    }
+    match date {
+        20261103=>MackGame{tip:1140,people:5109},
+        20261107=>MackGame{tip:780,people:4122},
+        20261113=>MackGame{tip:1080,people:5776},
+        20261123=>MackGame{tip:1140,people:4161},
+        20261128=>MackGame{tip:720,people:4076},
+        20261222=>MackGame{tip:1140,people:4325},
+        20261229=>MackGame{tip:960,people:4161},
+        20270102=>MackGame{tip:1020,people:4161},
+        20270112=>MackGame{tip:1170,people:5776},
+        20270123|20270130=>MackGame{tip:1140,people:5776},
+        20270220=>MackGame{tip:1020,people:5776},
+        20270115|20270302=>MackGame{tip:1140,people:4243},
+        20270206=>MackGame{tip:900,people:4243},
+        20270210=>MackGame{tip:1200,people:4243},
+        20270224=>MackGame{tip:1170,people:4243},
+        _=>MackGame{}
+    }
+}
+
+fn mack_restricted(date:i32)->bool {
+    match date {
+        20261103|20261113|20261123|20261222|20261229|20270112|20270115|
+        20270210|20270224|20270302=>true,
+        _=>false
+    }
+}
+
+@derive(Copy,Eq)
+struct MackFlow {
+    age:i32=0,doors:bool=false,lamps:i32=0,cars:i32=0,waiting:i32=0,enter:i32=0,leave:i32=0
+}
+@derive(Copy,Eq)
+struct MackDay {arena:MackFlow=MackFlow{},side:MackFlow=MackFlow{},campus:i32=0}
+
+priv fn mack_peak(time:i32,early:i32,peak:i32,late:i32)->i32 {
+    if time<peak {lamp_fade(time-early,peak-early)} else {lamp_fade(late-time,late-peak)}
+}
+
+// Times are seconds relative to tip. The arena opens parking 150 min
+// ahead and doors 60 min ahead. The smaller venue's 90 min approach
+// and both finish times are estimates. No later game inherits a delay.
+fn mack_flow(game:MackGame,sec:i32,east:bool,wet:i32)->MackFlow {
+    if game.people==0 {return MackFlow{}}
+    let t=sec-60*game.tip
+    let lots=if east {5400i32} else {9000}
+    let end=if east {6600i32} else {7200}
+    if t< -lots || t>=end+3600 {return MackFlow{}}
+    let early=lamp_fade(t+lots,lots-3600)
+    let late=lamp_fade(t+3600,3960)
+    let drive=(early+late*5)/6
+    let filled=std.num.min(drive,lamp_fade(end+2820-t,3060))
+    // A representative seven in ten travel by car, 2.4 per vehicle.
+    // Use an additional 2.5% garage preference during sustained rain.
+    let cars=game.people*7*(256-wet/40)/24*filled/65536
+    let lamps=std.num.min(lamp_fade(t+4800,1200),lamp_fade(end+3600-t,2400))
+    let strength=std.num.min(256,game.people*256/(if east {1200} else {5100}))
+    let queue=mack_peak(t,-4900,-3600,-2690)*(256-wet/2)/256
+    let arrive=std.num.max(queue/2,mack_peak(t,-4300,-1020,1050))
+    let depart=mack_peak(t,end-780,end+300,end+2470)
+    MackFlow{age:t,doors:t>= -3600,lamps:lamps,cars:cars,
+        waiting:queue*strength/256,enter:arrive*strength/256,leave:depart*strength/256}
+}
+
+fn mack_day(t:VegasTime,sky:Conditions)->MackDay {
+    if t.year!=2026 && t.year!=2027 {return MackDay{}}
+    let date=10000*t.year+100*t.month+t.day
+    let sec=3600*t.hour+60*t.minute+t.second
+    let wet=if sky.interpolated {std.num.clamp(sky.wet,0,256)} else if sky.rain {256i32} else {0}
+    // A separate sample of campus users in the restricted part of
+    // Gray Lot. No new campus arrivals from 13:00. Clear by 17:00.
+    let campus=if mack_restricted(date) {
+        std.num.min(lamp_fade(sec-25200,9000),lamp_fade(61200-sec,14400))
+    } else {0}
+    MackDay{arena:mack_flow(mack_game(date,false),sec,false,wet),
+        side:mack_flow(mack_game(date,true),sec,true,wet),campus:campus}
+}

@@ -1,0 +1,209 @@
+namespace projector
+
+test "KLAS 19R uses the monthly west-flow mix and avoids the previous north climb" {
+    // The county's separate monthly 19 pair chart, Jan–Sep 2026 and
+    // Oct–Dec 2025. The detailed daylight and night shares are rounded.
+    let monthly=[2i32,5,6,8,9,12,15,13,9,6,2,2]
+    let first=vegas_january(2026).to_i64()*86400000
+    let total=[0i32;24]
+    let southbound=[0i32;24]
+    for i in 0i64..52560 {
+        let start=first+i*600000
+        let slot=(i%4).to_i32()
+        if !departure_plan(slot,start).booked {continue}
+        let stamp=start+17000
+        let t=vegas_date(stamp)
+        let k=(t.month.to_u64()-1)*2+if t.sunlight<6816 {1u64} else {0}
+        total[k]+=1
+        if arrival_runway(slot,start,true)!=.R19 {continue}
+        let prior=departure_plan(slot,start-KLAS_TURN_MS)
+        assert !north_pattern(stamp,t) && (!prior.north || !prior.booked)
+        assert arrival_runway(slot,start,false)!=.R19
+        southbound[k]+=1
+    }
+    for i in 0u64..24 {
+        let target=arrival_19_share((i/2).to_i32()+1,i%2!=0)
+        assert total[i]>0 && std.i32.abs(100*southbound[i]-total[i]*target)<2*total[i]
+        if i%2==0 {
+            let n=total[i]+total[i+1]
+            let actual=southbound[i]+southbound[i+1]
+            assert std.i32.abs(100*actual-n*monthly[i/2])<n
+        }
+    }
+    let noon=1770494400000i64
+    let prior=departure_plan(0,noon-KLAS_TURN_MS)
+    assert prior.north && prior.booked && !departure_plan(0,noon).north
+    assert arrival_runway(0,noon,true)==.R26
+}
+
+test "KLAS 19R enters through the northern edge, bends smoothly and settles past the displaced threshold" {
+    // Six rounded medians at fixed ground rows, after correcting a
+    // constant offset in Clark County Figure 1. See docs/AIRPORT.md.
+    let rows=[-1664i32,-1024,-512,-256,0,512]
+    let centers=[2322i32,1497,1208,1274,1396,1650]
+    let axis=rwy_axis(2)
+    let prior=arrival_19r(-123.0)
+    let hit=0u64
+    let crossed=false
+    assert apron_world(prior).1<NORTH_TOP.to_f64()-20.0
+    for tick in -1229i32..=500 {
+        let p=arrival_19r(tick.to_f64()/10.0)
+        let before=strip_xy(prior.lat,prior.lon)
+        let at=strip_xy(p.lat,p.lon)
+        let u=apron_world(prior)
+        let v=apron_world(p)
+        assert v.1>u.1 && v.1-u.1<2.5 && p.opacity==256
+        let dx=(p.lon-prior.lon)*90000.0
+        let dy=(p.lat-prior.lat)*111000.0
+        let d=(p.speed+prior.speed)*1852.0/72000.0
+        assert std.f64.abs(std.f64.sqrt(dx*dx+dy*dy)-d)<0.002
+        assert std.f64.abs(p.track-prior.track)<0.23
+        if hit<rows.len() && at.y>=rows[hit].to_f64() {
+            let f=(rows[hit].to_f64()-before.y)/(at.y-before.y)
+            assert f>=0.0 && f<=1.0
+            assert std.f64.abs(before.x+f*(at.x-before.x)-centers[hit].to_f64())<3.0
+            hit+=1
+        }
+        assert p.ground==(tick>=170)
+        let pos=rwy_local(axis,field_pin(at))
+        let distance=axis.feet-axis.far-pos.x
+        if !crossed && distance>=0.0 {
+            let h=p.feet-airport_level(p.lon)
+            assert !p.ground && h>52.0 && h<56.0
+            crossed=true
+        }
+        if tick==170 {assert crossed && distance>1100.0 && distance<1130.0}
+        if pos.x<=axis.feet {assert std.f64.abs(pos.y)<6.0}
+        prior=p
+    }
+    assert hit==rows.len()
+}
+
+test "KLAS 19R clears the first pavement, waits on Y, crosses 19L and rejoins B at speed" {
+    // Holding position from © OpenStreetMap contributors, ODbL 1.0.
+    let hold=airport_site(36.0783067,-115.1663000)
+    let left=rwy_axis(3)
+    let right=rwy_axis(2)
+    let prior=arrival_19r(49.9)
+    let crossed=false
+    let cleared=false
+    for tick in 500i32..=2430 {
+        let p=arrival_19r(tick.to_f64()/10.0)
+        let at=field_pin(strip_xy(p.lat,p.lon))
+        assert p.ground && std.f64.abs(p.track-prior.track)<0.6
+        assert std.f64.abs(prior.speed-p.speed)*1852.0/360.0<1.5
+        if tick>=990 && tick<=1080 {
+            let xy=airport_site(p.lat,p.lon)
+            let h=p.track*std.f64.PI/180.0
+            let gap=(hold.0-xy.0)*std.f64.sin(h)+(hold.1-xy.1)*std.f64.cos(h)
+            let nose=gap-p.model.length.to_f64()/200.0
+            assert nose>14.0 && nose<17.0 && p.speed<0.00001 && p.track==135.0
+            assert !parallel_occupied(right,at) && !parallel_occupied(left,at)
+        }
+        if parallel_occupied(left,at) {
+            assert !cleared && tick>1080 && tick<1300
+            crossed=true
+        } else if crossed {cleared=true}
+        prior=p
+    }
+    let east=land_jet(88.0)
+    assert crossed && cleared && prior.lat==east.lat && prior.lon==east.lon
+    assert prior.track==east.track && prior.speed==east.speed
+}
+
+test "KLAS 19R and the previous westbound climb remain independently visible" {
+    let batch=[RampJet{};16]
+    let start=1783286400000i64
+    let now=start-110000
+    let turn=gate_turn(0,now)
+    let .Some(lead)=valley_inbound(turn,now) else {assert false;return}
+    let .Some(tail)=valley_outbound(turn,now) else {assert false;return}
+    assert lead.lat>tail.lat && lead.lon>tail.lon
+    assert valley_inbound(gate_turn(0,start-R19_LEAD_MS-1),start-R19_LEAD_MS-1) is .None
+    let inbound=valley_pan(3144,PAN_NORTH)
+    let outbound=valley_pan(PAN_WEST,PAN_FAR_SOUTH)
+    assert camera_turns(mut batch,[],0,now,inbound,FlightPool{},true,AircraftSun{})==1
+    assert batch[0].p.lat==lead.lat && batch[0].style==.Model
+    assert camera_turns(mut batch,[],0,now,outbound,FlightPool{},true,AircraftSun{})==1
+    assert batch[0].p.lat==tail.lat && batch[0].style==.Model
+    let prior=arrival_19r(-0.001)
+    let at=mapped_turn(0,start,inbound)
+    let dx=(at.plane.lon-prior.lon)*90000.0
+    let dy=(at.plane.lat-prior.lat)*111000.0
+    assert at.phase==.Approach && dx*dx+dy*dy<0.005
+    assert valley_inbound(at,start) is .None
+}
+
+test "KLAS 19R keeps its amber outline through the Strip edge and never replaces a report" {
+    let start=1783286400000i64
+    let jets=[RampJet{};16]
+    let sun=AircraftSun{}
+    let seen=0i32
+    // The bend enters the eastern edge even from zero horizontal pan.
+    for i in 0i32..=220 {
+        let now=start-67000+i.to_i64()*200
+        let p=arrival_19r((now-start).to_f64()*0.001)
+        let xy=apron_world(p)
+        for pan in [valley_pan(0,-1800),valley_pan(-99,-1801),valley_pan(231,-1601)] {
+            let n=camera_turns(mut jets,[],0,now,pan,FlightPool{},true,sun)
+            let x=xy.0-pan.x.to_f64()*0.5
+            let y=xy.1-pan.y.to_f64()*0.5
+            assert (n==1)==apron_extent(x,y) && n<=1
+            if n==0 {continue}
+            let j=jets[0]
+            assert j.p.lat==p.lat && j.x==x && j.y==y
+            assert j.style==.Model && j.detail==256 && j.p.opacity==256
+            if pan.x==0 {seen+=1}
+        }
+    }
+    assert seen>60
+    let now=start-50000
+    let north=valley_pan(0,-1800)
+    let p=arrival_19r(-50.0)
+    p.track=89.0
+    assert camera_turns(mut jets,[],0,now,north_pan(0,-1800),FlightPool{},true,sun)==0
+    let live=FlightPool{stamp:now,tracking:true}
+    assert camera_turns(mut jets,[],0,now,north,live,true,sun)==0
+    assert camera_turns(mut jets,[p],1,now,north,live,true,sun)==1
+    assert jets[0].style==.Strip && jets[0].p.track==89.0
+    assert camera_turns(mut jets,[p],1,now+12601,north,live,true,sun)==0
+    assert camera_turns(mut jets,[],0,now,north,FlightPool{tracking:true},true,sun)==0
+}
+
+test "KLAS 19R keeps a detached morning shadow just inside a half-sample pan" {
+    // The sky and motion clocks can differ in a held preview. The
+    // airframe has left this view, but its shadow still clips the top.
+    let t=vegas_date(1798398000000)
+    let sun=air_sun(t,t.sunlight)
+    let now=1783286386000i64
+    let jets=[RampJet{};16]
+    for pan in [valley_pan(279,257),valley_pan(280,258)] {
+        assert camera_turns(mut jets,[],0,now,pan,FlightPool{},true,sun)==1
+        let j=jets[0]
+        assert j.style==.Model && !apron_extent(j.x,j.y)
+        assert j.shade.power>0 && j.shade.x>1270.0 && j.shade.x<1275.0
+        assert j.shade.y>1.0 && j.shade.y<5.0
+        assert camera_turns(mut jets,[],0,now,pan,FlightPool{},true,AircraftSun{})==0
+    }
+}
+
+test "KLAS 19R retains the active stand and push times through seeks" {
+    let starts=[1783286400000i64,1782934200000,1782930000000,1782940200000]
+    let docks=[220i64,234,218,316]
+    let pan=valley_pan(4001,701)
+    for j in 0u64..4 {
+        let slot=j.to_i32()
+        let start=starts[j]
+        let dock=start+(docks[j]+Y_DELAY.to_i64())*1000
+        let push=start+if slot==3 {1766000i64} else {1660000i64}
+        assert push-dock>1260000
+        assert mapped_turn(slot,push,pan).phase==.Pushback
+        assert mapped_turn(slot,dock-1,pan).phase==.TaxiIn
+        for now in [push-1,dock,push-50000,dock+1] {
+            let a=mapped_turn(slot,now,pan)
+            let b=gate_turn(slot,now)
+            assert a.phase==.Gate && b.phase==.Gate
+            assert a.plane.lat==b.plane.lat && a.plane.lon==b.plane.lon
+        }
+    }
+}

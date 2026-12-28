@@ -1,0 +1,78 @@
+namespace projector
+
+// Conservative boxes around air_outline for a family up to 44.51 m
+// long and 35.90 m across. Signed longitudinal limits cover the nose,
+// trailing stabilizer and swept wing, including both engines.
+priv fn turn_reach(p:Plane,x:f64,y:f64)->f64 {
+    let a=p.track*std.f64.PI/180.0
+    let e=std.f64.sin(a)
+    let n=std.f64.cos(a)
+    let u=std.f64.abs(e*x+n*y)
+    let v=std.f64.abs(n*x-e*y)
+    std.f64.max(22.6*u+2.4*v,std.f64.max(20.7*u+6.5*v,6.8*u+18.0*v))
+}
+
+fn turn_clear(a:Plane,b:Plane,dx:f64,dy:f64)->bool {
+    let square=dx*dx+dy*dy
+    if square>=2500.0 {return true}
+    if square<44.0*44.0 {return false}
+    // Project both envelopes onto the line joining the aircraft.
+    let d=std.f64.sqrt(square)
+    d-turn_reach(a,dx/d,dy/d)-turn_reach(b,dx/d,dy/d)>2.5
+}
+
+priv fn bridge_clear(p:Plane,slot:u64) {
+    let pos=airport_site(p.lat,p.lon)
+    let a=p.track*std.f64.PI/180.0
+    let e=std.f64.sin(a)
+    let n=std.f64.cos(a)
+    // Last two links of D41, D40, D42 and D14 from the terminal
+    // towards the aircraft. © OpenStreetMap contributors, ODbL 1.0.
+    let bridge=[
+        [897.66f64,10.81,891.28,-9.63,893.85,-10.36],
+        [923.21f64,15.84,922.76,-4.40,925.95,-3.98],
+        [880.59f64,24.26,864.05,-0.14,865.75,-3.90],
+        [1309.47f64,24.82,1316.02,-3.98,1321.69,-4.10]
+    ][slot]
+    for j in 0u64..=64 {
+        let k=if j<=32 {0u64} else {2}
+        let f=(j-16*k).to_f64()/32.0
+        let x=bridge[k]+f*(bridge[k+2]-bridge[k])-pos.0
+        let y=bridge[k+1]+f*(bridge[k+3]-bridge[k+1])-pos.1
+        let u=x*e+y*n
+        let v=std.f64.abs(x*n-y*e)
+        assert std.f64.abs(u)>25.0 || v>4.8
+        assert std.f64.abs(u)>9.2 || v>20.4
+        assert u< -23.1 || u> -8.0 || v>8.9
+    }
+}
+
+test "KLAS stands keep both pushes and the incoming nose clear of the fixed bridges" {
+    for i in 0u64..4 {
+        let slot=i.to_i32()
+        let dock=[220.0f64,234.0,218.0,316.0][i]
+        let rest=gate_in(slot,dock)
+        for p in [gate_push(slot,0.0),north_push(slot,0.0)] {
+            assert p.lat==rest.lat && p.lon==rest.lon && p.track==rest.track
+            assert p.track==gate_heading(slot) && p.speed==0.0
+        }
+        for tick in 0i32..=800 {
+            let s=tick.to_f64()*0.1
+            let back=gate_push(slot,s)
+            let west=north_push(slot,s)
+            let inbound=gate_in(slot,std.f64.max(156.0,dock-s))
+            for p in [inbound,back,west] {bridge_clear(p,i)}
+            if tick<=500 {
+                // Keep retreat and arrival on the same side of the stop.
+                let old=gate_in(slot,std.f64.max(156.0,dock-s-0.1))
+                let next=gate_push(slot,s+0.1)
+                for pair in [[inbound,old],[back,next]] {
+                    let a=airport_site(pair[0].lat,pair[0].lon)
+                    let b=airport_site(pair[1].lat,pair[1].lon)
+                    let h=pair[0].track*std.f64.PI/180.0
+                    assert (a.0-b.0)*std.f64.sin(h)+(a.1-b.1)*std.f64.cos(h)>0.0
+                }
+            }
+        }
+    }
+}

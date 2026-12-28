@@ -94,27 +94,50 @@ priv fn field_paint(f:BallField,x:f64,y:f64)->SiteTone {
     SiteTone{day:day,night:0x08191f}
 }
 
-struct BallSite {field:BallField,paint:SitePalette}
+struct BallSite {field:BallField,paint:SitePalette,lamps:Vec<u32>}
 struct BallPark {sites:Vec<BallSite>}
 
-fn diamond_palette(f:BallField)->SitePalette {
+// The lamp heads are known only approximately. Model a broad pool of
+// white light strongest over the bases, tapering toward the fences.
+// Coordinates are ground metres. Do this once per footprint, without
+// using the sun's low-angle amber grade for a floodlit night game.
+priv fn diamond_reflection(f:BallField,x:f64,y:f64,day:u32)->u32 {
+    let dx=x-0.5*f.side
+    let dy=y-0.5*f.side
+    let reach=if f.number<5 {45.0} else {67.0}
+    let radius=std.f64.min(1.0,(dx*dx+dy*dy)/(reach*reach))
+    let gain=std.f64.round(111.0-45.0*radius).to_u32()
+    let l=luma(day)
+    let pigment=twilight(day,rgb_lamp(l,l,l),192)
+    ink_tone(pigment,gain)
+}
+
+fn diamond_site(f:BallField)->BallSite {
     let left=f.sample_x*2-46
     let top=f.sample_y*2-38
     let ink=Vec.filled(96*80,SiteTone{})
     for y in 1i32..79 {
         for x in 1i32..95 {
             let q=diamond_ground(f,left+x,top+y)
-            ink[(y*96+x).to_u64()]=field_paint(f,q.x,q.y)
+            let tone=field_paint(f,q.x,q.y)
+            ink[(y*96+x).to_u64()]=SiteTone{day:tone.day,night:ink_tone(tone.night,88)}
         }
     }
-    site_palette(ink,left,top,96,3200)
+    let paint=site_palette(ink,left,top,96,3200)
+    let lamps=Vec.with_capacity<u32>(paint.colors.len())
+    for sample in paint.colors {
+        let a=diamond_ground(f,sample.x,sample.y)
+        let b=diamond_ground(f,sample.x+1,sample.y+1)
+        lamps.push(diamond_reflection(f,(a.x+b.x)/2.0,(a.y+b.y)/2.0,sample.day))
+    }
+    BallSite{field:f,paint:paint,lamps:lamps}
 }
 
 fn park_fields(bytes:[u8])->Option<BallPark> {
     let sites=Vec.with_capacity<BallSite>(11)
     for f in ball_fields() {
         if site_stamp(bytes,[f.sample_x,f.sample_y],3,3)==f.stamp {
-            sites.push(BallSite{field:f,paint:diamond_palette(f)})
+            sites.push(diamond_site(f))
         }
     }
     if sites.len()==0 {return .None}
@@ -136,8 +159,7 @@ fn ball_ground(mut view:[u32],mut marks:[u64],park:BallPark,p:Pan,level:i32,
     for s in park.sites {
         if diamond_visible(s.field,p) {
             let use=field_use(t,sky,s.field.number)
-            let light=std.num.min(65536,level+use.light*157)
-            site_ground(mut view,mut marks,s.paint,p,light)
+            site_ground_lit(mut view,mut marks,s.paint,p,level,[],s.lamps,use.light)
         }
     }
 }

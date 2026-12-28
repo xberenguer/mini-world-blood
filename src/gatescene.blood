@@ -1,16 +1,19 @@
 namespace projector
 
 // Suppress nearby dressing before a reported aircraft can overlap it.
-// A widebody can reach 37 m from its centre. Fade the simulated jet
-// over a further 24 m outside the 60 m separation zone.
+// A broad reported outline can reach 38 m from its center. Reserve
+// two extra metres around the largest visiting A321 at the stand.
 fn gate_weight(p:MapPin,nearby:[MapPin])->i32 {
+    gate_fade(p,nearby,3600.0)
+}
+priv fn gate_fade(p:MapPin,nearby:[MapPin],inner:f64)->i32 {
     let d=7056.0f64
     for q in nearby {
         if std.f64.abs(q.x-p.x)>34.0 || std.f64.abs(q.y-p.y)>25.0 {continue}
         d=std.f64.min(d,gate_sq(gate_metres(q,p)))
-        if d<=3600.0 {return 0}
+        if d<=inner {return 0}
     }
-    if d>=7056.0 {256} else {lamp_fade((d-3600.0).to_i32(),3456)}
+    if d>=7056.0 {256} else {lamp_fade((d-inner).to_i32(),(7056.0-inner).to_i32())}
 }
 // Cover both odd camera offsets and all bilinear neighbours, including
 // the amber service lights. The next held frame restores these groups.
@@ -25,18 +28,26 @@ fn gate_marks(mut marks:[u64],x:f64,y:f64) {
     for row in lo..=hi {marks[row]=marks[row]|bits}
 }
 
-// A compact narrowbody, about 34 m by 36 m. Reproject the nose and
-// starboard directions separately. No strobe or landing lights at a gate.
+// Reproject the nose and starboard directions separately. The cart
+// travels in physical metres. No strobe or landing lights at a gate.
 // Warm tails distinguish the illustrated aircraft from reported ones.
 fn gate_jet(mut out:[u32],g:GateStand,v:GateVisit,x:f64,y:f64,light:i32) {
-    let u=gate_pixels(g.east,g.north)
-    let w=gate_pixels(g.north,-g.east)
+    let front=gate_pixels(g.east,g.north)
+    let right=gate_pixels(g.north,-g.east)
+    let length=v.model.length.to_f64()/3400.0
+    let span=v.model.span.to_f64()/3580.0
+    let u=MapPin{x:front.x*length,y:front.y*length}
+    let w=MapPin{x:right.x*span,y:right.y*span}
     let a=v.power
     let k=light.to_u32()
     let top=twilight(if v.code%3==0 {0xe1eef5u32} else {0xfbf2e0},0x8393ae,k)
     let wing=twilight(0xd0d6df,0x637797,k)
     let belly=twilight(0x798499,0x343956,k)
     let tail=twilight(if v.code%2==0 {0xe67322u32} else {0xf7a231},0xbc733a,k)
+    let painted=v.paint!=0
+    let paint=air_coat(v.paint,light)
+    if painted {belly=paint.side}
+    let engine=if painted {paint.engine} else {belly}
     for i in -8i32..=8 {
         let span=i.to_f64()*2.2375
         let retreat=std.f64.abs(span)*0.41-2.1
@@ -48,7 +59,7 @@ fn gate_jet(mut out:[u32],g:GateStand,v:GateVisit,x:f64,y:f64,light:i32) {
         }
     }
     for side in [-6.0f64,6.0] {
-        air_ink(mut out,x+u.x*3.8+w.x*side,y+u.y*3.8+w.y*side,belly,a)
+        air_ink(mut out,x+u.x*3.8+w.x*side,y+u.y*3.8+w.y*side,engine,a)
     }
     for i in -8i32..=8 {
         let d=i.to_f64()*2.1
@@ -56,18 +67,21 @@ fn gate_jet(mut out:[u32],g:GateStand,v:GateVisit,x:f64,y:f64,light:i32) {
         let py=y+u.y*d
         air_ink(mut out,px+w.x*1.9,py+w.y*1.9,belly,a*2/3)
         let c=if i<= -6 {tail} else if i==7 {belly} else {top}
+        if painted && i> -6 && i!=7 {c=air_panel(paint,2.0*i.to_f64())}
         air_ink(mut out,px,py,c,a)
-        if i<= -6 {air_ink(mut out,px,py-0.85,tail,a*3/4)}
+        if i<= -6 {air_ink(mut out,px,py-0.85,c,a*3/4)}
     }
     let cart=gate_cart(v)
     if cart.1>0 {
-        let cx=x+u.x*10.0+w.x*cart.0
-        let cy=y+u.y*10.0+w.y*cart.0
+        let move_by=gate_shift(v.model)
+        let side=cart.0+(if move_by==0.0 {0.0} else {0.5})
+        let cx=x+front.x*(10.0+move_by)+right.x*side
+        let cy=y+front.y*(10.0+move_by)+right.y*side
         let power=cart.1*a/256
         air_ink(mut out,cx,cy,0x34324a,power)
         air_ink(mut out,cx-0.3,cy-0.45,0xf7b85c,power)
         moving_spot(mut out,cx,cy,2,0xffbd68,(125-light/3)*power/256)
-        moving_spot(mut out,x+u.x*13.0,y+u.y*13.0,2,0xffdeb0,(256-light)*power/640)
+        moving_spot(mut out,x+front.x*(13.0+move_by),y+front.y*(13.0+move_by),2,0xffdeb0,(256-light)*power/640)
     }
 }
 
@@ -86,25 +100,37 @@ fn gate_scene(mut out:[u32],gates:GateMap,planes:[Plane],count:i32,ms:i64,t:Vega
         n+=1
     }
     airport_service(mut out,pan,ms,t.daylight,nearby[..n],mut marks,mut service)
-    let margin_x=18.0+std.f64.abs(sun.x)*AIR_BODY_HEIGHT
-    let margin_y=18.0+std.f64.abs(sun.y)*AIR_BODY_HEIGHT
-    let bank=gate_bank(ms)
-    let prior=gate_bank(bank.start-1)
+    // Up to 24 m from the decoded center projects to 9.3 samples.
+    // Include the 11-sample body clip and add the shadow separately.
+    let fitted=gates.fitted && gates.size==57
+    let margin=if fitted {21.0} else {18.0}
+    let margin_x=margin+std.f64.abs(sun.x)*AIR_BODY_HEIGHT
+    let margin_y=margin+std.f64.abs(sun.y)*AIR_BODY_HEIGHT
+    let bank=GateBank{}
+    let prior=GateBank{}
     let seen=0u64
     for i in 0u64..gates.size {
         let g=gates.stands[i]
         let dx=g.at.x-left
         let dy=g.at.y-top
         if dx< -margin_x || dx>=1280.0+margin_x || dy< -margin_y || dy>=832.0+margin_y {continue}
+        // Compute local dates only if a stand can contribute to the
+        // crop. An earlier service day is reachable for one long slot.
+        if bank.span==0 {
+            bank=gate_bank(ms)
+            if ms-bank.start<GATE_LONG*60000 {prior=gate_bank(bank.start-1)}
+        }
         let v=gate_visit(g.key,ms,bank,prior)
         if v.power<=0 {continue}
+        if fitted {gate_dock(mut v,i,g.key,ms)}
         let p=gate_at(g,v.back)
         let x=p.x-left
         let y=p.y-top
-        v.power=v.power*gate_weight(p,nearby[..n])/256
+        let inner=if v.model.length>4300 {3844.0} else {3600.0}
+        v.power=v.power*gate_fade(p,nearby[..n],inner)/256
         if v.power<=0 {continue}
         let heading=std.f64.atan2(g.east,g.north)*180.0/std.f64.PI
-        let plane=Plane{ground:true,opacity:v.power,track:heading,model:Airframe{length:3400,span:3580}}
+        let plane=Plane{ground:true,opacity:v.power,track:heading,model:v.model,scheduled_paint:v.paint}
         let shade=aircraft_cast(sun,plane,x,y)
         let visible=x>= -11.0 && x<1291.0 && y>= -11.0 && y<843.0
         if visible {

@@ -1,0 +1,130 @@
+namespace projector
+
+test "Symphony survey locates the carillon and keeps all three garages as occluders" {
+    assert symphony_stamp([],[])==0
+    let .None=symphony_model(0x43d2184fc3d272fdu64) else {assert false;return}
+    let .Some(g)=symphony_model(0x43d2184fc3d272fcu64) else {assert false;return}
+    assert symphony_floor(17.7,61.4,-535,-2066).rise==29
+    assert symphony_floor(0.0,0.0,-534,-2030).rise==19
+    assert symphony_floor(-61.0,45.0,-590,-2050).part==.Club
+    assert symphony_floor(-34.0,-12.0,0,0).part==.Museum
+    for pt in [(-61.0f64,-55.0f64),(-120.0,-35.0),(85.0,-20.0)] {
+        assert symphony_floor(pt.0,pt.1,0,0).part==.Hidden
+    }
+    assert symphony_floor(-84.4,32.1,0,0).part==.Open
+    assert g.cells.len()==g.palette.colors.len() && g.cells.len()==5228
+    assert g.dots.len()==4948
+    let hall=0i32
+    let club=0i32
+    let tower=0i32
+    let museum=0i32
+    for dot in g.dots {
+        let part=symphony_part(g,dot.x,dot.y)
+        assert dot.x>SYM_X && dot.x<SYM_X+SYM_W-1
+        assert dot.y>SYM_Y && dot.y<SYM_Y+SYM_H-1
+        let uv=symphony_base(dot.x,dot.y)
+        let xy=symphony_pin(uv.x,uv.y,0.0)
+        assert std.f64.abs(xy.x-dot.x.to_f64())<0.001
+        assert std.f64.abs(xy.y-dot.y.to_f64())<0.001
+        if part==.Hall {hall+=1}
+        if part==.Club {club+=1}
+        if part==.Tower {tower+=1}
+        if part==.Museum {museum+=1}
+        assert dot.part==part
+    }
+    assert hall==2910 && club==820 && tower==170 && museum==1048
+    let masked=0i32
+    for part in g.parts {if part==.Hidden {masked+=1}}
+    assert masked==7623
+}
+
+test "Symphony boarding, garage transfers and theater parties stay on exposed pavement" {
+    let .Some(g)=symphony_model(0x43d2184fc3d272fcu64) else {assert false;return}
+    let p=north_pan(-1650,-2874)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let bits=0u64
+    for now in [1799170200000i64,1798407129000,1798416420000,1798484651000,
+                1800067148000,1801935000000,1804379820000,1809829620000,1809832080000] {
+        let day=symphony_day(vegas_date(now),DistrictClock{now:now,phase:now})
+        symphony_platform(mut pix,mut keys,mut bits,g,p,day)
+        symphony_transfers(mut pix,mut keys,mut bits,g,p,day.hall,now,256)
+        symphony_walkers(mut pix,mut keys,mut bits,g,p,day,now,256)
+        let count=0i32
+        for i in 0u64..g.parts.len() {
+            let x=SYM_X+i.to_i32()%SYM_W
+            let y=SYM_Y+i.to_i32()/SYM_W
+            let k=((y-p.y)*2560+x-p.x).to_u64()
+            if pix[k]==0 {continue}
+            assert g.parts[i]==.Open
+            pix[k]=0
+            count+=1
+        }
+        if now==1799170200000 {assert count==0}
+        else if now==1798407129000 || now==1798416420000 {assert count>100}
+        else {assert count>5}
+        for color in pix {assert color==0}
+    }
+}
+
+test "Symphony camera clips, odd offsets and phase joins restore every touched cell" {
+    let .Some(g)=symphony_model(0x43d2184fc3d272fcu64) else {assert false;return}
+    let color=0x281903u32
+    let view=Vec.filled(1280*832,color)
+    let clean=Vec.filled(CROP_SIZE,color)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let ref=Vec.filled(g.parts.len(),0u32)
+    let at=1798407129000i64
+    let date=vegas_date(at)
+    let day=symphony_day(date,DistrictClock{now:at,phase:at})
+    for p in [Pan{},south_pan(0,0),north_pan(-404,-2874),north_pan(-1650,-1930),
+            north_pan(0,-2660),valley_pan(-1650,-1234)] {
+        assert !symphony_visible(p)
+    }
+    for i in 0i32..11 {
+        let p=if i==7 {north_pan(-543,-2874)} else if i==8 {north_pan(-1650,-2046)}
+            else if i==9 {north_pan(-579,-2053)} else if i==10 {north_pan(-1540,-3212)}
+            else {north_pan(-1650+i%2,-2874+i/2%2)}
+        assert symphony_visible(p)
+        let marks=[0u64;832]
+        let rows=[0u64;238]
+        symphony_ground(mut view,mut marks,g,p,date.sunlight)
+        let count=0i32
+        for q in view {if q!=color {count+=1}}
+        if i<7 {assert count>400 && count<1400}
+        clear_district(mut view,clean,marks,mut rows,p)
+        for q in view {assert q==color}
+        let stamp=if i>=4 && i<=6 {at+13211} else {at}
+        let join=if i==4 {MotionJoin{outgoing:at,weight:256}} else if i==5 {
+            MotionJoin{outgoing:at,weight:131}} else {MotionJoin{}}
+        for key in mut keys {key=1}
+        clear_damage(mut keys)
+        let bits=0u64
+        symphony_foreground(mut pix,mut keys,mut bits,g,p,date.sunlight,day,stamp,join)
+        let ink=[0u64;238]
+        foreground_rows(mut ink,keys)
+        let changed=0i32
+        let dots=0i32
+        for j in 0u64..g.parts.len() {
+            let x=SYM_X+j.to_i32()%SYM_W-p.x
+            let y=SYM_Y+j.to_i32()/SYM_W-p.y
+            if x<0 || x>=2560 || y<0 || y>=1664 {continue}
+            let k=(2560*y+x).to_u64()
+            if i==0 {ref[j]=pix[k]}
+            if ref[j]!=pix[k] {changed+=1}
+            if pix[k]==0 {continue}
+            dots+=1
+            let row=(y+1)/7
+            let col=x/5
+            assert keys[(row*512+col).to_u64()]==0
+            assert (ink[row.to_u64()]&(1u64<<(col/8).to_u64()))!=0
+            assert (bits&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            pix[k]=0
+        }
+        if i==5 || i==6 {assert changed>50} else {assert changed==0}
+        assert dots>0 && dots<5600
+        for q in pix {assert q==0}
+    }
+}

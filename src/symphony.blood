@@ -1,0 +1,119 @@
+namespace projector
+
+@derive(Copy)
+struct SymphonyDot {x:i32,y:i32,tone:SiteTone,alpha:u32,lit:u32,part:SymphonyPart}
+struct SymphonySite {
+    palette:SitePalette,cells:Vec<u64>,parts:Vec<SymphonyPart>,dots:Vec<SymphonyDot>
+    paths:SymphonyRoutes,carts:[SymphonyPath;2]
+}
+
+priv fn symphony_column(mut plan:[SymphonyFace],col:i32) {
+    let x=SYM_X+col
+    let covered=SYM_H
+    for j in 0i32..SYM_H {
+        let row=SYM_H-1-j
+        let y=SYM_Y+row
+        let q=symphony_base(x,y)
+        let surface=symphony_floor(q.x,q.y,x,y)
+        if surface.part==.Open {continue}
+        let top=row-surface.rise
+        if top<0 || top>=covered {continue}
+        let depth=std.num.min(covered,row+1)-top
+        let at=(top*SYM_W+col).to_u64()
+        plan[at]=surface
+        for z in 1i32..depth {
+            plan[at+(SYM_W*z).to_u64()]=if surface.part==.Museum {discovery_wall(q.x,q.y,x,z)}
+                else {symphony_wall(surface.part,x,z,depth)}
+        }
+        covered=top
+    }
+}
+
+fn symphony_model(stamp:u64)->Option<SymphonySite> {
+    if stamp!=0x43d2184fc3d272fcu64 {return .None}
+    let n=(SYM_W*SYM_H).to_u64()
+    let plan=Vec.filled(n,SymphonyFace{})
+    for x in 0i32..SYM_W {symphony_column(mut plan,x)}
+    let parts=Vec.filled(n,SymphonyPart.Open)
+    let screen=Vec.filled(n,SiteTone{})
+    let dots=Vec.with_capacity<SymphonyDot>(5400)
+    for i in 0u64..n {
+        let q=plan[i]
+        parts[i]=q.part
+        if q.part==.Open || q.part==.Hidden {continue}
+        let x=SYM_X+i.to_i32()%SYM_W
+        let y=SYM_Y+i.to_i32()/SYM_W
+        screen[i]=q.tone
+        dots.push(SymphonyDot{x:x,y:y,tone:q.tone,alpha:q.alpha,lit:q.lit,part:q.part})
+    }
+    let palette=site_palette(screen,SYM_X,SYM_Y,SYM_W,5600)
+    let cells=site_cells(palette,screen,SYM_X,SYM_Y,SYM_W)
+    .Some(SymphonySite{palette:palette,cells:cells,parts:parts,dots:dots,
+        paths:symphony_paths(),carts:symphony_carts()})
+}
+
+fn symphony_part(site:SymphonySite,x:i32,y:i32)->SymphonyPart {
+    let u=x-SYM_X
+    let v=y-SYM_Y
+    if u<0 || v<0 || u>=SYM_W || v>=SYM_H {return .Hidden}
+    site.parts[(v*SYM_W+u).to_u64()]
+}
+
+fn symphony_ground(mut view:[u32],mut marks:[u64],site:SymphonySite,p:Pan,level:i32) {
+    if !symphony_visible(p) {return}
+    site_ground_cells(mut view,mut marks,site.palette,p,level,site.cells)
+    // A clipped camera may show only Promenade, not the entire hall.
+    region_mark(mut marks,std.num.clamp((-535-p.x)/2,0,1279),std.num.clamp((-2030-p.y)/2,0,831),0)
+}
+
+priv fn symphony_detail(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SymphonySite,
+        p:Pan,level:i32,hall:i32,club:i32,museum:i32) {
+    let sky=sky_bands(level)
+    let first=std.num.max(0,(SYM_X-p.x)/5)
+    let start=std.num.max(0,(SYM_Y-p.y+1)/7)
+    let rows=[0u64;31]
+    for dot in site.dots {
+        let x=dot.x-p.x
+        let y=dot.y-p.y
+        if x<0 || y<0 || x>=2560 || y>=1664 {continue}
+        let tone=dot.tone
+        let light=if dot.part==.Club {club} else if dot.part==.Museum {museum} else {hall}
+        if dot.lit!=0 && light>0 {
+            tone.night=twilight(dot.lit,tone.night,light.to_u32())
+            tone.day=twilight(dot.lit,tone.day,(light/5).to_u32())
+        }
+        let k=(y*2560+x).to_u64()
+        pix[k]=twilight(sun_pixel(tone.day,tone.night,sky),pix[k],dot.alpha)
+        let row=((y+1)/7-start).to_u64()
+        rows[row]=rows[row]|(1u64<<(x/5-first).to_u64())
+    }
+    for i in 0u64..rows.len() {
+        let bits=rows[i]
+        let row=start+i.to_i32()
+        while bits!=0 {
+            let col=first+std.u64.trailing_zeros(bits).to_i32()
+            bits=bits&(bits-1)
+            mark_foreground(mut keys,col,row)
+            tiles=tiles|(1u64<<(8*(row/34)+col/64).to_u64())
+        }
+    }
+}
+
+fn symphony_foreground(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SymphonySite,p:Pan,
+        level:i32,day:SymphonyDay,phase:i64,join:MotionJoin) {
+    if !symphony_visible(p) || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    symphony_detail(mut pix,mut keys,mut tiles,site,p,level,day.hall.light,
+        std.num.max(day.club.light,day.studio.light),day.museum.light)
+    symphony_platform(mut pix,mut keys,mut tiles,site,p,day)
+    discovery_class(mut pix,mut keys,mut tiles,site,p,day.museum)
+    discovery_families(mut pix,mut keys,mut tiles,site,p,day.museum)
+    if day.hall.arrival+day.hall.departure+day.club.arrival+day.club.departure+
+            day.studio.arrival+day.studio.departure+day.hall.curb+day.hall.cart==0 {return}
+    let old=if join.outgoing==phase || join.weight>256 {0i32} else {join.weight.to_i32()}
+    if old>0 {
+        symphony_transfers(mut pix,mut keys,mut tiles,site,p,day.hall,join.outgoing,old)
+        symphony_walkers(mut pix,mut keys,mut tiles,site,p,day,join.outgoing,old)
+    }
+    symphony_transfers(mut pix,mut keys,mut tiles,site,p,day.hall,phase,256-old)
+    symphony_walkers(mut pix,mut keys,mut tiles,site,p,day,phase,256-old)
+}

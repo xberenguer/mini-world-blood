@@ -1,0 +1,131 @@
+namespace projector
+
+@derive(Copy)
+struct MackDot {x:i32,y:i32,tone:SiteTone,alpha:u32,light:u32,east:bool}
+
+struct MackSite {
+    palette:SitePalette,cells:Vec<u64>,marks:Vec<MackDot>,parts:Vec<MackPart>
+    stalls:Vec<MackStall>,paths:[MackPath;3]
+}
+
+// Plain text above the main stairs, sampled from the city's own font.
+// Five vertical samples keep the whole line inside the upper drum.
+priv fn mack_letters(x:i32,y:i32)->MackFace {
+    let title="UNLV"
+    let col=x-3628
+    let line=y-491
+    let row=if line>=3 {line+1} else {line}
+    let bits=glyph(title.byte((col/5).to_u64()).to_i32())
+    let on=(bits&(1u64<<(row*5+col%5).to_u64()))!=0
+    if on {return mack_face(.Bowl,0.0,0x971824,0xb14643,244,0xffefe5)}
+    mack_face(.Bowl,0.0,0xeed9c1,0x301925,220,0x9f1727)
+}
+
+priv fn mack_wall(part:MackPart,x:i32,z:i32,depth:i32)->MackFace {
+    let post=x%6==0
+    let fascia=z==1 || z==2
+    let front=x>=3627 && x<=3649
+    let glass=z<depth-1 && !post
+    if part==.Stairs {return mack_face(part,0.0,0xb8a288,0x423839,176,0x9c7961)}
+    if part==.Bowl || part==.Pavilion {
+        if fascia {
+            let face=if z==1 {0xf1e5d7u32} else {0xcd2c36}
+            let night=if z==1 {0xb58272u32} else {0xcd2131}
+            return mack_face(part,0.0,face,night,203,if z==1 {0xffddae} else {0xfc2737})
+        }
+        if z==3 || (part==.Bowl && z==4) {
+            return mack_face(part,0.0,0xad2730,0x602031,190,0xd42234)
+        }
+        let night=if glass {0x272131u32} else {0x613333}
+        let day=if glass {0x694e48u32} else {0xb68470}
+        return mack_face(part,0.0,day,night,159,if glass {0x673034} else {0xa04436})
+    }
+    let entry=front || part==.Link
+    let west=part==.West
+    let gate=entry || west
+    let window=glass && gate
+    let day=if window {0x3b464du32} else if post {0xa27660} else {0x784943}
+    let night=if window {0x815744u32} else if post {0x482a2f} else {0x251e2b}
+    let lit=if window {0xffd18cu32} else if post {0x9b493c} else {0x402431}
+    if z==1 && !west {return mack_face(part,0.0,0xb4262e,0x991e30,193,0xf51f2c)}
+    mack_face(part,0.0,day,night,if gate {196} else {141},if part==.Gym {0} else {lit})
+}
+
+priv fn mack_column(mut plan:[MackFace],col:i32) {
+    let x=MACK_X+col
+    let covered=MACK_H
+    for j in 0i32..MACK_H {
+        let row=MACK_H-1-j
+        let y=MACK_Y+row
+        let q=mack_base(x,y)
+        let footprint=mack_survey(q.x,q.y)
+        let s=mack_floor(footprint,q.x,q.y,x,y)
+        if s.part==.Outside {continue}
+        let top=row-s.rise
+        if top<0 || top>=covered {continue}
+        let depth=std.num.min(covered,row+1)-top
+        let at=(top*MACK_W+col).to_u64()
+        let slope=depth==2 && s.part==.Bowl
+        if depth>1 && !slope {s.alpha=179}
+        plan[at]=s
+        for z in 1i32..depth {
+            plan[at+(MACK_W*z).to_u64()]=if slope {s} else {mack_wall(s.part,x,z,depth)}
+        }
+        covered=top
+    }
+}
+
+// Both surveyed buildings and the practice gym share a 35 m fallback
+// in south.bin. Fill only their newly exposed upper edges. Leave every
+// surface outside that old projection intact except the measured west
+// addition and the three mapped stairs.
+priv fn mack_reveal(mut plan:[MackFace],col:i32) {
+    let x=MACK_X+col
+    let left=0i32
+    for j in 0i32..MACK_H {
+        let row=MACK_H-1-j
+        let q=mack_base(x,MACK_Y+row)
+        if mack_survey(q.x,q.y)!=.Outside {left=20}
+        if left==0 {continue}
+        left-=1
+        let k=(row*MACK_W+col).to_u64()
+        if plan[k].part!=.Outside {continue}
+        let shadow=grain(col,row)%13-7
+        plan[k]=mack_face(.Apron,0.0,tint(0x897668,shadow),0x211f30,139,0)
+    }
+}
+
+fn mack_model(stamp:u64)->Option<MackSite> {
+    if stamp!=0x60bb1fc364dd9d39u64 {return .None}
+    let n=(MACK_W*MACK_H).to_u64()
+    let plan=Vec.filled(n,MackFace{})
+    for col in 0i32..MACK_W {
+        mack_column(mut plan,col)
+        mack_reveal(mut plan,col)
+    }
+    let tone=Vec.filled(n,SiteTone{})
+    let parts=Vec.filled(n,MackPart.Outside)
+    let marks=Vec.with_capacity<MackDot>(13000)
+    for i in 0u64..n {
+        let q=plan[i]
+        if q.part==.Outside {continue}
+        let x=MACK_X+i.to_i32()%MACK_W
+        let y=MACK_Y+i.to_i32()/MACK_W
+        if q.part==.Bowl && x>=3628 && x<3648 && y>=491 && y<496 {q=mack_letters(x,y)}
+        tone[i]=q.tone
+        parts[i]=q.part
+        let east=q.part==.Pavilion || q.part==.Link || (q.part==.Stairs && x>3686)
+        marks.push(MackDot{x:x,y:y,tone:q.tone,alpha:q.alpha,light:q.light,east:east})
+    }
+    let palette=site_palette(tone,MACK_X,MACK_Y,MACK_W,13500)
+    let cells=site_cells(palette,tone,MACK_X,MACK_Y,MACK_W)
+    .Some(MackSite{palette:palette,cells:cells,marks:marks,parts:parts,
+        stalls:mack_bays(),paths:mack_paths()})
+}
+
+fn mack_part(site:MackSite,x:i32,y:i32)->MackPart {
+    let u=x-MACK_X
+    let v=y-MACK_Y
+    if u<0 || v<0 || u>=MACK_W || v>=MACK_H {return .Outside}
+    site.parts[(MACK_W*v+u).to_u64()]
+}

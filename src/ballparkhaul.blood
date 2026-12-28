@@ -1,0 +1,105 @@
+namespace projector
+
+// In through the western gate, one delivery beside the stacked steel,
+// then out through the eastern gate. Units are metres along the lane.
+// Two 18 m bends keep the axles on a continuous tangent.
+fn yard_lane(s:f64)->MapPin {
+    let arc=9.0*std.f64.PI
+    if s<=52.0 {return MapPin{x: -178.0,y: -194.0+s}}
+    if s<=52.0+arc {
+        let a=(s-52.0)/18.0
+        return MapPin{x: -160.0-18.0*std.f64.cos(a),y: -142.0+18.0*std.f64.sin(a)}
+    }
+    if s<=285.0+arc {return MapPin{x: -160.0+s-52.0-arc,y: -124.0}}
+    if s<=285.0+2.0*arc {
+        let a=(s-285.0-arc)/18.0
+        return MapPin{x:73.0+18.0*std.f64.sin(a),y: -142.0+18.0*std.f64.cos(a)}
+    }
+    MapPin{x:91.0,y: -142.0-(s-285.0-2.0*arc)}
+}
+
+@derive(Copy)
+struct YardHaul {
+    at:f64,load:f64,alpha:i32,stopped:bool,ink:u32,tender:f64
+}
+
+// A deterministic eight-minute slot. Stagger arrivals and berth times.
+// The forklift approaches the stopped bed and backs out before release.
+fn yard_delivery(ms:i64)->YardHaul {
+    let now=ms%480000
+    if now<0 {now+=480000}
+    let draw=grain(((ms-now)/480000%65536).to_i32(),77)
+    let start=19+draw%68
+    let s=now.to_f64()*0.001-start.to_f64()
+    let stop=80.0+((draw/68)%70).to_f64()
+    let after=s-52.0-stop
+    let distance=337.0+18.0*std.f64.PI
+    let berth=105.0+9.0*std.f64.PI
+    let q=roof_curve(s/52.0)
+    let r=roof_curve(after/100.0)
+    let position=8.0+(berth-8.0)*q+(distance-8.0-berth)*r
+    let alpha=roof_curve(s/4.0)*roof_curve((100.0-after)/4.0)
+    let wash=roof_curve((s-85.0)/7.0)
+    let fork=roof_curve((s-58.0)/22.0)-roof_curve((s-96.0)/27.0)
+    let ink=[0xf8ecd4u32,0xdee1d0,0x679cc2,0xf8b542][((draw/29)%4).to_u64()]
+    YardHaul{at:position,load:1.0-wash,alpha:(256.0*alpha+0.5).to_i32(),
+        stopped:s>=52.0 && after<=0.0,ink:ink,tender:fork}
+}
+
+priv fn yard_hauler(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,o:MapPin,h:YardHaul,alpha:i32) {
+    let a=alpha*h.alpha/256
+    if a<=0 {return}
+    let nose=yard_lane(h.at+7.5)
+    let bell=yard_lane(h.at+3.0)
+    let tail=yard_lane(h.at-7.5)
+    let front=site_point(o,nose.x,nose.y,0.0)
+    let hinge=site_point(o,bell.x,bell.y,0.0)
+    let end=site_point(o,tail.x,tail.y,0.0)
+    park_line(mut pix,mut keys,mut tiles,p,front,end,0x27212c,a)
+    park_line(mut pix,mut keys,mut tiles,p,yard_move(front,0.0,-1.0),yard_move(end,0.0,-1.0),0x60524c,a)
+    park_line(mut pix,mut keys,mut tiles,p,yard_move(front,0.0,-2.1),yard_move(hinge,0.0,-2.1),h.ink,a)
+    park_dot(mut pix,mut keys,mut tiles,p,yard_move(front,0.0,-0.8),0xffefd2,a)
+    park_dot(mut pix,mut keys,mut tiles,p,end,if h.stopped {0xff3b20u32} else {0xbf4427},a)
+    if h.load>0.0 {
+        park_line(mut pix,mut keys,mut tiles,p,yard_move(hinge,0.0,-1.7),yard_move(end,0.0,-1.7),
+            0xced0c7,(a.to_f64()*h.load).to_i32())
+    }
+}
+
+priv fn yard_cart(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,o:MapPin,h:YardHaul,a:i32) {
+    let base=site_point(o,-109.0,-148.0+20.0*h.tender,0.0)
+    let cab=yard_move(base,0.0,-1.6)
+    park_line(mut pix,mut keys,mut tiles,p,yard_move(base,-1.7,0.0),yard_move(base,1.7,0.0),0x2e252a,a)
+    park_line(mut pix,mut keys,mut tiles,p,yard_move(cab,-1.0,0.0),yard_move(cab,2.0,0.0),0xffad24,a)
+    park_dot(mut pix,mut keys,mut tiles,p,cab,0xfbf1c9,a)
+    let mast=yard_move(cab,-1.5,-0.5)
+    park_line(mut pix,mut keys,mut tiles,p,mast,yard_move(mast,0.0,2.0),0x343234,a)
+    let load=std.f64.min(1.0-h.load,8.0*h.tender)
+    if load>0.0 {
+        park_line(mut pix,mut keys,mut tiles,p,yard_move(mast,-2.2,0.8),yard_move(mast,1.8,-1.7),
+            0xc2c7c9,(a.to_f64()*load).to_i32())
+    }
+}
+
+fn yard_crew(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,o:MapPin,ms:i64,alpha:i32) {
+    if alpha<=0 {return}
+    let h=yard_delivery(ms)
+    yard_hauler(mut pix,mut keys,mut tiles,p,o,h,alpha)
+    yard_cart(mut pix,mut keys,mut tiles,p,o,h,alpha)
+    // Representative groups on the office, assembly and material walks.
+    // Keep feet away from both truck lanes and the forklift aisle.
+    for j in 0i32..18 {
+        let t=(((ms+grain(j,97).to_i64()*13)%216000+216000)%216000).to_f64()*0.001
+        let k=roof_curve((t-10.0)/88.0)-roof_curve((t-118.0)/88.0)
+        let u=(j%6).to_f64()
+        let b=match j/6 {
+            0=>site_point(o,-195.0-1.2*u,-106.0+89.0*k,0.0),
+            1=>site_point(o,-188.0+2.0*u,17.0+83.0*k,0.0),
+            _=>site_point(o,-83.0+92.0*k,-137.0-1.3*u,0.0)
+        }
+        let vest=if j%3==0 {0xfddd35u32} else {0xff7226}
+        park_dot(mut pix,mut keys,mut tiles,p,b,0x342337,alpha)
+        park_dot(mut pix,mut keys,mut tiles,p,yard_move(b,0.0,-0.85),vest,alpha)
+        park_dot(mut pix,mut keys,mut tiles,p,yard_move(b,0.0,-1.7),0xfffaeb,alpha*4/5)
+    }
+}

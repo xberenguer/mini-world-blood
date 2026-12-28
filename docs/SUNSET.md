@@ -29,6 +29,12 @@ The curved transition from dirt to grass is estimated from [USGS 3DEP](https://r
 
 A local geometry check put all 21,706 painted half-sample centres inside their individual mapped fences. The third-base line on field 8 ends early where the fence bends. Each field independently checks nine local map samples after the valley reader validates the file. A mismatch leaves that pitch in the original terrain. No new map format or source download is required at runtime.
 
+## Night games
+
+The [ground pass](../src/parkfield.blood) keeps the sun and the field lamps separate. A lamp adds a muted reflection of the underlying grass, clay or chalk. Its footprint is strongest around the bases and falls off with squared distance toward the fence. The radius is shorter for the two small fields. The [lamp heads](../src/parkchalk.blood) retain their own positions and brightness. The ground response and falloff are estimates. No fixture aim or measured lux values are available.
+
+At 17:41 Pacific on December 27, 2026 with dry offline conditions, fields 8 and 10 have ordinary simulated sessions and adjacent field 9 is idle. The grass should look distinctly brighter on the two active fields, with less contrast at the far fences. The [tests](../src/parkfieldtests.blood) also check rain, storms, neutral chalk, all eleven daylight plates and the dark periods. All four half-step positions use precomputed lamp contributions.
+
 ## Dated games and ordinary play
 
 The [2026 Senior Softball USA event](https://www.seniorsoftball.com/?event=2253) published tentative schedules. The [calendar](../src/parkhours.blood) uses only occupied start slots on fields 11–14, excluding conditional games, breaks and blocked fields. It has no participant or result information.
