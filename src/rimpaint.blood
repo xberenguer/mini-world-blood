@@ -9,6 +9,10 @@ fn rim_open(x:i32,y:i32)->bool {
 }
 
 fn rim_shadow(mut out:[u32],pan:Pan,p:RoadPoint,shade:RoadShade,fade:i32,decks:[RimDeck]) {
+    rim_shadow_cover(mut out,pan,p,shade,fade,decks,[])
+}
+
+fn rim_shadow_cover(mut out:[u32],pan:Pan,p:RoadPoint,shade:RoadShade,fade:i32,decks:[RimDeck],bits:[u8]) {
     if shade.power==0 {return}
     let x=p.x+shade.delta.x
     let y=p.y+shade.delta.y
@@ -24,7 +28,7 @@ fn rim_shadow(mut out:[u32],pan:Pan,p:RoadPoint,shade:RoadShade,fade:i32,decks:[
             let k=(v*1281+u).to_u64()
             let power=(f*(1.0-std.f64.abs(i.to_f64()-x))).to_i32()
             if power>0 && decks.len()!=0 {power=power*rim_deck_light(decks,i,j)/256}
-            if power>0 {out[k]=solar_tone(out[k],power)}
+            if power>0 && !lot_blocks(bits,i,j) {out[k]=solar_tone(out[k],power)}
         }
     }
 }
@@ -52,7 +56,7 @@ fn rim_in_box(p:RoadPoint,box:MapBox)->bool {
 }
 
 fn rim_show(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
-        begin:i64,end:i64,lane:i32,trip:RimPass,step:RimMove)->i32 {
+        begin:i64,end:i64,lane:i32,trip:RimPass,step:RimMove,bits:[u8])->i32 {
     let pan=Pan{x:v.x*2,y:v.y*2}
     let time=step.clock
     if time<begin || time>end || time<0 || time>=r.length {return 0}
@@ -69,8 +73,10 @@ fn rim_show(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
     if group!=0 {
         return rim_deck_draw(mut out,data,group,pan,p,car,v.day,v.shade,fade)
     }
-    rim_shadow(mut out,pan,p,v.shade,fade,[])
-    if road_fleet_pixels(mut out,pan,p,car,v.day,fade,[],[],false) {return 1}
+    // Flagged decks retain their existing precedence and stencils.
+    let count=if bits.len()==LOT_SLOTS && (data[at+14]&2)==0 {LOT_SLOTS} else {0u64}
+    rim_shadow_cover(mut out,pan,p,v.shade,fade,[],bits[..count])
+    if road_fleet_pixels(mut out,pan,p,car,v.day,fade,[],bits[..count],false) {return 1}
     0
 }
 
@@ -82,7 +88,7 @@ struct RimHead {
 // Bound the predecessor chain using this pack's peak group rates
 // and road-clock excess. Include both partial four-ticket groups.
 fn rim_ordered(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
-        begin:i64,end:i64)->i32 {
+        begin:i64,end:i64,bits:[u8])->i32 {
     let pad=90000*r.stops.to_i64()+26000*r.count.to_i64()+9000
     let first=v.phase+r.anchor-end-pad
     let last=v.phase+r.anchor-begin+600
@@ -120,17 +126,17 @@ fn rim_ordered(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
             if trip.stamp<first {continue}
             let raw=rim_travel(data,r,trip,head.n,v.phase,gates)
             let step=rim_follow(data,r,mut front,lane,raw)
-            count+=rim_show(mut out,data,v,box,r,begin,end,lane,trip,step)
+            count+=rim_show(mut out,data,v,box,r,begin,end,lane,trip,step,bits)
         }
     }
     count
 }
 
 fn rim_stream(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
-        begin:i64,end:i64)->i32 {
+        begin:i64,end:i64,bits:[u8])->i32 {
     // No stop or merge in this edition's measured Sloan through lanes.
     if r.stops!=0 || (r.count>1 && !r.exact) {
-        return rim_ordered(mut out,data,v,box,r,begin,end)
+        return rim_ordered(mut out,data,v,box,r,begin,end,bits)
     }
     let first=v.phase+r.anchor-end-600-r.stops.to_i64()*56000
     let last=v.phase+r.anchor-begin+600
@@ -147,7 +153,7 @@ fn rim_stream(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
                 let trip=rim_pass(h,r,lane,n,j)
                 if trip.stamp<first || trip.stamp>last {continue}
                 let step=rim_travel(data,r,trip,n,v.phase,[])
-                count+=rim_show(mut out,data,v,box,r,begin,end,lane,trip,step)
+                count+=rim_show(mut out,data,v,box,r,begin,end,lane,trip,step,bits)
             }
         }
     }
@@ -160,6 +166,10 @@ struct RimSpan {
 }
 
 fn rim_flow(mut out:[u32],data:[u8],w:ValleyTiles,phase:i64,day:i32,shade:RoadShade)->i32 {
+    rim_flow_cover(mut out,data,w,phase,day,shade,[])
+}
+
+fn rim_flow_cover(mut out:[u32],data:[u8],w:ValleyTiles,phase:i64,day:i32,shade:RoadShade,bits:[u8])->i32 {
     if data.len()!=RIM_SIZE || out.len()!=CROP_SIZE || phase<7200000 || w.count>30 {return 0}
     let v=rim_frame(w.source,phase,day,shade)
     // Coalesce only visible windows, never an entire route by default.
@@ -210,14 +220,14 @@ fn rim_flow(mut out:[u32],data:[u8],w:ValleyTiles,phase:i64,day:i32,shade:RoadSh
                 if s.route==id+1 {
                     if !s.used {
                         spans[id%128]=RimSpan{route:id+1,used:true}
-                        n+=rim_ordered(mut out,data,v,crop,rim_route(data,id),s.lo,s.hi)
+                        n+=rim_ordered(mut out,data,v,crop,rim_route(data,id),s.lo,s.hi,bits)
                     }
                     continue
                 }
                 let r=rim_route(data,id)
                 let a=std.bytes.load_u32_le(data,q+4).to_i64()
                 let b=std.bytes.load_u32_le(data,q+8).to_i64()
-                n+=rim_stream(mut out,data,v,box,r,a,b)
+                n+=rim_stream(mut out,data,v,box,r,a,b,bits)
             }
         }
     }
@@ -230,12 +240,16 @@ fn rim_drive(mut city:WindowCity,w:ValleyTiles,t:VegasTime,level:i32) {
     if city.ridges.traffic.len()!=RIM_SIZE || city.ridges.grid.len()!=CROP_SIZE {return}
     let sun=air_sun(t,level)
     let shade=durango_shade(t,std.f64.round(100.0*sun.power).to_i32())
+    let cover=if city.ridges.lot_mode==4 && city.ridges.lot_bits.len()==LOT_SLOTS &&
+            city.ridges.lots.len()==lot_next_size() && city.ridges.basin.len()==BASIN_SIZE {
+        LOT_SLOTS
+    } else {0u64}
     let join=city.cache.join
     if join.weight!=0 {
         if city.ridges.outgoing.len()!=CROP_SIZE {city.ridges.outgoing=Vec.filled(CROP_SIZE,0u32)}
         copy_pixels(mut city.ridges.outgoing,0,city.ridges.grid,0,CROP_SIZE)
-        let _=rim_flow(mut city.ridges.outgoing,city.ridges.traffic,w,join.outgoing,t.daylight,shade)
+        let _=rim_flow_cover(mut city.ridges.outgoing,city.ridges.traffic,w,join.outgoing,t.daylight,shade,city.ridges.lot_bits[..cover])
     }
-    let _=rim_flow(mut city.ridges.grid,city.ridges.traffic,w,city.phase,t.daylight,shade)
+    let _=rim_flow_cover(mut city.ridges.grid,city.ridges.traffic,w,city.phase,t.daylight,shade,city.ridges.lot_bits[..cover])
     if join.weight!=0 {join_pixels(mut city.ridges.grid,city.ridges.outgoing,join.weight)}
 }

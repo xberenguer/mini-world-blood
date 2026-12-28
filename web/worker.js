@@ -216,13 +216,22 @@ function cancelRegion() {
   if (!failed) transfer(15, null);
 }
 
-async function readRegionFile(job, [name, size, part]) {
+async function readRegionFile(job, [name, size, part], cache = 'default') {
   const signal = job.controller.signal;
   const stale = () => job !== regionJob || signal.aborted;
-  const response = await fetch('./' + name + '.bin.gz', {
-    signal, mode: 'same-origin', credentials: 'omit', redirect: 'error'
-  });
-  // Only an absent alternate can retry the original before any bytes.
+  let response;
+  try {
+    response = await fetch('./' + name + '.bin.gz', {
+      signal, mode: 'same-origin', credentials: 'omit', redirect: 'error', cache
+    });
+  } catch (error) {
+    // A network failure before headers can still leave a verified original
+    // in the HTTP cache. Do not issue another network request or retry a
+    // canceled job. A damaged stream below still rejects the whole batch.
+    if (part !== 32 || stale() || error?.name !== 'TypeError') throw error;
+    job.total -= size - lots[1];
+    return readRegionFile(job, lots, 'only-if-cached');
+  }
   if (!stale() && part === 32 && response.status === 404) {
     response.body?.cancel().catch(() => {});
     job.total -= size - lots[1];

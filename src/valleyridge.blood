@@ -1,6 +1,9 @@
 namespace projector
 
 struct RidgeAtlas {
+    // The raised footprint is static across clock, light and weather changes.
+    lot_ids:[u64;35]=[0u64;35],lot_mode:i32=0
+    lot_bits:Vec<u8>=Vec.filled(0,0u8)
     poles:Vec<u8>=Vec.filled(0,0u8)
     traffic:Vec<u8>=Vec.filled(0,0u8),outgoing:Vec<u32>=Vec.filled(0,0u32)
     base:Vec<u8>,climate:Vec<u8>,roads:Vec<u8>,ink:Vec<u32>
@@ -108,13 +111,34 @@ fn ridge_fill(mut r:RidgeAtlas,w:ValleyTiles,ms:i64,force:bool,city:bool)->bool 
     ridge_fill_frame(mut r,w,ms,force,city,-1)
 }
 
+// Cache discriminator only. Loaders must still validate every input.
+@inline
+fn ridge_lot_mode(lots:u64,basin:u64,traffic:u64)->i32 {
+    if basin!=BASIN_SIZE {return 0}
+    if lots==lot_next_size() {
+        if traffic==RIM_SIZE {return 4}
+        return 3
+    }
+    if lots==VALLEY_LOTS_SIZE {return 2}
+    1
+}
+
 // now drives transient water only. Keep ms as the unchanged terrain key.
 fn ridge_fill_frame(mut r:RidgeAtlas,w:ValleyTiles,ms:i64,force:bool,city:bool,now:i64)->bool {
     if w.count==0 || w.count>30 || r.ink.len()!=RIDGE_WORDS || r.grid.len()!=CROP_SIZE ||
        !ridge_crop(w) {return false}
     let l=RidgeSky{sky:mojave_sky(ms),phase:mojave_phase(ms)}
     let exposure=if r.basin.len()==BASIN_SIZE {basin_light(vegas_date(ms),r.air)} else {BasinLight{}}
-    if ms!=r.ms || force {
+    let mode=ridge_lot_mode(r.lots.len(),r.basin.len(),r.traffic.len())
+    let cover=mode==4
+    let allocate=cover && r.lot_bits.len()!=LOT_SLOTS
+    let reset=force || allocate || mode!=r.lot_mode
+    if allocate {r.lot_bits=Vec.filled(LOT_SLOTS,0u8)}
+    if reset {
+        r.lot_mode=mode
+        for k in 0u64..35 {r.lot_ids[k]=0}
+    }
+    if ms!=r.ms || reset {
         r.ms=ms
         for k in 0u64..35 {r.stored[k]=0}
     }
@@ -138,7 +162,14 @@ fn ridge_fill_frame(mut r:RidgeAtlas,w:ValleyTiles,ms:i64,force:bool,city:bool,n
             let length=if receiver {r.basin.len()} else {0u64}
             if !ridge_tile(mut r.ink[off..off+65536],r.base,r.climate,r.roads,r.streets,r.basin[0..length],a.x,a.y,l,exposure) {return false}
             rim_pole_tile(mut r.ink[off..off+65536],r.poles,col,row,exposure.level)
-            valley_lots(mut r.ink[off..off+65536],r.lots,r.basin,col,row,exposure,r.climate)
+            // Only new geography needs a fresh stencil. The ink still
+            // repaints on every ordinary exposure or minute cache miss.
+            let save=cover && r.lot_ids[slot]!=a.id
+            let lo=if save {slot*LOT_BITS} else {0u64}
+            let hi=if save {lo+LOT_BITS} else {0u64}
+            valley_lots_cover(mut r.ink[off..off+65536],r.lots,r.basin,col,row,exposure,r.climate,
+                mut r.lot_bits[lo..hi])
+            if save {r.lot_ids[slot]=a.id}
             r.misses+=1
             r.stored[slot]=key
         }
@@ -155,4 +186,13 @@ fn ridge_fill_frame(mut r:RidgeAtlas,w:ValleyTiles,ms:i64,force:bool,city:bool,n
         }
     }
     city || written==(w.source.right-w.source.left)*(w.source.bottom-w.source.top)
+}
+
+test "Regional traffic stencils distinguish optional layers and empty fallbacks" {
+    assert ridge_lot_mode(lot_next_size(),BASIN_SIZE,RIM_SIZE)==4
+    assert ridge_lot_mode(lot_next_size(),BASIN_SIZE,0)==3
+    assert ridge_lot_mode(VALLEY_LOTS_SIZE,BASIN_SIZE,RIM_SIZE)==2
+    assert ridge_lot_mode(0,BASIN_SIZE,RIM_SIZE)==1
+    assert ridge_lot_mode(lot_next_size()-1,BASIN_SIZE,RIM_SIZE)==1
+    assert ridge_lot_mode(lot_next_size(),0,RIM_SIZE)==0
 }

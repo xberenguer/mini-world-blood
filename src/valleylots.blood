@@ -233,15 +233,16 @@ fn lot_draw(mut out:[u32],mut mask:[u8],data:[u8],k:u64,x:i32,y:i32,w:i32,l:Basi
     // Keep the existing small-roof material at night. Use ridge_night's
     // relative ambient curve, never the random terrain or street marks.
     // Window selection stays on the clock. Only attenuate existing light.
-    if (style<2 || height>11) && code>=0 && l.level<65536 {
+    if code>=0 && l.level<65536 {
         let power=std.num.clamp(code-12,0,108)
         let q=((power*power*256+5832)/11664).to_u32()
         if style<2 {
             night=twilight(ink_tone(coat,44)+0x040109,ink_tone(coat,18)+0x01030c,q)
-            dark=twilight(0x0f0e16,0x0a0a12,q)
         }
-        // Taller flat facades share pane attenuation and retain their roof finish.
-        pane=ink_tone(pane,192+q/4)
+        // Share passive wall exposure across roof styles. Flat roofs,
+        // recessed frames and the existing pane rules stay independent.
+        dark=twilight(0x0f0e16,0x0a0a12,q)
+        if style<2 || height>11 {pane=ink_tone(pane,192+q/4)}
     }
     let wall=twilight(0xd4bea5,coat,145)
     for u in std.num.max(0,x)..std.num.min(256,x+w) {
@@ -290,7 +291,29 @@ fn lot_first_row(data:[u8],start:u64,end:u64,row:i32)->u64 {
     lo
 }
 
+// Keep only winning raised surfaces. Ground pixels, the low shadow
+// range and BSN1's 255 reservation are not VLT1 traffic blockers.
+const LOT_BITS:u64=8192
+const LOT_SLOTS:u64=35*LOT_BITS
+
+@inline
+fn lot_blocks(bits:[u8],x:i32,y:i32)->bool {
+    if bits.len()!=LOT_SLOTS || x<VALLEY_TILE_LEFT || x>=VALLEY_TILE_RIGHT ||
+            y<VALLEY_TILE_TOP || y>=VALLEY_TILE_BOTTOM {return false}
+    let u=x-VALLEY_TILE_LEFT
+    let v=y-VALLEY_TILE_TOP
+    let slot=((v/256)%5*7+(u/256)%7).to_u64()
+    let k=slot*LOT_BITS+((v%256)*32+(u%256)/8).to_u64()
+    (bits[k]&(1u8<<(u%8).to_u8()))!=0
+}
+
 priv fn lot_paint(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,l:BasinLight,climate:[u8],limit:i32) {
+    let none=[0u8;1]
+    lot_paint_cover(mut out,data,basin,ix,iy,l,climate,limit,mut none[..0])
+}
+
+priv fn lot_paint_cover(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,
+        l:BasinLight,climate:[u8],limit:i32,mut bits:[u8]) {
     if data.len()<LOT_START || (limit!=11 && limit!=40) {return}
     let count=(data.len()-LOT_START)/8
     let rays=[LotSun{};41]
@@ -329,16 +352,23 @@ priv fn lot_paint(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,l:BasinLight,
                     touched=true
                 }
                 if l.strength>0 {lot_shadow(mut mask,x,y,w,rays[h],l.strength)}
-                let code=if l.level<65536 && (data[k+5]<2 || h>11) {
+                // Only the newer edition opts flat spans into wall ambient.
+                // Keep the ground midpoint stable through clipping and lift.
+                let code=if l.level<65536 && (limit==40 || data[k+5]<2) {
                     lot_field(climate,ix*256+x+(w-1)/2,iy*256+y)
                 } else { -1i32}
                 lot_draw(mut out,mut mask,data,k,x,y,w,l,code)
             }
         }
     }
-    if touched && l.strength>0 {
+    let save=bits.len()==LOT_BITS
+    if touched && (l.strength>0 || save) {
         for i in 0u64..65536 {
-            if mask[i]>0 && mask[i]<128 {out[i]=solar_tone(out[i],mask[i].to_i32())}
+            // Keep the first sample above the road clear for vehicle height.
+            if save && mask[i]>=130 && mask[i]<255 {
+                bits[i/8]=bits[i/8]|(1u8<<(i%8).to_u8())
+            }
+            if l.strength>0 && mask[i]>0 && mask[i]<128 {out[i]=solar_tone(out[i],mask[i].to_i32())}
         }
     }
 }
@@ -356,11 +386,19 @@ fn lots_near(data:[u8],ix:i32,iy:i32)->bool {
 }
 
 fn valley_lots(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,l:BasinLight,climate:[u8]) {
+    let none=[0u8;1]
+    valley_lots_cover(mut out,data,basin,ix,iy,l,climate,mut none[..0])
+}
+
+fn valley_lots_cover(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,
+        l:BasinLight,climate:[u8],mut bits:[u8]) {
+    // Slot reuse can replace a dense neighborhood with desert.
+    for i in 0u64..bits.len() {bits[i]=0}
     if out.len()==65536 && basin.len()==BASIN_SIZE && lots_near(data,ix,iy) {
         // Only mounted, CRC-validated bytes reach this path. Equal-sized
         // editions share the larger search bound, never a weaker load gate.
         let limit=if data.len()==lot_next_size() {40i32} else {11i32}
-        lot_paint(mut out,data,basin,ix,iy,l,climate,limit)
+        lot_paint_cover(mut out,data,basin,ix,iy,l,climate,limit,mut bits)
     }
 }
 
@@ -414,4 +452,36 @@ test "Outer roofs retain a shallow winter ray and the legacy short path" {
     let samples=Vec.filled(65536,0u8)
     lot_shadow(mut samples,0,0,1,near,100)
     assert samples[525]>0 && samples[269]==0
+}
+
+test "Outer roofs hide regional car paint lamps and contact shadows on the same taps" {
+    let view=Vec.filled(CROP_SIZE,0x334455u32)
+    let bits=Vec.filled(LOT_SLOTS,0u8)
+    let x=VALLEY_TILE_LEFT+241
+    let y=VALLEY_TILE_TOP+35
+    let pan=Pan{x:2*x-20,y:2*y-20}
+    let p=RoadPoint{x:x.to_f64(),y:y.to_f64(),dx:1.0,dy:0.0}
+    let car=SouthCar{ticket:9,paint:7,brake:240}
+    let data=Vec.filled(LOT_START+8,0u8)
+    let span=[241u8,37,3,63,6,0,0,1]
+    for i in 1u64..10753 {std.bytes.store_u32_le_slice(mut data,32+4*i,1)}
+    for i in 0u64..8 {data[LOT_START+i]=span[i]}
+    let ink=Vec.filled(65536,0u32)
+    let l=BasinLight{level:0,sky:sky_bands(0)}
+    lot_paint_cover(mut ink,data,[],0,0,l,[],40,mut bits[..LOT_BITS])
+    assert lot_blocks(bits,x,y) && lot_blocks(bits,x+2,y)
+    assert !lot_blocks(bits,x-1,y) && !lot_blocks(bits,x,y+1)
+    assert !lot_blocks(bits,x,y+2) && !lot_blocks([],x,y)
+    let k=1281u64*10+10
+    let shade=RoadShade{delta:MapPin{x:0.0,y:0.0},power:90}
+    rim_shadow_cover(mut view,pan,p,shade,256,[],bits)
+    for day in [0i32,256] {
+        let _=road_fleet_pixels(mut view,pan,p,car,day,256,[],bits,false)
+        assert view[k]==0x334455 && view[k+1]==0x334455
+    }
+    // Empty terrain on reuse of the same cache slot must clear stale cover.
+    valley_lots_cover(mut ink,[],[],7,5,l,[],mut bits[..LOT_BITS])
+    assert !lot_blocks(bits,x+7*256,y+5*256)
+    assert road_fleet_pixels(mut view,pan,p,car,256,256,[],bits,false)
+    assert view[k]!=0x334455
 }

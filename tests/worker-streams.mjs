@@ -702,7 +702,7 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
       ms === 15000 && intervals ? intervals.push(fn) :
       ms === 15000 && probe === 'timeout' ? setTimeout(fn, 0) : setTimeout(fn, ms),
     postMessage: event => posts.push(event), calls, memory, version, supports, edition, probe, roof,
-    fetch: (url, options) => new Promise(resolve => requests.push({url, options, resolve})),
+    fetch: (url, options) => new Promise((resolve, reject) => requests.push({url, options, resolve, reject})),
   };
   vm.runInNewContext(source + `
     start = async () => {};
@@ -763,6 +763,7 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
     assert.equal(request.options.mode, 'same-origin');
     assert.equal(request.options.redirect, 'error');
     assert.equal(request.options.credentials, 'omit');
+    if (status === 'offline') return request.reject(new TypeError('network unavailable'));
     if (status !== 200) return request.resolve({status});
     let controller;
     const body = new ReadableStream({start(c) { controller = c; }});
@@ -1045,14 +1046,18 @@ test('only matched c hosts substitute the pinned larger VLT1 and wait for EOF', 
     assert.equal(f.calls.at(-1), 24);
     f.cancel();
   }
-  for (const mode of ['valid', 'missing', 'short', 'bad', 'extra']) {
+  for (const mode of ['valid', 'missing', 'offline', 'cache-miss', 'short', 'bad', 'extra']) {
     const f = regionalFixture({edition:'20261228c', roof});
-    const stream = await reachLots(f, mode === 'missing' ? 404 : 200, 'gzip', path);
-    if (mode === 'missing') {
+    const offline = mode === 'offline' || mode === 'cache-miss';
+    const stream = await reachLots(f, offline ? 'offline' : mode === 'missing' ? 404 : 200, 'gzip', path);
+    if (mode === 'missing' || offline) {
       await turn();
-      const old = f.supply('lots');
-      old.enqueue(new Uint8Array(4));
-      old.close();
+      assert.equal(f.requests[0].options.cache, offline ? 'only-if-cached' : 'default');
+      const old = f.supply('lots', mode === 'cache-miss' ? 504 : 200);
+      if (old) {
+        old.enqueue(new Uint8Array(4));
+        old.close();
+      }
     } else {
       const bytes = new Uint8Array(mode === 'short' ? 4 : 12);
       if (mode === 'bad') bytes[0] = 255;
@@ -1066,7 +1071,7 @@ test('only matched c hosts substitute the pinned larger VLT1 and wait for EOF', 
       stream.close();
     }
     await turn();
-    if (mode === 'valid' || mode === 'missing') {
+    if (mode === 'valid' || mode === 'missing' || mode === 'offline') {
       assert.equal(f.calls.at(-1), mode === 'valid' ? 32 : 24);
       for (const name of [rimTraffic, rimLights]) { f.supply(name, 404); await turn(); }
       assert.equal(f.status().incoming, 6);
