@@ -28,6 +28,14 @@ Each picture is a whole-cell crop of the finished ASCII grid. The [gallery check
 |:---:|:---:|
 | <a href="gallery/rink.webp"><img src="gallery/rink.webp" alt="Skaters move across a lit winter rink beside the blue hotel tower" width="100%"></a> | <a href="gallery/fremont.webp"><img src="gallery/fremont.webp" alt="Light patterns move down the Fremont Street canopy between downtown hotels" width="100%"></a> |
 
+## A year at Spanish Trail
+
+<a href="gallery/spanish-trail-year.gif"><img src="gallery/spanish-trail-year.webp" alt="January fairways beside the Spanish Trail ponds and homes" width="640"></a>
+
+[Play the full year](gallery/spanish-trail-year.gif) · [Seasonal measurements](GROWING.md) · [District survey](NEVADAROOFS.md)
+
+A January view from the same stationary camera. The animation samples three days at a time. Contains modified Copernicus Sentinel data 2023–2026.
+
 ## Crossing the valley
 
 | Harry Reid International Airport | I-15 |

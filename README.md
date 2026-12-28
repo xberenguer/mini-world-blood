@@ -24,6 +24,18 @@ The [browser view](docs/BROWSER.md) runs the same Blood scene at Las Vegas time.
 
 The fountain banks sweep across the lake in groups. [Sphere playback](docs/SPHERE.md) uses reviewed motion recordings at their source frame rates. The public gallery leaves its glass unlit. See the [Paris tower, hotel and Strip lighting notes](docs/STRIP-LIGHTS.md). The clips here cut between different times and seasons. The two Rio towers share a lighting sequence, while the High Roller follows its own opening hours.
 
+## A year at Spanish Trail
+
+<p align="center">
+  <a href="docs/gallery/spanish-trail-year.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/spanish-trail-year.webp"><img src="docs/gallery/spanish-trail-year.gif" alt="Tan winter fairways turn green in spring and fade again in fall around the ponds and houses at Spanish Trail" width="640"></picture></a>
+</p>
+
+Watch the fairways green up in spring. The small putting greens hold their color through more of the winter. Each frame advances three days, starting on January 1.
+
+[Visit Spanish Trail in January](https://xberenguer.github.io/mini-world-blood/#view=1768507200000,-2880,3984) · [Compare July](https://xberenguer.github.io/mini-world-blood/#view=1784145600000,-2880,3984) · [How the seasons work](docs/GROWING.md)
+
+<sub>Public survey · © OpenStreetMap contributors · Microsoft building footprints (ODbL) · Contains modified Copernicus Sentinel data 2023–2026.</sub>
+
 ## New Year’s Eve
 
 | Fontainebleau | Fremont Street |
