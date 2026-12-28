@@ -19,4 +19,4 @@ Map and sign tags © [OpenStreetMap contributors](https://www.openstreetmap.org/
 
 ## Playback and checks
 
-[The renderer](../src/marqueeview.blood) draws the registered panels in the normal map pass. The four colored test cards are isolated to the unregistered synthetic comparison. Check both odd and even offsets at (1540,1120), including the edge behind the stadium roof. The two photo-based faces remain steady as the view moves.
+[The renderer](../src/marqueeview.blood) draws the registered panels in the normal map pass. Both timestamped and zero-timestamp views use the same two steady fields. Only the comparison layout draws the two lower housings and their poles, with neutral glass. The surveyed view leaves those sites on the base map. Neither path selects cards by time. Check both odd and even offsets at (1540,1120), including the edge behind the stadium roof. The two tall faces should retain the same color at a given daylight level through a hold, rewind or release.

@@ -6,7 +6,9 @@ The 90 ft pylon on Las Vegas Boulevard is a separate structure.
 
 ## Evidence
 
-The [April 2025 Street View panorama](https://www.google.com/maps/@?api=1&map_action=pano&pano=EZPUEfgIgNe48QACBv9Fpw&heading=41.75&pitch=21.4) shows one tall display from the red header to the sill above the arch. The stepped frame is cream, with brown lattice inserts and a lantern on each pier. The observed Don Vito’s creative has a pale name band over a warm food image. The renderer samples those areas as colors at character scale. This is the newest capture checked for that camera, with no evidence here about the duration, other promotions or current playlist.
+The [April 2025 Street View panorama](https://www.google.com/maps/@?api=1&map_action=pano&pano=EZPUEfgIgNe48QACBv9Fpw&heading=41.75&pitch=21.4) shows one tall display from the red header to the sill above the arch. The stepped frame is cream, with brown lattice inserts and a lantern on each pier. The newest capture checked at that camera establishes the housing. The advertisement in the photograph supplies no screen artwork.
+
+The [April 2026 night approach, 2:35–3:01](https://www.youtube.com/watch?v=RrthZx_C9SU&t=155s) shows intense blue-white light, warm trim and lit pier fixtures. The center is overexposed. Neither the spot nor its timing can be read. The sign uses one bright, opaque field across all 116 front samples at night and a subdued daylight tone. The red header, warm ledges and two lanterns remain independent. The short amber falloff stays on the recessed pier panels. A blue reflection appears on the approach road in the recording, but its intensity and persistence are unknown. The model adds no road wash.
 
 - [USGS 3DEP Clark County project report](https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/metadata/NV_ClarkCounty_B22/USGS_NV_ClarkCounty_B22_Project_Report.pdf)
   and [July 2022 point survey, work unit NV_ClarkCo_2_B22](https://s3-us-west-2.amazonaws.com/usgs-lidar-public/NV_ClarkCo_2_B22/ept.json)
@@ -28,7 +30,7 @@ Projecting the southwest and southeast ends at grade gives (7410.71,
 5700.31) and (7425.65, 5689.47) in world half-samples. The front rises
 27.16 samples. The west end projects lower than the east.
 
-The single screen spans about 78% of the front width and most of the space between the two ledges. Aperture size, stone lighting and relative LED brightness are visual estimates. The image holds steady as the lighting changes. Check its continuity across the old insert line, open arch and return at (6428,4736). The sign occupies only about four columns by six rows of printable cells. A corner clip at (4858,4013) exercises both map boundaries. No source photograph or lettering is embedded in the code.
+The single screen spans about 78% of the front width and most of the space between the two ledges. Aperture size, stone lighting and relative LED brightness are visual estimates. Only daylight changes the field brightness. Check its continuity across the old insert line, open arch and return at (6428,4736). The sign occupies only about four columns by six rows of printable cells. A corner clip at (4858,4013) exercises both map boundaries. No source photograph or lettering is embedded in the code.
 
 ## Arch and lanterns
 
