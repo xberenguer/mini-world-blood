@@ -32,7 +32,7 @@ The release suites passed 678 tests on Apple silicon, 674 on ARM64 Linux and 654
 
 [Reported rotorcraft](docs/AIRPORT.md#helicopters) use a short cabin, tail boom, rotor disc and compact shadow. A slow hover stays visible with fresh reports. The New Year update also includes the Plaza and four more Strip launches.
 
-[Twenty-two helicopter profiles](docs/ROTORCRAFT.md) now use representative dimensions, tail and landing gear with two to six blades at rest. The S-64 has a separate cockpit pod, high beam and fixed outriggers. Only reports select these appearances. On Apple silicon 904 release checks passed, with two Linux-only checks skipped. All 2,640 cached ASCII views matched fresh redraws across the 22 profiles. Check shadow placement against surveyed ground elevations when those become available.
+[Twenty-two helicopter profiles](docs/ROTORCRAFT.md) now use representative dimensions, tail and landing gear with two to six blades at rest. The S-64 has a separate cockpit pod, high beam and fixed outriggers. The Cavalon gyroplane has a rear propeller, fixed tricycle gear and a two-blade rotor. Only reports select these appearances. On Apple silicon 905 release checks passed, with two Linux-only checks skipped. All 2,760 cached ASCII views matched fresh redraws across the 23 profiles. Check shadow placement against surveyed ground elevations when those become available.
 
 ### Gateway shadows and evening lights
 
