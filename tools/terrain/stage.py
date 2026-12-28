@@ -1,4 +1,4 @@
-"""Stage the six reviewed numeric layers for a new site or native map directory.
+"""Stage six regional layers and optionally require both c-edition supplements.
 
 Run outside the installation. The site only offers the new stops once every
 compressed file and its decoded bytes have been checked in private staging.
@@ -6,11 +6,20 @@ compressed file and its decoded bytes have been checked in private staging.
 import argparse
 import gzip
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
 
-from export import SURVEY, copy_checked
+from export import SUPPLEMENTS, SURVEY, asset, copy_checked
+
+SUPPLEMENT_VERSION = "20261228c"
+# Pin each optional transport independently from the uncompressed survey.
+# Missing pins make only an explicit request for edition c fail.
+SUPPLEMENT_ARCHIVES = {
+    "mountain-traffic.bin": (4803734, "4b500e4ce24d7342ec8724668261c0f60019659f044c06979fe80931c2e6a177"),
+    "mountain-lamps.bin": (30136, "6428a3829389358e7f6c875aa019cb069653665f4efbbfa3201b505d4d939ae4"),
+}
 
 VERSION = "20261228b"
 TAG = "vegas-region-20261228"
@@ -48,7 +57,16 @@ def regular(path):
     return path
 
 
-def site_inputs(folder):
+def site_inputs(folder, *, supplements=False):
+    if supplements:
+        # The b viewer disables travel on an unknown edition. A cache key
+        # cannot upgrade stale files. web/build.sh copies these verbatim.
+        source = Path(__file__).resolve().parents[2] / "web"
+        for name in ("view.js", "worker.js"):
+            expected = regular(source / name).read_bytes()
+            with regular(folder / name).open("rb") as current:
+                if not expected or current.read(len(expected) + 1) != expected:
+                    raise ValueError(f"Rebuild this site with the matching {name} before staging supplements")
     inputs = []
     for name in ("north", "south", "west", "sun", "valley", "summerlin", "strip"):
         info = regular(folder / (name + ".bin.gz")).stat()
@@ -61,7 +79,33 @@ def site_inputs(folder):
     return inputs, doc.replace(start, start + f' data-region="{VERSION}"').replace(credit, CREDITS)
 
 
-def stage(mode, folder, source=None):
+def supplement_pins():
+    for name, raw_size, _ in SUPPLEMENTS:
+        pin = SUPPLEMENT_ARCHIVES.get(name)
+        if not (isinstance(pin, tuple) and len(pin) == 2 and type(pin[0]) is int
+                and 0 < pin[0] <= raw_size+65536 and isinstance(pin[1], str)
+                and re.fullmatch("[0-9a-f]{64}", pin[1])):
+            raise ValueError(f"Missing approved compressed pin for {name}")
+    return {name: SUPPLEMENT_ARCHIVES[name] for name, _, _ in SUPPLEMENTS}
+
+
+def supplement_page(doc, wire_size):
+    marker = f'data-region="{VERSION}"'
+    size = "<strong>436 MB</strong>"
+    script = 'src="./view.js"'
+    if any(doc.count(x) != 1 for x in (marker, size, script)):
+        raise ValueError("Review the regional edition and consent text")
+    mb = (wire_size + 999999) // 1000000
+    return (doc.replace(marker, f'data-region="{SUPPLEMENT_VERSION}"')
+            .replace(script, f'src="./view.js?v={SUPPLEMENT_VERSION}"')
+            .replace(size, f"<strong>{mb} MB</strong>")
+            .replace("Regional elevation from USGS 3DEP.",
+                     "Modeled traffic uses OpenStreetMap roads and 2025 NDOT and FHWA counts. "
+                     "Modeled lighting uses City of Las Vegas TEFO streetlight positions.<br>"
+                     "Regional elevation from USGS 3DEP."))
+
+
+def stage(mode, folder, source=None, *, supplements=False):
     if mode not in ("site", "native") or not folder.is_dir() or folder.is_symlink():
         raise ValueError("Choose an existing non-linked directory")
     checkout = Path(__file__).resolve().parents[2]
@@ -70,22 +114,31 @@ def stage(mode, folder, source=None):
     if source is not None and (not source.is_dir() or source.is_symlink()):
         raise ValueError("Expected a directory of verified archives")
     site = mode == "site"
-    snapshot = site_inputs(folder) if site else None
-    names = [name + (".gz" if site else "") for name, _, _ in SURVEY]
+    snapshot = site_inputs(folder, supplements=supplements) if site else None
+    entries = list(SURVEY)
+    pins = dict(ARCHIVES)
+    page = snapshot[1] if site else None
+    if supplements:
+        entries.extend(SUPPLEMENTS)
+        pins.update(supplement_pins())
+        if site:
+            page = supplement_page(page, sum(pins[name][0] for name, _, _ in entries))
+    names = [asset(name, digest) + ".gz" if site else name for name, _, digest in entries]
     for name in names:
         if os.path.lexists(folder / name):
             raise ValueError(f"Will not overwrite {name}")
     with tempfile.TemporaryDirectory(dir=folder, prefix=".regional-") as tmp:
         scratch = Path(tmp)
-        for name, raw_size, digest in SURVEY:
-            size, pin = ARCHIVES[name]
-            packed = scratch / (name + ".gz")
+        for name, raw_size, digest in entries:
+            size, pin = pins[name]
+            public = asset(name, digest)
+            packed = scratch / (public + ".gz")
             if source is not None:
                 src = regular(source / packed.name)
                 with src.open("rb") as stream, packed.open("xb") as out:
                     copy_checked(stream, size, pin, out)
             else:
-                download(name, packed, size)
+                download(public, packed, size)
                 with regular(packed).open("rb") as stream:
                     copy_checked(stream, size, pin)
             with gzip.open(packed, "rb") as decoded:
@@ -97,7 +150,7 @@ def stage(mode, folder, source=None):
                     packed.unlink()
             print(f"Verified {name} ({raw_size:,} bytes)", flush=True)
         if site:
-            (scratch / "index.html").write_text(snapshot[1])
+            (scratch / "index.html").write_text(page)
         # Exclusive links keep the previous city usable on errors and races.
         # Replace the entry point last, after the complete set is present.
         created = []
@@ -106,7 +159,7 @@ def stage(mode, folder, source=None):
                 os.link(scratch / name, folder / name)
                 created.append(name)
             if site:
-                if site_inputs(folder) != snapshot:
+                if site_inputs(folder, supplements=supplements) != snapshot:
                     raise ValueError("The city changed while staging the regional map")
                 os.replace(scratch / "index.html", folder / "index.html")
         except (OSError, ValueError):
@@ -124,9 +177,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("site", "native"))
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--source", type=Path, help="offline directory with the six release archives")
+    parser.add_argument("--source", type=Path, help="offline directory with all requested release archives")
+    parser.add_argument("--supplements", action="store_true",
+                        help="require both pinned 20261228c files in addition to the six layers")
     args = parser.parse_args()
     try:
-        stage(args.mode, args.directory, args.source)
+        stage(args.mode, args.directory, args.source, supplements=args.supplements)
     except (OSError, EOFError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")

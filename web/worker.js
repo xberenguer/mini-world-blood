@@ -22,6 +22,13 @@ let bepisFetch;
 
 // Level 6 is opt-in. Blood owns validation, staging and the final atlas.
 // Keep this separate from ordinary automatic travel through level 5.
+// Keep the base offer and travel level 6 compatible with six-file sites.
+// A c page and matching bridge can request two independent supplements.
+const rimFiles = [
+  ['mountain-traffic-bad85f46c30b1cdb1744694df1aff9b9a09f38477a6394017e10e279f3c9c004', 10646156, 26],
+  ['mountain-lamps-19cbe4cf43e3401464c3e74d974788fd2943f73dfecbba51c102d974b6d00b88', 31704, 31],
+];
+let offerRim = false, supportsRim = false, rimProbes = 0, rimEOF = 0;
 const lots = ['lots', 8482508, 24];
 const regionFiles = [
   ['season', 4149144, 16], ['mountain-roads', 2149888, 17],
@@ -189,6 +196,7 @@ async function prepareLayer() {
 // The last file may have finished while a presentation is still queued.
 function cancelRegion() {
   wantRegion = false;
+  rimEOF = 0;
   if (!regionJob && incoming !== 6) return;
   if (incoming === 6) incoming = 0;
   if (regionJob) {
@@ -202,10 +210,11 @@ function cancelRegion() {
 
 async function readRegionFile(job, [name, size, part]) {
   const signal = job.controller.signal;
+  const stale = () => job !== regionJob || signal.aborted;
   const response = await fetch('./' + name + '.bin.gz', {
     signal, mode: 'same-origin', credentials: 'omit', redirect: 'error'
   });
-  if (job !== regionJob || response.status !== 200 || !response.body) throw new Error('Missing region');
+  if (stale() || response.status !== 200 || !response.body) throw new Error('Missing region');
   let stream = response.body;
   if (!response.headers.get('Content-Encoding')?.includes('gzip')) {
     stream = stream.pipeThrough(new DecompressionStream('gzip'));
@@ -215,7 +224,7 @@ async function readRegionFile(job, [name, size, part]) {
   try {
     for (;;) {
       const { value, done } = await reader.read();
-      if (job !== regionJob) return;
+      if (stale()) return;
       if (done) {
         ended = true;
         if (used !== size) throw new Error('Incomplete region');
@@ -232,7 +241,7 @@ async function readRegionFile(job, [name, size, part]) {
         job.loaded += chunk.length;
         if (used === size || job.loaded - job.reported >= MiB) {
           job.reported = job.loaded;
-          postMessage({ type: 'progress', layer: 6, loaded: job.loaded, total: regionTotal });
+          postMessage({ type: 'progress', layer: 6, loaded: job.loaded, total: job.total });
         }
         const now = performance.now();
         // Keep the draw timer and queued cancellation responsive even if
@@ -240,7 +249,7 @@ async function readRegionFile(job, [name, size, part]) {
         job.last = now;
         if (now >= job.yieldAfter) {
           await new Promise(resolve => setTimeout(resolve, 0));
-          if (job !== regionJob) return;
+          if (stale()) return;
           job.yieldAfter = performance.now() + 8;
         }
       }
@@ -251,8 +260,45 @@ async function readRegionFile(job, [name, size, part]) {
   }
 }
 
+// A hung or rejected supplement cannot invalidate the six reviewed layers.
+// A late read holds the old signal even after we start the next file.
+async function readSupplement(job, file) {
+  const controller = job.controller = new AbortController();
+  let timeout;
+  try {
+    const deadline = new Promise(resolve => {
+      controller.signal.addEventListener('abort', () => resolve(false), { once: true });
+      // Count a stall, not a slow connection. One timer per file is
+      // sufficient. Progress earns another interval within two minutes.
+      const started = performance.now();
+      let previous = job.loaded;
+      function stalled() {
+        if (controller.signal.aborted) return;
+        if (job.loaded === previous || performance.now() - started >= 120000) {
+          controller.abort();
+          return;
+        }
+        previous = job.loaded;
+        timeout = setTimeout(stalled, 15000);
+      }
+      timeout = setTimeout(stalled, 15000);
+    });
+    return await Promise.race([
+      readRegionFile(job, file).then(() => job === regionJob && !controller.signal.aborted),
+      deadline,
+    ]);
+  } catch {
+    controller.abort();
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function loadRegion() {
   const job = regionJob = { controller: new AbortController(), loaded: 0, reported: 0, reserved: false };
+  rimEOF = 0;
+  job.total = regionTotal;
   function expire() {
     if (job !== regionJob) return;
     const left = job.last + 90000 - performance.now();
@@ -270,12 +316,33 @@ async function loadRegion() {
     if (pages > 0) memory.grow(pages);
     if (memory.buffer.byteLength < 1408 * MiB) throw new Error('Insufficient memory');
     job.reserved = true;
+    let extras = false;
+    if (supportsRim) {
+      // Both byte vectors plus the optional outgoing clock crop fit 16 MiB.
+      try {
+        const extra = (1424 * MiB - memory.buffer.byteLength) / 65536;
+        if (extra > 0) memory.grow(extra);
+        extras = memory.buffer.byteLength >= 1424 * MiB;
+      } catch { /* Keep the six-file reservation. */ }
+      if (extras) job.total += rimFiles[0][1] + rimFiles[1][1];
+    }
     job.last = job.yieldAfter = performance.now();
     expire();
-    postMessage({ type: 'progress', layer: 6, loaded: 0, total: regionTotal });
+    postMessage({ type: 'progress', layer: 6, loaded: 0, total: job.total });
     for (const file of regionFiles) {
       await readRegionFile(job, file);
       if (job !== regionJob) return;
+    }
+    clearTimeout(job.timeout);
+    if (extras) {
+      let accepted = 0;
+      for (let i = 0; i < rimFiles.length; i++) {
+        const ok = await readSupplement(job, rimFiles[i]);
+        if (job !== regionJob || failed) return;
+        if (ok) accepted |= 1 << i;
+      }
+      // The last chunk alone cannot prove that gzip and HTTP both ended.
+      rimEOF = accepted;
     }
     incoming = 6;
     wantRegion = false;
@@ -377,7 +444,23 @@ const env = {
       supportsRegion = offeredLots;
       return +supportsRegion;
     }
-    if (length === 0 && ((transferring >= 16 && transferring <= 20) || transferring === 24)) {
+    if (length === 0 && (part === 27 || part === 30)) {
+      if (!supportsRegion || !offerRim) return 0;
+      const i = part === 27 ? 0 : 1;
+      rimProbes |= 1 << i;
+      return rimFiles[i][1];
+    }
+    if (part === 29 && length === 0) {
+      supportsRim = supportsRegion && offerRim && rimProbes === 3;
+      return +supportsRim;
+    }
+    if (part === 28 && length === 0) {
+      const checked = supportsRim ? rimEOF : 0;
+      rimEOF = 0;
+      return checked;
+    }
+    if (length === 0 && ((transferring >= 16 && transferring <= 20) ||
+        transferring === 24 || transferring === 26 || transferring === 31)) {
       if (part === 23) return regionJob?.reserved ? 1 : 0;
       if (part === 21 || part === 22) {
         regionAck = part;
@@ -583,7 +666,7 @@ async function loadEdition(illustrated, signal) {
 
 async function start(canvas, edition, illustrated) {
   screen = canvas?.getContext('2d', { alpha: false });
-  const loadCode = fetch('./vegas.wasm').then(async response => {
+  const loadCode = fetch(offerRim ? './vegas.wasm?v=20261228c' : './vegas.wasm').then(async response => {
     if (!response.ok) throw new Error('Unable to load Blood.');
     return WebAssembly.instantiate(await response.arrayBuffer(), { env });
   });
@@ -622,6 +705,7 @@ self.onmessage = ({ data }) => {
   switch (data.type) {
     case 'start':
       offerRegion = data.region === '20261228b';
+      offerRim = offerRegion && data.supplements === '20261228c';
       replay = data.view;
       hidden = data.hidden;
       start(data.canvas, data.edition, data.illustrated).catch(stop);

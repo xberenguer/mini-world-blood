@@ -76,10 +76,10 @@ To skip the source bake, download the [December 2026 map layers](https://github.
 
 ```sh
 mkdir ../valley-layers
-python3 -B tools/terrain/stage.py native ../valley-layers
+python3 -B tools/terrain/stage.py native ../valley-layers --supplements
 ```
 
-For an offline install, add `--source /path/to/archives` with the five base archives plus `lots.bin.gz`. Place the verified contents in a separate prepared city directory. The browser uses the same decoded bytes in [an optional download](BROWSER.md#mountains-and-lake-mead).
+The [traffic and streetlight layers](REGIONALTRAFFIC.md) add 4,833,870 compressed bytes. For an offline install, add `--source /path/to/archives` with the five base archives, `lots.bin.gz` and both hash-named supplements. Omit `--supplements` for the six original layers. Place the verified contents in a separate prepared city directory. The browser uses the same decoded bytes in [an optional download](BROWSER.md#mountains-and-lake-mead).
 
 ## Exploring the full rectangle
 
@@ -112,8 +112,8 @@ color of open ground, density of houses or local road detail. Check
 A missing or corrupt main terrain, seasonal grid or road table keeps
 travel within the ordinary city. Without the extra streets or neighborhoods
 the valid terrain still runs at reduced detail. Keep incomplete downloads
-out of active installations. Without `lots.bin` the five base layers still work. The six files occupy about 734.6 MiB
-uncompressed. The earlier five-file app peaked around 1.5 GiB in one cold proof.
+out of active installations. Without `lots.bin` the five base layers still work. The six original files occupy about 734.6 MiB
+uncompressed. With the two optional files the total is 744.8 MiB. The earlier five-file app peaked around 1.5 GiB in one cold proof.
 This measurement includes the rest of the city and is machine-dependent.
 
 ## Native verification and handoff

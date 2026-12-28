@@ -114,7 +114,7 @@ The [Blood renderer](../src/valleylots.blood) reads neighboring sections for ove
 
 ## Install or reproduce
 
-Use the [six-layer installer](VALLEYWORK.md#download-prepared-data) with a new directory. The [outer building layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-lots-20261228) adds 5,516,645 compressed bytes. If you already have all five original regional files, put copies in a fresh directory and add the verified, decoded `lots.bin` there. The original five files have the same hashes.
+Use the [regional installer](VALLEYWORK.md#download-prepared-data) with a new directory. The [outer building layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-lots-20261228) adds 5,516,645 compressed bytes. If you already have all five original regional files, put copies in a fresh directory and add the verified, decoded `lots.bin` there. The original five files have the same hashes.
 
 To rebuild only the supplemental data, use the five registered files plus [Microsoft’s Nevada archive](https://minedbuildings.z5.web.core.windows.net/legacy/usbuildings-v2/Nevada.geojson.zip). Extract `Nevada.geojson` outside the checkout. Its SHA-256 is `0d99e0dd66a799d615689447e3f5014bff2f349cce0bf51fd105a1e69c39492b`. Python with NumPy and Shapely prepares numerical inputs. The simulation and the drawing run in Blood.
 

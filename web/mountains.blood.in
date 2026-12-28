@@ -7,7 +7,16 @@ namespace projector
 // the batch. Probe 23 checks that the worker reserved linear memory.
 // Only the worker sees HTTP EOF. It requests publication on a normal
 // frame after all six exact lengths, checksums and EOFs have passed.
+// Supplemental data is never moved on an ACK. Keep the two streams
+// independent until the normal level-6 frame reports each complete EOF.
+struct WebRimFile {
+    raw:Vec<u8>=Vec.filled(0,0u8)
+    ready:bool=false
+}
+
 struct WebRidges {
+    traffic:WebRimFile=WebRimFile{}
+    lamps:WebRimFile=WebRimFile{}
     part:i32=16,crc:u32=0
     raw:Vec<u8>=Vec.filled(0,0u8)
     atlas:RidgeAtlas=ridge_empty()
@@ -71,6 +80,63 @@ fn web_ridge_input(mut s:WebRidges,part:i32)->WebRead needs {Browser} {
     s.raw.resize_u8(start+count.to_u64(),0)
     if Browser.data(part,mut s.raw[start..])!=1 {return .Rejected}
     web_ridge_advance(mut s,start)
+}
+
+fn web_rim_size(part:i32)->u64 {
+    match part {26=>RIM_SIZE,31=>RIM_POLES,_=>0}
+}
+
+fn web_rim_accept(part:i32,start:u64,n:i32)->bool {
+    let size=web_rim_size(part)
+    start<size && n>0 && n<=1048576 && n.to_u64()<=size-start
+}
+
+fn web_rim_input(mut f:WebRimFile,part:i32)->WebRead needs {Browser} {
+    let signal=[0u8]
+    let start=f.raw.len()
+    let count=Browser.data(part,mut signal[..0])
+    if f.ready || !web_rim_accept(part,start,count) {return .Rejected}
+    let size=web_rim_size(part)
+    if start==0 {f.raw=Vec.with_capacity<u8>(size)}
+    f.raw.resize_u8(start+count.to_u64(),0)
+    if Browser.data(part,mut f.raw[start..])!=1 {return .Rejected}
+    if f.raw.len()<size {return .More}
+    f.ready=if part==26 {rim_checked(f.raw)} else {rim_poles_checked(f.raw)}
+    if f.ready {return .Checked}
+    .Rejected
+}
+
+fn web_rim_commit(mut s:WebRidges,eof:i32) {
+    if s.part==25 && s.raw.len()==0 && eof>=0 && eof<=3 {
+        if (eof&1)!=0 && s.traffic.ready && s.traffic.raw.len()==RIM_SIZE {
+            s.atlas.traffic=move s.traffic.raw
+        }
+        if (eof&2)!=0 && s.lamps.ready && s.lamps.raw.len()==RIM_POLES {
+            s.atlas.poles=move s.lamps.raw
+        }
+    }
+    s.traffic=WebRimFile{}
+    s.lamps=WebRimFile{}
+}
+
+test "Supplemental files cannot replace the six surveys or bypass the EOF check" {
+    for part in [26i32,31] {
+        let size=web_rim_size(part)
+        assert web_rim_accept(part,size-1,1) && !web_rim_accept(part,size-1,2)
+        assert !web_rim_accept(part,0,0) && !web_rim_accept(part,0,1048577)
+        assert !web_rim_accept(part,size,1) && !web_rim_accept(part,0xffffffffffffffff,1)
+    }
+    assert !web_rim_accept(24,0,1) && !web_rim_accept(30,0,1)
+    assert RIM_SIZE+RIM_POLES+4*CROP_SIZE<=16*1048576
+    for mask in [-1i32,0,1,2,3,4] {
+        let s=WebRidges{part:25}
+        s.lamps.raw=Vec.filled(RIM_POLES,0u8)
+        assert !rim_poles_checked(s.lamps.raw)
+        s.traffic.raw=Vec.filled(9,0u8)
+        web_rim_commit(mut s,mask)
+        assert s.part==25 && s.atlas.poles.len()==0 && s.atlas.traffic.len()==0
+        assert s.lamps.raw.len()==0 && s.traffic.raw.len()==0
+    }
 }
 
 fn web_ridge_publish(mut city:WindowCity,move s:WebRidges)->bool {

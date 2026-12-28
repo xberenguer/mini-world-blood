@@ -1,4 +1,4 @@
-"""Export only the six registered public numeric layers for the regional viewer.
+"""Export the six regional layers or the separately pinned optional pair.
 
 Inputs remain outside the checkout. No general-purpose directory archiving.
 The raw hashes identify the data independently of the gzip implementation.
@@ -9,6 +9,19 @@ import hashlib
 import os
 from pathlib import Path
 import tempfile
+
+
+# Raw local names match ridge_load. Public names are bound to decoded content.
+SUPPLEMENTS = (
+    ("mountain-traffic.bin", 10646156, "bad85f46c30b1cdb1744694df1aff9b9a09f38477a6394017e10e279f3c9c004"),
+    ("mountain-lamps.bin", 31704, "19cbe4cf43e3401464c3e74d974788fd2943f73dfecbba51c102d974b6d00b88"),
+)
+
+
+def asset(name, digest):
+    if name in ("mountain-traffic.bin", "mountain-lamps.bin"):
+        return f"{name[:-4]}-{digest}.bin"
+    return name
 
 
 SURVEY = (
@@ -35,9 +48,9 @@ def copy_checked(src, size, expected, out=None):
         raise ValueError("Wrong regional edition or incomplete data")
 
 
-def validate(folder):
-    for name, size, pin in SURVEY:
-        path = folder / (name + ".gz")
+def validate(folder, entries=SURVEY):
+    for name, size, pin in entries:
+        path = folder / (asset(name, pin) + ".gz")
         if path.is_symlink() or not path.is_file() or path.stat().st_size > size + 65536:
             raise ValueError(f"Missing, linked or oversize {path.name}")
         with gzip.open(path, "rb") as raw:
@@ -45,26 +58,32 @@ def validate(folder):
         print(f"Verified {name} {size} {pin}", flush=True)
 
 
-def export(folder, destination):
+def export(folder, destination, entries=SURVEY):
     checkout = Path(__file__).resolve().parents[2]
     if destination.exists() or destination.is_symlink() or destination.resolve().is_relative_to(checkout):
         raise ValueError("Choose a new destination outside Git")
-    for name, size, pin in SURVEY:
+    for name, size, pin in entries:
         path = folder / name
         if path.is_symlink() or not path.is_file() or path.stat().st_size != size:
             raise ValueError(f"Missing, linked or wrong size {name}")
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         out = Path(temp)
-        for name, size, pin in SURVEY:
-            target = out / (name + ".gz")
+        for name, size, pin in entries:
+            target = out / (asset(name, pin) + ".gz")
             with (folder / name).open("rb") as src, target.open("xb") as dest:
                 with gzip.GzipFile(fileobj=dest, filename="", mode="wb", compresslevel=6, mtime=0) as gz:
                     copy_checked(src, size, pin, gz)
-            print(f"Packed {target.name} {target.stat().st_size}", flush=True)
-        validate(out)
+            if target.name != name + ".gz":
+                wire = hashlib.sha256()
+                with target.open("rb") as stream:
+                    while chunk := stream.read(1048576):
+                        wire.update(chunk)
+                print(f"Packed {target.name} {target.stat().st_size} {wire.hexdigest()}", flush=True)
+        validate(out, entries)
         destination.mkdir(mode=0o700)
-        for name, _, _ in SURVEY:
-            os.link(out / (name + ".gz"), destination / (name + ".gz"))
+        for name, _, digest in entries:
+            archive = asset(name, digest) + ".gz"
+            os.link(out / archive, destination / archive)
 
 
 if __name__ == "__main__":
@@ -74,11 +93,14 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--to", type=Path)
     mode.add_argument("--check", action="store_true")
+    parser.add_argument("--supplements-only", action="store_true",
+                        help="export/check the two optional 20261228c assets separately")
     args = parser.parse_args()
+    entries = SUPPLEMENTS if args.supplements_only else SURVEY
     try:
         if args.check:
-            validate(args.directory)
+            validate(args.directory, entries)
         else:
-            export(args.directory, args.to)
+            export(args.directory, args.to, entries)
     except (OSError, EOFError, ValueError) as error:
         parser.exit(1, f"{error}\n")

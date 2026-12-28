@@ -14,6 +14,10 @@ on:
         description: Include the verified El Camino and Spanish Trail district survey
         type: boolean
         default: false
+      regional_supplements:
+        description: Require the two pinned 20261228c regional assets (illustrated district only)
+        type: boolean
+        default: false
       published_district:
         description: Reuse the seven verified public district files instead of rebuilding from source
         type: boolean
@@ -80,6 +84,15 @@ jobs:
         with:
           ref: ${{ inputs.revision }}
           persist-credentials: false
+      - name: Verify optional regional handoff prerequisites
+        if: inputs.regional_supplements
+        env:
+          ENABLED: ${{ inputs.illustrated && inputs.district }}
+        run: |
+          set -euo pipefail
+          test "$ENABLED" = true
+          test -s tools/terrain/test_supplements.py
+          (cd tools/terrain && python3 -BS -c 'import stage; stage.supplement_pins()')
       - name: Install the pinned compiler and Wasm tools
         working-directory: ${{ runner.temp }}
         run: |
@@ -176,17 +189,28 @@ jobs:
           sha256sum *
       - name: Stage the optional valley downloads for the illustrated city
         if: inputs.illustrated && inputs.district && hashFiles('tools/terrain/stage.py') != ''
+        env:
+          REQUIRE_EXTRAS: ${{ inputs.regional_supplements }}
         run: |
           set -euo pipefail
           python3 -B tools/terrain/test_stage.py
-          python3 -B tools/terrain/stage.py site "$RUNNER_TEMP/site"
-          grep -Fq 'data-region="20261228b"' "$RUNNER_TEMP/site/index.html"
+          if test -s tools/terrain/test_supplements.py; then
+            python3 -BS tools/terrain/test_supplements.py
+          fi
+          if [[ "$REQUIRE_EXTRAS" == true ]]; then
+            python3 -B tools/terrain/stage.py site "$RUNNER_TEMP/site" --supplements
+            grep -Fq 'data-region="20261228c"' "$RUNNER_TEMP/site/index.html"
+            python3 -B tools/terrain/export.py "$RUNNER_TEMP/site" --supplements-only --check
+          else
+            python3 -B tools/terrain/stage.py site "$RUNNER_TEMP/site"
+            grep -Fq 'data-region="20261228b"' "$RUNNER_TEMP/site/index.html"
+          fi
       - name: Verify the Pages gallery before adding it to the release
         if: hashFiles('tools/site-shots.txt') != ''
         run: |
           set -euo pipefail
           tools/gallery.sh site "$RUNNER_TEMP/site" "$RUNNER_TEMP/gallery"
-          if [[ -s tools/regional-shots.txt ]] && grep -Fq 'data-region="20261228b"' "$RUNNER_TEMP/site/index.html"; then
+          if [[ -s tools/regional-shots.txt ]] && grep -Eq 'data-region="20261228[bc]"' "$RUNNER_TEMP/site/index.html"; then
             python3 -B tools/guide_check.py --coverage --gallery "$RUNNER_TEMP/gallery"
           fi
           mv "$RUNNER_TEMP/gallery" "$RUNNER_TEMP/site/gallery"

@@ -4,8 +4,8 @@ const city = byId('city'), status = byId('status'), clock = byId('clock');
 const place = byId('place'), help = byId('help'), art = byId('art');
 const loading = byId('loading'), error = byId('error');
 const dialog = byId('region'), stopRegion = byId('region-stop'), edgeButton = byId('region-edge');
-const regionVersion = '20261228b';
-const region = document.documentElement.dataset.region === regionVersion && typeof dialog?.showModal === 'function';
+const regionVersion = document.documentElement.dataset.region;
+const region = ['20261228b','20261228c'].includes(regionVersion) && typeof dialog?.showModal === 'function';
 const destinations = [
   [13, 'City tour', 3], [10, 'Central Strip', 1], [11, 'South Strip', 1],
   [14, 'The STRAT', 2], [22, 'Fontainebleau', 2], [15, 'Fremont Street', 2],
@@ -56,7 +56,7 @@ let requested = 1, layer = 0, waiting = 0, frames = 0, pointer, deferred, fallba
 let maxLayer = 4;
 const edition = document.documentElement.dataset.edition;
 const illustrated = new URL(location.href).searchParams.get('map') !== 'survey';
-const worker = new Worker(new URL('./worker.js', import.meta.url));
+const worker = new Worker(new URL(regionVersion === '20261228c' ? './worker.js?v=20261228c' : './worker.js', import.meta.url));
 const tell = data => worker.postMessage(data);
 const weather = byId('weather'), weatherTip = byId('weather-tip');
 const weatherOff = weatherTip.textContent;
@@ -357,7 +357,8 @@ worker.onmessage = ({ data }) => {
 };
 worker.onerror = () => notice('The city worker stopped. Reload in a current browser to retry.', true);
 const canvas = city.transferControlToOffscreen?.();
-worker.postMessage({ type: 'start', canvas, edition, illustrated, region: region && regionVersion,
+worker.postMessage({ type: 'start', canvas, edition, illustrated, region: region && '20261228b',
+  supplements: region && regionVersion === '20261228c' ? regionVersion : undefined,
   hidden: document.hidden, view: entry }, canvas ? [canvas] : []);
 
 function cancelPointer() {
