@@ -148,3 +148,7 @@ Local macOS results with Blood 0.0.22 and the December 26 survey follow.
 
 Next steps include verifying later showroom listings, checking subsequent
 pool reopening notices and extending the bus route along the boulevard.
+
+## New Year's Eve 2026
+
+The [published resort schedule](https://southpointcasino.com/nye) lists doors at 8 PM in the Grand Ballroom, 9 PM in the Exhibit Hall and 9:30 PM in the Showroom. The final sets end at 12:30 AM, 1 AM and 12:15 AM respectively on January 1. The model applies bounded entrance and departure weights to existing visitor routes, including the calendar change. The number and precise timing of walkers, drivers and passengers are estimates.
