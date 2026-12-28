@@ -53,3 +53,13 @@ The browser and native renderer agreed on all 195,952,640 output pixels across 4
 The public map reached the outer valley and accepted a clock step in seven additional browser runs. Those runs covered an absent, truncated, corrupt or stalled shadow file and a valid file with an outdated checksum for each of the three map layers. Browser checks also covered both pan directions, an explicit tour and manual stop, dragging, time holds, the Las Vegas clock, reload and phone layouts.
 
 Future checks should compare the public map on either side of the centre crop at the same instant, then measure drawing costs on low-memory devices. Keep the optional original artwork, observations and local playback files out of the public release.
+
+### Panning through daylight
+
+The public centre and its margins hold 1,230,528 exposure samples. Solar rays start from fixed map coordinates, so overlapping grid cells keep the same shadows as the camera moves during a ten-second sun interval. With unchanged lighting, the browser restores samples leaving the grid and shades those entering it. A new interval, a lighting change or a map reload still invalidates stale data. The illustrated centre keeps its own lighting.
+
+To run the focused checks, copy `package.blood` and `src/*.blood` to a scratch project with the same layout. Copy `web/terrain.blood.in` there as `src/terrain.blood`. Run `blood test --release --guard -k 'Web sunlight' -k 'Public survey' -k 'Solar field'`. The overlap test compares every word of the centre and both margins, including hidden samples, with a full rebuild after horizontal, diagonal and disjoint moves.
+
+Before and after this change, all 161 full public frames matched at 102 camera positions in headless Chrome. Offline WebAssembly checks matched all 161 frames without the optional solar data and all 174 frames while loading, removing and restoring the local plates. Each comparison used identical inputs and clock values.
+
+On one Mac with headless Chrome 159, median worker time for ten noon grid moves fell from 19.1 to 14.0 ms. Across the 80 frames showing both the centre and the eastern survey in a 32-pixel-per-frame drag, the 95th percentile fell from 19.2 to 14.5 ms. Night drag medians were 11.5 and 11.4 ms with a noisier 95th percentile of 12.9 and 15.0 ms. These measurements include canvas drawing and exclude the worker timer. Next, measure the remaining shadow calculation and memory use on smaller devices.
