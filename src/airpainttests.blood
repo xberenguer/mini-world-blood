@@ -152,3 +152,100 @@ test "Air paint changes body samples only and leaves printable cells and cyan ta
     ascii_finish(mut pix,keys)
     assert ascii_frame(pix)
 }
+
+// Reuse the synthetic position, address and time from the transport
+// fixture. These checks never load a feed or name a real aircraft.
+priv fn check_reported_paint(operator:str,code:str,want:u8) {
+    let sample=test_air_packet().replace(r#""lat""#,r#""flight":"@0001 ","t":"TYPE","lat""#)
+        .replace("@",operator).replace("TYPE",code)
+    let pool=FlightPool{}
+    assert update_flights(mut pool,sample,1798361742500)
+    let p=pool.lines[0].fixes[0].point
+    assert p.paint==want
+    if want!=0 {assert p.model.quality==2 && p.model.form==.Swept}
+}
+
+test "Air paint checks each supported mainline type and rejects unlisted combinations" {
+    for code in ["B737","B738","B38M"] {check_reported_paint("SWA",code,SWA_HEART)}
+    for code in ["A319","A320","A21N","B737","B738","B739","B38M","B39M","B752","B753",
+        "B763","B764","B772","B77W","B788","B789","B78X"] {check_reported_paint("UAL",code,UAL_BLUE)}
+    for code in ["BCS1","BCS3","A319","A320","A321","A21N","A332","A333","A339","A359",
+        "B738","B739","B752","B753","B763","B764"] {check_reported_paint("DAL",code,DAL_NAVY)}
+    for code in ["A319","A320","A321","A21N","B738","B38M","B772","B77W","B788","B789"] {
+        check_reported_paint("AAL",code,AAL_SILVER)
+    }
+    for code in ["BCS3","A320","A321","A21N"] {check_reported_paint("JBU",code,JBU_BLUE)}
+    for code in ["A320","A20N","A321","A21N"] {check_reported_paint("FFT",code,FFT_GREEN)}
+    for code in ["A319","A320","B38M"] {check_reported_paint("AAY",code,AAY_SUN)}
+    let operators=["SWA","UAL","DAL","AAL","JBU","FFT","AAY"]
+    let other=["B739","A321","B38M","B739","BCS1","BCS3","B738"]
+    for i in 0u64..operators.len() {
+        check_reported_paint(operators[i],other[i],0)
+        for code in ["","ZZZZ","A388","a320","C172","AS50"] {
+            check_reported_paint(operators[i],code,0)
+        }
+        assert air_select_paint(i.to_u8()+1,0,"")==0
+    }
+    for code in ["A21N","A332","B789"] {check_reported_paint("ASA",code,0)}
+    for name in ["SKW","QXE","ENY","XXX"] {check_reported_paint(name,"B738",0)}
+    assert air_select_paint(0,AAL_CENTURY,"B738")==AAL_CENTURY
+    assert air_select_paint(0,AAL_CENTURY,"A388")==0
+}
+
+test "Air paint distinguishes unavailable metadata from incompatible or restricted opening reports" {
+    let t=1798361742500i64
+    let base=test_air_packet()
+    let raw=base.replace(r#""lat""#,r#""t":"B738","flight":"@0001 ","dbFlags":0,"lat""#).replace("@","SWA")
+    for bad in [raw.replace("B738","ZZZZ"),raw.replace("SWA","JBU"),raw.replace("SWA","XXX"),
+        raw.replace(r#""B738""#,"42"),raw.replace(r#""dbFlags":0"#,r#""dbFlags":"0""#),
+        raw.replace("Flags\":0","Flags\":1"),raw.replace("Flags\":0","Flags\":4"),
+        raw.replace("Flags\":0","Flags\":8"),raw.replace("Flags\":0","Flags\":16")] {
+        for reverse in [true,false] {
+            let a=if reverse {bad} else {raw}
+            let b=if reverse {raw} else {bad}
+            let pool=FlightPool{}
+            assert update_flights(mut pool,a,t)
+            assert update_flights(mut pool,b.replace("1742500","1747500"),t+5000)
+            let out=[Plane{};1]
+            assert flight_points(mut out,pool,t+13000)==1
+            assert out[0].paint==0 && pool.lines[0].fixes[1].point.paint==0
+        }
+    }
+    for key in ["~ffFACE","000000","FFFFFF"] {
+        let pool=FlightPool{}
+        assert update_flights(mut pool,raw.replace("ffFACE",key),t)
+        assert pool.lines[0].fixes[0].at==t-500 && pool.lines[0].fixes[0].point.paint==0
+        assert pool.sizes[0].key==0
+    }
+    let public=FlightPool{}
+    assert update_flights(mut public,base,t)
+    let second=raw.replace("1742500","1747500").replace("Flags\":0","Flags\":2")
+    assert update_flights(mut public,second,t+5000)
+    assert public.lines[0].fixes[1].point.paint==SWA_HEART
+    let missing=base.replace(r#""lat""#,r#""flight":"@0001 ","lat""#).replace("@","SWA")
+    assert update_flights(mut public,missing.replace("1742500","1842500"),t+100000)
+    let p=public.lines[0].fixes[0].point
+    assert p.model==airframe("B738","") && p.paint==0
+}
+
+test "Air paint clears delayed and fading colors on a later restriction and recovers on a fresh segment" {
+    let t=1798361742500i64
+    let raw=test_air_packet().replace(r#""lat""#,r#""t":"B738","flight":"@0001 ","dbFlags":0,"lat""#).replace("@","SWA")
+    for split in [true,false] {
+        let pool=FlightPool{}
+        assert update_flights(mut pool,raw,t)
+        assert update_flights(mut pool,raw.replace("1742500","1747500"),t+5000)
+        assert pool.lines[0].fixes[0].point.paint==SWA_HEART
+        let denied=raw.replace("Flags\":0","Flags\":8")
+        if split {assert update_flights(mut pool,denied.replace("1742500","1762500"),t+20000)}
+        else {assert update_flights(mut pool,denied.replace("1742500","1752500"),t+10000)}
+        for fix in pool.lines[0].fixes {assert fix.point.paint==0}
+        assert pool.sizes[0].key==0
+        if !split {assert update_flights(mut pool,raw.replace("1742500","1757500"),t+15000)}
+        assert update_flights(mut pool,raw.replace("1742500","1767500"),t+25000)
+        assert pool.lines[0].fixes[0].point.paint==0
+        assert update_flights(mut pool,raw.replace("1742500","1782500"),t+40000)
+        assert update_flights(mut pool,raw.replace("1742500","1787500"),t+45000)
+        assert pool.lines[0].fixes[0].point.paint==SWA_HEART
+    }
+}
