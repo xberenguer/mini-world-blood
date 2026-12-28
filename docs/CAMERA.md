@@ -34,21 +34,25 @@ Each half of the 200-pixel border points to its nearest corner. The center passe
 | Top half | ↖ Up left | ↗ Up right |
 | Bottom half | ↙ Down left | ↘ Down right |
 
-On the 2560 × 1664 canvas the right half starts at x = 1280 and the lower half starts at y = 832. Tap to move 320 pixels across and 224 vertically on the extended map. Either component can stop early at the center or an outer limit. The initial press fixes the direction, even if the pointer drifts over a dividing line. Hold for continuous travel and release to coast briefly. A tap and a hold start the same way, and both carry the current speed through release. Repeated taps add destinations without raising the speed limit. A diagonal hold slows as it reaches a map boundary and keeps sliding on the remaining axis. Drag from the border for direct placement.
+On the 2560 × 1664 canvas the right half starts at x = 1280 and the lower half starts at y = 832. Taps and holds follow the two street directions in the projected map. A tap moves 320 pixels across. The up-right and down-left pair moves 215 pixels vertically. The up-left and down-right pair moves 233 pixels vertically. Either component can stop early at the center or an outer limit. The initial press fixes the direction, even if the pointer drifts over a dividing line. Hold for continuous travel and release to coast briefly. A tap and a hold start the same way, and both carry the current speed through release. Repeated taps add destinations without raising the speed limit. A diagonal hold slows as it reaches a map boundary and keeps sliding on the remaining axis. Drag from the border for direct placement.
 
 A sustained hold accelerates to 1,280 pixels per second on the 2,560-pixel canvas. A short tap uses a gentler glide. Releases ease to a stop. The Linux camera uses the display frame clock.
 
 ## Optional top bar shading on Linux
 
-When using a transparent desktop bar, put a local `status-bar.json` in the wallpaper working directory. The following example lowers the wallpaper brightness by 30% across the top 56 pixels of the selected output. It leaves the desktop icons, controls and the rest of the city alone.
+When using a transparent desktop bar, put a local `status-bar.json` in the wallpaper working directory. The following example lowers the wallpaper brightness by 50% across the top 56 pixels of the selected output. It leaves the desktop icons, controls and the rest of the city alone.
 
 ```json
-{"output":"eDP-1","height":56,"dim":30}
+{"output":"eDP-1","height":56,"dim":50}
 ```
 
 Use your own connector name, a height from 1 to 200 and a dim percentage from 1 to 100. The setting is read once on launch. A missing or invalid file or a different output leaves the full image visible.
 
 ## Omarchy
+
+On an Apple keyboard with the Live Vegas shortcuts, **Command + F6** returns any time adjustment to live. From live, the same press shows exactly 12 elapsed hours earlier. Press again to return to the current instant. The alternate time keeps advancing. Near a daylight saving change, the local clock labels can differ by 11 or 13 hours. Live aircraft, weather and arrival updates stay out of the preview. Camera position and system time stay unchanged.
+
+The existing shortcut file uses one event with code 3 for both F6 and XF86DoNotDisturb. Keep key repeat off. Each press in an intact input sequence is applied in order. If the shortcut queue overflows, the last retained F6 restores live before subsequent inputs. SIGWINCH and the Mac menu’s Return to current time command always restore live.
 
 The optional **Super + F3** binding below uses Command as Super on an Apple keyboard running Omarchy.
 
