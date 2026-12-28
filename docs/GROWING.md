@@ -9,6 +9,11 @@ For individual crowns, visit [Ethel Pearson Park](PEARSONTREES.md).
 The trees there follow their species and the local calendar. Compare
 the changing shadows under the cottonwoods with the nearby pines.
 
+The same calendar now reaches [natural playing fields](GROWINGPITCHES.md)
+and [the illustrated Strip](GARDENS.md). The field checks distinguish
+natural grass from synthetic surfaces and protect the bases, chalk and
+clay. On the Strip an unrecognized image keeps its original colors.
+
 | Pacific time | Unix milliseconds | Camera |
 | --- | --- | --- |
 | January 15, 2026 at noon | 1768507200000 | `-2880 3984` |
