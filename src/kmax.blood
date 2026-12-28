@@ -1,0 +1,75 @@
+namespace projector
+
+// K-1200 RFM pp. 1-3 and 1-5. The two 14.7 m discs together span 15.7 m.
+// Collapse the mast cant into an effective lateral offset on the map.
+const KMAX_OFFSET:f64=14.0/14.7
+const KMAX_DIAGONAL:f64=0.7071067811865476
+
+fn kmax_silhouette(plan:RotorPlan,a:f64,v:f64)->f64 {
+    let pod=std.f64.min(std.f64.min(16.0-a,a-plan.aft),rotor_beam(plan,a)-v)
+    let boom=std.f64.min(0.48-v,15.95-std.f64.abs(a))
+    let stab=std.f64.min(plan.fin-v,0.72-std.f64.abs(a+5.0))
+    let strut=std.f64.min(3.48-v,0.42-std.f64.abs(a-3.5))
+    let tyre=std.f64.min(0.4-std.f64.abs(v-3.48),0.84-std.f64.abs(a-3.5))
+    std.f64.max(std.f64.max(pod,boom),std.f64.max(stab,std.f64.max(strut,tyre)))
+}
+
+fn kmax_hull(mut pix:[u32],ax:AirAxes,plan:RotorPlan,x:f64,y:f64,hull:u32,steel:u32,glass:u32,alpha:i32) {
+    for i in 0i32..16 {
+        let a=i.to_f64()*2.0-15.0
+        let c=if i==0 {0x33dfefu32} else if a<plan.aft {steel} else if a>9.0 && a<14.0 {glass} else {hull}
+        let cx=x+a*ax.u
+        let cy=y+a*ax.v
+        plume_dot(mut pix,cx,cy,c,alpha)
+        if a<plan.aft {continue}
+        let width=rotor_beam(plan,a)
+        for side in [-1.0f64,1.0] {
+            plume_dot(mut pix,cx+side*width*ax.right_x,cy+side*width*ax.right_y,c,alpha*2/3)
+        }
+    }
+    for side in [-1.0f64,1.0] {
+        for i in 1i32..=3 {
+            let v=i.to_f64()*side
+            plume_dot(mut pix,x+3.5*ax.u+1.16*v*ax.right_x,y+3.5*ax.v+1.16*v*ax.right_y,
+                if i==3 {0x182033u32} else {steel},alpha)
+            let f=v*plan.fin/3.0
+            plume_dot(mut pix,x-5.0*ax.u+f*ax.right_x,y-5.0*ax.v+f*ax.right_y,hull,alpha*2/3)
+        }
+    }
+    plume_dot(mut pix,x+14.6*ax.u,y+14.6*ax.v+0.5,0x182033,alpha)
+}
+
+fn kmax_discs(mut pix:[u32],ax:AirAxes,hx:f64,hy:f64,radius:f64,rim:u32,centre:u32,alpha:i32,active:bool) {
+    for side in [-1.0f64,1.0] {
+        let x=hx+side*KMAX_OFFSET*ax.right_x
+        let y=hy+side*KMAX_OFFSET*ax.right_y
+        if active {
+            // Each contributes to the exposure over the shared area.
+            rotor_blur(mut pix,ax,x,y,radius,rim,alpha/16)
+        } else {
+            // Two blades on each hub, fixed 90 degrees out of phase.
+            let dx=(ax.u*radius+side*ax.right_x*14.0)*KMAX_DIAGONAL/5.0
+            let dy=(ax.v*radius+side*ax.right_y*14.0)*KMAX_DIAGONAL/5.0
+            for k in -5i32..=5 {
+                if k!=0 {plume_dot(mut pix,x+dx*k.to_f64(),y+dy*k.to_f64(),rim,alpha/2)}
+            }
+        }
+        plume_dot(mut pix,x,y,centre,alpha*3/4)
+    }
+}
+
+test "Rotorcraft K-MAX paired rotors match the operating and parked dimensions" {
+    let m=airframe("KMAX","A7")
+    let plan=rotor_plan(m.rotor_type)
+    assert m.rotor_type==.Kmax && plan.tail==.TwinFin && plan.blades==2
+    let length=m.length.to_f64()/100.0
+    let span=m.span.to_f64()/100.0
+    let aft=length*(0.5+plan.hub/32.0)
+    let spacing=span*KMAX_OFFSET/14.0
+    assert std.f64.abs(aft+span*0.5-15.8)<0.01
+    assert std.f64.abs(spacing+span-15.7)<0.01
+    assert std.f64.abs(aft+span*0.5*KMAX_DIAGONAL-13.7)<0.06
+    assert std.f64.abs(spacing+span*KMAX_DIAGONAL-11.4)<0.02
+    assert rotor_silhouette(plan,3.5,3.48)>0.0 && rotor_silhouette(plan,-5.0,2.5)>0.0
+    assert rotor_silhouette(plan,-14.5,1.0)<0.0 && rotor_silhouette(plan,-12.0,2.5)<0.0
+}
