@@ -1,0 +1,83 @@
+namespace projector
+
+// The Spanish Trail pavilions occupy separate terrain sheets. Check
+// each local pool and apron independently before adding visitors.
+fn gate_pool_visible(p:Pan,west:bool)->bool {
+    if west {return p.west && south_overlap(p, -1176,2549, -1163,2559)}
+    p.valley && south_overlap(p, -783,2238, -771,2248)
+}
+
+fn gate_pool_stamp(raw:[u8],west:bool)->bool {
+    if west {
+        return west_site_stamp(raw,[( -1170,2554),( -1172,2553),( -1169,2555),
+            ( -1168,2552),( -1172,2556),( -1174,2551)])==0x2d47feb686b1f913
+    }
+    site_stamp(raw,[ -777i32,2243, -779,2242, -776,2244, -775,2241,
+        -779,2245, -781,2240],2,2)==0xcaff4fdd5902ead8
+}
+
+// Intersect the two pool outlines with unobstructed blue samples
+// on each survey. Inclusive display rows exclude the decks and spas.
+fn gate_pool_water(x:i32,y:i32,west:bool)->bool {
+    if west {
+        if y<5103 || y>5112 {return false}
+        let band=[( -2345i32, -2343i32),( -2347, -2342),( -2348, -2340),
+            ( -2348, -2339),( -2346, -2337),( -2345, -2334),( -2343, -2334),
+            ( -2342, -2335),( -2340, -2337),( -2338, -2338)]
+        let row=band[(y-5103).to_u64()]
+        return x>=row.0 && x<=row.1
+    }
+    if y<4482 || y>4491 {return false}
+    let band=[( -1557i32, -1555i32),( -1558, -1553),( -1559, -1552),
+        ( -1559, -1551),( -1558, -1549),( -1557, -1548),( -1556, -1548),
+        ( -1555, -1549),( -1553, -1550),( -1552, -1552)]
+    let row=band[(y-4482).to_u64()]
+    x>=row.0 && x<=row.1
+}
+
+@derive(Copy,Eq)
+struct GateSwim {west:i32=0,east:i32=0,exercise:bool=false,heat:i32=0}
+
+fn gate_pool_season(t:VegasTime,west:bool)->bool {
+    west || (t.month>=4 && t.month<=10)
+}
+
+fn gate_pool_day(t:VegasTime,clock:DistrictClock)->GateSwim {
+    // Club-published seasons. The daily daylight window, classes and
+    // use of each lane are illustrative. See docs/GATEPOOLS.md.
+    let ms=minute_ms(t,clock.now).to_i32()
+    let start=std.num.max(390,t.dawn+20)*60000
+    let stop=std.num.min(1140,t.sunset-10)*60000
+    if ms<=start || ms>=stop || t.sun_up<=0 {return GateSwim{}}
+    let w=if clock.sky.interpolated {clock.sky} else {settled(clock.sky)}
+    let dry=256-std.num.max(w.wet,w.storm_light)
+    if dry<=0 {return GateSwim{}}
+    let heat=breeze_heat(t,ms)
+    let slot=ms/900000
+    let age=ms%900000
+    let edge=std.num.min(std.num.min(ms-start,stop-ms),std.num.min(age,900000-age))
+    let power=lamp_fade(edge,55000)*dry/256
+    let date=t.year*512+t.month*32+t.day
+    let usual=if t.weekday==0 || t.weekday==6 {226i32} else {162}
+    let demand=usual-lamp_fade(heat-930,110)*118/256-lamp_fade(625-heat,250)*62/256
+    let a=if grain(date,slot+7200)%256<demand {power} else {0}
+    let b=if gate_pool_season(t,false) && grain(date,slot+8200)%256<demand {power} else {0}
+    let group=b>0 && t.hour>=8 && t.hour<12 && grain(date,slot+514)%3==0
+    GateSwim{west:a,east:b,exercise:group,heat:heat}
+}
+
+fn gate_pool_view(map:South,p:Pan,t:VegasTime,clock:DistrictClock)->GateSwim {
+    let west=gate_pool_visible(p,true)
+    let east=gate_pool_visible(p,false)
+    if !west && !east {return GateSwim{}}
+    let d=gate_pool_day(t,clock)
+    let swim=GateSwim{heat:d.heat}
+    if west && d.west>0 && map.west is .Some(raw) && gate_pool_stamp(raw,true) {
+        swim.west=d.west
+    }
+    if east && d.east>0 && map.valley is .Some(v) && gate_pool_stamp(v.bytes,false) {
+        swim.east=d.east
+        swim.exercise=d.exercise
+    }
+    swim
+}

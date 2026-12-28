@@ -1,0 +1,127 @@
+namespace projector
+
+priv fn gate_swim_at(ms:i64)->GateSwim {
+    gate_pool_day(vegas_date(ms),DistrictClock{now:ms,phase:ms})
+}
+
+test "Spanish Trail pools split the season and preserve a winter lap through the western gate" {
+    for year in 2024i32..2029 {
+        for month in 1i32..13 {
+            let t=VegasTime{year:year,month:month,day:1}
+            assert gate_pool_season(t,true)
+            assert gate_pool_season(t,false)==(month>=4 && month<=10)
+        }
+    }
+    let spring=gate_swim_at(1775060528000)
+    let autumn=gate_swim_at(1793463728000)
+    assert spring.west==256 && spring.east==256 && spring.exercise
+    assert autumn.west==256 && autumn.east==256 && !autumn.exercise
+    for ms in [1774973228000i64,1793553728000,1798391228000] {
+        let d=gate_swim_at(ms)
+        assert d.west==256 && d.east==0 && !d.exercise
+    }
+    for ms in [1798790399999i64,1798790400000,1798790400001,1783314428000] {
+        assert gate_swim_at(ms)==GateSwim{}
+    }
+    let leap=vegas_date(1709229600000)
+    assert leap.month==2 && leap.day==29 && !gate_pool_season(leap,false)
+}
+
+test "Spanish Trail pools pause at turnover, clear in storms and replay after a hot day" {
+    let ms=1783267628000i64
+    let t=vegas_date(ms)
+    let d=gate_swim_at(ms)
+    assert d.west==256 && d.east==256 && d.exercise
+    let before=gate_swim_at(ms-428000)
+    assert before.west==0 && before.east==0
+    let ramp=gate_swim_at(ms-428000+27500)
+    assert ramp.west==128 && ramp.east==128
+    for sky in [Conditions{rain:true},Conditions{storm:true}] {
+        assert gate_pool_day(t,DistrictClock{now:ms,phase:ms,sky:sky})==GateSwim{}
+    }
+    let rain=Conditions{interpolated:true,wet:128}
+    let damp=gate_pool_day(t,DistrictClock{now:ms,phase:ms,sky:rain})
+    assert damp.west==128 && damp.east==128
+    let hot=gate_swim_at(1784412428000)
+    assert hot.heat>1000 && hot.west==0 && hot.east==0 && gate_swim_at(ms)==d
+}
+
+test "Spanish Trail pools keep synchronized exercise and turning laps inside two water outlines" {
+    let origin=spanish_origin()
+    for west in [false,true] {
+        let total=0i32
+        let x0=if west { -2350i32} else { -1564}
+        let y0=if west {5100i32} else {4480}
+        for y in y0..y0+16 {
+            for x in x0..x0+20 {
+                if gate_pool_water(x,y,west) {total+=1}
+            }
+        }
+        let count=if west {73i32} else {67}
+        assert total==count && !gate_pool_stamp([],west)
+        let prev=gate_stroke(west,false,0,0)
+        for i in 0i64..801 {
+            let q=gate_stroke(west,false,0,i*50)
+            assert std.f64.abs(q.n-prev.n)<0.055
+            prev=q
+            let pt=site_point(origin,q.e,q.n,0.0)
+            assert gate_pool_water(std.f64.round(pt.x).to_i32(),std.f64.round(pt.y).to_i32(),west)
+            let a=gate_stroke(false,true,0,i*50)
+            let b=gate_stroke(false,true,1,i*50)
+            assert a.arms==b.arms && b.n-a.n>8.29
+            for s in [a,b] {
+                let r=site_point(origin,s.e,s.n,0.0)
+                assert gate_pool_water(std.f64.round(r.x).to_i32(),std.f64.round(r.y).to_i32(),false)
+            }
+        }
+    }
+}
+
+test "Spanish Trail pools mark only water on held, panned, clipped and partial views" {
+    let pix=Vec.filled(2560*1664,0x7be1e3u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let ref=Vec.filled(2*20*16,0x7be1e3u32)
+    let at=1783267628000i64
+    let d=gate_swim_at(at)
+    for i in 0i32..12 {
+        let p=match i {
+            7=>valley_pan(PAN_WEST,3984),8=>west_pan( -2341,3984),
+            9=>west_pan( -1554-2560,3984),10=>west_pan( -2880,5108-1664),
+            _=>west_pan( -2880+i%2,3984+(i/2)%2)
+        }
+        let phase=if i>=4 && i<=6 {at+11460} else {at}
+        let join=if i==4 || i==6 {MotionJoin{outgoing:at,weight:if i==4 {256} else {128}}}
+            else {MotionJoin{}}
+        let tiles=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        gate_pool_draw(mut pix,mut keys,mut tiles,p,DistrictClock{now:at,phase:phase},join,d)
+        let count=[0i32;2]
+        let changed=0i32
+        for j in 0u64..ref.len() {
+            let west=j<320
+            let a=if west { -2350i32} else { -1564}
+            let b=if west {5100i32} else {4480}
+            let x=a+(j%20).to_i32()-p.x
+            let y=b+(j/20%16).to_i32()-p.y
+            if x<0 || y<0 || x>=2560 || y>=1664 {continue}
+            let k=(2560*y+x).to_u64()
+            if i==0 {ref[j]=pix[k]}
+            if pix[k]!=ref[j] {changed+=1}
+            if pix[k]==0x7be1e3 {continue}
+            count[j/320]+=1
+            assert gate_pool_water(x+p.x,y+p.y,west)
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(512*row+col).to_u64()]==0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            if i!=11 {pix[k]=0x7be1e3}
+        }
+        if i==7 {assert count[0]==0 && count[1]>10}
+        else {assert count[0]>0 && count[1]>0}
+        if i==5 || i==6 {assert changed>20} else {assert changed==0}
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+}
