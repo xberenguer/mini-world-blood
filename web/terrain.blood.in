@@ -83,3 +83,60 @@ test "Public survey refuses missing exposures and incomplete output buffers befo
     assert !web_terrain(mut day,mut night,mut md,mut mn[..end],map)
     for i in 0u64..day.len() {assert day[i]==1 && night[i]==1 && md[i]==1 && mn[i]==1}
 }
+
+// The public map replaces the illustration and its two margins with the
+// same surveyed ground as the surrounding sheets. Expose those samples
+// before traffic and lighting, just as the exterior crop does. Invalidate
+// the cached plate only when light or solar coverage changes.
+fn web_sunlight(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32]) {
+    if city.cache.south.solar.data is .None {return}
+    let t=vegas_date(city.now)
+    let ox=city.cache.south.solar.x
+    let oy=city.cache.south.solar.y
+    let changed=solar_update(mut city.cache.south.solar,city.pan,t,Conditions{},city.now)
+    let moved=ox!=city.cache.south.solar.x || oy!=city.cache.south.solar.y
+    if changed {city.cache.south.level= -1}
+    if changed || moved {
+        city.cache.clean_level= -1
+        city.cache.aligned=false
+        city.edge=WingCache{}
+    }
+    if city.cache.south.solar.strength==0 || far_available(city.pan,city.cache.south) {return}
+    let level=conditions_light(t,Conditions{})
+    if city.cache.clean_level==level {return}
+    expose_sky(mut city.base,day,night,level)
+    city.edge=WingCache{}
+    update_wings(mut city.wings,md,mn,mut city.edge,-198,level)
+    update_wings(mut city.wings,md,mn,mut city.edge,200,level)
+    for y in 0u64..832 {
+        let center=y*1280
+        let side=y*199
+        solar_row(mut city.base[center..center+1280],0,y.to_i32(),city.cache.south.solar)
+        solar_row(mut city.wings[side..side+99],MAP_LEFT,y.to_i32(),city.cache.south.solar)
+        solar_row(mut city.wings[side+99..side+199],1280,y.to_i32(),city.cache.south.solar)
+    }
+    city.level=level
+    city.cache.clean_level=level
+    city.cache.aligned=false
+}
+
+// Each streamed map carries its own CRC. A stale band and all further
+// extensions keep their original baked exposure. No correction table
+// is applied to samples from a different generation.
+fn web_solar_match(data:[u8],part:i32,bytes:[u8])->bool {
+    part>=2 && part<=3 && data.len()>=SOLAR_BASE+4 && bytes.len()>=36 &&
+        std.bytes.load_u32_le(data,(4+4*part).to_u64())==std.bytes.load_u32_le(bytes,bytes.len()-4)
+}
+
+test "Web sunlight binds each streamed band to its own checksum" {
+    let raw=Vec.filled(SOLAR_BASE+4,0u8)
+    let small=[0u8;36]
+    std.bytes.store_u32_le_slice(mut raw,12,1502)
+    std.bytes.store_u32_le_slice(mut raw,16,9234)
+    std.bytes.store_u32_le_slice(mut small,32,1502)
+    assert web_solar_match(raw,2,small) && !web_solar_match(raw,3,small)
+    std.bytes.store_u32_le_slice(mut small,32,9234)
+    assert !web_solar_match(raw,2,small) && web_solar_match(raw,3,small)
+    assert !web_solar_match(raw,1,small) && !web_solar_match(raw,4,small)
+    assert !web_solar_match(raw[..32],3,small) && !web_solar_match(raw,3,small[..35])
+}

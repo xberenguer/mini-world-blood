@@ -2,11 +2,34 @@
 
 ## 27 December 2026
 
+### West valley, camera handoff and browser checks
+
+The optional [western map](docs/WEST.md) adds 13,074,432 ground samples. Six guarded tests exercised coverage, camera bounds, manual destination selection, the final half sample of the left wing and checkpoint compatibility. The first complete Mac and Linux ARM64 renders matched all nine fixed frames and the new map file. Each platform passed 120 independent crop checks and 144 cold redraws.
+
+The [live Mac camera](https://github.com/xberenguer/mini-world-blood/pull/72) now waits for a manual tour request. Its integrated successor at `26d3730` passed 1,099 Mac, 1,094 Linux and 1,061 portable tests. Both native window runs drew 96 updates across four sizes. The signed release confirmed a single held camera after restart.
+
+The [hosted viewer](https://xberenguer.github.io/mini-world-blood/) at `2b08c7e` passed reload, manual movement, clock and local tower playback checks. With matching private inputs, 46 fixed browser frames matched all 195,952,640 native pixels. User artwork, clip packs, feeds and saved positions stay outside Git.
+
+Next, compare the procedural texture phase across all four western strips, verify map loading in the browser and add water traffic where there is evidence for it.
+
+### Aircraft profiles and lighting
+
+The [regional sample](docs/LIGHTTYPES.md) covers 712 hours of a 720-hour Pacific window. Within 25 nautical miles of LAS up to 12,000 feet, the 487-designator catalog recognized 990,137 of 1,051,796 observations. Another 61,179 had no type and 480 used the generic ULAC or ZZZZ codes. Within eight nautical miles the respective counts were 405,130, 20,668 and 53 out of 425,851. These are 30-second observations. Aircraft that remain in the area longer contribute more samples.
+
+The shared renderer now distinguishes additional [engine layouts](docs/ENGINELAYOUTS.md) and [thirteen light aircraft](docs/LIGHTPROFILES.md). [Jet lighting](docs/FLIGHT-LIGHTS.md) follows simulated ground and flight phases. Reports do not identify switch positions or a specific paint scheme.
+
+Next, check the last eight archive hours when available. Keep unknown reports generic and compare how these models read against the busy terminal backdrop in changing light.
+
 ### Unlit blocks and park lighting
 
 A [night exposure curve](docs/NIGHT.md) keeps saturated lamps bright while lowering the gray floor in the city, fields and airport. The 17:41 Sunset Park view showed fields 8 and 10 in use and 9 quiet. The lit outfield samples dropped from median luma 69.9 and 67.9 to 41.4 and 35.3 in the field lighting comparison. The schedule and surface reflectance are simulated.
 
 The 1,027 macOS release tests passed. The four updated portable proofs agreed on macOS and Linux ARM64. Next, test the same camera positions with separate daytime casts and apron lighting, including poses after a clock rewind.
+### Surveyed building shadows
+
+[Separate casts](docs/SHADOWS.md#keeping-casts-out-of-the-night-exposure) keep sun direction out of the night exposure. The corrected bake uses the same daylight, roads and height data. The registered sites, four New Year roofs, stadium events and 708 activity redraws passed both with and without the optional solar file.
+
+Next compare dawn, noon, dusk and midnight, check partially clipped towers through a camera move, then confirm that the browser loads the same optional relief.
 
 ### Sunset Park night seam
 

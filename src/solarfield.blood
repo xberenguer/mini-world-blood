@@ -6,8 +6,13 @@ const SUN_W:i32=768
 const SUN_H:i32=544
 struct SolarGrid {
     data:Option<Vec<u8>> = .None
+    // Signed x remains relative to the SUN1 origin, including west of it.
+    west:Option<Vec<u8>> = .None
     strength:i32=0,epoch:i64= -1,x:i32=0,y:i32=0
     shade:Option<Vec<u8>> = .None
+    // A survey-only centre has no illustration to protect. A streaming
+    // host can also encounter a map file from a different generation.
+    survey_center:bool=false,bands:i32=3
 }
 
 fn solar_valid(raw:[u8])->bool {
@@ -66,6 +71,14 @@ fn solar_clear(data:[u8],band_id:i32,mut pixels:[u32],mut valley:[u8]) {
 // last tile gives a soft penumbra. Include the full possible upstream
 // reach, even for the last sample of a diagonal camera.
 fn solar_sweep(mut shade:[u8],raw:[u8],ox:i32,oy:i32,sun:MapPin) {
+    let spare=[0u8]
+    solar_horizon(mut shade,raw,spare[..0],ox,oy,sun)
+}
+
+fn solar_horizon(mut shade:[u8],raw:[u8],west:[u8],ox:i32,oy:i32,sun:MapPin) {
+    let left=if west.len()==WEST_SUN_BYTES { -WEST_SUN_W} else {0i32}
+    if ox<left || oy<0 || ox>SOLAR_W-SUN_W || oy>SOLAR_H-SUN_H ||
+            raw.len()<SOLAR_BASE || shade.len()<(SUN_W*SUN_H).to_u64() {return}
     let across=std.f64.abs(sun.x)>std.f64.abs(sun.y)
     let a=if across {sun.x} else {sun.y}
     let b=if across {sun.y} else {sun.x}
@@ -77,28 +90,39 @@ fn solar_sweep(mut shade:[u8],raw:[u8],ox:i32,oy:i32,sun:MapPin) {
     let low=if across {oy} else {ox}
     let side=if across {SUN_H} else {SUN_W}
     let size=if across {SUN_W} else {SUN_H}
+    let bottom=if across {0i32} else {left}
     let bound=if across {SOLAR_H} else {SOLAR_W}
     let sign=if a>0.0 {1i32} else {-1}
     let first=if sign==1 {along} else {along+size-1}
+    let start=if across {left} else {0i32}
     let limit=if across {SOLAR_W} else {SOLAR_H}
     let stride=if across {SOLAR_W} else {1i32}
+    let added=if across {WEST_SUN_W} else {1i32}
     let width=if across {SUN_W} else {1i32}
-    let horizon=[0i32;8640]
+    // With |slope| <= 1, j - shear stays in [-3775,5310] on either
+    // axis. Offset only the ray index. Shifting line before rounding
+    // would move shadows on existing streets near diagonal boundaries.
+    let horizon=[0i32;9536]
     for step in -guard..size {
         let line=first+sign*step
-        if line<0 || line>=limit {continue}
+        if line<start || line>=limit {continue}
         let shear=std.f64.round(slope*line.to_f64()).to_i32()
-        let offset=SOLAR_W-shear
+        let offset=SOLAR_W+WEST_SUN_W-shear
         let base=if across {line} else {line*SOLAR_W}
+        let extra=if across {line+WEST_SUN_W} else {(line+1)*WEST_SUN_W}
         let distance=256*(step+guard+1)
         // Cover the full swept rectangle upstream. A parallel ray that
         // leaves these bounds cannot re-enter on its way to the crop.
-        let lo=if b>0.0 {std.num.max(0,low-guard)} else {low}
+        let lo=if b>0.0 {std.num.max(bottom,low-guard)} else {low}
         let hi=if b<0.0 {std.num.min(bound,low+side+guard)} else {low+side}
+        // On a horizontal sweep a whole column comes from one file.
+        // On a vertical sweep negative columns precede the old ones.
+        let split=if across {if line<0 {hi} else {lo}} else {0i32}
         let dest=if across {line-ox} else {(line-oy)*SUN_W}
         for j in lo..hi {
             let ray=(offset+j).to_u64()
-            let h=raw[32+2*(base+j*stride).to_u64()].to_i32()
+            let h=if j<split {west[2*(extra+j*added).to_u64()].to_i32()}
+                else {raw[32+2*(base+j*stride).to_u64()].to_i32()}
             let last=horizon[ray]
             horizon[ray]=std.num.max(last,distance+h*reach)
             if step>=0 && j>=low && j<low+side && last>distance-128 {
@@ -117,14 +141,18 @@ fn solar_update(mut grid:SolarGrid,p:Pan,t:VegasTime,sky:Conditions,now:i64)->bo
     grid.strength=strength
     if strength==0 {return changed}
     let epoch=now/10000
-    let x=(p.x-PAN_WEST)/4
+    let left=if grid.west is .Some(_) { -WEST_SUN_W} else {0i32}
+    // Divide from a nonnegative origin so odd western offsets floor.
+    let x=std.num.max(left,(p.x-2*WEST_LEFT)/4-WEST_SUN_W)
     let y=(p.y-PAN_NORTH)/4
     if grid.epoch==epoch && x>=grid.x && y>=grid.y &&
             x+641<=grid.x+SUN_W && y+417<=grid.y+SUN_H {return changed}
-    grid.x=std.num.clamp(x-64,0,SOLAR_W-SUN_W)
+    grid.x=std.num.clamp(x-64,left,SOLAR_W-SUN_W)
     grid.y=std.num.clamp(y-64,0,SOLAR_H-SUN_H)
     let shade=Vec.filled((SUN_W*SUN_H).to_u64(),0u8)
-    solar_sweep(mut shade,data,grid.x,grid.y,solar_shift(vegas_date(epoch*10000+5000),1.0))
+    let sun=solar_shift(vegas_date(epoch*10000+5000),1.0)
+    if grid.west is .Some(west) {solar_horizon(mut shade,data,west,grid.x,grid.y,sun)}
+    else {solar_sweep(mut shade,data,grid.x,grid.y,sun)}
     grid.shade=.Some(shade)
     let fresh=grid.epoch!=epoch
     grid.epoch=epoch
@@ -141,26 +169,47 @@ fn solar_row(mut dst:[u32],x:i32,y:i32,grid:SolarGrid) {
     if grid.strength==0 || dst.len()==0 {return}
     let .Some(data)=grid.data else {return}
     let .Some(shade)=grid.shade else {return}
-    let row=y-NORTH_TOP
-    let start=x-NORTH_LEFT
-    let top=row/2-grid.y
+    if y<NORTH_TOP || y>=VALLEY_BASE {return}
+    let row=(y-NORTH_TOP)/2
+    let top=row-grid.y
     if top<0 || top>=SUN_H {return}
-    let base=top*SUN_W-grid.x
-    let tile=(row/2)*SOLAR_W
-    for i in 0u64..dst.len() {
+    if x<NORTH_LEFT && grid.west is .Some(west) {
+        let k=(row*WEST_SUN_W*2).to_u64()
+        solar_samples(mut dst,x,y,grid,shade,west[k..k+2*WEST_SUN_W.to_u64()],WEST_LEFT,grid.x+WEST_SUN_W)
+    }
+    if x+dst.len().to_i32()>NORTH_LEFT {
+        let k=32u64+(row*SOLAR_W*2).to_u64()
+        solar_samples(mut dst,x,y,grid,shade,data[k..k+2*SOLAR_W.to_u64()],NORTH_LEFT,grid.x)
+    }
+}
+
+// Each two-byte tile covers two samples across, so the length of one
+// packed row is also its ground width. Clip before dividing or taking
+// the bit offset. In particular x = -868 is the last west sample.
+priv fn solar_samples(mut dst:[u32],x:i32,y:i32,grid:SolarGrid,shade:[u8],tiles:[u8],left:i32,ox:i32) {
+    let start=x-left
+    let first=std.num.max(0,std.num.max(0,2*ox)-start)
+    let last=std.num.min(dst.len().to_i32(),std.num.min(tiles.len().to_i32(),2*(ox+SUN_W))-start)
+    if first>=last {return}
+    let row=y-NORTH_TOP
+    let base=(row/2-grid.y)*SUN_W-ox
+    for i in first.to_u64()..last.to_u64() {
         let col=start+i.to_i32()
         let u=col/2
-        if u<grid.x || u>=grid.x+SUN_W {continue}
         let w=shade[(base+u).to_u64()].to_i32()
         if w==0 {continue}
         let bit=(col%2+2*(row%2)).to_u8()
-        if (data[33+2*(tile+u).to_u64()]&(1u8<<bit))==0 {continue}
+        if (tiles[1+2*u.to_u64()]&(1u8<<bit))==0 {continue}
         // The illustration has its own lighting. Ease into the public
         // survey over the first twelve world samples outside its edge.
         let px=x+i.to_i32()
-        let gap=std.num.max(std.num.max(MAP_LEFT-px,px-1379),std.num.max(-y,y-831))
+        if grid.bands<3 && (px>=MAP_RIGHT || y>=MAP_H) {continue}
+        if grid.bands<2 && (px<MAP_LEFT || y<0) {continue}
         let power=(w*grid.strength+127)/255
-        if gap<12 {power=power*std.num.max(0,gap)/12}
+        if !grid.survey_center {
+            let gap=std.num.max(std.num.max(MAP_LEFT-px,px-1379),std.num.max(-y,y-831))
+            if gap<12 {power=power*std.num.max(0,gap)/12}
+        }
         if power>0 {dst[i]=solar_tone(dst[i],power)}
     }
 }

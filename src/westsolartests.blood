@@ -1,0 +1,111 @@
+namespace projector
+
+test "West solar bake matches SUN1 occlusion including the halo and all four subpixels" {
+    let h=8i32
+    let f=terrain_sheet(2*WEST_SUN_W+256,h+256)
+    let raw=Vec.filled(WEST_SUN_END+4,0u8)
+    let old=Vec.filled(SOLAR_BASE,0u8)
+    raw[WEST_SUN_START-1]=91
+    raw[WEST_SUN_END]=93
+    // Alternate the high half of the caster. Include the southern halo
+    // where a projected facade can hide ground inside the sheet.
+    for j in 0i32..2*h+8 {
+        for i in 0i32..2*WEST_SUN_W {
+            if (i+3*j)%17!=0 {continue}
+            let k=((256+j)*f.cols+256+2*i+(j+i)%2).to_u64()
+            f.height[k]=(1+(i+j)%23).to_u32()<<24
+        }
+    }
+    let at=(256*f.cols+256).to_u64()
+    f.height[at]=255u32<<24
+    west_solar_band(f,mut raw,NORTH_TOP,h)
+    west_solar_band(f,mut raw,VALLEY_BASE-h,h)
+    assert f.cast.len()==0 && raw[WEST_SUN_START]==255
+    assert raw[WEST_SUN_START-1]==91 && raw[WEST_SUN_END]==93
+    let count=(h*WEST_SUN_W).to_u64()
+    assert raw[WEST_SUN_START+count]==0 && raw[WEST_SUN_END-count-1]==0
+    solar_band(mut f,mut old,NORTH_LEFT,NORTH_TOP,128,128,2*WEST_SUN_W,h)
+    for i in 0u64..count {
+        let k=32+i/(2*WEST_SUN_W.to_u64())*2*SOLAR_W.to_u64()+i%(2*WEST_SUN_W.to_u64())
+        assert raw[WEST_SUN_START+i]==old[k] && raw[WEST_SUN_END-count+i]==old[k]
+    }
+}
+
+test "West solar attachment preserves SUN1 and clips odd negative samples on both sides of the join" {
+    let raw=Vec.filled(WEST_SUN_END+4,0u8)
+    let grid=SolarGrid{epoch:3,strength:100}
+    assert !west_solar_extend(mut grid,raw)
+    let old=Vec.filled(SOLAR_BASE,0u8)
+    old[33]=6
+    grid.data=.Some(old)
+    grid.bands=2
+    assert !west_solar_extend(mut grid,raw)
+    grid.bands=3
+    assert !west_solar_extend(mut grid,raw[..raw.len()-1])
+    assert grid.epoch==3 && grid.west is .None
+    raw[WEST_SUN_START+1]=5
+    raw[WEST_SUN_START+2*WEST_SUN_W.to_u64()-1]=9
+    assert west_solar_extend(mut grid,raw)
+    assert grid.epoch== -1 && grid.shade is .None
+    raw[WEST_SUN_START+1]=0
+    assert !west_solar_extend(mut grid,raw)
+    if grid.data is .Some(data) {assert data.len()==SOLAR_BASE && data[33]==6} else {assert false}
+    grid.x= -1
+    grid.shade=.Some(Vec.filled((SUN_W*SUN_H).to_u64(),255u8))
+    let c=0xaabbccu32
+    let dark=solar_tone(c,100)
+    for j in 0i32..2 {
+        let row=[c;6]
+        solar_row(mut row,NORTH_LEFT-3,NORTH_TOP+j,grid)
+        assert row[0]==c && row[5]==c
+        for i in 0u64..4 {
+            let hit=if j==0 {i==0 || i==3} else {i==1 || i==2}
+            assert row[i+1]==(if hit {dark} else {c})
+        }
+    }
+    grid.x= -WEST_SUN_W
+    let edge=[c;4]
+    solar_row(mut edge,WEST_LEFT-1,NORTH_TOP+1,grid)
+    assert edge[0]==c && edge[1]==dark && edge[2]==c && edge[3]==c
+    let t=1782068400000i64
+    let p=Pan{x:2*NORTH_LEFT-1,y:PAN_NORTH}
+    assert solar_update(mut grid,p,vegas_date(t),Conditions{},t)
+    assert grid.x== -65
+    p.x=2*WEST_LEFT
+    assert !solar_update(mut grid,p,vegas_date(t),Conditions{},t)
+    assert grid.x== -WEST_SUN_W
+}
+
+test "West solar rays cross the join in either direction without reanchoring the shear" {
+    let old=Vec.filled(SOLAR_BASE,0u8)
+    let west=Vec.filled(WEST_SUN_BYTES,0u8)
+    old[32+2*(308*SOLAR_W+4).to_u64()]=7
+    west[2*(301*WEST_SUN_W-3).to_u64()]=12
+    let n=(SUN_W*SUN_H).to_u64()
+    for sun in [MapPin{x:1.1},MapPin{x: -1.1},MapPin{x:1.1,y:0.47},
+            MapPin{x: -1.1,y:0.47},MapPin{x:0.89,y:1.1},MapPin{x: -0.89,y: -1.1}] {
+        let a=Vec.filled(n,0u8)
+        let b=Vec.filled(n,0u8)
+        solar_horizon(mut a,old,west,-70,0,sun)
+        solar_horizon(mut b,old,west,-1,73,sun)
+        for y in 73i32..SUN_H {
+            for x in -1i32..SUN_W-70 {
+                assert a[(y*SUN_W+x+70).to_u64()]==b[((y-73)*SUN_W+x+1).to_u64()]
+            }
+        }
+        if sun.x==1.1 && sun.y==0.47 {
+            // At these two columns rounding after a 1,344-tile shift
+            // would move both rays a row south.
+            assert a[(301*SUN_W+71).to_u64()]==255 && a[(302*SUN_W+71).to_u64()]==0
+            assert a[(309*SUN_W+78).to_u64()]==255 && a[(310*SUN_W+78).to_u64()]==0
+        }
+        if sun.y==0.0 && sun.x>0.0 {
+            assert a[(300*SUN_W+70).to_u64()]==255
+            assert a[(300*SUN_W+79).to_u64()]==128 && a[(300*SUN_W+80).to_u64()]==0
+        }
+        if sun.y==0.0 && sun.x<0.0 {
+            assert a[(308*SUN_W+69).to_u64()]==255
+            assert a[(308*SUN_W+67).to_u64()]==128 && a[(308*SUN_W+66).to_u64()]==0
+        }
+    }
+}

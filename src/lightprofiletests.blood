@@ -1,0 +1,130 @@
+namespace projector
+
+priv fn profile_cases()->[(str,i32,i32,WingForm);13] {
+    [
+        ("DA40",802,1195,WingForm.Da40),("DA42",856,1356,WingForm.Da42),
+        ("P28A",725,1067,WingForm.Warrior),("PC12",1442,1625,WingForm.Pc12),
+        ("SR20",792,1167,WingForm.Cirrus),("SR22",792,1167,WingForm.Cirrus),
+        ("S22T",792,1167,WingForm.Cirrus),("C172",830,1100,WingForm.Skyhawk),
+        ("C182",884,1097,WingForm.Skylane),("C82S",884,1097,WingForm.Skylane),
+        ("C208",1146,1588,WingForm.Caravan),("EV97",598,815,WingForm.Eurostar),
+        ("E300",696,800,WingForm.Extra300)
+    ]
+}
+
+test "Profiled light aircraft keep reported dimensions and carry their wings, props and glass at measured stations" {
+    for row in profile_cases() {
+        let m=airframe(row.0,"A7")
+        assert m.quality==2 && !m.rotor && m.length==row.1 && m.span==row.2 && m.form==row.3
+        let f=m.form
+        let plan=profile_plan(f)
+        assert has_light_profile(f)
+        let glass=match f {.Skyhawk=>9.43, .Extra300=>1.78, _=>8.0}
+        assert profile_glass(f,glass,0.0) && !profile_glass(f,13.0,0.0)
+        assert type_outline(f,plan.tail,plan.fin-0.1).fin>0.0
+        assert type_outline(f,plan.tail,plan.fin+0.1).fin<0.0
+        for v in [2.0f64,6.0,11.0,13.95] {
+            assert type_outline(f,small_sweep(f,v),v).edge>0.0
+        }
+        assert type_outline(f,plan.tip,14.05).edge<0.0
+        if f==.Da42 {
+            assert type_outline(f,9.82,0.0).engine<0.0
+            assert type_outline(f,9.82,1.6).engine>0.0 && type_outline(f,9.82,5.3).engine>0.0
+            assert type_outline(f,8.0,3.43).engine>0.0 && type_outline(f,8.0,2.0).engine<0.0
+        } else {
+            assert type_outline(f,plan.prop,0.0).engine>0.0
+            assert type_outline(f,plan.prop,plan.disc-0.1).engine>0.0
+            assert type_outline(f,plan.prop,plan.disc+0.1).engine<0.0
+        }
+    }
+    assert type_outline(.Da40,5.1,13.9).edge>0.0 && type_outline(.Piston,5.1,13.9).edge<0.0
+    assert type_outline(.Warrior,6.1,6.2).edge>0.0 && type_outline(.Warrior,6.1,13.5).edge<0.0
+    assert type_outline(.Pc12,4.8,13.8).edge<0.0 && type_outline(.Cirrus,4.8,13.8).edge>0.0
+    assert airframe("C152","").form==.Piston && !has_light_profile(.Piston)
+    assert airframe("B350","").form==.TwinProp && !has_light_profile(.TwinProp)
+}
+
+test "Profiled light aircraft put the high wing across the cabin and separate cockpit windows" {
+    for f in [WingForm.Skyhawk,WingForm.Skylane,WingForm.Caravan] {
+        assert profile_roof(f,4.0) && !profile_glass(f,4.0,0.0)
+        assert !profile_roof(f,9.0) && profile_glass(f,9.0,0.0)
+        assert profile_glass(f,0.0,0.0)==(f!=.Caravan)
+        assert type_outline(f,14.5,2.25).engine>0.0
+    }
+    assert type_outline(.Skyhawk,8.1,6.25).edge>0.0
+    assert type_outline(.Skyhawk,8.1,13.85).edge<0.0
+    assert type_outline(.Skylane,7.5,6.25).edge>0.0
+    assert type_outline(.Skylane,7.5,13.85).edge<0.0
+    assert type_outline(.Caravan,-13.28,5.25).fin>0.0
+    assert type_outline(.Skyhawk,-13.28,5.25).fin<0.0
+    assert !profile_roof(.Eurostar,4.0) && profile_glass(.Eurostar,4.0,0.0)
+    assert !profile_roof(.Extra300,4.0) && profile_glass(.Extra300,-2.0,0.0)
+    assert type_outline(.Eurostar,7.6,12.2).edge>0.0
+    assert type_outline(.Extra300,7.6,12.2).edge<0.0
+}
+
+test "Profiled light aircraft reject only empty samples outside the soft edge" {
+    for row in profile_cases() {
+        for i in -80i32..=80 {
+            let a=i.to_f64()/4.0
+            for j in 0i32..=72 {
+                let v=j.to_f64()/4.0
+                if profile_clear(a,v,1.55,1.55) {
+                    assert type_outline(row.3,a,v).edge<= -1.55
+                }
+            }
+        }
+    }
+}
+
+test "Profiled light aircraft change compact and printable views by day and night, parked and airborne" {
+    let cases=profile_cases()
+    let base=0x484358u32
+    let pix=Vec.filled(2560*1664,base)
+    let map=Vec.filled(1280*832,base)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    clear_damage(mut keys)
+    for i in 0u64..cases.len() {
+        for k in 0u64..32 {
+            let x=38.25+90.0*i.to_f64()
+            let y=32.25+24.5*k.to_f64()
+            let parked=k>=16
+            let light=if k%16<8 {256i32} else {0}
+            // Pair identical positions relative to the 5 by 7 cells.
+            // The previous shape is 16 cells to the right.
+            let m=airframe(cases[i].0,"")
+            for dx in [0.0f64,40.0] {
+                if dx>0.0 {m.form=if m.form==.Da42 {.TwinProp} else {.Piston}}
+                let p=Plane{model:m,track:45.0*(k%8).to_f64(),opacity:256,
+                    ground:parked,speed:if parked {0.0} else {95.0}}
+                let j=RampJet{p:p,x:x+dx,y:y,style:.Reported}
+                paint_ramp(mut map,j,0,light)
+                airframe_detail(mut pix,mut keys,mut tiles,j,light)
+                if light>0 {paint_air_shadow(mut pix,mut keys,mut tiles,p,JetShade{x:x+dx,y:y+10.5,power:132})}
+            }
+        }
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+    for i in 0u64..cases.len() {
+        for k in 0u64..32 {
+            let x=77+180*i
+            let y=65+49*k
+            let source=false
+            let display=false
+            let shade=false
+            for r in y-9..=y+9 {
+                for c in x-12..=x+12 {
+                    let u=r/2*1280+c/2
+                    let n=r*2560+c
+                    if map[u]!=base && map[u]!=map[u+40] {source=true}
+                    if pix[n]!=base && pix[n]!=pix[n+80] {display=true}
+                    if pix[n+21*2560]!=base {shade=true}
+                }
+            }
+            assert source && display
+            assert shade==(k%16<8)
+        }
+    }
+}

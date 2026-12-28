@@ -8,6 +8,14 @@ The [horizon pass](../src/solarfield.blood) uses the sun direction at the middle
 
 Check the three [hotel views](pointshade.md) and compare fixed and moving cameras using `--south-check`, `--north-check`, `--valley-check` and `--ascii-check`. Compare the geometric sun direction against the [US Naval Observatory](https://aa.usno.navy.mil/data/celnav) at 36.1142° N, 115.1728° W on March 20, June 21, September 22 and December 21, 2026, at 8 AM, noon and 4 PM Pacific. The 12 direction differences averaged 0.0045° and stayed under 0.007°. These are checks of the solar model. Local building heights, the grid, low-angle limits and projected distances still introduce visual approximation.
 
+## Keeping casts out of the night exposure
+
+A [temporary mask](../src/mapcast.blood) stores four bits per terrain half-sample during preparation. Two bits describe the regular cast and two describe the Fremont canopy or STRAT. The foreground test projects both the original material and its sunlit appearance. The night detector sees the original material, so an edge of a daytime shadow cannot become a line of windows. Nighttime lamps, shore reflections and interior lighting still use their own passes. After the detector runs, a sparse list installs the daylight colors. This adds no per-frame work.
+
+With the December 26 Nevada extract all 28,016,640 daylight values, road metadata, horizon tiles and 595,785 ground corrections matched the preceding bake at `db9a017`. The canopy and mast require separate compositing on partially covered samples. The change affected 1,045,023 southern, 2,848,389 northern and 2,401,007 outer night values including the lamp halo. Affected sites retain checks for the complete earlier and new color pairs. Rebuild the three survey files even when running without the companion. Simply adding a new sun file to old exposures cannot change an old night bake.
+
+Run `blood test --release --guard -k 'Day casts' -k 'Solar field' -k 'Survey water'` for synthetic checks. A tower on a test street changes the daylight pavement without affecting either the lamp buffer or the final night samples. The original central illustration, painted details and permanent building recesses have separate shading. This change concerns casts from the survey height field.
+
 ## Registered central surfaces
 
 The survey cannot be projected wholesale onto the separately painted center. It would place ground shadows on taller facades. Four local treatments run before final printable projection.

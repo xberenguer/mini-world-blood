@@ -1,0 +1,161 @@
+namespace projector
+
+// Two continuous surfaces in the illustrated Strip have hard daylight
+// shadows. Guard each material, its reference patches and the three
+// sample offsets read by dusk_sample. Ignore the unused alpha byte.
+@overflow(wrap)
+fn lot_stamp(day:[u32],box:MapBox)->u64 {
+    if day.len()!=1280*832 {return 0}
+    let h=14695981039346656037u64
+    for y in box.top..box.bottom {
+        for x in box.left..box.right {
+            h=(h^(day[(y*1280+x).to_u64()]&0xffffff).to_u64())*1099511628211
+        }
+    }
+    h
+}
+
+priv fn lot_average(day:[u32],x:i32,y:i32)->u32 {
+    let r=0i32
+    let g=0i32
+    let b=0i32
+    for j in y..y+3 {
+        for i in x..x+12 {
+            let c=day[(j*1280+i).to_u64()]
+            r+=((c>>16)&255).to_i32()
+            g+=((c>>8)&255).to_i32()
+            b+=(c&255).to_i32()
+        }
+    }
+    rgb_lamp(r/36,g/36,b/36)
+}
+
+// Estimate the cast fraction from a lit and shaded patch of the same
+// ground. Leave markings, trees and other materials alone. Add back
+// at most 91% of the measured RGB difference, keeping surface texture.
+fn lot_ambient(sample:u32,light:u32,dark:u32)->u32 {
+    // Strip the source alpha before any arithmetic on packed channels.
+    let c=sample&0xffffff
+    let lit=light&0xffffff
+    let shade=dark&0xffffff
+    let span=luma(lit)-luma(shade)
+    let loss=luma(lit)-luma(c)
+    if span<50 || loss<=5 {return c}
+    let k=std.num.clamp((loss*256+span/2)/span,0,256).to_u32()
+    let fit=twilight(shade,lit,k)
+    for shift in [0u32,8,16] {
+        // Independent positive channel gains make the packed subtraction safe.
+        if ((lit>>shift)&255)<=((shade>>shift)&255) {return c}
+        if std.i32.abs(((fit>>shift)&255).to_i32()-((c>>shift)&255).to_i32())>23 {return c}
+    }
+    let r=(c>>16).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    if r<37 || g<38 || g>b+7 || (g>r && g>b) || (b>r+18 && g>r+17) {return c}
+    plus_light(c,lit-shade,(232*k/256).to_i32())
+}
+
+priv fn lot_receiver(sand:bool,x:i32,y:i32)->bool {
+    // Reuse the even-odd polygon test with vertices in source samples.
+    let u=(x.to_f64()+0.5)/10.0
+    let v=(y.to_f64()+0.5)/10.0
+    if sand {return site_inside([478i32,64,502,55,508,53,512,65,503,66,478,65],u,v)}
+    site_inside([1067i32,604,1092,597,1095,597,1097,603,1108,604,
+        1113,614,1100,621,1079,621,1075,612,1066,606],u,v)
+}
+
+// Recompute only the local dusk inputs before the street lamps and
+// bloom. A restored edge can retire a false lamp but never seed one.
+fn lot_lighting(day:[u32],mut night:[u32],grid:[i32],sand:bool) {
+    let box=if sand {MapBox{left:475,top:50,right:517,bottom:70}}
+        else {MapBox{left:1063,top:594,right:1118,bottom:626}}
+    let expected=if sand {0xd277099403c01be3u64} else {0x87ce9826d5a3ebb3}
+    if lot_stamp(day,box)!=expected {return}
+    lot_relight(day,mut night,grid,sand,box)
+}
+
+priv fn lot_relight(day:[u32],mut night:[u32],grid:[i32],sand:bool,box:MapBox) {
+    let lit=if sand {lot_average(day,491,66)} else {lot_average(day,1080,621)}
+    let shade=if sand {lot_average(day,499,61)} else {lot_average(day,1082,613)}
+    let w=(box.right-box.left).to_u64()
+    let surface=Vec.with_capacity<u32>(w*(box.bottom-box.top).to_u64())
+    for y in box.top..box.bottom {
+        for x in box.left..box.right {
+            let c=day[(y*1280+x).to_u64()]&0xffffff
+            surface.push(if lot_receiver(sand,x,y) {lot_ambient(c,lit,shade)} else {c})
+        }
+    }
+    for y in box.top..box.bottom-3 {
+        for x in box.left..box.right-3 {
+            let k=(y-box.top).to_u64()*w+(x-box.left).to_u64()
+            let i=(y*1280+x).to_u64()
+            let c=surface[k]
+            if c==(day[i]&0xffffff) && surface[k+3]==(day[i+3]&0xffffff) &&
+                surface[k+3*w]==(day[i+3840]&0xffffff) {continue}
+            let gain=luma(c)-luma(day[i])
+            let east=std.num.max(luma(surface[k+3]),luma(day[i+3])+gain)
+            let south=std.num.max(luma(surface[k+3*w]),luma(day[i+3840])+gain)
+            night[i]=dusk_sample(c,east,south,x,y,world_zone(grid,x,y))
+        }
+    }
+}
+
+test "Night lot lift follows the same material from full shadow to the penumbra" {
+    let light=0xb4a394u32
+    let dark=0x383854u32
+    let half=twilight(dark,light,128)
+    let a=lot_ambient(dark,light,dark)
+    let b=lot_ambient(half,light,dark)
+    assert luma(a)>luma(dark)+80 && luma(a)<luma(b) && luma(b)<luma(light)
+    assert lot_ambient(0xff000000|dark,light,0xff000000|dark)==a
+    for c in [light,0xffffff,0x377048,0x264564,0x201f24,0x623525] {
+        assert lot_ambient(c,light,dark)==c
+    }
+    assert lot_ambient(dark,0x51516e,dark)==dark
+    assert lot_ambient(dark,0xd4d430,dark)==dark
+}
+
+test "Night lot guards each receiver independently and ignores unused alpha" {
+    let day=Vec.filled(1280*832,0xffb4a394u32)
+    let night=Vec.filled(1280*832,0x123456u32)
+    let grid=world_radiance()
+    let box=MapBox{left:475,top:50,right:517,bottom:70}
+    let key=lot_stamp(day,box)
+    assert key!=0 && lot_stamp([],box)==0
+    day[65*1280+499]^=0xff000000
+    day[612*1280+1084]^=1
+    assert lot_stamp(day,box)==key
+    day[65*1280+499]^=1
+    assert lot_stamp(day,box)!=key
+    for sand in [false,true] {lot_lighting(day,mut night,grid,sand)}
+    for c in night {assert c==0x123456}
+    assert lot_receiver(true,505,62) && !lot_receiver(true,505,68)
+    assert lot_receiver(false,1085,614) && !lot_receiver(false,1085,622)
+}
+
+test "Night lot retires an inferred lamp without creating one on the opposite edge" {
+    let light=0xb4a394u32
+    let dark=0x383854u32
+    let day=Vec.filled(1280*832,light)
+    let night=Vec.filled(1280*832,0x123456u32)
+    let grid=world_radiance()
+    let box=MapBox{left:1063,top:594,right:1118,bottom:626}
+    for y in 613u64..616 {for x in 1082u64..1094 {day[1280*y+x]=dark}}
+    let row=614u64*1280
+    // A dark post lies just outside the cast. Lifting the ground should
+    // never turn that foreground contrast into a string of bulbs.
+    day[row+1094]=0x292929
+    let key=lot_stamp(day,box)
+    let west=world_zone(grid,1079,614)
+    let east=world_zone(grid,1091,614)
+    assert west>0 && east>0
+    let before=dusk_sample(light,luma(dark),luma(light),1079,614,west)
+    let after=dusk_sample(light,255,255,1079,614,west)
+    let recovered=lot_ambient(dark,light,dark)
+    assert luma(before)>luma(after)
+    lot_relight(day,mut night,grid,false,box)
+    assert lot_stamp(day,box)==key
+    assert night[row+1079]==after
+    assert night[row+1091]==dusk_sample(recovered,255,255,1091,614,east)
+    assert night[row+1094]==0x123456 && night[row+1062]==0x123456
+}

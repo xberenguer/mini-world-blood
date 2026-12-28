@@ -1,0 +1,64 @@
+namespace projector
+
+// Keep complete ways and multipolygon rings through the 128-sample
+// rendering halo. The reader keeps only the new strip and this margin.
+fn west_node(p:MapPin)->bool {
+    p.x>=WEST_LEFT.to_f64()-480.0 && p.x<NORTH_LEFT.to_f64()+480.0 &&
+        p.y>=NORTH_TOP.to_f64()-480.0 && p.y<VALLEY_BASE.to_f64()+480.0
+}
+
+struct WestCoverage {
+    bins:[u64;48]=[0u64;48]
+    joins:[i32;3]=[0i32;3]
+    runways:i32=0,taxi:i32=0,water:i32=0
+}
+
+// Six by eight districts, 64 distinct 56 x 76 cells in each. A dense
+// subdivision or a repeated way cannot compensate for a missing edge.
+fn west_feature(mut c:WestCoverage,w:MapWay,pts:[MapPin]) {
+    if pts.len()<2 {return}
+    let a=pts[0]
+    if w.kind==.Runway {c.runways+=1}
+    if w.kind==.Taxi {c.taxi+=1}
+    if w.kind==.Pond && w.closed {c.water+=1}
+    for p in pts {
+        if p.x>=WEST_LEFT.to_f64() && p.x<NORTH_LEFT.to_f64() &&
+                p.y>=NORTH_TOP.to_f64() && p.y<VALLEY_BASE.to_f64() {
+            let x=(p.x-WEST_LEFT.to_f64()).to_u64()/56
+            let y=(p.y-NORTH_TOP.to_f64()).to_u64()/76
+            let k=x/8+6*(y/8)
+            c.bins[k]|=1u64<<(x%8+8*(y%8))
+        }
+        let edge=NORTH_LEFT.to_f64()
+        if (w.kind==.Road || w.kind==.Freeway) && (a.x<edge)!=(p.x<edge) {
+            let y=a.y+(p.y-a.y)*(edge-a.x)/(p.x-a.x)
+            if y>=NORTH_TOP.to_f64() && y<VALLEY_BASE.to_f64() {
+                let k=if y<0.0 {0u64} else if y<MAP_H.to_f64() {1} else {2}
+                c.joins[k]+=1
+            }
+        }
+        a=p
+    }
+}
+
+fn west_covered(c:WestCoverage)->bool {
+    if c.runways<3 || c.taxi<80 || c.water<4 {return false}
+    for n in c.joins {if n<3 {return false}}
+    for mask in c.bins {if std.u64.popcount(mask)<32 {return false}}
+    true
+}
+
+fn west_complete(out:Survey)->bool {
+    if out.phase!=34 || out.timestamp<=0 || out.timestamp>4102444800 {return false}
+    let coverage=WestCoverage{}
+    let ways=0u64
+    let points=0u64
+    for w in out.ways {
+        if w.end<=w.start || w.end>out.points.len() {return false}
+        if w.kind==.Ignore {continue}
+        ways+=1
+        points+=w.end-w.start
+        west_feature(mut coverage,w,out.points[w.start..w.end])
+    }
+    ways>=50000 && points>=350000 && west_covered(coverage)
+}
