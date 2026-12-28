@@ -1,0 +1,127 @@
+namespace projector
+
+priv fn oakey_at(ms:i64)->OakeyNight {
+    oakey_night(vegas_date(ms),DistrictClock{now:ms,phase:ms})
+}
+
+test "Oakey forest runs two dated seasons and stops after New Year's Day" {
+    let nights=0i32
+    let october=0i32
+    let short=0i32
+    // Noon in Las Vegas on each day from early 2025 through 2028.
+    for i in 0i64..1461 {
+        let ms=1735761600000i64+i*86400000
+        let t=vegas_date(ms)
+        let end=oakey_close(t)
+        if end>0 {
+            nights+=1
+            if t.month==10 {october+=1}
+            if end==1230 {short+=1}
+        }
+        assert oakey_at(ms)==OakeyNight{}
+    }
+    assert nights==58 && october==26 && short==2
+    for ms in [1791252000000i64,1798254240000,1798945440000,1709229600000,1798790400000] {
+        assert oakey_at(ms)==OakeyNight{}
+    }
+    for ms in [1793498648000i64,1796785440000,1798427048000,1798859040000] {
+        let d=oakey_at(ms)
+        assert d.lights==256 && d.rides==256 && d.tickets==256
+        assert d.autumn==(ms==1793498648000)
+    }
+}
+
+test "Oakey forest fades in, shuts the box office early and keeps lights in rain" {
+    for start in [1790987400000i64,1795829400000,1798421400000] {
+        assert oakey_at(start-1)==OakeyNight{} && oakey_at(start)==OakeyNight{}
+        assert oakey_at(start+15000).lights==128 && oakey_at(start+30000).lights==256
+        assert oakey_at(start+30000).rides==0 && oakey_at(start+180000).rides==256
+    }
+    for end in [1791172800000i64,1793507400000,1798173000000,1798435800000,1798777800000,1798867800000] {
+        let last=end-1800000
+        assert oakey_at(last-15000).tickets==256 && oakey_at(last).tickets==0
+        assert oakey_at(last).lights==256 && oakey_at(last).rides==256
+        let winding=oakey_at(end-15000)
+        assert winding.lights==128 && winding.rides==0 && winding.tickets==0
+        assert oakey_at(end)==OakeyNight{} && oakey_at(end+1)==OakeyNight{}
+    }
+    let at=1798427048000i64
+    for sky in [Conditions{storm:true},Conditions{rain:true},Conditions{interpolated:true,wet:128}] {
+        let d=oakey_night(vegas_date(at),DistrictClock{now:at,phase:at,sky:sky})
+        assert d.lights==256 && d.tickets==256
+        assert d.rides==(if sky.interpolated {128i32} else {0})
+    }
+}
+
+test "Oakey forest train stays in the western grove and dwells before repeating" {
+    let origin=site_origin(36.1524, -115.2324)
+    for car in 0i32..3 {
+        let prev=oakey_car(origin,0,car)
+        for i in 1i64..=960 {
+            let q=oakey_car(origin,i*50,car)
+            let loc=site_metres(origin,q.x,q.y)
+            assert loc.x> -50.01 && loc.x< -25.99 && loc.y> -23.01 && loc.y<11.01
+            assert std.f64.abs(q.x-prev.x)<0.16 && std.f64.abs(q.y-prev.y)<0.16
+            if i>820 {
+                assert std.f64.abs(q.x-prev.x)<0.001 && std.f64.abs(q.y-prev.y)<0.001
+            }
+            let old=oakey_car(origin,i*50-48000,car)
+            assert q.x==old.x && q.y==old.y
+            prev=q
+        }
+    }
+}
+
+test "Oakey forest respects covered ground, odd pans, edge crops and rewind" {
+    assert !oakey_registered([]) && !oakey_visible(valley_pan(PAN_WEST,540))
+    let pix=Vec.filled(2560*1664,0x171521u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let mask=Vec.filled(WEST_SUN_BYTES,255u8)
+    let ref=Vec.filled(106*72,0x171521u32)
+    let at=1798427048000i64
+    for i in 0i32..15 {
+        let p=match i {
+            8=>west_pan( -3598,540),9=>west_pan( -3604-2560,540),
+            10=>west_pan( -4860,1385),11=>west_pan( -4860,1383-1664),
+            _=>west_pan( -4860+i%2,540+(i/2)%2)
+        }
+        let phase=if i>=4 && i<=6 {at+12480} else {at}
+        let join=if i==4 || i==6 {MotionJoin{outgoing:at,weight:if i==4 {256} else {128}}}
+            else {MotionJoin{}}
+        let d=if i==7 {oakey_at(1793498648000)} else if i==13 {oakey_at(1798254248000)}
+            else {oakey_at(at)}
+        if i==14 {for entry in mut mask {entry=0}}
+        let tiles=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        oakey_draw(mut pix,mut keys,mut tiles,p,mask,DistrictClock{now:at,phase:phase},join,d)
+        let count=0i32
+        let changed=0i32
+        for j in 0u64..ref.len() {
+            let x= -3624+(j%106).to_i32()-p.x
+            let y=1344+(j/106).to_i32()-p.y
+            if x<0 || y<0 || x>=2560 || y>=1664 {continue}
+            let k=(2560*y+x).to_u64()
+            if i==0 {ref[j]=pix[k]}
+            if pix[k]!=ref[j] {changed+=1}
+            if pix[k]==0x171521 {continue}
+            count+=1
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(512*row+col).to_u64()]==0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            if i!=12 {pix[k]=0x171521}
+        }
+        if i>=13 {assert count==0 && tiles==0}
+        else {
+            assert count>75
+            if i>=5 && i<=7 {assert changed>70} else {assert changed==0}
+        }
+        if i==12 {
+            ascii_finish(mut pix,keys)
+            assert ascii_frame(pix)
+            for v in mut pix {v=0x171521}
+        }
+    }
+}

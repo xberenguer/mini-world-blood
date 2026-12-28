@@ -1,0 +1,113 @@
+namespace projector
+
+// The one-way lane at 4860 South Decatur, immediately north of
+// Tropicana. Local metres from the centre of the restaurant.
+fn decatur_origin()->MapPin {site_origin(36.10163964, -115.20744444)}
+
+fn decatur_visible(p:Pan)->bool {
+    p.extended && south_overlap(p,328,1358,350,1377)
+}
+
+@overflow(wrap)
+fn decatur_registered(night:[u32])->bool {
+    if night.len()!=SOUTH_SIZE {return false}
+    let h=14695981039346656037u64
+    for y in 1359i32..1376 {
+        for x in 329i32..349 {
+            let i=(y*MAP_W+x-MAP_LEFT).to_u64()
+            h=(h^(night[i]&0xffffff).to_u64())*1099511628211
+        }
+    }
+    h==0x7fd103e3b90fafd7
+}
+
+fn decatur_open(sun:[u8],x:i32,y:i32)->bool {
+    if sun.len()<SOLAR_BASE || x<657 || x>699 || y<2717 || y>2753 {return false}
+    let u=x-2*NORTH_LEFT
+    let v=y-2*NORTH_TOP
+    let a=u/2
+    let b=v/2
+    if !hacienda_traffic_ground(sun,a,b) || (u%2!=0 && !hacienda_traffic_ground(sun,a+1,b)) {return false}
+    v%2==0 || (hacienda_traffic_ground(sun,a,b+1) && (u%2==0 || hacienda_traffic_ground(sun,a+1,b+1)))
+}
+
+@derive(Copy,Eq)
+struct DecaturService {lobby:i32=0,night:i32=0,wet:i32=0,demand:i32=0,pair:i32=0}
+
+fn decatur_service(t:VegasTime,clock:DistrictClock)->DecaturService {
+    // The drive-through continues after the lobby closes. Demand is
+    // illustrative. Hold its heat estimate across each two-minute slot.
+    let ms=minute_ms(t,clock.now).to_i32()
+    let lobby=lamp_fade(std.num.min(ms-21600000,79200000-ms),18000)
+    let meal=(t.hour>=11 && t.hour<14) || (t.hour>=17 && t.hour<20)
+    let late=t.hour>=22 || t.hour<6
+    let hot=lamp_fade(breeze_heat(t,(ms/120000)*120000)-920,110)
+    let demand=if meal {225i32} else if late {77} else {159}
+    let pair=if meal {161i32} else if late {84} else {116}
+    let weather=if clock.sky.interpolated {clock.sky} else {settled(clock.sky)}
+    DecaturService{lobby:lobby,night:256-t.daylight,wet:weather.wet,
+        demand:demand+hot*21/256,pair:pair+hot*13/256}
+}
+
+fn decatur_count(service:DecaturService,phase:i64)->i32 {
+    let age=(phase%120000+120000)%120000
+    let slot=((phase-age)/120000%100000000).to_i32()
+    if grain(slot,4860)%256>=service.demand {return 0}
+    if grain(slot,7272)%256<service.pair {return 2}
+    1
+}
+
+// Ten points along OSM way 775390808. Columns are east, north
+// and cumulative distance. Average short chords through the turns.
+priv fn decatur_route(m:f64)->MapPin {
+    let pts=[(15.7f64,16.0f64,0.0f64),(15.6, -0.4,16.4),(14.0, -5.3,21.555),
+        (10.9, -8.0,25.666),( -14.5, -8.0,51.066),( -19.3, -6.2,56.192),
+        ( -20.0,1.4,63.824),( -20.5,12.6,75.036),( -16.9,15.4,79.596),
+        ( -12.4,16.6,84.254)]
+    for i in 1u64..pts.len() {
+        let a=pts[i-1]
+        let b=pts[i]
+        if m<=b.2 {
+            let f=std.f64.max(0.0,(m-a.2)/(b.2-a.2))
+            return MapPin{x:a.0+(b.0-a.0)*f,y:a.1+(b.1-a.1)*f}
+        }
+    }
+    MapPin{x: -12.4,y:16.6}
+}
+
+fn decatur_point(m:f64)->MapPin {
+    let a=decatur_route(m-1.3)
+    let b=decatur_route(m)
+    let c=decatur_route(m+1.3)
+    MapPin{x:(a.x+2.0*b.x+c.x)*0.25,y:(a.y+2.0*b.y+c.y)*0.25}
+}
+
+@derive(Copy)
+struct DecaturTrip {metres:f64=0.0,power:i32=0,brake:bool=false,window:i32=0}
+
+priv fn decatur_roll(age:i32,start:i32,stop:i32)->f64 {
+    let f=std.f64.clamp((age-start).to_f64()/(stop-start).to_f64(),0.0,1.0)
+    f*f*(3.0-2.0*f)
+}
+
+fn decatur_trip(phase:i64,second:bool)->DecaturTrip {
+    let age=((phase%120000+120000)%120000).to_i32()
+    let start=if second {26000i32} else {0}
+    let leave=if second {98000i32} else {65000}
+    let order=if second {48000i32} else {29000}
+    let arrive=if second {79000i32} else {42000}
+    let end=leave+19000
+    let fade=lamp_fade(std.num.min(age-start,end-age),1800)
+    if fade==0 {return DecaturTrip{}}
+    let distance=21.6*decatur_roll(age,start,start+12000)
+    if second {
+        distance+=13.4*decatur_roll(age,order,57000)+9.8*decatur_roll(age,71000,arrive)
+    } else {
+        distance+=23.2*decatur_roll(age,order,arrive)
+    }
+    distance+=39.454*decatur_roll(age,leave,end)
+    let pause=(age>=start+12000 && age<order) || (age>=arrive && age<leave) ||
+        (second && age>=57000 && age<71000)
+    let service=lamp_fade(std.num.min(age-arrive-2500,leave-1200-age),1500)
+    DecaturTrip{metres:distance,power:fade,brake:pause,window:service}
+}

@@ -1,0 +1,76 @@
+namespace projector
+
+// Soft cores straddle sample boundaries so the train and moving
+// lights glide between glyphs. Keep the neighbouring buildings dark.
+priv fn oakey_bulb(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],
+        q:MapPin,hue:u32,power:i32) {
+    if power<=0 {return}
+    let a=std.f64.round(q.x).to_i32()
+    let b=std.f64.round(q.y).to_i32()
+    let dx=((q.x-a.to_f64())*32.0).to_i32()
+    let dy=((q.y-b.to_f64())*32.0).to_i32()
+    for j in -3i32..=3 {
+        let v=j*32-dy
+        for i in -3i32..=3 {
+            let u=i*32-dx
+            let d=u*u+v*v
+            if d>=11264 {continue}
+            let k=if d<2304 {256i32} else {(11264-d)*(11264-d)/313600}
+            let weight=power*k/256
+            if weight>0 && west_ground_open(mask,a+i,b+j) {
+                hotel_dot(mut pix,mut keys,mut tiles,a+i-p.x,b+j-p.y,hue,weight.to_u32())
+            }
+        }
+    }
+}
+
+priv fn oakey_round(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],
+        d:OakeyNight,phase:i64,weight:i32) {
+    let origin=site_origin(36.1524, -115.2324)
+    let autumn=d.autumn
+    let ink=if autumn {[0xff6100u32,0x9e23ff,0xff9f19,0xaeff38]}
+        else {[0xf81035u32,0x15fc94,0xffdb61,0x2fbaff]}
+    // Clusters across the grove, the open central walk and the
+    // little midway east of the hall. Positions are illustrative.
+    let lights=d.lights*weight/256
+    let points=[( -53i32,8i32),( -55, -7),( -52, -21),( -38, -27),( -23, -27),
+        ( -18, -18),( -44,3),( -34, -8),( -35,4),( -16,9),( -9, -20),
+        (35, -17),(38, -28),(48, -34),(60, -29),(69, -21),(64, -12)]
+    for i in 0u64..points.len() {
+        let k=points[i]
+        let q=site_point(origin,k.0.to_f64(),k.1.to_f64(),0.0)
+        let t=((phase%7200+14400-i.to_i64()*673)%7200).to_i32()
+        let gain=136+120*lamp_fade(std.num.min(t,7200-t),3600)/256
+        oakey_bulb(mut pix,mut keys,mut tiles,p,mask,q,ink[i%4],lights*gain/256)
+    }
+    for e in [ -32.0f64, -24.0] {
+        let q=site_point(origin,e,19.0,0.0)
+        oakey_bulb(mut pix,mut keys,mut tiles,p,mask,q,0xffefab,d.tickets*weight/256)
+    }
+    // A chase of lights between the surveyed ends of the slide.
+    let strip=if autumn {0xb446ffu32} else {0x7cddff}
+    let age=((phase%5600+5600)%5600).to_i32()
+    for i in 0i32..6 {
+        let q=site_point(origin, -14.0-5.4*i.to_f64(), -56.0,0.0)
+        let a=age-1150-585*i
+        let pulse=lamp_fade(960-std.num.max(a, -a),960)
+        let alpha=lights*(114+142*pulse/256)/256
+        oakey_bulb(mut pix,mut keys,mut tiles,p,mask,q,strip,alpha)
+    }
+    let ride=d.rides*weight/256
+    if ride==0 {return}
+    for car in [2i32,1,0] {
+        let q=oakey_car(origin,phase,car)
+        let color=if car==0 {0xfffee1u32} else if car==1 {ink[3]} else {ink[0]}
+        oakey_bulb(mut pix,mut keys,mut tiles,p,mask,q,color,ride)
+    }
+}
+
+fn oakey_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],
+        clock:DistrictClock,join:MotionJoin,d:OakeyNight) {
+    if d.lights==0 || !oakey_visible(p) || mask.len()!=WEST_SUN_BYTES ||
+            pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let prior=if join.outgoing==clock.phase || join.weight>256 {0i32} else {join.weight.to_i32()}
+    if prior>0 {oakey_round(mut pix,mut keys,mut tiles,p,mask,d,join.outgoing,prior)}
+    if prior<256 {oakey_round(mut pix,mut keys,mut tiles,p,mask,d,clock.phase,256-prior)}
+}

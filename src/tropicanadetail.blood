@@ -1,0 +1,170 @@
+namespace projector
+
+// All positions follow the curved survey in metres. The bucket rests
+// within the closed bay and the two workers approach from opposite ends.
+fn tropicana_pin(r:SouthRoad,b:TropicanaBay,m:f64,height:f64)->MapPin {
+    let a=south_point(r,m,b.offset)
+    MapPin{x:2.0*a.x+0.5,y:2.0*a.y+0.5-0.55*height}
+}
+
+// Dig or lift, hold, settle. When the shift ends the boom folds and
+// the bucket is left on the ground. The crew clock can be dialled back.
+fn tropicana_lift(phase:i64,crew:i32)->f64 {
+    let at=((phase%24000+24000)%24000).to_i32()
+    let up=lamp_fade(at-3000,6000)
+    let down=lamp_fade(at-13500,7500)
+    (up-down).to_f64()*crew.to_f64()/65536.0
+}
+
+// A truck and a reel each span roughly one printable cell here.
+// Set their silhouettes while the foreground still owns the cell, so
+// the ordinary aircraft, weather and final glyph passes can cover it.
+priv fn tropicana_shape(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        a:MapPin,code:i32,hue:u32,power:i32) {
+    let x=std.f64.floor(a.x).to_i32()-p.x
+    let y=std.f64.floor(a.y).to_i32()-p.y
+    if x<0 || x>=2560 || y<0 || y>=1664 || power<=0 {return}
+    let col=x/5
+    let row=(y+1)/7
+    let first=(std.num.max(0,row*7-1)*2560+col*5).to_u64()
+    let shape=glyph(code)>>(if row==0 {5u64} else {0})
+    let n=if row==0 || row==237 {6i32} else {7}
+    let road=avg(avg(pix[first],pix[first+2564]),avg(pix[first+10244],pix[first+12801]))
+    let base=twilight(0x181824,road,(power/2).to_u32())
+    ink_cell(mut pix,first,n,shape,twilight(hue,base,power.to_u32()),base)
+    mark_foreground(mut keys,col,row)
+    tiles=tiles|(1u64<<(8*(row/34)+col/64).to_u64())
+}
+
+priv fn tropicana_load(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        r:SouthRoad,b:TropicanaBay,w:TropicanaWork,m:f64,day:i32) {
+    let power=w.gear
+    let sun=(day+(256-day)*w.crew/256).to_u32()
+    let iron=twilight(0x696069,0x2c2631,sun)
+    let metal=twilight(0xe4dccb,0x595158,sun)
+    let orange=twilight(0xf58623,0x8e4620,sun)
+    // Cab, cargo bed, rear chevrons and dark windshield.
+    for k in [-1i32,0,1] {
+        let s=k.to_f64()
+        let a=tropicana_pin(r,b,m-47.0,1.8+s)
+        let z=tropicana_pin(r,b,m-38.0,1.8+s)
+        park_line(mut pix,mut keys,mut tiles,p,a,z,if k==0 {iron} else {metal},power)
+        park_dot(mut pix,mut keys,mut tiles,p,a,orange,power)
+        park_dot(mut pix,mut keys,mut tiles,p,z,metal,power)
+    }
+    let cab=tropicana_pin(r,b,m-40.5,3.0)
+    let body=twilight(0xfffae3,0x8a8692,sun)
+    tropicana_shape(mut pix,mut keys,mut tiles,p,cab,35,body,power)
+    // Laid-down rails, amber conduit or temporary steel road plates.
+    let stock=if w.site==TROP_RAIL {metal} else if w.site==TROP_FEED && w.stage==2 {iron} else {orange}
+    for h in [0.5f64,2.4] {
+        let a=tropicana_pin(r,b,m+30.0,h)
+        let z=tropicana_pin(r,b,m+41.0,h)
+        park_line(mut pix,mut keys,mut tiles,p,a,z,stock,power)
+    }
+    let material=tropicana_pin(r,b,m+34.5,1.8)
+    tropicana_shape(mut pix,mut keys,mut tiles,p,material,61,stock,power)
+    if w.site==TROP_FEED {
+        // Wooden flanges either side of the cable drum. More cable
+        // remains on the drum early in the job than near reinstatement.
+        let centre=tropicana_pin(r,b,m+21.0,2.4)
+        let rim=twilight(0xefba73,0x794d36,sun)
+        let radius=if w.stage==2 {1.55f64} else {2.0}
+        for i in 0i32..12 {
+            let a=i.to_f64()*std.f64.PI/6.0
+            let pt=MapPin{x:centre.x+radius*std.f64.cos(a),y:centre.y+radius*std.f64.sin(a)}
+            park_dot(mut pix,mut keys,mut tiles,p,pt,rim,power)
+        }
+        tropicana_shape(mut pix,mut keys,mut tiles,p,centre,if w.stage==2 {111} else {79},rim,power)
+    }
+}
+
+priv fn tropicana_arm(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        r:SouthRoad,b:TropicanaBay,w:TropicanaWork,m:f64,phase:i64,day:i32,power:i32) {
+    let lift=tropicana_lift(phase,w.crew)
+    let sun=(day+(256-day)*w.crew/256).to_u32()
+    let yellow=twilight(0xffb322,0x885329,sun)
+    let tool=twilight(0x625154,0x2e2730,sun)
+    let reach=if w.site==TROP_RAIL {8.4} else if w.site==TROP_FEED && w.stage==2 {4.3} else {6.5}
+    let base=tropicana_pin(r,b,m,2.6)
+    let hinge=tropicana_pin(r,b,m+3.4-1.4*lift,4.3+4.2*lift)
+    let tip=tropicana_pin(r,b,m+reach-2.8*lift,0.4+4.5*lift)
+    let track=tropicana_pin(r,b,m-3.6,0.2)
+    let back=tropicana_pin(r,b,m-3.6,3.5)
+    park_line(mut pix,mut keys,mut tiles,p,track,tropicana_pin(r,b,m+2.6,0.2),tool,power)
+    park_line(mut pix,mut keys,mut tiles,p,back,base,yellow,power)
+    park_line(mut pix,mut keys,mut tiles,p,base,hinge,yellow,power)
+    park_line(mut pix,mut keys,mut tiles,p,hinge,tip,yellow,power)
+    let bucket=tropicana_pin(r,b,m+reach-1.2-2.8*lift,0.25+3.6*lift)
+    park_line(mut pix,mut keys,mut tiles,p,tip,bucket,tool,power)
+    let arm=if lift>0.48 {if hinge.x>base.x {47} else {92}} else {76}
+    tropicana_shape(mut pix,mut keys,mut tiles,p,base,arm,yellow,power)
+    if w.site==TROP_RAIL {
+        // A lifted length of the median rail under the hook.
+        let rail=tropicana_pin(r,b,m+reach+6.0-2.8*lift,0.4+4.5*lift)
+        park_line(mut pix,mut keys,mut tiles,p,tip,rail,twilight(0xede4c6,0x655d5f,sun),power)
+    }
+}
+
+priv fn tropicana_team(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        r:SouthRoad,b:TropicanaBay,m:i32,w:TropicanaWork,t:VegasTime,clock:DistrictClock,join:MotionJoin) {
+    let day=std.num.clamp(t.daylight,0,256)
+    let x=m.to_f64()
+    tropicana_load(mut pix,mut keys,mut tiles,p,r,b,w,x,day)
+    if w.crew==0 {
+        tropicana_arm(mut pix,mut keys,mut tiles,p,r,b,w,x,0,day,w.gear)
+        return
+    }
+    let watch=south_point(r,x+15.0,b.offset)
+    workzone_worker(mut pix,mut keys,mut tiles,p,watch,0,day,w.crew)
+    if day<256 {
+        let a=tropicana_pin(r,b,x-9.0,0.1)
+        let z=tropicana_pin(r,b,x-9.0,5.4)
+        let lamp=w.crew*(256-day)/256
+        park_line(mut pix,mut keys,mut tiles,p,a,z,0x968078,lamp)
+        tropicana_shape(mut pix,mut keys,mut tiles,p,z,42,0xfff7ea,lamp)
+        park_line(mut pix,mut keys,mut tiles,p,MapPin{x:z.x-1.0,y:z.y},MapPin{x:z.x+2.0,y:z.y},0xfff6de,lamp)
+    }
+    for pass in 0i32..2 {
+        let k=if pass==0 {join.weight.to_i32()} else {256-join.weight.to_i32()}
+        if k<=0 {continue}
+        let tick=if pass==0 {join.outgoing} else {clock.phase}
+        let phase=tick+m.to_i64()*839
+        let walk=south_point(r,x-30.0+workzone_walk(phase),b.offset)
+        workzone_worker(mut pix,mut keys,mut tiles,p,walk,phase,day,w.crew*k/256)
+        tropicana_arm(mut pix,mut keys,mut tiles,p,r,b,w,x,phase,day,w.gear*k/256)
+    }
+}
+
+fn tropicana_detail(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        clock:DistrictClock,t:VegasTime,join:MotionJoin) {
+    let w=tropicana_work(clock.now,t)
+    let power=w.gear
+    if power<=0 || !tropicana_visible(p,w.site) || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let orange=twilight(0xf25c15,0xe48029,std.num.clamp(t.daylight,0,256).to_u32())
+    for id in SOUTH_TROP_EAST_EB..=SOUTH_SINATRA_NB {
+        if !tropicana_route(id,w.site) {continue}
+        let r=south_route(id)
+        for i in 0i32..4 {
+            let b=tropicana_bay(id,w.site,i)
+            if b.first==0 {break}
+            let steps=tropicana_steps(b)
+            for j in 0i32..=steps {
+                let a=tropicana_post(r,b,j,steps)
+                let x=std.f64.round(a.x*2.0+0.5).to_i32()-p.x
+                let y=std.f64.round(a.y*2.0+0.5).to_i32()-p.y
+                workzone_ink(mut pix,mut keys,mut tiles,x,y,orange,power)
+                workzone_ink(mut pix,mut keys,mut tiles,x,y-1,0xffdfb2,power*2/3)
+                if j==0 || j==steps {
+                    let head=MapPin{x:a.x*2.0+0.5,y:a.y*2.0}
+                    tropicana_shape(mut pix,mut keys,mut tiles,p,head,94,0xff8d25,power)
+                }
+            }
+            for index in 0i32..2 {
+                let m=tropicana_station(b,w.site,index)
+                if m==0 {break}
+                tropicana_team(mut pix,mut keys,mut tiles,p,r,b,m,w,t,clock,join)
+            }
+        }
+    }
+}

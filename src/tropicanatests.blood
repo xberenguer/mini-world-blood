@@ -1,0 +1,259 @@
+namespace projector
+
+priv fn trop_test(now:i64)->TropicanaWork {tropicana_work(now,vegas_date(now))}
+
+test "Tropicana contains nine whole overnight shifts and no recurring one-lane closure" {
+    let first=1711432800000i64
+    let shifts=0i32
+    for n in -2i64..14 {
+        let start=first+n*86400000
+        let clear=start+37800000
+        assert trop_test(start-480001)==TropicanaWork{}
+        if n<0 || n==4 || n==5 || n>10 {
+            assert trop_test(start+7200000)==TropicanaWork{}
+            continue
+        }
+        assert trop_test(start-480000).site==TROP_RAIL
+        assert trop_test(start).shift.power==0 && trop_test(start+22500).shift.power==128
+        assert trop_test(start+90000).crew==256
+        assert trop_test(start+3600000).site==TROP_RAIL
+        assert trop_test(clear-90000).shift.power==256 && trop_test(clear-67500).crew==128
+        assert trop_test(clear).shift.finish==trop_test(clear).shift.elapsed
+        assert trop_test(clear+2100000)==TropicanaWork{}
+        shifts+=1
+    }
+    assert shifts==9
+    assert trop_test(first+365*86400000+90000)==TropicanaWork{}
+    assert trop_test(first+730*86400000+90000)==TropicanaWork{}
+    assert !tropicana_route(SOUTH_TROP_EAST_EB,trop_test(1798470900000).site)
+}
+
+test "Tropicana gas relocation lasts one report day and the power site keeps equipment overnight" {
+    let gas=1792566000000i64
+    assert trop_test(gas-1)==TropicanaWork{} && trop_test(gas+600000).site==TROP_GAS
+    assert trop_test(gas+39000000).crew==256
+    assert trop_test(gas+68400000).crew==0 && trop_test(gas+68400000).shift.power==256
+    assert trop_test(gas+86400000).shift.power==0 && trop_test(gas+88500000)==TropicanaWork{}
+    let start=1795420800000i64
+    let end=1798704000000i64
+    assert trop_test(start-1)==TropicanaWork{} && trop_test(start).shift.power==0
+    for i in 0i64..38 {
+        let day=start+i*86400000
+        let overnight=trop_test(day+3600000)
+        let eleven=trop_test(day+39600000)
+        assert overnight.site==TROP_FEED && overnight.shift.power==256 && overnight.crew==0
+        assert eleven.shift.power==256 && eleven.stage==i.to_i32()/13
+        let off=i%7>=5 || i==3 || i==32
+        assert eleven.crew==(if off {0} else {256})
+        assert eleven.shift.elapsed==3600000 && eleven.shift.finish==7200000
+    }
+    assert trop_test(end-22500).shift.power==128
+    assert trop_test(end).shift.power==0 && trop_test(end+2100000)==TropicanaWork{}
+    assert tropicana_lift(11000,0)==0.0 && tropicana_lift(10000,256)==1.0
+    assert tropicana_lift(0,256)==0.0 && tropicana_lift(-14000,256)==1.0
+}
+
+test "Tropicana sites leave all represented lanes clear and equipment off bridges and junctions" {
+    let sites=0i32
+    let posts=0i32
+    for now in [1711441200000i64,1792605000000,1798470900000] {
+        let w=trop_test(now)
+        for id in 0i32..SOUTH_ROUTES {
+            if !tropicana_route(id,w.site) {continue}
+            let road=south_route(id)
+            let open=if id==SOUTH_TROP_EAST_EB {1} else {0}
+            let block=tropicana_block(id,w.site)
+            for m in block.first..=block.last {
+                let x=m.to_f64()
+                let a=south_offset(road,open)+tropicana_offset(id,open,x,w)
+                if open==0 && road.lanes==2 {
+                    let z=south_offset(road,1)+tropicana_offset(id,1,x,w)
+                    assert z-a>3.49
+                }
+                assert std.f64.abs(tropicana_offset(id,open,x+1.0,w)-tropicana_offset(id,open,x,w))<0.22
+            }
+            for k in 0i32..4 {
+                let b=tropicana_bay(id,w.site,k)
+                if b.first==0 {break}
+                let steps=tropicana_steps(b)
+                for j in 0i32..=steps {
+                    let d=b.first.to_f64()+(b.last-b.first).to_f64()*j.to_f64()/steps.to_f64()
+                    let a=tropicana_post(road,b,j,steps)
+                    assert a.x>=1383.0 || a.y>=836.0
+                    for lane in open..road.lanes {
+                        assert south_sight(road,lane,d.to_i32())==256
+                        let centre=south_offset(road,lane)+tropicana_offset(id,lane,d,w)
+                        let point=south_point(road,d,centre)
+                        let axis=south_point(road,d,centre+2.45)
+                        let dx=a.x-point.x
+                        let dy=a.y-point.y
+                        let u=axis.x-point.x
+                        let v=axis.y-point.y
+                        assert dx*dx+dy*dy>=u*u+v*v
+                    }
+                    posts+=1
+                }
+                for j in 0i32..2 {
+                    let m=tropicana_station(b,w.site,j)
+                    if m==0 {break}
+                    for d in m-48..=m+42 {
+                        for lane in open..road.lanes {
+                            assert south_sight(road,lane,d)==256
+                            let a=south_offset(road,lane)+tropicana_offset(id,lane,d.to_f64(),w)
+                            assert std.f64.abs(a-b.offset)>3.95
+                        }
+                    }
+                    sites+=1
+                }
+            }
+        }
+    }
+    assert sites==6 && posts==179
+}
+
+test "Tropicana full streams preserve ticket order and clear the eastbound work lane" {
+    let a=[SouthCar{};256]
+    let b=[SouthCar{};256]
+    for now in [1711432800000i64,1711470600000,1792566000000,1792652400000,1795420800000,1798704000000] {
+        let job=trop_test(now)
+        for id in SOUTH_TROP_EAST_EB..=SOUTH_SINATRA_NB {
+            if !tropicana_route(id,job.site) {continue}
+            let r=south_route(id)
+            for lane in 0i32..r.lanes {
+                let speed=south_speed(r,lane).to_f64()/1000.0
+                let size=0u64
+                for j in -20i64..=150 {
+                    let when=now+j*1000
+                    let w=trop_test(when)
+                    let d=SouthDemand{before:10000,current:10000,after:10000,elapsed:0,route:id,shift:w.shift,site:w.site}
+                    let n=south_lane(mut b,r,lane,when,d)
+                    let k=0u64
+                    for z in 0u64..n {
+                        let car=b[z]
+                        if z>0 {assert b[z-1].metres-car.metres>10.6}
+                        if w.shift.power>0 && id==SOUTH_TROP_EAST_EB && lane==0 {
+                            assert car.metres<530.0 || car.metres>786.0
+                        }
+                        if j== -20 {continue}
+                        while k<size && a[k].ticket<car.ticket {k+=1}
+                        if k>=size || a[k].ticket!=car.ticket {
+                            assert car.metres<speed+0.02
+                            continue
+                        }
+                        let moved=car.metres-a[k].metres
+                        assert moved>=0.0 && moved<=speed+0.02
+                    }
+                    for z in 0u64..n {a[z]=b[z]}
+                    size=n
+                }
+            }
+        }
+    }
+}
+test "Tropicana moves vehicles before setup and removes plant before returning the lanes" {
+    for dates in [(1711432800000i64,1711470600000i64),(1792566000000,1792652400000),(1795420800000,1798704000000)] {
+        let first=dates.0
+        let end=dates.1
+        for i in 0i64..=900 {
+            let a=trop_test(first+i*100)
+            let z=trop_test(end-i*100)
+            assert a.shift.power==z.shift.power && a.gear==z.gear
+            if a.gear>0 {assert a.shift.power==256}
+            if a.shift.power<256 {assert a.gear==0}
+            assert a.crew<=a.gear && z.crew<=z.gear
+        }
+        assert trop_test(first+45000).gear==0 && trop_test(end-45000).gear==0
+        assert trop_test(first+67500).gear==128 && trop_test(end-67500).gear==128
+        assert trop_test(first+90000).gear==256 && trop_test(end-90000).gear==256
+    }
+}
+
+test "Tropicana morning merge queues at Koval then discharges with real ticket brake lamps" {
+    let zone=south_route(SOUTH_TROP_EAST_EB)
+    let a=[SouthCar{};256]
+    let b=[SouthCar{};256]
+    let most=0i32
+    let clear=false
+    let open=0i32
+    let light=0i32
+    // March 26, 2024 PDT. Same demand, dispatch and signals for the
+    // control. Count only tickets still present a second later.
+    for with_work in [false,true] {
+        for step in 0i64..180 {
+            let at=1711465350000i64+step*1000
+            let w=trop_test(at)
+            let d=south_demand(zone,south_clock(at,(0,0)))
+            if with_work {d.site=w.site;d.shift=w.shift}
+            let count=south_lane(mut a,zone,1,at,d)
+            d.elapsed+=1000
+            if with_work {d.shift.elapsed+=1000}
+            let size=south_lane(mut b,zone,1,at+1000,d)
+            let k=0u64
+            let queue=0i32
+            for j in 0u64..count {
+                let car=a[j]
+                if car.metres<557.0 || car.metres>=787.0 {continue}
+                while k<size && b[k].ticket<car.ticket {k+=1}
+                if k>=size || b[k].ticket!=car.ticket {continue}
+                if b[k].metres-car.metres<0.5 {
+                    assert car.brake>=200
+                    queue+=1
+                }
+                if with_work && car.metres<784.0 && b[k].metres>=784.0 {
+                    assert south_phase(at+1000,zone.gates[2])<SOUTH_GREEN+1000
+                    light+=1
+                }
+            }
+            if !with_work {open=std.num.max(open,queue);continue}
+            most=std.num.max(most,queue)
+            if most>=4 && queue==0 {clear=true}
+        }
+    }
+    assert most>=4 && open<most && clear && light>8
+}
+
+test "Tropicana full and cached district passes agree during setup, work, hold, release and teardown" {
+    let live=window_city()
+    let full=window_city()
+    live.cache.south=South{light:Vec.filled(SOUTH_SIZE,0x91886du32),dark:Vec.filled(SOUTH_SIZE,0x212435u32),
+        current:Vec.filled(CROP_SIZE,0u32)}
+    full.cache.south=South{light:Vec.filled(SOUTH_SIZE,0x91886du32),dark:Vec.filled(SOUTH_SIZE,0x212435u32),
+        current:Vec.filled(CROP_SIZE,0u32)}
+    let flights=FlightPool{}
+    for p in [south_pan(2760,704),south_pan(2761,705)] {
+        for now in [1711432801500i64,1711432867500,1711441200000,1711441200027,1711441213000,
+                1711470600000,1792604983000,1792634400000,1792652400100,1711441200000] {
+            let clock=DistrictClock{now:now,phase:now}
+            let t=vegas_date(now)
+            let join=MotionJoin{}
+            if now==1711441213000 {join=MotionJoin{outgoing:now-12800,weight:133}}
+            live.cache.join=join
+            full.cache.join=join
+            full.cache.far=false
+            full.cache.valid=false
+            let _=district_view(mut live.view,mut live.pixels,mut live.keys,mut live.damage,mut live.cache,
+                p,0,[],0,clock,t,flights)
+            let _=district_view(mut full.view,mut full.pixels,mut full.keys,mut full.damage,mut full.cache,
+                p,0,[],0,clock,t,flights)
+            assert live.cache.far && full.cache.far
+            for i in 0u64..live.view.len() {assert live.view[i]==full.view[i]}
+            for i in 0u64..live.pixels.len() {assert live.pixels[i]==full.pixels[i]}
+        }
+    }
+}
+
+test "Tropicana cannot borrow an inner ticket whose own reservation is after clearance" {
+    let r=south_route(SOUTH_TROP_EAST_EB)
+    let lane=south_queue(r,1).stream
+    let ticket=278442438i64
+    let outside=auto_seed(ticket,lane)
+    let inside=auto_seed(ticket,lane-1)
+    assert outside==994729 && inside==119294
+    let d=SouthDemand{before:6000,current:6000,after:6000,elapsed:0,route:r.id,site:TROP_RAIL}
+    d.shift=trop_test(1712334600000).shift
+    assert tropicana_inlet(d,1,2427,ticket,outside,lane,r.slot)==outside
+    assert tropicana_inlet(d,0,-95,ticket,inside,lane-1,r.slot)==inside
+    d.shift.finish+=96
+    assert tropicana_inlet(d,1,2427,ticket,outside,lane,r.slot)==inside
+    assert tropicana_inlet(d,0,-95,ticket,inside,lane-1,r.slot)==1000000
+}

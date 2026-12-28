@@ -1,0 +1,162 @@
+namespace projector
+
+test "Airbus lamps use the measured nose station and only supported turn or report shapes" {
+    for code in ["A319","A19N","A320","A20N","A321","A21N"] {
+        let m=airframe(code,"")
+        let l=airbus_lamps(m,.Reported)
+        assert std.f64.abs((16.0-l.gear)*m.length.to_f64()/3200.0-5.07)<0.001
+        assert l.top>0.0 && l.top<l.gear && jet_outline(jet_plan(m),l.gear,0.0).body>0.0
+        assert jet_outline(jet_plan(m),l.wing,2.5).edge>0.0
+        assert airbus_lamps(m,.Strip).gear==l.gear
+        m.quality=0
+        assert airbus_lamps(m,.Model).wing==l.wing
+        assert airbus_lamps(m,.Reported).gear==0.0 && airbus_lamps(m,.Stand).gear==0.0
+        m.quality=1
+        assert airbus_lamps(m,.Model).gear==0.0
+        m.quality=2
+        m.alternate=true
+        assert airbus_lamps(m,.Reported).gear==0.0
+    }
+    for code in ["B737","B738","B739","B38M","A318","A332","A35K","A320X","C172","EC30",""] {
+        assert airbus_lamps(airframe(code,"A3"),.Reported).gear==0.0
+    }
+}
+
+test "Airbus lamps separate lineup, roll and liftoff without flashing the forward lights" {
+    for code in ["A319","A320","A321"] {
+        let p=depart_jet(2117.0)
+        p.model=airframe(code,"")
+        p.model.quality=0
+        let m=airbus_lamps(p.model,.Model)
+        let lineup=flight_lights(p,.Model,.TaxiOut,0,600)
+        assert lineup.strobe==256 && lineup.taxi==256 && lineup.landing==0
+        assert airbus_ink(lineup,m,true,m.gear,0.0,0.0,0)==0xffecd8
+        assert airbus_ink(lineup,m,true,m.wing,2.5,2.5,0)==0
+        let roll=flight_lights(p,.Model,.Takeoff,0,600)
+        assert roll.strobe==256 && roll.landing==256
+        assert airbus_ink(roll,m,true,m.gear,0.0,0.0,0)==0xfffaec
+        assert airbus_ink(roll,m,true,15.0,0.0,0.0,0)==0
+        assert airbus_ink(roll,m,false,m.gear,0.0,0.0,0)==0
+        p.ground=false
+        p.feet=9999.0
+        let red=flight_lights(p,.Model,.Climb,0,0)
+        let white=flight_lights(p,.Model,.Climb,0,600)
+        for s in [-1.0f64,1.0] {
+            assert airbus_ink(red,m,false,m.wing,s*2.5,2.5,0)==0xf5fbff
+            assert airbus_ink(white,m,false,m.wing,s*2.5,2.5,0)==0xf5fbff
+            assert airbus_ink(red,m,false,-3.5,s*13.5,13.5,0)==(if s<0.0 {0xff3f29u32} else {0x3df682})
+            assert airbus_ink(white,m,false,-3.5,s*13.5,13.5,0)==0xf5fbff
+        }
+        assert airbus_ink(red,m,false,m.top,0.0,0.0,0)==0xff3325
+        assert airbus_ink(white,m,false,m.top,0.0,0.0,0)==0
+        assert airbus_ink(red,m,false,-15.0,0.0,0.0,0)==0xfffbef
+        assert airbus_ink(white,m,false,-15.0,0.0,0.0,0)==0xedf6ff
+        p.feet=10000.0
+        let high=flight_lights(p,.Model,.Climb,0,600)
+        assert high.strobe==256 && airbus_ink(high,m,false,m.wing,-2.5,2.5,0)==0
+    }
+}
+
+test "Airbus lamps keep the wing pair steady across a booked A321 liftoff on 26R" {
+    let start=1798507800000i64
+    for age in [2117000i64,2117001,2159000,2159001] {
+        let now=start+age
+        let turn=mapped_turn(1,now,valley_pan(4000,510))
+        let p=turn.plane
+        assert turn.start==start && turn.departure==0 && p.model.length==4451
+        let pos=apron_world(p)
+        let pan=valley_pan((2.0*pos.0).to_i32()-1280,(2.0*pos.1).to_i32()-832)
+        let batch=[RampJet{};8]
+        let n=camera_turns(mut batch,[],0,now,pan,FlightPool{},true,AircraftSun{})
+        let seen=0i32
+        for j in batch[..n] {
+            if j.p.lat!=p.lat || j.p.lon!=p.lon {continue}
+            seen+=1
+            let m=airbus_lamps(j.p.model,j.style)
+            let l=lamp_snapshot(j,now)
+            assert m.gear>0.0 && j.p.ground==(age<=2159000)
+            assert (l.taxi>0)==(age==2117000) && (l.landing>0)==(age>2117000)
+            let nose=airbus_ink(l,m,j.p.ground,m.gear,0.0,0.0,0)
+            assert nose==(if age==2117000 {0xffecd8u32} else if age<=2159000 {0xfffaec} else {0})
+            assert (airbus_ink(l,m,j.p.ground,m.wing,2.5,2.5,0)==0xf5fbff)==(age>2117000)
+        }
+        assert seen==1
+    }
+}
+
+// Each pair shares the same 5x7 cell phase on a dark or pale apron.
+// Switch off only the lamp under test for the right-hand member.
+priv fn airbus_probe(i:u64,row:i32)->RampJet {
+    let k=row%5
+    let code=["A319","A320","A321"][i%3]
+    let p=depart_jet(2064.0)
+    p.model=airframe(code,"")
+    p.track=(i/3).to_f64()*45.0
+    p.ground=k==0 || k==1 || k==3
+    p.speed=if k==1 {8.0} else if p.ground {0.0} else {142.0}
+    p.feet=if k==4 {10000.0} else {3000.0}
+    let style=if k==3 {PlanePaint.Model} else {PlanePaint.Reported}
+    if k==3 {p.model.quality=0}
+    let phase=if k==3 {TurnPhase.TaxiOut} else {TurnPhase.Away}
+    let ms=if k==4 {600i64} else if k==3 {0} else {210}
+    let shift=if row%10<5 {0.25f64} else {0.75}
+    RampJet{p:p,style:style,x:24.0+24.0*i.to_f64()+shift,y:22.0+40.0*row.to_f64()+shift,
+        lights:.Some(flight_lights(p,style,phase,0,ms))}
+}
+
+test "Airbus lamps survive both raster passes at eight headings in day and night ASCII" {
+    let src=Vec.filled(1280*832,0x192538u32)
+    for i in 512000u64..src.len() {src[i]=0xabc1d3}
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    for pass in 0i32..2 {
+        if pass==1 {let _=project(mut pix,src,mut keys,mut tiles)}
+        for row in 0i32..20 {
+            let day=if row<10 {0i32} else {256}
+            for i in 0u64..24 {
+                let j=airbus_probe(i,row)
+                for k in 0i32..2 {
+                    if pass==0 {paint_ramp(mut src,j,0,day)}
+                    else {airframe_detail(mut pix,mut keys,mut tiles,j,day)}
+                    let l=lamp_snapshot(j,0)
+                    if row%5==1 {l.taxi=0}
+                    else if row%5==2 {l.landing=0}
+                    else if row%5==4 {l.strobe=0}
+                    else {l.beacon=0}
+                    j.lights=.Some(l)
+                    j.x+=600.0
+                }
+            }
+        }
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+    for row in 0i32..20 {
+        let hits=0i32
+        let strong=0i32
+        for i in 0u64..24 {
+            let j=airbus_probe(i,row)
+            let cx=(j.x*2.0+0.5).to_u64()
+            let cy=(j.y*2.0+0.5).to_u64()
+            let peak=0i32
+            for y in cy-19..cy+20 {
+                for x in cx-21..cx+22 {
+                    let a=pix[2560*y+x]
+                    let b=pix[2560*y+x+1200]
+                    if a==b {continue}
+                    let delta=0i32
+                    for shift in [0u32,8,16] {
+                        let v=((a>>shift)&255).to_i32()-((b>>shift)&255).to_i32()
+                        delta+=if v<0 {-v} else {v}
+                    }
+                    if delta>peak {peak=delta}
+                }
+            }
+            if peak>0 {hits+=1}
+            if peak>=24 {strong+=1}
+        }
+        assert hits==(if row%5==0 {0i32} else {24})
+        assert 100*strong>=85*hits
+    }
+}

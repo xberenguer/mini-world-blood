@@ -1,0 +1,104 @@
+namespace projector
+
+priv fn workzone_distance(a:RoadPoint,b:RoadPoint)->f64 {
+    let x=a.x-b.x
+    let y=a.y-b.y
+    std.f64.sqrt(x*x+y*y)
+}
+
+test "South road work keeps moving tools behind the cones and pauses during supply trips" {
+    let count=0i32
+    for id in [SOUTH_STRIP_SB,SOUTH_STRIP_NB] {
+        let r=south_route(id)
+        for index in 0i32..3 {
+            let b=workzone_bay(id,index)
+            if b.first==0 {break}
+            let m=(b.first+b.last)/2-10
+            let phase= -353*m.to_i64()
+            let rest=workzone_team(r,b,phase)
+            assert workzone_taper(b,rest.base)==1.0 && workzone_taper(b,rest.base+36.2)==1.0
+            let active=workzone_team(r,b,phase+19000)
+            assert rest.action==0 && active.action>0 && workzone_distance(rest.lead,active.lead)>0.7
+            if b.task==.Signals {assert workzone_distance(rest.tool,active.tool)==0.0}
+            if b.task==.Turf {assert rest.colour!=active.colour}
+            let last=rest
+            for i in 0i64..=720 {
+                let ms=i*100
+                let c=workzone_team(r,b,phase+ms)
+                assert workzone_distance(c.light,rest.light)==0.0
+                assert workzone_distance(c.helper,c.tool)>1.0 && workzone_distance(c.helper,c.lead)>1.3
+                assert workzone_distance(c.tool,last.tool)<0.06 && workzone_distance(c.lead,last.lead)<0.06
+                if ms%36000<=4000 || ms%36000>=34000 {
+                    assert c.action==0 && workzone_distance(c.lead,rest.lead)==0.0
+                    assert workzone_distance(c.tool,rest.tool)==0.0
+                }
+                if b.task==.Bollards && c.action>0 {assert workzone_distance(c.tool,last.tool)==0.0}
+                last=c
+            }
+            count+=1
+        }
+    }
+    assert count==5
+}
+
+test "South road work floods fade with the morning and never extend a scheduled shift" {
+    let previous=256i32
+    for day in 0i32..=256 {
+        let light=workzone_task_light(day,256)
+        assert light<=previous && light>=0 && workzone_task_light(day,0)==0
+        previous=light
+    }
+    for now in [1798444799999i64,1798444800000,1798444845000,1798461000000,1798471800000,1798477200000] {
+        let t=vegas_date(now)
+        let power=workzone_shift(now,t).power
+        let expected=if now==1798444845000 {128i32} else if now==1798461000000 {256} else {0}
+        assert workzone_task_light(t.daylight,power)==expected
+    }
+}
+
+// Freeze every other layer. Compare the equipment end of each site
+// independently of passing cars and the pickup's blinking beacon.
+test "South road work shows motion in all five bays after day and night ASCII projection" {
+    let view=Vec.filled(1280*832,0u32)
+    let a=Vec.filled(2560*1664,0u32)
+    let b=a.clone()
+    let marks=[0u64;832]
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    for k in 0i32..2 {
+        let pan=south_pan(1540+k,1120+k)
+        let now=if k==0 {1798461000000i64} else {1798471800000}
+        let t=vegas_date(now)
+        for frame in 0i64..2 {
+            let phase=1798461000000+frame*18000
+            let clock=DistrictClock{now:now,phase:phase}
+            for c in mut view {c=if k==0 {0x282536u32} else {0xa5a5a5}}
+            for id in [SOUTH_STRIP_SB,SOUTH_STRIP_NB] {
+                workzone_paint(mut view,mut marks,pan,south_route(id),phase,t.daylight,256)
+            }
+            let _=project(mut b,view,mut keys,mut tiles)
+            workzone_detail(mut b,mut keys,mut tiles,pan,clock,t,MotionJoin{})
+            ascii_finish(mut b,keys)
+            assert ascii_frame(b)
+            if frame==0 {copy_pixels(mut a,0,b,0,b.len())}
+        }
+        for id in [SOUTH_STRIP_SB,SOUTH_STRIP_NB] {
+            let r=south_route(id)
+            for index in 0i32..3 {
+                let bay=workzone_bay(id,index)
+                if bay.first==0 {break}
+                let p=south_point(r,((bay.first+bay.last)/2+18).to_f64(),6.1)
+                let x=(p.x*2.0+0.5).to_i32()-pan.x
+                let y=(p.y*2.0+0.5).to_i32()-pan.y
+                let changed=0i32
+                for j in y-5..=y+4 {
+                    for i in x-4..=x+4 {
+                        let at=(2560*j+i).to_u64()
+                        if a[at]!=b[at] {changed+=1}
+                    }
+                }
+                assert changed>0
+            }
+        }
+    }
+}

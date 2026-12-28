@@ -26,7 +26,7 @@ To refresh the survey archive, use the public survey prepared by [the web build]
 tools/gallery.sh render ../site ../gallery-review
 ```
 
-The script checks the pinned layers for the ordinary or district survey, renders in an empty directory, tests every full frame and crops only complete cells. Its shot list records the camera, clock, crop in characters, sample interval, playback rate and still frame. Use lossless RGB WebP for the stills and one undithered palette per GIF. The credit uses the same font. Never resize a capture or add a graphics overlay.
+The script checks the pinned layers for the ordinary or district survey, renders in an empty directory, tests every full frame and crops only complete cells. Its shot list records the camera, clock, crop in characters, sample interval, playback rate and still frame. Use lossless RGB WebP for the stills and one undithered palette per GIF. The credit uses the same font. Allow at least 47 columns and two bottom rows for illustrated website credits. The survey gallery accepts 33 columns and one bottom row. Never resize a capture or add a graphics overlay.
 
 The Spanish Trail year uses 122 samples at three-day intervals on the public district survey. Keep the generated `index.html` beside its survey layers so the renderer selects the matching district checksums. The capture uses no illustrated plates or private sources. The earlier five-layer map still supports the archive. The Pages clips that reach Summerlin require both matching v2 surveys.
 
