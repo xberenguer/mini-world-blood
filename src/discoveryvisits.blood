@@ -1,0 +1,79 @@
+namespace projector
+
+// Each party has one trip to the museum and one trip out, even when
+// time is reversed. Split a day's visitors among five lengths of stay
+// and three arrival periods. Only look up parties currently in transit.
+@derive(Copy,Eq)
+struct DiscoveryWave {start:i32=0,span:i32=0,count:i32=0}
+
+fn discovery_wave(d:DiscoveryDate,block:i32,back:bool)->DiscoveryWave {
+    if d.opens==0 {return DiscoveryWave{}}
+    if block==15 {
+        // Doors at 09:15. The indoor balloon drop is at noon.
+        if !d.noon {return DiscoveryWave{}}
+        return if back {DiscoveryWave{start:720*60000,span:24*60000,count:80}}
+            else {DiscoveryWave{start:555*60000,span:45*60000,count:80}}
+    }
+    if block==16 {
+        // Some families use the December ticket offer for the 14:00
+        // matinee and continue on foot instead of going to the garage.
+        if !d.ballet {return DiscoveryWave{}}
+        return if back {DiscoveryWave{start:805*60000,span:24*60000,count:12}}
+            else {DiscoveryWave{start:615*60000,span:60*60000,count:12}}
+    }
+    let special=if d.noon {80i32} else if d.ballet {12} else {0}
+    let parties=(d.guests+1)/3-special-d.riders-(if d.coach==0 {0i32} else {9})
+    let group=block/3
+    let stay=(120+30*group)*60000
+    let count=(parties+4-group)/5
+    let start=std.num.max(600,d.opens)*60000
+    let span=1020*60000-stay-start
+    // Families often visit for 2–4 hours. Favour the late morning and
+    // leave fewer arrivals for the quieter weekday afternoons.
+    let middle=if d.guests<600 {69i32} else {59}
+    let j=(block%3).to_u64()
+    let times=[0i32,span*15/100,span*47/100,span]
+    let sizes=[0i32,count*13/100,count*middle/100,count]
+    DiscoveryWave{start:start+times[j]+(if back {stay} else {0}),
+        span:times[j+1]-times[j],count:sizes[j+1]-sizes[j]}
+}
+
+fn discovery_ticket(w:DiscoveryWave,block:i32,j:i32)->i32 {
+    let tick=64*j+23+(j*17+block*11)%19
+    w.start+(w.span.to_i64()*tick.to_i64()/(64*w.count).to_i64()).to_i32()
+}
+
+// Inclusive lower, exclusive upper bound on parties that may have a
+// ticket in [lo,hi]. The exact ticket time decides the final position.
+fn discovery_range(w:DiscoveryWave,lo:i32,hi:i32)->(i32,i32) {
+    if w.count==0 || hi<w.start || lo>=w.start+w.span {return (0,0)}
+    let a=std.num.max(0,lo-w.start).to_i64()*w.count.to_i64()/w.span.to_i64()
+    let b=std.num.min(w.span,hi-w.start).to_i64()*w.count.to_i64()/w.span.to_i64()
+    (a.to_i32(),std.num.min(w.count,b.to_i32()+1))
+}
+
+fn discovery_families(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SymphonySite,
+        p:Pan,d:DiscoveryDay) {
+    if d.hours.opens==0 {return}
+    for block in 0i32..17 {
+        for back in [false,true] {
+            let w=discovery_wave(d.hours,block,back)
+            let transfer=block==16 && back
+            let path=if transfer {site.paths.discovery.hall} else {site.paths.discovery.garage}
+            let elapsed=if back {d.ms} else {d.ms+path.time}
+            let (first,last)=discovery_range(w,elapsed-path.time,elapsed)
+            for j in first..last {
+                let age=elapsed-discovery_ticket(w,block,j)
+                let a=lamp_fade(std.num.min(age,path.time-age),1600)
+                if a==0 {continue}
+                let reverse=back && !transfer
+                let at=symphony_position(path,if reverse {path.time-age} else {age})
+                if reverse {at.du= -at.du;at.dv= -at.dv}
+                // Keep opposing parties on their own side of the pavement.
+                at.u+=at.dv*0.45
+                at.v-=at.du*0.45
+                symphony_guest(mut pix,mut keys,mut tiles,site,p,at,block*7+j,true,a)
+            }
+        }
+    }
+}
