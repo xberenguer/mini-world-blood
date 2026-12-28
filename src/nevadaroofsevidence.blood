@@ -1,0 +1,41 @@
+namespace projector
+
+priv fn nv_observed(image:[u8],pts:[MapPin],rows:[f64],mut scratch:[u8])->bool {
+    let core=nv_surface(image,pts,rows,mut scratch)
+    if !core.valid {return false}
+    let signed=0.0f64
+    for i in 1u64..pts.len() {signed+=pts[i-1].x*pts[i].y-pts[i-1].y*pts[i].x}
+    let winding=if signed>0.0 {1.0f64} else {-1.0}
+    let b=NvBoundary{}
+    for i in 1u64..pts.len() {nv_side(image,pts[i-1],pts[i],winding,mut b)}
+    nv_supported(b,core.asphalt)
+}
+
+// Additional optical evidence can only remove candidates from the
+// shared district pass. Never treat a bright edge as a building by itself.
+fn nevada_evidence(roofs:Survey,keep:[u8],samples:[u8])->Option<Vec<u8>> {
+    if roofs.ways.len()!=19986 || roofs.points.len()!=154577 || keep.len()!=roofs.ways.len() ||
+        samples.len()!=NV_MOSAIC || std.hash.crc32c(samples)!=0x8b44b1cf {return .None}
+    let result=Vec.filled(keep.len(),0u8)
+    let rows=[0.0f64;5392]
+    for k in 0u64..5392 {rows[k]=nv_pixel_north(k)}
+    let origin=strip_xy(36.091667,-115.228384)
+    let pts=[MapPin{};33]
+    let scratch=[0u8;16384]
+    for i in 0u64..keep.len() {
+        if keep[i]==0 {continue}
+        let w=roofs.ways[i]
+        if keep[i]!=1 || w.kind!=.Tower || !w.closed || w.end<=w.start || w.end>roofs.points.len() ||
+            !nv_candidate(roofs.points[w.start..w.end]) {return .None}
+        let count=w.end-w.start
+        for j in 0u64..count {pts[j]=gate_metres(roofs.points[w.start+j],origin)}
+        if nv_observed(samples,pts[..count],rows,mut scratch) {result[i]=1}
+    }
+    .Some(move result)
+}
+
+fn read_nevada_evidence(directory:str,roofs:Survey,keep:[u8])->Option<Vec<u8>> needs {std.sys.Fs} {
+    if roofs.ways.len()!=19986 || keep.len()!=19986 || roofs.points.len()!=154577 {return .None}
+    let .Some(pixels)=read_nevada_naip(directory) else {return .None}
+    nevada_evidence(roofs,keep,pixels)
+}

@@ -41,3 +41,27 @@ The [mask](../src/nevadaroofsmask.blood) has 6,528 × 4,480 bits (3,655,680 byte
 The December 26, 2026 [Geofabrik Nevada extract](https://download.geofabrik.de/north-america/us/nevada.html) is © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). A local replay used the valley tag and relation rules with nodes in [−2650, 1950) × [560, 3800). The complete district contained 93,815 ways and 777,026 points. From the unchanged Microsoft input, 5,992 ways and 40,868 points survived the geometric filter. Of these, 22 rings cross x = −867. Those counts precede any further imagery check.
 
 An independent GEOS pass used projected coordinates rounded to 0.00001 source samples. It checked the accepted polygons against each other and 47,929 mapped buildings, 502 water features, 1,410 sports or vegetation features, 554 other protected areas and 39,873 linear ways with their full road brushes. The check repaired invalid comparison polygons for geometric queries. Every addition was valid and there were no intersections. Repeat this comparison after changing either source or any width or clearance rule.
+
+## Optional aerial comparison
+
+Call [`read_nevada_evidence(directory, roofs, keep)`](../src/nevadaroofsevidence.blood) with the original survey and the geometric mask from the same bake. It returns an optional byte vector in the same order. It can only remove candidates. A missing, swapped, truncated or changed tile fails the comparison. All processing is offline. Keep the eight source images in a private preparation directory. The function retains no image data.
+
+[USDA Farm Production and Conservation](https://www.fpacbc.usda.gov/geospatial-services/customer-services) identifies its aerial photography and orthophotography as public domain. The [NAIP service](https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer) has two relevant 60 cm acquisitions from May 16, 2024. The western raster is [126223](https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer/126223?f=pjson), `m_3611562_ne_11_060_20240516`. The eastern raster is [126220](https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer/126220?f=pjson), `m_3611563_nw_11_060_20240516`. These images support a comparison with the older Microsoft outlines. Dates, registration, shadows and roof overhangs limit the inference.
+
+For each row below, request two [exportImage](https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer/exportImage) responses, one at a time. Use `bboxSR=3857`, `imageSR=3857`, `interpolation=RSP_BilinearInterpolation`, `adjustAspectRatio=false`, `f=image` and a URL-encoded `mosaicRule` of `{"mosaicMethod":"esriMosaicLockRaster","lockRasterIds":[126223]}`, replacing the number with the first field of the stem. For `rgb-<stem>.png` use `format=png24`, `bandIds=0,1,2`. For `nir-<stem>.png` use `format=png`, `bandIds=3`.
+
+| Stem | size | bbox in Web Mercator metres |
+| --- | --- | --- |
+| `126223--5448_-2464_-2000_232` | 3448,2696 | `-12833903.57165448,4310184.38704803,-12829638.798273865,4313529.883751636` |
+| `126223--5448_232_-2000_2928` | 3448,2696 | `-12833903.57165448,4313529.883751636,-12829638.798273865,4316876.414541462` |
+| `126220--2000_-2464_2560_232` | 4560,2696 | `-12829638.798273865,4310184.38704803,-12823998.610740338,4313529.883751636` |
+| `126220--2000_232_2560_2928` | 4560,2696 | `-12829638.798273865,4313529.883751636,-12823998.610740338,4316876.414541462` |
+
+The [bounded decoder](../src/nevadaroofsnaip.blood) checks the exact file sizes and CRC32C values of these exports, 100,181,943 bytes in total. Only the specified PNG layouts are supported. The temporary RGB plus near-infrared mosaic is 8,008 × 5,392 pixels with CRC32C `8b44b1cf`. Check new service encodings against that mosaic before updating any file registration.
+
+## What counts as support
+
+* One displayed sample represents approximately one local metre. [Row registration](../src/nevadaroofssurface.blood) accounts for Web Mercator scale in both northing intervals. The interior normally excludes two layers of boundary pixels. A three-step exterior ring supplies local brightness context. Near-infrared contrast helps distinguish blue roofs from water and vegetation. Nearby trees and pools alone do not veto a roof.
+* [Edge tests](../src/nevadaroofsedges.blood) sample across each side from 5 m outside to 5 m inside. A candidate needs either a relatively even plane with aligned edge contrast or several consistent sides with different orientations. A dark grey plane with predominantly parallel transitions can resemble paving. These thresholds are heuristic. They use displayed channel values and cannot establish occupancy or current physical condition.
+* The native replay and an independent numerical implementation agreed on all 19,986 bytes. The input mask CRC32C was `7760a84c`. The output CRC32C was `57a3eade`, retaining 4,316 rings, 29,852 points and 20 rings across the join. The 500 m first-point checks retain 14 additions near El Camino and 22 near Spanish Trail.
+* A separate control set retained 1,210 of 1,500 mapped buildings. Seventy of 2,000 synthetic road-aligned rectangles also passed when bypassing the geometric mask. This is why public road and building exclusion must precede the aerial check. The thresholds sacrifice some genuine roofs under shadow, trees or complex surfaces. The control groups do not estimate general accuracy.
