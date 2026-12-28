@@ -75,3 +75,20 @@ To run the focused checks, copy `package.blood` and `src/*.blood` to a scratch p
 Before and after this change, all 161 full public frames matched at 102 camera positions in headless Chrome. Offline WebAssembly checks matched all 161 frames without the optional solar data and all 174 frames while loading, removing and restoring the local plates. Each comparison used identical inputs and clock values.
 
 On one Mac with headless Chrome 159, median worker time for ten noon grid moves fell from 19.1 to 14.0 ms. Across the 80 frames showing both the centre and the eastern survey in a 32-pixel-per-frame drag, the 95th percentile fell from 19.2 to 14.5 ms. Night drag medians were 11.5 and 11.4 ms with a noisier 95th percentile of 12.9 and 15.0 ms. These measurements include canvas drawing and exclude the worker timer. Next, measure the remaining shadow calculation and memory use on smaller devices.
+
+### Northern map memory
+
+The worker still downloads and decompresses the same file. Blood reads it through a 256 KiB buffer into two new rasters and a v2 cover mask, checks the channel rules and accumulates the CRC32C. Only a valid transfer can replace the current map. A zero-length query lets Blood fall back to reading the whole file from older workers. The new worker still accepts an older program's whole-file request.
+
+Four pairs of fresh headless Chrome 159 launches on an Apple silicon Mac compared the public site at `d2e59ff` with this change. Each launch used the same loopback files and canvas. After six Strip frames the test requested the remaining layers in order. The live desktop and ordinary user activity continued. WebAssembly linear memory reached the same sizes in all four pairs.
+
+| Completed layer | Before, MiB | After, MiB |
+| --- | ---: | ---: |
+| Strip and solar relief | 143.19 | 143.19 |
+| North | 269.81 | 207.19 |
+| Valley | 351.44 | 295.63 |
+| West, after 30 frames | 432.50 | 382.88 |
+
+These sizes measure `memory.buffer.byteLength`. The worker's download buffers, canvas and browser overhead are separate. A fixed-clock run with movement and time changes peaked at 432.88 and 385.25 MiB. Median worker draw time on the frame attaching North went from 153 to 147 ms. The first frame arrived after a median 454 and 415 ms respectively, with overlapping ranges and the same startup path. The next step is to reduce the pause when a large layer arrives.
+
+The before and after programs matched full RGBA frame hashes and camera, clock and layer state for 72 normal frames, 46 failed-transfer and retry frames, 19 with a v1 North layer and 19 without solar relief. All four combinations of worker and program matched on 33 additional frames. The complete page recovered from a delayed, corrupt North download and a missing West download, reached Lake Sahara on retry and returned Home. Run `blood test --release --guard -k 'North raster' -k 'North cache'` for the split-channel and checksum checks.

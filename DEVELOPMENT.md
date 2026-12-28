@@ -65,7 +65,7 @@ python3 tools/vegas_check.py --rgb strip.rgb
 
 The input is 3,691,584 bytes of row-major RGB8. Keep that file private. The hashes in the checker apply to this branch and include the changed edge lighting. For an independent comparison run `./projector --show-proof` and `./projector --nye-proof` in an isolated copy with both prepared images and no `deuce.json`. Hash `proof.ppm` immediately after each command. The live window also includes returning guests and smoothed transit.
 
-## Reproduce a camera view on Linux
+## Reproduce a camera view on Linux or macOS
 
 Run the native projector from a private directory with the registered strip and margins, all three prepared map extensions and the matching solar survey. The first number is UTC in milliseconds. The remaining two are signed camera offsets from Home in output pixels. Positive offsets look right and down.
 

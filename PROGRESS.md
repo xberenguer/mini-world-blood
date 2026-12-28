@@ -10,6 +10,12 @@ After integrating the updated event calendar and parking rows, macOS and Linux A
 
 Next, check clock transitions and the full browser presentation with the same inputs. Verify any additional ground reports against field pavement and avoid placing moving aircraft on the adjacent roads.
 
+### Memory during map loads
+
+[Incremental northern decoding](docs/BROWSER.md) brought the Wasm allocation at the first northern frame from 269.81 to 207.19 MiB and after opening the west from 432.50 to 382.88 MiB. All 156 paired frames matched, including failed transfers and retries, the previous northern layer and missing sunlight data. The mixed-version check covered another 33 frames in each worker and program combination. Four paired browser launches had overlapping startup times.
+
+Next, replay the five new layers with matching desktop inputs, then test the failed-load controls on the actual public build.
+
 ### North Las Vegas Airport and the western join
 
 The [airport bake and renderer](docs/VGTHOURS.md) matched 13 frames and the full western cache on macOS and Linux ARM64. A held camera crossed a simulated pilot-light expiry and rewound. All seven frames matched cold redraws. A six-strip layout, cut twice through the airport, gave the same file as the usual four. This survey has 449 blue fixtures and 171 runway lights. Daytime and after-hours demand are modeled.

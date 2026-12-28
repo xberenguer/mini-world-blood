@@ -14,12 +14,15 @@ Two usable observations start a segment. A missing designator can use the rememb
 
 The opening fix can carry both course over ground and true heading. The renderer keeps the alternate angle only until the pair settles. It prefers true heading for ground movement and rotorcraft, and course for airborne airplanes. When a heading-only hover is corrected to an airborne airplane, the renderer waits for two fixes with valid courses.
 
+When the first position borrows a remembered shape and the second supplies an unrecognized nonempty type, the pair uses the second report's category or the generic shape. An opening shape supplied directly by the first report keeps priority. An absent type alone does not invalidate memory.
+
 ## Reading the table
 
 Match column A exactly. Use length R and span Q with tip devices when given, otherwise span P. Multiply feet by 30.48 and round once to whole centimetres. The original measurements are often rounded to tenths of a foot. Individual variants and retrofits can differ. Existing manufacturer selections in `airframes.blood` take precedence.
 
 | Code | Length (m) | Span (m) | Reference for the exception |
 | --- | ---: | ---: | --- |
+| A359 | 66.80 | 64.75 | [Airbus A350 family figures, November 2026, p. 3](https://mediaassets.airbus.com/pm_38_946_946452-tvys5u2r1r.pdf?fileName=airbus-a350-family-facts-and-figures-november-2026.pdf#page=3) give overall length and span for the A350-900. |
 | AT75 | 27.17 | 27.05 | [ATR 72-500 drawing](https://www.atr-aircraft.com/wp-content/uploads/2020/07/72-500.pdf#page=1) gives the full span. |
 | B744 | 70.67 | 64.44 | [Boeing 747-400](https://www.boeing.com/content/dam/boeing/v2/airports/acaps/747-400_Rev_F.pdf#page=32) shows the winglet configuration. |
 | B773 | 73.86 | 60.93 | [Boeing 777-300](https://www.boeing.com/content/dam/boeing/boeingdotcom/commercial/airports/faqs/arcandapproachspeeds.pdf#page=3) distinguishes the long body and original wing from the ER wing. |

@@ -1,6 +1,8 @@
 # North Las Vegas airport lighting
 
-[The Blood timer](../src/vgtcycle.blood) returns a simulated activation level from 0 through 256. Its inputs are the same Unix milliseconds and local Pacific time used for the current scene. The renderer fades the lamps with the sun. There is no observation of visibility at the field. This is an illustration, with no live tower status, radio traffic or individual aircraft data. Do not use it for navigation.
+## Runway lights
+
+The wallpaper dims the runway lights in daylight and limits them to published tower hours. This approximates likely visibility. It does not report actual light switches or pilot requests. After-hours calls appear only in tests and the seven expiry frames of `--west-check`.
 
 ## Field geometry
 
@@ -18,9 +20,9 @@ The December 26 survey yielded 449 blue taxiway fixtures and 171 runway lamps. T
 
 The [FAA Chart Supplement entry for VGT](https://aeronav.faa.gov/afd/02OCT2025/sw_408_02OCT2025.pdf#page=1) and [airport lighting record](https://www.airnav.com/airport/vgt/) describe pilot control after tower hours, including medium-intensity runway edge lights on all three runways and taxiway lighting. [FAA AIM §2-1-8](https://www.faa.gov/Air_traffic/publications/aim_html/chap2_section_1.html) specifies a 15-minute period measured from the latest activation. The simulation treats these circuits as one group. It does not infer the behaviour of the rotating beacon or individual runway end identifier lights, which have exceptions in the AIM.
 
-## Demand estimate
+## Offline pilot request test
 
-The input populations cover different time periods and types of traffic. The following calculation gives plausible variation for the scene. The archived LAS summaries retained daily totals by type and distance, with no hourly or location-specific records for VGT. No LAS activity was substituted for VGT.
+The input populations cover different time periods and types of traffic. The following calculation varies demand in the offline test. The ordinary renderer never uses that estimate. The archived LAS summaries retained daily totals by type and distance, with no hourly or location-specific records for VGT. No LAS activity was substituted for VGT.
 
 * [Clark County Aviation, September 2026 summary, flight activity row and note 3](https://www.clarkcountynv.gov/adobe/assets/urn%3Aaaid%3Aaem%3A882a0b33-f330-4419-a245-9c117d13a05a/original/as/2025-Aviation-PM.pdf#page=1) reports 226,518 operations for calendar 2025 including transient, based and training activity. The 2026 number in the same table is a projection.
 * [VGT Airport Master Plan, draft chapter 2, tables 2.16–17](https://vgt.airportstudy.net/wp-content/uploads/sites/49/2025/08/VGT-Ch-2-Forecast-v5-EX-reduced-size.pdf#page=27) reports a 52% local share and assigns 6.9% to 22:00–07:00, with 93.1% in the other 15 hours. The rounded night share comes from FAA messages in 2022 and January–July 2023. The table’s 11,293 night and 153,488 day operations are estimates applied to the 164,781-operation baseline for the 12 months ending July 2023.
@@ -48,8 +50,10 @@ Run `blood test --release --guard -k 'VGT lighting'`. The [tests](../src/vgtcycl
 
 These results describe the simulated timer before the renderer applies visibility. Public hourly counts covering VGT outside tower hours would allow a better estimate of evening demand.
 
-## Render checks
+## Earlier field tests
 
 Run `blood test --release --guard -k VGT -k west -k West -k KLAS -k taxiway -k runway` and [build the western survey](WEST.md). The focused run passed all 148 tests. Native macOS and Linux ARM64 builds produced the same 84,983,844 bytes and 13 full frames. The 151 comparisons with cold redraws include a two-second expiry at an odd camera position, a repeated dark frame and a rewind. Rebuilding in six strips with cuts through the field at world rows −1,216 and −1,104 reproduced the four-strip file byte for byte.
 
-Compared with the previous western survey, 28,960 daytime and 86,769 night samples changed, all in the airport area. Every height and open-ground bit matched. The dynamic lamps use no per-frame allocation or file access.
+In the original isolated airport patch, compared with its previous western survey, 28,960 daytime and 86,769 night samples changed, all in the airport area. Every height and open-ground bit matched. The dynamic lamps use no per-frame allocation or file access.
+
+The current `--west-check` also checks the two traffic signatures and the 449 taxiway and 171 runway fixtures on the December 26, 2026 survey. Other extracts run the general camera and redraw checks without that fixed count.
