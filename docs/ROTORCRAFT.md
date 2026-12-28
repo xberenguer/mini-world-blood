@@ -1,9 +1,10 @@
 # Helicopter and gyroplane profiles
 
-[FAA JO 7360.1K](https://www.faa.gov/documentLibrary/media/Order/FAA_Order_JO_7360.1K_Aircraft_Type_Designators.pdf), PDF pp. 10–11, 18, 21, 23, 39, 51, 63–65, 95, 99–100, maps the designators. The [shape table](../src/airframes.blood) uses one representative variant per code. Length includes the tail boom and excludes turning main blades. Disc is main rotor diameter. Both measurements are in metres. The family does not identify an owner, livery or mission.
+[FAA JO 7360.1K](https://www.faa.gov/documentLibrary/media/Order/FAA_Order_JO_7360.1K_Aircraft_Type_Designators.pdf), PDF pp. 10–11, 18, 21, 23, 39, 51, 63–65, 72, 95, 99–100, maps the designators. The [shape table](../src/airframes.blood) uses one representative variant per code. Length includes the tail boom and excludes turning main blades. Disc is main rotor diameter. Both measurements are in metres. The family does not identify an owner, livery or mission.
 
 | Code | Representative and drawing | Length | Disc | Main blades | Recognition |
 |---|---|---:|---:|---:|---|
+| KMAX | [Kaman K-1200](https://www.easa.europa.eu/en/downloads/18034/en#page=4) | 12.70 | 14.70 each | 2 per rotor | [Intermeshing pair, fixed wheels, no tail rotor](https://maunaloahelicopters.edu/library/Rotorcraft_Flight_Manuals/Kaman_K-Max/K-MAX_K-1200.pdf#page=9) |
 | CLON | [AutoGyro Cavalon, standard rotor](https://auto-gyro.com/wp-content/uploads/2023/03/POH_CV_3.1_EN.pdf#page=17) | 4.73 | 8.40 | 2 | Fixed tricycle gear, rear propeller, endplates |
 | AS50 | [H125](https://www.airbus.com/sites/g/files/jlcbta136/files/2025-01/master-ground-rescue-booklet-h125.pdf#page=3) | 10.93 | 10.69 | 3 | Skids, exposed tail rotor |
 | EC25 | [EC225](https://www.airbus.com/sites/g/files/jlcbta136/files/2025-01/225_grb_e_mc00_a4_vol01-1.pdf#page=3) | 16.79 | 16.20 | 5 | [Retractable wheels](https://vertipedia.vtol.org/aircraft/getAircraft/aircraftID/89), wide twin-engine body |
@@ -36,6 +37,8 @@ For S64, the manufacturer’s drawing gives an external fuselage length of 21.20
 
 ## Appearance on the map
 
+The K-MAX has two intermeshing main rotors. The [flight manual, pp. 1-3 to 1-5](https://maunaloahelicopters.edu/library/Rotorcraft_Flight_Manuals/Kaman_K-Max/K-MAX_K-1200.pdf#page=9) gives 15.8 × 15.7 m in operation and 13.7 × 11.4 m parked. The [drawing code](../src/kmax.blood) flattens the inclined masts into a pair of discs offset 0.50 m to either side. Perpendicular blades at 45° to the nose approximate the parked footprint. A slim cabin, two stabilizer endplates and fixed tricycle gear replace the usual tail rotor and skids. No suspended load is inferred.
+
 The [Cavalon drawing](https://auto-gyro.com/wp-content/uploads/2023/03/POH_CV_3.1_EN.pdf#page=16) puts the free-turning main rotor just ahead of the body centre and the propeller behind the cabin. The gyroplane has a low keel under the propeller and no tail rotor. Its fixed wheels remain visible in flight. The drawing suggests a 1 m cabin centre height. A 4.73 m body needs its own lower bound to keep the projected rotor circular in ground coordinates.
 
 The [profiles](../src/rotortypes.blood) place the rotor hub ahead of the body centre. Hub position, cabin taper, skid spacing and stabilizer width approximate the drawings. The main disc is circular in ground coordinates. Heading and map projection foreshorten it on screen. The body and stabilizer cast a shadow in the airport daylight pass. A spinning rotor contributes no solid shadow.
@@ -46,12 +49,12 @@ The [renderer](../src/rotor.blood) draws these strokes into the existing printab
 
 ## Evidence and checks
 
-Twenty-five complete UTC days on December 1–21 and 23–26, 2026, supplied 600 hourly [world-flights replay](https://huggingface.co/datasets/milleleaf/world-flights) files. Data from [adsb.lol contributors](https://www.adsb.lol/) under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The replay keeps the first position per aircraft in each 30-second interval. We counted observations at or below 12,000 ft within 25 nautical miles of KLAS. These counts depend on receiver coverage and dwell time. They cannot measure unique flights or the local fleet.
+We sampled 712 UTC hours from November 27, 2026, at 08:00 through December 26 at 23:59, using hourly [world-flights replay](https://huggingface.co/datasets/milleleaf/world-flights) files. Data from [adsb.lol contributors](https://www.adsb.lol/) under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The replay keeps the first position per aircraft in each 30-second interval. We counted observations at or below 12,000 ft within 25 nautical miles of KLAS. These counts depend on receiver coverage and dwell time. They cannot measure unique flights or the local fleet.
 
-Twenty-two supported rotorcraft designators appeared in that sample, accounting for 132,344 of 880,928 observations. The smaller area within 8 nautical miles contained 75,311 such observations out of 353,137. These totals include the gyroplane alongside helicopters. Only aggregate counts informed this check. No flight or operator data is needed to run the renderer.
+Twenty-three supported rotorcraft designators appeared in that sample, accounting for 162,383 of 1,051,796 observations. The smaller area within 8 nautical miles contained 93,032 such observations out of 425,851. These totals include the gyroplane alongside helicopters. Only aggregate counts informed this check. No flight or operator data is needed to run the renderer.
 
 Run `blood test --release --guard -k Rotorcraft`. The [tests](../src/rotortests.blood) cover exact size and disc projection, hover heading, protected fields, expiry, clipping at all four edges, damage masks, a repeatable beacon, shadows and printable output for both active and stopped aircraft.
 
-On Apple silicon, all 2,760 cached frames matched fresh ASCII redraws of synthetic reports over the prepared map. These included 690 motion blends and 161 frames with the rotorcraft centre offscreen and its shadow centre inside the view. The test covered seeks in both directions, daylight, night, hover, stopped rotors, clipped pans and report expiry. In 8,832 separate draws across 16 headings, four offsets, two rotor states and three flat backgrounds, every profile changed the printable output. This checks visibility against flat colours. It cannot guarantee that every detail remains distinct over textured terrain.
+On Apple silicon, all 2,880 cached frames matched fresh ASCII redraws of synthetic reports over the prepared map. These included 720 motion blends and 168 frames with the rotorcraft centre offscreen and its shadow centre inside the view. The test covered seeks in both directions, daylight, night, hover, stopped rotors, clipped pans and report expiry. In 9,216 separate draws across 16 headings, four offsets, two rotor states and three flat backgrounds, every profile changed the printable output. This checks visibility against flat colours. It cannot guarantee that every detail remains distinct over textured terrain.
 
 Next, compare shadow placement over surveyed elevations away from the airport. Until a reliable elevation is available, keep the existing fade above the runway datum.
