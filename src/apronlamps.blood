@@ -1,0 +1,128 @@
+namespace projector
+
+// Local survey bake only. See docs/APRON-LIGHTS.md for the measured
+// terminal returns and the assumptions behind the simulated beams.
+@derive(Copy)
+struct ApronHead {at:MapPin,height:f64}
+
+@derive(Copy)
+struct ApronBeam {east:f64,north:f64,distance:f64,height:f64,matched:bool}
+
+// Prefer a high return behind the nose and close to this stand's axis.
+// A missing mast observation still leaves an observed passenger stand
+// and jet bridge. Approximate a centered beam for these gates.
+fn apron_beam(g:GateStand,heads:[ApronHead])->ApronBeam {
+    let beam=ApronBeam{east:g.east,north:g.north,distance:44.0,height:17.3,matched:false}
+    let best=9999.0
+    for source in heads {
+        let v=gate_metres(source.at,g.at)
+        let ahead=v.x*g.east+v.y*g.north
+        let side=v.x*g.north-v.y*g.east
+        if ahead<22.0 || ahead>70.0 || std.f64.abs(side)>30.0 {continue}
+        let gap=(ahead-44.0)*(ahead-44.0)+side*side
+        if gap>=best {continue}
+        let n=std.f64.sqrt(gate_sq(v))
+        beam=ApronBeam{east:v.x/n,north:v.y/n,distance:n,height:source.height,matched:true}
+        best=gap
+    }
+    beam
+}
+
+// Rounded work area in ground metres, tapering towards the tail.
+// A wider pool for higher light sources. Limit the near end and fade
+// the far end as slant distance increases.
+fn apron_strength(beam:ApronBeam,point:MapPin)->u8 {
+    let along=point.x*beam.east+point.y*beam.north
+    let side=point.x*beam.north-point.y*beam.east
+    let u=(along-10.0)/36.0
+    let v=side/(19.0+0.36*beam.height)
+    if std.f64.abs(u)>=1.0 || std.f64.abs(v)>=1.0 {return 0}
+    let q=u*u+v*v-0.45*u*u*v*v
+    if q>=1.0 {return 0}
+    let h2=beam.height*beam.height
+    let middle=h2+beam.distance*beam.distance
+    let path=h2+(along-beam.distance)*(along-beam.distance)+side*side
+    let angle=std.f64.min(1.1,2.2*middle/(1.2*middle+path))
+    (77.0*(1.0-q)*(1.0-q)*(1.0+2.0*q)*angle+0.5).to_u8()
+}
+
+const APRON_LEFT:i32=2080
+const APRON_TOP:i32=425
+const APRON_WIDTH:i32=760
+const APRON_ROWS:i32=500
+
+fn apron_aim(mut power:[u8],g:GateStand,beam:ApronBeam) {
+    if power.len()!=(APRON_WIDTH*APRON_ROWS).to_u64() {return}
+    let x0=g.at.x.to_i32()
+    let y0=g.at.y.to_i32()
+    if x0<APRON_LEFT+18 || x0>=APRON_LEFT+APRON_WIDTH-18 ||
+        y0<APRON_TOP+14 || y0>=APRON_TOP+APRON_ROWS-14 {return}
+    for y in y0-14..=y0+14 {
+        for x in x0-18..=x0+18 {
+            let p=gate_metres(MapPin{x:x.to_f64(),y:y.to_f64()},g.at)
+            let k=((y-APRON_TOP)*APRON_WIDTH+x-APRON_LEFT).to_u64()
+            // Several stand lines may serve the same gate.
+            power[k]=std.num.max(power[k],apron_strength(beam,p))
+        }
+    }
+}
+
+// Take the intersection of four visible concrete taps. Reject every
+// other surface, projected roofs, and samples with existing lamp glow.
+// Tower height is bounded by layer_height at 225 half-samples.
+fn apron_clear(f:MapField,x:i32,y:i32)->bool {
+    if x<MAP_LEFT || y<0 || x>=f.cols/2+MAP_LEFT || y>=(f.rows-226)/2 {return false}
+    let i=2*(x-MAP_LEFT)
+    let j=2*y
+    for u in i..i+2 {
+        for v in j..j+2 {
+            let k=(v*f.cols+u).to_u64()
+            if f.zone[k]!=1 || f.height[k]!=0 || f.ground[k]!=gate_tile(u,v) {return false}
+        }
+        for offset in 2i32..=226 {
+            let height=f.height[((j+offset)*f.cols+u).to_u64()]>>24
+            if height.to_i32()>=offset-1 {return false}
+        }
+    }
+    true
+}
+
+@derive(Copy)
+struct ApronLight {at:u64,power:i32}
+
+fn apron_survey(f:MapField,stands:[GateStand],quiet:[u64])->Vec<ApronLight> needs {std.sys.Stdio} {
+    let lights=Vec.with_capacity<ApronLight>(32768)
+    if f.cols!=FIELD_W || f.rows!=FIELD_H || stands.len()==0 || quiet.len()!=(SOUTH_SIZE+63)/64 {return lights}
+    let heads=apron_returns()
+    let power=Vec.filled((APRON_WIDTH*APRON_ROWS).to_u64(),0u8)
+    let matched=0i32
+    for g in stands {
+        let beam=apron_beam(g,heads)
+        if beam.matched {matched+=1}
+        apron_aim(mut power,g,beam)
+    }
+    for i in 0u64..power.len() {
+        if power[i]==0 {continue}
+        let x=APRON_LEFT+i.to_i32()%APRON_WIDTH
+        let y=APRON_TOP+i.to_i32()/APRON_WIDTH
+        let k=(y*MAP_W+x-MAP_LEFT).to_u64()
+        if f.glow[k]!=0 || taxi_marked(quiet,k) || !apron_clear(f,x,y) {continue}
+        lights.push(ApronLight{at:k,power:power[i].to_i32()})
+    }
+    std.sys.Stdio.eprintln("KLAS · ${stands.len()} stand lines · ${matched} near elevated returns · ${lights.len()} apron samples")
+    lights
+}
+
+// Add direct light after city bloom. No secondary light can fall on
+// taxiway paint, an adjoining building, grass or runway lamps.
+fn apron_lighting(mut dark:[u32],lights:[ApronLight]) {
+    for light in lights {
+        if light.at>=dark.len() {continue}
+        let c=dark[light.at]
+        let peak=std.num.max(c>>16,std.num.max((c>>8)&255,c&255))
+        let room=std.num.clamp(168-peak.to_i32(),0,120)
+        // Cool white lights hit warm concrete, countering the
+        // blue sky already present in the unlit pavement.
+        dark[light.at]=plus_light(c,0xffefb1,std.num.min(light.power,room))
+    }
+}
