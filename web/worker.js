@@ -80,9 +80,6 @@ function cancelWeather() {
 async function readLayer(index, signal, activity) {
   const [name, size, part] = layers[index];
   const partial = streamed.has(part);
-  // Blood advertises part 11 only after accepting a matching v2 west.
-  // Never fetch a full Summerlin file for an older survey or viewer.
-  if (part === 11 && !partial) throw new Error('No matching western survey.');
   const response = await fetch('./' + name + '.bin.gz', { signal });
   if (!response.ok) throw new Error('Could not load ' + name + ' map.');
   // Some HTTP hosts decode gzip themselves. Use the decoded bytes in that case.
@@ -157,11 +154,22 @@ async function prepareLayer() {
   if (!failed) stop(new Error('Unable to finish map preparation.'));
 }
 
+function unavailable(index, reason) {
+  requested = level;
+  replay = undefined;
+  postMessage({ type: 'unavailable', index, ...reason });
+}
+
 async function extend() {
   if (!running || hidden || loading || incoming || level === 0 || level >= requested) return;
-  loading = true;
   const index = level + 1;
   const part = layers[index][2];
+  // Blood advertises west after accepting matching survey and sunlight
+  // files, and Summerlin after a v2 west. Older programs without the
+  // preparation handshake may still need west in one whole buffer.
+  if (part === 9 && sliced && !streamed.has(part)) return unavailable(index, { missingSurvey: true });
+  if (part === 11 && !streamed.has(part)) return unavailable(index, { oldWest: true });
+  loading = true;
   const job = new AbortController();
   let timeout;
   // A dropped connection can leave a reader open without another chunk.
@@ -180,9 +188,7 @@ async function extend() {
     job.abort();
     if (streamed.has(part) && !failed) transfer(part, null);
     if (failed) return;
-    requested = level;
-    replay = undefined;
-    postMessage({ type: 'unavailable', index, oldWest: part === 11 && !streamed.has(part) });
+    unavailable(index);
   } finally {
     clearTimeout(timeout);
     loading = false;
@@ -303,9 +309,7 @@ function draw() {
     // rejected it, keep drawing and wait for an explicit retry.
     if (candidate > level) {
       maps.delete(layers[candidate][2]);
-      requested = level;
-      replay = undefined;
-      postMessage({ type: 'unavailable', index: candidate });
+      unavailable(candidate);
     }
     extend();
     nextDraw = start + 1000 / 30;

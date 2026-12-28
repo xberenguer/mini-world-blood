@@ -136,7 +136,11 @@ This product was made utilizing [VIIRS Nighttime Lights](https://eogdata.mines.e
 
 Each destination is a manual choice. During a download, click elsewhere, choose Home or adjust the clock to cancel the jump. A map in progress can still finish loading. Further maps for that jump stay queued only while the destination is active. An unavailable map leaves the current city running. Choose the destination again to retry. Reload the page to retry a link or replace outdated maps.
 
-The west layer needs the matching sunlight and earlier maps. A v1 west map stops at −7110 and never triggers a Summerlin download. With a v2 west map, the viewer streams Summerlin through the same bounded transfer buffer, checking its own header, origin, survey time, length and CRC32C before extending the camera. Part 9 carries west, 10 remains reserved for airport weather and 11 carries Summerlin. If the decoded percentage stops changing for 90 seconds, an extension request expires. A retry starts with an empty buffer and a fresh checksum.
+The current worker waits for Blood to confirm that the sunlight data matches the first three maps before requesting the west valley. With the district files, this check saved a 52,977,441-byte download and an 84,983,844-byte buffer on each failed attempt. Older Blood builds can still request the whole west file.
+
+To check, block `sun.bin.gz`, reload [the Ballpark view](https://xberenguer.github.io/mini-world-blood/#view=1774663860000,-9728,3780) and verify that the valley remains usable without requests for `west.bin.gz` or `summerlin.bin.gz`. Unblock the file and reload the same link. With matching maps the replay should open at the ballpark.
+
+A v1 west map stops at −7110 and never triggers a Summerlin download. With a v2 west map, the viewer streams Summerlin through the same bounded transfer buffer, checking its own header, origin, survey time, length and CRC32C before extending the camera. Part 9 carries west, 10 remains reserved for airport weather and 11 carries Summerlin. If the decoded percentage stops changing for 90 seconds, an extension request expires. A retry starts with an empty buffer and a fresh checksum.
 
 ### Checking the Summerlin extension
 
