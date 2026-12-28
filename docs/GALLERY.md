@@ -4,6 +4,8 @@
 
 These are still frames from the offline Blood renderer. The gallery uses the optional survey across the whole view, including the central Strip. The Sphere uses a curved glass surface above the surveyed plaza. Its shadow comes from a rounded roof profile. No downloaded wallpaper, desktop capture, live aircraft reports or saved user history appear here.
 
+Each picture is a whole-cell crop of the finished ASCII grid. The [gallery check](../DEVELOPMENT.md#ascii-gallery) decodes every still and every animation frame, including the credit. Open a picture at its original size to see the individual 5 × 7 characters. GitHub may scale a preview to fit your screen.
+
 <a href="gallery/vegas.webp"><img src="gallery/vegas.webp" alt="Wide aerial view showing the Rio, central Strip, Sphere and freeway in a single frame" width="100%"></a>
 
 ## The Strip
