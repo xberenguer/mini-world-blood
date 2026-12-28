@@ -24,6 +24,8 @@ Move left past the former Downtown edge. On a Mac the **LV → West valley** sub
 
 The camera can reach −7110 horizontally. Home returns to the Strip and keeps the extended travel range. On Linux the existing local checkpoint owner records a western position and a legal fallback for each earlier map size. A missing or invalid western layer leaves the previous bounds intact. The Mac viewer can receive a position from an updating launcher. It writes no preference.
 
+[North Las Vegas Airport](VGTHOURS.md) has registered runway ends, three strips of pavement, 171 runway lamps and 449 blue taxiway fixtures. The renderer uses the local clock and a simulated after-hours lighting request. These are not live pilot calls.
+
 ## Data and limits
 
 The reader uses [OpenStreetMap](https://www.openstreetmap.org/copyright) ways and bounded multipolygon relations. © OpenStreetMap contributors, ODbL 1.0. On the December 26, 2026 extract it kept 1,140,963 points and 129,263 ways including a margin around the survey. There are three runway ways and 228 taxiway or taxilane ways in that area. The checks count road crossings in all three older regions and measure coverage in 48 districts. Every district contained samples in at least 54 of its 64 subcells on this extract.
