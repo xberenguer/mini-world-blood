@@ -2,6 +2,12 @@
 
 ## 27 December 2026
 
+### Aircraft with a reported type
+
+Added [43 type designators](docs/AIRPORT.md#reported-shapes) and approximate outlines for regional turboprops, rear-engine regional jets and long business jets. One LAS response had usable types on 33 initially eligible rows. Seven used category shapes before this change. All seven codes now have explicit dimensions. A single sample cannot establish ongoing coverage.
+
+Blood 0.0.22 passed 885 macOS release tests, 880 on ARM64 Linux, 853 portable and 17 selected guarded tests. All 344 heading and model combinations survived the ASCII pass. Four portable proof hashes and two 56-frame replays passed. Next check how many supported jets can use an operator palette while keeping unidentified planes neutral.
+
 ### I-15 coaches, motorhomes and flatbeds
 
 A few of the existing long vehicles on I-15 now carry charter passengers, camping equipment or flatbed loads. Coaches have a continuous roof, dark glass, paired air conditioners and soft cabin light after dusk. Motorhomes have a short cab, roof vent and offset solar panel. Flatbeds can run empty, carry strapped lumber or take a covered load. The details are easier to see in daylight. At night, head and tail lamps remain the strongest cues.
