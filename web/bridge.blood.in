@@ -27,19 +27,58 @@ fn web_south()->South needs {Browser} {
     map
 }
 
+// Transfer northern exposures through one 256 KiB buffer. The 63 MiB
+// source would otherwise remain in the Wasm high-water mark even after
+// release. Commit the new raster and sunlight registration only after
+// checking every channel and the CRC over the complete file.
+fn web_north_read(mut n:North,mut grid:SolarGrid)->bool needs {Browser} {
+    let header=[0u8;36]
+    let size=Browser.data(2,mut header[..0])
+    if size==0 {
+        // An older worker can only send the whole file in a single call.
+        let raw=Vec.filled(NORTH_FILE,0u8)
+        if Browser.data(2,mut raw)!=1 || !north_valid(raw) {return false}
+        north_unpack(mut n,raw)
+        std.bytes.store_u32_le_slice(mut header,32,std.bytes.load_u32_le(raw,NORTH_FILE-4))
+    } else {
+        if size!=NORTH_FILE.to_i32() || Browser.data(2,mut header[..32])!=1 || !north_header(header) {return false}
+        let crc=std.hash.crc32c(header[..32])
+        let mask=Vec.filled(north_mask_size(header),0u8)
+        let buffer=Vec.filled(256*1024,0u8)
+        for day in [true,false] {
+            let limit=if day {mask.len()} else {0u64}
+            let start=0u64
+            while start<NORTH_SIZE {
+                let end=std.num.min(NORTH_SIZE,start+buffer.len()/4)
+                let lo=std.num.min(limit,start)
+                let hi=std.num.min(limit,end)
+                let count=4*(end-start)
+                if Browser.data(2,mut buffer[..count])!=1 || !north_channels(buffer[..count],hi-lo) {return false}
+                crc=std.hash.crc32c_from(crc,buffer[..count])
+                if day {north_plane(mut n.light[start..end],mut mask[lo..hi],buffer[..count])}
+                else {north_plane(mut n.dark[start..end],mut mask[..0],buffer[..count])}
+                start=end
+            }
+        }
+        if Browser.data(2,mut header[32..])!=1 || crc!=std.bytes.load_u32_le(header,32) {return false}
+        n.survey_time=std.bytes.load_u64_le(header,24)
+        if mask.len()!=0 {n.cover=.Some(mask)}
+    }
+    if grid.data is .Some(data) {
+        if !web_solar_match(data,2,header) {grid.bands=1}
+    }
+    true
+}
+
 fn web_extend(mut map:South,part:i32)->bool needs {Browser} {
     let empty=[0u8]
     if part==2 {
-        let bytes=Vec.filled(NORTH_FILE,0u8)
-        if Browser.data(2,mut bytes)==0 || !north_valid(bytes) {return false}
-        if map.solar.data is .Some(data) {
-            if web_solar_match(data,part,bytes) {
-                map.north=north_from_cache(bytes,data)
-                return north_ready(map)
-            }
-            map.solar.bands=1
-        }
-        map.north=north_from_cache(bytes,empty[..0])
+        let n=north_raster()
+        if !web_north_read(mut n,mut map.solar) {return false}
+        if map.solar.data is .Some(data) && map.solar.bands>=2 {
+            north_finish(mut n,data)
+        } else {north_finish(mut n,empty[..0])}
+        map.north=.Some(n)
         return north_ready(map)
     }
     if part==3 && north_ready(map) {
