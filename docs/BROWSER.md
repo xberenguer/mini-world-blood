@@ -62,6 +62,8 @@ web/build.sh "$site"
 DISTRICT=1 web/maps.sh "$site"
 ```
 
+For a Pages release, run the **Las Vegas browser release** workflow on main. Supply the tested full revision and enable **Include the verified El Camino and Spanish Trail district survey**. The district option works with either the illustrated or survey center. Older revisions without the district build fail that option before publication. Leave it off for the original survey. Matching layers enable [Echo Trail and Paul Meyer](SPRINGPARKS.md).
+
 Only this opt-in step retrieves the extra [Microsoft outlines and USDA NAIP exports](NEVADAROOFS.md#optional-aerial-comparison). It checks all lengths and SHA-256 digests, including the dated Nevada extract and the one ZIP member. [Shared Blood code](../web/build/district.blood.in) prepares the district and bakes the same five layers used on desktop. The [reference hashes](../web/build/district.sha256) cover the intermediate geometry and all five maps. An unexpected source or bake stops packaging. Generate a complete set in a fresh directory for each release.
 
 For a fully offline map step, use `DISTRICT=1 DISTRICT_INPUTS=/absolute/input/directory web/maps.sh "$site"` with the same newly built viewer. The directory must contain `nevada-latest.osm.pbf`, `Nevada.geojson.zip` and the eight named PNGs under `naip/` from the [Linux recipe](NEVADAROOFS.md#optional-linux-district-bake). An absolute `PBF` can supply the same extract from another directory. Supplying only `PBF` in district mode stops the build to prevent unexpected network access.
