@@ -1,0 +1,61 @@
+namespace projector
+
+test "Place requests accept only fresh named destinations with available maps" {
+    let raw=r#"{"place":50,"monotonic_ms":30000}"#
+    assert place_packet(raw,30000,true)==50 && place_packet(raw,32999,true)==50
+    assert place_packet(raw,30000,false)==0 && place_packet(raw,33000,true)==0
+    assert place_packet(raw,29999,true)==0
+    for item in ["","{}","[]","bad",raw.replace("50","20"),raw.replace("50","13"),
+            raw.replace("50","-1"),raw.replace("50","99999999999999999999"),
+            raw.replace("50","false"),raw.replace("50","41.5"),raw.replace("30000","0")] {
+        assert place_packet(item,30000,true)==0
+    }
+    assert place_packet(raw.replace("50","12"),30000,false)==12
+    let count=0i32
+    for code in 0i64..=99 {
+        if place_available(code,true) {count+=1}
+        assert place_available(code,false)==(place_available(code,true) && code<41)
+    }
+    assert count==31
+}
+
+test "Linux named cameras use the desktop landmarks, clear old motion and preserve the dial" {
+    let dial=CityDial{value: -43200000,serial:63,start:320,running:true,direction:1}
+    let pan=ridge_pan(0,0)
+    let a=blank_ledger()
+    a.epoch=1798358400000
+    for code in 11i64..52 {
+        if !place_available(code,true) {continue}
+        pan.home_distance=8
+        pan.tx=101
+        pan.ty=5
+        assert linux_place(mut pan,mut dial,code,706)
+        let target=if code>=41 {ridge_place(code)} else {city_place(code)}
+        assert pan.x==target.x && pan.y==target.y && (pan.x!=0 || pan.y!=0)
+        assert pan.x==pan.tx && pan.y==pan.ty && pan.x==pan.sx && pan.y==pan.sy
+        assert pan.mountains && pan.when==706 && !pan.held && pan.home_distance==0
+        assert !dial.home && dial.value== -43200000 && dial.direction==1 && dial.running && dial.serial==63
+        remember_pan(mut a,pan)
+        assert valid_ledger(a) && !camera_moved(a,pan)
+        let resumed=regional_camera(a,available_camera(a,true,true,true,true,true),true)
+        assert resumed.x==pan.x && resumed.y==pan.y && resumed.mountains
+    }
+    assert linux_place(mut pan,mut dial,10,901) && dial.home
+    assert !linux_place(mut pan,mut dial,49,901)
+    assert home_camera(mut pan,mut dial,901)
+    tick_pan(mut pan,2000)
+    assert pan.x==0 && pan.y==0 && pan.mountains && dial.value== -43200000
+}
+
+test "The Linux picker respects the active border gesture, missing layers and reserved actions" {
+    let p=summerlin_pan(-415,127)
+    let dial=CityDial{}
+    for code in [13i64,20,21,33,40,41,51,52] {assert !linux_place(mut p,mut dial,code,10)}
+    assert !p.mountains && p.x== -415 && p.y==127
+    assert linux_place(mut p,mut dial,19,20)
+    assert p.x==6428 && p.y==4736 && !p.mountains && p.summerlin
+    p.held=true
+    assert !linux_place(mut p,mut dial,15,30) && p.held && p.x==6428 && p.y==4736
+    p=west_pan(0,0)
+    assert !linux_place(mut p,mut dial,30,40) && p.x==0 && p.y==0
+}
