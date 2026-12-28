@@ -115,7 +115,9 @@ fn sphere_visit(ms:i64,t:VegasTime)->SphereVisit {
     let carry=t.hour<2
     let local=if carry {vegas_date(ms-14400000)} else {t}
     let bill=sphere_bill(local)
-    let clock=((if carry {1440i32} else {0})+t.hour*60+t.minute)*60000+t.second*1000+(ms%1000).to_i32()
+    // Count elapsed minutes across a repeated 01:00 on the previous evening's clock.
+    let prior=if carry {1440+local.offset-t.offset} else {0}
+    let clock=(prior+t.hour*60+t.minute)*60000+t.second*1000+(ms%1000).to_i32()
     for slot in bill.starts {
         if slot==0 {break}
         let age=clock-std.i32.abs(slot)*60000
@@ -466,12 +468,65 @@ test "Sphere spring replacement bills keep one visitor and one booking per bay a
     assert days==39 && film==59 && stage==34
     for ms in [1802728800000i64,1803011400000,1804998600000,1805047200000,1806118200000,1810954800000,1811732400000] {
         let t=vegas_date(ms)
-        assert t.offset==(if ms<1805047200000 { -480i32} else { -420})
+        assert t.offset==(if ms<1805018400000 { -480i32} else { -420})
         let e=sphere_visit(ms,t)
         assert e.start==ms && e.listed && e.age==0
         assert e.minutes==(if e.stage {135i32} else {75})
     }
     assert !sphere_bill(VegasTime{year:2028,month:4,day:4}).listed
+}
+
+test "Pacific midnight and both 2027 offset changes preserve exact visit boundaries" {
+    for row in [(1798790400000i64,20261231i32,20270101i32),
+                (1805011200000,20270313,20270314),(1805094000000,20270314,20270315),
+                (1825570800000,20271106,20271107),(1825660800000,20271107,20271108)] {
+        let a=vegas_date(row.0-1)
+        let b=vegas_date(row.0)
+        assert a.year*10000+a.month*100+a.day==row.1 && minute_ms(a,row.0-1)==86399999
+        assert b.year*10000+b.month*100+b.day==row.2 && minute_ms(b,row.0)==0
+    }
+    for jump in [1805018400000i64,1825578000000] {
+        let spring=jump==1805018400000
+        let a=vegas_date(jump-1)
+        let b=vegas_date(jump)
+        assert a.year==2027 && a.weekday==0 && b.year==a.year && b.month==a.month && b.day==a.day
+        assert minute_ms(a,jump-1)==7199999 && minute_ms(b,jump)==(if spring {10800000i64} else {3600000})
+        if spring {assert a.month==3 && a.day==14 && a.offset== -480 && b.offset== -420}
+        else {assert a.month==11 && a.day==7 && a.offset== -420 && b.offset== -480}
+    }
+    // The March 13 evening window ends at 23:40 PST. The next opens at 10:08 PDT.
+    let last=1805010000000i64
+    let first=1805044080000i64
+    assert sphere_visit(last-1,vegas_date(last-1)).start==1804998600000
+    for ms in [last,1805011199999,1805011200000,1805018399999,1805018400000,first-1] {
+        assert sphere_visit(ms,vegas_date(ms))==SphereVisit{} && plaza_crowd(ms,vegas_date(ms)).size==0
+    }
+    assert sphere_visit(first,vegas_date(first)).start==1805047200000
+}
+
+test "Sphere return walkers keep identity and stride through local midnight and reverse seeks" {
+    for midnight in [1802505600000i64,1802592000000,1802505600000] {
+        let a=plaza_crowd(midnight-1,vegas_date(midnight-1))
+        let b=plaza_crowd(midnight,vegas_date(midnight))
+        assert a.size==(if midnight==1802505600000 {3u64} else {2}) && b.size==a.size
+        for i in 0u64..a.size {
+            assert a.guests[i].tag==b.guests[i].tag && b.guests[i].step==a.guests[i].step+1
+            assert a.guests[i].shade==256 && b.guests[i].shade==256
+        }
+    }
+    for ms in [1798790399999i64,1798790400000,1798794599999] {
+        let v=sphere_visit(ms,vegas_date(ms))
+        assert v.start==1798783200000 && v.age.to_i64()==ms-v.start
+    }
+    assert sphere_visit(1798794600000,vegas_date(1798794600000))==SphereVisit{}
+    // NYE 22:00 concert. Check the first and last nonzero pedestrian samples.
+    for edge in [1798791957400i64,1798794521593] {
+        let other=if edge==1798791957400 {edge-1} else {edge+1}
+        assert plaza_crowd(other,vegas_date(other)).size==0
+        let g=plaza_crowd(edge,vegas_date(edge))
+        assert g.size==1 && g.guests[0].shade==1
+        assert sphere_visit(edge,vegas_date(edge)).start==1798783200000
+    }
 }
 
 test "Sphere April Sunday clears the noon audience before the evening arrival window" {
