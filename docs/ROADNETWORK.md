@@ -39,6 +39,14 @@ The [roadside check](../src/valleyroadglow.blood) uses nearby asphalt, ground co
 
 **Henderson.** Here the road selection itself dropped gated streets. [The extended street layer](MOUNTAINSTREETS.md) recovers the visible pavement. Of 946 connected groups of added ways across the entire expansion, 901 share at least one node with a previously retained road. Check the 45 others individually, starting with the 13 interior groups outside the edge cases. No visitor access, foot route or simulated trip follows automatically from a shared node. [MacDonald Highlands](https://macdonaldhighlands.com/parks/) and [Ascaya](https://www.ascaya.com/amenities/) describe residents’ facilities.
 
+## South Point east valet
+
+At pan `6428 4736`, watch near display `1290 811`. Replay the [hotel shuttle](SOUTHPOINT.md#east-valet-and-the-airport-shuttle) at `1798427712348` (Dec 27, 2026, 7:15:12 PM PST) or the ordinary car at `1798488064348` (Dec 28, 12:01:04 PM). Start two seconds earlier and follow the lamps out from the canopy. At `1798427610765` the shuttle tail enters near `1202 754`.
+
+The [mapped one-way drive](SOUTHPOINT.md#getting-to-the-doors) keeps its stations and clock. At 155.1 m the car used to snap through 31.8 degrees and the shuttle bent around the corner. Both now use one rigid axis with an estimated wheelbase of two thirds of the displayed length. In 17 ms geometry probes over car ages 60 to 70 seconds, the largest car lamp step fell from 1.040 m to 0.059 m. The shuttle's lamp spacing stays at 6.30 m through the bend. These are model checks. The hotel timetable supplies departure times only. I-15 volumes, Cactus turns and Silverado Ranch signal phases remain unverified here.
+
+Run `blood test --release --guard -k "South Point"`. Compare held and moving views, reverse through the turn and check the [Route 117 crossing](RTC117.md) separately.
+
 ## Release checklist
 
 | Check | Evidence to collect | Follow-up |
