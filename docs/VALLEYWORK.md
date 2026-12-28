@@ -85,9 +85,13 @@ For an offline install, add `--source /path/to/archives` with all five original 
 
 Place the five uncompressed files beside the existing district files in
 a separate test installation. Start the ordinary city window. On macOS,
-choose **LV → Mountains & Lake Mead**. The submenu covers four Red Rock
-stops, Charleston Peak, Potosi, Jean and four Lake Mead stops. Choose
-**Central Strip** to return. Panning remains manual. The camera can move
+choose **LV → Mountains & Lake Mead**. The browser has the same group in
+**Destinations**. The 18 stops now include Cliff Shadows, Alexander and
+Hualapai, Gilcrease Orchard, Las Vegas Motor Speedway, Railroad Pass,
+Hemenway Valley Park and Boulder Basin. A destination changes the view
+and keeps the selected time. Use a [dated replay](VALLEYPLAN.md) to see
+a particular event. Choose **Central Strip** to return.
+Panning remains manual. The camera can move
 from `-37888` to `25088` horizontally and `-21504` to `19840` vertically
 in display pixels. These limits leave the entire viewport on the map.
 
