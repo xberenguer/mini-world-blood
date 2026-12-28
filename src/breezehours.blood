@@ -1,0 +1,83 @@
+namespace projector
+
+// Desert Breeze concrete skatepark. Public hours 06:00 to 23:00.
+// Monthly normals shape an illustrative turnout curve, not a weather
+// observation or a closure forecast. See docs/BREEZE.md.
+@derive(Copy,Eq)
+struct BreezeDay {
+    lights:i32=0,heat:i32=0,demand:i32=0,open:i32=0,wet:i32=0
+    main:i32=0,run:i32=0,ring:i32=0
+}
+
+fn breeze_visible(p:Pan)->bool {
+    p.west && south_overlap(p, -2060,1962, -2019,1996)
+}
+
+fn breeze_registered(raw:[u8])->bool {
+    west_site_stamp(raw,[( -2048,1984),( -2044,1981),( -2040,1976),
+        ( -2034,1972),( -2031,1980),( -2029,1977)])==0xbe43860d6d358a7f
+}
+
+// NOAA 1991-2020 Las Vegas normals, daily low and high in tenths F.
+// Blend from one midmonth to the next, including across December.
+fn breeze_normal(t:VegasTime)->(i32,i32) {
+    let low=[405i32,441,505,569,661,758,820,806,724,596,473,396]
+    let high=[585i32,629,711,785,885,994,1045,1028,949,812,671,569]
+    let feb=vegas_january(t.year+1)-vegas_january(t.year)-337
+    let days=[31i32,feb,31,30,31,30,31,31,30,31,30,31]
+    let month=(t.month-1).to_u64()
+    let day=t.day*2-1
+    let a=if day<days[month] {(month+11)%12} else {month}
+    let b=(a+1)%12
+    let span=days[a]+days[b]
+    let r=if a==month {day-days[a]} else {days[a]+day}
+    ((low[a]*(span-r)+low[b]*r+span/2)/span,(high[a]*(span-r)+high[b]*r+span/2)/span)
+}
+
+fn breeze_heat(t:VegasTime,ms:i32)->i32 {
+    let bounds=breeze_normal(t)
+    let dawn=t.dawn*60000
+    let peak=(t.dawn+t.sunset)*30000+10800000
+    // Fade slowly after solar noon plus three hours. Some summer heat
+    // survives sunset, even when the court lights come up.
+    let rise=if ms<=peak {lamp_fade(ms-dawn,peak-dawn)}
+        else {256-lamp_fade(ms-peak,36000000)}
+    bounds.0+(bounds.1-bounds.0)*rise/256
+}
+
+priv fn breeze_group(date:i32,slot:i32,lane:i32,demand:i32)->i32 {
+    let draw=grain(date,slot*31+lane*19)%256
+    lamp_fade(demand-draw,6)
+}
+
+fn breeze_day(t:VegasTime,clock:DistrictClock)->BreezeDay {
+    let ms=minute_ms(t,clock.now).to_i32()
+    let edge=std.num.min(ms-21600000,82800000-ms)
+    let sky=if clock.sky.interpolated {clock.sky} else {settled(clock.sky)}
+    let heat=breeze_heat(t,ms)
+    let wet=std.num.max(sky.wet,sky.storm_light)
+    if edge<=0 {return BreezeDay{heat:heat,wet:wet}}
+    let gate=lamp_fade(edge,600000)
+    let lights=lamp_fade(edge,150000)*(256-t.daylight)/256
+    let afternoon=lamp_fade(ms-14*3600000,7200000)
+    let weekend=t.weekday==6 || t.weekday==0
+    let usual=if weekend {264i32} else {80+afternoon*185/256}
+    let hot=lamp_fade(1030-heat,145)
+    let cold=lamp_fade(heat-370,180)
+    let early=lamp_fade(ms-6*3600000,3600000)
+    let late=lamp_fade(23*3600000-ms,5400000)
+    let dose=usual*hot/256*cold/256*(128+early/2)/256*(96+late*160/256)/256
+    let date=t.year*512+t.month*32+t.day
+    let slot=ms/1800000
+    let ramp=lamp_fade(ms%1800000,90000)
+    let play=[0i32;3]
+    for i in 0i32..3 {
+        let demand=dose-i*22
+        let a=breeze_group(date,slot-1,i,demand)
+        let b=breeze_group(date,slot,i,demand)
+        let share=(a*(256-ramp)+b*ramp)/256
+        play[i.to_u64()]=share*gate/256*(256-wet)/256
+    }
+    BreezeDay{lights:lights,heat:heat,demand:dose,open:gate,wet:wet,
+        main:play[0],run:play[1],ring:play[2]}
+}

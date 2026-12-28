@@ -1,0 +1,129 @@
+namespace projector
+
+priv fn breeze_at(ms:i64)->BreezeDay {
+    breeze_day(vegas_date(ms),DistrictClock{now:ms,phase:ms})
+}
+
+test "Desert Breeze respects local gates through both clock changes and a new year" {
+    for open in [1798380000000i64,1772974800000,1793541600000,1784379600000] {
+        let close=open+17*3600000
+        assert breeze_at(open-1).open==0 && breeze_at(open).lights==0
+        assert breeze_at(open+600000).open==256
+        assert breeze_at(close-3600000).lights==256 && breeze_at(close-3600000).open==256
+        assert breeze_at(close).lights==0 && breeze_at(close+1).open==0
+        let quiet=breeze_at(close+1)
+        assert quiet.main==0 && quiet.run==0 && quiet.ring==0
+    }
+    for ms in [1798790399999i64,1798790400000,1798790400001] {
+        let d=breeze_at(ms)
+        assert d.open==0 && d.lights==0
+    }
+    let a=breeze_normal(vegas_date(1798790399999))
+    let b=breeze_normal(vegas_date(1798790400000))
+    assert std.i32.abs(a.0-b.0)<=1 && std.i32.abs(a.1-b.1)<=1
+    let leap=breeze_normal(vegas_date(1709224200000))
+    assert leap.0>441 && leap.0<505 && leap.1>629 && leap.1<711
+}
+
+test "Desert Breeze holds the summer heat after the first lights and closes the run in rain" {
+    let morning=breeze_at(1784383200000)
+    let hot=breeze_at(1784412000000)
+    let dusk=breeze_at(1784430000000)
+    let evening=breeze_at(1784435400000)
+    assert morning.heat<880 && morning.demand>200 && morning.ring>0
+    assert hot.open==256 && hot.heat>=1030 && hot.lights==0
+    assert hot.main==0 && hot.run==0 && hot.ring==0
+    assert dusk.lights>0 && dusk.heat>940 && dusk.heat>evening.heat
+    assert dusk.demand<evening.demand && evening.main==256 && evening.ring==256
+    let at=1791673200000i64
+    let t=vegas_date(at)
+    let full=breeze_at(at)
+    assert full.main==256 && full.ring==256 && full.run==256
+    for sky in [Conditions{rain:true},Conditions{storm:true}] {
+        let d=breeze_day(t,DistrictClock{now:at,phase:at,sky:sky})
+        assert d.wet==256 && d.main==0 && d.run==0 && d.ring==0
+    }
+    assert breeze_at(at)==full
+    assert breeze_at(1798408800000).heat<breeze_at(at).heat
+    assert breeze_at(1798425000000).lights==256
+    assert !breeze_registered([]) && !breeze_registered([1u8,2,3])
+    assert !breeze_visible(Pan{}) && !breeze_visible(west_pan(0,0))
+}
+
+test "Desert Breeze board lines stay on the mapped concrete through every lap" {
+    let cells=0i32
+    for q in breeze_slabs() {
+        assert q.2>=q.1
+        cells+=q.2-q.1+1
+    }
+    assert cells==1329
+    let origin=site_origin(36.1255072, -115.2744518)
+    for i in 0i32..3 {
+        let prior=breeze_line(i,0)
+        for j in 0i64..=2340 {
+            let line=breeze_line(i,j*10)
+            let e=line.e-prior.e
+            let n=line.n-prior.n
+            assert e*e+n*n<0.06*0.06
+            assert line.jump>=0.0 && line.jump<=0.5
+            let point=site_point(origin,line.e,line.n,0.0)
+            let x=std.f64.round(point.x).to_i32()
+            let y=std.f64.round(point.y).to_i32()
+            let ok=false
+            for q in breeze_slabs() {
+                if y==q.0 && x>=q.1 && x<=q.2 {ok=true}
+            }
+            assert ok
+            prior=line
+        }
+    }
+    assert breeze_line(1,3700).jump==0.5 && breeze_line(1,7400).jump==0.0
+}
+
+test "Desert Breeze clips the concrete and riders through the held and moving ASCII paths" {
+    let pix=Vec.filled(2560*1664,0x20321bu32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let mask=Vec.filled(WEST_SUN_BYTES,0u8)
+    let ref=Vec.filled(82*68,0x20321bu32)
+    let at=1791673200000i64
+    let t=vegas_date(at)
+    for i in 0i32..13 {
+        if i==1 {for value in mut mask {value=255}}
+        let p=match i {
+            8=>west_pan( -4080,3115),9=>west_pan( -6640,3115),
+            10=>west_pan( -5358,3950),11=>west_pan( -5358,2290),
+            _=>west_pan( -5358+i%2,3115+(i/2)%2)
+        }
+        let phase=if i>=5 && i<=7 {at+4300} else {at}
+        let join=if i==5 || i==7 {MotionJoin{outgoing:at,weight:if i==5 {256} else {128}}}
+            else {MotionJoin{}}
+        let tiles=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        breeze_draw(mut pix,mut keys,mut tiles,p,mask,t,DistrictClock{now:at,phase:phase},
+            join,breeze_at(at))
+        let count=0i32
+        let changed=0i32
+        for j in 0u64..ref.len() {
+            let x= -4120+(j%82).to_i32()-p.x
+            let y=3924+(j/82).to_i32()-p.y
+            if x<0 || y<0 || x>=2560 || y>=1664 {continue}
+            let k=(2560*y+x).to_u64()
+            if i==1 {ref[j]=pix[k]}
+            if pix[k]!=ref[j] {changed+=1}
+            if pix[k]==0x20321b {continue}
+            count+=1
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(512*row+col).to_u64()]==0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            if i!=12 {pix[k]=0x20321b}
+        }
+        if i==0 {assert count==0 && tiles==0}
+        else if i>=8 && i<=11 {assert count>0} else {assert count>=1329}
+        if i==6 || i==7 {assert changed>30} else {assert changed==0}
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+}
