@@ -69,6 +69,48 @@ fn valley_city_light(mut city:WindowCity,w:ValleyTiles,t:VegasTime,sky:Condition
     level
 }
 
+// The measured camera projection and scheduled approaches already
+// extend beyond the ground survey. Keep the original in-frame test for
+// both a jet and its detached shadow. Do not synthesize a parked fleet.
+priv fn valley_air_turns(mut batch:DistrictPlanes,points:[Plane],count:i32,
+        phase:i64,pan:Pan,flights:FlightPool,sun:AircraftSun) {
+    let n=camera_turns(mut batch.jets[..48],points,count,phase,pan,flights,true,sun)
+    for j in 0u64..n {
+        if batch.jets[j].p.ground {continue}
+        if batch.size!=j {batch.jets[batch.size]=batch.jets[j]}
+        batch.size+=1
+    }
+}
+
+// Beyond the last city sample, use only the flying portion of the
+// district pass. Both phases see the same sun and a single rain pass.
+priv fn valley_city_air(mut city:WindowCity,pan:Pan,t:VegasTime,rain:Rain,
+        points:[Plane],count:i32,flights:FlightPool) {
+    let sun=air_sun(t,city.level)
+    let join=city.cache.join
+    let old=DistrictPlanes{}
+    let batch=DistrictPlanes{}
+    valley_air_turns(mut batch,points,count,city.phase,pan,flights,sun)
+    if join.weight!=0 {valley_air_turns(mut old,points,count,join.outgoing,pan,flights,sun)}
+    let active=batch.size!=0 || old.size!=0
+    let prior=active && join.weight!=0
+    let spare=[0u64;1]
+    if prior {
+        if city.cache.prior_view.len()!=city.view.len() {city.cache.prior_view=Vec.filled(city.view.len(),0u32)}
+        copy_pixels(mut city.cache.prior_view,0,city.view,0,city.view.len())
+        let _=paint_apron(mut city.cache.prior_view,old.jets[..old.size],join.outgoing,t.daylight,
+            flights.stamp>0,mut spare[..0])
+    }
+    city.reported=paint_apron(mut city.view,batch.jets[..batch.size],city.phase,t.daylight,
+        flights.stamp>0,mut spare[..0])
+    if prior {join_pixels(mut city.view,city.cache.prior_view,join.weight)}
+    rain_view(mut city.view,mut spare[..0],rain,city.now)
+    let _=project_cached(mut city.pixels,city.view,mut city.keys,mut city.damage,mut city.cache,pan.x,pan.y)
+    if active {
+        district_details(mut city.pixels,mut city.keys,mut city.damage,t.daylight,mut old,mut batch,join.weight)
+    }
+}
+
 // The caller sets now, phase and the optional motion join. Each call
 // begins with a freshly sampled view, including held frames. No change
 // to city.pan, steering, persistence or the camera's travel bounds.
@@ -89,9 +131,9 @@ fn valley_city_view(mut city:WindowCity,w:ValleyTiles,t:VegasTime,sky:Conditions
     city.cache.dense=std.i32.abs(city.level-level)>=32
     city.level=level
     let rain=rain_at(sky,city.now)
+    let points=[Plane{};48]
+    let count=flight_points(mut points,live.flights,city.now)
     if mixed {
-        let points=[Plane{};48]
-        let count=flight_points(mut points,live.flights,city.now)
         let clock=DistrictClock{now:city.now,phase:city.phase,rain:rain,terminal:live.terminal,sky:sky}
         city.reported=district_view(mut city.view,mut city.pixels,mut city.keys,mut city.damage,
             mut city.cache,pan,level,points,count,clock,t,live.flights)
@@ -100,12 +142,7 @@ fn valley_city_view(mut city:WindowCity,w:ValleyTiles,t:VegasTime,sky:Conditions
         }
         plaza_watch(mut city.pixels,mut city.keys,mut city.damage,city.cache.south,pan,city.now,t)
     } else {
-        // Even if a live aircraft is reported beyond the surveyed
-        // streets, the exterior study contains terrain and weather only.
-        city.reported=0
-        let spare=[0u64;1]
-        rain_view(mut city.view,mut spare[..0],rain,city.now)
-        let _=project_cached(mut city.pixels,city.view,mut city.keys,mut city.damage,mut city.cache,w.x,w.y)
+        valley_city_air(mut city,pan,t,rain,points,count,live.flights)
     }
     ascii_repaint(mut city.pixels,city.keys,mut city.cache.fits)
     true

@@ -86,7 +86,7 @@ test "Valley city leaves exterior terrain free of district activity on a hold an
     city.now=now
     city.phase=now
     let sky=Conditions{}
-    let live=Observations{}
+    let live=Observations{flights:FlightPool{tracking:true}}
     let home=valley_tiles(0,0,false)
     assert !valley_city_view(mut city,home,t,sky,live)
     assert !valley_city_view(mut city,valley_tiles(0,-3329,false),t,sky,live)
@@ -106,5 +106,63 @@ test "Valley city leaves exterior terrain free of district activity on a hold an
         let first=city.keys[0]
         assert first!=0
         for c in city.keys[..512*238] {assert c==first}
+    }
+}
+
+// The booked KLAS inbound starts at x=4974, east of the ground map.
+// Compare the bounded air pass with production's complete district pass
+// on a neutral surface, including the half-second clock release.
+test "Valley city preserves the projected arrival beyond the last ground column, including a rewind" {
+    let city=window_city()
+    let full=window_city()
+    let start=1783627122000i64
+    let base=0x683573u32
+    let live=Observations{}
+    for q in [(9786i32,-1i64,0u32),(9786,0,0),(9787,500,0),(9787,500,0),
+            (9786,1000,128),(9786,7000,256),(9786,7000,0),(9786,0,0)] {
+        let now=start+q.1
+        let w=valley_tiles(q.0,-2145,false)
+        let pan=Pan{x:w.x,y:w.y,extended:true,north:true,valley:true,west:true,summerlin:true}
+        let sky=Conditions{}
+        let t=vegas_date(now)
+        let level=conditions_light(t,sky)
+        city.now=now
+        city.phase=now
+        city.cache.join=MotionJoin{outgoing:start,weight:q.2}
+        full.cache.join=city.cache.join
+        for i in 0u64..city.view.len() {city.view[i]=base;full.view[i]=base}
+        assert valley_city_view(mut city,w,t,sky,live)
+        full.cache.dense=true
+        let clock=DistrictClock{now:now,phase:now,rain:rain_at(sky,now),sky:sky}
+        let seen=district_view(mut full.view,mut full.pixels,mut full.keys,mut full.damage,
+            mut full.cache,pan,level,[],0,clock,t,live.flights)
+        ascii_repaint(mut full.pixels,full.keys,mut full.cache.fits)
+        assert city.reported==0 && seen==0 && ascii_frame(city.pixels)
+        let changed=0i32
+        for i in 0u64..city.view.len() {
+            assert city.view[i]==full.view[i]
+            if city.view[i]!=base {changed+=1}
+        }
+        if q.1<0 || (q.1==7000 && q.2==0) {assert changed==0}
+        else {assert changed>0}
+        for i in 0u64..city.pixels.len() {assert city.pixels[i]==full.pixels[i]}
+    }
+}
+
+test "Valley city never invents ground service or replaces expired reports with approaches" {
+    let w=valley_tiles(9786,-2145,false)
+    let pan=Pan{x:w.x,y:w.y,extended:true,north:true,valley:true,west:true,summerlin:true}
+    let ms=1783627122000i64
+    let sun=air_sun(vegas_date(ms),65536)
+    let .Some(air)=valley_inbound(gate_turn(0,ms),ms) else {assert false;return}
+    let parked=air
+    parked.ground=true
+    for stamp in [0i64,ms,ms-AIR_REPORT_END-1] {
+        let pool=FlightPool{tracking:true,stamp:stamp}
+        let batch=DistrictPlanes{}
+        valley_air_turns(mut batch,[parked,air],2,ms,pan,pool,sun)
+        if stamp==ms {
+            assert batch.size==1 && !batch.jets[0].p.ground && batch.jets[0].style==.Reported
+        } else {assert batch.size==0}
     }
 }
