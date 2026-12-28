@@ -33,21 +33,51 @@ fn sphere_gain(at:i64,duration:i64,last:u8)->u32 {
     if at<duration-at {led_edge(last|2u8,at)}
     else {led_edge(last|1u8,duration-at)}
 }
+// Leave room for new spots after BEPIS. The two performances and the
+// water handoff share an uninterrupted clock. Anchoring BEPIS at the old
+// epoch also keeps both earlier face links exact without the optional file.
+const FLUSH_SPAN:i64=46*LED_HZ
+const CRY_SPAN:i64=39*LED_HZ
+const FACES_SPAN:i64=FLUSH_SPAN+CRY_SPAN
+fn sphere_phase(ms:i64,cycle:i64)->i64 {
+    (sphere_ticks(ms,cycle)+FACES_SPAN+DRAIN_SPAN)%cycle
+}
+
 fn sphere_player(mut out:[u32],day:[u32],ms:i64,t:VegasTime,pack:Option<LedPack>,edition:Option<Vec<u8>>,archive:DomeCut) {
     if sphere_archive(archive,ms) {exosphere(mut out,day,ms,t);return}
-    let .Some(book)=edition else {led_screen(mut out,day,ms,t,pack);return}
-    let cycle=BEPIS_SPAN
+    let span=FACES_SPAN
+    if edition is .Some(_) {span+=DRAIN_SPAN+BEPIS_SPAN}
+    let cycle=span
     let boundary=3u8
     if pack is .Some(source) {
         cycle+=led_duration(source.data)
         let n=std.bytes.load_u32_le(source.data,4).to_u64()
         if source.cuts.len()==12+n {boundary=source.cuts[7+n]}
     }
-    let at=sphere_ticks(ms,cycle)
-    if at<BEPIS_SPAN {
-        bepis_draw(mut out,day,t,book,at,sphere_gain(at,BEPIS_SPAN,boundary))
-    } else if pack is .Some(source) {
-        let frame=led_at(source.data,at-BEPIS_SPAN,source.cuts,true)
-        led_draw(mut out,day,t,source.data,frame)
+    let at=sphere_phase(ms,cycle)
+    if at>=span {
+        if pack is .Some(source) {
+            let frame=led_at(source.data,at-span,source.cuts,true)
+            led_draw(mut out,day,t,source.data,frame)
+        }
+        return
+    }
+    // Only the two outer edges of the public sequence take a dip.
+    let gain=sphere_gain(at,span,boundary)
+    if at<FACES_SPAN {
+        let sob=at>=FLUSH_SPAN
+        let local=if sob {at-FLUSH_SPAN} else {at}
+        let canvas=[0u32;3712]
+        let hue=reaction_program(mut canvas,(local/120).to_i32(),sob)
+        led_glass(mut out,day,t,gain,hue,[],canvas)
+    } else if edition is .Some(book) {
+        let drain=at-FACES_SPAN
+        if drain<DRAIN_SPAN {
+            let canvas=[0u32;3712]
+            let hue=bepis_drain(mut canvas,book,drain)
+            led_glass(mut out,day,t,gain,hue,[],canvas)
+        } else {
+            bepis_draw(mut out,day,t,book,drain-DRAIN_SPAN,gain)
+        }
     }
 }
