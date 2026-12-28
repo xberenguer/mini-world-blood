@@ -16,6 +16,7 @@ A designator can encompass several lengths or tip configurations. The table uses
 | Code | Representative and reference | Length | Span | Outline |
 | --- | --- | ---: | ---: | --- |
 | ACRO | [EAA Acro Sport I](https://www.eaaargentina.org/user/FILES/EAA-Libro-12_Aviones_que_usted_puede_construir.pdf#page=20) | 5.20 | 5.88 | Centreline |
+| B1 | [B-1B, wings forward](https://www.nationalmuseum.af.mil/Visit/Museum-Exhibits/Fact-Sheets/Display/Article/198101/AFmuseum/boeing-b-1b-lancer/) | 44.50 | 41.76 | Swing wing |
 | B14A | [Bellanca 14-13 Cruisair Senior](https://www.tillamookair.com/collection/bellanca-14-13-cruisair-senior/) | 6.50 | 10.41 | Centreline |
 | B58T | [Beech Baron 58P](https://www.bonanza.org/aircraft-index/browse-specific-models/baron/baron-58p/) | 9.12 | 11.53 | Twin prop |
 | BKUT | [Berkut 360](https://pilotfriend.com/experimental/acft/43.htm) | 5.64 | 8.13 | Canard |
@@ -26,7 +27,9 @@ A designator can encompass several lengths or tip configurations. The table uses
 | COZY | [Cozy Mark IV](https://www.cozyaircraft.com/specs.html) | 5.15 | 8.56 | Canard |
 | DA50 | [Diamond DA50 RG](https://www.diamondaircraft.com/en/private-owners/aircraft/da50/tech-specs/) | 9.24 | 13.41 | Centreline |
 | DA62 | [Diamond DA62](https://www.diamondaircraft.com/en/private-owners/aircraft/da62/tech-specs/) | 9.19 | 14.55 | Twin prop |
+| E2 | [E-2C Hawkeye](https://www.navy.mil/Resources/Fact-Files/Display-FactFiles/Article/2382134/e-2-hawkeye-airborne-command-and-control-aircraft/) | 17.53 | 24.56 | Twin prop with dome |
 | E300 | [Extra 300L](https://www.easa.europa.eu/en/downloads/7174/en#page=19) | 6.96 | 8.00 | Centreline |
+| E3TF | [E-3 Sentry, TF33](https://www.af.mil/About-Us/Fact-Sheets/Display/Article/104504/e-3-sentry-awacs/) | 46.61 | 44.42 | Four jets with dome |
 | EFOX | [Aerotrek A240](https://www.aerotrek.aero/default.htm) | 5.65 | 9.13 | Centreline |
 | EPIC | [Epic E1000 GX](https://epicaircraft.com/wp-content/uploads/2024/01/Epic-E1000-GX-Brochure-2024-Web.pdf#page=2) | 10.91 | 13.11 | Centreline |
 | EUPA | [Europa XS, standard wing](https://aero.us.es/adesign/RFP/Ejemplos/Ejemplos%20RFP%20HPLSA.pdf#page=13) | 5.84 | 8.28 | Centreline |
@@ -60,6 +63,7 @@ A designator can encompass several lengths or tip configurations. The table uses
 | PIAT | [Pipistrel Alpha Trainer](https://www.pipistrel-aircraft.com/products/alpha-trainer/) | 6.50 | 10.50 | Centreline |
 | PTMS | [Pitts Model 12](https://paulbennetairshows.com.au/pitts-model-12) | 6.00 | 7.00 | Centreline |
 | PTS2 | [Pitts S-2C](https://aviataircraft.com/fusion_element/pitts-specs/) | 5.41 | 6.10 | Centreline |
+| R135 | [RC-135 V/W](https://www.af.mil/About-Us/Fact-Sheets/Display/Article/104608/rc-135vw-rivet-joint/) | 41.15 | 39.93 | Four jets |
 | RBEL | [Murphy Rebel](https://www.globalair.com/aircraft-specifications/murphy-aircraft/murphy-rebel-specifications/66) | 6.50 | 9.14 | Centreline |
 | RC3 | [Republic RC-3 Seabee](https://www.si.edu/object/republic-rc-3-seabee%3Anasm_A19840676000) | 8.51 | 11.48 | Centreline |
 | RS21 | [RANS S-21 Outbound](https://www.rans.com/_files/ugd/6e941e_7ee9eb67fff04f10909e03916e5728e4.pdf#page=1) | 6.83 | 8.53 | Centreline |
@@ -96,16 +100,24 @@ BKUT, COZY, LGEZ and VELO put the small lifting surface ahead of the cabin. Thei
 
 The [L-39 trainer](../src/trainerjet.blood) carries a tank on each tip of its straight, tapered wing. Side intakes feed one central engine. A dark canopy and a single exhaust follow the [L-39 recognition drawing, figure A-18](https://cdn.arstechnica.net/wp-content/uploads/2017/05/vacrmanual.pdf#page=65). The shadow height of 1.60 m is an estimate. A type code alone never assigns a military role or markings.
 
+The [larger outlines](../src/largeaircraft.blood) use published reference configurations. They carry no unit insignia. Shape alone cannot identify a particular operator or mission.
+
+- E2 has two propellers, four fins and a [24 ft dome](https://frcsw.navair.navy.mil/Public-Affairs-Office/News/Article/3170007/frcsw-navys-sole-maintainer-of-rotodome-radar/). The US Navy lists an unfolded span of 80 ft 7 in with a conflicting metric value. Converting the imperial span gives 24.56 m, consistent with the [Japan Air Self-Defense Force E-2C figure](https://www.mod.go.jp/asdf/equipment/keikaiki/E-2C/) of 24.6 m.
+- E3TF and R135 have two engines on each swept wing. The E-3 has a [30 ft dome](https://www.af.mil/About-Us/Fact-Sheets/Display/Article/104504/e-3-sentry-awacs/). Both domes use a separate scale for each map axis to stay circular in ground coordinates. For R135 the selected V/W dimensions also agree with the [RAF reference](https://www.raf.mod.uk/aircraft/airseeker-rc-135w-rivet-joint/) to the nearest 0.1 m.
+- B1 uses the [forward wing position and paired nacelles, figure C-2](https://cdn.arstechnica.net/wp-content/uploads/2017/05/vacrmanual.pdf#page=96). The reports do not tell us the actual wing sweep.
+
+Nacelle placement, dome centres and fin shapes are approximate. Shadow centre heights are estimated at 2.15 m for E2, 2.70 m for B1 and 3.55 m for E3TF and R135.
+
 The 5 × 7 character grid often compresses a small aircraft into a few cells. Vertical separation between biplane wings, pusher propellers, amphibious hulls, twin booms and individual tail shapes remain simplified. ULAC and ZZZZ provide insufficient detail for one particular shape and retain category fallback. Missing codes still use the existing short-lived size memory only for eligible reports. No new callsigns, paint assignments or offline flights are involved.
 
 ## Coverage check
 
 We used aggregate type counts from the [world-flights hourly replay](https://huggingface.co/datasets/milleleaf/world-flights), based on data from [adsb.lol contributors](https://www.adsb.lol/) under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The sample covers 712 hours from November 27 at 08:00 UTC through December 26, 2026, at 23:59 UTC. The replay takes the first observation of each aircraft per 30-second interval. We counted observations through 12,000 ft. Receiver coverage and time spent inside the area affect these counts. They do not estimate flights or individual aircraft.
 
-The 72 additional designators matched 45,861 of 1,051,796 observations within 25 nautical miles of KLAS, including 5,686 of 425,851 within 8 nautical miles. Seventy-one of those designators appeared in the wider sample. The four canards accounted for 690 observations and the L-39 for 409. RV9 shares the manufacturer's reference with the other Van’s designs and was included for coverage.
+The 76 additional designators matched 45,940 of 1,051,796 observations within 25 nautical miles of KLAS, including 5,686 of 425,851 within 8 nautical miles. Seventy-five of those designators appeared in the wider sample. The four canards accounted for 690 observations and the L-39 for 409. RV9 shares the manufacturer's reference with the other Van’s designs and was included for coverage.
 
 Run `blood test --release --guard -k 'Additional aircraft' -k 'KLAS types' -k 'Reported airframes'`. The [checks](../src/lighttypetests.blood) cover projection in metres, exact types, category conflicts, interpolation and expiry. Each profile appears with its shadow at eight headings over a half-sample offset. The checks require printable output and matching damage masks.
 
-On Apple silicon the 72 profiles passed 24 focused checks and the 904-test native release suite. Two Linux-only checks were skipped. A private comparison over the prepared valley map matched 2,880 cached ASCII views against full redraws, including 720 motion blends and 168 cases with the aircraft centre outside the viewport and the shadow centre inside it. Only synthetic reports were used for rendering.
+On Apple silicon the 76 profiles passed 26 focused checks and the 906-test native release suite. Two Linux-only checks were skipped. A private comparison over the prepared valley map matched 3,040 cached ASCII views against full redraws, including 760 motion blends and 178 cases with the aircraft centre outside the viewport and the shadow centre inside it. Only synthetic reports were used for rendering.
 
-The next distinct shapes to check are the large four-engine aircraft and the radar domes in the wider sample. Leave generic ultralight and unknown entries on the existing category fallback.
+A useful next check is a wider seasonal sample. Keep generic ultralight and unknown entries on category fallback, even where one design appears more frequently in the area.
