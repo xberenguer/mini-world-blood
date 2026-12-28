@@ -201,3 +201,42 @@ The club uses 83 minutes, the rounded midpoint of 75–90 minutes. February
   [May 22](https://thesmithcenter.com/tickets/2627/ted-sablay/).
 * [Jun 15](https://thesmithcenter.com/tickets/2627/frankie-moreno/),
   [Jun 23](https://thesmithcenter.com/tickets/2627/michael-grimm-a-night-of-soulful-blues/).
+
+## Checks and next steps
+
+Run `blood test --release --guard -k Symphony` for nine checks of the
+calendar, service windows, cart clearance, clipped cameras and redraw
+coverage. With matching [registered maps](VALLEY.md), run
+`./projector --valley-events`. Compare the five `activity-symphony-*.ppm`
+crops for the Loop stop, matinee release, family audience, the two
+pavilion stages together and a quiet morning. The Loop replay also
+holds the time control, releases it and resets to the current time.
+
+After merging `aa61fca`, 897 native tests passed on Apple silicon and two
+Linux-only tests were skipped. The portable runner passed 865 tests,
+four fixed images and two 56-frame motion runs. The 39 activity crops
+included 414 matched redraws, 84 held frames and 42 release blends.
+
+Against the registered north survey, a 10 ms sweep through both cart
+directions put the nearest of six parties about 6.35 m from the cart
+center at the garage crossing. An independent map check found no unrelated building
+under 2,492 distinct visible route samples. Across 20 dates and times,
+the extra activity affected 0–203 pixels per view before the ASCII fit.
+
+A local comparison including the shared ASCII renderer and instantaneous
+sun from `aa61fca` matched 1,995 ordinary frames across 35 cameras and
+1,008 frames during time changes to forced redraws. Every output passed
+the printable glyph check. Of 53 fixed comparison frames, 44 were
+unchanged. Only five Downtown views and four New Year crops changed,
+within world x −615 through −501 and y −2093 through −2003.
+
+In seven batches of 450 calls on a shared Apple silicon Mac, median
+times for this layer ranged from 35 microseconds on a quiet morning to
+53 during a release blend. The shuttle scene measured 46 microseconds,
+or 137 including a local ASCII pass. These figures exclude the rest of
+the city and display.
+
+Recheck the program for rescheduling and new performances after June.
+Replace the historical Loop offsets once the City publishes a new
+timetable. The adjoining museum shares parking and walking space with
+the theaters. Its daytime visits warrant a separate calendar.
