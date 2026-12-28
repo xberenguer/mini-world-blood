@@ -65,6 +65,13 @@ lights are simulated. The arrangement stays fixed across calendar
 dates. Recheck both harbors when refreshing the shoreline or after
 a reported move. This layer makes no claim about launch availability.
 
+Seven short strokes now bridge gaps along those same bright rows. Five
+are at Hemenway and two at Callville. Their centerlines meet the same
+reflectance threshold in both bands on both dates. The shortest join
+measures about 8 m and the longest about 59 m. These are visual estimates.
+The 10 m samples cannot resolve individual walkways. The central water
+gap at Hemenway stays open. The joins add no lamps or reflections.
+
 ## Scale and light
 
 The dock endpoints stay registered to the December observations. For
