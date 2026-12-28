@@ -1,0 +1,70 @@
+namespace projector
+
+// Synthetic 26R stations 1100, 1140, 1160 m from the east end.
+// Both numeric fixes are below the local pavement datum. Only the last
+// observation says ground. The middle fix reaches playback at +23 s.
+priv fn low_roll_a()->str {r#"{"now":1798361742000,"ac":[{"hex":"fa0bad","lat":36.076396545,"lon":-115.133292952,"alt_baro":2000,"gs":20,"track":270,"seen_pos":0,"t":"B738"}]}"#}
+priv fn low_roll_b()->str {r#"{"now":1798361747000,"ac":[{"hex":"fa0bad","lat":36.076396184,"lon":-115.133736950,"alt_baro":2000,"gs":10,"track":270,"seen_pos":0,"t":"B738"}]}"#}
+priv fn low_roll_c()->str {r#"{"now":1798361752000,"ac":[{"hex":"fa0bad","lat":36.076396003,"lon":-115.133958948,"alt_baro":"ground","gs":6,"true_heading":270,"seen_pos":0,"t":"B738"}]}"#}
+
+test "A confirmed deceleration on KLAS pavement does not blink below 15 kt" {
+    let t=1798361742000i64
+    let a=low_roll_a()
+    let b=low_roll_b()
+    let c=low_roll_c()
+    let pan=valley_pan(4243,769)
+    let points=[Plane{};1]
+    let jets=[RampJet{};1]
+    let pool=FlightPool{}
+    assert update_flights(mut pool,a,t)
+    assert update_flights(mut pool,b,t+5000)
+    assert update_flights(mut pool,c,t+10000)
+    for dt in [2499i64,2500,2501,4999,5000,9999,10000,2501] {
+        let now=t+AIR_OBSERVATION_MS+dt
+        assert flight_points(mut points,pool,now)==1
+        let p=points[0]
+        assert p.opacity==256 && p.ground==(dt==10000) && p.surface_pair==(dt>=5000)
+        assert (p.speed<15.0)==(dt>2500)
+        if dt<=5000 {assert p.feet==2000.0}
+        assert camera_turns(mut jets,points,1,now,pan,pool,true,AircraftSun{})==1
+        assert jets[0].style==.Reported && jets[0].x>800.0 && jets[0].x<819.0
+    }
+    assert flight_points(mut points,pool,t+AIR_OBSERVATION_MS+11600)==0
+}
+
+test "Slow numeric tracks need an early same-runway public ground handoff" {
+    let t=1798361742000i64
+    let a=low_roll_a()
+    let b=low_roll_b()
+    let c=low_roll_c()
+    let points=[Plane{};1]
+    // No confirmation, late confirmation, wrong heading, restricted
+    // middle fix, parallel offset, conflicting type, non-ground third fix.
+    // Also reject conflicting ground angles, a remembered type and lift.
+    // Same low numeric altitude far below grade, changing numeric
+    // altitude, stopped ground position and different key also fail.
+    for k in 0i32..14 {
+        let other=FlightPool{}
+        let first=if k==4 {a.replace("36.076","36.077")} else if k==10 {a.replace(":2000,",":1500,")} else {a}
+        let middle=if k==4 {b.replace("36.076","36.077")} else if k==3 {
+            b.replace(r#""gs":10"#,r#""gs":10,"dbFlags":1"#)
+        } else if k==8 {b.replace("B738","")}
+            else if k==9 {b.replace(":2000,",":2100,")}
+            else if k==10 {b.replace(":2000,",":1500,")}
+            else if k==11 {b.replace(":2000,",":2025,")} else {b}
+        let last=if k==4 {c.replace("36.076","36.077")} else if k==2 {c.replace("270","90")}
+            else if k==5 {c.replace("B738","B763")}
+            else if k==6 {c.replace(r#""ground""#,"2000").replace("true_heading","track")}
+            else if k==7 {c.replace(r#""true_heading":270"#,r#""true_heading":270,"track":90"#)}
+            else if k==12 {c.replace(r#""gs":6"#,r#""gs":0"#)}
+            else if k==13 {c.replace("fa0bad","fa0bae")} else {c}
+        assert update_flights(mut other,first,t)
+        assert update_flights(mut other,middle,t+5000)
+        if k!=0 {
+            assert update_flights(mut other,last,t+(if k==1 {18001i64} else {10000}))
+            assert other.lines[if k==13 {1u64} else {0u64}].fixes[0].at==t+10000
+        }
+        assert flight_points(mut points,other,t+AIR_OBSERVATION_MS+3000)==1
+        assert points[0].opacity==256 && !air_visible(points[0])
+    }
+}
