@@ -1,9 +1,10 @@
 namespace projector
 
-// One cold, offline native frame. Keep this diagnostic out of the
+// Offline native frame or a short fixed-camera sequence. Keep this diagnostic out of the
 // portable and web source sets along with both desktop entry points.
 @derive(Copy,Eq)
-struct ViewProof {ms:i64,x:i32,y:i32,mountains:bool=false}
+struct ViewProof {ms:i64,x:i32,y:i32,mountains:bool=false,
+    frames:i32=1,step:i64=0,left:i32=0,top:i32=0,width:i32=2560,height:i32=1664}
 
 // At most 13 decimal digits fit the simulation horizon. Check the
 // length before arithmetic so even hostile argv cannot overflow i64.
@@ -26,12 +27,14 @@ priv fn view_integer(s:str,lo:i64,hi:i64)->Option<i64> {
 fn view_proof_usage()->u8 needs {std.sys.Stdio} {
     std.sys.Stdio.eprintln("Use --view-proof TIMEMS PANX PANY · UTC ms 1577836800000..4102444800000 · x ${PAN_WEST}..${PAN_FAR_EAST} (down to ${PAN_FAR_WEST} with matching west.bin, or ${PAN_SUMMERLIN} with both v2 western maps) · y ${PAN_NORTH}..${PAN_FAR_SOUTH}")
     std.sys.Stdio.eprintln("Use --mountain-proof TIMEMS PANX PANY with the regional survey · x ${RIDGE_LEFT}..${RIDGE_RIGHT} · y ${RIDGE_TOP}..${RIDGE_BOTTOM}")
+    std.sys.Stdio.eprintln("Use --mountain-sequence TIMEMS PANX PANY COUNT STEPMS LEFT TOP WIDTH HEIGHT · 1..240 frames · up to 384 MiB RGB")
     return 1
 }
 
 fn view_proof_args(args:[str])->Option<ViewProof> {
-    if args.len()!=4 {return .None}
-    let wide=args[0]=="--mountain-proof"
+    let sequence=args.len()==10 && args[0]=="--mountain-sequence"
+    if !sequence && args.len()!=4 {return .None}
+    let wide=sequence || args[0]=="--mountain-proof"
     if !wide && args[0]!="--view-proof" {return .None}
     let l=if wide {RIDGE_LEFT} else {PAN_SUMMERLIN}
     let r=if wide {RIDGE_RIGHT} else {PAN_FAR_EAST}
@@ -42,23 +45,23 @@ fn view_proof_args(args:[str])->Option<ViewProof> {
     let .Some(ms)=view_integer(args[1],1577836800000,4102444800000) else {return .None}
     let .Some(x)=view_integer(args[2],l.to_i64(),r.to_i64()) else {return .None}
     let .Some(y)=view_integer(args[3],t.to_i64(),b.to_i64()) else {return .None}
-    .Some(ViewProof{ms:ms,x:x.to_i32(),y:y.to_i32(),mountains:wide})
-}
-
-// Same P6 bytes as ppm_frame. Publish with a single atomic replacement
-// so an interrupted capture never truncates the previous proof.
-priv fn view_publish(pixels:[u32])->bool needs {std.sys.Fs} {
-    if pixels.len()!=2560*1664 {return false}
-    let image=std.bytes.Bytes.with_capacity(2560*1664*3+32)
-    image.push_str("P6\n2560 1664\n255\n")
-    for c in pixels {
-        image.push_byte((c>>16).to_u8())
-        image.push_byte((c>>8).to_u8())
-        image.push_byte(c.to_u8())
+    let q=ViewProof{ms:ms,x:x.to_i32(),y:y.to_i32(),mountains:wide}
+    if sequence {
+        let .Some(n)=view_integer(args[4],1,240) else {return .None}
+        let .Some(step)=view_integer(args[5],1,86400000) else {return .None}
+        let .Some(ax)=view_integer(args[6],0,2559) else {return .None}
+        let .Some(ay)=view_integer(args[7],0,1663) else {return .None}
+        let .Some(w)=view_integer(args[8],1,2560-ax) else {return .None}
+        let .Some(h)=view_integer(args[9],1,1664-ay) else {return .None}
+        if ms+(n-1)*step>4102444800000 || 3*n*w*h>384*1024*1024 {return .None}
+        q.frames=n.to_i32()
+        q.step=step
+        q.left=ax.to_i32()
+        q.top=ay.to_i32()
+        q.width=w.to_i32()
+        q.height=h.to_i32()
     }
-    try {std.sys.Fs.write_atomic("view-proof.ppm",std.bytes.Bytes.into_vec(move image))?}
-    catch {std.sys.IoError {..}=>return false}
-    true
+    .Some(q)
 }
 
 fn view_proof(q:ViewProof,day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->u8 needs {std.sys.Fs,std.sys.Stdio} {
@@ -95,17 +98,25 @@ fn view_proof(q:ViewProof,day:[u32],night:[u32],md:[u32],mn:[u32],move map:South
     // Local timetable only. With no keys, pointer or held dial, both
     // the scene and LED phase use the requested millisecond directly.
     let rtc=rtc_load()
-    if !window_frame(mut city,day,night,md,mn,rtc,q.ms,0,[],[]) ||
-            city.now!=q.ms || city.phase!=q.ms || city.pan.x!=q.x || city.pan.y!=q.y ||
-            !city.pan.valley || city.pan.mountains!=q.mountains || city.damage==0 || !ascii_frame(city.pixels) {
-        std.sys.Stdio.eprintln("Could not verify the requested native ASCII frame")
-        return 4
+    let box=MapBox{left:q.left,top:q.top,right:q.left+q.width,bottom:q.top+q.height}
+    for i in 0..q.frames {
+        let time=q.ms+i.to_i64()*q.step
+        // Reuse the actual live cache after frame zero. A static view may
+        // legitimately keep the previous pixels with an empty damage list.
+        if !window_frame(mut city,day,night,md,mn,rtc,time,0,[],[]) ||
+                city.now!=time || city.phase!=time || city.pan.x!=q.x || city.pan.y!=q.y ||
+                !city.pan.valley || city.pan.mountains!=q.mountains ||
+                (i==0 && city.damage==0) || !ascii_frame(city.pixels) {
+            std.sys.Stdio.eprintln("Could not verify native ASCII frame ${i}")
+            return 4
+        }
+        let name=if q.step==0 {"view-proof.ppm"} else {"view-proof-${i}.ppm"}
+        if ppm_write(name,city.pixels,box,true)!=0 {
+            std.sys.Stdio.eprintln("Cannot write ${name}")
+            return 5
+        }
+        std.sys.Stdio.eprintln("${name} · ${q.width} × ${q.height} · UTC ms ${time} · camera ${q.x},${q.y}")
     }
-    if !view_publish(city.pixels) {
-        std.sys.Stdio.eprintln("Cannot write view-proof.ppm")
-        return 5
-    }
-    std.sys.Stdio.eprintln("view-proof.ppm · 2560 × 1664 · UTC ms ${q.ms} · camera ${q.x},${q.y}")
     0
 }
 
@@ -172,4 +183,21 @@ test "Mountain proof covers both extreme cameras and refuses to clip a single pi
     for y in ["-21505","19841"] {
         assert view_proof_args(["--mountain-proof","1798479000000","0",y.clone()]) is .None
     }
+}
+
+test "Mountain sequences are time bounded, camera exact and cropped in native display pixels" {
+    let .Some(q)=view_proof_args(["--mountain-sequence","1798437600000","11837","14084","72","50","450","334","1249","982"]) else {assert false;return}
+    assert q.mountains && q.x==11837 && q.y==14084 && q.frames==72 && q.step==50
+    assert q.left==450 && q.top==334 && q.width==1249 && q.height==982
+    assert view_proof_args(["--mountain-sequence","1798437600000","0","0"]) is .None
+    assert view_proof_args(["--view-proof","1798437600000","0","0","2","2","1","1","1","1"]) is .None
+    assert view_proof_args(["--mountain-sequence","4102444799999","0","0","2","2","1","1","1","1"]) is .None
+    assert view_proof_args(["--mountain-sequence","4102444799999","0","0","2","1","2559","1663","1","1"]) is .Some(_)
+    assert view_proof_args(["--mountain-sequence","1798437600000","0","0","240","1","0","0","2560","1664"]) is .None
+    for k in ["0","-1","241"] {
+        assert view_proof_args(["--mountain-sequence","1798437600000","0","0",k.clone(),"1","0","0","12","12"]) is .None
+    }
+    assert view_proof_args(["--mountain-sequence","1798437600000","0","0","2","0","1","1","1","1"]) is .None
+    assert view_proof_args(["--mountain-sequence","1798437600000","0","0","2","1","1","1","2560","1663"]) is .None
+    assert view_proof_args(["--mountain-sequence","1798437600000","0","0","2","1","1","1","2559","1664"]) is .None
 }
