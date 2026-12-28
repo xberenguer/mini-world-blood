@@ -113,7 +113,7 @@ playing surface during active sessions. Intensity is simulated.
 
 ### Use of the park
 
-Walkers turn eight metres before the ends the
+Walkers turn eight metres before the ends of the
 [southwest path](https://www.openstreetmap.org/way/493959453),
 [north path](https://www.openstreetmap.org/way/493959454) and
 [short connector](https://www.openstreetmap.org/way/493959457) to avoid curb
