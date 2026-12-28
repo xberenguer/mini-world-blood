@@ -1,0 +1,77 @@
+namespace projector
+
+// The same blade and lamp convention applies to a slow surface roll
+// and a hover. The temporary slot phase survives a missing neighbour,
+// a camera pan and a time seek. No identification field controls it.
+fn rotor_beacon(p:Plane,ms:i64)->i32 {
+    if p.opacity<=0 || (p.ground && p.speed<=0.5) {return 0}
+    let period=if p.model.rotor_type==.H130 {1000i64} else {1200}
+    let tick=(ms%period+p.lamp_offset.to_i64()+period)%period
+    jet_pulse(tick,60,80).to_i32()
+}
+
+fn rotor_skid(plan:RotorPlan)->f64 {
+    if plan.skid>0.0 {plan.skid} else {plan.beam+0.8}
+}
+
+// Positions in the same local axes as the body. The side lamps can
+// be a stabilizer span apart, on the front skid tips, or on the cabin.
+// Nose and aft lights are individual samples at this scale.
+@derive(Copy)
+struct RotorLamps {
+    along:f64,side:f64,front:f64=16.0,rear:f64= -15.5
+    forward_side:f64=0.0,forward_power:i32=256,source_lamp:bool=false
+}
+
+fn rotor_lamps(kind:RotorType,plan:RotorPlan)->RotorLamps {
+    match kind {
+        .H125 | .H130=>RotorLamps{along: -12.0,side:plan.fin,front:plan.hub+2.5},
+        .H145 | .Aw139 | .Bk117 | .Bell429=>RotorLamps{along: -12.0,side:plan.fin},
+        .Md530=>RotorLamps{along:plan.hub+4.5,side:rotor_skid(plan),rear: -12.0},
+        .R22 | .R44=>RotorLamps{along:plan.hub,side:plan.beam+0.25},
+        // Keep the existing generic and nonconventional light marks.
+        .Generic | .Kmax | .Cavalon=>RotorLamps{along:plan.hub,side:plan.beam+1.5,rear:0.0},
+        _=>RotorLamps{along:plan.hub,side:plan.beam+1.5},
+    }
+}
+
+// The AS350 and EC130 fits have two independent underbody lamps.
+// The wide port taxi lamp is much dimmer than the starboard landing
+// lamp. Their precise spacing and the display response are estimates.
+// A surface report gives no reason to draw a runway strobe or to
+// infer that a skid-equipped helicopter is rolling on the pavement.
+fn rotor_running_lamps(p:Plane,plan:RotorPlan)->RotorLamps {
+    let l=rotor_lamps(p.model.rotor_type,plan)
+    if p.opacity<=0 || (p.ground && p.speed<=0.5) {
+        l.forward_power=0
+        return l
+    }
+    match p.model.rotor_type {
+        .H125 | .H130=>{
+            l.source_lamp=true
+            l.forward_side=plan.beam*(if p.ground { -0.5} else {0.5})
+            if p.ground {l.forward_power=taxi_beam(p.speed)/4}
+        }
+        .R22 | .R44 | .Md530=>{
+            l.source_lamp=true
+            if p.ground {l.forward_power=0}
+        }
+        _=>{}
+    }
+    l
+}
+
+fn rotor_positions(mut pix:[u32],ax:AirAxes,x:f64,y:f64,l:RotorLamps,nav:i32) {
+    let cx=x+l.along*ax.u
+    let cy=y+l.along*ax.v
+    for sign in [-1.0f64,1.0] {
+        let side=sign*l.side
+        plume_dot(mut pix,cx+side*ax.right_x,cy+side*ax.right_y,
+            if side<0.0 {0xff4d2du32} else {0x44da97},nav*4/5)
+    }
+    if l.forward_power>0 {
+        plume_dot(mut pix,x+l.front*ax.u+l.forward_side*ax.right_x,
+            y+l.front*ax.v+l.forward_side*ax.right_y,0xffefcd,nav*l.forward_power/256)
+    }
+    if l.rear<0.0 {plume_dot(mut pix,x+l.rear*ax.u,y+l.rear*ax.v,0xfffcf3,nav*3/5)}
+}

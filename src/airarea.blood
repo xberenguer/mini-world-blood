@@ -1,0 +1,78 @@
+namespace projector
+
+// One fixed Las Vegas query for both hosts. Nine nautical miles includes
+// the full VGT boundary while retaining the original KLAS centre.
+// https://github.com/adsbfi/opendata#terms
+fn air_area_url()->std.ffi.CStr {
+    c"https://opendata.adsb.fi/api/v3/lat/36.08/lon/-115.15/dist/9"
+}
+
+priv fn air_area_nm(lat:f64,lon:f64)->f64 {
+    let k=std.f64.PI/180.0
+    let a=std.f64.sin(0.5*(lat-36.08)*k)
+    let b=std.f64.sin(0.5*(lon+115.15)*k)
+    let h=a*a+std.f64.cos(lat*k)*std.f64.cos(36.08*k)*b*b
+    12742000.0*std.f64.asin(std.f64.sqrt(h))/1852.0
+}
+
+test "Aircraft area covers the full VGT airport and the old KLAS centre" {
+    let url=air_area_url().to_str() ?? ""
+    assert url=="https://opendata.adsb.fi/api/v3/lat/36.08/lon/-115.15/dist/9"
+    assert air_area_nm(36.08, -115.15)==0.0
+    // Round the outer aerodrome bounds outward in projected metres.
+    for x in [ -1227.0f64,1359.0] {
+        for y in [ -860.0f64,728.0] {
+            let nm=air_area_nm(36.2107+y/111000.0, -115.1944+x/90000.0)
+            assert nm<8.75
+        }
+    }
+    assert air_area_nm(36.214677283, -115.20266595)>8.0
+    assert air_area_nm(36.204363, -115.186241417)<8.0
+}
+
+// Synthetic stress fixture. Generate distinct temporary keys at
+// runtime and alternate rows between KLAS and 12R at VGT.
+priv fn air_area_packet(now:i64)->str {
+    let b=std.text.Builder.with_capacity(262144)
+    b.push_str(r#"{"now":"#)
+    b.push_i64(now)
+    b.push_str(r#","ac":["#)
+    for i in 0i64..255 {
+        if i>0 {b.push_byte(44)}
+        let end=b.len()+1024
+        b.push_str(r#"{"hex":""#)
+        b.push_i64(100000+i)
+        b.push_str(r#"","type":"adsb_icao","category":"A1","t":"C172","alt_baro":"ground","gs":0,"true_heading":134,"seen_pos":0.5,"#)
+        if i%2==0 {b.push_str(r#""lat":36.08,"lon":-115.15"#)}
+        else {b.push_str(r#""lat":36.214677283,"lon":-115.20266595"#)}
+        b.push_str(r#","padding":""#)
+        while b.len()+2<end {b.push_byte(120)}
+        b.push_str(r#""}"#)
+    }
+    b.push_str("]}")
+    while b.len()<262142 {b.push_byte(32)}
+    b.to_str()
+}
+
+test "Aircraft area holds the existing 48 tracks in near-limit synthetic responses" {
+    let pool=FlightPool{}
+    let t=1798361742500i64
+    for i in 0i64..2 {
+        let now=t+i*5000
+        let raw=air_area_packet(now)
+        // The Linux sink reserves one byte and rejects a full buffer.
+        assert raw.len()==262142 && raw.len()+1<262144
+        assert update_flights(mut pool,raw,now)
+    }
+    let points=[Plane{};64]
+    let n=flight_points(mut points,pool,t+AIR_OBSERVATION_MS+2000)
+    assert n==48 && pool.lines.len()==48 && pool.sizes.len()==96
+    let count=0i32
+    for p in points[..n.to_u64()] {
+        assert p.ground && p.model==airframe("C172","")
+        if vgt_apron(p.lat,p.lon) {count+=1}
+        else {assert on_airfield(p.lat,p.lon)}
+    }
+    assert count==24 && points[48].opacity==0
+    assert flight_points(mut points,pool,t+AIR_OBSERVATION_MS+7000)==0
+}

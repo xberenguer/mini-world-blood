@@ -1,0 +1,170 @@
+namespace projector
+
+// Projected metres east and north of the local field reference.
+priv fn vgt_at(x:f64,y:f64)->bool {
+    vgt_apron(36.2107+y/111000.0, -115.1944+x/90000.0)
+}
+
+test "VGT apron follows all six pavement ends, their grade and map registration" {
+    // FAA coordinates in degrees and elevations in feet, followed
+    // by independently projected source samples, before camera pan.
+    let ends:[(f64,f64,f64,f64,f64);6]=[
+        (36.2132952f64, -115.203373833,2204.2, -2876.854, -1121.869),
+        (36.213631833, -115.186416467,2172.5, -2463.991, -1413.608),
+        (36.214677283, -115.20266595,2205.0, -2900.279, -1163.708),
+        (36.205081117, -115.190542717,2163.0, -2312.748, -1159.004),
+        (36.212422383, -115.1964192,2188.6, -2677.484, -1219.601),
+        (36.204363, -115.186241417,2145.1, -2184.143, -1215.584)
+    ]
+    for p in ends {
+        let xy=strip_xy(p.0,p.1)
+        assert std.f64.abs(xy.x-p.3)<0.002 && std.f64.abs(xy.y-p.4)<0.002
+        assert std.f64.abs(vgt_elevation(p.0,p.1)-p.2)<0.03
+        assert vgt_apron(p.0,p.1) && !on_airfield(p.0,p.1)
+    }
+    for i in 0u64..3 {
+        let a=ends[2*i]
+        let b=ends[2*i+1]
+        let dx=(b.1-a.1)*90000.0
+        let dy=(b.0-a.0)*111000.0
+        let length=std.f64.sqrt(dx*dx+dy*dy)
+        let prev=2300.0f64
+        for j in 0i32..1001 {
+            let u=j.to_f64()/1000.0
+            let lat=a.0+(b.0-a.0)*u
+            let lon=a.1+(b.1-a.1)*u
+            let h=vgt_elevation(lat,lon)
+            assert vgt_apron(lat,lon) && h==vgt_air_level(lat,lon)
+            assert h<prev && std.f64.abs(h-(a.2+(b.2-a.2)*u))<0.30
+            prev=h
+            for sign in [1.0f64, -1.0] {
+                let north=dx*sign/length/111000.0
+                let east= -dy*sign/length/90000.0
+                assert vgt_apron(lat+11.35*north,lon+11.35*east)
+                if j%250==0 {assert !vgt_apron(lat+12.0*north,lon+12.0*east)}
+            }
+        }
+        assert !vgt_apron(a.0-3.0*dy/length/111000.0,a.1-3.0*dx/length/90000.0)
+        assert !vgt_apron(b.0+3.0*dy/length/111000.0,b.1+3.0*dx/length/90000.0)
+    }
+    // The crossing of 7 and 12R has one grade through both strips.
+    let north=36.2107+293.342/111000.0
+    let east= -115.1944-592.195/90000.0
+    let crossing=vgt_elevation(north,east)
+    assert std.f64.abs(crossing-2199.44)<0.01
+    for n in -5i32..6 {
+        for e in -5i32..6 {
+            let h=vgt_elevation(north+n.to_f64()/111000.0,east+e.to_f64()/90000.0)
+            assert std.f64.abs(h-crossing)<0.35
+        }
+    }
+    // Both the displaced 30R threshold and the strip short of it.
+    assert vgt_at(690.86, -661.01) && vgt_at(712.0, -682.0)
+}
+
+test "VGT apron admits narrow taxiway sections and trimmed apron interiors" {
+    let good:[(f64,f64);30]=[
+        (485.0f64, -262.0),(456.0, -238.0),(124.0, -601.0),(199.0, -654.0),
+        (693.0,227.0),(293.0, -702.0),(665.0, -240.0),(761.0, -425.0),
+        (781.0, -592.0),( -374.0,196.0),(628.0,76.0),
+        ( -22.5,234.5),( -255.5, -138.0),(188.0, -572.0),( -246.0,36.5),
+        (71.5,231.5),( -282.5,140.5),( -138.5, -1.0),( -24.5, -112.5),
+        (311.0, -439.0),( -43.0,230.5),( -760.0,229.5),( -669.0,512.5),
+        ( -802.5,265.0),(288.5,81.0),(40.0, -172.5),(453.0, -506.5),
+        (719.5, -558.0),(752.0, -590.5),(465.0, -308.0)
+    ]
+    for p in good {assert vgt_at(p.0,p.1)}
+    for offset in [3.9f64, -3.9,4.1, -4.1] {
+        assert vgt_at( -22.5,234.5+offset)==(std.f64.abs(offset)<4.0)
+    }
+}
+
+test "VGT apron excludes roads, car parks, buildings and gaps even inside the airfield" {
+    // Closest approaches and edge cases from the OSM snapshot.
+    let nearby:[(f64,f64);17]=[
+        (754.344f64, -352.9023),(772.83, -217.29),(667.64, -66.22),(537.18, -68.44),
+        (840.2, -288.64),(698.86,18.38),(673.06, -41.35),(662.54, -40.58),
+        (699.79, -45.33),( -1174.31,642.1),( -1170.13,685.41),(512.69, -58.23),
+        (698.95,18.05),(672.4, -41.34),(689.913,50.061),(658.323,56.022),(672.08,56.12)
+    ]
+    for p in nearby {
+        for x in -7i32..8 {
+            for y in -7i32..8 {assert !vgt_at(p.0+x.to_f64(),p.1+y.to_f64())}
+        }
+    }
+    let gaps:[(f64,f64);14]=[
+        (576.0f64,286.0),(577.0,195.0),( -410.0,0.0),( -301.0, -333.0),
+        (94.0, -467.0),( -484.0, -166.0),( -812.0,99.0),(745.0, -347.0),
+        (749.0,78.0),(601.0,43.0),(758.0, -346.0),(692.0,50.0),
+        ( -990.0, -350.0),( -419.0,215.0)
+    ]
+    for p in gaps {assert !vgt_at(p.0,p.1)}
+    // Straight interpolation between valid positions on A and 7
+    // can cross an unmodelled surface even over a plausible distance.
+    assert vgt_at( -22.5,234.5) && vgt_at( -22.5,305.5)
+    assert !vgt_at( -22.5,270.0)
+    assert !vgt_apron(36.08, -115.15) && !vgt_apron(36.1142, -115.1728)
+    assert !vgt_apron(91.0, -115.2) && !vgt_apron(36.21,181.0)
+}
+
+test "VGT apron drawing datum blends beyond the gate without admitting new points" {
+    let axes:[(f64,f64);4]=[(1.0f64,0.0),( -1.0,0.0),(0.0,1.0),(0.0, -1.0)]
+    for axis in axes {
+        let prev=0.0f64
+        for m in 1498i32..3503 {
+            let lat=36.2107+m.to_f64()*axis.1/111000.0
+            let lon= -115.1944+m.to_f64()*axis.0/90000.0
+            let h=vgt_air_level(lat,lon)
+            let here=vgt_elevation(lat,lon)
+            let there=airport_level(lon)
+            assert !vgt_apron(lat,lon)
+            assert h>=std.f64.min(here,there)-0.000001 && h<=std.f64.max(here,there)+0.000001
+            if m<=1500 {assert std.f64.abs(h-here)<0.000001}
+            if m==2500 {assert std.f64.abs(h-(here+there)*0.5)<0.000001}
+            if m>=3500 {assert std.f64.abs(h-there)<0.000001}
+            if m>1498 {assert std.f64.abs(h-prev)<0.1}
+            prev=h
+        }
+    }
+    for lon in [ -115.18f64, -115.15, -115.12] {assert vgt_air_level(36.08,lon)==airport_level(lon)}
+}
+
+priv fn vgt_accepts(raw:str)->bool {
+    let doc=try {std.json.Doc.parse(raw)?} catch {std.json.Bad {..}=>return false}
+    let .Some(rows)=doc.root().get("ac") else {return false}
+    let .Some(row)=rows.at(0) else {return false}
+    vgt_surface_report(row)
+}
+
+test "VGT apron requires an explicit compatible civil type, ground state and public transponder" {
+    let sample=test_air_packet().replace("36.080","36.2107").replace("-115.15","-115.1944")
+        .replace("2800",r#""ground","category":"A1","type":"adsb_icao","t":"C172""#)
+    for code in ["C152","C172","C182","C82R","P28A","PA23","PA44","BE76","SR22","R22","R44"] {
+        let row=sample.replace("C172",code)
+        let rotor=code=="R22" || code=="R44"
+        assert vgt_accepts(row)==(!rotor)
+        assert vgt_accepts(row.replace("A1","A7"))==rotor
+        assert airframe(code,"").quality==2 && airframe(code,"").rotor==rotor
+    }
+    for invalid in ["","A0","A2","A3","A6","B1","C1","C2","C3","C4","C5","D0","a1"] {
+        assert !vgt_accepts(sample.replace("A1",invalid))
+    }
+    for unknown in ["","ZZZZ","ULAC","C17","C172X","c172","C172 ","PA28","B738","H60","F16"] {
+        assert !vgt_accepts(sample.replace("C172",unknown))
+    }
+    for source in ["","adsb_icao_nt","mlat","adsr_icao","tisb_icao","mode_s","other","adsb_other"] {
+        assert !vgt_accepts(sample.replace("adsb_icao",source))
+    }
+    for flag in ["0","2","1","3","4","8","16","-1","null","false",r#""0""#] {
+        let row=sample.replace(r#""lat""#,r#""dbFlags":@,"lat""#).replace("@",flag)
+        assert vgt_accepts(row)==(flag=="0" || flag=="2")
+    }
+    for bad in [
+        sample.replace(r#""hex":""#,r#""hex":"~"#),sample.replace("hex","unused"),
+        sample.replace("type","unused"),sample.replace("category","unused"),
+        sample.replace(r#""t""#,r#""unused""#),sample.replace("alt_baro","unused"),
+        sample.replace(r#""ground""#,"2179"),sample.replace("ground","Ground"),
+        sample.replace("36.2107","36.08"),sample.replace("lat","unused"),
+        sample.replace("-115.1944","-115.15"),sample.replace("lon","unused")
+    ] {assert !vgt_accepts(bad)}
+}

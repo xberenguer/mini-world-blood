@@ -1,0 +1,96 @@
+namespace projector
+
+test "ERJ lights use the reported jet clock and keep the gate and taxi rules" {
+    for code in ["E135","E145"] {
+        let p=land_jet(25.0)
+        p.model=airframe(code,"")
+        p.lamp_offset=317
+        p.speed=0.5
+        assert erj_lamps(p.model)
+        assert flight_lights(p,.Reported,.Away,-1,283)==JetLights{}
+        p.speed=1.0
+        let creep=flight_lights(p,.Reported,.Away,-1,-317)
+        assert creep.position && creep.beacon==256 && creep.taxi==128
+        p.speed=49.99
+        let taxi=flight_lights(p,.Reported,.Away,-1,283)
+        assert taxi.taxi==256 && taxi.landing==0 && taxi.strobe==0
+        p.speed=50.0
+        let roll=flight_lights(p,.Reported,.Away,-1,283)
+        assert roll.position && roll.landing==256 && roll.strobe==256
+        assert roll==flight_lights(p,.Strip,.Away,-1,1483)
+        let world=apron_world(p)
+        let pan=Pan{x:(2.0*world.0).to_i32()-1280,y:(2.0*world.1).to_i32()-832}
+        let batch=[RampJet{};1]
+        let n=0u64
+        camera_flight(mut batch,mut n,p,pan,.Reported,0,AircraftSun{},283,.Away,-1)
+        assert n==1 && batch[0].lights is .Some(_) && lamp_snapshot(batch[0],-317)==roll
+        assert flight_lights(p,.Stand,.Gate,-1,283)==JetLights{}
+        assert flight_lights(p,.Model,.TaxiOut,0,283)==JetLights{}
+        p.track=0.0
+        assert flight_lights(p,.Reported,.Away,-1,283)==taxi
+        p.ground=false
+        p.feet=9999.0
+        let low=flight_lights(p,.Reported,.Away,-1,283)
+        assert low.landing==256 && low.taxi==0 && low.strobe==256
+        p.feet=10000.0
+        let high=flight_lights(p,.Reported,.Away,-1,283)
+        assert high.landing==0 && high.taxi==0 && high.strobe==256
+    }
+    for code in ["E35L","E170","E75L","CRJ1","CRJ7","E14","E145X","R44",""] {
+        assert !erj_lamps(airframe(code,"A2"))
+    }
+}
+
+test "ERJ lights resolve wing roots, strut, tips and tail separately" {
+    for code in ["E135","E145"] {
+        let m=airframe(code,"")
+        let r=regional_plan(m.form)
+        let d=erj_strut(m)
+        assert std.f64.abs(m.length.to_f64()*(16.0-d)/3200.0-2.20)<0.001
+        assert rear_outline(r,d,0.0).body>0.0
+        let taxi=JetLights{position:true,taxi:256}
+        let roll=JetLights{position:true,landing:256,strobe:256}
+        assert erj_ink(taxi,r,true,d,0.0,0.0,0)==0xffecd8
+        assert erj_ink(roll,r,true,d,0.0,0.0,0)==0xfffae9
+        assert erj_ink(roll,r,false,d,0.0,0.0,0)==0
+        let v=r.beam+0.8
+        let w=rear_wing(r,v)
+        for side in [-1.0f64,1.0] {
+            assert erj_ink(roll,r,false,w.0+w.1-0.05,side*v,v,0)==0xfffae9
+            assert erj_ink(roll,r,false,w.0,side*v,v,0)==0
+            assert erj_ink(roll,r,true,r.tip,side*13.6,13.6,0)==0xedf6ff
+        }
+        assert erj_ink(taxi,r,true,r.tip,-13.6,13.6,0)==0xff3f29
+        assert erj_ink(taxi,r,true,r.tip,13.6,13.6,0)==0x3df682
+        assert erj_ink(taxi,r,true,-15.2,0.0,0.0,0)==0xfffbef
+        assert erj_ink(roll,r,true,r.tail,0.0,0.0,0)==0xedf6ff
+        let beacon=JetLights{position:true,beacon:256}
+        assert erj_ink(beacon,r,true,0.0,0.0,0.0,0)==0xff3924
+    }
+}
+
+test "ERJ lights stay inside the visible edges and match a direct Strip draw" {
+    let p=Plane{model:airframe("E145",""),speed:107.0,track:213.0,feet:3800.0,opacity:256,lamp_offset:317}
+    let map=Vec.filled(1280*832,0u32)
+    let direct=Vec.filled(1280*832,0u32)
+    for ms in [-317i64,283] {
+        let lamps=flight_lights(p,.Reported,.Away,-1,ms)
+        for xy in [(0.25f64,0.25f64),(1279.5,0.5),(0.5,831.5),(1279.5,831.5)] {
+            let j=RampJet{p:p,x:xy.0,y:xy.1,style:.Strip,lights:.Some(lamps)}
+            paint_ramp(mut map,j,ms+300,0)
+            paint_jet(mut direct,p,ms,0,j.x,j.y,.Strip)
+            let hits=0i32
+            for i in 0u64..map.len() {
+                assert map[i]==direct[i]
+                if map[i]!=0 {
+                    assert std.f64.abs((i%1280).to_f64()-j.x)<12.0
+                    assert std.f64.abs((i/1280).to_f64()-j.y)<12.0
+                    map[i]=0
+                    direct[i]=0
+                    hits+=1
+                }
+            }
+            assert hits>0
+        }
+    }
+}
