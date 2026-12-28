@@ -6,6 +6,10 @@ on:
         description: Tested full commit SHA in this repository
         required: true
         type: string
+      illustrated:
+        description: Include the approved Las Vegas City 1 layer and the published RTC timetable
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,8 +19,48 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  illustration:
+    if: inputs.illustrated && github.ref == 'refs/heads/main' && github.repository == 'xberenguer/mini-world-blood'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    container: debian:sid-slim@sha256:519babd7eb8bea95d110bfcd2c322c1a4ddb453dcba0aec454073917eec5d28a
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Use the same headless image decoder as the desktop plates
+        env:
+          REVISION: ${{ inputs.revision }}
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          set -euo pipefail
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          apt-get -o Acquire::Retries=3 update
+          apt-get install -y --no-install-recommends ca-certificates curl git clang lld libgtk-4-dev libgdk-pixbuf-2.0-dev glycin-loaders
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - name: Prepare and verify the registered centre and margins
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/blood.tar.gz" https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-arm64.tar.gz
+          echo "2a40114ff137097ea3910351f8859762712af567d5d4387ccf92ed15071da468  $RUNNER_TEMP/blood.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/blood" "$RUNNER_TEMP/illustration"
+          tar -xzf "$RUNNER_TEMP/blood.tar.gz" -C "$RUNNER_TEMP/blood"
+          PATH="$RUNNER_TEMP/blood:$PATH" web/illustration.sh "$RUNNER_TEMP/illustration"
+          test ! -L "$RUNNER_TEMP/illustration/strip.bin.gz"
+          gzip -dc "$RUNNER_TEMP/illustration/strip.bin.gz" | sha256sum | grep -Fx '7da84bb022b871ec34c122495a11ea7492b2ff4504a0c0ddf4a54fb297486ca3  -'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: city-1-${{ github.run_id }}
+          path: ${{ runner.temp }}/illustration/strip.bin.gz
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
   build:
-    if: github.ref == 'refs/heads/main'
+    needs: illustration
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (!inputs.illustrated || needs.illustration.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -45,22 +89,36 @@ jobs:
           tar -xzf binaryen.tar.gz --strip-components=1 -C binaryen
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/binaryen/bin" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.illustrated
+        with:
+          name: city-1-${{ github.run_id }}
+          path: ${{ runner.temp }}/illustration
       - name: Build the Blood city and public OpenStreetMap layers
+        env:
+          ILLUSTRATED: ${{ inputs.illustrated }}
         run: |
           set -euo pipefail
           web/build.sh "$RUNNER_TEMP/site"
           web/maps.sh "$RUNNER_TEMP/site"
+          if [[ "$ILLUSTRATED" == true ]]; then
+            web/edition.sh "$RUNNER_TEMP/site" "$RUNNER_TEMP/illustration/strip.bin.gz"
+          fi
           cd "$RUNNER_TEMP/site"
           test -z "$(find . -mindepth 1 ! -type f -print -quit)"
-          # Keep older pinned builds deployable. New builds can ship one
-          # additional public survey. All other files remain forbidden.
+          # Older survey-only releases keep the original file list.
           files=(index.html north.bin.gz south.bin.gz sun.bin.gz valley.bin.gz vegas.wasm view.css view.js)
           if [[ -f west.bin.gz ]]; then
             files+=(west.bin.gz)
             test "$(gzip -dc west.bin.gz | wc -c)" -eq 84983844
           fi
           files+=(worker.js)
-          diff -u <(printf '%s\n' "${files[@]}") \
+          if [[ "$ILLUSTRATED" == true ]]; then
+            files+=(strip.bin.gz deuce.json)
+            gzip -dc strip.bin.gz | sha256sum | grep -Fx '7da84bb022b871ec34c122495a11ea7492b2ff4504a0c0ddf4a54fb297486ca3  -'
+            echo '27a9dff9511b168e3b19b031b7e1e7ff27112c11e3e7cb48b1ebc0e3d891e40a  deuce.json' | sha256sum -c -
+          fi
+          diff -u <(printf '%s\n' "${files[@]}" | LC_ALL=C sort) \
             <(find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort)
           gzip -t *.bin.gz
           node --check worker.js
