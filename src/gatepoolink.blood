@@ -1,0 +1,101 @@
+namespace projector
+
+@derive(Copy)
+struct GateStroke {e:f64,n:f64,arms:f64,turn:f64}
+
+fn gate_stroke(west:bool,exercise:bool,lane:i32,phase:i64)->GateStroke {
+    // Metres from the same origin as the three nines. At the seasonal
+    // pavilion the two exercise swimmers extend their arms in unison.
+    let f=std.f64.TAU
+    if !west && exercise {
+        let side=if lane==0 { -1.0f64} else {1.0}
+        let a=(phase%9800).to_f64()*f/9800.0
+        let step=std.f64.sin(a)
+        return GateStroke{e:532.5+side*0.85+0.48*step,n:376.3+side*4.15+2.0*step,
+            arms:std.f64.sin(2.0*a),turn:0.0}
+    }
+    let span=if west {40000i64} else {36000}
+    let a=(phase%span).to_f64()*f/span.to_f64()
+    let along=(if west {6.85f64} else {6.2})*std.f64.cos(a)
+    let stroke=std.f64.sin((phase%2000).to_f64()*f/2000.0)
+    let e=if west { -1005.9-0.044*along} else {532.5}
+    let n=if west {254.5+along} else {376.3+along}
+    GateStroke{e:e,n:n,arms:stroke,turn:std.f64.sin(a)}
+}
+
+priv fn gate_pool_dot(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        west:bool,x:f64,y:f64,color:u32,power:i32) {
+    let a=std.f64.floor(x).to_i32()
+    let b=std.f64.floor(y).to_i32()
+    let dx=((x-a.to_f64())*256.0).to_i32()
+    let dy=((y-b.to_f64())*256.0).to_i32()
+    for j in 0i32..2 {
+        let v=if j==0 {256-dy} else {dy}
+        for i in 0i32..2 {
+            let u=if i==0 {256-dx} else {dx}
+            let k=(power*u*v+32768)/65536
+            if k>0 && gate_pool_water(a+i,b+j,west) {
+                hotel_dot(mut pix,mut keys,mut tiles,a+i-p.x,b+j-p.y,color,k.to_u32())
+            }
+        }
+    }
+}
+
+priv fn gate_lane(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,origin:MapPin,
+        west:bool,exercise:bool,lane:i32,phase:i64,power:i32) {
+    let q=gate_stroke(west,exercise,lane,phase)
+    let pt=site_point(origin,q.e,q.n,0.0)
+    let cap=if west {0xff0513u32} else if lane==0 {0x4d02dd} else {0xef0078}
+    for side in [ -1.0f64,1.0] {
+        for j in 0i32..4 {
+            let s=j.to_f64()*0.39
+            let x=pt.x+side*(1.0+s)-q.turn*s*0.71
+            let arm=if exercise {q.arms} else {side*q.arms}
+            let y=pt.y-0.52*side+(0.45+0.67*s)*arm
+            gate_pool_dot(mut pix,mut keys,mut tiles,p,west,x,y,0xfffce6,power)
+        }
+    }
+    if !exercise {
+        for i in 0i32..6 {
+            let dist=1.8+i.to_f64()*0.47
+            let x=pt.x-0.79*dist*q.turn
+            let y=pt.y-0.61*dist*q.turn
+            let alpha=power*(6-i)/7
+            gate_pool_dot(mut pix,mut keys,mut tiles,p,west,x,y,0xd8ffff,alpha)
+        }
+    }
+    for dx in [ -1.22f64, -0.61,0.0,0.61,1.22] {
+        for dy in [ -1.08f64, -0.54,0.0,0.54,1.08] {
+            let y=pt.y+dy-0.11*q.arms
+            gate_pool_dot(mut pix,mut keys,mut tiles,p,west,pt.x+dx,y,cap,power)
+        }
+    }
+}
+
+priv fn gate_pool_round(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        d:GateSwim,phase:i64,weight:i32) {
+    let origin=spanish_origin()
+    let west=d.west*weight/256
+    let east=d.east*weight/256
+    if west>0 && gate_pool_visible(p,true) {
+        gate_lane(mut pix,mut keys,mut tiles,p,origin,true,false,0,phase,west)
+    }
+    if east>0 && gate_pool_visible(p,false) {
+        gate_lane(mut pix,mut keys,mut tiles,p,origin,false,d.exercise,0,phase,east)
+        if d.exercise {
+            gate_lane(mut pix,mut keys,mut tiles,p,origin,false,true,1,phase,east)
+        }
+    }
+}
+
+fn gate_pool_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        clock:DistrictClock,join:MotionJoin,d:GateSwim) {
+    if pix.len()!=2560*1664 || keys.len()<512*238 || (d.west==0 && d.east==0) {return}
+    let prior=if join.outgoing==clock.phase || join.weight>256 {0i32} else {join.weight.to_i32()}
+    if prior>0 {
+        gate_pool_round(mut pix,mut keys,mut tiles,p,d,join.outgoing,prior)
+    }
+    if prior<256 {
+        gate_pool_round(mut pix,mut keys,mut tiles,p,d,clock.phase,256-prior)
+    }
+}
