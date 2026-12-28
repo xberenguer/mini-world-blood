@@ -1,0 +1,149 @@
+namespace projector
+
+// A small slice of the west day exposure, retaining its native stride.
+// Read this at night too. Neither the dark shore nor reflected light
+// can authorize a boat position.
+const SAHARA_LEFT:i32= -2716
+const SAHARA_TOP:i32=1847
+const SAHARA_W:i32=126
+const SAHARA_H:i32=191
+const SAHARA_STRIDE:i32=2688
+const SAHARA_BYTES:u64=3*(190*2688+126)
+
+fn sahara_visible(p:Pan)->bool {
+    p.x>2*SAHARA_LEFT-2560 && p.x<2*(SAHARA_LEFT+SAHARA_W) &&
+        p.y>2*SAHARA_TOP-1664 && p.y<2*(SAHARA_TOP+SAHARA_H)
+}
+
+@overflow(wrap)
+fn sahara_stamp(chart:[u8])->u64 {
+    if chart.len()!=SAHARA_BYTES {return 0}
+    let h=14695981039346656037u64
+    for a in [( -2700i32,1865i32),( -2672,1916),( -2647,1942),( -2610,2021)] {
+        for j in 0i32..2 {
+            for i in 0i32..2 {
+                let k=3*((a.1+j-SAHARA_TOP)*SAHARA_STRIDE+a.0+i-SAHARA_LEFT).to_u64()
+                let rgb=std.bytes.load_u32_le(chart,k)&0xffffff
+                h=(h^rgb.to_u64())*1099511628211
+            }
+        }
+    }
+    h
+}
+
+@inline
+fn sahara_wet(r:u8,g:u8,b:u8)->bool {
+    r>=6 && r<=26 && g>=r+38 && g<=r+39 && b==g-1
+}
+
+// A single glint can recolor an entire final ASCII cell. Require water
+// behind every tap, including the extra column and row on half steps.
+// Round westward for a negative odd camera origin.
+fn sahara_water(chart:[u8],p:Pan,x:i32,y:i32)->bool {
+    if x<0 || x>=2560 || y<0 || y>=1664 || chart.len()!=SAHARA_BYTES {return false}
+    let row=(y+1)/7
+    let left=(p.x-(p.x&1))/2+(x/5*5)/2-SAHARA_LEFT
+    let right=left+2+(p.x&1)
+    let top=(p.y-(p.y&1))/2-SAHARA_TOP
+    let first=top+std.num.max(0,row*7-1)/2
+    let last=top+std.num.min(1663,row*7+5)/2+(p.y&1)
+    if left<0 || right>=SAHARA_W || first<0 || last>=SAHARA_H {return false}
+    for j in first..=last {
+        for i in left..=right {
+            let k=(3*(j*SAHARA_STRIDE+i)).to_u64()
+            if !sahara_wet(chart[k+2],chart[k+1],chart[k]) {return false}
+        }
+    }
+    true
+}
+
+priv fn sahara_ink(mut pix:[u32],mut keys:[u64],mut tiles:u64,chart:[u8],p:Pan,
+        q:MapPin,color:u32,power:i32) {
+    let x=std.f64.floor(q.x).to_i32()
+    let y=std.f64.floor(q.y).to_i32()
+    let dx=((q.x-x.to_f64())*256.0).to_i32()
+    let dy=((q.y-y.to_f64())*256.0).to_i32()
+    for j in 0i32..2 {
+        let v=if j==0 {256-dy} else {dy}
+        for i in 0i32..2 {
+            let u=if i==0 {256-dx} else {dx}
+            let alpha=(power*u*v+32768)/65536
+            if alpha>0 && sahara_water(chart,p,x+i-p.x,y+j-p.y) {
+                hotel_dot(mut pix,mut keys,mut tiles,x+i-p.x,y+j-p.y,color,alpha.to_u32())
+            }
+        }
+    }
+}
+
+// Local offsets from the boat's centre, in metres. Positive side is
+// port. The 4.8 m electric launch occupies only a few display pixels.
+fn sahara_pin(q:RoadPoint,along:f64,side:f64,height:f64)->MapPin {
+    site_point(MapPin{x: -5219.5,y:4056.5},q.x+along*q.dx-side*q.dy,
+        q.y+along*q.dy+side*q.dx,height)
+}
+
+priv fn sahara_boat(mut pix:[u32],mut keys:[u64],mut tiles:u64,chart:[u8],p:Pan,
+        t:VegasTime,trip:SaharaOuting,age:i32,gain:i32) {
+    let edge=std.num.min(age,trip.span-age)
+    let power=gain*lamp_fade(edge,4000)/256
+    if power<=0 {return}
+    let now=sahara_point(sahara_distance(age,trip.span))
+    let day=t.daylight.to_u32()
+    let foam=twilight(0xb9e5d9,0x31474c,day)
+    let ripple=power*lamp_fade(edge,42000)/256
+    if ripple>0 {
+        // Follow the recent stern positions. The faint V narrows and
+        // vanishes as the launch slows near the slipway.
+        for i in 0i32..6 {
+            let then=sahara_point(sahara_distance(age-1200*i,trip.span))
+            let spread=0.80+0.34*i.to_f64()
+            for side in [ -1.0f64,1.0] {
+                let at=sahara_pin(then, -2.4,side*spread,0.0)
+                sahara_ink(mut pix,mut keys,mut tiles,chart,p,at,foam,ripple*(6-i)/20)
+            }
+        }
+    }
+    let covers=[0xe4d5bau32,0xaab9bf,0xd5e1e5]
+    let cover=twilight(covers[(trip.seed%3).to_u64()],0x343a45,day)
+    let deck=twilight(0xfff8e8,0x626074,day)
+    for z in [ -1.9f64, -0.7,0.7,1.9] {
+        let cabin=std.f64.abs(z)<1.0
+        let at=sahara_pin(now,z,0.0,if cabin {1.7f64} else {0.5})
+        sahara_ink(mut pix,mut keys,mut tiles,chart,p,at,if cabin {cover} else {deck},power)
+    }
+    let lamp=power*(256-lamp_fade(t.sun_up,75000))/256
+    if lamp>0 {
+        let red=sahara_pin(now,1.55,0.95,0.65)
+        let green=sahara_pin(now,1.55, -0.95,0.65)
+        let white=sahara_pin(now, -1.6,0.0,1.96)
+        sahara_ink(mut pix,mut keys,mut tiles,chart,p,red,0xff4638,lamp)
+        sahara_ink(mut pix,mut keys,mut tiles,chart,p,green,0x37ef94,lamp)
+        sahara_ink(mut pix,mut keys,mut tiles,chart,p,white,0xfff1cf,lamp)
+    }
+}
+
+fn sahara_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,chart:[u8],p:Pan,
+        t:VegasTime,clock:DistrictClock,join:MotionJoin,trip:SaharaOuting) {
+    if trip.power<=0 || trip.span<=0 || chart.len()!=SAHARA_BYTES || !sahara_visible(p) ||
+            pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let start=clock.now-trip.age.to_i64()
+    let age=sahara_age(clock.phase-start,trip.span)
+    let old=if join.weight>256 {0i32} else {join.weight.to_i32()}
+    if old>0 {
+        let before=sahara_age(join.outgoing-start,trip.span)
+        if before==age {old=0}
+        else {sahara_boat(mut pix,mut keys,mut tiles,chart,p,t,trip,before,trip.power*old/256)}
+    }
+    if old<256 {sahara_boat(mut pix,mut keys,mut tiles,chart,p,t,trip,age,trip.power*(256-old)/256)}
+}
+
+fn sahara_foreground(mut pixels:[u32],mut keys:[u64],mut tiles:u64,bytes:[u8],p:Pan,
+        t:VegasTime,clock:DistrictClock,join:MotionJoin) {
+    if !sahara_visible(p) || bytes.len()<32+6*2688*4864 {return}
+    let trip=sahara_outing(t,clock)
+    if trip.power<=0 {return}
+    let first=32+3*((SAHARA_TOP-NORTH_TOP)*SAHARA_STRIDE+SAHARA_LEFT-WEST_LEFT).to_u64()
+    let chart=bytes[first..first+SAHARA_BYTES]
+    if sahara_stamp(chart)!=0x0a53992ac1830845 {return}
+    sahara_draw(mut pixels,mut keys,mut tiles,chart,p,t,clock,join,trip)
+}
