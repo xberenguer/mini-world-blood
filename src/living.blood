@@ -178,12 +178,18 @@ fn run_city(window:u64,monitor:u64,picture:u64,mut frame:[u32],day:[u32],night:[
         if counter==tick {continue}
         tick=counter
         record_frame(mut stats,clock,counter)
-        handle_border(mut pan,queue,Back.now()/1000)
+        // Sample both camera actions at the display's animation time,
+        // independent of how late this turn of the input loop ran.
+        let camera_ms=Back.frame_time(clock)/1000
+        handle_border(mut pan,queue,camera_ms)
         let real=vegas_now()
         let monotonic=Back.now()/1000
         let previous=dial.value
         let held=dial.running
         clock_requests(time_queue,mut dial,monotonic,runtime,mut last_inode)
+        if home_camera(mut pan,mut dial,camera_ms) {
+            std.sys.Stdio.eprintln("Camera home to 0,0")
+        }
         release_motion(mut snapshot.join,dial,real,monotonic)
         let live_time=dial.value==0 && !dial.running
         let shifted=dial.notify && (previous!=dial.value || held)
@@ -239,7 +245,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,mut frame:[u32],day:[u32],night:[
         if was_gl && gpu.b==0 {std.sys.Stdio.eprintln("Continuing with memory textures")}
         // Update at most once per two-minute slot or after a finished
         // gesture. Keep FS work out of the interaction and first refresh.
-        if saving && !pan.held && pan.x==pan.tx && pan.y==pan.ty && Back.now()/1000-pan.when>=1300 {
+        if saving && !pan.held && pan.glide.total==0 && pan.x==pan.tx && pan.y==pan.ty && Back.now()/1000-pan.when>=1300 {
             let moved=camera_moved(memory,pan)
             if (moved || (live_time && real>=next_sample)) && real>=memory.epoch && (live_time || memory.epoch>0) {
                 if live_time {sample_city(mut memory,real,vegas_date(real),pan,sky,coachview.size)}
@@ -282,6 +288,7 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
         let seen_far=district_view(mut view,mut pix,mut prev,mut tiles,mut snapshot,pan,conditions_light(t,sky),points,count,district,t,live.flights)
         if pan.north && pan.y<0 {northwalk_overlay(mut pix,mut prev,mut tiles,pan,now,phase,t,snapshot.join)}
         plaza_watch(mut pix,mut prev,mut tiles,snapshot.south,pan,now,t)
+        ascii_finish(mut pix,prev)
         return seen_far
     }
     snapshot.far=false
@@ -315,6 +322,12 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
         join_pixels(mut sides[..extent],snapshot.prior_sides[..extent],join.weight)
     }
     home_lights(mut frame,rooms,now,t.daylight)
+    // At y=0 a pan into the original east margin can see the beam
+    // before the southern map enters the viewport.
+    if pan.x>0 && !beyond_plate(pan) && snapshot.south.current.len()==CROP_SIZE {
+        let none=[0u64;1]
+        luxor_sky(mut sides,mut none[..0],pan,now,t,true)
+    }
     let points=[Plane{};48]
     let count=flight_points(mut points,live.flights,now)
     let seen=0i32
@@ -349,9 +362,10 @@ fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now
         if count>0 {seen=aircraft_in_view(mut view,points,count,now,t.daylight,pan.x,pan.y)}
         let _=project_cached(mut pix,view,mut prev,mut tiles,mut snapshot,pan.x,pan.y)
     }
-    foreground_join(mut pix,mut prev,mut tiles,now,phase,t,pan.x,pan.y,sky,join)
+    scheduled_foreground(mut pix,mut prev,mut tiles,now,phase,t,pan.x,pan.y,sky,join,mut snapshot.outings)
     if pan.north && pan.y<0 {northwalk_overlay(mut pix,mut prev,mut tiles,pan,now,phase,t,join)}
     rider_overlay(mut pix,mut prev,mut tiles,pan,now,t,coachview,rtc,join)
+    ascii_finish(mut pix,prev)
     seen
 }
 fn city_check(day:[u32],night:[u32])->i32 needs {Back,std.sys.Clock,std.sys.Stdio,std.sys.Fs} {

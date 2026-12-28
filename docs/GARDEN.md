@@ -1,7 +1,7 @@
 # Ethel M Botanical Cactus Garden
 
-With the valley survey installed, move east to Henderson at
-`valley_pan(7226,-1400)`. The lights occupy the paths and tree canopies
+With the valley survey installed, choose **LV → Ethel M Cactus Garden**
+on macOS or move east to Henderson at `valley_pan(7226,-1400)`. The lights occupy the paths and tree canopies
 near (1874, 760) in a 2560 × 1664 view. The pavilion is at the upper left
 of the garden. Its lawn and tiered seating host a December 29 evening
 program. The building immediately in front of the garden hides part of

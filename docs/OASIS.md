@@ -1,6 +1,7 @@
 # Fontainebleau’s rooftop Oasis
 
-Choose **North Strip & The STRAT** with the northern map installed.
+Choose **LV → Fontainebleau & Oasis** to center the deck at (−368, −1243).
+It is also visible in **North Strip & The STRAT** with the northern map installed.
 In the 2560 × 1664 view, look just below the curved blue tower near
 (1643, 1414). Two winter ice sheets lie west of the three pools. Skaters
 circle at different speeds, people walk between the eastern pool and its

@@ -29,7 +29,7 @@ The [valley extension](docs/VALLEY.md) uses the same extract to add 14,499,840 s
 
 ## What moves
 
-- Hold a border to travel continuously toward it. The view accelerates to 720 display pixels per second, with the same speed on diagonals. Release to stop. To grab the map directly, drag from the border. Drag up and left to look southeast. The center remains at the original scale. A tap moves 320 display pixels horizontally or 224 vertically. A return tap stops at zero before crossing over.
+- Hold a border to travel continuously toward it. The view accelerates to 1,280 display pixels per second, with the same speed on diagonals. Release to stop. To grab the map directly, drag from the border. Drag up and left to look southeast. The center remains at the original scale. A tap moves 320 display pixels horizontally or 224 vertically. A return tap stops at zero before crossing over.
 - Both systems use a 1280 × 832 viewport. Odd offsets interpolate halfway between adjacent samples. Changing the host window size only changes how the raster fits the window.
 - On macOS, `--desktop` starts at the original center. The **LV** menu selects the center, southern resorts, airport or tour and can step or reset the simulated clock. `--desktop-tour` starts the offline tour directly. `--desktop-live` adds current observations from [adsb.fi](https://adsb.fi/), RTC and NOAA. The tour adapts to installed caches. Every move takes eight seconds. A repeated stop on the return journey counts as a separate visit. Quit from the same menu.
 
@@ -37,13 +37,13 @@ The [valley extension](docs/VALLEY.md) uses the same extract to add 14,499,840 s
 | --- | ---: | ---: | ---: | ---: | ---: |
 | South | 3456 × 1536 | −198 to 4154 | 0 to 1408 | 4 × 88 s | 384 s |
 | South and north | 4224 × 3200 | −1734 to 4154 | −3328 to 1408 | 8 × 40 s | 384 s |
-| South, north and valley | 5760 × 4864 | −1734 to 7226 | −3328 to 4736 | 15 × 24 s | 480 s |
+| South, north and valley | 5760 × 4864 | −1734 to 7226 | −3328 to 4736 | 18 × 24 s | 576 s |
 
 The southern districts include [arena approaches](docs/ARENA.md), [surveyed road routes](docs/SOUTHROADS.md) and [digital signs](docs/MARQUEES.md). These layers run on both hosts. Use [the event comparison](DATA.md#event-checks) to see the same area before and after a game and on a quiet date.
 
 ## Registration and visual checks
 
-[The ground transform](src/mapdata.blood) fits an affine projection to the Strip and adjacent road network. The origin is the upper left of the original center. The west margin begins at x = −99. The original scene keeps its framing. At its east and south edges, [joinmap](src/joinmap.blood) finds a low-contrast path through the overlapping survey. Day and night share the same path. The transition is prepared in memory once, before moving traffic, people and aircraft are drawn.
+[The ground transform](src/mapdata.blood) fits an affine projection to the Strip and adjacent road network. The origin is the upper left of the original center. The west margin begins at x = −99. The original scene keeps its framing. [The renderer](src/joinmap.blood) finds a low-contrast path through the overlapping survey on the east and south edges. When the northern survey is available, it also blends the west margin and the top edge. The western transition stays inside the margin. The northern transition is at most 17 source rows deep to preserve the Strip skyline. Day and night share the same paths. The transition is prepared in memory once, before moving traffic, people and aircraft are drawn.
 
 | Intersection on Las Vegas Boulevard | Approximate source x | Approximate source y |
 | --- | ---: | ---: |

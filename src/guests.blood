@@ -157,7 +157,7 @@ fn lookout(lane:i32,w:Walk,ms:i64,d:VegasTime)->Walker {
 // original departure on both legs, including the local hour and the hotel
 // window that was lit when the party left. A change midway through an outing
 // cannot delete a traveller or create an orphaned return after a restart.
-@derive(Copy)
+@derive(Copy,Eq)
 struct Outing {
     tag:i32=0, size:i32=0, age:i64=0, home:bool=false
     trip:i64=0, dwell:i64=0, depart:i64=0, toward_show:bool=false
@@ -176,6 +176,28 @@ fn outing(lane:i32,w:Walk,ms:i64)->Outing {
         dwell:trip_dwell(m),depart:m.depart,toward_show:m.show>0}
     if m.size<2 {return o}
     walking_party(o,w,m.choice)
+}
+
+// Every decision in guest_memory is determined by this lane and its
+// departure slot, including empty bookings and the return six slots later.
+// Only the age changes within a slot. Its exact bounds also work when
+// the dial rewinds, skips a day or revisits the repeated Pacific hour.
+priv fn held_outing(lane:i32,w:Walk,ms:i64,mut recent:[Outing])->Outing {
+    if lane<3 {return Outing{}}
+    let i=(lane-3).to_u64()
+    if i>=recent.len() || ms<0 {return outing(lane,w,ms)}
+    let o=recent[i]
+    if o.trip>0 {
+        let slot=walk_slot(w)
+        let start=o.depart+(if o.home {6*slot} else {0})
+        if ms>=start && ms-start<slot {
+            o.age=ms-start
+            return o
+        }
+    }
+    let next=outing(lane,w,ms)
+    recent[i]=next
+    next
 }
 
 // Each entry is a conservative arc separation in booking pixels. Project
@@ -245,51 +267,23 @@ fn companion(o:Outing,k:i32)->Walker {
         progress:if backward {1.0-t} else {t}}
 }
 
-// A miniature lowercase i. The dot, clear row, torso and two-pixel
-// baseline fit in a single character. The small stride moves the feet
-// one pixel without changing the guest's centre on the footpath.
-fn little_i(step:i32)->u64 {
-    let foot=if step==0 {2u64} else if step<0 {3u64} else {6u64}
-    2u64|(2u64<<10)|(foot<<15)
-}
+// One printable lowercase i in one cell. The footstep modulates the
+// jacket slightly. Position is always anchored on the city font grid.
 fn person_glyph(mut pix:[u32],mut prev:[u64],mut tiles:u64,x:f64,y:f64,step:i32,ink:u32,shade:i32,daylight:i32) {
-    let mask=little_i(step)
-    if x<= -6.0 || y<= -7.0 || x>=2560.0 || y>=1664.0 {return}
-    let px=std.f64.floor(x).to_i32()
-    let py=std.f64.floor(y).to_i32()
-    let fx=((x-px.to_f64())*256.0).to_i32()
-    let fy=((y-py.to_f64())*256.0).to_i32()
-    // Suppress competing marks within this one small character. The
-    // clear row between head and shoulders uses the same fractional
-    // coverage as the ink, so neither edge snaps to the pixel grid.
+    if x<= -3.0 || y<= -4.0 || x>=2560.0 || y>=1664.0 || shade<=0 {return}
+    let col=std.num.clamp(std.f64.floor(x+1.0).to_i32()/5,0,511)
+    let row=std.num.clamp(std.f64.floor(y+3.0).to_i32()/7,0,237)
+    let start=(std.num.max(0,row*7-1)*2560+col*5).to_u64()
+    let lines=if row==0 || row==237 {6i32} else {7}
+    let shape=glyph(105)>>(if row==0 {5u64} else {0})
+    let ground=avg(avg(pix[start],pix[start+2563]),avg(pix[start+5124],pix[start+12801]))
     let paper=twilight(0xffeacc,0x100e21,daylight.to_u32())
-    let above=0u64
-    for j in 0i32..5 {
-        // Last row and column only catch fractional coverage.
-        let height=if j==0 {256-fy} else if j==4 {fy} else {256}
-        let bits=(mask>>(5*j).to_u64())&31
-        if py+j<0 || py+j>=1664 {above=bits;continue}
-        let row=(py+j+1)/7
-        let last=0i32
-        for i in 0i32..4 {
-            let here=((bits>>i.to_u64())&1).to_i32()*(256-fy)+((above>>i.to_u64())&1).to_i32()*fy
-            let alpha=((here*(256-fx)+last*fx)*shade+32768)/65536
-            last=here
-            if px+i<0 || px+i>=2560 {continue}
-            let width=if i==0 {256-fx} else if i==3 {fx} else {256}
-            let block=(width*height*shade+32768)/65536
-            if block==0 {continue}
-            let at=((py+j)*2560+px+i).to_u64()
-            let col=(px+i)/5
-            let ground=twilight(paper,pix[at],((block-alpha)/2).to_u32())
-            // Keep a half-covered stroke legible without extending a foot.
-            let coverage=alpha+alpha*(block-alpha)/384
-            pix[at]=twilight(ink,ground,coverage.to_u32())
-            mark_foreground(mut prev,col,row)
-            tiles=tiles|(1u64<<(8*(row/34)+col/64).to_u64())
-        }
-        above=bits
-    }
+    let weight=std.num.clamp(shade,0,256).to_u32()
+    let bg=twilight(paper,ground,weight/3)
+    let coat=brighten(ink,if step<0 {245} else if step>0 {263} else {256})
+    ink_cell(mut pix,start,lines,shape,twilight(coat,bg,weight),bg)
+    mark_foreground(mut prev,col,row)
+    tiles=tiles|(1u64<<(8*(row/34)+col/64).to_u64())
 }
 fn guests(mut pixels:[u32],mut prev:[u64],mut tiles:u64,ms:i64,d:VegasTime) {
     guests_at(mut pixels,mut prev,mut tiles,ms,d,0,0)
@@ -304,13 +298,19 @@ fn foreground_at(mut pixels:[u32],mut prev:[u64],mut tiles:u64,ms:i64,phase:i64,
     foreground_join(mut pixels,mut prev,mut tiles,ms,phase,d,pan_x,pan_y,sky,MotionJoin{})
 }
 fn foreground_join(mut pixels:[u32],mut prev:[u64],mut tiles:u64,ms:i64,phase:i64,d:VegasTime,pan_x:i32,pan_y:i32,sky:Conditions,join:MotionJoin) {
+    let empty=[Outing{};1]
+    scheduled_foreground(mut pixels,mut prev,mut tiles,ms,phase,d,pan_x,pan_y,sky,join,mut empty[..0])
+    ascii_finish(mut pixels,prev)
+}
+fn scheduled_foreground(mut pixels:[u32],mut prev:[u64],mut tiles:u64,ms:i64,phase:i64,d:VegasTime,
+        pan_x:i32,pan_y:i32,sky:Conditions,join:MotionJoin,mut recent:[Outing]) {
     koval_walkers(mut pixels,mut prev,mut tiles,phase,d,pan_x,pan_y,join)
     twain_bikes(mut pixels,mut prev,mut tiles,phase,d.daylight,pan_x,pan_y,join)
     spray_marks(mut pixels,mut prev,mut tiles,ms,d,pan_x,pan_y,sky)
     let _=venue_walkers(mut pixels,mut prev,mut tiles,ms,d,pan_x,pan_y)
     for lane in 0i32..guest_lanes() {
         let w=footpath(lane)
-        let party=if lane<3 {Outing{}} else {outing(lane,w,phase)}
+        let party=held_outing(lane,w,phase,mut recent)
         let fade=lane>=3 && join.weight!=0
         let former=if fade {outing(lane,w,join.outgoing)} else {Outing{}}
         for k in 0i32..w.capacity {

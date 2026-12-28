@@ -145,42 +145,61 @@ fn gesture_end(g:u64,x:f64,y:f64,q:u64) {
 struct Pan {
     x:i32=0,y:i32=0, tx:i32=0,ty:i32=0, sx:i32=0,sy:i32=0
     when:i64=0, dx:i32=0,dy:i32=0,held:bool=false,moved:bool=false,extended:bool=false,north:bool=false,valley:bool=false
-    down:i64=0,scrolling:bool=false,press:u32=0
+    down:i64=0,scrolling:bool=false,press:u32=0,home_distance:i32=0
+    glide:BorderGlide=BorderGlide{}
 }
-// A stationary pointer produces no drag messages. Integrate the speed
-// ramp from the down time on the frame clock so the map keeps moving
-// smoothly at either refresh rate, even if a frame was missed.
-const BORDER_HOLD:i64=165
-fn border_distance(age:i64,diagonal:bool)->i32 {
-    let ms=std.num.clamp(age,0i64,16000i64).to_i32()
-    // Leave a couple of frames for a drag to declare itself. Reach
-    // cruising speed 180 ms later. Normalize corners to the same speed.
-    let t=std.num.max(0,ms-32)
-    let speed=if diagonal {509i32} else {720}
-    if t<180 {(speed*t*t+180000)/360000} else {(speed*(t-90)+500)/1000}
+// Returning home cancels the press, its tap target and any outstanding
+// edge glide. A late button-up cannot start another trip. The world
+// stays loaded and motion keeps its existing time and phase.
+fn home_camera(mut pan:Pan,mut dial:CityDial,now:i64)->bool {
+    if !dial.home {return false}
+    dial.home=false
+    if pan.home_distance>0 {return true}
+    let x=pan.x
+    let y=pan.y
+    let distance=std.f64.round(std.f64.sqrt((x*x+y*y).to_f64())).to_i32()
+    pan=Pan{extended:pan.extended,north:pan.north,valley:pan.valley,when:now,
+        x:x,y:y,sx:x,sy:y,home_distance:distance}
+    true
 }
-fn pan_position(mut p:Pan,x:i32,y:i32) {
-    p.x=if p.extended {std.num.clamp(x,if p.north {PAN_WEST} else {-198},pan_east(p))} else {camera_x(x)}
-    p.y=if p.extended {std.num.clamp(y,if p.north {PAN_NORTH} else {0},pan_south(p))} else {0}
+
+// The two axes share a clock and a scale. A nearby trip lands quickly,
+// and even a trip across the valley goes only 36 pixels past the Strip.
+// Each arc meets the next at zero velocity. Sample elapsed time directly
+// so a slow frame or wake from sleep never changes the landing point.
+fn home_travel(distance:i32)->i32 {240+std.num.min(420,distance/10)}
+fn home_axis(start:i32,peak:i32,age:i32,travel:i32)->i32 {
+    if age<travel {return start+pan_ease(age,0,travel,peak-start)}
+    let back=std.f64.round(-peak.to_f64()/6.0).to_i32()
+    if age<travel+144 {return peak+pan_ease(age,travel,144,back-peak)}
+    back+pan_ease(age,travel+144,106, -back)
 }
-fn tick_pan(mut p:Pan,now:i64) {
-    if p.held {
-        if p.moved {return}
-        let age=now-p.down
-        let shift=border_distance(age,p.dx!=0 && p.dy!=0)
-        pan_position(mut p,p.sx+p.dx*shift,p.sy+p.dy*shift)
-        if age>=BORDER_HOLD {
-            p.scrolling=true
-            // With a native timestamp, the release can still reveal a
-            // tap. Keep its pending destination until that event arrives.
-            if p.press==0 {p.tx=p.x;p.ty=p.y}
-        }
+fn tick_home(mut p:Pan,now:i64) {
+    let travel=home_travel(p.home_distance)
+    if now-p.when>=travel.to_i64()+250 {
+        p.x=0;p.y=0;p.sx=0;p.sy=0;p.home_distance=0
         return
     }
-    if p.x==p.tx && p.y==p.ty {return}
-    let age=std.num.clamp(now-p.when,0i64,320i64).to_i32()
-    p.x=p.sx+pan_ease(age,0,320,p.tx-p.sx)
-    p.y=p.sy+pan_ease(age,0,320,p.ty-p.sy)
+    let age=std.num.max(0i64,now-p.when).to_i32()
+    let scale= -36.0/std.num.max(450,p.home_distance).to_f64()
+    let px=std.f64.round(p.sx.to_f64()*scale).to_i32()
+    // In the original south-only map home is the northern boundary.
+    let py=if p.north {std.f64.round(p.sy.to_f64()*scale).to_i32()} else {0i32}
+    pan_position(mut p,home_axis(p.sx,px,age,travel),home_axis(p.sy,py,age,travel))
+}
+
+const BORDER_HOLD:i64=165
+fn pan_position(mut p:Pan,x:i32,y:i32) {
+    p.x=std.num.clamp(x,left_stop(p),right_stop(p))
+    p.y=std.num.clamp(y,top_stop(p),bottom_stop(p))
+}
+fn tick_pan(mut p:Pan,now:i64) {
+    if p.home_distance>0 {tick_home(mut p,now);return}
+    if p.held {
+        if !p.moved {tick_hold(mut p,now-p.down)}
+        return
+    }
+    if p.glide.total>0 {tick_glide(mut p,now)}
 }
 fn nudge(current:i32,dir:i32)->i32 {
     // Each complete side is exactly two taps. Use the current side
@@ -195,63 +214,62 @@ fn gesture_event(mut p:Pan,event:u64,now:i64) {
     let x=((event>>16)&65535).to_i32()-8192
     let y=(event&16383).to_i32()-8192
     if kind==1 {
-        // A missed frame can leave the prior glide one pixel short.
-        // Settle an expired glide before capturing the drag origin,
-        // while a press during the glide still grabs the visible view.
-        if !p.held && now-p.when>=320 {tick_pan(mut p,now)}
-        // A lost focus or cancelled grab stops at the displayed view.
-        if p.held {p.tx=p.x;p.ty=p.y}
         let dir=direction(x,y)
-        p.dx=dir.0;p.dy=dir.1
-        p.held=p.dx!=0 || p.dy!=0
+        let active=dir.0!=0 || dir.1!=0
+        if !active && !p.held {return}
+        if p.glide.total>0 {tick_glide(mut p,now)}
+        // A fresh edge contact inherits the current speed. A focus
+        // cancellation or grabbing the home spring stops the old action.
+        if p.held || p.home_distance>0 {
+            p.home_distance=0;p.tx=p.x;p.ty=p.y
+            p.glide=BorderGlide{}
+        }
+        p.dx=dir.0;p.dy=dir.1;p.held=active
         p.moved=false;p.scrolling=false;p.down=now
-        p.press=if p.held {gesture_stamp(event)} else {0}
-        if p.held {p.sx=p.x;p.sy=p.y}
+        p.press=if active {gesture_stamp(event)} else {0}
+        p.sx=p.x;p.sy=p.y
+        p.glide=BorderGlide{from_x:p.glide.vx,from_y:p.glide.vy,vx:p.glide.vx,vy:p.glide.vy}
         return
     }
     if !p.held {return}
-    let age=gesture_age(p.press,event)
-    if age>=0 && !p.moved {
-        // Frame ticks preview a stationary hold. Recompute its exact
-        // travel and drag tolerance at the time of this input. A queued
-        // press can even arrive in the same frame as a long release.
-        p.scrolling=false
-        p.down=std.num.min(p.down,now-age)
-        tick_pan(mut p,p.down+age)
-    }
-    let slop=if p.scrolling {10i32} else {5}
+    let native=gesture_age(p.press,event)
+    let age=if native>=0 {native} else {now-p.down}
+    let hold=age>=BORDER_HOLD
+    if !p.moved {p.scrolling=hold}
+    let slop=if hold {10i32} else {5}
     if !p.moved && (std.i32.abs(x)>=slop || std.i32.abs(y)>=slop) {
-        // A quick drag owns its entire displacement. Ignore any early
-        // ramp travel inside the same five-pixel pointer tolerance, so a
-        // different display cadence cannot skew the drop by one pixel.
-        // After a visible hold take over at the current viewpoint.
-        if p.scrolling || (age<0 && (std.i32.abs(p.x-p.sx)>=5 || std.i32.abs(p.y-p.sy)>=5)) {
+        // Native motion history identifies when the drag took over,
+        // including a queued hold and drag delivered in one frame.
+        if hold && native>=0 {tick_hold(mut p,age)}
+        if hold || (native<0 && age>80 && (std.i32.abs(p.x-p.sx)>=5 || std.i32.abs(p.y-p.sy)>=5)) {
             p.sx=p.x;p.sy=p.y
         }
-        p.moved=true
+        p.moved=true;p.glide=BorderGlide{}
     }
     if p.moved {
         pan_position(mut p,p.sx-x,p.sy-y)
         p.tx=p.x;p.ty=p.y
     }
     if kind!=3 {return}
-    if age<0 && !p.moved && !p.scrolling && now-p.down>=BORDER_HOLD {tick_pan(mut p,now)}
-    p.held=false
-    p.press=0
-    p.when=now
-    if p.scrolling {p.tx=p.x;p.ty=p.y}
-    if !p.moved && !p.scrolling {
-        p.sx=p.x;p.sy=p.y
-        // Repeated taps accumulate from the pending destination. Starting
-        // a drag during a glide instead takes hold at the visible position.
-        if p.extended {
-            p.tx=map_step(p.tx,p.dx*320,if p.north {PAN_WEST} else {-198},pan_east(p))
-            p.ty=map_step(p.ty,p.dy*224,if p.north {PAN_NORTH} else {0},pan_south(p))
-        } else {
-            p.tx=nudge(p.tx,p.dx)
-            p.ty=0
-        }
+    p.held=false;p.press=0;p.when=now
+    if p.moved {return}
+    // Event time decides the target, frame time decides what is visible.
+    // Never rewind a preview to the release timestamp or skip ahead to
+    // the destination when a press and release reach us in one frame.
+    tick_hold(mut p,now-p.down)
+    p.scrolling=hold
+    if hold {
+        let end=held_sample(p,age)
+        p.tx=coast_stop(end.0,end.2,left_stop(p),right_stop(p))
+        p.ty=coast_stop(end.1,end.3,top_stop(p),bottom_stop(p))
+    } else if p.extended {
+        p.tx=map_step(p.tx,p.dx*320,left_stop(p),right_stop(p))
+        p.ty=map_step(p.ty,p.dy*224,top_stop(p),bottom_stop(p))
+    } else {
+        p.tx=nudge(p.tx,p.dx)
+        p.ty=0
     }
+    start_glide(mut p)
 }
 fn handle_border(mut p:Pan,q:u64,now:i64) needs {Edge,std.sys.Stdio} {
     while true {
@@ -287,7 +305,7 @@ test "Eight directions cover exactly the 200 px border with click-through center
         for press in 0i32..10 {
             gesture_event(mut p,message(1,1280+dx*1200,832+dy*740),0)
             gesture_event(mut p,message(3,2,-2),0)
-            tick_pan(mut p,320)
+            tick_pan(mut p,750)
             let step=if dx<0 {99i32} else {100}
             assert p.x==dx*step*std.num.min(press+1,2)
             assert p.y==0
@@ -303,12 +321,13 @@ test "Rapid clicks survive a shared frame and a returning drag never turns into 
             gesture_event(mut p,message(3,1,1),0)
         }
         tick_pan(mut p,160)
-        assert p.x==100 && p.y==0
+        assert p.x>0 && p.x<100 && p.tx==200 && p.y==0
         gesture_event(mut p,message(1,1300,128),161)
         gesture_event(mut p,message(2,440,360),161)
+        let grip=p.sx
         assert p.x== -198 && p.y==0
         gesture_event(mut p,message(3,0,0),321)
-        assert p.x==100 && p.y==0 && p.tx==100 && p.ty==0
+        assert p.x==grip && p.y==0 && p.tx==grip && p.ty==0
         return
     }
     provide {Back,Edge,std.sys.Host} {
@@ -324,14 +343,15 @@ test "Rapid clicks survive a shared frame and a returning drag never turns into 
         }
         handle_border(mut p,q,0)
         tick_pan(mut p,160)
-        assert p.x==100 && p.y==0
+        assert p.x>0 && p.x<100 && p.tx==200 && p.y==0
         gesture_begin(g,1300.0,128.0,q)
         gesture_motion(g,440.0,360.0,q)
         handle_border(mut p,q,161)
+        let grip=p.sx
         assert p.x== -198 && p.y==0
         gesture_end(g,0.0,0.0,q)
         handle_border(mut p,q,321)
-        assert p.x==100 && p.y==0 && p.tx==100 && p.ty==0
+        assert p.x==grip && p.y==0 && p.tx==grip && p.ty==0
         let east=south_pan(0,0)
         Edge.send(q,timed_message(1,2450,1590,0xffffffc4))
         handle_border(mut east,q,500)
@@ -347,59 +367,61 @@ test "Nudging across a free drag reaches the precise original view" {
     let p=Pan{x:43,y: -4,tx:43,ty: -4}
     gesture_event(mut p,message(1,8,1550),1)
     gesture_event(mut p,message(3,0,0),1)
-    tick_pan(mut p,400)
+    tick_pan(mut p,750)
     assert p.x==0 && p.y==0
 }
 
 test "The first drag after a missed final glide frame starts at the settled position" {
     for side in [-1i32,1] {
-        let p=Pan{x:side,sx:side*99,tx:0,when:100}
-        gesture_event(mut p,message(1,2440,1504),420)
-        gesture_event(mut p,message(3,-95,-48),500)
-        assert p.x==95 && p.tx==95 && p.y==0
-        p=Pan{x:side,sx:side*99,tx:0,when:100}
-        gesture_event(mut p,message(1,2440,1504),400)
-        gesture_event(mut p,message(3,-95,-48),500)
-        assert p.x==95+side && p.tx==95+side
+        let p=valley_pan(320*side,0)
+        gesture_event(mut p,message(1,1280-side*1240,800),100)
+        gesture_event(mut p,message(3,0,0),100)
+        let end=100i64+p.glide.total.to_i64()
+        tick_pan(mut p,end-86)
+        assert p.x!=0 && p.tx==0
+        gesture_event(mut p,message(1,2440,1504),end)
+        gesture_event(mut p,message(3,-95,-48),end+80)
+        assert p.x==95 && p.tx==95 && p.y==48
     }
 }
 
-test "Holding a still pointer moves between events at either refresh rate and stops on release" {
+test "Holding a still pointer moves between events at either refresh rate and coasts on release" {
     for dx in -1i32..2 {for dy in -1i32..2 {
         if dx==0 && dy==0 {continue}
-        let p=south_pan(2000,700)
+        let p=valley_pan(2000,700)
         gesture_event(mut p,message(1,1280+dx*1200,832+dy*740),1000)
         let prev=0i32
         for frame in 1i64..49 {
             tick_pan(mut p,1000+frame*1000/60)
             let travelled=std.num.max(std.i32.abs(p.x-2000),std.i32.abs(p.y-700))
-            if frame>4 {assert travelled>prev && travelled-prev<=13}
+            if frame>4 {assert travelled>prev && travelled-prev<=23}
             prev=travelled
         }
-        let d=if dx!=0 && dy!=0 {345i32} else {488}
+        let d=if dx!=0 && dy!=0 {551i32} else {779}
         assert p.x==2000+d*dx && p.y==700+d*dy && p.scrolling
-        let q=south_pan(2000,700)
+        let q=valley_pan(2000,700)
         gesture_event(mut q,message(1,1280+dx*1200,832+dy*740),1000)
         for frame in 1i64..25 {tick_pan(mut q,1000+frame*1000/30)}
         assert p.x==q.x && p.y==q.y
         gesture_event(mut p,message(3,-4,3),1810)
         tick_pan(mut p,4000)
-        assert !p.held && p.x==q.x && p.y==q.y && p.tx==p.x && p.ty==p.y
+        let stop=if dx!=0 && dy!=0 {618i32} else {874}
+        assert !p.held && p.x==2000+stop*dx && p.y==700+stop*dy && p.tx==p.x && p.ty==p.y
     }}
 }
 
 test "A long border hold slides along a limit and never wraps, zooms or nudges after it" {
     let p=south_pan(0,0)
     gesture_event(mut p,message(1,2450,1550),0)
-    tick_pan(mut p,4000)
+    tick_pan(mut p,2800)
     assert p.y==PAN_SOUTH && p.x>PAN_SOUTH && p.x<PAN_EAST
     tick_pan(mut p,100000)
     assert p.x==PAN_EAST && p.y==PAN_SOUTH
     gesture_event(mut p,message(3,0,0),100005)
     gesture_event(mut p,message(1,10,80),100100)
-    tick_pan(mut p,111000)
+    tick_pan(mut p,113000)
     assert p.x== -198 && p.y==0
-    gesture_event(mut p,message(3,0,0),111002)
+    gesture_event(mut p,message(3,0,0),113002)
     let q=Pan{}
     gesture_event(mut q,message(1,2450,1550),10)
     tick_pan(mut q,2000)
@@ -415,7 +437,7 @@ test "A moving hold yields to a drag or focus loss at the current position" {
     gesture_event(mut p,message(1,2460,850),0)
     tick_pan(mut p,1500)
     let x=p.x
-    assert x>900
+    assert x==1675
     gesture_event(mut p,message(2,6,-2),1510)
     assert !p.moved
     gesture_event(mut p,message(2,11,-6),1511)
@@ -438,11 +460,13 @@ test "Short border taps still settle exactly after a few held frames" {
     tick_pan(mut p,121)
     assert p.x>0 && p.y>0 && !p.scrolling
     gesture_event(mut p,message(3,0,0),135)
-    tick_pan(mut p,470)
+    tick_pan(mut p,1050)
     assert p.x==320 && p.y==224 && !p.held
-    gesture_event(mut p,message(1,2400,800),520)
-    gesture_event(mut p,message(3,0,0),720)
-    assert p.x>320 && p.x<440 && p.tx==p.x && !p.held
+    gesture_event(mut p,message(1,2400,800),1120)
+    gesture_event(mut p,message(3,0,0),1320)
+    assert p.tx>p.x && p.scrolling
+    tick_pan(mut p,1800)
+    assert p.x==459 && p.tx==p.x && !p.held
 }
 
 test "Quick diagonal grabs reach the same drop across refresh phases" {

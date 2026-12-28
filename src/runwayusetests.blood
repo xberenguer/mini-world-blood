@@ -1,0 +1,84 @@
+namespace projector
+
+test "KLAS civil-night periods sample every month length and hold through the Pacific fold" {
+    for year in [2025i32,2026,2028,2100] {
+        let first=vegas_january(year)
+        let periods=[0i32;24]
+        let north=[0i32;24]
+        for day in first..vegas_january(year+1) {
+            // UTC hours inside the two daylight and two civil-night
+            // periods throughout the year. Hour 30 is the local evening.
+            for hour in [8i32,16,21,30] {
+                let ms=(day.to_i64()*24+hour.to_i64())*3600000
+                let t=vegas_date(ms)
+                let night=hour==8 || hour==30
+                assert t.year==year && (t.sunlight<6816)==night
+                let ix=(t.month.to_u64()-1)*2+if night {1u64} else {0}
+                periods[ix]+=1
+                if north_pattern(ms,t) {north[ix]+=1}
+            }
+        }
+        for i in 0u64..24 {
+            let target=period_shares((i/2).to_i32()+1,i%2==1).0
+            assert periods[i]>=56 && periods[i]<=62
+            assert std.i32.abs(north[i]*100-periods[i]*target)<=50
+        }
+    }
+    for ms in [1772964000000i64,1793523600000] {
+        let expected=north_pattern(ms,vegas_date(ms))
+        for offset in [-3600000i64,-1,1,3600000] {
+            assert north_pattern(ms+offset,vegas_date(ms+offset))==expected
+        }
+    }
+}
+
+test "KLAS civil-night bookings follow all 48 reported seasonal shares" {
+    let first=vegas_january(2026).to_i64()*86400000
+    let total=[0i32;48]
+    let north=[0i32;48]
+    for i in 0i64..52560 {
+        let start=first+i*600000
+        let slot=(i%4).to_i32()
+        let plan=departure_plan(slot,start)
+        if !plan.booked {continue}
+        let south=arrival_runway(slot,start,true)==.L01
+        for leg in 0u64..2 {
+            // Measure when wheels actually lift, including the longer taxi.
+            let age=if leg==0 {KLAS_LIFTOFF+plan.delay} else {KLAS_TOUCHDOWN}
+            let t=vegas_date(start+age.to_i64()*1000)
+            let index=(t.month.to_u64()-1)*4+leg*2+if t.sunlight<6816 {1u64} else {0}
+            total[index]+=1
+            if (leg==0 && plan.north) || (leg==1 && south) {north[index]+=1}
+        }
+    }
+    for i in 0u64..48 {
+        let targets=period_shares((i/4).to_i32()+1,i%2==1)
+        let target=if i%4<2 {targets.0} else {targets.1}
+        let error=std.i32.abs(north[i]*100-total[i]*target)
+        assert total[i]>0 && 2*error<3*total[i]
+        if target==0 {assert north[i]==0}
+    }
+    // Opposite directions of the day-to-night change in the county reports.
+    assert period_shares(10,false).0==56 && period_shares(10,true).0==30
+    assert period_shares(4,false).0==15 && period_shares(4,true).0==25
+}
+
+test "KLAS civil-night changes never redirect a booked aircraft during its longer taxi" {
+    // January 3, 2026 dusk and April 25, 2027 dawn lie between the nominal and
+    // actual liftoffs. The next period would choose the other runway.
+    for start in [1767486600000i64,1808653800000] {
+        let slot=((start/600000)%4).to_i32()
+        let plan=departure_plan(slot,start)
+        let due=start+KLAS_LIFTOFF.to_i64()*1000
+        let lift=due+plan.delay.to_i64()*1000
+        assert plan.booked && plan.north && plan.delay>0
+        assert (vegas_date(due).sunlight<6816)!=(vegas_date(lift).sunlight<6816)
+        assert north_pattern(due,vegas_date(due)) && !north_pattern(lift,vegas_date(lift))
+        for now in [lift+5000,due,lift-1,lift+1,lift] {
+            let turn=mapped_turn(slot,now,valley_pan(0,0))
+            let expected=north_jet((now-start).to_f64()/1000.0-plan.delay.to_f64())
+            assert turn.start==start && turn.plane.ground==(now<=lift)
+            assert turn.plane.lat==expected.lat && turn.plane.lon==expected.lon
+        }
+    }
+}

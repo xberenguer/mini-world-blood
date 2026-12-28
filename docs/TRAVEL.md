@@ -1,6 +1,6 @@
 # Projecting a moving camera
 
-On the 15-stop tour at `20835ea`, glyph projection averaged 4.76 of 7.42 ms per moving frame. Preparing the district image took 0.69 ms and camera resampling 0.50 ms. This profile covered all 3,600 travel frames on a shared Apple silicon Mac.
+On the 15-stop tour with the combined city from #50 and the Town Square park layer, before adding four-pair projection, glyph projection averaged 4.76 of 7.42 ms per moving frame. Preparing the district image took 0.69 ms and camera resampling 0.50 ms. This profile covered all 3,600 travel frames on a shared Apple silicon Mac.
 
 [Four Blood SIMD lanes](../src/inkgroups.blood) process four adjacent cell pairs together. Each pair shares a source column. Dense and sparse updates retain the same rounding, contrast ties, palette and damage masks. No new buffers persist between frames. Clang `-O2` on isolated arm64 release IR reported a 688-byte static stack frame for `raster_rows`, up from 448.
 

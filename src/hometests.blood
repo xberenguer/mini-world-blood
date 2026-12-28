@@ -1,0 +1,126 @@
+namespace projector
+
+test "Home springs to the main Strip and cancels old travel" {
+    let d=CityDial{value: -3975001,origin: -3975001}
+    for p in [valley_pan(7226,4736),north_pan(-1700,-3001),south_pan(300,521),Pan{x:44,tx:200}] {
+        let extended=p.extended
+        let north=p.north
+        let valley=p.valley
+        let a=p
+        let origin=selected_time(1798430400123,d)
+        gesture_event(mut a,timed_message(1,84,91,800),800)
+        tick_pan(mut a,1390)
+        assert a.held
+        let x=a.x
+        let y=a.y
+        dial_key(mut d,6,1400)
+        assert home_camera(mut a,mut d,1400)
+        assert a.x==x && a.y==y && a.tx==0 && a.ty==0
+        assert !a.held && !a.moved && !a.scrolling && a.when==1400
+        assert a.extended==extended && a.north==north && a.valley==valley
+        assert selected_time(1798430400123,d)==origin && !d.notify && !d.running
+        gesture_event(mut a,timed_message(3,50,75,1600),1600)
+        tick_pan(mut a,2350)
+        assert a.x==0 && a.y==0 && !home_camera(mut a,mut d,2350)
+        gesture_event(mut a,timed_message(1,2490,880,2360),2360)
+        gesture_event(mut a,timed_message(3,0,0,2410),2410)
+        tick_pan(mut a,3350)
+        assert a.x==if extended {320i32} else {100}
+    }
+}
+
+test "Home accepts a fresh key once across clock serial wrap, holes and restart" {
+    let d=CityDial{value:120000}
+    dial_packet(mut d,[255u8,2,5,6],100,true)
+    assert !d.home
+    dial_packet(mut d,[0u8,2,5,6,6],101,false)
+    assert d.home && d.value==120000
+    let p=valley_pan(7226,4736)
+    assert home_camera(mut p,mut d,101)
+    dial_packet(mut d,[0u8,2,5,6,6],102,false)
+    assert !d.home
+    dial_packet(mut d,[36u8,1,6,3,2,5],103,false)
+    assert d.home && d.value==60000
+    assert home_camera(mut p,mut d,104)
+    dial_packet(mut d,[37u8,6,8],105,false)
+    assert !d.home && d.serial==36
+    dial_packet(mut d,[38u8,1,6],106,false)
+    assert d.home && d.value==0 && d.direction== -1
+}
+
+test "A host home action leaves a simultaneous time hold in motion" {
+    let city=window_city()
+    city.pan=valley_pan(3374,628)
+    let real=1798430400000i64
+    window_controls(mut city,real,1000,[2u64],[])
+    window_controls(mut city,real+250,1250,[4u64],[])
+    let before=city.dial.value
+    window_controls(mut city,real+300,1300,[6u64],[])
+    assert city.pan.x==3374 && city.pan.y==628 && city.pan.valley
+    assert city.dial.running && city.dial.value>before && !city.dial.home
+    let held=city.now
+    window_controls(mut city,real+301,1301,[5u64],[])
+    assert !city.dial.running && city.now==held+1
+    window_controls(mut city,real+500,1500,[],[])
+    assert city.pan.x>0 && city.pan.x<3374 && city.pan.y>0
+    window_controls(mut city,real+1300,2300,[],[])
+    assert city.pan.x==0 && city.pan.y==0 && city.now==held+1000
+}
+
+test "Home approaches, overshoots, rebounds and settles on a shared clock" {
+    let d=CityDial{home:true}
+    let p=valley_pan(320,240)
+    assert home_camera(mut p,mut d,700)
+    tick_pan(mut p,700)
+    assert p.x==320 && p.y==240
+    tick_pan(mut p,840)
+    assert p.x==147 && p.y==110
+    d.home=true
+    assert home_camera(mut p,mut d,840) && p.when==700
+    tick_pan(mut p,980)
+    assert p.x== -26 && p.y== -19
+    tick_pan(mut p,1124)
+    assert p.x==4 && p.y==3
+    tick_pan(mut p,1230)
+    assert p.x==0 && p.y==0 && p.home_distance==0
+    d.home=true
+    assert home_camera(mut p,mut d,1300) && p.home_distance==0
+    tick_pan(mut p,1420)
+    assert p.x==0 && p.y==0
+}
+
+test "Home caps far travel, respects map limits and tolerates skipped frames" {
+    let d=CityDial{}
+    for start in [valley_pan(7226,4736),north_pan(-1600,-3200),south_pan(0,1700),valley_pan(-1,1)] {
+        let p=start
+        d.home=true
+        assert home_camera(mut p,mut d,100)
+        let peak=100i64+home_travel(p.home_distance).to_i64()
+        tick_pan(mut p,peak)
+        assert p.x*p.x+p.y*p.y<=37*37
+        if p.sx>100 {assert p.x<0 && p.y<0}
+        if p.sx< -100 {assert p.x>0 && p.y>0}
+        if !p.north {
+            assert p.y==0
+            tick_pan(mut p,peak+144)
+            assert p.y==0
+        }
+        tick_pan(mut p,5000000000i64)
+        assert p.home_distance==0 && p.x==0 && p.y==0
+    }
+}
+
+test "Home yields to a new grab at the visible frame even during rebound" {
+    for ms in [130i64,392,575] {
+        let d=CityDial{home:true}
+        let p=valley_pan(1600,0)
+        assert home_camera(mut p,mut d,0)
+        tick_pan(mut p,ms)
+        let x=p.x
+        gesture_event(mut p,timed_message(1,2490,880,1010),ms+16)
+        assert p.held && p.home_distance==0 && p.x==x && p.tx==x
+        gesture_event(mut p,timed_message(3, -150,45,1040),ms+46)
+        tick_pan(mut p,2000)
+        assert !p.held && p.x==x+150 && p.y== -45
+    }
+}

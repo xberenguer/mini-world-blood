@@ -207,3 +207,65 @@ test "KLAS solar gate shade crosses a crop on its own and withdraws for a nearby
         for x in 1260u64..1280 {assert terrain[1280*y+x]==0xaabbcc}
     }
 }
+
+test "KLAS solar swept pairs match the scalar airframe and opacity on both sides of the rim" {
+    for i in 0u64..131072 {
+        let s=JetShade{power:(1+i%108).to_i32(),soft:1.55+1.25*(i%257).to_f64()/256.0}
+        let smooth=0.5/s.soft
+        let k=(i%3).to_f64()-1.0
+        let a=[(i*19073%40001).to_f64()/1000.0-20.0,
+            if i%8==0 {5.6+s.soft+k*1.0e-11} else {(i*9571%40001).to_f64()/1000.0-20.0}]
+        let v=[(i*17033%18001).to_f64()/1000.0,
+            if i%8==0 {5.0+s.soft-k*1.0e-11} else {(i*5521%18001).to_f64()/1000.0}]
+        let u=std.simd.f64x2.from_array(a)
+        let w=std.simd.f64x2.from_array(v)
+        let edges=std.simd.f64x2.to_array(swept_edge(u,w))
+        let got=swept_opacity(u,w,s,smooth)
+        for lane in 0u64..2 {
+            let x=std.f64.abs(a[lane])
+            let y=v[lane]
+            let edge=air_outline(a[lane],y).edge
+            assert edges[lane]==edge
+            let visible=x<16.2+s.soft && y<14.0+s.soft && (x<5.6+s.soft || y<5.0+s.soft)
+            let opacity=if !visible || edge<= -s.soft {0u32}
+                else {(s.power.to_f64()*roof_curve(0.5+edge*smooth)+0.5).to_u32()}
+            assert got[lane]==opacity
+        }
+    }
+}
+
+test "KLAS solar paints a detached Valley approach shadow over the original terrain bytes" {
+    let t=vegas_date(1798304400000)
+    let batch=[RampJet{};1]
+    let n=0u64
+    camera_jet(mut batch,mut n,valley_approach(.R26,-0.25),valley_pan(PAN_EAST-1,501),
+        .Model,0,air_sun(t,t.sunlight))
+    let j=batch[0]
+    let s=j.shade
+    assert n==1 && !apron_extent(j.x,j.y) && s.power>0
+    let base=0xa7efddddu32
+    let pix=Vec.filled(2560*1664,base)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    paint_air_shadow(mut pix,mut keys,mut tiles,j.p,s)
+    let axes=air_shape(j.p)
+    let inv=1.0/(axes.u*axes.right_y-axes.v*axes.right_x)
+    let px=2.0*s.x+0.5
+    let py=2.0*s.y+0.5
+    let smooth=0.5/s.soft
+    let dirty=0u64
+    for y in py.to_i32()-32..=py.to_i32()+32 {
+        for x in px.to_i32()-40..=px.to_i32()+40 {
+            let dx=x.to_f64()-px
+            let dy=y.to_f64()-py
+            let a=(dx*axes.right_y-dy*axes.right_x)*inv
+            let b=(dy*axes.u-dx*axes.v)*inv
+            let edge=air_outline(a,std.f64.abs(b)).edge
+            let alpha=(s.power.to_f64()*roof_curve(0.5+edge*smooth)+0.5).to_u32()
+            let expected=twilight(0,base,alpha)|(base&0xff000000)
+            assert pix[(y*2560+x).to_u64()]==expected
+            if expected!=base {dirty=dirty|(1u64<<(8*((y+1)/7/34)+x/5/64).to_u64())}
+        }
+    }
+    assert dirty!=0 && dirty==tiles
+}

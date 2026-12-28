@@ -2,7 +2,7 @@
 
 The [original freeway](../MAP.md#i-15-south-of-the-original-view) now continues another 8.5 km along each carriageway when the valley survey is present. Follow the mainline through the I-215 interchange, past Silverton and on to South Point. The four illustrated streams keep their upstream drivers, reservations, individual pace, paint, lamps and overnight diversion. The mainline has traffic in both directions. The [beltway and two Exit 10 ramps](BELTWAY.md) carry their own traffic. The I-15 ramps and other cross streets remain static.
 
-See [idle cameras and I-15 redraws](QUIETVIEWS.md) for CPU measurements, simulated flights and weather, and road visibility tests.
+See [simulated incidents](INCIDENTS.md) for two-car stops and a calibrated clearance clock. See [idle cameras and I-15 redraws](QUIETVIEWS.md) for CPU measurements, simulated flights and weather, and road visibility tests.
 
 ## What is measured
 

@@ -4,11 +4,19 @@ Use Blood 0.0.22 in release mode and identical local inputs for both hosts. Clos
 
 For fixed-size AppKit tests of the same scene with and without the private surface pool, see [Mac frame delivery](UPLOAD.md). The measurements include separate draw and upload CPU times, transfer volume and submission gaps.
 
-See [Projecting a moving camera](TRAVEL.md) for the four-lane projection measurements across all 15 stops and 3,600 travel frames.
+See [Projecting a moving camera](TRAVEL.md) for the four-lane projection measurements across the earlier 15 stops and 3,600 travel frames. The [current valley tour](../MAP.md#what-moves) adds three stops.
+
+## Character coverage
+
+Run `./projector --ascii-check` on a prepared city with the airport guideways, north and valley maps. This checks 65 completed frames across 13 views. It reads each cell back from the presentation buffer, rejects a third color and matches the remaining pattern against [the printable font](../src/font.blood). One-color cells are spaces. Both cropped outer rows are included.
+
+[Foreground drawing](../src/asciifinish.blood) uses the same grid as the terrain. The camera and vehicles can still move in fractions of a cell. Fine samples such as a train window or a light on a wing influence the ink and glyph, then disappear into that cell. The resolver visits only the foreground cells marked for repaint. The full-frame verifier runs only in checks.
 
 ## CPU work
 
 Run the checks in the prepared image directory. Both diagnostics use fixed Pacific instants, an empty timetable, no network and no history writer. They warm up for 30 frames per case and measure 120 more. Each step advances the clock at 60 Hz regardless of how quickly the machine renders.
+
+Both checks use the live renderer’s [guest booking cache](OUTINGS.md). The final reference for `--frame-check` reconstructs every outing from scratch. Earlier versions also reconstructed every outing inside the timed foreground pass.
 
 - `--frame-check` splits the Strip scene into lighting and roads, viewport, glyph projection, foreground and copying damaged patches. It reports microseconds per stage at center, west, east, in motion, at twilight, in traffic and at the fountains. The patch copy exercises the layout used by GTK. Both hosts do this same memory copy without a real upload. Each final frame must match a fresh scene with uncached traffic.
 - `--tour-check` requires [the extended map](../MAP.md). It runs the actual offline `window_frame` path including room history in memory, camera sampling, aircraft and foreground restoration. The moving case travels from the southern resorts to the airport in 150 steps. Each case reports elapsed time in microseconds, the 95th percentile, maximum, frames exceeding 16.67 ms and frames with damage. The check clears the projection and exposure caches and compares the final raster with a full redraw.
@@ -220,6 +228,8 @@ A paired ARM64 run with the same Strip data and timetable compared this change a
 In a separate isolated Wayland test with local data only, two nine-second samples per build averaged 30.2% and 26.9% of one core respectively. The four runs reported 359 presentations each with zero discards. Short samples vary with load and CPU scheduling. A diagnostic build downloaded all 1,200 frames on the eight-scene tour from GDK and compared every RGB pixel with the renderer, including camera travel, while holding older pictures for 33 frames at a time. All matched.
 
 ## Parked aircraft on the desktop tour
+
+See [Aircraft shadow cost](SHADOWS.md) for the 15-stop replay and the separate checks for shadows arriving ahead of an aircraft.
 
 A profile of the eight-stop tour with the Terminal 1 tram layer found that aircraft bodies and shadows together took about 2 ms per held KLAS frame. The sun moved between almost every daytime update. [Stand drawing](../src/standstamp.blood) now retains the body colour and both blend weights for each covered pixel. It still computes every shadow and reads the actual underlying pixel after the moving ground and service layers. Changes of airframe, livery, location, heading, opacity or daylight require a new outline. Moving cameras, reports, pushbacks that change position, motion releases and full buffers use the complete renderer.
 

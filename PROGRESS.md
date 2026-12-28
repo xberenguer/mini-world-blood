@@ -132,7 +132,7 @@ The north approach follows the bend of the median. Cars, the Deuce, the raised i
 
 ### Sphere
 
-Each ten-minute block selects 20 different animations from a library of 26. A scene lasts 21–39 seconds. Seeking to the same instant restores the same scene. An analog clock opens the hour, with digital fireworks taking precedence at New Year. Solar scenes follow the local sunrise and sunset. If either coincides with the hour the clock plays first.
+Each ten-minute block selects 20 different animations from a [library of 56](docs/SPHERE.md), including 18 yellow-face sequences. A scene lasts 21–39 seconds. Seeking to the same instant restores the same scene. An analog clock opens the hour, with digital fireworks taking precedence at New Year. Solar scenes follow the local sunrise and sunset. If either coincides with the hour the clock plays first.
 
 The [Sphere gallery](https://www.thesphere.com/partnerships/gallery) and [XO/Art](https://www.thesphere.com/xo-art) inspired the subjects. The last 30 seconds of the year and two July 4 openings draw on the [2024 countdown](https://www.sphereentertainmentco.com/sphere-new-years-eve-celebration/) and [anniversary program](https://www.sphereentertainmentco.com/sphere-to-celebrate-one-year-anniversary-of-the-exospheres-illumination-with-dazzling-fourth-of-july-exosphere-show-and-launch-of-xo-stream-and-xo-audio/). Blood draws the images procedurally. The schedule is a local interpretation of those events.
 
@@ -255,6 +255,52 @@ Both map caches and 43 images matched on macOS and ARM64 Linux with `8701e23`. T
 Ten short routes around Wynn, Encore, Fashion Show, Treasure Island, Palazzo and the Venetian add up to 28 walking slots. Guests keep the same small glyph, pause, walk in groups and return to their rooms. The two new decks follow the road occlusion masks. Occupancy is simulated.
 
 The new paths passed 315 Linux tests and 307 portable tests. The shared and Linux renderers produced matching reference frames. Compared with the map merge, changes in the two City 1 proofs were confined to the north Strip.
+
+### Window launch and tour measurements
+
+A [Blood worker](src/macstartup.blood) can read the optional map while AppKit starts a regular Mac window. AppKit stays on the main thread. The first frame waits for both operations, including on a read error. Desktop launch and Linux keep the same sequence. Four paired offscreen starts measured median time to first raster of 434 ms before and 339 ms after. The [timing notes](docs/UPLOAD.md#resizable-window-startup) give the range of the comparison and the separate visible-window check.
+
+Release `abec5e8` passed 856 tests on macOS and 851 on ARM64 Linux. The portable runner first caught a new AppKit reference in the timing checks. It now leaves the host code out and passes 826 tests plus all four image hashes. The hosts matched three map bakes, 89 image comparisons and two more with the RTC calendar. Both ran 354 complete redraws, 92,955 Deuce trips and 1,022,562 crossing scenarios.
+
+Two launches of the inactive Mac check each animated 96 submissions and three resizes across four sizes. Time through ordering was 1.76 and 1.72 seconds with all three maps and an empty timetable. Three gaps exceeded 25 ms on the first run and one on the second, with a maximum of 37.08 ms. Both windows stayed behind normal apps with restoration off. Headless Sway passed pointer timing, single ownership, restart and map fallback. The valley check reported 359 presentations at 22.77 fps with zero discards. Native Linux GPU speed remains unmeasured.
+
+The first packaged check stalled after AppKit hid the bundle. The revised diagnostic stays visible and inactive during that notification. Release `6628b51` passed 857 Mac, 852 Linux and 826 portable tests. All 91 image comparisons and three bakes matched. A separate CLI restart then stopped on a queued activation event. The diagnostic now withholds that event and still checks actual focus and visibility. On `0a71d8d` seven focused guarded tests and six alternating launches passed, three CLI and three packaged with RTC. Each animated 96 submissions at four backing sizes. One event was withheld, three buffer copies fell back and twelve gaps exceeded 25 ms, worst 136.48 ms on a shared host. Full suites and the guest pointer runs remain to repeat after this last diagnostic-only change.
+
+The previous live 18-stop desktop loop ran for 576 seconds and used 98.12 process CPU seconds, averaging 17.03% of one core at the 30 Hz target. Issue #6 still needs a sustained 60 Hz measurement and lower cost per frame in the normal window. Check interactive resize and foreground activation separately from the inactive diagnostic.
+
+### Seasonal stops and pedestrian work
+
+The [Fontainebleau deck](docs/OASIS.md) has swimmers and 15 scheduled cinema evenings in summer, then skating and a winter viewing party. The [Henderson garden](docs/GARDEN.md) follows the holiday calendar, 38 listed performances and one dated evening with artificial snow. The model uses light on seats and paths. It contains no films, music or source art.
+
+The Mac menu now offers both views. With all maps the tour takes 576 seconds over 18 stops. South-only and north-plus-south tours retain their earlier routes. The [shared replay](docs/VALLEY.md#follow-a-journey) samples the two new venues on both operating systems and moves its test offsets inwards at the limits.
+
+The [pedestrian cache](docs/OUTINGS.md) reuses known parties until their booking expires. In 25,296 paired frames, time jumps, clocks, positions, damage and final pixels matched. Renderer CPU fell 4.0% at center and 1.3% on the earlier 480-second route. The per-frame benchmark now uses the same cache as normal playback and retains an independent uncached reference.
+
+Release `d08723d` passed 852 Mac, 847 Linux ARM64 and 825 portable tests. Three map caches and 89 image checks matched, plus two proofs using the same public bus timetable. Both machines matched 354 complete redraws including 70 held frames and 35 release blends. The two 96-frame Mac launches exercised every menu destination, animated at four sizes and had four and three submission gaps over 25 ms. The longest was 61 ms. The headless Sway guest passed pointer, restart, history and cache-fallback checks. It presented 359 frames with no discards at 16.98 fps in the valley input run. Native Linux GPU performance is unmeasured here.
+
+Next, test the dated construction site near Tropicana, trace arrivals from the north and measure first-window latency independently of steady playback.
+
+### Air and road traffic in the valley
+
+At South Point, [Route 117](docs/RTC117.md) now turns in for 14,809 scheduled visits over the published service year. Passengers alight and walk toward the hotel while other groups board. [I-15 traffic](docs/INCIDENTS.md) slows and moves around two vehicles and a service pickup. The model uses direction, hour and clearance distributions from 396 qualifying NDOT records. A five-year replay generated 406 fictional stops. Individual trips, delays and incidents are simulated.
+
+[Airport traffic](docs/AIRPORT.md) follows a northbound departure arc and can arrive from the southern valley on 01L. The aircraft exits onto M, waits for the crossing and reaches its stand. Against the historical inputs for 48 monthly day and night runway percentages, mean absolute error fell from 2.64 to 0.44 percentage points. [Paired aircraft shadow tests](docs/SHADOWS.md) saved 2.1% of renderer CPU on a complete 480-second replay. The largest gains were at the airport in daylight.
+
+The `5074754` release passed 833 Mac, 828 Linux arm64 and 807 portable tests. Both hosts built identical map caches and agreed on 79 image comparisons plus two proofs with the optional timetable. The new [activity replay](docs/VALLEY.md#follow-a-journey) matched 234 full redraws, including 42 held frames and 21 release blends. The trip and crossing checks covered 92,955 scheduled Deuce trips and 1,022,562 scenarios.
+
+Three Mac launches animated 96 frames each across four backing sizes. They had 6, 4 and 6 gaps over 25 ms, all within their first 23 frames. The longest gap was 211 ms. A separate steady window ran 600 submissions in 10 seconds after warmup with no gaps over 25 ms and no fallback copies. Those are application timings on a shared Mac. Linux ran under headless Sway in an ARM64 guest. Pointer, hold, time reset, restart, southern and northern limits and fallback with absent, linked or truncated valley files passed.
+
+Next, compare congestion near the beltway to published speed data, trace arrivals from the north, and check the Tropicana ballpark against dated construction milestones. Keep all local inputs, renderings and device state out of Git.
+
+### Life in the expanded valley
+
+The 15-stop tour now passes [shoppers and a timed noon celebration](docs/TOWNSQUARE.md), [eleven Sunset Park diamonds](docs/SUNSET.md) and [South Point parking and arena arrivals](docs/SOUTHPOINT.md). [I-215 and the airport connector](docs/BELTWAY.md) carry traffic across Exit 10. Aircraft continue across the original boundaries, including a detached sun shadow. Venue calendars and measured paths constrain the simulations. All visitors are simulated.
+
+The release source at `be104f0` passed 810 macOS tests, 805 Linux tests and 784 portable tests. All 55 rendered comparisons matched across ARM64 hosts. The cache checks covered 139 northern redraws, 120 independent valley terrain checks and 121 full valley redraws. Both Mac window launches animated for 96 frames and changed size three times. Sway accepted regular and delayed input and restored all three camera ranges, including the fallback for missing, linked or short valley files. A clean preparation on both hosts produced identical maps. The transit audit covered 92,955 trips and 1,022,562 crossing scenarios.
+
+[Projection measurements](docs/TRAVEL.md) found 12.3% less process CPU in the median camera movement run and 7.2% less over 14,400 complete tour frames. The isolated comparison kept the inputs fixed. Changing whether the bus timetable was installed changed 13 of 54 common views. Repeating all 55 image comparisons with matching inputs restored exact agreement.
+
+Next, connect scheduled Route 117 calls to the South Point entrance, check northern departure turns against measured flight tracks and make simulated roadside assistance affect passing drivers.
 
 ### Combined city replay
 
