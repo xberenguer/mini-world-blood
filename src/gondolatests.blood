@@ -1,0 +1,128 @@
+namespace projector
+
+test "Gondola dispatch follows local opening, last departure and both clock changes" {
+    // 10:03 Pacific on Dec 26, Jul 1, fall-back Sunday and spring-forward Sunday.
+    for first in [1798308180000i64,1782925380000,1793556180000,1805043780000] {
+        let last=first+153*300000
+        for at in [first-180001,first-1,last+300000,last+720000] {
+            assert gondola_ride(at,vegas_date(at)).party==0
+        }
+        for at in [first,last] {
+            let ride=gondola_ride(at,vegas_date(at))
+            assert ride.age==0 && ride.party>0 && ride.party<=4
+            let end=gondola_ride(at+299999,vegas_date(at+299999))
+            assert end.age==299999 && end.party==ride.party
+        }
+        let count=0i32
+        for slot in 0i64..154 {
+            let at=first+slot*300000
+            let a=gondola_ride(at,vegas_date(at))
+            let b=gondola_ride(at+190000,vegas_date(at+190000))
+            assert a.party==b.party && b.party>=0 && b.party<=4
+            if a.party>0 {count+=1}
+        }
+        assert count>30 && count<154
+    }
+}
+
+test "Gondola weather accounts for rain, thunder and rotated wind during transitions" {
+    assert gondola_weather(Conditions{})==256
+    for sky in [Conditions{rain:true},Conditions{storm:true}] {
+        assert gondola_weather(sky)==0 && gondola_weather(settled(sky))==0
+        assert gondola_weather(soften(Conditions{},sky,15000))==128
+    }
+    for heading in 0i32..36 {
+        for knots in [7i32,10,13,16,24] {
+            let sky=Conditions{at:1,direction:heading*10,speed:knots}
+            let power=gondola_weather(sky)
+            assert std.i32.abs(power-gondola_weather(settled(sky)))<=3
+            if knots<=10 {assert power==256}
+            else if knots>=16 {assert power==0}
+            else {assert power>0 && power<256}
+        }
+    }
+}
+
+test "Gondola follows the mapped turn at canal speed and clears the banks at both ends" {
+    let prior=gondola_pose(0)
+    assert prior.y<891.0 && prior.dy>0.99
+    let water=0i32
+    for y in 290i32..312 {
+        for x in 628i32..666 {
+            if gondola_water(x,y) {water+=1}
+        }
+    }
+    assert water==113 && !gondola_water(634,304) && !gondola_water(645,310)
+    for tick in 1i32..=3000 {
+        let p=gondola_pose(tick*100)
+        let x=p.x-prior.x
+        let y=p.y-prior.y
+        let speed=std.f64.sqrt(x*x+y*y)*10.0
+        assert speed>0.37 && speed<0.40
+        assert p.dx*prior.dx+p.dy*prior.dy>0.9998
+        for m in [-4.5f64,0.0,4.5] {
+            let north=p.y+m*p.dy
+            let east=p.x+m*p.dx
+            if north>=900.0 {
+                let q=strip_xy(36.1142+north/111000.0, -115.1728+east/90000.0)
+                assert gondola_water(std.f64.round(q.x).to_i32(),std.f64.round(q.y).to_i32())
+            }
+        }
+        prior=p
+    }
+    assert prior.y<891.0 && prior.dy< -0.99
+}
+
+test "Gondola water and bridge occlusion stay fixed during half-step pans and clock release" {
+    let first=1798308180000i64
+    let active=first+120000
+    let clear=0x103c54u32
+    let reference=Vec.filled(2560*1664,clear)
+    let pix=Vec.filled(2560*1664,clear)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    clear_damage(mut keys)
+    gondolas(mut reference,mut keys,mut tiles,active,active,vegas_date(active),0,0,Conditions{},MotionJoin{})
+    assert tiles!=0
+    let xs=[0i32,200, -447,383,1275, -1285,1284, -1302]
+    let ys=[0i32,0, -405,385,592, -1072,616, -1078]
+    for i in 0u64..xs.len() {
+        let px=xs[i]
+        let py=ys[i]
+        tiles=0
+        clear_damage(mut keys)
+        for at in [first,first+299999,first-3600000] {
+            gondolas(mut pix,mut keys,mut tiles,at,at,vegas_date(at),px,py,Conditions{},MotionJoin{})
+            assert tiles==0
+        }
+        for sky in [Conditions{rain:true},Conditions{storm:true},settled(Conditions{at:1,speed:18})] {
+            gondolas(mut pix,mut keys,mut tiles,active,active,vegas_date(active),px,py,sky,MotionJoin{})
+            assert tiles==0
+        }
+        let join=MotionJoin{outgoing:active,weight:256}
+        gondolas(mut pix,mut keys,mut tiles,first,first,vegas_date(first),px,py,Conditions{},join)
+        let hits=0i32
+        for y in 584i32..618 {
+            for x in 1256i32..1286 {
+                if x<px || y<py || x>=px+2560 || y>=py+1664 {continue}
+                let k=((y-py)*2560+x-px).to_u64()
+                assert pix[k]==reference[(y*2560+x).to_u64()]
+                if pix[k]==clear {continue}
+                assert gondola_water(x/2,y/2)
+                let col=(x-px)/5
+                let row=(y-py+1)/7
+                assert keys[(row*512+col).to_u64()]==0
+                assert damaged(keys,(row/17*16+col/32).to_u64())
+                assert (tiles&(1u64<<(row/34*8+col/64).to_u64()))!=0
+                hits+=1
+                pix[k]=clear
+            }
+        }
+        assert (hits>0)==(tiles!=0)
+        if i<4 {assert hits>8} else if i<6 {assert hits>0} else {assert hits==0}
+    }
+    clear_damage(mut keys)
+    gondolas(mut pix,mut keys,mut tiles,first,active,vegas_date(first),0,0,Conditions{},MotionJoin{})
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+}
