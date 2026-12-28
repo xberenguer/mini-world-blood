@@ -1,0 +1,103 @@
+namespace projector
+
+// Signed decimetres along 1274517829 and 1274518098 west of
+// the concourse, and along 1275027590 on Oval Park Drive.
+// Reuse the arena's 1.25 m/s legs and slow only at the gate.
+fn aviators_paths()->[MackPath;2] {
+    let west=mack_route([-837i32,632,-832,536,-826,470,-813,389,-795,304,-775,223,
+        -729,59,-709,-24,-702,-61,-693,-93,-682,-128,-666,-167,-632,-147,-612,-143,
+        -594,-144,-576,-154,-545,-190,-529,-212,-519,-240],0.0)
+    // Keep the walkers 0.4 m south of the second footway centre.
+    // Even their upper antialiased samples then clear the gate fascia.
+    let south=mack_route([1226i32,-579,1209,-588,1191,-594,241,-595,177,-592,
+        120,-587,14,-569,-94,-545,-194,-517,-261,-495,-290,-483,-341,-462],0.0)
+    [west,south]
+}
+
+@derive(Copy,Eq)
+struct AviatorsFlow {
+    seats:i32=0,lamps:i32=0,enter:i32=0,leave:i32=0,waiting:i32=0,playing:bool=false
+}
+
+fn aviators_flow(w:AviatorsWindow,level:i32)->AviatorsFlow {
+    let g=w.game
+    if g.people==0 {return AviatorsFlow{}}
+    let gate=60*g.gates
+    let first=60*(if g.resume>=0 {g.resume} else {g.first})
+    let finish=60*g.finish
+    let time=w.second
+    let full=g.people*256/10000
+    // One admission for both portions of Saturday's game. No second
+    // arrival pulse during the 40-minute break. Friday's storm stops
+    // play, dims the field and postpones the main departure wave.
+    let stalled=g.suspended && time>=finish
+    let exit=finish+if g.suspended {1200i32} else {0}
+    let seated=std.num.min(lamp_fade(time-gate,first-gate),lamp_fade(exit+2280-time,2280))
+    let queue=mack_peak(time,gate-1800,gate,gate+600)
+    let enter=std.num.max(queue/2,mack_peak(time,gate-2400,first-900,first+960))
+    let leave=mack_peak(time,exit,exit+360,exit+3540)
+    let house=std.num.min(lamp_fade(time-gate+1200,1200),lamp_fade(finish+4200-time,2400))
+    if stalled {house=house*(256-156*lamp_fade(time-finish,360)/256)/256}
+    let dark=65536-std.num.clamp(level,0,65536)
+    AviatorsFlow{seats:seated*full/256,lamps:house*dark/65536,playing:w.playing,
+        enter:enter*full/256,leave:leave*full/256,waiting:queue*full/256}
+}
+
+fn aviators_walk(path:MackPath,age:i32)->MapPin {
+    let elapsed=std.num.clamp(age,0,path.time)
+    for leg in path.legs {
+        if elapsed>leg.finish {continue}
+        let a=(elapsed-leg.start).to_f64()/(leg.finish-leg.start).to_f64()
+        return site_point(aviators_plate(),leg.x+leg.dx*a,leg.y+leg.dy*a,4.7)
+    }
+    MapPin{}
+}
+
+priv fn aviators_fan(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,q:MapPin,
+        index:i32,alpha:i32,day:i32) {
+    if alpha==0 {return}
+    let shirts=[0xdf7446u32,0x5596ae,0xfcd783,0x96bcd3,0xc38c81,0xe4e3d0,0x53657b]
+    let r=TerminalRider{x:std.f64.round(q.x*256.0).to_i32()-p.x*256,
+        y:std.f64.round(q.y*256.0).to_i32()-p.y*256,power:alpha,shade:shirts[(index%7).to_u64()]}
+    terminal_person_ink(mut pix,mut keys,mut tiles,r,day,256)
+}
+
+priv fn aviators_stream(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        path:MackPath,flow:AviatorsFlow,phase:i64,day:i32,weight:i32) {
+    if weight==0 || path.time==0 {return}
+    let level=std.num.max(flow.enter,flow.leave)
+    let tick=((phase%path.time.to_i64()).to_i32()+path.time)%path.time
+    // Seventeen evenly spaced slots in a permuted order keep the
+    // two busiest waves sparse. Both ends fade along the pavement.
+    for i in 0i32..17 {
+        let power=lamp_fade(level-i*14,32)
+        if power==0 {break}
+        let age=(tick+path.time*((7*i)%17)/17)%path.time
+        let t=if flow.leave>0 {path.time-age} else {age}
+        let tail=path.time-t-flow.waiting*12700/256
+        let a=weight*power/256*lamp_fade(std.num.min(t,tail),4200)/256
+        if a>0 {aviators_fan(mut pix,mut keys,mut tiles,p,aviators_walk(path,t),i,a,day)}
+    }
+}
+
+fn aviators_fans(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:AviatorsSite,p:Pan,
+        clock:DistrictClock,flow:AviatorsFlow,day:i32,join:MotionJoin) {
+    if flow.enter+flow.leave+flow.waiting==0 {return}
+    let old=if join.weight>256 || join.outgoing==clock.phase {0i32} else {join.weight.to_i32()}
+    for i in 0u64..2 {
+        let path=site.paths[i]
+        for j in 0i32..5 {
+            let a=lamp_fade(flow.waiting-j*50,56)
+            if a==0 {break}
+            let q=aviators_walk(path,path.time-1300-j*2540)
+            aviators_fan(mut pix,mut keys,mut tiles,p,q,j+i.to_i32(),a,day)
+        }
+        let period=path.time.to_i64()
+        if period==0 {continue}
+        let delay=i.to_i64()*7341
+        if old>0 {
+            aviators_stream(mut pix,mut keys,mut tiles,p,path,flow,join.outgoing%period+delay,day,old)
+        }
+        aviators_stream(mut pix,mut keys,mut tiles,p,path,flow,clock.phase%period+delay,day,256-old)
+    }
+}
