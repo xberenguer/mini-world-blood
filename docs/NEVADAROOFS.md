@@ -65,3 +65,22 @@ The [bounded decoder](../src/nevadaroofsnaip.blood) checks the exact file sizes 
 * [Edge tests](../src/nevadaroofsedges.blood) sample across each side from 5 m outside to 5 m inside. A candidate needs either a relatively even plane with aligned edge contrast or several consistent sides with different orientations. A dark grey plane with predominantly parallel transitions can resemble paving. These thresholds are heuristic. They use displayed channel values and cannot establish occupancy or current physical condition.
 * The native replay and an independent numerical implementation agreed on all 19,986 bytes. The input mask CRC32C was `7760a84c`. The output CRC32C was `57a3eade`, retaining 4,316 rings, 29,852 points and 20 rings across the join. The 500 m first-point checks retain 14 additions near El Camino and 22 near Spanish Trail.
 * A separate control set retained 1,210 of 1,500 mapped buildings. Seventy of 2,000 synthetic road-aligned rectangles also passed when bypassing the geometric mask. This is why public road and building exclusion must precede the aerial check. The thresholds sacrifice some genuine roofs under shadow, trees or complex surfaces. The control groups do not estimate general accuracy.
+
+## Geometry-only supplement
+
+The optional [preparation function](../src/nevadaroofsprep.blood) is `prepare_nevada_roofs()`. Run it in an external directory containing the registered `Nevada.geojson`, `nevada-latest.osm.pbf` and `naip/` inputs. It reads only local files. The dedicated `Survey.hacienda` flag selects the union window with valley tags and relation handling. It defaults to false on all existing bakes. This pass pins the Nevada PBF to 124,670,407 bytes, CRC32C `2aefa508` and timestamp `1798320081`. The survey must contain the church outline and have no way IDs in the reserved source range.
+
+The function returns zero for a newly written or byte-identical `nevada-roofs.bin`. It returns three for missing or changed data or a conflicting existing cache. It validates the supplement before calling the shared atomic map writer. No source image, colour, personal information, local state or raw data belongs in the repository. Keep the generated supplement outside Git and credit the original data sources with redistributed map data.
+
+The [reader](../src/nevadaroofssupplement.blood) accepts `read_nevada_supplement(file, stamp)` or `nevada_supplement(bytes, stamp)`. Supply the active map timestamp. A valid result is a separate, untranslated survey with the original ordered IDs and closed `.Tower` ways. New input data, changed registration or a changed timestamp require another verification pass. Never add these ways more than once to a survey.
+
+| MWRF v1 element | Little-endian layout |
+| --- | --- |
+| 32-byte header | ASCII `MWRF`, version 1 as u32, OSM timestamp as u64, way and point counts as u32, source GeoJSON and decoded mosaic CRC32C as u32 |
+| Per way | One-based statewide ordinal as u32, closed point count as u8, then one fewer coordinate pair than that count |
+| Each coordinate | u32 encoding the nearest integer to `(value + 4000) × 100000` in untranslated source samples, x before y |
+| Trailer | CRC32C of all preceding bytes, pinned to `2cc42aff` |
+
+Readers check source registrations, the 225,904-byte length, 4,316 ascending ordinals, 29,852 reconstructed points, geometry bounds and the exact terminal offset. They restore the omitted closing vertex from the first coordinate. An independent encoder reproduced every byte. Two consecutive native guarded preparations completed in 4.90 and 4.96 seconds on the test Mac. All 29,852 corners round-tripped within 0.00000501 source samples per axis and 0.000023 local metres.
+
+In the original sheet layout 2,071 rings lie wholly west, 2,167 wholly in the valley, 20 cross that join, 49 lie wholly south, two wholly north and seven cross the south/valley edge. Account for those seven before enabling a single side of the latter join. Check both ground and solar cuts against the same registered survey.
