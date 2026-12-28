@@ -85,17 +85,22 @@ and solar ground masks must admit all contributors, even on half steps.
 Crown shadows use maximum overlapping coverage and shorten near the
 horizon. Every changed row goes through normal terrain damage and ASCII.
 
-The isolated Apple silicon run used public survey layers and a neutral
-seasonal turf adapter. Five guarded native tests covered census, calendar,
-coverage, masks and shade. The release replay matched 102 cached and
+For the integrated run, each replacement recovers the original planted
+sample from the [seasonal survey](GROWING.md) before applying the turf
+response. Half steps preserve their original neighbors. Six guards cover
+the census, calendar, coverage, ground masks, shade and exposure of a
+single planted sample. The release replay matched 102 cached and
 fresh frame pairs, including 18 key, hold and release frames, weather,
 screen edges, leap day, midnight, New Year and reverse seeks. A new
 city and reloaded survey reproduced the summer crop. With identical
-light and terrain, the seasonal change alone affected 42–47 ASCII cells
+light and terrain, the seasonal change alone affected 43–46 ASCII cells
 versus July. Returning to July restored all pixels. `--ascii-check`
-passed 85 frames and 10,357,760 cells. Median isolated overlay costs
-across three 500-call trials per date were 0.078–0.086 ms at noon and
-0.021 ms at midnight. These are local timings before terrain integration.
+passed 130 frames and 15,841,280 cells on the integrated map, including
+winter and summer visits. All 280 selected checks passed on both macOS
+and Linux ARM64. For an isolated drawing benchmark, three 500-call
+trials per date on one Mac gave median layer costs of 0.113–0.156 ms
+by day and 0.035 ms at midnight. The timings include a range of other
+workloads on the same machine and exclude the rest of the city.
 
 Recheck by June 2027 or on a new survey, whichever comes first. Validate
 the six uncertain points and repeat the registration, replay and host

@@ -5,6 +5,10 @@ through the neighborhood in January and July. The fairways lose much
 more green than the small putting surfaces. Other courses in the valley
 have a different cycle. The desert changes much less.
 
+For individual crowns, visit [Ethel Pearson Park](PEARSONTREES.md).
+The trees there follow their species and the local calendar. Compare
+the changing shadows under the cottonwoods with the nearby pines.
+
 | Pacific time | Unix milliseconds | Camera |
 | --- | --- | --- |
 | January 15, 2026 at noon | 1768507200000 | `-2880 3984` |
