@@ -5,7 +5,7 @@ namespace projector
 @derive(Copy)
 struct SilverPool {
     open:bool=false,bar:bool=false,kitchen:bool=false,music:bool=false
-    crowd:i32=0
+    crowd:i32=0,pickup:i64=0
 }
 
 fn silver_pool(t:VegasTime,sky:Conditions)->SilverPool {
@@ -55,6 +55,43 @@ priv fn silver_pin(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SilverSite,p:
     silver_mark(mut pix,mut keys,mut tiles,site,p,hit,part,color,power*3/4)
 }
 
+// One existing walker takes the first complete circuit after food
+// service starts. Only the published season and hours are factual.
+// Slot 4 reaches the west turn when its 38.6 s phase equals 19.3 s.
+priv fn silver_pickup_start(pool:SilverPool,t:VegasTime,now:i64)->i64 {
+    if !pool.kitchen || t.hour!=11 || t.minute>=2 || now<=0 {return 0}
+    let open=now-now%1000-(60*t.minute+t.second).to_i64()*1000
+    let offset=(open%38600+4*17383-19300)%38600
+    open+(38600-offset)%38600
+}
+
+priv fn silver_pickup_age(pool:SilverPool,phase:i64)->i32 {
+    if pool.pickup<=0 || phase<pool.pickup || phase-pool.pickup>=38600 {return -1}
+    (phase-pool.pickup).to_i32()
+}
+
+// South deck to the shaded counter corner. Two 17 s walks with
+// 2 s speed ramps and a 4.6 s stop. Rejoin the original turn at rest.
+priv fn silver_pickup_path(age:i32)->MapPin {
+    let s=std.num.min(age,38600-age).to_f64()/1000.0
+    let u=if s<2.0 {s*s/60.0} else if s<15.0 {(s-1.0)/15.0}
+        else if s<17.0 {1.0-(17.0-s)*(17.0-s)/60.0} else {1.0}
+    let n=25.4+1.2*roof_curve(u/0.32)-2.9*roof_curve((u-0.37)/0.50)
+    MapPin{x:55.0+20.6*u,y:n}
+}
+
+// The carried tray becomes visible after clearing the palms and
+// lowers beside the shade. Each tap uses the existing deck mask.
+priv fn silver_tray(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SilverSite,
+        p:Pan,at:MapPin,age:i32,amount:i32) {
+    let k=amount*lamp_fade(std.num.min(age-29700,37800-age),1200)/256
+    if k==0 {return}
+    let y=at.y+0.5+0.4*lamp_fade(age-35600,2200).to_f64()/256.0
+    silver_pin(mut pix,mut keys,mut tiles,site,p,MapPin{x:at.x-1.6,y:y},.Deck,0x572f21,k)
+    silver_pin(mut pix,mut keys,mut tiles,site,p,MapPin{x:at.x-0.8,y:y},.Deck,0xfff8da,k)
+    silver_pin(mut pix,mut keys,mut tiles,site,p,MapPin{x:at.x-1.3,y:y-0.6},.Deck,0xff6827,k)
+}
+
 priv fn silver_activity(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SilverSite,p:Pan,
         pool:SilverPool,phase:i64,weather:Conditions,weight:i32) {
     // Reflections ripple independently of occupancy. Wind changes
@@ -82,10 +119,16 @@ priv fn silver_activity(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SilverSi
         let hit=if swim {silver_point(59.0+12.2*k,30.9+j.to_f64()*0.58,0.1)}
             else if j%2==1 {silver_point(45.2+1.12*j.to_f64(),23.0+17.0*k,1.65)}
             else {silver_point(55.0+12.0*k,23.0+0.6*j.to_f64(),1.65)}
+        let pickup=if j==4 {silver_pickup_age(pool,phase)} else { -1i32}
+        if pickup>=0 {
+            let q=silver_pickup_path(pickup)
+            hit=silver_point(q.x,q.y,1.65)
+        }
         let part=if swim {SilverPart.Pool} else {SilverPart.Deck}
         let color=paints[j.to_u64()]
         let shade=MapPin{x:hit.x,y:hit.y+0.85}
         silver_mark(mut pix,mut keys,mut tiles,site,p,shade,part,0x262544,amount)
         silver_pin(mut pix,mut keys,mut tiles,site,p,hit,part,color,amount)
+        if pickup>=0 {silver_tray(mut pix,mut keys,mut tiles,site,p,hit,pickup,amount)}
     }
 }
