@@ -1,0 +1,91 @@
+namespace projector
+
+// Build 4 by 4 batches of 256-square source sections. Keep the same
+// 128-sample roof and lighting margin as the western city. The gutter
+// never enters the output. Snapshot physical material before shading.
+// A separate surface mask preserves relief where the survey is empty.
+fn basin_field(f:MapField,left:i32,top:i32,light:[u32],dark:[u32],table:[u32],mut output:[u8]) {
+    let side=f.cols/2
+    let edge=Vec.filled(f.cols.to_u64(),f.rows)
+    for n in 0i32..1152 {
+        let row=1279-n
+        let y=row-128
+        for x in 0i32..1024 {
+            let col=128+x
+            let u=(col*2).to_u64()
+            let high=0u8
+            let flag=0u8
+            let cover=false
+            for j in 0i32..2 {
+                let b=row*2+1-j
+                for c in u..u+2 {
+                    let ix=(b*f.cols).to_u64()+c
+                    let h=(f.height[ix]>>24).to_u8()
+                    high=std.num.max(high,h)
+                    if h>0 || b>=edge[c] {cover=true}
+                    edge[c]=std.num.min(edge[c],b-h.to_i32())
+                    let zone=f.zone[ix]
+                    if map_water(zone) {flag|=2}
+                    else if zone!=0 && zone!=6 {flag|=1}
+                }
+            }
+            if y>=1024 {continue}
+            if cover {flag|=4}
+            let id=(row*side+col).to_u64()
+            if !cover {flag|=(plant_material(table,light[id],left+x,top+y)<<4).to_u8()}
+            if f.glow[id]!=0 {flag|=8}
+            let piece=(x/256+(y/256)*4).to_u64()
+            let k=8*(65536*piece+((y%256)*256+x%256).to_u64())
+            let a=light[id]&0xffffff
+            let b=night_exposure(dark[id])&0xffffff
+            std.bytes.store_u32_le_slice(mut output,k,a|(high.to_u32()<<24))
+            std.bytes.store_u32_le_slice(mut output,k+4,b|(flag.to_u32()<<24))
+        }
+    }
+}
+
+fn basin_block(data:Survey,id:i32,grid:[i32],table:[u32])->bool needs {std.sys.Fs,std.sys.Stdio} {
+    let x=VALLEY_TILE_LEFT+(id%32)*1024
+    let y=VALLEY_TILE_TOP+(id/32)*1024
+    if x>=SUMMERLIN_LEFT && x+1024<=VALLEY_RIGHT && y>=NORTH_TOP && y+1024<=VALLEY_BASE {return true}
+    let sheet=survey_cut(data,x-128,y-128,1280,1280)
+    if sheet.ways.len()==0 {return true}
+    let field=terrain_cut(1280,1280,x-WEST_LEFT,y-NORTH_TOP)
+    field.i15_tags=false
+    draw_blocks(mut field,sheet)
+    streetscape(mut field,sheet)
+    let light=Vec.filled(1280*1280,0u32)
+    let dark=Vec.filled(light.len(),0u32)
+    // Skip the old fixed shadow pass. Heights and front-facing
+    // ground survive in the record for the current solar direction.
+    let daylight=map_project(mut light,mut dark,field,sheet)
+    night_grid(light,mut dark,1280,1280,x-128,y-128,[],grid)
+    finish_day(mut light,daylight)
+    let out=Vec.filled(1024*1024*8,0u8)
+    basin_field(field,x,y,light,dark,table,mut out)
+    let file="basin-${id}.block"
+    if !write_map_cache(file,out.len(),out) {return false}
+    std.sys.Stdio.eprintln("Wrote ${file} ${sheet.ways.len()} ways")
+    true
+}
+
+fn basin_bake(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    let eco=try {std.sys.Fs.read_regular_bounded_nofollow("season.bin",RIDGE_CLIMATE)?}
+        catch {std.sys.IoError{..}=>return 3}
+    if eco.view_of().len()!=RIDGE_CLIMATE || std.hash.crc32c(eco.view_of())!=0x7b5ad122 {return 4}
+    let grid=basin_lights(eco.view_of())
+    let data=survey()
+    data.valley=true
+    data.basin=true
+    if !read_survey(mut data) {return 2}
+    data.rings=.None
+    let table=plant_materials()
+    for name in args {
+        let .Some(id)=view_integer(name,0,671) else {return 1}
+        if !basin_block(data,id.to_i32(),grid,table) {return 5}
+    }
+    0
+}
+pub fn main()->u8 {
+    provide {std.sys.Host} {basin_bake(std.os.args())}
+}
