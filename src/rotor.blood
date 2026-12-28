@@ -31,7 +31,15 @@ priv fn rotor_beam(plan:RotorPlan,a:f64)->f64 {
 // pass. The disc is translucent and does not cast a solid wing shadow.
 fn rotor_silhouette(plan:RotorPlan,a:f64,v:f64)->f64 {
     if plan.gear==.Outriggers {return crane_silhouette(a,v)}
+    if plan.tail==.TwinFin {return kmax_silhouette(plan,a,v)}
     let cabin=std.f64.min(std.f64.min(16.0-a,a-plan.aft+1.0),rotor_beam(plan,a)-v)
+    if plan.tail==.Pusher {
+        // Low keel under the propeller. The endplates flank the
+        // stabilizer, without an exposed or ducted tail rotor.
+        let keel=std.f64.min(0.31-v,15.9-std.f64.abs(a))
+        let stab=std.f64.min(plan.fin-v,1.9-0.22*v-std.f64.abs(a+11.45+0.23*v))
+        return std.f64.max(cabin,std.f64.max(keel,stab))
+    }
     let width=if plan.tail==.Truss {0.28} else if plan.tail==.Duct && a< -12.0 {1.1} else {0.66}
     let boom=std.f64.min(width-v,15.8-std.f64.abs(a))
     let fin=std.f64.min(plan.fin-v,1.0-std.f64.abs(a+12.0))
@@ -46,22 +54,27 @@ priv fn rotor_hull(mut pix:[u32],ax:AirAxes,plan:RotorPlan,x:f64,y:f64,day:u32,a
         crane_hull(mut pix,ax,x,y,hull,steel,glass,alpha)
         return
     }
+    if plan.tail==.TwinFin {
+        kmax_hull(mut pix,ax,plan,x,y,hull,steel,glass,alpha)
+        return
+    }
+    let fixed_trike=plan.tail==.Pusher
     let rubber=0x182033u32
     for sign in [-1.0f64,1.0] {
-        let side=sign*(plan.beam+0.8)
+        let side=sign*(if fixed_trike {2.56} else {plan.beam+0.8})
         if plan.gear==.Skids {
             for i in 0i32..4 {
                 let a=plan.hub-4.5+3.0*i.to_f64()
                 plume_dot(mut pix,x+a*ax.u+side*ax.right_x,y+a*ax.v+side*ax.right_y,steel,alpha/2)
             }
-        } else if ground || plan.gear==.Tailwheel {
+        } else if ground || fixed_trike || plan.gear==.Tailwheel {
             let a=if plan.gear==.Tailwheel {8.0} else {plan.aft+2.0}
             plume_dot(mut pix,x+a*ax.u+side*ax.right_x,y+a*ax.v+side*ax.right_y,rubber,alpha)
         }
         let v=sign*plan.fin
         plume_dot(mut pix,x-12.0*ax.u+v*ax.right_x,y-12.0*ax.v+v*ax.right_y,hull,alpha*2/3)
     }
-    if plan.gear==.Tailwheel || (ground && plan.gear==.Tricycle) {
+    if plan.gear==.Tailwheel || fixed_trike || (ground && plan.gear==.Tricycle) {
         let a=if plan.gear==.Tailwheel {-13.0} else {13.0}
         plume_dot(mut pix,x+a*ax.u,y+a*ax.v+0.6,rubber,alpha)
     }
@@ -88,7 +101,16 @@ priv fn rotor_hull(mut pix:[u32],ax:AirAxes,plan:RotorPlan,x:f64,y:f64,day:u32,a
     }
     let tx=x-14.5*ax.u
     let ty=y-14.5*ax.v
-    if plan.tail==.Duct {
+    if plan.tail==.Pusher {
+        // The propeller axis runs fore and aft. Draw its thin edge
+        // between the cabin and stabilizer, inside the main disc.
+        for sign in [-1.0f64,1.0] {
+            let v=sign*plan.fin
+            plume_dot(mut pix,x-12.6*ax.u+v*ax.right_x,y-12.6*ax.v+v*ax.right_y,0x33dfef,alpha)
+            let w=2.5*sign
+            plume_dot(mut pix,x-3.8*ax.u+w*ax.right_x,y-3.8*ax.v+w*ax.right_y,steel,alpha/2)
+        }
+    } else if plan.tail==.Duct {
         for side in [-1.25f64,1.25] {
             plume_dot(mut pix,tx+ax.right_x*side,ty+ax.right_y*side,0x33dfef,alpha)
         }
@@ -127,7 +149,9 @@ fn rotor_detail(mut pix:[u32],mut keys:[u64],mut tiles:u64,j:RampJet,light:i32) 
     // footprint. The two projected axes reach 0.772 and 0.540 px/m.
     let length=p.model.length.to_f64()
     let span=p.model.span.to_f64()
-    let reach=std.f64.max(length*0.56,span*0.5+length*plan.hub/32.0)/100.0
+    let paired=plan.tail==.TwinFin
+    let overhang=if paired {span*KMAX_OFFSET/28.0} else {0.0}
+    let reach=std.f64.max(length*0.56,span*0.5+length*plan.hub/32.0+overhang)/100.0
     let rx=(reach*0.78).to_i32()+2
     let ry=(reach*0.55).to_i32()+2
     if x< -rx.to_f64() || x>2559.0+rx.to_f64() || y< -ry.to_f64() || y>1663.0+ry.to_f64() {return}
@@ -138,8 +162,11 @@ fn rotor_detail(mut pix:[u32],mut keys:[u64],mut tiles:u64,j:RampJet,light:i32) 
     let hy=y+plan.hub*ax.v
     let rim=twilight(0x2a303e,0x9dabbf,day.to_u32())
     let radius=16.0*span/length
-    if !p.ground || p.speed>0.5 {
-        rotor_blur(mut pix,ax,hx,hy,radius,rim,alpha*(plan.blades+2)/36)
+    let active= !p.ground || p.speed>0.5
+    let centre=twilight(0x15273c,0x425470,day.to_u32())
+    if paired {kmax_discs(mut pix,ax,hx,hy,radius,rim,centre,alpha,active)}
+    if active {
+        if !paired {rotor_blur(mut pix,ax,hx,hy,radius,rim,alpha*(plan.blades+2)/36)}
         let nav=alpha*(256-day*2/3)/256
         for sign in [-1.0f64,1.0] {
             let side=sign*(plan.beam+1.5)
@@ -147,7 +174,7 @@ fn rotor_detail(mut pix:[u32],mut keys:[u64],mut tiles:u64,j:RampJet,light:i32) 
                 if side<0.0 {0xff4d2du32} else {0x44da97},nav*4/5)
         }
         plume_dot(mut pix,x+16.0*ax.u,y+16.0*ax.v,0xffefcd,nav)
-    } else {
+    } else if !paired {
         // Choose a fixed park angle so neither a time seek nor a
         // camera change reshuffles the exposed blades.
         for i in 0i32..plan.blades {
@@ -161,7 +188,7 @@ fn rotor_detail(mut pix:[u32],mut keys:[u64],mut tiles:u64,j:RampJet,light:i32) 
             }
         }
     }
-    plume_dot(mut pix,hx,hy,twilight(0x15273c,0x425470,day.to_u32()),alpha*3/4)
+    if !paired {plume_dot(mut pix,hx,hy,centre,alpha*3/4)}
     let cx=std.f64.floor(x).to_i32()
     let cy=std.f64.floor(y).to_i32()
     for row in (std.num.max(0,cy-ry)+1)/7..=(std.num.min(1663,cy+ry)+1)/7 {

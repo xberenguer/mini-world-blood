@@ -35,11 +35,97 @@ test "Survey water lights a narrow pool rim without seeding cyan bloom or leakin
     assert (ambient&255)<(far&255) && (far&255)<(near&255) && (near&255)<96
     let light=Vec.filled(24*24,0u32)
     let dark=light.clone()
-    map_project(mut light,mut dark,f,survey())
+    let daylight=map_project(mut light,mut dark,f,survey())
     assert dark[12*24+12]&MAP_WATER_NIGHT!=0
     assert dark[12*24+11]&MAP_WATER_NIGHT==0
     let deep=dark[5*24+5]&0xffffff
-    survey_night(light,mut dark,24,24,MAP_LEFT,0,[],false)
+    survey_night(light,mut dark,24,24,MAP_LEFT,0,[])
+    finish_day(mut light,daylight)
     for c in dark {assert c<=0xffffff}
     assert dark[5*24+5]==deep && luma(deep)<45
+}
+
+test "Survey water keeps measured local daylight colors and the old light material" {
+    for (id,pool,reference) in [(22971030u64,true,0x10363bu32),(115776193,false,0x2f7a6e),
+            (3214896,false,0x1e3f29),(116660356,true,0x8ee4e3),(470413985,true,0x063553)] {
+        let w=MapWay{id:id,kind:if pool {.Pool} else {.Pond}}
+        let c=area_base(w)
+        assert water_tag(c>>24) && taxi_kind(c)==0
+        assert (c&0xffffff)==(if pool {POOL_BASE} else {POND_BASE})
+        assert water_display(c>>24)==reference
+        let day=day_grade(water_day(c))
+        for shift in [0u32,8,16] {
+            assert std.i32.abs(((day>>shift)&255).to_i32()-((reference>>shift)&255).to_i32())<=2
+        }
+        assert luma(water_day(ground_tone(c,180)))<luma(water_day(c))
+        // A taxiway cap must replace the material despite its temporary byte.
+        assert taxi_pave(c,8.0,false,18,6)==taxi_pave(0,8.0,false,18,6)
+    }
+    let w=MapWay{id:1,kind:.Pond}
+    let first=area_base(w)
+    w.id=5
+    assert water_day(first)!=water_day(area_base(w))
+    w.id=1
+    assert first==area_base(w)
+}
+
+test "Survey water mixes a single exposed quarter at every bank and keeps foreground ink" {
+    let f=terrain_sheet(12,12)
+    let map=survey()
+    map.ways.push(MapWay{kind:.Tower})
+    let wet=water_material(MapWay{id:3214896,kind:.Pond})
+    let soil=0x856749u32
+    let day=Vec.filled(144,0u32)
+    let night=day.clone()
+    let k=4u64*12+4
+    let i=8u64*24+8
+    for slot in [0u64,1,24,25] {
+        for j in [0u64,1,24,25] {
+            f.ground[i+j]=if j==slot {wet} else {soil}
+            f.zone[i+j]=if j==slot {MAP_POND} else {0}
+        }
+        let changes=map_project(mut day,mut night,f,map)
+        assert changes.len()==1 && changes[0].at==k
+        let old=day_grade(avg(soil,avg(soil,POND_BASE)))
+        assert day[k]==old && night[k]&MAP_WATER_NIGHT==0
+        day[k]=0x553322
+        finish_day(mut day,changes)
+        assert day[k]==0x553322
+        day[k]=old
+        finish_day(mut day,changes)
+        assert day[k]==day_grade(avg(soil,avg(soil,water_day(wet))))
+        assert day[k]!=old && day[k]<=0xffffff
+        // A wall standing one half-sample nearer blocks the same corner.
+        f.height[i+slot+24]=2u32<<24
+        let hidden=map_project(mut day,mut night,f,map)
+        assert hidden.len()==0
+        f.height[i+slot+24]=0
+    }
+}
+
+test "Survey water solar corrections restore the same projected daylight" {
+    let f=terrain_sheet(12,12)
+    let w=MapWay{id:115776193,kind:.Pond}
+    let map=survey()
+    map.ways.push(MapWay{kind:.Tower})
+    for y in 0i32..24 {map_span(mut f,w,0,MapBox{},y,0,24,area_base(w),0)}
+    f.height[8*24+14]=12u32<<24
+    let day=Vec.filled(144,0u32)
+    let night=day.clone()
+    let unlit=map_project(mut day,mut night,f,map)
+    finish_day(mut day,unlit)
+    let original=day.clone()
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    solar_band(mut f,mut raw,NORTH_LEFT,NORTH_TOP,0,0,12,12)
+    let shaded=map_project(mut day,mut night,f,map)
+    finish_day(mut day,shaded)
+    assert raw.len()>SOLAR_BASE
+    for j in 0u64..(raw.len()-SOLAR_BASE)/12 {
+        let at=SOLAR_BASE+12*j
+        let pos=std.bytes.load_u32_le(raw,at).to_u64()
+        let k=(pos/5760)*12+pos%5760
+        assert day[k]==std.bytes.load_u32_le(raw,at+4)
+        assert original[k]==std.bytes.load_u32_le(raw,at+8)
+        assert luma(day[k])<luma(original[k])
+    }
 }

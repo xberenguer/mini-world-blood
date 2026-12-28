@@ -2,6 +2,31 @@
 
 ## 27 December 2026
 
+### Observed aircraft types and terrain integration
+
+The [regional sample](docs/LIGHTTYPES.md) covers 712 hours of a 720-hour Pacific window. Within 25 nautical miles of LAS up to 12,000 feet, the 487-designator catalog recognized 990,137 of 1,051,796 observations. Another 61,179 had no type and 480 used the generic ULAC or ZZZZ codes. Within eight nautical miles the respective counts were 405,130, 20,668 and 53 out of 425,851. These are 30-second observations. Aircraft that remain in the area longer contribute more samples.
+
+Next, check the final eight archive hours when published, then review aircraft lighting against each modeled phase of a flight. Keep generic and missing reports separate from exact designators.
+
+### Unlit blocks and park lighting
+
+A [night exposure curve](docs/NIGHT.md) keeps saturated lamps bright while lowering the gray floor in the city, fields and airport. The 17:41 Sunset Park view showed fields 8 and 10 in use and 9 quiet. The lit outfield samples dropped from median luma 69.9 and 67.9 to 41.4 and 35.3 in the field lighting comparison. The schedule and surface reflectance are simulated.
+
+The 1,027 macOS release tests passed. The four updated portable proofs agreed on macOS and Linux ARM64. Next, test the same camera positions with separate daytime casts and apron lighting, including poses after a clock rewind.
+### Surveyed building shadows
+
+[Separate casts](docs/SHADOWS.md#keeping-casts-out-of-the-night-exposure) keep sun direction out of the night exposure. The corrected bake uses the same daylight, roads and height data. The registered sites, four New Year roofs, stadium events and 708 activity redraws passed both with and without the optional solar file.
+
+Next compare dawn, noon, dusk and midnight, check partially clipped towers through a camera move, then confirm that the browser loads the same optional relief.
+
+### Sunset Park night seam
+
+The [shared radiance grid](docs/VALLEY.md#night-light) now includes 82 missing medians derived from 410 VIIRS monthly readings. A single world lookup covers the central view and all three surveys. A strip of airport pavement used to transition away from a distant cell at the edge of the original plate. Its two neighbouring samples now both read 67. All 28,016,640 day samples and the road metadata remained identical after a fresh bake.
+
+The coverage test visits every ground position and checks overlapping exposures at eight joins. The release passed 1,023 macOS and 988 portable tests. Four fixed images matched on macOS and Linux ARM64. With and without the solar companion, the event and New Year checks passed, all four roof sites registered and the activity replay matched 708 redraws, 140 holds and 70 release blends.
+
+Next, separate sun shadows from the night bake and check the same pavement after the shadow contrast pass. Rebuild all four companion files together.
+
 ### Browser launch
 
 [Explore the city](https://xberenguer.github.io/mini-world-blood/) in a regular browser. The [release notes](docs/BROWSER.md) explain how to reproduce the public map, load personal artwork locally and verify a release. GitHub Pages built the Blood renderer and map from pinned public inputs on Linux x86-64. The published app passed a Chrome walkthrough from the Strip to Downtown and Sunset Park, with time shifts, touch movement and a clean restart.
@@ -74,7 +99,7 @@ The release suites passed 678 tests on Apple silicon, 674 on ARM64 Linux and 654
 
 [Reported rotorcraft](docs/AIRPORT.md#helicopters) use a short cabin, tail boom, rotor disc and compact shadow. A slow hover stays visible with fresh reports. The New Year update also includes the Plaza and four more Strip launches.
 
-[Twenty-two helicopter profiles](docs/ROTORCRAFT.md) now use representative dimensions, tail and landing gear with two to six blades at rest. The S-64 has a separate cockpit pod, high beam and fixed outriggers. Only reports select these appearances. On Apple silicon 904 release checks passed, with two Linux-only checks skipped. All 2,640 cached ASCII views matched fresh redraws across the 22 profiles. Check shadow placement against surveyed ground elevations when those become available.
+[Twenty-three helicopter profiles](docs/ROTORCRAFT.md) now use representative dimensions, tail and landing gear with two to six blades at rest. The S-64 has a separate cockpit pod, high beam and fixed outriggers. The K-MAX has a synchronized pair of intermeshing rotors. The Cavalon gyroplane has a rear propeller, fixed tricycle gear and a two-blade rotor. Only reports select these appearances. On Apple silicon 906 release checks passed, with two Linux-only checks skipped. All 2,880 cached ASCII views matched fresh redraws across the 24 profiles. Check shadow placement against surveyed ground elevations when those become available.
 
 ### Gateway shadows and evening lights
 

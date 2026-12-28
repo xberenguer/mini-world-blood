@@ -59,12 +59,14 @@ One visible case is [Sunset Lake](https://www.openstreetmap.org/relation/3214896
 
 This product was made utilizing [VIIRS Nighttime Lights](https://eogdata.mines.edu/products/vnl/) data produced by the Earth Observation Group, Payne Institute for Public Policy, Colorado School of Mines. See the [EOG data notice](https://eogdata.mines.edu/files/EOG_products_CC_License.pdf), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and [Elvidge et al., 2017](https://doi.org/10.1080/01431161.2017.1342050).
 
-The [expanded table](../src/valleyradiance.blood) adds 959 cells to the existing 740. The inputs came from the [Esri NighttimeLightsMDNB service](https://di-lawimagery1.img.arcgis.com/arcgis/rest/services/NighttimeLightsMDNB/ImageServer), using the same five cloud-free monthly composites as the north. Follow these steps to reproduce the additional medians.
+The [expanded table](../src/valleyradiance.blood) adds 959 outer cells and 82 interior cells to the existing 740. The inputs came from the [Esri NighttimeLightsMDNB service](https://di-lawimagery1.img.arcgis.com/arcgis/rest/services/NighttimeLightsMDNB/ImageServer), using the same five cloud-free monthly composites as the north. Follow these steps to reproduce the additional medians.
 
-1. Invert the Strip projection at each new ground sample. Keep the four grid neighbours used for bilinear interpolation and remove cells already present in the earlier map.
+1. Invert the Strip projection at every ground sample in the full rectangle. Keep the four grid neighbours used for bilinear interpolation. For a new extension, subtract cells already present and enlarge the grid if the bounds change.
 2. For column i and row j, take the nearest raw radiance at longitude `−115 − 12.5/60 + (i + 0.5)/240` and latitude `36.15 − (j + 0.5)/240`. Use January, June, August, October and December 2025, monthly V1 `vcmslcfg` composites with stray-light correction.
-3. Require positive cloud-free coverage for all five readings. Take the median of five, round to integer and cap at 1,400. The 4,795 samples yielded medians from 17 through 636 with a sum of 75,122.
-4. Interpolate the new readings and blend from the old boundary over the first 24 samples on the new side. Existing cells and both prior map files remain unchanged.
+3. Require positive cloud-free coverage for all five readings. Take the median of five, round to integer and cap at 1,400. The 4,795 outer samples yielded medians from 17 through 636 with a sum of 75,122. Another 410 samples filled gaps in the south including the airport. The 82 additional medians range from 25 through 294 and sum to 11,015.
+4. Use `world_zone` on every sheet, including the lighting pass over the central view. At each position interpolate the same four neighbours in the 64 × 53 grid starting at column −19, row −12. Only discarded padding beyond the outer boundary can clamp. The [coverage test](../src/valleytests.blood) checks all 28,016,640 ground positions and compares overlapping cuts of a neutral surface.
+
+Rebuild the exposures together in a fresh directory with `--sun-prepare`. An old file remains readable but mixing generations can bring back a lighting step where sheets meet. In the Sunset Park view the old lookup held an airport pavement sample at 212 and then transitioned into the next sheet over 24 samples. The common grid reads 67 at both (3356, 545) and (3357, 545).
 
 These are area-level nighttime measurements. Each cell covers several blocks. Street lighting and hotel window activity still respond to the model's local clock.
 
