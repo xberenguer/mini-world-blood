@@ -1,5 +1,26 @@
 namespace projector
 
+// Recompute the whole frame at the same clock and camera after each
+// incremental draw. This catches stale glyphs on exit as well as entry.
+priv fn west_redraw(mut city:WindowCity,mut copy:[u32],day:[u32],night:[u32],margins:[u32],
+        dark:[u32],rtc:Timetable,ms:i64,at:i64)->i32 needs {std.sys.Stdio} {
+    if !window_frame(mut city,day,night,margins,dark,rtc,ms,at,[],[]) {return 4}
+    copy_pixels(mut copy,0,city.pixels,0,city.pixels.len())
+    city.cache.valid=false
+    city.cache.aligned=false
+    city.cache.far=false
+    city.cache.south.level= -1
+    for key in mut city.keys {key=0}
+    if !window_frame(mut city,day,night,margins,dark,rtc,ms,at,[],[]) {return 4}
+    for i in 0u64..copy.len() {
+        if copy[i]!=city.pixels[i] {
+            std.sys.Stdio.eprintln("West redraw differs at ${city.pan.x},${city.pan.y} · UTC ms ${ms} · pixel ${i}")
+            return 6
+        }
+    }
+    0
+}
+
 // Exercise the actual camera, daylight sweep and glyph cache without
 // opening the desktop, the observation feeds or the checkpoint owner.
 fn west_check(day:[u32],night:[u32],margins:[u32],dark:[u32],move map:South)->i32 needs {std.sys.Fs,std.sys.Stdio} {
@@ -54,20 +75,8 @@ fn west_check(day:[u32],night:[u32],margins:[u32],dark:[u32],move map:South)->i3
                 let now=ms+repeat*67
                 let at=(checks+repeat)*33
                 city.pan=west_pan(p.x+step,p.y+step)
-                if !window_frame(mut city,day,night,margins,dark,rtc,now,at,[],[]) {return 4}
-                copy_pixels(mut copy,0,city.pixels,0,city.pixels.len())
-                city.cache.valid=false
-                city.cache.aligned=false
-                city.cache.far=false
-                city.cache.south.level= -1
-                for key in mut city.keys {key=0}
-                if !window_frame(mut city,day,night,margins,dark,rtc,now,at,[],[]) {return 4}
-                for i in 0u64..copy.len() {
-                    if copy[i]!=city.pixels[i] {
-                        std.sys.Stdio.eprintln("West redraw differs at ${city.pan.x},${city.pan.y} · ${period} · ${repeat} · pixel ${i}")
-                        return 6
-                    }
-                }
+                let rc=west_redraw(mut city,mut copy,day,night,margins,dark,rtc,now,at)
+                if rc!=0 {return rc}
                 repeat+=1
             }
         }
@@ -84,22 +93,10 @@ fn west_check(day:[u32],night:[u32],margins:[u32],dark:[u32],move map:South)->i3
             let ms=on+step
             let at=(checks+repeat+n)*33
             city.pan=west_pan(p.x,p.y)
-            if !window_frame(mut city,day,night,margins,dark,rtc,ms,at,[],[]) {return 4}
-            copy_pixels(mut copy,0,city.pixels,0,city.pixels.len())
-            city.cache.valid=false
-            city.cache.aligned=false
-            city.cache.far=false
-            city.cache.south.level= -1
-            for key in mut city.keys {key=0}
-            if !window_frame(mut city,day,night,margins,dark,rtc,ms,at,[],[]) {return 4}
+            let rc=west_redraw(mut city,mut copy,day,night,margins,dark,rtc,ms,at)
+            if rc!=0 {return rc}
             let total=0i64
-            for i in 0u64..copy.len() {
-                if copy[i]!=city.pixels[i] {
-                    std.sys.Stdio.eprintln("VGT redraw differs · step ${n} · pixel ${i}")
-                    return 9
-                }
-                total+=luma(copy[i]).to_i64()
-            }
+            for pixel in copy {total+=luma(pixel).to_i64()}
             if n==0 {
                 light=total
                 if ppm_frame("west-airport-active.ppm",city.pixels)!=0 {return 3}
@@ -109,6 +106,43 @@ fn west_check(day:[u32],night:[u32],margins:[u32],dark:[u32],move map:South)->i3
         }
         repeat+=n
         std.sys.Stdio.eprintln("VGT · ${city.cache.south.vgt.len()} fixtures · ${n} expiry and rewind redraws")
+    }
+    // On Dec 28 the first two instants are curb calls. The third
+    // is a closed-door signal wait. Leave the camera still through a
+    // jump to 02:58 (no coach), then return to the very same visit.
+    if west_bus_reaches(city.cache.south,west_pan( -3760, -1592)) {
+        let quiet=1798455480000i64
+        for odd in [0i32,1] {
+            city.pan=west_pan( -3760+odd, -1592+odd)
+            for ms in [1798490517000i64,1798514580000,1798514675000] {
+                for now in [ms,ms+67,quiet,quiet,ms] {
+                    let at=(checks+repeat)*33
+                    let rc=west_redraw(mut city,mut copy,day,night,margins,dark,rtc,now,at)
+                    if rc!=0 {return rc}
+                    if west_bus_pending(city.cache.south,city.pan,city.phase,MotionJoin{})!=(now!=quiet) {return 11}
+                    repeat+=1
+                }
+            }
+        }
+    }
+    // Observe 30R and 12L on opposite landing headings. Cross the
+    // touchdown, takeoff and lamp changes. Erase both aircraft at
+    // night, then test the first frame of the original approach again.
+    if city.cache.south.vgt.len()>0 {
+        let quiet=1735718400000i64
+        for odd in [0i32,1] {
+            city.pan=west_pan( -6388+odd, -3316+odd)
+            for touch in [1735743822544i64,1746731933867] {
+                for ms in [touch-1000,touch,touch+67,touch+1000,touch+13500,quiet,quiet,touch] {
+                    let rc=west_redraw(mut city,mut copy,day,night,margins,dark,rtc,ms,(checks+repeat)*33)
+                    if rc!=0 {return rc}
+                    let jets=[RampJet{};2]
+                    let n=vgt_turns(mut jets,city.pan,city.phase,AircraftSun{})
+                    if (n>0)!=(ms!=quiet) {return 12}
+                    repeat+=1
+                }
+            }
+        }
     }
     // Rewind from the stern wake on an otherwise quiet, held view.
     // The sparse pass must erase the last outing and restore it exactly.

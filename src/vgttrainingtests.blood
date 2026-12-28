@@ -1,0 +1,161 @@
+namespace projector
+
+test "VGT training touches only the inboard strip and keeps all four turns outside it" {
+    for north in [false,true] {
+        let first=if north {178.0f64} else {224.0}
+        let turn=if north {90.0f64} else {64.0}
+        let dir=if north { -1.0f64} else {1.0}
+        for i in 0i32..3 {
+            let touch=first+340.0*i.to_f64()
+            let floor=vgt_lesson(touch,3,north,false,0,1000)
+            assert floor.active && floor.opacity==256 && floor.north==north
+            assert floor.along==(if north {3060.0} else {940.0})
+            assert floor.side==0.0 && floor.da==dir && floor.ds==0.0 && floor.agl==0.0
+            assert vgt_lesson(touch-0.001,3,north,false,0,1000).agl>0.0
+            let lift=vgt_lesson(touch+12.0,3,north,false,0,1000)
+            assert lift.agl==0.0 && lift.along==(if north {1960.0} else {2040.0})
+            assert vgt_lesson(touch+12.001,3,north,false,0,1000).agl>0.0
+            let cross=vgt_lesson(touch+turn+24.0,3,north,false,0,1000)
+            assert cross.ds== -1.0 && cross.da==0.0 && cross.side< -2000.0
+            // Allow the entire first inbound join before sampling downwind.
+            let down=vgt_lesson(touch-136.0,3,north,false,0,1000)
+            assert down.da== -dir && down.ds==0.0 && down.agl==800.0 && down.side< -4300.0
+            let base=vgt_lesson(touch+turn-160.0,3,north,false,0,1000)
+            assert base.ds==1.0 && base.da==0.0 && base.side< -2000.0
+        }
+    }
+}
+
+test "VGT training positions speed and altitude agree within each turn and across every join" {
+    for north in [false,true] {
+        for i in 1i32..vgt_duration(3,north)*10 {
+            let u=i.to_f64()/10.0
+            let a=vgt_lesson(u-0.001,3,north,false,0,1000)
+            let b=vgt_lesson(u,3,north,false,0,1000)
+            let c=vgt_lesson(u+0.001,3,north,false,0,1000)
+            let v=b.knots*1852.0/(3600.0*0.3048)
+            assert std.f64.abs((c.along-a.along)*500.0-v*b.da)<0.01
+            assert std.f64.abs((c.side-a.side)*500.0-v*b.ds)<0.01
+            assert std.f64.abs(c.agl-a.agl)<0.022
+            assert std.f64.abs(c.da-a.da)<0.0002 && std.f64.abs(c.ds-a.ds)<0.0002
+            assert std.f64.abs(c.knots-a.knots)<0.005
+            assert b.knots>47.0 && b.knots<100.0 && b.agl>=0.0 && b.agl<=800.0
+            assert b.side<=0.0 && b.side>= -6000.0
+            // The chosen aim shifts the whole track along the runway.
+            assert b.along-120.0> -9500.0 && b.along+120.0<10500.0
+            if b.opacity<256 {assert b.side< -5400.0 && b.agl==800.0}
+        }
+    }
+}
+
+priv fn vgt_sample(stamp:i64)->[VgtTrainer;2] {vgt_training(vegas_date(stamp),stamp)}
+
+test "VGT training is quiet off hours and reproduces both aircraft after seeks" {
+    // First 2025 contact, with the other trainer still inbound.
+    let at=1735743822544i64
+    let a=vgt_sample(at)
+    assert a[0].active && a[0].north && a[0].agl==0.0 && a[1].active && a[1].agl>0.0
+    assert vgt_sample(at-1)[0].agl>0.0
+    for ms in [1741514400000i64,1762074000000,1735718400000,1750478400000,1766386800000] {
+        let night=vgt_sample(ms)
+        assert !night[0].active && !night[1].active
+    }
+    assert vgt_sample(at+154000)[1].agl==0.0
+    assert vgt_sample(at-200000)[0].opacity==0
+    let b=vgt_sample(at)
+    for j in 0u64..2 {
+        let p=a[j]
+        let q=b[j]
+        assert p.active==q.active && p.north==q.north && p.small==q.small && p.opacity==q.opacity
+        assert p.along==q.along && p.side==q.side && p.da==q.da && p.ds==q.ds
+        assert p.agl==q.agl && p.knots==q.knots
+    }
+}
+
+test "VGT training annual contacts stay spaced within staffed daylight" {
+    let starts=0i32
+    let small=0i32
+    let north=0i32
+    let passes=0i32
+    let northern=0i32
+    let last=0i64
+    let flying=[false,false]
+    let rolling=[false,false]
+    let count=0i32
+    let upper=false
+    for h in 0i64..8760 {
+        let hour=1735718400000i64+h*3600000
+        let t=vegas_date(hour)
+        if t.hour==0 {count=0}
+        // Twelve seconds never skips a ground roll, even at full pace.
+        for k in 0i32..300 {
+            t.minute=k/5
+            t.second=k%5*12
+            let now=hour+12000*k.to_i64()
+            let pair=vgt_training(t,now)
+            if pair[0].active && pair[1].active {
+                let x=pair[1].along-pair[0].along
+                let y=pair[1].side-pair[0].side
+                assert x*x+y*y>4000.0*4000.0
+                assert pair[0].agl>0.0 || pair[1].agl>0.0
+            }
+            for i in 0u64..2 {
+                let p=pair[i]
+                if p.active {
+                    let minute=t.hour*60+t.minute
+                    assert minute>=t.dawn && minute<t.sunset && vgt_activation(t,now)==256
+                    if !flying[i] {
+                        starts+=1
+                        if p.small {small+=1}
+                        if count==0 {upper=p.north}
+                        count+=1
+                    }
+                    assert p.north==upper && p.opacity>0 && p.opacity<=256
+                    if p.agl==0.0 && !rolling[i] {
+                        assert now-last>=144000
+                        assert p.side==0.0 && p.along>=820.0 && p.along<=3180.0
+                        last=now
+                        passes+=1
+                        if upper {northern+=1}
+                    }
+                }
+                flying[i]=p.active
+                rolling[i]=p.active && p.agl==0.0
+            }
+        }
+        if t.hour==23 {
+            assert count>0 && !flying[0] && !flying[1]
+            if upper {north+=1}
+        }
+    }
+    assert starts==8351 && small==1194 && north==154
+    assert passes==24954 && northern==10597
+}
+
+test "VGT training leaves room between entries rolls and exits at every allowed spacing" {
+    // Test all combinations of two to four passes at one-second steps.
+    // Subtract the two extreme aiming offsets before measuring distance.
+    // Include both endpoints, clamping each exit 1 ms inside its path.
+    // Rounding time and gap plus both clamps costs at most 1.502 seconds
+    // of combined travel at 100 knots, under 254 ft.
+    for north in [false,true] {
+        for count in 2i32..=4 {
+            let end=vgt_duration(count,north)
+            for sec in 148i32..=end {
+                let u=std.f64.min(sec.to_f64(),end.to_f64()-0.001)
+                let a=vgt_lesson(u,count,north,false,0,1000)
+                for other in 2i32..=4 {
+                    for gap in 148i32..=192 {
+                        let stop=vgt_duration(other,north)
+                        if sec<gap || sec-gap>stop {continue}
+                        let v=std.f64.min((sec-gap).to_f64(),stop.to_f64()-0.001)
+                        let b=vgt_lesson(v,other,north,true,0,1000)
+                        let x=std.f64.max(0.0,std.f64.abs(b.along-a.along)-240.0)
+                        let y=b.side-a.side
+                        assert x*x+y*y>4254.0*4254.0
+                    }
+                }
+            }
+        }
+    }
+}

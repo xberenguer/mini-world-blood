@@ -8,6 +8,14 @@
 
 Next, replay the five new layers with matching desktop inputs, then test the failed-load controls on the actual public build.
 
+### North Las Vegas circuits and Meadows Lane
+
+The western survey now shows [two Cessna types](docs/VGTTRAINING.md) practising daylight touch-and-goes on 12L/30R when using the simulated clock. The live feed stays separate. [Route 207](docs/WESTBUS.md) coaches use five published stop times on Meadows Lane. The dwell, signals and exact movements are simulated. The checked calendar ends on August 21, 2027.
+
+After integrating the updated event calendar and parking rows, macOS and Linux ARM64 passed 151 selected release tests each. All 18 fixed frames matched across those systems, including both touchdown directions, boarding, a signal wait and a quiet street. Relative to the prior renderer, the quiet street and after-hours runway were unchanged.
+
+Next, check clock transitions and the full browser presentation with the same inputs. Verify any additional ground reports against field pavement and avoid placing moving aircraft on the adjacent roads.
+
 ### North Las Vegas Airport and the western join
 
 The [airport bake and renderer](docs/VGTHOURS.md) matched 13 frames and the full western cache on macOS and Linux ARM64. A held camera crossed a simulated pilot-light expiry and rewound. All seven frames matched cold redraws. A six-strip layout, cut twice through the airport, gave the same file as the usual four. This survey has 449 blue fixtures and 171 runway lights. Daytime and after-hours demand are modeled.
