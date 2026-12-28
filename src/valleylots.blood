@@ -12,36 +12,107 @@ fn lot_index(raw:[u8],i:u64)->u64 {
     std.bytes.load_u32_le(raw,32+4*i).to_u64()
 }
 
+// Overture 2026-12-16.0 on the original VLT1 registration. Older
+// six-file installations keep their own shape counts and height cap.
+const LOT_NEXT_FOOTPRINTS:u32=214334
+const LOT_NEXT_SPANS:u32=1139714
+const LOT_NEXT_SAMPLES:u32=4766524
+const LOT_NEXT_CRC:u32=0x768290ac
+
+@inline
+fn lot_next_size()->u64 {
+    LOT_START+8*LOT_NEXT_SPANS.to_u64()
+}
+
+fn lot_read_limit()->u64 {
+    std.num.max(VALLEY_LOTS_SIZE,lot_next_size())
+}
+
+@inline
+fn lot_known_size(n:u64)->bool {
+    n==VALLEY_LOTS_SIZE || (n>LOT_START && n==lot_next_size())
+}
+
+fn lot_height_limit(n:u64,footprints:u32,spans:u32,samples:u32,crc:u32)->i32 {
+    if n!=LOT_START+8*spans.to_u64() {return 0}
+    if n==VALLEY_LOTS_SIZE && footprints==197237 && spans.to_u64()==LOT_COUNT &&
+            samples==4441907 && crc==0xa8a4dd93 {return 11}
+    if n==lot_next_size() && footprints==LOT_NEXT_FOOTPRINTS && spans==LOT_NEXT_SPANS &&
+            samples==LOT_NEXT_SAMPLES && crc==LOT_NEXT_CRC {return 40}
+    0
+}
+
+@inline
+fn lot_height_ok(h:u8,limit:i32)->bool {
+    h>=3 && h.to_i32()<=limit
+}
+
+@inline
+fn lot_lift(height:i32)->i32 {
+    (height+1)/3
+}
+
+// The original bake allowed an eight-row setback. Test the actual
+// projected column of every new span against the map and city edges.
+@inline
+fn lot_clear_span(x:i32,y:i32,w:i32,h:i32)->bool {
+    let top=y-lot_lift(h)
+    top>=VALLEY_TILE_TOP && (x+w<=SUMMERLIN_LEFT || x>=VALLEY_RIGHT ||
+        y<NORTH_TOP || top>=VALLEY_BASE)
+}
+
 fn valley_lots_valid(data:[u8])->bool {
-    if data.len()!=VALLEY_LOTS_SIZE || data.len()!=LOT_START+LOT_COUNT*8 {return false}
-    let header=[0x31544c56u32,128,84,197237,1054933,4441907,256,8]
-    for n in 0u64..8 {
-        if std.bytes.load_u32_le(data,n*4)!=header[n] {return false}
-    }
-    if std.hash.crc32c(data)!=0xa8a4dd93 || lot_index(data,0)!=0 {return false}
+    if !lot_known_size(data.len()) || lot_index(data,0)!=0 {return false}
+    if std.bytes.load_u32_le(data,0)!=0x31544c56 || std.bytes.load_u32_le(data,4)!=128 ||
+            std.bytes.load_u32_le(data,8)!=84 || std.bytes.load_u32_le(data,24)!=256 ||
+            std.bytes.load_u32_le(data,28)!=8 {return false}
+    let spans=std.bytes.load_u32_le(data,16)
+    let coverage=std.bytes.load_u32_le(data,20)
+    let limit=lot_height_limit(data.len(),std.bytes.load_u32_le(data,12),spans,coverage,std.hash.crc32c(data))
+    if limit==0 {return false}
+    let count=spans.to_u64()
+    let total=coverage.to_u64()
     let at=0u64
     let samples=0u64
     for i in 0u64..10752 {
         let last=lot_index(data,i+1)
-        if last<at || last>LOT_COUNT {return false}
+        if last<at || last>count {return false}
         let low=0u64
         for j in at..last {
             let k=LOT_START+j*8
             let xy=basin_pair(data,k)
             let w=data[k+2].to_u64()
             if xy<low || w==0 || w>200 || (i%128)*256+(xy&255)+w>32768 ||
-                    data[k+4]<3 || data[k+4]>11 || data[k+5]>3 ||
+                    !lot_height_ok(data[k+4],limit) || data[k+5]>3 ||
                     data[k+6]>=data[k+7] || data[k+7]>160 {return false}
+            if limit==40 {
+                let x=VALLEY_TILE_LEFT+(i%128).to_i32()*256+(xy&255).to_i32()
+                let y=VALLEY_TILE_TOP+(i/128).to_i32()*256+(xy>>8).to_i32()
+                if !lot_clear_span(x,y,w.to_i32(),data[k+4].to_i32()) {return false}
+            }
             samples+=w
             low=xy
         }
         at=last
     }
-    at==LOT_COUNT && samples==4441907
+    at==count && samples==total
 }
 
 @derive(Copy)
-struct LotSun {x:i32=0,y:i32=0,steps:i32=0}
+struct LotSun {x:i32=0,y:i32=0,steps:i32=0,sx:i32=0,sy:i32=0}
+
+// Major steps are whole samples. Retain the fractional minor endpoint
+// until each tap, including when a low sun shortens the cast to 48.
+@inline
+priv fn lot_slope(v:f64,longest:f64,scale:f64)->i32 {
+    if std.f64.abs(v)==longest {return if v<0.0 { -65536i32} else {65536i32}}
+    std.num.clamp(std.f64.round(v*scale).to_i32(), -65536,65536)
+}
+
+@inline
+priv fn lot_tip(v:i32,n:i32)->i32 {
+    (v*n+(if v<0 { -32768i32} else {32768i32}))/65536
+}
 
 // The same metres and solar vector as the neighboring BSN1 casters.
 // A 200-sample span plus a 48-sample cast cannot skip a whole tile.
@@ -50,6 +121,14 @@ fn lot_sun(l:BasinLight,h:i32)->LotSun {
     let x=std.f64.round(l.shift.x*h.to_f64()).to_i32()
     let y=std.f64.round(l.shift.y*h.to_f64()).to_i32()
     let n=std.num.max(std.i32.abs(x),std.i32.abs(y))
+    if h>11 && n>0 {
+        n=std.num.min(n,48)
+        let longest=std.f64.max(std.f64.abs(l.shift.x),std.f64.abs(l.shift.y))
+        let scale=65536.0*h.to_f64()*std.f64.min(1.0,48.0/(longest*h.to_f64()))/n.to_f64()
+        let sx=lot_slope(l.shift.x,longest,scale)
+        let sy=lot_slope(l.shift.y,longest,scale)
+        return LotSun{x:lot_tip(sx,n),y:lot_tip(sy,n),steps:n,sx:sx,sy:sy}
+    }
     if n>48 {x=x*48/n;y=y*48/n;n=48}
     LotSun{x:x,y:y,steps:n}
 }
@@ -76,12 +155,16 @@ fn lot_reserve(mut mask:[u8],data:[u8],at:u64) {
 fn lot_shadow(mut mask:[u8],x:i32,y:i32,w:i32,s:LotSun,strength:i32) {
     let n=s.steps
     if n==0 {return}
-    let dx=if s.x<0 { -n/2} else {n/2}
-    let dy=if s.y<0 { -n/2} else {n/2}
+    let fine=s.sx!=0 || s.sy!=0
+    let a_step=if fine {s.sx} else {s.x}
+    let b_step=if fine {s.sy} else {s.y}
+    let den=if fine {65536i32} else {n}
+    let dx=if a_step<0 { -den/2} else {den/2}
+    let dy=if b_step<0 { -den/2} else {den/2}
     for step in 1i32..n+1 {
-        let row=y+(s.y*step+dy)/n
+        let row=y+(b_step*step+dy)/den
         if row<0 || row>=256 {continue}
-        let start=x+(s.x*step+dx)/n
+        let start=x+(a_step*step+dx)/den
         let a=std.num.max(0,start)
         let b=std.num.min(256,start+w)
         if b<=a {continue}
@@ -103,7 +186,7 @@ fn lot_windows(t:VegasTime)->i32 {
 }
 
 // Match the warm whites, clay and concrete of the existing sections.
-// Only the outline is observed. Material and height are illustrative.
+// Material is illustrative. Height provenance belongs to the edition.
 fn lot_coat(seed:i32,style:i32)->u32 {
     if style==3 {return tint(0xdfd8ce,seed%31-15)}
     if style==2 {return tint(0xd8c7b8,seed%39-19)}
@@ -140,7 +223,7 @@ fn lot_draw(mut out:[u32],mut mask:[u8],data:[u8],k:u64,x:i32,y:i32,w:i32,l:Basi
     let style=data[k+5].to_i32()
     let row=data[k+6].to_i32()
     let rows=data[k+7].to_i32()
-    let lift=(height+1)/3
+    let lift=lot_lift(height)
     let top=y-lift
     if y<0 || top>=256 || x+w<=0 || x>=256 {return}
     let coat=lot_coat(seed,style)
@@ -150,11 +233,14 @@ fn lot_draw(mut out:[u32],mut mask:[u8],data:[u8],k:u64,x:i32,y:i32,w:i32,l:Basi
     // Keep the existing small-roof material at night. Use ridge_night's
     // relative ambient curve, never the random terrain or street marks.
     // Window selection stays on the clock. Only attenuate existing light.
-    if style<2 && code>=0 && l.level<65536 {
+    if (style<2 || height>11) && code>=0 && l.level<65536 {
         let power=std.num.clamp(code-12,0,108)
         let q=((power*power*256+5832)/11664).to_u32()
-        night=twilight(ink_tone(coat,44)+0x040109,ink_tone(coat,18)+0x01030c,q)
-        dark=twilight(0x0f0e16,0x0a0a12,q)
+        if style<2 {
+            night=twilight(ink_tone(coat,44)+0x040109,ink_tone(coat,18)+0x01030c,q)
+            dark=twilight(0x0f0e16,0x0a0a12,q)
+        }
+        // Taller flat facades share pane attenuation and retain their roof finish.
         pane=ink_tone(pane,192+q/4)
     }
     let wall=twilight(0xd4bea5,coat,145)
@@ -204,10 +290,14 @@ fn lot_first_row(data:[u8],start:u64,end:u64,row:i32)->u64 {
     lo
 }
 
-priv fn lot_paint(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,l:BasinLight,climate:[u8]) {
-    let rays=[LotSun{};12]
-    let reach=4i32
-    for h in 3i32..12 {
+priv fn lot_paint(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,l:BasinLight,climate:[u8],limit:i32) {
+    if data.len()<LOT_START || (limit!=11 && limit!=40) {return}
+    let count=(data.len()-LOT_START)/8
+    let rays=[LotSun{};41]
+    // Even at night a roof can come from row 12 of the section below.
+    let reach=lot_lift(limit)
+    let last=if l.strength>0 {limit} else {2i32}
+    for h in 3i32..last+1 {
         let r=lot_sun(l,h)
         rays[h.to_u64()]=r
         reach=std.num.max(reach,r.steps)
@@ -219,7 +309,7 @@ priv fn lot_paint(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,l:BasinLight,
             let i=(row*128+col).to_u64()
             let start=lot_index(data,i)
             let end=lot_index(data,i+1)
-            if end>LOT_COUNT || start>=end {continue}
+            if end>count || start>=end {continue}
             let dx=(col-ix)*256
             let dy=(row-iy)*256
             let first=if dy<0 {lot_first_row(data,start,end,256-reach)} else {start}
@@ -231,7 +321,7 @@ priv fn lot_paint(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,l:BasinLight,
                 let w=data[k+2].to_i32()
                 if x+w<= -reach || x>=256+reach {continue}
                 let h=data[k+4].to_u64()
-                if h<3 || h>11 {continue}
+                if h<3 || h>limit.to_u64() {continue}
                 // A neighboring section can be occupied yet contribute
                 // no wall, eave or shadow here. Decode only on first use.
                 if !touched {
@@ -239,7 +329,7 @@ priv fn lot_paint(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,l:BasinLight,
                     touched=true
                 }
                 if l.strength>0 {lot_shadow(mut mask,x,y,w,rays[h],l.strength)}
-                let code=if l.level<65536 && data[k+5]<2 {
+                let code=if l.level<65536 && (data[k+5]<2 || h>11) {
                     lot_field(climate,ix*256+x+(w-1)/2,iy*256+y)
                 } else { -1i32}
                 lot_draw(mut out,mut mask,data,k,x,y,w,l,code)
@@ -256,7 +346,7 @@ priv fn lot_paint(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,l:BasinLight,
 // A three-row directory check keeps distant desert tiles independent
 // of neighborhood cloud changes, even with all six surveys installed.
 fn lots_near(data:[u8],ix:i32,iy:i32)->bool {
-    if data.len()!=VALLEY_LOTS_SIZE || ix<0 || ix>=128 || iy<0 || iy>=84 {return false}
+    if !lot_known_size(data.len()) || ix<0 || ix>=128 || iy<0 || iy>=84 {return false}
     for row in std.num.max(0,iy-1)..std.num.min(84,iy+2) {
         let a=(row*128+std.num.max(0,ix-1)).to_u64()
         let b=(row*128+std.num.min(128,ix+2)).to_u64()
@@ -267,6 +357,61 @@ fn lots_near(data:[u8],ix:i32,iy:i32)->bool {
 
 fn valley_lots(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,l:BasinLight,climate:[u8]) {
     if out.len()==65536 && basin.len()==BASIN_SIZE && lots_near(data,ix,iy) {
-        lot_paint(mut out,data,basin,ix,iy,l,climate)
+        // Only mounted, CRC-validated bytes reach this path. Equal-sized
+        // editions share the larger search bound, never a weaker load gate.
+        let limit=if data.len()==lot_next_size() {40i32} else {11i32}
+        lot_paint(mut out,data,basin,ix,iy,l,climate,limit)
     }
+}
+
+test "Outer roofs include the last raised row across a dark four-tile corner" {
+    // Synthetic origin (254,268) lifts to (254,255). No sun extends the search.
+    let data=Vec.filled(LOT_START+8,0u8)
+    for i in 129u64..10753 {std.bytes.store_u32_le_slice(mut data,32+4*i,1)}
+    let span=[254u8,12,8,63,40,3,0,1]
+    for i in 0u64..8 {data[LOT_START+i]=span[i]}
+    let l=BasinLight{level:0,sky:sky_bands(0),windows:100}
+    let blank=0x010203u32
+    let whole=Vec.filled(65536,blank)
+    let depth=Vec.filled(65536,0u8)
+    lot_draw(mut whole,mut depth,span,0,126,140,8,l, -1)
+    for iy in 0i32..2 {
+        for ix in 0i32..2 {
+            let tile=Vec.filled(65536,blank)
+            lot_paint(mut tile,data,[],ix,iy,l,[],40)
+            for y in 255i32..269 {
+                for x in 254i32..262 {
+                    if ix!=x/256 || iy!=y/256 {continue}
+                    let a=((y%256)*256+x%256).to_u64()
+                    let b=((y-128)*256+x-128).to_u64()
+                    assert tile[a]!=blank && tile[a]==whole[b]
+                }
+            }
+        }
+    }
+    let out=Vec.filled(65536,blank)
+    lot_paint(mut out,data,[],0,1,l,[],11)
+    assert out[254]==blank
+    data[LOT_START+4]=41
+    lot_paint(mut out,data,[],0,1,l,[],40)
+    assert out[254]==blank
+}
+
+test "Outer roofs retain a shallow winter ray and the legacy short path" {
+    let light=basin_light(vegas_date(1797868800000),Conditions{})
+    let ray=lot_sun(light,40)
+    assert ray.x== -48 && ray.y==2 && ray.steps==48
+    let mask=Vec.filled(65536,0u8)
+    lot_shadow(mut mask,48,0,1,ray,100)
+    assert mask[512]==74 && mask[256]==0
+    let legacy=lot_sun(light,11)
+    assert legacy.sx==0 && legacy.sy==0
+    let night=lot_sun(BasinLight{strength:0,shift:light.shift},40)
+    assert night.steps==0 && night.sx==0 && night.sy==0
+    let near=lot_sun(BasinLight{strength:100,shift:MapPin{x:0.5,y:0.059}},40)
+    assert near.steps==20 && near.y==2
+    // At step 13 the true minor position is 1.534, before tip rounding.
+    let samples=Vec.filled(65536,0u8)
+    lot_shadow(mut samples,0,0,1,near,100)
+    assert samples[525]>0 && samples[269]==0
 }

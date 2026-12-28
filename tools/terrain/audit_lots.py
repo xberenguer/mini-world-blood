@@ -5,10 +5,10 @@ import numpy as np
 import shapely
 
 if __package__:
-    from .export import SURVEY
+    from .export import HOMES, SURVEY
     from .lots import OLD, WIDTH, checked, ground, surfaces, unpack
 else:
-    from export import SURVEY
+    from export import HOMES, SURVEY
     from lots import OLD, WIDTH, checked, ground, surfaces, unpack
 
 
@@ -20,7 +20,8 @@ def road_segments(path, skip):
 
 
 def audit(folder):
-    for name, size, digest in SURVEY:
+    entries = (*SURVEY[:5], HOMES) if (folder/'lots.bin').stat().st_size == HOMES[1] else SURVEY
+    for name, size, digest in entries:
         checked(folder/name, size, digest)
     data = (folder/'lots.bin').read_bytes()
     starts = np.frombuffer(data, '<u4', 10753, 32)

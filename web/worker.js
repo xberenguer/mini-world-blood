@@ -30,6 +30,14 @@ const rimFiles = [
 ];
 let offerRim = false, supportsRim = false, rimProbes = 0, rimEOF = 0;
 const lots = ['lots', 8482508, 24];
+// Decoded VLT1 pins. Keep the root asset for every previous client.
+// Stage verifies SHA-256. Blood checks the directory, counts and CRC32C.
+const nextLots = {
+  bytes: 9160756,       // LOT_START + 8 * LOT_NEXT_SPANS
+  crc32c: 0x768290ac,      // LOT_NEXT_CRC, unsigned
+  sha256: '77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef',     // lowercase raw SHA-256, also the directory suffix
+};
+let newerLots = false, offeredHomes;
 const regionFiles = [
   ['season', 4149144, 16], ['mountain-roads', 2149888, 17],
   ['mountain-streets', 1665044, 18], ['ridge', 352548900, 19], ['basin', 401313492, 20],
@@ -214,6 +222,12 @@ async function readRegionFile(job, [name, size, part]) {
   const response = await fetch('./' + name + '.bin.gz', {
     signal, mode: 'same-origin', credentials: 'omit', redirect: 'error'
   });
+  // Only an absent alternate can retry the original before any bytes.
+  if (!stale() && part === 32 && response.status === 404) {
+    response.body?.cancel().catch(() => {});
+    job.total -= size - lots[1];
+    return readRegionFile(job, lots);
+  }
   if (stale() || response.status !== 200 || !response.body) throw new Error('Missing region');
   let stream = response.body;
   if (!response.headers.get('Content-Encoding')?.includes('gzip')) {
@@ -326,11 +340,23 @@ async function loadRegion() {
       } catch { /* Keep the six-file reservation. */ }
       if (extras) job.total += rimFiles[0][1] + rimFiles[1][1];
     }
+    let roofs = lots;
+    if (extras && newerLots) {
+      const delta = nextLots.bytes - lots[1];
+      const pages = Math.ceil((1424 * MiB + delta - memory.buffer.byteLength) / 65536);
+      try {
+        if (pages > 0) memory.grow(pages);
+        if (memory.buffer.byteLength >= 1424 * MiB + delta) {
+          roofs = ['lots-' + nextLots.sha256 + '/lots', nextLots.bytes, 32];
+          job.total += delta;
+        }
+      } catch { /* Keep the original lots reservation. */ }
+    }
     job.last = job.yieldAfter = performance.now();
     expire();
     postMessage({ type: 'progress', layer: 6, loaded: 0, total: job.total });
     for (const file of regionFiles) {
-      await readRegionFile(job, file);
+      await readRegionFile(job, file === lots ? roofs : file);
       if (job !== regionJob) return;
     }
     clearTimeout(job.timeout);
@@ -454,13 +480,25 @@ const env = {
       supportsRim = supportsRegion && offerRim && rimProbes === 3;
       return +supportsRim;
     }
+    // Probe only after the c bridge confirms both supplements. No I/O.
+    if (length === 0 && part >= 33 && part <= 36) {
+      const bytes = nextLots.bytes, crc32c = nextLots.crc32c, sha256 = nextLots.sha256;
+      if (!supportsRim || offeredHomes !== 'lots-' + sha256 || !Number.isInteger(bytes) || bytes <= lots[1] || bytes > 0x7fffffff ||
+          (bytes - lots[1]) % 8 || !Number.isInteger(crc32c) || crc32c <= 0 || crc32c > 0xffffffff ||
+          !/^[0-9a-f]{64}$/.test(sha256)) return 0;
+      if (part === 33) return bytes;
+      if (part === 34) return crc32c & 65535;
+      if (part === 35) return crc32c >>> 16;
+      newerLots = true;
+      return 1;
+    }
     if (part === 28 && length === 0) {
       const checked = supportsRim ? rimEOF : 0;
       rimEOF = 0;
       return checked;
     }
     if (length === 0 && ((transferring >= 16 && transferring <= 20) ||
-        transferring === 24 || transferring === 26 || transferring === 31)) {
+        transferring === 24 || transferring === 26 || transferring === 31 || transferring === 32)) {
       if (part === 23) return regionJob?.reserved ? 1 : 0;
       if (part === 21 || part === 22) {
         regionAck = part;
@@ -666,7 +704,9 @@ async function loadEdition(illustrated, signal) {
 
 async function start(canvas, edition, illustrated) {
   screen = canvas?.getContext('2d', { alpha: false });
-  const loadCode = fetch(offerRim ? './vegas.wasm?v=20261228c' : './vegas.wasm').then(async response => {
+  const code = offerRim && offeredHomes === 'lots-' + nextLots.sha256 ? './vegas.wasm?v=20261228d'
+    : offerRim ? './vegas.wasm?v=20261228c' : './vegas.wasm';
+  const loadCode = fetch(code).then(async response => {
     if (!response.ok) throw new Error('Unable to load Blood.');
     return WebAssembly.instantiate(await response.arrayBuffer(), { env });
   });
@@ -706,6 +746,7 @@ self.onmessage = ({ data }) => {
     case 'start':
       offerRegion = data.region === '20261228b';
       offerRim = offerRegion && data.supplements === '20261228c';
+      offeredHomes = data.lots;
       replay = data.view;
       hidden = data.hidden;
       start(data.canvas, data.edition, data.illustrated).catch(stop);

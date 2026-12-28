@@ -693,7 +693,7 @@ test('show timeout and fatal worker guard discard even a late successful respons
 // synchronous Wasm boundary so the low-memory CI run needs no public data.
 const regionOrder = ['season', 'mountain-roads', 'mountain-streets', 'ridge', 'basin', 'lots'];
 
-function regionalFixture({ version = '20261228b', supports = true, memory = true, edition, probe = 'both', intervals } = {}) {
+function regionalFixture({ version = '20261228b', supports = true, memory = true, edition, probe = 'both', intervals, roof } = {}) {
   const requests = [], posts = [], calls = [];
   const host = {
     self: {}, AbortController, performance, DecompressionStream, clearTimeout,
@@ -701,19 +701,20 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
     setTimeout: (fn, ms) => ms === 0 ? queueMicrotask(fn) :
       ms === 15000 && intervals ? intervals.push(fn) :
       ms === 15000 && probe === 'timeout' ? setTimeout(fn, 0) : setTimeout(fn, ms),
-    postMessage: event => posts.push(event), calls, memory, version, supports, edition, probe,
+    postMessage: event => posts.push(event), calls, memory, version, supports, edition, probe, roof,
     fetch: (url, options) => new Promise(resolve => requests.push({url, options, resolve})),
   };
   vm.runInNewContext(source + `
     start = async () => {};
-    self.onmessage({data: {type: 'start', region: version, supplements: edition, hidden: false}});
+    self.onmessage({data: {type: 'start', region: version, supplements: edition, lots: roof?.edition ?? (roof && 'lots-' + roof.sha256), hidden: false}});
     level = requested = 5;
     running = true;
-    // A four-byte Wasm scratch area plus a simulated memory reservation.
-    const buffer = new ArrayBuffer(4);
+    // Four bytes per ordinary file, twelve for the larger VLT1 fixture.
+    const buffer = new ArrayBuffer(12);
     Object.defineProperty(buffer, 'byteLength', {value: 512 * MiB, writable: true});
     let used = 0, previous = 0;
     wasm = { memory: {buffer, grow(pages) {
+      if (memory === 'rim' && buffer.byteLength >= 1424 * MiB) throw new RangeError('roof');
       if (!memory || (memory === 'six' && buffer.byteLength >= 1408 * MiB)) throw new RangeError('capacity');
       buffer.byteLength += pages * 65536;
     }}, asyncify_start_rewind() {}, asyncify_get_state: () => 1, asyncify_stop_unwind() {},
@@ -727,7 +728,7 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
       const count = env.vegas_web_data(part, 0, 0);
       if (!count || !env.vegas_web_data(part, used, count)) throw new Error('no chunk');
       used += count;
-      if (used === 4) {
+      if (used === (part === 32 ? 12 : 4)) {
         env.vegas_web_data(new Uint8Array(buffer)[0] === 255 ? 22 : 21, 0, 0);
         used = 0;
       }
@@ -740,6 +741,13 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
     if (probe !== 'none' && env.vegas_web_data(27, 0, 0) === 10646156 &&
         (probe === 'traffic-only' || env.vegas_web_data(30, 0, 0) === 31704 + Number(probe === 'wrong'))) {
       env.vegas_web_data(29, 0, 0);
+    }
+    if (roof) {
+      Object.assign(nextLots, roof);
+      if (env.vegas_web_data(33, 0, 0) === 8482516 &&
+          env.vegas_web_data(34, 0, 0) === 0x1234 &&
+          env.vegas_web_data(35, 0, 0) === 0xfeed) env.vegas_web_data(36, 0, 0);
+      nextLots.bytes = 12;
     }
     for (const file of rimFiles) file[1] = 4;
     globalThis.take = () => env.vegas_web_data(28, 0, 0);
@@ -810,7 +818,7 @@ test('region waits for the sixth EOF, cancels cleanly and retries without old by
   assert.equal(f.status().level, 5);
 });
 
-async function reachLots(f, status, encoding) {
+async function reachLots(f, status, encoding, name = 'lots') {
   f.start();
   for (const name of regionOrder.slice(0, -1)) {
     const stream = f.supply(name);
@@ -820,7 +828,7 @@ async function reachLots(f, status, encoding) {
   }
   assert.equal(f.status().level, 5);
   assert.equal(f.status().incoming, 0);
-  return f.supply('lots', status, encoding);
+  return f.supply(name, status, encoding);
 }
 
 test('lots require a complete gzip envelope even after the decoded size is reached', async () => {
@@ -1025,4 +1033,48 @@ test('active slow region additions continue across multiple timeout intervals', 
   await turn();
   assert.equal(f.take(), 0);
   f.cancel();
+});
+
+test('only matched c hosts substitute the pinned larger VLT1 and wait for EOF', async () => {
+  const roof = { bytes: 8482516, crc32c: 0xfeed1234, sha256: 'a'.repeat(64) };
+  const path = 'lots-' + roof.sha256 + '/lots';
+  for (const options of [{edition:'20261228b'}, {memory:'rim'}, {roof:{...roof, bytes:8482524}},
+                         {roof:{...roof, edition:''}}, {roof:{...roof, edition:'lots-' + 'f'.repeat(64)}},
+                         {roof:{...roof, crc32c:0xfeed1235}}, {roof:{...roof, sha256:''}}]) {
+    const f = await throughSurvey({roof, ...options});
+    assert.equal(f.calls.at(-1), 24);
+    f.cancel();
+  }
+  for (const mode of ['valid', 'missing', 'short', 'bad', 'extra']) {
+    const f = regionalFixture({edition:'20261228c', roof});
+    const stream = await reachLots(f, mode === 'missing' ? 404 : 200, 'gzip', path);
+    if (mode === 'missing') {
+      await turn();
+      const old = f.supply('lots');
+      old.enqueue(new Uint8Array(4));
+      old.close();
+    } else {
+      const bytes = new Uint8Array(mode === 'short' ? 4 : 12);
+      if (mode === 'bad') bytes[0] = 255;
+      stream.enqueue(bytes);
+      if (mode === 'extra') stream.enqueue(Uint8Array.of(1));
+      if (mode === 'valid') {
+        await turn();
+        assert.equal(f.requests.length, 0);
+        assert.equal(f.status().incoming, 0);
+      }
+      stream.close();
+    }
+    await turn();
+    if (mode === 'valid' || mode === 'missing') {
+      assert.equal(f.calls.at(-1), mode === 'valid' ? 32 : 24);
+      for (const name of [rimTraffic, rimLights]) { f.supply(name, 404); await turn(); }
+      assert.equal(f.status().incoming, 6);
+    } else {
+      assert.equal(f.calls.at(-1), 15);
+      assert.equal(f.status().incoming, 0);
+      assert.equal(f.requests.length, 0);
+    }
+    f.cancel();
+  }
 });

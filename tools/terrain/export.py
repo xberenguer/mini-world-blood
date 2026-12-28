@@ -11,6 +11,10 @@ from pathlib import Path
 import tempfile
 
 
+# Separate release. Keep SURVEY and its six-file consumers unchanged.
+HOMES = ("lots.bin", 9160756, "77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef")
+HOMES_DIR = "lots-" + HOMES[2]
+
 # Raw local names match ridge_load. Public names are bound to decoded content.
 SUPPLEMENTS = (
     ("mountain-traffic.bin", 10646156, "bad85f46c30b1cdb1744694df1aff9b9a09f38477a6394017e10e279f3c9c004"),
@@ -73,7 +77,7 @@ def export(folder, destination, entries=SURVEY):
             with (folder / name).open("rb") as src, target.open("xb") as dest:
                 with gzip.GzipFile(fileobj=dest, filename="", mode="wb", compresslevel=6, mtime=0) as gz:
                     copy_checked(src, size, pin, gz)
-            if target.name != name + ".gz":
+            if target.name != name + ".gz" or entries == (HOMES,):
                 wire = hashlib.sha256()
                 with target.open("rb") as stream:
                     while chunk := stream.read(1048576):
@@ -93,10 +97,13 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--to", type=Path)
     mode.add_argument("--check", action="store_true")
-    parser.add_argument("--supplements-only", action="store_true",
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--homes-only", action="store_true",
+                       help="export/check the new standalone lots.bin.gz in its own directory")
+    group.add_argument("--supplements-only", action="store_true",
                         help="export/check the two optional 20261228c assets separately")
     args = parser.parse_args()
-    entries = SUPPLEMENTS if args.supplements_only else SURVEY
+    entries = (HOMES,) if args.homes_only else SUPPLEMENTS if args.supplements_only else SURVEY
     try:
         if args.check:
             validate(args.directory, entries)

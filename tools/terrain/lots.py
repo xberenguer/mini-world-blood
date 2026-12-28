@@ -17,6 +17,9 @@ OLD = (-6243 - LEFT, -1664 - TOP, 4893 - LEFT, 3200 - TOP)
 MS = (310487266, "0d99e0dd66a799d615689447e3f5014bff2f349cce0bf51fd105a1e69c39492b")
 
 
+ORIGINAL = ('lots.bin', 8482508, '01b42c809f653e28ea32269e97d6e51588bf50d5967a31ada44cd7d21ed47fae')
+
+
 def checked(path, size, digest):
     if path.is_symlink() or not path.is_file() or path.stat().st_size != size:
         raise ValueError(f"Expected a regular {path.name} of size {size}")
@@ -186,7 +189,7 @@ def select(folder, shapes):
     return candidates[used]
 
 
-def encode(shapes):
+def encode(shapes, elevations=None):
     """VLT1. All positions stay anchored to the same 256-sample sections."""
     pts, ids = shapely.get_coordinates(shapes, return_index=True)
     k, y, x, end = spans(pts, ids)
@@ -205,6 +208,14 @@ def encode(shapes):
     style = np.select([count >= 100, count >= 44, count <= 9], [3, 2, 0], 1)
     height = np.select([style == 3, style == 2, style == 0],
                        [8+seed%4, 6+seed%4, 3], 4+3*((seed%5) < 2))
+    # The newer survey can supply whole-metre heights. Zero denotes
+    # unknown. Never convert a failed estimate into a concrete height.
+    if elevations is not None:
+        h = np.asarray(elevations)
+        if (h.shape != (n,) or h.dtype.kind not in "ui"
+                or np.any((h != 0) & ((h < 3) | (h > 40)))):
+            raise ValueError("Invalid footprint heights")
+        height = np.where(h != 0, h, height)
     if (np.any(count < 4) or np.any(end-x > 200) or np.any(y1-y0 >= 160)
             or np.any(x < 0) or np.any(end > WIDTH) or np.any(y >= HEIGHT)
             or np.any(y < 8)):
@@ -231,7 +242,7 @@ def build(source, folder, output):
     for name, size, sha in SURVEY[:5]:
         checked(folder/name, size, sha)
     result = encode(select(folder, outlines(source)))
-    name, size, digest = SURVEY[5]
+    name, size, digest = ORIGINAL
     if name != "lots.bin" or len(result) != size or hashlib.sha256(result).hexdigest() != digest:
         raise ValueError("Derived footprints differ from this regional edition")
     with output.open('xb') as dst:

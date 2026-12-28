@@ -115,3 +115,87 @@ test "Verge correction keeps daylight pavement and interpolates the reduced nigh
     assert valley_verge_ink(palette,11u32<<20,noon,0,soil,256)==soil
     assert valley_verge_ink(palette,1u32<<20,noon,0,soil,256)==0x11360c
 }
+
+test "Regional pavement retains local night contrast on mapped ground strokes" {
+    // VRD1/VST1 ground segments, Q64 endpoints, four equal local MJV1
+    // knots and the corresponding BSN1 palette entries. No asset load.
+    let strokes=[
+        ValleyRoad{x0:4121.0/64.0,y0:8082.0/64.0,x1:4163.0/64.0,y1:7801.0/64.0,half:3.35,kind:1},
+        ValleyRoad{x0:250.0/64.0,y0:2047.0/64.0,x1:412.0/64.0,y1:2069.0/64.0,half:3.35,kind:1},
+        ValleyRoad{x0:300.0/64.0,y0:11364.0/64.0,x1:824.0/64.0,y1:11682.0/64.0,half:3.7,kind:3}]
+    let world_x=[-4287i32,8965,7433]
+    let world_y=[-2436i32, -224,3508]
+    let code=[116u8,89,110]
+    let built=[247i32,250,188]
+    let day=[0x6e5e5du32,0x726260,0x756463]
+    let dark=[0x020305u32,0x05050a,0x05050a]
+    let target=[0x332b28u32,0x232022,0x2f2826]
+    let expected=[0x121011u32,0x0f0e12,0x131113]
+    let palette=Vec.filled(8256,0u8)
+    let q=1u32<<20
+    let midnight=BasinLight{level:0,sky:sky_bands(0)}
+    for i in 0u64..3 {
+        let x=(world_x[i]-VALLEY_TILE_LEFT)%256
+        let y=(world_y[i]-VALLEY_TILE_TOP)%256
+        let k=(y*256+x).to_u64()
+        let field=Vec.filled(8385,code[i])
+        let tile=Vec.filled(65536,0u32)
+        let profile=Vec.filled(65536,0u8)
+        assert valley_glint_tile(field,world_x[i]-x,world_y[i]-y)
+        valley_road_trimmed(mut tile,strokes[i],0,125,field,MapBox{},mut profile)
+        assert tile[k]==target[i] && profile[k]==127
+        assert valley_glint_core(world_x[i],world_y[i],1,profile[k],built[i])
+        assert basin_weight(world_x[i],world_y[i],built[i],1)==256
+        std.bytes.store_u32_le_slice(mut palette,64,day[i])
+        std.bytes.store_u32_le_slice(mut palette,4160,dark[i])
+        let value=valley_road_code(field,x,y)
+        assert basin_colour(palette,q,midnight,127)==dark[i]
+        assert valley_glint_colour(palette,q,midnight,127,built[i],value)==expected[i]
+        let dusk=BasinLight{level:41000,sky:sky_bands(41000)}
+        let core=valley_road_finish(day[i],1,127)
+        assert valley_glint_colour(palette,q,dusk,127,built[i],value)==sun_pixel(core,expected[i],dusk.sky)
+        assert valley_glint_colour(palette,q,BasinLight{},127,built[i],value)==core
+    }
+}
+
+test "Night pavement protects unlit ground, old city, raised decks and existing light" {
+    let field=[40u8;8385]
+    assert !valley_glint_tile([],8960, -256) && !valley_glint_tile(field,8960, -256)
+    field[8384]=41
+    assert valley_glint_tile(field,8960, -256) && !valley_glint_tile(field,6400,7424)
+    assert !valley_glint_core(830,514,1,127,255)
+    assert !valley_glint_core(VALLEY_RIGHT-1,0,1,127,255)
+    assert valley_glint_core(VALLEY_RIGHT,0,1,127,255)
+    assert !valley_glint_core(8000,0,1,127,80)
+    for road in [0u8,64,66,128,192,255] {assert !valley_glint_core(8000,0,1,road,200)}
+    for kind in [0i32,2,3,4,5,11] {assert !valley_glint_core(8000,0,kind,127,200)}
+    let palette=Vec.filled(8256,0u8)
+    let q=1u32<<20
+    let dim=BasinLight{level:0,sky:sky_bands(0)}
+    std.bytes.store_u32_le_slice(mut palette,64,0x726260)
+    std.bytes.store_u32_le_slice(mut palette,4160,0x05050a)
+    for proxy in [0i32,19,40] {
+        assert valley_glint_colour(palette,q,dim,127,200,proxy)==0x05050a
+    }
+    // The brightest asphalt is the hardest case for inversion at the shoulder.
+    let previous=0u32
+    for i in 0u32..34 {
+        let gray=i*0x010101
+        std.bytes.store_u32_le_slice(mut palette,4160,gray)
+        let next=valley_glint_colour(palette,q,dim,127,200,255)
+        for shift in [0u32,8,16] {
+            let part=(next>>shift)&255
+            assert part>=i && part>=((previous>>shift)&255)
+        }
+        previous=next
+    }
+    for lamp in [0x200202u32,0x020220,0x022002,0xffffc7] {
+        std.bytes.store_u32_le_slice(mut palette,4160,lamp)
+        assert valley_glint_colour(palette,q,dim,127,200,255)==lamp
+    }
+    std.bytes.store_u32_le_slice(mut palette,4160,0x05050a)
+    for paint in [0xd3b6a0u32,0x927f7a,0x347440] {
+        std.bytes.store_u32_le_slice(mut palette,64,paint)
+        assert valley_glint_colour(palette,q,dim,127,200,116)==0x05050a
+    }
+}

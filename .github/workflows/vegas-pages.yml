@@ -18,6 +18,10 @@ on:
         description: Require the two pinned 20261228c regional assets (illustrated district only)
         type: boolean
         default: false
+      regional_homes:
+        description: Add the verified second VLT1 archive to the c edition
+        type: boolean
+        default: false
       published_district:
         description: Reuse the seven verified public district files instead of rebuilding from source
         type: boolean
@@ -85,14 +89,19 @@ jobs:
           ref: ${{ inputs.revision }}
           persist-credentials: false
       - name: Verify optional regional handoff prerequisites
-        if: inputs.regional_supplements
+        if: inputs.regional_supplements || inputs.regional_homes
         env:
-          ENABLED: ${{ inputs.illustrated && inputs.district }}
+          ENABLED: ${{ inputs.illustrated && inputs.district && inputs.regional_supplements }}
+          HOMES: ${{ inputs.regional_homes }}
         run: |
           set -euo pipefail
           test "$ENABLED" = true
           test -s tools/terrain/test_supplements.py
           (cd tools/terrain && python3 -BS -c 'import stage; stage.supplement_pins()')
+          if [[ "$HOMES" == true ]]; then
+            test -s tools/terrain/test_homes.py
+            (cd tools/terrain && python3 -BS -c 'import stage; stage.homes_pins(); stage.check_homes_host()')
+          fi
       - name: Install the pinned compiler and Wasm tools
         working-directory: ${{ runner.temp }}
         run: |
@@ -191,6 +200,7 @@ jobs:
         if: inputs.illustrated && inputs.district && hashFiles('tools/terrain/stage.py') != ''
         env:
           REQUIRE_EXTRAS: ${{ inputs.regional_supplements }}
+          HOMES: ${{ inputs.regional_homes }}
         run: |
           set -euo pipefail
           python3 -B tools/terrain/test_stage.py
@@ -198,7 +208,17 @@ jobs:
             python3 -BS tools/terrain/test_supplements.py
           fi
           if [[ "$REQUIRE_EXTRAS" == true ]]; then
-            python3 -B tools/terrain/stage.py site "$RUNNER_TEMP/site" --supplements
+            args=(site "$RUNNER_TEMP/site" --supplements)
+            if [[ "$HOMES" == true ]]; then
+              python3 -BS tools/terrain/test_homes.py
+              args+=(--homes)
+            fi
+            python3 -B tools/terrain/stage.py "${args[@]}"
+            if [[ "$HOMES" == true ]]; then
+              subdir=$(cd tools/terrain && python3 -BS -c 'import export; print(export.HOMES_DIR)')
+              grep -Fq "data-lots=\"$subdir\"" "$RUNNER_TEMP/site/index.html"
+              python3 -B tools/terrain/export.py "$RUNNER_TEMP/site/$subdir" --homes-only --check
+            fi
             grep -Fq 'data-region="20261228c"' "$RUNNER_TEMP/site/index.html"
             python3 -B tools/terrain/export.py "$RUNNER_TEMP/site" --supplements-only --check
           else

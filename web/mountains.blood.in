@@ -25,7 +25,9 @@ struct WebRidges {
 fn web_ridge_size(part:i32)->u64 {
     match part {
         16=>RIDGE_CLIMATE,17=>RIDGE_ROAD_SIZE,18=>VALLEY_STREET_MAX,
-        19=>RIDGE_GRID,20=>BASIN_SIZE,24=>VALLEY_LOTS_SIZE,_=>0
+        19=>RIDGE_GRID,20=>BASIN_SIZE,24=>VALLEY_LOTS_SIZE,
+        32=>if lot_next_size()>VALLEY_LOTS_SIZE && lot_next_size()<=2147483647 {lot_next_size()} else {0u64},
+        _=>0
     }
 }
 
@@ -42,7 +44,9 @@ fn web_ridge_check(s:WebRidges)->bool {
         18=>valley_streets_valid(s.raw,s.atlas.roads),
         19=>s.crc==RIDGE_GRID_CRC,
         20=>basin_checked(s.raw,.Some(s.crc)),
-        24=>valley_lots_valid(s.raw),
+        24=>valley_lots_valid(s.raw) &&
+            (lot_next_size()!=VALLEY_LOTS_SIZE || std.hash.crc32c(s.raw)==0xa8a4dd93),
+        32=>valley_lots_valid(s.raw),
         _=>false
     }
 }
@@ -63,7 +67,7 @@ fn web_ridge_advance(mut s:WebRidges,start:u64)->WebRead {
     else {s.atlas.lots=move s.raw}
     s.raw=Vec.filled(0,0u8)
     s.crc=0
-    s.part=if s.part==20 {24} else {s.part+1}
+    s.part=if s.part==20 {24} else if s.part==32 {25} else {s.part+1}
     .Checked
 }
 
@@ -143,7 +147,7 @@ fn web_ridge_publish(mut city:WindowCity,move s:WebRidges)->bool {
     if s.part!=25 || s.raw.len()!=0 || !summerlin_ready(city.cache.south) ||
         s.atlas.climate.len()!=RIDGE_CLIMATE || s.atlas.roads.len()!=RIDGE_ROAD_SIZE ||
         s.atlas.streets.len()!=VALLEY_STREET_MAX || s.atlas.base.len()!=RIDGE_GRID ||
-        s.atlas.basin.len()!=BASIN_SIZE || s.atlas.lots.len()!=VALLEY_LOTS_SIZE {return false}
+        s.atlas.basin.len()!=BASIN_SIZE || !lot_known_size(s.atlas.lots.len()) {return false}
     s.atlas.ink=Vec.filled(RIDGE_WORDS,0u32)
     s.atlas.grid=Vec.filled(CROP_SIZE,0u32)
     city.ridges=move s.atlas
@@ -152,7 +156,15 @@ fn web_ridge_publish(mut city:WindowCity,move s:WebRidges)->bool {
 }
 
 test "Web mountain budgets reject empty, oversized, extra and reversed chunks before allocation" {
-    for reserved in [15i32,21,22,23,25] {assert web_ridge_size(reserved)==0}
+    let next_size=web_ridge_size(32)
+    assert !web_ridge_accept(32,next_size,1)
+    if next_size==0 {assert !web_ridge_accept(32,0,1)}
+    else {
+        assert next_size==lot_next_size() && next_size>VALLEY_LOTS_SIZE
+        assert web_ridge_accept(32,next_size-1,1) && !web_ridge_accept(32,next_size-1,2)
+        assert !web_ridge_accept(24,VALLEY_LOTS_SIZE,1)
+    }
+    for reserved in [15i32,21,22,23,25,33,34,35,36] {assert web_ridge_size(reserved)==0}
     let total=0u64
     for part in [16i32,17,18,19,20,24] {
         let n=web_ridge_size(part)

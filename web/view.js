@@ -56,7 +56,10 @@ let requested = 1, layer = 0, waiting = 0, frames = 0, pointer, deferred, fallba
 let maxLayer = 4;
 const edition = document.documentElement.dataset.edition;
 const illustrated = new URL(location.href).searchParams.get('map') !== 'survey';
-const worker = new Worker(new URL(regionVersion === '20261228c' ? './worker.js?v=20261228c' : './worker.js', import.meta.url));
+const lotEdition = region && regionVersion === '20261228c' ? document.documentElement.dataset.lots : undefined;
+const workerPath = lotEdition ? './worker.js?v=20261228d' :
+  regionVersion === '20261228c' ? './worker.js?v=20261228c' : './worker.js';
+const worker = new Worker(new URL(workerPath, import.meta.url));
 const tell = data => worker.postMessage(data);
 const weather = byId('weather'), weatherTip = byId('weather-tip');
 const weatherOff = weatherTip.textContent;
@@ -358,6 +361,7 @@ worker.onmessage = ({ data }) => {
 worker.onerror = () => notice('The city worker stopped. Reload in a current browser to retry.', true);
 const canvas = city.transferControlToOffscreen?.();
 worker.postMessage({ type: 'start', canvas, edition, illustrated, region: region && '20261228b',
+  lots: lotEdition,
   supplements: region && regionVersion === '20261228c' ? regionVersion : undefined,
   hidden: document.hidden, view: entry }, canvas ? [canvas] : []);
 

@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from export import SUPPLEMENTS, SURVEY, asset, copy_checked
+from export import HOMES, HOMES_DIR, SUPPLEMENTS, SURVEY, asset, copy_checked
 
 SUPPLEMENT_VERSION = "20261228c"
 # Pin each optional transport independently from the uncompressed survey.
@@ -25,6 +25,11 @@ VERSION = "20261228b"
 TAG = "vegas-region-20261228"
 BASE = "https://github.com/xberenguer/mini-world-blood/releases/download/" + TAG
 LOTS_BASE = "https://github.com/xberenguer/mini-world-blood/releases/download/vegas-outer-lots-20261228"
+# Additional home edition. Keep all previous layer URLs immutable.
+HOMES_BASE = "https://github.com/xberenguer/mini-world-blood/releases/download/vegas-outer-homes-20261228"
+HOMES_ARCHIVE = (6156027, "d721e2ab87fa374540e22609358132c14b23f4a98b46b0072460290802604bcf")
+HOMES_KEY = HOMES_DIR + "/lots.bin"
+HOMES_MARKER = f'data-lots="{HOMES_DIR}"'
 ARCHIVES = {
     "season.bin": (1281794, "d2cef0c05b73918ed13588d6485277bb59d6038e3fd0f5cdec67b8e623bf9999"),
     "mountain-roads.bin": (1081445, "98a3009eec55c4081423a8923b952abd48d21177c1f1f8a145de6b3df826f5ec"),
@@ -43,6 +48,8 @@ CREDITS = """Regional elevation from USGS 3DEP.
 
 def download(name, target, size):
     base = LOTS_BASE if name == "lots.bin" else BASE
+    if name == HOMES_KEY:
+        base, name = HOMES_BASE, "lots.bin"
     subprocess.run([
         "curl", "-q", "--fail", "--silent", "--show-error", "--location",
         "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "5",
@@ -79,14 +86,39 @@ def site_inputs(folder, *, supplements=False):
     return inputs, doc.replace(start, start + f' data-region="{VERSION}"').replace(credit, CREDITS)
 
 
-def supplement_pins():
-    for name, raw_size, _ in SUPPLEMENTS:
-        pin = SUPPLEMENT_ARCHIVES.get(name)
+def checked_pins(entries, archives):
+    for name, raw_size, _ in entries:
+        pin = archives.get(name)
         if not (isinstance(pin, tuple) and len(pin) == 2 and type(pin[0]) is int
                 and 0 < pin[0] <= raw_size+65536 and isinstance(pin[1], str)
                 and re.fullmatch("[0-9a-f]{64}", pin[1])):
             raise ValueError(f"Missing approved compressed pin for {name}")
-    return {name: SUPPLEMENT_ARCHIVES[name] for name, _, _ in SUPPLEMENTS}
+    return {name: archives[name] for name, _, _ in entries}
+
+
+def supplement_pins():
+    return checked_pins(SUPPLEMENTS, SUPPLEMENT_ARCHIVES)
+
+
+def homes_pins():
+    return checked_pins([(HOMES_KEY, *HOMES[1:])], {HOMES_KEY: HOMES_ARCHIVE})
+
+
+def check_homes_host():
+    # Refuse a marked site with disabled or mismatched dual-edition sources.
+    root = Path(__file__).resolve().parents[2]
+    js = (root / "web/worker.js").read_text()
+    native = (root / "src/valleylots.blood").read_text()
+    pins = dict(re.findall(r"^const LOT_NEXT_(\w+):u32=(0x[0-9a-fA-F]+|[0-9]+)$", native, re.M))
+    crc = int(pins.get("CRC", "0"), 0)
+    block = re.search(r"const nextLots = \{([^}]+)\}", js)
+    if (not block or not 0 < crc <= 0xffffffff or crc == 0xa8a4dd93 or
+            [pins.get(k) for k in ("FOOTPRINTS", "SPANS", "SAMPLES")] != ["214334", "1139714", "4766524"]):
+        raise ValueError("Check the native VLT1 pins and dual worker")
+    fields = dict(re.findall(r"(bytes|crc32c|sha256):\s*'?([0-9a-fA-Fx]+)'?,", block[1]))
+    if (int(fields.get("bytes", "0"), 0) != HOMES[1] or fields.get("sha256") != HOMES[2] or
+            int(fields.get("crc32c", "0"), 0) != crc):
+        raise ValueError("Check the worker VLT1 pins")
 
 
 def supplement_page(doc, wire_size):
@@ -105,7 +137,7 @@ def supplement_page(doc, wire_size):
                      "Regional elevation from USGS 3DEP."))
 
 
-def stage(mode, folder, source=None, *, supplements=False):
+def stage(mode, folder, source=None, *, supplements=False, homes=False):
     if mode not in ("site", "native") or not folder.is_dir() or folder.is_symlink():
         raise ValueError("Choose an existing non-linked directory")
     checkout = Path(__file__).resolve().parents[2]
@@ -118,23 +150,54 @@ def stage(mode, folder, source=None, *, supplements=False):
     entries = list(SURVEY)
     pins = dict(ARCHIVES)
     page = snapshot[1] if site else None
+    if homes:
+        if site and not supplements:
+            raise ValueError("New homes require a c site with --supplements")
+        pins.update(homes_pins())
+        if site:
+            check_homes_host()
+            if os.path.lexists(folder / HOMES_DIR) or "data-lots=" in page:
+                raise ValueError("Expected a fresh homes destination")
+        else:
+            entries = [row for row in entries if row[0] != "lots.bin"]
+            if source is not None and os.path.lexists(source / "index.html"):
+                doc = regular(source / "index.html").read_text()
+                if doc.count("data-lots=") != 1 or HOMES_MARKER not in doc or f'data-region="{SUPPLEMENT_VERSION}"' not in doc:
+                    raise ValueError("Mismatched homes edition on the source page")
+        entries.append((HOMES_KEY, *HOMES[1:]))
     if supplements:
         entries.extend(SUPPLEMENTS)
         pins.update(supplement_pins())
         if site:
-            page = supplement_page(page, sum(pins[name][0] for name, _, _ in entries))
-    names = [asset(name, digest) + ".gz" if site else name for name, _, digest in entries]
+            wire = sum(pins[name][0] for name, _, _ in entries)
+            if homes:
+                # Each client requests one footprint payload. Budget the larger.
+                wire -= min(pins["lots.bin"][0], pins[HOMES_KEY][0])
+                page = page.replace(f'data-region="{VERSION}"', f'data-region="{VERSION}" {HOMES_MARKER}')
+            page = supplement_page(page, wire)
+            if homes:
+                page = page.replace("view.js?v=20261228c", "view.js?v=20261228d")
+                page = page.replace("Regional elevation from USGS 3DEP.",
+                    "Expanded building footprints and estimated heights from "
+                    '<a href="https://docs.overturemaps.org/guides/buildings/">Overture Maps</a>, '
+                    'Microsoft and © OpenStreetMap contributors, ODbL.<br>'
+                    "Regional elevation from USGS 3DEP.")
+    names = [asset(name, digest) + ".gz" if site else Path(name).name for name, _, digest in entries]
     for name in names:
         if os.path.lexists(folder / name):
             raise ValueError(f"Will not overwrite {name}")
     with tempfile.TemporaryDirectory(dir=folder, prefix=".regional-") as tmp:
         scratch = Path(tmp)
+        if homes:
+            (scratch / HOMES_DIR).mkdir()
+            if source is not None and ((source / HOMES_DIR).is_symlink() or not (source / HOMES_DIR).is_dir()):
+                raise ValueError("Expected a regular homes archive directory")
         for name, raw_size, digest in entries:
             size, pin = pins[name]
             public = asset(name, digest)
             packed = scratch / (public + ".gz")
             if source is not None:
-                src = regular(source / packed.name)
+                src = regular(source / (public + ".gz"))
                 with src.open("rb") as stream, packed.open("xb") as out:
                     copy_checked(stream, size, pin, out)
             else:
@@ -145,7 +208,7 @@ def stage(mode, folder, source=None, *, supplements=False):
                 if site:
                     copy_checked(decoded, raw_size, digest)
                 else:
-                    with (scratch / name).open("xb") as out:
+                    with (scratch / Path(name).name).open("xb") as out:
                         copy_checked(decoded, raw_size, digest, out)
                     packed.unlink()
             print(f"Verified {name} ({raw_size:,} bytes)", flush=True)
@@ -154,15 +217,35 @@ def stage(mode, folder, source=None, *, supplements=False):
         # Exclusive links keep the previous city usable on errors and races.
         # Replace the entry point last, after the complete set is present.
         created = []
+        homes_fd = None
         try:
             for name in names:
-                os.link(scratch / name, folder / name)
-                created.append(name)
+                if name == HOMES_KEY + ".gz":
+                    # Create only our own new directory. Never follow a pre-existing link.
+                    (folder / HOMES_DIR).mkdir()
+                    homes_fd = os.open(folder / HOMES_DIR, os.O_DIRECTORY | os.O_NOFOLLOW)
+                    os.link(scratch / name, "lots.bin.gz", dst_dir_fd=homes_fd)
+                else:
+                    os.link(scratch / name, folder / name)
+                    created.append(name)
             if site:
                 if site_inputs(folder, supplements=supplements) != snapshot:
                     raise ValueError("The city changed while staging the regional map")
                 os.replace(scratch / "index.html", folder / "index.html")
         except (OSError, ValueError):
+            if homes_fd is not None:
+                try:
+                    file = os.stat("lots.bin.gz", dir_fd=homes_fd, follow_symlinks=False)
+                    if os.path.samestat(file, (scratch / (HOMES_KEY + ".gz")).stat()):
+                        os.unlink("lots.bin.gz", dir_fd=homes_fd)
+                except FileNotFoundError:
+                    pass
+                directory = folder / HOMES_DIR
+                try:
+                    if os.path.samestat(directory.lstat(), os.fstat(homes_fd)):
+                        directory.rmdir()
+                except OSError:
+                    pass  # Keep any concurrent writer's directory or files.
             for name in created:
                 dest = folder / name
                 try:
@@ -171,6 +254,9 @@ def stage(mode, folder, source=None, *, supplements=False):
                 except FileNotFoundError:
                     pass
             raise
+        finally:
+            if homes_fd is not None:
+                os.close(homes_fd)
 
 
 if __name__ == "__main__":
@@ -180,8 +266,10 @@ if __name__ == "__main__":
     parser.add_argument("--source", type=Path, help="offline directory with all requested release archives")
     parser.add_argument("--supplements", action="store_true",
                         help="require both pinned 20261228c files in addition to the six layers")
+    parser.add_argument("--homes", action="store_true",
+                        help="add the new c site archive, or select that edition for native use")
     args = parser.parse_args()
     try:
-        stage(args.mode, args.directory, args.source, supplements=args.supplements)
+        stage(args.mode, args.directory, args.source, supplements=args.supplements, homes=args.homes)
     except (OSError, EOFError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")
