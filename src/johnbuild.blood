@@ -1,0 +1,108 @@
+namespace projector
+
+// The west face and the south return are the two elevations seen from
+// the camera. Recess the doors, paired blue lights and drum openings
+// into the same columns as the stone piers. Lamps follow the calendar.
+priv fn john_wall(q:JohnSurface,x:i32,z:i32,e:f64,n:f64,shade:bool)->JohnSurface {
+    if q.part==.Trees {
+        return john_tone(.Trees,0.0,ink_tone(q.tone.day,if z<3 {187} else {126}),0x060b09,171)
+    }
+    let nave=q.part==.Tile || q.part==.Bell || q.part==.Apse
+    let drum=q.part==.Dome || q.part==.Drum
+    let facade=nave || drum
+    let west=nave && e< -45.0
+    let arch=std.f64.abs(n-46.3)
+    if west && q.rise-z<=2 && (arch<1.75 || (arch>2.4 && arch<5.5)) {
+        return john_tone(.Door,0.0,0x593e2c,0x422a18,243)
+    }
+    let upper=west && (arch>1.1 && arch<3.9) && z>=2 && q.rise-z>=3
+    let glass=(drum && x%3==0 && z>=1) || (q.part==.Bell && z>=1 && z<=2) ||
+        (nave && !west && z>=2 && x%4==1) || (!facade && z>=2 && x%5==0)
+    if upper || glass {
+        return john_tone(.Glass,0.0,if facade {0x334766} else {0x555554},0x141622,244)
+    }
+    let color=if facade {0xf6dfafu32} else {0xd4bb94}
+    let glow=if facade {0x815836u32} else {0x272028}
+    john_tone(.Wall,0.0,if shade {ink_tone(color,207)} else {color},
+        if shade {ink_tone(glow,158)} else {glow},if facade {250} else {198})
+}
+
+// Project nearest to farthest along each world column. A crown can
+// hide a roof, or the lower walk behind it. Only a visible roof or
+// ground sample is a receiver in the sunlight pass.
+priv fn john_column(ground:[JohnSurface],mut screen:[JohnSurface],mut relief:[u8],
+        mut spans:[SiteSpan],origin:MapPin,x:i32) {
+    let limit=JOHN_H
+    let column=SiteSpan{}
+    for i in 0i32..JOHN_H {
+        let y=JOHN_H-1-i
+        let k=(y*JOHN_W+x).to_u64()
+        let q=ground[k]
+        if q.part==.Open {continue}
+        let row=(JOHN_W+y).to_u64()
+        spans[row].lo=std.num.min(spans[row].lo,x)
+        spans[row].hi=std.num.max(spans[row].hi,x+1)
+        column.lo=y
+        column.hi=std.num.max(column.hi,y+1)
+        relief[k]=q.rise.to_u8()
+        let top=y-q.rise
+        if top<0 || top>=limit {continue}
+        relief[k]=relief[k]|128
+        let at=(top*JOHN_W+x).to_u64()
+        screen[at]=q
+        let end=std.num.min(limit,y+1)
+        if top+1<end {
+            let base=site_base(origin,JOHN_X+x,JOHN_Y+y)
+            let shade=ground[k-1].rise<ground[k+1].rise
+            for z in 1i32..end-top {
+                screen[at+(z*JOHN_W).to_u64()]=john_wall(q,JOHN_X+x,z,base.x,base.y,shade)
+            }
+        }
+        limit=top
+    }
+    spans[x.to_u64()]=column
+}
+
+fn john_model(stamp:u64)->Option<JohnSite> {
+    if stamp!=JOHN_STAMP {return .None}
+    let count=(JOHN_W*JOHN_H).to_u64()
+    let ground=Vec.filled(count,JohnSurface{})
+    let origin=john_origin()
+    for y in 1i32..JOHN_H-1 {
+        for x in 1i32..JOHN_W-1 {
+            let pin=site_base(origin,JOHN_X+x,JOHN_Y+y)
+            ground[(y*JOHN_W+x).to_u64()]=john_floor(pin.x,pin.y,grain(x,y)%15-7)
+        }
+    }
+    let screen=Vec.filled(count,JohnSurface{})
+    let relief=Vec.filled(count,0u8)
+    let spans=Vec.filled((JOHN_W+JOHN_H).to_u64(),SiteSpan{})
+    for x in 1i32..JOHN_W-1 {
+        john_column(ground,mut screen,mut relief,mut spans,origin,x)
+    }
+    let colors=Vec.filled(count,SiteTone{})
+    let mask=Vec.filled(count,JohnPart.Open)
+    let edges=Vec.with_capacity<JohnEdge>(6000)
+    let day=Vec.filled(count,0u32)
+    for i in 0u64..count {
+        let s=screen[i]
+        if s.part==.Open {continue}
+        mask[i]=s.part
+        day[i]=s.tone.day
+        colors[i]=s.tone
+        if s.power>0 {
+            edges.push(JohnEdge{x:JOHN_X+i.to_i32()%JOHN_W,y:JOHN_Y+i.to_i32()/JOHN_W,
+                tone:s.tone,part:s.part,power:s.power})
+        }
+    }
+    let palette=site_palette(colors,JOHN_X,JOHN_Y,JOHN_W,16000)
+    let cells=site_cells(palette,colors,JOHN_X,JOHN_Y,JOHN_W)
+    .Some(JohnSite{palette:palette,cells:cells,mask:mask,edges:edges,
+        relief:relief,spans:spans,day:day})
+}
+
+fn john_ground(mut view:[u32],mut marks:[u64],site:JohnSite,p:Pan,
+        t:VegasTime,sky:Conditions,level:i32)->Vec<u8> {
+    site_shadow_ground(mut view,mut marks,site.palette,site.cells,site.day,
+        site.relief,site.spans,JOHN_X,JOHN_Y,JOHN_W,JOHN_H,p,t,sky,level)
+}
