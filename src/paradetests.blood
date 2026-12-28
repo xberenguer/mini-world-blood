@@ -1,0 +1,126 @@
+namespace projector
+
+priv fn parade_at(ms:i64)->ParadeDay {
+    parade_day(vegas_date(ms),DistrictClock{now:ms,phase:ms})
+}
+
+test "Park Centre parade uses nine 2026 dates and a single visiting team" {
+    let booked=0i32
+    let teams=0i32
+    for y in 2024i32..2029 {
+        for m in 1i32..13 {
+            for day in 1i32..32 {
+                if parade_date(VegasTime{year:y,month:m,day:day}) {booked+=1}
+            }
+        }
+    }
+    assert booked==9
+    for ms in [1795226400000i64,1795312800000,1795917600000,1796436000000,
+            1796522400000,1797040800000,1797127200000,1797645600000,1797732000000] {
+        let d=parade_at(ms)
+        assert d.booked && d.curb==256 && d.age==0
+        if d.team {teams+=1}
+        assert d.team==(ms==1797645600000)
+        assert parade_at(ms-1500000)==ParadeDay{} && parade_at(ms-750000).curb==128
+        assert parade_at(ms+1440000).curb==128 && parade_at(ms+1800000)==ParadeDay{}
+    }
+    assert teams==1 && parade_at(1795831200000)==ParadeDay{}
+    for ms in [1798790399999i64,1798790400000,1798790400001,1709229600000] {
+        assert parade_at(ms)==ParadeDay{}
+    }
+}
+
+test "Park Centre parade stages the walk, flurries, crowd and dispersal independently" {
+    let when=1797645600000i64
+    let d=parade_at(when)
+    let last=1i32
+    for group in 0i32..7 {
+        let age=parade_age(d,group)
+        assert age<last
+        last=age
+        assert parade_power(age)==0
+    }
+    assert last== -390000 && parade_power(last+1080000)==0
+    assert parade_power(7250)==128 && parade_power(240000)==256
+    assert parade_power(682750)==128 && parade_power(690000)==0
+    let sky=Conditions{interpolated:true,wet:128,east:1600}
+    let damp=parade_day(vegas_date(when),DistrictClock{now:when,phase:when,sky:sky})
+    assert damp.curb==160 && damp.flakes==128 && damp.drift==1300
+    let storm=parade_day(vegas_date(when),DistrictClock{now:when,phase:when,sky:Conditions{storm:true}})
+    assert storm.curb==64 && storm.flakes==0 && storm.booked
+    assert parade_at(when)==d
+}
+
+test "Park Centre parade stays on the ten surveyed nodes between Sage and Rosemary" {
+    let origin=parade_origin()
+    let survey=[(0.0f64,0.0f64),( -0.072,8.403),(0.153,65.734),(0.144,77.378),
+        (0.162,83.383),(0.333,136.530),(0.387,146.087),(0.396,155.178),
+        (0.639,260.939),(0.702,270.318)]
+    for node in survey {
+        let q=parade_point(origin,0.0,node.1,0.0)
+        let ref=site_point(origin,node.0,node.1,0.0)
+        let dx=q.x-ref.x
+        let dy=q.y-ref.y
+        assert dx*dx+dy*dy<0.07*0.07
+    }
+    let last=parade_distance(0)
+    for i in 0i32..691 {
+        let n=parade_distance(i*1000)
+        assert n-11.4>=0.0 && n+12.15<=270.318
+        assert n>=last && n-last<0.36
+        let pt=parade_point(origin,1.6,n,0.0)
+        assert pt.x> -8490.0 && pt.x< -8340.0 && pt.y>4800.0 && pt.y<4920.0
+        assert pt.y>4677.0
+        last=n
+    }
+}
+
+test "Park Centre parade marks clipped, moving and held ASCII cells and blends a released clock" {
+    assert !parade_visible(west_pan( -7100, -700)) && !parade_registered([])
+    assert !parade_visible(summerlin_pan( -10080, -700)) && parade_visible(summerlin_pan( -9728,3780))
+    let pix=Vec.filled(2560*1664,0x20321bu32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let mask=Vec.filled(WEST_SUN_BYTES,0u8)
+    let ref=Vec.filled(220*160,0x20321bu32)
+    let at=1797646076000i64
+    for i in 0i32..15 {
+        if i==1 {for value in mut mask {value=255}}
+        let p=match i {
+            8=>summerlin_pan( -8415,3780),9=>summerlin_pan( -10975,3780),
+            10=>summerlin_pan( -9728,PAN_FAR_SOUTH),11=>summerlin_pan( -9728,3196),
+            _=>summerlin_pan( -9728+i%2,3780+(i/2)%2)
+        }
+        let phase=if i>=5 && i<=7 {at-714} else {at}
+        let join=if i==5 || i==7 {MotionJoin{outgoing:at,weight:if i==5 {256} else {128}}}
+            else {MotionJoin{}}
+        let tiles=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        let date=match i {12=>1795831676000i64,13=>1797732476000,_=>at}
+        let clock=DistrictClock{now:date,phase:phase}
+        parade_draw(mut pix,mut keys,mut tiles,p,mask,clock,join,parade_at(date))
+        let count=0i32
+        let changed=0i32
+        for j in 0u64..ref.len() {
+            let x= -8520+(j%220).to_i32()-p.x
+            let y=4780+(j/220).to_i32()-p.y
+            if x<0 || y<0 || x>=2560 || y>=1664 {continue}
+            let k=(2560*y+x).to_u64()
+            if i==1 {ref[j]=pix[k]}
+            if pix[k]!=ref[j] {changed+=1}
+            if pix[k]==0x20321b {continue}
+            count+=1
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(512*row+col).to_u64()]==0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            if i!=14 {pix[k]=0x20321b}
+        }
+        if i==0 || i==12 {assert count==0 && tiles==0}
+        else if i>=8 && i<=11 {assert count>0} else {assert count>160}
+        if i==6 || i==7 || i==12 || i==13 {assert changed>20} else {assert changed==0}
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+}
