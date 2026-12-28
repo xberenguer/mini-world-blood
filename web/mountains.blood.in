@@ -1,11 +1,12 @@
 namespace projector
 
 // Travel level 6 is a single transaction after Summerlin. The worker
-// negotiates part 15 before rendering, then returns next() actions
-// 16..20 with one bounded chunk each. Action 15 drops the full staging
-// area. Acknowledgments 21 and 22 mean file accepted or batch rejected.
+// negotiates the lots size (25) and capability (15) before rendering.
+// Actions 16..20, then 24 carry bounded chunks in survey order. Action
+// 15 drops staging. Acknowledgments 21 and 22 accept a file or reject
+// the batch. Probe 23 checks that the worker reserved linear memory.
 // Only the worker sees HTTP EOF. It requests publication on a normal
-// frame after all five exact lengths, checksums and EOFs have passed.
+// frame after all six exact lengths, checksums and EOFs have passed.
 struct WebRidges {
     part:i32=16,crc:u32=0
     raw:Vec<u8>=Vec.filled(0,0u8)
@@ -15,7 +16,7 @@ struct WebRidges {
 fn web_ridge_size(part:i32)->u64 {
     match part {
         16=>RIDGE_CLIMATE,17=>RIDGE_ROAD_SIZE,18=>VALLEY_STREET_MAX,
-        19=>RIDGE_GRID,20=>BASIN_SIZE,_=>0
+        19=>RIDGE_GRID,20=>BASIN_SIZE,24=>VALLEY_LOTS_SIZE,_=>0
     }
 }
 
@@ -32,26 +33,28 @@ fn web_ridge_check(s:WebRidges)->bool {
         18=>valley_streets_valid(s.raw,s.atlas.roads),
         19=>s.crc==RIDGE_GRID_CRC,
         20=>basin_checked(s.raw,.Some(s.crc)),
+        24=>valley_lots_valid(s.raw),
         _=>false
     }
 }
 
 // The CRC of the large grids is accumulated over exactly the bytes
-// just copied. Roads and streets have small, self-framed native checks.
+// just copied. Roads, streets and lots have their own native checks.
 fn web_ridge_advance(mut s:WebRidges,start:u64)->WebRead {
     let end=s.raw.len()
     if end<=start || end>web_ridge_size(s.part) {return .Rejected}
-    if s.part!=17 && s.part!=18 {s.crc=std.hash.crc32c_from(s.crc,s.raw[start..end])}
+    if s.part==16 || s.part==19 || s.part==20 {s.crc=std.hash.crc32c_from(s.crc,s.raw[start..end])}
     if end<web_ridge_size(s.part) {return .More}
     if !web_ridge_check(s) {return .Rejected}
     if s.part==16 {s.atlas.climate=move s.raw}
     else if s.part==17 {s.atlas.roads=move s.raw}
     else if s.part==18 {s.atlas.streets=move s.raw}
     else if s.part==19 {s.atlas.base=move s.raw}
-    else {s.atlas.basin=move s.raw}
+    else if s.part==20 {s.atlas.basin=move s.raw}
+    else {s.atlas.lots=move s.raw}
     s.raw=Vec.filled(0,0u8)
     s.crc=0
-    s.part+=1
+    s.part=if s.part==20 {24} else {s.part+1}
     .Checked
 }
 
@@ -71,10 +74,10 @@ fn web_ridge_input(mut s:WebRidges,part:i32)->WebRead needs {Browser} {
 }
 
 fn web_ridge_publish(mut city:WindowCity,move s:WebRidges)->bool {
-    if s.part!=21 || s.raw.len()!=0 || !summerlin_ready(city.cache.south) ||
+    if s.part!=25 || s.raw.len()!=0 || !summerlin_ready(city.cache.south) ||
         s.atlas.climate.len()!=RIDGE_CLIMATE || s.atlas.roads.len()!=RIDGE_ROAD_SIZE ||
         s.atlas.streets.len()!=VALLEY_STREET_MAX || s.atlas.base.len()!=RIDGE_GRID ||
-        s.atlas.basin.len()!=BASIN_SIZE {return false}
+        s.atlas.basin.len()!=BASIN_SIZE || s.atlas.lots.len()!=VALLEY_LOTS_SIZE {return false}
     s.atlas.ink=Vec.filled(RIDGE_WORDS,0u32)
     s.atlas.grid=Vec.filled(CROP_SIZE,0u32)
     city.ridges=move s.atlas
@@ -83,9 +86,9 @@ fn web_ridge_publish(mut city:WindowCity,move s:WebRidges)->bool {
 }
 
 test "Web mountain budgets reject empty, oversized, extra and reversed chunks before allocation" {
-    assert web_ridge_size(15)==0 && web_ridge_size(21)==0
+    for reserved in [15i32,21,22,23,25] {assert web_ridge_size(reserved)==0}
     let total=0u64
-    for part in 16i32..=20 {
+    for part in [16i32,17,18,19,20,24] {
         let n=web_ridge_size(part)
         total+=n
         for count in [-1i32,0,1048577,2147483647] {assert !web_ridge_accept(part,0,count)}
@@ -93,7 +96,7 @@ test "Web mountain budgets reject empty, oversized, extra and reversed chunks be
         assert web_ridge_accept(part,n-1,1) && !web_ridge_accept(part,n-1,2)
         assert !web_ridge_accept(part,n,1) && !web_ridge_accept(part,0xffffffffffffffff,1)
     }
-    assert total==761826468 && total+4*(RIDGE_WORDS+CROP_SIZE)==775269800
+    assert total==770304584 && total+4*(RIDGE_WORDS+CROP_SIZE)==783747916
     let s=WebRidges{}
     s.raw=Vec.filled(32,0u8)
     assert web_ridge_advance(mut s,32)==.Rejected && web_ridge_advance(mut s,33)==.Rejected
@@ -119,6 +122,13 @@ test "Web mountain CRC covers every partial chunk and no rejected part can publi
     let retry=WebRidges{}
     assert retry.part==16 && retry.crc==0 && retry.raw.len()==0
     assert !web_ridge_publish(mut city,WebRidges{part:21})
+    let lots=WebRidges{part:24}
+    lots.raw.resize_u8(VALLEY_LOTS_SIZE-1,0)
+    assert web_ridge_advance(mut lots,VALLEY_LOTS_SIZE-2)==.More && !web_ridge_check(lots)
+    lots.raw.push(0)
+    assert web_ridge_advance(mut lots,VALLEY_LOTS_SIZE-1)==.Rejected && lots.atlas.lots.len()==0
+    assert !web_ridge_publish(mut city,move lots)
+    assert !web_ridge_publish(mut city,WebRidges{part:25})
     assert !city.pan.mountains && !ridge_ready(city.ridges)
 }
 

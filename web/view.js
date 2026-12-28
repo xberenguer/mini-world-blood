@@ -4,7 +4,8 @@ const city = byId('city'), status = byId('status'), clock = byId('clock');
 const place = byId('place'), help = byId('help'), art = byId('art');
 const loading = byId('loading'), error = byId('error');
 const dialog = byId('region'), stopRegion = byId('region-stop'), edgeButton = byId('region-edge');
-const region = document.documentElement.dataset.region === '20261228' && typeof dialog?.showModal === 'function';
+const regionVersion = '20261228b';
+const region = document.documentElement.dataset.region === regionVersion && typeof dialog?.showModal === 'function';
 const destinations = [
   [13, 'City tour', 3], [10, 'Central Strip', 1], [11, 'South Strip', 1],
   [14, 'The STRAT', 2], [22, 'Fontainebleau', 2], [15, 'Fremont Street', 2],
@@ -354,7 +355,8 @@ worker.onmessage = ({ data }) => {
 };
 worker.onerror = () => notice('The city worker stopped. Reload in a current browser to retry.', true);
 const canvas = city.transferControlToOffscreen?.();
-worker.postMessage({ type: 'start', canvas, edition, illustrated, region, hidden: document.hidden, view: entry }, canvas ? [canvas] : []);
+worker.postMessage({ type: 'start', canvas, edition, illustrated, region: region && regionVersion,
+  hidden: document.hidden, view: entry }, canvas ? [canvas] : []);
 
 function cancelPointer() {
   if (!pointer) return;
