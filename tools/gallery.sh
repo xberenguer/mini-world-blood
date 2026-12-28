@@ -32,9 +32,11 @@ blood build projector.main --release -o gallery
 gallery="$work/gallery"
 cd "$work/capture"
 if [[ $mode != check ]]; then
-    # The four registered survey layers from web/maps.sh. The two
-    # optional Pages assets are verified separately, never auto-detected.
-    for map in south north valley sun; do
+    # The archive also visits Spanish Trail, across the west join.
+    # Only site mode can opt into the separately verified Pages inputs.
+    layers=(south north valley sun)
+    if [[ $mode == render ]]; then layers+=(west); fi
+    for map in "${layers[@]}"; do
         gzip -dc "$maps/$map.bin.gz" > "$map.bin"
     done
     if command -v sha256sum >/dev/null; then check=(sha256sum -c -)
@@ -51,9 +53,11 @@ EDITION
     else
         capture=--take
     fi
-    if [[ $mode == site ]] && grep -Fq 'District outlines' "$maps/index.html"; then
-        grep -E '  (south|north|valley|sun)\.bin$' "$root/web/build/district.sha256" > district
-        [[ $(wc -l < district) == 4 ]]
+    if [[ -f "$maps/index.html" ]] && grep -Fq 'District outlines' "$maps/index.html"; then
+        for map in "${layers[@]}"; do
+            grep -F "  $map.bin" "$root/web/build/district.sha256"
+        done > district
+        [[ $(wc -l < district) == "${#layers[@]}" ]]
         "${check[@]}" < district
     else
         "${check[@]}" <<'SHA256'
@@ -62,6 +66,9 @@ b18a7acfe57b28807954fe38f70a2de6f34a3729fff81b392aefd9f1adb01d6d  north.bin
 8f9269c2b85595ce5b3673269b1b544e32c82b3d8b81f6383184ee4a4a2ef0dc  sun.bin
 11c81962f75b0a6567fe2aef5368c9c1729a587d3a8ad0835c5c7648316446ab  valley.bin
 SHA256
+        if [[ $mode == render ]]; then
+            echo '2e96ad9bf36049cd93e147bcbd1e7121bce12be4134514b00a877e5b144f9f60  west.bin' | "${check[@]}"
+        fi
     fi
 fi
 
@@ -110,6 +117,7 @@ plaza 1798790456600 -1540 -3212 168 87 92 39 75 80 12 20
 rink 1798428600000 -368 -1243 210 97 92 39 65 100 10 0
 rio 1798437930000 0 0 104 176 92 39 64 100 10 0
 south-strip 1798435882000 1000 600 18 8 479 201 1 100 10 0
+spanish-trail-year 1767297600000 -2880 3984 180 101 128 54 122 259200000 9 7
 strip 1798437724000 0 0 165 21 320 154 1 100 10 0
 summer 1782070200000 -368 -1243 154 76 204 86 1 100 10 0
 traffic 1798942500000 1740 1408 0 34 238 100 1 100 10 0

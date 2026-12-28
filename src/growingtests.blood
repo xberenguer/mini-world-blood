@@ -1,0 +1,125 @@
+namespace projector
+
+test "Growing cover interpolates Las Vegas dates across February, DST and the year boundary" {
+    let curve=[300i32,400,690,720,790,730,700,715,700,690,600,331]
+    for year in [2024i32,2025,2026,2028,2100] {
+        for m in 1i32..=12 {
+            let d=growing_date(VegasTime{year:year,month:m,day:15})
+            assert growing_value(d,curve)==curve[(m-1).to_u64()]
+            assert d.span>=28 && d.span<=31 && d.age==0
+            if m==2 {assert d.span==if year==2024 || year==2028 {29} else {28}}
+        }
+        let midnight=vegas_january(year).to_i64()*86400000+8*3600000
+        let before=vegas_date(midnight-1)
+        let after=vegas_date(midnight)
+        assert before.month==12 && before.day==31 && after.month==1 && after.day==1
+        assert growing_value(growing_date(before),curve)==315
+        assert growing_value(growing_date(after),curve)==314
+    }
+    let leap=growing_date(VegasTime{year:2024,month:2,day:29})
+    assert leap.age==14 && leap.span==29 && growing_value(leap,curve)==540
+    assert growing_value(growing_date(VegasTime{year:2024,month:3,day:1}),curve)==550
+    for hour in [0i32,1,2,3,12,23] {
+        let d=growing_date(VegasTime{year:2026,month:3,day:8,hour:hour})
+        assert d.age==21 && d.span==28
+    }
+}
+
+test "Growing cover keeps the winter fairway, green, native scrub and overseeded courses distinct" {
+    let jan=VegasTime{year:2026,month:1,day:15}
+    let july=VegasTime{year:2026,month:7,day:15}
+    let winter=growing_date(jan)
+    let summer=growing_date(july)
+    let cold=growing_ink(GROW_SPANISH,winter)
+    let warm=growing_ink(GROW_SPANISH,summer)
+    assert cold.r>=32 && cold.g<0 && warm.g>8 && warm.r<0
+    assert growing_ink(GROW_PIN,winter).r<cold.r/3
+    assert growing_ink(GROW_GREEN,winter).g>= -8
+    assert growing_ink(GROW_CROWN,winter).r<20
+    assert growing_ink(GROW_ROUGH,winter).r<cold.r
+    assert growing_ink(GROW_SCRUB,winter).g>=0
+    let sep=growing_date(VegasTime{year:2026,month:9,day:15})
+    assert growing_ink(GROW_FAIR,sep).g<growing_ink(GROW_FAIR,winter).g
+    assert growing_ink(GROW_SPANISH,sep).g>growing_ink(GROW_SPANISH,winter).g
+    let c=day_grade(0x799143)
+    let a=growing_lawn(c,jan)
+    let b=growing_lawn(c,july)
+    assert (a>>16)>((a>>8)&255) && (b>>16)<((b>>8)&255)
+    for i in 0u32..=GROW_COLLAR {
+        assert growing_sky(growing_ink(i,winter),sky_bands(0))==GrowingInk{}
+        assert growing_sky(growing_ink(i,winter),sky_bands(65536))==growing_ink(i,winter)
+    }
+}
+
+test "Growing cover follows only complete surveyed materials and retains the Spanish Trail boundary" {
+    let table=plant_materials()
+    for sample in [(GROW_LAWN,0x799143u32),(GROW_ROUGH,0x758348),(GROW_FAIR,0x648c44),
+            (GROW_GREEN,0x8ead58),(GROW_SCRUB,0x82764f),(GROW_PARK,0x757543),
+            (GROW_CROWN,0x70853c),(GROW_SPANISH,0x6b7754),(GROW_PIN,0x657a57),
+            (GROW_COLLAR,0x777848)] {
+        for variation in -4i32..=4 {
+            let c=day_grade(tint(sample.1,variation))
+            assert plant_material(table,c,NORTH_LEFT-1,2400)==sample.0
+            assert plant_material(table,c,NORTH_LEFT,2400)==sample.0
+            if sample.0>=GROW_SPANISH {assert plant_material(table,c,0,0)==0}
+        }
+    }
+    // Public map court, unknown pitch, ball field, dry buffer, bunker,
+    // roof, parking, pool blue and background sand are not planted marks.
+    for c in [0x537f88u32,0x669255,0x73934d,0x9c8a6f,0xd0c3a6,0xf2f0ea,0x9f8e83,0x408f98,0xe6c1a3] {
+        assert plant_material(table,day_grade(c), -825,2400)==0
+    }
+}
+
+priv fn growing_fixture(y:i32,x:i32,kind:u32)->Vec<u32> {
+    let rows=Vec.filled(GROW_ROWS,GROW_ROWS.to_u32())
+    for i in (y-NORTH_TOP+1).to_u64()..GROW_ROWS {rows[i]+=1}
+    rows.push(((x-WEST_LEFT).to_u32()<<8)|kind)
+    rows
+}
+
+test "Growing cover joins two sheets once, reuses daylight and returns to the same ink on rewind" {
+    let y=2400i32
+    let p=GrowingMap{south:.Some(Vec.filled(GROW_ROWS,GROW_ROWS.to_u32())),
+        valley:.Some(growing_fixture(y,NORTH_LEFT,GROW_SPANISH)),
+        west:.Some(growing_fixture(y,NORTH_LEFT-1,GROW_SPANISH))}
+    let c=day_grade(0x6b7754)
+    let jan=VegasTime{year:2026,month:1,day:15}
+    let summer=VegasTime{year:2026,month:7,day:15}
+    assert growing_update(mut p,jan,65536)
+    let dry=[c;4]
+    growing_row(mut dry,NORTH_LEFT-2,y,p)
+    assert dry[0]==c && dry[1]==dry[2] && dry[1]!=c && dry[3]==c
+    assert !growing_update(mut p,jan,65536)
+    let strip=[c;1]
+    growing_row(mut strip,NORTH_LEFT,y,p)
+    assert strip[0]==dry[2]
+    assert growing_update(mut p,summer,65536)
+    let green=[c;4]
+    growing_row(mut green,NORTH_LEFT-2,y,p)
+    assert green[1]==green[2] && green[2]!=dry[2]
+    assert growing_update(mut p,jan,0)
+    let night=[0x18222bu32;4]
+    growing_row(mut night,NORTH_LEFT-2,y,p)
+    assert night[1]==0x18222b && night[2]==0x18222b
+    assert growing_update(mut p,jan,65536)
+    let back=[c;4]
+    growing_row(mut back,NORTH_LEFT-2,y,p)
+    for j in 0u64..4 {assert back[j]==dry[j]}
+}
+
+test "Growing cover rejects a missing solar registration and stops at both sides of a partial row" {
+    let map=no_extension()
+    growing_register(mut map,1)
+    assert map.solar.plants.south is .None
+    let ink=[GrowingInk{};11]
+    ink[1]=GrowingInk{r:4,g: -1,b:3}
+    let y= -120i32
+    let row=growing_fixture(y,146,GROW_LAWN)
+    let a=[0x808080u32;7]
+    growing_span(mut a,139,y,row,ink)
+    growing_span(mut a,147,y,row,ink)
+    for color in a {assert color==0x808080}
+    growing_span(mut a,140,y,row,ink)
+    assert a[5]==0x808080 && a[6]==0x847f83
+}
