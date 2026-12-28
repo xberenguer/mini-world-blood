@@ -32,6 +32,14 @@ Debian ARM64 passed 144 focused guards and all 9,748,480 cells in the 80-frame c
 
 Next, confirm course visibility when the browser attaches the West layer after the Valley. Compare the nearby public parks against their own surveys before extending this treatment.
 
+### Echo Trail and Paul Meyer parks
+
+[Spring Valley parks](docs/SPRINGPARKS.md) now use measured ground colors, mapped paths, seasonal water play, date-specific events and simulated visitors. Echo Trail retains its open land. At Paul Meyer, play and evening lights stay on the registered baseball field. The raised community center roof shades the lower section as the sun moves.
+
+On macOS, all 125 focused guards passed. All 312 held and moving frames matched cold redraws, including 24 without West. The 80-frame ASCII check passed and the six district files retained their checksums.
+
+Next, confirm that the browser's incremental West attachment and the Linux renderer produce the same field, roof and activity at the documented times.
+
 ### Memory during map loads
 
 [Incremental northern decoding](docs/BROWSER.md) brought the Wasm allocation at the first northern frame from 269.81 to 207.19 MiB and after opening the west from 432.50 to 382.88 MiB. All 156 paired frames matched, including failed transfers and retries, the previous northern layer and missing sunlight data. The mixed-version check covered another 33 frames in each worker and program combination. Four paired browser launches had overlapping startup times.
