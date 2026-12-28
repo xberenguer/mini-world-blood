@@ -236,7 +236,7 @@ The [shared catalog](jettypes.md) covers 487 ICAO designators. The table below l
 | Plan view | Designators checked |
 | --- | --- |
 | Swept wing, underwing engines | BCS1, BCS3, E170, E75S, E75L, E190, E195, E290, E295, B752, B753, B762, B763, B764, A332, A333, A339, A359, A35K |
-| Regional jet, aft engines | E135, E145, CRJ1, CRJ2, CRJ7, CRJ9 |
+| [Regional jet, aft engines](REGIONALJETS.md) | E135, E145, CRJ1, CRJ2, CRJ7, CRJ9 |
 | Regional turboprop | AT43, AT44, AT45, AT46, AT72, AT73, AT75, AT76, DH8A, DH8B, DH8C, DH8D |
 | Small business jet | BE40, C56X, C680, C700, H25B, E55P, CL30, CL35 |
 | Long, swept business jet | C750, GLEX, GL5T, GL7T, GLF4, GLF5, GLF6, GA5C, GA6C |
