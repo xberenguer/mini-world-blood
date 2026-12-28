@@ -1,0 +1,122 @@
+namespace projector
+
+test "El Camino survey bounds include the three gates and exclude public roads" {
+    for pin in [MapPin{x:58.23,y:86.41},MapPin{x: -61.68,y:84.82},MapPin{x: -93.74,y:35.59}] {
+        assert john_boundary(pin.x,pin.y)
+        assert john_floor(pin.x,pin.y,0).part==.Lot
+    }
+    assert !john_boundary(-105.6,35.5) && !john_boundary(58.1,98.1)
+    assert !john_boundary(0.0,-96.0) && !john_boundary(102.0,-57.0)
+    let .None=john_model(john_stamp([])) else {assert false;return}
+    let .None=john_model(JOHN_STAMP^1) else {assert false;return}
+    assert john_visible(valley_pan(-1052,3036)) && !john_visible(valley_pan(0,0))
+    assert !john_visible(valley_pan(4200,3036))
+}
+
+test "El Camino separates cupola, nave, tower, courtyard, hall and fairground in metres" {
+    let top=john_floor(-25.5,46.3,0)
+    assert top.part==.Dome && top.rise==11
+    assert john_floor(-30.8,46.3,0).part==.Drum
+    assert john_floor(-44.0,46.3,0).rise==7
+    assert john_floor(-44.0,56.0,0).rise==4
+    assert john_floor(-9.0,40.0,0).part==.Bell && john_floor(-9.0,40.0,0).rise==8
+    assert john_floor(-11.0,47.0,0).part==.Apse
+    assert john_floor(-25.0,14.5,0).part==.Water && john_floor(-72.0,46.0,0).part==.Water
+    assert john_floor(-31.0,-27.0,0).part==.Hall && john_floor(-31.0,-27.0,0).rise==5
+    assert john_floor(43.0,-31.0,0).part==.Lawn && john_floor(-80.0,-27.0,0).part==.Lot
+    assert john_floor(77.0,6.0,0).part==.Stone
+    let peak=john_pin(-25.5,46.3,22.5)
+    assert std.f64.abs(peak.x-190.5)<0.5 && std.f64.abs(peak.y-3849.0)<0.5
+}
+
+test "El Camino draw leaves the dome in sunlight and moves tree shadows through the grounds" {
+    let .Some(s)=john_model(JOHN_STAMP) else {assert false;return}
+    assert john_screen(s,190,3850)==.Dome
+    let early=site_shade(s.relief,s.spans,JOHN_W,JOHN_H,vegas_date(1782054000000),Conditions{},65536)
+    let late=site_shade(s.relief,s.spans,JOHN_W,JOHN_H,vegas_date(1782082800000),Conditions{},65536)
+    let cloud=site_shade(s.relief,s.spans,JOHN_W,JOHN_H,vegas_date(1782054000000),Conditions{clouds:8},65536)
+    assert site_shade(s.relief,s.spans,JOHN_W,JOHN_H,vegas_date(1798437600000),Conditions{},65536).len()==0
+    let changed=0i32
+    let dim=0i32
+    for k in 0u64..early.len() {
+        assert cloud[k]<=early[k]
+        if s.mask[k]==.Open {assert early[k]==0 && late[k]==0}
+        if cloud[k]<early[k] {dim+=1}
+        if early[k]!=late[k] {changed+=1}
+    }
+    assert dim>200 && changed>300
+    let cap=((3850-JOHN_Y)*JOHN_W+190-JOHN_X).to_u64()
+    assert early[cap]==0 && late[cap]==0 && s.relief[cap+11*JOHN_W.to_u64()]==139
+    let windows=0i32
+    for e in s.edges {
+        if e.part==.Glass || e.part==.Door {
+            windows+=1
+            assert john_edge(e,[],sky_bands(0),256)!=john_edge(e,[],sky_bands(0),0)
+            assert john_edge(e,[],sky_bands(65536),256)==john_edge(e,[],sky_bands(65536),0)
+        } else {
+            assert john_edge(e,[],sky_bands(0),256)==john_edge(e,[],sky_bands(0),0)
+        }
+    }
+    assert windows>5
+}
+
+test "El Camino marks every changed detail before the final printable cell pass" {
+    let .Some(site)=john_model(JOHN_STAMP) else {assert false;return}
+    let color=0x272736u32
+    let out=Vec.filled(2560*1664,color)
+    let keys=Vec.filled(patch_cells(),1u64)
+    clear_damage(mut keys)
+    let tiles=0u64
+    let now=1798164000000i64
+    let clock=DistrictClock{now:now,phase:now}
+    let p=valley_pan(-1051,3037)
+    john_foreground(mut out,mut keys,mut tiles,site,p,clock,vegas_date(now),0,MotionJoin{},[])
+    assert tiles!=0
+    let changed=0i32
+    for i in 0u64..out.len() {
+        if out[i]==color {continue}
+        let x=i%2560
+        let y=i/2560
+        assert keys[(y+1)/7*512+x/5]==0
+        assert john_screen(site,x.to_i32()+p.x,y.to_i32()+p.y)!=.Open
+        changed+=1
+    }
+    assert changed>800
+    ascii_finish(mut out,keys)
+    assert ascii_frame(out)
+}
+
+priv fn john_demand(ms:i64)->i32 {
+    let t=vegas_date(ms)
+    john_load(greek_activity(ms,t),t)
+}
+
+test "El Camino aisles fill before liturgy and keep the gates clear during festivals" {
+    let .Some(site)=john_model(JOHN_STAMP) else {assert false;return}
+    let main=1798394400000i64
+    let quiet=john_demand(1798437600000)
+    let staff=john_demand(1798488000000)
+    let early=john_demand(main-75*60000)
+    let full=john_demand(main)
+    let festival=john_demand(1790449200000+3600000)
+    assert quiet<staff && staff<early && early<festival && festival<full
+    assert full<=241 && john_demand(main+135*60000)==staff && john_demand(main)==full
+    let near=0i32
+    let peak=0i32
+    let east=0i32
+    let west=0i32
+    let origin=john_origin()
+    for b in site.bays {
+        assert b.x>=JOHN_X && b.x<JOHN_X+JOHN_W && b.y>=JOHN_Y && b.y<JOHN_Y+JOHN_H
+        let pin=site_base(origin,b.x,b.y)
+        assert pin.y<73.0 || pin.y>80.0
+        assert pin.x<4.0 || pin.y>0.0
+        assert pin.y<74.0 || (std.f64.abs(pin.x-58.2)>2.8 && std.f64.abs(pin.x+61.7)>2.8)
+        assert john_fill(b,quiet)<=john_fill(b,staff) && john_fill(b,staff)<=john_fill(b,full)
+        if john_screen(site,b.x,b.y)!=.Lot {continue}
+        if john_fill(b,quiet)>128 {near+=1}
+        if john_fill(b,full)>128 {peak+=1}
+        if b.side>0 {east+=1} else {west+=1}
+    }
+    assert near<5 && peak>70 && east>60 && west>7
+}

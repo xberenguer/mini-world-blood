@@ -22,7 +22,7 @@ The [browser view](docs/BROWSER.md) runs the same Blood scene at Las Vegas time.
 |:---:|:---:|
 | <a href="docs/gallery/rio.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/rio.webp"><img src="docs/gallery/rio.gif" alt="Violet and blue light travels up the two curved Rio towers" width="100%"></picture></a> | <a href="docs/gallery/high-roller.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/high-roller.webp"><img src="docs/gallery/high-roller.gif" alt="Colored cabin lights rotate around the High Roller observation wheel" width="100%"></picture></a> |
 
-The fountain banks sweep across the lake in groups. [Sphere playback](docs/SPHERE.md) uses reviewed motion recordings at their source frame rates. The preview runs a simulated show when a local recording is unavailable. See the [Paris tower, hotel and Strip lighting notes](docs/STRIP-LIGHTS.md). The clips here cut between different times and seasons. The two Rio towers share a lighting sequence, while the High Roller follows its own opening hours.
+The fountain banks sweep across the lake in groups. [Sphere playback](docs/SPHERE.md) uses reviewed motion recordings at their source frame rates. The public gallery leaves its glass unlit. See the [Paris tower, hotel and Strip lighting notes](docs/STRIP-LIGHTS.md). The clips here cut between different times and seasons. The two Rio towers share a lighting sequence, while the High Roller follows its own opening hours.
 
 ## New Year’s Eve
 
@@ -113,7 +113,7 @@ With the north map, choose **LV → North Strip & The STRAT**, **Downtown & Frem
 
 ### Linux
 
-Run `./projector --city` offline or `./projector --city-weather` for [optional live data](DATA.md). The wallpaper needs Wayland layer shell and defaults to `eDP-1` at 2560 × 1664. Set `MINI_WORLD_OUTPUT` to another connector name if needed. Within 200 pixels of an exposed edge, tap to move one step, hold to keep moving or drag to position the view. Corners move diagonally when the map extends in both directions.
+Run `./projector --city` offline or `./projector --city-weather` for [optional live data](DATA.md). The wallpaper needs Wayland layer shell and defaults to `eDP-1` at 2560 × 1664. Set `MINI_WORLD_OUTPUT` to another connector name if needed. Within 200 pixels of an exposed edge, tap to move one step, hold to keep moving or drag to position the view. Every half-edge moves diagonally toward its nearest corner. See [the four click areas](docs/CAMERA.md#moving-around).
 
 Once the clock is ready, it accepts `SIGUSR1` for one minute earlier, `SIGUSR2` for one minute later and `SIGWINCH` for live time. No global shortcuts are installed.
 
@@ -127,6 +127,7 @@ Both platforms run at real speed. A held key accelerates through the previous 24
 
 Run `python3 tools/vegas_check.py` with Blood on your path to test the shared renderer offline. It exercises 56 moving frames and two fixed scenes without a display or artwork.
 
+- Run [`tools/gallery.sh check`](DEVELOPMENT.md#ascii-gallery) to verify every still and every frame of the GitHub animations against the same printable font.
 - Run `./projector --ascii-check` with the registered city and prepared valley, including the airport people mover, to verify each character in the finished frames.
 - On either system, run `./projector --show-proof` and `./projector --nye-proof` separately. Each overwrites `proof.ppm`. Compare it before the next run. For a direct comparison, use identical `strip.png` and `margins.png` on both systems and omit `deuce.json`. Native JPEG decoding and resampling can produce different input pixels.
 - On macOS, run `./projector --window-check` twice to exercise startup, animation, three resizes and clean exit. Each run requires 96 updates, changing frame pixels and at least four distinct backing sizes.

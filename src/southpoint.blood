@@ -53,6 +53,27 @@ priv fn point_facade(mut pix:[u32],mut keys:[u64],mut tiles:u64,
     }
 }
 
+// Both scheduled services own their curb at the selected instant.
+// Draw the shared lane and crossing once while either service is in
+// view. Keep ambient motion on its own clock away from these calls.
+@derive(Copy)
+struct PointCurb {
+    phase:i64,old:i32,shuttle:i64,call:TerminalCall
+}
+priv fn point_curb(now:i64,phase:i64,join:MotionJoin,registered:bool)->PointCurb {
+    let due=point_shuttle_due(now)
+    let call=if registered {rtc117_call(now)} else {TerminalCall{}}
+    // Same rider / coach bounds as rtc117_activity. The hotel window
+    // also reserves the tail of the second suppressed valet slot.
+    if due!=0 || (call.due!=0 && now>=call.due-119000 && now<call.due+53000) {
+        return PointCurb{phase:now,old:0,shuttle:due,call:call}
+    }
+    let old=if join.outgoing==phase || join.weight>256 {0i32} else {join.weight.to_i32()}
+    // Keep the full live yield horizon for walkers. Never hand an
+    // unrelated phase a service due on a different part of the dial.
+    PointCurb{phase:phase,old:old,shuttle:0,call:if phase==now {call} else {TerminalCall{}}}
+}
+
 fn point_foreground(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:PointSite,
         p:Pan,clock:DistrictClock,t:VegasTime,level:i32,join:MotionJoin,shade:[u8]) {
     if !point_visible(p) || pix.len()!=2560*1664 || keys.len()<512*238 {return}
@@ -61,10 +82,59 @@ fn point_foreground(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:PointSite,
     let weather=if clock.sky.interpolated {clock.sky} else {settled(clock.sky)}
     let flow=point_flow(t,weather)
     point_parking_rows(mut pix,mut keys,mut tiles,site,p,t,flow,sky,clock.now)
-    let due=point_shuttle_due(clock.now)
-    let old=if join.outgoing==clock.phase || join.weight>256 {0i32} else {join.weight.to_i32()}
-    if old>0 {point_activity(mut pix,mut keys,mut tiles,site,p,join.outgoing,flow,sky,old,due)}
-    if old<256 {point_activity(mut pix,mut keys,mut tiles,site,p,clock.phase,flow,sky,256-old,due)}
+    let curb=point_curb(clock.now,clock.phase,join,site.rtc117)
+    if curb.old>0 {
+        point_activity(mut pix,mut keys,mut tiles,site,p,join.outgoing,flow,sky,curb.old,0,TerminalCall{})
+    }
+    if curb.old<256 {
+        point_activity(mut pix,mut keys,mut tiles,site,p,curb.phase,flow,sky,256-curb.old,curb.shuttle,curb.call)
+    }
     point_display(mut pix,mut keys,mut tiles,site,p,clock,t,level)
     point_flag(mut pix,mut keys,mut tiles,site,p,clock,level,join)
+}
+
+test "South Point selected Monday service survives a reverse hold and excludes the stale return" {
+    let due=1798473600000i64
+    let dial=CityDial{origin: -60000,direction: -1,running:true,start:1000,pulse:1500}
+    dial_tick(mut dial,1500)
+    let real=due+649750
+    let now=selected_time(real,dial)
+    let phase=motion_time(real,dial,1500)
+    assert now==due+16000 && phase==now+570475
+    assert rtc117_call(phase).due==0 && point_shuttle_due(phase)==0
+    let held=point_curb(now,phase,MotionJoin{},true)
+    assert held.phase==now && held.old==0 && held.shuttle==due && held.call.due==due
+    assert point_shuttle_station(16000)>0.0
+    for weight in [256u32,128,0] {
+        let join=MotionJoin{outgoing:phase,weight:weight}
+        let show=point_curb(now,now,join,true)
+        assert show.old==0 && show.phase==now && show.call.due==due && show.shuttle==due
+        let quiet=point_curb(phase,phase,MotionJoin{outgoing:now,weight:weight},true)
+        assert quiet.call.due==0 && quiet.shuttle==0 && quiet.old==weight.to_i32()
+    }
+    let quiet=point_curb(due-570475,due,MotionJoin{},true)
+    assert quiet.call.due==0 && quiet.shuttle==0 && quiet.phase==due
+    assert point_curb(due,phase,MotionJoin{},false).call.due==0
+}
+
+test "South Point holidays keep separate hotel and RTC calls and preserve the live approach" {
+    // Dec 31 Saturday service and Jan 1 Sunday service. The shuttle
+    // still departs at 08:00 PST. RTC follows at 08:14 or 08:17.
+    for base in [1798732800000i64,1798819200000] {
+        let due=base+(if base==1798732800000 {14i64} else {17})*60000
+        let hotel=point_curb(base,due,MotionJoin{},true)
+        assert hotel.call.due==0 && hotel.shuttle==base && hotel.phase==base
+        for delta in [-119000i64,-28100,0,52999] {
+            let coach=point_curb(due+delta,base,MotionJoin{},true)
+            assert coach.call.due==due && coach.shuttle==0 && coach.phase==due+delta
+        }
+        for delta in [-119001i64,53000] {
+            let curb=point_curb(due+delta,base,MotionJoin{},true)
+            assert curb.phase==base && curb.call.due==0
+        }
+        for delta in [-180000i64,-119001,-119000,-1000,0,53000,180000] {
+            let live=point_curb(due+delta,due+delta,MotionJoin{},true)
+            assert live.phase==due+delta && live.old==0 && live.call.due==due
+        }
+    }
 }

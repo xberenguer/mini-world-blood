@@ -30,6 +30,51 @@ function transferWest(chunk) {
   }
 }
 
+let weatherGeneration = 0, weatherOptIn = 0, weatherDelivery = 0, weatherFetch;
+
+// Blood supplies the byte cap and poll schedule. This fixed station GET
+// sends no credentials, page URL, coordinates or local input.
+async function readWeather(limit) {
+  if (!weatherOptIn || weatherFetch || hidden) return;
+  const job = weatherFetch = new AbortController();
+  const timeout = setTimeout(() => job.abort(), 12000);
+  try {
+    const response = await fetch('https://api.weather.gov/stations/KLAS/observations/latest', {
+      signal: job.signal, mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer',
+      redirect: 'error', headers: { Accept: 'application/geo+json' }
+    });
+    if (response.status !== 200 || !response.body) throw new Error();
+    const reader = response.body.getReader();
+    const bytes = new Uint8Array(limit);
+    let used = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.length > limit - used) throw new Error();
+      bytes.set(value, used);
+      used += value.length;
+    }
+    if (!used || job.signal.aborted) throw new Error();
+    if (weatherFetch === job) {
+      maps.set(10, bytes.subarray(0, used));
+      weatherDelivery = used;
+    }
+  } catch {
+    job.abort();
+    if (weatherFetch === job) weatherDelivery = -1;
+  } finally {
+    clearTimeout(timeout);
+    if (weatherFetch === job) weatherFetch = undefined;
+  }
+}
+
+function cancelWeather() {
+  if (!weatherFetch) return;
+  weatherFetch.abort();
+  weatherFetch = undefined;
+  weatherDelivery = -2;
+}
+
 async function readLayer(index, signal) {
   const [name, size, part] = layers[index];
   const response = await fetch('./' + name + '.bin.gz', { signal });
@@ -141,16 +186,24 @@ const env = {
       words[264] = maps.get(7)?.length ?? 0;
       words[265] = maps.get(8)?.length ?? 0;
     }
+    if (length >= 268) {
+      words[266] = weatherOptIn;
+      words[267] = weatherDelivery;
+      weatherDelivery = 0;
+    }
     incoming = 0;
     artworkChanged = false;
     for (let i = 0; i < words[3]; i++) words.set(events.shift(), 8 + 4 * i);
     return 1;
   },
-  vegas_web_present(pointer, length, now, x, y, shift, place, layer, art, leds, trips, walls = 0) {
+  vegas_web_present(pointer, length, now, x, y, shift, place, layer, art, leds, trips, walls = 0, request, observed) {
     if (length !== 2560 * 1664) throw new Error('Unexpected frame size.');
     // A WebAssembly allocation can replace its memory buffer between frames.
     const view = new Uint8ClampedArray(wasm.memory.buffer, pointer, length * 4);
     const frame = { type: 'frame', now: Number(now), shift: Number(shift), x, y, place, layer, art, leds, trips, walls, imageSource };
+    if (request < 0) cancelWeather();
+    if (request > 0) readWeather(request);
+    if (observed !== undefined) frame.observed = Number(observed);
     if (screen) {
       screen.putImageData(new ImageData(view, 2560, 1664), 0, 0);
       postMessage(frame);
@@ -169,6 +222,7 @@ function suspend() {
 }
 
 function stop(error) {
+  cancelWeather();
   running = false;
   failed = true;
   clearTimeout(timer);
@@ -286,8 +340,15 @@ self.onmessage = ({ data }) => {
       break;
     case 'visibility':
       hidden = data.hidden;
+      if (hidden) cancelWeather();
       clearTimeout(timer);
       if (running && !hidden) draw();
+      break;
+    case 'weather':
+      cancelWeather();
+      maps.delete(10);
+      weatherDelivery = 0;
+      weatherOptIn = data.enabled === true ? ++weatherGeneration : 0;
       break;
     case 'input':
       // A drag provides its full displacement, so only its latest sample is needed.

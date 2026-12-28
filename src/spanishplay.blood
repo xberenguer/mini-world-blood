@@ -1,0 +1,58 @@
+namespace projector
+
+@derive(Copy,Eq)
+struct SpanishPlay {
+    power:i32=0,demand:i32=0,staging:i32=0,scramble:bool=false
+    valley:bool=false,west:bool=false
+}
+
+// The calendar and weather set occupancy. A held dial's slower phase
+// clock controls short movements independently. All times are Pacific.
+priv fn spanish_play(t:VegasTime,sky:Conditions,level:i32)->SpanishPlay {
+    let now=(t.hour*60+t.minute)*60+t.second
+    let start=std.num.max(360,t.dawn+12)*60
+    let stop=(t.sunset-8)*60
+    if now<=start || now>=stop || t.sun_up<=0 || level<=0 {return SpanishPlay{}}
+    let w=if sky.interpolated {sky} else {settled(sky)}
+    if w.storm_light>0 || w.wet>=192 {return SpanishPlay{}}
+    let wind=std.num.max(std.i32.abs(std.num.clamp(w.east,-4096,4096)),
+        std.i32.abs(std.num.clamp(w.south,-4096,4096)))
+    let calm=256-lamp_fade(wind-750,570)
+    let dry=256-lamp_fade(w.wet,192)
+    let fade=lamp_fade(std.num.min(now-start,stop-now),540)
+    let light=(std.num.min(level,65536)+128)/256
+    let power=calm*dry/256*fade/256*light/256
+    if power==0 {return SpanishPlay{}}
+
+    let demand=if t.weekday==0 || t.weekday==6 {236i32} else {169}
+    if t.season==2 {
+        let hot=lamp_fade(std.num.min(now-37800,63000-now),3600)
+        demand=demand*(256-hot*3/4)/256
+    }
+    // The organizer lists check-in at 06:45 and a shotgun start at
+    // 08:30 on April 3 only. Staging, occupancy and duration are modeled.
+    let event=t.year==2026 && t.month==4 && t.day==3
+    let staging=if event {lamp_fade(std.num.min(now-24300,30600-now),900)} else {0i32}
+    let scramble=event && now>=30600 && now<45000
+    if scramble {demand=256}
+    SpanishPlay{power:power,demand:demand,staging:staging,scramble:scramble}
+}
+
+@derive(Copy,Eq)
+struct SpanishVisit {power:i32=0,age:i32=0,people:i32=0}
+
+// Stagger arrivals on a nominal 14 minute cadence. Each group uses
+// one short part of the routing. Leave space for an empty slot.
+priv fn spanish_visit(play:SpanishPlay,phase:i64,id:i32,span:i32)->SpanishVisit {
+    let period=840000i64
+    let offset=(id%6)*140000+grain(id,2718)%53000
+    let shifted=(phase%period).to_i32()+offset
+    let age=(shifted+840000)%840000
+    if age>=span || play.power<=0 {return SpanishVisit{}}
+    let index=((phase/period+(shifted-age).to_i64()/period)%65536).to_i32()
+    let seed=grain(index,id+313)
+    if seed%256>=play.demand {return SpanishVisit{}}
+    let people=if play.scramble {4i32} else {2+(seed/256)%3}
+    let edge=lamp_fade(std.num.min(age,span-age),8000)
+    SpanishVisit{power:play.power*edge/256,age:age,people:people}
+}

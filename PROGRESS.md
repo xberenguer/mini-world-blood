@@ -1,16 +1,36 @@
 # Las Vegas development log
 
+## 28 December 2026
+
+### El Camino and Spanish Trail
+
+Two new manual destinations are available in the [Mac and browser menus](docs/ELCAMINO.md). The church needs the valley map. Spanish Trail requests the western sheet. Neither change starts a tour. The parish parking, illumination and [Hacienda and Russell traffic](docs/HACIENDATRAFFIC.md) share the selected clock.
+
+At `017d6af`, 112 focused Mac guards and 106 Linux ARM64 guards passed. Both platforms matched 20 complete frames and checked 80 ASCII frames each. Two Mac window runs tested four backing sizes and 96 updates each. Chrome kept both destinations through time controls and a phone-sized resize.
+
+Check the neighborhood additions against the illustrated edition and the older survey. Continue the service paths and seasonal festival activity on the measured grounds.
+
 ## 27 December 2026
+
+### North Las Vegas circuits and Meadows Lane
+
+The western survey now shows [two Cessna types](docs/VGTTRAINING.md) practising daylight touch-and-goes on 12L/30R when using the simulated clock. The live feed stays separate. [Route 207](docs/WESTBUS.md) coaches use five published stop times on Meadows Lane. The dwell, signals and exact movements are simulated. The checked calendar ends on August 21, 2027.
+
+After integrating the updated event calendar and parking rows, macOS and Linux ARM64 passed 151 selected release tests each. All 18 fixed frames matched across those systems, including both touchdown directions, boarding, a signal wait and a quiet street. Relative to the prior renderer, the quiet street and after-hours runway were unchanged.
+
+Next, check clock transitions and the full browser presentation with the same inputs. Verify any additional ground reports against field pavement and avoid placing moving aircraft on the adjacent roads.
+
+### Printable gallery
+
+Rebuilt the [20 stills](docs/GALLERY.md) and nine animated examples from the public survey. The rink, skaters, lights and credit go through the same 5 × 7 font as the city. [The gallery check](DEVELOPMENT.md#ascii-gallery) passed all 650 decoded frames and 3,328,342 cells. It rejected the previous rink and a third colour introduced into the final cell of a test animation.
+
+For future scenes, check a full frame in motion and at rest. Regenerate any affected gallery views and inspect them at native size before publishing.
 
 ### Illustrated browser scene
 
 Built [the illustrated edition](docs/BROWSER.md#illustrated-edition) in a clean Linux ARM64 directory. Both registered image planes agree with the reference desktop across all 8,519,680 bytes. The published RTC archive yields the same 785 trip patterns. A fresh browser loaded both without file selection. Phone and desktop checks covered the survey link, airport jump, manual override, time step, reset, reload, independent missing files, modified data, truncation and a stalled transfer. The source JPEG and personal files stay out of the release.
 
-[Published revision `3fa3e90`](https://github.com/xberenguer/mini-world-blood/actions/runs/52230279169) matched the corresponding desktop rendering in all 124 fixed frames across 528,220,160 pixels. Chromium used the hosted Wasm, five layers, City 1 and scheduled buses. Each side used the same simulated clock and inputs with current observations disabled. The default site and desktop preview both use the identified simulated Sphere sequence when no local recording is loaded.
-
-Fresh desktop and phone-sized browser sessions passed startup, the independent survey link, manual movement, airport jump, a one-minute change, return to live time, Home and reload. Blocking either resource, changing bytes or lengths, breaking a gzip stream and stalling both resources preserved the expected fallback on the published site.
-
-Next, keep current observations separate from previews and verify the western extension on both hosts before the next release.
+[The deployed preview](https://github.com/xberenguer/mini-world-blood/actions/runs/52230279169) at `3fa3e90` matched 124 fixed desktop frames across 528,220,160 pixels at the same simulated clock, with observations off. Chrome passed fresh desktop and phone-sized visits. Selecting the survey and blocking, changing, damaging or delaying either optional download preserved the expected scene. The matching preview uses a labelled simulated Sphere fallback in the absence of a local recording.
 
 ### Browser and desktop comparison
 
@@ -28,19 +48,29 @@ Chrome passed manual map limits, clock controls, reload, seven solar failures an
 
 Next, reduce the last frame cost of checking a completed western download, then retest a canceled jump and network interruptions.
 
+### Optional airport weather in the browser
+
+[Use airport weather](docs/NWS.md) is off on a fresh visit. Blood validates a single public NWS reading and uses it for live exposure, cloud cover, wind and precipitation. The switch sends no device location. Moving the clock restores simulated weather.
+
+The Linux Wasm build, 50 focused native release guards and 14 intercepted Chromium cases passed. A separate check used an actual KLAS response, entered a preview and returned to the current clock with one GET. Browser tests covered a phone-sized screen, the byte limit, interrupted and expired requests, late replies, clock changes, timeouts and reloads. Changing the weather back restored all 4,259,840 pixels at a fixed clock.
+
+Next, recheck the opt-in and the response timestamp on the published illustrated build. Keep the desktop and web observation sources explicit when comparing live frames.
+
+### Spanish Trail Country Club
+
+[Spanish Trail](docs/SPANISHTRAIL.md) now spans the West and Valley surveys. Public course geometry, measured surface colours and clubhouse heights guide the scene. Daylight, wind and rain affect simulated groups and carts. A date-specific event uses the organizer's published start time. Older sheets still load and only matching areas show activity.
+
+On macOS, 100 focused guards passed. All 143 moving and stationary ASCII frames matched cold redraws across current, older, mixed and Valley-only maps. The prepared survey passed the 80-frame ASCII check.
+
+Debian ARM64 passed 144 focused guards and all 9,748,480 cells in the 80-frame check. The five rebuilt files matched macOS byte for byte. A full gallery refresh with the two new input digests reproduced all 29 committed files exactly.
+
+Next, confirm course visibility when the browser attaches the West layer after the Valley. Compare the nearby public parks against their own surveys before extending this treatment.
+
 ### Memory during map loads
 
 [Incremental northern decoding](docs/BROWSER.md) brought the Wasm allocation at the first northern frame from 269.81 to 207.19 MiB and after opening the west from 432.50 to 382.88 MiB. All 156 paired frames matched, including failed transfers and retries, the previous northern layer and missing sunlight data. The mixed-version check covered another 33 frames in each worker and program combination. Four paired browser launches had overlapping startup times.
 
 Next, replay the five new layers with matching desktop inputs, then test the failed-load controls on the actual public build.
-
-### North Las Vegas circuits and Meadows Lane
-
-The western survey now shows [two Cessna types](docs/VGTTRAINING.md) practising daylight touch-and-goes on 12L/30R when using the simulated clock. The live feed stays separate. [Route 207](docs/WESTBUS.md) coaches use five published stop times on Meadows Lane. The dwell, signals and exact movements are simulated. The checked calendar ends on August 21, 2027.
-
-After integrating the updated event calendar and parking rows, macOS and Linux ARM64 passed 151 selected release tests each. All 18 fixed frames matched across those systems, including both touchdown directions, boarding, a signal wait and a quiet street. Relative to the prior renderer, the quiet street and after-hours runway were unchanged.
-
-Next, check clock transitions and the full browser presentation with the same inputs. Verify any additional ground reports against field pavement and avoid placing moving aircraft on the adjacent roads.
 
 ### North Las Vegas Airport and the western join
 

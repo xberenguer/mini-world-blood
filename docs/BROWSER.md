@@ -19,11 +19,19 @@ The renderer, city, camera and clock are written in Blood. A worker runs the com
 
 The illustrated edition loads [Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira, map data © Google. The two desktop crops add about 3.7 MB. The [RTC timetable](../DATA.md#transit) adds 60 KB and supplies scheduled bus positions on covered dates. A fresh visit needs no file selections. For an unillustrated view, choose **? → Open the street survey** or [open it directly](https://xberenguer.github.io/mini-world-blood/?map=survey).
 
+The hosted preview labels its simulated Sphere sequence. Building this preview branch from source also uses the simulated sequence until you choose a verified recording. Venue hours and estimated crowds continue independently.
+
 The viewer simulates traffic on your device. [Live desktop reports](../DATA.md#live-inputs) can change the aircraft, bus positions and weather. Neither your saved camera nor your optional recordings are published. Open **?** to select your own matching `strip.png` and `margins.png` from [desktop preparation](../README.md#las-vegas). File selections last until reload. Use artwork you have permission to use.
 
-The Strip opens with about 23 MB of compressed map data, a 5.6 MB shadow layer and the program. Downtown adds about 39 MB. Exploring the outer valley adds about 53 MB. The optional [west valley](WEST.md) adds another 53 MB when you pan past the old Downtown boundary or choose North Las Vegas Airport, Springs Preserve or Lake Sahara. The initial view and the city tour do not require this download. A current browser with WebAssembly SIMD and gzip decompression is required.
+The Strip opens with about 23 MB of compressed map data, a 5.6 MB shadow layer and the program. Downtown adds about 39 MB. Exploring the outer valley adds about 53 MB. The optional [west valley](WEST.md) adds another 53 MB when you pan past the old Downtown boundary or choose North Las Vegas Airport, Springs Preserve, Lake Sahara or Spanish Trail. The initial view and the city tour do not require this download. A current browser with WebAssembly SIMD and gzip decompression is required.
 
 The public survey casts shadows across the central Strip and outlying districts. The direction follows Las Vegas solar time. Direct sunlight fades toward sunset and stays off overnight. The illustration keeps its own lighting. The browser checks the shadow layer against each map as it arrives. A missing, slow, corrupt or outdated layer leaves the affected area on its original exposure.
+
+### Optional airport weather
+
+Open **? → Use airport weather** to request the [National Weather Service observation at Harry Reid Airport](NWS.md). The switch starts off on every visit. The panel shows the observation time in Las Vegas, which can be earlier than the city clock. Cloud cover affects brightness and shadows. Wind moves fountain spray. Reported rain and thunderstorms affect the simulated scene. A single airport reading cannot describe conditions everywhere in the valley.
+
+Requests use a fixed public station, without credentials or device location. They pause in hidden tabs and during previews. Choose **Now** to resume. If the reading expires, fails validation or cannot be fetched, the city returns to simulated weather. Turn the switch off to discard the observation.
 
 ### Local screens
 
@@ -152,3 +160,9 @@ The same six launch sequences also included this worker with the checksumming pr
 The worker drew 12–15 frames during each west download, up from 2–3. Median local time to load all three extensions grew from 1.45 to 1.76 seconds while serving those additional frames. Peak tracked memory stayed the same in every comparison. The remaining north and valley pauses include 142 and 106 ms respectively for their first draws. The next step is to profile how much of that work can move to the incoming chunks.
 
 Both workers passed the same failure, retry and mixed-version checks. A deliberately slow, HTTP-decoded west transfer continued while hidden, including with a simulated overdue draw deadline. Resuming the page applied the queued minute step once and kept the camera at Home after a canceled jump. Without sunlight and with the older v1 north layer, the browser kept the prior map and matched all 19 reference frames in each case.
+
+### Combined western survey and airport weather
+
+After integrating the Spanish Trail and optional weather changes at `475ca7c`, 110 focused release tests passed on both macOS and Linux ARM64. Chrome ran the fresh Linux-built Wasm against the public survey. It crossed the old boundary in both directions, downloaded the west layer only once, held each of the three western destinations through animation, returned Home and reloaded at the default time and position. Resizing to 390 by 844 kept the selected destination.
+
+A missing file, short stream, oversized stream, stale header and failed checksum each left the previous camera and working clock intact. A delayed transfer completed after the user returned Home without moving the camera again. Separate weather tests covered opt-in, opt-out, hidden tabs, stale data, timeouts, malformed replies and the mobile layout with synthetic responses. These checks used a desktop browser and a phone-sized viewport.
