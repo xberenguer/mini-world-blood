@@ -168,9 +168,10 @@ while read -r name ms x y col row cols rows frames step fps poster; do
     echo "$name.webp" >> expected
     if (( frames > 1 )); then echo "$name.gif" >> expected; fi
     if [[ $mode != check ]]; then
-        require=()
-        if [[ $name == bepis* ]]; then require=(--require-bepis); fi
-        "$gallery" "$capture" "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step" "${require[@]}"
+        # Bash 3.2 treats an empty array as unset with nounset enabled.
+        args=("$capture" "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step")
+        if [[ $name == bepis* ]]; then args+=(--require-bepis); fi
+        "$gallery" "${args[@]}"
         encode "$name" "$width" "$height" "$frames" "$fps" "$poster"
         rm frame-*.ppm
     else
