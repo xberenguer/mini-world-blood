@@ -33,6 +33,8 @@ All 666 paired frames matched across full, south-only, unreadable, corrupt and m
 
 The startup line measures from command dispatch through the call ordering the window. It includes the time before the loop and reports the number and cost of launch peeks. The 96 intervals still begin at the loop timer. They have no warm-up exclusions.
 
+The preflight line measures the whole parallel map and AppKit phase and the part spent waiting at the join. It also times window creation through attaching the layer and records whether the launch peeks encountered a queued event. The second submission line gives elapsed time from the same command start to the end of submission 2. It counts polls between the first two submissions and shows the wait requested for the first one, its measured cost and whether AppKit reported the application hidden after dispatch. A late first frame can leave zero requested wait. These lines are emitted after all 96 submissions.
+
 `--window-check` buffers one row per submission and writes all 96 rows to stderr after measuring the run. Each `Window frame` row starts with its frame number and elapsed interval in microseconds. Row 1 starts at the loop timer and ends with the first submission. Only intervals from row 2 onward count toward the worst gap. Row 2 includes the initial window show. Rows 25, 49 and 73 include the three scripted resize calls, which follow submissions 24, 48 and 72.
 
 | Columns | Wall time included |
