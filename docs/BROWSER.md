@@ -110,6 +110,8 @@ sed 's/symbols: \[/symbols: ["vegas_web_*",/' package.blood > "$scratch/package.
 
 For a browser check, open the Fontainebleau link, change the time and reload. Try the same instant at `-6714,3096` with the west download delayed. Check the first frame there, cancel another attempt with Home, and confirm that **Now** keeps the current camera. Also check a plain link, a date outside the supported years and an out-of-bounds camera.
 
+To test early cancellation, delay `north.bin.gz` and open [Desert Shores](https://xberenguer.github.io/mini-world-blood/#view=1784395854000,-10080,-700). Choose Home while the north map is loading, then release the response. The camera and clock should stay live at Home. The north map can finish, but no requests for the valley, west or Summerlin should follow. Open a new [Ballpark link](https://xberenguer.github.io/mini-world-blood/#view=1774663860000,-9728,3780) and verify that all three maps can load.
+
 ### Illustrated edition
 
 The normal commands above build the survey alone. The optional **illustrated** release is for the authorized project site. Rights to the original illustration remain with its creator. Get permission before distributing a separate copy. Keep the original, cropped images, generated layers, local schedules, observations and recordings out of Git.
