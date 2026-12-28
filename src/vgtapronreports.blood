@@ -1,0 +1,196 @@
+namespace projector
+
+// Synthetic packets reuse the test parser fixture. Coordinates are
+// metres east and north at VGT and times refer to the observation.
+priv fn vgt_packet(at:i64,x:f64,y:f64)->str {
+    let lat=36.2107+y/111000.0
+    let lon= -115.1944+x/90000.0
+    test_air_packet().replace("1798361742500","${at+500}")
+        .replace(r#""alt_baro":2800"#,r#""alt_baro":"ground","type":"adsb_icao","category":"A1","t":"C172""#)
+        .replace("115.5","14.0").replace("359.0","134.0")
+        .replace("36.080","${lat}").replace("-115.15","${lon}")
+}
+
+test "VGT reports reject unsupported surface fixes before they affect size or history" {
+    let t=1798361742000i64
+    let packet=vgt_packet(t, -22.5,234.5)
+    for bad in [
+        vgt_packet(t, -22.5,238.7),vgt_packet(t, -22.5,270.0),
+        vgt_packet(t,754.344, -352.9023),vgt_packet(t,689.913,50.061),
+        packet.replace("A1","C1"),packet.replace("A1","A7"),packet.replace("A1","D0"),
+        packet.replace("C172","ZZZZ"),packet.replace("C172",""),packet.replace("C172","H60"),
+        packet.replace("adsb_icao","adsb_icao_nt"),packet.replace("type","unused"),
+        packet.replace(r#""lat""#,r#""dbFlags":4,"lat""#),
+        packet.replace(r#""hex":""#,r#""hex":"~"#),packet.replace("track","unused"),
+        packet.replace("14.0","241.0"),packet.replace("0.5","11.0")
+    ] {
+        let pool=FlightPool{}
+        assert update_flights(mut pool,bad,t+500)
+        assert pool.tracking && pool.lines[0].key==0 && pool.sizes[0].key==0
+    }
+    // A remembered model must never make a missing type eligible.
+    let pool=FlightPool{}
+    let out=[Plane{};1]
+    assert update_flights(mut pool,packet,t+500)
+    assert pool.lines[0].vgt_match && pool.sizes[0].model==airframe("C172","")
+    assert update_flights(mut pool,vgt_packet(t+5000, -22.5,234.5).replace("C172",""),t+5500)
+    assert pool.lines[0].fixes[0].at==t && flight_points(mut out,pool,t+13500)==0
+}
+
+test "VGT reports omit the grass between two valid ground observations and expire normally" {
+    let t=1798361742000i64
+    for reverse in [false,true] {
+        let pool=FlightPool{}
+        let out=[Plane{};1]
+        let first=if reverse {305.5f64} else {234.5}
+        let last=if reverse {234.5f64} else {305.5}
+        assert update_flights(mut pool,vgt_packet(t, -22.5,first).replace("14.0","27.6"),t+500)
+        assert update_flights(mut pool,vgt_packet(t+5000, -22.5,last).replace("14.0","27.6"),t+5500)
+        assert pool.lines[0].fixes[0].segment==t
+        for step in 1i64..=50 {
+            let u=step.to_f64()/50.0
+            let yes=vgt_apron(36.2107+(first+(last-first)*u)/111000.0, -115.19465)
+            let count=flight_points(mut out,pool,t+11000+100*step)
+            assert count==(if yes {1i32} else {0})
+            if count==1 {
+                let p=out[0]
+                assert p.ground && p.surface_pair && p.model==airframe("C172","")
+                assert p.feet==vgt_elevation(p.lat,p.lon) && p.paint==0
+            }
+        }
+        assert flight_points(mut out,pool,t+13500)==0
+        assert flight_points(mut out,pool,t+16800)==1 && out[0].opacity==128
+        assert flight_points(mut out,pool,t+17600)==0
+        assert airport_mode(pool,t+18101)==.Stale && flight_points(mut out,pool,t+18101)==0
+    }
+}
+
+test "VGT reports preserve both mixed directions, half pixel pans, ground contact and the local shadow" {
+    let t=1798361742000i64
+    let sun=AircraftSun{x:0.8,y: -0.4,reach:1.0,power:1.0}
+    let pan=Pan{x: -6389,y: -3315,west:true,valley:true,north:true,extended:true}
+    for inbound in [false,true] {
+        let pool=FlightPool{}
+        let out=[Plane{};1]
+        let jets=[RampJet{};1]
+        for j in 0i64..3 {
+            let when=t+j*5000
+            let row=vgt_packet(when, -741.0+100.0*j.to_f64(),439.0-98.0*j.to_f64()).replace("14.0","54.4")
+            if (j==0)==inbound {row=row.replace(r#""ground""#,"2237")}
+            else {row=row.replace("track","true_heading")}
+            assert update_flights(mut pool,row,when+500)
+        }
+        for dt in [2500i64,5000,7500] {
+            let now=t+11000+dt
+            assert flight_points(mut out,pool,now)==1
+            let p=out[0]
+            assert p.ground==(inbound && dt>=5000) && p.surface_pair==(inbound || dt<5000)
+            assert p.model==airframe("C172","") && p.speed==54.4 && p.track==134.0
+            let count=camera_turns(mut jets,out,1,now,pan,pool,true,sun)
+            assert count==1
+            let jet=jets[0]
+            let level=vgt_elevation(p.lat,p.lon)
+            let above=if p.ground {0.0} else {p.feet-level}
+            let lift=82.0*above/(above+980.0)
+            let g=strip_xy(p.lat,p.lon)
+            assert jet.style==.Reported && jet.detail==256 && jet.shade.power>0
+            assert std.f64.abs(jet.x-g.x+0.5*pan.x.to_f64())<0.000001
+            assert std.f64.abs(jet.y-g.y+lift+0.5*pan.y.to_f64())<0.000001
+            let height=above*0.3048+profile_plan(.Skyhawk).height
+            assert std.f64.abs(jet.shade.x-jet.x-sun.x*height)<0.000001
+            assert std.f64.abs(jet.shade.y-jet.y-lift-sun.y*height)<0.000001
+        }
+    }
+}
+
+test "VGT reports demand two matching observations across a ground change in either order" {
+    let t=1798361742000i64
+    let out=[Plane{};1]
+    for reverse in [false,true] {
+        let first=vgt_packet(t, -22.5,234.5)
+        let second=vgt_packet(t+5000, -22.5,234.5)
+        let air=(if reverse {second} else {first}).replace(r#""ground""#,"2200")
+        for bad in [
+            air.replace("C172","C152"),air.replace("C172",""),air.replace("C172","ZZZZ"),
+            air.replace("A1","A7"),air.replace("adsb_icao","mlat"),
+            air.replace(r#""lat""#,r#""dbFlags":8,"lat""#)
+        ] {
+            let pool=FlightPool{}
+            assert update_flights(mut pool,if reverse {first} else {bad},t+500)
+            assert update_flights(mut pool,if reverse {bad} else {second},t+5500)
+            assert pool.lines[0].fixes[0].segment==t+5000
+            assert flight_points(mut out,pool,t+13500)==0
+        }
+    }
+    // A previous airborne pair holds its original silhouette. Even a
+    // subsequent eligible report cannot hand that wrong model to VGT.
+    let pool=FlightPool{}
+    let row=vgt_packet(t, -22.5,234.5).replace(r#""ground""#,"2200")
+    assert update_flights(mut pool,row.replace("C172","B738"),t+500)
+    let air=vgt_packet(t+5000, -22.5,234.5).replace(r#""ground""#,"2200")
+    assert update_flights(mut pool,air,t+5500)
+    assert flight_points(mut out,pool,t+13500)==1 && out[0].model==airframe("B738","")
+    assert !pool.lines[0].vgt_match
+    assert update_flights(mut pool,vgt_packet(t+10000, -22.5,234.5),t+10500)
+    assert flight_points(mut out,pool,t+18500)==0
+    assert update_flights(mut pool,vgt_packet(t+15000, -22.5,234.5),t+15500)
+    assert flight_points(mut out,pool,t+23500)==1 && out[0].model==airframe("C172","")
+}
+
+test "VGT reports leave KLAS eligibility and its height untouched" {
+    let pool=FlightPool{}
+    let out=[Plane{};1]
+    let t=1798361742000i64
+    let ground=test_air_packet().replace("2800",r#""ground""#)
+    assert update_flights(mut pool,ground,t+500)
+    assert update_flights(mut pool,ground.replace("1742500","1747500"),t+5500)
+    assert !pool.lines[0].vgt_match && flight_points(mut out,pool,t+13500)==1
+    assert out[0].ground && out[0].feet==airport_level(out[0].lon)
+}
+
+test "VGT reports keep a stopped Robinson on the apron with a true heading and fresh pair" {
+    let t=1798361742000i64
+    for type_code in ["R22","R44"] {
+        let pool=FlightPool{}
+        let out=[Plane{};1]
+        for j in 0i64..2 {
+            let when=t+5000*j
+            let packet=vgt_packet(when,485.0, -262.0).replace("C172",type_code).replace("A1","A7")
+                .replace("track","true_heading").replace("14.0","0.0")
+            assert update_flights(mut pool,packet,when+500)
+        }
+        assert flight_points(mut out,pool,t+13500)==1
+        let p=out[0]
+        assert p.ground && p.speed==0.0 && p.track==134.0 && p.model==airframe(type_code,"")
+        assert p.model.rotor && p.feet==vgt_elevation(p.lat,p.lon)
+        let pan=Pan{x: -6388,y: -3316,west:true,valley:true,north:true,extended:true}
+        let jets=[RampJet{};1]
+        assert camera_turns(mut jets,out,1,t+13500,pan,pool,true,AircraftSun{})==1
+        assert jets[0].style==.Reported && jets[0].detail==256 && jets[0].shade.power==0
+        assert camera_turns(mut jets,out,1,t+18101,pan,pool,true,AircraftSun{})==0
+    }
+}
+
+test "VGT reports ease detail, lift and shadow into the original map in world coordinates" {
+    let sun=AircraftSun{x:0.8,y: -0.4,reach:1.0,power:1.0}
+    let jets=[RampJet{};1]
+    for m in [1500i32,2500,3500] {
+        let p=Plane{lat:36.2107,lon: -115.1944+m.to_f64()/90000.0,
+            feet:2200.0,speed:89.0,track:67.0,model:airframe("C172",""),opacity:256}
+        let base=strip_xy(p.lat,p.lon)
+        let old=air_xy(p)
+        let detail=if m==1500 {256i32} else if m==2500 {128} else {0}
+        let h=std.f64.max(0.0,p.feet-vgt_air_level(p.lat,p.lon))
+        let y=old.1+(base.y-82.0*h/(980.0+h)-old.1)*detail.to_f64()/256.0
+        for offset in [0i32,1,113] {
+            let pan=Pan{x:(2.0*base.x).to_i32()-1280+offset,y:(2.0*base.y).to_i32()-832+offset,
+                west:true,valley:true,north:true,extended:true}
+            let count=0u64
+            camera_jet(mut jets,mut count,p,pan,.Reported,0,sun)
+            let j=jets[0]
+            assert count==1 && j.detail==detail && (j.style==.Strip)==(detail==0)
+            assert (j.shade.power>0)==(detail>0)
+            assert std.f64.abs(j.y+pan.y.to_f64()/2.0-y)<0.000001
+        }
+    }
+}

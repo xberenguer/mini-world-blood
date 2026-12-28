@@ -24,8 +24,18 @@ A fresh [type designator](https://www.faa.gov/documentLibrary/media/Order/2024-0
 
 The designator is evidence for an aircraft family only. It cannot establish operator, mission or civil status. Missing, ambiguous and remembered types do not qualify.
 
+## Live playback
+
+The [shared parser](../src/flights.blood) keeps the existing age, speed, heading, displacement and timing limits. A single observation never draws an aircraft. If either end of a pair is on the VGT pavement, both observations need fresh compatible public reports agreeing with the displayed model. An incompatible arrival or departure starts a new segment. A numeric altitude remains airborne. The model never infers a landing from proximity or a stalled speed.
+
+Ground pairs follow the same straight interpolation as KLAS. Every intermediate VGT ground position must still pass the pavement check. Two accepted points 71 m apart on taxiway A and runway 7 leave a gap across the grass. During that gap the aircraft is hidden. The scene supplies no taxi route, turn or takeoff. Delayed reports still fade out on the shared clock.
+
+The fixed eight-nautical-mile request reaches only part of VGT. The feed can omit positions even where the search includes the pavement.
+
 ## Height and checks
 
 `vgt_elevation` estimates feet above mean sea level from the three linear runway grades. Each grade stops at its end elevations and receives weight `1 / (100 + d²)` for distance `d` in metres to its centreline segment. This smooths the crossing. For airborne drawing only, `vgt_air_level` blends back to the KLAS estimate with a cubic smoothstep from 1.5 to 3.5 km around 36.2107° N, 115.1944° W. Height cannot establish ground status.
 
-Run `blood test --release --guard -k 'VGT apron'`. The [tests](../src/vgtaprontests.blood) check map alignment, admission and exclusions, the 71 m span from A to runway 7 with a gap in between, and both blend edges. End heights agree within 0.03 ft. Across 1,001 points per runway the estimate stays within 0.30 ft of each linear grade. These errors measure interpolation, not terrain accuracy. A separate 2 m grid comparison against a polygon union agreed on all 675,000 points including 59,806 inside.
+Run `blood test --release --guard -k 'VGT apron'`. The [tests](../src/vgtaprontests.blood) check map alignment, admission and exclusions, the 71 m span from A to runway 7 with a gap in between, and both blend edges. End heights agree within 0.03 ft. Across 1,001 points per runway the estimate stays within 0.30 ft of each linear grade. These errors describe interpolation. Actual terrain may differ. A separate 2 m grid comparison against a polygon union agreed on all 675,000 points including 59,806 inside.
+
+Run `blood test --release --guard -k 'VGT reports' -k 'VGT apron'` without a network connection. The [synthetic playback tests](../src/vgtapronreports.blood) exercise rejected rows, stale feeds, the gap in both directions, a stationary helicopter, mixed pairs, a conflicting earlier model, original KLAS eligibility, shadows and half-sample pans. No live reports are test inputs.
