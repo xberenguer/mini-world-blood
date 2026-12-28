@@ -25,9 +25,41 @@ cars approach. Frame 56 catches the pack.
 | --- | --- | --- |
 | October 4 at 2:30 pm | `1791149400000` | Empty oval before the green flag |
 | October 4 at 2:52 pm | `1791150720000` | Fast group on the right |
+| October 4 at 2:52:18.5 pm | `1791150738500` | Cars between the grandstands and pit road |
 | October 4 at 3:07 pm | `1791151620000` | Compact group and amber signals |
 | October 4 at 3:11 pm | `1791151860000` | Restart and increasing gaps |
 | October 3 at 6:35 pm | `1791077700000` | Evening running |
+
+## Along the frontstretch
+
+Keep the same camera and look at the left side of the oval. The wider
+curve is the grandstand. The narrow, striped road on the infield side
+of the grass is pit road. Use whole-cell crop `200 83 48 71` to frame
+all three seating sections and the pit entrances.
+
+```sh
+./projector --mountain-proof 1791150738500 -930 -12108
+```
+
+Pit road follows the mapped [entry from Turn 4](https://www.openstreetmap.org/way/27545409),
+[middle stretch](https://www.openstreetmap.org/way/1548033198) and
+[exit toward Turn 1](https://www.openstreetmap.org/way/1548033197),
+about 926 metres in all. The [October 4 stall chart](https://www.jayski.com/wp-content/uploads/sites/31/2026/10/3/12631_PITSTALL.pdf)
+numbers 43 boxes. Their spacing here is illustrative. The low wall
+and paved apron follow the infield side of the lane, clear of the
+[Media Center](https://www.openstreetmap.org/way/51319167).
+
+The [lower terraces](../src/valleyspeedwaygrounds.blood) stay inside
+[Section 1](https://www.openstreetmap.org/way/265375511),
+[Section 2](https://www.openstreetmap.org/way/265375512) and
+[Section 3](https://www.openstreetmap.org/way/265375513).
+Cross-sections of the [2022 USGS survey](https://portal.opentopography.org/usgsDataset?dsid=NV_ClarkCo_2_B22)
+show seating climbing roughly 8 to 21 metres above the local ground
+between 24 and 54 metres outside the racing line. Seven bands suggest
+the tiers. Their colours and aisle intervals are modeled. The upper
+roofs, gaps between sections and separate access buildings retain the
+regional survey. Both the pit road and terraces follow daylight. At
+`1791176400000`, 10 pm that evening, they add no lighting.
 
 ## Race reports
 
