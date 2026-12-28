@@ -2,6 +2,12 @@
 
 ## 27 December 2026
 
+### Surveyed building shadows
+
+[Separate casts](docs/SHADOWS.md#keeping-casts-out-of-the-night-exposure) keep sun direction out of the night exposure. The corrected bake uses the same daylight, roads and height data. The registered sites, four New Year roofs, stadium events and 708 activity redraws passed both with and without the optional solar file.
+
+Next compare dawn, noon, dusk and midnight, check partially clipped towers through a camera move, then confirm that the browser loads the same optional relief.
+
 ### Sunset Park night seam
 
 The [shared radiance grid](docs/VALLEY.md#night-light) now includes 82 missing medians derived from 410 VIIRS monthly readings. A single world lookup covers the central view and all three surveys. A strip of airport pavement used to transition away from a distant cell at the edge of the original plate. Its two neighbouring samples now both read 67. All 28,016,640 day samples and the road metadata remained identical after a fresh bake.

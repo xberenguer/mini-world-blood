@@ -4,6 +4,7 @@ namespace projector
 // Scan from the sun towards the shade. The running horizon falls by one
 // projected half-sample at each column, stepping down one row in three.
 fn map_shadows(mut f:MapField) {
+    f.cast=Vec.filled((f.ground.len()+1)/2,0u8)
     let horizon=Vec.filled(f.rows.to_u64(),0i32)
     for n in 0i32..f.cols {
         let x=f.cols-1-n
@@ -14,8 +15,7 @@ fn map_shadows(mut f:MapField) {
             let from=if x%3==0 && y>0 {y-1} else {y}
             let sun=horizon[from.to_u64()]-1
             if sun>z {
-                let edge=if sun-z>2 {150u32} else {187}
-                f.ground[k]=(f.ground[k]&0xff000000)|twilight(ink_tone(f.ground[k],edge),0x403e64,221)
+                mark_cast(mut f.cast,k,if sun-z>2 {1} else {2})
             }
             horizon[y.to_u64()]=std.num.max(sun,z)
         }
@@ -61,7 +61,7 @@ fn tower_neon(w:MapWay,x:i32,y:i32)->u32 {
     if w.id%3==1 {0xff9d75} else {0xffdfa1}
 }
 
-fn map_column(mut day:[u32],mut night:[u32],f:MapField,data:Survey,x:i32) {
+fn map_column(mut day:[u32],mut neutral:[u32],mut night:[u32],f:MapField,data:Survey,x:i32) {
     let filled=f.rows
     for step in 0i32..f.rows {
         let y=f.rows-1-step
@@ -71,6 +71,7 @@ fn map_column(mut day:[u32],mut night:[u32],f:MapField,data:Survey,x:i32) {
         let top=y-h
         if top>=filled {continue}
         let color=f.ground[k]
+        let lit=cast_ground(f,k)
         let roof=roof_night(color&0xffffff)
         if h==0 {
             let glow=f.glow[(y/2*(f.cols/2)+x/2).to_u64()]
@@ -88,7 +89,10 @@ fn map_column(mut day:[u32],mut night:[u32],f:MapField,data:Survey,x:i32) {
             if w.surface==.Pyramid {
                 color=f.ground[k]
                 roof=if edge {0x8d7967} else {ink_tone(color,99)}
-            } else if edge {color=tint(color,16)}
+            } else if edge {
+                color=tint(color,16)
+                lit=tint(lit,16)
+            }
             if top+1<filled {
                 let side=tower_day(w,h,west<east || (west==east && grain(x/17,y/10)%5==0))
                 let ambient=ink_tone(roof_night(side),179)
@@ -123,12 +127,14 @@ fn map_column(mut day:[u32],mut night:[u32],f:MapField,data:Survey,x:i32) {
                         if (x+y*2)%13==0 && z==h-1 {n=0xffce8a}
                     }
                     day[yy.to_u64()]=d
+                    neutral[yy.to_u64()]=d
                     night[yy.to_u64()]=n
                 }
             }
         }
         if top>=0 {
-            day[top.to_u64()]=color
+            day[top.to_u64()]=lit
+            neutral[top.to_u64()]=color
             night[top.to_u64()]=roof
         }
         filled=top
@@ -136,35 +142,35 @@ fn map_column(mut day:[u32],mut night:[u32],f:MapField,data:Survey,x:i32) {
     }
 }
 
-fn map_project(mut light:[u32],mut dark:[u32],f:MapField,data:Survey)->Vec<WaterDay> {
-    // Carry one half-column beside the standard lamp exposure. Evaluate
-    // the alternate day color only where a water subpixel survived the
-    // front-to-back roof test. Mixed banks use the same two averages.
-    let patch=Vec.with_capacity<WaterDay>(0)
+fn map_project(mut light:[u32],mut dark:[u32],f:MapField,data:Survey)->Vec<DayPatch> {
+    // The night pass needs unshaded material for its edge detector as
+    // well as the explicit lamps. Keep the same front-to-back coverage
+    // for daylight, including mixed roof, pavement and shore samples.
+    let patch=Vec.with_capacity<DayPatch>(0)
     let west=Vec.filled((f.rows/2).to_u64(),0u32)
     let day=Vec.filled(f.rows.to_u64(),0u32)
+    let neutral=Vec.filled(f.rows.to_u64(),0u32)
     let night=Vec.filled(f.rows.to_u64(),0u32)
     for x in 0i32..f.cols {
-        map_column(mut day,mut night,f,data,x)
+        map_column(mut day,mut neutral,mut night,f,data,x)
         for y in 0i32..(f.rows/2) {
             let k=(y*(f.cols/2)+x/2).to_u64()
             let j=(2*y).to_u64()
             let a=day[j]
             let b=day[j+1]
-            let c=avg(a,b)&0xffffff
+            let c=avg(neutral[j],neutral[j+1])&0xffffff
+            let lit=if (a|b)>>24!=0 {avg(water_day(a),water_day(b))} else {avg(a,b)}
             let n=avg(night[j],night[j+1])
             let row=y.to_u64()
-            let wet=(a|b)>>24!=0
             if x%2==0 {
-                west[row]=if wet {avg(water_day(a),water_day(b))} else {c}
+                west[row]=lit
                 light[k]=c
                 dark[k]=n
             } else {
                 let prior=day_grade(avg(light[k],c))
-                if wet || west[row]!=light[k] {
-                    let right=if wet {avg(water_day(a),water_day(b))} else {c}
-                    let next=day_grade(avg(west[row],right))
-                    if next!=prior {patch.push(WaterDay{at:k,prior:prior,day:next})}
+                if lit!=c || west[row]!=light[k] {
+                    let next=day_grade(avg(west[row],lit))
+                    if next!=prior {patch.push(DayPatch{at:k,prior:prior,day:next})}
                 }
                 light[k]=prior
                 dark[k]=avg(dark[k],n)
