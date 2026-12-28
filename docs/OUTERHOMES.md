@@ -48,7 +48,33 @@ Between College Drive and Horizon Drive, the two directions of I‑11 follow sep
 
 [NDOT station 0030912](https://gis.dot.nv.gov/agsphs/rest/services/TRINA_Stations/FeatureServer/0/query?where=Name%3D%270030912%27&outFields=Name%2CLOCATION_D%2CAADT_2025&returnGeometry=false&f=json) lists 76,000 vehicles per day in its 2025 annual field. The [directional report](https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0030912.pdf) gives a more precise road figure of 76,229. We use the station field for the annual target and the report’s May 12–19, 2025 counts to distribute the traffic by hour and direction.
 
-The [Blood model](../src/valleycollege.blood) joins the two parts of Monday, averages Monday through Thursday and keeps separate Friday, Saturday and Sunday profiles. The resulting week has 532,000 simulated passages. Three lanes in each direction share the flow. Speeds, spacing and lane assignment are estimates. The episode covers the through lanes only.
+The [Blood model](../src/valleycollege.blood) joins the two parts of Monday, averages Monday through Thursday and keeps separate Friday, Saturday and Sunday profiles. The resulting week has 532,000 simulated passages. Three lanes in each direction share the flow. Speeds, spacing and lane assignment are estimates. The next view follows one of these cars off the freeway.
+
+## Take Exit 20
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798507768300,16640,-1344"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-horizon.webp?v=28h1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-horizon.gif?v=28h1" alt="A car signals in the right lane and slows as the ramp curves away from I‑11." width="600"></picture></a>
+
+[Follow the exit from the right lane](https://xberenguer.github.io/mini-world-blood/#view=1798507768300,16640,-1344) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-horizon-view.webp?v=28h1) · 3.2× speed · Dec 28, 2026 · 5:29 PM PST
+
+Look near the left side of the full view, where northbound I‑11 splits before Horizon Drive. An amber signal flashes in the right lane. Follow that car as the ramp bends away. [Jump to the bend](https://xberenguer.github.io/mini-world-blood/#view=1798507784300,16640,-1344) about 16 seconds later in city time. The brake lights brighten as the car slows for the turn lanes.
+
+The [exit counter](https://gis.dot.nv.gov/agsphs/rest/services/TRINA_Stations/FeatureServer/0/query?where=Name%3D%270030899%27&outFields=Name%2CLOCATION_D%2CAADT_2025&returnGeometry=false&f=json) lists 2,700 vehicles a day for 2025. The [hourly report](https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0030899.pdf) gives 2,680. The simulation uses the station field for a seven-day target of 18,900 departures. It selects those cars from the freeway’s existing right lane. At 5 PM on an ordinary Monday, 200 of 2,471 northbound cars take this exit over the next hour.
+
+<details>
+<summary>How the counts and ramp were checked</summary>
+
+The May 12–18, 2025 report contains 158 hourly observations. We pooled Monday through Thursday by hour, leaving out Monday’s missing first four hours. To estimate Sunday after 6 PM, we used Saturday’s corresponding six hours scaled by the ratio of the first 18 hours on those two days (1,739 ÷ 1,824). We then scaled the week to the annual target and rounded cumulative counts. The model assigns departures by the hour each car crosses the upstream freeway counter. Cars reach the ramp counter roughly 37 seconds later.
+
+| Day | Simulated exits |
+| --- | ---: |
+| Monday through Thursday, each day | 2,882 |
+| Friday | 3,110 |
+| Saturday | 2,182 |
+| Sunday | 2,080 |
+
+The 564 m route follows [the split](https://www.openstreetmap.org/way/1442039443) and [the ramp](https://www.openstreetmap.org/way/14279357). We checked the path against the mapped pavement at one-metre intervals. The simulation models the indicator and two stages of braking. The car fades over the last 48 m before the unverified left and right turns. Queues at the end of the ramp remain to be modeled.
+
+</details>
 
 ## South to Anthem Highlands
 
