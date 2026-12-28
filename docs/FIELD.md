@@ -10,10 +10,10 @@ Watch the garden south of Allegiant in the South Strip view. On the selected Las
 | December 25, 13:23:40 | Partly exposed tracks |
 | December 25, 14:10 | Field inside |
 | December 27, 13:05 | Scheduled kickoff, exposed tracks |
-| December 27, 19:10 | Model starts the return under the stadium |
-| December 27, 20:15 | Grass back in the growing position |
+| December 27, 19:00 | Model starts the return under the stadium |
+| December 27, 20:05 | Grass back in the growing position |
 
-These **move times are estimates**. No operations feed is used. [Uni-Systems](https://www.uni-engineer.com/portfolio/allegiant-stadium-las-vegas-nevada/) describes the drive and the 65-minute transfer. A [description of game-week preparations](https://www.reviewjournal.com/business/stadium/everything-you-need-to-know-about-allegiant-stadium-2125733/) and [Friday planning](https://www.reviewjournal.com/business/stadium/work-beginning-for-installation-of-allegiant-stadium-roof-1960769/) motivate starting 48 hours before kickoff on September 13, October 18 and 25, November 15, and December 20 and 27. The return begins three hours after the modelled game ends. The December 27 duration is the median of the seven earlier games.
+These **move times are estimates**. No operations feed is used. [Uni-Systems](https://www.uni-engineer.com/portfolio/allegiant-stadium-las-vegas-nevada/) describes the drive and the 65-minute transfer. A [description of game-week preparations](https://www.reviewjournal.com/business/stadium/everything-you-need-to-know-about-allegiant-stadium-2125733/) and [Friday planning](https://www.reviewjournal.com/business/stadium/work-beginning-for-installation-of-allegiant-stadium-roof-1960769/) motivate starting 48 hours before kickoff on September 13, October 18 and 25, November 15, and December 20 and 27. The model waits three hours after play ends. The [December 27 gamebook](https://static.www.nfl.com/image/upload/v1798416435/gamecenter/ac9e442c-4feb-11f1-abca-2c54536568a9.pdf#page=1) gives a 13:05 start and 175 minutes of play. This places the finish at 16:00. The actual transfer time is unknown.
 
 Two bookings change the lead time.
 

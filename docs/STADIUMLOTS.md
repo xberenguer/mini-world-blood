@@ -4,18 +4,18 @@ At the South stop, look on both sides of the bowl and south of the field. The ea
 
 ## What to look for
 
-These readings count simulated **general parking markers** on December 27, 2026. Each marker stands for a small cluster. The table excludes the guest drop-off areas, coaches, pregame stands and background vehicles in the map bake. Times are Pacific and use the estimated 185-minute game duration.
+These readings count simulated **general parking markers** on December 27, 2026. Each marker stands for a small cluster. The table excludes the guest drop-off areas, coaches, pregame stands and background vehicles in the map bake. Times are Pacific and use the [NFL gamebook](https://static.www.nfl.com/image/upload/v1798416435/gamecenter/ac9e442c-4feb-11f1-abca-2c54536568a9.pdf#page=1) for the 175-minute duration and 62,235 paid attendance. Occupancy is modeled.
 
 | Time | Scene | Occupied markers |
 | --- | --- | ---: |
 | 09:00 | Lots open | 0 |
-| 11:05 | Doors open | 99 |
-| 12:05 | Peak inbound demand | 237 |
-| 13:05 | Kickoff | 333 |
-| 14:35 | During play | 333 |
-| 16:32 | Peak outbound demand | 245 |
-| 17:05 | Last few cars | 4 |
-| 17:10 | Event parking cleared | 0 |
+| 11:05 | Doors open | 94 |
+| 12:05 | Peak inbound demand | 225 |
+| 13:05 | Kickoff | 316 |
+| 14:35 | During play | 316 |
+| 16:22 | Peak outbound demand | 233 |
+| 16:55 | Last few cars | 4 |
+| 17:00 | Event parking cleared | 0 |
 
 [Allegiant’s parking guidance](https://www.allegiantstadium.com/planyourvisit/directions-parking) calls for clearing the lots within an hour of the end. The overlay fades out by then. [Regional demand](LANDMARKS.md#stadium-calendar) can persist longer. On quiet dates the underlying terrain is untouched, including any parked cars baked into it.
 
@@ -48,6 +48,6 @@ A local survey bake checked all four terrain subsamples under each marker. At wh
 
 Two additional 4,096-frame sweeps covered eight fixtures with 128 instants and four camera parities each. Both the older map and a fresh map with the registered I-15 continuation showed zero overlap between the 6,230,011 changing lot samples and the combined landmark, marquee, arena and moving road layers.
 
-At pan (1360, 1060), comparing the same scene with the call enabled and disabled changed 625 ASCII cells during arrivals at 12:03, 609 at kickoff and 605 at 16:32. Every changed cell covered a changed source sample. A quiet-day frame and a cleared late concert frame were byte-identical. Isolated process CPU over 1,000 calls per case averaged roughly 13–19 µs for those three active scenes, 31–36 µs at the half-step camera (1361, 1061) and under 1 µs on the quiet day. These figures measure the lot pass only.
+An earlier benchmark used the pregame estimate of 185 minutes and full demand. At pan (1360, 1060), comparing the same scene with the call enabled and disabled changed 625 ASCII cells during arrivals at 12:03, 609 at kickoff and 605 at 16:32. Every changed cell covered a changed source sample. A quiet-day frame and a cleared late concert frame were byte-identical. Isolated process CPU over 1,000 calls per case averaged roughly 13–19 µs for those three active scenes, 31–36 µs at the half-step camera (1361, 1061) and under 1 µs on the quiet day. These figures measure the lot pass only.
 
 When updating the venue calendar, check Raiders service dates and lot assignments again. Recheck the road, roof and sign masks whenever the map registration or visible geometry changes.
