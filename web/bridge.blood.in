@@ -27,87 +27,193 @@ fn web_south()->South needs {Browser} {
     map
 }
 
-// Transfer northern exposures through one 256 KiB buffer. The 63 MiB
-// source would otherwise remain in the Wasm high-water mark even after
-// release. Commit the new raster and sunlight registration only after
-// checking every channel and the CRC over the complete file.
-fn web_north_read(mut n:North,mut grid:SolarGrid)->bool needs {Browser} {
-    let header=[0u8;36]
-    let size=Browser.data(2,mut header[..0])
-    if size==0 {
-        // An older worker can only send the whole file in a single call.
-        let raw=Vec.filled(NORTH_FILE,0u8)
-        if Browser.data(2,mut raw)!=1 || !north_valid(raw) {return false}
-        north_unpack(mut n,raw)
-        std.bytes.store_u32_le_slice(mut header,32,std.bytes.load_u32_le(raw,NORTH_FILE-4))
-    } else {
-        if size!=NORTH_FILE.to_i32() || Browser.data(2,mut header[..32])!=1 || !north_header(header) {return false}
-        let crc=std.hash.crc32c(header[..32])
-        let mask=Vec.filled(north_mask_size(header),0u8)
-        let buffer=Vec.filled(256*1024,0u8)
-        for day in [true,false] {
-            let limit=if day {mask.len()} else {0u64}
-            let start=0u64
-            while start<NORTH_SIZE {
-                let end=std.num.min(NORTH_SIZE,start+buffer.len()/4)
-                let lo=std.num.min(limit,start)
-                let hi=std.num.min(limit,end)
-                let count=4*(end-start)
-                if Browser.data(2,mut buffer[..count])!=1 || !north_channels(buffer[..count],hi-lo) {return false}
-                crc=std.hash.crc32c_from(crc,buffer[..count])
-                if day {north_plane(mut n.light[start..end],mut mask[lo..hi],buffer[..count])}
-                else {north_plane(mut n.dark[start..end],mut mask[..0],buffer[..count])}
-                start=end
-            }
-        }
-        if Browser.data(2,mut header[32..])!=1 || crc!=std.bytes.load_u32_le(header,32) {return false}
-        n.survey_time=std.bytes.load_u64_le(header,24)
-        if mask.len()!=0 {n.cover=.Some(mask)}
-    }
-    if grid.data is .Some(data) {
-        if !web_solar_match(data,2,header) {grid.bands=1}
-    }
-    true
+// Prepare a single extension off camera. Keep ownership of decoded
+// channels, solar masks and sparse ground rows here until every check
+// passes. A canceled or damaged file never changes the active map.
+struct WebSheet {
+    north:North=North{light:Vec.filled(0,0u32),dark:Vec.filled(0,0u32)}
+    valley:Valley=Valley{bytes:Vec.filled(0,0u8)}
+    decoded:bool=false
+    north_step:NorthPass=.Sites,valley_step:ValleyPass=.Venues
+    west:WestSheet=WestSheet{}
+    header:[u8;36]=[0u8;36]
+    mask:Vec<u8>=Vec.filled(0,0u8)
+    raw:Vec<u8>=Vec.filled(0,0u8)
+    pos:u64=0,crc:u32=0
+    rows:Vec<u32>=Vec.filled(0,0u32)
+    table:Vec<u32>=Vec.filled(0,0u32)
+    pitches:u32=0,y:i32=NORTH_TOP
+    bands:i32=0,ready:bool=false
 }
 
-fn web_extend(mut map:South,part:i32)->bool needs {Browser} {
-    let empty=[0u8]
+@derive(Copy,Eq)
+enum WebRead { More,Checked,Rejected }
+
+// Read one complete span at a time. The fixed 256 KiB input is
+// reused for both exposures. The northern day band alone has a mask.
+fn web_north_read(mut s:WebSheet)->WebRead needs {Browser} {
+    if s.pos==0 {
+        s.north=north_raster()
+        let size=Browser.data(2,mut s.header[..0])
+        if size==0 {
+            // Older workers send the whole file in a single call.
+            let raw=Vec.filled(NORTH_FILE,0u8)
+            if Browser.data(2,mut raw)!=1 || !north_valid(raw) {return .Rejected}
+            north_unpack(mut s.north,raw)
+            std.bytes.store_u32_le_slice(mut s.header,32,std.bytes.load_u32_le(raw,NORTH_FILE-4))
+            return .Checked
+        }
+        if size!=NORTH_FILE.to_i32() || Browser.data(2,mut s.header[..32])!=1 ||
+                !north_header(s.header) {return .Rejected}
+        s.crc=std.hash.crc32c(s.header[..32])
+        s.mask=Vec.filled(north_mask_size(s.header),0u8)
+        s.raw=Vec.filled(256*1024,0u8)
+    }
+    let day=s.pos<NORTH_SIZE
+    let start=s.pos%NORTH_SIZE
+    let end=std.num.min(NORTH_SIZE,start+s.raw.len()/4)
+    let limit=if day {s.mask.len()} else {0u64}
+    let lo=std.num.min(limit,start)
+    let hi=std.num.min(limit,end)
+    let count=4*(end-start)
+    if Browser.data(2,mut s.raw[..count])!=1 || !north_channels(s.raw[..count],hi-lo) {return .Rejected}
+    s.crc=std.hash.crc32c_from(s.crc,s.raw[..count])
+    if day {north_plane(mut s.north.light[start..end],mut s.mask[lo..hi],s.raw[..count])}
+    else {north_plane(mut s.north.dark[start..end],mut s.mask[..0],s.raw[..count])}
+    s.pos+=end-start
+    if s.pos<2*NORTH_SIZE {return .More}
+    if Browser.data(2,mut s.header[32..])!=1 || s.crc!=std.bytes.load_u32_le(s.header,32) {return .Rejected}
+    s.north.survey_time=std.bytes.load_u64_le(s.header,24)
+    if s.mask.len()!=0 {
+        s.north.cover=.Some(move s.mask)
+        s.mask=Vec.filled(0,0u8)
+    }
+    .Checked
+}
+
+// The browser ships MWLE v2 with the I-15 extension. Accumulate its
+// CRC over the exact prefix the desktop checks, excluding the footer.
+fn web_valley_read(mut s:WebSheet,sliced:bool)->WebRead needs {Browser} {
+    let start=s.raw.len()
+    if start==0 {s.raw=Vec.with_capacity<u8>(VALLEY_DRIVE_FILE)}
+    let end=if sliced {std.num.min(VALLEY_DRIVE_FILE,start+1024*1024)} else {VALLEY_DRIVE_FILE}
+    s.raw.resize_u8(end,0)
+    if Browser.data(3,mut s.raw[start..end])!=1 {return .Rejected}
+    s.crc=std.hash.crc32c_from(s.crc,s.raw[start..std.num.min(end,VALLEY_DRIVE_FILE-4)])
+    if end<VALLEY_DRIVE_FILE {return .More}
+    if !valley_header(s.raw) || std.bytes.load_u32_le(s.raw,4)!=2 ||
+            s.crc!=std.bytes.load_u32_le(s.raw,end-4) {return .Rejected}
+    .Checked
+}
+
+// Registration and sunlight use the same passes as a native cache
+// load, but return to the browser after each set of landmarks.
+fn web_finish(mut s:WebSheet,part:i32,sun:[u8])->WebRead {
     if part==2 {
-        let n=north_raster()
-        if !web_north_read(mut n,mut map.solar) {return false}
-        if map.solar.data is .Some(data) && map.solar.bands>=2 {
-            north_finish(mut n,data)
-        } else {north_finish(mut n,empty[..0])}
-        map.north=.Some(n)
-        return north_ready(map)
+        s.north_step=north_pass(mut s.north,sun,s.north_step)
+        if s.north_step!=.Done {return .More}
+    } else {
+        s.valley_step=valley_pass(mut s.valley,sun,s.valley_step)
+        if s.valley_step!=.Done {return .More}
+        if sun.len()!=0 {s.pitches=pitch_registration(3,s.valley.bytes,sun)}
     }
-    if part==3 && north_ready(map) {
-        let bytes=Vec.filled(VALLEY_DRIVE_FILE,0u8)
-        if Browser.data(3,mut bytes)==0 || !valley_valid(bytes) {return false}
-        if map.solar.data is .Some(data) {
-            if map.solar.bands>=2 && web_solar_match(data,part,bytes) {
-                map.valley=valley_from_cache(move bytes,data)
-            } else {
-                map.solar.bands=std.num.min(2,map.solar.bands)
-                map.valley=valley_from_cache(move bytes,empty[..0])
+    .Checked
+}
+
+fn web_decode(mut s:WebSheet,map:South,part:i32,sliced:bool,mut west:Vec<u8>,sum:WestChecksum)->WebRead needs {Browser} {
+    if part==2 || part==3 {
+        if !s.decoded {
+            if part==3 && !north_ready(map) {return .Rejected}
+            let state=if part==2 {web_north_read(mut s)} else {web_valley_read(mut s,sliced)}
+            if state!=.Checked {return state}
+            s.bands=map.solar.bands
+            let matched=if map.solar.data is .Some(sun) {
+                if part==2 {web_solar_match(sun,2,s.header)} else {web_solar_match(sun,3,s.raw)}
+            } else {false}
+            if !matched {s.bands=std.num.min(s.bands,part-1)}
+            if part==3 {
+                s.valley.bytes=move s.raw
+                s.raw=Vec.filled(0,0u8)
             }
-        } else {map.valley=valley_from_cache(move bytes,empty[..0])}
+            s.decoded=true
+            return .More
+        }
+        if map.solar.data is .Some(sun) && s.bands>=part {return web_finish(mut s,part,sun)}
+        let empty=[0u8]
+        return web_finish(mut s,part,empty[..0])
+    } else if part==4 || part==5 {
+        let stream:Option<WestChecksum> = .None
+        if west.len()!=0 {stream=.Some(sum)}
+        else if part==4 && west_sources(map) {
+            // Compatibility with the whole-file worker.
+            west=Vec.filled(WEST_FILE,0u8)
+            if Browser.data(9,mut west)!=1 {return .Rejected}
+        } else {return .Rejected}
+        let raw=move west
+        west=Vec.filled(0,0u8)
+        if part==4 {
+            if !west_decode(mut s.west,map,move raw,stream) {return .Rejected}
+            s.pitches=pitch_registration(4,s.west.bytes,s.west.tiles)
+        } else if !summerlin_decode(mut s.west,map,move raw,stream) {return .Rejected}
+    } else {return .Rejected}
+    .Checked
+}
+
+// Each call consumes a bounded amount of work. The worker can resume a
+// normal frame between calls, including input and the live Las Vegas clock.
+fn web_prepare(mut s:WebSheet,map:South,part:i32,sliced:bool,mut west:Vec<u8>,sum:WestChecksum)->bool needs {Browser} {
+    if s.rows.len()==0 {
+        match web_decode(mut s,map,part,sliced,mut west,sum) {
+            .More=>return false,
+            .Rejected=>return true,
+            .Checked=>{}
+        }
+        if map.solar.data is .None || (part<=3 && s.bands<part) {s.ready=true;return true}
+        s.rows=Vec.filled(GROW_ROWS,0u32)
+        s.table=growing_table(part,s.pitches)
+        return false
+    }
+    let pixels=[0u32]
+    let empty=[0u8]
+    let end=std.num.min(VALLEY_BASE,s.y+64)
+    if part==4 || part==5 {
+        growing_append(mut s.rows,s.table,part,pixels[..0],s.west.bytes,s.west.tiles,s.pitches,s.y,end)
+    } else if map.solar.data is .Some(sun) {
+        if part==2 {growing_append(mut s.rows,s.table,2,s.north.light,empty[..0],sun,0,s.y,end)}
+        else {growing_append(mut s.rows,s.table,3,pixels[..0],s.valley.bytes,sun,s.pitches,s.y,end)}
+    } else {return true}
+    s.y=end
+    s.ready=end==VALLEY_BASE
+    s.ready
+}
+
+fn web_install(mut map:South,part:i32,move s:WebSheet)->bool {
+    if !s.ready {return false}
+    if part==2 {
+        map.north=.Some(move s.north)
+        map.solar.bands=s.bands
+        if s.rows.len()!=0 {map.solar.plants.north=.Some(move s.rows)}
+    } else if part==3 {
+        map.valley=.Some(move s.valley)
+        map.solar.bands=s.bands
+        if s.rows.len()!=0 {
+            map.solar.plants.sunset_pitches=s.pitches
+            map.solar.plants.valley=.Some(move s.rows)
+        }
         if map.valley is .Some(v) {map.joined=valley_join(v.bytes,map.route,map.survey_time)}
-        // Announce chunk support before the worker starts any west fetch.
-        if west_sources(map) {let _=Browser.data(9,mut empty[..0])}
-        return valley_ready(map)
-    }
-    if part==4 && west_sources(map) {
-        let raw=Vec.filled(WEST_FILE,0u8)
-        if Browser.data(9,mut raw)==0 {return false}
-        return west_attach(mut map,move raw)
-    }
-    false
+    } else if part==4 {
+        west_install(mut map,move s.west)
+        map.solar.plants.west=.Some(move s.rows)
+    } else if part==5 {
+        summerlin_install(mut map,move s.west)
+        map.solar.plants.summerlin=.Some(move s.rows)
+    } else {return false}
+    true
 }
 
 // Both western sheets have the same byte budget. The worker streams
 // one at a time and reports a canceled transfer with a negative count.
-// Older workers can still send a whole west file via web_extend.
+// Older workers can still send a whole west file via web_decode.
 // Part 10 belongs to weather and never contributes to a map checksum.
 fn web_west_input(part:i32,mut raw:Vec<u8>,mut sum:WestChecksum) needs {Browser} {
     let none=[0u8]
@@ -134,7 +240,44 @@ fn web_swap(c:u32)->u32 {
     0xff000000u32|((c&255)<<16)|(c&65280)|((c>>16)&255)
 }
 
-fn web_ground(mut day:[u32],mut night:[u32],mut md:[u32],mut mn:[u32],mut map:South)->i32 needs {Browser} {
+// North adds the west and north join bands, whose entire footprints
+// are x < -25 or y < 17 (joinmap.blood). Their path depends on the
+// original night tones. Save that small rim before night_plate darkens
+// it. Day samples are unchanged until the two new joins run.
+const WEB_RIM:u64=1479*17+74*(832-17)
+@derive(Copy,Eq)
+enum WebRim { Save,Restore,Expose }
+
+fn web_rim(mut rim:Vec<u32>,mut night:[u32],mut mn:[u32],action:WebRim) {
+    let i=0u64
+    for y in 0i32..832 {
+        let end=if y<17 {1380i32} else { -25}
+        for x in MAP_LEFT..end {
+            let k=join_address(x,y).0
+            let wing=x<0 || x>=1280
+            let old=if wing {mn[k]} else {night[k]}
+            if action==.Save {rim.push(old)}
+            else {
+                let color=if action==.Restore {rim[i]} else {night_exposure(old)}
+                if wing {mn[k]=color} else {night[k]=color}
+            }
+            i+=1
+        }
+    }
+}
+
+fn web_rejoin(mut day:[u32],mut night:[u32],mut md:[u32],mut mn:[u32],map:South,mut rim:Vec<u32>)->bool {
+    if rim.len()!=WEB_RIM || !north_ready(map) {return false}
+    web_rim(mut rim,mut night,mut mn,.Restore)
+    join_band(mut day,mut night,mut md,mut mn,map,JOIN_WEST)
+    join_band(mut day,mut night,mut md,mut mn,map,JOIN_NORTH)
+    web_rim(mut rim,mut night,mut mn,.Expose)
+    rim=Vec.filled(0,0u32)
+    true
+}
+
+fn web_ground(mut day:[u32],mut night:[u32],mut md:[u32],mut mn:[u32],mut map:South,mut rim:Vec<u32>)->i32 needs {Browser} {
+    rim=Vec.filled(0,0u32)
     let art=Browser.plates(mut day,mut md)
     if art==1 {
         for i in 0u64..day.len() {
@@ -142,11 +285,25 @@ fn web_ground(mut day:[u32],mut night:[u32],mut md:[u32],mut mn:[u32],mut map:So
             md[i]=web_swap(md[i])
         }
     }
-    if art==1 && web_illustrated(mut day,mut night,mut md,mut mn,mut map) {return 1}
+    if art==1 && web_register(mut day,mut night,mut md,mut mn,mut map) {
+        if !north_ready(map) {
+            rim=Vec.with_capacity<u32>(WEB_RIM)
+            web_rim(mut rim,mut night,mut mn,.Save)
+        }
+        night_plate(mut night,mut mn)
+        return 1
+    }
     map.gardens=PlatePlants{}
     if !web_terrain(mut day,mut night,mut md,mut mn,map) {return -2}
     night_plate(mut night,mut mn)
     if art==0 {0} else {-1}
+}
+
+// join_exposures uses the immutable south samples and enables its
+// last two edges when North arrives. Later sheets affect the horizon
+// and camera, but never the four plate exposures or receiver mask.
+fn web_plate_changed(replaced:bool,art:i32,layer:i32)->bool {
+    replaced || (art==1 && layer==2)
 }
 
 // A tap inside the frame chooses the dominant direction. Border holds,
@@ -311,10 +468,16 @@ pub fn browser()->i32 needs {Browser} {
     let clock=WebClock{}
     let west=Vec.filled(0,0u8)
     let checksum=WestChecksum{}
+    let sheet=WebSheet{}
+    // Worker part 12 negotiates preparation ticks. The same zero-byte
+    // call during a tick reports the end of this sheet, valid or not.
+    let signal=[0u8]
+    let sliced=Browser.data(12,mut signal[..0])==1
     let layer=1i32
     let leds=0i32
     let walls=0i32
-    let art=web_ground(mut day,mut night,mut md,mut mn,mut city.cache.south)
+    let rim=Vec.filled(0,0u32)
+    let art=web_ground(mut day,mut night,mut md,mut mn,mut city.cache.south,mut rim)
     city.cache.south.solar.survey_center=art!=1
     while true {
         let action=Browser.next(mut events)
@@ -326,35 +489,42 @@ pub fn browser()->i32 needs {Browser} {
             else if layer==4 {web_west_input(11,mut west,mut checksum)}
             continue
         }
+        if action==3 {
+            if web_prepare(mut sheet,city.cache.south,layer+1,true,mut west,checksum) {
+                let _=Browser.data(12,mut signal[..0])
+            }
+            continue
+        }
         let real=events[0].to_i64()*86400000+events[1].to_i64()
         let ms=events[2].to_i64()
         let extra=false
         if events[4]==layer+1 {
-            if (layer==3 || layer==4) && west.len()!=0 {
-                if layer==3 {extra=west_receive(mut city.cache.south,move west,.Some(checksum))}
-                else {extra=summerlin_receive(mut city.cache.south,move west,.Some(checksum))}
-                west=Vec.filled(0,0u8)
-                checksum=WestChecksum{}
-            } else {extra=web_extend(mut city.cache.south,layer+1)}
+            // An earlier worker cannot yield, but follows the same checks.
+            if !sliced {
+                while !web_prepare(mut sheet,city.cache.south,layer+1,false,mut west,checksum) {}
+            }
+            extra=web_install(mut city.cache.south,layer+1,move sheet)
+            sheet=WebSheet{}
+            west=Vec.filled(0,0u8)
+            checksum=WestChecksum{}
         }
         if extra {
             layer+=1
-            growing_register(mut city.cache.south,layer)
             city.pan.north=layer>=2
             city.pan.valley=layer>=3
             city.pan.west=layer>=4
             city.pan.summerlin=layer>=5
-            // A v1 west file is still usable. Only a verified v2 pair
-            // can extend the camera across its western edge.
-            if layer==4 && summerlin_sources(city.cache.south) {
-                let empty=[0u8]
-                let _=Browser.data(11,mut empty[..0])
-            }
+            if layer==3 && west_sources(city.cache.south) {let _=Browser.data(9,mut signal[..0])}
+            if layer==4 && summerlin_sources(city.cache.south) {let _=Browser.data(11,mut signal[..0])}
         }
         if events[5]!=0 || extra {
-            if events[5]!=0 || art!=0 {art=web_ground(mut day,mut night,mut md,mut mn,mut city.cache.south)}
+            if web_plate_changed(events[5]!=0,art,layer) {
+                if events[5]!=0 || !web_rejoin(mut day,mut night,mut md,mut mn,city.cache.south,mut rim) {
+                    art=web_ground(mut day,mut night,mut md,mut mn,mut city.cache.south,mut rim)
+                }
+                city.cache.strip_sun=StripSun{}
+            } else {city.cache.strip_sun.key=StripSunKey{}}
             city.cache.south.solar.survey_center=art!=1
-            city.cache.strip_sun=StripSun{}
             city.cache.south.level= -1
             city.cache.valid=false
             city.cache.aligned=false
@@ -421,6 +591,65 @@ pub fn browser()->i32 needs {Browser} {
             if waiting>0 {waiting} else if clock.replay {1} else {0})
     }
     0
+}
+
+test "Web map keeps every partial import off camera until the survey and all rows are ready" {
+    let map=no_extension()
+    map.level=27001
+    map.solar.epoch=43
+    for part in 2i32..=5 {
+        let s=WebSheet{y:VALLEY_BASE-1,rows:Vec.filled(GROW_ROWS,0u32)}
+        s.west.bytes=Vec.filled(33,0xffu8)
+        assert !web_install(mut map,part,move s)
+        assert map.level==27001 && map.solar.epoch==43 && map.solar.bands==3
+        assert map.north is .None && map.valley is .None && map.west is .None && map.summerlin is .None
+        assert map.solar.west is .None && map.solar.summerlin is .None
+        assert map.solar.plants.north is .None && map.solar.plants.valley is .None
+        assert map.solar.plants.west is .None && map.solar.plants.summerlin is .None
+    }
+}
+
+test "Web plate late northern join matches all four original exposures without grading twice" {
+    let day=Vec.filled(1280*832,0x795a44u32)
+    let night=Vec.filled(day.len(),0x152345u32)
+    let md=Vec.filled(day.len(),0x605346u32)
+    let mn=Vec.filled(day.len(),0x233145u32)
+    for i in 0u64..day.len() {
+        day[i]+=(i%27).to_u32()<<8
+        night[i]+=(i%59).to_u32()<<16
+        md[i]+=(i%97).to_u32()
+        mn[i]+=(i%41).to_u32()<<8
+    }
+    let map=South{light:Vec.filled(SOUTH_SIZE,0x456789u32),dark:Vec.filled(SOUTH_SIZE,0x112233u32),
+        current:Vec.filled(CROP_SIZE,0u32)}
+    let rd=day.clone()
+    let rn=night.clone()
+    let rm=md.clone()
+    let rmn=mn.clone()
+    for edge in [JOIN_WEST,JOIN_NORTH] {
+        join_band(mut rd,mut rn,mut rm,mut rmn,map,edge)
+    }
+    night_plate(mut rn,mut rmn)
+    let rim=Vec.with_capacity<u32>(WEB_RIM)
+    web_rim(mut rim,mut night,mut mn,.Save)
+    assert rim.len()==WEB_RIM
+    night_plate(mut night,mut mn)
+    assert !web_rejoin(mut day,mut night,mut md,mut mn,map,mut rim)
+    map.north=.Some(north_raster())
+    assert web_rejoin(mut day,mut night,mut md,mut mn,map,mut rim) && rim.len()==0
+    assert !web_rejoin(mut day,mut night,mut md,mut mn,map,mut rim)
+    for i in 0u64..day.len() {
+        assert day[i]==rd[i] && night[i]==rn[i] && md[i]==rm[i] && mn[i]==rmn[i]
+    }
+}
+
+test "Web plate replaces all sources on request and rejoins only once at North" {
+    for layer in 1i32..=5 {
+        for source in [ -1i32,0,1] {
+            assert web_plate_changed(true,source,layer)
+            assert web_plate_changed(false,source,layer)==(source==1 && layer==2)
+        }
+    }
 }
 
 priv fn web_test_link(at:i64,x:i32,y:i32)->[i32;272] {

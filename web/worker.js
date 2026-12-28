@@ -12,7 +12,7 @@ let level = 0, requested = 1, incoming = 0, loading = false;
 let artwork, artworkChanged = false, imageSource = 'survey';
 const maps = new Map(), events = [];
 const streamed = new Set();
-let transferring = 0;
+let transferring = 0, sliced = false, prepared = false;
 let nextDraw = Infinity, replay;
 
 // The worker invokes the suspended Blood loop synchronously. Keep only
@@ -140,6 +140,23 @@ async function readLayer(index, signal, activity) {
   if (!partial) maps.set(part, bytes.subarray(0, used));
 }
 
+// Let a visible draw run between short Blood preparation steps. A
+// transfer tick leaves user input and the replay clock alone. The
+// largest sheet needs fewer than 360 ticks at current chunk sizes.
+async function prepareLayer() {
+  prepared = false;
+  let yieldAfter = 0;
+  for (let i = 0; i < 512 && !failed; i++) {
+    if (!hidden && performance.now() >= Math.max(nextDraw, yieldAfter)) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      yieldAfter = performance.now() + 8;
+    }
+    transfer(12, null);
+    if (prepared) return;
+  }
+  if (!failed) stop(new Error('Unable to finish map preparation.'));
+}
+
 async function extend() {
   if (!running || hidden || loading || incoming || level === 0 || level >= requested) return;
   loading = true;
@@ -156,6 +173,8 @@ async function extend() {
   try {
     activity();
     await readLayer(index, job.signal, activity);
+    clearTimeout(timeout);
+    if (sliced && !failed) await prepareLayer();
     if (!failed) incoming = index;
   } catch {
     job.abort();
@@ -172,14 +191,22 @@ async function extend() {
 
 const env = {
   vegas_web_data(part, pointer, length) {
+    // Modern Blood asks once at startup and acknowledges the final
+    // step after decoding, validating and indexing an extension.
+    if (part === 12 && length === 0) {
+      if (transferring === 12) prepared = true;
+      else sliced = true;
+      return 1;
+    }
     const bytes = maps.get(part);
     if ((part === 9 || part === 11) && length === 0) {
       streamed.add(part);
       return bytes?.length ?? (transferring === part ? -1 : 0);
     }
     if ((part === 4 || part === 2) && length === 0) return bytes?.length ?? 0;
-    // North can be read sequentially or in one call by an older build.
-    if (!bytes || length > bytes.length || (part !== 2 && length !== bytes.length)) return 0;
+    // Only the two fixed-size raster decoders can request subspans.
+    const span = part === 2 || (part === 3 && transferring === 12);
+    if (!bytes || length > bytes.length || (!span && length !== bytes.length)) return 0;
     new Uint8Array(wasm.memory.buffer, pointer, length).set(bytes.subarray(0, length));
     if (length === bytes.length) maps.delete(part);
     else maps.set(part, bytes.subarray(length));
@@ -197,7 +224,7 @@ const env = {
       return 0;
     }
     wasm.asyncify_stop_rewind();
-    if (transferring) return 2;
+    if (transferring) return transferring === 12 ? 3 : 2;
     const words = new Int32Array(wasm.memory.buffer, pointer, length);
     const now = Date.now();
     words.fill(0);

@@ -148,6 +148,20 @@ With the compressed district maps staged locally, the final 49.7 MB request took
 
 The eleven staged files for the district survey totalled about 226 MB before adding the optional edition or gallery. The workflow checks the complete site after the gallery step. [GitHub Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) include a 1 GB site size, ten minutes to deploy and a soft monthly bandwidth limit of 100 GB. The checks above used local files and did not measure a deployment.
 
+### Drawing while a map is prepared
+
+The worker can draw the current city and accept controls while Blood prepares the next map. Part 12 negotiates these short calls at startup. Each call resumes the loader without advancing the clock or consuming a key. On the normal drawing tick, Blood installs a completed map and its ground index together. Earlier workers and programs still use their synchronous handoff.
+
+North checks and unpacks 256 KiB at a time. The valley checks up to 1 MiB per call directly in its final vector. The other two sheets still accumulate their checksums during download. Blood registers the same landmarks in the same order as the desktop, then indexes vegetation in batches of 64 rows. The worker can yield between batches. A 100% transfer means all bytes arrived. The camera can cross the new boundary after preparation succeeds.
+
+Only North adds seams to the illustrated Strip. Blood holds 85,453 original night samples around those edges until North loads, then joins both exposures and applies the night curve once. Later extensions refresh lighting and camera caches without rebuilding the Strip. Choosing a new local pair always replaces the earlier registration. The public survey needs no illustration or saved edge samples.
+
+For the focused checks, copy `package.blood` and `src/*.blood` into a scratch project. Add `web/bridge.blood.in` and `web/terrain.blood.in` there as `src/bridge.blood` and `src/terrain.blood`. Run `blood test --engine native --release --guard -k 'Web map' -k 'Web plate' -k 'Growing cover batches'`. The tests compare every word in four exposure arrays, verify row offsets across uneven batches and check that unfinished sheets cannot change the active map.
+
+In a local check against `819715e`, SHA-256 values matched for all 20 survey frames and all 23 frames using a synthetic registered pair, including a rejected change and recovery. Every frame passed a full ASCII check. Another six frames for each of the ordinary and district surveys matched native RGBA checksums. These tests ran without source artwork.
+
+A local server streamed the 49,736,595 compressed Summerlin bytes in blocks of up to 256 KiB separated by 65 ms. Chrome 159 presented 391 frames during the 13.7 seconds to the first Summerlin frame. A second run reversed from the previous boundary to `-6790,25`, stepped the clock and selected Now while the map loaded. The camera stayed there through attachment. Moving back across the boundary to `-7430,25` reused the one download. The worker presented 381 frames over the 13.4 seconds of that request.
+
 ### Earlier west valley checks
 
 The browser and Mac matched 58 fixed frames across all 247,070,720 pixels with identical local plates, a 785-trip timetable and no live observations. The added frames cover all three western stops at several hours, including daytime and evening [Lake Sahara outings](SAHARA.md). The public view also crossed the old boundary in both directions, reached the far-left limit and returned to Home. A phone-sized viewport and reload kept the camera under manual control.
