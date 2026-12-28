@@ -126,8 +126,40 @@ test "KLAS parked large and regional jets clip their carts, wings and lights at 
         touched+=1
     }
     assert touched>400
-    assert gate_fade(g.at,[gate_at(g,61.0)],3844.0)==0
-    assert gate_fade(g.at,[gate_at(g,72.0)],3844.0)>0
+    assert gate_fade(g.at,[gate_at(g,61.0)],[],0.0,62.0)==0
+    assert gate_fade(g.at,[gate_at(g,72.0)],[],0.0,62.0)>0
+}
+
+test "KLAS parked neighbours yield to the strongest report in either order" {
+    let g=sample_gate()
+    let jet=Plane{ground:true,model:airframe("B738","")}
+    let r=gate_report_radius(jet)
+    assert r>23.53 && r<23.54
+    for m in [Airframe{},airframe("","A3"),airframe("B77W",""),airframe("EC30",""),airframe("C172","")] {
+        assert gate_report_radius(Plane{ground:true,model:m})==0.0
+    }
+    assert gate_report_radius(Plane{model:jet.model})==0.0
+    // A8 and A10 reference centres are 58.61 m apart in the December
+    // survey (© OpenStreetMap contributors, ODbL 1.0). Synthetic pair.
+    let near=gate_at(g,58.61)
+    let far=gate_at(g,59.5)
+    assert gate_weight(g.at,[near])==0
+    assert gate_fade(g.at,[near],[r],r,60.0)==72
+    assert gate_fade(g.at,[near,far],[r,0.0],r,60.0)==0
+    assert gate_fade(g.at,[far,near],[0.0,r],r,60.0)==0
+    // Approaching and leaving the same stand use identical weights.
+    let last=0i32
+    for tick in 0i32..=850 {
+        let d=tick.to_f64()/10.0
+        let p=gate_at(g,d)
+        let w=gate_fade(g.at,[p],[r],r,60.0)
+        assert w>=last && w-last<=2
+        if d<=49.0 {assert w==0}
+        if d>=73.1 {assert w==256}
+        assert w>=gate_weight(g.at,[p])
+        assert gate_fade(g.at,[p],[0.0],r,60.0)==gate_weight(g.at,[p])
+        last=w
+    }
 }
 
 test "KLAS parked scene keeps the fitted size at a day boundary, yields to reports and accepts an older map" {
@@ -175,8 +207,104 @@ test "KLAS parked scene keeps the fitted size at a day boundary, yields to repor
                 let ll=airport_geo(site.x,site.y)
                 let observed=Plane{lat:ll.0,lon:ll.1,feet:2100.0,ground:true,opacity:256}
                 assert gate_scene(mut image,gates,[observed],1,now,t,pan,mut marks,mut parked,mut service,sun)==0
+                if offset==0 {
+                    observed.model=airframe("B738","")
+                    assert gate_scene(mut image,gates,[observed],1,now,t,pan,mut marks,mut parked,mut service,sun)==0
+                    observed.lon+=58.61/90000.0
+                    // Filtered records must not shift the pairing of radii
+                    // with map positions. The visit keeps its exact pose.
+                    let ignored=Plane{opacity:256,feet:5000.0}
+                    assert gate_scene(mut image,gates,[ignored,observed],2,now,t,pan,mut marks,mut parked,mut service,sun)==1
+                    let kept=parked[0]
+                    assert kept.p.opacity>0 && kept.p.opacity<jet.p.opacity
+                    assert kept.x==jet.x && kept.y==jet.y && kept.p.track==jet.p.track && kept.p.model==jet.p.model
+                    assert kept.shade.power>0 && kept.shade.power<jet.shade.power
+                    observed.model=Airframe{}
+                    assert gate_scene(mut image,gates,[observed],1,now,t,pan,mut marks,mut parked,mut service,sun)==0
+                }
             }
         }
         gates.stands[i]=GateStand{at:MapPin{x:1420.0,y:1020.0},north:1.0,key:3000}
     }
+}
+
+test "KLAS gate expiry restores one visit after the last reported pixel without a stale jet" {
+    let end=1798657200000i64
+    let ll=airport_geo(895.0,-19.0)
+    let p=Plane{lat:ll.0,lon:ll.1,feet:2100.0,track:91.0,ground:true,model:airframe("B738","")}
+    let flights=FlightPool{stamp:end-12600,tracking:true}
+    air_insert(mut flights,1,AirFix{at:end-17600,point:p})
+    air_insert(mut flights,1,AirFix{at:end-12600,point:p})
+    let gates=GateMap{size:1}
+    for key in 1i32..128 {
+        let v=gate_test_visit(key,end)
+        if v.age>50000 && v.span-v.age>50000 {
+            gates.stands[0]=GateStand{at:strip_xy(p.lat,p.lon),north:1.0,key:key}
+            break
+        }
+    }
+    assert gates.stands[0].key>0
+    let pan=south_pan(4153,719)
+    let image=Vec.filled(1280*832,0u32)
+    let marks=[0u64;832]
+    let service=ServiceScene{}
+    let parked=[RampJet{};1]
+    let seen=[RampJet{};1]
+    let points=[Plane{};1]
+    let releases=[GateRelease{};1]
+    // Seek backwards too. The last positive lamp value is 42 ms
+    // before the nominal expiry. No feed refresh follows this pair.
+    for dt in [-800i64,-42,-41,-1,0,200,400,600,800,400,-42] {
+        let now=end+dt
+        let t=vegas_date(now)
+        let sun=AircraftSun{power:1.0}
+        let count=flight_points(mut points,flights,now)
+        let n=gate_releases(mut releases,flights,now)
+        let active=camera_turns(mut seen,points,count,now,pan,flights,true,sun)
+        let k=timed_gate_scene(mut image,gates,points,count,now,t,pan,mut marks,mut parked,
+            mut service,sun,releases[..n])
+        assert k+active<=1
+        assert count==(if dt<= -42 {1i32} else {0})
+        assert active==count.to_u64()
+        assert n==(if dt>= -41 && dt<800 {1u64} else {0})
+        if dt<=0 {assert k==0}
+        else {
+            assert airport_mode(flights,now)==.Stale && k==1
+            assert parked[0].style==.Stand && parked[0].p.opacity==lamp_fade(dt.to_i32(),800)*211/256
+            if dt==400 {
+                assert parked[0].shade.power==54
+                // Another active report still owns the overlapping area.
+                let other=p
+                other.opacity=1
+                assert timed_gate_scene(mut image,gates,[other],1,now,t,pan,mut marks,mut parked,
+                    mut service,sun,releases[..n])==0
+            }
+        }
+    }
+}
+
+test "KLAS gate expiry ignores single fixes and ongoing pairs but finds a delayed split" {
+    let at=1798657200000i64
+    let p=Plane{lat:36.080,lon: -115.14,feet:2120.0,ground:true,model:airframe("B738","")}
+    let releases=[GateRelease{};2]
+    let pool=FlightPool{stamp:at,tracking:true}
+    assert gate_releases(mut releases,FlightPool{},at)==0
+    air_insert(mut pool,1,AirFix{at:at,point:p})
+    assert gate_releases(mut releases,pool,at+13000)==0
+    air_insert(mut pool,1,AirFix{at:at+5000,point:p})
+    pool.stamp=at+5000
+    assert gate_releases(mut releases,pool,at+13000)==0
+    let q=p
+    q.lon+=0.0001
+    pool.stamp=at+15900
+    assert air_receive(mut pool,1,AirFix{at:at+15900,point:q},at+17000)
+    assert gate_releases(mut releases,pool,at+17000)==0
+    assert gate_releases(mut releases,pool,at+18000)==1
+    assert releases[0].amount==128 && releases[0].radius==gate_report_radius(p)
+    assert releases[0].at.x==strip_xy(p.lat,p.lon).x
+    assert gate_releases(mut releases,pool,at+18400)==0
+    assert gate_releases(mut releases,pool,at+28900)==0
+    // A packet timestamp too far ahead invalidates the entire view.
+    pool.stamp=at+21000
+    assert gate_releases(mut releases,pool,at+18000)==0
 }
