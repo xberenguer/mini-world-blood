@@ -1,0 +1,162 @@
+namespace projector
+
+// Travel level 6 is a single transaction after Summerlin. The worker
+// negotiates part 15 before rendering, then returns next() actions
+// 16..20 with one bounded chunk each. Action 15 drops the full staging
+// area. Acknowledgments 21 and 22 mean file accepted or batch rejected.
+// Only the worker sees HTTP EOF. It requests publication on a normal
+// frame after all five exact lengths, checksums and EOFs have passed.
+struct WebRidges {
+    part:i32=16,crc:u32=0
+    raw:Vec<u8>=Vec.filled(0,0u8)
+    atlas:RidgeAtlas=ridge_empty()
+}
+
+fn web_ridge_size(part:i32)->u64 {
+    match part {
+        16=>RIDGE_CLIMATE,17=>RIDGE_ROAD_SIZE,18=>VALLEY_STREET_MAX,
+        19=>RIDGE_GRID,20=>BASIN_SIZE,_=>0
+    }
+}
+
+fn web_ridge_accept(part:i32,start:u64,count:i32)->bool {
+    let size=web_ridge_size(part)
+    start<size && count>0 && count<=1048576 && count.to_u64()<=size-start
+}
+
+fn web_ridge_check(s:WebRidges)->bool {
+    if s.raw.len()!=web_ridge_size(s.part) {return false}
+    match s.part {
+        16=>s.crc==RIDGE_CLIMATE_CRC,
+        17=>ridge_road_check(s.raw),
+        18=>valley_streets_valid(s.raw,s.atlas.roads),
+        19=>s.crc==RIDGE_GRID_CRC,
+        20=>basin_checked(s.raw,.Some(s.crc)),
+        _=>false
+    }
+}
+
+// The CRC of the large grids is accumulated over exactly the bytes
+// just copied. Roads and streets have small, self-framed native checks.
+fn web_ridge_advance(mut s:WebRidges,start:u64)->WebRead {
+    let end=s.raw.len()
+    if end<=start || end>web_ridge_size(s.part) {return .Rejected}
+    if s.part!=17 && s.part!=18 {s.crc=std.hash.crc32c_from(s.crc,s.raw[start..end])}
+    if end<web_ridge_size(s.part) {return .More}
+    if !web_ridge_check(s) {return .Rejected}
+    if s.part==16 {s.atlas.climate=move s.raw}
+    else if s.part==17 {s.atlas.roads=move s.raw}
+    else if s.part==18 {s.atlas.streets=move s.raw}
+    else if s.part==19 {s.atlas.base=move s.raw}
+    else {s.atlas.basin=move s.raw}
+    s.raw=Vec.filled(0,0u8)
+    s.crc=0
+    s.part+=1
+    .Checked
+}
+
+fn web_ridge_input(mut s:WebRidges,part:i32)->WebRead needs {Browser} {
+    if part!=s.part {return .Rejected}
+    let spare=[0u8]
+    let start=s.raw.len()
+    // The host must reserve linear memory successfully before sending
+    // the first chunk. An old worker or a failed preflight returns zero.
+    if part==16 && start==0 && Browser.data(23,mut spare[..0])!=1 {return .Rejected}
+    let count=Browser.data(part,mut spare[..0])
+    if !web_ridge_accept(part,start,count) {return .Rejected}
+    if start==0 {s.raw=Vec.with_capacity<u8>(web_ridge_size(part))}
+    s.raw.resize_u8(start+count.to_u64(),0)
+    if Browser.data(part,mut s.raw[start..])!=1 {return .Rejected}
+    web_ridge_advance(mut s,start)
+}
+
+fn web_ridge_publish(mut city:WindowCity,move s:WebRidges)->bool {
+    if s.part!=21 || s.raw.len()!=0 || !summerlin_ready(city.cache.south) ||
+        s.atlas.climate.len()!=RIDGE_CLIMATE || s.atlas.roads.len()!=RIDGE_ROAD_SIZE ||
+        s.atlas.streets.len()!=VALLEY_STREET_MAX || s.atlas.base.len()!=RIDGE_GRID ||
+        s.atlas.basin.len()!=BASIN_SIZE {return false}
+    s.atlas.ink=Vec.filled(RIDGE_WORDS,0u32)
+    s.atlas.grid=Vec.filled(CROP_SIZE,0u32)
+    city.ridges=move s.atlas
+    city.pan.mountains=true
+    true
+}
+
+test "Web mountain budgets reject empty, oversized, extra and reversed chunks before allocation" {
+    assert web_ridge_size(15)==0 && web_ridge_size(21)==0
+    let total=0u64
+    for part in 16i32..=20 {
+        let n=web_ridge_size(part)
+        total+=n
+        for count in [-1i32,0,1048577,2147483647] {assert !web_ridge_accept(part,0,count)}
+        assert web_ridge_accept(part,0,1048576)
+        assert web_ridge_accept(part,n-1,1) && !web_ridge_accept(part,n-1,2)
+        assert !web_ridge_accept(part,n,1) && !web_ridge_accept(part,0xffffffffffffffff,1)
+    }
+    assert total==761826468 && total+4*(RIDGE_WORDS+CROP_SIZE)==775269800
+    let s=WebRidges{}
+    s.raw=Vec.filled(32,0u8)
+    assert web_ridge_advance(mut s,32)==.Rejected && web_ridge_advance(mut s,33)==.Rejected
+    assert !web_ridge_check(s)
+}
+
+test "Web mountain CRC covers every partial chunk and no rejected part can publish" {
+    let s=WebRidges{}
+    for c in b"123456789" {
+        let start=s.raw.len()
+        s.raw.push(c)
+        assert web_ridge_advance(mut s,start)==.More
+        assert s.crc==std.hash.crc32c(s.raw)
+    }
+    assert s.crc==0xe3069283 && s.part==16 && !web_ridge_check(s)
+    let p=web_ridge_size(16)
+    s.raw.resize_u8(p,0)
+    assert web_ridge_advance(mut s,9)==.Rejected && s.part==16 && s.atlas.climate.len()==0
+    let city=window_city()
+    city.pan=summerlin_pan(-10080,-700)
+    assert !web_ridge_publish(mut city,move s)
+    assert city.pan.x== -10080 && city.pan.y== -700 && !city.pan.mountains && !ridge_ready(city.ridges)
+    let retry=WebRidges{}
+    assert retry.part==16 && retry.crc==0 && retry.raw.len()==0
+    assert !web_ridge_publish(mut city,WebRidges{part:21})
+    assert !city.pan.mountains && !ridge_ready(city.ridges)
+}
+
+test "Web mountain replay waits for a capable host and all files before moving or changing time" {
+    let city=window_city()
+    let nav=MacNavigation{}
+    let input=mac_input()
+    let at=1797364800123i64
+    let real=at+72654321
+    let clock=WebClock{}
+    for p in [(RIDGE_LEFT,RIDGE_TOP),(RIDGE_RIGHT,RIDGE_BOTTOM),(RIDGE_LEFT+1,RIDGE_TOP+1),
+            (RIDGE_RIGHT-1,RIDGE_BOTTOM-1),(PAN_SUMMERLIN-1,0),(PAN_FAR_EAST+1,0),
+            (0,PAN_NORTH-1),(0,PAN_FAR_SOUTH+1)] {
+        city.pan=summerlin_pan(37,-71)
+        let link=web_test_link(at,p.0,p.1)
+        assert web_view(mut city,mut nav,mut input,mut clock,link,5,false,0,real)==0
+        for level in 1i32..6 {
+            assert web_view(mut city,mut nav,mut input,mut clock,link,level,true,0,real)==6
+            assert !clock.replay && clock.shift==0 && city.pan.x==37 && city.pan.y== -71
+        }
+        city.pan.mountains=true
+        assert web_view(mut city,mut nav,mut input,mut clock,link,6,true,9000,real+9000)==0
+        assert city.pan.x==p.0 && city.pan.y==p.1 && city.pan.mountains
+        let wall=real+9000+web_clock(city.dial,[],mut clock,9000)
+        window_controls(mut city,wall,9000,[],[])
+        assert city.now==at && city.phase==at && clock.replay
+        clock=WebClock{}
+    }
+    for p in [(RIDGE_LEFT-1,0i32),(RIDGE_RIGHT+1,0),(0,RIDGE_TOP-1),(0,RIDGE_BOTTOM+1)] {
+        let link=web_test_link(at,p.0,p.1)
+        assert web_view(mut city,mut nav,mut input,mut clock,link,6,true,0,real)==0
+        assert !clock.replay && clock.shift==0
+    }
+    for code in 41i64..=51 {
+        mac_navigate(mut nav,mut city,code,0)
+        let expected=ridge_place(code)
+        assert city.pan.mountains && city.pan.x==expected.x && city.pan.y==expected.y
+        city.pan=web_tour(55000,city.pan)
+        assert city.pan.mountains && city.pan.summerlin && city.pan.valley
+    }
+}

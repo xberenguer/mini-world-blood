@@ -64,6 +64,17 @@ See [the terrain credits](TERRAIN-BUILD.md#registration-and-surface-measurements
 for the other sources. No source imagery or capture is required to build
 these numeric layers.
 
+### Download prepared data
+
+To skip the source bake, download the [December 2026 map layers](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-region-20261228) with the command below. Run it from the project root against an existing, separate directory outside the checkout. It checks the size and SHA-256 of each archive and each decoded file. It refuses to overwrite an existing layer.
+
+```sh
+mkdir ../valley-layers
+python3 -B tools/terrain/stage.py native ../valley-layers
+```
+
+For an offline install, add `--source /path/to/archives` with all five original gzip files. Place the verified contents in a separate prepared city directory. The browser uses the same decoded bytes in [an optional download](BROWSER.md#mountains-and-lake-mead).
+
 ## Exploring the full rectangle
 
 Place the five uncompressed files beside the existing district files in

@@ -688,3 +688,110 @@ test('show timeout and fatal worker guard discard even a late successful respons
     assert.equal(f.frames.length, broken ? 0 : 1);
   }
 });
+
+// Keep the host state machine real. Substitute a tiny consumer at the
+// synchronous Wasm boundary so the low-memory CI run needs no public data.
+function regionalFixture({ available = true, supports = true, memory = true } = {}) {
+  const requests = [], posts = [], calls = [];
+  const host = {
+    self: {}, AbortController, performance, DecompressionStream, clearTimeout,
+    // Drain the cooperative chunk yields before turn() advances the fixture.
+    setTimeout: (fn, ms) => ms === 0 ? queueMicrotask(fn) : setTimeout(fn, ms),
+    postMessage: event => posts.push(event), calls, memory, available, supports,
+    fetch: (url, options) => new Promise(resolve => requests.push({url, options, resolve})),
+  };
+  vm.runInNewContext(source + `
+    level = requested = 5;
+    running = true;
+    offerRegion = available;
+    const buffer = {byteLength: 512 * MiB};
+    wasm = { memory: {buffer, grow(pages) {
+      if (!memory) throw new RangeError('capacity');
+      buffer.byteLength += pages * 65536;
+    }}};
+    env.vegas_web_data(13, 0, 0);
+    if (supports) env.vegas_web_data(15, 0, 0);
+    for (const file of regionFiles) file[1] = 4;
+    transfer = (part, chunk) => {
+      calls.push(part);
+      if (chunk && chunk.length === 4) regionAck = chunk[0] === 255 ? 22 : 21;
+    };
+    globalThis.status = () => ({incoming, level, regionJob, failed});
+  `, host);
+  const send = data => host.self.onmessage({ data });
+  const start = () => send({ type: 'layers', count: 6, region: true });
+  const cancel = () => send({ type: 'view' });
+  function supply(name) {
+    const request = requests.shift();
+    assert.equal(request.url, './' + name + '.bin.gz');
+    assert.equal(request.options.mode, 'same-origin');
+    assert.equal(request.options.redirect, 'error');
+    assert.equal(request.options.credentials, 'omit');
+    let controller;
+    const body = new ReadableStream({start(c) { controller = c; }});
+    request.resolve({ status: 200, headers: { get: () => 'gzip' }, body });
+    return controller;
+  }
+  return { start, send, cancel, supply, requests, posts, calls, status: host.status };
+}
+
+test('region requires a current site, a current bridge, consent and sufficient memory', () => {
+  for (const mode of [{ available: false }, { supports: false }, { memory: false }]) {
+    const f = regionalFixture(mode);
+    f.send({type: 'layers', count: 6});
+    assert.equal(f.posts.length, 0);
+    f.start();
+    assert.equal(f.requests.length, 0);
+    assert.equal(f.status().level, 5);
+    assert.equal(f.status().incoming, 0);
+    if (mode.memory === false) assert.equal(f.posts.at(-1).reason, 'memory');
+    else assert.equal(f.posts.length, 0);
+  }
+});
+
+test('region waits for the fifth EOF, cancels cleanly and retries without old bytes', async () => {
+  const f = regionalFixture();
+  const order = ['season', 'mountain-roads', 'mountain-streets', 'ridge', 'basin'];
+  f.send({ type: 'layers', count: 6 });
+  assert.equal(f.requests.length, 0);
+  f.start();
+  const old = f.requests.shift();
+  f.cancel();
+  assert.equal(old.options.signal.aborted, true);
+  f.start();
+  old.resolve({status: 200, body: null});
+  for (const name of order) {
+    const stream = f.supply(name);
+    stream.enqueue(new Uint8Array([1, 2, 3, 4]));
+    await turn();
+    assert.equal(f.status().incoming, 0);
+    assert.equal(f.requests.length, 0);
+    stream.close();
+    await turn();
+  }
+  assert.deepEqual(f.calls, [15, 16, 17, 18, 19, 20]);
+  assert.equal(f.status().incoming, 6);
+  assert.equal(f.posts.at(-1).loaded, 20);
+  assert.ok(!f.posts.some(p => p.type === 'unavailable'));
+  f.cancel();
+  assert.equal(f.calls.at(-1), 15);
+  assert.equal(f.status().incoming, 0);
+  assert.equal(f.status().level, 5);
+});
+
+test('bad region sizes, a rejected file or trailing data keep the city available', async () => {
+  const f = regionalFixture();
+  for (const chunks of [[], [[1, 2]], [[1, 2, 3, 4, 5]], [[255, 2, 3, 4]], [[1, 2, 3, 4], [5]]]) {
+    f.start();
+    const stream = f.supply('season');
+    for (const chunk of chunks) stream.enqueue(Uint8Array.from(chunk));
+    stream.close();
+    await turn();
+    assert.equal(f.calls.at(-1), 15);
+    assert.equal(f.posts.at(-1).reason, 'download');
+    assert.equal(f.status().level, 5);
+    assert.equal(f.status().incoming, 0);
+    assert.equal(f.status().regionJob, undefined);
+    assert.equal(f.requests.length, 0);
+  }
+});
