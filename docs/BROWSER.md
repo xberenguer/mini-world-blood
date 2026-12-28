@@ -104,3 +104,7 @@ Peak WebAssembly linear memory plus the worker's explicit map buffers fell from 
 The public page stayed responsive through a missing file, interrupted connection, short and oversized bodies, an older survey and an invalid checksum. Further checks removed the entire checksum and flipped each of its four bytes separately. After the missing-file check, all 19 consecutive failed transfers held linear memory at 376.69 MiB. The next valid request succeeded. Canceling the jump, dragging the map, returning Home, hiding the page and finishing the download kept the camera at Home. A queued one-minute click ran once on return. A reload during another transfer reopened the live Strip.
 
 The previous and streaming programs matched 72 full 2560 × 1664 RGBA frame hashes and 46 more during failures and retries. All four combinations of worker and program matched another 33 frames.
+
+### Rebuilding the public viewer
+
+At `623508e`, a clean Linux ARM64 build of the browser program and all five layers produced exactly the ten public files. On macOS, 93 focused native tests and eight public map and solar checks passed with release guards. The fresh build passed Chrome checks for manual west travel, the last survey column, clock controls, reload, seven solar failures, five west failures, delayed completion after cancellation and local wall media. No private files are required for those tests. Physical phone memory and the final attachment pause remain useful follow-up measurements.
