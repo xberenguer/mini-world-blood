@@ -1,0 +1,147 @@
+namespace projector
+
+test "I-15 detector shifts stay inside the published or simulated overnight reductions" {
+    for start in [1757646000000i64,1798443900000] {
+        let w=overnight_work(start)
+        assert w.origin==(if start==1757646000000 {2i32} else {1})
+        for now in [start-1,start,w.end,w.end+1] {
+            assert detector_crew(w,now,start+123000,true)==DetectorCrew{}
+        }
+        assert detector_crew(w,start+4250,start,true).power==128
+        assert detector_crew(w,start+20000,start,true).work==0
+        assert detector_crew(w,w.end-20000,start,false).work==0
+        let mid=(w.begin+w.end)/2
+        for central in [false,true] {
+            let rest=mid+(if central {180000i64} else {-180000})
+            let stopped=detector_crew(w,rest,rest,central)
+            assert stopped.power==256 && stopped.work==0 && stopped.bar==76
+            assert detector_crew(w,rest,rest,!central).work==256
+            let motion=start+144000-(if central {0i64} else {8500})
+            let moving=detector_crew(w,mid,motion,central)
+            let later=detector_crew(w,mid,motion+9000,central)
+            assert moving.power==256 && moving.work==256 && moving.bar>stopped.bar
+            assert moving.runner!=later.runner && moving.saw!=later.saw
+            assert moving==detector_crew(w,mid,motion,central)
+        }
+    }
+    let nye=RoadWindow{origin:3,begin:1798776000000,end:1798797600000}
+    assert detector_crew(nye,nye.begin+150000,nye.begin,true)==DetectorCrew{}
+    assert detector_crew(overnight_work(1726200300000),1726200300000,1726200300000,true)==DetectorCrew{}
+}
+
+test "I-15 detector gear stays in the closed stream, leaves decks clear and survives ASCII" {
+    let .Some(full)=valley_link(valley_test_core(),valley_test_tail()) else {assert false;return}
+    let at=1798444170000i64
+    let road=freeway_path()
+    assert road[90]==730 && road[93]==780
+    let site=detector_plate(road)
+    for k in 7i32..44 {
+        let p=lane_point(road,90,k.to_f64()/50.0,-1.0,freeway_offset(5),1.4)
+        assert std.f64.abs((p.x-site.x)*site.dy-(p.y-site.y)*site.dx)<0.18
+    }
+    let north=full[I15_JOIN_ROWS..]
+    let surveyed=i15_pose(north,5,88.0)
+    let legacy=south_route(SOUTH_I15_NB)
+    for m in 3810i32..4000 {
+        assert south_sight(legacy,0,m)==256 && !south_open(SOUTH_I15_NB,m,.I15Work)
+        assert south_open(SOUTH_I15_NB,m,.Open)
+    }
+    let obs=0x10111bu32
+    let pix=Vec.filled(2560*1664,obs)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let ref=Vec.filled(136*136,obs)
+    for path in 0i32..3 {
+        let center=path==0
+        let p=if center {site} else if path==1 {surveyed} else {south_point(legacy,3900.0,south_offset(legacy,0))}
+        for sample in 0i32..7 {
+            let odd=if sample<4 {sample} else {0i32}
+            let pan=valley_pan(624+odd%2,880+odd/2)
+            let phase=if sample==5 {at+9000} else {at}
+            let join=if sample==4 {MotionJoin{outgoing:at,weight:117}} else {MotionJoin{}}
+            let tiles=0u64
+            for k in mut keys {k=1}
+            clear_damage(mut keys)
+            if center {detector_home(mut pix,mut keys,mut tiles,pan,phase,join)}
+            else {
+                let clock=DistrictClock{now:at,phase:phase}
+                let route=if path==1 {full[..]} else {full[..0]}
+                detector_south(mut pix,mut keys,mut tiles,pan,clock,join,route)
+            }
+            let changed=0i32
+            let points=0i32
+            for j in 0u64..ref.len() {
+                let u=2*p.x.to_i32()+(j%136).to_i32()-68
+                let v=2*p.y.to_i32()+(j/136).to_i32()-68
+                let x=u-pan.x
+                let y=v-pan.y
+                let k=(y*2560+x).to_u64()
+                if sample==0 {ref[j]=pix[k]}
+                if pix[k]!=ref[j] {changed+=1}
+                if pix[k]==obs {continue}
+                points+=1
+                let col=x/5
+                let row=(y+1)/7
+                assert keys[(row*512+col).to_u64()]==0
+                assert damaged(keys,(row/17*16+col/32).to_u64())
+                assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+                if center {
+                    assert !road_cover(u/2,v/2) && !freeway_gantry(u/2,v/2) && freeway_gap(u/2,v/2)!=0
+                } else if path==1 {assert i15_visible(north,Pan{},u/2,v/2)}
+                let a=(u.to_f64()-0.5)/2.0-p.x
+                let b=(v.to_f64()-0.5)/2.0-p.y
+                assert std.f64.abs(b*p.dx-a*p.dy)<1.29
+            }
+            if sample==5 {assert changed>20} else {assert changed==0}
+            assert points>100 && points<400
+            if sample==6 {
+                ascii_finish(mut pix,keys)
+                assert ascii_frame(pix)
+            }
+            for y in 2*p.y.to_i32()-68-pan.y..2*p.y.to_i32()+68-pan.y {
+                for x in 2*p.x.to_i32()-68-pan.x..2*p.x.to_i32()+68-pan.x {
+                    pix[(y*2560+x).to_u64()]=obs
+                }
+            }
+        }
+        for c in pix {assert c==obs}
+    }
+}
+
+test "I-15 detector mainline respects partial cover, outgoing dial, fallback date and missing shifts" {
+    let at=1757646270000i64
+    let off=at-900000
+    let route=valley_test_core()
+    let pan=valley_pan(621,895)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    let held=DistrictClock{now:at,phase:off}
+    detector_south(mut pix,mut keys,mut tiles,pan,held,MotionJoin{},route)
+    assert tiles==0
+    detector_south(mut pix,mut keys,mut tiles,pan,held,MotionJoin{},[])
+    assert tiles!=0
+    for c in mut pix {c=0}
+    tiles=0
+    let shift=DistrictClock{now:off,phase:at}
+    detector_south(mut pix,mut keys,mut tiles,pan,shift,MotionJoin{},[])
+    assert tiles==0
+    for j in 48u64..56 {route[704+j]=route[704+j]&65535}
+    detector_south(mut pix,mut keys,mut tiles,pan,held,MotionJoin{outgoing:at,weight:128},route)
+    assert tiles!=0
+    let touched=0i32
+    for k in 0u64..pix.len() {
+        let color=pix[k]
+        if color==0 {continue}
+        let y=((k/2560).to_i32()+pan.y)/2-832
+        assert y<48 || y>=56
+        assert ((color>>16)&255)<=128 && ((color>>8)&255)<=128 && (color&255)<=128
+        touched+=1
+        pix[k]=0
+    }
+    assert touched>20
+    for j in 0u64..100 {route[704+j]=route[704+j]&65535}
+    tiles=0
+    detector_south(mut pix,mut keys,mut tiles,pan,shift,MotionJoin{},route)
+    assert tiles==0
+    for c in pix {assert c==0}
+}
