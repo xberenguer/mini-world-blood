@@ -1,0 +1,115 @@
+namespace projector
+
+priv fn basin_at(ms:i64)->BasinPass {basin_time(vegas_date(ms),ms)}
+
+test "Boulder Basin calendar keeps a quiet gap and follows the local day" {
+    for start in [1781967840000i64,1797369300000,1773001800000,1793551320000,
+                  1798742700000,1798834560000] {
+        let t=basin_at(start)
+        assert t.age==0 && basin_at(start-1).age<0
+        for delta in [1i32,279,59999,60000,60001,390000,BASIN_MS-1] {
+            let run=basin_at(start+delta.to_i64())
+            assert run.age==delta && run.back==t.back
+        }
+        assert basin_at(start+BASIN_MS.to_i64()).age<0
+    }
+    assert !basin_at(1781968230000).back && basin_at(1797369690000).back
+    assert basin_at(1709236800000).age<0
+    let months=[0i32;12]
+    for i in 0i64..365 {
+        let t=vegas_date(1767297600000+86400000*i)
+        let last= -30i32
+        for minute in 0i32..1440 {
+            t.hour=minute/60
+            t.minute=minute%60
+            let run=basin_time(t,0)
+            if run.age<0 {continue}
+            if run.age==0 {
+                assert minute-last>20
+                last=minute
+                months[(t.month-1).to_u64()]+=1
+            }
+            assert minute>=t.dawn+60 && minute<t.sunset-75
+            assert run.age==(minute-last)*60000 && run.age<BASIN_MS
+        }
+    }
+    for m in months {assert m>0}
+    assert months[6]>2*months[0] && months[5]>2*months[11]
+}
+
+test "Boulder Basin hull reverses on the same arc with a physical crossbeam" {
+    for i in 0i32..=780 {
+        let a=basin_hull(BasinPass{age:i*1000})
+        let b=basin_hull(BasinPass{age:BASIN_MS-i*1000,back:true})
+        assert a.x==b.x && a.y==b.y && a.dx== -b.dx && a.dy== -b.dy
+        assert a.x>12384.0 && a.x<=12700.0 && a.y>= -7200.0 && a.y<= -5340.0
+        // Undo the same city registration to check both vectors in metres.
+        let d=0.277079*0.195327+0.267761*0.186376
+        let e=(0.195327*a.dx-0.267761*a.dy)/d
+        let n=( -0.186376*a.dx-0.277079*a.dy)/d
+        assert std.f64.abs(e*e+n*n-1.0)<0.00001
+        assert std.f64.abs(a.sx+0.277079*n+0.267761*e)<0.00001
+        assert std.f64.abs(a.sy-0.186376*n+0.195327*e)<0.00001
+        if i<780 {
+            let p=basin_hull(BasinPass{age:i*1000+1000})
+            let dx=p.x-a.x
+            let dy=p.y-a.y
+            let east=(0.195327*dx-0.267761*dy)/d
+            let north=( -0.186376*dx-0.277079*dy)/d
+            let speed=std.f64.sqrt(east*east+north*north)
+            assert speed>8.7 && speed<9.8
+        }
+    }
+}
+
+test "Boulder Basin rejects dry center or perimeter samples and missing data" {
+    let mask=Vec.filled(53*8195*4,0xc7u8)
+    assert basin_water(mask)
+    for v in 0u64..53 {
+        for u in 0u64..27 {
+            if u!=0 && u!=26 && v!=0 && v!=52 && (u!=13 || v!=26) {continue}
+            let at=4*(8195*v+u)+2
+            mask[at]=0x70
+            assert !basin_water(mask)
+            mask[at]=0xf7
+        }
+    }
+    let out=Vec.filled(1281*833,0x123456u32)
+    let s=MapBox{left:11745,top: -6686,right:13025,bottom: -5854}
+    assert !valley_craft(mut out,s,1781968230000,mask)
+    assert !valley_craft(mut out,MapBox{},1781968230000,mask)
+    for c in out {assert c==0x123456}
+}
+
+test "Boulder Basin half step and four edge cuts preserve all visible wake marks" {
+    let sea=0x1c3944u32
+    let full=Vec.filled(1281*44,sea)
+    let crop=Vec.filled(1281*44,sea)
+    for ms in [1781968230000i64,1797369690000,1781968230183] {
+        let run=basin_at(ms)
+        let h=basin_hull(run)
+        let all=MapBox{left:12364,right:12407,top: -6291,bottom: -6248}
+        for j in 0u64..44 {for i in 0u64..44 {full[j*1281+i]=sea}}
+        assert basin_paint(mut full,all,run,h)
+        let marks=0i32
+        for j in 0u64..43 {for i in 0u64..43 {
+            if full[j*1281+i]!=sea {
+                assert i>2 && i<40 && j>2 && j<40
+                marks+=1
+            }
+        }}
+        assert marks>30 && marks<210
+        for shift in [(0i32,0i32),(21,0),(0,21),(21,21)] {
+            for j in 0u64..23 {for i in 0u64..23 {crop[j*1281+i]=sea}}
+            let x=all.left+shift.0
+            let y=all.top+shift.1
+            let part=MapBox{left:x,right:x+22,top:y,bottom:y+22}
+            let _=basin_paint(mut crop,part,run,h)
+            for j in 0u64..23 {for i in 0u64..23 {
+                let at=j*1281+i
+                if i==22 || j==22 {assert crop[at]==sea}
+                else {assert crop[at]==full[at+shift.1.to_u64()*1281+shift.0.to_u64()]}
+            }}
+        }
+    }
+}

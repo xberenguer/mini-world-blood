@@ -1,0 +1,154 @@
+namespace projector
+
+// A short open-water portion of Boulder Basin. No marina traffic,
+// vessel identities or charter timetable. See docs/BOULDER.md.
+const BASIN_MS:i32=13*60000
+@derive(Copy,Eq)
+struct BasinPass {age:i32= -1,back:bool=false}
+
+@overflow(wrap)
+priv fn basin_draw(day:u32,minute:i32)->u32 {
+    let z=day*0x71cf5409u32+minute.to_u32()*0x9e3779b9u32
+    z=(z^(z>>16))*0x7feb352du32
+    z=(z^(z>>15))*0x846ca68bu32
+    z^(z>>16)
+}
+
+// Each local minute gets a reproducible chance. Reject nearby starts,
+// including those just behind the requested time. Seeking backwards
+// therefore needs neither a vessel list nor a random number generator.
+priv fn basin_time(t:VegasTime,ms:i64)->BasinPass {
+    let minute=t.hour*60+t.minute
+    let first=std.num.max(480,t.dawn+60)
+    let last=t.sunset-75-BASIN_MS/60000
+    if minute<first || minute>=last+BASIN_MS/60000 {return BasinPass{}}
+    let weights=[3u32,3,6,10,15,20,20,20,15,10,6,3]
+    let chance=weights[(t.month-1).to_u64()]
+    let day=(t.year*512+t.month*32+t.day).to_u32()
+    for start in std.num.max(first,minute-BASIN_MS/60000+1)..=std.num.min(last,minute) {
+        let key=basin_draw(day,start)
+        if key%1000>=chance {continue}
+        let alone=true
+        for prev in std.num.max(first,start-20)..start {
+            if basin_draw(day,prev)%1000<chance {alone=false;break}
+        }
+        if alone {
+            return BasinPass{age:(minute-start)*60000+(ms%60000).to_i32(),back:(key>>31)!=0}
+        }
+    }
+    BasinPass{}
+}
+
+@derive(Copy)
+struct BasinHull {x:f64,y:f64,dx:f64,dy:f64,sx:f64,sy:f64}
+
+// The curve stays between the marinas and clear of the islands.
+// Project a metre ahead and abeam separately. Rotating by a right
+// angle on the screen would inflate one arm of the wake.
+priv fn basin_hull(run:BasinPass)->BasinHull {
+    let sign=if run.back { -1.0f64} else {1.0}
+    let f=(if run.back {BASIN_MS-run.age} else {run.age}).to_f64()/BASIN_MS.to_f64()
+    let dx=sign*(2280.0*f-1200.0)
+    let dy=sign*( -1860.0)
+    let det=0.277079*0.195327+0.267761*0.186376
+    let east=(0.195327*dx-0.267761*dy)/det
+    let north=( -0.186376*dx-0.277079*dy)/det
+    let scale=1.0/std.f64.sqrt(east*east+north*north)
+    BasinHull{x:12700.0+(1140.0*f-1200.0)*f,y: -5340.0-1860.0*f,
+        dx:scale*dx,dy:scale*dy,
+        sx:scale*( -0.277079*north-0.267761*east),
+        sy:scale*(0.186376*north-0.195327*east)}
+}
+
+// The whole hull and wake fit within 20 samples of the center.
+// Test the entire surrounding patch too. A changed shoreline blanks
+// the passage here instead of letting a broken wake run over land.
+priv fn basin_water(rows:[u8])->bool {
+    for j in 0u64..53 {
+        let at=j*8195*4
+        for k in 0u64..27 {
+            if (rows[at+4*k+2]&15)!=7 {return false}
+        }
+    }
+    true
+}
+
+// Scatter over the four neighboring samples. Use floor for a negative
+// world y and clip each contribution, including the odd camera halo.
+priv fn basin_ink(mut grid:[u32],s:MapBox,x:f64,y:f64,c:u32,gain:i32)->bool {
+    let a=std.f64.floor(x)
+    let b=std.f64.floor(y)
+    let u=((x-a)*256.0).to_i32()
+    let v=((y-b)*256.0).to_i32()
+    let hit=false
+    for j in 0i32..2 {
+        let yy=b.to_i32()+j
+        if yy<s.top || yy>=s.bottom {continue}
+        let weight=gain*(if j==0 {256-v} else {v})
+        for i in 0i32..2 {
+            let xx=a.to_i32()+i
+            if xx<s.left || xx>=s.right {continue}
+            let opacity=((weight*(if i==0 {256-u} else {u})+32768)/65536).to_u32()
+            if opacity==0 {continue}
+            let index=((yy-s.top)*1281+xx-s.left).to_u64()
+            let old=grid[index]
+            let rb=((old&0xff00ff)*(256-opacity)+(c&0xff00ff)*opacity)>>8
+            let g=((old&0xff00)*(256-opacity)+(c&0xff00)*opacity)>>8
+            grid[index]=(rb&0xff00ff)|(g&0xff00)
+            hit=true
+        }
+    }
+    hit
+}
+
+priv fn basin_paint(mut grid:[u32],s:MapBox,run:BasinPass,h:BasinHull)->bool {
+    let fade=std.num.min(256,std.num.min(run.age,BASIN_MS-run.age)*256/4000)
+    let hit=false
+    // Foam stays at earlier positions and spreads for under five seconds.
+    // The broken crests thin with age. The stern leaves a brighter trail.
+    for i in 0i32..17 {
+        let past=run.age%280+280*i
+        if past>run.age {break}
+        let back=basin_hull(BasinPass{age:run.age-past,back:run.back})
+        let beam=0.9+0.003*past.to_f64()
+        let power=fade*(4800-past)/4800
+        for edge in [-1.0f64,1.0] {
+            let x=back.x+edge*beam*back.sx
+            let y=back.y+edge*beam*back.sy
+            if basin_ink(mut grid,s,x,y,0xc2eee9,power*3/4) {hit=true}
+        }
+        if i<9 && basin_ink(mut grid,s,back.x,back.y,0x85c8c9,power*(9-i)/9) {hit=true}
+    }
+    for j in -4i32..=4 {
+        let x=h.x+h.dx*j.to_f64()
+        let y=h.y+h.dy*j.to_f64()
+        let beam=if j>1 {(4-j).to_f64()*0.4} else {1.1}
+        for edge in [-1.0f64,0.0,1.0] {
+            let color=if edge==0.0 && j>= -1 && j<=1 {0x26576cu32}
+                else if j<= -3 {0xf3ad51} else {0xfff8e7}
+            if basin_ink(mut grid,s,x+edge*beam*h.sx,y+edge*beam*h.sy,color,fade) {hit=true}
+        }
+    }
+    hit
+}
+
+// Apply exactly once on the fresh exterior grid. Never mutate a stored
+// relief tile. Only the normal shared half-step and ASCII passes follow.
+fn valley_craft(mut grid:[u32],source:MapBox,ms:i64,raw:[u8])->bool {
+    if source.left>=12724 || source.right<=12360 || source.top>= -5316 || source.bottom<= -7224 ||
+        source.left< -18944 || source.top< -10752 || source.right>13824 || source.bottom>10752 ||
+        source.left>=source.right || source.top>=source.bottom || source.right-source.left>1281 ||
+        source.bottom-source.top>833 || grid.len()!=1281*833 || raw.len()<4*8195*10755 ||
+        ms<0 || ms>253402300799999 {return false}
+    let run=basin_time(vegas_date(ms),ms)
+    if run.age<=0 {return false}
+    let h=basin_hull(run)
+    let x=std.f64.floor(h.x).to_i32()
+    let y=std.f64.floor(h.y).to_i32()
+    if x+20<source.left || x-20>=source.right || y+20<source.top || y-20>=source.bottom {return false}
+    let u=(x-52+18946)/4
+    let v=(y-52+10753)/2
+    let at=4*((v+1)*8195+u+1).to_u64()
+    if !basin_water(raw[at..]) {return false}
+    basin_paint(mut grid,source,run,h)
+}
