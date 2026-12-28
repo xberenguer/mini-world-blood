@@ -127,6 +127,7 @@ Both platforms run at real speed. A held key accelerates through the previous 24
 
 Run `python3 tools/vegas_check.py` with Blood on your path to test the shared renderer offline. It exercises 56 moving frames and two fixed scenes without a display or artwork.
 
+- Run [`tools/gallery.sh check`](DEVELOPMENT.md#ascii-gallery) to verify every still and every frame of the GitHub animations against the same printable font.
 - Run `./projector --ascii-check` with the registered city and prepared valley, including the airport people mover, to verify each character in the finished frames.
 - On either system, run `./projector --show-proof` and `./projector --nye-proof` separately. Each overwrites `proof.ppm`. Compare it before the next run. For a direct comparison, use identical `strip.png` and `margins.png` on both systems and omit `deuce.json`. Native JPEG decoding and resampling can produce different input pixels.
 - On macOS, run `./projector --window-check` twice to exercise startup, animation, three resizes and clean exit. Each run requires 96 updates, changing frame pixels and at least four distinct backing sizes.
