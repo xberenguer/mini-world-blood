@@ -9,6 +9,7 @@ const destinations = [
   [12, 'Harry Reid Airport', 1], [25, 'Allegiant Stadium', 3], [24, 'UNLV', 2],
   [16, 'Town Square', 3], [17, 'Sunset Park', 3], [18, 'Silverton', 3],
   [19, 'South Point', 3], [23, 'Cactus Garden', 3],
+  [31, 'St John the Baptist', 3], [32, 'Spanish Trail', 4],
   [26, 'North Las Vegas Airport', 4], [27, 'Springs Preserve', 4], [28, 'Lake Sahara', 4]
 ];
 for (const [code, name] of destinations) place.add(new Option(name, code));
