@@ -94,7 +94,9 @@ test "Beltway counts preserve the observed directions, weekly totals and clock s
 }
 
 priv fn belt_test_pose(main:BeltLine,branch:BeltLine,lane:i32,turn:bool,age:i64,paint:i32)->RoadPoint {
-    let m=belt_position(lane,turn,age,paint)
+    // Minimum lead clock and maximum following clock on both sides.
+    let pref=if (age<0)==(paint==0) {72i32} else { -29 }
+    let m=belt_position(lane,turn,age,paint,pref)
     if m.branch {belt_pose(branch,m.metres,lane==3)} else {belt_pose(main,m.metres,false)}
 }
 
@@ -119,7 +121,7 @@ test "Beltway drivers reserve one outer slot across each fork and yield space at
         }
         for age in [-160000i64,160000] {
             for turn in [false,true] {
-                let m=belt_position(lane,turn,age,160)
+                let m=belt_position(lane,turn,age,160,0)
                 assert m.metres<0.0 || m.metres>main.length.to_f64()
             }
         }
@@ -157,5 +159,57 @@ test "Beltway clips half steps, marks every affected tile and replays a held fra
         }}
         for i in 0u64..a.len() {a[i]=0;b[i]=0}
         for h in mut marks {h=0}
+    }
+}
+
+test "Beltway preferences keep the original fork and connector clocks without folding" {
+    for lane in 0i32..4 {
+        for turn in [false,true] {
+            if turn && lane%2==0 {continue}
+            for paint in [0i32,320] {
+                for pref in [-29i32,72] {
+                    let prev=belt_seconds(lane,turn,-160000,paint,pref)
+                    for i in -1599i64..=1600 {
+                        let age=i*100
+                        let t=age.to_f64()*0.001
+                        let now=belt_seconds(lane,turn,age,paint,pref)
+                        assert now-prev>0.0976 && now-prev<0.1024
+                        assert std.f64.abs(now-t)<0.42
+                        let portal=turn && ((lane==3 && age<= -22000) || (lane==1 && age>=46000))
+                        if portal || std.f64.abs(t)<=11.0 {
+                            let u=std.f64.min(1.0,std.f64.abs(t)/60.0)
+                            assert now==t+u*u*(3.0-2.0*u)*(paint%321-160).to_f64()*0.001
+                        }
+                        prev=now
+                    }
+                    for sign in [-1i64,1] {
+                        let east=lane==1 && sign>0
+                        let west=lane==3 && sign<0
+                        let m=if turn && west {16500i64} else if turn && east {28500} else {64000}
+                        let a=belt_seconds(lane,turn,sign*m,paint,-29)
+                        let b=belt_seconds(lane,turn,sign*m,paint,72)
+                        assert (b-a)*sign.to_f64()>0.12
+                    }
+                }
+            }
+        }
+    }
+    let key=1798556400000i64/BELT_SLOT*4+3
+    assert belt_preference(key)==freeway_preference(200000+auto_seed(key,431)%90000)
+}
+
+test "Beltway exit and entry each keep one admitted slot between through drivers" {
+    for lane in [1i32,3] {
+        let k=if lane==1 {575538178i64} else {575538119}
+        let at=belt_time(k,lane)
+        let clock=belt_clock(at)
+        assert belt_trip(clock,k,lane,at)==2
+        for j in [k-1,k+1] {assert belt_trip(clock,j,lane,belt_time(j,lane))==1}
+        let paint=auto_seed(k,480+lane)/100
+        let pref=belt_preference(k*4+lane.to_i64())
+        let sign=if lane==1 {1i64} else { -1 }
+        assert belt_position(lane,true,sign*1000,paint,pref).branch
+        assert !belt_position(lane,true,0-sign*1000,paint,pref).branch
+        assert belt_position(lane,true,0,paint,pref).metres==0.0
     }
 }

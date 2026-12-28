@@ -34,12 +34,42 @@ fn belt_ramp(west:bool,seconds:f64)->BeltMove {
     BeltMove{branch:true,metres: -1.0}
 }
 
-// A driver's small timing variation eases to zero in both position
-// and slope at the shared reservation. It never changes the slot order.
-fn belt_position(lane:i32,turn:bool,age:i64,paint:i32)->BeltMove {
+// Match the short vehicle identity in surface_profile. There is one
+// combined ticket across the main line and branch, even on a rewind.
+fn belt_preference(ticket:i64)->i32 {
+    freeway_preference(200000+auto_seed(ticket,431)%90000)
+}
+
+// The signed clock stays on the original merge timing for eleven seconds
+// either side. Preserve the previous clock on the airport connector too.
+// Positive preferences approach the anchor from farther back and gain
+// distance after it. No vehicle changes its reserved arrival or lane.
+fn belt_seconds(lane:i32,turn:bool,age:i64,paint:i32,pref:i32)->f64 {
     let t=age.to_f64()*0.001
-    let wave=std.f64.min(1.0,std.f64.abs(t)/60.0)
-    t+=wave*wave*(3.0-2.0*wave)*(paint%321-160).to_f64()*0.001
+    let u=std.f64.abs(t)
+    let wave=std.f64.min(1.0,u/60.0)
+    let old=wave*wave*(3.0-2.0*wave)*(paint%321-160).to_f64()*0.001
+    if u<=11.0 {return t+old}
+    // Preserve rank, compress the rare high tail into the same bound.
+    let rank=if pref<=22 {pref.to_f64()/30.0} else {22.0/30.0+(pref-22).to_f64()/200.0}
+    let signed=if t<0.0 {-rank} else {rank}
+    if turn && ((lane==3 && age<0) || (lane==1 && age>0)) {
+        // Ramp timing fades back to the old curve before the flyovers.
+        let span=if lane==3 {11.0} else {35.0}
+        if u>=11.0+span {return t+old}
+        let f=(u-11.0)/span
+        let bump=4.0*f*(1.0-f)
+        return t+old+0.006*span*signed*bump*bump
+    }
+    // A saturating lead costs at most 420 ms per through car. Even
+    // opposite choices leave 2476 - 840 = 1636 ms in the shared lane.
+    let x=(u-11.0)/14.0
+    let blend=x*x/(1.0+x*x)
+    t+old+(0.42*signed-old)*blend
+}
+
+fn belt_position(lane:i32,turn:bool,age:i64,paint:i32,pref:i32)->BeltMove {
+    let t=belt_seconds(lane,turn,age,paint,pref)
     let west=lane>=2
     let at=belt_anchor(west)
     let pace=belt_pace(lane)

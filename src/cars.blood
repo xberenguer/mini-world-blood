@@ -372,10 +372,15 @@ fn uniform_stop(ticket:SignalStop,arrival:i32,pitch:i32,pace:i32)->SignalStop {
 // includes any extra 600 ms at the head of the queue. A completed mark
 // costs this entire interval, and a future mark costs nothing.
 fn replay_queue(p:QueuePlan,age:i32)->(i32,i32) {
-    if age>=p.clear {return (age-p.delay,0)}
+    let free=StreetFree{}
+    street_replay(p,age,mut free)
+}
+fn street_replay(p:QueuePlan,age:i32,mut free:StreetFree)->(i32,i32) {
+    if age>=p.clear {free.after=p.clear;return (age-p.delay,0)}
     let elapsed=age
     let brake=0i32
     for i in 0u64..p.size {
+        street_free_mark(mut free,p.marks[i],age)
         let motion=street_motion(p.marks[i],age)
         elapsed=elapsed-motion.0
         brake=std.num.max(brake,motion.1)
@@ -419,6 +424,12 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
     let gates=[0i32;6]
     let green=[0i32;6]
     let lamps=0u64
+    // At most one cut per interior knot plus the final interval.
+    // End guards keep the northern handoff and entrance fades exact.
+    let runs=[StreetRun{};64]
+    let count_runs=0u64
+    let begin=9000i32
+    let local_pace=lane<2 || lane>=6
     for j in 1u64..n {
         let dx=(path[j*3]-path[j*3-3]).to_f64()
         let dy=(path[j*3+1]-path[j*3-2]).to_f64()
@@ -432,12 +443,33 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
     for j in 1u64..(n-1) {
         let k=if reverse {n-1-j} else {j}
         let flag=path[k*3+2]
+        let at=if reverse {duration-times[k]} else {times[k]}
+        if local_pace && (flag>0 || flag== -1) {
+            // Keep both faces of every hidden span fixed, including
+            // Flamingo's closure gates. No cruise inside a queued merge.
+            let far=if reverse {duration-times[k+1]} else {times[k+1]}
+            let line=at-11800000/pace
+            let finish=if flag== -1 {std.num.min(at,far)-2100}
+                else if lane==9 && flag==6 {line-13000} else {line-6000}
+            if finish-begin>=8000 {
+                runs[count_runs]=StreetRun{start:begin,finish:finish}
+                count_runs+=1
+            }
+            // Southbound past Flamingo, reserve the Bellagio frontage
+            // through its exit taper on both sides of any notice change.
+            let resume=if flag== -1 {std.num.max(at,far)+2100}
+                else if lane==0 && flag==4 {line+32000} else {line+6000}
+            begin=std.num.max(begin,resume)
+        }
         if flag>0 {
-            let at=if reverse {duration-times[k]} else {times[k]}
             gates[lamps]=at-11800000/pace
             green[lamps]=lane_signal(flag,lane)
             lamps=lamps+1
         }
+    }
+    if local_pace && duration-9000-begin>=8000 {
+        runs[count_runs]=StreetRun{start:begin,finish:duration-9000}
+        count_runs+=1
     }
     // Reconstruct complete earlier queues. Allow the full RTC-derived
     // evening red and the next departure wave at the busiest signals.
@@ -518,6 +550,7 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
         let curb=false
         let pair=0i32
         let parallel_mark=QueueMark{}
+        let free=StreetFree{}
         if reuse {
             if paired {
                 pair=rows[index].plan.pair
@@ -530,9 +563,11 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
                 curb=rows[index].plan.curb
                 // Avoid materializing all six queue marks for old trips.
                 // Keep the exact predecessor constraint even after exit.
-                if age>=rows[index].plan.clear {elapsed=age-delay}
-                else {
-                    let motion=replay_queue(rows[index].plan,age)
+                if age>=rows[index].plan.clear {
+                    free.after=rows[index].plan.clear
+                    elapsed=age-delay
+                } else {
+                    let motion=street_replay(rows[index].plan,age,mut free)
                     elapsed=motion.0
                     braking=motion.1
                 }
@@ -573,6 +608,7 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
                 if stop.hold>0 {
                     mark.reach+=age
                     if paired && green[s]==6 && pair>0 {parallel_mark=mark}
+                    street_free_mark(mut free,mark,age)
                     let motion=street_motion(mark,age)
                     elapsed-=motion.0
                     braking=std.num.max(braking,motion.1)
@@ -621,7 +657,8 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
         }
         // A wave reaching the next queue can never advance through its
         // predecessor, even at a change of lights or on the last amber.
-        let held=follow_gap(elapsed,braking,front-gap,front_brake)
+        let limit=front-gap
+        let held=follow_gap(elapsed,braking,limit,front_brake)
         front=held.0
         front_brake=held.1
         if pair>0 {
@@ -641,6 +678,14 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
             continue
         }
         if elapsed<0 || elapsed>=duration {continue}
+        // The unmodified held centres descend in booking order. Consume
+        // each interval at most once per lane, including on a cold seek.
+        if count_runs>0 && braking==0 && elapsed==front && limit-front>280 {
+            while count_runs>0 && front<runs[count_runs-1].start {count_runs-=1}
+            if count_runs>0 && front<runs[count_runs-1].finish {
+                elapsed=street_cruise(front,limit,age,trip.id,runs[count_runs-1],free)
+            }
+        }
         let at=if reverse {duration-elapsed} else {elapsed}
         if gate.work.origin!=0 && routed_around(gate,trip.start,at) {continue}
         if buf.len()==0 {

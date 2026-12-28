@@ -6,7 +6,8 @@ namespace projector
 @derive(Copy)
 struct SouthRide {
     ticket:i64=0,travel:i32=0
-    reach:i32=0,hold:i32=0,extra:i32=0
+    // The extra launch delay is at most speed/4. Preserve the 24-byte ride.
+    reach:i32=0,hold:i32=0,extra:i16=0,units:u8=0,pct:u8=0
 }
 // Three independent lanes per surveyed road. A fourth lane would
 // render normally without sharing any slot from the following road.
@@ -58,6 +59,12 @@ fn append_ride(mut rides:[SouthRide],mut used:u64,mut life:i32,ride:SouthRide) {
 // shorten the interval before another can start braking.
 @inline
 fn book_stop(mut ride:SouthRide,mut life:i32,arrival:i32,launch:i32,stop:SignalStop,gap:i32,speed:i32) {
+    book_pace(mut ride,mut life,arrival,launch,stop,gap,speed,0,0)
+}
+
+@inline
+fn book_pace(mut ride:SouthRide,mut life:i32,arrival:i32,launch:i32,stop:SignalStop,
+        gap:i32,speed:i32,units:i32,pct:i32) {
     let hold=launch-arrival
     let extra=stop.crossing-launch
     let reach=arrival-stop.rank*gap
@@ -68,12 +75,15 @@ fn book_stop(mut ride:SouthRide,mut life:i32,arrival:i32,launch:i32,stop:SignalS
     }
     // At equality the ramp has zero influence. The first affected
     // millisecond sets an exclusive limit. Zero means rebuild next frame.
-    let first=reach-std.num.min(speed/5,hold/2)+1
+    let first=reach-std.num.min(speed/5,hold/2)-units*(100-pct)+1
     if first>=life {return}
     if ride.hold>0 {life=std.num.max(0,first);return}
     ride.reach=reach
     ride.hold=hold
-    ride.extra=extra
+    if extra<0 || extra>32767 {life=0;return}
+    ride.extra=extra.to_i16()
+    ride.units=units.to_u8()
+    ride.pct=pct.to_u8()
 }
 
 fn replay_road(mut cars:[SouthCar],rides:[SouthRide],step:i32,move q:SouthQueue)->u64 {
@@ -83,10 +93,9 @@ fn replay_road(mut cars:[SouthCar],rides:[SouthRide],step:i32,move q:SouthQueue)
         let brake=0i32
         if r.hold>0 {
             let reach=r.reach-step
-            let ramp=std.num.min(speed/5,r.hold/2)
-            let roll=std.num.min(speed/4,r.hold/2)
-            travel-=auto_ramp(-reach,ramp)-auto_ramp(-reach-r.hold-r.extra,roll)
-            brake=pedal_light(reach,r.hold,r.extra,ramp,roll)
+            let value=road_curve(reach,r.hold,r.extra.to_i32(),speed,r.units.to_i32(),r.pct.to_i32())
+            travel-=value.0
+            brake=value.1
         }
         if !south_follow(mut cars,mut q,r.ticket,travel,brake) {break}
     }

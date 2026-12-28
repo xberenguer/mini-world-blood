@@ -46,5 +46,68 @@ fn i15_progress(age:i32,id:i32,pace:i32)->i32 {
     let path=[0i32,0,0,1,1,0]
     if age<=span {return freeway_progress(age,id,path,[0i32,span])}
     let tail=(2830000000i64/pace.to_i64()).to_i32()
-    span+freeway_progress(age-span,id,path,[0i32,tail])
+    let elapsed=age-span
+    if elapsed>=tail {return age}
+    // A single 259–319 s curve divides the speed preference by roughly
+    // six. Reuse the bounded open-road curve over 7–9 intervals per
+    // driver. Partition the clock exactly, including the remainder.
+    let count=7+auto_seed(77213,id)%3
+    let width=tail/count
+    let index=std.num.min(count-1,elapsed/width)
+    let first=index*width
+    let length=if index==count-1 {tail-first} else {width}
+    span+first+freeway_progress(elapsed-first,id,path,[0i32,length])
+}
+
+test "Valley I-15 preserves returning drivers and bounded clock variation past the old join" {
+    let path=[0i32,0,0,1,1,0]
+    for lane in 2i32..6 {
+        let pace=lane_pace(lane)
+        let span=1230000000/pace
+        let tail=(2830000000i64/pace.to_i64()).to_i32()
+        let start=driver_ticket(1798556400000,lane)
+        let varied=0i32
+        for ticket in start..start+32 {
+            let plan=car_plan(ticket,lane)
+            let back=car_plan(plan.first+plan.visit,lane^(if plan.home {0i32} else {1}))
+            assert back.id==plan.id && back.home
+            let id=plan.id
+            assert i15_progress(span/3,id,pace)==freeway_progress(span/3,id,path,[0i32,span])
+            let count=7+auto_seed(77213,id)%3
+            for i in 0i32..=count {
+                let edge=span+(if i==count {tail} else {i*(tail/count)})
+                for d in [-1100i32,-1,0,1,1100] {assert i15_progress(edge+d,id,pace)==edge+d}
+            }
+            let peak=0i32
+            let at=span
+            while at+1000<span+tail {
+                let t=i15_progress(at,id,pace)
+                let step=i15_progress(at+17,id,pace)-t
+                assert step>=16 && step<=19 && std.i32.abs(t-at)<450
+                let change=std.i32.abs(i15_progress(at+1000,id,pace)-t-1000)
+                peak=std.num.max(peak,change)
+                at+=1000
+            }
+            if peak>=15 {varied+=1}
+        }
+        assert varied>=8
+    }
+}
+
+test "Valley I-15 admitted box truck keeps its return while the inner stream passes" {
+    let hours=[DispatchHour{};41]
+    let box=driver_trip(479638160,2,FirstLight{},FirstLight{},-1,mut hours)
+    let car=driver_trip(359728630,4,FirstLight{},FirstLight{},-1,mut hours)
+    let back=driver_trip(479638640,3,FirstLight{},FirstLight{},-1,mut hours)
+    assert box.id==131040 && !box.home && car.id==170870
+    assert back.id==box.id && back.home && back.paint==box.paint
+    assert fleet_chassis(box.id,box.paint).kind==.Box
+    let cross=1798557035519i64
+    for delta in [-6000i64,6000] {
+        let t=cross+delta
+        let a=i15_progress((t-box.start-i15_contact(2).0).to_i32(),box.id,lane_pace(2))
+        let b=i15_progress((t-car.start-i15_contact(4).0).to_i32(),car.id,lane_pace(4))
+        let gap=b.to_i64()*lane_pace(4).to_i64()-a.to_i64()*lane_pace(2).to_i64()
+        assert gap*delta>0
+    }
 }

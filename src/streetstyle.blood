@@ -114,3 +114,56 @@ fn street_motion(m:QueueMark,age:i32)->(i32,i32) {
     let lost=auto_ramp(-reach,ramp)-auto_ramp(-reach-m.cost,m.launch)
     (lost,pedal_light(reach,m.hold,m.cost-m.hold,ramp,m.launch))
 }
+
+// A driver's free pace is independent of paint, direction and frame rate.
+// Keep StreetDriver's stop preferences and the reservation layout intact.
+// The same ID reaches its maximum lead earlier or later on both trips.
+@derive(Copy)
+struct StreetRun {start:i32=0,finish:i32=0}
+@derive(Copy)
+struct StreetFree {after:i32=0,before:i32=2000000}
+
+// Track the neighbouring ramps in the existing plan walk. These are
+// absolute ages on the trip clock, including all prior signal delays.
+@inline
+fn street_free_mark(mut free:StreetFree,m:QueueMark,age:i32) {
+    let clear=m.reach+m.cost+600
+    if age>=clear {free.after=std.num.max(free.after,clear)}
+    else {free.before=std.num.min(free.before,m.reach-1720)}
+}
+
+@inline
+fn street_ease(u:f64)->f64 {u*u*u*(10.0+u*(6.0*u-15.0))}
+
+// at is unconstrained progress in lane ms. Leave the original following
+// ledger untouched. Only spend room above its entire 280 ms blend.
+// The lead is nonnegative, so a follower using our old centre as its
+// limit still clears us. Never introduce debt at a crossing or merge.
+fn street_cruise(at:i32,limit:i32,age:i32,id:i32,run:StreetRun,free:StreetFree)->i32 {
+    let room=limit-at-280
+    let step=at-run.start
+    // A car released deep in this interval stays in the departure wave
+    // until the next run. Do not re-start an interrupted pace curve.
+    if id<=0 || room<=0 || step<=0 || age-step<free.after {return at}
+    let span=std.num.min(run.finish-at,free.before-age)+step
+    if span<8000 || step>=span {return at}
+    // Divide long uninterrupted links without scanning the route per car.
+    // Time, velocity and acceleration agree at both ends of each piece.
+    let count=(span+39999)/40000
+    let part=step*count/span
+    let u=step.to_f64()*count.to_f64()/span.to_f64()-part.to_f64()
+    // Coprime multiplier gives distinct parameter pairs throughout
+    // the current roster. Neither dispatch index nor home flag enters.
+    let style=((id.to_i64()*381967+39133)%1000000).to_i32()
+    let peak=0.32+0.00036*(style%1000).to_f64()
+    let phase=if u<=peak {u/peak} else {(1.0-u)/(1.0-peak)}
+    let rate=0.008+0.000011*(style/1000).to_f64()
+    // Temper successive rises on long open roads without new randomness.
+    let weight=if part==0 {1.0f64} else {0.82+0.001*((style+part*73)%181).to_f64()}
+    let height=std.f64.min(31000.0,span.to_f64()/count.to_f64())*rate*weight
+    let space=if room>=1500 {1.0f64} else {street_ease(room.to_f64()/1500.0)}
+    // ease' <= 1.875. Free speed varies by <=11.14 percent. The
+    // headroom taper costs <=589*1.875/1500 of own speed and adds a
+    // nonnegative share of the leader's speed. Both partials stay nonnegative.
+    at+std.f64.round(height*street_ease(phase)*space).to_i32()
+}
