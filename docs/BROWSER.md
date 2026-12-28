@@ -25,6 +25,10 @@ The Strip opens with about 23 MB of compressed map data, a 5.6 MB shadow layer a
 
 The public survey casts shadows across the central Strip and outlying districts. The direction follows Las Vegas solar time. Direct sunlight fades toward sunset and stays off overnight. Local illustrations keep their own lighting. The browser checks the shadow layer against each map as it arrives. A missing, slow, corrupt or outdated layer leaves the affected area on its original exposure.
 
+### Local screens
+
+Under **?**, the Sphere accepts a [local motion pack](SPHERE.md) up to 64 MiB. Each Resorts World tower accepts its own [local wall pack](rwglass.md) up to 32 MiB. Select `rwwest.bin` and `rweast.bin` separately or together. A file for the wrong wall or a damaged clip leaves the previous display intact. Both towers follow the same Las Vegas clock as the rest of the city. The files stay in memory on your device until you close or reload the page.
+
 ## Publishing a build
 
 The [first release](https://github.com/xberenguer/mini-world-blood/tree/da77ae6dca1bef66610c811ec9ecf9e1fe441442/web) includes the browser bridge, controls and Linux build instructions in source form. Development continues on [the browser branch](https://github.com/xberenguer/mini-world-blood/tree/codex/browser-city/web). Each release selects a full tested commit so a newer desktop branch does not change what visitors see until it has been checked.
