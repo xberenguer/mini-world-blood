@@ -14,7 +14,7 @@ struct YardLift {
 
 fn yard_machine(i:i32)->YardRig {
     match i {
-        0=>YardRig{e:0.0,n:63.0,radius:44.0,rise:119.0,stow:0.45,turn: -0.39,drop:80.0},
+        0=>YardRig{e:0.0,n:63.0,radius:44.0,rise:119.0,stow: -0.27,turn:0.33,drop:80.0},
         1=>YardRig{e: -166.0,n:46.0,radius:78.0,rise:111.0,stow:1.64,turn: -2.12,drop:53.0},
         _=>YardRig{e:54.0,n: -148.0,radius:73.0,rise:113.0,stow:0.02,turn:1.26,drop:49.0}
     }
@@ -58,21 +58,96 @@ fn yard_lift(i:i32,ms:i64,shift:f64)->YardLift {
 
 priv fn yard_move(a:MapPin,x:f64,y:f64)->MapPin {MapPin{x:a.x+x,y:a.y+y}}
 
+// Long luffing jib and short backstay meet above a near-vertical
+// lower boom. Coordinates are radial reach and height, in metres.
+// Both visible steel and cast shadows use this same side elevation.
+// Reference views and the limits of the estimates are in BALLPARK.md.
+@derive(Copy)
+struct YardJoint {reach:f64,height:f64}
+@derive(Copy)
+struct YardBoom {
+    heel:YardJoint,elbow:YardJoint,strut:YardJoint,tip:YardJoint,
+    derrick:YardJoint,tail:YardJoint
+}
+
+fn yard_boom(i:i32)->YardBoom {
+    let r=yard_machine(i)
+    let inside=i==0
+    YardBoom{
+        heel:YardJoint{reach:0.0,height:7.0},
+        elbow:YardJoint{reach:if inside {5.0f64} else {9.0},height:if inside {72.0f64} else {62.0}},
+        strut:YardJoint{reach:if inside { -19.0f64} else { -21.0},height:if inside {106.0f64} else {104.0}},
+        tip:YardJoint{reach:r.radius,height:r.rise},
+        derrick:YardJoint{reach: -19.0,height:if inside {51.0f64} else {43.0}},
+        tail:YardJoint{reach: -16.0,height:5.5}
+    }
+}
+
+// The horizontal axis projects a metre along the heading. Supply zero
+// x and -0.55 y per metre for a direct view, the solar vector for shade.
+@derive(Copy)
+struct YardProjection {foot:MapPin,axis:MapPin,up:MapPin}
+
+fn yard_projection(o:MapPin,i:i32,lift:YardLift,up:MapPin)->YardProjection {
+    let r=yard_machine(i)
+    let foot=site_point(o,r.e,r.n,0.0)
+    let axis=site_point(MapPin{x:0.0,y:0.0},(lift.e-r.e)/r.radius,(lift.n-r.n)/r.radius,0.0)
+    YardProjection{foot:foot,axis:axis,up:up}
+}
+
+fn yard_joint(v:YardProjection,j:YardJoint)->MapPin {
+    MapPin{x:v.foot.x+v.axis.x*j.reach+v.up.x*j.height,
+           y:v.foot.y+v.axis.y*j.reach+v.up.y*j.height}
+}
+
+// The bright rail, shaded rail and diagonals give the font a thin
+// silhouette even where the lattice runs along a character boundary.
+priv fn yard_triangulate(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        a:MapPin,b:MapPin,width:f64,bays:i32,face:u32,side:u32,alpha:i32) {
+    let dx=b.x-a.x
+    let dy=b.y-a.y
+    let length=std.f64.sqrt(dx*dx+dy*dy)
+    if length<1.0 {park_dot(mut pix,mut keys,mut tiles,p,a,face,alpha);return}
+    let nx= -width*dy/length
+    let ny=width*dx/length
+    park_line(mut pix,mut keys,mut tiles,p,yard_move(a,-nx,-ny),yard_move(b,-nx,-ny),side,alpha)
+    park_line(mut pix,mut keys,mut tiles,p,yard_move(a,nx,ny),yard_move(b,nx,ny),face,alpha)
+    // The paired truss chords continue between the diagonal braces.
+    // Give the near chord a second sample before the ASCII reduction.
+    park_line(mut pix,mut keys,mut tiles,p,yard_move(a,0.4*nx,0.4*ny),
+        yard_move(b,0.4*nx,0.4*ny),face,alpha)
+    park_line(mut pix,mut keys,mut tiles,p,yard_move(a,-0.4*nx,-0.4*ny),
+        yard_move(b,-0.4*nx,-0.4*ny),side,alpha)
+    let u=yard_move(a,nx,ny)
+    for j in 1i32..=bays {
+        let q=play_line(a,b,j.to_f64()/bays.to_f64())
+        let v=if j%2==0 {yard_move(q,nx,ny)} else {yard_move(q,-nx,-ny)}
+        park_line(mut pix,mut keys,mut tiles,p,u,v,face,alpha)
+        u=v
+    }
+}
+
 priv fn yard_crane(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,o:MapPin,i:i32,
         ms:i64,shift:f64,sky:SkyBands,alpha:i32) {
     if alpha<=0 {return}
-    let r=yard_machine(i)
     let a=yard_lift(i,ms,shift)
-    let foot=site_point(o,r.e,r.n,0.0)
-    let pin=yard_move(foot,0.0,-3.9)
-    let head=site_point(o,a.e,a.n,a.height)
-    let hook=site_point(o,a.e,a.n,a.hook)
-    let back=site_point(o,r.e-16.0*std.f64.cos(a.angle),r.n-16.0*std.f64.sin(a.angle),5.5)
-    let mast=site_point(o,r.e-10.0*std.f64.cos(a.angle),r.n-10.0*std.f64.sin(a.angle),32.0)
-    let yellow=sun_pixel(if i==0 {0xed9e22u32} else {0xf2ae25},0xba6a24,sky)
-    let light=sun_pixel(0xffdf78,0xe4a44e,sky)
-    let shade=sun_pixel(0x613824,0x4c2821,sky)
-    let rope=sun_pixel(0x37353c,0x88736d,sky)
+    let v=yard_projection(o,i,a,MapPin{x:0.0,y: -0.55})
+    let t=yard_boom(i)
+    let foot=v.foot
+    let pin=yard_joint(v,t.heel)
+    let elbow=yard_joint(v,t.elbow)
+    let head=yard_joint(v,t.tip)
+    let hook=yard_joint(v,YardJoint{reach:t.tip.reach,height:a.hook})
+    let back=yard_joint(v,t.tail)
+    let mast=yard_joint(v,t.derrick)
+    let strut=yard_joint(v,t.strut)
+    let red=sun_pixel(if i==2 {0xfb3510u32} else {0xef1d12},0x9a3526,sky)
+    let light=sun_pixel(0xff6942,0xab4137,sky)
+    let shade=sun_pixel(0x9e121a,0x441625,sky)
+    let steel=sun_pixel(0xc6cfd6,0x625d66,sky)
+    let gray=sun_pixel(0x545767,0x302d39,sky)
+    let rope=sun_pixel(0x1d2032,0x75675f,sky)
+    let yellow=sun_pixel(0xf5ae25,0xc38336,sky)
     let white=sun_pixel(0xfff6cc,0xf6d492,sky)
     let black=sun_pixel(0x383541,0x181b23,sky)
     // Paired tracks, counterweight, upper carriage and lit cab.
@@ -86,24 +161,34 @@ priv fn yard_crane(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,o:MapPin,i:i
         park_line(mut pix,mut keys,mut tiles,p,yard_move(back,0.0,y),yard_move(pin,0.0,y),
             if j==0 {light} else {shade},alpha)
     }
-    park_line(mut pix,mut keys,mut tiles,p,yard_move(pin,-3.0,0.0),yard_move(pin,3.0,0.0),yellow,alpha)
+    park_line(mut pix,mut keys,mut tiles,p,yard_move(pin,-3.0,0.0),yard_move(pin,3.0,0.0),red,alpha)
     park_line(mut pix,mut keys,mut tiles,p,yard_move(pin,-1.0,1.0),yard_move(pin,2.0,1.0),white,alpha)
+    // A short rear derrick braces the carriage. The upper fork is
+    // separate, with the suspension cables running between its ends.
     park_line(mut pix,mut keys,mut tiles,p,back,mast,rope,alpha)
-    park_line(mut pix,mut keys,mut tiles,p,pin,mast,yellow,alpha)
-    park_line(mut pix,mut keys,mut tiles,p,mast,head,rope,alpha*3/4)
-    let length=std.f64.sqrt((head.x-pin.x)*(head.x-pin.x)+(head.y-pin.y)*(head.y-pin.y))
-    let nx=1.7*(pin.y-head.y)/std.f64.max(1.0,length)
-    let ny=1.7*(head.x-pin.x)/std.f64.max(1.0,length)
-    for j in 0i32..15 {
-        let u=play_line(pin,head,j.to_f64()/15.0)
-        let v=play_line(pin,head,(j+1).to_f64()/15.0)
-        let joint=j==5 || j==10 || j==14
-        let c=if joint {white} else {yellow}
-        let side=if j%2==0 {1.0f64} else { -1.0}
-        park_line(mut pix,mut keys,mut tiles,p,yard_move(u,-nx,-ny),yard_move(v,-nx,-ny),shade,alpha)
-        park_line(mut pix,mut keys,mut tiles,p,yard_move(u,nx,ny),yard_move(v,nx,ny),c,alpha)
-        park_line(mut pix,mut keys,mut tiles,p,yard_move(u,nx*side,ny*side),yard_move(v,-nx*side,-ny*side),c,alpha)
+    park_line(mut pix,mut keys,mut tiles,p,mast,strut,rope,alpha*3/4)
+    // Represent the pair of pendants as one narrow bundle. Their
+    // screen-space separation is otherwise smaller than a glyph.
+    let wire=sun_pixel(0x191727,0x837474,sky)
+    let dx=head.x-strut.x
+    let dy=head.y-strut.y
+    let reach=std.f64.max(1.0,std.f64.sqrt(dx*dx+dy*dy))
+    for line in -1i32..=1 {
+        let x=line.to_f64()*dy/reach
+        let y= -line.to_f64()*dx/reach
+        park_line(mut pix,mut keys,mut tiles,p,yard_move(strut,x,y),
+            yard_move(head,x,y),wire,if line==0 {alpha} else {alpha*3/4})
     }
+    let neutral=i==0
+    yard_triangulate(mut pix,mut keys,mut tiles,p,pin,mast,1.1,6,
+        if neutral {steel} else {red},shade,alpha)
+    yard_triangulate(mut pix,mut keys,mut tiles,p,pin,elbow,2.2,11,
+        if neutral {steel} else {red},if neutral {gray} else {shade},alpha)
+    yard_triangulate(mut pix,mut keys,mut tiles,p,elbow,strut,1.9,6,red,shade,alpha)
+    yard_triangulate(mut pix,mut keys,mut tiles,p,elbow,head,2.1,11,red,shade,alpha)
+    park_line(mut pix,mut keys,mut tiles,p,elbow,head,light,alpha*3/4)
+    park_line(mut pix,mut keys,mut tiles,p,yard_move(elbow,-2.0,0.0),
+        yard_move(elbow,2.0,0.0),light,alpha)
     park_line(mut pix,mut keys,mut tiles,p,head,hook,rope,alpha*4/5)
     park_line(mut pix,mut keys,mut tiles,p,yard_move(hook,-1.0,0.0),yard_move(hook,1.5,0.0),yellow,alpha)
     if a.load!=0 {

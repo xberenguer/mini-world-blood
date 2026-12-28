@@ -67,6 +67,33 @@ and [November](https://www.fox5vegas.com/2026/11/18/unveil-third-new-mural-futur
 The wall uses original shapes and colors. No image, logo or mural is
 copied into the source or caches.
 
+## The fork above the roof
+
+Compare the [Sunday silhouette](https://xberenguer.github.io/mini-world-blood/#view=1798400100000,1412,748), [Monday lift](https://xberenguer.github.io/mini-world-blood/#view=1798486500000,1412,748)
+and [parked cranes after dark](https://xberenguer.github.io/mini-world-blood/#view=1798515420000,1412,748).
+Use pan `1412 748` for those three views. A red fork rises on either
+side of the bowl. Follow the longer arm down the vertical line to the
+hook. The short brace and the cable across the tips turn with the load.
+As an arm points toward the viewer, the two sides can overlap.
+
+The structural engineer’s [June interior view](https://www.thorntontomasetti.com/sites/default/files/2026-thornton-tomasetti-las-vegas-ballpark-roof-structural-engineering.webp)
+shows the crawler tracks, red machinery and gray lattice. The
+[August view across the field](https://www.thorntontomasetti.com/sites/default/files/2026-08/vegas-ballpark-homepage.webp)
+shows the interior machine’s rear mast and upper fork.
+[The truss lift](https://www.thorntontomasetti.com/sites/default/files/vegas-ballpark-4.webp)
+shows a red luffing jib, a shorter strut and the lines between them.
+[December site photos](https://www.reviewjournal.com/sports/athletics/as-ballpark-set-to-hit-major-construction-milestone-in-early-2027-3930786/)
+also show a mix of red and darker steel.
+
+The [shared rig](../src/ballparkcranes.blood) approximates those
+proportions. The modeled knees stand 62 to 72 m above the yard.
+The masts, headings, paint, cable thickness and assignment of colors to
+machines are estimates. A single dark stroke represents the paired lines
+between the tips at this scale. The side profile turns about the carriage.
+The ground pass projects its four main lattice members from the same
+joints. Thin lines and the moving load do not cast separate shadows.
+The shift calendar, lift radius and tip height are unchanged.
+
 ## Watching the work
 
 Compare Sunday, December 27 and Monday, December 28, 2026 at 11:35 PST.
@@ -93,7 +120,7 @@ continue overnight.
 ## Checks and costs
 
 Run `blood test --release --guard -k Ballpark`. The checks include a full
-second-by-second lift for each crane, 360 wind directions, six consecutive
+second-by-second lift for each crane, both ends of the suspension line, 360 wind directions, six consecutive
 freight slots at 100 ms intervals, calendar transitions and every 5 × 7
 glyph alignment plus eight clipped views. Run [the activity replay](VALLEY.md#follow-a-journey)
 on both hosts to compare dates, motion through a time hold and the
@@ -102,7 +129,7 @@ return to the live clock.
 The terrain uses the same four half-step footprints as the valley
 landmarks. It fades in over the first 80 display pixels beyond City 1.
 Slab shadows reuse the projected solar offset rounded to half a metre.
-The moving booms project separately, clipped to the lot. The ground
+The moving booms and their struts project separately, clipped to the lot. The ground
 mask excludes walls, offices and material stacks.
 
 Static line samples and their covered glyphs compile once per stage.
