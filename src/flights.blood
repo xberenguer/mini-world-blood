@@ -6,13 +6,13 @@ namespace projector
 @derive(Copy)
 struct Plane {
     lat:f64=0.0,lon:f64=0.0,feet:f64=0.0,track:f64=0.0,speed:f64=0.0,opacity:i32=0
-    ground:bool=false,surface_pair:bool=false,paint:u8=0,scheduled_paint:u8=0,model:Airframe=Airframe{}
+    ground:bool=false,surface_pair:bool=false,paint:u8=0,scheduled_paint:u8=0,lamp_offset:u16=0,model:Airframe=Airframe{}
 }
 @derive(Copy)
 struct AirFix { at:i64=0, point:Plane=Plane{}, segment:i64=0, hold:i64=0 }
 @derive(Copy)
 struct AirLine {
-    key:i32=0, opening_blocked:bool=false, fixes:[AirFix;6]=[AirFix{};6]
+    key:i32=0, opening_allowed:u32=0, fixes:[AirFix;6]=[AirFix{};6]
 }
 struct FlightPool { stamp:i64=0, tracking:bool=false, lines:[AirLine;48]=[AirLine{};48],sizes:[AirSize;96]=[AirSize{};96] }
 
@@ -40,13 +40,10 @@ fn air_insert(mut flights:FlightPool,key:i32,fix:AirFix) {
     let _=air_receive(mut flights,key,fix,fix.at)
 }
 fn air_receive(mut flights:FlightPool,key:i32,fix:AirFix,now:i64)->bool {
-    air_receive_checked(mut flights,key,fix,now,.Public)
+    air_receive_checked(mut flights,key,fix,now,air_carrier_mask(fix.point.paint),false)
 }
 
-@derive(Copy,Eq)
-enum PaintReview {Public,Conflict,Restricted}
-
-priv fn air_receive_checked(mut flights:FlightPool,key:i32,fix:AirFix,now:i64,review:PaintReview)->bool {
+priv fn air_receive_checked(mut flights:FlightPool,key:i32,fix:AirFix,now:i64,allowed:u32,restricted:bool)->bool {
     let slot=flights.lines.len()
     for i in 0u64..flights.lines.len() {
         if flights.lines[i].key==key {slot=i;break}
@@ -84,19 +81,21 @@ priv fn air_receive_checked(mut flights:FlightPool,key:i32,fix:AirFix,now:i64,re
     // Before the first pair appears, accept its best available size.
     // After that the silhouette is fixed for the entire segment even
     // if later records omit the type or change their emitter category.
-    if review==.Restricted {
+    if restricted {
         // A restriction overrides an earlier match, including any
         // fading tail still visible in the delayed playback buffer.
         point.paint=0
         for prior in mut line.fixes {prior.point.paint=0}
     }
     if split {
-        line.opening_blocked=review!=.Public
+        line.opening_allowed=allowed
     } else {
         if last.at==last.segment {
-            point.paint=if line.opening_blocked || review!=.Public {0u8} else {air_pair_paint(last.point,point)}
+            // Discard the first fix's operator constraints once the pair settles.
+            point.paint=if (line.opening_allowed&allowed)==0 {0u8} else {air_pair_paint(last.point,point)}
+            line.opening_allowed=0
             line.fixes[1].point.paint=point.paint
-        } else if review!=.Restricted {point.paint=last.point.paint}
+        } else if !restricted {point.paint=last.point.paint}
         if last.at==last.segment && point.model.quality>last.point.model.quality {
             line.fixes[1].point.model=point.model
         } else {point.model=last.point.model}
@@ -165,10 +164,9 @@ fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
         }
         if !(lat>=35.5 && lat<=36.6 && lon>=-115.8 && lon<=-114.5 &&
             ft>0.0 && ft<=65000.0 && gs>=0.0 && gs<=1000.0 && track>=0.0 && track<=360.0) {continue}
-        let paint:Option<u8>=if eligible {air_report_paint(row,code,model,at)} else {Option.None}
-        let review=if !eligible {PaintReview.Restricted} else if paint is .None {PaintReview.Conflict} else {PaintReview.Public}
+        let match_result=if eligible {air_report_paint(row,code,model,at)} else {PaintMatch{}}
         let accepted=air_receive_checked(mut flights,key,AirFix{at:at,point:Plane{lat:lat,lon:lon,feet:ft,track:track,speed:gs,
-            ground:ground,model:model,paint:paint ?? 0}},now,review)
+            ground:ground,model:model,paint:match_result.paint}},now,match_result.allowed,!eligible)
         if accepted && (code!="" || !eligible) {
             air_remember(mut flights.sizes,key,at,if eligible {model} else {Airframe{}})
         }
@@ -213,7 +211,9 @@ fn flight_points(mut out:[Plane],flights:FlightPool,now:i64)->i32 {
             let heading=bearing_blend(p.track,q.track,f)
             out[count.to_u64()]=Plane{lat:p.lat+(q.lat-p.lat)*f,lon:p.lon+(q.lon-p.lon)*f,
                 feet:p.feet+(q.feet-p.feet)*f,track:heading,speed:p.speed+(q.speed-p.speed)*f,opacity:opacity,
-                model:p.model,paint:p.paint,surface_pair:p.ground || q.ground,
+                // Stagger pulses by temporary pool slot. Dropping an
+                // earlier track cannot reset this aircraft's clock.
+                lamp_offset:((317*i)%1200).to_u16(),model:p.model,paint:p.paint,surface_pair:p.ground || q.ground,
                 ground:if f>=1.0 {q.ground} else if f<=0.0 {p.ground} else {p.ground && q.ground}}
             count=count+1
             break

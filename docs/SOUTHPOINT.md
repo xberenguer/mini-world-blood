@@ -77,6 +77,12 @@ responses and dwell times are estimates. No live attendance or vehicle
 records enter the renderer. The [Route 117 coach](RTC117.md) calls
 on the hotel drive and shares these crossings.
 
+## East valet and the airport shuttle
+
+The [hotel timetable](https://southpointcasino.com/hotel/airport-shuttle) identifies the east valet, a white and blue shuttle and thirteen daily departures. The model uses the hotel departure column for December 27, 2026 through January 10, 2027. Airport pickup times and the [public Route 117 bus](RTC117.md) stay separate. The timetable describes scheduled service. It cannot verify operation on a particular day.
+
+At (6428, 4736) watch the driveway east of the hotel. For the 19:15 departure on December 27, start at 19:13:30 Pacific (1798427610000 UTC ms). The shuttle uses two ordinary arrival slots. The estimated 34-second approach leads under the canopy, where the model waits until the published departure. The vehicle emerges along the bend and leaves before the public bus lane. The next hotel departure is at 20:45. Rewinding keeps the same booking and suppresses the ordinary cars in those two slots.
+
 ## Geometry and light
 
 The [plan](../src/southpointplan.blood) uses metres from 36.0117° N,
@@ -148,3 +154,7 @@ Local macOS results with Blood 0.0.22 and the December 26 survey follow.
 
 Next steps include verifying later showroom listings, checking subsequent
 pool reopening notices and extending the bus route along the boulevard.
+
+## New Year's Eve 2026
+
+The [published resort schedule](https://southpointcasino.com/nye) lists doors at 8 PM in the Grand Ballroom, 9 PM in the Exhibit Hall and 9:30 PM in the Showroom. The final sets end at 12:30 AM, 1 AM and 12:15 AM respectively on January 1. The model applies bounded entrance and departure weights to existing visitor routes, including the calendar change. The number and precise timing of walkers, drivers and passengers are estimates.

@@ -1,0 +1,147 @@
+namespace projector
+
+// The phase clock and the painter share this one snapshot. Intensities
+// are in 256ths so a held jet can dissolve its lamps independently of
+// its (identical) outline. See docs/FLIGHT-LIGHTS.md.
+@derive(Copy,Eq)
+struct JetLights {
+    position:bool=false,taxi:u16=0,landing:u16=0,beacon:u16=0,strobe:u16=0
+}
+
+// Perpendicular distance in metres from the physical KLAS pavement axes.
+// The six modeled holds are 89..99 m from their centrelines. For the
+// model, switch as the nose enters or tail clears that approximate band.
+// Reports get no such buffer and must also be tracking along the strip.
+fn light_runway(p:Plane,reported:bool)->i32 {
+    let xyz=airport_site(p.lat,p.lon)
+    let angle=p.track*std.f64.PI/180.0
+    let east=std.f64.sin(angle)
+    let north=std.f64.cos(angle)
+    // The first part of 01R lies inside the wider 26R band. Choose
+    // the closest axis so a lined-up jet never re-enters a crossing.
+    let closest= -1i32
+    let best=1000.0
+    for i in 0i32..4 {
+        let ends=klas_axis(i)
+        let a=airport_site(ends[0],ends[1])
+        let b=airport_site(ends[2],ends[3])
+        let dx=b.0-a.0
+        let dy=b.1-a.1
+        let x=xyz.0-a.0
+        let y=xyz.1-a.1
+        let along=x*dx+y*dy
+        let length2=dx*dx+dy*dy
+        if along<0.0 || along>length2 {continue}
+        let length=std.f64.sqrt(length2)
+        let across=std.f64.abs(east*dy-north*dx)/length
+        if reported && across>0.2 {continue}
+        let width=if reported {75.0*0.3048} else {92.0+across*p.model.length.to_f64()/200.0}
+        let distance=std.f64.abs(x*dy-y*dx)/length
+        if distance<=width && distance<best {best=distance;closest=i}
+    }
+    closest
+}
+
+// One 50/minute red pulse, with a shorter white pulse halfway through
+// each cycle where strobes are appropriate. Keep the nose lamps steady.
+priv fn jet_pulse(ms:i64,hold:i64,decay:i64)->u16 {
+    if ms<hold {return 256}
+    if ms>=hold+decay {return 0}
+    ((hold+decay-ms)*256/decay).to_u16()
+}
+
+fn flight_lights(p:Plane,style:PlanePaint,phase:TurnPhase,departure:i32,ms:i64)->JetLights {
+    if style==.Stand || phase==.Gate || p.model.rotor || p.model.form!=.Swept {return JetLights{}}
+    let reported=style!=.Model
+    if reported && p.speed<0.5 {return JetLights{}}
+    let tick=(ms%1200+p.lamp_offset.to_i64()%1200+1200)%1200
+    let lamps=JetLights{position:true,beacon:jet_pulse(tick,65,95)}
+    if phase==.Pushback {return lamps}
+    if p.ground {
+        let roll=phase==.Landing || phase==.Takeoff
+        let taxi=phase==.TaxiIn || phase==.TaxiOut
+        let axis=if taxi || (reported && p.speed>=50.0) {light_runway(p,reported)} else {-1i32}
+        if !roll {lamps.taxi=taxi_beam(p.speed).to_u16()}
+        if !roll && axis<0 {return lamps}
+        // A crossing gets the full set. Line up on the booked runway
+        // with the landing lights off until the takeoff roll starts.
+        if phase==.TaxiOut && axis==departure {lamps.taxi=256}
+        else {lamps.landing=256}
+    } else if p.feet<10000.0 {lamps.landing=256}
+    lamps.strobe=jet_pulse((tick+600)%1200,40,60)
+    lamps
+}
+
+// Compute only after camera clipping, before the two rendering passes.
+// A Strip blend changes the paint, never the flight's provenance.
+fn camera_flight(mut batch:[RampJet],mut count:u64,p:Plane,pan:Pan,style:PlanePaint,
+        flash:i64,sun:AircraftSun,now:i64,phase:TurnPhase,departure:i32) {
+    let at=count
+    camera_jet(mut batch,mut count,p,pan,style,flash,sun)
+    if count>at && style!=.Stand && !p.model.rotor && p.model.form==.Swept {
+        batch[at].lights=.Some(flight_lights(p,style,phase,departure,now+flash))
+    }
+}
+
+fn lamp_snapshot(j:RampJet,now:i64)->JetLights {
+    if j.lights is .Some(lamps) {return lamps}
+    flight_lights(j.p,j.style,.Away,-1,now+j.flash)
+}
+
+fn flight_glow(mut map:[u32],j:RampJet,axes:AirAxes,ms:i64,light:i32) {
+    let lamps=lamp_snapshot(j,ms)
+    if !lamps.position {return}
+    let a=j.p.opacity
+    let x=j.x
+    let y=j.y
+    let u=axes.u
+    let v=axes.v
+    for side in [-1.0f64,1.0] {
+        let w=6.8*side
+        let back=std.f64.abs(w)*0.42-1.0
+        let wx=x+w*axes.right_x-u*back
+        let wy=y+w*axes.right_y-v*back
+        let col=if side<0.0 {0xff261au32} else {0x18f183}
+        moving_spot(mut map,wx,wy,3,col,(280-light/3)*a/256)
+        if lamps.strobe>0 {moving_spot(mut map,wx,wy,3,0xf5fbff,lamps.strobe.to_i32()*a/192)}
+    }
+    moving_spot(mut map,x-7.5*u,y-7.5*v,2,0xfffbef,(106-light/4)*a/256)
+    if lamps.landing>0 {moving_spot(mut map,x+7.5*u,y+7.5*v,4,0xf5fbff,(210-light/2)*a/256)}
+    else if lamps.taxi>0 {
+        moving_spot(mut map,x+7.5*u,y+7.5*v,3,0xffecd8,(158-light/3)*a/256*lamps.taxi.to_i32()/256)
+    }
+    if lamps.beacon>0 {moving_spot(mut map,x,y-0.75,2,0xff3325,lamps.beacon.to_i32()*a/316)}
+}
+
+// Only recolour samples already covered by the model's silhouette.
+@inline
+fn flight_ink(lamps:JetLights,a:f64,b:f64,v:f64,colour:u32)->u32 {
+    if v>12.8 {
+        let side=if b<0.0 {0xff3f29u32} else {0x3df682}
+        return twilight(0xf5fbff,side,lamps.strobe.to_u32())
+    }
+    if v>0.95 {return colour}
+    if a< -14.6 {return 0xfffbef}
+    if a>14.1 {
+        if lamps.landing>0 {return twilight(0xf5fbff,colour,lamps.landing.to_u32())}
+        if lamps.taxi>0 {return twilight(0xffecd8,colour,lamps.taxi.to_u32())}
+    }
+    if lamps.beacon>0 && std.f64.abs(a)<1.0 {return twilight(0xff3325,colour,lamps.beacon.to_u32())}
+    colour
+}
+
+// On dial release the same stopped aircraft may be present in both
+// layers. Crossfade the pulses without double-painting its body.
+priv fn mix_lamp(a:u16,b:u16,weight:u32)->u16 {
+    ((a.to_u32()*(256-weight)+b.to_u32()*weight+128)/256).to_u16()
+}
+fn blend_lamps(mut jet:RampJet,prior:RampJet,weight:u32) {
+    let .Some(a)=jet.lights else {return}
+    let .Some(b)=prior.lights else {return}
+    if a==b {return}
+    a.beacon=mix_lamp(a.beacon,b.beacon,weight)
+    a.strobe=mix_lamp(a.strobe,b.strobe,weight)
+    a.taxi=mix_lamp(a.taxi,b.taxi,weight)
+    a.landing=mix_lamp(a.landing,b.landing,weight)
+    jet.lights=.Some(a)
+}

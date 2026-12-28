@@ -6,7 +6,7 @@ The extended map shows KLAS at its registered scale. **Amber tails** mark simula
 
 **Cyan tails** mark reported aircraft on the airport view. Live mode uses a short playback buffer to interpolate positions. A missing report never turns into a simulated flight. On startup the runway can be empty until two usable observations bracket the display time. Stale tracks fade out. No callsigns, registrations or raw reports go into city history.
 
-The renderer recognizes [411 aircraft designators](jettypes.md), including [eleven four-engine variants](jetdetail.md) and [23 helicopter families and a gyroplane](ROTORCRAFT.md). Length and span follow representative models. The [paint lookup](airpaint.md) distinguishes 15 dated commercial aircraft assignments from 15 estimated operator palettes. It uses neutral colors when there is no match. Logos and fine lettering fall below the character grid. Modeled turns can carry the [standard operator colors](airpaint.md#simulated-arrivals-and-stays) on approach and departure. The source marker stays amber.
+The renderer recognizes [487 aircraft designators](jettypes.md), including [eleven four-engine variants](jetdetail.md) and [23 helicopter families and a gyroplane](ROTORCRAFT.md). Length and span follow representative models. The [paint lookup](airpaint.md) distinguishes 15 dated commercial aircraft assignments from 15 estimated operator palettes. It uses neutral colors when there is no match. Logos and fine lettering fall below the character grid. Modeled turns can carry the [standard operator colors](airpaint.md#simulated-arrivals-and-stays) on approach and departure. The source marker stays amber.
 
 This is an illustrative desktop scene. It cannot establish current runway use, air traffic clearances or flight status.
 
@@ -159,6 +159,10 @@ Mapped parking positions are independent of radio coverage. Many stopped aircraf
 
 The builder pairs lead-ins with jet bridges, checks the swept area against adjacent stands, service roads, taxiways and structures, and leaves the four complete turns clear. The December 26 extract yielded 57 usable stands. They cover a subset of the airport.
 
+When a small or medium swept-wing jet on the ground has a known airframe, the [stand model](../src/gatescene.blood) uses the space occupied by both aircraft to decide which nearby parked jets remain visible. An estimate based on the length and span encloses each drawn silhouette during a turn. The two-metre buffer is a rendering allowance. Unknown, airborne and oversized reports keep the wider exclusion. Service carts keep their original clearance.
+
+A report that expires can leave a stand empty. After the observed segment has faded, the model restores the eligible simulated visit over 800 ms. Its position comes from the existing gate schedule. Expiry never creates a new observed track. A missing feed, a time jump or clearing the observation pool can end the handoff early.
+
 ### Aircraft at the surveyed stands
 
 The [parked fleet](../src/gatefleet.blood) adds a regional size to the [eight moving sizes](#aircraft-sizes-in-the-offline-fleet). BTS type 673 contributes 5,208 arrivals, bringing the nine groups to 173,495 of 184,706 scheduled passenger arrivals into LAS in the same sample. For this size the drawing uses the [Embraer 175 with extended tips, §2.2.2](https://data.ntsb.gov/Docket/Document/docBLOB?FileExtension=pdf&FileName=DCA20IA014+Attachment+2+-+Embraer+175+Airport+Planning+Manual-Rel.pdf&ID=13691419#page=31), 31.68 × 28.65 m. The records group different wingtip versions together.
@@ -231,7 +235,7 @@ When a report carries a supported ICAO aircraft type, wings and fuselage use sep
 
 #### Reported shapes
 
-The [shared catalog](jettypes.md) covers 389 ICAO designators. The table below lists the 54 examples in the heading replay. It reads only the optional aircraft model field `t` for these dimensions. The `type` field describes the message source. A category fallback never picks a particular model by chance. A higher quality identification updates the current segment. An absent or unrecognized code on the next fix does not shrink it again.
+The [shared catalog](jettypes.md) covers 487 ICAO designators. The table below lists the 54 examples in the heading replay. It reads only the optional aircraft model field `t` for these dimensions. The `type` field describes the message source. A category fallback never picks a particular model by chance. A higher quality identification updates the current segment. An absent or unrecognized code on the next fix does not shrink it again.
 
 | Plan view | Designators checked |
 | --- | --- |
