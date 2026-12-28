@@ -17,7 +17,7 @@ import tempfile
 # host in these files. Select whole declarations in a throwaway package.
 # Anchors deliberately fail on layout changes rather than changing the repo.
 OMIT = {"back", "main", "viewproof", "pacing", "review", "onepic", "texring", "sweep", "mac", "macimage", "macwindow", "macmenu",
-        "macfeed", "macfeedtests", "macreports", "macstartup"}
+        "macfeed", "macfeedtests", "macreports", "macstartup", "macanchor"}
 REMOVE = {
     "statusbar": [("fn mount_city(", "test ")],
     "maccheck": [("const MAC_CHECK_LEVEL:", None)],
@@ -71,12 +71,12 @@ def test_pattern():
     return (period * (3691584 // len(period) + 1))[:3691584]
 
 SYNTHETIC = {
-    "--show-proof": "318650907cf0842f0e5d807534e84269640df186d696f79d535f9dd5592bd2e1",
-    "--nye-proof": "a5b65f3a8f20fce013d43b3f40e0a3b46d48381b1e2a947836aa4218a2cc5865",
+    "--show-proof": "3c0ce42ee79fed6ab3ca10b8311bba2a784c9a5672f60158692335ebe44c06c7",
+    "--nye-proof": "afdb13ea882da3c012ca07563f291eaba59ccc81c28d9f2cf5b2b4cd32179fa1",
 }
 CITY = {
-    "--show-proof": "f69338c2d5c383b12709716ea33621ac275c9a21e82d5a4e934b6e341c7b1e18",
-    "--nye-proof": "1c44d5d2e869688132e995fe7a7a117b31567b68e43e64d367351910a4dc8c1c",
+    "--show-proof": "2f7fa9c4b31ecff67ceb8b0da312c995f12d284a4eb82f2a9515512dc886c83b",
+    "--nye-proof": "ef7897d14b2ef54e23de63ea0425eae825bbba303dd281632d112dcf7c206dcc",
 }
 RGB = "887085f2748ee4a02fa30f6504d4e1772d7885676c51962d15c229c54995ca33"
 

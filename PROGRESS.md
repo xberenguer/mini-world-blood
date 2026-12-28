@@ -2,6 +2,14 @@
 
 ## 27 December 2026
 
+### West valley rollout and the next comparison
+
+The [public viewer](https://xberenguer.github.io/mini-world-blood/) at `d2e59ff` and the [native build](https://github.com/xberenguer/mini-world-blood/commit/1e3b464) reached all three western stops. The desktop release passed 1,147 macOS, 1,142 Linux ARM64 and 1,106 portable tests. The replay covered 708 activity frames, 140 held views and 70 release blends. Two native windows each animated through four backing sizes and 96 updates. The signed app also passed a restart with a held camera. One update in the signed launch check took 54.8 ms. The CPU timings in [the fleet comparison](docs/PERFORMANCE.md) exclude app startup, display transfers and presentation.
+
+The hosted page passed the western trip, clock, manual tour and exit, phone layout and restart. With matched local assets, all 58 full frames agreed across native and browser builds. The two [western arterials](docs/WESTTRAFFIC.md), [business jets](docs/BUSINESSJETS.md) and [latest sign evidence](docs/STRIP-LIGHTS.md) are separate changes for the next comparison. In four fixed scenes the 525 changed pixels in each integrated sign frame matched the RGB differences on main exactly.
+
+Next, repeat the five-map comparison with the [western edge correction](docs/NORTH.md) and test the lighting of the three North Las Vegas runways during tower and quieter hours.
+
 ### West valley, camera handoff and browser checks
 
 The optional [western map](docs/WEST.md) adds 13,074,432 ground samples. Six guarded tests exercised coverage, camera bounds, manual destination selection, the final half sample of the left wing and checkpoint compatibility. The first complete Mac and Linux ARM64 renders matched all nine fixed frames and the new map file. Each platform passed 120 independent crop checks and 144 cold redraws.
