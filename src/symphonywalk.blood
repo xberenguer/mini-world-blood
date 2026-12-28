@@ -1,0 +1,88 @@
+namespace projector
+
+// Doors on the north frontage disappear behind the real roofline.
+// Test all four neighbouring taps to keep riders, visitors and vehicle
+// lamps off the hall, museum and garages, even at a subpixel boundary.
+fn symphony_tap(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SymphonySite,
+        p:Pan,q:MapPin,color:u32,alpha:i32) {
+    if alpha<=0 {return}
+    let x=std.f64.floor(q.x).to_i32()
+    let y=std.f64.floor(q.y).to_i32()
+    let u=((q.x-x.to_f64())*256.0).to_i32()
+    let v=((q.y-y.to_f64())*256.0).to_i32()
+    for j in 0i32..2 {
+        for i in 0i32..2 {
+            if symphony_part(site,x+i,y+j)!=.Open {continue}
+            let a=(if i==0 {256-u} else {u})*(if j==0 {256-v} else {v})/256
+            let k=std.num.min(256,a*(432-a*176/256)/256)*alpha/256
+            if k>0 {hotel_dot(mut pix,mut keys,mut tiles,x+i-p.x,y+j-p.y,color,k.to_u32())}
+        }
+    }
+}
+
+fn symphony_guest(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SymphonySite,
+        p:Pan,at:SymphonyPoint,who:i32,pair:bool,a:i32) {
+    let colors=[0xffe3bcu32,0xc98756,0x62b0c1,0xcd374d,0xe6dfef,0x956fbb,0x9f9285,0xf7b451]
+    let n=if pair {2i32} else {1}
+    for i in 0i32..n {
+        let offset=if i==1 {1.35f64} else {0.0}
+        let foot=symphony_pin(at.u+offset*at.dv,at.v-offset*at.du,0.0)
+        symphony_tap(mut pix,mut keys,mut tiles,site,p,foot,0x221731,a)
+        foot.y-=0.94
+        symphony_tap(mut pix,mut keys,mut tiles,site,p,foot,colors[((who+i)%8).to_u64()],a)
+    }
+}
+
+@derive(Copy)
+struct SymphonyStream {period:i32,tick:i32,count:i32,spread:i32,time:i32,back:bool}
+
+// Spread the quieter arrivals through the full route. The 24 parties
+// for Reynolds Hall and three per smaller room follow seating capacity.
+fn symphony_stream(path:SymphonyPath,id:i32,back:bool,phase:i64)->SymphonyStream {
+    let number=[6i32,8,4,6,3,3]
+    let spread=[5i32,3,3,5,2,2]
+    let period=path.time
+    let origin=id*7913
+    if id==3 {
+        // Footway 1435069890 crosses the cart route. Space six parties
+        // 33 seconds apart, putting the crossing between cart passages
+        // in both directions. One cart cycle is four such intervals.
+        let cross=path.legs[4].end
+        origin=(if back {path.time-cross} else {cross})+1000
+        period=198000
+    }
+    SymphonyStream{period:period,tick:(symphony_tick(phase,period)+origin)%period,
+        count:number[id.to_u64()],spread:spread[id.to_u64()],time:path.time,back:back}
+}
+
+fn symphony_walker_time(stream:SymphonyStream,index:i32)->i32 {
+    let slot=(index*stream.spread)%stream.count
+    let age=(stream.tick+stream.period*slot/stream.count)%stream.period
+    if stream.back {stream.time-age} else {age}
+}
+
+priv fn symphony_line(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SymphonySite,
+        p:Pan,id:i32,demand:i32,leaving:bool,phase:i64,blend:i32) {
+    if demand<=0 || blend==0 {return}
+    let path=site.paths.walks[id.to_u64()]
+    let stream=symphony_stream(path,id,leaving,phase)
+    for j in 0i32..stream.count {
+        let weight=lamp_fade(demand-j*215/stream.count,41)
+        if weight==0 {break}
+        let t=symphony_walker_time(stream,j)
+        let k=lamp_fade(std.num.min(t,path.time-t),4200)*weight/256*blend/256
+        if k==0 {continue}
+        let at=symphony_position(path,t)
+        let who=id*3+j+(if leaving {5i32} else {0})
+        symphony_guest(mut pix,mut keys,mut tiles,site,p,at,who,who%3!=0,k)
+    }
+}
+
+fn symphony_walkers(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SymphonySite,
+        p:Pan,day:SymphonyDay,phase:i64,blend:i32) {
+    for id in 0i32..6 {
+        let g=if id==4 {day.club} else if id==5 {day.studio} else {day.hall}
+        symphony_line(mut pix,mut keys,mut tiles,site,p,id,g.arrival,false,phase,blend)
+        symphony_line(mut pix,mut keys,mut tiles,site,p,id,g.departure,true,phase,blend)
+    }
+}
