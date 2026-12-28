@@ -72,14 +72,14 @@ these numeric layers.
 
 ### Download prepared data
 
-To skip the source bake, download the [December 2026 map layers](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-region-20261228) and the [outer building layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-lots-20261228) with the command below. Run it from the project root against an existing, separate directory outside the checkout. It checks the size and SHA-256 of each archive and each decoded file. It refuses to overwrite an existing layer.
+To skip the source bake, download the [December 2026 map layers](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-region-20261228) and the [outer building layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-homes-20261228) with the command below. Run it from the project root against an existing, separate directory outside the checkout. It checks the size and SHA-256 of each archive and each decoded file. It refuses to overwrite an existing layer.
 
 ```sh
 mkdir ../valley-layers
-python3 -B tools/terrain/stage.py native ../valley-layers --supplements
+python3 -B tools/terrain/stage.py native ../valley-layers --supplements --homes
 ```
 
-The [traffic and streetlight layers](REGIONALTRAFFIC.md) add 4,833,870 compressed bytes. For an offline install, add `--source /path/to/archives` with the five base archives, `lots.bin.gz` and both hash-named supplements. Omit `--supplements` for the six original layers. Place the verified contents in a separate prepared city directory. The browser uses the same decoded bytes in [an optional download](BROWSER.md#mountains-and-lake-mead).
+The [traffic and streetlight layers](REGIONALTRAFFIC.md) add 4,833,870 compressed bytes. For an offline install, add `--source /path/to/archives` with the five base archives, `lots-77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef/lots.bin.gz` and both hash-named supplements. Omit `--homes` for the original footprint archive at `lots.bin.gz`. Omit both flags for the six original layers. Place the verified contents in a separate prepared city directory. The browser uses the same decoded bytes in [an optional download](BROWSER.md#mountains-and-lake-mead).
 
 ## Exploring the full rectangle
 

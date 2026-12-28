@@ -6,9 +6,9 @@
 
 The 215 crosses the edge of the original map in this frame. Trace either carriageway from the upper left toward the center. The join runs vertically through column 1,214 of the full-size view, just left of center. The hills to the left belong to the regional survey. The neighborhoods on the right use the original city renderer.
 
-[Open the map](https://xberenguer.github.io/mini-world-blood/) · [Five base layers](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-region-20261228) · [outer building layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-lots-20261228) · [Preparing a native build](VALLEYWORK.md#download-prepared-data)
+[Open the map](https://xberenguer.github.io/mini-world-blood/) · [Five base layers](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-region-20261228) · [outer building layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-homes-20261228) · [Preparing a native build](VALLEYWORK.md#download-prepared-data)
 
-On the web, choose **Mountains & Lake Mead** in Destinations or click a scene below. **Load map** adds 441 MB and reserves about 1.4 GiB of browser memory in total. Panning to the city edge offers **Explore farther** without changing the view. On a prepared Mac, open **LV → Mountains & Lake Mead**. Choose **Central Strip** to come back.
+On the web, choose **Mountains & Lake Mead** in Destinations or click a scene below. **Load map** adds 442 MB and reserves about 1.4 GiB of browser memory in total. Panning to the city edge offers **Explore farther** without changing the view. On a prepared Mac, open **LV → Mountains & Lake Mead**. Choose **Central Strip** to come back.
 
 The clips below show simulated trips and visits. Select a clip to open the same camera and starting time at normal speed. Each full view shows the area around the close-up.
 

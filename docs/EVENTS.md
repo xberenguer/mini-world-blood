@@ -340,7 +340,7 @@ Follow the street from The Orleans to Koval and Paradise. Open each date separat
 
 The [valley guide](VALLEYPLAN.md) has all thirteen clips with full views.
 Choose **Load map** to open a replay in the browser. The extra download
-is 441 MB. Published schedules and surveyed sites guide the simulation.
+is 442 MB. Published schedules and surveyed sites guide the simulation.
 The positions of people, wildlife and vehicles are estimates.
 
 | No. | Place | What to look for at Las Vegas time |

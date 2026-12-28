@@ -25,7 +25,7 @@ After preparing the [base region](VALLEYWORK.md#download-prepared-data), use a n
 
 ```sh
 mkdir region-new
-python3 -B tools/terrain/stage.py native region-new --supplements
+python3 -B tools/terrain/stage.py native region-new --supplements --homes
 ```
 
 The browser streams the two small layers after the terrain and buildings. The extra files total 4,833,870 compressed bytes. A missing or damaged supplement leaves the base map available.
@@ -45,3 +45,11 @@ python3 -B tools/terrain/audit_light.py region-new \
   --traffic region-new/mountain-traffic.bin \
   --lamps region-new/mountain-lamps.bin --csv inspection.csv
 ```
+
+### Finding places to check at night
+
+With the pinned `night.npy` produced by the [terrain build](TERRAIN-BUILD.md), add `--relative /path/to/night.npy` to the audit. The extra columns compare each section with at least eight others in the same development and land-cover bands. The comparison keeps the section itself out of its reference median. A positive score means greater measured brightness than the group, and a negative score means less. The score is the difference between the base-two logarithms of one plus each radiance value. It helps prioritize a visual check. It cannot establish a missing pole or an individual window.
+
+The December expansion has roads in 1,888 sections fully outside the original city. Of these, 1,886 intersect a regional traffic window. [Sandy Valley Back Road](https://www.openstreetmap.org/way/14302693) accounts for the two remaining sections. The through route has a compacted surface and is outside the paved network. Section coverage does not guarantee traffic on every road.
+
+The audit counts the part of each footprint on each side of a section edge. A negative pole count means the survey has no coverage there. Zero means the section falls inside the survey extent and contains no registered pole. Coverage can be incomplete even within the boundary. Traffic windows use the same sign convention. A negative development score means no coverage. Nearly empty terrain sections can lack a development reading.

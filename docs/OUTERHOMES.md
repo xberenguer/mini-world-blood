@@ -86,42 +86,44 @@ Follow [Bicentennial and Anthem Highlands](https://www.openstreetmap.org/node/13
 
 ## What the data can tell us
 
-The outer map now has **197,237 additional building outlines**. They include homes and larger structures. Heights, wall finishes, roof colors, vents and window schedules are illustrative. Microsoft inferred the outlines from imagery of different dates. The land-cover check can miss newer buildings. Some apparent gaps are survey gaps.
+The expanded map adds **214,334 building outlines** beyond the central city. [Overture Maps](https://docs.overturemaps.org/guides/buildings/) provides a height for 140,470 of these, including estimates from imagery. For the other 73,864, roof area and shape guide a simple height model. Wall finishes, roof colors and lit windows remain illustrative. An outline can represent a house, apartments or a business.
 
-The four stops cover very different street patterns. Here is the count of **additional outlines** whose center falls within each full 1,280 × 832 survey view. The count excludes buildings that were already on the map. One outline may cover several homes or an entire commercial building.
+In each 1,280 × 832 survey view, the table counts outlines whose centers fall inside the camera. Buildings in the original terrain layer are excluded. Follow the links above to compare the blocks at different times of day.
 
-| Stop | Additional outlines |
+| Stop | Previous | Added | Total | With an external height |
+| --- | ---: | ---: | ---: | ---: |
+| [Highlands Gardens Park](#homes-and-streets-beyond-the-original-city) | 7,568 | 268 | 7,836 | 5,175 |
+| [Warm Springs and Racetrack](#east-along-warm-springs) | 4,417 | 345 | 4,762 | 3,558 |
+| [McCullough Vista Park](#past-college-drive) | 5,141 | 212 | 5,353 | 4,467 |
+| [Bicentennial and Anthem Highlands](#south-to-anthem-highlands) | 5,796 | 170 | 5,966 | 3,204 |
+
+### Which outlines changed?
+
+The [December 16, 2026 release](https://docs.overturemaps.org/release-calendar/) adds 17,097 outlines to the 197,237 already mapped. Release dates and imagery dates differ. A gap can reflect the data source, the way a parcel was classified, or limits of the screen resolution.
+
+For 132,018 existing buildings, the new polygon and the original overlap by at least 70% of their combined area. We retain the original footprint and use its best matching height. Another 8,452 heights belong to new outlines. The [matcher](../tools/terrain/block_survey.py) checks proposed additions against mapped water, existing buildings, roads and land cover. It accepts 3,247 additions without a 2021 built-land match where a mapped outline or a high-confidence footprint with a height provides independent support.
+
+| Full survey check | Result |
 | --- | ---: |
-| [Highlands Gardens Park](#homes-and-streets-beyond-the-original-city) | 7,568 |
-| [Warm Springs and Racetrack](#east-along-warm-springs) | 4,417 |
-| [McCullough Vista Park](#past-college-drive) | 5,141 |
-| [Bicentennial and Anthem Highlands](#south-to-anthem-highlands) | 5,796 |
-
-Across the full expansion, the new survey passed the following checks.
-
-| Local check | Result |
-| --- | ---: |
-| Outer candidates after bounds and geometry checks | 349,280 |
-| Clear after the road, water, roof and land-cover filters | 197,434 |
-| Retained after rejecting overlapping polygons | 197,237 |
-| Distinct ground samples | 4,441,907 |
-| Spans crossing a vertical section edge | 12,902 |
-| Raised roof rows crossing a horizontal edge | 6,277 |
+| Retained building outlines | 214,334 |
+| Distinct ground samples | 4,766,524 |
+| Spans crossing a vertical section edge | 13,725 |
+| Raised roof rows crossing a horizontal edge | 6,661 |
 
 The [audit](../tools/terrain/audit_lots.py) checked every ground sample against the two road files, existing roof and water tags, and the original city boundary. It found no conflicts in this edition. A pitched roof can still appear in front of a road in the oblique view. The existing city remains authoritative inside its rectangle.
 
-The [Blood renderer](../src/valleylots.blood) reads neighboring sections for overhanging roofs and moving shadows. The final image always goes through the same 5 × 7 ASCII cells as the rest of the valley. The [street pass](../src/valleyroadfinish.blood) uses mapped widths for pavement and shoulders. It leaves painted markings and the night map intact.
+The [Blood renderer](../src/valleylots.blood) reads neighboring sections for overhanging roofs and moving shadows. The final image always goes through the same 5 × 7 ASCII cells as the rest of the valley. The [street pass](../src/valleyroadfinish.blood) uses mapped widths for pavement and shoulders. It keeps the lane paint separate and uses the [night map](REGIONALTRAFFIC.md) for local contrast on built-up streets.
 
 ## Install or reproduce
 
-Use the [regional installer](VALLEYWORK.md#download-prepared-data) with a new directory. The [outer building layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-lots-20261228) adds 5,516,645 compressed bytes. If you already have all five original regional files, put copies in a fresh directory and add the verified, decoded `lots.bin` there. The original five files have the same hashes.
+Use the [regional installer](VALLEYWORK.md#download-prepared-data) with a fresh directory. The [expanded building archive](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-homes-20261228) is 6,156,027 compressed bytes. It replaces the [original 5,516,645-byte archive](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-lots-20261228). Both decode to a file called `lots.bin`. Keep the two editions in separate directories. The five terrain and street files stay the same.
 
 To check that streets, roofs and terrain stay in place when you pan, run the
 [offline Blood check](../tools/terrain/pan_check.blood.in) from the repository root.
 Point `$survey` at the directory containing the six uncompressed regional files.
 
 ```sh
-tools/terrain/check_pan.sh "$survey"
+tools/terrain/check_pan.sh "$survey" --homes
 ```
 
 The check compares a fresh view with overlapping views after half steps,
@@ -132,17 +134,20 @@ artwork, moving objects and the final ASCII pass. A fixed map error can
 still pass this check, so compare new street geometry with an independent
 survey as well.
 
-To rebuild only the supplemental data, use the five registered files plus [Microsoft’s Nevada archive](https://minedbuildings.z5.web.core.windows.net/legacy/usbuildings-v2/Nevada.geojson.zip). Extract `Nevada.geojson` outside the checkout. Its SHA-256 is `0d99e0dd66a799d615689447e3f5014bff2f349cce0bf51fd105a1e69c39492b`. Python with NumPy and Shapely prepares numerical inputs. The simulation and the drawing run in Blood.
+Omit `--homes` to check the original archive instead.
+
+To regenerate the new edition, use the five registered files plus [Microsoft’s Nevada archive](https://minedbuildings.z5.web.core.windows.net/legacy/usbuildings-v2/Nevada.geojson.zip). Extract `Nevada.geojson` outside the checkout. Its SHA-256 is `0d99e0dd66a799d615689447e3f5014bff2f349cce0bf51fd105a1e69c39492b`. Use NumPy, Shapely and PyArrow for the numerical conversion. Choose an empty output directory outside the repository and copy in the five terrain and street files. The [range list](../tools/terrain/outer_buildings.txt) pins 86,118,966 bytes of source data. The simulation and the drawing run in Blood.
 
 ```sh
-python3 -B tools/terrain/lots.py "$survey/Nevada.geojson" "$survey" "$survey/lots.bin"
+python3 -B tools/terrain/outer_source.py "$survey/ranges"
+python3 -B tools/terrain/block_survey.py "$survey" "$survey/Nevada.geojson" "$survey/ranges" "$survey/lots.bin"
 python3 -B tools/terrain/audit_lots.py "$survey"
-python3 -B -m unittest tools.terrain.test_lots
+python3 -B -m unittest tools.terrain.test_lots tools.terrain.test_block_survey tools.terrain.test_block_edges tools.terrain.test_outer_source
 blood test --release --guard -k 'Outer roofs' -k 'Outer streets'
 ./projector --mountain-proof 1798479000000 -9984 -5952
 ./projector --mountain-proof 1798507768074 16640 -1344
 ```
 
-The [converter](../tools/terrain/lots.py) aligns the outlines to the street grid, excludes existing structures and requires built-up land under at least one quarter of each retained footprint. VLT1 contains a 32-byte header, 10,753 little-endian offsets in units of records, and eight-byte records. Each record stores local x and y, horizontal length, a stable material seed, estimated metres, roof group, relative row and total rows. The file contains no photographs, names or address fields.
+The [converter](../tools/terrain/lots.py) aligns the outlines to the street grid, excludes existing structures and requires built-up land under at least one quarter of each original footprint. The second edition separately checks the additions against the evidence above. VLT1 contains a 32-byte header, 10,753 little-endian offsets in units of records, and eight-byte records. Each record stores local x and y, horizontal length, a stable material seed, estimated metres, roof group, relative row and total rows. The file contains no photographs, names or address fields.
 
-Derived database licensed under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Building data from [Microsoft US Building Footprints](https://github.com/microsoft/USBuildingFootprints). Road geometry, parks, and exclusion data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) via [Geofabrik](https://download.geofabrik.de/north-america/us/nevada.html). Land cover adapted from [ESA WorldCover 2021](https://esa-worldcover.org/en/data-access), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See the [terrain credits and processing](TERRAIN-BUILD.md) for the underlying map.
+Derived database licensed under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Building data from [Microsoft US Building Footprints](https://github.com/microsoft/USBuildingFootprints) and the [Overture Maps Foundation](https://docs.overturemaps.org/attribution/) with Microsoft ML Buildings and © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). Road geometry, parks, and exclusion data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) via [Geofabrik](https://download.geofabrik.de/north-america/us/nevada.html). Land cover adapted from [ESA WorldCover 2021](https://esa-worldcover.org/en/data-access), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See the [terrain credits and processing](TERRAIN-BUILD.md) for the underlying map.
