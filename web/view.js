@@ -1,0 +1,308 @@
+// Browser chrome and device events only. The worker sends completed Blood frames.
+const byId = id => document.getElementById(id);
+const city = byId('city'), status = byId('status'), clock = byId('clock');
+const place = byId('place'), help = byId('help'), art = byId('art');
+const loading = byId('loading'), error = byId('error');
+const destinations = [
+  [13, 'City tour', 3], [10, 'Central Strip', 1], [11, 'South Strip', 1],
+  [14, 'The STRAT', 2], [22, 'Fontainebleau', 2], [15, 'Fremont Street', 2],
+  [12, 'Harry Reid Airport', 1], [25, 'Allegiant Stadium', 3], [24, 'UNLV', 2],
+  [16, 'Town Square', 3], [17, 'Sunset Park', 3], [18, 'Silverton', 3],
+  [19, 'South Point', 3], [23, 'Cactus Garden', 3]
+];
+for (const [code, name] of destinations) place.add(new Option(name, code));
+const format = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric',
+  timeZoneName: 'short'
+});
+const localTime = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'America/Los_Angeles', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+});
+const controls = document.querySelectorAll('.controls :is(button, select, input)');
+const enable = on => controls.forEach(el => { el.disabled = !on; });
+enable(false);
+let layer = 0, frames = 0, pointer, deferred, fallback, lastMinute, errorTimer;
+const worker = new Worker(new URL('./worker.js', import.meta.url));
+const tell = data => worker.postMessage(data);
+
+function notice(message, fatal = false) {
+  clearTimeout(errorTimer);
+  error.textContent = message;
+  error.hidden = false;
+  loading.hidden = true;
+  if (fatal) {
+    worker.terminate();
+    enable(false);
+    status.textContent = 'Stopped';
+    status.dataset.state = 'loading';
+  } else {
+    errorTimer = setTimeout(() => { error.hidden = true; }, 5500);
+  }
+}
+
+function send(code, a, b = 0, time = performance.now()) {
+  tell({ type: 'input', event: [code, a, b, Math.round(time)] });
+}
+
+function cancelPending() {
+  deferred = null;
+  if (layer) loading.hidden = true;
+}
+
+function navigate(code, required = 1) {
+  cancelPending();
+  if (layer >= required) send(5, code);
+  else {
+    deferred = { code, required };
+    loading.hidden = false;
+    byId('message').textContent = 'Loading more of Las Vegas…';
+    byId('progress').removeAttribute('value');
+    tell({ type: 'layers', count: required });
+  }
+}
+
+function present(data) {
+  if (data.pixels) {
+    fallback ??= city.getContext('2d', { alpha: false });
+    fallback.putImageData(new ImageData(data.pixels, city.width, city.height), 0, 0);
+  }
+  if (!layer) {
+    enable(true);
+    loading.hidden = true;
+    if (!navigator.connection?.saveData) tell({ type: 'layers', count: 2 });
+  }
+  layer = data.layer;
+  if (deferred && layer >= deferred.required) navigate(deferred.code);
+  if (layer < 3 && (data.y >= 1200 || data.x >= 3900)) tell({ type: 'layers', count: 3 });
+  const minute = Math.floor(data.now / 60000);
+  if (minute !== lastMinute) {
+    clock.dateTime = new Date(data.now).toISOString();
+    clock.textContent = format.format(data.now);
+    if (document.activeElement !== picker || !picker.value) picker.value = localTime.format(data.now);
+    lastMinute = minute;
+  }
+  const mode = data.shift ? 'Preview' : 'Live';
+  if (status.textContent !== mode) {
+    status.dataset.state = mode.toLowerCase();
+    status.textContent = mode;
+    byId('live').hidden = !data.shift;
+  }
+  if (city.dataset.art !== String(data.art)) {
+    city.dataset.art = data.art;
+    if (data.art === -1) notice('The two images do not match. Showing the public map.');
+    byId('art-tip').textContent = data.art === 1
+      ? 'Using your local Strip. Reload to restore the public map.'
+      : 'Optionally select strip.png and margins.png together. Both files stay on this device.';
+  }
+  if (city.dataset.leds !== String(data.leds)) {
+    city.dataset.leds = data.leds;
+    if (data.leds === 1) byId('led-tip').textContent = 'Playing your local Sphere pack.';
+    if (data.leds === -1) notice('Invalid Sphere pack. Keeping the previous display.');
+  }
+  if (city.dataset.trips !== String(data.trips)) {
+    city.dataset.trips = data.trips;
+    if (data.trips) byId('rtc-tip').textContent = 'Local Deuce schedule loaded.';
+  }
+  city.dataset.x = data.x;
+  city.dataset.y = data.y;
+  city.dataset.layer = layer;
+  city.dataset.shift = data.shift;
+  city.dataset.place = data.place;
+  city.dataset.frames = ++frames;
+}
+
+worker.onmessage = ({ data }) => {
+  if (data.type === 'frame') present(data);
+  if (data.type === 'progress' && (!layer || deferred)) {
+    const names = ['', 'the Strip', 'Downtown', 'the valley'];
+    byId('message').textContent = 'Loading ' + names[data.index] + '…';
+    byId('progress').value = data.progress / 100;
+  }
+  if (data.type === 'unavailable' && deferred) {
+    cancelPending();
+    notice('Map extension unavailable. Select a destination to retry.');
+  }
+  if (data.type === 'error') notice('Couldn’t start the city. Reload to retry. ' + data.message, true);
+};
+worker.onerror = () => notice('The city worker stopped. Reload in a current browser to retry.', true);
+const canvas = city.transferControlToOffscreen?.();
+worker.postMessage({ type: 'start', canvas, hidden: document.hidden }, canvas ? [canvas] : []);
+
+function cancelPointer() {
+  if (!pointer) return;
+  pointer = null;
+  send(5, 104);
+}
+
+city.addEventListener('pointerdown', e => {
+  if (!layer || pointer || !e.isPrimary || e.button !== 0) return;
+  help.open = false;
+  cancelPending();
+  city.focus({ preventScroll: true });
+  city.setPointerCapture(e.pointerId);
+  const r = city.getBoundingClientRect();
+  // Portrait displays crop the landscape canvas. Normalize taps against the
+  // visible edges, but preserve 1:1 native displacement for actual drags.
+  const left = Math.max(0, r.left), top = Math.max(0, r.top);
+  const width = Math.min(innerWidth, r.right) - left, height = Math.min(innerHeight, r.bottom) - top;
+  const x = Math.min(2559, Math.max(0, Math.floor((e.clientX - left) * 2560 / width)));
+  const y = Math.min(1663, Math.max(0, Math.floor((e.clientY - top) * 1664 / height)));
+  pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, sx: 2560 / r.width, sy: 1664 / r.height };
+  if (layer < 2) tell({ type: 'layers', count: 2 });
+  send(1, x, y, e.timeStamp);
+});
+
+function motion(e) {
+  if (e.pointerId !== pointer?.id) return;
+  const dx = Math.round((e.clientX - pointer.x) * pointer.sx);
+  const dy = Math.round((e.clientY - pointer.y) * pointer.sy);
+  const release = e.type === 'pointerup';
+  send(release ? 3 : 2, dx, dy, e.timeStamp);
+  if (release) pointer = null;
+}
+city.addEventListener('pointermove', motion);
+city.addEventListener('pointerup', motion);
+city.addEventListener('pointercancel', cancelPointer);
+city.addEventListener('lostpointercapture', cancelPointer);
+window.addEventListener('blur', cancelPointer);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) cancelPointer();
+  tell({ type: 'visibility', hidden: document.hidden });
+});
+
+let activeSeek;
+const picker = byId('picker');
+function releaseSeek(owner) {
+  if (!activeSeek || (owner !== undefined && activeSeek.owner !== owner)) return;
+  send(4, activeSeek.direction, 1);
+  delete activeSeek.button.dataset.pressed;
+  activeSeek = null;
+}
+function pressSeek(direction, owner) {
+  if (activeSeek?.owner === owner) return;
+  releaseSeek();
+  const button = byId(direction < 0 ? 'earlier' : 'later');
+  button.dataset.pressed = '';
+  activeSeek = { button, direction, owner };
+  send(4, direction);
+}
+for (const [id, direction] of [['earlier', -1], ['later', 1]]) {
+  const button = byId(id);
+  button.onpointerdown = e => {
+    if (!e.isPrimary || e.button !== 0) return;
+    button.setPointerCapture(e.pointerId);
+    pressSeek(direction, e.pointerId);
+  };
+  for (const kind of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    button.addEventListener(kind, e => releaseSeek(e.pointerId));
+  }
+  button.oncontextmenu = e => e.preventDefault();
+  // Keyboard and assistive activation can dispatch click without pointer events.
+  button.onclick = e => { if (e.detail === 0) send(4, direction, 2); };
+}
+window.addEventListener('blur', () => releaseSeek());
+document.addEventListener('visibilitychange', () => { if (document.hidden) releaseSeek(); });
+document.addEventListener('keyup', e => releaseSeek(e.code));
+byId('live').onclick = () => { releaseSeek(); send(4, 0); city.focus({ preventScroll: true }); };
+picker.onchange = () => {
+  if (!picker.value) return;
+  releaseSeek();
+  const [h, m] = picker.value.split(':').map(Number);
+  send(6, 60 * h + m);
+};
+picker.onblur = () => { lastMinute = undefined; };
+byId('home').onclick = () => navigate(10);
+place.onchange = () => {
+  const chosen = destinations.find(row => row[0] === Number(place.value));
+  if (chosen) navigate(chosen[0], chosen[2]);
+  place.value = '';
+  city.focus({ preventScroll: true });
+};
+const fullscreen = byId('fullscreen');
+fullscreen.hidden = !document.fullscreenEnabled;
+fullscreen.onclick = async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  } catch {
+    notice('Fullscreen is unavailable in this browser.');
+  }
+};
+
+const keys = new Map([['ArrowLeft', 100], ['ArrowRight', 101], ['ArrowUp', 102],
+  ['ArrowDown', 103], ['Home', 10], [' ', 104]]);
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') help.open = false;
+  if (!layer || e.altKey || e.metaKey || e.ctrlKey || e.target.matches('input, select')) return;
+  if (e.key === ' ' && e.target.matches('button, summary')) return;
+  if (keys.has(e.key)) {
+    const code = keys.get(e.key);
+    navigate(code, code === 102 || code === 100 ? 2 : 1);
+  } else if (['-', '_', '+', '=', '0'].includes(e.key)) {
+    if (e.key === '0') byId('live').click();
+    else if (!e.repeat) pressSeek('-_'.includes(e.key) ? -1 : 1, e.code);
+  } else return;
+  e.preventDefault();
+});
+
+// Decode two explicitly chosen files locally. Reject other names, dimensions
+// and oversized files before handing anything to the image decoder.
+async function localPixels(file) {
+  if (!file || file.size > 12 * 1024 * 1024) throw new Error();
+  const head = new DataView(await file.slice(0, 24).arrayBuffer());
+  if (head.getUint32(0) !== 0x89504e47 || head.getUint32(16) !== 1280 ||
+      head.getUint32(20) !== 832) throw new Error();
+  const bitmap = await createImageBitmap(file, { colorSpaceConversion: 'none' });
+  const surface = document.createElement('canvas');
+  surface.width = 1280;
+  surface.height = 832;
+  const ctx = surface.getContext('2d');
+  ctx.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  const src = ctx.getImageData(0, 0, 1280, 832).data;
+  return new Uint32Array(src.buffer, src.byteOffset, src.length / 4);
+}
+art.onchange = async () => {
+  const files = Array.from(art.files);
+  art.value = '';
+  if (!files.length) return;
+  try {
+    if (files.length !== 2) throw new Error();
+    const pair = await Promise.all(['strip.png', 'margins.png'].map(name =>
+      localPixels(files.find(f => f.name.toLowerCase() === name))));
+    worker.postMessage({ type: 'art', art: pair }, pair.map(p => p.buffer));
+    help.open = false;
+  } catch {
+    notice('Choose both 1280 × 832 PNG files, strip.png and margins.png.');
+  }
+};
+
+byId('leds').onchange = async e => {
+  const [file] = e.target.files;
+  e.target.value = '';
+  if (!file) return;
+  if (!file.size || file.size > 32 * 1024 * 1024) return notice('Choose a valid Sphere pack up to 32 MiB.');
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    worker.postMessage({ type: 'leds', bytes }, [bytes.buffer]);
+    help.open = false;
+  } catch {
+    notice('Could not read the Sphere pack.');
+  }
+};
+
+byId('timetable').onchange = async e => {
+  const [file] = e.target.files;
+  e.target.value = '';
+  if (!file) return;
+  if (file.name.toLowerCase() !== 'deuce.json' || file.size > 100000 || !file.size) {
+    return notice('Choose a deuce.json timetable generated by the desktop tools.');
+  }
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    worker.postMessage({ type: 'timetable', bytes }, [bytes.buffer]);
+    help.open = false;
+  } catch {
+    notice('Could not read the timetable.');
+  }
+};

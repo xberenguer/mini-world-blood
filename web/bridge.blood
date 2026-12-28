@@ -1,0 +1,214 @@
+namespace projector
+
+// The browser owns input, local files and the screen. Everything between
+// the action and the final RGB buffer uses the same Blood city as AppKit
+// and Wayland. Suspend in one place so the city stays alive between ticks.
+extern service Browser {
+    fn next(mut events:[i32])->i32="vegas_web_next"
+    fn data(layer:i32,mut bytes:[u8])->i32="vegas_web_data"
+    fn plates(mut strip:[u32],mut margins:[u32])->i32="vegas_web_plates"
+    fn picture(colors:[u32],now:i64,x:i32,y:i32,shift:i64,place:i32,layer:i32,art:i32,leds:i32,trips:i32)="vegas_web_present"
+}
+
+fn web_south()->South needs {Browser} {
+    let bytes=Vec.filled(SOUTH_FILE,0u8)
+    if Browser.data(1,mut bytes)==0 || !south_valid(bytes) {return no_extension()}
+    south_from_cache(bytes)
+}
+
+fn web_extend(mut map:South,part:i32)->bool needs {Browser} {
+    let empty=[0u8]
+    if part==2 {
+        let bytes=Vec.filled(NORTH_FILE,0u8)
+        if Browser.data(2,mut bytes)==0 || !north_valid(bytes) {return false}
+        map.north=north_from_cache(bytes,empty[..0])
+        return north_ready(map)
+    }
+    if part==3 && north_ready(map) {
+        let bytes=Vec.filled(VALLEY_DRIVE_FILE,0u8)
+        if Browser.data(3,mut bytes)==0 || !valley_valid(bytes) {return false}
+        map.valley=valley_from_cache(move bytes,empty[..0])
+        if map.valley is .Some(v) {map.joined=valley_join(v.bytes,map.route,map.survey_time)}
+        return valley_ready(map)
+    }
+    false
+}
+
+// Native plate decoders supply opaque BGRA8 bytes. Keep the upper byte
+// even where downstream color math masks it, since edge blending and
+// foreground cache comparisons must see exactly the same source words.
+fn web_swap(c:u32)->u32 {
+    0xff000000u32|((c&255)<<16)|(c&65280)|((c>>16)&255)
+}
+
+fn web_ground(mut day:[u32],mut night:[u32],mut md:[u32],mut mn:[u32],map:South)->i32 needs {Browser} {
+    let art=Browser.plates(mut day,mut md)
+    if art==1 {
+        for i in 0u64..day.len() {
+            day[i]=web_swap(day[i])
+            md[i]=web_swap(md[i])
+        }
+    }
+    if art==1 && valid_margin_day(md) && registered_overlap(day,md) && registered_night(day,mut night,md,mut mn) {
+        road_relief(mut day,mut night)
+        join_exposures(mut day,mut night,mut md,mut mn,map)
+        return 1
+    }
+    if !web_terrain(mut day,mut night,mut md,mut mn,map) {return -2}
+    if art==0 {0} else {-1}
+}
+
+// A tap inside the frame chooses the dominant direction. Border holds,
+// tap distance, glide, drag slop and Home all use the native gestures.
+fn web_contact(x:i32,y:i32,stamp:u32)->u64 {
+    let dir=direction(x,y)
+    if dir.0!=0 || dir.1!=0 {return timed_message(1,x,y,stamp)}
+    let horizontal=std.i32.abs(x-1280)*832>std.i32.abs(y-832)*1280
+    if horizontal {return mac_edge(if x<1280 {MAC_LEFT} else {MAC_RIGHT},stamp)}
+    mac_edge(if y<832 {MAC_UP} else {MAC_DOWN},stamp)
+}
+
+// Resolve a wall-clock time on today's Las Vegas calendar, independent of
+// the visitor's local time zone. Prefer the current offset in an autumn fold.
+// Spring's missing hour advances to the corresponding first valid hour.
+fn web_pick_time(real:i64,minutes:i32)->i64 {
+    let today=vegas_date(real)
+    let delta=(minutes-today.hour*60-today.minute).to_i64()*60000
+    let first=vegas_date(real+delta)
+    let adjust=delta+(today.offset-first.offset).to_i64()*60000
+    let fixed=vegas_date(real+adjust)
+    if fixed.hour*60+fixed.minute==minutes {return adjust}
+    std.num.max(delta,adjust)
+}
+
+fn web_dispatch(mut city:WindowCity,mut nav:MacNavigation,mut input:MacInput,mut shift:i64,events:[i32],ms:i64,real:i64) {
+    let n=std.num.clamp(events[3],0,64).to_u64()
+    for i in 0u64..n {
+        let k=8+4*i
+        let code=events[k]
+        let a=events[k+1]
+        let b=events[k+2]
+        let stamp=events[k+3].to_u32()
+        if code==1 {
+            if nav.choice==13 {mac_navigate(mut nav,mut city,MAC_MANUAL,ms)}
+            nav.choice=MAC_MANUAL
+            gesture_event(mut city.pan,web_contact(a,b,stamp),ms)
+        } else if code==2 || code==3 {
+            gesture_event(mut city.pan,timed_message(code.to_u64(),a,b,stamp),ms)
+        } else if code==4 {
+            // Web presses use the same key queue, pulse cadence, acceleration,
+            // release and focus-loss timeouts as a native window.
+            let key=if a==0 {37u16} else if a<0 {123u16} else {124u16}
+            let _=mac_key(mut input,key,b!=1,false,ms)
+            if b==2 {mac_release(mut input)}
+        } else if code==5 {
+            mac_navigate(mut nav,mut city,a.to_i64(),ms)
+        } else if code==6 && a>=0 && a<1440 {
+            mac_release(mut input)
+            input.keys.count=0
+            dial_key(mut city.dial,3,ms)
+            shift=web_pick_time(real,a)
+            city.dial.value=shift%86400000
+            city.bus.last=0
+        }
+    }
+}
+
+// Preserve forward calendar steps in the browser, even across midnight.
+// The native preview is a rolling 24-hour clock, so carry the day separately.
+fn web_clock(dial:CityDial,keys:[u64],shift:i64,ms:i64)->(i64,i64) {
+    let sample=dial
+    let offset=shift
+    for k in keys {
+        dial_key(mut sample,k,ms)
+        if k==1 {offset-=60000} else if k==2 {offset+=60000} else if k==3 {offset=0}
+    }
+    let previous=sample.value
+    let direction=sample.direction
+    dial_tick(mut sample,ms)
+    let change=sample.value-previous
+    if direction>0 && change<0 {change+=86400000}
+    if direction<0 && change>0 {change-=86400000}
+    offset=(offset+change)%86400000
+    (offset,offset-city_moment(0,sample.value))
+}
+
+// Classic ImageData expects tightly packed RGBA8. Keep the native frame
+// intact because the dirty-region renderer will reuse it on the next tick.
+fn web_rgba(mut dst:[u32],pixels:[u32]) {
+    for i in 0u64..pixels.len() {
+        dst[i]=web_swap(pixels[i])
+    }
+}
+
+@export("vegas_web_run")
+pub fn browser()->i32 needs {Browser} {
+    let city=window_city()
+    city.cache.south=web_south()
+    if city.cache.south.current.len()!=CROP_SIZE {return 1}
+    city.pan=south_pan(0,0)
+    let day=Vec.filled(1280*832,0u32)
+    let night=Vec.filled(1280*832,0u32)
+    let md=Vec.filled(1280*832,0u32)
+    let mn=Vec.filled(1280*832,0u32)
+    let canvas=Vec.filled(2560*1664,0u32)
+    let rtc=empty_rtc()
+    let events=[0i32;264]
+    let blank=[0u64;1]
+    let nav=MacNavigation{}
+    let input=mac_input()
+    let offset=0i64
+    let layer=1i32
+    let leds=0i32
+    let art=web_ground(mut day,mut night,mut md,mut mn,city.cache.south)
+    while Browser.next(mut events)>0 {
+        let real=events[0].to_i64()*86400000+events[1].to_i64()
+        let ms=events[2].to_i64()
+        let extra=events[4]==layer+1
+        if extra {
+            if !web_extend(mut city.cache.south,layer+1) {return 3}
+            layer+=1
+            city.pan.north=layer>=2
+            city.pan.valley=layer>=3
+        }
+        if events[5]!=0 || extra {
+            if events[5]!=0 || art!=0 {art=web_ground(mut day,mut night,mut md,mut mn,city.cache.south)}
+            city.cache.valid=false
+            city.cache.prepared=false
+            city.cache.clean_level= -1
+            city.level= -1
+            city.edge=WingCache{}
+        }
+        if art== -2 {return 4}
+        if events[6]>0 && events[6]<=100000 {
+            let json=Vec.filled(events[6].to_u64(),0u8)
+            if Browser.data(6,mut json)==1 {
+                let table=rtc_decode(std.text.from_utf8_slice(json) ?? "")
+                if table.calendar.len()>0 && table.times.len()>0 {
+                    rtc=table
+                    city.bus.last=0
+                }
+            }
+        }
+        if events[7]>0 && events[7].to_u64()<=LED_LIMIT {
+            let pack=Vec.filled(events[7].to_u64(),0u8)
+            if Browser.data(5,mut pack)==1 && led_valid(pack) {
+                city.cache.south.leds=.Some(pack)
+                city.cache.valid=false
+                leds=1
+            } else {leds= -1}
+        }
+        mac_clear(mut input)
+        web_dispatch(mut city,mut nav,mut input,mut offset,events,ms,real)
+        mac_pulse(mut input,ms)
+        if nav.choice==13 {city.pan=mac_map_camera(13,ms-nav.start_ms,city.pan.north,city.pan.valley)}
+        let keys=input.keys.events[..input.keys.count]
+        let preview=web_clock(city.dial,keys,offset,ms)
+        offset=preview.0
+        let wall=real+preview.1
+        if !window_frame(mut city,day,night,md,mn,rtc,wall,ms,keys,blank[..0]) {return 2}
+        web_rgba(mut canvas,city.pixels)
+        Browser.picture(canvas,city.now,city.pan.x,city.pan.y,offset,nav.choice.to_i32(),layer,art,leds,(rtc.times.len()/12).to_i32())
+    }
+    0
+}
