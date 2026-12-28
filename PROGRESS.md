@@ -14,6 +14,16 @@ Built [the illustrated edition](docs/BROWSER.md#illustrated-edition) in a clean 
 
 Next, verify the deployed site against the same desktop frame sequence and keep any current observations separate from the simulation when the clock moves.
 
+### Spanish Trail Country Club
+
+[Spanish Trail](docs/SPANISHTRAIL.md) now spans the West and Valley surveys. Public course geometry, measured surface colours and clubhouse heights guide the scene. Daylight, wind and rain affect simulated groups and carts. A date-specific event uses the organizer's published start time. Older sheets still load and only matching areas show activity.
+
+On macOS, 100 focused guards passed. All 143 moving and stationary ASCII frames matched cold redraws across current, older, mixed and Valley-only maps. The prepared survey passed the 80-frame ASCII check.
+
+Debian ARM64 passed 144 focused guards and all 9,748,480 cells in the 80-frame check. The five rebuilt files matched macOS byte for byte. A full gallery refresh with the two new input digests reproduced all 29 committed files exactly.
+
+Next, confirm course visibility when the browser attaches the West layer after the Valley. Compare the nearby public parks against their own surveys before extending this treatment.
+
 ### Memory during map loads
 
 [Incremental northern decoding](docs/BROWSER.md) brought the Wasm allocation at the first northern frame from 269.81 to 207.19 MiB and after opening the west from 432.50 to 382.88 MiB. All 156 paired frames matched, including failed transfers and retries, the previous northern layer and missing sunlight data. The mixed-version check covered another 33 frames in each worker and program combination. Four paired browser launches had overlapping startup times.
