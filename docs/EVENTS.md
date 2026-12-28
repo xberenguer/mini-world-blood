@@ -8,7 +8,9 @@
 
 | Winter at Fontainebleau | Two cars stop on I-15 |
 | :---: | :---: |
-| <a href="OASIS.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rink.webp?v=afc6258"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rink.gif?v=afc6258" alt="Skaters on the two sheets of ice"></picture></a> | <a href="INCIDENTS.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/assistance.webp?v=afc6258"><img src="https://xberenguer.github.io/mini-world-blood/gallery/assistance.gif?v=afc6258" alt="Stopped cars and an amber service beacon"></picture></a> |
+| <a href="OASIS.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rink.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rink.gif?v=c892542" alt="Skaters on the two sheets of ice"></picture></a> | <a href="INCIDENTS.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/assistance.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/assistance.gif?v=c892542" alt="Stopped cars and an amber service beacon"></picture></a> |
+
+[30 animations with close-ups](WATCH.md) · [118 more replays by date](REPLAYS.md) · [City details](DETAILS.md) · [Ideas](IDEAS.md)
 
 [Open still frames](GALLERY.md) · [Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira · Map data © Google and [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)
 

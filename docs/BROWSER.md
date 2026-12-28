@@ -37,7 +37,7 @@ The Strip opens with about 23 MB of compressed map data, a 6 MB shadow layer and
 
 To continue into [Summerlin](SUMMERLIN.md), move left to the end of the west map, wait for the next 50 MB and keep going. You can also choose **Las Vegas Ballpark** or **Desert Shores** under **Destinations**. Neither western download is needed for the initial Strip view or the city tour. A current browser with WebAssembly SIMD and gzip decompression is required.
 
-The public survey casts shadows across the central Strip and outlying districts. The direction follows Las Vegas solar time. Direct sunlight fades toward sunset and stays off overnight. The illustration keeps its own lighting. The browser checks the shadow layer against each map as it arrives. A missing, slow, corrupt or outdated layer leaves the affected area on its original exposure.
+The public survey casts shadows across the central Strip and outlying districts. The direction follows Las Vegas solar time. Direct sunlight fades toward sunset and stays off overnight. The illustrated edition applies the same [solar horizon](SHADOWS.md#what-moves-at-home) where the survey and artwork agree on open ground. The browser checks the shadow layer against each map as it arrives. A missing, slow, corrupt or outdated layer leaves the affected area on its original exposure.
 
 ### Optional airport weather
 
@@ -164,7 +164,7 @@ Future checks should compare the public map on either side of the centre crop at
 
 ### Panning through daylight
 
-The public centre and its margins hold 1,230,528 exposure samples. Solar rays start from fixed map coordinates, so overlapping grid cells keep the same shadows as the camera moves during a ten-second sun interval. With unchanged lighting, the browser restores samples leaving the grid and shades those entering it. A new interval, a lighting change or a map reload still invalidates stale data. The illustrated centre keeps its own lighting.
+The public centre and its margins hold 1,230,528 exposure samples. Solar rays start from fixed map coordinates, so overlapping grid cells keep the same shadows as the camera moves during a ten-second sun interval. With unchanged lighting, the browser restores samples leaving the grid and shades those entering it. A new interval, a lighting change or a map reload still invalidates stale data. The illustrated centre caches its own set of eligible ground samples and shades the daylight exposure before moving ink is added.
 
 To run the focused checks, copy `package.blood` and `src/*.blood` to a scratch project with the same layout. Copy `web/terrain.blood.in` there as `src/terrain.blood`. Run `blood test --release --guard -k 'Web sunlight' -k 'Public survey' -k 'Solar field'`. The overlap test compares every word of the centre and both margins, including hidden samples, with a full rebuild after horizontal, diagonal and disjoint moves.
 

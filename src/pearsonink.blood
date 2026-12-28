@@ -1,14 +1,23 @@
 namespace projector
 
 fn pearson_visible(p:Pan)->bool {
-    p.extended && p.north && south_overlap(p,-548,-1375,-468,-1295)
+    // The 80 by 80 shadow window can move 28 columns and 20 rows.
+    // Allow another sample on each side for odd camera positions.
+    p.extended && p.north && south_overlap(p,-577,-1396,-439,-1274)
 }
 
 fn pearson_shift(t:VegasTime,height:i32)->MapPin {
-    // Shade centre at roughly two thirds of the crown height. Shorten
-    // the lowest-angle projection as the direct component vanishes.
-    let h=height.to_f64()*0.64*std.f64.min(1.0,t.sun_up.to_f64()/360000.0)
-    solar_shift(t,h)
+    // Retain the estimated crown centre. Use the same grazing limit as
+    // the surrounding terrain. Direct strength already fades to zero.
+    solar_shift(t,height.to_f64()*0.64)
+}
+
+// Translate the scratch window by the nearest whole-sample shift for
+// 8 m. This numerical anchor keeps all 19 footprints in one small mask.
+// Each crown retains its own continuous displacement in pearson_shadow.
+fn pearson_window(t:VegasTime)->(i32,i32) {
+    let d=pearson_shift(t,8)
+    (std.f64.round(d.x).to_i32(),std.f64.round(d.y).to_i32())
 }
 
 // Take the strongest coverage where neighboring crowns overlap. The
@@ -98,6 +107,7 @@ fn pearson_crown(mut view:[u32],cover:[u8],sun:[u8],p:Pan,tree:PearsonTree,leave
 }
 
 fn pearson_trees(mut view:[u32],mut marks:[u64],map:South,p:Pan,t:VegasTime) {
+    if map.solar.bands<2 {return}
     let .Some(n)=map.north else {return}
     let .Some(cover)=n.cover else {return}
     let .Some(sun)=map.solar.data else {return}
@@ -112,22 +122,27 @@ fn pearson_trees(mut view:[u32],mut marks:[u64],map:South,p:Pan,t:VegasTime) {
     let direct=std.num.clamp(map.solar.strength,0,100)
     let beam=MapPin{}
     if direct>0 && t.sun_up>0 {
+        let move_by=pearson_window(t)
+        let sx=ox+move_by.0
+        let sy=oy+move_by.1
         let shade=[0u8;6400]
         for tree in grove {
             let pin=site_point(origin,tree.e.to_f64(),tree.n.to_f64(),0.0)
-            pin.x-=(p.x+2*ox).to_f64()
-            pin.y-=(p.y+2*oy).to_f64()
+            pin.x-=(p.x+2*sx).to_f64()
+            pin.y-=(p.y+2*sy).to_f64()
             pearson_shadow(mut shade,tree,pearson_leaves(tree,t),pin,t,direct)
         }
-        for j in std.num.max(0,-oy)..std.num.min(80,832-oy) {
-            for i in std.num.max(0,-ox)..std.num.min(80,1280-ox) {
+        for j in std.num.max(0,-sy)..std.num.min(80,832-sy) {
+            for i in std.num.max(0,-sx)..std.num.min(80,1280-sx) {
                 let weight=shade[(j*80+i).to_u64()].to_i32()
                 if weight==0 {continue}
-                let x=i+ox
-                let y=j+oy
+                let x=i+sx
+                let y=j+sy
                 if !pearson_open(cover,sun,p.x+2*x,p.y+2*y) {continue}
                 let k=(y*1280+x).to_u64()
                 view[k]=solar_tone(view[k],weight)
+                // Mark actual hits outside the original park as well.
+                if marks.len()==832 {marks[y.to_u64()]|=1u64<<(x/20).to_u64()}
             }
         }
         beam=solar_shift(t,0.36*direct.to_f64())
