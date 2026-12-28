@@ -31,6 +31,7 @@ sed '/^pub fn main(/,/^}/d' "$root/src/main.blood" > "$work/src/main.blood"
 sed '/linux: Link/d' "$root/package.blood" > "$work/package.blood"
 cp "$root/web/terrain.blood.in" "$work/src/terrain.blood"
 cp "$root/tools/gallery.blood.in" "$work/src/gallery.blood"
+cp "$root/tools/galleryflight.blood.in" "$work/src/galleryflight.blood"
 cd "$work"
 blood build projector.main --release -o gallery
 gallery="$work/gallery"
@@ -171,6 +172,7 @@ while read -r name ms x y col row cols rows frames step fps poster; do
         # Bash 3.2 treats an empty array as unset with nounset enabled.
         args=("$capture" "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step")
         if [[ $name == bepis* ]]; then args+=(--require-bepis); fi
+        if [[ $name == example-flight-* ]]; then args+=("--example=$name"); fi
         "$gallery" "${args[@]}"
         encode "$name" "$width" "$height" "$frames" "$fps" "$poster"
         rm frame-*.ppm
