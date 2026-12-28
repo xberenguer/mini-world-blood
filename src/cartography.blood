@@ -9,6 +9,8 @@ struct MapField {
     // Raster dimensions are in half-samples. Defaults keep the KLAS
     // runway bake and its legacy south.bin raster exactly as before.
     cols:i32=FIELD_W,rows:i32=FIELD_H,terminal:bool=false,valley_lanes:bool=false
+    // Texture coordinates are independent of each strip's local rows.
+    texture_y:i32=0,i15_tags:bool=true
     ground:Vec<u32>,height:Vec<u32>,zone:Vec<u8>,glow:Vec<u32>
     cast:Vec<u8>=Vec.filled(0,0u8)
 }
@@ -32,13 +34,15 @@ fn field_pin(p:MapPin)->MapPin {
 
 fn map_terrain()->MapField {terrain_sheet(MAP_W,MAP_H)}
 
-fn terrain_sheet(width:i32,height:i32)->MapField {
+fn terrain_sheet(width:i32,height:i32)->MapField {terrain_rows(width,height,0)}
+fn terrain_rows(width:i32,height:i32,first:i32)->MapField {
     let n=(width*height*4).to_u64()
-    let f=MapField{cols:width*2,rows:height*2,ground:Vec.filled(n,0u32),height:Vec.filled(n,0u32),
+    let f=MapField{cols:width*2,rows:height*2,texture_y:first*2,ground:Vec.filled(n,0u32),height:Vec.filled(n,0u32),
         zone:Vec.filled(n,0u8),glow:Vec.filled(n/4,0u32)}
     for y in 0i32..f.rows {
         for x in 0i32..f.cols {
-            let detail=grain(x/2,y/2)%12+grain(x,y)%16+grain(x/19,y/11)%7-16
+            let v=y+f.texture_y
+            let detail=grain(x/2,v/2)%12+grain(x,v)%16+grain(x/19,v/11)%7-16
             f.ground[(y*f.cols+x).to_u64()]=tint(0xd2b59e,detail)
         }
     }
@@ -90,7 +94,8 @@ fn pyramid_sample(box:MapBox,x:i32,y:i32,h:i32)->(i32,u32) {
 fn map_span(mut f:MapField,w:MapWay,idx:u64,b:MapBox,y:i32,x0:i32,x1:i32,base:u32,h:i32) {
     for x in std.num.max(0,x0)..std.num.min(f.cols,x1) {
         let k=(y*f.cols+x).to_u64()
-        let seed=grain(x,y)
+        let v=y+f.texture_y
+        let seed=grain(x,v)
         let hue=base
         let high=h
         if h>0 {
@@ -99,36 +104,36 @@ fn map_span(mut f:MapField,w:MapWay,idx:u64,b:MapBox,y:i32,x0:i32,x1:i32,base:u3
                 high=pair.0
                 hue=pair.1
             } else if w.surface==.Silver {
-                hue=if (x+2*y)%14<2 {0x9eabb9} else {0xdce0e2}
+                hue=if (x+2*v)%14<2 {0x9eabb9} else {0xdce0e2}
             } else if w.kind==.Arena {
-                hue=if (x+2*y)%24<2 {0xb3a49a} else {0xe4d6c6}
+                hue=if (x+2*v)%24<2 {0xb3a49a} else {0xe4d6c6}
             } else if w.surface==.Dark {hue=0x303342}
             else if w.kind==.Garage {
-                hue=if (x*3+y*4)%33<4 {0xe1d5c9} else if seed%43<6 {0x6f6060} else {base}
+                hue=if (x*3+v*4)%33<4 {0xe1d5c9} else if seed%43<6 {0x6f6060} else {base}
             } else {
-                let tile=grain(x/5,y/4)
-                if tile%24==0 {hue=if x%5==0 || y%4==3 {0x817c80} else {0xc2bbb4}}
+                let tile=grain(x/5,v/4)
+                if tile%24==0 {hue=if x%5==0 || v%4==3 {0x817c80} else {0xc2bbb4}}
                 if tile%29==0 {hue=0xb3a59d}
-                if (2*x+3*y)%83==0 {hue=ink_tone(hue,231)}
+                if (2*x+3*v)%83==0 {hue=ink_tone(hue,231)}
             }
             let old=(f.height[k]>>24).to_i32()
             if old>high || (old==high && !w.part) {continue}
             f.height[k]=(high.to_u32()<<24)|idx.to_u32()
         } else if w.land!=.Plain {
-            hue=valley_paint(w.land,x,y)
+            hue=valley_paint(w.land,x,v)
         } else if w.kind==.Lot || w.kind==.Apron {
-            if (3*x+4*y)%72<3 || (3*x-4*y+40000)%152<3 {hue=0xd6c7b3}
+            if (3*x+4*v)%72<3 || (3*x-4*v+40000)%152<3 {hue=0xd6c7b3}
         } else if w.kind==.Lawn || w.kind==.Pitch {
-            hue=tint(base,grain(x/4,y/3)%29-14)
+            hue=tint(base,grain(x/4,v/3)%29-14)
         } else if w.kind==.Site {
-            if (x+7*y)%57<4 {hue=0x90654b}
+            if (x+7*v)%57<4 {hue=0x90654b}
         }
         f.zone[k]=match w.kind {
             .Apron=>1u8, .Lot=>2, .Lawn=>3, .Pool=>if w.id==BELLAGIO_WAY {MAP_BELLAGIO} else {MAP_POOL},
             .Pond=>MAP_POND, .Pitch=>5, .Sand | .Site=>6, _=>0
         }
         if w.land==.Green || w.land==.Fairway {f.zone[k]=5}
-        if w.kind==.Bridge && w.layer>0 && y>=1664 {f.zone[k]=i15_tag(f.zone[k],w.layer,y)}
+        if f.i15_tags && w.kind==.Bridge && w.layer>0 && y>=1664 {f.zone[k]=i15_tag(f.zone[k],w.layer,y)}
         f.ground[k]=tint(hue,seed%17-8)|(hue&0xff000000)
     }
 }
