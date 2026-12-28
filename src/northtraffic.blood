@@ -68,20 +68,19 @@ fn boulevard_pose(road:[i32],lane:i32,at:i32,first:i32,second:i32)->RoadPoint {
 // least 13 s at the end to clear the intersection and crosswalk. These
 // timings are illustrative. No field timing plan or new green claims.
 fn boulevard_stop(ms:i64,arrival:i32,previous:i32,depth:i32)->SignalStop {
+    uniform_stop(boulevard_ticket(ms,arrival,previous,depth),arrival,5500000,lane_pace(1))
+}
+fn boulevard_ticket(ms:i64,arrival:i32,previous:i32,depth:i32)->SignalStop {
     let ready=std.num.max(arrival,previous+1800)
     let phase=north_walk_phase(0,ms+ready.to_i64())
     let wait=if phase<36000 {36000-phase} else if phase>=83000 {132000-phase} else {0}
     let release=ready+wait
-    let hold=release-arrival
-    if hold==0 {return SignalStop{crossing:arrival}}
-    let rank=if release==previous+1800 {std.num.min(24,depth+1)} else {0}
-    let reach=arrival-rank*5500000/lane_pace(1)
-    let ramp=std.num.min(1720,hold/2)
-    let launch=std.num.min(600,ramp)
-    let extra=if rank==0 {launch} else {0}
-    let lost=auto_ramp(-reach,ramp)-auto_ramp(-reach-hold-extra,launch)
-    let brake=pedal_light(reach,hold,extra,ramp,launch)
-    SignalStop{crossing:release+extra,rank:rank,lost:lost,brake:brake,hold:hold}
+    signal_ticket(arrival,previous,depth,1800,release,24)
+}
+fn boulevard_block()->StreetBlock {
+    // Even the longest 24 pitches fit well beyond the original plate.
+    let pace=lane_pace(1)
+    StreetBlock{pace:pace,gap:street_pitch_floor(pace,true),spacing:1800,limit:24,span:89600-280}
 }
 
 // A single curb indication for northbound through traffic, just
@@ -169,8 +168,8 @@ fn north_driving(mut view:[u32],pan:Pan,ms:i64,t:VegasTime,mut rows:[Reservation
         let front=window+100000
         let pedal=0i32
         let gap=5350000/lane_pace(lane)
-        let last= -2000000i32
-        let depth=0i32
+        let sahara=boulevard_block()
+        let line=StreetLine{}
         for slot in 0i32..(count+ahead) {
             let ticket=newest-(count-1-slot).to_i64()
             let k=base+(ticket%192).to_u64()
@@ -190,11 +189,13 @@ fn north_driving(mut view:[u32],pan:Pan,ms:i64,t:VegasTime,mut rows:[Reservation
                 // 89.6 s from the first knot to the near-side line.
                 // Book only through cars. Never delay original trips.
                 let arrival=duration+89600+rows[k].plan.delay-age
-                let stop=boulevard_stop(ms,arrival,last,depth)
-                elapsed-=stop.lost
-                brake=std.num.max(brake,stop.brake)
-                last=stop.crossing
-                depth=stop.rank
+                let stop=boulevard_ticket(ms,arrival,line.last,line.rank)
+                let mark=street_mark(mut line,sahara,street_driver(trip),arrival,stop,false)
+                if stop.hold>0 {
+                    let motion=street_motion(mark,0)
+                    elapsed-=motion.0
+                    brake=std.num.max(brake,motion.1)
+                }
             }
             let held=follow_gap(elapsed,brake,front-gap,pedal)
             front=held.0

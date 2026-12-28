@@ -1,0 +1,108 @@
+namespace projector
+
+// Local estimates at the illustration's scale. Body lengths and room
+// are in thousandths of a source sample. Use the actual chassis ellipse
+// (6144 / length_factor, square root, divided by 16). Lamp offsets
+// do not measure the painted ends of the car.
+// The two freight classes are confined to the unsignalled freeway.
+@derive(Copy)
+struct StreetDriver {
+    half:i32=0,room:i32=0,line:i32=0,reaction:i32=0
+}
+fn street_driver(trip:CarTrip)->StreetDriver {
+    let factor=fleet_chassis(trip.id,trip.paint).length_factor
+    let half=if factor==4 {2460i32} else if factor==5 {2200} else if factor==6 {2000} else {1550}
+    let preference=auto_seed(8843,trip.id)
+    StreetDriver{half:half,room:720+preference%2301,line:50+preference/1500,
+        reaction:auto_seed(8849,trip.id)%301}
+}
+
+// All longitudinal distances below are in ms of free travel. Round
+// minimum separations up and available lengths down. Leave the entire
+// follow_gap blend behind the last stationary centre on bounded links.
+// At display scale a 4.92 sample car leaves only about 0.43 sample
+// at the moving Strip minimum. Small gap changes can round away.
+// The cumulative tail offset and brake releases carry most of the cue.
+@derive(Copy)
+struct StreetBlock {
+    pace:i32=0,gap:i32=0,spacing:i32=0,limit:i32=0,span:i32=0
+    timed:bool=false,flamingo:bool=false
+}
+fn street_pitch_floor(pace:i32,strip:bool)->i32 {
+    let floor=if strip {5350000i32} else {6100000}
+    // In follow_gap a stationary follower keeps its own pedal up to
+    // d=140. At that boundary auto_ramp(140,280) shifts it back 157 ms.
+    // Leave 18 ms beyond the moving floor so the next d stays below
+    // 140 even down a whole row of minimum pitches.
+    (floor+pace-1)/pace+18
+}
+fn street_block(travel:i32,pace:i32,flag:i32,limit:i32)->StreetBlock {
+    let span=if travel==0 {limit*queue_pitch(flag)/pace}
+        else {(travel*pace-strip_reserve(travel,pace,flag))/pace-280}
+    StreetBlock{pace:pace,gap:street_pitch_floor(pace,corridor(flag)),spacing:release_gap(flag),
+        limit:limit,span:span,timed:booked_site(flag),flamingo:flamingo_signal(flag)}
+}
+
+// One local predecessor per approach, in reservation order. Skipped
+// trips and cars that turned upstream never consume a place here.
+@derive(Copy)
+struct StreetLine {
+    last:i32= -2000000,rank:i32=0,back:i32=0,half:i32=0,launch:i32=0
+}
+fn street_mark(mut q:StreetLine,b:StreetBlock,d:StreetDriver,arrival:i32,stop:SignalStop,turn:bool)->QueueMark {
+    let back=0i32
+    let launch=std.num.min(600,stop.hold/2)
+    // Keep a minimum pitch for *every* remaining reservation even if
+    // the first few drivers all want extra room. Never refit earlier
+    // positions when another booking arrives behind them.
+    let ceiling=std.num.max(0,b.span-(b.limit-stop.rank)*b.gap)
+    if stop.rank==0 {
+        // Existing Sands/Flamingo startup losses and driveway heads
+        // retain the original launch. Else spend part of the 600 ms
+        // already booked for acceleration on a personal response.
+        if stop.hold>=3440 && !b.timed && !turn {
+            back=std.num.min(ceiling,d.line*1000/b.pace)
+            launch=600-back-d.reaction*2/3
+        }
+    } else {
+        // The side streets keep their additional 0.75 sample floor.
+        // Compress the driver's preferred surplus on fast discharges
+        // so a following launch centre trails its leader by >=125 ms.
+        let surplus=std.num.clamp(q.half+d.half+d.room-5350,0,2600)
+        // The first three stopped through followers on Flamingo can
+        // already have wider reservations at the Strip. Fit their usual
+        // body and driver preferences inside that actual departure gap.
+        let spacing=if b.flamingo && !turn && stop.hold>=3440 &&
+                stop.rank<=3 && stop.rank==q.rank+1 {
+            std.num.max(b.spacing,stop.crossing-q.last)
+        } else {b.spacing}
+        let scale=std.num.min(2600000/b.pace,spacing-b.gap-125)
+        let pitch=b.gap+surplus*scale/2600
+        back=std.num.min(ceiling,q.back+pitch)
+        // Roll begins at crossing - back - launch. A shorter ramp
+        // means more stationary time, with exactly the same ticket.
+        // Bound the change between consecutive stopped drivers too.
+        // A brief rolling adjustment need not force a standing car
+        // behind it into an equally short acceleration ramp.
+        let launch_limit=std.num.max(220,q.launch)+spacing-(back-q.back)-125
+        launch=std.num.min(launch,std.num.min(600-d.reaction,launch_limit))
+    }
+    q.last=stop.crossing
+    q.rank=stop.rank
+    q.back=back
+    q.half=d.half
+    q.launch=launch
+    QueueMark{reach:arrival-back,hold:stop.hold,cost:stop.crossing-arrival,launch:launch}
+}
+
+// Same analytic ramps in cold solves, warm replay and the extension.
+// The pedal fades once at the actual roll instant, even after rewind.
+@inline
+fn street_motion(m:QueueMark,age:i32)->(i32,i32) {
+    let reach=m.reach-age
+    if reach>=1720 {return (0,0)}
+    if reach+m.cost<= -600 {return (m.cost,0)}
+    let ramp=std.num.min(1720,m.hold/2)
+    let lost=auto_ramp(-reach,ramp)-auto_ramp(-reach-m.cost,m.launch)
+    (lost,pedal_light(reach,m.hold,m.cost-m.hold,ramp,m.launch))
+}

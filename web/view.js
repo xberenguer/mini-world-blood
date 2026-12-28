@@ -23,6 +23,8 @@ const controls = document.querySelectorAll('.controls :is(button, select, input)
 const enable = on => controls.forEach(el => { el.disabled = !on; });
 enable(false);
 let requested = 1, layer = 0, frames = 0, pointer, deferred, fallback, lastMinute, errorTimer;
+const edition = document.documentElement.dataset.edition;
+const illustrated = new URL(location.href).searchParams.get('map') !== 'survey';
 const worker = new Worker(new URL('./worker.js', import.meta.url));
 const tell = data => worker.postMessage(data);
 
@@ -97,12 +99,19 @@ function present(data) {
     status.textContent = mode;
     byId('live').hidden = !data.shift;
   }
-  if (city.dataset.art !== String(data.art)) {
+  const source = data.art === 1 ? data.imageSource : 'survey';
+  if (city.dataset.art !== String(data.art) || city.dataset.source !== source) {
+    city.dataset.source = source;
     city.dataset.art = data.art;
     if (data.art === -1) notice('The two images do not match. Showing the public map.');
-    byId('art-tip').textContent = data.art === 1
-      ? 'Using your local Strip. Reload to restore the public map.'
+    byId('art-tip').textContent = source === 'city1'
+      ? 'Showing Las Vegas City 1. You can also choose your own strip.png and margins.png.'
+      : source === 'local' ? 'Using your local Strip. Reload to restore the starting map.'
       : 'Optionally select strip.png and margins.png together. Both files stay on this device.';
+    byId('artist').hidden = byId('city-credit').hidden = source !== 'city1';
+    byId('switch-map').hidden = edition !== 'city1';
+    byId('switch-map').href = illustrated ? '?map=survey' : './';
+    byId('switch-map').textContent = illustrated ? 'Open the street survey' : 'Open the illustrated Strip';
   }
   if (city.dataset.leds !== String(data.leds)) {
     city.dataset.leds = data.leds;
@@ -119,7 +128,7 @@ function present(data) {
   if (data.walls & 4) notice('Invalid tower pack. The affected wall kept its previous display.');
   if (city.dataset.trips !== String(data.trips)) {
     city.dataset.trips = data.trips;
-    if (data.trips) byId('rtc-tip').textContent = 'Local Deuce schedule loaded.';
+    if (data.trips) byId('rtc-tip').textContent = 'Deuce timetable loaded. Bus positions follow the schedule.';
   }
   city.dataset.x = data.x;
   city.dataset.y = data.y;
@@ -144,7 +153,7 @@ worker.onmessage = ({ data }) => {
 };
 worker.onerror = () => notice('The city worker stopped. Reload in a current browser to retry.', true);
 const canvas = city.transferControlToOffscreen?.();
-worker.postMessage({ type: 'start', canvas, hidden: document.hidden }, canvas ? [canvas] : []);
+worker.postMessage({ type: 'start', canvas, edition, illustrated, hidden: document.hidden }, canvas ? [canvas] : []);
 
 function cancelPointer() {
   if (!pointer) return;

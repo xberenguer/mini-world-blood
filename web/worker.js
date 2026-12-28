@@ -8,7 +8,7 @@ const layers = [
 ];
 let wasm, stack, screen, running = false, hidden = false, timer, failed = false;
 let level = 0, requested = 1, incoming = 0, loading = false;
-let artwork, artworkChanged = false;
+let artwork, artworkChanged = false, imageSource = 'survey';
 const maps = new Map(), events = [];
 
 async function readLayer(index, signal) {
@@ -111,7 +111,7 @@ const env = {
     if (length !== 2560 * 1664) throw new Error('Unexpected frame size.');
     // A WebAssembly allocation can replace its memory buffer between frames.
     const view = new Uint8ClampedArray(wasm.memory.buffer, pointer, length * 4);
-    const frame = { type: 'frame', now: Number(now), shift: Number(shift), x, y, place, layer, art, leds, trips, walls };
+    const frame = { type: 'frame', now: Number(now), shift: Number(shift), x, y, place, layer, art, leds, trips, walls, imageSource };
     if (screen) {
       screen.putImageData(new ImageData(view, 2560, 1664), 0, 0);
       postMessage(frame);
@@ -157,7 +157,58 @@ function draw() {
   }
 }
 
-async function start(canvas) {
+// Both optional files are same-origin, have fixed decoded sizes and match
+// the checked desktop release. Never use partial image pairs or expose a
+// chosen file to the network. A failed download leaves the survey usable.
+async function editionBytes(file, length, expected, signal) {
+  const response = await fetch('./' + file, { signal, mode: 'same-origin', redirect: 'error' });
+  if (!response.ok || !response.body) throw new Error('Missing city layer');
+  let stream = response.body;
+  if (file.endsWith('.gz') && !response.headers.get('Content-Encoding')?.includes('gzip')) {
+    stream = stream.pipeThrough(new DecompressionStream('gzip'));
+  }
+  const reader = stream.getReader();
+  const bytes = new Uint8Array(length);
+  let at = 0;
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      if (chunk.value.length > length - at) throw new Error('Oversize city layer');
+      bytes.set(chunk.value, at);
+      at += chunk.value.length;
+    }
+    if (at !== length) throw new Error('Incomplete city layer');
+  } catch (error) {
+    reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  if (digest.some((n, i) => n !== parseInt(expected.slice(2 * i, 2 * i + 2), 16))) {
+    throw new Error('Mismatched city layer');
+  }
+  return bytes;
+}
+
+async function loadEdition(illustrated, signal) {
+  const bus = editionBytes('deuce.json', 60097,
+    '27a9dff9511b168e3b19b031b7e1e7ff27112c11e3e7cb48b1ebc0e3d891e40a', signal)
+    .then(bytes => { if (!maps.has(6)) maps.set(6, bytes); });
+  const strip = illustrated && editionBytes('strip.bin.gz', 8519680,
+    '7da84bb022b871ec34c122495a11ea7492b2ff4504a0c0ddf4a54fb297486ca3', signal)
+    .then(bytes => {
+      if (artwork) return;
+      const plane = 1280 * 832;
+      const pixels = new Uint32Array(bytes.buffer);
+      artwork = [pixels.subarray(0, plane), pixels.subarray(plane)];
+      imageSource = 'city1';
+    });
+  await Promise.allSettled([bus, strip]);
+}
+
+async function start(canvas, edition, illustrated) {
   screen = canvas?.getContext('2d', { alpha: false });
   const loadCode = fetch('./vegas.wasm').then(async response => {
     if (!response.ok) throw new Error('Unable to load Blood.');
@@ -167,12 +218,13 @@ async function start(canvas) {
   // period. An unresponsive server must never block the first frame.
   const optional = new AbortController();
   const sunlight = readLayer(0, optional.signal).catch(() => {});
+  const plates = edition === 'city1' ? loadEdition(illustrated, optional.signal) : null;
   const [{ instance }] = await Promise.all([loadCode, readLayer(1)]).catch(error => {
     optional.abort();
     throw error;
   });
   const grace = setTimeout(() => optional.abort(), 2500);
-  await sunlight;
+  await Promise.all([sunlight, plates]);
   clearTimeout(grace);
   wasm = instance.exports;
   wasm.__wasm_call_ctors?.();
@@ -190,7 +242,7 @@ self.onmessage = ({ data }) => {
   switch (data.type) {
     case 'start':
       hidden = data.hidden;
-      start(data.canvas).catch(stop);
+      start(data.canvas, data.edition, data.illustrated).catch(stop);
       break;
     case 'visibility':
       hidden = data.hidden;
@@ -217,6 +269,7 @@ self.onmessage = ({ data }) => {
           data.bytes.length <= 32 * 1024 * 1024) maps.set(data.part, data.bytes);
       break;
     case 'art':
+      imageSource = 'local';
       artwork = data.art;
       artworkChanged = true;
       break;

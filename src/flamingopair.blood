@@ -1,0 +1,68 @@
+namespace projector
+
+// Only the surveyed westbound run into the east I-15 ramp junction.
+// Keep the original road number, signal and dispatch ledger. Offset is
+// measured along the right normal of travel, including on this reverse leg.
+fn flamingo_pair_site(path:[i32],lane:i32,offset:f64)->bool {
+    lane==9 && offset==2.0 && path.len()==111 &&
+        path[27]==600 && path[28]==660 && path[29]==0 &&
+        path[30]==645 && path[31]==622 && path[32]==6 &&
+        path[33]==688 && path[34]==586 && path[35]==0 &&
+        path[36]==711 && path[37]==568 && path[38]==0 && lane_pace(lane)==4640
+}
+
+// A free traveller can choose either track. A queued traveller can
+// advance only beside an inner predecessor. Pair the first two rows
+// at most. Further back there is insufficient room before the taper.
+// Positive values refer to a delayed mark, counting from one.
+fn flamingo_pair_slot(stop:SignalStop,previous_outer:bool,id:i32,size:u64)->i32 {
+    if stop.hold==0 {return if auto_seed(9157,id)%3==0 {-1i32} else {0}}
+    if previous_outer || stop.hold<5000 || (stop.rank!=1 && stop.rank!=3) {return 0}
+    size.to_i32()+1
+}
+
+// Keep the entire brake ramp inside the parallel section before
+// delaying the mark. Otherwise the entry cap can re-light the pedal.
+// A deeper fourth car can take the same path without advancing at all.
+// Leave the full following blend behind its nominal stopped centre.
+// The -1 path uses the original held position and pedal, even on red.
+fn flamingo_pair_fit(slot:i32,rank:i32,back:i32)->i32 {
+    if slot<=0 || back+1720<=6200 {return slot}
+    if rank==3 && back+280<=6200 {return -1}
+    0
+}
+
+// Keep the primary reservation as a moving limit for the common exit.
+// On the parallel track brake and launch 700-960 ms later. Even the
+// shortest pitch (1333 ms) leaves the full launch plus 33 ms to regain
+// cruise before the booked crossing. Leave another 140 ms between the
+// largest advance and the hard cap to absorb the normal following blend.
+// Clip against the original moving limit on both tapers, even if a wave
+// from another light reaches this one. All three bounds are monotone
+// functions of the original progress. Never feed the gain to a follower.
+fn flamingo_pair_motion(m:QueueMark,age:i32,raw:i32,held:i32,brake:i32,line:i32)->(i32,i32) {
+    let back=line-held
+    if back<=0 || back>=6200 {return (held,brake)}
+    let outer=m
+    outer.reach+=std.num.min(960,1300-m.launch)
+    let roll=street_motion(outer,age)
+    let target=raw+street_motion(m,age).0-roll.0
+    let cap=held+std.num.min(1100,std.num.min(back,6200-back))
+    if target>cap {return (cap,brake)}
+    (std.num.max(held,target),roll.1)
+}
+
+// Distance in rounded path milliseconds upstream from knot 10. The
+// complete offset fits between the booked line and 40.57 samples out.
+// Match position and tangent at both ends of each change of track.
+fn flamingo_pair_pose(p:RoadPoint,up:i32)->RoadPoint {
+    if up<=0 || up>=12900 {return p}
+    let entering=up>8743
+    let u=if entering {(12900-up).to_f64()/4157.0}
+        else {std.f64.min(1.0,up.to_f64()/2543.0)}
+    let step=3.3*u*u*(3.0-2.0*u)
+    let slope=19.8*u*(1.0-u)/(if entering {4157.0*0.00464} else {-2543.0*0.00464})
+    let norm=std.f64.sqrt(1.0+slope*slope)
+    RoadPoint{x:p.x-p.dy*step,y:p.y+p.dx*step,
+        dx:(p.dx-p.dy*slope)/norm,dy:(p.dy+p.dx*slope)/norm}
+}
