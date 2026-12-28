@@ -2,7 +2,7 @@
 
 [Animation guide](WATCH.md) · [City details](DETAILS.md) · [Ideas in development](IDEAS.md) · [Open the city](https://xberenguer.github.io/mini-world-blood/)
 
-**118 replay moments in Las Vegas time.** Follow an arrival onto a taxiway, catch the last bus or return to a parking space after a concert. Choose **Play** to start the clock at the listed spot, then **Now** to return to the present. Published schedules can set the clock for a visit, while the people, drivers, queues, light patterns and aircraft movements are simulated.
+**118 replay moments in Las Vegas time.** The [place guide](EVENTS.md) has another 121, with no duplicate time and camera pairs. Follow an arrival onto a taxiway, catch the last bus or return to a parking space after a concert. Choose **Play** to start the clock at the listed spot, then **Now** to return to the present. Published schedules can set the clock for a visit, while the people, drivers, queues, light patterns and aircraft movements are simulated.
 
 To follow a story, start with the [evening arrivals](#sunday-december-27-2026) or the [New Year’s Eve departures](#thursday-december-31-2026). The local [Sphere](SPHERE.md) and [Resorts World](rwglass.md) programs run separately from this calendar.
 

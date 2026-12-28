@@ -2,6 +2,12 @@
 
 ## 28 December 2026
 
+### Follow the sun at Home
+
+The [sun guide](docs/SHADOWS.md) compares a tower at the same hours on both solstices. Central ground and both bordering strips now receive daylight casts from the same registered height field that shades the outer districts. Separate Paris receivers, lamps and pre-existing roof detail keep their own lighting. [Ethel Pearson Park](docs/PEARSONTREES.md) uses the shared low-sun limit. Remaining work includes shorter house shadows at high elevations of the sun, older painted casts without matching open ground, and Downtown’s fixed landmark shading.
+
+The [animation guide](docs/WATCH.md) pairs 30 close-ups with matching whole views. The [dated calendar](docs/REPLAYS.md) gives 118 additional times and camera positions. The [detail list](docs/DETAILS.md) describes how to find each scene. The [ideas page](docs/IDEAS.md) keeps proposals separate from features in the release.
+
 ### Where to look and what to check next
 
 The [field guide](docs/EVENTS.md) has 142 entries and 121 distinct, paired browser and desktop replays. The [calendar](docs/CALENDAR.md) has 36 checks. Start with [the new stops](docs/EVENTS.md#neon-and-the-growing-year). Entries 16–21 now describe arrivals, departures and queues at the Sphere. Current builds need a verified local LED4 recording to light the display. Earlier simulated examples remain documented with their original version. Entry 116 is a training-flight diagnostic.
