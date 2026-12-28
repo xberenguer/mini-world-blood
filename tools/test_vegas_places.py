@@ -1,6 +1,7 @@
 """Isolated CLI and camera mailbox checks. No system or GTK session needed."""
 import json
 import os
+import re
 from pathlib import Path
 import tempfile
 import time
@@ -18,6 +19,11 @@ class Destinations(unittest.TestCase):
         env = patch.dict(os.environ, XDG_RUNTIME_DIR=home.name)
         env.start()
         self.addCleanup(env.stop)
+
+    def test_shared_regional_ids(self):
+        source = Path(places.__file__).resolve().parents[1] / "src" / "valleypan.blood"
+        shared = {int(k) for k in re.findall(r"^\s*(\d+)=>ridge_pan\(", source.read_text(), re.M)}
+        self.assertEqual({row[0] for row in places.STOPS if row[0] >= 41}, shared)
 
     def test_ids_and_filter(self):
         ids = set(range(10, 13)) | set(range(14, 20)) | set(range(22, 33)) | set(range(41, 63))
