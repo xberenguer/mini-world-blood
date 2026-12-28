@@ -1,14 +1,14 @@
-# 154 things to look for in Las Vegas
+# 156 things to look for in Las Vegas
 
 **Try the winter rink at [Fontainebleau](#the-strat-fontainebleau-and-the-convention-center) (38), then the summer pool on the same deck (42).** For a surprise that lasts only seconds, catch the photo at the Welcome sign (69) or the Town Square balloon drop (80).
 
-**Click a bold date to replay it in the browser.** The 173 replay links open the city at the indicated camera and Las Vegas time. The clock runs at normal speed. Reload to start again, or use **Now** to return to the present at the same spot. Times and crowds describe a simulation. They do not establish what happened on the street.
+**Click a bold date to replay it in the browser.** The 175 replay links open the city at the indicated camera and Las Vegas time. The clock runs at normal speed. Reload to start again, or use **Now** to return to the present at the same spot. Times and crowds describe a simulation. They do not establish what happened on the street.
 
 [Open the city](https://xberenguer.github.io/mini-world-blood/) · [Chance encounters](#streets-crossings-and-roadside-surprises) · [Winter rink and summer pool](#the-strat-fontainebleau-and-the-convention-center) · [Recent additions](#more-places-to-visit) · [Neon and the growing year](#neon-and-the-growing-year) · [West valley replays](#three-west-valley-replays) · [Replay examples](#replay-an-exact-moment)
 
 | Winter at Fontainebleau | Two cars stop on I-15 |
 | :---: | :---: |
-| <a href="OASIS.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rink.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rink.gif?v=c892542" alt="Skaters on the two sheets of ice"></picture></a> | <a href="INCIDENTS.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/assistance.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/assistance.gif?v=c892542" alt="Stopped cars and an amber service beacon"></picture></a> |
+| <a href="OASIS.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rink.webp?v=two-expressions-1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rink.gif?v=two-expressions-1" alt="Skaters on the two sheets of ice"></picture></a> | <a href="INCIDENTS.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/assistance.webp?v=two-expressions-1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/assistance.gif?v=two-expressions-1" alt="Stopped cars and an amber service beacon"></picture></a> |
 
 [40 animations with close-ups](WATCH.md) · [119 more replays by date](REPLAYS.md) · [City details](DETAILS.md) · [Ideas](IDEAS.md)
 
@@ -45,7 +45,7 @@ The [release notes below](#version-differences) explain which activities need a 
 
 ## Sphere, including the small lot south of the screen
 
-At Home, look below the Sphere for the south aisle and the paths to the plaza. **Entries 16–21 follow the parking calendar.** The public screen plays [BEPIS](SPHERE.md#bepis) (154). A [catalogue link](SPHERE-SHOWS.md) selects a single simulated design. Your optional recordings (123) stay on your device.The [older preview](#version-differences) used these six numbers for screen scenes.
+At Home, look below the Sphere for the south aisle and the paths to the plaza. **Entries 16–21 follow the parking calendar.** The public screen plays [two expressions](SPHERE.md#two-expressions) (155–156) and [BEPIS](SPHERE.md#bepis) (154). A [catalogue link](SPHERE-SHOWS.md) selects a single simulated design. Your optional recordings (123) stay on your device. The [older preview](#version-differences) used these six numbers for screen scenes.
 
 | No. | Where to look | What to watch for and when | Source |
 | --- | --- | --- | --- |
@@ -268,6 +268,8 @@ Use a clear sky. The parade follows nine announced dates. The bookstore and pool
 | No. | Where to look | What to watch for and when | Source |
 | --- | --- | --- | --- |
 | 154 | [BEPIS](SPHERE.md#bepis) | In the upper right of the Strip, watch the letters freeze, the tab lift, the stadium appear and the cherries pile up. **[Dec 27, 2026 at 22:00](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,0,0)** | [ASCII edition](../src/bepis.blood) and [playlist](../src/sphereplayer.blood) |
+| 155 | [Flushed](SPHERE.md#two-expressions) | Follow the sideways glance and the grin as the cheeks turn pink. **[Dec 27, 2026 at 21:58:32](https://xberenguer.github.io/mini-world-blood/#view=1798437512000,0,0)** | [Gaze and blush](../src/flushed.blood) |
+| 156 | [Crying](SPHERE.md#two-expressions) | The face catches its breath, then cries until the water reaches the roof. With BEPIS, the pool becomes the blue band on the label. **[Dec 27, 2026 at 21:59:18](https://xberenguer.github.io/mini-world-blood/#view=1798437558000,0,0)** | [Tears](../src/crying.blood) and [waterline](../src/tearpool.blood) |
 
 ## What actually reaches the screen
 
@@ -476,5 +478,7 @@ Replace the three numbers in the command with one row below. They give Unix mill
 | 152 | Red cap in winter at the west gate | `1798391228000 -2880 3984` |
 | 153 | Harry Reid runway identifiers, start between flashes | `1798437600000 3000 1000` |
 | 154 | BEPIS on the Sphere | `1798437600000 0 0` |
+| 155 | Flushed | `1798437512000 0 0` |
+| 156 | Crying | `1798437558000 0 0` |
 
 </details>

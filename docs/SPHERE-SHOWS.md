@@ -2,7 +2,7 @@
 
 **Choose a title to play it in the [browser](BROWSER.md).** Look in the upper right of the Home view. Start with the [countdown](https://xberenguer.github.io/mini-world-blood/#view=1798790391000,0,0) and follow it through midnight into the fireworks. Use **Now** to return to the present.
 
-These are simulated shows drawn by Blood. Their colors and timing are estimates. An explicit link plays the selected design through the end of its slot, including the fireworks after the countdown. Then the city returns to the [regular cycle](SPHERE.md#bepis). [Play BEPIS](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,0,0) to start the public parody.
+These are simulated shows drawn by Blood. Their colors and timing are estimates. An explicit link plays the selected design through the end of its slot, including the fireworks after the countdown. Then the city returns to the [regular cycle](SPHERE.md#two-expressions). [Flushed](https://xberenguer.github.io/mini-world-blood/#view=1798437512000,0,0) and [Crying](https://xberenguer.github.io/mini-world-blood/#view=1798437558000,0,0) lead into the public parody. [Play BEPIS](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,0,0) to start the public parody.
 
 Each link sets the city clock and camera. Time then advances normally. On macOS or Linux with the prepared map, append the three numbers from the last column to `./projector --view-proof` to reproduce the still. The numbers are UTC milliseconds and two camera offsets. These examples use no personal data or video files.
 
