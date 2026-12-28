@@ -90,11 +90,14 @@ async function readLayer(index, signal) {
   const variable = part === 4;
   const partial = part === 9 && streamWest;
   let bytes = partial ? null : new Uint8Array(variable ? 22 * 1024 * 1024 : size);
-  let used = 0, last = -1, yieldAfter = 0;
+  let used = 0, last = -1, ended = false, yieldAfter = 0;
   try {
     for (;;) {
       const { value, done } = await reader.read();
-      if (done) break;
+      if (done) {
+        ended = true;
+        break;
+      }
       if (used + value.length > size) throw new Error('Unexpected map size.');
       if (partial) {
         if (value.length) transferWest(value);
@@ -120,7 +123,10 @@ async function readLayer(index, signal) {
       last = progress;
     }
   } finally {
-    if (used !== size) await reader.cancel().catch(() => {});
+    // Reaching the byte cap is not EOF. A slow cancel must not delay
+    // discarding partial map data or accepting an explicit retry.
+    if (!ended) reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
   if (variable ? used < 14008356 : used !== size) throw new Error('Incomplete map.');
   if (!partial) maps.set(part, bytes.subarray(0, used));

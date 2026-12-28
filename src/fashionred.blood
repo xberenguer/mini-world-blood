@@ -1,0 +1,81 @@
+namespace projector
+
+// Simulation assumption only: ordinary circular red at the southbound
+// Fashion Show right. No signal-head or posted-permission observation.
+// The only positive curb reservation is the 2026 RTC detour BEFORE
+// the first staggered closure. Never infer an opening from missing ETAs.
+const FASHION_DETOUR:i64=1798765200000
+const FASHION_CLOSING:i64=1798767000000
+
+// The plate and its north extension share lane 0. Key the same veto
+// even when the dial's selected calendar differs from the motion phase.
+fn fashion_cache_veto(ms:i64,reserved:bool)->bool {
+    reserved && ms>=FASHION_DETOUR && ms<FASHION_CLOSING+1900000
+}
+
+// Reserve whole modeled walking traces even when their walkers are
+// between bookings. These padded bounds cover the approach, both
+// crossings and the slow receiving drive, including its hidden end.
+fn fashion_foot_conflict(x:f64,y:f64)->bool {
+    (x>=533.0 && x<=547.0 && y>=104.0 && y<=124.0) ||
+    (x>=530.0 && x<=553.0 && y>=122.0 && y<=148.0) ||
+    (x>=389.0 && x<=537.0 && y>=130.0 && y<=194.0)
+}
+fn fashion_walk_clear()->bool {
+    if guest_lanes()!=36 {return false}
+    for i in 0i32..guest_lanes() {
+        let w=footpath(i)
+        let n=1+walk_length(w).to_i32()/2
+        for k in 0i32..=n {
+            let p=walk_point(w,k.to_f64()/n.to_f64())
+            if fashion_foot_conflict(p.0,p.1) {return false}
+        }
+    }
+    true
+}
+
+// All inputs except the release clock use the same relative queue
+// coordinates as booked_ticket. Reject the entire slot on uncertainty.
+fn fashion_red_gap(now:i64,arrival:i32,previous:i32,space:i32,ordinary:SignalStop,coach:bool)->bool {
+    let at=now+arrival.to_i64()
+    if coach || at<FASHION_DETOUR+15000 || at+53500>=FASHION_CLOSING {return false}
+    if ordinary.rank!=0 || ordinary.hold<15000 || space>arrival-5000 {return false}
+    let w=signal_window(11,at)
+    // Past amber and its clearance margin. Clear both crossings
+    // before through green. At most one red turn in a cycle. Exclude
+    // even a possible green turn from the preceding 6500 ms window.
+    if w.phase<6000 || w.phase+15000>w.red || previous.to_i64()>=arrival.to_i64()-w.phase-6500 {return false}
+    let enter=vegas_date(at-5000)
+    let exit=vegas_date(at+53500)
+    diverted(enter) && diverted(exit) && !party_closure(enter) && !party_closure(exit)
+}
+
+// The existing queue ramp is fully stopped at arrival +1720.
+// Yield at rest through +4500, then take the normal 1200 ms ramp.
+fn fashion_red_stop(arrival:i32,previous:i32,limit:i32)->SignalStop {
+    signal_ticket(arrival,previous,0,release_gap(11),arrival+4500,limit)
+}
+
+// Move just this vehicle between the two existing offsets. Use the
+// derivative of the lateral shift for heading, including on rewind.
+fn fashion_shift(p:RoadPoint,axis:RoadPoint,f:f64,rate:f64)->RoadPoint {
+    let gap=strip_coach_offset()-strip_car_offset()
+    let u=p.dx-axis.dy*gap*rate
+    let v=p.dy+axis.dx*gap*rate
+    let len=std.f64.sqrt(u*u+v*v)
+    RoadPoint{x:p.x-axis.dy*gap*f,y:p.y+axis.dx*gap*f,dx:u/len,dy:v/len}
+}
+fn fashion_approach(p:RoadPoint,step:i32)->RoadPoint {
+    if step<= -5000 {return p}
+    let z=std.num.clamp(step+5000,0,4000).to_f64()/4000.0
+    fashion_shift(p,p,z*z*(3.0-2.0*z),6.0*z*(1.0-z)/16.28)
+}
+fn fashion_curb_point(d:f64)->RoadPoint {
+    let p=fashion_point(d)
+    // Stay at the full curb displacement through the first chord.
+    // Unwind it across the existing entrance by the x=540 knot.
+    if d>=17.479770 {return p}
+    let span=17.479770-3.692386
+    let z=std.f64.max(0.0,(d-3.692386)/span)
+    fashion_shift(p,fashion_point(0.0),1.0-z*z*(3.0-2.0*z), -6.0*z*(1.0-z)/span)
+}

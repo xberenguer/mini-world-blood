@@ -400,12 +400,12 @@ fn street_lane(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offse
     street_batch(mut buf,ms,day,forced,path,lane,offset,mut log,mut rows,mut sides,false)
 }
 fn street_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offset:f64,mut log:TrafficHistory,mut rows:[Reservation],mut sides:[u32],north:bool) {
-    clipped_batch(mut buf,ms,day,forced,path,lane,offset,mut log,mut rows,mut sides,north,PlateClip{})
+    clipped_batch(mut buf,ms,day,forced,path,lane,offset,mut log,mut rows,mut sides,north,PlateClip{},false)
 }
 fn clipped_lane(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offset:f64,mut log:TrafficHistory,mut rows:[Reservation],mut sides:[u32],clip:PlateClip) {
-    clipped_batch(mut buf,ms,day,forced,path,lane,offset,mut log,mut rows,mut sides,false,clip)
+    clipped_batch(mut buf,ms,day,forced,path,lane,offset,mut log,mut rows,mut sides,false,clip,false)
 }
-fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offset:f64,mut log:TrafficHistory,mut rows:[Reservation],mut sides:[u32],north:bool,clip:PlateClip) {
+fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,offset:f64,mut log:TrafficHistory,mut rows:[Reservation],mut sides:[u32],north:bool,clip:PlateClip,curb_reserved:bool) {
     if ms== -1 {
         if lane%2==0 && lane!=4 {curb_lamps(mut buf,path,lane)}
         return
@@ -462,7 +462,11 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
     // The dial can change traffic demand before the next dispatch.
     // Never share a warmed preview lane with a different hour or live trip.
     let preview=north && cache && lane==0 && count+NORTH_BOOK_AHEAD<=192
-    let reuse=cache && rows[base].batch==newest && rows[base].batch_hour==forced &&
+    // This key distinguishes route providers, never changing coach
+    // counts. A raw snapshot has no authority to clear the curb.
+    let site=lane==0 && n==53 && path[17]==11 && gates[1]==36342 && offset==strip_car_offset()
+    let veto=site && fashion_cache_veto(ms,curb_reserved)
+    let reuse=cache && rows[base].coach_veto==veto && rows[base].batch==newest && rows[base].batch_hour==forced &&
         (!preview || rows[base].north)
     let hours=[DispatchHour{};41]
     let local=FirstLight{at:gates[0],signal:green[0]}
@@ -511,6 +515,7 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
         let approach=0i32
         let branch= -1i32
         let turn=0i32
+        let curb=false
         let pair=0i32
         let parallel_mark=QueueMark{}
         if reuse {
@@ -522,6 +527,7 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
                 delay=rows[index].plan.delay
                 branch=rows[index].plan.branch
                 turn=rows[index].plan.turn
+                curb=rows[index].plan.curb
                 // Avoid materializing all six queue marks for old trips.
                 // Keep the exact predecessor constraint even after exit.
                 if age>=rows[index].plan.clear {elapsed=age-delay}
@@ -547,7 +553,13 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
                 let prev=lines[s]
                 let limit=blocks[s].limit
                 let stop=booked_ticket(ms,green[s],arrival,prev.last,prev.rank,available,limit,trip.id)
-                let yield_time=drive_delay(trip,lane,green[s],ms+stop.crossing.to_i64())
+                if site && s==1 && green[s]==11 && trip.home && !trip.show &&
+                        fashion_red_gap(ms,arrival,prev.last,available,stop,veto) &&
+                        service_vehicle(trip.id)==0 && fashion_walk_clear() {
+                    stop=fashion_red_stop(arrival,prev.last,limit)
+                    curb=true
+                }
+                let yield_time=if curb {0i32} else {drive_delay(trip,lane,green[s],ms+stop.crossing.to_i64())}
                 if yield_time>0 {
                     stop=approach_ticket(ms,green[s],arrival,prev.last,prev.rank,stop.crossing+yield_time,limit)
                 }
@@ -583,6 +595,7 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
                 plan.delay=delay
                 plan.branch=branch
                 plan.turn=turn
+                plan.curb=curb
                 plan.pair=pair
                 rows[index].plan=plan
             }
@@ -597,7 +610,8 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
         // Clearing the curb releases the parent lane, including its
         // front-gap constraint. Never queue a car behind an exited one.
         if branch>=0 && elapsed-branch>=3500 {
-            drive_car(mut buf,ms,day,trip,lane,turn,elapsed-branch,braking,visible,mut log)
+            if curb {fashion_render(mut buf,ms,day,trip,elapsed-branch,braking,visible,true,mut log)}
+            else {drive_car(mut buf,ms,day,trip,lane,turn,elapsed-branch,braking,visible,mut log)}
             continue
         }
         if lane>=2 && lane<=5 && lamps==0 && elapsed<duration {
@@ -622,7 +636,8 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
         // Stay on the original line during a long red. The launch
         // curve starts no earlier than 600 ms before the assigned crossing.
         if branch>=0 && elapsed>=branch && approach>= -600 {
-            drive_car(mut buf,ms,day,trip,lane,turn,elapsed-branch,braking,visible,mut log)
+            if curb {fashion_render(mut buf,ms,day,trip,elapsed-branch,braking,visible,true,mut log)}
+            else {drive_car(mut buf,ms,day,trip,lane,turn,elapsed-branch,braking,visible,mut log)}
             continue
         }
         if elapsed<0 || elapsed>=duration {continue}
@@ -668,6 +683,7 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
         if fade==0 {continue}
         let extra=if lane>=2 && lane<=5 {1.4} else {0.0}
         let pos=lane_point(path,k,f,dir,offset,extra)
+        if curb {pos=fashion_approach(pos,elapsed-branch)}
         if pair!=0 {pos=flamingo_pair_pose(pos,at-times[10])}
         pos.under=lane>=12
         pos.freeway=motorway
@@ -689,7 +705,7 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
             // At Wynn a driver can yield on green. Use the actual
             // distance to the turn even when the booking includes
             // a wait. The blink still follows the trip clock.
-            let step=if lane==1 && turn==11 {elapsed-branch} else {approach}
+            let step=if curb || (lane==1 && turn==11) {elapsed-branch} else {approach}
             turn_lamp(mut buf,ms,day,trip,pos,step,fade)
         }
     }
@@ -697,12 +713,21 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
         rows[base].batch=newest
         rows[base].batch_hour=forced
         rows[base].north=preview
+        rows[base].coach_veto=veto
     }
 }
 
-fn cars(mut buf:[u32],ms:i64,light:i32,hour:i32) {
+// Standalone car-only draws and history follow the same calendar
+// as the service renderer, without interpreting an empty fleet.
+fn calendar_traffic(mut buf:[u32],ms:i64,light:i32,hour:i32,t:VegasTime,mut log:TrafficHistory) {
     let empty=[Coach{};1]
-    road_service(mut buf,ms,light,hour,empty,0,party_closure(vegas_date(ms)))
+    let bare=[Reservation{};1]
+    let sides=Vec.filled(0,0u32)
+    clipped_routes(mut buf,ms,light,hour,empty,0,party_closure(t),mut log,mut bare,mut sides,PlateClip{},diverted(t))
+}
+fn cars(mut buf:[u32],ms:i64,light:i32,hour:i32) {
+    let log=TrafficHistory{}
+    calendar_traffic(mut buf,ms,light,hour,vegas_date(ms),mut log)
 }
 // Separate the double-decker and car paths by a full 3.3 source pixels.
 // The median keeps opposing traffic the same distance apart.
@@ -738,9 +763,9 @@ fn booked_routes(mut buf:[u32],ms:i64,light:i32,hour:i32,buses:[Coach],count:i32
     street_routes(mut buf,ms,light,hour,buses,count,closed,mut log,mut rows,mut empty)
 }
 fn street_routes(mut buf:[u32],ms:i64,light:i32,hour:i32,buses:[Coach],count:i32,closed:bool,mut log:TrafficHistory,mut rows:[Reservation],mut sides:[u32]) {
-    clipped_routes(mut buf,ms,light,hour,buses,count,closed,mut log,mut rows,mut sides,PlateClip{})
+    clipped_routes(mut buf,ms,light,hour,buses,count,closed,mut log,mut rows,mut sides,PlateClip{},false)
 }
-fn clipped_routes(mut buf:[u32],ms:i64,light:i32,hour:i32,buses:[Coach],count:i32,closed:bool,mut log:TrafficHistory,mut rows:[Reservation],mut sides:[u32],clip:PlateClip) {
+fn clipped_routes(mut buf:[u32],ms:i64,light:i32,hour:i32,buses:[Coach],count:i32,closed:bool,mut log:TrafficHistory,mut rows:[Reservation],mut sides:[u32],clip:PlateClip,detour:bool) {
     let day=std.num.clamp(light,0,256)
     // Tests can vary only demand at a fixed instant. Live traffic always
     // uses the local time of the original dispatch, even for return legs.
@@ -749,7 +774,11 @@ fn clipped_routes(mut buf:[u32],ms:i64,light:i32,hour:i32,buses:[Coach],count:i3
     // pedestrian decks mask stretches of the continuously simulated road.
     let strip=strip_path()
     if !closed {
-        clipped_lane(mut buf,ms,day,forced,strip,0,strip_car_offset(),mut log,mut rows,mut sides,clip)
+        // Only the service calendar can certify the existing detour.
+        // A raw fleet never certifies one, even on its empty frames.
+        // Keep every supplied coach and the independent date guard.
+        let reserved= !detour || count!=0
+        clipped_batch(mut buf,ms,day,forced,strip,0,strip_car_offset(),mut log,mut rows,mut sides,false,clip,reserved)
         clipped_lane(mut buf,ms,day,forced,strip,1,strip_car_offset(),mut log,mut rows,mut sides,clip)
         let cross=sands_path()
         for lane in 12i32..14 {clipped_lane(mut buf,ms,day,forced,cross,lane,2.0,mut log,mut rows,mut sides,clip)}

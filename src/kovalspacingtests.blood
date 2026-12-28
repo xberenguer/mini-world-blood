@@ -1,0 +1,92 @@
+namespace projector
+
+// Ordinary Sunday bookings around 22:09:27 PST, Dec 27 2026.
+// Use the same route clock for the approach, braking and departure.
+test "Koval east keeps the tail visible and releases the original bookings" {
+    let now=1798438167000i64
+    let path=flamingo_path()
+    let pace=lane_pace(8)
+    let b=street_block(53489,pace,lane_signal(path[74],8),16)
+    assert b.koval && b.spacing==2180 && b.gap==1248
+    assert signal_wait(now-1170,9)==1 && signal_wait(now-1169,9)==0
+    let ids=[220729i32,220499,222822,220039,220040,220737,220970,220507,222828,221901,222830,220048,220745]
+    let arrivals=[ -26511i32, -24651, -22911, -21271, -19631, -17991, -16351, -14711, -13071, -11431, -9791, -8151, -6511]
+    let held_back=[67i32,1916,3920,5296,6594,7881,9488,10812,12097,13405,14739,16188,17497]
+    let q=StreetLine{}
+    let front=100000i32
+    let roll= -2000i32
+    for j in 0u64..13 {
+        let id=ids[j]
+        let car=CarTrip{id:id,paint:auto_seed(5401,id)/100}
+        let a=arrivals[j]
+        let s=booked_ticket(now,9,a,q.last,q.rank, -2000000,16,id)
+        assert s.rank==j.to_i32() && s.crossing== -569+2180*s.rank
+        assert signal_wait(now+s.crossing.to_i64(),9)==0
+        let m=street_mark(mut q,b,street_driver(car),a,s,false)
+        assert a+m.cost==s.crossing && m.hold==s.hold
+        let start=m.reach+m.cost-m.launch
+        assert start>=roll+125 && start>= -1169
+        assert street_motion(m,start).1==256 && street_motion(m,start+120).1==0
+        if j>0 {assert s.crossing-a-street_motion(m,s.crossing).0==0}
+        roll=start
+        if j==2 {
+            assert m.reach== -26831 && start== -657
+            assert street_motion(m, -28551).1==0 && street_motion(m, -28455).1==256
+        }
+        let parked=street_motion(m, -3000)
+        let held=follow_gap(-3000-a-parked.0,parked.1,front-6100000/pace,256)
+        assert held.0== -held_back[j] && held.1==256 && front-held.0>=6100000/pace
+        front=held.0
+        if j>=11 {
+            // Time past knot 22, then fraction of leg 22 to 23.
+            let f=(162745+front-144769).to_f64()/7829.0
+            assert f>0.0 && f<1.0
+            let edge=vehicle_margin(path,66,f)
+            if j==11 {assert edge>=8.0} else {assert edge<4.0}
+        }
+    }
+}
+
+test "Only full consecutive through stops at Koval use the room weighted budget" {
+    for flag in [4i32,5,6,8,10,14,18,19] {assert !street_block(40000,4960,flag,16).koval}
+    for lane in [8i32,9] {
+        let travel=if lane==8 {53489i32} else {31208}
+        let b=street_block(travel,lane_pace(lane),lane_signal(9,lane),16)
+        let old=if lane==8 {1769i32} else {1890}
+        let wide=if lane==8 {2051i32} else {2052}
+        assert b.koval
+        for mode in 0i32..5 {
+            let q=StreetLine{last:0,rank:0,half:2460,launch:600}
+            let d=StreetDriver{half:2460,room:if mode==4 {720i32} else {3020},reaction:90}
+            let s=SignalStop{crossing:2180,rank:if mode==2 {2i32} else {1},
+                hold:if mode==1 {3439i32} else {3440}}
+            let a=s.crossing-s.hold
+            let m=street_mark(mut q,b,d,a,s,mode==0)
+            assert q.back==(if mode<3 {old} else if mode==3 {wide} else {b.gap})
+            assert a+m.cost==2180 && m.reach+m.cost-m.launch>= -600+125
+        }
+    }
+}
+
+test "Koval replay agrees on warm frames seeks and ring eviction" {
+    let road=flamingo_path()
+    let rows=Vec.filled(14*192,Reservation{})
+    let empty=Vec.filled(0,0u32)
+    for lane in [8i32,9] {
+        for dt in [ -3000i64, -2983,0,17,7000, -3000,2110000, -3000] {
+            let at=1798438167000i64+dt
+            let warm=TrafficHistory{}
+            let cold=TrafficHistory{}
+            booked_lane(mut empty,at,0, -1,road,lane,2.0,mut warm,mut rows)
+            auto_lane(mut empty,at,0, -1,road,lane,2.0,mut cold)
+            assert warm==cold
+            if lane==8 && dt== -3000 {
+                let ticket=231809798i64
+                let r=rows[1536+(ticket%192).to_u64()]
+                assert r.ticket==ticket && r.trip.id==222822
+                let parked=replay_queue(r.plan,(at-r.trip.start).to_i32())
+                assert parked.0==162745-3920 && parked.1==256
+            }
+        }
+    }
+}

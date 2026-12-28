@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Check what visitors actually get. Render only in an isolated public survey.
+# Render the public survey archive or the Pages edition in a clean room.
+# Only hashed public site inputs are permitted, including in site mode.
 set -euo pipefail
 export LC_ALL=C
 root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
@@ -7,14 +8,14 @@ mode=${1:-check}
 ff=${FFMPEG:-ffmpeg}
 command -v "$ff" >/dev/null || { echo 'FFmpeg required' >&2; exit 1; }
 out="$root/docs/gallery"
-if [[ $mode == render && $# == 3 ]]; then
+if [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
     maps=$(cd -- "$2" && pwd -P)
     parent=$(cd -- "$(dirname -- "$3")" && pwd -P)
     [[ "$parent" != "$root" && "$parent" != "$root/"* ]]
     out="$parent/$(basename -- "$3")"
     mkdir -- "$out"
 elif [[ $mode != check || $# -gt 1 ]]; then
-    echo 'Usage: tools/gallery.sh check | tools/gallery.sh render MAPS NEW_DIRECTORY' >&2
+    echo 'Usage: tools/gallery.sh check | tools/gallery.sh render MAPS NEW_DIRECTORY | tools/gallery.sh site SITE NEW_DIRECTORY' >&2
     exit 2
 fi
 work=$(mktemp -d)
@@ -30,20 +31,38 @@ cd "$work"
 blood build projector.main --release -o gallery
 gallery="$work/gallery"
 cd "$work/capture"
-if [[ $mode == render ]]; then
-    # The four registered survey layers from web/maps.sh. No artwork,
-    # timetable, stream, personal data or previous capture can be loaded.
+if [[ $mode != check ]]; then
+    # The four registered survey layers from web/maps.sh. The two
+    # optional Pages assets are verified separately, never auto-detected.
     for map in south north valley sun; do
         gzip -dc "$maps/$map.bin.gz" > "$map.bin"
     done
     if command -v sha256sum >/dev/null; then check=(sha256sum -c -)
     else check=(shasum -a 256 -c -); fi
-    "${check[@]}" <<'SHA256'
+    if [[ $mode == site && -e "$maps/strip.bin.gz" ]]; then
+        [[ ! -L "$maps/strip.bin.gz" && -f "$maps/deuce.json" && ! -L "$maps/deuce.json" ]]
+        gzip -dc "$maps/strip.bin.gz" > strip.bin
+        cp "$maps/deuce.json" deuce.json
+        "${check[@]}" <<'EDITION'
+7da84bb022b871ec34c122495a11ea7492b2ff4504a0c0ddf4a54fb297486ca3  strip.bin
+27a9dff9511b168e3b19b031b7e1e7ff27112c11e3e7cb48b1ebc0e3d891e40a  deuce.json
+EDITION
+        capture=--illustrated
+    else
+        capture=--take
+    fi
+    if [[ $mode == site ]] && grep -Fq 'District outlines' "$maps/index.html"; then
+        grep -E '  (south|north|valley|sun)\.bin$' "$root/web/build/district.sha256" > district
+        [[ $(wc -l < district) == 4 ]]
+        "${check[@]}" < district
+    else
+        "${check[@]}" <<'SHA256'
 b18a7acfe57b28807954fe38f70a2de6f34a3729fff81b392aefd9f1adb01d6d  north.bin
 9b732abd8b2ec3b7478ab7d02cde45d8cf5e1b12ca8a2a3c87f9bebc9e9a44a2  south.bin
 8f9269c2b85595ce5b3673269b1b544e32c82b3d8b81f6383184ee4a4a2ef0dc  sun.bin
 11c81962f75b0a6567fe2aef5368c9c1729a587d3a8ad0835c5c7648316446ab  valley.bin
 SHA256
+    fi
 fi
 
 # Prefer RGB throughout. Chroma subsampling and dithering can add a third
@@ -72,21 +91,10 @@ encode() {
 
 # name, epoch ms, pan x/y, first column/row, width/height in cells,
 # frame count, simulation step in ms, playback fps, still frame index.
-while read -r name ms x y col row cols rows frames step fps poster; do
-    echo "$name"
-    width=$((5*cols))
-    height=$((7*rows))
-    echo "$name.webp" >> expected
-    if (( frames > 1 )); then echo "$name.gif" >> expected; fi
-    if [[ $mode == render ]]; then
-        "$gallery" --take "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step"
-        encode "$name" "$width" "$height" "$frames" "$fps" "$poster"
-        rm frame-*.ppm
-    else
-        verify "$out/$name.webp" "$width" "$height" 1
-        if (( frames > 1 )); then verify "$out/$name.gif" "$width" "$height" "$frames"; fi
-    fi
-done <<'SHOTS'
+if [[ $mode == site ]]; then
+    cp "$root/tools/site-shots.txt" shots
+else
+    cat > shots <<'SHOTS'
 airfield 1798315267000 4000 500 49 21 449 189 1 100 10 0
 assistance 1798084195000 2097 1992 204 96 92 39 64 100 10 0
 bellagio 1798437795200 0 0 306 142 68 29 72 80 12 0
@@ -108,9 +116,30 @@ traffic 1798942500000 1740 1408 0 34 238 100 1 100 10 0
 vegas 1798437724000 0 0 0 1 512 236 1 100 10 0
 winter 1798428600000 -368 -1243 154 76 204 86 1 100 10 0
 SHOTS
+fi
+while read -r name ms x y col row cols rows frames step fps poster; do
+    [[ $name =~ ^[a-z0-9-]+$ && $fps =~ ^[1-9][0-9]?$ && $poster =~ ^[0-9]+$ ]]
+    [[ $frames =~ ^[1-9][0-9]*$ && $cols =~ ^[1-9][0-9]*$ && $rows =~ ^[1-9][0-9]*$ ]]
+    (( poster < frames ))
+    echo "$name"
+    width=$((5*cols))
+    height=$((7*rows))
+    echo "$name.webp" >> expected
+    if (( frames > 1 )); then echo "$name.gif" >> expected; fi
+    if [[ $mode != check ]]; then
+        "$gallery" "$capture" "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step"
+        encode "$name" "$width" "$height" "$frames" "$fps" "$poster"
+        rm frame-*.ppm
+    else
+        verify "$out/$name.webp" "$width" "$height" 1
+        if (( frames > 1 )); then verify "$out/$name.gif" "$width" "$height" "$frames"; fi
+    fi
+done < shots
 # Also reject unregistered images, including new files with other extensions.
 shopt -s dotglob nullglob
 files=("$out"/*)
+(( ${#files[@]} > 0 ))
+for file in "${files[@]}"; do [[ -f "$file" && ! -L "$file" ]]; done
 printf '%s\n' "${files[@]##*/}" | sort > actual
 sort expected | diff -u - actual
 echo "Verified ${#files[@]} ASCII gallery files."

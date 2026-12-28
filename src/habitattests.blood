@@ -1,0 +1,113 @@
+namespace projector
+
+priv fn keeper_at(ms:i64)->KeeperTalk {
+    habitat_time(vegas_date(ms),DistrictClock{now:ms,phase:ms})
+}
+
+test "Flamingo habitat follows the archived and current keeper listings in Las Vegas time" {
+    assert keeper_at(1688052600000).visitors==0
+    // First dated sheet, leap day, July 2024, last September morning.
+    for open in [1688225400000i64,1709224200000,1720884600000,1790782200000] {
+        assert keeper_at(open).visitors==256
+        assert keeper_at(open+19800000).visitors==256
+        assert keeper_at(open+5400000).visitors==0
+    }
+    for open in [1790874000000i64,1798394400000,1835460000000] {
+        assert keeper_at(open-5400000).visitors==0
+        assert keeper_at(open-360000).visitors==0
+        assert keeper_at(open-180000).visitors==256 && keeper_at(open-180000).flock==0
+        assert keeper_at(open+180000).flock==256 && keeper_at(open+180000).visitors==256
+        assert keeper_at(open+960000).visitors==0 && keeper_at(open+960000).flock==0
+        assert keeper_at(open+14400000).visitors==0
+    }
+}
+
+test "Flamingo habitat eases open with the sun and clears in darkness and storm" {
+    let june=1813604400000i64
+    let winter=1797883200000i64
+    assert keeper_at(june).shade>220 && keeper_at(winter).shade==0
+    assert keeper_at(june-6*3600000).birds>0 && keeper_at(winter-6*3600000).birds==0
+    assert keeper_at(june+6*3600000).birds>0 && keeper_at(winter+6*3600000).birds==0
+    for at in [1798790399999i64,1798790400000,1798790400001] {
+        assert keeper_at(at)==KeeperTalk{}
+    }
+    let at=1798394580000i64
+    let t=vegas_date(at)
+    let wet=habitat_time(t,DistrictClock{now:at,phase:at,sky:Conditions{rain:true}})
+    let storm=habitat_time(t,DistrictClock{now:at,phase:at,sky:Conditions{storm:true}})
+    assert wet.visitors==64 && wet.birds==256
+    assert storm.visitors==0 && storm.birds==0
+    assert keeper_at(at).party>=5 && keeper_at(at+86400000).party<=4
+}
+
+test "Flamingo habitat stays within the garden and the flock comes together without jumps" {
+    let at=1798394580000i64
+    let lo=keeper_at(at-780000)
+    let hi=keeper_at(at)
+    assert habitat_bird(9,lo,at).x-habitat_bird(0,lo,at).x>
+        habitat_bird(9,hi,at).x-habitat_bird(0,hi,at).x
+    for i in 0i32..10 {
+        let old=habitat_bird(i,lo,at-780000)
+        for j in 0i64..=1560 {
+            let ms=at-780000+j*1000
+            let q=habitat_bird(i,keeper_at(ms),ms)
+            assert q.x>=1600.0 && q.x<1618.0 && q.y>=855.0 && q.y<865.0
+            assert std.f64.abs(q.x-old.x)<0.28 && std.f64.abs(q.y-old.y)<0.28
+            old=q
+        }
+    }
+    let old=habitat_path(0.0)
+    for i in 0i32..=100 {
+        let here=habitat_path(i.to_f64()/100.0)
+        assert std.f64.abs(here.x-old.x)<0.23 && std.f64.abs(here.y-old.y)<0.23
+        old=here
+    }
+}
+
+test "Flamingo habitat clips its greenery and resolves camera shifts in printable cells" {
+    let day=Vec.filled(1280*832,0x456226u32)
+    assert !habitat_green([]) && !habitat_green(day)
+    day[428*1280+802]=0x356124
+    assert habitat_green(day)
+    let pix=Vec.filled(2560*1664,0x20321bu32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let ref=[0x20321bu32;900]
+    let at=1798394580000i64
+    let t=vegas_date(at)
+    for i in 0i32..12 {
+        let p=match i {
+            7=>valley_pan(1606,0),8=>valley_pan(-952,0),
+            9=>valley_pan(0,865),10=>valley_pan(0,-804),
+            _=>valley_pan(i%2,(i/2)%2)
+        }
+        let phase=if i>=4 && i<=6 {at+7600} else {at}
+        let join=if i==4 || i==6 {MotionJoin{outgoing:at,weight:if i==4 {256} else {128}}}
+            else {MotionJoin{}}
+        let tiles=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        habitat_draw(mut pix,mut keys,mut tiles,day,p,t,DistrictClock{now:at,phase:phase},join)
+        let count=0i32
+        let changed=0i32
+        for j in 0u64..ref.len() {
+            let x=1594+(j%30).to_i32()-p.x
+            let y=849+(j/30).to_i32()-p.y
+            if x<0 || y<0 || x>=2560 || y>=1664 {continue}
+            let k=(2560*y+x).to_u64()
+            if i==0 {ref[j]=pix[k]}
+            if pix[k]!=ref[j] {changed+=1}
+            if pix[k]==0x20321b {continue}
+            count+=1
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(512*row+col).to_u64()]==0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            if i!=11 {pix[k]=0x20321b}
+        }
+        assert count>0
+        if i==5 || i==6 {assert changed>10} else {assert changed==0}
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+}

@@ -1,0 +1,151 @@
+namespace projector
+
+// City 1 centre, after bloom and before the night exposure curve.
+// Preserve every source sample's own modulation. No generated floors,
+// new room lights, broad illumination or sampling across a silhouette.
+priv fn palace_day(c:u32)->u32 {
+    let flags=c&0xff000000
+    let y=luma(c)
+    if y<=148 {
+        return flags|ink_tone(c,std.num.max(202,108+y).to_u32())
+    }
+    let lift=std.num.min(16,(y-148)*2/5)
+    flags|rgb_lamp(((c>>16)&255).to_i32()+lift,((c>>8)&255).to_i32()+lift,
+        (c&255).to_i32()+lift*3/4)
+}
+
+priv fn palace_night(c:u32,base:u32,lip:bool)->u32 {
+    let flags=base&0xff000000
+    let y=luma(c)
+    if lip {
+        // Only the existing ledge gets gold. Taper at mixed edges.
+        let k=std.num.clamp((y-120)*2,96,170)
+        return flags|twilight(0xffb85c,base,k.to_u32())
+    }
+    // Let the pale uprights retain reflected light. Reduce the old
+    // static facade wash across recessed glass. Moving rooms come later.
+    let gain=48+std.num.clamp(y-102,0,98)*2/3
+    let material=ink_tone(c,gain.to_u32())
+    flags|twilight(material,base,212)
+}
+
+// Alternating wall top and narrow cornice y, by source column.
+// A zero skips the cornice. No use of a repeating window pattern.
+priv fn palace_face(mut day:[u32],mut night:[u32],left:i32,height:i32,rows:[i32]) {
+    for j in 0u64..rows.len()/2 {
+        let x=left.to_u64()+j
+        let top=rows[2*j]
+        let lip=rows[2*j+1]
+        if lip>0 {
+            let i=lip.to_u64()*1280+x
+            night[i]=palace_night(day[i],night[i],true)
+        }
+        // Leave at least one untouched sample below the lip.
+        let first=std.num.max(top,lip+2)
+        for y in first..top+height {
+            let i=y.to_u64()*1280+x
+            let c=day[i]
+            night[i]=palace_night(c,night[i],false)
+            day[i]=palace_day(c)
+        }
+    }
+}
+
+fn caesars_towers(mut day:[u32],mut night:[u32]) {
+    if day.len()!=1280*832 || night.len()!=day.len() {return}
+    // Check all three unmodified day regions before writing either plate.
+    // Include the joints in registration but never in the material runs.
+    if lot_stamp(day,MapBox{left:637,top:490,right:676,bottom:529})!=0xd9eef5bce14de5c6u64 ||
+        lot_stamp(day,MapBox{left:681,top:532,right:711,bottom:563})!=0xb30886e245fccb5bu64 ||
+        lot_stamp(day,MapBox{left:724,top:500,right:754,bottom:537})!=0x3f4b3e4708f99909u64 {return}
+    palace_materials(mut day,mut night)
+}
+
+priv fn palace_materials(mut day:[u32],mut night:[u32]) {
+    palace_face(mut day,mut night,637,11,[
+        518i32,515, 518,514, 517,513, 516,513, 516,512, 515,511, 514,510, 514,510,
+        513,509, 512,508, 512,508, 511,508])
+    palace_face(mut day,mut night,652,11,[
+        508i32,505, 508,505, 507,504, 506,503, 506,502, 505,502, 504,501, 504,501,
+        503,500, 503,500, 502,499, 501,498, 501,497, 500,497, 499,496, 499,495])
+    palace_face(mut day,mut night,670,11,[
+        497i32,494, 496,493, 495,492, 495,492, 494,491, 493,490])
+    palace_face(mut day,mut night,681,10,[
+        553i32,551, 553,550, 552,549, 551,549, 551,548, 550,547, 549,547, 549,546,
+        548,545, 547,545])
+    palace_face(mut day,mut night,692,10,[
+        546i32,544, 545,543, 544,543, 544,542, 543,541, 542,541, 542,540, 541,539,
+        540,539, 540,538, 539,537, 538,536, 538,536, 537,535, 536,535, 536,534,
+        535,534, 534,533, 534,532])
+    palace_face(mut day,mut night,724,12,[
+        525i32,518, 525,518, 524,0, 523,517, 523,516, 522,516, 522,515, 521,514,
+        520,514, 520,513])
+    palace_face(mut day,mut night,736,12,[
+        518i32,511, 517,510, 516,510, 516,509, 515,509, 514,509, 514,508, 513,506,
+        512,506, 512,505, 511,505, 510,504, 510,0, 509,503, 508,502, 508,0,
+        507,501, 507,500])
+}
+
+test "Caesars registered faces leave the intervening shadow and surrounding samples untouched" {
+    let rib=0x7acdc0afu32
+    let bay=0x7a594e59u32
+    let base=0xcd605549u32
+    let day=Vec.filled(1280*832,bay)
+    let night=Vec.filled(day.len(),base)
+    let at=520u64*1280+638
+    day[at+1280]=rib
+    day[at-2560]=0x7ad2c8c1
+    // The actual registration must reject this synthetic plate.
+    caesars_towers(mut day,mut night)
+    assert day[at]==bay && night[at]==base && night[at-2560]==base
+    palace_face(mut day,mut night,638,2,[520i32,518,520,0])
+    assert day[at-2560]==0x7ad2c8c1 && night[at-2560]==palace_night(0x7ad2c8c1,base,true)
+    assert day[at]==palace_day(bay) && night[at]==palace_night(bay,base,false)
+    assert day[at+1280]==palace_day(rib) && night[at+1280]==palace_night(rib,base,false)
+    for k in [at-2560+1,at-1280,at-1,at+2,at+2560] {
+        assert day[k]==bay && night[k]==base
+    }
+}
+
+test "Caesars actual runs do not bridge joints or overwrite protected casters and signs" {
+    let source=0x40564d5au32
+    let base=0x60182028u32
+    let day=Vec.filled(1280*832,source)
+    let night=Vec.filled(day.len(),base)
+    palace_materials(mut day,mut night)
+    let walls=0i32
+    let lips=0i32
+    for i in 0u64..day.len() {
+        if day[i]==source && night[i]==base {continue}
+        let x=(i%1280).to_i32()
+        let y=(i/1280).to_i32()
+        assert (x>=637 && x<=675 && y>=490 && y<=528) ||
+            (x>=681 && x<=710 && y>=532 && y<=562) ||
+            (x>=724 && x<=753 && y>=500 && y<=536)
+        assert (x<649 || x>651) && (x<668 || x>669) && x!=691 && x!=734 && x!=735
+        if day[i]==source {
+            assert night[i]==palace_night(source,base,true)
+            assert day[i+1280]==source && night[i+1280]==base
+            lips+=1
+        } else {
+            assert day[i]==palace_day(source) && night[i]==palace_night(source,base,false)
+            walls+=1
+        }
+    }
+    assert walls==994 && lips==88
+}
+
+test "Caesars tower keeps pale ribs above glazing and reserves amber for the lip" {
+    let bay=0x7a594e59u32
+    let rib=0x7acdc0afu32
+    assert luma(palace_day(bay))<luma(bay) && luma(palace_day(rib))>luma(rib)
+    for base in [0xcd000000u32,0xcd605549,0xcdffffff] {
+        let dark=night_exposure(palace_night(bay,base,false))
+        let pale=night_exposure(palace_night(rib,base,false))
+        let lip=night_exposure(palace_night(0xd2c8c1,base,true))
+        assert luma(dark)<luma(pale) && luma(pale)<luma(lip)
+        assert ((lip>>16)&255)>((lip>>8)&255) && ((lip>>8)&255)>(lip&255)
+        assert (dark>>24)==0xcd && (pale>>24)==0xcd && (lip>>24)==0xcd
+    }
+    assert (palace_day(rib)>>24)==0x7a && (palace_day(bay)>>24)==0x7a
+}

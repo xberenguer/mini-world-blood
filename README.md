@@ -99,6 +99,8 @@ The [optional valley extension](docs/VALLEY.md) adds Town Square, Sunset Park, S
 
 The [west valley](docs/WEST.md) adds North Las Vegas Airport, Springs Preserve and [Lake Sahara](docs/SAHARA.md). Use `./projector --sun-prepare` and `./projector --west-prepare` with the same Nevada extract. Pan left or pick **LV → West valley** on macOS. The view stays where you put it. You can also [capture a fixed camera and time](DEVELOPMENT.md#reproduce-a-camera-view-on-linux-or-macos) without opening a window.
 
+For an [offline frame on macOS or Linux](DEVELOPMENT.md#reproduce-a-camera-view-on-linux-or-macos), run `./projector --view-proof 1798428750000 1361 1061` in the prepared data directory. It writes `view-proof.ppm` without opening a window, contacting a feed or moving the desktop.
+
 ### macOS
 
 Run `./projector --city` or just `./projector` for a resizable, offline window. The full 2560 × 1664 raster fits inside the window at its original aspect ratio. Tap near an edge to move one step, hold to keep moving or drag to position the view. The focused window also accepts **W A S D** for a tap or hold in any cardinal direction and **H** or **Home** to center on the Strip. Vertical travel requires the optional map. Tap ← or → for one minute earlier or later. Hold either arrow to scroll through the last 24 hours. Press **L** for live time or **Esc**, **⌘W** or **⌘Q** to quit. Restarting restores the current clock and centered view.

@@ -21,10 +21,15 @@ Move left past the former Downtown edge. On a Mac the **LV → West valley** sub
 | North Las Vegas Airport | −6388 | −3316 |
 | [Springs Preserve train](PRESERVE.md) | −3760 | −1592 |
 | Lake Sahara | −6714 | 3096 |
+| [Desert Breeze skatepark](BREEZE.md) | −5358 | 3115 |
 
 The camera can reach −7110 horizontally. Home returns to the Strip and keeps the extended travel range. On Linux the existing local checkpoint owner records a western position and a legal fallback for each earlier map size. A missing or invalid western layer leaves the previous bounds intact. The Mac viewer can receive a position from an updating launcher. It writes no preference.
 
 [Washington Avenue and Rancho Drive](WESTTRAFFIC.md) use public hourly traffic counts. Their through lanes, signals, congestion and individual vehicles are simulated. The renderer checks each corridor against the installed map before adding traffic.
+
+The [North Las Vegas Airport](VGTHOURS.md) model has three registered runways, 171 runway lamps and 449 blue taxiway fixtures. Daylight and published tower hours determine when the lights appear. The [practice flights](VGTTRAINING.md), examples of after-hours pilot calls and a hypothetical boat trip at Lake Sahara appear only in offline tests.
+
+At the Springs Preserve camera, follow a [Route 207 coach](WESTBUS.md) along Meadows Lane. The route and service times come from the RTC schedule. A [modeled passenger](MEADOWS.md) leaves the eastbound coach, waits on the crossing island, walks toward the mall and returns later to the opposite stop. Vehicle positions between stops and trips on foot are estimates.
 
 ## Data and limits
 

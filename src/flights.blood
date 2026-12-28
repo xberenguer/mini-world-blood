@@ -1,5 +1,13 @@
 namespace projector
 
+// Keep playback separate from the 11 s packet and fix admission limits.
+const AIR_OBSERVATION_MS:i64=18000
+const AIR_REPORT_END:i64=AIR_OBSERVATION_MS+1600
+// Retain the final gate release even with a packet up to 2 s ahead.
+const AIR_POOL_MS:i64=AIR_REPORT_END+GATE_RETURN_MS+2000
+const AIR_CHECK_MS:i64=11000
+const AIR_CHECK_END:i64=AIR_CHECK_MS+1600
+
 // adsb.fi v3. All timestamps are Unix milliseconds, including the timestamp
 // of a fix, which can predate the response by seen_pos seconds. Only keep
 // the few fixes needed for playback. No callsigns, registration or disk I/O.
@@ -60,6 +68,74 @@ priv fn air_opening_model(first:Airframe,saved_first:bool,next:Airframe,saved_ne
     if next.quality>first.quality {next} else {first}
 }
 
+// Only used at receipt for a long pair. Test both positions on one surveyed
+// pavement or its straight extension. Measure progress in travel direction.
+priv fn air_runway_corridor(p:Plane,q:Plane)->bool {
+    let start=field_pin(strip_xy(p.lat,p.lon))
+    let stop=field_pin(strip_xy(q.lat,q.lon))
+    for i in 0i32..4 {
+        let r=rwy_axis(i)
+        let a=rwy_local(r,start)
+        if std.f64.abs(a.y)>75.0 {continue}
+        let b=rwy_local(r,stop)
+        if std.f64.abs(b.y)>75.0 || std.f64.abs(b.y-a.y)>0.10*std.f64.abs(b.x-a.x) {continue}
+        let reverse=b.x<a.x
+        let x=(if reverse {r.feet-a.x} else {a.x})*0.3048
+        let y=(if reverse {r.feet-b.x} else {b.x})*0.3048
+        let threshold=(if reverse {r.far} else {r.near})*0.3048
+        let end=r.feet*0.3048
+        // Ground fixes have to be on pavement. A landing must reach the
+        // displaced threshold. A departure can start before that threshold.
+        if x<threshold-1500.0 || y>end+1500.0 {continue}
+        if p.ground && (x<0.0 || x>end) {continue}
+        if q.ground && (y<0.0 || y>end) {continue}
+        if !p.ground && q.ground && (x>threshold+900.0 || y<threshold || y>threshold+2100.0) {continue}
+        return true
+    }
+    false
+}
+
+// Pressure altitude and mapped ground elevation have different datums.
+// Bound each numeric observation independently. Never correct its height.
+priv fn air_runway_fix(p:Plane)->bool {
+    if p.speed>200.0 {return false}
+    if p.ground {return p.speed>=35.0}
+    let delta=p.feet-airport_level(p.lon)
+    p.speed>=70.0 && p.feet>0.0 && delta>= -700.0 && delta<=600.0
+}
+
+priv fn air_runway_span(p:Plane,q:Plane,dt:i64,review:AirReview)->bool {
+    if review.restricted || review.unresolved || p.model.quality==0 ||
+        p.model.rotor || q.model.rotor || (q.model.quality==2 && p.model!=q.model) {return false}
+    if !air_runway_fix(p) || !air_runway_fix(q) {return false}
+    let seconds=dt.to_f64()/1000.0
+    let change=q.speed-p.speed
+    if std.f64.abs(change)>5.0+4.0*seconds {return false}
+    if !p.ground && !q.ground {
+        if std.f64.abs(change)>35.0 || std.f64.abs(q.feet-p.feet)>60.0+30.0*seconds {return false}
+    } else if p.ground!=q.ground {
+        if (p.ground && change< -10.0) || (q.ground && change>10.0) {return false}
+    }
+
+    let dx=(q.lon-p.lon)*90000.0
+    let dy=(q.lat-p.lat)*111000.0
+    let distance=std.f64.sqrt(dx*dx+dy*dy)
+    let expected=(p.speed+q.speed)*0.5*0.514444*seconds
+    if std.f64.abs(distance-expected)>20.0+0.15*expected {return false}
+    // The earlier fix already carries the chosen display angle. A heading
+    // alone can identify a surface direction, never a fixed-wing course.
+    let heading=if q.ground {review.heading} else {-1.0}
+    if !air_angle(p.track) || (!air_angle(q.track) && !air_angle(heading)) {return false}
+    for angle in [p.track,q.track,heading] {
+        if !air_angle(angle) {continue}
+        let rad=angle*std.f64.PI/180.0
+        if dx*std.f64.sin(rad)+dy*std.f64.cos(rad)<0.985*distance {return false}
+        let turn=std.f64.abs(angle-p.track)
+        if turn>12.0 && turn<348.0 {return false}
+    }
+    air_runway_corridor(p,q)
+}
+
 priv fn air_receive_checked(mut flights:FlightPool,key:i32,fix:AirFix,now:i64,review:AirReview)->bool {
     let slot=flights.lines.len()
     for i in 0u64..flights.lines.len() {
@@ -92,8 +168,14 @@ priv fn air_receive_checked(mut flights:FlightPool,key:i32,fix:AirFix,now:i64,re
     // new segment. Absorb a couple of frames of network jitter only
     // while the old lamp is still at full brightness. Shorten the
     // interpolation by at most 4% and still reach the next fix on time.
-    let lag=std.num.max(0i64,now-11000-last.at)
-    let split=line.key==0 || dt>11000 || lag>std.num.min(40i64,dt/25)
+    let lag=std.num.max(0i64,now-AIR_OBSERVATION_MS-last.at)
+    let split=line.key==0 || lag>std.num.min(40i64,dt/25)
+    if !split && dt>11000 {
+        // Never rewind a tail, extend an opening singleton or discard the
+        // first fix of a new segment when a longer join is unsafe.
+        split=dt>AIR_OBSERVATION_MS || lag>0 || last.at==last.segment ||
+            !air_runway_span(last.point,fix.point,dt,review)
+    }
     let point=fix.point
     let model=point.model
     if !split && last.at==last.segment {
@@ -162,7 +244,7 @@ fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
     if stamp<=0 || stamp<now-11000 || stamp>now+2000 || stamp<=flights.stamp {return false}
     flights.stamp=stamp
     for line in mut flights.lines {
-        if line.key!=0 && line.fixes[0].at<stamp-16000 {line=AirLine{}}
+        if line.key!=0 && line.fixes[0].at<stamp-AIR_POOL_MS {line=AirLine{}}
     }
     for size in mut flights.sizes {
         if size.key!=0 && size.at<stamp-1800000 {size=AirSize{}}
@@ -234,11 +316,18 @@ fn bearing_blend(a:f64,b:f64,k:f64)->f64 {
     if heading<0.0 {heading+=360.0}
     heading
 }
-// Display eleven seconds behind UTC so a pair of observations, even with
-// one skipped poll, can define the path. Never extrapolate into empty sky.
+// The two 16.8 s headless checks would normally finish before playback
+// starts. Sample the same 11 s historical point as before, without extra
+// polls or changing receipt times. Preserve the real future-stamp guard.
+fn air_check_points(mut out:[Plane],flights:FlightPool,now:i64)->i32 {
+    if flights.stamp>now+2000 {return 0}
+    flight_points(mut out,flights,now+(AIR_OBSERVATION_MS-AIR_CHECK_MS))
+}
+
+// All reported tracks use one clock. Never extrapolate into empty sky.
 fn flight_points(mut out:[Plane],flights:FlightPool,now:i64)->i32 {
-    if flights.stamp==0 || now>flights.stamp+12600 || now<flights.stamp-2000 {return 0}
-    let t=now-11000
+    if flights.stamp==0 || now>flights.stamp+AIR_REPORT_END || now<flights.stamp-2000 {return 0}
+    let t=now-AIR_OBSERVATION_MS
     let count=0i32
     for i in 0u64..flights.lines.len() {
         if count.to_u64()>=out.len() {break}
@@ -287,20 +376,20 @@ test "Airborne position time, fractional speed and north wrap survive a skipped 
     let t=1798361742000i64
     let out=[Plane{};4]
     assert update_flights(mut flights,first,t+600)
-    assert flight_points(mut out,flights,t+12000)==0
+    assert flight_points(mut out,flights,t+19000)==0
     assert update_flights(mut flights,second,t+5700)
     assert !update_flights(mut flights,first,t+6000)
     assert !update_flights(mut flights,second,t+6000)
-    assert flight_points(mut out,flights,t+11000)==0
-    assert flight_points(mut out,flights,t+11500)==1 && out[0].opacity==128
-    assert flight_points(mut out,flights,t+13500)==1
+    assert flight_points(mut out,flights,t+18000)==0
+    assert flight_points(mut out,flights,t+18500)==1 && out[0].opacity==128
+    assert flight_points(mut out,flights,t+20500)==1
     let p=out[0]
     assert p.feet==2900.0 && p.speed==117.0 && p.track==0.0 && p.opacity==256
     assert std.f64.abs(p.lat-36.0815)<0.000001 && p.lon== -115.15
     assert update_flights(mut flights,third,t+15700)
-    assert flight_points(mut out,flights,t+21000)==1 && std.f64.abs(out[0].lat-36.0855)<0.000001
-    assert flight_points(mut out,flights,t+26800)==1 && out[0].opacity==128 && out[0].lat==36.088
-    assert flight_points(mut out,flights,t+27600)==0
+    assert flight_points(mut out,flights,t+28000)==1 && std.f64.abs(out[0].lat-36.0855)<0.000001
+    assert flight_points(mut out,flights,t+33800)==1 && out[0].opacity==128 && out[0].lat==36.088
+    assert flight_points(mut out,flights,t+34600)==0
     assert flight_points(mut out,flights,t)==0
 }
 
@@ -322,9 +411,9 @@ test "Flight feed skips bad metadata, age, distant ground and teleporting tracks
     assert flights.lines[0].key==0
     assert update_flights(mut flights,raw.replace("1742500","1752500"),t+10000)
     assert update_flights(mut flights,raw.replace("1742500","1757500").replace("36.080","36.390"),t+15000)
-    assert flight_points(mut out,flights,t+23800)==0
+    assert flight_points(mut out,flights,t+30800)==0
     assert update_flights(mut flights,raw.replace("1742500","1767500"),t+25000)
-    assert flight_points(mut out,flights,t+36000)==0
+    assert flight_points(mut out,flights,t+43000)==0
     assert update_flights(mut flights,r#"{"now":1798361790000,"ac":[]}"#,t+48000)
     assert flights.lines[0].key==0
 }
@@ -338,7 +427,7 @@ test "Concurrent airborne tracks retain separate histories, in order and within 
         let now=t+j*5000
         let packet=raw.replace("1798361742500","${now}")
         assert update_flights(mut flights,packet,now)
-        if j>=3 {
+        if j<4 {assert flight_points(mut out,flights,now)==0} else {
             assert flight_points(mut out,flights,now)==2
             assert out[0].feet==2800.0 && out[1].feet==4200.0
             assert out[0].opacity==256 && out[1].opacity==256

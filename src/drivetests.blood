@@ -26,7 +26,7 @@ test "A Wynn driver yields on green and the follower inherits the new departure"
     assert drive_delay(c,1,11,at)== -1
 }
 
-test "Northbound cars take their own drive on the same dated booking after a time jump" {
+test "Northbound returns pass the Venetian and still enter Wynn after a time jump" {
     let path=strip_path()
     let hours=[DispatchHour{};41]
     let rendered=Vec.filled(1280*832,0x384044u32)
@@ -43,7 +43,16 @@ test "Northbound cars take their own drive on the same dated booking after a tim
         assert trip.id==ids[j] && trip.home && trip.previous>0 && !trip.show
         let ven=j<2
         let gate=if ven {12i32} else {11}
-        assert drive_delay(trip,lane,gate,stamp)==0
+        assert drive_delay(trip,lane,gate,stamp)==if ven { -1i32} else {0}
+        if ven {
+            // Former positive controls, on through green before its close.
+            let w=signal_window(12,stamp)
+            assert w.phase>=w.red && w.cycle-w.phase==4226
+            assert auto_seed(trip.start,trip.id+97)%4==0 && service_vehicle(trip.id)==0
+            // Modeled through clearance and then red. Neither permits a turn.
+            assert junction_lamp(stamp+4226,gate)==0xff9a1a && junction_lamp(stamp+8226,gate)==0xff2010
+            assert drive_delay(trip,lane,gate,stamp+4226)== -1 && drive_delay(trip,lane,gate,stamp+8226)== -1
+        }
         let x0=if ven {638u64} else {563}
         let y0=if ven {316u64} else {135}
         for step in [4400i32,4050,4760,4520,4400] {
@@ -53,6 +62,15 @@ test "Northbound cars take their own drive on the same dated booking after a tim
                     isolated[y*1280+x]=0x384044
                 }
             }
+            // Clear the through car's centre on every seek, including repeats.
+            let through=venetian_probe_through(path,step)
+            let cx=std.f64.round(through.x).to_u64()
+            let cy=std.f64.round(through.y).to_u64()
+            if ven {
+                for y in cy-1..=cy+1 {
+                    for x in cx-1..=cx+1 {rendered[y*1280+x]=0x384044}
+                }
+            }
             let ms=stamp+step.to_i64()
             auto_lane(mut rendered,ms,day,-1,path,1,strip_car_offset(),mut log)
             drive_car(mut isolated,ms,day,trip,1,gate,step,0,256,mut log)
@@ -60,18 +78,61 @@ test "Northbound cars take their own drive on the same dated booking after a tim
             for y in y0..y0+8 {
                 for x in x0..x0+12 {
                     let i=y*1280+x
-                    assert rendered[i]==isolated[i]
+                    // Exercise the old curve in isolation even while withheld.
+                    if ven {assert rendered[i]==0x384044} else {assert rendered[i]==isolated[i]}
                     if isolated[i]!=0x384044 {count=count+1}
                 }
             }
             assert count>0
+            if ven {
+                let painted=false
+                for y in cy-1..=cy+1 {
+                    for x in cx-1..=cx+1 {
+                        if rendered[y*1280+x]!=0x384044 {painted=true}
+                    }
+                }
+                assert painted && fleet_visible(through,trip.paint,trip.id)
+            }
         }
     }
 }
 
-test "A later arrival misses the Venetian turn and keeps its original through booking" {
-    // This driver formerly arrived with 4349 ms of green. After the
-    // upstream launch, only 3933 ms remain for a 4100 ms minimum.
+test "Former Venetian turns stay in the through queue across cache reuse and rewind" {
+    let path=strip_path()
+    let rows=Vec.filled(14*192,Reservation{})
+    let probe=Vec.filled(0,0u32)
+    let tickets=[191834104i64,191840742]
+    let stamps=[1798358531774i64,1798420811774]
+    let ids=[100568i32,107398]
+    for j in 0u64..tickets.len() {
+        let ticket=tickets[j]
+        // Same batch, reverse seek, past the former fade, next batch, rewind.
+        for dt in [0i64,4400,4050,8000,9375,0] {
+            let now=stamps[j]+dt
+            let warm=TrafficHistory{}
+            let cold=TrafficHistory{}
+            booked_lane(mut probe,now,0,-1,path,1,strip_car_offset(),mut warm,mut rows)
+            auto_lane(mut probe,now,0,-1,path,1,strip_car_offset(),mut cold)
+            assert warm==cold && rows[192].batch==driver_ticket(now,1)
+            let row=rows[192+(ticket%192).to_u64()]
+            assert row.ticket==ticket && row.trip.id==ids[j] && row.trip.home && !row.trip.show
+            assert row.trip.previous>0
+            // A later, independently admitted Wynn turn is still possible.
+            assert (row.plan.branch<0 && row.plan.turn==0) ||
+                (row.plan.branch>171486 && row.plan.turn==11)
+            for k in 192u64..384 {assert rows[k].plan.turn!=12}
+            if dt>=4050 {
+                let motion=replay_queue(row.plan,(now-row.trip.start).to_i32())
+                if dt<=4400 {assert motion.0==171486+dt.to_i32()}
+                // Later progress can be limited by the next downstream queue.
+                if dt>=8000 {assert motion.0>171486+4400}
+            }
+        }
+    }
+}
+
+test "Both sides of the former Venetian cutoff keep the original through booking" {
+    // These samples bracket the old 4100 ms cutoff at 4349 and 3933 ms.
     let road=strip_path()
     let rows=Vec.filled(14*192,Reservation{})
     let log=TrafficHistory{}
@@ -83,7 +144,7 @@ test "A later arrival misses the Venetian turn and keeps its original through bo
         let row=rows[192+(ticket%192).to_u64()]
         assert row.ticket==ticket && row.trip.id==100628 && row.trip.start==1798429088934
         assert row.plan.branch<0 && row.plan.turn==0
-        assert drive_delay(row.trip,1,12,at-416)==0 && drive_delay(row.trip,1,12,at)== -1
+        assert drive_delay(row.trip,1,12,at-416)== -1 && drive_delay(row.trip,1,12,at)== -1
         let motion=replay_queue(row.plan,(at-row.trip.start).to_i32())
         assert motion.0==171486
     }
