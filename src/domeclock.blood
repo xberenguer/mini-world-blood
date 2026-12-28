@@ -1,0 +1,163 @@
+namespace projector
+
+// One permutation per ten minutes. Use absolute time to keep skips,
+// rewinds and repeated Pacific hours unambiguous. Local events pin only
+// their own spot in the permutation. No downloaded show data.
+@derive(Copy,Eq)
+struct DomeCut {kind:i32=0,start:i64=0,span:i64=0}
+
+fn dome_swap(mut order:[i32],item:i32,to:u64) {
+    for i in 0u64..order.len() {
+        if order[i]!=item {continue}
+        order[i]=order[to]
+        order[to]=item
+        return
+    }
+}
+
+// Only use the documented seasonal looks in their own local windows.
+// Published examples establish the actions, not an exact running order.
+fn dome_costume(t:VegasTime)->i32 {
+    if t.month==2 && t.day==14 && t.minute==20 {return 30}
+    if t.month==10 && t.day==31 && t.hour>=17 && t.minute==0 {return 40}
+    if (t.month==12 && t.day==31 && t.hour>=21 || t.month==1 && t.day==1 && t.hour<1) && t.minute==0 {return 41}
+    if (t.weekday==5 || t.weekday==6) && t.hour>=19 && t.minute==20 {return 39}
+    let rise=t.hour*60+t.minute-t.dawn
+    if rise> -10 && rise<=0 {return 27}
+    if rise>0 && rise<=40 && t.minute%20==0 {return 36}
+    if rise>0 && t.hour<10 && t.minute==0 {return 37}
+    if t.month>=6 && t.month<=9 && t.hour>=11 && t.hour<18 && t.minute%20==0 {
+        if t.minute==0 {return 32}
+        if t.minute==20 {return 38}
+        return 43
+    }
+    if t.month==12 && t.minute==40 {return 33}
+    -1
+}
+
+// Use the same time-addressable motions when jumping backwards. Gaze
+// paths are authored gestures, as on a prerecorded exterior screen.
+fn dome_guest(t:VegasTime,bank:i64,second:bool)->i32 {
+    let special=dome_costume(t)
+    if second && special>=0 {return special}
+    let day=t.hour*60+t.minute>=t.dawn && t.hour*60+t.minute<t.sunset
+    let set=if day {[26i32,28,31,29,42,35]} else {[26i32,34,28,35,29,42]}
+    let nth=((bank%3+3)%3).to_i32()*2+(if second {1i32} else {0})
+    let shuffle=auto_seed((bank-(bank%3+3)%3)/3,73)
+    set[((nth*(if shuffle%2==0 {1i32} else {5})+shuffle/2)%6).to_u64()]
+}
+
+fn dome_program(id:i32,i:u64,bank:i64,t:VegasTime)->i32 {
+    // Leave the two ends disjoint. Solar inserts use even positions,
+    // except when a dial occupies the hourly opening.
+    if i==0 || i==1 || i==19 {return id}
+    if i==3 || i==13 {return dome_guest(t,bank,i==13)}
+    if i==9 && t.month==10 && t.day>=26 && t.hour>=17 {return 47}
+    if i==9 && t.month==12 && t.minute%20==10 {return 48}
+    if (id==6 || id==10) && i%2==0 {
+        let event=(if id==6 {t.dawn} else {t.sunset})-t.hour*60-t.minute
+        if event>0 && event*2==i.to_i32() {return id}
+    }
+    // Select five of ten source-backed exhibits, alternating between
+    // complementary halves every ten minutes. The order changes each pair.
+    let j=match i {2=>0i32,5=>1,8=>2,11=>3,17=>4,_=>return id}
+    let phase=(bank%2+2)%2
+    let pair=(bank-phase)/2
+    let step=auto_seed(pair,313)%4+1
+    let index=(j*step+auto_seed(pair,315))%5
+    [44i32,45,46,49,50,51,52,53,54,55][(2*index+phase.to_i32()).to_u64()]
+}
+
+fn dome_cut(ms:i64)->DomeCut {
+    let tick=(ms%600000+600000)%600000
+    let start=ms-tick
+    let bank=start/600000
+    let t=vegas_date(start)
+    let order=[1i32,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]
+    let span=[24i64,33,27,36,27,30,39,21,27,36,24,33,27,33,24,36,30,33,30,30]
+    for i in 0u64..19 {
+        let k=i+(auto_seed(bank,31+i.to_i32())%(20-i.to_i32())).to_u64()
+        let q=order[i]
+        order[i]=order[k]
+        order[k]=q
+    }
+    let nye=t.month==12 && t.day==31 && t.hour==23 && t.minute==50
+    let year=t.month==1 && t.day==1 && t.hour==0 && t.minute==0
+    let july=t.month==7 && t.day==4 && ((t.hour==21 && t.minute==30) || (t.hour==23 && t.minute==40))
+    // Different pools at the two ends avoid an accidental double bill
+    // across ten-minute boundaries. End the year with a local countdown.
+    let opening=[2i32,3,5,6,8,10,12,14,18]
+    let closing=[1i32,4,7,9,11,15,16,17]
+    let a=if year || july {13i32} else if t.minute==0 {19}
+        else {opening[auto_seed(bank,185).to_u64()%opening.len()]}
+    let b=if nye {20i32} else {closing[auto_seed(bank,939).to_u64()%closing.len()]}
+    dome_swap(mut order,a,0)
+    dome_swap(mut order,b,19)
+    let minute=t.hour*60+t.minute
+    let dawn=t.dawn-minute
+    let dusk=t.sunset-minute
+    let solar=if dawn>=0 && dawn<10 {6i32} else if dusk>=0 && dusk<10 {10} else {-1}
+    if solar>=0 {
+        let event=if solar==6 {dawn} else {dusk}
+        // If the opener already drew the Sun, move another legal
+        // opening into its place before pinning the scheduled cut.
+        if event>0 && a==solar {dome_swap(mut order,2,0)}
+        // An hourly clock keeps its slot. Other ten-minute boundaries
+        // can start on the Sun itself. Paired cuts lead by at most 3 s.
+        let slot=if event==0 && t.minute==0 {1i32} else {event*2}
+        dome_swap(mut order,solar,slot.to_u64())
+    }
+    let pos=0i64
+    for i in 0u64..20 {
+        let length=span[i]*1000
+        if tick<pos+length {
+            let id=order[i]
+            // Keep the calendar clock at the top of the hour. Save
+            // fireworks for the two dated celebrations. Rotate a pair
+            // of regular materials into each vacant position.
+            if id==13 && !(year || july) {id=22+auto_seed(bank,219)%2}
+            if id==19 && !(i==0 && t.minute==0) {id=24+auto_seed(bank,461)%2}
+            if id==20 && t.month==12 {id=if nye {21} else {0}}
+            return DomeCut{kind:dome_program(id,i,bank,t),start:start+pos,span:length}
+        }
+        pos+=length
+    }
+    DomeCut{}
+}
+
+test "An entire Sphere block is diverse and time-addressable over both Pacific clock changes" {
+    for day in [1772964000000i64,1793523600000,1796112000000,1798790400000] {
+        let previous= -1i32
+        for group in -3i64..20 {
+            let start=day+group*600000
+            let seen=[false;56]
+            let now=start
+            for i in 0u64..20 {
+                let entry=dome_cut(now)
+                assert entry.start==now && entry.span>=21000 && entry.span<=39000
+                assert dome_cut(now+entry.span-1)==entry && entry.kind!=previous
+                let k=entry.kind.to_u64()
+                assert !seen[k]
+                seen[k]=true
+                previous=entry.kind
+                now+=entry.span
+            }
+            assert now==start+600000
+        }
+    }
+}
+
+test "Sphere follows local seasonal and anniversary cues without splitting a reel" {
+    let midnight=1798790400000i64
+    let date=vegas_date(midnight)
+    assert date.month==1 && date.day==1 && date.hour==0
+    assert dome_cut(midnight-30001).kind!=21 && dome_cut(midnight-30000).kind==21
+    assert dome_cut(midnight-1).kind==21 && dome_cut(midnight).kind==13
+    assert dome_cut(midnight+3600000).kind==19
+    for i in 0i64..1200 {
+        let at=1796112000000i64+i*30000-18000000
+        let entry=dome_cut(at)
+        let day=vegas_date(entry.start)
+        assert (day.month==12 && entry.kind!=20) || (day.month!=12 && entry.kind!=0)
+    }
+}

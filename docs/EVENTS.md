@@ -45,7 +45,7 @@ The [release notes below](#version-differences) explain which activities need a 
 
 ## Sphere, including the small lot south of the screen
 
-At Home, look below the Sphere for the south aisle and the paths to the plaza. **Entries 16–21 follow the parking calendar.** The glass stays unlit without a verified local `xoled.bin` recording (123). Opening a replay never loads a recording. The [older preview](#version-differences) used these six numbers for screen scenes.
+At Home, look below the Sphere for the south aisle and the paths to the plaza. **Entries 16–21 follow the parking calendar.** The screen plays [56 simulated designs](SPHERE-SHOWS.md) unless you load a verified local recording (123). Opening a replay never loads a recording. The [older preview](#version-differences) used these six numbers for screen scenes.
 
 | No. | Where to look | What to watch for and when | Source |
 | --- | --- | --- | --- |
@@ -206,7 +206,7 @@ At Home, look below the Sphere for the south aisle and the paths to the plaza. *
 | 120 | [Cyan aircraft](VGTAPRON.md) | **Live desktop only.** Look for cyan markings on reported aircraft. The current build accepts North Las Vegas ground reports on selected runway, taxiway and apron sections. Two fresh, compatible observations are required. A gap in the mapped pavement hides the aircraft. Waiting or stale feeds keep simulated runway movements off. | [Report checks](../src/flights.blood), [pavement](../src/vgtapron.blood) |
 | 121 | [Changing bus predictions](TERMINAL.md) | With current desktop transit updates, eligible Deuce and Terminal 1 calls can shift from the schedule. Dwell, curb queues and passengers follow the modeled stop. Routes 117, 201, 202 and 207 follow local schedules in builds that include them. | [`deuce_predictions`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/rtfeed.blood#L246), [`terminal_observed`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/terminalpaint.blood#L94) |
 | 122 | [Resorts World walls](rwglass.md) | Choose a matching local clip for either wall to see its own moving display. A wall without a valid pack keeps its reflective glass. The two inputs are independent. | [`rwglass`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/rwglass.blood#L131), [`rwglass_video`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/rwglass.blood#L28) |
-| 123 | [Sphere recording](SPHERE.md#local-motion-pack) | On desktop or under **?** in the browser, a verified local `xoled.bin` lights the glass and colors the two reflections. With no valid pack the screen remains unlit. The public release supplies no video. | [Screen and reflections](../src/localled.blood), [local files](BROWSER.md#what-runs-locally) |
+| 123 | [Sphere recording](SPHERE.md#local-motion-pack) | On desktop or under **?** in the browser, a verified local `xoled.bin` lights the glass and colors the two reflections. The [simulated show](SPHERE-SHOWS.md) plays by default. The public release supplies no video. | [Screen and reflections](../src/localled.blood), [local files](BROWSER.md#what-runs-locally) |
 
 ## More places to visit
 
@@ -265,7 +265,7 @@ The browser loads the last published release. An older build can open the right 
 
 The [Spring Valley dog run](DOGRUN.md) uses the western survey. The [Boneyard](BONEYARD.md) and [Mantis](MANTIS.md) need the matching northern survey. [Pearson Park](PEARSONTREES.md), [Spanish Trail](GROWING.md) and the [playing fields](GROWINGPITCHES.md) also use registered sunlight data. [Illustrated gardens](GARDENS.md) check the original artwork against the southern survey independently. Live aircraft and bus reports stay on desktop.
 
-**Earlier Sphere preview.** The [original guide](https://github.com/xberenguer/mini-world-blood/blob/43c53ae94145a7c25392da9804fbfbbf2d8c051f/docs/EVENTS.md#sphere-including-the-small-lot-south-of-the-screen) described six simulated screen programs in the earlier illustrated preview. They were changing surfaces (16), animated faces (17), seasonal faces (18), lanterns and winter scenes (19), clock and sun scenes (20), and the countdown and screen fireworks (21). The current browser and desktop leave the Sphere unlit without a verified recording. The dated parking scenes above and the separate rooftop fireworks still follow their calendars.
+**Earlier Sphere preview.** The [original guide](https://github.com/xberenguer/mini-world-blood/blob/43c53ae94145a7c25392da9804fbfbbf2d8c051f/docs/EVENTS.md#sphere-including-the-small-lot-south-of-the-screen) described six simulated screen programs in the earlier illustrated preview. They were changing surfaces (16), animated faces (17), seasonal faces (18), lanterns and winter scenes (19), clock and sun scenes (20), and the countdown and screen fireworks (21). The [current replay list](SPHERE-SHOWS.md) lets you pick each design by name. The dated parking scenes above and the separate rooftop fireworks still follow their calendars.
 
 ## Replay an exact moment
 

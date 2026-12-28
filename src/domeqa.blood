@@ -1,0 +1,191 @@
+namespace projector
+
+test "Sphere sunrise and sunset keep their local cue even when the random opener is the same material" {
+    // UTC 20:00 is after both clock changes and before sunset in Vegas.
+    // Includes Jan 20 06:49 and Mar 15 18:48, formerly 9 and 8 minutes early.
+    for day in 0i64..365 {
+        let stamp=1767297600000i64+day*86400000
+        let t=vegas_date(stamp)
+        for k in [6i32,10] {
+            let minute=if k==6 {t.dawn} else {t.sunset}
+            let cue=stamp+(minute-t.hour*60-t.minute).to_i64()*60000
+            let start=cue-cue%600000
+            let first=dome_cut(start)
+            assert first.kind!=dome_cut(start-1).kind
+            let at=cue
+            if minute%60==0 {
+                assert first.kind==19
+                at+=first.span
+            }
+            let cut=dome_cut(at)
+            assert cut.kind==k && cut.start<=at && at-cut.start<=3000
+            if minute%10==0 {assert cut.start==at}
+            else {assert first.kind!=k}
+        }
+    }
+}
+
+test "The hourly dial and the two celebration partners do not leak into ordinary reels" {
+    let saw=[false;56]
+    let start=1798790400000i64
+    for h in 1i64..25 {
+        let now=start+h*3600000
+        for i in 0i32..120 {
+            let cut=dome_cut(now)
+            saw[cut.kind.to_u64()]=true
+            assert (cut.kind==19)==(i==0)
+            assert cut.kind!=13 && cut.kind!=21
+            now+=cut.span
+        }
+        assert now==start+(h+1)*3600000
+    }
+    for k in 22u64..26 {assert saw[k]}
+}
+test "New Year numerals remain visible on the whole second as well as the half second" {
+    for n in 1i32..31 {
+        for half in [0.0f64,0.5] {
+            let count=0i32
+            let p=dome_pose(21,30.0-n.to_f64()+half)
+            for i in -21i32..=21 {for j in -17i32..=13 {
+                let x=i.to_f64()/31.0
+                let y=j.to_f64()/31.0
+                let z=std.f64.sqrt(1.0-x*x-y*y)
+                let c=sky_count(p,x,y,z)
+                if (c&255)>145 && ((c>>8)&255)>180 && (c>>16)>190 {count+=1}
+            }}
+            assert count>32
+        }
+    }
+}
+test "The dial hands read Pacific noon and quarter past three on the correct axes" {
+    let clock=dome_pose(19,8.0)
+    let noon=dial_time(clock,0,VegasTime{hour:12,minute:0,second:0})
+    assert std.f64.abs(noon.drift)<0.00001 && noon.gaze>0.999
+    let p=dial_time(clock,0,VegasTime{hour:15,minute:15,second:0})
+    assert p.tilt>0.99 && p.drift>0.99 && p.gaze<0.0
+    assert brass_hand(0.30,0.0,p.tilt,p.pupil,0.615,0.043)>200
+    assert brass_hand(-0.30,0.0,p.tilt,p.pupil,0.615,0.043)==0
+}
+
+test "Facet reflections cross the longitude seam without a bright single-sample jump" {
+    for i in 0i32..1000 {
+        let t=i.to_f64()*0.031
+        let a=dome_pose(23,t)
+        let b=dome_pose(23,t+0.001)
+        for j in -8i32..9 {
+            let u=j.to_f64()/10.0
+            let v=0.24*a.light
+            let z=std.f64.sqrt(1.0-u*u-v*v)
+            let x=dome_face(a,u,v,z)
+            let y=dome_face(b,u,v,z)
+            for s in [0u32,8,16] {
+                let diff=((x>>s)&255).to_i32()-((y>>s)&255).to_i32()
+                assert std.i32.abs(diff)<=5
+            }
+        }
+    }
+}
+
+// Check the running order across ordinary and seasonal days, including
+// all guest slots that can displace a normal animation.
+test "Sphere schedule covers every new action without reusing a scene in the block" {
+    let saw=[false;56]
+    // Jan 1, Feb 14, July 4, Oct 31, Dec 27, New Year’s Eve and Jan 1.
+    for start in [1767254400000i64,1771056000000,1783152000000,1793430000000,1798358400000,
+            1798704000000,1798790400000] {
+        let stamp=start-start%600000
+        for group in 0i32..144 {
+            let here=[false;56]
+            let masks=0i32
+            let designs=0i32
+            for i in 0i32..20 {
+                let cut=dome_cut(stamp)
+                let k=cut.kind.to_u64()
+                assert k<56 && !here[k]
+                here[k]=true
+                saw[k]=true
+                if k>=26 && k<44 {masks+=1}
+                if k>=44 {designs+=1}
+                stamp+=cut.span
+            }
+            assert masks==2 && designs>=4
+        }
+    }
+    for i in 0u64..56 {assert saw[i]}
+}
+
+test "Sphere keeps each seasonal performance in its local window" {
+    assert dome_costume(VegasTime{month:4,hour:7,dawn:371})==37
+    assert dome_costume(VegasTime{month:7,hour:13,minute:20})==38
+    assert dome_costume(VegasTime{month:7,hour:13,minute:40})==43
+    assert dome_costume(VegasTime{weekday:6,hour:22,minute:20})==39
+    assert dome_costume(VegasTime{month:11,weekday:0,hour:22,minute:20})!=39
+    assert dome_costume(VegasTime{month:10,day:31,hour:21})==40
+    assert dome_costume(VegasTime{month:12,hour:19,minute:40})==33
+    assert dome_costume(VegasTime{month:2,day:14,hour:13,minute:20})==30
+    assert dome_costume(VegasTime{month:2,day:15,hour:13,minute:20})!=30
+    assert dome_costume(VegasTime{month:1,day:3,hour:6,minute:50,dawn:412})==27
+}
+
+test "Sphere moving designs survive the final grid and retain different silhouettes" {
+    let prints=[0u64;56]
+    for kind in 26i32..56 {
+        let a=dome_pose(kind,3.29)
+        let b=dome_pose(kind,6.03)
+        let mark=0u64
+        let moving=0i32
+        for j in -8i32..8 {for i in -12i32..13 {
+            let u=i.to_f64()*0.081
+            let v=j.to_f64()*0.11
+            if u*u+v*v>=0.93 {continue}
+            let z=std.f64.sqrt(1.0-u*u-v*v)
+            let x=dome_face(a,u,v,z)
+            let y=dome_face(b,u,v,z)
+            if std.i32.abs(luma(x)-luma(y))>7 {moving+=1}
+            mark=(mark<<7)^(mark>>57)^x.to_u64()
+        }}
+        assert moving>=9
+        for i in 26i32..kind {assert mark!=prints[i.to_u64()]}
+        prints[kind.to_u64()]=mark
+    }
+}
+
+// Same display order as docs/SPHERE-SHOWS.md. Checking the actual
+// no-media renderer catches a disabled fallback even with a valid clock.
+test "All 56 Sphere replays select their design and move without a local pack" {
+    let times=[
+        1798432081000i64,1798431904000,1798430428000,1798430620000,
+        1798430821000,1798430524000,1798430704000,1798430974000,
+        1798430668000,1798430761000,1798430845000,1798430581000,
+        1798431124000,1783225804000,1798431220000,1798431628000,
+        1798431304000,1798430944000,1798430881000,1798430404000,
+        1783217281000,1798790391000,1798431421000,1798437421000,
+        1798432045000,1798431544000,1798431988000,1798469788000,
+        1798431388000,1798430788000,1771086388000,1798470688000,
+        1783274788000,1798433188000,1798431688000,1798431088000,
+        1798470388000,1798473988000,1783275988000,1798341988000,
+        1793491588000,1798779988000,1798430488000,1783277188000,
+        1798430911000,1798431511000,1798430641000,1793491468000,
+        1798431268000,1798431241000,1798430461000,1798431061000,
+        1798430728000,1798431328000,1798430551000,1798431151000,
+    ]
+    let day=Vec.filled(1280*832,0x223344u32)
+    let first=day.clone()
+    let later=day.clone()
+    for k in 0u64..56 {
+        let a=times[k]
+        let b=a+4400
+        assert dome_cut(a).kind==k.to_i32() && dome_cut(b).kind==k.to_i32()
+        led_screen(mut first,day,a,vegas_date(a),.None)
+        led_screen(mut later,day,b,vegas_date(b),.None)
+        // Stay inside the screen so moving reflections cannot pass.
+        let changed=0i32
+        for y in 155i32..189 {for x in 870i32..911 {
+            let i=(1280*y+x).to_u64()
+            if first[i]!=later[i] {changed+=1}
+            first[i]=day[i]
+            later[i]=day[i]
+        }}
+        assert changed>0
+    }
+}
