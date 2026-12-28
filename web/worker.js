@@ -10,6 +10,24 @@ let wasm, stack, screen, running = false, hidden = false, timer, failed = false;
 let level = 0, requested = 1, incoming = 0, loading = false;
 let artwork, artworkChanged = false;
 const maps = new Map(), events = [];
+let streamWest = false, transferring = false;
+
+// The worker invokes the suspended Blood loop synchronously. Keep only
+// this chunk until it has been copied. A missing chunk discards a short
+// or failed transfer. Normal input and presentation resume on the timer.
+function transferWest(chunk) {
+  if (chunk) maps.set(9, chunk);
+  transferring = true;
+  try {
+    wasm.asyncify_start_rewind(stack);
+    suspend();
+  } catch (error) {
+    stop(error);
+  } finally {
+    transferring = false;
+    maps.delete(9);
+  }
+}
 
 async function readLayer(index, signal) {
   const [name, size, part] = layers[index];
@@ -24,19 +42,25 @@ async function readLayer(index, signal) {
   // The sunlight file has a variable-length table of ground corrections.
   // Grow only as needed and enforce the Blood decoder's upper bound.
   const variable = part === 4;
-  let bytes = new Uint8Array(variable ? 22 * 1024 * 1024 : size);
+  const partial = part === 9 && streamWest;
+  let bytes = partial ? null : new Uint8Array(variable ? 22 * 1024 * 1024 : size);
   let used = 0, last = -1;
   try {
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
       if (used + value.length > size) throw new Error('Unexpected map size.');
-      if (used + value.length > bytes.length) {
-        const next = new Uint8Array(Math.min(size, Math.max(used + value.length, bytes.length * 2)));
-        next.set(bytes);
-        bytes = next;
+      if (partial) {
+        if (value.length) transferWest(value);
+        if (failed) return;
+      } else {
+        if (used + value.length > bytes.length) {
+          const next = new Uint8Array(Math.min(size, Math.max(used + value.length, bytes.length * 2)));
+          next.set(bytes);
+          bytes = next;
+        }
+        bytes.set(value, used);
       }
-      bytes.set(value, used);
       used += value.length;
       const progress = Math.floor(100 * used / size);
       if (!variable && progress !== last) postMessage({ type: 'progress', index, progress });
@@ -46,7 +70,7 @@ async function readLayer(index, signal) {
     if (used !== size) await reader.cancel().catch(() => {});
   }
   if (variable ? used < 14008356 : used !== size) throw new Error('Incomplete map.');
-  maps.set(part, bytes.subarray(0, used));
+  if (!partial) maps.set(part, bytes.subarray(0, used));
 }
 
 async function extend() {
@@ -55,8 +79,10 @@ async function extend() {
   const index = level + 1;
   try {
     await readLayer(index);
-    incoming = index;
+    if (!failed) incoming = index;
   } catch {
+    if (index === 4 && streamWest) transferWest(null);
+    if (failed) return;
     requested = level;
     postMessage({ type: 'unavailable', index });
   } finally {
@@ -67,6 +93,10 @@ async function extend() {
 const env = {
   vegas_web_data(part, pointer, length) {
     const bytes = maps.get(part);
+    if (part === 9 && length === 0) {
+      streamWest = true;
+      return bytes?.length ?? (transferring ? -1 : 0);
+    }
     if ((part === 4 || part === 2) && length === 0) return bytes?.length ?? 0;
     // North can be read sequentially or in one call by an older build.
     if (!bytes || length > bytes.length || (part !== 2 && length !== bytes.length)) return 0;
@@ -87,6 +117,7 @@ const env = {
       return 0;
     }
     wasm.asyncify_stop_rewind();
+    if (transferring) return 2;
     const words = new Int32Array(wasm.memory.buffer, pointer, length);
     const now = Date.now();
     words.fill(0);

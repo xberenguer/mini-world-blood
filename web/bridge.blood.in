@@ -93,6 +93,8 @@ fn web_extend(mut map:South,part:i32)->bool needs {Browser} {
             }
         } else {map.valley=valley_from_cache(move bytes,empty[..0])}
         if map.valley is .Some(v) {map.joined=valley_join(v.bytes,map.route,map.survey_time)}
+        // Announce chunk support before the worker starts any west fetch.
+        if west_sources(map) {let _=Browser.data(9,mut empty[..0])}
         return valley_ready(map)
     }
     if part==4 && west_sources(map) {
@@ -101,6 +103,24 @@ fn web_extend(mut map:South,part:i32)->bool needs {Browser} {
         return west_attach(mut map,move raw)
     }
     false
+}
+
+// A new worker supplies the number of available bytes and reports a
+// canceled download with a negative count. Older workers always return
+// zero here and send the whole map via web_extend. No pointer survives a
+// browser call and no partial map can be seen by the renderer.
+fn web_west_input(mut raw:Vec<u8>) needs {Browser} {
+    let none=[0u8]
+    let count=Browser.data(9,mut none[..0])
+    if count==0 {return}
+    let start=raw.len()
+    if count<0 || count.to_u64()>WEST_FILE-start {
+        raw=Vec.filled(0,0u8)
+        return
+    }
+    if start==0 {raw=Vec.with_capacity<u8>(WEST_FILE)}
+    raw.resize_u8(start+count.to_u64(),0)
+    if Browser.data(9,mut raw[start..])!=1 {raw=Vec.filled(0,0u8)}
 }
 
 // Native plate decoders supply opaque BGRA8 bytes. Keep the upper byte
@@ -231,15 +251,30 @@ pub fn browser()->i32 needs {Browser} {
     let nav=MacNavigation{}
     let input=mac_input()
     let offset=0i64
+    let west=Vec.filled(0,0u8)
     let layer=1i32
     let leds=0i32
     let walls=0i32
     let art=web_ground(mut day,mut night,mut md,mut mn,city.cache.south)
     city.cache.south.solar.survey_center=art!=1
-    while Browser.next(mut events)>0 {
+    while true {
+        let action=Browser.next(mut events)
+        if action<=0 {break}
+        // A transfer resumes the suspended city without advancing the
+        // clock, consuming queued input or rendering an extra frame.
+        if action==2 {
+            if layer==3 {web_west_input(mut west)}
+            continue
+        }
         let real=events[0].to_i64()*86400000+events[1].to_i64()
         let ms=events[2].to_i64()
-        let extra=events[4]==layer+1 && web_extend(mut city.cache.south,layer+1)
+        let extra=false
+        if events[4]==layer+1 {
+            if layer==3 && west.len()!=0 {
+                extra=west_attach(mut city.cache.south,move west)
+                west=Vec.filled(0,0u8)
+            } else {extra=web_extend(mut city.cache.south,layer+1)}
+        }
         if extra {
             layer+=1
             city.pan.north=layer>=2
