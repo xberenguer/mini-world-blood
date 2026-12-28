@@ -1,0 +1,102 @@
+namespace projector
+
+@derive(Copy)
+struct SymphonyRide {
+    at:SymphonyPoint=SymphonyPoint{},alpha:i32=0,brake:i32=0
+}
+
+fn symphony_tick(phase:i64,cycle:i32)->i32 {
+    ((phase%cycle.to_i64()).to_i32()+cycle)%cycle
+}
+
+// Slow to the northeast curb, wait twelve seconds, then clear it.
+// The other sampled movement starts on the eastbound frontage and
+// returns to the garage. Ages are relative to each curb stop.
+fn symphony_cart(path:SymphonyPath,age:i32,back:bool)->SymphonyRide {
+    if back {
+        if age< -4500 || age>path.time+15500 {return SymphonyRide{}}
+        let elapsed=std.num.max(0,age-12000)
+        let advance=if elapsed<7000 {elapsed*elapsed/14000} else {elapsed-3500}
+        let alpha=std.num.min(lamp_fade(age+4500,4300),lamp_fade(path.time-advance,3500))
+        return SymphonyRide{at:symphony_position(path,advance),alpha:alpha,brake:lamp_fade(13900-age,2000)}
+    }
+    if age< -path.time-3500 || age>22500 {return SymphonyRide{}}
+    let left=std.num.max(0,-age)
+    let d=if left<7000 {left*left/14000} else {left-3500}
+    let q=symphony_position(path,path.time-d)
+    if age>12000 {
+        let t=(age-12000).to_f64()/1000.0
+        let s=if t<5.0 {0.27*t*t} else {2.7*(t-2.5)}
+        q.u+=s*q.du
+        q.v+=s*q.dv
+    }
+    let alpha=std.num.min(lamp_fade(path.time-d,3200),lamp_fade(22500-age,3500))
+    let brake=std.num.min(lamp_fade(age+7000,2500),lamp_fade(13900-age,2000))
+    SymphonyRide{at:q,alpha:alpha,brake:brake}
+}
+
+// Westbound on one-way 130776851 north of the park. Stay between the two
+// marked crossings, beside the operator's published ride-share area.
+fn symphony_car(age:i32)->SymphonyRide {
+    if age< -9000 || age>29000 {return SymphonyRide{}}
+    let v=std.num.max(-age,age-17500)
+    let t=std.num.max(0,v).to_f64()/1000.0
+    let d=if t<5.0 {0.38*t*t} else {3.8*(t-2.5)}
+    let side=lamp_fade(v,7600).to_f64()/256.0
+    let q=SymphonyPoint{u: -5.0+(if age<0 {d} else {-d}),v:133.5+1.6*side,du: -1.0,dv:0.0}
+    let alpha=std.num.min(lamp_fade(age+9000,2700),lamp_fade(29000-age,3100))
+    let brake=std.num.min(lamp_fade(age+5200,2600),lamp_fade(19100-age,1600))
+    SymphonyRide{at:q,alpha:alpha,brake:brake}
+}
+
+priv fn symphony_vehicle(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SymphonySite,
+        p:Pan,ride:SymphonyRide,cart:bool,power:i32) {
+    let a=power*ride.alpha/256
+    if a==0 {return}
+    let body=if cart {0xfbe3bfu32} else {0x8994a3}
+    let light=twilight(0xff4b22,0x79272c,ride.brake.to_u32())
+    let length=if cart {1.6f64} else {2.2}
+    let h=if cart {2.0f64} else {1.5}
+    let q=ride.at
+    for i in -1i32..2 {
+        let d=i.to_f64()
+        symphony_tap(mut pix,mut keys,mut tiles,site,p,symphony_offset(q,d,0.0,0.0),0x1a1426,a)
+        symphony_tap(mut pix,mut keys,mut tiles,site,p,symphony_offset(q,d,0.5,0.7),0x382f35,a)
+        symphony_tap(mut pix,mut keys,mut tiles,site,p,symphony_offset(q,d,0.0,h),body,a)
+    }
+    symphony_tap(mut pix,mut keys,mut tiles,site,p,symphony_offset(q,-length,0.0,0.6),light,a)
+    symphony_tap(mut pix,mut keys,mut tiles,site,p,symphony_offset(q,length,0.0,0.6),0xffe9aa,a)
+}
+
+// A party starts walking only after its own vehicle stops. For a
+// pickup, the same timed connection runs from the theatre to the curb.
+fn symphony_transfers(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SymphonySite,
+        p:Pan,g:SymphonyGate,phase:i64,blend:i32) {
+    if blend==0 {return}
+    let back=g.departure>g.arrival
+    if g.cart>0 {
+        let path=site.carts[if back {1u64} else {0}]
+        let age=symphony_tick(phase,132000)-59000
+        let ride=symphony_cart(path,age,back)
+        let strength=blend*lamp_fade(g.cart,110)/256
+        symphony_vehicle(mut pix,mut keys,mut tiles,site,p,ride,true,strength)
+        let curb=site.paths.links[if back {1u64} else {0}]
+        let t=if back {7100-age} else {age-2700}
+        let a=lamp_fade(std.num.min(t,curb.time-t),1650)*strength/256
+        if a>0 {
+            let pt=symphony_position(curb,t)
+            symphony_guest(mut pix,mut keys,mut tiles,site,p,pt,6,true,a)
+        }
+    }
+    if g.curb==0 {return}
+    let age=symphony_tick(phase,108000)-9000
+    let strength=blend*lamp_fade(g.curb,148)/256
+    symphony_vehicle(mut pix,mut keys,mut tiles,site,p,symphony_car(age),false,strength)
+    let path=site.paths.ride
+    let t=if back {(7200-age+108000)%108000} else {(age-2250+108000)%108000}
+    let a=lamp_fade(std.num.min(t,path.time-t),1800)*strength/256
+    if a>0 {
+        let q=symphony_position(path,t)
+        symphony_guest(mut pix,mut keys,mut tiles,site,p,q,5,true,a)
+    }
+}
