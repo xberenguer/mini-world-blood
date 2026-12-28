@@ -219,8 +219,11 @@ fn solar_update(mut grid:SolarGrid,p:Pan,t:VegasTime,sky:Conditions,now:i64)->bo
     // Divide from a nonnegative origin so odd western offsets floor.
     let x=std.num.max(left,(p.x-2*WEST_LEFT)/4-WEST_SUN_W)
     let y=(p.y-PAN_NORTH)/4
+    // survey_crop repeats its final column and row at the valley limits.
+    // Keep the full lookahead at every interior origin, including half steps.
     if grid.epoch==epoch && x>=grid.x && y>=grid.y &&
-            x+641<=grid.x+SUN_W && y+417<=grid.y+SUN_H {return changed}
+            std.num.min(x+641,SOLAR_W)<=grid.x+SUN_W &&
+            std.num.min(y+417,SOLAR_H)<=grid.y+SUN_H {return changed}
     grid.x=std.num.clamp(x-64,left,SOLAR_W-SUN_W)
     grid.y=std.num.clamp(y-64,0,SOLAR_H-SUN_H)
     let sun=solar_shift(vegas_date(epoch*10000+5000),1.0)
@@ -293,4 +296,39 @@ priv fn solar_samples(mut dst:[u32],x:i32,y:i32,grid:SolarGrid,shade:[u8],tiles:
         }
         if power>0 {dst[i]=solar_tone(dst[i],power)}
     }
+}
+
+test "A pinned valley camera keeps its cached horizon at the east and south limits" {
+    let noon=1782068400000i64
+    let grid=SolarGrid{strength:100,epoch:noon/10000,data:.Some(Vec.filled(SOLAR_BASE,0u8))}
+    for p in [valley_pan(PAN_FAR_EAST,PAN_NORTH),valley_pan(PAN_WEST,PAN_FAR_SOUTH),
+              valley_pan(PAN_FAR_EAST,PAN_FAR_SOUTH)] {
+        grid.x=if p.x==PAN_FAR_EAST {SOLAR_W-SUN_W} else {0}
+        grid.y=if p.y==PAN_FAR_SOUTH {SOLAR_H-SUN_H} else {0}
+        // A same-epoch rebuild also returns false. This marker cannot
+        // survive a re-sweep of the empty synthetic height field.
+        let field=Vec.filled(2*SUN_TILES,0u8)
+        field[SUN_TILES]=7
+        grid.shade=.Some(field)
+        assert !solar_update(mut grid,p,vegas_date(noon),Conditions{},noon)
+        let .Some(cached)=grid.shade else {assert false;return}
+        assert cached.len()==2*SUN_TILES && cached[SUN_TILES]==7
+    }
+}
+
+test "Short tips retire near the horizon and preserve the sign of the short Y axis" {
+    let dawn=1797866020000i64
+    let low=solar_tips(solar_shift(vegas_date(dawn+5000),1.0))
+    for v in low {assert v==0}
+    let noon=solar_tips(solar_shift(vegas_date(1782068405000i64),1.0))
+    assert noon[4]==0x9e
+    let last=solar_tips(MapPin{x:126.0*1.1/256.0})
+    let off=solar_tips(MapPin{x:127.0*1.1/256.0})
+    assert last[2]==1 && off[2]==0
+    // A negative Y cast from just below the crop reaches its last odd row.
+    let field=Vec.filled(2*SUN_TILES,0u8)
+    solar_tip_write(mut field,0,SUN_H,noon[4])
+    let i=((SUN_H-1)*SUN_W).to_u64()
+    assert field[SUN_TILES+i]==0x90
+    assert solar_weight(field,i,0,0)==0 && solar_weight(field,i,0,1)==8
 }
