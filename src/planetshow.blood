@@ -1,0 +1,317 @@
+namespace projector
+
+// Two original programmes for the same glass. The camera faces a unit
+// sphere with x right, y down, z toward the eye. Camera light stays put
+// as the ground turns. Prepare once per player, never once per exposure.
+@derive(Copy)
+struct PlanetRay {
+    sea:u32=0,fields:u32=0,island:u32=0
+    lon:u16=0,row:u16=0,width:u16=0,blend:u16=0
+    sun:u16=0
+}
+
+// A front-hemisphere longitude interval on one Ohio subrow.
+// x and z are measured in LED samples. Radius is local to this parallel.
+@derive(Copy)
+struct PlanetArc {
+    row:u64,r:f64,x0:f64,z0:f64,x1:f64,z1:f64
+}
+
+struct PlanetShow {
+    rays:Vec<PlanetRay>,levels:Vec<u8>,vapour:Vec<u8>,arcs:Vec<PlanetArc>
+}
+
+priv fn planet_gain(x:f64)->u32 {
+    (std.f64.max(0.0,std.f64.min(1.0,x))*256.0+0.5).to_u32()
+}
+
+// Preserve all 17 source fractions. Longitude box levels from 256 to
+// one sample wide keep thin polar features from flashing as they turn.
+priv fn planet_levels()->Option<Vec<u8>> {
+    let data=Vec.filled(65408,0u8)
+    if !world_mask_prepare(mut data[..32768]) {return .None}
+    for i in 0u64..32768 {
+        data[i]=((data[i].to_u32()*255+8)/16).to_u8()
+    }
+    let first=0u64
+    let width=256u64
+    while width>1 {
+        let next=first+width*128
+        for j in 0u64..width*64 {
+            let a=first+2*j
+            data[next+j]=((data[a].to_u32()+data[a+1].to_u32()+1)/2).to_u8()
+        }
+        first=next
+        width/=2
+    }
+    .Some(move data)
+}
+
+// A small, periodic layer of stylised high cloud. Curl the bands in
+// latitude and break them into patches. No weather or elevation input.
+priv fn planet_vapour()->Vec<u8> {
+    let wavelet=[0.0f64;256]
+    for i in 0u64..256 {wavelet[i]=std.f64.sin(std.f64.TAU*i.to_f64()/256.0)}
+    let sky=Vec.with_capacity<u8>(8192)
+    for y in 0i32..64 {
+        let fade=dome_mix((31.5-std.f64.abs(y.to_f64()-31.5))/10.0)
+        for x in 0i32..128 {
+            let a=wavelet[((6*x+5*y)%256).to_u64()]
+            let b=wavelet[((10*x-3*y+256)%256).to_u64()]
+            let w=(21.0*a+11.0*b).to_i32()
+            let line=wavelet[((2*x+19*y+w+256)%256).to_u64()]
+            let fine=wavelet[((18*x+37*y+3*w+256)%256).to_u64()]
+            let cloud=dome_mix((line+0.46*a+0.31*fine+0.24*b-0.65)*1.15)
+            sky.push(((cloud*fade*255+32768)>>16).to_u8())
+        }
+    }
+    sky
+}
+
+// Camera normals and atmosphere are independent of longitude. Use
+// the outer screen mask in localled only once, after mixing the colours.
+priv fn planet_ray(x:f64,y:f64,c:f64,s:f64)->PlanetRay {
+    let r=x*x+y*y
+    if r>1.0 || y>0.88-0.27*x*x {return PlanetRay{}}
+    let z=std.f64.sqrt(std.f64.max(0.0,1.0-r))
+    let north=std.f64.max(-1.0,std.f64.min(1.0,s*z-c*y))
+    let front=c*z+s*y
+    let radius=x*x+front*front
+    let u=if radius<0.000000000001 {0.5} else {0.5+std.f64.atan2(x,front)/std.f64.TAU}
+    let v=std.f64.max(0.0,std.f64.min(127.0,63.5-128.0*std.f64.asin(north)/std.f64.PI))
+    // Magnitude of the derivative of longitude in texels per LED.
+    let size=256.0
+    if radius>0.000000000001 && z>0.000001 {
+        let a=front+c*x*x/z
+        let b=x*(s-c*y/z)
+        size=256.0*std.f64.sqrt(a*a+b*b)/(30.9*std.f64.TAU*radius)
+    }
+    let width=256u32
+    while size>=2.0 && width>1 {size*=0.5;width/=2}
+
+    // Sunlit upper left, cobalt twilight, grazing atmospheric scatter.
+    let mu= -0.54*x-0.39*y+0.74585*z
+    let lit=dome_mix(0.5+3.9*mu)
+    let level=planet_gain(0.29*lit.to_f64()/256.0+0.71*std.f64.max(0.0,mu))
+    let edge=1.0-z
+    let air=planet_gain(edge*edge*(0.42+0.58*lit.to_f64()/256.0))
+    let glow=twilight(0xbcfaff,0x246ac7,lit)
+    let shelf=dome_mix(0.93-1.35*std.f64.abs(north+0.06))
+    let sea=twilight(twilight(0x078ac7,0x174ee0,shelf),0x04143f,level)
+    // Broad graphic colour bands. The supplied mask alone defines land.
+    let belt=dome_mix(1.0-4.0*std.f64.abs(std.f64.abs(north)-0.46))
+    let frost=dome_mix((std.f64.abs(north)-0.84)*7.0)
+    let soil=twilight(0xffce78,0x55cf81,belt)
+    let fields=twilight(twilight(0xf1fff9,soil,frost),0x123352,level)
+    let grass=twilight(0xffe988,0x63e79b,dome_mix(0.5-0.65*y-0.44*x))
+    let island=twilight(grass,0x128976,level)
+    PlanetRay{sea:twilight(glow,sea,air),fields:twilight(glow,fields,air),
+        island:twilight(glow,island,air),
+        lon:((u*65536.0+0.5).to_u32()&65535).to_u16(),
+        row:(v*256.0+0.5).to_u32().to_u16(),width:width.to_u16(),
+        blend:if width==1 {0u16} else {planet_gain(size-1.0).to_u16()},
+        sun:((level*(256-air))>>8).to_u16()}
+}
+
+// Eight horizontal sections per LED row. Pair the sorted intersections
+// once, preserving Sandusky Bay. Ohio has its own untilted spin axis.
+priv fn planet_arcs()->Option<Vec<PlanetArc>> {
+    let outline=ohio_outline()
+    let arcs=Vec.with_capacity<PlanetArc>(640)
+    let cut=[0.0f64;47]
+    for row in 0u64..58 {
+        for sub in 0u64..8 {
+            let y=row.to_f64()-29.8+(sub.to_f64()+0.5)/8.0-0.5
+            let n=ohio_crossings(outline,y/30.9,mut cut)
+            if n==0 {continue}
+            if n%2!=0 {return .None}
+            for j in 1u64..n {
+                let a=cut[j]
+                let i=j
+                while i>0 && cut[i-1]>a {cut[i]=cut[i-1];i-=1}
+                cut[i]=a
+            }
+            let rr=30.9*30.9-y*y
+            let r=std.f64.sqrt(rr)
+            for j in 0u64..n/2 {
+                let x0=30.9*cut[2*j]
+                let x1=30.9*cut[2*j+1]
+                if x0<= -r || x1>=r {return .None}
+                arcs.push(PlanetArc{row:row,r:r,x0:x0,z0:std.f64.sqrt(rr-x0*x0),
+                    x1:x1,z1:std.f64.sqrt(rr-x1*x1)})
+            }
+        }
+    }
+    .Some(move arcs)
+}
+
+fn planet_prepare()->Option<PlanetShow> {
+    let .Some(levels)=planet_levels() else {return .None}
+    let .Some(arcs)=planet_arcs() else {return .None}
+    let rays=Vec.with_capacity<PlanetRay>(3712)
+    let pitch=11.0*std.f64.PI/180.0
+    let c=std.f64.cos(pitch)
+    let s=std.f64.sin(pitch)
+    for y in 0i32..58 {
+        for x in 0i32..64 {
+            rays.push(planet_ray((x-32).to_f64()/30.9,(y.to_f64()-29.8)/30.9,c,s))
+        }
+    }
+    .Some(PlanetShow{rays:move rays,levels:move levels,vapour:planet_vapour(),arcs:move arcs})
+}
+
+// 16-bit wrapped longitude and Q8 row. base selects a horizontal
+// level. The final latitude row repeats vertically, never north/south.
+@inline
+priv fn planet_read(map:[u8],base:u32,w:u32,last:u32,u:u32,v:u32)->u32 {
+    let x=(u*w+65536*w-32768)>>8
+    let a=x&255
+    let b=v&255
+    let start=base+(v>>8)*w
+    let i=(start+((x>>8)&(w-1))).to_u64()
+    let j=(start+(((x>>8)+1)&(w-1))).to_u64()
+    let d=if v>=last {0u64} else {w.to_u64()}
+    let p=map[i].to_u32()*(256-a)+map[j].to_u32()*a
+    let q=map[i+d].to_u32()*(256-a)+map[j+d].to_u32()*a
+    (p*(256-b)+q*b+32768)>>16
+}
+
+@inline
+priv fn planet_continent(map:[u8],ray:PlanetRay,shift:u32)->u32 {
+    let u=(ray.lon.to_u32()+shift)&65535
+    let v=ray.row.to_u32()
+    let w=ray.width.to_u32()
+    let f=ray.blend.to_u32()
+    let k=planet_read(map,(512-2*w)*128,w,32512,u,v)
+    if f!=0 {
+        let low=planet_read(map,(512-w)*128,w/2,32512,u,v)
+        k=(k*(256-f)+low*f+128)>>8
+    }
+    k+(k>>7)
+}
+
+// The yaw excursion is bounded at +/-1.74 radians. No arc reaches the
+// back meridian. Clip a hidden endpoint to its own limb, so a completely
+// hidden interval contributes zero and a grazing one stays continuous.
+@inline
+priv fn planet_limb(x:f64,z:f64,r:f64,c:f64,s:f64)->f64 {
+    let u=c*x+s*z
+    if c*z-s*x>0.0 {return u}
+    if u<0.0 {-r} else {r}
+}
+
+// Fractional pixel coverage via signed edge differences. Horizontal
+// integration is exact on each subrow, down to a fraction of one LED.
+@inline
+priv fn planet_edge(mut line:[i32],x:f64,sign:i32) {
+    let u=32.5+x
+    let i=u.to_u64()
+    let part=((u-i.to_f64())*256.0+0.5).to_i32()
+    line[i]+=sign*(256-part)
+    line[i+1]+=sign*part
+}
+
+priv fn planet_section(mut line:[i32],arcs:[PlanetArc],row:u64,start:u64,c:f64,s:f64)->u64 {
+    let at=start
+    while at<arcs.len() && arcs[at].row==row {
+        let a=arcs[at]
+        let left=planet_limb(a.x0,a.z0,a.r,c,s)
+        let right=planet_limb(a.x1,a.z1,a.r,c,s)
+        if left<right {
+            planet_edge(mut line,left,1)
+            planet_edge(mut line,right,-1)
+        }
+        at+=1
+    }
+    at
+}
+
+// A wide, soft reflection around the half-vector on the ocean.
+// The sharper pearl centre moves inside the broader pool of light.
+@inline
+priv fn planet_glitter(dx:f64,dy:f64)->u32 {
+    let q=0.0038*dx*dx+0.0062*dy*dy
+    if q>=1.0 {return 0}
+    let a=(1.0-q)*(1.0-q)
+    let b=a*a*a
+    let core=b*b
+    (47.0*b+161.0*core*core+0.5).to_u32()
+}
+
+// Local ticks and span use the same clock. Earth is a periodic turn.
+// Ohio is a finite pass: enter at the left, ease through the frontal
+// view without stopping, leave on the right. Caller owns the handoffs.
+fn planet_frame(mut pix:[u32],show:PlanetShow,at:i64,span:i64,ohio:bool)->Option<u32> {
+    if pix.len()!=3712 || show.rays.len()!=3712 || show.levels.len()!=65408 ||
+       show.vapour.len()!=8192 || show.arcs.len()==0 || span<=0 || at<0 || at>span {return .None}
+    let phase=if !ohio && at==span {0.0} else {at.to_f64()/span.to_f64()}
+    let u=2.0*phase-1.0
+    let yaw=1.74*u*(0.145+0.855*u*u)
+    let c=std.f64.cos(yaw)
+    let s=std.f64.sin(yaw)
+    let roll=std.f64.TAU*phase
+    let breeze=std.f64.sin(roll)
+    let drift=std.f64.cos(roll)
+    // Central meridian starts at 24 E and moves west as Earth turns.
+    let shift=((65536.0*(1.0+24.0/360.0-phase)+0.5).to_u32()&65535)
+    let wind=if ohio {((1.0-0.5*yaw/std.f64.TAU-0.09*phase)*65536.0).to_u32()&65535}
+        else {((shift+4096+(1800.0+1770.0*breeze).to_u32())&65535)}
+    let spark_x=22.6+2.7*breeze
+    let spark_y=23.4+1.6*drift
+    let red=0u32
+    let green=0u32
+    let blue=0u32
+    let count=0u32
+    let cursor=0u64
+    for j in 0u64..58 {
+        let line=[0i32;65]
+        if ohio {cursor=planet_section(mut line,show.arcs,j,cursor,c,s)}
+        let area=0i32
+        let dy=j.to_f64()-spark_y
+        for i in 0u64..64 {
+            let k=j*64+i
+            let ray=show.rays[k]
+            if ohio {area+=line[i]}
+            if ray.width==0 {pix[k]=0;continue}
+            let land=if ohio {std.num.clamp((area+4)/8,0,256).to_u32()}
+                else {planet_continent(show.levels,ray,shift)}
+            let water=ray.sea
+            if land<256 {
+                let shine=planet_glitter(i.to_f64()-spark_x,dy)
+                if shine>0 {water=twilight(0xfff7ce,water,shine)}
+            }
+            let color=twilight(if ohio {ray.island} else {ray.fields},water,land)
+            // The bright shallows are confined to partial coastline samples.
+            if land>0 && land<256 {
+                let foam=(land*(256-land)*ray.sun.to_u32())>>15
+                color=twilight(0xb6fff5,color,foam)
+            }
+            if ray.sun>0 {
+                let cloud_y=std.num.clamp((ray.row.to_i32()-128)/2,0,16128).to_u32()
+                let cloud_x=(ray.lon.to_u32()+wind)&65535
+                let mist=planet_read(show.vapour,0,128,16128,cloud_x,cloud_y)
+                let thin=if ohio {38u32} else {118u32}
+                let alpha=(mist*ray.sun.to_u32()*thin+32768)>>16
+                if alpha>0 {color=twilight(0xedffff,color,alpha)}
+            }
+            pix[k]=color
+            red+=color>>16
+            green+=(color>>8)&255
+            blue+=color&255
+            count+=1
+        }
+    }
+    if count==0 {return .None}
+    .Some(((red/count)<<16)|((green/count)<<8)|(blue/count))
+}
+
+// Same substrate, seams, reflection hue, glass occlusion and exposure
+// as the other public programs. No overlay after the common ASCII fit.
+fn planet_draw(mut out:[u32],day:[u32],t:VegasTime,show:PlanetShow,
+               at:i64,span:i64,ohio:bool,gain:u32)->bool {
+    if out.len()<1280*832 || day.len()<1280*832 || gain>256 {return false}
+    let pix=[0u32;3712]
+    let .Some(hue)=planet_frame(mut pix,show,at,span,ohio) else {return false}
+    led_glass(mut out,day,t,gain,hue,[],pix)
+    true
+}

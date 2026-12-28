@@ -1,0 +1,95 @@
+namespace projector
+
+test "Planet lens wraps the real coverage data and clamps each pole" {
+    let .Some(levels)=planet_levels() else {assert false;return}
+    assert levels.len()==65408
+    // A partial Lake Erie cell. The byte is round(12 * 255 / 16).
+    assert planet_read(levels,0,256,32512,70*256+128,33*256)==191
+    // Blend between 15/16 and 5/16 across the date line.
+    assert planet_read(levels,0,256,32512,0,17*256)==160
+    assert planet_read(levels,0,256,32512,65535,17*256)==160
+    let w=256u32
+    for pass in 0i32..9 {
+        let base=(512-2*w)*128
+        assert planet_read(levels,base,w,32512,0,0)==0
+        assert planet_read(levels,base,w,32512,65535,32512)==255
+        w/=2
+    }
+    let mid=planet_ray(0.0,0.0,1.0,0.0)
+    assert mid.lon==32768 && mid.row==16256 && mid.width==256
+    assert planet_ray(0.0,0.0,0.0,1.0).width==1
+    assert planet_ray(0.0,0.0,0.0,-1.0).row==32512
+    assert planet_ray(0.0,0.90,1.0,0.0).width==0
+}
+
+test "Ohio shore preserves the bay, the peninsula and the hidden hemisphere" {
+    let xy=ohio_outline()
+    let cut=[0.0f64;47]
+    for y in [-0.56f64,-0.50,-0.482,-0.46] {
+        let n=ohio_crossings(xy,y,mut cut)
+        assert n%2==0
+        let z=std.f64.sqrt(1.0-y*y-0.123*0.123)
+        assert ohio_land(cut[..n], -0.123,z,1.0,0.0)==(y== -0.50 || y== -0.46)
+        assert !ohio_land(cut[..n], -0.123,z, -1.0,0.0)
+    }
+    let .Some(arcs)=planet_arcs() else {assert false;return}
+    assert arcs.len()==462
+    for yaw in [-1.74f64,-0.19,0.0,0.19,1.74] {
+        let c=std.f64.cos(yaw)
+        let s=std.f64.sin(yaw)
+        let cursor=0u64
+        let total=0i32
+        for row in 0u64..58 {
+            let line=[0i32;65]
+            cursor=planet_section(mut line,arcs,row,cursor,c,s)
+            let active=0i32
+            for i in 0u64..64 {
+                active+=line[i]
+                assert active>=0 && active<=2048
+                total+=active
+                if row==30 && i==32 {
+                    if yaw==0.0 {assert active==2048}
+                    if std.f64.abs(yaw)>1.7 {assert active==0}
+                }
+            }
+            assert active+line[64]==0
+        }
+        assert cursor==arcs.len() && total>0
+        if yaw==0.0 {assert total/2048==1565}
+    }
+}
+
+test "Planet programmes cover the same glass and survive rewind and mode changes" {
+    let .Some(lens)=planet_prepare() else {assert false;return}
+    let a=Vec.filled(3712,0xffffffffu32)
+    let b=Vec.filled(3712,0xffffffffu32)
+    let duration=36*LED_HZ
+    assert planet_frame(mut a,lens,0,0,false) is .None
+    assert planet_frame(mut a,lens, -1,duration,true) is .None
+    assert planet_frame(mut a,lens,duration+1,duration,true) is .None
+    assert planet_frame(mut a[..3711],lens,0,duration,false) is .None
+    assert a[0]==0xffffffff
+    let .Some(start)=planet_frame(mut a,lens,0,duration,false) else {assert false;return}
+    let .Some(end)=planet_frame(mut b,lens,duration,duration,false) else {assert false;return}
+    assert start==end && start!=0
+    let visible=0i32
+    for i in 0u64..3712 {
+        assert a[i]==b[i] && a[i]<=0xffffff
+        assert (a[i]==0)==(lens.rays[i].width==0)
+        if a[i]!=0 {visible+=1}
+    }
+    assert visible==2883
+    for island in [false,true] {
+        let .Some(first)=planet_frame(mut a,lens,duration/2,duration,island) else {assert false;return}
+        let .Some(next)=planet_frame(mut b,lens,duration/2+LED_HZ/2,duration,island) else {assert false;return}
+        let moving=0i32
+        for i in 0u64..3712 {
+            assert a[i]<=0xffffff && b[i]<=0xffffff
+            if a[i]!=b[i] {moving+=1}
+        }
+        assert moving>0 && next!=0
+        let .Some(back)=planet_frame(mut b,lens,duration/2,duration,island) else {assert false;return}
+        assert back==first
+        for i in 0u64..3712 {assert a[i]==b[i]}
+    }
+}
