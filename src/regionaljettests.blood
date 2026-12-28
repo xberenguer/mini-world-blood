@@ -1,0 +1,110 @@
+namespace projector
+
+priv fn regional_cases()->[(str,i32,i32,WingForm);6] {
+    [
+        ("E135",2847i32,2006i32,WingForm.Erj140),("E145",2987,2006,.Erj145),
+        ("CRJ1",2676,2121,.Crj200),("CRJ2",2676,2094,.Crj200),
+        ("CRJ7",3249,2326,.Crj700),("CRJ9",3621,2484,.Crj900)
+    ]
+}
+
+test "Regional jets put wing breaks, engines and stabilizers at their own stations" {
+    for row in regional_cases() {
+        let model=airframe(row.0,"A7")
+        assert model==Airframe{length:row.1,span:row.2,form:row.3,quality:2}
+        let f=model.form
+        assert has_regional_plan(f)
+        let r=regional_plan(f)
+        let body=type_outline(f,r.pod,0.0)
+        assert body.body>0.0 && body.engine<0.0
+        assert type_outline(f,r.pod,r.station).engine>0.0
+        assert type_outline(f,r.pod,r.station+r.radius+0.05).edge<0.0
+        assert type_outline(f,r.pod,r.beam+0.02).edge>0.0
+        assert type_outline(f,r.pod+r.half+0.05,r.station).engine<0.0
+        assert type_outline(f,r.end,r.fin-0.05).fin>0.0
+        assert type_outline(f,r.end,r.fin+0.05).fin<0.0
+        assert type_outline(f,r.tail,0.0).fin>0.0
+        assert std.f64.abs(small_sweep(f,r.beam)-r.root)<0.001
+        assert std.f64.abs(small_sweep(f,r.knee)-r.middle)<0.001
+        assert std.f64.abs(small_sweep(f,14.0)-r.tip)<0.001
+        for v in [1.8f64,3.0,5.0,7.0,10.0,13.9] {
+            assert type_outline(f,small_sweep(f,v),v).edge>0.0
+        }
+        assert type_outline(f,r.tip,14.01).edge<0.0
+        assert type_outline(f,15.99,0.0).body>0.0 && type_outline(f,-15.99,0.0).body>0.0
+        assert type_outline(f,16.01,0.0).edge<0.0 && type_outline(f,-16.01,0.0).edge<0.0
+    }
+    assert type_outline(.Erj140,1.85,2.2).edge>0.0 && type_outline(.Erj145,1.85,2.2).edge<0.0
+    assert type_outline(.Crj200,-4.9,3.0).engine>0.0 && type_outline(.Crj700,-4.9,3.0).engine<0.0
+    assert type_outline(.Crj700,-5.9,2.7).engine>0.0 && type_outline(.Crj900,-5.9,2.7).engine<0.0
+    assert type_outline(.Crj900,-4.5,13.9).edge>0.0 && type_outline(.Erj145,-4.5,13.9).edge<0.0
+    for code in ["E170","E75L","E35L","E14","CRJ","CRJ90",""] {
+        assert !has_regional_plan(airframe(code,"A2").form)
+    }
+}
+
+test "Regional jets reject only empty samples outside the soft edge" {
+    for row in regional_cases() {
+        for i in -80i32..=80 {
+            let a=i.to_f64()/4.0
+            for j in 0i32..=72 {
+                let v=j.to_f64()/4.0
+                if regional_clear(a,v,1.55,1.55) {
+                    assert type_outline(row.3,a,v).edge<= -1.55
+                }
+            }
+        }
+    }
+}
+
+test "Regional jets render distinct source and ASCII shapes parked and airborne by day and night" {
+    let cases=regional_cases()
+    let base=0x484358u32
+    let pix=Vec.filled(2560*1664,base)
+    let map=Vec.filled(1280*832,base)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    clear_damage(mut keys)
+    for i in 0u64..cases.len() {
+        for k in 0u64..32 {
+            let x=38.25+190.0*i.to_f64()
+            let y=32.25+24.5*k.to_f64()
+            let parked=k>=16
+            let light=if k%16<8 {256i32} else {0}
+            // Hold dimensions, lighting and position in the 5 by 7 grid
+            // constant, changing only the family in the second rendering.
+            let m=airframe(cases[i].0,"")
+            for dx in [0.0f64,90.0] {
+                if dx>0.0 {m.form=if m.form==.Crj200 {.Erj145} else {.Crj200}}
+                let p=Plane{model:m,track:45.0*(k%8).to_f64(),opacity:256,
+                    ground:parked,speed:if parked {0.0} else {95.0}}
+                let j=RampJet{p:p,x:x+dx,y:y,style:.Reported}
+                paint_ramp(mut map,j,0,light)
+                airframe_detail(mut pix,mut keys,mut tiles,j,light)
+                if light>0 {paint_air_shadow(mut pix,mut keys,mut tiles,p,JetShade{x:x+dx+30.0,y:y,power:132})}
+            }
+        }
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+    for i in 0u64..cases.len() {
+        for k in 0u64..32 {
+            let x=77+380*i
+            let y=65+49*k
+            let source=false
+            let display=false
+            let shade=false
+            for r in y-15..=y+15 {
+                for c in x-19..=x+19 {
+                    let u=r/2*1280+c/2
+                    let n=r*2560+c
+                    if map[u]!=base && map[u]!=map[u+90] {source=true}
+                    if pix[n]!=base && pix[n]!=pix[n+180] {display=true}
+                    if pix[n+60]!=base && pix[n+60]!=pix[n+240] {shade=true}
+                }
+            }
+            assert source && display
+            assert shade==(k%16<8)
+        }
+    }
+}
