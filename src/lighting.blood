@@ -11,7 +11,48 @@ fn plus_light(base:u32,hue:u32,power:i32)->u32{
     let v=hue.to_i32()
     rgb_lamp((u>>16)+(v>>16)*power/256,((u>>8)&255)+((v>>8)&255)*power/256,(u&255)+(v&255)*power/256)
 }
+@inline(always)
+priv fn spot_pair(mut buf:[u32],center:u64,offset:u64,shade:u32) {
+    buf[center-offset]=add_rgb(buf[center-offset],shade)
+    buf[center+offset]=add_rgb(buf[center+offset],shade)
+}
+
+// Small, fully visible lamps. Sort the absolute offsets so every
+// sample has exactly one representative (u,v) with 0 <= v <= u.
+// The axes and diagonals each have four copies, other pairs eight.
 fn light_spot(mut buf:[u32],x:i32,y:i32,r:i32,hue:u32,power:i32) {
+    if r<3 || r>14 || power<0 || power>512 || hue>0xffffff || buf.len()!=1280*832 ||
+            x<r || x>=1280-r || y<r || y>=832-r {
+        clipped_light_spot(mut buf,x,y,r,hue,power)
+        return
+    }
+    let center=(y*1280+x).to_u64()
+    buf[center]=plus_light(buf[center],hue,power)
+    let rr=r*r
+    for u in 1i32..r {
+        for v in 0i32..=u {
+            let q=u*u+v*v
+            if q>=rr {break}
+            // Each channel increment is nonnegative. Saturating it
+            // before adding the base gives the same final clamp, even
+            // above power 256. A zero shade still clears the high byte.
+            let shade=plus_light(0,hue,(rr-q)*power/(rr+5*q))
+            if v==0 {
+                spot_pair(mut buf,center,u.to_u64(),shade)
+                spot_pair(mut buf,center,(1280*u).to_u64(),shade)
+            } else {
+                spot_pair(mut buf,center,(1280*u-v).to_u64(),shade)
+                spot_pair(mut buf,center,(1280*u+v).to_u64(),shade)
+                if u!=v {
+                    spot_pair(mut buf,center,(1280*v-u).to_u64(),shade)
+                    spot_pair(mut buf,center,(1280*v+u).to_u64(),shade)
+                }
+            }
+        }
+    }
+}
+
+priv fn clipped_light_spot(mut buf:[u32],x:i32,y:i32,r:i32,hue:u32,power:i32) {
     let rr=r*r
     for j in std.num.max(0,y-r)..=std.num.min(831,y+r) {
         for i in std.num.max(0,x-r)..=std.num.min(1279,x+r) {
@@ -300,4 +341,39 @@ test "White crown stays on the existing roof without a wall or pavement halo" {
     assert luma(night[129*1280+370])>105
     assert night[133*1280+363]==0x201f27
     assert night[124*1280+394]==0x201f27
+}
+
+test "Small light spots match scalar falloff on axes, diagonals, overlaps and clipped edges" {
+    let fast=Vec.filled(1280*832,0x8bff0123u32)
+    let slow=Vec.filled(fast.len(),0x8bff0123u32)
+    for r in 2i32..=15 {
+        for power in [0i32,1,37,174,255,256,257,333,512,513] {
+            // Restore a varied background and a guard around both lamps.
+            for y in 0u64..36 {
+                for x in 0u64..36 {
+                    let i=1280*y+x
+                    let c=((i*8675309+11117)&0xffffffff).to_u32()
+                    fast[i]=c
+                    slow[i]=c
+                }
+            }
+            light_spot(mut fast,17,17,r,0xff9017,power)
+            clipped_light_spot(mut slow,17,17,r,0xff9017,power)
+            for y in 0u64..36 {
+                for x in 0u64..36 {assert fast[1280*y+x]==slow[1280*y+x]}
+            }
+            light_spot(mut fast,19,18,r,0x01feff,power)
+            clipped_light_spot(mut slow,19,18,r,0x01feff,power)
+            for y in 0u64..36 {
+                for x in 0u64..36 {assert fast[1280*y+x]==slow[1280*y+x]}
+            }
+        }
+    }
+    for x in [0i32,13,14,1265,1266,1279] {
+        for y in [0i32,13,14,817,818,831] {
+            light_spot(mut fast,x,y,14,0x7f211a,31)
+            clipped_light_spot(mut slow,x,y,14,0x7f211a,31)
+        }
+    }
+    for i in 0u64..fast.len() {assert fast[i]==slow[i]}
 }
