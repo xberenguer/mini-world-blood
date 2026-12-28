@@ -1,0 +1,152 @@
+namespace projector
+
+// Only the validated details slice may provide these sorted, little-endian
+// u16 triples (tile, incoming, outgoing). All indices are zero-based.
+// Coordinates alone cannot identify a road through an intersection.
+@derive(Copy)
+struct ValleyThroughPair {
+    incoming:u64=0,outgoing:u64=0,split:ValleySeam=ValleySeam{}
+}
+@derive(Copy)
+struct ValleyThroughPlan {
+    first:ValleyThroughPair=ValleyThroughPair{}
+    second:ValleyThroughPair=ValleyThroughPair{}
+}
+
+// The caller already looked up this signed, aligned section in VRD1.
+// Resolve at most two disjoint pairs before painting. Any local conflict
+// leaves the entire section on its original consecutive seams.
+priv fn valley_through_plan(joins:[u8],roads:[u8],s:ValleyRoads,x:i32,y:i32)->ValleyThroughPlan {
+    if s.count==0 || joins.len()==0 || joins.len()%6!=0 {return ValleyThroughPlan{}}
+    let col=(x-VALLEY_TILE_LEFT)/256
+    let row=(y-VALLEY_TILE_TOP)/256
+    let key=(row*VALLEY_TILE_COLS+col).to_u64()
+    let lo=0u64
+    let hi=joins.len()/6
+    while lo<hi {
+        let mid=lo+(hi-lo)/2
+        if basin_pair(joins,6*mid)<key {lo=mid+1} else {hi=mid}
+    }
+    let plan=ValleyThroughPlan{}
+    for slot in 0u64..3 {
+        let at=(lo+slot)*6
+        if at>=joins.len() || basin_pair(joins,at)!=key {break}
+        if slot==2 {return ValleyThroughPlan{}}
+        let j=basin_pair(joins,at+2)
+        let k=basin_pair(joins,at+4)
+        if j>=s.count || k>=s.count || j==k || j+1==k {return ValleyThroughPlan{}}
+        if slot==1 && (j<=plan.first.incoming || k==plan.first.incoming ||
+                j==plan.first.outgoing || k==plan.first.outgoing) {return ValleyThroughPlan{}}
+        let a=valley_road(roads,s,j)
+        let b=valley_road(roads,s,k)
+        let split=valley_road_seam(a,b)
+        if !split.active {return ValleyThroughPlan{}}
+        if j+1<s.count && valley_road_seam(a,valley_road(roads,s,j+1)).active {return ValleyThroughPlan{}}
+        if k>0 && valley_road_seam(valley_road(roads,s,k-1),b).active {return ValleyThroughPlan{}}
+        let pair=ValleyThroughPair{incoming:j,outgoing:k,split:split}
+        if slot==0 {plan.first=pair} else {plan.second=pair}
+    }
+    plan
+}
+
+@inline
+priv fn valley_through_ends(plan:ValleyThroughPlan,j:u64,head:ValleySeam,tail:ValleySeam)->(ValleySeam,ValleySeam) {
+    if plan.first.split.active {
+        if j==plan.first.incoming {return (head,plan.first.split)}
+        if j==plan.first.outgoing {return (plan.first.split,tail)}
+        if plan.second.split.active {
+            if j==plan.second.incoming {return (head,plan.second.split)}
+            if j==plan.second.outgoing {return (plan.second.split,tail)}
+        }
+    }
+    (head,tail)
+}
+
+// Synthetic tile 258. Two split horizontal roads in opposite record
+// orders, with an unrelated stroke between them. All five are at grade.
+priv fn valley_through_fixture()->Vec<u8> {
+    let raw=Vec.filled(VALLEY_ROAD_DATA+5*12+4,0u8)
+    let header=[0x31445256u32,1798320081,18944,10752,128,84,256,5]
+    for i in 0u64..8 {std.bytes.store_u32_le_slice(mut raw,4*i,header[i])}
+    for i in 258u64..VALLEY_ROAD_SECTIONS {std.bytes.store_u32_le_slice(mut raw,36+4*i,5)}
+    let start=[48i32,128,64,64,48]
+    let row=[64i32,128,160,64,160]
+    for j in 0u64..5 {
+        let p=VALLEY_ROAD_DATA+12*j
+        let x=start[j]*64
+        let y=row[j]*64
+        std.bytes.store_u32_le_slice(mut raw,p,valley_roads_pair(x,y))
+        std.bytes.store_u32_le_slice(mut raw,p+4,valley_roads_pair(x+16*64,y))
+        std.bytes.store_u32_le_slice(mut raw,p+8,0x0804004a)
+    }
+    valley_roads_seal(mut raw)
+    raw
+}
+
+test "Through roads reject conflicting ends and never carry a split to the next stroke" {
+    let roads=valley_through_fixture()
+    assert valley_roads_valid(roads)
+    let x=VALLEY_TILE_LEFT+512
+    let y=VALLEY_TILE_TOP+512
+    let s=valley_roads(roads,x,y)
+    let rows=[1u8,1,0,0,3,0, 2,1,0,0,3,0, 2,1,4,0,2,0, 3,1,4,0,2,0]
+    let plan=valley_through_plan(rows,roads,s,x,y)
+    assert plan.first.split.active && plan.second.split.active
+    let empty=ValleySeam{}
+    let (h,t)=valley_through_ends(plan,1,empty,empty)
+    assert !h.active && !t.active
+    let original=ValleySeam{x:9.0,y:8.0,active:true}
+    let (a,b)=valley_through_ends(plan,0,original,empty)
+    let (c,d)=valley_through_ends(plan,2,empty,original)
+    assert a.x==9.0 && b.active && c.active && d.y==8.0
+    assert !valley_through_plan([],roads,s,x,y).first.split.active
+    assert !valley_through_plan(rows[..6],roads,s,x,y).first.split.active
+    assert !valley_through_plan(rows[..13],roads,s,x,y).first.split.active
+    let bad=[2u8,1,0,0,3,0, 2,1,4,0,3,0]
+    assert !valley_through_plan(bad,roads,s,x,y).first.split.active
+    bad[10]=5
+    assert !valley_through_plan(bad,roads,s,x,y).first.split.active
+    let extra=[2u8,1,0,0,3,0, 2,1,4,0,2,0, 2,1,5,0,6,0]
+    assert !valley_through_plan(extra,roads,s,x,y).first.split.active
+    // A compatible immediate successor already owns the incoming end.
+    std.bytes.store_u32_le_slice(mut roads,VALLEY_ROAD_DATA+12,valley_roads_pair(64*64,64*64))
+    std.bytes.store_u32_le_slice(mut roads,VALLEY_ROAD_DATA+16,valley_roads_pair(80*64,64*64))
+    assert !valley_through_plan(rows,roads,s,x,y).first.split.active
+}
+
+test "Through roads preserve profile maxima and share one shoulder with and without local streets" {
+    let x=VALLEY_TILE_LEFT+512
+    let y=VALLEY_TILE_TOP+512
+    let roads=valley_through_fixture()
+    let local=valley_street_fixture(x,y,136,128,true,true)
+    let joins=[2u8,1,0,0,3,0, 2,1,4,0,2,0]
+    let night=Vec.filled(65*129,124u8)
+    for sun in [MojaveSun{up:1.0},MojaveSun{}] {
+        let old=Vec.filled(65536,0xe1c796u32)
+        let ink=old.clone()
+        let bare=old.clone()
+        let surface=old.clone()
+        let single=old.clone()
+        let prior=Vec.filled(65536,0u8)
+        let profile=Vec.filled(65536,0u8)
+        valley_street_profile(mut old,roads,local,x,y,sun,night,mut prior)
+        valley_street_paint(mut ink,roads,local,x,y,sun,night,mut profile,joins)
+        assert valley_road_neighborhood(mut bare,roads,[],x,y,sun,night,[],BasinLight{},[],joins)
+        assert valley_road_surface(mut surface,roads,local,x,y,sun,night,[],BasinLight{},[],joins)
+        let (day,exposure)=valley_road_exposure(sun)
+        let none=[0u8;1]
+        for row in [64i32,160] {
+            let line=ValleyRoad{x0:48.0,x1:80.0,y0:row.to_f64(),y1:row.to_f64(),half:3.7,kind:4}
+            valley_road_trimmed(mut single,line,day,exposure,night,MapBox{},mut none[..0])
+            let tap=((row+1)*256+64).to_u64()
+            assert ink[tap]!=old[tap] && profile[tap]==64
+        }
+        for k in 0u64..65536 {
+            assert profile[k]==prior[k] && surface[k]==ink[k]
+            if k%256<100 {assert ink[k]==single[k] && bare[k]==single[k]}
+            else {assert ink[k]==old[k]}
+        }
+        assert profile[128*256+136]>127
+        assert ink[128*256+123]!=bare[128*256+123]
+    }
+}

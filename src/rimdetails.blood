@@ -1,0 +1,112 @@
+namespace projector
+
+// VXD1 contains only original survey coordinates in 1/64 samples, a mast
+// bit and references into the exact VRD1/VST1 archives. The directory has
+// one end sentinel. No cold-path road matching during animation.
+const RIM_DETAILS:u64=23180
+const RIM_DETAIL_CRC:u32=0xec70b081
+const RIM_JOINS:u64=22772
+const RIM_FIXTURES:u64=21572
+
+fn rim_details_checked(data:[u8])->bool {
+    if data.len()!=RIM_DETAILS ||
+            std.bytes.load_u32_le(data,RIM_DETAILS-4)!=RIM_DETAIL_CRC ||
+            std.hash.crc32c(data[0..RIM_DETAILS-4])!=RIM_DETAIL_CRC {return false}
+    let words=[0x31445856u32,1798320081,0x58053670,0x42383bdd,0x13dc4133,
+        LOT_NEXT_CRC,128,84,256,64,300,213,67,21572,22772,23176]
+    for i in 0u64..16 {
+        if std.bytes.load_u32_le(data,4*i)!=words[i] {return false}
+    }
+    if rim_pole_index(data,0)!=0 || basin_pair(data,RIM_FIXTURES-2)!=0 ||
+            basin_pair(data,RIM_DETAILS-6)!=0 {return false}
+    let at=0u64
+    let masts=0u32
+    for i in 0u64..10752 {
+        let bound=rim_pole_index(data,i+1)
+        if bound<at || bound>300 {return false}
+        let prior=0u32
+        for j in at..bound {
+            let raw=std.bytes.load_u32_le(data,RIM_FIXTURES+j*4)
+            let point=raw&0xfffffff
+            if raw>>29!=0 || (j!=at && point<=prior) {return false}
+            prior=point
+            masts+=raw>>28
+        }
+        at=bound
+    }
+    if at!=300 || masts!=213 {return false}
+    let recent=0u64
+    let before=0u64
+    let after=0u64
+    let second=false
+    for i in 0u64..67 {
+        let k=RIM_JOINS+6*i
+        let section=basin_pair(data,k)
+        let a=basin_pair(data,k+2)
+        let b=basin_pair(data,k+4)
+        if section>=10752 || section<recent || a>=1024 || b>=1024 || a==b || a+1==b {return false}
+        let repeat=i!=0 && section==recent
+        if repeat && (second || a<=before || a==after || b==before || b==after) {return false}
+        second=repeat
+        recent=section
+        before=a
+        after=b
+    }
+    true
+}
+
+// Three directory intervals include any light that can reach this
+// section from an adjacent tile. Empty rows do not trigger sky redraws.
+fn rim_detail_near(data:[u8],col:i32,row:i32)->bool {
+    if data.len()!=RIM_DETAILS || col<0 || col>=128 || row<0 || row>=84 {return false}
+    let low=std.num.max(0,col-1)
+    let high=std.num.min(128,col+2)
+    for j in std.num.max(0,row-1)..std.num.min(84,row+2) {
+        if rim_pole_index(data,(j*128+low).to_u64())!=rim_pole_index(data,(j*128+high).to_u64()) {return true}
+    }
+    false
+}
+
+fn rim_detail_tile(mut tile:[u32],data:[u8],col:i32,row:i32,level:i32) {
+    if level>=45056 || !rim_detail_near(data,col,row) {return}
+    let power=std.num.clamp((45056-level)/128,0,256).to_u32()
+    let x=VALLEY_TILE_LEFT+col*256
+    let y=VALLEY_TILE_TOP+row*256
+    for j in std.num.max(0,row-1)..std.num.min(84,row+2) {
+        for i in std.num.max(0,col-1)..std.num.min(128,col+2) {
+            let section=(j*128+i).to_u64()
+            let start=rim_pole_index(data,section)
+            let last=rim_pole_index(data,section+1)
+            if last>300 || last<start {return}
+            for k in start..last {
+                let q=std.bytes.load_u32_le(data,RIM_FIXTURES+4*k)
+                let u=(i-col)*16384+(q&16383).to_i32()
+                let v=(j-row)*16384+((q>>14)&16383).to_i32()
+                rim_light_pool(mut tile,x,y,u,v,power,(q>>28)==1)
+            }
+        }
+    }
+}
+
+test "Mapped freeway masts spill across tiles without painting the original city or daylight" {
+    let old=Vec.filled(65536,0u32)
+    let wide=Vec.filled(65536,0u32)
+    let data=Vec.filled(RIM_DETAILS,0u8)
+    assert !rim_details_checked(data) && !rim_details_checked([])
+    assert !rim_detail_near(data,0,0) && !rim_detail_near(data,128,0)
+    // One light centered at the left-hand edge of the second tile.
+    for i in 2u64..10753 {data[64+2*i]=1}
+    let q=(128u32*64)<<14
+    for i in 0u64..4 {data[RIM_FIXTURES+i]=((q>>(8*i).to_u32())&255).to_u8()}
+    assert rim_detail_near(data,0,0) && !rim_detail_near(data,3,0)
+    rim_detail_tile(mut old,data,0,0,0)
+    data[RIM_FIXTURES+3]=data[RIM_FIXTURES+3]|16
+    rim_detail_tile(mut wide,data,0,0,45056)
+    let edge=128u64*256+255
+    assert old[edge]!=0 && wide[edge]==0
+    rim_detail_tile(mut wide,data,0,0,0)
+    assert old[edge-6]==0 && wide[edge-6]!=0 && wide[edge-6]<wide[edge]
+    let city=Vec.filled(65536,0u32)
+    rim_light_pool(mut city,0,0,8192,8192,256,true)
+    for ink in city {assert ink==0}
+}

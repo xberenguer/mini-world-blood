@@ -4,6 +4,7 @@ struct RidgeAtlas {
     // The raised footprint is static across clock, light and weather changes.
     lot_ids:[u64;35]=[0u64;35],lot_mode:i32=0
     lot_bits:Vec<u8>=Vec.filled(0,0u8)
+    details:Vec<u8>=Vec.filled(0,0u8),with_details:bool=false
     poles:Vec<u8>=Vec.filled(0,0u8)
     traffic:Vec<u8>=Vec.filled(0,0u8),outgoing:Vec<u32>=Vec.filled(0,0u32)
     base:Vec<u8>,climate:Vec<u8>,roads:Vec<u8>,ink:Vec<u32>
@@ -22,6 +23,11 @@ fn ridge_atlas(move raw:Vec<u8>,move season:Vec<u8>,move roads:Vec<u8>)->RidgeAt
 // The 25 climate samples overlap the neighbouring sections at their
 // edges. The direct light and gradient depend only on the global knot.
 fn ridge_tile(mut out:[u32],raw:[u8],climate:[u8],roads:[u8],streets:[u8],basin:[u8],x:i32,y:i32,l:RidgeSky,local:BasinLight)->bool {
+    ridge_tile_detail(mut out,raw,climate,roads,streets,basin,x,y,l,local,[])
+}
+
+priv fn ridge_tile_detail(mut out:[u32],raw:[u8],climate:[u8],roads:[u8],streets:[u8],
+        basin:[u8],x:i32,y:i32,l:RidgeSky,local:BasinLight,joins:[u8])->bool {
     if x<VALLEY_TILE_LEFT || x>=VALLEY_TILE_RIGHT || y<VALLEY_TILE_TOP || y>=VALLEY_TILE_BOTTOM ||
         x%256!=0 || y%256!=0 || out.len()!=65536 || raw.len()!=RIDGE_GRID || climate.len()!=RIDGE_CLIMATE {return false}
     let origins=[RidgeSeason{};25]
@@ -73,7 +79,7 @@ fn ridge_tile(mut out:[u32],raw:[u8],climate:[u8],roads:[u8],streets:[u8],basin:
         }
     }
     let sun=ridge_sun(l.sky,x+128,y+128)
-    if !valley_road_neighborhood(mut out,roads,streets,x,y,sun,lamps,basin,local,raw) {return false}
+    if !valley_road_neighborhood(mut out,roads,streets,x,y,sun,lamps,basin,local,raw,joins) {return false}
     valley_harbors(mut out,x,y,l.sky,raw)
     true
 }
@@ -142,7 +148,12 @@ fn ridge_fill_frame(mut r:RidgeAtlas,w:ValleyTiles,ms:i64,force:bool,city:bool,n
     let mode=ridge_lot_mode(r.lots.len(),r.basin.len(),r.traffic.len())
     let cover=ridge_lot_stencil(mode)
     let allocate=cover && r.lot_bits.len()!=LOT_SLOTS
-    let reset=force || allocate || mode!=r.lot_mode
+    // The optional file has its own identity, independent of the two VLT
+    // editions. Recreate the shared 35-slot cache when it arrives or leaves.
+    let details=r.details.len()==RIM_DETAILS && r.basin.len()==BASIN_SIZE &&
+        r.streets.len()==VALLEY_STREET_MAX
+    let reset=force || allocate || mode!=r.lot_mode || r.with_details!=details
+    r.with_details=details
     if allocate {r.lot_bits=Vec.filled(LOT_SLOTS,0u8)}
     if reset {
         r.lot_mode=mode
@@ -165,13 +176,18 @@ fn ridge_fill_frame(mut r:RidgeAtlas,w:ValleyTiles,ms:i64,force:bool,city:bool,n
         let previous=r.stored[slot]
         let receiver=if (previous&16383)==a.id {(previous&16384)!=0}
             else {basin_receiver(r.basin,col,row,exposure) || lots_near(r.lots,col,row) ||
-                  (r.poles.len()==RIM_POLES && col>=38 && col<=83 && row>=27 && row<=48)}
+                  (r.poles.len()==RIM_POLES && col>=38 && col<=83 && row>=27 && row<=48) ||
+                  (details && rim_detail_near(r.details,col,row))}
         let key=ridge_key(a.id,receiver,exposure)
         if r.stored[slot]!=key {
             r.stored[slot]=0
             let length=if receiver {r.basin.len()} else {0u64}
-            if !ridge_tile(mut r.ink[off..off+65536],r.base,r.climate,r.roads,r.streets,r.basin[0..length],a.x,a.y,l,exposure) {return false}
+            let first=if details {RIM_JOINS} else {0u64}
+            let last=if details {RIM_JOINS+402} else {0u64}
+            if !ridge_tile_detail(mut r.ink[off..off+65536],r.base,r.climate,r.roads,r.streets,
+                    r.basin[0..length],a.x,a.y,l,exposure,r.details[first..last]) {return false}
             rim_pole_tile(mut r.ink[off..off+65536],r.poles,col,row,exposure.level)
+            if details {rim_detail_tile(mut r.ink[off..off+65536],r.details,col,row,exposure.level)}
             // Only new geography needs a fresh stencil. The ink still
             // repaints on every ordinary exposure or minute cache miss.
             let save=cover && r.lot_ids[slot]!=a.id
