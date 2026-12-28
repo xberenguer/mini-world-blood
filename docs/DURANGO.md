@@ -1,5 +1,9 @@
 # South Durango Drive
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798507207000,-3020,4350"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/durango-hacienda.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/durango-hacienda.gif?v=vegas1" alt="Headlights and red tail lights queue on the diagonal stretch of Durango at Hacienda" width="735"></picture></a>
+
+[Open the evening queue](https://xberenguer.github.io/mini-world-blood/#view=1798507207000,-3020,4350) · Look for the first car to move as the light turns green. The other lanes start to clear a few seconds later.
+
 With the [west survey](WEST.md) installed, look just west of
 [Spanish Trail](SPANISHTRAIL.md). The view at display pan (−3020, 4350)
 includes all six approaches at Tropicana, Hacienda and Russell. Cars
@@ -39,6 +43,9 @@ straight and fades over 16 m at each end.
 
 ## Geometry and timing
 
+<details>
+<summary>Survey sources, road alignment and signal offsets</summary>
+
 Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/), from the
 [Geofabrik Nevada extract](https://download.geofabrik.de/north-america/us/nevada.html)
@@ -68,6 +75,8 @@ directional center before projection. Lane widths are estimates.
 | Hacienda | [997 m](https://www.openstreetmap.org/node/13302974705) | [988 m](https://www.openstreetmap.org/node/5922917565) | 66 s |
 | Russell | [1,817 m](https://www.openstreetmap.org/node/5711052845) | [163 m](https://www.openstreetmap.org/node/5711052850) | 19 s |
 
+</details>
+
 Each through pair shares a 144-second cycle with 61 seconds green,
 4 yellow and 79 red. The 47-second progression northbound approximates
 the middle lane's free travel time between lights. Free speeds of 15.2,
@@ -91,6 +100,9 @@ shadow patches. Their reach shortens at low sun to fit the dirty region.
 Cars, lamps and shadows all respect the half-step ground mask and enter
 the final ASCII pass together.
 
+<details>
+<summary>Traffic tests, clock transitions and camera checks</summary>
+
 * Run `blood test --engine native --release --guard -k 'Durango'`.
   The six cases check the hourly counts, daylight-saving transitions,
   approach geometry, queues over two saturated cycles, arbitrary seeks,
@@ -107,6 +119,8 @@ the final ASCII pass together.
   29, 2026, the road pass changed 46 ASCII cells at 02:30, 250 at noon
   and 344 at 17:30. The prepared survey's `./projector --ascii-check`
   validated 9,748,480 cells in 80 frames.
+
+</details>
 
 The next improvement would be to check lane-specific counts and
 approach widths before adding turns or cross traffic.

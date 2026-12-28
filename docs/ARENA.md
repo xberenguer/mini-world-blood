@@ -1,5 +1,9 @@
 # T-Mobile Arena game days
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798942500000,1740,1408"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/arena-pregame.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/arena-pregame.gif?v=vegas1" alt="Cars and small groups move around the red-lit rim of T-Mobile Arena before a hockey game" width="735"></picture></a>
+
+[Open the arena before the game](https://xberenguer.github.io/mini-world-blood/#view=1798942500000,1740,1408) · Watch the approach below the arena bend toward the garage on the right. The clip covers about a minute of simulated arrivals.
+
 The [local calendar](../src/arenagames.blood) covers 31 upcoming hockey games as of December 27, 2026. It uses the arena's [22 Golden Knights dates](https://www.t-mobilearena.com/teams/detail/vegas-golden-knights) and [nine Vanguards dates](https://www.t-mobilearena.com/events/vegas-vanguards) through April 10, 2027. The [December 26 Boston game](https://www.thepwhl.com/en/news/2026/december/26/dec-26-boston-at-vegas-pregame-primer) is also available for replay. All starts are Pacific local time. Entries do not repeat. Unlisted dates add no arena traffic.
 
 ## Published information and estimates
@@ -13,12 +17,17 @@ The [local calendar](../src/arenagames.blood) covers 31 upcoming hockey games as
 
 The overlay uses the [south map](../MAP.md) and the same affine registration as its renderer. The checks used the December 26, 2026 21:21 UTC Nevada extract. Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 
+<details>
+<summary>Mapped garage and arena positions</summary>
+
 | Mapped footprint | Approximate ground center in world samples |
 | --- | --- |
 | [T-Mobile Arena](https://www.openstreetmap.org/way/364489406) | 1035, 853 |
 | [Park MGM garage](https://www.openstreetmap.org/way/133879585) | 971, 823 |
 | [New York-New York garage](https://www.openstreetmap.org/way/29709970) | 1099, 842 |
 | [Event garage at Excalibur](https://www.openstreetmap.org/way/1238384484) | 1136, 966 |
+
+</details>
 
 [Parking markers](../src/arenadecks.blood) account for the projected height of each deck. All 80 candidate centers were checked against their roof polygons with a two-sample inset. The main plaza lies in the original illustration at y < 832. The overlay leaves that area untouched. The [visible walks and vehicle routes](../src/arenamotion.blood) follow the mapped approaches along Bruno Mars Drive, Arena Drive, the New York-New York service lane and Excalibur Way. They end before the arena wall, tower and garage obscure the paths. Walkers travel in small groups. Only the visible legs of each trip are drawn.
 

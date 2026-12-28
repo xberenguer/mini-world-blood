@@ -1,10 +1,17 @@
 # The I-15 signs
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437600000,1360,1060"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/marquees-i15.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/marquees-i15.gif?v=vegas1" alt="Freeway traffic passes between the pale stadium sign at left and warm Mandalay Bay sign at right" width="741"></picture></a>
+
+[Open the freeway at night](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,1360,1060) · Follow the moving lights down I-15. The two brighter rectangular signs stay steady and carry no simulated ads.
+
 The registered survey lights the two tall south-facing signs between Mandalay Bay and the stadium roof. The pale warm and white fields come from the [April 2026 twilight drive, around 7:15](https://www.youtube.com/watch?v=RrthZx_C9SU&t=435s) and [May 2026 daylight drive, around 8:44](https://www.youtube.com/watch?v=Gyy8996fDoE&t=524s). Preview frames establish broad tones. Fine text and exact timing remain unknown. The smaller pair could not be identified individually in these views and stays on the base map.
 
 ## Locating the signs
 
 The [USGS Clark County survey](https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/metadata/NV_ClarkCounty_B22/USGS_NV_ClarkCounty_B22_Project_Report.pdf#page=1) collected lidar between July 8 and August 1, 2022. Small local samples of the public [3DEP point cloud](https://registry.opendata.aws/usgs-lidar/) from `NV_ClarkCo_2_B22` give approximate midpoints and heights. The heights use the cluster of returns at the top of each structure relative to nearby classified ground. The projection uses the map's [registration](../src/mapdata.blood) and [0.275 vertical samples per metre](../src/cartography.blood). Positions are approximate, especially on the short angled boards.
+
+<details>
+<summary>Surveyed positions and visible sign areas</summary>
 
 | Structure | Latitude, longitude | Height | Ground x, y | Visible samples, including frame |
 | --- | --- | ---: | --- | ---: |
@@ -12,6 +19,8 @@ The [USGS Clark County survey](https://rockyweb.usgs.gov/vdelivery/Datasets/Stag
 | Stadium [pedestal](https://www.openstreetmap.org/node/5901492421) | 36.091530, −115.181513 | 37.8 m | 1287.3, 1151.5 | 34 |
 | Stadium [north board](https://www.openstreetmap.org/node/11581280960) | 36.092501, −115.181558 | 12.5 m | 1257.3, 1131.2 | 9 |
 | Stadium [south board](https://www.openstreetmap.org/node/11585160796) | 36.090441, −115.181650 | 12.5 m | 1316.3, 1177.4 | 9 |
+
+</details>
 
 Map and sign tags © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL](https://opendatacommons.org/licenses/odbl/1-0/). The December 26, 2026 [Nevada extract](https://download.geofabrik.de/north-america/us/nevada.html) marks a lit pedestal between two lit electronic boards on poles. [YESCO](https://www.yesco.com/yesco-completes-nearly-4000-custom-signs-at-allegiant-stadium/) reports a 124 × 44 ft pylon with an 80 × 36 ft electronic section. The survey agrees with that height to within a metre.
 

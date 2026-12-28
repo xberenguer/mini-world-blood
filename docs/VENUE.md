@@ -1,5 +1,9 @@
 # Rio event traffic
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798436322000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rio-queue.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rio-queue.gif?v=vegas1" alt="Cars with red tail lights line up near the north exit of the Rio theatre lot while guests return on foot" width="720"></picture></a>
+
+[Open the Rio exit queue](https://xberenguer.github.io/mini-world-blood/#view=1798436322000,0,0) · Watch the row of cars turn toward the upper left, one at a time. The small colored dots below the aisle are walking parties.
+
 [Issue #5](https://github.com/xberenguer/mini-world-blood/issues/5) follows parties from the moment their car reaches the Rio to the moment it clears the exit. Parking, walking and the departure queue share the same booking. A time jump or restart reconstructs the scene from the event start and a slot number. The history sample includes visible walkers without storing identities or introducing another save file.
 
 ## Published times

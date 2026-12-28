@@ -1,5 +1,9 @@
 # Thomas & Mack Center and The Pavilion
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798585170000,2358,-356"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/mack-stairs.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/mack-stairs.gif?v=vegas1" alt="Small groups gather below the red entrance of the white-domed Thomas and Mack Center" width="732"></picture></a>
+
+[Open the line before doors](https://xberenguer.github.io/mini-world-blood/#view=1798585170000,2358,-356) · Look below the dome. The simulated queue starts moving up the stairs at 3 p.m., about halfway through the clip.
+
 Use `valley_pan(2638,-240)` with the north and valley survey, or
 `south_pan(2638,0)` with just the south survey. The dome, west meeting
 space, connected eastern court and lower practice gym occupy world
@@ -28,6 +32,9 @@ The other rows are examples from the simulation.
 
 ## What is known
 
+<details>
+<summary>Published schedules, hall assignments and opening times</summary>
+
 * The [men’s schedule](https://unlvrebels.com/sports/mens-basketball/schedule/2026-27)
   and [women’s schedule](https://unlvrebels.com/sports/womens-basketball/schedule/2026-27)
   supply 17 and 14 dated regular home fixtures respectively, November
@@ -50,11 +57,16 @@ The other rows are examples from the simulation.
   set of cars from the event sample. A December 29 tip at 16:00 can
   therefore occur while a few campus cars remain.
 
+</details>
+
 ### Attendance
 
 UNLV box scores supply historical attendance for the completed fixtures.
 The [ticket tiers](https://www.unlvtickets.com/runnin-rebel-basketball/single-game-tickets/)
 group upcoming games for estimates.
+
+<details>
+<summary>Attendance samples and the modeled crowd sizes</summary>
 
 * Non-conference tickets use the median of [Northern Arizona](https://unlvrebels.com/sports/mens-basketball/stats/2026-27/northern-arizona/boxscore/17950)
   (5,109), [Samford](https://unlvrebels.com/sports/mens-basketball/stats/2026-27/samford/boxscore/17951)
@@ -71,6 +83,8 @@ group upcoming games for estimates.
   (773), [Cincinnati](https://unlvrebels.com/sports/womens-basketball/stats/2026-27/cincinnati/boxscore/17939)
   (1,213) and [Vanguard](https://unlvrebels.com/sports/womens-basketball/stats/2026-27/vanguard/boxscore/17946)
   (822). The estimate is 983.
+
+</details>
 
 ## Geometry and movement
 
@@ -91,6 +105,9 @@ generic 35 m extrusion in the baseline. The replacement covers all 11,103
 of those native pixels. The west overhang and three mapped stairways add
 1,252 more. Ground glyphs can change only where their entire cell is covered.
 
+<details>
+<summary>Reproducing the roof measurements</summary>
+
 [USGS 3DEP, Clark County B22](https://s3-us-west-2.amazonaws.com/usgs-lidar-public/NV_ClarkCo_2_B22/ept.json)
 supplies July 27–29, 2022 elevations. A slope fit to 309,770 nearby
 ground returns sets the datum. The main entrance stands about two
@@ -102,6 +119,8 @@ rounds these to half-samples. Trim, monitor details and stair shading
 are estimates. Only a matching day and night registration at the
 buildings and two parking banks enables the layer. The existing terrain
 and file format stay intact.
+
+</details>
 
 The pedestrian routes use mapped paths and stairs listed in
 `src/mackpaths.blood`. Gray Lot reaches the left steps over 191 m,
