@@ -1,0 +1,87 @@
+namespace projector
+
+// Scheduled passenger arrivals per gate, LAS, Oct 2025–Sep 2026.
+// Divide monthly T-100 counts by days and 109 gates. Split those
+// rates at the fraction of matched domestic stays covering 03:00.
+// The overnight value is a probability. The other value counts
+// daily visits. Both use ten-thousandths. See docs/GATE-TURNS.md.
+priv fn gate_overnight(month:i32)->i32 {
+    [7907i32,7884,7444,6986,6889,6744,6804,7366,7723,8507,7938,8080][(month-1).to_u64()]
+}
+priv fn gate_daily(month:i32)->i32 {
+    [35582i32,37361,40544,41699,39705,38620,39236,37150,37017,41765,39294,38762][(month-1).to_u64()]
+}
+
+// Interpolate quantiles in minutes. One interval is a million marks.
+// The returned time is in milliseconds, including any fractional minute.
+priv fn gate_quantile(q:[i32],mark:i32)->i64 {
+    let i=(mark/1000000).to_u64()
+    q[i].to_i64()*60000+(q[i+1]-q[i]).to_i64()*(mark%1000000).to_i64()*60/1000
+}
+
+// One possible stay through 03:00 per stand. Sample the two local
+// clocks separately in twentieths of the observed distribution.
+// Docks use the earlier offset and pushes the later one on a clock
+// change. A missing or repeated local hour cannot reroll the visit.
+priv fn gate_night(b:GateBank,key:i32)->(i64,i64) {
+    let seed=b.start/1000
+    if auto_seed(seed+545,key)>=100*gate_overnight(b.month) {return (0,0)}
+    let dock=gate_quantile([-525i32,-465,-365,-325,-285,-255,-225,-205,-185,-155,-135,
+        -115,-95,-75,-55,-45,-25,-5,15,45,115],20*auto_seed(seed+546,key))
+    let push=gate_quantile([269i32,325,348,354,359,364,374,385,396,408,414,
+        419,426,439,457,473,485,517,546,625,650],20*auto_seed(seed+547,key))
+    (b.start+780*60000+dock,b.start+b.span-660*60000+push)
+}
+
+// Other stays have fifteen quantile intervals per arrival period.
+// Two short opportunities sample the lower ten, one longer one the
+// upper five. Rare arrivals around dawn mainly stay for a few hours.
+// They use a 1:14 split instead. Leave four minutes of start jitter
+// and at least five minutes before the next booking at the same gate.
+priv fn gate_dwell(hour:i32,large:bool,roll:i32)->i64 {
+    let q=if hour<3 {[27i32,40,47,50,53,56,59,62,65,68,72,77,87,104,117,145]}
+        else if hour<6 {[53i32,88,104,112,118,126,133,141,152,168,186,210,232,240,240,240]}
+        else if hour<11 {[34i32,44,48,51,54,57,60,64,67,71,75,80,87,97,121,240]}
+        else if hour<16 {[34i32,44,47,50,53,55,58,60,63,66,71,76,83,94,119,240]}
+        else if hour<20 {[30i32,39,43,46,49,51,54,57,60,64,69,75,85,106,167,240]}
+        else {[29i32,38,43,48,52,57,62,67,73,80,88,97,109,126,159,240]}
+    let cut=if hour>=3 && hour<6 {1i32} else {10}
+    gate_quantile(q,if large {cut*1000000+(15-cut)*roll} else {cut*roll})
+}
+
+// A coprime 443-minute rotation spreads the three opportunities
+// across all wall-clock minutes. Find the previous nominal start in
+// constant time, even when seeking backwards. The jitter is positive,
+// so the previous aircraft is already clear during a delayed start.
+const GATE_SHORT:i64=97
+const GATE_LONG:i64=249
+const GATE_CYCLE:i64=2*GATE_SHORT+GATE_LONG
+priv fn gate_slot(key:i32,ms:i64)->(i64,bool) {
+    let cycle=GATE_CYCLE*60000
+    let phase=(ms%cycle+cycle+auto_seed(917,key).to_i64()*cycle/1000000)%cycle
+    let kind=std.num.min(2i64,phase/(GATE_SHORT*60000))
+    let start=ms-phase+kind*GATE_SHORT*60000
+    (start+auto_seed(start/1000+641,key).to_i64()*240000/1000000,kind==2)
+}
+
+// Hourly share of the remaining arrivals in basis points. An
+// opportunity can be blocked by the longer overnight visit. Account
+// for that *expected* loss here, then check the actual times before
+// admitting a jet. Saturation leaves some peak demand unserved.
+priv fn gate_chance(hour:i32,month:i32,night_month:i32,large:bool)->i32 {
+    let h=hour.to_u64()
+    let share=[43i32,5,0,5,68,51,461,517,763,685,667,664,
+        705,658,644,588,626,564,545,457,432,410,301,141][h]
+    // Conditional overlap in thousandths when a long stay was booked.
+    let busy=if hour<12 {[1000i32,1000,1000,1000,995,938,654,341,170,89,40,0][h]}
+        else if large {[4i32,14,49,89,155,240,348,481,658,812,930,984][h-12]}
+        else {[0i32,0,14,57,86,139,220,331,474,621,790,923][h-12]}
+    let free=10000000-busy*gate_overnight(night_month)
+    // Weights 1, 1 and 28 put 1/15 of dawn arrivals in the
+    // shorter windows. Other periods use equal weights.
+    let scale=if hour<3 || hour>=6 {10i64} else if large {28} else {1}
+    // 180 / GATE_CYCLE opportunities per hour. Convert the rate at
+    // available stands to parts per million for the independent draw.
+    let rate=gate_daily(month).to_i64()*share.to_i64()*GATE_CYCLE*scale
+    std.num.min(1000000i64,rate*10000/(180*free.to_i64())).to_i32()
+}

@@ -49,29 +49,28 @@ test "KLAS parked visits retain their booked size across month changes and both 
     for j in 0u64..starts.len() {
         let start=starts[j]
         let b=gate_bank(start)
-        assert b.night && b.start==start && b.span==[21600000i64,21600000,25200000,18000000][j]
-        let before=vegas_date(start)
-        if j<3 {assert b.month!=before.month}
-        let found=false
+        assert b.span==[86400000i64,86400000,90000000,82800000][j]
+        if j<3 {assert b.month!=b.tomorrow}
+        let found=0i32
         for key in 1i32..128 {
-            if gate_delay(key)>3500000 {continue}
-            let ms=start+4500000
-            let mid=gate_visit(key,ms,b,gate_bank(start-1))
-            if mid.power<256 {continue}
+            let ms=start+10800000
+            let mid=gate_visit(key,ms,b,gate_bank(b.start-1))
+            if mid.power<256 || mid.age<40000 || mid.span<18000000 {continue}
             gate_dock(mut mid,2,key,ms)
             let first=ms-mid.age
+            let month=vegas_date(first).month
+            assert month==mid.month
             for age in [mid.span-1000,mid.span/2,1000i64,mid.span-70000,70000] {
                 let check=first+age
                 let current=gate_bank(check)
                 let v=gate_visit(key,check,current,gate_bank(current.start-1))
-                assert v.code==mid.code && v.month==b.month && v.power>0
+                assert v.code==mid.code && v.month==month && v.power>0
                 gate_dock(mut v,2,key,check)
                 assert v.model==mid.model && v.back>=mid.back
             }
-            found=true
-            break
+            found+=1
         }
-        assert found
+        assert found>40
     }
 }
 
@@ -129,4 +128,55 @@ test "KLAS parked large and regional jets clip their carts, wings and lights at 
     assert touched>400
     assert gate_fade(g.at,[gate_at(g,61.0)],3844.0)==0
     assert gate_fade(g.at,[gate_at(g,72.0)],3844.0)>0
+}
+
+test "KLAS parked scene keeps the fitted size at a day boundary, yields to reports and accepts an older map" {
+    let pan=south_pan(4000,720)
+    let g=GateStand{at:MapPin{x:2640.0,y:776.0},north:1.0}
+    let gates=GateMap{size:57}
+    let image=Vec.filled(1280*832,0u32)
+    let marks=[0u64;832]
+    let parked=[RampJet{};1]
+    let service=ServiceScene{}
+    // Synthetic stands to the west of the crop. Only the test stand
+    // is in view. Sample one regional and one full-length position.
+    for i in 0u64..57 {
+        gates.stands[i]=GateStand{at:MapPin{x:1450.0+(i%8).to_f64()*40.0,y:120.0+(i/8).to_f64()*40.0},
+            north:1.0,key:2000+i.to_i32()}
+    }
+    let start=1798657200000i64
+    assert gate_bank(start).start==start
+    for i in [41u64,5] {
+        let target=if i==41 {3168i32} else {4451}
+        g.key=0
+        for key in 1i32..512 {
+            let v=gate_test_visit(key,start)
+            if v.age<40000 || v.span-v.age<40000 {continue}
+            gate_dock(mut v,i,key,start)
+            if v.model.length==target {g.key=key;break}
+        }
+        assert g.key>0
+        gates.stands[i]=g
+        for offset in [0i64,1,-1,0] {
+            let now=start+offset
+            let t=vegas_date(now)
+            let sun=air_sun(t,t.sunlight)
+            for fitted in [true,false] {
+                gates.fitted=fitted
+                assert gate_scene(mut image,gates,[],0,now,t,pan,mut marks,mut parked,mut service,sun)==1
+                let jet=parked[0]
+                let v=gate_test_visit(g.key,now)
+                if fitted {gate_dock(mut v,i,g.key,now)}
+                let p=gate_at(g,v.back)
+                assert jet.p.model.length==(if fitted {target} else {3400})
+                assert jet.p.model==v.model && jet.p.opacity==211 && jet.shade.power>0
+                assert jet.x==p.x-2000.0 && jet.y==p.y-360.0
+                let site=gate_metres(p,strip_xy(36.08,-115.15))
+                let ll=airport_geo(site.x,site.y)
+                let observed=Plane{lat:ll.0,lon:ll.1,feet:2100.0,ground:true,opacity:256}
+                assert gate_scene(mut image,gates,[observed],1,now,t,pan,mut marks,mut parked,mut service,sun)==0
+            }
+        }
+        gates.stands[i]=GateStand{at:MapPin{x:1420.0,y:1020.0},north:1.0,key:3000}
+    }
 }
