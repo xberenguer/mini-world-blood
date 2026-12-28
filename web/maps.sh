@@ -8,7 +8,8 @@ site=$(realpath -- "${1:?Pass the site directory created by web/build.sh}")
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
 mkdir "$work/src"
-cp "$root"/src/*.blood "$root"/web/build/survey.blood "$work/src/"
+cp "$root"/src/*.blood "$work/src/"
+cp "$root/web/build/survey.blood.in" "$work/src/survey.blood"
 sed '/^pub fn main(/,/^}/d' "$root/src/main.blood" > "$work/src/main.blood"
 sed -e '/linux: Link/d' "$root/package.blood" > "$work/package.blood"
 cd "$work"
