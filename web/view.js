@@ -77,8 +77,12 @@ function linkedView() {
 }
 
 let entry = linkedView(), edgeLoad = false;
+let activeLink = !!entry;
 
 function cancelPending() {
+  // A frame posted before Home can arrive after the cancellation. Only
+  // opening a link may let a waiting frame request more maps again.
+  activeLink = false;
   if (waiting || deferred) {
     tell({ type: 'view' });
     requested = layer;
@@ -137,7 +141,7 @@ function present(data) {
     edgeLoad = false;
     if (!deferred && !waiting) loading.hidden = true;
   }
-  const needed = data.view > 1 ? data.view : 0;
+  const needed = activeLink && data.view > 1 ? data.view : 0;
   if (needed !== waiting) {
     waiting = needed;
     if (waiting) loadDestination(waiting);
@@ -321,6 +325,7 @@ window.addEventListener('hashchange', () => {
   releaseSeek();
   cancelPending();
   entry = view;
+  activeLink = true;
   tell({ type: 'view', view });
 });
 byId('live').onclick = () => {
