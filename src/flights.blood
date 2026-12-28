@@ -12,7 +12,8 @@ struct Plane {
 struct AirFix { at:i64=0, point:Plane=Plane{}, segment:i64=0, hold:i64=0 }
 @derive(Copy)
 struct AirLine {
-    key:i32=0, opening_allowed:u32=0, fixes:[AirFix;6]=[AirFix{};6]
+    key:i32=0, opening_allowed:u32=0, opening_saved:bool=false, opening_other:f64= -1.0
+    fixes:[AirFix;6]=[AirFix{};6]
 }
 struct FlightPool { stamp:i64=0, tracking:bool=false, lines:[AirLine;48]=[AirLine{};48],sizes:[AirSize;96]=[AirSize{};96] }
 
@@ -40,10 +41,26 @@ fn air_insert(mut flights:FlightPool,key:i32,fix:AirFix) {
     let _=air_receive(mut flights,key,fix,fix.at)
 }
 fn air_receive(mut flights:FlightPool,key:i32,fix:AirFix,now:i64)->bool {
-    air_receive_checked(mut flights,key,fix,now,air_carrier_mask(fix.point.paint),false)
+    air_receive_checked(mut flights,key,fix,now,AirReview{allowed:air_carrier_mask(fix.point.paint)})
 }
 
-priv fn air_receive_checked(mut flights:FlightPool,key:i32,fix:AirFix,now:i64,allowed:u32,restricted:bool)->bool {
+@derive(Copy)
+struct AirReview {allowed:u32=0,restricted:bool=false,saved:bool=false,heading:f64= -1.0}
+
+priv fn air_angle(value:f64)->bool {value>=0.0 && value<=360.0}
+
+// An exact type outranks a remembered shape. A fresh A7 or A1–A6
+// category also beats memory if they disagree about rotorcraft.
+// Between two explicit types keep the first and retain the paint veto.
+priv fn air_opening_model(first:Airframe,saved_first:bool,next:Airframe,saved_next:bool)->Airframe {
+    if saved_first!=saved_next && first.quality>0 && next.quality>0 &&
+        (first.quality==next.quality || first.rotor!=next.rotor) {
+        return if saved_first {next} else {first}
+    }
+    if next.quality>first.quality {next} else {first}
+}
+
+priv fn air_receive_checked(mut flights:FlightPool,key:i32,fix:AirFix,now:i64,review:AirReview)->bool {
     let slot=flights.lines.len()
     for i in 0u64..flights.lines.len() {
         if flights.lines[i].key==key {slot=i;break}
@@ -78,28 +95,51 @@ priv fn air_receive_checked(mut flights:FlightPool,key:i32,fix:AirFix,now:i64,al
     let lag=std.num.max(0i64,now-11000-last.at)
     let split=line.key==0 || dt>11000 || lag>std.num.min(40i64,dt/25)
     let point=fix.point
+    let model=point.model
+    if !split && last.at==last.segment {
+        model=air_opening_model(last.point.model,line.opening_saved,point.model,review.saved)
+        // An airborne rotorcraft can supply heading alone. If the new
+        // evidence says airplane and there is no first course to use,
+        // start with this fix and wait for another before displaying it.
+        if last.point.model.rotor && !model.rotor && !last.point.ground && !air_angle(line.opening_other) {
+            split=true
+        }
+    }
     // Before the first pair appears, accept its best available size.
     // After that the silhouette is fixed for the entire segment even
     // if later records omit the type or change their emitter category.
-    if restricted {
+    if review.restricted {
         // A restriction overrides an earlier match, including any
         // fading tail still visible in the delayed playback buffer.
         point.paint=0
         for prior in mut line.fixes {prior.point.paint=0}
     }
     if split {
-        line.opening_allowed=allowed
+        line.opening_allowed=review.allowed
+        line.opening_saved=review.saved
+        // An opening correction can switch between course over ground
+        // and true heading. Keep the other angle only until the pair settles.
+        line.opening_other=if point.ground {-1.0} else if point.model.rotor {point.track} else {review.heading}
+    } else if last.at==last.segment {
+        // Paint must see both original candidates before the shape is resolved.
+        point.paint=air_opening_paint(last.point,point,line.opening_allowed,review.allowed)
+        point.model=model
+        if point.model.rotor!=last.point.model.rotor && air_angle(line.opening_other) {
+            line.fixes[1].point.track=line.opening_other
+        }
+        line.fixes[1].point.paint=point.paint
+        line.fixes[1].point.model=point.model
+        line.opening_allowed=0
+        line.opening_saved=false
+        line.opening_other= -1.0
     } else {
-        if last.at==last.segment {
-            // Discard the first fix's operator constraints once the pair settles.
-            point.paint=if (line.opening_allowed&allowed)==0 {0u8} else {air_pair_paint(last.point,point)}
-            line.opening_allowed=0
-            line.fixes[1].point.paint=point.paint
-        } else if !restricted {point.paint=last.point.paint}
-        if last.at==last.segment && point.model.quality>last.point.model.quality {
-            line.fixes[1].point.model=point.model
-        } else {point.model=last.point.model}
+        if !review.restricted {point.paint=last.point.paint}
+        point.model=last.point.model
     }
+    // Ground traffic can reverse and a helicopter can hover or drift.
+    // Choose the angle for the displayed family, including later omissions.
+    if (point.ground || point.model.rotor) && air_angle(review.heading) {point.track=review.heading}
+    if !air_angle(point.track) {return false}
     line.key=key
     line.fixes[0]=AirFix{at:fix.at,point:point,segment:if split {fix.at} else {last.segment},
         hold:if split {0i64} else {lag}}
@@ -132,41 +172,48 @@ fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
         let ft=air_number(row,"alt_baro")
         let gs=air_number(row,"gs")
         let track=air_number(row,"track")
+        let heading=air_number(row,"true_heading")
+        let course=air_angle(track)
+        if !course && !air_angle(heading) {continue}
         let age=air_number(row,"seen_pos")
         // Surface reports usually omit track, even while moving. Prefer
         // true heading to ground track, especially during pushback.
         let ground=report_text(row,"alt_baro")=="ground"
         let category=report_text(row,"category")
         let code=report_text(row,"t")
+        // Explicit surface vehicles and obstacles can arrive with a
+        // numeric altitude. Never give them an airframe from the cache.
+        if category=="C1" || category=="C2" || category=="C3" || category=="C4" || category=="C5" {continue}
         if !(age>=0.0 && age<=10.0) {continue}
         let key=air_key(row)
         let at=stamp-std.f64.round(age*1000.0).to_i64()
         if key==0 || at<now-11000 {continue}
         let eligible=air_public(row,key)
         let model=airframe(code,category)
+        let saved=false
+        let conflict=false
         if code=="" && eligible {
             for size in flights.sizes {
-                if size.key==key && at>=size.at {model=size.model;break}
+                if size.key!=key || at<size.at {continue}
+                conflict=model.quality>0 && model.rotor!=size.model.rotor
+                if !conflict {model=size.model;saved=true}
+                break
             }
-        }
-        // Drift over the ground need not be the direction a helicopter
-        // faces. Accept a valid true heading at a hover or in sideways flight.
-        if model.rotor && !ground {
-            let heading=air_number(row,"true_heading")
-            if heading>=0.0 && heading<=360.0 {track=heading}
         }
         if ground {
             if category.starts_with("C") || category.starts_with("D") ||
                 !on_airfield(lat,lon) || gs>240.0 {continue}
-            let heading=air_number(row,"true_heading")
-            if heading>=0.0 && heading<=360.0 {track=heading}
             ft=airport_level(lon)
         }
         if !(lat>=35.5 && lat<=36.6 && lon>=-115.8 && lon<=-114.5 &&
-            ft>0.0 && ft<=65000.0 && gs>=0.0 && gs<=1000.0 && track>=0.0 && track<=360.0) {continue}
-        let match_result=if eligible {air_report_paint(row,code,model,at)} else {PaintMatch{}}
+            ft>0.0 && ft<=65000.0 && gs>=0.0 && gs<=1000.0) {continue}
+        // A heading alone can qualify a hover, never an airborne airliner.
+        let match_result=if eligible && !conflict && (ground || course) {
+            air_report_paint(row,code,model,at)
+        } else {PaintMatch{}}
+        let review=AirReview{allowed:match_result.allowed,restricted:!eligible,saved:saved,heading:heading}
         let accepted=air_receive_checked(mut flights,key,AirFix{at:at,point:Plane{lat:lat,lon:lon,feet:ft,track:track,speed:gs,
-            ground:ground,model:model,paint:match_result.paint}},now,match_result.allowed,!eligible)
+            ground:ground,model:model,paint:match_result.paint}},now,review)
         if accepted && (code!="" || !eligible) {
             air_remember(mut flights.sizes,key,at,if eligible {model} else {Airframe{}})
         }

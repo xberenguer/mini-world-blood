@@ -16,7 +16,7 @@ import tempfile
 # The source mixes pure declarations with the Linux
 # host in these files. Select whole declarations in a throwaway package.
 # Anchors deliberately fail on layout changes rather than changing the repo.
-OMIT = {"back", "main", "pacing", "review", "onepic", "texring", "sweep", "mac", "macimage", "macwindow", "macmenu",
+OMIT = {"back", "main", "viewproof", "pacing", "review", "onepic", "texring", "sweep", "mac", "macimage", "macwindow", "macmenu",
         "macfeed", "macfeedtests", "macreports", "macstartup", "macanchor"}
 REMOVE = {
     "statusbar": [("fn mount_city(", "test ")],

@@ -1,6 +1,8 @@
 # East and south of the airport
 
-The camera now reaches Sunset Park east of the airfield and follows Las Vegas Boulevard and I-15 south past Town Square and Silverton to South Point. The optional map adds 14,499,840 samples. The complete map has 28,016,640 samples, just over twice the area of the earlier north and south maps together. The size of a city block on screen stays the same.
+The camera now reaches Sunset Park east of the airfield and follows Las Vegas Boulevard and I-15 south past Town Square and Silverton to South Point. The optional map adds 14,499,840 samples. These three regions have 28,016,640 samples, just over twice the area of the earlier north and south maps together. The size of a city block on screen stays the same.
+
+For North Las Vegas Airport, Springs Preserve and Lake Sahara, add the [west valley survey](WEST.md).
 
 ## Prepare the extension
 
@@ -59,16 +61,25 @@ One visible case is [Sunset Lake](https://www.openstreetmap.org/relation/3214896
 
 This product was made utilizing [VIIRS Nighttime Lights](https://eogdata.mines.edu/products/vnl/) data produced by the Earth Observation Group, Payne Institute for Public Policy, Colorado School of Mines. See the [EOG data notice](https://eogdata.mines.edu/files/EOG_products_CC_License.pdf), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and [Elvidge et al., 2017](https://doi.org/10.1080/01431161.2017.1342050).
 
-The [expanded table](../src/valleyradiance.blood) adds 959 outer cells and 82 interior cells to the existing 740. The inputs came from the [Esri NighttimeLightsMDNB service](https://di-lawimagery1.img.arcgis.com/arcgis/rest/services/NighttimeLightsMDNB/ImageServer), using the same five cloud-free monthly composites as the north. Follow these steps to reproduce the additional medians.
+The [expanded table](../src/valleyradiance.blood) retains the original 740 medians, 959 outer cells and 82 interior cells. The western lighting survey adds another 772. The inputs came from the [Esri NighttimeLightsMDNB service](https://di-lawimagery1.img.arcgis.com/arcgis/rest/services/NighttimeLightsMDNB/ImageServer), using the same five monthly composites as the north. Follow these steps to reproduce the additional medians.
 
 1. Invert the Strip projection at every ground sample in the full rectangle. Keep the four grid neighbours used for bilinear interpolation. For a new extension, subtract cells already present and enlarge the grid if the bounds change.
 2. For column i and row j, take the nearest raw radiance at longitude `−115 − 12.5/60 + (i + 0.5)/240` and latitude `36.15 − (j + 0.5)/240`. Use January, June, August, October and December 2025, monthly V1 `vcmslcfg` composites with stray-light correction.
 3. Require positive cloud-free coverage for all five readings. Take the median of five, round to integer and cap at 1,400. The 4,795 outer samples yielded medians from 17 through 636 with a sum of 75,122. Another 410 samples filled gaps in the south including the airport. The 82 additional medians range from 25 through 294 and sum to 11,015.
-4. Use `world_zone` on every sheet, including the lighting pass over the central view. At each position interpolate the same four neighbours in the 64 × 53 grid starting at column −19, row −12. Only discarded padding beyond the outer boundary can clamp. The [coverage test](../src/valleytests.blood) checks all 28,016,640 ground positions and compares overlapping cuts of a neutral surface.
+4. For the western survey, use the [raw monthly samples](https://di-lawimagery1.img.arcgis.com/arcgis/rest/services/NighttimeLightsMDNB/ImageServer/getSamples) at the same pixel centres. The five raster IDs were 132, 137, 139, 141 and 142. All 3,860 new readings had 9 to 20 cloud-free observations. The 772 new medians range from 30 to 214 nW/cm²/sr and sum to 55,830. A fresh check of the 630 readings in the 126 shared cells reproduced every earlier median. The table stores each shared value once.
+5. Use `world_zone` on every sheet, including the lighting pass over the central view. The 78 × 63 grid starts at column −33, row −22. All 2,553 measured cells retain their original geographic positions. Only discarded padding beyond the outer boundary can clamp. The earlier 64 × 53 [valley grid](../src/valleyradiance.blood) remains available to callers working within its original bounds.
+
+The [western coverage tests](../src/westradiancetests.blood) check the light field from x = −3,555 to 4,892 and y = −1,664 to 3,199 inclusive. All 28,016,640 earlier readings remain unchanged. Each of the 13,074,432 western positions has all four measured neighbours. Across the join at x = −868 and −867, 4,505 rows have identical integer radiance and the other 359 differ by one unit. Overlapping night renders of the same neutral surface agree across this join. The lighting coverage is independent of the camera and available terrain files.
 
 Rebuild the exposures together in a fresh directory with `--sun-prepare`. An old file remains readable but mixing generations can bring back a lighting step where sheets meet. In the Sunset Park view the old lookup held an airport pavement sample at 212 and then transitioned into the next sheet over 24 samples. The common grid reads 67 at both (3356, 545) and (3357, 545).
 
 These are area-level nighttime measurements. Each cell covers several blocks. Street lighting and hotel window activity still respond to the model's local clock.
+
+## Western sunlight
+
+The [western bake](../src/westsolar.blood) leaves the daytime ground clear of fixed shadows. After the two RGB exposures, each of 1,344 × 2,432 tiles stores a height and four ground visibility bits. The 128-sample halo supplies nearby obstructions. The [shadow calculation](../src/solarfield.blood) attaches these 6,537,216 bytes once after restoring the original terrain from a matching `sun.bin`. The SUN1 file format stays unchanged.
+
+A ray keeps its original map coordinates when it crosses x = −867. The [tests](../src/westsolartests.blood) check silhouettes against the original encoder, both directions across the join, the first and last western pixels and diagonal shadows during a pan.
 
 ## File and replay checks
 

@@ -1,0 +1,112 @@
+namespace projector
+
+// Exercise the actual camera, daylight sweep and glyph cache without
+// opening the desktop, the observation feeds or the checkpoint owner.
+fn west_check(day:[u32],night:[u32],margins:[u32],dark:[u32],move map:South)->i32 needs {std.sys.Fs,std.sys.Stdio} {
+    if !west_ready(map) {
+        std.sys.Stdio.eprintln("Need matching --sun-prepare and --west-prepare surveys and registered margins")
+        return 3
+    }
+    let city=window_city()
+    city.cache.south=map
+    city.cache.terrain=Vec.filled(day.len(),0u32)
+    let rtc=rtc_load()
+    let noon=1798401600000i64
+    let sunset=noon+(vegas_date(noon).sunset-720).to_i64()*60000
+    let checks=0i64
+    let repeat=0i64
+    let copy=Vec.filled(city.pixels.len(),0u32)
+    // Approach the 1281-wide lookahead from both sides on odd and
+    // even steps. Include the wing's last half sample, three-way rows
+    // below the artwork and the bottom row of the final packed triple.
+    for ms in [noon,sunset,noon+36000000] {
+        let period=if ms==noon {"noon"} else if ms==sunset {"sunset"} else {"night"}
+        for p in [west_pan(PAN_FAR_WEST,PAN_NORTH),west_pan(PAN_FAR_WEST+1,PAN_NORTH+1),
+                west_pan(-6388,-3316),west_pan(-3760,-1592),west_pan(-6714,3096),
+                west_pan(PAN_FAR_WEST,PAN_FAR_SOUTH),west_pan(-4295,4735),west_pan(-4294,4736),
+                west_pan(-4293,4736),west_pan(-4292,4735),west_pan(-4293,4734),
+                west_pan(-1736,4735),west_pan(-1735,4736),west_pan(-1734,4736),west_pan(-1735,4735),
+                west_pan(-1735,1655),west_pan(-1736,1664),west_pan(-1735,1409),west_pan(-1734,1408),
+                west_pan(-1733,1407),west_pan(-1735,1409),west_pan(-1735,-1),west_pan(-1734,0),
+                west_pan(-1733,1),west_pan(-1735,1),west_pan(-1735,-3327),west_pan(-1734,-3328),
+                west_pan(-1733,-3327),west_pan(-1734,-3328),west_pan(-1735,-3327),
+                west_pan(-2759,-1),west_pan(-2758,0),west_pan(-2757,1),west_pan(-2756,1),
+                west_pan(-2561,0),west_pan(-2560,0),west_pan(-2559,1),west_pan(-2757,0),
+                west_pan(-2758,0),west_pan(-2759,0)] {
+            city.pan=west_pan(p.x,p.y)
+            let elapsed=checks*33
+            if !window_frame(mut city,day,night,margins,dark,rtc,ms,elapsed,[],[]) {return 4}
+            if city.pan.x!=p.x || city.pan.y!=p.y ||
+                    !survey_matches(city.cache.terrain,city.frame,city.sides,city.cache.south,p,city.level) {
+                std.sys.Stdio.eprintln("West crop differs at ${p.x},${p.y} · ${period} · check ${checks}")
+                return 5
+            }
+            if p.x== -6388 && ppm_frame("west-airport-${period}.ppm",city.pixels)!=0 {return 3}
+            if p.x== -3760 && ppm_frame("west-preserve-${period}.ppm",city.pixels)!=0 {return 3}
+            if p.x== -6714 && ppm_frame("west-lake-${period}.ppm",city.pixels)!=0 {return 3}
+            checks+=1
+        }
+        // Repeat a held frame, pan out and back, force a cold redraw
+        // and compare the entire ASCII image, including moving overlays.
+        for p in [west_pan(-6388,-3316),west_pan(-6714,3096),west_pan(-4294,4736),
+                west_pan(-2758,-10),west_pan(-1734,1409),west_pan(-1734,-2000)] {
+            for step in [0i32,0,1,2,1,0,-1,0] {
+                let now=ms+repeat*67
+                let at=(checks+repeat)*33
+                city.pan=west_pan(p.x+step,p.y+step)
+                if !window_frame(mut city,day,night,margins,dark,rtc,now,at,[],[]) {return 4}
+                copy_pixels(mut copy,0,city.pixels,0,city.pixels.len())
+                city.cache.valid=false
+                city.cache.aligned=false
+                city.cache.far=false
+                city.cache.south.level= -1
+                for key in mut city.keys {key=0}
+                if !window_frame(mut city,day,night,margins,dark,rtc,now,at,[],[]) {return 4}
+                for i in 0u64..copy.len() {
+                    if copy[i]!=city.pixels[i] {
+                        std.sys.Stdio.eprintln("West redraw differs at ${city.pan.x},${city.pan.y} · ${period} · ${repeat} · pixel ${i}")
+                        return 6
+                    }
+                }
+                repeat+=1
+            }
+        }
+    }
+    // Rewind from the stern wake on an otherwise quiet, held view.
+    // The sparse pass must erase the last outing and restore it exactly.
+    for ms in [1798401960000i64,1801360680000] {
+        let period=if ms==1798401960000 {"day"} else {"night"}
+        let at=(checks+repeat)*33
+        city.pan=west_pan( -6610,3050)
+        for step in 0i64..4 {
+            let live=step!=2
+            let utc=if live {ms} else {ms-(vegas_date(ms).hour.to_i64()-3)*3600000}
+            if !window_frame(mut city,day,night,margins,dark,rtc,utc,at+step*33,[],[]) {return 4}
+            let ink=0i32
+            let first=(2*SAHARA_LEFT-city.pan.x)/5
+            let top=(2*SAHARA_TOP-city.pan.y+1)/7
+            for y in top.to_u64()..top.to_u64()+56 {
+                for x in first.to_u64()..first.to_u64()+52 {
+                    if city.keys[512*y+x]==0 {ink+=1}
+                }
+            }
+            if (live && ink==0) || (!live && ink!=0) {
+                std.sys.Stdio.eprintln("Lake foreground · ${period} · step ${step} · ${ink} glyphs")
+                return 7
+            }
+            if step==0 {
+                copy_pixels(mut copy,0,city.pixels,0,city.pixels.len())
+                if ppm_frame("west-boat-${period}.ppm",city.pixels)!=0 {return 3}
+            } else if live {
+                for i in 0u64..copy.len() {
+                    if copy[i]!=city.pixels[i] {
+                        std.sys.Stdio.eprintln("Lake replay differs · ${period} · step ${step} · pixel ${i}")
+                        return 8
+                    }
+                }
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("${checks} independent west crops · ${repeat} full redraws · noon, sunset and night")
+    0
+}

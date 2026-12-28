@@ -29,3 +29,7 @@ Projecting the southwest and southeast ends at grade gives (7410.71,
 27.16 samples. The west end projects lower than the east.
 
 The single screen spans about 78% of the front width and most of the space between the two ledges. Aperture size, stone lighting and relative LED brightness are visual estimates. The image holds steady as the lighting changes. Check its continuity across the old insert line, open arch and return at (6428,4736). The sign occupies only about four columns by six rows of printable cells. A corner clip at (4858,4013) exercises both map boundaries. No source photograph or lettering is embedded in the code.
+
+## Arch and lanterns
+
+The front opening has a raised keystone, recessed pier panels and a lighter stone surround. The [April 2026 freeway approach](https://www.youtube.com/watch?v=RrthZx_C9SU&t=178s) shows warm pinpoints on darker panels under the main sill. The apparent lamp size and falloff are estimates. The existing ray mask keeps the arch open. Sight lines through it take precedence over surface trim.
