@@ -5,20 +5,27 @@ namespace projector
 @derive(Copy)
 struct AirOutline {body:f64,fin:f64,engine:f64,edge:f64}
 @inline
-fn air_outline(a:f64,v:f64)->AirOutline {
+fn air_outline(a:f64,v:f64)->AirOutline {jet_outline(JetPlan{},a,v)}
+
+@inline
+fn jet_outline(plan:JetPlan,a:f64,v:f64)->AirOutline {
     let nose=std.f64.max(0.0,a-12.0)
     let tail=std.f64.max(0.0,-8.0-a)
-    let body=std.f64.min(16.2-std.f64.abs(a),1.8-v-0.09*nose*nose-0.16*tail)
+    let body=std.f64.min(16.2-std.f64.abs(a),plan.body-v-0.09*nose*nose-0.16*tail)
     let main=std.f64.min(14.0-v,2.8-0.135*v-std.f64.abs(a+0.42*v-2.0))
     let fin=std.f64.min(5.0-v,1.5-0.12*v-std.f64.abs(a+11.9+0.4*v))
-    let engine=std.f64.min(1.55-std.f64.abs(a-3.1),1.12-std.f64.abs(v-4.9))
+    let engine=std.f64.min(1.55-std.f64.abs(a-plan.fore),plan.radius-std.f64.abs(v-plan.inner))
+    if plan.outer>0.0 {
+        let outboard=std.f64.min(1.55-std.f64.abs(a-plan.aft),plan.radius-std.f64.abs(v-plan.outer))
+        engine=std.f64.max(engine,outboard)
+    }
     let shape=std.f64.max(std.f64.max(body,main),std.f64.max(fin,engine))
     AirOutline{body:body,fin:fin,engine:engine,edge:shape}
 }
 
 // Include the 1.55-unit rim. Only wings and engines reach v >= 6.6.
 // The swept wing then has |a| < 2.35 + 0.285*15.55 and the engines
-// have |a| < 6.2. Keep the four-sample light aircraft on their own path.
+// have |a| <= 6.35. Keep the four-sample light aircraft on their own path.
 @inline
 fn swept_clear(a:f64,v:f64)->bool {
     let u=std.f64.abs(a)
@@ -45,6 +52,7 @@ fn plane_ink(mut pix:[u32],mut prev:[u64],mut tiles:u64,j:RampJet,light:i32,mut 
     // Compact planes already have a fine outline on the Strip. Keep it
     // intact and blend just the tail tint as the shadow appears.
     let alpha=j.p.opacity.to_f64()*(if swept {j.detail.to_f64()/256.0} else {1.0})
+    let plan=jet_plan(j.p.model)
     let axes=air_shape(j.p)
     let ux=axes.u
     let uy=axes.v
@@ -62,9 +70,9 @@ fn plane_ink(mut pix:[u32],mut prev:[u64],mut tiles:u64,j:RampJet,light:i32,mut 
     let ink=if j.style!=.Reported {0xf49928u32}
         else if swept {0x23e2f6}
         else {twilight(0x23e2f6,0xf49928,j.detail.to_u32())}
-    let top=twilight(0xfff6df,0xb2c4df,light.to_u32())
+    let paint=if swept {visible_paint(j.p,j.style)} else {0u8}
+    let coat=air_coat(paint,light)
     let wing=twilight(0xdfdde0,0x91a4c7,light.to_u32())
-    let belly=twilight(0x9894a0,0x525779,light.to_u32())
     let active=j.style!=.Stand && (j.p.speed>0.5 || (j.style==.Model && j.p.ground))
     // A faint outline separates the swept wing from pale apron paving.
     for y in std.num.max(0,py.to_i32()-half_y)..=std.num.min(1663,py.to_i32()+half_y) {
@@ -77,7 +85,7 @@ fn plane_ink(mut pix:[u32],mut prev:[u64],mut tiles:u64,j:RampJet,light:i32,mut 
             let b=(dy*ux-dx*uy)*inv
             let v=std.f64.abs(b)
             if j.p.model.form==.Swept && swept_clear(a,v) {continue}
-            let outline=type_outline(j.p.model.form,a,v)
+            let outline=model_outline(j.p.model.form,plan,a,v)
             let shape=outline.edge
             let body=outline.body
             let a0=std.f64.min(0.58,std.f64.max(0.0,(shape+1.55)*0.62))
@@ -100,12 +108,15 @@ fn plane_ink(mut pix:[u32],mut prev:[u64],mut tiles:u64,j:RampJet,light:i32,mut 
             if a0<=0.0 {continue}
             let c=wing
             if body> -0.2 {
-                c=if a< -9.0 {ink} else if b>0.95 {belly} else {top}
+                c=if a< -9.0 {ink} else if b>0.95 {coat.side} else {air_panel(coat,a)}
                 if a>12.0 && a<13.8 && v<1.2 {c=0x363d5b}
             } else if outline.fin> -0.4 {c=ink}
             else if outline.engine> -0.4 {
-                let lip=match j.p.model.form {.TwinProp=>6.0, .Executive=> -4.1, _=>3.6}
-                c=if a>lip {0x414561} else {belly}
+                let lip=match j.p.model.form {
+                    .TwinProp=>6.0, .Executive=> -4.1, .LongJet=> -5.9,
+                    .RegionalJet=> -6.8, .RegionalProp=>4.8, _=>jet_lip(plan,v)
+                }
+                c=if a>lip {0x414561} else {coat.engine}
             }
             else if active && v>12.8 {c=if b<0.0 {0xff3f29} else {0x3df682}}
             let k=(2560*y+x).to_u64()

@@ -1,0 +1,95 @@
+namespace projector
+
+// Hold only confirmed physical dimensions for gaps in a local session.
+// A missing type can use a recent match. An explicit new designator,
+// even an unknown one, always supersedes it. No paint or route history.
+@derive(Copy)
+struct AirSize {key:i32=0,at:i64=0,model:Airframe=Airframe{}}
+
+fn air_public(row:std.json.DocNode,key:i32)->bool {
+    if key<=16777216 || key>=33554431 {return false}
+    if row.get("dbFlags") is .Some(bits) {
+        let flags=bits.as_i64() ?? -1
+        return flags==0 || flags==2
+    }
+    true
+}
+
+fn air_remember(mut sizes:[AirSize],key:i32,at:i64,model:Airframe) {
+    let slot=0u64
+    for i in 0u64..sizes.len() {
+        if sizes[i].key==key {
+            if at<sizes[i].at {return}
+            slot=i
+            break
+        }
+        if sizes[i].at<sizes[slot].at {slot=i}
+    }
+    if model.quality==2 {sizes[slot]=AirSize{key:key,at:at,model:model}}
+    else if sizes[slot].key==key {sizes[slot]=AirSize{}}
+}
+
+test "Air size survives missing reports without holding position, paint or an unconfirmed type" {
+    let t=1798361742500i64
+    let raw=test_air_packet()
+    let known=raw.replace(r#""lat""#,r#""t":"B738","flight":"@1","lat""#).replace("@","SWA")
+    let pool=FlightPool{}
+    let points=[Plane{};1]
+    assert update_flights(mut pool,known,t)
+    assert pool.sizes[0].model==airframe("B738","")
+    assert update_flights(mut pool,known.replace("1742500","1747500").replace("B738","B77W").replace("36.080","36.390"),t+5000)
+    assert pool.sizes[0].model==airframe("B738","")
+    assert update_flights(mut pool,r#"{"now":1798361790000,"ac":[]}"#,t+48000)
+    assert pool.lines[0].key==0
+    assert update_flights(mut pool,raw.replace("1742500","1842500"),t+100000)
+    assert flight_points(mut points,pool,t+112000)==0
+    assert update_flights(mut pool,raw.replace("1742500","1847500"),t+105000)
+    assert flight_points(mut points,pool,t+113000)==1
+    assert points[0].model==airframe("B738","") && points[0].paint==0
+    assert update_flights(mut pool,raw.replace("1742500","1942500").replace("ffFACE","ffFADE"),t+200000)
+    assert pool.lines[0].fixes[0].point.model.quality==0
+    assert update_flights(mut pool,raw.replace("1798361742500","1798363543500"),t+1801000)
+    assert pool.sizes[0].key==0 && pool.lines[0].fixes[0].point.model.quality==0
+}
+
+test "Air size excludes non-ICAO and protected fields and respects corrected models" {
+    let t=1798361742500i64
+    let known=test_air_packet().replace(r#""lat""#,r#""t":"B738","dbFlags":0,"lat""#)
+    for bad in [known.replace("ffFACE","~ffFACE"),known.replace("Flags\":0","Flags\":4")] {
+        let pool=FlightPool{}
+        assert update_flights(mut pool,bad,t)
+        assert pool.sizes[0].key==0
+    }
+    let flights=FlightPool{}
+    assert update_flights(mut flights,known,t)
+    assert update_flights(mut flights,known.replace("B738","AS50").replace("1742500","1842500"),t+100000)
+    assert flights.sizes[0].model.rotor
+    let hover=test_air_packet().replace("track","true_heading").replace("1742500","1942500")
+    assert update_flights(mut flights,hover,t+200000)
+    assert flights.lines[0].fixes[0].point.model.rotor
+    assert update_flights(mut flights,known.replace("B738","ZZZZ").replace("1742500","2042500"),t+300000)
+    assert flights.sizes[0].key==0 && flights.lines[0].fixes[0].point.model.quality==0
+}
+
+test "Air paint crosses airport detail boundaries and excludes simulated positions" {
+    let p=Plane{model:airframe("B738",""),opacity:256,track:90.0,speed:160.0}
+    for style in [PlanePaint.Strip,PlanePaint.Reported,PlanePaint.Stand,PlanePaint.Model] {
+        for light in [0i32,116,256] {
+            let a=Vec.filled(1280*832,0u32)
+            let b=Vec.filled(1280*832,0u32)
+            p.paint=0
+            paint_jet(mut a,p,875,light,640.5,416.5,style)
+            p.paint=SWA_NEVADA
+            paint_jet(mut b,p,875,light,640.5,416.5,style)
+            let different=0i32
+            for y in 400i32..432 {
+                for x in 616i32..664 {
+                    let k=(1280*y+x).to_u64()
+                    assert (a[k]==0)==(b[k]==0)
+                    if a[k]!=b[k] {different+=1}
+                }
+            }
+            if style==.Strip || style==.Reported {assert different>5} else {assert different==0}
+        }
+    }
+}

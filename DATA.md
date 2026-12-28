@@ -39,6 +39,8 @@ On macOS and Linux, `--city-weather` can fetch [NOAA airport weather](https://av
 
 On macOS, `--desktop-live` starts a live tour. `--city`, `--desktop` and `--desktop-tour` start offline. Use **LV** in desktop mode to switch sources. Requests use fixed Las Vegas locations. The [Mac transport notes](docs/OBSERVATIONS.md) describe limits, storage and source credits. The platform hosts handle HTTPS. Shared Blood code parses and renders the observations.
 
+Aircraft shape uses the reported [type](docs/jettypes.md) or a size estimate. One session may reuse confirmed dimensions for up to 30 minutes. The operator and a small set of dated commercial registrations can indicate [paint colors](docs/airpaint.md). Received registration strings and callsigns never enter playback or persistent storage. The feed does not report the current paint. The Mac **LV** menu and both hosts’ `--data-check` show aggregate regional coverage. Scheduled aircraft separately use compatible [stand and fleet estimates](docs/airpaint.md#simulated-arrivals-and-stays). They cannot receive a special paint assignment.
+
 Run `./projector --data-check` once with an internet connection and a current timetable to check the three inputs without a display. Stop other live copies first to avoid duplicate requests. Compare aggregate freshness and matching trip counts. A zero in-view count can be accurate between flights or buses.
 
 ## Local simulation

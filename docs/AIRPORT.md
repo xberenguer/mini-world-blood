@@ -6,6 +6,8 @@ The extended map shows KLAS at its registered scale. **Amber tails** mark simula
 
 **Cyan tails** mark reported aircraft on the airport view. Live mode uses a short playback buffer to interpolate positions. A missing report never turns into a simulated flight. On startup the runway can be empty until two usable observations bracket the display time. Stale tracks fade out. No callsigns, registrations or raw reports go into city history.
 
+The renderer recognizes [389 aircraft designators](jettypes.md), including [eleven four-engine variants](jetdetail.md). Length and span follow representative models. The [paint lookup](airpaint.md) distinguishes 15 dated commercial aircraft assignments from 15 estimated operator palettes. It uses neutral colors when there is no match. Logos and fine lettering fall below the character grid. Modeled turns can carry the [standard operator colors](airpaint.md#simulated-arrivals-and-stays) on approach and departure. The source marker stays amber.
+
 This is an illustrative desktop scene. It cannot establish current runway use, air traffic clearances or flight status.
 
 ## Aircraft sizes in the offline fleet
@@ -226,6 +228,24 @@ On Apple silicon the shadow checks matched every pixel across 296 full redraw co
 ## Scale and pavement
 
 When a report carries a supported ICAO aircraft type, wings and fuselage use separate dimensions. The camera projects them along the heading and across it. A weight class alone gives only a rough size. Without either, the drawing uses a representative narrowbody. Aircraft stay visible through a slow ground transition even if the last airborne sample is below the usual speed cutoff. The airborne or ground flag still comes from the report.
+
+#### Reported shapes
+
+The [shared catalog](jettypes.md) covers 389 ICAO designators. The table below lists the 54 examples in the heading replay. It reads only the optional aircraft model field `t` for these dimensions. The `type` field describes the message source. A category fallback never picks a particular model by chance. A higher quality identification updates the current segment. An absent or unrecognized code on the next fix does not shrink it again.
+
+| Plan view | Designators checked |
+| --- | --- |
+| Swept wing, underwing engines | BCS1, BCS3, E170, E75S, E75L, E190, E195, E290, E295, B752, B753, B762, B763, B764, A332, A333, A339, A359, A35K |
+| Regional jet, aft engines | E135, E145, CRJ1, CRJ2, CRJ7, CRJ9 |
+| Regional turboprop | AT43, AT44, AT45, AT46, AT72, AT73, AT75, AT76, DH8A, DH8B, DH8C, DH8D |
+| Small business jet | BE40, C56X, C680, C700, H25B, E55P, CL30, CL35 |
+| Long, swept business jet | C750, GLEX, GL5T, GL7T, GLF4, GLF5, GLF6, GA5C, GA6C |
+
+Most dimensions come from the October 2024 [FAA Aircraft Characteristics Database](https://www.faa.gov/airports/engineering/aircraft_char_database). In the [spreadsheet](https://www.faa.gov/airports/engineering/aircraft_char_database/aircraft_data), join `ACD_Data` on `ICAO_Code`. Use `Length_ft` and the wingspan with winglets or sharklets when given, otherwise the plain span. Multiply feet by 30.48 and round to centimetres. A shared code such as E135 represents a family. Its FAA row gives 28.47 × 20.06 m, which can differ from the individual aircraft.
+
+Five of these rows use published manufacturer dimensions, in metres, length first. The [A220](https://www.airbus.com/sites/default/files/2021-11/EN-Airbus-A220-Facts-and-Figures-Nov2021.pdf#page=3) uses 35.00 × 35.10 for BCS1 and 38.70 × 35.10 for BCS3. The [ATR 42](https://www.atr-aircraft.com/wp-content/uploads/2020/07/Factsheets_-_ATR_42-600.pdf#page=1) uses 22.67 × 24.57 for AT46 and the [ATR 72](https://www.atr-aircraft.com/regional-mobility/regional-aircraft/) uses 27.17 × 27.05 for AT76. GLEX uses a representative [Bombardier Global](https://bombardier.com/en/media/2516/download#page=2) at 30.30 × 28.70.
+
+The [outlines](../src/lightcraft.blood) estimate sweep, engine position, propeller width and fuselage taper at this scale. Foreground and shadow use the same footprint. The display resolves only a few glyphs across a jet. Run `blood test --release --guard -k 'Reported airframes'` for synthetic updates, engine placement, all 54 models at eight headings after the final ASCII pass, and clipped damage at a half-sample pan.
 
 The map builder checks all four runway axes against the survey, including split ways. Each matched pavement gets its own displaced thresholds, painted numbers, crossing treatment and touchdown markings. At night the southwest view shows subdued blue taxiway lamps, three high-intensity runway systems and a quieter 01R/19L. The 26R, 26L and 01L approaches include seven light bars and a wider bank 1,000 feet from the threshold. Nearby lamps are grouped at this scale. Brightness is an artistic estimate. The view cannot tell which circuits the tower has selected.
 

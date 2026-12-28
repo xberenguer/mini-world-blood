@@ -1,0 +1,125 @@
+namespace projector
+
+test "Reported airframes distinguish the seven former fallbacks from a genuinely absent type" {
+    let codes=["BCS3","AT46","E135","E55P","CL35","GLEX","GL7T"]
+    let lengths=[3870i32,2267,2847,1564,2091,3030,3371]
+    let spans=[3510i32,2457,2006,1591,2100,2870,3179]
+    let forms=[WingForm.Swept,.RegionalProp,.RegionalJet,.Executive,.Executive,.LongJet,.LongJet]
+    let start=1798361742000i64
+    for i in 0u64..codes.len() {
+        let shape=airframe(codes[i],"A1")
+        assert shape.quality==2 && !shape.rotor && shape.form==forms[i]
+        assert shape.length==lengths[i] && shape.span==spans[i]
+        let raw=test_air_packet().replace(r#""track""#,r#""category":"A1","t":"TYPE","track""#)
+        let first=raw.replace("TYPE","")
+        let second=raw.replace("TYPE",codes[i]).replace("1742500","1747500")
+        let third=raw.replace("TYPE","????").replace("1742500","1752500")
+        let flights=FlightPool{}
+        let points=[Plane{};1]
+        assert update_flights(mut flights,first,start+500)
+        assert update_flights(mut flights,second,start+5500)
+        assert update_flights(mut flights,third,start+10500)
+        for dt in [12500i64,16000,20600] {
+            assert flight_points(mut points,flights,start+dt)==1
+            assert points[0].model==shape
+        }
+        assert flight_points(mut points,flights,start+22600)==0
+    }
+    assert airframe("????","A2")==category_shape("A2")
+    assert airframe("","")==Airframe{}
+}
+
+test "Reported airframes place engines aft on regional and long range jets and ahead on an ATR" {
+    let regional=type_outline(.RegionalJet, -8.1,2.66)
+    let business=type_outline(.LongJet, -7.5,2.15)
+    let prop=type_outline(.RegionalProp,5.35,6.1)
+    assert regional.engine>0.0 && regional.body<0.0 && regional.edge==regional.engine
+    assert business.engine>0.0 && business.body<0.0 && business.edge==business.engine
+    assert prop.engine>0.0 && prop.edge==prop.engine
+    assert type_outline(.RegionalProp,6.0,6.1).edge<0.0
+    assert type_outline(.RegionalJet,3.1,4.9).engine<0.0
+    assert type_outline(.LongJet,3.1,4.9).engine<0.0
+    for form in [WingForm.LongJet,.RegionalJet,.RegionalProp] {
+        let a=small_sweep(form,13.5)
+        assert type_outline(form,a,13.5).edge>0.0
+        assert type_outline(form,a,14.5).edge<0.0
+        assert type_outline(form,0.0,0.0).body>0.0
+        assert type_outline(form,17.0,0.0).edge<0.0
+    }
+    assert small_sweep(.LongJet,13.0)<small_sweep(.RegionalJet,13.0)
+    assert small_sweep(.RegionalJet,13.0)<small_sweep(.RegionalProp,13.0)
+}
+
+test "Reported airframes keep 54 types visible through ASCII conversion at eight headings" {
+    let names=[
+        "BCS1","BCS3","E170","E75S","E75L","E190","E195","E290","E295",
+        "B752","B753","B762","B763","B764","A332","A333","A339","A359","A35K",
+        "E135","E145","CRJ2","CRJ7","CRJ9","AT46","AT76","BE40","C56X","C680",
+        "C700","H25B","E55P","CL30","CL35","C750","GLEX","GL5T","GL7T","GLF4",
+        "GLF5","GLF6","GA5C","GA6C","CRJ1","AT43","AT44","AT45","AT72",
+        "AT73","AT75","DH8A","DH8B","DH8C","DH8D"
+    ]
+    let base=0x344059u32
+    let pix=Vec.filled(2560*1664,base)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    clear_damage(mut keys)
+    for i in 0u64..names.len()*8 {
+        let model=airframe(names[i/8],"")
+        assert model.quality==2 && model.length<=7400 && model.span<=6500
+        let x=24.25+(i%29).to_f64()*43.0
+        let y=31.00+(i/29).to_f64()*52.0
+        let p=Plane{track:(i%8).to_f64()*45.0,opacity:256,model:model,speed:117.0}
+        let j=RampJet{p:p,x:x,y:y,style:.Reported}
+        airframe_detail(mut pix,mut keys,mut tiles,j,if i%2==0 {256} else {0})
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix) && tiles!=0
+    for i in 0u64..names.len()*8 {
+        let x=49+86*(i%29)
+        let y=62+104*(i/29)
+        let visible=0i32
+        for row in y-8..y+9 {
+            for col in x-8..x+9 {
+                if pix[row*2560+col]!=base {visible+=1}
+            }
+        }
+        assert visible>4
+    }
+}
+
+test "Reported airframes clear their source marks and clipped shadows on an odd camera" {
+    let image=Vec.filled(1280*832,0u32)
+    let clean=Vec.filled(CROP_SIZE,0u32)
+    let rows=[0u64;238]
+    let marks=[0u64;832]
+    let pan=south_pan(4001,721)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let pix=Vec.filled(2560*1664,0xdddeddu32)
+    clear_damage(mut keys)
+    let tiles=0u64
+    for code in ["E135","GL7T","AT46","A35K","E55P"] {
+        let p=Plane{track:0.0,ground:true,opacity:256,model:airframe(code,""),speed:10.0}
+        for x in [-0.5f64,1279.5,640.0] {
+            for y in [-0.25f64,831.5,318.25] {
+                mark_apron(mut marks,x,y)
+                for angle in 0i32..8 {
+                    p.track=angle.to_f64()*45.0
+                    paint_jet(mut image,p,0,256,x,y,.Reported)
+                    paint_air_shadow(mut pix,mut keys,mut tiles,p,JetShade{x:x,y:y,power:100})
+                }
+            }
+        }
+    }
+    assert tiles!=0 && image[318u64*1280+640]!=0
+    clear_district(mut image,clean,marks,mut rows,pan)
+    for c in image {assert c==0}
+    for i in 0u64..pix.len() {
+        if pix[i]==0xdddeddu32 {continue}
+        let row=(i/2560+1)/7
+        let col=i%2560/5
+        assert keys[row*512+col]==0 && damaged(keys,row/17*16+col/32)
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+}
