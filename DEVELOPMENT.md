@@ -74,7 +74,7 @@ Run the native projector from a private directory with the registered strip and 
 ./projector --view-proof 1798428750000 1361 1061
 ```
 
-These two frames show the estimated halfway point of the stadium transfer on December 27, 2026 at 19:32:30 Pacific. The second camera is one pixel farther right and down. The valid x range is −1734 to 7226 and y is −3328 to 4736. Times range from 1577836800000 through 4102444800000.
+These two frames show the estimated halfway point of the stadium transfer on December 27, 2026 at 19:32:30 Pacific. The second camera is one pixel farther right and down. The valid x range is −1734 to 7226 and y is −3328 to 4736. With the matching [West valley layer](docs/WEST.md), x extends to −7110. Try `./projector --view-proof 1798428750000 -3760 -1592` for Springs Preserve. An unavailable western position fails before writing a frame. Times range from 1577836800000 through 4102444800000.
 
 Each invocation starts a clean offline frame and uses local timetables and screen packs when present. It does not read saved camera history, use network observations, move the desktop or change its clock. A successful run verifies the ASCII output and atomically writes a 2560 × 1664 RGB8 PPM image to `view-proof.ppm`. A failed run can leave an earlier proof in place. Check the exit code and copy the result before the next capture. Keep captures containing private artwork local.
 
