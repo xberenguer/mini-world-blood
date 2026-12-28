@@ -4,9 +4,9 @@ An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas ke
 
 **[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · [134 things to find and 88 replay links](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
 
-<a href="https://xberenguer.github.io/mini-world-blood/"><img src="docs/gallery/strip.webp" alt="Central Las Vegas on the public survey at night" width="100%"></a>
+<a href="https://xberenguer.github.io/mini-world-blood/"><img src="https://xberenguer.github.io/mini-world-blood/gallery/strip.webp?v=afc6258" alt="The illustrated central Strip at night, looking across the High Roller toward Bellagio" width="100%"></a>
 
-[Open the wide view](docs/gallery/vegas.webp) · Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)
+[Full frame](https://xberenguer.github.io/mini-world-blood/gallery/vegas.webp?v=afc6258) · [Replay this scene](https://xberenguer.github.io/mini-world-blood/#view=1798437724000,0,0) · [Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira · Map data © Google and [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)
 
 [Watch the skaters at Fontainebleau](https://xberenguer.github.io/mini-world-blood/#view=1798428600000,-368,-1243) or [visit the same deck in summer](https://xberenguer.github.io/mini-world-blood/#view=1782070200000,-368,-1243). Click or drag to move. Tap a time arrow for one minute, hold to speed up, or pick a time on the clock. Reload a replay to start it again. **Now** returns to live Vegas time without moving the camera. Try **Destinations → City tour** to explore hands-free.
 
@@ -14,15 +14,17 @@ The [browser view](docs/BROWSER.md) runs the same Blood scene at Las Vegas time.
 
 ## On the Strip
 
+[Play the fountains](https://xberenguer.github.io/mini-world-blood/#view=1798437795200,0,0) · [Find the Rio](https://xberenguer.github.io/mini-world-blood/#view=1798437930000,0,0) · [Ride the High Roller](https://xberenguer.github.io/mini-world-blood/#view=1798437724000,0,0) · [Catch the fireworks](https://xberenguer.github.io/mini-world-blood/#view=1798790456600,-1540,-3212)
+
 | Bellagio fountains | Plaza fireworks |
 |:---:|:---:|
-| <a href="docs/gallery/bellagio.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/bellagio.webp"><img src="docs/gallery/bellagio.gif" alt="Banks of white jets arc across the blue lake, then fall away in sequence" width="100%"></picture></a> | <a href="docs/gallery/plaza.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/plaza.webp"><img src="docs/gallery/plaza.gif" alt="Gold and pink fireworks expand above Downtown Las Vegas near the Plaza" width="100%"></picture></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/bellagio.gif?v=afc6258"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/bellagio.webp?v=afc6258"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bellagio.gif?v=afc6258" alt="Banks of white jets arc across the blue lake, then fall away in sequence" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/plaza.gif?v=afc6258"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/plaza.webp?v=afc6258"><img src="https://xberenguer.github.io/mini-world-blood/gallery/plaza.gif?v=afc6258" alt="Gold and pink fireworks expand above Downtown Las Vegas near the Plaza" width="100%"></picture></a> |
 
 | Rio | High Roller |
 |:---:|:---:|
-| <a href="docs/gallery/rio.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/rio.webp"><img src="docs/gallery/rio.gif" alt="Violet and blue light travels up the two curved Rio towers" width="100%"></picture></a> | <a href="docs/gallery/high-roller.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/high-roller.webp"><img src="docs/gallery/high-roller.gif" alt="Colored cabin lights rotate around the High Roller observation wheel" width="100%"></picture></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/rio.gif?v=afc6258"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rio.webp?v=afc6258"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rio.gif?v=afc6258" alt="Violet and blue light travels up the two curved Rio towers" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/high-roller.gif?v=afc6258"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/high-roller.webp?v=afc6258"><img src="https://xberenguer.github.io/mini-world-blood/gallery/high-roller.gif?v=afc6258" alt="Colored cabin lights rotate around the High Roller observation wheel" width="100%"></picture></a> |
 
-The fountain banks sweep across the lake in groups. [Sphere playback](docs/SPHERE.md) uses reviewed motion recordings at their source frame rates. The public gallery leaves its glass unlit. See the [Paris tower, hotel and Strip lighting notes](docs/STRIP-LIGHTS.md). The clips here cut between different times and seasons. The two Rio towers share a lighting sequence, while the High Roller follows its own opening hours.
+The fountain banks sweep across the lake in groups. [Sphere playback](docs/SPHERE.md) uses reviewed motion recordings at their source frame rates. The public gallery leaves its glass unlit. See the [Paris tower, hotel and Strip lighting notes](docs/STRIP-LIGHTS.md). Each clip shows a continuous interval. The examples span different times and seasons. The two Rio towers share a lighting sequence, while the High Roller follows its own opening hours.
 
 ## A year at Spanish Trail
 
@@ -40,7 +42,7 @@ Watch the fairways green up in spring. The small putting greens hold their color
 
 | Fontainebleau | Fremont Street |
 |:---:|:---:|
-| <a href="docs/gallery/rink.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/rink.webp"><img src="docs/gallery/rink.gif" alt="Skaters move across a lit winter rink beside the blue hotel tower" width="100%"></picture></a> | <a href="docs/gallery/fremont.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/fremont.webp"><img src="docs/gallery/fremont.gif" alt="Light patterns move down the Fremont Street canopy between downtown hotels" width="100%"></picture></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/rink.gif?v=afc6258"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rink.webp?v=afc6258"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rink.gif?v=afc6258" alt="Skaters move across a lit winter rink beside the blue hotel tower" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/fremont.gif?v=afc6258"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/fremont.webp?v=afc6258"><img src="https://xberenguer.github.io/mini-world-blood/gallery/fremont.gif?v=afc6258" alt="Light patterns move down the Fremont Street canopy between downtown hotels" width="100%"></picture></a> |
 
 At midnight fireworks rise over the Plaza. Downtown, the [street closures](docs/NEWYEAR.md) change where cars and pedestrians can go. The [winter rink](docs/OASIS.md) occupies the same deck as the summer pool.
 
@@ -48,11 +50,11 @@ At midnight fireworks rise over the Plaza. Downtown, the [street closures](docs/
 
 | Harry Reid International Airport | I-15 |
 |:---:|:---:|
-| <a href="docs/gallery/landing.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/landing.webp"><img src="docs/gallery/landing.gif" alt="A simulated jet touches down and rolls along the runway in daylight" width="100%"></picture></a> | <a href="docs/gallery/assistance.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/assistance.webp"><img src="docs/gallery/assistance.gif" alt="Emergency lights mark a simulated roadside stop beside passing traffic" width="100%"></picture></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/landing.gif?v=afc6258"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/landing.webp?v=afc6258"><img src="https://xberenguer.github.io/mini-world-blood/gallery/landing.gif?v=afc6258" alt="A simulated jet touches down and rolls along the runway in daylight" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/assistance.gif?v=afc6258"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/assistance.webp?v=afc6258"><img src="https://xberenguer.github.io/mini-world-blood/gallery/assistance.gif?v=afc6258" alt="Emergency lights mark a simulated roadside stop beside passing traffic" width="100%"></picture></a> |
 
 | Las Vegas Boulevard | Arena traffic |
 |:---:|:---:|
-| <a href="docs/gallery/boulevard.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/boulevard.webp"><img src="docs/gallery/boulevard.gif" alt="Headlights approach a queue near the Bellagio lake as brake lights brighten" width="100%"></picture></a> | <a href="docs/gallery/traffic.webp"><img src="docs/gallery/traffic.webp" alt="Traffic entering the south Strip and parking areas before an arena event" width="100%"></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/boulevard.gif?v=afc6258"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/boulevard.webp?v=afc6258"><img src="https://xberenguer.github.io/mini-world-blood/gallery/boulevard.gif?v=afc6258" alt="Headlights approach a queue near the Bellagio lake as brake lights brighten" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/traffic.webp?v=afc6258"><img src="https://xberenguer.github.io/mini-world-blood/gallery/traffic.webp?v=afc6258" alt="Traffic entering the south Strip and parking areas before an arena event" width="100%"></a> |
 
 Follow a simulated [aircraft](docs/AIRPORT.md) from the runway to a gate. On the freeway, a [roadside incident](docs/INCIDENTS.md) can close a lane. Closer to the Strip, brake lights brighten as cars slow. [Arena events](docs/ARENA.md) change demand on the approach roads.
 
@@ -60,17 +62,17 @@ Follow a simulated [aircraft](docs/AIRPORT.md) from the runway to a gate. On the
 
 | Kickoff at Allegiant | An evening concert |
 |:---:|:---:|
-| <a href="docs/gallery/gameday.webp"><img src="docs/gallery/gameday.webp" alt="A brightly lit stadium roof and full parking lots during a daytime game" width="100%"></a> | <a href="docs/gallery/concert.webp"><img src="docs/gallery/concert.webp" alt="The same arena after dark with a violet concert glow beneath the roof" width="100%"></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/gameday.webp?v=afc6258"><img src="https://xberenguer.github.io/mini-world-blood/gallery/gameday.webp?v=afc6258" alt="A brightly lit stadium roof and full parking lots during a daytime game" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/concert.webp?v=afc6258"><img src="https://xberenguer.github.io/mini-world-blood/gallery/concert.webp?v=afc6258" alt="The same arena after dark with a violet concert glow beneath the roof" width="100%"></a> |
 
 | Summer at the pool | Winter at the rink |
 |:---:|:---:|
-| <a href="docs/gallery/summer.webp"><img src="docs/gallery/summer.webp" alt="A blue curving tower and the Fontainebleau pool deck in summer daylight" width="100%"></a> | <a href="docs/gallery/winter.webp"><img src="docs/gallery/winter.webp" alt="The same deck lit up for skating in winter" width="100%"></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/summer.webp?v=afc6258"><img src="https://xberenguer.github.io/mini-world-blood/gallery/summer.webp?v=afc6258" alt="A blue curving tower and the Fontainebleau pool deck in summer daylight" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/winter.webp?v=afc6258"><img src="https://xberenguer.github.io/mini-world-blood/gallery/winter.webp?v=afc6258" alt="The same deck lit up for skating in winter" width="100%"></a> |
 
 The [stadium calendar](docs/LANDMARKS.md) changes the roof lighting, crowds and parking. Arrivals fill the [lots](docs/STADIUMLOTS.md) before kickoff. After the game, traffic reverses.
 
-<a href="docs/gallery/south-strip.webp"><img src="docs/gallery/south-strip.webp" alt="Las Vegas Boulevard at night, from Bellagio to the beam on Luxor" width="100%"></a>
+<a href="https://xberenguer.github.io/mini-world-blood/gallery/south-strip.webp?v=afc6258"><img src="https://xberenguer.github.io/mini-world-blood/gallery/south-strip.webp?v=afc6258" alt="Las Vegas Boulevard at night, from Bellagio to the beam on Luxor" width="100%"></a>
 
-[See the Luxor beam up close](docs/gallery/luxor.webp) · [Explore Downtown](docs/gallery/downtown.webp) · [View the airport](docs/gallery/airfield.webp)
+[See the Luxor beam up close](https://xberenguer.github.io/mini-world-blood/gallery/luxor.webp?v=afc6258) · [Explore Downtown](https://xberenguer.github.io/mini-world-blood/gallery/downtown.webp?v=afc6258) · [View the airport](https://xberenguer.github.io/mini-world-blood/gallery/airfield.webp?v=afc6258)
 
 ## Build
 
@@ -141,7 +143,7 @@ Both platforms run at real speed. A held key accelerates through the previous 24
 
 Run `python3 tools/vegas_check.py` with Blood on your path to test the shared renderer offline. It exercises 56 moving frames and two fixed scenes without a display or artwork.
 
-- Run [`tools/gallery.sh check`](DEVELOPMENT.md#ascii-gallery) to verify every still and every frame of the GitHub animations against the same printable font.
+- Run [`tools/gallery.sh check`](DEVELOPMENT.md#ascii-gallery) to verify the survey archive. The [illustrated release](DEVELOPMENT.md#ascii-gallery) checks its own stills and animation frames with the same font.
 - Run `./projector --ascii-check` with the registered city and prepared valley, including the airport people mover, to verify each character in the finished frames.
 - On either system, run `./projector --show-proof` and `./projector --nye-proof` separately. Each overwrites `proof.ppm`. Compare it before the next run. For a direct comparison, use identical `strip.png` and `margins.png` on both systems and omit `deuce.json`. Native JPEG decoding and resampling can produce different input pixels.
 - On macOS, run `./projector --window-check` twice to exercise startup, animation, three resizes and clean exit. Each run requires 96 updates, changing frame pixels and at least four distinct backing sizes.

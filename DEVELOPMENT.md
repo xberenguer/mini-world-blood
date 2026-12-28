@@ -6,13 +6,13 @@ The simulation, lighting, clock, input and ASCII drawing are written in Blood. L
 
 The whole scene must resolve to printable ASCII, including the smallest moving lights. Mark new foreground details before `ascii_repaint` and verify the final output with `./projector --ascii-check`. A still or animation in this repository must meet the same rule.
 
-Use Blood 0.0.22 and FFmpeg with the WebP encoder and GIF palette filters. Set `FFMPEG` to the absolute path of the executable if it is outside your search path. Checking the committed gallery needs no maps or private files.
+Use Blood 0.0.22 and FFmpeg with the WebP encoder and GIF palette filters. Set `FFMPEG` to the absolute path of the executable if it is outside your search path. The project pages use the current illustrated release. The committed survey archive is an offline font fixture that needs no maps or private files.
 
 ```sh
 tools/gallery.sh check
 ```
 
-To refresh the gallery, use the public survey prepared by [the web build](docs/BROWSER.md). Pass the directory containing the five compressed survey layers, including `west.bin.gz`, and a new output directory outside the checkout.
+To refresh the survey archive, use the public survey prepared by [the web build](docs/BROWSER.md). Pass the directory containing the five compressed survey layers, including `west.bin.gz`, and a new output directory outside the checkout.
 
 ```sh
 tools/gallery.sh render ../site ../gallery-review
@@ -23,6 +23,16 @@ The script checks all five pinned layers for the ordinary or district survey, re
 The Spanish Trail year uses 122 samples at three-day intervals on the public district survey. Keep the generated `index.html` beside its five layers so the renderer selects the matching district checksums. The capture uses no illustrated plates or private sources.
 
 Both commands decode the media to RGBA. Blood checks the size, frame count, opacity, two-colour limit and all glyph masks in every frame. It also rejects blank frames and motionless animations. Review the results at native size, copy just the approved files into `docs/gallery`, then rerun the check. Add any new shot to the list so no file escapes verification.
+
+### Illustrated previews
+
+For the authorized project site, select **illustrated** and **district** on the existing [manual release](docs/BROWSER.md#illustrated-edition). It renders the [shot list](tools/site-shots.txt) with the prepared site layers, then verifies the decoded stills and GIF frames before deployment. To test the same output outside the checkout, run the following with a prepared site.
+
+```sh
+tools/gallery.sh site ../site ../previews
+```
+
+Each motion crop has a full camera view at its poster time. Keep the rendered files on Pages. Link to the deployed files from the guides and refresh the image revision in those links when a capture changes. Keep local captures, live data, display recordings and source artwork outside Git.
 
 ## Frame path
 
