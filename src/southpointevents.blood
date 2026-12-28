@@ -10,8 +10,12 @@ struct PointDemand {
 
 fn point_shows(t:VegasTime)->bool {
     if t.year==2026 {return t.month==12 && (t.day==26 || t.day==27)}
-    if t.year!=2027 || t.month!=1 {return false}
+    if t.year!=2027 {return false}
     let d=t.day
+    // southpointcasino.com/entertainment/showroom, checked Dec 27.
+    // Phat Cat Swinger and Bohemian Queen, both at 19:00 PST.
+    if t.month==2 {return (d>=5 && d<=7) || (d>=11 && d<=13)}
+    if t.month!=1 {return false}
     (d>=8 && d<=10) || (d>=12 && d<=17) || (d>=19 && d<=24) ||
         (d>=26 && d<=27) || (d>=29 && d<=30)
 }
@@ -66,6 +70,12 @@ fn point_demand(t:VegasTime)->PointDemand {
         }
         d.departures=point_peak(s,leave,drain,drain)*5/9
     }
+    // mecum.com/auctions/lv-motorcycles-2027/ lists 08:00 gates
+    // Feb 3-6. One estimated approach at opening, no fixed closing
+    // time. The shop and auction blocks share this admission.
+    if t.year==2027 && t.month==2 && t.day>=3 && t.day<=6 {
+        d.arrivals=point_peak(s,8*3600,1800,1920)*3/8
+    }
     if point_shows(t) {
         // The smaller showroom's 19:00 curtain is published. The
         // 90-minute performance and exit interval are estimates.
@@ -74,6 +84,24 @@ fn point_demand(t:VegasTime)->PointDemand {
         d.departures+=point_peak(s,74280,1080,1920)*3/8
     }
     let eve=t.year==2026 && t.month==12 && t.day==31
+    if eve {
+        // southpointcasino.com/nye, New Year's at Noon, Dec 31 only.
+        // Doors 12:00, performance 13:00-14:30. Estimate the ordinary
+        // showroom approach inside that hour, no additional bay booking.
+        let doors=720i32*60
+        let start=780i32*60
+        let finish=870i32*60
+        d.showroom=std.num.min(lamp_fade(s-doors,start-doors),lamp_fade(finish+2400-s,2400))
+        d.arrivals=point_peak(s,start-1500,1800,1920)*3/8
+        d.departures=point_peak(s,finish+480,480,1920)*3/8
+    }
+    // Ticketmaster 189411 lists separate 22:00 Spazmatics sets.
+    // Arrival cue only. No posted end, no second booking in bay 2.
+    if t.year==2027 && ((t.month==1 && (t.day==9 || t.day==16 || t.day==23 || t.day==30)) ||
+        (t.month==2 && (t.day==6 || t.day==13))) {
+        let late=point_peak(s,1320*60-1500,1800,1920)*3/8
+        d.arrivals=std.num.max(d.arrivals,late)
+    }
     if eve || (t.year==2027 && t.month==1 && t.day==1) {
         // southpointcasino.com/nye: Dec 31 doors and Jan 1 endpoints
         // in local minutes, Grand Ballroom, Exhibit Hall, Showroom.
@@ -110,4 +138,82 @@ fn point_flow(t:VegasTime,weather:Conditions)->PointFlow {
     let leave=std.num.min(256,12+busy/2+d.departures)*walk/256
     let valet=std.num.min(256,58+busy+wet/4+(d.arrivals+d.departures)*3/5)
     PointFlow{lot:lot,deck:deck,enter:enter,leave:leave,valet:valet}
+}
+
+test "South Point Mecum gates are one morning approach on Feb 3 to 6 only" {
+    let gate=1801670400000i64
+    for n in -1i64..=4 {
+        let now=gate+n*86400000
+        let t=vegas_date(now)
+        assert t.offset== -480 && t.hour==8 && t.minute==0 && t.day==3+n.to_i32()
+        if n>=0 && n<=3 {
+            assert point_demand(t)==PointDemand{arrivals:96}
+            assert point_visit(t,0)==PointVisit{} && point_visit(t,1)==PointVisit{}
+            if n>=2 {assert point_demand(vegas_date(now+11*3600000)).showroom==256}
+        } else {assert point_demand(t)==PointDemand{}}
+        for m in [-30i64,32,60,120] {
+            assert point_demand(vegas_date(now+m*60000))==PointDemand{}
+        }
+        t.year=2028
+        assert point_demand(t)==PointDemand{}
+    }
+}
+
+test "South Point six February showroom starts at 03 UTC next day, no automatic Sunday extension" {
+    let feb=1801468800000i64
+    for n in 0i64..14 {
+        let start=feb+n*86400000+19*3600000
+        let t=vegas_date(start)
+        let on=(start>=1801882800000 && start<=1802055600000) ||
+            (start>=1802401200000 && start<=1802574000000)
+        assert t.offset== -480 && t.hour==19 && t.day==n.to_i32()+1
+        assert point_shows(t)==on && (point_demand(t).showroom==256)==on
+        let v=point_visit(t,2)
+        if on {
+            assert v.arrive==66900 && v.leave==74520
+            assert point_demand(vegas_date(start-1500000)).arrivals==96
+            assert point_demand(vegas_date(start+5880000)).departures==96
+        } else {assert v==PointVisit{}}
+        assert point_visit(t,0)==PointVisit{} && point_visit(t,1)==PointVisit{}
+        assert point_demand(vegas_date(start+7800000)).showroom==0
+        t.year=2028
+        assert !point_shows(t)
+    }
+}
+
+test "South Point Dec 31 noon doors and 21 to 22:30 UTC matinee stay separate from the evening" {
+    let doors=1798747200000i64
+    let start=1798750800000i64
+    let finish=1798756200000i64
+    assert point_demand(vegas_date(doors))==PointDemand{}
+    let t=vegas_date(start)
+    assert t.day==31 && t.hour==13 && t.offset== -480 && !point_shows(t)
+    assert point_visit(t,2)==PointVisit{} && point_games(t).1==0
+    assert point_demand(vegas_date(start-1500000)).arrivals==96
+    assert point_demand(t).showroom==256
+    assert point_demand(vegas_date(finish)).departures==0
+    assert point_demand(vegas_date(finish+480000)).departures==96
+    assert point_demand(vegas_date(finish+2400000))==PointDemand{}
+    assert point_demand(vegas_date(1798790400000-250*60000))==PointDemand{arrivals:96}
+    t.year=2027
+    assert point_demand(t)==PointDemand{}
+}
+
+test "South Point second curtain at 06 UTC only on six late bills, no invented exit" {
+    let first=1799560800000i64
+    // Every night Jan 2 through Feb 14. Feb 20 also has a ticket
+    // listing outside this snapshot, so it is not a negative case.
+    for n in -7i64..=36 {
+        let start=first+n*86400000
+        let t=vegas_date(start)
+        assert t.hour==22 && t.minute==0 && t.offset== -480
+        let late=point_demand(vegas_date(start-1500000))
+        if n>=0 && n%7==0 {
+            assert late==PointDemand{arrivals:96}
+            assert point_demand(vegas_date(start-12300000)).arrivals==96
+            assert point_visit(t,2)==PointVisit{arrive:66900,leave:74520}
+        } else {assert late==PointDemand{}}
+        assert point_demand(vegas_date(start+600000))==PointDemand{}
+        assert point_demand(vegas_date(start+7200000))==PointDemand{}
+    }
 }
