@@ -260,11 +260,7 @@ async function localPixels(file) {
   ctx.drawImage(bitmap, 0, 0);
   bitmap.close();
   const src = ctx.getImageData(0, 0, 1280, 832).data;
-  const rgb = new Uint32Array(1280 * 832);
-  for (let i = 0, j = 0; i < rgb.length; i++, j += 4) {
-    rgb[i] = (src[j] << 16) | (src[j + 1] << 8) | src[j + 2];
-  }
-  return rgb;
+  return new Uint32Array(src.buffer, src.byteOffset, src.length / 4);
 }
 art.onchange = async () => {
   const files = Array.from(art.files);
