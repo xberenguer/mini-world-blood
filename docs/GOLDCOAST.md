@@ -15,3 +15,9 @@ The trace and the entrance samples only run when the original local colours matc
 - Precise lamp counts, roof signs and current pylon programming remain unverified. The lighting is an estimate at map resolution. No flashing pattern or video screen is inferred from a still.
 
 Check the front in daylight, dusk and night, including a pan across the southern join. Compare the nearby Rio and the road west of the pylon. The tests check that other sites and unrecognized plates stay untouched.
+
+## Route 202
+
+Move south of Home to see the divided roadway. The [RTC timetable](https://developer.rtcsnv.com/transitData/google_transit.zip) edition August 2026_20261103 and the [route guide](https://rtcws.rtcsnv.com/routePDF/202.pdf) place buses along Flamingo. The local clock covers December 27, 2026 through January 7, 2027, including overnight starts on the previous service day. The model holds every trip overlapping the [New Year's Eve diversion](https://www.rtcsnv.com/newyears/). It uses 941 candidate eastbound and 927 westbound windows.
+
+These are estimates from the schedule. On the [eastbound carriageway](https://www.openstreetmap.org/way/778899766) the bus brakes, waits six seconds and pulls out at stop 1000. The dwell, opening doors and speed curve are illustrative. On the [westbound carriageway](https://www.openstreetmap.org/way/1003867179) the bus follows a short clear section between stops 997 and 1001. A platform offset makes the westbound timing less certain. The view stops before the next intersection. No continuation is inferred through the drawn traffic or through the hotel. Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).

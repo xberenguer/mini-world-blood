@@ -1,0 +1,224 @@
+namespace projector
+
+// RTC 202, August 2026_20261103. Static timepoint=0 estimates only.
+// https://developer.rtcsnv.com/transitData/google_transit.zip
+// https://rtcws.rtcsnv.com/routePDF/202.pdf
+// Equal arrival/departure does not specify dwell. Keep the illustrative
+// EB brake and doors. No WB doors, signal phase or through-junction claim.
+// Local distance in metres. Stay on the one segment between the last
+// signalized crossing (-82.78) and the next lane split (+47.97).
+// Body [-54,18] never reaches either end or the light at +83.05.
+// The approach brakes from 8 m/s to rest over 12 s, waits 6 s, then
+// accelerates for 4 s. All motion inside that window is illustrative.
+priv fn gold202_station(age:i32)->f64 {
+    if age< -6000 {
+        let t=(age+6000).to_f64()/1000.0
+        return -t*t/3.0
+    }
+    if age<=0 {return 0.0}
+    let t=age.to_f64()/1000.0
+    0.75*t*t
+}
+
+// © OpenStreetMap contributors, ODbL 1.0. Dec 26, 2026 Nevada extract.
+// https://www.openstreetmap.org/way/778899766
+// Road nodes 5913963035 -> 14275902149 -> 9497468530. The middle node
+// is stop_position 1000. The separate platform 5913963031 is off-road.
+// Projected tangents per metre in the project's local coordinate system.
+priv fn gold202_pin(m:f64)->MapPin {
+    let origin=strip_xy(36.1154669, -115.1937264)
+    if m<0.0 {
+        return MapPin{x:origin.x+0.274988293*m,y:origin.y-0.187889386*m}
+    }
+    MapPin{x:origin.x+0.265168613*m,y:origin.y-0.194696646*m}
+}
+
+@derive(Copy,Eq)
+struct Gold202Pass {
+    age:i32=0,span:i32=0,west:bool=false
+}
+
+// On all 238 westbound templates in this clock, successive calls
+// 950 -> 997 -> 1001 have these paired intervals. Recheck on feed change.
+priv fn gold202_next(ms:i64)->i32 {
+    if ms==77000 {return 28000}
+    if ms==85000 {return 31000}
+    if ms==94000 {return 35000}
+    if ms==103000 {return 38000}
+    if ms==111000 {return 41000}
+    0
+}
+
+fn gold202_pass(now:i64,p:Pan,west:bool)->Gold202Pass {
+    if !p.extended || p.y<=0 || !south_overlap(p,246,832,279,851) ||
+        now<1798358400000 || now>=1799395200000 {return Gold202Pass{}}
+    // Probe INSIDE the original leg, including for the approach and
+    // departure. The clock still owns day carry and the whole-trip hold.
+    if west {
+        let run=rtc202_leg(now-33000,true)
+        if run.trip==0 || run.shape!=15176 || run.origin!=1078 ||
+            run.from_stop!=950 || run.to_stop!=997 {return Gold202Pass{}}
+        let span=gold202_next(run.end-run.begin)
+        let age=(now-run.end).to_i32()
+        if span==0 || age*1000<span*640 || age*1000>=span*790 {return Gold202Pass{}}
+        return Gold202Pass{age:age,span:span,west:true}
+    }
+    let run=rtc202_leg(now+18000,false)
+    if run.trip==0 || run.from_stop!=1000 || run.to_stop!=996 ||
+        !((run.shape==15166 && run.origin==978) ||
+        ((run.shape==15167 || run.shape==15168) && run.origin==5730)) {return Gold202Pass{}}
+    let age=(now-run.begin).to_i32()
+    if age< -18000 || age>=4000 {return Gold202Pass{}}
+    Gold202Pass{age:age,span:22000}
+}
+
+// WB model only. Interpolate GTFS shape_dist_traveled 13.8264 -> 13.9914
+// over 997 -> 1001. Show only the 64..79% slice on
+// shape 15176 edge 194 -> 195 (13.7963 -> 13.9863). Transfer longitude
+// to the directional road axis, never draw on the generic GTFS centreline.
+// © OpenStreetMap contributors https://www.openstreetmap.org/way/1003867179
+// 9262891048 -> 13478290587, 51.64 m. The body stays inside 3.6..40.7 m.
+priv fn gold202_west_pin(m:f64)->MapPin {
+    let a=strip_xy(36.1156136, -115.1939623)
+    MapPin{x:a.x-0.279656246*m,y:a.y+0.184477766*m}
+}
+
+priv fn gold202_coach(pass202:Gold202Pass,p:Pan)->TerminalCoach {
+    if pass202.span==0 {return TerminalCoach{}}
+    let age=pass202.age
+    let west=pass202.west
+    let power=if west {
+        std.num.min(lamp_fade(age-pass202.span*640/1000,750),
+            lamp_fade(pass202.span*790/1000-age,750))
+    } else {std.num.min(lamp_fade(18000+age,1250),lamp_fade(4000-age,850))}
+    if power==0 {return TerminalCoach{}}
+    let bus=TerminalCoach{doors:!west && age>= -5200 && age< -800,brake:!west && age<0}
+    let station=if west {
+        let f=age.to_f64()/pass202.span.to_f64()
+        ((0.0301+0.165*f)/0.19*0.002132-0.0014153)*90000.0
+    } else {gold202_station(age)}
+    for j in 3u64..=15 {
+        let m=station+(j.to_i32()-9).to_f64()
+        let q=if west {gold202_west_pin(m)} else {gold202_pin(m)}
+        let x=std.f64.round(q.x*512.0).to_i32()-p.x*256
+        let y=std.f64.round(q.y*512.0).to_i32()-p.y*256
+        bus.dots[j]=TerminalDot{x:x,y:y,power:power}
+        if x>= -1024 && y>= -1024 && x<=2564*256 && y<=1668*256 {bus.visible=true}
+    }
+    if bus.visible {terminal_module(mut bus.dots,3,15)}
+    bus
+}
+
+// Match solar_band in solarbake.blood. Require all contributors at
+// half samples to be unobstructed. No taps in the illustrated join.
+priv fn gold202_open(raw:[u8],x:i32,y:i32)->bool {
+    if raw.len()!=SOLAR_BASE || x<492 || x>558 || y<1664 || y>1702 {return false}
+    for b in y/2..=(y+1)/2 {
+        for a in x/2..=(x+1)/2 {
+            let u=a-NORTH_LEFT
+            let v=b-NORTH_TOP
+            let k=33u64+2*((v/2)*SOLAR_W+u/2).to_u64()
+            let bit=1u8<<((u&1)+2*(v&1)).to_u8()
+            if raw[k]&bit==0 {return false}
+        }
+    }
+    true
+}
+
+fn gold202_layer(mut pix:[u32],mut keys:[u64],mut tiles:u64,map:South,
+        p:Pan,pass202:Gold202Pass,day:i32) {
+    if pass202.span==0 || map.current.len()!=CROP_SIZE ||
+        map.survey_time!=1798320081 || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let .Some(raw)=map.solar.data else {return}
+    if raw.len()!=SOLAR_BASE || std.bytes.load_u32_le(raw,0)!=0x314e5553 ||
+        std.bytes.load_u32_le(raw,4)!=1798320081 {return}
+    let bus=gold202_coach(pass202,p)
+    if !bus.visible {return}
+    // Same short coach and damage protocol as the Meadows route.
+    // Save only occluded pixels. Eight display pixels cover every
+    // tap from the roof, doors and lamps, even with an odd pan.
+    let cx=bus.dots[9].x/256
+    let cy=bus.dots[9].y/256
+    let hidden=[0u64;289]
+    let n=0u64
+    for y in std.num.max(0,cy-8)..std.num.min(1664,cy+9) {
+        for x in std.num.max(0,cx-8)..std.num.min(2560,cx+9) {
+            if gold202_open(raw,x+p.x,y+p.y) {continue}
+            let k=(y*2560+x).to_u64()
+            hidden[n]=(k<<32)|pix[k].to_u64()
+            n+=1
+        }
+    }
+    terminal_ink(mut pix,mut keys,mut tiles,bus,day,256)
+    for item in hidden[..n] {pix[item>>32]=(item&0xffffffff).to_u32()}
+}
+
+priv fn gold202_east(t:i64,p:Pan)->TerminalCoach {
+    gold202_coach(gold202_pass(t,p,false),p)
+}
+
+test "RTC 202 recurring eastbound retains original approach and dated bounds" {
+    let p=south_pan(0,96)
+    let t=1798435498000i64
+    assert gold202_pass(t-18001,p,false).span==0 && gold202_pass(t+4000,p,false).span==0
+    assert gold202_pass(t,south_pan(0,0),false).span==0
+    assert gold202_pass(t,south_pan(880,96),false).span==0
+    assert gold202_east(t-1200000,p).visible && !gold202_east(t+86400000,p).visible
+    assert gold202_east(1798436675000,p).visible
+    assert gold202_east(1798473755000,p).visible
+    assert !gold202_east(1798765110000,p).visible
+    assert !gold202_east(t+14*86400000i64,p).visible
+    let a=gold202_east(t-12000,p)
+    let b=gold202_east(t-3000,p)
+    let c=gold202_east(t+3000,p)
+    assert a.visible && b.visible && c.visible
+    assert a.brake && !a.doors && b.brake && b.doors && !c.brake && !c.doors
+    assert a.dots[9].x<b.dots[9].x && b.dots[9].x<c.dots[9].x
+    assert a.dots[9].y>b.dots[9].y && b.dots[9].y>c.dots[9].y
+    assert gold202_east(t-6000,p).dots[9]==gold202_east(t,p).dots[9]
+    assert gold202_east(t-18000,p)==TerminalCoach{}
+    assert gold202_east(t+4000,p)==TerminalCoach{}
+}
+
+test "RTC 202 stays on the registered segment clear of signals and the seam" {
+    let a=gold202_pin(0.0)
+    assert std.f64.abs(a.x-271.326)<0.002 && std.f64.abs(a.y-837.351)<0.002
+    let prev= -49.0f64
+    for i in 0i32..=220 {
+        let age=i*100-18000
+        let s=gold202_station(age)
+        assert s>=prev && s-prev<=1.0
+        assert s-6.0> -82.78 && s+6.0<47.97
+        assert gold202_pin(s+6.0).y>833.8 && gold202_pin(s+6.0).x<277.0
+        if age>= -6000 && age<=0 {assert s==0.0}
+        prev=s
+    }
+    let t=1798435498000i64
+    let b=gold202_east(t-3000,south_pan(0,96))
+    let c=gold202_east(t-3000,south_pan(1,97))
+    for k in 3u64..=15 {
+        assert b.dots[k].x==c.dots[k].x+256 && b.dots[k].y==c.dots[k].y+256
+    }
+    assert !gold202_open([],542,1674)
+    assert gold202_pass(t,south_pan(0,0),false).span==0
+}
+
+test "RTC 202 west departures use their own interval and retain both directions" {
+    let p=south_pan(0,96)
+    let t=1798435979000i64
+    assert gold202_pass(t+22399,p,true).span==0
+    assert gold202_pass(t+22400,p,true).span==35000
+    assert gold202_pass(t+27650,p,true).span==0
+    let a=gold202_coach(gold202_pass(t+23500,p,true),p)
+    let b=gold202_coach(gold202_pass(t+26500,p,true),p)
+    assert a.visible && b.visible && !a.brake && !b.doors
+    assert a.dots[9].x>b.dots[9].x && a.dots[9].y<b.dots[9].y
+    assert gold202_pass(1798445808000,p,true).span==31000
+    assert gold202_pass(1798765679000,p,true).span==0
+    assert gold202_pass(1799395200000,p,true).span==0 && gold202_next(95000)==0
+    for both in [1798728733000i64,1798901533000] {
+        let east=gold202_east(both,p)
+        let west=gold202_coach(gold202_pass(both,p,true),p)
+        assert east.visible && west.visible && east.dots[9].x-west.dots[9].x>16*256
+    }
+}
