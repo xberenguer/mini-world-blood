@@ -15,6 +15,8 @@ The [first](https://www.openstreetmap.org/way/1418150323) and [second](https://w
 
 ## Light on the boulevard
 
+[Watch one shadow straighten and bend the other way](ARCH-ALIGNMENT.md) as the morning sun crosses the plane of the arch.
+
 With the v2 northern map, [the ground pass](../src/gatewayground.blood) casts shadows from both fitted ribs and the cabinet suspended 12–18 m above the road. It uses the [same sun and cloud attenuation as the aircraft](AIRPORT.md#aircraft-shadows). Each point starts at its ground position and moves opposite the sun in proportion to its height. Overlapping shadows darken the pavement only once. Long rays fade between 48 and 76 m of ground travel. The mask rejects roofs and walls at the receiving point. It cannot detect a building blocking the light along the ray.
 
 After dusk each of the four supports picks up a small pool of blue-white light in time with the existing sweep. Spill, shadow contrast and the distance fade are estimates. Cloud cover uses the airport observation as an approximation for the whole city. The selected sky drives the shadow while the two lighting clocks blend on release of the dial. A v1 map keeps the original arches without ground effects.
