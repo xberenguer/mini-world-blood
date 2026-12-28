@@ -19,6 +19,12 @@ The [USGS Clark County lidar survey](https://portal.opentopography.org/usgsDatas
 
 The [column pass](../src/johnbuild.blood) hides surfaces behind nearer walls and trees. The [shared solar pass](../src/sitesun.blood) casts daylight shadows that follow the selected hour and cloud cover. The roof colours, windows, night lighting and positions of individual trees are approximations. The dome spans about eight display pixels. The cross, windows and other details contribute to the printable characters covering those pixels. No image, point cloud, visitor record or live camera is loaded at runtime.
 
+## Arrivals at the church
+
+The [parking rows](../src/johnparking.blood) use the local survey and a small set of fixed positions. At this scale one vehicle represents a pair of spaces. A car takes the same position, colour and facing when the clock returns to the same moment. Trees, buildings and the three gates mask occupied bays. Parked cars share local daylight shade. Low lamps light the entrances after dark, leaving the southeast grass unlit.
+
+Arrival, parking and departure weights come from the parish calendar. A small daytime baseline represents staff and visitors. The September festival directs much of its traffic off site. These counts, colours and light levels are simulated. No vehicle, person or registration plate is tracked.
+
 ## Check the registered view
 
 With a prepared valley, run the following offline. Each proof replaces the previous output. Times are Pacific, expressed as Unix milliseconds on the command line.
