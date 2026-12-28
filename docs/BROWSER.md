@@ -17,7 +17,7 @@
 
 The renderer, city, camera and clock are written in Blood. A worker runs the compiled WebAssembly. JavaScript delivers browser events, reads files you choose and presents the finished 2560 × 1664 frames. The desktop and browser can show the same frame given the same version, time, map, observations and simulation state.
 
-The public release runs a local simulation. It does not stream anyone’s desktop, publicize flight or bus reports, share a save or request your location. An animated Sphere show is simulated unless you select a supported local pack. The [desktop live mode](../DATA.md) can have different traffic and weather. Closing the page forgets your file selection.
+The public release runs a local simulation. It does not stream anyone’s desktop, publicize flight or bus reports, share a save or request your location. The hosted preview can simulate the Sphere when no recording is loaded. A build from this branch leaves the screen unlit until you choose a verified local pack. Loading a recording affects the screen only. Venue schedules and crowd estimates are independent. The [desktop live mode](../DATA.md) can have different traffic and weather. Closing the page forgets your file selection.
 
 Open **?** to select the matching `strip.png` and `margins.png` from [desktop preparation](../README.md#las-vegas) together. Only use artwork you have permission to use. Your browser reads both locally. The default public map needs no personal files.
 
