@@ -26,7 +26,7 @@ The camera can reach −7110 horizontally. Home returns to the Strip and keeps t
 
 [Washington Avenue and Rancho Drive](WESTTRAFFIC.md) use public hourly traffic counts. Their through lanes, signals, congestion and individual vehicles are simulated. The renderer checks each corridor against the installed map before adding traffic.
 
-With live observations enabled, [North Las Vegas aircraft](VGTAPRON.md) can appear on selected paved surfaces in the southern part of the field. Flight data by [adsb.fi](https://adsb.fi/). Coverage varies and ground reports may be absent.
+With live observations enabled, [North Las Vegas aircraft](VGTAPRON.md) can appear on selected paved surfaces across all three runways and parts of the taxiways and aprons. Flight data by [adsb.fi](https://adsb.fi/). Coverage varies and ground reports may be absent.
 
 ## Data and limits
 
