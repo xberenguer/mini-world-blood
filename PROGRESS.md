@@ -14,7 +14,7 @@ A simulation check sampled the centre view every five seconds on Sunday, 27 Dece
 
 The [389-designator catalog](docs/jettypes.md) from `5703728` includes the seven types that fell back to categories in a short LAS sample. It supersedes an earlier 43-designator expansion. The integrated change refines the projected engines, sweep and shadows of 27 types. [Five nominal dimensions](docs/AIRPORT.md#reported-shapes) now use manufacturer figures.
 
-The earlier branch passed 885 macOS release tests, 880 on ARM64 Linux and 853 portable. After integrating the larger catalog, 21 selected guarded tests passed including the seven types and four-engine clipping. Next run the expanded heading replay with all 54 representative types and compare new full builds on both hosts.
+After integration, `6e1f370` passed 899 macOS release tests, 894 on ARM64 Linux, 867 portable and 21 selected guarded tests. The ASCII replay covered 54 representative types at eight headings each. The portable run included four reference hashes and two 56-frame sequences. Next compare these shapes with anonymized frequencies across a longer Las Vegas sample, including rotorcraft and light aircraft.
 
 ### Small aircraft
 
