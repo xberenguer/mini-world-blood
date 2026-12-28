@@ -244,6 +244,15 @@ priv fn sand_day_rgb(c:u32,x:i32,y:i32,strength:i32,cover:u8)->u32 {
     c+((red<<16)|(green<<8)|blue)
 }
 
+// A reused horizon may clip one edge of the patch even when the
+// camera still sees the others. Only samples with a ray can be lit.
+priv fn sand_clip(gx:i32,gy:i32)->MapBox {
+    let x=2*gx+NORTH_LEFT
+    let y=2*gy+NORTH_TOP
+    MapBox{left:std.num.max(504,x),right:std.num.min(510,x+2*SUN_W),
+        top:std.num.max(58,y),bottom:std.num.min(64,y+2*SUN_H)}
+}
+
 // Fresh centre exposure only. Never overwrite an existing receiver,
 // other painted detail, a partially occupied tile or a missing ray.
 fn sand_day(mut dst:[u32],day:[u32],night:[u32],mask:[u8],grid:SolarGrid,level:i32) {
@@ -253,14 +262,17 @@ fn sand_day(mut dst:[u32],day:[u32],night:[u32],mask:[u8],grid:SolarGrid,level:i
     let .Some(raw)=grid.data else {return}
     let .Some(shade)=grid.shade else {return}
     if raw.len()<SOLAR_BASE || shade.len()!=(SUN_W*SUN_H).to_u64() {return}
-    let col=(504-NORTH_LEFT)/2-grid.x
-    let row=(58-NORTH_TOP)/2-grid.y
-    if col<0 || col+3>=SUN_W || row<0 || row+2>=SUN_H {return}
-    if lot_stamp(day,MapBox{left:475,top:50,right:517,bottom:70})!=0xd277099403c01be3 {return}
+    let clip=sand_clip(grid.x,grid.y)
+    if clip.left>=clip.right || clip.top>=clip.bottom {return}
+    // road_relief changes one sample in the surrounding reference
+    // rectangle and none of the 36 receivers. Accept precisely the
+    // original registration and that same plate after road correction.
+    let stamp=lot_stamp(day,MapBox{left:475,top:50,right:517,bottom:70})
+    if stamp!=0xd277099403c01be3 && stamp!=0x43b3d8f5a01bbe27 {return}
     let k=sky_bands(level)
-    for y in 58i32..64 {
+    for y in clip.top..clip.bottom {
         let v=(y-NORTH_TOP)/2
-        for x in 504i32..510 {
+        for x in clip.left..clip.right {
             let u=(x-NORTH_LEFT)/2
             let q=32u64+2*(v*SOLAR_W+u).to_u64()
             if raw[q]!=0 || raw[q+1]!=15 || mask[(1479*y+x-MAP_LEFT).to_u64()]!=0 {continue}
@@ -305,4 +317,29 @@ test "Sandy daylight follows live obstruction and cannot brighten night" {
         prev=out
     }
     assert prev==c
+}
+
+test "Sandy daylight uses every covered sample at either edge of a reused horizon" {
+    // Horizontal tile pairs are odd-first in the illustration. Exercise
+    // each clipped column and row, the four corners and no intersection.
+    let u0=(504-NORTH_LEFT)/2
+    let v0=(58-NORTH_TOP)/2
+    for dx in -1i32..5 {
+        for dy in -1i32..4 {
+            for gx in [u0+dx,u0+dx-SUN_W] {
+                for gy in [v0+dy,v0+dy-SUN_H] {
+                    let clip=sand_clip(gx,gy)
+                    assert clip.left>=504 && clip.right<=510 && clip.top>=58 && clip.bottom<=64
+                    for y in 58i32..64 {
+                        for x in 504i32..510 {
+                            let u=(x-NORTH_LEFT)/2-gx
+                            let v=(y-NORTH_TOP)/2-gy
+                            let inside=x>=clip.left && x<clip.right && y>=clip.top && y<clip.bottom
+                            assert inside==(u>=0 && u<SUN_W && v>=0 && v<SUN_H)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
