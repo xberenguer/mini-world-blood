@@ -1,0 +1,257 @@
+namespace projector
+
+priv fn pond_at(ms:i64,sky:Conditions)->PondRun {
+    pond_run(vegas_date(ms),DistrictClock{now:ms,phase:ms,sky:sky})
+}
+
+test "Sunset models reconstruct the four posted race days and retire every timed boat" {
+    let shortened=0i32
+    let counts=[0i32;6]
+    for row in [(20250503i32,1746255600000i64,67i32,298i32,1538i32),
+                (20250504,1746342000000,45,205,976),
+                (20260411,1775890800000,47,218,975),
+                (20260412,1775977200000,38,172,786)] {
+        let (date,midnight,expected,count,total)=row
+        let races=0i32
+        let entries=0i32
+        let laps=0i32
+        for minute in 0i32..1440 {
+            let h=pond_schedule(date,minute)
+            assert h.listed
+            if h.start!=minute {continue}
+            let start=midnight+60000*minute.to_i64()
+            let run=pond_at(start,Conditions{})
+            assert run.heat==h && run.power>0 && run.age==0
+            assert pond_at(start-1,Conditions{}).power==0
+            assert h.boats>=1 && h.boats<=7
+            let sum=0i32
+            let highest=0i32
+            let first=300000i32
+            let time=0i32
+            let finishes=0i32
+            let last=0i32
+            for lane in 0i32..h.boats {
+                let n=pond_laps(run,lane)
+                assert n>=1 && n<=h.longest
+                sum+=n
+                highest=std.num.max(highest,n)
+                counts[(n-1).to_u64()]+=1
+                if n==h.longest {
+                    finishes+=1
+                    first=std.num.min(first,pond_stop(run,lane))
+                    time+=pond_stop(run,lane)
+                }
+                last=std.num.max(last,pond_stop(run,lane))
+            }
+            assert sum==h.laps && highest==h.longest
+            if highest!=6 {
+                assert (date==20260411 && minute==596 && highest==3) ||
+                    (date==20260412 && minute==534 && highest==1)
+                shortened+=1
+            }
+            assert first==h.first*100 && last==h.last*100 && finishes==h.finishers
+            assert std.i32.abs(time/finishes-h.tenths*100)<=51
+            assert last>0 && last<300000
+            assert pond_at(start+last.to_i64()-1,Conditions{}).age==last-1
+            assert pond_at(start+last.to_i64(),Conditions{}).power==0
+            races+=1
+            entries+=h.boats
+            laps+=sum
+        }
+        assert races==expected && entries==count && laps==total
+    }
+    assert shortened==2
+    for i in 0u64..6 {assert counts[i]==[155i32,42,23,28,15,630][i]}
+    assert pond_at(1775890800000+550*60000,Conditions{}).power==0
+    for date in [20260410i32,20260413,20270522,20270523] {
+        assert !pond_schedule(date,720).listed
+    }
+}
+
+test "Sunset models limit simulated practice to short daylight outings and respond to weather" {
+    let visits=0i32
+    let pairs=0i32
+    for d in 0i64..14 {
+        let midnight=1798272000000i64+d*86400000
+        for minute in 0i64..1440 {
+            let now=midnight+minute*60000
+            let run=pond_at(now,Conditions{})
+            if run.power==0 {continue}
+            assert !run.heat.listed && minute>=540 && minute<900
+            if run.age!=0 {continue}
+            let duration=pond_stop(run,0).to_i64()
+            assert duration>=720000 && duration<=1020000
+            assert run.heat.boats==1 || run.heat.boats==2
+            if run.heat.boats==2 {pairs+=1}
+            assert pond_at(now-1,Conditions{}).power==0
+            assert pond_at(now+duration-1,Conditions{}).power>0
+            assert pond_at(now+duration,Conditions{}).power==0
+            visits+=1
+        }
+    }
+    assert visits>pairs && pairs>0 && visits<28
+    for now in [1775930768000i64,1798408868000] {
+        let calm=pond_at(now,Conditions{})
+        assert calm.power==256 && calm.age==8000
+        assert pond_at(now,Conditions{storm:true}).power==0
+        assert pond_at(now,Conditions{rain:true}).power==0
+        assert pond_at(now,Conditions{interpolated:true,wet:96}).power==128
+        for dir in [0i32,45,130,240] {
+            assert pond_at(now,Conditions{at:now,direction:dir,speed:8}).power==calm.power
+            let brisk=pond_at(now,Conditions{at:now,direction:dir,speed:12})
+            assert brisk.power>0 && brisk.power<calm.power
+            assert pond_at(now,Conditions{at:now,direction:dir,speed:18}).power==0
+        }
+    }
+}
+
+test "Sunset models stay on a continuous oval with a periodic clock even during reverse motion" {
+    for now in [1775930768000i64,1798408868000] {
+        let run=pond_at(now,Conditions{})
+        for lane in 0i32..run.heat.boats {
+            let lap=pond_period(run,lane).to_i64()
+            let a=pond_position(run,lane,-1)
+            let b=pond_position(run,lane,lap-1)
+            assert a.x==b.x && a.y==b.y
+            let radius=if run.heat.listed {11.8+1.5*lane.to_f64()} else {7.5+2.4*lane.to_f64()}
+            let length=0.0
+            let old=pond_position(run,lane,0)
+            for j in 1i64..=2048 {
+                let p=pond_position(run,lane,lap*j/2048)
+                let u=p.x-old.x
+                let v=p.y-old.y
+                let step=std.f64.sqrt(u*u+v*v)
+                assert step>0.0 && step<0.30
+                length+=step
+                old=p
+            }
+            let straights=if run.heat.listed {201.168} else {68.0}
+            assert std.f64.abs(length-straights-2.0*std.f64.PI*radius)<0.01
+        }
+    }
+}
+
+priv fn pond_chart()->Vec<u8> {
+    let chart=Vec.filled(POND_BYTES,0u8)
+    for y in 0i32..POND_HEIGHT {
+        for x in 0i32..POND_WIDTH {
+            let i=(3*(y*VALLEY_EAST+x)).to_u64()
+            chart[i]=76
+            chart[i+1]=77
+            chart[i+2]=6
+        }
+    }
+    chart
+}
+
+test "Sunset models recognize both registered pond palettes and reject ambiguous shoreline samples" {
+    assert pond_sample(6,77,76) && pond_sample(6,66,65) && pond_sample(6,86,85)
+    assert pond_sample(30,63,41) && pond_sample(20,53,30) && pond_sample(38,72,49)
+    assert !pond_sample(6,76,76) && !pond_sample(6,65,64) && !pond_sample(6,87,86)
+    assert !pond_sample(19,52,30) && !pond_sample(39,72,49)
+    assert !pond_sample(30,62,41) && !pond_sample(30,63,42)
+    assert !pond_sample(255,255,255) && !pond_sample(6,0,255)
+    let chart=pond_chart()
+    for y in 0i32..POND_HEIGHT {
+        for x in 0i32..POND_WIDTH {
+            let i=(3*(y*VALLEY_EAST+x)).to_u64()
+            chart[i]=41
+            chart[i+1]=63
+            chart[i+2]=30
+        }
+    }
+    let pan=valley_pan(6073,365)
+    assert pond_water(chart,pan,1425,775)
+    chart[(3*((570-POND_TOP)*VALLEY_EAST+3749-POND_LEFT)).to_u64()+2]=0
+    assert !pond_water(chart,pan,1425,775)
+}
+
+test "Sunset models reject dry land in any sample behind the final glyph" {
+    let chart=pond_chart()
+    for x in [6072i32,6073] {
+        for y in [364i32,365,-518,-517] {
+            let pan=valley_pan(x,y)
+            let u=7498-x
+            let v=1140-y
+            assert pond_water(chart,pan,u,v)
+            let left=u/5*5
+            let top=(v+1)/7*7-1
+            // Walk the visible pixels and their contributing camera taps
+            // independently. Punch one island sample at a time.
+            for j in top..std.num.min(top+7,1664) {
+                for i in left..left+5 {
+                    for dy in 0i32..=y&1 {
+                        for dx in 0i32..=x&1 {
+                            let a=x/2+i/2+dx-POND_LEFT
+                            let b=(y+3328)/2-1664+j/2+dy-POND_TOP
+                            let pos=(3*(b*VALLEY_EAST+a)).to_u64()
+                            chart[pos+2]=0
+                            assert !pond_water(chart,pan,u,v)
+                            chart[pos+2]=6
+                        }
+                    }
+                }
+            }
+            assert !pond_water(chart,pan,-1,v) && !pond_water(chart,pan,u,1664)
+            assert !pond_water(chart[..POND_BYTES-1],pan,u,v)
+        }
+    }
+}
+
+test "Sunset models clip spray and buoy ink, mark damage and dissolve scrubs on all four alignments" {
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let ref=Vec.filled(300*128,0u32)
+    let chart=pond_chart()
+    for i in 0i32..17 {
+        let pan=match i {
+            7=>valley_pan(4938,365),8=>valley_pan(6073,1146),9=>valley_pan(6072,-517),
+            10=>valley_pan(4100,365),11=>north_pan(0,0),
+            _=>valley_pan(6072+i%2,364+(i/2)%2)
+        }
+        let now=if i==13 {1798408868000i64} else {1775930768000}
+        let sky=if i==12 {Conditions{storm:true}} else {Conditions{}}
+        let phase=if i>=4 && i<=6 {now+4125} else {now}
+        let clock=DistrictClock{now:now,phase:phase,sky:sky}
+        let join=if i==4 || i==6 {MotionJoin{outgoing:now,weight:if i==4 {256} else {128}}}
+            else {MotionJoin{}}
+        let run=pond_run(vegas_date(now),clock)
+        let bits=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        if i==16 {for b in mut chart {b=0}}
+        if i==14 {
+            pond_foreground(mut pix,mut keys,mut bits,[],pan,clock,join,run)
+        } else {
+            let end=if i==15 {POND_BYTES-1} else {POND_BYTES}
+            pond_draw(mut pix,mut keys,mut bits,chart[..end],pan,clock,join,run)
+        }
+        let rows=[0u64;238]
+        foreground_rows(mut rows,keys)
+        let count=0i32
+        let changes=0i32
+        for j in 0u64..ref.len() {
+            let x=2*POND_LEFT+(j%300).to_i32()-pan.x
+            let y=2*POND_TOP+(j/300).to_i32()-pan.y
+            if x<0 || x>=2560 || y<0 || y>=1664 {continue}
+            let k=(2560*y+x).to_u64()
+            if i==0 {ref[j]=pix[k]}
+            if pix[k]!=ref[j] {changes+=1}
+            if pix[k]==0 {continue}
+            assert pond_water(chart,pan,x,y)
+            count+=1
+            pix[k]=0
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(row*512+col).to_u64()]==0
+            assert (rows[row.to_u64()]&(1u64<<(col/8).to_u64()))!=0
+            assert (bits&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+        }
+        if i==5 || i==6 {assert changes>20}
+        else if i<10 {assert changes==0}
+        if i<10 || i==13 {assert count>0 && bits!=0}
+        else {assert count==0 && bits==0}
+    }
+    for c in pix {assert c==0}
+}
