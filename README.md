@@ -2,7 +2,7 @@
 
 An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas keeps local time, down to the queues at traffic lights and the last fountain show at midnight.
 
-**[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · [134 things to find and 88 replay links](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
+**[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · [142 things to find and 121 replay links](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
 
 <a href="https://xberenguer.github.io/mini-world-blood/"><img src="https://xberenguer.github.io/mini-world-blood/gallery/strip.webp?v=afc6258" alt="The illustrated central Strip at night, looking across the High Roller toward Bellagio" width="100%"></a>
 
