@@ -1,0 +1,141 @@
+namespace projector
+
+// Keep the existing car and walk samples. On each approach, nominate
+// one stall for a local household. An empty stall stays empty. The other
+// groups retain their visit IDs. This is not an attendance estimate.
+fn plaza_party(draw:i32)->i32 {
+    if draw%100<34 {1} else if draw%100<83 {2} else {3}
+}
+
+const HOUSEHOLD_SPHERE:i32=1
+
+fn sphere_family(e:SphereVisit,i:i32,enter:i32,leave:i32)->HouseholdTrip {
+    if e.minutes==0 || e.start<86400000 || i<0 || i>=18 || leave<=enter {return HouseholdTrip{}}
+    let seed=e.start/60000
+    let row=if i<10 {0i32} else {1}
+    let bay=if row==0 {auto_seed(seed,811)%10} else {10+auto_seed(seed,812)%8}
+    if i!=bay {return HouseholdTrip{}}
+
+    // Allocate distinct groups to both approaches and each UTC start
+    // hour. Starts are more than an hour apart and even a late concert
+    // round trip ends well before the same hour comes around again.
+    // Select within a recurring pool so a family can make another visit.
+    let hour=(e.start/3600000%24).to_i32()
+    let group=(hour*2+row)*32+auto_seed(seed,813+row)%32
+    let first=HOUSEHOLD_COUNT-24*2*32*32+group*32
+    let party=plaza_party(auto_seed(seed,i+203))
+    let arrive=e.start+enter.to_i64()
+    let exit=e.start+leave.to_i64()
+    for k in 0i32..32 {
+        let h=household(first+k)
+        if h.members<party || h.cars==0 {continue}
+        let plan=household_plan(h)
+        // Keep the journey length tied to the synthetic home. Parking
+        // bounds the time away from the car, including both walks.
+        let duration=(12+auto_seed(411,h.home)%19).to_i64()*60000
+        let req=HouseholdRequest{place:HOUSEHOLD_SPHERE,companions:(1i32<<party)-2,
+            leave:arrive-duration,arrive:arrive,exit:exit,back:exit+duration}
+        return household_book(mut plan,req)
+    }
+    HouseholdTrip{}
+}
+
+test "Sphere household keeps the same companions and car from home through the plaza and back" {
+    let visits=0i32
+    let families=0i32
+    let late=0i32
+    let first=1798272000000i64
+    for d in 0i64..52 {
+        let midnight=first+86400000*d
+        let bill=sphere_bill(vegas_date(midnight))
+        for slot in bill.starts {
+            if slot==0 {break}
+            let ms=midnight+std.i32.abs(slot).to_i64()*60000
+            let show=sphere_visit(ms,vegas_date(ms))
+            let walks=plaza_bookings(show)
+            let other=0i32
+            let count=0i32
+            for i in 0i32..18 {
+                let bay=sphere_bay(show,i)
+                let trip=bay.family
+                let p=walks[i.to_u64()]
+                if trip.person==0 {
+                    assert trip==HouseholdTrip{} && (p.people==0 || p.tag>=1810000000)
+                    continue
+                }
+                visits+=1
+                assert bay.x!=0 && trip.home!=other && count<2
+                other=trip.home
+                count+=1
+                let h=household_owner(trip.person)
+                let r=trip.request
+                let record=[trip]
+                assert trip.mode==.Drive && trip.car==household_car(h,0) && trip.home==h.home
+                assert r.place==HOUSEHOLD_SPHERE && r.member==0 && h.cars>0
+                assert r.arrive==ms+bay.enter.to_i64() && r.exit==ms+bay.leave.to_i64()
+                assert household_phase(trip,r.leave-1)==.Home && household_phase(trip,r.leave)==.Outbound
+                assert household_phase(trip,r.arrive)==.AtDestination && household_phase(trip,ms)==.AtDestination
+                assert household_phase(trip,r.exit)==.Returning && household_phase(trip,r.back)==.Home
+                let all=household_at(h,record,r.leave-1)
+                let away=household_at(h,record,ms)
+                assert household_at(h,record,r.back)==all && household_at(h,record,r.back-1)==away
+                assert household_at(h,record,r.leave)==away && (all.cars^away.cars)==1
+                assert (all.people^away.people)==r.companions+1
+                if r.back>=midnight+86400000 {late+=1}
+                if p.people==0 {continue}
+                if p.people>1 {families+=1}
+                assert p.people<=h.members && r.companions==(1i32<<p.people)-2
+                for member in 0i32..p.people {
+                    let id=household_person(h,member)
+                    let dt=member*walk_gap().to_i32()+3000
+                    for start in [p.inbound,p.outbound] {
+                        let time=ms+(start+dt).to_i64()
+                        assert household_phase(trip,time)==.AtDestination
+                        assert plaza_guest(p,start+dt,member).tag==id
+                        let again=sphere_bay(sphere_visit(time,vegas_date(time)),i)
+                        assert again==bay && again.family.car==trip.car
+                    }
+                }
+            }
+        }
+    }
+    assert visits>140 && families>60 && late>0
+}
+
+test "Repeat Sphere visits use vehicle paint and travel time from the same household across seasons" {
+    // Query out of order and across both clock changes, without a ledger.
+    let last=Vec.filled(24*2*32*32,0i64)
+    let hue=Vec.filled(last.len(),0i32)
+    let travel=last.clone()
+    let repeats=0i32
+    let changes=0i32
+    let stalls=Vec.filled(last.len(),0i32)
+    let start=1798272000000i64
+    for n in 0i64..380 {
+        let t=vegas_date(start+n*86400000+43200000)
+        let midnight=start+n*86400000+43200000-(t.hour*3600+t.minute*60+t.second).to_i64()*1000
+        for slot in sphere_bill(t).starts {
+            if slot==0 {break}
+            let now=midnight+std.i32.abs(slot).to_i64()*60000
+            let e=sphere_visit(now,vegas_date(now))
+            assert e.minutes>0 && e.start==now
+            for i in 0i32..18 {
+                let b=sphere_bay(e,i)
+                if b.family.car==0 {continue}
+                let t0=b.family.request
+                let index=(b.family.home-12-HOUSEHOLD_BASE)/16
+                let k=(index-HOUSEHOLD_COUNT+last.len().to_i32()).to_u64()
+                if last[k]!=0 {
+                    repeats+=1
+                    assert last[k]<t0.leave && hue[k]==b.paint && travel[k]==t0.arrive-t0.leave
+                    if stalls[k]!=i {changes+=1}
+                }
+                last[k]=t0.back
+                hue[k]=b.paint
+                travel[k]=t0.arrive-t0.leave
+                stalls[k]=i
+            }
+        }
+    }
+    assert repeats>100 && changes>80
+}

@@ -1,6 +1,6 @@
 # Synthetic households for Las Vegas trips
 
-[The roster](../src/households.blood) and [trip planner](../src/householdtrips.blood) use shared Blood code. A lookup needs an index and no files, clock, network connection or saved history. The module supplies identities and reservations for a caller such as a venue. It does not itself add people or cars to the map.
+[The roster](../src/households.blood) and [trip planner](../src/householdtrips.blood) use shared Blood code. A lookup needs an index and no files, clock, network connection or saved history. The Sphere parking and plaza simulation uses the roster for a sample of returning local visitors. It keeps the existing number of cars and walkers.
 
 ## Start with a household
 
@@ -75,3 +75,15 @@ The table gives median elapsed milliseconds for single-process native arm64 macO
 The first pass visits consecutive indices. The second resolves the first person of each household in a permutation with stride 7,919, then selects one of 135 anchors and checks the first vehicle slot. The last pass plans overlapping requests for up to two eligible members per home and queries occupancy during the visit. At one million households it handles 1,596,721 requests. These measurements exclude city rendering, route planning, browser overhead and disk I/O.
 
 The next integration step is to select relevant households at event scheduling time and reuse their plans. Rebuilding the full population on every frame would exceed a 60 Hz frame budget on the measured machine.
+
+## Household visits at Sphere
+
+The first [venue connection](../src/spherefamily.blood) nominates one space on each of the two existing illustrated parking approaches for a recurring local household. Empty spaces stay empty and all other parties keep their ordinary visitor IDs. This is a small simulation sample. It has no bearing on the percentage of Sphere visitors who live in Las Vegas.
+
+* An existing visit determines the party size, parking times and walking slot. Search at most 32 synthetic homes in the assigned group for a vehicle and enough members. A driver takes the first car and escorts the other members. The rest of the household stays home.
+* Different approaches and different start hours have separate groups. The same home can return to another show and park in a different space. Its car color and the walkers’ IDs follow the vehicle and people. A 12–30 minute drive each way is an estimate tied to that home. The road legs have departure and return times. Only the parking and plaza portions are drawn.
+* For a booked show, query `sphere_bay(show, index).family` using the original start time. Its absolute intervals survive midnight and clock changes. No file or personal data is needed. An empty trip leaves the usual visitor behavior in place.
+
+Across the 37 calendar days beginning December 26, 2026, the test replay covered 99 scheduled starts. Of 1,317 occupied sample spaces, 157 carried a household booking and 294 people walked both ways. Nineteen bookings reused a household, and three trips returned home after midnight. These are simulation counts. The 380-day regression includes illustrative programs beyond the published dates and checks repeated vehicle colors, non-overlapping reservations, out-of-order queries and both clock changes.
+
+Run `blood test --release -k Sphere` to check the calendar, parking, plaza and household behavior together. Next trace a visible street segment from a lot entrance and match its arrival to the parking interval. Reuse assigned cars and keep the existing vehicle counts.
