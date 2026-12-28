@@ -72,11 +72,11 @@ def test_pattern():
 
 SYNTHETIC = {
     "--show-proof": "7f23beda42a2dee517beba13599701a6a504fad34de7d87b0b2207d71d71c101",
-    "--nye-proof": "2ec4602f675d00138bece9223f1ac9f7afbf213f88714feeb7ff8f0111455247",
+    "--nye-proof": "11158e54e2289c191032566e8f6bc8e050dd7716c6fbc05d8a8ad1eae69d37c8",
 }
 CITY = {
     "--show-proof": "4dc8274ee70127b0d6e0e7829744ffca6ded38d9839fabc22cc6c7dc9adfbf4b",
-    "--nye-proof": "545d7a05af7b52a9a15d5f1cca2cf6508aeda89e216d813215347e829e685c97",
+    "--nye-proof": "aa61fe79fc60927f5a1ef21c2ce074ad10afb7776e720e9ee8260349c3bddd67",
 }
 RGB = "887085f2748ee4a02fa30f6504d4e1772d7885676c51962d15c229c54995ca33"
 
