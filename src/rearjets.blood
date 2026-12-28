@@ -1,0 +1,80 @@
+namespace projector
+
+// Side-mounted engines and a high stabilizer. Coordinates run from
+// -16 (tail) to +16 (nose), with 14 per half-span. The wing changes
+// taper at the flap break. Chords and nacelle lengths are half sizes.
+// See docs/REGIONALJETS.md and docs/BUSINESSJETS.md for measured plans.
+@derive(Copy)
+struct RearJetPlan {
+    beam:f64=0.0,glass:f64=0.0,height:f64=0.0,
+    root:f64=0.0,chord:f64=0.0,knee:f64=0.0,middle:f64=0.0,inner:f64=0.0,tip:f64=0.0,cap:f64=0.0,
+    pod:f64=0.0,station:f64=0.0,half:f64=0.0,radius:f64=0.0,
+    tail:f64=0.0,end:f64=0.0,fin:f64=0.0,base:f64=0.0,point:f64=0.0
+}
+
+@inline
+fn has_rear_plan(form:WingForm)->bool {
+    has_regional_plan(form) || has_business_plan(form)
+}
+
+// Resolve once per aircraft and drawing pass. A zero beam selects
+// the existing outline for everything outside these two groups.
+fn rear_plan(form:WingForm)->RearJetPlan {
+    if has_regional_plan(form) {return regional_plan(form)}
+    if has_business_plan(form) {return business_plan(form)}
+    RearJetPlan{}
+}
+
+// Interpolate the local centreline and half-chord from the same
+// three stations for the map, fine pixels and projected shadow.
+@inline
+fn rear_wing(p:RearJetPlan,v:f64)->(f64,f64) {
+    if v<p.knee {
+        let t=std.f64.max(0.0,v-p.beam)/(p.knee-p.beam)
+        return (p.root+(p.middle-p.root)*t,p.chord+(p.inner-p.chord)*t)
+    }
+    let t=std.f64.min(1.0,(v-p.knee)/(14.0-p.knee))
+    (p.middle+(p.tip-p.middle)*t,p.inner+(p.cap-p.inner)*t)
+}
+
+// Beyond the widest stabilizer the main wings lie within [-5.6,2.7].
+// The caller includes the soft rim and all rotated subsamples.
+@inline(always)
+fn rear_clear(a:f64,v:f64,da:f64,dv:f64)->bool {
+    v>14.0+dv || std.f64.abs(a)>16.0+da ||
+        (v>5.5+dv && (a< -5.6-da || a>2.7+da))
+}
+
+@inline
+fn rear_outline(p:RearJetPlan,a:f64,v:f64)->AirOutline {
+    let w=rear_wing(p,v)
+    let wing=std.f64.min(14.0-v,w.1-std.f64.abs(a-w.0))
+    let nose=std.f64.max(0.0,a-p.glass+0.55)/(16.55-p.glass)
+    let rear=std.f64.max(0.0,p.pod-a)
+    let beam=std.f64.max(0.22,p.beam*(1.0-nose*nose-rear/(14.0+p.pod)))
+    let body=std.f64.min(16.0-std.f64.abs(a),beam-v)
+    let t=std.f64.min(1.0,v/p.fin)
+    let tail=p.tail+(p.end-p.tail)*t
+    let fin=std.f64.min(p.fin-v,p.base+(p.point-p.base)*t-std.f64.abs(a-tail))
+    let pod=std.f64.min(p.half-std.f64.abs(a-p.pod),
+        p.radius-std.f64.abs(v-p.station)-0.12*rear*rear)
+    let pylon=std.f64.min(std.f64.min(v-0.5*p.beam,p.station-v),0.65*p.half-std.f64.abs(a-p.pod))
+    let edge=std.f64.max(std.f64.max(body,wing),std.f64.max(fin,std.f64.max(pod,pylon)))
+    AirOutline{body:body,fin:fin,engine:pod,edge:edge}
+}
+
+fn rear_source(mut map:[u32],p:RearJetPlan,ax:AirAxes,x:f64,y:f64,wing:u32,alpha:i32) {
+    for side in [-0.5f64,0.5] {
+        let w=side*p.station
+        for k in [-0.35f64,0.0,0.35] {
+            let u=0.5*p.pod+k*p.half
+            let c=if k>0.0 {0x414561u32} else {wing}
+            air_ink(mut map,x+u*ax.u+w*ax.right_x,y+u*ax.v+w*ax.right_y,c,alpha/2)
+        }
+        for t in [0.5f64,1.0] {
+            let u=0.5*(p.tail+(p.end-p.tail)*t)
+            let v=side*p.fin*t
+            air_ink(mut map,x+u*ax.u+v*ax.right_x,y+u*ax.v+v*ax.right_y,wing,alpha/2)
+        }
+    }
+}
