@@ -41,6 +41,14 @@ class Staging(unittest.TestCase):
         self.assertEqual(set(self.site.iterdir()), self.before)
         self.assertEqual(self.index.read_text(), self.old)
 
+    def test_footprint_input_is_reproducible(self):
+        from export import FOOTPRINT_SURVEY, SURVEY
+        self.assertEqual([v for v, w in zip(FOOTPRINT_SURVEY, SURVEY) if v != w],
+                         [("mountain-streets.bin", 1665044,
+                           "009acc00dbc9a9b7d121dcc4cca4590998e6ad8b319199f0c6fbc78756fc0b59")])
+        self.assertEqual(len(FOOTPRINT_SURVEY), len(SURVEY))
+        self.assertEqual(SURVEY[2][:2], ("mountain-streets.bin", 2534420))
+
     def test_footprint_release_is_separate_and_required(self):
         self.assertEqual(len(stage.SURVEY), 6)
         with patch.object(stage.subprocess, "run") as execute:

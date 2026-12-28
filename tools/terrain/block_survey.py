@@ -13,15 +13,15 @@ import shapely as sh
 
 if __package__:
     from . import lots, outer_source
-    from .export import HOMES, SURVEY
+    from .export import HOMES, FOOTPRINT_SURVEY
 else:
     import lots
     import outer_source
-    from export import HOMES, SURVEY
+    from export import HOMES, FOOTPRINT_SURVEY
 
 
 def baseline(folder, source):
-    for name, size, digest in SURVEY[:5]:
+    for name, size, digest in FOOTPRINT_SURVEY[:5]:
         lots.checked(folder/name, size, digest)
     shapes = lots.select(folder, lots.outlines(source))
     raw = lots.encode(shapes)

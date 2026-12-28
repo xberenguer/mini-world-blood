@@ -34,6 +34,28 @@ Include bus and pedestrian conflicts, individual driving styles and the
 effects of special events. Distinguish nearby counters from measurements
 at the junction. Report assumptions and gaps alongside performance costs.
 
+## Check the entire road network
+
+Keep a whole-map road audit active during development. Repeat it on changes
+to sources, projection, clipping, layers, traffic or bounds. Cover the
+original city, its joins, every expansion section and new territory. Use
+the user's reports as regression views. Find other gaps independently.
+
+* Compare source ways with rendered pavement, actual route directions,
+  vehicle movement and walking links separately. Look for clipped tails,
+  artificial kinks, bad bridges, paths hidden by ground or buildings and
+  homes with no plausible approach. Check stationary and moving views.
+* Follow every unexplained break back to evidence. Preserve real curves,
+  grade separation, cul-de-sacs, gates and restrictions. Never create a
+  connector just to clear a warning. Proximity alone cannot prove access.
+* Aim for realistic moving traffic on every eligible road, including
+  local streets. Match demand to time and place. Keep private access,
+  public through traffic and pedestrians distinct. A quiet street can
+  have no cars in a particular frame.
+* Track coverage, unresolved cases, evidence dates and replay positions
+  in the [road audit](docs/ROADNETWORK.md). Recheck fixed cases before
+  each release and carry unresolved ones forward.
+
 ## Keep adding small things to discover
 
 During ongoing city development, keep one agent dedicated to place-specific

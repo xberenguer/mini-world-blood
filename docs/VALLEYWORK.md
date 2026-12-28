@@ -35,7 +35,7 @@ landscape. It does not claim current snow, lake levels or plant conditions.
 | `ridge.bin` | 352,548,900 | `c6b17916630d5b31a7addf90ad0c2bd529ff23842efa2ee7bb0019f29c8712f2` |
 | `season.bin` | 4,149,144 | `0a6172df74983a69ff90f17c754d03903e6d4cb19c19f2f4e1f0433745dce321` |
 | `mountain-roads.bin` | 2,149,888 | `3cdbf2b86f988a9e30b528a4347b888cd71f42b2cfd50ff228a46a1288ab0a13` |
-| `mountain-streets.bin` | 1,665,044 | `009acc00dbc9a9b7d121dcc4cca4590998e6ad8b319199f0c6fbc78756fc0b59` |
+| `mountain-streets.bin` | 2,534,420 | `416178196b9d13c6f96c47749f69b781bfb2a34e14803f3224b7338fb918d04e` |
 | `basin.bin` | 401,313,492 | `a29d891b7703517cfb97a8b04c539471fc9b982d91368861aca02df17a2c26b1` |
 | `lots.bin` | 8,482,508 | `01b42c809f653e28ea32269e97d6e51588bf50d5967a31ada44cd7d21ed47fae` |
 
@@ -54,9 +54,15 @@ python3 -B tools/valley_streets.py "$survey/nevada-latest.osm.pbf" "$survey/moun
 tools/prepare-neighborhoods.sh "$survey"
 python3 -B tools/terrain/lots.py "$survey/Nevada.geojson" "$survey" "$survey/lots.bin"
 python3 -B tools/terrain/audit_lots.py "$survey"
+# Keep a copy of the footprint preparation input before staging the new edition.
+mv "$survey/mountain-streets.bin" "$survey/original-streets.bin"
+python3 -B tools/valley_streets.py "$survey/nevada-latest.osm.pbf" "$survey/mountain-roads.bin" "$survey/mountain-streets.bin" --residences
+python3 -B tools/test_valley_access.py --subset "$survey/original-streets.bin" "$survey/mountain-streets.bin"
 python3 -B tools/terrain/export.py "$survey" --to ../regional-gzip
 python3 -B tools/terrain/export.py ../regional-gzip --check
 ```
+
+Both published footprint editions and the road-join analysis use the [original street file](MOUNTAINSTREETS.md). Run those preparation steps before replacing the local street file or keep a separate input folder. The later street overlay can reveal further clashes. See the [whole-map checks](ROADNETWORK.md).
 
 The Blood preparation reads 6,922,086 points and 829,962 ways from
 [Geofabrik's December 26 Nevada data](https://download.geofabrik.de/north-america/us/nevada.html).
@@ -79,7 +85,7 @@ mkdir ../valley-layers
 python3 -B tools/terrain/stage.py native ../valley-layers --supplements --homes --details
 ```
 
-The [traffic, streetlight and pavement layers](REGIONALTRAFFIC.md#freeway-lighting-and-pavement) add 4,835,757 compressed bytes. For an offline install, add `--source /path/to/archives` with the five base archives, `lots-77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef/lots.bin.gz` and both hash-named supplements. Include [`mountain-details.bin.gz`](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-details-20261228) at the archive root or omit `--details`. Omit `--homes` for the original footprint archive at `lots.bin.gz`. Omit all three flags for the six original layers. Place the verified contents in a separate prepared city directory. The browser uses the same decoded bytes in [an optional download](BROWSER.md#mountains-and-lake-mead).
+The [traffic, streetlight and pavement layers](REGIONALTRAFFIC.md#freeway-lighting-and-pavement) add 4,835,757 compressed bytes. For an offline install, add `--source /path/to/archives` with the five base archives including the [digest-named street file](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-residential-streets-20261228), `lots-77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef/lots.bin.gz` and both hash-named supplements. Include [`mountain-details.bin.gz`](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-details-20261228) at the archive root or omit `--details`. Omit `--homes` for the original footprint archive at `lots.bin.gz`. Omit all three flags for the six original layers. Place the verified contents in a separate prepared city directory. The browser uses the same decoded bytes in [an optional download](BROWSER.md#mountains-and-lake-mead).
 
 ## Exploring the full rectangle
 

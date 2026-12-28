@@ -1,5 +1,7 @@
 # Traffic and streetlights in the expanded valley
 
+[Whole-map road checks and unresolved access gaps](ROADNETWORK.md)
+
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798418773000,11837,14084"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-sloan-dusk.webp?v=28c1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-sloan-dusk.gif?v=28c1" alt="White headlights and red tail lamps on the separate I-15 carriageways. South Las Vegas Boulevard follows a different line at right." width="640"></picture></a>
 
 [Visit the southern corridor at dusk](https://xberenguer.github.io/mini-world-blood/#view=1798418773000,11837,14084) · [Full frame](https://xberenguer.github.io/mini-world-blood/gallery/regional-sloan-dusk-view.webp?v=28c1) · [Same camera at 10 pm](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,11837,14084) · [Sloan bend in daylight](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,11244,11580)

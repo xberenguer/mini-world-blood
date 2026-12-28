@@ -40,6 +40,16 @@ SURVEY = (
 )
 
 
+# Both published footprint editions were prepared against the first VST1.
+# Rebuilding either footprint file with the later street exclusions changes
+# the input set, even if all prior streets remain in the new map.
+FOOTPRINT_SURVEY = (
+    *SURVEY[:2],
+    ("mountain-streets.bin", 1665044, "009acc00dbc9a9b7d121dcc4cca4590998e6ad8b319199f0c6fbc78756fc0b59"),
+    *SURVEY[3:],
+)
+
+
 def copy_checked(src, size, expected, out=None):
     digest = hashlib.sha256()
     remaining = size
