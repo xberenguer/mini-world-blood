@@ -2,6 +2,12 @@
 
 ## 27 December 2026
 
+### Browser launch
+
+[Explore the city](https://xberenguer.github.io/mini-world-blood/) in a regular browser. The [release notes](docs/BROWSER.md) explain how to reproduce the public map, load personal artwork locally and verify a release. GitHub Pages built the Blood renderer and map from pinned public inputs on Linux x86-64. The published app passed a Chrome walkthrough from the Strip to Downtown and Sunset Park, with time shifts, touch movement and a clean restart.
+
+Next, compare the locally supplied Strip and bus timetable with the desktop at fixed times. Check night water and shoreline lighting across the public view, then record frame intervals while the map moves.
+
 ### Combined city with 63 registered views
 
 The [integrated sources](https://github.com/xberenguer/mini-world-blood/commit/a63092c277d9060f65090d1bf6778d9f82b5b9f5) combine the stadium and UNLV controls, aircraft types and fitted stands, operator colors, Symphony Park and the printable glyph cache. The release passed 966 tests on macOS, 961 on ARM64 Linux and 931 portable. Both hosts matched 65 ASCII frames, 121 valley redraws, 63 dated activity views, 648 activity redraws, 126 holds and 63 release blends. The stadium, New Year, RTC and Sway replays passed as well. The live deployment uses one feed client. The core simulator remains shared Blood code.
