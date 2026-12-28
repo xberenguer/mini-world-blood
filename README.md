@@ -97,6 +97,8 @@ For the STRAT, Arts District and Downtown, follow [the optional north map instru
 
 The [optional valley extension](docs/VALLEY.md) adds Town Square, Sunset Park, Silverton and South Point. With the north and south maps installed, run `./projector --valley-prepare` in the same directory. This uses the public Nevada extract already on disk. It leaves the two existing maps and original artwork alone.
 
+For an [offline frame on macOS or Linux](DEVELOPMENT.md#reproduce-a-camera-view-on-macos-or-linux), run `./projector --view-proof 1798428750000 1361 1061` in the prepared data directory. It writes `view-proof.ppm` without opening a window, contacting a feed or moving the desktop.
+
 ### macOS
 
 Run `./projector --city` or just `./projector` for a resizable, offline window. The full 2560 × 1664 raster fits inside the window at its original aspect ratio. Tap near an edge to move one step, hold to keep moving or drag to position the view. The focused window also accepts **W A S D** for a tap or hold in any cardinal direction and **H** or **Home** to center on the Strip. Vertical travel requires the optional map. Tap ← or → for one minute earlier or later. Hold either arrow to scroll through the last 24 hours. Press **L** for live time or **Esc**, **⌘W** or **⌘Q** to quit. Restarting restores the current clock and centered view.
