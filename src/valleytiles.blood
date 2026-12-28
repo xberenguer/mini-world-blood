@@ -1,0 +1,103 @@
+namespace projector
+
+// The camera uses 2x display pixels. All boxes below are half-open.
+// The outer edges are multiples of 256, so the world origin is also
+// a tile corner. Clamping keeps the complete viewport inside the region.
+const VALLEY_TILE_SIZE:i32=256
+const VALLEY_TILE_LEFT:i32= -18944
+const VALLEY_TILE_TOP:i32= -10752
+const VALLEY_TILE_RIGHT:i32=13824
+const VALLEY_TILE_BOTTOM:i32=10752
+const VALLEY_TILE_COLS:i32=(VALLEY_TILE_RIGHT-VALLEY_TILE_LEFT)/VALLEY_TILE_SIZE
+const VALLEY_TILE_ROWS:i32=(VALLEY_TILE_BOTTOM-VALLEY_TILE_TOP)/VALLEY_TILE_SIZE
+
+@derive(Copy)
+struct ValleyTiles {
+    x:i32,y:i32
+    source:MapBox,cover:MapBox
+    tiles:MapBox,count:u64
+}
+
+// The source box includes the extra neighbour on odd display offsets.
+// The cover box adds the optional one-sample halo. The tiles box uses
+// zero-based regional columns and rows instead of signed world samples.
+fn valley_tiles(x:i32,y:i32,halo:bool)->ValleyTiles {
+    let px=std.num.clamp(x,2*VALLEY_TILE_LEFT,2*VALLEY_TILE_RIGHT-2560)
+    let py=std.num.clamp(y,2*VALLEY_TILE_TOP,2*VALLEY_TILE_BOTTOM-1664)
+    // Subtract the even, negative origin before dividing. In particular
+    // pan -1 starts at sample -1 and requires the next sample too.
+    let u=px-2*VALLEY_TILE_LEFT
+    let v=py-2*VALLEY_TILE_TOP
+    let left=VALLEY_TILE_LEFT+u/2
+    let top=VALLEY_TILE_TOP+v/2
+    let source=MapBox{left:left,top:top,right:left+1280+u%2,bottom:top+832+v%2}
+    let pad=if halo {1i32} else {0}
+    let cover=MapBox{left:std.num.max(VALLEY_TILE_LEFT,left-pad),
+        top:std.num.max(VALLEY_TILE_TOP,top-pad),
+        right:std.num.min(VALLEY_TILE_RIGHT,source.right+pad),
+        bottom:std.num.min(VALLEY_TILE_BOTTOM,source.bottom+pad)}
+    let n=VALLEY_TILE_SIZE
+    let tiles=MapBox{left:(cover.left-VALLEY_TILE_LEFT)/n,top:(cover.top-VALLEY_TILE_TOP)/n,
+        right:(cover.right-VALLEY_TILE_LEFT+n-1)/n,bottom:(cover.bottom-VALLEY_TILE_TOP+n-1)/n}
+    let count=(tiles.right-tiles.left)*(tiles.bottom-tiles.top)
+    ValleyTiles{x:px,y:py,source:source,cover:cover,tiles:tiles,count:count.to_u64()}
+}
+
+@derive(Copy)
+struct ValleyTile {
+    id:u64=0,x:i32=0,y:i32=0,dx:i32=0,dy:i32=0
+    clip:MapBox=MapBox{},outside:[MapBox;2]=[MapBox{};2],count:u64=0
+}
+
+// A 256-square can meet at most one horizontal and one vertical edge
+// of the existing city, including its two western sheets. Give the full
+// width to the horizontal strip and only the remaining rows to the side.
+priv fn valley_tile_cut(mut tile:ValleyTile) {
+    let c=tile.clip
+    let a=std.num.max(c.left,WEST_LEFT-WEST_WIDTH)
+    let b=std.num.min(c.right,VALLEY_RIGHT)
+    let t=std.num.max(c.top,NORTH_TOP)
+    let v=std.num.min(c.bottom,VALLEY_BASE)
+    if a>=b || t>=v {
+        tile.outside[0]=c
+        tile.count=1
+        return
+    }
+    if c.top<t || v<c.bottom {
+        tile.outside[0]=MapBox{left:c.left,right:c.right,
+            top:if c.top<t {c.top} else {v},bottom:if c.top<t {t} else {c.bottom}}
+        tile.count=1
+    }
+    if c.left<a || b<c.right {
+        tile.outside[tile.count]=MapBox{top:t,bottom:v,
+            left:if c.left<a {c.left} else {b},right:if c.left<a {a} else {c.right}}
+        tile.count+=1
+    }
+}
+
+// Iterate k in 0u64..w.count. id is a stable 1-based row-major key,
+// with 0 reserved for a miss. x,y locate the full tile in world samples,
+// dx,dy place it in display pixels relative to this camera. For a tile
+// read subtract x,y from clip or from each of outside[..count].
+fn valley_tile(w:ValleyTiles,k:u64)->ValleyTile {
+    let p=w.tiles
+    if k>=w.count || w.x<2*VALLEY_TILE_LEFT || w.x>2*VALLEY_TILE_RIGHT-2560 ||
+            w.y<2*VALLEY_TILE_TOP || w.y>2*VALLEY_TILE_BOTTOM-1664 ||
+            p.left<0 || p.top<0 || p.right>VALLEY_TILE_COLS || p.bottom>VALLEY_TILE_ROWS ||
+            p.left>=p.right || p.top>=p.bottom {return ValleyTile{}}
+    let width=(p.right-p.left).to_u64()
+    let down=k/width
+    if down>=(p.bottom-p.top).to_u64() {return ValleyTile{}}
+    let col=p.left+(k%width).to_i32()
+    let row=p.top+down.to_i32()
+    let x=VALLEY_TILE_LEFT+col*VALLEY_TILE_SIZE
+    let y=VALLEY_TILE_TOP+row*VALLEY_TILE_SIZE
+    let clip=MapBox{left:std.num.max(x,w.cover.left),top:std.num.max(y,w.cover.top),
+        right:std.num.min(x+VALLEY_TILE_SIZE,w.cover.right),
+        bottom:std.num.min(y+VALLEY_TILE_SIZE,w.cover.bottom)}
+    if clip.left>=clip.right || clip.top>=clip.bottom {return ValleyTile{}}
+    let tile=ValleyTile{id:(row*VALLEY_TILE_COLS+col+1).to_u64(),
+        x:x,y:y,dx:2*x-w.x,dy:2*y-w.y,clip:clip}
+    valley_tile_cut(mut tile)
+    tile
+}

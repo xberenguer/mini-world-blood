@@ -3,7 +3,7 @@ namespace projector
 // One cold, offline native frame. Keep this diagnostic out of the
 // portable and web source sets along with both desktop entry points.
 @derive(Copy,Eq)
-struct ViewProof {ms:i64,x:i32,y:i32}
+struct ViewProof {ms:i64,x:i32,y:i32,mountains:bool=false}
 
 // At most 13 decimal digits fit the simulation horizon. Check the
 // length before arithmetic so even hostile argv cannot overflow i64.
@@ -25,17 +25,24 @@ priv fn view_integer(s:str,lo:i64,hi:i64)->Option<i64> {
 
 fn view_proof_usage()->u8 needs {std.sys.Stdio} {
     std.sys.Stdio.eprintln("Use --view-proof TIMEMS PANX PANY · UTC ms 1577836800000..4102444800000 · x ${PAN_WEST}..${PAN_FAR_EAST} (down to ${PAN_FAR_WEST} with matching west.bin, or ${PAN_SUMMERLIN} with both v2 western maps) · y ${PAN_NORTH}..${PAN_FAR_SOUTH}")
+    std.sys.Stdio.eprintln("Use --mountain-proof TIMEMS PANX PANY with the regional survey · x ${RIDGE_LEFT}..${RIDGE_RIGHT} · y ${RIDGE_TOP}..${RIDGE_BOTTOM}")
     return 1
 }
 
 fn view_proof_args(args:[str])->Option<ViewProof> {
-    if args.len()!=4 || args[0]!="--view-proof" {return .None}
+    if args.len()!=4 {return .None}
+    let wide=args[0]=="--mountain-proof"
+    if !wide && args[0]!="--view-proof" {return .None}
+    let l=if wide {RIDGE_LEFT} else {PAN_SUMMERLIN}
+    let r=if wide {RIDGE_RIGHT} else {PAN_FAR_EAST}
+    let t=if wide {RIDGE_TOP} else {PAN_NORTH}
+    let b=if wide {RIDGE_BOTTOM} else {PAN_FAR_SOUTH}
     // Use the same UTC interval as valid_ledger. Check each coordinate
     // before narrowing it or passing it to the clamping pan constructor.
     let .Some(ms)=view_integer(args[1],1577836800000,4102444800000) else {return .None}
-    let .Some(x)=view_integer(args[2],PAN_SUMMERLIN.to_i64(),PAN_FAR_EAST.to_i64()) else {return .None}
-    let .Some(y)=view_integer(args[3],PAN_NORTH.to_i64(),PAN_FAR_SOUTH.to_i64()) else {return .None}
-    .Some(ViewProof{ms:ms,x:x.to_i32(),y:y.to_i32()})
+    let .Some(x)=view_integer(args[2],l.to_i64(),r.to_i64()) else {return .None}
+    let .Some(y)=view_integer(args[3],t.to_i64(),b.to_i64()) else {return .None}
+    .Some(ViewProof{ms:ms,x:x.to_i32(),y:y.to_i32(),mountains:wide})
 }
 
 // Same P6 bytes as ppm_frame. Publish with a single atomic replacement
@@ -73,12 +80,24 @@ fn view_proof(q:ViewProof,day:[u32],night:[u32],md:[u32],mn:[u32],move map:South
     city.cache.south=map
     city.cache.south.sphere_visit=sphere_link(q.ms,q.x,q.y)
     city.pan=if outer {summerlin_pan(q.x,q.y)} else if west {west_pan(q.x,q.y)} else {valley_pan(q.x,q.y)}
+    if q.mountains {
+        if !outer {
+            std.sys.Stdio.eprintln("Need both western maps and the regional terrain for --mountain-proof")
+            return 3
+        }
+        city.ridges=ridge_load()
+        if !ridge_ready(city.ridges) {
+            std.sys.Stdio.eprintln("Need matching ridge.bin, season.bin and mountain-roads.bin for --mountain-proof")
+            return 3
+        }
+        city.pan=ridge_pan(q.x,q.y)
+    }
     // Local timetable only. With no keys, pointer or held dial, both
     // the scene and LED phase use the requested millisecond directly.
     let rtc=rtc_load()
     if !window_frame(mut city,day,night,md,mn,rtc,q.ms,0,[],[]) ||
             city.now!=q.ms || city.phase!=q.ms || city.pan.x!=q.x || city.pan.y!=q.y ||
-            !city.pan.valley || city.damage==0 || !ascii_frame(city.pixels) {
+            !city.pan.valley || city.pan.mountains!=q.mountains || city.damage==0 || !ascii_frame(city.pixels) {
         std.sys.Stdio.eprintln("Could not verify the requested native ASCII frame")
         return 4
     }
@@ -136,4 +155,21 @@ test "Summerlin proof accepts the last registered half step and rejects the next
         assert p.summerlin && p.x==q.x && p.y==q.y && p.tx==p.x
     }
     assert view_proof_args(["--view-proof","1798790401234","-12487","-3328"]) is .None
+}
+
+test "Mountain proof covers both extreme cameras and refuses to clip a single pixel" {
+    for x in ["-37888","-13701","25088"] {
+        for y in ["-21504","601","19840"] {
+            let .Some(q)=view_proof_args(["--mountain-proof","1798479000000",x.clone(),y.clone()]) else {assert false;return}
+            let p=ridge_pan(q.x,q.y)
+            assert q.mountains && p.x==q.x && p.y==q.y && p.mountains
+            assert view_proof_args(["--view-proof","1798479000000",x.clone(),y.clone()]) is .None
+        }
+    }
+    for x in ["-37889","25089"] {
+        assert view_proof_args(["--mountain-proof","1798479000000",x.clone(),"0"]) is .None
+    }
+    for y in ["-21505","19841"] {
+        assert view_proof_args(["--mountain-proof","1798479000000","0",y.clone()]) is .None
+    }
 }

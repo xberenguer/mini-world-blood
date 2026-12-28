@@ -26,11 +26,16 @@ def read_shots():
         values = list(map(int, args))
         ms, x, y, col, row, w, h, count, step, fps, poster = values
         require(0 <= col < col+w <= 512 and 1 <= row < row+h <= 237, name)
-        require(0 <= poster < count <= 160 and 1 <= fps <= 99, name)
+        hold = name == "strip-day"
+        if hold:
+            require((count, step, fps) == (170, 100, 10), name)
+        require(0 <= poster < count <= (170 if hold else 160) and 1 <= fps <= 99, name)
         require(1 <= step <= 259200000 and 1577836800000 <= ms, name)
         require(ms + step*(count-1) <= 4102444800000, name)
         header = f"P7\nWIDTH {w*5}\nHEIGHT {h*7}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n"
-        require(count * (w*h*140 + len(header)) <= 128*1024*1024,
+        # gallery.sh verifies large sequences in groups of at most 120 MiB.
+        batch = min(count, (120*1024*1024) // (w*h*140))
+        require(batch >= 1 and batch * (w*h*140 + len(header)) <= 128*1024*1024,
                 f"{name} exceeds the gallery decoder limit")
         shots[name] = values
     return shots

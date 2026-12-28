@@ -1,0 +1,70 @@
+namespace projector
+
+// VST1 is a separate, optional local-street survey outside the city.
+// Its wrapper pins the corresponding VRD1 and this survey's own CRC.
+// © OpenStreetMap contributors, ODbL 1.0. See docs/MOUNTAINSTREETS.md.
+const VALLEY_STREET_MAX:u64=16+VALLEY_ROAD_DATA+135165*12+4
+
+priv fn valley_street_pair(streets:[u8],roads:[u8])->bool {
+    if streets.len()!=VALLEY_STREET_MAX || roads.len()!=2149888 {return false}
+    let words=[0x31545356u32,0x58053670,0x42383bdd,(VALLEY_STREET_MAX-16).to_u32()]
+    for k in 0u64..4 {
+        if std.bytes.load_u32_le(streets,4*k)!=words[k] {return false}
+    }
+    std.bytes.load_u32_le(roads,roads.len()-4)==words[1] &&
+        std.bytes.load_u32_le(streets,streets.len()-4)==words[2]
+}
+
+// Once per attach. Keep both buffers immutable afterwards. A caller
+// that cannot verify the optional survey supplies an empty slice.
+fn valley_streets_valid(streets:[u8],roads:[u8])->bool {
+    valley_street_pair(streets,roads) && valley_roads_valid(roads) && valley_roads_valid(streets[16..])
+}
+
+// For rows intersecting the registered map, only this horizontal
+// interval is available. The city is wider than any 256-square.
+priv fn valley_street_cut(x:i32,y:i32)->MapBox {
+    let l=WEST_LEFT-WEST_WIDTH-x
+    let r=VALLEY_RIGHT-x
+    if l>=256 || r<=0 {return MapBox{}}
+    let cut=MapBox{top:NORTH_TOP-y,bottom:VALLEY_BASE-y}
+    if l>0 {cut.right=l} else if r<256 {cut.left=r;cut.right=256}
+    cut
+}
+
+// Section data is already sorted. Interleave on demand rather than
+// drawing an entire extra pass underneath every overpass or open cut.
+priv fn valley_street_first(a:ValleyRoad,b:ValleyRoad)->bool {
+    if a.layer!=b.layer {return a.layer<b.layer}
+    if a.bridge!=b.bridge {return !a.bridge}
+    a.kind<=b.kind
+}
+
+priv fn valley_street_layers(mut out:[u32],roads:[u8],local:[u8],x:i32,y:i32,sun:MojaveSun,night:[u8]) {
+    if out.len()!=65536 {return}
+    let s=valley_roads(local,x,y)
+    if s.count==0 {valley_road_light(mut out,roads,x,y,sun,night);return}
+    let m=valley_roads(roads,x,y)
+    let cut=valley_street_cut(x,y)
+    let (day,exposure)=valley_road_exposure(sun)
+    let i=0u64
+    let j=0u64
+    let a=valley_road(local,s,0)
+    let b=valley_road(roads,m,0)
+    while i<s.count || j<m.count {
+        if j>=m.count || (i<s.count && valley_street_first(a,b)) {
+            if a.kind==1 {valley_road_trimmed(mut out,a,day,exposure,night,cut)}
+            i+=1
+            if i<s.count {a=valley_road(local,s,i)}
+        } else {
+            if b.kind>0 {valley_road_stroke(mut out,b,day,exposure,night)}
+            j+=1
+            if j<m.count {b=valley_road(roads,m,j)}
+        }
+    }
+}
+
+fn valley_street_light(mut out:[u32],roads:[u8],streets:[u8],x:i32,y:i32,sun:MojaveSun,night:[u8]) {
+    if !valley_street_pair(streets,roads) {valley_road_light(mut out,roads,x,y,sun,night);return}
+    valley_street_layers(mut out,roads,streets[16..],x,y,sun,night)
+}

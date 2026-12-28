@@ -1,0 +1,140 @@
+namespace projector
+
+struct RidgeAtlas {
+    base:Vec<u8>,climate:Vec<u8>,roads:Vec<u8>,ink:Vec<u32>
+    basin:Vec<u8>=Vec.filled(0,0u8),air:Conditions=Conditions{}
+    streets:Vec<u8>=Vec.filled(0,0u8)
+    stored:[u64;35]=[0u64;35],ms:i64=0
+    grid:Vec<u32>,misses:i32=0
+}
+
+fn ridge_atlas(move raw:Vec<u8>,move season:Vec<u8>,move roads:Vec<u8>)->RidgeAtlas {
+    RidgeAtlas{base:move raw,climate:move season,roads:move roads,ink:Vec.filled(RIDGE_WORDS,0u32),
+        grid:Vec.filled(CROP_SIZE,0u32)}
+}
+
+// The 25 climate samples overlap the neighbouring sections at their
+// edges. The direct light and gradient depend only on the global knot.
+fn ridge_tile(mut out:[u32],raw:[u8],climate:[u8],roads:[u8],streets:[u8],basin:[u8],x:i32,y:i32,l:RidgeSky,local:BasinLight)->bool {
+    if x<VALLEY_TILE_LEFT || x>=VALLEY_TILE_RIGHT || y<VALLEY_TILE_TOP || y>=VALLEY_TILE_BOTTOM ||
+        x%256!=0 || y%256!=0 || out.len()!=65536 || raw.len()!=RIDGE_GRID || climate.len()!=RIDGE_CLIMATE {return false}
+    let origins=[RidgeSeason{};25]
+    let u0=(x-VALLEY_TILE_LEFT)/4
+    let v0=(y-VALLEY_TILE_TOP)/2
+    for j in 0i32..5 {
+        for i in 0i32..5 {
+            origins[(j*5+i).to_u64()]=ridge_weather(climate,l.phase,u0/16+i,v0/32+j)
+        }
+    }
+    let tl=ridge_sun(l.sky,x,y)
+    let tr=ridge_sun(l.sky,x+256,y)
+    let bl=ridge_sun(l.sky,x,y+256)
+    let br=ridge_sun(l.sky,x+256,y+256)
+    let dots=[0u32;8385]
+    let lamps=[0u8;8385]
+    for v in 0u64..129 {
+        let m=v.to_f64()/128.0
+        let a=mojave_sun_mix(tl,bl,m)
+        let b=mojave_sun_mix(tr,br,m)
+        let row=std.num.min(3u64,v/32)
+        let w=(v-row*32).to_f64()/32.0
+        let line=[RidgeSeason{};5]
+        for k in 0u64..5 {line[k]=ridge_season_mix(origins[row*5+k],origins[row*5+k+5],w)}
+        for u in 0u64..65 {
+            let col=std.num.min(3u64,u/16)
+            let local=ridge_season_mix(line[col],line[col+1],(u-col*16).to_f64()/16.0)
+            let sun=mojave_sun_mix(a,b,u.to_f64()/64.0)
+            dots[v*65+u]=ridge_knot(raw,u0+u.to_i32(),v0+v.to_i32(),sun,local)
+            lamps[v*65+u]=(local.light+0.5).to_u8()
+        }
+    }
+    for j in 0u64..256 {
+        let row=j/2*65
+        for col in 0u64..64 {
+            let at=row+col
+            let left=dots[at]
+            let right=dots[at+1]
+            if j%2==1 {
+                left=camera_half(left,dots[at+65])
+                right=camera_half(right,dots[at+66])
+            }
+            let mid=camera_half(left,right)
+            let p=j*256+4*col
+            out[p]=left
+            out[p+1]=camera_half(left,mid)
+            out[p+2]=mid
+            out[p+3]=camera_half(mid,right)
+        }
+    }
+    let sun=ridge_sun(l.sky,x+128,y+128)
+    valley_street_light(mut out,roads,streets,x,y,sun,lamps)
+    if !basin_neighborhoods(mut out,basin,x,y,local) {return false}
+    valley_harbors(mut out,x,y,(desert_fraction((sun.up+0.12)*5.0)*256.0+0.5).to_i32(),raw)
+    true
+}
+
+// The weather feed eases a change over 30 seconds. Sample only the
+// cover that affects a neighborhood, in half-okta steps. Otherwise a
+// single cloud report can force all 30 terrain tiles to redraw every
+// frame, including unbuilt ground and unchanged night exposures.
+fn ridge_clouds(sky:Conditions)->Conditions {
+    let cover=if sky.interpolated {std.num.clamp(sky.cover,0,2048)} else {std.num.clamp(sky.clouds,0,8)*256}
+    Conditions{interpolated:true,cover:((cover+64)/128)*128}
+}
+
+@inline
+fn ridge_key(id:u64,occupied:bool,light:BasinLight)->u64 {
+    if !occupied {return id}
+    // The tile id uses 14 bits. Sun direction, date and season are
+    // constant inside the minute, cleared by ridge_fill below.
+    id|(light.level.to_u64()<<16)|(light.strength.to_u64()<<40)
+}
+
+fn ridge_crop(w:ValleyTiles)->bool {
+    let q=valley_tiles(w.x,w.y,false)
+    q.x==w.x && q.y==w.y && q.count==w.count && q.tiles.left==w.tiles.left &&
+        q.tiles.right==w.tiles.right && q.tiles.top==w.tiles.top && q.tiles.bottom==w.tiles.bottom &&
+        w.source.left==q.source.left && w.source.right==q.source.right &&
+        w.source.top==q.source.top && w.source.bottom==q.source.bottom &&
+        w.cover.left==q.source.left && w.cover.right==q.source.right &&
+        w.cover.top==q.source.top && w.cover.bottom==q.source.bottom
+}
+
+// Fill the clean source grid. A frame that includes the original map
+// overwrites its interior before the one shared half-step resampling.
+fn ridge_fill(mut r:RidgeAtlas,w:ValleyTiles,ms:i64,force:bool,city:bool)->bool {
+    if w.count==0 || w.count>30 || r.ink.len()!=RIDGE_WORDS || r.grid.len()!=CROP_SIZE ||
+       !ridge_crop(w) {return false}
+    let l=RidgeSky{sky:mojave_sky(ms),phase:mojave_phase(ms)}
+    let exposure=if r.basin.len()==BASIN_SIZE {basin_light(vegas_date(ms),r.air)} else {BasinLight{}}
+    if ms!=r.ms || force {
+        r.ms=ms
+        for k in 0u64..35 {r.stored[k]=0}
+    }
+    let written=0i32
+    r.misses=0
+    for k in 0u64..w.count {
+        let a=valley_tile(w,k)
+        if a.id==0 {return false}
+        if city && a.count==0 {continue}
+        let col=(a.x-VALLEY_TILE_LEFT)/256
+        let row=(a.y-VALLEY_TILE_TOP)/256
+        let slot=(row%5*7+col%7).to_u64()
+        let off=slot*65536
+        let key=ridge_key(a.id,basin_tile(r.basin,col,row)!=0,exposure)
+        if r.stored[slot]!=key {
+            r.stored[slot]=0
+            if !ridge_tile(mut r.ink[off..off+65536],r.base,r.climate,r.roads,r.streets,r.basin,a.x,a.y,l,exposure) {return false}
+            r.misses+=1
+            r.stored[slot]=key
+        }
+        let size=(a.clip.right-a.clip.left).to_u64()
+        for yy in a.clip.top..a.clip.bottom {
+            let dst=((yy-w.source.top)*1281+a.clip.left-w.source.left).to_u64()
+            let src=off+((yy-a.y)*256+a.clip.left-a.x).to_u64()
+            let _=std.slice.copy_from(mut r.grid[dst..dst+size],r.ink[src..src+size])
+            written+=size.to_i32()
+        }
+    }
+    city || written==(w.source.right-w.source.left)*(w.source.bottom-w.source.top)
+}

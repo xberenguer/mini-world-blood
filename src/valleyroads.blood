@@ -1,0 +1,104 @@
+namespace projector
+
+// VRD1. © OpenStreetMap contributors, ODbL 1.0. Numeric road strokes
+// for the mountain study only. See docs/MOUNTAINROADS.md. Each section
+// shares the signed grid from valleytiles.blood. Directory offsets
+// count records rather than bytes. Check the whole file once on load.
+const VALLEY_ROAD_SECTIONS:u64=128*84
+const VALLEY_ROAD_DATA:u64=32+4*(VALLEY_ROAD_SECTIONS+1)
+const VALLEY_ROAD_MAX:u64=VALLEY_ROAD_DATA+12*524288+4
+const VALLEY_ROAD_PEAK:u64=1024
+
+@derive(Copy)
+struct ValleyRoads {first:u64=0,count:u64=0}
+
+// Endpoints are section-local source samples. half is a physical
+// half-width in metres. Kind 1 access, 2 link, 3 tertiary, 4 secondary,
+// 5 primary, 6 trunk and 7 motorway. Zero is never a valid stroke.
+@derive(Copy)
+struct ValleyRoad {
+    x0:f64=0.0,y0:f64=0.0,x1:f64=0.0,y1:f64=0.0,half:f64=0.0
+    kind:i32=0,layer:i32=0,bridge:bool=false
+}
+
+priv fn valley_road_header(raw:[u8])->u64 {
+    if raw.len()<VALLEY_ROAD_DATA+16 || raw.len()>VALLEY_ROAD_MAX {return 0}
+    let words=[0x31445256u32,1798320081,18944,10752,128,84,256]
+    for k in 0u64..words.len() {
+        if std.bytes.load_u32_le(raw,4*k)!=words[k] {return 0}
+    }
+    let n=std.bytes.load_u32_le(raw,28).to_u64()
+    if raw.len()!=VALLEY_ROAD_DATA+12*n+4 {return 0}
+    n
+}
+
+@inline
+priv fn valley_road_axis(raw:[u8],at:u64)->i32 {
+    let n=raw[at].to_i32()+256*raw[at+1].to_i32()
+    if n>=32768 {n-65536} else {n}
+}
+
+@inline
+priv fn valley_road_entry(raw:[u8],at:u64)->ValleyRoad {
+    let x=valley_road_axis(raw,at)
+    let y=valley_road_axis(raw,at+2)
+    let z=valley_road_axis(raw,at+4)
+    let w=valley_road_axis(raw,at+6)
+    let dm=valley_road_axis(raw,at+8)
+    let kind=raw[at+10].to_i32()
+    let flags=raw[at+11].to_i32()
+    let layer=(flags&15)-8
+    // A piece extends at most 64 samples on either axis. Twelve
+    // samples cover the widest half-road, soft edge and lookahead.
+    if dm<25 || dm>480 || kind<1 || kind>7 || flags>=32 || layer< -5 || layer>6 ||
+            (x==z && y==w) || std.i32.abs(z-x)>4096 || std.i32.abs(w-y)>4096 ||
+            std.num.max(x,z)< -768 || std.num.max(y,w)< -768 ||
+            std.num.min(x,z)>=17152 || std.num.min(y,w)>=17152 {return ValleyRoad{}}
+    ValleyRoad{x0:x.to_f64()/64.0,y0:y.to_f64()/64.0,x1:z.to_f64()/64.0,y1:w.to_f64()/64.0,
+        half:dm.to_f64()/20.0,kind:kind,layer:layer,bridge:flags>=16}
+}
+
+fn valley_roads_valid(raw:[u8])->bool {
+    let n=valley_road_header(raw)
+    if n==0 || std.bytes.load_u32_le(raw,32)!=0 {return false}
+    let end=raw.len()-4
+    if std.hash.crc32c(raw[..end])!=std.bytes.load_u32_le(raw,end) {return false}
+    let first=0u64
+    for i in 0u64..VALLEY_ROAD_SECTIONS {
+        let next=std.bytes.load_u32_le(raw,36+4*i).to_u64()
+        if next<first || next>n || next-first>VALLEY_ROAD_PEAK {return false}
+        let order= -100i32
+        for k in first..next {
+            let r=valley_road_entry(raw,VALLEY_ROAD_DATA+12*k)
+            let key=r.layer*16+r.kind+if r.bridge {8i32} else {0}
+            if r.kind==0 || key<order {return false}
+            order=key
+        }
+        first=next
+    }
+    first==n
+}
+
+// O(1) directory lookup by signed world origin. No row wrapping,
+// rounding of a camera position, allocation or scan of other sections.
+fn valley_roads(raw:[u8],x:i32,y:i32)->ValleyRoads {
+    if x<VALLEY_TILE_LEFT || x>=VALLEY_TILE_RIGHT || y<VALLEY_TILE_TOP || y>=VALLEY_TILE_BOTTOM ||
+            x%256!=0 || y%256!=0 {return ValleyRoads{}}
+    let n=valley_road_header(raw)
+    if n==0 {return ValleyRoads{}}
+    let row=(y-VALLEY_TILE_TOP)/256
+    let col=(x-VALLEY_TILE_LEFT)/256
+    let k=32+4*(row*VALLEY_TILE_COLS+col).to_u64()
+    let first=std.bytes.load_u32_le(raw,k).to_u64()
+    let next=std.bytes.load_u32_le(raw,k+4).to_u64()
+    if next<=first || next>n || next-first>VALLEY_ROAD_PEAK {return ValleyRoads{}}
+    ValleyRoads{first:first,count:next-first}
+}
+
+fn valley_road(raw:[u8],s:ValleyRoads,j:u64)->ValleyRoad {
+    if j>=s.count || s.count>VALLEY_ROAD_PEAK || raw.len()<VALLEY_ROAD_DATA+16 ||
+            raw.len()>VALLEY_ROAD_MAX || s.first>=524288 {return ValleyRoad{}}
+    let at=VALLEY_ROAD_DATA+12*(s.first+j)
+    if at>raw.len()-16 {return ValleyRoad{}}
+    valley_road_entry(raw,at)
+}

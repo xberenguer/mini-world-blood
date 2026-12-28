@@ -1,0 +1,227 @@
+namespace projector
+
+// BSN1. The palette holds 1,024 daytime finishes and 1,024 nighttime
+// finishes. Each occupied 8-square refers to both with ten bits apiece.
+// The remaining four bits identify the surface or growing material.
+const BASIN_SIZE:u64=401313492
+const BASIN_INDEX:u64=64+8192
+const BASIN_DATA:u64=BASIN_INDEX+10752*4
+const BASIN_BLOCK:u64=3152
+
+@inline
+fn basin_pair(raw:[u8],p:u64)->u64 {
+    raw[p].to_u64()|(raw[p+1].to_u64()<<8)
+}
+
+fn basin_header(raw:[u8])->bool {
+    if raw.len()!=BASIN_SIZE {return false}
+    let words=[0x314e5342u32,1798320081,128,84,BASIN_SIZE.to_u32(),533,121215040,4153]
+    for j in 0u64..words.len() {
+        if std.bytes.load_u32_le(raw,j*4)!=words[j] {return false}
+    }
+    true
+}
+
+fn basin_valid(raw:[u8])->bool {
+    if !basin_header(raw) || std.hash.crc32c(raw)!=0x220e5087 {return false}
+    // The production exporter visits 4 x 4 source sections per batch.
+    // Validate the entire address table before making the first drawing.
+    let next=BASIN_DATA
+    let count=0u64
+    let samples=0u64
+    for i in 0u64..672 {
+        for j in 0u64..16 {
+            let tile=(4*(i/32)+j/4)*128+4*(i%32)+j%4
+            let off=std.bytes.load_u32_le(raw,BASIN_INDEX+tile*4).to_u64()
+            if off==0 {continue}
+            if off!=next || off+BASIN_BLOCK>raw.len()-4 {return false}
+            let high=basin_pair(raw,off)
+            let total=basin_pair(raw,off+2)
+            if high>255 || total==0 || total>1024 {return false}
+            next+=BASIN_BLOCK+(if high>0 {16384u64} else {0})+192*total
+            if next>raw.len()-4 {return false}
+            let seen=0u64
+            for k in 0u64..1024 {
+                let record=basin_pair(raw,off+8+2*k)
+                if record!=0 {
+                    seen+=1
+                    if record!=seen {return false}
+                }
+            }
+            if seen!=total {return false}
+            count+=1
+            samples+=total*64
+        }
+    }
+    count==4153 && samples==121215040 && next+4==raw.len()
+}
+
+@inline
+fn basin_tile(raw:[u8],ix:i32,iy:i32)->u64 {
+    if ix<0 || iy<0 || ix>=128 || iy>=84 || raw.len()!=BASIN_SIZE {return 0}
+    let n=std.bytes.load_u32_le(raw,BASIN_INDEX+(iy*128+ix).to_u64()*4).to_u64()
+    if n<BASIN_DATA || n+BASIN_BLOCK>raw.len()-4 {0} else {n}
+}
+
+@derive(Copy)
+struct BasinLight {
+    level:i32=65536,sky:SkyBands=SkyBands{r:65536,g:65536,b:65536}
+    shift:MapPin=MapPin{},strength:i32=0,plants:[GrowingInk;14]=[GrowingInk{};14]
+}
+
+fn basin_light(t:VegasTime,sky:Conditions)->BasinLight {
+    let level=conditions_light(t,sky)
+    let cloud=if sky.interpolated {std.num.clamp(sky.cover,0,2048)} else {std.num.clamp(sky.clouds,0,8)*256}
+    let direct=roof_curve(t.sun_up.to_f64()/260000.0)*(1.0-0.82*cloud.to_f64()/2048.0)
+    let frame=BasinLight{level:level,sky:sky_bands(level),shift:solar_shift(t,1.0),
+        strength:std.f64.round(100.0*direct).to_i32()}
+    if level>0 {
+        let date=growing_date(t)
+        for i in 1u64..14 {frame.plants[i]=growing_sky(growing_ink(i.to_u32(),date),frame.sky)}
+    }
+    frame
+}
+
+// The last, partially lit sample rounds each component *after* the
+// longer axis has stepped up to an integer. Use the same rounding when
+// selecting casters across a section boundary, including negative steps.
+@inline
+fn basin_reach(unit:f64,longest:f64,height:u64)->i32 {
+    std.f64.round(std.f64.abs(unit)*std.f64.ceil(longest*height.to_f64())).to_i32()
+}
+
+// A caster is stored in half-samples on a 2 x 2 lattice. Sweep along
+// the same projected sun as the older valley. Round distances in world
+// space, never at a viewport edge. The temporary mask belongs to one
+// target section, so a western building can shade the next section.
+fn basin_shadows(mut shade:[u8],raw:[u8],ix:i32,iy:i32,l:BasinLight) {
+    if l.strength==0 || shade.len()!=16384 {return}
+    let x=l.shift.x/1.1
+    let y=l.shift.y/1.1
+    let longest=std.f64.max(std.f64.abs(x),std.f64.abs(y))
+    if longest<=0.001 {return}
+    let dx=x/longest
+    let dy=y/longest
+    let rx=(basin_reach(dx,longest,255)+127)/128
+    let ry=(basin_reach(dy,longest,255)+127)/128
+    let lengths=[0i32;256]
+    let ends=[0u8;256]
+    for h in 1u64..256 {
+        let dist=longest*h.to_f64()
+        lengths[h]=std.f64.ceil(dist).to_i32()
+        ends[h]=std.f64.round((1.0+dist-lengths[h].to_f64())*255.0).to_u8()
+    }
+    // All buildings in the section share one sun direction.
+    let step_x=[0i32;2049]
+    let step_y=[0i32;2049]
+    let limit=std.num.min(2048,lengths[255]).to_u64()
+    for n in 1u64..=limit {
+        step_x[n]=std.f64.round(dx*n.to_f64()).to_i32()
+        step_y[n]=std.f64.round(dy*n.to_f64()).to_i32()
+    }
+    let a=if x>0.0 { -rx} else {0i32}
+    let b=if x<0.0 {rx} else {0i32}
+    let c=if y>0.0 { -ry} else {0i32}
+    let d=if y<0.0 {ry} else {0i32}
+    for row in c..=d {
+        for col in a..=b {
+            let k=basin_tile(raw,ix+col,iy+row)
+            if k==0 {continue}
+            let h=basin_pair(raw,k)
+            if h==0 || k+BASIN_BLOCK+16384>raw.len() {continue}
+            let u=col*128
+            let v=row*128
+            let xm=basin_reach(dx,longest,h)
+            let ym=basin_reach(dy,longest,h)
+            let x0=std.num.max(0,-xm-u)
+            let x1=std.num.min(128,128+xm-u)
+            let y0=std.num.max(0,-ym-v)
+            let y1=std.num.min(128,128+ym-v)
+            if x1<=x0 || y1<=y0 {continue}
+            for j in y0..y1 {
+                let off=k+BASIN_BLOCK+(128*j).to_u64()
+                for i in x0..x1 {
+                    let z=raw[off+i.to_u64()]
+                    if z==0 {continue}
+                    let reach=lengths[z.to_u64()].to_u64()
+                    for n in 1u64..=reach {
+                        let px=u+i+(if n<=limit {step_x[n]} else {std.f64.round(dx*n.to_f64()).to_i32()})
+                        let py=v+j+(if n<=limit {step_y[n]} else {std.f64.round(dy*n.to_f64()).to_i32()})
+                        if px<0 || py<0 || px>=128 || py>=128 {continue}
+                        let p=(128*py+px).to_u64()
+                        let weight=if n<reach {255u8} else {ends[z.to_u64()]}
+                        shade[p]=std.num.max(shade[p],weight)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@inline
+fn basin_colour(data:[u8],q:u32,l:BasinLight,shade:u8)->u32 {
+    let day=std.bytes.load_u32_le(data,64+4*(q&1023).to_u64())&0xffffff
+    if l.level==0 {return std.bytes.load_u32_le(data,4160+4*((q>>10)&1023).to_u64())&0xffffff}
+    let ink=day
+    if l.level<65536 {
+        let night=std.bytes.load_u32_le(data,4160+4*((q>>10)&1023).to_u64())&0xffffff
+        ink=sun_pixel(day,night,l.sky)
+    }
+    let kind=((q>>20)&15).to_u64()
+    if kind>=5 {ink=growing_shift(ink,l.plants[kind-4])}
+    if shade!=0 && kind!=3 {ink=solar_tone(ink,(shade.to_i32()*l.strength+127)/255)}
+    ink
+}
+
+// Blend open ground according to measured development. Roads, windows
+// and roofs keep their own material. Preserve the measured Lake Mead
+// shoreline where a way describes a different water year.
+@inline
+fn basin_weight(px:i32,py:i32,local:i32,kind:i32)->u32 {
+    let gap=std.num.max(std.num.max(SUMMERLIN_LEFT-px,px-VALLEY_RIGHT+1),std.num.max(NORTH_TOP-py,py-VALLEY_BASE+1))
+    let city=std.num.clamp(288-gap*2,0,256)
+    if kind==3 {return 256}
+    if kind==2 && px>7800 && py< -3180 {return 0}
+    if kind==2 || kind>=5 {return 256}
+    let built=std.num.clamp((local-4)*4,0,256)
+    let ground=std.num.max(city,built)
+    if kind==1 {return std.num.max(ground,205).to_u32()}
+    if kind==4 {return std.num.max(ground,134).to_u32()}
+    ground.to_u32()
+}
+
+fn basin_neighborhoods(mut out:[u32],data:[u8],x:i32,y:i32,l:BasinLight)->bool {
+    if data.len()==0 {return true}
+    if out.len()!=65536 || data.len()!=BASIN_SIZE {return false}
+    let ix=(x-VALLEY_TILE_LEFT)/256
+    let iy=(y-VALLEY_TILE_TOP)/256
+    let at=basin_tile(data,ix,iy)
+    if at==0 {return true}
+    let start=at+BASIN_BLOCK+(if basin_pair(data,at)>0 {16384u64} else {0})
+    let shade=[0u8;16384]
+    basin_shadows(mut shade,data,ix,iy,l)
+    for gy in 0i32..32 {
+        for gx in 0i32..32 {
+            let gid=basin_pair(data,at+8+2*(32*gy+gx).to_u64())
+            if gid==0 {continue}
+            let p=start+(gid-1)*192
+            if p+192>=data.len() {return false}
+            let a=at+2056+(33*gy+gx).to_u64()
+            for row in 0i32..8 {
+                let py=gy*8+row
+                let left=(8-row)*data[a].to_i32()+row*data[a+33].to_i32()
+                let right=(8-row)*data[a+1].to_i32()+row*data[a+34].to_i32()
+                for col in 0i32..8 {
+                    let px=gx*8+col
+                    let off=(py*256+px).to_u64()
+                    let word=std.bytes.load_u32_le(data,p+3*(row*8+col).to_u64())&0xffffff
+                    let weight=basin_weight(x+px,y+py,((8-col)*left+col*right+32)/64,(word>>20).to_i32())
+                    if weight==0 {continue}
+                    let color=basin_colour(data,word,l,shade[(py/2*128+px/2).to_u64()])
+                    out[off]=if weight==256 {color} else {twilight(color,out[off],weight)}
+                }
+            }
+        }
+    }
+    true
+}

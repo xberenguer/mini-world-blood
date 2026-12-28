@@ -1,0 +1,149 @@
+namespace projector
+
+// Use the ordinary animated view for every camera wholly inside the
+// survey. Only the separate regional study needs a mixed source crop.
+fn valley_city_inside(w:ValleyTiles)->bool {
+    w.x>=PAN_SUMMERLIN && w.x<=PAN_FAR_EAST && w.y>=PAN_NORTH && w.y<=PAN_FAR_SOUTH
+}
+
+// Half-open world samples. The tile halo is for neighbouring relief
+// only. An odd offset needs one extra source sample on that axis.
+fn valley_city_box(w:ValleyTiles)->MapBox {
+    let a=std.num.max(w.source.left,SUMMERLIN_LEFT)
+    let b=std.num.min(w.source.right,VALLEY_RIGHT)
+    let t=std.num.max(w.source.top,NORTH_TOP)
+    let v=std.num.min(w.source.bottom,VALLEY_BASE)
+    if a>=b || t>=v {return MapBox{}}
+    MapBox{left:a,right:b,top:t,bottom:v}
+}
+
+priv fn valley_city_valid(w:ValleyTiles)->bool {
+    let q=valley_tiles(w.x,w.y,false)
+    q.x==w.x && q.y==w.y && q.source.left==w.source.left && q.source.right==w.source.right &&
+        q.source.top==w.source.top && q.source.bottom==w.source.bottom
+}
+
+// Keep the compact survey cache at a legal city origin, independent
+// of the regional origin. Do not copy its repeated lookahead at the
+// southern or eastern edge into the world outside the survey.
+priv fn valley_city_rows(mut grid:[u32],raw:[u32],source:MapBox,r:MapBox,left:i32,top:i32) {
+    let width=(r.right-r.left).to_u64()
+    for y in r.top..r.bottom {
+        let dst=((y-source.top)*1281+r.left-source.left).to_u64()
+        let src=((y-top)*1281+r.left-left).to_u64()
+        copy_pixels(mut grid,dst,raw,src,width)
+    }
+}
+
+// First fill grid at pitch 1281 from the regional terrain. After this
+// copy, sample_south once across both surfaces, then valley_city_view.
+// The original Strip and wings contain moving features. They cannot
+// occur in a mixed crop and must still go through the main renderer.
+fn valley_city(mut grid:[u32],mut map:South,w:ValleyTiles,level:i32)->bool {
+    if grid.len()!=CROP_SIZE || level<0 || level>65536 || !valley_city_valid(w) {return false}
+    let r=valley_city_box(w)
+    if r.left==r.right {return true}
+    if !summerlin_ready(map) || (r.left<1380 && r.right>MAP_LEFT && r.top<832 && r.bottom>0) {return false}
+    let left=std.num.clamp(w.source.left,SUMMERLIN_LEFT,VALLEY_RIGHT-1280)
+    let top=std.num.clamp(w.source.top,NORTH_TOP,VALLEY_BASE-832)
+    survey_crop(mut map,left,top,level)
+    valley_city_rows(mut grid,map.current,w.source,r,left,top)
+    true
+}
+
+// Before valley_city, update the same vegetation and sun field as the
+// legacy crop, even across two dates with identical light. The plate
+// may need a fresh exposure on return from this separate view.
+fn valley_city_light(mut city:WindowCity,w:ValleyTiles,t:VegasTime,sky:Conditions)->i32 {
+    let level=conditions_light(t,sky)
+    let r=valley_city_box(w)
+    if r.left==r.right || !summerlin_ready(city.cache.south) {return level}
+    let pan=summerlin_pan(w.x,w.y)
+    if solar_update(mut city.cache.south.solar,pan,t,sky,city.now) {
+        city.cache.south.level= -1
+    }
+    if city.cache.south.solar.survey_center {
+        city.cache.clean_level= -1
+        city.edge=WingCache{}
+    }
+    level
+}
+
+// The measured camera projection and scheduled approaches already
+// extend beyond the ground survey. Keep the original in-frame test for
+// both a jet and its detached shadow. Do not synthesize a parked fleet.
+priv fn valley_air_turns(mut batch:DistrictPlanes,points:[Plane],count:i32,
+        phase:i64,pan:Pan,flights:FlightPool,sun:AircraftSun) {
+    let n=camera_turns(mut batch.jets[..48],points,count,phase,pan,flights,true,sun)
+    for j in 0u64..n {
+        if batch.jets[j].p.ground {continue}
+        if batch.size!=j {batch.jets[batch.size]=batch.jets[j]}
+        batch.size+=1
+    }
+}
+
+// Beyond the last city sample, use only the flying portion of the
+// district pass. Both phases see the same sun and a single rain pass.
+priv fn valley_city_air(mut city:WindowCity,pan:Pan,t:VegasTime,rain:Rain,
+        points:[Plane],count:i32,flights:FlightPool) {
+    let sun=air_sun(t,city.level)
+    let join=city.cache.join
+    let old=DistrictPlanes{}
+    let batch=DistrictPlanes{}
+    valley_air_turns(mut batch,points,count,city.phase,pan,flights,sun)
+    if join.weight!=0 {valley_air_turns(mut old,points,count,join.outgoing,pan,flights,sun)}
+    let active=batch.size!=0 || old.size!=0
+    let prior=active && join.weight!=0
+    let spare=[0u64;1]
+    if prior {
+        if city.cache.prior_view.len()!=city.view.len() {city.cache.prior_view=Vec.filled(city.view.len(),0u32)}
+        copy_pixels(mut city.cache.prior_view,0,city.view,0,city.view.len())
+        let _=paint_apron(mut city.cache.prior_view,old.jets[..old.size],join.outgoing,t.daylight,
+            flights.stamp>0,mut spare[..0])
+    }
+    city.reported=paint_apron(mut city.view,batch.jets[..batch.size],city.phase,t.daylight,
+        flights.stamp>0,mut spare[..0])
+    if prior {join_pixels(mut city.view,city.cache.prior_view,join.weight)}
+    rain_view(mut city.view,mut spare[..0],rain,city.now)
+    let _=project_cached(mut city.pixels,city.view,mut city.keys,mut city.damage,mut city.cache,pan.x,pan.y)
+    if active {
+        district_details(mut city.pixels,mut city.keys,mut city.damage,t.daylight,mut old,mut batch,join.weight)
+    }
+}
+
+// The caller sets now, phase and the optional motion join. Each call
+// begins with a freshly sampled view, including held frames. No change
+// to city.pan, steering, persistence or the camera's travel bounds.
+fn valley_city_view(mut city:WindowCity,w:ValleyTiles,t:VegasTime,sky:Conditions,live:Observations)->bool {
+    if valley_city_inside(w) || !valley_city_valid(w) {return false}
+    let r=valley_city_box(w)
+    let mixed=r.left!=r.right
+    if mixed && !summerlin_ready(city.cache.south) {return false}
+    let pan=Pan{x:w.x,y:w.y,sx:w.x,sy:w.y,tx:w.x,ty:w.y,
+        extended:true,north:true,valley:true,west:true,summerlin:true}
+    // district_view owns the mixed-view overlays, not this source.
+    // Refuse to replace it with an ordinary all-city crop.
+    if far_available(pan,city.cache.south) {return false}
+    city.cache.prepared=false
+    city.cache.far=false
+    city.cache.aligned=false
+    let level=conditions_light(t,sky)
+    city.cache.dense=std.i32.abs(city.level-level)>=32
+    city.level=level
+    let rain=rain_at(sky,city.now)
+    let points=[Plane{};48]
+    let count=flight_points(mut points,live.flights,city.now)
+    if mixed {
+        let clock=DistrictClock{now:city.now,phase:city.phase,rain:rain,terminal:live.terminal,sky:sky}
+        city.reported=district_view(mut city.view,mut city.pixels,mut city.keys,mut city.damage,
+            mut city.cache,pan,level,points,count,clock,t,live.flights)
+        if pan.y<0 {
+            northwalk_overlay(mut city.pixels,mut city.keys,mut city.damage,pan,city.now,city.phase,t,city.cache.join)
+        }
+        plaza_watch(mut city.pixels,mut city.keys,mut city.damage,city.cache.south,pan,city.now,t)
+    } else {
+        valley_city_air(mut city,pan,t,rain,points,count,live.flights)
+    }
+    ascii_repaint(mut city.pixels,city.keys,mut city.cache.fits)
+    true
+}

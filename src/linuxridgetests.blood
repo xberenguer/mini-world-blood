@@ -1,0 +1,100 @@
+namespace projector
+
+test "Linux ridge checkpoints round trip at every edge without repeated saves" {
+    let a=blank_ledger()
+    let now=1798358400000i64
+    sample_city(mut a,now,vegas_date(now),linux_checkpoint(ridge_place(41)),Conditions{},1)
+    assert valid_ledger(a) && a.samples.len()==1 && a.samples[0].buses==1
+    for x in [RIDGE_LEFT,PAN_SUMMERLIN-1,-7111,-101,0,PAN_FAR_EAST+1,RIDGE_RIGHT] {
+        for y in [RIDGE_TOP,PAN_NORTH-1,-671,0,PAN_FAR_SOUTH+1,RIDGE_BOTTOM] {
+            let p=ridge_pan(x,y)
+            let checkpoint=linux_checkpoint(p)
+            let expected=summerlin_pan(x,y)
+            assert checkpoint.x==expected.x && checkpoint.y==expected.y
+            assert checkpoint.summerlin && !checkpoint.mountains && p.x==x && p.y==y && p.mountains
+            remember_pan(mut a,checkpoint)
+            let raw=std.json.encode(a)
+            assert valid_ledger(camera_legacy(raw))
+            a=camera_decode(raw)
+            assert valid_ledger(a) && a.version==1 && a.epoch==now && a.samples.len()==1
+            assert !camera_moved(a,linux_checkpoint(p))
+            let back=available_camera(a,true,true,true,true,true)
+            assert back.x==expected.x && back.y==expected.y
+            let fallback=loaded_camera(a,true,true,true,true)
+            assert fallback.x==std.num.max(PAN_FAR_WEST,expected.x) && fallback.y==expected.y
+        }
+    }
+}
+
+test "Linux ridge checkpoints leave old camera modes and the saved fallback chain intact" {
+    let a=blank_ledger()
+    a.epoch=1798358400000
+    remember_pan(mut a,summerlin_pan(-9729,3781))
+    let raw=std.json.encode(a)
+    for p in [restored_pan(a,false),restored_pan(a,true),restored_camera(a,true,true),
+            survey_camera(a,true,true,true),loaded_camera(a,true,true,true,true),
+            available_camera(a,true,true,true,true,true)] {
+        let q=linux_checkpoint(p)
+        assert q.x==p.x && q.y==p.y && q.extended==p.extended && q.north==p.north
+        assert q.valley==p.valley && q.west==p.west && q.summerlin==p.summerlin && !q.mountains
+        remember_pan(mut a,q)
+        assert std.json.encode(a)==raw && !camera_moved(a,q)
+    }
+}
+
+test "Linux ridge diagonal holds reach each corner and the Home packet keeps the same clock" {
+    let dial=CityDial{value:60000}
+    for x in [RIDGE_LEFT,RIDGE_RIGHT] {
+        for y in [RIDGE_TOP,RIDGE_BOTTOM] {
+            let p=ridge_pan(0,0)
+            let px=if x==RIDGE_LEFT {12i32} else {2548}
+            let py=if y==RIDGE_TOP {12i32} else {1652}
+            gesture_event(mut p,message(1,px,py),0)
+            tick_pan(mut p,72000)
+            gesture_event(mut p,message(3,0,0),72000)
+            tick_pan(mut p,73000)
+            assert p.x==x && p.y==y && p.tx==x && p.ty==y && !p.held
+            dial_key(mut dial,6,73001)
+            assert home_camera(mut p,mut dial,73001)
+            tick_pan(mut p,74000)
+            assert p.x==0 && p.y==0 && p.mountains && dial.value==60000
+        }
+    }
+}
+
+test "Linux ridge exterior service advances on the road clock and clears expired coaches" {
+    let now=1798358400000i64
+    let timetable=rt_test_table()
+    let expected=CoachView{}
+    let buses=[Coach{};16]
+    let actual=CoachView{}
+    for dt in [0i64,16,39,160,478,86400000] {
+        let phase=now+dt
+        let seen=if dt==0 {phase} else {now+43200000}
+        let count=rtc_active(mut buses,timetable.calendar,timetable.times,vegas_date(phase),phase)
+        let n=glide_coaches(mut expected,mut buses,count,phase)
+        view_coaches(mut actual,seen,phase,vegas_date(seen),timetable,Observations{})
+        assert actual.last==phase && actual.size==n
+        if dt==86400000 {assert n==0}
+        else {assert n==1 && actual.vehicles[0]==buses[0] && actual.vehicles[0].trip==358044751}
+    }
+}
+
+test "Linux ridge preview suppresses current bus reports even when a hold begins on live time" {
+    let now=1787505120000i64
+    let reports=Observations{feed:DeuceFeed{stamp:now,count:1}}
+    reports.updates[0]=glide_report(true,now,0)
+    let day=Vec.filled(1280*832,0xb7996eu32)
+    let night=Vec.filled(day.len(),0x101219u32)
+    let city=window_city()
+    city.now=now
+    city.phase=now
+    for held in [false,true,false] {
+        city.dial.running=held
+        city.bus.last=0
+        window_observations(mut city,day,night,[],[],empty_rtc(),now,Conditions{},reports)
+        assert city.bus.last==now
+        if held {assert city.bus.size==0}
+        else {assert city.bus.size==1 && city.bus.vehicles[0].trip==358045051}
+    }
+}
