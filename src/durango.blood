@@ -1,0 +1,56 @@
+namespace projector
+
+// Both directed bounds include eight samples for the outermost lane,
+// shadows, lamp halos and a camera half step. The nearest point still
+// sits wholly inside the west survey.
+fn durango_visible(p:Pan)->bool {
+    p.west && south_overlap(p, -1464,2558, -903,2973)
+}
+
+// Two daylight pixels on two adjacent rows at each of six stop lines.
+// Both versions of the Spanish Trail survey retain the same pavement.
+fn durango_registered(raw:[u8])->bool {
+    west_road_stamp(raw,[ -1412i32,2603, -1189,2764, -970,2924,
+        -956,2930, -1177,2769, -1396,2609])==0xd95233cbbc5f9153u64
+}
+
+@derive(Copy)
+struct RoadShade {
+    delta:MapPin=MapPin{}
+    power:i32=0
+}
+
+// The survey's direct light includes cloud cover. Use a representative
+// car roof and limit the low-sun reach inside the five-sample dirty mark.
+fn durango_shade(t:VegasTime,direct:i32)->RoadShade {
+    if direct<=0 || t.sun_up<=0 {return RoadShade{}}
+    let height=1.45*std.f64.min(1.0,t.sun_up.to_f64()/300000.0)
+    RoadShade{delta:solar_shift(t,height),power:std.num.min(100,direct)}
+}
+
+// Place two soft contact patches along the chassis. Clip to the same
+// half-step ground samples as the vehicle even if only a shadow is visible.
+fn durango_shadow(mut view:[u32],tiles:[u8],pan:Pan,p:RoadPoint,shade:RoadShade,fade:i32)->bool {
+    let power=shade.power*fade/256
+    if power==0 {return false}
+    let x=p.x-0.5*pan.x.to_f64()+shade.delta.x
+    let y=p.y-0.5*pan.y.to_f64()+shade.delta.y
+    let drew=false
+    for side in [ -0.6f64,0.6] {
+        let a=x+side*p.dx
+        let b=y+side*p.dy
+        let u=std.f64.floor(a).to_i32()
+        let v=std.f64.floor(b).to_i32()
+        for j in std.num.max(0,v)..std.num.min(832,v+2) {
+            let line=(1.0-std.f64.abs(j.to_f64()-b))*power.to_f64()
+            for i in std.num.max(0,u)..std.num.min(1280,u+2) {
+                let alpha=(line*(1.0-std.f64.abs(i.to_f64()-a))).to_i32()
+                if alpha<=0 || !west_ground_open(tiles,pan.x+2*i,pan.y+2*j) {continue}
+                let at=(j*1280+i).to_u64()
+                view[at]=solar_tone(view[at],alpha)
+                drew=true
+            }
+        }
+    }
+    drew
+}
