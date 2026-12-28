@@ -1,0 +1,150 @@
+namespace projector
+
+// Simulated daylight practice at North Las Vegas, limited to 12L/30R.
+// Feet from the 12L pavement end. Side is positive to the right looking
+// along 12L. (da,ds) is the unit ground-track vector in those same axes.
+// See docs/VGTTRAINING.md for the aggregate basis and modelling limits.
+@derive(Copy)
+struct VgtTrainer {
+    active:bool=false,north:bool=false,small:bool=false,opacity:i32=0
+    along:f64=0.0,side:f64=0.0,da:f64=0.0,ds:f64=0.0,agl:f64=0.0,knots:f64=0.0
+}
+
+// Integrate a linear speed change so the nose and speed never jump at
+// a join. Negative seconds are on final. Wheels touch at zero and lift
+// at 12 seconds. Distances are relative to the active landing threshold.
+priv fn vgt_roll(t:f64)->(f64,f64) {
+    if t< -20.0 {return (-1200.0+124.0*(t+20.0),124.0)}
+    if t<0.0 {return (940.0+t*(90.0-0.85*t),90.0-1.7*t)}
+    if t<4.0 {return (940.0+t*(90.0-1.25*t),90.0-2.5*t)}
+    if t<12.0 {
+        let u=t-4.0
+        return (1280.0+u*(80.0+1.875*u),80.0+3.75*u)
+    }
+    if t<24.0 {
+        let u=t-12.0
+        return (2040.0+u*(110.0+7.0*u/12.0),110.0+7.0*u/6.0)
+    }
+    (3444.0+124.0*(t-24.0),124.0)
+}
+
+// Climb and descent both ease over the first and last five seconds.
+priv fn vgt_height(t:f64,d:f64)->f64 {
+    if t<=0.0 {return 0.0}
+    if t>=d {return 800.0}
+    let h=if t<5.0 {t*t/10.0} else if t>d-5.0 {d-5.0-(d-t)*(d-t)/10.0} else {t-2.5}
+    800.0*h/(d-5.0)
+}
+
+// Local x points in the landing direction and y away from the outer
+// runway. A lap takes 340 model seconds. Each end has two quarter arcs
+// at 124 ft/s joined by a 13 second straight crosswind or base leg.
+priv fn vgt_track(t:f64,turn:f64,join:f64,leaving:bool)->(f64,f64,f64,f64) {
+    if t<turn || t>=turn+204.0 {
+        let a=vgt_roll(if t<turn {t} else {t-340.0})
+        return (a.0,0.0,a.1,0.0)
+    }
+    let end=vgt_roll(turn).0
+    let r=124.0*35.0/std.f64.PI
+    let width=2.0*r+1612.0
+    let down=t-turn-48.0
+    if down>=0.0 && down<108.0 && !leaving {
+        // A 16,052 ft downwind. Accelerate over 13 seconds, cruise at
+        // 152 ft/s and slow symmetrically before turning onto base.
+        let u=std.f64.min(down,108.0-down)
+        let d=if u<13.0 {u*(124.0+14.0*u/13.0)} else {152.0*u-182.0}
+        let x=if down<54.0 {end-d} else {end-16052.0+d}
+        let v=std.f64.min(152.0,124.0+28.0*u/13.0)
+        // The first pass joins from beyond the north edge of the map.
+        return (x,width+0.85*join*join, -v, -1.7*join)
+    }
+    let base=down>=108.0
+    let s=if base {down-108.0} else {t-turn}
+    let x=r
+    let y=r+124.0*(s-17.5)
+    let a=0.0f64
+    let b=124.0f64
+    // Continue out across the map edge after the last touch-and-go.
+    if s<17.5 || (s>30.5 && !leaving) {
+        let theta=(if s<17.5 {s} else {48.0-s})*std.f64.PI/35.0
+        let c=std.f64.cos(theta)
+        let z=std.f64.sin(theta)
+        x=r*z
+        y=if s<17.5 {r*(1.0-c)} else {width-r*(1.0-c)}
+        a=if s<17.5 {124.0*c} else { -124.0*c}
+        b=124.0*z
+    }
+    if base {(end-16052.0-x,width-y, -a, -b)} else {(end+x,y,a,b)}
+}
+
+// The entry point is slightly later in the north-flow downwind.
+// The exit ends 54 seconds after the last crosswind turn begins.
+priv fn vgt_join(north:bool)->i32 {if north {24} else {4}}
+priv fn vgt_duration(laps:i32,north:bool)->i32 {340*laps+54-48-vgt_join(north)}
+
+priv fn vgt_lesson(age:f64,count:i32,north:bool,small:bool,aim:i32,pace:i32)->VgtTrainer {
+    let turn=if north {90.0f64} else {64.0}
+    let start=turn+48.0+vgt_join(north).to_f64()
+    let duration=vgt_duration(count,north).to_f64()
+    if age<0.0 || age>=duration {return VgtTrainer{}}
+    let phase=age+start
+    let lap=(phase/340.0).to_i32()
+    let t=phase-340.0*lap.to_f64()
+    let p=vgt_track(t,turn,std.f64.max(0.0,40.0-age),lap==count)
+    let speed=std.f64.sqrt(p.2*p.2+p.3*p.3)
+    let along=p.0+aim.to_f64()
+    let opacity=lamp_fade((std.f64.min(age,duration-age)*1000.0).to_i32(),4000)
+    // 30R's 199 ft displacement leaves 4,000 ft to the 12L origin.
+    VgtTrainer{active:opacity>0,north:north,small:small,opacity:opacity,
+        along:if north {4000.0-along} else {along},side: -p.1,
+        da:(if north { -p.2} else {p.2})/speed,ds: -p.3/speed,
+        agl:if t<90.0 {vgt_height(t-12.0,78.0)} else {vgt_height(340.0-t,128.0)},
+        knots:speed*pace.to_f64()*(3.6*0.3048/1852.0)}
+}
+
+// The only schedule state is the matching local calendar and Unix time.
+// Each complete half-hour of staffed daylight owns up to two lessons.
+// Both fly the same direction and pace. A pair stays 148–192 model
+// seconds apart and finishes before the next block can start.
+fn vgt_training(t:VegasTime,ms:i64)->[VgtTrainer;2] {
+    let planes=[VgtTrainer{};2]
+    let open=std.num.max(t.dawn,360)
+    let close=std.num.min(t.sunset,if t.month>=4 && t.month<=9 {1260} else {1200})
+    let total=(close-open)/30
+    let start=open+(close-open)%30/2
+    let now=t.hour*60+t.minute
+    if total<=0 || now<start || now>=start+total*30 {return planes}
+    let block=(now-start)/30
+    let center=start+block*30+15
+    // Light seasonality around 23 lessons/day. Weight 08–17 a little
+    // more heavily, normalising by available blocks on this solar date.
+    let target=match t.month {3 | 5 | 10=>24i32,7 | 8 | 12=>22,_=>23}
+    let core=std.num.clamp((1020-start+14)/30,0,total)-std.num.clamp((480-start+14)/30,0,total)
+    let weight=if center>=480 && center<1020 {4i32} else {3}
+    let chance=500000*target*weight/(total*3+core)
+    let stamp=std.num.clamp(ms,0i64,253402300799999i64)
+    let day=(stamp/60000+t.offset.to_i64()-now.to_i64())/1440+1
+    let key=day*48+block.to_i64()
+    let one=auto_seed(key,47960)<chance
+    let two=auto_seed(key,47961)<chance
+    if !one && !two {return planes}
+    let north=auto_seed(day*1440,47962)<400000
+    let pace=970+auto_seed(key,47963)%31
+    let laps=[2+auto_seed(key,47964)%3,2+auto_seed(key,47965)%3]
+    let gap=148000+auto_seed(key,47966)%44001
+    let finish=1000*vgt_duration(laps[0],north)
+    if one && two {finish=std.num.max(finish,1000*vgt_duration(laps[1],north)+gap)}
+    // Keep at least 45 model seconds free on both sides of the block.
+    let slack=1800*pace-finish-90000
+    let delay=45000i64+auto_seed(key,47967).to_i64()*slack.to_i64()/1000000
+    let elapsed=((now-center+15)*60+t.second).to_i64()*1000+stamp%1000
+    let time=elapsed.to_f64()*pace.to_f64()/1000000.0-delay.to_f64()/1000.0
+    for i in 0i32..2 {
+        if i==1 && !(one && two) {break}
+        let age=time-(gap*i).to_f64()/1000.0
+        let small=auto_seed(key,47968+i)<142857
+        let aim=auto_seed(key,47970+i)%241-120
+        planes[i.to_u64()]=vgt_lesson(age,laps[i.to_u64()],north,small,aim,pace)
+    }
+    planes
+}

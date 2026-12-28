@@ -1,0 +1,116 @@
+namespace projector
+
+test "VGT trainers roll on the marked centerline facing down both runway directions" {
+    let r=vgt_axis(2)
+    for north in [false,true] {
+        let d=if north { -1.0f64} else {1.0}
+        for along in [0.0f64,1034.0,2266.0,4000.0,4199.0] {
+            let q=VgtTrainer{active:true,north:north,along:along,da:d,knots:51.4,opacity:256}
+            let p=vgt_aircraft(r,q)
+            let xy=site_origin(p.lat,p.lon)
+            let local=rwy_local(r,xy)
+            assert std.f64.abs(local.x-along)<0.001 && std.f64.abs(local.y)<0.001
+            assert p.feet>=2145.09 && p.feet<=2188.61 && p.ground && p.model.form==.Skyhawk
+            assert p.track>0.0 && p.track<360.0
+            let a=air_axes(p.track)
+            assert std.f64.abs(a.u*r.dy-a.v*r.dx)<0.0001 && d*a.u>0.0
+        }
+    }
+    let high=vgt_aircraft(r,VgtTrainer{along:4000.0,side: -4300.0,da: -1.0,agl:800.0,small:true})
+    assert !high.ground && high.feet>2945.0 && high.model==airframe("C152","")
+    let loc=rwy_local(r,site_origin(high.lat,high.lon))
+    assert std.f64.abs(loc.x-4000.0)<0.001 && std.f64.abs(loc.y+4300.0)<0.001
+}
+
+test "VGT trainers share both half steps of the camera, daylight and the ground plane" {
+    let pan=west_pan( -6388, -3316)
+    let moved=west_pan( -6387, -3315)
+    for ms in [1735743822544i64,1746731933867] {
+        let day=vegas_date(ms)
+        let sun=air_sun(day,day.sunlight)
+        let a=[RampJet{};2]
+        let b=[RampJet{};2]
+        let n=vgt_turns(mut a,pan,ms,sun)
+        assert n>=1 && n<=2 && vgt_turns(mut b,moved,ms,sun)==n
+        let hit=0i32
+        for i in 0u64..n {
+            let j=a[i]
+            assert j.style==.Model && j.lights is .Some(_)
+            assert j.x==b[i].x+0.5 && j.y==b[i].y+0.5
+            if j.p.ground {
+                hit+=1
+                let loc=rwy_local(vgt_axis(2),MapPin{x:2.0*j.x+0.5+pan.x.to_f64(),y:2.0*j.y+0.5+pan.y.to_f64()})
+                assert std.f64.abs(loc.y)<0.001 && loc.x>800.0 && loc.x<3200.0
+                assert j.shade.power>0 && j.shade.power==b[i].shade.power
+                assert std.f64.abs(j.shade.x-b[i].shade.x-0.5)<0.00001
+                assert std.f64.abs(j.shade.y-b[i].shade.y-0.5)<0.00001
+                assert j.p.model==airframe(if ms==1735743822544 {"C172"} else {"C152"},"")
+            }
+        }
+        assert hit==1 && vgt_turns(mut b[..0],pan,ms,sun)==0
+        assert vgt_turns(mut b,west_pan(0,0),ms,sun)==0
+        assert vgt_turns(mut b,pan,ms,AircraftSun{})==n
+        for j in b[..n] {assert j.shade.power==0}
+    }
+}
+
+test "VGT trainers never supplement a live, waiting, stale or unavailable airport" {
+    let ms=1735743822544i64
+    let view=Vec.filled(1280*832,0u32)
+    let marks=[0u64;832]
+    let pan=west_pan( -6388, -3316)
+    let t=vegas_date(ms)
+    for scenario in 0i32..5 {
+        let pool=FlightPool{tracking:scenario==1,stamp:if scenario==2 {ms} else if scenario==3 {ms-24000} else {0i64}}
+        let moves=DistrictPlanes{}
+        let clock=DistrictClock{vgt:scenario!=4,now:ms,phase:ms}
+        let seen=district_layer(mut view,mut marks,mut moves,pan,clock,t,[],0,pool,GateMap{},[])
+        assert seen==0 && (moves.size!=0)==(scenario==0)
+        if scenario==0 {
+            let j=moves.jets[0]
+            assert marks[j.y.to_u64()]&(1u64<<(j.x.to_u64()/20))!=0
+        }
+    }
+}
+
+test "VGT trainer lights separate the left wing cluster from the cowl and keep the fin pulse" {
+    let pulse=trainer_lights(0,false)
+    let wing=trainer_lights(600,false)
+    let nose=trainer_lights(600,true)
+    assert pulse.beacon==256 && pulse.strobe==0 && pulse==trainer_lights(1200,false)
+    assert wing.strobe==256 && wing.beacon==0 && nose.strobe==0
+    assert trainer_lights(700,false).strobe==0 && trainer_lights(160,true).beacon==0
+    assert trainer_ink(nose,false,14.4,0.0,0.0,0)==0xfffaea
+    assert trainer_ink(wing,true,14.4,0.0,0.0,0)==0
+    assert trainer_ink(wing,true,4.6, -8.0,8.0,0)==0xfffaea
+    assert trainer_ink(wing,true,4.6,8.0,8.0,0)==0
+    assert trainer_ink(nose,false,4.6, -8.0,8.0,0)==0
+    assert trainer_ink(pulse,true, -12.8,0.0,0.0,0)==0xff4229
+    let view=Vec.filled(1280*832,0u32)
+    for pos in [ -8.0f64, -0.5,0.5,831.5,1279.5,1281.0] {
+        let j=RampJet{x:pos,y:831.5,style:.Model,p:Plane{track:90.0,opacity:256,model:airframe("C172","")}}
+        trainer_glow(mut view,j,wing,0)
+    }
+    for x in 0u64..1280 {assert view[x]==0}
+}
+
+test "VGT training bounds include the outward turn and any surviving cast shadow" {
+    let r=vgt_axis(2)
+    // Linear projection takes extrema at the corners. The simulated
+    // track, including its aim jitter, fits in this rectangle. At most
+    // 240 metres of horizontal cast survive, or 185 display pixels
+    // along the larger axis. Apron clipping adds 40 display pixels.
+    for x in [ -9500.0f64,10500.0] {
+        for y in [ -6000.0f64,0.0] {
+            let p=rwy_pin(r,x,y)
+            assert p.x+225.0< -2400.0 && p.y+225.0< -2110.0
+        }
+    }
+    let home=west_pan( -6388, -3316)
+    assert vgt_training_visible(home)
+    assert !vgt_training_visible(west_pan( -1540, -3212))
+    assert !vgt_training_visible(west_pan( -3760, -1592))
+    let locked=home
+    locked.west=false
+    assert !vgt_training_visible(locked)
+}

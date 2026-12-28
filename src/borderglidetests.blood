@@ -130,3 +130,88 @@ test "Tap and hold bearings follow geographic steps with constant screen speed" 
         }
     }}
 }
+
+test "All 24 corner tap orders close without losing a step across either axis" {
+    let corners=[(2559i32,1663i32),(2559,0),(0,0),(0,1663)]
+    let steps=[(320i32,233i32),(320,-215),(-320,-233),(-320,215)]
+    for a in 0u64..4 {for b in 0u64..4 {for c in 0u64..4 {
+        if a==b || b==c || a==c {continue}
+        let p=west_pan(0,0)
+        let ms=0i64
+        // The four distinct indices sum to six.
+        for i in [a,b,c,6u64-a-b-c] {
+            let x=p.x+steps[i].0
+            let y=p.y+steps[i].1
+            gesture_event(mut p,message(1,corners[i].0,corners[i].1),ms)
+            gesture_event(mut p,message(3,0,0),ms+80)
+            ms+=1000
+            tick_pan(mut p,ms)
+            assert p.x==x && p.y==y && p.glide.total==0
+        }
+        assert p.x==0 && p.y==0 && p.tx==0 && p.ty==0
+    }}}
+}
+
+test "A 164 ms tap crosses zero along the grid and still yields to Home" {
+    let p=west_pan(-1,900)
+    gesture_event(mut p,message(1,2559,1663),0)
+    gesture_event(mut p,message(3,0,0),164)
+    assert p.x==47 && p.y==935 && p.tx==319 && p.ty==1133
+    let v=camera_grid(1,1)
+    let prior=0i64
+    for i in 1i64..43 {
+        let t=i*1000/60
+        let x=p.x
+        let y=p.y
+        tick_pan(mut p,164+t)
+        check_edge_step(p,x,y,t-prior)
+        assert std.f64.abs((p.x+1).to_f64()*v.y-(p.y-900).to_f64()*v.x)<1.1
+        if i==6 {
+            let q=p.clone()
+            let dial=CityDial{home:true}
+            assert home_camera(mut q,mut dial,164+t)
+            tick_pan(mut q,1164+t)
+            assert q.west && q.x==0 && q.y==0 && q.glide.total==0 && q.home_distance==0
+        }
+        prior=t
+    }
+    assert p.x==319 && p.y==1133 && p.glide.total==0
+}
+
+test "Full-speed regrabs preserve contact velocity and align with all eight bearings" {
+    let dirs=[(1i32,0i32),(1,1),(0,1),(-1,1),(-1,0),(-1,-1),(0,-1),(1,-1)]
+    for a in dirs {
+        let start=west_pan(0,0)
+        gesture_event(mut start,check_camera_press(a.0,a.1,0),0)
+        tick_pan(mut start,800)
+        let vx=start.glide.vx
+        let vy=start.glide.vy
+        assert std.f64.abs(vx*vx+vy*vy-1.28*1.28)<0.000001
+        gesture_event(mut start,message(3,0,0),800)
+        for b in dirs {
+            let v=camera_grid(b.0,b.1)
+            let entry=std.f64.max(0.8,vx*v.x+vy*v.y)
+            for rate in [30i64,60,120] {
+                let p=start.clone()
+                gesture_event(mut p,check_camera_press(b.0,b.1,0),800)
+                tick_pan(mut p,800)
+                assert p.held && p.x==start.x && p.y==start.y && p.glide.vx==vx && p.glide.vy==vy
+                let prior=0i64
+                // Sample just the turn, ending exactly at the ramp boundary.
+                let frames=rate*180/1000
+                for i in 1i64..frames+2 {
+                    let t=std.num.min(180i64,i*1000/rate)
+                    let x=p.x
+                    let y=p.y
+                    tick_pan(mut p,800+t)
+                    check_edge_step(p,x,y,t-prior)
+                    prior=t
+                }
+                assert std.f64.abs(p.glide.vx-entry*v.x)<0.000001
+                assert std.f64.abs(p.glide.vy-entry*v.y)<0.000001
+                assert p.x==start.x+std.f64.round(90.0*(vx+entry*v.x)).to_i32()
+                assert p.y==start.y+std.f64.round(90.0*(vy+entry*v.y)).to_i32()
+            }
+        }
+    }
+}

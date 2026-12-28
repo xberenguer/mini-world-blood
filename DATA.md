@@ -8,7 +8,7 @@ This is a stylized view of Las Vegas. The time, geometry and schedules come from
 | --- | --- | --- |
 | Local time and daylight | Pacific calendar, solar calculation and optional KLAS weather | Colors, shadows and effects are visual approximations |
 | City blocks and pavement | Original artwork and a [dated OpenStreetMap survey](MAP.md) | The artwork and current construction can differ |
-| Air traffic | [adsb.fi](https://adsb.fi/) in live mode | 11-second delay, subject to coverage. [Amber aircraft](docs/AIRPORT.md) follow simulated gate turns and runway assignments |
+| Air traffic | [adsb.fi](https://adsb.fi/) in live mode | 18-second delay, subject to coverage. [Amber aircraft](docs/AIRPORT.md) follow simulated gate turns and runway assignments |
 | Deuce buses | RTC schedule and optional trip predictions | Interpolated positions between stops |
 | Venetian gondolas | [Outdoor ride hours, lagoon and footbridge](docs/GONDOLAS.md) | The route, departures, passengers and weather response are simulated |
 | Show and game times | [Rio listings](docs/VENUE.md) and [arena calendar](docs/ARENA.md) | Dates expire. End times, groups, parking and routes are modeled |
@@ -36,7 +36,7 @@ The importer verifies the archive and the generated `deuce.json` against known h
 
 ## Live inputs
 
-On macOS and Linux, `--city-weather` can fetch [NOAA airport weather](https://aviationweather.gov/data/api/) for KLAS, [RTC trip updates](https://hub-rtcsnv.opendata.arcgis.com/pages/gtfs) and aircraft near Las Vegas from [adsb.fi](https://adsb.fi/). Flight data is for personal, noncommercial use under [adsb.fi’s terms](https://github.com/adsbfi/opendata#terms). Bus locations between stops are estimates. Shifted time omits current observations. [Airport movements](docs/AIRPORT.md) use an 11-second buffer. Reports can be late, partial or absent.
+On macOS and Linux, `--city-weather` can fetch [NOAA airport weather](https://aviationweather.gov/data/api/) for KLAS, [RTC trip updates](https://hub-rtcsnv.opendata.arcgis.com/pages/gtfs) and aircraft near Las Vegas from [adsb.fi](https://adsb.fi/). Flight data is for personal, noncommercial use under [adsb.fi’s terms](https://github.com/adsbfi/opendata#terms). Bus locations between stops are estimates. Shifted time omits current observations. [Airport movements](docs/AIRPORT.md) use an 18-second buffer. Reports can be late, partial or absent.
 
 On macOS, `--desktop-live` starts a live tour. `--city`, `--desktop` and `--desktop-tour` start offline. Use **LV** in desktop mode to switch sources. Requests use fixed Las Vegas locations. The [Mac transport notes](docs/OBSERVATIONS.md) describe limits, storage and source credits. The platform hosts handle HTTPS. Shared Blood code parses and renders the observations.
 

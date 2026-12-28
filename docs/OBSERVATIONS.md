@@ -4,7 +4,7 @@ The [Mac reader](../src/macfeed.blood) polls three fixed HTTPS endpoints in live
 
 | Source | Next request after success | Maximum body | Display |
 | --- | ---: | ---: | --- |
-| [adsb.fi](https://adsb.fi/) within 8 nautical miles of a fixed Las Vegas point | 5 s | 262,143 bytes | Interpolated tracks trail the clock by 11 s. Gaps fade and a packet older than 12.6 s cannot draw a track. |
+| [adsb.fi](https://adsb.fi/) within 8 nautical miles of a fixed Las Vegas point | 5 s | 262,143 bytes | Interpolated tracks trail the clock by 18 s. Gaps fade and a packet older than 19.6 s cannot draw a track. |
 | [RTC Southern Nevada](https://www.rtcsnv.com/ways-to-travel/transit-services/for-developers/) GTFS Realtime trip updates | 35 s | 1,048,575 bytes | Positions between stops are estimates. Feed and trip timestamps must each be fresh within 90 s. |
 | [NOAA Aviation Weather Center](https://aviationweather.gov/data/api/) KLAS METAR | 30 min | 16,383 bytes | Airport wind, cloud cover, rain and thunder expire after 90 min. |
 
@@ -36,7 +36,7 @@ Request inactivity is limited to 7.5 seconds and total transfer time to 9 second
 
 Run `blood test --release -k 'Mac feed'` offline. The [tests](../src/macfeedtests.blood) use synthetic data and suspended tasks. They check session privacy, restart, body limits, transport errors, backoff, clock changes and expiry. Foundation tests run only on macOS.
 
-The `mac_data_check` handler for `--data-check` runs for about 17 seconds without opening a window or loading artwork. It uses the same session and polling code as the renderer. Success requires two advancing aircraft packets, current aircraft coverage, a fresh RTC header and a valid recent KLAS observation. It reports aggregate counts. A successful probe can have zero visible aircraft or buses.
+The `mac_data_check` handler for `--data-check` runs for about 17 seconds without opening a window or loading artwork. It uses the same session and polling code as the renderer. Success requires two advancing aircraft packets, current aircraft coverage, a fresh RTC header and a valid recent KLAS observation. It reports aggregate counts. Both headless checks sample 11 seconds behind UTC and keep the 12.6-second packet limit so they can finish within the original request budget. The live display has a longer buffer. A successful probe can have zero visible aircraft or buses.
 
 On Apple silicon with Blood 0.0.22 the eight transport tests passed in both development and release builds. A headless check correctly returned failure when only RTC and KLAS had current reports. After a two-minute cooldown the next check received four aircraft packets, ten matching RTC trip updates and fresh KLAS weather. These are sample counts. Availability varies.
 

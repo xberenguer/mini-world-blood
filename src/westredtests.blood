@@ -1,0 +1,140 @@
+namespace projector
+
+test "West traffic Valley View admits a stopped sedan and reserves both crossings and the exit" {
+    let line=NorthLine{road:west_road(1),count:west_count(1)}
+    let at=1798430612000i64
+    let turn=valley_offer(at,line,.Circular,[])
+    assert turn.car.ticket==209129865 && turn.car.paint==6659
+    assert south_phase(at,line.road.gates[1])==117000
+    assert valley_offer(at,line,.Unknown,[]).car.ticket==0
+    assert valley_offer(at,line,.Arrow,[]).car.ticket==0
+    assert valley_offer(at,line,.Prohibited,[]).car.ticket==0
+    assert valley_offer(at+27000,line,.Circular,[]).car.ticket==0
+    assert valley_offer(at-53000,line,.Circular,[]).car.ticket==0
+    // Positive occupancy from stream 596 at the next decision.
+    assert valley_offer(at+144000,line,.Circular,[]).car.ticket==0
+    let rancho=NorthLine{road:west_road(3),count:west_count(3)}
+    assert valley_offer(at,rancho,.Circular,[]).car.ticket==0
+    for user in [ValleyUser.Walk,.Cycle,.Bus,.Priority,.Traffic,.Receiver] {
+        for dt in [ -4000i64,0,6000,24000,26999] {
+            let b=ValleyBlock{user:user,first:at+dt,last:at+dt+1}
+            assert valley_offer(at,line,.Circular,[b]).car.ticket==0
+        }
+    }
+    assert valley_blocked(at,[ValleyBlock{user:.Bus,first:at,last:at}])
+    assert !valley_blocked(at,[ValleyBlock{user:.Walk,first:at-6000,last:at-4000},
+        ValleyBlock{user:.Cycle,first:at+27000,last:at+29000}])
+    let a=south_point(line.road,turn.car.metres,west_offset(1,1))
+    let b=valley_pose(0.0)
+    assert std.f64.abs(a.x-b.x)<0.00001 && std.f64.abs(a.y-b.y)<0.00001
+    assert std.f64.abs(a.dx-b.dx)<0.00001 && std.f64.abs(a.dy-b.dy)<0.00001
+    assert valley_distance(7128)<VV_ARC && valley_distance(7129)>VV_ARC
+    assert valley_distance(24675)<VV_END && valley_distance(24676)>VV_END
+}
+
+test "West traffic Valley View removes the original once across both bookings and seeks" {
+    let line=NorthLine{road:west_road(1),count:west_count(1)}
+    let at=1798430612000i64
+    let books=Vec.filled(4,SouthBook{})
+    let base=[SouthCar{};128]
+    let cold=[SouthCar{};128]
+    let cache=[SouthCar{};128]
+    for dt in [ -1i64,0,1,120,3000,7128,7129,20000,24675,24676,26999,27000,60000,
+                134167,134168,143999,144000,143999,1000,1, -1,0] {
+        let t=at+dt
+        let turn=valley_plan(line,t,mut books)
+        let fresh=valley_plan(line,t,mut books[..0])
+        assert turn.at==fresh.at && turn.car.ticket==fresh.car.ticket
+        let demand=north_demand(line,south_clock(t,(0,0)))
+        let n=south_lane(mut base,line.road,1,t,demand)
+        if dt<0 || dt>=144000 {
+            assert turn.car.ticket==0
+            let _=booked_south(mut cache,line.road,1,t,demand,mut books[3])
+            continue
+        }
+        let took=false
+        let replay=false
+        let k=valley_split(mut cold,line.road,t,demand,turn,mut took)
+        assert valley_booked(mut cache,line.road,t,demand,turn,mut books[3],mut replay)==k
+        assert took && replay && books[3].until<=at+144000
+        let j=0u64
+        for i in 0u64..n {
+            if base[i].ticket==turn.car.ticket {continue}
+            assert j<k && cold[j].ticket==base[i].ticket && cache[j].ticket==cold[j].ticket
+            assert cold[j].metres==base[i].metres && cache[j].metres==cold[j].metres
+            assert cold[j].brake==base[i].brake && cache[j].brake==cold[j].brake
+            assert cold[j].paint==base[i].paint && cache[j].paint==cold[j].paint
+            j+=1
+        }
+        assert j==k
+    }
+}
+
+test "West traffic Valley View shows one moving night body across the handoff on open ground" {
+    let mask=Vec.filled(WEST_SUN_BYTES,15u8)
+    let view=Vec.filled(1280*832,0u32)
+    let line=NorthLine{road:west_road(1),count:west_count(1)}
+    let at=1798430612000i64
+    let turn=valley_offer(at,line,.Circular,[])
+    for pan in [west_pan( -4700, -1932),west_pan( -4699, -1931)] {
+        for dt in [ -1i64,0,3166,4482,7128,7129,12500,20000,24676] {
+            let marks=[0u64;832]
+            let n=valley_draw(mut view,mut marks,mask,pan,0,turn,at+dt)
+            if dt<0 || dt>=24676 {assert n==0;continue}
+            assert n==1
+            let p=valley_pose(valley_distance(dt))
+            let x=p.x.to_i32()-pan.x/2
+            let y=p.y.to_i32()-pan.y/2
+            let lit=false
+            for row in y-5..=y+5 {
+                for col in x-5..=x+5 {
+                    let j=(row*1280+col).to_u64()
+                    if view[j]!=0 {
+                        assert (marks[row.to_u64()]&(1u64<<(col/20).to_u64()))!=0
+                        view[j]=0
+                        lit=true
+                    }
+                }
+            }
+            assert lit
+        }
+    }
+}
+
+test "Washington dispatch reaches the receiver during 207 service and denies a crowded cycle" {
+    let p=west_pan( -4700, -1932)
+    let at=1798554596000i64
+    let call=west_bus_call(at)
+    assert call.profile==2 && call.due==at-56000
+    let position=terminal_position(west_bus_run(call),at)
+    assert position.at==289.0 && position.doors && position.brake
+    let bus=west_bus_coach(p,at)
+    assert bus.visible && bus.doors && bus.brake
+    let stop=south_point(west_bus_lane(true),289.0,0.0)
+    let car=valley_pose(0.0)
+    assert stop.x-car.x>210.0 && stop.y-car.y>300.0
+    assert gold202_pass(at,p,false).span==0 && gold202_pass(at,p,true).span==0
+    let road=NorthLine{road:west_road(1),count:west_count(1)}
+    let books=Vec.filled(4,SouthBook{})
+    let cover=Vec.filled(WEST_SUN_BYTES,15u8)
+    let scene=Vec.filled(1280*832,0u32)
+    let marks=[0u64;832]
+    for release in [1798513700000i64,at,1798513700000] {
+        let ticket=if release==at {209144282i64} else {209139525i64}
+        let t=release+20000
+        for y in 380u64..=387 {
+            for x in 729u64..=735 {scene[1280*y+x]=0}
+        }
+        let drawn=west_streets(mut scene,mut marks,cover,p,t,vegas_date(t),mut books,true,false)
+        assert drawn>0 && books[3].valley_turn.car.ticket==ticket
+        assert books[3].valley_turn.at==release && books[3].stream== -597
+        let ink=0i32
+        for y in 380u64..=387 {
+            for x in 729u64..=735 {
+                if scene[1280*y+x]!=0 {ink+=1}
+            }
+        }
+        assert ink>0
+        assert valley_plan(road,release+144000,mut books).car.ticket==0
+    }
+}

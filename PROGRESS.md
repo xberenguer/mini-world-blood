@@ -11,6 +11,14 @@ The [illustrated release](https://github.com/xberenguer/mini-world-blood/actions
 Next check the Springs Preserve train, measure how vegetation varies through the year and confirm the closest calendar deadlines. Keep examples and proposed activities separate.
 
 
+### Western travel and motion in the browser
+
+The [browser changes](https://github.com/xberenguer/mini-world-blood/pull/85) keep the prior view while the western map arrives. With matching local artwork, five map layers and the same 785 trip patterns, the preview at `040ac07` matched the Mac image in 100 full frames (425,984,000 pixels). These included approaches to both ends of 12L/30R, a stop on [Meadows Lane](docs/WESTBUS.md), a closed-door signal wait, a quiet street, and the return home. The comparison deliberately split all four bytes of the western checksum across separate transfers.
+
+Chrome passed manual map limits, clock controls, reload, seven solar failures and five rejected western files. The late arrival after cancel did not move the camera. The public viewer still uses the public map unless matching private inputs are supplied.
+
+Next, reduce the last frame cost of checking a completed western download, then retest a canceled jump and network interruptions.
+
 ### Printable gallery
 
 Rebuilt the [20 stills](docs/GALLERY.md) and nine animated examples from the public survey. The rink, skaters, lights and credit go through the same 5 × 7 font as the city. [The gallery check](DEVELOPMENT.md#ascii-gallery) passed all 650 decoded frames and 3,328,342 cells. It rejected the previous rink and a third colour introduced into the final cell of a test animation.
@@ -54,6 +62,14 @@ Next, confirm that the browser's incremental West attachment and the Linux rende
 [Incremental northern decoding](docs/BROWSER.md) brought the Wasm allocation at the first northern frame from 269.81 to 207.19 MiB and after opening the west from 432.50 to 382.88 MiB. All 156 paired frames matched, including failed transfers and retries, the previous northern layer and missing sunlight data. The mixed-version check covered another 33 frames in each worker and program combination. Four paired browser launches had overlapping startup times.
 
 Next, replay the five new layers with matching desktop inputs, then test the failed-load controls on the actual public build.
+
+### North Las Vegas circuits and Meadows Lane
+
+The western survey now shows [two Cessna types](docs/VGTTRAINING.md) practising daylight touch-and-goes on 12L/30R when using the simulated clock. The live feed stays separate. [Route 207](docs/WESTBUS.md) coaches use five published stop times on Meadows Lane. The dwell, signals and exact movements are simulated. The checked calendar ends on August 21, 2027.
+
+After integrating the updated event calendar and parking rows, macOS and Linux ARM64 passed 151 selected release tests each. All 18 fixed frames matched across those systems, including both touchdown directions, boarding, a signal wait and a quiet street. Relative to the prior renderer, the quiet street and after-hours runway were unchanged.
+
+Next, check clock transitions and the full browser presentation with the same inputs. Verify any additional ground reports against field pavement and avoid placing moving aircraft on the adjacent roads.
 
 ### North Las Vegas Airport and the western join
 

@@ -1,0 +1,70 @@
+namespace projector
+
+test "Fashion daily scheduled gap cannot reserve a curb against a replacement coach" {
+    // Dec 30 PST, trip 358044560. Real timetable stop times,
+    // synthetic corrected ETAs. First leg covers gate 11.
+    let epoch=1798617600000i64
+    let at=1798672135363i64
+    let now=at+2000
+    let leg=[StopLine{};8]
+    let n=coach_plan(mut leg,true,0,epoch,54322000,54515000,12000+auto_seed(358044560,0)%6001)
+    assert n==2 && leg[2].arrive==54515000 && epoch+leg[2].arrive.to_i64()<at-5000
+    let late=DeuceTrip{id:358044560,block:356100860,sb:true,stamp:1798672137000,origin:epoch}
+    late.at[0]=epoch+54330000
+    late.leave[0]=late.at[0]+12000
+    late.at[1]=epoch+54630000
+    let bus=predict_trip(late,now)
+    assert bus.sb && bus.trip==late.id && bus.y==126000 && bus.wait>0
+    let road=strip_path()
+    let stop=lane_point(road,12,0.65,1.0,strip_coach_offset(),0.0)
+    let candidate=fashion_curb_point(0.0)
+    let x=candidate.x-stop.x
+    let y=candidate.y-stop.y
+    let ahead=x*stop.dx+y*stop.dy
+    let side=x*stop.dy-y*stop.dx
+    // The hypothetical stopped centre itself lies inside the bus.
+    assert ahead>3.4 && ahead<3.5 && std.f64.abs(side)<0.1
+    assert !diverted(vegas_date(now)) && junction_lamp(now,11)==0xff2010
+    assert !fashion_red_gap(at,0,-29634,-57048,SignalStop{hold:66637},false)
+}
+
+test "Fashion daily real bookings stay off the curb across changing fleets and seeks" {
+    let rows=Vec.filled(14*192,Reservation{})
+    let scene=Vec.filled(1280*832,0x384044u32)
+    let log=TrafficHistory{}
+    let road=strip_path()
+    let tickets=[191867573i64,191868877]
+    let arrivals=[1798672135363i64,1798684360082]
+    let ids=[101973i32,100205]
+    let backs=[104i32,88]
+    // Dec 30 weekday service. At +60s on the second booking the
+    // timetable itself puts trip 358044583 at the gate.
+    let service=[1i32,1,358044583,356102266,66682,66875,67048,67157,67254,67560,67679,67778]
+    let epoch=1798617600000i64
+    let coach=rtc_bus_at(service,(arrivals[1]+60000-epoch).to_i32(),epoch)
+    assert coach.sb && coach.trip==358044583 && coach.y==126000 && coach.wait==21918
+    let fleet=[coach]
+    for j in 0u64..2 {
+        let k=(tickets[j]%192).to_u64()
+        let at=arrivals[j]
+        let moving=[0i32,1,0,1,1,0]
+        let offsets=[2000i64,2000,7350,12000,60000,2000]
+        for q in 0u64..offsets.len() {
+            let now=at+offsets[q]
+            let t=vegas_date(now)
+            let sides=Vec.filled(0,0u32)
+            clipped_routes(mut scene,now,0,-1,fleet,deuce_plate_count(t,moving[q]),false,mut log,mut rows,mut sides,PlateClip{},diverted(t))
+            let row=rows[k]
+            assert row.ticket==tickets[j] && row.trip.id==ids[j] && row.trip.start==at-36342
+            assert row.trip.home && !row.trip.show && service_vehicle(row.trip.id)==0
+            assert !row.plan.curb && row.plan.branch<0
+            let position=replay_queue(row.plan,(now-row.trip.start).to_i32())
+            assert position.0==36342-backs[j] && position.1==256
+            let f=(position.0-28562).to_f64()/10679.0
+            let p=lane_point(road,12,f,1.0,strip_car_offset(),0.0)
+            let other=lane_point(road,12,f,1.0,strip_coach_offset(),0.0)
+            let gap=(p.x-other.x)*p.dy-(p.y-other.y)*p.dx
+            assert gap>3.29 && gap<3.31
+        }
+    }
+}

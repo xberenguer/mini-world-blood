@@ -24,7 +24,7 @@ REMOVE = {
     "camera": [("extern service Film", "fn edge_side("),
                ("fn panorama(", "fn panel("), ("fn footage(", "test ")],
     "controls": [("extern service Edge", "fn message("),
-                 ("@target(", "struct Pan "), ("fn handle_border(", 'test "Nudging')],
+                 ("@target(", "struct Pan "), ("fn handle_border(", 'test "Lateral nudges and cardinal steps')],
     "history": [("extern service Diary", "@derive(")],
     "living": [("fn run_city(", "fn draw_view("), ("fn city_check(", None)],
     "margins": [("fn prepare_margins(", "fn shade_margins(")],
@@ -75,8 +75,8 @@ SYNTHETIC = {
     "--nye-proof": "3c0a550bde968b23afa9d7be4374da69364e8b0445c56f69ecb5809471abd14a",
 }
 CITY = {
-    "--show-proof": "e3031afb8308835474404ac2f619a53807d2c1a3aa94b7a29857b178de820d56",
-    "--nye-proof": "ab8bdfb8cc5f19452a3c73a41f377f18fc6414f3f459808aafe41b3d53c5d86b",
+    "--show-proof": "031c0ea9ec3c62d2d87eaa6d2bfd8910a5f15911a547f7534b0edd1b6a852b21",
+    "--nye-proof": "d97c8aba0c6c58c627447eb10db43872c3db0c8fb6988206e61c118c7e135cb5",
 }
 RGB = "887085f2748ee4a02fa30f6504d4e1772d7885676c51962d15c229c54995ca33"
 

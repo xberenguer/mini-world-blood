@@ -1,8 +1,20 @@
 namespace projector
 
-// Standalone, headless public survey render. Build with web/terrain.blood.in
-// in an empty folder containing only the four checked survey inputs. No
-// desktop artwork, media packs, saved history, flight or weather reports.
+// Headless capture from an isolated, verified release directory. No
+// local packs, saved history, aircraft tracks or weather reports.
+priv fn gallery_plates(mut day:[u32],mut md:[u32])->bool needs {std.sys.Fs} {
+    let size=8519680u64
+    let raw=try {std.sys.Fs.read_regular_bounded_nofollow("strip.bin",size)?}
+        catch {std.sys.IoError {..}=>return false}
+    let bytes=raw.view_of()
+    if bytes.len()!=size || day.len()!=1280*832 || md.len()!=day.len() {return false}
+    for j in 0u64..day.len() {
+        day[j]=0xff000000u32|gallery_rgb(bytes,4*j)
+        md[j]=0xff000000u32|gallery_rgb(bytes,4*(j+day.len()))
+    }
+    true
+}
+
 priv fn gallery_take(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
     if args.len()!=10 {return 2}
     let .Some(ms)=view_integer(args[1],1577836800000,4102444800000) else {return 2}
@@ -25,15 +37,24 @@ priv fn gallery_take(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
     let night=day.clone()
     let md=day.clone()
     let mn=day.clone()
-    if !web_terrain(mut day,mut night,mut md,mut mn,map) {return 3}
-    night_plate(mut night,mut mn)
-    map.solar.survey_center=true
+    let illustrated=args[0]=="--illustrated"
+    if illustrated {
+        if !gallery_plates(mut day,mut md) || !web_illustrated(mut day,mut night,mut md,mut mn,map) {return 3}
+    } else {
+        if !web_terrain(mut day,mut night,mut md,mut mn,map) {return 3}
+        night_plate(mut night,mut mn)
+    }
+    map.solar.survey_center=!illustrated
     city.cache.south=move map
     city.pan=valley_pan(x.to_i32(),y.to_i32())
-    let rtc=empty_rtc()
+    let rtc=if illustrated {rtc_load()} else {empty_rtc()}
+    if illustrated && rtc.calendar.len()==0 {return 3}
+    let author=" City 1 by Marcelo Eduardo Oliveira (c) Google "
     let credit=" (c) OpenStreetMap contributors "
-    let width=5*credit.len()
-    let saved=Vec.filled(7*width,0u32)
+    let width=5*(if illustrated {author.len()} else {credit.len()})
+    let height=if illustrated {14u64} else {7u64}
+    if cols.to_u64()*5<width || rows.to_u64()*7<height {return 2}
+    let saved=Vec.filled(height*width,0u32)
     for i in 0i64..count {
         let clock=ms+i*step
         if !window_start(mut city,day,night,md,mn,clock,1000+i*step,[],[]) {return 4}
@@ -45,16 +66,22 @@ priv fn gallery_take(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
         }
         // Credit is also printed in the city font. Never write into
         // the reusable foreground cache or the next frame will inherit it.
-        let first=((clip.bottom-7)*2560+clip.right).to_u64()-width
-        for j in 0u64..7 {
+        let first=(clip.bottom*2560+clip.right).to_u64()-2560*height-width
+        for j in 0u64..height {
             let left=first+2560*j
             for k in 0u64..width {saved[j*width+k]=city.pixels[left+k]}
         }
+        if illustrated {
+            for j in 0u64..author.len() {
+                ink_cell(mut city.pixels,first+5*j,7,glyph(author.byte(j).to_i32()),0xd7d8d8,0x131521)
+            }
+        }
+        let right=first+2560*(height-7)+width-5*credit.len()
         for j in 0u64..credit.len() {
-            ink_cell(mut city.pixels,first+5*j,7,glyph(credit.byte(j).to_i32()),0xd7d8d8,0x131521)
+            ink_cell(mut city.pixels,right+5*j,7,glyph(credit.byte(j).to_i32()),0xd7d8d8,0x131521)
         }
         if ppm_region("frame-${i}.ppm",city.pixels,clip)!=0 {return 6}
-        for j in 0u64..7 {
+        for j in 0u64..height {
             let left=first+2560*j
             for k in 0u64..width {city.pixels[left+k]=saved[j*width+k]}
         }
@@ -140,7 +167,7 @@ pub fn main()->u8 {
         let args=std.os.args()
         if args.len()==0 {return 2}
         if args[0]=="--verify" {return gallery_verify(args)}
-        if args[0]=="--take" {return gallery_take(args)}
+        if args[0]=="--take" || args[0]=="--illustrated" {return gallery_take(args)}
         return 2
     }
 }

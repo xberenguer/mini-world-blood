@@ -1,0 +1,82 @@
+namespace projector
+
+// A sample of shoppers arriving from Alta at Rainbow, one per outing.
+// Both legs use the same adult and home. No parked car or live identity.
+const HOUSEHOLD_MEADOWS:i32=2
+@derive(Copy,Eq)
+struct MeadowsVisit {
+    trip:HouseholdTrip=HouseholdTrip{}
+    outbound:i64=0,alight:i64=0,board:i64=0,inbound:i64=0
+    pace:i64=0,curb:i64=0,island:i64=0
+}
+
+priv fn meadows_call(c:TerminalCall,metre:i32)->i64 {
+    let r=west_bus_run(c)
+    for i in 1u64..r.size {
+        let k=r.knots[i-1]
+        if k.doors && k.metre==metre {return (k.at+r.knots[i].at)/2}
+    }
+    0
+}
+
+// Inputs are local dates and slots, not a continuing vehicle tracker.
+// Resolve at noon so the same day works on either side of a clock change.
+fn meadows_visit(phase:i64,t:VegasTime,slot:i32)->MeadowsVisit {
+    let date=t.year*10000+t.month*100+t.day
+    if slot<0 || slot>1 || date<20260823 || date>20270821 ||
+            date==20261126 || date==20261225 || date==20270328 {return MeadowsVisit{}}
+    let d=(phase+t.offset.to_i64()*60000)/86400000
+    let offset=if t.hour<3 {vegas_date(d*86400000+19*3600000).offset} else {t.offset}
+    let midnight=d*86400000-offset.to_i64()*60000
+    let seed=auto_seed(d,1207+slot)
+    if slot==1 && t.weekday>0 && t.weekday<6 && seed%3==0 {return MeadowsVisit{}}
+    let hour=(11+3*slot+seed/3%2).to_i64()
+    let home_hour=hour+1+(seed/6%2).to_i64()
+    // Query existing 207 runs near the published timing references.
+    // The weekday eastbound reference is at minute 38 or 41.
+    let weekday=terminal_service(t)==1
+    let east=west_bus_call(midnight+hour*3600000+if weekday {2400000i64} else {1320000})
+    let west=west_bus_call(midnight+home_hour*3600000+if weekday {1620000i64} else {540000})
+    let off=meadows_call(east,762)
+    let on=meadows_call(west,289)
+    if off==0 || on<=off {return MeadowsVisit{}}
+    // Stop 81 before the eastbound Decatur reference, and stop 82
+    // after the westbound Valley View reference, on these runs only.
+    let depart=east.due-540000
+    let back=west.due+if weekday {900000i64} else {780000}
+    let h=household(190000+32*slot+auto_seed(d,1271+slot)%32)
+    let plan=household_plan(h)
+    let home=(5+auto_seed(82,h.home)%6).to_i64()*60000
+    let pace=(710+auto_seed(207,h.id)%171).to_i64()
+    let curb=1700+(seed%2401).to_i64()
+    let island=900+(seed%1901).to_i64()
+    let wait=(32+seed/12%59).to_i64()*1000
+    let arrive=off-1500+280*pace+curb+island
+    let exit=on+1500-229*pace-wait
+    let trip=household_book(mut plan,HouseholdRequest{drive:false,place:HOUSEHOLD_MEADOWS,
+        leave:depart-home,arrive:arrive,exit:exit,back:back+home})
+    if trip.mode!=.Other {return MeadowsVisit{}}
+    MeadowsVisit{trip:trip,outbound:depart,alight:off,board:on,inbound:back,pace:pace,curb:curb,island:island}
+}
+
+// Signed metres from the sidewalk by 1800. The first leg reaches it
+// via a marked split crossing, the return leg stays on the mall side.
+fn meadows_station(v:MeadowsVisit,phase:i64)->f64 {
+    if v.pace<=0 {return 225.0}
+    let r=v.trip.request
+    let step=v.pace.to_f64()
+    if phase>=r.exit && phase<v.board+1500 {
+        let walk=225.0-(phase-r.exit).to_f64()/step
+        if walk>=0.0 {return walk}
+        return std.f64.min(0.0,(v.board+1500-phase).to_f64()/step-4.0)
+    }
+    if phase<v.alight-1500 || phase>=r.arrive {return 225.0}
+    let age=phase-(v.alight-1500)
+    if age<19*v.pace {return -55.0+age.to_f64()/step}
+    age-=v.curb
+    if age<19*v.pace {return -36.0}
+    if age<31*v.pace {return -55.0+age.to_f64()/step}
+    age-=v.island
+    if age<31*v.pace {return -24.0}
+    -55.0+age.to_f64()/step
+}
