@@ -341,7 +341,7 @@ The northbound path left the prepared `south.bin` byte-identical, including all 
 
 ## Helicopters
 
-An exact [rotorcraft designator](ROTORCRAFT.md) selects the body, landing gear, tail and main rotor. Emitter category A7 alone uses a generic 11 m helicopter. Fresh positions can remain visible below 15 knots, including a helicopter hover. KMAX has two intermeshing rotors. CLON selects a gyroplane with a rear propeller and fixed wheels. The renderer prefers true heading to ground track when available and keeps the airframe through an interpolated segment. A moving disc is translucent. A stopped surface report shows separate blades.
+An exact [helicopter designator](ROTORCRAFT.md) selects the body, landing gear, tail and main rotor. Emitter category A7 alone uses a generic 11 m helicopter. Fresh positions can remain visible below 15 knots, including a hover. The renderer prefers true heading to ground track when available and keeps the airframe through an interpolated segment. A moving disc is translucent. A stopped surface report shows separate blades.
 
 The gear, lights and rotor state are illustrative. Shared aircraft types never identify an operator, paint scheme or mission. The same track buffer and expiry rules apply. No scheduled helicopter is added to the offline airport.
 
