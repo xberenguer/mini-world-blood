@@ -73,6 +73,12 @@ Rebuild the exposures together in a fresh directory with `--sun-prepare`. An old
 
 These are area-level nighttime measurements. Each cell covers several blocks. Street lighting and hotel window activity still respond to the model's local clock.
 
+## Western sunlight
+
+The [western bake](../src/westsolar.blood) leaves the daytime ground clear of fixed shadows. After the two RGB exposures, each of 1,344 × 2,432 tiles stores a height and four ground visibility bits. The 128-sample halo supplies nearby obstructions. The [shadow calculation](../src/solarfield.blood) attaches these 6,537,216 bytes once after restoring the original terrain from a matching `sun.bin`. The SUN1 file format stays unchanged.
+
+A ray keeps its original map coordinates when it crosses x = −867. The [tests](../src/westsolartests.blood) check silhouettes against the original encoder, both directions across the join, the first and last western pixels and diagonal shadows during a pan.
+
 ## File and replay checks
 
 [The reader](../src/valley.blood) accepts a regular file with a 32-byte MWLE header, two packed 24-bit exposures and a trailing CRC32C over all preceding bytes. Version 1 uses 86,999,076 bytes. Version 2 adds 13,312 bytes of road information before the checksum, for a total of 87,012,388. The [I-15 survey](VALLEYROADS.md) must agree with the adjacent map before through traffic can continue.

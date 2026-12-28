@@ -1,0 +1,60 @@
+namespace projector
+
+// The two packed RGB exposures are followed by two bytes per tile.
+// Keep the SUN1 file and its sparse restore records independent.
+const WEST_SUN_W:i32=(NORTH_LEFT-WEST_LEFT)/2
+const WEST_SUN_START:u64=32+6*13074432
+const WEST_SUN_BYTES:u64=2*1344*2432
+const WEST_SUN_END:u64=WEST_SUN_START+WEST_SUN_BYTES
+
+// The caller has already checked both files and applied the old ground
+// corrections. Native builds release that table by trimming to SOLAR_BASE.
+// Attach just the new geometry and invalidate any previously drawn horizon.
+fn west_solar_extend(mut grid:SolarGrid,raw:[u8])->bool {
+    if raw.len()!=WEST_SUN_END+4 || grid.bands<3 || grid.west is .Some(_) {return false}
+    let .Some(data)=grid.data else {return false}
+    if data.len()<SOLAR_BASE {return false}
+    let tiles=Vec.filled(WEST_SUN_BYTES,0u8)
+    for i in 0u64..WEST_SUN_BYTES {tiles[i]=raw[WEST_SUN_START+i]}
+    grid.west=.Some(tiles)
+    grid.shade=.None
+    grid.epoch= -1
+    true
+}
+
+// Scan the same four supersamples as solar_band. Ground only receives a
+// shadow if all four survive projection. Include the southern halo in the
+// occlusion test but write only the interior. The western day exposure is
+// already unshaded, so it has no fixed shadow or sparse correction table.
+fn west_solar_band(f:MapField,mut raw:[u8],top:i32,h:i32) {
+    if raw.len()!=WEST_SUN_END+4 || h<=0 || h>VALLEY_H || h%2!=0 ||
+            top<NORTH_TOP || top>VALLEY_BASE-h ||
+            f.cols!=2*(2*WEST_SUN_W+256) || f.rows!=2*(h+256) ||
+            f.height.len()!=(f.cols*f.rows).to_u64() {return}
+    let first=top-NORTH_TOP
+    let start=WEST_SUN_START+2*((first+1)/2*WEST_SUN_W).to_u64()
+    let end=WEST_SUN_START+2*((first+h)/2*WEST_SUN_W).to_u64()
+    for i in start..end {raw[i]=0}
+    let limit=Vec.filled(f.cols.to_u64(),f.rows)
+    for row in 0i32..f.rows-256 {
+        let y=f.rows-1-row
+        let local=y/2-128
+        let sy=first+local
+        let base=(y*f.cols+256).to_u64()
+        for i in 0i32..2*WEST_SUN_W {
+            let x=(2*i).to_u64()
+            let a=base+x
+            let z=(f.height[a]>>24).to_i32()
+            let zz=(f.height[a+1]>>24).to_i32()
+            let open=z==0 && zz==0 && y<limit[x] && y<limit[x+1]
+            limit[x]=std.num.min(y-z,limit[x])
+            limit[x+1]=std.num.min(y-zz,limit[x+1])
+            if local>=h {continue}
+            let at=WEST_SUN_START+2*((sy/2)*WEST_SUN_W+i/2).to_u64()
+            raw[at]=std.num.max(raw[at],std.num.max(z,zz).to_u8())
+            let bit=1u8<<(i%2+2*(sy%2)).to_u8()
+            if y%2==1 {raw[at+1]=raw[at+1]|bit}
+            if !open {raw[at+1]=raw[at+1]&(15u8^bit)}
+        }
+    }
+}
