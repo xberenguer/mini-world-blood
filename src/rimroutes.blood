@@ -1,0 +1,112 @@
+namespace projector
+
+// VFO1 expands only the outside roster. These bytes are immutable after
+// registration. Require the exact clock, pair of road grids, section
+// directory and checksum before using any indexed position.
+const RIM_SIZE:u64=10619684
+const RIM_DIRECTORY:u64=96
+const RIM_WINDOWS:u64=43108
+const RIM_ROUTES:u64=978556
+const RIM_KNOTS:u64=2311772
+const RIM_MARKS:u64=10449996
+const RIM_LANES:u64=10494948
+const RIM_WEEKS:u64=10497716
+
+fn rim_checked(raw:[u8])->bool {
+    if raw.len()!=RIM_SIZE {return false}
+    let words=[827278934u32,1798320081,1476736624,1110981597,128,84,256,10619684,2028956648,
+        96,43108,978556,2311772,10449996,10494948,10497716,43012,935448,
+        1333216,8138224,44952,2768,121968,0]
+    for k in 0u64..24 {
+        if std.bytes.load_u32_le(raw,k*4)!=words[k] {return false}
+    }
+    std.hash.crc32c(raw[96..])==words[8]
+}
+
+@inline
+fn rim_word(raw:[u8],at:u64)->i32 {
+    let bits=std.bytes.load_u32_le(raw,at)
+    if bits<=2147483647 {return bits.to_i32()}
+    -1-(4294967295u32-bits).to_i32()
+}
+
+@inline
+fn rim_side(raw:[u8],at:u64)->i32 {
+    let d=raw[at].to_i32()+256*raw[at+1].to_i32()
+    if d>=32768 {d-65536} else {d}
+}
+
+@derive(Copy)
+struct RimRoute {
+    first:u64=0,signals:u64=0,week:u64=0
+    key:i64=0,anchor:i64=0,length:i64=0
+    points:u64=0,stops:u64=0,count:i32=0,rank:i32=0,exact:bool=false
+}
+
+@inline
+fn rim_route(data:[u8],idx:u64)->RimRoute {
+    let p=RIM_ROUTES+32*idx
+    let a=RIM_KNOTS+16*std.bytes.load_u32_le(data,p).to_u64()
+    let n=basin_pair(data,p+20)
+    RimRoute{first:a,signals:RIM_MARKS+12*std.bytes.load_u32_le(data,p+4).to_u64(),
+        week:RIM_WEEKS+336*basin_pair(data,p+24),
+        anchor:std.bytes.load_u32_le(data,p+12).to_i64(),key:std.bytes.load_u32_le(data,p+16).to_i64(),
+        points:n,stops:basin_pair(data,p+22),count:data[p+26].to_i32(),rank:data[p+27].to_i32(),
+        exact:(data[p+28]&2)!=0,length:std.bytes.load_u32_le(data,a+16*n-8).to_i64()}
+}
+
+// A route's time is monotone even when the path turns back on the screen.
+@inline
+fn rim_seek(data:[u8],r:RimRoute,age:i64)->u64 {
+    let lo=0u64
+    let hi=r.points-1
+    while lo+1<hi {
+        let mid=(lo+hi)/2
+        if std.bytes.load_u32_le(data,r.first+mid*16+8).to_i64()<=age {lo=mid}
+        else {hi=mid}
+    }
+    r.first+16*lo
+}
+
+@inline
+fn rim_lane(data:[u8],at:u64,lane:i32)->i32 {
+    rim_side(data,RIM_LANES+16*basin_pair(data,at+12)+lane.to_u64()*2)
+}
+
+// Offset each stream toward geographic right, before the tilted projection. A car
+// keeps its place across tiles. Ease only the change of through slot.
+fn rim_point(data:[u8],r:RimRoute,age:i64,lane:i32)->RoadPoint {
+    let at=rim_seek(data,r,age)
+    if (data[at+14]&1)!=0 {return RoadPoint{x:0.0,y:0.0,dx:0.0,dy:0.0,under:true}}
+    let start=std.bytes.load_u32_le(data,at+8).to_i64()
+    let end=std.bytes.load_u32_le(data,at+24).to_i64()
+    let x=rim_word(data,at)
+    let y=rim_word(data,at+4)
+    let dx=(rim_word(data,at+16)-x).to_f64()
+    let dy=(rim_word(data,at+20)-y).to_f64()
+    let frac=(age-start).to_f64()/(end-start).to_f64()
+    let offset=rim_lane(data,at,lane).to_f64()
+    // Join a lane reassignment across a bounded approach even when the
+    // survey splits a tangent into several very short source chords.
+    let before=if age-start>=1800 || at==r.first {at} else {rim_seek(data,r,age-1800)}
+    let after=if end-age>=1800 || at+32>=r.first+r.points*16 {at} else {rim_seek(data,r,age+1800)}
+    if before!=after {
+        let l=rim_lane(data,before,lane)
+        let h=rim_lane(data,after,lane)
+        if l!=h {
+            let change=at
+            while change>before && rim_lane(data,change-16,lane)!=l {change-=16}
+            while change<after && rim_lane(data,change,lane)==l {change+=16}
+            let at_ms=std.bytes.load_u32_le(data,change+8).to_i64()
+            let w=std.f64.clamp((age-at_ms+1800).to_f64()/3600.0,0.0,1.0)
+            offset=l.to_f64()+(h-l).to_f64()*w*w*(3.0-2.0*w)
+        }
+    }
+    let scale=offset*0.1/std.f64.sqrt(valley_road_dot(dx,dy,dx,dy))
+    let e=(-0.195327*dx+0.267761*dy)/ -0.104025233969
+    let n=(0.186376*dx+0.277079*dy)/ -0.104025233969
+    let inv=1.0/std.f64.sqrt(dx*dx+dy*dy)
+    RoadPoint{x:(x.to_f64()+frac*dx)/64.0+(0.277079*n+0.267761*e)*scale,
+        y:(y.to_f64()+frac*dy)/64.0+(0.195327*e-0.186376*n)*scale,
+        dx:dx*inv,dy:dy*inv,freeway:r.rank>=6}
+}

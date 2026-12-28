@@ -1,0 +1,219 @@
+namespace projector
+
+// Same local hour at the two November clock changes, distinct absolute
+// admissions. A March jump skips the missing hour. The driver's age
+// continues through the hour and across a tile or a change of speed.
+@derive(Copy)
+struct RimHour {
+    key:i64=0,index:u64=0
+}
+
+fn rim_hour(hour:i64)->RimHour {
+    let t=vegas_date(hour*3600000)
+    RimHour{key:hour,index:(24*t.weekday+t.hour).to_u64()}
+}
+
+@inline
+fn rim_count(data:[u8],r:RimRoute,h:RimHour,lane:i32)->i64 {
+    let at=r.week+2*h.index
+    if r.exact {return basin_pair(data,at+336*lane.to_u64()).to_i64()}
+    let count=basin_pair(data,at).to_i64()
+    let extra=(r.key+h.key+lane.to_i64())%r.count.to_i64()
+    (count+extra)/r.count.to_i64()
+}
+
+@derive(Copy)
+struct RimPass {
+    stamp:i64=0,ticket:i64=0,paint:i32=0
+}
+
+// Distribute free time among a group, leaving a minimum gap at both
+// ends. The ordered random offsets create clusters and open stretches.
+// A counter fixes the number passing within its hour, not their spacing.
+fn rim_pass(h:RimHour,r:RimRoute,lane:i32,n:i64,j:i64)->RimPass {
+    let group=j/4*4
+    let k=j-group
+    let size=std.num.min(4i64,n-group)
+    let key=(r.key*37+h.key*191+lane.to_i64()*13)*8192
+    let ticket=key+j
+    let first=group*3600000/n
+    let width=(group+size)*3600000/n-first
+    let gap=std.num.min(width/size,if r.rank>=6 {1230i64} else {1830})
+    let a=auto_seed(key+group,1403)
+    let b=if size>=2 {auto_seed(key+group,1411)} else {1000000}
+    let c=if size>=3 {auto_seed(key+group,1429)} else {1000000}
+    let d=if size>=4 {auto_seed(key+group,1433)} else {1000000}
+    let low=std.num.min(a,b)
+    let high=std.num.max(a,b)
+    let m=std.num.min(c,d)
+    let p=std.num.max(c,d)
+    let roll=match k {
+        0=>std.num.min(low,m),
+        1=>std.num.min(std.num.max(low,m),std.num.min(high,p)),
+        2=>std.num.max(std.num.max(low,m),std.num.min(high,p)),
+        _=>std.num.max(high,p)
+    }
+    let stamp=first+gap*k+gap/2+(width-gap*size)*roll.to_i64()/1000000
+    RimPass{ticket:ticket,paint:auto_seed(ticket,1447)/100,stamp:h.key*3600000+stamp}
+}
+
+@derive(Copy)
+struct RimMove {
+    clock:i64=0,brake:i32=0
+}
+
+// A small, bounded advance or lag keeps the faster drivers from
+// passing through a slower driver in the same lane. Ease into a wave
+// over a few seconds, preserving each reservation at the count line.
+fn rim_advance(ms:i64,key:i64,n:i64)->i64 {
+    let phase=std.i64.abs(ms)
+    let period=5300+auto_seed(key,1423).to_i64()%6300
+    let k=phase/period
+    let f=(phase%period).to_f64()/period.to_f64()
+    let a=if k==0 {0i32} else {auto_seed(key+k,1571)-500000}
+    let b=auto_seed(key+k+1,1571)-500000
+    let v=a.to_f64()+(b-a).to_f64()*f*f*(3.0-2.0*f)
+    let bound=std.num.min(365i64,436000/n)
+    let advance=std.f64.round(v*bound.to_f64()/500000.0).to_i64()
+    if ms<0 { -advance} else {advance}
+}
+
+// Approach and release at zero speed. Clock is measured in free-flow
+// milliseconds along the route. Short delays use the same curve with
+// shorter ramps. This is a simulation, not a controller feed.
+fn rim_wait(now:i64,stop:i64,wait:i64,speed:i64)->RimMove {
+    if wait<=0 {return RimMove{clock:now}}
+    let d=now-stop
+    let slow=std.num.min(wait*2/5,std.num.max(360i64,speed*16))
+    let go=std.num.min(wait-slow,std.num.max(490i64,speed*24))
+    if d<= -slow {return RimMove{clock:now}}
+    if d>=wait+go {return RimMove{clock:now-wait}}
+    if d<slow {
+        let u=slow-d
+        let k=std.num.min(256i64,(d+slow)*256/slow)
+        return RimMove{clock:stop-u*u/(4*slow),brake:k.to_i32()}
+    }
+    if d<=wait-go {return RimMove{clock:stop,brake:256}}
+    let u=d-wait+go
+    RimMove{clock:stop+u*u/(4*go),brake:std.num.max(0i64,256-u*256/go).to_i32()}
+}
+
+// Model opposite movements together where mapped approaches end at
+// the same signal node. STOP is a complete halt. Give-way has only a
+// short hesitation in the absence of a documented cross-traffic feed.
+fn rim_travel(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64)->RimMove {
+    let age=phase-trip.stamp
+    let pos=age+r.anchor+rim_advance(age,trip.ticket,n)
+    // Decide each signal once on the ticket timeline. Instantaneous
+    // speed variation must never change a previous red into a green.
+    let origin=trip.stamp-r.anchor
+    let brakes=0i32
+    for j in 0u64..r.stops {
+        let k=r.signals+12*j
+        let mark=std.bytes.load_u32_le(data,k).to_i64()
+        if pos<mark-42000 {break}
+        let key=std.bytes.load_u32_le(data,k+4).to_i64()
+        let speed=basin_pair(data,k+8).to_i64()
+        let kind=data[k+10]
+        let line=mark
+        let pause=0i64
+        if kind==1 {
+            let cycle=95000i64
+            let red=51000i64
+            let bias=if data[k+11]==0 {0i64} else {47500}
+            let arrival=(origin+mark+key+bias)%cycle
+            let density=std.num.min(407i64,(n*1820+1800)/3600)
+            let shift=arrival*density/1000
+            pause=red+1850+shift-arrival
+            if pause<=0 {continue}
+            let queue_ms=(arrival*n*74)/(3600*std.num.max(40i64,speed))
+            line-=std.num.min(24000i64,queue_ms)
+        } else if kind==2 {
+            pause=std.num.max(2500i64,speed*40)+880+auto_seed(trip.ticket+key,1459).to_i64()%1080
+        } else {
+            pause=580+auto_seed(trip.ticket+key,1471).to_i64()%1150
+        }
+        origin+=pause
+        let motion=rim_wait(pos,line,pause,speed)
+        pos=motion.clock
+        brakes=std.num.max(brakes,motion.brake)
+    }
+    RimMove{clock:pos,brake:brakes}
+}
+
+// Fixed physical pitch along the registered polyline. Reserve through
+// knots, including the final car leaving a window. Outside the route
+// use a virtual 34 m/s continuation solely to unwind the constraint.
+fn rim_tail(data:[u8],r:RimRoute,lead:i64)->i64 {
+    if lead<=0 {return lead-189}
+    let x=std.num.min(lead,r.length)
+    let left=6.4-(lead-x).to_f64()*0.034
+    if left<=0.0 {return lead-189}
+    let at=rim_seek(data,r,x)
+    while true {
+        let a=std.bytes.load_u32_le(data,at+8).to_i64()
+        let b=std.bytes.load_u32_le(data,at+24).to_i64()
+        let dx=(rim_word(data,at+16)-rim_word(data,at)).to_f64()/64.0
+        let dy=(rim_word(data,at+20)-rim_word(data,at+4)).to_f64()/64.0
+        let m=std.f64.sqrt(valley_road_dot(dx,dy,dx,dy))/(b-a).to_f64()
+        let used=m*(x-a).to_f64()
+        if used>=left {return x-std.f64.ceil(left/m).to_i64()}
+        left-=used
+        if at==r.first {return -std.f64.ceil(left/0.034).to_i64()}
+        at-=16
+        x=a
+    }
+    0
+}
+
+// The shared slot owns its whole lateral easing interval. Before it,
+// let the adjacent stream approach the gate. After it, relax the cap
+// gradually. Every bound is nondecreasing in the leader's route time.
+fn rim_merge_limit(data:[u8],r:RimRoute,tail:i64,other:i32,lane:i32)->i64 {
+    let room=4800i64
+    let at=rim_seek(data,r,tail-11400)
+    let last=r.first+16*(r.points-1)
+    while at<last {
+        let a=std.bytes.load_u32_le(data,at+8).to_i64()
+        if a>=tail+3700+room {break}
+        let l=std.num.min(other,lane)
+        let h=std.num.max(other,lane)
+        let x=rim_lane(data,at,l)
+        let y=rim_lane(data,at,h)
+        // Neighbouring lanes can sweep through the same lateral band
+        // during the 1.8 s interpolation, even with distinct end slots.
+        if at>r.first && (y-rim_lane(data,at-16,l)<20 || rim_lane(data,at-16,h)-x<20) {
+            let sweep=std.num.max(a-3700-tail,(tail-a-1800)/2)
+            if sweep<=0 {return tail}
+            room=std.num.min(room,sweep)
+        }
+        if y-x<20 {
+            let b=std.bytes.load_u32_le(data,at+24).to_i64()
+            let extra=std.num.max(a-3700-tail,(tail-b-1800)/2)
+            if extra<=0 {return tail}
+            room=std.num.min(room,extra)
+        }
+        at+=16
+    }
+    tail+room
+}
+
+// One frontier per persistent stream. Preserve it across absolute
+// hours, hidden chords and the viewport boundary. Never delete a
+// follower because another ticket already occupies the same pixel.
+fn rim_follow(data:[u8],r:RimRoute,mut front:[RimMove],lane:i32,raw:RimMove)->RimMove {
+    let step=raw
+    for j in 0i32..r.count {
+        let lead=front[j.to_u64()]
+        if step.clock<=lead.clock-1900 {continue}
+        let tail=rim_tail(data,r,lead.clock)
+        if step.clock<=tail {continue}
+        let limit=if j==lane {tail} else {rim_merge_limit(data,r,tail,j,lane)}
+        if step.clock>limit {
+            step.clock=limit
+            step.brake=std.num.max(step.brake,lead.brake)
+        }
+    }
+    front[lane.to_u64()]=step
+    step
+}

@@ -273,7 +273,43 @@ fn basin_weight(px:i32,py:i32,local:i32,kind:i32)->u32 {
     ground.to_u32()
 }
 
-fn basin_neighborhoods(mut out:[u32],data:[u8],x:i32,y:i32,l:BasinLight,survey:[u8],profile:[u8])->bool {
+// Restrict the pilot to the audited Sloan road tiles. Leave the rail
+// crossing, the old city and the observed Exit 27 median lamps alone.
+priv fn valley_verge_tile(x:i32,y:i32)->bool {
+    (x==6144 || x==6400) && y>=5888 && y<8000 && y!=6400
+}
+
+// MJV1 byte 4 measures area radiance. Use it only to reduce unsupported
+// decoration. Taper over 32 world samples at the study boundaries.
+priv fn valley_verge_mix(x:i32,y:i32,code:i32,built:i32)->u32 {
+    if code<=0 || code>=32 || built>=80 {return 0}
+    let dy=if y<6400 {std.num.min(y-5888,6400-y)} else {std.num.min(y-6656,8000-y)}
+    let edge=std.num.min(dy,std.num.min(x-6144,6656-x))
+    let support=std.num.min((32-code)*32,(80-built)*16)
+    std.num.clamp(std.num.min(8*edge,support),0,256).to_u32()
+}
+
+// BSN1 can store a crown under the glow flag. Reveal the original lit
+// road or land there. Limit only the bright night endpoint elsewhere,
+// including bloom on adjacent ground. Preserve daytime lane finishes.
+priv fn valley_verge_ink(data:[u8],q:u32,l:BasinLight,road:u8,ground:u32,mix:u32)->u32 {
+    let kind=q>>20
+    let day=std.bytes.load_u32_le(data,64+4*(q&1023).to_u64())&0xffffff
+    let g=(day>>8)&255
+    if kind==11 || (kind==4 && g>(day>>16) && g>(day&255)+5) {
+        if mix==256 {return ground}
+        return twilight(ground,basin_colour(data,q,l,road),mix)
+    }
+    if l.level==65536 {return basin_colour(data,q,l,road)}
+    let night=std.bytes.load_u32_le(data,4160+4*((q>>10)&1023).to_u64())&0xffffff
+    let peak=std.num.max(night>>16,std.num.max((night>>8)&255,night&255))
+    if peak>28 {night=twilight(brighten(night,7168u32/peak),night,mix)}
+    if l.level==0 {return night}
+    if road!=0 {day=valley_road_finish(day,kind,road)}
+    sun_pixel(day,night,l.sky)
+}
+
+fn basin_neighborhoods(mut out:[u32],data:[u8],x:i32,y:i32,l:BasinLight,survey:[u8],profile:[u8],night:[u8])->bool {
     if data.len()==0 {return true}
     if out.len()!=65536 || data.len()!=BASIN_SIZE {return false}
     let ix=(x-VALLEY_TILE_LEFT)/256
@@ -284,6 +320,7 @@ fn basin_neighborhoods(mut out:[u32],data:[u8],x:i32,y:i32,l:BasinLight,survey:[
     let start=at+BASIN_BLOCK+(if at!=0 && basin_pair(data,at)>0 {16384u64} else {0})
     let shade=[0u8;16384]
     let harbor=old_harbor_tile(x,y)
+    let verge=night.len()==65*129 && at!=0 && basin_pair(data,at)==0 && valley_verge_tile(x,y)
     if active {basin_shadows(mut shade,data,ix,iy,l,survey)}
     for gy in 0i32..32 {
         for gx in 0i32..32 {
@@ -305,13 +342,19 @@ fn basin_neighborhoods(mut out:[u32],data:[u8],x:i32,y:i32,l:BasinLight,survey:[
                     let word=std.bytes.load_u32_le(data,p+3*(row*8+col).to_u64())&0xffffff
                     let kind=(word>>20).to_i32()
                     if harbor && old_harbor_mark(x+px,y+py,survey) {continue}
-                    let weight=basin_weight(x+px,y+py,((8-col)*left+col*right+32)/64,kind)
+                    let density=((8-col)*left+col*right+32)/64
+                    let weight=basin_weight(x+px,y+py,density,kind)
                     let cast=shade[(py/2*128+px/2).to_u64()]
                     if weight==0 && cast==0 {continue}
                     let ground=out[off]
                     if weight>0 {
                         let road=if profile.len()==65536 {profile[off]} else {0u8}
-                        let color=basin_colour(data,word,l,road)
+                        let mix=0u32
+                        if verge && (kind==4 || kind==11 || (l.level<65536 && kind<=1)) {
+                            mix=valley_verge_mix(x+px,y+py,valley_road_code(night,px,py),density)
+                        }
+                        let color=if mix>0 {valley_verge_ink(data,word,l,road,ground,mix)}
+                            else {basin_colour(data,word,l,road)}
                         ground=if weight==256 {color} else {twilight(color,ground,weight)}
                     }
                     out[off]=basin_cast(ground,kind,cast,l)

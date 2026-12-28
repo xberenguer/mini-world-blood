@@ -1,0 +1,232 @@
+namespace projector
+
+// The regional roster owns only the portion beyond the registered city.
+// Test each source sample, including both taps of a half-cell camera.
+// Existing dedicated roads are removed at their surveyed station limits.
+@inline
+fn rim_open(x:i32,y:i32)->bool {
+    x<WEST_LEFT-WEST_WIDTH || x>=VALLEY_RIGHT || y<NORTH_TOP || y>=VALLEY_BASE
+}
+
+fn rim_shadow(mut out:[u32],pan:Pan,p:RoadPoint,shade:RoadShade,fade:i32) {
+    if shade.power==0 {return}
+    let x=p.x+shade.delta.x
+    let y=p.y+shade.delta.y
+    let a=std.f64.floor(x).to_i32()
+    let b=std.f64.floor(y).to_i32()
+    for j in b..=b+1 {
+        let v=j-pan.y/2
+        if v<0 || v>=833 {continue}
+        let f=(1.0-std.f64.abs(j.to_f64()-y))*(shade.power*fade).to_f64()/256.0
+        for i in a..=a+1 {
+            let u=i-pan.x/2
+            if u<0 || u>=1281 || !rim_open(i,j) {continue}
+            let k=(v*1281+u).to_u64()
+            let power=(f*(1.0-std.f64.abs(i.to_f64()-x))).to_i32()
+            if power>0 {out[k]=solar_tone(out[k],power)}
+        }
+    }
+}
+
+@derive(Copy)
+struct RimView {
+    phase:i64,day:i32,shade:RoadShade
+    x:i32,y:i32
+    hours:[RimHour;4]
+}
+
+fn rim_frame(box:MapBox,phase:i64,day:i32,shade:RoadShade)->RimView {
+    let h=phase/3600000
+    RimView{phase:phase,day:day,shade:shade,x:box.left,y:box.top,
+        hours:[rim_hour(h-2),rim_hour(h-1),rim_hour(h),rim_hour(h+1)]}
+}
+
+// A path may revisit a tile or run along a tile edge. Only the tile
+// owning the current centre paints it. The nearest visible tile also
+// owns a car just outside the viewport if one of its lamps overlaps.
+@inline
+fn rim_in_box(p:RoadPoint,box:MapBox)->bool {
+    !p.under && p.x>=box.left.to_f64() && p.x<box.right.to_f64() &&
+        p.y>=box.top.to_f64() && p.y<box.bottom.to_f64()
+}
+
+fn rim_show(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
+        begin:i64,end:i64,lane:i32,trip:RimPass,step:RimMove)->i32 {
+    let pan=Pan{x:v.x*2,y:v.y*2}
+    let time=step.clock
+    if time<begin || time>end || time<0 || time>=r.length {return 0}
+    let p=rim_point(data,r,time,lane)
+    if !rim_in_box(p,box) {return 0}
+    let edge=std.num.min(time,r.length-time)
+    let span=std.num.min(1520i64,r.length/4)
+    let fade=if edge>=span {256i32} else {lamp_fade(edge.to_i32(),span.to_i32())}
+    if fade==0 {return 0}
+    let car=SouthCar{ticket:trip.ticket,paint:trip.paint,brake:step.brake}
+    rim_shadow(mut out,pan,p,v.shade,fade)
+    if road_fleet_pixels(mut out,pan,p,car,v.day,fade,[],[],false) {return 1}
+    0
+}
+
+@derive(Copy)
+struct RimHead {
+    n:i64=0,j:i64=0,hi:i64=0,trip:RimPass=RimPass{}
+}
+
+// Bound the predecessor chain using this pack's peak group rates
+// and road-clock excess. Include both partial four-ticket groups.
+fn rim_ordered(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
+        begin:i64,end:i64)->i32 {
+    let pad=90000*r.stops.to_i64()+26000*r.count.to_i64()+9000
+    let first=v.phase+r.anchor-end-pad
+    let last=v.phase+r.anchor-begin+600
+    let front=[RimMove{clock:r.length+7200000};8]
+    let count=0i32
+    for h in v.hours {
+        let epoch=h.key*3600000
+        if last<epoch || first>=epoch+3600000 {continue}
+        let heads=[RimHead{};8]
+        for lane in 0i32..r.count {
+            let n=rim_count(data,r,h,lane)
+            if n==0 {continue}
+            let lo=std.num.max(0i64,(first-epoch)*n/3600000/4*4)
+            let hi=std.num.min(n,((last-epoch)*n/3600000/4+1)*4)
+            if lo>=hi {continue}
+            heads[lane.to_u64()]=RimHead{n:n,j:lo,hi:hi,trip:rim_pass(h,r,lane,n,lo)}
+        }
+        // Stable k-way merge. Exact ties favour the lower stream.
+        while true {
+            let best=last+1
+            let lane= -1i32
+            for j in 0i32..r.count {
+                let a=heads[j.to_u64()]
+                if a.j<a.hi && a.trip.stamp<best {best=a.trip.stamp;lane=j}
+            }
+            if lane<0 {break}
+            let k=lane.to_u64()
+            let head=heads[k]
+            let trip=head.trip
+            head.j+=1
+            if head.j<head.hi {head.trip=rim_pass(h,r,lane,head.n,head.j)}
+            heads[k]=head
+            if trip.stamp<first {continue}
+            let raw=rim_travel(data,r,trip,head.n,v.phase)
+            let step=rim_follow(data,r,mut front,lane,raw)
+            count+=rim_show(mut out,data,v,box,r,begin,end,lane,trip,step)
+        }
+    }
+    count
+}
+
+fn rim_stream(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
+        begin:i64,end:i64)->i32 {
+    // No stop or merge in this edition's measured Sloan through lanes.
+    if r.stops!=0 || (r.count>1 && !r.exact) {
+        return rim_ordered(mut out,data,v,box,r,begin,end)
+    }
+    let first=v.phase+r.anchor-end-600-r.stops.to_i64()*56000
+    let last=v.phase+r.anchor-begin+600
+    let count=0i32
+    for h in v.hours {
+        let epoch=h.key*3600000
+        if last<epoch || first>=epoch+3600000 {continue}
+        for lane in 0i32..r.count {
+            let n=rim_count(data,r,h,lane)
+            if n==0 {continue}
+            let lo=std.num.max(0i64,(first-epoch)*n/3600000/4*4)
+            let hi=std.num.min(n,((last-epoch)*n/3600000/4+1)*4)
+            for j in lo..hi {
+                let trip=rim_pass(h,r,lane,n,j)
+                if trip.stamp<first || trip.stamp>last {continue}
+                let step=rim_travel(data,r,trip,n,v.phase)
+                count+=rim_show(mut out,data,v,box,r,begin,end,lane,trip,step)
+            }
+        }
+    }
+    count
+}
+
+@derive(Copy)
+struct RimSpan {
+    route:u64=0,lo:i64=0,hi:i64=0,used:bool=false
+}
+
+fn rim_flow(mut out:[u32],data:[u8],w:ValleyTiles,phase:i64,day:i32,shade:RoadShade)->i32 {
+    if data.len()!=RIM_SIZE || out.len()!=CROP_SIZE || phase<7200000 || w.count>30 {return 0}
+    let v=rim_frame(w.source,phase,day,shade)
+    // Coalesce only visible windows, never an entire route by default.
+    // Retain exact tile ownership across the detailed city boundary.
+    let crop=MapBox{left:w.source.left-5,right:w.source.right+5,
+        top:w.source.top-5,bottom:w.source.bottom+5}
+    let away=crop.right<=WEST_LEFT-WEST_WIDTH || crop.left>=VALLEY_RIGHT ||
+        crop.bottom<=NORTH_TOP || crop.top>=VALLEY_BASE
+    let spans=[RimSpan{};128]
+    if away {
+        for row in w.tiles.top..w.tiles.bottom {
+            let base=RIM_DIRECTORY+(row*128).to_u64()*4
+            let lo=std.bytes.load_u32_le(data,base+4*w.tiles.left.to_u64()).to_u64()
+            let hi=std.bytes.load_u32_le(data,base+4*w.tiles.right.to_u64()).to_u64()
+            for k in lo..hi {
+                let q=RIM_WINDOWS+12*k
+                let id=std.bytes.load_u32_le(data,q).to_u64()
+                let p=RIM_ROUTES+32*id
+                if basin_pair(data,p+22)==0 && (data[p+26]==1 || (data[p+28]&2)!=0) {continue}
+                let bin=id%128
+                let a=std.bytes.load_u32_le(data,q+4).to_i64()
+                let b=std.bytes.load_u32_le(data,q+8).to_i64()
+                let s=spans[bin]
+                if s.route==0 {spans[bin]=RimSpan{route:id+1,lo:a,hi:b}}
+                else if s.route==id+1 {
+                    spans[bin]=RimSpan{route:id+1,lo:std.num.min(a,s.lo),hi:std.num.max(b,s.hi)}
+                }
+            }
+        }
+    }
+    let n=0i32
+    for j in w.tiles.top..w.tiles.bottom {
+        let y=j*256+VALLEY_TILE_TOP
+        let top=if j==w.tiles.top {w.source.top-5} else {y}
+        let bottom=if j+1==w.tiles.bottom {w.source.bottom+5} else {y+256}
+        for i in w.tiles.left..w.tiles.right {
+            let x=i*256+VALLEY_TILE_LEFT
+            let left=if i==w.tiles.left {w.source.left-5} else {x}
+            let right=if i+1==w.tiles.right {w.source.right+5} else {x+256}
+            let box=MapBox{left:left,top:top,right:right,bottom:bottom}
+            let tile=RIM_DIRECTORY+(j*128+i).to_u64()*4
+            let start=std.bytes.load_u32_le(data,tile).to_u64()
+            let stop=std.bytes.load_u32_le(data,tile+4).to_u64()
+            for k in start..stop {
+                let q=RIM_WINDOWS+12*k
+                let id=std.bytes.load_u32_le(data,q).to_u64()
+                let s=spans[id%128]
+                if s.route==id+1 {
+                    if !s.used {
+                        spans[id%128]=RimSpan{route:id+1,used:true}
+                        n+=rim_ordered(mut out,data,v,crop,rim_route(data,id),s.lo,s.hi)
+                    }
+                    continue
+                }
+                let r=rim_route(data,id)
+                let a=std.bytes.load_u32_le(data,q+4).to_i64()
+                let b=std.bytes.load_u32_le(data,q+8).to_i64()
+                n+=rim_stream(mut out,data,v,box,r,a,b)
+            }
+        }
+    }
+    n
+}
+
+// Paint onto the fresh crop. Never cache vehicles in a one-minute
+// terrain section. Both dial phases start from the same clean ground.
+fn rim_drive(mut city:WindowCity,w:ValleyTiles,t:VegasTime,level:i32) {
+    if city.ridges.traffic.len()!=RIM_SIZE || city.ridges.grid.len()!=CROP_SIZE {return}
+    let sun=air_sun(t,level)
+    let shade=durango_shade(t,std.f64.round(100.0*sun.power).to_i32())
+    let join=city.cache.join
+    if join.weight!=0 {
+        if city.ridges.outgoing.len()!=CROP_SIZE {city.ridges.outgoing=Vec.filled(CROP_SIZE,0u32)}
+        copy_pixels(mut city.ridges.outgoing,0,city.ridges.grid,0,CROP_SIZE)
+        let _=rim_flow(mut city.ridges.outgoing,city.ridges.traffic,w,join.outgoing,t.daylight,shade)
+    }
+    let _=rim_flow(mut city.ridges.grid,city.ridges.traffic,w,city.phase,t.daylight,shade)
+    if join.weight!=0 {join_pixels(mut city.ridges.grid,city.ridges.outgoing,join.weight)}
+}

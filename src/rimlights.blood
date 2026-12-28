@@ -1,0 +1,100 @@
+namespace projector
+
+// VLP1. A December 2026 extract from the City of Las Vegas public pole
+// inventory matched against VRD1/VST1. Preserve each recorded coordinate,
+// including sub-sample offsets. Fixtures, wattages and service dates may
+// have changed since the survey. No inferences from missing records.
+const RIM_POLES:u64=31704
+const RIM_POLE_END:u64=31700
+
+@inline
+fn rim_pole_index(data:[u8],i:u64)->u64 {
+    basin_pair(data,64+i*2)
+}
+
+fn rim_poles_checked(data:[u8])->bool {
+    if data.len()!=RIM_POLES || std.bytes.load_u32_le(data,RIM_POLE_END)!=0x13dc4133 ||
+            std.hash.crc32c(data[0..RIM_POLE_END])!=0x13dc4133 {return false}
+    let words=[0x31504c56u32,1798320081,0x58053670,0x42383bdd,20261228,
+        39,28,44,20,256,64,7468,7434,3925,182,1828]
+    for j in 0u64..16 {
+        if std.bytes.load_u32_le(data,j*4)!=words[j] {return false}
+    }
+    if rim_pole_index(data,0)!=0 || basin_pair(data,1826)!=0 {return false}
+    let used=0i32
+    let clv=0i32
+    let local=0i32
+    let at=0u64
+    for b in 0u64..880 {
+        let end=rim_pole_index(data,b+1)
+        if end<at || end>7468 {return false}
+        if end>at {used+=1}
+        let prev=0u32
+        for j in at..end {
+            let raw=std.bytes.load_u32_le(data,1828+4*j)
+            if (raw&0x80000000)!=0 || (raw&0x50000000)==0x40000000 {return false}
+            let point=raw&0xfffffff
+            if j!=at && point<=prev {return false}
+            prev=point
+            if (raw&0x10000000)!=0 {clv+=1}
+            if (raw&0x20000000)!=0 {local+=1}
+        }
+        at=end
+    }
+    at==7468 && clv==7434 && local==3925 && used==182
+}
+
+// Screen samples are not square on the ground. The warm-white core and
+// soft ground wash are visual estimates, not luminance measurements.
+// Apply only to the clean tile on a cache miss, before new roof spans.
+// Restrict each tap to the outer map. A pole on the other side of a
+// directory boundary can light this tile without producing a second core.
+fn rim_pool(mut tile:[u32],x:i32,y:i32,u:i32,v:i32,power:u32) {
+    if u< -320 || v< -256 || u>16640 || v>16640 || power==0 || tile.len()!=65536 {return}
+    let cx=(u+32)/64
+    let cy=(v+32)/64
+    for row in std.num.max(0,cy-4)..std.num.min(256,cy+5) {
+        let dy=(row*64-v).to_f64()/64.0
+        for col in std.num.max(0,cx-5)..std.num.min(256,cx+6) {
+            if !rim_open(x+col,y+row) {continue}
+            let dx=(col*64-u).to_f64()/64.0
+            let squared=6.735696431*dx*dx+13.72010950*dy*dy-0.12199648*dx*dy
+            if squared>=169.0 {continue}
+            let ring=1.0-squared/169.0
+            let emitter=std.f64.max(0.0,1.0-squared/18.0)
+            let energy=(0.5+ring*ring*40.0+emitter*emitter*181.0).to_u32()
+            let k=(row*256+col).to_u64()
+            let gain=(power*energy+128)/256
+            if gain>0 {
+                let ink=tile[k]
+                // Screen blend retains geometry and avoids burning out a
+                // bright road, an existing lamp or an overlapping pool.
+                let light=brighten(0xfff3dd,gain)
+                let rf=(((255-(ink>>16))*((light>>16)&255)+127)/255)<<16
+                let gf=(((255-((ink>>8)&255))*((light>>8)&255)+127)/255)<<8
+                let bf=((255-(ink&255))*(light&255)+127)/255
+                tile[k]=ink+(rf|gf|bf)
+            }
+        }
+    }
+}
+
+fn rim_pole_tile(mut out:[u32],data:[u8],col:i32,row:i32,level:i32) {
+    if level>=45056 || data.len()!=RIM_POLES || col<38 || col>83 || row<27 || row>48 {return}
+    let power=std.num.clamp((45056-level)/128,0,256).to_u32()
+    let x=VALLEY_TILE_LEFT+col*256
+    let y=VALLEY_TILE_TOP+row*256
+    for b in std.num.max(28,row-1)..std.num.min(48,row+2) {
+        for a in std.num.max(39,col-1)..std.num.min(83,col+2) {
+            let index=((b-28)*44+(a-39)).to_u64()
+            let begin=rim_pole_index(data,index)
+            let end=rim_pole_index(data,index+1)
+            for i in begin..end {
+                let p=std.bytes.load_u32_le(data,1828+4*i)
+                let u=(a-col)*16384+(p&16383).to_i32()
+                let v=(b-row)*16384+((p>>14)&16383).to_i32()
+                rim_pool(mut out,x,y,u,v,power)
+            }
+        }
+    }
+}
