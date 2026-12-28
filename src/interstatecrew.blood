@@ -1,0 +1,191 @@
+namespace projector
+
+// A detector crew in the lane already released by the ticket solver.
+// Distances are sixteenths of a traffic sample, positive northbound.
+// Only the archived shift's purpose and lane restriction are reported.
+// The truck, work parties and sequence are staging. See docs/I15WORK.md.
+@derive(Copy,Eq)
+struct DetectorCrew {
+    power:i32=0,work:i32=0,bar:i32=0,runner:i32=0,saw:i32=0
+}
+
+fn detector_crew(w:RoadWindow,now:i64,motion:i64,central:bool)->DetectorCrew {
+    if (w.origin!=1 && w.origin!=2) || now<=w.begin || now>=w.end {return DetectorCrew{}}
+    let edge=std.num.min(now-w.begin,w.end-now).to_i32()
+    let power=lamp_fade(edge,8500)
+    // The first and last minute are parked. Halfway through the job
+    // the teams stop for supplies, one site at a time. Freeze equipment
+    // when unattended, keeping the low amber safety lamps on.
+    let stop=(w.end-w.begin)/2+(if central {180000i64} else {-180000})
+    let rest=std.i64.abs(now-w.begin-stop).to_i32()-60000
+    let work=lamp_fade(std.num.min(edge-60000,rest),12000)
+    let phase=motion-w.begin+(if central {0i64} else {8500})
+    let wave=lamp_fade(std.i32.abs(((phase%3200+3200)%3200).to_i32()-1600),1600)
+    let saw=std.i32.abs(((phase%24000+24000)%24000).to_i32()-12000)
+    DetectorCrew{power:power,work:work,bar:76+work*(38+wave)/256,
+        runner: -74+std.f64.round(10.0*workzone_walk(phase)).to_i32(),
+        saw:152+work*lamp_fade(saw-1500,9000)/2048}
+}
+
+// Smooth coverage for a small item under a moving camera. Keep the
+// hard lateral limit even for work lights along the closed lane.
+@inline
+priv fn detector_dot(c:u32,hue:u32,a:i32,b:i32,r:i32,power:i32)->u32 {
+    let q=a*a+b*b
+    let rr=r*r
+    if q>=rr || power<=0 {return c}
+    twilight(hue,c,std.num.min(power,2*power*(rr-q)/rr).to_u32())
+}
+
+priv fn detector_paint(old:u32,s:DetectorCrew,a:i32,b:i32)->u32 {
+    let side=std.i32.abs(b)
+    let c=old
+    // A white cab, dark windshield, service bed, copper spool and
+    // striped crash cushion. Nose and tail face opposite ends of the
+    // diagonal. The amber bar sweeps across the cab during work.
+    if a> -254 && a< -79 {
+        if a>= -236 && a<= -112 {
+            let panel=if a< -204 {
+                if (a+240+side)%19<11 {0xffcd18u32} else {0x7b2215}
+            } else if a< -151 {
+                if side>=6 {0xff8316u32} else {0x211e31}
+            } else if a< -130 {0xfffbeau32}
+            else if a< -123 {0x35546cu32} else {0xffeaca}
+            let alpha=std.num.clamp((20-side)*20,0,256)
+            c=twilight(panel,c,(alpha*(148+s.work*108/256)/256).to_u32())
+            c=detector_dot(c,0xe99b28,a+177,b,15,159)
+        }
+        let beam=b-std.num.clamp((s.bar-240)/9,-12,12)
+        c=plus_light(c,0xff9213,s.bar*std.num.max(0,640-(a+153)*(a+153)-beam*beam)/640)
+        c=detector_dot(c,0xff4d14,a+237,b,17,187)
+    }
+    // Pool of cool light on the cut, warm flood just beyond the cab.
+    // Skip full-light colour math outside the two small footprints.
+    if s.work!=0 {
+        if a>122 && a<242 {
+            c=plus_light(c,0x7bdcff,s.work*std.num.max(0,3600-(a-182)*(a-182)-5*b*b)/3950)
+        } else if a> -141 && a< -61 {
+            c=plus_light(c,0xffdec2,s.work*std.num.max(0,1600-(a+101)*(a+101)-4*b*b)/2020)
+        }
+    }
+    // Low walk-behind cutter. A high-visibility operator stays at its
+    // handle while the second worker carries the cable from the truck.
+    if std.i32.abs(a-s.saw)<20 {
+        c=detector_dot(c,0x362438,a-s.saw,b,20,231)
+        c=detector_dot(c,0xff8717,a-s.saw,b,13,110+s.work/2)
+    }
+    // The runner reaches +66 at most, the operator starts at +124.
+    // Only one vest and one of the four drums can reach a given sample.
+    let worker=if a<100 {s.runner} else {s.saw-28}
+    if s.work>0 && std.i32.abs(a-worker)<16 {
+        c=detector_dot(c,0xbaff09,a-worker,b,15,s.work)
+        c=detector_dot(c,0xfff4bc,a-worker-7,b-5,9,s.work)
+    }
+    let drum=if a< -180 {-329i32} else if a<0 {-35} else if a<160 {49} else {268}
+    c=detector_dot(c,0xff841b,a-drum,b-15,14,225)
+    c
+}
+
+// The truck and crew are only a few display samples wide. Give the
+// printable fitter the same reflective detail budget as the curb crews.
+// Evaluate both motion clocks on the same clean pixel before blending.
+fn detector_site(mut pix:[u32],mut keys:[u64],mut tiles:u64,pan:Pan,p:RoadPoint,line:[u32],
+        central:bool,s:DetectorCrew,old:DetectorCrew,weight:u32) {
+    if pix.len()!=2560*1664 || keys.len()<512*238 || p.dy>= -0.4 {return}
+    let cx=p.x*2.0+0.5
+    let cy=p.y*2.0+0.5
+    let y0=std.f64.floor(cy).to_i32()
+    let limit=if !central && line.len()==0 {16i32} else {20}
+    let top=std.num.max(pan.y,y0-45)
+    let bottom=std.num.min(pan.y+1664,y0+46)
+    let clear=line.len()!=0 && i15_clear(line,Pan{},top/2,bottom/2+1)
+    for y in top..bottom {
+        let marked= -1i32
+        let v=y.to_f64()-cy
+        let x0=std.f64.floor(cx+v*p.dx/p.dy).to_i32()
+        for x in std.num.max(pan.x,x0-7)..std.num.min(pan.x+2560,x0+8) {
+            let u=x.to_f64()-cx
+            let b=std.f64.round(8.0*(v*p.dx-u*p.dy)).to_i32()
+            if std.i32.abs(b)>limit {continue}
+            let a=std.f64.round(8.0*(u*p.dx+v*p.dy)).to_i32()
+            if a< -348 || a>287 {continue}
+            let at=((y-pan.y)*2560+x-pan.x).to_u64()
+            let ground=pix[at]
+            let c=if s.power>0 {twilight(detector_paint(ground,s,a,b),ground,s.power.to_u32())} else {ground}
+            if weight!=0 {
+                let prior=if old.power>0 {twilight(detector_paint(ground,old,a,b),ground,old.power.to_u32())} else {ground}
+                c=twilight(prior,c,weight)
+            }
+            if ((c^ground)&0xffffff)==0 {continue}
+            // The mask is in world samples even at odd display pans.
+            let power=256i32
+            if central {
+                if road_cover(x/2,y/2) || freeway_gantry(x/2,y/2) {continue}
+                power=freeway_cover_power(x/2,y/2)
+            } else if line.len()!=0 {
+                if clear {
+                    if !i15_exposed(line,(y/2-832).to_u64(),x/2) {continue}
+                } else {power=i15_cover_power(line,Pan{},x/2,y/2)}
+            } else if y<1664 {continue}
+            if power<=0 {continue}
+            pix[at]=twilight(c,ground,power.to_u32())
+            let col=(x-pan.x)/5
+            if col==marked {continue}
+            marked=col
+            let row=(y-pan.y+1)/7
+            mark_foreground(mut keys,col,row)
+            tiles=tiles|(1u64<<(8*(row/34)+col/64).to_u64())
+        }
+    }
+}
+
+// The median widens in the middle of this segment. Use the secant
+// between the two ends of the work party, splitting the residual at
+// the bend. All equipment stays within the same closed lane.
+fn detector_plate(road:[i32])->RoadPoint {
+    let offset=freeway_offset(5)
+    let a=lane_point(road,90,0.14,-1.0,offset,1.4)
+    let b=lane_point(road,90,0.78,-1.0,offset,1.4)
+    let p=lane_point(road,90,0.46,-1.0,offset,1.4)
+    let dx=a.x-b.x
+    let dy=a.y-b.y
+    let length=std.f64.sqrt(dx*dx+dy*dy)
+    RoadPoint{x:(2.0*p.x+a.x+b.x)*0.25,y:(2.0*p.y+a.y+b.y)*0.25,dx:dx/length,dy:dy/length}
+}
+
+fn detector_home(mut pix:[u32],mut keys:[u64],mut tiles:u64,pan:Pan,phase:i64,join:MotionJoin) {
+    if !south_overlap(pan,724,700,785,755) {return}
+    let crew=detector_crew(overnight_work(phase),phase,phase,true)
+    let old=if join.weight==0 {DetectorCrew{}} else {
+        detector_crew(overnight_work(join.outgoing),join.outgoing,join.outgoing,true)
+    }
+    if crew.power==0 && old.power==0 {return}
+    let road=freeway_path()
+    // Between the last two gantries and the southern deck.
+    let p=detector_plate(road)
+    detector_site(mut pix,mut keys,mut tiles,pan,p,[],true,crew,old,join.weight)
+}
+
+// Follow the existing lane clocks exactly. The continuous tickets (and
+// City 1) use phase, while the older extension gates its lane by now.
+fn detector_south(mut pix:[u32],mut keys:[u64],mut tiles:u64,pan:Pan,clock:DistrictClock,
+        join:MotionJoin,route:[u32]) {
+    if !pan.extended || !south_overlap(pan,912,842,1026,924) {return}
+    let rows=i15_route_rows(route)
+    let now=if rows>0 {clock.phase} else {clock.now}
+    let crew=detector_crew(overnight_work(now),now,clock.phase,false)
+    let previous=if rows>0 {join.outgoing} else {clock.now}
+    let old=if join.weight==0 {DetectorCrew{}} else {
+        detector_crew(overnight_work(previous),previous,join.outgoing,false)
+    }
+    if crew.power==0 && old.power==0 {return}
+    let line=route[rows..2*rows]
+    if rows>0 {
+        detector_site(mut pix,mut keys,mut tiles,pan,i15_pose(line,5,88.0),line,false,crew,old,join.weight)
+    } else {
+        // Between the surveyed mouths and the seam on older maps.
+        let road=south_route(SOUTH_I15_NB)
+        let p=south_point(road,3900.0,south_offset(road,0))
+        detector_site(mut pix,mut keys,mut tiles,pan,p,line,false,crew,old,join.weight)
+    }
+}

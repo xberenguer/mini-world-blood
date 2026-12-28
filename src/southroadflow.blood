@@ -20,7 +20,7 @@ fn south_clock(phase:i64,pressure:(i32,i32))->SouthClock {
 struct SouthDemand {
     before:i32,current:i32,after:i32,elapsed:i32
     event:ArenaGame=ArenaGame{},route:i32=0,stadium:StadiumWindow=StadiumWindow{}
-    shift:StripShift=StripShift{}
+    shift:StripShift=StripShift{},site:i32=0
 }
 
 // Keep the fixture until the last possible pre-end ticket leaves the
@@ -262,12 +262,11 @@ fn south_split(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:Sou
             storage[i]=std.num.clamp((block-56)*10/107,1,24)
         }
     }
-    // Two through groups remain open. The replay reserves two extra
-    // cycles beyond one per gate. Both work delays sum to under 25 s.
-    let working=demand.shift.finish>0 && (road.id==SOUTH_STRIP_SB || road.id==SOUTH_STRIP_NB)
-    let first_exit=if road.id==SOUTH_STRIP_SB {2u64} else {6}
-    let start_pad=if working {south_duration(60,speed)} else {0}
-    let end_pad=if working {south_duration(18,speed)} else {0}
+    // Geometry is constant across tickets. The dated work sites
+    // contribute at most 40 seconds of extra travel within two blocks.
+    let plan=if demand.shift.finish>0 {south_works(road.id,demand.site,speed,line[..])} else {RoadWorks{}}
+    let working=plan.exit>0
+    let merge=demand.site==TROP_RAIL && road.id==SOUTH_TROP_EAST_EB
     let ordinal=0i32
     let stream=q.stream
     let slot=road.slot.to_i64()
@@ -280,7 +279,8 @@ fn south_split(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:Sou
     for ticket in first..=last {
         let random=auto_seed(ticket,stream)
         let age=(clock-ticket*slot).to_i32()-random%(road.slot/3)
-        if !road_admitted(age,horizon,random,demand,record,mut life) {continue}
+        let draw=if merge {tropicana_inlet(demand,lane,age,ticket,random,stream,road.slot)} else {random}
+        if !road_admitted(age,horizon,draw,demand,record,mut life) {continue}
         let ride=SouthRide{ticket:ticket,travel:age}
         let travel=age
         // Signed dispatch relative to this frame, adjusted at each gate.
@@ -300,10 +300,15 @@ fn south_split(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:Sou
         let leaving=split && ticket==take
         let stops=if leaving {1u64} else {road.stops}
         for i in 0u64..stops {
-            if working && (i==first_exit || i==first_exit+1) {
-                let d=workzone_delay(demand.shift,line[i-1]+start_pad,line[i]-end_pad,departure)
-                if i==first_exit {first_block=d} else {second_block=d}
-                departure+=d.lost
+            if working && i==plan.exit {
+                // The surviving OYO lane passes workers on the median
+                // at an estimated 40% of the normal group speed.
+                first_block=if merge {workzone_pace(demand.shift,plan.start,plan.end,departure,3,5)}
+                    else {workzone_delay(demand.shift,plan.start,plan.end,departure)}
+                departure+=first_block.lost
+            } else if plan.last>0 && i==plan.exit+1 {
+                second_block=workzone_delay(demand.shift,plan.next,plan.last,departure)
+                departure+=second_block.lost
             }
             let arrival=line[i]+departure
             // At most 24 slots enter per arterial cycle. Larger blocks
@@ -328,6 +333,10 @@ fn south_split(mut cars:[SouthCar],road:SouthRoad,lane:i32,motion:i64,demand:Sou
             travel=workzone_travel(second_block,travel,mut brake)
         }
         if record && life>0 {append_ride(mut rides,mut used,mut life,ride)}
+        if merge {
+            // A transferred ticket keeps its old paint seed.
+            q.stream=if draw<random && random/100>=south_chance(demand,age) {stream-1} else {stream}
+        }
         if !south_follow(mut cars,mut q,ticket,travel,brake) {life=0;break}
     }
     q.count

@@ -4,7 +4,7 @@
 
 Choose a full view to enlarge it, or a close-up to open the animation. The full view and the close-up share a camera. **Play** opens the city at the start of the scene at normal speed. Times are local to Las Vegas. The speed shown below applies to the small preview only.
 
-[Across the west valley](#across-the-west-valley) · [Follow the sun](#follow-the-sun) · [Evening on the Strip](#evening-on-the-strip) · [Downtown and winter evenings](#downtown-and-winter-evenings) · [Around Harry Reid](#around-harry-reid) · [Between the hotels and the stadium](#between-the-hotels-and-the-stadium) · [South Point and the highway](#south-point-and-the-highway)
+[Tropicana and the southeast](#tropicana-and-the-southeast) · [Across the west valley](#across-the-west-valley) · [Follow the sun](#follow-the-sun) · [Evening on the Strip](#evening-on-the-strip) · [Downtown and winter evenings](#downtown-and-winter-evenings) · [Around Harry Reid](#around-harry-reid) · [Between the hotels and the stadium](#between-the-hotels-and-the-stadium) · [South Point and the highway](#south-point-and-the-highway)
 
 The city simulates these movements. The [event guide](EVENTS.md) distinguishes published dates, schedules and modeled timing. Enabling reduced motion shows stills in place of the loops. Private display footage and live observations stay out of the gallery.
 
@@ -53,6 +53,14 @@ Look at the ground between the tree crowns. Lower sunlight carries their shadows
 | <a href="https://xberenguer.github.io/mini-world-blood/gallery/sun-grove-view.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sun-grove-view.webp?v=c892542" alt="Full view around Ethel Pearson Park" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/sun-grove.gif?v=c892542"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/sun-grove.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sun-grove.gif?v=c892542" alt="Look at the ground between the tree crowns. Lower sunlight carries their shadows farther across the park." width="100%"></picture></a> |
 
 ## Evening on the Strip
+
+### BEPIS on the Sphere
+
+[**The illustrated parody**](SPHERE.md#bepis) · Follow the letters as they freeze and watch the pull tab lift. [Play](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,0,0) · Dec 27, 2026 · 10:00:00 PM
+
+| Full view · upper right of the Strip | Close-up · real time |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/bepis-view.webp?v=2dfafb3"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bepis-view.webp?v=2dfafb3" alt="Full view of BEPIS on the Sphere" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/bepis.gif?v=2dfafb3"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/bepis.webp?v=2dfafb3"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bepis.gif?v=2dfafb3" alt="Follow the letters as they freeze and watch the pull tab lift." width="100%"></picture></a> |
 
 ### Bellagio fountains
 
@@ -154,6 +162,14 @@ Watch the last holiday lighting change among the paths. [Play](https://xberengue
 
 ## Around Harry Reid
 
+### Runway identifiers
+
+[**The four thresholds**](AIRPORT.md#approach-lighting) · Two white lights flash together at each threshold. Start at the upper left, then look below. [Play](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,3000,1000) · Dec 27, 2026 · 10:00:00 PM
+
+| Full view · runways at night | Close-up · real time |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/identifiers-view.webp?v=2dfafb3"><img src="https://xberenguer.github.io/mini-world-blood/gallery/identifiers-view.webp?v=2dfafb3" alt="Full view of Runway identifiers" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/identifiers.gif?v=2dfafb3"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/identifiers.webp?v=2dfafb3"><img src="https://xberenguer.github.io/mini-world-blood/gallery/identifiers.gif?v=2dfafb3" alt="Two white lights flash together at each threshold. Start at the upper left, then look below." width="100%"></picture></a> |
+
 ### Final approach
 
 Follow a simulated arrival onto the runway. [Play](https://xberenguer.github.io/mini-world-blood/#view=1798402811600,2682,1533) · Dec 27, 2026 · 12:20:11 PM
@@ -193,6 +209,72 @@ Find the small red coach at the Level Zero curb. [Play](https://xberenguer.githu
 | Full view · center | Close-up · 3.6× |
 |:---:|:---:|
 | <a href="https://xberenguer.github.io/mini-world-blood/gallery/red-curb-view.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/red-curb-view.webp?v=c892542" alt="Full view around Terminal 1" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/red-curb.gif?v=c892542"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/red-curb.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/red-curb.gif?v=c892542" alt="Find the small red coach at the Level Zero curb." width="100%"></picture></a> |
+
+## Tropicana and the southeast
+
+### The Orleans
+
+[**Marquee at Rogers Street**](ORLEANS.md) · Watch the small panel by the entrance change color, then follow the amber canopy up to the hotel. [Play](https://xberenguer.github.io/mini-world-blood/#view=1798427040000,-150,1408) · Dec 27, 2026 · 7:04:00 PM
+
+| Full view · hotel and forecourt | Close-up · 5× speed |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/orleans-view.webp?v=05fdd75"><img src="https://xberenguer.github.io/mini-world-blood/gallery/orleans-view.webp?v=05fdd75" alt="Full view of The Orleans" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/orleans.gif?v=05fdd75"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/orleans.webp?v=05fdd75"><img src="https://xberenguer.github.io/mini-world-blood/gallery/orleans.gif?v=05fdd75" alt="Watch the small panel by the entrance change color, then follow the amber canopy up to the hotel." width="100%"></picture></a> |
+
+### Decatur after dark
+
+[**Drive-through after closing time**](DECATUR.md) · The lobby is dark. As one set of brake lights rounds the corner, a second car reaches the service window. [Play](https://xberenguer.github.io/mini-world-blood/#view=1798441976000,-150,1408) · Dec 27, 2026 · 11:12:56 PM
+
+| Full view · west of the casino | Close-up · 10× speed |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/decatur-view.webp?v=05fdd75"><img src="https://xberenguer.github.io/mini-world-blood/gallery/decatur-view.webp?v=05fdd75" alt="Full view of Decatur after dark" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/decatur.gif?v=05fdd75"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/decatur.webp?v=05fdd75"><img src="https://xberenguer.github.io/mini-world-blood/gallery/decatur.gif?v=05fdd75" alt="The lobby is dark. As one set of brake lights rounds the corner, a second car reaches the service window." width="100%"></picture></a> |
+
+### McMullan’s Irish Pub
+
+[**Hockey shuttle**](PUBSHUTTLE.md) · Watch the last coats vanish into the doorway. The shuttle eases out of the bay before the next run. [Play](https://xberenguer.github.io/mini-world-blood/#view=1797470998000,-150,1408) · Dec 16, 2026 · 5:29:58 PM
+
+| Full view · west of The Orleans | Close-up · 5× speed |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/mcmullans-view.webp?v=05fdd75"><img src="https://xberenguer.github.io/mini-world-blood/gallery/mcmullans-view.webp?v=05fdd75" alt="Full view of McMullan’s Irish Pub" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/mcmullans.gif?v=05fdd75"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/mcmullans.webp?v=05fdd75"><img src="https://xberenguer.github.io/mini-world-blood/gallery/mcmullans.gif?v=05fdd75" alt="Watch the last coats vanish into the doorway. The shuttle eases out of the bay before the next run." width="100%"></picture></a> |
+
+### Frank Sinatra Drive
+
+[**Power work by the overpass**](TROPICANA.md) · Look for the pair beside the parked truck. The crew works in daylight, then leaves the equipment by the road overnight. [Play](https://xberenguer.github.io/mini-world-blood/#view=1798470900000,780,1038) · Dec 28, 2026 · 7:15:00 AM
+
+| Full view · approach to Tropicana | Close-up · 4× speed |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/sinatra-view.webp?v=05fdd75"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sinatra-view.webp?v=05fdd75" alt="Full view of Frank Sinatra Drive" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/sinatra.gif?v=05fdd75"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/sinatra.webp?v=05fdd75"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sinatra.gif?v=05fdd75" alt="Look for the pair beside the parked truck. The crew works in daylight, then leaves the equipment by the road overnight." width="100%"></picture></a> |
+
+### Ballpark construction
+
+[**Crane rigging**](BALLPARK.md) · Follow the cables from the short rear brace to the long arm as three cranes swing across the stadium. [Play](https://xberenguer.github.io/mini-world-blood/#view=1798486500000,1412,748) · Dec 28, 2026 · 11:35:00 AM
+
+| Full view · stadium bowl | Close-up · 60× speed |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/ropes-view.webp?v=05fdd75"><img src="https://xberenguer.github.io/mini-world-blood/gallery/ropes-view.webp?v=05fdd75" alt="Full view of Ballpark construction" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/ropes.gif?v=05fdd75"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/ropes.webp?v=05fdd75"><img src="https://xberenguer.github.io/mini-world-blood/gallery/ropes.gif?v=05fdd75" alt="Follow the cables from the short rear brace to the long arm as three cranes swing across the stadium." width="100%"></picture></a> |
+
+### Median at OYO
+
+[**Rail removal in March 2024**](TROPICANA.md) · Two lifting arms rise under white task lights while cars pass the work zone on the remaining lane. [Play](https://xberenguer.github.io/mini-world-blood/#view=1711441200000,1412,748) · Mar 26, 2024 · 1:20:00 AM
+
+| Full view · east of the ballpark | Close-up · 4× speed |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/rail-lift-view.webp?v=05fdd75"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rail-lift-view.webp?v=05fdd75" alt="Full view of Median at OYO" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/rail-lift.gif?v=05fdd75"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rail-lift.webp?v=05fdd75"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rail-lift.gif?v=05fdd75" alt="Two lifting arms rise under white task lights while cars pass the work zone on the remaining lane." width="100%"></picture></a> |
+
+### Koval Lane
+
+[**Flamingo detour**](RTC202BRIDGE.md) · Look for two Route 202 coaches facing each other at the light. They pull away together in opposite directions. [Play](https://xberenguer.github.io/mini-world-blood/#view=1797291930500,1620,470) · Dec 14, 2026 · 3:45:30.5 PM
+
+| Full view · east of OYO | Close-up · 4× speed |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/bridge202-view.webp?v=05fdd75"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bridge202-view.webp?v=05fdd75" alt="Full view of Koval Lane" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/bridge202.gif?v=05fdd75"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/bridge202.webp?v=05fdd75"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bridge202.gif?v=05fdd75" alt="Look for two Route 202 coaches facing each other at the light. They pull away together in opposite directions." width="100%"></picture></a> |
+
+### Sunset Park
+
+[**First drive at Spring Fling**](DISCGOLF.md) · Follow the pink disc from upper right to lower left. It skips on the grass short of the basket. [Play](https://xberenguer.github.io/mini-world-blood/#view=1774713603900,6072,365) · Mar 28, 2026 · 9:00:03.9 AM
+
+| Full view · beside the courts | Close-up · real time |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/long-drive-view.webp?v=05fdd75"><img src="https://xberenguer.github.io/mini-world-blood/gallery/long-drive-view.webp?v=05fdd75" alt="Full view of Sunset Park" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/long-drive.gif?v=05fdd75"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/long-drive.webp?v=05fdd75"><img src="https://xberenguer.github.io/mini-world-blood/gallery/long-drive.gif?v=05fdd75" alt="Follow the pink disc from upper right to lower left. It skips on the grass short of the basket." width="100%"></picture></a> |
 
 ## Between the hotels and the stadium
 
@@ -262,6 +344,22 @@ Watch the help vehicle approach the stopped car. [Play](https://xberenguer.githu
 |:---:|:---:|
 | <a href="https://xberenguer.github.io/mini-world-blood/gallery/assistance-view.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/assistance-view.webp?v=c892542" alt="Full view around I-15 roadside assistance" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/assistance.gif?v=c892542"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/assistance.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/assistance.gif?v=c892542" alt="Watch the help vehicle approach the stopped car." width="100%"></picture></a> |
 
+### Northbound I-15
+
+[**The detector team**](I15WORK.md) · The worker in a lime vest brings cable over from the truck. A second worker guides the cutter during this simulated shift. [Play](https://xberenguer.github.io/mini-world-blood/#view=1798444170000,620,894) · Dec 27, 2026 · 11:49:30 PM
+
+| Full view · north of the overpass | Close-up · 2× speed |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/worktruck-view.webp?v=05fdd75"><img src="https://xberenguer.github.io/mini-world-blood/gallery/worktruck-view.webp?v=05fdd75" alt="Full view of Northbound I-15" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/worktruck.gif?v=05fdd75"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/worktruck.webp?v=05fdd75"><img src="https://xberenguer.github.io/mini-world-blood/gallery/worktruck.gif?v=05fdd75" alt="The worker in a lime vest brings cable over from the truck. A second worker guides the cutter during this simulated shift." width="100%"></picture></a> |
+
+### Reno to Four Seasons
+
+[**The curb crew**](WORKZONES.md) · The road crew loads turf under white task lights. Look for a moving saw just below them. [Play](https://xberenguer.github.io/mini-world-blood/#view=1798461000000,1540,1120) · Dec 28, 2026 · 4:30:00 AM
+
+| Full view · South Strip | Close-up · 5× speed |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/cutter-view.webp?v=05fdd75"><img src="https://xberenguer.github.io/mini-world-blood/gallery/cutter-view.webp?v=05fdd75" alt="Full view of Reno to Four Seasons" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/cutter.gif?v=05fdd75"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/cutter.webp?v=05fdd75"><img src="https://xberenguer.github.io/mini-world-blood/gallery/cutter.gif?v=05fdd75" alt="The road crew loads turf under white task lights. Look for a moving saw just below them." width="100%"></picture></a> |
+
 ### Overnight road work
 
 Find the cones and the crew by Mandalay Bay. [Play](https://xberenguer.github.io/mini-world-blood/#view=1798444897320,1600,1120) · Dec 28, 2026 · 12:01:37 AM
@@ -279,6 +377,14 @@ Find the cones and the crew by Mandalay Bay. [Play](https://xberenguer.github.io
 | Full view · middle | Close-up · two minutes per second |
 |:---:|:---:|
 | <a href="https://xberenguer.github.io/mini-world-blood/gallery/aviators-view.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/aviators-view.webp?v=017087a" alt="Full view of Las Vegas Ballpark" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/aviators.gif?v=017087a"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/aviators.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/aviators.gif?v=017087a" alt="Watch the last arrivals at the west gate. The batter and fielders appear fifteen minutes into the sequence." width="100%"></picture></a> |
+
+### West Oakey Boulevard
+
+[**Forest Express**](OAKEY.md) · The headlamp pulls two carriages through the grove. A second band of lights runs down the slide. [Play](https://xberenguer.github.io/mini-world-blood/#view=1798427048000,-4860,540) · Dec 27, 2026 · 7:04:08 PM
+
+| Full view · Opportunity Village | Close-up · 5× speed |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/oakey-view.webp?v=05fdd75"><img src="https://xberenguer.github.io/mini-world-blood/gallery/oakey-view.webp?v=05fdd75" alt="Full view of West Oakey Boulevard" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/oakey.gif?v=05fdd75"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/oakey.webp?v=05fdd75"><img src="https://xberenguer.github.io/mini-world-blood/gallery/oakey.gif?v=05fdd75" alt="The headlamp pulls two carriages through the grove. A second band of lights runs down the slide." width="100%"></picture></a> |
 
 ### Park Centre Drive
 

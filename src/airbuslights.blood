@@ -1,0 +1,68 @@
+namespace projector
+
+// Conventional A319/A320/A321 fit. The gear station is 5.07 m from
+// the nose. Wing lamps and the upper beacon are rounded estimates from
+// Airbus 2-10-0, in the local axes used by plane_ink. See AIRBUSLIGHTS.md.
+@derive(Copy)
+struct AirbusLamps {gear:f64=0.0,wing:f64=0.0,top:f64=0.0}
+
+fn airbus_lamps(m:Airframe,style:PlanePaint)->AirbusLamps {
+    // Only a scheduled turn or a known type can select a mount. The
+    // modeled dimensions have quality zero even when paint is present.
+    if m.form!=.Swept || m.rotor || m.alternate || m.span!=3580 || m.length<=0 || style==.Stand ||
+            (m.quality!=2 && !(m.quality==0 && style==.Model)) {return AirbusLamps{}}
+    // Nose to tail spans 32 units. The catalog measures centimetres.
+    let gear=16.0-32.0*507.0/m.length.to_f64()
+    match m.length {
+        3384=>AirbusLamps{gear:gear,wing:3.1,top:3.1},
+        3757=>AirbusLamps{gear:gear,wing:2.8,top:2.5},
+        4451=>AirbusLamps{gear:gear,wing:1.8,top:2.0},
+        _=>AirbusLamps{}
+    }
+}
+
+// At half resolution the two nose-gear lamps share one point. Use
+// the takeoff lamp on a lit runway roll or crossing. Keep only the
+// wing pair aloft, as position reports contain no gear indication.
+fn airbus_glow(mut map:[u32],j:RampJet,ax:AirAxes,l:JetLights,m:AirbusLamps,day:i32) {
+    let a=j.p.opacity
+    if j.p.ground && (l.landing>0 || l.taxi>0) {
+        let roll=l.landing>0
+        let power=if roll {(174-day/3)*l.landing.to_i32()} else {(158-day/3)*l.taxi.to_i32()}
+        moving_spot(mut map,j.x+ax.u*m.gear*0.5,j.y+ax.v*m.gear*0.5,
+            3,if roll {0xfffaecu32} else {0xffecd8},power*a/65536)
+    }
+    if l.landing>0 {
+        let x=j.x+ax.u*m.wing*0.5
+        let y=j.y+ax.v*m.wing*0.5
+        let power=(157-day/4)*a*l.landing.to_i32()/65536
+        for side in [-1.25f64,1.25] {
+            moving_spot(mut map,x+ax.right_x*side,y+ax.right_y*side,3,0xf5fbff,power)
+        }
+    }
+    if l.beacon>0 {
+        moving_spot(mut map,j.x+ax.u*m.top*0.5,j.y+ax.v*m.top*0.5-0.75,
+            2,0xff3325,l.beacon.to_i32()*a/316)
+    }
+    if l.strobe>0 {
+        moving_spot(mut map,j.x-7.5*ax.u,j.y-7.5*ax.v,2,0xedf6ff,l.strobe.to_i32()*a/256)
+    }
+}
+
+// The day and night passes use the same mounts and one clock sample.
+// Keep steady wing lamps clear of both the beacon and the white flashes.
+@inline
+fn airbus_ink(l:JetLights,m:AirbusLamps,ground:bool,a:f64,b:f64,v:f64,c:u32)->u32 {
+    if v>12.8 {return flight_ink(l,a,b,v,c)}
+    if v<=0.95 {
+        if a< -14.6 {return twilight(0xedf6ff,0xfffbef,l.strobe.to_u32())}
+        if ground && std.f64.abs(a-m.gear)<0.9 {
+            if l.landing>0 {return twilight(0xfffaec,c,l.landing.to_u32())}
+            if l.taxi>0 {return twilight(0xffecd8,c,l.taxi.to_u32())}
+        }
+        if l.beacon>0 && std.f64.abs(a-m.top)<1.0 {return twilight(0xff3325,c,l.beacon.to_u32())}
+    } else if l.landing>0 && std.f64.abs(v-2.5)<0.85 && std.f64.abs(a-m.wing)<0.95 {
+        return twilight(0xf5fbff,c,l.landing.to_u32())
+    }
+    c
+}

@@ -1,0 +1,139 @@
+namespace projector
+
+priv fn pub_at(ms:i64)->PubTrip {pub_trip(vegas_date(ms),ms)}
+
+test "McMullans maps all 42 home starts across both clock changes and skips other events" {
+    // Official NHL UTC game starts less 90 minutes, independent of
+    // the local minute table. Three pairs also appeared on the pub site.
+    let starts=[1790730000000i64,1790987400000,1791505800000,1791678600000,1792110600000,1792283400000,
+        1792544400000,1793147400000,1793392200000,1794445200000,1794619800000,1794789000000,
+        1794965400000,1795138200000,1795894200000,1796347800000,1796509800000,1797471000000,
+        1797643800000,1797903000000,1798741800000,1798939800000,1799370000000,1799544600000,
+        1800495000000,1800667800000,1801186200000,1801359000000,1802568600000,1802741400000,
+        1803000600000,1803517200000,1803688200000,1804644000000,1804815000000,1804987800000,
+        1805157000000,1805329800000,1806541200000,1806712200000,1807059600000,1807405200000]
+    let total=0u64
+    for i in 0i64..365 {
+        let t=vegas_date(starts[0]+i*86400000)
+        if pub_game(t.year*10000+t.month*100+t.day)>0 {total+=1}
+    }
+    assert total==starts.len()
+    let posted=0i32
+    for first in starts {
+        let direct=first==1797471000000 || first==1797903000000 || first==1798741800000
+        for offset in [0i64,1800000] {
+            let ms=first+offset
+            let d=pub_at(ms)
+            assert d.age==0 && d.power==256 && d.second==(offset>0) && d.posted==direct
+            if d.posted {posted+=1}
+            assert d.people>=5 && d.people<=8
+            assert pub_at(ms-300000).power==0 && pub_at(ms-295000).power==256
+            assert pub_at(ms+21500).power==256 && pub_at(ms+25000).power==0
+            assert pub_at(ms+30000).power==0 && pub_at(ms+900000).power==0
+            assert pub_at(ms)==d
+        }
+    }
+    assert posted==6
+    for date in [20240229i32,20251216,20260928,20261225,20261226,20261229,20270101,
+            20270110,20270411,20270701,20271216,20280229] {assert pub_game(date)==0}
+}
+
+test "McMullans boards before the door closes and rounds the parking aisle at low speed" {
+    let last=pub_distance( -300000)
+    assert last==pub_distance(0)
+    for i in 0i32..8 {
+        let start= -104000+i*11300
+        assert pub_guest(start-1,i)== -1 && pub_guest(start,i)==0
+        assert pub_guest(start+15099,i)==15099 && pub_guest(start+15100,i)== -1
+        assert pub_guest( -6200,i)== -1
+    }
+    for i in 0i32..=250 {
+        let s=pub_distance(i*100)
+        let q=pub_path(s)
+        assert s>=last && s-last<=0.373
+        assert q.x>= -56.0 && q.x<= -7.7 && q.y>= -33.2 && q.y<=0.1
+        let a=pub_path(s-3.0)
+        let b=pub_path(s+3.0)
+        assert a.x-b.x>3.9
+        last=s
+    }
+    assert std.f64.abs(last-69.8)<0.001
+}
+
+test "McMullans paints only visible pavement and marks the same whole cells on rewind" {
+    assert !pub_registered([]) && !pub_visible(south_pan(0,0)) && !pub_pavement([],848,2638)
+    let sun=Vec.filled(SOLAR_BASE,255u8)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let ref=Vec.filled(40*70,0u32)
+    let at=1797471012000i64
+    for i in 0i32..10 {
+        let p=match i {
+            4=>valley_pan(845,1408),5=>valley_pan(849-2560,1408),
+            6=>valley_pan( -150,2650),_=>south_pan( -150+i%2,1408-(i/2)%2)
+        }
+        let ms=match i {7=>at-52000,8=>at+18000,_=>at}
+        let tiles=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        let clock=DistrictClock{now:ms,phase:ms+i.to_i64()*25000}
+        pub_draw(mut pix,mut keys,mut tiles,p,sun,vegas_date(ms),clock,pub_at(ms))
+        let changed=0i32
+        let count=0i32
+        for j in 0u64..ref.len() {
+            let x=830+(j%40).to_i32()-p.x
+            let y=2616+(j/40).to_i32()-p.y
+            if x<0 || y<0 || x>=2560 || y>=1664 {continue}
+            let k=(y*2560+x).to_u64()
+            if i==0 {ref[j]=pix[k]}
+            if pix[k]!=ref[j] {changed+=1}
+            if pix[k]==0 {continue}
+            count+=1
+            assert pub_pavement(sun,x+p.x,y+p.y)
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(512*row+col).to_u64()]==0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            if i<9 {pix[k]=0}
+        }
+        if i==7 || i==8 {assert changed>20} else {assert changed==0}
+        if i==8 {assert count==0} else {assert count>7}
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+    let u=424-NORTH_LEFT
+    let v=1319-NORTH_TOP
+    let k=33+2*((v/2)*SOLAR_W+u/2).to_u64()
+    sun[k]=0
+    for y in 2637i32..2640 {
+        for x in 847i32..850 {assert !pub_pavement(sun,x,y)}
+    }
+}
+
+test "McMullans uses wet daytime lamps without moving the departure" {
+    let ms=1798741812000i64
+    let t=vegas_date(ms)
+    let d=pub_at(ms)
+    assert d.age==12000 && d.posted && t.daylight>0
+    let p=south_pan( -150,1408)
+    let sun=Vec.filled(SOLAR_BASE,255u8)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    let dry=Vec.filled(40*70,0u32)
+    let changes=0i32
+    for rain in [false,true] {
+        let clock=DistrictClock{now:ms,phase:ms,sky:Conditions{rain:rain}}
+        pub_draw(mut pix,mut keys,mut tiles,p,sun,t,clock,d)
+        for j in 0u64..dry.len() {
+            let x=830+(j%40).to_i32()-p.x
+            let y=2616+(j/40).to_i32()-p.y
+            let k=(y*2560+x).to_u64()
+            if !rain {dry[j]=pix[k]}
+            else if pix[k]!=dry[j] {changes+=1}
+            pix[k]=0
+        }
+    }
+    assert changes>0 && changes<=9
+}

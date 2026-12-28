@@ -1,0 +1,127 @@
+namespace projector
+
+priv fn decatur_at(ms:i64)->DecaturService {
+    decatur_service(vegas_date(ms),DistrictClock{now:ms,phase:ms})
+}
+
+test "Decatur keeps the drive-through after the lobby closes, including the service day boundary" {
+    let start=1798380000000i64
+    let end=1798437600000i64
+    assert decatur_at(start-1).lobby==0 && decatur_at(start).lobby==0
+    assert decatur_at(start+9000).lobby==128 && decatur_at(start+18000).lobby==256
+    assert decatur_at(end-18000).lobby==256 && decatur_at(end-9000).lobby==128
+    assert decatur_at(end).lobby==0 && decatur_at(end+1).lobby==0
+    for when in [1798372739000i64,1798372859000,1798441979000] {
+        let d=decatur_at(when)
+        assert d.lobby==0 && d.night==256 && decatur_count(d,when)==2
+    }
+    let early=1798435739000i64
+    let quiet=1798442099000i64
+    assert decatur_at(early).lobby==256 && decatur_count(decatur_at(early),early)==2
+    assert decatur_count(decatur_at(quiet),quiet)==0 && decatur_count(decatur_at(early),early)==2
+    for when in [1793520899000i64,1793524499000,1772963999000,1772964000000,1798790400000] {
+        assert decatur_at(when).lobby==0
+    }
+    assert decatur_at(1709236800000).lobby==256
+}
+
+test "Decatur meal, heat and wet pavement change demand or lighting independently" {
+    let hot=decatur_at(1784412428000)
+    let winter=decatur_at(1768777628000)
+    assert hot.pair>winter.pair && hot.demand>winter.demand
+    assert decatur_at(1798401600000).demand>hot.demand
+    let at=1798441979000i64
+    let rain=decatur_service(vegas_date(at),DistrictClock{now:at,phase:at,sky:Conditions{rain:true}})
+    assert rain.wet==256 && rain.lobby==0 && decatur_count(rain,at)==2
+    assert decatur_count(decatur_at(at),at)==2
+}
+
+test "Decatur follows the lane in order with a safe gap at both stops" {
+    let previous=[0.0f64,0.0]
+    let tight=1000.0f64
+    let service=0i32
+    for i in 0i64..1200 {
+        let phase=i*100
+        let lead=decatur_trip(phase,false)
+        let next=decatur_trip(phase,true)
+        for j in 0u64..2 {
+            let trip=if j==0 {lead} else {next}
+            if trip.power==0 {continue}
+            let distance=trip.metres
+            assert distance>=previous[j] && distance-previous[j]<0.32
+            previous[j]=distance
+            if trip.window>0 {
+                assert trip.brake && std.f64.abs(distance-44.8)<0.001
+                service+=1
+            }
+            let pt=decatur_point(distance)
+            assert pt.x> -21.0 && pt.x<16.0 && pt.y>= -8.0 && pt.y<17.0
+        }
+        if lead.power>0 && next.power>0 {
+            let a=decatur_point(lead.metres)
+            let b=decatur_point(next.metres)
+            let d=(a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y)
+            tight=std.f64.min(d,tight)
+            assert lead.metres>next.metres && d>=95.0 && lead.window*next.window==0
+        }
+    }
+    assert tight<97.0 && service>300 && previous[0]>84.0 && previous[1]>84.0
+    for when in [0i64,117000,119999,120000] {
+        assert decatur_trip(when,false).power==0 && decatur_trip(when,true).power==0
+    }
+}
+
+test "Decatur confines brake lights to clear ground with odd camera and rewind" {
+    assert !decatur_registered([]) && !decatur_visible(south_pan(0,0))
+    let sun=Vec.filled(SOLAR_BASE,255u8)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let ref=Vec.filled(44*38,0u32)
+    let at=1798441979000i64
+    for i in 0i32..11 {
+        let p=match i {
+            7=>valley_pan(682,1408),8=>valley_pan(684-2560,1408),
+            9=>valley_pan( -150,2739),_=>south_pan( -150+i%2,1408-(i/2)%2)
+        }
+        let phase=if i>=4 && i<=6 {at+16500} else {at}
+        let join=if i==4 || i==6 {MotionJoin{outgoing:at,weight:if i==4 {256} else {128}}}
+            else {MotionJoin{}}
+        let tiles=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        let clock=DistrictClock{now:at,phase:phase}
+        decatur_draw(mut pix,mut keys,mut tiles,p,sun,vegas_date(at),clock,join)
+        let changed=0i32
+        let count=0i32
+        for j in 0u64..ref.len() {
+            let x=656+(j%44).to_i32()-p.x
+            let y=2716+(j/44).to_i32()-p.y
+            if x<0 || y<0 || x>=2560 || y>=1664 {continue}
+            let k=(y*2560+x).to_u64()
+            if i==0 {ref[j]=pix[k]}
+            if pix[k]!=ref[j] {changed+=1}
+            if pix[k]==0 {continue}
+            count+=1
+            assert decatur_open(sun,x+p.x,y+p.y)
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(512*row+col).to_u64()]==0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            if i<10 {pix[k]=0}
+        }
+        if i==5 || i==6 {assert changed>20} else {assert changed==0}
+        assert count>7
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+    assert !decatur_open([],681,2741)
+    // A single hidden tap blocks all four adjoining half-steps.
+    let u=340-NORTH_LEFT
+    let v=1370-NORTH_TOP
+    let k=33+2*((v/2)*SOLAR_W+u/2).to_u64()
+    sun[k]=0
+    for y in 2739i32..2742 {
+        for x in 679i32..682 {assert !decatur_open(sun,x,y)}
+    }
+}

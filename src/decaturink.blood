@@ -1,0 +1,88 @@
+namespace projector
+
+priv fn decatur_dot(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,sun:[u8],
+        q:MapPin,color:u32,power:i32,wall:bool) {
+    if power<=0 {return}
+    let x=std.f64.round(q.x).to_i32()
+    let y=std.f64.round(q.y).to_i32()
+    let dx=((q.x-x.to_f64())*32.0).to_i32()
+    let dy=((q.y-y.to_f64())*32.0).to_i32()
+    for j in -2i32..=2 {
+        let v=32*j-dy
+        for i in -2i32..=2 {
+            let u=32*i-dx
+            let d=u*u+v*v
+            if d>=3600 || decatur_open(sun,x+i,y+j)==wall {continue}
+            let strength=power*std.num.min(2500,3600-d)/2500
+            if strength>0 {
+                hotel_dot(mut pix,mut keys,mut tiles,x+i-p.x,y+j-p.y,color,strength.to_u32())
+            }
+        }
+    }
+}
+
+priv fn decatur_car(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,sun:[u8],
+        service:DecaturService,trip:DecaturTrip,second:bool,weight:i32) {
+    let fade=trip.power*weight/256
+    if fade<=0 {return}
+    let m=trip.metres
+    let origin=decatur_origin()
+    let a=decatur_point(m-1.8)
+    let b=decatur_point(m)
+    let c=decatur_point(m+1.8)
+    let body=site_point(origin,b.x,b.y,0.0)
+    let nose=site_point(origin,c.x,c.y,0.0)
+    let tail=site_point(origin,a.x,a.y,0.0)
+    let dx=nose.x-tail.x
+    let dy=nose.y-tail.y
+    let run=std.f64.max(0.5,std.f64.sqrt(dx*dx+dy*dy))
+    let beam=MapPin{x:body.x+3.1*dx/run,y:body.y+3.1*dy/run}
+    let lamp=service.night+(256-service.night)*service.wet/512
+    let ahead=fade*lamp/256
+    decatur_dot(mut pix,mut keys,mut tiles,p,sun,beam,0xffe198,ahead/2,false)
+    let hood=if second {0xff8200u32} else {0x0ce7e5}
+    let roof=if second {0xd03b10u32} else {0x0065ff}
+    decatur_dot(mut pix,mut keys,mut tiles,p,sun,nose,hood,fade,false)
+    decatur_dot(mut pix,mut keys,mut tiles,p,sun,tail,hood,fade,false)
+    decatur_dot(mut pix,mut keys,mut tiles,p,sun,body,roof,fade,false)
+    let rear=MapPin{x:body.x-1.9*dx/run,y:body.y-1.9*dy/run}
+    let brake=if trip.brake {256i32} else {48+lamp/4}
+    decatur_dot(mut pix,mut keys,mut tiles,p,sun,rear,0xff0715,fade*brake/256,false)
+    let head=MapPin{x:body.x+2.0*dx/run,y:body.y+2.0*dy/run}
+    decatur_dot(mut pix,mut keys,mut tiles,p,sun,head,0xfff7c9,ahead,false)
+}
+
+priv fn decatur_round(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,sun:[u8],
+        service:DecaturService,phase:i64,weight:i32) {
+    let cars=decatur_count(service,phase)
+    let pickup=0i32
+    for i in 0i32..cars {
+        let trip=decatur_trip(phase,i!=0)
+        decatur_car(mut pix,mut keys,mut tiles,p,sun,service,trip,i!=0,weight)
+        pickup=std.num.max(pickup,trip.window)
+    }
+    // The service window brightens only during the handoff. Both
+    // openings stay on the building side of the survey boundary.
+    let power=std.num.max(pickup,service.night/2)
+    let color=twilight(0xffed82,0xe36922,pickup.to_u32())
+    for x in 680i32..683 {
+        let door=MapPin{x:x.to_f64(),y:2739.0-(x-680).to_f64()*0.66}
+        decatur_dot(mut pix,mut keys,mut tiles,p,sun,door,color,power*weight/256,true)
+    }
+}
+
+fn decatur_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,sun:[u8],
+        t:VegasTime,clock:DistrictClock,join:MotionJoin) {
+    if !decatur_visible(p) || !decatur_open(sun,691,2734) || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let service=decatur_service(t,clock)
+    let lobby=service.lobby*service.night/256
+    if lobby>0 {
+        for i in 0i32..4 {
+            let door=MapPin{x:672.0+i.to_f64(),y:2736.6+i.to_f64()*0.74}
+            decatur_dot(mut pix,mut keys,mut tiles,p,sun,door,0xffc685,lobby,true)
+        }
+    }
+    let old=if join.outgoing==clock.phase || join.weight>256 {0i32} else {join.weight.to_i32()}
+    if old>0 {decatur_round(mut pix,mut keys,mut tiles,p,sun,service,join.outgoing,old)}
+    if old<256 {decatur_round(mut pix,mut keys,mut tiles,p,sun,service,clock.phase,256-old)}
+}

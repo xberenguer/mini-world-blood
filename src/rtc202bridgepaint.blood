@@ -1,0 +1,83 @@
+namespace projector
+
+fn rtc202bridge_visible(p:Pan,now:i64)->bool {
+    rtc202bridge_date(now) && p.extended && south_overlap(p,1382,414,1782,708)
+}
+
+// Ten day/night pairs on the existing south sheet. Both the ordinary
+// and district bakes agree after unpacking and clearing fixed shadows.
+@overflow(wrap)
+fn rtc202bridge_registered(map:South)->bool {
+    if map.light.len()!=SOUTH_SIZE || map.dark.len()!=SOUTH_SIZE ||
+            map.current.len()!=CROP_SIZE || map.survey_time!=1798320081 {return false}
+    let pins=[1394i32,696,1435,668,1492,631,1587,565,1720,473,
+        1750,439,1653,508,1595,549,1476,628,1411,671]
+    let h=14695981039346656037u64
+    for i in 0u64..pins.len()/2 {
+        let k=(pins[2*i+1]*MAP_W+pins[2*i]-MAP_LEFT).to_u64()
+        let pair=map.light[k].to_u64()|(map.dark[k].to_u64()<<24)
+        h=(h^pair)*1099511628211
+    }
+    h==0x1c099ce006659e80
+}
+
+const RTC202_BRIDGE_RIGHT:f64=5.8
+
+// Outside the two displayed groups of through cars. Keep all twelve
+// metres clear of the illustrated join even on the first visible frame.
+fn rtc202bridge_bus(road:SouthRoad,pos:TerminalPosition,p:Pan)->TerminalCoach {
+    let power=pos.power
+    if road.id==SOUTH_TROP_EAST_EB {
+        power=std.num.min(power,lamp_fade(((pos.at-580.0)*10.0).to_i32(),200))
+    }
+    if power<=0 {return TerminalCoach{}}
+    let bus=TerminalCoach{doors:pos.doors,brake:pos.brake}
+    for i in 3u64..=15 {
+        let q=south_point(road,pos.at+(i.to_i32()-9).to_f64(),RTC202_BRIDGE_RIGHT)
+        let x=std.f64.round(q.x*512.0+128.0).to_i32()-p.x*256
+        let y=std.f64.round(q.y*512.0+128.0).to_i32()-p.y*256
+        bus.dots[i]=TerminalDot{x:x,y:y,power:power}
+        if x>= -2304 && x<2569*256 && y>= -2304 && y<1673*256 {bus.visible=true}
+    }
+    if bus.visible {terminal_module(mut bus.dots,3,15)}
+    bus
+}
+
+// An occasional illustrative pickup at EB Tropicana after Koval.
+// The published platform is 10.9 m to the right of this directional
+// axis. The last few metres to the front door wait for it to open.
+priv fn rtc202bridge_pickup(mut scene:TerminalScene,p:Pan,road:SouthRoad,run:TerminalRun,phase:i64) {
+    let depart=run.knots[run.size-2].at
+    if phase<=depart-16000 || phase>=depart-1100 || auto_seed(depart/1000,202)%3==0 {return}
+    let age=(phase-depart).to_i32()
+    let step=lamp_fade(age+4900,3600).to_f64()/256.0
+    let power=std.num.min(lamp_fade(age+16000,1700),lamp_fade(-1100-age,500))
+    let q=south_point(road,946.0,10.9-3.8*step)
+    terminal_person(mut scene,p,MapPin{x:q.x,y:q.y},MapPin{},0.0,auto_seed(depart/1000,946),power)
+}
+
+fn rtc202bridge_scene(mut scene:TerminalScene,p:Pan,phase:i64) {
+    for west in [false,true] {
+        let call=rtc202bridge_call(phase,west)
+        if call.at==0 {continue}
+        let road=south_route(if west {SOUTH_TROP_EAST_WB} else {SOUTH_TROP_EAST_EB})
+        let run=rtc202bridge_run(call,road)
+        if !west {rtc202bridge_pickup(mut scene,p,road,run,phase)}
+        let bus=rtc202bridge_bus(road,rtc201_position(run,phase),p)
+        if !bus.visible || scene.size>=scene.fleet.len() {continue}
+        scene.fleet[scene.size]=bus
+        scene.size+=1
+    }
+}
+
+fn rtc202bridge_layer(mut pix:[u32],mut keys:[u64],mut tiles:u64,map:South,p:Pan,
+        phase:i64,t:VegasTime,join:MotionJoin) {
+    let .Some(mask)=map.solar.data else {return}
+    if !solar_grid_matches(mask,map.survey_time) || !rtc202bridge_registered(map) {return}
+    let old=TerminalScene{}
+    let current=TerminalScene{}
+    let weight=if join.outgoing==phase {0u32} else {join.weight}
+    if weight>0 {rtc202bridge_scene(mut old,p,join.outgoing)}
+    if weight<256 {rtc202bridge_scene(mut current,p,phase)}
+    rtc201_ink(mut pix,mut keys,mut tiles,p,mask,old,current,weight,t,map.solar.strength)
+}

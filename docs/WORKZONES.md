@@ -23,7 +23,22 @@ The [southern road survey](SOUTHROADS.md) is derived from © [OpenStreetMap cont
 
 The county notices mention signal, bollard, turf and gutter work. The simulation places five illustrative curbside crews in the exposed portions of the corridor. Southbound bays cover 852–986, 1048–1196 and 1456–1632 m. Northbound bays cover 2890–3104 and 3320–3660 m. The breaks leave the intersections, pedestrian overpasses and foreground buildings clear. A separate local check sampled the winning road IDs on the half-sample grid of the map bake at 104 cone centres, 15 equipment points, 710 worker positions and 4,058 shifted lane positions. All 4,887 samples belonged to Las Vegas Boulevard. The surveyed geometry stays in the shared road code.
 
-At each bay the outside cone line moves inward over 48 m, then returns to the curb over 32 m. Both existing travel groups shift up to 1.6 m toward the median. Their separation remains 5.9 m. At full setup the outside stream stays at least 2.85 m from the cones. Each bay has a pickup, amber beacons, equipment, a stationary worker and another walking a 14 m shuttle. Small reflectors and vests are drawn again after projection to survive text shading. The opening and closing fades each last 90 seconds. These are illustrative distances, timings and vehicle paths.
+At each bay the outside cone line moves inward over 48 m, then returns to the curb over 32 m. Both existing travel groups shift up to 1.6 m toward the median. Their separation remains 5.9 m. At full setup the outside stream stays at least 2.85 m from the cones. Each bay has a pickup, amber beacons and a two-person crew. Small reflectors and vests are drawn again after projection to survive text shading. The opening and closing fades each last 90 seconds. These are illustrative distances, timings and vehicle paths.
+
+### What to watch at the curb
+
+All four weekly plans list the same four jobs. The [crew model](../src/workzonecrew.blood) assigns those jobs to the existing bays. The weekly plans leave the exact locations, tools, personnel and sequence unspecified. These are simulated work cycles. Watch the equipment end of each bay while the helper walks the 14 m supply route to the truck and back.
+
+| Bay in metres | Simulated activity | Equipment reference |
+| --- | --- | --- |
+| SB 852–986 and NB 3320–3660 | A small rig advances, stops and lowers an auger for a bollard hole. It lifts the tool before returning. | [Bobcat post-hole auger](https://www.bobcat.com/na/en/attachments/augers/auger?variant=Auger) |
+| SB 1048–1196 | A technician pays out an amber lead from a fixed drum during signal work. Signals retain their normal operation. | [RTC specifications §623 on signal conduits and conductors](https://assets.rtcsnv.com/wp-content/uploads/sites/4/2019/06/11124125/Combined-Specs-2017-Summary-and-Revisions.pdf#page=24) |
+| SB 1456–1632 | A worker pushes a saw along a short gutter cut, pauses, then rolls back. | [Husqvarna FS 400 LV push saw](https://www.husqvarnaconstruction.com/us/flat-saw/fs400lv/) |
+| NB 2890–3104 | A mini loader picks up cut turf and carries the green load back. | [Bobcat MT100 nominal dimensions](https://www.bobcat.com/na/en/company/news-media/press-releases/bobcat-launches-new-mt100-mini-track-loader) |
+
+The helper's 36-second trip sets the rhythm. Each operator pauses at the ends of a stroke. The reach varies between trips, up to 8 m for the loader. At this map scale even a 2.70 m loader and bucket occupy less than two output pixels along the road. Movement, color and a reflective jacket carry the action across a few ASCII cells.
+
+[FHWA MUTCD §6M.08](https://mutcd.fhwa.dot.gov/pdfs/11th_Edition/mutcd11theditionhl.pdf#page=880) describes nighttime work lighting and glare control. A steady warm white light illuminates the curb side. It fades with the morning sky, independently of the flashing amber pickup beacon. Both lights follow the same shift limits as the crew. Brightness and placement are illustrative.
 
 ## Traffic and replay
 
@@ -38,6 +53,12 @@ Cones and crews leave by the advertised finish. Cars already delayed retain thei
 Use the southern map and pan `(1540,1120)` near Luxor. December 28, 2026 at 04:30 PST (`1798461000000` ms UTC) shows the night shift. At 07:30 (`1798471800000`) the crews are still working. At 09:00 (`1798477200000`) equipment has cleared, with residual queue delays possible. At 11:00 (`1798484400000`) the normal road model has fully resumed. December 27 is a quiet Sunday. After the December 28 crew leaves, the next shift is December 29 at midnight.
 
 Run `blood test --release -k "South road work"` for [work zone tests](../src/workzonetests.blood) covering all 17 starts, 151 scheduled hours, the holiday gaps, two early finishes, no repetition, gate ordering, deck visibility, lane spacing, all other roads and frame-for-frame reconstruction at four half-camera alignments.
+
+At the same camera on December 28, watch from 04:30:00 to 04:30:18 PST (`1798461000000` to `1798461018000`). Look around display position (1499, 905) for the turf load and just below at (1501, 934) for the gutter saw. At 07:30:18 (`1798471818000`) the crew continues without the white task lamps. The [crew checks](../src/workzonecrewtests.blood) cover clearances, pauses and day and night motion after ASCII projection.
+
+An offline comparison with `d0b5a5d` used 92 full public survey views at four camera alignments. All 320 active bay crops changed and all 140 inactive controls matched. RGB fingerprints elsewhere matched throughout. Switching off only the task lamps affected all 240 illuminated samples and left the 220 daylight or inactive samples unchanged. Sampling the operator, helper, tool and lamp positions every 5 cm along their ranges gave 3,390 points on seven Las Vegas Boulevard ways in the road mask. Two alternating 480-frame trials measured about 33 µs for the five bays at night, up from 30 µs. Daytime stayed near 30 µs. This isolates the two work-zone passes on one Mac.
+
+### Original lane model checks
 
 A separate offline check on Apple silicon with Blood 0.0.22 compared this change with `a4f96b5`.
 
