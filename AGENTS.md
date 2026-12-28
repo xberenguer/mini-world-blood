@@ -22,3 +22,51 @@ grid. Keep the simulation and scene rendering in shared Blood code.
   See [the verification instructions](DEVELOPMENT.md#ascii-gallery).
 * Keep artwork, local maps, personal data, observations, media packs,
   credentials, saved state and intermediate captures out of Git.
+
+## Keep adding small things to discover
+
+During ongoing city development, keep one agent dedicated to place-specific
+activity. Take a detail from research through implementation, testing and a
+replay example, then pick the next unclaimed place. Rotate through ordinary
+neighborhoods as well as landmarks. Coordinate locations with the other
+contributors. Keep the camera under the viewer's control.
+
+* Start with a real place and an action a viewer can spot, such as the
+  skaters on the Fontainebleau pool deck. Check that the scene is missing.
+  Use public evidence for the location, date or operating hours. Identify
+  modeled motion, timing and attendance in the documentation.
+* Show what happens before, during and after the moment. Keep rare events
+  rare. A published date must not become an annual event by accident.
+  Simulated choices should replay at the same clock and conditions.
+* Use the shared Blood renderer. Check an active frame, a quiet comparison,
+  a time jump in each direction, camera movement, performance and ASCII.
+  Verify the normal macOS, Linux and browser paths before listing a scene
+  as available there. Keep test-only examples separate.
+* Record the place, local time, camera, visible clue, sources, checks and
+  next site in the guide or progress log. Keep finished work on a project
+  branch and include the test results in each pull request.
+
+## Make the whole city work year round
+
+Seasonal realism and keeping up with the changing city are standing
+project goals. Apply them across the Strip, nearby neighborhoods, the
+desert and future map extensions on macOS, Linux and the web.
+
+* For each location, check what changes with the Las Vegas calendar,
+  sun, local weather, land cover, visitor demand and operating hours.
+  Preserve what stays constant. Treat irrigated grass, native scrub,
+  deciduous trees, evergreens and hard surfaces separately where evidence
+  supports the distinction. Avoid a blanket tint over the city.
+* Prefer measured changes and public, dated sources. Record the coverage,
+  observation date, assumptions, expiration and next check. A past event
+  is still replayable. Never present an old schedule as a live observation.
+* Carry new development, closures and changed uses through the map,
+  movement and appearance when evidence permits. Check both sides of
+  the change and preserve historic views where a dated model exists.
+* Test representative dates throughout the year, midnight and year
+  transitions, leap years, daytime and darkness, unusual weather,
+  adjoining map boundaries, rewind and restart. Compare fresh and
+  cached frames. Watch memory and frame time as coverage expands.
+* Keep updates reproducible and independent of private accounts.
+  Record work still needed in the progress log. Keep the project usable
+  offline when a public service is absent.

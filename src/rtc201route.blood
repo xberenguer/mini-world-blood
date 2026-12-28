@@ -1,0 +1,75 @@
+namespace projector
+
+// All nine stops fit inside the lower valley sheet. Include body,
+// shadow and the walk to the signed stop east of Rainbow.
+fn rtc201_visible(p:Pan)->bool {
+    p.valley && south_overlap(p,-488,1661,8,2008)
+}
+
+// Registration is independent of the Hacienda and Russell traffic
+// samples. Check a small daylight patch at every local stop.
+fn rtc201_registered(bytes:[u8])->bool {
+    if (bytes.len()!=VALLEY_FILE && bytes.len()!=VALLEY_DRIVE_FILE) || !valley_header(bytes) {return false}
+    site_stamp(bytes,[-458i32,1984, -380,1930, -252,1845, -173,1791, -28,1689,
+        -70,1712, -199,1800, -293,1864, -393,1930],2,2)==0x92fb6d03a6f0ebc7u64
+}
+
+// Distance in metres east or west. Northing in local decimetres,
+// origin 36.1142, -115.1728. The curb lane follows the OSM survey
+// and bends toward RTC's scheduled stops. See docs/RTC201.md.
+priv fn rtc201_northing(q:[i32],m:f64)->f64 {
+    let a=0u64
+    let b=q.len()/2-1
+    while b>a+1 {
+        let k=(a+b)/2
+        if q[k*2].to_f64()<=m {a=k} else {b=k}
+    }
+    let i=a*2
+    let f=(m-q[i].to_f64())/(q[i+2]-q[i]).to_f64()
+    (q[i+1].to_f64()+f*(q[i+3]-q[i+1]).to_f64())*0.1
+}
+
+fn rtc201_lane(west:bool,m:f64)->MapPin {
+    if west {
+        let n=rtc201_northing([
+            0i32,-15787, 27,-15797, 45,-15801, 107,-15795, 243,-15808, 280,-15824,
+            286,-15824, 449,-15833, 508,-15834, 579,-15849, 685,-15864, 723,-15859,
+            792,-15868, 806,-15863, 838,-15846, 851,-15845, 867,-15850, 904,-15877,
+            917,-15884, 999,-15898, 1050,-15905, 1064,-15904, 1076,-15900, 1089,-15889,
+            1116,-15861, 1133,-15847, 1186,-15819, 1205,-15813, 1215,-15813, 1225,-15817,
+            1262,-15839, 1278,-15845, 1428,-15862, 1465,-15857, 1497,-15864],m)
+        return MapPin{x: -4731.0-m,y:n}
+    }
+    let n=rtc201_northing([
+            0i32,-16099, 69,-16094, 84,-16089, 120,-16074, 137,-16070, 296,-16052,
+            352,-16061, 366,-16060, 395,-16055, 412,-16057, 427,-16066, 457,-16097,
+            470,-16108, 482,-16114, 494,-16115, 546,-16109, 616,-16097, 658,-16092,
+            671,-16092, 708,-16097, 759,-16091, 820,-16092, 863,-16077, 884,-16072,
+            1041,-16048, 1058,-16050, 1094,-16060, 1109,-16060, 1122,-16057, 1156,-16043,
+            1171,-16040, 1306,-16032, 1551,-16007, 1570,-16004, 1580,-16000, 1590,-15992,
+            1627,-15953, 1643,-15939, 1658,-15932, 1700,-15918, 1740,-15890],m)
+    MapPin{x: -6280.0+m,y:n}
+}
+
+fn rtc201_pin(p:MapPin)->MapPin {site_point(site_origin(36.1142,-115.1728),p.x,p.y,0.0)}
+
+// Fit a 12 m rigid body along the chord between the axles. Round
+// before applying the camera offset so half steps cannot move a door.
+fn rtc201_bus(west:bool,pos:TerminalPosition,p:Pan)->TerminalCoach {
+    let bus=TerminalCoach{doors:pos.doors,brake:pos.brake}
+    if pos.power<=0 {return bus}
+    let a=rtc201_lane(west,pos.at-3.0)
+    let b=rtc201_lane(west,pos.at+3.0)
+    let norm=std.f64.sqrt(36.0+(b.y-a.y)*(b.y-a.y))
+    for j in -6i32..=6 {
+        let d=j.to_f64()/norm
+        let x=0.5*(a.x+b.x)+d*(b.x-a.x)
+        let y=0.5*(a.y+b.y)+d*(b.y-a.y)
+        let q=rtc201_pin(MapPin{x:x,y:y})
+        let u=std.f64.round(q.x*256.0).to_i32()-256*p.x
+        let v=std.f64.round(q.y*256.0).to_i32()-256*p.y
+        if u>= -1024 && u<256*2564 && v>= -1024 && v<256*1668 {bus.visible=true}
+        bus.dots[(j+9).to_u64()]=TerminalDot{x:u,y:v,power:pos.power}
+    }
+    bus
+}

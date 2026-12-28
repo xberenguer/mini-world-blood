@@ -13,6 +13,14 @@
 | Set a time | The clock between the arrows |
 | Return to the present | Now or 0 |
 
+## Replay a moment
+
+[Open Fontainebleau on December 27, 2026 at 7:30 p.m.](https://xberenguer.github.io/mini-world-blood/#view=1798428600000,-368,-1243) The link sets the camera and starts the Las Vegas clock at that instant once the required map is ready. The clock then runs at normal speed. **Preview** shows the local date and year. You can move freely, step across midnight or set a time on the displayed date.
+
+Reload to replay the original moment. **Now** or **0** returns to live time at the same camera and removes the replay fragment. Moving around never rewrites the link. During a download, move the camera or use a clock control to cancel the pending replay. A failed map leaves the previous view usable.
+
+The fragment stores `#view=UTC_MILLISECONDS,PAN_X,PAN_Y`. Use decimal integers and a Las Vegas date in 2020–2099. The camera spans −7110 to 7226 horizontally and −3328 to 4736 vertically. Invalid links leave the normal startup unchanged. The browser sends no fragment to the server and saves no view preferences. Replays use simulated weather and the installed city model, so they cannot establish what happened on a particular date.
+
 ## What runs locally
 
 The renderer, city, camera and clock are written in Blood. A worker runs the compiled WebAssembly. JavaScript delivers browser events, reads files you choose and presents the finished 2560 × 1664 frames. The desktop and browser can show the same frame given the same version, time, map, observations and simulation state.
@@ -73,6 +81,22 @@ Help credits the additional building outlines © [Microsoft](https://github.com/
 Run `python3 -B web/build/test_district.py` without any source files to check the size cap, altered inputs, links, redirects and offline failure paths. To compare all five compressed layers to a verified native bake, follow the [deployment check](NEVADAROOFS.md#deployment).
 
 On Linux ARM64 with Blood 0.0.22 and Binaryen 133, a fresh WebAssembly viewer and the pinned local inputs produced exactly ten public files per edition. All five decompressed layers matched their respective native references. North and south also matched byte for byte after compression across editions. The build refused a bad mode, local inputs without opt-in, missing inputs, the wrong PBF, a PBF alone in district mode and a previously packaged site. This offline packaging check did not publish the viewer or repeat the downloads.
+
+### Checking replay links
+
+In a scratch copy of the source, stage both browser modules with the same file names used by the web build. The focused native checks need no downloaded maps or observations.
+
+```sh
+scratch=$(mktemp -d)
+mkdir "$scratch/src"
+cp src/*.blood "$scratch/src/"
+cp web/bridge.blood.in "$scratch/src/bridge.blood"
+cp web/terrain.blood.in "$scratch/src/terrain.blood"
+sed 's/symbols: \[/symbols: ["vegas_web_*",/' package.blood > "$scratch/package.blood"
+(cd "$scratch" && blood test --release --guard -k 'Web replay' -k 'NWS KLAS browser')
+```
+
+For a browser check, open the Fontainebleau link, change the time and reload. Try the same instant at `-6714,3096` with the west download delayed. Check the first frame there, cancel another attempt with Home, and confirm that **Now** keeps the current camera. Also check a plain link, a date outside the supported years and an out-of-bounds camera.
 
 ### Illustrated edition
 

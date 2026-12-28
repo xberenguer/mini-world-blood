@@ -2,6 +2,15 @@
 
 ## 27 December 2026
 
+### A year in Las Vegas
+
+The [field guide](docs/EVENTS.md) describes 123 details in the illustrated preview at `0af59a1`, including 73 fixed replay examples. It distinguishes dates, simulated chance, routines, optional reports and features limited to diagnostics. Separate entries cover the newer parks, festival and South Durango. The [calendar register](docs/CALENDAR.md) tracks 20 checks for dated changes and source gaps. The project now keeps a contributor on small discoveries and treats seasonal realism as a continuing goal.
+
+The [illustrated release](https://github.com/xberenguer/mini-world-blood/actions/runs/52236876360) matched the desktop on 148 fixed views totaling 630,456,320 pixels. Both used the same map, dates and schedules with observations off. Desktop and phone browser checks passed. The native release passed 1,330 guarded tests on macOS and 1,325 on Linux ARM64 and matched all 20 paired views. The desktop stayed at its held position.
+
+Next check the Springs Preserve train, measure how vegetation varies through the year and confirm the closest calendar deadlines. Keep examples and proposed activities separate.
+
+
 ### Western travel and motion in the browser
 
 The [browser changes](https://github.com/xberenguer/mini-world-blood/pull/85) keep the prior view while the western map arrives. With matching local artwork, five map layers and the same 785 trip patterns, the preview at `040ac07` matched the Mac image in 100 full frames (425,984,000 pixels). These included approaches to both ends of 12L/30R, a stop on [Meadows Lane](docs/WESTBUS.md), a closed-door signal wait, a quiet street, and the return home. The comparison deliberately split all four bytes of the western checksum across separate transfers.

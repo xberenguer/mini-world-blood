@@ -1,0 +1,229 @@
+namespace projector
+
+test "Route 201 reproduces every stop second and service date over 364 days" {
+    // Independent totals and chronological moments of RTC stop_times,
+    // after calendar_dates overrides and the two Pacific clock changes.
+    let trips=[0i64;2]
+    let count=[0i64;2]
+    let sum=[0i64;2]
+    let moment=[0i64;2]
+    let previous=[0i64;2]
+    let minimum=[100000i64;2]
+    let maximum=[0i64;2]
+    let patterns=[0i32;13]
+    for slot in 0i64..365*144 {
+        let start=1787443200000+slot*600000
+        let list=rtc201_calls(start+300000)
+        assert list.size<list.slots.len()
+        for call in list.slots[..list.size] {
+            if call.due<start || call.due>=start+600000 {continue}
+            let k=if call.profile>=6 {1u64} else {0}
+            let seconds=rtc201_times(call.profile)
+            let at=call.due/1000+seconds[0].to_i64()
+            if previous[k]>0 {
+                let gap=at-previous[k]
+                minimum[k]=std.num.min(minimum[k],gap)
+                maximum[k]=std.num.max(maximum[k],gap)
+            }
+            previous[k]=at
+            patterns[call.profile.to_u64()]+=1
+            trips[k]+=1
+            for i in 0u64..5-k {
+                let stamp=call.due/1000+seconds[i].to_i64()
+                count[k]+=1
+                sum[k]+=stamp
+                moment[k]+=count[k]*(stamp-1787443200)
+            }
+        }
+    }
+    assert trips[0]==27609 && trips[1]==27493
+    assert count[0]==138045 && count[1]==109972
+    assert sum[0]==248924733019951 && sum[1]==198303560117468
+    assert moment[0]==200235592203135288 && moment[1]==127105438850279520
+    assert minimum[0]==60 && maximum[0]==5520 && minimum[1]==206 && maximum[1]==5191
+    let expected=[364i32,1456,1743,4516,7298,12232,5137,2739,7300,5343,3334,3276,364]
+    for i in 0u64..13 {assert expected[i]==patterns[i]}
+    assert rtc201_calls(1787443200000).size==0 && rtc201_calls(1818926941000).size==0
+}
+
+test "Route 201 respects every approach, departure, dwell and acceleration bound" {
+    for profile in 0i32..13 {
+        let call=TerminalCall{due:1798574820000,profile:profile}
+        let times=rtc201_times(profile)
+        let west=profile>=6
+        let stops=rtc201_berths(west)
+        for requests in 0i32..(if west {4i32} else {8}) {
+            let run=rtc201_run(call,requests*2)
+            let first=run.knots[0].at
+            let last=run.knots[run.size-1].at
+            assert run.size>=8 && run.size<=12
+            assert rtc201_position(run,first-1).power==0 && rtc201_position(run,last).power==0
+            for k in 0u64..(if west {4u64} else {5}) {
+                let p=rtc201_position(run,call.due+times[k].to_i64()*1000)
+                assert p.power==256 && !p.doors && std.f64.abs(p.at-stops[k].to_f64())<0.00001
+            }
+            for i in 1u64..run.size {
+                let a=run.knots[i-1]
+                let b=run.knots[i]
+                assert a.at<b.at
+                let stop=a.metre==b.metre
+                assert a.doors==stop
+                if stop {
+                    let p=rtc201_position(run,a.at+1500)
+                    assert p.doors && p.brake && p.speed==0.0
+                    assert b.at-a.at==if !west && a.metre==77 {10000i64} else {5000}
+                    continue
+                }
+                let prev=rtc201_move(a,b,a.at)
+                assert prev.power>0 && std.f64.abs(prev.speed-a.speed.to_f64())<0.00001
+                let step=a.at
+                while step<b.at {
+                    let next=std.num.min(b.at,step+250)
+                    let p=rtc201_move(a,b,next)
+                    let dt=(next-step).to_f64()/1000.0
+                    assert p.power>0 && p.speed>=0.0 && p.speed<20.1168 && !p.doors
+                    assert p.at>=prev.at && p.at-prev.at<=20.1168*dt
+                    assert std.f64.abs(p.speed-prev.speed)<=1.20001*dt
+                    if p.speed+0.0001<prev.speed {assert p.brake || next==b.at}
+                    prev=p
+                    step=next
+                }
+                assert std.f64.abs(prev.at-b.metre.to_f64())<0.00001
+                assert std.f64.abs(prev.speed-b.speed.to_f64())<0.00001
+            }
+        }
+    }
+}
+
+test "Route 201 keeps the two closest spring service days physically apart on rewind" {
+    let due=1805011560000i64
+    let a=TerminalCall{}
+    let b=TerminalCall{}
+    for phase in [due,due+210000,due+60000,due] {
+        let list=rtc201_calls(phase)
+        for c in list.slots[..list.size] {
+            if c.due==due {a=c}
+            if c.due==due+60000 {b=c}
+        }
+        assert a.profile==3 && b.profile==2 && a.origin!=b.origin
+        let first=rtc201_run(a,rtc201_requests(a))
+        let next=rtc201_run(b,rtc201_requests(b))
+        for j in 0i64..2700 {
+            let p=rtc201_position(first,due+j*100)
+            let q=rtc201_position(next,due+j*100)
+            if p.power>0 && q.power>0 {assert p.at-q.at>16.0}
+        }
+    }
+}
+
+test "Route 201 lays out nine curb stops and opposite traffic on the valley sheet" {
+    let east=[-6199i32,-5916,-5456,-5170,-4635,-4779,-5250,-5589,-5947]
+    let north=[-16118i32,-16087,-16118,-16087,-15967,-15774,-15809,-15819,-15786]
+    for j in 0u64..9 {
+        let west=j>=5
+        let k=if west {j-5} else {j}
+        let m=rtc201_berths(west)
+        let p=rtc201_lane(west,m[k].to_f64()+4.0)
+        assert p.x==east[j].to_f64()
+        let distance=(p.y-north[j].to_f64()/10.0)*(if west { -1.0} else {1.0})
+        assert distance>2.1 && distance<3.3
+    }
+    for west in [false,true] {
+        for m in 0i32..=(if west {1497i32} else {1740}) {
+            let p=rtc201_lane(west,m.to_f64())
+            let world=rtc201_pin(p)
+            assert world.x> -960.0 && world.x<0.0 && world.y>3338.0 && world.y<4000.0
+            if west {assert p.y-rtc201_lane(false,p.x+6280.0).y>15.0}
+        }
+    }
+    assert !rtc201_registered([]) && !rtc201_visible(Pan{})
+    assert rtc201_visible(valley_pan(-1710,3150)) && !rtc201_visible(valley_pan(0,0))
+}
+
+test "Route 201 pickup meets opening doors at Rainbow and clears on departure" {
+    let due=1798574820000i64
+    let pan=valley_pan(-1710,3150)
+    let a=TerminalScene{}
+    rtc201_scene(mut a,pan,due-11000)
+    assert a.size==1 && a.count==2 && !a.fleet[0].doors && a.fleet[0].brake
+    let b=TerminalScene{}
+    rtc201_scene(mut b,pan,due-7000)
+    assert b.size==1 && b.count==3 && b.fleet[0].doors && b.fleet[0].brake
+    let c=TerminalScene{}
+    rtc201_scene(mut c,pan,due+4000)
+    assert c.size==1 && c.count==1 && !c.fleet[0].doors && !c.fleet[0].brake
+    assert c.fleet[0].dots[9].x>b.fleet[0].dots[9].x && c.fleet[0].dots[9].y<b.fleet[0].dots[9].y
+    let d=TerminalScene{}
+    rtc201_scene(mut d,pan,due-7000)
+    assert d.size==b.size && d.fleet[0]==b.fleet[0] && d.count==b.count
+    for j in 0u64..d.count {assert d.people[j]==b.people[j]}
+    for i in 0i32..3 {
+        let last=PointRider{}
+        for j in -580i32..=140 {
+            let p=rtc201_pickup(j*100,i)
+            if last.alpha>0 && p.alpha>0 {
+                let x=p.u-last.u
+                let y=p.v-last.v
+                assert x*x+y*y<0.18*0.18
+            }
+            last=p
+        }
+    }
+}
+
+test "Route 201 protects roof samples and marks the complete daylight and night footprint" {
+    let cover=Vec.filled(SOLAR_BASE,0u8)
+    let pic=Vec.filled(2560*1664,0x948878u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let when=1798574813000i64
+    let day=vegas_date(when)
+    let night=vegas_date(when+36000000)
+    let tiles=0u64
+    let prior=TerminalScene{}
+    let pan=valley_pan(-1710,3150)
+    let curb=TerminalScene{}
+    rtc201_scene(mut curb,pan,when)
+    rtc201_ink(mut pic,mut keys,mut tiles,pan,cover,prior,curb,0,day,90)
+    for color in pic {assert color==0x948878}
+    for c in mut cover {c=15}
+    let control=0i64
+    for light in [day,night] {
+        let total=0i64
+        for i in 0i32..4 {
+            let p=valley_pan(pan.x+i%2,pan.y+i/2)
+            let scene=TerminalScene{}
+            rtc201_scene(mut scene,p,when)
+            let x=scene.fleet[0].dots[9].x/256
+            let y=scene.fleet[0].dots[9].y/256
+            assert rtc201_open(cover,p,x,y)
+            let u=p.x+2*(x/2)-2*NORTH_LEFT
+            let v=p.y+2*(y/2)-2*NORTH_TOP
+            let a=(u+1)/2
+            let b=(v+1)/2
+            let k=33+2*((b/2)*SOLAR_W+a/2).to_u64()
+            cover[k]=15u8^(1u8<<((a%2)+2*(b%2)).to_u8())
+            assert !rtc201_open(cover,p,x,y)
+            clear_damage(mut keys)
+            tiles=0
+            rtc201_ink(mut pic,mut keys,mut tiles,p,cover,prior,scene,0,light,95)
+            assert tiles!=0 && pic[(y*2560+x).to_u64()]==0x948878
+            let changed=0i32
+            for j in y-12..=y+12 {
+                for m in x-12..=x+12 {
+                    let at=(j*2560+m).to_u64()
+                    if pic[at]==0x948878 {continue}
+                    assert rtc201_open(cover,p,m,j)
+                    assert keys[((j+1)/7*512+m/5).to_u64()]==0
+                    assert damaged(keys,((j+1)/119*16+m/160).to_u64())
+                    total+=pic[at].to_i64()
+                    pic[at]=0x948878
+                    changed+=1
+                }
+            }
+            assert changed>10
+            cover[k]=15
+        }
+        if light.sun_up>0 {control=total} else {assert total!=control && control>0}
+    }
+    for color in pic {assert color==0x948878}
+}
