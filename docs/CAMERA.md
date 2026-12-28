@@ -1,6 +1,6 @@
 # Return to the Strip
 
-Returning home restores the original Strip and Sphere view in one frame. The selected time keeps running. A held edge stops, and releasing the mouse leaves the camera at home.
+Returning home springs back to the original Strip and Sphere view in about half a second nearby or just under a second from across the valley. The zoom stays fixed. Grab the border mid-flight to take control again. The selected time keeps running. A held edge stops, and releasing the mouse leaves the camera at home.
 
 ## macOS
 
@@ -18,6 +18,22 @@ The desktop layer passes clicks through to Finder. Open **LV** in the menu bar t
 A direction uses the same camera step as an edge tap. On the extended map this is 320 display pixels across or 224 down, with a stop at the center when crossing either axis. A direction at the map limit stays there. The opposite direction always moves back. Choose a named district to jump farther. Without the southern map, only the side margins are available. Without registered margins, the view stays centered.
 
 The window uses the physical W, A, S, D and H positions on a US keyboard. The arrow keys control time. Switching windows cancels a held key. No global shortcut, accessibility permission or wallpaper setting is required.
+
+## Moving around
+
+Tap the exposed 200-pixel border to move by one step. Hold for continuous travel and release to coast briefly. A tap and a hold start the same way, and both carry the current speed through release. Repeated taps add destinations without raising the speed limit. A diagonal hold slows as it reaches a map boundary and keeps sliding on the remaining axis. Drag from the border for direct placement.
+
+A sustained hold accelerates to 1,280 pixels per second on the 2,560-pixel canvas. A short tap uses a gentler glide. Releases ease to a stop. The Linux camera uses the display frame clock.
+
+## Optional top bar shading on Linux
+
+When using a transparent desktop bar, put a local `status-bar.json` in the wallpaper working directory. The following example lowers the wallpaper brightness by 30% across the top 56 pixels of the selected output. It leaves the desktop icons, controls and the rest of the city alone.
+
+```json
+{"output":"eDP-1","height":56,"dim":30}
+```
+
+Use your own connector name, a height from 1 to 200 and a dim percentage from 1 to 100. The setting is read once on launch. A missing or invalid file or a different output leaves the full image visible.
 
 ## Omarchy
 

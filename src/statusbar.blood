@@ -1,0 +1,57 @@
+namespace projector
+
+// A small optional preference is scoped to one connector. Missing,
+// oversized or invalid input should leave the wallpaper untouched.
+fn bar_style(raw:str,output:str)->(i32,i32) {
+    if output=="" || raw.len()>256 || raw.contains("\0") {return (0,0)}
+    let doc=try {std.json.Doc.parse(raw)?} catch {std.json.Bad {..}=>return (0,0)}
+    let row=doc.root()
+    if report_text(row,"output")!=output {return (0,0)}
+    let height=report_int(row,"height")
+    let dim=report_int(row,"dim")
+    if height<1 || height>200 || dim<1 || dim>100 {return (0,0)}
+    (height.to_i32(),dim.to_i32())
+}
+fn local_bar(output:str)->(i32,i32) needs {std.sys.Fs} {
+    let raw=try {std.sys.Fs.read_regular_bounded_nofollow("status-bar.json",256)?.to_str() ?? ""}
+        catch {std.sys.IoError {..}=>return (0,0)}
+    bar_style(raw,output)
+}
+
+// A static black paintable sits inside the city surface, below the
+// desktop's own bar. It never changes the cached ASCII pixels or their
+// damage keys. The overlay is transparent to pointer events.
+fn mount_city(window:u64,picture:u64,output:str) needs {Back,std.sys.Fs,std.sys.Stdio} {
+    let style=local_bar(output)
+    if style.0==0 {Back.child(window,picture);return}
+    let data=Back.bytes([0xff000000u32],4)
+    if data==0 {Back.child(window,picture);return}
+    defer Back.free(data)
+    let texture=Back.texture(1,1,29,data,4)
+    if texture==0 {Back.child(window,picture);return}
+    defer Back.unref(texture)
+    let layers=Back.overlay()
+    let shade=Back.image()
+    Back.set(shade,texture)
+    Back.fit(shade,0)
+    Back.target(shade,0)
+    Back.valign(shade,1)
+    Back.minimum(shade, -1,style.0)
+    Back.opacity(shade,style.1.to_f64()/100.0)
+    Back.under(layers,picture)
+    Back.over(layers,shade)
+    Back.child(window,layers)
+    let h=style.0
+    let dim=style.1
+    std.sys.Stdio.eprintln("Status bar · top ${h} px · ${dim}% dim")
+}
+
+test "Status bar dimming is opt in, bounded and restricted to one output" {
+    let raw="{\"height\":56,\"dim\":30,\"output\":\"eDP-1\"}"
+    let bar=bar_style(raw,"eDP-1")
+    assert bar.0==56 && bar.1==30
+    assert bar_style(raw,"DP-1").0==0 && bar_style(raw,"").0==0
+    for bad in ["{}","invalid","{\"output\":\"eDP-1\",\"dim\":100}","{\"output\":\"eDP-1\",\"dim\":101,\"height\":56}","{\"output\":\"eDP-1\",\"dim\":30,\"height\":201}"] {
+        assert bar_style(bad,"eDP-1").0==0
+    }
+}

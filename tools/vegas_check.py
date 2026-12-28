@@ -19,6 +19,7 @@ import tempfile
 OMIT = {"back", "main", "pacing", "review", "onepic", "texring", "sweep", "mac", "macimage", "macwindow", "macmenu",
         "macfeed", "macfeedtests", "macreports", "macstartup"}
 REMOVE = {
+    "statusbar": [("fn mount_city(", "test ")],
     "maccheck": [("const MAC_CHECK_LEVEL:", None)],
     "camera": [("extern service Film", "fn edge_side("),
                ("fn panorama(", "fn panel("), ("fn footage(", "test ")],
