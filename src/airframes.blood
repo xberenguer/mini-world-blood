@@ -10,7 +10,9 @@ namespace projector
 enum WingForm { Swept,Piston,TwinProp,Executive,LongJet,RegionalJet,RegionalProp }
 
 @derive(Copy,Eq)
-struct Airframe {length:i32=3872,span:i32=3388,quality:i32=0,rotor:bool=false,form:WingForm=WingForm.Swept}
+struct Airframe {length:i32=3872,span:i32=3388,quality:i32=0,rotor:bool=false,form:WingForm=WingForm.Swept,
+    // Distinguish planforms with identical dimensions (A343 and A333).
+    alternate:bool=false}
 
 // Centimetres. Nominal full-size aircraft with the manufacturer's
 // standard tips. Exact subvariant and fit are not transmitted here.
@@ -47,54 +49,9 @@ fn airframe(code:str,category:str)->Airframe {
         "B772"=>Airframe{length:6370,span:6090,quality:2},
         "B77L"=>Airframe{length:6370,span:6480,quality:2},
         "B77W"=>Airframe{length:7390,span:6480,quality:2},
-        // FAA Aircraft Characteristics Database, October 2024. Nominal
-        // twin-engine variants and manufacturer overrides in AIRPORT.md.
-        "BCS1"=>Airframe{length:3500,span:3510,quality:2},
-        "BCS3"=>Airframe{length:3870,span:3510,quality:2},
-        "E170"=>Airframe{length:2990,span:2600,quality:2},
-        "E75S"=>Airframe{length:3167,span:2871,quality:2},
-        "E75L"=>Airframe{length:3231,span:3100,quality:2},
-        "E190"=>Airframe{length:3624,span:2871,quality:2},
-        "E195"=>Airframe{length:3865,span:2871,quality:2},
-        "E290"=>Airframe{length:3621,span:3371,quality:2},
-        "E295"=>Airframe{length:4151,span:3511,quality:2},
-        "B752"=>Airframe{length:4734,span:4109,quality:2},
-        "B753"=>Airframe{length:5444,span:4109,quality:2},
-        "B762"=>Airframe{length:4852,span:4758,quality:2},
-        "B763"=>Airframe{length:5496,span:5090,quality:2},
-        "B764"=>Airframe{length:6136,span:5191,quality:2},
-        "A332"=>Airframe{length:5901,span:6029,quality:2},
-        "A333"=>Airframe{length:6370,span:6029,quality:2},
-        "A339"=>Airframe{length:6367,span:6401,quality:2},
-        "A359"=>Airframe{length:6661,span:6475,quality:2},
-        "A35K"=>Airframe{length:7358,span:6474,quality:2},
-        "E135"=>Airframe{length:2847,span:2006,quality:2,form:.RegionalJet},
-        "E145"=>Airframe{length:2987,span:2006,quality:2,form:.RegionalJet},
-        "CRJ2"=>Airframe{length:2676,span:2094,quality:2,form:.RegionalJet},
-        "CRJ7"=>Airframe{length:3249,span:2326,quality:2,form:.RegionalJet},
-        "CRJ9"=>Airframe{length:3621,span:2484,quality:2,form:.RegionalJet},
-        "AT46"=>Airframe{length:2267,span:2457,quality:2,form:.RegionalProp},
-        "AT76"=>Airframe{length:2717,span:2705,quality:2,form:.RegionalProp},
-        "BE40"=>Airframe{length:1475,span:1326,quality:2,form:.Executive},
-        "C56X"=>Airframe{length:1579,span:1716,quality:2,form:.Executive},
-        "C680"=>Airframe{length:1935,span:1923,quality:2,form:.Executive},
-        "C700"=>Airframe{length:2231,span:2100,quality:2,form:.Executive},
-        "H25B"=>Airframe{length:1561,span:1567,quality:2,form:.Executive},
-        "E55P"=>Airframe{length:1564,span:1591,quality:2,form:.Executive},
-        "CL30"=>Airframe{length:2097,span:1945,quality:2,form:.Executive},
-        "CL35"=>Airframe{length:2091,span:2100,quality:2,form:.Executive},
-        "C750"=>Airframe{length:2204,span:1939,quality:2,form:.LongJet},
-        "GLEX"=>Airframe{length:3030,span:2870,quality:2,form:.LongJet},
-        "GL5T"=>Airframe{length:2950,span:2865,quality:2,form:.LongJet},
-        "GL7T"=>Airframe{length:3371,span:3179,quality:2,form:.LongJet},
-        "GLF4"=>Airframe{length:2691,span:2371,quality:2,form:.LongJet},
-        "GLF5"=>Airframe{length:2938,span:2850,quality:2,form:.LongJet},
-        "GLF6"=>Airframe{length:3042,span:3039,quality:2,form:.LongJet},
-        "GA5C"=>Airframe{length:2779,span:2632,quality:2,form:.LongJet},
-        "GA6C"=>Airframe{length:2929,span:2870,quality:2,form:.LongJet},
-        // Weight categories suggest only a rough class. Default to a
-        // typical narrowbody when neither type nor category is known.
-        _=>category_shape(category),
+        // Keep the manufacturer's representative variants above.
+        // Only consult the weight class if both type lists miss.
+        _=>faa_airframe(code,category),
     }
 }
 fn category_shape(category:str)->Airframe {
@@ -112,10 +69,15 @@ fn category_shape(category:str)->Airframe {
 
 // Normalize the ±8 body and ±7 half-wing samples to metres. air_axes
 // supplies the same non-uniform projection as the registered map.
-// The maximum 74 × 65 m bounds keep all lamps inside plane_damage.
+// The 74 x 65 m bounds keep all lamps inside plane_damage. The largest
+// transports exceed one or both limits. Fit them uniformly so the shadow,
+// lamps and body all retain the same proportions at every heading.
 fn air_shape(p:Plane)->AirAxes {
     let a=air_axes(p.track)
-    let body=std.num.clamp(p.model.length,500,7400).to_f64()/1600.0*0.3284
-    let wing=std.num.clamp(p.model.span,500,6500).to_f64()/1400.0*0.3284
+    let length=std.num.max(p.model.length,500).to_f64()
+    let span=std.num.max(p.model.span,500).to_f64()
+    let fit=if length>7400.0 || span>6500.0 {std.f64.min(7400.0/length,6500.0/span)} else {1.0}
+    let body=length*fit/1600.0*0.3284
+    let wing=span*fit/1400.0*0.3284
     AirAxes{u:a.u*body,v:a.v*body,right_x:a.right_x*wing,right_y:a.right_y*wing}
 }

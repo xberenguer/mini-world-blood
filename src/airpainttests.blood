@@ -1,0 +1,154 @@
+namespace projector
+
+test "Air paint accepts only complete padded commercial fields and dated fleet evidence" {
+    let operators=["SWA","UAL","DAL","AAL","JBU","FFT","AAY"]
+    let paints=[SWA_HEART,UAL_BLUE,DAL_NAVY,AAL_SILVER,JBU_BLUE,FFT_GREEN,AAY_SUN]
+    for i in 0u64..operators.len() {
+        assert air_operator("@0001 ".replace("@",operators[i]))==paints[i]
+        assert air_operator("@9".replace("@",operators[i]))==paints[i]
+        assert air_coat(paints[i],256)!=air_coat(0,256)
+    }
+    for bad in ["","@","@    ","@0000","@12345","@1 2","@1A","@1     ","@1\t","@1\0","@-1"," @1"] {
+        assert air_operator(bad.replace("@","SWA"))==0
+    }
+    assert air_fleet_index("")==0 && air_fleet_index("longer than six")==0
+    assert air_fleet_index("NXXXXX")==0xb363dd200c6f017bu64
+    let nevada=0x16b3b06f19fea41du64
+    assert air_special(nevada,"B738",19502)==0
+    assert air_special(nevada,"B737",19503)==0
+    assert air_special(nevada,"B738",19503)==SWA_NEVADA
+    assert air_special(nevada,"B738",21184)==0
+    assert air_special(0x8e1f97319409401cu64,"B78X",20619)==UAL_STARS
+    assert air_select_paint(0,SWA_NEVADA,"B738")==SWA_NEVADA
+    assert air_select_paint(SWA_HEART,SWA_NEVADA,"B738")==SWA_NEVADA
+    assert air_select_paint(UAL_BLUE,SWA_NEVADA,"B738")==UAL_BLUE
+    assert air_select_paint(SWA_HEART,0,"A320")==0
+}
+
+test "Air paint requires a compatible type for each additional LAS operator" {
+    let operators=["ASA","MXY","SCX","WJA","ACA","VOI","VIV","BAW"]
+    let paints=[ASA_GLACIER,MXY_SKY,SCX_ORANGE,WJA_TEAL,ACA_BLACK,VOI_MAGENTA,VIV_LIME,BAW_UNION]
+    let types=["B39M","BCS3","B738","B38M","A320","A20N","A21N","B77W"]
+    let wrong=["A21N","A320","B38M","B739","B38M","A319","B738","A359"]
+    let t=1798361742500i64
+    let raw=test_air_packet().replace(r#""lat""#,r#""t":"TYPE","flight":"@0001 ","dbFlags":0,"lat""#)
+    for i in 0u64..operators.len() {
+        let paint=paints[i]
+        assert paint==i.to_u8()+8
+        assert air_operator("@9".replace("@",operators[i]))==paint
+        assert air_operator("@1A".replace("@",operators[i]))==0
+        assert air_select_paint(paint,0,"")==0
+        assert air_select_paint(paint,0,wrong[i])==0
+        assert air_coat(paint,256)!=air_coat(0,256)
+        for j in 0u64..i {
+            assert air_coat(paint,256)!=air_coat(paints[j],256)
+        }
+        let packet=raw.replace("@",operators[i]).replace("TYPE",types[i])
+        let pool=FlightPool{}
+        assert update_flights(mut pool,packet,t)
+        assert pool.lines[0].fixes[0].point.paint==paint
+    }
+    assert air_select_paint(ASA_GLACIER,SWA_NEVADA,"B738")==ASA_GLACIER
+    assert air_select_paint(BAW_UNION,AAL_FLAGSHIP,"B77W")==BAW_UNION
+    assert air_pair_paint(Plane{paint:VOI_MAGENTA},Plane{paint:VIV_LIME})==0
+    for name in ["SKW1","QXE1","ROU1","WEN1","VOC1"] {
+        assert air_operator(name)==0
+    }
+}
+
+test "Air paint ignores malformed and restricted metadata without rejecting valid positions" {
+    let t=1798361742500i64
+    let raw=test_air_packet().replace(r#""lat""#,r#""t":"B738","flight":"@0001 ","dbFlags":0,"r":null,"lat""#)
+        .replace("@","SWA")
+    let pool=FlightPool{}
+    assert update_flights(mut pool,raw,t)
+    assert pool.lines[0].fixes[0].point.paint==SWA_HEART
+    // The next report omits all paint metadata. Even an odd camera
+    // offset should carry the first scheme to the detailed pass.
+    assert update_flights(mut pool,test_air_packet().replace("1742500","1747500"),t+5000)
+    let points=[Plane{};1]
+    let jets=[RampJet{};1]
+    assert flight_points(mut points,pool,t+13000)==1
+    assert apron_fleet(mut jets,points,1,t+13000,3431,765,pool)==1
+    assert jets[0].style==.Reported && jets[0].p.paint==SWA_HEART
+    for bad in [raw.replace("ffFACE","~ffFACE"),raw.replace("B738","C172"),raw.replace("B738","AS50"),
+        raw.replace(r#""flight""#,r#""callsign""#),raw.replace("0001 ","00 1 "),
+        raw.replace(r#""dbFlags":0"#,r#""dbFlags":"0""#),
+        raw.replace(r#""dbFlags":0"#,r#""dbFlags":1"#),
+        raw.replace(r#""dbFlags":0"#,r#""dbFlags":4"#),
+        raw.replace(r#""dbFlags":0"#,r#""dbFlags":8"#)] {
+        let fresh=FlightPool{}
+        assert update_flights(mut fresh,bad,t)
+        assert fresh.lines[0].fixes[0].at==t-500
+        assert fresh.lines[0].fixes[0].point.paint==0
+    }
+}
+
+test "Air paint settles on the opening pair and resets independently of a fading segment" {
+    let t=1798361742000i64
+    let base=Plane{lat:36.08,lon: -115.15,feet:2800.0,speed:120.0,paint:SWA_HEART}
+    let jet=base
+    jet.model=airframe("B738","")
+    jet.paint=SWA_NEVADA
+    let other=base
+    other.paint=UAL_BLUE
+    assert air_pair_paint(jet,base)==SWA_NEVADA && air_pair_paint(jet,other)==0
+    let pool=FlightPool{stamp:t+10000}
+    let points=[Plane{};1]
+    air_insert(mut pool,1,AirFix{point:base,at:t})
+    air_insert(mut pool,1,AirFix{point:jet,at:t+5000})
+    air_insert(mut pool,1,AirFix{point:other,at:t+10000})
+    assert flight_points(mut points,pool,t+13500)==1
+    assert points[0].paint==SWA_NEVADA && points[0].model==jet.model
+    assert flight_points(mut points,pool,t+19500)==1 && points[0].paint==SWA_NEVADA
+    pool.stamp=t+21500
+    air_insert(mut pool,1,AirFix{point:other,at:t+21500})
+    assert flight_points(mut points,pool,t+22000)==1 && points[0].paint==SWA_NEVADA
+    pool.stamp=t+26500
+    air_insert(mut pool,1,AirFix{point:other,at:t+26500})
+    assert flight_points(mut points,pool,t+35000)==1 && points[0].paint==UAL_BLUE
+}
+
+test "Air paint changes body samples only and leaves printable cells and cyan tails" {
+    let pix=Vec.filled(2560*1664,0x323b45u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    clear_damage(mut keys)
+    let jet=RampJet{p:Plane{track:134.0,speed:120.0,opacity:256,model:airframe("B738","")},
+        x:640.25,y:416.75,style:.Reported}
+    let plain=[StandDot{};512]
+    let painted=[StandDot{};512]
+    let n=0u64
+    let m=0u64
+    let tiles=0u64
+    let after=0u64
+    plane_ink(mut pix,mut keys,mut tiles,jet,256,mut plain,mut n)
+    jet.p.paint=SWA_NEVADA
+    plane_ink(mut pix,mut keys,mut after,jet,256,mut painted,mut m)
+    assert tiles!=0 && tiles==after && n==m && n<plain.len()
+    let cyan=false
+    let changed=false
+    for i in 0u64..n {
+        let a=plain[i]
+        let b=painted[i]
+        assert a.at==b.at && a.amount==b.amount && a.rim==b.rim
+        if a.colour==0x23e2f6 {assert b.colour==a.colour;cyan=true}
+        if a.colour!=b.colour && b.amount>0 {changed=true}
+    }
+    assert cyan && changed
+    // Reusing a synthetic plane with a paint byte must never recolor
+    // an offline stand, even at the same position and heading.
+    jet.style=.Stand
+    jet.x+=35.0
+    m=0
+    plane_ink(mut pix,mut keys,mut after,jet,256,mut painted,mut m)
+    assert n==m
+    for i in 0u64..n {
+        let a=plain[i]
+        let b=painted[i]
+        assert b.at==a.at+70 && b.amount==a.amount && b.rim==a.rim
+        if a.colour==0x23e2f6 {assert b.colour==0xf49928}
+        else if a.colour!=0xff3f29 && a.colour!=0x3df682 {assert b.colour==a.colour}
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+}

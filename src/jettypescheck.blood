@@ -1,0 +1,99 @@
+namespace projector
+
+test "KLAS types resolve exact designators before any reported category" {
+    let cases=[
+        ("A359",6661i32,6475i32,WingForm.Swept),
+        ("AT75",2717,2705,WingForm.RegionalProp),
+        ("B744",7067,6444,WingForm.Swept),
+        ("B752",4734,4109,WingForm.Swept),
+        ("B763",5496,5090,WingForm.Swept),
+        ("B773",7386,6093,WingForm.Swept),
+        ("C208",1146,1588,WingForm.Piston),
+        ("CRJ9",3621,2484,WingForm.RegionalJet),
+        ("E145",2987,2006,WingForm.RegionalJet),
+        ("E75L",3231,3100,WingForm.Swept),
+        ("E75S",3167,2871,WingForm.Swept),
+        ("GLF6",3042,3039,WingForm.LongJet),
+        ("PC12",1442,1625,WingForm.Piston),
+        ("SB20",2728,2478,WingForm.TwinProp)
+    ]
+    for row in cases {
+        let expected=Airframe{length:row.1,span:row.2,form:row.3,quality:2}
+        for category in ["","A1","A5","A7"] {assert airframe(row.0,category)==expected}
+    }
+    // A5 is also a valid short aircraft code. The fields are distinct.
+    assert airframe("A5","").form==.Piston && airframe("","A5").quality==1
+    for code in ["","E75","CRJ90","b763","B2","V22","ZZZZ","adsb_icao"] {
+        assert airframe(code,"A7")==category_shape("A7")
+        assert airframe(code,"")==Airframe{}
+    }
+}
+
+test "KLAS types put engines and tips on the selected outline" {
+    let crj=airframe("CRJ7","").form
+    let emb=airframe("E170","").form
+    let king=airframe("B350","").form
+    let single=airframe("PC12","").form
+    assert type_outline(crj,-8.1,2.55).engine>0.0 && type_outline(emb,-8.1,2.55).engine<0.0
+    assert type_outline(emb,3.1,4.9).engine>0.0 && type_outline(crj,3.1,4.9).engine<0.0
+    assert type_outline(king,6.3,4.2).engine>0.0 && type_outline(single,6.3,4.2).engine<0.0
+    assert type_outline(single,2.3,12.0).edge>0.0 && type_outline(emb,2.3,12.0).edge<0.0
+}
+
+test "KLAS types retain aspect and world scale through turns and the oversize limit" {
+    for code in ["A124","A346","A388","B748","B778","B779","A35K","E75L","CRJ9","DH8D","PC12"] {
+        let model=airframe(code,"")
+        assert model.quality==2
+        for heading in [0.0f64,43.5,90.0,134.0,270.0,359.5] {
+            let a=air_shape(Plane{track:heading,model:model})
+            // Invert the map projection before measuring. Screen lengths
+            // alone would vary with heading even on a stationary camera.
+            let along=gate_metres(MapPin{x:16.0*a.u,y:16.0*a.v},MapPin{})
+            let across=gate_metres(MapPin{x:14.0*a.right_x,y:14.0*a.right_y},MapPin{})
+            let length=std.f64.sqrt(gate_sq(along))
+            let span=std.f64.sqrt(gate_sq(across))
+            assert std.f64.abs(along.x*across.x+along.y*across.y)<0.00001
+            assert length<=74.00001 && span<=65.00001
+            assert std.f64.abs(length/span-model.length.to_f64()/model.span.to_f64())<0.00001
+            if model.length>7400 || model.span>6500 {
+                assert length>73.99999 || span>64.99999
+            } else {
+                assert std.f64.abs(length*100.0-model.length.to_f64())<0.00001
+                assert std.f64.abs(span*100.0-model.span.to_f64())<0.00001
+            }
+        }
+    }
+}
+
+test "KLAS types and shadows finish on printable cells after a half sample pan" {
+    let base=0x36383cu32
+    let pix=Vec.filled(2560*1664,base)
+    let keys=Vec.filled(patch_cells(),1u64)
+    clear_damage(mut keys)
+    let tiles=0u64
+    let t=vegas_date(1798315200000)
+    let sun=air_sun(t,t.sunlight)
+    let east= -800.0f64
+    for code in ["PC12","B350","CRJ9","E75L","B763","A388"] {
+        let ll=airport_geo(east,0.0)
+        let p=Plane{lat:ll.0,lon:ll.1,ground:true,speed:12.0,track:271.0,opacity:256,model:airframe(code,"")}
+        let jets=[RampJet{};2]
+        let n=0u64
+        camera_jet(mut jets,mut n,p,south_pan(4000,720),.Reported,0,sun)
+        camera_jet(mut jets,mut n,p,south_pan(4001,721),.Reported,0,sun)
+        assert n==2
+        let j=jets[1]
+        assert j.shade.power>0 && jets[0].x-j.x==0.5 && jets[0].y-j.y==0.5
+        assert std.f64.abs(jets[0].shade.x-j.shade.x-0.5)<0.00001
+        assert std.f64.abs(jets[0].shade.y-j.shade.y-0.5)<0.00001
+        let x=(2.0*j.x+0.5).to_u64()
+        let y=(2.0*j.y+0.5).to_u64()
+        paint_air_shadow(mut pix,mut keys,mut tiles,j.p,j.shade)
+        let under=pix[y*2560+x]
+        airframe_detail(mut pix,mut keys,mut tiles,j,256)
+        assert pix[y*2560+x]!=under && keys[(y+1)/7*512+x/5]==0
+        east+=400.0
+    }
+    ascii_finish(mut pix,keys)
+    assert tiles!=0 && ascii_frame(pix)
+}

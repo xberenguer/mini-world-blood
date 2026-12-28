@@ -6,6 +6,8 @@ The extended map shows KLAS at its registered scale. **Amber tails** mark simula
 
 **Cyan tails** mark reported aircraft on the airport view. Live mode uses a short playback buffer to interpolate positions. A missing report never turns into a simulated flight. On startup the runway can be empty until two usable observations bracket the display time. Stale tracks fade out. No callsigns, registrations or raw reports go into city history.
 
+The renderer recognizes [389 aircraft designators](jettypes.md), including [eleven four-engine variants](jetdetail.md). Length and span follow representative models. The [paint lookup](airpaint.md) distinguishes 15 dated commercial aircraft assignments from 15 estimated operator palettes. It uses neutral colors when there is no match. Logos and fine lettering fall below the character grid.
+
 This is an illustrative desktop scene. It cannot establish current runway use, air traffic clearances or flight status.
 
 ## Parallel arrivals
@@ -161,9 +163,9 @@ When a report carries a supported ICAO aircraft type, wings and fuselage use sep
 
 #### Reported shapes
 
-The [type table](../src/airframes.blood) adds 43 ICAO designators. It reads only the optional aircraft model field `t` for these dimensions. The `type` field describes the message source. A category fallback never picks a particular model by chance. A higher quality identification updates the current segment. An absent or unrecognized code on the next fix does not shrink it again.
+The [shared catalog](jettypes.md) covers 389 ICAO designators. The table below lists the 43 examples in the heading replay. It reads only the optional aircraft model field `t` for these dimensions. The `type` field describes the message source. A category fallback never picks a particular model by chance. A higher quality identification updates the current segment. An absent or unrecognized code on the next fix does not shrink it again.
 
-| Plan view | Designators added |
+| Plan view | Designators checked |
 | --- | --- |
 | Swept wing, underwing engines | BCS1, BCS3, E170, E75S, E75L, E190, E195, E290, E295, B752, B753, B762, B763, B764, A332, A333, A339, A359, A35K |
 | Regional jet, aft engines | E135, E145, CRJ2, CRJ7, CRJ9 |
@@ -173,7 +175,7 @@ The [type table](../src/airframes.blood) adds 43 ICAO designators. It reads only
 
 Most dimensions come from the October 2024 [FAA Aircraft Characteristics Database](https://www.faa.gov/airports/engineering/aircraft_char_database). In the [spreadsheet](https://www.faa.gov/airports/engineering/aircraft_char_database/aircraft_data), join `ACD_Data` on `ICAO_Code`. Use `Length_ft` and the wingspan with winglets or sharklets when given, otherwise the plain span. Multiply feet by 30.48 and round to centimetres. A shared code such as E135 represents a family. Its FAA row gives 28.47 × 20.06 m, which can differ from the individual aircraft.
 
-Five rows use published manufacturer dimensions, in metres, length first. The [A220](https://www.airbus.com/sites/default/files/2021-11/EN-Airbus-A220-Facts-and-Figures-Nov2021.pdf#page=3) uses 35.00 × 35.10 for BCS1 and 38.70 × 35.10 for BCS3. The [ATR 42](https://www.atr-aircraft.com/wp-content/uploads/2020/07/Factsheets_-_ATR_42-600.pdf#page=1) uses 22.67 × 24.57 for AT46 and the [ATR 72](https://www.atr-aircraft.com/regional-mobility/regional-aircraft/) uses 27.17 × 27.05 for AT76. GLEX uses a representative [Bombardier Global](https://bombardier.com/en/media/2516/download#page=2) at 30.30 × 28.70.
+Five of these rows use published manufacturer dimensions, in metres, length first. The [A220](https://www.airbus.com/sites/default/files/2021-11/EN-Airbus-A220-Facts-and-Figures-Nov2021.pdf#page=3) uses 35.00 × 35.10 for BCS1 and 38.70 × 35.10 for BCS3. The [ATR 42](https://www.atr-aircraft.com/wp-content/uploads/2020/07/Factsheets_-_ATR_42-600.pdf#page=1) uses 22.67 × 24.57 for AT46 and the [ATR 72](https://www.atr-aircraft.com/regional-mobility/regional-aircraft/) uses 27.17 × 27.05 for AT76. GLEX uses a representative [Bombardier Global](https://bombardier.com/en/media/2516/download#page=2) at 30.30 × 28.70.
 
 The [outlines](../src/lightcraft.blood) estimate sweep, engine position, propeller width and fuselage taper at this scale. Foreground and shadow use the same footprint. The display resolves only a few glyphs across a jet. Run `blood test --release --guard -k 'Reported airframes'` for synthetic updates, engine placement, all 43 shapes in eight headings after the final ASCII pass, and clipped damage at a half-sample pan.
 
