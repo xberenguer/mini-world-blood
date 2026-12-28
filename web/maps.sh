@@ -22,6 +22,6 @@ else
 fi
 echo '9c3bddcb5d2fcbc0c648e59301325a34def8986118c1943c26db9afa77ee3c25  nevada-latest.osm.pbf' | sha256sum -c -
 ./survey
-for map in south north valley sun; do
+for map in south north valley sun west; do
     gzip -n -9 -c "$map.bin" > "$site/$map.bin.gz"
 done
