@@ -6,6 +6,10 @@
 
 ## 28 December 2026
 
+### Keeping streets and roofs aligned during a pan
+
+The [offline panning check](docs/OUTERHOMES.md#install-or-reproduce) matched 692,772,990 overlapping ground samples across 810 comparisons on each of macOS and Linux. A separate check of the displayed frames compared the six outer blocks and four approaches to the original city at 9:30 a.m. and 2 a.m. on December 28. All 46,267,200 pixels in the shared complete 5 × 7 cells agreed after a move of 520 by 518 pixels. The display clips the top and bottom rows, so those partial letters were excluded. Repeat the check after updating the six map files or changing the tile cache. Check actual roof coverage separately at the two subdivisions below.
+
 ### Northbound Horizon exit and outer blocks
 
 [Follow one car down Exit 20](docs/OUTERHOMES.md#take-exit-20) from the approach to the last split. An ordinary simulated week now routes 18,900 of the existing 532,000 freeway reservations down this ramp. The [hourly report](https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0030899.pdf) supplies the observed traffic pattern. The guide identifies the ten missing hours and the modeled braking, timing and end of the route. Check the junction beyond the ramp against turning counts and signal phases before extending the trip.
