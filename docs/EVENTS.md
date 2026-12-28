@@ -1,14 +1,14 @@
-# 163 things to look for in Las Vegas
+# 165 things to look for in Las Vegas
 
 **Try the winter rink at [Fontainebleau](#the-strat-fontainebleau-and-the-convention-center) (38), then the summer pool on the same deck (42).** For a surprise that lasts only seconds, catch the photo at the Welcome sign (69) or the Town Square balloon drop (80).
 
-**Click a bold date to replay it in the browser.** The 210 replay links open the city at the indicated camera and Las Vegas time. The clock runs at normal speed. Reload to start again, or use **Now** to return to the present at the same spot. Times and crowds describe a simulation. They do not establish what happened on the street.
+**Click a bold date to replay it in the browser.** The 212 replay links open the city at the indicated camera and Las Vegas time. The clock runs at normal speed. Reload to start again, or use **Now** to return to the present at the same spot. Times and crowds describe a simulation. They do not establish what happened on the street.
 
 [Tropicana and nearby stops](#tropicana-and-nearby-stops) · [Open the city](https://xberenguer.github.io/mini-world-blood/) · [Chance encounters](#streets-crossings-and-roadside-surprises) · [Winter rink and summer pool](#the-strat-fontainebleau-and-the-convention-center) · [Recent additions](#more-places-to-visit) · [Neon and the growing year](#neon-and-the-growing-year) · [West valley replays](#three-west-valley-replays) · [Replay examples](#replay-an-exact-moment)
 
 | Winter at Fontainebleau | Two cars stop on I-15 |
 | :---: | :---: |
-| <a href="OASIS.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rink.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rink.gif?v=c892542" alt="Skaters on the two sheets of ice"></picture></a> | <a href="INCIDENTS.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/assistance.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/assistance.gif?v=c892542" alt="Stopped cars and an amber service beacon"></picture></a> |
+| <a href="OASIS.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rink.webp?v=two-expressions-1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rink.gif?v=two-expressions-1" alt="Skaters on the two sheets of ice"></picture></a> | <a href="INCIDENTS.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/assistance.webp?v=two-expressions-1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/assistance.gif?v=two-expressions-1" alt="Stopped cars and an amber service beacon"></picture></a> |
 
 [53 animations with close-ups](WATCH.md) · [119 more replays by date](REPLAYS.md) · [City details](DETAILS.md) · [Ideas](IDEAS.md)
 
@@ -45,7 +45,7 @@ The [release notes below](#version-differences) explain which activities need a 
 
 ## Sphere, including the small lot south of the screen
 
-At Home, look below the Sphere for the south aisle and the paths to the plaza. **Entries 16–21 follow the parking calendar.** The public screen plays [BEPIS](SPHERE.md#bepis) (154). A [catalogue link](SPHERE-SHOWS.md) selects a single simulated design. Your optional recordings (123) stay on your device.The [older preview](#version-differences) used these six numbers for screen scenes.
+At Home, look below the Sphere for the south aisle and the paths to the plaza. **Entries 16–21 follow the parking calendar.** The public screen plays [two expressions](SPHERE.md#two-expressions) (164–165) and [BEPIS](SPHERE.md#bepis) (154). A [catalogue link](SPHERE-SHOWS.md) selects a single simulated design. Your optional recordings (123) stay on your device. The [older preview](#version-differences) used these six numbers for screen scenes.
 
 | No. | Where to look | What to watch for and when | Source |
 | --- | --- | --- | --- |
@@ -285,6 +285,13 @@ Follow the street from The Orleans to Koval and Paradise. Open each date separat
 | 162 | [Two Route 202 buses at Koval](RTC202BRIDGE.md) | During the Flamingo bridge detour a pair of buses waits on opposite approaches. They pass each other on green, then stop on opposite sides of the crossing. Watch the eastbound door for a rider. Waiting **[Dec 14, 2026 at 15:45:30](https://xberenguer.github.io/mini-world-blood/#view=1797291930500,1620,470)** · Passing **[Dec 14, 2026 at 15:45:48](https://xberenguer.github.io/mini-world-blood/#view=1797291948000,1620,470)** · Boarding **[Dec 14, 2026 at 15:46:28](https://xberenguer.github.io/mini-world-blood/#view=1797291988145,1620,470)** (1620, 470) | [Detour timetable](../src/rtc202bridge.blood) |
 | 163 | [Disc golf at Sunset Park](DISCGOLF.md) | A pink disc bends and skips toward the basket. The player in blue walks up for the putt. After lunch, look for a turquoise disc from a shorter tee. The throws and break are simulated. Long tee **[Mar 28, 2026 at 09:00:03](https://xberenguer.github.io/mini-world-blood/#view=1774713603900,6072,365)** · Putt **[Mar 28, 2026 at 09:01:08](https://xberenguer.github.io/mini-world-blood/#view=1774713668500,6072,365)** · Lunch **[Mar 28, 2026 at 12:00:00](https://xberenguer.github.io/mini-world-blood/#view=1774724400000,6072,365)** · Short tee **[Mar 28, 2026 at 13:00:03](https://xberenguer.github.io/mini-world-blood/#view=1774728003900,6072,365)** (6072, 365) | [Tees and play](../src/discgolf.blood) |
 
+## Two expressions on the Sphere
+
+| No. | Where to look | What to watch for and when | Source |
+| --- | --- | --- | --- |
+| 164 | [Flushed](SPHERE.md#two-expressions) | Follow the sideways glance and the grin as the cheeks turn pink. **[Dec 27, 2026 at 21:58:32](https://xberenguer.github.io/mini-world-blood/#view=1798437512000,0,0)** | [Gaze and blush](../src/flushed.blood) |
+| 165 | [Crying](SPHERE.md#two-expressions) | The face catches its breath, then cries until the water reaches the roof. With BEPIS, the pool becomes the blue band on the label. **[Dec 27, 2026 at 21:59:18](https://xberenguer.github.io/mini-world-blood/#view=1798437558000,0,0)** | [Tears](../src/crying.blood) and [waterline](../src/tearpool.blood) |
+
 ## What actually reaches the screen
 
 - **Shared renderer.** The desktop and [browser bridge](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/web/bridge.blood.in) reach [draw_view](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/living.blood#L284) through [window_observations](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/windowcity.blood) or the Linux [run_city](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/living.blood) loop. Original Strip activity goes through [panel_services](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/living.blood#L38) and [scheduled_foreground](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/guests.blood#L305). Extended scenes use [district_view](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/farview.blood#L77) and [cached_district_layer](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/regional.blood#L40). Neighborhood overlays can skip a mismatched survey. Tiny effects may blend into surrounding printable cells or be hidden by a roof. The final pass is [ASCII](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/asciifinish.blood).
@@ -313,7 +320,7 @@ Each bold date opens a [browser replay](BROWSER.md#replay-a-moment). On a prepar
 ```
 
 <details>
-<summary>Show all 210 desktop replay times and cameras</summary>
+<summary>Show all 212 desktop replay times and cameras</summary>
 
 Replace the three numbers in the command with one row below. They give Unix milliseconds, horizontal pan and vertical pan. Each browser link uses the same three values, separated by commas. The table includes selected test moments from [valley activity](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/valleyactivity.blood#L39), [event checks](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/eventcheck.blood#L5) and the linked scene notes.
 
@@ -529,5 +536,7 @@ Replace the three numbers in the command with one row below. They give Unix mill
 | 163 | Putt from near the basket | `1774713668500 6072 365` |
 | 163 | Quiet course at lunch | `1774724400000 6072 365` |
 | 163 | Turquoise disc from the short tee | `1774728003900 6072 365` |
+| 164 | Flushed | `1798437512000 0 0` |
+| 165 | Crying | `1798437558000 0 0` |
 
 </details>

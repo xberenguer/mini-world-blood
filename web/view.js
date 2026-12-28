@@ -332,7 +332,7 @@ function openReplay() {
 }
 window.addEventListener('hashchange', openReplay);
 // Clicking the same fragment again won't produce a hashchange.
-byId('bepis').onclick = e => {
+function restartShow(e) {
   if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   if (location.hash === e.currentTarget.hash) {
     e.preventDefault();
@@ -340,7 +340,8 @@ byId('bepis').onclick = e => {
   }
   help.open = false;
   city.focus({ preventScroll: true });
-};
+}
+for (const id of ['flushed', 'crying', 'bepis']) byId(id).onclick = restartShow;
 byId('live').onclick = () => {
   releaseSeek();
   send(4, 0);

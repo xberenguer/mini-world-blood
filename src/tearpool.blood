@@ -1,0 +1,115 @@
+namespace projector
+
+// The first cry leaves a shallow pool. The second fills the sphere past
+// the eyes while both streams are still running. Height is independent
+// of the face's turns, and remains a pure function of presentation time.
+const DRAIN_SPAN:i64=3*LED_HZ
+
+fn tear_level(ms:i32)->f64 {
+    0.94-0.225*crying_ease(ms,10100,18400)-
+        0.97*crying_ease(ms,22300,36000)-0.86*crying_ease(ms,33400,38800)
+}
+
+// In the opening drawing, only the lower coloured band is liquid.
+// Each column has its own lip and bottom. Do not reveal the band as
+// a second image behind the pool while the surface is still in motion.
+@derive(Copy)
+struct WaterColumn {first:u64=58,last:u64=58}
+
+fn pool_band(label:[u32],i:u64)->WaterColumn {
+    let band=WaterColumn{}
+    for j in 43u64..58 {
+        let c=label[j*64+i]
+        let b=c&255
+        if b>(c>>16)+39 && b>((c>>8)&255)+32 {
+            if band.first==58 {band.first=j}
+            band.last=j
+        } else if band.first<58 {break}
+    }
+    band
+}
+
+// Expand the blue band up to the travelling waterline. Its vertical
+// coordinates contract with that same waterline until they coincide
+// exactly with the original samples at the first BEPIS exposure.
+priv fn pool_fold(label:[u32],i:u64,band:WaterColumn,depth:f64,scale:f64)->u32 {
+    let row=std.num.clamp(band.first.to_f64()-0.5+depth*scale,band.first.to_f64(),band.last.to_f64())
+    let j=row.to_u64()
+    let c=label[j*64+i]
+    if j==band.last {return c}
+    twilight(label[(j+1)*64+i],c,((row-j.to_f64())*256.0+0.5).to_u32())
+}
+
+fn tear_pool(mut pixels:[u32],label:[u32],ms:i32)->u32 {
+    let top=tear_level(ms)
+    let s=ms.to_f64()*0.001
+    let drain=label.len()==3712
+    let drop=crying_ease(ms,39000,42000)
+    let settle=crying_ease(ms,40700,42000)
+    let dye=crying_ease(ms,40050,41870)
+    let crest=crying_ease(ms,34600,38900)
+    let blue_mid=if drain {label[54*64+32]} else {0u32}
+    let detail=dome_mix(crying_ease(ms,41000,42000))
+    let red=0u32
+    let green=0u32
+    let blue=0u32
+    let count=0u32
+    for i in 0u64..64 {
+        let x=(i.to_f64()-32.0)/30.9
+        let a=std.f64.sin(6.13*x-2.90*s)
+        let b=std.f64.sin(10.5*x+3.85*s)
+        let light=0.082*a-0.033*b
+        let ripple=(0.041*a+0.016*b)*(1.0+2.20*drop)*(1.0-settle)
+        let surface=top+ripple
+        let band=WaterColumn{}
+        let scale=0.0
+        if drain {
+            band=pool_band(label,i)
+            let shore=(band.first.to_f64()-30.30)/30.9
+            let target=0.606+(shore-0.606)*settle
+            // Let one crest run left to right before it settles.
+            let angle=x*3.18-(s-40.70)*4.4
+            surface+=(target-top)*drop+0.113*std.f64.sin(angle)*drop*(1.0-settle)
+            let bottom=(band.last.to_f64()-29.3)/30.9
+            scale=(band.last+1-band.first).to_f64()/std.f64.max(0.01,bottom-surface)
+        }
+        for j in 0u64..58 {
+            let y=(j.to_f64()-29.8)/30.9
+            let r=x*x+y*y
+            if r>1.0 || y>0.88-0.27*x*x {continue}
+            let at=j*64+i
+            let depth=y-surface
+            let c=if drain {label[at]} else {pixels[at]}
+            // Above a trough, extend the dry part of the badge only.
+            // No original blue stripe remains beneath the moving one.
+            if drain && j>=band.first && j<=band.last {c=label[(band.first-1)*64+i]}
+            if depth> -0.032 {
+                let lum=(1.0-y)*0.33+(1.0-r)*0.21+light
+                let deep=twilight(0x1085e8,0x092c9c,dome_mix(lum))
+                let sea=twilight(deep,0x27bef5,dome_mix(0.55*depth+0.48*crest))
+                // One narrow lip, the same blue as the two streams.
+                sea=twilight(0x64dcfc,sea,dome_mix(0.75-depth*14.0))
+                if drain {
+                    // The pool is wider than the ink band until the
+                    // last slosh. Carry its mid-blue to the sides too.
+                    let ink=blue_mid
+                    if band.first<58 {
+                        if j>band.last {ink=0}
+                        else {
+                            let sample=pool_fold(label,i,band,depth,scale)
+                            ink=twilight(sample,blue_mid,detail)
+                        }
+                    }
+                    sea=twilight(ink,sea,dome_mix(dye))
+                }
+                c=twilight(sea,c,dome_mix(0.5+depth*(17.5+13.4*settle)))
+            }
+            pixels[at]=c
+            red+=c>>16
+            green+=(c>>8)&255
+            blue+=c&255
+            count+=1
+        }
+    }
+    ((red/count)<<16)|((green/count)<<8)|(blue/count)
+}
