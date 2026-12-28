@@ -1,0 +1,97 @@
+namespace projector
+
+// Lake Sahara is private. These are occasional simulated electric
+// outings on open water. No real trips, addresses or boat owners.
+@derive(Copy,Eq)
+struct SaharaOuting {start:i32=0,span:i32=0,age:i32=0,seed:i32=0,power:i32=0}
+
+// Four non-overlapping opportunities per day. Favor weekends, warmer
+// dates and cooler parts of the day. All times are Pacific minutes.
+fn sahara_plan(t:VegasTime,slot:i32)->SaharaOuting {
+    let date=(t.year*100+t.month)*100+t.day
+    let seed=grain(date,8250+slot)
+    let weekend=t.weekday==0 || t.weekday==6
+    let (start,odds)=match slot {
+        0=>(std.num.max(480,t.dawn+100)+seed%67,35i32),
+        1=>(690+seed%82,if t.season==2 {6i32} else {25}),
+        2=>(t.sunset-95+seed%86,48i32),
+        _=>(t.sunset+24+seed%46,20i32)
+    }
+    if !weekend {odds=odds*2/5}
+    if t.season==0 {odds=odds/2}
+    if grain(date,8390+slot)%100>=odds {return SaharaOuting{}}
+    SaharaOuting{start:start,span:1185000+1000*(grain(date,8540+slot)%246),seed:seed}
+}
+
+fn sahara_outing(t:VegasTime,clock:DistrictClock)->SaharaOuting {
+    if t.hour<8 || t.hour>=22 {return SaharaOuting{}}
+    let elapsed=((60*t.hour+t.minute)*60+t.second)*1000+(clock.now%1000).to_i32()
+    for slot in 0i32..4 {
+        let trip=sahara_plan(t,slot)
+        if trip.span==0 {continue}
+        trip.age=elapsed-trip.start*60000
+        if trip.age<0 || trip.age>=trip.span {continue}
+        let w=if clock.sky.interpolated {clock.sky} else {settled(clock.sky)}
+        if w.storm_light>0 {return SaharaOuting{}}
+        let x=w.east.to_f64()
+        let y=w.south.to_f64()/0.69
+        let wind=std.f64.sqrt((x*x+y*y)/2.0).to_i32()
+        let calm=256-lamp_fade(wind-630,450)
+        let dry=256-lamp_fade(w.wet,192)
+        let edge=lamp_fade(std.num.min(trip.age,trip.span-trip.age),6000)
+        trip.power=calm*dry*edge/65536
+        return trip
+    }
+    SaharaOuting{}
+}
+
+// Open water about 19 m off the tip of slipway 1312131907.
+// The modeled course stays in the wide channel of way 27514665.
+// Map data © OpenStreetMap contributors, ODbL 1.0.
+fn sahara_point(s:f64)->RoadPoint {
+    // Cumulative chord length, east and north metres, heading.
+    turn_point([
+        0.0f64,0.0,0.0,0.8793,0.4763,
+        27.3,24.0,13.0,0.7068,0.7074,
+        69.4,44.0,50.0,0.5768,0.8169,
+        124.6,81.0,91.0,0.5756,0.8177,
+        171.1,103.0,132.0,0.3804,0.9248,
+        283.8,135.0,240.0,0.3103,0.9506,
+        328.3,150.0,282.0,0.2574,0.9663,
+        407.6,164.0,360.0,0.2132,0.9770,
+        475.8,181.0,426.0,0.3370,0.9415,
+        523.2,201.0,469.0,0.4070,0.9134,
+        589.5,227.0,530.0,0.4273,0.9041,
+        643.6,252.0,578.0,0.5229,0.8524,
+        678.0,272.0,606.0,0.1304,0.9915,
+        695.1,266.0,622.0, -0.9376,0.3478,
+        730.5,235.0,605.0, -0.7097, -0.7045,
+        779.7,211.0,562.0, -0.4706, -0.8823,
+        841.4,183.0,507.0, -0.3519, -0.9360,
+        914.7,165.0,436.0, -0.3389, -0.9408,
+        980.0,137.0,377.0, -0.2443, -0.9697,
+        1059.1,133.0,298.0, -0.2374, -0.9714,
+        1097.6,117.0,263.0, -0.3781, -0.9258,
+        1224.1,74.0,144.0, -0.3841, -0.9233,
+        1305.9,39.0,70.0, -0.4455, -0.8953,
+        1355.6,16.0,26.0, -0.4940, -0.8695,
+        1386.1,0.0,0.0, -0.5241, -0.8517,
+    ],s)
+}
+
+// Ease off and on near the slipway. The calendar gates the outing
+// while the motion clock controls displacement during a time hold.
+fn sahara_distance(age:i32,span:i32)->f64 {
+    let a=std.num.clamp(age,0,span).to_f64()*0.001
+    let n=span.to_f64()*0.001
+    let ramp=42.0
+    let coast=1386.1/(n-ramp)
+    if a<ramp {coast*a*a/(2.0*ramp)}
+    else if a>n-ramp {1386.1-coast*(n-a)*(n-a)/(2.0*ramp)}
+    else {coast*(a-0.5*ramp)}
+}
+
+fn sahara_age(elapsed:i64,span:i32)->i32 {
+    let n=span.to_i64()
+    ((elapsed%n+n)%n).to_i32()
+}

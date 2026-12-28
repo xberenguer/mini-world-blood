@@ -1,0 +1,174 @@
+namespace projector
+
+priv fn sahara_at(ms:i64,w:Conditions)->SaharaOuting {
+    sahara_outing(vegas_date(ms),DistrictClock{now:ms,phase:ms,sky:w})
+}
+
+test "Lake Sahara outings stay sparse and disjoint on Pacific dates, including both clock changes" {
+    for row in [(1767297600000i64,228i32,197i32,42i32),(1798833600000,241,190,41)] {
+        let total=0i32
+        let nights=0i32
+        let idle=0i32
+        for d in 0i64..365 {
+            let noon=row.0+d*86400000
+            let t=vegas_date(noon)
+            let first=noon-t.hour.to_i64()*3600000
+            let end=0i64
+            for i in 0i32..4 {
+                let plan=sahara_plan(t,i)
+                if plan.span==0 {continue}
+                total+=1
+                let start=first+60000*plan.start.to_i64()
+                assert start>end && plan.start>=480
+                end=start+plan.span.to_i64()
+                assert end<=first+22*3600000
+                if i==3 {assert plan.start>t.sunset;nights+=1}
+                let now=start+600000
+                let active=sahara_at(now,Conditions{})
+                assert active.age==600000 && active.power==256 && active.span==plan.span
+                assert sahara_at(end,Conditions{}).span==0
+                assert sahara_at(start,Conditions{}).power==0
+                assert sahara_at(start-1,Conditions{}).span==0
+                assert sahara_at(now,Conditions{})==active
+            }
+            if end==0 {idle+=1}
+        }
+        assert total==row.1 && idle==row.2 && nights==row.3
+    }
+}
+
+test "Lake Sahara exits in rain, thunder or strong wind and stays clear overnight" {
+    for start in [1798401660000i64,1801360380000] {
+        let now=start+300000
+        assert sahara_at(now,Conditions{}).power==256
+        for sky in [Conditions{rain:true},Conditions{storm:true},Conditions{at:now,speed:17,direction:221}] {
+            assert sahara_at(now,sky).power==0
+            assert sahara_at(now,settled(sky)).power==0
+        }
+        for dir in 0i32..36 {
+            let power=sahara_at(now,Conditions{at:now,speed:9,direction:10*dir}).power
+            assert power>0 && power<256
+        }
+        let midnight=now-(vegas_date(now).hour.to_i64()*3600000)
+        assert sahara_at(midnight,Conditions{}).span==0
+    }
+}
+
+test "Lake Sahara launch returns to the slipway at low speed with a continuous heading" {
+    for span in [1185000i32,1430000] {
+        let prev=sahara_point(0.0)
+        let length=0.0f64
+        for age in 1i32..=span/500 {
+            let ms=age*500
+            let q=sahara_point(sahara_distance(ms,span))
+            let dx=q.x-prev.x
+            let dy=q.y-prev.y
+            let step=std.f64.sqrt(dx*dx+dy*dy)
+            length=length+step
+            assert step<0.75 && dx*q.dx+dy*q.dy>=0.0
+            assert q.dx*prev.dx+q.dy*prev.dy>0.99
+            if ms<=500 || ms==span {assert step<0.01}
+            let pos=sahara_pin(q,0.0,0.0,0.0)
+            assert pos.x> -5420.0 && pos.x< -5200.0 && pos.y>3700.0 && pos.y<4060.0
+            prev=q
+        }
+        assert length>1390.0 && length<1393.0
+        assert std.f64.abs(prev.x)+std.f64.abs(prev.y)<0.00001
+        assert sahara_age( -1,span)==span-1 && sahara_age(span.to_i64()+1,span)==1
+    }
+}
+
+priv fn sahara_chart()->Vec<u8> {
+    let chart=Vec.filled(SAHARA_BYTES,0u8)
+    for y in 0i32..SAHARA_H {
+        for x in 0i32..SAHARA_W {
+            let i=(3*(y*SAHARA_STRIDE+x)).to_u64()
+            chart[i]=51
+            chart[i+1]=52
+            chart[i+2]=14
+        }
+    }
+    chart
+}
+
+test "Lake Sahara rejects dry taps behind a glyph at every half step west of the Strip" {
+    let chart=sahara_chart()
+    assert sahara_stamp(chart)!=0x0a53992ac1830845 && sahara_stamp(chart[..SAHARA_BYTES-1])==0
+    assert sahara_wet(14,52,51) && sahara_wet(15,54,53)
+    assert !sahara_wet(255,0,255) && !sahara_wet(15,54,54) && !sahara_wet(14,51,50)
+    for x in [ -6610i32, -6609] {
+        for y in [3050i32,3051] {
+            let p=Pan{x:x,y:y}
+            let u= -5294-x
+            let v=3884-y
+            assert sahara_water(chart,p,u,v)
+            let left=u/5*5
+            let top=(v+1)/7*7-1
+            for j in top..top+7 {
+                for i in left..left+5 {
+                    for dy in 0i32..=y&1 {
+                        for dx in 0i32..=x&1 {
+                            let a=(x-2*WEST_LEFT)/2+WEST_LEFT+i/2+dx-SAHARA_LEFT
+                            let b=y/2+j/2+dy-SAHARA_TOP
+                            let k=(3*(b*SAHARA_STRIDE+a)).to_u64()
+                            chart[k+2]=0
+                            assert !sahara_water(chart,p,u,v)
+                            chart[k+2]=14
+                        }
+                    }
+                }
+            }
+            assert !sahara_water(chart,p,2560,v) && !sahara_water(chart,p,u, -1)
+            assert !sahara_water(chart[..SAHARA_BYTES-1],p,u,v)
+        }
+    }
+}
+
+test "Lake Sahara boat and wake stay on water, mark damage and blend into a printable frame" {
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let chart=sahara_chart()
+    let ref=Vec.filled(252*382,0u32)
+    let now=1798401960000i64
+    let trip=sahara_at(now,Conditions{})
+    for i in 0i32..11 {
+        let pan=if i==9 {Pan{}} else {Pan{x: -6610+i%2,y:3050+(i/2)%2}}
+        let t=if i==7 {vegas_date(1801360680000)} else {vegas_date(now)}
+        let phase=if i>=4 && i<=6 {now+35000} else {now}
+        let clock=DistrictClock{now:now,phase:phase}
+        let join=MotionJoin{outgoing:now,weight:if i==4 {256u32} else if i==5 {128} else {0}}
+        let bits=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        if i==10 {for b in mut chart {b=0}}
+        if i==8 {sahara_foreground(mut pix,mut keys,mut bits,[],pan,t,clock,join)}
+        else {sahara_draw(mut pix,mut keys,mut bits,chart,pan,t,clock,join,trip)}
+        let count=0i32
+        let changes=0i32
+        for j in 0u64..ref.len() {
+            let x=2*SAHARA_LEFT+(j%252).to_i32()-pan.x
+            let y=2*SAHARA_TOP+(j/252).to_i32()-pan.y
+            if x<0 || x>=2560 || y<0 || y>=1664 {continue}
+            let k=(2560*y+x).to_u64()
+            if i==0 {ref[j]=pix[k]}
+            if pix[k]!=ref[j] {changes+=1}
+            if pix[k]==0 {continue}
+            assert sahara_water(chart,pan,x,y)
+            let col=x/5
+            let row=(y+1)/7
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            assert keys[(row*512+col).to_u64()]==0
+            assert (bits&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            count+=1
+        }
+        if i<5 {assert changes==0}
+        else if i<8 {assert changes>6}
+        if i<8 {assert bits!=0 && count>7 && count<100}
+        else {assert bits==0 && count==0}
+        if i==7 {
+            ascii_finish(mut pix,keys)
+            assert ascii_frame(pix)
+        }
+        for c in mut pix {c=0}
+    }
+}
