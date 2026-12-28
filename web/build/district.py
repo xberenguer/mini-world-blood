@@ -2,10 +2,17 @@
 
 Only public source files are handled here. Blood owns all survey processing.
 """
+from email.utils import parsedate_to_datetime
+import errno
 import hashlib
+from http.client import IncompleteRead
 import os
 from pathlib import Path
+import socket
+import ssl
+import tempfile
 import time
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import build_opener, HTTPRedirectHandler
 import zipfile
@@ -33,24 +40,93 @@ TILES = (
 )
 
 
-def copy_checked(stream, name, size, expected):
+def copy_body(stream, dest, name, size, expected):
     digest = hashlib.sha256()
+    while size:
+        block = stream.read(min(size, 1024 * 1024))
+        if not block:
+            # A sized HTTP read can return EOF without raising IncompleteRead.
+            raise IncompleteRead(b"", size)
+        digest.update(block)
+        dest.write(block)
+        size -= len(block)
+    if stream.read(1) or digest.hexdigest() != expected:
+        raise SystemExit(f"Changed district input: {name}")
+
+
+def copy_checked(stream, name, size, expected):
     with open(name, "xb") as dest:
-        while size:
-            block = stream.read(min(size, 1024 * 1024))
-            if not block:
-                raise SystemExit(f"Short district input: {name}")
-            digest.update(block)
-            dest.write(block)
-            size -= len(block)
-        if stream.read(1) or digest.hexdigest() != expected:
-            raise SystemExit(f"Changed district input: {name}")
+        try:
+            copy_body(stream, dest, name, size, expected)
+        except IncompleteRead:
+            raise SystemExit(f"Short district input: {name}") from None
     print(f"{name}: OK", flush=True)
 
 
 class FixedSources(HTTPRedirectHandler):
     def redirect_request(self, *args):
         raise SystemExit("District source redirected. Review the pinned URL.")
+
+
+def retry_delay(error, attempt):
+    delay = 2 << attempt
+    if isinstance(error, HTTPError):
+        error.close()
+        if error.code != 429 and not 500 <= error.code < 600:
+            return None
+        value = (error.headers.get("Retry-After", "") if error.headers else "").strip()
+        if value:
+            try:
+                wait = (float(value) if value.isdecimal()
+                        else parsedate_to_datetime(value).timestamp() - time.time())
+                delay = max(delay, wait)
+            except (TypeError, ValueError, OverflowError):
+                pass  # A malformed hint does not disable the local backoff.
+        return delay
+    cause = error.reason if isinstance(error, URLError) else error
+    if isinstance(cause, ssl.SSLError):
+        return None
+    if isinstance(cause, (ConnectionError, socket.timeout, TimeoutError, IncompleteRead)):
+        return delay
+    if isinstance(cause, socket.gaierror):
+        return delay if cause.errno == socket.EAI_AGAIN else None
+    if isinstance(cause, OSError) and cause.errno in (
+            errno.ENETDOWN, errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ETIMEDOUT):
+        return delay
+    return None
+
+
+def download(name, url, size, expected):
+    if os.path.lexists(name):
+        raise FileExistsError(name)
+    opener = build_opener(FixedSources)
+    deadline = time.monotonic() + 240
+    retries = 4
+    for attempt in range(retries + 1):
+        # Start from byte zero each time. Publish only a complete, checked
+        # file, without replacing a destination created during the transfer.
+        with tempfile.TemporaryDirectory(dir=Path(name).parent) as scratch:
+            part = Path(scratch) / "part"
+            try:
+                with opener.open(url, timeout=120) as source, part.open("xb") as dest:
+                    length = getattr(source, "headers", {}).get("Content-Length")
+                    if length is not None and length.strip() != str(size):
+                        raise SystemExit(f"Changed district input size: {name}")
+                    copy_body(source, dest, name, size, expected)
+            except (OSError, IncompleteRead) as error:
+                delay = retry_delay(error, attempt)
+                # Never ignore a long server backoff by retrying earlier.
+                if attempt == retries or delay is None or delay > 60 or time.monotonic() + delay >= deadline:
+                    if isinstance(error, IncompleteRead):
+                        raise SystemExit(f"Short district input: {name}") from None
+                    raise
+                reason = f"HTTP {error.code}" if isinstance(error, HTTPError) else type(error).__name__
+            else:
+                os.link(part, name)
+                print(f"{name}: OK", flush=True)
+                return
+        print(f"{name}: {reason}, retry {attempt+1}/{retries} in {delay:g}s", flush=True)
+        time.sleep(delay)
 
 
 def fetch(name, url, size, expected):
@@ -62,15 +138,14 @@ def fetch(name, url, size, expected):
         if (not base.is_absolute() or not path.is_absolute() or path.is_symlink()
                 or not path.is_file() or path.stat().st_size != size):
             raise SystemExit(f"Missing or invalid local district input: {name}")
-        source = path.open("rb")
-    else:
-        if "PBF" in os.environ:
-            raise SystemExit("Set DISTRICT_INPUTS for a fully offline district build.")
-        if url.startswith(NAIP):
-            time.sleep(2)
-        source = build_opener(FixedSources).open(url, timeout=120)
-    with source:
-        copy_checked(source, name, size, expected)
+        with path.open("rb") as source:
+            copy_checked(source, name, size, expected)
+        return
+    if "PBF" in os.environ:
+        raise SystemExit("Set DISTRICT_INPUTS for a fully offline district build.")
+    if url.startswith(NAIP):
+        time.sleep(2)
+    download(name, url, size, expected)
 
 
 def main():
