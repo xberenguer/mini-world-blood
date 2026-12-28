@@ -411,7 +411,7 @@ async function loadBepis() {
   const timeout = setTimeout(() => job.abort(), 60000);
   try {
     const bytes = await editionBytes('bepis.txt.gz', 10205966,
-      '28447f056dbf923b2c143edb517fa49c70374a7c50db36a17fe45a1319ec6587', job.signal);
+      'd4be7b3fe34fbd5a785982c9e34bf993247daefda946d90a0481f6e9f971588b', job.signal);
     if (!failed && !job.signal.aborted && bepisFetch === job) {
       maps.set(14, bytes);
       postMessage({ type: 'bepis' });

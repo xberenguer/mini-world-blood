@@ -16,7 +16,9 @@ priv fn gallery_plates(mut day:[u32],mut md:[u32])->bool needs {std.sys.Fs} {
 }
 
 priv fn gallery_take(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
-    if args.len()!=10 && (args.len()!=11 || args[10]!="--require-bepis") {return 2}
+    let hold=args.len()==11 && args[10]=="--day-hold"
+    let spot=args.len()==11 && args[10]=="--require-bepis"
+    if args.len()!=10 && !spot && !hold {return 2}
     let .Some(ms)=view_integer(args[1],1577836800000,4102444800000) else {return 2}
     let .Some(x)=view_integer(args[2],PAN_SUMMERLIN.to_i64(),PAN_FAR_EAST.to_i64()) else {return 2}
     let .Some(y)=view_integer(args[3],PAN_NORTH.to_i64(),PAN_FAR_SOUTH.to_i64()) else {return 2}
@@ -24,9 +26,10 @@ priv fn gallery_take(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
     let .Some(row)=view_integer(args[5],1,236) else {return 2}
     let .Some(cols)=view_integer(args[6],33,512-col) else {return 2}
     let .Some(rows)=view_integer(args[7],1,237-row) else {return 2}
-    let .Some(count)=view_integer(args[8],1,160) else {return 2}
+    let .Some(count)=view_integer(args[8],1,if hold {170i64} else {160i64}) else {return 2}
     let .Some(step)=view_integer(args[9],1,259200000) else {return 2}
-    if ms+(count-1)*step>4102444800000 {return 2}
+    if hold && (count!=170 || step!=100) {return 2}
+    if ms+(if hold {17000} else {(count-1)*step})>4102444800000 {return 2}
     let illustrated=args[0]=="--illustrated"
     let author=" City 1 by Marcelo Eduardo Oliveira (c) Google "
     let credit=" (c) OpenStreetMap contributors "
@@ -42,7 +45,7 @@ priv fn gallery_take(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
     let map=south_load()
     if !valley_ready(map) || map.solar.data is .None || map.leds is .Some(_) ||
             map.rw_west is .Some(_) || map.rw_east is .Some(_) {return 3}
-    if args.len()==11 && map.bepis is .None {
+    if spot && map.bepis is .None {
         std.sys.Stdio.eprintln("Missing BEPIS edition for the requested show preview")
         return 3
     }
@@ -76,8 +79,24 @@ priv fn gallery_take(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
     if illustrated && rtc.calendar.len()==0 {return 3}
     let saved=Vec.filled(height*width,0u32)
     for i in 0i64..count {
-        let clock=ms+i*step
-        if !window_start(mut city,day,night,md,mn,clock,1000+i*step,[],[]) {return 4}
+        // Start on the existing still, then reproduce Command-F2. Give
+        // the first repeat its real 250 ms timestamp between GIF frames.
+        // A final sample on the dial stop completes exactly one revolution.
+        let age=if hold && i==count-1 {16986i64} else {i*step}
+        let clock=ms+age
+        if hold && i==1 {dial_key(mut city.dial,2,1000)}
+        if hold && age>=250 {
+            if (i-1)*step<250 {dial_key(mut city.dial,4,1250)}
+            dial_key(mut city.dial,4,1000+age)
+        }
+        if !window_start(mut city,day,night,md,mn,clock,1000+age,[],[]) {return 4}
+        if hold && i>0 {
+            let distance=60000+dial_distance(age-250)
+            if city.dial.value!=distance%86400000 || (i==count-1 && distance!=86400000) {
+                std.sys.Stdio.eprintln("Unexpected day hold at frame ${i}")
+                return 4
+            }
+        }
         if !illustrated {web_sunlight(mut city,day,night,md,mn)}
         window_observations(mut city,day,night,md,mn,rtc,clock,Conditions{},Observations{})
         if city.pan.x!=x.to_i32() || city.pan.y!=y.to_i32() || !ascii_frame(city.pixels) {
