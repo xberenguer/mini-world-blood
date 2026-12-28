@@ -37,7 +37,72 @@ priv fn valley_road_stroke(mut out:[u32],r:ValleyRoad,day:u32,exposure:u32,night
 // The optional outer streets can meet the registered city on one
 // side of a row. Restrict these rows to the exterior interval.
 priv fn valley_road_trimmed(mut out:[u32],r:ValleyRoad,day:u32,exposure:u32,night:[u8],cut:MapBox,mut profile:[u8]) {
-    let radius=r.half+1.5
+    valley_road_span(mut out,r,day,exposure,night,cut,mut profile,ValleySeam{},ValleySeam{})
+}
+
+// Select the nearer centreline once where matching road ends overlap.
+// Both strokes use the very same split in ground metres. At a tie the
+// incoming stroke wins. The endpoint is already on the shared Q64 grid.
+@derive(Copy)
+struct ValleySeam {x:f64=0.0,y:f64=0.0,active:bool=false}
+
+priv fn valley_road_seam(a:ValleyRoad,b:ValleyRoad)->ValleySeam {
+    if a.kind<4 || a.kind!=b.kind || a.layer!=0 || b.layer!=0 || a.bridge || b.bridge ||
+        a.half!=b.half || a.x1!=b.x0 || a.y1!=b.y0 {return ValleySeam{}}
+    let x=a.x1-a.x0
+    let y=a.y1-a.y0
+    let u=b.x1-b.x0
+    let v=b.y1-b.y0
+    let aa=valley_road_dot(x,y,x,y)
+    let bb=valley_road_dot(u,v,u,v)
+    let diameter=2.0*a.half+3.0
+    if std.f64.min(aa,bb)<diameter*diameter {return ValleySeam{}}
+    let l=std.f64.sqrt(aa)
+    let h=std.f64.sqrt(bb)
+    if valley_road_dot(x,y,u,v)<0.85*l*h {return ValleySeam{}}
+    // Apply the metric to the sum of the unit tangents once per join.
+    let dx=x/l+u/h
+    let dy=y/l+v/h
+    ValleySeam{x:valley_road_dot(1.0,0.0,dx,dy),y:valley_road_dot(0.0,1.0,dx,dy),active:true}
+}
+
+// Project a one-sample square onto the unit ground normal. Its two
+// spans are |dy| and |dx| divided by the projection determinant and
+// the chord length in metres. Integrate their trapezoidal density.
+@derive(Copy)
+struct ValleyFoot {
+    extent:f64=0.0,flat:f64=0.0,slope:f64=0.0,corner:f64=0.0
+}
+
+priv fn valley_road_foot(r:ValleyRoad,dx:f64,dy:f64,inv:f64)->ValleyFoot {
+    if r.kind<4 || r.layer!=0 || r.bridge || r.half<2.28 || inv>1.0/64.0 {return ValleyFoot{}}
+    let scale=std.f64.sqrt(inv)/0.104025233969
+    let u=std.f64.abs(dx)*scale
+    let v=std.f64.abs(dy)*scale
+    let a=std.f64.max(u,v)
+    let b=std.f64.min(u,v)
+    ValleyFoot{extent:(a+b)*0.5,flat:(a-b)*0.5,slope:256.0/a,
+        corner:if b>0.0 {128.0/(a*b)} else {0.0}}
+}
+
+@inline
+priv fn valley_road_area(f:ValleyFoot,s:f64)->u32 {
+    let d=std.f64.abs(s)
+    if d>=f.extent {return if s>0.0 {256u32} else {0}}
+    if d<=f.flat {return (128.5+s*f.slope).to_u32()}
+    let w=f.extent-d
+    let edge=w*w*f.corner
+    ((if s>0.0 {256.0-edge} else {edge})+0.5).to_u32()
+}
+
+priv fn valley_road_span(mut out:[u32],r:ValleyRoad,day:u32,exposure:u32,night:[u8],
+        cut:MapBox,mut profile:[u8],head:ValleySeam,tail:ValleySeam) {
+    let dx=r.x1-r.x0
+    let dy=r.y1-r.y0
+    if dx==0.0 && dy==0.0 {return}
+    let inv=1.0/valley_road_dot(dx,dy,dx,dy)
+    let foot=valley_road_foot(r,dx,dy,inv)
+    let radius=r.half+std.f64.max(1.5,foot.extent)
     // Row norms of strip_xy, rounded up. Test actual round-ended
     // distance below. Keep endpoints outside the tile for joins.
     let left=std.num.max(0,std.f64.ceil(std.f64.min(r.x0,r.x1)-radius*0.386).to_i32())
@@ -45,9 +110,6 @@ priv fn valley_road_trimmed(mut out:[u32],r:ValleyRoad,day:u32,exposure:u32,nigh
     let top=std.num.max(0,std.f64.ceil(std.f64.min(r.y0,r.y1)-radius*0.271).to_i32())
     let bottom=std.num.min(256,std.f64.floor(std.f64.max(r.y0,r.y1)+radius*0.271).to_i32()+1)
     if left>=right || top>=bottom {return}
-    let dx=r.x1-r.x0
-    let dy=r.y1-r.y0
-    let inv=1.0/valley_road_dot(dx,dy,dx,dy)
     // The nearest centreline point can be at most 0.271*r rows
     // away, including at a cap. At this row's line intersection
     // allow that much drift in x plus the full projected radius.
@@ -76,8 +138,15 @@ priv fn valley_road_trimmed(mut out:[u32],r:ValleyRoad,day:u32,exposure:u32,nigh
             let v=b-t*dy
             let d2=valley_road_dot(u,v,u,v)
             if d2>=radius*radius {continue}
+            if head.active && a*head.x+b*head.y<=0.0 {continue}
+            if tail.active && (a-dx)*tail.x+(b-dy)*tail.y>0.0 {continue}
             let d=std.f64.sqrt(d2)
-            let alpha=std.f64.min(256.0,(radius-d)*(256.0/3.0)+0.5).to_u32()
+            // Keep the old round terminal caps. The 50% contour stays
+            // at the original surveyed half width in both filters.
+            let straight=foot.extent>0.0 && (head.active || t>0.0) && (tail.active || t<1.0)
+            let alpha=if straight {valley_road_area(foot,r.half-d)}
+                else {std.f64.clamp((r.half+1.5-d)*(256.0/3.0)+0.5,0.0,256.0).to_u32()}
+            if straight && alpha==0 {continue}
             let color=if r.bridge && d>=r.half-0.9 {rail} else {body}
             if day<256 {color=twilight(color,valley_road_night(night,x,y),day)}
             let k=(y*256+x).to_u64()
@@ -104,9 +173,16 @@ fn valley_road_light(mut out:[u32],raw:[u8],x:i32,y:i32,sun:MojaveSun,night:[u8]
     if out.len()!=256*256 {return}
     let s=valley_roads(raw,x,y)
     let (day,exposure)=valley_road_exposure(sun)
+    if s.count==0 {return}
+    let none=[0u8;1]
+    let head=ValleySeam{}
+    let r=valley_road(raw,s,0)
     for j in 0u64..s.count {
-        let r=valley_road(raw,s,j)
-        if r.kind>0 {valley_road_stroke(mut out,r,day,exposure,night)}
+        let ahead=if j+1<s.count {valley_road(raw,s,j+1)} else {ValleyRoad{}}
+        let tail=valley_road_seam(r,ahead)
+        if r.kind>0 {valley_road_span(mut out,r,day,exposure,night,MapBox{},mut none[..0],head,tail)}
+        head=tail
+        r=ahead
     }
 }
 
