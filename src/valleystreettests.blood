@@ -1,0 +1,96 @@
+namespace projector
+
+// One synthetic stroke in a known section. Aim it across a city
+// boundary or a crossing on the road beneath it.
+priv fn valley_street_fixture(x:i32,y:i32,u:i32,v:i32,local:bool,deck:bool)->Vec<u8> {
+    let a=VALLEY_ROAD_DATA
+    let raw=Vec.filled(a+16,0u8)
+    let z=[0x31445256u32,1798320081,18944,10752,128,84,256,1]
+    for i in 0u64..8 {std.bytes.store_u32_le_slice(mut raw,4*i,z[i])}
+    let first=(x/256+74+(y/256+42)*128).to_u64()
+    for i in first..10752 {std.bytes.store_u32_le_slice(mut raw,36+4*i,1)}
+    let dx=if local {16i32} else {0}
+    let dy=16-dx
+    std.bytes.store_u32_le_slice(mut raw,a,valley_roads_pair((u-dx)*64,(v-dy)*64))
+    std.bytes.store_u32_le_slice(mut raw,a+4,valley_roads_pair((u+dx)*64,(v+dy)*64))
+    let kind=if local {1u32} else {7}
+    let flags=if deck {25u32} else {8}
+    std.bytes.store_u32_le_slice(mut raw,a+8,80|(kind<<16)|(flags<<24))
+    valley_roads_seal(mut raw)
+    raw
+}
+
+test "Outer streets require both pinned checksums and leave the major pack independent" {
+    let roads=valley_street_fixture(-6400,-256,157,128,false,false)
+    assert valley_roads_valid(roads)
+    assert !valley_streets_valid([],roads) && !valley_streets_valid(roads,roads)
+    let major=Vec.filled(2149888,0u8)
+    let local=Vec.filled(VALLEY_STREET_MAX,0u8)
+    let h=[0x31545356u32,0x58053670,0x42383bdd,1665028]
+    for i in 0u64..4 {std.bytes.store_u32_le_slice(mut local,4*i,h[i])}
+    std.bytes.store_u32_le_slice(mut major,2149884,h[1])
+    std.bytes.store_u32_le_slice(mut local,VALLEY_STREET_MAX-4,h[2])
+    assert valley_street_pair(local,major)
+    assert !valley_streets_valid(local,major)
+    for i in [0u64,4,8,12,1665040] {
+        local[i]=local[i]^1
+        assert !valley_street_pair(local,major)
+        local[i]=local[i]^1
+    }
+    major[2149884]=major[2149884]^1
+    assert !valley_street_pair(local,major)
+    let base=Vec.filled(65536,0x755838u32)
+    let absent=base.clone()
+    let rejected=base.clone()
+    let sun=MojaveSun{up:0.5}
+    valley_road_light(mut base,roads,-6400,-256,sun,[])
+    valley_street_light(mut absent,roads,[],-6400,-256,sun,[])
+    valley_street_light(mut rejected,roads,local,-6400,-256,sun,[])
+    for k in 0u64..65536 {assert base[k]==absent[k] && base[k]==rejected[k]}
+}
+
+test "Outer streets preserve the last urban sample at every signed city corner" {
+    let sky=MojaveSun{up:0.7}
+    let bg=0xbe9a74u32
+    for col in [(-6400i32,157i32),(4864,29)] {
+        for y in [-1792i32,3072] {
+            let x=col.0
+            let local=valley_street_fixture(x,y,col.1,128,true,false)
+            let tile=Vec.filled(65536,bg)
+            valley_street_layers(mut tile,[],local,x,y,sky,[])
+            for j in 127i32..=129 {
+                for i in col.1-12..=col.1+12 {
+                    let inside=x+i>= -6243 && x+i<4893 && y+j>= -1664 && y+j<3200
+                    assert (tile[(256*j+i).to_u64()]==bg)==inside
+                }
+            }
+        }
+    }
+    let hidden=valley_street_fixture(0,0,128,128,true,true)
+    let tile=Vec.filled(65536,bg)
+    valley_street_layers(mut tile,[],hidden,0,0,sky,[])
+    for c in tile {assert c==bg}
+}
+
+test "Outer streets interleave minor bridges and lower streets with the existing major roads" {
+    let sky=MojaveSun{up:1.0}
+    let bg=0xbe9a74u32
+    let x= -8704i32
+    let y= -1024i32
+    let main=brighten(0x716d68,290)
+    let street=brighten(0x776e65,290)
+    for over in [false,true] {
+        for under in [false,true] {
+            let major=valley_street_fixture(x,y,128,128,false,under)
+            let local=valley_street_fixture(x,y,128,128,true,over)
+            let tile=Vec.filled(65536,bg)
+            valley_street_layers(mut tile,major,local,x,y,sky,[])
+            assert tile[256*128+128]==if over && !under {street} else {main}
+            assert tile[256*128+140]==street && tile[256*140+128]==main
+            assert tile[256*140+140]==bg
+            let glow=Vec.filled(65*129,124u8)
+            valley_street_layers(mut tile,major,local,x,y,MojaveSun{},glow)
+            assert tile[256*128+140]==0x382f2a && tile[256*140+128]==0x382f2a
+        }
+    }
+}
