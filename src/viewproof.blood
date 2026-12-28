@@ -1,0 +1,108 @@
+namespace projector
+
+// One cold, offline native frame. Keep this diagnostic out of the
+// portable and web source sets along with the Linux entry point.
+@derive(Copy,Eq)
+struct ViewProof {ms:i64,x:i32,y:i32}
+
+// At most 13 decimal digits fit the simulation horizon. Check the
+// length before arithmetic so even hostile argv cannot overflow i64.
+priv fn view_integer(s:str,lo:i64,hi:i64)->Option<i64> {
+    if s.len()==0 {return .None}
+    let minus=s.byte(0)==45
+    let start=if minus {1u64} else {0}
+    if (minus && lo>=0) || s.len()==start || s.len()>start+13 {return .None}
+    let value=0i64
+    for i in start..s.len() {
+        let digit=s.byte(i)
+        if digit<48 || digit>57 {return .None}
+        value=value*10+digit.to_i64()-48
+    }
+    if minus {value= -value}
+    if value<lo || value>hi {return .None}
+    .Some(value)
+}
+
+fn view_proof_args(args:[str])->Option<ViewProof> {
+    if args.len()!=4 || args[0]!="--view-proof" {return .None}
+    // Use the same UTC interval as valid_ledger. Check each coordinate
+    // before narrowing it or passing it to the clamping pan constructor.
+    let .Some(ms)=view_integer(args[1],1577836800000,4102444800000) else {return .None}
+    let .Some(x)=view_integer(args[2],PAN_WEST.to_i64(),PAN_FAR_EAST.to_i64()) else {return .None}
+    let .Some(y)=view_integer(args[3],PAN_NORTH.to_i64(),PAN_FAR_SOUTH.to_i64()) else {return .None}
+    .Some(ViewProof{ms:ms,x:x.to_i32(),y:y.to_i32()})
+}
+
+// Same P6 bytes as ppm_frame. Publish with a single atomic replacement
+// so an interrupted capture never truncates the previous proof.
+priv fn view_publish(pixels:[u32])->bool needs {std.sys.Fs} {
+    if pixels.len()!=2560*1664 {return false}
+    let image=std.bytes.Bytes.with_capacity(2560*1664*3+32)
+    image.push_str("P6\n2560 1664\n255\n")
+    for c in pixels {
+        image.push_byte((c>>16).to_u8())
+        image.push_byte((c>>8).to_u8())
+        image.push_byte(c.to_u8())
+    }
+    try {std.sys.Fs.write_atomic("view-proof.ppm",std.bytes.Bytes.into_vec(move image))?}
+    catch {std.sys.IoError {..}=>return false}
+    true
+}
+
+fn view_proof(q:ViewProof,day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    if !valley_ready(map) || map.solar.data is .None {
+        std.sys.Stdio.eprintln("Need prepared south.bin, north.bin, valley.bin and matching sun.bin for --view-proof")
+        return 3
+    }
+    let city=window_city()
+    city.cache.south=map
+    city.pan=valley_pan(q.x,q.y)
+    // Local timetable only. With no keys, pointer or held dial, both
+    // the scene and LED phase use the requested millisecond directly.
+    let rtc=rtc_load()
+    if !window_frame(mut city,day,night,md,mn,rtc,q.ms,0,[],[]) ||
+            city.now!=q.ms || city.phase!=q.ms || city.pan.x!=q.x || city.pan.y!=q.y ||
+            !city.pan.valley || city.damage==0 || !ascii_frame(city.pixels) {
+        std.sys.Stdio.eprintln("Could not verify the requested native ASCII frame")
+        return 4
+    }
+    if !view_publish(city.pixels) {
+        std.sys.Stdio.eprintln("Cannot write view-proof.ppm")
+        return 5
+    }
+    std.sys.Stdio.eprintln("view-proof.ppm · 2560 × 1664 · UTC ms ${q.ms} · camera ${q.x},${q.y}")
+    0
+}
+
+test "View proof keeps signed half-steps and exact UTC milliseconds at both camera limits" {
+    let .Some(nw)=view_proof_args(["--view-proof","1577836800000","-1734","-3328"]) else {assert false;return}
+    let .Some(se)=view_proof_args(["--view-proof","4102444800000","7226","4736"]) else {assert false;return}
+    let .Some(odd)=view_proof_args(["--view-proof","1798790401234","4155","-321"]) else {assert false;return}
+    let .Some(home)=view_proof_args(["--view-proof","1798357582000","0","0"]) else {assert false;return}
+    assert nw==ViewProof{ms:1577836800000,x:PAN_WEST,y:PAN_NORTH}
+    assert se==ViewProof{ms:4102444800000,x:PAN_FAR_EAST,y:PAN_FAR_SOUTH}
+    assert odd==ViewProof{ms:1798790401234,x:4155,y: -321}
+    assert home==ViewProof{ms:1798357582000,x:0,y:0}
+    for q in [nw,se,odd,home] {
+        let pan=valley_pan(q.x,q.y)
+        assert pan.x==q.x && pan.tx==q.x && pan.y==q.y && pan.ty==q.y && pan.valley
+        assert selected_time(q.ms,CityDial{})==q.ms && motion_time(q.ms,CityDial{},0)==q.ms
+    }
+}
+
+test "View proof rejects malformed inputs, overflow, extra paths and out-of-survey positions" {
+    assert view_proof_args([]) is .None
+    assert view_proof_args(["--view-proof"]) is .None
+    assert view_proof_args(["--view-proof","1798790401234","0"]) is .None
+    assert view_proof_args(["--view-proof","1798790401234","0","0","file.ppm"]) is .None
+    assert view_proof_args(["--event-check","1798790401234","0","0"]) is .None
+    for s in ["1577836799999","4102444800001","1798790401","-1798790401234","1798790401234x","9223372036854775808"] {
+        assert view_proof_args(["--view-proof",s.clone(),"0","0"]) is .None
+    }
+    for s in ["","-","+1","--1","2.0","1e1"," 3","4 ","٠","4294967296","-99999999999999999999","file.ppm"] {
+        assert view_proof_args(["--view-proof","1798790401234",s.clone(),"0"]) is .None
+        assert view_proof_args(["--view-proof","1798790401234","0",s.clone()]) is .None
+    }
+    for x in ["-1735","7227"] {assert view_proof_args(["--view-proof","1798790401234",x.clone(),"0"]) is .None}
+    for y in ["-3329","4737"] {assert view_proof_args(["--view-proof","1798790401234","0",y.clone()]) is .None}
+}
