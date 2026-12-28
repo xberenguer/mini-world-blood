@@ -19,6 +19,10 @@ const format = new Intl.DateTimeFormat('en-US', {
 const localTime = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'America/Los_Angeles', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
 });
+const reportTime = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', timeZoneName: 'short',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+});
 const controls = document.querySelectorAll('.controls :is(button, select, input)');
 const enable = on => controls.forEach(el => { el.disabled = !on; });
 enable(false);
@@ -27,6 +31,15 @@ const edition = document.documentElement.dataset.edition;
 const illustrated = new URL(location.href).searchParams.get('map') !== 'survey';
 const worker = new Worker(new URL('./worker.js', import.meta.url));
 const tell = data => worker.postMessage(data);
+const weather = byId('weather'), weatherTip = byId('weather-tip');
+const weatherOff = weatherTip.textContent;
+let lastReport = 0;
+weather.checked = false;
+weather.onchange = () => {
+  lastReport = 0;
+  weatherTip.textContent = weather.checked ? 'Waiting for the city clock…' : weatherOff;
+  tell({ type: 'weather', enabled: weather.checked });
+};
 
 function notice(message, fatal = false) {
   clearTimeout(errorTimer);
@@ -35,6 +48,7 @@ function notice(message, fatal = false) {
   loading.hidden = true;
   if (fatal) {
     worker.terminate();
+    weather.disabled = true;
     enable(false);
     status.textContent = 'Stopped';
     status.dataset.state = 'loading';
@@ -79,10 +93,19 @@ function present(data) {
   }
   if (!layer) {
     enable(true);
+    weather.disabled = data.observed === undefined;
     loading.hidden = true;
     if (!navigator.connection?.saveData) explore(2);
   }
   layer = data.layer;
+  if (weather.checked && data.observed && lastReport !== data.observed) {
+    lastReport = data.observed;
+    weatherTip.textContent = lastReport > 0
+      ? 'NWS · KLAS observed ' + reportTime.format(lastReport) + '.'
+      : lastReport === -3 ? 'Preview uses simulated weather. Choose Now for airport observations.'
+      : lastReport === -1 ? 'Checking KLAS. Showing simulated weather.'
+      : 'No recent KLAS report available. Showing simulated weather.';
+  }
   if (deferred && layer >= deferred.required) navigate(deferred.code);
   if (data.y >= 1200 || data.x >= 3900) explore(3);
   if (data.place === 104 && data.x <= -1450) explore(4);
