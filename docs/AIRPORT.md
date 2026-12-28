@@ -6,7 +6,7 @@ The extended map shows KLAS at its registered scale. **Amber tails** mark simula
 
 **Cyan tails** mark reported aircraft on the airport view. Live mode uses a short playback buffer to interpolate positions. A missing report never turns into a simulated flight. On startup the runway can be empty until two usable observations bracket the display time. Stale tracks fade out. No callsigns, registrations or raw reports go into city history.
 
-The renderer recognizes [389 aircraft designators](jettypes.md), including [eleven four-engine variants](jetdetail.md). Length and span follow representative models. The [paint lookup](airpaint.md) distinguishes 15 dated commercial aircraft assignments from 15 estimated operator palettes. It uses neutral colors when there is no match. Logos and fine lettering fall below the character grid.
+The renderer recognizes [404 aircraft designators](jettypes.md), including [eleven four-engine variants](jetdetail.md) and [17 helicopter families](ROTORCRAFT.md). Length and span follow representative models. The [paint lookup](airpaint.md) distinguishes 15 dated commercial aircraft assignments from 15 estimated operator palettes. It uses neutral colors when there is no match. Logos and fine lettering fall below the character grid.
 
 This is an illustrative desktop scene. It cannot establish current runway use, air traffic clearances or flight status.
 
@@ -149,7 +149,7 @@ The [FAA approach system description](https://www.faa.gov/documentLibrary/media/
 
 The [aircraft renderer](../src/airshadow.blood) projects the swept wings, engines, fuselage and stabilizers onto the ground opposite the Las Vegas sun. It uses the selected sky on both sides of a time shift. The aircraft can approach more slowly while the sky advances. Morning and afternoon shadows change direction, and overcast conditions reduce their contrast. The original Strip camera keeps its own aircraft treatment.
 
-The surface reference is 3.85 m above the wheels. In the [Airbus A320 ground clearance table](https://www.airbus.com/sites/g/files/jlcbta136/files/2023-05/Airbus-techdata-AC-A320_0523.pdf), section 2-3-0, page 3, the 78,400 kg aft configuration gives 1.792 m and 5.904 m at F2 and F4. Their midpoint rounds to 3.85 m. All aircraft borrow that single height while their lengths and wingspans vary.
+The surface reference is 3.85 m above the wheels. In the [Airbus A320 ground clearance table](https://www.airbus.com/sites/g/files/jlcbta136/files/2023-05/Airbus-techdata-AC-A320_0523.pdf), section 2-3-0, page 3, the 78,400 kg aft configuration gives 1.792 m and 5.904 m at F2 and F4. Their midpoint rounds to 3.85 m. Rotorcraft use an estimated 1.65 m body height. Other categories can override the narrowbody reference.
 
 The shadow starts at the ground fix, before the camera compresses altitude. Airborne height uses the estimated runway grade. The shadow softens and fades between 25 and 140 m above the surface or when its horizontal reach grows from 125 to 240 m. The renderer caps grazing rays near four degrees and fades them out at the horizon. These are visual estimates. The model has no building occlusion, cloud positions or detailed terrain beyond the runway. A future survey could add a separate body height for the heaviest aircraft.
 
@@ -249,9 +249,9 @@ The northbound path left the prepared `south.bin` byte-identical, including all 
 
 ## Helicopters
 
-[Emitter category A7](https://support.adsbexchange.com/hc/en-us/articles/44705224053517-Emitter-Category-ADS-B-DO-260B-2-2-3-2-5-2) selects a helicopter when no more specific model is known. The [AS50 and EC30 type designators](https://skybrary.aero/sites/default/files/bookshelf/1810.pdf#page=45) use representative fuselage and rotor dimensions from the Airbus [H125](https://www.airbus.com/sites/g/files/jlcbta136/files/2025-01/master-ground-rescue-booklet-h125.pdf#page=3) and [H130](https://www.airbus.com/sites/g/files/jlcbta136/files/2025-01/master-ground-rescue-booklet-h130.pdf#page=4). The generic fallback uses an 11 m body and rotor diameter.
+An exact [helicopter designator](ROTORCRAFT.md) selects the body, landing gear, tail and main rotor. Emitter category A7 alone uses a generic 11 m helicopter. Fresh positions can remain visible below 15 knots, including a hover. The renderer prefers true heading to ground track when available and keeps the airframe through an interpolated segment. A moving disc is translucent. A stopped surface report shows separate blades.
 
-Fresh rotorcraft positions can remain visible below 15 knots, including a hover. The renderer prefers true heading to ground track when available and keeps the airframe through an interpolated segment. At this scale a spinning rotor is a faint disc. Blade shape at rest and the airport silhouette height are illustrative. The same track buffer and expiry rules apply. No scheduled helicopter is added to the offline airport.
+The gear, lights and rotor state are illustrative. Shared aircraft types never identify an operator, paint scheme or mission. The same track buffer and expiry rules apply. No scheduled helicopter is added to the offline airport.
 
 ## Light aircraft and business jets
 

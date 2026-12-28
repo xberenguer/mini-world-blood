@@ -32,6 +32,8 @@ The release suites passed 678 tests on Apple silicon, 674 on ARM64 Linux and 654
 
 [Reported rotorcraft](docs/AIRPORT.md#helicopters) use a short cabin, tail boom, rotor disc and compact shadow. A slow hover stays visible with fresh reports. The New Year update also includes the Plaza and four more Strip launches.
 
+[Seventeen helicopter profiles](docs/ROTORCRAFT.md) now use representative dimensions, tail and landing gear with two to five blades at rest. Only reports select these appearances. On Apple silicon 903 release checks passed, with two Linux-only checks skipped. All 2,040 cached ASCII views matched fresh redraws across the 17 profiles. Check shadow placement against surveyed ground elevations when those become available.
+
 ### Gateway shadows and evening lights
 
 The [Gateway Arches](docs/GATEWAY.md#light-on-the-boulevard) now cast their moving shadow across open pavement. At night the existing sweep lights the ground at the supports. The v2 northern survey supplies the building mask. Earlier maps keep their original view. The release runs passed 670 tests on macOS and 666 on Linux, plus 649 portable checks. Both map builds and 43 scene comparisons matched across hosts. In a separate replay, 912 full redraws matched with time changes, clipped pans and weather. Check intervening buildings along long rays when a height grid becomes available.
