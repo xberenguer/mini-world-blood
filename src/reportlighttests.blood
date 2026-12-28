@@ -1,0 +1,81 @@
+namespace projector
+
+// Each second sample extinguishes just one lamp group. A 28-sample
+// gap preserves the same 5x7 alignment in the two raster passes.
+priv fn report_light_probe(col:u64,row:i32,erj:bool)->RampJet {
+    let code=if erj {["E135","E145"][col%2]} else {["C152","C172","C182","C82S"][col%4]}
+    let track=if erj {22.5*((col/2)%16).to_f64()} else {45.0*((col/4)%8).to_f64()}
+    let mode=row%5
+    let p=Plane{model:airframe(code,""),opacity:256,track:track,
+        ground:mode<2 || mode==4,speed:if mode==0 {0.0} else if mode==2 || mode==3 {84.0} else {8.0},feet:3000.0}
+    let ms=if mode==3 {600i64} else {0}
+    let x=20.25+19.5*col.to_f64()+(if col>=32 {0.5} else {0.0})
+    let lamps=if erj {flight_lights(p,.Reported,.Away,-1,ms)} else {cessna_report(p,ms)}
+    RampJet{x:x,y:22.75+77.5*row.to_f64(),style:.Reported,p:p,lights:.Some(lamps)}
+}
+
+test "Cessna landing, taxi, beacon and strobe samples survive day and night ASCII" {
+    report_light_cells(false)
+}
+
+test "ERJ lights change the final ASCII cells on day and night backgrounds" {
+    report_light_cells(true)
+}
+
+priv fn report_light_cells(erj:bool) {
+    let src=Vec.filled(1280*832,0x192538u32)
+    for i in 512000u64..src.len() {src[i]=0xabc1d3}
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    for pass in 0i32..2 {
+        if pass==1 {let _=project(mut pix,src,mut keys,mut tiles)}
+        for row in 0i32..10 {
+            let light=if row<5 {0i32} else {256}
+            for col in 0u64..64 {
+                let j=report_light_probe(col,row,erj)
+                for n in 0i32..2 {
+                    if pass==0 {paint_ramp(mut src,j,0,light)}
+                    else {airframe_detail(mut pix,mut keys,mut tiles,j,light)}
+                    let lamps=lamp_snapshot(j,0)
+                    if row%5==1 {lamps.taxi=0}
+                    else if row%5==2 {lamps.landing=0}
+                    else if row%5==3 {lamps.strobe=0}
+                    else {lamps.beacon=0}
+                    j.lights=.Some(lamps)
+                    j.y+=28.0
+                }
+            }
+        }
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+    for row in 0i32..10 {
+        let strong=0i32
+        let hit=0i32
+        for col in 0u64..64 {
+            let j=report_light_probe(col,row,erj)
+            let cx=(j.x*2.0+0.5).to_u64()
+            let cy=(j.y*2.0+0.5).to_u64()
+            let peak=0i32
+            for y in cy-14..cy+15 {
+                for x in cx-17..cx+18 {
+                    let a=pix[2560*y+x]
+                    let b=pix[2560*(y+56)+x]
+                    let delta=0i32
+                    for shift in [0u32,8,16] {
+                        let v=((a>>shift)&255).to_i32()-((b>>shift)&255).to_i32()
+                        delta+=if v<0 {-v} else {v}
+                    }
+                    if delta>peak {peak=delta}
+                }
+            }
+            let fitted=erj || col%4!=0 || (row%5!=1 && row%5!=3)
+            assert (peak>0)==(row%5!=0 && fitted)
+            if peak>=24 {strong+=1}
+            if peak>0 {hit+=1}
+        }
+        // Leave some margin for alignment over a single character cell.
+        assert 100*strong>=85*hit
+    }
+}
