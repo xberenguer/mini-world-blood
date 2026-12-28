@@ -1,8 +1,8 @@
 # CC 215 at Cliff Shadows
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1798507768074,-13700,600"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215.webp?v=28r1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215.gif?v=28r1" alt="Headlights and red taillights cross the 215 through the old map edge in both directions at dusk." width="800"></picture></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798507768074,-13700,600"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215.gif?v=28r2" alt="Headlights and red taillights cross the 215 through the old map edge in both directions at dusk." width="800"></picture></a>
 
-[Cross the old boundary](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,-13700,600) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215-view.webp?v=28r1) · Normal speed · Dec 28, 2026 · 5:29 PM PST
+[Cross the old boundary](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,-13700,600) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215-view.webp?v=28r2) · Normal speed · Dec 28, 2026 · 5:29 PM PST
 
 At pan `-13700,600`, the Bruce Woodbury Beltway crosses the original Summerlin survey at display column 1214. Northbound traffic heads up and left toward W Alexander Road. Southbound traffic curves down and right toward the Cheyenne Avenue and Cliff Shadows Parkway interchange. At dusk, watch a red tail and white headlights pass the seam on opposite carriageways.
 

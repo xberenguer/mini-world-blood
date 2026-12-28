@@ -1,8 +1,8 @@
 # A small wake across Boulder Basin
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1781968220550,23490,-13372"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-boulder.webp?v=28r1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-boulder.gif?v=28r1" alt="A cream boat draws a V-shaped wake across the blue-green water of Boulder Basin." width="500"></picture></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1781968220550,23490,-13372"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-boulder.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-boulder.gif?v=28r2" alt="A cream boat draws a V-shaped wake across the blue-green water of Boulder Basin." width="500"></picture></a>
 
-[Follow the wake](https://xberenguer.github.io/mini-world-blood/#view=1781968220550,23490,-13372) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-boulder-view.webp?v=28r1) · 3.6× speed · Jun 20, 2026 · 8:10 AM PDT
+[Follow the wake](https://xberenguer.github.io/mini-world-blood/#view=1781968220550,23490,-13372) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-boulder-view.webp?v=28r2) · 3.6× speed · Jun 20, 2026 · 8:10 AM PDT
 
 Set pan `23490 -13372`. Watch the center of the lake for a cream bow
 and two thin, spreading lines of foam. The stern is amber. Halfway

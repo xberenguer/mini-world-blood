@@ -1,0 +1,173 @@
+namespace projector
+
+// Las Vegas Motor Speedway, main oval. The four 2026 race windows,
+// flag reports and bank measurements are in docs/SPEEDWAY.md. The
+// small group represents the field. No individual car is tracked.
+@derive(Copy)
+struct SpeedwayRun {live:bool=false,yellow:bool=false,lap:f64=0.0,bunch:f64=0.0}
+
+// Integral of an eight-second speed change, centred on a flag.
+// The two halves cancel, preserving elapsed time under each flag.
+priv fn speedway_shift(dt:i32)->f64 {
+    if dt<= -4000 {return 0.0}
+    if dt>=4000 {return dt.to_f64()}
+    let t=(dt+4000).to_f64()
+    t*t/16000.0
+}
+
+priv fn speedway_run(t:VegasTime,ms:i64)->SpeedwayRun {
+    if t.year!=2026 {return SpeedwayRun{}}
+    let date=t.month*100+t.day
+    let i=match date {314=>0u64,315=>1,1003=>2,1004=>3,_=>return SpeedwayRun{}}
+    let start=[876i32,793,1005,880]
+    let seconds=[9245i32,9677,8018,9784]
+    let laps=[200i32,267,201,267]
+    let paced=[42i32,20,21,21]
+    let age=(t.hour*60+t.minute-start[i])*60000+(ms%60000).to_i32()
+    let duration=seconds[i]*1000
+    if age<0 || age>=duration {return SpeedwayRun{}}
+    // Local minutes after each green flag. The first March caution
+    // shares its reported start minute with the start of the race.
+    let begin=[0i32,11,34,49,72,94,106,120,42,95,126,25,38,65,23,47,60,104]
+    let end=[7i32,20,46,57,83,101,114,128,54,107,135,37,50,77,31,57,68,113]
+    let slice=[0u64,8,11,14,18]
+    let total=0i32
+    let slow=0.0f64
+    let bunch=0.0f64
+    let yellow=false
+    for k in slice[i]..slice[i+1] {
+        let a=begin[k]*60000
+        let b=end[k]*60000
+        if age>=a && age<b {yellow=true}
+        total+=b-a
+        slow+=if a==0 {age.to_f64()} else {speedway_shift(age-a)}
+        slow-=speedway_shift(age-b)
+        bunch+=(std.num.clamp(age-a,0,60000)-std.num.clamp(age-b,0,60000)).to_f64()/60000.0
+    }
+    let green=(age.to_f64()-slow)*(laps[i]-paced[i]).to_f64()/(duration-total).to_f64()
+    SpeedwayRun{live:true,yellow:yellow,lap:green+slow*paced[i].to_f64()/total.to_f64(),bunch:bunch}
+}
+
+// Centre and tangent from a closed cubic in hundredths of a source
+// sample. The 64 intervals divide a surveyed loop of 2477.5 metres.
+priv fn speedway_axis(v:[i32],i:u64,t:f64)->(f64,f64) {
+    let a=v[(i+63)%64]
+    let b=v[i]
+    let c=v[(i+1)%64]
+    let d=v[(i+2)%64]
+    let h=(c-a).to_f64()
+    let f=(2*a-5*b+4*c-d).to_f64()
+    let g=(3*b-3*c+d-a).to_f64()
+    ((2.0*b.to_f64()+t*(h+t*(f+t*g)))/200.0,(h+t*(2.0*f+3.0*t*g))/7742.1875)
+}
+
+@derive(Copy)
+struct SpeedwayLine {x:f64,y:f64,tx:f64,ty:f64,nx:f64,ny:f64}
+
+priv fn speedway_line(lap:f64)->SpeedwayLine {
+    // Ways 27545411, 1548033196 and 1548033195, following one-way
+    // traffic. © OpenStreetMap contributors, ODbL 1.0.
+    let x=[27240i32,27411,27581,27752,27923,28093,28264,28434,
+        28605,28775,28860,28786,28558,28118,27442,26563,
+        25491,24266,22915,21480,19998,18509,17054,15673,
+        14400,13274,12317,11479,10641,9803,8972,8207,
+        7548,7002,6568,6248,6045,5967,6009,6170,
+        6452,6856,7408,7961,8513,9066,9654,10429,
+        11406,12551,13841,15234,16697,18187,19665,21094,
+        22431,23646,24701,25574,26238,26677,26899,27070]
+    let y=[ -559164i32,-560203,-561241,-562280,-563319,-564357,-565396,-566435,
+        -567473,-568512,-569555,-570600,-571634,-572634,-573567,-574414,
+        -575144,-575745,-576192,-576481,-576598,-576545,-576321,-575932,
+        -575393,-574712,-573913,-573051,-572188,-571325,-570459,-569564,
+        -568627,-567656,-566657,-565637,-564601,-563557,-562512,-561472,
+        -560444,-559436,-558462,-557489,-556515,-555541,-554578,-553682,
+        -552890,-552217,-551688,-551311,-551102,-551058,-551192,-551487,
+        -551945,-552546,-553280,-554124,-555057,-556054,-557087,-558125]
+    let p=(lap-std.f64.floor(lap))*64.0
+    let i=p.to_u64()%64
+    let t=p-std.f64.floor(p)
+    let (a,u)=speedway_axis(x,i,t)
+    let (b,v)=speedway_axis(y,i,t)
+    // Measured crossfall every second station, in percent. Rotate
+    // one metre on the ground before applying the oblique projection.
+    let slope=[11i32,10,10,10,11,20,31,36,36,36,36,36,36,23,16,16,
+        16,16,16,15,16,16,16,25,35,36,36,36,36,36,31,16]
+    let j=i/2
+    let s=slope[j].to_f64()+(slope[(j+1)%32]-slope[j]).to_f64()*((i%2).to_f64()+t)*0.5
+    let rise=0.00275*s
+    SpeedwayLine{x:a,y:b-7.0*rise,tx:u,ty:v,nx:1.427238*v-0.006345*u,
+        ny:0.006345*v-0.700682*u+rise}
+}
+
+// One 8 by 8 BSN1 block on each of the four crossed sections.
+priv fn speedway_registered(raw:[u8])->bool {
+    let slot=[505u64,643,104,289]
+    let number=[506u64,637,105,269]
+    let stamps=[0x3df42067u32,0x89829a9e,0x99962de7,0x7d7905c1]
+    for k in 0u64..4 {
+        let tile=basin_tile(raw,74+(k%2).to_i32(),19+(k/2).to_i32())
+        if tile==0 || basin_pair(raw,tile+2)<number[k] || basin_pair(raw,tile+8+2*slot[k])!=number[k] {
+            return false
+        }
+        let extra=if basin_pair(raw,tile)>0 {16384u64} else {0}
+        let at=tile+BASIN_BLOCK+extra+192*(number[k]-1)
+        if at+192>raw.len() || std.hash.crc32c(raw[at..at+192])!=stamps[k] {return false}
+    }
+    true
+}
+
+priv fn speedway_surface(mut grid:[u32],s:MapBox,r:SpeedwayRun,light:i32) {
+    let power=if r.live {std.num.max(154,light)} else {light}
+    let wall=brighten(0xf4e1c8,power.to_u32())
+    let asphalt=brighten(0x404044,power.to_u32())
+    let stripe=brighten(0xb5ada6,power.to_u32())
+    for k in 0i32..1024 {
+        let p=speedway_line(k.to_f64()/1024.0)
+        if p.x<s.left.to_f64()-6.0 || p.x>s.right.to_f64()+6.0 ||
+                p.y<s.top.to_f64()-6.0 || p.y>s.bottom.to_f64()+6.0 {continue}
+        for j in 0i32..6 {
+            let q= -6.0+3.0*j.to_f64()
+            let c=if j==0 {wall} else if j==5 {stripe} else {asphalt}
+            let _=basin_ink(mut grid,s,p.x+q*p.nx,p.y+q*p.ny,c,244)
+        }
+        if r.yellow && k%64==0 {
+            for n in 0i32..4 {
+                let _=basin_ink(mut grid,s,p.x-7.0*p.nx+p.tx*n.to_f64(),
+                    p.y-7.0*p.ny+p.ty*n.to_f64()-0.65,0xffba09,256)
+            }
+        }
+    }
+}
+
+priv fn speedway_cars(mut grid:[u32],s:MapBox,r:SpeedwayRun) {
+    let lag=[0i32,12,27,58,73,112,187,199,222,291,306,342,450,464,519,542,590,630]
+    let paint=[0xffdf0eu32,0x12c7ff,0xff361b,0xfbf5e2,0x54e55c,0xff7e19,0x9a79ff]
+    for j in 0u64..lag.len() {
+        let m=lag[j].to_f64()*(1.0-r.bunch)+j.to_f64()*10.0*r.bunch
+        let p=speedway_line(r.lap-m/2477.5)
+        let lane=if j%2==0 { -0.9f64} else {4.4}
+        let c=paint[j%paint.len()]
+        for k in 0i32..5 {
+            let a=k.to_f64()-2.0
+            let x=p.x+lane*p.nx+a*p.tx
+            let y=p.y+lane*p.ny+a*p.ty
+            let _=basin_ink(mut grid,s,x,y+0.18,0x141316,256)
+            let _=basin_ink(mut grid,s,x-p.nx,y-p.ny-0.36,c,256)
+            let _=basin_ink(mut grid,s,x+p.nx,y+p.ny-0.36,c,256)
+            let _=basin_ink(mut grid,s,x,y-0.56,if k==3 {0x263a48u32} else {c},256)
+        }
+    }
+}
+
+fn valley_speedway(mut grid:[u32],s:MapBox,ms:i64,raw:[u8],t:VegasTime)->bool {
+    if s.left>=300 || s.right<=49 || s.top>= -5500 || s.bottom<= -5777 ||
+        s.left<VALLEY_TILE_LEFT || s.right>VALLEY_TILE_RIGHT || s.top<VALLEY_TILE_TOP ||
+        s.bottom>VALLEY_TILE_BOTTOM || s.left>=s.right || s.top>=s.bottom ||
+        s.right-s.left>1281 || s.bottom-s.top>833 || grid.len()!=1281*833 ||
+        ms<0 || ms>253402300799999 {return false}
+    let r=speedway_run(t,ms)
+    if (!r.live && t.daylight==0) || !speedway_registered(raw) {return false}
+    speedway_surface(mut grid,s,r,t.daylight)
+    if r.live {speedway_cars(mut grid,s,r)}
+    r.live
+}

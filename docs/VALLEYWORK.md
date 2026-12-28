@@ -77,17 +77,21 @@ For an offline install, add `--source /path/to/archives` with all five original 
 
 ## Exploring the full rectangle
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1798507768074,-13700,600"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215.webp?v=28r1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215.gif?v=28r1" alt="Headlights and red taillights cross the 215 through the old map edge in both directions at dusk." width="800"></picture></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798507768074,-13700,600"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215.gif?v=28r2" alt="Headlights and red taillights cross the 215 through the old map edge in both directions at dusk." width="800"></picture></a>
 
-[Cross the old boundary](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,-13700,600) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215-view.webp?v=28r1) · Normal speed · Dec 28, 2026 · 5:29 PM PST
+[Cross the old boundary](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,-13700,600) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215-view.webp?v=28r2) · Normal speed · Dec 28, 2026 · 5:29 PM PST
 
 [Explore the boundaries and replay guide](VALLEYPLAN.md)
 
 Place the five uncompressed files beside the existing district files in
 a separate test installation. Start the ordinary city window. On macOS,
-choose **LV → Mountains & Lake Mead**. The submenu covers four Red Rock
-stops, Charleston Peak, Potosi, Jean and four Lake Mead stops. Choose
-**Central Strip** to return. Panning remains manual. The camera can move
+choose **LV → Mountains & Lake Mead**. The browser has the same group in
+**Destinations**. The 18 stops now include Cliff Shadows, Alexander and
+Hualapai, Gilcrease Orchard, Las Vegas Motor Speedway, Railroad Pass,
+Hemenway Valley Park and Boulder Basin. A destination changes the view
+and keeps the selected time. Use a [dated replay](VALLEYPLAN.md) to see
+a particular event. Choose **Central Strip** to return.
+Panning remains manual. The camera can move
 from `-37888` to `25088` horizontally and `-21504` to `19840` vertically
 in display pixels. These limits leave the entire viewport on the map.
 
@@ -129,6 +133,43 @@ all 11 new stops, the four corners, movement along each axis, Home and
 one-pixel steps over each old edge. The signed Mac window and the Linux
 Wayland compositor changed size, animated and restarted. A Linux virtual
 machine provided that comparison.
+
+### Open desert after dark
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798419180000,25088,-21504"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-desert-dusk.webp?v=28r2" alt="Ridgelines become silhouettes in the last light." width="780"></a>
+
+[Watch twilight](https://xberenguer.github.io/mini-world-blood/#view=1798419180000,25088,-21504) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-desert-dusk.webp?v=28r2) · Dec 27, 2026 · 4:53 PM PST
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798452000000,25088,-21504"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-desert-night.webp?v=28r2" alt="Faint dots mark exposed desert slopes after dark in an unlit corner." width="780"></a>
+
+[Inspect unlit ground at night](https://xberenguer.github.io/mini-world-blood/#view=1798452000000,25088,-21504) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-desert-night.webp?v=28r2) · Dec 28, 2026 · 2:00 AM PST
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,25088,-21504"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-desert-day.webp?v=28r2" alt="Morning light reveals the northeast corner of the survey." width="780"></a>
+
+[Compare daytime](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,25088,-21504) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-desert-day.webp?v=28r2) · Dec 28, 2026 · 9:30 AM PST
+
+The first printable dot needs a cell luma of 13. Unlit desert slopes
+previously peaked at 12, leaving spaces even on steep ridges. The
+[terrain renderer](../src/valleyrelief.blood) now lets exposed rock and
+scrub reach 16. This is a shading choice based on the measured slope.
+It adds no lamps and does not model the Moon. The adjustment fades out
+near city ground and before the first visible artificial glow.
+
+Compare the northeast corner at dusk on December 27, 2026, then at
+2 a.m. and 9:30 a.m. Pacific the next day. Save each proof separately.
+
+```sh
+./projector --mountain-proof 1798419180000 25088 -21504
+./projector --mountain-proof 1798452000000 25088 -21504
+./projector --mountain-proof 1798479000000 25088 -21504
+```
+
+Against `5a639ba`, the 2 a.m. proof went from zero to 46,916 two-tone
+cells out of 121,856. Mean displayed luma rose from 8.38 to 9.52 on a
+0–255 scale. The southwest corner at `-37888 19840` went from zero to
+37,267. The Mac comparison matched all 21 daylight views and preserved
+the night frame at each former city limit and one display pixel beyond.
+All 63 views passed the ASCII check on first draw and when held.
 
 ### Omarchy installation on December 28
 

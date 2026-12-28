@@ -1,8 +1,8 @@
 # Bighorns above the courts
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1784497382000,24458,-6118"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-hemenway.webp?v=28r1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-hemenway.gif?v=28r1" alt="Pale bighorn sheep pause and graze on the grass above the courts in Hemenway Valley Park." width="510"></picture></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1784497382000,24458,-6118"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-hemenway.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-hemenway.gif?v=28r2" alt="Pale bighorn sheep pause and graze on the grass above the courts in Hemenway Valley Park." width="510"></picture></a>
 
-[Watch the herd](https://xberenguer.github.io/mini-world-blood/#view=1784497382000,24458,-6118) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-hemenway-view.webp?v=28r1) · 6.7× speed · Jul 19, 2026 · 2:43 PM PDT
+[Watch the herd](https://xberenguer.github.io/mini-world-blood/#view=1784497382000,24458,-6118) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-hemenway-view.webp?v=28r2) · 6.7× speed · Jul 19, 2026 · 2:43 PM PDT
 
 A few pale backs move across the grass. One pauses and raises its head
 while the others keep grazing.

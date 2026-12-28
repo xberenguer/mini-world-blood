@@ -1,10 +1,10 @@
-# 165 things to look for in Las Vegas
+# 176 things to look for in Las Vegas
 
 **Try the winter rink at [Fontainebleau](#the-strat-fontainebleau-and-the-convention-center) (38), then the summer pool on the same deck (42).** For a surprise that lasts only seconds, catch the photo at the Welcome sign (69) or the Town Square balloon drop (80).
 
 **Click a bold date to replay it in the browser.** The replay links open the city at the indicated camera and Las Vegas time. The clock runs at normal speed. Reload to start again, or use **Now** to return to the present at the same spot. Times and crowds describe a simulation. They do not establish what happened on the street.
 
-[Tropicana and nearby stops](#tropicana-and-nearby-stops) · [Open the city](https://xberenguer.github.io/mini-world-blood/) · [Chance encounters](#streets-crossings-and-roadside-surprises) · [Winter rink and summer pool](#the-strat-fontainebleau-and-the-convention-center) · [Recent additions](#more-places-to-visit) · [Neon and the growing year](#neon-and-the-growing-year) · [West valley replays](#three-west-valley-replays) · [Replay examples](#replay-an-exact-moment)
+[Regional replays](#beyond-the-old-city-limits) · [Tropicana and nearby stops](#tropicana-and-nearby-stops) · [Open the city](https://xberenguer.github.io/mini-world-blood/) · [Chance encounters](#streets-crossings-and-roadside-surprises) · [Winter rink and summer pool](#the-strat-fontainebleau-and-the-convention-center) · [Recent additions](#more-places-to-visit) · [Neon and the growing year](#neon-and-the-growing-year) · [West valley replays](#three-west-valley-replays) · [Replay examples](#replay-an-exact-moment)
 
 | Winter at Fontainebleau | Two cars stop on I-15 |
 | :---: | :---: |
@@ -332,6 +332,31 @@ Follow the street from The Orleans to Koval and Paradise. Open each date separat
 | 164 | [Flushed](SPHERE.md#two-expressions) | Follow the sideways glance and the grin as the cheeks turn pink. **[Dec 27, 2026 at 21:58:32](https://xberenguer.github.io/mini-world-blood/#view=1798437512000,0,0)** | [Gaze and blush](../src/flushed.blood) |
 | 165 | [Crying](SPHERE.md#two-expressions) | The face catches its breath, then cries until the water reaches the roof. With BEPIS, the pool becomes the blue band on the label. **[Dec 27, 2026 at 21:59:18](https://xberenguer.github.io/mini-world-blood/#view=1798437558000,0,0)** | [Tears](../src/crying.blood) and [waterline](../src/tearpool.blood) |
 
+## Beyond the old city limits
+
+| The banked turn at the Speedway | Gilcrease Orchard in December |
+| :---: | :---: |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1791150723500,-930,-12108"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-speedway.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-speedway.gif?v=28r2" alt="The group of cars follows the bank through the north bend of the main oval." width="380"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1797732422000,-14532,-5510"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-gilcrease.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-gilcrease.gif?v=28r2" alt="A wagon headlamp passes three strings of lights at Gilcrease Orchard." width="380"></picture></a> |
+
+The [valley guide](VALLEYPLAN.md) has all eleven clips with full views.
+Choose **Load map** to open a replay in the browser. The extra download
+is 430 MB. Published schedules and surveyed sites guide the simulation.
+The positions of people, wildlife and vehicles are estimates.
+
+| No. | Place | What to look for at Las Vegas time |
+| --- | --- | --- |
+| 166 | [Cliff Shadows](CLIFF215.md) | Red and white lights head in opposite directions across the old map edge. **[Dec 28, 2026 at 17:29:28](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,-13700,600)** |
+| 167 | [Alexander and Hualapai](ALEXANDER.md) | Watch the standing line break up as the left turn opens. **[Dec 28, 2026 at 17:28:39](https://xberenguer.github.io/mini-world-blood/#view=1798507719750,-13648,-172)** |
+| 168 | [Scenic Drive cyclists](CALICO.md) | An orange jersey rounds the bend. The second rider follows in turquoise. **[Dec 27, 2026 at 09:37:24](https://xberenguer.github.io/mini-world-blood/#view=1798393044000,-14394,7460)** |
+| 169 | [Pumpkin wagon](GILCREASE.md) | Follow the wagon along the pumpkin rows at Gilcrease Orchard. **[Oct 03, 2026 at 10:05:02](https://xberenguer.github.io/mini-world-blood/#view=1791047102000,-14532,-5510)** |
+| 170 | [Orchard after dark](GILCREASE.md) | The wagon headlamp passes three lines of lights. Compare it with the [closed Monday](https://xberenguer.github.io/mini-world-blood/#view=1797300450000,-14532,-5510). **[Dec 19, 2026 at 18:07:02](https://xberenguer.github.io/mini-world-blood/#view=1797732422000,-14532,-5510)** |
+| 171 | [Speedway north bend](SPEEDWAY.md) | See a group race into the banked turn. Jump to [the caution](https://xberenguer.github.io/mini-world-blood/#view=1791151620000,-930,-12108) to see the cars bunch up. **[Oct 04, 2026 at 14:52:03](https://xberenguer.github.io/mini-world-blood/#view=1791150723500,-930,-12108)** |
+| 172 | [Railroad Pass](RAILROADPASS.md) | Follow the excursion train across I-11 on a scheduled operating day. **[Oct 03, 2026 at 10:17:02](https://xberenguer.github.io/mini-world-blood/#view=1791047822000,21068,-2586)** |
+| 173 | [Bighorns in the park](HEMENWAY.md) | Look above the courts for pale backs moving across the grass. One sheep lifts its head. **[Jul 19, 2026 at 14:43:02](https://xberenguer.github.io/mini-world-blood/#view=1784497382000,24458,-6118)** |
+| 174 | [Boulder Basin](BOULDER.md) | Look behind the amber stern for two spreading lines of foam. **[Jun 20, 2026 at 08:10:20](https://xberenguer.github.io/mini-world-blood/#view=1781968220550,23490,-13372)** |
+| 175 | [Callville Bay dock lights](HARBORS.md) | Warm lights emerge between the floating docks at dusk. The [clip](VALLEYPLAN.md#across-the-water) speeds up the change. **[Dec 14, 2026 at 15:30:00](https://xberenguer.github.io/mini-world-blood/#view=1797291000000,22136,-16342)** |
+| 176 | [A year on Charleston Peak](VALLEYPLAN.md#above-the-valley) | Compare winter and summer on the same slope. The [animation](VALLEYPLAN.md#above-the-valley) advances three days per frame. **[Jan 01, 2026 at 12:00:00](https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-35040,10912)** |
+
 ## What actually reaches the screen
 
 - **Shared renderer.** The desktop and [browser bridge](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/web/bridge.blood.in) reach [draw_view](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/living.blood#L284) through [window_observations](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/windowcity.blood) or the Linux [run_city](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/living.blood) loop. Original Strip activity goes through [panel_services](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/living.blood#L38) and [scheduled_foreground](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/guests.blood#L305). Extended scenes use [district_view](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/farview.blood#L77) and [cached_district_layer](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/regional.blood#L40). Neighborhood overlays can skip a mismatched survey. Tiny effects may blend into surrounding printable cells or be hidden by a roof. The final pass is [ASCII](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/asciifinish.blood).
@@ -360,7 +385,7 @@ Each bold date opens a [browser replay](BROWSER.md#replay-a-moment). On a prepar
 ```
 
 <details>
-<summary>Show all 212 desktop replay times and cameras</summary>
+<summary>Show the 212 city replay times and cameras</summary>
 
 Replace the three numbers in the command with one row below. They give Unix milliseconds, horizontal pan and vertical pan. Each browser link uses the same three values, separated by commas. The table includes selected test moments from [valley activity](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/valleyactivity.blood#L39), [event checks](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/eventcheck.blood#L5) and the linked scene notes.
 
@@ -578,5 +603,28 @@ Replace the three numbers in the command with one row below. They give Unix mill
 | 163 | Turquoise disc from the short tee | `1774728003900 6072 365` |
 | 164 | Flushed | `1798437512000 0 0` |
 | 165 | Crying | `1798437558000 0 0` |
+
+</details>
+
+<details>
+<summary>Show the 11 regional cameras for items 166–176</summary>
+
+With [all five regional files](BROWSER.md#stage-the-optional-region) installed, use
+`./projector --mountain-proof` with one row of numbers. For instance,
+`./projector --mountain-proof 1791150723500 -930 -12108` opens the Speedway.
+
+| No. | Subject | Arguments after `--mountain-proof` |
+| --- | --- | --- |
+| 166 | Cliff Shadows | `1798507768074 -13700 600` |
+| 167 | Alexander and Hualapai | `1798507719750 -13648 -172` |
+| 168 | Scenic Drive cyclists | `1798393044000 -14394 7460` |
+| 169 | Pumpkin wagon | `1791047102000 -14532 -5510` |
+| 170 | Orchard after dark | `1797732422000 -14532 -5510` |
+| 171 | Speedway north bend | `1791150723500 -930 -12108` |
+| 172 | Railroad Pass | `1791047822000 21068 -2586` |
+| 173 | Bighorns in the park | `1784497382000 24458 -6118` |
+| 174 | Boulder Basin | `1781968220550 23490 -13372` |
+| 175 | Callville Bay dock lights | `1797291000000 22136 -16342` |
+| 176 | A year on Charleston Peak | `1767297600000 -35040 10912` |
 
 </details>

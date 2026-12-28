@@ -1,0 +1,87 @@
+namespace projector
+
+test "Night relief gives open slopes one dot at most and leaves the flats dark" {
+    let air=RidgeSeason{light:12.0}
+    for k in [1i32,2,5,10] {
+        let prior=0i32
+        for i in 0i32..=100 {
+            let e=i.to_f64()/100.0
+            let a=ridge_night(k,air,0,e,8192,0)
+            assert a==ridge_night(k,air,0xffffffff,e,8192,0)
+            if i<=78 {assert a==brighten(0x0b0d17,(185.0+62.0*e).to_u32())}
+            let level=luma(a)
+            assert level>=prior && level<=16
+            assert density(level)==(if level<13 {32} else {46})
+            prior=level
+        }
+        assert prior==16
+        assert ridge_night(k,air,0,1.0,8192,0)==0x0e101d
+        let level=prior
+        for i in 14i32..=20 {
+            let p=ridge_night(k,RidgeSeason{light:i.to_f64()},0,1.0,8192,0)
+            assert luma(p)<=level
+            level=luma(p)
+        }
+        assert level==12
+    }
+}
+
+test "Night relief preserves forests, water, developed land and actual light colours" {
+    for k in [0i32,3,4,6,7,8,9] {
+        let low=if k==7 {0x03080fu32} else if k==0 {0x060810} else {0x0b0d17}
+        assert ridge_night(k,RidgeSeason{light:12.0},255,1.0,0,0)==brighten(low,247)
+    }
+    let bright=RidgeSeason{light:120.0}
+    let built=brighten(twilight(0x493433,0x0b0d17,189),247)
+    assert ridge_night(4,bright,0,1.0,0,0)==built
+    assert ridge_night(4,bright,255,1.0,0,0)==twilight(0xeb914c,built,218)
+    assert ridge_night(7,bright,255,1.0,0,0)==brighten(twilight(0x493433,0x03080f,15),247)
+    assert ridge_night(5,bright,255,1.0,0,0)==brighten(twilight(0x493433,0x0b0d17,74),247)
+}
+
+test "Night relief follows the basin ground fade on all four signed city edges" {
+    let air=RidgeSeason{light:11.0}
+    let x=(0-VALLEY_TILE_LEFT)/4
+    let y=(0-VALLEY_TILE_TOP)/2
+    for side in 0i32..4 {
+        let prior=0i32
+        for d in 0i32..=41 {
+            let u=if side==0 {(SUMMERLIN_LEFT-VALLEY_TILE_LEFT)/4-d}
+                else if side==1 {(VALLEY_RIGHT-VALLEY_TILE_LEFT)/4+d} else {x}
+            let v=if side==2 {(NORTH_TOP-VALLEY_TILE_TOP)/2-2*d}
+                else if side==3 {(VALLEY_BASE-VALLEY_TILE_TOP)/2+2*d} else {y}
+            let color=ridge_night(5,air,0,1.0,u,v)
+            if d<=3 {assert color==0x0a0c16}
+            let level=luma(color)
+            assert level>=prior && (d==0 || level<=prior+1)
+            prior=level
+        }
+        assert prior==16
+    }
+}
+
+test "Night relief uses the shared height samples at a section join and fades through dusk" {
+    let raw=Vec.filled(ridge_offset(65,5)+4,0u8)
+    let p=ridge_offset(64,4)
+    std.bytes.store_u32_le_slice(mut raw,p,5*65536+10000)
+    for d in [4u64,4*RIDGE_WIDTH] {
+        std.bytes.store_u32_le_slice(mut raw,p-d,10000)
+        std.bytes.store_u32_le_slice(mut raw,p+d,10000)
+    }
+    let clear=RidgeSeason{light:12.0}
+    let control=RidgeSeason{light:20.0}
+    let dark=MojaveSun{up: -0.12}
+    assert density(luma(ridge_knot(raw,64,4,dark,clear)))==32
+    std.bytes.store_u32_le_slice(mut raw,p-4,10100)
+    std.bytes.store_u32_le_slice(mut raw,p+4,9900)
+    let full=ridge_knot(raw,64,4,dark,clear)
+    assert density(luma(full))==46
+    assert full==ridge_knot(raw,64,4,MojaveSun{up: -1.0},clear)
+    let mid=MojaveSun{up: -0.02}
+    let delta=luma(ridge_knot(raw,64,4,mid,clear))-luma(ridge_knot(raw,64,4,mid,control))
+    assert delta>0 && delta<luma(full)-luma(ridge_knot(raw,64,4,dark,control))
+    for up in [0.08f64,0.5,1.0] {
+        let day=MojaveSun{up:up}
+        assert ridge_knot(raw,64,4,day,clear)==ridge_knot(raw,64,4,day,control)
+    }
+}
