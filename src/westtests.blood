@@ -1,0 +1,158 @@
+namespace projector
+
+test "West map cache has a bounded versioned header and rejects other surveys" {
+    assert WEST_WIDTH==2688 && VALLEY_H==4864 && WEST_AREA==(WEST_WIDTH*VALLEY_H).to_u64()
+    assert WEST_FILE==84983844 && WEST_CAST==WEST_SUN_START && WEST_FILE==WEST_SUN_END+4
+    let header=[0u8;32]
+    let stamp=1798320081u64
+    west_header_write(mut header,stamp)
+    assert west_header(header,stamp) && !west_valid(header,stamp) && !west_header(header[..31],stamp)
+    assert !west_header(header,stamp+1)
+    for i in 0u64..32 {
+        header[i]^=1
+        assert !west_header(header,stamp)
+        header[i]^=1
+    }
+    for bad in [0u64,4102444801] {
+        west_header_write(mut header,bad)
+        assert !west_header(header,bad)
+    }
+    let map=no_extension()
+    assert !west_ready(map) && !west_sources(map)
+    let bad=Vec.filled(31,0u8)
+    assert !west_attach(mut map,move bad) && !west_ready(map)
+}
+
+test "West map requires distributed samples and roads crossing all three joins" {
+    let c=WestCoverage{runways:3,taxi:100,water:7}
+    let w=MapWay{kind:.Road}
+    for y in [-1200.0f64,500.0,1933.0] {
+        for i in 0i32..3 {
+            let row=y+i.to_f64()
+            west_feature(mut c,w,[MapPin{x: -928.0,y:row},MapPin{x: -866.0,y:row}])
+        }
+    }
+    assert !west_covered(c)
+    for y in 0i32..64 {
+        for x in 0i32..48 {
+            let p=MapPin{x:(WEST_LEFT+56*x).to_f64(),y:(NORTH_TOP+76*y).to_f64()}
+            west_feature(mut c,w,[p,p])
+        }
+    }
+    assert west_covered(c)
+    for k in 0u64..48 {
+        c.bins[k]=0x7fffffff
+        assert !west_covered(c)
+        c.bins[k]=0xffffffff
+    }
+    for k in 0u64..3 {
+        c.joins[k]=0
+        assert !west_covered(c)
+        c.joins[k]=3
+    }
+    assert west_covered(c)
+    c.runways=2
+    assert !west_covered(c)
+    assert west_node(MapPin{x: -4035.0,y: -2144.0}) && !west_node(MapPin{x: -4035.1,y: -2144.0})
+    assert !west_node(MapPin{x: -387.0,y:0.0})
+}
+
+test "West map movement crosses the old limit, clamps once, and returns home" {
+    let p=west_pan(PAN_WEST,0)
+    assert left_stop(p)==PAN_FAR_WEST && left_stop(valley_pan(0,0))==PAN_WEST
+    gesture_event(mut p,message(1,42,780),0)
+    gesture_event(mut p,message(3,0,0),50)
+    tick_pan(mut p,980)
+    assert p.x==PAN_WEST-320 && p.y==0 && p.west
+    gesture_event(mut p,message(1,42,70),1000)
+    tick_pan(mut p,16000)
+    gesture_event(mut p,message(3,0,0),16000)
+    assert p.x==PAN_FAR_WEST && p.y==PAN_NORTH && !p.held
+    gesture_event(mut p,message(1,42,70),16100)
+    gesture_event(mut p,message(2,-529,-720),16130)
+    gesture_event(mut p,message(3,-529,-720),16230)
+    assert p.x==PAN_FAR_WEST+529 && p.y==PAN_NORTH+720
+    let dial=CityDial{home:true}
+    assert home_camera(mut p,mut dial,16300)
+    tick_pan(mut p,18000)
+    assert p.x==0 && p.y==0 && p.tx==0 && p.ty==0 && p.west && left_stop(p)==PAN_FAR_WEST
+    assert far_camera(west_pan(-2758,0),CROP_SIZE) && !far_camera(west_pan(-2757,0),CROP_SIZE)
+    assert !far_available(west_pan(-2758,0),no_extension())
+    for x in PAN_FAR_WEST..PAN_FAR_EAST {
+        assert survey_left(x)==std.f64.floor(x.to_f64()/2.0).to_i32()
+    }
+}
+
+test "West map clips the final half-sample of the old wing without writing into another row" {
+    let clean=0xabcdefu32
+    let crop=Vec.filled(CROP_SIZE,clean)
+    let wings=Vec.filled(199*832,0x912346u32)
+    let frame=Vec.filled(1280*832,0x428711u32)
+    north_plate(mut crop,frame,wings,-1379,0,true,false)
+    for y in 0u64..832 {
+        let start=y*1281
+        assert crop[start+1280]==0x912346 && crop[start]==clean && crop[start+1279]==clean
+    }
+    assert crop[832*1281]==clean
+    north_plate(mut crop,frame,wings,-1280,0,true,false)
+    assert crop[1180]==clean && crop[1181]==0x912346 && crop[1279]==0x912346 && crop[1280]==0x428711
+}
+
+test "West map checkpoints remain readable on every earlier camera" {
+    let a=blank_ledger()
+    a.epoch=1798358400000
+    for p in [west_pan(PAN_FAR_WEST,PAN_NORTH),west_pan(PAN_FAR_WEST,PAN_FAR_SOUTH),
+            west_pan(-1735,0),west_pan(-2757,1409),west_pan(-6714,3096)] {
+        remember_pan(mut a,p)
+        assert valid_ledger(a) && a.west_pan is .Some(_)
+        let wire=std.json.encode(a)
+        assert valid_ledger(camera_legacy(wire))
+        a=camera_decode(wire)
+        let fallback=survey_camera(a,true,true,true)
+        assert fallback.x==PAN_WEST && fallback.y==p.y && !fallback.west
+        remember_pan(mut a,fallback)
+        remember_pan(mut a,restored_camera(a,true,true))
+        remember_pan(mut a,restored_pan(a,true))
+        let view=loaded_camera(a,true,true,true,true)
+        assert view.west && view.x==p.x && view.y==p.y && !camera_moved(a,view)
+    }
+    a.west_pan=.Some(StoredPan{x:PAN_FAR_WEST-1,y:3096})
+    assert !valid_ledger(a)
+    a.west_pan=.Some(StoredPan{x:PAN_FAR_WEST,y:3097})
+    assert !valid_ledger(a)
+    remember_pan(mut a,valley_pan(-700,116))
+    assert valid_ledger(a) && a.west_pan is .None
+    let p=loaded_camera(a,true,true,true,true)
+    assert p.west && p.x== -700 && p.y==116
+}
+
+test "West map asphalt, greenery and roof grain do not restart at a strip boundary" {
+    // Two crops of one area on opposite sides of the original deck
+    // registration threshold. Move only the origin of the second crop.
+    let a=terrain_rows(48,900,0)
+    let b=terrain_rows(48,100,800)
+    a.i15_tags=false
+    b.i15_tags=false
+    let bridge=MapWay{kind:.Bridge,layer:1}
+    let lawn=MapWay{kind:.Lawn,land:.Fairway}
+    let roof=MapWay{kind:.Garage}
+    let road=MapWay{kind:.Road,lanes:2,layer:1}
+    for y in 76i32..130 {
+        let w=if y<96 {bridge} else if y<115 {lawn} else {roof}
+        let rise=if y<115 {0i32} else {7}
+        map_span(mut a,w,1,MapBox{},y+1600,7,89,0xa5a09d,rise)
+        map_span(mut b,w,1,MapBox{},y,7,89,0xa5a09d,rise)
+    }
+    let x=MAP_LEFT.to_f64()
+    let top=[MapPin{x:x+3.0,y:848.0},MapPin{x:x+45.0,y:850.0}]
+    let bottom=[MapPin{x:x+3.0,y:48.0},MapPin{x:x+45.0,y:50.0}]
+    lay_road(mut a,top,road,false,false)
+    lay_road(mut b,bottom,road,false,false)
+    roadside(mut a,road,top)
+    roadside(mut b,road,bottom)
+    for i in 0u64..b.ground.len() {
+        let j=i+1600*96
+        assert a.ground[j]==b.ground[i] && a.zone[j]==b.zone[i] && a.height[j]==b.height[i]
+    }
+    for i in 0u64..b.glow.len() {assert a.glow[i+800*48]==b.glow[i]}
+}
