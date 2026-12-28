@@ -18,7 +18,7 @@ fi
 
 cd -- "$root"
 assets=(index.html view.css view.js worker.js)
-for file in bridge.blood terrain.blood "${assets[@]}"; do
+for file in bridge.blood.in terrain.blood "${assets[@]}"; do
     [[ -s web/$file && ! -L web/$file ]] || fail "Missing or linked web/$file"
 done
 for tool in blood clang wasm-ld wasm-opt; do
@@ -30,7 +30,8 @@ mkdir -p -- "$parent"
 work=$(mktemp -d -- "$parent/.vegas-build.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/src" "$work/site"
-cp src/*.blood web/{bridge,terrain}.blood "$work/src/"
+cp src/*.blood web/terrain.blood "$work/src/"
+cp web/bridge.blood.in "$work/src/bridge.blood"
 for file in "${assets[@]}"; do cp "web/$file" "$work/site/$file"; done
 
 # Build in isolation. Preserve the desktop package and native declarations.
