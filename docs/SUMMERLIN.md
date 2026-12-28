@@ -17,9 +17,12 @@ Run `blood test --release --guard -k Summerlin -k "Western radiance"` to repeat 
 Use a new directory and the same sorted Nevada extract for the [west valley](WEST.md) and Summerlin. See the [Geofabrik download](https://download.geofabrik.de/north-america/us/nevada.html) and [OpenStreetMap attribution](https://www.openstreetmap.org/copyright). © OpenStreetMap contributors, ODbL 1.0.
 
 ```sh
+./projector --sun-prepare
 ./projector --west-prepare
 ./projector --summerlin-prepare
 ```
+
+The [district edition](NEVADAROOFS.md) replaces the first two commands with `./projector --district-prepare` using its matching roof supplement. Run `./projector --summerlin-prepare` last for either edition. The extra outlines stop well east of this sheet. Both editions use the same Summerlin file. The two West Valley files differ, and the loader checks the roof alignment at the preceding join before allowing travel across either new sheet.
 
 The two 84,983,844-byte files have different origins in their MWLW headers. Version 2 reads 1,280 samples across the common boundary to retain long paths and banks. The outer margin stays at 480 samples, with 128 samples of working space per side for lighting, buildings and trees. Both files use the original west texture coordinates, including negative values. Regenerate both together. The earlier version 1 west file still works alone.
 
@@ -27,9 +30,15 @@ The December 26, 2026 Nevada extract yielded 135,842 Summerlin ways and 1,285,23
 
 ### Repeating the edge comparison
 
-Build an independent reference cut centred on x −3555 instead of either survey centre. Use the same signed texture origin, the expanded radiance grid, the same vertical cuts and node bounds covering the reference. Compare 128 columns on either side of the boundary for the full 4,864 rows, excluding headers. The original 480-sample margin omitted long paths and turf crossing the boundary. With the enlarged margin all 1,245,184 packed day samples and all 1,245,184 night samples matched that continuous cut. Mean absolute luma changes across the boundary were 15.77 by day and 15.85 at night on a 255-point scale. The median between nearby columns was 16.67 by day and 16.30 at night. These comparisons concern the static map before dynamic shadows or vehicles.
+Build an independent reference cut centred on x −3555 instead of either survey centre. Use the same signed texture origin, the expanded radiance grid, the same vertical cuts and node bounds covering the reference. Compare 128 columns on either side of the boundary for the full 4,864 rows, excluding headers. The original 480-sample margin omitted long paths and turf crossing the boundary. With the enlarged margin all 1,245,184 packed day samples, 1,245,184 night samples and 622,592 solar tile bytes matched that continuous cut. Use the [renderer’s integer luma](../src/screen.blood) to average absolute changes between neighbouring columns over all rows. The boundary measured 15.47 by day and 15.73 at night on a 255-point scale. Across the 127 other column pairs on either side the medians were 16.37 and 16.20 respectively. These comparisons concern the static map before dynamic shadows or vehicles.
 
 Keep the survey, cached layers, screenshots and observations outside version control. After a map update, repeat the join comparison and check the ballpark entrance and both shores before enabling activity on changed geometry.
+
+## Light and growing season
+
+The [valley calendar](GROWING.md) now reaches both sides of the join. For the December 26 survey the fifth vegetation index contains 398,310 open ground samples, using 1,612,700 bytes for the entries and row offsets. The index includes lawn, fairway, putting green, rough, scrub, park ground and mixed crowns. It uses the existing valley-wide observations as estimates for these materials. The [ballpark](AVIATORS.md) keeps its own measured turf palette. Its survey supplies no monthly grass observations.
+
+To compare the fairways and ponds at `-9966 1140`, try January 15 and July 15, 2026 at local noon (`1768507200000` and `1784142000000`). At `-8390 802` the join runs through the middle of the view. Shadows can cross it from either direction. The renderer applies the seasonal shift once, before casting those shadows. A night-only exposure skips the shift.
 
 ## Manual travel
 
@@ -43,4 +52,6 @@ For an offline comparison use the same prepared directory, including the earlier
 ./projector --view-proof 1798437600000 -10080 -700
 ```
 
-On macOS and ARM64 Debian, independent builds of both version 2 surveys matched byte for byte. Each host passed 185 targeted release tests with guards, 102 comparisons with a scalar map reader and 120 forced redraws. All 19 offline comparisons matched across the hosts. The checks include alternate half-pixel alignments, movement back across the old limit, night, low sun and midday. A missing, swapped or corrupt layer preserved the previous output. With a v1 west file, the west airport remained available and matched the v2 render.
+The original macOS and ARM64 Debian builds produced identical version 2 surveys. The current `--summerlin-check` compares 102 crops with a scalar reader and forces 132 redraws, including 12 at the seasonal join across winter, summer, leap day, midnight and rewind. A registered [Aviators](AVIATORS.md) field adds 40 game and arrival comparisons. Run `./projector --ascii-check` for the finished cells at both camera alignments, in motion and at rest.
+
+A missing, swapped, mismatched or corrupt Summerlin file keeps the West Valley limit. With the v1 district West file, final frames at North Las Vegas Airport, Springs Preserve, Spanish Trail, Desert Breeze and the Spring Valley dog run matched the v2 district frames at both local noons above and at 10 p.m. on December 27, 2026.
