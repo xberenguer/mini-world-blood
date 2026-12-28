@@ -7,6 +7,8 @@ const BASIN_SIZE:u64=401313492
 const BASIN_INDEX:u64=64+8192
 const BASIN_DATA:u64=BASIN_INDEX+10752*4
 const BASIN_BLOCK:u64=3152
+// Bound checked against every directory entry in this edition.
+const BASIN_HIGH:u64=19
 
 @inline
 fn basin_pair(raw:[u8],p:u64)->u64 {
@@ -45,7 +47,7 @@ fn basin_checked(raw:[u8],stream:Option<u32>)->bool {
             if off!=next || off+BASIN_BLOCK>raw.len()-4 {return false}
             let high=basin_pair(raw,off)
             let total=basin_pair(raw,off+2)
-            if high>255 || total==0 || total>1024 {return false}
+            if high>BASIN_HIGH || total==0 || total>1024 {return false}
             next+=BASIN_BLOCK+(if high>0 {16384u64} else {0})+192*total
             if next>raw.len()-4 {return false}
             let seen=0u64
@@ -98,6 +100,28 @@ fn basin_reach(unit:f64,longest:f64,height:u64)->i32 {
     std.f64.round(std.f64.abs(unit)*std.f64.ceil(longest*height.to_f64())).to_i32()
 }
 
+// Roads and relief can receive a cast even in a section with no BSN1
+// materials. Check the up-sun directory on a cache miss. Use the same
+// rounded reach as the actual sweep, including partial terminal steps.
+fn basin_receiver(raw:[u8],ix:i32,iy:i32,l:BasinLight)->bool {
+    if raw.len()!=BASIN_SIZE {return false}
+    if basin_tile(raw,ix,iy)!=0 {return true}
+    let x=l.shift.x/1.1
+    let y=l.shift.y/1.1
+    let longest=std.f64.max(std.f64.abs(x),std.f64.abs(y))
+    if longest<=0.001 {return false}
+    let rx=(basin_reach(x/longest,longest,BASIN_HIGH)+127)/128
+    let ry=(basin_reach(y/longest,longest,BASIN_HIGH)+127)/128
+    for j in 0i32..=ry {
+        for i in 0i32..=rx {
+            if i==0 && j==0 {continue}
+            let k=basin_tile(raw,if x>0.0 {ix-i} else {ix+i},if y>0.0 {iy-j} else {iy+j})
+            if k!=0 && basin_pair(raw,k)>0 {return true}
+        }
+    }
+    false
+}
+
 // A caster is stored in half-samples on a 2 x 2 lattice. Sweep along
 // the same projected sun as the older valley. Round distances in world
 // space, never at a viewport edge. The temporary mask belongs to one
@@ -110,11 +134,11 @@ fn basin_shadows(mut shade:[u8],raw:[u8],ix:i32,iy:i32,l:BasinLight) {
     if longest<=0.001 {return}
     let dx=x/longest
     let dy=y/longest
-    let rx=(basin_reach(dx,longest,255)+127)/128
-    let ry=(basin_reach(dy,longest,255)+127)/128
+    let rx=(basin_reach(dx,longest,BASIN_HIGH)+127)/128
+    let ry=(basin_reach(dy,longest,BASIN_HIGH)+127)/128
     let lengths=[0i32;256]
     let ends=[0u8;256]
-    for h in 1u64..256 {
+    for h in 1u64..=BASIN_HIGH {
         let dist=longest*h.to_f64()
         lengths[h]=std.f64.ceil(dist).to_i32()
         ends[h]=std.f64.round((1.0+dist-lengths[h].to_f64())*255.0).to_u8()
@@ -122,7 +146,7 @@ fn basin_shadows(mut shade:[u8],raw:[u8],ix:i32,iy:i32,l:BasinLight) {
     // All buildings in the section share one sun direction.
     let step_x=[0i32;2049]
     let step_y=[0i32;2049]
-    let limit=std.num.min(2048,lengths[255]).to_u64()
+    let limit=std.num.min(2048,lengths[BASIN_HIGH]).to_u64()
     for n in 1u64..=limit {
         step_x[n]=std.f64.round(dx*n.to_f64()).to_i32()
         step_y[n]=std.f64.round(dy*n.to_f64()).to_i32()
@@ -167,7 +191,7 @@ fn basin_shadows(mut shade:[u8],raw:[u8],ix:i32,iy:i32,l:BasinLight) {
 }
 
 @inline
-fn basin_colour(data:[u8],q:u32,l:BasinLight,shade:u8)->u32 {
+fn basin_colour(data:[u8],q:u32,l:BasinLight)->u32 {
     let day=std.bytes.load_u32_le(data,64+4*(q&1023).to_u64())&0xffffff
     if l.level==0 {return std.bytes.load_u32_le(data,4160+4*((q>>10)&1023).to_u64())&0xffffff}
     let ink=day
@@ -177,8 +201,32 @@ fn basin_colour(data:[u8],q:u32,l:BasinLight,shade:u8)->u32 {
     }
     let kind=((q>>20)&15).to_u64()
     if kind>=5 {ink=growing_shift(ink,l.plants[kind-4])}
-    if shade!=0 && kind!=3 {ink=solar_tone(ink,(shade.to_i32()*l.strength+127)/255)}
     ink
+}
+
+// Shade the final material once, including the terrain under a partly
+// transparent verge. Building surfaces already include facade shading.
+@inline
+fn basin_cast(ink:u32,kind:i32,shade:u8,l:BasinLight)->u32 {
+    if shade==0 || kind==3 || l.level==0 || l.strength==0 {return ink}
+    solar_tone(ink,(shade.to_i32()*l.strength+127)/255)
+}
+
+// A missing 8 x 8 packet means open ground. Its sixteen mask values
+// still cover the relief and road pixels already drawn underneath.
+fn basin_blank_cast(mut out:[u32],shade:[u8],gx:i32,gy:i32,l:BasinLight) {
+    for j in 0i32..4 {
+        let row=4*gy+j
+        for i in 0i32..4 {
+            let col=4*gx+i
+            let s=shade[(row*128+col).to_u64()]
+            if s==0 {continue}
+            let k=(row*512+col*2).to_u64()
+            for d in [0u64,1,256,257] {
+                out[k+d]=basin_cast(out[k+d],0,s,l)
+            }
+        }
+    }
 }
 
 // Blend open ground according to measured development. Roads, windows
@@ -204,14 +252,18 @@ fn basin_neighborhoods(mut out:[u32],data:[u8],x:i32,y:i32,l:BasinLight)->bool {
     let ix=(x-VALLEY_TILE_LEFT)/256
     let iy=(y-VALLEY_TILE_TOP)/256
     let at=basin_tile(data,ix,iy)
-    if at==0 {return true}
-    let start=at+BASIN_BLOCK+(if basin_pair(data,at)>0 {16384u64} else {0})
+    let active=l.strength>0 && l.level>0
+    if at==0 && !active {return true}
+    let start=at+BASIN_BLOCK+(if at!=0 && basin_pair(data,at)>0 {16384u64} else {0})
     let shade=[0u8;16384]
-    basin_shadows(mut shade,data,ix,iy,l)
+    if active {basin_shadows(mut shade,data,ix,iy,l)}
     for gy in 0i32..32 {
         for gx in 0i32..32 {
-            let gid=basin_pair(data,at+8+2*(32*gy+gx).to_u64())
-            if gid==0 {continue}
+            let gid=if at==0 {0u64} else {basin_pair(data,at+8+2*(32*gy+gx).to_u64())}
+            if gid==0 {
+                if active {basin_blank_cast(mut out,shade,gx,gy,l)}
+                continue
+            }
             let p=start+(gid-1)*192
             if p+192>=data.len() {return false}
             let a=at+2056+(33*gy+gx).to_u64()
@@ -223,10 +275,16 @@ fn basin_neighborhoods(mut out:[u32],data:[u8],x:i32,y:i32,l:BasinLight)->bool {
                     let px=gx*8+col
                     let off=(py*256+px).to_u64()
                     let word=std.bytes.load_u32_le(data,p+3*(row*8+col).to_u64())&0xffffff
-                    let weight=basin_weight(x+px,y+py,((8-col)*left+col*right+32)/64,(word>>20).to_i32())
-                    if weight==0 {continue}
-                    let color=basin_colour(data,word,l,shade[(py/2*128+px/2).to_u64()])
-                    out[off]=if weight==256 {color} else {twilight(color,out[off],weight)}
+                    let kind=(word>>20).to_i32()
+                    let weight=basin_weight(x+px,y+py,((8-col)*left+col*right+32)/64,kind)
+                    let cast=shade[(py/2*128+px/2).to_u64()]
+                    if weight==0 && cast==0 {continue}
+                    let ground=out[off]
+                    if weight>0 {
+                        let color=basin_colour(data,word,l)
+                        ground=if weight==256 {color} else {twilight(color,ground,weight)}
+                    }
+                    out[off]=basin_cast(ground,kind,cast,l)
                 }
             }
         }
