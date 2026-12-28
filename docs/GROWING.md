@@ -128,6 +128,12 @@ The same world coordinates span the west and valley edges. Night
 exposure receives zero correction. The browser uses the same code
 as both desktops, including on the central public survey.
 
+The [illustrated Strip](GARDENS.md) shares the lawn and crown curves.
+Its own registration checks the painting against the stable night
+colors in the southern survey. This lets the illustration respond to
+the calendar before the optional sunlight data arrives. Custom plates
+outside that registration retain their original colors.
+
 Run `blood test --release --guard -k 'Growing cover'` and
 `./projector --ascii-check` on a prepared map. When adding a material,
 check its painter, all relevant survey edges and fixed controls such
