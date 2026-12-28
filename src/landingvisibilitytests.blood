@@ -1,0 +1,98 @@
+namespace projector
+
+// Synthetic camera inputs along the surveyed 26R axis. The fixture
+// supplies both ends independently of packet decoding.
+priv fn landing_probe(f:f64,low:f64)->Plane {
+    let ends=klas_axis(0)
+    let lon= -115.15+(1800.0-324.0*f)/90000.0
+    let s=(lon-ends[1])/(ends[3]-ends[1])
+    let lat=ends[0]+s*(ends[2]-ends[0])
+    let feet=low+(airport_level(-115.15+1476.0/90000.0)-low)*f
+    Plane{lat:lat,lon:lon,feet:feet,ground:f==1.0,surface_pair:true,
+        model:airframe("B738",""),opacity:256,track:270.0,speed:132.0-12.0*f}
+}
+
+test "KLAS mixed low reports ink both passes at the odd valley pan and stay outside home" {
+    let pan=valley_pan(4243,769)
+    assert pan.x==4243 && pan.y==769 && beyond_plate(pan)
+    let now=1798361742000i64
+    let pool=FlightPool{stamp:now,tracking:true}
+    let jets=[RampJet{};1]
+    let map=Vec.filled(1280*832,0u32)
+    let pix=Vec.filled(2560*1664,0u32)
+    let prev=Vec.filled(patch_cells(),1u64)
+    // Low numeric height, ordinary height and a low pressure-altitude stress
+    // case. No change to coordinates, altitude, heading or surface state.
+    for low in [1775.0f64,2075.0,1550.0] {
+        for dt in [0i64,250,428,429,500,2500,4250,4354,4355,4999,5000] {
+            let p=landing_probe(dt.to_f64()/5000.0,low)
+            if dt==250 {p.paint=SWA_HEART}
+            let at=now+dt
+            let day=if dt<2500 {0i32} else {256}
+            let sun=AircraftSun{}
+            let xy=strip_xy(p.lat,p.lon)
+            let x=xy.x-2121.5
+            let above=if p.ground {0.0} else {std.f64.max(0.0,p.feet-airport_level(p.lon))}
+            let y=xy.y-384.5-82.0*above/(above+980.0)
+            assert x>800.0 && x<930.0 && y>190.0 && y<310.0
+            assert camera_turns(mut jets,[p],1,at,Pan{},pool,true,sun)==0
+            assert airborne(mut map,[p],1,at,day)==0
+            assert camera_turns(mut jets,[p],1,at,pan,pool,true,sun)==1
+            let j=jets[0]
+            assert j.style==.Reported && j.detail==256 && j.p.opacity==256
+            assert j.p.ground==p.ground && j.p.feet==p.feet && j.p.paint==p.paint
+            assert std.f64.abs(j.x-x)<0.00001 && std.f64.abs(j.y-y)<0.00001
+            let marks=[0u64;832]
+            let k=(y+0.5).to_u64()*1280+(x+0.5).to_u64()
+            map[k]=0
+            assert paint_apron(mut map,jets,at,day,true,mut marks)==1
+            assert map[k]!=0 && marks[y.to_u64()]!=0
+            let centre=(2.0*y+1.0).to_u64()*2560+(2.0*x+1.0).to_u64()
+            pix[centre]=0
+            let tiles=0u64
+            airframe_detail(mut pix,mut prev,mut tiles,j,day)
+            assert tiles!=0 && pix[centre]!=0
+        }
+    }
+    // A genuine in-frame control on the original Strip camera.
+    let centre=Plane{lat:36.1142,lon: -115.1728,feet:4500.0,speed:160.0,track:90.0,opacity:256}
+    assert airborne(mut map,[centre],1,now,0)==1
+}
+
+test "KLAS low reports stay visible before the mixed pair and across the field fence" {
+    let pan=valley_pan(4243,769)
+    let now=1798361742000i64
+    let pool=FlightPool{stamp:now,tracking:true}
+    let jets=[RampJet{};1]
+    let sun=AircraftSun{}
+    let p=landing_probe(0.0,1775.0)
+    let n=0u64
+    camera_jet(mut jets,mut n,p,pan,.Reported,0,sun)
+    assert n==1
+    assert camera_turns(mut jets,[p],1,now+12601,pan,pool,true,sun)==0
+    assert camera_turns(mut jets,[],0,now,pan,pool,true,sun)==0
+    p.opacity=0
+    assert camera_turns(mut jets,[p],1,now,pan,pool,true,sun)==0
+    p.opacity=256
+    p.surface_pair=false
+    for feet in [0.0f64,1775.0,1799.99,1800.0] {
+        p.feet=feet
+        let hits=camera_turns(mut jets,[p],1,now,pan,pool,true,sun)
+        assert (hits==1)==(feet>0.0)
+    }
+    p.surface_pair=true
+    p.feet= -1.0
+    assert camera_turns(mut jets,[p],1,now,pan,pool,true,sun)==0
+    p.feet=0.0
+    p.ground=true
+    assert camera_turns(mut jets,[p],1,now,pan,pool,true,sun)==1
+    p.ground=false
+    p.feet=1700.0
+    p.speed=12.0
+    assert camera_turns(mut jets,[p],1,now,pan,pool,true,sun)==1
+    p.lat=36.08-1050.0/111000.0
+    assert !on_airfield(p.lat,p.lon)
+    let at=apron_world(p)
+    assert apron_extent(at.0-2121.5,at.1-384.5)
+    assert camera_turns(mut jets,[p],1,now,pan,pool,true,sun)==1
+}

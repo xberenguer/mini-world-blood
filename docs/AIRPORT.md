@@ -4,6 +4,8 @@
 
 The extended map shows KLAS at its registered scale. **Amber tails** mark simulated aircraft. In the offline city and time previews, aircraft land on 26L, 26R, 01L or 19R, taxi to four D gates, hold at the stand, push back and leave on 26R or 01R. Fewer of these trips run overnight. Flight assignments, speeds, taxi choices, occupancy and timing are simulated.
 
+A valid barometric reading can be lower than the mapped runway elevation. The renderer clamps the drawing’s height at the pavement and continues to follow the reported positions through approach, touchdown and departure. Only a surface report marks the plane as on the ground.
+
 **Cyan tails** mark reported aircraft on the airport view. Live mode uses a short playback buffer to interpolate positions. A missing report never turns into a simulated flight. On startup the runway can be empty until two usable observations bracket the display time. Stale tracks fade out. No callsigns, registrations or raw reports go into city history.
 
 The renderer recognizes [487 aircraft designators](jettypes.md), including [eleven four-engine variants](jetdetail.md) and [23 helicopter families and a gyroplane](ROTORCRAFT.md). Length and span follow representative models. [Engine layouts](ENGINELAYOUTS.md), [light aircraft](LIGHTPROFILES.md) and [jet lighting](FLIGHT-LIGHTS.md) use the same profiles when drawing a flight and its shadow. The [paint lookup](airpaint.md) distinguishes 22 dated commercial aircraft assignments from 15 estimated operator palettes. It uses neutral colors when there is no match. Logos and fine lettering fall below the character grid. Modeled turns can carry the [standard operator colors](airpaint.md#simulated-arrivals-and-stays) on approach and departure. The source marker stays amber.
