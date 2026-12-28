@@ -1,0 +1,86 @@
+namespace projector
+
+// Register only small daytime patches at the five RTC stops and
+// the mall approach. A change elsewhere in the west survey is fine.
+@overflow(wrap)
+fn west_bus_stamp(raw:[u8])->u64 {
+    if raw.len()!=WEST_CAST+4 && raw.len()!=WEST_FILE {return 0}
+    let h=14695981039346656037u64
+    for a in [( -1633i32, -155i32),( -1425, -299),( -1357, -349),
+            ( -1437, -295),( -1554, -218),( -1502, -252)] {
+        for j in 0i32..2 {
+            let start=32+3*((a.1+j-NORTH_TOP)*WEST_WIDTH+a.0-WEST_LEFT).to_u64()
+            for k in [start,start+3] {
+                h=(h^(std.bytes.load_u32_le(raw,k)&0xffffff).to_u64())*1099511628211
+            }
+        }
+    }
+    h
+}
+
+fn west_bus_reaches(map:South,p:Pan)->bool {
+    if !p.west || !south_overlap(p, -1655, -367, -1333, -136) {return false}
+    let .Some(raw)=map.west else {return false}
+    let .Some(cover)=map.solar.west else {return false}
+    cover.len()==WEST_SUN_BYTES && west_header(raw,map.survey_time) && west_bus_stamp(raw)==0xcdc908e3226b76fe
+}
+
+fn west_bus_coach(p:Pan,phase:i64)->TerminalCoach {
+    let call=west_bus_call(phase)
+    if call.due==0 {return TerminalCoach{}}
+    let pos=terminal_position(west_bus_run(call),phase)
+    if pos.power==0 {return TerminalCoach{}}
+    let road=west_bus_lane(call.profile>=2)
+    let bus=TerminalCoach{brake:pos.brake,doors:pos.doors}
+    for i in -6i32..=6 {
+        let q=south_point(road,pos.at+i.to_f64(),0.0)
+        let x=std.f64.round(q.x*512.0).to_i32()-p.x*256
+        let y=std.f64.round(q.y*512.0).to_i32()-p.y*256
+        bus.dots[(i+9).to_u64()]=TerminalDot{x:x,y:y,power:pos.power}
+        if x>= -1024 && x<=2564*256 && y>= -1024 && y<=1668*256 {bus.visible=true}
+    }
+    if bus.visible {terminal_module(mut bus.dots,3,15)}
+    bus
+}
+
+// A held camera can return early when neither side of the clock
+// blend introduces a bus. Old ink already set the foreground bits.
+fn west_bus_pending(map:South,p:Pan,phase:i64,join:MotionJoin)->bool {
+    west_bus_reaches(map,p) && ((join.weight<256 && west_bus_coach(p,phase).visible) ||
+        (join.weight!=0 && west_bus_coach(p,join.outgoing).visible))
+}
+
+// Protect every covered tap in the short cabin's display footprint.
+// The shared coach shader marks old foreground cells for restoration.
+priv fn west_bus_ink(mut pix:[u32],mut keys:[u64],mut tiles:u64,cover:[u8],
+        p:Pan,bus:TerminalCoach,day:i32,weight:i32) {
+    if !bus.visible || weight<=0 {return}
+    let cx=bus.dots[9].x/256
+    let cy=bus.dots[9].y/256
+    let hidden=[0u64;289]
+    let n=0u64
+    for y in std.num.max(0,cy-8)..std.num.min(1664,cy+9) {
+        for x in std.num.max(0,cx-8)..std.num.min(2560,cx+9) {
+            if west_ground_open(cover,p.x+x,p.y+y) {continue}
+            let k=(y*2560+x).to_u64()
+            hidden[n]=(k<<32)|pix[k].to_u64()
+            n+=1
+        }
+    }
+    terminal_ink(mut pix,mut keys,mut tiles,bus,day,weight)
+    for item in hidden[..n] {pix[item>>32]=(item&0xffffffff).to_u32()}
+}
+
+fn west_bus_layer(mut pix:[u32],mut keys:[u64],mut tiles:u64,map:South,p:Pan,
+        phase:i64,day:i32,join:MotionJoin) {
+    if pix.len()!=2560*1664 || keys.len()<512*238 || !west_bus_reaches(map,p) {return}
+    let .Some(cover)=map.solar.west else {return}
+    let current=west_bus_coach(p,phase)
+    let weight=std.num.min(join.weight,256u32).to_i32()
+    if weight!=0 {
+        let prior=west_bus_coach(p,join.outgoing)
+        if prior==current {weight=0}
+        else {west_bus_ink(mut pix,mut keys,mut tiles,cover,p,prior,day,weight)}
+    }
+    west_bus_ink(mut pix,mut keys,mut tiles,cover,p,current,day,256-weight)
+}
