@@ -1,0 +1,150 @@
+namespace projector
+
+priv fn vgt_source(r:RwyAxis,s:f64,u:f64)->MapPin {
+    let q=rwy_pin(r,s,u)
+    MapPin{x:(q.x-0.5)/2.0,y:(q.y-0.5)/2.0}
+}
+
+test "VGT pavement recognizes the three mapped axes and the reverse displaced 30R threshold" {
+    let ways=[[MapPin{x: -2875.765,y: -1122.768},MapPin{x: -2464.648,y: -1412.827}],
+              [MapPin{x: -2898.200,y: -1163.490},MapPin{x: -2315.263,y: -1158.891}],
+              [MapPin{x: -2209.508,y: -1216.028},MapPin{x: -2676.663,y: -1219.562}]]
+    let data=Survey{points:Vec.with_capacity<MapPin>(6),ways:Vec.with_capacity<MapWay>(5)}
+    for i in 0i32..3 {
+        let j=i.to_u64()
+        let r=vgt_axis(i)
+        let w=ways[j]
+        assert vgt_way(w)==i && vgt_way([w[1],w[0]])==i
+        assert vgt_way(w[..1])<0 && vgt_way([w[0],vgt_source(r,1450.0,0.0)])<0
+        let a=vgt_source(r,0.0,0.0)
+        let b=vgt_source(r,r.feet,0.0)
+        assert vgt_way([a,b])==i
+        assert vgt_way([a,vgt_source(r,1000.0,25.0),b])<0
+        assert vgt_way([a,vgt_source(r,1000.0,0.0),vgt_source(r,800.0,0.0),b])<0
+        for side in [ -37.5f64,0.0,37.5] {
+            let loc=rwy_local(r,rwy_pin(r,2500.0,side))
+            assert std.f64.abs(loc.x-2500.0)<0.0001 && std.f64.abs(loc.y-side)<0.0001
+        }
+        for p in w {data.points.push(p)}
+        data.ways.push(MapWay{kind:.Runway,id:j+1,start:2*j,end:2*j+2})
+    }
+    let sheet=Survey{points:Vec.with_capacity<MapPin>(0),ways:Vec.with_capacity<MapWay>(4)}
+    for w in data.ways {sheet.ways.push(w)}
+    sheet.ways.push(MapWay{kind:.Runway,id:1,layer:1})
+    assert !vgt_sheet(data,mut sheet,0,600)
+    data.ways[2].kind=.Taxi
+    assert !vgt_sheet(data,mut sheet, -1600,880)
+    data.ways[2].kind=.Runway
+    let duplicate=data.ways[0]
+    data.ways.push(duplicate)
+    assert !vgt_sheet(data,mut sheet, -1600,880)
+    assert sheet.ways[0].kind==.Runway
+    data.ways.truncate(3)
+    assert vgt_sheet(data,mut sheet, -1600,880)
+    for i in 0u64..3 {assert sheet.ways[i].kind==.Ignore}
+    assert sheet.ways[3].kind==.Runway
+}
+
+test "VGT crossing and parallel pavement keeps keys, edge paint and arrows inside 75 feet" {
+    for i in 0i32..3 {
+        let r=vgt_axis(i)
+        for far in [true,false] {
+            let instrument=i==1 || (i==2 && !far)
+            let end=if far {r.feet-r.far} else {0.0}
+            let dir=if far { -1.0f64} else {1.0}
+            let stripes=0i32
+            let last=false
+            for x in -68i32..=68 {
+                let mark=vgt_mark(r,end+dir*65.0,x.to_f64()/2.0)
+                if mark && !last {stripes+=1}
+                last=mark
+            }
+            assert stripes==if instrument {6} else {0}
+            assert vgt_mark(r,end+dir*450.0,0.0)
+            assert !vgt_mark(r,end+dir*570.0,0.0)
+            assert vgt_mark(r,end+dir*1050.0,22.0)==instrument
+            assert vgt_mark(r,end+dir*1050.0,36.0)==instrument
+            assert !vgt_mark(r,end+dir*1050.0,38.0)
+            assert vgt_mark(r,end+dir*530.0,14.0)==(i==2 && !far)
+        }
+    }
+    let r=vgt_axis(2)
+    assert r.feet==4199.0 && r.far==199.0 && vgt_mark(r,3998.0,32.0)
+    assert !vgt_mark(r,4008.0,32.0) && vgt_mark(r,4160.0,0.0)
+    assert !vgt_mark(r,4200.0,0.0)
+}
+
+test "VGT runway edges omit crossings and use end colors and instrument caution zones" {
+    for i in 0i32..3 {
+        let r=vgt_axis(i)
+        let lamps=Vec.with_capacity<VgtLamp>(72)
+        vgt_edges(mut lamps,r)
+        let start=0i32
+        let end=0i32
+        let amber=0i32
+        for item in lamps {
+            let p=MapPin{x:item.x.to_f64()/4.0,y:item.y.to_f64()/4.0}
+            let q=rwy_local(r,p)
+            for j in 0i32..3 {
+                if j==i {continue}
+                let other=vgt_axis(j)
+                let v=rwy_local(other,p)
+                assert v.x<0.0 || v.x>other.feet || std.f64.abs(v.y)>37.5
+            }
+            if item.hue==VGT_GREEN {start+=1;assert std.f64.abs(q.x+3.0)<2.0}
+            else if item.hue==VGT_RED {end+=1;assert std.f64.abs(q.x-r.feet-3.0)<2.0}
+            else {
+                assert std.f64.abs(std.f64.abs(q.y)-42.5)<2.0
+                if item.hue==VGT_YELLOW {
+                    amber+=1
+                    assert i!=0 && r.feet-q.x<2002.0
+                } else {assert item.hue==VGT_WHITE && (i==0 || r.feet-q.x>1998.0)}
+            }
+        }
+        assert lamps.len()>42 && lamps.len()<65
+        assert start==6 && end==6
+        assert (i==0 && amber==0) || (i!=0 && amber>12)
+    }
+}
+
+test "VGT fixture reader requires open ground and ignores legacy, short and implausible maps" {
+    let tiles=Vec.filled(WEST_SUN_BYTES,15u8)
+    assert vgt_lights(tiles).len()==0 && vgt_lights(tiles[..31]).len()==0
+    let at=2*(200*WEST_SUN_W+400).to_u64()+1
+    for j in 0u64..100 {tiles[at+2*j]=0xf0}
+    assert vgt_lights(tiles).len()==0
+    for j in 0u64..99 {tiles[at+2*j]=0xf1}
+    assert vgt_lights(tiles).len()==0
+    tiles[at+198]=0xf2
+    let lamps=vgt_lights(tiles)
+    assert lamps.len()>240 && lamps[99].hue==VGT_BLUE && lamps[100].hue!=VGT_BLUE
+    assert lamps[99].x-lamps[0].x==8*199 && lamps[0].y==lamps[99].y
+    for row in 0u64..6 {
+        for j in 0u64..100 {tiles[at+2*(row*WEST_SUN_W.to_u64()+j)]=255}
+    }
+    assert vgt_lights(tiles).len()==0
+}
+
+test "VGT lamp gain and footprint follow midnight holds, odd view positions and daylight" {
+    let now=1798444871223i64
+    assert vgt_gain(vegas_date(now),now)==256
+    assert vgt_gain(vegas_date(now+1000),now+1000)==128
+    assert vgt_gain(vegas_date(now+2000),now+2000)==0
+    assert vgt_gain(vegas_date(1798401600000),1798401600000)==0
+    let buf=Vec.filled(1280*832,0u32)
+    let dirty=[0u64;832]
+    let lamps=[VgtLamp{x: -20000+2,y: -9600+2,hue:VGT_BLUE,power:113}]
+    let pan=west_pan( -5001, -2401)
+    vgt_ground(mut buf,mut dirty,pan,lamps,vegas_date(now+2000),now+2000)
+    assert dirty[0]==0 && buf[0]==0
+    vgt_ground(mut buf,mut dirty,pan,lamps,vegas_date(now),now)
+    assert dirty[0]==1 && dirty[4]==0
+    assert buf[0]!=0 && buf[0]==buf[1] && buf[0]==buf[1280] && buf[0]==buf[1281]
+    assert buf[1282]<buf[0] && buf[3]==0
+    let mask=[0u64;4]
+    vgt_mask(mut mask,16,10,5)
+    assert taxi_marked(mask,90) && taxi_marked(mask,87) && taxi_marked(mask,42)
+    assert !taxi_marked(mask,89) && !taxi_marked(mask,74)
+    vgt_mask(mut mask,16,1,1)
+    assert taxi_marked(mask,17) && !taxi_marked(mask,14)
+}

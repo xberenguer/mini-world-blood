@@ -134,8 +134,17 @@ fn fleet_limit(r:i32,slope:i32,power:i32,need:i32)->i32 {
     1+r*(power-need)/(power+slope*need)
 }
 
+// Resolve the body finish and the two lamp powers once per vehicle.
+@derive(Copy)
+struct FleetPaint {
+    model:FleetModel,roof:u32,head:u32,glass:u32
+    shine:i32,tail:i32,falloff:i32,front_limit:i32,rear_limit:i32
+    day:i32,fade:i32,cover:bool,under:bool,detailed:bool
+}
+
 fn fleet_body(mut buf:[u32],cx:i32,cy:i32,dx:i32,dy:i32,paint:i32,day:i32,brake:i32,fade:i32,under:bool,id:i32) {
-    if fade<=0 {return}
+    if fade<=0 || fade>256 || day<0 || day>256 || brake<0 || brake>256 {return}
+    if dx< -16 || dx>16 || dy< -16 || dy>16 {return}
     let roof=car_roof(paint,day)
     let model=fleet_model(id,paint)
     let radius=fleet_reach(model)
@@ -154,45 +163,64 @@ fn fleet_body(mut buf:[u32],cx:i32,cy:i32,dx:i32,dy:i32,paint:i32,day:i32,brake:
     let run=street_span(buf.len(),cx/16)
     // The I-15 camera also uses a short scratch buffer at 1280 pitch.
     let last=std.num.min(832u64,buf.len()/run.pitch.to_u64()).to_i32()-1
+    let left=std.num.max(run.lo,cx/16-radius)
+    let right=std.num.min(run.hi,cx/16+radius)
+    if left>right {return}
+    let width=(right-left+1).to_u64()
+    let start=left*16-cx
+    let ink=FleetPaint{model:model,roof:roof,head:head,glass:glass,
+        shine:shine,tail:tail,falloff:falloff,front_limit:front_limit,rear_limit:rear_limit,
+        day:day,fade:fade,cover:check_cover,under:under,detailed:id>0}
     for y in std.num.max(0,cy/16-radius)..=std.num.min(last,cy/16+radius) {
-        for x in std.num.max(run.lo,cx/16-radius)..=std.num.min(run.hi,cx/16+radius) {
-            let u=x*16-cx
-            let v=y*16-cy
-            let across=(v*dx-u*dy)/16
-            let d=across*across
-            if d>=3136 {continue}
-            let along=(u*dx+v*dy)/16
-            let body=if d<=484 {fleet_coverage(model,along,across)} else {0i32}
-            let nose=(along-model.front)*(along-model.front)+d
-            let back=(along+model.rear)*(along+model.rear)+d
-            let k=(run.pitch*y+x+run.shift).to_u64()
-            if body==0 && nose>=front_limit && back>=rear_limit {
-                // plus_light also drops a non-RGB high byte at zero power.
-                if nose<3000 && buf[k]>0xffffff && (!check_cover || !vehicle_cover(x,y,under)) {
-                    buf[k]=buf[k]&0xffffff
-                }
-                continue
+        let at=(run.pitch*y+left+run.shift).to_u64()
+        fleet_row(mut buf[at..at+width],left,y,start,y*16-cy,dx,dy,ink)
+    }
+}
+
+// Only the clipped row uses bounded arithmetic. A radius of at most
+// seven and a centre fraction of at most 15 give |u|, |v| <= 127.
+// Rounded unit tangents have |dx|, |dy| <= 16, so |along|, |across|
+// are at most 254. Lamp offsets are at most 50. Even before clipping,
+// squared distances fit in 304² + 254². Maximum front and rear powers
+// are 156 and 205. Lamp numerators fit in 3136 * 205 and the fade
+// products fit in 256 * 256. No term needs to wrap.
+@inline(always)
+@overflow(wrap)
+priv fn fleet_row(mut row:[u32],left:i32,y:i32,start:i32,v:i32,dx:i32,dy:i32,ink:FleetPaint) {
+    for k in 0u64..row.len() {
+        let x=left+k.to_i32()
+        let u=start+16*k.to_i32()
+        let across=(v*dx-u*dy)/16
+        let d=across*across
+        if d>=3136 {continue}
+        let along=(u*dx+v*dy)/16
+        let body=if d<=484 {fleet_coverage(ink.model,along,across)} else {0i32}
+        let nose=(along-ink.model.front)*(along-ink.model.front)+d
+        let back=(along+ink.model.rear)*(along+ink.model.rear)+d
+        if body==0 && nose>=ink.front_limit && back>=ink.rear_limit {
+            // plus_light also drops a non-RGB high byte at zero power.
+            if nose<3000 && row[k]>0xffffff && (!ink.cover || !vehicle_cover(x,y,ink.under)) {
+                row[k]=row[k]&0xffffff
             }
-            if check_cover && vehicle_cover(x,y,under) {continue}
-            let c=buf[k]
-            if body>0 {
-                let metal=if id>0 {fleet_metal(model,roof,along,across,day)} else {roof}
-                c=twilight(metal,c,(body*fade/256).to_u32())
-            }
-            if nose<front_limit {
-                let beam=(3000-nose)*shine/(3000+nose*falloff)
-                c=plus_light(c,head,beam*fade/256)
-            }
-            if back<rear_limit {
-                let red=(3136-back)*tail/(3136+back*6)
-                // Retain the same lens footprint and falloff. Only the
-                // rear-facing component changes as the driver brakes.
-                let intensity=red*fade/256
-                c=twilight(0x492132,c,std.num.clamp(intensity,0,95).to_u32())
-                c=plus_light(c,glass,intensity)
-            }
-            buf[k]=c
+            continue
         }
+        if ink.cover && vehicle_cover(x,y,ink.under) {continue}
+        let c=row[k]
+        if body>0 {
+            let metal=if ink.detailed {fleet_metal(ink.model,ink.roof,along,across,ink.day)} else {ink.roof}
+            c=twilight(metal,c,(body*ink.fade/256).to_u32())
+        }
+        if nose<ink.front_limit {
+            let beam=(3000-nose)*ink.shine/(3000+nose*ink.falloff)
+            c=plus_light(c,ink.head,beam*ink.fade/256)
+        }
+        if back<ink.rear_limit {
+            let red=(3136-back)*ink.tail/(3136+back*6)
+            let intensity=red*ink.fade/256
+            c=twilight(0x492132,c,std.num.clamp(intensity,0,95).to_u32())
+            c=plus_light(c,ink.glass,intensity)
+        }
+        row[k]=c
     }
 }
 

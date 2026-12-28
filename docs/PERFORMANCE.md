@@ -399,3 +399,29 @@ The Linux executable links libGL. It tries desktop GL 3.2 and can switch to memo
 Run `./projector --texture-check` on Linux with a GDK display. This opens no window. It compares 1,200 images against the CPU pixels, holds three snapshots, forces a transition to memory and checks all four images. Exit status 2 means the GL test could not run. The log distinguishes an unavailable display from a verified memory fallback.
 
 Four alternating pairs of nine-second measurements at 2560 × 1664 on an isolated ARM64 Wayland output averaged 19.86% of one CPU core with memory textures and 13.81% with GL. Each sample used the same offline Strip view after a one-second warmup. The compositor ran near 62 Hz. The measurement covers the wallpaper process. GPU energy, driver activity in other processes and the cost of other scenes can differ. Separate screen captures at the Strip, KLAS and Downtown matched all 4,259,840 pixels on both paths.
+
+## Strip vehicles
+
+In a 30 Hz Strip traffic profile, the road pass took a median 0.61 ms of a 1.39 ms frame. Temporarily omitting the main road vehicles and their lamps for diagnosis reduced that pass to 0.09 ms. The [shared renderer](../src/cars.blood) now clips each destination row before working on its pixels. Even a freight vehicle covers at most 15 columns. Projection, squared distance and lamp arithmetic inside that row use proven bounds. Destination slices, address calculations and the conversion of road coordinates remain checked. Both renderers below drew the entire scene.
+
+Run `blood test --release --guard -k 'Fleet rows' -k 'Full sprites'` for the independent [sprite comparisons](../src/fleetfasttests.blood). The tests combine all 256 subpixel positions with eight vehicle types and 12 headings for 24,576 comparisons. They also cover both bridge levels, the two side strips, upper-byte pixels, extreme signed inputs and partial rows. Nine focused tests passed under both AddressSanitizer and UndefinedBehaviorSanitizer.
+
+An offline Blood 0.0.22 release replay on Apple silicon compared `f2305fe` with `21d2dfb`, alternating which renderer ran first on every frame. Both used the same Strip and margin images, three survey maps, solar relief and Deuce timetable. Each view ran three times in clear weather and three times with simulated 2/8 cloud, a 7-knot west wind and 15 synthetic tracks. The middle trial reversed the weather order. Each run discarded ten warm-up frames and measured 120, for 720 pairs per view and rate.
+
+Times are mean process CPU milliseconds from input to the complete 2560 × 1664 raster. The replay excludes startup, comparisons, uploads, display scheduling and WindowServer. The rates set the simulated clock interval. Times of day are Pacific in December 2026.
+
+| View | 30 Hz, before → after | Change | 60 Hz, before → after | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Strip, Dec 27 noon | 1.346 → 1.248 | −7.3% | 1.223 → 1.134 | −7.3% |
+| Noon at −198 | 1.485 → 1.380 | −7.1% | 1.392 → 1.287 | −7.5% |
+| Noon at +200 | 1.431 → 1.337 | −6.6% | 1.385 → 1.278 | −7.7% |
+| Noon, advancing 13 pixels with wraparound | 3.841 → 3.732 | −2.8% | 3.695 → 3.588 | −2.9% |
+| Twilight, Dec 26 16:33 | 2.887 → 2.767 | −4.1% | 2.584 → 2.468 | −4.5% |
+| Traffic, Dec 26 21:09:30 | 1.455 → 1.363 | −6.3% | 1.468 → 1.379 | −6.1% |
+| Fountains, Dec 26 23:46:22 | 2.145 → 2.048 | −4.5% | 2.128 → 2.034 | −4.4% |
+| Night, Dec 27 20:01 | 2.473 → 2.356 | −4.7% | 2.368 → 2.262 | −4.4% |
+| Mean of all eight views | 2.133 → 2.029 | −4.9% | 2.030 → 1.929 | −5.0% |
+
+All 12,480 pairs, including warm-ups, matched final pixels, source buffers, glyph keys, damage, reservations, bus positions and guest outings. An additional 4,180 pairs matched in a replay that added New Year, a rainstorm and clock changes including a return to live time. The two in-memory guest ledgers also matched at 15-frame intervals and at the end of each run.
+
+The three trials saved 4.8–5.0% of mean frame CPU time at 30 Hz and 4.8–5.2% at 60 Hz. For the 60 Hz pan, the 95th percentile fell from 4.182 ms to 4.008 ms, close to the 4.17 ms budget for a quarter of one CPU core. The next measurement should include uploads and presentation on each desktop and record actual frame intervals.
