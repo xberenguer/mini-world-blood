@@ -80,17 +80,18 @@ const env = {
     words[3] = Math.min(64, events.length);
     words[4] = incoming;
     words[5] = +artworkChanged;
+    words[6] = maps.get(6)?.length ?? 0;
     words[7] = maps.get(5)?.length ?? 0;
     incoming = 0;
     artworkChanged = false;
     for (let i = 0; i < words[3]; i++) words.set(events.shift(), 8 + 4 * i);
     return 1;
   },
-  vegas_web_present(pointer, length, now, x, y, shift, place, layer, art, leds) {
+  vegas_web_present(pointer, length, now, x, y, shift, place, layer, art, leds, trips) {
     if (length !== 2560 * 1664) throw new Error('Unexpected frame size.');
     // A WebAssembly allocation can replace its memory buffer between frames.
     const view = new Uint8ClampedArray(wasm.memory.buffer, pointer, length * 4);
-    const frame = { type: 'frame', now: Number(now), shift: Number(shift), x, y, place, layer, art, leds };
+    const frame = { type: 'frame', now: Number(now), shift: Number(shift), x, y, place, layer, art, leds, trips };
     if (screen) {
       screen.putImageData(new ImageData(view, 2560, 1664), 0, 0);
       postMessage(frame);
@@ -166,6 +167,9 @@ self.onmessage = ({ data }) => {
     case 'layers':
       requested = Math.max(requested, data.count);
       extend();
+      break;
+    case 'timetable':
+      maps.set(6, data.bytes);
       break;
     case 'leds':
       maps.set(5, data.bytes);
