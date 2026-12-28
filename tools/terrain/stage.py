@@ -44,15 +44,17 @@ def regular(path):
     return path
 
 
-def site_markup(folder):
+def site_inputs(folder):
+    inputs = []
     for name in ("north", "south", "west", "sun", "valley", "summerlin", "strip"):
-        regular(folder / (name + ".bin.gz"))
+        info = regular(folder / (name + ".bin.gz")).stat()
+        inputs.append((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns))
     doc = regular(folder / "index.html").read_text()
     start = '<html lang="en" data-edition="city1"'
     credit = "<!-- region-credit -->"
     if doc.count(start + ">") != 1 or doc.count(credit) != 1 or "data-region=" in doc:
         raise ValueError("Stage a fresh illustrated city with regional support first")
-    return doc.replace(start, start + f' data-region="{VERSION}"').replace(credit, CREDITS)
+    return inputs, doc.replace(start, start + f' data-region="{VERSION}"').replace(credit, CREDITS)
 
 
 def stage(mode, folder, source=None):
@@ -64,7 +66,7 @@ def stage(mode, folder, source=None):
     if source is not None and (not source.is_dir() or source.is_symlink()):
         raise ValueError("Expected a directory of verified archives")
     site = mode == "site"
-    markup = site_markup(folder) if site else None
+    snapshot = site_inputs(folder) if site else None
     names = [name + (".gz" if site else "") for name, _, _ in SURVEY]
     for name in names:
         if os.path.lexists(folder / name):
@@ -91,7 +93,7 @@ def stage(mode, folder, source=None):
                     packed.unlink()
             print(f"Verified {name} ({raw_size:,} bytes)", flush=True)
         if site:
-            (scratch / "index.html").write_text(markup)
+            (scratch / "index.html").write_text(snapshot[1])
         # Exclusive links keep the previous city usable on errors and races.
         # Replace the entry point last, after the complete set is present.
         created = []
@@ -100,11 +102,17 @@ def stage(mode, folder, source=None):
                 os.link(scratch / name, folder / name)
                 created.append(name)
             if site:
+                if site_inputs(folder) != snapshot:
+                    raise ValueError("The city changed while staging the regional map")
                 os.replace(scratch / "index.html", folder / "index.html")
-        except OSError:
+        except (OSError, ValueError):
             for name in created:
-                if (folder / name).samefile(scratch / name):
-                    (folder / name).unlink()
+                dest = folder / name
+                try:
+                    if not dest.is_symlink() and dest.samefile(scratch / name):
+                        dest.unlink()
+                except FileNotFoundError:
+                    pass
             raise
 
 

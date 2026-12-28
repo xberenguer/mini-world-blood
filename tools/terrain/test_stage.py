@@ -95,6 +95,19 @@ class Staging(unittest.TestCase):
                 stage.stage("site", self.site, self.source)
         self.unchanged()
 
+    def test_concurrent_city_change_is_preserved(self):
+        original = stage.os.link
+        def edit_page(src, dest):
+            original(src, dest)
+            if dest.name == "basin.bin.gz":
+                (self.site / "season.bin.gz").unlink()
+                self.index.write_text(self.old + "other changes")
+        with patch.object(stage.os, "link", side_effect=edit_page):
+            with self.assertRaisesRegex(ValueError, "city changed"):
+                stage.stage("site", self.site, self.source)
+        self.assertEqual(set(self.site.iterdir()), self.before)
+        self.assertEqual(self.index.read_text(), self.old + "other changes")
+
     def test_cannot_arm_old_site_or_missing_sheet(self):
         with patch.object(stage, "download") as fetch:
             self.index.write_text("<html></html>")

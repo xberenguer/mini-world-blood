@@ -116,13 +116,14 @@ Before the Summerlin extension, a fresh WebAssembly viewer and the pinned local 
 
 ### Checking replay links
 
-In a scratch copy of the source, stage both browser modules with the same file names used by the web build. The focused native checks need no downloaded maps or observations.
+In a scratch copy of the source, stage all three browser modules with the same file names used by the web build. The focused native checks need no downloaded maps or observations.
 
 ```sh
 scratch=$(mktemp -d)
 mkdir "$scratch/src"
 cp src/*.blood "$scratch/src/"
 cp web/bridge.blood.in "$scratch/src/bridge.blood"
+cp web/mountains.blood.in "$scratch/src/mountains.blood"
 cp web/terrain.blood.in "$scratch/src/terrain.blood"
 sed 's/symbols: \[/symbols: ["vegas_web_*",/' package.blood > "$scratch/package.blood"
 (cd "$scratch" && blood test --release --guard -k 'Web ' -k 'Public survey' -k 'NWS KLAS browser')
@@ -182,7 +183,7 @@ North checks and unpacks 256 KiB at a time. The valley checks up to 1 MiB per ca
 
 Only North adds seams to the illustrated Strip. Blood holds 85,453 original night samples around those edges until North loads, then joins both exposures and applies the night curve once. Later extensions refresh lighting and camera caches without rebuilding the Strip. Choosing a new local pair always replaces the earlier registration. The public survey needs no illustration or saved edge samples.
 
-For the focused checks, copy `package.blood` and `src/*.blood` into a scratch project. In that copy, add `"vegas_web_*"` to the package's FFI symbol list as in [the browser build](../web/build.sh). Keep the native entry point. Copy `web/bridge.blood.in` and `web/terrain.blood.in` there as `src/bridge.blood` and `src/terrain.blood`. Run `blood test --engine native --release --guard -k 'Web map' -k 'Web plate' -k 'Growing cover batches'`. The tests compare every word in four exposure arrays, verify row offsets across uneven batches and check that unfinished sheets cannot change the active map.
+For the focused checks, copy `package.blood` and `src/*.blood` into a scratch project. In that copy, add `"vegas_web_*"` to the package's FFI symbol list as in [the browser build](../web/build.sh). Keep the native entry point. Copy the three browser modules as shown in [Checking replay links](#checking-replay-links). Run `blood test --engine native --release --guard -k 'Web map' -k 'Web plate' -k 'Growing cover batches'`. The tests compare every word in four exposure arrays, verify row offsets across uneven batches and check that unfinished sheets cannot change the active map.
 
 In a local check against `819715e`, SHA-256 values matched for all 20 survey frames and all 23 frames using a synthetic registered pair, including a rejected change and recovery. Every frame passed a full ASCII check. Another six frames for each of the ordinary and district surveys matched native RGBA checksums. These tests ran without source artwork.
 
