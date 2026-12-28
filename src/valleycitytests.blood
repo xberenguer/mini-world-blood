@@ -1,0 +1,110 @@
+namespace projector
+
+test "Valley city partitions the signed camera at each half step independently of the tile halo" {
+    // One pixel inside each boundary still contributes to the average.
+    for x in -37888i32..=25088 {
+        let w=valley_tiles(x,-1,true)
+        let c=valley_city_box(w)
+        assert valley_city_inside(w)==(x>= -12486 && x<=7226)
+        assert (c.left<c.right)==(x> -15046 && x<9786)
+        if c.left<c.right {
+            assert c.left==std.num.max(-6243,std.f64.floor(x.to_f64()*0.5).to_i32())
+            assert c.right==std.num.min(4893,std.f64.floor((x+2559).to_f64()*0.5).to_i32()+1)
+            assert c.top== -1 && c.bottom==832
+        }
+    }
+    for y in -21504i32..=19840 {
+        let w=valley_tiles(-1,y,false)
+        let c=valley_city_box(w)
+        assert valley_city_inside(w)==(y>= -3328 && y<=4736)
+        assert (c.top<c.bottom)==(y> -4992 && y<6400)
+        if c.top<c.bottom {
+            assert c.top==std.num.max(-1664,std.f64.floor(y.to_f64()*0.5).to_i32())
+            assert c.bottom==std.num.min(3200,std.f64.floor((y+1663).to_f64()*0.5).to_i32()+1)
+            assert c.left== -1 && c.right==1280
+        }
+    }
+}
+
+// Tag every source sample by its position inside the legal crop. Test
+// the entire destination, including padding the sampler must ignore.
+test "Valley city copies only actual rows at all four corners and the two half-step neighbours" {
+    let raw=Vec.filled(CROP_SIZE,0u32)
+    let grid=Vec.filled(CROP_SIZE,0u32)
+    let outside=0xb415abu32
+    for i in 0u64..CROP_SIZE {raw[i]=i.to_u32()+1}
+    for x in [-15045i32,-12487,-12486,7227,9785] {
+        for y in [-4991i32,-3329,4736,4737,6399] {
+            let w=valley_tiles(x,y,true)
+            let c=valley_city_box(w)
+            let origin=summerlin_pan(x,y)
+            let left=survey_left(origin.x)
+            let top=NORTH_TOP+(origin.y-PAN_NORTH)/2
+            for i in 0u64..CROP_SIZE {grid[i]=outside}
+            valley_city_rows(mut grid,raw,w.source,c,left,top)
+            let bad=0i32
+            for row in 0i32..833 {
+                let sy=w.source.top+row
+                for col in 0i32..1281 {
+                    let sx=w.source.left+col
+                    let expected=if sx>= -6243 && sx<4893 && sy>= -1664 && sy<3200 &&
+                            2*sx<x+2560 && 2*sy<y+1664 {
+                        ((sy-top)*1281+sx-left+1).to_u32()
+                    } else {outside}
+                    if grid[(row*1281+col).to_u64()]!=expected {bad+=1}
+                }
+            }
+            assert bad==0
+        }
+    }
+}
+
+test "Valley city rejects broken crops and a missing survey without touching the source or terrain" {
+    let map=no_extension()
+    let grid=Vec.filled(CROP_SIZE,0x123456u32)
+    let w=valley_tiles(0,6400,true)
+    assert valley_city(mut grid,mut map,w,0)
+    assert !valley_city(mut grid[..CROP_SIZE-1],mut map,w,0)
+    assert !valley_city(mut grid,mut map,w,-1)
+    assert !valley_city(mut grid,mut map,w,65537)
+    assert !valley_city(mut grid,mut map,valley_tiles(0,6399,true),65536)
+    let bad=w
+    bad.source.right=2147483647
+    assert !valley_city(mut grid,mut map,bad,65536)
+    bad=w
+    bad.y=2147483647
+    assert !valley_city(mut grid,mut map,bad,65536)
+    assert map.level== -1 && map.current.len()==0 && map.origin==0
+    for c in grid {assert c==0x123456}
+}
+
+test "Valley city leaves exterior terrain free of district activity on a hold and return" {
+    let city=window_city()
+    city.pan=summerlin_pan(-3,-1)
+    let now=1798358400000i64
+    let t=vegas_date(now)
+    city.now=now
+    city.phase=now
+    let sky=Conditions{}
+    let live=Observations{}
+    let home=valley_tiles(0,0,false)
+    assert !valley_city_view(mut city,home,t,sky,live)
+    assert !valley_city_view(mut city,valley_tiles(0,-3329,false),t,sky,live)
+    city.cache.far=true
+    city.cache.prepared=true
+    city.cache.aligned=true
+    for i in 0u64..city.view.len() {city.view[i]=0x683573}
+    for x in [-15046i32,-15046,9786,-15046] {
+        let w=valley_tiles(x,-1501,true)
+        city.reported=7
+        assert valley_city_light(mut city,w,t,sky)==conditions_light(t,sky)
+        assert valley_city_view(mut city,w,t,sky,live)
+        assert !city.cache.far && !city.cache.prepared && !city.cache.aligned
+        assert city.pan.x== -3 && city.pan.y== -1 && city.reported==0
+        assert ascii_frame(city.pixels)
+        for c in city.view {assert c==0x683573}
+        let first=city.keys[0]
+        assert first!=0
+        for c in city.keys[..512*238] {assert c==first}
+    }
+}
