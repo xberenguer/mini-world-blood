@@ -28,3 +28,13 @@ The geometry, speeds, 340-second nominal lap and four-second boundary fades are 
 Run `blood test --release --guard -k 'VGT training' -k 'VGT lighting'`. The [tests](../src/vgttrainingtests.blood) cover both directions, altitude and speed continuity, repeated seeks, 606,330 paired positions at one-second steps across the gap range, and a 2025 replay every 12 seconds. The spacing check allows for both aiming offsets and the motion between samples. Simulated pairs stay over 4,000 ft apart with one trainer at most rolling on the runway. This is a visual separation check only.
 
 The 2,628,000 replay samples yielded 8,351 simulated lessons and 24,954 contacts (5.78 per available hour). Of those contacts 14,357 ran south and 10,597 north. Every active sample fell inside staffed daylight. A future public hourly series of VGT training counts could replace the broad time weights.
+
+## Rendering the circuit
+
+The [flight layer](../src/vgtflight.blood) projects the app’s published-length 12L/30R axis and uses the ground-track tangent for both wing and fuselage direction. It interpolates the 2,188.6 and 2,145.1 ft physical end elevations from the [airport record](https://www.airnav.com/airport/vgt/). Lift and shadow use the modeled height above the local field. The compact view compresses height for legibility. The two passes share vehicle movement, sunlight and the existing amber simulation marker.
+
+Training requires the registered field, an intersecting western camera and simulation mode. Waiting, live and stale observation feeds never add school aircraft. Turning the time dial samples the same lessons in either direction. A release blends the two motion clocks under the same sky.
+
+The [152 handbook, page 118](https://aacit.org/wp-content/uploads/2021/11/1978-Pilots-Operating-Handbook-Cessna-152.pdf#page=118) places the landing light in the nose cap. The [172S handbook, page 211](https://www.flygoodyear.com/images/downloads/Cessna%20CE-172SP%20POH.pdf#page=211) describes the left leading-edge cluster. Both models get tip lights and a red fin beacon. The 172S also gets white strobes. This example 152 lacks the optional strobes. The landing light stays on in the traffic pattern, following the general idea of [FAA Operation Lights On](https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap4_section_3.html). Pulse rates, installation detail and switch choices are illustrative. They are unrelated to any particular registration.
+
+For offline touch-and-go checks use UTC milliseconds `1735743822544` (30R) and `1746731933867` (12L) at camera `-6388 -3316`. Inspect the second before contact, wheel roll and climb. Reverse the sequence and try the odd camera offset `-6387 -3315`. No observation feed is required.
