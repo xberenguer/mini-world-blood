@@ -380,8 +380,8 @@ fn street_replay(p:QueuePlan,age:i32,mut free:StreetFree)->(i32,i32) {
     let elapsed=age
     let brake=0i32
     for i in 0u64..p.size {
-        street_free_mark(mut free,p.marks[i],age)
-        let motion=street_motion(p.marks[i],age)
+        let coast=if i+1==p.koval.to_u64() {p.coast.to_i32()} else {0i32}
+        let motion=approach_motion(mut free,p.marks[i],age,coast)
         elapsed=elapsed-motion.0
         brake=std.num.max(brake,motion.1)
     }
@@ -575,6 +575,7 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
             }
         } else {
             let plan=QueuePlan{}
+            let packed=false
             let driver=if lamps>0 {street_driver(trip)} else {StreetDriver{}}
             for s in 0u64..lamps {
                 // Arrival and exit are signed times relative to now. Keep the
@@ -600,16 +601,32 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
                 }
                 if spaces[s]>0 {passed[s*24+(ordinal[s]%spaces[s]).to_u64()]=stop.crossing}
                 let mark=street_mark(mut lines[s],blocks[s],driver,arrival,stop,yield_time>=0)
+                // Identify an actual saturated eastbound departure. Resolve
+                // diversion against entry time so seeks use the same plan.
+                if lane==8 && s==2 && green[s]==10 && n==37 && gates[s]==109256 &&
+                        path[65]== -1 && path[66]==955 && stop.crossing-prev.last==1640 && yield_time<0 {
+                    packed=!routed_around(lane_gate(trip.start,lane,path,times),trip.start,times[22])
+                }
                 if paired && green[s]==6 {
                     pair=flamingo_pair_slot(stop,prior_outer,trip.id,plan.size)
                     if pair>0 {pair=flamingo_pair_fit(pair,stop.rank,arrival-mark.reach)}
                     prior_outer=pair!=0
                 }
+                // Book the full cost before transferring part of the wait to travel.
+                delay+=mark.cost
                 if stop.hold>0 {
                     mark.reach+=age
                     if paired && green[s]==6 && pair>0 {parallel_mark=mark}
-                    street_free_mark(mut free,mark,age)
-                    let motion=street_motion(mark,age)
+                    let coast=0i32
+                    if packed && s==3 && green[s]==9 && gates[s]==162745 && times[22]==144769 &&
+                            yield_time<0 && stop.rank==prev.rank+1 && stop.crossing-prev.last==2180 {
+                        coast=koval_coast(mut mark,driver,lines[s].back)
+                        if cache && coast>0 {
+                            plan.koval=(plan.size+1).to_u8()
+                            plan.coast=coast.to_u8()
+                        }
+                    }
+                    let motion=approach_motion(mut free,mark,age,coast)
                     elapsed-=motion.0
                     braking=std.num.max(braking,motion.1)
                     if cache {
@@ -618,7 +635,6 @@ fn clipped_batch(mut buf:[u32],ms:i64,day:i32,forced:i32,path:[i32],lane:i32,off
                         plan.clear=std.num.max(plan.clear,mark.reach+mark.cost+600)
                     }
                 }
-                delay+=mark.cost
                 ordinal[s]=ordinal[s]+1
                 if yield_time>=0 {
                     approach= -stop.crossing

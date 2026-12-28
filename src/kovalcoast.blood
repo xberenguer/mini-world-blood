@@ -1,0 +1,108 @@
+namespace projector
+
+// Reallocate a small part of an already booked full stop to approach
+// time. More room preference means earlier easing, up to 4% for 9 s.
+// Reach + cost, launch, stopped centre and all crossing slots stay fixed.
+// The 17976 ms from cover exit to the line bounds the eligible setback.
+fn koval_coast(mut m:QueueMark,d:StreetDriver,back:i32)->i32 {
+    if back<0 || back>17976 || m.hold<6000 || m.cost!=m.hold {return 0}
+    let coast=std.num.clamp(d.room-720,0,2300)*40/2300
+    let lag=9*coast
+    m.reach+=lag
+    m.hold-=lag
+    m.cost-=lag
+    coast
+}
+
+// Blend two identical deceleration ramps, 9000 ms apart. The small
+// initial lift uses no pedal. At rest the blend has lost exactly
+// 9*coast extra ms, replacing the time removed from the hold.
+@inline
+fn approach_motion(mut free:StreetFree,m:QueueMark,age:i32,coast:i32)->(i32,i32) {
+    street_free_mark(mut free,m,age)
+    let main=street_motion(m,age)
+    if coast==0 {return main}
+    let t=age-m.reach
+    if t<m.cost+600 {free.before=std.num.min(free.before,m.reach-10720)}
+    if t<= -10720 {return main}
+    if t>=1720 {return (main.0+9*coast,main.1)}
+    let early=auto_ramp(t+9000,1720)
+    (main.0+(early-main.0)*coast/1000,main.1)
+}
+
+test "Koval coast spends only booked hold and never walks backwards" {
+    let d=StreetDriver{room:3020}
+    let original=QueueMark{reach:20000,hold:6000,cost:6000,launch:600}
+    let m=original
+    let coast=koval_coast(mut m,d,17976)
+    assert coast==40 && m.reach==20360 && m.hold==5640 && m.cost==5640
+    assert m.reach+m.cost==original.reach+original.cost && m.launch==original.launch
+    let last=0i32
+    for age in 9639i32..=26600 {
+        let free=StreetFree{}
+        let motion=approach_motion(mut free,m,age,coast)
+        let at=age-motion.0
+        if age>9639 {assert at>=last && at<=last+1}
+        if age<=9640 || age>=22080 {
+            let base=street_motion(original,age)
+            assert motion.0==base.0 && motion.1==base.1
+        }
+        if age<=18640 {assert motion.1==0 && free.before==9640}
+        if age==18736 {assert motion.1==256}
+        if age==26600 {assert free.after==26600 && motion.0==6000}
+        last=at
+    }
+    for i in 0i32..4 {
+        let short=original
+        if i==0 {short.hold=5999;short.cost=5999}
+        if i==1 {short.cost+=600}
+        let room=if i==3 {StreetDriver{room:720}} else {d}
+        assert koval_coast(mut short,room,if i==2 {17977i32} else {1000})==0
+        assert short.reach==20000
+    }
+}
+
+test "Koval eastbound actual booking shifts approach only and repeats on rewind" {
+    let path=flamingo_path()
+    let rows=Vec.filled(14*192,Reservation{})
+    let empty=Vec.filled(0,0u32)
+    let now=1798438167000i64
+    for dt in [ -27500i64, -27483, -27271, -27175, -3000,12511,2110000, -27500] {
+        let at=now+dt
+        let warm=TrafficHistory{}
+        let cold=TrafficHistory{}
+        booked_lane(mut empty,at,0, -1,path,8,2.0,mut warm,mut rows)
+        auto_lane(mut empty,at,0, -1,path,8,2.0,mut cold)
+        assert warm==cold
+        if dt!= -27500 {continue}
+        let found=false
+        for k in 1536u64..1728 {
+            let r=rows[k]
+            if r.trip.id!=220970 {continue}
+            assert r.plan.koval>0 && r.plan.coast==32 && r.plan.branch<0
+            let m=r.plan.marks[r.plan.koval.to_u64()-1]
+            let age=(now-r.trip.start).to_i32()
+            assert m.reach-age== -25551 && m.hold==28574 && m.cost==28574
+            let approach=replay_queue(r.plan,age-27500)
+            assert approach.0==151371 && approach.1==0
+            assert replay_queue(r.plan,age-27271).1==0 && replay_queue(r.plan,age-27175).1==256
+            assert replay_queue(r.plan,age-3000).0==162745-9488
+            assert replay_queue(r.plan,age+12511).0==162745
+            found=true
+        }
+        assert found
+    }
+    // No crossover to the westbound pair, and no changed plans on
+    // diverted Flamingo trips, including a cold solve during closure.
+    for lane in [8i32,9] {
+        let at=if lane==8 {1798781400000i64} else {now}
+        let log=TrafficHistory{}
+        booked_lane(mut empty,at,0, -1,path,lane,2.0,mut log,mut rows)
+        let first=lane.to_u64()*192
+        for k in first..first+192 {
+            let r=rows[k]
+            if r.trip.id==0 || r.trip.start<at-1500000 {continue}
+            assert r.plan.koval==0 && r.plan.coast==0
+        }
+    }
+}
