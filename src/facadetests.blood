@@ -1,7 +1,7 @@
 namespace projector
 
 // Independent row spans in source coordinates, including the gap in
-// the Flamingo fan's top edge. 1 = steady, 2 = moving.
+// the Flamingo fan's top edge. 1 = trim, 2 = screen.
 priv fn facade_test_zone(x:i32,y:i32)->i32 {
     if y>=510 && y<=512 && x>=y+119 && x<=y+120 {return 1}
     if (y==428 && x>=705 && x<=706) || (y==429 && x>=704 && x<=706) ||
@@ -14,7 +14,7 @@ priv fn facade_test_zone(x:i32,y:i32)->i32 {
     0
 }
 
-test "Caesars Palace and Flamingo leave daylight, trim, placard and foreground untouched" {
+test "Caesars Palace and Flamingo separate panel light from fixed trim, placard and foreground" {
     let midnight=1798272000000i64
     let noon=vegas_date(midnight+12*3600000)
     let dusk=vegas_date(midnight+noon.sunset.to_i64()*60000)
@@ -28,7 +28,7 @@ test "Caesars Palace and Flamingo leave daylight, trim, placard and foreground u
     center_marquees(mut fixed)
     for t in [noon,dusk,night] {
         let steady=0i32
-        let moving=0i32
+        let screen=0i32
         expose_sky(mut scene,day,fixed,t.sunlight)
         caesars_video(mut scene,start,t.daylight)
         for i in 0u64..scene.len() {
@@ -36,17 +36,17 @@ test "Caesars Palace and Flamingo leave daylight, trim, placard and foreground u
             let x=(i%1280).to_i32()
             let y=(i/1280).to_i32()
             let zone=facade_test_zone(x,y)
-            assert t.daylight<256 && zone>0 && !road_cover(x,y) && !show_water(x,y)
+            assert zone>0 && !road_cover(x,y) && !show_water(x,y)
             if zone==2 {
                 assert fixed[i]==base
-                moving=moving+1
+                screen+=1
             } else {
-                assert fixed[i]!=base && (t.daylight==0)==(fixed[i]==scene[i])
+                assert t.daylight<256 && fixed[i]!=base && (t.daylight==0)==(fixed[i]==scene[i])
                 steady=steady+1
             }
         }
         let n=if t.daylight==256 {0i32} else {1}
-        assert steady==33*n && moving==10*n
+        assert steady==33*n && screen==10
     }
     let red=scene[510*1280+630]
     let pink=scene[476*1280+796]
@@ -54,45 +54,25 @@ test "Caesars Palace and Flamingo leave daylight, trim, placard and foreground u
     assert (pink>>16)>(pink&255) && (pink&255)>((pink>>8)&255)
 }
 
-// Clear only the independently traced face. Any spill survives to the
-// full-frame check at the end of the sweep.
-priv fn facade_step(mut a:[u32],mut b:[u32],base:u32,from:i64,to:i64)->(i32,i32) {
-    caesars_video(mut a,from,0)
-    caesars_video(mut b,to,0)
-    let peak=0i32
-    let changed=0i32
-    for y in 431i32..435 {for x in 703i32..707 {
-        if facade_test_zone(x,y)!=2 {continue}
-        let i=(1280*y+x).to_u64()
-        assert a[i]!=base && b[i]!=base
-        if a[i]!=b[i] {changed=changed+1}
-        for bit in [0u32,8,16] {
-            let step=((a[i]>>bit)&255).to_i32()-((b[i]>>bit)&255).to_i32()
-            peak=std.num.max(peak,std.i32.abs(step))
-        }
-        a[i]=base
-        b[i]=base
-    }}
-    (changed,peak)
-}
-
-test "Caesars video changes ten samples, closes its loop and eases through each card" {
+test "Caesars keeps one red exposure across the entire panel at every clock" {
     let base=0x17212du32
-    let a=Vec.filled(1280*832,base)
-    let b=Vec.filled(a.len(),base)
-    let start=1798358400000i64
-    let peak=0i32
-    let at=start
-    while at<start+20000 {
-        let step=facade_step(mut a,mut b,base,at,at+17)
-        peak=std.num.max(peak,step.1)
-        at=at+17
+    let scene=Vec.filled(1280*832,base)
+    for light in [0i32,128,256] {
+        let expected=twilight(0xcd3932,0xf0121b,light.to_u32())
+        for ms in [-1i64,0,6850,8599,10000,19999,20000] {
+            // The two old copy samples must disappear even over a pale source.
+            scene[433*1280+704]=0xffffff
+            scene[432*1280+705]=0xffffff
+            caesars_video(mut scene,ms,light)
+            for y in 431i32..435 {for x in 703i32..707 {
+                if facade_test_zone(x,y)!=2 {continue}
+                let i=(1280*y+x).to_u64()
+                assert scene[i]==expected
+                scene[i]=base
+            }}
+        }
     }
-    assert peak>0 && peak<=8
-    assert facade_step(mut a,mut b,base,start,start+10000).0==10
-    assert facade_step(mut a,mut b,base,start-17,start).0==0
-    assert facade_step(mut a,mut b,base,start,start+20000).0==0
-    for i in 0u64..a.len() {assert a[i]==base && b[i]==base}
+    for c in scene {assert c==base}
 }
 
 test "The two center signs clear moving cars and the full Deuce body in either direction" {
@@ -148,6 +128,5 @@ test "Center marquee changes stay inside the 19 intersecting ASCII cells" {
     for i in 0u64..source.len() {source[i]=base}
     center_marquees(mut source)
     caesars_video(mut source,10000,0)
-    assert convert(mut pixels,source,mut prev)==4
     assert convert(mut pixels,source,mut prev)==0
 }

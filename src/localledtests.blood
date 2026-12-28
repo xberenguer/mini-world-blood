@@ -87,6 +87,121 @@ test "Sphere motion plays 24000 over 1001 and 30 fps without retiming, slides or
     assert led_sample(old,6750)==24 && led_sample(old,-1)==24+53*LED_STRIDE
 }
 
+// Shared byte fixture with test_pack_sphere.py. Only one center sample
+// changes per frame, so the measured RGB averages round down to zero.
+priv fn led_playlist_fixture()->Vec<u8> {
+    let data=Vec.filled(44+LED_STRIDE*63,0u8)
+    let words=[0x3444454cu32,3,9,25,5005,2,30,4000,7,8,15000]
+    for i in 0u64..words.len() {std.bytes.store_u32_le_slice(mut data,4*i,words[i])}
+    let p=44u64+3+3*(64*30+32)
+    for i in 0u64..3 {
+        let key=words[2+i*3].to_u64()
+        let frames=words[3+i*3].to_u64()
+        for j in 0u64..frames {
+            data[p]=((key+31*j)%251).to_u8()
+            p+=LED_STRIDE
+        }
+    }
+    data.push_u32_le(0x4433d264)
+    data
+}
+
+test "Only LED4 allows out-of-order IDs and every format reserves zero" {
+    for legacy in [false,true] {
+        let a=led_fixture(legacy)
+        let row=8+led_entry(a)
+        // Distinct descending IDs must still fail with a valid CRC.
+        a[row]=1
+        led_seal(mut a)
+        assert !led_valid(a)
+        a[8]=0
+        led_seal(mut a)
+        assert !led_valid(a)
+        a[8]=1
+        std.bytes.store_u32_le_slice(mut a,row,0xffffffff)
+        led_seal(mut a)
+        assert led_valid(a)
+    }
+    let b=led_playlist_fixture()
+    assert led_valid(b)
+    assert !led_valid(b[..b.len()-1])
+    b[8]=8
+    assert !led_valid(b)
+    b[8]=9
+    b[44]=1
+    assert !led_valid(b)
+    b[44]=0
+    for key in [0u32,2,9] {
+        std.bytes.store_u32_le_slice(mut b,32,key)
+        led_seal(mut b)
+        assert !led_valid(b)
+    }
+    std.bytes.store_u32_le_slice(mut b,32,0xffffffff)
+    led_seal(mut b)
+    assert led_valid(b)
+    for magic in [0x3344454cu32,0x3544454c] {
+        std.bytes.store_u32_le_slice(mut b,0,magic)
+        led_seal(mut b)
+        assert !led_valid(b)
+    }
+}
+
+test "LED4 rejects malformed rows and frozen video even with a fresh CRC" {
+    let a=led_playlist_fixture()
+    let offsets=[4u64,4,12,12,16,16,16,36]
+    let values=[0u32,513,24,26,1999,15001,4000,7]
+    for i in 0u64..offsets.len() {
+        let at=offsets[i]
+        let saved=std.bytes.load_u32_le(a,at)
+        std.bytes.store_u32_le_slice(mut a,at,values[i])
+        led_seal(mut a)
+        assert !led_valid(a)
+        std.bytes.store_u32_le_slice(mut a,at,saved)
+    }
+    // A repeated exposure must retain its time slot. A full frozen
+    // second on the cap is invalid even if reflected light changes.
+    let p=44u64+3+3*(64*30+32)
+    a[p+LED_STRIDE]=a[p]
+    led_seal(mut a)
+    assert led_valid(a)
+    assert led_sample(a,42)==44+LED_STRIDE
+    for i in 0u64..24 {
+        a[p+LED_STRIDE*i]=0
+        a[44+LED_STRIDE*i]=i.to_u8()
+    }
+    led_seal(mut a)
+    assert !led_valid(a)
+}
+
+test "LED4 closes a fractional millisecond loop without drift in either direction" {
+    let data=led_playlist_fixture()
+    assert led_valid(data)
+    let counts=[25u64,30,8]
+    let periods=[5005i64,4000,15000]
+    // 365125 ticks per lap. Only every 24th lap ends on an integral ms.
+    let ticks=0i64
+    for lap in 0u64..24 {
+        let start=44u64
+        for i in 0u64..3 {
+            let count=counts[i]
+            for j in 0u64..count {
+                let frame=start+j*LED_STRIDE
+                let first=(ticks+119)/120
+                ticks+=periods[i]
+                let last=(ticks-1)/120
+                assert led_sample(data,first)==frame
+                assert led_sample(data,last)==frame
+                assert led_sample(data,first-73025)==frame
+                assert led_sample(data,last-73025)==frame
+            }
+            start+=count*LED_STRIDE
+        }
+        assert ticks==(lap.to_i64()+1)*365125
+    }
+    assert ticks==73025*120
+    assert led_sample(data,73025)==44 && led_sample(data,-73025)==44
+}
+
 test "Gallery keeps the skyline and roof masks when recorded motion is present" {
     let data=led_fixture(false)
     let day=Vec.filled(1280*832,0u32)

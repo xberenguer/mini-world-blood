@@ -1,0 +1,120 @@
+namespace projector
+
+// The second solar byte stores four independent pavement-height
+// openings. A half step must clear both source columns or rows before
+// the shared road shader can light a pixel.
+@inline
+priv fn west_open(tiles:[u8],x:i32,y:i32)->bool {
+    let k=2*((y/2)*WEST_SUN_W+x/2).to_u64()+1
+    let bit=1u8<<((x&1)+2*(y&1)).to_u8()
+    tiles[k]&bit!=0
+}
+
+fn west_ground_open(tiles:[u8],x:i32,y:i32)->bool {
+    if tiles.len()!=WEST_SUN_BYTES || x<2*WEST_LEFT || x>=2*NORTH_LEFT-1 ||
+            y<2*NORTH_TOP || y>=2*VALLEY_BASE-1 {return false}
+    let u=x-2*WEST_LEFT
+    let v=y-2*NORTH_TOP
+    let a=u/2
+    let b=v/2
+    if !west_open(tiles,a,b) || (u%2==1 && !west_open(tiles,a+1,b)) {return false}
+    v%2==0 || (west_open(tiles,a,b+1) && (u%2==0 || west_open(tiles,a+1,b+1)))
+}
+
+// Twelve road patches, two per intersection. A change on one
+// corridor leaves the independently registered pair available.
+@overflow(wrap)
+fn west_traffic_stamp(raw:[u8],rancho:bool)->u64 {
+    if raw.len()!=WEST_CAST+4 && raw.len()!=WEST_FILE {return 0}
+    let points=if rancho {[ -2675i32, -992, -2466, -967, -2331, -950,
+        -2313, -951, -2446, -967, -2661, -993]}
+        else {[ -1312i32, -834, -1647, -611, -1978, -380,
+        -1989, -370, -1654, -604, -1323, -824]}
+    let h=14695981039346656037u64
+    for i in 0u64..6 {
+        let x=points[i*2]-WEST_LEFT
+        let y=points[i*2+1]-NORTH_TOP
+        for j in 0i32..2 {
+            let offset=32+3*((y+j)*WEST_WIDTH+x).to_u64()
+            for k in [offset,offset+3] {
+                let c=std.bytes.load_u32_le(raw,k)&0xffffff
+                h=(h^c.to_u64())*1099511628211
+            }
+        }
+    }
+    h
+}
+
+fn west_corridor_visible(p:Pan,rancho:bool)->bool {
+    if !p.west {return false}
+    if rancho {south_overlap(p, -2799, -1019, -2211, -926)}
+    else {south_overlap(p, -2119, -865, -1266, -281)}
+}
+
+fn west_traffic_visible(p:Pan)->bool {
+    west_corridor_visible(p,false) || west_corridor_visible(p,true)
+}
+
+// None of these views reach the southern road bounds. Reuse its
+// first ten slots, below every Downtown slot. Dedicated stream IDs
+// invalidate a stale southern book on a pan in either direction.
+fn west_car_slot(id:i32,lane:i32)->u64 {
+    (if id<2 {id*2+lane} else {4+(id-2)*3+lane}).to_u64()
+}
+
+fn west_streets(mut view:[u32],mut marks:[u64],cover:[u8],pan:Pan,motion:i64,
+        t:VegasTime,mut books:[SouthBook],washington:bool,rancho:bool)->i32 {
+    if view.len()!=1280*832 || cover.len()!=WEST_SUN_BYTES || (!washington && !rancho) {return 0}
+    let clock=south_clock(motion,(0,0))
+    let day=std.num.clamp(t.daylight,0,256)
+    let left=pan.x.to_f64()*0.5-4.0
+    let top=pan.y.to_f64()*0.5-4.0
+    let cars=[SouthCar{};256]
+    let bands=[SouthBand{};1]
+    let total=0i32
+    for id in 0i32..4 {
+        if (id<2 && !washington) || (id>=2 && !rancho) {continue}
+        let line=NorthLine{road:west_road(id),count:west_count(id)}
+        if !south_in_frame(line.road,pan) {continue}
+        let demand=north_demand(line,clock)
+        for lane in 0i32..line.road.lanes {
+            let slot=west_car_slot(id,lane)
+            let count=if slot<books.len() {
+                booked_south(mut cars,line.road,lane,motion,demand,mut books[slot])
+            } else {south_lane(mut cars,line.road,lane,motion,demand)}
+            let segment=line.road.size-2
+            let offset=west_offset(id,lane)
+            for j in 0u64..count {
+                let car=cars[j]
+                let p=south_lane_point(line.road,car.metres,offset,mut segment)
+                if p.x<left || p.y<top || p.x>left+1288.0 || p.y>top+840.0 {continue}
+                let fade=south_sight(line.road,lane,car.metres.to_i32())
+                if fade>0 && road_car_pixels(mut view,pan,p,car,day,fade,bands[..0],cover) {
+                    total+=1
+                    region_mark(mut marks,p.x.to_i32()-pan.x/2,p.y.to_i32()-pan.y/2,5)
+                }
+            }
+        }
+        let curb=west_offset(id,line.road.lanes-1)+2.7
+        for i in 0u64..line.road.stops {
+            let g=line.road.gates[i]
+            let p=south_point(line.road,g.metre.to_f64(),curb)
+            if p.x<left || p.y<top || p.x>left+1288.0 || p.y>top+840.0 {continue}
+            let hue=south_signal(south_phase(motion,g))
+            road_lamp(mut view,pan,p,hue,290-day/3,cover)
+            region_mark(mut marks,p.x.to_i32()-pan.x/2,p.y.to_i32()-pan.y/2,4)
+        }
+    }
+    total
+}
+
+fn scheduled_west(mut view:[u32],mut marks:[u64],map:South,pan:Pan,motion:i64,
+        t:VegasTime,mut books:[SouthBook])->i32 {
+    if !west_traffic_visible(pan) {return 0}
+    let .Some(raw)=map.west else {return 0}
+    let .Some(tiles)=map.solar.west else {return 0}
+    if !west_header(raw,map.survey_time) {return 0}
+    let washington=west_corridor_visible(pan,false) && west_traffic_stamp(raw,false)==0xa39aa7313f0467a1
+    let rancho=west_corridor_visible(pan,true) && west_traffic_stamp(raw,true)==0x6728f09a4ab2082b
+    west_streets(mut view,mut marks,tiles,pan,motion,t,mut books,washington,rancho)
+}

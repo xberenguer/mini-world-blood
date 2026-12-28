@@ -2,14 +2,19 @@ namespace projector
 
 // Each source frame contains its measured average and a curved 64 × 58
 // RGB8 sample. LED3 adds exact exposure duration to each directory entry.
+// LED4 keeps those rows and writes both directory and body in playlist
+// order. Source IDs stay unique and have no effect on the playback clock.
 // 120,000 ticks/sec represents both 24 fps and 24000/1001 fps exactly.
 // A legacy LED2 recording has 15,000 ticks per exposure (8 fps).
 const LED_STRIDE:u64=11139
 const LED_LIMIT:u64=64*1024*1024
 const LED_HZ:i64=120000
+const LED2_MAGIC:u32=0x3244454c
+const LED3_MAGIC:u32=0x3344454c
+const LED4_MAGIC:u32=0x3444454c
 @inline
 priv fn led_entry(data:[u8])->u64 {
-    if std.bytes.load_u32_le(data,0)==0x3344454c {12u64} else {8}
+    if std.bytes.load_u32_le(data,0)==LED2_MAGIC {8u64} else {12}
 }
 @inline
 priv fn led_period(data:[u8],row:u64,width:u64)->i64 {
@@ -36,7 +41,7 @@ priv fn led_changed(data:[u8],at:u64)->bool {
 fn led_valid(data:[u8])->bool {
     if data.len()<12 || data.len()>LED_LIMIT {return false}
     let magic=std.bytes.load_u32_le(data,0)
-    if magic!=0x3344454c && magic!=0x3244454c {return false}
+    if magic!=LED2_MAGIC && magic!=LED3_MAGIC && magic!=LED4_MAGIC {return false}
     let width=led_entry(data)
     let count=std.bytes.load_u32_le(data,4).to_u64()
     if count==0 || count>512 || data.len()<12+width*count {return false}
@@ -47,8 +52,14 @@ fn led_valid(data:[u8])->bool {
         let id=std.bytes.load_u32_le(data,row)
         let frames=std.bytes.load_u32_le(data,row+4).to_u64()
         let ticks=led_period(data,row,width)
-        if id<=prev || frames<2 || (width==8 && frames>480) ||
+        if id==0 || frames<2 || (width==8 && frames>480) ||
                 ticks<2000 || ticks>15000 || frames.to_i64()*ticks<LED_HZ {return false}
+        if magic==LED4_MAGIC {
+            // Startup only, at most 512 rows. Never scan IDs in led_sample.
+            for j in 0u64..i {
+                if std.bytes.load_u32_le(data,8+width*j)==id {return false}
+            }
+        } else if id<=prev {return false}
         let start=end
         end+=LED_STRIDE*frames
         if end>data.len()-4 {return false}

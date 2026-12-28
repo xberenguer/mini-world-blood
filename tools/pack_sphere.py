@@ -39,23 +39,40 @@ def period(rate):
     return int(ticks)
 
 
-def pack(manifest):
-    items = json.loads(manifest.read_text(encoding="utf-8"))
+def playlist(document):
+    """Return the format and physical row order before opening any recordings."""
+    explicit = isinstance(document, dict)
+    if explicit and set(document) != {"recordings", "playlist"}:
+        raise ValueError("Expected recordings and playlist arrays")
+    items = document["recordings"] if explicit else document
     if not isinstance(items, list) or not 1 <= len(items) <= 512:
         raise ValueError("Expected 1–512 recordings")
-    if any(not isinstance(item, dict) or type(item.get("id")) is not int for item in items):
-        raise ValueError("Each recording requires an integer ID")
+    by_id = {}
+    for item in items:
+        key = item.get("id") if isinstance(item, dict) else None
+        if type(key) is not int or not 1 <= key <= 0xFFFFFFFF or key in by_id:
+            raise ValueError("Each recording requires a unique positive 32-bit ID")
+        by_id[key] = item
+    if not explicit:
+        return b"LED3", [by_id[key] for key in sorted(by_id)]
+    order = document["playlist"]
+    if (not isinstance(order, list) or len(order) != len(items)
+            or any(type(key) is not int for key in order) or set(order) != by_id.keys()):
+        raise ValueError("Playlist must contain every recording ID exactly once")
+    return b"LED4", [by_id[key] for key in order]
+
+
+def pack(manifest):
+    magic, items = playlist(json.loads(manifest.read_text(encoding="utf-8")))
     header = 8 + 12 * len(items)
     data = bytearray(header)
-    struct.pack_into("<4sI", data, 0, b"LED3", len(items))
-    last = 0
-    for i, item in enumerate(sorted(items, key=lambda row: row["id"])):
+    struct.pack_into("<4sI", data, 0, magic, len(items))
+    for i, item in enumerate(items):
         key = item["id"]
-        if not (last < key <= 0xFFFFFFFF and item.get("verified") is True
+        if not (item.get("verified") is True
                 and item.get("motion_reviewed") is True and item.get("source")
                 and item.get("title") and item.get("file")):
-            raise ValueError(f"Missing motion review, attribution or unique ID for {key}")
-        last = key
+            raise ValueError(f"Missing motion review or attribution for {key}")
         path = (manifest.parent / item["file"]).resolve()
         if not path.is_relative_to(manifest.parent.resolve()) or not path.is_file():
             raise ValueError(f"Expected a local recording under the manifest directory for {key}")
