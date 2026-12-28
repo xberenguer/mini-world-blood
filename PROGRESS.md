@@ -12,7 +12,15 @@ For future scenes, check a full frame in motion and at rest. Regenerate any affe
 
 Built [the illustrated edition](docs/BROWSER.md#illustrated-edition) in a clean Linux ARM64 directory. Both registered image planes agree with the reference desktop across all 8,519,680 bytes. The published RTC archive yields the same 785 trip patterns. A fresh browser loaded both without file selection. Phone and desktop checks covered the survey link, airport jump, manual override, time step, reset, reload, independent missing files, modified data, truncation and a stalled transfer. The source JPEG and personal files stay out of the release.
 
-Next, verify the deployed site against the same desktop frame sequence and keep any current observations separate from the simulation when the clock moves.
+[The deployed preview](https://github.com/xberenguer/mini-world-blood/actions/runs/52230279169) at `3fa3e90` matched 124 fixed desktop frames across 528,220,160 pixels at the same simulated clock, with observations off. Chrome passed fresh desktop and phone-sized visits. Selecting the survey and blocking, changing, damaging or delaying either optional download preserved the expected scene. The matching preview uses a labelled simulated Sphere fallback in the absence of a local recording.
+
+### Optional airport weather in the browser
+
+[Use airport weather](docs/NWS.md) is off on a fresh visit. Blood validates a single public NWS reading and uses it for live exposure, cloud cover, wind and precipitation. The switch sends no device location. Moving the clock restores simulated weather.
+
+The Linux Wasm build, 50 focused native release guards and 14 intercepted Chromium cases passed. A separate check used an actual KLAS response, entered a preview and returned to the current clock with one GET. Browser tests covered a phone-sized screen, the byte limit, interrupted and expired requests, late replies, clock changes, timeouts and reloads. Changing the weather back restored all 4,259,840 pixels at a fixed clock.
+
+Next, recheck the opt-in and the response timestamp on the published illustrated build. Keep the desktop and web observation sources explicit when comparing live frames.
 
 ### Spanish Trail Country Club
 
