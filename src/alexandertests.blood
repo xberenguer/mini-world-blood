@@ -1,0 +1,216 @@
+namespace projector
+
+test "Alexander balances three estimated links and clears every booked movement over a local week" {
+    let links=[0i64;3]
+    let week=0i64
+    let first=1798444800000i64/3600000
+    for id in 0i32..6 {
+        let m=alexander_move(id)
+        let previous=0i64
+        let prior=SignalStop{crossing: -4000000}
+        let total=0i64
+        for hour in first..first+168 {
+            let n=alexander_hour(vegas_date(hour*3600000),m)
+            assert n>=0 && n<=189
+            for j in 0i64..n {
+                let trip=alexander_trip(hour,m,n,j)
+                assert trip.at/3600000==hour && trip.at-previous>=8400
+                previous=trip.at
+                let arrival=(trip.at-hour*3600000).to_i32()
+                let stop=alexander_stop(m,0,arrival,prior)
+                assert stop.crossing>=prior.crossing+2150 && stop.crossing>=arrival
+                assert stop.rank<=8 && stop.crossing-arrival<120000
+                let slot=stop.crossing%120000
+                assert slot>=m.open && slot<m.close
+                assert alexander_distance(m,m.close+8000-slot)>m.span.to_f64()+5.0
+                prior=stop
+            }
+            prior.crossing-=3600000
+            links[(id/2).to_u64()]+=n
+            links[m.exit.to_u64()]+=n
+            total+=n
+        }
+        week+=total
+    }
+    assert week==62825 && links[0]==6050*7 && links[1]==7350*7 && links[2]==4550*7
+}
+
+test "Alexander separates the protected left and respects the driveway interval" {
+    let left=alexander_move(2)
+    let through=alexander_move(3)
+    let east=alexander_move(5)
+    assert alexander_hue(east,33999)==0x44ffad
+    assert alexander_hue(east,34000)==0xffbf30
+    assert alexander_hue(east,38000)==0xff3231
+    assert alexander_hue(left,41999)==0xff3231
+    assert alexander_hue(left,42000)==0x44ffad && alexander_hue(through,42000)==0x44ffad
+    assert alexander_hue(left,68000)==0xffbf30 && alexander_hue(through,72000)==0xff3231
+    assert alexander_hue(alexander_move(0),76000)==0x44ffad
+    for id in 0i32..6 {
+        let m=alexander_move(id)
+        assert alexander_hue(m,107000)==0xff3231 && alexander_hue(m,119999)==0xff3231
+    }
+    assert alexander_hue(east,120000)==0x44ffad
+}
+
+test "Alexander holds a braking queue, rolls in order and never passes the previous centre" {
+    let m=alexander_move(2)
+    let arrivals=[6000i32,15100,23900,32800]
+    let last=[-1000.0f64;4]
+    for tick in 0i32..=600 {
+        let phase=tick*100
+        let front=4000000i32
+        let pedal=0i32
+        let prior=SignalStop{crossing: -4000000}
+        for j in 0u64..4 {
+            let arrival=arrivals[j]-phase
+            prior=alexander_stop(m,phase,arrival,prior)
+            let safe=follow_gap(-arrival-prior.lost,prior.brake,front-7800000/m.speed,pedal)
+            let spacing=alexander_distance(m,front)-alexander_distance(m,safe.0)
+            if j!=0 {assert spacing>=7.79}
+            front=safe.0
+            pedal=safe.1
+            let s=alexander_distance(m,front)
+            if phase>=36000 && phase<=42000 {
+                // The 280 ms following blend leaves up to 0.49 m
+                // beyond a queue pitch at this 7 m/s approach pace.
+                assert pedal==256 && (if j==0 {s==0.0} else {spacing<=8.29})
+            }
+            if phase==44000 && j==0 {assert s>0.0 && pedal==0}
+            if phase==60000 {assert s>31.0}
+            assert s>=last[j]-0.001 && (tick==0 || s-last[j]<1.40)
+            last[j]=s
+        }
+    }
+}
+
+test "Alexander lanes join with continuous headings and cross the beltway on the deck" {
+    let decks=cliff_decks()
+    for id in 0i32..6 {
+        let m=alexander_move(id)
+        let outer=id==0 || id==3 || id==4
+        let before=alexander_lane(id/2,true,outer)
+        let after=alexander_lane(m.exit,false,outer)
+        let curve=alexander_link(before,after,m.span)
+        assert before.count>1 && after.count>1
+        for at in [0.0f64,m.span.to_f64()] {
+            let a=alexander_pose(before,curve,after,at-0.001)
+            let b=alexander_pose(before,curve,after,at+0.001)
+            assert a.dx*b.dx+a.dy*b.dy>0.99999
+            assert std.f64.abs(a.x-b.x)<0.001 && std.f64.abs(a.y-b.y)<0.001
+        }
+        let previous=alexander_pose(before,curve,after,0.0)
+        for metre in 1i32..=m.span {
+            let p=alexander_pose(before,curve,after,metre.to_f64())
+            assert p.dx*previous.dx+p.dy*previous.dy>0.96
+            let delta=(p.x-previous.x)*(p.x-previous.x)+(p.y-previous.y)*(p.y-previous.y)
+            assert delta>0.035 && delta<0.25
+            previous=p
+        }
+        if id/2==0 || m.exit==0 {
+            for d in [1066i32,1100] {
+                let s=if id/2==0 {18-d} else {d-18+m.span}
+                let pin=alexander_pose(before,curve,after,s.to_f64())
+                let x=std.f64.round(pin.x*2.0).to_i32()
+                let y=std.f64.round(pin.y*2.0).to_i32()
+                assert south_exposure(decks,x,y)==0
+            }
+        }
+    }
+}
+
+test "Alexander simultaneous green paths retain a full lane of lateral clearance" {
+    for id in 0i32..6 {
+        let m=alexander_move(id)
+        let outer=id==0 || id==3 || id==4
+        let approach=alexander_lane(id/2,true,outer)
+        let receiving=alexander_lane(m.exit,false,outer)
+        let curve=alexander_link(approach,receiving,m.span)
+        for other in 0i32..id {
+            let b=alexander_move(other)
+            if b.close<=m.open || m.close<=b.open {continue}
+            let curb=other==0 || other==3 || other==4
+            let on=alexander_lane(other/2,true,curb)
+            let off=alexander_lane(b.exit,false,curb)
+            let link=alexander_link(on,off,b.span)
+            for i in -8i32..=m.span+8 {
+                let p=alexander_pose(approach,curve,receiving,i.to_f64())
+                for j in -8i32..=b.span+8 {
+                    let q=alexander_pose(on,link,off,j.to_f64())
+                    // The shortest projection is 0.269 samples per metre.
+                    let x=p.x-q.x
+                    let y=p.y-q.y
+                    assert x*x+y*y>0.72
+                }
+            }
+        }
+    }
+}
+
+test "Alexander traffic is conditional, marks every edited row and returns after seeking" {
+    let blank=0x765432u32
+    let a=Vec.filled(1280*832,blank)
+    let b=Vec.filled(1280*832,blank)
+    let marks=[0u64;832]
+    let home=summerlin_pan(PAN_SUMMERLIN, -172)
+    assert !alexander_visible(home) && !alexander_ready(ridge_pan( -13648, -172),no_extension())
+    assert !alexander_visible(ridge_pan( -14394,7460))
+    assert alexander_visible(ridge_pan(PAN_SUMMERLIN, -172))
+    assert alexander_visible(ridge_pan( -15046, -172))
+    assert !alexander_visible(ridge_pan( -15762, -172))
+    for now in [1798507721750i64,1798479040000] {
+        let t=vegas_date(now)
+        assert alexander_flow(mut a,mut marks,home,now,t,t.sunlight)==0
+        for odd in 0i32..2 {
+            let p=ridge_pan( -13648-odd, -172-odd)
+            let n=alexander_flow(mut a,mut marks,p,now,t,t.sunlight)
+            assert n>=12 && n<=70
+            let near=0i32
+            let west=0i32
+            for i in 0u64..a.len() {
+                if a[i]==blank {continue}
+                let x=(i%1280).to_i32()
+                let y=(i/1280).to_i32()
+                assert (marks[i/1280]&(1u64<<((i%1280)/20)))!=0
+                if x>600 && x<670 && y>398 && y<446 {near+=1}
+                if 2*x+p.x<PAN_SUMMERLIN {west+=1}
+            }
+            assert near>45 && west>30
+            let shifted=ridge_pan(p.x+250,p.y+138)
+            let _=alexander_flow(mut b,mut marks[..0],shifted,now,t,t.sunlight)
+            for y in 0u64..763 {for x in 0u64..1155 {
+                assert a[(y+69)*1280+x+125]==b[y*1280+x]
+            }}
+            for c in mut b {c=blank}
+            let _=alexander_flow(mut b,mut marks[..0],p,now+6500,t,t.sunlight)
+            let changed=0i32
+            for row in 398u64..446 {for col in 600u64..670 {
+                let i=row*1280+col
+                if a[i]!=b[i] {changed+=1}
+            }}
+            assert changed>40
+            for c in mut b {c=blank}
+            assert alexander_flow(mut b,mut marks[..0],p,now,t,t.sunlight)==n
+            for i in 0u64..a.len() {assert a[i]==b[i];a[i]=blank;b[i]=blank}
+            for row in mut marks {row=0}
+        }
+    }
+}
+
+test "Alexander duplicate local hours still have distinct tickets and monotone bookings" {
+    for boundary in [1772964000000i64,1793523600000] {
+        let hour=boundary/3600000
+        let a=vegas_date(boundary-1)
+        let b=vegas_date(boundary)
+        assert a.hour==1 && b.hour==(if a.offset== -480 {3} else {1})
+        for id in 0i32..6 {
+            let m=alexander_move(id)
+            let n=alexander_hour(a,m)
+            let k=alexander_hour(b,m)
+            assert n>=1 && k>=1
+            let last=alexander_trip(hour-1,m,n,n-1)
+            let first=alexander_trip(hour,m,k,0)
+            assert last.ticket!=first.ticket && last.at<boundary && first.at>boundary
+        }
+    }
+}

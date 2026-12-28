@@ -1,0 +1,81 @@
+namespace projector
+
+// Arms are sampled outwards. A car's signed station is zero at the
+// stop bar, positive along the connector and then the receiving road.
+fn alexander_pose(before:BeltLine,link:BeltLine,after:BeltLine,s:f64)->RoadPoint {
+    if s<0.0 {belt_pose(before,18.0-s,true)}
+    else if s>=link.length.to_f64() {belt_pose(after,s+18.0-link.length.to_f64(),false)}
+    else {belt_pose(link,s,false)}
+}
+
+fn alexander_flow(mut view:[u32],mut marks:[u64],pan:Pan,phase:i64,t:VegasTime,level:i32)->i32 {
+    if !alexander_visible(pan) || view.len()!=1280*832 || phase<360000 {return 0}
+    let sun=air_sun(t,level)
+    let shade=durango_shade(t,std.f64.round(100.0*sun.power).to_i32())
+    // Three earlier cycles include all departures still in sight and at
+    // least one earlier queue. A free approach takes under two minutes.
+    let cycle=(phase%120000).to_i32()
+    let start=phase-cycle.to_i64()-360000
+    let end=phase+145000
+    let hour=start/3600000
+    let initial=vegas_date(hour*3600000)
+    let last=if hour==end/3600000 {initial} else {vegas_date((hour+1)*3600000)}
+    let count=0i32
+    for id in 0i32..6 {
+        let m=alexander_move(id)
+        let outer=id==0 || id==3 || id==4
+        let before=alexander_lane(id/2,true,outer)
+        let after=alexander_lane(m.exit,false,outer)
+        let link=alexander_link(before,after,m.span)
+        let gap=7800000/m.speed
+        let prior=SignalStop{crossing: -4000000}
+        let front=4000000i32
+        let pedal=0i32
+        for h in hour..=end/3600000 {
+            let n=alexander_hour(if h==hour {initial} else {last},m)
+            let epoch=h*3600000
+            let first=std.num.max(0i64,(start-epoch)*n/3600000)
+            let limit=std.num.min(n,(end-epoch)*n/3600000+1)
+            for j in first..limit {
+                let trip=alexander_trip(h,m,n,j)
+                if trip.at<start || trip.at>end {continue}
+                let arrival=(trip.at-phase).to_i32()
+                prior=alexander_stop(m,cycle,arrival,prior)
+                let car=follow_gap(-arrival-prior.lost,prior.brake,front-gap,pedal)
+                front=car.0
+                pedal=car.1
+                let s=alexander_distance(m,front)
+                let edge=std.f64.min(s+(before.length-18).to_f64(),(after.length+m.span-18).to_f64()-s)
+                if edge<=0.0 {continue}
+                let p=alexander_pose(before,link,after,s)
+                let x=std.f64.round(p.x-pan.x.to_f64()*0.5).to_i32()
+                let y=std.f64.round(p.y-pan.y.to_f64()*0.5).to_i32()
+                if x< -5 || x>=1285 || y< -5 || y>=837 {continue}
+                let fade=if edge<28.0 {lamp_fade(edge.to_i32(),28)} else {256}
+                let cast=RoadShade{delta:shade.delta,power:shade.power*fade/256}
+                let _=cliff_shadow(mut view,pan,p,cast,[])
+                let turning=m.span!=36
+                let brake=if turning && s> -78.0 && s< -28.0 {std.num.max(92,pedal)} else {pedal}
+                let vehicle=SouthCar{ticket:trip.ticket,metres:s,paint:trip.paint,brake:brake}
+                if road_fleet_pixels(mut view,pan,p,vehicle,t.daylight,fade,[],[],false) {count+=1}
+                if turning && s> -75.0 && s<m.span.to_f64()*0.8 {
+                    let age=(phase+trip.ticket*233)%720-4500
+                    belt_indicator(mut view,p,pan,id==1 || id==2,age,t.daylight,[])
+                }
+                region_mark(mut marks,x,y,5)
+            }
+        }
+    }
+    // One common indication per approach, with a separate left on
+    // Hualapai. Positions and timing represent the modelled phases.
+    if south_overlap(pan, -6200,314, -6168,346) {
+        for id in [0i32,2,3,4] {
+            let arm=alexander_arm(id/2)
+            let p=south_point(arm,14.0,if id==2 {0.0} else {-8.0})
+            let hue=alexander_hue(alexander_move(id),phase)
+            road_fleet_lamp(mut view,pan,p,hue,290-t.daylight/3,[],false)
+            region_mark(mut marks,p.x.to_i32()-pan.x/2,p.y.to_i32()-pan.y/2,4)
+        }
+    }
+    count
+}

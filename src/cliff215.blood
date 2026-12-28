@@ -2,7 +2,7 @@ namespace projector
 
 // A soft contact shadow follows the selected sky on both clock phases.
 // Clip every sample to the same two deck edges as its lamps.
-priv fn cliff_shadow(mut view:[u32],pan:Pan,p:RoadPoint,shade:RoadShade,bands:[SouthBand])->bool {
+fn cliff_shadow(mut view:[u32],pan:Pan,p:RoadPoint,shade:RoadShade,bands:[SouthBand])->bool {
     if shade.power==0 {return false}
     let x=p.x-0.5*pan.x.to_f64()+shade.delta.x
     let y=p.y-0.5*pan.y.to_f64()+shade.delta.y
@@ -66,32 +66,45 @@ fn cliff_flow(mut view:[u32],mut marks:[u64],pan:Pan,phase:i64,t:VegasTime,level
     count
 }
 
+@derive(Copy)
+struct CliffRoads {freeway:bool,alexander:bool}
+
+fn cliff_roads(pan:Pan,map:South)->CliffRoads {
+    CliffRoads{freeway:cliff_ready(pan,map),alexander:alexander_ready(pan,map)}
+}
+
+fn cliff_traffic(mut view:[u32],mut marks:[u64],pan:Pan,phase:i64,t:VegasTime,level:i32,roads:CliffRoads) {
+    if roads.freeway {let _=cliff_flow(mut view,mut marks,pan,phase,t,level)}
+    if roads.alexander {let _=alexander_flow(mut view,mut marks,pan,phase,t,level)}
+}
+
 // Regional crops are fully sampled afresh. Their district pan has no
 // mountain flag and will therefore skip the ordinary held-view hook.
 // Use the existing outgoing buffer only during a dial release, and
-// blend just the bounds of this short road before rain and aircraft.
+// blend just the bounds of these roads before rain and aircraft.
 fn cliff_regional(mut city:WindowCity,local:Pan,t:VegasTime) {
     let pan=local
     pan.mountains=city.pan.mountains && ridge_ready(city.ridges)
-    if !cliff_ready(pan,city.cache.south) || city.view.len()!=1280*832 {return}
+    let roads=cliff_roads(pan,city.cache.south)
+    if (!roads.freeway && !roads.alexander) || city.view.len()!=1280*832 {return}
     let spare=[0u64;1]
     let join=city.cache.join
     if join.weight==0 {
-        let _=cliff_flow(mut city.view,mut spare[..0],pan,city.phase,t,city.level)
+        cliff_traffic(mut city.view,mut spare[..0],pan,city.phase,t,city.level,roads)
         return
     }
-    let left=std.num.clamp(-6514-pan.x/2,0,1280).to_u64()
-    let right=std.num.clamp(-6133-pan.x/2,0,1280).to_u64()
-    let top=std.num.clamp(492-pan.y/2,0,832).to_u64()
-    let bottom=std.num.clamp(854-pan.y/2,0,832).to_u64()
+    let left=std.num.clamp((if roads.alexander {-6602i32} else {-6514})-pan.x/2,0,1280).to_u64()
+    let right=std.num.clamp((if roads.alexander {-6034i32} else {-6133})-pan.x/2,0,1280).to_u64()
+    let top=std.num.clamp((if roads.alexander {162i32} else {492})-pan.y/2,0,832).to_u64()
+    let bottom=std.num.clamp((if roads.freeway {854i32} else {587})-pan.y/2,0,832).to_u64()
     if left>=right || top>=bottom {return}
     if city.cache.prior_view.len()!=city.view.len() {city.cache.prior_view=Vec.filled(city.view.len(),0u32)}
     for y in top..bottom {
         let i=y*1280+left
         copy_pixels(mut city.cache.prior_view,i,city.view,i,right-left)
     }
-    let _=cliff_flow(mut city.cache.prior_view,mut spare[..0],pan,join.outgoing,t,city.level)
-    let _=cliff_flow(mut city.view,mut spare[..0],pan,city.phase,t,city.level)
+    cliff_traffic(mut city.cache.prior_view,mut spare[..0],pan,join.outgoing,t,city.level,roads)
+    cliff_traffic(mut city.view,mut spare[..0],pan,city.phase,t,city.level,roads)
     for y in top..bottom {
         let i=y*1280
         join_pixels(mut city.view[i+left..i+right],city.cache.prior_view[i+left..i+right],join.weight)

@@ -1,8 +1,8 @@
 # Floating docks on Lake Mead
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1797291000000,22136,-16342"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-callville.webp?v=28r1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-callville.gif?v=28r1" alt="Daylight leaves the floating slips along the shore of Callville Bay and warm dock lights appear." width="840"></picture></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1797291000000,22136,-16342"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-callville.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-callville.gif?v=28r2" alt="Daylight leaves the floating slips along the shore of Callville Bay and warm dock lights appear." width="840"></picture></a>
 
-[Watch dusk at Callville Bay](https://xberenguer.github.io/mini-world-blood/#view=1797291000000,22136,-16342) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-callville-view.webp?v=28r1) · 96 seconds per frame · Dec 14, 2026 · 3:30 PM PST
+[Watch dusk at Callville Bay](https://xberenguer.github.io/mini-world-blood/#view=1797291000000,22136,-16342) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-callville-view.webp?v=28r2) · 96 seconds per frame · Dec 14, 2026 · 3:30 PM PST
 
 These are static, December 2026 landmarks for the regional relief map.
 At noon look for pale combs of covered and open slips. After dark,
@@ -13,13 +13,13 @@ small warm points pick out the paths between them.
 | Hemenway Harbor | `25032 -9710` | `304 85 144 63` |
 | Callville Bay | `22136 -16342` | `242 80 112 47` |
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1797364800000,25032,-9710"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-harbor-noon.webp?v=28r1" alt="The long rows of floating slips at Hemenway Harbor seen across the exposed shoreline." width="840"></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1797364800000,25032,-9710"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-harbor-noon.webp?v=28r2" alt="The long rows of floating slips at Hemenway Harbor seen across the exposed shoreline." width="840"></a>
 
-[Hemenway Harbor by day](https://xberenguer.github.io/mini-world-blood/#view=1797364800000,25032,-9710) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-harbor-noon.webp?v=28r1) · Dec 15, 2026 · 12:00 PM PST
+[Hemenway Harbor by day](https://xberenguer.github.io/mini-world-blood/#view=1797364800000,25032,-9710) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-harbor-noon.webp?v=28r2) · Dec 15, 2026 · 12:00 PM PST
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1797303600000,25032,-9710"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-harbor-night.webp?v=28r1" alt="Small dock lamps at Hemenway Harbor stand out against Lake Mead at night." width="840"></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1797303600000,25032,-9710"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-harbor-night.webp?v=28r2" alt="Small dock lamps at Hemenway Harbor stand out against Lake Mead at night." width="840"></a>
 
-[Hemenway Harbor at night](https://xberenguer.github.io/mini-world-blood/#view=1797303600000,25032,-9710) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-harbor-night.webp?v=28r1) · Dec 14, 2026 · 7:00 PM PST
+[Hemenway Harbor at night](https://xberenguer.github.io/mini-world-blood/#view=1797303600000,25032,-9710) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-harbor-night.webp?v=28r2) · Dec 14, 2026 · 7:00 PM PST
 
 Compare December 15 at noon PST (`1797364800000` ms UTC) with
 December 14 at 7 pm PST (`1797303600000`). At Hemenway look right

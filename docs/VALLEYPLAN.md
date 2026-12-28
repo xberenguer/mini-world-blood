@@ -1,8 +1,8 @@
 # From Red Rock to Lake Mead
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,-13700,600"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff-day.webp?v=28r1" alt="The highway and residential streets on either side of the western survey boundary in daylight." width="840"></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,-13700,600"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff-day.webp?v=28r2" alt="The highway and residential streets on either side of the western survey boundary in daylight." width="840"></a>
 
-[Inspect the Summerlin join](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,-13700,600) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff-day.webp?v=28r1) · Dec 28, 2026 · 9:30 AM PST
+[Inspect the Summerlin join](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,-13700,600) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff-day.webp?v=28r2) · Dec 28, 2026 · 9:30 AM PST
 
 The 215 crosses the edge of the original map in this frame. Trace either carriageway from the upper left toward the center. The join runs vertically through column 1,214 of the full-size view, just left of center. The hills to the left belong to the regional survey. The neighborhoods on the right use the original city renderer.
 
@@ -14,69 +14,99 @@ The clips below show simulated trips and visits. Select a clip to open the same 
 
 ## West of the Strip
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1798507768074,-13700,600"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215.webp?v=28r1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215.gif?v=28r1" alt="Headlights and red taillights cross the 215 through the old map edge in both directions at dusk." width="800"></picture></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798507768074,-13700,600"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215.gif?v=28r2" alt="Headlights and red taillights cross the 215 through the old map edge in both directions at dusk." width="800"></picture></a>
 
-[Cross the old boundary](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,-13700,600) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215-view.webp?v=28r1) · Normal speed · Dec 28, 2026 · 5:29 PM PST
+[Cross the old boundary](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,-13700,600) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215-view.webp?v=28r2) · Normal speed · Dec 28, 2026 · 5:29 PM PST
 
 The red and white lights follow separate lanes in the [Cliff Shadows traffic model](CLIFF215.md). The timing is modeled from traffic counts. Individual vehicles are simulated.
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1798393044000,-14394,7460"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-calico.webp?v=28r1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-calico.gif?v=28r1" alt="An orange cyclist and a turquoise cyclist climb the bend in Scenic Drive at Red Rock Canyon." width="510"></picture></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798393044000,-14394,7460"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-calico.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-calico.gif?v=28r2" alt="An orange cyclist and a turquoise cyclist climb the bend in Scenic Drive at Red Rock Canyon." width="510"></picture></a>
 
-[Find the second cyclist](https://xberenguer.github.io/mini-world-blood/#view=1798393044000,-14394,7460) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-calico-view.webp?v=28r1) · 4.2× speed · Dec 27, 2026 · 9:37 AM PST
+[Find the second cyclist](https://xberenguer.github.io/mini-world-blood/#view=1798393044000,-14394,7460) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-calico-view.webp?v=28r2) · 4.2× speed · Dec 27, 2026 · 9:37 AM PST
 
 Look for an orange jersey followed by a turquoise one on the [Scenic Drive climb](CALICO.md).
 
+## Through the northwest
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798507719750,-13648,-172"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-alexander.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-alexander.gif?v=28r2" alt="The waiting line at Alexander Road and Hualapai Way breaks up as the signal changes." width="500"></picture></a>
+
+[Replay the queue](https://xberenguer.github.io/mini-world-blood/#view=1798507719750,-13648,-172) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-alexander-view.webp?v=28r2) · Normal speed · Dec 28, 2026 · 5:28 PM PST
+
+Watch the line unwind at [Alexander and Hualapai](ALEXANDER.md). Nearby traffic counters constrain the number of trips. The signal cycle and individual turns are modeled.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1797732422000,-14532,-5510"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-gilcrease.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-gilcrease.gif?v=28r2" alt="A wagon headlamp passes three strings of lights at Gilcrease Orchard." width="510"></picture></a>
+
+[Follow the headlamp](https://xberenguer.github.io/mini-world-blood/#view=1797732422000,-14532,-5510) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-gilcrease-view.webp?v=28r2) · 6.72× speed · Dec 19, 2026 · 6:07 PM PST
+
+A wagon passes the lights at [Gilcrease Orchard](GILCREASE.md). At [the same spot in October](https://xberenguer.github.io/mini-world-blood/#view=1791047102000,-14532,-5510), look for rows of pumpkins. The dates come from the 2026 events.
+
+## At the Speedway
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1791150723500,-930,-12108"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-speedway.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-speedway.gif?v=28r2" alt="The group of cars follows the bank through the north bend of the main oval." width="510"></picture></a>
+
+[Watch the turn](https://xberenguer.github.io/mini-world-blood/#view=1791150723500,-930,-12108) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-speedway-view.webp?v=28r2) · 1.32× speed · Oct 4, 2026 · 2:52 PM PDT
+
+Follow the pack through the banked turn at [Las Vegas Motor Speedway](SPEEDWAY.md). [Jump ahead to a caution](https://xberenguer.github.io/mini-world-blood/#view=1791151620000,-930,-12108) and see the field bunch up. The flag windows come from the race report. Individual car positions are simulated.
+
 ## South toward Jean
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,9984,8880"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-sloan.webp?v=28r1" alt="Outer valley roads around Sloan south of the original city." width="840"></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,9984,8880"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-sloan.webp?v=28r2" alt="Outer valley roads around Sloan south of the original city." width="840"></a>
 
-[Explore Sloan](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,9984,8880) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-sloan.webp?v=28r1) · Dec 28, 2026 · 9:30 AM PST
+[Explore Sloan](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,9984,8880) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-sloan.webp?v=28r2) · Dec 28, 2026 · 9:30 AM PST
 
 [Sloan](https://www.openstreetmap.org/node/150956045) and Jean both fit in the southern desert. Farther along I-15, [Jean](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,12806,19692) is close to the southern camera limit.
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,12806,19692"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-jean.webp?v=28r1" alt="The southern desert around Jean near the bottom of the expanded map." width="840"></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,12806,19692"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-jean.webp?v=28r2" alt="The southern desert around Jean near the bottom of the expanded map." width="840"></a>
 
-[Visit Jean](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,12806,19692) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-jean.webp?v=28r1) · Dec 28, 2026 · 9:30 AM PST
+[Visit Jean](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,12806,19692) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-jean.webp?v=28r2) · Dec 28, 2026 · 9:30 AM PST
 
 ## Southeast toward Boulder City
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1791047822000,21068,-2586"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-railroad-pass.webp?v=28r1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-railroad-pass.gif?v=28r1" alt="An orange engine leads three blue coaches across the freeway bridge at Railroad Pass." width="600"></picture></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1791047822000,21068,-2586"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-railroad-pass.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-railroad-pass.gif?v=28r2" alt="An orange engine leads three blue coaches across the freeway bridge at Railroad Pass." width="600"></picture></a>
 
-[Catch the train](https://xberenguer.github.io/mini-world-blood/#view=1791047822000,21068,-2586) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-railroad-pass-view.webp?v=28r1) · 6× speed · Oct 3, 2026 · 10:17 AM PDT
+[Catch the train](https://xberenguer.github.io/mini-world-blood/#view=1791047822000,21068,-2586) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-railroad-pass-view.webp?v=28r2) · 6× speed · Oct 3, 2026 · 10:17 AM PDT
 
 The [excursion train](RAILROADPASS.md) crosses above I-11. [Watch the return](https://xberenguer.github.io/mini-world-blood/#view=1791048422000,21068,-2586) with the coaches leading.
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1784497382000,24458,-6118"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-hemenway.webp?v=28r1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-hemenway.gif?v=28r1" alt="Pale bighorn sheep pause and graze on the grass above the courts in Hemenway Valley Park." width="510"></picture></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1784497382000,24458,-6118"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-hemenway.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-hemenway.gif?v=28r2" alt="Pale bighorn sheep pause and graze on the grass above the courts in Hemenway Valley Park." width="510"></picture></a>
 
-[Watch the herd](https://xberenguer.github.io/mini-world-blood/#view=1784497382000,24458,-6118) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-hemenway-view.webp?v=28r1) · 6.7× speed · Jul 19, 2026 · 2:43 PM PDT
+[Watch the herd](https://xberenguer.github.io/mini-world-blood/#view=1784497382000,24458,-6118) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-hemenway-view.webp?v=28r2) · 6.7× speed · Jul 19, 2026 · 2:43 PM PDT
 
 Look above the courts in [Hemenway Valley Park](HEMENWAY.md). These animals come and go. [Later the same afternoon](https://xberenguer.github.io/mini-world-blood/#view=1784499120000,24458,-6118) the grass is clear.
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,25088,-5306"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-boulder-city.webp?v=28r1" alt="Streets in Boulder City near the eastern limit of the expanded valley." width="840"></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,25088,-5306"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-boulder-city.webp?v=28r2" alt="Streets in Boulder City near the eastern limit of the expanded valley." width="840"></a>
 
-[Visit Boulder City](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,25088,-5306) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-boulder-city.webp?v=28r1) · Dec 28, 2026 · 9:30 AM PST
+[Visit Boulder City](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,25088,-5306) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-boulder-city.webp?v=28r2) · Dec 28, 2026 · 9:30 AM PST
 
 The [Boulder City place point](https://www.openstreetmap.org/node/150963302) is just to the right of center. The camera is at the eastern limit, so the point cannot be centered.
 
 ## Across the water
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1781968220550,23490,-13372"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-boulder.webp?v=28r1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-boulder.gif?v=28r1" alt="A cream boat draws a V-shaped wake across the blue-green water of Boulder Basin." width="500"></picture></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1781968220550,23490,-13372"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-boulder.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-boulder.gif?v=28r2" alt="A cream boat draws a V-shaped wake across the blue-green water of Boulder Basin." width="500"></picture></a>
 
-[Follow the wake](https://xberenguer.github.io/mini-world-blood/#view=1781968220550,23490,-13372) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-boulder-view.webp?v=28r1) · 3.6× speed · Jun 20, 2026 · 8:10 AM PDT
+[Follow the wake](https://xberenguer.github.io/mini-world-blood/#view=1781968220550,23490,-13372) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-boulder-view.webp?v=28r2) · 3.6× speed · Jun 20, 2026 · 8:10 AM PDT
 
 The [boat](BOULDER.md) leaves a spreading wake. Across the basin the slips at [Callville Bay](HARBORS.md) are easier to count [in daylight](https://xberenguer.github.io/mini-world-blood/#view=1797364800000,22136,-16342).
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1797291000000,22136,-16342"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-callville.webp?v=28r1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-callville.gif?v=28r1" alt="Daylight leaves the floating slips along the shore of Callville Bay and warm dock lights appear." width="840"></picture></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1797291000000,22136,-16342"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-callville.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-callville.gif?v=28r2" alt="Daylight leaves the floating slips along the shore of Callville Bay and warm dock lights appear." width="840"></picture></a>
 
-[Watch dusk at Callville Bay](https://xberenguer.github.io/mini-world-blood/#view=1797291000000,22136,-16342) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-callville-view.webp?v=28r1) · 96 seconds per frame · Dec 14, 2026 · 3:30 PM PST
+[Watch dusk at Callville Bay](https://xberenguer.github.io/mini-world-blood/#view=1797291000000,22136,-16342) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-callville-view.webp?v=28r2) · 96 seconds per frame · Dec 14, 2026 · 3:30 PM PST
 
 ## Above the valley
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-35040,10912"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-charleston-year.webp?v=28r1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-charleston-year.gif?v=28r1" alt="A year of seasonal color and changing sunlight near Charleston Peak, seen at three-day intervals." width="840"></picture></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-35040,10912"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-charleston-year.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-charleston-year.gif?v=28r2" alt="A year of seasonal color and changing sunlight near Charleston Peak, seen at three-day intervals." width="840"></picture></a>
 
-[Explore Charleston Peak](https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-35040,10912) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-charleston-year-view.webp?v=28r1) · Three days per frame · Jan 1, 2026 · 12:00 PM PST
+[Explore Charleston Peak](https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-35040,10912) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-charleston-year-view.webp?v=28r2) · Three days per frame · Jan 1, 2026 · 12:00 PM PST
 
 The camera stays fixed. Each frame advances three days through 2026. Daylight, terrain exposure, vegetation and the high-elevation snow model follow the shared calendar. [How the seasonal data works](TERRAIN-BUILD.md) explains what was measured and what is inferred.
+
+### At the northeast corner
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798452000000,25088,-21504"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-desert-night.webp?v=28r2" alt="Faint dots mark exposed desert slopes after dark in an unlit corner." width="780"></a>
+
+[Inspect unlit ground at night](https://xberenguer.github.io/mini-world-blood/#view=1798452000000,25088,-21504) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-desert-night.webp?v=28r2) · Dec 28, 2026 · 2:00 AM PST
+
+[Check the same slopes at dusk and in the morning](VALLEYWORK.md#open-desert-after-dark). The faint relief comes from slope and exposure. A blank slope can be a space glyph even at full resolution.
 
 ## How the city fits
 

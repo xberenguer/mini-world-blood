@@ -1,0 +1,103 @@
+namespace projector
+
+// Daily pair estimates are the three-link balance. The directional
+// clock comes from 0037124. There is no observed turning survey or
+// controller program here. See ALEXANDER.md for the approximations.
+@derive(Copy)
+struct AlexanderMove {
+    id:i32,exit:i32,daily:i32,open:i32,close:i32,speed:i32,span:i32
+}
+
+fn alexander_move(id:i32)->AlexanderMove {
+    match id {
+        // From W Alexander. Right onto Hualapai or left toward Grand Canyon.
+        0=>AlexanderMove{id:0,exit:1,daily:4425,open:76000,close:103000,speed:6250,span:21},
+        1=>AlexanderMove{id:1,exit:2,daily:1625,open:76000,close:103000,speed:7000,span:31},
+        // From Hualapai. Protect its left after the opposite stream clears.
+        2=>AlexanderMove{id:2,exit:0,daily:4425,open:42000,close:68000,speed:7000,span:31},
+        3=>AlexanderMove{id:3,exit:2,daily:2925,open:0,close:68000,speed:13600,span:36},
+        // From Grand Canyon. The road changes name as it continues south.
+        4=>AlexanderMove{id:4,exit:0,daily:1625,open:0,close:34000,speed:6250,span:21},
+        _=>AlexanderMove{id:5,exit:1,daily:2925,open:0,close:34000,speed:13600,span:36}
+    }
+}
+
+// Cumulative timing weights per day, west then east. Take differences
+// of rounded weekly ranks to conserve trips even at quiet hours.
+fn alexander_hour(t:VegasTime,m:AlexanderMove)->i64 {
+    let weights=match t.weekday {
+        5=>[
+            0i32,69,120,144,177,291,498,780,1077,1410,1794,2184,2625,
+            3012,3432,3897,4389,4932,5508,5994,6525,6849,7122,7323,7449,
+            0,57,90,117,150,204,333,666,1092,1497,1896,2328,2733,
+            3117,3522,3942,4389,4836,5403,5787,6186,6498,6762,6945,7035],
+        6=>[
+            0i32,78,135,180,231,294,447,666,933,1263,1650,2064,2478,
+            2889,3327,3762,4188,4626,5070,5490,5907,6207,6414,6621,6738,
+            0,66,96,108,141,177,276,495,843,1299,1677,2079,2547,
+            2949,3417,3834,4161,4536,4869,5154,5460,5760,5946,6105,6201],
+        0=>[
+            0i32,69,171,201,246,285,447,624,774,987,1281,1638,1998,
+            2454,2958,3336,3726,4104,4461,4887,5283,5601,5886,6039,6123,
+            0,90,147,183,225,261,342,537,762,1116,1539,1965,2454,
+            2850,3189,3480,3807,4113,4437,4752,5118,5412,5673,5814,5925],
+        _=>[
+            0i32,57,85,111,144,253,477,760,1133,1520,1906,2254,2673,
+            3096,3502,3951,4424,4948,5538,6035,6558,6934,7184,7345,7437,
+            0,42,76,104,141,216,363,679,1133,1527,1924,2306,2682,
+            3069,3495,3963,4381,4899,5381,5786,6168,6518,6724,6852,6952]
+    }
+    let west=m.id==2 || m.id>=4
+    let i=(t.hour+(if west {0} else {25})).to_u64()
+    let d=(t.weekday+6)%7
+    let earlier=if west {
+        match d {5=>37197,6=>43935,_=>d*7437}
+    } else {
+        50058+match d {5=>34843,6=>41044,_=>d*6952}
+    }
+    let week=m.daily.to_i64()*7
+    let lower=(earlier+weights[i]).to_i64()*week+48513
+    let upper=(earlier+weights[i+1]).to_i64()*week+48513
+    upper/97027-lower/97027
+}
+
+fn alexander_trip(hour:i64,m:AlexanderMove,n:i64,j:i64)->CliffTrip {
+    let key=(hour*6+m.id.to_i64())*256+j
+    let offset=800000+2*auto_seed(key,714).to_i64()
+    let at=hour*3600000+(3600000*j+offset)/n
+    CliffTrip{at:at,ticket:key,paint:auto_seed(key,715)/100}
+}
+
+const ALEXANDER_CYCLE:i32=120000
+
+fn alexander_hue(m:AlexanderMove,phase:i64)->u32 {
+    let slot=(phase%120000).to_i32()
+    let signal=if slot>=m.open && slot<m.close {0i32}
+        else if slot>=m.close && slot<m.close+4000 {SOUTH_GREEN}
+        else {SOUTH_GREEN+4000}
+    south_signal(signal)
+}
+
+// A conservative protected turn. Start the head car 750 ms into
+// green. Guard the approach ramp on late greens, then the four-second
+// yellow and the clearance interval before conflicting traffic.
+fn alexander_stop(m:AlexanderMove,cycle:i32,arrival:i32,prior:SignalStop)->SignalStop {
+    let ready=std.num.max(arrival,prior.crossing+SOUTH_HEADWAY)
+    let slot=(cycle+ready)%ALEXANDER_CYCLE
+    if slot<0 {slot+=ALEXANDER_CYCLE}
+    let first=m.open+750
+    let wait=if slot<first {first-slot}
+        else if slot>=m.close-3600 {ALEXANDER_CYCLE+first-slot} else {0}
+    arterial_stop(ready+wait,arrival,prior,12,7800000/m.speed,m.speed)
+}
+
+// The shared queue clock has constant speed at the stop bar. For a
+// turn, integrate a five-second transition from the outer road pace
+// on both sides. No velocity discontinuity at either end of the curve.
+fn alexander_distance(m:AlexanderMove,progress:i32)->f64 {
+    let metres=progress.to_f64()*m.speed.to_f64()/1000000.0
+    if m.span==36 {return metres}
+    let extra=if progress<0 {-auto_ramp(-progress-28000000/m.speed-2500,2500)}
+        else {auto_ramp(progress-m.span*1000000/m.speed-2500,2500)}
+    metres+extra.to_f64()*(13600-m.speed).to_f64()/1000000.0
+}
