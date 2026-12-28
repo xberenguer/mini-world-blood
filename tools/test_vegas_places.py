@@ -20,10 +20,13 @@ class Destinations(unittest.TestCase):
         self.addCleanup(env.stop)
 
     def test_ids_and_filter(self):
-        ids = set(range(10, 13)) | set(range(14, 20)) | set(range(22, 33)) | set(range(41, 52))
+        ids = set(range(10, 13)) | set(range(14, 20)) | set(range(22, 33)) | set(range(41, 59))
         self.assertEqual({row[0] for row in places.STOPS}, ids)
         self.assertEqual(len(places.STOPS), len(ids))
-        self.assertEqual([r[0] for r in places.matches("MEAD lake")], [50, 48, 49, 47])
+        self.assertEqual([r[0] for r in places.matches("MEAD lake")], [50, 48, 49, 47, 58])
+        self.assertEqual([r[0] for r in places.matches("Hemenway")], [50, 57])
+        self.assertEqual([r[0] for r in places.matches("speedway")], [55])
+        self.assertEqual([r[0] for r in places.matches("215")], [52])
         self.assertEqual(places.matches("calico rock")[0][0], 41)
         self.assertFalse(places.matches("unknown"))
         with self.assertRaises(ValueError):

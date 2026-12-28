@@ -31,7 +31,7 @@ Only launches with `--at X Y` print a line such as `Held view 6072 365` to stand
 
 ## Jumping to a place on Linux
 
-On the full desktop map, open **Vegas Places**, type part of a name and press Enter. You can also select a row with the mouse. Try **Hemenway Harbor**, **Callville Bay** or **Calico Hills**. The clock stays where you set it. Command + F3 brings you back to the Strip.
+On the full desktop map, open **Vegas Places**, type part of a name and press Enter. You can also select a row with the mouse. Try **Hemenway Harbor**, **Callville Bay**, **Calico Hills** or **Las Vegas Motor Speedway**. Search for **Hemenway** to pick the floating docks or the park in Boulder City. The clock stays where you set it. Command + F3 brings you back to the Strip.
 
 To open the same picker from a checkout, run `python3 tools/vegas_places.py`. It uses GTK 4 with PyGObject. The command-line options only need Python 3.
 

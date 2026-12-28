@@ -13,6 +13,7 @@ a task moves. A handoff stays open until the receiving build passes.
 | --- | --- | --- |
 | Elevation, land cover, seasonal data, shared outer renderer, Lake Mead and macOS camera | Mountain branch | Publish the preparation recipe, dates, coordinate transform and file hashes. Keep source rasters and packs outside Git. |
 | Linux camera, resource limits, edge travel, old-to-new road registration and fallback tests | Linux integration | Consume the shared renderer and the same verified packs. Return any rendering issues with a location, time and reproduction. |
+| December 28 dock cross sections, southern road curves and traffic beyond the old city | Linux integration, shared drawing code | Preserve measured axes and camera offsets. Check both harbors, the Sloan approach and Garnet against the public map and the Linux views. Leave the elevation and shoreline survey with the mountain branch. |
 | Strip traffic, signal queues and the animated README day | City integration | Keep these changes separate from terrain, with independent counts and frame checks. |
 
 Use topic branches. Fetch before integration, inspect overlapping files and
