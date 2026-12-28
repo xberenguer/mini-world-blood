@@ -1,5 +1,23 @@
 # Las Vegas development log
 
+## 28 December 2026
+
+### Where to look and what to check next
+
+The [field guide](docs/EVENTS.md) has 142 entries and 121 distinct, paired browser and desktop replays. The [calendar](docs/CALENDAR.md) has 36 checks. Start with [the new stops](docs/EVENTS.md#neon-and-the-growing-year). Entries 16–21 now describe arrivals, departures and queues at the Sphere. Current builds need a verified local LED4 recording to light the display. Earlier simulated examples remain documented with their original version. Entry 116 is a training-flight diagnostic.
+
+[Aircraft changes](https://github.com/xberenguer/mini-world-blood/pull/113) added detail to airframes, lights and movement. The [Gold Coast replay](docs/GOLDCOAST.md#route-202) revealed a browser-only gap. A compact sunlight layer hid Route 202 at that stop. The [fix](https://github.com/xberenguer/mini-world-blood/pull/115) restored all three missing character cells. The [published build at a92b738](https://github.com/xberenguer/mini-world-blood/actions/runs/52246482619) matched all 209 offline browser and Mac views, including the illustrated Strip and western survey. The 73 paired Mac and Linux views also matched.
+
+[Playing fields, illustrated gardens and the Spring Valley dog run](https://github.com/xberenguer/mini-world-blood/pull/116) extend the same shared renderer. The new checks found 8,831 supported grass samples at 16 playing fields and registered 14,165 planted samples in the illustrated map. Keep testing custom illustrations and synthetic pitches for unintended changes. Check the dog run on a cool weekend afternoon, a weekday and in summer heat.
+
+At `018f8ac`, macOS and Linux ARM64 passed 1,448 and 1,443 guarded release tests. Both matched on all 97 fixed views and passed animation, resize and restart checks. The full ASCII sweep covered 180 frames and 21,934,080 cells. The staged illustrated browser matched all 233 Mac frames, or 992,542,720 pixels. Comparisons used identical maps, timetables and times, with external observations disabled. The two gallery checks passed all 31 public files and all 86 illustrated site files.
+
+Next, check the [hosted release](https://github.com/xberenguer/mini-world-blood/actions/runs/52248494602) and the guide links against the same builds. Keep the western edge continuous as Summerlin and Las Vegas Ballpark come forward. Recheck the public hours for the smaller park and neighborhood scenes. Track dated changes separately from recurring activities.
+
+### A continuous landscape toward Los Angeles
+
+The next scale is the entire corridor between Las Vegas and Los Angeles. Start with a separate regional view and use it to check the terrain, the interstate, sunlight, seasonal vegetation and nighttime exposure across state lines. A 200 m regional sample cannot establish a storefront, driveway or individual tree. Preserve the detailed valley at its existing scale and keep the regional survey optional. Track the measurements, the gaps between years and any simplified geometry before advertising coverage.
+
 ## 27 December 2026
 
 ### Ethel Pearson Park and the Neon Museum
