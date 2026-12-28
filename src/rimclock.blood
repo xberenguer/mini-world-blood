@@ -81,11 +81,14 @@ fn rim_advance(ms:i64,key:i64,n:i64)->i64 {
 // Approach and release at zero speed. Clock is measured in free-flow
 // milliseconds along the route. Short delays use the same curve with
 // shorter ramps. This is a simulation, not a controller feed.
-fn rim_wait(now:i64,stop:i64,wait:i64,speed:i64)->RimMove {
+fn rim_wait(now:i64,stop:i64,wait:i64,speed:i64,signal:bool)->RimMove {
     if wait<=0 {return RimMove{clock:now}}
     let d=now-stop
     let slow=std.num.min(wait*2/5,std.num.max(360i64,speed*16))
     let go=std.num.min(wait-slow,std.num.max(490i64,speed*24))
+    // The quadratic starts moving before its nominal release time.
+    // Keep that lead inside the signal's two-second opening margin.
+    if signal {go=std.num.min(go,1500i64)}
     if d<= -slow {return RimMove{clock:now}}
     if d>=wait+go {return RimMove{clock:now-wait}}
     if d<slow {
@@ -98,15 +101,47 @@ fn rim_wait(now:i64,stop:i64,wait:i64,speed:i64)->RimMove {
     RimMove{clock:stop+u*u/(4*go),brake:std.num.max(0i64,256-u*256/go).to_i32()}
 }
 
+// Modelled 95 s cycle. Protect the last second before red and
+// two seconds after red. All cuts refer to the same stream of tickets.
+@derive(Copy)
+struct RimGate {
+    offset:i64=0,lag:i64=0
+}
+
+// Once per visible route window, invert the previous green releases at
+// each closing edge. This avoids compressing an already queued platoon
+// again and again. The checked regional pack has at most 22 controls.
+fn rim_gates(data:[u8],r:RimRoute,mut gates:[RimGate]) {
+    let first=0u64
+    for j in 0u64..std.num.min(r.stops,gates.len()) {
+        let k=r.signals+12*j
+        if data[k+10]!=1 {first=j+1;continue}
+        let mark=std.bytes.load_u32_le(data,k).to_i64()
+        let key=std.bytes.load_u32_le(data,k+4).to_i64()
+        let bias=if data[k+11]==0 {0i64} else {47500}
+        let offset=(mark+key+bias+1000)%95000
+        let edge=95000-offset
+        let lag=0i64
+        for i in first..j {
+            let a=(edge+gates[i].offset)%95000
+            let open=std.num.max(0i64,a-54000)
+            // Inverse of floor(3 * elapsed / 10), rounded up.
+            lag=std.num.max(lag,a+gates[i].lag-(10*open+2)/3)
+        }
+        gates[j]=RimGate{offset:offset,lag:lag}
+    }
+}
+
 // Model opposite movements together where mapped approaches end at
 // the same signal node. STOP is a complete halt. Give-way has only a
 // short hesitation in the absence of a documented cross-traffic feed.
-fn rim_travel(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64)->RimMove {
+fn rim_travel(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64,gates:[RimGate])->RimMove {
     let age=phase-trip.stamp
     let pos=age+r.anchor+rim_advance(age,trip.ticket,n)
     // Decide each signal once on the ticket timeline. Instantaneous
     // speed variation must never change a previous red into a green.
     let origin=trip.stamp-r.anchor
+    let source=origin
     let brakes=0i32
     for j in 0u64..r.stops {
         let k=r.signals+12*j
@@ -115,26 +150,23 @@ fn rim_travel(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64)->RimMove {
         let key=std.bytes.load_u32_le(data,k+4).to_i64()
         let speed=basin_pair(data,k+8).to_i64()
         let kind=data[k+10]
-        let line=mark
         let pause=0i64
         if kind==1 {
-            let cycle=95000i64
-            let red=51000i64
-            let bias=if data[k+11]==0 {0i64} else {47500}
-            let arrival=(origin+mark+key+bias)%cycle
-            let density=std.num.min(407i64,(n*1820+1800)/3600)
-            let shift=arrival*density/1000
-            pause=red+1850+shift-arrival
+            let gate=gates[j]
+            let arrival=(origin+gate.offset)%95000
+            // Retain 30% of entry spacing during simulated discharge.
+            // No density change at a civil hour seam can reverse priority.
+            let elapsed=std.num.max(0i64,arrival+gate.lag-(origin-source))
+            pause=std.num.min(54000i64,54000+3*elapsed/10-arrival)
             if pause<=0 {continue}
-            let queue_ms=(arrival*n*74)/(3600*std.num.max(40i64,speed))
-            line-=std.num.min(24000i64,queue_ms)
         } else if kind==2 {
             pause=std.num.max(2500i64,speed*40)+880+auto_seed(trip.ticket+key,1459).to_i64()%1080
         } else {
             pause=580+auto_seed(trip.ticket+key,1471).to_i64()%1150
         }
         origin+=pause
-        let motion=rim_wait(pos,line,pause,speed)
+        if kind!=1 {source=origin}
+        let motion=rim_wait(pos,mark,pause,speed,kind==1)
         pos=motion.clock
         brakes=std.num.max(brakes,motion.brake)
     }

@@ -8,7 +8,7 @@ fn rim_open(x:i32,y:i32)->bool {
     x<WEST_LEFT-WEST_WIDTH || x>=VALLEY_RIGHT || y<NORTH_TOP || y>=VALLEY_BASE
 }
 
-fn rim_shadow(mut out:[u32],pan:Pan,p:RoadPoint,shade:RoadShade,fade:i32) {
+fn rim_shadow(mut out:[u32],pan:Pan,p:RoadPoint,shade:RoadShade,fade:i32,decks:[RimDeck]) {
     if shade.power==0 {return}
     let x=p.x+shade.delta.x
     let y=p.y+shade.delta.y
@@ -23,6 +23,7 @@ fn rim_shadow(mut out:[u32],pan:Pan,p:RoadPoint,shade:RoadShade,fade:i32) {
             if u<0 || u>=1281 || !rim_open(i,j) {continue}
             let k=(v*1281+u).to_u64()
             let power=(f*(1.0-std.f64.abs(i.to_f64()-x))).to_i32()
+            if power>0 && decks.len()!=0 {power=power*rim_deck_light(decks,i,j)/256}
             if power>0 {out[k]=solar_tone(out[k],power)}
         }
     }
@@ -55,14 +56,20 @@ fn rim_show(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
     let pan=Pan{x:v.x*2,y:v.y*2}
     let time=step.clock
     if time<begin || time>end || time<0 || time>=r.length {return 0}
-    let p=rim_point(data,r,time,lane)
+    let at=rim_seek(data,r,time)
+    let p=rim_point_at(data,r,time,lane,at)
     if !rim_in_box(p,box) {return 0}
     let edge=std.num.min(time,r.length-time)
     let span=std.num.min(1520i64,r.length/4)
     let fade=if edge>=span {256i32} else {lamp_fade(edge.to_i32(),span.to_i32())}
     if fade==0 {return 0}
     let car=SouthCar{ticket:trip.ticket,paint:trip.paint,brake:step.brake}
-    rim_shadow(mut out,pan,p,v.shade,fade)
+    // Use the actual queue-adjusted chord. Neither ticket nor age changes.
+    let group=basin_pair(data,at+14)/4
+    if group!=0 {
+        return rim_deck_draw(mut out,data,group,pan,p,car,v.day,v.shade,fade)
+    }
+    rim_shadow(mut out,pan,p,v.shade,fade,[])
     if road_fleet_pixels(mut out,pan,p,car,v.day,fade,[],[],false) {return 1}
     0
 }
@@ -80,6 +87,8 @@ fn rim_ordered(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
     let first=v.phase+r.anchor-end-pad
     let last=v.phase+r.anchor-begin+600
     let front=[RimMove{clock:r.length+7200000};8]
+    let gates=[RimGate{};24]
+    rim_gates(data,r,mut gates)
     let count=0i32
     for h in v.hours {
         let epoch=h.key*3600000
@@ -109,7 +118,7 @@ fn rim_ordered(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
             if head.j<head.hi {head.trip=rim_pass(h,r,lane,head.n,head.j)}
             heads[k]=head
             if trip.stamp<first {continue}
-            let raw=rim_travel(data,r,trip,head.n,v.phase)
+            let raw=rim_travel(data,r,trip,head.n,v.phase,gates)
             let step=rim_follow(data,r,mut front,lane,raw)
             count+=rim_show(mut out,data,v,box,r,begin,end,lane,trip,step)
         }
@@ -137,7 +146,7 @@ fn rim_stream(mut out:[u32],data:[u8],v:RimView,box:MapBox,r:RimRoute,
             for j in lo..hi {
                 let trip=rim_pass(h,r,lane,n,j)
                 if trip.stamp<first || trip.stamp>last {continue}
-                let step=rim_travel(data,r,trip,n,v.phase)
+                let step=rim_travel(data,r,trip,n,v.phase,[])
                 count+=rim_show(mut out,data,v,box,r,begin,end,lane,trip,step)
             }
         }

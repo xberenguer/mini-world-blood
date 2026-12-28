@@ -105,7 +105,7 @@ def attributes(leg):
     return BRIDGE if elevated else 0
 
 
-def linework(chain,mask,index):
+def linework(chain,mask,index,decks=None):
     """One shared vertex at a turn. Split precisely where another renderer
     owns a crossing. Position and trip age continue behind the mask.
     """
@@ -117,6 +117,10 @@ def linework(chain,mask,index):
     signs=[]
     cuts={}
     sample=Counter()
+    # Convert the maximum absolute through-slot offset to metres once.
+    reach=0.
+    if decks is not None and any(leg.way in decks.hits for leg in chain):
+        reach=max((abs(o) for leg in chain for o in leg.offsets),default=0)/10
     for leg in chain:
         line=list(leg.path())
         if knots and knots[-1]!=line[0]:
@@ -146,7 +150,10 @@ def linework(chain,mask,index):
                 length=abs(delta(knots[-1],z))
                 if length==0:continue
                 caps[-1]=min(caps[-1],v)
-                states.append((leg.offsets,mode|int(hold)))
+                code=mode|int(hold)
+                if decks is not None:
+                    code=decks.flags(code,leg.way,knots[-1],z,reach)
+                states.append((leg.offsets,code))
                 knots.append(z)
                 dist.append(dist[-1]+length)
                 caps.append(v)
@@ -364,7 +371,8 @@ def key_offsets(row,n):
 
 
 class Store:
-    def __init__(self,profiles):
+    def __init__(self,profiles,decks=None):
+        self.decks=decks
         self.profiles=profiles
         self.week=profiles.blocks
         self.slots={}
@@ -450,12 +458,20 @@ class Store:
                           'profiles':len(self.week)//ROW.size,'contacts':len(self.marks)//MARK.size,
                           'ranges':len(ranges)//RANGE.size,'sections':len(self.sections)})
         from valley_roads import crc32c
+        # VFO1 word 23 is the trailing byte count. All seven sections
+        # keep their original offsets, lengths and field layout.
+        extra=self.decks.payload() if self.decks is not None else b''
+        if extra:
+            blocks.append(extra)
+            base+=len(extra)
+            self.stats['deck bytes']=len(extra)
+            self.stats['deck groups']=len(self.decks.ids)
         payload=b''.join(blocks)
         crc=crc32c(payload)
         return struct.pack('<24I',int.from_bytes(b'VFO1','little'),1798320081,0x58053670,0x42383bdd,
-                           X,Y,SIDE,base,crc,*starts,*sizes,0)+payload
+                           X,Y,SIDE,base,crc,*starts,*sizes,len(extra))+payload
 
-def prepare(directory,manifest,demand,audit,anchors,curves=True,*,ramp_cuts=None):
+def prepare(directory,manifest,demand,audit,anchors,curves=True,*,ramp_cuts=None,bridge_clips=False):
     active=Demand(demand)
     anchor_rows=stations(anchors)
     rates=Roster(active,stations(audit),anchor_rows)
@@ -467,11 +483,21 @@ def prepare(directory,manifest,demand,audit,anchors,curves=True,*,ramp_cuts=None
     rates.bind_ramps(extra,anchor_rows)
     index=site_guess(anchor_rows+extra)
     ops=Counter()
+    decks=None
+    if bridge_clips:
+        import outer_decks
+        from outer_network import records
+        from valley_roads import width
+        bins=outer_decks.index(records(directory,'ways'),width)
+        decks=outer_decks.Groups(outer_decks.find(bins,records(directory,'ways')))
+        del bins
+        if not decks.hits:
+            raise ValueError('no registered crossings')
     roads=[p for part,dirs in pieces(directory,ops,curves,owners=mask) for p in strands(part,dirs)]
     link(roads,restrictions(directory),ops)
-    out=Store(rates)
+    out=Store(rates,decks)
     for chain,loop in successive(roads,ops):
-        out.add(chain,loop,linework(chain,mask,index))
+        out.add(chain,loop,linework(chain,mask,index,decks))
     if rates.used_cuts!=rates.ramp_cuts.keys():
         raise ValueError('unmatched daily ramp cut')
     return out,ops
@@ -483,8 +509,10 @@ def main():
         cli.add_argument(key,type=Path)
     cli.add_argument('--inventory',type=Path)
     cli.add_argument('--ramp-cuts',type=Path,help='optional reviewed daily-only ramp supplements')
+    cli.add_argument('--bridge-clips',action='store_true',help='append finite upper-road clip groups')
     args=cli.parse_args()
-    out,ops=prepare(args.directory,args.manifest,args.demand,args.audit,args.anchors,ramp_cuts=args.ramp_cuts)
+    out,ops=prepare(args.directory,args.manifest,args.demand,args.audit,args.anchors,ramp_cuts=args.ramp_cuts,
+                    bridge_clips=args.bridge_clips)
     data=out.bytes()
     digest=hashlib.sha256(data).hexdigest()
     print('Graph',dict(ops))

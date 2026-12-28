@@ -1,0 +1,104 @@
+namespace projector
+
+// Numeric trailer after the weekly tables. A point still holds two low
+// flag bits. Its remaining fourteen bits select a local list of finite
+// pavement strokes. Index zero never requires a table lookup.
+fn rim_deck_valid(tail:[u8],points:[u8])->bool {
+    if tail.len()<12 || tail.len()>1048576 || points.len()%16!=0 {return false}
+    let count=std.bytes.load_u32_le(tail,0).to_u64()
+    if count<2 || count>16384 {return false}
+    let first=8+4*count
+    if first>tail.len() || (tail.len()-first)%20!=0 {return false}
+    if std.bytes.load_u32_le(tail,4)!=0 || std.bytes.load_u32_le(tail,8)!=0 {return false}
+    let rows=(tail.len()-first)/20
+    let prev=0u64
+    for i in 1u64..count {
+        let end=std.bytes.load_u32_le(tail,8+4*i).to_u64()
+        if end<=prev || end>rows || end-prev>64 {return false}
+        prev=end
+    }
+    if prev!=rows {return false}
+    for j in 0u64..rows {
+        let p=first+20*j
+        let dm=std.bytes.load_u32_le(tail,p+16)
+        if dm<25 || dm>480 {return false}
+        for k in 0u64..4 {
+            let q=rim_word(tail,p+4*k)
+            if q< -4194304 || q>4194304 {return false}
+        }
+        let dx=rim_word(tail,p+8)-rim_word(tail,p)
+        let dy=rim_word(tail,p+12)-rim_word(tail,p+4)
+        if (dx==0 && dy==0) || dx< -4096 || dx>4096 || dy< -4096 || dy>4096 {return false}
+    }
+    let used=false
+    for i in 0u64..points.len()/16 {
+        let code=basin_pair(points,16*i+14)
+        if code>=4 {
+            if (code&1)!=0 || code/4>=count {return false}
+            used=true
+        }
+    }
+    used
+}
+
+@derive(Copy)
+struct RimDeck {
+    x:f64=0.0,y:f64=0.0,dx:f64=0.0,dy:f64=0.0
+    inv:f64=0.0,half:f64=0.0
+}
+
+// Read once per flagged vehicle. Cull beyond the full chassis, lamps and
+// four shifted shadow samples. Coordinates stay on the world lattice.
+fn rim_deck_near(mut near:[RimDeck],data:[u8],group:u64,p:RoadPoint,shade:RoadShade)->u64 {
+    let base=data.len()-std.bytes.load_u32_le(data,92).to_u64()
+    let first=base+8+4*std.bytes.load_u32_le(data,base).to_u64()
+    let lo=std.bytes.load_u32_le(data,base+4+4*group).to_u64()
+    let hi=std.bytes.load_u32_le(data,base+8+4*group).to_u64()
+    let rx=std.f64.max(3.5,1.0+std.f64.abs(shade.delta.x))
+    let ry=std.f64.max(3.5,1.0+std.f64.abs(shade.delta.y))
+    let n=0u64
+    for j in lo..hi {
+        let at=first+20*j
+        let x=rim_word(data,at).to_f64()/64.0
+        let y=rim_word(data,at+4).to_f64()/64.0
+        let u=rim_word(data,at+8).to_f64()/64.0
+        let v=rim_word(data,at+12).to_f64()/64.0
+        let half=std.bytes.load_u32_le(data,at+16).to_f64()/20.0
+        let hx=rx+0.386*(half+1.5)
+        let hy=ry+0.271*(half+1.5)
+        if p.x<std.f64.min(x,u)-hx || p.x>std.f64.max(x,u)+hx ||
+           p.y<std.f64.min(y,v)-hy || p.y>std.f64.max(y,v)+hy {continue}
+        let dx=u-x
+        let dy=v-y
+        near[n]=RimDeck{x:x,y:y,dx:dx,dy:dy,inv:1.0/valley_road_dot(dx,dy,dx,dy),half:half}
+        n+=1
+    }
+    n
+}
+
+// Distance in metres with finite end caps. Overlapping pieces take the
+// darkest coverage once. Ease on the exposed side over the brush fringe.
+fn rim_deck_light(near:[RimDeck],x:i32,y:i32)->i32 {
+    let light=256i32
+    for r in near {
+        let a=x.to_f64()-r.x
+        let b=y.to_f64()-r.y
+        let t=std.f64.clamp(valley_road_dot(a,b,r.dx,r.dy)*r.inv,0.0,1.0)
+        let dx=a-t*r.dx
+        let dy=b-t*r.dy
+        let d2=valley_road_dot(dx,dy,dx,dy)
+        if d2<=r.half*r.half {return 0}
+        if d2<(r.half+1.5)*(r.half+1.5) {
+            light=std.num.min(light,((std.f64.sqrt(d2)-r.half)*(256.0/1.5)+0.5).to_i32())
+        }
+    }
+    light
+}
+
+fn rim_deck_draw(mut out:[u32],data:[u8],group:u64,pan:Pan,p:RoadPoint,car:SouthCar,
+        day:i32,shade:RoadShade,fade:i32)->i32 {
+    let near=[RimDeck{};64]
+    let n=rim_deck_near(mut near,data,group,p,shade)
+    rim_shadow(mut out,pan,p,shade,fade,near[..n])
+    if road_fleet_clipped(mut out,pan,p,car,day,fade,[],[],false,near[..n]) {1} else {0}
+}
