@@ -1,0 +1,149 @@
+namespace projector
+
+// A regional survey sample is 200 m across. Keep the land model separate
+// from the city camera and its much finer, oblique street projection.
+@inline
+priv fn desert_fraction(value:f64)->f64 {
+    std.f64.clamp(value,0.0,1.0)
+}
+@inline
+priv fn desert_tint(a:u32,b:u32,t:f64)->u32 {
+    twilight(b,a,(desert_fraction(t)*256.0+0.5).to_u32())
+}
+
+// Each pair represents the same material at low and high green cover.
+// Relative pigment comes from monthly vegetation. The palette itself
+// is an interpretation, not true-colour photography.
+@inline
+fn mojave_material(kind:i32,green:f64,height:i32,albedo:i32)->u32 {
+    if kind==7 {return if height<2 {0x284757} else {0x345e69}}
+    if kind==6 {return 0xdee2e3}
+    if kind==8 || kind==9 {return desert_tint(0x7a7756,0x385e44,(green-0.1)*1.8)}
+    if kind==0 {
+        let cold=desert_fraction((height-1250).to_f64()/1200.0)
+        let low=desert_tint(0x93815e,0x706f56,cold)
+        let high=desert_tint(0x415b33,0x344b41,cold)
+        return desert_tint(low,high,(green-0.10)*1.8)
+    }
+    if kind==1 {return desert_tint(0xb59b79,0x555f32,(green-0.065)*2.8)}
+    if kind==2 || kind==10 {return desert_tint(0xc5aa7a,0x607332,(green-0.08)*2.2)}
+    if kind==3 {return desert_tint(0xad8859,0x49652b,(green-0.08)*1.6)}
+    if kind==4 {return desert_tint(0xb1a49b,0x777862,(green-0.04)*1.65)}
+    let sand=if albedo==0 {0xbb9875u32}
+        else {desert_tint(0x997561,0xd5b895,(albedo-2).to_f64()*0.17)}
+    let bright=desert_tint(sand,0xe6dacf,(albedo-8).to_f64()*0.21)
+    desert_tint(bright,0x78804b,(green-0.06)*2.5)
+}
+
+@inline
+fn mojave_night(point:MojaveSample)->u32 {
+    // log1p(2025 VIIRS radiance)*28. Isolate the dim natural background.
+    // The brightest lights occupy a small part of the urban footprint.
+    let base=if point.primary==7 {0x040912u32} else {0x090c16}
+    let glow=desert_fraction((point.night-11).to_f64()/113.0)
+    let lit=glow*glow
+    let cold=desert_fraction((point.night-105).to_f64()/100.0)
+    let city=desert_tint(0xd08c51,0xfff1d3,cold)
+    let tint=if point.primary==4 {1.0} else if point.primary==7 {0.15}
+        else {0.48+0.22*(255-point.weight).to_f64()/127.0}
+    desert_tint(base,city,lit*tint)
+}
+
+// Each position uses its own solar vector. Sample the shared ephemeris at
+// the four corners of each 12.8 km tile and interpolate at cell centres.
+@inline
+fn mojave_sun_mix(a:MojaveSun,b:MojaveSun,t:f64)->MojaveSun {
+    MojaveSun{east:a.east+(b.east-a.east)*t,
+        north:a.north+(b.north-a.north)*t,up:a.up+(b.up-a.up)*t}
+}
+
+// dz/de and dz/dn use the immediately adjacent height samples, including
+// both sides of a tile boundary. At the survey perimeter, use one side.
+@inline
+fn mojave_incidence(sun:MojaveSun,east:f64,north:f64)->f64 {
+    (sun.up-east*sun.east-north*sun.north)/std.f64.sqrt(1.0+east*east+north*north)
+}
+
+@inline
+fn mojave_ground(point:MojaveSample,sun:MojaveSun,east:f64,north:f64,visibility:f64)->u32 {
+    if sun.up<= -0.12 {return mojave_night(point)}
+    let green=if point.months==0 {0.08} else {point.green}
+    let body=mojave_material(point.primary,green,point.height,point.albedo)
+    if point.weight<255 {
+        let other=mojave_material(point.secondary,green,point.height,point.albedo)
+        body=twilight(body,other,point.weight.to_u32())
+    }
+    // Red-band measurements modulate local ground brightness. Do not
+    // read a missing measurement, blue water or snow as dark soil.
+    let dry=point.primary!=7 && point.primary!=6
+    if dry && point.albedo!=0 {
+        let reference=if point.primary==0 {2} else if point.primary==5 {5} else {4}
+        let gain=std.num.clamp(256+(point.albedo-reference)*11,177,302)
+        body=brighten(body,gain.to_u32())
+    }
+    if dry && point.snow>0.0 {
+        body=desert_tint(body,0xe7ecee,point.snow*(if point.primary==0 {0.78} else {1.12}))
+    }
+    let exposure=if dry {mojave_incidence(sun,east,north)} else {sun.up}
+    let horizon=std.f64.sqrt(2.0*std.f64.max(0.0,point.height.to_f64())/6371000.0)
+    let beam=desert_fraction((sun.up+horizon)*110.0+0.5)*visibility
+    let direct=desert_fraction(exposure)*beam
+    let daylight=desert_fraction((sun.up+0.12)*5.0)
+    let low=desert_fraction(1.0-sun.up*3.0)
+    let ambient=0.37+0.1*desert_fraction(sun.up*2.0)
+    let luminance=ambient+0.73*direct
+    let r=(((body>>16)&255).to_f64()*luminance*(1.0+low*0.25)).to_i32()
+    let g=(((body>>8)&255).to_f64()*luminance*(1.0-low*0.05)).to_i32()
+    let b=((body&255).to_f64()*luminance*(1.0-low*0.22)+12.0*(1.0-direct)).to_i32()
+    let ground=rgb_lamp(r,g,b)
+    if daylight>=1.0 {return ground}
+    desert_tint(mojave_night(point),ground,daylight*daylight*(3.0-2.0*daylight))
+}
+
+// Colour once per chosen instant. Panning and scale changes use only
+// the resident 12 MB plane and never re-read the pack or the clock.
+fn mojave_plane(data:[u8],ms:i64,mut ground:[u32])->bool {
+    if data.len()!=MOJAVE_FILE || ground.len()!=1920*1600 ||
+            ms<1577836800000 || ms>4102444800000 {return false}
+    let phase=mojave_phase(ms)
+    let sky=mojave_sky(ms)
+    let grid=[MojaveSun{};806]
+    for y in 0i32..26 {
+        for x in 0i32..31 {
+            grid[(y*31+x).to_u64()]=mojave_sun(sky,320000+x*12800,4032000-y*12800)
+        }
+    }
+    let mask=Vec.filled(1920*1600,0u8)
+    let traced=mojave_visibility(data,grid,mut mask)
+    for ty in 0i32..25 {
+        for tx in 0i32..30 {
+            let k=(ty*31+tx).to_u64()
+            for row in 0i32..64 {
+                let y=ty*64+row
+                let u=(row.to_f64()+0.5)/64.0
+                let west=mojave_sun_mix(grid[k],grid[k+31],u)
+                let east=mojave_sun_mix(grid[k+1],grid[k+32],u)
+                let origin=mojave_cell(tx*64,y)
+                let line=(y*1920+tx*64).to_u64()
+                for col in 0i32..64 {
+                    let x=tx*64+col
+                    let offset=origin+col.to_u64()*24
+                    let sun=mojave_sun_mix(west,east,(col.to_f64()+0.5)/64.0)
+                    let point=mojave_sample(data,offset,phase)
+                    let a=0.0
+                    let b=0.0
+                    if sun.up> -0.12 && point.primary!=7 {
+                        let e=mojave_height(data,mojave_cell(x+1,y))-mojave_height(data,mojave_cell(x-1,y))
+                        let n=mojave_height(data,mojave_cell(x,y-1))-mojave_height(data,mojave_cell(x,y+1))
+                        a=e.to_f64()*(if x==0 || x==1919 {0.005} else {0.0025})
+                        b=n.to_f64()*(if y==0 || y==1599 {0.005} else {0.0025})
+                    }
+                    let index=line+col.to_u64()
+                    let light=if traced {mask[index].to_f64()/255.0} else {1.0}
+                    ground[index]=mojave_ground(point,sun,a,b,light)
+                }
+            }
+        }
+    }
+    true
+}

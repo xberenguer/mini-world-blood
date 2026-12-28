@@ -40,7 +40,7 @@ fn view_proof_args(args:[str])->Option<ViewProof> {
 
 // Same P6 bytes as ppm_frame. Publish with a single atomic replacement
 // so an interrupted capture never truncates the previous proof.
-priv fn view_publish(pixels:[u32])->bool needs {std.sys.Fs} {
+priv fn view_publish(file:str,pixels:[u32])->bool needs {std.sys.Fs} {
     if pixels.len()!=2560*1664 {return false}
     let image=std.bytes.Bytes.with_capacity(2560*1664*3+32)
     image.push_str("P6\n2560 1664\n255\n")
@@ -49,7 +49,7 @@ priv fn view_publish(pixels:[u32])->bool needs {std.sys.Fs} {
         image.push_byte((c>>8).to_u8())
         image.push_byte(c.to_u8())
     }
-    try {std.sys.Fs.write_atomic("view-proof.ppm",std.bytes.Bytes.into_vec(move image))?}
+    try {std.sys.Fs.write_atomic(file,std.bytes.Bytes.into_vec(move image))?}
     catch {std.sys.IoError {..}=>return false}
     true
 }
@@ -76,7 +76,7 @@ fn view_proof(q:ViewProof,day:[u32],night:[u32],md:[u32],mn:[u32],move map:South
         std.sys.Stdio.eprintln("Could not verify the requested native ASCII frame")
         return 4
     }
-    if !view_publish(city.pixels) {
+    if !view_publish("view-proof.ppm",city.pixels) {
         std.sys.Stdio.eprintln("Cannot write view-proof.ppm")
         return 5
     }
@@ -121,4 +121,43 @@ test "View proof rejects malformed inputs, overflow, extra paths and out-of-surv
     }
     for x in ["-7111","7227"] {assert view_proof_args(["--view-proof","1798790401234",x.clone(),"0"]) is .None}
     for y in ["-3329","4737"] {assert view_proof_args(["--view-proof","1798790401234","0",y.clone()]) is .None}
+}
+
+fn mojave_args(args:[str])->Option<MojaveView> {
+    if (args.len()!=5 && args.len()!=6) || args[0]!="--mojave-view" ||
+            (args.len()==6 && args[5]!="--route") {return .None}
+    let .Some(ms)=view_integer(args[1],1577836800000,4102444800000) else {return .None}
+    let .Some(east)=view_integer(args[2],320000,704000) else {return .None}
+    let .Some(north)=view_integer(args[3],3712000,4032000) else {return .None}
+    let .Some(scale)=view_integer(args[4],25,300) else {return .None}
+    .Some(mojave_camera(MojaveView{ms:ms,east:east.to_i32(),north:north.to_i32(),
+        scale:scale.to_i32(),route:args.len()==6}))
+}
+
+fn mojave_proof(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    let .Some(q)=mojave_args(args) else {
+        std.sys.Stdio.eprintln("Use --mojave-view TIMEMS EAST NORTH SCALE [--route] · UTM zone 11N · metres per sample 25..300")
+        return 1
+    }
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("mojave.bin",MOJAVE_FILE)?}
+        catch {std.sys.IoError {..}=>{
+            std.sys.Stdio.eprintln("Need a local mojave.bin survey in the working directory")
+            return 3
+        }}
+    let data=std.bytes.Bytes.into_vec(move bytes)
+    if !mojave_valid(data) {
+        std.sys.Stdio.eprintln("Invalid or incomplete mojave.bin")
+        return 3
+    }
+    let atlas=mojave_atlas()
+    if !mojave_frame(mut atlas,data,q) || !ascii_frame(atlas.pixels) {
+        std.sys.Stdio.eprintln("Could not verify all 121,856 ASCII cells")
+        return 4
+    }
+    if !view_publish("mojave.ppm",atlas.pixels) {
+        std.sys.Stdio.eprintln("Cannot write mojave.ppm")
+        return 5
+    }
+    std.sys.Stdio.eprintln("mojave.ppm · 2560 × 1664 ASCII · UTC ms ${q.ms} · UTM 11N ${q.east} ${q.north} · ${q.scale} m per sample · route ${q.route}")
+    0
 }
