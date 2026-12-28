@@ -1,0 +1,72 @@
+"""Isolated CLI and camera mailbox checks. No system or GTK session needed."""
+import json
+import os
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+import vegas_places as places
+
+
+class Destinations(unittest.TestCase):
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.root = Path(home.name)
+        env = patch.dict(os.environ, XDG_RUNTIME_DIR=home.name)
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_ids_and_filter(self):
+        ids = set(range(10, 13)) | set(range(14, 20)) | set(range(22, 33)) | set(range(41, 52))
+        self.assertEqual({row[0] for row in places.STOPS}, ids)
+        self.assertEqual(len(places.STOPS), len(ids))
+        self.assertEqual([r[0] for r in places.matches("MEAD lake")], [50, 48, 49, 47])
+        self.assertEqual(places.matches("calico rock")[0][0], 41)
+        self.assertFalse(places.matches("unknown"))
+        with self.assertRaises(ValueError):
+            places.publish(20)
+
+    def test_single_command_is_private_and_does_not_touch_the_clock(self):
+        clock = self.root / "vegas-ascii.clock"
+        clock.write_bytes(b"\x11\x04")
+        request = places.publish(50)
+        file, inode, deadline = request
+        self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+        self.assertLessEqual(file.stat().st_size, 96)
+        self.assertEqual(json.loads(file.read_text())["place"], 50)
+        self.assertFalse(places.accepted(request))
+        with self.assertRaises(OSError):
+            places.publish(19)
+        self.assertEqual(file.stat().st_ino, inode)
+        file.unlink()
+        self.assertTrue(places.accepted(request))
+        self.assertEqual(clock.read_bytes(), b"\x11\x04")
+        self.assertEqual(list(self.root.iterdir()), [clock])
+
+    def test_stale_or_replaced_request(self):
+        old = places.publish(49)
+        os.utime(old[0], (time.time()-10, time.time()-10))
+        current = places.publish(48)
+        with self.assertRaises(OSError):
+            places.accepted(old)
+        self.assertTrue(current[0].exists())
+        with self.assertRaises(OSError):
+            places.accepted((current[0], current[1], time.monotonic()-1))
+        self.assertFalse(current[0].exists())
+
+    def test_refuse_symlinks_and_shared_directories(self):
+        target = self.root / "vegas-ascii.place"
+        target.symlink_to(self.root / "other")
+        with self.assertRaises(OSError):
+            places.publish(51)
+        self.assertTrue(target.is_symlink())
+        self.root.chmod(0o755)
+        with self.assertRaises(OSError):
+            places.publish(10)
+
+
+if __name__ == "__main__":
+    unittest.main()
