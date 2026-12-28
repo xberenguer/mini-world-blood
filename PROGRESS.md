@@ -10,6 +10,12 @@ Blood 0.0.22 passed 51 guarded input and menu checks, 874 macOS release tests, 8
 
 Two CLI and two packaged AppKit launches each completed 96 animated updates and three resizes at 1×. The two packaged runs had one submission gap over 25 ms each, at most 50.1 ms. The detached menu exercised AppKit actions. Key transitions, handoffs and returns from the limits used synthetic input. Next check physical Retina scaling and key delivery on alternate layouts. Measure sustained presentation separately for [issue 6](https://github.com/xberenguer/mini-world-blood/issues/6).
 
+### Aircraft with a reported type
+
+Added [43 type designators](docs/AIRPORT.md#reported-shapes) and approximate outlines for regional turboprops, rear-engine regional jets and long business jets. One LAS response had usable types on 33 initially eligible rows. Seven used category shapes before this change. All seven codes now have explicit dimensions. A single sample cannot establish ongoing coverage.
+
+Blood 0.0.22 passed 885 macOS release tests, 880 on ARM64 Linux, 853 portable and 17 selected guarded tests. All 344 heading and model combinations survived the ASCII pass. Four portable proof hashes and two 56-frame replays passed. Next check how many supported jets can use an operator palette while keeping unidentified planes neutral.
+
 ### I-15 coaches, motorhomes and flatbeds
 
 A few of the existing long vehicles on I-15 now carry charter passengers, camping equipment or flatbed loads. Coaches have a continuous roof, dark glass, paired air conditioners and soft cabin light after dusk. Motorhomes have a short cab, roof vent and offset solar panel. Flatbeds can run empty, carry strapped lumber or take a covered load. The details are easier to see in daylight. At night, head and tail lamps remain the strongest cues.
