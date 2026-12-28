@@ -65,7 +65,7 @@ python3 tools/vegas_check.py --rgb strip.rgb
 
 The input is 3,691,584 bytes of row-major RGB8. Keep that file private. The hashes in the checker apply to this branch and include the changed edge lighting. For an independent comparison run `./projector --show-proof` and `./projector --nye-proof` in an isolated copy with both prepared images and no `deuce.json`. Hash `proof.ppm` immediately after each command. The live window also includes returning guests and smoothed transit.
 
-## Reproduce a camera view on Linux
+## Reproduce a camera view on Linux or macOS
 
 Run the native projector from a private directory with the registered strip and margins, all three prepared map extensions and the matching solar survey. The first number is UTC in milliseconds. The remaining two are signed camera offsets from Home in output pixels. Positive offsets look right and down.
 
@@ -74,7 +74,7 @@ Run the native projector from a private directory with the registered strip and 
 ./projector --view-proof 1798428750000 1361 1061
 ```
 
-These two frames show the estimated halfway point of the stadium transfer on December 27, 2026 at 19:32:30 Pacific. The second camera is one pixel farther right and down. The valid x range is −1734 to 7226 and y is −3328 to 4736. Times range from 1577836800000 through 4102444800000.
+These two frames show the estimated halfway point of the stadium transfer on December 27, 2026 at 19:32:30 Pacific. The second camera is one pixel farther right and down. The valid x range is −1734 to 7226 and y is −3328 to 4736. The optional [west survey](docs/WEST.md) extends x to −7110. For example, `./projector --view-proof 1798401960000 -6610 3050` looks over Lake Sahara. Without the matching layer this command fails, leaving any earlier file intact. Times range from 1577836800000 through 4102444800000.
 
 Each invocation starts a clean offline frame and uses local timetables and screen packs when present. It does not read saved camera history, use network observations, move the desktop or change its clock. A successful run verifies the ASCII output and atomically writes a 2560 × 1664 RGB8 PPM image to `view-proof.ppm`. A failed run can leave an earlier proof in place. Check the exit code and copy the result before the next capture. Keep captures containing private artwork local.
 
