@@ -1,0 +1,112 @@
+namespace projector
+
+fn rtc201_scene(mut scene:TerminalScene,pan:Pan,phase:i64) {
+    let calls=rtc201_calls(phase)
+    for call in calls.slots[..calls.size] {
+        if phase<call.due-58000 || phase>=call.due+325000 {continue}
+        let run=rtc201_run(call,rtc201_requests(call))
+        rtc201_people(mut scene,pan,call,run,phase)
+        let pos=rtc201_position(run,phase)
+        if pos.power<=0 || scene.size>=scene.fleet.len() {continue}
+        let bus=rtc201_bus(call.profile>=6,pos,pan)
+        if !bus.visible {continue}
+        scene.fleet[scene.size]=bus
+        scene.size+=1
+    }
+}
+
+// A display pair belongs to one terrain sample. A half-step camera
+// blends adjacent terrain samples and every contributing tap must be
+// clear. The bounds include the complete coach and sidewalk footprint.
+fn rtc201_open(cover:[u8],p:Pan,x:i32,y:i32)->bool {
+    if cover.len()<SOLAR_BASE {return false}
+    let u=p.x+2*(x/2)-2*NORTH_LEFT
+    let v=p.y+2*(y/2)-2*NORTH_TOP
+    if u<0 || v<0 || u>=2*(VALLEY_W-1) || v>=2*(VALLEY_H-1) {return false}
+    let a=u/2
+    let b=v/2
+    if !hacienda_traffic_ground(cover,a,b) || (u%2==1 && !hacienda_traffic_ground(cover,a+1,b)) {return false}
+    v%2==0 || (hacienda_traffic_ground(cover,a,b+1) && (u%2==0 || hacienda_traffic_ground(cover,a+1,b+1)))
+}
+
+// Preserve the overlapping foreground at the approach to Jones.
+// Sample both clocks before drawing either. Fail closed if a later
+// survey or service pattern exceeds the fixed capacity.
+priv fn rtc201_cover(mut saved:[u64],n:u64,pix:[u32],cover:[u8],p:Pan,cx:i32,cy:i32,r:i32)->u64 {
+    let count=n
+    for y in std.num.max(0,cy-r)..std.num.min(1664,cy+r+1) {
+        for x in std.num.max(0,cx-r)..std.num.min(2560,cx+r+1) {
+            if rtc201_open(cover,p,x,y) {continue}
+            if count>=saved.len() {return count}
+            let at=(2560*y+x).to_u64()
+            saved[count]=(at<<32)|pix[at].to_u64()
+            count+=1
+        }
+    }
+    count
+}
+
+priv fn rtc201_protect(mut saved:[u64],n:u64,pix:[u32],cover:[u8],p:Pan,scene:TerminalScene)->u64 {
+    let count=n
+    for bus in scene.fleet[..scene.size] {
+        let d=bus.dots[9]
+        count=rtc201_cover(mut saved,count,pix,cover,p,d.x/256,d.y/256,9)
+    }
+    for person in scene.people[..scene.count] {
+        count=rtc201_cover(mut saved,count,pix,cover,p,person.x/256,person.y/256,3)
+    }
+    count
+}
+
+// A short contact shadow follows the sun with the survey's cloud
+// attenuation. Limit the displacement to the protected footprint.
+priv fn rtc201_shade(mut pix:[u32],mut keys:[u64],mut tiles:u64,scene:TerminalScene,
+        shift:MapPin,power:i32) {
+    if power<=0 {return}
+    for bus in scene.fleet[..scene.size] {
+        for d in bus.dots[3..16] {
+            let x=d.x.to_f64()/256.0+shift.x*2.0
+            let y=d.y.to_f64()/256.0+shift.y*2.0
+            let ix=std.f64.floor(x).to_i32()
+            let iy=std.f64.floor(y).to_i32()
+            for j in iy..iy+2 {
+                let a=(1.0-std.f64.abs(j.to_f64()-y))*power.to_f64()*d.power.to_f64()/256.0
+                for i in ix..ix+2 {
+                    let alpha=(a*(1.0-std.f64.abs(i.to_f64()-x))).to_u32()
+                    if alpha>0 {hotel_dot(mut pix,mut keys,mut tiles,i,j,0x15132d,alpha)}
+                }
+            }
+        }
+    }
+}
+
+fn rtc201_ink(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,cover:[u8],
+        prior:TerminalScene,current:TerminalScene,weight:u32,t:VegasTime,direct:i32) {
+    if pix.len()!=2560*1664 || keys.len()<512*238 || cover.len()<SOLAR_BASE {return}
+    if current.size==0 && prior.size==0 && current.count==0 && prior.count==0 {return}
+    let saved=[0u64;3072]
+    let n=rtc201_protect(mut saved,0,pix,cover,p,prior)
+    n=rtc201_protect(mut saved,n,pix,cover,p,current)
+    if n>=saved.len() {return}
+    if t.sun_up>0 && direct>0 {
+        let shift=solar_shift(t,2.6*std.f64.min(1.0,t.sun_up.to_f64()/600000.0))
+        let power=std.num.min(88,direct)
+        rtc201_shade(mut pix,mut keys,mut tiles,prior,shift,power*weight.to_i32()/256)
+        rtc201_shade(mut pix,mut keys,mut tiles,current,shift,power*(256-weight.to_i32())/256)
+    }
+    terminal_details(mut pix,mut keys,mut tiles,t.daylight,prior,current,weight)
+    for data in saved[..n] {pix[data>>32]=(data&0xffffffff).to_u32()}
+}
+
+fn rtc201_foreground(mut pix:[u32],mut keys:[u64],mut tiles:u64,map:South,p:Pan,
+        phase:i64,t:VegasTime,join:MotionJoin) {
+    let .Some(v)=map.valley else {return}
+    let .Some(mask)=map.solar.data else {return}
+    if !rtc201_registered(v.bytes) || !hacienda_traffic_sun(mask,std.bytes.load_u64_le(v.bytes,24),map.solar.bands) {return}
+    let old=TerminalScene{}
+    let current=TerminalScene{}
+    let weight=if join.outgoing==phase {0u32} else {join.weight}
+    if weight>0 {rtc201_scene(mut old,p,join.outgoing)}
+    if weight<256 {rtc201_scene(mut current,p,phase)}
+    rtc201_ink(mut pix,mut keys,mut tiles,p,mask,old,current,weight,t,map.solar.strength)
+}
