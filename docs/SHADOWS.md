@@ -2,7 +2,7 @@
 
 The survey supports an optional fourth file. In a fresh working directory, put the [same OpenStreetMap extract](../MAP.md) at `nevada-latest.osm.pbf` and run `./projector --sun-prepare`. Use the new `south.bin`, `north.bin`, `valley.bin` and `sun.bin` together. The preparation step refuses to replace conflicting maps. Existing three-file installations retain their baked exposures until the companion is installed. A damaged or mismatched companion is ignored.
 
-The [map builder](../src/solarbake.blood) records the tallest caster and four visible ground bits per two-by-two tile. It also records the unshaded daylight value of each ground sample darkened during the old bake. On load the renderer restores only exact matches. The fixed night exposure, walls, roofs and original central illustration keep their own lighting. Heights follow survey tags and the existing estimates for unmapped heights. [South Point](pointshade.md) also casts local shadows across the stepped roofs.
+The [map builder](../src/solarbake.blood) records the tallest caster and four visible ground bits per two-by-two tile. It also records the unshaded daylight value of each ground sample darkened during the old bake. On load the renderer restores only exact matches. The night exposure, walls, roofs and original central illustration use separate lighting rules. Heights follow survey tags and the existing estimates for unmapped heights. [South Point](pointshade.md) also casts local shadows across the stepped roofs.
 
 The [horizon pass](../src/solarfield.blood) uses the sun direction at the middle of each ten-second interval. The clock, solar intensity and cloud cover determine contrast. At night no direct shadow remains. Parallel rays start far enough outside the camera to include upstream buildings. Each ray keeps the farthest projected shadow tip. Its index is tied to the survey so panning cannot change the samples along a ray.
 
@@ -15,6 +15,17 @@ A [temporary mask](../src/mapcast.blood) stores four bits per terrain half-sampl
 With the December 26 Nevada extract all 28,016,640 daylight values, road metadata, horizon tiles and 595,785 ground corrections matched the preceding bake at `db9a017`. The canopy and mast require separate compositing on partially covered samples. The change affected 1,045,023 southern, 2,848,389 northern and 2,401,007 outer night values including the lamp halo. Affected sites retain checks for the complete earlier and new color pairs. Rebuild the three survey files even when running without the companion. Simply adding a new sun file to old exposures cannot change an old night bake.
 
 Run `blood test --release --guard -k 'Day casts' -k 'Solar field' -k 'Survey water'` for synthetic checks. A tower on a test street changes the daylight pavement without affecting either the lamp buffer or the final night samples. The original central illustration, painted details and permanent building recesses have separate shading. This change concerns casts from the survey height field.
+
+## Registered central surfaces
+
+The survey cannot be projected wholesale onto the separately painted center. It would place ground shadows on taller facades. Four local treatments run before final printable projection.
+
+- [Caesars](../src/solarplate.blood) rechecks the asphalt colors and corresponding exposed ground bits in the solar map. A ray aimed toward the sun finds the strongest obstruction. A signed correction to the restored daylight recovers texture in the previous fixed shade. The identity of the caster painted in the original is uncertain.
+- [Paris](../src/solarparis.blood) verifies the low roof and pavement independently. Each has a small mask. The tower and hotel projections share one maximum coverage, retaining the existing eaves and foreground.
+- [Bordeaux](../src/bordeauxshadow.blood) projects the front wing onto the recessed masonry piers. The wall remains distinct from the lower roof.
+- [Night paving](../src/pavementnight.blood) estimates nearby pavement brightness within a small registered patch after bloom. This reduces the daytime shadow carried into the night exposure. It leaves the exterior lamps and source artwork unchanged.
+
+These corrections are local estimates. Compare a clear morning, solar noon, afternoon, overcast, night and a half-step pan. Some fixed shading remains elsewhere on the original artwork.
 
 # Aircraft shadow cost
 

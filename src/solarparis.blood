@@ -1,0 +1,156 @@
+namespace projector
+
+// Paris receivers in central plate samples, inclusive endpoints per row.
+// Stay on the Paris side of the Strip, short of the median and awnings.
+// The roof mask widens below the planted recess. Both spans stop at walls.
+fn paris_pavement()->[i32;52] {
+    [860i32,864,860,868,860,868,861,868,862,867,863,867,864,868,
+     866,869,867,870,869,871,870,872,871,874,873,875,874,878,
+     876,879,878,880,878,881,881,883,883,884,884,886,885,887,
+     887,888,888,890,890,891,891,892,891,893]
+}
+fn paris_low_roof()->[i32;26] {
+    [950i32,954,949,955,948,957,948,957,946,958,946,966,946,966,
+     946,966,946,966,946,966,946,966,946,965,946,964]
+}
+
+// Check the entire receiver even in a clipped view. Ignore the high byte
+// of the pristine day source. A changed surface disables just that pass.
+@overflow(wrap)
+fn paris_signature(day:[u32],top:i32,rows:[i32])->u64 {
+    let hash=14695981039346656037u64
+    for j in 0u64..rows.len()/2 {
+        let start=(top+j.to_i32())*1280
+        for x in rows[2*j]..=rows[2*j+1] {
+            hash=(hash^(day[(start+x).to_u64()]&0xffffff).to_u64())*1099511628211
+        }
+    }
+    hash
+}
+
+@derive(Copy)
+struct ParisSun {
+    ray:MapPin,scale:f64,direct:f64,fade:f64,bands:SkyBands
+}
+
+fn paris_sun(t:VegasTime,sky:Conditions)->ParisSun {
+    let ray=solar_shift(t,1.0)
+    let length=std.f64.sqrt(ray.x*ray.x+ray.y*ray.y)
+    let cover=if sky.interpolated {std.num.clamp(sky.cover,0,2048)} else {std.num.clamp(sky.clouds,0,8)*256}
+    let fade=roof_curve(t.sun_up.to_f64()/260000.0)
+    ParisSun{ray:ray,scale:1.0/std.f64.max(length,0.000001),fade:fade,
+        direct:fade*(1.0-0.82*cover.to_f64()/2048.0),bands:sky_bands(conditions_light(t,sky))}
+}
+
+// A rectangular footprint swept to the projected cap. Its axis bounds
+// and the two tangent lines parallel to the cast clip all six sides.
+// x,y are relative to the centre in ground coordinates. w,h are half sizes.
+fn paris_block(x:f64,y:f64,w:f64,h:f64,rise:f64,s:ParisSun)->f64 {
+    let a=0.5*rise*s.ray.x
+    let b=0.5*rise*s.ray.y
+    let dx=w+std.f64.abs(a)-std.f64.abs(x-a)
+    let dy=h+std.f64.abs(b)-std.f64.abs(y-b)
+    let edge=std.f64.min(dx,dy)
+    if edge<= -1.0 {return 0.0}
+    let side=(w*std.f64.abs(s.ray.y)+h*std.f64.abs(s.ray.x)-
+        std.f64.abs(x*s.ray.y-y*s.ray.x))*s.scale
+    roof_curve(0.5+0.5*std.f64.min(edge,side))
+}
+
+// Only the resolved upper Eiffel shaft, from the deck near row 526
+// to the tip at 496. Project its centreline, with diminishing truss width
+// and fractional opacity. Do not sweep the full base as a solid building.
+fn paris_spire(x:f64,y:f64,level:f64,s:ParisSun)->f64 {
+    let dx=x-899.5
+    let dy=y-541.5
+    let along=(dx*s.ray.x+dy*s.ray.y)*s.scale
+    let height=along*s.scale+level
+    if height<=48.0 || height>=166.0 {return 0.0}
+    let gap=std.f64.abs(dx*s.ray.y-dy*s.ray.x)*s.scale
+    let width=0.65+1.75*roof_curve((155.0-height)/102.0)
+    let ends=roof_curve((height-48.0)/10.0)*roof_curve((166.0-height)/9.0)
+    ends*roof_curve((width+1.0-gap)*0.5)
+}
+
+// sun.bin height codes are half samples. Restore a roof receiver
+// to its ground coordinate and subtract its elevation from both casts.
+fn paris_occlusion(x:i32,y:i32,roof:bool,s:ParisSun)->f64 {
+    let level=if roof {6.0/0.55} else {0.0}
+    let rise=62.0/0.55-level
+    let u=x.to_f64()
+    let v=y.to_f64()+level*0.275
+    let wing=paris_block(u-939.5,v-513.0,29.5,3.0,rise,s)
+    let nose=paris_block(u-940.0,v-522.0,4.0,12.0,rise,s)
+    let iron=paris_spire(u,v,level,s)
+    // Use the strongest obstruction once. Fade across the artificial
+    // ends of the survey windows, keeping the fixed correction separate.
+    let edge=if roof {std.num.min(967-x,527-y)} else {std.num.min(y-532,559-y)}
+    let strength=if roof {78.0f64} else {64.0}
+    // Soften the corner where the roof mask opens out past the trees.
+    let room=if roof {std.num.min(edge,std.num.max(959-x,y-518))} else {edge}
+    let strength_at_edge=roof_curve(room.to_f64()/4.0)
+    strength_at_edge*std.f64.max(54.0*iron,strength*std.f64.max(wing,nose))
+}
+
+// Partially recover the cool cast on two measured runs only. Use the
+// local red deficit to taper through mixed pixels. Retain surface detail.
+fn paris_recovery(c:u32,x:i32,y:i32,roof:bool)->i32 {
+    let r=((c>>16)&255).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    if roof {
+        if x<948 || x>956 || y<514 || y>517 || r<80 || r>175 ||
+                g<70 || b<90 || b<g-10 || r-g<6 || r-g>18 {return 0}
+        return std.num.min(94,(216-r)*3/4)
+    }
+    if x<862 || x>868 || y<534 || y>539 || r<48 || r>140 ||
+            g<48 || b<72 || b-g<2 || b-g>30 || r-g< -1 || r-g>18 {return 0}
+    std.num.min(88,(165-r)*4/5)
+}
+
+// Change the day contribution by difference. Never grade night light,
+// modify the registered plate, or sample a previously rendered shadow.
+fn paris_exposure(base:u32,c:u32,lift:i32,cast:f64,s:ParisSun)->u32 {
+    let gain=std.f64.round(lift.to_f64()*s.fade).to_i32()
+    let weight=std.f64.round(cast*s.direct).to_u32()
+    if gain==0 && weight==0 {return base}
+    let r=((c>>16)&255).to_i32()+gain
+    let g=((c>>8)&255).to_i32()+(gain*7+4)/8
+    let b=(c&255).to_i32()+(gain*4+4)/8
+    let unlit=rgb_lamp(0,0,b/3)
+    let corrected=twilight(unlit,rgb_lamp(r,g,b),weight)
+    let a=sun_pixel(c,0,s.bands)
+    let z=sun_pixel(corrected,0,s.bands)
+    rgb_lamp(((base>>16)&255).to_i32()+(z>>16).to_i32()-(a>>16).to_i32(),
+        ((base>>8)&255).to_i32()+((z>>8)&255).to_i32()-((a>>8)&255).to_i32(),
+        (base&255).to_i32()+(z&255).to_i32()-(a&255).to_i32())|(base&0xff000000)
+}
+
+fn paris_surface(mut out:[u32],day:[u32],clip:PlateClip,s:ParisSun,
+        roof:bool,top:i32,rows:[i32],signature:u64) {
+    if paris_signature(day,top,rows)!=signature {return}
+    for j in 0u64..rows.len()/2 {
+        let y=top+j.to_i32()
+        if y<clip.top || y>=clip.bottom {continue}
+        let left=std.num.max(clip.left,rows[2*j])
+        let end=std.num.min(clip.right,rows[2*j+1]+1)
+        if left>=end {continue}
+        for x in left..end {
+            let i=(y*1280+x).to_u64()
+            let lift=paris_recovery(day[i],x,y,roof)
+            let cast=paris_occlusion(x,y,roof,s)
+            out[i]=paris_exposure(out[i],day[i],lift,cast,s)
+        }
+    }
+}
+
+// Run once on a restored central plate, before rooms, traffic or lights.
+fn paris_ground_shadow(mut out:[u32],day:[u32],t:VegasTime,sky:Conditions,clip:PlateClip) {
+    if t.sun_up<=0 || t.sunlight<=0 || out.len()!=1280*832 || day.len()!=out.len() {return}
+    let street=clip.left<894 && clip.right>860 && clip.top<559 && clip.bottom>533
+    let roof=clip.left<967 && clip.right>946 && clip.top<527 && clip.bottom>514
+    if !street && !roof {return}
+    let s=paris_sun(t,sky)
+    if street {paris_surface(mut out,day,clip,s,false,533,paris_pavement(),0xe74300d9aab7bbc5)}
+    if roof {paris_surface(mut out,day,clip,s,true,514,paris_low_roof(),0x4941d17297b62670)}
+}

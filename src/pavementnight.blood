@@ -1,0 +1,135 @@
+namespace projector
+
+// Center plate only. Four points below the cast must still look like
+// exposed paving. Reject an edge lamp or a dark mark in the reference.
+priv fn pavement_peer(day:[u32],night:[u32])->i32 {
+    if day.len()!=19 || night.len()!=19 {return 0}
+    let sum=0i32
+    let count=0i32
+    for i in [0u64,6,12,18] {
+        let c=day[i]
+        let r=((c>>16)&255).to_i32()
+        let g=((c>>8)&255).to_i32()
+        let b=(c&255).to_i32()
+        if g<126 || g>155 || r-g<7 || r-g>29 || g-b<3 || g-b>17 {continue}
+        let v=luma(night[i])
+        if v<26 || v>54 {continue}
+        sum+=v
+        count+=1
+    }
+    if count<3 {return 0}
+    std.num.min(40,(sum+count/2)/count)
+}
+
+priv fn pavement_cast(c:u32)->bool {
+    let r=((c>>16)&255).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    g>=45 && g<=53 && r>=g && r-g<=8 && b-g>=14 && b-g<=26
+}
+
+// Distance inside the angled paving edges. Leave a buffer at the
+// tower foot. Taper the additive lift over four source samples.
+priv fn pavement_lift(x:i32,y:i32,c:u32,n:u32,peer:i32)->u32 {
+    if peer<=0 || !pavement_cast(c) {return n}
+    let left=x-1070-std.num.max(0,y-605)*4/5
+    let top=y-600+std.num.min(0,x-1089)/5
+    let right=std.num.min(1103,1094+std.num.max(0,y-606))-x
+    let room=std.num.min(std.num.min(left,right),std.num.min(top,620-y))
+    if room<=0 {return n}
+    // Preserve lights and the high byte. Never feed a changed pixel
+    // back into the reference, bloom, or edge-lamp detector.
+    if ((n>>16)&255)>=64 || ((n>>8)&255)>=64 || (n&255)>=64 {return n}
+    let gap=std.num.min(24,peer-luma(n))
+    if gap<=0 {return n}
+    let gain=(gap*std.num.min(4,room)+6)/12
+    n+gain.to_u32()*0x010101
+}
+
+// The small window begins at (1071,601) and includes the comparison
+// row at y=626. Tests can use a compact stride without a full frame.
+priv fn pavement_patch(day:[u32],mut night:[u32],pitch:u64) {
+    let start=25*pitch+9
+    let peer=pavement_peer(day[start..start+19],night[start..start+19])
+    if peer==0 {return}
+    for x in [9u64,15,21,27] {
+        if !pavement_cast(day[16*pitch+x]) {return}
+    }
+    for y in 0u64..19 {
+        for x in 0u64..32 {
+            let i=pitch*y+x
+            let c=pavement_lift(1071+x.to_i32(),601+y.to_i32(),day[i],night[i],peer)
+            if c!=night[i] {night[i]=c}
+        }
+    }
+}
+
+fn pavement_night(day:[u32],mut night:[u32]) {
+    if day.len()!=1280*832 || night.len()!=day.len() {return}
+    let first=601u64*1280+1071
+    let end=first+25*1280+32
+    pavement_patch(day[first..end],mut night[first..end],1280)
+}
+
+test "Pavement night rejects unrelated plates and contaminated comparisons" {
+    let a=[0xa08b82u32;19]
+    let b=[0x262233u32;19]
+    assert pavement_peer(a,b)==36
+    b[0]=0xffcc44
+    assert pavement_peer(a,b)==36
+    a[6]=0x334411
+    assert pavement_peer(a,b)==0
+    pavement_night(a,mut b)
+    assert b[0]==0xffcc44 && b[6]==0x262233
+}
+
+test "Pavement night retains marks, lights, flags, edge taper and the day endpoint" {
+    let c=0x333143u32
+    let n=0xa50b0d1du32
+    let out=pavement_lift(1090,612,c,n,37)
+    assert out==0xa5131525
+    assert pavement_lift(1090,619,c,n,37)==0xa50d0f1f
+    assert pavement_lift(1090,620,c,n,37)==n
+    assert pavement_lift(1071,615,c,n,37)==n
+    assert pavement_lift(1102,606,c,n,37)==n
+    for mark in [0x323232u32,0x453551,0x335577,0x243321,0xe0dfc8] {
+        assert pavement_lift(1090,612,mark,n,37)==n
+    }
+    for lamp in [0xff0000u32,0x0000ff,0x00ff00,0x443322,0x272729] {
+        assert pavement_lift(1090,612,c,lamp,37)==lamp
+    }
+    assert sun_pixel(c,out,sky_bands(65536))==c
+    assert sun_pixel(c,out,sky_bands(0))==(out&0xffffff)
+    let k=sky_bands(32768)
+    let blend=luma(sun_pixel(c,out,k))-luma(sun_pixel(c,n,k))
+    assert blend>0 && blend<8
+}
+
+test "Pavement night checks registration and limits changes on padded rows" {
+    let day=[0x333143u32;884]
+    let night=[0x0b0d1du32;884]
+    for x in [9u64,15,21,27] {
+        day[25*34+x]=0xa08b82
+        night[25*34+x]=0x262233
+    }
+    let p=11u64*34+19
+    day[16*34+9]=0xabcdef
+    pavement_patch(day,mut night,34)
+    assert night[p]==0x0b0d1d
+    day[16*34+9]=0x333143
+    night[p+1]=0xff4411
+    day[p-1]=0x776655
+    pavement_patch(day,mut night,34)
+    assert day[p]==0x333143 && night[p]==0x131525
+    assert night[p+1]==0xff4411 && night[p-1]==0x0b0d1d
+    for y in 0u64..26 {
+        for x in 0u64..34 {
+            let i=y*34+x
+            if y==25 && (x==9 || x==15 || x==21 || x==27) {
+                assert night[i]==0x262233
+            } else if y>=19 || x>=32 {
+                assert night[i]==0x0b0d1d
+            }
+        }
+    }
+}
