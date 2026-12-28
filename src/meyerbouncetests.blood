@@ -1,0 +1,78 @@
+namespace projector
+
+test "Spring Valley Parks give only the last west Meyer exchange a bounce in each direction" {
+    let landings=0i32
+    for ms in 0i64..9920 {
+        let u=(ms%1240).to_f64()/1240.0
+        let volley=spring_flight(ms,false)
+        assert volley.0==u && volley.1==0.87+7.54*u*(1.0-u)
+        let arc=spring_flight(ms,true)
+        if ms<7440 || ms%1240==0 {assert arc.0==volley.0 && arc.1==volley.1}
+        assert arc.0>=0.0 && arc.0<1.0 && arc.1>=0.0
+        if arc.1==0.0 {
+            assert (ms==8320 || ms==9560) && arc.0==0.75
+            landings+=1
+        }
+        if std.f64.abs(18.0*arc.0-9.0)<0.04 {assert arc.1>1.12}
+        let next=spring_flight((ms+1)%9920,true)
+        let step=(if ms%1240==1239 {1.0} else {next.0})-arc.0
+        assert step>0.0 && step<0.001
+        assert std.f64.abs(next.1-arc.1)<0.008
+    }
+    assert landings==2
+}
+
+test "Spring Valley Parks show the Meyer bounce in fitted cells and restore it on rewind" {
+    let bg=0x598091u32
+    let pix=Vec.filled(2560*1664,bg)
+    let keys=Vec.filled(patch_cells(),1u64)
+    for ms in [1797115501440i64,1797115502680] {
+        let t=vegas_date(ms)
+        assert meyer_tennis(t)==256
+        let play=spring_plan(t,Conditions{},t.sunlight)
+        assert play.power>0
+        play.meyer=true
+        for i in 0i32..4 {
+            let pan=west_pan(-3168+i%2,3222+i/2)
+            let original=[0u32;1400]
+            let expected=[0u32;1400]
+            // Control, direct exchange, integrated, outgoing, advance, rewind.
+            for pass in 0i32..6 {
+                for k in mut keys {k=1}
+                clear_damage(mut keys)
+                let tiles=0u64
+                if pass<2 {
+                    let west=site_point(meyer_origin(),128.7,-64.4,0.0)
+                    let east=site_point(meyer_origin(),147.0,-64.9,0.0)
+                    spring_rally(mut pix,mut keys,mut tiles,pan,t,west,ms,play.power,pass==1)
+                    spring_rally(mut pix,mut keys,mut tiles,pan,t,east,ms+937,play.power,false)
+                } else {
+                    let clk=DistrictClock{now:ms,phase:if pass==3 || pass==4 {ms+1240} else {ms}}
+                    let join=if pass==3 {MotionJoin{outgoing:ms,weight:256}} else {MotionJoin{}}
+                    parks_foreground(mut pix,mut keys,mut tiles,pan,t,clk,play,join)
+                }
+                assert tiles!=0
+                ascii_finish(mut pix,keys)
+                let changed=0i32
+                let moved=0i32
+                for j in 0u64..1400 {
+                    let x=1350+j%40
+                    let y=790+j/40
+                    let idx=y*2560+x
+                    let c=pix[idx]
+                    pix[idx]=bg
+                    if c!=bg {
+                        let row=(y+1)/7
+                        assert keys[row*512+x/5]==0 && damaged(keys,row/17*16+x/160)
+                    }
+                    if pass==0 {original[j]=c}
+                    if pass==1 {expected[j]=c}
+                    if pass>=2 && c!=expected[j] {moved+=1}
+                    if c!=original[j] {changed+=1}
+                }
+                if pass>0 && pass!=4 {assert changed>0}
+                if pass>=2 {assert (moved>0)==(pass==4)}
+            }
+        }
+    }
+}

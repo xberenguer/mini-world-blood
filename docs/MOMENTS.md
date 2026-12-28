@@ -1,12 +1,12 @@
 # Three moments in miniature
 
-Use the [offline camera](../DEVELOPMENT.md#reproduce-a-camera-view-on-linux-or-macos) on a calm day in the simulation. Each pair uses the same pan and crop. Local times are Pacific. The CLI takes Unix milliseconds. Crops use `width × height + left + top` in the original 2560 × 1664 frame and include whole ASCII cells.
+Select a time to open the full map at that moment. Each pair keeps the same camera. The times are local to Las Vegas. For a still frame use the [offline camera](../DEVELOPMENT.md#reproduce-a-camera-view-on-linux-or-macos) and the listed millisecond value. The crop gives the width, height and position of the detail in a 2560 × 1664 frame.
 
 | Detail | Pan X, Y | Crop | Quiet | Active |
 | --- | --- | --- | --- | --- |
-| Silverton, July 4, 2026 | `4195 3805` | `90x70+1240+671` | 11:00:21.568 · `1783188021568` | 11:00:46.968 · `1783188046968` |
-| Sunset Park, April 12, 2026 | `6072 365` | `155x98+1350+734` | 08:53:59.000 · `1776009239000` | 08:54:04.450 · `1776009244450` |
-| DISCOVERY, January 5, 2027 | `-1650 -2874` | `80x63+1020+839` | 12:51:53.100 · `1799182313100` | 12:51:50.000 · `1799182310000` |
+| Silverton, July 4, 2026 | `4195 3805` | `90x70+1240+671` | [11:00:21.568](https://xberenguer.github.io/mini-world-blood/#view=1783188021568,4195,3805) · `1783188021568` | [11:00:46.968](https://xberenguer.github.io/mini-world-blood/#view=1783188046968,4195,3805) · `1783188046968` |
+| Sunset Park, April 12, 2026 | `6072 365` | `155x98+1350+734` | [08:53:59.000](https://xberenguer.github.io/mini-world-blood/#view=1776009239000,6072,365) · `1776009239000` | [08:54:04.450](https://xberenguer.github.io/mini-world-blood/#view=1776009244450,6072,365) · `1776009244450` |
+| DISCOVERY, January 5, 2027 | `-1650 -2874` | `80x63+1020+839` | [12:51:53.100](https://xberenguer.github.io/mini-world-blood/#view=1799182313100,-1650,-2874) · `1799182313100` | [12:51:50.000](https://xberenguer.github.io/mini-world-blood/#view=1799182310000,-1650,-2874) · `1799182310000` |
 
 ## Silverton
 

@@ -2,7 +2,7 @@
 
 [Animation guide](WATCH.md) · [City details](DETAILS.md) · [Ideas in development](IDEAS.md) · [Open the city](https://xberenguer.github.io/mini-world-blood/)
 
-**118 replay moments in Las Vegas time.** The [place guide](EVENTS.md) has another 129, with no duplicate time and camera pairs. Follow an arrival onto a taxiway, catch the last bus or return to a parking space after a concert. Choose **Play** to start the clock at the listed spot, then **Now** to return to the present. Published schedules can set the clock for a visit, while the people, drivers, queues, light patterns and aircraft movements are simulated.
+**119 replay moments in Las Vegas time.** The [place guide](EVENTS.md) has another 129, with no duplicate time and camera pairs. Follow an arrival onto a taxiway, catch the last bus or return to a parking space after a concert. Choose **Play** to start the clock at the listed spot, then **Now** to return to the present. Published schedules can set the clock for a visit, while the people, drivers, queues, light patterns and aircraft movements are simulated.
 
 To follow a story, start with the [evening arrivals](#sunday-december-27-2026) or the [New Year’s Eve departures](#thursday-december-31-2026). The local [Sphere](SPHERE.md) and [Resorts World](rwglass.md) programs run separately from this calendar.
 
@@ -87,6 +87,7 @@ For example, `./projector --view-proof 1798467062000 4160 789` follows a simulat
 | 8:17:34.3 AM | **Wynn** · A longer wait in the morning | Watch for the brake lights to ease as the bus finally leaves the curb. The model holds it for more than a minute. *RTC Deuce · Modeled signal* | (0, 0) | [Play](https://xberenguer.github.io/mini-world-blood/#view=1798474654300,0,0) · `1798474654300 0 0` |
 | 9:01:14.263 AM | **Sphere south walk** · The first pair heads in | Below the Sphere, find the car at the end of the row. Two people start up the zigzag path about 15 seconds apart. *Parking pass* | (0, 0) · (1848, 400) | [Play](https://xberenguer.github.io/mini-world-blood/#view=1798477274263,0,0) · `1798477274263 0 0` |
 | 9:20:19.558 AM | **Sphere** · Around the bend into a stall | Below the Sphere, look for a car pausing on the short approach, then turning into the south row. *Film · Modeled parking* | (0, 0) | [Play](https://xberenguer.github.io/mini-world-blood/#view=1798478419558,0,0) · `1798478419558 0 0` |
+| 10:00:49 AM | **Gateway Arches** · A curved rib casts a straight shadow | Look left of the crossing. [Compare three views](ARCH-ALIGNMENT.md) to see one shadow change which way it bends. *Modeled sunlight* | (-731, -1825) · (1285, 835) | [Play](https://xberenguer.github.io/mini-world-blood/#view=1798480849000,-731,-1825) · `1798480849000 -731 -1825` |
 | 10:21:20 AM | **Terminal 1 · Level Zero** · Two coaches, one curb | Find the blue 108 at the curb. Look just to its west for a red articulated coach holding back before the covered approach. *RTC timetable · Simulated queue* | (3200, 538) · (1417, 905) | [Play](https://xberenguer.github.io/mini-world-blood/#view=1798482080000,3200,538) · `1798482080000 3200 538` |
 | 10:23:33 AM | **Terminal 1 · Level Zero** · The waiting coach gets its turn | Return to the same curb. The red coach has taken the blue coach’s place. Look for tiny figures near the doors before it leaves. *RTC timetable · Simulated boarding* | (3200, 538) · (1417, 905) | [Play](https://xberenguer.github.io/mini-world-blood/#view=1798482213000,3200,538) · `1798482213000 3200 538` |
 | 11:35:23 AM | **South Point Arena** · A turn into the north lot | Look right of the hotel. A car slows in the aisle, swings into the row and stops. Stay for the pair who walk away. *Basketball schedule* | (6400, 4736) · (1288, 747) | [Play](https://xberenguer.github.io/mini-world-blood/#view=1798486523000,6400,4736) · `1798486523000 6400 4736` |
@@ -160,7 +161,7 @@ For example, `./projector --view-proof 1798467062000 4160 789` follows a simulat
 | Pacific time | Place and moment | What moves | Camera · focus | Play · frame arguments |
 |---|---|---|---|---|
 | 12:00:00 AM | **Fontainebleau** · Midnight on the Oasis deck | The model replaces the rink with the pool at midnight between January 4 and 5. *Seasonal calendar · modeled change* | (-320, -1344) · (1236, 932) | [Play](https://xberenguer.github.io/mini-world-blood/#view=1799136000000,-320,-1344) · `1799136000000 -320 -1344` |
-| 12:51:18 PM | **DISCOVERY Children’s Museum** · The school coach comes back | The modeled school coach arrives, shows its amber door light and departs again. *Simulated school visit* | (-1600, -2912) · (1006, 908) | [Play](https://xberenguer.github.io/mini-world-blood/#view=1799182278000,-1600,-2912) · `1799182278000 -1600 -2912` |
+| 12:51:18 PM | **DISCOVERY Children’s Museum** · The school coach comes back | Watch for the amber door light. About 30 seconds into the replay, the [last pair](MOMENTS.md#discovery) pauses for 1.8 seconds before boarding. *Simulated school visit* | (-1600, -2912) · (1006, 908) | [Play](https://xberenguer.github.io/mini-world-blood/#view=1799182278000,-1600,-2912) · `1799182278000 -1600 -2912` |
 
 ## Wednesday, January 6, 2027
 
@@ -236,6 +237,8 @@ For example, `./projector --view-proof 1798467062000 4160 789` follows a simulat
 | 9:45:00 AM | **South Point** · Glass Craft & Bead Expo arrivals | Compare the hotel approach 15 minutes before the 10 AM PDT exhibit opening with the opening itself and 16 minutes later. The model doubles its arrival cue, then halves it again. *Exhibit opening · modeled arrivals* | (6400, 4736) | [Play](https://xberenguer.github.io/mini-world-blood/#view=1806857100000,6400,4736) · `1806857100000 6400 4736` |
 
 ## Timing notes
+
+For two earlier scenes, [compare the wake at Sunset Park and the tray at Silverton](MOMENTS.md) using the same camera before and after each change.
 
 [South Point](SOUTHPOINT.md) · [Venue arrivals](VENUE.md) · [RTC buses](RTC117.md) · [Airport trams](APM.md) · [Concert parking](SPHERE.md) · [Overnight work](WORKZONES.md) · [West valley](WEST.md) · [Airport](AIRPORT.md)
 
