@@ -1,3 +1,13 @@
+# Sun and building shadows
+
+The survey supports an optional fourth file. In a fresh working directory, put the [same OpenStreetMap extract](../MAP.md) at `nevada-latest.osm.pbf` and run `./projector --sun-prepare`. Use the new `south.bin`, `north.bin`, `valley.bin` and `sun.bin` together. The preparation step refuses to replace conflicting maps. Existing three-file installations retain their baked exposures until the companion is installed. A damaged or mismatched companion is ignored.
+
+The [map builder](../src/solarbake.blood) records the tallest caster and four visible ground bits per two-by-two tile. It also records the unshaded daylight value of each ground sample darkened during the old bake. On load the renderer restores only exact matches. The fixed night exposure, walls, roofs and original central illustration keep their own lighting. Heights follow survey tags and the existing estimates for unmapped heights. [South Point](pointshade.md) also casts local shadows across the stepped roofs.
+
+The [horizon pass](../src/solarfield.blood) uses the sun direction at the middle of each ten-second interval. The clock, solar intensity and cloud cover determine contrast. At night no direct shadow remains. Parallel rays start far enough outside the camera to include upstream buildings. Each ray keeps the farthest projected shadow tip. Its index is tied to the survey so panning cannot change the samples along a ray.
+
+Check the three [hotel views](pointshade.md) and compare fixed and moving cameras using `--south-check`, `--north-check`, `--valley-check` and `--ascii-check`. Compare the geometric sun direction against the [US Naval Observatory](https://aa.usno.navy.mil/data/celnav) at 36.1142° N, 115.1728° W on March 20, June 21, September 22 and December 21, 2026, at 8 AM, noon and 4 PM Pacific. The 12 direction differences averaged 0.0045° and stayed under 0.007°. These are checks of the solar model. Local building heights, the grid, low-angle limits and projected distances still introduce visual approximation.
+
 # Aircraft shadow cost
 
 In a first profile at `be104f0`, the 15-stop tour averaged 1.53 ms of renderer CPU across 10,800 stationary frames. KLAS averaged 1.80 and 1.90 ms at its two stops. A closer sample attributed 0.79 of 2.23 ms there to aircraft shadows.

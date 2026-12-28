@@ -1,0 +1,166 @@
+namespace projector
+
+// Cache a little more than the visible ground, in 2 x 2 world tiles.
+// The original illustration never receives the survey shadows.
+const SUN_W:i32=768
+const SUN_H:i32=544
+struct SolarGrid {
+    data:Option<Vec<u8>> = .None
+    strength:i32=0,epoch:i64= -1,x:i32=0,y:i32=0
+    shade:Option<Vec<u8>> = .None
+}
+
+fn solar_valid(raw:[u8])->bool {
+    raw.len()>=SOLAR_BASE+4 && raw.len()<=SOLAR_MAX && (raw.len()-SOLAR_BASE-4)%12==0 &&
+        std.bytes.load_u32_le(raw,0)==0x314e5553 && std.bytes.load_u32_le(raw,4)>0 &&
+        std.bytes.load_u32_le(raw,raw.len()-4)==std.hash.crc32c(raw[..raw.len()-4])
+}
+
+fn load_solar()->Vec<u8> needs {std.sys.Fs,std.sys.Stdio} {
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("sun.bin",SOLAR_MAX)?}
+        catch {std.sys.IoError {..}=>return Vec.filled(0,0u8)}
+    let raw=bytes.view_of()
+    if !solar_valid(raw) || std.bytes.load_u32_le(raw,8)!=solar_hash("south.bin",SOUTH_FILE) ||
+            std.bytes.load_u32_le(raw,12)!=solar_hash("north.bin",NORTH_FILE) ||
+            std.bytes.load_u32_le(raw,16)!=solar_hash("valley.bin",VALLEY_DRIVE_FILE) {
+        std.sys.Stdio.eprintln("Ignoring damaged or outdated sun.bin · keep the original exposures")
+        return Vec.filled(0,0u8)
+    }
+    std.sys.Stdio.eprintln("Solar relief · matching north, south and valley surveys")
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+// Remove the old fixed shade once. Keep changed facade samples, aerial
+// structures and custom material passes intact. Never touch night RGB.
+fn solar_clear(data:[u8],band_id:i32,mut pixels:[u32],mut valley:[u8]) {
+    if data.len()<SOLAR_BASE+4 {return}
+    for i in 0u64..(data.len()-SOLAR_BASE-4)/12 {
+        let pos=SOLAR_BASE+i*12
+        let n=std.bytes.load_u32_le(data,pos)
+        if n>=5760*4864 {continue}
+        let x=n.to_i32()%VALLEY_W+NORTH_LEFT
+        let y=n.to_i32()/VALLEY_W+NORTH_TOP
+        let kind=if x>=MAP_RIGHT || y>=MAP_H {2i32} else if x<MAP_LEFT || y<0 {1} else {0}
+        if kind!=band_id {continue}
+        let old=std.bytes.load_u32_le(data,pos+4)
+        let direct=std.bytes.load_u32_le(data,pos+8)&0xffffff
+        if kind==2 {
+            let offset=32+3*site_offset(x,y,1)
+            if offset+3<valley.len() && (std.bytes.load_u32_le(valley,offset)&0xffffff)==old {
+                valley[offset]=direct.to_u8()
+                valley[offset+1]=(direct>>8).to_u8()
+                valley[offset+2]=(direct>>16).to_u8()
+            }
+        } else {
+            let k=if kind==0 {((x-MAP_LEFT)+MAP_W*y).to_u64()}
+                else if y<0 {((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()}
+                else {NORTH_BAND+(y*WEST_COLS+x-NORTH_LEFT).to_u64()}
+            if k<pixels.len() && pixels[k]==old {pixels[k]=direct}
+        }
+    }
+}
+
+// One parallel horizon per integer ray. The shear is anchored at the
+// map origin, so an identical tile sees identical upstream samples after
+// a pan. The projected drop is measured in 1/256 of a tile. A partial
+// last tile gives a soft penumbra. Include the full possible upstream
+// reach, even for the last sample of a diagonal camera.
+fn solar_sweep(mut shade:[u8],raw:[u8],ox:i32,oy:i32,sun:MapPin) {
+    let across=std.f64.abs(sun.x)>std.f64.abs(sun.y)
+    let a=if across {sun.x} else {sun.y}
+    let b=if across {sun.y} else {sun.x}
+    if std.f64.abs(a)<0.000001 {return}
+    let slope=b/a
+    let reach=std.f64.round(std.f64.abs(a)*256.0/1.1).to_i32()
+    let guard=(reach*255+383)/256
+    let along=if across {ox} else {oy}
+    let low=if across {oy} else {ox}
+    let side=if across {SUN_H} else {SUN_W}
+    let size=if across {SUN_W} else {SUN_H}
+    let bound=if across {SOLAR_H} else {SOLAR_W}
+    let sign=if a>0.0 {1i32} else {-1}
+    let first=if sign==1 {along} else {along+size-1}
+    let limit=if across {SOLAR_W} else {SOLAR_H}
+    let stride=if across {SOLAR_W} else {1i32}
+    let width=if across {SUN_W} else {1i32}
+    let horizon=[0i32;8640]
+    for step in -guard..size {
+        let line=first+sign*step
+        if line<0 || line>=limit {continue}
+        let shear=std.f64.round(slope*line.to_f64()).to_i32()
+        let offset=SOLAR_W-shear
+        let base=if across {line} else {line*SOLAR_W}
+        let distance=256*(step+guard+1)
+        // Cover the full swept rectangle upstream. A parallel ray that
+        // leaves these bounds cannot re-enter on its way to the crop.
+        let lo=if b>0.0 {std.num.max(0,low-guard)} else {low}
+        let hi=if b<0.0 {std.num.min(bound,low+side+guard)} else {low+side}
+        let dest=if across {line-ox} else {(line-oy)*SUN_W}
+        for j in lo..hi {
+            let ray=(offset+j).to_u64()
+            let h=raw[32+2*(base+j*stride).to_u64()].to_i32()
+            let last=horizon[ray]
+            horizon[ray]=std.num.max(last,distance+h*reach)
+            if step>=0 && j>=low && j<low+side && last>distance-128 {
+                shade[(dest+(j-low)*width).to_u64()]=std.num.min(255,last-distance+128).to_u8()
+            }
+        }
+    }
+}
+
+fn solar_update(mut grid:SolarGrid,p:Pan,t:VegasTime,sky:Conditions,now:i64)->bool {
+    let .Some(data)=grid.data else {return false}
+    let cloud=if sky.interpolated {std.num.clamp(sky.cover,0,2048)} else {std.num.clamp(sky.clouds,0,8)*256}
+    let direct=roof_curve(t.sun_up.to_f64()/260000.0)*(1.0-0.82*cloud.to_f64()/2048.0)
+    let strength=std.f64.round(100.0*direct).to_i32()
+    let changed=strength!=grid.strength
+    grid.strength=strength
+    if strength==0 {return changed}
+    let epoch=now/10000
+    let x=(p.x-PAN_WEST)/4
+    let y=(p.y-PAN_NORTH)/4
+    if grid.epoch==epoch && x>=grid.x && y>=grid.y &&
+            x+641<=grid.x+SUN_W && y+417<=grid.y+SUN_H {return changed}
+    grid.x=std.num.clamp(x-64,0,SOLAR_W-SUN_W)
+    grid.y=std.num.clamp(y-64,0,SOLAR_H-SUN_H)
+    let shade=Vec.filled((SUN_W*SUN_H).to_u64(),0u8)
+    solar_sweep(mut shade,data,grid.x,grid.y,solar_shift(vegas_date(epoch*10000+5000),1.0))
+    grid.shade=.Some(shade)
+    let fresh=grid.epoch!=epoch
+    grid.epoch=epoch
+    fresh || changed
+}
+
+@inline
+fn solar_tone(c:u32,weight:i32)->u32 {
+    let dim=ink_tone(c,(256-weight).to_u32())
+    twilight(0x403e64,dim,(weight/3).to_u32())
+}
+
+fn solar_row(mut dst:[u32],x:i32,y:i32,grid:SolarGrid) {
+    if grid.strength==0 || dst.len()==0 {return}
+    let .Some(data)=grid.data else {return}
+    let .Some(shade)=grid.shade else {return}
+    let row=y-NORTH_TOP
+    let start=x-NORTH_LEFT
+    let top=row/2-grid.y
+    if top<0 || top>=SUN_H {return}
+    let base=top*SUN_W-grid.x
+    let tile=(row/2)*SOLAR_W
+    for i in 0u64..dst.len() {
+        let col=start+i.to_i32()
+        let u=col/2
+        if u<grid.x || u>=grid.x+SUN_W {continue}
+        let w=shade[(base+u).to_u64()].to_i32()
+        if w==0 {continue}
+        let bit=(col%2+2*(row%2)).to_u8()
+        if (data[33+2*(tile+u).to_u64()]&(1u8<<bit))==0 {continue}
+        // The illustration has its own lighting. Ease into the public
+        // survey over the first twelve world samples outside its edge.
+        let px=x+i.to_i32()
+        let gap=std.num.max(std.num.max(MAP_LEFT-px,px-1379),std.num.max(-y,y-831))
+        let power=(w*grid.strength+127)/255
+        if gap<12 {power=power*std.num.max(0,gap)/12}
+        if power>0 {dst[i]=solar_tone(dst[i],power)}
+    }
+}

@@ -1,0 +1,119 @@
+namespace projector
+
+// Four native ground samples per 2 x 2 tile. First byte is the tallest
+// caster in half-samples. Four low bits in the next byte identify ground
+// visible through all four supersamples. The separate, sparse restore
+// table replaces only exact matches to the former fixed ground shadow.
+const SOLAR_W:i32=VALLEY_W/2
+const SOLAR_H:i32=VALLEY_H/2
+const SOLAR_BASE:u64=32+2880*2432*2
+const SOLAR_MAX:u64=SOLAR_BASE+12*4500000+4
+
+priv fn clear_sample(f:MapField,x:i32,y:i32)->u32 {
+    let i=(y*2*f.cols+x*2).to_u64()
+    let k=i+f.cols.to_u64()
+    day_grade(avg(avg(f.ground[i],f.ground[k]),avg(f.ground[i+1],f.ground[k+1])))
+}
+
+// Reproduce map_column's front-to-back test before averaging. The apron,
+// road furniture, facades and special roof treatments keep their own ink.
+fn solar_band(mut f:MapField,mut pack:Vec<u8>,left:i32,top:i32,dx:i32,dy:i32,w:i32,h:i32) {
+    if pack.len()<SOLAR_BASE {map_shadows(mut f);return}
+    let clear=Vec.filled((w*h).to_u64(),0u32)
+    let limit=Vec.filled(f.cols.to_u64(),f.rows)
+    for row in 0i32..f.rows {
+        let y=f.rows-1-row
+        let local=y/2-dy
+        let start=(y*f.cols).to_u64()
+        for i in 0i32..w {
+            let x=2*(dx+i)
+            let a=start+x.to_u64()
+            let z=(f.height[a]>>24).to_i32()
+            let zz=(f.height[a+1]>>24).to_i32()
+            let u=x.to_u64()
+            let open=z==0 && zz==0 && y<limit[u] && y<limit[u+1]
+            limit[u]=std.num.min(y-z,limit[u])
+            limit[u+1]=std.num.min(y-zz,limit[u+1])
+            if local<0 || local>=h {continue}
+            let sx=i+left-NORTH_LEFT
+            let sy=local+top-NORTH_TOP
+            let at=32u64+2*((sy/2)*SOLAR_W+sx/2).to_u64()
+            pack[at]=std.num.max(pack[at],std.num.max(z,zz).to_u8())
+            let k=(local*w+i).to_u64()
+            if !open {clear[k]=0x1000000}
+            if y%2==0 && clear[k]==0 {
+                clear[k]=clear_sample(f,dx+i,dy+local)
+                let bit=(sx%2+2*(sy%2)).to_u8()
+                pack[at+1]=pack[at+1]|(1u8<<bit)
+            }
+        }
+    }
+    map_shadows(mut f)
+    for j in 0i32..h {
+        for i in 0i32..w {
+            let unlit=clear[(j*w+i).to_u64()]
+            if unlit>=0x1000000 {continue}
+            let baked=clear_sample(f,dx+i,dy+j)
+            if baked==unlit {continue}
+            pack.push_u32_le(((top+j-NORTH_TOP)*VALLEY_W+left+i-NORTH_LEFT).to_u32())
+            pack.push_u32_le(baked)
+            pack.push_u32_le(unlit)
+        }
+    }
+}
+
+// The measured South Point hotel supersedes its less detailed OSM height.
+// Respect the same axes as the local roof and courtyard pass.
+priv fn solar_point(mut pack:[u8]) {
+    for j in 0i32..POINT_H/4 {
+        for i in 0i32..POINT_W/4 {
+            let x=POINT_X-2+i*4
+            let y=POINT_Y+j*4
+            let height=0i32
+            let known=false
+            for a in 0i32..4 {
+                for b in 0i32..4 {
+                    let q=point_base(x+a,y+b)
+                    let p=point_floor(q.x,q.y,0)
+                    if p.part==.Open {continue}
+                    known=true
+                    height=std.num.max(height,p.rise)
+                }
+            }
+            if known {
+                let tile=((y-2*NORTH_TOP)/4*SOLAR_W+(x-2*NORTH_LEFT)/4).to_u64()
+                pack[32+2*tile]=height.to_u8()
+            }
+        }
+    }
+}
+
+fn prepare_solar()->i32 needs {std.sys.Fs,std.sys.Stdio} {
+    let pack=Vec.filled(SOLAR_BASE,0u8)
+    std.bytes.store_u32_le_slice(mut pack,0,0x314e5553)
+    if solar_south(mut pack)!=0 || solar_north(mut pack)!=0 || solar_valley(mut pack)!=0 {return 3}
+    if pack.len()>SOLAR_MAX-4 {return 3}
+    solar_point(mut pack)
+    std.bytes.store_u32_le_slice(mut pack,8,solar_hash("south.bin",SOUTH_FILE))
+    std.bytes.store_u32_le_slice(mut pack,12,solar_hash("north.bin",NORTH_FILE))
+    std.bytes.store_u32_le_slice(mut pack,16,solar_hash("valley.bin",VALLEY_DRIVE_FILE))
+    let crc=std.hash.crc32c(pack)
+    pack.push_u32_le(crc)
+    if !write_map_cache("sun.bin",SOLAR_MAX,pack) {
+        std.sys.Stdio.eprintln("Keep the existing sun.bin. Prepare the new map in a separate directory.")
+        return 3
+    }
+    let n=(pack.len()-SOLAR_BASE-4)/12
+    std.sys.Stdio.eprintln("Prepared sun.bin · 2880 × 2432 horizon tiles · ${n} ground corrections")
+    0
+}
+
+// Bind this optional companion to the three generated maps. The maps
+// carry their own checksums. Reading them here also detects a stale set.
+fn solar_hash(file:str,limit:u64)->u32 needs {std.sys.Fs} {
+    let b=try {std.sys.Fs.read_regular_bounded_nofollow(file,limit)?}
+        catch {std.sys.IoError {..}=>return 0}
+    let bytes=b.view_of()
+    if bytes.len()<36 {return 0}
+    std.bytes.load_u32_le(bytes,if file=="south.bin" {24u64} else {bytes.len()-4})
+}

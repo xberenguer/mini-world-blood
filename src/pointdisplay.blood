@@ -1,0 +1,165 @@
+namespace projector
+
+// I-15 pylon, west of the arena. The project camera sees the south
+// face, the west return and the cap. Distances on the face are metres
+// from its centre line and above grade. See docs/pointdisplay.md.
+@derive(Copy)
+struct PointDisplayRay {
+    across:f64,base:f64,depth:f64,travel:f64,side:bool
+}
+
+// For a given world column intersect the two ends of the sightline
+// with the plan rectangle. A projected vertical stays in one column.
+priv fn point_display_ray(x:i32)->PointDisplayRay {
+    let sw=point_pin(-318.7,17.4,0.0)
+    let se=point_pin(-290.7,17.4,0.0)
+    let nw=point_pin(-318.7,22.6,0.0)
+    let a=(x.to_f64()-sw.x)/(se.x-sw.x)
+    let step=(sw.x-nw.x)/(se.x-sw.x)
+    let front=std.f64.max(0.0,-a/step)
+    let back=std.f64.min(1.0,(1.0-a)/step)
+    let fall=sw.y-nw.y+(sw.y-se.y)*step
+    PointDisplayRay{across:28.0*(a+front*step)-14.0,
+        base:sw.y+(se.y-sw.y)*a-front*fall,depth:(back-front)*fall,
+        travel:28.0*step*(back-front),side:a<0.0}
+}
+
+priv fn point_display_arch(u:f64,h:f64)->bool {
+    std.f64.abs(u)<5.7 && h<14.0-0.12*u*u
+}
+
+// Keep the reveal behind the west pier. Through the opening the ray
+// ends either at grade or at the north face, whichever comes first.
+priv fn point_display_solid(ray:PointDisplayRay,y:i32)->bool {
+    let rise=ray.base-y.to_f64()
+    if ray.depth<=0.0 || rise<0.0 || rise>49.3776*0.55+ray.depth {return false}
+    if !point_display_arch(ray.across,rise/0.55) {return true}
+    let f=std.f64.min(1.0,rise/ray.depth)
+    !point_display_arch(ray.across+f*ray.travel,(rise-f*ray.depth)/0.55)
+}
+
+// Open-ground coverage for the site registration checks, including
+// the hole through the base. Arguments are world half-samples.
+fn point_display_hit(x:i32,y:i32)->bool {
+    if x<7408 || x>7425 || y<5661 || y>5700 {return false}
+    point_display_solid(point_display_ray(x),y)
+}
+
+// One nearly square panel from the April 2025 I-15 view. Retain the
+// observed warm food photograph and its dark-edged light wordmark band.
+// A single observation cannot supply animation timing or other ads.
+priv fn point_video(u:f64,h:f64)->bool {
+    std.f64.abs(u)<10.9 && h>=20.7 && h<39.8
+}
+
+priv fn point_display_ink(ray:PointDisplayRay,y:i32,day:u32)->u32 {
+    let h=(ray.base-y.to_f64())/0.55
+    let u=ray.across
+    let edge=std.f64.abs(u)
+    if h>49.3776 {return twilight(0xecd6ae,0x916446,day)}
+    let ledge=h>47.8 || std.f64.abs(h-40.7)<0.89 ||
+        std.f64.abs(h-19.6)<0.89 || std.f64.abs(h-2.5)<0.95
+    if ray.side {
+        if ledge {return twilight(0xd8b48e,0xbf8956,day)}
+        return twilight(0xb28c6b,0x71472d,day)
+    }
+    if ledge {return twilight(0xffecd3,0xffdfa1,day)}
+    if point_display_arch(u,h) {return twilight(0x976c45,0x493135,day)}
+    if h<19.6 {
+        if edge>7.5 && edge<12.4 && h>5.0 && h<17.0 {
+            if std.f64.abs(edge-10.0)<1.1 && std.f64.abs(h-13.0)<1.1 {return 0xffebad}
+            return twilight(0x9e604a,0x693629,day)
+        }
+        return twilight(0xf4dbc0,0xe4a760,day)
+    }
+    if h>40.7 && edge<11.8 {return twilight(0xc34338,0xff2c19,day)}
+    if point_video(u,h) {
+        if edge<8.5 && std.f64.abs(h-30.5)<2.1 {
+            if u< -5.5 {return twilight(0x493942,0x613b38,day)}
+            return twilight(0xd9bab2,0xfff7ea,day)
+        }
+        if h>35.5 {return twilight(0xb2725b,0xfd9b68,day)}
+        if u>4.0 && h<27.0 {return twilight(0x98462c,0xe85027,day)}
+        return twilight(0xd86540,0xff6132,day)
+    }
+    twilight(0xffedd0,0xffdd96,day)
+}
+
+fn point_display(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:PointSite,
+        p:Pan,clock:DistrictClock,t:VegasTime,level:i32) {
+    if !p.valley || p.x<=7408-2560 || p.x>7425 || p.y<=5661-1664 || p.y>5700 {return}
+    if pix.len()!=2560*1664 || keys.len()<512*238 || site.mask.len()!=(POINT_W*POINT_H).to_u64() {return}
+    let day=std.num.clamp(level/256,0,256).to_u32()
+    let _=clock
+    let _=t
+    for x in std.num.max(7408,p.x)..std.num.min(7426,p.x+2560) {
+        let ray=point_display_ray(x)
+        for y in std.num.max(5661,p.y)..std.num.min(5701,p.y+1664) {
+            if !point_display_solid(ray,y) || point_mask(site,x,y)!=.Open {continue}
+            let ink=point_display_ink(ray,y,day)
+            hotel_dot(mut pix,mut keys,mut tiles,x-p.x,y-p.y,ink,256)
+        }
+    }
+}
+
+test "South Point I-15 marquee keeps the cap, west return and open arch in survey space" {
+    let base=point_pin(-304.7,20.0,0.0)
+    assert std.f64.abs(base.x-7416.733)<0.001 && std.f64.abs(base.y-5693.913)<0.001
+    assert point_display_hit(7409,5682) && point_display_ray(7409).side
+    assert !point_display_hit(7418,5691) && point_display_hit(7421,5689)
+    assert point_display_hit(7422,5661) && !point_display_hit(7422,5660)
+    let total=0i32
+    let aperture=0i32
+    for x in 7406i32..7428 {
+        let ray=point_display_ray(x)
+        for y in 5659i32..5703 {
+            assert point_display_hit(x,y)==point_display_solid(ray,y)
+            if !point_display_hit(x,y) {continue}
+            total+=1
+            if !ray.side && point_video(ray.across,(ray.base-y.to_f64())/0.55) {
+                aperture+=1
+            }
+        }
+    }
+    assert total==523 && aperture>115 && aperture<148
+}
+
+test "South Point I-15 marquee holds registration and printable damage across camera half-steps" {
+    let .Some(site)=point_model(0x176f9b437a4162c8u64) else {assert false;return}
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let reference=[0u32;720]
+    for i in 0i32..6 {
+        let p=if i==5 {valley_pan(4858,4013)} else {valley_pan(6428+i%2,4736-i/2%2)}
+        let now=1798486920000i64+(if i==4 {30000i64} else {0})
+        let t=vegas_date(now)
+        let tiles=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        point_display(mut pix,mut keys,mut tiles,site,p,DistrictClock{now:now,phase:now},t,t.sunlight)
+        let hits=0i32
+        let changes=0i32
+        for j in 0u64..720 {
+            let x=7408+j.to_i32()%18-p.x
+            let y=5661+j.to_i32()/18-p.y
+            if x<0 || x>=2560 || y<0 || y>=1664 {continue}
+            let at=(y*2560+x).to_u64()
+            let c=pix[at]
+            if i==0 {reference[j]=c}
+            if c!=reference[j] {changes+=1}
+            assert (c!=0)==point_display_hit(x+p.x,y+p.y)
+            if c==0 {continue}
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(row*512+col).to_u64()]==0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            hits+=1
+            if i!=5 {pix[at]=0}
+        }
+        assert changes==0
+        if i==5 {assert hits>0 && hits<523} else {assert hits==523}
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+}
