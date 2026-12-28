@@ -1,0 +1,130 @@
+namespace projector
+
+// Westchester Drive reaches service way 1349988689. The foreground
+// building hides its turn onto 573713748, so only the end of that
+// approach is visible near 573713749. © OpenStreetMap contributors.
+// The illustrated bays are samples. The last turn and aisle between
+// their two rows are modeled locally, without adding through traffic.
+@derive(Copy,Eq)
+enum SphereLeg {Away,Entry,Stop,Parked,Reverse,Shift,Exit}
+
+@derive(Copy)
+struct SphereRide {
+    leg:SphereLeg=SphereLeg.Away,car:i32=0
+    p:RoadPoint=RoadPoint{x:0.0,y:0.0,dx:1.0,dy:0.0}
+    alpha:i32=0,lights:i32=0,brake:i32=0,indicator:i32=0
+}
+
+// Distance along the visible spur in source samples. The stop is on
+// the surveyed line from (902.41,220.16) to (906.86,216.94). Bend
+// around the first pair of stalls, then follow their common center.
+priv fn sphere_drive(s:f64)->RoadPoint {
+    if s>=11.0 {
+        return RoadPoint{x:908.6+(s-11.0)*0.832050294,y:212.4+(s-11.0)*0.554700196,
+            dx:0.832050294,dy:0.554700196}
+    }
+    turn_point([
+        0.0f64,902.41,220.16,0.81016,-0.58621,
+        3.57,905.30,218.07,0.81016,-0.58621,
+        6.50,905.90,215.20,0.0,-1.0,
+        11.0,908.60,212.40,0.832050294,0.554700196
+    ],s)
+}
+
+// Follow the curve in reverse on departure. The front of the car
+// keeps its parking heading at full depth, facing out along the aisle
+// by the time the gearbox changes back to drive.
+priv fn sphere_turn(b:SphereBay,s:f64,f:f64,reverse:bool)->RoadPoint {
+    let p=sphere_drive(s)
+    let side=if reverse { -1.0} else {1.0}
+    turn_point([
+        0.0f64,p.x,p.y,side*p.dx,side*p.dy,
+        4.45,b.x.to_f64(),b.y.to_f64(),b.vx.to_f64()/5.0,b.vy.to_f64()/5.0
+    ],f*4.45)
+}
+
+// Ramp from the given speed to cruise and back to a stop over an
+// exact distance. The exit runs the same calculation in reverse time.
+priv fn sphere_roll(age:i32,span:i32,distance:f64,start:f64)->f64 {
+    let t=std.num.clamp(age,0,span).to_f64()*0.001
+    let n=span.to_f64()*0.001
+    let d=2.2
+    let v=(distance-0.5*d*start)/(n-d)
+    if t<d {start*t+(v-start)*t*t/(2.0*d)}
+    else if t>n-d {distance-0.5*v*(n-t)*(n-t)/d}
+    else {v*t+0.5*(start-v)*d}
+}
+
+// The parking gate bounds the entire maneuver. Every person remains
+// in the vehicle until it stops. The return walk ends at least 31 s
+// before the same vehicle leaves. Both directions use absolute event
+// age, so a reversed clock needs no simulated prior frame.
+fn sphere_ride(b:SphereBay,i:i32,age:i32)->SphereRide {
+    let enter=age-b.enter
+    let left=b.leave-age
+    if i<10 || i>=18 || b.family.car==0 || enter<=0 || left<=0 {return SphereRide{}}
+    let slot=(i-10)%4
+    let aisle=11.0+3.605551275*slot.to_f64()
+    let forward=14300+3000*slot
+    let drive=16400+1930*slot
+    let car=SphereRide{car:b.family.car,alpha:256,lights:256}
+    if enter<4600 {
+        let q=std.num.max(0,3800-enter).to_f64()/3800.0
+        car.leg=if enter<3800 {SphereLeg.Entry} else {.Stop}
+        car.p=sphere_drive(3.57*(1.0-q*q))
+        car.brake=lamp_fade(enter-1400,1500)
+    } else if enter<4600+forward {
+        let s=3.57+sphere_roll(enter-4600,forward,aisle+4.45-3.57,0.0)
+        car.leg=.Entry
+        car.p=if s<aisle {sphere_drive(s)} else {sphere_turn(b,aisle,(s-aisle)/4.45,false)}
+        let until=4600+forward-enter
+        car.brake=std.num.max(lamp_fade(5400-enter,800),lamp_fade(2700-until,1400))
+        // Keep the road blink cadence. Give the shorter stall turn
+        // three quarters of the road signal window, ending at rest.
+        let pulse=indicator_level(enter.to_i64(),car.car,3580-until*4/3)
+        car.indicator=if i<14 { -pulse} else {pulse}
+    } else if left>drive+7300 {
+        car.leg=.Parked
+        car.p=RoadPoint{x:b.x.to_f64(),y:b.y.to_f64(),dx:b.vx.to_f64()/5.0,dy:b.vy.to_f64()/5.0}
+        car.lights=std.num.max(lamp_fade(5600+forward-enter,1000),lamp_fade(drive+8300-left,1000))
+        car.brake=car.lights
+    } else {
+        // Back out on the opposite side of the turn. Brake to zero
+        // before a brief gear change, then ease away toward the exit.
+        let end=aisle+5.76888204
+        if left>drive+800 {
+            let q=(left-drive-800).to_f64()/6500.0
+            car.leg=.Reverse
+            car.p=sphere_turn(b,end,q*q*(3.0-2.0*q),true)
+            car.brake=std.num.max(lamp_fade(left-drive-6500,800),lamp_fade(drive+2400-left,1300))
+        } else {
+            car.leg=if left>drive {SphereLeg.Shift} else {.Exit}
+            // Ease out of the gear change on the straight. Cross
+            // the tighter bend at one source sample per second.
+            let s=if left<11000 {left.to_f64()*0.001}
+                else {11.0+sphere_roll(left-11000,drive-11000,end-11.0,1.0)}
+            car.p=sphere_drive(s)
+            car.p.dx= -car.p.dx
+            car.p.dy= -car.p.dy
+            car.brake=lamp_fade(left-drive+850,850)
+        }
+    }
+    car.alpha=lamp_fade(((car.p.x-904.4)*1000.0).to_i32(),900)
+    car
+}
+
+fn sphere_space(mut out:[u32],b:SphereBay,i:i32,age:i32,day:i32) {
+    if i<10 || b.family.car==0 {
+        sphere_parked(mut out,b,age,day)
+        return
+    }
+    let car=sphere_ride(b,i,age)
+    if car.alpha==0 {return}
+    let p=car.p
+    sphere_body(mut out,b,day,p,car.alpha,car.lights,car.brake,car.leg==.Reverse)
+    if car.indicator!=0 {
+        let side=if car.indicator<0 { -0.68} else {0.68}
+        let amber=std.i32.abs(car.indicator)*car.alpha*(156+day/6)/65536
+        jet_ink(mut out,p.x-p.dx-p.dy*side,p.y-p.dy+p.dx*side,0xffad33,amber)
+    }
+}
