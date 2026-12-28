@@ -1,0 +1,116 @@
+namespace projector
+
+test "Meadows riders match paired RTC stops, keep their identity and leave every car home" {
+    let counts=[0i32;4]
+    let roster=0u64
+    let check=0i64
+    let pan=west_pan( -3760, -1592)
+    for d in 0i64..364 {
+        let noon=(1787494260000/86400000+d)*86400000+19*3600000
+        let t=vegas_date(noon)
+        let early=noon-630*60000
+        let start=noon-19*3600000-t.offset.to_i64()*60000
+        let prior=0i64
+        for slot in 0i32..2 {
+            let v=meadows_visit(noon,t,slot)
+            assert v==meadows_visit(early,vegas_date(early),slot)
+            if v.trip.person==0 {continue}
+            counts[terminal_service(t).to_u64()]+=1
+            let trip=v.trip
+            let r=trip.request
+            let h=household_owner(trip.person)
+            let id=(h.id-HOUSEHOLD_BASE)/16-190000
+            assert id>=slot*32 && id<(slot+1)*32
+            roster=roster|(1u64<<id.to_u64())
+            assert h.home==trip.home && household_person(h,0)==trip.person && h.drivers>=1
+            assert trip.mode==.Other && trip.car==0 && !r.drive && r.place==HOUSEHOLD_MEADOWS
+            assert v.outbound>r.leave && v.inbound<r.back && v.alight>prior+600000
+            assert v.alight>v.outbound && v.board<v.inbound && v.alight<r.arrive && r.exit<v.board
+            assert r.arrive>start+11*3600000 && r.exit<start+18*3600000
+            assert r.exit-r.arrive>35*60000 && r.exit-r.arrive<100*60000
+            assert household_phase(trip,v.alight)==.Outbound && household_phase(trip,r.arrive)==.AtDestination
+            assert household_phase(trip,v.board)==.Returning && household_phase(trip,r.back)==.Home
+            let away=household_at(h,[trip],v.board)
+            assert away.people&1==0 && away.cars==(1i32<<h.cars)-1
+            assert household_at(h,[trip],r.back).people&1==1
+            let jacket=0u32
+            for b in [false,true] {
+                let hand=if b {v.board+1300} else {v.alight-1300}
+                let coach=west_bus_coach(pan,hand)
+                let person=meadows_person(v,pan,hand)
+                assert coach.visible && coach.doors && coach.brake && person.power>0
+                let dx=person.x-coach.dots[13].x
+                let dy=person.y-coach.dots[13].y
+                assert dx*dx+dy*dy<512*512
+                if b {assert person.shade==jacket} else {jacket=person.shade}
+            }
+            prior=v.board
+            check+=(d+1)*((v.outbound-start)+2*(v.alight-start)+3*(v.board-start)+5*(v.inbound-start))/1000
+        }
+    }
+    assert counts[1]==417 && counts[2]==114 && counts[3]==108
+    assert roster==0xffffffffffffffff && check==66847957030
+    for phase in [1787407860000i64,1818943860000] {
+        assert meadows_visit(phase,vegas_date(phase),0).trip.person==0
+    }
+}
+
+test "Meadows riders wait at the curb and refuge and disappear at the uncertain drive" {
+    let at=1798487034000i64
+    let p=west_pan( -3760, -1592)
+    let v=meadows_visit(at,vegas_date(at),0)
+    let r=v.trip.request
+    assert v.alight==at && r.arrive==1798487271826 && r.exit==1798489456682 && v.board==1798489686000
+    let curb=at-1500+19*v.pace
+    let island=at-1500+31*v.pace+v.curb
+    assert meadows_station(v,curb+v.curb/2)== -36.0
+    assert meadows_station(v,island+v.island/2)== -24.0
+    assert meadows_station(v,v.board-10000)==0.0
+    for time in [v.alight-1501,r.arrive-211*v.pace,r.arrive,r.exit,r.exit+211*v.pace,v.board+1500] {
+        assert meadows_person(v,p,time).power==0
+    }
+    for b in [false,true] {
+        let from=if b {r.exit} else {v.alight-1500}
+        let end=if b {v.board+1500} else {r.arrive}
+        let old=meadows_station(v,from)
+        for j in 1i64..(end-from)/100 {
+            let s=meadows_station(v,from+j*100)
+            let distance=if b {old-s} else {s-old}
+            assert distance>=0.0 && distance<0.142
+            old=s
+        }
+    }
+    let cover=Vec.filled(WEST_SUN_BYTES,15u8)
+    let time=at+105000
+    let rider=meadows_rider(cover,p,time)
+    let shifted=meadows_rider(cover,west_pan(p.x+1,p.y+1),time)
+    assert rider.power==256 && shifted.x==rider.x-256 && shifted.y==rider.y-256
+    assert meadows_rider(cover,p,r.arrive).power==0 && meadows_rider(cover,p,time)==rider
+    let x=rider.x/256+p.x-2*WEST_LEFT
+    let y=rider.y/256+p.y-2*NORTH_TOP
+    cover[2*(y/4*WEST_SUN_W+x/4).to_u64()+1]=0
+    assert meadows_rider(cover,p,time).power==0 && !meadows_reaches(no_extension(),p)
+}
+
+test "Meadows riders keep moving when a roof hides just the head" {
+    let p=west_pan( -3760, -1592)
+    let cover=Vec.filled(WEST_SUN_BYTES,15u8)
+    let x=1256i32
+    let y=782i32
+    let u=(x+p.x-2*WEST_LEFT)/2
+    let v=(y-2+p.y-2*NORTH_TOP)/2
+    let bit=1u8<<((u&1)+2*(v&1)).to_u8()
+    let k=2*(v/2*WEST_SUN_W+u/2).to_u64()+1
+    cover[k]=15-bit
+    assert !west_ground_open(cover,x+p.x,y-2+p.y) && west_ground_open(cover,x+p.x,y+p.y)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let a=TerminalRider{x:x*256,y:y*256,shade:0xffcc72,power:256}
+    let base=(y*2560+x).to_u64()
+    meadows_platform(mut pix,mut keys,mut tiles,cover,p,a,a,256,128)
+    assert tiles!=0 && pix[base]!=0 && pix[base-5120]==0
+    cover[k]=15
+    meadows_platform(mut pix,mut keys,mut tiles,cover,p,a,a,256,128)
+    assert pix[base-5120]!=0
+}
