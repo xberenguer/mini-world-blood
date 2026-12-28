@@ -11,7 +11,7 @@ let level = 0, requested = 1, incoming = 0, loading = false;
 let artwork, artworkChanged = false, imageSource = 'survey';
 const maps = new Map(), events = [];
 let streamWest = false, transferring = false;
-let nextDraw = Infinity;
+let nextDraw = Infinity, replay;
 
 // The worker invokes the suspended Blood loop synchronously. Keep only
 // this chunk until it has been copied. A missing chunk discards a short
@@ -137,6 +137,7 @@ async function extend() {
     if (index === 4 && streamWest) transferWest(null);
     if (failed) return;
     requested = level;
+    replay = undefined;
     postMessage({ type: 'unavailable', index });
   } finally {
     loading = false;
@@ -191,16 +192,24 @@ const env = {
       words[267] = weatherDelivery;
       weatherDelivery = 0;
     }
+    // Like the wall clock, a linked instant travels as two exact i32s.
+    // Resubmit only while Blood is waiting for a checked map extension.
+    if (length >= 272 && replay) {
+      const [at, x, y] = replay;
+      words.set([Math.floor(at / 86400000), at % 86400000, x, y], 268);
+    }
     incoming = 0;
     artworkChanged = false;
     for (let i = 0; i < words[3]; i++) words.set(events.shift(), 8 + 4 * i);
     return 1;
   },
-  vegas_web_present(pointer, length, now, x, y, shift, place, layer, art, leds, trips, walls = 0, request, observed) {
+  vegas_web_present(pointer, length, now, x, y, shift, place, layer, art, leds, trips, walls = 0, request, observed, viewState = 0) {
     if (length !== 2560 * 1664) throw new Error('Unexpected frame size.');
     // A WebAssembly allocation can replace its memory buffer between frames.
     const view = new Uint8ClampedArray(wasm.memory.buffer, pointer, length * 4);
     const frame = { type: 'frame', now: Number(now), shift: Number(shift), x, y, place, layer, art, leds, trips, walls, imageSource };
+    if (viewState <= 1) replay = undefined;
+    frame.view = viewState;
     if (request < 0) cancelWeather();
     if (request > 0) readWeather(request);
     if (observed !== undefined) frame.observed = Number(observed);
@@ -241,6 +250,7 @@ function draw() {
     if (candidate > level) {
       maps.delete(layers[candidate][2]);
       requested = level;
+      replay = undefined;
       postMessage({ type: 'unavailable', index: candidate });
     }
     extend();
@@ -335,6 +345,7 @@ self.onmessage = ({ data }) => {
   if (failed) return;
   switch (data.type) {
     case 'start':
+      replay = data.view;
       hidden = data.hidden;
       start(data.canvas, data.edition, data.illustrated).catch(stop);
       break;
@@ -350,7 +361,11 @@ self.onmessage = ({ data }) => {
       weatherDelivery = 0;
       weatherOptIn = data.enabled === true ? ++weatherGeneration : 0;
       break;
+    case 'view':
+      replay = data.view;
+      break;
     case 'input':
+      replay = undefined;
       // A drag provides its full displacement, so only its latest sample is needed.
       if (data.event[0] === 2 && events.at(-1)?.[0] === 2) events.pop();
       events.push(data.event);

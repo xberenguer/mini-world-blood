@@ -13,10 +13,12 @@ const destinations = [
   [26, 'North Las Vegas Airport', 4], [27, 'Springs Preserve', 4], [28, 'Lake Sahara', 4]
 ];
 for (const [code, name] of destinations) place.add(new Option(name, code));
-const format = new Intl.DateTimeFormat('en-US', {
+const dateOptions = {
   timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric',
   timeZoneName: 'short'
-});
+};
+const format = new Intl.DateTimeFormat('en-US', dateOptions);
+const previewDate = new Intl.DateTimeFormat('en-US', { ...dateOptions, year: 'numeric' });
 const localTime = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'America/Los_Angeles', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
 });
@@ -27,7 +29,7 @@ const reportTime = new Intl.DateTimeFormat('en-US', {
 const controls = document.querySelectorAll('.controls :is(button, select, input)');
 const enable = on => controls.forEach(el => { el.disabled = !on; });
 enable(false);
-let requested = 1, layer = 0, frames = 0, pointer, deferred, fallback, lastMinute, errorTimer;
+let requested = 1, layer = 0, waiting = 0, frames = 0, pointer, deferred, fallback, lastMinute, errorTimer;
 const edition = document.documentElement.dataset.edition;
 const illustrated = new URL(location.href).searchParams.get('map') !== 'survey';
 const worker = new Worker(new URL('./worker.js', import.meta.url));
@@ -62,7 +64,18 @@ function send(code, a, b = 0, time = performance.now()) {
   tell({ type: 'input', event: [code, a, b, Math.round(time)] });
 }
 
+// Only transport decimal integers that fit the bridge. Blood checks the
+// Las Vegas calendar, the survey limits and the required map coverage.
+function linkedView() {
+  const match = /^#view=(\d{13}),(-?\d{1,4}),(-?\d{1,4})$/.exec(location.hash);
+  return match?.slice(1).map(Number);
+}
+
+let entry = linkedView();
+
 function cancelPending() {
+  if (waiting) tell({ type: 'view' });
+  waiting = 0;
   deferred = null;
   if (layer) loading.hidden = true;
 }
@@ -75,15 +88,19 @@ function explore(count, retry = false) {
   tell({ type: 'layers', count });
 }
 
+function loadDestination(required) {
+  loading.hidden = false;
+  byId('message').textContent = 'Loading more of Las Vegas…';
+  byId('progress').removeAttribute('value');
+  explore(required, true);
+}
+
 function navigate(code, required = 1) {
   cancelPending();
   if (layer >= required) send(5, code);
   else {
     deferred = { code, required };
-    loading.hidden = false;
-    byId('message').textContent = 'Loading more of Las Vegas…';
-    byId('progress').removeAttribute('value');
-    explore(required, true);
+    loadDestination(required);
   }
 }
 
@@ -99,6 +116,12 @@ function present(data) {
     if (!navigator.connection?.saveData) explore(2);
   }
   layer = data.layer;
+  const needed = data.view > 1 ? data.view : 0;
+  if (needed !== waiting) {
+    waiting = needed;
+    if (waiting) loadDestination(waiting);
+    else if (!deferred) loading.hidden = true;
+  }
   if (weather.checked && data.observed && lastReport !== data.observed) {
     lastReport = data.observed;
     weatherTip.textContent = lastReport > 0
@@ -108,20 +131,26 @@ function present(data) {
       : 'No recent KLAS report available. Showing simulated weather.';
   }
   if (deferred && layer >= deferred.required) navigate(deferred.code);
-  if (data.y >= 1200 || data.x >= 3900) explore(3);
-  if (data.place === 104 && data.x <= -1450) explore(4);
+  // A stationary link near the edge (e.g. Fremont) isn't a request to
+  // continue west. Start the normal edge prefetch when the camera moves.
+  const atEntry = data.view === 1 && data.x === entry?.[1] && data.y === entry?.[2];
+  if (!atEntry && !waiting) {
+    if (data.y >= 1200 || data.x >= 3900) explore(3);
+    if (data.place === 104 && data.x <= -1450) explore(4);
+  }
   const minute = Math.floor(data.now / 60000);
-  if (minute !== lastMinute) {
+  const preview = data.shift !== 0 || data.view === 1;
+  const mode = preview ? 'Preview' : 'Live';
+  if (minute !== lastMinute || status.textContent !== mode) {
     clock.dateTime = new Date(data.now).toISOString();
-    clock.textContent = format.format(data.now);
+    clock.textContent = (preview ? previewDate : format).format(data.now);
     if (document.activeElement !== picker || !picker.value) picker.value = localTime.format(data.now);
     lastMinute = minute;
   }
-  const mode = data.shift ? 'Preview' : 'Live';
   if (status.textContent !== mode) {
     status.dataset.state = mode.toLowerCase();
     status.textContent = mode;
-    byId('live').hidden = !data.shift;
+    byId('live').hidden = !preview;
   }
   const source = data.art === 1 ? data.imageSource : 'survey';
   if (city.dataset.art !== String(data.art) || city.dataset.source !== source) {
@@ -164,20 +193,21 @@ function present(data) {
 
 worker.onmessage = ({ data }) => {
   if (data.type === 'frame') present(data);
-  if (data.type === 'progress' && (!layer || deferred)) {
+  if (data.type === 'progress' && (!layer || deferred || waiting)) {
     const names = ['', 'the Strip', 'Downtown', 'the valley', 'the west valley'];
     byId('message').textContent = 'Loading ' + names[data.index] + '…';
     byId('progress').value = data.progress / 100;
   }
-  if (data.type === 'unavailable' && deferred) {
+  if (data.type === 'unavailable' && (deferred || waiting)) {
+    const retry = waiting ? 'Reload to retry this view.' : 'Select a destination to retry.';
     cancelPending();
-    notice('Map extension unavailable. Select a destination to retry.');
+    notice('Map extension unavailable. ' + retry);
   }
   if (data.type === 'error') notice('Couldn’t start the city. Reload to retry. ' + data.message, true);
 };
 worker.onerror = () => notice('The city worker stopped. Reload in a current browser to retry.', true);
 const canvas = city.transferControlToOffscreen?.();
-worker.postMessage({ type: 'start', canvas, edition, illustrated, hidden: document.hidden }, canvas ? [canvas] : []);
+worker.postMessage({ type: 'start', canvas, edition, illustrated, hidden: document.hidden, view: entry }, canvas ? [canvas] : []);
 
 function cancelPointer() {
   if (!pointer) return;
@@ -254,7 +284,22 @@ for (const [id, direction] of [['earlier', -1], ['later', 1]]) {
 window.addEventListener('blur', () => releaseSeek());
 document.addEventListener('visibilitychange', () => { if (document.hidden) releaseSeek(); });
 document.addEventListener('keyup', e => releaseSeek(e.code));
-byId('live').onclick = () => { releaseSeek(); send(4, 0); city.focus({ preventScroll: true }); };
+window.addEventListener('hashchange', () => {
+  const view = linkedView();
+  if (!view) return;
+  cancelPointer();
+  releaseSeek();
+  cancelPending();
+  entry = view;
+  tell({ type: 'view', view });
+});
+byId('live').onclick = () => {
+  releaseSeek();
+  send(4, 0);
+  entry = undefined;
+  if (linkedView()) history.replaceState(history.state, '', location.pathname + location.search);
+  city.focus({ preventScroll: true });
+};
 picker.onchange = () => {
   if (!picker.value) return;
   releaseSeek();
