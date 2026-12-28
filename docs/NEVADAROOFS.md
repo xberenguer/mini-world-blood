@@ -93,6 +93,7 @@ Use the [Linux build dependencies](../README.md#build) plus curl, unzip and GNU 
 
 ```sh
 set -eu
+repo=$(pwd -P)
 work=$(mktemp -d)
 blood build --release -o "$work/projector"
 cd "$work"
@@ -106,6 +107,7 @@ sha256sum -c <<'SUMS'
 5a6a9e51368e427d0e9c6b5485cb40c77af89be167319ffe46f824c15feefe0c  Nevada.geojson.zip
 SUMS
 unzip -n Nevada.geojson.zip Nevada.geojson
+echo '0d99e0dd66a799d615689447e3f5014bff2f349cce0bf51fd105a1e69c39492b  Nevada.geojson' | sha256sum -c -
 
 url=https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer/exportImage
 while read -r id stem width bbox rgb nir
@@ -140,18 +142,56 @@ done <<'TILES'
 TILES
 ./projector --nevada-roofs-prepare
 ./projector --district-prepare
-sha256sum nevada-roofs.bin south.bin north.bin valley.bin sun.bin west.bin
 ```
 
 The [district pass](../src/nevadaroofsbake.blood) adds 4,258 complete lower-band rings with 29,424 points. The seven south/valley crossings and 51 rings wholly on the older two sheets remain excluded. Both lower-band crops include the same 20 seam crossings. Existing OSM way indices, raised surfaces and marked ground take priority. The ordinary height and colour estimates still apply. Keep the five map files together. The viewer has no dependency on the project inputs or the supplemental file.
 
-The reference native Mac run took 24.44 s for the map stage. North and south stayed byte-identical, including when standard commands ran beside a valid supplement. The solar correction count changed from 595,797 to 606,490. All 136 sampled registration pixels agreed before and after the solar corrections on both sets, covering Spanish Trail, Lake Sahara, El Camino, Hacienda and Russell. The following SHA-256 values describe that Mac run. The Linux recipe has not been executed on Linux for this revision.
+## Reference and compatibility checks
 
-```text
+The reference Mac run took 24.44 s for the map stage. North and south stayed byte-identical, including when standard commands ran beside a valid supplement. The solar correction count changed from 595,797 to 606,490. All 136 sampled registration pixels agreed before and after the solar corrections on both sets, covering Spanish Trail, Lake Sahara, El Camino, Hacienda and Russell.
+
+At `bcacb5d`, native ARM64 Linux with Blood 0.0.22 rebuilt all six files byte for byte from the pinned local inputs used on ARM64 macOS. The Linux replay used the extracted GeoJSON and eight retained exports. It did not repeat the network requests. The supplement is 225,904 bytes. The five runtime files in the order below are 42,467,360, 65,667,108, 87,012,388, 21,286,236 and 84,983,844 bytes, totaling 301,416,936 bytes. Check this MWLW v1 set from the preparation directory before staging.
+
+```sh
+sha256sum -c <<'DISTRICT'
 5c5964f30ebbac5e54629cec2a4426628f57ea621262c372738d34bcc7289859  nevada-roofs.bin
 9b732abd8b2ec3b7478ab7d02cde45d8cf5e1b12ca8a2a3c87f9bebc9e9a44a2  south.bin
 b18a7acfe57b28807954fe38f70a2de6f34a3729fff81b392aefd9f1adb01d6d  north.bin
 d8daff2dac9dadd4f1afdcbb5be219bc4b41874eace0c2890f8b3618275f3f47  valley.bin
 d1c777b9809fc24ebb6658866bb61b2df0fc88cab52f58324ca83c361e3f1d23  sun.bin
 207b7aa31768baacd7558df8ada11dd483054f938b5ffb0e5536566f059d483a  west.bin
+DISTRICT
 ```
+
+With the same registered local plates and no recorded feeds, nine cold `--view-proof` runs produced identical 2560 × 1664 PPMs across those hosts. At UTC millisecond `1798401600000`, replay camera pairs `-1052 3038`, `-2014 3222`, `-3014 3840`, `-3013 3841`, `-1735 3095` and `-1734 3095`. Then replay El Camino at `1798420200000`, Spanish Trail at `1798437600000` and the original daytime Spanish Trail view. The final hash matched the first Spanish Trail frame. Two reference SHA-256 values for this renderer are below.
+
+```text
+4fdcfdfd6dad5a1f8dbb71640ea729306e88a2d44e07294472715b7e0009d4e0  El Camino daytime
+4f37869cfeb93ef86d1edcd77fb42c300f38c396cdf87fc1487feb4631272003  Spanish Trail daytime
+```
+
+The [western attachment check](../src/westsolar.blood) runs after survey and file validation, before mutating any sunlight state. Both editions share the OSM timestamp `1798320081`. SUN1 binds the valley file to its solar data. Each side of x = −867 identifies the district edition by the matching reference checksum or at least five of six shared roof heights. This allows an unrelated change at the far boundary. The ordinary reference maps have six zeros. A mixed set leaves the older regions usable and disables the west.
+
+The guarded Mac release reproduced all nine hashes. Both mixed orders failed western attachment, and both complete pairs worked. `--valley-check` passed 120 crop comparisons and 121 redraws. `--west-check` passed 120 crops, 151 redraws and the VGT checks. From the repository root, run `blood test --engine native --release --guard -k 'District roof' -k 'Nevada roofs' -k 'West solar'` for the geometry, precedence and compatibility cases.
+
+For a Summerlin MWLW v2 release, retain the v2 header requirement and wider shared OSM margins. Apply the district pass before cropping west and valley. Rebuild the adjoining Summerlin sheet using that same survey and verify both joins, the six shared heights and the new hashes. The tests cover a changed checksum and header at the attachment step. These v1 hashes do not certify a v2 district bake. For another survey timestamp or changed geometry, remeasure the shared heights and pin both files again. A future format can carry a common edition identifier.
+
+## Deployment
+
+Keep the five runtime files together in a fresh native map directory with the matching viewer and the user's registered plates. Leave the entire preparation directory out of Git. The viewer's `--credits` includes the building sources.
+
+For a Linux browser build with western streaming enabled, use the verified map files from the same shell and a new, unpublished site directory. This step replaces the ordinary `web/maps.sh` generation step. The browser package requires `vegas.wasm`, the static viewer files and exactly these five compressed layers for this map revision.
+
+```sh
+set -eu
+site=$(mktemp -d)
+"$repo/web/build.sh" "$site"
+test -s "$site/vegas.wasm"
+for layer in south north valley sun west
+do
+  gzip -n -9 -c "$work/$layer.bin" > "$site/$layer.bin.gz"
+  gzip -dc "$site/$layer.bin.gz" | cmp - "$work/$layer.bin"
+done
+```
+
+Keep the OSM and Microsoft credits, ODbL link and USDA NAIP 2024 acknowledgment in the browser's attribution. Exclude the supplement, raw source files, local artwork, captures and personal state. Test the published viewer's west and valley joins separately. The native render checks above cover neither WebAssembly nor a live deployment.
