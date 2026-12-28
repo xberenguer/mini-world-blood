@@ -92,3 +92,15 @@ Four pairs of fresh headless Chrome 159 launches on an Apple silicon Mac compare
 These sizes measure `memory.buffer.byteLength`. The worker's download buffers, canvas and browser overhead are separate. A fixed-clock run with movement and time changes peaked at 432.88 and 385.25 MiB. Median worker draw time on the frame attaching North went from 153 to 147 ms. The first frame arrived after a median 454 and 415 ms respectively, with overlapping ranges and the same startup path. The next step is to reduce the pause when a large layer arrives.
 
 The before and after programs matched full RGBA frame hashes and camera, clock and layer state for 72 normal frames, 46 failed-transfer and retry frames, 19 with a v1 North layer and 19 without solar relief. All four combinations of worker and program matched on 33 additional frames. The complete page recovered from a delayed, corrupt North download and a missing West download, reached Lake Sahara on retry and returned Home. Run `blood test --release --guard -k 'North raster' -k 'North cache'` for the split-channel and checksum checks.
+
+### Western map transfer
+
+A worker and program that both support streaming pass each decoded west chunk directly into Blood. The worker resumes the suspended program for the copy only. Input remains queued and the simulation clock advances on the next scheduled frame. The renderer keeps the prior map until the entire file passes the existing length, header, survey and CRC checks. Either mixed-version combination still uses a whole-file transfer.
+
+Four more pairs of launches compared `c96a2fb` with this transfer on the same Mac. West previously required an 81.05 MiB worker array. The largest incoming chunk observed in these runs was 64 KiB. Browsers choose the chunk size. The test tracked all 84,983,844 bytes into contiguous slices of the final Blood vector, including the four-byte checksum.
+
+Peak WebAssembly linear memory plus the worker's explicit map buffers fell from 457.73 to 382.88 MiB. Both versions ended at 382.88 MiB of linear memory. These counts exclude stream internals, garbage collection, canvas storage and other browser overhead. The west request to its first frame took a median 486 ms before and 461 ms after. That frame's draw fell from 56.7 to 42.7 ms, still above one 30 Hz interval.
+
+The public page stayed responsive through a missing file, interrupted connection, short and oversized bodies, an older survey and an invalid checksum. Further checks removed the entire checksum and flipped each of its four bytes separately. After the missing-file check, all 19 consecutive failed transfers held linear memory at 376.69 MiB. The next valid request succeeded. Canceling the jump, dragging the map, returning Home, hiding the page and finishing the download kept the camera at Home. A queued one-minute click ran once on return. A reload during another transfer reopened the live Strip.
+
+The previous and streaming programs matched 72 full 2560 × 1664 RGBA frame hashes and 46 more during failures and retries. All four combinations of worker and program matched another 33 frames.

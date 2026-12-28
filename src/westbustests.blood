@@ -1,0 +1,148 @@
+namespace projector
+
+test "Meadows buses reproduce every 207 service pattern across the published season" {
+    let days=[0i32;4]
+    let checksum=0i32
+    let visits=0i32
+    for d in 0i64..364 {
+        let t=vegas_date(1787494260000+d*86400000+6*3600000)
+        let service=terminal_service(t)
+        let start=(1787494260000/86400000+d)*86400000-t.offset.to_i64()*60000
+        days[service.to_u64()]+=1
+        checksum+=(d+1).to_i32()*service
+        let previous=0i64
+        let count=0i32
+        let order=0i32
+        let sums=[0i32;4]
+        for half in [6i64,18] {
+            let calls=TerminalCalls{span:6*3600000}
+            west_bus_day(mut calls,service,start,start+half*3600000)
+            for call in calls.slots[..calls.size] {
+                assert call.due-previous>=11*60000
+                previous=call.due
+                count+=1
+                let minute=((call.due-start)/60000).to_i32()
+                order+=count*(minute+17*call.profile)
+                sums[call.profile.to_u64()]+=minute
+                let hit=west_bus_call(call.due)
+                assert hit.due==call.due && hit.profile==call.profile && hit.origin==start
+            }
+        }
+        if service==1 {
+            assert count==29 && order==407677
+            assert sums[0]==5534 && sums[1]==4690 && sums[2]==6717 && sums[3]==5382
+        } else {
+            assert count==26 && order==330536
+            assert sums[0]==9270 && sums[1]==0 && sums[2]==11457 && sums[3]==0
+        }
+        visits+=count
+    }
+    assert days[1]==249 && days[2]==58 && days[3]==57
+    assert checksum==97041 && visits==10211
+}
+
+test "Meadows buses respect both time changes, holiday service and the hard feed limits" {
+    for t in [1787494260000i64,1793545860000,1798736940000,1798823340000,1805033460000,1818903660000] {
+        let call=west_bus_call(t)
+        assert call.due==t && call.profile==2
+        assert terminal_position(west_bus_run(call),t).doors
+    }
+    for t in [0i64,1787407860000,1798455480000,1818943860000,1999999999999] {
+        assert west_bus_call(t).due==0
+    }
+    assert west_bus_run(TerminalCall{}).size==0
+    assert west_bus_stamp([])==0 && !west_bus_reaches(no_extension(),west_pan( -3760, -1592))
+}
+
+test "Meadows buses stop at all five curb posts, keep doors shut in traffic and obey 30 mph" {
+    let posts=[strip_xy(36.169997, -115.205067),strip_xy(36.170076, -115.196628),
+        strip_xy(36.170220, -115.193773),strip_xy(36.170240, -115.196976),strip_xy(36.170275, -115.201612)]
+    let t=1798489620000i64
+    for profile in 0i32..4 {
+        let road=west_bus_lane(profile>=2)
+        let run=west_bus_run(TerminalCall{due:t,profile:profile})
+        let times=match profile {
+            0=>[57i32,174,0],1=>[72i32,218,0],2=>[0i32,55,134],_=>[0i32,66,161]
+        }
+        let stops=0u64
+        let holds=0i32
+        for i in 1u64..run.size {
+            let a=run.knots[i-1]
+            let b=run.knots[i]
+            assert b.at>a.at && b.metre>=a.metre
+            if b.metre!=a.metre {continue}
+            let phase=(a.at+b.at)/2
+            let pos=terminal_position(run,phase)
+            assert pos.brake && pos.speed==0.0 && pos.power==256 && pos.doors==a.doors
+            if !a.doors {holds+=1;continue}
+            assert phase==t+1000*times[stops].to_i64()
+            let nose=south_point(road,pos.at+4.0,0.0)
+            let post=posts[stops+(if profile>=2 {2u64} else {0})]
+            let v=gate_metres(MapPin{x:nose.x,y:nose.y},post)
+            assert gate_sq(v)>1.5*1.5 && gate_sq(v)<3.0*3.0
+            stops+=1
+        }
+        assert stops==(if profile>=2 {3u64} else {2})
+        assert holds==(if profile==1 || profile==2 {1} else {0})
+        let first=run.knots[0].at
+        let last=run.knots[run.size-1].at
+        assert terminal_position(run,first).power==0 && terminal_position(run,last).power==0
+        let prior=terminal_position(run,first)
+        for k in 1i64..(last-first)/100 {
+            let pos=terminal_position(run,first+100*k)
+            assert pos.speed>=0.0 && pos.speed<=13.4 && pos.at>=prior.at
+            assert pos.at-prior.at<=1.34 && std.f64.abs(pos.speed-prior.speed)<=0.2
+            let q=south_point(road,pos.at,0.0)
+            assert (q.dx>0.0)==(profile<2) && (q.dy>0.0)==(profile>=2)
+            prior=pos
+        }
+    }
+}
+
+test "Meadows buses keep lamps, daylight and floor occlusion on an odd camera step" {
+    let p=west_pan( -3761, -1591)
+    let t=1798490517000i64
+    let bus=west_bus_coach(p,t)
+    assert bus.visible && bus.brake && bus.doors && bus.dots[9].power==256
+    assert !west_bus_coach(p,t-360000).visible && !west_bus_coach(west_pan( -6270, -2794),t).visible
+    let x=bus.dots[9].x/256
+    let y=bus.dots[9].y/256
+    let plain=0x102137u32
+    let pix=Vec.filled(2560*1664,plain)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let cover=Vec.filled(WEST_SUN_BYTES,0u8)
+    west_bus_ink(mut pix,mut keys,mut tiles,cover,p,bus,256,256)
+    for j in y-12..=y+12 {
+        for i in x-12..=x+12 {
+            assert pix[(j*2560+i).to_u64()]==plain
+            let k=2*((p.y+j-2*NORTH_TOP)/4*WEST_SUN_W+(p.x+i-2*WEST_LEFT)/4).to_u64()+1
+            cover[k]=15
+        }
+    }
+    let sums=[0u64;3]
+    for i in 0u64..3 {
+        tiles=0
+        clear_damage(mut keys)
+        let coach=bus
+        if i==2 {coach.brake=false;coach.doors=false}
+        west_bus_ink(mut pix,mut keys,mut tiles,cover,p,coach,if i==0 {256i32} else {0},256)
+        let rows=[0u64;238]
+        foreground_rows(mut rows,keys)
+        assert tiles!=0 && rows[((y+1)/7).to_u64()]!=0
+        let count=0i32
+        for v in y-12..=y+12 {
+            for u in x-12..=x+12 {
+                let k=(v*2560+u).to_u64()
+                if pix[k]!=plain {
+                    assert std.i32.abs(u-x)<=8 && std.i32.abs(v-y)<=8
+                    sums[i]+=pix[k].to_u64()
+                    count+=1
+                    pix[k]=plain
+                }
+            }
+        }
+        assert count>=24
+    }
+    assert sums[0]!=sums[1] && sums[1]!=sums[2]
+}
