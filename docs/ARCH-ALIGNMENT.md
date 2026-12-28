@@ -1,5 +1,11 @@
 # When one arch casts a straight shadow
 
+For a few minutes, a curved arch casts an almost straight line.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798480849000,-731,-1825"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/arch-shadow.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/arch-shadow.gif?v=vegas1" alt="A slender shadow to the left of the crossing straightens and bends the other way as the sun moves." width="700"></picture></a>
+
+[Catch the alignment](https://xberenguer.github.io/mini-world-blood/#view=1798480849000,-731,-1825) · The clip spans 80 minutes. The replay opens at 10:00:49 a.m. Pacific.
+
 Find the [Gateway Arches](GATEWAY.md) just right of the STRAT. Follow the thin ground shadow running left from the crossing. Picture a line through the two feet of the northwest–southeast rib. In the morning model its shadow bows to one side, straightens along that line, then bends to the other side. The tip can extend past a foot. The second rib and suspended sign still cast overlapping shadows.
 
 ## Three views on December 28, 2026

@@ -1,5 +1,11 @@
 # Las Vegas Convention Center West Hall
 
+A hotel shuttle rounds the bend and lets out the first group at West Hall.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1799253000000,300,-1100"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/lvcc-coach.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/lvcc-coach.gif?v=vegas1" alt="A coach stops on the drive to the left of West Hall’s pointed blue and white roof as passengers head for the lobby." width="730"></picture></a>
+
+[Meet the CES shuttle](https://xberenguer.github.io/mini-world-blood/#view=1799253000000,300,-1100) · The first passengers step out about 32 seconds into the 8:30 a.m. replay.
+
 Look east of the Strip, near the southwest side of West Hall at `north_pan(300,-1100)`. The light roof on the left of the Convention Center campus comes to a raised point above the glass lobby. At this angle the hotel coaches turn into the drive just to its left. Try January 6, 2027 at 08:30 Pacific for drop-offs and 17:00 for pickups. A coach stops about 29 seconds into either replay. The queue advances toward its right-front door.
 
 ## A missing building

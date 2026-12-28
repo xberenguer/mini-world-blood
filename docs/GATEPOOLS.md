@@ -1,5 +1,11 @@
 # Two pools at Spanish Trail
 
+One red cap turns at the wall on a December morning.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798391233500,-2880,3984"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/west-laps.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/west-laps.gif?v=75324cd" alt="A red swim cap moves back and forth across the turquoise pool beside the west gate." width="650"></picture></a>
+
+[Watch the winter lap](https://xberenguer.github.io/mini-world-blood/#view=1798391233500,-2880,3984) · Try the west gate beside the courts on December 27.
+
 Choose **Spanish Trail** at pan `-2880 3984` with the matching Valley
 and West sheets. Look for two small turquoise pools beside the tennis
 courts. The red cap at the western pool runs short laps all year.
@@ -7,6 +13,12 @@ Across the course, the eastern pool has a shorter season. On some
 summer mornings a violet and a pink cap move in step there.
 
 ## Replay
+
+Across the course in July, two swimmers move in time.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1783267639500,-2880,3984"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/east-pair.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/east-pair.gif?v=75324cd" alt="Violet and pink caps move together at the edge of the eastern pool." width="650"></picture></a>
+
+[Watch the exercise pair](https://xberenguer.github.io/mini-world-blood/#view=1783267639500,-2880,3984) · Visit the east gate on July 5 at 9:07 a.m.
 
 Use whole cells `91 152 34 17` for the west gate and `249 64 34 16`
 for the east gate. At the July time, advance about 500 ms per frame

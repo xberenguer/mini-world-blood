@@ -1,5 +1,11 @@
 # Desert Shores from the water
 
+A gold paddle boat draws a white V above the swimmers.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1784395894800,-10080,-700"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/lagoon.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/lagoon.gif?v=75324cd" alt="A gold boat trails a widening wake on the dark lake above a bright turquoise swim lagoon." width="660"></picture></a>
+
+[Follow the paddle boat](https://xberenguer.github.io/mini-world-blood/#view=1784395894800,-10080,-700) · Look for three swim caps below the sand rim on July 18.
+
 Choose **West valley → Desert Shores** with the matching [Summerlin
 survey](SUMMERLIN.md). At pan `-10080 -700`, look just below the centre
 for a sand rim around a bright turquoise lagoon. Follow the gold paddle

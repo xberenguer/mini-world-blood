@@ -1,5 +1,11 @@
 # Seasonal grass at Las Vegas playing fields
 
+Four outfields turn from straw to green at Lorenzi Park.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1751659200000,-3934,-2266"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/lorenzi-year.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/lorenzi-year.gif?v=vegas1" alt="Four fan-shaped outfields deepen to green around the same patch of pale paving." width="740"></picture></a>
+
+[See the July grass](https://xberenguer.github.io/mini-world-blood/#view=1751659200000,-3934,-2266) · The clip samples the fields every three days through 2025.
+
 Four diamonds fill the middle of the screen at Lorenzi Park. At
 `(-3934,-2266)`, compare January 12, 2025 at noon Pacific
 (`1736712000000`) with July 3 at noon (`1751569200000`). The winter

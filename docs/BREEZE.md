@@ -1,5 +1,11 @@
 # An evening on the concrete at Desert Breeze
 
+Three skaters share a patch of floodlit concrete.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1784435405280,-5358,3115"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/breeze.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/breeze.gif?v=vegas1" alt="Red and blue riders circle separate bowls while a turquoise rider crosses between them." width="660"></picture></a>
+
+[Catch the jump](https://xberenguer.github.io/mini-world-blood/#view=1784435405280,-5358,3115) · Follow the turquoise rider along the winding run at 9:30 p.m.
+
 On the [west valley map](WEST.md), go to Desert Breeze Park east of
 Durango Drive. Use display pan `-5358 3115`. Look for the pale concrete
 between the road and the ballfields. Try Saturday, July 18, 2026 at

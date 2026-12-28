@@ -1,5 +1,11 @@
 # Ethel Pearson Park through the year
 
+Watch the canopy fill in, turn gold and open up again.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1764619200000,-1700,-3170"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/pearson-year.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/pearson-year.gif?v=vegas1" alt="An overlapping group of tree crowns changes from deep green to yellow while the pines keep their needles." width="650"></picture></a>
+
+[Visit in early December](https://xberenguer.github.io/mini-world-blood/#view=1764619200000,-1700,-3170) · Each frame advances three days through 2025.
+
 At the [city's roller-hockey park](https://www.lasvegasnevada.gov/Residents/Parks-Facilities/Ethel-Pearson-Park)
 look for an overlapping group of broad crowns, several smaller yellowing
 trees around the edge and green pines that keep their needles. Use northern

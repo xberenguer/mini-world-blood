@@ -1,5 +1,11 @@
 # A visit to the Welcome sign
 
+A camera flashes on the lawn and the next group takes its turn.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798401600000,2350,1408"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/welcome-photo.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/welcome-photo.gif?v=vegas1" alt="A brief light appears beside the Welcome sign as visitors step forward from the diagonal parking lot." width="700"></picture></a>
+
+[Join the photo line](https://xberenguer.github.io/mini-world-blood/#view=1798401600000,2350,1408) · Watch the green island about four seconds after noon.
+
 With the southern map loaded, use a pan of (2350, 1408). The sign is near
 (1224, 1013) on the 2560 × 1664 display. The small diagonal parking lot
 extends down and to the right. On December 27, 2026, try these Pacific times
