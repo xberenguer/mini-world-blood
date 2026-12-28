@@ -1,8 +1,27 @@
 # Return to the Strip
 
-**Super + F3** returns to the original Strip and Sphere view in one frame. On an Apple keyboard, Super is the Command key. The selected time keeps running. A held edge stops, and releasing the mouse leaves the camera at home.
+Returning home restores the original Strip and Sphere view in one frame. The selected time keeps running. A held edge stops, and releasing the mouse leaves the camera at home.
+
+## macOS
+
+The desktop layer passes clicks through to Finder. Open **LV** in the menu bar to drive that camera.
+
+| Action | Desktop | Focused window |
+| --- | --- | --- |
+| Move left or right | Move map → Left or Right | Tap or hold A or D, or use a side edge |
+| Move up or down | Move map → Up or Down | Tap or hold W or S, or use the top or bottom edge |
+| Center on the Strip | Central Strip | H or Home |
+| Stop the tour here | Move map → Hold this view | The window starts in manual mode |
+| Restart the tour | Tour the map | Available in desktop mode |
+| Return to live time | Return to current time | L |
+
+A direction uses the same camera step as an edge tap. On the extended map this is 320 display pixels across or 224 down, with a stop at the center when crossing either axis. A direction at the map limit stays there. The opposite direction always moves back. Choose a named district to jump farther. Without the southern map, only the side margins are available. Without registered margins, the view stays centered.
+
+The window uses the physical W, A, S, D and H positions on a US keyboard. The arrow keys control time. Switching windows cancels a held key. No global shortcut, accessibility permission or wallpaper setting is required.
 
 ## Omarchy
+
+The optional **Super + F3** binding below uses Command as Super on an Apple keyboard running Omarchy.
 
 Check `omarchy menu keybindings --print` for conflicts before adding bindings to `~/.config/hypr/bindings.lua`. Some Apple keyboards send `XF86LaunchA` for the top-row key. Use only the chords that are free on your machine.
 
