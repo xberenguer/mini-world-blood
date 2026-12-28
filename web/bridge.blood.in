@@ -109,18 +109,22 @@ fn web_extend(mut map:South,part:i32)->bool needs {Browser} {
 // canceled download with a negative count. Older workers always return
 // zero here and send the whole map via web_extend. No pointer survives a
 // browser call and no partial map can be seen by the renderer.
-fn web_west_input(mut raw:Vec<u8>) needs {Browser} {
+fn web_west_input(mut raw:Vec<u8>,mut sum:WestChecksum) needs {Browser} {
     let none=[0u8]
     let count=Browser.data(9,mut none[..0])
     if count==0 {return}
     let start=raw.len()
-    if count<0 || count.to_u64()>WEST_FILE-start {
-        raw=Vec.filled(0,0u8)
-        return
+    if count>0 && count.to_u64()<=WEST_FILE-start {
+        if start==0 {raw=Vec.with_capacity<u8>(WEST_FILE)}
+        raw.resize_u8(start+count.to_u64(),0)
+        if Browser.data(9,mut raw[start..])==1 {
+            west_scan(mut sum,raw)
+            return
+        }
     }
-    if start==0 {raw=Vec.with_capacity<u8>(WEST_FILE)}
-    raw.resize_u8(start+count.to_u64(),0)
-    if Browser.data(9,mut raw[start..])!=1 {raw=Vec.filled(0,0u8)}
+    // A retry starts a fresh byte sequence, even after a truncated footer.
+    raw=Vec.filled(0,0u8)
+    sum=WestChecksum{}
 }
 
 // Native plate decoders supply opaque BGRA8 bytes. Keep the upper byte
@@ -252,6 +256,7 @@ pub fn browser()->i32 needs {Browser} {
     let input=mac_input()
     let offset=0i64
     let west=Vec.filled(0,0u8)
+    let checksum=WestChecksum{}
     let layer=1i32
     let leds=0i32
     let walls=0i32
@@ -263,7 +268,7 @@ pub fn browser()->i32 needs {Browser} {
         // A transfer resumes the suspended city without advancing the
         // clock, consuming queued input or rendering an extra frame.
         if action==2 {
-            if layer==3 {web_west_input(mut west)}
+            if layer==3 {web_west_input(mut west,mut checksum)}
             continue
         }
         let real=events[0].to_i64()*86400000+events[1].to_i64()
@@ -271,8 +276,9 @@ pub fn browser()->i32 needs {Browser} {
         let extra=false
         if events[4]==layer+1 {
             if layer==3 && west.len()!=0 {
-                extra=west_attach(mut city.cache.south,move west)
+                extra=west_receive(mut city.cache.south,move west,.Some(checksum))
                 west=Vec.filled(0,0u8)
+                checksum=WestChecksum{}
             } else {extra=web_extend(mut city.cache.south,layer+1)}
         }
         if extra {

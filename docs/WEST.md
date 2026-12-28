@@ -12,7 +12,7 @@ Use one [Nevada extract from Geofabrik](https://download.geofabrik.de/north-amer
 ./projector --west-check
 ```
 
-The first command prepares the three earlier regions and their shared sunlight data. If those files already match the same extract, start with the second command. The last command renders nine local PPM frames at noon, sunset and night and two [Lake Sahara boat](SAHARA.md) frames. It also rewinds to calm water and checks that replay restores the exact image. The [North Las Vegas Airport](VGTHOURS.md) check adds two frames of the same field with its lights active and then quiet. Allow about 159 MiB for these checks in addition to the map. Preparation leaves a different existing file intact.
+The first command prepares the three earlier regions and their shared sunlight data. If those files already match the same extract, start with the second command. The last command renders nine local PPM frames at noon, sunset and night and two offline [Lake Sahara boat test](SAHARA.md) frames. It also rewinds to calm water and checks that replay restores the exact image. The [North Las Vegas Airport](VGTHOURS.md) check adds two frames of the same field with its lights active and then quiet. Allow about 159 MiB for these checks in addition to the map. Preparation leaves a different existing file intact.
 
 Move left past the former Downtown edge. On a Mac the **LV → West valley** submenu is available with the verified layer installed. These are manual stops in display pixels.
 
@@ -25,6 +25,8 @@ Move left past the former Downtown edge. On a Mac the **LV → West valley** sub
 The camera can reach −7110 horizontally. Home returns to the Strip and keeps the extended travel range. On Linux the existing local checkpoint owner records a western position and a legal fallback for each earlier map size. A missing or invalid western layer leaves the previous bounds intact. The Mac viewer can receive a position from an updating launcher. It writes no preference.
 
 [Washington Avenue and Rancho Drive](WESTTRAFFIC.md) use public hourly traffic counts. Their through lanes, signals, congestion and individual vehicles are simulated. The renderer checks each corridor against the installed map before adding traffic.
+
+With live observations enabled, [North Las Vegas aircraft](VGTAPRON.md) can appear on selected paved surfaces across all three runways and parts of the taxiways and aprons. Flight data by [adsb.fi](https://adsb.fi/). Coverage varies and ground reports may be absent.
 
 ## Data and limits
 
