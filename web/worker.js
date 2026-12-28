@@ -1,14 +1,14 @@
 // The browser provides files, a clock, input and a place to present pixels.
 // Blood owns a single long-lived city, including rendering and camera motion.
-const layers = [null, ['south', 42467360], ['north', 65667108], ['valley', 87012388]];
+const layers = [null, ['south', 42467360], ['north', 65667108], ['valley', 87012388], ['sun', 68008356]];
 let wasm, stack, screen, running = false, hidden = false, timer, failed = false;
 let level = 0, requested = 1, incoming = 0, loading = false;
 let artwork, artworkChanged = false;
 const maps = new Map(), events = [];
 
-async function readLayer(index) {
+async function readLayer(index, signal) {
   const [name, size] = layers[index];
-  const response = await fetch('./' + name + '.bin.gz');
+  const response = await fetch('./' + name + '.bin.gz', { signal });
   if (!response.ok) throw new Error('Could not load ' + name + ' map.');
   // Some HTTP hosts decode gzip themselves. Use the decoded bytes in that case.
   let stream = response.body;
@@ -16,24 +16,32 @@ async function readLayer(index) {
     stream = stream.pipeThrough(new DecompressionStream('gzip'));
   }
   const reader = stream.getReader();
-  const bytes = new Uint8Array(size);
+  // The final layer has a variable-length table of ground corrections.
+  // Grow only as needed and enforce the Blood decoder's upper bound.
+  const variable = index === 4;
+  let bytes = new Uint8Array(variable ? 22 * 1024 * 1024 : size);
   let used = 0, last = -1;
   try {
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
       if (used + value.length > size) throw new Error('Unexpected map size.');
+      if (used + value.length > bytes.length) {
+        const next = new Uint8Array(Math.min(size, Math.max(used + value.length, bytes.length * 2)));
+        next.set(bytes);
+        bytes = next;
+      }
       bytes.set(value, used);
       used += value.length;
       const progress = Math.floor(100 * used / size);
-      if (progress !== last) postMessage({ type: 'progress', index, progress });
+      if (!variable && progress !== last) postMessage({ type: 'progress', index, progress });
       last = progress;
     }
   } finally {
     if (used !== size) await reader.cancel().catch(() => {});
   }
-  if (used !== size) throw new Error('Incomplete map.');
-  maps.set(index, bytes);
+  if (variable ? used < 14008356 : used !== size) throw new Error('Incomplete map.');
+  maps.set(index, bytes.subarray(0, used));
 }
 
 async function extend() {
@@ -54,6 +62,7 @@ async function extend() {
 const env = {
   vegas_web_data(part, pointer, length) {
     const bytes = maps.get(part);
+    if (part === 4 && length === 0) return bytes?.length ?? 0;
     if (bytes?.length !== length) return 0;
     new Uint8Array(wasm.memory.buffer, pointer, length).set(bytes);
     maps.delete(part);
@@ -135,7 +144,17 @@ async function start(canvas) {
     if (!response.ok) throw new Error('Unable to load Blood.');
     return WebAssembly.instantiate(await response.arrayBuffer(), { env });
   });
-  const [{ instance }] = await Promise.all([loadCode, readLayer(1)]);
+  // Give the smaller companion the whole map download plus a short grace
+  // period. An unresponsive server must never block the first frame.
+  const optional = new AbortController();
+  const sunlight = readLayer(4, optional.signal).catch(() => {});
+  const [{ instance }] = await Promise.all([loadCode, readLayer(1)]).catch(error => {
+    optional.abort();
+    throw error;
+  });
+  const grace = setTimeout(() => optional.abort(), 2500);
+  await sunlight;
+  clearTimeout(grace);
   wasm = instance.exports;
   wasm.__wasm_call_ctors?.();
   const bytes = 512 * 1024;

@@ -13,7 +13,18 @@ extern service Browser {
 fn web_south()->South needs {Browser} {
     let bytes=Vec.filled(SOUTH_FILE,0u8)
     if Browser.data(1,mut bytes)==0 || !south_valid(bytes) {return no_extension()}
-    south_from_cache(bytes)
+    let map=south_from_cache(bytes)
+    let spare=[0u8;1]
+    let size=Browser.data(4,mut spare[..0])
+    if size>0 && size.to_u64()<=SOLAR_MAX && size.to_u64()>=SOLAR_BASE+4 {
+        let raw=Vec.filled(size.to_u64(),0u8)
+        if Browser.data(4,mut raw)==1 && solar_valid(raw) &&
+                std.bytes.load_u32_le(raw,8)==std.bytes.load_u32_le(bytes,24) {
+            solar_clear(raw,0,mut map.light,mut spare[..0])
+            map.solar.data=.Some(raw)
+        }
+    }
+    map
 }
 
 fn web_extend(mut map:South,part:i32)->bool needs {Browser} {
@@ -21,13 +32,27 @@ fn web_extend(mut map:South,part:i32)->bool needs {Browser} {
     if part==2 {
         let bytes=Vec.filled(NORTH_FILE,0u8)
         if Browser.data(2,mut bytes)==0 || !north_valid(bytes) {return false}
+        if map.solar.data is .Some(data) {
+            if web_solar_match(data,part,bytes) {
+                map.north=north_from_cache(bytes,data)
+                return north_ready(map)
+            }
+            map.solar.bands=1
+        }
         map.north=north_from_cache(bytes,empty[..0])
         return north_ready(map)
     }
     if part==3 && north_ready(map) {
         let bytes=Vec.filled(VALLEY_DRIVE_FILE,0u8)
         if Browser.data(3,mut bytes)==0 || !valley_valid(bytes) {return false}
-        map.valley=valley_from_cache(move bytes,empty[..0])
+        if map.solar.data is .Some(data) {
+            if map.solar.bands>=2 && web_solar_match(data,part,bytes) {
+                map.valley=valley_from_cache(move bytes,data)
+            } else {
+                map.solar.bands=std.num.min(2,map.solar.bands)
+                map.valley=valley_from_cache(move bytes,empty[..0])
+            }
+        } else {map.valley=valley_from_cache(move bytes,empty[..0])}
         if map.valley is .Some(v) {map.joined=valley_join(v.bytes,map.route,map.survey_time)}
         return valley_ready(map)
     }
@@ -52,9 +77,11 @@ fn web_ground(mut day:[u32],mut night:[u32],mut md:[u32],mut mn:[u32],map:South)
     if art==1 && valid_margin_day(md) && registered_overlap(day,md) && registered_night(day,mut night,md,mut mn) {
         road_relief(mut day,mut night)
         join_exposures(mut day,mut night,mut md,mut mn,map)
+        night_plate(mut night,mut mn)
         return 1
     }
     if !web_terrain(mut day,mut night,mut md,mut mn,map) {return -2}
+    night_plate(mut night,mut mn)
     if art==0 {0} else {-1}
 }
 
@@ -161,6 +188,7 @@ pub fn browser()->i32 needs {Browser} {
     let layer=1i32
     let leds=0i32
     let art=web_ground(mut day,mut night,mut md,mut mn,city.cache.south)
+    city.cache.south.solar.survey_center=art!=1
     while Browser.next(mut events)>0 {
         let real=events[0].to_i64()*86400000+events[1].to_i64()
         let ms=events[2].to_i64()
@@ -173,7 +201,10 @@ pub fn browser()->i32 needs {Browser} {
         }
         if events[5]!=0 || extra {
             if events[5]!=0 || art!=0 {art=web_ground(mut day,mut night,mut md,mut mn,city.cache.south)}
+            city.cache.south.solar.survey_center=art!=1
+            city.cache.south.level= -1
             city.cache.valid=false
+            city.cache.aligned=false
             city.cache.prepared=false
             city.cache.clean_level= -1
             city.level= -1
@@ -206,7 +237,9 @@ pub fn browser()->i32 needs {Browser} {
         let preview=web_clock(city.dial,keys,offset,ms)
         offset=preview.0
         let wall=real+preview.1
-        if !window_frame(mut city,day,night,md,mn,rtc,wall,ms,keys,blank[..0]) {return 2}
+        if !window_start(mut city,day,night,md,mn,wall,ms,keys,blank[..0]) {return 2}
+        if art!=1 {web_sunlight(mut city,day,night,md,mn)}
+        window_observations(mut city,day,night,md,mn,rtc,wall,Conditions{},Observations{})
         web_rgba(mut canvas,city.pixels)
         Browser.picture(canvas,city.now,city.pan.x,city.pan.y,offset,nav.choice.to_i32(),layer,art,leds,(rtc.times.len()/12).to_i32())
     }
