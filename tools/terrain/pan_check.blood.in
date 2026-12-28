@@ -1,0 +1,75 @@
+namespace projector
+
+// Work in survey coordinates before city overlays and the ASCII pass. The
+// 1281st sample in each row is valid only for half-pixel horizontal pans.
+fn pan_proof_check()->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    let r=ridge_load()
+    if !ridge_ready(r) || r.basin.len()!=BASIN_SIZE || r.lots.len()!=VALLEY_LOTS_SIZE || r.streets.len()==0 {
+        std.sys.Stdio.eprintln("Expected all six compatible regional files")
+        return 2
+    }
+    let hits=0u64
+    let moved=0u64
+    let pairs=0u64
+    let places=RIDGE_LAST_PLACE-RIDGE_FIRST_PLACE+1
+    // Pacific winter morning, winter night and summer morning under clouds.
+    for light in 0i32..3 {
+        let now=if light==0 {1798479000000i64} else if light==1 {1798452000000i64} else {1781968220550i64}
+        let minute=now/60000*60000
+        r.air=ridge_clouds(Conditions{clouds:if light==2 {5} else {0}})
+        for n in 0i64..(places+8) {
+            // Include the two incomplete subdivisions, four corners and both city edges.
+            let focus=match (n-places) {
+                0=>ridge_pan(-6988,-7324),
+                1=>ridge_pan(14070,6268),
+                2=>ridge_pan(RIDGE_LEFT,RIDGE_TOP),
+                3=>ridge_pan(RIDGE_RIGHT,RIDGE_TOP),
+                4=>ridge_pan(RIDGE_LEFT,RIDGE_BOTTOM),
+                5=>ridge_pan(RIDGE_RIGHT,RIDGE_BOTTOM),
+                6=>ridge_pan(-12489,601),
+                7=>ridge_pan(7223,603),
+                _=>ridge_place(RIDGE_FIRST_PLACE+n)
+            }
+            let home=valley_tiles(focus.x,focus.y,false)
+            if !ridge_fill_frame(mut r,home,minute,true,false,now) {return 3}
+            let first=r.grid.clone()
+            // Half steps, a full tile plus one pixel, diagonals, and home.
+            let dx=[1i32,-1,513,-513,0,0,517,-517,0]
+            let dy=[-1i32,1,0,0,-513,513,523,-523,0]
+            for k in 0u64..9 {
+                let w=valley_tiles(home.x+dx[k],home.y+dy[k],false)
+                if !ridge_fill_frame(mut r,w,minute,false,false,now) {return 4}
+                let left=std.num.max(w.source.left,home.source.left)
+                let right=std.num.min(w.source.right,home.source.right)
+                let top=std.num.max(w.source.top,home.source.top)
+                let bottom=std.num.min(w.source.bottom,home.source.bottom)
+                if left>=right || top>=bottom {return 5}
+                for y in top..bottom {
+                    let a=((y-home.source.top)*1281+left-home.source.left).to_u64()
+                    let b=((y-w.source.top)*1281+left-w.source.left).to_u64()
+                    for x in 0u64..(right-left).to_u64() {
+                        if first[a+x]!=r.grid[b+x] {
+                            std.sys.Stdio.eprintln("Mismatch at camera ${home.x} ${home.y} time ${now} step ${k} near row ${y} offset ${x}")
+                            return 6
+                        }
+                    }
+                }
+                hits+=((right-left)*(bottom-top)).to_u64()
+                if home.x!=w.x || home.y!=w.y {moved+=1}
+                pairs+=1
+            }
+            if !ridge_fill_frame(mut r,home,minute,false,false,now) || r.misses!=0 {
+                std.sys.Stdio.eprintln("Cached repeat failed at ${home.x} ${home.y} time ${now}")
+                return 7
+            }
+        }
+        std.sys.Stdio.eprintln("PASS time ${now} cumulative views ${pairs} moves ${moved} samples ${hits}")
+    }
+    // Every unclamped interior stop exercises eight real moves. An extreme
+    // corner still has a horizontal, vertical and diagonal or half-step move.
+    if pairs!=(places+8).to_u64()*27 || moved<(places+8).to_u64()*9 || hits==0 {return 8}
+    0
+}
+pub fn main()->u8 {
+    provide {std.sys.Host} {pan_proof_check()}
+}
