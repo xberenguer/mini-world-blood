@@ -27,6 +27,8 @@ Arrival, parking and departure weights come from the parish calendar. A small da
 
 ## Check the registered view
 
+Choose **St John the Baptist** in the browser or **St John the Baptist · El Camino** in the Mac menu to center the parish. The valley survey is enough for that stop. **Spanish Trail** requires the west survey. On Mac it appears under **West valley**. Both views stay put until you move them.
+
 With a prepared valley, run the following offline. Each proof replaces the previous output. Times are Pacific, expressed as Unix milliseconds on the command line.
 
 ```sh
