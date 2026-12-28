@@ -1,0 +1,72 @@
+namespace projector
+
+// South Point's central mast. The returns are relative to the crown,
+// so keep the building's own ground datum. See docs/pointflag.md.
+priv fn point_flag_wave(phase:i64,s:f64)->f64 {
+    let roll=(phase%2670).to_f64()*std.f64.TAU/2670.0
+    let flick=(phase%1130).to_f64()*std.f64.TAU/1130.0
+    0.32*std.f64.sin(roll-5.1*s)+0.13*std.f64.sin(flick-8.6*s)
+}
+
+// Resolve fractional coverage in world space before clipping. Each
+// nonzero tap goes through the same printable fit as the hotel lights.
+priv fn point_flag_ink(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        x:f64,y:f64,hue:u32) {
+    let ix=std.f64.floor(x).to_i32()
+    let iy=std.f64.floor(y).to_i32()
+    let fx=((x-ix.to_f64())*256.0).to_i32()
+    let fy=((y-iy.to_f64())*256.0).to_i32()
+    for j in 0i32..2 {
+        let wy=if j==0 {256-fy} else {fy}
+        for i in 0i32..2 {
+            let wx=if i==0 {256-fx} else {fx}
+            let a=(wx*wy+128)/256
+            if a>0 {hotel_dot(mut pix,mut keys,mut tiles,ix+i-p.x,iy+j-p.y,hue,a.to_u32())}
+        }
+    }
+}
+
+fn point_flag(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:PointSite,
+        p:Pan,clock:DistrictClock,level:i32,join:MotionJoin) {
+    if !p.valley || p.x<=7607-2560 || p.x>7615 || p.y<=5540-1664 || p.y>5552 {return}
+    if pix.len()!=2560*1664 || keys.len()<512*238 || site.mask.len()!=(POINT_W*POINT_H).to_u64() {return}
+    let foot=point_pin(-3.78,-40.49,88.5)
+    let x=std.f64.round(foot.x).to_i32()
+    let base=std.f64.round(foot.y).to_i32()
+    if point_mask(site,x,base)!=.Crown {return}
+    let top=std.f64.round(foot.y-16.08*0.55).to_i32()
+    let day=std.num.clamp(level/256,0,256).to_u32()
+    let pole=twilight(0x524a40,0xc9b78d,day)
+    for y in top..=base {hotel_dot(mut pix,mut keys,mut tiles,x-p.x,y-p.y,pole,224)}
+
+    // breeze already rotates the wind into the view. Undo its vertical
+    // compression for speed, then project a 4.57 m fly. A four-knot
+    // gravity term lets the cloth hang at rest and rise into a gust.
+    let wind=breeze(clock.sky)
+    let u=wind.0.to_f64()/127.28
+    let v=wind.1.to_f64()/87.82
+    let speed=std.f64.sqrt(u*u+v*v)
+    let norm=std.f64.sqrt(speed*speed+16.0)
+    let dx=3.52*u/norm
+    let dy=(2.47*v+2.51*4.0)/norm
+    let blue=twilight(0x10275b,0x4175cf,day)
+    let red=twilight(0xc4081e,0xff2935,day)
+    let white=twilight(0xffffff,0xfffaef,day)
+    // Blend displacement on release, keeping a single fixed hoist.
+    for i in 0i32..5 {
+        let s=i.to_f64()/4.0
+        let wave=point_flag_wave(clock.phase,s)
+        if join.weight>0 && join.weight<=256 {
+            let prior=point_flag_wave(join.outgoing,s)
+            wave=(prior*join.weight.to_f64()+wave*(256-join.weight).to_f64())/256.0
+        }
+        let fold=s*wave*speed/norm
+        let xx=x.to_f64()+dx*s
+        let yy=top.to_f64()+dy*s+fold
+        let shade=(fold*65.0).to_i32()
+        // The blue canton and two red hems are the scale limit here.
+        point_flag_ink(mut pix,mut keys,mut tiles,p,xx,yy+0.84,tint(white,shade))
+        point_flag_ink(mut pix,mut keys,mut tiles,p,xx,yy,tint(if i<2 {blue} else {red},shade))
+        point_flag_ink(mut pix,mut keys,mut tiles,p,xx,yy+1.68,tint(red,shade))
+    }
+}

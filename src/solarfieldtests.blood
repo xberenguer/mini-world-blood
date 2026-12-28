@@ -1,0 +1,63 @@
+namespace projector
+
+test "Solar field moves in both axes and agrees across new camera origins" {
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    let c=300i32
+    raw[32+2*(c*SOLAR_W+c).to_u64()]=40
+    for sun in [MapPin{x:1.1},MapPin{x: -1.1},MapPin{y:1.1},MapPin{y: -1.1},
+        MapPin{x:1.1,y: -0.38},MapPin{x:0.89,y:1.1},MapPin{x: -1.1,y:1.1}] {
+        let old=Vec.filled((SUN_W*SUN_H).to_u64(),0u8)
+        let fresh=Vec.filled(old.len(),0u8)
+        solar_sweep(mut old,raw,0,0,sun)
+        let x=if sun.x>1.0 {c+3} else {81}
+        let y=if sun.y>1.0 {c+3} else {53}
+        solar_sweep(mut fresh,raw,x,y,sun)
+        let count=0i32
+        for j in 240i32..361 {
+            for i in 240i32..361 {
+                let a=old[(j*SUN_W+i).to_u64()]
+                if a>0 {count+=1}
+                if i>=x && j>=y {assert a==fresh[((j-y)*SUN_W+i-x).to_u64()]}
+            }
+        }
+        assert count==40 && old[(c*SUN_W+c).to_u64()]==0
+    }
+}
+
+test "Solar field keeps roofs clear and follows weather, clock boundaries and night" {
+    let t=1782068400000i64
+    let p=valley_pan(PAN_WEST,PAN_NORTH)
+    let no=SolarGrid{}
+    assert !solar_update(mut no,p,vegas_date(t),Conditions{},t)
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    raw[33]=5
+    let grid=SolarGrid{data:.Some(raw)}
+    assert solar_update(mut grid,p,vegas_date(t),Conditions{},t)
+    assert grid.strength==100
+    assert !solar_update(mut grid,p,vegas_date(t),Conditions{},t+9999)
+    let shade=Vec.filled((SUN_W*SUN_H).to_u64(),255u8)
+    grid.shade=.Some(shade)
+    let colors=[0xaabbccu32;4]
+    solar_row(mut colors,NORTH_LEFT,NORTH_TOP,grid)
+    assert colors[0]!=0xaabbcc && colors[1]==0xaabbcc && colors[2]==0xaabbcc
+    assert solar_update(mut grid,p,vegas_date(t),Conditions{clouds:8},t)
+    assert grid.strength==18
+    assert solar_update(mut grid,p,vegas_date(t),Conditions{clouds:8},t+10000)
+    assert solar_update(mut grid,p,VegasTime{},Conditions{},t+20000)
+    assert grid.strength==0
+    let night=[0x848484u32;4]
+    solar_row(mut night,NORTH_LEFT,NORTH_TOP,grid)
+    assert night[0]==0x848484
+}
+
+test "Solar field companion rejects short, malformed and corrupt payloads" {
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    assert !solar_valid(raw)
+    std.bytes.store_u32_le_slice(mut raw,0,0x314e5553)
+    std.bytes.store_u32_le_slice(mut raw,4,1)
+    let crc=std.hash.crc32c(raw)
+    raw.push_u32_le(crc)
+    assert solar_valid(raw)
+    raw[40]=9
+    assert !solar_valid(raw)
+}

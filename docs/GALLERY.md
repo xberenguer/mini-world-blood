@@ -8,13 +8,9 @@ These are still frames from the offline Blood renderer. The gallery uses the opt
 
 ## The Strip
 
-| Bellagio fountains | Sphere |
+| Bellagio fountains | Plaza fireworks |
 |:---:|:---:|
-| <a href="gallery/bellagio.webp"><img src="gallery/bellagio.webp" alt="Banks of white jets arc across the blue lake, then fall away in sequence" width="100%"></a> | <a href="gallery/sphere.webp"><img src="gallery/sphere.webp" alt="A selection of original Sphere animations, from a turning globe to a solar eclipse" width="100%"></a> |
-
-| Snoozing and smiling | Around the Sphere |
-|:---:|:---:|
-| <a href="gallery/expressions.webp"><img src="gallery/expressions.webp" alt="The yellow face dozes, wakes, takes a sip of coffee and changes with the seasons" width="100%"></a> | <a href="gallery/exhibits.webp"><img src="gallery/exhibits.webp" alt="A rotating soccer ball, a baseball, popcorn, Earth, glowing coral and a winter scene" width="100%"></a> |
+| <a href="gallery/bellagio.webp"><img src="gallery/bellagio.webp" alt="Banks of white jets arc across the blue lake, then fall away in sequence" width="100%"></a> | <a href="gallery/plaza.webp"><img src="gallery/plaza.webp" alt="Gold and pink fireworks expand above Downtown Las Vegas near the Plaza" width="100%"></a> |
 
 | Rio | High Roller |
 |:---:|:---:|
@@ -22,17 +18,13 @@ These are still frames from the offline Blood renderer. The gallery uses the opt
 
 | Las Vegas at night | Las Vegas Boulevard |
 |:---:|:---:|
-| <a href="gallery/strip.webp"><img src="gallery/strip.webp" alt="A spiral on the Sphere above the High Roller, the Strip and Bellagio fountains" width="100%"></a> | <a href="gallery/boulevard.webp"><img src="gallery/boulevard.webp" alt="Headlights approach a queue near the Bellagio lake as brake lights brighten" width="100%"></a> |
+| <a href="gallery/strip.webp"><img src="gallery/strip.webp" alt="Central Strip at night with the High Roller and Bellagio fountains" width="100%"></a> | <a href="gallery/boulevard.webp"><img src="gallery/boulevard.webp" alt="Headlights approach a queue near the Bellagio lake as brake lights brighten" width="100%"></a> |
 
 ## Winter evenings
 
 | Fontainebleau | Fremont Street |
 |:---:|:---:|
 | <a href="gallery/rink.webp"><img src="gallery/rink.webp" alt="Skaters move across a lit winter rink beside the blue hotel tower" width="100%"></a> | <a href="gallery/fremont.webp"><img src="gallery/fremont.webp" alt="Light patterns move down the Fremont Street canopy between downtown hotels" width="100%"></a> |
-
-| Midnight on the Sphere | Plaza fireworks |
-|:---:|:---:|
-| <a href="gallery/midnight.webp"><img src="gallery/midnight.webp" alt="The last seconds of the year count down to a burst of color on the Sphere" width="100%"></a> | <a href="gallery/plaza.webp"><img src="gallery/plaza.webp" alt="Gold and pink fireworks expand above Downtown Las Vegas near the Plaza" width="100%"></a> |
 
 ## Crossing the valley
 

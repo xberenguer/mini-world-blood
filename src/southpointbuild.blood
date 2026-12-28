@@ -20,8 +20,7 @@ priv fn point_yard(u:f64,v:f64,bias:i32)->PointSurface {
     }
     let gazebo=(u+110.0)*(u+110.0)+(v+102.0)*(v+102.0)
     if gazebo<54.0 {return point_surface(.Yard,5.6-0.05*gazebo,0xcf8751,0x713d2c,bias,151)}
-    let shade=u< -99.0 || v> -64.0
-    point_surface(.Yard,0.0,if shade {0xab9567u32} else {0xe2bc96},0x423342,bias,47)
+    point_surface(.Yard,0.0,0xe2bc96,0x423342,bias,47)
 }
 
 fn point_floor(u:f64,v:f64,bias:i32)->PointSurface {
@@ -64,26 +63,28 @@ priv fn point_wall(part:PointPart,x:i32,z:i32,shade:bool)->PointSurface {
     point_surface(part,0.0,day,night,bias,if top {144i32} else {74})
 }
 
-// Align the local shadows with the field's east-to-west horizon.
-// A projected wall need never paint over the nearer roof in its column.
+// Keep every caster at its footprint, even behind a nearer wall. Only
+// visible top faces receive light. Bit 7 distinguishes them from hidden
+// heights and also distinguishes a zero-rise pool from open ground.
 priv fn point_column(ground:[PointSurface],mut screen:[PointSurface],
-        mut shadow:[i32],col:i32) {
+        mut relief:[u8],mut spans:[PointSpan],col:i32) {
     let x=POINT_X+col
     let limit=POINT_H
+    let column=PointSpan{}
     for i in 0i32..POINT_H {
         let y=POINT_H-1-i
-        let row=y.to_u64()
         let k=(y*POINT_W+col).to_u64()
         let p=ground[k]
-        let from=if (x-2*(NORTH_LEFT-128))%3==0 && y>0 {row-1} else {row}
-        let sun=shadow[from]-1
-        shadow[row]=std.num.max(sun,p.rise)
         if p.part==.Open {continue}
+        let row=(POINT_W+y).to_u64()
+        spans[row].lo=std.num.min(spans[row].lo,col)
+        spans[row].hi=std.num.max(spans[row].hi,col+1)
+        column.lo=y
+        column.hi=std.num.max(column.hi,y+1)
+        relief[k]=p.rise.to_u8()
         let top=y-p.rise
         if top<0 || top>=limit {continue}
-        if sun>p.rise {
-            p.tone.day=twilight(ink_tone(p.tone.day,166),0x403e64,225)
-        }
+        relief[k]=relief[k]|128
         let at=(top*POINT_W+col).to_u64()
         let wall=std.num.min(limit,y+1)-top
         if wall>2 || ground[k-1].part==.Open || ground[k+1].part==.Open {
@@ -93,10 +94,11 @@ priv fn point_column(ground:[PointSurface],mut screen:[PointSurface],
         screen[at]=p
         let shade=ground[k-1].rise<ground[k+1].rise
         for z in 1i32..wall {
-            screen[at+(z*POINT_W).to_u64()]=point_wall(p.part,x,z,shade)
+            screen[at+(z*POINT_W).to_u64()]=point_lit_wall(p.part,x,z,shade)
         }
         limit=top
     }
+    spans[col.to_u64()]=column
 }
 
 fn point_model(stamp:u64)->Option<PointSite> {
@@ -110,17 +112,20 @@ fn point_model(stamp:u64)->Option<PointSite> {
         }
     }
     let screen=Vec.filled(count,PointSurface{})
-    let shadow=Vec.filled(POINT_H.to_u64(),0i32)
-    for i in 1i32..POINT_W-1 {
-        point_column(ground,mut screen,mut shadow,POINT_W-1-i)
+    let relief=Vec.filled(count,0u8)
+    let spans=Vec.filled((POINT_W+POINT_H).to_u64(),PointSpan{})
+    for x in 1i32..POINT_W-1 {
+        point_column(ground,mut screen,mut relief,mut spans,x)
     }
     let tones=Vec.filled(count,SiteTone{})
+    let day=Vec.filled(count,0u32)
     let mask=Vec.filled(count,PointPart.Open)
     let accents=Vec.with_capacity<PointAccent>(23000)
     for i in 0u64..count {
         let q=screen[i]
         if q.part==.Open {continue}
         tones[i]=q.tone
+        day[i]=q.tone.day
         mask[i]=q.part
         if q.ink>0 {
             accents.push(PointAccent{x:POINT_X+i.to_i32()%POINT_W,y:POINT_Y+i.to_i32()/POINT_W,
@@ -129,5 +134,6 @@ fn point_model(stamp:u64)->Option<PointSite> {
     }
     let palette=site_palette(tones,POINT_X,POINT_Y,POINT_W,46000)
     let cells=site_cells(palette,tones,POINT_X,POINT_Y,POINT_W)
-    .Some(PointSite{palette:palette,cells:cells,mask:mask,details:accents})
+    .Some(PointSite{palette:palette,cells:cells,mask:mask,details:accents,
+        relief:relief,spans:spans,day:day})
 }

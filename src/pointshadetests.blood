@@ -1,0 +1,85 @@
+namespace projector
+
+test "South Point shade moves from pool to casino while the crown stays in sunlight" {
+    let .Some(site)=point_model(0x176f9b437a4162c8u64) else {assert false;return}
+    // Projected world taps near local (-74,-89), (50,-87) and (-5,-41).
+    let pool=((5646-POINT_Y)*POINT_W+7600-POINT_X).to_u64()
+    let roof=((5585-POINT_Y)*POINT_W+7666-POINT_X).to_u64()
+    let crown=((5552-POINT_Y)*POINT_W+7611-POINT_X).to_u64()
+    assert site.mask[pool]==.Pool && site.mask[roof]==.Casino && site.mask[crown]==.Crown
+    let width=POINT_W.to_u64()
+    assert site.relief[pool]==128 && site.relief[roof+11*width]==139 && site.relief[crown+49*width]==177
+    // June 21, 2026 at 08, 12 and 16 Pacific.
+    let morning=vegas_date(1782054000000)
+    let early=point_shade(site,morning,Conditions{},65536)
+    let high=point_shade(site,vegas_date(1782068400000),Conditions{},65536)
+    let late=point_shade(site,vegas_date(1782082800000),Conditions{},65536)
+    assert early[pool]==255 && high[pool]==0 && late[pool]==0
+    assert early[roof]==0 && high[roof]==0 && late[roof]>0
+    assert (early[crown]|high[crown]|late[crown])==0
+    let found=false
+    for edge in site.details {
+        if edge.x!=7600 || edge.y!=5646 {continue}
+        assert point_accent_day(edge,early)==point_shade_day(edge.tone.day,255)
+        assert point_accent_day(edge,high)==edge.tone.day
+        found=true
+    }
+    assert found
+    let cloudy=point_shade(site,morning,Conditions{clouds:8},65536)
+    let half=point_shade(site,morning,Conditions{interpolated:true,cover:1024},65536)
+    assert cloudy[pool]>0 && cloudy[pool]<half[pool] && half[pool]<early[pool]
+    assert point_shade(site,morning,Conditions{},0).len()==0
+    assert point_shade(site,VegasTime{sun_up: -1},Conditions{},1000).len()==0
+}
+
+test "South Point shade crosses a gap and ends at the difference in height on either row sweep" {
+    let count=(POINT_W*POINT_H).to_u64()
+    for step in [-1i32,1] {
+        let relief=Vec.filled(count,0u8)
+        let shade=Vec.filled(count,0u8)
+        let spans=Vec.filled((POINT_W+POINT_H).to_u64(),PointSpan{})
+        // A hidden ten-unit caster reaches eight taps across a six-unit
+        // roof when each unit casts two taps. The tip has half coverage.
+        for d in [0i32,7,8,9] {
+            let row=120+step*d
+            spans[(POINT_W+row).to_u64()]=PointSpan{lo:210,hi:211}
+            relief[(row*POINT_W+210).to_u64()]=if d==0 {10u8} else {134}
+        }
+        point_sweep(mut shade,relief,spans,0.0,2.0*step.to_f64(),255)
+        assert shade[((114+7*step)*POINT_W+210).to_u64()]==255
+        assert shade[((114+8*step)*POINT_W+210).to_u64()]==128
+        assert shade[((114+9*step)*POINT_W+210).to_u64()]==0
+    }
+}
+
+test "South Point shade respects all four guarded phases and restores clipped camera groups" {
+    let .Some(site)=point_model(0x176f9b437a4162c8u64) else {assert false;return}
+    let t=vegas_date(1782054000000)
+    let bg=0x102030u32
+    let view=Vec.filled(1280*832,bg)
+    let clean=Vec.filled(CROP_SIZE,bg)
+    for p in [valley_pan(6428,4736),valley_pan(6429,4736),valley_pan(6428,4735),
+            valley_pan(6429,4735),valley_pan(4901,4400)] {
+        let marks=[0u64;832]
+        let rows=[0u64;238]
+        point_ground(mut view,mut marks,site,p,t,Conditions{},65536)
+        let phase=((p.x&1)+2*(p.y&1)).to_u64()
+        let bit=site_cell_bit(p.x,p.y)
+        let dim=0i32
+        let lit=0i32
+        for i in site.palette.first[phase]..site.palette.first[phase+1] {
+            let q=site.palette.colors[i]
+            let x=(q.x-p.x)/2
+            let y=(q.y-p.y)/2
+            if x<0 || x>=1280 || y<0 || y>=832 {continue}
+            let c=view[(y*1280+x).to_u64()]
+            if (site.cells[i]&bit)==0 {assert c==bg;continue}
+            assert (marks[y.to_u64()]&(1u64<<(x/20).to_u64()))!=0
+            if c==q.day {lit+=1} else {assert c!=bg;dim+=1}
+        }
+        assert lit>0
+        if p.x>=6428 {assert dim>0}
+        clear_district(mut view,clean,marks,mut rows,p)
+        for c in view {assert c==bg}
+    }
+}

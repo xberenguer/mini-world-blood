@@ -1,0 +1,55 @@
+namespace projector
+
+priv fn led_fixture()->Vec<u8> {
+    let data=Vec.filled(24+LED_STRIDE*3,255u8)
+    std.bytes.store_u32_le_slice(mut data,0,0x3244454c)
+    std.bytes.store_u32_le_slice(mut data,4,2)
+    std.bytes.store_u32_le_slice(mut data,8,2)
+    std.bytes.store_u32_le_slice(mut data,12,1)
+    std.bytes.store_u32_le_slice(mut data,16,65)
+    std.bytes.store_u32_le_slice(mut data,20,2)
+    let crc=std.hash.crc32c(data)
+    data.push_u32_le(crc)
+    data
+}
+
+test "Gallery requires distinct sources, complete frames and a matching checksum" {
+    let bytes=led_fixture()
+    assert led_valid(bytes)
+    assert !led_valid(bytes[..bytes.len()-1])
+    bytes[29]=2
+    assert !led_valid(bytes)
+    bytes[8]=65
+    let hash=std.hash.crc32c(bytes[..bytes.len()-4])
+    let end=bytes.len()-4
+    std.bytes.store_u32_le_slice(mut bytes,end,hash)
+    assert !led_valid(bytes)
+    assert !led_valid(bytes[..12])
+}
+
+test "Source-only Sphere replay handles frame boundaries, reverse and loop" {
+    let data=led_fixture()
+    let a=led_sample(data,0)
+    assert a.index==24 && a.prior==24+2*LED_STRIDE && a.mix==0
+    let b=led_sample(data,14999)
+    assert b.index==24 && b.mix==256
+    assert led_sample(data,15000).index==24+LED_STRIDE
+    assert led_sample(data,15124).index==24+LED_STRIDE
+    assert led_sample(data,15125).index==a.prior
+    assert led_sample(data,-1).index==a.prior
+    assert led_sample(data,15250).index==a.index
+}
+
+test "Gallery keeps the skyline and roof masks and never invents missing media" {
+    let data=led_fixture()
+    let day=Vec.filled(1280*832,0u32)
+    let buf=Vec.filled(1280*832,0u32)
+    let center=172u64*1280+890
+    day[center+1]=0xffffff
+    let t=VegasTime{daylight:256}
+    led_screen(mut buf,day,5000,t,.Some(data))
+    assert buf[center]!=0 && buf[center+1]==0 && buf[0]==0
+    let copy=Vec.filled(1280*832,0x212344u32)
+    led_screen(mut copy,day,5000,VegasTime{},.None)
+    for value in copy {assert value==0x212344}
+}

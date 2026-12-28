@@ -1,0 +1,31 @@
+# South Point freeway marquee
+
+The tall freestanding sign sits east of I-15, west of the arena. At the
+South Point camera (6428, 4736), look near (989, 958) for the base.
+The 90 ft pylon on Las Vegas Boulevard is a separate structure.
+
+## Evidence
+
+The [April 2025 Street View panorama](https://www.google.com/maps/@?api=1&map_action=pano&pano=EZPUEfgIgNe48QACBv9Fpw&heading=41.75&pitch=21.4) shows one tall display from the red header to the sill above the arch. The stepped frame is cream, with brown lattice inserts and a lantern on each pier. The observed Don Vito’s creative has a pale name band over a warm food image. The renderer samples those areas as colors at character scale. This is the newest capture checked for that camera, with no evidence here about the duration, other promotions or current playlist.
+
+- [USGS 3DEP Clark County project report](https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/metadata/NV_ClarkCounty_B22/USGS_NV_ClarkCounty_B22_Project_Report.pdf)
+  and [July 2022 point survey, work unit NV_ClarkCo_2_B22](https://s3-us-west-2.amazonaws.com/usgs-lidar-public/NV_ClarkCo_2_B22/ept.json)
+  establish the footprint independently of the photos. The sample uses
+  EPT nodes 8-132-171-126, 9-264-343-253, 10-529-687-506 and
+  [11-1058-1374-1012](https://s3-us-west-2.amazonaws.com/usgs-lidar-public/NV_ClarkCo_2_B22/ept-data/11-1058-1374-1012.laz).
+  Exclude noise classes 7 and 18. In the central 10 m square the median
+  class 2 elevation is about 694.0 m. Upper returns cluster near 743.8 m
+  with ledges near 735.1 and 713.9 m. The model uses an approximate 49.38 m envelope from the measured relief.
+
+## Registration and interpretation
+
+The South Point grid starts at 36.0117° N, 115.1761° W. The long axis
+runs about 2.15° north of east. The upper returns span approximately
+−318.7 to −290.7 m along that axis and 17.4 to 22.6 m toward local north.
+The centre is about 36.011777° N, 115.179492° W. The southwest camera
+sees the south panel (outward bearing about 178°), west return and cap.
+Projecting the southwest and southeast ends at grade gives (7410.71,
+5700.31) and (7425.65, 5689.47) in world half-samples. The front rises
+27.16 samples. The west end projects lower than the east.
+
+The single screen spans about 78% of the front width and most of the space between the two ledges. Aperture size, stone lighting and relative LED brightness are visual estimates. The image holds steady as the lighting changes. Check its continuity across the old insert line, open arch and return at (6428,4736). The sign occupies only about four columns by six rows of printable cells. A corner clip at (4858,4013) exercises both map boundaries. No source photograph or lettering is embedded in the code.
