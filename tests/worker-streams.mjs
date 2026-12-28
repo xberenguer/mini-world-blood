@@ -721,6 +721,8 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
     Object.defineProperty(buffer, 'byteLength', {value: 512 * MiB, writable: true});
     let used = 0, previous = 0;
     wasm = { memory: {buffer, grow(pages) {
+      if (typeof memory === 'number' && buffer.byteLength + pages * 65536 > memory * MiB)
+        throw new RangeError('capacity');
       if (memory === 'rim' && buffer.byteLength >= 1424 * MiB) throw new RangeError('roof');
       if (!memory || (memory === 'six' && buffer.byteLength >= 1408 * MiB)) throw new RangeError('capacity');
       buffer.byteLength += pages * 65536;
@@ -767,6 +769,8 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
     }
     for (const file of rimFiles) file[1] = 4;
     globalThis.take = () => env.vegas_web_data(28, 0, 0);
+    globalThis.zoom = (part = 42) => env.vegas_web_data(part, 0, 0);
+    globalThis.size = () => wasm.memory.buffer.byteLength / MiB;
     for (const file of regionFiles) file[1] = 4;
     globalThis.status = () => ({incoming, level, regionJob, failed, supportsRegion});
   `, host);
@@ -786,7 +790,8 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
     request.resolve({ status, headers: { get: () => encoding }, body });
     return controller;
   }
-  return { start, send, cancel, supply, requests, posts, calls, status: host.status, take: host.take };
+  return { start, send, cancel, supply, requests, posts, calls, status: host.status,
+    take: host.take, zoom: host.zoom, size: host.size };
 }
 
 test('region requires a current site, a current bridge, consent and sufficient memory', () => {
@@ -1276,5 +1281,166 @@ test('page offer and deployed worker pins agree without fetching or exposing arb
       [38,39,40,41,37].map(check);
     `,{self:{},message:offered.message});
     assert.deepEqual([...probes],match?[pins.bytes,pins.crc32c&65535,pins.crc32c>>>16,1,0]:[0,0,0,0,0]);
+  }
+});
+
+test('zoom waits while hidden, drains in order and preserves pending replay and LED input', async () => {
+  const f = publicFixture();
+  await turn();
+  f.send({ type: 'visibility', hidden: true });
+  f.send({ type: 'view', view: [1798502400123, -9728, 3780] });
+  f.send({ type: 'leds', bytes: Uint8Array.of(1, 2) });
+  f.send({ type: 'wall', part: 7, bytes: new Uint8Array(20) });
+  const taps = Array.from({ length: 131 }, (_, i) => [7, [1, -1, 0][i % 3], 0, 100 + i]);
+  for (const event of taps) f.send({ type: 'input', event });
+  assert.equal(f.timers.size, 0);
+  assert.equal(f.frames.length, 1);
+  const words = new Int32Array(f.memory.buffer, 0, 272);
+  for (const n of [64, 64, 3, 0]) {
+    if (f.frames.length === 1) f.send({ type: 'visibility', hidden: false });
+    else f.fire(1000 / 30);
+    assert.equal(words[3], n);
+    assert.deepEqual([...words.slice(8, 8 + 4 * n)], taps.splice(0, n).flat());
+    assert.deepEqual([...words.slice(268)], [20816, 123, -9728, 3780]);
+    assert.equal(words[7], 2);
+    assert.equal(words[264], 20);
+    assert.equal(f.timers.size, 1);
+  }
+  f.send({ type: 'input', event: [4, 1, 2, 500] });
+  f.fire(1000 / 30);
+  assert.deepEqual([...words.slice(268)], [0, 0, 0, 0]);
+});
+
+test('a zoom tap separates drag samples without losing it or the pointer release', async () => {
+  const f = publicFixture();
+  await turn();
+  const events = [[1, 510, 368, 0], [2, 2, 4, 1], [2, 3, 5, 2], [7, 1, 0, 3], [2, 4, 6, 4], [3, 5, 7, 5]];
+  for (const event of events) f.send({ type: 'input', event });
+  f.fire(1000 / 30);
+  const words = new Int32Array(f.memory.buffer, 0, 272);
+  assert.equal(words[3], 5);
+  assert.deepEqual([...words.slice(8, 28)], events.filter((_, i) => i !== 1).flat());
+});
+
+test('camera buttons use native activation and leave browser and clock key handling intact', () => {
+  const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+  const view = readFileSync(new URL('../web/view.js', import.meta.url), 'utf8');
+  const nodes = {}, handlers = {}, sent = [];
+  for (const [, tag, id, rest] of html.matchAll(/<(\w+)[^>]*?\bid="([^"]+)"([^>]*)>/g)) {
+    nodes[id] = {
+      dataset: {}, hidden: /\bhidden\b/.test(rest),
+      label: rest.match(/aria-label="([^"]+)"/)?.[1],
+      add() {}, focus() {}, addEventListener() {},
+      matches: selector => selector.split(', ').includes(tag),
+      click() { this.onclick({ detail: 0 }); },
+      setAttribute(name, value) { this[name] = value; },
+    };
+  }
+  let worker;
+  const buttons = ['zoom-in', 'zoom-reset', 'zoom-out'].map(id => nodes[id]);
+  vm.runInNewContext(view.replace('import.meta.url', 'location.href'), {
+    document: { documentElement: { dataset: {} }, getElementById: id => nodes[id],
+      querySelectorAll: () => buttons, addEventListener: (name, fn) => { handlers[name] = fn; } },
+    window: { addEventListener() {} }, navigator: { connection: { saveData: true } },
+    location: { href: 'https://local.invalid/', hash: '' }, URL, performance, Option: class {},
+    clearTimeout() {}, setTimeout() {},
+    Worker: class {
+      constructor() { worker = this; }
+      postMessage(data) { if (data.type === 'input') sent.push([...data.event].slice(0, 3)); }
+    },
+  });
+  assert.ok(buttons.every(b => b.disabled && b.matches('button')));
+  assert.deepEqual(buttons.map(b => b.label), ['Zoom in', 'Reset zoom to 1×', 'Zoom out']);
+  const frame = zoomPercent => worker.onmessage({ data: { type: 'frame', layer: 1, art: 0,
+    x: 0, y: 0, now: 1798502400123, shift: 0, zoomPercent } });
+  frame(); // A cached renderer has no lens.
+  assert.ok(nodes.zoom.hidden && nodes['zoom-help'].hidden);
+  frame(100);
+  assert.ok(!nodes.zoom.hidden && !nodes['zoom-help'].hidden && buttons.every(b => !b.disabled));
+  for (const button of buttons) button.click();
+  assert.deepEqual(sent.splice(0), [[7, 1, 0], [7, 0, 0], [7, -1, 0]]);
+  frame(133);
+  assert.match(nodes.zoom['aria-label'], /133%/);
+  nodes.loading.hidden = false;
+  worker.onmessage({ data: { type: 'zoom-unavailable' } });
+  assert.ok(!nodes.loading.hidden && nodes.error.hidden);
+  nodes.loading.hidden = true;
+  worker.onmessage({ data: { type: 'zoom-unavailable' } });
+  assert.match(nodes.error.textContent, /1×/);
+  assert.ok(buttons.every(b => !b.disabled));
+  for (const key of ['+', '-', '0']) {
+    for (const modifier of ['ctrlKey', 'metaKey']) {
+      handlers.keydown({ key, [modifier]: true, target: nodes.city, preventDefault: assert.fail });
+    }
+  }
+  handlers.keydown({ key: ' ', target: buttons[0], preventDefault: assert.fail });
+  for (const key of ['+', '-', '0', 'ArrowRight']) {
+    handlers.keydown({ key, code: key, target: nodes.city, preventDefault() {} });
+    handlers.keyup({ code: key });
+  }
+  assert.deepEqual(sent, [[4, 1, 0], [4, 1, 1], [4, -1, 0], [4, -1, 1], [4, 0, 0], [5, 101, 0]]);
+});
+
+test('lens reserves 37 MiB once, before or after the regional map, including retries', async () => {
+  const f = regionalFixture({ edition: '20261228c' });
+  assert.equal(f.size(), 512);
+  assert.equal(f.zoom(), 1);
+  assert.equal(f.size(), 549);
+  for (let i = 0; i < 2; i++) {
+    f.start();
+    assert.equal(f.size(), 1424 + 37);
+    assert.equal(f.zoom(), 1);
+    assert.equal(f.size(), 1424 + 37);
+    f.cancel();
+  }
+  const g = await throughSurvey();
+  await finishRim(g);
+  assert.equal(g.status().incoming, 6);
+  assert.equal(g.size(), 1424);
+  assert.equal(g.zoom(), 1);
+  assert.equal(g.size(), 1424 + 37);
+  assert.equal(g.zoom(43), 1);
+  assert.equal(g.size(), 1424 + 66);
+  assert.equal(g.take(), 3);
+  g.cancel();
+});
+
+test('wide lens adds 29 MiB only once, and a failed upgrade leaves closeups available', () => {
+  for (const limit of [577, 578]) {
+    const f = regionalFixture({ memory: limit });
+    assert.equal(f.zoom(), 1);
+    assert.equal(f.size(), 549);
+    for (let i = 0; i < 2; i++) {
+      assert.equal(f.zoom(43), +(limit === 578));
+      if (limit === 577) assert.equal(f.posts.at(-1).type, 'zoom-unavailable');
+      assert.equal(f.zoom(), 1);
+      assert.equal(f.size(), limit === 577 ? 549 : 578);
+      assert.equal(f.status().failed, false);
+    }
+  }
+});
+
+test('insufficient lens capacity keeps the city usable and optional map files fall back', () => {
+  const f = regionalFixture({ edition: '20261228c', memory: 1424 });
+  f.start();
+  assert.equal(f.zoom(), 0);
+  assert.equal(f.posts.at(-1).type, 'zoom-unavailable');
+  assert.equal(f.size(), 1424);
+  assert.equal(f.status().failed, false);
+  assert.equal(f.requests[0].options.signal.aborted, false);
+  f.cancel();
+
+  const roof = { bytes: 8482516, crc32c: 0xfeed1234, sha256: 'a'.repeat(64) };
+  for (const [part, extra] of [[42, 37], [43, 66]]) {
+    for (const [limit, size] of [[1407, 512], [1408, 1408], [1424, 1424], [1425, 1424 + 1/16]]) {
+      const g = regionalFixture({ edition: '20261228c', roof, memory: limit + extra });
+      assert.equal(g.zoom(part), 1);
+      g.start();
+      assert.equal(g.size(), size + extra);
+      assert.equal(g.requests.length, limit < 1408 ? 0 : 1);
+      if (limit < 1408) assert.equal(g.posts.at(-1).reason, 'memory');
+      assert.equal(g.status().failed, false);
+      g.cancel();
+    }
   }
 });

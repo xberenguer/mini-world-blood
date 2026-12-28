@@ -2,6 +2,8 @@
 const byId = id => document.getElementById(id);
 const city = byId('city'), status = byId('status'), clock = byId('clock');
 const place = byId('place'), help = byId('help'), art = byId('art');
+const zoom = byId('zoom');
+let lastZoom;
 const loading = byId('loading'), error = byId('error');
 const dialog = byId('region'), stopRegion = byId('region-stop'), edgeButton = byId('region-edge');
 const regionVersion = document.documentElement.dataset.region;
@@ -218,6 +220,12 @@ function present(data) {
     loading.hidden = true;
     if (!navigator.connection?.saveData && data.view !== 6) explore(2);
   }
+  // A cached worker or renderer may predate the zoom controls.
+  if (zoom && data.zoomPercent > 0 && lastZoom !== data.zoomPercent) {
+    if (!lastZoom) zoom.hidden = byId('zoom-help').hidden = false;
+    lastZoom = data.zoomPercent;
+    zoom.setAttribute('aria-label', `Map zoom, ${lastZoom}%`);
+  }
   layer = data.layer;
   if (layer === 6 && stopRegion && !stopRegion.hidden) {
     stopRegion.hidden = true;
@@ -329,6 +337,9 @@ function present(data) {
 worker.onmessage = ({ data }) => {
   if (data.type === 'bepis') byId('bepis-guide').hidden = false;
   if (data.type === 'frame') present(data);
+  if (data.type === 'zoom-unavailable' && loading.hidden && !dialog?.open) {
+    notice('Not enough memory to zoom. You can keep exploring at 1×.');
+  }
   if (data.type === 'progress' && data.layer === 6) {
     if (!regionPending() || stopRegion.hidden) return;
     const progress = byId('progress');
@@ -483,6 +494,13 @@ picker.onchange = () => {
 };
 picker.onblur = () => { lastMinute = undefined; };
 byId('home').onclick = () => navigate(10);
+// Native clicks cover touch, mouse, keyboard and assistive activation.
+// Leave the time keys and browser zoom shortcuts alone.
+if (zoom) {
+  byId('zoom-in').onclick = () => send(7, 1);
+  byId('zoom-reset').onclick = () => send(7, 0);
+  byId('zoom-out').onclick = () => send(7, -1);
+}
 place.onchange = () => {
   const chosen = destinations.find(row => row[0] === Number(place.value));
   if (chosen) navigate(chosen[0], chosen[2]);

@@ -7,7 +7,7 @@ extern service Browser {
     fn next(mut events:[i32])->i32="vegas_web_next"
     fn data(layer:i32,mut bytes:[u8])->i32="vegas_web_data"
     fn plates(mut strip:[u32],mut margins:[u32])->i32="vegas_web_plates"
-    fn picture(colors:[u32],now:i64,x:i32,y:i32,shift:i64,place:i32,layer:i32,art:i32,leds:i32,trips:i32,walls:i32,request:i32,observed:i64,view:i32)="vegas_web_present"
+    fn picture(colors:[u32],now:i64,x:i32,y:i32,shift:i64,place:i32,layer:i32,art:i32,leds:i32,trips:i32,walls:i32,request:i32,observed:i64,view:i32,zoom_percent:i32)="vegas_web_present"
 }
 
 fn web_south()->South needs {Browser} {
@@ -477,6 +477,8 @@ fn web_dispatch(mut city:WindowCity,mut nav:MacNavigation,mut input:MacInput,mut
         } else if code==6 && a>=0 && a<1440 {
             let base=if clock.replay {clock.shift} else {0i64}
             web_select(mut city,mut input,mut clock,base+web_pick_time(real+base,a),ms)
+        } else if code==7 && b==0 && a>= -1 && a<=1 {
+            zoom_request(mut city,a)
         }
     }
 }
@@ -603,6 +605,7 @@ pub fn browser()->i32 needs {Browser} {
     let art=web_ground(mut day,mut night,mut md,mut mn,mut city.cache.south,mut rim)
     city.cache.south.solar.survey_center=art!=1
     let bepis_done=web_bepis(mut city)
+    let zoom_ready=0i32
     while true {
         let action=Browser.next(mut events)
         if action<=0 {break}
@@ -743,6 +746,15 @@ pub fn browser()->i32 needs {Browser} {
         if keys.len()>0 {city.cache.south.sphere_visit=DomeCut{}}
         let wall=real+web_clock(city.dial,keys,mut clock,ms)
         if !window_start(mut city,day,night,md,mn,wall,ms,keys,blank[..0]) {return 2}
+        // Probe only after all taps in this frame. A canceled step needs
+        // no memory. Refuse a failed reservation before zoom_tick can draw.
+        if zoom_ready<43 && city.lens.target!=128 {
+            let part=if city.lens.target>128 {43i32} else {42}
+            if part>zoom_ready {
+                if Browser.data(part,mut signal[..0])==1 {zoom_ready=part}
+                else {zoom_request(mut city,0)}
+            }
+        }
         // The NWS gate treats any nonzero shift as a preview. A replay
         // remains a preview even if its instant happens to match the host.
         let gate=if clock.replay && clock.shift==0 {1i64} else {clock.shift}
@@ -753,9 +765,12 @@ pub fn browser()->i32 needs {Browser} {
         }
         window_observations(mut city,day,night,md,mn,rtc,wall,sample.sky,Observations{})
         web_rgba(mut canvas,city.pixels)
+        // Report the applied magnification, not the next stop. A width of
+        // 128 is 100 percent. Older workers ignore the trailing value.
         Browser.picture(canvas,city.now,city.pan.x,city.pan.y,clock.shift,nav.choice.to_i32(),layer,art,leds,
             (rtc.times.len()/12).to_i32(),walls,sample.request,sample.observed,
-            if waiting>0 {waiting} else if clock.replay {1} else {0})
+            if waiting>0 {waiting} else if clock.replay {1} else {0},
+            (12800+city.lens.width/2)/city.lens.width)
     }
     0
 }
@@ -982,4 +997,37 @@ test "Web replay holds cross whole days without changing the plain clock's rolli
         let plain=WebClock{shift:sign*86340000}
         assert web_clock(CityDial{value:plain.shift},[tap],mut plain,0)==0 && plain.shift==0
     }
+}
+
+test "Web zoom steps and reset leave the replay, camera, tour and clock input alone" {
+    let city=window_city()
+    city.pan=valley_pan(320,224)
+    let nav=MacNavigation{choice:13,start_ms:500}
+    let input=mac_input()
+    let clock=WebClock{shift: -123456,replay:true}
+    let words=[0i32;272]
+    words[3]=1
+    words[8]=7
+    let normal=city.lens.width
+    for direction in [1i32,1,0,-1,2,0] {
+        let previous=city.lens.target
+        words[9]=direction
+        web_dispatch(mut city,mut nav,mut input,mut clock,words,1000,1798428600000)
+        if direction==1 {assert city.lens.target<previous}
+        else if direction== -1 {assert city.lens.target>previous}
+        else if direction==0 {assert city.lens.target==normal}
+        else {assert city.lens.target==previous}
+    }
+    // Neither a malformed command nor the empty next frame resets a tap.
+    words[3]=2
+    words[9]=1
+    words[12]=7
+    words[13]=0
+    words[14]=1
+    web_dispatch(mut city,mut nav,mut input,mut clock,words,1001,1798428600001)
+    words[3]=0
+    web_dispatch(mut city,mut nav,mut input,mut clock,words,1002,1798428600002)
+    assert city.lens.target<normal && city.lens.width==normal
+    assert nav.choice==13 && nav.start_ms==500 && city.pan.x==320 && city.pan.y==224
+    assert clock.replay && clock.shift== -123456 && input.keys.count==0 && input.pointer.count==0
 }

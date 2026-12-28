@@ -360,6 +360,18 @@ async function readSupplement(job, file) {
   }
 }
 
+// Reserve only on demand. A successful grow may replace memory.buffer,
+// so never retain a typed view across this boundary.
+let lensBytes = 0;
+function reserveBytes(bytes) {
+  const memory = wasm.memory;
+  const pages = Math.ceil((bytes - memory.buffer.byteLength) / 65536);
+  try {
+    if (pages > 0) memory.grow(pages);
+    return memory.buffer.byteLength >= bytes;
+  } catch { return false; }
+}
+
 async function loadRegion() {
   const job = regionJob = { controller: new AbortController(), loaded: 0, reported: 0, reserved: false };
   rimEOF = 0;
@@ -376,35 +388,21 @@ async function loadRegion() {
   try {
     // Reserve before the first request. WebAssembly linear memory cannot
     // shrink, but a canceled allocation can be reused on a later attempt.
-    const memory = wasm.memory;
-    const pages = (1408 * MiB - memory.buffer.byteLength) / 65536;
-    if (pages > 0) memory.grow(pages);
-    if (memory.buffer.byteLength < 1408 * MiB) throw new Error('Insufficient memory');
+    if (!reserveBytes(1408 * MiB + lensBytes)) throw new Error('Insufficient memory');
     job.reserved = true;
-    let extras = false;
-    if (supportsRim) {
-      // The three bounded vectors, outgoing crop and lot bits fit 16 MiB.
-      // web/mountains.blood.in checks this budget independently.
-      try {
-        const extra = (1424 * MiB - memory.buffer.byteLength) / 65536;
-        if (extra > 0) memory.grow(extra);
-        extras = memory.buffer.byteLength >= 1424 * MiB;
-      } catch { /* Keep the six-file reservation. */ }
-      if (extras) job.total += rimFiles[0][1] + rimFiles[1][1];
-    }
+    // The three bounded vectors, outgoing crop and lot bits fit 16 MiB.
+    // Preserve the six-file fallback even after a previous zoom.
+    const extras = supportsRim && reserveBytes(1424 * MiB + lensBytes);
+    if (extras) job.total += rimFiles[0][1] + rimFiles[1][1];
     const details = extras && supportsDetails && detailAdvertised();
     if (details) job.total += detailFile.bytes;
     let roofs = lots;
     if (extras && newerLots) {
       const delta = nextLots.bytes - lots[1];
-      const pages = Math.ceil((1424 * MiB + delta - memory.buffer.byteLength) / 65536);
-      try {
-        if (pages > 0) memory.grow(pages);
-        if (memory.buffer.byteLength >= 1424 * MiB + delta) {
-          roofs = ['lots-' + nextLots.sha256 + '/lots', nextLots.bytes, 32];
-          job.total += delta;
-        }
-      } catch { /* Keep the original lots reservation. */ }
+      if (reserveBytes(1424 * MiB + lensBytes + delta)) {
+        roofs = ['lots-' + nextLots.sha256 + '/lots', nextLots.bytes, 32];
+        job.total += delta;
+      }
     }
     job.last = job.yieldAfter = performance.now();
     expire();
@@ -507,6 +505,18 @@ async function extend() {
 
 const env = {
   vegas_web_data(part, pointer, length) {
+    // A wider view also needs three temporary city surfaces. Reserve
+    // each tier once, even if the regional map was already requested.
+    if ((part === 42 || part === 43) && length === 0) {
+      const bytes = (37 + (part === 43 ? 29 : 0)) * MiB;
+      if (lensBytes >= bytes) return 1;
+      if (!reserveBytes(wasm.memory.buffer.byteLength + bytes - lensBytes)) {
+        postMessage({ type: 'zoom-unavailable' });
+        return 0;
+      }
+      lensBytes = bytes;
+      return 1;
+    }
     // Keep 13 separate from the North cast length probe on 12.
     // Modern Blood asks once at startup and acknowledges the final
     // step after decoding, validating and indexing an extension.
@@ -637,7 +647,7 @@ const env = {
     for (let i = 0; i < words[3]; i++) words.set(events.shift(), 8 + 4 * i);
     return 1;
   },
-  vegas_web_present(pointer, length, now, x, y, shift, place, layer, art, leds, trips, walls = 0, request, observed, viewState = 0) {
+  vegas_web_present(pointer, length, now, x, y, shift, place, layer, art, leds, trips, walls = 0, request, observed, viewState = 0, zoomPercent) {
     if (length !== 2560 * 1664) throw new Error('Unexpected frame size.');
     // A WebAssembly allocation can replace its memory buffer between frames.
     const view = new Uint8ClampedArray(wasm.memory.buffer, pointer, length * 4);
@@ -645,6 +655,7 @@ const env = {
     frame.maxLayer = supportsRegion ? 6 : layers.length - 1;
     if (viewState <= 1) replay = undefined;
     frame.view = viewState;
+    if (zoomPercent !== undefined) frame.zoomPercent = zoomPercent;
     if (request < 0) cancelWeather();
     if (request > 0) readWeather(request);
     if (observed !== undefined) frame.observed = Number(observed);
@@ -853,7 +864,9 @@ self.onmessage = ({ data }) => {
       }
       break;
     case 'input':
-      replay = undefined;
+      // A zoom tap changes neither the location nor the date of a link
+      // waiting on additional map sheets. Keep it in the normal FIFO.
+      if (data.event[0] !== 7) replay = undefined;
       // A drag provides its full displacement, so only its latest sample is needed.
       if (data.event[0] === 2 && events.at(-1)?.[0] === 2) events.pop();
       events.push(data.event);
