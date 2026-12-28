@@ -1,0 +1,104 @@
+namespace projector
+
+priv fn preserve_at(ms:i64)->i32 {
+    preserve_service(vegas_date(ms),DistrictClock{now:ms,phase:ms})
+}
+
+test "Springs Preserve runs on local visiting days with quiet holidays and hot afternoons" {
+    let noon=1798401600000i64
+    for i in 0i64..7 {
+        let now=noon+i*86400000
+        if i==2 || i==3 {assert preserve_at(now)==0;continue}
+        assert preserve_at(now-10800000)==0 && preserve_at(now-10740000)==256
+        assert preserve_at(now)==256 && preserve_at(now+14220000)==256
+        assert preserve_at(now+14280000)==0 && preserve_at(now+14400000)==0
+    }
+    for ms in [1795723200000i64,1798228800000] {assert preserve_at(ms)==0}
+    // Both DST transition Sundays, noon Pacific.
+    for ms in [1772996400000i64,1793563200000] {assert preserve_at(ms)==256}
+    let hot=1783191600000i64
+    assert preserve_at(hot)==256 && preserve_at(hot+3600000)==0
+    let t=vegas_date(noon)
+    let wet=DistrictClock{now:noon,phase:noon,sky:Conditions{rain:true}}
+    let storm=DistrictClock{now:noon,phase:noon,sky:Conditions{storm:true}}
+    assert preserve_service(t,wet)==128 && preserve_service(t,storm)==0
+    assert preserve_visible(west_pan(-3760,-1592)) && !preserve_visible(valley_pan(0,0))
+    assert !preserve_registered([]) && !preserve_registered([1u8,2,3])
+}
+
+test "Springs Preserve coaches stay spaced around the surveyed bends and clear both turnarounds" {
+    let a=preserve_lane(0.0)
+    let b=preserve_lane(PRESERVE_RUN)
+    assert std.f64.abs(a.x+0.66)<0.001 && std.f64.abs(a.y+6.56)<0.001
+    assert std.f64.abs(b.x+203.8)<0.001 && std.f64.abs(b.y-335.33)<0.001
+    assert std.f64.abs(preserve_lane(167.34).x+54.27)<0.001
+    assert std.f64.abs(preserve_lane(390.90).y-333.58)<0.001
+    for age in [0i32,225000,254999,255000,480000] {
+        for i in 0i32..4 {
+            let x=preserve_car(age,i)
+            assert x<0.01 || x>PRESERVE_RUN-0.01
+        }
+    }
+    for k in 0i32..2250 {
+        let t=k*100
+        for i in 0i32..4 {
+            let d=preserve_car(t,i)
+            let rev=preserve_car(t+255000,i)
+            assert std.f64.abs(d+rev-PRESERVE_RUN)<0.001
+            if i>0 {assert std.f64.abs(preserve_car(t,i-1)-d-7.5)<0.001}
+            if d<0.0 || d>=PRESERVE_RUN {continue}
+            let here=preserve_lane(d)
+            let next=preserve_lane(preserve_car(t+100,i))
+            let x=next.x-here.x
+            let y=next.y-here.y
+            assert x*x+y*y<0.31*0.31
+        }
+    }
+}
+
+test "Springs Preserve marks both camera parities and respects tree cover before ASCII fitting" {
+    let pix=Vec.filled(2560*1664,0x20321bu32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let mask=Vec.filled(WEST_SUN_BYTES,0u8)
+    let ref=Vec.filled(328*100,0x20321bu32)
+    let at=1798401670000i64
+    for i in 0i32..11 {
+        if i==1 {for value in mut mask {value=255}}
+        let p=match i {
+            8=>west_pan(-3760,-898),9=>west_pan(-2560,-1592),
+            _=>west_pan(-3760+i%2,-1592+(i/2)%2)
+        }
+        let phase=if i>=5 && i<=7 {at+7000} else {at}
+        let join=if i==5 || i==7 {MotionJoin{outgoing:at,weight:if i==5 {256} else {128}}}
+            else {MotionJoin{}}
+        let tiles=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        preserve_draw(mut pix,mut keys,mut tiles,p,mask,DistrictClock{now:at,phase:phase},join,256)
+        let rows=[0u64;238]
+        foreground_rows(mut rows,keys)
+        let count=0i32
+        let changed=0i32
+        for j in 0u64..ref.len() {
+            let x= -2808+(j%328).to_i32()-p.x
+            let y= -956+(j/328).to_i32()-p.y
+            if x<0 || y<0 || x>=2560 || y>=1664 {continue}
+            let k=(2560*y+x).to_u64()
+            if i==1 {ref[j]=pix[k]}
+            if pix[k]!=ref[j] {changed+=1}
+            if pix[k]==0x20321b {continue}
+            count+=1
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(512*row+col).to_u64()]==0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            assert (rows[row.to_u64()]&(1u64<<(col/8).to_u64()))!=0
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            if i!=10 {pix[k]=0x20321b}
+        }
+        if i==0 {assert count==0 && tiles==0} else {assert count>0}
+        if i==6 || i==7 {assert changed>30} else {assert changed==0}
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+}
