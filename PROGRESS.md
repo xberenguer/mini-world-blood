@@ -2,6 +2,14 @@
 
 ## 27 December 2026
 
+### Western travel and motion in the browser
+
+The [browser changes](https://github.com/xberenguer/mini-world-blood/pull/85) keep the prior view while the western map arrives. With matching local artwork, five map layers and the same 785 trip patterns, the preview at `040ac07` matched the Mac image in 100 full frames (425,984,000 pixels). These included approaches to both ends of 12L/30R, a stop on [Meadows Lane](docs/WESTBUS.md), a closed-door signal wait, a quiet street, and the return home. The comparison deliberately split all four bytes of the western checksum across separate transfers.
+
+Chrome passed manual map limits, clock controls, reload, seven solar failures and five rejected western files. The late arrival after cancel did not move the camera. The public viewer still uses the public map unless matching private inputs are supplied.
+
+Next, reduce the last frame cost of checking a completed western download, then retest a canceled jump and network interruptions.
+
 ### Memory during map loads
 
 [Incremental northern decoding](docs/BROWSER.md) brought the Wasm allocation at the first northern frame from 269.81 to 207.19 MiB and after opening the west from 432.50 to 382.88 MiB. All 156 paired frames matched, including failed transfers and retries, the previous northern layer and missing sunlight data. The mixed-version check covered another 33 frames in each worker and program combination. Four paired browser launches had overlapping startup times.
