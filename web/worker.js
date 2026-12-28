@@ -18,6 +18,7 @@ let transferring = 0, sliced = false, prepared = false;
 const northCast = ['northcast', 360036, 12];
 let wantsCast = false;
 let nextDraw = Infinity, replay;
+let bepisFetch;
 
 // The worker invokes the suspended Blood loop synchronously. Keep only
 // this chunk until it has been copied. A missing chunk discards a short
@@ -254,7 +255,7 @@ const env = {
       if (part === 9 || level === 3) streamed.add(part);
       return bytes?.length ?? (transferring === part ? -1 : 0);
     }
-    if ((part === 4 || part === 2) && length === 0) return bytes?.length ?? 0;
+    if ((part === 4 || part === 2 || part === 14) && length === 0) return bytes?.length ?? 0;
     // Only the two fixed-size raster decoders can request subspans.
     const span = part === 2 || (part === 3 && transferring === 13);
     if (!bytes || length > bytes.length || (!span && length !== bytes.length)) return 0;
@@ -337,6 +338,8 @@ function suspend() {
 
 function stop(error) {
   cancelWeather();
+  bepisFetch?.abort();
+  maps.delete(14);
   running = false;
   failed = true;
   clearTimeout(timer);
@@ -366,7 +369,7 @@ function draw() {
   }
 }
 
-// Both optional files are same-origin, have fixed decoded sizes and match
+// Published files are same-origin, have fixed decoded sizes and match
 // the checked desktop release. Never use partial image pairs or expose a
 // chosen file to the network. A failed download leaves the survey usable.
 async function editionBytes(file, length, expected, signal) {
@@ -401,6 +404,24 @@ async function editionBytes(file, length, expected, signal) {
   return bytes;
 }
 
+// Public ASCII show only. Blood probes file 14 on startup and on regular
+// frames. A late delivery must never restart a link or replace local LEDs.
+async function loadBepis() {
+  const job = bepisFetch = new AbortController();
+  const timeout = setTimeout(() => job.abort(), 60000);
+  try {
+    const bytes = await editionBytes('bepis.txt.gz', 10205966,
+      '28447f056dbf923b2c143edb517fa49c70374a7c50db36a17fe45a1319ec6587', job.signal);
+    if (!failed && !job.signal.aborted && bepisFetch === job) maps.set(14, bytes);
+  } catch {
+    // Absent, interrupted or unverified shows leave the usual program intact.
+    job.abort();
+  } finally {
+    clearTimeout(timeout);
+    if (bepisFetch === job) bepisFetch = undefined;
+  }
+}
+
 async function loadEdition(illustrated, signal) {
   const bus = editionBytes('deuce.json', 60097,
     '27a9dff9511b168e3b19b031b7e1e7ff27112c11e3e7cb48b1ebc0e3d891e40a', signal)
@@ -423,17 +444,23 @@ async function start(canvas, edition, illustrated) {
     if (!response.ok) throw new Error('Unable to load Blood.');
     return WebAssembly.instantiate(await response.arrayBuffer(), { env });
   });
-  // Give the smaller companion the whole map download plus a short grace
-  // period. An unresponsive server must never block the first frame.
+  // Give published options the South download plus a single startup grace.
+  // A linked view can use a verified show immediately on the first frame.
   const optional = new AbortController();
   const sunlight = readLayer(0, optional.signal).catch(() => {});
   const plates = edition === 'city1' ? loadEdition(illustrated, optional.signal) : null;
-  const [{ instance }] = await Promise.all([loadCode, readLayer(1)]).catch(error => {
+  const required = Promise.all([loadCode, readLayer(1)]);
+  const show = edition === 'city1' ? loadBepis() : null;
+  const [{ instance }] = await required.catch(error => {
     optional.abort();
     throw error;
   });
-  const grace = setTimeout(() => optional.abort(), 2500);
-  await Promise.all([sunlight, plates]);
+  // Only the show can continue beyond this deadline, on its own signal.
+  let grace;
+  const deadline = new Promise(resolve => {
+    grace = setTimeout(() => { optional.abort(); resolve(); }, 2500);
+  });
+  await Promise.all([sunlight, plates, Promise.race([show, deadline])]);
   clearTimeout(grace);
   wasm = instance.exports;
   wasm.__wasm_call_ctors?.();

@@ -121,14 +121,19 @@ priv fn led_rgb(data:[u8],i:u64)->u32 {
 // Model only the missing side(s) of a reviewed cut. For two hard
 // endpoints, share a short dip across the seam. A single missing
 // ramp ends at the native fade with no additional dark interval.
-priv fn led_gain(cuts:[u8],n:u64,i:u64,at:i64,duration:i64)->u32 {
+priv fn led_boundary(cuts:[u8],n:u64,i:u64,at:i64,duration:i64,inserted:bool)->u32 {
     if cuts.len()!=n+12 {return 256}
     let head=at<duration-at
     let edge=if !head {i} else if i==0 {n-1} else {i-1}
     let mode=cuts[8+edge]
+    // A public spot interrupts the last -> first cut. Both new
+    // neighbours have hard edges. Keep native fades on recorded sides.
+    if inserted && edge==n-1 {mode=if head {mode|1u8} else {mode|2u8}}
     let side=if head {2u8} else {1u8}
     if (mode&side)==0 {return 256}
-    let distance=if head {at} else {duration-at}
+    led_edge(mode,if head {at} else {duration-at})
+}
+fn led_edge(mode:u8,distance:i64)->u32 {
     let dip=if mode==3 {LED_HZ/10} else {0i64}
     let ramp=LED_HZ/5
     if distance>=dip+ramp {return 256}
@@ -137,7 +142,7 @@ priv fn led_gain(cuts:[u8],n:u64,i:u64,at:i64,duration:i64)->u32 {
 
 // Select one real exposure. Its gain follows the continuous phase
 // within the row, independent of exposure rate and seek history.
-priv fn led_exposure(data:[u8],ms:i64,cuts:[u8])->(u64,u32) {
+fn led_duration(data:[u8])->i64 {
     let n=std.bytes.load_u32_le(data,4).to_u64()
     let width=led_entry(data)
     let cycle=0i64
@@ -146,7 +151,16 @@ priv fn led_exposure(data:[u8],ms:i64,cuts:[u8])->(u64,u32) {
         let frames=std.bytes.load_u32_le(data,row+4).to_i64()
         cycle+=frames*led_period(data,row,width)
     }
-    let at=((ms%cycle)*120%cycle+cycle)%cycle
+    cycle
+}
+priv fn led_exposure(data:[u8],ms:i64,cuts:[u8])->(u64,u32) {
+    let cycle=led_duration(data)
+    led_at(data,((ms%cycle)*120%cycle+cycle)%cycle,cuts,false)
+}
+fn led_at(data:[u8],ticks_from_start:i64,cuts:[u8],inserted:bool)->(u64,u32) {
+    let at=ticks_from_start
+    let n=std.bytes.load_u32_le(data,4).to_u64()
+    let width=led_entry(data)
     let start=8+width*n
     for i in 0u64..n {
         let row=8+width*i
@@ -154,7 +168,7 @@ priv fn led_exposure(data:[u8],ms:i64,cuts:[u8])->(u64,u32) {
         let ticks=led_period(data,row,width)
         let duration=frames.to_i64()*ticks
         if at<duration {
-            return (start+(at/ticks).to_u64()*LED_STRIDE,led_gain(cuts,n,i,at,duration))
+            return (start+(at/ticks).to_u64()*LED_STRIDE,led_boundary(cuts,n,i,at,duration,inserted))
         }
         start+=frames*LED_STRIDE
         at-=duration
@@ -166,17 +180,24 @@ fn led_sample(data:[u8],ms:i64)->u64 {
     led_exposure(data,ms,empty[..0]).0
 }
 
-// Validated local recordings take precedence over the public program.
+// The legacy player remains available without the public reel.
 fn led_screen(mut out:[u32],day:[u32],ms:i64,t:VegasTime,pack:Option<LedPack>) {
     let .Some(source)=pack else {exosphere(mut out,day,ms,t);return}
-    let sample=led_exposure(source.data,ms,source.cuts)
+    led_draw(mut out,day,t,source.data,led_exposure(source.data,ms,source.cuts))
+}
+fn led_draw(mut out:[u32],day:[u32],t:VegasTime,data:[u8],sample:(u64,u32)) {
     let face=sample.0
-    let gain=sample.1
+    led_glass(mut out,day,t,sample.1,led_rgb(data,face),data[face+3..face+LED_STRIDE],[])
+}
+
+// Use one optical path, including nearby light spill, seams and curvature,
+// for recorded RGB frames and the public indexed ASCII reels.
+fn led_glass(mut out:[u32],day:[u32],t:VegasTime,gain:u32,hue:u32,rgb:[u8],pixels:[u32]) {
     let power=256-t.daylight
     if power>1 && gain>0 {
-        let hue=twilight(led_rgb(source.data,face),0,gain)
-        sphere_reflection(mut out,889,185,88,hue,power*2/3)
-        sphere_reflection(mut out,886,201,53,hue,power/3)
+        let reflection=twilight(hue,0,gain)
+        sphere_reflection(mut out,889,185,88,reflection,power*2/3)
+        sphere_reflection(mut out,886,201,53,reflection,power/3)
     }
     for y in 142i32..199 {for x in 859i32..922 {
         let at=(y*1280+x).to_u64()
@@ -184,7 +205,8 @@ fn led_screen(mut out:[u32],day:[u32],ms:i64,t:VegasTime,pack:Option<LedPack>) {
         let v=(y.to_f64()-171.8)/30.9
         let r=u*u+v*v
         if r>1.0 || v>0.88-0.27*u*u || luma(day[at])>119 {continue}
-        let c=led_rgb(source.data,face+3+3*((y-142)*64+x-858).to_u64())
+        let cell=((y-142)*64+x-858).to_u64()
+        let c=if pixels.len()>0 {pixels[cell]} else {led_rgb(rgb,3*cell)}
         // Zero emission retains the same glass as a recorded black frame.
         let emission=if gain==256 {c} else {twilight(c,0,gain)}
         let lit=twilight(day[at]&0xffffff,emission,(t.daylight/5+5).to_u32())

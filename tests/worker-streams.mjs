@@ -2,6 +2,7 @@
 // No build or network. Exercise the worker with local streams and a tiny
 // suspended import stub. The decoder and weather parser stay in Blood.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { DecompressionStream, ReadableStream } from 'node:stream/web';
@@ -541,4 +542,139 @@ test('an unacknowledged preparation is bounded and releases unread North inputs'
   assert.equal(f.posts.at(-1).type, 'error');
   assert.equal(f.env.vegas_web_data(12, 0, 0), 0);
   assert.equal(f.env.vegas_web_data(2, 0, 0), 0);
+});
+
+// A fresh worker per case. Only the size and digest of the public show
+// change in this VM. No city assets, real fetches, WASM or wall timers.
+function publicFixture(edition, illustrated, broken = false) {
+  const bytes = Uint8Array.of(65, 66, 67, 68);
+  const hash = data => createHash('sha256').update(data).digest();
+  const tiny = source.replace(/editionBytes\('bepis\.txt\.gz',\s*10205966,\s*'[a-f0-9]{64}'/,
+    "editionBytes('bepis.txt.gz', 4, '" + hash(bytes).toString('hex') + "'");
+  assert.ok(tiny !== source, 'public show descriptor missing');
+  const jobs = [], timers = new Set(), posts = [], frames = [];
+  const memory = { buffer: new ArrayBuffer(2048) };
+  let state = 0;
+  const wasm = {
+    memory, blood_alloc: () => 1200,
+    asyncify_get_state() { return state; },
+    asyncify_start_rewind() { state = 2; },
+    asyncify_stop_rewind() { state = 0; },
+    asyncify_start_unwind() { state = 1; },
+    asyncify_stop_unwind() { state = 0; },
+    vegas_web_run() {
+      if (env.vegas_web_next(0, 272) === 0) return;
+      const words = new Int32Array(memory.buffer, 0, 272);
+      frames.push({ size: env.vegas_web_data(14, 0, 0), leds: words[7], link: [...words.slice(268)] });
+      env.vegas_web_next(0, 272);
+    },
+  };
+  const host = {
+    self: {}, AbortController, DecompressionStream, performance: { now: () => 0 },
+    postMessage: data => posts.push(data),
+    setTimeout(fn, ms) { const timer = { fn, ms }; timers.add(timer); return timer; },
+    clearTimeout(timer) { timers.delete(timer); },
+    crypto: { subtle: { digest: (algorithm, data) => algorithm === 'SHA-256' ? hash(data) : null } },
+    WebAssembly: { instantiate: () => ({ instance: { exports: wasm } }) },
+    fetch: (url, options) => new Promise(resolve => jobs.push({ url, options, resolve })),
+  };
+  const env = vm.runInNewContext(tiny + '\nlayers[1][1] = 4; env;', host);
+  const send = data => host.self.onmessage({ data });
+  send({ type: 'start', edition, illustrated, hidden: false, view: [1798502400123, -210, 56] });
+  const find = url => jobs.find(job => job.url === './' + url);
+  const show = find('bepis.txt.gz');
+  for (const job of jobs) {
+    if (job === show) continue;
+    if (job === find('vegas.wasm')) job.resolve({ ok: !broken, arrayBuffer: () => new ArrayBuffer(0) });
+    else if (job === find('south.bin.gz')) reply(job, northBytes);
+    else job.resolve({ ok: false });
+  }
+  const fire = ms => {
+    const timer = [...timers].find(t => t.ms === ms);
+    assert.ok(timer, 'missing timer ' + ms);
+    timers.delete(timer);
+    timer.fn();
+  };
+  const read = n => env.vegas_web_data(14, 1100, n);
+  return { show, find, send, bytes, frames, fire, read, memory, posts, timers };
+}
+
+test('city1 survey and illustration deliver one verified public file alongside the original link', async () => {
+  for (const illustrated of [false, true]) {
+    const f = publicFixture('city1', illustrated);
+    assert.equal(!!f.find('strip.bin.gz'), illustrated);
+    assert.ok(f.find('deuce.json'));
+    assert.equal(f.show.options.mode, 'same-origin');
+    assert.equal(f.show.options.redirect, 'error');
+    assert.notEqual(f.show.options.signal, f.find('sun.bin.gz').options.signal);
+    f.send({ type: 'leds', bytes: Uint8Array.of(1, 2) });
+    reply(f.show, f.bytes, illustrated);
+    await turn();
+    for (let i = 0; illustrated && i < 50 && !f.frames.length; i++)
+      await new Promise(resolve => setTimeout(resolve, 1));
+    assert.deepEqual(f.frames, [{ size: 4, leds: 2, link: [20816, 123, -210, 56] }]);
+    assert.equal(f.read(1), 0);
+    assert.equal(f.read(0), 4);
+    assert.equal(f.read(4), 1);
+    assert.deepEqual(new Uint8Array(f.memory.buffer, 1100, 4), f.bytes);
+    assert.equal(f.read(4), 0);
+    f.fire(1000 / 30);
+    assert.equal(f.frames.at(-1).size, 0);
+    assert.deepEqual([...f.timers].map(t => t.ms), [1000 / 30]);
+  }
+});
+
+test('no edition, no public show request or message-based installation', async () => {
+  const f = publicFixture(undefined, true);
+  assert.equal(f.show, undefined);
+  f.send({ type: 'wall', part: 14, bytes: new Uint8Array(32) });
+  f.send({ type: 'bepis', bytes: f.bytes });
+  await turn();
+  assert.equal(f.frames[0].size, 0);
+});
+
+test('show survives startup grace and becomes available without restoring a canceled link', async () => {
+  const f = publicFixture('city1', false);
+  await turn();
+  assert.equal(f.frames.length, 0);
+  f.fire(2500);
+  await turn();
+  assert.equal(f.frames[0].size, 0);
+  assert.ok(f.find('sun.bin.gz').options.signal.aborted);
+  assert.equal(f.show.options.signal.aborted, false);
+  f.send({ type: 'view' });
+  reply(f.show, f.bytes);
+  await turn();
+  f.fire(1000 / 30);
+  assert.deepEqual(f.frames[1], { size: 4, leds: 0, link: [0, 0, 0, 0] });
+});
+
+test('missing, short, oversize and wrong-digest shows leave ordinary playback usable', async () => {
+  for (const body of [null, [1], [1, 2, 3, 4, 5], [65, 66, 67, 69]]) {
+    const f = publicFixture('city1', false);
+    if (body) reply(f.show, Uint8Array.from(body));
+    else f.show.resolve({ ok: false });
+    await turn();
+    assert.equal(f.frames[0].size, 0);
+    assert.ok(f.posts.every(p => p.type === 'progress'));
+    assert.deepEqual([...f.timers].map(t => t.ms), [1000 / 30]);
+  }
+});
+
+test('show timeout and fatal worker guard discard even a late successful response', async () => {
+  for (const broken of [false, true]) {
+    const f = publicFixture('city1', false, broken);
+    await turn();
+    if (!broken) {
+      f.fire(2500);
+      await turn();
+      f.fire(60000);
+    }
+    assert.ok(f.show.options.signal.aborted);
+    reply(f.show, f.bytes);
+    await turn();
+    assert.equal(f.read(0), 0);
+    assert.equal(f.posts.filter(p => p.type === 'error').length, Number(broken));
+    assert.equal(f.frames.length, broken ? 0 : 1);
+  }
 });
