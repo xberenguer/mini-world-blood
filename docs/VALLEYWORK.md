@@ -20,27 +20,114 @@ bring both heads forward without force pushing. Coordinate any changes to
 the shared projection, clock, pack format or release tooling before editing.
 Keep the existing city available while validating the larger one.
 
-## Open terrain handoff
+## Reproduce the regional baseline
 
-At mountain revision `17ae2b2`, the Linux side has reproduced both road
-files byte for byte from the December 26, 2026 Nevada OpenStreetMap
-extract. It still needs the matching elevation and seasonal files. The
-preferred handoff is a reproducible preparation tool with pinned inputs.
-Where private transfer is already authorized, stage complete files outside
-the checkout in `~/.local/share/mini-world-blood/staging/mountain-17ae2b2/`
-on the receiving Linux host. Include a SHA-256 manifest and provenance.
-Keep incomplete transfers and unreleased data out of active installations.
+The [terrain and season recipe](TERRAIN-BUILD.md) now supplies both missing
+layers. The December 28 reference build regenerated **all five files** from
+the pinned public numerical inputs, outside the project. The four relief
+windows, two land-cover tiles, 67 paired spectral windows and 127 available
+MODIS composites are reproducible inputs. This is a typical seasonal
+landscape. It does not claim current snow, lake levels or plant conditions.
 
-| Input | Bytes | Identifier at this revision | Linux check |
-| --- | ---: | --- | --- |
-| `ridge.bin` | 352,548,900 | CRC32C `c44aa639` | Pending |
-| `season.bin` | 4,149,144 | CRC32C `7b5ad122` | Pending |
-| `mountain-roads.bin` | 2,149,888 | SHA-256 `3cdbf2b86f988a9e30b528a4347b888cd71f42b2cfd50ff228a46a1288ab0a13` | Matched |
-| `mountain-streets.bin` | 1,665,044 | SHA-256 `009acc00dbc9a9b7d121dcc4cca4590998e6ad8b319199f0c6fbc78756fc0b59` | Matched |
+| Public layer | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `ridge.bin` | 352,548,900 | `c6b17916630d5b31a7addf90ad0c2bd529ff23842efa2ee7bb0019f29c8712f2` |
+| `season.bin` | 4,149,144 | `0a6172df74983a69ff90f17c754d03903e6d4cb19c19f2f4e1f0433745dce321` |
+| `mountain-roads.bin` | 2,149,888 | `3cdbf2b86f988a9e30b528a4347b888cd71f42b2cfd50ff228a46a1288ab0a13` |
+| `mountain-streets.bin` | 1,665,044 | `009acc00dbc9a9b7d121dcc4cca4590998e6ad8b319199f0c6fbc78756fc0b59` |
+| `basin.bin` | 401,313,492 | `a29d891b7703517cfb97a8b04c539471fc9b982d91368861aca02df17a2c26b1` |
 
-Before promoting, check the four city edges and corners, both half-sample
-offsets, major roads and residential streets, camera home, a trip from the
-Strip to Lake Mead and back, and missing or incompatible packs. Compare
-night, winter and summer images in the final ASCII display. Report gaps
-where a street is absent or obscured. A matching projection alone cannot
-certify visible continuity.
+Start with a registered city including both western surveys. To generate
+the optional files locally, run the terrain recipe into a separate
+`$survey` directory. Put the [pinned Nevada extract](MOUNTAINROADS.md#preparation-and-checks)
+beside the two grids as `nevada-latest.osm.pbf`. In the same environment
+install `osmium==4.4.0` and put Blood 0.0.22 on the path.
+
+```sh
+export OSMIUM_POOL_THREADS=1
+python3 -B tools/valley_roads.py "$survey/nevada-latest.osm.pbf" "$survey/mountain-roads.bin"
+python3 -B tools/valley_streets.py "$survey/nevada-latest.osm.pbf" "$survey/mountain-roads.bin" "$survey/mountain-streets.bin"
+tools/prepare-neighborhoods.sh "$survey"
+python3 -B tools/terrain/export.py "$survey" --to ../regional-gzip
+python3 -B tools/terrain/export.py ../regional-gzip --check
+```
+
+The Blood preparation reads 6,922,086 points and 829,962 ways from
+[Geofabrik's December 26 Nevada data](https://download.geofabrik.de/north-america/us/nevada.html).
+It bakes 533 occupied sectors with an overlap before indexing 4,153
+neighborhood sections. Allow about 5 GiB of additional working space for
+the temporary blocks. The index keeps two color dictionaries, heights,
+surface material and measured development. Both the neighborhood survey and
+road tables derive from © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
+under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/).
+See [the terrain credits](TERRAIN-BUILD.md#registration-and-surface-measurements)
+for the other sources. No source imagery or capture is required to build
+these numeric layers.
+
+## Exploring the full rectangle
+
+Place the five uncompressed files beside the existing district files in
+a separate test installation. Start the ordinary city window. On macOS,
+choose **LV → Mountains & Lake Mead**. The submenu covers four Red Rock
+stops, Charleston Peak, Potosi, Jean and four Lake Mead stops. Choose
+**Central Strip** to return. Panning remains manual. The camera can move
+from `-37888` to `25088` horizontally and `-21504` to `19840` vertically
+in display pixels. These limits leave the entire viewport on the map.
+
+The 128 by 84 grid contains 10,752 sections of 256 by 256 source samples.
+Up to 30 touch one view. The city keeps its existing terrain, moving
+objects and clock. At the old edge the renderer combines both source
+grids before the half-pixel camera sample and final ASCII fit. This
+preserves roads on the same projection. It can leave changes in the
+color of open ground, density of houses or local road detail. Check
+[municipal coverage](MOUNTAINCOVERAGE.md) before claiming completeness.
+
+A missing or corrupt main terrain, seasonal grid or road table keeps
+travel within the ordinary city. Without the extra streets or neighborhoods
+the valid terrain still runs at reduced detail. Keep incomplete downloads
+out of active installations. The five files occupy about 726.5 MiB
+uncompressed. The full native app peaked around 1.5 GiB in one cold proof.
+This measurement includes the rest of the city and is machine-dependent.
+
+## Native verification and handoff
+
+The city and the extension have separate diagnostic arguments. Each writes
+a complete, printable ASCII frame to `view-proof.ppm` in the test directory.
+Save each result before running another command. An ordinary city proof
+still rejects a position beyond its limits.
+
+```sh
+./projector --view-proof 1798479000000 0 600
+./projector --mountain-proof 1798479000000 0 600
+./projector --mountain-proof 1798479000000 -13700 600
+./projector --mountain-proof 1798479000000 25032 -9710
+./projector --mountain-proof 1781968220550 23490 -13372
+```
+
+At `3f1c2a8`, 1,712 Mac guards and 1,707 Linux guards passed with two and
+seven platform skips, respectively. The two hosts matched 323 fixed
+frames, including 32 regional cameras and times. Each passed the ordinary
+406-frame ASCII survey. A separate 168-frame Mac navigation pass checked
+all 11 new stops, the four corners, movement along each axis, Home and
+one-pixel steps over each old edge. The signed Mac window and the Linux
+Wayland compositor changed size, animated and restarted. A Linux virtual
+machine provided that comparison.
+
+### Omarchy installation on December 28
+
+The installed ARM64 build at `7aef1f6` loaded all five matching regional
+files on the physical machine. The native suite passed 1,708 tests with
+seven platform skips. The 406-frame check covered 49,473,536 cells. A
+separate private Wayland test of the regional build dragged from the
+Strip through the former edges to Lake Mead at `(25032, -9710)` and
+Callville Bay at `(22136, -16342)`. Home returned to `(0, 0)`. The live
+wallpaper ran at 2560 × 1664. Camera travel and matching file hashes
+do not establish complete neighborhood detail or street alignment.
+
+At pan `-13700 600`, the two directions of [CC 215 northbound](https://www.openstreetmap.org/way/663984376)
+and [southbound](https://www.openstreetmap.org/way/663990935) cross the
+old edge at display x = 1214 and approximately y = 786 and 816. Both
+roads remain visible in the fixed frame. The rest of the valley still
+needs individual checks of bridges, obstructions, lanes and local traffic.
+Next, compare all crossings at night, include dated work zones where
+verified and keep time-of-day estimates distinct from observed counts.
