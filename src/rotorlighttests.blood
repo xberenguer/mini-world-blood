@@ -128,3 +128,82 @@ test "Rotorcraft beacon reaches printable cells on both day and night background
         }
     }
 }
+
+test "Rotorcraft separate taxi and landing lamps from position lights and the fin pulse" {
+    let ax=AirAxes{u:1.0,v:0.0,right_x:0.0,right_y:1.0}
+    for code in ["EC30","AS50","R22","R44","H500"] {
+        let p=Plane{model:airframe(code,""),opacity:256,ground:true}
+        let plan=rotor_plan(p.model.rotor_type)
+        let pair=code=="EC30" || code=="AS50"
+        let dark=rotor_running_lamps(p,plan)
+        assert dark.forward_power==0 && rotor_beacon(p,0)==0
+        p.speed=1.0
+        assert rotor_running_lamps(p,plan).forward_power==(if pair {32} else {0})
+        p.speed=2.0
+        let taxi=rotor_running_lamps(p,plan)
+        assert taxi.forward_power==(if pair {64} else {0}) && rotor_beacon(p,0)==256
+        p.ground=false
+        p.speed=0.0
+        let hover=rotor_running_lamps(p,plan)
+        assert hover.forward_power==256 && rotor_beacon(p,0)==256
+        assert hover.along==taxi.along && hover.side==taxi.side && hover.rear==taxi.rear
+        if pair {
+            assert taxi.forward_side<0.0 && hover.forward_side== -taxi.forward_side
+            let pix=Vec.filled(2560*32,0u32)
+            let x=(64.5+taxi.front).to_u64()
+            rotor_positions(mut pix,ax,64.0,16.0,taxi,256)
+            let port=pix[15*2560+x]
+            assert port!=0 && pix[17*2560+x]==0
+            rotor_positions(mut pix,ax,64.0,16.0,hover,256)
+            assert pix[17*2560+x]>port
+        } else {assert hover.front==16.0 && hover.forward_side==0.0}
+        p.opacity=0
+        assert rotor_running_lamps(p,plan).forward_power==0
+    }
+}
+
+// Both samples have an active disc and fixed skids. The first
+// comparison switches between the surface and a hover. The second
+// slows to a crawl on the surface. Only dual installations dim.
+test "Rotorcraft forward lamps change the final ASCII cells across the surface boundary" {
+    let src=Vec.filled(1280*832,0x192538u32)
+    for i in 512000u64..src.len() {src[i]=0xabc1d3}
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    for pass in 0i32..3 {
+        if pass==1 {let _=project(mut pix,src,mut keys,mut tiles)}
+        if pass==2 {ascii_finish(mut pix,keys);assert ascii_frame(pix)}
+        for row in 0i32..8 {
+            let day=if row<4 {0i32} else {256}
+            let crawl=row%2==1
+            for i in 0u64..6 {
+                let code=["EC30","AS50","R22","R44","H500","B407"][i]
+                for h in 0u64..8 {
+                    let x=40.25+(8*i+h).to_f64()*25.0+(if row%4>=2 {0.5} else {0.0})
+                    let y=30.25+99.5*row.to_f64()
+                    if pass==2 {
+                        let cx=(2.0*x+0.5).to_u64()
+                        let cy=(2.0*y+0.5).to_u64()
+                        let changed=false
+                        for v in cy-10..cy+11 {
+                            for u in cx-12..cx+13 {
+                                if pix[2560*v+u]!=pix[2560*(v+56)+u] {changed=true}
+                            }
+                        }
+                        assert changed==(if crawl {i<2} else {i<5})
+                        continue
+                    }
+                    let p=Plane{model:airframe(code,""),opacity:256,track:45.0*h.to_f64(),ground:true,speed:8.0}
+                    for dy in [0.0f64,28.0] {
+                        let j=RampJet{x:x,y:y+dy,style:.Reported,p:p}
+                        if pass==0 {paint_ramp(mut src,j,600,day)}
+                        else {airframe_detail(mut pix,mut keys,mut tiles,j,day)}
+                        p.ground=crawl
+                        p.speed=if crawl {0.51} else {0.0}
+                    }
+                }
+            }
+        }
+    }
+}
