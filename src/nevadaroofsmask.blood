@@ -1,0 +1,131 @@
+namespace projector
+
+// A common half-sample grid across the west / valley join. The region
+// [-1984,1280) x [1024,3264) leaves at least 128 source samples around
+// every complete selected ring. Row stride is exactly 102 words.
+const NV_MASK_W:i32=6528
+const NV_MASK_H:i32=4480
+const NV_MASK_WORDS:u64=456960
+
+priv fn nv_mask_pin(p:MapPin)->MapPin {
+    MapPin{x:2.0*(p.x+1984.0)+0.5,y:2.0*(p.y-1024.0)+0.5}
+}
+
+// Inclusive edges. A probe never writes, even on a partial hit.
+priv fn nv_span(mut mask:[u64],y:i32,x0:i32,x1:i32,probe:bool)->bool {
+    let left=std.num.max(0,x0)
+    let right=std.num.min(NV_MASK_W-1,x1)
+    if left>right {return true}
+    let first=left/64
+    let last=right/64
+    let base=y*(NV_MASK_W/64)
+    for word in first..=last {
+        let bits=0xffffffffffffffffu64
+        if word==first {bits=bits<<(left&63).to_u64()}
+        if word==last {bits=bits&(0xffffffffffffffffu64>>(63-(right&63)).to_u64())}
+        let k=(base+word).to_u64()
+        if probe {
+            if (mask[k]&bits)!=0 {return false}
+        } else {mask[k]=mask[k]|bits}
+    }
+    true
+}
+
+// Horizontal extent of the segment within the row's vertical slab.
+// A half-pixel slab covers even an edge that misses every pixel centre.
+priv fn nv_slice(a:MapPin,b:MapPin,y:f64,r:f64)->(f64,f64) {
+    let dx=b.x-a.x
+    let dy=b.y-a.y
+    if dy==0.0 {return (std.f64.min(a.x,b.x),std.f64.max(a.x,b.x))}
+    let u=(y-r-a.y)/dy
+    let v=(y+r-a.y)/dy
+    let x0=a.x+dx*std.f64.max(0.0,std.f64.min(1.0,u))
+    let x1=a.x+dx*std.f64.max(0.0,std.f64.min(1.0,v))
+    (std.f64.min(x0,x1),std.f64.max(x0,x1))
+}
+
+// Mark the whole edge and even-odd interior, including concavities
+// and enclosing polygons whose own vertices are outside the grid.
+priv fn nv_outline(mut mask:[u64],points:[MapPin],mut hits:[i32],probe:bool)->bool {
+    if points.len()<4 || points.len()>hits.len() {return false}
+    let a=nv_mask_pin(points[0])
+    let top=NV_MASK_H
+    let bottom= -1i32
+    for j in 1u64..points.len() {
+        let b=nv_mask_pin(points[j])
+        let y0=std.num.max(0,std.f64.ceil(std.f64.min(a.y,b.y)-0.5).to_i32())
+        let y1=std.num.min(NV_MASK_H-1,std.f64.floor(std.f64.max(a.y,b.y)+0.5).to_i32())
+        top=std.num.min(top,y0)
+        bottom=std.num.max(bottom,y1)
+        if y0<=y1 {
+            for y in y0..=y1 {
+                let s=nv_slice(a,b,y.to_f64(),0.5)
+                let left=std.f64.ceil(s.0-0.5).to_i32()
+                let right=std.f64.floor(s.1+0.5).to_i32()
+                if !nv_span(mut mask,y,left,right,probe) {return false}
+            }
+        }
+        a=b
+    }
+    if top>bottom {return true}
+    for y in top..=bottom {
+        let yy=y.to_f64()
+        let size=0u64
+        a=nv_mask_pin(points[0])
+        for j in 1u64..points.len() {
+            let b=nv_mask_pin(points[j])
+            if (a.y<=yy)!=(b.y<=yy) {
+                let x=std.f64.ceil(a.x+(b.x-a.x)*(yy-a.y)/(b.y-a.y)).to_i32()
+                let k=size
+                while k>0 && hits[k-1]>x {hits[k]=hits[k-1];k-=1}
+                hits[k]=x
+                size+=1
+            }
+            a=b
+        }
+        if size%2!=0 {return false}
+        for j in 0u64..size/2 {
+            if !nv_span(mut mask,y,hits[2*j],hits[2*j+1]-1,probe) {return false}
+        }
+    }
+    true
+}
+
+// Match lay_road's round caps and casing. Add the half-diagonal
+// of a grid cell so the curb also blocks subpixel crossings.
+priv fn nv_road(mut mask:[u64],points:[MapPin],w:MapWay) {
+    let brush=road_brush(w)
+    let r=brush.radius+brush.edge+0.707107
+    let a=nv_mask_pin(points[0])
+    for j in 1u64..points.len() {
+        let b=nv_mask_pin(points[j])
+        let dx=b.x-a.x
+        let dy=b.y-a.y
+        let len=dx*dx+dy*dy
+        let y0=std.num.max(0,std.f64.ceil(std.f64.min(a.y,b.y)-r).to_i32())
+        let y1=std.num.min(NV_MASK_H-1,std.f64.floor(std.f64.max(a.y,b.y)+r).to_i32())
+        if len>0.0 && y0<=y1 {
+            for y in y0..=y1 {
+                let s=nv_slice(a,b,y.to_f64(),r)
+                let left=std.num.max(0,std.f64.ceil(s.0-r).to_i32())
+                let right=std.num.min(NV_MASK_W-1,std.f64.floor(s.1+r).to_i32())
+                if left>right {continue}
+                let first=NV_MASK_W
+                let last= -1i32
+                let v=y.to_f64()-a.y
+                for x in left..=right {
+                    let u=x.to_f64()-a.x
+                    let t=std.f64.min(1.0,std.f64.max(0.0,(u*dx+v*dy)/len))
+                    let ex=u-dx*t
+                    let ey=v-dy*t
+                    if ex*ex+ey*ey<=r*r {
+                        first=std.num.min(first,x)
+                        last=x
+                    }
+                }
+                let _=nv_span(mut mask,y,first,last,false)
+            }
+        }
+        a=b
+    }
+}

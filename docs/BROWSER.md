@@ -19,6 +19,8 @@ The renderer, city, camera and clock are written in Blood. A worker runs the com
 
 The illustrated edition loads [Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira, map data © Google. The two desktop crops add about 3.7 MB. The [RTC timetable](../DATA.md#transit) adds 60 KB and supplies scheduled bus positions on covered dates. A fresh visit needs no file selections. For an unillustrated view, choose **? → Open the street survey** or [open it directly](https://xberenguer.github.io/mini-world-blood/?map=survey).
 
+The hosted preview labels its simulated Sphere sequence. Building this branch from source leaves the Sphere unlit until you choose a verified recording. Venue hours and estimated crowds continue independently.
+
 The viewer simulates traffic on your device. [Live desktop reports](../DATA.md#live-inputs) can change the aircraft, bus positions and weather. Neither your saved camera nor your optional recordings are published. Open **?** to select your own matching `strip.png` and `margins.png` from [desktop preparation](../README.md#las-vegas). File selections last until reload. Use artwork you have permission to use.
 
 The Strip opens with about 23 MB of compressed map data, a 5.6 MB shadow layer and the program. Downtown adds about 39 MB. Exploring the outer valley adds about 53 MB. The optional [west valley](WEST.md) adds another 53 MB when you pan past the old Downtown boundary or choose North Las Vegas Airport, Springs Preserve or Lake Sahara. The initial view and the city tour do not require this download. A current browser with WebAssembly SIMD and gzip decompression is required.
@@ -114,3 +116,53 @@ Four pairs of fresh headless Chrome 159 launches on an Apple silicon Mac compare
 These sizes measure `memory.buffer.byteLength`. The worker's download buffers, canvas and browser overhead are separate. A fixed-clock run with movement and time changes peaked at 432.88 and 385.25 MiB. Median worker draw time on the frame attaching North went from 153 to 147 ms. The first frame arrived after a median 454 and 415 ms respectively, with overlapping ranges and the same startup path. The next step is to reduce the pause when a large layer arrives.
 
 The before and after programs matched full RGBA frame hashes and camera, clock and layer state for 72 normal frames, 46 failed-transfer and retry frames, 19 with a v1 North layer and 19 without solar relief. All four combinations of worker and program matched on 33 additional frames. The complete page recovered from a delayed, corrupt North download and a missing West download, reached Lake Sahara on retry and returned Home. Run `blood test --release --guard -k 'North raster' -k 'North cache'` for the split-channel and checksum checks.
+
+### Western map transfer
+
+A worker and program that both support streaming pass each decoded west chunk directly into Blood. The worker resumes the suspended program to copy and check the chunk. Input remains queued and the simulation clock advances on the next scheduled frame. The renderer keeps the prior map until the entire file passes the existing length, header, survey and CRC checks. Either mixed-version combination still uses a whole-file transfer.
+
+Four more pairs of launches compared `c96a2fb` with this transfer on the same Mac. West previously required an 81.05 MiB worker array. The largest incoming chunk observed in these runs was 64 KiB. Browsers choose the chunk size. The test tracked all 84,983,844 bytes into contiguous slices of the final Blood vector, including the four-byte checksum.
+
+Peak WebAssembly linear memory plus the worker's explicit map buffers fell from 457.73 to 382.88 MiB. Both versions ended at 382.88 MiB of linear memory. These counts exclude stream internals, garbage collection, canvas storage and other browser overhead. The west request to its first frame took a median 486 ms before and 461 ms after. That frame's draw fell from 56.7 to 42.7 ms, still above one 30 Hz interval.
+
+The public page stayed responsive through a missing file, interrupted connection, short and oversized bodies, an older survey and an invalid checksum. Further checks removed the entire checksum and flipped each of its four bytes separately. After the missing-file check, all 19 consecutive failed transfers held linear memory at 376.69 MiB. The next valid request succeeded. Canceling the jump, dragging the map, returning Home, hiding the page and finishing the download kept the camera at Home. A queued one-minute click ran once on return. A reload during another transfer reopened the live Strip.
+
+The previous and streaming programs matched 72 full 2560 × 1664 RGBA frame hashes and 46 more during failures and retries. All four combinations of worker and program matched another 33 frames.
+
+### Rebuilding the public viewer
+
+At `623508e`, a clean Linux ARM64 build of the browser program and all five layers produced exactly the ten public files. On macOS, 93 focused native tests and eight public map and solar checks passed with release guards. The fresh build passed Chrome checks for manual west travel, the last survey column, clock controls, reload, seven solar failures, five west failures, delayed completion after cancellation and local wall media. No private files are required for those tests. Physical phone memory and the final attachment pause remain useful follow-up measurements.
+
+### Western checksum
+
+A profile of `85a5290` separated the final draw into validation, solar geometry, rendering and presentation. Reading the 84,983,840-byte payload again for CRC32C took a median 32.9 ms at noon, 33.7 ms at dusk and 33.2 ms at night, three runs per time. Solar geometry took about 1 ms to allocate and copy.
+
+Blood now checks the appended bytes after each successful worker copy. It counts only bytes preceding the four-byte footer, even when a packet splits the header, a word or the footer. A canceled transfer or failed copy discards the bytes and checksum together. Attaching the map still requires the complete file, the expected header and survey, the full checked byte count and a matching footer. Desktop and older whole-file transfers compute the checksum in one pass.
+
+A native guarded test compared uneven 65,533-byte chunks and all footer splits against the whole-file checksum. It also passed AddressSanitizer and UndefinedBehaviorSanitizer. A public-only browser test forced single-byte footer fragments. All 72 regular and 46 failure and retry frames matched the previous full RGBA hashes and camera data. The four combinations with the pre-stream worker and program matched another 33 frames each.
+
+Headless Chrome 159 ran each public build six times on the same Mac, twice each at noon, dusk and night. Each build went first in three pairs. The median draw that attached the west map fell from 46.8 to 11.9 ms. Each new draw took 9.2–17.5 ms. Checking the incoming chunks still takes time. Median total time from the local west request to the first west frame was 473 ms before and 469 ms after. Peak linear memory plus explicit worker map buffers matched in every pair, reaching 383.25 MiB at noon and 382.88 MiB otherwise. These results measure local transfers with the live desktop running. They do not predict network speed.
+
+Run `blood test --release --guard -k 'West transfer'` to repeat the checksum comparison.
+
+### Keeping controls responsive during map downloads
+
+When many decoded chunks are already waiting, the worker can keep copying them while the draw timer waits. A visible worker now yields to the timer when a frame is due. It then gives the loader at least 8 ms before yielding again, even if rendering runs behind. Loading continues on the same connection, independently of draw callbacks. Hidden pages skip these yields.
+
+The same six launch sequences also included this worker with the checksumming program. The table compares it with the preceding worker on that same program. Each gap is the median of the longest interval between presented frames during each request, including the frame that attached the map.
+
+| Map | Earlier gap | New gap | Earlier time to first frame | New time to first frame |
+| --- | ---: | ---: | ---: | ---: |
+| North | 264.8 ms | 169.8 ms | 463.7 ms | 535.8 ms |
+| Valley | 245.4 ms | 141.7 ms | 515.4 ms | 652.1 ms |
+| West | 210.2 ms | 54.6 ms | 469.1 ms | 581.5 ms |
+
+The worker drew 12–15 frames during each west download, up from 2–3. Median local time to load all three extensions grew from 1.45 to 1.76 seconds while serving those additional frames. Peak tracked memory stayed the same in every comparison. The remaining north and valley pauses include 142 and 106 ms respectively for their first draws. The next step is to profile how much of that work can move to the incoming chunks.
+
+Both workers passed the same failure, retry and mixed-version checks. A deliberately slow, HTTP-decoded west transfer continued while hidden, including with a simulated overdue draw deadline. Resuming the page applied the queued minute step once and kept the camera at Home after a canceled jump. Without sunlight and with the older v1 north layer, the browser kept the prior map and matched all 19 reference frames in each case.
+
+### Combined western survey and airport weather
+
+After integrating the Spanish Trail and optional weather changes at `475ca7c`, 110 focused release tests passed on both macOS and Linux ARM64. Chrome ran the fresh Linux-built Wasm against the public survey. It crossed the old boundary in both directions, downloaded the west layer only once, held each of the three western destinations through animation, returned Home and reloaded at the default time and position. Resizing to 390 by 844 kept the selected destination.
+
+A missing file, short stream, oversized stream, stale header and failed checksum each left the previous camera and working clock intact. A delayed transfer completed after the user returned Home without moving the camera again. Separate weather tests covered opt-in, opt-out, hidden tabs, stale data, timeouts, malformed replies and the mobile layout with synthetic responses. These checks used a desktop browser and a phone-sized viewport.

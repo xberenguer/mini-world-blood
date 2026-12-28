@@ -7,13 +7,35 @@ const WEST_SUN_START:u64=32+6*13074432
 const WEST_SUN_BYTES:u64=2*1344*2432
 const WEST_SUN_END:u64=WEST_SUN_START+WEST_SUN_BYTES
 
+// The optional roof pass uses the same OSM timestamp as the ordinary
+// survey. SUN1 binds its eastern half to valley.bin. Check the western
+// half here, before either a native or streamed load can alter the grid.
+// The callers already verified both files and their survey timestamps.
+priv fn district_solar_pair(sun:[u8],west:[u8])->bool {
+    if sun.len()<SOLAR_BASE || west.len()!=WEST_SUN_END+4 {return false}
+    if std.bytes.load_u32_le(sun,4).to_u64()!=NEVADA_SUPPLEMENT_STAMP {return true}
+    let valley_crc=std.bytes.load_u32_le(sun,16)
+    let west_crc=std.bytes.load_u32_le(west,WEST_SUN_END)
+    // A revised outer boundary (including MWLW v2) changes the full
+    // checksum. Six shared roofs still touch both sides at x = -867.
+    // Allow one local height revision. The plain surveys read six zeros.
+    let east=0i32
+    let left=0i32
+    for roof in [(1960i32,5u8),(2038,3),(2072,4),(2144,5),(2174,5),(2222,4)] {
+        let row=(roof.0-NORTH_TOP)/2
+        if sun[32+2*(row*SOLAR_W).to_u64()]==roof.1 {east+=1}
+        if west[WEST_SUN_START+2*((row+1)*WEST_SUN_W-1).to_u64()]==roof.1 {left+=1}
+    }
+    (valley_crc==0xd5087c48 || east>=5)==(west_crc==0xc8949ea9 || left>=5)
+}
+
 // The caller has already checked both files and applied the old ground
 // corrections. Native builds release that table by trimming to SOLAR_BASE.
 // Attach just the new geometry and invalidate any previously drawn horizon.
 fn west_solar_extend(mut grid:SolarGrid,raw:[u8])->bool {
     if raw.len()!=WEST_SUN_END+4 || grid.bands<3 || grid.west is .Some(_) {return false}
     let .Some(data)=grid.data else {return false}
-    if data.len()<SOLAR_BASE {return false}
+    if !district_solar_pair(data,raw) {return false}
     let tiles=Vec.filled(WEST_SUN_BYTES,0u8)
     // The upper four bits of the ground mask belong to taxiway lights.
     for i in 0u64..WEST_SUN_BYTES/2 {

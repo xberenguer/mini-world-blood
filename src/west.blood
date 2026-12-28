@@ -20,9 +20,27 @@ fn west_header(raw:[u8],stamp:u64)->bool {
         std.bytes.load_u64_le(raw,24)==stamp
 }
 
+// Track the bytes included in the CRC of one append-only download. A chunk may end
+// anywhere in a word or include some or all of the four-byte footer.
+@derive(Copy)
+struct WestChecksum {checked:u64=0,value:u32=0}
+
+fn west_scan(mut sum:WestChecksum,raw:[u8]) {
+    let end=std.num.min(raw.len(),WEST_FILE-4)
+    if end<=sum.checked {return}
+    sum.value=std.hash.crc32c_from(sum.value,raw[sum.checked..end])
+    sum.checked=end
+}
+
+fn west_verified(raw:[u8],stamp:u64,stream:Option<WestChecksum>)->bool {
+    if raw.len()!=WEST_FILE || !west_header(raw,stamp) {return false}
+    let stored=std.bytes.load_u32_le(raw,WEST_FILE-4)
+    if stream is .Some(sum) {return sum.checked==WEST_FILE-4 && sum.value==stored}
+    stored==std.hash.crc32c(raw[..WEST_FILE-4])
+}
+
 fn west_valid(raw:[u8],stamp:u64)->bool {
-    raw.len()==WEST_FILE && west_header(raw,stamp) &&
-        std.bytes.load_u32_le(raw,WEST_FILE-4)==std.hash.crc32c(raw[..WEST_FILE-4])
+    west_verified(raw,stamp,.None)
 }
 
 fn west_header_write(mut raw:[u8],stamp:u64) {
@@ -51,7 +69,11 @@ fn west_sources(map:South)->bool {
 // Consume the validated vector. Leave the old map usable on every
 // failure, including a late streamed file from a different generation.
 fn west_attach(mut map:South,move raw:Vec<u8>)->bool {
-    if !west_sources(map) || !west_valid(raw,map.survey_time) ||
+    west_receive(mut map,move raw,.None)
+}
+
+fn west_receive(mut map:South,move raw:Vec<u8>,stream:Option<WestChecksum>)->bool {
+    if !west_sources(map) || !west_verified(raw,map.survey_time,stream) ||
         !west_solar_extend(mut map.solar,raw) {return false}
     map.vgt=vgt_lights(raw[WEST_CAST..WEST_FILE-4])
     // Keep four spare bytes for the last unaligned packed RGB load.
@@ -68,7 +90,7 @@ fn west_load(mut map:South) needs {std.sys.Fs,std.sys.Stdio} {
     if west_attach(mut map,std.bytes.Bytes.into_vec(move bytes)) {
         std.sys.Stdio.eprintln("West Valley · © OpenStreetMap contributors · https://www.openstreetmap.org/copyright")
     } else {
-        std.sys.Stdio.eprintln("Ignoring incomplete or outdated west.bin · run --west-prepare with the matching Nevada extract")
+        std.sys.Stdio.eprintln("Ignoring incomplete or outdated west.bin · use the same ordinary or district map set")
     }
 }
 

@@ -1,70 +1,7 @@
 namespace projector
 
-// The skyline stores the furthest shadow tip, in 1/1024 of a world
-// half-sample along the dominant axis. Compare at the receiver's own
-// height. Empty spans cost no steps and never reset an upstream tip.
-priv fn point_sweep(mut shade:[u8],relief:[u8],spans:[PointSpan],
-        dx:f64,dy:f64,power:i32) {
-    let columns=std.f64.abs(dx)>=std.f64.abs(dy)
-    let along=if columns {dx} else {dy}
-    let across=if columns {dy} else {dx}
-    let length=std.f64.abs(along)
-    if length<0.000001 {return}
-    let reach=std.f64.round(1024.0*length).to_i32()
-    let steps=if columns {POINT_W} else {POINT_H}
-    let start=if columns {0i32} else {POINT_W}
-    let stride=if columns {POINT_W} else {1i32}
-
-    // Two parallel rays per tap. Shear the ray index once per line,
-    // always relative to the site. At most 2*(448+316) lanes are needed.
-    let horizon=[0i32;1536]
-    let skew=2.0*across/length
-    let origin=if across>0.0 {2*(steps-1)} else {0i32}
-    for i in 0i32..steps {
-        let line=if along<0.0 {steps-1-i} else {i}
-        let span=spans[(start+line).to_u64()]
-        if span.hi<=span.lo {continue}
-        let base=if columns {line} else {line*POINT_W}
-        let first=origin-std.f64.round(skew*i.to_f64()).to_i32()
-        let distance=1024*(i+1)
-        for j in span.lo..span.hi {
-            let k=base+j*stride
-            let sample=relief[k.to_u64()]
-            if sample==0 {continue}
-            let rise=(sample&127).to_i32()
-            let tip=distance+rise*reach
-            let lane=(first+2*j).to_u64()
-            let a=horizon[lane]
-            let b=horizon[lane+1]
-            horizon[lane]=std.num.max(a,tip)
-            horizon[lane+1]=std.num.max(b,tip)
-            if sample<128 || std.num.max(a,b)<=tip-512 {continue}
-            let cover=std.num.clamp(a-tip+512,0,1024)+std.num.clamp(b-tip+512,0,1024)
-            shade[(k-rise*POINT_W).to_u64()]=((power*cover+1024)/2048).to_u8()
-        }
-    }
-}
-
-// solar_shift returns source samples per metre. South Point stores
-// heights in 0.55 projected half-samples per metre, at twice that grid.
 fn point_shade(site:PointSite,t:VegasTime,sky:Conditions,level:i32)->Vec<u8> {
-    if level<=0 || t.sun_up<=0 || site.relief.len()!=(POINT_W*POINT_H).to_u64() ||
-            site.spans.len()!=(POINT_W+POINT_H).to_u64() {return Vec.filled(0,0u8)}
-    let cover=if sky.interpolated {std.num.clamp(sky.cover,0,2048)} else {std.num.clamp(sky.clouds,0,8)*256}
-    let direct=roof_curve(t.sun_up.to_f64()/260000.0)*(1.0-0.82*cover.to_f64()/2048.0)
-    let power=std.f64.round(255.0*direct).to_i32()
-    if power==0 {return Vec.filled(0,0u8)}
-    let sun=solar_shift(t,1.0)
-    let shade=Vec.filled(site.relief.len(),0u8)
-    point_sweep(mut shade,site.relief,site.spans,2.0*sun.x/0.55,2.0*sun.y/0.55,power)
-    shade
-}
-
-@inline
-fn point_shade_day(day:u32,amount:u8)->u32 {
-    if amount==0 {return day}
-    let dark=twilight(ink_tone(day,166),0x403e64,225)
-    if amount==255 {dark} else {twilight(dark,day,amount.to_u32())}
+    site_shade(site.relief,site.spans,POINT_W,POINT_H,t,sky,level)
 }
 
 // Share the projected mask with the native detail pass. Walls and
@@ -72,17 +9,7 @@ fn point_shade_day(day:u32,amount:u8)->u32 {
 fn point_accent_day(edge:PointAccent,shade:[u8])->u32 {
     if shade.len()==0 {return edge.tone.day}
     let at=((edge.y-POINT_Y)*POINT_W+edge.x-POINT_X).to_u64()
-    point_shade_day(edge.tone.day,shade[at])
-}
-
-// Match site_palette's four taps and rounding in their original order.
-// A wall sharing a sample with a shaded roof keeps its own daylight.
-priv fn point_shade_sample(day:[u32],shade:[u8],i:u64)->u32 {
-    let below=i+POINT_W.to_u64()
-    let color=point_shade_day(day[i],shade[i])
-    color=twilight(point_shade_day(day[i+1],shade[i+1]),color,128)
-    color=twilight(point_shade_day(day[below],shade[below]),color,85)
-    twilight(point_shade_day(day[below+1],shade[below+1]),color,64)
+    site_shade_day(edge.tone.day,shade[at])
 }
 
 fn point_ground(mut view:[u32],mut marks:[u64],site:PointSite,p:Pan,
@@ -97,26 +24,6 @@ fn point_ground_mask(mut view:[u32],mut marks:[u64],site:PointSite,p:Pan,
     if view.len()!=1280*832 || site.cells.len()!=site.palette.colors.len() ||
             !p.valley || p.x<=POINT_X-2560 || p.x>=POINT_X+POINT_W ||
             p.y<=POINT_Y-1664 || p.y>=POINT_Y+POINT_H {return Vec.filled(0,0u8)}
-    // The shared pass owns damage and the unchanged night palette.
-    // Only fully guarded samples can receive a daylight replacement.
-    site_ground_cells(mut view,mut marks,site.palette,p,level,site.cells)
-    let shade=point_shade(site,t,sky,level)
-    if shade.len()==0 {return shade}
-    if shade.len()!=site.day.len() {return Vec.filled(0,0u8)}
-    let bands=sky_bands(level)
-    let phase=((p.x&1)+2*(p.y&1)).to_u64()
-    let bit=site_cell_bit(p.x,p.y)
-    for i in site.palette.first[phase]..site.palette.first[phase+1] {
-        if (site.cells[i]&bit)==0 {continue}
-        let q=site.palette.colors[i]
-        let x=(q.x-p.x)/2
-        let y=(q.y-p.y)/2
-        if q.alpha!=256 || x<0 || x>=1280 || y<0 || y>=832 {continue}
-        let at=((q.y-POINT_Y)*POINT_W+q.x-POINT_X).to_u64()
-        let below=at+POINT_W.to_u64()
-        if (shade[at]|shade[at+1]|shade[below]|shade[below+1])==0 {continue}
-        let day=point_shade_sample(site.day,shade,at)
-        view[(y*1280+x).to_u64()]=sun_pixel(day,q.night,bands)
-    }
-    shade
+    site_shadow_ground(mut view,mut marks,site.palette,site.cells,site.day,site.relief,
+        site.spans,POINT_X,POINT_Y,POINT_W,POINT_H,p,t,sky,level)
 }

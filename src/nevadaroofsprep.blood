@@ -1,0 +1,61 @@
+namespace projector
+
+// One union window, reusing the valley tags and relation pass. A
+// complete way can begin far beyond the two district sample circles.
+fn nevada_district_node(p:MapPin)->bool {
+    p.x>= -2650.0 && p.x<1950.0 && p.y>=560.0 && p.y<3800.0
+}
+
+fn nevada_district_input(raw:[u8])->bool {
+    raw.len()==124670407 && std.hash.crc32c(raw)==0x2aefa508
+}
+
+fn nevada_district_complete(data:Survey)->bool {
+    if !data.hacienda || !data.valley || data.north || data.west || data.phase!=34 ||
+        data.timestamp!=NEVADA_SUPPLEMENT_STAMP.to_i64() || data.ways.len()!=93815 ||
+        data.points.len()!=777026 {return false}
+    let hall=false
+    for w in data.ways {
+        if w.start>=w.end || w.end>data.points.len() ||
+            (w.id>NEVADA_ROOF_ID && w.id<=NEVADA_ROOF_ID+NEVADA_ROOF_RECORDS) {return false}
+        if w.id==27525093 && w.closed {hall=true}
+    }
+    hall
+}
+
+// Release the OSM data before opening any imagery.
+priv fn nv_district_selection(roofs:Survey)->Option<Vec<u8>> needs {std.sys.Fs,std.sys.Stdio} {
+    let base=survey()
+    base.valley=true
+    base.hacienda=true
+    if !read_survey(mut base) {return .None}
+    let keep=nevada_filter(roofs,base)
+    if std.hash.crc32c(keep)!=0x7760a84c {return .None}
+    .Some(move keep)
+}
+
+fn prepare_nevada_roofs()->i32 needs {std.sys.Fs,std.sys.Stdio} {
+    let .Some(roofs)=read_nevada_roofs("Nevada.geojson") else {
+        std.sys.Stdio.eprintln("Need the registered Nevada.geojson from Microsoft USBuildingFootprints.")
+        return 3
+    }
+    let .Some(keep)=nv_district_selection(roofs) else {
+        std.sys.Stdio.eprintln("Need the matching Nevada OSM extract and a complete district.")
+        return 3
+    }
+    let .Some(selected)=read_nevada_evidence("naip",roofs,keep) else {
+        std.sys.Stdio.eprintln("Need all eight matching USDA NAIP exports under naip/.")
+        return 3
+    }
+    let .Some(raw)=nv_pack_supplement(roofs,selected) else {
+        std.sys.Stdio.eprintln("District outline registration changed. Check the source files.")
+        return 3
+    }
+    if nevada_supplement(raw,NEVADA_SUPPLEMENT_STAMP) is .None ||
+        !write_map_cache("nevada-roofs.bin",NEVADA_SUPPLEMENT_FILE,raw) {
+        std.sys.Stdio.eprintln("Cannot create nevada-roofs.bin or existing geometry differs. Use a separate directory.")
+        return 3
+    }
+    std.sys.Stdio.eprintln("Prepared nevada-roofs.bin · ${NEVADA_SUPPLEMENT_WAYS} outlines · ${NEVADA_SUPPLEMENT_CREDIT}")
+    0
+}

@@ -1,0 +1,84 @@
+namespace projector
+
+test "District roof selection keeps complete west and valley rings without clipping a shared edge" {
+    let west=MapPin{x:-871.0,y:1880.0}
+    let east=MapPin{x:-862.0,y:1880.0}
+    let corner=MapPin{x:-866.0,y:1885.0}
+    assert district_ring([west,east,corner,west])
+    assert district_ring([east,MapPin{x:450.0,y:1536.0},corner,east])
+    assert !district_ring([west,east,corner])
+    assert !district_ring([west,MapPin{x:22.0,y:1535.99},corner,west])
+    assert !district_ring([west,MapPin{x:-3556.0,y:1930.0},corner,west])
+    assert !district_ring([west,MapPin{x:21.0,y:3200.0},corner,west])
+    let a=nv_test_geometry()
+    let b=nv_test_geometry()
+    a.valley=true
+    a.timestamp=NEVADA_SUPPLEMENT_STAMP.to_i64()
+    assert !district_append(mut a,b) && a.points.len()==0 && a.ways.len()==0
+}
+
+test "District roofs leave surveyed ground and lower existing buildings intact" {
+    let f=terrain_sheet(8,8)
+    let k=4u64*f.cols.to_u64()
+    let old=0x01122334u32
+    for i in 0u64..5 {f.ground[k+i]=0x204060}
+    f.zone[k]=1
+    f.zone[k+1]=MAP_POOL
+    f.zone[k+2]=5
+    f.height[k+3]=old
+    let roof=MapWay{kind:.Tower,id:NEVADA_ROOF_ID+1,closed:true}
+    map_span(mut f,roof,7,MapBox{left:0,right:5,top:4,bottom:6},4,0,5,0xd1a797,5)
+    for j in 0u64..4 {assert f.ground[k+j]==0x204060}
+    assert f.zone[k]==1 && f.zone[k+1]==MAP_POOL && f.zone[k+2]==5
+    assert f.height[k+3]==old && f.height[k+4]==0x05000007
+    assert !district_id(NEVADA_ROOF_ID) && !district_id(NEVADA_ROOF_ID+NEVADA_ROOF_RECORDS+1)
+}
+
+// These are the already checked header/footer fields and the height
+// samples received by the attach step, independent of RGB content.
+test "District roofs reject mixed maps before solar attachment and permit revised western boundaries" {
+    let sun=Vec.filled(SOLAR_BASE,0u8)
+    let west=Vec.filled(WEST_SUN_END+4,0u8)
+    let stamp=NEVADA_SUPPLEMENT_STAMP.to_u32()
+    std.bytes.store_u32_le_slice(mut sun,4,stamp)
+    std.bytes.store_u32_le_slice(mut sun,16,0x7f33efa9)
+    std.bytes.store_u32_le_slice(mut west,WEST_SUN_END,0x32df991f)
+    assert district_solar_pair(sun,west)
+    assert !district_solar_pair(sun[..31],west)
+    assert !district_solar_pair(sun,west[..WEST_SUN_END])
+    std.bytes.store_u32_le_slice(mut sun,16,0xd5087c48)
+    assert !district_solar_pair(sun,west)
+    std.bytes.store_u32_le_slice(mut west,WEST_SUN_END,0xc8949ea9)
+    assert district_solar_pair(sun,west)
+    std.bytes.store_u32_le_slice(mut sun,16,0x7f33efa9)
+    assert !district_solar_pair(sun,west)
+    std.bytes.store_u32_le_slice(mut west,4,2)
+    std.bytes.store_u32_le_slice(mut west,WEST_SUN_END,0x75ad4a20)
+    assert district_solar_pair(sun,west)
+    // A different survey timestamp is still handled by the existing
+    // source checks. These patch coordinates are specific to this one.
+    std.bytes.store_u32_le_slice(mut sun,16,0xd5087c48)
+    std.bytes.store_u32_le_slice(mut sun,4,stamp+1)
+    assert district_solar_pair(sun,west)
+    std.bytes.store_u32_le_slice(mut sun,4,stamp)
+    assert !district_solar_pair(sun,west)
+    let ys=[1960i32,2038,2072,2144,2174,2222]
+    let heights=[5u8,3,4,5,5,4]
+    for i in 0u64..6 {
+        let row=(ys[i]+1664)/2
+        west[WEST_SUN_START+2*(row*1344+1343).to_u64()]=heights[i]
+        assert district_solar_pair(sun,west)==(i>=4)
+    }
+    std.bytes.store_u32_le_slice(mut sun,16,0x22222222)
+    assert !district_solar_pair(sun,west)
+    for j in 0u64..6 {
+        let row=(ys[j]+1664)/2
+        sun[32+2*(row*2880).to_u64()]=heights[j]
+        assert district_solar_pair(sun,west)==(j>=4)
+    }
+    let grid=SolarGrid{epoch:19,strength:41,data:.Some(move sun),shade:.Some(Vec.filled(1,82u8))}
+    for y in ys {west[WEST_SUN_START+2*(((y+1664)/2)*1344+1343).to_u64()]=0}
+    assert !west_solar_extend(mut grid,west)
+    assert grid.west is .None && grid.epoch==19 && grid.strength==41
+    if grid.shade is .Some(mask) {assert mask[0]==82} else {assert false}
+}
