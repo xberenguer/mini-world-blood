@@ -412,7 +412,10 @@ async function loadBepis() {
   try {
     const bytes = await editionBytes('bepis.txt.gz', 10205966,
       '28447f056dbf923b2c143edb517fa49c70374a7c50db36a17fe45a1319ec6587', job.signal);
-    if (!failed && !job.signal.aborted && bepisFetch === job) maps.set(14, bytes);
+    if (!failed && !job.signal.aborted && bepisFetch === job) {
+      maps.set(14, bytes);
+      postMessage({ type: 'bepis' });
+    }
   } catch {
     // Absent, interrupted or unverified shows leave the usual program intact.
     job.abort();
@@ -450,7 +453,7 @@ async function start(canvas, edition, illustrated) {
   const sunlight = readLayer(0, optional.signal).catch(() => {});
   const plates = edition === 'city1' ? loadEdition(illustrated, optional.signal) : null;
   const required = Promise.all([loadCode, readLayer(1)]);
-  const show = edition === 'city1' ? loadBepis() : null;
+  const show = edition === 'city1' || edition === 'bepis' ? loadBepis() : null;
   const [{ instance }] = await required.catch(error => {
     optional.abort();
     throw error;

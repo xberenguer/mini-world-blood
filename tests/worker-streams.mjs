@@ -624,6 +624,16 @@ test('city1 survey and illustration deliver one verified public file alongside t
   }
 });
 
+test('standalone public survey can play the show without an illustrated layer or RTC', async () => {
+  const f = publicFixture('bepis', false);
+  assert.equal(f.find('strip.bin.gz'), undefined);
+  assert.equal(f.find('deuce.json'), undefined);
+  reply(f.show, f.bytes, false);
+  await turn();
+  assert.equal(f.frames[0].size, 4);
+  assert.equal(f.posts.filter(p => p.type === 'bepis').length, 1);
+});
+
 test('no edition, no public show request or message-based installation', async () => {
   const f = publicFixture(undefined, true);
   assert.equal(f.show, undefined);

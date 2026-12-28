@@ -61,11 +61,11 @@ if [[ $mode != check ]]; then
 27a9dff9511b168e3b19b031b7e1e7ff27112c11e3e7cb48b1ebc0e3d891e40a  deuce.json
 EDITION
         capture=--illustrated
-        if [[ -e "$maps/bepis.txt.gz" || -L "$maps/bepis.txt.gz" ]]; then
-            "$root/tools/bepis.sh" native "$PWD" "$maps/bepis.txt.gz"
-        fi
     else
         capture=--take
+    fi
+    if [[ $mode == site && ( -e "$maps/bepis.txt.gz" || -L "$maps/bepis.txt.gz" ) ]]; then
+        "$root/tools/bepis.sh" native "$PWD" "$maps/bepis.txt.gz"
     fi
     if [[ -f "$maps/index.html" ]] && grep -Fq 'District outlines' "$maps/index.html"; then
         manifest="$root/web/build/district.sha256"
@@ -168,7 +168,9 @@ while read -r name ms x y col row cols rows frames step fps poster; do
     echo "$name.webp" >> expected
     if (( frames > 1 )); then echo "$name.gif" >> expected; fi
     if [[ $mode != check ]]; then
-        "$gallery" "$capture" "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step"
+        require=()
+        if [[ $name == bepis* ]]; then require=(--require-bepis); fi
+        "$gallery" "$capture" "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step" "${require[@]}"
         encode "$name" "$width" "$height" "$frames" "$fps" "$poster"
         rm frame-*.ppm
     else

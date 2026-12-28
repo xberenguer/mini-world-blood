@@ -223,6 +223,7 @@ function present(data) {
 }
 
 worker.onmessage = ({ data }) => {
+  if (data.type === 'bepis') byId('bepis-guide').hidden = false;
   if (data.type === 'frame') present(data);
   if (data.type === 'progress' && (!layer || deferred || waiting || edgeLoad)) {
     const names = ['', 'the Strip', 'Downtown', 'the valley', 'the west valley', 'Summerlin'];
@@ -319,7 +320,7 @@ for (const [id, direction] of [['earlier', -1], ['later', 1]]) {
 window.addEventListener('blur', () => releaseSeek());
 document.addEventListener('visibilitychange', () => { if (document.hidden) releaseSeek(); });
 document.addEventListener('keyup', e => releaseSeek(e.code));
-window.addEventListener('hashchange', () => {
+function openReplay() {
   const view = linkedView();
   if (!view) return;
   cancelPointer();
@@ -328,7 +329,18 @@ window.addEventListener('hashchange', () => {
   entry = view;
   activeLink = true;
   tell({ type: 'view', view });
-});
+}
+window.addEventListener('hashchange', openReplay);
+// Clicking the same fragment again won't produce a hashchange.
+byId('bepis').onclick = e => {
+  if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  if (location.hash === e.currentTarget.hash) {
+    e.preventDefault();
+    openReplay();
+  }
+  help.open = false;
+  city.focus({ preventScroll: true });
+};
 byId('live').onclick = () => {
   releaseSeek();
   send(4, 0);

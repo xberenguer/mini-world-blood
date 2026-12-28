@@ -52,6 +52,11 @@ Seasonal realism and keeping up with the changing city are standing
 project goals. Apply them across the Strip, nearby neighborhoods, the
 desert and future map extensions on macOS, Linux and the web.
 
+* Remove fixed cast shadows from existing and new areas. Check the
+  illustrated Strip, generated ground, lower roofs and joins with sunlight
+  off and on. Compare morning, noon, evening and night in both seasons.
+  Each cast should follow the sun and vanish at night. Preserve actual
+  materials, recessed openings and local artificial lighting.
 * For each location, check what changes with the Las Vegas calendar,
   sun, local weather, land cover, visitor demand and operating hours.
   Preserve what stays constant. Treat irrigated grass, native scrub,

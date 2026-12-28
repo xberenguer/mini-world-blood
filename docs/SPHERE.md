@@ -40,9 +40,9 @@ The [official gallery](https://www.thesphere.com/partnerships/gallery) shows exa
 | Baseball stitching and October lantern | [Baseball appearance](https://www.reviewjournal.com/?p=3316863) and [the opening displays](https://www.explore.com/1354616/las-vegas-sphere-explained/). The baseball omits team marks. |
 | Cubes, color fields, bubbles, a turning tunnel, coral and ribbons | [XO/Art](https://www.thesphere.com/xo-art). These use the subjects of documented works, with independent geometry. |
 
-## Timing of the simulated catalogue
+## Timing
 
-[The scheduler](../src/domeclock.blood) chooses 20 different displays in each ten-minute block. Normal scenes last 21–39 seconds with a 1.6-second dissolve. Two slots are for yellow faces. The other new surfaces alternate between two groups, with occasional seasonal inserts. The date limits which ones appear on a given day. The local clock, sunrise, sunset, July 4 openings and the [last 30 seconds of the year](https://www.sphereentertainmentco.com/sphere-new-years-eve-celebration/) retain their cues.
+When the catalogue runs on its own, [the scheduler](../src/domeclock.blood) chooses 20 different displays in each ten-minute block. Normal scenes last 21–39 seconds with a 1.6-second dissolve. Two slots are for yellow faces. The other new surfaces alternate between two groups, with occasional seasonal inserts. The date limits which ones appear on a given day. The local clock, sunrise, sunset, July 4 openings and the [last 30 seconds of the year](https://www.sphereentertainmentco.com/sphere-new-years-eve-celebration/) retain their cues.
 
 Seeking to the same instant gives the same program. [Schedule tests](../src/domeqa.blood) check both Pacific clock changes, solar cues, duplicate scenes, seasonal windows and visible movement. [Expressions](../src/expressions.blood) and [other new surfaces](../src/exhibits.blood) use the same rendering path on Linux, macOS and the web.
 
