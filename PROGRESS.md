@@ -2,6 +2,14 @@
 
 ## 27 December 2026
 
+### North Las Vegas Airport and the western join
+
+The [airport bake and renderer](docs/VGTHOURS.md) matched 13 frames and the full western cache on macOS and Linux ARM64. A held camera crossed a simulated pilot-light expiry and rewound. All seven frames matched cold redraws. A six-strip layout, cut twice through the airport, gave the same file as the usual four. This survey has 449 blue fixtures and 171 runway lights. Daytime and after-hours demand are modeled.
+
+The [north](docs/NORTH.md) and [southern](docs/VALLEY.md) fixes recover roof and land-use context across the old survey boundary. The measured daytime change across the boundary fell from 22.87 to 19.15 per channel, compared with 18.85 for nearby columns. Regenerating all three earlier maps and the shared Sun file preserved the central south map and produced 595,785 ground corrections.
+
+Next, compare the combined five maps, test daylight and after-hours seeks in the browser, and check the stationary Mac camera before updating the local preview.
+
 ### West valley rollout and the next comparison
 
 The [public viewer](https://xberenguer.github.io/mini-world-blood/) at `d2e59ff` and the [native build](https://github.com/xberenguer/mini-world-blood/commit/1e3b464) reached all three western stops. The desktop release passed 1,147 macOS, 1,142 Linux ARM64 and 1,106 portable tests. The replay covered 708 activity frames, 140 held views and 70 release blends. Two native windows each animated through four backing sizes and 96 updates. The signed app also passed a restart with a held camera. One update in the signed launch check took 54.8 ms. The CPU timings in [the fleet comparison](docs/PERFORMANCE.md) exclude app startup, display transfers and presentation.
