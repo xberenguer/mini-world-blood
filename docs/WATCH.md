@@ -12,6 +12,12 @@ The city simulates these movements. The [event guide](EVENTS.md) distinguishes p
 
 ## Follow the sun
 
+### A day on the Strip
+
+Watch the sunlight reach the towers and the hotel shadows turn. The camera stays still while the clock accelerates through 24 hours in 17 seconds, just as it does when you hold Command + F2. The preview restarts at the opening time. [Open the first view](https://xberenguer.github.io/mini-world-blood/#view=1798437724000,0,0) · [Watch at full size](https://xberenguer.github.io/mini-world-blood/gallery/strip-day.gif?v=day-hold-2)
+
+<a href="https://xberenguer.github.io/mini-world-blood/gallery/strip-day.gif?v=day-hold-2"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/strip-day.webp?v=day-hold-2"><img src="https://github.com/xberenguer/mini-world-blood/releases/download/strip-day-1/strip-day.gif" alt="A day on the Las Vegas Strip. The sun rises, hotel shadows turn and the Sphere lights up again after sunset." width="100%"></picture></a>
+
 ### Short December day
 
 Watch the shadow on the pavement beside the gold tower. Each second of the preview covers about one hour. [Play](https://xberenguer.github.io/mini-world-blood/#view=1797868800000,0,0) · Dec 21, 2026 · 8:00:00 AM

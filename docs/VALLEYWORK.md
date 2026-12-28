@@ -107,8 +107,18 @@ frames, including 32 regional cameras and times. Each passed the ordinary
 all 11 new stops, the four corners, movement along each axis, Home and
 one-pixel steps over each old edge. The signed Mac window and the Linux
 Wayland compositor changed size, animated and restarted. A Linux virtual
-machine provided that comparison. Check the destination Omarchy hardware
-separately before calling its installation verified.
+machine provided that comparison.
+
+### Omarchy installation on December 28
+
+The installed ARM64 build at `7aef1f6` loaded all five matching regional
+files on the physical machine. The native suite passed 1,708 tests with
+seven platform skips. The 406-frame check covered 49,473,536 cells. A
+separate private Wayland test of the regional build dragged from the
+Strip through the former edges to Lake Mead at `(25032, -9710)` and
+Callville Bay at `(22136, -16342)`. Home returned to `(0, 0)`. The live
+wallpaper ran at 2560 × 1664. Camera travel and matching file hashes
+do not establish complete neighborhood detail or street alignment.
 
 At pan `-13700 600`, the two directions of [CC 215 northbound](https://www.openstreetmap.org/way/663984376)
 and [southbound](https://www.openstreetmap.org/way/663990935) cross the

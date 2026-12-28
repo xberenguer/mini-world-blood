@@ -34,6 +34,8 @@ Both commands decode the media to RGBA. Blood checks the size, frame count, opac
 
 ### Illustrated previews
 
+The Strip day uses the same crop as the opening still and the hold curve from the city clock. Compare the two first frames with `cmp strip.webp strip-day.webp`. Check for 170 frames at 10 fps. The native GIF exceeds GitHub’s preview proxy limit. Publish the verified `strip-day.gif` as a versioned asset of this repository alongside the Pages copy, verify the downloaded bytes and update the links in the README and [watch guide](docs/WATCH.md) together. Keep the reduced-motion poster on Pages. The video and poster stay out of Git.
+
 For the authorized project site, select **illustrated** and **district** on the existing [manual release](docs/BROWSER.md#illustrated-edition). It renders the [shot list](tools/site-shots.txt) with the prepared site layers, then verifies the decoded stills and GIF frames before deployment. To test the same output outside the checkout, run the following with a prepared site.
 
 ```sh
