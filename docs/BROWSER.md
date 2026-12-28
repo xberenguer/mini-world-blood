@@ -52,6 +52,26 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory "$site"
 
 Test a stationary scene, travel in both directions, the clock, map extensions, a narrow screen and a reload. For the [manual Pages release](https://github.com/xberenguer/mini-world-blood/actions/workflows/vegas-pages.yml), select main and provide the tested source revision in full.
 
+### Optional district roofs
+
+For 4,258 more building outlines around El Camino Road and Spanish Trail, choose this map step when building a fresh site. It requires Python 3 with its standard library, TLS certificates and the ordinary Linux build tools. No desktop image libraries are required.
+
+```sh
+site=$(mktemp -d)
+web/build.sh "$site"
+DISTRICT=1 web/maps.sh "$site"
+```
+
+Only this opt-in step retrieves the extra [Microsoft outlines and USDA NAIP exports](NEVADAROOFS.md#optional-aerial-comparison). It checks all lengths and SHA-256 digests, including the dated Nevada extract and the one ZIP member. [Shared Blood code](../web/build/district.blood.in) prepares the district and bakes the same five layers used on desktop. The [reference hashes](../web/build/district.sha256) cover the intermediate geometry and all five maps. An unexpected source or bake stops packaging. Generate a complete set in a fresh directory for each release.
+
+For a fully offline map step, use `DISTRICT=1 DISTRICT_INPUTS=/absolute/input/directory web/maps.sh "$site"` with the same newly built viewer. The directory must contain `nevada-latest.osm.pbf`, `Nevada.geojson.zip` and the eight named PNGs under `naip/` from the [Linux recipe](NEVADAROOFS.md#optional-linux-district-bake). An absolute `PBF` can supply the same extract from another directory. Supplying only `PBF` in district mode stops the build to prevent unexpected network access.
+
+Help credits the additional building outlines © [Microsoft](https://github.com/microsoft/USBuildingFootprints), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/), checked against USDA NAIP imagery from May 2024. The imagery and the outline cache stay out of the viewer. The ordinary survey remains available through `web/maps.sh "$site"` with no district variables.
+
+Run `python3 -B web/build/test_district.py` without any source files to check the size cap, altered inputs, links, redirects and offline failure paths. To compare all five compressed layers to a verified native bake, follow the [deployment check](NEVADAROOFS.md#deployment).
+
+On Linux ARM64 with Blood 0.0.22 and Binaryen 133, a fresh WebAssembly viewer and the pinned local inputs produced exactly ten public files per edition. All five decompressed layers matched their respective native references. North and south also matched byte for byte after compression across editions. The build refused a bad mode, local inputs without opt-in, missing inputs, the wrong PBF, a PBF alone in district mode and a previously packaged site. This offline packaging check did not publish the viewer or repeat the downloads.
+
 ### Illustrated edition
 
 The normal commands above build the survey alone. The optional **illustrated** release is for the authorized project site. Rights to the original illustration remain with its creator. Get permission before distributing a separate copy. Keep the original, cropped images, generated layers, local schedules, observations and recordings out of Git.
@@ -70,7 +90,7 @@ The browser checks sizes and digests independently. A missing, late or changed i
 
 ## Map and lighting credits
 
-Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The [survey build](https://github.com/xberenguer/mini-world-blood/blob/da77ae6dca1bef66610c811ec9ecf9e1fe441442/web/maps.sh) verifies the [December 26 Nevada extract](https://download.geofabrik.de/north-america/us/nevada-261226.osm.pbf) from Geofabrik, then projects the south, north and valley layers and their solar companion. An identical local extract can be passed via an absolute `PBF` path. No desktop wallpaper is used to build these layers.
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The [survey build](../web/maps.sh) verifies the [December 26 Nevada extract](https://download.geofabrik.de/north-america/us/nevada/nevada-261226.osm.pbf) from Geofabrik, then projects the south, north, valley and west layers and their solar data. An identical local extract can be passed via an absolute `PBF` path. No desktop wallpaper is used to build these layers.
 
 This product was made utilizing [VIIRS Nighttime Lights](https://eogdata.mines.edu/products/vnl/) data produced by the Earth Observation Group, Payne Institute for Public Policy, Colorado School of Mines. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Elvidge et al., 2017](https://doi.org/10.1080/01431161.2017.1342050). The [lighting model](NORTH.md) interpolates medians of five 2025 monthly radiance composites to guide simulated street lighting.
 

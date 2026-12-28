@@ -180,16 +180,15 @@ For a Summerlin MWLW v2 release, retain the v2 header requirement and wider shar
 
 Keep the five runtime files together in a fresh native map directory with the matching viewer and the user's registered plates. Leave the entire preparation directory out of Git. The viewer's `--credits` includes the building sources.
 
-For a Linux browser build with western streaming enabled, use the verified map files from the same shell and a new, unpublished site directory. This step replaces the ordinary `web/maps.sh` generation step. The browser package requires `vegas.wasm`, the static viewer files and exactly these five compressed layers for this map revision.
+For a Linux browser build, use a fresh, unpublished directory. After the [native preparation](#optional-linux-district-bake) above, the same shell has all the source files for an offline [district package](BROWSER.md#optional-district-roofs). The headless builder verifies the sources, rebuilds the maps in isolation and adds the credits in Help. For automatic retrieval, omit `DISTRICT_INPUTS` and leave `PBF` unset.
 
 ```sh
 set -eu
 site=$(mktemp -d)
 "$repo/web/build.sh" "$site"
-test -s "$site/vegas.wasm"
+DISTRICT=1 DISTRICT_INPUTS="$work" "$repo/web/maps.sh" "$site"
 for layer in south north valley sun west
 do
-  gzip -n -9 -c "$work/$layer.bin" > "$site/$layer.bin.gz"
   gzip -dc "$site/$layer.bin.gz" | cmp - "$work/$layer.bin"
 done
 ```
