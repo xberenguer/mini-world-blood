@@ -11,6 +11,7 @@ let level = 0, requested = 1, incoming = 0, loading = false;
 let artwork, artworkChanged = false, imageSource = 'survey';
 const maps = new Map(), events = [];
 let streamWest = false, transferring = false;
+let nextDraw = Infinity;
 
 // The worker invokes the suspended Blood loop synchronously. Keep only
 // this chunk until it has been copied. A missing chunk discards a short
@@ -89,7 +90,7 @@ async function readLayer(index, signal) {
   const variable = part === 4;
   const partial = part === 9 && streamWest;
   let bytes = partial ? null : new Uint8Array(variable ? 22 * 1024 * 1024 : size);
-  let used = 0, last = -1, ended = false;
+  let used = 0, last = -1, ended = false, yieldAfter = 0;
   try {
     for (;;) {
       const { value, done } = await reader.read();
@@ -110,6 +111,13 @@ async function readLayer(index, signal) {
         bytes.set(value, used);
       }
       used += value.length;
+      // A long run of immediately available chunks can starve the draw
+      // timer. Give it a turn if due, then allow at least 8 ms of loading
+      // before yielding again, even when a slow draw misses its budget.
+      if (running && !hidden && performance.now() >= Math.max(nextDraw, yieldAfter)) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        yieldAfter = performance.now() + 8;
+      }
       const progress = Math.floor(100 * used / size);
       if (!variable && progress !== last) postMessage({ type: 'progress', index, progress });
       last = progress;
@@ -242,7 +250,8 @@ function draw() {
       postMessage({ type: 'unavailable', index: candidate });
     }
     extend();
-    timer = setTimeout(draw, Math.max(0, 1000 / 30 - (performance.now() - start)));
+    nextDraw = start + 1000 / 30;
+    timer = setTimeout(draw, Math.max(0, nextDraw - performance.now()));
   } catch (error) {
     stop(error);
   }

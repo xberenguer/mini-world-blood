@@ -1,0 +1,99 @@
+namespace projector
+
+priv fn greek_at(ms:i64)->GreekActivity {greek_activity(ms,vegas_date(ms))}
+
+test "Greek parish calendar separates recurring Sundays, dated services and special hours" {
+    let sums=[0i32;9]
+    let days=0i32
+    let regular=0i32
+    let check=0i32
+    for i in 0i64..730 {
+        let t=vegas_date(1767297600000+86400000*i)
+        let d=greek_day(t)
+        let values=[d.orthros,d.liturgy,d.vespers,d.paraklesis,d.unction,d.festival_open,
+            d.festival_close,d.tour,if d.winter {1i32} else {0}]
+        let worship=false
+        for j in 0u64..values.len() {
+            let v=values[j]
+            if v>0 {
+                sums[j]+=1
+                if j<5 {worship=true}
+            }
+            check+=(i.to_i32()+1)*(j.to_i32()+1)*(v+1)
+        }
+        if worship {days+=1}
+        if d.orthros==525 {
+            regular+=1
+            assert t.weekday==0 && d.liturgy==600
+        }
+        if d.festival_open>=0 {
+            assert d.festival_open<d.festival_close
+            assert (d.tour>=0)==!d.winter
+        }
+    }
+    let expected=[123i32,126,4,4,1,5,5,3,2]
+    for k in 0u64..sums.len() {assert sums[k]==expected[k]}
+    assert days==135 && regular==102 && check==109582087
+    for date in [20251228i32,20260229,20260412,20260732,20270502,20270925,20280109] {
+        assert greek_day(VegasTime{year:date/10000,month:date/100%100,day:date%100})==GreekDay{}
+    }
+}
+
+test "Greek parish morning arrivals and evening interior follow Vegas time and rewind" {
+    for sunday in [1772989200000i64,1793556000000,1798394400000] {
+        let d=greek_day(vegas_date(sunday))
+        assert d.orthros==525 && d.liturgy==600
+        assert greek_at(sunday-110*60000)==GreekActivity{}
+        let early=greek_at(sunday-75*60000)
+        let main=greek_at(sunday)
+        assert early.arrive>0 && early.service>0 && early.service<main.service
+        assert main.indoor==256 && main.parking==main.service && main.shuttle==0
+        let exit=greek_at(sunday+98*60000)
+        assert exit.depart>0 && exit.arrive==0 && exit.parking<main.parking
+        assert greek_at(sunday+135*60000)==GreekActivity{}
+        assert greek_at(sunday)==main
+    }
+    for eve in [1785805200000i64,1790208000000,1798164000000,1799200800000] {
+        let visit=greek_at(eve)
+        assert visit.indoor==256 && visit.service>0 && visit.festival==0
+        assert greek_at(eve+150*60000)==GreekActivity{}
+    }
+    for morning in [1798221600000i64,1798826400000] {
+        let g=greek_day(vegas_date(morning))
+        assert g.orthros==540 && g.liturgy==600
+    }
+    assert greek_at(1798488000000)==GreekActivity{}
+}
+
+test "Greek parish festivals observe gates, tours, shuttle scope and midnight exits" {
+    let starts=[1768071600000i64,1790373600000,1790449200000,1790535600000,1799517600000]
+    let hours=[7i64,8,11,10,10]
+    for i in 0u64..starts.len() {
+        let start=starts[i]
+        let end=start+hours[i]*3600000
+        let winter=i==0 || i==4
+        let before=greek_at(start-1)
+        assert !before.festival_open && before.arrive>0 && before.shuttle==0
+        assert greek_at(start).festival_open
+        let visit=greek_at(start+3600000)
+        assert visit.festival_open && visit.festival>0 && visit.parking>0
+        assert (visit.shuttle==0)==winter
+        if !winter {
+            let tour=start+(if i==1 {60i64} else {120})*60000
+            assert greek_at(tour).indoor==128 && greek_at(tour).service==0
+            assert greek_at(tour+30*60000).indoor==0
+        }
+        assert greek_at(end-1).festival_open
+        let after=greek_at(end)
+        assert !after.festival_open && after.shuttle==0 && after.depart>0
+        if i==1 || i==2 {
+            let midnight=end+60*60000
+            assert greek_at(midnight).depart>0 && greek_at(midnight).shuttle==0
+        }
+        assert greek_at(end+75*60000)==GreekActivity{}
+        assert greek_at(start+3600000)==visit
+    }
+    let sunday=starts[3]
+    assert greek_at(sunday-7200000).service>0 && greek_at(sunday-7200000).shuttle==0
+    assert greek_at(sunday).arrive>0 && greek_at(sunday).depart>0
+}
