@@ -26,7 +26,7 @@ class Destinations(unittest.TestCase):
         self.assertEqual({row[0] for row in places.STOPS if row[0] >= 41}, shared)
 
     def test_ids_and_filter(self):
-        ids = set(range(10, 13)) | set(range(14, 20)) | set(range(22, 33)) | set(range(41, 66))
+        ids = set(range(10, 13)) | set(range(14, 20)) | set(range(22, 34)) | set(range(41, 66))
         self.assertEqual({row[0] for row in places.STOPS}, ids)
         self.assertEqual(len(places.STOPS), len(ids))
         self.assertEqual([r[0] for r in places.matches("MEAD lake")], [50, 48, 49, 47, 58])
@@ -39,6 +39,30 @@ class Destinations(unittest.TestCase):
         self.assertFalse(places.matches("unknown"))
         with self.assertRaises(ValueError):
             places.publish(20)
+
+    def test_silverado_ranch_park(self):
+        park = (33, "Silverado Ranch Park", "South valley")
+        for query in ("Silverado", "ranch park", "PARK south silverado"):
+            self.assertEqual(places.matches(query), [park])
+        self.assertEqual(places.matches("Silverton"), [(18, "Silverton", "South valley")])
+        self.assertEqual(places.matches("South Point"), [(19, "South Point", "South valley")])
+        request, inode, _ = places.publish(park[0])
+        self.assertEqual(json.loads(request.read_text())["place"], 33)
+        self.assertEqual(list(self.root.iterdir()), [request])
+        # Without the required city maps the reader leaves the request untouched.
+        with self.assertRaisesRegex(OSError, "required map files"):
+            places.accepted((request, inode, time.monotonic() - 1))
+        self.assertFalse(request.exists())
+
+    def test_park_is_a_shared_valley_destination(self):
+        root = Path(places.__file__).resolve().parents[1]
+        blood = (root / "src/places.blood").read_text()
+        mac = (root / "src/macmenu.blood").read_text()
+        js = (root / "web/view.js").read_text()
+        self.assertIn("33=>valley_pan(6840,4402)", blood)
+        self.assertEqual(mac.count('mac_action(menu,q,c"Silverado Ranch Park",33)'), 1)
+        self.assertIn("[33, 'Silverado Ranch Park', 3]", js)
+        self.assertEqual(js.count("Silverado Ranch Park"), 1)
 
     def test_road_stop_search(self):
         for query, code in (("Sloan", 63), ("bend I15", 63), ("Las Vegas Boulevard", 64),

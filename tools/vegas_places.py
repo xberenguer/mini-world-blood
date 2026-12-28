@@ -46,6 +46,7 @@ STOPS = (
     (17, "Sunset Park", "South valley"),
     (18, "Silverton", "South valley"),
     (19, "South Point", "South valley"),
+    (33, "Silverado Ranch Park", "South valley"),
     (23, "Ethel M Cactus Garden", "Henderson"),
     (31, "St John the Baptist", "El Camino"),
     (26, "North Las Vegas Airport", "West valley"),

@@ -34,6 +34,8 @@ Only launches with `--at X Y` print a line such as `Held view 6072 365` to stand
 
 On the full desktop map, open **Vegas Places**, type part of a name and press Enter. You can also select a row with the mouse. Try **Hemenway Harbor**, **Callville Bay**, **Calico Hills** or **Las Vegas Motor Speedway**. Search for **Hemenway** to pick the floating docks or the park in Boulder City. The clock stays where you set it. Command + F3 brings you back to the Strip.
 
+Search for **Silverado** to jump to **Silverado Ranch Park** in the South valley at pan `(6840, 4402)`. **South Point** remains a separate stop. With the valley map, choose the park from **LV** on macOS or **Destinations** on the web.
+
 Use **−**, **1×** and **+** beside the search box to zoom out, return to normal magnification or zoom in. The picker stays open. Press **Tab** from search to reach the controls. With a control or a result focused, type **−**, **0** or **+**. While editing a search, the same keys enter text as usual.
 
 To open the same picker from a checkout, run `python3 tools/vegas_places.py`. It uses GTK 4 with PyGObject. The command-line options only need Python 3.
@@ -43,7 +45,7 @@ python3 tools/vegas_places.py --list
 python3 tools/vegas_places.py --go "Callville Bay"
 ```
 
-The desktop needs the complete Summerlin map. Eleven additional stops also need the [regional files](VALLEYWORK.md). Requests expire after three seconds. The picker sends named locations and zoom requests through separate private files in `XDG_RUNTIME_DIR`. It leaves desktop display scale, shortcuts and the clock queue alone.
+The Linux picker needs the complete Summerlin map. That covers Silverado Ranch Park. For regional stops such as Hemenway Harbor, add the [regional files](VALLEYWORK.md). Requests expire after three seconds. The picker sends named locations and zoom requests through separate private files in `XDG_RUNTIME_DIR`. It leaves desktop display scale, shortcuts and the clock queue alone.
 
 Keep [vegas_zoom.py](../tools/vegas_zoom.py) beside [vegas_places.py](../tools/vegas_places.py). A launcher can send a single tap with `/usr/bin/python3 -ISB tools/vegas_zoom.py +`, substituting `-` or `0` for zoom out or reset. Neither file installs a shortcut. The active wallpaper reads zoom requests by default. To disable the reader, start the projector with `MINI_WORLD_ZOOM_KEYS=0`.
 
