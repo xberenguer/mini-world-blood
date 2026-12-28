@@ -120,6 +120,8 @@ Times are local to Las Vegas. **Scheduled** marks published dates or hours, **Re
 
 ### Downtown and East Fremont
 
+- [Market in the Alley](ALLEY.md) · **Scheduled** — On April 18, 2027, find the stalls on either side of Imperial Avenue. The artist starts the first petal at 11:30 and the last chalk fades by 18:00.
+
 - [Fremont Street Experience](../src/northwalktime.blood) · **Scheduled** — Hourly shows from 18:00 through 02:00 draw modeled arrivals and departures along the mall.
 - [Container Park shops](NORTHWALK.md) · **Scheduled** — Foot traffic follows retail hours of 11:30–20:00 Mon–Thu, 11:00–21:00 Fri–Sat and 11:00–20:00 Sun.
 - [Downtown Container Park](NORTHWALK.md) · **Scheduled** — The Mantis draws a modeled sunset gathering Wed–Sun. Dec 27, 2026 has a special 16:30–23:00 window.
@@ -238,6 +240,12 @@ Times are local to Las Vegas. **Scheduled** marks published dates or hours, **Re
 - [El Camino parish services](GREEKCALENDAR.md#public-starts) · **Scheduled** — 33 additional service days from Jun 2026 to Jan 2027 bring separate morning and evening visits.
 - [Greek Food Festival](GREEKCALENDAR.md) · **Scheduled** — Sep 25–27, 2026, gates run 15:00–23:00, 12:00–23:00 and 12:00–22:00. Church tours start at 16:00, 14:00 and 14:00.
 - [Winterfest](GREEKCALENDAR.md) · **Scheduled** — Jan 10, 2026 from 11:00–18:00 and Jan 9, 2027 from 10:00–20:00 bring smaller modeled peaks to the parish.
+
+### Summerlin and Desert Shores
+
+- [Las Vegas Ballpark](AVIATORS.md) · **Replay** — On March 27, 2026, the last arrivals stream toward the stands at 18:56. The first pitch at 19:11 brings the fielders onto the diamond. The 2027 regular season uses scheduled starts and estimated attendance.
+- [Summerlin fairways](SUMMERLIN.md#light-and-growing-season) · **Model** — Select the same clock in January and July to compare the changing grass and the length of each shadow.
+- [Lagoon Beach Park](SHORES.md) · **Model** — Watch Lake Jacqueline on May 3, 2026. The paddle boat returns by 17:00 and swimmers stay in the lagoon until 18:00. The association sets the hours. The movements are simulated.
 
 ## More places to visit
 

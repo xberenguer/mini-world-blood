@@ -4,7 +4,7 @@
 
 Choose a full view to enlarge it, or a close-up to open the animation. The full view and the close-up share a camera. **Play** opens the city at the start of the scene at normal speed. Times are local to Las Vegas. The speed shown below applies to the small preview only.
 
-[Follow the sun](#follow-the-sun) · [Evening on the Strip](#evening-on-the-strip) · [Downtown and winter evenings](#downtown-and-winter-evenings) · [Around Harry Reid](#around-harry-reid) · [Between the hotels and the stadium](#between-the-hotels-and-the-stadium) · [South Point and the highway](#south-point-and-the-highway)
+[Across the west valley](#across-the-west-valley) · [Follow the sun](#follow-the-sun) · [Evening on the Strip](#evening-on-the-strip) · [Downtown and winter evenings](#downtown-and-winter-evenings) · [Around Harry Reid](#around-harry-reid) · [Between the hotels and the stadium](#between-the-hotels-and-the-stadium) · [South Point and the highway](#south-point-and-the-highway)
 
 The city simulates these movements. The [event guide](EVENTS.md) distinguishes published dates, schedules and modeled timing. Enabling reduced motion shows stills in place of the loops. Private display footage and live observations stay out of the gallery.
 
@@ -111,6 +111,14 @@ Watch the red brake lights come on and go out along the queue near Koval. [Play]
 | <a href="https://xberenguer.github.io/mini-world-blood/gallery/flamingo-queue-view.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/flamingo-queue-view.webp?v=c892542" alt="Full view around Flamingo Road" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/flamingo-queue.gif?v=c892542"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/flamingo-queue.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/flamingo-queue.gif?v=c892542" alt="Watch the red brake lights come on and go out along the queue near Koval." width="100%"></picture></a> |
 
 ## Downtown and winter evenings
+
+### Market in the Alley
+
+[**The last thing left on the pavement**](ALLEY.md) · Tents fill two lots. An artist draws a flower one petal at a time. The last stalls come down before the chalk fades. [Play](https://xberenguer.github.io/mini-world-blood/#view=1808067600000,-1128,-2188) · Apr 18, 2027 · 10:00:00 AM
+
+| Full view · middle | Close-up · 48 minutes per second |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/alley-view.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/alley-view.webp?v=017087a" alt="Full view of Market in the Alley" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/alley.gif?v=017087a"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/alley.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/alley.gif?v=017087a" alt="Tents fill two lots. An artist draws a flower one petal at a time. The last stalls come down before the chalk fades." width="100%"></picture></a> |
 
 ### Fremont Street
 
@@ -261,5 +269,47 @@ Find the cones and the crew by Mandalay Bay. [Play](https://xberenguer.github.io
 | Full view · center | Close-up · 2.88× |
 |:---:|:---:|
 | <a href="https://xberenguer.github.io/mini-world-blood/gallery/work-crew-view.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/work-crew-view.webp?v=c892542" alt="Full view around Overnight road work" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/work-crew.gif?v=c892542"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/work-crew.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/work-crew.gif?v=c892542" alt="Find the cones and the crew by Mandalay Bay." width="100%"></picture></a> |
+
+## Across the west valley
+
+### Las Vegas Ballpark
+
+[**From the gates to first pitch**](AVIATORS.md) · Watch the last arrivals at the west gate. The batter and fielders appear fifteen minutes into the sequence. [Play](https://xberenguer.github.io/mini-world-blood/#view=1774662960000,-9728,3780) · Mar 27, 2026 · 6:56:00 PM
+
+| Full view · middle | Close-up · two minutes per second |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/aviators-view.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/aviators-view.webp?v=017087a" alt="Full view of Las Vegas Ballpark" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/aviators.gif?v=017087a"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/aviators.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/aviators.gif?v=017087a" alt="Watch the last arrivals at the west gate. The batter and fielders appear fifteen minutes into the sequence." width="100%"></picture></a> |
+
+### Summerlin fairways
+
+[**A year in Summerlin**](SUMMERLIN.md) · Watch the open fairways green up around the smaller greens and ponds, then fade again. [Play](https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-9966,1140) · Jan 1, 2026 · 12:00:00 PM
+
+| Full view · middle | Close-up · 27 days per second |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/summerlin-year-view.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/summerlin-year-view.webp?v=017087a" alt="Full view of Summerlin fairways" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/summerlin-year.gif?v=017087a"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/summerlin-year.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/summerlin-year.gif?v=017087a" alt="Watch the open fairways green up around the smaller greens and ponds, then fade again." width="100%"></picture></a> |
+
+### Lagoon Beach Park
+
+[**A paddle boat and three swim caps**](SHORES.md) · Trace the wake of a gold paddle boat on Lake Jacqueline. Three swimmers follow separate paths in the lagoon. [Play](https://xberenguer.github.io/mini-world-blood/#view=1784395854000,-10080,-700) · Jul 18, 2026 · 10:30:54 AM
+
+| Full view · middle right | Close-up · 9.6× speed |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/lagoon-view.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/lagoon-view.webp?v=017087a" alt="Full view of Lagoon Beach Park" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/lagoon.gif?v=017087a"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/lagoon.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/lagoon.gif?v=017087a" alt="Trace the wake of a gold paddle boat on Lake Jacqueline. Three swimmers follow separate paths in the lagoon." width="100%"></picture></a> |
+
+### Las Vegas Mini Grand Prix
+
+[**Four circuits on Rainbow**](KARTS.md) · Watch the red kart take the winding course on the left. The tiny oval on the right carries a single magenta kart. [Play](https://xberenguer.github.io/mini-world-blood/#view=1798425053000,-7068,-626) · Dec 27, 2026 · 6:30:53 PM
+
+| Full view · middle left | Close-up · 2.4× speed |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/karts-view.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/karts-view.webp?v=017087a" alt="Full view of Las Vegas Mini Grand Prix" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/karts.gif?v=017087a"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/karts.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/karts.gif?v=017087a" alt="Watch the red kart take the winding course on the left. The tiny oval on the right carries a single magenta kart." width="100%"></picture></a> |
+
+### Island Pacific
+
+[**From the shop to the trunk**](MARKET.md) · Follow the red apron. The grocery cart approaches the blue car carrying bags and returns empty. [Play](https://xberenguer.github.io/mini-world-blood/#view=1778367906000,-4212,4379) · May 9, 2026 · 4:05:06 PM
+
+| Full view · middle | Close-up · 4.8× speed |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/island-view.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/island-view.webp?v=017087a" alt="Full view of Island Pacific" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/island.gif?v=017087a"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/island.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/island.gif?v=017087a" alt="Follow the red apron. The grocery cart approaches the blue car carrying bags and returns empty." width="100%"></picture></a> |
 
 [Back to the top](#watch-las-vegas-move) · [Browse by date](REPLAYS.md) · [How frames are checked](../DEVELOPMENT.md#ascii-gallery)

@@ -12,15 +12,15 @@ Use Blood 0.0.22 and FFmpeg with the WebP encoder and GIF palette filters. Set `
 tools/gallery.sh check
 ```
 
-To refresh the survey archive, use the public survey prepared by [the web build](docs/BROWSER.md). Pass the directory containing the five compressed survey layers, including `west.bin.gz`, and a new output directory outside the checkout.
+To refresh the survey archive, use the public survey prepared by [the web build](docs/BROWSER.md). Pass the directory containing the six compressed survey layers, including `west.bin.gz` and `summerlin.bin.gz`, and a new output directory outside the checkout.
 
 ```sh
 tools/gallery.sh render ../site ../gallery-review
 ```
 
-The script checks all five pinned layers for the ordinary or district survey, renders in an empty directory, tests every full frame and crops only complete cells. Its shot list records the camera, clock, crop in characters, sample interval, playback rate and still frame. Use lossless RGB WebP for the stills and one undithered palette per GIF. The credit uses the same font. Never resize a capture or add a graphics overlay.
+The script checks the pinned layers for the ordinary or district survey, renders in an empty directory, tests every full frame and crops only complete cells. Its shot list records the camera, clock, crop in characters, sample interval, playback rate and still frame. Use lossless RGB WebP for the stills and one undithered palette per GIF. The credit uses the same font. Never resize a capture or add a graphics overlay.
 
-The Spanish Trail year uses 122 samples at three-day intervals on the public district survey. Keep the generated `index.html` beside its five layers so the renderer selects the matching district checksums. The capture uses no illustrated plates or private sources.
+The Spanish Trail year uses 122 samples at three-day intervals on the public district survey. Keep the generated `index.html` beside its survey layers so the renderer selects the matching district checksums. The capture uses no illustrated plates or private sources. The earlier five-layer map still supports the archive. The Pages clips that reach Summerlin require both matching v2 surveys.
 
 Both commands decode the media to RGBA. Blood checks the size, frame count, opacity, two-colour limit and all glyph masks in every frame. It also rejects blank frames and motionless animations. Review the results at native size, copy just the approved files into `docs/gallery`, then rerun the check. Add any new shot to the list so no file escapes verification.
 
