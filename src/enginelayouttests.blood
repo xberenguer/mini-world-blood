@@ -1,0 +1,124 @@
+namespace projector
+
+priv fn layout_examples()->[(str,i32,i32,WingForm,WingForm);13] {
+    [
+        ("SF50",936,1180,WingForm.DorsalJet,WingForm.Executive),
+        ("F900",2021,1932,WingForm.TriJet,WingForm.Executive),
+        ("FA50",1853,1887,WingForm.TriJet,WingForm.Executive),
+        ("FA7X",2320,2621,WingForm.TriJet,WingForm.Executive),
+        ("FA8X",2444,2630,WingForm.TriJet,WingForm.Executive),
+        ("B721",4060,3292,WingForm.TriJetT,WingForm.Executive),
+        ("B722",4670,3331,WingForm.TriJetT,WingForm.Executive),
+        ("R721",4060,3292,WingForm.TriJetT,WingForm.Executive),
+        ("R722",4670,3292,WingForm.TriJetT,WingForm.Executive),
+        ("C130",2981,4042,WingForm.FourProp,WingForm.TwinProp),
+        ("C30J",3438,4042,WingForm.FourProp,WingForm.TwinProp),
+        ("K35R",4154,3987,WingForm.FourJet,WingForm.Swept),
+        ("C17",5304,5176,WingForm.CargoJet,WingForm.Swept),
+    ]
+}
+
+test "Engine layouts restore the reported counts without changing projected length and span" {
+    for row in layout_examples() {
+        let m=airframe(row.0,"A7")
+        assert m.quality==2 && !m.rotor && m.length==row.1 && m.span==row.2 && m.form==row.3
+        let previous=m
+        previous.form=row.4
+        for angle in [0.0f64,39.5,91.0,163.0,283.5] {
+            let a=air_shape(Plane{track:angle,model:m})
+            let b=air_shape(Plane{track:angle,model:previous})
+            assert a.u==b.u && a.v==b.v && a.right_x==b.right_x && a.right_y==b.right_y
+        }
+        // A transverse section through all of the nacelles, including
+        // the internal inlet on each trijet.
+        let pos=match m.form {
+            .DorsalJet=> -4.58, .TriJet=> -8.0, .TriJetT=> -10.45,
+            .FourProp=>3.12, .CargoJet=>6.45, _=>1.8
+        }
+        let engines=0i32
+        let inside=false
+        for i in -280i32..=280 {
+            let hit=type_outline(m.form,pos,std.f64.abs(i.to_f64()/20.0)).engine>0.0
+            if hit && !inside {engines+=1}
+            inside=hit
+        }
+        let expected=match m.form {.DorsalJet=>1, .TriJet | .TriJetT=>3, _=>4}
+        assert engines==expected
+    }
+    assert type_outline(.DorsalJet,-14.16,4.0).fin>0.0
+    assert type_outline(.DorsalJet,-11.0,4.0).fin<0.0
+    assert type_outline(.FourProp,5.6,8.22).engine>0.0
+    assert type_outline(.FourProp,5.6,5.18).engine<0.0
+    assert type_outline(.CargoJet,7.42,3.91).engine>0.0
+    assert type_outline(.CargoJet,5.49,7.58).engine>0.0
+    assert airframe("CL35","").form==.Executive && airframe("B350","").form==.TwinProp
+    assert airframe("B738","").form==.Swept && airframe("R135","").form==.FourJet
+}
+
+test "Engine layouts stay visible in both drawings and change printable cells at matched offsets" {
+    let cases=layout_examples()
+    let base=0x404658u32
+    let pix=Vec.filled(2560*1664,base)
+    let map=Vec.filled(1280*832,base)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    clear_damage(mut keys)
+    // The previous outline sits exactly 18 cells to the right. Both
+    // copies receive the same subpixel and character-grid offset.
+    assert cases.len()<=13
+    for i in 0u64..cases.len() {
+        for k in 0u64..8 {
+            let x=24.25+95.0*i.to_f64()
+            let y=34.25+85.0*k.to_f64()
+            let m=airframe(cases[i].0,"")
+            for dx in [0.0f64,45.0] {
+                if dx>0.0 {m.form=cases[i].4}
+                let p=Plane{model:m,track:45.0*k.to_f64(),opacity:256,speed:100.0}
+                let j=RampJet{p:p,x:x+dx,y:y,style:.Reported}
+                let light=if k%2==0 {256i32} else {0}
+                paint_ramp(mut map,j,0,light)
+                paint_air_shadow(mut pix,mut keys,mut tiles,p,JetShade{x:x+dx,y:y+35.0,power:132})
+                airframe_detail(mut pix,mut keys,mut tiles,j,light)
+            }
+        }
+    }
+    for i in 0u64..pix.len() {
+        if pix[i]==base {continue}
+        let row=(i/2560+1)/7
+        let col=i%2560/5
+        assert keys[row*512+col]==0 && damaged(keys,row/17*16+col/32)
+        assert keys[patch_rows()+row]&(1u64<<(col/8))!=0
+        assert tiles&(1u64<<(row/34*8+col/64))!=0
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+    for i in 0u64..cases.len() {
+        let changed=0i32
+        for k in 0u64..8 {
+            let x=49+190*i
+            let y=69+170*k
+            let body=false
+            let shadow=false
+            let diff=false
+            for row in y-20..=y+20 {
+                for col in x-25..=x+25 {
+                    let n=row*2560+col
+                    if pix[n]!=base {body=true}
+                    if pix[n+70*2560]!=base {shadow=true}
+                    if pix[n]!=pix[n+90] {diff=true}
+                }
+            }
+            assert body && shadow
+            if diff {changed+=1}
+            let source=false
+            for row in y/2-14..=y/2+14 {
+                for col in x/2-14..=x/2+14 {
+                    let n=row*1280+col
+                    if map[n]!=base && map[n]!=map[n+45] {source=true}
+                }
+            }
+            assert source
+        }
+        assert changed>=4
+    }
+}
