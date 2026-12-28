@@ -160,11 +160,34 @@ North checks and unpacks 256 KiB at a time. The valley checks up to 1 MiB per ca
 
 Only North adds seams to the illustrated Strip. Blood holds 85,453 original night samples around those edges until North loads, then joins both exposures and applies the night curve once. Later extensions refresh lighting and camera caches without rebuilding the Strip. Choosing a new local pair always replaces the earlier registration. The public survey needs no illustration or saved edge samples.
 
-For the focused checks, copy `package.blood` and `src/*.blood` into a scratch project. Add `web/bridge.blood.in` and `web/terrain.blood.in` there as `src/bridge.blood` and `src/terrain.blood`. Run `blood test --engine native --release --guard -k 'Web map' -k 'Web plate' -k 'Growing cover batches'`. The tests compare every word in four exposure arrays, verify row offsets across uneven batches and check that unfinished sheets cannot change the active map.
+For the focused checks, copy `package.blood` and `src/*.blood` into a scratch project. In that copy, add `"vegas_web_*"` to the package's FFI symbol list as in [the browser build](../web/build.sh). Keep the native entry point. Copy `web/bridge.blood.in` and `web/terrain.blood.in` there as `src/bridge.blood` and `src/terrain.blood`. Run `blood test --engine native --release --guard -k 'Web map' -k 'Web plate' -k 'Growing cover batches'`. The tests compare every word in four exposure arrays, verify row offsets across uneven batches and check that unfinished sheets cannot change the active map.
 
 In a local check against `819715e`, SHA-256 values matched for all 20 survey frames and all 23 frames using a synthetic registered pair, including a rejected change and recovery. Every frame passed a full ASCII check. Another six frames for each of the ordinary and district surveys matched native RGBA checksums. These tests ran without source artwork.
 
 A local server streamed the 49,736,595 compressed Summerlin bytes in blocks of up to 256 KiB separated by 65 ms. Chrome 159 presented 391 frames during the 13.7 seconds to the first Summerlin frame. A second run reversed from the previous boundary to `-6790,25`, stepped the clock and selected Now while the map loaded. The camera stayed there through attachment. Moving back across the boundary to `-7430,25` reused the one download. The worker presented 381 frames over the 13.4 seconds of that request.
+
+### Timing map preparation
+
+An initial profile of three public survey loads on `dc66026` isolated two costs after download. Decoding and registering North took a median 239 ms. Building the seasonal ground index took a median 244 ms for Valley, 244 ms for West and 231 ms for Summerlin. Those measurements guided the work split. The comparison below used a later baseline that also included central solar shading.
+
+Compare `819715e` and `facc335` with the same six compressed district layers on a loopback server. Use a fresh page for each load, a fixed host clock, OffscreenCanvas and a direct link to `-9728,3780`. The December 28 check ran twice at each of `1798401600000`, `1774663860000` and `1798437600000` in headless Chrome 159 on macOS. Each build went first once at each time.
+
+The worker measured from the start of each request through the first completed drawing of its sheet. The gap is the longest interval between completed worker frames during that request. The draw is time spent rendering and attaching the sheet on the last tick. Each column shows a median over six loads.
+
+| Sheet | Prior gap (ms) | New gap (ms) | Prior draw (ms) | New draw (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| North | 227.8 | 59.5 | 197.5 | 12.0 |
+| Valley | 279.3 | 55.0 | 249.1 | 12.5 |
+| West | 207.4 | 59.3 | 176.9 | 15.4 |
+| Summerlin | 207.4 | 59.6 | 175.2 | 21.9 |
+
+Over each four-sheet journey, the median longest gap fell from 279.3 to 61.2 ms. The worst observed gap fell from 320.5 to 75.8 ms. The new attachment draws took at most 24.9 ms. Gaps between frames still exceeded a 30 Hz interval during every request.
+
+Median combined request time changed from 2.628 to 2.632 seconds while the median number of frames presented grew from 37.5 to 55. Peak WebAssembly linear memory reached 478 MiB in both builds. The separate synthetic plate replacement test reached 488.4 MiB in each. Browser and canvas allocations are separate. A slower device can take longer to finish loading while serving additional frames.
+
+The new worker also received a Home press and a one-minute step after the last network byte, during preparation of each sheet. In two runs the worker received a simulated hidden-tab signal until preparation finished. All four sheets attached at Home, the minute applied once, and no subsequent sheet was requested until the next explicit selection.
+
+Eight rejection checks covered an invalid North cover mask, a nonzero high byte outside that mask, invalid survey dates and checksums in North and Valley, the wrong Valley version and an ordinary west map paired with district layers. Each left the last complete map usable. Retrying with matching files reached Desert Shores and the ballpark. Pairing the new worker with the WebAssembly from `819715e` also reached both destinations, as did the reverse pairing.
 
 ### Earlier west valley checks
 
