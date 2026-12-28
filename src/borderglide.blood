@@ -41,8 +41,7 @@ fn camera_step_y(dx:i32,dy:i32)->i32 {
     let v=camera_grid(dx,dy)
     std.f64.round(320.0*v.y/std.f64.abs(v.x)).to_i32()
 }
-fn hold_ramp(launch:f64,speed:f64,ms:i32)->(f64,f64) {
-    let entry=if launch*speed>0.0 && std.f64.abs(launch)>std.f64.abs(speed) {launch} else {speed}
+fn hold_ramp(launch:f64,entry:f64,speed:f64,ms:i32)->(f64,f64) {
     if ms<=180 {return edge_ramp(launch,entry,ms,180)}
     let next=edge_ramp(entry,speed*1.6,ms-180,360)
     (90.0*(launch+entry)+next.0,next.1)
@@ -50,8 +49,8 @@ fn hold_ramp(launch:f64,speed:f64,ms:i32)->(f64,f64) {
 
 // Compress just the last part of the path near a map limit. The normal
 // component comes to rest while the other axis keeps sliding at full speed.
-fn held_axis(origin:i32,launch:f64,speed:f64,ms:i32,lo:i32,hi:i32)->(i32,f64) {
-    let delta=hold_ramp(launch,speed,ms)
+fn held_axis(origin:i32,launch:f64,entry:f64,speed:f64,ms:i32,lo:i32,hi:i32)->(i32,f64) {
+    let delta=hold_ramp(launch,entry,speed,ms)
     let sign=if delta.0<0.0 { -1.0 } else {1.0}
     let room=if sign<0.0 {origin-lo} else {hi-origin}
     let distance=delta.0*sign
@@ -65,8 +64,11 @@ fn held_axis(origin:i32,launch:f64,speed:f64,ms:i32,lo:i32,hi:i32)->(i32,f64) {
 fn held_sample(p:Pan,age:i64)->(i32,i32,f64,f64) {
     let ms=std.num.clamp(age,0i64,32000i64).to_i32()
     let v=camera_grid(p.dx,p.dy)
-    let x=held_axis(p.sx,p.glide.from_x,v.x*0.8,ms,left_stop(p),right_stop(p))
-    let y=held_axis(p.sy,p.glide.from_y,v.y*0.8,ms,top_stop(p),bottom_stop(p))
+    // Retain velocity at contact. At 180 ms retain only forward speed
+    // along the new bearing, under the common screen-speed limit.
+    let entry=std.f64.min(1.28,std.f64.max(0.8,p.glide.from_x*v.x+p.glide.from_y*v.y))
+    let x=held_axis(p.sx,p.glide.from_x,v.x*entry,v.x*0.8,ms,left_stop(p),right_stop(p))
+    let y=held_axis(p.sy,p.glide.from_y,v.y*entry,v.y*0.8,ms,top_stop(p),bottom_stop(p))
     (x.0,y.0,x.1,y.1)
 }
 fn tick_hold(mut p:Pan,age:i64) {
@@ -105,7 +107,7 @@ fn start_glide(mut p:Pan) {
     p.glide=BorderGlide{vx:vx,vy:vy,from_x:vx,from_y:vy,run_x:rx/duration,run_y:ry/duration,
         peak_x:px,peak_y:py,rise:rise,cruise:cruise,fall:fall,total:rise+cruise+fall+tail}
 }
-fn glide_axis(g:BorderGlide,start:i32,peak:i32,goal:i32,v:f64,run:f64,t:i32)->(i32,f64) {
+fn glide_axis(g:BorderGlide,start:i32,peak:i32,goal:i32,v:f64,run:f64,t:i32,rebound:bool)->(i32,f64) {
     let stop=g.rise+g.cruise
     if t<stop {
         let sample=edge_ramp(v,run,t,g.rise)
@@ -116,7 +118,7 @@ fn glide_axis(g:BorderGlide,start:i32,peak:i32,goal:i32,v:f64,run:f64,t:i32)->(i
         let sample=edge_ramp(0.0,run,stop+g.fall-t,g.fall)
         return (peak-std.f64.round(sample.0).to_i32(),sample.1)
     }
-    let back=if std.i32.abs(goal-peak)<9 {goal} else {goal+std.f64.round((goal-peak).to_f64()/6.0).to_i32()}
+    let back=if !rebound {goal} else {goal+std.f64.round((goal-peak).to_f64()/6.0).to_i32()}
     let age=t-stop-g.fall
     let from=if age<124 {peak} else {back}
     let to=if age<124 {back} else {goal}
@@ -133,8 +135,11 @@ fn tick_glide(mut p:Pan,now:i64) {
         return
     }
     let t=elapsed.to_i32()
-    let x=glide_axis(p.glide,p.sx,p.glide.peak_x,p.tx,p.glide.from_x,p.glide.run_x,t)
-    let y=glide_axis(p.glide,p.sy,p.glide.peak_y,p.ty,p.glide.from_y,p.glide.run_y,t)
+    let bx=p.glide.peak_x-p.tx
+    let by=p.glide.peak_y-p.ty
+    let rebound=bx*bx+by*by>=81
+    let x=glide_axis(p.glide,p.sx,p.glide.peak_x,p.tx,p.glide.from_x,p.glide.run_x,t,rebound)
+    let y=glide_axis(p.glide,p.sy,p.glide.peak_y,p.ty,p.glide.from_y,p.glide.run_y,t,rebound)
     pan_position(mut p,x.0,y.0)
     p.glide.vx=if p.x==x.0 {x.1} else {0.0}
     p.glide.vy=if p.y==y.0 {y.1} else {0.0}
