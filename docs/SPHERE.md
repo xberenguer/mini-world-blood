@@ -11,7 +11,7 @@ Look for the yellow face in the upper right of the Home view. The two illustrate
 | Start here | What to watch |
 | --- | --- |
 | [Flushed](https://xberenguer.github.io/mini-world-blood/#view=1798437512000,0,0) | The eyelids lift, the eyes dart sideways and the cheeks turn pink. The head follows the gaze. After 46 seconds, the smile falters. |
-| [Crying](https://xberenguer.github.io/mini-world-blood/#view=1798437558000,0,0) | The blush fades. The eyes fill, two streams begin and the first tears pool at the bottom. A second cry fills the dome. |
+| [Crying](https://xberenguer.github.io/mini-world-blood/#view=1798437558000,0,0) | The blush fades. Two broad streams run off the glass. The face catches its breath. Only the second cry fills the dome. |
 | [Watch the water settle](https://xberenguer.github.io/mini-world-blood/#view=1798437591000,0,0) | Watch the lettering turn as the pool drains into the moving blue band. The same reel carries on under clear glass. |
 
 The [face renderer](../src/reactions.blood) turns one spherical surface. It samples the [blushing](../src/flushed.blood) and [crying](../src/crying.blood) expressions at the selected time. [The water](../src/tearpool.blood) stays level as the head tilts. The two expressions share a pose at their boundary. There is no blackout between them or at the water transition. A brief dip after BEPIS leaves space for other shows.
