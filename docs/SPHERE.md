@@ -2,7 +2,7 @@
 
 The desktop plays reviewed motion from recordings of the real display. There is no live schedule feed. The [partnership gallery](https://www.thesphere.com/partnerships/gallery), [XO Art](https://www.thesphere.com/xo-art) and [Sphere Studios](https://www.spherestudios.com/work/exosphere-art) help identify the works. Verify the installation, the actual source edit, any camera moves and the timing of each clip. Record the capture date separately from its publication date.
 
-The [renderer](../src/localled.blood) reads a registered 64 × 58 RGB frame. Its curved mask protects the skyline and foreground. The two pools below the screen reflect that frame's average color. Lettering can disappear in the final printable characters. Without a valid local pack, the base surface remains visible. Public builds contain no media or substitute show.
+The [renderer](../src/localled.blood) reads a registered 64 × 58 RGB frame. Its curved mask protects the skyline and foreground. The two pools below the screen reflect that frame's average color. Lettering can disappear in the final printable characters. This preview branch uses an original simulated light show when there is no valid pack. Public builds contain no recorded media. The simulation makes no claim about the actual show at that time.
 
 ## Dated parking and pedestrian activity
 
