@@ -1,0 +1,115 @@
+namespace projector
+
+// Public survey artwork nodes 52510034xx and 52510035xx inside the
+// Boneyard. Last three digits, projected base x/y, height and colour.
+// Simple bars stand in for the larger signs at this scale.
+fn boneyard_anchors()->[(i32,i32,i32,i32,u32);18] {
+    [(497, -190, -2962,3,0xff287e),(417, -184, -2962,4,0xebba6d),
+     (471, -187, -2960,3,0x00ffe7),(444, -171, -2958,5,0xee9731),
+     (413, -169, -2955,3,0xff2c14),(494, -190, -2953,3,0xffbd10),
+     (469, -177, -2950,4,0xff258b),(425, -174, -2949,4,0x36dcff),
+     (449, -183, -2947,4,0xfda025),(434, -171, -2945,4,0x0c5cff),
+     (455, -176, -2943,3,0xff172d),(484, -181, -2941,4,0xffa40f),
+     (478, -170, -2940,3,0xff72be),(435, -168, -2939,4,0xf39a3c),
+     (480, -180, -2938,4,0xff9239),(440, -165, -2932,5,0xffaf4c),
+     (462, -168, -2925,5,0x39d8ff),(490, -167, -2920,4,0xf528c0)]
+}
+
+fn boneyard_powered(id:i32,t:VegasTime)->bool {
+    // The museum gives March 2020 for Stardust and an exact date
+    // for Moulin Rouge. Only the month is known for the first change.
+    if id==434 {return t.year>2020 || (t.year==2020 && t.month>=3)}
+    if id==455 {return t.year>2020 || (t.year==2020 && (t.month>9 || (t.month==9 && t.day>=16)))}
+    id==497 || id==471 || id==413 || id==469 || id==425 ||
+        id==484 || id==478 || id==462 || id==490
+}
+
+priv fn boneyard_cabinet(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        mask:[u8],q:(i32,i32,i32,i32,u32),t:VegasTime,flood:i32) {
+    if !north_ground_open(mask,q.1,q.2) {return}
+    let neon=boneyard_powered(q.0,t)
+    let unlit=twilight(0xbc9570,0x291e1c,t.daylight.to_u32())
+    let metal=twilight(0x52392d,0x120f1e,t.daylight.to_u32())
+    let face=if neon {q.4} else {twilight(q.4,unlit,(flood*3/4).to_u32())}
+    // The warm, broad pool belongs to the ground fixtures. Keep the
+    // working tubes lit in daylight and after the last visitor leaves.
+    for j in 0i32..=q.3 {
+        for i in -2i32..=2 {
+            let x=q.1+i
+            let y=q.2-j
+            if !north_ground_open(mask,x,y) {continue}
+            let bar=if q.0%2==0 {j>=q.3-1 && std.i32.abs(i)<2}
+                else {j>=q.3-2 && (j==q.3 || std.i32.abs(i)<2)}
+            let steel=i==0 || (j>=q.3-1 && std.i32.abs(i)==2)
+            let halo=if neon {56i32} else {flood*(128-18*j)/256}
+            let color=if bar {face} else if steel {metal} else {q.4}
+            let amount=if bar || steel {256i32} else {halo}
+            if amount>0 {hotel_dot(mut pix,mut keys,mut tiles,x-p.x,y-p.y,color,amount.to_u32())}
+        }
+    }
+}
+
+priv fn boneyard_motion(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        mask:[u8],v:NeonVisit,phase:i64,power:i32) {
+    // Chase bulbs at Jerry's and the two positions of Steiner's
+    // lights. Keep this animation independent of tour activity.
+    let chase=((phase%1800+1800)%1800).to_f64()/450.0
+    if north_ground_open(mask, -174, -2953) {
+        for i in 0i32..3 {
+            let x= -176.0+chase-0.4*i.to_f64()
+            park_dot(mut pix,mut keys,mut tiles,p,MapPin{x:x,y: -2953.0},0xffffae,power)
+            park_dot(mut pix,mut keys,mut tiles,p,MapPin{x:x,y: -2952.0},0xff6a00,power)
+        }
+    }
+    let side=if phase%3200<1600 { -1.0f64} else {1.0}
+    if north_ground_open(mask, -168, -2930) {
+        for i in 0i32..4 {
+            let a=MapPin{x: -168.0+side*(i.to_f64()+0.4),y: -2930.0+i.to_f64()*0.40}
+            park_dot(mut pix,mut keys,mut tiles,p,a,0xff1466,power)
+            park_dot(mut pix,mut keys,mut tiles,p,MapPin{x:a.x,y:a.y-0.8},0xff1466,power)
+        }
+    }
+    if v.people==0 {return}
+    let slot=v.elapsed/600000
+    let colors=[0x38e9cau32,0xffd030,0x8be4ff,0xf56321]
+    for s in std.num.max(0,slot-6)..=slot {
+        let entry=boneyard_entry(v,s)
+        if entry>v.last {continue}
+        let age=v.elapsed-entry
+        if age<0 || age>=3600000 {continue}
+        let h=grain(v.seed,411+s)
+        let count=2+h%3
+        let a=lamp_fade(std.num.min(age,3600000-age),12000)*v.people/256*power/256
+        for i in 0i32..count {
+            let path=boneyard_path(std.num.max(0,age-i*1600))
+            let drift=std.f64.sin(std.f64.TAU*((phase+h.to_i64())%19000).to_f64()/19000.0)
+            let x=path.x+((i%2).to_f64()-0.5)*1.5+drift*0.45
+            let y=path.y+(i/2).to_f64()*1.4
+            if !north_ground_open(mask,std.f64.round(x).to_i32(),std.f64.round(y).to_i32()) {continue}
+            let color=colors[((i+s)%4).to_u64()]
+            park_dot(mut pix,mut keys,mut tiles,p,MapPin{x:x,y:y},color,a)
+            park_dot(mut pix,mut keys,mut tiles,p,MapPin{x:x,y:y-1.0},0xffd9ae,a)
+            // A phone screen lifts after the group has come to rest.
+            let photo=age%300000-34000-(h%63)*1000
+            if i==0 && photo>0 && photo<9000 {
+                let level=lamp_fade(std.num.min(photo,9000-photo),2000)
+                for dx in [0.55f64,1.2] {
+                    park_dot(mut pix,mut keys,mut tiles,p,MapPin{x:x-dx,y:y-1.0},0xcfffff,a*level/256)
+                }
+            }
+        }
+    }
+}
+
+fn boneyard_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],
+        t:VegasTime,clock:DistrictClock,join:MotionJoin) {
+    if !boneyard_visible(p) || mask.len()!=NORTH_BAND ||
+            pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let v=boneyard_time(t,clock)
+    for q in boneyard_anchors() {
+        boneyard_cabinet(mut pix,mut keys,mut tiles,p,mask,q,t,v.flood)
+    }
+    let prior=if join.outgoing==clock.phase || join.weight>256 {0i32} else {join.weight.to_i32()}
+    if prior>0 {boneyard_motion(mut pix,mut keys,mut tiles,p,mask,v,join.outgoing,prior)}
+    if prior<256 {boneyard_motion(mut pix,mut keys,mut tiles,p,mask,v,clock.phase,256-prior)}
+}
