@@ -1,0 +1,63 @@
+namespace projector
+
+// Local clips already follow the installed perspective. Each RWM1 file
+// identifies exactly one wall. The two facing directions need different
+// source pixels even when the campaign is synchronized.
+const WALL_LIMIT:u64=32*1024*1024
+
+fn wall_columns(face:u32)->u64 {
+    if face==1 {23u64} else if face==2 {2} else {0}
+}
+
+priv fn wall_changed(data:[u8],at:u64,width:u64)->bool {
+    for row in 0u64..25 {
+        for x in 0u64..width {
+            if width==23 && x%4<2 && row%3==1 {continue}
+            let p=at+3*(row*width+x)
+            let q=p-75*width
+            if data[p]!=data[q] || data[p+1]!=data[q+1] || data[p+2]!=data[q+2] {return true}
+        }
+    }
+    false
+}
+
+fn wall_valid(data:[u8],face:u32)->bool {
+    if data.len()<20 || data.len()>WALL_LIMIT || std.bytes.load_u32_le(data,0)!=0x314d5752 ||
+            std.bytes.load_u32_le(data,4)!=face {return false}
+    let width=wall_columns(face)
+    let frames=std.bytes.load_u32_le(data,8).to_u64()
+    let ticks=std.bytes.load_u32_le(data,12).to_i64()
+    let end=16+75*width*frames
+    if width==0 || ticks<2000 || ticks>15000 || frames.to_i64()*ticks<LED_HZ ||
+            end+4!=data.len() || std.hash.crc32c(data[..end])!=std.bytes.load_u32_le(data,end) {return false}
+    let still=ticks
+    for i in 1u64..frames {
+        if wall_changed(data,16+75*width*i,width) {still=ticks} else {still+=ticks}
+        if still>=LED_HZ {return false}
+    }
+    true
+}
+
+fn wall_load(file:str,face:u32)->Option<Vec<u8>> needs {std.sys.Fs,std.sys.Stdio} {
+    let data=try {std.sys.Fs.read_regular_bounded_nofollow(file,WALL_LIMIT)?}
+        catch {std.sys.IoError {..}=>return .None}
+    if !wall_valid(data.view_of(),face) {
+        std.sys.Stdio.eprintln("Rejected invalid or stationary tower media · ${file}")
+        return .None
+    }
+    let name=if face==1 {"west"} else {"east"}
+    let count=std.bytes.load_u32_le(data.view_of(),8)
+    std.sys.Stdio.eprintln("Resorts World · ${name} wall · ${count} recorded frames")
+    .Some(std.bytes.Bytes.into_vec(move data))
+}
+
+// Keep a common source clock with the Sphere. Independent clips start
+// at the same epoch and retain the exact length of every exposure.
+fn wall_at(data:[u8],ms:i64)->u64 {
+    if data.len()<20 {return 0}
+    let frames=std.bytes.load_u32_le(data,8).to_i64()
+    let ticks=std.bytes.load_u32_le(data,12).to_i64()
+    let cycle=frames*ticks
+    let index=((ms%cycle)*120%cycle+cycle)%cycle/ticks
+    16+index.to_u64()*75*wall_columns(std.bytes.load_u32_le(data,4))
+}

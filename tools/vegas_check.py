@@ -16,7 +16,7 @@ import tempfile
 # The source mixes pure declarations with the Linux
 # host in these files. Select whole declarations in a throwaway package.
 # Anchors deliberately fail on layout changes rather than changing the repo.
-OMIT = {"back", "main", "pacing", "review", "onepic", "texring", "sweep", "mac", "macimage", "macwindow", "macmenu",
+OMIT = {"back", "main", "viewproof", "pacing", "review", "onepic", "texring", "sweep", "mac", "macimage", "macwindow", "macmenu",
         "macfeed", "macfeedtests", "macreports", "macstartup"}
 REMOVE = {
     "statusbar": [("fn mount_city(", "test ")],
@@ -71,12 +71,12 @@ def test_pattern():
     return (period * (3691584 // len(period) + 1))[:3691584]
 
 SYNTHETIC = {
-    "--show-proof": "7f23beda42a2dee517beba13599701a6a504fad34de7d87b0b2207d71d71c101",
-    "--nye-proof": "11158e54e2289c191032566e8f6bc8e050dd7716c6fbc05d8a8ad1eae69d37c8",
+    "--show-proof": "04b030b913bdd0c1482439862c26871efea2642b6e71f3fb20acb2763858b266",
+    "--nye-proof": "6653c0e7cc0ba56000864ea954426c235a0ce21374848944327194f084ce7aaa",
 }
 CITY = {
-    "--show-proof": "4dc8274ee70127b0d6e0e7829744ffca6ded38d9839fabc22cc6c7dc9adfbf4b",
-    "--nye-proof": "aa61fe79fc60927f5a1ef21c2ce074ad10afb7776e720e9ee8260349c3bddd67",
+    "--show-proof": "c91e0a114905fddc3d1e2642afecaae602b4cfd5d329458af924bebb9f9b9a6c",
+    "--nye-proof": "700d505d664280eaadddc98d8e74ccede3c4854abfcad88d94af7a191ce7bad1",
 }
 RGB = "887085f2748ee4a02fa30f6504d4e1772d7885676c51962d15c229c54995ca33"
 

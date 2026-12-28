@@ -89,8 +89,10 @@ closure thresholds are unknown.
 
 ## Verification and next steps
 
-The [site loader](../src/townrelief.blood) accepts two local day
-signatures, covering the first valley terrain and the later pond update.
+The [site loader](../src/townrelief.blood) accepts three local day
+signatures, covering the first valley terrain, the pond update and the
+[daylight water colors](MAP-WATER.md). The last change affects six of
+54 reference samples at the pond.
 Unknown terrain retains the plain survey. The loader leaves the RGB bytes
 and highway data alone. The [cell guard](VALLEYSITES.md) protects both
 surrounding streets, even when one colored source sample would influence

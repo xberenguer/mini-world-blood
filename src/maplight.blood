@@ -15,7 +15,7 @@ fn map_shadows(mut f:MapField) {
             let sun=horizon[from.to_u64()]-1
             if sun>z {
                 let edge=if sun-z>2 {150u32} else {187}
-                f.ground[k]=twilight(ink_tone(f.ground[k],edge),0x403e64,221)
+                f.ground[k]=(f.ground[k]&0xff000000)|twilight(ink_tone(f.ground[k],edge),0x403e64,221)
             }
             horizon[y.to_u64()]=std.num.max(sun,z)
         }
@@ -71,7 +71,7 @@ fn map_column(mut day:[u32],mut night:[u32],f:MapField,data:Survey,x:i32) {
         let top=y-h
         if top>=filled {continue}
         let color=f.ground[k]
-        let roof=roof_night(color)
+        let roof=roof_night(color&0xffffff)
         if h==0 {
             let glow=f.glow[(y/2*(f.cols/2)+x/2).to_u64()]
             if map_water(f.zone[k]) {roof=water_night(f,x,y,k,glow)}
@@ -136,7 +136,12 @@ fn map_column(mut day:[u32],mut night:[u32],f:MapField,data:Survey,x:i32) {
     }
 }
 
-fn map_project(mut light:[u32],mut dark:[u32],f:MapField,data:Survey) {
+fn map_project(mut light:[u32],mut dark:[u32],f:MapField,data:Survey)->Vec<WaterDay> {
+    // Carry one half-column beside the standard lamp exposure. Evaluate
+    // the alternate day color only where a water subpixel survived the
+    // front-to-back roof test. Mixed banks use the same two averages.
+    let patch=Vec.with_capacity<WaterDay>(0)
+    let west=Vec.filled((f.rows/2).to_u64(),0u32)
     let day=Vec.filled(f.rows.to_u64(),0u32)
     let night=Vec.filled(f.rows.to_u64(),0u32)
     for x in 0i32..f.cols {
@@ -144,30 +149,41 @@ fn map_project(mut light:[u32],mut dark:[u32],f:MapField,data:Survey) {
         for y in 0i32..(f.rows/2) {
             let k=(y*(f.cols/2)+x/2).to_u64()
             let j=(2*y).to_u64()
-            let c=avg(day[j],day[j+1])
+            let a=day[j]
+            let b=day[j+1]
+            let c=avg(a,b)&0xffffff
             let n=avg(night[j],night[j+1])
-            light[k]=if x%2==0 {c} else {day_grade(avg(light[k],c))}
-            dark[k]=if x%2==0 {n} else {avg(dark[k],n)}
+            let row=y.to_u64()
+            let wet=(a|b)>>24!=0
+            if x%2==0 {
+                west[row]=if wet {avg(water_day(a),water_day(b))} else {c}
+                light[k]=c
+                dark[k]=n
+            } else {
+                let prior=day_grade(avg(light[k],c))
+                if wet || west[row]!=light[k] {
+                    let right=if wet {avg(water_day(a),water_day(b))} else {c}
+                    let next=day_grade(avg(west[row],right))
+                    if next!=prior {patch.push(WaterDay{at:k,prior:prior,day:next})}
+                }
+                light[k]=prior
+                dark[k]=avg(dark[k],n)
+            }
         }
     }
+    patch
 }
 
 // Use the same definition of a lit material edge and the same halo
 // as the central Strip. The building and street passes already have
 // explicit lamps. Retain their excess over the local ambient exposure.
 fn map_night(light:[u32],mut dark:[u32],quiet:[u64]) {
-    sheet_night(light,mut dark,MAP_W,MAP_H,MAP_LEFT,0,quiet)
+    survey_night(light,mut dark,MAP_W,MAP_H,MAP_LEFT,0,quiet)
 }
 
-fn sheet_night(light:[u32],mut dark:[u32],cols:i32,rows:i32,left:i32,top:i32,quiet:[u64]) {
-    survey_night(light,mut dark,cols,rows,left,top,quiet,false)
-}
-
-fn survey_night(light:[u32],mut dark:[u32],cols:i32,rows:i32,left:i32,top:i32,quiet:[u64],valley:bool) {
+fn survey_night(light:[u32],mut dark:[u32],cols:i32,rows:i32,left:i32,top:i32,quiet:[u64]) {
     let width=cols.to_u64()
-    let grid=vegas_radiance()
-    let north=if left==NORTH_LEFT || valley {north_grid(grid)} else {Vec.filled(0,0i32)}
-    let outer=if valley {valley_grid(north)} else {Vec.filled(0,0i32)}
+    let grid=world_radiance()
     for y in 0i32..rows {
         for x in 0i32..cols {
             let world=x+left
@@ -177,8 +193,7 @@ fn survey_night(light:[u32],mut dark:[u32],cols:i32,rows:i32,left:i32,top:i32,qu
             let marked=taxi_marked(quiet,k)
             let east=if marked {255} else {luma(light[if x+3<cols {k+3} else {k}])}
             let south=if marked {255} else {luma(light[if y+3<rows {k+width*3} else {k}])}
-            let zone=if valley {valley_zone(grid,north,outer,world,y+top)}
-                else if north.len()>0 {north_zone(grid,north,world,y+top)} else {district_at(grid,world,y+top)}
+            let zone=world_zone(grid,world,y+top)
             let surface=dusk_sample(c,east,south,world,y+top,zone)
             let ambient=roof_night(c)
             let lamp=dark[k]

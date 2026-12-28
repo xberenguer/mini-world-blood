@@ -1,19 +1,51 @@
 namespace projector
 
-// Suppress nearby dressing before a reported aircraft can overlap it.
-// A broad reported outline can reach 38 m from its center. Reserve
-// two extra metres around the largest visiting A321 at the stand.
+// Service trains keep the original 60 to 84 metre exclusion.
 fn gate_weight(p:MapPin,nearby:[MapPin])->i32 {
-    gate_fade(p,nearby,3600.0)
+    gate_fade(p,nearby,[],0.0,60.0)
 }
-priv fn gate_fade(p:MapPin,nearby:[MapPin],inner:f64)->i32 {
-    let d=7056.0f64
-    for q in nearby {
+
+// Enclose both rectangles from swept_clear, including the fine rim.
+// air_shape scales their axes by length/32 and span/28 in metres.
+// A circle stays conservative through a turn or a backwards push.
+priv fn gate_swept_radius(m:Airframe)->f64 {
+    let a=m.length.to_f64()/3200.0
+    let b=m.span.to_f64()/2800.0
+    let body=17.8*17.8*a*a+6.6*6.6*b*b
+    let wing=7.2*7.2*a*a+15.6*15.6*b*b
+    std.f64.sqrt(std.f64.max(body,wing))
+}
+
+// Only shrink the guard for typed ground jets within the parked
+// fleet's size limits. Zero keeps the original broad exclusion.
+priv fn gate_report_radius(p:Plane)->f64 {
+    let m=p.model
+    if !p.ground || m.quality!=2 || m.rotor || m.form!=.Swept ||
+        m.length<500 || m.length>4451 || m.span<500 || m.span>3590 {return 0.0}
+    gate_swept_radius(m)
+}
+
+priv fn gate_fade(p:MapPin,nearby:[MapPin],radii:[f64],parked:f64,limit:f64)->i32 {
+    let weight=256i32
+    for i in 0u64..nearby.len() {
+        let q=nearby[i]
         if std.f64.abs(q.x-p.x)>34.0 || std.f64.abs(q.y-p.y)>25.0 {continue}
-        d=std.f64.min(d,gate_sq(gate_metres(q,p)))
-        if d<=inner {return 0}
+        let d=gate_sq(gate_metres(q,p))
+        if d>=7056.0 {continue}
+        // Leave two metres beyond the outlines. Move both fade edges
+        // together to preserve the 22 or 24 metre travel interval.
+        let inner=limit
+        if i<radii.len() && radii[i]>0.0 {
+            inner=std.f64.min(limit,parked+radii[i]+2.0)
+        }
+        if d<=inner*inner {return 0}
+        let outer=inner+(84.0-limit)
+        if d>=outer*outer {continue}
+        // A slightly farther, larger aircraft can be the limiting one.
+        let fade=lamp_fade((d-inner*inner).to_i32(),(outer*outer-inner*inner).to_i32())
+        weight=std.num.min(weight,fade)
     }
-    if d>=7056.0 {256} else {lamp_fade((d-inner).to_i32(),(7056.0-inner).to_i32())}
+    weight
 }
 // Cover both odd camera offsets and all bilinear neighbours, including
 // the amber service lights. The next held frame restores these groups.
@@ -85,18 +117,68 @@ fn gate_jet(mut out:[u32],g:GateStand,v:GateVisit,x:f64,y:f64,light:i32) {
     }
 }
 
+// Only the illustrated stand returns. A release is a spatial weight,
+// never an extra Plane, light, shadow or observation.
+@derive(Copy)
+struct GateRelease {at:MapPin=MapPin{},radius:f64=0.0,amount:i32=0}
+
+// Match flight_points' 11 s playback delay and 1.6 s final tail.
+const GATE_REPORT_END:i64=11000+1600
+const GATE_RETURN_MS:i64=800
+
+fn gate_releases(mut out:[GateRelease],flights:FlightPool,now:i64)->u64 {
+    if flights.stamp<=0 || now<flights.stamp-2000 || now>=flights.stamp+GATE_REPORT_END+GATE_RETURN_MS {return 0}
+    let n=0u64
+    for line in flights.lines {
+        if n==out.len() {break}
+        if line.key==0 {continue}
+        // A delayed single fix may already precede the old pair in
+        // the buffer. Only the last pair of each segment can expire.
+        for j in 1u64..line.fixes.len() {
+            let i=j-1
+            let b=line.fixes[i]
+            let elapsed=now-b.at-GATE_REPORT_END
+            if b.at==0 || elapsed>=GATE_RETURN_MS {break}
+            if elapsed< -1600 || b.point.feet>2500.0 {continue}
+            if i>0 && line.fixes[i-1].segment==b.segment {continue}
+            let a=line.fixes[j]
+            if a.at==0 || a.segment!=b.segment {continue}
+            // Do not reintroduce a mask for a segment whose tail was
+            // already superseded by a newer, overlapping pair.
+            if i>=2 && line.fixes[i-1].segment==line.fixes[i-2].segment &&
+                line.fixes[i-1].at<b.at+1600 {continue}
+            // flight_points rounds the last few milliseconds to zero.
+            // Keep the same exclusion across that gap, then ease it out.
+            if elapsed<0 && lamp_fade((-elapsed).to_i32(),1600)>0 {continue}
+            out[n]=GateRelease{at:strip_xy(b.point.lat,b.point.lon),radius:gate_report_radius(b.point),
+                amount:lamp_fade(elapsed.to_i32(),GATE_RETURN_MS.to_i32())}
+            n+=1
+            break
+        }
+    }
+    n
+}
+
 fn gate_scene(mut out:[u32],gates:GateMap,planes:[Plane],count:i32,ms:i64,t:VegasTime,
         pan:Pan,mut marks:[u64],mut parked:[RampJet],mut service:ServiceScene,sun:AircraftSun)->u64 {
+    timed_gate_scene(mut out,gates,planes,count,ms,t,pan,mut marks,mut parked,mut service,sun,[])
+}
+
+fn timed_gate_scene(mut out:[u32],gates:GateMap,planes:[Plane],count:i32,ms:i64,t:VegasTime,
+        pan:Pan,mut marks:[u64],mut parked:[RampJet],mut service:ServiceScene,sun:AircraftSun,
+        releases:[GateRelease])->u64 {
     if !pan.extended || pan.x<=200 || out.len()!=1280*832 || gates.size==0 {return 0}
     let left=pan.x.to_f64()*0.5
     let top=pan.y.to_f64()*0.5
     let nearby=[MapPin{};48]
+    let radii=[0.0f64;48]
     let n=0u64
     for i in 0u64..std.num.min(planes.len(),std.num.max(0,count).to_u64()) {
         let p=planes[i]
         if p.opacity<=0 || p.feet>2500.0 {continue}
         if n==nearby.len() {return 0}
         nearby[n]=strip_xy(p.lat,p.lon)
+        radii[n]=gate_report_radius(p)
         n+=1
     }
     airport_service(mut out,pan,ms,t.daylight,nearby[..n],mut marks,mut service)
@@ -126,8 +208,17 @@ fn gate_scene(mut out:[u32],gates:GateMap,planes:[Plane],count:i32,ms:i64,t:Vega
         let p=gate_at(g,v.back)
         let x=p.x-left
         let y=p.y-top
-        let inner=if v.model.length>4300 {3844.0} else {3600.0}
-        v.power=v.power*gate_fade(p,nearby[..n],inner)/256
+        if n>0 || releases.len()>0 {
+            let limit=if v.model.length>4300 {62.0} else {60.0}
+            let radius=gate_swept_radius(v.model)
+            let weight=gate_fade(p,nearby[..n],radii[..n],radius,limit)
+            for r in releases {
+                if weight==0 {break}
+                let old=gate_fade(p,[r.at],[r.radius],radius,limit)
+                weight=std.num.min(weight,old+((256-old)*r.amount+128)/256)
+            }
+            v.power=v.power*weight/256
+        }
         if v.power<=0 {continue}
         let heading=std.f64.atan2(g.east,g.north)*180.0/std.f64.PI
         let plane=Plane{ground:true,opacity:v.power,track:heading,model:v.model,scheduled_paint:v.paint}

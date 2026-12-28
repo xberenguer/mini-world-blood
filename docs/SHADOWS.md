@@ -2,11 +2,22 @@
 
 The survey supports an optional fourth file. In a fresh working directory, put the [same OpenStreetMap extract](../MAP.md) at `nevada-latest.osm.pbf` and run `./projector --sun-prepare`. Use the new `south.bin`, `north.bin`, `valley.bin` and `sun.bin` together. The preparation step refuses to replace conflicting maps. Existing three-file installations retain their baked exposures until the companion is installed. A damaged or mismatched companion is ignored.
 
-The [map builder](../src/solarbake.blood) records the tallest caster and four visible ground bits per two-by-two tile. It also records the unshaded daylight value of each ground sample darkened during the old bake. On load the renderer restores only exact matches. The fixed night exposure, walls, roofs and original central illustration keep their own lighting. Heights follow survey tags and the existing estimates for unmapped heights. [South Point](pointshade.md) also casts local shadows across the stepped roofs.
+The [map builder](../src/solarbake.blood) records the tallest caster and four visible ground bits per two-by-two tile. It also records the unshaded daylight value of each ground sample darkened during the old bake. On load the renderer restores only exact matches. The night exposure, walls, roofs and original central illustration use separate lighting rules. Heights follow survey tags and the existing estimates for unmapped heights. [South Point](pointshade.md) also casts local shadows across the stepped roofs.
 
 The [horizon pass](../src/solarfield.blood) uses the sun direction at the middle of each ten-second interval. The clock, solar intensity and cloud cover determine contrast. At night no direct shadow remains. Parallel rays start far enough outside the camera to include upstream buildings. Each ray keeps the farthest projected shadow tip. Its index is tied to the survey so panning cannot change the samples along a ray.
 
 Check the three [hotel views](pointshade.md) and compare fixed and moving cameras using `--south-check`, `--north-check`, `--valley-check` and `--ascii-check`. Compare the geometric sun direction against the [US Naval Observatory](https://aa.usno.navy.mil/data/celnav) at 36.1142° N, 115.1728° W on March 20, June 21, September 22 and December 21, 2026, at 8 AM, noon and 4 PM Pacific. The 12 direction differences averaged 0.0045° and stayed under 0.007°. These are checks of the solar model. Local building heights, the grid, low-angle limits and projected distances still introduce visual approximation.
+
+## Registered central surfaces
+
+The survey cannot be projected wholesale onto the separately painted center. It would place ground shadows on taller facades. Four local treatments run before final printable projection.
+
+- [Caesars](../src/solarplate.blood) rechecks the asphalt colors and corresponding exposed ground bits in the solar map. A ray aimed toward the sun finds the strongest obstruction. A signed correction to the restored daylight recovers texture in the previous fixed shade. The identity of the caster painted in the original is uncertain.
+- [Paris](../src/solarparis.blood) verifies the low roof and pavement independently. Each has a small mask. The tower and hotel projections share one maximum coverage, retaining the existing eaves and foreground.
+- [Bordeaux](../src/bordeauxshadow.blood) projects the front wing onto the recessed masonry piers. The wall remains distinct from the lower roof.
+- [Night paving](../src/pavementnight.blood) estimates nearby pavement brightness within a small registered patch after bloom. This reduces the daytime shadow carried into the night exposure. It leaves the exterior lamps and source artwork unchanged.
+
+These corrections are local estimates. Compare a clear morning, solar noon, afternoon, overcast, night and a half-step pan. Some fixed shading remains elsewhere on the original artwork.
 
 # Aircraft shadow cost
 

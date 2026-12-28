@@ -1,0 +1,197 @@
+namespace projector
+
+test "KLAS flight lights follow each booked phase on the same moving aircraft" {
+    let start=1798536000000i64
+    let times=[9000i64,17000,57000,88000,1200000,1698000,1981000,2064000,2095000,2117000,2117001,2159000,2159001]
+    let phases=[TurnPhase.Approach,.Landing,.TaxiIn,.TaxiIn,.Gate,.Pushback,.TaxiOut,.TaxiOut,.TaxiOut,.TaxiOut,.Takeoff,.Takeoff,.Climb]
+    for i in 0u64..times.len() {
+        let now=start+times[i]
+        let turn=mapped_turn(0,now,valley_pan(3672,392))
+        let p=turn.plane
+        assert turn.phase==phases[i] && turn.departure==0
+        let pos=apron_world(p)
+        let pan=valley_pan((pos.0*2.0).to_i32()-1280,(pos.1*2.0).to_i32()-832)
+        let batch=[RampJet{};8]
+        let n=camera_turns(mut batch,[],0,now,pan,FlightPool{},true,AircraftSun{})
+        let seen=false
+        for j in batch[..n] {
+            if j.p.lat!=p.lat || j.p.lon!=p.lon {continue}
+            assert !seen
+            seen=true
+            let lamps=lamp_snapshot(j,now)
+            if turn.phase==.Gate {
+                assert lamps==JetLights{} && j.style==.Stand
+                continue
+            }
+            assert j.style==.Model && lamps==flight_lights(p,.Model,turn.phase,0,now)
+            assert lamp_snapshot(j,now+600)==lamps
+            let red=flight_lights(p,.Model,turn.phase,0,0)
+            let white=flight_lights(p,.Model,turn.phase,0,600)
+            assert red.position && red.beacon==256 && red.strobe==0
+            assert white.position && white.beacon==0
+            assert (white.strobe==256)==(i<=2 || i>=8)
+            assert (white.landing==256)==(i<=2 || i>=10)
+            assert (white.taxi>0)==(i==2 || i==3 || i==6 || i==8 || i==9)
+        }
+        assert seen
+    }
+}
+
+test "KLAS flight lights clear all six holds and switch once per runway on eight fleet sizes" {
+    for code in ["B737","A319","A320","B738","B38M","B739","B39M","A321"] {
+        for path in 0i32..6 {
+            let axis= -1i32
+            let entries=0i32
+            let held=false
+            let first=if path<4 {170i32} else {19600}
+            let last=[1560i32,2140,3770,2430,21170,21170][path.to_u64()]
+            for tick in first..=last {
+                let s=tick.to_f64()/10.0
+                let p=match path {
+                    0=>land_jet(s),1=>parallel_arrival(s),2=>south_arrival(s),
+                    3=>arrival_19r(s),4=>depart_jet(s),_=>north_jet(s)
+                }
+                p.model=airframe(code,"")
+                let at=light_runway(p,false)
+                let phase=if path<4 {TurnPhase.TaxiIn} else {TurnPhase.TaxiOut}
+                let departure=if path==5 {3i32} else {0}
+                let lights=flight_lights(p,.Model,phase,departure,600)
+                if p.speed<0.00001 && tick<21170 {
+                    assert at<0 && lights.taxi==0 && lights.strobe==0 && lights.landing==0
+                    held=true
+                }
+                if at!=axis {
+                    if at>=0 {
+                        assert axis<0 && entries<2
+                        let expected=if entries==0 {[0i32,1,2,2,0,0][path.to_u64()]}
+                            else {if path==1 {0i32} else {3}}
+                        assert at==expected
+                        entries+=1
+                    }
+                    axis=at
+                }
+                assert (lights.strobe==256)==(at>=0)
+                assert (lights.landing==256)==(at>=0 && (path<4 || at!=departure))
+            }
+            assert entries==if path==0 || path==4 {1} else {2}
+            assert held==(path!=0)
+        }
+    }
+}
+
+test "KLAS flight lights keep a steady landing beam under separate beacon and strobe pulses" {
+    let p=land_jet(9.0)
+    let red=0i32
+    let white=0i32
+    let previous=JetLights{}
+    for ms in 0i64..60000 {
+        let lights=flight_lights(p,.Model,.Approach,-1,ms)
+        if lights.beacon>0 && previous.beacon==0 {red+=1}
+        if lights.strobe>0 && previous.strobe==0 {white+=1}
+        assert lights.landing==256 && lights.taxi==0 && lights.position
+        assert lights.beacon==0 || lights.strobe==0
+        assert lights==flight_lights(p,.Model,.Approach,-1,ms-60000)
+        previous=lights
+    }
+    assert red==50 && white==50
+    let strobe=flight_lights(p,.Model,.Approach,-1,600)
+    let beacon=flight_lights(p,.Model,.Approach,-1,0)
+    assert flight_ink(strobe,15.0,0.0,0.0,0)==flight_ink(beacon,15.0,0.0,0.0,0)
+    assert flight_ink(strobe,-3.5,-13.5,13.5,0)==0xf5fbff
+    assert flight_ink(strobe,-3.5,13.5,13.5,0)==0xf5fbff
+    assert flight_ink(beacon,-3.5,-13.5,13.5,0)==0xff3f29
+    assert flight_ink(beacon,-3.5,13.5,13.5,0)==0x3df682
+    assert flight_ink(beacon,0.0,0.0,0.0,0)==0xff3325
+    assert flight_ink(strobe,-15.0,0.0,0.0,0)==0xfffbef
+}
+
+test "KLAS flight lights never borrow a model phase for a stationary or ambiguous report" {
+    let p=depart_jet(2064.0)
+    assert flight_lights(p,.Reported,.Away,-1,0)==JetLights{}
+    assert flight_lights(p,.Strip,.Away,-1,0)==JetLights{}
+    p=depart_jet(1980.0)
+    p.speed=85.0
+    let fast=flight_lights(p,.Reported,.Away,-1,600)
+    assert fast.taxi==256 && fast.landing==0 && fast.strobe==0
+    p=land_jet(25.0)
+    let roll=flight_lights(p,.Reported,.Away,-1,600)
+    assert roll.landing==256 && roll.strobe==256
+    p.track=0.0
+    assert flight_lights(p,.Reported,.Away,-1,600).strobe==0
+    p.track=270.0
+    p.speed=49.9
+    assert flight_lights(p,.Reported,.Away,-1,600).strobe==0
+    p.ground=false
+    p.feet=9999.0
+    let low=flight_lights(p,.Reported,.Away,-1,600)
+    assert low.landing==256 && low.strobe==256 && low==flight_lights(p,.Strip,.Away,-1,600)
+    p.feet=10000.0
+    let high=flight_lights(p,.Reported,.Away,-1,600)
+    assert high.landing==0 && high.strobe==256 && high.position
+}
+
+test "KLAS flight lights keep their phase on track removal and through a held release" {
+    let t=1798361742000i64
+    let pool=FlightPool{stamp:t+5000}
+    let p=land_jet(7.0)
+    for key in 1i32..3 {
+        air_insert(mut pool,key,AirFix{at:t,point:p})
+        air_insert(mut pool,key,AirFix{at:t+5000,point:p})
+    }
+    let points=[Plane{};2]
+    assert flight_points(mut points,pool,t+13500)==2
+    let offset=points[1].lamp_offset
+    assert offset!=points[0].lamp_offset
+    pool.lines[0]=AirLine{}
+    assert flight_points(mut points,pool,t+13500)==1 && points[0].lamp_offset==offset
+    let stop=depart_jet(2064.0)
+    let a=RampJet{p:stop,style:.Model,lights:.Some(flight_lights(stop,.Model,.TaxiOut,0,210))}
+    let b=RampJet{p:stop,style:.Model,lights:.Some(flight_lights(stop,.Model,.TaxiOut,0,0))}
+    blend_lamps(mut a,b,128)
+    assert lamp_snapshot(a,0).beacon==128 && a.p.opacity==256
+    assert lamp_snapshot(b,0).beacon==256 && b.p.opacity==256
+}
+
+test "KLAS flight lights paint pulsing wingtips in both passes with no extra nose flash" {
+    let p=land_jet(10.0)
+    let ax=air_shape(p)
+    let map=Vec.filled(1280*832,0u32)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    let times=[210i64,600,0]
+    for i in 0u64..times.len() {
+        let lamps=flight_lights(p,.Model,.Approach,-1,times[i])
+        let j=RampJet{p:p,x:400.0+80.0*i.to_f64(),y:400.0,style:.Model,lights:.Some(lamps)}
+        paint_ramp(mut map,j,210,0)
+        airframe_detail(mut pix,mut keys,mut tiles,j,0)
+    }
+    for scale in 1i32..=2 {
+        let r=scale.to_f64()
+        let side=[false;2]
+        let centre=false
+        for y in -24i32..25 {
+            for x in -24i32..25 {
+                let k=((400*scale+y)*1280*scale+400*scale+x).to_u64()
+                let d=(80*scale).to_u64()
+                let a=if scale==1 {map[k]} else {pix[k]}
+                let b=if scale==1 {map[k+d]} else {pix[k+d]}
+                let c=if scale==1 {map[k+2*d]} else {pix[k+2*d]}
+                if a!=c {
+                    assert x*x+y*y<16
+                    centre=true
+                }
+                if a==b {continue}
+                let near=false
+                for i in 0u64..2 {
+                    let w=if i==0 {-6.8f64} else {6.8}
+                    let dx=x.to_f64()-(w*ax.right_x-1.856*ax.u)*r
+                    let dy=y.to_f64()-(w*ax.right_y-1.856*ax.v)*r
+                    if dx*dx+dy*dy<16.0 {near=true;side[i]=true}
+                }
+                assert near
+            }
+        }
+        assert side[0] && side[1] && centre
+    }
+}
