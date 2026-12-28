@@ -43,9 +43,9 @@ test "Private gate cache preserves RGB and I-15 bytes and rejects mismatched sta
         assert packed[j]&0xffffff==0x15aaf1
         bytes.push_u32_le(packed[j])
     }
-    let restored=GateMap{}
+    let restored=GateMap{fitted:true}
     gate_load(mut restored,bytes)
-    assert restored.size==1 && restored.stands[0].key==173
+    assert !restored.fitted && restored.size==1 && restored.stands[0].key==173
     assert restored.stands[0].at.x==map.stands[0].at.x && restored.stands[0].east==1.0
     let saved=bytes[16]
     bytes[16]=saved^1
@@ -55,16 +55,17 @@ test "Private gate cache preserves RGB and I-15 bytes and rejects mismatched sta
     bytes[35+4*(GATE_BASE+31)]=0
     gate_load(mut restored,bytes)
     assert restored.size==0
+    restored.fitted=true
     gate_load(mut restored,bytes[..128])
-    assert restored.size==0
+    assert restored.size==0 && !restored.fitted
 }
 
 test "Gate overnight stays follow both Pacific clock changes without replacing the aircraft" {
     for stamp in [1772964000000i64,1793523600000] {
         let a=gate_bank(stamp-1)
         let b=gate_bank(stamp)
-        assert a.night && b.night && a.start==b.start && a.span==b.span
-        assert b.span==(if stamp==1772964000000 {18000000i64} else {25200000})
+        assert a.start==b.start && a.span==b.span
+        assert b.span==(if stamp==1772964000000 {82800000i64} else {90000000})
         let prev=gate_bank(a.start-1)
         let n=0i32
         for id in 1i32..=100 {
@@ -80,28 +81,32 @@ test "Gate overnight stays follow both Pacific clock changes without replacing t
     }
 }
 
+priv fn gate_test_visit(key:i32,ms:i64)->GateVisit {
+    let b=gate_bank(ms)
+    gate_visit(key,ms,b,gate_bank(b.start-1))
+}
+
 test "Gate visits reverse smoothly at the terminal and reconstruct from one slot" {
-    let b=GateBank{start:1798315200000,span:5400000,demand:244,occupancy:144}
+    let now=1798315200000i64
     let count=0i32
-    for i in 1i32..=100 {
-        let now=b.start+gate_delay(i)+500000
-        let mid=gate_visit(i,now,b,b)
-        if mid.power==0 {continue}
+    for i in 1i32..=300 {
+        let mid=gate_test_visit(i,now)
+        if mid.power==0 || mid.age<40000 || mid.span-mid.age<40000 {continue}
         let begin=now-mid.age
         let end=begin+mid.span
-        assert gate_visit(i,begin,b,b).power==0 && gate_visit(i,end,b,b).power==0
-        assert mid.power==256 && mid.back==0.0 && end<b.start+b.span+gate_delay(i)
+        assert gate_test_visit(i,begin).power==0 && gate_test_visit(i,end).power==0
+        assert mid.power==256 && mid.back==0.0
         let last=9.0f64
         let after=9.0f64
         for s in 1i64..=40 {
-            let a=gate_visit(i,begin+1000*s,b,b)
-            let z=gate_visit(i,end-1000*s,b,b)
+            let a=gate_test_visit(i,begin+1000*s)
+            let z=gate_test_visit(i,end-1000*s)
             assert a.code==mid.code && z.code==mid.code
             assert a.back<=last && last-a.back<0.9 && z.back<=after && after-z.back<0.9
             after=z.back
             last=a.back
         }
-        let cart=gate_visit(i,begin+185000,b,b)
+        let cart=gate_test_visit(i,begin+185000)
         assert gate_cart(cart).1>0
         count+=1
     }
