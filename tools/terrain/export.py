@@ -1,4 +1,4 @@
-"""Export the six regional layers or the separately pinned optional pair.
+"""Export the six regional layers or a separately pinned optional release.
 
 Inputs remain outside the checkout. No general-purpose directory archiving.
 The raw hashes identify the data independently of the gzip implementation.
@@ -14,6 +14,8 @@ import tempfile
 # Separate release. Keep SURVEY and its six-file consumers unchanged.
 HOMES = ("lots.bin", 9160756, "77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef")
 HOMES_DIR = "lots-" + HOMES[2]
+DETAILS = ("mountain-details.bin", 23180, "f87797b44e6cfedf0f73fb472ea114b23e31ba94f157a3e767196ffdf370db20")
+DETAILS_DIR = "mountain-details-" + DETAILS[2]
 
 # Raw local names match ridge_load. Public names are bound to decoded content.
 SUPPLEMENTS = (
@@ -77,7 +79,7 @@ def export(folder, destination, entries=SURVEY):
             with (folder / name).open("rb") as src, target.open("xb") as dest:
                 with gzip.GzipFile(fileobj=dest, filename="", mode="wb", compresslevel=6, mtime=0) as gz:
                     copy_checked(src, size, pin, gz)
-            if target.name != name + ".gz" or entries == (HOMES,):
+            if target.name != name + ".gz" or entries in ((HOMES,), (DETAILS,)):
                 wire = hashlib.sha256()
                 with target.open("rb") as stream:
                     while chunk := stream.read(1048576):
@@ -100,10 +102,15 @@ if __name__ == "__main__":
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--homes-only", action="store_true",
                        help="export/check the new standalone lots.bin.gz in its own directory")
+    group.add_argument("--details-only", action="store_true",
+                       help="export/check the standalone mountain-details.bin.gz")
     group.add_argument("--supplements-only", action="store_true",
                         help="export/check the two optional 20261228c assets separately")
     args = parser.parse_args()
-    entries = (HOMES,) if args.homes_only else SUPPLEMENTS if args.supplements_only else SURVEY
+    entries = ((DETAILS,) if args.details_only else (HOMES,) if args.homes_only
+               else SUPPLEMENTS if args.supplements_only else SURVEY)
+    if args.details_only and args.directory.is_symlink():
+        parser.error("Expected an unlinked details directory")
     try:
         if args.check:
             validate(args.directory, entries)
