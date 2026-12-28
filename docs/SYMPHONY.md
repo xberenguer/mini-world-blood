@@ -240,3 +240,18 @@ Recheck the program for rescheduling and new performances after June.
 Replace the historical Loop offsets once the City publishes a new
 timetable. The adjoining museum shares parking and walking space with
 the theaters. Its daytime visits warrant a separate calendar.
+
+### South Strip integration
+
+The shared tree at `851ed41` passed 927 macOS tests, 922 Linux ARM64
+tests and 892 portable tests. Four reference images and the two
+56-frame portable motion checks passed. A separate combined release at
+`a63092c` included the new gate and aircraft data. Its Mac and Linux
+renderings agreed on all 63 dated views, including five in Symphony Park.
+The replay exercised 648 redraws, 126 held frames and 63 blends back to
+live time. An ordinary AppKit window and a headless Sway session both
+passed restart and input checks.
+
+The next visitor group is the children's museum beside the theater.
+Model the activity from public hours and group schedules, with no guest
+or school records.
