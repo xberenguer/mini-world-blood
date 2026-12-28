@@ -1,0 +1,100 @@
+namespace projector
+
+// Sunset Park's first fairway lies between the pickleball courts
+// and the west parking lot. See docs/DISCGOLF.md for the placement
+// uncertainty, dated alternate tees and illustrated tee spacing.
+@derive(Copy,Eq)
+struct DiscVisit {
+    age:i32=0,power:i32=0,feet:i32=0,round:i32=0,wind:i32=0,shade:i32=0
+}
+
+fn disc_visible(p:Pan)->bool {
+    p.valley && p.x+2560>7088 && p.x<7171 && p.y+1664>1092 && p.y<1187
+}
+
+fn disc_registered(raw:[u8])->bool {
+    site_stamp(raw,[3547i32,550],38,40)==0xdc2688eea1307b57
+}
+
+// Ordinary play favors temperate weekend mornings. The park gates
+// run 06-23. Keep this particular game within daylight as well.
+fn disc_demand(t:VegasTime,ms:i32)->i32 {
+    let temp=breeze_heat(t,ms)
+    let mild=lamp_fade(1030-temp,165)*lamp_fade(temp-365,175)/256
+    let usual=if t.weekday==0 || t.weekday==6 {218i32} else {130}
+    let morning=lamp_fade(12*3600000-ms,7200000)
+    usual*mild/256*(203+morning*53/256)/256
+}
+
+fn disc_visit(t:VegasTime,clock:DistrictClock)->DiscVisit {
+    let ms=minute_ms(t,clock.now).to_i32()
+    let slot=ms/600000
+    let start=slot*600000
+    let age=ms-start
+    if age>=110000 || start<std.num.max(21600000,t.dawn*60000) ||
+            start+110000>std.num.min(82800000,t.sunset*60000) {return DiscVisit{}}
+    let date=t.year*10000+t.month*100+t.day
+    // The Halloween Classic used another layout. Do not guess its tees.
+    if date>=20261022 && date<=20261025 {return DiscVisit{}}
+    let round=0i32
+    let feet=368i32
+    if date==20260328 {
+        if t.hour>=9 && t.hour<12 {round=1}
+        else if t.hour>=13 && t.hour<16 {round=2}
+        else {return DiscVisit{}}
+        feet=if (slot+round)%2==1 {280i32} else {240}
+    } else if grain(date,slot*37+24)%256>=disc_demand(t,start) {return DiscVisit{}}
+    let w=if clock.sky.interpolated {clock.sky} else {settled(clock.sky)}
+    let gate=lamp_fade(std.num.min(age,disc_line(feet).putt+19000-age),3000)
+    let power=gate*(256-std.num.max(w.wet,w.storm_light))/256
+    let drift=std.num.clamp( -w.south-w.east*2/3, -1600,1600)
+    DiscVisit{age:age,power:power,feet:feet,round:round,wind:drift,shade:256-std.num.clamp(w.cover,0,2048)/8}
+}
+
+@derive(Copy)
+struct DiscLine {
+    tee:f64,pin:f64,land:f64,flight:i32,putt:i32,arc:f64
+}
+
+fn disc_line(feet:i32)->DiscLine {
+    let pin=if feet==368 {112.1664f64} else {85.344}
+    let tee=if feet==240 {12.192f64} else {0.0}
+    let flight=if feet==368 {5700i32} else if feet==280 {4700} else {4200}
+    let putt=if feet==368 {86000i32} else if feet==280 {68000} else {60000}
+    DiscLine{tee:tee,pin:pin,land:pin-10.5,flight:flight,putt:putt,
+        arc:if feet==368 {14.0f64} else {10.0}}
+}
+
+fn disc_origin()->MapPin {site_origin(36.0687401351, -115.1167705556)}
+fn disc_point(origin:MapPin,along:f64,side:f64,h:f64)->MapPin {
+    site_point(origin, -0.99*along-0.14106736*side, -0.14106736*along+0.99*side,h)
+}
+
+@derive(Copy)
+struct DiscPosition {along:f64,side:f64,h:f64}
+
+fn disc_position(line:DiscLine,age:i32,wind:i32)->DiscPosition {
+    let dt=age-5000
+    if dt<0 {
+        let step=pressure(age,3500,1500)
+        return DiscPosition{along:line.tee-2.8*(1.0-step),side:0.0,h:1.15}
+    }
+    if dt<line.flight {
+        let u=dt.to_f64()/line.flight.to_f64()
+        // A fast launch, a slower glide around the trees, then fade
+        // toward the basket. Wind moves the middle of the flight.
+        let f=u*(1.46-0.46*u)
+        let arc=4.0*f*(1.0-f)
+        return DiscPosition{along:line.tee+(line.land-line.tee-2.0)*f,
+            side:arc*(line.arc+wind.to_f64()*0.0014),
+            h:1.15*(1.0-u)+4.0*u*(1.0-u)*5.6}
+    }
+    if dt<line.flight+650 {
+        let u=(dt-line.flight).to_f64()/650.0
+        return DiscPosition{along:line.land-2.0*(1.0-u)*(1.0-u),side:0.0,h:1.28*u*(1.0-u)}
+    }
+    let putt=std.num.clamp(age-line.putt,0,1250).to_f64()/1250.0
+    let rise=pressure(age,line.putt-2400,1500)
+    DiscPosition{along:line.land+10.5*putt,side:0.0,
+        h:rise*(1.1-0.24*putt)+3.6*putt*(1.0-putt)}
+}
