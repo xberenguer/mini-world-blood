@@ -72,7 +72,7 @@ To reproduce the measurements, use the [Esri NighttimeLightsMDNB service](https:
 
 1. For table column i and row j, sample longitude `−115 − 12.5/60 + (i+0.5)/240` and latitude `36.15 − (j+0.5)/240`. Use nearest-neighbour raw values.
 2. Check for a positive cloud-free observation count in every month. Take the median of the five radiance values in nW/cm²/sr. Round to the nearest integer with ties to even and cap at 1,400.
-3. Invert `strip_xy` to interpolate the four nearest cells at each new map sample. Blend over 24 source samples on the extension side of the join. The original and southern exposures are unchanged.
+3. Invert `strip_xy` to interpolate the four nearest cells at each world position. The [full valley grid](VALLEY.md#night-light) includes these measurements. All sheets use the same lookup on either side of a join.
 
 Only the derived numeric medians are embedded in Blood. No service connection, source raster, account or private position is needed to prepare or run the map.
 
