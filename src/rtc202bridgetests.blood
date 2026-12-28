@@ -1,0 +1,174 @@
+namespace projector
+
+test "Route 202 bridge removal only covers the five selected local dates" {
+    let p=valley_pan(1620,470)
+    let start=RTC202_BRIDGE_START
+    let end=RTC202_BRIDGE_END
+    let a=vegas_date(start)
+    let b=vegas_date(end-1)
+    assert a.year==2026 && a.month==12 && a.day==14 && a.hour==0
+    assert b.year==2026 && b.month==12 && b.day==18 && b.hour==23
+    for wall in [start-1,end,end+86400000,start+365*86400000i64] {
+        assert !rtc202bridge_visible(p,wall)
+        assert rtc202bridge_call(wall,false).at==0 && rtc202bridge_call(wall,true).at==0
+    }
+    assert rtc202bridge_visible(p,start) && rtc202bridge_visible(p,end-1)
+    assert !rtc202bridge_visible(south_pan(0,0),start)
+    assert !rtc202bridge_visible(valley_pan(1300,1500),start)
+    assert !rtc202bridge_registered(no_extension())
+    for day in 0i64..5 {
+        // Includes the published Sunday 24:xx and 26:xx trips.
+        let midnight=start+day*86400000
+        assert rtc202bridge_call(midnight+166000,false).at==midnight+166000
+        assert rtc202bridge_call(midnight+8933000,true).at==midnight+8933000
+        assert rtc202bridge_call(midnight+6900000,false).at==0
+        assert rtc202bridge_call(midnight+9950000,true).at==0
+    }
+}
+
+test "Route 202 bridge detour recovers RTC stop seconds and every shared green" {
+    // Independent chronological moments of the 404 retained GTFS
+    // estimates per service day, including the clock-only EB platform.
+    for west in [false,true] {
+        let road=south_route(if west {SOUTH_TROP_EAST_WB} else {SOUTH_TROP_EAST_EB})
+        let gate=road.gates[if west {6u64} else {2}]
+        let midnight=RTC202_BRIDGE_START+86400000
+        let first=midnight+if west {10000000i64} else {7200000}
+        let trips=0i32
+        let calls=0i64
+        let total=0i64
+        let weight=0i64
+        let last=0i64
+        let holds=0i32
+        for i in 0i64..288 {
+            let end=first+(i+1)*300000
+            let call=rtc202bridge_call(end-1,west)
+            if call.at<end-300000 || call.at>=end {continue}
+            assert call.at>=last+720000
+            assert rtc202bridge_call(call.at-19000,west)==call && rtc202bridge_call(call.at-19001,west).at==0
+            last=call.at
+            trips+=1
+            let seconds=(call.at-midnight)/1000
+            for k in 0i32..(if west {3i32} else {2}) {
+                if k==1 && west {seconds+=call.before.to_i64()}
+                else if k>0 {seconds+=call.after.to_i64()}
+                calls+=1
+                total+=seconds
+                weight+=seconds*calls
+            }
+            let run=rtc202bridge_run(call,road)
+            let finish=run.knots[run.size-1].at
+            assert finish<call.at+500000 && rtc202bridge_call(finish,west)==call
+            assert rtc201_position(run,finish).power==0
+            let served=0i32
+            for j in 1u64..run.size {
+                let a=run.knots[j-1]
+                let b=run.knots[j]
+                assert b.at>a.at
+                if a.metre==b.metre {
+                    let stop=rtc201_position(run,(a.at+b.at)/2)
+                    assert stop.brake && stop.speed==0.0 && stop.doors==a.doors
+                    if a.doors {
+                        served+=1
+                        assert b.at-a.at==6000
+                    } else {
+                        holds+=1
+                        assert a.metre==gate.metre-18 && south_phase(b.at,gate)<SOUTH_GREEN
+                    }
+                    continue
+                }
+                let time=a.at
+                let prev=rtc201_move(a,b,time)
+                assert prev.power==256 && std.f64.abs(prev.speed-a.speed.to_f64())<0.00001
+                while time<b.at {
+                    let next=std.num.min(time+250,b.at)
+                    let q=rtc201_move(a,b,next)
+                    let dt=(next-time).to_f64()/1000.0
+                    assert q.power==256 && q.speed>=0.0 && q.speed<14.3 && q.at>=prev.at
+                    assert std.f64.abs(q.speed-prev.speed)<=1.20001*dt
+                    if q.at>(gate.metre-18).to_f64()+0.01 && q.at<(gate.metre+36).to_f64() {
+                        assert south_phase(next,gate)<SOUTH_GREEN
+                    }
+                    prev=q
+                    time=next
+                }
+                assert std.f64.abs(prev.at-b.metre.to_f64())<0.00001
+                assert std.f64.abs(prev.speed-b.speed.to_f64())<0.00001
+            }
+            assert served==if west {3i32} else {1}
+        }
+        if west {
+            assert trips==80 && calls==240 && total==12530375 && weight==1884202389 && holds==48
+        } else {
+            assert trips==82 && calls==164 && total==8231617 && weight==854900502 && holds==20
+        }
+    }
+}
+
+test "Route 202 bridge coaches stay out of the plate and clear of both traffic groups" {
+    let pan=valley_pan(1620,470)
+    for west in [false,true] {
+        let road=south_route(if west {SOUTH_TROP_EAST_WB} else {SOUTH_TROP_EAST_EB})
+        assert RTC202_BRIDGE_RIGHT-south_offset(road,road.lanes-1)>2.8
+        let first=if west {2691i32} else {580}
+        let last=if west {4074i32} else {1800}
+        for m in first..=last {
+            let q=rtc202bridge_bus(road,TerminalPosition{at:m.to_f64(),power:256},pan)
+            if !west && m==first {assert !q.visible;continue}
+            assert q.visible && (q.dots[3].x>q.dots[15].x)==west
+            assert (q.dots[3].y<q.dots[15].y)==west
+            for d in q.dots[3..16] {
+                let x=d.x/256+pan.x
+                let y=d.y/256+pan.y
+                assert x>=2774 && x<=3554 && y>=838 && y<=1406
+            }
+        }
+    }
+}
+
+test "Route 202 bridge coaches wait in opposite directions and rewind without drift" {
+    let pan=valley_pan(1620,470)
+    let release=1797291935000i64
+    let stopped=TerminalScene{}
+    rtc202bridge_scene(mut stopped,pan,release-2000)
+    assert stopped.size==2
+    for bus in stopped.fleet[..2] {assert !bus.doors && bus.brake}
+    let moving=TerminalScene{}
+    rtc202bridge_scene(mut moving,pan,release+7000)
+    assert moving.size==2
+    assert moving.fleet[0].dots[9].x>stopped.fleet[0].dots[9].x
+    assert moving.fleet[1].dots[9].x<stopped.fleet[1].dots[9].x
+    let quiet=TerminalScene{}
+    rtc202bridge_scene(mut quiet,pan,release+7*86400000)
+    assert quiet.size==0 && quiet.count==0
+    let rewind=TerminalScene{}
+    rtc202bridge_scene(mut rewind,valley_pan(1621,471),release-2000)
+    assert rewind.size==2
+    for j in 0u64..2 {
+        for k in 3u64..=15 {
+            let a=stopped.fleet[j].dots[k]
+            let b=rewind.fleet[j].dots[k]
+            assert a.x==b.x+256 && a.y==b.y+256 && a.power==b.power
+        }
+    }
+}
+
+test "Route 202 bridge pickup waits for the eastbound door and clears on departure" {
+    let p=valley_pan(1620,470)
+    let due=1797291991145i64
+    let waiting=TerminalScene{}
+    let open=TerminalScene{}
+    let gone=TerminalScene{}
+    rtc202bridge_scene(mut waiting,p,due-11000)
+    rtc202bridge_scene(mut open,p,due-3000)
+    rtc202bridge_scene(mut gone,p,due+22000)
+    assert waiting.count==1 && open.count==1 && gone.count==0
+    assert !waiting.fleet[0].doors && open.fleet[0].doors && open.fleet[0].brake
+    assert !gone.fleet[0].doors && gone.fleet[0].dots[9].x>open.fleet[0].dots[9].x
+    let q=strip_xy(36.100673,-115.162319)
+    let a=waiting.people[0]
+    let b=open.people[0]
+    assert std.f64.abs(a.x.to_f64()/256.0+p.x.to_f64()-2.0*q.x-0.5)<0.15
+    assert std.f64.abs(a.y.to_f64()/256.0+p.y.to_f64()-2.0*q.y-0.5)<0.15
+    assert b.x<a.x && b.y<a.y && b.x>open.fleet[0].dots[13].x
+}
