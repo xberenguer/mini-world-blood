@@ -10,7 +10,9 @@ The [live Mac camera](https://github.com/xberenguer/mini-world-blood/pull/72) no
 
 The [hosted viewer](https://xberenguer.github.io/mini-world-blood/) at `2b08c7e` passed reload, manual movement, clock and local tower playback checks. With matching private inputs, 46 fixed browser frames matched all 195,952,640 native pixels. User artwork, clip packs, feeds and saved positions stay outside Git.
 
-Next, compare the procedural texture phase across all four western strips, verify map loading in the browser and add water traffic where there is evidence for it.
+A second preparation using five different cuts matched all 84,983,844 bytes of the four-strip map. Both native builds matched eleven proof frames including the two [Lake Sahara outings](docs/SAHARA.md). The lake check rewinds each trip to an hour when boats are absent and verifies exact replay. The same signed camera and millisecond arguments can now be used on both platforms with `--view-proof`.
+
+Next, verify late loading of west.bin in the browser, measure the join with the earlier map and connect surveyed traffic to the airport and preserve.
 
 ### Aircraft profiles and lighting
 
