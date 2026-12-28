@@ -86,3 +86,18 @@ A ray keeps its original map coordinates when it crosses x = −867. The [tests]
 [The reader](../src/valley.blood) accepts a regular file with a 32-byte MWLE header, two packed 24-bit exposures and a trailing CRC32C over all preceding bytes. Version 1 uses 86,999,076 bytes. Version 2 adds 13,312 bytes of road information before the checksum, for a total of 87,012,388. The [I-15 survey](VALLEYROADS.md) must agree with the adjacent map before through traffic can continue.
 
 [The offline replay](../src/valleycheck.blood) compares every visible terrain sample at 40 camera positions at noon, local sunset and 22:00 Pacific on December 27, 2026. It writes `valley-{town,sunset-park,silverton,point}-{noon,sunset,night}.ppm`. Compare the twelve pictures using identical map inputs and bus timetables on each host. The last pass compares 121 rendered frames to full redraws including odd camera offsets, clipped corners, stops, changes of direction and the stadium apron. This exercises the same Blood renderer used in the window and on the desktop.
+
+## Southern join to the west survey
+
+The southern sheet and the west map meet between x = −868 and −867, from y = 1536 through 3199. The original map reader dropped [residential land-use way 179891483](https://www.openstreetmap.org/way/179891483). One of its 62 node references lay 492.97 samples beyond the cut and the reader had a 480-sample margin. A missing vertex invalidates the whole ring. The southern reader now retains 512 samples on its west side, without changing the saved dimensions.
+
+The two bakes already overlap by more than a roof height. Where a roof, fairway, wash or other mapped land cover crosses the boundary, the southern bake now uses the western texture origin across the entire polygon. Street seeds match across the first four samples so nearby crowns and their shadows continue into the next sheet. Only texture coordinates move. The geometry and camera stay on the original grid.
+
+For a local replay, use the December 26, 2026 Nevada extract and the [north edge procedure](NORTH.md#west-edge-of-the-northern-cache), comparing the last west column with the first southern column. Count closed ways with a recognized map type and bounds overlapping the three-sample strip [−869, −866) along the join. All 107 western IDs also passed the new southern intake. Previously the southern set had 106.
+
+| Mean absolute luma step, 1,664 pairs | Original | Wider intake | With street seeds | With crossing textures | Local median after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Day | 24.10 | 21.22 | 19.73 | 17.67 | 17.44 |
+| Night | 19.88 | 18.99 | 17.98 | 17.49 | 16.05 |
+
+The full v2 bake changed 38,694 day samples and 46,664 night samples, all in the first 220 columns of the southern sheet. The east strip, header, I-15 route bytes, terrain heights and ground masks stayed identical. Of 217,778 valley shadow corrections, 129 changed color and none changed location. The five valley site checks passed, including RTC 117 and 11 ballfields. Regenerate the matching sunlight cache after a bake. Run `blood test --engine native --release --guard -k 'Valley west'` for the cutoff, seed alignment and polygon tests.
