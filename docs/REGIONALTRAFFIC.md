@@ -19,16 +19,40 @@ The [seasonal grid](TERRAIN-BUILD.md) uses [VIIRS night measurements](https://eo
 
 The [city inventory](https://mapdata.lasvegasnevada.gov/clvgis/rest/services/Transportation/Streetlights/MapServer/0) gives much finer positions. Of 54,460 records reviewed, 7,468 matched the selected roads outside the earlier city. This includes 7,434 entries labeled CLV and 34 labeled CNTY. The renderer uses measured positions and models the glow. It does not infer a working bulb, its exact color, brightness or operating schedule from the record. Other municipalities are only partly covered. Missing records leave local lighting uncertain.
 
+### Freeway lighting and pavement
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437600000,-6400,-9930"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-north-mast.webp?v=28e1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-north-mast.gif?v=28e1" alt="Moving traffic passes under the lights on the freeway and its ramps at night." width="785"></picture></a>
+
+[Full frame](https://xberenguer.github.io/mini-world-blood/gallery/regional-north-mast-view.webp?v=28e1) · [Look down the northern freeway at 10 PM](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,-6400,-9930) · [Follow I-15](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,-3180,-10570) · [Compare the rural stretch near Sloan](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,11837,14084) · [Inspect a raised crossing by day](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,12420,-1064)
+
+The [road detail layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-details-20261228) puts another 300 mapped lights outside the original city. That brings the total to 7,768 regional light positions. Of 6,490 tagged candidates, 213 passed with an explicit high mast tag and 87 use the smaller pool. These include three lighting towers with unknown mounting height. The [selection tests](../tools/outer_lights.py) check distance to surveyed roads, nearby structures, conflicting tags and existing illumination. A lamp record can be missing even where the road has lights.
+
+The median distance from a selected high mast to the nearest additional light is about 80 m. A small bright core sits at the recorded point. We model dimmer illumination on nearby ground-level pavement out to 60 m, tapering to zero. We use the road coverage before fitting the roofs to the scene. The intensity, color and falloff are estimates. Separate satellite measurements supply the broader neighborhood glow.
+
+The same file connects 67 pairs of pavement strokes across 64 map sections. The [geometry check](../tools/check_outer_joins.py) only combines segments that share a mapped node on the same road. It leaves junctions, turn lanes and changes in road markings alone. The filter removes excess ink at the ends of overlapping strokes without moving a road or adding any new connections. Raised crossings get their own edge treatment in daylight.
+
+To reproduce the file, start with the matching December 26 Nevada extract, the eight decoded regional files with the expanded outlines and the December 28 municipal snapshot verified by [the source checks](../tools/lamp_source.py). Keep the map and all generated files outside Git. The generator needs Python with PyOsmium. Use a new output path. Add `--check` to the second command to compare an existing file.
+
+```sh
+python3 -B tools/outer_survey.py "$nevada" "$survey"
+python3 -B tools/outer_details.py "$nevada" "$region" "$survey" "$city" "$output"
+python3 -B tools/check_outer_joins.py "$region" "$survey"
+python3 -B tools/test_outer_details.py
+python3 -B tools/terrain/test_details.py
+```
+
+The VXD1 file is a derived database © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The compressed archive takes 1,887 bytes. The decoded file takes 23,180 bytes. Both sizes and digests are [checked before staging](../tools/terrain/stage.py).
+
 ## Try it locally
 
-After preparing the [base region](VALLEYWORK.md#download-prepared-data), use a new directory when staging a replacement. From the repository root run the command below to fetch all eight verified numeric files. Use an empty destination and keep the old one until you have checked the new view.
+After preparing the [base region](VALLEYWORK.md#download-prepared-data), use a new directory when staging a replacement. From the repository root run the command below to fetch all nine verified numeric files. Use an empty destination and keep the old one until you have checked the new view.
 
 ```sh
 mkdir region-new
-python3 -B tools/terrain/stage.py native region-new --supplements --homes
+python3 -B tools/terrain/stage.py native region-new --supplements --homes --details
 ```
 
-The browser streams the two small layers after the terrain and buildings. The extra files total 4,833,870 compressed bytes. A missing or damaged supplement leaves the base map available.
+The browser streams the three optional layers after the terrain and buildings. The extra files total 4,835,757 compressed bytes. Omit `--details` for the eight-file edition. A missing or damaged supplement leaves the base map available.
 
 ## Sources and inspection
 
@@ -43,8 +67,11 @@ To find places that need another look, run the offline audit with NumPy. The CSV
 ```sh
 python3 -B tools/terrain/audit_light.py region-new \
   --traffic region-new/mountain-traffic.bin \
-  --lamps region-new/mountain-lamps.bin --csv inspection.csv
+  --lamps region-new/mountain-lamps.bin \
+  --details region-new/mountain-details.bin --csv inspection.csv
 ```
+
+The optional `--details` columns count added lights, high masts and road joins separately. Each high mast also counts as a light. A zero in the new columns only describes this edition. It says nothing about illumination in the field. Leave out this flag when auditing the earlier data.
 
 ### Finding places to check at night
 

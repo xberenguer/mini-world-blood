@@ -6,6 +6,10 @@
 
 ## 28 December 2026
 
+### Freeway lights and bridge edges
+
+The [regional road update](docs/REGIONALTRAFFIC.md#freeway-lighting-and-pavement) adds 300 mapped lights and joins 67 pairs of strokes on continuous roads. High masts cast a softer light onto nearby pavement at night. By day the shoulder ends at the outside of a raised crossing, with the highlight on the deck. The survey also keeps cars behind the earlier building outlines on machines using the smaller building download.
+
 ### More buildings and a check on night lighting
 
 The [expanded neighborhoods](docs/OUTERHOMES.md#what-the-data-can-tell-us) now include 214,334 additional outlines. The new edition adds 17,097 of those and uses source heights for 140,470 buildings. The [regional audit](docs/REGIONALTRAFFIC.md#finding-places-to-check-at-night) separates missing measurements from empty sections. It now counts roofs on both sides of each section boundary.
