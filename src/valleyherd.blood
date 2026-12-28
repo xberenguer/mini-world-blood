@@ -1,0 +1,99 @@
+namespace projector
+
+// Hemenway Valley Park. A few grazing bighorns above the courts.
+// Visits, group size and all positions within the lawn are modelled.
+// See docs/HEMENWAY.md for sightings, survey checks and quiet dates.
+@derive(Copy,Eq)
+struct HemenwayVisit {age:i32= -1,span:i32=0,count:i32=0,seed:i32=0,shade:bool=false}
+
+priv fn hemenway_visit(t:VegasTime,ms:i64)->HemenwayVisit {
+    let minute=t.hour*60+t.minute
+    if minute<465 || minute>=997 || minute>=t.sunset-15 {return HemenwayVisit{}}
+    let day=(t.year*512+t.month*32+t.day).to_i64()
+    let odds=[10i32,12,24,43,64,84,88,82,68,47,24,12]
+    if auto_seed(day,15824)%100>=odds[(t.month-1).to_u64()] {return HemenwayVisit{}}
+    let start=465+auto_seed(day,15825)%431
+    let finish=std.num.min(t.sunset-15,start+35+auto_seed(day,15826)%68)
+    if minute<start || minute>=finish {return HemenwayVisit{}}
+    let warm=t.month>=5 && t.month<=9
+    HemenwayVisit{age:(minute-start)*60000+(ms%60000).to_i32(),span:(finish-start)*60000,
+        count:(if warm {4i32} else {2})+auto_seed(day,15827)%3,
+        seed:auto_seed(day,15828),shade:warm && start>=660}
+}
+
+// Two rows of four complete BSN1 blocks inside the park. Reject a
+// missing or revised lawn before setting down any part of the group.
+priv fn hemenway_lawn(data:[u8])->bool {
+    let tile=basin_tile(data,124,31)
+    if tile==0 || basin_pair(data,tile)!=5 {return false}
+    let first=tile+BASIN_BLOCK+16384+602*192
+    if data.len()<first+36*192 {return false}
+    for j in 0u64..2 {
+        for k in 0u64..4 {
+            let i=j*32+k
+            if basin_pair(data,tile+8+2*(615+i))!=603+i {return false}
+        }
+        let p=first+j*32*192
+        let check=if j==0 {0xce0b42e0u32} else {0x011a0adb}
+        if std.hash.crc32c(data[p..p+768])!=check {return false}
+    }
+    true
+}
+
+@derive(Copy)
+struct HemenwaySheep {x:f64,y:f64,dx:f64,dy:f64,lift:f64}
+
+priv fn hemenway_sheep(v:HemenwayVisit,i:i32)->HemenwaySheep {
+    // Each patch has room for one animal to take a few steps, graze,
+    // look up, then turn. Keep the pauses and directions independent.
+    let cx=[12873.4f64,12861.5,12883.1,12869.5,12860.3,12882.0]
+    let cy=[ -2656.6f64, -2657.6, -2657.8, -2652.1, -2651.5, -2652.4]
+    let key=auto_seed(v.seed.to_i64(),i+451)
+    let period=10800+key%6700
+    let age=v.age+key
+    let step=age/period
+    let part=age%period
+    let pause=period-6600
+    let t=std.num.min(1.0,part.to_f64()/6600.0)
+    let dir=if key%2==0 {1.0f64} else { -1.0}
+    let arc=(step.to_f64()+t*t*(3.0-2.0*t))*std.f64.PI/4.0
+    let a=std.f64.cos(arc)
+    let b=std.f64.sin(arc)
+    let lift=0.0f64
+    if part>6600 && step%3==i%3 {
+        lift=std.f64.sin((part-6600).to_f64()*std.f64.PI/pause.to_f64())
+    }
+    // Tighter arcs beside the trees on warm afternoons.
+    let scale=if v.shade && i%2==0 {0.62f64} else {1.0}
+    HemenwaySheep{x:cx[i.to_u64()]+2.50*scale*a,y:cy[i.to_u64()]+0.91*scale*dir*b,
+        dx: -b,dy:0.46*dir*a,lift:lift}
+}
+
+priv fn hemenway_mark(mut grid:[u32],s:MapBox,p:HemenwaySheep,light:i32)->bool {
+    // At this scale the white rump and the change in head height
+    // carry the movement. All colours enter the ordinary ASCII fit.
+    let shadow=basin_ink(mut grid,s,p.x,p.y+0.25,0x30251e,light*3/4)
+    let coat=basin_ink(mut grid,s,p.x,p.y-0.17,0xb79875,light)
+    let head=basin_ink(mut grid,s,p.x+0.40*p.dx,p.y+0.40*p.dy-0.52*p.lift,0x624230,light)
+    let rump=basin_ink(mut grid,s,p.x-0.37*p.dx,p.y-0.37*p.dy-0.29,0xfff9de,light)
+    shadow || coat || head || rump
+}
+
+fn valley_herd(mut grid:[u32],s:MapBox,ms:i64,data:[u8],t:VegasTime)->bool {
+    if s.left>=12888 || s.right<=12856 || s.top>= -2648 || s.bottom<= -2664 ||
+        s.left<VALLEY_TILE_LEFT || s.right>VALLEY_TILE_RIGHT || s.top<VALLEY_TILE_TOP ||
+        s.bottom>VALLEY_TILE_BOTTOM || s.left>=s.right || s.top>=s.bottom ||
+        s.right-s.left>1281 || s.bottom-s.top>833 || grid.len()!=1281*833 ||
+        ms<0 || ms>253402300799999 {return false}
+    let v=hemenway_visit(t,ms)
+    if v.count==0 || !hemenway_lawn(data) {return false}
+    let hit=false
+    for k in 0i32..v.count {
+        let fade=std.num.min(v.age-k*9400,v.span-v.age-(v.count-k-1)*8100)
+        if fade<=0 {continue}
+        let p=hemenway_sheep(v,k)
+        let light=std.num.min(t.daylight,std.num.min(256,fade/40))
+        if hemenway_mark(mut grid,s,p,light) {hit=true}
+    }
+    hit
+}
