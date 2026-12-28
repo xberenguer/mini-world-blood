@@ -34,6 +34,7 @@ A designator can encompass several lengths or tip configurations. The table uses
 | HIGH | [Just Aircraft Highlander](https://data.ntsb.gov/Docket/Document/docBLOB?FileExtension=pdf&FileName=Just+Aircraft+LLC+-+Highlander+Information-Rel.pdf&ID=15958503#page=4) | 5.79 | 9.60 | Centreline |
 | IR23 | [IAR 823 Novus](https://aeroclubulromaniei.ro/page/sca-flota) | 8.31 | 10.03 | Centreline |
 | K100 | [Kodiak 100](https://www.easa.europa.eu/en/downloads/22488/en#page=5) | 10.42 | 13.72 | Centreline |
+| L39 | [Aero L-39C Albatros](https://www.aero.cz/en/l-39-albatros/) | 12.13 | 9.46 | Trainer jet |
 | L90 | [Valmet L-90TP Redigo (early)](https://www.aef.se/TIFF/TIFF_1986-3.pdf#page=38) | 7.90 | 10.34 | Centreline |
 | LGEZ | [Rutan Long-EZ](https://www.aopa.org/go-fly/aircraft-and-ownership/aircraft-guide/aircraft/long-ez) | 5.13 | 7.95 | Canard |
 | M600 | [Piper M600 SLS](https://www.piper.com/wp-content/uploads/2022/01/2022-M600SLS-Single-Spec-Sheet.pdf#page=2) | 9.05 | 13.16 | Centreline |
@@ -73,18 +74,18 @@ The centreline outline places no engines on the wing. It covers light nose-drive
 
 BKUT, COZY, LGEZ and VELO put the small lifting surface ahead of the cabin. Their projected [outline](../src/canard.blood) uses the [Cozy Mark IV](https://www.cozyaircraft.com/specs.html) foreplane-to-wing span ratio of 12.6 to 28.1 feet. The main wing sweeps aft to the position lights, and the propeller sits behind the cabin. The shadow uses the same outline with an estimated 1.05 m centre height.
 
+The [L-39 trainer](../src/trainerjet.blood) carries a tank on each tip of its straight, tapered wing. Side intakes feed one central engine. A dark canopy and a single exhaust follow the [L-39 recognition drawing, figure A-18](https://cdn.arstechnica.net/wp-content/uploads/2017/05/vacrmanual.pdf#page=65). The shadow height of 1.60 m is an estimate. A type code alone never assigns a military role or markings.
+
 The 5 × 7 character grid often compresses a small aircraft into a few cells. Vertical separation between biplane wings, pusher propellers, amphibious hulls, twin booms and individual tail shapes remain simplified. ULAC and ZZZZ provide insufficient detail for one particular shape and retain category fallback. Missing codes still use the existing short-lived size memory only for eligible reports. No new callsigns, paint assignments or offline flights are involved.
 
 ## Coverage check
 
 We used aggregate type counts from the [world-flights hourly replay](https://huggingface.co/datasets/milleleaf/world-flights), based on data from [adsb.lol contributors](https://www.adsb.lol/) under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The sample covers 480 UTC hours on December 1, 7–21 and 23–26, 2026. The replay takes the first observation of each aircraft per 30-second interval. We counted observations through 12,000 ft. Receiver coverage and time spent inside the area affect these counts. They do not estimate flights or individual aircraft.
 
-The first 49 additional designators matched 31,693 of 706,055 observations within 25 nautical miles of KLAS, including 3,836 of 282,997 within 8 nautical miles. Forty-eight of those designators appeared in the wider sample. RV9 shares the manufacturer's reference with the other Van’s designs and was included for coverage.
+The 54 additional designators matched 32,581 of 706,055 observations within 25 nautical miles of KLAS, including 4,006 of 282,997 within 8 nautical miles. Fifty-three of those designators appeared in the wider sample. The four canards accounted for 573 observations and the L-39 for 315. RV9 shares the manufacturer's reference with the other Van’s designs and was included for coverage.
 
 Run `blood test --release --guard -k 'Additional aircraft' -k 'KLAS types' -k 'Reported airframes'`. The [checks](../src/lighttypetests.blood) cover projection in metres, exact types, category conflicts, interpolation and expiry. Each profile appears with its shadow at eight headings over a half-sample offset. The checks require printable output and matching damage masks.
 
-On Apple silicon the first 49 profiles passed 22 focused release checks and the 902-test native release suite. Two Linux-only checks were skipped. A private comparison over the prepared valley map matched 1,960 cached ASCII views against full redraws, including 490 motion blends and 114 cases with the aircraft centre outside the viewport and the shadow centre inside it. Only synthetic reports were used for rendering.
+On Apple silicon the 54 profiles passed 24 focused checks and the 904-test native release suite. Two Linux-only checks were skipped. A private comparison over the prepared valley map matched 2,160 cached ASCII views against full redraws, including 540 motion blends and 127 cases with the aircraft centre outside the viewport and the shadow centre inside it. Only synthetic reports were used for rendering.
 
-All four canards appeared in the same 20 days. They added 573 matched observations in the wider area, including 93 within 8 nautical miles. The 53 profiles passed 23 focused release checks. The canards matched all 160 additional cached redraws, including 40 blends and nine visible shadows with a clipped aircraft centre.
-
-The next shape to verify is the L-39 jet trainer, which has a single central exhaust and wingtip tanks.
+A useful next check is to resolve exact types for the remaining light aircraft. Leave generic ultralight and unknown entries on the existing category fallback.
