@@ -7,7 +7,7 @@ extern service Browser {
     fn next(mut events:[i32])->i32="vegas_web_next"
     fn data(layer:i32,mut bytes:[u8])->i32="vegas_web_data"
     fn plates(mut strip:[u32],mut margins:[u32])->i32="vegas_web_plates"
-    fn picture(colors:[u32],now:i64,x:i32,y:i32,shift:i64,place:i32,layer:i32,art:i32,leds:i32,trips:i32,walls:i32)="vegas_web_present"
+    fn picture(colors:[u32],now:i64,x:i32,y:i32,shift:i64,place:i32,layer:i32,art:i32,leds:i32,trips:i32,walls:i32,request:i32,observed:i64)="vegas_web_present"
 }
 
 fn web_south()->South needs {Browser} {
@@ -93,6 +93,8 @@ fn web_extend(mut map:South,part:i32)->bool needs {Browser} {
             }
         } else {map.valley=valley_from_cache(move bytes,empty[..0])}
         if map.valley is .Some(v) {map.joined=valley_join(v.bytes,map.route,map.survey_time)}
+        // Announce chunk support before the worker starts any west fetch.
+        if west_sources(map) {let _=Browser.data(9,mut empty[..0])}
         return valley_ready(map)
     }
     if part==4 && west_sources(map) {
@@ -101,6 +103,28 @@ fn web_extend(mut map:South,part:i32)->bool needs {Browser} {
         return west_attach(mut map,move raw)
     }
     false
+}
+
+// A new worker supplies the number of available bytes and reports a
+// canceled download with a negative count. Older workers always return
+// zero here and send the whole map via web_extend. No pointer survives a
+// browser call and no partial map can be seen by the renderer.
+fn web_west_input(mut raw:Vec<u8>,mut sum:WestChecksum) needs {Browser} {
+    let none=[0u8]
+    let count=Browser.data(9,mut none[..0])
+    if count==0 {return}
+    let start=raw.len()
+    if count>0 && count.to_u64()<=WEST_FILE-start {
+        if start==0 {raw=Vec.with_capacity<u8>(WEST_FILE)}
+        raw.resize_u8(start+count.to_u64(),0)
+        if Browser.data(9,mut raw[start..])==1 {
+            west_scan(mut sum,raw)
+            return
+        }
+    }
+    // A retry starts a fresh byte sequence, even after a truncated footer.
+    raw=Vec.filled(0,0u8)
+    sum=WestChecksum{}
 }
 
 // Native plate decoders supply opaque BGRA8 bytes. Keep the upper byte
@@ -212,6 +236,19 @@ fn web_rgba(mut dst:[u32],pixels:[u32]) {
     }
 }
 
+// Part 10 carries an individual response, never a map or a local file.
+fn web_weather(mut weather:NwsBrowser,events:[i32],real:i64,offset:i64,dial:CityDial)->NwsFrame needs {Browser} {
+    let size=events[267]
+    if events[266]>0 && size>0 && size.to_u64()<=NWS_LIMIT {
+        let raw=Vec.filled(size.to_u64(),0u8)
+        if Browser.data(10,mut raw)==1 {
+            return nws_browser(mut weather,events[266],real,offset,dial,size,raw)
+        }
+    }
+    let empty=[0u8;1]
+    nws_browser(mut weather,events[266],real,offset,dial,size,empty[..0])
+}
+
 @export("vegas_web_run")
 pub fn browser()->i32 needs {Browser} {
     let city=window_city()
@@ -226,20 +263,39 @@ pub fn browser()->i32 needs {Browser} {
     let rtc=empty_rtc()
     // The original input queue still occupies words 8..263. File lengths
     // follow the queue, so older workers safely leave both faces blank.
-    let events=[0i32;266]
+    // Words 266–267 are zero for older workers and for a fresh visit.
+    let events=[0i32;268]
+    let weather=NwsBrowser{}
     let blank=[0u64;1]
     let nav=MacNavigation{}
     let input=mac_input()
     let offset=0i64
+    let west=Vec.filled(0,0u8)
+    let checksum=WestChecksum{}
     let layer=1i32
     let leds=0i32
     let walls=0i32
     let art=web_ground(mut day,mut night,mut md,mut mn,city.cache.south)
     city.cache.south.solar.survey_center=art!=1
-    while Browser.next(mut events)>0 {
+    while true {
+        let action=Browser.next(mut events)
+        if action<=0 {break}
+        // A transfer resumes the suspended city without advancing the
+        // clock, consuming queued input or rendering an extra frame.
+        if action==2 {
+            if layer==3 {web_west_input(mut west,mut checksum)}
+            continue
+        }
         let real=events[0].to_i64()*86400000+events[1].to_i64()
         let ms=events[2].to_i64()
-        let extra=events[4]==layer+1 && web_extend(mut city.cache.south,layer+1)
+        let extra=false
+        if events[4]==layer+1 {
+            if layer==3 && west.len()!=0 {
+                extra=west_receive(mut city.cache.south,move west,.Some(checksum))
+                west=Vec.filled(0,0u8)
+                checksum=WestChecksum{}
+            } else {extra=web_extend(mut city.cache.south,layer+1)}
+        }
         if extra {
             layer+=1
             city.pan.north=layer>=2
@@ -303,10 +359,12 @@ pub fn browser()->i32 needs {Browser} {
         offset=preview.0
         let wall=real+preview.1
         if !window_start(mut city,day,night,md,mn,wall,ms,keys,blank[..0]) {return 2}
-        if art!=1 {web_sunlight(mut city,day,night,md,mn)}
-        window_observations(mut city,day,night,md,mn,rtc,wall,Conditions{},Observations{})
+        let sample=web_weather(mut weather,events,real,offset,city.dial)
+        if art!=1 {web_sunlight_at(mut city,day,night,md,mn,sample.sky)}
+        window_observations(mut city,day,night,md,mn,rtc,wall,sample.sky,Observations{})
         web_rgba(mut canvas,city.pixels)
-        Browser.picture(canvas,city.now,city.pan.x,city.pan.y,offset,nav.choice.to_i32(),layer,art,leds,(rtc.times.len()/12).to_i32(),walls)
+        Browser.picture(canvas,city.now,city.pan.x,city.pan.y,offset,nav.choice.to_i32(),layer,art,leds,
+            (rtc.times.len()/12).to_i32(),walls,sample.request,sample.observed)
     }
     0
 }

@@ -10,6 +10,70 @@ let wasm, stack, screen, running = false, hidden = false, timer, failed = false;
 let level = 0, requested = 1, incoming = 0, loading = false;
 let artwork, artworkChanged = false, imageSource = 'survey';
 const maps = new Map(), events = [];
+let streamWest = false, transferring = false;
+let nextDraw = Infinity;
+
+// The worker invokes the suspended Blood loop synchronously. Keep only
+// this chunk until it has been copied. A missing chunk discards a short
+// or failed transfer. Normal input and presentation resume on the timer.
+function transferWest(chunk) {
+  if (chunk) maps.set(9, chunk);
+  transferring = true;
+  try {
+    wasm.asyncify_start_rewind(stack);
+    suspend();
+  } catch (error) {
+    stop(error);
+  } finally {
+    transferring = false;
+    maps.delete(9);
+  }
+}
+
+let weatherGeneration = 0, weatherOptIn = 0, weatherDelivery = 0, weatherFetch;
+
+// Blood supplies the byte cap and poll schedule. This fixed station GET
+// sends no credentials, page URL, coordinates or local input.
+async function readWeather(limit) {
+  if (!weatherOptIn || weatherFetch || hidden) return;
+  const job = weatherFetch = new AbortController();
+  const timeout = setTimeout(() => job.abort(), 12000);
+  try {
+    const response = await fetch('https://api.weather.gov/stations/KLAS/observations/latest', {
+      signal: job.signal, mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer',
+      redirect: 'error', headers: { Accept: 'application/geo+json' }
+    });
+    if (response.status !== 200 || !response.body) throw new Error();
+    const reader = response.body.getReader();
+    const bytes = new Uint8Array(limit);
+    let used = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.length > limit - used) throw new Error();
+      bytes.set(value, used);
+      used += value.length;
+    }
+    if (!used || job.signal.aborted) throw new Error();
+    if (weatherFetch === job) {
+      maps.set(10, bytes.subarray(0, used));
+      weatherDelivery = used;
+    }
+  } catch {
+    job.abort();
+    if (weatherFetch === job) weatherDelivery = -1;
+  } finally {
+    clearTimeout(timeout);
+    if (weatherFetch === job) weatherFetch = undefined;
+  }
+}
+
+function cancelWeather() {
+  if (!weatherFetch) return;
+  weatherFetch.abort();
+  weatherFetch = undefined;
+  weatherDelivery = -2;
+}
 
 async function readLayer(index, signal) {
   const [name, size, part] = layers[index];
@@ -24,20 +88,33 @@ async function readLayer(index, signal) {
   // The sunlight file has a variable-length table of ground corrections.
   // Grow only as needed and enforce the Blood decoder's upper bound.
   const variable = part === 4;
-  let bytes = new Uint8Array(variable ? 22 * 1024 * 1024 : size);
-  let used = 0, last = -1;
+  const partial = part === 9 && streamWest;
+  let bytes = partial ? null : new Uint8Array(variable ? 22 * 1024 * 1024 : size);
+  let used = 0, last = -1, yieldAfter = 0;
   try {
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
       if (used + value.length > size) throw new Error('Unexpected map size.');
-      if (used + value.length > bytes.length) {
-        const next = new Uint8Array(Math.min(size, Math.max(used + value.length, bytes.length * 2)));
-        next.set(bytes);
-        bytes = next;
+      if (partial) {
+        if (value.length) transferWest(value);
+        if (failed) return;
+      } else {
+        if (used + value.length > bytes.length) {
+          const next = new Uint8Array(Math.min(size, Math.max(used + value.length, bytes.length * 2)));
+          next.set(bytes);
+          bytes = next;
+        }
+        bytes.set(value, used);
       }
-      bytes.set(value, used);
       used += value.length;
+      // A long run of immediately available chunks can starve the draw
+      // timer. Give it a turn if due, then allow at least 8 ms of loading
+      // before yielding again, even when a slow draw misses its budget.
+      if (running && !hidden && performance.now() >= Math.max(nextDraw, yieldAfter)) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        yieldAfter = performance.now() + 8;
+      }
       const progress = Math.floor(100 * used / size);
       if (!variable && progress !== last) postMessage({ type: 'progress', index, progress });
       last = progress;
@@ -46,7 +123,7 @@ async function readLayer(index, signal) {
     if (used !== size) await reader.cancel().catch(() => {});
   }
   if (variable ? used < 14008356 : used !== size) throw new Error('Incomplete map.');
-  maps.set(part, bytes.subarray(0, used));
+  if (!partial) maps.set(part, bytes.subarray(0, used));
 }
 
 async function extend() {
@@ -55,8 +132,10 @@ async function extend() {
   const index = level + 1;
   try {
     await readLayer(index);
-    incoming = index;
+    if (!failed) incoming = index;
   } catch {
+    if (index === 4 && streamWest) transferWest(null);
+    if (failed) return;
     requested = level;
     postMessage({ type: 'unavailable', index });
   } finally {
@@ -67,6 +146,10 @@ async function extend() {
 const env = {
   vegas_web_data(part, pointer, length) {
     const bytes = maps.get(part);
+    if (part === 9 && length === 0) {
+      streamWest = true;
+      return bytes?.length ?? (transferring ? -1 : 0);
+    }
     if ((part === 4 || part === 2) && length === 0) return bytes?.length ?? 0;
     // North can be read sequentially or in one call by an older build.
     if (!bytes || length > bytes.length || (part !== 2 && length !== bytes.length)) return 0;
@@ -87,6 +170,7 @@ const env = {
       return 0;
     }
     wasm.asyncify_stop_rewind();
+    if (transferring) return 2;
     const words = new Int32Array(wasm.memory.buffer, pointer, length);
     const now = Date.now();
     words.fill(0);
@@ -102,16 +186,24 @@ const env = {
       words[264] = maps.get(7)?.length ?? 0;
       words[265] = maps.get(8)?.length ?? 0;
     }
+    if (length >= 268) {
+      words[266] = weatherOptIn;
+      words[267] = weatherDelivery;
+      weatherDelivery = 0;
+    }
     incoming = 0;
     artworkChanged = false;
     for (let i = 0; i < words[3]; i++) words.set(events.shift(), 8 + 4 * i);
     return 1;
   },
-  vegas_web_present(pointer, length, now, x, y, shift, place, layer, art, leds, trips, walls = 0) {
+  vegas_web_present(pointer, length, now, x, y, shift, place, layer, art, leds, trips, walls = 0, request, observed) {
     if (length !== 2560 * 1664) throw new Error('Unexpected frame size.');
     // A WebAssembly allocation can replace its memory buffer between frames.
     const view = new Uint8ClampedArray(wasm.memory.buffer, pointer, length * 4);
     const frame = { type: 'frame', now: Number(now), shift: Number(shift), x, y, place, layer, art, leds, trips, walls, imageSource };
+    if (request < 0) cancelWeather();
+    if (request > 0) readWeather(request);
+    if (observed !== undefined) frame.observed = Number(observed);
     if (screen) {
       screen.putImageData(new ImageData(view, 2560, 1664), 0, 0);
       postMessage(frame);
@@ -130,6 +222,7 @@ function suspend() {
 }
 
 function stop(error) {
+  cancelWeather();
   running = false;
   failed = true;
   clearTimeout(timer);
@@ -151,7 +244,8 @@ function draw() {
       postMessage({ type: 'unavailable', index: candidate });
     }
     extend();
-    timer = setTimeout(draw, Math.max(0, 1000 / 30 - (performance.now() - start)));
+    nextDraw = start + 1000 / 30;
+    timer = setTimeout(draw, Math.max(0, nextDraw - performance.now()));
   } catch (error) {
     stop(error);
   }
@@ -246,8 +340,15 @@ self.onmessage = ({ data }) => {
       break;
     case 'visibility':
       hidden = data.hidden;
+      if (hidden) cancelWeather();
       clearTimeout(timer);
       if (running && !hidden) draw();
+      break;
+    case 'weather':
+      cancelWeather();
+      maps.delete(10);
+      weatherDelivery = 0;
+      weatherOptIn = data.enabled === true ? ++weatherGeneration : 0;
       break;
     case 'input':
       // A drag provides its full displacement, so only its latest sample is needed.
