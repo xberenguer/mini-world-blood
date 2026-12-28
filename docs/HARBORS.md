@@ -88,6 +88,23 @@ casts move with the sun at each marina, soften near the horizon and
 disappear at night. Roof pitch, railings and shaded openings are local
 construction details. The marina does not move with a replay's lake level.
 
+### Older footprints and shore access
+
+The [National Park Service photographs](https://www.nps.gov/lake/planyourvisit/changing-lake-levels.htm)
+show the separate Hemenway dock fields and the long Callville headwalk
+on June 20, 2026. They help distinguish open berths and large light
+roofs. The December alignment takes precedence after the autumn moves.
+A floating walk is never a driving connection.
+
+At Hemenway the terrestrial survey also holds six older, partly offset
+building shapes under the observed dock field. At the pinned editions,
+2,669 roof samples and 651 height samples fall in those wet footprints.
+The water check retires their old heights along with the surfaces. The
+separate small structure nearer land and dry knots remain. Check these
+counts on a survey refresh. Lamp reflections use only six existing warm
+bulbs with clear water beneath them. The short ripples are simulated
+after the current tile is copied, with phase shared across cameras.
+
 ## Integration and checks
 
 Call `valley_harbors(mut out,x,y,sky,raw)` on each completed

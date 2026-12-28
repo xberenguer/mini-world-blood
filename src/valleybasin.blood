@@ -122,11 +122,31 @@ fn basin_receiver(raw:[u8],ix:i32,iy:i32,l:BasinLight)->bool {
     false
 }
 
+// The terrestrial pack also contains the former floating roofs. Their
+// old material and height must retire together. Only the two sections
+// behind the resurveyed rows of Las Vegas Boat Harbor are candidates.
+// Keep dry knots and the detached service structure by the shoreline.
+@inline
+priv fn old_harbor_tile(x:i32,y:i32)->bool {
+    y== -4608 && (x==13056 || x==13312)
+}
+
+@inline
+priv fn old_harbor_deck(x:i32,y:i32,water:u8)->bool {
+    (water&15)==7 && ((x>=13282 && x<=13304 && y>= -4533 && y<= -4425) ||
+        (x>=13312 && x<=13427 && y>= -4528 && y<= -4440))
+}
+
+@inline
+priv fn old_harbor_mark(x:i32,y:i32,survey:[u8])->bool {
+    survey.len()==RIDGE_GRID && old_harbor_deck(x,y,survey[mead_origin(x,y)+2])
+}
+
 // A caster is stored in half-samples on a 2 x 2 lattice. Sweep along
 // the same projected sun as the older valley. Round distances in world
 // space, never at a viewport edge. The temporary mask belongs to one
 // target section, so a western building can shade the next section.
-fn basin_shadows(mut shade:[u8],raw:[u8],ix:i32,iy:i32,l:BasinLight) {
+fn basin_shadows(mut shade:[u8],raw:[u8],ix:i32,iy:i32,l:BasinLight,survey:[u8]) {
     if l.strength==0 || shade.len()!=16384 {return}
     let x=l.shift.x/1.1
     let y=l.shift.y/1.1
@@ -161,6 +181,9 @@ fn basin_shadows(mut shade:[u8],raw:[u8],ix:i32,iy:i32,l:BasinLight) {
             if k==0 {continue}
             let h=basin_pair(raw,k)
             if h==0 || k+BASIN_BLOCK+16384>raw.len() {continue}
+            let west=VALLEY_TILE_LEFT+(ix+col)*256
+            let top=VALLEY_TILE_TOP+(iy+row)*256
+            let harbor=old_harbor_tile(west,top)
             let u=col*128
             let v=row*128
             let xm=basin_reach(dx,longest,h)
@@ -174,7 +197,7 @@ fn basin_shadows(mut shade:[u8],raw:[u8],ix:i32,iy:i32,l:BasinLight) {
                 let off=k+BASIN_BLOCK+(128*j).to_u64()
                 for i in x0..x1 {
                     let z=raw[off+i.to_u64()]
-                    if z==0 {continue}
+                    if z==0 || (harbor && old_harbor_mark(west+i*2,top+j*2,survey)) {continue}
                     let reach=lengths[z.to_u64()].to_u64()
                     for n in 1u64..=reach {
                         let px=u+i+(if n<=limit {step_x[n]} else {std.f64.round(dx*n.to_f64()).to_i32()})
@@ -246,7 +269,7 @@ fn basin_weight(px:i32,py:i32,local:i32,kind:i32)->u32 {
     ground.to_u32()
 }
 
-fn basin_neighborhoods(mut out:[u32],data:[u8],x:i32,y:i32,l:BasinLight)->bool {
+fn basin_neighborhoods(mut out:[u32],data:[u8],x:i32,y:i32,l:BasinLight,survey:[u8])->bool {
     if data.len()==0 {return true}
     if out.len()!=65536 || data.len()!=BASIN_SIZE {return false}
     let ix=(x-VALLEY_TILE_LEFT)/256
@@ -256,7 +279,8 @@ fn basin_neighborhoods(mut out:[u32],data:[u8],x:i32,y:i32,l:BasinLight)->bool {
     if at==0 && !active {return true}
     let start=at+BASIN_BLOCK+(if at!=0 && basin_pair(data,at)>0 {16384u64} else {0})
     let shade=[0u8;16384]
-    if active {basin_shadows(mut shade,data,ix,iy,l)}
+    let harbor=old_harbor_tile(x,y)
+    if active {basin_shadows(mut shade,data,ix,iy,l,survey)}
     for gy in 0i32..32 {
         for gx in 0i32..32 {
             let gid=if at==0 {0u64} else {basin_pair(data,at+8+2*(32*gy+gx).to_u64())}
@@ -276,6 +300,7 @@ fn basin_neighborhoods(mut out:[u32],data:[u8],x:i32,y:i32,l:BasinLight)->bool {
                     let off=(py*256+px).to_u64()
                     let word=std.bytes.load_u32_le(data,p+3*(row*8+col).to_u64())&0xffffff
                     let kind=(word>>20).to_i32()
+                    if harbor && old_harbor_mark(x+px,y+py,survey) {continue}
                     let weight=basin_weight(x+px,y+py,((8-col)*left+col*right+32)/64,kind)
                     let cast=shade[(py/2*128+px/2).to_u64()]
                     if weight==0 && cast==0 {continue}

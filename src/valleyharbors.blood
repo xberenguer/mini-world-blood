@@ -232,6 +232,70 @@ priv fn mead_sweep(mut out:[u32],x:i32,y:i32,light:i32,mask:[u8],site:i32,p:Mead
     }
 }
 
+// Sparse inverse-raster support from kind 0, s=78*k-6 metres. One
+// nearest surviving bulb sample per station, then a contiguous run of
+// clear water below it. Reject even empty berth envelopes and soft edges.
+// x,y,first,last in signed map samples. Recheck when editing mead_sweep.
+priv fn mead_windows()->[i32;24] {
+    [13341i32,-4398,2,4, 13529,-4417,3,4, 13543,-4436,2,4, 13545,-4417,2,3,
+     11738,-7771,1,4, 11842,-7809,1,4]
+}
+
+// Two shallow, traveling ripples in world time. No random state, phase
+// reset at the minute, or displacement of a dock. Weight is out of 256.
+priv fn mead_ripple(phase:i32,d:i32,glow:i32)->u32 {
+    let a=std.i32.abs((phase+593*d)%4096-2048)
+    let b=std.i32.abs((phase+367*d)%3072-1536)
+    ((5-d)*(580+a+b)*glow/98304).to_u32()
+}
+
+// Read the complete current tile, even if the bulb is just above the
+// viewport. Each selected run is wholly inside the bulb's own tile.
+// mask begins at the source knot in the full, guarded survey.
+priv fn mead_streak(mut grid:[u32],view:MapBox,mask:[u8],tile:[u32],at:u64,
+    x:i32,y:i32,first:i32,last:i32,bulb:u32,phase:i32,glow:i32) {
+    if tile[at]!=bulb || (mask[2]&15)!=7 {return}
+    if y>=view.top && grid[((y-view.top)*1281+x-view.left).to_u64()]!=bulb {return}
+    for d in 1i32..=last {
+        let v=y+d
+        if v>=view.bottom {break}
+        let row=(v+10753)/2-(y+10753)/2
+        if (mask[4*8195*row.to_u64()+2]&15)!=7 {break}
+        if d<first || v<view.top {continue}
+        let k=((v-view.top)*1281+x-view.left).to_u64()
+        let c=grid[k]
+        if c!=tile[at+256*d.to_u64()] {continue}
+        grid[k]=twilight(bulb,c,mead_ripple(phase,d,glow))
+    }
+}
+
+// Only on a freshly copied tile, before other moving layers and ASCII.
+// Match the exact site sky and lamp palette used by valley_harbors.
+priv fn mead_glint(mut grid:[u32],view:MapBox,raw:[u8],tile:[u32],a:ValleyTile,sky:MojaveSky,now:i64) {
+    let site=mead_site(a.x,a.y)
+    if site==0 || raw.len()!=RIDGE_GRID || tile.len()!=65536 || grid.len()!=CROP_SIZE {return}
+    let sun=if site==1 {ridge_sun(sky,13371,-4478)} else {ridge_sun(sky,11908,-7838)}
+    if sun.up>=0.0 {return}
+    let glow=std.f64.round(256.0*roof_curve(0.0-sun.up/0.12)).to_i32()
+    if glow==0 {return}
+    let day=(desert_fraction((sun.up+0.12)*5.0)*256.0+0.5).to_u32()
+    let bulb=mead_tone(0xffc368,0xf0e2b3,day)
+    let taps=mead_windows()
+    let p=a.clip
+    for j in 0u64..6 {
+        let i=4*j
+        let x=taps[i]
+        let y=taps[i+1]
+        let first=taps[i+2]
+        let last=taps[i+3]
+        if x<p.left || x>=p.right || y+last<p.top || y+first>=p.bottom ||
+            y<a.y || y+last>=a.y+256 {continue}
+        let at=((y-a.y)*256+x-a.x).to_u64()
+        let phase=(now%12288).to_i32()+37*x-113*y
+        mead_streak(mut grid,view,raw[mead_origin(x,y)..],tile,at,x,y,first,last,bulb,phase,glow)
+    }
+}
+
 // A cropped relief window starts at the nearest masked knot. Preserve
 // the original 8195-record row stride, including the survey guard ring.
 priv fn mead_origin(x:i32,y:i32)->u64 {
