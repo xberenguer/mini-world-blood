@@ -1,0 +1,117 @@
+namespace projector
+
+// December 2026 Flamingo bridge removal. The public RTC exception
+// calendar and identical Sunday carry are scoped to the five local
+// dates in the notice. No annual repeat. See docs/RTC202BRIDGE.md.
+const RTC202_BRIDGE_START:i64=1797235200000
+const RTC202_BRIDGE_END:i64=1797667200000
+
+@derive(Copy,Eq)
+struct Bridge202Call {
+    at:i64=0,before:i32=0,after:i32=0
+}
+
+fn rtc202bridge_date(now:i64)->bool {
+    now>=RTC202_BRIDGE_START && now<RTC202_BRIDGE_END
+}
+
+// Band fields in seconds: first Tropicana call, count, spacing, time
+// to the WB stop before Koval (zero EB), then time to the far side.
+// A trip occupies less than 500 s and no headway is shorter than 720 s.
+priv fn rtc202bridge_band(phase:i64,cut:i64,rows:[i32])->Bridge202Call {
+    let age=(phase-RTC202_BRIDGE_START)%86400000
+    if age<cut {age+=86400000}
+    let i=0u64
+    while i+4<rows.len() {
+        let first=rows[i].to_i64()*1000
+        if age<first-19000 {break}
+        let count=rows[i+1].to_i64()
+        let step=rows[i+2].to_i64()*1000
+        if age<first+(count-1)*step+500000 {
+            let n=if count==1 {0i64} else {(age+19000-first)/step}
+            let due=first+n*step
+            if age<due+500000 {
+                return Bridge202Call{at:phase-age+due,before:rows[i+3],after:rows[i+4]}
+            }
+        }
+        i+=5
+    }
+    Bridge202Call{}
+}
+
+fn rtc202bridge_call(phase:i64,west:bool)->Bridge202Call {
+    if !rtc202bridge_date(phase) {return Bridge202Call{}}
+    // Each direction has an overnight gap. Split there, not at
+    // midnight, so 24:xx through 26:xx retain their service day.
+    if west {
+        return rtc202bridge_band(phase,10000000,[
+            10673i32,4,1800,61,70, 17933,3,1440,61,70, 22073,2,900,61,70,
+            23841,2,900,71,82, 25611,5,900,81,93, 30260,2,960,92,105,
+            32120,8,900,92,105, 39260,1,0,92,105, 40191,10,900,81,93,
+            49220,2,900,92,105, 51048,2,900,122,140, 52788,2,900,122,140,
+            54648,2,900,122,140, 56416,2,900,133,152, 58305,2,720,143,164,
+            59928,2,900,122,140, 61729,3,900,102,117, 64491,2,900,81,93,
+            66351,3,900,81,93, 69291,6,1200,81,93, 76431,6,1200,81,93,
+            83661,5,1200,71,82, 90233,2,1560,61,70, 93593,2,1740,61,70])
+    }
+    rtc202bridge_band(phase,7200000,[
+        7397i32,5,1800,0,71, 16097,1,0,0,71, 17522,2,1200,0,79,
+        19982,1,0,0,79, 21226,2,1260,0,87, 23311,3,900,0,96,
+        26137,7,900,0,108, 32415,12,900,0,104, 43193,4,900,0,100,
+        46717,8,900,0,108, 53797,1,0,0,108, 54726,4,900,0,125,
+        58340,4,900,0,150, 62040,3,900,0,112, 64815,8,900,0,104,
+        72233,2,1140,0,100, 74573,1,0,0,100, 75789,6,1200,0,92,
+        82966,4,1200,0,87, 87744,2,1200,0,83, 90400,2,1800,0,75])
+}
+
+priv fn rtc202bridge_dwell(mut run:TerminalRun,depart:i64,centre:i32) {
+    terminal_knot(mut run,depart-6000,centre,0)
+    run.knots[run.size-1].doors=true
+    terminal_knot(mut run,depart,centre,0)
+}
+
+// Rest-to-rest between the two stops straddling Koval. Reuse the
+// shared 1.2 m/s² ramps. The full crossing lies on the cruise part
+// of every unobstructed profile. Only pass if the rear clears on green.
+// Else brake shy of the junction and carry the wait downstream.
+priv fn rtc202bridge_koval(mut run:TerminalRun,g:SouthGate,seconds:i32,centre:i32) {
+    let prev=run.knots[run.size-1]
+    let due=prev.at+seconds.to_i64()*1000
+    let next=TerminalKnot{at:due-6000,metre:centre}
+    let v=rtc201_move(prev,next,(prev.at+next.at)/2).speed
+    let hold=g.metre-18
+    let start=prev.at+std.f64.round(1000.0*((hold-prev.metre).to_f64()/v+v/2.4)).to_i64()
+    let phase=south_phase(start,g)
+    if phase+std.f64.ceil(54000.0/v).to_i32()>=SOUTH_GREEN {
+        let arrive=start+std.f64.round(1000.0*v/2.4).to_i64()
+        let leave=std.num.max(arrive,start+(SOUTH_CYCLE-phase).to_i64())+1000
+        terminal_knot(mut run,arrive,hold,0)
+        terminal_knot(mut run,leave,hold,0)
+        due=leave+std.f64.round(1000.0*((centre-hold).to_f64()/v+v/1.2)).to_i64()+6000
+    }
+    rtc202bridge_dwell(mut run,due,centre)
+}
+
+fn rtc202bridge_run(call:Bridge202Call,road:SouthRoad)->TerminalRun {
+    let run=TerminalRun{}
+    if call.at==0 {return run}
+    // Place the front door four metres ahead of each coach centre.
+    if road.id==SOUTH_TROP_EAST_WB {
+        terminal_knot(mut run,call.at-19000,2691,8)
+        rtc202bridge_dwell(mut run,call.at,2771)
+        rtc202bridge_dwell(mut run,call.at+call.before.to_i64()*1000,3346)
+        rtc202bridge_koval(mut run,road.gates[6],call.after,4005)
+        let exit=run.knots[run.size-1].at+12000
+        terminal_knot(mut run,exit,4074,7)
+    } else if road.id==SOUTH_TROP_EAST_EB {
+        // The Duke Ellington platform is inside the illustrated join.
+        // Use its estimated departure and gate but reveal only the survey.
+        let phase=south_phase(call.at,road.gates[1])
+        let wait=if phase<SOUTH_GREEN-19000 {0i32} else {SOUTH_CYCLE-phase+1000}
+        terminal_knot(mut run,call.at+wait.to_i64(),516,0)
+        rtc202bridge_koval(mut run,road.gates[2],call.after,942)
+        let exit=run.knots[run.size-1].at+88000
+        terminal_knot(mut run,exit,1800,10)
+    }
+    run
+}
