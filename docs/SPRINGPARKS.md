@@ -15,8 +15,9 @@ ODbL 1.0, [Nevada extract](https://download.geofabrik.de/north-america/us/nevada
 timestamp 1798320081. [The parcel](https://www.openstreetmap.org/way/210546119),
 [perimeter trail](https://www.openstreetmap.org/way/1049424250) and
 [court](https://www.openstreetmap.org/way/1072948783) identify the site.
-The Valley bake applies [the surface pass](../src/echotrail.blood) between
-the street and landscape passes. All local dimensions use metres east
+The shared Valley loader applies [the surface pass](../src/echotrail.blood)
+to the decoded daytime buffer after file validation and fixed shadow
+removal. It changes neither the files nor the solar masks. All local dimensions use metres east
 and north of 36.086892622, −115.263383667.
 
 The May 16, 2024 [USDA NAIP survey](https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer)
@@ -27,9 +28,9 @@ aggregate colors and approximate extents. The west and central sections
 stay dry. No aerial imagery ships.
 
 A two-metre inset yielded 147,452 one-metre reference samples with
-median RGB (210, 182, 145). On the projected grid the median changed
-from (150, 141, 85) to (211, 182, 149). Samples where green exceeds
-red by more than eight fell from 21.8% to 1.0%, compared with 2.2%
+median RGB (210, 182, 145). Across 15,674 projected park samples the
+median changed from (150, 141, 85) to (210, 180, 143). Samples where
+green exceeds red by more than eight fell from 21.8% to 1.8%, compared with 2.2%
 in the reference. This threshold describes color only. It cannot
 identify individual plants.
 
@@ -56,15 +57,17 @@ on the oval lawn for this event. There is no automatic annual repeat.
 With the matching Valley map, use pan (−2512, 4419) to include the whole
 park, or (−1734, 4419) without West. The event example is
 `1775327400000` ms. [Registration](../src/springplay.blood) checks six
-2 × 2 day patches after file validation. The matching signature is
-`7490d5e8adeba8fc`. The earlier `71f7e15f5eb98130` disables this activity.
-None of the 24 new samples has a fixed shade correction.
+2 × 2 day patches after file validation. The district surface
+`71f7e15f5eb98130` receives the local correction, while a trial map
+with `7490d5e8adeba8fc` already has the adjusted terrain. No sample
+in either signature has a fixed shade correction. Other versions keep
+their original terrain and receive no activity here.
 
-A native macOS map check compared each changed half-sample against the
-boundary and the original road, water and roof masks. It found 59,203
-changes confined to park or court fill. The ordinary tree and night
-passes can affect neighboring samples. A walker trace at 100 ms put
-9,565 positions on the path and 45 on the curb, with none elsewhere.
-All 104 public-survey frames passed the printable ASCII check and matched
-a forced cold redraw, including camera movement, held views, weather and
-clock handoffs.
+On macOS, all 42,882 modified bytes were confined to the park's day crop.
+The trial map stayed byte-identical. A walker trace at 100 ms put 9,565
+positions on the path and 45 on the curb, with none elsewhere. A replay
+on the [district survey](NEVADAROOFS.md) compared 130 public frames plus
+13 without the West sheet. Every frame passed the printable ASCII check
+and matched a forced cold redraw, including camera movement, return trips,
+held views, weather and clock handoffs. The prepared survey also passed
+the 80-frame ASCII check.
