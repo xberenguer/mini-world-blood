@@ -4,26 +4,32 @@ namespace projector
 // reciprocal. All hosts share these stops, the anchor and the scene clock.
 // Default construction costs no extra frame buffers at normal scale.
 struct CityLens {
+    overview:RegionView=RegionView{}
     holds:LensHolds=LensHolds{}
     width:i32=128,target:i32=128,from:i32=128,began:i64= -1
     rgb:Vec<u32>=Vec.filled(0,0u32),marks:Vec<u64>=Vec.filled(0,0u64)
     field:Vec<u32>=Vec.filled(0,0u32),damage:u64=0
 }
 
-fn zoom_request(mut city:WindowCity,direction:i32) {
-    let stops=[32i32,48,64,80,96,128,160,192,224]
-    let width=city.lens.target
+fn region_stop(width:i32,direction:i32,full:bool,p:Pan)->i32 {
+    let stops=[32i32,48,64,80,96,128,160,192,224,256,320,384,512,640,768,1024,1280,1536,2048,2560,3072,REGION_FIT]
     let next=128i32
     if direction>0 {
         next=32
         for n in stops {if n<width {next=n}}
     } else if direction<0 {
-        next=224
+        next=if full {REGION_FIT} else {224}
         for n in stops {if n>width && n<next {next=n}}
-        let p=city.pan
-        if next>128 && (!p.extended || (right_stop(p)-left_stop(p)+2560)*64<1280*next ||
+        if !full && next>128 && (!p.extended || (right_stop(p)-left_stop(p)+2560)*64<1280*next ||
                 (bottom_stop(p)-top_stop(p)+1664)*64<832*next) {next=128}
     }
+    next
+}
+
+fn zoom_request(mut city:WindowCity,direction:i32) {
+    let full=city.pan.mountains && region_ready(city.lens.overview)
+    let width=city.lens.target
+    let next=region_stop(width,direction,full,city.pan)
     if width==next {return}
     city.lens.from=city.lens.width
     city.lens.target=next
@@ -46,9 +52,9 @@ fn zoom_tick(mut l:CityLens,real:i64) {
     if real<l.began || real-l.began>=190 {l.width=l.target;return}
     let elapsed=(real-l.began).to_i32()
     let a=elapsed*elapsed*(570-2*elapsed)
-    let den=190*190*190
+    let den=190i32*190*190
     let d=std.i32.abs(l.target-l.from)
-    let k=(a*d+den/2)/den
+    let k=((a.to_i64()*d.to_i64()+(den/2).to_i64())/den.to_i64()).to_i32()
     l.width=if l.target<l.from {l.from-k} else {l.from+k}
 }
 
@@ -81,6 +87,7 @@ priv fn lens_cut(mut p:ProjectionCache) {
 
 fn lens_end(mut city:WindowCity) {
     city.lens.holds=LensHolds{}
+    city.lens.overview.n=0
     ridge_wide(mut city.ridges,false)
     city.cache.capturing=false
     lens_cut(mut city.cache)
@@ -95,7 +102,7 @@ priv fn zoom_draw(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
         rtc:Timetable,t:VegasTime,sky:Conditions,reports:Observations)->bool {
     lens_cut(mut city.cache)
     if city.pan.mountains && !valley_city_inside(valley_tiles(city.pan.x,city.pan.y,false)) {
-        ridge_wide(mut city.ridges,city.lens.width>128)
+        ridge_wide(mut city.ridges,city.lens.width>128 && city.lens.width<=224)
         return ridge_scene(mut city,t,sky,reports)
     }
     if city.cache.south.solar.survey_center && md.len()!=0 {
@@ -134,7 +141,9 @@ fn zoom_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
     let r=if md.len()==0 {0i32} else {right_stop(original)}
     let top=top_stop(original)
     let bottom=bottom_stop(original)
-    if n<32 || n>224 || n==128 || (r-l+2560)*64<1280*n || (bottom-top+1664)*64<832*n {
+    let overview=n>224 && n<=REGION_FIT && md.len()!=0 && original.mountains &&
+        region_ready(city.lens.overview) && ridge_ready(city.ridges)
+    if !overview && (n<32 || n>224 || n==128 || (r-l+2560)*64<1280*n || (bottom-top+1664)*64<832*n) {
         city.lens.target=128
         city.lens.width=128
         return false
@@ -154,6 +163,14 @@ fn zoom_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
     // One set of observations, one coach update, no extra control reads.
     // A half-frame is never submitted if the terrain was unavailable.
     view_coaches(mut city.bus,city.now,city.phase,t,rtc,reports)
+    if overview {
+        if city.lens.overview.n==0 {
+            city.lens.holds=LensHolds{}
+            ridge_wide(mut city.ridges,false)
+        }
+        return region_scene(mut city,day,night,md,mn,rtc,t,sky,reports)
+    }
+    city.lens.overview.n=0
     let misses=0i32
     let any_seen=false
     for j in 0..count {

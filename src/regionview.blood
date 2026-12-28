@@ -1,0 +1,181 @@
+namespace projector
+
+// One tick is 1/128 of a ground sample, or 1/64 of a display pixel.
+// Fit both axes uniformly. The two tiny gutters belong to the view, not
+// to the world. Keep the 1x pan untouched so that zooming back is exact.
+const REGION_X:i32=(RIDGE_RIGHT-RIDGE_LEFT+2560)*64
+const REGION_Y:i32=(RIDGE_BOTTOM-RIDGE_TOP+1664)*64
+const REGION_FIT:i32=(REGION_Y+831)/832
+const REGION_FINE:u64=8192*5376*3
+const REGION_DATA:u64=REGION_FINE+2048*1344*3
+
+struct RegionView {
+    day:Vec<u8>=Vec.filled(0,0u8),night:Vec<u8>=Vec.filled(0,0u8)
+    surface:Vec<u32>=Vec.filled(0,0u32),pending:Vec<u32>=Vec.filled(0,0u32)
+    x:i32=0,y:i32=0,n:i32=0,level:i32= -1,cursor:i32=0
+    refined:bool=false,last:i64=0,seen:i64=0
+}
+
+fn region_ready(r:RegionView)->bool {
+    r.day.len()==REGION_DATA+4 && r.night.len()==REGION_DATA+4
+}
+
+fn region_origin(pos:i32,lo:i32,hi:i32,size:i32,n:i32)->i32 {
+    let remaining=(hi-lo+2*size)*64-size*n
+    if remaining<=0 {return remaining/2}
+    let anchor=if n<=256 {lens_anchor(pos,lo,hi,size,n)} else {pos+size}
+    std.num.clamp((anchor-lo)*64-size*n/2,0,remaining)
+}
+
+// Filter the two private raw-colour levels while the camera moves.
+// Use 16-bit lanes and one unsigned rounding step per interpolation.
+@inline(always)
+@overflow(wrap)
+priv fn region_mix(a:u64,b:u64,k:u64)->u64 {
+    ((a*(256-k)+b*k+0x8000800080u64)>>8)&0xff00ff00ffu64
+}
+
+@inline(always)
+priv fn region_pixel(raw:[u8],i:u64)->u64 {
+    raw[i].to_u64()|(raw[i+1].to_u64()<<32)|(raw[i+2].to_u64()<<16)
+}
+
+@derive(Copy)
+struct RegionTap {a:u64=0,b:u64=0,k:u64=0,cover:u64=0}
+
+fn region_tap(start:i32,n:i32,unit:i32,count:i32,stride:i32)->RegionTap {
+    let length=unit*count
+    let covered=std.num.max(0,std.num.min(length,start+n)-std.num.max(0,start))
+    let centre=std.num.clamp(2*start+n-unit,0,2*(length-unit))
+    let i=centre/(unit*2)
+    RegionTap{a:(i*stride).to_u64(),b:(std.num.min(i+1,count-1)*stride).to_u64(),
+        k:((centre%(unit*2))*128/unit).to_u64(),cover:((covered*256+n/2)/n).to_u64()}
+}
+
+@inline(always)
+priv fn region_filter(raw:[u8],x:RegionTap,y:RegionTap,base:u64)->u64 {
+    let a=base+x.a
+    let b=base+x.b
+    let top=region_mix(region_pixel(raw,a+y.a),region_pixel(raw,b+y.a),x.k)
+    let low=region_mix(region_pixel(raw,a+y.b),region_pixel(raw,b+y.b),x.k)
+    region_mix(top,low,y.k)
+}
+
+@overflow(wrap)
+fn region_preview(mut dst:[u32],day:[u8],night:[u8],left:i32,top:i32,n:i32,level:i32) {
+    let fine=n<1280
+    let unit=if fine {512i32} else {2048}
+    let w=REGION_X/unit
+    let h=REGION_Y/unit
+    let base=if fine {0u64} else {REGION_FINE}
+    let cols=[RegionTap{};1280]
+    for i in 0i32..1280 {cols[i.to_u64()]=region_tap(left+i*n,n,unit,w,3)}
+    for j in 0i32..832 {
+        let v=region_tap(top+j*n,n,unit,h,3*w)
+        let offset=(1280*j).to_u64()
+        for i in 0u64..1280 {
+            let u=cols[i]
+            let c=0u64
+            if level==256 {c=region_filter(day,u,v,base)}
+            else if level==0 {c=region_filter(night,u,v,base)}
+            else {c=region_mix(region_filter(night,u,v,base),region_filter(day,u,v,base),level.to_u64())}
+            if u.cover<256 || v.cover<256 {c=region_mix(0,c,(u.cover*v.cover+128)/256)}
+            dst[offset+i]=((c&0xff00ff)|((c>>24)&0xff00)).to_u32()
+        }
+    }
+}
+
+// An output pixel belongs to exactly one pane. The native source starts
+// on an even display pixel. Reserve one ground sample for that alignment.
+@derive(Copy)
+struct RegionSpan {a:i32=0,b:i32=0,pan:i32=0,local:i32=0}
+
+fn region_count(size:i32,n:i32)->i32 {
+    let limit=(size*128-128)/n
+    (size+limit-1)/limit
+}
+
+fn region_span(start:i32,total:i32,size:i32,n:i32,part:i32,count:i32)->RegionSpan {
+    let a=std.num.max(size*part/count,std.num.max(0,n-1-start)/n)
+    let b=std.num.min(size*(part+1)/count,(total-start)/n)
+    if a>=b {return RegionSpan{}}
+    let first=start+n*a
+    let pan=std.num.clamp(first/128,0,total/128-size)
+    RegionSpan{a:a,b:b,pan:2*pan,local:first-pan*128}
+}
+
+// Integrate exact source footprints, never glyphs. Even the widest field
+// has 255*3309^2+3309^2/2 < 2^32. Use a single live camera per refresh.
+fn region_transfer(mut dst:[u32],raw:[u32],x:RegionSpan,y:RegionSpan,n:i32) {
+    let detail=raw.len()==2560*1664
+    let pitch=if detail {2560i32} else {1280}
+    let unit=if detail {64i32} else {128}
+    for j in y.a..y.b {
+        let v=y.local+(j-y.a)*n
+        for i in x.a..x.b {
+            let u=x.local+(i-x.a)*n
+            dst[(1280*j+i).to_u64()]=zoom_colour(raw,pitch,unit,u,v,n)
+        }
+    }
+}
+
+fn region_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
+        rtc:Timetable,t:VegasTime,sky:Conditions,reports:Observations)->bool {
+    let n=city.lens.width
+    let x=region_origin(city.pan.x,RIDGE_LEFT,RIDGE_RIGHT,1280,n)
+    let y=region_origin(city.pan.y,RIDGE_TOP,RIDGE_BOTTOM,832,n)
+    let level=(conditions_light(t,sky)+128)/256
+    let old=move city.lens.overview
+    city.lens.overview=RegionView{}
+    let changed=old.n!=n || old.x!=x || old.y!=y || old.level!=level ||
+        city.now<old.seen || city.now-old.seen>1500
+    old.seen=city.now
+    city.reported=0
+    if changed {
+        if old.surface.len()==0 {
+            old.surface=Vec.filled(1280*832,0u32)
+            old.pending=Vec.filled(1280*832,0u32)
+        }
+        region_preview(mut old.surface,old.day,old.night,x,y,n,level)
+        old.x=x
+        old.y=y
+        old.n=n
+        old.level=level
+        old.cursor=0
+        old.refined=false
+        old.last=0
+    } else if n==city.lens.target && (!old.refined || n<768 || city.now-old.last>=100) {
+        let nx=region_count(1280,n)
+        let ny=region_count(832,n)
+        let count=nx*ny
+        if old.cursor==0 && !old.refined {copy_pixels(mut old.pending,0,old.surface,0,1280*832)}
+        let k=(old.cursor+(ny/2)*nx+nx/2)%count
+        let u=region_span(x,REGION_X,1280,n,k%nx,nx)
+        let v=region_span(y,REGION_Y,832,n,k/nx,ny)
+        let original=city.pan.clone()
+        city.pan=ridge_pan(RIDGE_LEFT+u.pan,RIDGE_TOP+v.pan)
+        let ok=u.b>u.a && v.b>v.a && zoom_draw(mut city,day,night,md,mn,rtc,t,sky,reports)
+        city.pan=original
+        if ok {
+            if city.cache.plain {region_transfer(mut old.pending,city.view,u,v,n)}
+            else {region_transfer(mut old.pending,city.lens.rgb,u,v,n)}
+            old.cursor+=1
+            old.last=city.now
+            if old.cursor==count {
+                lens_exchange(mut old.pending,mut old.surface)
+                old.cursor=0
+                old.refined=true
+            } else if old.refined {
+                for j in v.a..v.b {
+                    let at=(1280*j+u.a).to_u64()
+                    copy_pixels(mut old.surface,at,old.pending,at,(u.b-u.a).to_u64())
+                }
+            }
+        } else {old.cursor=0;old.refined=false}
+    }
+    copy_pixels(mut city.lens.field,0,old.surface,0,1280*832)
+    city.lens.overview=move old
+    rain_light(mut city.lens.field,sky,city.now)
+    let _=project(mut city.pixels,city.lens.field,mut city.keys,mut city.damage)
+    true
+}

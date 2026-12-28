@@ -1,0 +1,86 @@
+namespace projector
+
+test "Full survey fit includes both shores and every corner without stretching the view" {
+    assert REGION_X==32768*128 && REGION_Y==21504*128
+    assert REGION_FIT==3309
+    assert REGION_FIT*1280>=REGION_X && REGION_FIT*832>=REGION_Y
+    assert (REGION_FIT-1)*832<REGION_Y
+    for p in [RIDGE_LEFT,0,RIDGE_RIGHT] {
+        assert region_origin(p,RIDGE_LEFT,RIDGE_RIGHT,1280,REGION_FIT)== -20608
+    }
+    for p in [RIDGE_TOP,0,RIDGE_BOTTOM] {
+        assert region_origin(p,RIDGE_TOP,RIDGE_BOTTOM,832,REGION_FIT)== -288
+    }
+    let first=region_tap(-20608,3309,2048,2048,3)
+    let last=region_tap(-20608+1279*3309,3309,2048,2048,3)
+    assert first.cover==0 && last.cover==0
+    assert region_tap(-288,3309,2048,1344,6144).cover==234
+    assert region_tap(-288+831*3309,3309,2048,1344,6144).cover==234
+}
+
+test "Every intermediate overview field has a bounded contiguous exact native refinement" {
+    for n in 225i32..=REGION_FIT {
+        for size in [1280i32,832] {
+            let lo=if size==1280 {RIDGE_LEFT} else {RIDGE_TOP}
+            let hi=if size==1280 {RIDGE_RIGHT} else {RIDGE_BOTTOM}
+            let total=(hi-lo+2*size)*64
+            let m=region_count(size,n)
+            for pos in [lo,lo+1,lo+size-1,0,hi-1,hi] {
+                let start=region_origin(pos,lo,hi,size,n)
+                if total>=size*n {assert start>=0 && start+size*n<=total}
+                else {assert 2*start+size*n==total}
+                let cursor=std.num.max(0,n-1-start)/n
+                for k in 0i32..m {
+                    let w=region_span(start,total,size,n,k,m)
+                    assert w.a==cursor && w.b>w.a && w.b<=size
+                    assert w.local>=0 && w.local+(w.b-w.a)*n<=size*128
+                    assert w.pan%2==0 && w.pan>=0 && lo+w.pan<=hi
+                    assert 64*w.pan+w.local==start+w.a*n
+                    cursor=w.b
+                }
+                assert cursor==std.num.min(size,(total-start)/n)
+            }
+        }
+    }
+}
+
+test "Full zoom reverses after the last stop and a wide reset never overflows" {
+    let a=ridge_pan(1,-1)
+    let width=128i32
+    for target in [160i32,192,224,256,320,384,512,640,768,1024,1280,1536,2048,2560,3072,3309] {
+        let next=region_stop(width,-1,true,a)
+        assert next==target && region_stop(next,1,true,a)==width
+        assert region_stop(width,0,true,a)==128
+        width=next
+    }
+    assert region_stop(width,-1,true,a)==REGION_FIT
+    assert region_stop(224,-1,false,a)==224
+    for from in [32i32,REGION_FIT] {
+        let target=if from==32 {REGION_FIT} else {32i32}
+        let l=CityLens{from:from,width:from,target:target}
+        for i in 0i64..=190 {
+            let last=l.width
+            zoom_tick(mut l,10000+i)
+            assert l.width>=32 && l.width<=REGION_FIT
+            if from==32 {assert l.width>=last} else {assert l.width<=last}
+        }
+        assert l.width==target
+    }
+    let c=window_city()
+    c.pan=a.clone()
+    c.lens.width=REGION_FIT
+    window_controls(mut c,1798488000000,500,[],[message(1,2450,1480),message(3,0,0)])
+    assert c.pan.x==1 && c.pan.y== -1 && !c.pan.held && c.pan.tx==1 && c.pan.ty== -1
+}
+
+test "Overview averages full-resolution pixels before projecting once" {
+    let raw=Vec.filled(1280*832,0x00fbbf7bu32)
+    let out=Vec.filled(1280*832,0u32)
+    let span=RegionSpan{a:5,b:7,local:11}
+    region_transfer(mut out,raw,span,span,3309)
+    assert out[1280*5+5]==0xfbbf7b && out[1280*6+6]==0xfbbf7b
+    assert out[1280*5+4]==0 && out[1280*6+7]==0
+    assert region_mix(0,0xff00ff00ffu64,128)==0x8000800080u64
+    assert region_mix(0x1100220033u64,0xff00ff00ffu64,0)==0x1100220033u64
+    assert region_mix(0x1100220033u64,0xff00ff00ffu64,256)==0xff00ff00ffu64
+}

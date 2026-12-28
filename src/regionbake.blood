@@ -1,0 +1,97 @@
+namespace projector
+
+// Private local mip levels, generated only on request from the registered
+// survey at a single clock instant. Never resize a projected ASCII frame.
+// Each coarse pixel owns an exact 4x4 or 16x16 half-open area of the map.
+
+@overflow(wrap)
+priv fn region_reduce(mut target:[u8],raw:[u32],col:u64,row:u64,mul:u64) {
+    let pitch=1280*mul
+    let span=4*mul
+    let shift=if mul==2 {6u64} else {4u64}
+    let bias=(span*span/2)*0x100010001u64
+    for y in 0u64..208 {
+        let v=row*208+y
+        if v>=5376 {break}
+        for x in 0u64..320 {
+            let u=col*320+x
+            if u>=8192 {break}
+            let start=((208*row+208-std.num.min(5376u64,208*(row+1))+y)*pitch+
+                320*col+320-std.num.min(8192u64,320*(col+1))+x)*span
+            let sum=bias
+            for j in 0u64..span {
+                let a=start+j*pitch
+                for k in 0u64..span {sum+=zoom_pack(raw[a+k])}
+            }
+            let at=3*(v*8192+u)
+            target[at]=(sum>>shift).to_u8()
+            target[at+1]=(sum>>(32+shift)).to_u8()
+            target[at+2]=(sum>>(16+shift)).to_u8()
+        }
+    }
+}
+
+fn prepare_region(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],rtc:Timetable,ms:i64)->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    let stamp=vegas_date(ms)
+    if stamp.sunlight!=65536 && stamp.sunlight!=0 {return 2}
+    let name=if stamp.sunlight==65536 {"region-day.bin"} else {"region-night.bin"}
+    city.now=ms
+    city.phase=ms
+    city.cache.capturing=true
+    city.lens.rgb=Vec.filled(2560*1664,0u32)
+    city.lens.marks=Vec.filled(patch_cells(),0u64)
+    advance_rooms(mut city.rooms,mut city.memory,ms)
+    view_coaches(mut city.bus,ms,ms,stamp,rtc,Observations{})
+    let buf=Vec.filled(REGION_DATA+4,0u8)
+    for row in 0u64..26 {
+        for col in 0u64..26 {
+            let x=std.num.min(RIDGE_RIGHT,RIDGE_LEFT+col.to_i32()*2560)
+            let y=std.num.min(RIDGE_BOTTOM,RIDGE_TOP+row.to_i32()*1664)
+            city.pan=ridge_pan(x,y)
+            if !zoom_draw(mut city,day,night,md,mn,rtc,stamp,Conditions{},Observations{}) {
+                std.sys.Stdio.eprintln("Overview failed at ${x},${y}")
+                return 4
+            }
+            if city.cache.plain {region_reduce(mut buf,city.view,col,row,1)}
+            else {region_reduce(mut buf,city.lens.rgb,col,row,2)}
+        }
+        std.sys.Stdio.eprintln("${name} · row ${row+1}/26")
+    }
+    for v in 0u64..1344 {
+        for u in 0u64..2048 {
+            for k in 0u64..3 {
+                let sum=8u32
+                for j in 0u64..4 {
+                    let at=((v*4+j)*8192+u*4)*3+k
+                    for i in 0u64..4 {sum+=buf[at+i*3].to_u32()}
+                }
+                buf[REGION_FINE+(v*2048+u)*3+k]=(sum/16).to_u8()
+            }
+        }
+    }
+    let crc=std.hash.crc32c(buf[..REGION_DATA])
+    for i in 0u64..4 {buf[REGION_DATA+i]=(crc>>(i*8).to_u32()).to_u8()}
+    try {std.sys.Fs.write_atomic(name,buf)?} catch {std.sys.IoError{..}=>return 5}
+    std.sys.Stdio.eprintln("Completed ${name} · CRC32C ${crc}")
+    0
+}
+
+
+priv fn region_read(file:str)->Vec<u8> needs {std.sys.Fs} {
+    let raw=try {std.sys.Fs.read_regular_bounded_nofollow(file,REGION_DATA+4)?}
+        catch {std.sys.IoError{..}=>return Vec.filled(0,0u8)}
+    if raw.view_of().len()!=REGION_DATA+4 ||
+        std.hash.crc32c(raw.view_of()[..REGION_DATA])!=std.bytes.load_u32_le(raw.view_of(),REGION_DATA) {
+        return Vec.filled(0,0u8)
+    }
+    std.bytes.Bytes.into_vec(move raw)
+}
+
+fn region_load()->RegionView needs {std.sys.Fs,std.sys.Stdio} {
+    let a=region_read("region-day.bin")
+    if a.len()==0 {return RegionView{}}
+    let b=region_read("region-night.bin")
+    if b.len()==0 {return RegionView{}}
+    std.sys.Stdio.eprintln("Regional camera · full survey fit ${REGION_FIT}/128")
+    RegionView{day:move a,night:move b}
+}
