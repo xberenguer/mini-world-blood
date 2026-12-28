@@ -8,14 +8,14 @@ The desktop layer passes clicks through to Finder. Open **LV** in the menu bar t
 
 | Action | Desktop | Focused window |
 | --- | --- | --- |
-| Move left or right | Move map → Left or Right | Tap or hold A or D, or use a side edge |
-| Move up or down | Move map → Up or Down | Tap or hold W or S, or use the top or bottom edge |
+| Move left or right | Move map → Left or Right | Tap or hold A or D |
+| Move up or down | Move map → Up or Down | Tap or hold W or S |
 | Center on the Strip | Central Strip | H or Home |
 | Stop the tour here | Move map → Hold this view | The window starts in manual mode |
 | Restart the tour | Tour the map | Available in desktop mode |
 | Return to live time | Return to current time | L |
 
-A direction uses the same camera step as an edge tap. On the extended map this is 320 display pixels across or 224 down, with a stop at the center when crossing either axis. A direction at the map limit stays there. The opposite direction always moves back. Choose a named district to jump farther. Without the southern map, only the side margins are available. Without registered margins, the view stays centered.
+Menu and keyboard commands move along one axis. On the extended map a step moves 320 display pixels across or 224 vertically, with a stop at the center when crossing either axis. A direction at the map limit stays there. The opposite direction always moves back. Choose a named district to jump farther. Without the southern map, only the side margins are available. Without registered margins, the view stays centered.
 
 The window uses the physical W, A, S, D and H positions on a US keyboard. The arrow keys control time. Switching windows cancels a held key. No global shortcut, accessibility permission or wallpaper setting is required.
 
@@ -27,7 +27,14 @@ Only launches with `--at X Y` print a line such as `Held view 6072 365` to stand
 
 ## Moving around
 
-Tap the exposed 200-pixel border to move by one step. Hold for continuous travel and release to coast briefly. A tap and a hold start the same way, and both carry the current speed through release. Repeated taps add destinations without raising the speed limit. A diagonal hold slows as it reaches a map boundary and keeps sliding on the remaining axis. Drag from the border for direct placement.
+Each half of the 200-pixel border points to its nearest corner. The center passes through. Only the exposed part of the wallpaper receives input. The same split applies in the focused Mac window after fitting the image.
+
+| Press in the border | Left half | Right half |
+| --- | --- | --- |
+| Top half | ↖ Up left | ↗ Up right |
+| Bottom half | ↙ Down left | ↘ Down right |
+
+On the 2560 × 1664 canvas the right half starts at x = 1280 and the lower half starts at y = 832. Tap to move 320 pixels across and 224 vertically on the extended map. Either component can stop early at the center or an outer limit. The initial press fixes the direction, even if the pointer drifts over a dividing line. Hold for continuous travel and release to coast briefly. A tap and a hold start the same way, and both carry the current speed through release. Repeated taps add destinations without raising the speed limit. A diagonal hold slows as it reaches a map boundary and keeps sliding on the remaining axis. Drag from the border for direct placement.
 
 A sustained hold accelerates to 1,280 pixels per second on the 2,560-pixel canvas. A short tap uses a gentler glide. Releases ease to a stop. The Linux camera uses the display frame clock.
 

@@ -4,8 +4,11 @@ namespace projector
 // application never requests keyboard focus or space for a panel.
 fn direction(x:i32,y:i32)->(i32,i32) {
     if x<0 || x>=2560 || y<0 || y>=1664 {return (0,0)}
-    let dx=if x<200 {-1i32} else if x>=2360 {1} else {0}
-    let dy=if y<200 {-1i32} else if y>=1464 {1} else {0}
+    if x>=200 && x<2360 && y>=200 && y<1464 {return (0,0)}
+    // Each half-edge belongs to its nearest corner. Only the initial
+    // press picks a direction. A drag still uses the exact grab point.
+    let dx=if x<1280 {-1i32} else {1}
+    let dy=if y<832 {-1i32} else {1}
     (dx,dy)
 }
 extern service Edge {
@@ -55,6 +58,13 @@ fn message(kind:u64,x:i32,y:i32)->u64 {
 fn timed_message(kind:u64,x:i32,y:i32,stamp:u32)->u64 {
     if stamp==0 {return message(kind,x,y)}
     (stamp.to_u64()<<32)|(kind<<14)|message(0,x,y)
+}
+// A menu or keyboard bearing carries a unit vector instead of a
+// pointer position. Bit 30 is above both 14-bit coordinate fields
+// and below the native time. A physical press can never set it.
+const CAMERA_BEARING:u64=1u64<<30
+fn bearing_press(dx:i32,dy:i32,stamp:u32)->u64 {
+    timed_message(1,dx,dy,stamp)|CAMERA_BEARING
 }
 fn gesture_kind(event:u64)->u64 {
     let kind=(event>>14)&3
@@ -211,10 +221,10 @@ fn nudge(current:i32,dir:i32)->i32 {
 }
 fn gesture_event(mut p:Pan,event:u64,now:i64) {
     let kind=gesture_kind(event)
-    let x=((event>>16)&65535).to_i32()-8192
+    let x=((event>>16)&16383).to_i32()-8192
     let y=(event&16383).to_i32()-8192
     if kind==1 {
-        let dir=direction(x,y)
+        let dir=if event&CAMERA_BEARING!=0 {(x,y)} else {direction(x,y)}
         let active=dir.0!=0 || dir.1!=0
         if !active && !p.held {return}
         if p.glide.total>0 {tick_glide(mut p,now)}
@@ -286,14 +296,14 @@ fn handle_border(mut p:Pan,q:u64,now:i64) needs {Edge,std.sys.Stdio} {
     tick_pan(mut p,now)
 }
 
-test "Eight directions cover exactly the 200 px border with click-through center" {
+test "Four diagonal targets cover exactly the 200 px border with click-through center" {
     if std.os.target() is .Linux {
         provide {Back,Edge} {
             let r=Back.empty()
             defer Back.clear(r)
             assert border(r)
-            for x in [-1i32,0,199,200,1280,2359,2360,2559,2560] {
-                for y in [-1i32,0,199,200,832,1463,1464,1663,1664] {
+            for x in [-1i32,0,199,200,1279,1280,2359,2360,2559,2560] {
+                for y in [-1i32,0,199,200,831,832,1463,1464,1663,1664] {
                     let d=direction(x,y)
                     assert (Edge.inside(r,x,y)!=0)==(d.0!=0 || d.1!=0)
                 }
@@ -306,8 +316,8 @@ test "Eight directions cover exactly the 200 px border with click-through center
             gesture_event(mut p,message(1,1280+dx*1200,832+dy*740),0)
             gesture_event(mut p,message(3,2,-2),0)
             tick_pan(mut p,750)
-            let step=if dx<0 {99i32} else {100}
-            assert p.x==dx*step*std.num.min(press+1,2)
+            let side=if dx==0 && dy==0 {0i32} else if dx<0 {-99} else {100}
+            assert p.x==side*std.num.min(press+1,2)
             assert p.y==0
         }
     }}
@@ -373,7 +383,7 @@ test "Nudging across a free drag reaches the precise original view" {
 
 test "The first drag after a missed final glide frame starts at the settled position" {
     for side in [-1i32,1] {
-        let p=valley_pan(320*side,0)
+        let p=valley_pan(320*side,224)
         gesture_event(mut p,message(1,1280-side*1240,800),100)
         gesture_event(mut p,message(3,0,0),100)
         let end=100i64+p.glide.total.to_i64()
@@ -385,11 +395,11 @@ test "The first drag after a missed final glide frame starts at the settled posi
     }
 }
 
-test "Holding a still pointer moves between events at either refresh rate and coasts on release" {
+test "Pointer and keyboard holds advance between events at either refresh rate and coast on release" {
     for dx in -1i32..2 {for dy in -1i32..2 {
         if dx==0 && dy==0 {continue}
         let p=valley_pan(2000,700)
-        gesture_event(mut p,message(1,1280+dx*1200,832+dy*740),1000)
+        gesture_event(mut p,check_camera_press(dx,dy,0),1000)
         let prev=0i32
         for frame in 1i64..49 {
             tick_pan(mut p,1000+frame*1000/60)
@@ -400,7 +410,7 @@ test "Holding a still pointer moves between events at either refresh rate and co
         let d=if dx!=0 && dy!=0 {551i32} else {779}
         assert p.x==2000+d*dx && p.y==700+d*dy && p.scrolling
         let q=valley_pan(2000,700)
-        gesture_event(mut q,message(1,1280+dx*1200,832+dy*740),1000)
+        gesture_event(mut q,check_camera_press(dx,dy,0),1000)
         for frame in 1i64..25 {tick_pan(mut q,1000+frame*1000/30)}
         assert p.x==q.x && p.y==q.y
         gesture_event(mut p,message(3,-4,3),1810)
@@ -437,15 +447,15 @@ test "A moving hold yields to a drag or focus loss at the current position" {
     gesture_event(mut p,message(1,2460,850),0)
     tick_pan(mut p,1500)
     let x=p.x
-    assert x==1675
+    assert x==1185 && p.y==x
     gesture_event(mut p,message(2,6,-2),1510)
     assert !p.moved
     gesture_event(mut p,message(2,11,-6),1511)
     tick_pan(mut p,2000)
-    assert p.x==x-11 && p.y==6 && p.moved
+    assert p.x==x-11 && p.y==x+6 && p.moved
     gesture_event(mut p,message(3,100,-80),2100)
     tick_pan(mut p,3000)
-    assert p.x==x-100 && p.y==80 && !p.held
+    assert p.x==x-100 && p.y==x+80 && !p.held
     gesture_event(mut p,message(1,5,600),4000)
     tick_pan(mut p,4460)
     let at=p.x
@@ -466,7 +476,7 @@ test "Short border taps still settle exactly after a few held frames" {
     gesture_event(mut p,message(3,0,0),1320)
     assert p.tx>p.x && p.scrolling
     tick_pan(mut p,1800)
-    assert p.x==459 && p.tx==p.x && !p.held
+    assert p.x==418 && p.y==126 && p.tx==p.x && p.ty==p.y && !p.held
 }
 
 test "Quick diagonal grabs reach the same drop across refresh phases" {

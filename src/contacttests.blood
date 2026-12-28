@@ -41,13 +41,20 @@ test "Pointer tap and drag on a late frame reach the same southeast camera stop"
     }
 }
 
+// Exercise the same motor for real diagonal contacts and cardinal key commands.
+fn check_camera_press(dx:i32,dy:i32,stamp:u32)->u64 {
+    if dx==0 {return mac_edge(if dy<0 {MAC_UP} else {MAC_DOWN},stamp)}
+    if dy==0 {return mac_edge(if dx<0 {MAC_LEFT} else {MAC_RIGHT},stamp)}
+    timed_message(1,1280+dx*1200,832+dy*740,stamp)
+}
+
 test "Pointer hold travel and tap threshold follow event time in every direction" {
     for dx in -1i32..2 {for dy in -1i32..2 {
         if dx==0 && dy==0 {continue}
         for age in 0u32..501 {
             for wait in [0i64,83,164,165,200,975] {
                 let p=south_pan(1400,700)
-                gesture_event(mut p,timed_message(1,1280+dx*1200,832+dy*740,50999),100)
+                gesture_event(mut p,check_camera_press(dx,dy,50999),100)
                 tick_pan(mut p,100+wait)
                 gesture_event(mut p,timed_message(3,1,-1,50999+age),100+wait)
                 tick_pan(mut p,1800+wait)
@@ -75,8 +82,8 @@ test "Pointer drag tolerance changes at the event threshold and a held drag star
             gesture_event(mut p,timed_message(2,-20,7,101+age),1100+wait)
             assert p.moved
             gesture_event(mut p,timed_message(3,-24,9,200+age),1200+wait)
-            let shift=if hold {border_distance(age.to_i64()+1,false)} else {0}
-            assert !p.held && p.x==1524+shift && p.y==691
+            let shift=if hold {border_distance(age.to_i64()+1,true)} else {0}
+            assert !p.held && p.x==1524+shift && p.y==691-shift
         }
     }
 }
@@ -130,9 +137,9 @@ test "Pointer timestamps on the Mac input queue separate a wrapped tap from a sa
     assert mac_mouse_at(mut input,1,2450.0,820.0,mac_pointer_time(4294968.5))
     assert mac_mouse_at(mut input,2,2450.0,820.0,mac_pointer_time(4294968.8))
     window_controls(mut city,1798401601300,1310,[],input.pointer.events[..input.pointer.count])
-    assert city.pan.scrolling && city.pan.x==320 && city.pan.tx==320+border_distance(300,false)+59
+    assert city.pan.scrolling && city.pan.x==320 && city.pan.tx==485 && city.pan.ty==60
     tick_pan(mut city.pan,2120)
-    assert city.pan.x==city.pan.tx && city.pan.y==224
+    assert city.pan.x==city.pan.tx && city.pan.y==city.pan.ty
 }
 
 test "Pointer motion history separates a quick drag from a hold batched with the same final point" {
@@ -173,4 +180,60 @@ test "Pointer history ignores missing axes, invalid times and motion inside each
     for last in [0u32,95,120] {assert drag_sample(s,last,0.0,0.0,5)==0}
     s.time=0
     assert drag_sample(s,125,0.0,0.0,5)==0
+}
+
+test "Every border half and its corner reach the identical diagonal destination" {
+    for dx in [-1i32,1] {for dy in [-1i32,1] {
+        let x=if dx<0 {199i32} else {2360}
+        let y=if dy<0 {199i32} else {1464}
+        let mid_x=if dx<0 {1279i32} else {1280}
+        let mid_y=if dy<0 {831i32} else {832}
+        for pair in [(x,y),(mid_x,y),(x,mid_y),(1280+dx*900,y),(x,832+dy*424)] {
+            for stamp in [0u32,401u32,0xfffffff0u32] {
+                let p=valley_pan(0,0)
+                let event=timed_message(1,pair.0,pair.1,stamp)
+                assert event&CAMERA_BEARING==0
+                gesture_event(mut p,event,200)
+                assert p.held && p.dx==dx && p.dy==dy
+                // Even a small movement over the halfway line stays locked.
+                let release=if stamp==0 {0u32} else {((stamp.to_u64()+80)%4294967296).to_u32()}
+                gesture_event(mut p,timed_message(3,-dx,-dy,release),280)
+                tick_pan(mut p,1500)
+                assert !p.held && !p.moved && p.x==dx*320 && p.y==dy*224
+                gesture_event(mut p,message(1,2559-pair.0,1663-pair.1),1700)
+                gesture_event(mut p,message(3,0,0),1750)
+                tick_pan(mut p,2800)
+                assert p.x==0 && p.y==0
+            }
+        }
+    }}
+}
+
+test "A pointer starting at the middle of an edge holds diagonally then drags freely" {
+    for pair in [(1279i32,128i32),(1280,1480),(30,832),(2410,831)] {
+        let p=valley_pan(0,0)
+        gesture_event(mut p,timed_message(1,pair.0,pair.1,2000),100)
+        tick_pan(mut p,900)
+        let x=if pair.0<1280 {-551i32} else {551}
+        let y=if pair.1<832 {-551i32} else {551}
+        assert p.x==x && p.y==y && p.scrolling
+        gesture_event(mut p,timed_message(2,70,0,2800),900)
+        gesture_event(mut p,timed_message(3,120,0,2960),1060)
+        tick_pan(mut p,2000)
+        assert p.x==x-120 && p.y==y && !p.held && p.moved
+    }
+}
+
+test "Keyboard bearings keep native time and never steal a physical edge" {
+    for stamp in [0u32,900u32,0x80000000u32,0xffffffffu32] {
+        let key=mac_edge(MAC_RIGHT,stamp)
+        assert gesture_kind(key)==1 && gesture_stamp(key)==stamp && key&CAMERA_BEARING!=0
+        let p=valley_pan(0,0)
+        gesture_event(mut p,key,0)
+        assert p.dx==1 && p.dy==0
+        gesture_event(mut p,timed_message(1,2460,832,stamp),80)
+        assert p.dx==1 && p.dy==1
+        gesture_event(mut p,message(1,1280,832),120)
+        assert !p.held && p.tx==p.x && p.ty==p.y
+    }
 }
