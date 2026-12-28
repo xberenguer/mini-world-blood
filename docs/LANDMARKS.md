@@ -15,9 +15,11 @@ Follow the Strip south to the glass pyramid, then look across I-15 for the stadi
 
 [Allegiant Stadium](STADIUM.md) has a 61 m crown, a roughly 171 × 214 m opening measured along its own axes and a dark curtain wall leaning out at the rim. The fine pass picks out the individual cushions, two transverse joints, silver ribbons and two arcs of [ordinary city lettering](../src/stadiumlettering.blood). The glass and roof respond to solar direction. The existing fixture drives the gate lights and a diffuse wash through the membrane. See the [exterior survey and checks](STADIUM.md) for the visible faces, dimensions, shading assumptions and matched renders.
 
+The [September entrance view](https://www.youtube.com/watch?v=TS9yd-SGJgY) shows a slender reflection on Luxor’s dark glass. The [ridge pass](../src/landmarkluxor.blood) follows the projected pyramid edges inside the existing silhouette. The daytime reflection and the color of the blue night trim are visual estimates. Compare pan (1540, 1120) and (1541, 1121) at noon, dusk and night.
+
 ## Stadium calendar
 
-[The schedule](../src/landmarkevents.blood) is a December 27, 2026 snapshot. Dates are specific and never repeat. All times below are Pacific. The [Raiders schedule](https://www.raiders.com/schedule/) identifies seven completed regular-season home games. Venue pages supply openings and starts. NFL game books supply elapsed durations and paid attendance.
+[The schedule](../src/landmarkevents.blood) is a December 27, 2026 snapshot. Dates are specific and never repeat. All times below are Pacific. The [Raiders schedule](https://www.raiders.com/schedule/) identifies eight completed regular-season home games. Venue pages supply openings and starts. NFL game books supply elapsed durations and paid attendance.
 
 | Date | Raiders opponent | Lots | Doors | Start | Duration and paid attendance |
 | --- | --- | --- | --- | --- | --- |
@@ -28,21 +30,21 @@ Follow the Strip south to the glass pyramid, then look across I-15 for the stadi
 | 2026-11-15 | [Seahawks](https://www.allegiantstadium.com/events/detail/raiders-vs-seahawks-week-10-2026) | 09:00 | 11:05 | 13:05 | [172 min, 62,624](https://static.www.nfl.com/image/upload/v1794829726/gamecenter/ab78a43c-4feb-11f1-abca-2c54536568a9.pdf#page=1) |
 | 2026-12-13 | [Chargers](https://www.allegiantstadium.com/events/detail/raiders-vs-chargers-week-14-2026) | 09:00 | 11:05 | 13:05 | [185 min, 62,411](https://static.www.nfl.com/image/upload/v1797207358/gamecenter/ac4128a9-4feb-11f1-abca-2c54536568a9.pdf#page=2) |
 | 2026-12-20 | [Broncos](https://www.allegiantstadium.com/events/detail/raiders-vs-broncos-week-15-2026) | 09:00 | 11:25 | 13:25 | [181 min, 62,553](https://static.www.nfl.com/image/upload/v1797813235/gamecenter/ac7f60fe-4feb-11f1-abca-2c54536568a9.pdf#page=2) |
+| 2026-12-27 | [Titans](https://www.allegiantstadium.com/events/detail/raiders-vs-titans-week-16-2026) | 09:00 | 11:05 | 13:05 | [175 min, 62,235](https://static.www.nfl.com/image/upload/v1798416435/gamecenter/ac9e442c-4feb-11f1-abca-2c54536568a9.pdf#page=1) |
 
 The following starts are published. Durations are **estimates**. A dash means the model opens lots three hours before the first start and doors 90 minutes before it.
 
 | Date | Venue listing | Lots | Doors | Start | Modeled duration |
 | --- | --- | --- | --- | --- | --- |
-| 2026-12-27 | [Raiders vs Titans](https://www.allegiantstadium.com/events/detail/raiders-vs-titans-week-16-2026) | 09:00 | 11:05 | 13:05 | 185 min, median of the seven games above |
 | 2026-12-31 | [Las Vegas Bowl](https://www.allegiantstadium.com/events/detail/las-vegas-bowl-2026) | 08:30 | 11:15 | 12:45 | 220 min |
 | 2027-01-25 | [College Football Playoff championship](https://www.allegiantstadium.com/events/detail/2027-college-football-playoff-national-championship) | 10:00 | 13:30 | 16:30 | 235 min |
 | 2027-02-27 | [Rugby League Las Vegas](https://www.allegiantstadium.com/events/detail/rugby-league-las-vegas-2027) | — | — | [16:00, 18:15, 20:30](https://www.nrl.com/news/2026/12/15/nrl-takes-centre-stage-as-vegas-kick-off-times-locked-in) | 375 min in total |
 | 2027-05-21 | [Noah Kahan](https://www.allegiantstadium.com/events/detail/noah-kahan-27) | — | — | 18:30 | 210 min |
 | 2027-10-09 | [U2](https://www.allegiantstadium.com/events/detail/u2-the-greatest-show-on-earth-world-tour-2027) | — | — | 19:30 | 210 min |
 
-`stadium_pressure(ms)` returns separate inbound and outbound intensities from 0 to 256. The seven replays scale peak demand by paid attendance relative to [65,000 capacity](https://www.allegiantstadium.com/stadium/about-allegiant-stadium). Future dates use a normalized peak of 256. These curves estimate relative activity, without asserting attendance, vehicle counts or live road conditions.
+`stadium_pressure(ms)` returns separate inbound and outbound intensities from 0 to 256. The eight replays scale peak demand by paid attendance relative to [65,000 capacity](https://www.allegiantstadium.com/stadium/about-allegiant-stadium). Future dates use a normalized peak of 256. These curves estimate relative activity, without asserting attendance, vehicle counts or live road conditions.
 
-Early arrivals crest 20 minutes after lots open. The main arrival peak is one hour before the start. Departures peak 22 minutes after the finish and taper to zero over the next 123 minutes. For December 27 this gives modeled peaks at 12:05 and 16:32. For the October 9 concert, departures run until 01:25 the following morning. Rugby has smaller changes of spectators around the second and third starts. Quiet dates have zero demand outside these tails.
+Early arrivals crest 20 minutes after lots open. The main arrival peak is one hour before the start. Departures peak 22 minutes after the finish and taper to zero over the next 123 minutes. For December 27 this gives modeled peaks at 12:05 and 16:22. For the October 9 concert, departures run until 01:25 the following morning. Rugby has smaller changes of spectators around the second and third starts. Quiet dates have zero demand outside these tails.
 
 Roads receive different arrival and departure bonuses. Russell has the strongest response. Sinatra, Tropicana and Las Vegas Boulevard receive smaller increases. Airport access and I-15 keep their own traffic. Each driver keeps the admission probability at the time of entry. The calendar retains the fixture for 35 minutes beyond the last pulse, covering the longest reconstructed trip. Crossing a half-hour anchor, midnight or the end of the pulse cannot evict a car that was already admitted.
 

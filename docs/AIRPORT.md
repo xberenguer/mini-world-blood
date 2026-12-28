@@ -159,6 +159,10 @@ Mapped parking positions are independent of radio coverage. Many stopped aircraf
 
 The builder pairs lead-ins with jet bridges, checks the swept area against adjacent stands, service roads, taxiways and structures, and leaves the four complete turns clear. The December 26 extract yielded 57 usable stands. They cover a subset of the airport.
 
+When a small or medium swept-wing jet on the ground has a known airframe, the [stand model](../src/gatescene.blood) uses the space occupied by both aircraft to decide which nearby parked jets remain visible. An estimate based on the length and span encloses each drawn silhouette during a turn. The two-metre buffer is a rendering allowance. Unknown, airborne and oversized reports keep the wider exclusion. Service carts keep their original clearance.
+
+A report that expires can leave a stand empty. After the observed segment has faded, the model restores the eligible simulated visit over 800 ms. Its position comes from the existing gate schedule. Expiry never creates a new observed track. A missing feed, a time jump or clearing the observation pool can end the handoff early.
+
 ### Aircraft at the surveyed stands
 
 The [parked fleet](../src/gatefleet.blood) adds a regional size to the [eight moving sizes](#aircraft-sizes-in-the-offline-fleet). BTS type 673 contributes 5,208 arrivals, bringing the nine groups to 173,495 of 184,706 scheduled passenger arrivals into LAS in the same sample. For this size the drawing uses the [Embraer 175 with extended tips, §2.2.2](https://data.ntsb.gov/Docket/Document/docBLOB?FileExtension=pdf&FileName=DCA20IA014+Attachment+2+-+Embraer+175+Airport+Planning+Manual-Rel.pdf&ID=13691419#page=31), 31.68 × 28.65 m. The records group different wingtip versions together.

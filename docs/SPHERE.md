@@ -4,6 +4,10 @@ The desktop plays reviewed motion from recordings of the real display. There is 
 
 The [renderer](../src/localled.blood) reads a registered 64 × 58 RGB frame. Its curved mask protects the skyline and foreground. The two pools below the screen reflect that frame's average color. Lettering can disappear in the final printable characters. This preview branch uses an original simulated light show when there is no valid pack. Public builds contain no recorded media. The simulation makes no claim about the actual show at that time.
 
+## January 6 arrivals
+
+The [CES visitor guide](https://www.ces.tech/lenovo) lists a 14:30 queue opening and 15:30 showcase on January 6, 2027. The [keynote schedule](https://www.ces.tech/keynotes/) gives 17:00–18:30 Pacific. The [parking model](../src/spherepark.blood) lets the earliest group reach the venue up to 150 minutes before the keynote. Vehicles keep their original bays and departure order. The share of early vehicles, arrival positions and walking times are estimates. This schedule has no effect on exterior video.
+
 ## Local motion pack
 
 Prepare silent recordings that you have permission to use, keeping every source exposure in order. Export headerless 64 × 58 RGB24 video with the center near (32,30) and the cap radius near 31. Check the crop throughout, especially at edits, then watch at actual display scale. Reject camera shake masquerading as animation, stills, slideshows and incomplete sequences.
