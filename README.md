@@ -107,7 +107,7 @@ Run `./projector --city` or just `./projector` for a resizable, offline window. 
 
 `./projector --desktop` opens a click-through window behind the desktop icons. With the extended map, `--desktop-tour` moves between districts offline. Use `--desktop-live` for the same tour with observations. The **LV** menu changes district, moves time by an hour, resets to now or switches the live feeds on and off. It shows feed status and source credits. Choose **LV → Quit Mini World** in the menu bar to remove it. The app never changes the wallpaper, installs a login item or saves settings. The window targets 60 updates per second and desktop mode targets 30. Both suspend drawing while hidden or fully covered.
 
-Use **LV → Move map** for left, right, up or down. A step stops the tour. **Hold this view** stops the camera mid-trip and lets the city keep moving. **LV → Central Strip** centers immediately without changing the clock. Finder keeps the desktop clicks. [Camera controls and map limits](docs/CAMERA.md) cover smaller maps and the focused window.
+Use **LV → Move map** for left, right, up or down. A step stops the tour. **Hold this view** stops the camera mid-trip and lets the city keep moving. **LV → Central Strip** returns smoothly in under a second without changing the clock. Finder keeps the desktop clicks. [Camera controls and map limits](docs/CAMERA.md) cover smaller maps and the focused window.
 
 On the south map choose [**Tropicana & Ballpark**](docs/BALLPARK.md), [**Allegiant Stadium**](docs/FIELD.md) or [**UNLV · Thomas & Mack**](docs/MACK.md) in the **LV** menu. The north and valley maps give the camera more room to center each building.
 
