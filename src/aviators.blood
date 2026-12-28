@@ -1,0 +1,133 @@
+namespace projector
+
+// Las Vegas Ballpark in Summerlin. Public home dates and event totals,
+// with no individual records. Sources and exceptions in docs/AVIATORS.md.
+// Minutes since local midnight. start is always the scheduled main game.
+// first and finish are estimates unless actual is true. A resumption
+// uses [resume, pause) with the same admission window as the main game.
+@derive(Copy,Eq)
+struct AviatorsDay {
+    date:i32=0,start:i32= -1,gates:i32= -1,first:i32= -1,finish:i32= -1
+    resume:i32= -1,pause:i32= -1,reported:i32=0,people:i32=0
+    actual:bool=false,suspended:bool=false,postseason:bool=false,neutral:bool=false,fireworks:bool=false
+}
+
+// Zero-based from March 1. All series, including those crossing a
+// month, lie between March and September. Reject invalid calendar days.
+priv fn aviators_ordinal(md:i32)->i32 {
+    let m=md/100
+    let d=md%100
+    if m<3 || m>9 || d<1 || d>31 || (d==31 && (m==4 || m==6 || m==9)) {return -1}
+    let base=[0i32,31,61,92,122,153,184]
+    base[(m-3).to_u64()]+d-1
+}
+
+// Thirteen scheduled home series in each season. Most last six days.
+// One three-game series falls on the opening or post-break weekend.
+priv fn aviators_index(y:i32,md:i32)->i32 {
+    let day=aviators_ordinal(md)
+    if day<0 || (y!=2026 && y!=2027) {return -1}
+    if y==2026 && md>=922 {
+        return match md {922=>75i32,923=>76,924=>77,926=>78,_=> -1}
+    }
+    let visits=if y==2026 {[327i32,331,421,505,519,602,616,707,721,804,811,825,908]}
+        else {[330i32,413,427,511,525,608,622,629,716,727,810,824,907]}
+    let index=0i32
+    for start in visits {
+        let n=if (y==2026 && start==327) || (y==2027 && start==716) {3i32} else {6}
+        let age=day-aviators_ordinal(start)
+        if age<0 {break}
+        if age<n {return index+age}
+        index+=n
+    }
+    -1
+}
+
+priv fn aviators_start(date:i32,weekday:i32)->i32 {
+    match date {
+        20260331=>1085i32,
+        20260401|20270413=>665i32,
+        20270704=>1055i32,
+        _=>if weekday!=0 {1145i32}
+            else if date%10000>=716 && date%10000<901 {1085i32} else {725i32}
+    }
+}
+
+// First pitch, elapsed minutes and announced attendance by 2026 home
+// date. Aug 14 counts only the portion before the weather stoppage.
+// The last four entries are the three playoff dates and neutral final.
+priv fn aviators_record(index:i32)->(i32,i32,i32) {
+    let values=[
+        1151i32,159,8350, 1146,176,7318, 727,160,5517,
+        1085,241,4496, 667,171,7750, 1146,148,7512, 1144,152,8061, 1146,169,6937, 726,171,5549,
+        1149,179,4554, 1147,167,5576, 1146,162,5483, 1147,194,9762, 1148,142,12390, 728,151,8731,
+        1147,182,5934, 1145,153,4357, 1148,161,7506, 1149,153,8015, 1149,195,6539, 727,157,5158,
+        1148,195,5599, 1148,152,5625, 1149,155,6794, 1147,170,6378, 1148,178,8258, 727,160,4412,
+        1148,182,4548, 1147,153,4644, 1148,164,5308, 1149,226,7659, 1148,205,6815, 727,132,7556,
+        1148,181,4239, 1146,163,4066, 1147,183,5026, 1147,171,5510, 1147,175,7100, 728,173,4709,
+        1147,156,4543, 1146,197,4458, 1146,200,4930, 1146,190,6932, 1147,187,6783, 727,154,4218,
+        1146,180,5097, 1145,160,4298, 1145,176,5070, 1145,184,6259, 1146,145,7877, 1087,169,4962,
+        1147,169,4373, 1147,196,4075, 1149,192,4586, 1150,156,5528, 1147,159,5387, 1087,167,4585,
+        1150,161,4039, 1148,151,4200, 1146,159,5041, 1146,47,6163, 1203,117,5888, 1087,210,5356,
+        1147,221,4546, 1146,176,4551, 1146,193,6151, 1146,164,6279, 1146,178,6369, 1087,176,10640,
+        1147,156,5676, 1147,137,5075, 1149,143,7074, 1150,173,9647, 1148,121,9026, 727,147,9642,
+        1148,201,5403, 1146,160,5307, 1148,194,3472, 1148,200,7210]
+    let i=3*index.to_u64()
+    (values[i],values[i+1],values[i+2])
+}
+
+fn aviators_day(t:VegasTime)->AviatorsDay {
+    if t.month<3 || t.month>9 || t.day<1 || t.day>31 {return AviatorsDay{}}
+    let md=t.month*100+t.day
+    let index=aviators_index(t.year,md)
+    if index<0 {return AviatorsDay{}}
+    let date=t.year*10000+md
+    // March 1 was Sunday in 2026 and Monday in 2027.
+    let weekday=(aviators_ordinal(md)+t.year-2026)%7
+    let start=aviators_start(date,weekday)
+    let game=AviatorsDay{date:date,start:start,gates:start-60,first:start}
+    // Only dated, advertised postgame promotions. This flag never
+    // asserts a display happened or specifies a launch time.
+    game.fireworks=match date {
+        20260327|20260508|20260605|20260710|20260911|20270402|20270514|20270611|20270703|20270813|20270910=>true,
+        _=>false
+    }
+    if t.year==2027 {
+        // Rounded 2026 weekday medians excluding the two storm dates.
+        let lengths=[160i32,0,181,162,163,171,176]
+        let crowd=[5356i32,0,4547,4505,5396,7296,7019]
+        game.finish=start+lengths[weekday.to_u64()]
+        game.people=crowd[weekday.to_u64()]
+        return game
+    }
+    let r=aviators_record(index)
+    game.actual=true
+    game.first=r.0
+    game.finish=r.0+r.1
+    game.reported=r.2
+    game.people=std.num.min(10000,r.2)
+    game.postseason=index>=75
+    game.neutral=index==78
+    game.suspended=md==814
+    if md==815 {
+        game.gates=960
+        game.resume=1025
+        game.pause=1163
+    }
+    game
+}
+
+// The approach and two-hour exit limits are illustrative. Keep a
+// preceding date alive when a late game's departures span midnight.
+@derive(Copy,Eq)
+struct AviatorsWindow {game:AviatorsDay=AviatorsDay{},second:i32=0,playing:bool=false}
+fn aviators_window(ms:i64,t:VegasTime)->AviatorsWindow {
+    let carry=t.hour<2
+    let game=aviators_day(if carry {vegas_date(ms-43200000)} else {t})
+    if game.start<0 {return AviatorsWindow{}}
+    let now=3600*t.hour+60*t.minute+t.second+if carry {86400i32} else {0}
+    if now<60*(game.gates-60) || now>=60*(game.finish+120) {return AviatorsWindow{}}
+    let action=(now>=60*game.first && now<60*game.finish) ||
+        (game.resume>=0 && now>=60*game.resume && now<60*game.pause)
+    AviatorsWindow{game:game,second:now,playing:action}
+}

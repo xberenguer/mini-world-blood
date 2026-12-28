@@ -1,0 +1,56 @@
+namespace projector
+
+// Continuing west needs both the old map and a complete summer survey.
+// Never widen travel on the strength of a file name or a failed read.
+const PAN_SUMMERLIN:i32=2*SUMMERLIN_LEFT
+const SUMMERLIN_ORIGIN:u64=WEST_ORIGIN+WEST_AREA
+
+fn summerlin_ready(map:South)->bool {
+    let .Some(data)=map.summerlin else {return false}
+    let .Some(tiles)=map.solar.summerlin else {return false}
+    data.len()==WEST_CAST+4 && tiles.len()==WEST_SUN_BYTES && west_ready(map)
+}
+
+fn summerlin_sources(map:South)->bool {
+    if !west_ready(map) || map.summerlin is .Some(_) || map.solar.summerlin is .Some(_) {return false}
+    let .Some(w)=map.west else {return false}
+    let .Some(shadow)=map.solar.west else {return false}
+    // Version 1 cropped long paths before the new shared edge.
+    shadow.len()==WEST_SUN_BYTES && west_header(w,map.survey_time) &&
+        std.bytes.load_u32_le(w,4)==2
+}
+
+fn summerlin_attach(mut map:South,move raw:Vec<u8>)->bool {
+    summerlin_receive(mut map,move raw,.None)
+}
+
+fn summerlin_receive(mut map:South,move raw:Vec<u8>,stream:Option<WestChecksum>)->bool {
+    if !summerlin_sources(map) || !west_verified_at(raw,map.survey_time,SUMMERLIN_LEFT,stream) {return false}
+    // The two high-resolution maps retain their own tile pitch. No
+    // reallocation of the older map is needed at a new boundary.
+    map.solar.summerlin=.Some(west_tiles(raw))
+    map.solar.shade=.None
+    map.solar.epoch= -1
+    map.aviators=aviators_site(raw)
+    raw.truncate(WEST_CAST+4)
+    map.summerlin=.Some(move raw)
+    map.level= -1
+    true
+}
+
+fn summerlin_load(mut map:South) needs {std.sys.Fs,std.sys.Stdio} {
+    if !summerlin_sources(map) {return}
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("summerlin.bin",WEST_FILE)?}
+        catch {std.sys.IoError {..}=>return}
+    if summerlin_attach(mut map,std.bytes.Bytes.into_vec(move bytes)) {
+        std.sys.Stdio.eprintln("Summerlin · © OpenStreetMap contributors · https://www.openstreetmap.org/copyright")
+    } else {
+        std.sys.Stdio.eprintln("Ignoring incompatible summerlin.bin · prepare west and Summerlin from the same extract")
+    }
+}
+
+fn summerlin_pan(x:i32,y:i32)->Pan {
+    let a=std.num.clamp(x,PAN_SUMMERLIN,PAN_FAR_EAST)
+    let b=std.num.clamp(y,PAN_NORTH,PAN_FAR_SOUTH)
+    Pan{x:a,y:b,sx:a,sy:b,tx:a,ty:b,extended:true,north:true,valley:true,west:true,summerlin:true}
+}

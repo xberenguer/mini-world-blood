@@ -8,6 +8,7 @@ struct SolarGrid {
     data:Option<Vec<u8>> = .None
     // Signed x remains relative to the SUN1 origin, including west of it.
     west:Option<Vec<u8>> = .None
+    summerlin:Option<Vec<u8>> = .None
     strength:i32=0,epoch:i64= -1,x:i32=0,y:i32=0
     shade:Option<Vec<u8>> = .None
     // A survey-only centre has no illustration to protect. A streaming
@@ -86,7 +87,13 @@ fn solar_sweep(mut shade:[u8],raw:[u8],ox:i32,oy:i32,sun:MapPin) {
 }
 
 fn solar_horizon(mut shade:[u8],raw:[u8],west:[u8],ox:i32,oy:i32,sun:MapPin) {
-    let left=if west.len()==WEST_SUN_BYTES { -WEST_SUN_W} else {0i32}
+    let empty=[0u8]
+    solar_horizon_at(mut shade,raw,west,empty[..0],ox,oy,sun)
+}
+
+fn solar_horizon_at(mut shade:[u8],raw:[u8],west:[u8],outer:[u8],ox:i32,oy:i32,sun:MapPin) {
+    let left=if west.len()!=WEST_SUN_BYTES {0i32} else if outer.len()==WEST_SUN_BYTES { -2*WEST_SUN_W}
+        else { -WEST_SUN_W}
     if ox<left || oy<0 || ox>SOLAR_W-SUN_W || oy>SOLAR_H-SUN_H ||
             raw.len()<SOLAR_BASE || shade.len()<(SUN_W*SUN_H).to_u64() {return}
     let across=std.f64.abs(sun.x)>std.f64.abs(sun.y)
@@ -109,15 +116,15 @@ fn solar_horizon(mut shade:[u8],raw:[u8],west:[u8],ox:i32,oy:i32,sun:MapPin) {
     let stride=if across {SOLAR_W} else {1i32}
     let added=if across {WEST_SUN_W} else {1i32}
     let width=if across {SUN_W} else {1i32}
-    // With |slope| <= 1, j - shear stays in [-3775,5310] on either
-    // axis. Offset only the ray index. Shifting line before rounding
+    // With |slope| <= 1, j - shear stays in [-5119,5310] on either
+    // axis, including the second western strip. Offset only the ray index. Shifting line before rounding
     // would move shadows on existing streets near diagonal boundaries.
-    let horizon=[0i32;9536]
+    let horizon=[0i32;11136]
     for step in -guard..size {
         let line=first+sign*step
         if line<start || line>=limit {continue}
         let shear=std.f64.round(slope*line.to_f64()).to_i32()
-        let offset=SOLAR_W+WEST_SUN_W-shear
+        let offset=SOLAR_W+2*WEST_SUN_W-shear
         let base=if across {line} else {line*SOLAR_W}
         let extra=if across {line+WEST_SUN_W} else {(line+1)*WEST_SUN_W}
         let distance=256*(step+guard+1)
@@ -128,10 +135,12 @@ fn solar_horizon(mut shade:[u8],raw:[u8],west:[u8],ox:i32,oy:i32,sun:MapPin) {
         // On a horizontal sweep a whole column comes from one file.
         // On a vertical sweep negative columns precede the old ones.
         let split=if across {if line<0 {hi} else {lo}} else {0i32}
+        let far=if across {if line< -WEST_SUN_W {hi} else {lo}} else { -WEST_SUN_W}
         let dest=if across {line-ox} else {(line-oy)*SUN_W}
         for j in lo..hi {
             let ray=(offset+j).to_u64()
-            let h=if j<split {west[2*(extra+j*added).to_u64()].to_i32()}
+            let h=if j<far {outer[2*(extra+WEST_SUN_W+j*added).to_u64()].to_i32()}
+                else if j<split {west[2*(extra+j*added).to_u64()].to_i32()}
                 else {raw[32+2*(base+j*stride).to_u64()].to_i32()}
             let last=horizon[ray]
             horizon[ray]=std.num.max(last,distance+h*reach)
@@ -152,9 +161,10 @@ fn solar_update(mut grid:SolarGrid,p:Pan,t:VegasTime,sky:Conditions,now:i64)->bo
     grid.strength=strength
     if strength==0 {return changed}
     let epoch=now/10000
-    let left=if grid.west is .Some(_) { -WEST_SUN_W} else {0i32}
+    let left=if grid.summerlin is .Some(_) { -2*WEST_SUN_W}
+        else if grid.west is .Some(_) { -WEST_SUN_W} else {0i32}
     // Divide from a nonnegative origin so odd western offsets floor.
-    let x=std.num.max(left,(p.x-2*WEST_LEFT)/4-WEST_SUN_W)
+    let x=std.num.max(left,(p.x-PAN_SUMMERLIN)/4-2*WEST_SUN_W)
     let y=(p.y-PAN_NORTH)/4
     if grid.epoch==epoch && x>=grid.x && y>=grid.y &&
             x+641<=grid.x+SUN_W && y+417<=grid.y+SUN_H {return changed}
@@ -162,8 +172,10 @@ fn solar_update(mut grid:SolarGrid,p:Pan,t:VegasTime,sky:Conditions,now:i64)->bo
     grid.y=std.num.clamp(y-64,0,SOLAR_H-SUN_H)
     let shade=Vec.filled((SUN_W*SUN_H).to_u64(),0u8)
     let sun=solar_shift(vegas_date(epoch*10000+5000),1.0)
-    if grid.west is .Some(west) {solar_horizon(mut shade,data,west,grid.x,grid.y,sun)}
-    else {solar_sweep(mut shade,data,grid.x,grid.y,sun)}
+    if grid.west is .Some(west) {
+        if grid.summerlin is .Some(outer) {solar_horizon_at(mut shade,data,west,outer,grid.x,grid.y,sun)}
+        else {solar_horizon(mut shade,data,west,grid.x,grid.y,sun)}
+    } else {solar_sweep(mut shade,data,grid.x,grid.y,sun)}
     grid.shade=.Some(shade)
     let fresh=grid.epoch!=epoch
     grid.epoch=epoch
@@ -185,7 +197,11 @@ fn solar_row(mut dst:[u32],x:i32,y:i32,grid:SolarGrid) {
     let row=(y-NORTH_TOP)/2
     let top=row-grid.y
     if top<0 || top>=SUN_H {return}
-    if x<NORTH_LEFT && grid.west is .Some(west) {
+    if x<WEST_LEFT && grid.summerlin is .Some(outer) {
+        let k=(row*WEST_SUN_W*2).to_u64()
+        solar_samples(mut dst,x,y,grid,shade,outer[k..k+2*WEST_SUN_W.to_u64()],SUMMERLIN_LEFT,grid.x+2*WEST_SUN_W)
+    }
+    if x<NORTH_LEFT && x+dst.len().to_i32()>WEST_LEFT && grid.west is .Some(west) {
         let k=(row*WEST_SUN_W*2).to_u64()
         solar_samples(mut dst,x,y,grid,shade,west[k..k+2*WEST_SUN_W.to_u64()],WEST_LEFT,grid.x+WEST_SUN_W)
     }

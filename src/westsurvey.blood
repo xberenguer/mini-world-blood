@@ -1,9 +1,17 @@
 namespace projector
 
-// Keep complete ways and multipolygon rings through the 128-sample
-// rendering halo. The reader keeps only the new strip and this margin.
-fn west_node(p:MapPin)->bool {
-    p.x>=WEST_LEFT.to_f64()-480.0 && p.x<NORTH_LEFT.to_f64()+480.0 &&
+fn west_origin(summerlin:bool)->i32 {if summerlin {SUMMERLIN_LEFT} else {WEST_LEFT}}
+
+// Cross-boundary trails and banks can be longer than a kilometre.
+// Keep whole ways across a wider shared edge. Only the inner 128
+// samples are rasterized as temporary padding on each side.
+const WEST_SHARED:i32=1280
+fn west_node(p:MapPin)->bool {west_node_at(p,WEST_LEFT)}
+
+fn west_node_at(p:MapPin,left:i32)->bool {
+    let before=if left==WEST_LEFT {WEST_SHARED} else {480i32}
+    let after=if left==SUMMERLIN_LEFT {WEST_SHARED} else {480i32}
+    p.x>=(left-before).to_f64() && p.x<(left+WEST_WIDTH+after).to_f64() &&
         p.y>=NORTH_TOP.to_f64()-480.0 && p.y<VALLEY_BASE.to_f64()+480.0
 }
 
@@ -16,20 +24,24 @@ struct WestCoverage {
 // Six by eight districts, 64 distinct 56 x 76 cells in each. A dense
 // subdivision or a repeated way cannot compensate for a missing edge.
 fn west_feature(mut c:WestCoverage,w:MapWay,pts:[MapPin]) {
+    west_feature_at(mut c,w,pts,WEST_LEFT)
+}
+
+fn west_feature_at(mut c:WestCoverage,w:MapWay,pts:[MapPin],left:i32) {
     if pts.len()<2 {return}
     let a=pts[0]
     if w.kind==.Runway {c.runways+=1}
     if w.kind==.Taxi {c.taxi+=1}
     if w.kind==.Pond && w.closed {c.water+=1}
     for p in pts {
-        if p.x>=WEST_LEFT.to_f64() && p.x<NORTH_LEFT.to_f64() &&
+        if p.x>=left.to_f64() && p.x<(left+WEST_WIDTH).to_f64() &&
                 p.y>=NORTH_TOP.to_f64() && p.y<VALLEY_BASE.to_f64() {
-            let x=(p.x-WEST_LEFT.to_f64()).to_u64()/56
+            let x=(p.x-left.to_f64()).to_u64()/56
             let y=(p.y-NORTH_TOP.to_f64()).to_u64()/76
             let k=x/8+6*(y/8)
             c.bins[k]|=1u64<<(x%8+8*(y%8))
         }
-        let edge=NORTH_LEFT.to_f64()
+        let edge=(left+WEST_WIDTH).to_f64()
         if (w.kind==.Road || w.kind==.Freeway) && (a.x<edge)!=(p.x<edge) {
             let y=a.y+(p.y-a.y)*(edge-a.x)/(p.x-a.x)
             if y>=NORTH_TOP.to_f64() && y<VALLEY_BASE.to_f64() {
@@ -42,8 +54,17 @@ fn west_feature(mut c:WestCoverage,w:MapWay,pts:[MapPin]) {
 }
 
 fn west_covered(c:WestCoverage)->bool {
-    if c.runways<3 || c.taxi<80 || c.water<4 {return false}
-    for n in c.joins {if n<3 {return false}}
+    c.runways>=3 && c.taxi>=80 && c.water>=4 && west_distribution(c,3)
+}
+
+// This sheet includes two reservoirs and the southern fringe of the
+// subdivisions. It has no public runway. Check all three joins directly.
+fn summerlin_covered(c:WestCoverage)->bool {
+    c.water>=12 && west_distribution(c,8)
+}
+
+fn west_distribution(c:WestCoverage,roads:i32)->bool {
+    for n in c.joins {if n<roads {return false}}
     for mask in c.bins {if std.u64.popcount(mask)<32 {return false}}
     true
 }
@@ -58,7 +79,8 @@ fn west_complete(out:Survey)->bool {
         if w.kind==.Ignore {continue}
         ways+=1
         points+=w.end-w.start
-        west_feature(mut coverage,w,out.points[w.start..w.end])
+        west_feature_at(mut coverage,w,out.points[w.start..w.end],west_origin(out.summerlin))
     }
-    ways>=50000 && points>=350000 && west_covered(coverage)
+    if ways<50000 || points<350000 {return false}
+    if out.summerlin {summerlin_covered(coverage)} else {west_covered(coverage)}
 }

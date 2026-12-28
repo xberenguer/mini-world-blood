@@ -74,7 +74,7 @@ test "Growing cover follows only complete surveyed materials and retains the Spa
 priv fn growing_fixture(y:i32,x:i32,kind:u32)->Vec<u32> {
     let rows=Vec.filled(GROW_ROWS,GROW_ROWS.to_u32())
     for i in (y-NORTH_TOP+1).to_u64()..GROW_ROWS {rows[i]+=1}
-    rows.push(((x-WEST_LEFT).to_u32()<<8)|kind)
+    rows.push(growing_column(x)|kind)
     rows
 }
 
@@ -122,4 +122,50 @@ test "Growing cover rejects a missing solar registration and stops at both sides
     for color in a {assert color==0x808080}
     growing_span(mut a,140,y,row,ink)
     assert a[5]==0x808080 && a[6]==0x847f83
+}
+
+test "Summerlin vegetation reads the local ground mask and keeps signed columns in world order" {
+    let packed=[0u8;45]
+    for i in 0u64..4 {
+        let c=if i==2 {0x408f98u32} else {0x799143u32}
+        std.bytes.store_u32_le_slice(mut packed,32+3*i,day_grade(c))
+    }
+    let rows=Vec.filled(0,0u32)
+    // A lawn, a covered sample of that same colour, water and a lawn.
+    growing_read(mut rows,plant_materials(),[],packed,[0u8,1,0,3],SUMMERLIN_LEFT,NORTH_TOP,0,4,true,0)
+    assert rows.len()==2 && rows[0]==GROW_LAWN && rows[1]==((3u32<<8)|GROW_LAWN)
+    assert growing_column(WEST_LEFT)-growing_column(WEST_LEFT-1)==256
+    assert growing_column(VALLEY_RIGHT-1)>growing_column(WEST_LEFT)
+}
+
+test "Summerlin plants and solar shade meet once across the western edge on rewind" {
+    let c=day_grade(0x799143)
+    let p=GrowingMap{south:.Some(Vec.filled(GROW_ROWS,GROW_ROWS.to_u32())),
+        summerlin:.Some(growing_fixture(NORTH_TOP,WEST_LEFT-1,GROW_LAWN)),
+        west:.Some(growing_fixture(NORTH_TOP,WEST_LEFT,GROW_LAWN))}
+    let a=Vec.filled(WEST_WIDTH.to_u64(),0u8)
+    let b=Vec.filled(WEST_WIDTH.to_u64(),0u8)
+    a[WEST_WIDTH.to_u64()-1]=2
+    b[1]=1
+    let grid=SolarGrid{data:.Some(Vec.filled(0,0u8)),summerlin:.Some(a),west:.Some(b),
+        plants:p,x: -WEST_SUN_W-1,shade:.Some(Vec.filled((SUN_W*SUN_H).to_u64(),255u8))}
+    let winter=0u32
+    for ms in [1768507200000i64,1784142000000,1709236800000,1798790400000,1768507200000] {
+        let t=vegas_date(ms)
+        let night=ms==1798790400000
+        let level=if night {0i32} else {65536}
+        grid.strength=if night {0} else {70}
+        assert growing_update(mut grid.plants,t,level)
+        let row=[c;4]
+        solar_row(mut row,WEST_LEFT-2,NORTH_TOP,grid)
+        assert row[0]==c && row[3]==c && row[1]==row[2]
+        let expected=if night {c} else {solar_tone(growing_lawn(c,t),70)}
+        assert row[1]==expected
+        let strip=[c;1]
+        solar_row(mut strip,WEST_LEFT,NORTH_TOP,grid)
+        assert strip[0]==expected
+        if winter==0 {winter=row[1]}
+        if ms==1768507200000 {assert row[1]==winter}
+        if ms==1784142000000 {assert row[1]!=winter}
+    }
 }
