@@ -23,30 +23,75 @@ fn open_report(mut req:Fetch,mut bytes:[u8],air:bool)->bool needs {Weather} {
     if Weather.option(h,155,8500)!=0 || Weather.option(h,156,4300)!=0 {return false}
     Weather.add(req.group,h)==0
 }
-fn fetch_report(mut req:Fetch,mut bytes:[u8],now:i64,air:bool)->u64 needs {Weather,Routes} {
+// None means waiting. Only a finished attempt can change feed health.
+fn fetch_report(mut req:Fetch,mut bytes:[u8],now:i64,air:bool)->Option<ReportRead> needs {Weather,Routes} {
     if req.group==0 {
-        if now<req.due && req.due-now<3600000 {return 0}
-        req.due=now+120000
-        req.end=now+10000
-        if !open_report(mut req,mut bytes,air) {stop_weather(mut req);return 0}
+        if !report_start(mut req,now) {return .None}
+        if !open_report(mut req,mut bytes,air) {stop_weather(mut req);return .Some(ReportRead{})}
     }
     let active=[1i32;1]
-    if now>req.end || now<req.end-11000 || Weather.poll(req.group,mut active)!=0 {stop_weather(mut req);return 0}
-    if active[0]!=0 {return 0}
+    if now>req.end || now<req.end-11000 || Weather.poll(req.group,mut active)!=0 {
+        stop_weather(mut req)
+        return .Some(ReportRead{})
+    }
+    if active[0]!=0 {return .None}
     let code=[0i64;1]
     let ok=Routes.status(req.easy,0x200002,mut code)==0 && code[0]==200 && Weather.flush(req.file)==0
     let n=Weather.size(req.file)
     stop_weather(mut req)
-    if code[0]==429 || code[0]==403 || code[0]==401 {req.due=now+1800000}
-    if !ok || n<=0 || n.to_u64()+1>=bytes.len() {return 0}
-    n.to_u64()
+    .Some(report_finish(mut req,now,code[0],ok,n,bytes.len()))
 }
 struct Observations {
     flights:FlightPool=FlightPool{},feed:DeuceFeed=DeuceFeed{}
     updates:[DeuceTrip;64]=[DeuceTrip{};64]
     terminal:TerminalFeed=TerminalFeed{}
-    air:Fetch=Fetch{},rtc:Fetch=Fetch{},reports:i32=0
+    air:Fetch=Fetch{},rtc:Fetch=Fetch{},reports:i32=0,air_outage:bool=false
 }
+
+@derive(Copy)
+struct ReportRead {code:i64=0,size:u64=0}
+
+// The default cooldown starts when the request opens. A throttle
+// overrides it from completion. Leave both sources on their own clocks.
+fn report_start(mut req:Fetch,now:i64)->bool {
+    if now<req.due && req.due-now<3600000 {return false}
+    req.due=now+120000
+    req.end=now+10000
+    true
+}
+fn report_finish(mut req:Fetch,now:i64,code:i64,ok:bool,n:i64,capacity:u64)->ReportRead {
+    if code==429 || code==403 || code==401 {req.due=now+1800000}
+    if !ok || n<=0 || n.to_u64()+1>=capacity {return ReportRead{code:code}}
+    ReportRead{code:code,size:n.to_u64()}
+}
+
+// One notice per transition. Recovery requires an advancing packet,
+// even when it has no aircraft in the active camera.
+fn finish_air_report(mut live:Observations,reply:ReportRead,accepted:bool,now:i64)->str {
+    if reply.size>0 && accepted {
+        live.air.due=now+5000
+        let first=live.reports==0
+        let recovered=live.air_outage
+        live.air_outage=false
+        live.reports=std.num.min(999,live.reports+1)
+        if first {
+            let credit="adsb.fi · fresh Las Vegas aircraft data · https://adsb.fi/"
+            if recovered {return "${credit} · aircraft feed recovered"}
+            return credit
+        }
+        if recovered {return "adsb.fi · aircraft feed recovered"}
+        return ""
+    }
+    // Schedule every rejection, including repeats that produce no log.
+    if reply.size>0 {live.air.due=now+20000}
+    if live.air_outage {return ""}
+    live.air_outage=true
+    let why=if reply.size>0 {"packet rejected"} else if reply.code==200 {"unusable body"}
+        else if reply.code>0 {"HTTP ${reply.code}"} else {"no HTTP status"}
+    let seconds=(std.num.max(0i64,live.air.due-now)+999)/1000
+    "adsb.fi · aircraft update failed (${why}) · next retry in ${seconds} s"
+}
+
 fn rtc_counts(live:Observations,now:i64)->str {
     let count=terminal_forecasts(live.terminal,now)
     "RTC · ${live.feed.count} Deuce updates · ${count} T1 forecasts (±20 min)"
@@ -76,16 +121,13 @@ fn close_observations(mut live:Observations) needs {Weather} {
 }
 fn live_tick(mut live:Observations,mut air:[u8],mut bus:[u8],now:i64,rtc:Timetable) needs {Weather,Routes,std.sys.Stdio} {
     terminal_expire(mut live.terminal,now)
-    let size=fetch_report(mut live.air,mut air,now,true)
-    if size>0 {
-        if update_flights(mut live.flights,std.text.from_utf8_slice(air[..size]) ?? "",now) {
-            live.air.due=now+5000
-            if live.reports==0 {std.sys.Stdio.eprintln("adsb.fi · fresh Las Vegas aircraft data · https://adsb.fi/")}
-            live.reports=std.num.min(999,live.reports+1)
-        } else {live.air.due=now+20000}
+    if fetch_report(mut live.air,mut air,now,true) is .Some(reply) {
+        let accepted=reply.size>0 && update_flights(mut live.flights,std.text.from_utf8_slice(air[..reply.size]) ?? "",now)
+        let notice=finish_air_report(mut live,reply,accepted,now)
+        if notice!="" {std.sys.Stdio.eprintln(notice)}
     }
-    let len=fetch_report(mut live.rtc,mut bus,now,false)
-    if len>0 {
+    if fetch_report(mut live.rtc,mut bus,now,false) is .Some(bus_reply) && bus_reply.size>0 {
+        let len=bus_reply.size
         let initial=live.feed.stamp==0
         let feed=rtc_publish(mut live,bus[..len],now,rtc)
         if feed.stamp>0 {

@@ -1,0 +1,73 @@
+namespace projector
+
+test "Wynn indicator warns before a booked yield in cold, warm and rewound frames" {
+    // Same dated northbound return as the driveway test. Sample the
+    // blink before the last 5.6 seconds of the reservation.
+    let path=strip_path()
+    let rows=Vec.filled(14*192,Reservation{})
+    let lane=Vec.filled(1280*832,0x302220u32)
+    let expected=Vec.filled(1280*832,0x302220u32)
+    let ticket=191842596i64
+    let bright=1798438238236i64
+    for now in [bright,bright-408,bright] {
+        for y in 158u64..172 {
+            for x in 560u64..575 {
+                lane[1280*y+x]=0x302220
+                expected[1280*y+x]=0x302220
+            }
+        }
+        let log=TrafficHistory{}
+        booked_lane(mut lane,now,0,-1,path,1,strip_car_offset(),mut log,mut rows)
+        let row=rows[192+(ticket%192).to_u64()]
+        let trip=row.trip
+        let plan=row.plan
+        assert row.ticket==ticket && trip.id==101572 && plan.turn==11
+        let age=(now-trip.start).to_i32()
+        let motion=replay_queue(plan,age)
+        let step=motion.0-plan.branch
+        assert motion.1==0 && step>= -5320 && step<0
+        assert age-plan.delay-plan.branch<= -5600
+        assert indicator_level(age.to_i64(),trip.id,step)==if now==bright {256} else {0}
+        // Reconstruct just this car on the final open span. Compare
+        // the actual lane against its body plus the distance-gated lens.
+        let f=(2687-step).to_f64()/9392.0
+        let pos=lane_point(path,15,f,-1.0,strip_car_offset(),0.0)
+        street_car(mut expected,now,0,trip,pos,0,256)
+        let x=(pos.x-1.35*pos.dx-0.90*pos.dy).to_u64()
+        let y=(pos.y-1.35*pos.dy+0.90*pos.dx).to_u64()
+        assert x>=560 && x<574 && y>=158 && y<171
+        let k=1280*y+x
+        let before=[expected[k],expected[k+1],expected[k+1280],expected[k+1281]]
+        turn_lamp(mut expected,now,0,trip,pos,step,256)
+        let changed=false
+        for j in y..=y+1 {
+            for i in x..=x+1 {
+                let c=expected[1280*j+i]
+                if c!=before[2*(j-y)+(i-x)] {changed=true}
+                assert lane[1280*j+i]==c
+            }
+        }
+        assert changed==(now==bright)
+    }
+}
+
+test "Wynn indicator keeps blinking through a green yield with a steady brake" {
+    // Isolate an eligible free arrival at gate 11 without a predecessor.
+    let at=1798438245412i64
+    let path=strip_path()
+    let hours=[DispatchHour{};41]
+    let trip=driver_trip(191842596,1,first_light(path,1),first_light(path,0),-1,mut hours)
+    let hold=drive_delay(trip,1,11,at)
+    assert trip.id==101572 && hold==2088
+    for dt in [1301i32,1709,2088,2148,2208,1709,1301] {
+        let now=at+dt.to_i64()
+        let stop=approach_stop(now,11,-dt,-2000000,0,lane_pace(1),hold-dt,9)
+        assert junction_lamp(now,11)==0x1fff98 && stop.crossing+dt==2688
+        if dt<=hold {assert stop.lost==dt && stop.brake==256}
+        if dt==2148 {assert stop.brake==128}
+        if dt==2208 {assert stop.brake==0}
+        let pulse=indicator_level(now-trip.start,trip.id,dt-stop.lost)
+        if dt==1301 {assert pulse==0}
+        if dt==1709 {assert pulse==256}
+    }
+}
