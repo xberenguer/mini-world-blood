@@ -20,7 +20,7 @@ A designator can encompass several lengths or tip configurations. The table uses
 | B14A | [Bellanca 14-13 Cruisair Senior](https://www.tillamookair.com/collection/bellanca-14-13-cruisair-senior/) | 6.50 | 10.41 | Centreline |
 | B58T | [Beech Baron 58P](https://www.bonanza.org/aircraft-index/browse-specific-models/baron/baron-58p/) | 9.12 | 11.53 | Twin prop |
 | BKUT | [Berkut 360](https://pilotfriend.com/experimental/acft/43.htm) | 5.64 | 8.13 | Canard |
-| C337 | [Cessna 337 Skymaster](https://aeroresourcesinc.com/uploads/198211-1964-73%20Cessna%20337%20Skymasters.pdf#page=7) | 9.07 | 11.63 | Centreline |
+| C337 | [Cessna 337 Skymaster](https://aeroresourcesinc.com/uploads/198211-1964-73%20Cessna%20337%20Skymasters.pdf#page=7) | 9.07 | 11.63 | Push-pull, twin boom |
 | C82S | [Cessna T182 Turbo Skylane](https://cessna.txtav.com/en/piston/cessna-turbo-skylane) | 8.84 | 10.97 | Centreline |
 | C82T | [Cessna TR182 Turbo Skylane RG](https://cessna.org/wp-content/uploads/2021/07/1980-TR182-POH.pdf#page=12) | 8.72 | 10.97 | Centreline |
 | CC19 | [CubCrafters XCub](https://cubcrafters.com/xcub) | 7.26 | 10.46 | Centreline |
@@ -86,7 +86,7 @@ A designator can encompass several lengths or tip configurations. The table uses
 | TL30 | [TL-3000 Sirius](https://www.tl-ultralight.cz/en/ultralight-aircraft/tl-3000-sirius) | 6.97 | 9.40 | Centreline |
 | TUCR | [Flying Legend Tucano Replica](https://www.flyinglegend.it/wp-content/uploads/2017/04/content-FAA-Manual.pdf#page=1) | 7.10 | 8.41 | Centreline |
 | TWEN | [Tecnam P2010 180 hp](https://tecnam.com/aircraft/p2010-180hp/) | 7.92 | 10.30 | Centreline |
-| V10 | [North American Rockwell OV-10A](https://www.nationalmuseum.af.mil/Visit/Museum-Exhibits/Fact-Sheets/Display/Article/196062/AFmuseum/north-american-rockwell-ov-10a-bronco/) | 12.67 | 12.19 | Twin prop |
+| V10 | [North American Rockwell OV-10A](https://www.nationalmuseum.af.mil/Visit/Museum-Exhibits/Fact-Sheets/Display/Article/196062/AFmuseum/north-american-rockwell-ov-10a-bronco/) | 12.67 | 12.19 | Wing engines, twin boom |
 | VELO | [Velocity SE](https://ukayaerodynamics.com/products/velocity-se) | 5.79 | 8.94 | Canard |
 | VL3 | [JMB VL3](https://www.aero-expo.com/trade-show-branches/exhibitor-directory/exhibitor?id=87346450) | 6.24 | 8.44 | Centreline |
 | WAIX | [Sonex Waiex-B](https://www.eaa.org/airventure/eaa-airventure-news-and-multimedia/eaa-airventure-news/eaa-airventure-oshkosh/2022-07-22-one-week-wonder-returns) | 5.51 | 6.71 | Centreline |
@@ -94,7 +94,9 @@ A designator can encompass several lengths or tip configurations. The table uses
 
 ## What appears on the map
 
-The centreline outline places no engines on the wing. It covers light nose-driven aircraft, single turboprops and some unusual layouts. Both engines on a C337 sit along the centreline. The RC3 and SEAW references have a single engine above the hull. This outline cannot resolve its height or propeller position. The twin-propeller outline puts both nacelles on the wing, as on the DA62. Long jets use paired aft engines. Shadows and navigation lights follow the same projection as the body.
+The centreline outline places no engines on the wing. It covers light nose-driven aircraft, single turboprops and some unusual layouts. The RC3 and SEAW references have a single engine above the hull. This outline cannot resolve its height or propeller position. The twin-propeller outline puts both nacelles on the wing, as on the DA62. Long jets use paired aft engines. Shadows and navigation lights follow the same projection as the body.
+
+Both [twin-boom outlines](../src/twinbooms.blood) leave space behind the cabin and connect the booms with a stabilizer. The [Cessna 337 drawing](https://aviationconsumer.com/wp-content/uploads/pdfs/cessnaskymaster.pdf#page=1) puts a tractor propeller at the nose and a pusher immediately behind the cabin. The OV-10A has two wing-mounted engines instead, as shown in the [NASA front and side views](https://ntrs.nasa.gov/api/citations/19890016304/downloads/19890016304.pdf#page=35) and the [recognition drawing](https://wiki.w9cr.net/images/b/b2/FM_44-80_Visual_Aircraft_Recognition.pdf#page=194). The boom spacing and propeller discs are approximate.
 
 BKUT, COZY, LGEZ and VELO put the small lifting surface ahead of the cabin. Their projected [outline](../src/canard.blood) uses the [Cozy Mark IV](https://www.cozyaircraft.com/specs.html) foreplane-to-wing span ratio of 12.6 to 28.1 feet. The main wing sweeps aft to the position lights, and the propeller sits behind the cabin. The shadow uses the same outline with an estimated 1.05 m centre height.
 
@@ -108,7 +110,7 @@ The [larger outlines](../src/largeaircraft.blood) use published reference config
 
 Nacelle placement, dome centres and fin shapes are approximate. Shadow centre heights are estimated at 2.15 m for E2, 2.70 m for B1 and 3.55 m for E3TF and R135.
 
-The 5 × 7 character grid often compresses a small aircraft into a few cells. Vertical separation between biplane wings, pusher propellers, amphibious hulls, twin booms and individual tail shapes remain simplified. ULAC and ZZZZ provide insufficient detail for one particular shape and retain category fallback. Missing codes still use the existing short-lived size memory only for eligible reports. No new callsigns, paint assignments or offline flights are involved.
+The 5 × 7 character grid often compresses a small aircraft into a few cells. Vertical separation between biplane wings, pusher propellers, amphibious hulls and individual tail shapes remain simplified. ULAC and ZZZZ provide insufficient detail for one particular shape and retain category fallback. Missing codes still use the existing short-lived size memory only for eligible reports. No new callsigns, paint assignments or offline flights are involved.
 
 ## Coverage check
 
@@ -119,5 +121,7 @@ The 76 additional designators matched 45,940 of 1,051,796 observations within 25
 Run `blood test --release --guard -k 'Additional aircraft' -k 'KLAS types' -k 'Reported airframes'`. The [checks](../src/lighttypetests.blood) cover projection in metres, exact types, category conflicts, interpolation and expiry. Each profile appears with its shadow at eight headings over a half-sample offset. The checks require printable output and matching damage masks.
 
 On Apple silicon the 76 profiles passed 26 focused checks and the 906-test native release suite. Two Linux-only checks were skipped. A private comparison over the prepared valley map matched 3,040 cached ASCII views against full redraws, including 760 motion blends and 178 cases with the aircraft centre outside the viewport and the shadow centre inside it. Only synthetic reports were used for rendering.
+
+The C337 and V10 updates cover 528 observations in the same sample. All 384 old and new pairs yielded different printable aircraft at 16 headings, four fractional offsets and three backgrounds. The two shapes matched all 240 additional full redraws, including 60 blends and 14 visible shadows from aircraft with clipped centres. The branch passed 39 focused checks and 909 native checks. Two Linux-only tests were skipped.
 
 A useful next check is a wider seasonal sample. Keep generic ultralight and unknown entries on category fallback, even where one design appears more frequently in the area.
