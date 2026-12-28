@@ -1,0 +1,235 @@
+namespace projector
+
+// Independent treatments of subjects listed in the venue gallery and
+// XO/Art index. See docs/SPHERE.md for the references behind the cues.
+fn exhibit_pose(k:i32,s:f64)->DomePose {
+    let rate=[-0.35f64,0.52,0.18,0.22,0.38,0.19,0.26,0.40,-0.20,0.28,-0.23,-0.30]
+    let a=rate[(k-44).to_u64()]*s
+    let p=DomePose{kind:k,s:s}
+    p.sine=std.f64.sin(a)
+    p.cosine=std.f64.cos(a)
+    p.light=std.f64.sin(0.63*s)
+    p.tilt=std.f64.sin(0.323*s+0.7)
+    p.drift=std.f64.cos(0.93*s+1.6)
+    p.beat=std.f64.cos(2.37*s)
+    p.accent=std.f64.sin(1.28*s)
+    p
+}
+
+fn exhibit_glow(k:i32,s:f64)->u32 {
+    let hot=[0xfffee8u32,0xffefd8,0xffdf8d,0xfe8b31,0xc2f2ff,0x71d9ef,0xff85c8,0xff6a27,0x9bf2ef,0xcadceb,0xff8b7e,0x36faff]
+    let dim=[0x5284a4u32,0xb75e68,0xb45139,0x9c2b21,0x355495,0x233f86,0x476df8,0xb72151,0x4875bf,0x7043af,0x2c4daa,0xc034b9]
+    let i=(k-44).to_u64()
+    twilight(hot[i],dim[i],wave(0.41*s+0.33*k.to_f64()).to_u32())
+}
+
+priv fn exhibit_oval(c:u32,ink:u32,x:f64,y:f64,w:f64,h:f64)->u32 {
+    twilight(ink,c,dome_mix(0.5+1.76*dome_oval(x,y,0.0,0.0,w,h)))
+}
+
+// A rolling bed of kernels with offset rows. Each kernel expands
+// and rises once in a cycle. Fade the prior one before it resets.
+priv fn popcorn_surface(p:DomePose,u:f64,v:f64,z:f64)->u32 {
+    let h=std.f64.atan2(u,z)*2.8
+    let row=std.f64.round(3.18*v)
+    let col=h+0.32*xo_wave(0.5*row)
+    let id=std.f64.round(col)
+    let turn=0.303*p.s+0.41*row+0.79*id+0.707*xo_wave(id*0.241+0.32*row)
+    let q=turn-std.f64.floor(turn)
+    let pop=std.f64.min(1.0,5.1*q)
+    let a=col-id
+    let b=v*3.18-row+0.161*xo_wave(q+0.31)
+    let lobe=std.f64.max(dome_oval(a,b,-0.155,-0.096,0.323,0.321),
+        std.f64.max(dome_oval(a,b,0.176,-0.081,0.293,0.32),dome_oval(a,b,0.0,0.129,0.345,0.258)))
+    let grain=dome_mix((lobe+pop-0.71)*2.33)*dome_mix(6.21*(1.0-q))/256
+    let bed=twilight(0xf59e33,0x872820,dome_mix(0.79-1.48*std.f64.abs(b)))
+    let corn=twilight(0xfff7da,0xffbd4b,dome_mix(0.469-1.247*b+0.17*pop))
+    twilight(corn,bed,grain)
+}
+priv fn lantern_surface(p:DomePose,u:f64,v:f64,z:f64)->u32 {
+    let x=u-0.118*z*p.light
+    let y=v-0.059*p.tilt
+    let a=std.f64.abs(x)
+    let flame=dome_mix(0.42+0.36*p.beat+0.151*p.light-0.181*y)
+    let heat=twilight(0xfff297,0xffcb46,flame)
+    let rib=xo_wave(2.718*std.f64.atan2(x,z)+0.241*y)
+    let shell=twilight(0xe55c0b,0x77201a,dome_mix(0.38+0.34*rib+0.22*z))
+    let eye=std.f64.min(y+0.528-1.14*std.f64.abs(a-0.388),-0.094-y+0.18*(a-0.36))
+    let nose=std.f64.min(y-1.68*a+0.143,0.073-y)
+    let tooth=0.063*xo_wave(3.115*x)
+    let grin=std.f64.min(0.662-a,0.143+tooth-std.f64.abs(y-0.411+0.62*a*a))
+    let d=std.f64.max(eye,std.f64.max(nose,grin))
+    let rim=twilight(0x351728,shell,dome_mix(1.46+17.0*d))
+    twilight(heat,rim,dome_mix(0.32+21.0*d))
+}
+
+priv fn globe_night(p:DomePose,u:f64,v:f64,z:f64)->u32 {
+    let a=0.98480775*v-0.17364818*z
+    let b=0.17364818*v+0.98480775*z
+    let day=sphere_globe(u,a,b,p.s)
+    let k=dome_mix(0.58+2.36*(0.53*z-0.31*u-0.29*v+0.863*p.sine))
+    let theta=std.f64.atan2(u,b)+0.172*p.s
+    let terrain=((day>>16)&255).to_i32()-((day>>8)&255).to_i32()
+    let speck=xo_wave(9.0*theta+15.21*a+0.078*xo_wave(2.0*theta))
+    let land=dome_mix(0.741+terrain.to_f64()/96.0)
+    let light=dome_mix(3.19*(speck-0.71))*land/256
+    let night=twilight(0xffc865,0x071841,light)
+    let coat=twilight(day,night,k)
+    twilight(0x83ceff,coat,dome_mix(0.59-1.76*z))
+}
+// Stitches along twin seams. Normal coordinates turn with the leather.
+priv fn exhibit_leather(p:DomePose,x:f64,y:f64,w:f64,u:f64,v:f64)->u32 {
+    let d=y-0.52*(x*x-w*w)
+    let off=std.f64.abs(d)
+    let top=twilight(0xfff6df,0xb1a6ac,dome_mix(0.65-0.41*v-0.21*u))
+    let ink=twilight(0x7e3537,top,dome_mix((0.069-off)*17.0))
+    let phase=std.f64.atan2(x,w)/std.f64.TAU
+    let thread=xo_wave(23.0*phase+3.2*off)
+    twilight(0xc4173c,ink,dome_mix(0.6+0.78*thread)*dome_mix((0.155-off)*19.0)/256)
+}
+
+// Normals of an icosahedron and its dual locate the nearest pentagon
+// and hexagon. Soft distance to their boundaries gives the seams.
+priv fn exhibit_pitch(x:f64,y:f64,z:f64,u:f64,v:f64)->u32 {
+    let a=std.f64.abs(x)
+    let b=std.f64.abs(y)
+    let c=std.f64.abs(z)
+    let pent=std.f64.max(b+1.618034*c,std.f64.max(c+1.618034*a,a+1.618034*b))*0.525731
+    let v1=a+b+c
+    let v2=1.618034*b+0.618034*c
+    let v3=1.618034*c+0.618034*a
+    let v4=1.618034*a+0.618034*b
+    let hex=std.f64.max(std.f64.max(v1,v2),std.f64.max(v3,v4))*0.57735
+    let panel=twilight(0xfff8dc,0x93b1c3,dome_mix(0.68-0.51*v-0.22*u))
+    panel=twilight(0x4c566f,panel,dome_mix((0.941-hex)*32.0)*2/3)
+    twilight(0x161633,panel,dome_mix(0.49+(pent-hex-0.022)*22.0))
+}
+
+priv fn tiles_surface(p:DomePose,x:f64,y:f64,r:f64,z:f64)->u32 {
+    let a=std.f64.atan2(y,x)/std.f64.TAU
+    let rings=xo_wave(r*2.86+0.15*p.s)
+    let twist=xo_wave(6.0*a+0.45*z+0.165*p.light)
+    let body=twilight(0xffefd4,0x1a1731,dome_mix(0.5+2.2*rings*twist))
+    let edge=dome_mix(1.0-2.3*std.f64.abs(twist))
+    body=twilight(0x8954fe,body,edge)
+    twilight(0x54d5ff,body,dome_mix((0.16-r)*18.0))
+}
+
+priv fn winter_surface(p:DomePose,u:f64,v:f64,z:f64)->u32 {
+    let sky=twilight(0x4c82dc,0x150f52,dome_mix(0.94+v))
+    sky=exhibit_oval(sky,0xfffddd,u+0.293+p.light*0.077,v+0.351,0.25,0.25)
+    sky=exhibit_oval(sky,0x343777,u+0.184+p.light*0.077,v+0.417,0.204,0.204)
+    let x=u+0.095*p.tilt
+    let hill=0.233+0.072*xo_wave(0.98*x)-0.24*std.f64.abs(x)-0.07*z
+    let ground=twilight(0xfdffff,0x609deb,dome_mix(0.91+0.74*hill-0.74*v))
+    let col=twilight(ground,sky,dome_mix(0.5+19.0*(v-hill)))
+    let dx=std.f64.abs(x-0.291)
+    let fir=std.f64.max(0.28-std.f64.abs(v-0.023)-1.23*dx,0.31-std.f64.abs(v-0.22)-1.21*dx)
+    col=twilight(0x143763,col,dome_mix(0.5+17.0*fir))
+    let a=2.51*u+0.195*xo_wave(0.17*p.s-v*1.35)
+    let b=2.14*v-0.404*p.s+0.39*xo_wave(1.4*u)
+    let d=std.f64.abs(a-std.f64.round(a))+std.f64.abs(b-std.f64.round(b))
+    twilight(0xffffff,col,dome_mix((0.204-d)*6.1))
+}
+
+priv fn lava_surface(p:DomePose,u:f64,v:f64)->u32 {
+    let a=dome_oval(u,v,-0.42+0.131*p.drift,0.55*p.light,0.36,0.404)
+    let b=dome_oval(u,v,0.432*p.light,-0.56*p.drift,0.352,0.336)
+    let c=dome_oval(u,v,0.459+0.125*p.tilt,0.53*p.accent,0.34,0.438)
+    let t=0.9/(1.91-a)+0.93/(1.96-b)+0.95/(1.89-c)
+    let fire=twilight(0xffea56,0xff4023,dome_mix(0.31+2.43*(t-0.93)+0.16*p.light))
+    let bg=twilight(0xb5124c,0x1d0738,dome_mix(0.23+1.49*(t-0.47)))
+    twilight(fire,bg,dome_mix((t-0.67)*12.0))
+}
+
+// Cube faces projected onto an oblique lattice. Move the entire field
+// under the fixed rim and let the pitch of the steps change slowly.
+priv fn cubes_surface(p:DomePose,x:f64,y:f64,z:f64)->u32 {
+    let u=2.63*x+0.14*p.s
+    let v=3.12*y+0.43*z+0.068*p.s
+    let i=std.f64.round(v)
+    let dy=v-i
+    let sx=u+0.5*i
+    let dx=sx-std.f64.round(sx)
+    let top=std.f64.abs(dx)+0.81*std.f64.abs(dy+0.17)
+    let hue=xo_wave(0.57*x+0.069*p.s+0.414*y)
+    let tile=twilight(0xff4891,0x3a9ceb,dome_mix(0.48+0.61*hue))
+    let side=twilight(tile,0x32115b,dome_mix(0.48+5.34*dx))
+    let face=twilight(0xfbc0ed,tile,dome_mix(0.86-1.25*top))
+    twilight(face,side,dome_mix(0.52+6.12*(0.393-top)))
+}
+
+priv fn bubbles_surface(p:DomePose,x:f64,y:f64,z:f64)->u32 {
+    let dark=twilight(0x351d82,0x093f63,dome_mix(0.63-0.58*y-0.24*x))
+    let lit=twilight(0xff8bc7,0x5cf5e7,dome_mix(0.48+0.37*p.light-0.619*x))
+    let color=dark
+    for i in 0i32..6 {
+        let row=i.to_f64()
+        let up=p.s*(0.089+0.011*row)+0.294*row
+        let q=up-std.f64.floor(up)
+        let r=0.262+0.082*xo_wave(0.366*row+0.163*p.s)
+        let dx=x-0.694*xo_wave(0.347*row+0.071*p.s)
+        let dy=y-1.37+2.74*q
+        let dist=std.f64.sqrt(dx*dx+dy*dy)
+        let rim=dome_mix(1.12-12.36*std.f64.abs(dist-r))
+        let glint=dome_mix(0.39+1.72*dome_oval(dx,dy,-0.28*r,-0.61*r,0.081,0.063))
+        color=twilight(lit,color,rim)
+        color=twilight(0xfff8e9,color,glint*dome_mix(2.12*z)/256)
+    }
+    color
+}
+
+priv fn reef_surface(p:DomePose,u:f64,v:f64,z:f64)->u32 {
+    let y=0.873*v+0.15*z
+    let a=u+0.12*xo_wave(0.874*y+0.078*p.s)+0.040*p.tilt
+    let flow=xo_wave(2.6*a-0.093*p.s+0.538*y)
+    let water=twilight(0x24bac9,0x182270,dome_mix(0.371-0.56*y+0.103*flow))
+    let col=water
+    for j in 0i32..4 {
+        let n=j.to_f64()
+        let b=y+0.482*xo_wave(0.271*n)-0.115
+        let dx=std.f64.abs(a+0.689-0.446*n+0.059*xo_wave(2.81*b+0.111*p.s))
+        let stalk=std.f64.min(0.082+0.048*b-dx,b+0.238)
+        let fork=std.f64.min(0.053-std.f64.abs(dx+0.334*b-0.124),std.f64.min(b+0.187,0.421-b))
+        let ink=twilight(0xffba68,0xfa3a7d,dome_mix(0.6+0.39*xo_wave(0.32*n)-0.41*b))
+        col=twilight(ink,col,dome_mix(0.47+14.7*std.f64.max(stalk,fork)))
+    }
+    col
+}
+
+priv fn ribbons_surface(p:DomePose,x:f64,y:f64,z:f64)->u32 {
+    let a=x+0.369*xo_wave(0.38*y+0.081*p.s)
+    let pass=0.172*p.s
+    let v=0.4*xo_wave(0.56*a+pass)+0.187*xo_wave(1.16*a-0.053*p.s)
+    let b=std.f64.abs(v-y)-0.102*z
+    let c=std.f64.abs(v+y)-0.103*z
+    let band=twilight(0xfc5988,0x841eb5,dome_mix(0.62-2.83*c))
+    let col=twilight(band,0x140c3b,dome_mix(0.75-7.61*c))
+    let front=twilight(0x2affed,0x226bcf,dome_mix(0.35-4.17*b))
+    twilight(front,col,dome_mix(0.76-8.82*b))
+}
+
+fn exhibit_surface(p:DomePose,u:f64,v:f64,z:f64)->u32 {
+    let a=u*p.cosine+v*p.sine
+    let b=v*p.cosine-u*p.sine
+    if p.kind==44 || p.kind==45 {
+        let ax=0.848*u+0.53*v
+        let by=0.848*v-0.53*u
+        let x=ax*p.cosine-z*p.sine
+        let w=ax*p.sine+z*p.cosine
+        if p.kind==45 {return exhibit_leather(p,x,by,w,u,v)}
+        return exhibit_pitch(x,by,w,u,v)
+    }
+    match p.kind {
+        46=>popcorn_surface(p,u,v,z),
+        47=>lantern_surface(p,u,v,z),
+        48=>winter_surface(p,u,v,z),
+        49=>globe_night(p,u,v,z),
+        50=>cubes_surface(p,a,b,z),
+        51=>lava_surface(p,u,v),
+        52=>bubbles_surface(p,a,b,z),
+        53=>tiles_surface(p,a,b,std.f64.sqrt(a*a+b*b),z),
+        54=>reef_surface(p,u,v,z),
+        _=>ribbons_surface(p,a,b,z),
+    }
+}
