@@ -30,24 +30,38 @@ fn symphony_offset(q:SymphonyPoint,along:f64,right:f64,h:f64)->MapPin {
     symphony_pin(q.u+q.du*along+q.dv*right,q.v+q.dv*along-q.du*right,h)
 }
 
-priv fn symphony_bus_body(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SymphonySite,
-        p:Pan,bus:SymphonyStop) {
+fn symphony_bus_body(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SymphonySite,
+        p:Pan,bus:SymphonyStop,school:bool) {
     let a=bus.alpha
     if a==0 {return}
     let q=bus.at
-    for i in -3i32..4 {
+    let radius=if school {5i32} else {3}
+    let length=radius.to_f64()+0.5
+    for i in -radius..=radius {
         let d=i.to_f64()
-        let stripe=if i==3 {0xeb9a35u32} else if i== -3 {0xd73c36} else {0x1d5460}
+        let stripe=if i==radius {0xeb9a35u32} else if i== -radius {0xd73c36}
+            else if school {0x392739} else {0x1d5460}
         symphony_tap(mut pix,mut keys,mut tiles,site,p,symphony_offset(q,d,0.0,0.0),0x191422,a)
         symphony_tap(mut pix,mut keys,mut tiles,site,p,symphony_offset(q,d,1.0,1.2),stripe,a)
     }
-    for i in -3i32..4 {
-        let roof=if i== -1 || i==0 {0xabbfc0u32} else {0xfff0d4}
-        symphony_tap(mut pix,mut keys,mut tiles,site,p,symphony_offset(q,i.to_f64(),0.0,2.8),roof,a)
+    for i in -radius..=radius {
+        let roof=if school {if i==4 {0x3e333du32} else {0xffb530}}
+            else if i== -1 || i==0 {0xabbfc0} else {0xfff0d4}
+        let d=i.to_f64()
+        if school {
+            // A broad roof, dark windscreen and a slightly lower hood.
+            let h=if i==5 {1.6f64} else {3.0}
+            for side in [-0.72f64,0.72] {
+                symphony_tap(mut pix,mut keys,mut tiles,site,p,symphony_offset(q,d,side,h),roof,a)
+            }
+        } else {
+            symphony_tap(mut pix,mut keys,mut tiles,site,p,symphony_offset(q,d,0.0,2.8),roof,a)
+        }
     }
-    symphony_tap(mut pix,mut keys,mut tiles,site,p,symphony_offset(q,3.5,0.0,0.8),0xffedba,a)
-    symphony_tap(mut pix,mut keys,mut tiles,site,p,symphony_offset(q,-3.5,0.0,0.8),0xd02936,a)
-    symphony_tap(mut pix,mut keys,mut tiles,site,p,symphony_offset(q,1.7,1.1,1.3),0xffc772,bus.doors)
+    symphony_tap(mut pix,mut keys,mut tiles,site,p,symphony_offset(q,length,0.0,0.8),0xffedba,a)
+    symphony_tap(mut pix,mut keys,mut tiles,site,p,symphony_offset(q,-length,0.0,0.8),0xd02936,a)
+    let door=symphony_offset(q,if school {3.6f64} else {1.7},if school {1.2f64} else {1.1},1.3)
+    symphony_tap(mut pix,mut keys,mut tiles,site,p,door,0xffc772,bus.doors)
 }
 
 // Two regular riders approach from the curb. Theater patrons trace
@@ -80,6 +94,8 @@ priv fn symphony_board(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SymphonyS
     for j in 0i32..4 {
         let a=256i32
         let walk=age+232000-j*53000
+        let museum=j==0 && discovery_loop(day.museum,age,true)
+        if museum {walk=age+34000+site.paths.discovery.platform.time}
         if j>=2 {
             let demand=if j==2 {day.hall.departure}
                 else {std.num.max(day.club.departure,day.studio.departure)}
@@ -89,7 +105,9 @@ priv fn symphony_board(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SymphonyS
         let boarding=age-8100-j*2000
         a=a*lamp_fade(walk,3100)/256*lamp_fade(4300-boarding,1400)/256
         if a==0 {continue}
-        symphony_guest(mut pix,mut keys,mut tiles,site,p,symphony_wait(site,age,j),j+10,false,a)
+        let at=symphony_wait(site,age,j)
+        if museum && age<8100 {at=discovery_wait(site.paths.discovery.platform,age)}
+        symphony_guest(mut pix,mut keys,mut tiles,site,p,at,j+10,false,a)
     }
 }
 
@@ -98,11 +116,13 @@ priv fn symphony_alight(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:Symphony
     let age=day.loop_age
     if age<1500 {return}
     for i in 0i32..3 {
-        let path=site.paths.platform[if i==2 {1u64} else {0}]
+        let museum=i==0 && discovery_loop(day.museum,age,false)
+        let path=if museum {site.paths.discovery.platform}
+            else {site.paths.platform[if i==2 {1u64} else {0}]}
         let elapsed=age-1500-2100*i
         let demand=if i==0 {256i32} else if i==1 {day.hall.arrival}
             else {std.num.max(day.club.arrival,day.studio.arrival)}
-        let end=if i==0 {29000i32} else {path.time+2300}
+        let end=if i==0 && !museum {29000i32} else {path.time+2300}
         let a=lamp_fade(demand,165)*lamp_fade(elapsed,600)/256*lamp_fade(end-elapsed,3600)/256
         if a==0 {continue}
         let q=symphony_position(path,elapsed-2300)
@@ -119,7 +139,7 @@ fn symphony_platform(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SymphonySit
         p:Pan,day:SymphonyDay) {
     let age=day.loop_age
     if age< -232000 || age>=98000 {return}
-    symphony_bus_body(mut pix,mut keys,mut tiles,site,p,symphony_stop(age))
+    symphony_bus_body(mut pix,mut keys,mut tiles,site,p,symphony_stop(age),false)
     symphony_board(mut pix,mut keys,mut tiles,site,p,day)
     symphony_alight(mut pix,mut keys,mut tiles,site,p,day)
 }
