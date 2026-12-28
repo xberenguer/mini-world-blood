@@ -1,0 +1,107 @@
+namespace projector
+
+// Gilcrease Orchard. The event dates are local to Las Vegas. The
+// precise route, spacing, decorations and eight-minute cycle are a
+// model. See docs/GILCREASE.md for the calendar and the 3DEP survey.
+priv fn orchard_open(t:VegasTime)->i32 {
+    if t.year!=2026 {return -1}
+    let date=t.month*100+t.day
+    let minute=t.hour*60+t.minute
+    if date>=926 && date<=1031 && minute>=420 && minute<840 &&
+            (t.weekday==0 || t.weekday==2 || t.weekday==4 || t.weekday==6 || date==1030) {
+        return minute-420
+    }
+    if minute>=990 && minute<1230 && ((date>=1204 && date<=1206) ||
+            (date>=1210 && date<=1213) || (date>=1217 && date<=1222)) {
+        return minute-990
+    }
+    -1
+}
+
+// Four rows of eight terrain records spanning the three tree lines
+// and the lane. A missing or changed survey leaves the scene alone.
+priv fn orchard_registered(raw:[u8])->bool {
+    if raw.len()!=RIDGE_GRID {return false}
+    let stamps=[0xc97fac89u32,0xf8605a6b,0x0686790d,0x3648e446]
+    for j in 0i32..4 {
+        let p=ridge_offset(3076,4198+j*6)
+        if std.hash.crc32c(raw[p..p+32])!=stamps[j.to_u64()] {return false}
+    }
+    true
+}
+
+// Metres along and across the clear band inside the orchard. On its
+// west side the tall returns cluster in three parallel rows.
+priv fn orchard_row(m:f64,q:f64)->(f64,f64) {
+    ( -6620.909-0.06489*m+0.38035*q, -2320.0-0.26667*m-0.04422*q)
+}
+
+priv fn orchard_display(mut grid:[u32],s:MapBox,winter:bool,clock:i32,daylight:i32) {
+    for k in 0i32..36 {
+        let i=k%12
+        let row=k/12
+        let along=(6+11*i+row*2).to_f64()
+        if winter {
+            // Three strings twinkle out of step. The light from the
+            // wagon travels independently of the stationary trees.
+            let rows=[ -5.6f64, -10.8, -20.0]
+            let (x,y)=orchard_row(along,rows[row.to_u64()])
+            let phase=(clock+977*k+139*i*i)%4000
+            let power=256-std.i32.abs(phase-2000)/15
+            let lights=[0xff3925u32,0xffdb76,0x3bfa86,0xffad25]
+            let c=lights[((i+row)%4).to_u64()]
+            // A little halo keeps each cluster visible after a 5x7
+            // cell averages its share of the surrounding dark field.
+            let _=basin_ink(mut grid,s,x-0.78,y-1.1,c,power)
+            let _=basin_ink(mut grid,s,x+0.78,y-1.1,c,power)
+            let _=basin_ink(mut grid,s,x,y-0.3,c,power)
+            let _=basin_ink(mut grid,s,x,y-1.9,c,power)
+            let _=basin_ink(mut grid,s,x,y-1.1,c,power)
+        } else {
+            // Clumps of pumpkins on the lower, open side of the lane.
+            let (x,y)=orchard_row(along,5.0+(row*5+(k*7)%3).to_f64())
+            let _=basin_ink(mut grid,s,x,y+0.21,0x793708,daylight)
+            let _=basin_ink(mut grid,s,x,y-0.32,0xff8c12,daylight)
+        }
+    }
+}
+
+priv fn orchard_wagon(mut grid:[u32],s:MapBox,age:i32,winter:bool)->bool {
+    if age<=0 || age>=80000 {return false}
+    let fade=std.num.min(256,std.num.min(age,80000-age)/16)
+    let m=6.0+age.to_f64()/640.0
+    // The drawbar breaks the outline between the lit wagon and
+    // its tractor. Ease both ends of the pass inside the corridor.
+    for k in 0i32..12 {
+        let (x,y)=orchard_row(m+k.to_f64()-5.5,0.0)
+        let _=basin_ink(mut grid,s,x,y+0.12,0x2e1b15,fade)
+        if k==7 {continue}
+        let c=if k<7 {0xffbf40u32} else {0xe63415}
+        let trim=if k<7 {0xfff7abu32} else if winter {0xffe99c} else {0x982715}
+        let _=basin_ink(mut grid,s,x-0.55,y-0.55,c,fade)
+        let _=basin_ink(mut grid,s,x+0.46,y-0.55,c,fade)
+        let _=basin_ink(mut grid,s,x,y-1.0,trim,fade)
+        if winter && k>=10 {
+            let _=basin_ink(mut grid,s,x-0.72,y-1.8,0xfffee6,fade)
+            let _=basin_ink(mut grid,s,x+0.72,y-1.8,0xfffee6,fade)
+            let _=basin_ink(mut grid,s,x,y-1.8,0xfffee6,fade)
+            let _=basin_ink(mut grid,s,x,y-2.5,0xfffec1,fade*4/5)
+        }
+    }
+    true
+}
+
+fn valley_orchard(mut grid:[u32],s:MapBox,ms:i64,raw:[u8],t:VegasTime)->bool {
+    if s.left>= -6612 || s.right<= -6639 || s.top>= -2318 || s.bottom<= -2361 ||
+        s.left<VALLEY_TILE_LEFT || s.right>VALLEY_TILE_RIGHT || s.top<VALLEY_TILE_TOP ||
+        s.bottom>VALLEY_TILE_BOTTOM || s.left>=s.right || s.top>=s.bottom ||
+        s.right-s.left>1281 || s.bottom-s.top>833 || grid.len()!=1281*833 ||
+        ms<0 || ms>253402300799999 {return false}
+    let minute=orchard_open(t)
+    if minute<0 || !orchard_registered(raw) {return false}
+    let clock=minute%8*60000+(ms%60000).to_i32()
+    let winter=t.month==12
+    orchard_display(mut grid,s,winter,clock,t.daylight)
+    let _=orchard_wagon(mut grid,s,clock-50000,winter)
+    true
+}
