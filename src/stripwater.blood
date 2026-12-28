@@ -1,0 +1,111 @@
+namespace projector
+
+// Retain the original hue of lamps and reflections where blue-green
+// light does not dominate. Clear water falls toward the same dim pool
+// exposure as the survey. Let more of the existing light reach the rim.
+// All of this runs after bloom, before animated signs and fountain jets.
+fn strip_water_tone(day:u32,night:u32,bank:bool)->u32 {
+    let r=((night>>16)&255).to_i32()
+    let g=((night>>8)&255).to_i32()
+    let b=(night&255).to_i32()
+    let cool=std.num.min(g,b)-r
+    if cool<=0 {return night}
+    let l=luma(day)
+    let base=rgb_lamp(6+l/24,11+l/7,22+l/5)
+    if luma(night)<=luma(base) {return night}
+    let amount=std.num.min(cool*6,if bank {174i32} else {214})
+    twilight(base,night,amount.to_u32())
+}
+
+// Register the existing wet anchors independently for the center and
+// east margin using the same alpha-independent RGB check as the dry
+// lots. Each group still has to pass the local flood checks.
+@overflow(wrap)
+fn strip_pool_group(day:[u32],origin:i32,basins:[i32])->bool {
+    if origin<0 || day.len()!=1280*832 {return false}
+    let h=14695981039346656037u64
+    for j in 0u64..basins.len()/2 {
+        let point=basins[2*j]
+        let x=point/1000-origin
+        let y=point%1000
+        if (point/1000>=1280)!=(origin>0) {continue}
+        if x<1 || x>=1279 || y<1 || y>=831 {return false}
+        let box=MapBox{left:x-1,top:y-1,right:x+2,bottom:y+2}
+        h=(h^lot_stamp(day,box))*1099511628211
+    }
+    if origin==0 {h==0x09e1c6fc9034ad8fu64} else {h==0x81d38ed0ca9e2dd6u64}
+}
+
+// Seed from the existing Bellagio show area on both sides of the
+// submerged rings. Flood only across wet neighbors. Leave the pipes,
+// trees, buildings and disconnected roof glass alone.
+fn strip_basin(day:[u32],mut night:[u32],box:MapBox)->i32 {
+    if day.len()!=1280*832 || night.len()!=day.len() || box.left<0 || box.top<0 ||
+        box.right>1280 || box.bottom>832 || box.left>=box.right || box.top>=box.bottom {return 0}
+    let width=box.right-box.left
+    let height=box.bottom-box.top
+    let wet=Vec.filled((width*height).to_u64(),false)
+    let queue=Vec.with_capacity<i32>(3500)
+    for y in box.top..box.bottom {
+        for x in box.left..box.right {
+            if show_water(x,y) && pool_water(day[(y*1280+x).to_u64()]) {
+                let p=(y-box.top)*width+x-box.left
+                wet[p.to_u64()]=true
+                queue.push(p)
+            }
+        }
+    }
+    let head=0u64
+    while head<queue.len() {
+        let p=queue[head]
+        head+=1
+        let x=p%width
+        let y=p/width
+        if x==0 || x==width-1 || y==0 || y==height-1 {return 0}
+        let k=(y+box.top)*1280+x+box.left
+        for d in [-1i32,1,-width,width] {
+            let i=(p+d).to_u64()
+            let offset=if d==width {1280i32} else if d== -width {-1280} else {d}
+            if wet[i] || !pool_water(day[(k+offset).to_u64()]) {continue}
+            wet[i]=true
+            queue.push(p+d)
+        }
+    }
+    for p in queue {
+        let shore=!wet[(p-1).to_u64()] || !wet[(p+1).to_u64()] ||
+            !wet[(p-width).to_u64()] || !wet[(p+width).to_u64()]
+        let k=((p/width+box.top)*1280+p%width+box.left).to_u64()
+        night[k]=strip_water_tone(day[k],night[k],shore)
+    }
+    // Only land above a wet run can be reflected toward the camera.
+    // A dry fountain ring interrupts both the light and its reflection.
+    for p in queue {
+        if wet[(p-width).to_u64()] {continue}
+        let x=p%width+box.left
+        let y=p/width+box.top
+        let land=0i32
+        for d in 1i32..=8 {
+            if y<d || (p>=d*width && wet[(p-d*width).to_u64()]) || show_water(x,y-d) {break}
+            land=d
+        }
+        let water=1i32
+        while water<6 && wet[(p+water*width).to_u64()] {water+=1}
+        lake_glint(mut night,1280,(y*1280+x).to_u64(),land.to_u64(),water.to_u64())
+    }
+    head.to_i32()
+}
+
+fn strip_lake(day:[u32],mut night:[u32]) {
+    let lake=MapBox{left:795,top:516,right:904,bottom:600}
+    if lot_stamp(day,lake)==0x2b7c50d64bb30afau64 {
+        let _=strip_basin(day,mut night,lake)
+    }
+    // Four projected OpenStreetMap pool sites on the terrace south
+    // of the lake. Only the existing light is present on these pools.
+    let deck=MapBox{left:760,top:620,right:794,bottom:654}
+    if lot_stamp(day,deck)==0xdd517b20ded6d542u64 {
+        for seed in [770629i32,777635,775644,787641] {
+            let _=pool_basin(day,mut night,0,seed,0,true)
+        }
+    }
+}
