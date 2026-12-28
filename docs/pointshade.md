@@ -1,5 +1,9 @@
 # South Point daylight
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1782054000000,6428,4736"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/point-shadow.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/point-shadow.gif?v=vegas1" alt="The South Point tower shadow clears the pool and crosses the lower roof during a summer day" width="735"></picture></a>
+
+[Open the 8 a.m. view](https://xberenguer.github.io/mini-world-blood/#view=1782054000000,6428,4736) · Watch the turquoise pool emerge below the tower. Each second of this June 21 time lapse spans one hour.
+
 The hotel uses its existing surveyed footprints and measured roof heights.
 The ground grid retains hidden casters, including the lower tiers of the
 hotel. Only visible top faces, including the pool and paving, receive the
@@ -28,6 +32,10 @@ slice through `point_foreground` to `point_facade` for that frame. It uses
 empty slice gives the original daylight color.
 
 ## Rendering checks
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1782068400000,6428,4736"><img src="https://xberenguer.github.io/mini-world-blood/gallery/point-crown-day.webp?v=vegas1" alt="A sunlit turquoise pool below the South Point hotel wings at local noon" width="735"></a>
+
+[Jump to noon](https://xberenguer.github.io/mini-world-blood/#view=1782068400000,6428,4736) · Compare the pool with the first frame above, when most of it lies in shade.
 
 Run the Blood tests filtered by `South Point shade`. Compare the June 21,
 2026 views at camera (6428, 4736) and repeat one half-step right, up and

@@ -1,5 +1,11 @@
 # DISCOVERY Children’s Museum
 
+A yellow coach pulls up and a class files into the museum.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1799174148000,-1650,-2874"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/discovery-coach.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/discovery-coach.gif?v=vegas1" alt="A short yellow mark stops on the dark street beside the museum’s brick entrance as small groups cross the pavement." width="700"></picture></a>
+
+[Meet the school coach](https://xberenguer.github.io/mini-world-blood/#view=1799174148000,-1650,-2874) · The simulated visit starts on Promenade Place just before 10:36 a.m.
+
 On the [north map](NORTH.md), choose Downtown and Fremont Street. Look
 below Boman Pavilion in [Symphony Park](SYMPHONY.md), between Promenade
 Place and Reynolds Hall. The museum has a warm brick border around a

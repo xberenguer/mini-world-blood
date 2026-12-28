@@ -1,5 +1,9 @@
 # Sphere parking in spring 2027
 
+| [Evening concert](https://xberenguer.github.io/mini-world-blood/#view=1804995162454,0,0) | [Morning film](https://xberenguer.github.io/mini-world-blood/#view=1805044294483,0,0) |
+| :---: | :---: |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1804995162454,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/spring-night.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/spring-night.gif?v=vegas1" alt="Two simulated visitors start walking from the south parking rows." width="332"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1805044294483,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/spring-morning.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/spring-morning.gif?v=vegas1" alt="One visitor approaches the plaza in daylight." width="332"></picture></a> |
+
 The two illustrated parking rows follow the start time on the parking pass. The venue’s door time is separate. This list covers the dates checked on December 27, 2026. An absent date makes no claim about parking availability.
 
 Thirty concert starts and nineteen film starts now use a one-hour opening window. Cars, people and individual movement times are simulated. The [show list and lot logic](../src/spherepark.blood) use Pacific time, including the March clock change.

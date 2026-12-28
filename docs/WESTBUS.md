@@ -1,5 +1,11 @@
 # Route 207 on Meadows Lane
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798514620000,-3760,-1592"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/meadows-207.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/meadows-207.gif?v=vegas1" alt="A westbound coach brakes at the curb, opens its doors and pulls away along Meadows Lane." width="720"></picture></a>
+
+[Catch Route 207 on Meadows Lane](https://xberenguer.github.io/mini-world-blood/#view=1798514620000,-3760,-1592) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/meadows-207-view.webp?v=vegas1) · Dec 28, 2026 · 7:23:40 PM
+
+Look below and left of center in the full view. About 15 seconds into the replay, the westbound coach calls at stop 1800. [Watch an eastbound arrival in daylight](https://xberenguer.github.io/mini-world-blood/#view=1798490620000,-3760,-1592) on the same stretch.
+
 The [west survey](WEST.md) covers the section of [RTC 207 Alta/Stewart](https://rtcws.rtcsnv.com/routePDF/207.pdf) between Decatur and Valley View, south of Springs Preserve. For a quick check, use camera (−3760, −1592) on December 28, 2026, Las Vegas time. An eastbound bus calls at stop 1801 at 12:41:57 and 6798 at 12:43:54. A westbound bus calls at 5866 at 19:23:00 and 1800 at 19:23:55. No 207 runs through the segment at 02:58.
 
 ## Schedule and credit

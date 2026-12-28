@@ -1,5 +1,9 @@
 # Las Vegas in your browser
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437700000,560,350"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/return-home.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/return-home.gif?v=vegas1" alt="The city slides past the camera and settles on the central Strip." width="570"></picture></a>
+
+[Open the starting view](https://xberenguer.github.io/mini-world-blood/#view=1798437700000,560,350) · Press **H** or **Home** to make this move yourself. The clip slows the return down.
+
 [Open the city](https://xberenguer.github.io/mini-world-blood/). It starts on the central Strip at Las Vegas local time, even if your device is in another time zone.
 
 | To | Use |

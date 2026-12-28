@@ -1,5 +1,9 @@
 # Synthetic households for Las Vegas trips
 
+| [Morning arrival](https://xberenguer.github.io/mini-world-blood/#view=1798478419558,0,0) | [The same car leaves](https://xberenguer.github.io/mini-world-blood/#view=1798487249067,0,0) |
+| :---: | :---: |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798478419558,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/stall-in.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/stall-in.gif?v=vegas1" alt="A simulated visitor turns into the parking row below the Sphere." width="332"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798487249067,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/stall-out.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/stall-out.gif?v=vegas1" alt="Later that morning the same car reverses into the aisle." width="332"></picture></a> |
+
 [The roster](../src/households.blood) and [trip planner](../src/householdtrips.blood) use shared Blood code. A lookup needs an index and no files, clock, network connection or saved history. The Sphere parking and plaza simulation uses the roster for a sample of returning local visitors. It keeps the existing number of cars and walkers.
 
 ## Start with a household

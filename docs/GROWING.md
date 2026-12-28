@@ -1,5 +1,9 @@
 # A growing year in Las Vegas
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-2880,3984"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/spanish-trail-year.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/spanish-trail-year.gif?v=vegas1" alt="The fairways at Spanish Trail change through a full year while the putting greens hold their color." width="640"></picture></a>
+
+[Start at Spanish Trail](https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-2880,3984) · Each frame is three days later. The regular greens keep their shape through winter.
+
 Try Spanish Trail at display pan `-2880 3984`. Compare the broad cut
 through the neighborhood in January and July. The fairways lose much
 more green than the small putting surfaces. Other courses in the valley

@@ -1,5 +1,9 @@
 # Rio Masquerade Tower rooftop survey
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1782068400000,0,0"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rio-roof-day.webp?v=vegas1" alt="The upper roof and blue and red face of the Rio Masquerade Tower in daylight" width="742"></a>
+
+[Inspect the roof at noon](https://xberenguer.github.io/mini-world-blood/#view=1782068400000,0,0) · The candidate position is near the middle of the crop. The scene leaves out the unconfirmed mast and flag.
+
 **Hold the flag.** The [southwest photograph by Jim Schwartz](https://www.skydb.net/file/558350852/masquerade-tower-las-vegas/),
 [Rio's VooDoo Lounge gallery](https://www.riolasvegas.com/bars-lounges/voodoo-lounge)
 and [April 2025 night view](https://commons.wikimedia.org/wiki/File:Rio_Hotel_%26_Casino_Las_Vegas_at_Night.jpg)
@@ -14,11 +18,16 @@ covers the 2022 [USGS 3DEP point survey](https://s3-us-west-2.amazonaws.com/usgs
 Three returns cluster near 36.11618901° N, 115.18655390° W. The coordinates
 below preserve precision for reproducing the projection.
 
+<details>
+<summary>Three candidate returns in the elevation survey</summary>
+
 | EPT node | Latitude N | Longitude W | Elevation in metres |
 | --- | ---: | ---: | ---: |
 | [5-16-23-15](https://s3-us-west-2.amazonaws.com/usgs-lidar-public/NV_ClarkCo_2_B22/ept-data/5-16-23-15.laz) | 36.11619062 | 115.18655433 | 807.743 |
 | [6-32-47-31](https://s3-us-west-2.amazonaws.com/usgs-lidar-public/NV_ClarkCo_2_B22/ept-data/6-32-47-31.laz) | 36.11618814 | 115.18655135 | 807.772 |
 | [7-65-95-63](https://s3-us-west-2.amazonaws.com/usgs-lidar-public/NV_ClarkCo_2_B22/ept-data/7-65-95-63.laz) | 36.11618826 | 115.18655603 | 807.715 |
+
+</details>
 
 All three are [class 18, high noise](https://www.usgs.gov/ngp-standards-and-specifications/lidar-base-specification-tables),
 with the withheld bit set (point format 1, classification byte 146). They
@@ -35,6 +44,13 @@ in building height. The record does not specify which fitting was measured.
 Catenary 32-23490 projects almost 12 half-samples farther right.
 
 ## Projection and sightline
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437930000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rio.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rio.gif?v=75324cd" alt="Blue and red lighting moves across the Rio towers at night" width="736"></picture></a>
+
+[Open the illuminated Rio](https://xberenguer.github.io/mini-world-blood/#view=1798437930000,0,0) · The Masquerade Tower is on the right. The lights follow the building, with no rooftop flag added.
+
+<details>
+<summary>Reproduce the roof and sightline measurements</summary>
 
 Use nodes 8-131-191-126, 9-262-383-253 and the four level-10 combinations
 of x 524–525, y 767, z 505–506. Convert EPSG:3857 to latitude and longitude,
@@ -55,6 +71,8 @@ Subtract the y offset divided by 0.55 from the elevation. The highest
 intercept among 311 samples is 789.38 m, about 10.1 half-samples below
 the possible tip. This tests one column. It cannot establish the visibility
 of a flying flag or justify drawing a pole through equipment at its base.
+
+</details>
 
 ## Checks before drawing
 

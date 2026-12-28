@@ -1,5 +1,9 @@
 # Mac frame delivery
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437795200,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/bellagio.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bellagio.gif?v=vegas1" alt="The Bellagio fountain display changes in front of the hotel." width="540"></picture></a>
+
+[Open the fountain view](https://xberenguer.github.io/mini-world-blood/#view=1798437795200,0,0) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/bellagio-view.webp?v=vegas1) · The clip shows the moving part of the frame. The upload tests below measure the Mac display path.
+
 The Mac host presents the shared 512 × 238 glyph grid as one 2560 × 1664 image. The window retains aspect fit as its backing size and scale change. The renderer, time controls, map resolution and Linux presentation are unchanged.
 
 ## Repeatable checks

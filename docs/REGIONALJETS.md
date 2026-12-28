@@ -1,6 +1,13 @@
 # Regional jets with rear-mounted engines
 
+<a href="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-regional.gif?v=vegas1"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-regional.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-regional.gif?v=vegas1" alt="A slender simulated Embraer ERJ-145 moves from upper right to lower left at dusk" width="750"></picture></a>
+
+[Open the simulated ERJ-145](https://xberenguer.github.io/mini-world-blood/gallery/example-flight-regional.gif?v=vegas1) · Look for the narrow body ahead of the wings. A synthetic E145 report drives this offline example.
+
 Six reported designators use five [Blood profiles](../src/regionaljets.blood). The lengths and spans in the [FAA-based catalog](AIRPORT.md#reported-shapes) stay fixed. The manufacturers’ drawings locate the cockpit, main wing, engine pods and tailplane within each footprint. The E-Jets, including the E175 used in simulated gate stays, have underwing engines and keep their existing shapes.
+
+<details>
+<summary>Six designators, dimensions and drawings</summary>
 
 | Code | Catalog length × span in metres | Reference and model choice |
 | --- | --- | --- |
@@ -9,6 +16,8 @@ Six reported designators use five [Blood profiles](../src/regionaljets.blood). T
 | CRJ1, CRJ2 | 26.76 × 21.21 and 26.76 × 20.94 | [Bombardier CSP A-020, figure 2](https://customer.aero.bombardier.com/webd/BAG/CustSite/BRAD/RACSDocument.nsf/51aae8b2b3bfdf6685256c300045ff31/ec63f8639ff3ab9d85257c1500635bd8/%24FILE/ATT1ES4H.pdf/CRJ200APMR8.pdf#page=25) shows one plan for the CRJ100 and CRJ200, 26.77 × 21.23 m. They share the same profile with a 6.20 m tailplane and comparatively forward nacelles. Each retains its catalog span. |
 | CRJ7 | 32.49 × 23.26 | [Bombardier CSP B-020, figure 1](https://customer.aero.bombardier.com/webd/BAG/CustSite/BRAD/RACSDocument.nsf/51aae8b2b3bfdf6685256c300045ff31/ec63f8639ff3ab9d85257c1500635bd8/%24FILE/ATTE8Q23.pdf/CRJ700APMR15.pdf#page=31) gives 32.48 × 23.25 m. The [plan view](https://customer.aero.bombardier.com/webd/BAG/CustSite/BRAD/RACSDocument.nsf/51aae8b2b3bfdf6685256c300045ff31/ec63f8639ff3ab9d85257c1500635bd8/%24FILE/ATTE8Q23.pdf/CRJ700APMR15.pdf#page=32) shows the wider 8.54 m tailplane and 4.85 m wing root chord. |
 | CRJ9 | 36.21 × 24.84 | [Bombardier CSP C-020, figure 4](https://customer.aero.bombardier.com/webd/BAG/CustSite/BRAD/RACSDocument.nsf/51aae8b2b3bfdf6685256c300045ff31/ec63f8639ff3ab9d85257c1500635bd8/%24FILE/ATTQF1EY.pdf/CRJ900APMR11.pdf#page=38) gives 36.24 × 24.85 m. This wider-wing version has a [1.89 m tip chord](https://customer.aero.bombardier.com/webd/BAG/CustSite/BRAD/RACSDocument.nsf/51aae8b2b3bfdf6685256c300045ff31/ec63f8639ff3ab9d85257c1500635bd8/%24FILE/ATTQF1EY.pdf/CRJ900APMR11.pdf#page=39). The [earlier version](https://customer.aero.bombardier.com/webd/BAG/CustSite/BRAD/RACSDocument.nsf/51aae8b2b3bfdf6685256c300045ff31/ec63f8639ff3ab9d85257c1500635bd8/%24FILE/ATTQF1EY.pdf/CRJ900APMR11.pdf#page=31) has a 23.25 m span. |
+
+</details>
 
 ## How the shapes were estimated
 
@@ -22,6 +31,9 @@ The [compact map](../src/lightcraft.blood) draws the wing centreline, tailplane 
 
 In 712 hours of the [World Flights replay](https://huggingface.co/datasets/milleleaf/world-flights), from 27 November 2026 at 08:00 UTC through 26 December at 23:59 UTC, these types accounted for 23,181 of 1,051,796 observations within 25 nautical miles of KLAS at or below 12,000 feet. Within 8 nautical miles they accounted for 13,238 of 425,851. The 25-mile sample included 12,958 E135, 7,516 E145, 1,472 CRJ2, 732 CRJ7 and 503 CRJ9 observations. CRJ1 shares the CRJ2 drawing but had no observations in this interval. These are 30-second samples and may count the same aircraft many times. Data from [adsb.lol contributors](https://www.adsb.lol/) under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 
+<details>
+<summary>Outline checks and measured drawing cost</summary>
+
 The [regional tests](../src/regionaljettests.blood) check each designator and the boundaries of its wings, engine pods and tail. They also draw 192 paired synthetic views at matching sizes, changing only the profile in the second view. Run them with `blood test --release --guard -k "Regional jets"`. All 77 focused aircraft checks passed on Apple silicon.
 
 A separate local test compared the former shared outline against the new profiles on the same pavement, using eight headings in each of four conditions, parked and airborne in daylight and at night. The final 5 × 7 character masks changed in all 192 regional comparisons. All 64 C150 and C152 controls stayed identical. Daylight over bright pavement still makes the small differences harder to see. The cached and fresh map renders agreed in all 720 comparisons, including 180 blended frames and 44 with the aircraft centre outside the view but the shadow centre inside.
@@ -29,6 +41,8 @@ A separate local test compared the former shared outline against the new profile
 The fine pass skips empty regions beyond the possible wing and tail outline, allowing for the soft edge and rotated subpixel samples. With this shortcut disabled, all 864 comparisons across six fractional positions and 24 headings gave identical raw pixels, damage marks, tile masks and final ASCII pixels.
 
 A private release build alternated the old and new shapes, drawing 1,440 synthetic aircraft per pass with varying headings and fractional positions. Half were parked and half used daylight with shadows. After one warm-up pair, the median thread CPU time across seven pairs was 101.42 µs per aircraft for the previous shape and 63.50 µs for the new profiles. These figures cover the compact, fine and shadow drawing calls. They do not predict whole-frame rates.
+
+</details>
 
 A useful next check is to compare the same aircraft against pale apron, dark taxiway and runway markings through a full daylight cycle.
 

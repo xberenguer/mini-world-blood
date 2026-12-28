@@ -1,5 +1,11 @@
 # Ethel M Botanical Cactus Garden
 
+At five, the garden paths light up for the last evening of the holiday season.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1799024398400,7226,-1344"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/garden-last.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/garden-last.gif?v=75324cd" alt="Red, turquoise and gold lights appear among the cacti at Ethel M." width="740"></picture></a>
+
+[Watch the lights come on](https://xberenguer.github.io/mini-world-blood/#view=1799024398400,7226,-1344) · January 3, 2027 just before 5 p.m.
+
 With the valley survey installed, choose **LV → Ethel M Cactus Garden**
 on macOS or move east to Henderson at `valley_pan(7226,-1400)`. The lights occupy the paths and tree canopies
 near (1874, 760) in a 2560 × 1664 view. The pavilion is at the upper left

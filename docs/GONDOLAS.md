@@ -1,5 +1,11 @@
 # The Venetian outdoor lagoon
 
+Follow the pale tip of the bow around the wide end of the lagoon.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798440600000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/gondola.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/gondola.gif?v=75324cd" alt="A tiny warm light moves with the dark gondola on the Venetian outdoor lagoon." width="720"></picture></a>
+
+[Catch the last ride](https://xberenguer.github.io/mini-world-blood/#view=1798440600000,0,0) · The boat is turning at 10:50 p.m. on December 27.
+
 Look just north of the Venetian entrance in the original Strip view. At 10:05 Pacific on December 26, 2026 the first simulated boat is turning into the wide end of the lagoon. At 22:50 the last one is in the same part of the basin. A small warm mark moves past the darker hull and a pale tip follows the bow. At this scale a boat spans about one or two letters.
 
 ## Place and service

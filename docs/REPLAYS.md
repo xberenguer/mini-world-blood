@@ -2,7 +2,7 @@
 
 [Animation guide](WATCH.md) · [City details](DETAILS.md) · [Ideas in development](IDEAS.md) · [Open the city](https://xberenguer.github.io/mini-world-blood/)
 
-**119 replay moments in Las Vegas time.** The [place guide](EVENTS.md) has another 152, with no duplicate time and camera pairs. Follow an arrival onto a taxiway, catch the last bus or return to a parking space after a concert. Choose **Play** to start the clock at the listed spot, then **Now** to return to the present. Published schedules can set the clock for a visit, while the people, drivers, queues, light patterns and aircraft movements are simulated.
+**119 replay moments in Las Vegas time.** Browse the [place guide](EVENTS.md) for more scenes by neighborhood. Follow an arrival onto a taxiway, catch the last bus or return to a parking space after a concert. Choose **Play** to start the clock at the listed spot, then **Now** to return to the present. Published schedules can set the clock for a visit, while the people, drivers, queues, light patterns and aircraft movements are simulated.
 
 To follow a story, start with the [evening arrivals](#sunday-december-27-2026) or the [New Year’s Eve departures](#thursday-december-31-2026). The local [Sphere](SPHERE.md) and [Resorts World](rwglass.md) programs run separately from this calendar.
 
@@ -13,6 +13,10 @@ The first pair of numbers is the camera offset from the central Strip. Positive 
 For example, `./projector --view-proof 1798467062000 4160 789` follows a simulated plane turning off the runway at A5. Look near the middle at (1278, 1034).
 
 ## Sunday, December 27, 2026
+
+| [7:41 p.m. · To the show](https://xberenguer.github.io/mini-world-blood/#view=1798429315738,0,0) | [10:36 p.m. · Back to the car](https://xberenguer.github.io/mini-world-blood/#view=1798439789513,0,0) |
+| :---: | :---: |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798429315738,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/guest-plaza.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/guest-plaza.gif?v=vegas1" alt="Two visitors arrive on foot." width="310"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798439789513,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/guest-return.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/guest-return.gif?v=vegas1" alt="The same pair head back to the parking row." width="310"></picture></a> |
 
 | Pacific time | Place and moment | What moves | Camera · focus | Play · frame arguments |
 |---|---|---|---|---|
@@ -45,6 +49,10 @@ For example, `./projector --view-proof 1798467062000 4160 789` follows a simulat
 | 11:56:10.2 PM | **Paris Las Vegas** · One more rider steps off | Watch the rear door for a second rider. This same bus reaches Wynn after midnight. *RTC Deuce · Modeled riders* | (0, 0) | [Play](https://xberenguer.github.io/mini-world-blood/#view=1798444570200,0,0) · `1798444570200 0 0` |
 
 ## Monday, December 28, 2026
+
+| [9:20 a.m. · Pulling in](https://xberenguer.github.io/mini-world-blood/#view=1798478419558,0,0) | [11:47 a.m. · Pulling out](https://xberenguer.github.io/mini-world-blood/#view=1798487249067,0,0) |
+| :---: | :---: |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798478419558,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/stall-in.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/stall-in.gif?v=vegas1" alt="A car enters a space below the Sphere." width="310"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798487249067,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/stall-out.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/stall-out.gif?v=vegas1" alt="The car reverses out of its space." width="310"></picture></a> |
 
 | Pacific time | Place and moment | What moves | Camera · focus | Play · frame arguments |
 |---|---|---|---|---|
@@ -208,11 +216,15 @@ For example, `./projector --view-proof 1798467062000 4160 789` follows a simulat
 
 ## Saturday, March 13, 2027
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1804995162454,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/spring-night.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/spring-night.gif?v=vegas1" alt="The first modeled parking arrival before an evening concert." width="385"></picture></a>
+
 | Pacific time | Place and moment | What moves | Camera · focus | Play · frame arguments |
 |---|---|---|---|---|
 | 7:32:42.454 PM | **Sphere** · Metallica · from parking to the plaza | The first modeled parking arrival is followed by a pair starting the walk to the plaza. *Parking pass · modeled walk* | (0, 0) | [Play](https://xberenguer.github.io/mini-world-blood/#view=1804995162454,0,0) · `1804995162454 0 0` |
 
 ## Sunday, March 14, 2027
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1805044294483,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/spring-morning.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/spring-morning.gif?v=vegas1" alt="A visitor starts the walk to a morning film on the first day of daylight time." width="385"></picture></a>
 
 | Pacific time | Place and moment | What moves | Camera · focus | Play · frame arguments |
 |---|---|---|---|---|

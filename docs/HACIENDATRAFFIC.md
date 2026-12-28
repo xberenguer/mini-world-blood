@@ -1,5 +1,11 @@
 # West Hacienda Avenue and West Russell Road
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798682736000,-1052,3150"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/russell-green.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/russell-green.gif?v=vegas1" alt="Cars queue on the diagonal approaches to Torrey Pines. The first cars move off when the light changes." width="760"></picture></a>
+
+[Cross Torrey Pines on Russell](https://xberenguer.github.io/mini-world-blood/#view=1798682736000,-1052,3150) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/russell-green-view.webp?v=vegas1) · Dec 30, 2026 · 6:05:36 PM
+
+In the full view, find Russell Road below center. The light changes five seconds into the replay. [Watch the signal on Hacienda at Torrey Pines](https://xberenguer.github.io/mini-world-blood/#view=1798682762000,-1052,3150) and look above and to the left.
+
 Two streams travel in each direction between South Rainbow Boulevard and South Jones Boulevard, continuing about 300 m beyond both intersections. West Hacienda Avenue passes north of St John the Baptist Greek Orthodox Church. Russell lies farther south. These are simulated through trips. They do not follow individual cars or use church attendance, festivals, shuttle schedules, stadium events, live traffic or signal feeds.
 
 ## How traffic changes through the week
@@ -32,6 +38,9 @@ On Hacienda, the signal approaches are mapped at [Rainbow](https://www.openstree
 
 ## Rendering and checks
 
+<details>
+<summary>Road registration, shadows and vehicle counts</summary>
+
 `scheduled_hacienda` needs matching valley and solar surveys. Six 2 × 2 daylight patches register each road independently before painting. The shared road shader routes a `SOLAR_BASE` cover to `hacienda_traffic_open`, which checks every contributing ground bit on half-sample pans. Vehicle shadows use the valley sun direction and cloud attenuation, a representative 1.45 m roof and a shortened reach near the horizon. Bookings reuse unused third-lane slots 20, 23, …, 41 with distinct stream IDs. Downtown cannot share this view. The outgoing time blend uses fresh queues.
 
 Run `blood test --engine native --release --guard -k 'Hacienda traffic'` for counts, clock changes, spacing, release, replay, clipping and lighting. On the matching survey a quarter-metre sweep put all 72,040 lane centers inside the projected road widths with the nearest ground sample open. A local run with the shared shader hook compared 112 cold and cached frames across four cameras, both axis parities and seven time selections. Pixels and dirty marks agreed and no covered samples changed.
@@ -46,3 +55,5 @@ At camera (−1052, 3150) with the same local survey, all four projected frames 
 | Dec 31, 2026 at 06:55 | 106 | 387 |
 
 Recheck the patches and projected lane clearance after a new map bake. A useful next survey would measure local turns and obtain a full seven-day profile at Duneville.
+
+</details>

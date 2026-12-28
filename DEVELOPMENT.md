@@ -1,8 +1,24 @@
 # Renderer and host
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437700000,560,350"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/return-home.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/return-home.gif?v=vegas1" alt="A short camera return ending at Home." width="612"></picture></a>
+
+[Start south of the Strip](https://xberenguer.github.io/mini-world-blood/#view=1798437700000,560,350) · Press Home to repeat this camera move. The animation is slowed down.
+
 The simulation, lighting, clock, input and ASCII drawing are written in Blood. Linux uses Wayland and GTK. Apple silicon uses AppKit and Core Animation. Both hosts share the same rendering and control code. The macOS window defaults to offline mode. Feed transport and native event delivery live in the platform hosts.
 
 ## ASCII gallery
+
+For a new guide, lead with a finished shot from the same scene. Use
+[the named crops](tools/site-shots.txt) and link to the corresponding
+time and camera. A GIF needs a matching WebP for reduced motion. An
+offline exercise links to its own clip, with a caption explaining what
+the ordinary camera shows. The [Sphere guide](docs/SPHERE-SHOWS.md)
+keeps the command arguments under each set of pictures.
+
+Run `python3 -B tools/guide_check.py --coverage` to check guide coverage,
+movie posters, clip times and camera registration. Add `--gallery DIR`
+after a Pages render to check the complete filename list and dimensions.
+The encoder still decodes and tests every cell of every frame.
 
 The whole scene must resolve to printable ASCII, including the smallest moving lights. Mark new foreground details before `ascii_repaint` and verify the final output with `./projector --ascii-check`. A still or animation in this repository must meet the same rule.
 

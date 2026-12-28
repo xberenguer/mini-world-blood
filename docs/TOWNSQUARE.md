@@ -1,5 +1,11 @@
 # Town Square Park
 
+A burst of color falls onto the lawn as the New Year’s Eve countdown reaches noon.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798747199300,3008,2196"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/balloons.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/balloons.gif?v=vegas1" alt="Tiny colored balloons descend and bounce on the event lawn beside the palm walk." width="660"></picture></a>
+
+[Replay the balloon drop](https://xberenguer.github.io/mini-world-blood/#view=1798747199300,3008,2196) · December 31, 2026 just before noon.
+
 With the extended survey, choose **Town Square** or pan to (3008, 2196).
 Look near (1191, 972) in a 2560 × 1664 frame. The lawn lies left of a
 palm-lined walk. A bridge separates the two ponds above it. The bright

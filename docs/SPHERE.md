@@ -1,5 +1,9 @@
 # Sphere playback
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437517000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/flushed.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/flushed.gif?v=vegas1" alt="The illuminated face on the Sphere changes expression above the parking lot." width="480"></picture></a>
+
+[Replay Flushed](https://xberenguer.github.io/mini-world-blood/#view=1798437517000,0,0) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/flushed-view.webp?v=vegas1) · [Browse every design](SPHERE-SHOWS.md). Blood draws this simulated show.
+
 [Flushed](https://xberenguer.github.io/mini-world-blood/#view=1798437512000,0,0) · [Crying](https://xberenguer.github.io/mini-world-blood/#view=1798437558000,0,0) · [Play BEPIS](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,0,0) · [56 simulated designs](SPHERE-SHOWS.md) · [Watch the last nine seconds of the year](https://xberenguer.github.io/mini-world-blood/#view=1798790391000,0,0)
 
 On macOS, Linux and the web, the lights come on automatically. Blood draws the changing faces, moving surfaces and reflections, then fits the scene to the same printable characters as the city. The same clock instant gives the same design.
@@ -18,6 +22,10 @@ The [face renderer](../src/reactions.blood) turns one spherical surface. It samp
 
 ## BEPIS
 
+| [The can](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,0,0) | [The splash](https://xberenguer.github.io/mini-world-blood/#view=1798437594600,0,0) |
+| :---: | :---: |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798437600000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/bepis.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bepis.gif?v=vegas1" alt="A red and blue can fills the simulated Sphere." width="332"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798437594600,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/bepis-water.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bepis-water.gif?v=vegas1" alt="The red front gives way to a rush of blue." width="332"></picture></a> |
+
 The public illustrated edition plays a cola parody automatically. Watch the ice give way to a pull tab, then follow the pour into a stadium and a cascade of cherries. At the end the letters spin past the viewer. The [reference spot](https://www.youtube.com/watch?v=FEDieQ3WEso) was published in February 2024. BEPIS is an unofficial, relettered ASCII interpretation. Its place in the cycle is simulated. There is no live schedule feed.
 
 The [drawing book](../src/bepis.blood) contains 2,699 printable grids at 30 frames per second. The camera movement is registered against the curved display. Each drawing has 64 columns and 58 rows. A character picks a color from a 95-entry palette. The [glass and reflections](../src/localled.blood) are drawn into the city before the final 5 × 7 character pass. Small lettering can merge at this scale. The book contains no audio, source video, surrounding skyline, local recordings or private maps.
@@ -29,6 +37,10 @@ On a prepared macOS or Linux build, move any previous `bepis.txt` outside the wo
 The [shared clock](../src/sphereplayer.blood) advances 4,000 ticks per drawing at 120,000 ticks per second, retaining the fractional last second across loops. A verified local pack follows the book in its existing order. Each explicit catalogue visit temporarily selects its listed show. Live time passing through the same instant never selects that visit. An undisturbed seek to the same instant with the same files is repeatable.
 
 ## Dated parking and pedestrian activity
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798792546544,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/back-out.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/back-out.gif?v=vegas1" alt="A parked car backs out of the south row below the Sphere." width="460"></picture></a>
+
+[Open the parking row](https://xberenguer.github.io/mini-world-blood/#view=1798792546544,0,0) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/back-out-view.webp?v=vegas1) · Watch the short pause before the car changes direction.
 
 The [venue calendar](https://www.ticketmaster.com/sphere-tickets-las-vegas/venue/189524) and event announcements supply local starts. The December 27 review includes daily bills from December 26, 2026 through February 14, 2027, then [46 selected dates through May 31](../src/spherepark.blood#L524), with 75 film starts and 34 stage starts in that later period. The [March 26–27 additions](https://www.sphereentertainmentco.com/eagles-live-in-concert-at-sphere-due-to-demand-more-shows-added-friday-march-26-saturday-march-27/) and both [April 4 performances](https://www.thesphere.com/shows/oprah-winfrey) are separate bookings. The April 2–4 engagement uses two hours. Other stage visits use an estimated 135 minutes unless a specific duration applies. Films use 75 minutes.
 

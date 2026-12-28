@@ -1,5 +1,9 @@
 # Passenger apron lighting at LAS
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798434000000,3672,392"><img src="https://xberenguer.github.io/mini-world-blood/gallery/apron-light.webp?v=vegas1" alt="A diagonal row of illuminated stands beside the dark apron at Harry Reid" width="710"></a>
+
+[Open the apron at 9 p.m.](https://xberenguer.github.io/mini-world-blood/#view=1798434000000,3672,392) · Follow the pools of light along the bridge ends. They stay in place when a stand empties.
+
 With the public south survey loaded, pan to (3672, 392) at 21:00 Pacific on December 27, 2026. Look for pools of light on the concrete around the aircraft noses. The effect follows the mapped boarding positions, including vacant ones. The open fields, runways and taxi lights keep their original exposure.
 
 ## Evidence and limits
@@ -12,11 +16,16 @@ These are simulated work lights. Exact aim, color, brightness and operating hour
 
 ## Reproducing the location check
 
+<details>
+<summary>Reproduce the survey and lighting mask</summary>
+
 1. Use the [public point cloud](https://s3-us-west-2.amazonaws.com/usgs-lidar-public/NV_ClarkCo_2_B22/ept.json) at depths 6 and above. Around 110 OSM gate nodes, the local check retained 8,699,028 returns within 71 m of a gate. Estimate ground height in 3 m cells using class 2 returns, filling sparse cells from the nearest populated cell and averaging over a 3 × 3 neighborhood.
 2. Group elevated returns on a 0.5 m grid. Expand by one cell and use eight-way connectivity. Outside the terminal roofs the repeated elevations differ by concourse. Use a 14 m floor at A/B, 22 m at C/D and 16 m at E. Keep groups within 31 m of a gate with at least six returns, horizontal bounding diagonal 1–4.3 m and vertical range at most 2 m. Check the repeated median-height bands of 14.9–16.4 m, 23.6–25 m and 17–17.6 m respectively. Round coordinates to five decimal places and heights to tenths of a metre.
 3. The [bake](../src/apronlamps.blood) uses the nearest plausible candidate to a point 44 m toward the terminal, accepting only 22–70 m ahead of the aircraft center and at most 30 m to either side. In this survey 37 candidates served 57 lead-ins. For the other 49 lines, the model centers the beam on the lead-in using an estimated 17.3 m mounting height.
 
 Each work area tapers over ground distance and spreads with height. Overlapping beams use their maximum intensity. A sample needs four unobstructed concrete taps and no prior lamp glow or taxiway mask. The final pass adds reflected light after bloom, preventing spill onto a neighboring surface. Only the offline [south preparation](../MAP.md) changes. The cache format, runtime rendering and private plate stay unchanged.
+
+</details>
 
 ## Checks
 

@@ -1,0 +1,71 @@
+namespace projector
+
+// Offline camera exercises only. Ordinary gallery rows never opt in.
+// These names select a fixed silhouette and motion, never a recording,
+// operator, identifier, user-supplied route or external feed.
+fn gallery_flight_code(option:str)->str {
+    match option {
+        "--example=example-flight-business"=>"E55P",
+        "--example=example-flight-regional"=>"E145",
+        "--example=example-flight-supplement"=>"GA7C",
+        "--example=example-flight-engines"=>"B722",
+        "--example=example-flight-jumbo"=>"B744",
+        "--example=example-flight-rotor"=>"EC30",
+        "--example=example-flight-cessna"=>"C172",
+        "--example=example-flight-training"=>"school",
+        _=>""
+    }
+}
+
+priv fn gallery_plane(code:str,elapsed:i64)->Plane {
+    let seconds=(elapsed-3000).to_f64()/1000.0
+    if code=="C172" {
+        // A short roll on 12L, kept on pavement at both samples.
+        return vgt_aircraft(vgt_axis(2),VgtTrainer{active:true,along:1900.0+seconds*44.0,
+            da:1.0,knots:26.07,opacity:256})
+    }
+    // Common scale and framing on 26R. The helicopter crosses the
+    // same patch of pavement 90 feet up. All speeds are illustrative.
+    let rotor=code=="EC30"
+    let speed=if rotor {30.0} else {72.0}
+    let r=klas_axis(0)
+    let f=0.69-seconds*speed*0.514444/4517.0
+    let lat=r[0]+(r[2]-r[0])*f
+    let lon=r[1]+(r[3]-r[1])*f
+    Plane{lat:lat,lon:lon,feet:airport_level(lon)+(if rotor {90.0} else {0.0}),
+        track:270.0,speed:speed,ground:!rotor,opacity:256,model:airframe(code,"")}
+}
+
+// Check the projected centre in every crop, clear of the two credit rows.
+priv fn gallery_in_frame(clip:MapBox,x:f64,y:f64)->bool {
+    x>=clip.left.to_f64()+12.0 && x<clip.right.to_f64()-12.0 &&
+        y>=clip.top.to_f64()+12.0 && y<clip.bottom.to_f64()-26.0
+}
+
+fn gallery_flight(mut reports:Observations,mut city:WindowCity,clip:MapBox,code:str,clock:i64,elapsed:i64)->bool {
+    if code=="school" {
+        // Exercise the same opt-in circuit as the western camera test.
+        if city.cache.south.vgt.len()==0 {return false}
+        let jets=[RampJet{};2]
+        let n=vgt_turns(mut jets,city.pan,city.phase,AircraftSun{})
+        city.cache.west_example=true
+        for j in 0u64..n {
+            if gallery_in_frame(clip,2.0*jets[j].x,2.0*jets[j].y) {return true}
+        }
+        return false
+    }
+    // Bracket normal delayed playback. Key 1 is local to this fresh
+    // two-point example, outside the space returned by air_key.
+    let at=clock-AIR_OBSERVATION_MS
+    reports.flights.stamp=at+2000
+    for dt in [-2000i64,2000] {
+        let p=gallery_plane(code,elapsed+dt)
+        if code=="C172" && !vgt_apron(p.lat,p.lon) {return false}
+        if code!="C172" && !on_airfield(p.lat,p.lon) {return false}
+        air_insert(mut reports.flights,1,AirFix{at:at+dt,point:p})
+    }
+    let points=[Plane{};1]
+    if flight_points(mut points,reports.flights,clock)!=1 {return false}
+    let pos=apron_world(points[0])
+    gallery_in_frame(clip,2.0*pos.0-city.pan.x.to_f64(),2.0*pos.1-city.pan.y.to_f64())
+}

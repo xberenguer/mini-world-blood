@@ -1,5 +1,11 @@
 # Silverton Casino Lodge
 
+Look for a small shuttle rounding the bend beside the teal canopy.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798434909100,4195,3805"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/silverton.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/silverton.gif?v=vegas1" alt="The Silverton shuttle turns on the entrance drive beneath the lit hotel windows." width="720"></picture></a>
+
+[Watch the turn](https://xberenguer.github.io/mini-world-blood/#view=1798434909100,4195,3805) · The evening departure on December 27 at 9:15 p.m.
+
 With the valley survey enabled, pan to (4195, 3805). The hotel wraps
 around the blue pool. The large low roof to its west belongs to the
 casino. The teal entrance canopy faces the two one-way drives to the

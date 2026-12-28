@@ -1,5 +1,9 @@
 # North Strip and Downtown
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798848077680,0,-1344"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/westgate.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/westgate.gif?v=vegas1" alt="Two monorail trains pass beside Westgate." width="528"></picture></a>
+
+[Meet the two trains](https://xberenguer.github.io/mini-world-blood/#view=1798848077680,0,-1344) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/westgate-view.webp?v=vegas1) · Follow the line in both directions as the cars pass.
+
 The optional `north.bin` adds Fremont Street, the north Strip and a western flank to the existing South Strip and airport. It uses the same `strip_xy` calibration as [the southern map](../MAP.md). The camera moves across a single rectangle at fixed scale. The original origin stays at `(0,0)`.
 
 The [Sahara approach](NORTHTRAFFIC.md) carries traffic in both directions above the original map edge.
@@ -65,6 +69,10 @@ With both extensions available the Mac tour starts in the southern resorts, visi
 The optional bake uses OSM `building:colour` and `roof:colour` independently. It accepts six-digit hexadecimal colours and a small set of names. Unknown values keep the existing material estimates. A tag supplies a starting pigment. Simulated skylight, shaded faces and window bands then modify it. For example, [Fontainebleau’s mapped hotel tower](https://www.openstreetmap.org/way/134068318) uses a blue glass tag and [the Resorts World building part](https://www.openstreetmap.org/way/316303708) supplies separate wall and roof colours. These are interpretations of the extract, which can differ from current appearances.
 
 ## Night lighting
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437724000,-1700,-3170"><img src="https://xberenguer.github.io/mini-world-blood/gallery/horizon.webp?v=vegas1" alt="Downtown roads and parking areas outline the dark open blocks around Symphony Park." width="639"></a>
+
+[Compare streets and open ground at night](https://xberenguer.github.io/mini-world-blood/#view=1798437724000,-1700,-3170)
 
 This product was made utilizing [VIIRS Nighttime Lights](https://eogdata.mines.edu/products/vnl/) data produced by the Earth Observation Group, Payne Institute for Public Policy, Colorado School of Mines. See the [EOG data notice](https://eogdata.mines.edu/files/EOG_products_CC_License.pdf), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and [Elvidge et al., 2017](https://doi.org/10.1080/01431161.2017.1342050).
 

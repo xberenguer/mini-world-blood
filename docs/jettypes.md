@@ -1,5 +1,9 @@
 # Aircraft type, shape and scale
 
+<a href="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-jumbo.gif?v=vegas1"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-jumbo.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-jumbo.gif?v=vegas1" alt="A simulated Boeing 747-400 with broad swept wings rolls down runway 26R" width="750"></picture></a>
+
+[Open the simulated 747-400](https://xberenguer.github.io/mini-world-blood/gallery/example-flight-jumbo.gif?v=vegas1) · Compare the wings with the width of the runway. This offline capture uses a synthetic B744 report.
+
 An exact ICAO designator selects a representative length, wingspan and outline. Both Embraer 175 configurations are 31.68 m long. The E75L spans 28.65 m with extended tips and the E75S spans 26.00 m with the original winglets. Taxi speed, altitude, category and camera position have no effect on the selected dimensions.
 
 The [FAA Aircraft Characteristics Database](https://www.faa.gov/airports/engineering/aircraft_char_database) supplies the October 2024 reference. Of its 388 designators, 22 already had representative models. The table in `jettypes.blood` adds 364. B3XM, [25 helicopter designs and one gyroplane](ROTORCRAFT.md) and [76 additional fixed-wing designators](LIGHTTYPES.md) bring the total to 489. The [B2 flying wing](https://www.nationalmuseum.af.mil/Visit/Museum-Exhibits/Fact-Sheets/Display/Article/195832/USAFmuseum/northrop-b-2-spirit/) and [V22 tiltrotor](https://www.navy.mil/Resources/Fact-Files/Display-FactFiles/Article/2417719/v-22b-osprey-tilt-rotor-aircraft/v-22b-osprey-tilt-rotor-aircraft/) lack matching outlines. They follow the same category fallback as unknown types.
@@ -17,6 +21,10 @@ The opening fix can carry both course over ground and true heading. The renderer
 When the first position borrows a remembered shape and the second supplies an unrecognized nonempty type, the pair uses the second report's category or the generic shape. An opening shape supplied directly by the first report keeps priority. An absent type alone does not invalidate memory.
 
 ## Reading the table
+
+<a href="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-engines.gif?v=vegas1"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-engines.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-engines.gif?v=vegas1" alt="A simulated Boeing 727-200 on the same stretch of runway, shown at the same scale" width="750"></picture></a>
+
+[Open the simulated 727-200](https://xberenguer.github.io/mini-world-blood/gallery/example-flight-engines.gif?v=vegas1) · Same camera, speed and time of day as the 747 above. This synthetic B722 report produces a much shorter wingspan.
 
 Match column A exactly. Use length R and span Q with tip devices when given, otherwise span P. Multiply feet by 30.48 and round once to whole centimetres. The original measurements are often rounded to tenths of a foot. Individual variants and retrofits can differ. Existing manufacturer selections in `airframes.blood` take precedence.
 
@@ -36,6 +44,8 @@ Aircraft and shadows share approximate fixed-wing silhouettes. The supplemental 
 The map projects length along the heading and span across it. A124, A346, A388, B748, B778 and B779 exceed the 74 m by 65 m redraw area. These six keep their nominal measurements in the table and use one uniform reduction for the body, lights and shadow. All other named types use their nominal sizes.
 
 ## Reproducible checks
+
+The [offline gallery examples](../tools/galleryflight.blood.in) feed two invented positions into the usual playback buffer on each frame. A cyan tail in these clips shows how a report would look. The clips contain no real flight, registration or operator data. The [North Las Vegas lesson](VGTTRAINING.md) instead samples the simulated circuit directly.
 
 The [opening-pair fixtures](../src/airopeningtests.blood) use synthetic reports. They check an exact replacement after a long gap, both orders of a category conflict, later corrections, rejected headings and stationary aircraft. They also exercise C1 through C5 with ground and numeric altitude fields. All 45 focused release checks passed on Apple silicon, including paint vetoes, the six flight-light checks and the delayed replay cases.
 

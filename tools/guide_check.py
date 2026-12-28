@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Check published guide shots, clip posters and replay registration offline."""
+import argparse
+from html.parser import HTMLParser
+from pathlib import Path
+import re
+import struct
+from urllib.parse import urlsplit
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SITE = "https://xberenguer.github.io/mini-world-blood/"
+GALLERY = SITE + "gallery/"
+
+
+def require(valid, message):
+    if not valid:
+        raise ValueError(message)
+
+
+def read_shots():
+    shots = {}
+    for line in (ROOT / "tools/site-shots.txt").read_text().splitlines():
+        name, *args = line.split()
+        require(re.fullmatch(r"[a-z0-9-]+", name) and name not in shots, name)
+        values = list(map(int, args))
+        ms, x, y, col, row, w, h, count, step, fps, poster = values
+        require(0 <= col < col+w <= 512 and 1 <= row < row+h <= 237, name)
+        hold = name == "strip-day"
+        if hold:
+            require((count, step, fps) == (170, 100, 10), name)
+        require(0 <= poster < count <= (170 if hold else 160) and 1 <= fps <= 99, name)
+        require(1 <= step <= 259200000 and 1577836800000 <= ms, name)
+        require(ms + step*(count-1) <= 4102444800000, name)
+        header = f"P7\nWIDTH {w*5}\nHEIGHT {h*7}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n"
+        # gallery.sh verifies large sequences in groups of at most 120 MiB.
+        batch = min(count, (120*1024*1024) // (w*h*140))
+        require(batch >= 1 and batch * (w*h*140 + len(header)) <= 128*1024*1024,
+                f"{name} exceeds the gallery decoder limit")
+        shots[name] = values
+    return shots
+
+
+def canonical(value):
+    return value.split("?", 1)[0]
+
+
+class Guide(HTMLParser):
+    def __init__(self, path, shots):
+        super().__init__()
+        self.page = path.name
+        self.shots = shots
+        self.link = ""
+        self.poster = ""
+        self.count = 0
+        self.used = set()
+
+    def handle_starttag(self, tag, pairs):
+        args = dict(pairs)
+        if tag == "a":
+            self.link = args.get("href", "")
+        elif tag == "picture":
+            self.poster = ""
+        elif tag == "source" and "prefers-reduced-motion" in args.get("media", ""):
+            self.poster = args.get("srcset", "")
+        elif tag == "img":
+            self.check(args)
+
+    def handle_endtag(self, tag):
+        if tag == "a":
+            self.link = ""
+        if tag == "picture":
+            self.poster = ""
+
+    def check(self, args):
+        at = f"{self.page}:{self.getpos()[0]}"
+        url = canonical(args.get("src", ""))
+        if not url.startswith(GALLERY):
+            if url.startswith("gallery/"):
+                require((ROOT / "docs" / url).is_file(), f"{at} missing archive file")
+                self.count += 1
+            return
+        name = url[len(GALLERY):]
+        key, ext = name.rsplit(".", 1)
+        require(key in self.shots, f"{at} unknown {name}")
+        ms, x, y, _, _, w, h, n, step, _, _ = self.shots[key]
+        require(args.get("alt", "").strip(), f"{at} missing alt text")
+        require(ext == "webp" or (ext == "gif" and n > 1), f"{at} wrong media type")
+        if ext == "gif":
+            require(canonical(self.poster) == GALLERY + key + ".webp",
+                    f"{at} missing or mismatched reduced-motion poster")
+        if key.startswith("example-"):
+            require(canonical(self.link) == url, f"{at} offline exercise linked as live")
+        if self.link.startswith(SITE + "#view="):
+            view = urlsplit(self.link).fragment.removeprefix("view=")
+            time, cx, cy, *_ = map(int, view.split(","))
+            require((x, y) == (cx, cy) and ms <= time <= ms+(n-1)*step,
+                    f"{at} camera or time outside {key}")
+        self.count += 1
+        self.used.add(key)
+
+
+def check_output(folder, shots):
+    expected = set()
+    for key, row in shots.items():
+        expected.add(key + ".webp")
+        if row[7] > 1:
+            expected.add(key + ".gif")
+    actual = {f.name for f in folder.iterdir() if f.is_file() and not f.is_symlink()}
+    require(expected == actual, f"Unexpected or missing files: {sorted(expected ^ actual)}")
+    for name in sorted(expected):
+        key, ext = name.split(".")
+        w, h = shots[key][5:7]
+        with (folder / name).open("rb") as f:
+            b = f.read(32)
+        if ext == "gif":
+            require(b[:6] in (b"GIF89a", b"GIF87a"), name)
+            dims = struct.unpack_from("<HH", b, 6)
+        else:
+            require(b[:4] == b"RIFF" and b[8:16] == b"WEBPVP8L" and b[20] == 47, name)
+            size = struct.unpack_from("<I", b, 21)[0]
+            dims = (1 + (size & 16383), 1 + ((size >> 14) & 16383))
+        require(dims == (w*5, h*7), f"{name} dimensions {dims}")
+    print(f"Verified {len(expected)} encoded files at the registered cell dimensions.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--gallery", type=Path, help="completed Pages gallery directory")
+    parser.add_argument("--coverage", action="store_true", help="require images in every guide")
+    args = parser.parse_args()
+    shots = read_shots()
+    guides = sorted((ROOT / "docs").glob("*.md"))
+    guides += [ROOT / name for name in ("MAP.md", "DATA.md", "DEVELOPMENT.md", "PROGRESS.md")]
+    images = 0
+    used = set()
+    for path in guides:
+        page = Guide(path, shots)
+        page.feed(path.read_text())
+        page.close()
+        if args.coverage:
+            require(page.count, f"{path.name} has no registered footage")
+        used.update(page.used)
+        images += page.count
+    print(f"{len(guides)} guides, {images} images, {len(used)} unique Pages cameras and crops.")
+    if args.gallery:
+        check_output(args.gallery, shots)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,5 +1,11 @@
 # Two departures from McMullan's
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1797470998000,-150,1408"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/mcmullans.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/mcmullans.gif?v=75324cd" alt="The green shuttle with a cream roof pulls away from the lit pub door and turns down the parking aisle." width="720"></picture></a>
+
+[Follow the first hockey shuttle](https://xberenguer.github.io/mini-world-blood/#view=1797470998000,-150,1408) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/mcmullans-view.webp?v=75324cd) · Dec 16, 2026 · 5:29:58 PM
+
+Watch the last coats disappear into the doorway. [Start during boarding](https://xberenguer.github.io/mini-world-blood/#view=1797470960000,-150,1408) or [see the same turn in daylight on December 31](https://xberenguer.github.io/mini-world-blood/#view=1798741798000,-150,1408).
+
 At pan `-150 1408` look in the front lot of McMullan's Irish Pub,
 4650 West Tropicana Avenue, west of The Orleans. Use the South map
 with matching sunlight data. A whole-cell crop of `182 168 34 18`
@@ -82,6 +88,9 @@ required for replay.
 
 ## Checks
 
+<details>
+<summary>Timetable and turning checks</summary>
+
 Run `blood test --release --guard -k McMullans`. The four tests
 cover every home start against UTC, both departures, other events,
 daylight saving, a year boundary, leap days, rain, boarding, path,
@@ -98,3 +107,5 @@ Run `./projector --survey-check` with the public maps and
 Each includes boarding, a daylight run and the cleared lot.
 The local macOS release passed 1,564 guards and 336 frames per
 ASCII check. Two Linux-specific tests were skipped on macOS.
+
+</details>

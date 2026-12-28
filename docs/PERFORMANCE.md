@@ -1,5 +1,9 @@
 # Measuring the city
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437700000,560,350"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/return-home.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/return-home.gif?v=vegas1" alt="The foreground and the changing Strip pass through a moving camera." width="570"></picture></a>
+
+[Open the camera used here](https://xberenguer.github.io/mini-world-blood/#view=1798437700000,560,350) · The clip plays in slow motion. The measurements below use the running application.
+
 Use Blood 0.0.22 in release mode and identical local inputs for both hosts. Close other copies where possible and let compilation finish before timing. Keep the 512 × 238 character grid and the full 2560 × 1664 display raster. A smooth screen also depends on scheduling, uploads and the display server.
 
 For fixed-size AppKit tests of the same scene with and without the private surface pool, see [Mac frame delivery](UPLOAD.md). The measurements include separate draw and upload CPU times, transfer volume and submission gaps.

@@ -1,5 +1,11 @@
 # Returning shoppers on Route 207
 
+Follow the tiny shopper from the bus door to the refuge in the middle of Meadows Lane.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798487034000,-3760,-1592"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/meadows.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/meadows.gif?v=vegas1" alt="A passenger leaves Route 207 and crosses toward the mall, pausing partway across the road." width="680"></picture></a>
+
+[Meet the bus](https://xberenguer.github.io/mini-world-blood/#view=1798487034000,-3760,-1592) · Look right of center at 11:43:54 a.m. on December 28.
+
 At the [Springs Preserve camera](WEST.md) (−3760, −1592), look south of the mall for the [207](WESTBUS.md). The first simulated shopper on December 28, 2026 steps off at 11:43:54 Las Vegas time and boards the other way at 12:28:06. The same person, coat and home persist through the entire visit, including a rewind. The person is about two screen pixels tall.
 
 | Local time | Epoch milliseconds | What to look for |

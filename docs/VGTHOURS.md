@@ -1,5 +1,9 @@
 # North Las Vegas airport lighting
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1799589588000,-6080,-2912"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/vgt-opening.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/vgt-opening.gif?v=vegas1" alt="Rows of runway and taxiway lights appear on the dark North Las Vegas airfield" width="740"></picture></a>
+
+[Replay the 6 a.m. change](https://xberenguer.github.io/mini-world-blood/#view=1799589588000,-6080,-2912) · Watch the diagonal runway edges appear as the simulated winter lighting window opens.
+
 ## Runway lights
 
 The wallpaper dims the runway lights in daylight and limits them to published tower hours. This approximates likely visibility. It does not report actual light switches or pilot requests. After-hours calls appear only in tests and the seven expiry frames of `--west-check`.
@@ -24,6 +28,9 @@ The [FAA Chart Supplement entry for VGT](https://aeronav.faa.gov/afd/02OCT2025/s
 
 The input populations cover different time periods and types of traffic. The following calculation varies demand in the offline test. The ordinary renderer never uses that estimate. The archived LAS summaries retained daily totals by type and distance, with no hourly or location-specific records for VGT. No LAS activity was substituted for VGT.
 
+<details>
+<summary>How the offline test estimates after-hours requests</summary>
+
 * [Clark County Aviation, September 2026 summary, flight activity row and note 3](https://www.clarkcountynv.gov/adobe/assets/urn%3Aaaid%3Aaem%3A882a0b33-f330-4419-a245-9c117d13a05a/original/as/2025-Aviation-PM.pdf#page=1) reports 226,518 operations for calendar 2025 including transient, based and training activity. The 2026 number in the same table is a projection.
 * [VGT Airport Master Plan, draft chapter 2, tables 2.16–17](https://vgt.airportstudy.net/wp-content/uploads/sites/49/2025/08/VGT-Ch-2-Forecast-v5-EX-reduced-size.pdf#page=27) reports a 52% local share and assigns 6.9% to 22:00–07:00, with 93.1% in the other 15 hours. The rounded night share comes from FAA messages in 2022 and January–July 2023. The table’s 11,293 night and 153,488 day operations are estimates applied to the 164,781-operation baseline for the 12 months ending July 2023.
 * [The plan’s source comparison](https://vgt.airportstudy.net/wp-content/uploads/sites/49/2025/08/VGT-Ch-2-Forecast-v5-EX-reduced-size.pdf#page=4) warns that OPSNET excludes activity outside tower hours. [FAA TFMSC](https://www.aspm.faa.gov/aspmhelp/index/TFMSC.html) excludes most visual-rule traffic. The plan’s [tables 2.18–19](https://vgt.airportstudy.net/wp-content/uploads/sites/49/2025/08/VGT-Ch-2-Forecast-v5-EX-reduced-size.pdf#page=28) put the visual share at 96.3% for the baseline year and **assume** 75% of local operations are touch-and-go activity. The night split has substantial uncertainty for a training airport.
@@ -38,6 +45,8 @@ The model excludes repeated training circuits from new independent requests. The
 The 06:00–07:00 hour belongs to the nine-hour demand band but already falls in the simulated staffed period. After the handoff the model uses a broad daytime average until 22:00, then a much lower night average. The actual transition could be more gradual. The averages imply about 23.5 and 2.90 simulated requests per hour respectively. The precise probabilities are reproducible parameters and convey no additional measurement precision.
 
 Each UTC minute has one deterministic draw. A successful draw sets a sub-minute request time. The last 17 minute slots include every possible active timer, even if it started at the end of a minute. Each request restarts the full hold and the model fades for two seconds after expiry. The same release at handoff prevents an abrupt switch and does not assume that a new request occurred. Seeking and restarting need no stored state. Both Pacific clock changes stay inside the quiet band, and UTC slots keep the repeated hour distinct.
+
+</details>
 
 ## Checks
 

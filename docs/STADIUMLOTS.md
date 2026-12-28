@@ -1,5 +1,9 @@
 # Allegiant Stadium arrivals
 
+| [Game day](https://xberenguer.github.io/mini-world-blood/#view=1798405500000,1360,1060) | [Concert](https://xberenguer.github.io/mini-world-blood/#view=1823141400000,1360,1060) |
+| :---: | :---: |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798405500000,1360,1060"><img src="https://xberenguer.github.io/mini-world-blood/gallery/gameday.webp?v=vegas1" alt="Stadium lots and the active plaza before a game." width="332"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1823141400000,1360,1060"><img src="https://xberenguer.github.io/mini-world-blood/gallery/concert.webp?v=vegas1" alt="The same parking areas during the concert replay." width="332"></a> |
+
 At the South stop, look on both sides of the bowl and south of the field. The early rows of parked cars fill gradually. Groups on the walkways turn back after the event. In the southeast corner, longer blue and silver marks show the coach arrivals. All activity is a deterministic illustration of a [dated local fixture](LANDMARKS.md#stadium-calendar). There are no occupancy sensors, passenger records or live vehicle traces in this layer.
 
 ## What to look for

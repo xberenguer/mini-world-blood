@@ -2,9 +2,9 @@
 
 An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas keeps local time, down to the queues at traffic lights and the last fountain show at midnight.
 
-**[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · [165 things to find and 212 replay links](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
+**[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · [165 things to find](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
 
-[57 animations with close-ups](docs/WATCH.md) · [Replays by date](docs/REPLAYS.md) · [City details](docs/DETAILS.md) · [Ideas](docs/IDEAS.md)
+[57 animations with close-ups](docs/WATCH.md) · [56 Sphere designs in pictures](docs/SPHERE-SHOWS.md) · [Replays by date](docs/REPLAYS.md) · [City details](docs/DETAILS.md) · [Ideas](docs/IDEAS.md)
 
 <a href="https://xberenguer.github.io/mini-world-blood/"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/strip-day.webp?v=day-hold-2"><img src="https://github.com/xberenguer/mini-world-blood/releases/download/strip-day-1/strip-day.gif" alt="A day on the Las Vegas Strip. The sun rises, hotel shadows turn and the Sphere lights up again after sunset." width="100%"></picture></a>
 

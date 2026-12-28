@@ -1,5 +1,9 @@
 # Caesars Palace and Flamingo lighting
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437724000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/palace-lights.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/palace-lights.gif?v=vegas1" alt="Warm towers at Caesars Palace face the pink lights of the Flamingo entrance." width="592"></picture></a>
+
+[Find the two façades](https://xberenguer.github.io/mini-world-blood/#view=1798437724000,0,0) · Look for the small pylon above the cream towers and the pink entrance lights to the right.
+
 [Issue #4](https://github.com/xberenguer/mini-world-blood/issues/4) covers the two properties on the registered City 1 illustration. The existing cream and rose tower lighting and independently occupied hotel rooms remain in place. [The new Blood layer](../src/facades.blood) picks out the small signs that were still dark or washed in the general building color.
 
 ## What the references support

@@ -1,5 +1,11 @@
 # Keeper talk at the Flamingo
 
+The pink flock gathers around a yellow coat, then spreads out again.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798394580000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/flamingos.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/flamingos.gif?v=vegas1" alt="Pink flamingos cluster beside the keeper and visitors on a green garden path." width="650"></picture></a>
+
+[Join the keeper talk](https://xberenguer.github.io/mini-world-blood/#view=1798394580000,0,0) · The clip spans 9:50 to 10:16 a.m. on December 27, 2026.
+
 Go **Home**. Look a little right of centre for the patch of green
 behind the Flamingo. On December 27, 2026, start at 9:50 a.m. Las
 Vegas time. Watch for a yellow coat coming up the garden path. A few

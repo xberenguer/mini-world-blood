@@ -1,5 +1,11 @@
 # Symphony Park
 
+The Downtown Loop pauses on Promenade Place as the matinee crowd arrives.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798407128800,-1650,-2874"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/symphony.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/symphony.gif?v=vegas1" alt="A shuttle stops west of Reynolds Hall while visitors approach the theater through Symphony Park." width="730"></picture></a>
+
+[Meet the matinee shuttle](https://xberenguer.github.io/mini-world-blood/#view=1798407128800,-1650,-2874) · December 27, 2026 shortly after 1:32 p.m.
+
 With the north survey, move to `north_pan(-1650,-2874)`. The tall silver
 crown just left of center belongs to Reynolds Hall. Boman Pavilion sits
 immediately to the left. Watch Promenade Place west of the pavilion for

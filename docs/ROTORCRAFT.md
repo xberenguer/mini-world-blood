@@ -1,6 +1,13 @@
 # Helicopter and gyroplane profiles
 
+<a href="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-rotor.gif?v=vegas1"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-rotor.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-rotor.gif?v=vegas1" alt="A small simulated H130 helicopter moving above a diagonal runway at dusk" width="750"></picture></a>
+
+[Open the simulated H130](https://xberenguer.github.io/mini-world-blood/gallery/example-flight-rotor.gif?v=vegas1) · Follow the cyan speck above the runway. This offline EC30 example uses a synthetic track 90 feet above the pavement.
+
 [FAA JO 7360.1K](https://www.faa.gov/documentLibrary/media/Order/FAA_Order_JO_7360.1K_Aircraft_Type_Designators.pdf), PDF pp. 10–11, 18, 21, 23, 39, 51, 63–65, 72, 95, 99–100, maps the designators. The [shape table](../src/airframes.blood) uses one representative variant per code. Length includes the tail boom and excludes turning main blades. Disc is main rotor diameter. Both measurements are in metres. The family does not identify an owner, livery or mission.
+
+<details>
+<summary>Rotor diameters, blade counts, drawings and variant choices</summary>
 
 | Code | Representative and drawing | Length | Disc | Main blades | Recognition |
 |---|---|---:|---:|---:|---|
@@ -38,6 +45,8 @@ Earlier EC145 C-2s have an open tail rotor. H145 D-3s have five blades on a 10.8
 The Bo 105 drawing measures to the tail rotor axis. For EC25 the Airbus external drawing shows 16.79 m, while the [EASA type sheet](https://www.easa.europa.eu/en/downloads/7955/en#page=22) lists 16.49 m for the fuselage. The model follows the drawing and uses the type sheet’s five-blade disc.
 
 For S64, the manufacturer’s drawing gives an external fuselage length of 21.20 m. The [EASA sheet](https://www.easa.europa.eu/en/downloads/7953/en#page=8) gives a much longer 27.23 m dimension, close to the full turning envelope. Its 21.95 m rotor diameter agrees with the [Vertical Flight Society](https://vertipedia.vtol.org/aircraft/getAircraft/aircraftID/206) and the nominal 72 ft rotor. We use that value because the metric and imperial rotor diameters on the manufacturer’s sheet disagree. The [air crane](../src/aircrane.blood) has fixed outriggers and an estimated beam centre at 3.2 m above the pavement. No load or mission equipment is assumed.
+
+</details>
 
 ## Appearance on the map
 
@@ -77,6 +86,9 @@ Twenty-three supported rotorcraft designators appeared in that sample, accountin
 
 The seven designators EC30, AS50, H500, R44, EC45, R22 and A139 accounted for 147,582 of the 162,383 rotorcraft rows. They informed the lighting work. Removing the altitude filter revealed two additional codes with 28 BK17 and 12 B429 observations within 25 nautical miles. Neither appeared in the 0–12,000 ft or surface subsets. These counts support recognizing the designators without assigning local traffic, operators or routes.
 
+<details>
+<summary>Lighting checks and visibility results</summary>
+
 Run `blood test --release --guard -k Rotorcraft`. The [tests](../src/rotortests.blood) cover exact size and disc projection, hover heading, protected fields, expiry, clipping at all four edges, damage masks, a repeatable beacon, shadows and printable output for both active and stopped aircraft.
 
 The [lighting checks](../src/rotorlighttests.blood) cover mount dimensions, port and starboard colours, pulse timing and time seeks. Seven types at eight headings and two offsets over solid day and night backgrounds produce 672 pairs of projected, detailed ASCII samples. The beacon changed all 448 hover and moving pairs and none of the 224 stopped pairs. These comparisons check a visible pulse anywhere on the aircraft. Adjacent coloured points can still merge.
@@ -84,5 +96,7 @@ The [lighting checks](../src/rotorlighttests.blood) cover mount dimensions, port
 These five forward-light profiles account for 28,267 of the 30,892 supported rotorcraft surface rows in the same 25 nautical mile replay. A separate synthetic comparison held the blade state, heading and exposure fixed. All 160 surface-to-hover and 64 taxi-to-crawl pairs changed the ASCII image. All 160 controls stayed equal. In 200 of the 224 changed pairs one pixel reached a summed absolute RGB difference of at least 24. The weaker changes mainly involved the dim taxi point on bright pavement.
 
 For the earlier 24 profiles on Apple silicon, all 2,880 cached frames matched fresh ASCII redraws of synthetic reports over the prepared map. These included 720 motion blends and 168 frames with the rotorcraft centre offscreen and its shadow centre inside the view. The test covered seeks in both directions, daylight, night, hover, stopped rotors, clipped pans and report expiry. In 9,216 separate draws across 16 headings, four offsets, two rotor states and three flat backgrounds, every profile changed the printable output. This checks visibility against flat colours. It cannot guarantee that every detail remains distinct over textured terrain.
+
+</details>
 
 Next, compare shadow placement over surveyed elevations away from the airport. Until a reliable elevation is available, keep the existing fade above the runway datum.

@@ -10,13 +10,25 @@ Select a time to open the full map at that moment. Each pair keeps the same came
 
 ## Silverton
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1783188021568,4195,3805"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/silver-tray.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/silver-tray.gif?v=vegas1" alt="A walker reappears at the Silverton pool with a tray." width="475"></picture></a>
+
+[Follow the guest](https://xberenguer.github.io/mini-world-blood/#view=1783188021568,4195,3805)
+
 Find the pale green walker near (1282, 701) on the south deck. The guest crosses the same point empty-handed and then carrying a pale tray with an orange accent. The [summer program](SILVERTON.md#timetables-and-weather) gives the food service hours. The [walk](../src/silverpool.blood) uses the first full circuit after food service opens. The detour, 4.6-second stop under cover and tray are illustrative.
 
 ## Sunset Park
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1776009239000,6072,365"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/pond-start.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/pond-start.gif?v=vegas1" alt="A small racing boat throws spray around the first turn." width="496"></picture></a>
+
+[Watch the starting turn](https://xberenguer.github.io/mini-world-blood/#view=1776009239000,6072,365)
+
 Start with clear water. Follow the quickest boat around the upper left bend near (1381, 767). The [wake](../src/pondink.blood) opens on the outside of the turn. Compare the straight at `1776009248900` and the opposite bend near (1470, 800) at `1776009253700`. The [08:54 Sport Hydro results](https://namba19.liverc.com/results/?id=6671088&p=view_race_result) record six boats with one timed lap each. The [replay](SUNSET-MODELS.md#race-records) starts at second zero of the posted minute. Lanes, turn positions and spray are estimates.
 
 ## DISCOVERY
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1799182310000,-1650,-2874"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/school-wave.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/school-wave.gif?v=vegas1" alt="The last pair in a school group step toward the yellow coach." width="475"></picture></a>
+
+[Replay the school group](https://xberenguer.github.io/mini-world-blood/#view=1799182310000,-1650,-2874)
 
 Look just right of the yellow coach near (1058, 867). The last pair slows at the bend and holds from 12:51:48.304 to 12:51:50.104. At `1799182312000` the pair is stepping toward the door. In the quiet frame the pair has boarded and the door remains open. Other museum visitors can still pass.
 

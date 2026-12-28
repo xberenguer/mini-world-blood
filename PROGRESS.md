@@ -1,6 +1,23 @@
 # Las Vegas development log
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-2880,3984"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/spanish-trail-year.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/spanish-trail-year.gif?v=vegas1" alt="A growing year over the Spanish Trail fairways." width="612"></picture></a>
+
+[See the growing year](https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-2880,3984) · [More scene guides](docs/DETAILS.md)
+
 ## 28 December 2026
+
+### Scenes in the guides
+
+The [place guide](docs/EVENTS.md) and [replay calendar](docs/REPLAYS.md)
+now show the scenes alongside their times. Follow the same car [in and
+out of a space](docs/HOUSEHOLDS.md), visit the [South Point shuttle](docs/SOUTHPOINT.md)
+or browse [all 56 Sphere designs](docs/SPHERE-SHOWS.md). The Home animation
+presses the shared camera key and checks both travel and landing. Offline
+aircraft and Lake Sahara exercises stay separate from public camera links.
+
+For the next venue, choose a recognizable before and after, record its
+time, and check the finished [ASCII frames](DEVELOPMENT.md#ascii-gallery)
+with and without animation. The public gallery contains captures only.
 
 ### Tropicana and the Southeast
 

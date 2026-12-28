@@ -1,5 +1,9 @@
 # North Las Vegas surface reports
 
+<a href="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-cessna.gif?v=vegas1"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-cessna.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-cessna.gif?v=vegas1" alt="A simulated Cessna 172 follows the center of runway 12L at North Las Vegas" width="750"></picture></a>
+
+[Open the simulated surface report](https://xberenguer.github.io/mini-world-blood/gallery/example-flight-cessna.gif?v=vegas1) · Two synthetic positions keep this C172 on the pavement. The offline example shows interpolation between them.
+
 The [Blood helpers](../src/vgtapron.blood) define a deliberately small area for aircraft ground reports at VGT. A report needs both compatible metadata and a point on selected pavement. This is a visual estimate with gaps. Do not use it for navigation.
 
 ## Mapped area
@@ -32,6 +36,9 @@ Ground pairs follow the same straight interpolation as KLAS. Every intermediate 
 
 ## Coverage and capacity
 
+<details>
+<summary>Feed radius, capacity and replay checks</summary>
+
 Both hosts [request one circle](../src/airarea.blood) centred on 36.08° N, 115.15° W. A great-circle calculation using a 6,371 km sphere puts the farthest selected pavement at 8.54 nautical miles or less and the entire mapped airfield within 8.70. The former 8 nautical mile search included about 54% of the selected pavement by area. Nine nautical miles includes it all. Reception, filtering and capacity can still leave gaps.
 
 The [adsb.fi public API](https://github.com/adsbfi/opendata#limits) permits up to 250 nautical miles and one public request per second. The existing cadence stays at five seconds after success. Flight data by [adsb.fi](https://adsb.fi/) for personal, noncommercial use under [its terms](https://github.com/adsbfi/opendata#terms).
@@ -39,6 +46,8 @@ The [adsb.fi public API](https://github.com/adsbfi/opendata#limits) permits up t
 The [712-hour replay](LIGHTTYPES.md#coverage-check) averaged about 23 and 34 observations per 30-second interval across all heights and surface reports within 8 and 25 nautical miles respectively. [World Flights](https://huggingface.co/datasets/milleleaf/world-flights) samples [adsb.lol contributors](https://www.adsb.lol/) under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). This separate archive cannot establish peak traffic or actual adsb.fi response sizes at nine miles.
 
 Run `blood test --release --guard -k 'Aircraft area' -k 'Mac feed'` offline. Two synthetic responses each contain 255 padded rows of 1,024 bytes plus framing and whitespace, totalling 262,142 bytes. The Mac accepts 262,143 bytes. The 262,144-byte Linux buffer reserves a terminator and rejects a full buffer, leaving 262,142 usable bytes. The common parser retained its first 48 eligible tracks, split evenly between the two airports in this test. A full pool skips additional new tracks. A body above the [Mac](../src/macfeed.blood) or [Linux](../src/updates.blood) limit is discarded.
+
+</details>
 
 ## Height and checks
 

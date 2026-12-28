@@ -1,5 +1,11 @@
 # Road crews on and near Tropicana
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1711441200000,1412,748"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rail-lift.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rail-lift.gif?v=75324cd" alt="Two yellow lifting arms rise in the lit median while cars pass in the open lane." width="720"></picture></a>
+
+[Watch the rail lift by OYO](https://xberenguer.github.io/mini-world-blood/#view=1711441200000,1412,748) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/rail-lift-view.webp?v=75324cd) · Mar 26, 2024 · 1:20 AM
+
+This replay shows the March 2024 median work. [Compare the same spot at 9:30 AM](https://xberenguer.github.io/mini-world-blood/#view=1711470600000,1412,748) after the equipment clears.
+
 The three sites below have different histories. Each uses a finite
 Pacific time window. There is no live closure feed. The road reports
 give places, lane counts and work descriptions. They do not give
@@ -25,6 +31,12 @@ One worker approaches the equipment from the truck while the other
 waits clear of the tool. The arm settles when the crew leaves. The
 cable spool shrinks during the last stage of the power work. Sunlight
 moves the short shadows and the mast lamps fade out after dawn.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798470900000,780,1038"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/sinatra.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sinatra.gif?v=75324cd" alt="Workers move beside a truck, drums and cable on the reduced stretch of Frank Sinatra Drive." width="760"></picture></a>
+
+[Follow Frank Sinatra Drive under the overpass](https://xberenguer.github.io/mini-world-blood/#view=1798470900000,780,1038) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/sinatra-view.webp?v=75324cd) · Dec 28, 2026 · 7:15 AM
+
+[Return at 10:45 PM](https://xberenguer.github.io/mini-world-blood/#view=1798526700000,780,1038) to see the tools folded away and the amber warnings still on.
 
 ## Evidence and choices
 

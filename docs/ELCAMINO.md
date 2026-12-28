@@ -1,5 +1,11 @@
 # St John the Baptist, El Camino Road
 
+Watch the parking rows fill as the morning shadow moves across the courtyard.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798394400000,-1052,3036"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/el-camino.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/el-camino.gif?v=vegas1" alt="Cars gather around St John the Baptist as sunlight reaches the church dome." width="660"></picture></a>
+
+[Visit the church on Sunday](https://xberenguer.github.io/mini-world-blood/#view=1798394400000,-1052,3036) · The clip covers two hours. The replay starts at 10 a.m.
+
 [St John the Baptist Greek Orthodox Church](https://www.vegasgreekorthodox.com/contact/) is at 5300 South El Camino Road. The [parish history](https://www.vegasgreekorthodox.com/our-history) describes the church and shows the front elevation. See the [parish calendar](GREEKCALENDAR.md) for services and festivals and [Hacienda and Russell](HACIENDATRAFFIC.md) for the surrounding traffic.
 
 Watch [a reader cross the courtyard](BOOKSTORE.md) after Sunday liturgy or during weekday bookstore hours.

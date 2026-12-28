@@ -1,5 +1,9 @@
 # Projecting a moving camera
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437700000,560,350"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/return-home.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/return-home.gif?v=vegas1" alt="The Strip moves past the camera before it settles on Home." width="570"></picture></a>
+
+[Recreate the return](https://xberenguer.github.io/mini-world-blood/#view=1798437700000,560,350) · Use Home from this starting view. The slower playback makes the settling motion visible.
+
 On the 15-stop tour with the combined city from #50 and the Town Square park layer, before adding four-pair projection, glyph projection averaged 4.76 of 7.42 ms per moving frame. Preparing the district image took 0.69 ms and camera resampling 0.50 ms. This profile covered all 3,600 travel frames on a shared Apple silicon Mac.
 
 [Four Blood SIMD lanes](../src/inkgroups.blood) process four adjacent cell pairs together. Each pair shares a source column. Dense and sparse updates retain the same rounding, contrast ties, palette and damage masks. No new buffers persist between frames. Clang `-O2` on isolated arm64 release IR reported a 688-byte static stack frame for `raster_rows`, up from 448.

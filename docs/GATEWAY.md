@@ -1,5 +1,11 @@
 # Gateway Arches beside the STRAT
 
+A pair of walkers stops for a photo as light sweeps over the arches.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798432289000,-730,-1824"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/gateway-arches.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/gateway-arches.gif?v=vegas1" alt="Blue and white light travels across two curved beams above a pink sign on Las Vegas Boulevard." width="680"></picture></a>
+
+[Follow the pair](https://xberenguer.github.io/mini-world-blood/#view=1798432289000,-730,-1824) · Start at the crossing south of the sign and watch for the turn toward the STRAT.
+
 Look just right of the STRAT tower, near the centre of `north_pan(-730,-1824)`. The two blue ribs cross over Las Vegas Boulevard between Bob Stupak and St. Louis. The southwest rib passes in front of the suspended pink sign. [Existing photographers](NORTHWALK.md) still pause on the [hotel approach](https://www.openstreetmap.org/way/1517444867). Others turn toward the arches from the Bob Stupak crossing.
 
 ## Scale and registration

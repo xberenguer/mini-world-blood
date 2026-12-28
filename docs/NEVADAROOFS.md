@@ -1,5 +1,9 @@
 # Nevada building footprints
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798401600000,-2880,3984"><img src="https://xberenguer.github.io/mini-world-blood/gallery/spanish-roofs.webp?v=vegas1" alt="Residential roofs along the greens of Spanish Trail." width="695"></a>
+
+[Inspect the rooflines](https://xberenguer.github.io/mini-world-blood/#view=1798401600000,-2880,3984) · The finished neighborhood combines both footprint sources. The image does not distinguish individual providers.
+
 The [offline reader](../src/nevadaroofs.blood) supplements two parts of the Las Vegas survey with candidate building outlines. Source © Microsoft, [USBuildingFootprints](https://github.com/microsoft/USBuildingFootprints), [Open Data Commons Open Database License](https://opendatacommons.org/licenses/odbl/1-0/). Microsoft extracted these polygons by computer vision from imagery of varying ages. A footprint alone establishes neither current construction nor a building's height, use or occupancy. Keep source credit with any redistributed survey.
 
 ## Input and output

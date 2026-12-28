@@ -1,5 +1,11 @@
 # Radio-controlled boats at Sunset Park
 
+Seven model boats round the first turn at Sunset Park.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1775930760000,6072,365"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/sunset-race.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sunset-race.gif?v=vegas1" alt="Small coloured hulls leave short streaks of foam as they race clockwise across the dark pond." width="720"></picture></a>
+
+[See the race start](https://xberenguer.github.io/mini-world-blood/#view=1775930760000,6072,365) · The April 11, 2026 heat sets the timing. The boats follow simulated paths.
+
 [Clark County](https://www.clarkcountynv.gov/government/departments/parks___recreation/services/area_reservations/sunset-park-webpage) lists an RC boat ramp at Sunset Park. [Nevada Department of Wildlife](https://www.ndow.org/waters/sunset-park-pond/) describes a 14-acre pond and possible fishing closures along the southwest bank during model boat events. The scene draws miniature powered craft on this pond. I found no confirmed sail regatta at this site.
 
 ## Race records

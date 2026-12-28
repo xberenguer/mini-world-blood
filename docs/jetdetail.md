@@ -1,5 +1,9 @@
 # Swept jet detail
 
+<a href="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-jumbo.gif?v=vegas1"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-jumbo.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-jumbo.gif?v=vegas1" alt="A broad simulated Boeing 747-400 passes a runway exit, with a cyan mark at its tail" width="750"></picture></a>
+
+[Open the simulated 747-400](https://xberenguer.github.io/mini-world-blood/gallery/example-flight-jumbo.gif?v=vegas1) · Look at the span on either side of the runway centerline. This offline example uses a synthetic B744 report.
+
 ## Reported 737-800 and MAX 8
 
 The [737-800 with winglets, section 2.2.12](https://www.boeing.com/content/dam/boeing/v2/airports/acaps/737_RevA.pdf#page=60) and [737-8, section 2.2.2](https://www.boeing.com/content/dam/boeing/v2/airports/acaps/737MAX_RevK.pdf#page=26) both show a 3.76 m fuselage width. For the exact B738 and B38M shape records the body half-width in fine units is 14 times 376 cm divided by the catalog span in cm. The map side stroke uses half that offset. The fine pass and shadow share the new plan. The soft rim, length, wings, engines and tail approximation remain unchanged. Generic, category and scheduled shapes retain their old width.

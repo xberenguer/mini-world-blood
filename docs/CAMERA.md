@@ -1,5 +1,9 @@
 # Return to the Strip
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437700000,560,350"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/return-home.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/return-home.gif?v=vegas1" alt="The camera moves back toward the Strip, coasts a little past Home and settles." width="570"></picture></a>
+
+[Start south of Home](https://xberenguer.github.io/mini-world-blood/#view=1798437700000,560,350) · This slowed replay uses the Home key. Your camera only moves when you ask it to.
+
 Returning home springs back to the original Strip and Sphere view in about half a second nearby or just under a second from across the valley. The zoom stays fixed. Grab the border mid-flight to take control again. The selected time keeps running. A held edge stops, and releasing the mouse leaves the camera at home.
 
 ## macOS

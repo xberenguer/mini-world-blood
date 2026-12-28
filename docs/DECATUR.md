@@ -1,5 +1,14 @@
 # Late pickup at Decatur and Tropicana
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798441976000,-150,1408"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/decatur.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/decatur.gif?v=75324cd" alt="The first car rounds the dark restaurant as the next pair of brake lights reaches the window." width="720"></picture></a>
+
+[Watch the pickup lane](https://xberenguer.github.io/mini-world-blood/#view=1798441976000,-150,1408) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/decatur-view.webp?v=75324cd) · Dec 27, 2026 · 11:12:56 PM
+
+The lobby has closed. Look for a small patch of gold at the window. [See the lobby before 10 PM](https://xberenguer.github.io/mini-world-blood/#view=1798435739000,-150,1408) or [come back after both cars leave](https://xberenguer.github.io/mini-world-blood/#view=1798442099000,-150,1408).
+
+<details>
+<summary>Camera and timing for the one-minute replay</summary>
+
 Start at pan `-150 1408` with the South map and matching sunlight
 survey. Stay on the same view as [The Orleans](ORLEANS.md) and look
 down and left, just east of South Decatur Boulevard. Use whole cells
@@ -10,6 +19,8 @@ Start a one-minute replay at `1798441976000` and advance one second
 per frame. The first car leaves the window, rounds the corner and
 clears the lane. A second car rolls up and stops. For a closer look
 at the turn, use 48 frames at 500 ms starting at `1798441980000`.
+
+</details>
 
 | Las Vegas time on December 27, 2026 | UTC milliseconds | What to look for |
 | --- | --- | --- |
@@ -54,6 +65,9 @@ change how clearly the lights show. These are simulated effects.
 
 ## Checks
 
+<details>
+<summary>Registration, hours and repeatability</summary>
+
 Run `blood test --release --guard -k Decatur`, then
 `./projector --survey-check` on the public maps and
 `./projector --ascii-check` with the matching illustrated plates.
@@ -67,3 +81,5 @@ about 6 microseconds in one release probe, excluding the rest of the
 district and glyph fitting.
 
 The next candidate is a game-night shuttle outside McMullan's.
+
+</details>

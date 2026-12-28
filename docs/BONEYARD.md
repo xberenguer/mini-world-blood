@@ -1,5 +1,11 @@
 # A walk through the Neon Boneyard
 
+Watch the pink lights at the far end of the Neon Boneyard.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798425003400,-1452,-3300"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/boneyard.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/boneyard.gif?v=vegas1" alt="A pink light moves at the bottom of a diagonal row of red, amber and blue neon signs." width="660"></picture></a>
+
+[Walk the aisle](https://xberenguer.github.io/mini-world-blood/#view=1798425003400,-1452,-3300) · At 6:30 p.m., look for the smaller chase near the entrance.
+
 Go to the north end of [Downtown](NORTH.md) and use display pan
 `-1452 -3300`. Look near the upper middle of the view for a diagonal
 line of coloured signs. Try December 27, 2026 at 3:30 p.m. in Las

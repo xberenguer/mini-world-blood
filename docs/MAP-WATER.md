@@ -1,5 +1,9 @@
 # Water on the surveyed map
 
+| [Lake Jacqueline and the lagoon](https://xberenguer.github.io/mini-world-blood/#view=1784395854000,-10080,-700) | [The pool by the courts](https://xberenguer.github.io/mini-world-blood/#view=1798391228000,-2880,3984) |
+| :---: | :---: |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1784395854000,-10080,-700"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/lagoon.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/lagoon.gif?v=vegas1" alt="A paddle boat leaves a narrow wake beside swimmers in the lagoon." width="332"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798391228000,-2880,3984"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/west-laps.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/west-laps.gif?v=vegas1" alt="A red-capped swimmer turns at the pool wall." width="332"></picture></a> |
+
 [OpenStreetMap](https://www.openstreetmap.org/copyright) distinguishes water from swimming pools and fountains. The [map reader](../src/mapdata.blood) already recognizes those categories. The [night renderer](../src/mapwater.blood) now keeps them separate through projection. Light levels are illustrative. The map has no live measurements of individual pool lamps.
 
 * Open water stays dark. Nearby lamps on land can produce a small reflection at the bank. Water cannot seed a street lamp.

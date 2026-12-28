@@ -1,5 +1,9 @@
 # Las Vegas data
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798315267000,4000,500"><img src="https://xberenguer.github.io/mini-world-blood/gallery/airfield.webp?v=vegas1" alt="Airside aprons and taxiways around the terminal buildings." width="612"></a>
+
+[Inspect the airport](https://xberenguer.github.io/mini-world-blood/#view=1798315267000,4000,500) · This fixed view uses the illustrated airport survey and the local flight model.
+
 ## What is real
 
 This is a stylized view of Las Vegas. The time, geometry and schedules come from different sources and dates. A simulated detail can appear beside an observation.

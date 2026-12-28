@@ -1,5 +1,9 @@
 # Harry Reid International Airport
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798402811600,2682,1533"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/landing.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/landing.gif?v=75324cd" alt="A white jet descends from the upper right onto a sunlit diagonal runway at Harry Reid" width="740"></picture></a>
+
+[Replay the landing](https://xberenguer.github.io/mini-world-blood/#view=1798402811600,2682,1533) · Watch the gap between the wings and their shadow close over the runway.
+
 ## What moves
 
 The extended map shows KLAS at its registered scale. **Amber tails** mark simulated aircraft. In the offline city and time previews, aircraft land on 26L, 26R, 01L or 19R, taxi to four D gates, hold at the stand, push back and leave on 26R or 01R. Fewer of these trips run overnight. Flight assignments, speeds, taxi choices, occupancy and timing are simulated.
@@ -15,6 +19,9 @@ This is an illustrative desktop scene. It cannot establish current runway use, a
 ## Aircraft sizes in the offline fleet
 
 The four moving D-gate flights draw from [monthly airline counts](GATE-TURNS.md#aircraft-sizes-by-operator). The airport-wide reference has eight [narrowbody sizes](../src/turnfleet.blood). Each booking keeps its length and span from the first approach sample through the last climb, even when the Pacific clock changes. The body, lamps and shadow use those dimensions. Speed, turn time and paint remain illustrative. The [57 other stands](#aircraft-at-the-surveyed-stands) have their own size limits. [Reported aircraft](#scale-and-pavement) retain their separate type and category rules.
+
+<details>
+<summary>Airline counts, dimensions and size checks</summary>
 
 The [Bureau of Transportation Statistics T-100 Segment table, all carriers](https://www.transtats.bts.gov/DL_SelectFields.aspx?QO_fu146_anzr=Nv4+Pn44vr45&gnoyr_VQ=FMG) provides monthly traffic by aircraft type. For Nevada, October 2025 through September 2026, select destination LAS, [scheduled passenger/cargo service F](https://www.transtats.bts.gov/Download_Lookup.asp?Y11x72=Y_fReiVPR_PYNff) and [passenger configuration 1](https://www.transtats.bts.gov/Download_Lookup.asp?Y11x72=Y_NVePeNSg_PbaSVT). Sum `DEPARTURES_PERFORMED` for each [type code](https://www.transtats.bts.gov/Download_Lookup.asp?Y11x72=Y_NVePeNSg_glcR). Each performed segment into LAS counts once. The selected families account for 168,287 of 184,706 arrivals in this sample, or 91.1%. These airport-wide totals do not specify individual gates or assignments.
 
@@ -33,6 +40,8 @@ Some type codes cover several variants. Dimensions use nominal examples from [Ai
 
 Run `blood test --release --guard -k 'KLAS fleet' -k 'KLAS operator'`. At camera (4803, 372) on the valley map compare the 737-800 at `1782928817000` ms and the A321 at `1782938417000` ms. Both are modeled 26R touchdowns on July 1, 2026. Add 203,000 ms and use (4062, 593) to see the same aircraft docked at D41.
 
+</details>
+
 ## Parallel arrivals
 
 The airport’s [Q3 2026 runway chart, page 14](https://assets.ctfassets.net/2pnrhs9eukyp/72fAkrHm4REz16qkpQOEcw/3a03c79e2e2f6e439b62a7c9b0c83357/2026_3rd_Quarter_Noise_Complaint_and_Land_Use_Review_Report.pdf#page=14) groups 26L and 26R together. The pair handled 78%, 81% and 82% of arrivals over 75,000 pounds in July, August and September. The [FAA overview](https://www.fly.faa.gov/ois/static/html/Information/west/zla/las/las_tm.htm) describes 26L arrivals and 26R departures among several configurations. The public totals do not tell us how to split arrivals between the two.
@@ -45,6 +54,9 @@ The [26L path](../src/parallelarrival.blood) follows the curved A5 exit. The air
 
 With the [valley map](VALLEYROADS.md#prepare-and-check), a jet can approach from south of the airport and land on 01L. The [FAA overview of LAS](https://www.fly.faa.gov/ois/static/html/Information/west/zla/las/las_tm.htm) describes a 1/26 pattern with arrivals on 01L and 26L. The simulation uses those two approaches during the northbound departure periods described below. It chooses the approach at the scheduled touchdown, so a later change of period never redirects an aircraft already en route.
 
+<details>
+<summary>Quarterly arrival shares for the northbound pair</summary>
+
 Clark County reports monthly shares of arrivals over 75,000 pounds for **01L and 01R combined**. The simulation represents the pair with 01L. This is a sample of a historical year. The airport can also receive aircraft on other runways.
 
 | Report | First month | Second month | Third month |
@@ -54,11 +66,16 @@ Clark County reports monthly shares of arrivals over 75,000 pounds for **01L and
 | [Q2 2026, p. 14](https://assets.ctfassets.net/2pnrhs9eukyp/5nd3dPYdwSLvLKzQ4Np2DW/7c710b381c490066639ba4bd3dc070c2/2nd_Quarter_Noise_Report_26.pdf#page=14) | Apr 12% | May 10% | Jun 2% |
 | [Q3 2026, p. 14](https://assets.ctfassets.net/2pnrhs9eukyp/72fAkrHm4REz16qkpQOEcw/3a03c79e2e2f6e439b62a7c9b0c83357/2026_3rd_Quarter_Noise_Complaint_and_Land_Use_Review_Report.pdf#page=14) | Jul 1% | Aug 1% | Sep 6% |
 
+</details>
+
 The [runway model](../src/runwayuse.blood) uses the separate [daylight and civil-night shares](#overnight-activity). During a northbound period a second rotation samples the ratio of 01 arrivals to 01 departures. If that ratio exceeds one, every arrival in that period takes 01L. This leaves out the rare August daytime 01 arrivals because the county recorded no daytime north departures at the reported precision.
 
 The [southern path](../src/southflight.blood) extends the surveyed runway axis. As a check, the county’s [Figure 3, October 27–28, 2022](https://assets.ctfassets.net/2pnrhs9eukyp/30DD6ZnoDyKXBEwyMrQdbF/1195317251f185e5c34e06b633a02e44/Figure_3.pdf) had 1,179 arrival lines. Of those, 165 passed within 45 horizontal map samples of that axis at ground rows 1,270 and 1,316. All 165 extended to the southern edge. Across 62 evenly spaced rows from 1,270 to 3,199, the group’s median offset varied by at most 1.4 samples from its value near the threshold. The offset itself was roughly nine samples, so this comparison checks the shape of the approach only.
 
 The jet crosses the [586 ft displaced threshold](https://www.airnav.com/airport/KLAS) airborne. It rolls onto M, stops with its nose roughly 14–19.5 m short of the mapped hold, crosses the empty 01R pavement and follows D, G and C to C5. The survey geometry comes from © OpenStreetMap contributors under [ODbL 1.0](https://www.openstreetmap.org/copyright). The illustrated route reaches the shared gate path 221 seconds later than a 26R arrival. The jet spends 20 minutes 5 seconds to 20 minutes 29 seconds at the stand, keeping the original gate and pushback time.
+
+<details>
+<summary>Replay points and checks for 01L</summary>
 
 Run `blood test --release --guard -k 'KLAS 01L'` and the mixed test under `-k 'KLAS 01R'`. These offline camera offsets follow one flight on December 27, 2026. Add 36,000,000 ms to repeat the same modeled route at night.
 
@@ -74,6 +91,8 @@ Run `blood test --release --guard -k 'KLAS 01L'` and the mixed test under `-k 'K
 | (4048, 688) | 1798403177000 | Joining the gate path |
 | (4035, 592) | 1798403239000 | At the stand |
 
+</details>
+
 ## Arrivals from the north
 
 On the valley map, the [19R approach](../src/arrival19.blood) sweeps west across the northern edge, then south to the runway. The [FAA overview](https://www.fly.faa.gov/ois/static/html/Information/west/zla/las/las_tm.htm) describes 19R arrivals in the 19/26 configuration. The model uses 19R to represent **19L and 19R combined**. The [four quarterly charts](#arrivals-from-the-south) give the pair’s shares of large arrivals as 2%, 5%, 6%, 8%, 9%, 12%, 15%, 13% and 9% for January through September 2026, then 6%, 2% and 2% for October through December 2025.
@@ -83,6 +102,9 @@ The model samples the [daylight or civil-night share](#overnight-activity) at th
 Clark County’s [Figure 1, December 25–27, 2022](https://assets.ctfassets.net/2pnrhs9eukyp/5HUOEN2b2STqkWCTrTbKc0/1f435086dde426feb408331f5abe1ab2/Figure_1.pdf) shows the historical bend. The fit uses a common perimeter to align this map with the georeferenced [Figure 3](#northbound-climb). At both ground rows 544 and 640, 68 lines passed within 35 horizontal map samples of the 19R axis. Of these, 52 entered from east of column 1800 at the northern edge. Their median crossed the runway area about seven samples to the right of the mapped axis. After removing that constant offset, the modeled path was within 2.5 samples of the median across 148 rows spaced 16 samples apart from −1664 to 688. This measures the shape of one group on a three-day planning map. The simulation supplies speed, altitude and timing.
 
 The jet flies over the [783 ft displaced threshold](https://www.airnav.com/airport/KLAS), touches down about 340 m beyond it and rolls onto [Y](https://www.openstreetmap.org/way/183146309). It waits nine seconds with roughly 12–18 m between its nose and the surveyed marking, crosses 19L and follows [B](https://www.openstreetmap.org/way/183141449) to the original C5 turn. Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0. The longer taxi leaves 21 minutes 11 seconds to 21 minutes 35 seconds at the same stand.
+
+<details>
+<summary>Replay points and checks for 19R</summary>
 
 Run `blood test --release --guard -k 'KLAS 19R'` and the mixed test under `-k 'KLAS 01R'`. Use these offline camera offsets on July 5, 2026. Subtract 230,400,000 ms for the same approach at night on July 2.
 
@@ -97,7 +119,12 @@ Run `blood test --release --guard -k 'KLAS 19R'` and the mixed test under `-k 'K
 | (3883, 882) | 1783286643000 | Joining the gate path |
 | (4061, 592) | 1783286775000 | At D41 |
 
+</details>
+
 ## Seasonal departures
+
+<details>
+<summary>Quarterly departure shares</summary>
 
 Clark County groups 01L and 01R together in its charts for departing aircraft over 75,000 pounds. The [departure model](../src/runwayuse.blood) is checked against the following monthly shares. Each percentage covers the runway pair.
 
@@ -107,6 +134,8 @@ Clark County groups 01L and 01R together in its charts for departing aircraft ov
 | [Q1 2026, p. 13](https://assets.ctfassets.net/2pnrhs9eukyp/1oFHDOynT58tbmp61bSjQj/d4cef3d70770081d1f9eff67ff9b6f6e/1st_Quarter_Noise_Report_26.pdf#page=13) | Jan 76% | Feb 55% | Mar 44% |
 | [Q2 2026, p. 13](https://assets.ctfassets.net/2pnrhs9eukyp/5nd3dPYdwSLvLKzQ4Np2DW/7c710b381c490066639ba4bd3dc070c2/2nd_Quarter_Noise_Report_26.pdf#page=13) | Apr 17% | May 13% | Jun 2% |
 | [Q3 2026, p. 13](https://assets.ctfassets.net/2pnrhs9eukyp/72fAkrHm4REz16qkpQOEcw/3a03c79e2e2f6e439b62a7c9b0c83357/2026_3rd_Quarter_Noise_Complaint_and_Land_Use_Review_Report.pdf#page=13) | Jul 0% | Aug 0% | Sep 15% |
+
+</details>
 
 The simulation repeats this historical year. It represents the northbound share with 01R and all remaining departures with 26R. The figures cannot establish individual runway use or conditions on any given day. No wind rule, real flight assignment or operational prediction is implied.
 
@@ -119,6 +148,9 @@ In the [northbound animation](../src/northflight.blood) three tugs face the jets
 With the northern map loaded, the amber jet continues on a broad curve east and leaves through the top of the map. This is one illustrated path. The FAA’s December 2026 [NIITZ Four](https://aeronav.faa.gov/d-tpp/2613/00662niitz_c2.pdf) and [RADYR Two](https://aeronav.faa.gov/d-tpp/2613/00662radyr_c2.pdf) show that departures can turn in different directions after the same runway. The scene never assigns either procedure to a reported aircraft.
 
 The curve uses the Clark County Department of Aviation’s [planning figures](https://www.harryreidairport.com/business/planning/realtor-information). [Figure 3](https://assets.ctfassets.net/2pnrhs9eukyp/30DD6ZnoDyKXBEwyMrQdbF/1195317251f185e5c34e06b633a02e44/Figure_3.pdf) shows the 01/26 configuration over October 27–28, 2022. Of the 474 departure lines, 290 crossed map row zero and then reached the northern edge farther east. This comparison uses the original northern survey width, from column −867 through 3356. These counts describe lines on a two-day planning map. They do not measure today’s traffic or the odds of a particular turn.
+
+<details>
+<summary>Track comparison and replay points for the climb</summary>
 
 At 53 ground rows, spaced 32 samples apart from 0 to −1664, the model follows the median crossing position of that group. Every modeled crossing lay within the middle half of the corresponding sample. The largest horizontal difference from the median was 10.2 map samples. Only the horizontal shape comes from that comparison. Speed, height and timing are illustrative. The continuation starts at the existing jet’s position and velocity and clears the full drawing margin before the next booking, even after the longest taxi.
 
@@ -133,6 +165,8 @@ Run `blood test --release --guard -k 'KLAS 01R'` for the route, clock, clearance
 | (3151, −3211) | 1798405779000 | Climb across the northern survey |
 | (4140, −3328) | 1798405797000 | Last visible seconds near the upper edge |
 
+</details>
+
 ## Flights over the extended valley
 
 On a [valley map](VALLEYROADS.md#prepare-and-check), both westbound approaches start beyond the eastern edge. The 01L and 19R approaches start beyond the southern and northern edges respectively. A westbound departure keeps climbing past the old southern boundary and clears the southwest corner. Its fine outline and amber tail stay visible as it passes west of the original airport camera. A morning shadow may enter the crop ahead of the nose. The shorter map retains its original treatment.
@@ -142,6 +176,9 @@ The [extra legs](../src/valleyflight.blood) continue the illustrated endpoint ve
 The [adsb.fi search radius](https://github.com/adsbfi/opendata) of nine nautical miles around the fixed airport point contains all four original projected corners and the full [North Las Vegas airfield](VGTAPRON.md#coverage-and-capacity). Actual reception varies. [Reported flights](OBSERVATIONS.md) still use pairs of observations with an 18-second display delay. The normal maximum interval between fixes is 11 seconds. An established fixed-wing track may bridge up to 18 seconds on one surveyed KLAS runway axis in either direction, including low approaches, touchdown, runway rolls and departure. Both observations must agree on course, speed and plausible travel. The second must arrive before playback passes the first. Surface fixes must be on pavement. Low pressure altitude can fall below mapped pavement elevation on either side of a transition. Other longer gaps fade out and need a fresh pair. Only the offline and preview models receive longer paths. There are no additional feed queries or saved reports.
 
 The original Strip has a simpler drawing for reported airliners. On the valley map, the extra outline, tail markings, engines and shadow appear gradually over 64 map samples east or south of that drawing. Aircraft position, heading and report opacity remain tied to the observations. Compact aircraft keep their fine outlines, and helicopter rotors retain their own shading.
+
+<details>
+<summary>Extended valley replay and redraw checks</summary>
 
 Run `blood test --release --guard -k 'Valley flights'` without maps or network access. For a visual check on December 26, 2026, use these offline camera offsets and Unix milliseconds.
 
@@ -155,7 +192,13 @@ Run `blood test --release --guard -k 'Valley flights'` without maps or network a
 
 A local Apple silicon comparison with Blood 0.0.22 matched 864 forced redraws, including 240 time-shift blends, 328 visible synthetic reports and four detached shadows with the aircraft outside the crop. A synthetic low pass sampled 0.0002 map units to either side of each detail boundary had previously changed 671 and 685 display pixels. With the transition, the largest change in any colour channel was one step out of 255. A future model could add the westward branch after checking its turns against another georeferenced sample.
 
+</details>
+
 ## Gates and service vehicles
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798443611500,4160,789"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/pushback.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/pushback.gif?v=75324cd" alt="An airliner backs away from a lit bridge at the D gates after dark" width="720"></picture></a>
+
+[Replay the pushback](https://xberenguer.github.io/mini-world-blood/#view=1798443611500,4160,789) · Follow the tail to the left as the nose turns away from the bridge.
 
 Mapped parking positions are independent of radio coverage. Many stopped aircraft have no useful position report. Even in the live view, the airport uses amber aircraft and occasional service carts at surveyed stands. When a reported aircraft gets close, the simulated one fades out. The observed count only includes actual reports.
 
@@ -252,6 +295,9 @@ When a report carries a supported ICAO aircraft type, wings and fuselage use sep
 
 The [shared catalog](jettypes.md) covers 489 ICAO designators. The table below lists the 54 examples in the heading replay. It reads only the optional aircraft model field `t` for these dimensions. The `type` field describes the message source. A category fallback never picks a particular model by chance. The [first two usable reports](jettypes.md#gaps-in-the-feed) settle the outline. Fresh types take priority over remembered sizes. Later reports cannot change the outline mid-segment.
 
+<details>
+<summary>Designators checked against plan views</summary>
+
 | Plan view | Designators checked |
 | --- | --- |
 | Swept wing, underwing engines | BCS1, BCS3, E170, E75S, E75L, E190, E195, E290, E295, B752, B753, B762, B763, B764, A332, A333, A339, A359, A35K |
@@ -259,6 +305,8 @@ The [shared catalog](jettypes.md) covers 489 ICAO designators. The table below l
 | Regional turboprop | AT43, AT44, AT45, AT46, AT72, AT73, AT75, AT76, DH8A, DH8B, DH8C, DH8D |
 | [Small business jet](BUSINESSJETS.md) | BE40, C56X, C680, C700, H25B, E55P, CL30, CL35 |
 | Long, swept business jet | C750, GLEX, GL5T, GL7T, GLF4, GLF5, GLF6, GA5C, GA6C |
+
+</details>
 
 Most dimensions come from the October 2024 [FAA Aircraft Characteristics Database](https://www.faa.gov/airports/engineering/aircraft_char_database). In the [spreadsheet](https://www.faa.gov/airports/engineering/aircraft_char_database/aircraft_data), join `ACD_Data` on `ICAO_Code`. Use `Length_ft` and the wingspan with winglets or sharklets when given, otherwise the plain span. Multiply feet by 30.48 and round to centimetres. A shared code such as E135 represents a family. Its FAA row gives 28.47 × 20.06 m, which can differ from the individual aircraft.
 
@@ -294,6 +342,9 @@ Westbound departures on taxiway C brake before the turn onto 26R. The modeled je
 Run `blood test --release -k KLAS` without artwork or a network connection. The suite checks six location anchors, 88,356 samples across four gate turns, separation of simultaneous turns, mixed airborne and ground reports, stale data, camera clipping and removal of old pixels.
 
 Run `blood test --release -k 'KLAS taxi'` to isolate tag decoding, overlap, heading, light coverage and paint contrast across 65,537 sky levels. In a new `--south-check` proof, look west of 01L in `south-klas-night.ppm` for green and yellow lights. Compare the narrow lanes southwest of the runway with their noon and sunset views.
+
+<details>
+<summary>Three timed sequences for the gate, runway and climb checks</summary>
 
 For a repeatable visual inspection, use the offline airport camera at screen offset (4000, 720). The first turn starts at noon in Las Vegas on December 26, 2026, Unix time `1798315200000` ms.
 
@@ -336,7 +387,12 @@ Run `blood test --release -k 'KLAS 01R'` for the alternate departures and the mi
 | 2,187 | Lift off |
 | 2,197 | Climb above the runway |
 
+</details>
+
 ## Progress and next steps
+
+<details>
+<summary>Clearance, timing and cross-platform results</summary>
 
 The 396 allowed combinations of parked size and stand were swept against 114 bridge centerlines, neighboring aircraft, mapped lanes and projected roofs. The closest modeled gap was 2.51 m to a bridge centerline, 2.57 m between aircraft, 3.05 m to a surface service lane centerline and 21.64 m to a taxiway centerline. Every center stayed within 1.12 m of its mapped lead-in. This comparison covers the drawing geometry before antialiasing. The original timing produced about 235,500 visits at these positions alone, exceeding the airport-wide sample. A [replay of the revised schedule](GATE-TURNS.md#check-the-fit) counted 96,554 visits in local calendar year 2026. Before introducing operator hints, monthly size shares were within one percentage point of the airport-wide nine-group mix. See the [updated replay](GATE-TURNS.md#aircraft-sizes-by-operator) for the fit to the represented operators.
 
@@ -357,6 +413,8 @@ Across the 48 monthly percentages for day and night northbound departures and ar
 On Apple silicon, 92 redraws and 48 fresh loads matched pixel for pixel across day, night, reverse seeks, partial pans and feed changes. Releasing a time shift in either direction also matched the expected frames at 36 points before and after the transition. An earlier four-packet check against adsb.fi reached 12 interpolated tracks, including seven surface aircraft. Counts vary with receiver coverage.
 
 The northbound path left the prepared `south.bin` byte-identical, including all 57 stands. Across its two stops and its climb, 104 redraws, 48 fresh loads and 36 time-shift endpoints matched the reference frames on Apple silicon. The optional northern map also passed 256 comparisons during the climb and fade. A next step is to compare the daytime shadows at sunrise, noon and sunset with the city’s solar model while keeping the flight and its shadow together at camera edges.
+
+</details>
 
 ## Helicopters
 

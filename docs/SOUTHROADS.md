@@ -1,5 +1,11 @@
 # South Strip traffic
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798682527000,1740,1408"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/strip-green.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/strip-green.gif?v=vegas1" alt="A line of red brake lights thins out as cars cross Russell Road on Las Vegas Boulevard." width="760"></picture></a>
+
+[Watch the queue at Russell](https://xberenguer.github.io/mini-world-blood/#view=1798682527000,1740,1408) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/strip-green-view.webp?v=vegas1) · Dec 30, 2026 · 6:02:07 PM
+
+Look right of center in the full view. The signal turns green four seconds into the replay, and the line of brake lights starts to break up.
+
 The local model has 14 directed routes covering 56 km of travel, with 24 lane groups and 82 stop lines. Two of these routes (six groups) serve as a fallback for the freeway. If the map has a valid [I-15 survey](../MAP.md#i-15-south-of-the-original-view), four continuous streams from the original district replace the fallback. Cars travel in the mapped direction on each carriageway. The airport pair follows Paradise Road and Wayne Newton Boulevard toward Terminal 1 and University Center Drive on departure. Traffic and signal states are simulated. No live location or traffic service is used.
 
 ## Road and count sources
@@ -37,6 +43,12 @@ Display shares aim to preserve the previous expected weekly admissions at `1a928
 
 ## Playback and integration
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798942500000,1740,1408"><img src="https://xberenguer.github.io/mini-world-blood/gallery/traffic.webp?v=75324cd" alt="South Strip traffic approaches the stadium before the January 2 game." width="760"></a>
+
+[Open the game-day approach](https://xberenguer.github.io/mini-world-blood/#view=1798942500000,1740,1408) · Jan 2, 2027 · 6:15 PM
+
+Compare the approach with [the departure wave at 9:55 PM](https://xberenguer.github.io/mini-world-blood/#view=1798955700000,1740,1408) from the same camera.
+
 The [district renderer](../src/regional.blood) draws cars on the extended 1280 × 832 map after composing terrain and before drawing aircraft or projecting glyphs. It passes the presence of a surveyed freeway to `scheduled_driving`. The result counts painted cars from the local routes alone. The calendar instant `now` and local `t` select lighting and existing closure rules. The event pulse and occupancy follow the selected date. The continuous detail clock `phase` drives dispatch, movement and signals during a dial hold. The retained airport view uses a row mask. The standalone `south_driving` entry point reconstructs every lane for comparison. The two clocks coincide during ordinary playback.
 
 A stable entry slot determines each car's paint and travel time. A bounded replay calculates its queue position, reserves space beyond short intersections and delays release behind the preceding car. Green lasts 61 seconds in a modelled 144-second cycle with four seconds of amber. Perpendicular through movements at the airport approaches and Russell are offset by 72 seconds. A stopped queue leaves about 10.7 metres between centres so individual roofs remain visible. The renderer hides cars in 62 lane-specific intervals identified from bridges, ramps and foreground buildings in the map bake.
@@ -44,6 +56,9 @@ A stable entry slot determines each car's paint and travel time. A bounded repla
 For local incidents use `south_route(id)` and a zero-based lane numbered from the driver's left. `south_point(road,metres,south_offset(road,lane))` returns the projected position and direction. Measure distance from the first point of that directed route. A future blocked lane can reserve a downstream release time in `south_launch` so its approach brakes naturally.
 
 ## Verification
+
+<details>
+<summary>Counts, signal checks and replay dates</summary>
 
 Run `blood test --release -k 'South road'`. The tests cover signed lane travel, registration, saturated queues, signal clearance, day and event demand, daylight saving changes, closures, viewport boundaries, reversible animation and restart. A useful replay is January 2, 2027 at 18:15 Las Vegas time, epoch `1798942500000`, with pan `(1740,1408)`. Compare the post-game departure wave at `1798955700000`. Run `./projector --event-check` to compare the local roads with I-15 excluded. With local hourly demand, the game increased the visible count from 323 to 389 on arrival and from 272 to 329 on exit. At 18:15 on January 3 the count stayed at 266.
 
@@ -59,6 +74,8 @@ A private Apple silicon release build alternated the previous and current `south
 
 An earlier offline stress run on the initial routes checked 32 starting times and four admission levels across all lanes. It sampled 13,394,392 matched vehicle intervals and 72,579 stop-line crossings. The checks found no backward movement, mid-route appearances or entries during red. The smallest observed same-lane separation was 10.7 metres. Useful next work includes turning movements at Russell and measured local signal splits.
 
+</details>
+
 ## Reservation reuse
 
 The [lane cache](../src/southbook.blood) keeps every admitted ticket in order, including hidden leaders. A car’s dispatch instant stays fixed as the motion clock advances. Signal crossings and downstream storage therefore stay fixed in absolute time while the same tickets and demand rules apply. Each new frame evaluates the active stop, acceleration, brake lights and following distance at the exact current millisecond.
@@ -68,6 +85,9 @@ A lane plan expires at the next dispatch slot, the first pending car’s entry o
 Each camera can hold up to 42 lane plans with 384 tickets each. On this arm64 build the 392,784-byte array is allocated once a south, east or surveyed northern traffic view needs it. A full plan that cannot fit the next ticket is discarded. Reusing a camera requires no saved traffic file. For future incidents, include new variable reservation inputs in `SouthDemand` or run that lane without reuse.
 
 ### Verification and CPU
+
+<details>
+<summary>Queue reconstruction and timing comparisons</summary>
 
 Run `blood test --release --guard -k 'South bookings'` for [the boundary tests](../src/southbooktests.blood). They cover all surveyed lanes through an overlapping game day, the exact expiry instant, independent dial motion, lane changes, both daylight saving transitions, night work, overlapping stops and truncated storage.
 
@@ -89,6 +109,8 @@ Another 2,160 paired frames included terrain capture. Mean process CPU per frame
 
 Separate road-only comparisons with the surveyed freeway enabled and disabled matched 2,880 full 1280 × 832 buffers, painted counts and row masks, covering 935,919 painted vehicles. Including paint, the mean cost of this road pass went from 1.08 to 0.72 ms. Release builds matched all 24 RGB proofs. The guarded suite passed 693 tests with two Linux-only skips. All 672 portable tests passed. The tests exercise scene rendering without measuring real display cadence. The [northern comparison](NORTHROADS.md#shared-reservations) covers the shared storage and timed Plaza closure.
 
+</details>
+
 ## Queue and paint costs
 
 The queue optimization kept the same admissions, tickets, vehicle profiles, stop lines and bridge masks. The queue replay skips a road only when every segment lies outside the visible extension. An eight-sample margin covers the projected lane offset, the 54/16-sample lamp radius, the survey coordinate rounding and center quantization. Curb signals and overnight work lights retain their own visibility checks.
@@ -101,13 +123,21 @@ The offline check used Blood 0.0.22 on Apple silicon. All 455 native release tes
 
 ### Verification against the prior renderer
 
+<details>
+<summary>Matched replays and reference frames</summary>
+
 A local comparison build compiled the original functions from `51e369c` and the updated functions into one release process with separate buffers. It checked the following cases.
 
 - All 24 lane groups, 576 timestamps per group and four admission patterns gave 55,296 lane replays. The 2,714,679 output vehicles had identical tickets, distances, paint and brake levels. The cases included full and partial queues, changing event attendance, the final game tail, both daylight saving transitions and shortened output buffers.
 - Each of the 124 covered interval edges was sampled from 20 metres before to 20 metres after the edge in quarter-metre steps. Both versions rejected the same 100 deeply covered samples. All 79,456 remaining comparisons matched across the four pan parities and all six local vehicle profiles.
 - Fourteen camera and clock cases ran twice, once with local freeway traffic and once with it disabled for the surveyed I-15. They included the extension edge, Tropicana, the airport, the moving camera, arrival and departure waves, a demand step, a dial hold, midnight, dusk, overnight work, the New Year closure and varied dates and views. All 18,200 full 1280 × 832 road buffers, painted counts and requested damage masks matched. These comparisons covered 5,604,663 painted vehicles including the warm-up frames.
 
+</details>
+
 ### Local road CPU
+
+<details>
+<summary>Road processing measurements</summary>
 
 The comparison alternated the two functions within each frame and used process CPU time. Each case had 10 warm-up frames and 640 measured frames. The median reduction over 28 cases was 31.9%, ranging from 27.0% to 70.3%. The table reports representative cases with the survey flag enabled. It isolates `south_driving` and excludes the separate I-15 stream, terrain, aircraft, glyphs and display. Absolute timings vary with host load.
 
@@ -122,7 +152,12 @@ The comparison alternated the two functions within each frame and used process C
 
 A second run with 480 measured frames per case saved a median of 32.8% (27.3–71.4%). It checked all painted counts and marks, and compared the raster every 32 frames.
 
+</details>
+
 ### Whole-frame cost and limits
+
+<details>
+<summary>Full frame timings and limitations</summary>
 
 A paired release build rendered two independent window states at each instant. The views, glyph keys, damage masks and full 2560 × 1664 pixels agreed on all 1,800 frames. The first eight cases used the tour locations and times. Four more covered arena arrival, arena departure, a held dial and dispersed pans and dates. Each stop included 30 warm-up frames and 120 measured frames. Comparisons ran outside the CPU timers.
 
@@ -131,3 +166,5 @@ Mean CPU per frame for the eight tour views fell from 5.32 to 5.08 ms (4.5%). Tr
 Two separate `--tour-check` runs per revision passed the cold redraws. The machine was shared and elapsed times varied. The prior runs had 77 and 5 frames above 16.67 ms out of 960 each. The updated runs had 38 and 0. Worst times reached 141.83 and 73.84 ms respectively. These measurements do not establish a sustained display cadence.
 
 When adding lanes or new vehicle types, recheck the eight-sample survey margin, lamp reach, roof bounds and replay horizon. Future admission changes should keep the event window on each demand record and evaluate attendance at dispatch.
+
+</details>

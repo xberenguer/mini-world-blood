@@ -1,5 +1,9 @@
 # Reusing guest departures
 
+| [Walk to the plaza](https://xberenguer.github.io/mini-world-blood/#view=1798429315738,0,0) | [Back to the same car](https://xberenguer.github.io/mini-world-blood/#view=1798439789513,0,0) |
+| :---: | :---: |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798429315738,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/guest-plaza.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/guest-plaza.gif?v=vegas1" alt="Two visitors walk from the south rows toward the Sphere." width="332"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798439789513,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/guest-return.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/guest-return.gif?v=vegas1" alt="The pair retrace the path at the end of the evening." width="332"></picture></a> |
+
 [Guest history](../src/guestlife.blood) may reconstruct twelve bookings to find one party. Each of 33 paths now keeps its [latest outing](../src/guests.blood) in memory, including empty bookings. The fixed vector adds 1,848 bytes of records and a 24-byte header on arm64.
 
 Absolute motion time selects a slot starting at departure, or six slots later for the return. Its exact end requires a fresh lookup. Within the slot only age changes. Companions keep moving independently. Watchers, release fades on the outgoing clock and saved snapshots retain their original queries.

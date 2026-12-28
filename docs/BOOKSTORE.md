@@ -1,5 +1,11 @@
 # A book in the El Camino courtyard
 
+A violet coat disappears behind the west wing and comes back with a red book.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798399891000,-1052,3036"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/bookshop.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bookshop.gif?v=75324cd" alt="A reader in violet carries a red book along the church courtyard path." width="640"></picture></a>
+
+[Find the reader](https://xberenguer.github.io/mini-world-blood/#view=1798399891000,-1052,3036) · Look for the pause beside the trees after Sunday liturgy.
+
 Choose **St John the Baptist** or use pan `-1052 3036` on the
 [El Camino Road survey](ELCAMINO.md). Find the church dome near the
 centre. Watch the narrow walk just below and to its right. A violet

@@ -1,5 +1,9 @@
 # Luxor and Allegiant Stadium
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437600000,1540,920"><img src="https://xberenguer.github.io/mini-world-blood/gallery/luxor.webp?v=vegas1" alt="The Luxor pyramid and its beam stand above the south Strip." width="637"></a>
+
+[Find Luxor at night](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,1540,920) · From the pyramid, look across I-15 for Allegiant Stadium.
+
 Follow the Strip south to the glass pyramid, then look across I-15 for the stadium. At 22:00 Pacific on December 27, 2026 the corner tubes and beam are visible, and the stadium roof has gone dark. For a game under lights try January 25, 2027 at 18:10. For a concert try October 9, 2027 at 21:10. These are offline simulations driven by the selected Las Vegas date and time.
 
 ## Shape and light
@@ -18,6 +22,10 @@ Follow the Strip south to the glass pyramid, then look across I-15 for the stadi
 The [September entrance view](https://www.youtube.com/watch?v=TS9yd-SGJgY) shows a slender reflection on Luxor’s dark glass. The [ridge pass](../src/landmarkluxor.blood) follows the projected pyramid edges inside the existing silhouette. The daytime reflection and the color of the blue night trim are visual estimates. Compare pan (1540, 1120) and (1541, 1121) at noon, dusk and night.
 
 ## Stadium calendar
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798428140000,1280,1344"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/field-tray.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/field-tray.gif?v=vegas1" alt="The field tray rolls into view beside the stadium." width="620"></picture></a>
+
+[Open the moving field](https://xberenguer.github.io/mini-world-blood/#view=1798428140000,1280,1344) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/field-tray-view.webp?v=vegas1)
 
 [The schedule](../src/landmarkevents.blood) is a December 27, 2026 snapshot. Dates are specific and never repeat. All times below are Pacific. The [Raiders schedule](https://www.raiders.com/schedule/) identifies eight completed regular-season home games. Venue pages supply openings and starts. NFL game books supply elapsed durations and paid attendance.
 

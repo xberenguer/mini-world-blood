@@ -1,5 +1,9 @@
 # Additional reported aircraft
 
+<a href="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-supplement.gif?v=vegas1"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-supplement.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-supplement.gif?v=vegas1" alt="A simulated Gulfstream G700 moves down a sunlit runway" width="750"></picture></a>
+
+[Open the simulated G700](https://xberenguer.github.io/mini-world-blood/gallery/example-flight-supplement.gif?v=vegas1) · The final C in GA7C selects this long jet. The offline example supplies that exact code in a synthetic report.
+
 The [supplementary table](../src/lighttypes.blood) runs only when an exact designator is missing from the [main catalog](jettypes.md). Each match supplies one representative length, span and engine layout. [FAA Order JO 7360.1K](https://www.faa.gov/documentLibrary/media/Order/FAA_Order_JO_7360.1K_Aircraft_Type_Designators.pdf) identifies the aircraft families. Manufacturer specifications, type certificates, handbooks and the references below supply the dimensions.
 
 We keep the full field, including digits and suffixes. Examples include the following closely related aircraft.
@@ -12,6 +16,9 @@ We keep the full field, including digits and suffixes. Examples include the foll
 - GA7C is the long twinjet G700. GA7 remains a twin-propeller Cougar. A similar prefix, a flight number or an operator name never supplies the type.
 
 A designator can encompass several lengths or tip configurations. The table uses metres, rounded once to centimetres. Measurements given in feet and inches use 30.48 and 2.54 cm respectively. Prefer the more precise value when published unit conversions are rounded, such as the 29 ft Turbo Skylane length and the 29.7 ft M600 length. These are reference dimensions. They cannot establish the exact aircraft configuration in a particular report.
+
+<details>
+<summary>Additional aircraft dimensions and sources by code</summary>
 
 | Code | Representative and reference | Length | Span | Outline |
 | --- | --- | ---: | ---: | --- |
@@ -91,6 +98,8 @@ A designator can encompass several lengths or tip configurations. The table uses
 | VL3 | [JMB VL3](https://www.aero-expo.com/trade-show-branches/exhibitor-directory/exhibitor?id=87346450) | 6.24 | 8.44 | Centreline |
 | WAIX | [Sonex Waiex-B](https://www.eaa.org/airventure/eaa-airventure-news-and-multimedia/eaa-airventure-news/eaa-airventure-oshkosh/2022-07-22-one-week-wonder-returns) | 5.51 | 6.71 | Centreline |
 | Z42 | [Zlin Z 242 L](https://www.easa.europa.eu/en/downloads/7471/en#page=44) | 6.94 | 9.34 | Centreline |
+
+</details>
 
 ## What appears on the map
 

@@ -1,5 +1,9 @@
 # Adding a site to the valley survey
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1783188021568,4195,3805"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/silver-tray.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/silver-tray.gif?v=vegas1" alt="A guest carries a tray across the Silverton pool deck." width="490"></picture></a>
+
+[Visit the Silverton deck](https://xberenguer.github.io/mini-world-blood/#view=1783188021568,4195,3805) · The covered part of the route hides the guest before the tray comes into view.
+
 [Shared site helpers](../src/valleysite.blood) handle small relief
 models and outdoor spaces on both bands of the map.
 [Silverton](SILVERTON.md) uses one for the hotel, pool and canopy.

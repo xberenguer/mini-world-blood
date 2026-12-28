@@ -1,5 +1,9 @@
 # Market in the Alley
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1808067600000,-1128,-2188"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/alley.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/alley.gif?v=vegas1" alt="Market stalls rise on two lots as a flower appears on the pavement." width="495"></picture></a>
+
+[Open the market](https://xberenguer.github.io/mini-world-blood/#view=1808067600000,-1128,-2188) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/alley-view.webp?v=vegas1) · Four minutes pass between frames. Watch the chalk flower after closing.
+
 Set camera **-1128 -2188** with the [north survey](NORTH.md) ready.
 Try Sunday, April 18, 2027 at 3 p.m. Las Vegas time. Look just above
 centre for two slanting rows of bright canopies. A second, much

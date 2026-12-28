@@ -1,6 +1,13 @@
 # Small aircraft over the valley
 
+<a href="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-cessna.gif?v=vegas1"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-cessna.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-cessna.gif?v=vegas1" alt="A small simulated Cessna 172 moves right along runway 12L at dusk" width="750"></picture></a>
+
+[Open the simulated 172](https://xberenguer.github.io/mini-world-blood/gallery/example-flight-cessna.gif?v=vegas1) · The high wing crosses the cabin near the front. This offline example uses a synthetic C172 ground report.
+
 The [Blood profiles](../src/lightprofiles.blood) position the wings, tail, cockpit and propellers for 14 designators. The [FAA catalog](jettypes.md) and the [supplementary table](LIGHTTYPES.md) still supply their lengths and spans. A designator can cover more than one model year or variant. The drawings below provide representative shapes.
+
+<details>
+<summary>Dimensions and drawing references for the 14 designators</summary>
 
 | Code | Length × span in metres | Reference and visible differences |
 | --- | --- | --- |
@@ -15,6 +22,8 @@ The [Blood profiles](../src/lightprofiles.blood) position the wings, tail, cockp
 | P28A | 7.25 × 10.67 | [Piper Warrior II handbook VB-1180, figure 1-1](https://baeflyingclub.co.uk/F_Club/App_Docs/Docs/PA-28-161WarriorII.pdf#page=13). The inner wing has constant chord. The outer panels taper. A wide stabilator crosses the tail. The PA-28-161 represents a broader group of PA-28 variants. |
 | PC12 | 14.42 × 16.25 | [Pilatus PC-12 NGX three-view drawing](https://oldwww.pilatus-aircraft.com/data/document/Pilatus-Aircraft-Ltd-PC-12NGX-Spectre-Brochure.pdf#page=32). A long nose ahead of the cockpit carries one propeller. The wing tapers to a narrow tip. |
 | SR20, SR22, S22T | 7.92 × 11.67 | [Cirrus SR22T handbook 13772-007, figure 1-1](https://bluetailaviation.com/wp-content/uploads/2023/06/Pilots-Operating-Handbook_SR22T.pdf#page=14) and manufacturer data for the [SR20](https://cirrusaircraft.com/wp-content/uploads/2025/10/International_SR20_PriceList_2026.pdf#page=3), [SR22](https://cirrusaircraft.com/wp-content/uploads/2024/01/NorthAmerica_SR22_PriceList_2026.pdf#page=4) and [SR22T](https://cirrusaircraft.com/wp-content/uploads/2025/10/International_SR22T_PriceList_2026.pdf#page=4). The three codes share an SR22T outline with a broad cabin and a slightly forward-tapered wing. |
+
+</details>
 
 [FAA Order JO 7360.1K](https://www.faa.gov/documentLibrary/media/Order/FAA_Order_JO_7360.1K_Aircraft_Type_Designators.pdf) identifies the families. The projected length and span follow the catalog even where individual drawings differ slightly. For example the Pilatus drawing shows 14.40 × 16.28 m.
 
@@ -34,6 +43,9 @@ The [712-hour sample](LIGHTTYPES.md#coverage-check) runs from November 27 at 08:
 
 Run `blood test --release --guard -k 'Profiled light aircraft'`. The [tests](../src/lightprofiletests.blood) check the dimensions, taper, glass, propeller positions and separated DA42 nacelles. They compare each outline with the original generic shape at eight headings by day and night, parked and airborne. The same subpixel and grid offsets apply to each pair. The tests also check that a projected shadow appears in its own region when requested and that every output cell remains printable.
 
+<details>
+<summary>Day, night and redraw comparisons</summary>
+
 The first pass checked the seven Diamond, Piper, Pilatus and Cirrus designators on the prepared map. Each comparison used a synthetic report 110 feet above field elevation with a speed of 95 knots. The two fixed times were December 26 at noon and December 27 at 00:55:42.5 local time in Las Vegas, 2026. With the position fixed, the heading advanced by 45° from north. All 112 pairs differed in the final 40 × 35 pixel crops. A pixel had a sum of absolute red, green and blue differences of at least 24 in 106 pairs. The remaining six, one heading per Cirrus code at each time, showed smaller colour changes. The then-unchanged C172 control stayed identical in all 16 pairs. A small aircraft often covers only a couple of cells, so even different models may be hard to distinguish on light pavement.
 
 The second pass repeated both times and all eight headings for six more designators. It also repeated each check with a stationary report at field elevation. All 192 pairs changed. Of these, 185 reached the same 24-point colour difference, including all 32 C172 pairs. At that revision the C150 and C152 controls stayed identical in all 64 pairs.
@@ -41,6 +53,8 @@ The second pass repeated both times and all eight headings for six more designat
 The first pass matched all 840 cached views to fresh redraws, including 210 motion blends and 49 views with the aircraft centre outside the viewport and the shadow centre inside. A separate check of the six Cessna, Evektor and Extra designators matched all 720 cached views to fresh redraws with 180 blends and 42 visible shadows cast by offscreen aircraft.
 
 A third pass compared the new 152 with the original single-engine shape on the same prepared map. All 32 final crops changed, with different 5 × 7 masks in 30. In 31 cases a pixel reached the 24-point colour difference. The parked eastbound daylight comparison changed by only 8 points at its most visible pixel. Compared with the 172, the 152 produced different colours in all 32 crops and different masks in 28. The 64 matching C150 and C172 controls were byte-identical across builds. All 120 cached views matched fresh redraws, including 30 motion blends and seven with only the shadow centre inside the view.
+
+</details>
 
 ## Time spent drawing small aircraft
 

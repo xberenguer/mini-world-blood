@@ -1,5 +1,11 @@
 # Fontainebleau’s rooftop Oasis
 
+Skaters loop around a patch of blue light on the Fontainebleau roof.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798428600000,-368,-1243"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rink.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rink.gif?v=75324cd" alt="Skaters move across the blue rooftop rink beside the hotel tower." width="736"></picture></a>
+
+[Watch the skaters](https://xberenguer.github.io/mini-world-blood/#view=1798428600000,-368,-1243) · December 27, 2026 at 7:30 p.m.
+
 Choose **LV → Fontainebleau & Oasis** to center the deck at (−368, −1243).
 It is also visible in **North Strip & The STRAT** with the northern map installed.
 In the 2560 × 1664 view, look just below the curved blue tower near
@@ -59,6 +65,12 @@ The 48 scheduled sessions total 428 open hours, including the portion of
 each late session on the next civil day. No event repeats in another year.
 
 ## Pool season and outdoor cinema
+
+The same deck in June has striped shades, daybeds and swimmers.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1782070200000,-368,-1243"><img src="https://xberenguer.github.io/mini-world-blood/gallery/summer.webp?v=75324cd" alt="Swimmers and rows of sunshades occupy the Fontainebleau deck during pool season." width="740"></a>
+
+[See the summer deck](https://xberenguer.github.io/mini-world-blood/#view=1782070200000,-368,-1243) · June 21, 2026 at 12:30 p.m.
 
 The [March opening notice](https://www.casinocitytimes.com/news/article/oasis-pool-at-fontainebleau-las-vegas-to-open-this-week-262707)
 sets March 6, 2026 and gives 09:00–18:00. [ResortPass](https://www.resortpass.com/hotels/fontainebleau-las-vegas)

@@ -1,5 +1,11 @@
 # El Camino Road parish calendar
 
+Watch the parking rows around the church as the Saturday food festival opens.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1790451300000,-1052,3036"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/greek-feast.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/greek-feast.gif?v=vegas1" alt="Cars appear around the church and courtyard during the September festival." width="660"></picture></a>
+
+[Open festival Saturday](https://xberenguer.github.io/mini-world-blood/#view=1790451300000,-1052,3036) · September 26, 2026 during the first hour after the gates open.
+
 The [parish](https://www.vegasgreekorthodox.com/) at 5300 S El Camino Road, Las Vegas, publishes Sunday Orthros at 08:45 and Divine Liturgy at 10:00. The [Blood calendar](../src/greekcalendar.blood) uses Las Vegas local time. Its snapshot covers 2026 and 2027 and was checked on December 28, 2026. The simulation reads no personal records or live feeds.
 
 ## Public starts

@@ -1,5 +1,11 @@
 # Nine evenings on Park Centre Drive
 
+Four pairs of brown horses lead a red wagon up the diagonal street.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1797646076000,-9728,3780"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/parade.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/parade.gif?v=75324cd" alt="The holiday parade passes rows of spectators below Las Vegas Ballpark." width="675"></picture></a>
+
+[Catch the wagon](https://xberenguer.github.io/mini-world-blood/#view=1797646076000,-9728,3780) · December 18 was the only night with this visiting team.
+
 Choose **West valley → Las Vegas Ballpark** on the matching
 [Summerlin survey](SUMMERLIN.md). Look below the field for a diagonal
 line of color moving up and to the left. Pan `-9728 3780` and use

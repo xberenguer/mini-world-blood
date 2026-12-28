@@ -1,5 +1,11 @@
 # A curbside order near Spanish Trail
 
+A loaded cart rolls up to a blue car. A few moments later it heads back empty.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1778367925200,-4212,4379"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/island.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/island.gif?v=75324cd" alt="A shop worker in a red apron wheels groceries to a car outside Island Pacific." width="650"></picture></a>
+
+[Watch the handoff](https://xberenguer.github.io/mini-world-blood/#view=1778367925200,-4212,4379) · Saturday, May 9, 2026 beside the afternoon gathering.
+
 Use camera **-4212 4379** with the [western survey](WEST.md).
 Try Saturday, May 9, 2026 at 4:05 p.m. Las Vegas time. A blue car
 pulls in from the upper right and stops by the shop. Look for a red

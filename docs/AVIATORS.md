@@ -1,5 +1,11 @@
 # Las Vegas Ballpark and Aviators home dates in Summerlin
 
+Watch the crowd fill the stands before the players take the diamond.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1774663860000,-9728,3780"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/aviators.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/aviators.gif?v=75324cd" alt="Fans gather around the green diamond at Las Vegas Ballpark before the first pitch." width="640"></picture></a>
+
+[Go to first pitch](https://xberenguer.github.io/mini-world-blood/#view=1774663860000,-9728,3780) · March 27, 2026 at 7:11 p.m. in Summerlin.
+
 [Las Vegas Ballpark](https://www.thelvballpark.com/contact) is at 1650 South Pavilion Center Drive. The [venue guide](https://www.thelvballpark.com/a-to-z-guide?appDefId=14c92d28-031e-7910-c9a8-a670011e062d&categoryId=16c22f71-1f16-42f7-d1f1-c22f71d1f16c) describes about 8,200 fixed seats, 10,000 capacity, an outfield berm, pool and party decks. The Aviators moved here from Cashman Field in 2019. This calendar belongs exclusively to the Summerlin venue. The [Tropicana construction site](BALLPARK.md), [Allegiant Stadium](STADIUM.md) and neighboring [City National Arena](https://www.openstreetmap.org/way/1554621450) are separate places.
 
 ## Map fit

@@ -1,5 +1,11 @@
 # Waiting for the Deuce
 
+Watch the little figures at the curb move toward the front door as the Deuce stops.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798358337500,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/deuce-paris.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/deuce-paris.gif?v=vegas1" alt="Passengers board a double-decker beside the Paris stop on Las Vegas Boulevard." width="650"></picture></a>
+
+[Open the Paris stop](https://xberenguer.github.io/mini-world-blood/#view=1798358337500,0,0) · The bus reaches the curb at 11:59 p.m. on December 26.
+
 The shared window renderer adds a few riders at two visible stops when a [compatible local timetable](../DATA.md#transit) is present. Look along Las Vegas Boulevard on the Paris side of the Bellagio lake or southbound at Park MGM. The fixed artwork proofs keep their original layer order. Passengers are part of the moving foreground.
 
 ## Stops and evidence

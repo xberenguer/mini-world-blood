@@ -1,5 +1,9 @@
 # The field at Allegiant Stadium
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798428140000,1280,1344"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/field-tray.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/field-tray.gif?v=vegas1" alt="The green field emerges from one end of Allegiant Stadium." width="680"></picture></a>
+
+[Watch from the stadium](https://xberenguer.github.io/mini-world-blood/#view=1798428140000,1280,1344) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/field-tray-view.webp?v=vegas1) · The clip compresses nearly 25 minutes of travel.
+
 Watch the garden south of Allegiant in the South Strip view. On the selected Las Vegas clock the grass rolls into the stadium before eight [Raiders home games](LANDMARKS.md#stadium-calendar), exposing a concrete bed with thirteen rails. On the return trip the leading edge appears after part of the journey is already complete. The same Blood code handles both platforms, rewinding, jumps and restart.
 
 ## A changeover to inspect

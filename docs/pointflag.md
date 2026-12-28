@@ -1,12 +1,19 @@
 # South Point rooftop flag
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1782068400000,6428,4736"><img src="https://xberenguer.github.io/mini-world-blood/gallery/point-mast-day.webp?v=vegas1" alt="A tiny dark mark just above the central South Point roof on a calm day" width="720"></a>
+
+[Open the crown at noon](https://xberenguer.github.io/mini-world-blood/#view=1782068400000,6428,4736) · Look near the center for the top of the mast. With no wind input the cloth hangs against the pole.
+
 The [Nevada PERS venue photo, page 5](https://www.nvpers.org/sites/default/files/publications/Registration%20Brochure%202022%20Liaison%20Conference%20-1.pdf#page=5)
 and [Amelicor's hotel exterior](https://www.amelicor.com/conference/sponsoring)
 identify a US flag above the central tower. The pole position below
 comes from the point cloud. This resolves the South Point omission in
-the earlier lighting notes. The Rio requires its own survey.
+the earlier lighting notes. The [Rio survey](rioflag.md) still leaves the mast location uncertain.
 
 ## Finding the mast
+
+<details>
+<summary>Point cloud method, measurements and uncertainty</summary>
 
 The [USGS Clark County project report](https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/metadata/NV_ClarkCounty_B22/USGS_NV_ClarkCounty_B22_Project_Report.pdf)
 dates the survey to July and August 2022. In the
@@ -39,7 +46,13 @@ then rotate into the South Point grid with the inverse of `point_pin`.
   estimated 16.08 m above the existing 88.5 m crown. The extra digits
   allow reproduction of the projection. Survey uncertainty is larger.
 
+</details>
+
 ## Size and sightline
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437930000,6428,4736"><img src="https://xberenguer.github.io/mini-world-blood/gallery/point-mast-night.webp?v=vegas1" alt="A tiny reddish mark just above the gold South Point crown in the same calm view" width="720"></a>
+
+[Compare the mast at night](https://xberenguer.github.io/mini-world-blood/#view=1798437930000,6428,4736) · Look for a tiny warm fleck just above the crown. At this scale the fabric and pole share one character cell.
 
 The pole projects from (7610.958, 5551.508) to (7610.958, 5542.664).
 The far edge of the crown in column 7611 is at row 5546. The top

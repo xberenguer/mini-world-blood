@@ -1,5 +1,9 @@
 # Walking from SAHARA to East Fremont
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437611652,-1540,-3212"><img src="https://xberenguer.github.io/mini-world-blood/gallery/downtown.webp?v=vegas1" alt="The Fremont canopy and surrounding blocks in the northern survey." width="664"></a>
+
+[Find the Fremont crossings](https://xberenguer.github.io/mini-world-blood/#view=1798437611652,-1540,-3212) · Use the long band of color to orient yourself at the downtown end of the walk.
+
 Prepare [the north map](NORTH.md) first. Try `north_pan(-731,-1825)` for the STRAT and `north_pan(-1540,-3212)` for Fremont Street. Compare Sunday 27 December 2026 at 04:00, sunset, 21:56, 22:03 and 22:09 Las Vegas time. Watch for pairs waiting at the curb, people stopping for photos and small groups forming between the canopy supports.
 
 On the [Market in the Alley dates](ALLEY.md), try camera **-1128 -2188** for shoppers and stalls in the Arts District. Return at 5 p.m. on April 18, 2027 for the chalk drawing left after packout.

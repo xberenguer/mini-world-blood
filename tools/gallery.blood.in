@@ -1,7 +1,7 @@
 namespace projector
 
 // Headless capture from an isolated, verified release directory. No
-// local packs, saved history, aircraft tracks or weather reports.
+// local packs, saved history, real aircraft tracks or weather reports.
 priv fn gallery_plates(mut day:[u32],mut md:[u32])->bool needs {std.sys.Fs} {
     let size=8519680u64
     let raw=try {std.sys.Fs.read_regular_bounded_nofollow("strip.bin",size)?}
@@ -15,10 +15,34 @@ priv fn gallery_plates(mut day:[u32],mut md:[u32])->bool needs {std.sys.Fs} {
     true
 }
 
+// Enable the same hypothetical outing as --west-check only when the
+// registered water and the boat centre are both inside this example.
+priv fn gallery_lake(city:WindowCity,clip:MapBox,now:i64)->bool {
+    let p=city.pan
+    if !p.west || !sahara_visible(p) {return false}
+    let .Some(bytes)=city.cache.south.west else {return false}
+    let start=32+3*((SAHARA_TOP-NORTH_TOP)*SAHARA_STRIDE+SAHARA_LEFT-WEST_LEFT).to_u64()
+    if bytes.len()<start+SAHARA_BYTES {return false}
+    let chart=bytes[start..start+SAHARA_BYTES]
+    if sahara_stamp(chart)!=SAHARA_STAMP {return false}
+    let trip=sahara_outing(vegas_date(now),DistrictClock{now:now,phase:city.phase})
+    if trip.power!=256 || trip.span<=0 {return false}
+    let age=sahara_age(city.phase-now+trip.age.to_i64(),trip.span)
+    let pos=sahara_pin(sahara_point(sahara_distance(age,trip.span)),0.0,0.0,0.0)
+    let x=std.f64.floor(pos.x).to_i32()-p.x
+    let y=std.f64.floor(pos.y).to_i32()-p.y
+    x>=clip.left+12 && x<clip.right-12 && y>=clip.top+12 && y<clip.bottom-26 &&
+        sahara_water(chart,p,x,y)
+}
+
 priv fn gallery_take(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
-    let hold=args.len()==11 && args[10]=="--day-hold"
-    let spot=args.len()==11 && args[10]=="--require-bepis"
-    if args.len()!=10 && !spot && !hold {return 2}
+    if args.len()!=10 && args.len()!=11 {return 2}
+    let option=if args.len()==11 {args[10]} else {""}
+    let example=gallery_flight_code(option)
+    let lake=option=="--example=example-lake-sahara"
+    let home=option=="--return-home"
+    let hold=option=="--day-hold"
+    if args.len()==11 && !hold && !home && option!="--require-bepis" && example=="" && !lake {return 2}
     let .Some(ms)=view_integer(args[1],1577836800000,4102444800000) else {return 2}
     let .Some(x)=view_integer(args[2],PAN_SUMMERLIN.to_i64(),PAN_FAR_EAST.to_i64()) else {return 2}
     let .Some(y)=view_integer(args[3],PAN_NORTH.to_i64(),PAN_FAR_SOUTH.to_i64()) else {return 2}
@@ -31,6 +55,7 @@ priv fn gallery_take(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
     if hold && (count!=170 || step!=100) {return 2}
     if ms+(if hold {17000} else {(count-1)*step})>4102444800000 {return 2}
     let illustrated=args[0]=="--illustrated"
+    if home && (!illustrated || count<30 || step<10 || step>30 || (x==0 && y==0)) {return 2}
     let author=" City 1 by Marcelo Eduardo Oliveira (c) Google "
     let credit=" (c) OpenStreetMap contributors "
     let width=5*(if illustrated {author.len()} else {credit.len()})
@@ -45,7 +70,7 @@ priv fn gallery_take(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
     let map=south_load()
     if !valley_ready(map) || map.solar.data is .None || map.leds is .Some(_) ||
             map.rw_west is .Some(_) || map.rw_east is .Some(_) {return 3}
-    if spot && map.bepis is .None {
+    if option=="--require-bepis" && map.bepis is .None {
         std.sys.Stdio.eprintln("Missing BEPIS edition for the requested show preview")
         return 3
     }
@@ -89,7 +114,11 @@ priv fn gallery_take(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
             if (i-1)*step<250 {dial_key(mut city.dial,4,1250)}
             dial_key(mut city.dial,4,1000+age)
         }
-        if !window_start(mut city,day,night,md,mn,clock,1000+age,[],[]) {return 4}
+        // Press the same Home control as the viewer. The existing
+        // spring drives the camera while time continues to advance.
+        let input=[6u64]
+        let n=if home && i==12 {1u64} else {0}
+        if !window_start(mut city,day,night,md,mn,clock,1000+age,input[..n],[]) {return 4}
         if hold && i>0 {
             let distance=60000+dial_distance(age-250)
             if city.dial.value!=distance%86400000 || (i==count-1 && distance!=86400000) {
@@ -98,8 +127,19 @@ priv fn gallery_take(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
             }
         }
         if !illustrated {web_sunlight(mut city,day,night,md,mn)}
-        window_observations(mut city,day,night,md,mn,rtc,clock,Conditions{},Observations{})
-        if city.pan.x!=x.to_i32() || city.pan.y!=y.to_i32() || !ascii_frame(city.pixels) {
+        let reports=Observations{}
+        if lake {
+            if !gallery_lake(city,clip,clock) {return 5}
+            city.cache.west_example=true
+        }
+        if example!="" && !gallery_flight(mut reports,mut city,clip,example,clock,clock-ms) {return 5}
+        window_observations(mut city,day,night,md,mn,rtc,clock,Conditions{},reports)
+        if example!="" && example!="school" && city.reported!=1 {return 5}
+        let start=city.pan.x==x.to_i32() && city.pan.y==y.to_i32()
+        let arrived=city.pan.x==0 && city.pan.y==0 && city.pan.home_distance==0
+        let valid=if !home || i<=12 {start} else if i==count-1 {arrived}
+            else if i==18 {!start && !arrived} else {true}
+        if !valid || !ascii_frame(city.pixels) {
             std.sys.Stdio.eprintln("Invalid camera or non-ASCII frame ${i}")
             return 5
         }

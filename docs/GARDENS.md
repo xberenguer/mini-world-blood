@@ -1,5 +1,9 @@
 # Planted ground on the illustrated Strip
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1767297600000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/garden-year.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/garden-year.gif?v=vegas1" alt="The fairways and tree crowns at the Wynn course change color over a year." width="580"></picture></a>
+
+[Start in January](https://xberenguer.github.io/mini-world-blood/#view=1767297600000,0,0) · One frame every three days. Compare the open lawn to the darker clumps of trees.
+
 At Home, compare the planted areas around the Wynn course and the
 Flamingo habitat on [January 15 at noon](https://xberenguer.github.io/mini-world-blood/#view=1768507200000,0,0)
 and [July 15 at 1 p.m.](https://xberenguer.github.io/mini-world-blood/#view=1784145600000,0,0)

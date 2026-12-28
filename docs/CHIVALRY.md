@@ -1,5 +1,11 @@
 # Age of Chivalry at Sunset Park
 
+Two riders meet at the rail and the crowd lifts its colors.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1791663305000,6072,365"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/chivalry.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/chivalry.gif?v=vegas1" alt="Red and blue riders pass each other between two groups of spectators at Sunset Park." width="735"></picture></a>
+
+[Replay the joust](https://xberenguer.github.io/mini-world-blood/#view=1791663305000,6072,365) · October 10, 2026 during the afternoon festival.
+
 Choose **Sunset Park** or use camera `6072 365`. Look just above the
 pond, near screen position (1447, 678). Two riders travel along a short
 straw lane. The crowd lifts its colors as they meet. They turn at opposite
