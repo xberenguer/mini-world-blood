@@ -409,16 +409,17 @@ fn web_select(mut city:WindowCity,mut input:MacInput,mut clock:WebClock,shift:i6
 // camera offsets. Ask for the smallest complete map before applying either
 // half of a link. Even a slow transfer must start on the specified instant.
 fn web_view(mut city:WindowCity,mut nav:MacNavigation,mut input:MacInput,mut clock:WebClock,
-        events:[i32],layer:i32,ms:i64,real:i64)->i32 {
+        events:[i32],layer:i32,regional:bool,ms:i64,real:i64)->i32 {
     if events[268]<=0 || events[269]<0 || events[269]>=86400000 {return 0}
     let at=events[268].to_i64()*86400000+events[269].to_i64()
     let year=vegas_date(at).year
     if year<2020 || year>2099 {return 0}
     let x=events[270]
     let y=events[271]
-    if x<PAN_SUMMERLIN || x>PAN_FAR_EAST || y<PAN_NORTH || y>PAN_FAR_SOUTH {return 0}
+    let outside=x<PAN_SUMMERLIN || x>PAN_FAR_EAST || y<PAN_NORTH || y>PAN_FAR_SOUTH
+    if outside && (!regional || x<RIDGE_LEFT || x>RIDGE_RIGHT || y<RIDGE_TOP || y>RIDGE_BOTTOM) {return 0}
     let first=south_pan(x,y)
-    let need=if x<PAN_FAR_WEST {5i32} else if x<PAN_WEST {4} else if x>PAN_EAST || y>PAN_SOUTH {3}
+    let need=if outside {6i32} else if x<PAN_FAR_WEST {5} else if x<PAN_WEST {4} else if x>PAN_EAST || y>PAN_SOUTH {3}
         else if first.x!=x || first.y!=y {2} else {1}
     if layer<need {return need}
     mac_restore(MacAnchor{active:true,x:x,y:y},mut city.pan,true,mut nav)
@@ -434,6 +435,7 @@ fn web_tour(elapsed:i64,current:Pan)->Pan {
     let p=mac_map_camera(13,elapsed,current.north,current.valley)
     p.west=current.west
     p.summerlin=current.summerlin
+    p.mountains=current.mountains
     p
 }
 
@@ -565,6 +567,10 @@ pub fn browser()->i32 needs {Browser} {
     // call during a tick reports the end of this sheet, valid or not.
     let signal=[0u8]
     let sliced=Browser.data(13,mut signal[..0])==1
+    // A capable worker can ask about a regional replay before consent.
+    // This probe allocates nothing and makes no request for map bytes.
+    let regional=sliced && Browser.data(15,mut signal[..0])==1
+    let incoming=WebRidges{}
     // Older workers may use 12 itself for preparation. Never arm that
     // protocol by probing for an optional file before negotiating 13.
     if sliced && city.cache.south.solar.data is .Some(sun) &&
@@ -583,6 +589,21 @@ pub fn browser()->i32 needs {Browser} {
         if action<=0 {break}
         // A transfer resumes the suspended city without advancing the
         // clock, consuming queued input or rendering an extra frame.
+        if action==15 {
+            incoming=WebRidges{}
+            continue
+        }
+        if action>=16 && action<=20 {
+            let status=if regional && layer==5 && summerlin_ready(city.cache.south) {
+                web_ridge_input(mut incoming,action)
+            } else {WebRead.Rejected}
+            if status==.Checked {let _=Browser.data(21,mut signal[..0])}
+            if status==.Rejected {
+                incoming=WebRidges{}
+                let _=Browser.data(22,mut signal[..0])
+            }
+            continue
+        }
         if action==2 {
             if layer==3 {web_west_input(9,mut west,mut checksum)}
             else if layer==4 {web_west_input(11,mut west,mut checksum)}
@@ -597,7 +618,10 @@ pub fn browser()->i32 needs {Browser} {
         let real=events[0].to_i64()*86400000+events[1].to_i64()
         let ms=events[2].to_i64()
         let extra=false
-        if events[4]==layer+1 {
+        if events[4]==6 && layer==5 {
+            if regional && web_ridge_publish(mut city,move incoming) {layer=6}
+            incoming=WebRidges{}
+        } else if layer<5 && events[4]==layer+1 {
             // An earlier worker cannot yield, but follows the same checks.
             if !sliced {
                 while !web_prepare(mut sheet,city.cache.south,layer+1,false,mut west,checksum) {}
@@ -673,7 +697,7 @@ pub fn browser()->i32 needs {Browser} {
         }
         mac_clear(mut input)
         web_dispatch(mut city,mut nav,mut input,mut clock,events,ms,real)
-        let waiting=web_view(mut city,mut nav,mut input,mut clock,events,layer,ms,real)
+        let waiting=web_view(mut city,mut nav,mut input,mut clock,events,layer,regional,ms,real)
         mac_pulse(mut input,ms)
         if nav.choice==13 {city.pan=web_tour(ms-nav.start_ms,city.pan)}
         let keys=input.keys.events[..input.keys.count]
@@ -684,7 +708,10 @@ pub fn browser()->i32 needs {Browser} {
         // remains a preview even if its instant happens to match the host.
         let gate=if clock.replay && clock.shift==0 {1i64} else {clock.shift}
         let sample=web_weather(mut weather,events,real,gate,city.dial)
-        if art!=1 {web_sunlight_at(mut city,day,night,md,mn,sample.sky)}
+        // ridge_scene owns the clamped solar crop for a mixed frame.
+        if art!=1 && (!city.pan.mountains || valley_city_inside(valley_tiles(city.pan.x,city.pan.y,false))) {
+            web_sunlight_at(mut city,day,night,md,mn,sample.sky)
+        }
         window_observations(mut city,day,night,md,mn,rtc,wall,sample.sky,Observations{})
         web_rgba(mut canvas,city.pixels)
         Browser.picture(canvas,city.now,city.pan.x,city.pan.y,clock.shift,nav.choice.to_i32(),layer,art,leds,
@@ -798,7 +825,7 @@ test "Web replay validates Pacific years and both camera limits before asking fo
             web_test_link(last+1,0,0),web_test_link(real,PAN_SUMMERLIN-1,0),
             web_test_link(real,PAN_FAR_EAST+1,0),web_test_link(real,0,PAN_NORTH-1),
             web_test_link(real,0,PAN_FAR_SOUTH+1)] {
-        assert web_view(mut city,mut nav,mut input,mut clock,bad,1,0,real)==0
+        assert web_view(mut city,mut nav,mut input,mut clock,bad,1,false,0,real)==0
         assert !clock.replay && clock.shift==0 && city.pan.x==27 && city.pan.y==65
     }
     for row in [(first,PAN_FAR_WEST,PAN_NORTH,4i32),(last,PAN_FAR_EAST,PAN_FAR_SOUTH,3),
@@ -807,14 +834,14 @@ test "Web replay validates Pacific years and both camera limits before asking fo
             (real,PAN_WEST,0,2),(real,-368,-1243,2),(real,0,0,1)] {
         let words=web_test_link(row.0,row.1,row.2)
         for layer in 1i32..row.3 {
-            assert web_view(mut city,mut nav,mut input,mut clock,words,layer,0,real)==row.3
+            assert web_view(mut city,mut nav,mut input,mut clock,words,layer,false,0,real)==row.3
             assert !clock.replay && city.pan.x==27 && city.pan.y==65
         }
         city.pan.north=row.3>=2
         city.pan.valley=row.3>=3
         city.pan.west=row.3>=4
         city.pan.summerlin=row.3>=5
-        assert web_view(mut city,mut nav,mut input,mut clock,words,row.3,9000,real+9000)==0
+        assert web_view(mut city,mut nav,mut input,mut clock,words,row.3,false,9000,real+9000)==0
         let wall=real+9000+web_clock(city.dial,[],mut clock,9000)
         window_controls(mut city,wall,9000,[],[])
         assert clock.replay && city.now==row.0 && city.phase==city.now && nav.choice!=13
@@ -860,7 +887,7 @@ test "Web replay runs from the requested millisecond and keeps the camera on Now
     let real=1798428600000i64
     for at in [1709279981123i64,1798790346456,real-2*86400000,real,real+2*86400000] {
         let link=web_test_link(at,-368,-1243)
-        assert web_view(mut city,mut nav,mut input,mut clock,link,2,0,real)==0
+        assert web_view(mut city,mut nav,mut input,mut clock,link,2,false,0,real)==0
         for step in [(0i64,0u64,0i64),(1234,0,0),(1267,2,60000),(1300,1,0),(1333,3,0)] {
             let keys=[step.1,5u64]
             let wall=real+step.0+web_clock(city.dial,keys,mut clock,step.0)
@@ -890,7 +917,7 @@ test "Web replay picker keeps leap day and handles both Pacific clock changes" {
             (1772960400000,150,1772965800000),(1793520000000,90,1793521800000),
             (1793523600000,90,1793525400000)] {
         let link=web_test_link(row.0,0,0)
-        assert web_view(mut city,mut nav,mut input,mut clock,link,1,0,real)==0
+        assert web_view(mut city,mut nav,mut input,mut clock,link,1,false,0,real)==0
         words[9]=row.1
         web_dispatch(mut city,mut nav,mut input,mut clock,words,0,real)
         let wall=real+web_clock(city.dial,[],mut clock,0)

@@ -20,6 +20,16 @@ let wantsCast = false;
 let nextDraw = Infinity, replay;
 let bepisFetch;
 
+// Level 6 is opt-in. Blood owns validation, staging and the final atlas.
+// Keep this separate from ordinary automatic travel through level 5.
+const regionFiles = [
+  ['season', 4149144, 16], ['mountain-roads', 2149888, 17],
+  ['mountain-streets', 1665044, 18], ['ridge', 352548900, 19], ['basin', 401313492, 20]
+];
+const regionTotal = regionFiles.reduce((n, file) => n + file[1], 0);
+const MiB = 1024 * 1024;
+let offerRegion = false, supportsRegion = false, wantRegion = false, regionJob, regionAck;
+
 // The worker invokes the suspended Blood loop synchronously. Keep only
 // this chunk until it has been copied. A missing chunk discards a short
 // or failed transfer. Normal input and presentation resume on the timer.
@@ -173,15 +183,123 @@ async function prepareLayer() {
   if (!failed) stop(new Error('Unable to finish map preparation.'));
 }
 
+// A late reader must never clear, append to or publish a newer attempt.
+// The last file may have finished while a presentation is still queued.
+function cancelRegion() {
+  wantRegion = false;
+  if (!regionJob && incoming !== 6) return;
+  if (incoming === 6) incoming = 0;
+  if (regionJob) {
+    const job = regionJob;
+    regionJob = undefined;
+    clearTimeout(job.timeout);
+    job.controller.abort();
+  }
+  if (!failed) transfer(15, null);
+}
+
+async function readRegionFile(job, [name, size, part]) {
+  const signal = job.controller.signal;
+  const response = await fetch('./' + name + '.bin.gz', {
+    signal, mode: 'same-origin', credentials: 'omit', redirect: 'error'
+  });
+  if (job !== regionJob || response.status !== 200 || !response.body) throw new Error('Missing region');
+  let stream = response.body;
+  if (!response.headers.get('Content-Encoding')?.includes('gzip')) {
+    stream = stream.pipeThrough(new DecompressionStream('gzip'));
+  }
+  const reader = stream.getReader();
+  let used = 0, ended = false;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (job !== regionJob) return;
+      if (done) {
+        ended = true;
+        if (used !== size) throw new Error('Incomplete region');
+        return;
+      }
+      if (value.length > size - used) throw new Error('Oversize region');
+      for (let i = 0; i < value.length; i += MiB) {
+        const chunk = value.subarray(i, i + MiB);
+        regionAck = 0;
+        transfer(part, chunk);
+        used += chunk.length;
+        // Exactly one acceptance on the last byte, followed by real EOF.
+        if (failed || regionAck !== (used === size ? 21 : 0)) throw new Error('Invalid region');
+        job.loaded += chunk.length;
+        if (used === size || job.loaded - job.reported >= MiB) {
+          job.reported = job.loaded;
+          postMessage({ type: 'progress', layer: 6, loaded: job.loaded, total: regionTotal });
+        }
+        const now = performance.now();
+        // Keep the draw timer and queued cancellation responsive even if
+        // an entire cached stream is immediately available.
+        job.last = now;
+        if (now >= job.yieldAfter) {
+          await new Promise(resolve => setTimeout(resolve, 0));
+          if (job !== regionJob) return;
+          job.yieldAfter = performance.now() + 8;
+        }
+      }
+    }
+  } finally {
+    if (!ended) reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+async function loadRegion() {
+  const job = regionJob = { controller: new AbortController(), loaded: 0, reported: 0, reserved: false };
+  function expire() {
+    if (job !== regionJob) return;
+    const left = job.last + 90000 - performance.now();
+    if (left > 0) job.timeout = setTimeout(expire, left);
+    else {
+      cancelRegion();
+      unavailable(6, { reason: 'download' });
+    }
+  }
+  try {
+    // Reserve before the first request. WebAssembly linear memory cannot
+    // shrink, but a canceled allocation can be reused on a later attempt.
+    const memory = wasm.memory;
+    const pages = (1408 * MiB - memory.buffer.byteLength) / 65536;
+    if (pages > 0) memory.grow(pages);
+    if (memory.buffer.byteLength < 1408 * MiB) throw new Error('Insufficient memory');
+    job.reserved = true;
+    job.last = job.yieldAfter = performance.now();
+    expire();
+    postMessage({ type: 'progress', layer: 6, loaded: 0, total: regionTotal });
+    for (const file of regionFiles) {
+      await readRegionFile(job, file);
+      if (job !== regionJob) return;
+    }
+    incoming = 6;
+    wantRegion = false;
+    regionJob = undefined;
+  } catch {
+    if (job !== regionJob) return;
+    cancelRegion();
+    if (!failed) unavailable(6, { reason: job.reserved ? 'download' : 'memory' });
+  } finally {
+    clearTimeout(job.timeout);
+  }
+}
+
 function unavailable(index, reason) {
   requested = level;
   replay = undefined;
+  if (index === 6 || wantRegion) reason = { layer: 6, reason: 'download', ...reason };
+  wantRegion = false;
   postMessage({ type: 'unavailable', index, ...reason });
 }
 
 async function extend() {
-  if (!running || hidden || loading || incoming || level === 0 || level >= requested) return;
+  const target = wantRegion && supportsRegion ? 6 : requested;
+  if (!running || hidden || loading || incoming || regionJob || level === 0 || level >= target) return;
   const index = level + 1;
+  if (index === 6) return loadRegion();
   const part = layers[index][2];
   // Blood advertises west after accepting matching survey and sunlight
   // files, and Summerlin after a v2 west. Older programs without the
@@ -247,6 +365,18 @@ const env = {
       wantsCast = true;
       return maps.get(12)?.length ?? 0;
     }
+    if (part === 15 && length === 0) {
+      supportsRegion = offerRegion && sliced;
+      return +supportsRegion;
+    }
+    if (length === 0 && transferring >= 16 && transferring <= 20) {
+      if (part === 23) return regionJob?.reserved ? 1 : 0;
+      if (part === 21 || part === 22) {
+        regionAck = part;
+        return 1;
+      }
+      if (part === transferring) return maps.get(part)?.length ?? 0;
+    }
     const bytes = maps.get(part);
     if ((part === 9 || part === 11) && length === 0) {
       // An older bridge probed 11 for North lighting at startup and
@@ -276,6 +406,7 @@ const env = {
       return 0;
     }
     wasm.asyncify_stop_rewind();
+    if (transferring >= 15) return transferring;
     if (transferring) return transferring === 13 ? 3 : 2;
     const words = new Int32Array(wasm.memory.buffer, pointer, length);
     const now = Date.now();
@@ -313,7 +444,7 @@ const env = {
     // A WebAssembly allocation can replace its memory buffer between frames.
     const view = new Uint8ClampedArray(wasm.memory.buffer, pointer, length * 4);
     const frame = { type: 'frame', now: Number(now), shift: Number(shift), x, y, place, layer, art, leds, trips, walls, imageSource };
-    frame.maxLayer = layers.length - 1;
+    frame.maxLayer = supportsRegion ? 6 : layers.length - 1;
     if (viewState <= 1) replay = undefined;
     frame.view = viewState;
     if (request < 0) cancelWeather();
@@ -342,6 +473,7 @@ function stop(error) {
   maps.delete(14);
   running = false;
   failed = true;
+  cancelRegion();
   clearTimeout(timer);
   postMessage({ type: 'error', message: error.message });
 }
@@ -358,7 +490,7 @@ function draw() {
     // A valid transfer may still be from a different survey. If Blood
     // rejected it, keep drawing and wait for an explicit retry.
     if (candidate > level) {
-      maps.delete(layers[candidate][2]);
+      if (candidate !== 6) maps.delete(layers[candidate][2]);
       unavailable(candidate);
     }
     extend();
@@ -472,6 +604,7 @@ async function start(canvas, edition, illustrated) {
   if (!stack) throw new Error('No memory for the city.');
   new Uint32Array(wasm.memory.buffer, stack, 2).set([stack + 8, stack + bytes]);
   suspend();
+  if (!supportsRegion) wantRegion = false;
   running = true;
   draw();
 }
@@ -480,6 +613,7 @@ self.onmessage = ({ data }) => {
   if (failed) return;
   switch (data.type) {
     case 'start':
+      offerRegion = data.region === true;
       replay = data.view;
       hidden = data.hidden;
       start(data.canvas, data.edition, data.illustrated).catch(stop);
@@ -500,7 +634,10 @@ self.onmessage = ({ data }) => {
       replay = data.view;
       // The active download can finish and stay useful. Do not start
       // further sheets for a canceled jump or restore its camera.
-      if (!replay) requested = Math.max(level, 1);
+      if (!replay) {
+        requested = Math.max(level, 1);
+        cancelRegion();
+      }
       break;
     case 'input':
       replay = undefined;
@@ -509,7 +646,12 @@ self.onmessage = ({ data }) => {
       events.push(data.event);
       break;
     case 'layers':
-      requested = Math.max(requested, Math.min(data.count, layers.length - 1));
+      if (data.count === 6) {
+        if (!offerRegion || (running && !supportsRegion) || data.region !== true || level === 6 || incoming === 6) break;
+        wantRegion = true;
+      } else if (Number.isInteger(data.count) && data.count >= 1 && data.count < layers.length) {
+        requested = Math.max(requested, data.count);
+      } else break;
       extend();
       break;
     case 'timetable':

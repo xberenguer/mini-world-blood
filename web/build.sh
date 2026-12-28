@@ -18,7 +18,7 @@ fi
 
 cd -- "$root"
 assets=(index.html view.css view.js worker.js)
-for file in bridge.blood.in terrain.blood.in "${assets[@]}"; do
+for file in bridge.blood.in terrain.blood.in mountains.blood.in "${assets[@]}"; do
     [[ -s web/$file && ! -L web/$file ]] || fail "Missing or linked web/$file"
 done
 # Shared decoder and projection are source dependencies. The optional
@@ -38,7 +38,7 @@ mkdir "$work/src" "$work/site"
 cp src/*.blood "$work/src/"
 # Blood discovers every .blood file below the desktop package root.
 # Give the browser modules their compiler suffix only in this workspace.
-for name in bridge terrain; do
+for name in bridge terrain mountains; do
     cp "web/$name.blood.in" "$work/src/$name.blood"
 done
 for file in "${assets[@]}"; do cp "web/$file" "$work/site/$file"; done

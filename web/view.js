@@ -3,6 +3,8 @@ const byId = id => document.getElementById(id);
 const city = byId('city'), status = byId('status'), clock = byId('clock');
 const place = byId('place'), help = byId('help'), art = byId('art');
 const loading = byId('loading'), error = byId('error');
+const dialog = byId('region'), stopRegion = byId('region-stop'), edgeButton = byId('region-edge');
+const region = document.documentElement.dataset.region === '20261228' && typeof dialog?.showModal === 'function';
 const destinations = [
   [13, 'City tour', 3], [10, 'Central Strip', 1], [11, 'South Strip', 1],
   [14, 'The STRAT', 2], [22, 'Fontainebleau', 2], [15, 'Fremont Street', 2],
@@ -14,6 +16,20 @@ const destinations = [
   [29, 'Las Vegas Ballpark', 5], [30, 'Desert Shores', 5]
 ];
 for (const [code, name] of destinations) place.add(new Option(name, code));
+
+function addRegionStops() {
+  const group = document.createElement('optgroup');
+  group.label = 'Mountains & Lake Mead';
+  for (const [code, name] of [
+    [41, 'Red Rock · Calico Hills'], [42, 'Sandstone Quarry'], [43, 'High Point Overlook'],
+    [44, 'Ice Box Canyon'], [45, 'Charleston Peak'], [46, 'Potosi Mountain'], [51, 'Jean'],
+    [47, 'Las Vegas Bay Overlook'], [48, 'Callville Bay'], [49, 'Boulder Beach'], [50, 'Hemenway Harbor']
+  ]) {
+    destinations.push([code, name, 6]);
+    group.append(new Option(name, code));
+  }
+  place.append(group);
+}
 const dateOptions = {
   timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric',
   timeZoneName: 'short'
@@ -52,6 +68,7 @@ function notice(message, fatal = false) {
   error.hidden = false;
   loading.hidden = true;
   if (fatal) {
+    if (dialog?.open) dialog.close();
     worker.terminate();
     weather.disabled = true;
     enable(false);
@@ -72,12 +89,61 @@ function send(code, a, b = 0, time = performance.now()) {
 // Only transport decimal integers that fit the bridge. Blood checks the
 // Las Vegas calendar, the survey limits and the required map coverage.
 function linkedView() {
-  const match = /^#view=(\d{13}),(-1\d{4}|-?\d{1,4}),(-?\d{1,4})$/.exec(location.hash);
+  const pattern = region ? /^#view=(\d{13}),([+-]?\d{1,5}),([+-]?\d{1,5})$/
+    : /^#view=(\d{13}),(-1\d{4}|-?\d{1,4}),(-?\d{1,4})$/;
+  const match = pattern.exec(location.hash);
   return match?.slice(1).map(Number);
 }
 
 let entry = linkedView(), edgeLoad = false;
 let activeLink = !!entry;
+
+function regionPending() {
+  return region && (waiting === 6 || deferred?.required === 6);
+}
+
+function offerRegion(reason) {
+  help.open = false;
+  // A temporary file notice must not obscure the progress Cancel button.
+  clearTimeout(errorTimer);
+  error.hidden = true;
+  loading.hidden = true;
+  stopRegion.hidden = true;
+  const issue = byId('region-error');
+  issue.hidden = !reason;
+  issue.textContent = !reason ? '' : reason === 'memory'
+    ? 'Your browser couldn’t reserve enough memory. Close other tabs and try again, or keep exploring the city.'
+    : 'The map couldn’t be downloaded or verified. You can retry or keep exploring the city.';
+  byId('region-load').textContent = reason ? 'Retry' : 'Load map';
+  dialog.showModal();
+}
+
+if (region) {
+  const cancel = () => {
+    cancelPending();
+    city.focus({ preventScroll: true });
+  };
+  dialog.oncancel = e => { e.preventDefault(); cancel(); };
+  byId('region-cancel').onclick = stopRegion.onclick = cancel;
+  if (edgeButton) edgeButton.onclick = () => {
+    edgeButton.hidden = true;
+    if (layer < 6 && !regionPending()) navigate(null, 6);
+  };
+  byId('region-load').onclick = () => {
+    if (!dialog.open || !regionPending()) return;
+    dialog.close();
+    loading.hidden = false;
+    stopRegion.hidden = false;
+    stopRegion.focus({ preventScroll: true });
+    byId('message').textContent = 'Preparing the city…';
+    byId('progress').removeAttribute('value');
+    // The worker discards a pending replay on a failed download. A
+    // retry must still open the exact instant in the original link.
+    if (waiting) tell({ type: 'view', view: entry });
+    requested = 6;
+    tell({ type: 'layers', count: 6, region: true });
+  };
+}
 
 function cancelPending() {
   // A frame posted before Home can arrive after the cancellation. Only
@@ -87,6 +153,8 @@ function cancelPending() {
     tell({ type: 'view' });
     requested = layer;
   }
+  if (dialog?.open) dialog.close();
+  if (stopRegion) stopRegion.hidden = true;
   waiting = 0;
   deferred = null;
   edgeLoad = false;
@@ -96,7 +164,7 @@ function cancelPending() {
 // Ask only once while travelling along an edge. Failed transfers stay
 // paused until a destination is explicitly selected again.
 function explore(count, retry = false) {
-  if (count <= layer || (!retry && count <= requested)) return;
+  if (count > 5 || count <= layer || (!retry && count <= requested)) return;
   requested = count;
   tell({ type: 'layers', count });
 }
@@ -104,11 +172,12 @@ function explore(count, retry = false) {
 function loadDestination(required) {
   // A cached worker can still navigate its original maps. It silently
   // clamps requests to its last sheet, so don't wait on a newer one.
-  if (required > maxLayer) {
+  if (required > maxLayer || (required === 6 && !region)) {
     cancelPending();
-    notice('Summerlin needs an updated viewer. Reload to try again.');
+    notice((required === 6 ? 'The full valley' : 'Summerlin') + ' needs an updated viewer. Reload to try again.');
     return;
   }
+  if (required === 6) return offerRegion();
   loading.hidden = false;
   byId('message').textContent = 'Loading more of Las Vegas…';
   byId('progress').removeAttribute('value');
@@ -131,17 +200,24 @@ function present(data) {
   }
   if (!layer) {
     maxLayer = data.maxLayer ?? 4;
+    if (region && maxLayer >= 6) addRegionStops();
     enable(true);
     weather.disabled = data.observed === undefined;
     loading.hidden = true;
-    if (!navigator.connection?.saveData) explore(2);
+    if (!navigator.connection?.saveData && data.view !== 6) explore(2);
   }
   layer = data.layer;
+  if (layer === 6 && stopRegion && !stopRegion.hidden) {
+    stopRegion.hidden = true;
+    city.focus({ preventScroll: true });
+  }
   if (edgeLoad && (layer >= 5 || data.place !== 104 || data.x > -7110)) {
     edgeLoad = false;
     if (!deferred && !waiting) loading.hidden = true;
   }
-  const needed = activeLink && data.view > 1 ? data.view : 0;
+  // Hold the original request across an error until an explicit retry
+  // or cancel. Old frames arriving during that dialog must not reopen it.
+  const needed = waiting === 6 && layer < 6 ? 6 : activeLink && data.view > 1 ? data.view : 0;
   if (needed !== waiting) {
     waiting = needed;
     if (waiting) loadDestination(waiting);
@@ -155,11 +231,27 @@ function present(data) {
       : lastReport === -1 ? 'Checking KLAS. Showing simulated weather.'
       : 'No recent KLAS report available. Showing simulated weather.';
   }
-  if (deferred && layer >= deferred.required) navigate(deferred.code);
+  if (deferred && layer >= deferred.required) {
+    // Expanding at a manually reached boundary never moves the camera.
+    if (deferred.code === null) {
+      deferred = null;
+      loading.hidden = true;
+    } else navigate(deferred.code);
+  }
   // A stationary link near the edge (e.g. Fremont) isn't a request to
   // continue west. Start the normal edge prefetch when the camera moves.
   const atEntry = data.view === 1 && data.x === entry?.[1] && data.y === entry?.[2];
-  if (!atEntry && !waiting) {
+  if (region && edgeButton && maxLayer >= 6) {
+    // Only a click and a subsequent confirmation can load the region.
+    // Let a drag end first, and leave replay links and tours undisturbed.
+    const atLimit = (layer >= 2 && data.y === -3328) ||
+      (layer >= 3 && (data.y === 4736 || data.x === 7226)) ||
+      (layer === 5 && data.x === -12486);
+    const show = layer < 6 && atLimit && data.place === 104 && !atEntry && !waiting &&
+      !deferred && !pointer && !edgeLoad && loading.hidden && error.hidden && !help.open;
+    if (edgeButton.hidden === show) edgeButton.hidden = !show;
+  }
+  if (!atEntry && !waiting && !regionPending()) {
     if (data.y >= 1200 || data.x >= 3900) explore(3);
     if (data.place === 104 && data.x <= -1450) explore(4);
     // Only manual travel to the old end, a chosen destination or a
@@ -225,6 +317,22 @@ function present(data) {
 worker.onmessage = ({ data }) => {
   if (data.type === 'bepis') byId('bepis-guide').hidden = false;
   if (data.type === 'frame') present(data);
+  if (data.type === 'progress' && data.layer === 6) {
+    if (!regionPending() || stopRegion.hidden) return;
+    const progress = byId('progress');
+    const value = data.loaded / data.total;
+    const percent = Math.floor(value * 100);
+    if (!data.loaded || percent !== Math.floor(progress.value * 100)) {
+      byId('message').textContent = percent === 100 ? 'Opening the map…' : 'Loading the full valley… ' + percent + '%';
+    }
+    progress.value = value;
+    return;
+  }
+  if (data.type === 'unavailable' && data.layer === 6) {
+    if (regionPending() && !stopRegion.hidden) offerRegion(data.reason);
+    return;
+  }
+  if (dialog?.open && (data.type === 'progress' || data.type === 'unavailable')) return;
   if (data.type === 'progress' && (!layer || deferred || waiting || edgeLoad)) {
     const names = ['', 'the Strip', 'Downtown', 'the valley', 'the west valley', 'Summerlin'];
     byId('message').textContent = 'Loading ' + names[data.index] + '…';
@@ -243,7 +351,7 @@ worker.onmessage = ({ data }) => {
 };
 worker.onerror = () => notice('The city worker stopped. Reload in a current browser to retry.', true);
 const canvas = city.transferControlToOffscreen?.();
-worker.postMessage({ type: 'start', canvas, edition, illustrated, hidden: document.hidden, view: entry }, canvas ? [canvas] : []);
+worker.postMessage({ type: 'start', canvas, edition, illustrated, region, hidden: document.hidden, view: entry }, canvas ? [canvas] : []);
 
 function cancelPointer() {
   if (!pointer) return;
@@ -322,7 +430,10 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) relea
 document.addEventListener('keyup', e => releaseSeek(e.code));
 function openReplay() {
   const view = linkedView();
-  if (!view) return;
+  if (!view) {
+    if (regionPending()) cancelPending();
+    return;
+  }
   cancelPointer();
   releaseSeek();
   cancelPending();
@@ -361,7 +472,7 @@ place.onchange = () => {
   const chosen = destinations.find(row => row[0] === Number(place.value));
   if (chosen) navigate(chosen[0], chosen[2]);
   place.value = '';
-  city.focus({ preventScroll: true });
+  if (!dialog?.open) city.focus({ preventScroll: true });
 };
 const fullscreen = byId('fullscreen');
 fullscreen.hidden = !document.fullscreenEnabled;
@@ -377,6 +488,12 @@ fullscreen.onclick = async () => {
 const keys = new Map([['ArrowLeft', 100], ['ArrowRight', 101], ['ArrowUp', 102],
   ['ArrowDown', 103], ['Home', 10], [' ', 104]]);
 document.addEventListener('keydown', e => {
+  if (dialog?.open && e.key !== 'Home') return;
+  if (e.key === 'Escape' && regionPending()) {
+    e.preventDefault();
+    stopRegion.click();
+    return;
+  }
   if (e.key === 'Escape') help.open = false;
   if (!layer || e.altKey || e.metaKey || e.ctrlKey || e.target.matches('input, select')) return;
   if (e.key === ' ' && e.target.matches('button, summary')) return;
