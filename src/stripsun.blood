@@ -14,10 +14,16 @@ struct StripSun {
     key:StripSunKey=StripSunKey{}
 }
 
+// Different image decoders can round an occasional channel differently.
+// Require separated anchors on the same illustration, even if one changed.
 fn sun_artwork(day:[u32])->bool {
-    day.len()==1280*832 && (day[442*1280+732]&0xffffff)==0x29273d &&
-    (day[443*1280+732]&0xffffff)==0x847474 && (day[465*1280+765]&0xffffff)==0x2b2f49 &&
-    (day[450*1280+1050]&0xffffff)==0x97857c && (day[80*1280+132]&0xffffff)==0xa38f86
+    if day.len()!=1280*832 {return false}
+    let hits=0i32
+    for spot in [(442u64*1280+732,0x29273du32),(443*1280+732,0x847474),
+            (465*1280+765,0x2b2f49),(450*1280+1050,0x97857c),(80*1280+132,0xa38f86)] {
+        if join_cost(day[spot.0]&0xffffff,spot.1)<=5 {hits+=1}
+    }
+    hits>=4
 }
 
 // Local lights and casts retain their own stronger registration.
@@ -29,6 +35,18 @@ priv fn strip_keep(x:i32,y:i32)->bool {
     if y>=528 && y<=535 && x>=594 && x<=606 {return true}
     if y>=488 && y<=519 && x>=909 && x<=972 {return true}
     if y>=530 && y<=542 && x>=857 && x<=873 {return true}
+    // Preserve the full registered Paris runs, including their tapered
+    // ends beyond the protected facade and painted road correction.
+    if y>=533 && y<=558 && x>=860 && x<=893 {
+        let road=paris_pavement()
+        let j=(2*(y-533)).to_u64()
+        if x>=road[j] && x<=road[j+1] {return true}
+    }
+    if y>=514 && y<=526 && x>=946 && x<=966 {
+        let roof=paris_low_roof()
+        let j=(2*(y-514)).to_u64()
+        if x>=roof[j] && x<=roof[j+1] {return true}
+    }
     if x>=852 && x<=923 && y>=135 && y<=202 {
         let dx=x-888
         let dy=y-168
@@ -107,8 +125,9 @@ priv fn sun_colour(c:u32,amount:i32)->u32 {
 
 // A freshly exposed destination is lit only once. The full camera and
 // the packed side strips use the identical, world-anchored horizon.
-fn strip_light(mut dst:[u32],first:i32,pitch:i32,offset:i32,width:i32,receiver:[u8],grid:SolarGrid,level:i32) {
-    if grid.strength<=0 || level<=0 || receiver.len()!=1479*832 ||
+fn strip_light(mut dst:[u32],day:[u32],night:[u32],first:i32,pitch:i32,offset:i32,width:i32,receiver:[u8],grid:SolarGrid,level:i32) {
+    if grid.strength<=0 || level<=0 || receiver.len()!=1479*832 || day.len()!=1280*832 ||
+        night.len()!=day.len() ||
         first<MAP_LEFT || width<1 || first+width>1380 || pitch<width || offset<0 ||
         offset+width>pitch || dst.len()!=832*pitch.to_u64() {return}
     let .Some(shade)=grid.shade else {return}
@@ -117,10 +136,13 @@ fn strip_light(mut dst:[u32],first:i32,pitch:i32,offset:i32,width:i32,receiver:[
     let lo=std.num.max(first,x0)
     let hi=std.num.min(first+width,x0+2*SUN_W)
     if lo>=hi || shade.len()!=(SUN_W*SUN_H).to_u64() {return}
-    let strength=(grid.strength*level+32768)/65536
-    if strength<=0 {return}
+    let strength=grid.strength
+    let k=sky_bands(level)
+    let col=if lo<0 {lo+99} else if lo>=1280 {lo-100} else {lo}
+    if col<0 || col+hi-lo>1280 {return}
     for y in std.num.max(0,y0)..std.num.min(832,y0+2*SUN_H) {
         let a=(y*pitch+lo-first+offset).to_u64()
+        let d=(y*1280+col).to_u64()
         let b=(y*1479+lo-MAP_LEFT).to_u64()
         let row=((y-y0)/2*SUN_W).to_u64()
         let j=(lo-x0).to_u64()
@@ -130,7 +152,12 @@ fn strip_light(mut dst:[u32],first:i32,pitch:i32,offset:i32,width:i32,receiver:[
             let m=receiver[b+p].to_i32()
             if m==0 {continue}
             let power=(m*w*strength+32512)/65025
-            dst[a+p]=sun_colour(dst[a+p],power)
+            // Shade daylight only. A lamp in the night exposure must
+            // contribute its original light, even under full cover.
+            if level==65536 {dst[a+p]=sun_colour(dst[a+p],power)}
+            else {
+                dst[a+p]=(dst[a+p]&0xff000000)|sun_pixel(sun_colour(day[d+p],power),night[d+p],k)
+            }
         }
     }
 }
@@ -143,6 +170,12 @@ fn strip_light(mut dst:[u32],first:i32,pitch:i32,offset:i32,width:i32,receiver:[
 fn city_exposure(mut cache:ProjectionCache,mut base:[u32],mut frame:[u32],day:[u32],night:[u32],
         mut wings:[u32],md:[u32],mn:[u32],mut edge:WingCache,pan:Pan,last:i32,level:i32,t:VegasTime,sky:Conditions,now:i64) {
     if cache.south.solar.survey_center || cache.south.solar.data is .None || !sun_artwork(day) {
+        if cache.strip_sun.key.level>=0 {
+            cache.strip_sun=StripSun{}
+            cache.clean_level= -1
+            cache.aligned=false
+            edge=WingCache{}
+        }
         update_wings(mut wings,md,mn,mut edge,pan.x,level)
         prepare_light(mut cache,mut base,mut frame,day,night,last,level)
         return
@@ -168,19 +201,33 @@ fn city_exposure(mut cache:ProjectionCache,mut base:[u32],mut frame:[u32],day:[u
     }
     let .Some(mask)=cache.strip_sun.receivers else {return}
     if cache.prepared {
-        strip_light(mut frame,0,1280,0,1280,mask,cache.south.solar,level)
+        strip_light(mut frame,day,night,0,1280,0,1280,mask,cache.south.solar,level)
+        pavement_day(mut frame,day,night,mask,cache.south.solar,level)
     } else if changed {
-        strip_light(mut base,0,1280,0,1280,mask,cache.south.solar,level)
+        strip_light(mut base,day,night,0,1280,0,1280,mask,cache.south.solar,level)
+        pavement_day(mut base,day,night,mask,cache.south.solar,level)
     }
     if md.len()!=day.len() || mn.len()!=md.len() || wings.len()!=199*832 {return}
     if pan.x<0 && (edge.west!=99 || edge.west_level!=level) {
         edge.west=0
         update_wings(mut wings,md,mn,mut edge,-198,level)
-        strip_light(mut wings,MAP_LEFT,199,0,99,mask,cache.south.solar,level)
+        strip_light(mut wings,md,mn,MAP_LEFT,199,0,99,mask,cache.south.solar,level)
     }
     if pan.x>0 && (edge.east!=100 || edge.east_level!=level) {
         edge.east=0
         update_wings(mut wings,md,mn,mut edge,200,level)
-        strip_light(mut wings,1280,199,99,100,mask,cache.south.solar,level)
+        strip_light(mut wings,md,mn,1280,199,99,100,mask,cache.south.solar,level)
     }
+}
+
+test "General sunlight keeps all Paris receivers for their local cast" {
+    let road=paris_pavement()
+    let roof=paris_low_roof()
+    for i in 0u64..road.len()/2 {
+        for x in road[2*i]..=road[2*i+1] {assert strip_keep(x,533+i.to_i32())}
+    }
+    for i in 0u64..roof.len()/2 {
+        for x in roof[2*i]..=roof[2*i+1] {assert strip_keep(x,514+i.to_i32())}
+    }
+    assert !strip_keep(880,550) && !strip_keep(967,521)
 }

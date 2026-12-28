@@ -9,6 +9,27 @@ priv fn ascii_sun_row(row:[u32])->u64 {
     h
 }
 
+// On the real registered plates, inspect the clean exposure before
+// moving ink. A Paris-only cast or a repeated frozen frame cannot pass.
+priv fn ascii_cast(city:WindowCity,day:[u32],md:[u32],left:i32,right:i32)->i32 {
+    let .Some(mask)=city.cache.strip_sun.receivers else {return 0}
+    let key=city.cache.strip_sun.key
+    if key.epoch!=city.now/10000 || key.direct<=0 || key.level!=65536 {return 0}
+    let count=0i32
+    for y in 0i32..832 {
+        for x in left..right {
+            if mask[(y*1479+x-MAP_LEFT).to_u64()]==0 {continue}
+            let wing=x<0 || x>=1280
+            let k=join_address(x,y).0
+            let lit=if wing {md[k]} else {day[k]}
+            let j=(199*y+(if x<0 {x+99} else if x>=1280 {x-1181} else {0})).to_u64()
+            let shaded=if wing {city.wings[j]} else {city.base[k]}
+            if luma(shaded)<luma(lit) {count+=1}
+        }
+    }
+    count
+}
+
 // Check the final pixels after all motion, including a repeated camera,
 // an odd half-step and a return trip. Requires a prepared map so this
 // cannot silently validate only the central illustration.
@@ -23,6 +44,13 @@ fn ascii_survey(day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->i32 nee
         std.sys.Stdio.eprintln("Missing vegetation index for a registered terrain sheet")
         return 3
     }
+    let registered=map.solar.data is .Some(_) && !map.solar.survey_center
+    if registered && !sun_artwork(day) {
+        std.sys.Stdio.eprintln("Unregistered artwork with a prepared solar field")
+        return 11
+    }
+    if !registered {std.sys.Stdio.eprintln("Optional illustrated solar field unavailable · skipping ground counts")}
+    let sun_counts=[0i32;3]
     let city=window_city()
     city.cache.south=map
     city.cache.terrain=Vec.filled(day.len(),0u32)
@@ -59,6 +87,11 @@ fn ascii_survey(day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->i32 nee
                 city.level!=(if q.3==late {0i32} else {65536}) || !ascii_frame(city.pixels) {
             std.sys.Stdio.eprintln("Solar pose or ASCII failed at step ${frames} · selected ${city.now}")
             return 6
+        }
+        if registered {
+            if frames==1 {sun_counts[2]=ascii_cast(city,day,md,1280,1380)}
+            if frames==4 {sun_counts[0]=ascii_cast(city,day,md,MAP_LEFT,0)}
+            if frames==8 {sun_counts[1]=ascii_cast(city,day,md,0,1280)}
         }
         let road=luma(city.frame[537*1280+866])
         // At home the receiver lies in glyph (346,153). Check RGB
@@ -102,6 +135,13 @@ fn ascii_survey(day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->i32 nee
         frames+=1
     }
     std.sys.Stdio.eprintln("Solar center · ${frames} frames · Paris luma ${shaded} to ${clear} · cold replay matched")
+    if registered {
+        let w=sun_counts[0]
+        let c=sun_counts[1]
+        let e=sun_counts[2]
+        std.sys.Stdio.eprintln("March ground in shade · west ${w} · Home ${c} · east ${e}")
+        if w<1 || c<1 || e<1 {return 12}
+    }
     let cameras=[
         ("Strip",0i32,0i32,1798357582000i64),
         ("Daytime",200,0,1798398000000),
