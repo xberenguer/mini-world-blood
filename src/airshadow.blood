@@ -54,16 +54,26 @@ priv fn shade_pair(x:f64)->simd<f64,2> {std.simd.f64x2.splat(x)}
 
 @inline(always)
 priv fn swept_edge(a:simd<f64,2>,v:simd<f64,2>)->simd<f64,2> {
+    jet_edge(JetPlan{},a,v)
+}
+
+@inline(always)
+priv fn jet_edge(plan:JetPlan,a:simd<f64,2>,v:simd<f64,2>)->simd<f64,2> {
     let nose=std.simd.f64x2.max(shade_pair(0.0),a-shade_pair(12.0))
     let tail=std.simd.f64x2.max(shade_pair(0.0),shade_pair(-8.0)-a)
     let body=std.simd.f64x2.min(shade_pair(16.2)-std.simd.f64x2.abs(a),
-        shade_pair(1.8)-v-shade_pair(0.09)*nose*nose-shade_pair(0.16)*tail)
+        shade_pair(plan.body)-v-shade_pair(0.09)*nose*nose-shade_pair(0.16)*tail)
     let main=std.simd.f64x2.min(shade_pair(14.0)-v,
         shade_pair(2.8)-shade_pair(0.135)*v-std.simd.f64x2.abs(a+shade_pair(0.42)*v-shade_pair(2.0)))
     let fin=std.simd.f64x2.min(shade_pair(5.0)-v,
         shade_pair(1.5)-shade_pair(0.12)*v-std.simd.f64x2.abs(a+shade_pair(11.9)+shade_pair(0.4)*v))
-    let engine=std.simd.f64x2.min(shade_pair(1.55)-std.simd.f64x2.abs(a-shade_pair(3.1)),
-        shade_pair(1.12)-std.simd.f64x2.abs(v-shade_pair(4.9)))
+    let engine=std.simd.f64x2.min(shade_pair(1.55)-std.simd.f64x2.abs(a-shade_pair(plan.fore)),
+        shade_pair(plan.radius)-std.simd.f64x2.abs(v-shade_pair(plan.inner)))
+    if plan.outer>0.0 {
+        let outboard=std.simd.f64x2.min(shade_pair(1.55)-std.simd.f64x2.abs(a-shade_pair(plan.aft)),
+            shade_pair(plan.radius)-std.simd.f64x2.abs(v-shade_pair(plan.outer)))
+        engine=std.simd.f64x2.max(engine,outboard)
+    }
     std.simd.f64x2.max(std.simd.f64x2.max(body,main),std.simd.f64x2.max(fin,engine))
 }
 
@@ -71,11 +81,16 @@ priv fn swept_edge(a:simd<f64,2>,v:simd<f64,2>)->simd<f64,2> {
 // outside both footprints needs no signed distances or terrain reads.
 @inline(always)
 priv fn swept_opacity(a:simd<f64,2>,v:simd<f64,2>,s:JetShade,smooth:f64)->[u32;2] {
+    jet_opacity(JetPlan{},a,v,s,smooth)
+}
+
+@inline(always)
+priv fn jet_opacity(plan:JetPlan,a:simd<f64,2>,v:simd<f64,2>,s:JetShade,smooth:f64)->[u32;2] {
     let u=std.simd.f64x2.abs(a)
     let keep=(u<shade_pair(16.2+s.soft))&(v<shade_pair(14.0+s.soft))&
         ((u<shade_pair(5.6+s.soft))|(v<shade_pair(5.0+s.soft)))
     if !std.simd.boolx2.any(keep) {return [0u32,0]}
-    let edge=swept_edge(a,v)
+    let edge=jet_edge(plan,a,v)
     let z=std.simd.f64x2.min(shade_pair(1.0),std.simd.f64x2.max(shade_pair(0.0),
         shade_pair(0.5)+edge*shade_pair(smooth)))
     let weight=shade_pair(s.power.to_f64())*(z*z*(shade_pair(3.0)-shade_pair(2.0)*z))+shade_pair(0.5)
@@ -106,6 +121,7 @@ priv fn shadow_pixel(mut pix:[u32],mut prev:[u64],mut tiles:u64,
 // beneath the shade intact. Mark only glyphs with a real color change.
 fn paint_air_shadow(mut pix:[u32],mut prev:[u64],mut tiles:u64,p:Plane,s:JetShade) {
     if s.power<=0 || !apron_extent(s.x,s.y) || pix.len()!=2560*1664 || prev.len()<512*238 {return}
+    let plan=jet_plan(p.model)
     let axes=air_shape(p)
     let inv=1.0/(axes.u*axes.right_y-axes.v*axes.right_x)
     // Even the softest tail stays inside radius 21 in fine coordinates.
@@ -131,7 +147,7 @@ fn paint_air_shadow(mut pix:[u32],mut prev:[u64],mut tiles:u64,p:Plane,s:JetShad
                 let dx=std.simd.f64x2.from_array([x.to_f64()-px,(x+1).to_f64()-px])
                 let a=(dx*shade_pair(axes.right_y)-shade_pair(dy*axes.right_x))*shade_pair(inv)
                 let v=std.simd.f64x2.abs((shade_pair(dy*axes.u)-dx*shade_pair(axes.v))*shade_pair(inv))
-                let opacity=swept_opacity(a,v,s,smooth)
+                let opacity=jet_opacity(plan,a,v,s,smooth)
                 shadow_pixel(mut pix,mut prev,mut tiles,x,y,opacity[0],mut marked)
                 if x<right {shadow_pixel(mut pix,mut prev,mut tiles,x+1,y,opacity[1],mut marked)}
             }
@@ -147,7 +163,7 @@ fn paint_air_shadow(mut pix:[u32],mut prev:[u64],mut tiles:u64,p:Plane,s:JetShad
             // remain. Reject empty corners before evaluating the ramps.
             if u>=16.2+s.soft || v>=14.0+s.soft ||
                 (p.model.form==.Swept && u>=5.6+s.soft && v>=5.0+s.soft) {continue}
-            let edge=if p.model.rotor {rotor_silhouette(a,v)} else {type_outline(p.model.form,a,v).edge}
+            let edge=if p.model.rotor {rotor_silhouette(a,v)} else {model_outline(p.model.form,plan,a,v).edge}
             if edge<= -s.soft {continue}
             let alpha=(s.power.to_f64()*roof_curve(0.5+edge*smooth)+0.5).to_u32()
             shadow_pixel(mut pix,mut prev,mut tiles,x,y,alpha,mut marked)

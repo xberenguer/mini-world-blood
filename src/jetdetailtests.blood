@@ -1,0 +1,67 @@
+namespace projector
+
+// This cross-section cuts through both staggered engine rows. Count
+// separate intervals across the signed span without counting the wing.
+priv fn jet_engine_count(plan:JetPlan)->i32 {
+    let count=0i32
+    let inside=false
+    for i in -280i32..=280 {
+        let v=std.f64.abs(i.to_f64()/20.0)
+        let hit=jet_outline(plan,1.8,v).engine>0.0
+        if hit && !inside {count+=1}
+        inside=hit
+    }
+    count
+}
+
+test "KLAS fine jets distinguish four nacelles from two even at identical dimensions" {
+    let twin=airframe("A333","")
+    let quad=airframe("A343","")
+    assert twin.length==quad.length && twin.span==quad.span && twin!=quad
+    for code in ["A342","A343","A345","A346","A388","B741","B742","B743","B744","B748","BLCF"] {
+        let m=airframe(code,"A7")
+        let plan=jet_plan(m)
+        assert plan.outer>plan.inner+2.0*plan.radius && plan.fore>plan.aft
+        assert jet_engine_count(plan)==4
+        let inner=plan.inner
+        let outer=plan.outer
+        let mid=0.5*(inner+outer)
+        assert model_outline(m.form,plan,plan.fore,inner).engine>0.0
+        assert model_outline(m.form,plan,plan.aft,outer).engine>0.0
+        assert jet_outline(plan,plan.fore,mid).engine<0.0
+        assert jet_outline(plan,plan.aft,mid).engine<0.0
+        assert jet_lip(plan,inner)>jet_lip(plan,outer)
+        assert jet_outline(plan,plan.aft+0.7,outer).edge>0.0
+        assert air_outline(plan.aft+0.7,outer).edge<0.0
+    }
+    for code in ["A333","A339","A359","B77W","B788","B738",""] {
+        let plan=jet_plan(airframe(code,"A5"))
+        assert jet_engine_count(plan)==2
+        assert plan.outer==0.0 && jet_outline(plan,3.1,4.9).engine>0.0
+        assert jet_outline(plan,0.9,9.0).engine<0.0
+    }
+}
+
+test "KLAS four engine swept pairs match scalar fine edges and shadow opacity" {
+    for code in ["A343","A346","A388","B741","B744","B748","A333"] {
+        let m=airframe(code,"")
+        let plan=jet_plan(m)
+        for i in 0u64..4096 {
+            let s=JetShade{power:(1+i%108).to_i32(),soft:1.55+1.25*(i%257).to_f64()/256.0}
+            let smooth=0.5/s.soft
+            let a=[(i*19073%40001).to_f64()/1000.0-20.0,plan.aft+(i%101).to_f64()/20.0-2.5]
+            let v=[(i*17033%18001).to_f64()/1000.0,std.f64.abs(plan.outer+(i%83).to_f64()/20.0-2.0)]
+            let u=std.simd.f64x2.from_array(a)
+            let w=std.simd.f64x2.from_array(v)
+            let edges=std.simd.f64x2.to_array(jet_edge(plan,u,w))
+            let got=jet_opacity(plan,u,w,s,smooth)
+            for lane in 0u64..2 {
+                let edge=model_outline(m.form,plan,a[lane],v[lane]).edge
+                assert edges[lane]==edge
+                if swept_clear(a[lane],v[lane]) {assert edge<= -1.55}
+                let expected=(s.power.to_f64()*roof_curve(0.5+edge*smooth)+0.5).to_u32()
+                assert got[lane]==expected
+            }
+        }
+    }
+}
