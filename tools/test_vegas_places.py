@@ -48,6 +48,42 @@ class Destinations(unittest.TestCase):
         self.assertEqual([r[0] for r in places.matches("I-15")], [63, 64, 65])
         self.assertEqual(places.matches("")[0][0], 10)
 
+    def test_road_stop_hosts_and_regional_links(self):
+        root = Path(places.__file__).resolve().parents[1]
+        html = (root / "web/index.html").read_text()
+        js = (root / "web/view.js").read_text()
+        mac = (root / "src/macmenu.blood").read_text()
+        pan = (root / "src/valleypan.blood").read_text()
+        self.assertIn('src="./view.js"', html)
+        self.assertIn('<select id="place"', html)
+        self.assertIn('<dialog id="region"', html)
+        self.assertIn("if (region && maxLayer >= 6) addRegionStops()", js)
+        group = js.split("function addRegionStops()", 1)[1].split("place.append(group)", 1)[0]
+        self.assertIn("destinations.push([code, name, 6])", group)
+        self.assertIn("navigate(chosen[0], chosen[2])", js)
+        self.assertIn("if (layer >= required) send(5, code)", js)
+        self.assertIn("['ArrowRight', 101]", js)
+        pattern = re.search(r"const pattern = region \? /([^/]+)/", js).group(1)
+        clock = self.root / "vegas-ascii.clock"
+        clock.write_bytes(b"\x11\x04")
+        for code, label, x, y in (
+            (63, "Sloan Bend · I-15", 11244, 11580),
+            (64, "I-15 & Las Vegas Boulevard", 11837, 14084),
+            (65, "Apex/Garnet · I-15 & US 93", -1283, -21156),
+        ):
+            with self.subTest(code=code):
+                self.assertEqual([name for i, name, _ in places.STOPS if i == code], [label])
+                self.assertIn(f'mac_action(places,q,c"{label}",{code})', mac)
+                self.assertIn(f"{code}=>ridge_pan({x},{y})", pan)
+                self.assertEqual(group.count(f"[{code}, '{label}']"), 1)
+                self.assertEqual(len(re.findall(rf"\[{code},\s*'", js)), 1)
+                request = places.publish(code)
+                self.assertEqual(json.loads(request[0].read_text())["place"], code)
+                self.assertEqual(clock.read_bytes(), b"\x11\x04")
+                request[0].unlink()
+                link = f"#view=1798479000000,{x},{y}"
+                self.assertEqual(re.fullmatch(pattern, link).groups(), ("1798479000000", str(x), str(y)))
+
     def test_single_command_is_private_and_does_not_touch_the_clock(self):
         clock = self.root / "vegas-ascii.clock"
         clock.write_bytes(b"\x11\x04")

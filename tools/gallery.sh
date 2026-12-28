@@ -222,7 +222,7 @@ while read -r name ms x y col row cols rows frames step fps poster; do
         args=("$capture" "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step")
         if [[ $name == regional-* ]]; then args+=("$regional_option"); fi
         if [[ $name == return-home ]]; then args+=(--return-home); fi
-        if [[ $name == bepis* ]]; then args+=(--require-bepis); fi
+        if [[ $name == bepis* || $name == orbit-* ]]; then args+=(--require-bepis); fi
         if [[ $name == example-flight-* || $name == example-lake-sahara ]]; then args+=("--example=$name"); fi
         if [[ $name == strip-day ]]; then
             (( fps * step == 1000 ))
