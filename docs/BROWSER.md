@@ -136,7 +136,11 @@ This product was made utilizing [VIIRS Nighttime Lights](https://eogdata.mines.e
 
 Each destination is a manual choice. During a download, click elsewhere, choose Home or adjust the clock to cancel the jump. A map in progress can still finish loading. Further maps for that jump stay queued only while the destination is active. An unavailable map leaves the current city running. Choose the destination again to retry. Reload the page to retry a link or replace outdated maps.
 
-The west layer needs the matching sunlight and earlier maps. A v1 west map stops at −7110 and never triggers a Summerlin download. With a v2 west map, the viewer streams Summerlin through the same bounded transfer buffer, checking its own header, origin, survey time, length and CRC32C before extending the camera. Part 9 carries west, 10 remains reserved for airport weather and 11 carries Summerlin. If the decoded percentage stops changing for 90 seconds, an extension request expires. A retry starts with an empty buffer and a fresh checksum.
+The current worker waits for Blood to confirm that the sunlight data matches the first three maps before requesting the west valley. With the district files, this check saved a 52,977,441-byte download and an 84,983,844-byte buffer on each failed attempt. Older Blood builds can still request the whole west file.
+
+To check, block `sun.bin.gz`, reload [the Ballpark view](https://xberenguer.github.io/mini-world-blood/#view=1774663860000,-9728,3780) and verify that the valley remains usable without requests for `west.bin.gz` or `summerlin.bin.gz`. Unblock the file and reload the same link. With matching maps the replay should open at the ballpark.
+
+A v1 west map stops at −7110 and never triggers a Summerlin download. With a v2 west map, the viewer streams Summerlin through the same bounded transfer buffer, checking its own header, origin, survey time, length and CRC32C before extending the camera. Part 9 carries west, 10 remains reserved for airport weather and 11 carries Summerlin. If the decoded percentage stops changing for 90 seconds, an extension request expires. A retry starts with an empty buffer and a fresh checksum.
 
 ### Checking the Summerlin extension
 
@@ -147,6 +151,20 @@ Test the v1 boundary, then cross the same boundary in both directions with v2. C
 With the compressed district maps staged locally, the final 49.7 MB request took 681, 702 and 767 ms to its first Summerlin frame at noon, the opener and night. Each run presented ten frames during that interval using OffscreenCanvas. The longest gaps were 211, 212 and 247 ms. Across the touch and desktop checks the WebAssembly high-water mark reached 482 MiB, excluding canvas, browser and stream overhead. These measurements come from desktop hardware. Physical phone memory and the pause when a map joins remain worth checking.
 
 The eleven staged files for the district survey totalled about 226 MB before adding the optional edition or gallery. The workflow checks the complete site after the gallery step. [GitHub Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) include a 1 GB site size, ten minutes to deploy and a soft monthly bandwidth limit of 100 GB. The checks above used local files and did not measure a deployment.
+
+### Drawing while a map is prepared
+
+The worker can draw the current city and accept controls while Blood prepares the next map. Part 12 negotiates these short calls at startup. Each call resumes the loader without advancing the clock or consuming a key. On the normal drawing tick, Blood installs a completed map and its ground index together. Earlier workers and programs still use their synchronous handoff.
+
+North checks and unpacks 256 KiB at a time. The valley checks up to 1 MiB per call directly in its final vector. The other two sheets still accumulate their checksums during download. Blood registers the same landmarks in the same order as the desktop, then indexes vegetation in batches of 64 rows. The worker can yield between batches. A 100% transfer means all bytes arrived. The camera can cross the new boundary after preparation succeeds.
+
+Only North adds seams to the illustrated Strip. Blood holds 85,453 original night samples around those edges until North loads, then joins both exposures and applies the night curve once. Later extensions refresh lighting and camera caches without rebuilding the Strip. Choosing a new local pair always replaces the earlier registration. The public survey needs no illustration or saved edge samples.
+
+For the focused checks, copy `package.blood` and `src/*.blood` into a scratch project. Add `web/bridge.blood.in` and `web/terrain.blood.in` there as `src/bridge.blood` and `src/terrain.blood`. Run `blood test --engine native --release --guard -k 'Web map' -k 'Web plate' -k 'Growing cover batches'`. The tests compare every word in four exposure arrays, verify row offsets across uneven batches and check that unfinished sheets cannot change the active map.
+
+In a local check against `819715e`, SHA-256 values matched for all 20 survey frames and all 23 frames using a synthetic registered pair, including a rejected change and recovery. Every frame passed a full ASCII check. Another six frames for each of the ordinary and district surveys matched native RGBA checksums. These tests ran without source artwork.
+
+A local server streamed the 49,736,595 compressed Summerlin bytes in blocks of up to 256 KiB separated by 65 ms. Chrome 159 presented 391 frames during the 13.7 seconds to the first Summerlin frame. A second run reversed from the previous boundary to `-6790,25`, stepped the clock and selected Now while the map loaded. The camera stayed there through attachment. Moving back across the boundary to `-7430,25` reused the one download. The worker presented 381 frames over the 13.4 seconds of that request.
 
 ### Earlier west valley checks
 
