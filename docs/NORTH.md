@@ -93,3 +93,18 @@ Look between SAHARA, Westgate and the Convention Center. The [northbound](https:
 The [regular operating hours](https://www.lvmonorail.com/getting-monorail/) determine the first and last service periods. The previous evening determines service after midnight. Simulated headways of 4, 5, 6 or 7½ minutes fall within the [operator’s usual range](https://www.lvmonorail.com/frequently-asked-questions/). Train positions, wrap colours, 24-second Westgate stop and 46-second turnaround are illustrative. Special hours and service disruptions are not tracked.
 
 The four cars span about 41.6 metres, based on the [Las Vegas vehicle description in §4.2.2](https://mytdot.tn.gov/wp-content/uploads/2026/12/SE_Corridor_Monorail_Revised_Final_Report_020215.pdf#page=38). Each car follows the bends individually. The tower and station roofs conceal passing cars one section at a time. The guideways are shaded once in memory when the northern map loads. Existing maps work without a new bake.
+
+## West edge of the northern cache
+
+At x = −867 the original baker treated the west half-sample of a cut roof as open sky. It also rejected foliage, small ground shadows and lamps near the edge. Replaying the same extract with only a roof neighbor restored reduced the daytime step by less than one luma unit. Most of the bright line came from missing streetscape coverage.
+
+At preparation time a narrow strip projects the actual adjacent ways with 24 samples of support on either side. It supplies the neighboring wall height and restores street furniture on the first 16 columns. The first four samples share the [western map](WEST.md) placement seeds so a tree can cast a short shadow across the join. The remaining street seeds and the entire original material grid retain their coordinates. No image filter or runtime seam pass is involved.
+
+For a local comparison, keep before and after builds in separate private directories with the same Nevada extract. Run `--sun-prepare` then `--west-prepare` in each. A changed northern checksum requires a fresh `sun.bin`. For each packed exposure, compare the last western column with the first northern column, ignoring the cover byte. Use luma (54R + 183G + 19B) / 256 and average the absolute difference down the join. For a reference, take the median of the 87 adjacent-column means spanning 44 columns on each side.
+
+| December 26, 2026 extract | Day before → after | Local median | Night before → after | Local median |
+| --- | ---: | ---: | ---: | ---: |
+| Downtown, 1,664 rows | 19.78 → 17.61 | 17.59 | 20.43 → 18.67 | 17.99 |
+| West flank, 1,536 rows | 24.89 → 22.43 | 21.75 | 24.84 → 23.10 | 23.02 |
+
+The signed daytime step fell from +5.04 to −0.48 downtown and from +7.72 to −0.95 on the flank. Day RGB changed at 2,851 samples within nine columns and night RGB at 8,081 within twelve. The header, street cover, solar height and ground visibility pairs and all 259,053 northern shadow restore positions stayed identical. The new ground colors changed 238 restoration entries. Run `blood test --engine native --release --guard -k 'North edge'` to check the placement seeds, a continuous roof and light from a road just beyond the boundary.
