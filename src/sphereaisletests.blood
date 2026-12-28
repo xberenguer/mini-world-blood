@@ -1,0 +1,152 @@
+namespace projector
+
+// One booked household in each of the eight illustrated south bays.
+// Entries 0 and 6 revisit in the same car on different dates.
+priv fn sphere_examples()->[SphereBay;8] {
+    let starts=[1798408800000i64,1798603200000,1798344000000,1798430400000,
+        1798480800000,1798311600000,1798840800000,1798862400000]
+    let bays=[SphereBay{};8]
+    for j in 0u64..8 {
+        let t=starts[j]
+        let b=sphere_bay(sphere_visit(t,vegas_date(t)),10+j.to_i32())
+        assert b.family.car!=0
+        bays[j]=b
+    }
+    bays
+}
+
+test "Sphere south car clears the other stalls, stops to shift and faces away while backing up" {
+    let bays=sphere_examples()
+    assert bays[0].family.car==bays[6].family.car && bays[0].paint==bays[6].paint
+    for i in 0i32..8 {
+        let b=bays[i.to_u64()]
+        let staged=0i32
+        for start in [b.enter,b.leave-30000] {
+            let prev=SphereRide{}
+            for j in 0i32..=1200 {
+                let v=sphere_ride(b,i+10,start+j*25)
+                if v.alpha==0 {continue}
+                let p=v.p
+                assert v.car==b.family.car && v.alpha<=256
+                assert p.x>=904.4 && p.x<=922.5 && p.y>=211.9 && p.y<=222.1
+                assert std.f64.abs(p.dx*p.dx+p.dy*p.dy-1.0)<0.000001
+                for k in 0i32..8 {
+                    if i==k {continue}
+                    let other=bays[k.to_u64()]
+                    let dx=p.x-other.x.to_f64()
+                    let dy=p.y-other.y.to_f64()
+                    assert dx*dx+dy*dy>7.5
+                }
+                if prev.alpha!=0 {
+                    let dx=p.x-prev.p.x
+                    let dy=p.y-prev.p.y
+                    let along=dx*p.dx+dy*p.dy
+                    // Keep below 5.5 m/s even on the longest exit.
+                    let step=gate_metres(MapPin{x:dx,y:dy},MapPin{})
+                    assert gate_sq(step)<0.1375*0.1375 && p.dx*prev.p.dx+p.dy*prev.p.dy>0.98
+                    if v.leg==.Reverse || prev.leg==.Reverse {assert along<=0.00001}
+                    else {assert along>= -0.00001}
+                }
+                if v.indicator!=0 {
+                    assert v.leg==.Entry && (v.indicator<0)==(i<4)
+                    assert std.i32.abs(v.indicator)<=256
+                    staged|=16
+                }
+                if v.leg==.Stop {assert v.brake==256;staged|=1}
+                if v.leg==.Shift {assert v.brake==256;staged|=2}
+                if v.leg==.Reverse {assert v.lights==256;staged|=4}
+                if v.leg==.Exit {staged|=8}
+                prev=v
+            }
+        }
+        assert staged==31
+    }
+}
+
+test "Sphere south car keeps both walks between maneuvers and repeats after midnight and rewind" {
+    let midnight=1798790400000i64
+    let first=1798272000000i64
+    let count=0i32
+    let late=0i32
+    for d in 0i64..37 {
+        let day=first+d*86400000
+        for slot in sphere_bill(vegas_date(day)).starts {
+            if slot==0 {break}
+            let ms=day+std.i32.abs(slot).to_i64()*60000
+            let show=sphere_visit(ms,vegas_date(ms))
+            let visits=plaza_bookings(show)
+            let seen=false
+            for i in 10i32..18 {
+                let b=sphere_bay(show,i)
+                if b.family.car==0 {continue}
+                assert !seen
+                seen=true
+                count+=1
+                let walk=visits[i.to_u64()]
+                if walk.people>0 {
+                    for age in [walk.inbound,walk.inbound+walk.span,walk.outbound,walk.outbound+walk.span] {
+                        let car=sphere_ride(b,i,age)
+                        assert car.leg==.Parked && car.lights==0 && car.brake==0
+                        assert car.p.x==b.x.to_f64() && car.p.y==b.y.to_f64()
+                    }
+                }
+                let trip=b.family
+                assert sphere_ride(b,i,b.enter).leg==.Away && sphere_ride(b,i,b.leave).leg==.Away
+                let last=sphere_ride(b,i,b.leave-6000)
+                assert last.leg==.Exit
+                for age in [b.leave-6000,b.enter+4000,0,b.leave-6000] {
+                    let now=ms+age.to_i64()
+                    let replay=sphere_visit(now,vegas_date(now))
+                    let same=sphere_bay(replay,i)
+                    assert same==b && household_phase(trip,now)==.AtDestination
+                    let car=sphere_ride(same,i,replay.age)
+                    assert car.car==trip.car && car.alpha==256
+                    if age==b.leave-6000 {
+                        assert car.p.x==last.p.x && car.p.y==last.p.y
+                        if ms<midnight && now>midnight {late+=1}
+                    }
+                }
+            }
+        }
+    }
+    assert count==74 && late==2
+}
+
+test "Sphere south car replaces its own parked drawing in daylight and at night" {
+    let b=sphere_examples()[0]
+    let base=0x625767u32
+    let out=Vec.filled(1280*832,base)
+    let ref=out.clone()
+    let pix=Vec.filled(2560*1664,0u32)
+    let cells=Vec.filled(512*238,0u64)
+    let _=convert(mut pix,out,mut cells)
+    let blink=0i32
+    for age in b.enter+12500..b.enter+14500 {
+        if sphere_ride(b,10,age).indicator== -256 {blink=age;break}
+    }
+    assert blink!=0 && sphere_ride(b,10,blink).brake==0
+    for day in [0i32,256] {
+        for age in [b.enter+4000,blink,0,b.leave-20500,b.leave-6000] {
+            let car=sphere_ride(b,10,age)
+            sphere_space(mut out,b,10,age,day)
+            if age==0 {sphere_parked(mut ref,b,age,day)}
+            else {sphere_body(mut ref,b,day,car.p,car.alpha,car.lights,0,false)}
+            if age==b.enter+4000 {assert out[(b.y*1280+b.x).to_u64()]==base}
+            let changed=convert(mut pix,out,mut cells)
+            assert changed>0 && changed<14 && ascii_frame(pix)
+            assert convert(mut pix,out,mut cells)==0
+            let signal=0i32
+            for y in 207u64..228 {for x in 899u64..929 {
+                let k=y*1280+x
+                if out[k]!=ref[k] {signal+=1}
+                out[k]=base
+                ref[k]=base
+            }}
+            if car.brake>0 || car.leg==.Reverse || car.indicator!=0 {assert signal>0}
+            else {assert signal==0}
+            assert convert(mut pix,out,mut cells)==changed
+        }
+    }
+    for age in [b.enter-1,b.enter,b.leave,b.leave+1] {sphere_space(mut out,b,10,age,0)}
+    for c in out {assert c==base}
+}
