@@ -1,0 +1,77 @@
+name: Las Vegas browser release
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Tested full commit SHA in this repository
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vegas-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Require an exact source revision
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: '[[ "$REVISION" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - name: Install the pinned compiler and Wasm tools
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          if ! command -v wasm-ld || ! command -v clang; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends clang lld
+          fi
+          curl -fsSL --retry 3 -o blood.tar.gz https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-linux-x86_64.tar.gz
+          curl -fsSL --retry 3 -o binaryen.tar.gz https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz
+          echo 'f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b  blood.tar.gz' | sha256sum -c -
+          echo '2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489  binaryen.tar.gz' | sha256sum -c -
+          mkdir blood binaryen
+          tar -xzf blood.tar.gz -C blood
+          tar -xzf binaryen.tar.gz --strip-components=1 -C binaryen
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/binaryen/bin" >> "$GITHUB_PATH"
+      - name: Build the Blood city and public OpenStreetMap layers
+        run: |
+          set -euo pipefail
+          web/build.sh "$RUNNER_TEMP/site"
+          web/maps.sh "$RUNNER_TEMP/site"
+          cd "$RUNNER_TEMP/site"
+          diff -u <(printf '%s\n' index.html north.bin.gz south.bin.gz sun.bin.gz valley.bin.gz vegas.wasm view.css view.js worker.js) \
+            <(find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort)
+          test -z "$(find . -mindepth 1 ! -type f -print -quit)"
+          gzip -t *.bin.gz
+          node --check worker.js
+          node --input-type=module --check < view.js
+          node -e 'new WebAssembly.Module(require("node:fs").readFileSync("vegas.wasm"))'
+          sha256sum *
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: ${{ runner.temp }}/site
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - id: publish
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
