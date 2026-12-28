@@ -1,0 +1,131 @@
+namespace projector
+
+test "Pearson keeps the confirmed mix and depth ordering inside one small northern park" {
+    let p=north_pan(-1700,-3170)
+    assert pearson_visible(p) && !pearson_visible(Pan{}) && !pearson_visible(north_pan(0,0))
+    assert !pearson_registered([])
+    let pine=0i32
+    let olive=0i32
+    let cotton=0i32
+    let mulberry=0i32
+    let origin=site_origin(36.18023,-115.14766)
+    let depth= -2800.0
+    for tree in pearson_grove() {
+        match tree.kind {
+            .Pine=>{pine+=1}, .Olive=>{olive+=1},
+            .Cottonwood=>{cotton+=1}, .Mulberry=>{mulberry+=1}
+        }
+        let pin=site_point(origin,tree.e.to_f64(),tree.n.to_f64(),0.0)
+        assert pin.x>= -1066.0 && pin.x<= -970.0 && pin.y>= -2719.0 && pin.y<= -2623.0
+        assert pin.y>=depth && tree.h>=3 && tree.h<=13 && tree.width>=3 && tree.width<=15
+        depth=pin.y
+    }
+    assert pine==7 && olive==1 && cotton==4 && mulberry==7
+}
+
+test "Pearson leaf-out, gold and drop follow local dates over regular and leap years" {
+    for tree in pearson_grove() {
+        let fixed=tree.kind==.Pine || tree.kind==.Olive
+        let winter=pearson_leaves(tree,VegasTime{month:1})
+        let full=pearson_leaves(tree,VegasTime{month:7})
+        assert full.density==256 && winter.density==if fixed {256i32} else {0}
+        for year in [2024i32,2025,2100] {
+            let first=vegas_january(year)
+            let days=vegas_january(year+1)-first
+            let previous=winter
+            for day in 0i32..=days {
+                let t=vegas_date((first+day).to_i64()*86400000+72000000)
+                let now=pearson_leaves(tree,t)
+                let reference=pearson_leaves(tree,VegasTime{year:2026,month:t.month,day:t.day,hour:t.hour})
+                assert now==reference && now.density>=0 && now.density<=256
+                if fixed {assert now==winter;continue}
+                if t.month<=2 || (t.month==12 && t.day==31) {assert now.density==0}
+                if t.month>=5 && t.month<=10 {assert now==full}
+                if t.month==3 && t.day==20 {assert now.density>0 && now.density<256}
+                if t.month==12 && t.day==2 {assert now.density>175 && (now.colour>>16)>(full.colour>>16)}
+                if t.month<=10 {assert now.density>=previous.density} else {assert now.density<=previous.density}
+                assert std.i32.abs(now.density-previous.density)<=15
+                previous=now
+            }
+        }
+    }
+}
+
+test "Pearson winter forks stay visible while warm crowns thicken and change colour" {
+    let spring=VegasTime{month:3,day:21}
+    let summer=VegasTime{month:7}
+    let fall=VegasTime{month:12,day:3}
+    let winter=VegasTime{month:1}
+    for tree in pearson_grove() {
+        let counts=[0i32;4]
+        let i=0u64
+        for t in [winter,spring,summer,fall] {
+            let leaves=pearson_leaves(tree,t)
+            for x in -12i32..=12 {
+                for y in 0i32..16 {
+                    let c=pearson_ink(tree,leaves,x.to_f64()*0.5,y.to_f64()*0.5,grain(x+12,y),MapPin{})
+                    assert c<=0xffffff
+                    if c!=0 {counts[i]+=1}
+                }
+            }
+            i+=1
+        }
+        assert counts[0]>0
+        if tree.kind==.Pine || tree.kind==.Olive {
+            assert counts[0]==counts[1] && counts[0]==counts[2] && counts[0]==counts[3]
+        } else {
+            assert counts[0]<counts[1] && counts[1]<counts[2] && counts[0]<counts[3]
+        }
+    }
+}
+
+test "Pearson rejects blockers on every contributing mask tap and recovers only planted turf" {
+    let cover=Vec.filled(NORTH_BAND,0u8)
+    let sun=Vec.filled(SOLAR_BASE,15u8)
+    let x= -508i32
+    let y= -1344i32
+    assert !pearson_open([],sun,x*2,y*2) && !pearson_open(cover,[],x*2,y*2)
+    for a in 0i32..2 {
+        for b in 0i32..2 {
+            let u=x-NORTH_LEFT+a
+            let v=y-NORTH_TOP+b
+            let mask=(v*NORTH_COLS+u).to_u64()
+            let tile=33+2*((v/2)*SOLAR_W+u/2).to_u64()
+            assert pearson_open(cover,sun,x*2+1,y*2+1)
+            cover[mask]=1
+            assert !pearson_open(cover,sun,x*2+1,y*2+1)
+            cover[mask]=0
+            sun[tile]=15-(1u8<<(u%2+2*(v%2)).to_u8())
+            assert !pearson_open(cover,sun,x*2+1,y*2+1)
+            assert pearson_open(cover,sun,x*2,y*2)==(a+b!=0)
+            sun[tile]=15
+        }
+    }
+    assert pearson_turf(x,y,0x577b20)==0x5f7f26
+    assert pearson_turf(-496,-1314,0x55751d)==0x55751d
+    assert pearson_turf(-503,-1320,0x6b5b5a)==0x6b5b5a
+    assert pearson_turf(-532,-1312,0x577b20)==0x577b20
+}
+
+test "Pearson shadow follows the sun, weakens under clouds and never stacks twice" {
+    let a=VegasTime{month:6,sun_up:700000,cast_east:714000}
+    let b=VegasTime{month:6,sun_up:700000,cast_east: -714000}
+    let tree=pearson_grove()[7]
+    assert pearson_shift(a,tree.h).x>0.0 && pearson_shift(b,tree.h).x<0.0
+    let centre=MapPin{x:80.0,y:80.0}
+    let sum=[0i32;4]
+    let count=0u64
+    for power in [0i32,18,100,100] {
+        let samples=[0u8;6400]
+        let leaves=pearson_leaves(tree,if count==3 {VegasTime{}} else {a})
+        pearson_shadow(mut samples,tree,leaves,centre,a,power)
+        let again=samples
+        pearson_shadow(mut again,tree,leaves,centre,a,power)
+        for k in 0u64..samples.len() {
+            assert samples[k]==again[k] && samples[k]<=100
+            sum[count]+=samples[k].to_i32()
+        }
+        count+=1
+    }
+    assert sum[0]==0 && sum[1]>0 && sum[2]>sum[1]*4 && sum[3]>0 && sum[3]*5<sum[2]
+}
