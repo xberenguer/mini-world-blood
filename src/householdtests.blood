@@ -1,0 +1,202 @@
+namespace projector
+
+test "Household identities survive sparse lookup and population growth" {
+    let one=household(1)
+    assert one==Household{id:1048592,home:1048604,members:2,drivers:2,cars:1}
+    assert household_site(one,135)==70 && household_site(one,0)== -1
+    assert household_person(one, -1)==0 && household_person(one,2)==0
+    assert household_car(one, -1)==0 && household_car(one,1)==0
+    assert household_owner(one.id+3)==Household{}
+    assert household_owner(one.id+9)==Household{}
+    assert household_owner(0)==Household{}
+    assert household(-1)==Household{} && household(134152192)==Household{}
+    let prior=0i32
+    for index in [0i32,1,103,9999,99999,893377,893378,999999,134152191] {
+        let h=household(index)
+        assert h.id>prior && h.home==h.id+12
+        assert household_owner(h.id)==h && household_owner(h.home)==h
+        for i in 0i32..h.members {
+            let person=household_person(h,i)
+            assert person==h.id+1+i && household_owner(person)==h
+        }
+        for i in 0i32..h.cars {
+            let car=household_car(h,i)
+            assert car==h.id+8+i && household_owner(car)==h
+        }
+        prior=h.home
+    }
+    assert household(1)==one && household_site(household(1),135)==70
+}
+
+test "Household county cohort recovers twenty ACS size and vehicle cells" {
+    let joint=[0i32;20]
+    let sizes=[0i32;7]
+    let families=0i32
+    let dependents=0i32
+    for i in 0i32..HOUSEHOLD_COUNT {
+        let h=household(i)
+        assert h.id==HOUSEHOLD_BASE+16*i && h.members>=1 && h.members<=7
+        assert h.drivers>=1 && h.drivers<=h.members && h.cars>=0 && h.cars<=4
+        let cell=(std.num.min(3,h.members-1)*5+h.cars).to_u64()
+        joint[cell]+=1
+        sizes[(h.members-1).to_u64()]+=1
+        if h.members>h.drivers {families+=1;dependents+=h.members-h.drivers}
+    }
+    let expected=[39510i32,175694,31427,5925,1806,15884,99158,151998,27935,7458,
+        6833,28783,57935,30331,8544,6998,29584,72907,52615,42053]
+    let people=[254362i32,302433,132426,105836,57491,23188,17642]
+    for k in 0u64..20 {assert joint[k]==expected[k]}
+    for k in 0u64..7 {assert sizes[k]==people[k]}
+    assert families==253100 && dependents==473008
+}
+
+priv fn household_test_request(member:i32,start:i64)->HouseholdRequest {
+    HouseholdRequest{member:member,place:5,leave:start,arrive:start+1000,exit:start+9000,back:start+10000}
+}
+
+test "Household member sharing one car gets it back exactly at return" {
+    let h=household(1)
+    let p=household_plan(h)
+    let a=household_book(mut p,household_test_request(0,20000))
+    let b=household_book(mut p,household_test_request(1,20000))
+    assert a.mode==.Drive && a.car==household_car(h,0)
+    assert b.mode==.CarBusy && b.car==0 && household_accepted(b)
+    assert household_book(mut p,household_test_request(0,29999)).mode==.Busy
+    assert household_book(mut p,household_test_request(1,29999)).mode==.Busy
+    let c=household_book(mut p,household_test_request(1,30000))
+    assert c.mode==.Drive && c.car==a.car && c.person==b.person && c.home==a.home
+    assert household_book(mut p,household_test_request(0,19999)).mode==.OutOfOrder
+    let trips=[c,a,b]
+    assert household_at(h,trips,19999)==HouseholdState{people:3,cars:1}
+    assert household_at(h,trips,20000)==HouseholdState{}
+    assert household_at(h,trips,30000)==HouseholdState{people:1,cars:0}
+    assert household_at(h,trips,40000)==HouseholdState{people:3,cars:1}
+    assert !household_car_home(h,trips,0,39999) && household_car_home(h,trips,0,40000)
+    assert !household_car_home(h,trips,1,40000)
+}
+
+test "Household escorts and non-car trips reserve people without consuming extra cars" {
+    let h=household(21)
+    assert h.members==4 && h.drivers==2 && h.cars==1
+    let p=household_plan(h)
+    assert household_can_drive(h,0) && !household_can_drive(h,2)
+    let solo=household_book(mut p,household_test_request(2,0))
+    assert solo.mode==.NeedsEscort && !household_accepted(solo)
+    let r=household_test_request(0,0)
+    r.companions=12
+    r.drive=false
+    let walk=household_book(mut p,r)
+    assert walk.mode==.Other && walk.car==0
+    r.member=1
+    r.drive=true
+    r.companions=8
+    let denied=household_book(mut p,r)
+    assert denied.mode==.Busy && !household_accepted(denied)
+    let drive=household_book(mut p,household_test_request(1,2000))
+    assert drive.mode==.Drive && drive.car!=0
+    let no=household(4)
+    let q=household_plan(no)
+    let other=household_book(mut q,household_test_request(0,0))
+    assert other.mode==.NoCar && other.car==0 && household_accepted(other)
+    let trips=[walk,denied,drive,other]
+    assert household_at(h,trips,1500)==HouseholdState{people:2,cars:1}
+    assert household_at(h,trips,9900)==HouseholdState{}
+    assert household_at(h,trips,10000)==HouseholdState{people:13,cars:0}
+    assert household_at(no,trips,0)==HouseholdState{}
+    assert household_at(no,trips,10000)==HouseholdState{people:1,cars:0}
+}
+
+test "Household simultaneous requests borrow a second slot and reject invalid input" {
+    let h=household(8)
+    let p=household_plan(h)
+    assert h.members==4 && h.drivers==4 && h.cars==2
+    for slot in [-1i32,4] {
+        assert household_book(mut p,household_test_request(slot,0)).mode==.Invalid
+    }
+    let r=household_test_request(0,90000)
+    r.companions=16
+    assert household_book(mut p,r).mode==.Invalid
+    r.companions=0
+    r.back=r.arrive-1
+    assert household_book(mut p,r).mode==.Invalid
+    let a=household_book(mut p,household_test_request(0,0))
+    let b=household_book(mut p,household_test_request(2,1000))
+    let c=household_book(mut p,household_test_request(1,1001))
+    assert a.car==household_car(h,0) && b.car==household_car(h,1)
+    assert a.mode==.Drive && b.mode==.Drive && c.mode==.CarBusy
+    let trips=[a,b,c]
+    for tick in [0i64,999,1000,1999,10000,11000,9000,1000,0] {
+        assert household_car_home(h,trips,0,tick)==(tick>=10000)
+        assert household_car_home(h,trips,1,tick)==(tick<1000 || tick>=11000)
+    }
+}
+
+test "Household overnight return survives both occurrences of the Pacific one thirty hour" {
+    let h=household(1)
+    let p=household_plan(h)
+    let r=HouseholdRequest{leave:1793513700000,arrive:1793516700000,exit:1793521800000,back:1793525400000}
+    assert vegas_date(r.leave).day==31 && vegas_date(r.arrive).day==1
+    assert vegas_date(r.exit).hour==1 && vegas_date(r.back).hour==1
+    assert vegas_date(r.exit).offset!=vegas_date(r.back).offset
+    let t=household_book(mut p,r)
+    let later=household_book(mut p,household_test_request(1,r.back+2000))
+    let trips=[t,later]
+    assert t.car==later.car && t.car!=0
+    assert household_phase(t,r.back)==.Home && household_car_home(h,trips,0,r.back)
+    assert household_phase(t,r.back-1)==.Returning && !household_car_home(h,trips,0,r.back-1)
+    assert household_phase(t,r.exit)==.Returning && !household_car_home(h,trips,0,r.exit)
+    assert household_phase(t,r.arrive)==.AtDestination
+    assert household_phase(t,r.leave)==.Outbound
+    assert household_phase(t,r.leave-1)==.Home && household_car_home(h,trips,0,r.leave-1)
+    let again=household_plan(household(1))
+    assert household_book(mut again,r)==t
+}
+
+test "Household mixed requests never double-book a passenger or a vehicle" {
+    let first=1805018340000i64
+    let drives=0i32
+    let fallbacks=0i32
+    let refused=0i32
+    for index in 0i32..256 {
+        let h=household(index*3917)
+        let p=household_plan(h)
+        let trips=[HouseholdTrip{};18]
+        for i in 0u64..18 {
+            let seed=auto_seed(index.to_i64(),i.to_i32())
+            let member=seed%h.members
+            let lead=1i32<<member
+            let extra=if seed%5==0 {(1i32<<((seed/11)%h.members))} else {0}
+            let start=first+(i/2).to_i64()*1800000
+            let end=start+1200000+(seed%10).to_i64()*600000
+            let r=HouseholdRequest{member:member,companions:extra,drive:seed%7!=0,
+                leave:start,arrive:start+600000,exit:end-600000,back:end}
+            let t=household_book(mut p,r)
+            trips[i]=t
+            if !household_accepted(t) {refused+=1;continue}
+            assert household_owner(t.person)==h && household_can_drive(h,member)
+            if t.mode==.Drive {
+                assert t.car!=0 && household_owner(t.car)==h
+                drives+=1
+            } else {
+                assert t.car==0
+                if t.mode==.CarBusy {fallbacks+=1}
+            }
+            for j in 0u64..i {
+                let other=trips[j]
+                if !household_accepted(other) || other.request.back<=start {continue}
+                let group=other.request.companions|(1i32<<other.request.member)
+                assert (group&(lead|extra))==0
+                assert t.car==0 || other.car!=t.car
+            }
+        }
+        for t in trips {
+            if !household_accepted(t) {continue}
+            let away=household_at(h,trips,t.request.leave)
+            assert (away.people&((1i32<<t.request.member)|t.request.companions))==0
+            if t.car>0 {assert !household_car_home(h,trips,t.car-h.id-8,t.request.back-1)}
+        }
+        let before=household_at(h,trips,first-1)
+        assert before==household_at(h,trips,first+86400000)
+    }
+    assert drives>0 && fallbacks>0 && refused>0
+}
