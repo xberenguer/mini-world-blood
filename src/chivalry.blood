@@ -1,0 +1,86 @@
+namespace projector
+
+// Age of Chivalry at Sunset Park, October 9-11, 2026. Only the gate
+// hours belong to the published calendar. See docs/CHIVALRY.md.
+@derive(Copy,Eq)
+struct Chivalry {canvas:i32=0,guests:i32=0,tilt:i32=0,lamps:i32=0}
+
+fn chivalry_time(t:VegasTime,clock:DistrictClock)->Chivalry {
+    if t.year!=2026 || t.month!=10 || t.day<9 || t.day>11 {return Chivalry{}}
+    let ms=minute_ms(t,clock.now).to_i32()
+    let close=if t.day==11 {17i32} else {22}
+    // The camp stays up overnight. Raise it before the first opening
+    // and take it down after the shorter Sunday program.
+    let canvas=if t.day==9 {lamp_fade(ms-8*3600000,3600000)}
+        else if t.day==11 {lamp_fade(18*3600000-ms,3600000)} else {256i32}
+    let edge=std.num.min(ms-10*3600000,close*3600000-ms)
+    let sky=if clock.sky.interpolated {clock.sky} else {settled(clock.sky)}
+    let guests=lamp_fade(edge,480000)*(256-sky.storm_light)/256
+    let lamps=lamp_fade(edge,240000)*(256-t.daylight)/256
+    // Illustrative demonstrations on alternate hours. Leave a quiet
+    // ring between bouts and after the last evening performance.
+    let part=ms%7200000-3600000
+    let ride=if t.hour<=19 {lamp_fade(std.num.min(part,1200000-part),45000)} else {0i32}
+    Chivalry{canvas:canvas,guests:guests,tilt:ride*guests/256,lamps:lamps}
+}
+
+fn chivalry_visible(p:Pan)->bool {
+    p.valley && p.x+2560>7440 && p.x<7570 && p.y+1664>990 && p.y<1080
+}
+
+fn chivalry_registered(bytes:[u8])->bool {
+    // A 3 by 3 daylight patch at each end of the ring and both rows
+    // of canvas. The lake alone cannot identify the open ground.
+    site_stamp(bytes,[3754,505,3765,506,3744,521,3758,521,3769,519,
+        3728,533,3744,533,3766,533,3774,531],3,3)==0xe11c898061661478
+}
+
+// Along the rail and across the grass, in metres. The two riders keep
+// different sides throughout the pass, turn and slower return walk.
+fn chivalry_point(along:f64,side:f64,h:f64)->MapPin {
+    let e=0.98*along+0.199*side
+    let n=0.98*side-0.199*along
+    site_point(MapPin{x:7519.0,y:1043.0},e,n,h)
+}
+
+@derive(Copy)
+struct TiltPose {along:f64=0.0,heading:f64=0.0,reach:f64=0.0,bob:f64=0.0}
+
+fn tilt_pose(phase:i64)->TiltPose {
+    let age=((phase%60000+60000)%60000).to_i32()
+    let gallop=pressure(age,3000,11000)
+    let walk=pressure(age,18500,36000)
+    let turn=pressure(age,14000,4500)-pressure(age,54500,4500)
+    let reach=pressure(age,3600,3200)-pressure(age,10300,2900)
+    let stride=0.28*std.f64.sin(std.f64.TAU*(30.0*gallop+46.0*walk))
+    TiltPose{along:62.0*(gallop-walk)-31.0,heading:1.0-2.0*turn,reach:reach,bob:stride}
+}
+
+priv fn tilt_pair(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,phase:i64,power:i32) {
+    if power==0 {return}
+    let pose=tilt_pose(phase)
+    for sign in [1.0f64,-1.0] {
+        let x=sign*pose.along
+        let y=sign*3.15
+        let face=sign*pose.heading
+        let coat=if sign>0.0 {0xff0021u32} else {0x003bff}
+        let horse=if sign>0.0 {0xffe1aeu32} else {0x672e20}
+        let end=chivalry_point(x+face*1.6,y,1.9+pose.bob)
+        let back=chivalry_point(x-face*1.55,y,1.3)
+        let hand=chivalry_point(x,y,2.15+pose.bob)
+        let tip=chivalry_point(x+face*(1.0+3.9*pose.reach),y*(1.0-0.92*pose.reach),6.8-4.6*pose.reach)
+        park_dot(mut pix,mut keys,mut tiles,p,chivalry_point(x,y,0.0),0x30212a,power)
+        park_line(mut pix,mut keys,mut tiles,p,back,end,horse,power)
+        park_dot(mut pix,mut keys,mut tiles,p,end,horse,power)
+        // Keep each side's caparison legible after the cell fit.
+        for step in [-1.8f64,-0.6,0.6,1.8] {
+            let cloth=chivalry_point(x+step,y,1.5+pose.bob)
+            for z in [-0.6f64,0.0,0.6] {
+                park_dot(mut pix,mut keys,mut tiles,p,MapPin{x:cloth.x,y:cloth.y+z},coat,power)
+            }
+        }
+        park_line(mut pix,mut keys,mut tiles,p,hand,tip,0xfff7c7,power)
+        park_dot(mut pix,mut keys,mut tiles,p,hand,coat,power)
+        park_dot(mut pix,mut keys,mut tiles,p,chivalry_point(x,y,3.6+pose.bob),0xf6f5ff,power)
+    }
+}

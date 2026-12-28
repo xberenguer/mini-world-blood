@@ -1,0 +1,112 @@
+namespace projector
+
+// Local trips on three public paths, shortened eight metres at each
+// end to leave the curb ramps and parking aisle clear. The pauses at
+// the ends let each visitor reverse without a discontinuous jump.
+priv fn meyer_walk(phase:i64,route:i32)->MapPin {
+    let duration=if route==0 {194000i64} else if route==1 {139000} else {67000}
+    let period=2*duration+10000
+    let tick=(phase%period+period+22119*route.to_i64())%period
+    let u=std.num.min(std.num.min(tick,period-tick),duration).to_f64()/duration.to_f64()
+    if route==0 {
+        // 493959453. South of the outfield and behind the center.
+        return spring_station([480i32,-787,0, 402,-735,94, 355,-722,143, 191,-763,312,
+            79,-766,424, -85,-796,590, -161,-794,666, -235,-774,743,
+            -289,-748,803, -439,-647,984, -534,-599,1090, -585,-582,1144,
+            -626,-582,1185, -661,-572,1221, -691,-550,1259, -759,-456,1375,
+            -845,-371,1496, -911,-329,1574, -1009,-292,1678, -1058,-260,1737,
+            -1140,-195,1842, -1265,-75,2015, -1392,27,2178, -1453,60,2247,
+            -1499,99,2307, -1552,155,2385, -1570,185,2420, -1584,297,2532],
+            80.0+2372.0*u)
+    }
+    if route==1 {
+        // 493959454. Behind the backstop.
+        return spring_station([ -1186i32,762,0, -1148,731,49, -1114,715,87, -1032,711,169,
+            -597,947,664, -428,907,837, -109,353,1477, -66,314,1535,
+            -28,294,1578, 22,286,1628, 126,283,1732, 203,230,1826,
+            240,193,1878],80.0+1718.0*u)
+    }
+    // 493959457. Short path between the lawn and parking area.
+    spring_station([ -491i32,-622,0, -490,-567,55, -428,-474,167, -327,-398,293,
+        -159,-242,522, 18,-22,805, 76,67,911, 125,118,982],80.0+822.0*u)
+}
+
+priv fn meyer_tennis(t:VegasTime)->i32 {
+    if t.year!=2026 || t.month!=12 || (t.day!=12 && t.day!=19) {return 0}
+    let second=(t.hour*60+t.minute)*60+t.second
+    lamp_fade(std.num.min(second-52200,59400-second),300)
+}
+
+priv fn meyer_session(t:VegasTime,sky:Conditions)->FieldUse {
+    let second=(t.hour*60+t.minute)*60+t.second
+    if second<28800 || second>=75600 {return FieldUse{}}
+    let slot=(second-28800)/5400
+    let seed=grain((t.year*100+t.month)*100+t.day,slot*16+15)
+    let listed=t.year==2025 && t.month==6 && t.day==27 && second>=68400
+    // Only the two-hour tryout is listed. Reuse the modeled demand
+    // by time of day without using another park's tournament dates.
+    if !listed && !park_local(t,15,slot,seed) {return FieldUse{}}
+    let age=if listed {second-68400} else {second-28800-slot*5400}
+    let length=if listed {7200} else {3600+seed%800}
+    let edge=std.num.min(age,std.num.min(length-age,75600-second))
+    if edge<=0 {return FieldUse{listed:listed}}
+    let w=if sky.interpolated {sky} else {settled(sky)}
+    let wind=std.num.max(std.i32.abs(std.num.clamp(w.east,-4096,4096)),
+        std.i32.abs(std.num.clamp(w.south,-4096,4096)))
+    let outside=if w.storm_light>0 {0i32} else {
+        (256-lamp_fade(w.wet,160))*(256-lamp_fade(wind-720,695))/256
+    }
+    FieldUse{listed:listed,players:lamp_fade(edge,300)*outside/256,
+        light:lamp_fade(edge,150)*outside/256*(256-t.daylight)/256,session:if listed {6349} else {seed}}
+}
+
+priv fn meyer_motion(mut pix:[u32],mut keys:[u64],mut tiles:u64,pan:Pan,t:VegasTime,
+        play:SpringPlay,phase:i64,weight:i32) {
+    let power=play.power*weight/256
+    if power>0 {
+        let origin=meyer_origin()
+        for i in 0i32..3 {
+            let a=lamp_fade(play.demand-69*i,56)
+            if a>0 {
+                spring_walker(mut pix,mut keys,mut tiles,pan,t,origin,meyer_walk(phase,i),power*a/256,i)
+            }
+        }
+        for i in 0i32..2 {
+            let clock=phase%5400000+i.to_i64()*2733543
+            let sec=(clock.to_i32()+5400000)%5400000
+            let session=lamp_fade(std.num.min(sec,play.demand*12700-sec),90000)
+            let use=std.num.max(session,meyer_tennis(t))
+            if use>0 {
+                let court=if i==0 {site_point(origin,128.7,-64.4,0.0)} else {site_point(origin,147.0,-64.9,0.0)}
+                spring_rally(mut pix,mut keys,mut tiles,pan,t,court,phase%9920+i.to_i64()*937,power*use/256)
+            }
+        }
+        spring_spray(mut pix,mut keys,mut tiles,pan,site_point(origin,36.5,-89.0,0.0),
+            phase,power*play.water/256)
+    }
+    if play.field.players>0 {
+        let light=std.num.min(256,t.daylight+play.field.light*7/8)
+        park_action(mut pix,mut keys,mut tiles,pan,meyer_diamond(),t,play.field,phase,light*weight/256)
+    }
+}
+
+// Only the upper portion casts onto the lower metal roof. Ground
+// shadows are already sampled from the registered solar extension.
+priv fn meyer_roof_shadow(mut pix:[u32],mut keys:[u64],mut tiles:u64,pan:Pan,t:VegasTime,power:i32) {
+    if power<=0 || t.sun_up<=0 || !south_overlap(pan,-944,2021,-926,2036) {return}
+    let origin=site_point(meyer_origin(),0.0,0.0,4.09)
+    let scale=2.73/std.num.max(t.sun_up,250000).to_f64()
+    let east=t.cast_east.to_f64()*scale
+    let north=t.cast_north.to_f64()*scale
+    for y in 4043i32..4067 {
+        for x in -1883i32.. -1855 {
+            let q=site_base(origin,x,y)
+            if !meyer_top(q.x-east,q.y-north) || meyer_top(q.x-1.93,q.y-2.0) {continue}
+            if !site_inside([320i32,-623,399,-517,390,-510,405,-487,414,-495,
+                    452,-447,439,-442,487,-377,440,-340,449,-327,400,-293,
+                    356,-352,336,-338,347,-323,230,-236,151,-346,188,-372,
+                    211,-345,223,-355,186,-406,306,-495,248,-574],q.x,q.y) {continue}
+            park_dot(mut pix,mut keys,mut tiles,pan,MapPin{x:x.to_f64(),y:y.to_f64()},0x1b232f,power*5/16)
+        }
+    }
+}

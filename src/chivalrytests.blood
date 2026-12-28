@@ -1,0 +1,97 @@
+namespace projector
+
+priv fn chivalry_at(ms:i64)->Chivalry {
+    chivalry_time(vegas_date(ms),DistrictClock{now:ms,phase:ms})
+}
+
+test "Sunset Chivalry keeps the dated gate hours and leaves the pavilions up overnight" {
+    let first=1791565200000i64
+    for i in 0i64..3 {
+        let start=first+i*86400000
+        let stop=start+if i==2 {25200000i64} else {43200000i64}
+        assert chivalry_at(start-1).guests==0 && chivalry_at(start).guests==0
+        assert chivalry_at(start+480000).guests==256 && chivalry_at(stop-480000).guests==256
+        assert chivalry_at(stop).guests==0 && chivalry_at(stop).lamps==0
+        assert chivalry_at(stop+1).canvas==256
+        if i<2 {
+            let dark=chivalry_at(stop+10800000)
+            assert dark==Chivalry{canvas:256}
+            assert chivalry_at(stop-3600000).lamps==256
+        }
+    }
+    for ms in [1791490500000i64,1791766800000,1791824400000,1791663300000+365*86400000i64] {
+        assert chivalry_at(ms)==Chivalry{}
+    }
+    let at=1791663308500i64
+    let t=vegas_date(at)
+    assert chivalry_at(at).tilt==256 && chivalry_at(at+300000).tilt==0
+    let pause=chivalry_time(t,DistrictClock{now:at,phase:at+600000,sky:Conditions{storm:true}})
+    assert pause.canvas==256 && pause.guests==0 && pause.tilt==0
+    assert chivalry_time(t,DistrictClock{now:at,phase:at+600000})==chivalry_at(at)
+    assert !chivalry_registered([]) && !chivalry_registered([1u8,2,3])
+    assert !chivalry_visible(Pan{}) && !chivalry_visible(valley_pan(4600,365))
+}
+
+test "Sunset Chivalry riders turn at each end and meet on separate tracks" {
+    assert tilt_pose(0).along== -31.0 && tilt_pose(60000).along== -31.0
+    assert tilt_pose(14000).along==31.0 && tilt_pose(18500).heading== -1.0
+    assert tilt_pose(8500).along==0.0 && tilt_pose(8500).reach==1.0
+    let prior=tilt_pose(0)
+    for i in 1i64..=6000 {
+        let pose=tilt_pose(i*10)
+        assert std.f64.abs(pose.along-prior.along)<0.085
+        assert std.f64.abs(pose.heading-prior.heading)<0.007
+        assert pose.along>= -31.0 && pose.along<=31.0
+        let q=chivalry_point(pose.along,3.15,0.0)
+        let v=chivalry_point(-pose.along,-3.15,0.0)
+        assert (q.x-v.x)*(q.x-v.x)+(q.y-v.y)*(q.y-v.y)>10.0
+        prior=pose
+    }
+}
+
+test "Sunset Chivalry marks and clips the camp and resolves moving details into printable cells" {
+    let pix=Vec.filled(2560*1664,0x20321bu32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let ref=Vec.filled(130*90,0u32)
+    let at=1791663305100i64
+    let t=vegas_date(at)
+    for i in 0i32..10 {
+        let p=match i {
+            7=>valley_pan(4943,365),8=>valley_pan(6072,-622),9=>valley_pan(6072,1042),
+            _=>valley_pan(6072+i%2,364+(i/2)%2)
+        }
+        let phase=if i>=4 && i<=6 {at+3400} else {at}
+        let join=if i==4 || i==6 {MotionJoin{outgoing:at,weight:if i==4 {256} else {128}}}
+            else {MotionJoin{}}
+        let tiles=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        chivalry_draw(mut pix,mut keys,mut tiles,p,chivalry_at(at),t,DistrictClock{now:at,phase:phase},join)
+        let rows=[0u64;238]
+        foreground_rows(mut rows,keys)
+        let count=0i32
+        let changed=0i32
+        for j in 0u64..ref.len() {
+            let x=7440+(j%130).to_i32()-p.x
+            let y=990+(j/130).to_i32()-p.y
+            if x<0 || y<0 || x>=2560 || y>=1664 {continue}
+            let k=(2560*y+x).to_u64()
+            if i==0 {ref[j]=pix[k]}
+            if pix[k]!=ref[j] {changed+=1}
+            if pix[k]==0x20321b {continue}
+            count+=1
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(512*row+col).to_u64()]==0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            assert (rows[row.to_u64()]&(1u64<<(col/8).to_u64()))!=0
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            if i!=9 {pix[k]=0x20321b}
+        }
+        if i<7 {assert count>1400} else {assert count>0}
+        if i==5 || i==6 {assert changed>80} else {assert changed==0}
+        if i==8 {for color in pix {assert color==0x20321b}}
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+}

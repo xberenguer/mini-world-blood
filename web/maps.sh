@@ -4,17 +4,36 @@
 set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 site=$(realpath -- "${1:?Pass the site directory created by web/build.sh}")
-[[ "$site" != "$root" && "$site" != "$root/"* && -s "$site/vegas.wasm" ]]
+[[ "$site" != "$root" && "$site" != "$root/"* && -s "$site/vegas.wasm" && ! -L "$site/vegas.wasm" ]]
+maps=(south north valley sun west)
+case ${DISTRICT-0} in
+    0) builder=survey
+       [[ -z ${DISTRICT_INPUTS+x} ]] || { echo 'DISTRICT_INPUTS requires DISTRICT=1' >&2; exit 1; } ;;
+    1) builder=district
+       [[ -f "$site/index.html" && ! -L "$site/index.html" ]]
+       grep -Fq '<!-- district-credit -->' "$site/index.html" || {
+           echo 'Build a fresh viewer with web/build.sh before adding district maps.' >&2
+           exit 1
+       } ;;
+    *) echo 'Use DISTRICT=1 for the registered district or omit it for ordinary maps.' >&2; exit 1 ;;
+esac
+for map in "${maps[@]}"; do
+    [[ ! -e "$site/$map.bin.gz" && ! -L "$site/$map.bin.gz" ]] || {
+        echo 'Choose a new site directory to prevent mixed map sets.' >&2
+        exit 1
+    }
+done
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
 mkdir "$work/src"
 cp "$root"/src/*.blood "$work/src/"
-cp "$root/web/build/survey.blood.in" "$work/src/survey.blood"
+cp "$root/web/build/$builder.blood.in" "$work/src/survey.blood"
 sed '/^pub fn main(/,/^}/d' "$root/src/main.blood" > "$work/src/main.blood"
 sed -e '/linux: Link/d' "$root/package.blood" > "$work/package.blood"
 cd "$work"
-blood build projector.main --release -o survey
-if [[ -n ${PBF:-} ]]; then
+if [[ $builder == district ]]; then
+    python3 -I "$root/web/build/district.py"
+elif [[ -n ${PBF:-} ]]; then
     cp -- "$PBF" nevada-latest.osm.pbf
 else
     # The runner can lose the connection before the first HTTP reply.
@@ -24,7 +43,15 @@ else
         https://download.geofabrik.de/north-america/us/nevada-261226.osm.pbf
 fi
 echo '9c3bddcb5d2fcbc0c648e59301325a34def8986118c1943c26db9afa77ee3c25  nevada-latest.osm.pbf' | sha256sum -c -
+blood build projector.main --release -o survey
 ./survey
-for map in south north valley sun west; do
-    gzip -n -9 -c "$map.bin" > "$site/$map.bin.gz"
+if [[ $builder == district ]]; then
+    sha256sum -c "$root/web/build/district.sha256"
+    sed '/<!-- district-credit -->/c\          District outlines © <a href="https://github.com/microsoft/USBuildingFootprints" target="_blank" rel="noopener noreferrer">Microsoft</a> (ODbL 1.0), checked against USDA NAIP 2024.' "$site/index.html" > index.html
+fi
+for map in "${maps[@]}"; do
+    gzip -n -9 -c "$map.bin" > "$map.bin.gz"
+    gzip -dc "$map.bin.gz" | cmp - "$map.bin"
 done
+for map in "${maps[@]}"; do mv -- "$map.bin.gz" "$site/"; done
+if [[ $builder == district ]]; then mv -- index.html "$site/"; fi
