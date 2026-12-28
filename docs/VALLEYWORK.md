@@ -130,6 +130,31 @@ one-pixel steps over each old edge. The signed Mac window and the Linux
 Wayland compositor changed size, animated and restarted. A Linux virtual
 machine provided that comparison.
 
+### Open desert after dark
+
+The first printable dot needs a cell luma of 13. Unlit desert slopes
+previously peaked at 12, leaving spaces even on steep ridges. The
+[terrain renderer](../src/valleyrelief.blood) now lets exposed rock and
+scrub reach 16. This is a shading choice based on the measured slope.
+It adds no lamps and does not model the Moon. The adjustment fades out
+near city ground and before the first visible artificial glow.
+
+Compare the northeast corner at dusk on December 27, 2026, then at
+2 a.m. and 9:30 a.m. Pacific the next day. Save each proof separately.
+
+```sh
+./projector --mountain-proof 1798419180000 25088 -21504
+./projector --mountain-proof 1798452000000 25088 -21504
+./projector --mountain-proof 1798479000000 25088 -21504
+```
+
+Against `5a639ba`, the 2 a.m. proof went from zero to 46,916 two-tone
+cells out of 121,856. Mean displayed luma rose from 8.38 to 9.52 on a
+0–255 scale. The southwest corner at `-37888 19840` went from zero to
+37,267. The Mac comparison matched all 21 daylight views and preserved
+the night frame at each former city limit and one display pixel beyond.
+All 63 views passed the ASCII check on first draw and when held.
+
 ### Omarchy installation on December 28
 
 The installed ARM64 build at `7aef1f6` loaded all five matching regional
