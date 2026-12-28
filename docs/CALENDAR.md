@@ -1,6 +1,6 @@
 # Las Vegas calendar checks
 
-The [visitor guide](EVENTS.md) uses Las Vegas local time. The original checks cover entries 1–123 at `0af59a1` and 124–134 through `c43c2fe`. The linked scene notes cover the revised Sphere and airport entries and additions 135–150. Dates describe the simulation. The review used project records without rechecking outside listings or changing schedules. See [release differences](EVENTS.md#version-differences) for availability.
+The [visitor guide](EVENTS.md) uses Las Vegas local time. The original checks cover entries 1–123 at `0af59a1` and 124–134 through `c43c2fe`. The linked scene notes cover the revised Sphere and airport entries and additions 135–151. Dates describe the simulation. The review used project records without rechecking outside listings or changing schedules. See [release differences](EVENTS.md#version-differences) for availability.
 
 **First check the holiday changes together.** Then look for the next Rio shows and the next county work plan. The Downtown Loop has the oldest timetable gap. The last date in the model never establishes that a place closed.
 
@@ -67,5 +67,6 @@ The [visitor guide](EVENTS.md) uses Las Vegas local time. The original checks co
 | [148](ALLEY.md) | Check all 11 listed dates from September 2026 through December 2027. The April 18 chalk event is a single scheduled date. Recheck the organizer’s individual listings, especially December 18, 2027. | Compare setup, the half-finished flower, both lots open, teardown, empty pavement and an unlisted summer Sunday. |
 | [149](SHORES.md) | Recheck the Desert Shores association newsletter each spring. The 2026 exceptions run from February 7 through the September 27 pool close. Lake access and the swim season follow separate hours. | Compare a winter Saturday, the first boat weekend, May 3 just before and after 5 p.m., and a July morning. |
 | [150](PARADE.md) | The last listed parade was December 19, 2026. Black Friday was excluded. The visiting team was only scheduled for December 18. | Check Downtown Summerlin for a new season and any special appearances. Keep last year’s nine evenings for replay. |
+| [151](BOOKSTORE.md) | Check weekday and Sunday opening with the parish. The January 10, 2026 event specifically included the bookstore. The following Winterfest has no confirmed opening. | Compare a regular Saturday, the published exception and the first return from the shop after Sunday liturgy. |
 
 When dates change, save the public source and its review date. Check the camera just before opening, during activity and after the final departure. Include an adjacent quiet day, the prior evening for overnight service and a daylight saving change when relevant. Keep past replays intact.

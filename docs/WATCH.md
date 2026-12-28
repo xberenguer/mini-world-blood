@@ -304,6 +304,14 @@ Find the cones and the crew by Mandalay Bay. [Play](https://xberenguer.github.io
 |:---:|:---:|
 | <a href="https://xberenguer.github.io/mini-world-blood/gallery/lagoon-view.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/lagoon-view.webp?v=017087a" alt="Full view of Lagoon Beach Park" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/lagoon.gif?v=017087a"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/lagoon.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/lagoon.gif?v=017087a" alt="Trace the wake of a gold paddle boat on Lake Jacqueline. Three swimmers follow separate paths in the lagoon." width="100%"></picture></a> |
 
+### St John’s courtyard
+
+[**A small red book**](BOOKSTORE.md) · Find the violet coat on the path. A red book appears when the visitor comes back from the shop. [Play](https://xberenguer.github.io/mini-world-blood/#view=1798399815000,-1052,3036) · Dec 27, 2026 · 11:30:15 AM
+
+| Full view · below the dome | Close-up · 10× speed |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/bookshop-view.webp?v=37ec5ad"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bookshop-view.webp?v=37ec5ad" alt="Full view of St John’s courtyard" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/bookshop.gif?v=37ec5ad"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/bookshop.webp?v=37ec5ad"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bookshop.gif?v=37ec5ad" alt="Find the violet coat on the path. A red book appears when the visitor comes back from the shop." width="100%"></picture></a> |
+
 ### Las Vegas Mini Grand Prix
 
 [**Four circuits on Rainbow**](KARTS.md) · Watch the red kart take the winding course on the left. The tiny oval on the right carries a single magenta kart. [Play](https://xberenguer.github.io/mini-world-blood/#view=1798425053000,-7068,-626) · Dec 27, 2026 · 6:30:53 PM

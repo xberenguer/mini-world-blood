@@ -1,8 +1,8 @@
-# 150 things to look for in Las Vegas
+# 151 things to look for in Las Vegas
 
 **Try the winter rink at [Fontainebleau](#the-strat-fontainebleau-and-the-convention-center) (38), then the summer pool on the same deck (42).** For a surprise that lasts only seconds, catch the photo at the Welcome sign (69) or the Town Square balloon drop (80).
 
-**Click a bold date to replay it in the browser.** The 158 replay links open the city at the indicated camera and Las Vegas time. The clock runs at normal speed. Reload to start again, or use **Now** to return to the present at the same spot. Times and crowds describe a simulation. They do not establish what happened on the street.
+**Click a bold date to replay it in the browser.** The 164 replay links open the city at the indicated camera and Las Vegas time. The clock runs at normal speed. Reload to start again, or use **Now** to return to the present at the same spot. Times and crowds describe a simulation. They do not establish what happened on the street.
 
 [Open the city](https://xberenguer.github.io/mini-world-blood/) · [Chance encounters](#streets-crossings-and-roadside-surprises) · [Winter rink and summer pool](#the-strat-fontainebleau-and-the-convention-center) · [Recent additions](#more-places-to-visit) · [Neon and the growing year](#neon-and-the-growing-year) · [Replay examples](#replay-an-exact-moment)
 
@@ -10,7 +10,7 @@
 | :---: | :---: |
 | <a href="OASIS.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rink.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rink.gif?v=c892542" alt="Skaters on the two sheets of ice"></picture></a> | <a href="INCIDENTS.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/assistance.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/assistance.gif?v=c892542" alt="Stopped cars and an amber service beacon"></picture></a> |
 
-[37 animations with close-ups](WATCH.md) · [118 more replays by date](REPLAYS.md) · [City details](DETAILS.md) · [Ideas](IDEAS.md)
+[38 animations with close-ups](WATCH.md) · [118 more replays by date](REPLAYS.md) · [City details](DETAILS.md) · [Ideas](IDEAS.md)
 
 [Open still frames](GALLERY.md) · [Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira · Map data © Google and [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)
 
@@ -248,6 +248,7 @@ The museum, Mantis and dog run follow local hours. The seasonal comparisons use 
 | 148 | [Market in the Alley](ALLEY.md) | On April 18, look above Imperial Avenue for an artist drawing a six-petal flower. Shoppers collect parcels and move between the tents. The drawing outlasts the stalls by about an hour. Setup **[Apr 18, 2027 at 10:40:00](https://xberenguer.github.io/mini-world-blood/#view=1808070000000,-1128,-2188)** · Artist **[Apr 18, 2027 at 13:00:00](https://xberenguer.github.io/mini-world-blood/#view=1808078400000,-1128,-2188)** · Both lots **[Apr 18, 2027 at 15:00:00](https://xberenguer.github.io/mini-world-blood/#view=1808085600000,-1128,-2188)** · Only chalk **[Apr 18, 2027 at 17:00:00](https://xberenguer.github.io/mini-world-blood/#view=1808092800000,-1128,-2188)** · Clear **[Apr 18, 2027 at 18:00:00](https://xberenguer.github.io/mini-world-blood/#view=1808096400000,-1128,-2188)** · Summer **[Jul 18, 2027 at 13:00:00](https://xberenguer.github.io/mini-world-blood/#view=1815940800000,-1128,-2188)** (-1128, -2188) | [Stalls and chalk](../src/alleyview.blood) |
 | 149 | [Lagoon Beach Park](SHORES.md) | Find the gold paddle boat and its wake just right of center at Lake Jacqueline. The three swimming caps are in the neighboring lagoon. Watch the boat head back an hour before the park closes. January **[Jan 17, 2026 at 11:30:51](https://xberenguer.github.io/mini-world-blood/#view=1768678251000,-10080,-700)** · Boat only **[Feb 7, 2026 at 11:30:51](https://xberenguer.github.io/mini-world-blood/#view=1770492651000,-10080,-700)** · Return **[May 3, 2026 at 16:59:38](https://xberenguer.github.io/mini-world-blood/#view=1777852778000,-10080,-700)** · Swimmers **[May 3, 2026 at 17:00:12](https://xberenguer.github.io/mini-world-blood/#view=1777852812000,-10080,-700)** · Closed **[May 3, 2026 at 18:00:00](https://xberenguer.github.io/mini-world-blood/#view=1777856400000,-10080,-700)** · July **[Jul 18, 2026 at 10:30:54](https://xberenguer.github.io/mini-world-blood/#view=1784395854000,-10080,-700)** (-10080, -700) | [Water access](../src/shorehours.blood) |
 | 150 | [Park Centre Drive holiday parade](PARADE.md) | Below the ballpark, follow the lights up the diagonal street. Nine evenings in 2026 have a procession. Only December 18 adds four pairs of horses ahead of the red wagon. The spectators and flurries are simulated. Black Friday **[Nov 27, 2026 at 18:07:56](https://xberenguer.github.io/mini-world-blood/#view=1795831676000,-9728,3780)** · Spectators arrive **[Dec 18, 2026 at 17:47:30](https://xberenguer.github.io/mini-world-blood/#view=1797644850000,-9728,3780)** · Visiting team **[Dec 18, 2026 at 18:07:56](https://xberenguer.github.io/mini-world-blood/#view=1797646076000,-9728,3780)** · Heading home **[Dec 18, 2026 at 18:24:00](https://xberenguer.github.io/mini-world-blood/#view=1797647040000,-9728,3780)** · Route clear **[Dec 18, 2026 at 18:30:00](https://xberenguer.github.io/mini-world-blood/#view=1797647400000,-9728,3780)** · Regular floats **[Dec 19, 2026 at 18:07:56](https://xberenguer.github.io/mini-world-blood/#view=1797732476000,-9728,3780)** (-9728, 3780) | [Parade hours](../src/paradehours.blood) |
+| 151 | [St John’s courtyard bookstore visit](BOOKSTORE.md) | Just below the dome, a violet coat disappears behind the west wing. Look for the tiny red book when the reader stops outside. The walk and the pause are modeled. Winterfest **[Jan 10, 2026 at 11:01:31](https://xberenguer.github.io/mini-world-blood/#view=1768071691000,-1052,3036)** · Saturday **[Dec 26, 2026 at 12:00:00](https://xberenguer.github.io/mini-world-blood/#view=1798315200000,-1052,3036)** · Walking in **[Dec 27, 2026 at 11:30:30](https://xberenguer.github.io/mini-world-blood/#view=1798399830000,-1052,3036)** · Inside **[Dec 27, 2026 at 11:30:51](https://xberenguer.github.io/mini-world-blood/#view=1798399851000,-1052,3036)** · Reading **[Dec 27, 2026 at 11:31:31](https://xberenguer.github.io/mini-world-blood/#view=1798399891000,-1052,3036)** · Weekday **[Dec 28, 2026 at 09:01:32](https://xberenguer.github.io/mini-world-blood/#view=1798477292000,-1052,3036)** (-1052, 3036) | [Bookstore hours and path](../src/johnbooks.blood) |
 
 ## What actually reaches the screen
 
@@ -277,7 +278,7 @@ Each bold date opens a [browser replay](BROWSER.md#replay-a-moment). On a prepar
 ```
 
 <details>
-<summary>Show all 158 desktop replay times and cameras</summary>
+<summary>Show all 164 desktop replay times and cameras</summary>
 
 Replace the three numbers in the command with one row below. They give Unix milliseconds, horizontal pan and vertical pan. Each browser link uses the same three values, separated by commas. The table includes selected test moments from [valley activity](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/valleyactivity.blood#L39), [event checks](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/eventcheck.blood#L5) and the linked scene notes.
 
@@ -441,5 +442,11 @@ Replace the three numbers in the command with one row below. They give Unix mill
 | 150 | Spectators leave the route | `1797647040000 -9728 3780` |
 | 150 | Clear street after the parade | `1797647400000 -9728 3780` |
 | 150 | Gold float at the front | `1797732476000 -9728 3780` |
+| 151 | Winterfest bookstore opening | `1768071691000 -1052 3036` |
+| 151 | Ordinary Saturday in the courtyard | `1798315200000 -1052 3036` |
+| 151 | Heading for the west wing | `1798399830000 -1052 3036` |
+| 151 | Out of sight behind the wing | `1798399851000 -1052 3036` |
+| 151 | Reading in the courtyard | `1798399891000 -1052 3036` |
+| 151 | First weekday visit | `1798477292000 -1052 3036` |
 
 </details>
