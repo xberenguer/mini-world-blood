@@ -1,0 +1,81 @@
+namespace projector
+
+// Downtown Container Park, 7th and Fremont. Share the posted evening
+// window with the existing photo stop. The shops have separate hours.
+// Times after midnight belong to the evening when the show started.
+fn mantis_listing(prior:VegasTime,evening:i32)->(i32,i32) {
+    if evening==1 || evening==2 {return (0,0)}
+    if prior.year==2026 && prior.month==12 && prior.day==27 {return (990,1380)}
+    (prior.sunset,if evening==5 || evening==6 {1500i32} else {1320})
+}
+
+fn mantis_registered(day:[u32],night:[u32])->bool {
+    if day.len()<NORTH_BAND || night.len()<NORTH_BAND {return false}
+    mantis_stamp(day,night)==0x50e7c87914a1fe1b
+}
+
+@overflow(wrap)
+priv fn mantis_stamp(day:[u32],night:[u32])->u64 {
+    let h=14695981039346656037u64
+    for y in -1248i32.. -1226 {
+        for x in 87i32..107 {
+            let k=((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()
+            let pair=(day[k]&0xffffff).to_u64()|((night[k]&0xffffff).to_u64()<<24)
+            h=(h^pair)*1099511628211
+        }
+    }
+    h
+}
+
+fn mantis_visible(p:Pan)->bool {
+    p.north && south_overlap(p,87, -1248,107, -1226)
+}
+
+@derive(Copy)
+struct MantisNight {power:i32=0,drift:f64=0.0}
+
+fn mantis_night(t:VegasTime,clock:DistrictClock)->MantisNight {
+    let after=t.hour<4
+    let d=if after {vegas_date(clock.now-43200000)} else {t}
+    let show=mantis_listing(d,d.weekday)
+    if show.1==0 {return MantisNight{}}
+    let holiday=d.year==2026 && d.month==12
+    if holiday && d.day==25 {return MantisNight{}}
+    let close=if holiday && d.day==24 {1020i32} else {show.1}
+    let elapsed=minute_ms(t,clock.now).to_i32()+if after {(1440+d.offset-t.offset)*60000} else {0i32}
+    let edge=std.num.min(elapsed-show.0*60000,close*60000-elapsed)
+    if edge<=0 {return MantisNight{}}
+    let sky=if clock.sky.interpolated {clock.sky} else {settled(clock.sky)}
+    let x=sky.east.to_f64()
+    let y=sky.south.to_f64()/0.69
+    let wind=std.f64.sqrt((x*x+y*y)/2.0).to_i32()
+    let calm=256-lamp_fade(wind-990,450)
+    let dry=256-std.num.max(sky.storm_light,sky.wet)
+    MantisNight{power:lamp_fade(edge,2300)*dry/256*calm/256,drift:x/880.0}
+}
+
+// Two offset fire plumes. Timing is an illustration, with a second
+// shorter wave on some cycles. It replays at the same instant.
+@derive(Copy,Eq)
+struct MantisBeat {left:i32=0,right:i32=0,glow:i32=0}
+
+priv fn mantis_flash(age:i32,span:i32)->i32 {
+    lamp_fade(age,420)*(256-lamp_fade(age-span,680))/256
+}
+
+fn mantis_beat(phase:i64)->MantisBeat {
+    let age=((phase%120000+120000)%120000).to_i32()
+    let seed=grain(((phase-age.to_i64())/120000%100000000).to_i32(),82)
+    let lead=2300+seed%700
+    let a=age-lead
+    let b=a-8500-seed%7400
+    let left=mantis_flash(a,2240+seed%550)
+    let right=mantis_flash(a-720,1880+seed%740)
+    if seed%3!=0 {
+        left+=mantis_flash(b,920)*3/4
+        right+=mantis_flash(b-320,1240)*7/8
+    }
+    let glow=std.num.max(left,right)
+    if seed%2==0 {MantisBeat{left:left,right:right,glow:glow}}
+    else {MantisBeat{left:right,right:left,glow:glow}}
+}

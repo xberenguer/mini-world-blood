@@ -1,0 +1,97 @@
+namespace projector
+
+// OSM artwork node 4728579498 projects to (192.92, -2464.37).
+// At this scale the 40 ft sculpture spans about seven display rows.
+// Test every sample against the same north cover as the guest paths.
+priv fn mantis_pixel(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        mask:[u8],x:i32,y:i32,ink:u32,power:i32) {
+    if power<=0 || !north_ground_open(mask,x,y) {return}
+    hotel_dot(mut pix,mut keys,mut tiles,x-p.x,y-p.y,ink,power.to_u32())
+}
+
+priv fn mantis_steel(mut pix:[u32],mut keys:[u64],mut tiles:u64,
+        p:Pan,mask:[u8],day:i32,light:i32,flash:i32) {
+    let steel=twilight(0x62564c,0x211927,day.to_u32())
+    let bronze=twilight(0xf2bc7e,0x4d3431,day.to_u32())
+    let back=twilight(0xff6a04,steel,flash.to_u32())
+    let edge=twilight(0xffad25,bronze,flash.to_u32())
+    for s in [ -1i32,1] {
+        // Two high antennae, angular forelegs and a low carriage.
+        for i in 0i32..4 {
+            mantis_pixel(mut pix,mut keys,mut tiles,p,mask,192+s*(i+1), -2465+i/2,back,256)
+            mantis_pixel(mut pix,mut keys,mut tiles,p,mask,192+s*i, -2470-i/2,edge,256)
+        }
+        mantis_pixel(mut pix,mut keys,mut tiles,p,mask,192+s*3, -2468,edge,256)
+        mantis_pixel(mut pix,mut keys,mut tiles,p,mask,192+s*2, -2467,back,256)
+    }
+    for j in 0i32..5 {
+        mantis_pixel(mut pix,mut keys,mut tiles,p,mask,193-j/3, -2465-j,edge,256)
+        mantis_pixel(mut pix,mut keys,mut tiles,p,mask,192-j/3, -2465-j,back,256)
+    }
+    let eye=twilight(0x00ff9d,bronze,light.to_u32())
+    for i in [190i32,193] {
+        mantis_pixel(mut pix,mut keys,mut tiles,p,mask,i, -2469,eye,256)
+    }
+}
+
+// Each plume rises from its own antenna. As the head curls away from
+// the base the pale core falls behind and the orange edge dissipates.
+priv fn mantis_plume(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],
+        phase:i64,night:MantisNight,power:i32,weight:i32,side:i32) {
+    if power==0 || weight==0 {return}
+    let tick=(phase%60000).to_f64()*std.f64.TAU/1000.0
+    let direction=side.to_f64()
+    let reach=power.to_f64()/256.0
+    let height=reach*(10.4+0.8*std.f64.sin(3.0*tick+direction))
+    let base=192+3*side
+    for j in 0i32..12 {
+        let z=j.to_f64()
+        if z>height+0.8 {continue}
+        let u=z/11.0
+        let wave=std.f64.sin(2.0*tick-z*0.87+direction)
+        let bend=direction*(0.35+1.2*u)+night.drift*u*u+wave*(0.18+u)
+        let size=0.98+0.94*std.f64.sin(std.f64.PI*u)+0.24*wave
+        let tip=std.f64.min(1.0,std.f64.max(0.0,height+0.8-z))
+        let age=tip*power.to_f64()/256.0
+        for i in -7i32..=7 {
+            let d=std.f64.abs(i.to_f64()-bend)
+            if d>size+1.3 {continue}
+            let glow=std.f64.min(1.0,(size+1.3-d)*0.64)
+            let hot=std.f64.min(1.0,std.f64.max(0.0,1.65-d+0.24*wave-u*1.3))
+            let core=twilight(0xfff37a,0xff2400,(hot*256.0).to_u32())
+            let alpha=(glow*age*weight.to_f64()).to_i32()
+            mantis_pixel(mut pix,mut keys,mut tiles,p,mask,base+i, -2471-j,core,alpha)
+        }
+    }
+}
+
+priv fn mantis_wave(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],
+        phase:i64,night:MantisNight,b:MantisBeat,weight:i32) {
+    if b.glow==0 || weight==0 {return}
+    let strength=weight*night.power/256
+    mantis_plume(mut pix,mut keys,mut tiles,p,mask,phase,night,b.left,strength, -1)
+    mantis_plume(mut pix,mut keys,mut tiles,p,mask,phase,night,b.right,strength,1)
+}
+
+fn mantis_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],
+        t:VegasTime,clock:DistrictClock,join:MotionJoin) {
+    if !mantis_visible(p) || mask.len()!=NORTH_BAND ||
+            pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let night=mantis_night(t,clock)
+    let prior=if join.outgoing==clock.phase || join.weight>256 {0i32} else {join.weight.to_i32()}
+    let old=if night.power>0 && prior>0 {mantis_beat(join.outgoing)} else {MantisBeat{}}
+    let now=if night.power>0 && prior<256 {mantis_beat(clock.phase)} else {MantisBeat{}}
+    let flash=(old.glow*prior+now.glow*(256-prior))*night.power/65536
+    if flash>0 {
+        // Brief warm light on the plaza. It fades with the last plume.
+        for j in -3i32..=3 {
+            for i in -9i32..=9 {
+                let dose=std.num.max(0,96-i*i-8*j*j)*flash/256
+                mantis_pixel(mut pix,mut keys,mut tiles,p,mask,192+i, -2464+j,0xff6d18,dose)
+            }
+        }
+    }
+    mantis_steel(mut pix,mut keys,mut tiles,p,mask,t.daylight,night.power,flash)
+    mantis_wave(mut pix,mut keys,mut tiles,p,mask,join.outgoing,night,old,prior)
+    mantis_wave(mut pix,mut keys,mut tiles,p,mask,clock.phase,night,now,256-prior)
+}
