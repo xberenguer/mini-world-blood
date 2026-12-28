@@ -39,3 +39,7 @@ Compare 10 seconds before arrival, 2.4 seconds and 8 seconds into the stop, then
 On the branch including main through `2137a20`, the release suites passed 504 macOS, 501 Linux and 484 portable tests. The native builds agreed on all 26 fixed scenes. With the private RTC schedule, both replayed 92,955 trips and 1,022,562 crossing scenarios. Of these, 1,021,286 initiated a trace and 1,276 fell within a closure or fade. The crossing checks found no lost coaches, reverse motion, departures from the expected path or entries on red.
 
 A separate stop-level replay covered 906 frames and compared 102 against fresh redraws. Among 768 alternating pairs the median extra work was about 2.4 microseconds per frame. This measures the two small foreground groups on the development machine, without network or presentation cost.
+
+## New Year’s Eve detour
+
+The [RTC notice](https://www.rtcsnv.com/ways-to-travel/new-years-eve-transit-detours/) schedules the Strip detour from 17:00 Pacific on December 31, 2026 to 02:00 on January 1. The model uses the advertised end. Actual reopening depends on street conditions. The selected calendar time gates the usual Strip coaches and platform riders even while accelerating the clock or blending out the previous frame. No replacement stops or diversions are drawn without route geometry.

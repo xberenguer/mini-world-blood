@@ -15,6 +15,8 @@ Follow the Strip south to the glass pyramid, then look across I-15 for the stadi
 
 [Allegiant Stadium](STADIUM.md) has a 61 m crown, a roughly 171 × 214 m opening measured along its own axes and a dark curtain wall leaning out at the rim. The fine pass picks out the individual cushions, two transverse joints, silver ribbons and two arcs of [ordinary city lettering](../src/stadiumlettering.blood). The glass and roof respond to solar direction. The existing fixture drives the gate lights and a diffuse wash through the membrane. See the [exterior survey and checks](STADIUM.md) for the visible faces, dimensions, shading assumptions and matched renders.
 
+The [September entrance view](https://www.youtube.com/watch?v=TS9yd-SGJgY) shows a slender reflection on Luxor’s dark glass. The [ridge pass](../src/landmarkluxor.blood) follows the projected pyramid edges inside the existing silhouette. The daytime reflection and the color of the blue night trim are visual estimates. Compare pan (1540, 1120) and (1541, 1121) at noon, dusk and night.
+
 ## Stadium calendar
 
 [The schedule](../src/landmarkevents.blood) is a December 27, 2026 snapshot. Dates are specific and never repeat. All times below are Pacific. The [Raiders schedule](https://www.raiders.com/schedule/) identifies eight completed regular-season home games. Venue pages supply openings and starts. NFL game books supply elapsed durations and paid attendance.
