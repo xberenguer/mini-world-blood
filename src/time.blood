@@ -25,37 +25,49 @@ fn vegas_year(d:i32)->i32 {
 }
 fn vegas_sunday(d:i32)->i32 {d+(7-(d+4)%7)%7}
 
-// US Naval Observatory approximate solar coordinates, evaluated at local
-// noon. Flat horizon, apparent sunrise and sunset at centre altitude -0.833°.
-// Azimuth is clockwise from true north. Site is Las Vegas Blvd at Flamingo.
-fn vegas_sky(mut a:VegasTime,d:i32,noon_offset:i32,millis:i64) {
+// USNO approximation at fractional days since 2000-01-01 12:00 UTC.
+// Return declination in radians and solar noon in UTC minutes for the Strip.
+priv fn vegas_solar(since:f64)->(f64,f64) {
     let rad=std.f64.PI/180.0
-    let lat=36.1142*rad
     let lon= -115.1728
-    let since=d.to_f64()-10957.0-noon_offset.to_f64()/1440.0
     let g=(357.529+0.98560028*since)*rad
     let q=280.459+0.98564736*since
     let e=(23.439-0.00000036*since)*rad
     let arc=(q+1.915*std.f64.sin(g)+0.020*std.f64.sin(2.0*g))*rad
-    let ra=std.f64.atan2(std.f64.cos(e)*std.f64.sin(arc),std.f64.cos(arc))/rad
+    let sin_arc=std.f64.sin(arc)
+    let ra=std.f64.atan2(std.f64.cos(e)*sin_arc,std.f64.cos(arc))/rad
     let eq=4.0*(q-ra-360.0*std.f64.round((q-ra)/360.0))
-    let dec=std.f64.asin(std.f64.sin(e)*std.f64.sin(arc))
-    let a0=std.f64.sin(lat)*std.f64.sin(dec)
-    let a1=std.f64.cos(lat)*std.f64.cos(dec)
+    let dec=std.f64.asin(std.f64.sin(e)*sin_arc)
+    (dec,720.0-4.0*lon-eq)
+}
+
+fn vegas_sky(mut a:VegasTime,d:i32,noon_offset:i32,stamp:i64) {
+    let rad=std.f64.PI/180.0
+    let lat=36.1142*rad
+    let sin_lat=std.f64.sin(lat)
+    let cos_lat=std.f64.cos(lat)
+    // Keep the day's events fixed at the Pacific noon estimate, including
+    // clock-change Sundays. Apparent rise and set use a flat horizon at -0.833°.
+    let (noon_dec,midday)=vegas_solar(d.to_f64()-10957.0-noon_offset.to_f64()/1440.0)
+    let a0=sin_lat*std.f64.sin(noon_dec)
+    let a1=cos_lat*std.f64.cos(noon_dec)
     let half=4.0*std.f64.acos((std.f64.sin(-0.833*rad)-a0)/a1)/rad
-    let midday=720.0-4.0*lon-eq
     let noon=midday+noon_offset.to_f64()
     a.dawn=std.f64.round(noon-half).to_i32()
     a.sunset=std.f64.round(noon+half).to_i32()
 
-    // The current offset can differ from the offset at noon on clock-change
-    // Sundays. Using the instant's own offset keeps sunlight continuous.
-    let utc=(60*a.hour+a.minute-a.offset).to_f64()+(a.second.to_f64()+millis.to_f64()/1000.0)/60.0
-    let h=(utc-midday)*rad/4.0
-    let up=a0+a1*std.f64.cos(h)
+    // Geometric direction at Las Vegas Blvd and Flamingo. Both declination
+    // and the equation of time follow the UTC instant, independent of civil time.
+    let (dec,transit)=vegas_solar(stamp.to_f64()/86400000.0-10957.5)
+    let utc=(stamp%86400000).to_f64()/60000.0
+    let h=(utc-transit)*rad/4.0
+    let sin_dec=std.f64.sin(dec)
+    let cos_dec=std.f64.cos(dec)
+    let meridian=cos_dec*std.f64.cos(h)
+    let west=cos_dec*std.f64.sin(h)
+    let south=sin_lat*meridian-cos_lat*sin_dec
+    let up=sin_lat*sin_dec+cos_lat*meridian
     let alt=std.f64.asin(up)/rad
-    let west=std.f64.sin(h)*std.f64.cos(dec)
-    let south=std.f64.sin(lat)*std.f64.cos(dec)*std.f64.cos(h)-std.f64.cos(lat)*std.f64.sin(dec)
     a.cast_east=(1000000.0*west).to_i32()
     a.cast_north=(1000000.0*south).to_i32()
     a.sun_up=(1000000.0*up).to_i32()
@@ -103,8 +115,77 @@ fn vegas_date(epoch:i64)->VegasTime {
         hour:seconds/3600,minute:seconds/60%60,second:seconds%60,
         offset:offset,season:(month%12)/3}
     let noon_offset=if d>=spring && d<autumn {-420i32} else {-480}
-    vegas_sky(mut a,d,noon_offset,stamp%1000)
+    vegas_sky(mut a,d,noon_offset,stamp)
     a
+}
+
+priv fn check_solar_motion(ms:i64) {
+    // Half a second of rotation moves the vector by 33–37 millionths
+    // before integer quantization. Catch both frozen seconds and jumps.
+    let a=vegas_date(ms-250)
+    let b=vegas_date(ms+250)
+    let x=(b.cast_east-a.cast_east).to_f64()
+    let y=(b.cast_north-a.cast_north).to_f64()
+    let z=(b.sun_up-a.sun_up).to_f64()
+    let step=std.f64.sqrt(x*x+y*y+z*z)
+    assert step>=31.0 && step<=39.0
+}
+
+test "Strip shadow vector matches all twelve USNO geometric directions" {
+    // Each row from sun-reference.json gives UTC milliseconds, geometric
+    // altitude and clockwise azimuth from true north at 08, 12 or 16 Pacific.
+    let observations=[
+        (1774018800000i64,14.440386f64,100.823654f64),
+        (1774033200000,52.267629,160.121123),
+        (1774047600000,32.815094,242.162082),
+        (1782054000000,28.699280,80.683391),
+        (1782068400000,74.338170,141.119237),
+        (1782082800000,45.831042,267.451116),
+        (1790089200000,17.436398,103.050821),
+        (1790103600000,53.146471,166.024816),
+        (1790118000000,30.067271,245.043215),
+        (1797868800000,11.173021,130.238562),
+        (1797883200000,30.240410,185.597442),
+        (1797897600000,4.352329,236.680484)
+    ]
+    let rad=std.f64.PI/180.0
+    for row in observations {
+        let t=vegas_date(row.0)
+        let alt=row.1*rad
+        let az=row.2*rad
+        // The cast reverses the horizontal components only. Bound the
+        // full vector error to 125 millionths (about 0.0072 degrees).
+        let horizontal=1000000.0*std.f64.cos(alt)
+        let dx=t.cast_east.to_f64()+horizontal*std.f64.sin(az)
+        let dy=t.cast_north.to_f64()+horizontal*std.f64.cos(az)
+        let dz=t.sun_up.to_f64()-1000000.0*std.f64.sin(alt)
+        assert dx*dx+dy*dy+dz*dz<125.0*125.0
+        assert t.altitude==std.f64.round(row.1).to_i32()
+        assert t.azimuth==std.f64.round(row.2).to_i32()
+        check_solar_motion(row.0)
+    }
+}
+
+test "Solar direction is continuous at Pacific and UTC midnight and both clock changes" {
+    for ms in [1773990000000i64,1774051200000,1772964000000,1793523600000] {
+        let a=vegas_date(ms-1)
+        let b=vegas_date(ms)
+        assert std.i32.abs(b.cast_east-a.cast_east)<=1
+        assert std.i32.abs(b.cast_north-a.cast_north)<=1
+        assert std.i32.abs(b.sun_up-a.sun_up)<=1
+        check_solar_motion(ms)
+    }
+}
+
+test "Pacific noon still sets the whole day's dawn and sunset" {
+    // Local midnight and the original scheduled minutes for each USNO date.
+    for day in [(1773990000000i64,404i32,1132i32),(1782025200000,324,1201),
+                (1790060400000,389,1118),(1797840000000,408,990)] {
+        for elapsed in [0i64,43200000,86399999] {
+            let t=vegas_date(day.0+elapsed)
+            assert t.dawn==day.1 && t.sunset==day.2
+        }
+    }
 }
 
 test "Pacific spring gap and repeated fall hour preserve the solar day" {
