@@ -1,0 +1,52 @@
+namespace projector
+
+// The browser delivers raw bytes. Only Blood decides when to ask, whether
+// the observation is usable and what can be shown on the selected clock.
+struct NwsBrowser {
+    reports:NwsReports=NwsReports{}
+    generation:i32=0
+    pending:bool=false
+    earliest:i64=0
+    due:i64=0
+}
+struct NwsFrame {
+    sky:Conditions=Conditions{}
+    // Request a bounded transfer once, leave it alone or cancel (-1).
+    request:i32=0
+    // Issued UTC ms, off (0), checking (-1), unavailable (-2), preview (-3).
+    observed:i64=0
+}
+
+// A generation is one explicit opt-in. Two clicks between ticks must still
+// discard the previous reading. Retain only a one-minute request throttle.
+fn nws_browser(mut page:NwsBrowser,generation:i32,now:i64,offset:i64,dial:CityDial,
+        delivery:i32,bytes:[u8])->NwsFrame {
+    if generation!=page.generation {
+        page=NwsBrowser{generation:generation,earliest:page.earliest}
+    }
+    if generation<=0 {return NwsFrame{}}
+    if page.pending && delivery!=0 {
+        page.pending=false
+        if delivery== -2 {
+            // Browser visibility or a preview interrupted the transfer.
+            page.due=0
+        } else if delivery>0 && delivery.to_u64()==bytes.len() && nws_receive(mut page.reports,bytes,now) {
+            page.due=now+1800000
+        } else {
+            // A bad response or failed request is not a weather report.
+            page.reports=NwsReports{}
+            page.due=now+3600000
+        }
+    }
+    let current=offset==0 && current_clock(dial)
+    let sky=nws_conditions(mut page.reports,now,current)
+    if !current {return NwsFrame{request: -1,observed: -3}}
+    let request=0i32
+    if !page.pending && now>=page.earliest && now>=page.due {
+        page.pending=true
+        page.earliest=now+60000
+        request=NWS_LIMIT.to_i32()
+    }
+    let observed=if sky.at>0 {sky.at} else if page.pending { -1i64} else { -2}
+    NwsFrame{sky:sky,request:request,observed:observed}
+}

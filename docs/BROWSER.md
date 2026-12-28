@@ -17,13 +17,19 @@
 
 The renderer, city, camera and clock are written in Blood. A worker runs the compiled WebAssembly. JavaScript delivers browser events, reads files you choose and presents the finished 2560 × 1664 frames. The desktop and browser can show the same frame given the same version, time, map, observations and simulation state.
 
-The public release runs a local simulation. It does not stream anyone’s desktop, publicize flight or bus reports, share a save or request your location. An animated Sphere show is simulated unless you select a supported local pack. The [desktop live mode](../DATA.md) can have different traffic and weather. Closing the page forgets your file selection.
+The illustrated edition loads [Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira, map data © Google. The two desktop crops add about 3.7 MB. The [RTC timetable](../DATA.md#transit) adds 60 KB and supplies scheduled bus positions on covered dates. A fresh visit needs no file selections. For an unillustrated view, choose **? → Open the street survey** or [open it directly](https://xberenguer.github.io/mini-world-blood/?map=survey).
 
-Open **?** to select the matching `strip.png` and `margins.png` from [desktop preparation](../README.md#las-vegas) together. Only use artwork you have permission to use. Your browser reads both locally. The default public map needs no personal files.
+The viewer simulates traffic on your device. [Live desktop reports](../DATA.md#live-inputs) can change the aircraft, bus positions and weather. Neither your saved camera nor your optional recordings are published. Open **?** to select your own matching `strip.png` and `margins.png` from [desktop preparation](../README.md#las-vegas). File selections last until reload. Use artwork you have permission to use.
 
 The Strip opens with about 23 MB of compressed map data, a 5.6 MB shadow layer and the program. Downtown adds about 39 MB. Exploring the outer valley adds about 53 MB. The optional [west valley](WEST.md) adds another 53 MB when you pan past the old Downtown boundary or choose North Las Vegas Airport, Springs Preserve or Lake Sahara. The initial view and the city tour do not require this download. A current browser with WebAssembly SIMD and gzip decompression is required.
 
-The public survey casts shadows across the central Strip and outlying districts. The direction follows Las Vegas solar time. Direct sunlight fades toward sunset and stays off overnight. Local illustrations keep their own lighting. The browser checks the shadow layer against each map as it arrives. A missing, slow, corrupt or outdated layer leaves the affected area on its original exposure.
+The public survey casts shadows across the central Strip and outlying districts. The direction follows Las Vegas solar time. Direct sunlight fades toward sunset and stays off overnight. The illustration keeps its own lighting. The browser checks the shadow layer against each map as it arrives. A missing, slow, corrupt or outdated layer leaves the affected area on its original exposure.
+
+### Optional airport weather
+
+Open **? → Use airport weather** to request the [National Weather Service observation at Harry Reid Airport](NWS.md). The switch starts off on every visit. The panel shows the observation time in Las Vegas, which can be earlier than the city clock. Cloud cover affects brightness and shadows. Wind moves fountain spray. Reported rain and thunderstorms affect the simulated scene. A single airport reading cannot describe conditions everywhere in the valley.
+
+Requests use a fixed public station, without credentials or device location. They pause in hidden tabs and during previews. Choose **Now** to resume. If the reading expires, fails validation or cannot be fetched, the city returns to simulated weather. Turn the switch off to discard the observation.
 
 ### Local screens
 
@@ -42,7 +48,23 @@ web/maps.sh "$site"
 python3 -m http.server 8080 --bind 127.0.0.1 --directory "$site"
 ```
 
-Visit the local site. Test a stationary scene, both directions of motion, the clock, the map extensions, a narrow screen and a reload. Run the [manual Pages release](https://github.com/xberenguer/mini-world-blood/actions/workflows/vegas-pages.yml) from main with that full commit ID. It builds on a clean Linux runner, checks the Wasm imports and publishes only the host, program and public data. Check the deployed page before announcing an update.
+Test a stationary scene, travel in both directions, the clock, map extensions, a narrow screen and a reload. For the [manual Pages release](https://github.com/xberenguer/mini-world-blood/actions/workflows/vegas-pages.yml), select main and provide the tested source revision in full.
+
+### Illustrated edition
+
+The normal commands above build the survey alone. The optional **illustrated** release is for the authorized project site. Rights to the original illustration remain with its creator. Get permission before distributing a separate copy. Keep the original, cropped images, generated layers, local schedules, observations and recordings out of Git.
+
+The [headless Blood builder](../web/build/illustration.blood.in) uses the same Linux image reader that produced the reference desktop plates. For a local check, on Linux ARM64 with Blood 0.0.22, GDK Pixbuf 2.44.8, GTK 4.24.1 and Glycin 2.2.6, run the following after preparing the survey. The source JPEG and RTC archive have fixed digests. To work offline, set `CITY_SOURCE` and `RTC_ARCHIVE` to absolute paths to the matching files.
+
+```sh
+plates=$(mktemp -d)
+web/illustration.sh "$plates"
+web/edition.sh "$site" "$plates/strip.bin.gz"
+```
+
+The builder fits a 1479 × 832 panorama, reads its centre and packs the 99 west and 100 east columns with the overlap required by the desktop. The release ships only the two 1280 × 832 RGBA planes together and a timetable regenerated from the official RTC feed. If the source changes, review the new geometry, service dates and credits before updating digests. A failed build leaves the previous deployment live.
+
+The browser checks sizes and digests independently. A missing, late or changed illustration leaves the street survey available. A rejected timetable leaves the ordinary bus model available. Check the illustrated launch and the survey link, then apply a local pair and reload. Compare the first stationary view and an airport jump with live reports disabled on the same revision, map, Las Vegas clock and camera.
 
 ## Map and lighting credits
 

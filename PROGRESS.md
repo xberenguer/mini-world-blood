@@ -10,6 +10,36 @@ Chrome passed manual map limits, clock controls, reload, seven solar failures an
 
 Next, reduce the last frame cost of checking a completed western download, then retest a canceled jump and network interruptions.
 
+### Printable gallery
+
+Rebuilt the [20 stills](docs/GALLERY.md) and nine animated examples from the public survey. The rink, skaters, lights and credit go through the same 5 × 7 font as the city. [The gallery check](DEVELOPMENT.md#ascii-gallery) passed all 650 decoded frames and 3,328,342 cells. It rejected the previous rink and a third colour introduced into the final cell of a test animation.
+
+For future scenes, check a full frame in motion and at rest. Regenerate any affected gallery views and inspect them at native size before publishing.
+
+### Illustrated browser scene
+
+Built [the illustrated edition](docs/BROWSER.md#illustrated-edition) in a clean Linux ARM64 directory. Both registered image planes agree with the reference desktop across all 8,519,680 bytes. The published RTC archive yields the same 785 trip patterns. A fresh browser loaded both without file selection. Phone and desktop checks covered the survey link, airport jump, manual override, time step, reset, reload, independent missing files, modified data, truncation and a stalled transfer. The source JPEG and personal files stay out of the release.
+
+[The deployed preview](https://github.com/xberenguer/mini-world-blood/actions/runs/52230279169) at `3fa3e90` matched 124 fixed desktop frames across 528,220,160 pixels at the same simulated clock, with observations off. Chrome passed fresh desktop and phone-sized visits. Selecting the survey and blocking, changing, damaging or delaying either optional download preserved the expected scene. The matching preview uses a labelled simulated Sphere fallback in the absence of a local recording.
+
+### Optional airport weather in the browser
+
+[Use airport weather](docs/NWS.md) is off on a fresh visit. Blood validates a single public NWS reading and uses it for live exposure, cloud cover, wind and precipitation. The switch sends no device location. Moving the clock restores simulated weather.
+
+The Linux Wasm build, 50 focused native release guards and 14 intercepted Chromium cases passed. A separate check used an actual KLAS response, entered a preview and returned to the current clock with one GET. Browser tests covered a phone-sized screen, the byte limit, interrupted and expired requests, late replies, clock changes, timeouts and reloads. Changing the weather back restored all 4,259,840 pixels at a fixed clock.
+
+Next, recheck the opt-in and the response timestamp on the published illustrated build. Keep the desktop and web observation sources explicit when comparing live frames.
+
+### Spanish Trail Country Club
+
+[Spanish Trail](docs/SPANISHTRAIL.md) now spans the West and Valley surveys. Public course geometry, measured surface colours and clubhouse heights guide the scene. Daylight, wind and rain affect simulated groups and carts. A date-specific event uses the organizer's published start time. Older sheets still load and only matching areas show activity.
+
+On macOS, 100 focused guards passed. All 143 moving and stationary ASCII frames matched cold redraws across current, older, mixed and Valley-only maps. The prepared survey passed the 80-frame ASCII check.
+
+Debian ARM64 passed 144 focused guards and all 9,748,480 cells in the 80-frame check. The five rebuilt files matched macOS byte for byte. A full gallery refresh with the two new input digests reproduced all 29 committed files exactly.
+
+Next, confirm course visibility when the browser attaches the West layer after the Valley. Compare the nearby public parks against their own surveys before extending this treatment.
+
 ### Memory during map loads
 
 [Incremental northern decoding](docs/BROWSER.md) brought the Wasm allocation at the first northern frame from 269.81 to 207.19 MiB and after opening the west from 432.50 to 382.88 MiB. All 156 paired frames matched, including failed transfers and retries, the previous northern layer and missing sunlight data. The mixed-version check covered another 33 frames in each worker and program combination. Four paired browser launches had overlapping startup times.
