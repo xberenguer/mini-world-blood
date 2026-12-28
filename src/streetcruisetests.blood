@@ -1,0 +1,96 @@
+namespace projector
+
+test "A driver keeps a personal pace on return without changing the trip clock" {
+    let run=StreetRun{start:9000,finish:39000}
+    let free=StreetFree{}
+    let slow=street_cruise(24500,100000,24500,100003,run,free)-
+        street_cruise(23500,100000,23500,100003,run,free)
+    let fast=street_cruise(24500,100000,24500,100005,run,free)-
+        street_cruise(23500,100000,23500,100005,run,free)
+    assert slow==972 && fast==1024
+    for lane in [0i32,6,8,10,12] {
+        let ticket=driver_ticket(1798438167000,lane)
+        let out=car_plan(ticket-ticket%2,lane)
+        let home=car_plan(out.first+out.visit,lane+1)
+        assert !out.home && home.home && out.id==home.id
+        let last=9000i32
+        for frame in 1i32..=1800 {
+            let t=9000+frame*1000/60
+            let at=street_cruise(t,100000,t,out.id,run,free)
+            assert at==street_cruise(t,100000,t+7350,home.id,run,StreetFree{after:7350})
+            assert at>=t && at<=t+589 && at-last>=14 && at-last<=19
+            last=at
+        }
+        assert last==39000
+    }
+}
+
+test "Pace fades to the unchanged following ledger before a stationary leader" {
+    let run=StreetRun{start:9000,finish:41000}
+    let gap=5350000/lane_pace(0)
+    for id in [100003i32,100005,220045] {
+        let last= -1i32
+        for t in 0i32..=32000 {
+            let at=9000+t
+            let leader=14500+gap+std.num.min(12000,t)+std.num.max(0,t-20000)
+            let held=follow_gap(at,0,leader-gap,256)
+            let p=street_cruise(held.0,leader-gap,at,id,run,StreetFree{})
+            assert p>=held.0 && leader-p>=gap
+            if leader-gap-at<=280 {assert p==held.0}
+            if t>0 {assert p>=last && p-last<=2}
+            last=p
+        }
+    }
+}
+
+test "Street cruise cannot spend Fashion red hold or restart in a Koval queue" {
+    let mark=QueueMark{reach:36342,hold:4500,cost:5100,launch:600}
+    let plan=QueuePlan{size:1,clear:42042,delay:5100,branch:36342,turn:11,curb:true}
+    plan.marks[0]=mark
+    let run=StreetRun{start:12363,finish:30342}
+    for t in [19000i32,31342,34622,38062,40842,41442,42042,38062,19000] {
+        let warm=StreetFree{}
+        let cold=StreetFree{}
+        street_free_mark(mut cold,mark,t)
+        let m=street_replay(plan,t,mut warm)
+        assert warm.before==cold.before && warm.after==cold.after
+        let p=street_cruise(m.0,100000,t,107367,run,warm)
+        if t==19000 {assert p>m.0} else {assert p==m.0}
+        if t>=38062 && t<=40842 {assert p==36342 && m.1==256}
+        if t==42042 {assert p==36942 && m.1==0}
+    }
+    let approach=StreetRun{start:146869,finish:156745}
+    let queued=QueueMark{reach:150745,hold:28000,cost:28000,launch:500}
+    for age in [149025i32,152465,174000,178245,179345,180000,174000] {
+        let free=StreetFree{}
+        street_free_mark(mut free,queued,age)
+        let at=age-street_motion(queued,age).0
+        assert street_cruise(at,250000,age,220729,approach,free)==at
+    }
+}
+
+test "An isolated eastbound driver uses the varied Flamingo station in the body pass" {
+    let path=flamingo_path()
+    let now=1798438167000i64
+    let trip=CarTrip{id:220045,paint:65,start:now-43666}
+    let ticket=driver_ticket(trip.start,8)
+    let rows=Vec.filled(14*192,Reservation{})
+    rows[1536+(ticket%192).to_u64()]=Reservation{ticket:ticket,trip:trip}
+    rows[1536].batch=driver_ticket(now,8)
+    let log=TrafficHistory{}
+    let actual=Vec.filled(1280*832,0x302220u32)
+    let expected=Vec.filled(1280*832,0x302220u32)
+    booked_lane(mut actual,now,0,-1,path,8,2.0,mut log,mut rows)
+    // 44239 ms after dispatch on the 41454..47968 leg.
+    let point=lane_point(path,18,2785.0/6514.0,1.0,2.0,0.0)
+    street_car(mut expected,now,0,trip,point,0,256)
+    let painted=0i32
+    for y in 680u64..715 {
+        for x in 522u64..568 {
+            let k=y*1280+x
+            assert actual[k]==expected[k]
+            if actual[k]!=0x302220 {painted+=1}
+        }
+    }
+    assert painted>0
+}

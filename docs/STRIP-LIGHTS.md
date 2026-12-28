@@ -4,7 +4,7 @@ The central masks follow the existing illustration. The extended map uses survey
 
 | Location | What plays or lights up | Limits |
 | --- | --- | --- |
-| [Sphere](SPHERE.md) | [56 animated designs](SPHERE-SHOWS.md) with reflections | A verified local recording replaces the built-in show |
+| [Sphere](SPHERE.md) | [BEPIS](SPHERE.md#bepis) and [56 catalogue replays](SPHERE-SHOWS.md) with reflections | A verified local recording joins the public cycle |
 | [South Point](pointdisplay.md) | One blue-white freeway face, red name, warm trim and pier lamps | The April 2026 night approach clips the image. No spot, timing or permanent road wash is inferred |
 | [Caesars Palace](FACADES.md) | Uniform red on the ten existing face samples, separate architectural lighting | The [June 2026 installation](https://www.yesco.com/yesco-unveils-colossal-marquee-for-caesars-palace/) informs the color. The new corner structure has no matching footprint here |
 | [Palazzo](https://www.youtube.com/watch?v=gqsbmKGaQUs) | Opaque neutral glass in the existing three-by-three opening | The October 1, 2026 approach supplies location context only. The shade is a material estimate. Actual night output is unknown |

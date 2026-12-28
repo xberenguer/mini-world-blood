@@ -64,12 +64,29 @@ EDITION
     else
         capture=--take
     fi
+    if [[ $mode == site && ( -e "$maps/bepis.txt.gz" || -L "$maps/bepis.txt.gz" ) ]]; then
+        "$root/tools/bepis.sh" native "$PWD" "$maps/bepis.txt.gz"
+    fi
     if [[ -f "$maps/index.html" ]] && grep -Fq 'District outlines' "$maps/index.html"; then
         manifest="$root/web/build/district.sha256"
         west_v1=207b7aa31768baacd7558df8ada11dd483054f938b5ffb0e5536566f059d483a
+        # The site renderer reads this optional NCS1 beside the verified
+        # district north and sun layers. Keep archive captures independent.
+        if [[ $mode == site && ( -e "$maps/northcast.bin.gz" || -L "$maps/northcast.bin.gz" ) ]]; then
+            file="$maps/northcast.bin.gz"
+            [[ ! -L "$maps/index.html" && -f "$file" && ! -L "$file" ]]
+            [[ $(wc -c < "$file") -le 8192 ]]
+            gzip -dc "$file" | head -c 5717 > northcast.bin
+            [[ $(wc -c < northcast.bin) -eq 5716 ]]
+            echo '1b5d9b4160038afca32e282eadde7c2621b29d097f2385f28327408fede223b0  northcast.bin' | "${check[@]}"
+        fi
     else
         manifest="$root/web/build/survey.sha256"
         west_v1=2e96ad9bf36049cd93e147bcbd1e7121bce12be4134514b00a877e5b144f9f60
+        if [[ $mode == site && ( -e "$maps/northcast.bin.gz" || -L "$maps/northcast.bin.gz" ) ]]; then
+            echo 'northcast.bin.gz requires the verified district maps.' >&2
+            exit 1
+        fi
     fi
     # The previous release can still render every earlier crop. Blood
     # requires a v2 West before extending the camera into Summerlin.
@@ -151,7 +168,9 @@ while read -r name ms x y col row cols rows frames step fps poster; do
     echo "$name.webp" >> expected
     if (( frames > 1 )); then echo "$name.gif" >> expected; fi
     if [[ $mode != check ]]; then
-        "$gallery" "$capture" "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step"
+        require=()
+        if [[ $name == bepis* ]]; then require=(--require-bepis); fi
+        "$gallery" "$capture" "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step" "${require[@]}"
         encode "$name" "$width" "$height" "$frames" "$fps" "$poster"
         rm frame-*.ppm
     else

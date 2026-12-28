@@ -114,11 +114,32 @@ fn strip_receivers(day:[u32],md:[u32],raw:[u8])->Vec<u8> {
             mask[i]=(gain*std.num.min(count+1,8)/8).to_u8()
         }
     }
+    // The painted surface crosses the survey silhouette by one column.
+    // Match the local plate once, before the final window veto.
+    let area=MapBox{left:398,top:158,right:406,bottom:166}
+    let edge=(160*1479+401-MAP_LEFT).to_u64()
+    let pair=32u64+2*((160-NORTH_TOP)/2*SOLAR_W+(401-NORTH_LEFT)/2).to_u64()
+    gold_edge(mut mask[edge..edge+3*1479+3],raw[pair..pair+2*SOLAR_W.to_u64()+4],lot_stamp(day,area))
     // A few manually surveyed window centres are classified as paving
     // on the separate map. Register them as facade before any horizon
     // sample, so both ordinary and short casts respect the same mask.
     protect_windows(mut mask)
     mask
+}
+
+// Both slices begin at (401,160). Only the left halves at y160..163
+// are eligible. The right halves must already receive ordinary daylight.
+// Require two intact, flat neighbours on each row before writing anything.
+priv fn gold_edge(mut edge:[u8],tiles:[u8],stamp:u64) {
+    let stride=2*SOLAR_W.to_u64()
+    if stamp!=0xbe07ad8eec8af1c9u64 || edge.len()!=3*1479+3 || tiles.len()!=stride+4 {return}
+    for row in 0u64..4 {
+        let t=(row/2)*stride
+        if tiles[t]!=0 || tiles[t+1]!=10 || tiles[t+2]!=0 || tiles[t+3]!=15 {return}
+        let a=row*1479
+        if strip_keep(401,160+row.to_i32()) || edge[a]!=0 || edge[a+1]!=250 || edge[a+2]!=250 {return}
+    }
+    for row in 0u64..4 {edge[row*1479]=250}
 }
 
 fn protect_windows(mut mask:[u8]) {
@@ -525,6 +546,53 @@ test "An approach split by a horizon edge keeps its covered neighbours" {
     let y=v+1-SUN_H
     assert cast_tile(u,v,x,y)
     assert !cast_tile(u+1,v,x,y) && !cast_tile(u,v+1,x,y)
+}
+
+test "Gold edge admits only four registered samples before the window veto" {
+    let key=0xbe07ad8eec8af1c9u64
+    let stride=2*SOLAR_W.to_u64()
+    let tiles=Vec.filled(stride+4,0u8)
+    for t in [0u64,stride] {
+        tiles[t+1]=10
+        tiles[t+3]=15
+    }
+    let edge=Vec.filled(3*1479+3,17u8)
+    for row in 0u64..4 {
+        let a=row*1479
+        edge[a]=0
+        edge[a+1]=250
+        edge[a+2]=250
+    }
+    let old=edge.clone()
+    gold_edge(mut edge,tiles,key+1)
+    gold_edge(mut edge[..3*1479+2],tiles,key)
+    gold_edge(mut edge,tiles[..stride+3],key)
+    for t in [0u64,stride] {
+        for j in 0u64..4 {
+            let saved=tiles[t+j]
+            tiles[t+j]=saved^1u8
+            gold_edge(mut edge,tiles,key)
+            tiles[t+j]=saved
+        }
+    }
+    for j in 0u64..3 {
+        let a=3*1479+j
+        edge[a]=old[a]^1u8
+        gold_edge(mut edge,tiles,key)
+        edge[a]=old[a]
+    }
+    for a in 0u64..edge.len() {assert edge[a]==old[a]}
+    gold_edge(mut edge,tiles,key)
+    for a in 0u64..edge.len() {
+        if a%1479==0 {assert old[a]==0 && edge[a]==250}
+        else {assert edge[a]==old[a]}
+    }
+    let mask=Vec.filled(1479*832,250u8)
+    protect_windows(mut mask)
+    for y in 160i32..164 {
+        let a=(y*1479+401-MAP_LEFT).to_u64()
+        assert mask[a]==250 && mask[a+1]==250 && mask[a+2]==250
+    }
 }
 
 test "Every covered sand and asphalt sample survives a clipped horizon" {

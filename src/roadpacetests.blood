@@ -1,0 +1,164 @@
+namespace projector
+
+test "Survey pace belongs to the source stream and body and spends only stationary slack" {
+    // Different dispatches, same surface_profile id on the same stream.
+    assert auto_seed(224,431)%90000==48005 && auto_seed(378,431)%90000==48005
+    assert road_preference(224,424)==9 && road_preference(378,424)==9
+    assert road_preference(3,424)==5 && road_preference(25,424)==9
+    for pct in [1i32,3,7,9] {
+        let a=road_curve(15000,30000,3000,12000,240,pct)
+        let b=road_curve(5000,30000,3000,12000,240,pct)
+        assert b.0-a.0==100*pct && a.1==0 && b.1==0
+        // Worst allowed speed, shortest eligible hold, no lead-car extra.
+        let previous= -40000i32
+        for t in -28000i32..=17200 {
+            let v=road_curve(-t,12000,0,20000,240,pct)
+            let position=t-v.0
+            if t> -28000 {assert position>=previous && position<=previous+1}
+            if t>=6160 && t<=7000 {assert position==0 && v.1==256}
+            if t>=6160 {
+                let base=road_curve(-t,12000,0,20000,0,0)
+                assert v.0==base.0 && v.1==base.1
+            }
+            previous=position
+        }
+    }
+}
+
+test "Survey booking captures the coast before the original ramp and shortens overlaps" {
+    let speed=12000i32
+    let prior=SignalStop{crossing: -4000000}
+    for reach in [26700i32,4000, -3500, -28500] {
+        let ride=SouthRide{ticket:25,travel:70000}
+        let life=7000i32
+        let launch=reach+30000
+        let stop=arterial_stop(launch,reach,prior,23,891,speed)
+        let live=road_approach(mut ride,mut life,true,reach,launch,stop,891,speed,30000,424)
+        assert live.crossing==stop.crossing && live.rank==stop.rank && life==7000
+        if reach==26700 {assert ride.units==240 && ride.pct==9 && ride.hold==30000}
+        let cars=[SouthCar{};1]
+        for step in [0i32,1,2460,2461,3200,5999,6999] {
+            let q=SouthQueue{speed:speed,gap:891,duration:140000,span:0,stream:424,front:200000}
+            assert replay_road(mut cars,[ride],step,q)==1
+            let raw=arterial_stop(launch-step,reach-step,prior,23,891,speed)
+            let copy=SouthRide{ticket:25}
+            let zero=0i32
+            let cold=road_approach(mut copy,mut zero,false,reach-step,launch-step,raw,891,speed,30000,424)
+            let travel=70000+step-cold.lost
+            assert cars[0].metres==travel.to_f64()*speed.to_f64()/1000000.0
+            assert cars[0].ticket==25 && cars[0].brake==cold.brake
+        }
+    }
+    let busy=SouthRide{ticket:25,hold:5000}
+    let window=7000i32
+    let later=arterial_stop(56700,26700,prior,23,891,speed)
+    let _=road_approach(mut busy,mut window,true,26700,56700,later,891,speed,30000,424)
+    assert window==2461 && busy.hold==5000
+}
+
+test "Survey short holds, constrained tails and protected blocks retain original braking" {
+    for wait in [11999i32,12000,30000] {
+        for room in [0i32,13000,30000] {
+            let arrival=8*891i32
+            let prior=SignalStop{crossing:arrival+wait-2150,rank:7}
+            let stop=arterial_stop(arrival+wait,arrival,prior,23,891,12000)
+            let ride=SouthRide{ticket:25}
+            let life=5000i32
+            let value=road_approach(mut ride,mut life,true,arrival,arrival+wait,stop,891,12000,room,424)
+            assert value.rank==8 && value.crossing==arrival+wait
+            if room<30000 || wait<12000 {
+                assert ride.units==0 && value.lost==stop.lost && value.brake==stop.brake
+            } else {assert value.lost>stop.lost && ride.pct==9}
+        }
+    }
+}
+
+priv fn road_pace_case(road:SouthRoad,at:i64,ticket:i64,expected:f64) {
+    let cars=[SouthCar{};256]
+    let cold=[SouthCar{};256]
+    let book=SouthBook{}
+    let d=SouthDemand{before:10000,current:10000,after:10000,elapsed:250000}
+    let n=booked_south(mut cars,road,0,at,d,mut book)
+    let found=false
+    for c in cars[..n] {
+        if c.ticket==ticket {
+            assert std.f64.abs(c.metres-expected)<0.00001
+            found=true
+        }
+    }
+    assert found && book.until>at
+    let end=book.until
+    for t in [(end+at)/2,end-1,end,at-1,at] {
+        d.elapsed=250000+(t-at).to_i32()
+        let count=south_lane(mut cold,road,0,t,d)
+        assert booked_south(mut cars,road,0,t,d,mut book)==count
+        if t>=at && t<end && t!=at {assert book.at==at}
+        for j in 0u64..count {
+            let a=cars[j]
+            let b=cold[j]
+            assert a.ticket==b.ticket && a.paint==b.paint && a.metres==b.metres && a.brake==b.brake
+            if j>0 {assert cars[j-1].metres-a.metres>10.6}
+        }
+    }
+}
+
+test "Survey pace reaches southern western valley and downtown lanes at full demand" {
+    let at=1798430612000i64
+    road_pace_case(south_route(0),at,285478887,253.5113)
+    road_pace_case(west_road(0),at,209129863,2339.4395)
+    road_pace_case(west_road(3),at,299752804,878.472)
+    road_pace_case(hacienda_traffic_road(0),at,209129871,1036.7593)
+    road_pace_case(durango_road(0),at+37000,299752803,1655.34)
+    let line=north_line(0)
+    let d=SouthDemand{before:10000,current:10000,after:10000,elapsed:250000}
+    let cars=[SouthCar{};256]
+    let book=SouthBook{}
+    let n=booked_north(mut cars,line,at,d,NorthHold{},mut book)
+    let found=false
+    for c in cars[..n] {
+        if c.ticket==209129881 {assert std.f64.abs(c.metres-315.5619)<0.00001;found=true}
+    }
+    assert found && book.until>at
+}
+
+test "Survey pace separates parallel serials and replays the original track preference" {
+    let ticket=209129860i64
+    // One Washington slot, four independent bookings. Other draws may
+    // legitimately share a percentage within the nine possible values.
+    let west=west_road(0)
+    let east=west_road(1)
+    assert road_preference(ticket,south_queue(west,0).stream)==6
+    assert road_preference(ticket,south_queue(west,1).stream)==2
+    assert road_preference(ticket,south_queue(east,0).stream)==5
+    assert road_preference(ticket,south_queue(east,1).stream)==1
+
+    let at=1798430612000i64
+    let cars=[SouthCar{};256]
+    let cold=[SouthCar{};256]
+    for track in 0i32..2 {
+        let line=north_line(0)
+        line.track=track
+        let d=SouthDemand{before:10000,current:10000,after:10000,elapsed:250000}
+        let book=SouthBook{}
+        let n=booked_north(mut cars,line,at,d,NorthHold{},mut book)
+        assert n>0 && book.until>at && book.stream== -(528+track)
+        let found=false
+        for ride in book.rides[..book.size] {
+            if ride.ticket==209129881 {
+                assert ride.units>0
+                assert ride.pct.to_i32()==(if track==0 {6i32} else {2})
+                found=true
+            }
+        }
+        assert found
+        let t=book.until-1
+        d.elapsed+=(t-at).to_i32()
+        let count=north_lane(mut cold,line,t,d,NorthHold{})
+        assert booked_north(mut cars,line,t,d,NorthHold{},mut book)==count && book.at==at
+        for i in 0u64..count {
+            let a=cars[i]
+            let b=cold[i]
+            assert a.ticket==b.ticket && a.paint==b.paint && a.metres==b.metres && a.brake==b.brake
+        }
+    }
+}

@@ -72,7 +72,32 @@ fn led_valid(data:[u8])->bool {
     }
     end+4==data.len() && std.hash.crc32c(data[..end])==std.bytes.load_u32_le(data,end)
 }
-fn local_led()->Option<Vec<u8>> needs {std.sys.Fs,std.sys.Stdio} {
+// A private review travels with just one validated playlist. No change
+// to the LED4 format. Each byte describes the cut AFTER that row, even
+// the final wrap. Bit 0 requests a tail, bit 1 the following head.
+struct LedPack {
+    data:Vec<u8>,cuts:Vec<u8>=Vec.filled(0,0u8)
+}
+priv fn led_review(data:[u8],cuts:[u8])->bool {
+    if std.bytes.load_u32_le(data,0)!=LED4_MAGIC {return false}
+    let n=std.bytes.load_u32_le(data,4).to_u64()
+    if cuts.len()!=12+n || std.bytes.load_u32_le(cuts,0)!=0x3154434c ||
+            std.bytes.load_u32_le(cuts,4)!=std.bytes.load_u32_le(data,data.len()-4) ||
+            std.hash.crc32c(cuts[..8+n])!=std.bytes.load_u32_le(cuts,8+n) {return false}
+    for i in 0u64..n {if cuts[8+i]>3 {return false}}
+    true
+}
+priv fn led_cuts(data:[u8])->Vec<u8> needs {std.sys.Fs,std.sys.Stdio} {
+    if std.bytes.load_u32_le(data,0)!=LED4_MAGIC {return Vec.filled(0,0u8)}
+    let file=try {std.sys.Fs.read_regular_bounded_nofollow("xoled.cuts",524)?}
+        catch {std.sys.IoError {..}=>return Vec.filled(0,0u8)}
+    if !led_review(data,file.view_of()) {
+        std.sys.Stdio.eprintln("Ignoring invalid or mismatched Sphere cut review")
+        return Vec.filled(0,0u8)
+    }
+    std.bytes.Bytes.into_vec(move file)
+}
+fn local_led()->Option<LedPack> needs {std.sys.Fs,std.sys.Stdio} {
     let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("xoled.bin",LED_LIMIT)?}
         catch {std.sys.IoError {..}=>return .None}
     if !led_valid(bytes.view_of()) {
@@ -81,7 +106,11 @@ fn local_led()->Option<Vec<u8>> needs {std.sys.Fs,std.sys.Stdio} {
     }
     let count=std.bytes.load_u32_le(bytes.view_of(),4)
     std.sys.Stdio.eprintln("Sphere · ${count} registered sources · recorded motion only")
-    .Some(std.bytes.Bytes.into_vec(move bytes))
+    let cuts=led_cuts(bytes.view_of())
+    if cuts.len()>0 {
+        std.sys.Stdio.eprintln("Sphere · reviewed transitions matched to this playlist")
+    }
+    .Some(LedPack{data:std.bytes.Bytes.into_vec(move bytes),cuts:cuts})
 }
 
 @inline
@@ -89,10 +118,31 @@ priv fn led_rgb(data:[u8],i:u64)->u32 {
     (data[i].to_u32()<<16)|(data[i+1].to_u32()<<8)|data[i+2].to_u32()
 }
 
-// Sample exactly one real exposure. No generated transition, held last
-// image or stateful cursor. Reduce before multiplying for very long runs,
-// reverse seeks and a return from a hold anywhere inside a clip.
-fn led_sample(data:[u8],ms:i64)->u64 {
+// Model only the missing side(s) of a reviewed cut. For two hard
+// endpoints, share a short dip across the seam. A single missing
+// ramp ends at the native fade with no additional dark interval.
+priv fn led_boundary(cuts:[u8],n:u64,i:u64,at:i64,duration:i64,inserted:bool)->u32 {
+    if cuts.len()!=n+12 {return 256}
+    let head=at<duration-at
+    let edge=if !head {i} else if i==0 {n-1} else {i-1}
+    let mode=cuts[8+edge]
+    // A public spot interrupts the last -> first cut. Both new
+    // neighbours have hard edges. Keep native fades on recorded sides.
+    if inserted && edge==n-1 {mode=if head {mode|1u8} else {mode|2u8}}
+    let side=if head {2u8} else {1u8}
+    if (mode&side)==0 {return 256}
+    led_edge(mode,if head {at} else {duration-at})
+}
+fn led_edge(mode:u8,distance:i64)->u32 {
+    let dip=if mode==3 {LED_HZ/10} else {0i64}
+    let ramp=LED_HZ/5
+    if distance>=dip+ramp {return 256}
+    dome_mix((distance-dip).to_f64()/ramp.to_f64())
+}
+
+// Select one real exposure. Its gain follows the continuous phase
+// within the row, independent of exposure rate and seek history.
+fn led_duration(data:[u8])->i64 {
     let n=std.bytes.load_u32_le(data,4).to_u64()
     let width=led_entry(data)
     let cycle=0i64
@@ -101,29 +151,53 @@ fn led_sample(data:[u8],ms:i64)->u64 {
         let frames=std.bytes.load_u32_le(data,row+4).to_i64()
         cycle+=frames*led_period(data,row,width)
     }
-    let at=((ms%cycle)*120%cycle+cycle)%cycle
+    cycle
+}
+priv fn led_exposure(data:[u8],ms:i64,cuts:[u8])->(u64,u32) {
+    let cycle=led_duration(data)
+    led_at(data,((ms%cycle)*120%cycle+cycle)%cycle,cuts,false)
+}
+fn led_at(data:[u8],ticks_from_start:i64,cuts:[u8],inserted:bool)->(u64,u32) {
+    let at=ticks_from_start
+    let n=std.bytes.load_u32_le(data,4).to_u64()
+    let width=led_entry(data)
     let start=8+width*n
     for i in 0u64..n {
         let row=8+width*i
         let frames=std.bytes.load_u32_le(data,row+4).to_u64()
         let ticks=led_period(data,row,width)
         let duration=frames.to_i64()*ticks
-        if at<duration {return start+(at/ticks).to_u64()*LED_STRIDE}
+        if at<duration {
+            return (start+(at/ticks).to_u64()*LED_STRIDE,led_boundary(cuts,n,i,at,duration,inserted))
+        }
         start+=frames*LED_STRIDE
         at-=duration
     }
-    8+width*n
+    (8+width*n,256)
+}
+fn led_sample(data:[u8],ms:i64)->u64 {
+    let empty=[0u8;1]
+    led_exposure(data,ms,empty[..0]).0
 }
 
-// A validated local pack wins. With no pack, render the shared simulated show.
-fn led_screen(mut out:[u32],day:[u32],ms:i64,t:VegasTime,pack:Option<Vec<u8>>) {
-    let .Some(data)=pack else {exosphere(mut out,day,ms,t);return}
-    let face=led_sample(data,ms)
+// The legacy player remains available without the public reel.
+fn led_screen(mut out:[u32],day:[u32],ms:i64,t:VegasTime,pack:Option<LedPack>) {
+    let .Some(source)=pack else {exosphere(mut out,day,ms,t);return}
+    led_draw(mut out,day,t,source.data,led_exposure(source.data,ms,source.cuts))
+}
+fn led_draw(mut out:[u32],day:[u32],t:VegasTime,data:[u8],sample:(u64,u32)) {
+    let face=sample.0
+    led_glass(mut out,day,t,sample.1,led_rgb(data,face),data[face+3..face+LED_STRIDE],[])
+}
+
+// Use one optical path, including nearby light spill, seams and curvature,
+// for recorded RGB frames and the public indexed ASCII reels.
+fn led_glass(mut out:[u32],day:[u32],t:VegasTime,gain:u32,hue:u32,rgb:[u8],pixels:[u32]) {
     let power=256-t.daylight
-    if power>1 {
-        let hue=led_rgb(data,face)
-        sphere_reflection(mut out,889,185,88,hue,power*2/3)
-        sphere_reflection(mut out,886,201,53,hue,power/3)
+    if power>1 && gain>0 {
+        let reflection=twilight(hue,0,gain)
+        sphere_reflection(mut out,889,185,88,reflection,power*2/3)
+        sphere_reflection(mut out,886,201,53,reflection,power/3)
     }
     for y in 142i32..199 {for x in 859i32..922 {
         let at=(y*1280+x).to_u64()
@@ -131,8 +205,11 @@ fn led_screen(mut out:[u32],day:[u32],ms:i64,t:VegasTime,pack:Option<Vec<u8>>) {
         let v=(y.to_f64()-171.8)/30.9
         let r=u*u+v*v
         if r>1.0 || v>0.88-0.27*u*u || luma(day[at])>119 {continue}
-        let c=led_rgb(data,face+3+3*((y-142)*64+x-858).to_u64())
-        let lit=twilight(day[at]&0xffffff,c,(t.daylight/5+5).to_u32())
+        let cell=((y-142)*64+x-858).to_u64()
+        let c=if pixels.len()>0 {pixels[cell]} else {led_rgb(rgb,3*cell)}
+        // Zero emission retains the same glass as a recorded black frame.
+        let emission=if gain==256 {c} else {twilight(c,0,gain)}
+        let lit=twilight(day[at]&0xffffff,emission,(t.daylight/5+5).to_u32())
         let cover=dome_mix(std.f64.min((1.0-r)*15.0,(0.88-0.27*u*u-v)*32.0))
         out[at]=twilight(lit,out[at],cover)
     }}

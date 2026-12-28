@@ -1,0 +1,102 @@
+namespace projector
+
+test "KLAS REIL base pulse repeats twice a second through rewind and daylight" {
+    assert reil_exposure(475,0)==65536 && reil_exposure(475,104)==32768
+    assert reil_exposure(475,208)==0 && reil_exposure(475,256)==0
+    assert reil_exposure(450,0)==0 && reil_exposure(500,0)==0
+    assert reil_exposure(458,0)>0 && reil_exposure(458,0)<65536
+    assert reil_exposure(458,0)==reil_exposure(492,0)
+    let peaks=0i32
+    for t in 0i64..1000 {
+        let gain=reil_exposure(t,0)
+        assert gain==reil_exposure(t-500,0) && gain==reil_exposure(t+500,0)
+        if gain==65536 && reil_exposure(t-1,0)<gain {peaks+=1}
+        if gain==0 {continue}
+        for j in 0i32..3 {
+            assert malsf_level(1,j,t,0)==0 && malsf_level(2,j,t,0)==0
+        }
+    }
+    assert peaks==2
+    // At most 17 ms to the next 60 Hz sample, even with ms rounding.
+    for t in 465i64..=485 {assert reil_exposure(t,0)==65536}
+}
+
+test "KLAS REIL light only eight threshold flanks with exact local damage" {
+    let pan=south_pan(3000,1000)
+    let view=Vec.filled(1280*832,0u32)
+    let marks=[0u64;832]
+    marks[756]=1
+    // In increasing-station axis order per pair, lateral -115 then +115 ft.
+    // 01R, 08R face the observer. 19L, 19R face away.
+    let x=[619u64,645,810,829,296,321,188,214]
+    let y=[756u64,750,696,709,101,95,118,112]
+    for pair in 0u64..4 {
+        let t=[218i64,475,86,366][pair]
+        reil_lights(mut view,pan,t,0,mut marks)
+        for k in 0u64..8 {
+            let at=1280*y[k]+x[k]
+            assert (view[at]!=0)==(k/2<=pair)
+        }
+    }
+    for i in 0u64..8 {
+        let at=1280*y[i]+x[i]
+        let power=if i<4 {88i32} else {46}
+        assert view[at]==plus_light(0,0xf5faff,power)
+        assert view[at]>view[at+1] && view[at+1]>0 && view[at+3]==0
+    }
+    let taps=0i32
+    for row in 0u64..832 {
+        let bits=if row==756 {1u64} else {0}
+        for col in 0u64..1280 {
+            if view[1280*row+col]==0 {continue}
+            taps+=1
+            bits=bits|(1u64<<(col/20))
+        }
+        assert marks[row]==bits
+    }
+    assert taps==4*21+4*13
+}
+
+test "KLAS REIL keep half steps and a clipped 19R rim without wrapping or stale ink" {
+    let view=Vec.filled(1280*832,0u32)
+    let marks=[0u64;832]
+    let pan=south_pan(3430,765)
+    reil_lights(mut view,pan,-25,0,mut marks)
+    for at in [813u64*1280+595,826u64*1280+614] {
+        assert view[at]==0x424445 && view[at+1280]==view[at]
+    }
+    assert view[218*1280+81]==0 && view[229*1280]==0
+    reil_lights(mut view,pan,86,0,mut marks)
+    for at in [218u64*1280+81,212u64*1280+106] {
+        assert view[at]==0x222323 && view[at+1280]==view[at]
+    }
+    reil_lights(mut view,pan,366,0,mut marks)
+    assert view[229*1280]==0x111111 && view[230*1280]==0x111111
+    assert marks[229]==1 && view[229*1280-1]==0
+    let clean=Vec.filled(CROP_SIZE,0u32)
+    let rows=[0u64;238]
+    clear_district(mut view,clean,marks,mut rows,pan)
+    for c in view {assert c==0}
+    let none=Vec.filled(0,0u64)
+    // x=4243 exceeds the south-only pan limit.
+    reil_lights(mut view,valley_pan(4243,769),975,0,mut none)
+    for at in [811u64*1280+188,824u64*1280+207] {
+        assert view[at]==0x363738 && view[at+1]==view[at]
+        assert view[at+1280]==view[at] && view[at+1281]==view[at]
+    }
+}
+
+test "KLAS REIL leave idle, invalid, day, clipped and saturated views clean" {
+    let pan=south_pan(3000,1000)
+    let view=Vec.filled(1280*832,0u32)
+    let marks=[0u64;832]
+    reil_lights(mut view,pan,475,208,mut marks)
+    reil_lights(mut view,pan,0,0,mut marks)
+    reil_lights(mut view,Pan{x:3000,y:1000},475,0,mut marks)
+    reil_lights(mut view,south_pan(0,0),475,0,mut marks)
+    reil_lights(mut view[..1],pan,475,0,mut marks)
+    for row in marks {assert row==0}
+    for c in mut view {assert c==0;c=0xffffff}
+    reil_lights(mut view,pan,475,0,mut marks)
+    for row in marks {assert row==0}
+}

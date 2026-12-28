@@ -52,6 +52,16 @@ priv fn aria_cab(q:AriaLine,index:i32,age:i32)->AriaCab {
     let leave=age-q.first-q.headway*index
     let t=std.num.max(0,leave).to_f64()
     let travel=if t<2000.0 {t*t/4000.0} else {t-1000.0}
+    // Clear a full five-sample bay before easing to this cab's pace.
+    // Keep the launch and creep clocks intact. Even at 90% the last
+    // car is past x=970 before the 104 s dispatch cutoff.
+    if leave>5000 {
+        let id=aria_driver(q.roster+index)
+        let slow=auto_seed(61409,id)%101
+        let free=t-5000.0
+        let coast=if free<2000.0 {free*free/4000.0} else {free-1000.0}
+        travel-=coast*slow.to_f64()/1000.0
+    }
     AriaCab{x:x-travel/800.0,brake:brake-lamp_fade(leave+300,300)}
 }
 
@@ -164,4 +174,39 @@ test "Aria cab paint and running lights respect the sidewalk, tram and glass at 
         }
         assert changed>50 && changed<=90
     }
+}
+
+test "Aria free departures follow the livery across queue positions and seeks" {
+    let reductions=[52i32,85,1,48,8,21,53,98]
+    for roster in 0i32..8 {
+        for gap in [15000i32,21999] {
+            let q=AriaLine{count:3,first:38999,headway:gap,roster:roster}
+            for i in 0i32..3 {
+                let go=q.first+i*gap
+                let slot=(roster+i)%8
+                let solo=AriaLine{count:1,first:26000,headway:15000,roster:slot}
+                let slow=reductions[slot.to_u64()].to_f64()
+                for age in [14000i32,5000,5001,6999,7000,7001,14000] {
+                    let c=aria_cab(q,i,go+age)
+                    assert c.brake==0 && c.x==aria_cab(solo,0,solo.first+age).x
+                    if age==5000 {assert c.x==987.5}
+                    if age==14000 {assert std.f64.abs(c.x-(976.25+slow*0.01))<0.000001}
+                    let before=aria_cab(q,i,go+age-1)
+                    assert before.x-c.x>=0.001124 && before.x-c.x<=0.001251
+                    if i<2 {assert aria_cab(q,i+1,go+age).x-c.x>=4.99999}
+                }
+                assert aria_cab(q,i,103999).x<970.0
+            }
+        }
+    }
+}
+
+test "Aria Place Sunday evening dispatch preserves three releases and the last taxi's paint key" {
+    let ms=1798435201089i64
+    let slot=ms/180000
+    let q=aria_line(slot,vegas_date(slot*180000))
+    assert q.count==3 && q.roster==5 && q.first==29796 && q.headway==15788
+    let age=(ms%180000).to_i32()-4000-auto_seed(slot,71200)%48000
+    assert age-q.first-2*q.headway==14000 && aria_driver(q.roster+2)==850072
+    assert std.f64.abs(aria_cab(q,2,age).x-977.23)<0.000001
 }

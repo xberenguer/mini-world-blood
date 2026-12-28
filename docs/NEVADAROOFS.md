@@ -142,9 +142,10 @@ done <<'TILES'
 TILES
 ./projector --nevada-roofs-prepare
 ./projector --district-prepare
+./projector --summerlin-prepare
 ```
 
-The [district pass](../src/nevadaroofsbake.blood) adds 4,258 complete lower-band rings with 29,424 points. The seven south/valley crossings and 51 rings wholly on the older two sheets remain excluded. Both lower-band crops include the same 20 seam crossings. Existing OSM way indices, raised surfaces and marked ground take priority. The ordinary height and colour estimates still apply. Keep the five map files together. The viewer has no dependency on the project inputs or the supplemental file.
+The [district pass](../src/nevadaroofsbake.blood) adds 4,258 complete lower-band rings with 29,424 points. The seven south/valley crossings and 51 rings wholly on the older two sheets remain excluded. Both lower-band crops include the same 20 seam crossings. Existing OSM way indices, raised surfaces and marked ground take priority. The ordinary height and colour estimates still apply. Keep the six maps together for [Summerlin](SUMMERLIN.md). The last preparation step uses the same Nevada extract. The viewer has no dependency on the project inputs or the supplemental file.
 
 ## Reference and compatibility checks
 
@@ -178,7 +179,7 @@ For a Summerlin MWLW v2 release, retain the v2 header requirement and wider shar
 
 ## Deployment
 
-Keep the five runtime files together in a fresh native map directory with the matching viewer and the user's registered plates. Leave the entire preparation directory out of Git. The viewer's `--credits` includes the building sources.
+Keep the six runtime files together in a fresh native map directory with the matching viewer and the user's registered plates. Leave the entire preparation directory out of Git. The viewer's `--credits` includes the building sources.
 
 For a Linux browser build, use a fresh, unpublished directory. After the [native preparation](#optional-linux-district-bake) above, the same shell has all the source files for an offline [district package](BROWSER.md#optional-district-roofs). The headless builder verifies the sources, rebuilds the maps in isolation and adds the credits in Help. For automatic retrieval, omit `DISTRICT_INPUTS` and leave `PBF` unset.
 
@@ -187,7 +188,7 @@ set -eu
 site=$(mktemp -d)
 "$repo/web/build.sh" "$site"
 DISTRICT=1 DISTRICT_INPUTS="$work" "$repo/web/maps.sh" "$site"
-for layer in south north valley sun west
+for layer in south north valley sun west summerlin
 do
   gzip -dc "$site/$layer.bin.gz" | cmp - "$work/$layer.bin"
 done

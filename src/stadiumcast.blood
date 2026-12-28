@@ -1,0 +1,104 @@
+namespace projector
+
+// Ground projection of the same fitted surface as stadium_surface and
+// stadium_column. The ray is evaluated at the ground point, without the
+// camera's lift. Interpolate the narrow annulus between the two surveyed
+// edges. Mixed cells outside the ellipse use the outer lip height.
+priv fn stadium_rise(u:f64,v:f64)->f64 {
+    let drop=0.000562*u*u+0.000746*v*v
+    let roof=u*u/7327.36+v*v/11449.0
+    if roof<=1.0 {return 61.38-drop}
+    let side=u*u/(125.4*125.4)
+    let shell=side+v*v/(148.7*148.7)
+    let lip=46.6+7.0*side/shell
+    if shell>=1.0 {return lip}
+    let edge=61.38-drop/roof
+    let inner=1.0/std.f64.sqrt(roof)
+    let outer=1.0/std.f64.sqrt(shell)
+    edge+(lip-edge)*((1.0-inner)/(outer-inner))
+}
+
+// Each entry covers two map samples per axis. Code 1 is 1/0.55 m.
+// The cell centred at south (x,y) uses the stadium's local ground axes.
+priv fn stadium_code(col:u64,row:u64)->u8 {
+    let x=2.0*(1042+col).to_f64()+0.5-867.0-1266.054
+    let y=2.0*(1412+row).to_f64()+0.5-1664.0-1199.043
+    let u=2.461828*x-1.194930*y
+    let v= -0.821645*x-3.506031*y
+    std.f64.round(0.55*stadium_rise(u,v)).to_u8()
+}
+
+// Only on the private height plane of an already validated SUN1 / MWLV
+// pair. Match the complete stadium window before changing any height.
+// Replace the 69 m extrusion inside its existing footprint (docs/STADIUM.md).
+fn stadium_crown(mut data:[u8],stamp:u64,south_crc:u32) {
+    if data.len()!=SOLAR_BASE || stamp!=1798320081 || south_crc!=0x08520df3 ||
+            !solar_grid_matches(data,stamp) || std.bytes.load_u32_le(data,8)!=south_crc {return}
+    let start=32+2*(1412*SOLAR_W+1042).to_u64()
+    stadium_crown_rows(mut data[start..],2*SOLAR_W.to_u64(),0xa11b68ab)
+}
+
+priv fn stadium_crown_rows(mut rows:[u8],stride:u64,expected:u32) {
+    if stride<98 || rows.len()<98 || stride>(rows.len()-98)/39 {return}
+    let crc=0u32
+    for y in 0u64..40 {
+        let i=y*stride
+        crc=std.hash.crc32c_from(crc,rows[i..i+98])
+    }
+    if crc!=expected {return}
+    for y in 0u64..40 {
+        for x in 0u64..49 {
+            let at=y*stride+2*x
+            if rows[at]==38 {rows[at]=stadium_code(x,y)}
+        }
+    }
+}
+
+test "Allegiant rejects stale paired rows before any height write" {
+    let rows=[0u8;4000]
+    rows[0]=38
+    rows[1]=15
+    rows[2]=37
+    rows[98]=38
+    rows[3996]=38
+    rows[3997]=12
+    let sample=[0u8;3920]
+    sample[0]=38
+    sample[1]=15
+    sample[2]=37
+    sample[3918]=38
+    sample[3919]=12
+    let crc=std.hash.crc32c(sample)
+    stadium_crown_rows(mut rows[..3997],100,crc)
+    assert rows[0]==38
+    rows[3997]=13
+    stadium_crown_rows(mut rows[..],100,crc)
+    assert rows[0]==38 && rows[3996]==38 && rows[3997]==13
+    rows[3997]=12
+    rows[3996]=39
+    stadium_crown_rows(mut rows[..],100,crc)
+    assert rows[0]==38 && rows[3996]==39
+    rows[3996]=38
+    stadium_crown_rows(mut rows[..],100,crc)
+    assert rows[0]==stadium_code(0,0) && rows[3996]==stadium_code(48,39) && rows[1]==15 && rows[3997]==12
+    assert rows[2]==37 && rows[98]==38 && rows[100]==0
+}
+
+
+test "Allegiant casts from its measured crown and lower elliptical rim" {
+    assert stadium_code(24,19)==34 && stadium_code(24,20)==34
+    assert stadium_rise(0.0,0.0)==61.38 && stadium_rise(0.0,149.0)==46.6
+    assert std.f64.abs(stadium_rise(126.0,0.0)-53.6)<0.000001
+    for a in [0.0f64,0.6,0.8,1.0] {
+        let b=std.f64.sqrt(1.0-a*a)
+        let prev=61.38
+        for i in 1i32..=160 {
+            let u=i.to_f64()*a
+            let v=i.to_f64()*b
+            let rise=stadium_rise(u,v)
+            assert std.f64.abs(stadium_rise(-u,-v)-rise)<0.000001
+            assert rise>=46.59 && rise<=prev+0.000001 && prev-rise<0.31
+            prev=rise
+        }
+    }
+}

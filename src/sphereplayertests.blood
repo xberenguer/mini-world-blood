@@ -1,0 +1,96 @@
+namespace projector
+
+test "The BEPIS drawing clock keeps all 2,699 frames and its fractional final second" {
+    assert BEPIS_BYTES==10205966 && BEPIS_SPAN==10796000
+    assert !bepis_valid([]) && !bepis_valid([66u8,69,80,73,83,32,49,10])
+    for i in 0i64..BEPIS_FRAMES {
+        let ms=SPHERE_EPOCH+(i*1000+29)/30
+        assert sphere_ticks(ms,BEPIS_SPAN)/BEPIS_STEP==i
+        assert sphere_ticks(ms-269900,BEPIS_SPAN)/BEPIS_STEP==i
+        assert sphere_ticks(ms+269900,BEPIS_SPAN)/BEPIS_STEP==i
+    }
+    assert sphere_ticks(SPHERE_EPOCH-1,BEPIS_SPAN)==BEPIS_SPAN-120
+    assert sphere_ticks(SPHERE_EPOCH+89966,BEPIS_SPAN)==BEPIS_SPAN-80
+    assert sphere_ticks(SPHERE_EPOCH+89967,BEPIS_SPAN)==40
+}
+
+test "The public reel and mixed-rate local pack share one tick clock" {
+    let a=led_fixture(false)
+    let span=24*5005i64+30*4000
+    assert led_duration(a)==span
+    let cycle=BEPIS_SPAN+span
+    let t0=SPHERE_EPOCH+89967
+    let at=sphere_ticks(t0,cycle)-BEPIS_SPAN
+    assert at==40 && led_at(a,at,[],true)==(32u64,256u32)
+    assert led_at(a,24*5005-1,[],true).0==32+23*LED_STRIDE
+    assert led_at(a,24*5005,[],true).0==32+24*LED_STRIDE
+    assert led_at(a,span-1,[],true).0==32+53*LED_STRIDE
+    assert sphere_ticks(t0+cycle,cycle)==BEPIS_SPAN+40
+    assert sphere_ticks(t0-cycle,cycle)==BEPIS_SPAN+40
+}
+
+test "Joining a public drawing to reviewed native fades adjusts only the new seam" {
+    let a=led_fixture(false)
+    let cuts=[0u8;14]
+    cuts[8]=1
+    cuts[9]=2
+    let end=led_duration(a)
+    // Unchanged outgoing native fade, public head with no extra dip.
+    assert led_at(a,end-1,cuts,true).1==256
+    assert sphere_gain(12000,BEPIS_SPAN,2)==128
+    assert sphere_gain(24000,BEPIS_SPAN,2)==256
+    // Hard public end into hard recording head. A shared 200 ms dip.
+    assert sphere_gain(BEPIS_SPAN-12000,BEPIS_SPAN,2)==0
+    assert led_at(a,12000,cuts,true).1==0
+    assert led_at(a,24000,cuts,true).1==128
+    assert led_at(a,36000,cuts,true).1==256
+    assert led_at(a,12000,cuts,false).1==128
+    assert led_at(a,24*5005-12000,cuts,true)==led_at(a,24*5005-12000,cuts,false)
+    assert led_at(a,24*5005+12000,cuts,true)==led_at(a,24*5005+12000,cuts,false)
+}
+
+test "One explicit catalogue visit survives a pan and expires without shuffling" {
+    for at in dome_replays() {
+        let visit=sphere_link(at,0,0)
+        assert visit.kind==dome_cut(at).kind
+        assert sphere_archive(visit,at) && sphere_archive(visit,at+4400)
+        assert !sphere_archive(visit,visit.start-1)
+        assert !sphere_archive(visit,visit.start+visit.span)
+        assert !sphere_archive(sphere_link(at,0,1),at) && !sphere_archive(sphere_link(at+1,0,0),at)
+        assert !sphere_archive(DomeCut{},at)
+    }
+    let nye=sphere_link(1798790391000,0,0)
+    assert sphere_archive(nye,1798790400000)
+    assert !sphere_archive(nye,1798790400000+dome_cut(1798790400000).span)
+    assert sphere_link(SPHERE_EPOCH,0,0)==DomeCut{}
+}
+
+test "A drawn letter uses the recorded glass, edge mask and reflected colour" {
+    let data=Vec.filled(BEPIS_HEAD+2*3778,32u8)
+    let paint=[102u8,54,51,99,48,48]
+    let first=BEPIS_HEAD
+    for i in 0u64..6 {
+        data[first+1+i]=paint[i]
+        data[8+94*6+i]=paint[i]
+    }
+    data[first]=65
+    data[first+3778]=65
+    let spot=first+8+30*65+32
+    data[spot]=126
+    data[spot+1]=126
+    let day=Vec.filled(1280*274,0x303030u32)
+    let center=172u64*1280+890
+    day[center+1]=0xffffff
+    let out=Vec.filled(day.len(),0u32)
+    // A foreground cell still gets the reflected glow, never the
+    // letter painted on the glass behind it.
+    let spill=out.clone()
+    sphere_reflection(mut spill,889,185,88,0xf63c00,170)
+    sphere_reflection(mut spill,886,201,53,0xf63c00,85)
+    bepis_draw(mut out,day,VegasTime{},data,0,256)
+    assert out[center]==twilight(day[center],0xf63c00,5)
+    assert out[center+1]==spill[center+1] && spill[center+1]!=0
+    assert out[211*1280+889]!=0 && out[246*1280+886]!=0
+    bepis_draw(mut out,day,VegasTime{},data,4000,256)
+    assert out[center]==twilight(day[center],0,5)
+}

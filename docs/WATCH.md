@@ -1,6 +1,6 @@
 # Watch Las Vegas move
 
-[Open the map](https://xberenguer.github.io/mini-world-blood/) · [118 timed replays](REPLAYS.md) · [City details](DETAILS.md) · [All stills](GALLERY.md) · [What’s next](IDEAS.md)
+[Open the map](https://xberenguer.github.io/mini-world-blood/) · [119 timed replays](REPLAYS.md) · [City details](DETAILS.md) · [All stills](GALLERY.md) · [What’s next](IDEAS.md)
 
 Choose a full view to enlarge it, or a close-up to open the animation. The full view and the close-up share a camera. **Play** opens the city at the start of the scene at normal speed. Times are local to Las Vegas. The speed shown below applies to the small preview only.
 
@@ -53,6 +53,14 @@ Look at the ground between the tree crowns. Lower sunlight carries their shadows
 | <a href="https://xberenguer.github.io/mini-world-blood/gallery/sun-grove-view.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sun-grove-view.webp?v=c892542" alt="Full view around Ethel Pearson Park" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/sun-grove.gif?v=c892542"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/sun-grove.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sun-grove.gif?v=c892542" alt="Look at the ground between the tree crowns. Lower sunlight carries their shadows farther across the park." width="100%"></picture></a> |
 
 ## Evening on the Strip
+
+### BEPIS on the Sphere
+
+[**The illustrated parody**](SPHERE.md#bepis) · Follow the letters as they freeze and watch the pull tab lift. [Play](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,0,0) · Dec 27, 2026 · 10:00:00 PM
+
+| Full view · upper right of the Strip | Close-up · real time |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/bepis-view.webp?v=2dfafb3"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bepis-view.webp?v=2dfafb3" alt="Full view of BEPIS on the Sphere" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/bepis.gif?v=2dfafb3"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/bepis.webp?v=2dfafb3"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bepis.gif?v=2dfafb3" alt="Follow the letters as they freeze and watch the pull tab lift." width="100%"></picture></a> |
 
 ### Bellagio fountains
 
@@ -153,6 +161,14 @@ Watch the last holiday lighting change among the paths. [Play](https://xberengue
 | <a href="https://xberenguer.github.io/mini-world-blood/gallery/garden-last-view.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/garden-last-view.webp?v=c892542" alt="Full view around Ethel M cactus garden" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/garden-last.gif?v=c892542"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/garden-last.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/garden-last.gif?v=c892542" alt="Watch the last holiday lighting change among the paths." width="100%"></picture></a> |
 
 ## Around Harry Reid
+
+### Runway identifiers
+
+[**The four thresholds**](AIRPORT.md#approach-lighting) · Two white lights flash together at each threshold. Start at the upper left, then look below. [Play](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,3000,1000) · Dec 27, 2026 · 10:00:00 PM
+
+| Full view · runways at night | Close-up · real time |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/identifiers-view.webp?v=2dfafb3"><img src="https://xberenguer.github.io/mini-world-blood/gallery/identifiers-view.webp?v=2dfafb3" alt="Full view of Runway identifiers" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/identifiers.gif?v=2dfafb3"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/identifiers.webp?v=2dfafb3"><img src="https://xberenguer.github.io/mini-world-blood/gallery/identifiers.gif?v=2dfafb3" alt="Two white lights flash together at each threshold. Start at the upper left, then look below." width="100%"></picture></a> |
 
 ### Final approach
 

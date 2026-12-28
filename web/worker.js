@@ -13,7 +13,12 @@ let artwork, artworkChanged = false, imageSource = 'survey';
 const maps = new Map(), events = [];
 const streamed = new Set();
 let transferring = 0, sliced = false, prepared = false;
+// An optional file for the North transaction, never a travel level.
+// The bridge probes part 12 only after accepting the solar file.
+const northCast = ['northcast', 360036, 12];
+let wantsCast = false;
 let nextDraw = Infinity, replay;
+let bepisFetch;
 
 // The worker invokes the suspended Blood loop synchronously. Keep only
 // this chunk until it has been copied. A missing chunk discards a short
@@ -77,10 +82,15 @@ function cancelWeather() {
   weatherDelivery = -2;
 }
 
-async function readLayer(index, signal, activity) {
-  const [name, size, part] = layers[index];
+async function readLayer(index, signal, activity, file = layers[index]) {
+  const [name, size, part] = file;
   const partial = streamed.has(part);
-  const response = await fetch('./' + name + '.bin.gz', { signal });
+  // Blood advertises part 11 only after accepting a matching v2 west.
+  // Never fetch a full Summerlin file for an older survey or viewer.
+  if (part === 11 && !partial) throw new Error('No matching western survey.');
+  const companion = part === 12;
+  const response = await fetch('./' + name + '.bin.gz', companion
+    ? { signal, mode: 'same-origin', redirect: 'error' } : { signal });
   if (!response.ok) throw new Error('Could not load ' + name + ' map.');
   // Some HTTP hosts decode gzip themselves. Use the decoded bytes in that case.
   let stream = response.body;
@@ -90,8 +100,8 @@ async function readLayer(index, signal, activity) {
   const reader = stream.getReader();
   // The sunlight file has a variable-length table of ground corrections.
   // Grow only as needed and enforce the Blood decoder's upper bound.
-  const variable = part === 4;
-  let bytes = partial ? null : new Uint8Array(variable ? 22 * 1024 * 1024 : size);
+  const variable = part === 4 || companion;
+  let bytes = partial ? null : new Uint8Array(companion ? 8192 : variable ? 22 * 1024 * 1024 : size);
   let used = 0, last = -1, ended = false, yieldAfter = 0;
   try {
     for (;;) {
@@ -133,6 +143,14 @@ async function readLayer(index, signal, activity) {
     if (!ended) reader.cancel().catch(() => {});
     reader.releaseLock();
   }
+  if (companion) {
+    // Blood checks the CRC, both surveys and every record. Never publish
+    // from an asynchronous callback that could outlive a failed North.
+    if (used < 76 || (used - 36) % 20) return;
+    const head = new DataView(bytes.buffer);
+    if (head.getUint32(0, true) !== 0x3153434e || head.getUint32(4, true) !== 1) return;
+    return bytes.subarray(0, used);
+  }
   if (variable ? used < 14008356 : used !== size) throw new Error('Incomplete map.');
   if (!partial) maps.set(part, bytes.subarray(0, used));
 }
@@ -146,9 +164,10 @@ async function prepareLayer() {
   for (let i = 0; i < 512 && !failed; i++) {
     if (!hidden && performance.now() >= Math.max(nextDraw, yieldAfter)) {
       await new Promise(resolve => setTimeout(resolve, 0));
+      if (failed) return;
       yieldAfter = performance.now() + 8;
     }
-    transfer(12, null);
+    transfer(13, null);
     if (prepared) return;
   }
   if (!failed) stop(new Error('Unable to finish map preparation.'));
@@ -178,18 +197,37 @@ async function extend() {
     clearTimeout(timeout);
     timeout = setTimeout(() => job.abort(), 90000);
   }
+  const optional = index === 2 && wantsCast ? new AbortController() : null;
+  let grace;
   try {
     activity();
+    // Start the companion first. Only commit the pair on this attempt,
+    // before announcing North. A timeout or failed fetch is ordinary North.
+    const proof = optional && readLayer(index, optional.signal, undefined, northCast).catch(() => {});
     await readLayer(index, job.signal, activity);
     clearTimeout(timeout);
+    if (proof && !failed) {
+      const bytes = await Promise.race([proof, new Promise(resolve => {
+        grace = setTimeout(resolve, 250);
+      })]);
+      if (bytes && !failed) maps.set(12, bytes);
+    }
+    // A preparation tick may need both North inputs. Never publish a partial sheet.
     if (sliced && !failed) await prepareLayer();
     if (!failed) incoming = index;
   } catch {
     job.abort();
     if (streamed.has(part) && !failed) transfer(part, null);
     if (failed) return;
-    unavailable(index);
+    unavailable(index, { oldWest: false });
   } finally {
+    // A failed preparation has no presentation to release unread input.
+    if (failed) {
+      maps.delete(part);
+      if (index === 2) maps.delete(12);
+    }
+    clearTimeout(grace);
+    optional?.abort();
     clearTimeout(timeout);
     loading = false;
   }
@@ -197,21 +235,29 @@ async function extend() {
 
 const env = {
   vegas_web_data(part, pointer, length) {
+    // Keep 13 separate from the North cast length probe on 12.
     // Modern Blood asks once at startup and acknowledges the final
     // step after decoding, validating and indexing an extension.
-    if (part === 12 && length === 0) {
-      if (transferring === 12) prepared = true;
+    if (part === 13 && length === 0) {
+      if (transferring === 13) prepared = true;
       else sliced = true;
       return 1;
     }
+    if (part === 12 && length === 0) {
+      wantsCast = true;
+      return maps.get(12)?.length ?? 0;
+    }
     const bytes = maps.get(part);
     if ((part === 9 || part === 11) && length === 0) {
-      streamed.add(part);
+      // An older bridge probed 11 for North lighting at startup and
+      // during North. Accept it only while committing West, before
+      // vegas_web_present changes the last published level from 3 to 4.
+      if (part === 9 || level === 3) streamed.add(part);
       return bytes?.length ?? (transferring === part ? -1 : 0);
     }
-    if ((part === 4 || part === 2) && length === 0) return bytes?.length ?? 0;
+    if ((part === 4 || part === 2 || part === 14) && length === 0) return bytes?.length ?? 0;
     // Only the two fixed-size raster decoders can request subspans.
-    const span = part === 2 || (part === 3 && transferring === 12);
+    const span = part === 2 || (part === 3 && transferring === 13);
     if (!bytes || length > bytes.length || (!span && length !== bytes.length)) return 0;
     new Uint8Array(wasm.memory.buffer, pointer, length).set(bytes.subarray(0, length));
     if (length === bytes.length) maps.delete(part);
@@ -230,7 +276,7 @@ const env = {
       return 0;
     }
     wasm.asyncify_stop_rewind();
-    if (transferring) return transferring === 12 ? 3 : 2;
+    if (transferring) return transferring === 13 ? 3 : 2;
     const words = new Int32Array(wasm.memory.buffer, pointer, length);
     const now = Date.now();
     words.fill(0);
@@ -292,6 +338,8 @@ function suspend() {
 
 function stop(error) {
   cancelWeather();
+  bepisFetch?.abort();
+  maps.delete(14);
   running = false;
   failed = true;
   clearTimeout(timer);
@@ -305,6 +353,8 @@ function draw() {
     const candidate = incoming;
     wasm.asyncify_start_rewind(stack);
     suspend();
+    // A rejected header, mismatched survey or v1 map may skip the read.
+    if (candidate === 2) maps.delete(12);
     // A valid transfer may still be from a different survey. If Blood
     // rejected it, keep drawing and wait for an explicit retry.
     if (candidate > level) {
@@ -319,7 +369,7 @@ function draw() {
   }
 }
 
-// Both optional files are same-origin, have fixed decoded sizes and match
+// Published files are same-origin, have fixed decoded sizes and match
 // the checked desktop release. Never use partial image pairs or expose a
 // chosen file to the network. A failed download leaves the survey usable.
 async function editionBytes(file, length, expected, signal) {
@@ -354,6 +404,27 @@ async function editionBytes(file, length, expected, signal) {
   return bytes;
 }
 
+// Public ASCII show only. Blood probes file 14 on startup and on regular
+// frames. A late delivery must never restart a link or replace local LEDs.
+async function loadBepis() {
+  const job = bepisFetch = new AbortController();
+  const timeout = setTimeout(() => job.abort(), 60000);
+  try {
+    const bytes = await editionBytes('bepis.txt.gz', 10205966,
+      '28447f056dbf923b2c143edb517fa49c70374a7c50db36a17fe45a1319ec6587', job.signal);
+    if (!failed && !job.signal.aborted && bepisFetch === job) {
+      maps.set(14, bytes);
+      postMessage({ type: 'bepis' });
+    }
+  } catch {
+    // Absent, interrupted or unverified shows leave the usual program intact.
+    job.abort();
+  } finally {
+    clearTimeout(timeout);
+    if (bepisFetch === job) bepisFetch = undefined;
+  }
+}
+
 async function loadEdition(illustrated, signal) {
   const bus = editionBytes('deuce.json', 60097,
     '27a9dff9511b168e3b19b031b7e1e7ff27112c11e3e7cb48b1ebc0e3d891e40a', signal)
@@ -376,17 +447,23 @@ async function start(canvas, edition, illustrated) {
     if (!response.ok) throw new Error('Unable to load Blood.');
     return WebAssembly.instantiate(await response.arrayBuffer(), { env });
   });
-  // Give the smaller companion the whole map download plus a short grace
-  // period. An unresponsive server must never block the first frame.
+  // Give published options the South download plus a single startup grace.
+  // A linked view can use a verified show immediately on the first frame.
   const optional = new AbortController();
   const sunlight = readLayer(0, optional.signal).catch(() => {});
   const plates = edition === 'city1' ? loadEdition(illustrated, optional.signal) : null;
-  const [{ instance }] = await Promise.all([loadCode, readLayer(1)]).catch(error => {
+  const required = Promise.all([loadCode, readLayer(1)]);
+  const show = edition === 'city1' || edition === 'bepis' ? loadBepis() : null;
+  const [{ instance }] = await required.catch(error => {
     optional.abort();
     throw error;
   });
-  const grace = setTimeout(() => optional.abort(), 2500);
-  await Promise.all([sunlight, plates]);
+  // Only the show can continue beyond this deadline, on its own signal.
+  let grace;
+  const deadline = new Promise(resolve => {
+    grace = setTimeout(() => { optional.abort(); resolve(); }, 2500);
+  });
+  await Promise.all([sunlight, plates, Promise.race([show, deadline])]);
   clearTimeout(grace);
   wasm = instance.exports;
   wasm.__wasm_call_ctors?.();

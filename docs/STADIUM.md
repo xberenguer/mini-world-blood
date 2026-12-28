@@ -17,6 +17,12 @@ With local coordinates `u` across and `v` along the field, the central surface f
 
 The [stadium authority](https://www.lvstadiumauthority.com/docs/2020/09/17/6d-Allegiant%20Stadium%20by%20the%20Numbers.pdf#page=1) lists 107 ETFE panels averaging 15 ft wide and 9.5 acres of membrane. The exposed ellipse covers about 7.1 acres, consistent with the [builder’s seven-acre opening](https://www.mccarthy.com/projects/allegiant-stadium). The [architect](https://www.hntb.com/designer/welcome-home/) describes inflated, three-layer cushions over the [supporting cable net](https://www.freyssinet.com/case-study/vegas-allegiant-cable-roof-stadium/). The render follows visible seams. The pitch and ellipse determine the cropped end strips, so individual seams near the rim are approximate.
 
+## Sun and pavement
+
+The [ground shadow](../src/stadiumcast.blood) on the registered district map uses the same local axes as the visible roof. The source footprint carries a single 69 m height. At load time, the renderer checks both the survey and the complete height and receiver window. It replaces that uniform height only inside the stadium footprint. The central membrane follows the fitted curvature above. The rim varies from 46.6 to 53.6 m. The band between them uses linear interpolation along each radius. This band is an estimate.
+
+Each horizon cell spans two map samples per axis. Heights round to the nearest 1/0.55 m. Mixed edge cells keep the footprint from the map. A roof change, different source survey or changed receiver mask retains the original heights. The display reads the prepared values with the regular city solar sweep. No change is made to the files on disk or the night lighting.
+
 ## Visible surfaces and light
 
 The camera sees the southwest side. [Enclos](https://enclos.com/news/las-vegas-nfl-stadium-from-the-ground-up/) describes a 12° outward cant, louvers and metal ribbons. The base is inset by about 11 m. The bright bands approach each other on the west side. At the south end a dark recess spans about 73 m, based on the [reported field tray opening](https://www.reviewjournal.com/business/stadium/challenge-for-las-vegas-raiders-stadium-is-moving-grass-field-inside-1568670/). Its lip stays inside the footprint. The field tray and exterior shadows on the surrounding pavement retain the terrain bake.

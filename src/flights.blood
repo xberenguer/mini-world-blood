@@ -14,10 +14,10 @@ const AIR_CHECK_END:i64=AIR_CHECK_MS+1600
 @derive(Copy)
 struct Plane {
     lat:f64=0.0,lon:f64=0.0,feet:f64=0.0,track:f64=0.0,speed:f64=0.0,opacity:i32=0
-    ground:bool=false,surface_pair:bool=false,paint:u8=0,scheduled_paint:u8=0,lamp_offset:u16=0,model:Airframe=Airframe{}
+    ground:bool=false,surface_pair:bool=false,roll_in:bool=false,paint:u8=0,scheduled_paint:u8=0,lamp_offset:u16=0,model:Airframe=Airframe{}
 }
 @derive(Copy)
-struct AirFix { at:i64=0, point:Plane=Plane{}, segment:i64=0, hold:i64=0 }
+struct AirFix { at:i64=0, point:Plane=Plane{}, segment:i64=0, hold:i64=0, roll_source:bool=false }
 @derive(Copy)
 struct AirLine {
     key:i32=0, opening_allowed:u32=0, opening_saved:bool=false, vgt_match:bool=false, opening_other:f64= -1.0
@@ -68,9 +68,9 @@ priv fn air_opening_model(first:Airframe,saved_first:bool,next:Airframe,saved_ne
     if next.quality>first.quality {next} else {first}
 }
 
-// Only used at receipt for a long pair. Test both positions on one surveyed
+// Only used at receipt. Test both positions on one surveyed
 // pavement or its straight extension. Measure progress in travel direction.
-priv fn air_runway_corridor(p:Plane,q:Plane)->bool {
+priv fn air_runway_corridor(p:Plane,q:Plane,roll:bool)->bool {
     let start=field_pin(strip_xy(p.lat,p.lon))
     let stop=field_pin(strip_xy(q.lat,q.lon))
     for i in 0i32..4 {
@@ -86,6 +86,7 @@ priv fn air_runway_corridor(p:Plane,q:Plane)->bool {
         let end=r.feet*0.3048
         // Ground fixes have to be on pavement. A landing must reach the
         // displaced threshold. A departure can start before that threshold.
+        if roll && x<threshold {continue}
         if x<threshold-1500.0 || y>end+1500.0 {continue}
         if p.ground && (x<0.0 || x>end) {continue}
         if q.ground && (y<0.0 || y>end) {continue}
@@ -108,6 +109,10 @@ priv fn air_runway_span(p:Plane,q:Plane,dt:i64,review:AirReview)->bool {
     if review.restricted || review.unresolved || p.model.quality==0 ||
         p.model.rotor || q.model.rotor || (q.model.quality==2 && p.model!=q.model) {return false}
     if !air_runway_fix(p) || !air_runway_fix(q) {return false}
+    air_runway_motion(p,q,dt,review,false)
+}
+
+priv fn air_runway_motion(p:Plane,q:Plane,dt:i64,review:AirReview,roll:bool)->bool {
     let seconds=dt.to_f64()/1000.0
     let change=q.speed-p.speed
     if std.f64.abs(change)>5.0+4.0*seconds {return false}
@@ -121,7 +126,8 @@ priv fn air_runway_span(p:Plane,q:Plane,dt:i64,review:AirReview)->bool {
     let dy=(q.lat-p.lat)*111000.0
     let distance=std.f64.sqrt(dx*dx+dy*dy)
     let expected=(p.speed+q.speed)*0.5*0.514444*seconds
-    if std.f64.abs(distance-expected)>20.0+0.15*expected {return false}
+    // The 20 m allowance alone could admit a stationary slow fix.
+    if std.f64.abs(distance-expected)>(if roll {0.0f64} else {20.0})+0.15*expected {return false}
     // The earlier fix already carries the chosen display angle. A heading
     // alone can identify a surface direction, never a fixed-wing course.
     let heading=if q.ground {review.heading} else {-1.0}
@@ -133,7 +139,29 @@ priv fn air_runway_span(p:Plane,q:Plane,dt:i64,review:AirReview)->bool {
         let turn=std.f64.abs(angle-p.track)
         if turn>12.0 && turn<348.0 {return false}
     }
-    air_runway_corridor(p,q)
+    air_runway_corridor(p,q,roll)
+}
+
+// The next explicit KLAS ground fix must already exist before playback
+// enters the numeric pair. Never infer ground or change reported heights.
+priv fn air_low_roll(a:AirFix,b:AirFix,c:AirFix,raw:Plane,now:i64,review:AirReview)->bool {
+    if !a.roll_source || !b.roll_source || !c.roll_source || a.segment!=b.segment ||
+        b.segment!=c.segment || now>a.at+AIR_OBSERVATION_MS ||
+        b.at-a.at>11000 || c.at-b.at>11000 {return false}
+    let p=a.point
+    let q=b.point
+    let r=c.point
+    if p.ground || q.ground || !r.ground || p.model!=q.model || q.model!=r.model ||
+        p.speed<15.0 || q.speed>=15.0 || r.speed<=0.0 || r.speed>q.speed ||
+        p.feet!=q.feet {return false}
+    for v in [p,q] {
+        let below=airport_level(v.lon)-v.feet
+        if below<0.0 || below>100.0 {return false}
+    }
+    let axis=light_runway(p,true)
+    axis>=0 && light_runway(q,true)==axis && light_runway(r,true)==axis &&
+        air_runway_motion(p,q,b.at-a.at,AirReview{},true) &&
+        air_runway_motion(q,raw,c.at-b.at,review,true)
 }
 
 priv fn air_receive_checked(mut flights:FlightPool,key:i32,fix:AirFix,now:i64,review:AirReview)->bool {
@@ -236,7 +264,14 @@ priv fn air_receive_checked(mut flights:FlightPool,key:i32,fix:AirFix,now:i64,re
     // that airframe came from an earlier airborne pair.
     line.vgt_match=review.vgt_match && point.model==fix.point.model
     line.fixes[0]=AirFix{at:fix.at,point:point,segment:if split {fix.at} else {last.segment},
-        hold:if split {0i64} else {lag}}
+        hold:if split {0i64} else {lag},
+        roll_source:!review.saved && !review.restricted && !review.unresolved &&
+            !point.model.rotor && point.model.quality==2 && point.model==fix.point.model &&
+            on_airfield(point.lat,point.lon)}
+    if !split && point.ground && !last.point.ground && line.fixes[0].roll_source {
+        // Also check any raw ground course against the selected heading.
+        line.fixes[1].point.roll_in=air_low_roll(line.fixes[2],last,line.fixes[0],fix.point,now,review)
+    }
     flights.lines[slot]=line
     true
 }
@@ -380,7 +415,7 @@ fn flight_points(mut out:[Plane],flights:FlightPool,now:i64)->i32 {
                 // Stagger pulses by temporary pool slot. Dropping an
                 // earlier track cannot reset this aircraft's clock.
                 lamp_offset:((317*i)%1200).to_u16(),model:p.model,paint:p.paint,surface_pair:p.ground || q.ground,
-                ground:ground}
+                roll_in:q.roll_in && t<b.at,ground:ground}
             count=count+1
             break
         }

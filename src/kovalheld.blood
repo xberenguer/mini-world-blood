@@ -1,0 +1,55 @@
+namespace projector
+
+// The soft minimum in follow_gap can put a stopped centre up to
+// 280/4 = 70 ms behind min(raw,limit). It otherwise creeps forward
+// under full brake when the leader leaves. Restore only that cushion,
+// preserving the predecessor's hard limit and the original pedal.
+@inline
+fn koval_seat(mut free:StreetFree,m:QueueMark,age:i32,loss:i32,coast:i32) {
+    let t=age-m.reach
+    if t<=0 || t>=m.cost+600 {return}
+    let paid=loss-9*coast
+    // Reduce slack only on a tick spent slowing, and rebuild only
+    // on a tick of forward travel. Neither can reverse the centre.
+    free.slack=std.num.max(0,1720-paid)/16+std.num.max(0,t-paid)/4
+}
+
+@inline
+fn koval_position(held:i32,raw:i32,limit:i32,slack:i32)->i32 {
+    std.num.max(held,std.num.min(limit,raw-slack))
+}
+
+test "Koval tight follower stays seated through leader launch then crosses on its ticket" {
+    for v in [4960i32,4640] {
+        let b=street_block(if v==4960 {53489i32} else {31208},v,9,16)
+        let q=StreetLine{last:0,rank:0,half:2460,launch:600}
+        let d=StreetDriver{half:2460,room:720,line:50,reaction:200}
+        let s=SignalStop{rank:1,crossing:2180,hold:12000}
+        let m=street_mark(mut q,b,d,-9820,s,false)
+        let seat=q.back
+        let start=m.reach+m.cost-m.launch
+        assert seat==b.gap+25000/v && start>=125-600
+        assert seat*v>=6100000 && seat*v-4920000>=1180000
+        let last= -20000i32
+        let cushion=false
+        for t in (m.reach-1720)..=2181 {
+            let free=StreetFree{}
+            let motion=approach_motion(mut free,m,t,0)
+            koval_seat(mut free,m,t,motion.0,0)
+            let raw=t+9820-motion.0
+            let leader=auto_ramp(t,600)
+            let limit=leader-6100000/v
+            let prior=follow_gap(raw,motion.1,limit,0)
+            let pos=koval_position(prior.0,raw,limit,free.slack)
+            if t>m.reach-1720 {assert pos>=last && pos<=last+1}
+            assert pos<=limit && pos<=raw
+            if t>=m.reach+1720 && t<=start {
+                assert pos== -seat && prior.1==256
+                if prior.0<pos {cushion=true}
+            }
+            if t>=2179 {assert pos==t-2180}
+            last=pos
+        }
+        assert cushion
+    }
+}

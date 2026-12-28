@@ -209,7 +209,7 @@ test "Gallery keeps the skyline and roof masks when recorded motion is present" 
     let center=172u64*1280+890
     day[center+1]=0xffffff
     let t=VegasTime{daylight:256}
-    led_screen(mut buf,day,5000,t,.Some(data))
+    led_screen(mut buf,day,5000,t,.Some(LedPack{data:data}))
     assert buf[center]!=0 && buf[center+1]==0 && buf[0]==0
 }
 
@@ -226,4 +226,87 @@ test "Sphere falls back to the original simulated show on both sides of midnight
         assert drawn[center]!=day[center]
         for i in 0u64..day.len() {assert drawn[i]==expected[i]}
     }
+}
+
+test "LED4 cut review matches the verified pack and every physical seam or is ignored" {
+    let data=led_playlist_fixture()
+    let cuts=[76u8,67,84,49,100,210,51,68,1,2,0,66,193,178,153]
+    assert led_review(data,cuts)
+    assert !led_review(data,cuts[..14])
+    let legacy=led_fixture(false)
+    assert !led_review(legacy,cuts)
+    cuts[10]=3
+    assert !led_review(data,cuts)
+    cuts[10]=4
+    led_seal(mut cuts)
+    assert !led_review(data,cuts)
+    cuts[10]=0
+    cuts[4]=0
+    led_seal(mut cuts)
+    assert !led_review(data,cuts)
+}
+
+test "A reviewed side never covers its native neighbor or an unmarked wrap" {
+    let data=led_playlist_fixture()
+    let cuts=[76u8,67,84,49,100,210,51,68,1,2,0,66,193,178,153]
+    // First seam at 125125 ticks, second at 245125. Row two
+    // represents a recording with both fades marked native.
+    assert led_exposure(data,942,cuts).1==129
+    assert led_exposure(data,1042,cuts).1==0
+    assert led_exposure(data,1043,cuts).1==256
+    assert led_exposure(data,2042,cuts).1==256
+    assert led_exposure(data,2043,cuts).1==0
+    assert led_exposure(data,2142,cuts).1==127
+    assert led_exposure(data,-1,cuts).1==256
+    assert led_exposure(data,0,cuts).1==256
+    for ms in [0i64,-1,942,1042,1043,2042,2043,2142,3043,-1798423245000] {
+        let sample=led_exposure(data,ms,cuts)
+        assert sample.0==led_sample(data,ms)
+        assert led_exposure(data,ms-73025,cuts).1==sample.1
+        assert led_exposure(data,ms+73025,cuts).1==sample.1
+    }
+    cuts[10]=3
+    led_seal(mut cuts)
+    assert led_review(data,cuts)
+    assert led_exposure(data,-200,cuts).1==128
+    assert led_exposure(data,0,cuts).1==0
+    assert led_exposure(data,200,cuts).1==128
+    assert led_exposure(data,1043,cuts).1==256
+}
+
+test "One reviewed loop keeps repeated exposures, rewind, the glass and both pools" {
+    let data=Vec.filled(20+8*LED_STRIDE+4,255u8)
+    let words=[LED4_MAGIC,1,7,8,15000]
+    for i in 0u64..words.len() {std.bytes.store_u32_le_slice(mut data,i*4,words[i])}
+    for i in 2u64..8 {data[20+LED_STRIDE*i+3+3*(64*30+32)]=i.to_u8()}
+    led_seal(mut data)
+    assert led_valid(data)
+    let cuts=Vec.filled(13,0u8)
+    std.bytes.store_u32_le_slice(mut cuts,0,0x3154434c)
+    std.bytes.store_u32_le_slice(mut cuts,4,std.bytes.load_u32_le(data,data.len()-4))
+    cuts[8]=3
+    led_seal(mut cuts)
+    assert led_review(data,cuts)
+    assert led_exposure(data,-1,cuts).0==20+7*LED_STRIDE
+    assert led_exposure(data,124,cuts).0==20
+    assert led_exposure(data,125,cuts).0==20+LED_STRIDE
+    assert led_exposure(data,125,cuts).1<led_exposure(data,200,cuts).1
+    for ms in 0i64..=500 {
+        let g=led_exposure(data,ms,cuts).1
+        assert led_exposure(data,-ms,cuts).1==g
+        if ms<=100 {assert g==0}
+        if ms==200 {assert g==128}
+        if ms>=300 {assert g==256}
+    }
+    let map=no_extension()
+    map.leds=.Some(LedPack{data:data,cuts:cuts})
+    let day=Vec.filled(1280*274,0x303030u32)
+    let center=172u64*1280+890
+    day[center+1]=0xffffff
+    let out=Vec.filled(day.len(),0u32)
+    led_screen(mut out,day,0,VegasTime{},map.leds)
+    assert out[center]==twilight(day[center],0,5) && out[center+1]==0
+    assert out[211*1280+889]==0 && out[246*1280+886]==0
+    led_screen(mut out,day,400,VegasTime{},map.leds)
+    assert out[211*1280+889]!=0 && out[246*1280+886]!=0
 }

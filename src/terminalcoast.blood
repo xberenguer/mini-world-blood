@@ -1,0 +1,116 @@
+namespace projector
+
+// University Center departure only. The final stop is at 3713 - 3 m.
+// Start at the 3816 m knot, ten seconds beyond that reservation. There
+// is no following control, receiver, split or deck on this route tail.
+fn terminal_start(r:SouthRoad,lane:i32)->i32 {
+    if r.id!=SOUTH_KLAS_OUT || lane!=0 || r.lanes!=1 || r.speed!=10600 ||
+            r.slot!=6600 || r.length!=4543 || r.stops!=4 || r.gates[3].metre!=3713 ||
+            r.covers!=1 || r.decks[0].last!=696 || SOUTH_HEADWAY!=2150 {return 0}
+    south_duration(3816,r.speed)
+}
+
+// Four seconds of gentle lift, eight at 94..99.33%, four to settle
+// at lane speed. Keep the lost time to the exit. Never accelerate
+// above nominal to meet an artificial deadline. Both ramp slopes
+// stay in [0,1] and never overlap. Even a full 720 ms loss leaves
+// 2150 - 720 > 1009 + 280 ms between consecutive free centres.
+@inline
+fn terminal_lag(t:i32,preference:i32)->i32 {
+    if t<=0 {return 0}
+    if t>=16000 {return 80*preference}
+    (auto_ramp(t-2000,2000)-auto_ramp(t-14000,2000))*preference/150
+}
+
+test "Terminal coast has no faster tick or end snap" {
+    for id in 0i32..SOUTH_ROUTES {
+        let road=south_route(id)
+        assert terminal_start(road,0)==(if id==SOUTH_KLAS_OUT {360000i32} else {0})
+    }
+    for p in 1i32..=9 {
+        let prev= -1i32
+        for t in 0i32..=16001 {
+            let step=t-terminal_lag(t,p)
+            assert step>=prev && step<=prev+1
+            prev=step
+        }
+        assert terminal_lag(8000,p)==40*p && terminal_lag(100000,p)==80*p
+    }
+    assert SOUTH_HEADWAY-terminal_lag(16000,9)>10700000/10600+280
+}
+
+// Synthetic full demand. A different ticket can occupy the same slot
+// at ordinary demand. Compare the entire booked lane with a fresh solve.
+test "Terminal coast leaves the final green intact on replay and seek" {
+    let r=south_route(SOUTH_KLAS_OUT)
+    let slot=1798477273957i64
+    let key=272509579i64
+    assert south_phase(slot,r.gates[3])==51957
+    assert road_preference(key,south_queue(r,0).stream)==9
+    let book=SouthBook{}
+    let live=[SouthCar{};256]
+    let cold=[SouthCar{};256]
+    let steps=[0i32,10000,18000,18017,26000,78583,78584,79303,79304,18000]
+    for t in steps {
+        let now=slot+t.to_i64()
+        let d=SouthDemand{before:10000,current:10000,after:10000,elapsed:1600000+t}
+        let n=booked_south(mut live,r,0,now,d,mut book)
+        assert n==south_lane(mut cold,r,0,now,d)
+        // A jump over a ticket interval deliberately bypasses the cache.
+        // Repeat the same position once to populate it after the seek.
+        if t==18000 {
+            assert book.at==now && book.until==now
+            assert booked_south(mut live,r,0,now,d,mut book)==n
+            assert book.at==now && book.until>now+17
+        }
+        if t==18017 {assert book.at==slot+18000}
+        let found=false
+        for j in 0u64..n {
+            let a=live[j]
+            let b=cold[j]
+            assert a.ticket==b.ticket && a.metres==b.metres && a.brake==b.brake
+            if j>0 {assert live[j-1].metres-a.metres>10.68}
+            if a.ticket!=key {continue}
+            found=true
+            let lag=terminal_lag(t-10000,9)
+            assert a.metres==(350000+t-lag).to_f64()*10600.0/1000000.0
+            assert a.brake==0
+        }
+        assert found==(t<79304)
+    }
+}
+
+// Ordinary Monday profile. The queue head has a 78142 ms hold at the
+// final red. Keep its pedal through green, then follow the existing roll.
+test "University Center coast preserves a blocked lead through release and rewind" {
+    let r=south_route(SOUTH_KLAS_OUT)
+    let green=1798477222000i64
+    let ticket=272509558i64
+    let book=SouthBook{}
+    let live=[SouthCar{};256]
+    let cold=[SouthCar{};256]
+    assert south_phase(green-1,r.gates[3])==143999 && south_phase(green,r.gates[3])==0
+    assert road_preference(ticket,south_queue(r,0).stream)==7
+    for dt in [-57350i32,-1,0,120,1000,12650,28650,-1,0] {
+        let now=green+dt.to_i64()
+        let demand=south_demand(r,south_clock(now,(0,0)))
+        let n=booked_south(mut live,r,0,now,demand,mut book)
+        assert n==south_lane(mut cold,r,0,now,demand)
+        let found=false
+        for j in 0u64..n {
+            let a=live[j]
+            assert a.ticket==cold[j].ticket && a.paint==cold[j].paint
+            assert a.metres==cold[j].metres && a.brake==cold[j].brake
+            if j>0 {assert live[j-1].metres-a.metres>10.68}
+            if a.ticket!=ticket {continue}
+            assert !found
+            found=true
+            let travel=if dt<=0 {350000i32} else if dt==120 {350001}
+                else if dt==1000 {350094} else if dt==12650 {360000}
+                else {375440}
+            assert a.metres==travel.to_f64()*10600.0/1000000.0
+            assert a.brake==(if dt<=0 {256i32} else {0})
+        }
+        assert found
+    }
+}

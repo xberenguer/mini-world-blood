@@ -6,7 +6,9 @@ const SOUTH_SIZE:u64=3456*1536
 const SOUTH_FILE:u64=32+8*SOUTH_SIZE
 
 struct South {
-    leds:Option<Vec<u8>> = .None
+    leds:Option<LedPack> = .None
+    bepis:Option<Vec<u8>> = .None
+    sphere_visit:DomeCut=DomeCut{}
     rw_west:Option<Vec<u8>> = .None
     rw_east:Option<Vec<u8>> = .None
     solar:SolarGrid=SolarGrid{}
@@ -35,13 +37,18 @@ fn south_valid(bytes:[u8])->bool {
         std.bytes.load_u32_le(bytes,4)==1 && std.bytes.load_u32_le(bytes,8)==MAP_W.to_u32() &&
         std.bytes.load_u32_le(bytes,12)==MAP_H.to_u32() && std.bytes.load_u32_le(bytes,24)==std.hash.crc32c(bytes[32..])
 }
+
 fn south_load()->South needs {std.sys.Fs,std.sys.Stdio} {
     // Finish decoding and release the v1 input before reading any add-on.
-    let map=load_strip()
+    let south_crc=0u32
+    let map=load_strip(mut south_crc)
     map.leds=local_led()
+    map.bepis=local_bepis()
     if map.current.len()!=CROP_SIZE {return map}
     let data=load_solar()
-    map.north=north_load(data)
+    let eligible=solar_grid_matches(data,map.survey_time)
+    let loaded=nc_north_load(data,mut map.solar,eligible)
+    map.north=move loaded
     if north_ready(map) {
         map.rw_west=wall_load("rwwest.bin",1)
         map.rw_east=wall_load("rweast.bin",2)
@@ -51,6 +58,10 @@ fn south_load()->South needs {std.sys.Fs,std.sys.Stdio} {
         let spare=[0u8]
         solar_clear(data,0,mut map.light,mut spare[..0])
         data.truncate(SOLAR_BASE)
+        if map.solar.landmarks.strat && map.north is .Some(n) && n.cover is .Some(cover) {
+            nc_protect(mut data,cover)
+        }
+        stadium_crown(mut data[..],map.survey_time,south_crc)
         map.solar.data=.Some(data)
     }
     west_load(mut map)
@@ -60,7 +71,7 @@ fn south_load()->South needs {std.sys.Fs,std.sys.Stdio} {
     map
 }
 
-fn load_strip()->South needs {std.sys.Fs,std.sys.Stdio} {
+fn load_strip(mut south_crc:u32)->South needs {std.sys.Fs,std.sys.Stdio} {
     let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("south.bin",SOUTH_FILE)?}
         catch {std.sys.IoError {..}=>return no_extension()}
     let raw=bytes.view_of()
@@ -69,6 +80,7 @@ fn load_strip()->South needs {std.sys.Fs,std.sys.Stdio} {
         return no_extension()
     }
     std.sys.Stdio.eprintln("South Strip · © OpenStreetMap contributors · https://www.openstreetmap.org/copyright")
+    south_crc=std.bytes.load_u32_le(raw,24)
     south_from_cache(raw)
 }
 

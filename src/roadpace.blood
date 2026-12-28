@@ -1,0 +1,59 @@
+namespace projector
+
+// Serial numbers repeat across lanes. Pair the recurring surface body
+// with its original positive dispatch stream (400..646), never a cache
+// slot or the signed split/replay key. Only the preference uses this mix.
+@inline
+fn road_preference(ticket:i64,stream:i32)->i32 {
+    let id=200000+auto_seed(ticket,431)%90000
+    1+auto_seed(8843,id*1024+stream)%9
+}
+
+// Blend two translations of the existing braking curve. Begin by
+// coasting, then cruise at (100-pct)% until the main brake application.
+// Their weighted centre is exactly the old stopping bay. The second
+// curve settles before launch, so the release ramp stays untouched.
+@inline
+fn road_curve(reach:i32,hold:i32,extra:i32,speed:i32,units:i32,pct:i32)->(i32,i32) {
+    let ramp=std.num.min(speed/5,hold/2)
+    let roll=std.num.min(speed/4,hold/2)
+    let late=units*pct
+    let main=auto_ramp(-reach-late,ramp)
+    let lost=main
+    if units>0 {
+        let coast=auto_ramp(-reach-late+100*units,ramp)
+        lost+=(coast-main)*pct/100
+    }
+    lost-=auto_ramp(-reach-hold-extra,roll)
+    (lost,pedal_light(reach+late,hold-late,extra,ramp,roll))
+}
+
+// Only spend existing stationary time. Run is the free block duration
+// after the upstream clearance margin. Remove the whole queued tail
+// and reserve the first brake half-width. All distances stay in ms of
+// lane cruise. Do not alter the reserved rank, crossing or storage.
+@inline
+fn road_approach(mut ride:SouthRide,mut life:i32,record:bool,arrival:i32,launch:i32,
+        stop:SignalStop,gap:i32,speed:i32,run:i32,stream:i32)->SignalStop {
+    let reach=arrival-stop.rank*gap
+    let hold=launch-arrival
+    let units=0i32
+    let pct=0i32
+    let out=stop
+    // At 20 m/s the latest possible settle is 4000+2160 ms.
+    // Earliest influence is less than 4000+24000 ms before reach.
+    // Include the entire possible booking interval on the record pass.
+    if run>0 && speed>=9800 && speed<=20000 && hold>=12000 &&
+            reach> -6200 && reach<28000+life {
+        let width=std.num.min(240,(run-stop.rank*gap-speed/5)/100)
+        if width*100>=2*(speed/5)+2000 {
+            units=width
+            pct=road_preference(ride.ticket,stream)
+            let value=road_curve(reach,hold,stop.crossing-launch,speed,units,pct)
+            out.lost=value.0
+            out.brake=value.1
+        }
+    }
+    if record && life>0 {book_pace(mut ride,mut life,arrival,launch,stop,gap,speed,units,pct)}
+    out
+}

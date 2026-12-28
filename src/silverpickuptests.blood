@@ -1,0 +1,116 @@
+namespace projector
+
+test "Silverton kitchen gets a single existing walker circuit on eligible dates" {
+    let open=1783188000000i64
+    let start=1783188014968i64
+    for now in [open,open+14968,open+59000,open+63000] {
+        let t=vegas_date(now)
+        let pool=silver_pool(t,Conditions{})
+        assert t.hour==11 && pool.kitchen && pool.crowd==205
+        pool.pickup=silver_pickup_start(pool,t,now)
+        assert pool.pickup==start
+        assert silver_pickup_age(pool,start-1)== -1
+        assert silver_pickup_age(pool,start)==0
+        assert silver_pickup_age(pool,start+38599)==38599
+        assert silver_pickup_age(pool,start+38600)== -1
+        assert silver_pickup_age(pool,start+32000)==32000
+    }
+    for now in [open-1,open+120000,open+28800000,open+31536000000,
+            1777658400000i64-86400000,1788804000000i64+86400000] {
+        let t=vegas_date(now)
+        assert silver_pickup_start(silver_pool(t,Conditions{}),t,now)==0
+    }
+    for now in [1777658400000i64,1788804000000] {
+        let t=vegas_date(now)
+        let start_day=silver_pickup_start(silver_pool(t,Conditions{}),t,now)
+        assert start_day>=now && start_day<now+38600
+        assert (start_day+4*17383)%38600==19300
+    }
+    assert silver_pool(vegas_date(start),settled(Conditions{storm:true})).crowd==0
+}
+
+test "Silverton pickup waits at the shaded corner and returns on the deck at rest" {
+    let start=silver_pickup_path(0)
+    let last=silver_pickup_path(38600)
+    assert start.x==55.0 && start.y==25.4 && last.x==start.x && last.y==start.y
+    let first=silver_pickup_path(17000)
+    assert first.x>75.0 && first.y<24.0
+    let prev=start
+    for j in 0i32..=1930 {
+        let age=j*20
+        let q=silver_pickup_path(age)
+        let rev=silver_pickup_path(38600-age)
+        assert q.x==rev.x && q.y==rev.y
+        assert silver_surface(q.x,q.y,0).kind==.Deck
+        if age>=17000 && age<=21600 {assert q.x==first.x && q.y==first.y}
+        let dx=q.x-prev.x
+        let dy=q.y-prev.y
+        assert dx*dx+dy*dy<0.001024
+        prev=q
+    }
+}
+
+test "Silverton carried tray marks visible deck cells only and passes the ASCII fit" {
+    let .Some(site)=silverton_model(0x439151e1b204b758u64) else {assert false;return}
+    let p=valley_pan(4195,3805)
+    let bg=0xdab591u32
+    let pix=Vec.filled(2560*1664,bg)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let bits=0u64
+    clear_damage(mut keys)
+    for age in [6600i32,19300,38000,32000] {
+        let q=silver_pickup_path(age)
+        let at=silver_point(q.x,q.y,1.65)
+        silver_tray(mut pix,mut keys,mut bits,site,p,at,age,256)
+        if age!=32000 {assert bits==0}
+    }
+    assert bits!=0
+    let hits=0i32
+    for y in 690u64..715 {
+        for x in 1260u64..1300 {
+            if pix[2560*y+x]==bg {continue}
+            hits+=1
+            assert silver_mask(site,x.to_i32()+p.x,y.to_i32()+p.y)==.Deck
+            assert keys[512*((y+1)/7)+x/5]==0
+        }
+    }
+    assert hits>1
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+    let changed=false
+    for y in 690u64..715 {
+        for x in 1260u64..1300 {if pix[2560*y+x]!=bg {changed=true}}
+    }
+    assert changed
+}
+
+test "Silverton detour changes the fitted pool scene only on the selected circuit" {
+    let .Some(site)=silverton_model(0x439151e1b204b758u64) else {assert false;return}
+    let p=valley_pan(4195,3805)
+    let bg=0xdab591u32
+    let pix=Vec.filled(2560*1664,bg)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let bits=0u64
+    let ref=[0u32;700]
+    for age in [32000i64,38600, -1000,32000] {
+        let now=1783188014968i64+age
+        let t=vegas_date(now)
+        let pool=silver_pool(t,Conditions{})
+        let different=false
+        for enabled in [false,true] {
+            for key in mut keys {key=1}
+            clear_damage(mut keys)
+            bits=0
+            if enabled {pool.pickup=silver_pickup_start(pool,t,now)}
+            silver_activity(mut pix,mut keys,mut bits,site,p,pool,now,Conditions{},256)
+            ascii_finish(mut pix,keys)
+            for i in 0u64..700 {
+                // Five by four whole glyphs around the south deck.
+                let k=2560*(692+i/25)+1270+i%25
+                if !enabled {ref[i]=pix[k]} else if ref[i]!=pix[k] {different=true}
+                pix[k]=bg
+            }
+        }
+        assert different==(age==32000)
+    }
+}

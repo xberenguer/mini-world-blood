@@ -217,7 +217,20 @@ These figures show a relative change across reporting carriers. They cannot tell
 
 ## Approach lighting
 
-The [FAA approach system description](https://www.faa.gov/documentLibrary/media/Order/FAA_Order_6850.2C.pdf#page=16) distinguishes steady 26R from the two sequenced installations. The three outer stations on 01L and 26L sweep inward twice per second. Edge lamps stay steady. Dusk activation, phase and pulse shaping are illustrative. [Actual use](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap3_section_4.html) depends on weather and operational decisions.
+[Replay Harry Reid at 22:00 PST on December 27, 2026](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,3000,1000) with camera `3000 1000`. Let the clock run. The replay opens between flashes. Look for **two white lights blinking together across a runway threshold**. These runway end identifier lights (REIL) stay in place. The four pairs take turns in the model, repeating every half second.
+
+| Runway | Where to look in the full view | First pulse peak after the start |
+| --- | --- | --- |
+| 19L | Upper left, the pair on the right | +86 ms |
+| 01R | Near the bottom center, left of 08R | +218 ms |
+| 19R | Upper left, the pair on the left | +366 ms |
+| 08R | Lower right, slightly higher than 01R | +475 ms |
+
+For a still, add the offset to `1798437600000` UTC milliseconds. At +500 ms the identifiers are dark again. The two upper pairs appear fainter from the southwest viewpoint.
+
+**Follow the approach lights separately.** On 01L and 26L three white flashes travel inward toward the threshold. These are the sequenced flashers of a medium intensity approach lighting system (MALSF). At the same start time, use camera `3000 1408` for 01L at +50, +100 and +150 ms, or `4154 0` for 26L at +300, +350 and +400 ms. The 26R approach lights and runway edges stay steady. A [red beacon and white wingtip strobes](FLIGHT-LIGHTS.md) belong to the aircraft and move with it.
+
+The [FAA KLAS chart, cycle 2613](https://aeronav.faa.gov/d-tpp/2613/00662RR8R.PDF#page=1) identifies the four REIL ends. The [FAA lighting guide](https://www.faa.gov/air_traffic/publications/atpubs/AIM_html/chap2_section_1.html) describes the systems. Following [FAA Order 6850.2C](https://www.faa.gov/documentLibrary/media/Order/FAA_Order_6850.2C.pdf#page=38), the [model](../src/reil.blood) places the lights at the landing threshold, accounting for displacement, nominally 40 ft beyond each pavement edge. The model sets the flash rate, relative timing, brightness and daylight fade. [Actual operation](https://www.faa.gov/air_traffic/publications/atpubs/atc_html/chap3_section_4.html) depends on conditions and operating decisions.
 
 ## Aircraft shadows
 

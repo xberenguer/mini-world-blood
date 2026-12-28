@@ -1,12 +1,18 @@
 # Sphere playback
 
-[**Play all 56 simulated designs**](SPHERE-SHOWS.md) · [Watch the last nine seconds of the year](https://xberenguer.github.io/mini-world-blood/#view=1798790391000,0,0)
+[Play BEPIS](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,0,0) · [56 simulated designs](SPHERE-SHOWS.md) · [Watch the last nine seconds of the year](https://xberenguer.github.io/mini-world-blood/#view=1798790391000,0,0)
 
 On macOS, Linux and the web, the lights come on automatically. Blood draws the changing faces, moving surfaces and reflections, then fits the scene to the same printable characters as the city. The same clock instant gives the same design.
 
-If you load a verified local motion pack, its recorded exposures replace the simulated program. There is no live schedule feed. The [partnership gallery](https://www.thesphere.com/partnerships/gallery), [XO Art](https://www.thesphere.com/xo-art) and [Sphere Studios](https://www.spherestudios.com/work/exosphere-art) help identify the works. Verify the installation, the actual source edit, any camera moves and the timing of each clip. Record the capture date separately from its publication date.
+## BEPIS
 
-The [renderer](../src/localled.blood) reads a registered 64 × 58 RGB frame. Its curved mask protects the skyline and foreground. The two pools below the screen reflect that frame's average color. Lettering can disappear in the final printable characters. The simulated program needs no files. Public builds contain no recorded media. The simulation makes no claim about the actual show at that time.
+The public illustrated edition plays a cola parody automatically. Watch the ice give way to a pull tab, then follow the pour into a stadium and a cascade of cherries. At the end the letters spin past the viewer. The [reference spot](https://www.youtube.com/watch?v=FEDieQ3WEso) was published in February 2024. BEPIS is an unofficial, relettered ASCII interpretation. Its place in the cycle is simulated. There is no live schedule feed.
+
+The [drawing book](../src/bepis.blood) contains 2,699 printable grids at 30 frames per second. The camera movement is registered against the curved display. Each drawing has 64 columns and 58 rows. A character picks a color from a 95-entry palette. The [glass and reflections](../src/localled.blood) are drawn into the city before the final 5 × 7 character pass. Small lettering can merge at this scale. The book contains no audio, source video, surrounding skyline, local recordings or private maps.
+
+On a prepared macOS or Linux build, run `tools/bepis.sh native .` from the project root to stage the [pinned release](https://github.com/xberenguer/mini-world-blood/releases/tag/bepis-ascii-v1) beside the local map. The helper checks both file sizes and SHA-256 digests. Pass a downloaded `bepis.txt.gz` as the last argument for offline setup. To uninstall, move `bepis.txt` out of the working directory and relaunch. A local pack still plays independently if the book is missing. Without either file the source build uses the simulated programme.
+
+The [shared clock](../src/sphereplayer.blood) advances 4,000 ticks per drawing at 120,000 ticks per second, retaining the fractional last second across loops. A verified local pack follows the book in its existing order. Each explicit catalogue visit temporarily selects its listed show. Live time passing through the same instant never selects that visit. An undisturbed seek to the same instant with the same files is repeatable.
 
 ## Dated parking and pedestrian activity
 
@@ -36,7 +42,7 @@ The [official gallery](https://www.thesphere.com/partnerships/gallery) shows exa
 
 ## Timing
 
-[The scheduler](../src/domeclock.blood) chooses 20 different displays in each ten-minute block. Normal scenes last 21–39 seconds with a 1.6-second dissolve. Two slots are for yellow faces. The other new surfaces alternate between two groups, with occasional seasonal inserts. The date limits which ones appear on a given day. The local clock, sunrise, sunset, July 4 openings and the [last 30 seconds of the year](https://www.sphereentertainmentco.com/sphere-new-years-eve-celebration/) retain their cues.
+When the catalogue runs on its own, [the scheduler](../src/domeclock.blood) chooses 20 different displays in each ten-minute block. Normal scenes last 21–39 seconds with a 1.6-second dissolve. Two slots are for yellow faces. The other new surfaces alternate between two groups, with occasional seasonal inserts. The date limits which ones appear on a given day. The local clock, sunrise, sunset, July 4 openings and the [last 30 seconds of the year](https://www.sphereentertainmentco.com/sphere-new-years-eve-celebration/) retain their cues.
 
 Seeking to the same instant gives the same program. [Schedule tests](../src/domeqa.blood) check both Pacific clock changes, solar cues, duplicate scenes, seasonal windows and visible movement. [Expressions](../src/expressions.blood) and [other new surfaces](../src/exhibits.blood) use the same rendering path on Linux, macOS and the web.
 
@@ -69,4 +75,16 @@ python3 -m unittest discover -s tools -p 'test_pack_sphere.py'
 
 The [packer](../tools/pack_sphere.py) writes atomically into an existing directory. Both LED3 and LED4 store the ID, exposure count and ticks per exposure in each directory row. CRC32C covers the header, directory and all frame data. The limits are 512 works and 64 MiB total. Each recording must last at least one second at a rate from 8 to 60 fps representable on the 120 kHz clock. The reader rejects incomplete frames, bad checksums and a second of identical screen samples within a recording. Pixel changes alone cannot establish that motion is genuine. Older LED2 clips can still play at 8 fps when every clip passes the same motion checks.
 
-The clock sums exact exposure durations across mixed rates, retaining repeated recorded frames and fractional milliseconds through the wrap. Playback cuts directly between recordings and supports reverse, hold and reset. Review the screen and reflections for a full cycle, including the last cut back to the first recording. Reordering can reduce a visible jump but cannot guarantee a seamless cut.
+The clock sums exact exposure durations across mixed rates, retaining repeated recorded frames and fractional milliseconds through the wrap. Playback supports reverse, hold and reset. By default it cuts directly between recordings. Review the screen and reflections for a full cycle, including the last cut back to the first recording. Reordering can reduce a visible jump but cannot guarantee a seamless cut.
+
+## Optional desktop cut review
+
+Leave native fades, continuous loops, authored edits and uncertain joins alone. For an abrupt change between reviewed recordings the desktop can dim only the active picture and its reflected light. This is an optional display model. Two observed changes in a [February 2026 replay](https://www.youtube.com/watch?v=hQG8l3S8UDM&t=14s) passed through brief near-black states around 16.5 and 76.4 seconds. They do not establish a standard duration or a rule for other programs.
+
+An optional private file named `xoled.cuts` beside `xoled.bin` applies only to its verified LED4 pack at startup. Use one byte per physical playlist row, describing the join **after** it, including the wrap. Zero preserves both sides. Use 1 for an abrupt outgoing edge with a native incoming fade, 2 for the reverse, and 3 only when both edges need treatment. Leave a single recording at zero unless its loop has a reviewed abrupt join.
+
+Each selected side ramps over 0.2 seconds inside its own runtime. When both sides are selected they share another 0.2 seconds of dark glass, half on each side. These are modeling choices. No picture is held, replaced by another source or moved in time. Edge exposures can be hidden by the dip.
+
+A matched review prints `Sphere · reviewed transitions matched to this playlist` at startup.
+
+The file contains ASCII `LCT1`, the pack's four CRC32C trailer bytes, the row bytes, then a little-endian CRC32C over everything preceding it in the review file. A missing or rejected review leaves the original cuts in place. Browser uploads retain original playback. Keep review files private and recheck boundaries after any playlist change.

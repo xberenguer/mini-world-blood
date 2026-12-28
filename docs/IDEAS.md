@@ -2,14 +2,9 @@
 
 [Open the city](https://xberenguer.github.io/mini-world-blood/) · [Animations](WATCH.md) · [City details](DETAILS.md) · [Replay calendar](REPLAYS.md)
 
-## Two patches awaiting integration
+## Details to try
 
-These two scenes are being tested. The links describe what you can see in the current version. The times and camera positions are for reviewing the proposed changes.
-
-| Candidate | Replay date and pan | What to compare |
-| --- | --- | --- |
-| [Silverton pool lunch](SILVERTON.md) | July 4, 2026, pan `4195,3805` | At 11:00:21.568 (`1783188021568`) a guest walks toward the counter empty-handed. At 11:00:46.968 (`1783188046968`) the same guest passes the same spot carrying a tray. The resort published food service hours. The detour and pickup are simulated. |
-| [Sunset Park boat wake](SUNSET-MODELS.md) | April 12, 2026, pan `6072,365` | Follow the fastest model boat at 08:54:04.450 (`1776009244450`) and 08:54:13.700 (`1776009253700`). The wake fans outward on opposite bends. LiveRC records six one-lap boats. The course placement and spray are estimates. |
+[Three pairs of replays](MOMENTS.md) show a guest returning with a tray at Silverton, a model boat’s wake at Sunset Park and the final pair boarding at DISCOVERY. The small movements are simulated.
 
 ## Twenty open opportunities
 
@@ -57,6 +52,6 @@ The starting point is the [visitor guide](EVENTS.md) and the source at `c47a23e`
 
 18. **Harry Reid Airport · spot the second tram returning to service.** The [Green and Blue lines](APM.md) hold a second train overnight under a low-demand assumption. Measure paired departures on each line across the early morning or obtain an operating plan before moving the second train’s first trip.
 
-19. **DISCOVERY · let the last group wait at the coach door.** The [school visit](DISCOVERY.md) already includes a 58-second simulated stop and a return trip. Verify the pickup bay, door side and group release procedure. Fit any pause inside the existing stop so the Downtown Loop still clears the curb.
+19. **DISCOVERY · check the pickup bay.** The [return walk](MOMENTS.md#discovery) includes an illustrative pause. Verify the bay, door side and release procedure against museum guidance before adjusting the approach. Keep the existing [coach stop](DISCOVERY.md) clear of the Downtown Loop.
 
 20. **Town Square · catch the splash pad waking up.** The [park calendar](TOWNSQUARE.md) limits the jets to a documented part of 2026. Obtain the next dated opening notice and a timed view of the first water cycle before adding a new season or staggering the jets.
