@@ -24,7 +24,7 @@ REMOVE = {
     "camera": [("extern service Film", "fn edge_side("),
                ("fn panorama(", "fn panel("), ("fn footage(", "test ")],
     "controls": [("extern service Edge", "fn message("),
-                 ("@target(", "struct Pan "), ("fn handle_border(", 'test "Nudging')],
+                 ("@target(", "struct Pan "), ("fn handle_border(", 'test "Lateral nudges and cardinal steps')],
     "history": [("extern service Diary", "@derive(")],
     "living": [("fn run_city(", "fn draw_view("), ("fn city_check(", None)],
     "margins": [("fn prepare_margins(", "fn shade_margins(")],
