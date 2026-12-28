@@ -12,15 +12,23 @@ Use Blood 0.0.22 and FFmpeg with the WebP encoder and GIF palette filters. Set `
 tools/gallery.sh check
 ```
 
-To refresh the survey archive, use the public survey prepared by [the web build](docs/BROWSER.md). Pass the directory containing the five compressed survey layers, including `west.bin.gz`, and a new output directory outside the checkout.
+To run the full camera, clock, shadow and ASCII check on the public map, point the following command at the unmodified [browser build](docs/BROWSER.md). This mode requires Blood and the prepared surveys. It uses no artwork or media encoder.
+
+```sh
+tools/gallery.sh survey ../site
+```
+
+The script extracts the pinned survey layers into an empty directory, including the optional Summerlin layer when present. The sweep uses the same sunlight code as the public browser. For the center and both side strips it compares the cached daylight colors against fresh rows from the survey horizon. It then checks the whole rendered frame on a cold visit, a return trip, a preview clock change and a reset. The illustrated desktop command `./projector --ascii-check` also checks the registered Paris road, which only exists in the illustrated layer at those coordinates.
+
+To refresh the survey archive, use the public survey prepared by [the web build](docs/BROWSER.md). Pass the directory containing the six compressed survey layers, including `west.bin.gz` and `summerlin.bin.gz`, and a new output directory outside the checkout.
 
 ```sh
 tools/gallery.sh render ../site ../gallery-review
 ```
 
-The script checks all five pinned layers for the ordinary or district survey, renders in an empty directory, tests every full frame and crops only complete cells. Its shot list records the camera, clock, crop in characters, sample interval, playback rate and still frame. Use lossless RGB WebP for the stills and one undithered palette per GIF. The credit uses the same font. Never resize a capture or add a graphics overlay.
+The script checks the pinned layers for the ordinary or district survey, renders in an empty directory, tests every full frame and crops only complete cells. Its shot list records the camera, clock, crop in characters, sample interval, playback rate and still frame. Use lossless RGB WebP for the stills and one undithered palette per GIF. The credit uses the same font. Never resize a capture or add a graphics overlay.
 
-The Spanish Trail year uses 122 samples at three-day intervals on the public district survey. Keep the generated `index.html` beside its five layers so the renderer selects the matching district checksums. The capture uses no illustrated plates or private sources.
+The Spanish Trail year uses 122 samples at three-day intervals on the public district survey. Keep the generated `index.html` beside its survey layers so the renderer selects the matching district checksums. The capture uses no illustrated plates or private sources. The earlier five-layer map still supports the archive. The Pages clips that reach Summerlin require both matching v2 surveys.
 
 Both commands decode the media to RGBA. Blood checks the size, frame count, opacity, two-colour limit and all glyph masks in every frame. It also rejects blank frames and motionless animations. Review the results at native size, copy just the approved files into `docs/gallery`, then rerun the check. Add any new shot to the list so no file escapes verification.
 
@@ -106,7 +114,7 @@ Run the native projector from a private directory with the registered strip and 
 ./projector --view-proof 1798428750000 1361 1061
 ```
 
-These two frames show the estimated halfway point of the stadium transfer on December 27, 2026 at 19:32:30 Pacific. The second camera is one pixel farther right and down. The valid x range is −1734 to 7226 and y is −3328 to 4736. With the matching [West valley layer](docs/WEST.md), x extends to −7110. Try `./projector --view-proof 1798428750000 -3760 -1592` for Springs Preserve or `./projector --view-proof 1798401960000 -6610 3050` for Lake Sahara. An unavailable western position fails before writing a frame. Times range from 1577836800000 through 4102444800000.
+These two frames show the estimated halfway point of the stadium transfer on December 27, 2026 at 19:32:30 Pacific. The second camera is one pixel farther right and down. The valid x range is −1734 to 7226 and y is −3328 to 4736. With the matching [West valley layer](docs/WEST.md), x extends to −7110. With both [Summerlin surveys](docs/SUMMERLIN.md), it reaches −12486. Try `./projector --view-proof 1798428750000 -3760 -1592` for Springs Preserve or `./projector --view-proof 1798401960000 -6610 3050` for Lake Sahara. An unavailable western position fails before writing a frame. Times range from 1577836800000 through 4102444800000.
 
 Each invocation starts a clean offline frame and uses local timetables and screen packs when present. It does not read saved camera history, use network observations, move the desktop or change its clock. A successful run verifies the ASCII output and atomically writes a 2560 × 1664 RGB8 PPM image to `view-proof.ppm`. A failed run can leave an earlier proof in place. Check the exit code and copy the result before the next capture. Keep captures containing private artwork local.
 

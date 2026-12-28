@@ -1,0 +1,187 @@
+namespace projector
+
+test "Short casts cross the signed join on either side, even from outside the crop" {
+    assert SUN_TILES==(SUN_W*SUN_H).to_u64()
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    let west=Vec.filled(WEST_SUN_BYTES,0u8)
+    let r=300i32
+    let k=2*(r*SOLAR_W).to_u64()
+    let j=2*((r+1)*WEST_SUN_W-1).to_u64()
+    west[j]=4
+    raw[k+33]=1
+    raw[k+32+2*SOLAR_W.to_u64()]=4
+    west[j+1+2*WEST_SUN_W.to_u64()]=15
+    let a=Vec.filled(2*SUN_TILES,0u8)
+    let b=Vec.filled(2*SUN_TILES,0u8)
+    let c=Vec.filled(2*SUN_TILES,0u8)
+    solar_horizon(mut a,raw,west,0,0,MapPin{x:0.11})
+    solar_horizon(mut b,raw,west,-37,17,MapPin{x:0.11})
+    solar_horizon(mut c,raw,west,-SUN_W,0,MapPin{x: -0.11})
+    let p=(r*SUN_W).to_u64()
+    let q=((r-17)*SUN_W+37).to_u64()
+    let s=((r+2)*SUN_W-1).to_u64()
+    assert a[p]==0 && a[SUN_TILES+p]==7 && b[SUN_TILES+q]==7
+    assert solar_weight(a,p,0,0)==56 && solar_weight(b,q,0,0)==56 && solar_weight(a,p,1,0)==0
+    assert solar_weight(c,s,0,0)==0 && solar_weight(c,s,1,0)==56
+    let grid=SolarGrid{data:.Some(raw),west:.Some(west),shade:.Some(b),strength:100,x: -37,y:17}
+    let ink=0x9a8473u32
+    for i in 0i32..2 {
+        let row=[ink;4]
+        solar_row(mut row,NORTH_LEFT-2,NORTH_TOP+2*r+i,grid)
+        assert row[0]==ink && row[1]==ink && row[3]==ink
+        assert row[2]==(if i==0 {solar_tone(ink,22)} else {ink})
+    }
+}
+
+test "Two short edges compete with the legacy ray once and respect mixed tiles" {
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    let i=32u64+2*(100*SOLAR_W+100).to_u64()
+    raw[i-2]=4
+    raw[i-2*SOLAR_W.to_u64()]=2
+    raw[i+1]=15
+    // A partly open caster, then a closed caster with a mixed receiver.
+    raw[i+8]=4
+    raw[i+9]=1
+    raw[i+16]=4
+    raw[i+18]=1
+    raw[i+19]=15
+    let sun=MapPin{x:0.11,y:0.11}
+    let old=Vec.filled(SUN_TILES,0u8)
+    let pair=Vec.filled(2*SUN_TILES,0u8)
+    solar_sweep(mut old,raw,0,0,sun)
+    solar_sweep(mut pair,raw,0,0,sun)
+    for j in 0u64..SUN_TILES {assert old[j]==pair[j]}
+    let p=(100*SUN_W+100).to_u64()
+    assert pair[p]==0 && pair[p+SUN_TILES]==0x37
+    assert solar_weight(pair,p,0,0)==56 && solar_weight(pair,p,1,0)==24
+    assert solar_weight(pair,p,0,1)==56 && solar_weight(pair,p,1,1)==0
+    assert solar_weight(pair,p+5,0,1)==0 && solar_weight(pair,p+9,0,1)==56
+    pair[p]=32
+    assert solar_weight(pair,p,0,0)==56 && solar_weight(pair,p,1,0)==32
+    pair[p]=211
+    assert solar_weight(pair,p,0,0)==211
+    let grid=SolarGrid{data:.Some(raw),shade:.Some(pair),strength:100}
+    let ink=0x9a8473u32
+    let row=[ink;2]
+    solar_row(mut row,NORTH_LEFT+218,NORTH_TOP+201,grid)
+    assert row[0]==ink && row[1]==ink
+}
+
+test "Selected summer noon, cached epoch, night, winter morning and reverse seek" {
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    let start=32u64+2*(300*SOLAR_W+300).to_u64()
+    raw[start]=4
+    raw[start-1]=15
+    let grid=SolarGrid{data:.Some(raw)}
+    let p=valley_pan(PAN_WEST,PAN_NORTH)
+    let noon=1782068400000i64
+    let night=1798437600000i64
+    let winter=1798387200000i64
+    let j=(300*SUN_W+299).to_u64()
+    for t in [noon,night,winter,noon] {
+        assert solar_update(mut grid,p,vegas_date(t),Conditions{},t)
+        assert grid.x==0 && grid.y==0
+        let ink=0x9a8473u32
+        let row=[ink;2]
+        solar_row(mut row,NORTH_LEFT+598,NORTH_TOP+600,grid)
+        if t==night {
+            assert grid.strength==0 && row[0]==ink && row[1]==ink
+        } else {
+            let .Some(shade)=grid.shade else {assert false;return}
+            assert grid.epoch==t/10000
+            if t==noon {
+                assert shade.len()==2*SUN_TILES && shade[j]==0
+                assert solar_weight(shade,j,598,600)==0 && solar_weight(shade,j,599,600)==48
+                assert row[0]==ink && row[1]==solar_tone(ink,19)
+            } else {assert shade.len()==SUN_TILES}
+        }
+        if t==noon {assert !solar_update(mut grid,p,vegas_date(t+9999),Conditions{},t+9999)}
+    }
+}
+
+test "Short tips keep the world half across both packed wings before lamp blending" {
+    let mask=Vec.filled(1479*832,255u8)
+    let shade=Vec.filled(2*SUN_TILES,0u8)
+    shade[SUN_TILES+49]=7
+    shade[SUN_TILES+689]=15
+    let grid=SolarGrid{x:(MAP_LEFT-NORTH_LEFT)/2,y:(0-NORTH_TOP)/2,strength:100,shade:.Some(shade)}
+    let c=0x937a68u32
+    let day=Vec.filled(1280*832,c)
+    let night=Vec.filled(day.len(),0x23ff33u32)
+    let level=42111i32
+    let mixed=sun_pixel(c,night[0],sky_bands(level))
+    let dim=sun_pixel(solar_tone(c,22),night[0],sky_bands(level))
+    assert dim!=mixed
+    for x in [-1i32,0,1279,1280] {
+        let out=Vec.filled(832,mixed)
+        strip_light(mut out,day,night,x,1,0,1,mask,grid,level)
+        assert out[0]==(if x<0 || x>=1280 {dim} else {mixed})
+        assert out[2]==mixed
+    }
+}
+
+test "A registered window rejects the old and short casts without blocking its neighbor" {
+    let day=Vec.filled(1280*832,0x937a68u32)
+    let mask=Vec.filled(1479*832,255u8)
+    let shade=Vec.filled(2*SUN_TILES,0u8)
+    protect_windows(mut mask)
+    let idx=(282*1479+1037-MAP_LEFT).to_u64()
+    assert mask[idx]==0 && mask[idx+1]==255 && mask[idx+3]==0
+    shade[0]=18
+    shade[SUN_TILES]=0x60
+    let grid=SolarGrid{x:(1037-NORTH_LEFT)/2,y:(282-NORTH_TOP)/2,strength:100,shade:.Some(shade)}
+    let dst=Vec.filled(832*2,day[0])
+    strip_light(mut dst,day,day,1037,2,0,2,mask,grid,65536)
+    assert dst[564]==day[0] && dst[565]==solar_tone(day[0],19)
+}
+
+test "Summerlin reads both bytes from the same sheet through the west join" {
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    let west=Vec.filled(WEST_SUN_BYTES,0u8)
+    let outer=Vec.filled(WEST_SUN_BYTES,0u8)
+    let r=300i32
+    let stride=2*WEST_SUN_W.to_u64()
+    let j=r.to_u64()*stride
+    let end=j+stride-2
+    let x0= -WEST_SUN_W
+    // Deliberately opposite occupancy on the wrong side of the seam.
+    // A closed roof to the west casts east onto open ground.
+    outer[end]=4
+    west[j-1]=15
+    west[j+1]=15
+    // An open tile with the same height casts no short edge.
+    outer[end+stride]=4
+    outer[end+stride+1]=1
+    // A west-valley roof shadows east-facing ground in Summerlin.
+    west[j+2*stride]=4
+    outer[end+2*stride+1]=15
+    // Adjacent casters on the same row also exercise a vertical sweep.
+    outer[end-12]=4
+    outer[end-12+stride+1]=15
+    west[j-13]=15
+    outer[end-16]=4
+    outer[end-15]=1
+    let a=Vec.filled(2*SUN_TILES,0u8)
+    let b=Vec.filled(2*SUN_TILES,0u8)
+    let c=Vec.filled(2*SUN_TILES,0u8)
+    let d=Vec.filled(2*SUN_TILES,0u8)
+    solar_horizon_at(mut a,raw,west,outer,x0,0,MapPin{x:0.11})
+    solar_horizon_at(mut b,raw,west,outer,x0-37,17,MapPin{x:0.11})
+    solar_horizon_at(mut c,raw,west,outer,x0-SUN_W,0,MapPin{x: -0.11})
+    solar_horizon_at(mut d,raw,west,outer,x0-37,17,MapPin{y:0.11})
+    let p=(r*SUN_W).to_u64()
+    let q=((r-17)*SUN_W+37).to_u64()
+    let s=((r+3)*SUN_W-1).to_u64()
+    let next=SUN_W.to_u64()
+    assert solar_weight(a,p,0,0)==56 && solar_weight(b,q,0,0)==56
+    assert solar_weight(a,p+next,0,0)==0 && solar_weight(b,q+next,0,0)==0
+    assert solar_weight(c,s,1,0)==56 && solar_weight(c,s,0,0)==0
+    assert solar_weight(d,q+next-7,0,0)==56 && solar_weight(d,q+next-7,0,1)==0
+    assert solar_weight(d,q+next-9,0,0)==0
+    let grid=SolarGrid{data:.Some(raw),west:.Some(west),summerlin:.Some(outer),
+        shade:.Some(b),strength:100,x:x0-37,y:17}
+    let ink=0x9a8473u32
+    let row=[ink;4]
+    solar_row(mut row,WEST_LEFT-2,NORTH_TOP+2*r,grid)
+    assert row[0]==ink && row[1]==ink && row[2]==solar_tone(ink,22) && row[3]==ink
+}

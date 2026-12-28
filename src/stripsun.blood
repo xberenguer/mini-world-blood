@@ -114,7 +114,27 @@ fn strip_receivers(day:[u32],md:[u32],raw:[u8])->Vec<u8> {
             mask[i]=(gain*std.num.min(count+1,8)/8).to_u8()
         }
     }
+    // A few manually surveyed window centres are classified as paving
+    // on the separate map. Register them as facade before any horizon
+    // sample, so both ordinary and short casts respect the same mask.
+    protect_windows(mut mask)
     mask
+}
+
+fn protect_windows(mut mask:[u8]) {
+    if mask.len()!=1479*832 {return}
+    let sites=home_sites()
+    for i in 0u64..sites.len()/6 {
+        let k=6*i
+        let count=sites[k+5]
+        for r in 0i32..sites[k+4] {for j in 0i32..count {
+            let x=sites[k]+sites[k+2]*j/(count-1)
+            let y=sites[k+1]+sites[k+3]*j/(count-1)+3*r
+            if x>=MAP_LEFT && x<1380 && y>=0 && y<832 {
+                mask[(y*1479+x-MAP_LEFT).to_u64()]=0
+            }
+        }}
+    }
 }
 
 @inline
@@ -135,7 +155,7 @@ fn strip_light(mut dst:[u32],day:[u32],night:[u32],first:i32,pitch:i32,offset:i3
     let y0=2*grid.y+NORTH_TOP
     let lo=std.num.max(first,x0)
     let hi=std.num.min(first+width,x0+2*SUN_W)
-    if lo>=hi || shade.len()!=(SUN_W*SUN_H).to_u64() {return}
+    if lo>=hi || !solar_plane_size(shade.len()) {return}
     let strength=grid.strength
     let k=sky_bands(level)
     let col=if lo<0 {lo+99} else if lo>=1280 {lo-100} else {lo}
@@ -147,7 +167,8 @@ fn strip_light(mut dst:[u32],day:[u32],night:[u32],first:i32,pitch:i32,offset:i3
         let row=((y-y0)/2*SUN_W).to_u64()
         let j=(lo-x0).to_u64()
         for p in 0u64..(hi-lo).to_u64() {
-            let w=shade[row+(j+p)/2].to_i32()
+            let at=row+(j+p)/2
+            let w=solar_weight(shade,at,(j+p).to_i32(),y-y0)
             if w==0 {continue}
             let m=receiver[b+p].to_i32()
             if m==0 {continue}
@@ -246,26 +267,31 @@ priv fn sand_day_rgb(c:u32,x:i32,y:i32,strength:i32,cover:u8)->u32 {
 
 // Fresh centre exposure only. Never overwrite an existing receiver,
 // other painted detail, a partially occupied tile or a missing ray.
+// The edge of the cached horizon can cross a painted patch while
+// panning. Shade each covered tile even when its neighbour is absent.
+@inline
+priv fn cast_tile(u:i32,v:i32,ox:i32,oy:i32)->bool {
+    u>=ox && u<ox+SUN_W && v>=oy && v<oy+SUN_H
+}
+
 fn sand_day(mut dst:[u32],day:[u32],night:[u32],mask:[u8],grid:SolarGrid,level:i32) {
     if grid.survey_center || grid.strength<=0 || grid.epoch<0 || level<=0 ||
         day.len()!=1280*832 || dst.len()!=day.len() || night.len()!=day.len() ||
         mask.len()!=1479*832 {return}
     let .Some(raw)=grid.data else {return}
     let .Some(shade)=grid.shade else {return}
-    if raw.len()<SOLAR_BASE || shade.len()!=(SUN_W*SUN_H).to_u64() {return}
-    let col=(504-NORTH_LEFT)/2-grid.x
-    let row=(58-NORTH_TOP)/2-grid.y
-    if col<0 || col+3>=SUN_W || row<0 || row+2>=SUN_H {return}
+    if raw.len()<SOLAR_BASE || !solar_plane_size(shade.len()) {return}
     if lot_stamp(day,MapBox{left:475,top:50,right:517,bottom:70})!=0xd277099403c01be3 {return}
     let k=sky_bands(level)
     for y in 58i32..64 {
         let v=(y-NORTH_TOP)/2
         for x in 504i32..510 {
             let u=(x-NORTH_LEFT)/2
+            if !cast_tile(u,v,grid.x,grid.y) {continue}
             let q=32u64+2*(v*SOLAR_W+u).to_u64()
             if raw[q]!=0 || raw[q+1]!=15 || mask[(1479*y+x-MAP_LEFT).to_u64()]!=0 {continue}
             let at=(1280*y+x).to_u64()
-            let cover=shade[((v-grid.y)*SUN_W+u-grid.x).to_u64()]
+            let cover=solar_weight(shade,((v-grid.y)*SUN_W+u-grid.x).to_u64(),x-NORTH_LEFT,y-NORTH_TOP).to_u8()
             let c=sand_day_rgb(day[at],x,y,grid.strength,cover)
             if c!=day[at] && (dst[at]&0xffffff)==sun_pixel(day[at],night[at],k) {
                 dst[at]=(dst[at]&0xff000000)|sun_pixel(c,night[at],k)
@@ -305,4 +331,219 @@ test "Sandy daylight follows live obstruction and cannot brighten night" {
         prev=out
     }
     assert prev==c
+}
+
+// One painted cast crosses the north Strip and the sandy lot. The
+// centreline (520,57) has local slope 2/5. Leave the median, shoulder,
+// signs and ambiguous mixed edge colours in the original exposure.
+priv fn approach_day_rgb(c:u32,x:i32,y:i32,direct:i32,cover:u8)->u32 {
+    if direct<=0 || cover==255 || x<488 || x>528 || y<51 || y>64 {return c}
+    // Preserve the existing six-by-six treatment byte for byte.
+    if x>=504 && x<=509 && y>=58 && y<=63 {return sand_day_rgb(c,x,y,direct,cover)}
+    let r=((c>>16)&255).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    let sand=x<=510
+    let cap=0i32
+    if sand {
+        let edge=3*(x-502)+8*(y-55)
+        if y<56 || edge<3 || 3*(x-508)>=y-54 || g<74 || g>106 ||
+            r-g< -9 || r-g>10 || b<101 || b-g<15 || b-g>34 {return c}
+        // Match the small correction at the boundary. The surrounding
+        // sand never exceeds the existing quarter-strength maximum.
+        let dx=std.num.max(504-x,x-509)
+        let dy=std.num.max(58-y,y-63)
+        cap=std.num.min(64,16*std.num.max(dx,dy))
+        if edge<8 || x==488 || x==510 || y==56 || y==64 {cap=std.num.min(32,cap)}
+    } else {
+        let side=5*(x-520)-2*(y-57)
+        // boulevard_refuge can touch offsets -8 through +6 here.
+        if y>62 || side< -31 || side>32 || (side>= -8 && side<=6) ||
+            r<29 || r>46 || g<34 || g>45 || b<58 || b>70 ||
+            b-g<19 || b-g>30 || r-g< -8 || r-g>2 {return c}
+        cap=if y==51 || y==62 || std.i32.abs(side)>29 {96} else {160}
+    }
+    // Difference of each material's two local floor means. The factor
+    // is cap/256 times direct/100 times the uncovered fraction.
+    let gain=cap*std.num.min(100,direct)*(255-cover.to_i32())
+    let dr=if sand {115i32} else {88}
+    let dg=if sand {90i32} else {69}
+    let db=if sand {48i32} else {40}
+    let red=((dr*gain+3264000)/6528000).to_u32()
+    let green=((dg*gain+3264000)/6528000).to_u32()
+    let blue=((db*gain+3264000)/6528000).to_u32()
+    c+((red<<16)|(green<<8)|blue)
+}
+
+priv fn approach_free(h:u8,bits:u8,m:u8)->bool {
+    h==0 && bits==15 && m==0
+}
+
+// Zero in the ordinary mask can also mean a protected window. Reject
+// the local pass if any registered facade can enter the rectangle.
+// Signed spans and all rows bound every integer-interpolated centre.
+priv fn approach_overlap(sites:[i32])->bool {
+    if sites.len()%6!=0 {return true}
+    for i in 0u64..sites.len()/6 {
+        let k=6*i
+        let x=sites[k]
+        let end=x+sites[k+2]
+        if std.num.min(x,end)>528 || std.num.max(x,end)<488 {continue}
+        let y=sites[k+1]
+        let far=y+sites[k+3]
+        if std.num.min(y,far)<=64 && std.num.max(y,far)+3*(sites[k+4]-1)>=51 {return true}
+    }
+    false
+}
+
+priv fn approach_registered(aligned:bool,stamp:u64)->bool {
+    // Exact original and road_relief RGB respectively. The local
+    // rectangle lies outside every join band.
+    aligned && (stamp==0x4f0177f3ae834a83 || stamp==0x13e865fd7942029c)
+}
+
+fn approach_day(mut dst:[u32],day:[u32],night:[u32],mask:[u8],grid:SolarGrid,level:i32,aligned:bool) {
+    if grid.survey_center || grid.strength<=0 || grid.epoch<0 || level<=0 ||
+        day.len()!=1280*832 || dst.len()!=day.len() || night.len()!=day.len() ||
+        mask.len()!=1479*832 {return}
+    let .Some(raw)=grid.data else {return}
+    let .Some(shade)=grid.shade else {return}
+    if raw.len()<SOLAR_BASE || !solar_plane_size(shade.len()) {return}
+    if approach_overlap(home_sites()) {return}
+    let area=MapBox{left:475,top:42,right:535,bottom:71}
+    let key=if aligned {lot_stamp(day,area)} else {0u64}
+    if !approach_registered(aligned,key) {
+        sand_day(mut dst,day,night,mask,grid,level)
+        return
+    }
+    let k=sky_bands(level)
+    for y in 51i32..65 {
+        let v=(y-NORTH_TOP)/2
+        for x in 488i32..529 {
+            let at=(1280*y+x).to_u64()
+            let u=(x-NORTH_LEFT)/2
+            if !cast_tile(u,v,grid.x,grid.y) {continue}
+            let q=32u64+2*(v*SOLAR_W+u).to_u64()
+            if !approach_free(raw[q],raw[q+1],mask[(1479*y+x-MAP_LEFT).to_u64()]) {continue}
+            let tile=((v-grid.y)*SUN_W+u-grid.x).to_u64()
+            let cover=solar_weight(shade,tile,x-NORTH_LEFT,y-NORTH_TOP).to_u8()
+            let c=approach_day_rgb(day[at],x,y,grid.strength,cover)
+            if c!=day[at] && (dst[at]&0xffffff)==sun_pixel(day[at],night[at],k) {
+                dst[at]=(dst[at]&0xff000000)|sun_pixel(c,night[at],k)
+            }
+        }
+    }
+}
+
+test "Approach daylight distinguishes both materials and leaves median and edges" {
+    let road=0xa5202640u32
+    let sand=0x4b516eu32
+    assert approach_day_rgb(road,516,58,100,0)==0xa5575159
+    assert approach_day_rgb(sand,506,60,100,0)==0x68687a
+    assert approach_day_rgb(sand,503,60,100,0)==0x525771
+    assert approach_day_rgb(sand,500,60,100,0)==0x68687a
+    for at in [(520i32,54i32),(522,59),(520,61)] {
+        assert approach_day_rgb(road,at.0,at.1,100,0)==road
+    }
+    assert approach_day_rgb(road,506,60,100,0)==road
+    assert approach_day_rgb(sand,516,58,100,0)==sand
+    assert approach_day_rgb(road,520,59,100,0)==road
+    assert approach_day_rgb(road,514,60,100,0)==road
+    assert approach_day_rgb(road,524,63,100,0)==road
+    assert approach_day_rgb(sand,509,57,100,0)==sand
+    for mark in [0x403f39u32,0x5c5e2c,0x454964,0x7e6a68,0xffffff] {
+        assert approach_day_rgb(mark,516,58,100,0)==mark
+    }
+}
+
+test "Approach daylight follows cached obstruction without altering night" {
+    let c=0x262841u32
+    let prev=approach_day_rgb(c,524,55,100,0)
+    assert prev!=c && sun_pixel(prev,0x352511,sky_bands(0))==0x352511
+    assert approach_day_rgb(c,524,55,0,0)==c
+    for w in 1i32..256 {
+        let out=approach_day_rgb(c,524,55,100,w.to_u8())
+        assert luma(out)<=luma(prev)
+        prev=out
+    }
+    assert prev==c && approach_free(0,15,0)
+    assert !approach_free(1,15,0) && !approach_free(0,15,1)
+    for bits in 0i32..15 {assert !approach_free(0,bits.to_u8(),0)}
+}
+
+test "Approach daylight delegates the entire small cast and rejects foliage" {
+    for y in 58i32..64 {for x in 504i32..510 {
+        for c in [0xa54b516eu32,0x4a5071,0x627735,0x6b697f] {
+            for w in [0u8,83,254,255] {
+                assert approach_day_rgb(c,x,y,81,w)==sand_day_rgb(c,x,y,81,w)
+            }
+        }
+    }}
+    for c in [0x587338u32,0x668539,0x465622] {
+        assert approach_day_rgb(c,516,58,100,0)==c
+        assert approach_day_rgb(c,500,60,100,0)==c
+    }
+}
+
+test "Approach registration requires alignment and a clear window footprint" {
+    assert approach_registered(true,0x4f0177f3ae834a83)
+    assert approach_registered(true,0x13e865fd7942029c)
+    assert !approach_registered(false,0x13e865fd7942029c)
+    assert !approach_registered(true,0x13e865fd7942029d)
+    assert !approach_overlap(home_sites())
+    assert approach_overlap([531i32,48,-4,0,2,2])
+    assert approach_overlap([516i32,66,3,-8,1,2])
+    assert !approach_overlap([529i32,51,1,0,1,2])
+}
+
+test "Approach solar contact uses world halves and keeps the stronger cover" {
+    assert solar_plane_size(SUN_TILES) && solar_plane_size(2*SUN_TILES)
+    assert !solar_plane_size(SUN_TILES+1) && !solar_plane_size(2*SUN_TILES-1)
+    let pair=Vec.filled(2*SUN_TILES,0u8)
+    let col=516-NORTH_LEFT
+    let row=58-NORTH_TOP
+    let p=7u64
+    pair[p]=18
+    pair[p+SUN_TILES]=0x3f
+    assert solar_weight(pair[..SUN_TILES],p,col,row)==18
+    let w=solar_weight(pair,p,col,row)
+    assert w==56 && solar_weight(pair,p,col-1,row)==24
+    assert solar_weight(pair,p,col-1,row+1)==18
+    let c=0x202640u32
+    assert approach_day_rgb(c,516,58,100,w.to_u8())==0x4b4854
+    pair[p]=255
+    assert solar_weight(pair,p,col,row)==255
+    assert approach_day_rgb(c,516,58,100,255)==c
+}
+
+test "An approach split by a horizon edge keeps its covered neighbours" {
+    let u=(516-NORTH_LEFT)/2
+    let v=(58-NORTH_TOP)/2
+    assert cast_tile(u,v,u,v) && !cast_tile(u-1,v,u,v)
+    assert cast_tile(u+1,v,u,v) && !cast_tile(u,v-1,u,v)
+    let x=u+1-SUN_W
+    let y=v+1-SUN_H
+    assert cast_tile(u,v,x,y)
+    assert !cast_tile(u+1,v,x,y) && !cast_tile(u,v+1,x,y)
+}
+
+test "Every covered sand and asphalt sample survives a clipped horizon" {
+    let u0=(488-NORTH_LEFT)/2
+    let v0=(51-NORTH_TOP)/2
+    for dx in -1i32..23 {
+        for dy in -1i32..10 {
+            for gx in [u0+dx,u0+dx-SUN_W] {
+                for gy in [v0+dy,v0+dy-SUN_H] {
+                    let x0=2*gx+NORTH_LEFT
+                    let y0=2*gy+NORTH_TOP
+                    for y in 51i32..65 {
+                        for x in 488i32..529 {
+                            let inside=x>=x0 && x<x0+2*SUN_W && y>=y0 && y<y0+2*SUN_H
+                            assert cast_tile((x-NORTH_LEFT)/2,(y-NORTH_TOP)/2,gx,gy)==inside
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

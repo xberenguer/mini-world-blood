@@ -1,6 +1,6 @@
 # West valley
 
-The western survey runs from the west side of North Las Vegas Airport to the residential canals of Lake Sahara and the neighborhoods around Desert Breeze Park. It adds 2,688 × 4,864 samples at the existing scale. With all layers loaded, the map covers 8,448 × 4,864 samples, or 46.7% more area than the original 5,760 × 4,864 valley.
+The western survey runs from the west side of North Las Vegas Airport to the residential canals of Lake Sahara and the neighborhoods around Desert Breeze Park. It adds 2,688 × 4,864 samples at the existing scale. The map through West Valley covers 8,448 × 4,864 samples, or 46.7% more area than the original 5,760 × 4,864 valley. The optional [Summerlin sheet](SUMMERLIN.md) extends it to 11,136 × 4,864.
 
 ## Build and explore
 
@@ -26,7 +26,7 @@ Move left past the former Downtown edge. On a Mac the **LV → West valley** sub
 | [Spring Valley Community Park dog run](DOGRUN.md) | −3940 | 3011 |
 | [Island Pacific curbside pickup](MARKET.md) | −4212 | 4379 |
 
-The camera can reach −7110 horizontally. Home returns to the Strip and keeps the extended travel range. On Linux the existing local checkpoint owner records a western position and a legal fallback for each earlier map size. A missing or invalid western layer leaves the previous bounds intact. The Mac viewer can receive a position from an updating launcher. It writes no preference.
+The western camera limit is −7110, or −12486 with the matching Summerlin sheet. Home returns to the Strip and keeps the extended travel range. On Linux the existing local checkpoint owner records a western position and a legal fallback for each earlier map size. A missing or invalid western layer leaves the previous bounds intact. The Mac viewer can receive a position from an updating launcher. It writes no preference.
 
 [Washington Avenue and Rancho Drive](WESTTRAFFIC.md) use public hourly traffic counts. Their through lanes, signals, congestion and individual vehicles are simulated. The renderer checks each corridor against the installed map before adding traffic.
 
@@ -44,7 +44,7 @@ The reader uses [OpenStreetMap](https://www.openstreetmap.org/copyright) ways an
 
 ## Cache
 
-The 84,983,844-byte local `west.bin` contains a 32-byte MWLW v1 header, two packed RGB24 exposures, 1,344 × 2,432 height and ground-mask pairs, and a CRC32C. Exposure and solar geometry are generated together from four strips, each with a 128-sample overlap for roofs, trees and lamp bloom. Keep the binary and PBF outside Git.
+Version 2 reads a wider area along the [Summerlin](SUMMERLIN.md) edge. The earlier version 1 map works on its own. Prepare both western maps with this version for continuous coverage. The 84,983,844-byte local `west.bin` contains a 32-byte MWLW v2 header, two packed RGB24 exposures, 1,344 × 2,432 height and ground-mask pairs, and a CRC32C. Exposure and solar geometry are generated together from four strips, each with a 128-sample overlap for roofs, trees and lamp bloom. Keep the binary and PBF outside Git.
 
 The loader requires validated north, south, valley and sun data from the same edition. It checks the new header, origin, dimensions, timestamp, length and checksum before extending travel. Legacy files and camera coordinates retain their original formats.
 

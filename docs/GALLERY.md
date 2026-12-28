@@ -2,7 +2,7 @@
 
 [Open the map](https://xberenguer.github.io/mini-world-blood/) · [Event guide](EVENTS.md) · [Back to the project](../README.md)
 
-[30 animations with close-ups](WATCH.md) · [118 dated replays](REPLAYS.md) · [City details](DETAILS.md) · [Ideas](IDEAS.md)
+[36 animations with close-ups](WATCH.md) · [118 dated replays](REPLAYS.md) · [City details](DETAILS.md) · [Ideas](IDEAS.md)
 
 [Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira · Map data © Google and [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)
 

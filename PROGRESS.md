@@ -2,6 +2,22 @@
 
 ## 28 December 2026
 
+### West of the Strip
+
+[Summerlin](docs/SUMMERLIN.md) and [Desert Shores](docs/SHORES.md) extend the same camera to the second western survey. The [first six-map release](https://github.com/xberenguer/mini-world-blood/pull/120) passed 1,519 guarded checks on macOS and 1,514 on Linux ARM64. At fixed times with live observations off, all 509 staged browser frames matched the Mac. Both desktops passed animation, resize and restart checks. The [Sphere examples](docs/SPHERE-SHOWS.md) cover each simulated design twice. An optional private recording takes precedence where installed.
+
+Follow the [December 18 parade team](docs/PARADE.md) below the ballpark. On a Sunday look for a [reader leaving St John’s bookstore](docs/BOOKSTORE.md). Compare the two [Spanish Trail pools](docs/GATEPOOLS.md) in winter and summer. These three scenes bring the [field guide](docs/EVENTS.md) to 152 entries with 171 replay links. Keep dated exceptions tied to the published season. Recheck the [calendar](docs/CALENDAR.md) before adding a new year.
+
+The [short shadows](docs/SHADOWS.md) now sample matching height and coverage on both western sheets. A comparison at the seam and outer edges matched 100 moving and fresh camera pairs over 400 full ASCII frames. The [public survey](DEVELOPMENT.md#ascii-gallery) passed a separate 291-frame check. Ten gallery files changed with the new light and screen behavior. Every one of the 31 files passed the post-encoding ASCII check.
+
+[Loading a new map](docs/BROWSER.md#timing-map-preparation) interrupts motion for less time. The median worst gap across four sheets fell from 279 to 61 ms in the browser comparison. That still misses a 33 ms frame. Profile the remaining gaps on a physical phone, check the displayed frame during large cross-map jumps and test the [Mac launch](docs/UPLOAD.md#comparing-signed-starts) on a second display.
+
+### The Sphere with or without a recording
+
+[All 56 designs](docs/SPHERE-SHOWS.md) now have an individual Home replay. The day, clock, time zone and daylight determine the simulated show. Valid local packs still play their own frames at source speed. No recordings ship with the project. Keep both paths when integrating new playback work.
+
+The signed Mac build of f9f8662 passed 70 targeted checks, 216 full ASCII frames and a 96-update resize and animation run. A second render at the first instant reproduced the original screen after a 1.5-second jump. The expanded schedule check includes December 31 so it can exercise the countdown. For each guide entry, the new test checks the design and motion inside the glass, excluding reflections. Check the local recording override against a documented pack when one is available.
+
 ### Follow the sun at Home
 
 The [sun guide](docs/SHADOWS.md) compares a tower at the same hours on both solstices. Central ground and both bordering strips now receive daylight casts from the same registered height field that shades the outer districts. Separate Paris receivers, lamps and pre-existing roof detail keep their own lighting. [Ethel Pearson Park](docs/PEARSONTREES.md) uses the shared low-sun limit. Remaining work includes shorter house shadows at high elevations of the sun, older painted casts without matching open ground, and Downtown’s fixed landmark shading.
@@ -10,7 +26,7 @@ The [animation guide](docs/WATCH.md) pairs 30 close-ups with matching whole view
 
 ### Where to look and what to check next
 
-The [field guide](docs/EVENTS.md) has 142 entries and 121 distinct, paired browser and desktop replays. The [calendar](docs/CALENDAR.md) has 36 checks. Start with [the new stops](docs/EVENTS.md#neon-and-the-growing-year). Entries 16–21 now describe arrivals, departures and queues at the Sphere. Current builds need a verified local LED4 recording to light the display. Earlier simulated examples remain documented with their original version. Entry 116 is a training-flight diagnostic.
+The earlier [field guide](docs/EVENTS.md) had 142 entries and 121 distinct, paired browser and desktop replays. The [calendar](docs/CALENDAR.md) had 36 checks. Start with [the new stops](docs/EVENTS.md#neon-and-the-growing-year). Entries 16–21 now describe arrivals, departures and queues at the Sphere. The recording-only version needed a verified local LED4 recording to light the display. The simulated designs returned in [#119](https://github.com/xberenguer/mini-world-blood/pull/119). Entry 116 is a training-flight diagnostic.
 
 [Aircraft changes](https://github.com/xberenguer/mini-world-blood/pull/113) added detail to airframes, lights and movement. The [Gold Coast replay](docs/GOLDCOAST.md#route-202) revealed a browser-only gap. A compact sunlight layer hid Route 202 at that stop. The [fix](https://github.com/xberenguer/mini-world-blood/pull/115) restored all three missing character cells. The [published build at a92b738](https://github.com/xberenguer/mini-world-blood/actions/runs/52246482619) matched all 209 offline browser and Mac views, including the illustrated Strip and western survey. The 73 paired Mac and Linux views also matched.
 

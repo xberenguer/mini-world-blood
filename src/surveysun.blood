@@ -1,0 +1,107 @@
+namespace projector
+
+// Inside one solar epoch, rays on the overlapping part of two grids
+// have identical horizons. Re-expose just the strips entering or
+// leaving the grid. This also restores the hidden samples on a return.
+priv fn web_strip(mut dst:[u32],day:[u32],night:[u32],x:i32,y:i32,lo:i32,hi:i32,
+        sky:SkyBands,full:bool,grid:SolarGrid) {
+    let left=std.num.max(0,lo-x).to_u64()
+    let right=std.num.min(dst.len().to_i32(),hi-x).to_u64()
+    if full {copy_pixels(mut dst,left,day,left,right-left)}
+    else {for i in left..right {dst[i]=sun_pixel(day[i],night[i],sky)}}
+    solar_row(mut dst[left..right],x+left.to_i32(),y,grid)
+}
+
+priv fn web_band(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
+        y:i32,lo:i32,hi:i32,sky:SkyBands,full:bool) {
+    if hi<=MAP_LEFT || lo>=1380 || lo>=hi {return}
+    let c=1280*y.to_u64()
+    let w=199*y.to_u64()
+    if lo<0 {
+        web_strip(mut city.wings[w..w+99],md[c..c+99],mn[c..c+99],
+            MAP_LEFT,y,lo,hi,sky,full,city.cache.south.solar)
+    }
+    if lo<1280 && hi>0 {
+        web_strip(mut city.base[c..c+1280],day[c..c+1280],night[c..c+1280],
+            0,y,lo,hi,sky,full,city.cache.south.solar)
+    }
+    if hi>1280 {
+        web_strip(mut city.wings[w+99..w+199],md[c+1180..c+1280],mn[c+1180..c+1280],
+            1280,y,lo,hi,sky,full,city.cache.south.solar)
+    }
+}
+
+priv fn web_move_sun(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
+        ox:i32,oy:i32,level:i32) {
+    let sky=sky_bands(level)
+    let full=level==65536
+    let a=NORTH_LEFT+2*ox
+    let b=NORTH_LEFT+2*city.cache.south.solar.x
+    let top=NORTH_TOP+2*oy
+    let next=NORTH_TOP+2*city.cache.south.solar.y
+    let lo=std.num.min(a,b)
+    let hi=std.num.max(a,b)
+    let width=2*SUN_W
+    for y in 0i32..832 {
+        let old=y>=top && y<top+2*SUN_H
+        let here=y>=next && y<next+2*SUN_H
+        if old && here && a!=b {
+            // A large jump can leave a gap between disjoint grids.
+            web_band(mut city,day,night,md,mn,y,lo,std.num.min(hi,lo+width),sky,full)
+            web_band(mut city,day,night,md,mn,y,std.num.max(hi,lo+width),hi+width,sky,full)
+        } else if old!=here {
+            let x=if old {a} else {b}
+            web_band(mut city,day,night,md,mn,y,x,x+width,sky,full)
+        }
+    }
+}
+
+// The public map replaces the illustration and its two margins with the
+// same surveyed ground as the surrounding sheets. Expose those samples
+// before traffic and lighting, just as the exterior crop does. Invalidate
+// the cached plate only when light or solar coverage changes.
+fn web_sunlight(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32]) {
+    web_sunlight_at(mut city,day,night,md,mn,Conditions{})
+}
+
+fn web_sunlight_at(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],sky:Conditions) {
+    if !city.cache.south.solar.survey_center || city.cache.south.solar.data is .None {return}
+    let t=vegas_date(city.now)
+    let ox=city.cache.south.solar.x
+    let oy=city.cache.south.solar.y
+    let changed=solar_update(mut city.cache.south.solar,city.pan,t,sky,city.now)
+    let moved=ox!=city.cache.south.solar.x || oy!=city.cache.south.solar.y
+    if changed {city.cache.south.level= -1}
+    let far=far_available(city.pan,city.cache.south)
+    let level=conditions_light(t,sky)
+    if moved && !changed && !far && city.cache.clean_level==level &&
+            city.edge.west==99 && city.edge.east==100 &&
+            city.edge.west_level==level && city.edge.east_level==level {
+        web_move_sun(mut city,day,night,md,mn,ox,oy,level)
+        city.cache.aligned=false
+        return
+    }
+    if changed || moved {
+        city.cache.clean_level= -1
+        city.cache.aligned=false
+        city.edge=WingCache{}
+    }
+    if (city.cache.south.solar.strength==0 && city.cache.south.solar.plants.light==0) ||
+            far || city.cache.clean_level==level {return}
+    // web_terrain has already removed the source metadata byte.
+    if level==65536 {copy_pixels(mut city.base,0,day,0,day.len())}
+    else {expose_sky(mut city.base,day,night,level)}
+    city.edge=WingCache{}
+    update_wings(mut city.wings,md,mn,mut city.edge,-198,level)
+    update_wings(mut city.wings,md,mn,mut city.edge,200,level)
+    for y in 0u64..832 {
+        let center=y*1280
+        let side=y*199
+        solar_row(mut city.base[center..center+1280],0,y.to_i32(),city.cache.south.solar)
+        solar_row(mut city.wings[side..side+99],MAP_LEFT,y.to_i32(),city.cache.south.solar)
+        solar_row(mut city.wings[side+99..side+199],1280,y.to_i32(),city.cache.south.solar)
+    }
+    city.level=level
+    city.cache.clean_level=level
+    city.cache.aligned=false
+}

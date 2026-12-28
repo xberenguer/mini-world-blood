@@ -63,10 +63,17 @@ fn plant_material(table:[u32],day:u32,x:i32,y:i32)->u32 {
 // The first entry of the next row is the exclusive end of this row.
 const GROW_ROWS:u64=4865
 
+// All live indices share one nonnegative x key. Only the low byte
+// identifies the material. No coordinate keys are stored on disk.
+@inline
+fn growing_column(x:i32)->u32 {(x-SUMMERLIN_LEFT).to_u32()<<8}
+
 priv fn growing_read(mut rows:Vec<u32>,table:[u32],light:[u32],packed:[u8],sun:[u8],
         x:i32,y:i32,at:u64,count:i32,west:bool,pitches:u32) {
     let row=y-NORTH_TOP
-    let left=if west {WEST_LEFT} else {NORTH_LEFT}
+    // Each western strip starts at its own first column and carries
+    // a local tile array. The other three sheets all share SUN1.
+    let left=if west {x} else {NORTH_LEFT}
     let width=if west {WEST_SUN_W} else {SOLAR_W}
     let start=if west {0u64} else {32}
     let base=start+2*((row/2)*width).to_u64()
@@ -80,12 +87,11 @@ priv fn growing_read(mut rows:Vec<u32>,table:[u32],light:[u32],packed:[u8],sun:[
         // Require the solar bake's four visible ground subsamples.
         // Roof, wall and covered samples must keep their original ink.
         if !growing_open(sun,base,px-left,row) {continue}
-        rows.push(((px-WEST_LEFT).to_u32()<<8)|kind)
+        rows.push(growing_column(px)|kind)
     }
 }
 
-fn growing_rows(band:i32,light:[u32],packed:[u8],sun:[u8],pitches:u32)->Vec<u32> {
-    let rows=Vec.filled(GROW_ROWS,0u32)
+fn growing_table(band:i32,pitches:u32)->Vec<u32> {
     let table=plant_materials()
     // These colours are shared by natural, synthetic and untyped fields.
     // Add them to this sheet only, then require the registered location.
@@ -94,7 +100,14 @@ fn growing_rows(band:i32,light:[u32],packed:[u8],sun:[u8],pitches:u32)->Vec<u32>
         plant_range(mut table,GROW_SUNSET_BALL,0x73934d, -25,25)
         plant_range(mut table,GROW_SOCCER,0x669255, -22,22)
     }
-    for y in NORTH_TOP..VALLEY_BASE {
+    table
+}
+
+// The browser can yield between complete rows while the old map stays
+// visible. Both hosts scan the same verified daylight and mask in order.
+fn growing_append(mut rows:Vec<u32>,table:[u32],band:i32,light:[u32],packed:[u8],
+        sun:[u8],pitches:u32,first:i32,end:i32) {
+    for y in first..end {
         rows[(y-NORTH_TOP).to_u64()]=rows.len().to_u32()
         if band==1 && y>=0 && y<MAP_H {
             growing_read(mut rows,table,light,packed,sun,MAP_LEFT,y,(y*MAP_W).to_u64(),MAP_W,false,0)
@@ -107,10 +120,17 @@ fn growing_rows(band:i32,light:[u32],packed:[u8],sun:[u8],pitches:u32)->Vec<u32>
                 else {VALLEY_BAND+((y-MAP_H)*VALLEY_W).to_u64()}
             let x=if y<MAP_H {MAP_RIGHT} else {NORTH_LEFT}
             growing_read(mut rows,table,light,packed,sun,x,y,base,VALLEY_RIGHT-x,false,pitches)
-        } else if band==4 {
-            growing_read(mut rows,table,light,packed,sun,WEST_LEFT,y,((y-NORTH_TOP)*WEST_WIDTH).to_u64(),WEST_WIDTH,true,pitches)
+        } else if band==4 || band==5 {
+            let left=if band==5 {SUMMERLIN_LEFT} else {WEST_LEFT}
+            growing_read(mut rows,table,light,packed,sun,left,y,((y-NORTH_TOP)*WEST_WIDTH).to_u64(),WEST_WIDTH,true,pitches)
         }
     }
-    rows[GROW_ROWS-1]=rows.len().to_u32()
+    rows[(end-NORTH_TOP).to_u64()]=rows.len().to_u32()
+}
+
+fn growing_rows(band:i32,light:[u32],packed:[u8],sun:[u8],pitches:u32)->Vec<u32> {
+    let rows=Vec.filled(GROW_ROWS,0u32)
+    let table=growing_table(band,pitches)
+    growing_append(mut rows,table,band,light,packed,sun,pitches,NORTH_TOP,VALLEY_BASE)
     rows
 }
