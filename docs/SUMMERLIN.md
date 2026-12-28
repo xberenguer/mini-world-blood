@@ -30,3 +30,17 @@ The December 26, 2026 Nevada extract yielded 135,842 Summerlin ways and 1,285,23
 Build an independent reference cut centred on x −3555 instead of either survey centre. Use the same signed texture origin, the expanded radiance grid, the same vertical cuts and node bounds covering the reference. Compare 128 columns on either side of the boundary for the full 4,864 rows, excluding headers. The original 480-sample margin omitted long paths and turf crossing the boundary. With the enlarged margin all 1,245,184 packed day samples and all 1,245,184 night samples matched that continuous cut. Mean absolute luma changes across the boundary were 15.77 by day and 15.85 at night on a 255-point scale. The median between nearby columns was 16.67 by day and 16.30 at night. These comparisons concern the static map before dynamic shadows or vehicles.
 
 Keep the survey, cached layers, screenshots and observations outside version control. After a map update, repeat the join comparison and check the ballpark entrance and both shores before enabling activity on changed geometry.
+
+## Manual travel
+
+With matching maps, continue left past Lake Sahara, or choose **West valley → Las Vegas Ballpark** or **Desert Shores** in the Mac menu. The Mac and Linux cameras extend to x −12486. Loading a map does not move the camera. Returning to the centre keeps all destinations available. A Linux checkpoint stores the actual position as well as clipped positions usable by earlier readers. The Mac launcher can use the existing held-view handoff without a preference change.
+
+For an offline comparison use the same prepared directory, including the earlier map, sunlight and local plate files. The first command writes nine full-size sample frames. The other two each write `view-proof.ppm`.
+
+```sh
+./projector --summerlin-check
+./projector --view-proof 1798401600000 -9728 3780
+./projector --view-proof 1798437600000 -10080 -700
+```
+
+On macOS and ARM64 Debian, independent builds of both version 2 surveys matched byte for byte. Each host passed 185 targeted release tests with guards, 102 comparisons with a scalar map reader and 120 forced redraws. All 19 offline comparisons matched across the hosts. The checks include alternate half-pixel alignments, movement back across the old limit, night, low sun and midday. A missing, swapped or corrupt layer preserved the previous output. With a v1 west file, the west airport remained available and matched the v2 render.
