@@ -6,7 +6,9 @@ city. Never create geometry from the score or assume an unlit road from
 the absence of a municipal lamp record. Read only verified survey files.
 """
 from argparse import ArgumentParser
+from collections import Counter
 import csv
+from math import isfinite, log2
 from pathlib import Path
 import struct
 
@@ -52,11 +54,26 @@ def climate(folder):
 
 def lot_pixels(folder):
     idx = directory(folder/'lots.bin')
-    packed = np.fromfile(folder/'lots.bin', 'u1', offset=32+idx.size*4).reshape(-1,8)
-    if idx[-1] != len(packed):
+    with (folder/'lots.bin').open('rb') as f:
+        f.seek(32+idx.size*4)
+        return lot_sections(idx, f.read())
+
+
+def lot_sections(idx, packed):
+    # VLT1 indexes origins. Each 8-byte span can reach only the next tile.
+    if int(idx[-1])*8 != len(packed):
         raise ValueError('bad VLT1 spans')
-    widths = np.r_[0, packed[:,2].cumsum(dtype=np.int64)]
-    return np.diff(widths[idx])
+    totals = [0]*(len(idx)-1)
+    for tile in range(len(totals)):
+        for pos in range(8*int(idx[tile]), 8*int(idx[tile+1]), 8):
+            width = packed[pos+2]
+            spill = max(0, packed[pos]+width-EDGE)
+            totals[tile] += width-spill
+            if spill:
+                if (tile+1)%NC == 0:
+                    raise ValueError('VLT1 span outside grid')
+                totals[tile+1] += spill
+    return totals
 
 
 def support(folder):
@@ -65,16 +82,21 @@ def support(folder):
     if index.size != NC*NR:
         raise ValueError('bad BSN1 directory')
     occupied = np.zeros(NC*NR, dtype='i4')
-    development = occupied.copy()
+    development = np.full_like(occupied, -1)  # Missing BSN1 density.
     with path.open('rb') as f:
         for i in np.flatnonzero(index):
             f.seek(int(index[i]))
             head = f.read(3152)
+            if len(head) != 3152:
+                raise ValueError('short BSN1 header')
             height, blocks = struct.unpack_from('<HH', head)
-            if height > 19 or blocks > 1024:
+            if height > 19 or not 1 <= blocks <= 1024:
                 raise ValueError('bad BSN1 header')
             if height:
-                occupied[i] = np.count_nonzero(np.frombuffer(f.read(16384), 'u1'))*4
+                plane = f.read(16384)
+                if len(plane) != 16384:
+                    raise ValueError('short BSN1 height plane')
+                occupied[i] = np.count_nonzero(np.frombuffer(plane, 'u1'))*4
             density = np.frombuffer(head, 'u1', 1089, offset=2056)
             development[i] = round(density.mean())
     return occupied, development
@@ -95,9 +117,15 @@ def fixtures(path):
     w = struct.unpack_from('<16I',data)
     if w[0]!=0x31504c56 or w[5:9]!=(39,28,44,20) or len(data)!=31704:
         raise ValueError('invalid VLP1')
-    out = np.zeros((NR, NC), dtype=np.int64)
-    out[28:48,39:83] = np.diff(np.frombuffer(data, '<u2', 881, 64)).reshape(20,44)
-    return out.ravel()
+    offsets = struct.unpack_from('<881H', data, 64)
+    if offsets[0] or offsets[-1] != 7468:
+        raise ValueError('invalid VLP1 directory')
+    out = [-1]*(NC*NR)
+    for i, (a, b) in enumerate(zip(offsets, offsets[1:])):
+        if a > b:
+            raise ValueError('invalid VLP1 offsets')
+        out[(28+i//44)*NC+39+i%44] = b-a
+    return out
 
 
 def records(folder, traffic=None, lamps=None):
@@ -129,18 +157,79 @@ def records(folder, traffic=None, lamps=None):
                            windows=int(windows[i]),poles=int(lights[i]))
 
 
+def viirs_mean(nodes, col, row):
+    """Same shared edges as climate(), on the unquantized registered grid."""
+    total = 0.0
+    weights = (1, 2, 2, 2, 1)
+    for j, wy in enumerate(weights):
+        line = nodes[4*row+j]
+        for i, wx in enumerate(weights):
+            value = float(line[4*col+i])
+            if not isfinite(value) or not 0 <= value < 20000:
+                return None
+            total += value * wx * wy
+    return total / 64
+
+
+def relative(rows, nodes):
+    """One signed review metric. Hold out each tile from its own baseline."""
+    groups = {}
+    for q in rows:
+        light = viirs_mean(nodes, q['col'], q['row'])
+        q.update(viirs=light, peers=0, peer_median=None, delta_log2=None)
+        if q['inner'] or q['water'] >= EDGE*EDGE//2:
+            q['status'] = 'masked'
+        elif light is None:
+            q['status'] = 'missing_light'
+        elif not 0 <= q['density'] <= 255 or min(q['height'], q['lots']) < 0:
+            q['status'] = 'missing_support'
+        else:
+            # Presence, development byte in eighths, built land in quarters.
+            key = (bool(q['height'] or q['lots']), q['density']//32, min(3, q['built']//16384))
+            groups.setdefault(key, []).append(q)
+            q['status'] = 'few_peers'
+    for group in groups.values():
+        group.sort(key=lambda q:q['viirs'])
+        n = len(group)-1
+        for index, q in enumerate(group):
+            q['peers'] = n
+            if n < 8:
+                continue
+            lo, hi = (n-1)//2, n//2
+            a = group[lo + (index <= lo)]['viirs']
+            b = group[hi + (index <= hi)]['viirs']
+            median = (a+b)/2
+            q.update(status='ranked', peer_median=median,
+                     delta_log2=log2(1+q['viirs'])-log2(1+median))
+    return sorted((q for q in rows if q['status']=='ranked'),
+                  key=lambda q:(-abs(q['delta_log2']), q['row'], q['col']))
+
+
+def report_relative(rows, path):
+    from pins import NIGHT
+    from registration import CLIMATE, read_array
+    nodes = read_array(path, CLIMATE, '<f4', NIGHT)
+    ranked = relative(rows, nodes)
+    print('Relative VIIRS review', dict(Counter(q['status'] for q in rows)))
+    for sign, label in ((1, 'Brighter'), (-1, 'Darker')):
+        picks = [q for q in ranked if sign*q['delta_log2'] > 0][:6]
+        print(label, 'than peers (pan_x, pan_y, delta_log2, peers)',
+              [(q['pan_x'], q['pan_y'], round(q['delta_log2'], 5), q['peers']) for q in picks])
+
+
 def review(rows):
     outer = [q for q in rows if not q['inner']]
     road = [q for q in outer if q['roads'] or q['local']]
     missing = [q for q in road if q['windows']==0]
     no_homes = [q for q in outer if not(q['height'] or q['lots']) and q['water'] < 32768]
-    recent = [q for q in outer if q['lots']+q['height'] and not q['poles']]
+    recent = [q for q in outer if q['lots']+q['height'] and q['poles']==0]
     print('Registered tiles', len(rows), 'fully exterior', len(outer), 'road tiles', len(road))
-    print('Road tiles without regional stream windows', len(missing))
+    print('Road tiles without regional stream windows', len(missing),
+          'unknown', sum(q['windows'] < 0 for q in road))
     for name, part, key in (
             ('Check bright land without roof samples', no_homes, lambda q:q['light']*(q['built']+2048)),
             ('Review potential travel gaps', missing, lambda q:q['roads']+q['local']),
-            ('Check built-up areas beyond lamp coverage', recent, lambda q:q['light']*(q['height']+q['lots']))):
+            ('Structure samples with zero registered poles inside VLP1', recent, lambda q:q['light']*(q['height']+q['lots']))):
         top = sorted(part,key=key,reverse=True)
         picks = []
         for q in top:
@@ -157,8 +246,12 @@ def main():
     cli.add_argument('--traffic',type=Path)
     cli.add_argument('--lamps',type=Path)
     cli.add_argument('--csv',type=Path)
+    cli.add_argument('--relative', type=Path, metavar='NIGHT_NPY',
+                     help='rank continuous VIIRS against mapped peers using pinned night.npy')
     opts = cli.parse_args()
     rows = list(records(opts.folder, opts.traffic, opts.lamps))
+    if opts.relative:
+        report_relative(rows, opts.relative)
     if opts.csv:
         with opts.csv.open('x',newline='',encoding='utf8') as f:
             w = csv.DictWriter(f,rows[0].keys(),lineterminator='\n')

@@ -6,6 +6,10 @@
 
 ## 28 December 2026
 
+### More buildings and a check on night lighting
+
+The [expanded neighborhoods](docs/OUTERHOMES.md#what-the-data-can-tell-us) now include 214,334 additional outlines. The new edition adds 17,097 of those and uses source heights for 140,470 buildings. The [regional audit](docs/REGIONALTRAFFIC.md#finding-places-to-check-at-night) separates missing measurements from empty sections. It now counts roofs on both sides of each section boundary.
+
 ### Keeping streets and roofs aligned during a pan
 
 The [offline panning check](docs/OUTERHOMES.md#install-or-reproduce) matched 692,772,990 overlapping ground samples across 810 comparisons on each of macOS and Linux. A separate check of the displayed frames compared the six outer blocks and four approaches to the original city at 9:30 a.m. and 2 a.m. on December 28. All 46,267,200 pixels in the shared complete 5 × 7 cells agreed after a move of 520 by 518 pixels. The display clips the top and bottom rows, so those partial letters were excluded. Repeat the check after updating the six map files or changing the tile cache. Check actual roof coverage separately at the two subdivisions below.
