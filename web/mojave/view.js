@@ -122,7 +122,7 @@ function display(data) {
   view.east = data.east;
   view.north = data.north;
   const altitude = data.height.toLocaleString('en-US') + ' m';
-  const extra = data.snow > 0 ? ' · seasonal snow ' + data.snow + '%' : '';
+  const extra = data.snow > 0 ? ' · recurring snow signal' : '';
   const detail = data.months === 12 ? '' : data.months ? ' · ' + data.months + '/12 months' : ' · no vegetation estimate';
   $('land').textContent = names[data.land] + ' · ' + altitude + extra + (data.land === 7 ? '' : detail);
   $('point').textContent = '11N  ' + data.targetE + ' E  ' + data.targetN + ' N';

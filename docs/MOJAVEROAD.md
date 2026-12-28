@@ -25,10 +25,12 @@ are separate work.
   segment at each knot and the incoming segment at the end. Turns
   can change heading by up to 23.8 degrees in one step.
 * The map is UTM zone 11N, EPSG:32611. The 1,920 × 1,600 overview
-  covers east [320000, 704000) and north [3712000, 4032000).
+  covers east [320000, 704000) and north (3712000, 4032000].
   For a 200 m pixel grid with row zero at the top, use
   `floor((east - 320000) / 200)` and
-  `1599 - floor((north - 3712000) / 200)`. Connect **every** pair of
+  `floor((4032000 - north) / 200)`. An exact horizontal boundary
+  belongs to the row below it. Centre (512000, 3886000) selects
+  column 960 and row 730. Connect **every** pair of
   consecutive knots. The longest straight chord spans 14.47 km.
 
 ## Source geometry
