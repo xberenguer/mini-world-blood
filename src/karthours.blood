@@ -1,0 +1,79 @@
+namespace projector
+
+// Las Vegas Mini Grand Prix. The operator's winter and spring notice
+// matches the 2026-27 weekdays. Keep that list finite. See docs/KARTS.md.
+fn kart_hours(t:VegasTime)->(i32,i32) {
+    let day=t.day
+    if t.year==2026 && t.month==12 && day>=19 {
+        if day==19 {return (15,22)}
+        if day==24 {return (10,17)}
+        if day==25 {return (12,18)}
+        if day==31 {return (11,18)}
+        return (10,23)
+    }
+    if t.year==2027 {
+        if t.month==1 {
+            if day<=3 || day==17 {return (10,23)}
+            if day==4 || day==18 {return (10,21)}
+        }
+        if t.month==2 {
+            if day==14 {return (10,23)}
+            if day==15 {return (10,21)}
+        }
+        if t.month==3 {
+            if (day>=14 && day<=19) || day==26 {return (10,23)}
+            if day==25 {return (11,23)}
+        }
+    }
+    let weekend=t.weekday==6 || t.weekday==0
+    let late=t.weekday==5 || t.weekday==6
+    (if weekend {10i32} else {11},if late {22i32} else {21})
+}
+
+@derive(Copy,Eq)
+struct KartDay {
+    open:bool=false,lights:i32=0,wet:i32=0,heat:i32=0,chance:i32=0,date:i32=0
+}
+
+fn kart_visible(p:Pan)->bool {
+    p.west && south_overlap(p, -3150,72, -3075,130)
+}
+
+fn kart_registered(raw:[u8])->bool {
+    west_site_stamp(raw,[( -3143,102),( -3131,108),( -3127,91),
+        ( -3117,87),( -3113,116),( -3082,99)])==0xa1d2e6cb7481fd81
+}
+
+fn kart_day(t:VegasTime,clock:DistrictClock)->KartDay {
+    let span=kart_hours(t)
+    let ms=minute_ms(t,clock.now).to_i32()
+    let sky=if clock.sky.interpolated {clock.sky} else {settled(clock.sky)}
+    let wet=std.num.max(sky.wet,sky.storm_light)
+    if ms<span.0*3600000 || ms>=span.1*3600000 {return KartDay{wet:wet}}
+    let edge=std.num.min(ms-span.0*3600000,span.1*3600000-ms)
+    let lights=lamp_fade(edge,120000)*(256-t.daylight)/256
+    let heat=breeze_heat(t,ms)
+    let busy=t.weekday==0 || t.weekday==6 || holiday(t) || span.0==10 || span.1==23
+    let usual=if busy {278i32} else {134+lamp_fade(ms-14*3600000,10800000)/2}
+    let chance=usual*(256-lamp_fade(heat-870,165)/2)/256
+    KartDay{open:true,lights:lights,wet:wet,heat:heat,chance:chance,date:t.year*512+t.month*32+t.day}
+}
+
+// The public opening and closing times fall on whole hours. Offset
+// the four staging areas within a five-minute window so every last
+// heat can finish before close, including on short holiday evenings.
+fn kart_age(phase:i64,lane:i32)->i32 {
+    ((phase%300000+300000)%300000).to_i32()-lane*8900
+}
+
+fn kart_entries(day:KartDay,phase:i64,lane:i32)->i32 {
+    if !day.open || day.wet>=256 {return 0}
+    let cap=[4i32,3,2,1][lane.to_u64()]
+    let slot=((phase%86400000+86400000)%86400000/300000).to_i32()
+    let draw=grain(day.date,slot*71+lane*179)
+    if draw%256>=day.chance {return 0}
+    let starters=1+((draw/256)%cap)
+    if day.chance>=256 {return cap}
+    if day.chance<156 {return std.num.min(starters,2i32)}
+    starters
+}
