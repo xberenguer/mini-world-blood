@@ -1,0 +1,83 @@
+namespace projector
+
+test "Nevada roofs follow both Mercator row lattices across the northing join" {
+    assert std.f64.abs(nv_raster_y(-2464.0)-5391.5)<0.000001
+    assert std.f64.abs(nv_raster_y(232.0)-2695.5)<0.000001
+    assert std.f64.abs(nv_raster_y(2928.0)+0.5)<0.000001
+    for j in 0u64..5392 {
+        let n=nv_pixel_north(j)
+        assert std.f64.abs(nv_raster_y(n)-j.to_f64())<0.000001
+        assert std.f64.abs(n-2927.5+j.to_f64())<0.11
+    }
+}
+
+test "Nevada roofs use eroded interiors and allow only three exterior steps" {
+    let area=[0u8;576]
+    for y in 6u64..18 {
+        for x in 6u64..18 {area[y*24+x]=8}
+    }
+    assert nv_depth(mut area,24,24)==11
+    assert area[2*24+6]==0 && area[3*24+6]==4
+    assert area[4*24+4]==0 && area[4*24+5]==4
+    assert area[6*24+6]==9 && area[7*24+7]==10 && area[8*24+8]==11
+    assert area[17*24+17]==9 && area[18*24+18]==4 && area[20*24+20]==0
+}
+
+priv fn nv_test_patch(mut pixels:[u8],r:u8,g:u8,b:u8,ir:u8) {
+    for y in 16u64..32 {
+        for x in 16u64..36 {
+            let j=y*NV_ROW+x*4
+            pixels[j]=r
+            pixels[j+1]=g
+            pixels[j+2]=b
+            pixels[j+3]=ir
+        }
+    }
+}
+
+test "Nevada roofs distinguish a blue plane from water, vegetation, shadow and an empty pad" {
+    // Synthetic bands in the first 48 rows. All four sides are visible.
+    let image=Vec.filled(48*NV_ROW,98u8)
+    let rows=[0.0f64;48]
+    for j in 0u64..48 {rows[j]=nv_pixel_north(j)}
+    let a=MapPin{x:-5432.0,y:2912.0}
+    let b=MapPin{x:-5412.0,y:2912.0}
+    let c=MapPin{x:-5412.0,y:2896.0}
+    let d=MapPin{x:-5432.0,y:2896.0}
+    let pts=[a,b,c,d,a]
+    let scratch=[0u8;16384]
+    assert !nv_observed(image,pts,rows,mut scratch)
+    nv_test_patch(mut image,85,180,205,30)
+    assert !nv_observed(image,pts,rows,mut scratch)
+    nv_test_patch(mut image,85,180,205,124)
+    assert nv_observed(image,pts,rows,mut scratch)
+    assert nv_observed(image,[a,d,c,b,a],rows,mut scratch)
+    assert nv_observed(image,[a,a,b,c,d,a],rows,mut scratch)
+    assert !nv_observed(image,pts,rows,mut scratch[..15])
+    nv_test_patch(mut image,65,132,80,196)
+    assert !nv_observed(image,pts,rows,mut scratch)
+    nv_test_patch(mut image,27,36,32,35)
+    assert !nv_observed(image,pts,rows,mut scratch)
+    let far=MapPin{x:-5447.0,y:2910.0}
+    assert !nv_observed(image,[far,b,c,d,far],rows,mut scratch)
+}
+
+test "Nevada roofs require aligned contrast and exclude parallel dark pavement edges" {
+    let edge=NvBoundary{count:100,aligned:30,inside:850.0,outside:1300.0,contrast:2000.0,
+        chain:10,chain_axis:MapPin{x:9.0,y:0.0}}
+    assert nv_supported(edge,false)
+    assert !nv_supported(edge,true)
+    edge.aligned=29
+    assert !nv_supported(edge,false)
+    edge.inside=1800.0
+    edge.aligned=40
+    edge.strong=24
+    edge.strong_axis=MapPin{x:24.0,y:0.0}
+    assert !nv_supported(edge,false)
+    edge.strong_axis.x=1.0
+    assert nv_supported(edge,false)
+    assert !nv_supported(NvBoundary{},false)
+    let s=survey()
+    assert nevada_evidence(s,[],[]) is .None
+    provide {std.sys.Host} {assert read_nevada_evidence("",s,[]) is .None}
+}

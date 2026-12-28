@@ -1,0 +1,150 @@
+namespace projector
+
+// The service interpolates each 2696-row image linearly in Web
+// Mercator. The row breaks below are the projected local northings
+// -2464, 232, 2928 m divided by the projection radius.
+priv fn nv_raster_y(n:f64)->f64 {
+    let lat=(36.091667+n/111000.0)*(std.f64.PI/180.0)
+    let v=std.f64.ln((1.0+std.f64.sin(lat))/std.f64.cos(lat))
+    let middle=0.676299346306239
+    if n>=232.0 {
+        (0.6768240341249274-v)*2696.0/(0.6768240341249274-middle)-0.5
+    } else {
+        2695.5+(middle-v)*2696.0/(middle-0.6757748206173732)
+    }
+}
+
+priv fn nv_pixel_north(row:u64)->f64 {
+    // The service grid is within 11 cm of a local one-metre lattice.
+    // Invert the smooth residual twice at each row center.
+    let n=2927.5-row.to_f64()
+    for step in 0i32..2 {n+=nv_raster_y(n)-row.to_f64()}
+    n
+}
+
+priv fn nv_contains(pts:[MapPin],x:f64,y:f64)->bool {
+    let inside=false
+    let a=pts[0]
+    for i in 1u64..pts.len() {
+        let b=pts[i]
+        if (a.y>y)!=(b.y>y) && x<a.x+(y-a.y)*(b.x-a.x)/(b.y-a.y) {inside=!inside}
+        a=b
+    }
+    inside
+}
+
+@derive(Copy)
+struct NvCore {
+    valid:bool=false,asphalt:bool=false
+}
+
+// Mark depth from the outline in four-neighbor steps. Values 9, 10,
+// 11 are inside with zero, one or two erosions. Value 4 is a three
+// pixel exterior ring. The caller supplies six pixels of padding.
+priv fn nv_depth(mut mask:[u8],width:i32,height:i32)->u8 {
+    let mid=0i32
+    let core=0i32
+    for y in 6i32..height-6 {
+        for x in 6i32..width-6 {
+            let i=y*width+x
+            if mask[i.to_u64()]!=8 {continue}
+            let depth=3i32
+            for dy in -3i32..=3 {
+                let reach=3-std.i32.abs(dy)
+                for dx in -reach..=reach {
+                    let j=(i+dy*width+dx).to_u64()
+                    if mask[j]<8 {
+                        mask[j]=4
+                        depth=std.num.min(depth,std.i32.abs(dy)+std.i32.abs(dx))
+                    }
+                }
+            }
+            mask[i.to_u64()]=(8+depth).to_u8()
+            if depth>=2 {mid+=1}
+            if depth>=3 {core+=1}
+        }
+    }
+    if core>=10 {11} else if mid>=5 {10} else {9}
+}
+
+priv fn nv_surface(image:[u8],pts:[MapPin],rows:[f64],mut mask:[u8])->NvCore {
+    let w=pts[0].x
+    let e=w
+    let s=pts[0].y
+    let n=s
+    for p in pts {
+        if !(p.x>= -5440.0 && p.x<=2552.0 && p.y>= -2456.0 && p.y<=2920.0) {return NvCore{}}
+        w=std.f64.min(w,p.x)
+        e=std.f64.max(e,p.x)
+        s=std.f64.min(s,p.y)
+        n=std.f64.max(n,p.y)
+    }
+    let col=5448+std.f64.floor(w).to_i32()-6
+    let row=2928-std.f64.ceil(n).to_i32()-6
+    let width=5448+std.f64.ceil(e).to_i32()+6-col
+    let height=2928-std.f64.floor(s).to_i32()+6-row
+    let length=(width*height).to_u64()
+    if length>mask.len() {return NvCore{}}
+    for j in 0u64..length {mask[j]=0}
+    for y in 6i32..height-6 {
+        let north=rows[(row+y).to_u64()]
+        for x in 6i32..width-6 {
+            if nv_contains(pts,(col+x).to_f64()-5447.5,north) {mask[(y*width+x).to_u64()]=8}
+        }
+    }
+    let limit=nv_depth(mut mask,width,height)
+    let total=0i32
+    let canopy=0i32
+    let blue=0i32
+    let core=0i32
+    let growth=0i32
+    let water=0i32
+    let dark=0i32
+    let below=0i32
+    let low=0i32
+    let high=1020i32
+    let warm=0i32
+    let inner=0i64
+    let outer=0i64
+    let ring=0i32
+    for y in 0i32..height {
+        for x in 0i32..width {
+            let depth=mask[(y*width+x).to_u64()]
+            if depth==0 {continue}
+            let j=4*((row+y)*8008+col+x).to_u64()
+            let r=image[j].to_i32()
+            let g=image[j+1].to_i32()
+            let b=image[j+2].to_i32()
+            let ir=image[j+3].to_i32()
+            let luma=r+2*g+b
+            if depth==4 {
+                outer+=luma.to_i64()
+                ring+=1
+                continue
+            }
+            if luma+ir==0 {return NvCore{}}
+            total+=1
+            let wet=b>r+19 && g>r+13 && 100*ir<55*g
+            if wet {blue+=1}
+            if 100*(ir-r)>24*(ir+r+1) && ir>80 && 100*g>86*r {canopy+=1}
+            if depth<limit {continue}
+            core+=1
+            inner+=luma.to_i64()
+            warm+=r-b
+            if wet {water+=1}
+            if 10*ir>16*r && ir>90 && 100*g>91*r && 100*g>94*b {growth+=1}
+            if luma<280 {dark+=1}
+            if luma<300 {
+                below+=1
+                low=std.num.max(low,luma)
+            } else {high=std.num.min(high,luma)}
+        }
+    }
+    // Test the median without sorting. When the center straddles
+    // the cutoff, only the nearest value on each side matters.
+    if core==0 || ring==0 || 2*below>core || (2*below==core && low+high<600) ||
+        10*water>core || 100*blue>12*total || 4*canopy>total ||
+        5*growth>core || 5*dark>2*core {return NvCore{}}
+    let asphalt=warm<15*core && (inner+20*core.to_i64())*ring.to_i64()<outer*core.to_i64()
+    NvCore{valid:true,asphalt:asphalt}
+}

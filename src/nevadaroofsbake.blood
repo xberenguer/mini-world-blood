@@ -1,0 +1,66 @@
+namespace projector
+
+// All 4,258 complete rings in the lower band belong to the shared
+// west/valley bake. Keep the seven south/valley crossings out until
+// that neighboring sheet can receive an identical set.
+const DISTRICT_WAYS:u64=4258
+const DISTRICT_POINTS:u64=29424
+
+fn district_id(id:u64)->bool {
+    id>NEVADA_ROOF_ID && id<=NEVADA_ROOF_ID+NEVADA_ROOF_RECORDS
+}
+
+priv fn district_ring(points:[MapPin])->bool {
+    if !nv_loop(points) {return false}
+    for p in points {
+        if !(p.y>=MAP_H.to_f64() && p.y<VALLEY_BASE.to_f64() &&
+            p.x>=WEST_LEFT.to_f64() && p.x<VALLEY_RIGHT.to_f64()) {return false}
+    }
+    true
+}
+
+// Append after decoding the complete original survey. Existing way
+// indexes stay stable. Both 128-sample halos see the very same ring
+// before the normal crop, terrain, solar and exposure passes.
+fn district_append(mut data:Survey,extra:Survey)->bool {
+    if data.timestamp!=NEVADA_SUPPLEMENT_STAMP.to_i64() || extra.timestamp!=data.timestamp ||
+        !data.valley || data.north || data.hacienda ||
+        extra.ways.len()!=NEVADA_SUPPLEMENT_WAYS || extra.points.len()!=NEVADA_SUPPLEMENT_POINTS {return false}
+    for w in data.ways {if district_id(w.id) {return false}}
+    let count=0u64
+    let size=0u64
+    for w in extra.ways {
+        if w.kind!=.Tower || !w.closed || !district_id(w.id) || w.start>=w.end || w.end>extra.points.len() {return false}
+        if !district_ring(extra.points[w.start..w.end]) {continue}
+        count+=1
+        size+=w.end-w.start
+    }
+    if count!=DISTRICT_WAYS || size!=DISTRICT_POINTS {return false}
+    for source in extra.ways {
+        let points=extra.points[source.start..source.end]
+        if !district_ring(points) {continue}
+        let w=source
+        w.start=data.points.len()
+        for p in points {data.points.push(p)}
+        w.end=data.points.len()
+        data.ways.push(w)
+    }
+    true
+}
+
+priv fn district_input()->bool needs {std.sys.Fs} {
+    let raw=try {std.sys.Fs.read_regular_bounded_nofollow("nevada-latest.osm.pbf",124670407)?}
+        catch {std.sys.IoError{..}=>return false}
+    nevada_district_input(raw.view_of())
+}
+
+fn prepare_district()->i32 needs {std.sys.Fs,std.sys.Stdio} {
+    let extra=read_nevada_supplement("nevada-roofs.bin",NEVADA_SUPPLEMENT_STAMP)
+    if extra is .None || !district_input() {
+        std.sys.Stdio.eprintln("Need matching nevada-roofs.bin and nevada-latest.osm.pbf. See docs/NEVADAROOFS.md.")
+        return 3
+    }
+    if solar_maps(extra)!=0 || west_maps(extra)!=0 {return 3}
+    std.sys.Stdio.eprintln("District survey · ${DISTRICT_WAYS} additional outlines · ${NEVADA_SUPPLEMENT_CREDIT}")
+    0
+}

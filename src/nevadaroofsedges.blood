@@ -1,0 +1,135 @@
+namespace projector
+
+@derive(Copy)
+struct NvBoundary {
+    count:i32=0,aligned:i32=0,strong:i32=0,chain:i32=0
+    contrast:f64=0.0,inside:f64=0.0,outside:f64=0.0
+    strong_axis:MapPin=MapPin{},chain_axis:MapPin=MapPin{}
+}
+
+@derive(Copy)
+struct NvEdge {
+    peak:i32=0,sign:f64=0.0,reliable:bool=false
+    light:bool=false,dark:bool=false,strong:bool=false
+}
+
+// Bilinear RGB on a normal from five metres outside to five inside.
+// nv_surface established eight metres of clearance around the ring.
+priv fn nv_profile(image:[u8],p:MapPin,normal:MapPin,mut line:[f64]) {
+    for i in 0u64..11 {
+        let d=i.to_f64()-5.0
+        let x=p.x+d*normal.x+5447.5
+        let y=nv_raster_y(p.y+d*normal.y)
+        let u=x-x.to_u64().to_f64()
+        let v=y-y.to_u64().to_f64()
+        let offset=x.to_u64()*4+y.to_u64()*NV_ROW
+        for c in 0u64..3 {
+            let a=offset+c
+            let b=a+NV_ROW
+            line[3*i+c]=(1.0-v)*((1.0-u)*image[a].to_f64()+u*image[a+4].to_f64())+
+                              v*((1.0-u)*image[b].to_f64()+u*image[b+4].to_f64())
+        }
+    }
+}
+
+priv fn nv_edge(line:[f64],mut sums:NvBoundary)->NvEdge {
+    let peak=0.0f64
+    let largest=0.0f64
+    let at=0u64
+    let here=0u64
+    let indoor=0.0f64
+    let outdoor=0.0f64
+    for i in 0u64..9 {
+        let a=3*i
+        let diff=(std.f64.abs(line[a+6]-line[a])+std.f64.abs(line[a+7]-line[a+1])+
+                  std.f64.abs(line[a+8]-line[a+2]))/3.0
+        if diff>largest {largest=diff;at=i}
+        if i<3 {outdoor+=diff}
+        else if i>5 {indoor+=diff}
+        else if diff>peak {peak=diff;here=i}
+    }
+    // Compare the mean samples 1–2 m to either side of the boundary.
+    let delta=0.0f64
+    let signed=0.0f64
+    let direction=0.0f64
+    for c in 0u64..3 {
+        let v=(line[18+c]+line[21+c]-line[9+c]-line[12+c])*0.5
+        let weight=if c==1 {0.5} else {0.25}
+        delta+=std.f64.abs(v)
+        signed+=v*weight
+        direction+=(line[3*here+6+c]-line[3*here+c])*weight
+    }
+    delta/=3.0
+    sums.count+=1
+    sums.contrast+=delta
+    sums.inside+=indoor/3.0
+    sums.outside+=outdoor/3.0
+    let center=at>=3 && at<=5
+    if center && peak>22.0 {sums.aligned+=1}
+    NvEdge{peak:here.to_i32(),sign:direction,light:signed>25.0,dark:signed< -25.0,
+        strong:peak>25.0 && delta>26.0 && peak>indoor*(0.83/3.0),
+        reliable:center && peak>=20.0 && delta>21.0 && signed*direction>0.0}
+}
+
+priv fn nv_follows(a:NvEdge,b:NvEdge)->bool {
+    a.sign*b.sign>0.0 && std.i32.abs(a.peak-b.peak)<=1
+}
+
+priv fn nv_side(image:[u8],a:MapPin,b:MapPin,winding:f64,mut sums:NvBoundary) {
+    let x=b.x-a.x
+    let y=b.y-a.y
+    let length=std.f64.sqrt(x*x+y*y)
+    let count=length.to_i32()
+    if count<2 {return}
+    let normal=MapPin{x:-winding*y/length,y:winding*x/length}
+    let light=0i32
+    let dark=0i32
+    let strong=0i32
+    let chain=0i32
+    let last= -3i32
+    let older=NvEdge{}
+    let prev=NvEdge{}
+    let line=[0.0f64;33]
+    for i in 0i32..count {
+        let t=(i.to_f64()+0.5)/count.to_f64()
+        nv_profile(image,MapPin{x:a.x+t*x,y:a.y+t*y},normal,mut line)
+        let sample=nv_edge(line,mut sums)
+        if sample.light {light+=1}
+        if sample.dark {dark+=1}
+        if sample.strong {strong+=1}
+        // Count each sample once even when several adjacent triples
+        // follow the same peak. Two reliable samples support a triple.
+        if i>=2 && nv_follows(older,prev) && nv_follows(prev,sample) &&
+            ((prev.reliable && (older.reliable || sample.reliable)) || (older.reliable && sample.reliable)) {
+            chain+=std.num.min(3,i-last)
+            last=i
+        }
+        older=prev
+        prev=sample
+    }
+    // Double the angle so parallel walls on opposing sides agree.
+    let u=normal.x*normal.x-normal.y*normal.y
+    let v=2.0*normal.x*normal.y
+    sums.chain_axis.x+=u*chain.to_f64()
+    sums.chain_axis.y+=v*chain.to_f64()
+    sums.chain+=chain
+    let consistent=std.num.max(light,dark)
+    if consistent>=2 && 100*consistent>=45*count {
+        sums.strong_axis.x+=u*strong.to_f64()
+        sums.strong_axis.y+=v*strong.to_f64()
+        sums.strong+=strong
+    }
+}
+
+priv fn nv_axis(v:MapPin,count:i32)->f64 {
+    std.f64.sqrt(v.x*v.x+v.y*v.y)/std.num.max(1,count).to_f64()
+}
+
+priv fn nv_supported(b:NvBoundary,asphalt:bool)->bool {
+    if b.count==0 || (asphalt && nv_axis(b.chain_axis,b.chain)>0.85) {return false}
+    let plane=b.inside<0.70*b.contrast && b.outside>1.3*b.inside &&
+        b.contrast>18.0*b.count.to_f64() && 10*b.aligned>=3*b.count
+    let sides=5*b.aligned>=2*b.count && 100*b.strong>=24*b.count &&
+        nv_axis(b.strong_axis,b.strong)<0.90
+    plane || sides
+}
