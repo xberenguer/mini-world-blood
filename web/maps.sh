@@ -17,7 +17,10 @@ blood build projector.main --release -o survey
 if [[ -n ${PBF:-} ]]; then
     cp -- "$PBF" nevada-latest.osm.pbf
 else
-    curl -fLsS --retry 3 --max-time 240 -o nevada-latest.osm.pbf \
+    # The runner can lose the connection before the first HTTP reply.
+    # Retry only this public GET and still require the pinned digest.
+    curl -fLsS --retry 5 --retry-all-errors --retry-max-time 240 \
+        --connect-timeout 15 --max-time 240 -o nevada-latest.osm.pbf \
         https://download.geofabrik.de/north-america/us/nevada-261226.osm.pbf
 fi
 echo '9c3bddcb5d2fcbc0c648e59301325a34def8986118c1943c26db9afa77ee3c25  nevada-latest.osm.pbf' | sha256sum -c -

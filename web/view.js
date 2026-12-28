@@ -9,6 +9,7 @@ const destinations = [
   [12, 'Harry Reid Airport', 1], [25, 'Allegiant Stadium', 3], [24, 'UNLV', 2],
   [16, 'Town Square', 3], [17, 'Sunset Park', 3], [18, 'Silverton', 3],
   [19, 'South Point', 3], [23, 'Cactus Garden', 3],
+  [31, 'St John the Baptist', 3], [32, 'Spanish Trail', 4],
   [26, 'North Las Vegas Airport', 4], [27, 'Springs Preserve', 4], [28, 'Lake Sahara', 4]
 ];
 for (const [code, name] of destinations) place.add(new Option(name, code));
@@ -19,12 +20,27 @@ const format = new Intl.DateTimeFormat('en-US', {
 const localTime = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'America/Los_Angeles', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
 });
+const reportTime = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', timeZoneName: 'short',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+});
 const controls = document.querySelectorAll('.controls :is(button, select, input)');
 const enable = on => controls.forEach(el => { el.disabled = !on; });
 enable(false);
 let requested = 1, layer = 0, frames = 0, pointer, deferred, fallback, lastMinute, errorTimer;
+const edition = document.documentElement.dataset.edition;
+const illustrated = new URL(location.href).searchParams.get('map') !== 'survey';
 const worker = new Worker(new URL('./worker.js', import.meta.url));
 const tell = data => worker.postMessage(data);
+const weather = byId('weather'), weatherTip = byId('weather-tip');
+const weatherOff = weatherTip.textContent;
+let lastReport = 0;
+weather.checked = false;
+weather.onchange = () => {
+  lastReport = 0;
+  weatherTip.textContent = weather.checked ? 'Waiting for the city clock…' : weatherOff;
+  tell({ type: 'weather', enabled: weather.checked });
+};
 
 function notice(message, fatal = false) {
   clearTimeout(errorTimer);
@@ -33,6 +49,7 @@ function notice(message, fatal = false) {
   loading.hidden = true;
   if (fatal) {
     worker.terminate();
+    weather.disabled = true;
     enable(false);
     status.textContent = 'Stopped';
     status.dataset.state = 'loading';
@@ -77,10 +94,19 @@ function present(data) {
   }
   if (!layer) {
     enable(true);
+    weather.disabled = data.observed === undefined;
     loading.hidden = true;
     if (!navigator.connection?.saveData) explore(2);
   }
   layer = data.layer;
+  if (weather.checked && data.observed && lastReport !== data.observed) {
+    lastReport = data.observed;
+    weatherTip.textContent = lastReport > 0
+      ? 'NWS · KLAS observed ' + reportTime.format(lastReport) + '.'
+      : lastReport === -3 ? 'Preview uses simulated weather. Choose Now for airport observations.'
+      : lastReport === -1 ? 'Checking KLAS. Showing simulated weather.'
+      : 'No recent KLAS report available. Showing simulated weather.';
+  }
   if (deferred && layer >= deferred.required) navigate(deferred.code);
   if (data.y >= 1200 || data.x >= 3900) explore(3);
   if (data.place === 104 && data.x <= -1450) explore(4);
@@ -97,12 +123,19 @@ function present(data) {
     status.textContent = mode;
     byId('live').hidden = !data.shift;
   }
-  if (city.dataset.art !== String(data.art)) {
+  const source = data.art === 1 ? data.imageSource : 'survey';
+  if (city.dataset.art !== String(data.art) || city.dataset.source !== source) {
+    city.dataset.source = source;
     city.dataset.art = data.art;
     if (data.art === -1) notice('The two images do not match. Showing the public map.');
-    byId('art-tip').textContent = data.art === 1
-      ? 'Using your local Strip. Reload to restore the public map.'
+    byId('art-tip').textContent = source === 'city1'
+      ? 'Showing Las Vegas City 1. You can also choose your own strip.png and margins.png.'
+      : source === 'local' ? 'Using your local Strip. Reload to restore the starting map.'
       : 'Optionally select strip.png and margins.png together. Both files stay on this device.';
+    byId('artist').hidden = byId('city-credit').hidden = source !== 'city1';
+    byId('switch-map').hidden = edition !== 'city1';
+    byId('switch-map').href = illustrated ? '?map=survey' : './';
+    byId('switch-map').textContent = illustrated ? 'Open the street survey' : 'Open the illustrated Strip';
   }
   if (city.dataset.leds !== String(data.leds)) {
     city.dataset.leds = data.leds;
@@ -119,7 +152,7 @@ function present(data) {
   if (data.walls & 4) notice('Invalid tower pack. The affected wall kept its previous display.');
   if (city.dataset.trips !== String(data.trips)) {
     city.dataset.trips = data.trips;
-    if (data.trips) byId('rtc-tip').textContent = 'Local Deuce schedule loaded.';
+    if (data.trips) byId('rtc-tip').textContent = 'Deuce timetable loaded. Bus positions follow the schedule.';
   }
   city.dataset.x = data.x;
   city.dataset.y = data.y;
@@ -144,7 +177,7 @@ worker.onmessage = ({ data }) => {
 };
 worker.onerror = () => notice('The city worker stopped. Reload in a current browser to retry.', true);
 const canvas = city.transferControlToOffscreen?.();
-worker.postMessage({ type: 'start', canvas, hidden: document.hidden }, canvas ? [canvas] : []);
+worker.postMessage({ type: 'start', canvas, edition, illustrated, hidden: document.hidden }, canvas ? [canvas] : []);
 
 function cancelPointer() {
   if (!pointer) return;

@@ -1,0 +1,93 @@
+namespace projector
+
+// No handles, requests or aircraft records. Exercise the Linux decisions
+// after the transport has either stopped or delivered a bounded body.
+test "Linux air health keeps launch deadlines and cooldown boundaries" {
+    let t=1800000000000i64
+    let live=Observations{}
+    assert report_start(mut live.air,t)
+    assert live.air.due==t+120000 && live.air.end==t+10000
+    let first=finish_air_report(mut live,ReportRead{},false,t+8500)
+    assert first=="adsb.fi · aircraft update failed (no HTTP status) · next retry in 112 s"
+    assert !report_start(mut live.air,t+119999)
+    assert live.air.due==t+120000 && live.air.end==t+10000
+    assert report_start(mut live.air,t+120000)
+    assert finish_air_report(mut live,ReportRead{},false,t+130001)==""
+    assert live.air.due==t+240000 && live.reports==0 && live.air_outage
+    let req=Fetch{due:t+3600000}
+    assert !report_start(mut req,t+1)
+    assert report_start(mut req,t)
+    assert req.due==t+120000
+}
+
+test "Linux air health reports the actual first HTTP cooldown without changing later retries" {
+    let t=1800000000000i64
+    for code in [401i64,403,429,400,404,500,503] {
+        let live=Observations{}
+        assert report_start(mut live.air,t)
+        let reply=report_finish(mut live.air,t+3100,code,false,0,262144)
+        let long_wait=code==401 || code==403 || code==429
+        let due=if long_wait {t+1803100} else {t+120000}
+        let seconds=if long_wait {1800i32} else {117}
+        let msg=finish_air_report(mut live,reply,false,t+3100)
+        assert msg=="adsb.fi · aircraft update failed (HTTP ${code}) · next retry in ${seconds} s"
+        assert live.air.due==due && live.rtc.due==0
+        assert !report_start(mut live.air,due-1) && report_start(mut live.air,due)
+        let retry=report_finish(mut live.air,due+50,429,false,0,262144)
+        assert finish_air_report(mut live,retry,false,due+50)==""
+        assert live.air.due==due+1800050 && live.reports==0
+    }
+}
+
+test "Linux air health separates unusable bodies from rejected packets" {
+    let t=1800000000000i64
+    for n in [-1i64,0,262143,262144] {
+        let live=Observations{}
+        assert report_start(mut live.air,t)
+        let body=report_finish(mut live.air,t+1000,200,true,n,262144)
+        assert body.size==0
+        assert finish_air_report(mut live,body,false,t+1000).contains("unusable body")
+        assert live.air.due==t+120000
+    }
+    let live=Observations{}
+    assert report_start(mut live.air,t)
+    assert report_finish(mut live.air,t,200,false,200,262144).size==0
+    let body=report_finish(mut live.air,t+800,200,true,262142,262144)
+    assert body.size==262142
+    let rejected=finish_air_report(mut live,body,false,t+800)
+    assert rejected=="adsb.fi · aircraft update failed (packet rejected) · next retry in 20 s"
+    assert live.air.due==t+20800
+    assert report_start(mut live.air,t+20800)
+    assert finish_air_report(mut live,body,false,t+21000)==""
+    assert live.air.due==t+41000 && live.reports==0
+}
+
+test "Linux air health credits first acceptance once and rearms after recovery" {
+    let t=1800000000000i64
+    let good=ReportRead{code:200,size:80}
+    for missed in [false,true] {
+        let live=Observations{}
+        if missed {
+            assert report_start(mut live.air,t-120000)
+            assert finish_air_report(mut live,ReportRead{},false,t-120000).contains("120 s")
+        }
+        assert report_start(mut live.air,t)
+        let first=finish_air_report(mut live,good,true,t)
+        assert first.contains("fresh Las Vegas aircraft data") && !first.contains("\n")
+        assert first.contains("feed recovered")==missed
+        assert !live.air_outage && live.reports==1 && live.air.due==t+5000
+        assert finish_air_report(mut live,good,true,t+5000)==""
+        assert live.reports==2 && live.air.due==t+10000
+        for i in 0i64..2 {
+            let now=t+10000+i*25000
+            assert report_start(mut live.air,now)
+            assert finish_air_report(mut live,good,false,now).contains("packet rejected")
+            assert report_start(mut live.air,now+20000)
+            let recovery=finish_air_report(mut live,good,true,now+20000)
+            assert recovery=="adsb.fi · aircraft feed recovered"
+            assert live.air.due==now+25000 && !live.air_outage
+        }
+        live.reports=999
+        assert finish_air_report(mut live,good,true,t+60000)=="" && live.reports==999
+    }
+}

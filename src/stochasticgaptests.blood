@@ -1,0 +1,101 @@
+namespace projector
+
+// Ordinary Sunday evening demand. The two directions have different
+// paired tickets and share this particular weekend phase opening.
+test "Flamingo stopped gaps fit actual slots on both through approaches" {
+    let open=1798437604036i64
+    for lane in [8i32,9] {
+        let east=lane==8
+        let flag=lane_signal(10,lane)
+        let pace=lane_pace(lane)
+        let travel=if east {41926i32} else {57179}
+        let block=street_block(travel,pace,flag,16)
+        assert block.flamingo && signal_wait(open-1,flag)==1 && signal_wait(open,flag)==0
+        let ids=if east {[221829i32,222758,231111,220904]} else {[221820i32,222749,231102,220897]}
+        let arrivals=if east {[ -103464i32, -94069, -64456, -62276]} else {[ -107346i32, -105166, -102986, -46426]}
+        let slots=if east {[1224i32,3224,5084,6824]} else {[1000i32,3000,4860,6600]}
+        let backs=if east {[0i32,1422,2919,4418]} else {[0i32,1735,3155,4736]}
+        let rolls=if east {[624i32,1396,1628,1998]} else {[400i32,793,1353,1478]}
+        let marks=[QueueMark{};4]
+        let q=StreetLine{}
+        for j in 0u64..4 {
+            let car=CarTrip{id:ids[j],paint:auto_seed(5401,ids[j])/100}
+            let s=booked_ticket(open,flag,arrivals[j],q.last,q.rank, -2000000,16,ids[j])
+            assert s.rank==j.to_i32() && s.crossing==slots[j]
+            assert signal_wait(open+s.crossing.to_i64(),flag)==0
+            assert drive_delay(car,lane,flag,open+s.crossing.to_i64())<0
+            let m=street_mark(mut q,block,street_driver(car),arrivals[j],s,false)
+            assert q.back==backs[j] && arrivals[j]+m.cost==slots[j]
+            assert m.reach+m.cost-m.launch==rolls[j]
+            if j>0 {assert rolls[j]>=rolls[j-1]+125}
+            marks[j]=m
+        }
+        let last=[-100000i32;4]
+        let pedal=[256i32;4]
+        let gap=6100000/pace
+        for t in -100i32..=7300 {
+            let front=100000i32
+            let brake=0i32
+            for j in 0u64..4 {
+                let motion=street_motion(marks[j],t)
+                let held=follow_gap(t-arrivals[j]-motion.0,motion.1,front-gap,brake)
+                assert front-held.0>=gap && held.1<=pedal[j]
+                if t> -100 {assert held.0>=last[j] && held.0<=last[j]+1}
+                if t<=rolls[j] {assert held.1==256}
+                if t>=rolls[j]+120 {assert held.1==0}
+                if j>0 && t==slots[j]-1 {assert held.0<0}
+                if j>0 && t==slots[j] {assert held.0==0}
+                if t>slots[j]+600 {assert held.0==t-slots[j]}
+                last[j]=held.0
+                pedal[j]=held.1
+                front=held.0
+                brake=held.1
+            }
+        }
+    }
+}
+
+test "Flamingo stopped gaps preserve other gates turns and rolling admissions" {
+    for f in [2i32,4,6,11,12,13,14,15] {assert !street_block(40000,4640,f,16).flamingo}
+    let b=street_block(57179,4640,18,16)
+    let d=StreetDriver{half:2460,room:3020,line:716,reaction:200}
+    for mode in 0i32..4 {
+        let q=StreetLine{last:1000,rank:0,half:2460,launch:600}
+        let stop=SignalStop{hold:if mode==1 {3439i32} else {5000},rank:1,
+            crossing:if mode==2 {2640i32} else {3000}}
+        let _=street_mark(mut q,b,d,stop.crossing-stop.hold,stop,mode==0)
+        // At 2590 of 2600 preference units the original pitch is 1514.
+        // Only a long through stop can use the wider reservation.
+        assert q.back==(if mode==3 {1872i32} else {1514})
+    }
+}
+
+test "Flamingo stopped gaps repeat on the ordinary booked roster and rewind" {
+    let open=1798437604036i64
+    let road=flamingo_path()
+    let empty=Vec.filled(0,0u32)
+    let rows=Vec.filled(14*192,Reservation{})
+    for lane in [8i32,9] {
+        let east=lane==8
+        let ticket=if east {231809734i64} else {231809725}
+        let base=if east {109256i32} else {147083}
+        let back=if east {1422i32} else {1735}
+        let cross=if east {3224i32} else {3000}
+        for dt in [ -100i64, -83,1200,32000, -100] {
+            let log=TrafficHistory{}
+            let fresh=TrafficHistory{}
+            booked_lane(mut empty,open+dt,0, -1,road,lane,2.0,mut log,mut rows)
+            auto_lane(mut empty,open+dt,0, -1,road,lane,2.0,mut fresh)
+            assert log==fresh
+            if dt!= -100 {continue}
+            let r=rows[lane.to_u64()*192+(ticket%192).to_u64()]
+            assert r.ticket==ticket && r.plan.branch<0
+            assert r.trip.id==(if east {222758i32} else {222749})
+            let age=(open-r.trip.start).to_i32()
+            let parked=replay_queue(r.plan,age-100)
+            assert parked.0==base-back && parked.1==256
+            let pass=replay_queue(r.plan,age+cross)
+            assert pass.0==base && pass.1==0
+        }
+    }
+}

@@ -1,0 +1,138 @@
+namespace projector
+
+// Shared by West and Valley. World coordinates keep mowing, tree
+// borders and the clubhouse independent of the sheet being baked.
+fn spanish_origin()->MapPin {site_origin(36.095271, -115.261717)}
+
+// Apply heights to the existing OSM footprint only. Preserve its way
+// index for the normal wall, solar caster and nighttime passes.
+priv fn spanish_roof(mut f:MapField,k:u64,way:u64,q:MapPin) {
+    let porch=way==136537263
+    if !porch && way!=136537212 {return}
+    let x=q.x+0.13*(q.y-205.0)
+    let y=q.y-0.13*(q.x-650.0)
+    let north=y>197.0 && x<673.0
+    let tile=porch || (north && y>=212.0) || (north && x<658.0) ||
+        (x<668.0 && y>170.0+0.58*(x-652.0))
+    let ridge=std.f64.abs(x-656.0)
+    let peak=std.f64.max(std.f64.abs(q.x-659.0),1.2*std.f64.abs(q.y-190.0))
+    let high=if porch {6.5f64} else if north {std.f64.max(5.1,7.4-0.18*ridge)}
+        else {std.f64.max(if tile {5.5f64} else {6.8},11.0-0.31*peak)}
+    let pitch=if x<656.0 { -12i32} else {7}
+    let hue=if tile {tint(0xb67662,pitch)} else {0xf2f0eau32}
+    f.ground[k]=tint(hue,grain(q.x.to_i32()/3,q.y.to_i32()/3)%11-5)
+    f.height[k]=(std.f64.round(0.55*high).to_u32()<<24)|(f.height[k]&0xffffff)
+}
+
+// ValleyLand.Rough includes the dry landscaping alongside these
+// fairways. Do not put irrigated grass over that surveyed boundary.
+priv fn spanish_dry(c:u32)->bool {
+    let g=((c>>8)&255).to_i32()
+    g-(c>>16).to_i32()==14 && g-(c&255).to_i32()==59
+}
+
+// Match existing golf materials by zone and channel differences.
+// valley_paint adds equal texture offsets to the three channels.
+// Keep every mask intact, including the paths, pools and courts.
+priv fn spanish_material(zone:u8,c:u32,q:MapPin,x:i32,y:i32)->u32 {
+    let r=(c>>16).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    let fine=grain(x,y)%11-5
+    let wide=grain(x/7,y/7)%11-5
+    if zone==6 && g-b==50 && r-g<=29 && g>=185 {return tint(0xd0c3a6,fine+wide)}
+    if zone==5 && g-r==31 && g-b==85 {return tint(0x657a57,fine/2+wide/2)}
+    if zone==5 && g-r==40 && g-b==72 {
+        let range=q.x>=715.0 && q.x<=971.0 && q.y>=158.0 && q.y<=302.0
+        let stripe=(q.x+q.y+2304.0).to_i32()/10%2
+        return tint(if range {0x6a7252u32} else {0x6b7754},fine/2+wide+stripe*6-3)
+    }
+    if zone==3 && spanish_dry(c) {return tint(0x9c8a6f,fine+wide)}
+    c
+}
+
+// One corridor segment in physical metres. The last component of
+// each cross-section sets its half-width. Limit new turf to bare soil
+// or park ground. The center cut stays clear of inferred tree crowns.
+priv fn spanish_cut(mut f:MapField,left:i32,top:i32,path:[i32]) {
+    let origin=spanish_origin()
+    for i in 1u64..path.len()/3 {
+        let j=3*i
+        let e=path[j-3].to_f64()
+        let n=path[j-2].to_f64()
+        let de=path[j].to_f64()-e
+        let dn=path[j+1].to_f64()-n
+        let size=de*de+dn*dn
+        if size<1.0 {continue}
+        let ra=path[j-1].to_f64()
+        let rb=path[j+2].to_f64()
+        let a=site_point(origin,e,n,0.0)
+        let b=site_point(origin,e+de,n+dn,0.0)
+        // Both projected axes have length below one half-sample/m.
+        let edge=std.num.max(path[j-1],path[j+2])+2
+        let lo=std.num.max(2*left,std.f64.min(a.x,b.x).to_i32()-edge)
+        let hi=std.num.min(2*left+f.cols,std.f64.max(a.x,b.x).to_i32()+edge)
+        let y0=std.num.max(2*top,std.f64.min(a.y,b.y).to_i32()-edge)
+        let y1=std.num.min(2*top+f.rows,std.f64.max(a.y,b.y).to_i32()+edge)
+        for y in y0..y1 {for x in lo..hi {
+            let k=((y-2*top)*f.cols+x-2*left).to_u64()
+            if f.height[k]!=0 || (f.zone[k]!=0 && f.zone[k]!=3) {continue}
+            if f.zone[k]==3 && spanish_dry(f.ground[k]) {continue}
+            let q=site_base(origin,x,y)
+            let u=q.x-e
+            let v=q.y-n
+            let t=std.f64.max(0.0,std.f64.min(1.0,(u*de+v*dn)/size))
+            let dx=u-t*de
+            let dy=v-t*dn
+            let r=ra+t*(rb-ra)
+            let d=dx*dx+dy*dy
+            if d>r*r {continue}
+            let fine=grain(x,y)%11-5
+            let broad=grain(x/7,y/7)%13-6
+            let middle=std.f64.min(24.0,0.68*r)
+            if d<=middle*middle {
+                let stripe=(q.x+q.y+2304.0).to_i32()/10%2
+                f.ground[k]=tint(0x6b7754,broad+fine/2+stripe*6-3)
+                f.zone[k]=5
+            } else {
+                f.ground[k]=tint(0x777848,broad+fine)
+                f.zone[k]=3
+            }
+        }}
+    }
+}
+
+fn spanish_course(mut f:MapField,data:Survey,left:i32,top:i32) {
+    if !data.valley || f.cols<=0 || f.cols>2*(VALLEY_W+256) ||
+            f.rows<=0 || f.rows>2*VALLEY_H || left<WEST_LEFT-128 || top<NORTH_TOP-128 ||
+            left>= -300 || top>=2780 || left+f.cols/2< -1370 || top+f.rows/2<2000 {return}
+    let size=(f.cols*f.rows).to_u64()
+    if f.height.len()!=size || f.zone.len()!=size || f.ground.len()!=size {return}
+    // The western bake need not include the clubhouse. The southern
+    // sheet in turn can miss Canyon's westernmost course boundary.
+    let registered=false
+    for w in data.ways {
+        if w.closed && ((w.kind==.Tower && w.id==136537212) ||
+                (w.kind==.Lawn && w.id==1009707490)) {registered=true;break}
+    }
+    if !registered {return}
+    spanish_nines(mut f,left,top)
+    let origin=spanish_origin()
+    for y in std.num.max(2*top,4000)..std.num.min(2*top+f.rows,5560) {
+        for x in std.num.max(2*left,-2740)..std.num.min(2*left+f.cols,-600) {
+            let k=((y-2*top)*f.cols+x-2*left).to_u64()
+            let info=f.height[k]
+            if info!=0 {
+                if x< -1440 || x> -1340 || y<4460 || y>4550 {continue}
+                let id=(info&0xffffff).to_u64()
+                if id<data.ways.len() {spanish_roof(mut f,k,data.ways[id].id,site_base(origin,x,y))}
+                continue
+            }
+            let zone=f.zone[k]
+            if zone!=3 && zone!=5 && zone!=6 {continue}
+            let q=site_base(origin,x,y)
+            if q.x< -1475.0 || q.x>1585.0 || q.y< -258.0 || q.y>459.0 {continue}
+            f.ground[k]=spanish_material(zone,f.ground[k],q,x,y)
+        }
+    }
+}

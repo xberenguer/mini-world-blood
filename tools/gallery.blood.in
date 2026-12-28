@@ -1,0 +1,146 @@
+namespace projector
+
+// Standalone, headless public survey render. Build with web/terrain.blood.in
+// in an empty folder containing only the four checked survey inputs. No
+// desktop artwork, media packs, saved history, flight or weather reports.
+priv fn gallery_take(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    if args.len()!=10 {return 2}
+    let .Some(ms)=view_integer(args[1],1577836800000,4102444800000) else {return 2}
+    let .Some(x)=view_integer(args[2],PAN_WEST.to_i64(),PAN_FAR_EAST.to_i64()) else {return 2}
+    let .Some(y)=view_integer(args[3],PAN_NORTH.to_i64(),PAN_FAR_SOUTH.to_i64()) else {return 2}
+    let .Some(col)=view_integer(args[4],0,511) else {return 2}
+    let .Some(row)=view_integer(args[5],1,236) else {return 2}
+    let .Some(cols)=view_integer(args[6],33,512-col) else {return 2}
+    let .Some(rows)=view_integer(args[7],1,237-row) else {return 2}
+    let .Some(count)=view_integer(args[8],1,160) else {return 2}
+    let .Some(step)=view_integer(args[9],1,10000) else {return 2}
+    if ms+(count-1)*step>4102444800000 {return 2}
+    let clip=MapBox{left:col.to_i32()*5,right:(col+cols).to_i32()*5,
+        top:row.to_i32()*7-1,bottom:(row+rows).to_i32()*7-1}
+    let city=window_city()
+    let map=south_load()
+    if !valley_ready(map) || map.solar.data is .None || map.leds is .Some(_) ||
+            map.rw_west is .Some(_) || map.rw_east is .Some(_) {return 3}
+    let day=Vec.filled(1280*832,0u32)
+    let night=day.clone()
+    let md=day.clone()
+    let mn=day.clone()
+    if !web_terrain(mut day,mut night,mut md,mut mn,map) {return 3}
+    night_plate(mut night,mut mn)
+    map.solar.survey_center=true
+    city.cache.south=move map
+    city.pan=valley_pan(x.to_i32(),y.to_i32())
+    let rtc=empty_rtc()
+    let credit=" (c) OpenStreetMap contributors "
+    let width=5*credit.len()
+    let saved=Vec.filled(7*width,0u32)
+    for i in 0i64..count {
+        let clock=ms+i*step
+        if !window_start(mut city,day,night,md,mn,clock,1000+i*step,[],[]) {return 4}
+        web_sunlight(mut city,day,night,md,mn)
+        window_observations(mut city,day,night,md,mn,rtc,clock,Conditions{},Observations{})
+        if city.pan.x!=x.to_i32() || city.pan.y!=y.to_i32() || !ascii_frame(city.pixels) {
+            std.sys.Stdio.eprintln("Invalid camera or non-ASCII frame ${i}")
+            return 5
+        }
+        // Credit is also printed in the city font. Never write into
+        // the reusable foreground cache or the next frame will inherit it.
+        let first=((clip.bottom-7)*2560+clip.right).to_u64()-width
+        for j in 0u64..7 {
+            let left=first+2560*j
+            for k in 0u64..width {saved[j*width+k]=city.pixels[left+k]}
+        }
+        for j in 0u64..credit.len() {
+            ink_cell(mut city.pixels,first+5*j,7,glyph(credit.byte(j).to_i32()),0xd7d8d8,0x131521)
+        }
+        if ppm_region("frame-${i}.ppm",city.pixels,clip)!=0 {return 6}
+        for j in 0u64..7 {
+            let left=first+2560*j
+            for k in 0u64..width {city.pixels[left+k]=saved[j*width+k]}
+        }
+    }
+    0
+}
+
+// Inspect decoded RGB samples, including the last row of every animation.
+// No tolerance for dither, resizing, chroma smearing or unmarked overlays.
+priv fn gallery_verify(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    if args.len()!=4 {return 2}
+    let .Some(w)=view_integer(args[1],5,2560) else {return 2}
+    let .Some(h)=view_integer(args[2],7,1652) else {return 2}
+    let .Some(n)=view_integer(args[3],1,160) else {return 2}
+    if w%5!=0 || h%7!=0 {return 2}
+    // Require the native size on every frame, including alpha. Checking
+    // byte count alone would miss a different rectangle of the same area.
+    let header="P7\nWIDTH ${w}\nHEIGHT ${h}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n"
+    let size=header.len()+(w*h*4).to_u64()
+    let total=size*n.to_u64()
+    if total>128*1024*1024 {return 2}
+    let raw=try {std.sys.Fs.read_regular_bounded_nofollow("decoded.pam",total)?}
+        catch {std.sys.IoError {..}=>return 3}
+    let bytes=raw.view_of()
+    if bytes.len()!=total {return 3}
+    let glyphs=[0u64;95]
+    for i in 0u64..95 {glyphs[i]=glyph(32+i.to_i32())}
+    let stride=w.to_u64()
+    let changed=false
+    for frame in 0u64..n.to_u64() {
+        for j in 0u64..header.len() {
+            if bytes[frame*size+j]!=header.byte(j) {return 3}
+        }
+        let start=frame*size+header.len()
+        let ink=0u64
+        for row in 0u64..(h/7).to_u64() {
+            for col in 0u64..(w/5).to_u64() {
+                let a=start+4*(row*7*stride+5*col)
+                let paper=gallery_rgb(bytes,a)
+                let pen=paper
+                let mask=0u64
+                for j in 0u64..7 {
+                    for k in 0u64..5 {
+                        let b=a+4*(j*stride+k)
+                        if bytes[b+3]!=255 {return 8}
+                        let c=gallery_rgb(bytes,b)
+                        if !changed && frame>0 && c!=gallery_rgb(bytes,b-frame*size) {changed=true}
+                        if c==paper {continue}
+                        if pen!=paper && c!=pen {
+                            std.sys.Stdio.eprintln("Third colour at frame ${frame}, cell ${col},${row}")
+                            return 4
+                        }
+                        pen=c
+                        mask=mask|(1u64<<(j*5+k))
+                    }
+                }
+                if mask==0 {continue}
+                let found=false
+                for shape in glyphs {
+                    if mask==shape || mask==(shape^0x7ffffffff) {found=true;break}
+                }
+                if !found {
+                    std.sys.Stdio.eprintln("Invalid glyph at frame ${frame}, cell ${col},${row}")
+                    return 5
+                }
+                ink+=1
+            }
+        }
+        if ink==0 {return 6}
+    }
+    if n>1 && !changed {return 7}
+    std.sys.Stdio.eprintln("ASCII · ${n} frames · ${w*h*n/35} cells")
+    0
+}
+
+@inline
+priv fn gallery_rgb(bytes:[u8],at:u64)->u32 {
+    (bytes[at].to_u32()<<16)|(bytes[at+1].to_u32()<<8)|bytes[at+2].to_u32()
+}
+
+pub fn main()->u8 {
+    provide {std.sys.Host} {
+        let args=std.os.args()
+        if args.len()==0 {return 2}
+        if args[0]=="--verify" {return gallery_verify(args)}
+        if args[0]=="--take" {return gallery_take(args)}
+        return 2
+    }
+}
