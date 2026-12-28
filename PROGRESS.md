@@ -2,6 +2,12 @@
 
 ## 27 December 2026
 
+### Browser launch
+
+[Explore the city](https://xberenguer.github.io/mini-world-blood/) in a regular browser. The [release notes](docs/BROWSER.md) explain how to reproduce the public map, load personal artwork locally and verify a release. GitHub Pages built the Blood renderer and map from pinned public inputs on Linux x86-64. The published app passed a Chrome walkthrough from the Strip to Downtown and Sunset Park, with time shifts, touch movement and a clean restart.
+
+Next, compare the locally supplied Strip and bus timetable with the desktop at fixed times. Check night water and shoreline lighting across the public view, then record frame intervals while the map moves.
+
 ### Combined city with 63 registered views
 
 The [integrated sources](https://github.com/xberenguer/mini-world-blood/commit/a63092c277d9060f65090d1bf6778d9f82b5b9f5) combine the stadium and UNLV controls, aircraft types and fitted stands, operator colors, Symphony Park and the printable glyph cache. The release passed 966 tests on macOS, 961 on ARM64 Linux and 931 portable. Both hosts matched 65 ASCII frames, 121 valley redraws, 63 dated activity views, 648 activity redraws, 126 holds and 63 release blends. The stadium, New Year, RTC and Sway replays passed as well. The live deployment uses one feed client. The core simulator remains shared Blood code.
@@ -67,6 +73,8 @@ The release suites passed 678 tests on Apple silicon, 674 on ARM64 Linux and 654
 ### Helicopters
 
 [Reported rotorcraft](docs/AIRPORT.md#helicopters) use a short cabin, tail boom, rotor disc and compact shadow. A slow hover stays visible with fresh reports. The New Year update also includes the Plaza and four more Strip launches.
+
+[Twenty-two helicopter profiles](docs/ROTORCRAFT.md) now use representative dimensions, tail and landing gear with two to six blades at rest. The S-64 has a separate cockpit pod, high beam and fixed outriggers. Only reports select these appearances. On Apple silicon 904 release checks passed, with two Linux-only checks skipped. All 2,640 cached ASCII views matched fresh redraws across the 22 profiles. Check shadow placement against surveyed ground elevations when those become available.
 
 ### Gateway shadows and evening lights
 

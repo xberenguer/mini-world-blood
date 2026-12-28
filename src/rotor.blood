@@ -1,86 +1,171 @@
 namespace projector
 
-// Only a reported rotorcraft takes this path. Keep the compact cabin
-// and thin tail boom even when the optional airport map is absent.
-fn rotor_source(mut map:[u32],p:Plane,x:f64,y:f64,light:i32) {
+// Keep the compact body in the source image even without the airport
+// map. Cyan is a report accent. A single red pulse is a simulated
+// anti-collision light, independent of operator or mission.
+fn rotor_source(mut map:[u32],p:Plane,x:f64,y:f64,light:i32,ms:i64) {
     let ax=air_shape(p)
+    let plan=rotor_plan(p.model.rotor_type)
     let alpha=std.num.clamp(p.opacity,0,256)
-    let hull=twilight(0xece5d4,0x8fa3ca,std.num.clamp(light,0,256).to_u32())
+    let day=std.num.clamp(light,0,256)
+    let hull=twilight(0xece5d4,0x8fa3ca,day.to_u32())
     for k in [-7i32,-3,1,4,7] {
         let u=k.to_f64()
-        let c=if k< -4 {0x25bfddu32} else if k<0 {0x52637b} else {hull}
-        air_ink(mut map,x+ax.u*u,y+ax.v*u,c,alpha*(if k<0 {3} else {5})/8)
+        let cabin=u*2.0>=plan.aft || (plan.gear==.Outriggers && (k==1 || k==4))
+        let c=if k< -4 {0x25bfddu32} else if !cabin {0x52637b} else {hull}
+        air_ink(mut map,x+ax.u*u,y+ax.v*u,c,alpha*(if cabin {5} else {3})/8)
+    }
+    if (!p.ground || p.speed>0.5) && (ms%1200+1200)%1200<140 {
+        air_ink(mut map,x-6.75*ax.u,y-6.75*ax.v,0xff3725,alpha*(230-day/3)/256)
     }
 }
 
-// In the airport shadow pass, keep the opaque fuselage and stabilizer.
-// The spinning rotor is translucent at this scale and casts no solid wing.
-fn rotor_silhouette(a:f64,v:f64)->f64 {
-    let cabin=3.25-v-0.024*(a-6.0)*(a-6.0)
-    let boom=std.f64.min(0.78-v,15.8-std.f64.abs(a))
-    let fin=std.f64.min(2.4-v,1.0-std.f64.abs(a+12.0))
-    std.f64.max(std.f64.min(cabin,16.0-a),std.f64.max(boom,fin))
+@inline
+priv fn rotor_beam(plan:RotorPlan,a:f64)->f64 {
+    let nose=std.f64.max(0.0,a-10.5)
+    let back=std.f64.max(0.0,plan.aft+2.0-a)
+    plan.beam*(1.0-0.027*nose*nose-0.087*back*back)
 }
 
-// One physical pixel is already more than a metre. Integrate the
-// spinning blades into a faint disc to avoid a strobe at 60 Hz.
-// A stopped surface report gets three discrete blades instead.
-fn rotor_detail(mut pix:[u32],mut keys:[u64],mut tiles:u64,j:RampJet,light:i32) {
-    let p=j.p
-    let ax=air_shape(p)
-    let x=2.0*j.x+0.5
-    let y=2.0*j.y+0.5
-    if x< -10.0 || x>2570.0 || y< -10.0 || y>1674.0 {return}
-    let alpha=std.num.clamp(p.opacity,0,256)
-    let day=std.num.clamp(light,0,256).to_u32()
+// Share the cabin taper, boom and horizontal stabilizer with the fine
+// pass. The disc is translucent and does not cast a solid wing shadow.
+fn rotor_silhouette(plan:RotorPlan,a:f64,v:f64)->f64 {
+    if plan.gear==.Outriggers {return crane_silhouette(a,v)}
+    let cabin=std.f64.min(std.f64.min(16.0-a,a-plan.aft+1.0),rotor_beam(plan,a)-v)
+    let width=if plan.tail==.Truss {0.28} else if plan.tail==.Duct && a< -12.0 {1.1} else {0.66}
+    let boom=std.f64.min(width-v,15.8-std.f64.abs(a))
+    let fin=std.f64.min(plan.fin-v,1.0-std.f64.abs(a+12.0))
+    std.f64.max(cabin,std.f64.max(boom,fin))
+}
+
+priv fn rotor_hull(mut pix:[u32],ax:AirAxes,plan:RotorPlan,x:f64,y:f64,day:u32,alpha:i32,ground:bool) {
     let hull=twilight(0xffefd6,0x95aac8,day)
     let glass=twilight(0x15273c,0x425470,day)
-    let active=!p.ground || p.speed>0.5
-    let hx=x+5.5*ax.u
-    let hy=y+5.5*ax.v
+    let steel=twilight(0x42516a,0x657896,day)
+    if plan.gear==.Outriggers {
+        crane_hull(mut pix,ax,x,y,hull,steel,glass,alpha)
+        return
+    }
+    let rubber=0x182033u32
+    for sign in [-1.0f64,1.0] {
+        let side=sign*(plan.beam+0.8)
+        if plan.gear==.Skids {
+            for i in 0i32..4 {
+                let a=plan.hub-4.5+3.0*i.to_f64()
+                plume_dot(mut pix,x+a*ax.u+side*ax.right_x,y+a*ax.v+side*ax.right_y,steel,alpha/2)
+            }
+        } else if ground || plan.gear==.Tailwheel {
+            let a=if plan.gear==.Tailwheel {8.0} else {plan.aft+2.0}
+            plume_dot(mut pix,x+a*ax.u+side*ax.right_x,y+a*ax.v+side*ax.right_y,rubber,alpha)
+        }
+        let v=sign*plan.fin
+        plume_dot(mut pix,x-12.0*ax.u+v*ax.right_x,y-12.0*ax.v+v*ax.right_y,hull,alpha*2/3)
+    }
+    if plan.gear==.Tailwheel || (ground && plan.gear==.Tricycle) {
+        let a=if plan.gear==.Tailwheel {-13.0} else {13.0}
+        plume_dot(mut pix,x+a*ax.u,y+a*ax.v+0.6,rubber,alpha)
+    }
     for i in 0i32..16 {
         let a=i.to_f64()*2.0-15.0
         let cx=x+a*ax.u
         let cy=y+a*ax.v
-        let paint=if i<2 {0x33dfefu32} else if i<7 {0x374662} else if i>=13 {glass} else {hull}
-        plume_dot(mut pix,cx,cy,paint,if i<7 {alpha*2/3} else {alpha})
-        if i>=7 && i<=13 {
-            for side in [-2.15f64,2.15] {
-                plume_dot(mut pix,cx+ax.right_x*side,cy+ax.right_y*side,
-                    if i>10 {glass} else {paint},alpha*2/3)
+        if a<plan.aft {
+            if plan.tail==.Truss {
+                let v=(a+16.0)*0.07*(if i%2==0 {-1.0} else {1.0})
+                plume_dot(mut pix,cx+v*ax.right_x,cy+v*ax.right_y,steel,alpha/2)
+            } else {
+                plume_dot(mut pix,cx,cy,steel,alpha*2/3)
             }
+            continue
+        }
+        plume_dot(mut pix,cx,cy,if a>11.0 {glass} else {hull},alpha)
+        let w=rotor_beam(plan,a)
+        for sign in [-1.0f64,1.0] {
+            let side=sign*w
+            plume_dot(mut pix,cx+ax.right_x*side,cy+ax.right_y*side,
+                if a>plan.hub {glass} else {hull},alpha*2/3)
         }
     }
-    let rim=twilight(0x2a303e,0x9dabbf,day)
-    if active {
-        for i in 0i32..18 {
-            let theta=i.to_f64()*0.3490658503988659
-            let a=16.0*std.f64.cos(theta)*p.model.span.to_f64()/p.model.length.to_f64()
-            let v=14.0*std.f64.sin(theta)
-            plume_dot(mut pix,hx+ax.u*a+ax.right_x*v,hy+ax.v*a+ax.right_y*v,rim,alpha/7)
-            plume_dot(mut pix,hx+0.68*(ax.u*a+ax.right_x*v),hy+0.68*(ax.v*a+ax.right_y*v),rim,alpha/14)
+    let tx=x-14.5*ax.u
+    let ty=y-14.5*ax.v
+    if plan.tail==.Duct {
+        for side in [-1.25f64,1.25] {
+            plume_dot(mut pix,tx+ax.right_x*side,ty+ax.right_y*side,0x33dfef,alpha)
         }
-        let nav=alpha*(256-light*2/3)/256
-        for side in [-3.8f64,3.8] {
+        plume_dot(mut pix,tx,ty,glass,alpha*3/4)
+    } else {
+        plume_dot(mut pix,tx,ty,0x33dfef,alpha)
+        plume_dot(mut pix,tx+ax.right_x*1.5,ty+ax.right_y*1.5,steel,alpha/2)
+    }
+}
+
+// At this scale a pixel spans over a metre. Integrate turning blades
+// over the exposure to avoid aliasing or a rapid strobe. Two mirrored
+// half-circles use the same 16 samples at every frame rate.
+priv fn rotor_blur(mut pix:[u32],ax:AirAxes,hx:f64,hy:f64,radius:f64,rim:u32,weight:i32) {
+    let wave=[0.0f64,0.38268343,0.70710678,0.92387953,1.0,0.92387953,0.70710678,0.38268343,
+        0.0,-0.38268343,-0.70710678,-0.92387953]
+    for i in 0u64..8 {
+        let a=radius*wave[i+4]
+        let v=14.0*wave[i]
+        let dx=ax.u*a+ax.right_x*v
+        let dy=ax.v*a+ax.right_y*v
+        for side in [-1.0f64,1.0] {
+            plume_dot(mut pix,hx+side*dx,hy+side*dy,rim,weight)
+            plume_dot(mut pix,hx+side*0.68*dx,hy+side*0.68*dy,rim,weight/2)
+        }
+    }
+}
+
+fn rotor_detail(mut pix:[u32],mut keys:[u64],mut tiles:u64,j:RampJet,light:i32) {
+    let p=j.p
+    let plan=rotor_plan(p.model.rotor_type)
+    let ax=air_shape(p)
+    let x=2.0*j.x+0.5
+    let y=2.0*j.y+0.5
+    // Bound the nose, stabilizer and furthest blade plus the bilinear
+    // footprint. The two projected axes reach 0.772 and 0.540 px/m.
+    let length=p.model.length.to_f64()
+    let span=p.model.span.to_f64()
+    let reach=std.f64.max(length*0.56,span*0.5+length*plan.hub/32.0)/100.0
+    let rx=(reach*0.78).to_i32()+2
+    let ry=(reach*0.55).to_i32()+2
+    if x< -rx.to_f64() || x>2559.0+rx.to_f64() || y< -ry.to_f64() || y>1663.0+ry.to_f64() {return}
+    let alpha=std.num.clamp(p.opacity,0,256)
+    let day=std.num.clamp(light,0,256)
+    rotor_hull(mut pix,ax,plan,x,y,day.to_u32(),alpha,p.ground)
+    let hx=x+plan.hub*ax.u
+    let hy=y+plan.hub*ax.v
+    let rim=twilight(0x2a303e,0x9dabbf,day.to_u32())
+    let radius=16.0*span/length
+    if !p.ground || p.speed>0.5 {
+        rotor_blur(mut pix,ax,hx,hy,radius,rim,alpha*(plan.blades+2)/36)
+        let nav=alpha*(256-day*2/3)/256
+        for sign in [-1.0f64,1.0] {
+            let side=sign*(plan.beam+1.5)
             plume_dot(mut pix,hx+side*ax.right_x,hy+side*ax.right_y,
                 if side<0.0 {0xff4d2du32} else {0x44da97},nav*4/5)
         }
         plume_dot(mut pix,x+16.0*ax.u,y+16.0*ax.v,0xffefcd,nav)
     } else {
-        for i in 0i32..3 {
-            let angle=i.to_f64()*2.0943951023931955
-            for j in 1i32..=5 {
-                let a=j.to_f64()*3.2*std.f64.cos(angle)*p.model.span.to_f64()/p.model.length.to_f64()
-                let v=j.to_f64()*2.8*std.f64.sin(angle)
-                plume_dot(mut pix,hx+ax.u*a+ax.right_x*v,hy+ax.v*a+ax.right_y*v,rim,alpha/2)
+        // Choose a fixed park angle so neither a time seek nor a
+        // camera change reshuffles the exposed blades.
+        for i in 0i32..plan.blades {
+            let angle=0.53+2.0*std.f64.PI*i.to_f64()/plan.blades.to_f64()
+            let a=radius*std.f64.cos(angle)
+            let v=14.0*std.f64.sin(angle)
+            let dx=(ax.u*a+ax.right_x*v)/5.0
+            let dy=(ax.v*a+ax.right_y*v)/5.0
+            for k in 1i32..=5 {
+                plume_dot(mut pix,hx+dx*k.to_f64(),hy+dy*k.to_f64(),rim,alpha/2)
             }
         }
     }
-    plume_dot(mut pix,hx,hy,glass,alpha*3/4)
+    plume_dot(mut pix,hx,hy,twilight(0x15273c,0x425470,day.to_u32()),alpha*3/4)
     let cx=std.f64.floor(x).to_i32()
     let cy=std.f64.floor(y).to_i32()
-    for row in (std.num.max(0,cy-10)+1)/7..=(std.num.min(1663,cy+10)+1)/7 {
-        for col in std.num.max(0,cx-10)/5..=std.num.min(2559,cx+10)/5 {
+    for row in (std.num.max(0,cy-ry)+1)/7..=(std.num.min(1663,cy+ry)+1)/7 {
+        for col in std.num.max(0,cx-rx)/5..=std.num.min(2559,cx+rx)/5 {
             mark_foreground(mut keys,col,row)
             tiles=tiles|(1u64<<(row/34*8+col/64).to_u64())
         }

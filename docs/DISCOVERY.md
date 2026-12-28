@@ -145,3 +145,7 @@ Park buildings and visitors. A school visit with a local ASCII pass took
 Look for updated Monday openings and a published group arrival plan.
 A confirmed coach bay and pickup procedure would improve the curb
 positions. Revisit the demand scale after the next annual report.
+
+## Cross-platform replay
+
+The isolated museum build passed 933 tests on macOS, 928 on Linux ARM64 and 898 in the portable renderer. With the theater, stadium, aircraft and camera work together at `dd4a17d`, both native hosts agreed on all 68 activity scenes. These included five local museum views, 708 full redraws, 140 held frames and 70 blends back to live time. A headless Sway session also passed input and restart checks.

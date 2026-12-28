@@ -10,6 +10,7 @@ This is a stylized view of Las Vegas. The time, geometry and schedules come from
 | City blocks and pavement | Original artwork and a [dated OpenStreetMap survey](MAP.md) | The artwork and current construction can differ |
 | Air traffic | [adsb.fi](https://adsb.fi/) in live mode | 11-second delay, subject to coverage. [Amber aircraft](docs/AIRPORT.md) follow simulated gate turns and runway assignments |
 | Deuce buses | RTC schedule and optional trip predictions | Interpolated positions between stops |
+| Venetian gondolas | [Outdoor ride hours, lagoon and footbridge](docs/GONDOLAS.md) | The route, departures, passengers and weather response are simulated |
 | Show and game times | [Rio listings](docs/VENUE.md) and [arena calendar](docs/ARENA.md) | Dates expire. End times, groups, parking and routes are modeled |
 | New Year 2026–27 | [Nine announced Strip rooftops and a separate Plaza launch](docs/NEWYEAR.md) | Effects, spectators and the downtown duration are illustrated |
 | Southern traffic | [Road geometry, NDOT counts and hourly profiles](docs/SOUTHROADS.md) | Individual cars, queues and signal colors are simulated |

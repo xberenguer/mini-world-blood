@@ -1,0 +1,82 @@
+# Additional reported aircraft
+
+The [supplementary table](../src/lighttypes.blood) runs only when an exact designator is missing from the [main catalog](jettypes.md). Each match supplies one representative length, span and engine layout. [FAA Order JO 7360.1K](https://www.faa.gov/documentLibrary/media/Order/FAA_Order_JO_7360.1K_Aircraft_Type_Designators.pdf) identifies the aircraft families. Manufacturer specifications, type certificates, handbooks and the references below supply the dimensions.
+
+We keep the full field, including digits and suffixes. Examples include the following closely related aircraft.
+
+- C82S is a turbocharged Skylane. It shares the existing C182 dimensions. C82T is the retractable TR182, distinct from both C82S and the existing C82R.
+- EV97 includes EuroStar and Harmony variants. The selected EuroStar has a shorter wing than the EVSS SportStar. Both have a 5.98 m body.
+- K100 covers both Quest and Daher Kodiak 100 designations. The model uses the wheeled aircraft. RV designators can cover conventional and tricycle gear. The table names the selected reference.
+- GA7C is the long twinjet G700. GA7 remains a twin-propeller Cougar. A similar prefix, a flight number or an operator name never supplies the type.
+
+A designator can encompass several lengths or tip configurations. The table uses metres, rounded once to centimetres. Measurements given in feet and inches use 30.48 and 2.54 cm respectively. Prefer the more precise value when published unit conversions are rounded, such as the 29 ft Turbo Skylane length and the 29.7 ft M600 length. These are reference dimensions. They cannot establish the exact aircraft configuration in a particular report.
+
+| Code | Representative and reference | Length | Span | Outline |
+| --- | --- | ---: | ---: | --- |
+| C337 | [Cessna 337 Skymaster](https://aeroresourcesinc.com/uploads/198211-1964-73%20Cessna%20337%20Skymasters.pdf#page=7) | 9.07 | 11.63 | Centreline |
+| C82S | [Cessna T182 Turbo Skylane](https://cessna.txtav.com/en/piston/cessna-turbo-skylane) | 8.84 | 10.97 | Centreline |
+| C82T | [Cessna TR182 Turbo Skylane RG](https://cessna.org/wp-content/uploads/2021/07/1980-TR182-POH.pdf#page=12) | 8.72 | 10.97 | Centreline |
+| CC19 | [CubCrafters XCub](https://cubcrafters.com/xcub) | 7.26 | 10.46 | Centreline |
+| DA50 | [Diamond DA50 RG](https://www.diamondaircraft.com/en/private-owners/aircraft/da50/tech-specs/) | 9.24 | 13.41 | Centreline |
+| DA62 | [Diamond DA62](https://www.diamondaircraft.com/en/private-owners/aircraft/da62/tech-specs/) | 9.19 | 14.55 | Twin prop |
+| E300 | [Extra 300L](https://www.easa.europa.eu/en/downloads/7174/en#page=19) | 6.96 | 8.00 | Centreline |
+| EPIC | [Epic E1000 GX](https://epicaircraft.com/wp-content/uploads/2024/01/Epic-E1000-GX-Brochure-2024-Web.pdf#page=2) | 10.91 | 13.11 | Centreline |
+| EV97 | [Evektor EuroStar SL](https://www.evektor.com/aircraft-technical-specification/eurostar-sl) | 5.98 | 8.15 | Centreline |
+| EVSS | [Evektor SportStar RTC](https://www.evektor.com/aircraft-technical-specification/sportstar-rtc) | 5.98 | 8.65 | Centreline |
+| FA6X | [Dassault Falcon 6X](https://www.dassaultfalcon.com/aircraft/falcon-6x/) | 25.68 | 25.94 | Long jet |
+| FOX | [Kitfox Super Sport 7](https://aeropedia.com.au/content/kitfox-super-sport-7/) | 6.03 | 9.75 | Centreline |
+| GA7C | [Gulfstream G700](https://www.gulfstream.com/en/g700) | 33.48 | 31.39 | Long jet |
+| GB1 | [Gamebird GB1](https://www.easa.europa.eu/en/downloads/22400/en#page=6) | 6.90 | 7.70 | Centreline |
+| GLAS | [Glasair Super II-FT](https://glasair-owners.com/glasair/glasair-model-designators/) | 6.31 | 7.10 | Centreline |
+| GLST | [GlaStar with Lycoming](https://glasair-owners.com/resources/airplanes/glastar-specifications-and-performance/) | 6.81 | 10.67 | Centreline |
+| HIGH | [Just Aircraft Highlander](https://data.ntsb.gov/Docket/Document/docBLOB?FileExtension=pdf&FileName=Just+Aircraft+LLC+-+Highlander+Information-Rel.pdf&ID=15958503#page=4) | 5.79 | 9.60 | Centreline |
+| IR23 | [IAR 823 Novus](https://aeroclubulromaniei.ro/page/sca-flota) | 8.31 | 10.03 | Centreline |
+| K100 | [Kodiak 100](https://www.easa.europa.eu/en/downloads/22488/en#page=5) | 10.42 | 13.72 | Centreline |
+| L90 | [Valmet L-90TP Redigo (early)](https://www.aef.se/TIFF/TIFF_1986-3.pdf#page=38) | 7.90 | 10.34 | Centreline |
+| M600 | [Piper M600 SLS](https://www.piper.com/wp-content/uploads/2022/01/2022-M600SLS-Single-Spec-Sheet.pdf#page=2) | 9.05 | 13.16 | Centreline |
+| M7 | [Maule M-7-235/A](https://mauleairinc.com/wp-content/uploads/2025/02/Maule-Brochure-2025-SMALL-NEW.pdf#page=28) | 7.21 | 10.26 | Centreline |
+| P208 | [Tecnam P2008 LSA](https://tecnam.com/aircraft/p2008-lsa/) | 6.97 | 9.00 | Centreline |
+| PC9 | [Pilatus PC-9 M](https://www.pilatus-aircraft.com/assets/files/Model-Building-Plans/PC-9-M-Model-Building-Plan.pdf#page=5) | 10.18 | 10.19 | Centreline |
+| PETR | [Super Petrel LS](https://superpetrelusa.com/specs/specifications/) | 6.35 | 8.90 | Centreline |
+| PIAT | [Pipistrel Alpha Trainer](https://www.pipistrel-aircraft.com/products/alpha-trainer/) | 6.50 | 10.50 | Centreline |
+| PTS2 | [Pitts S-2C](https://aviataircraft.com/fusion_element/pitts-specs/) | 5.41 | 6.10 | Centreline |
+| RBEL | [Murphy Rebel](https://www.globalair.com/aircraft-specifications/murphy-aircraft/murphy-rebel-specifications/66) | 6.50 | 9.14 | Centreline |
+| RS21 | [RANS S-21 Outbound](https://www.rans.com/_files/ugd/6e941e_7ee9eb67fff04f10909e03916e5728e4.pdf#page=1) | 6.83 | 8.53 | Centreline |
+| RV10 | [Van’s RV-10](https://www.aopa.org/news-and-media/all-news/2019/december/pilot/four-seat-faceoff) | 7.44 | 9.68 | Centreline |
+| RV14 | [Van’s RV-14](https://www.vansaircraft.com/wp-content/uploads/2020/03/01_14.pdf#page=2) | 6.43 | 8.23 | Centreline |
+| RV3 | [Van’s RV-3](https://www.vansaircraft.com/wp-content/uploads/2019/01/3-9FLY-2-19-screen.pdf#page=4) | 5.79 | 6.07 | Centreline |
+| RV4 | [Van’s RV-4](https://www.vansaircraft.com/wp-content/uploads/2019/01/3-9FLY-2-19-screen.pdf#page=4) | 6.15 | 7.01 | Centreline |
+| RV6 | [Van’s RV-6A](https://www.aopa.org/news-and-media/all-news/1992/october/pilot/vans-aircraft-rv-6a) | 6.07 | 7.01 | Centreline |
+| RV7 | [Van’s RV-7](https://www.vansaircraft.com/wp-content/uploads/2019/01/3-9FLY-2-19-screen.pdf#page=4) | 6.35 | 7.62 | Centreline |
+| RV8 | [Van’s RV-8](https://www.vansaircraft.com/wp-content/uploads/2019/01/3-9FLY-2-19-screen.pdf#page=4) | 6.40 | 7.01 | Centreline |
+| RV9 | [Van’s RV-9](https://www.vansaircraft.com/wp-content/uploads/2019/01/3-9FLY-2-19-screen.pdf#page=4) | 6.22 | 8.53 | Centreline |
+| SLG4 | [Sling TSi](https://slingaircraft.com/aircraft/sling-tsi/) | 7.20 | 9.54 | Centreline |
+| SLH4 | [Sling High Wing](https://slingaircraft.com/aircraft/sling-hw/) | 7.40 | 9.54 | Centreline |
+| T206 | [Cessna Turbo Stationair HD](https://cessna.txtav.com/-/media/cessna/files/product-cards/piston/turbo_stationair_hd_product_card.pdf#page=2) | 8.61 | 10.97 | Centreline |
+| TB21 | [Socata TB 21](https://www.easa.europa.eu/en/downloads/7156/en#page=36) | 7.75 | 9.85 | Centreline |
+| TB30 | [Socata TB-30 Epsilon](https://www.airpower.gv.at/aerospatiale-tb-30-epsilon/?lang=en) | 7.59 | 7.92 | Centreline |
+| TL30 | [TL-3000 Sirius](https://www.tl-ultralight.cz/en/ultralight-aircraft/tl-3000-sirius) | 6.97 | 9.40 | Centreline |
+| TUCR | [Flying Legend Tucano Replica](https://www.flyinglegend.it/wp-content/uploads/2017/04/content-FAA-Manual.pdf#page=1) | 7.10 | 8.41 | Centreline |
+| TWEN | [Tecnam P2010 180 hp](https://tecnam.com/aircraft/p2010-180hp/) | 7.92 | 10.30 | Centreline |
+| V10 | [North American Rockwell OV-10A](https://www.nationalmuseum.af.mil/Visit/Museum-Exhibits/Fact-Sheets/Display/Article/196062/AFmuseum/north-american-rockwell-ov-10a-bronco/) | 12.67 | 12.19 | Twin prop |
+| VL3 | [JMB VL3](https://www.aero-expo.com/trade-show-branches/exhibitor-directory/exhibitor?id=87346450) | 6.24 | 8.44 | Centreline |
+| WAIX | [Sonex Waiex-B](https://www.eaa.org/airventure/eaa-airventure-news-and-multimedia/eaa-airventure-news/eaa-airventure-oshkosh/2022-07-22-one-week-wonder-returns) | 5.51 | 6.71 | Centreline |
+| Z42 | [Zlin Z 242 L](https://www.easa.europa.eu/en/downloads/7471/en#page=44) | 6.94 | 9.34 | Centreline |
+
+## What appears on the map
+
+The centreline outline places no engines on the wing. It covers light nose-driven aircraft, single turboprops and some unusual layouts. Both engines on a C337 sit along the centreline. The twin-propeller outline puts both nacelles on the wing, as on the DA62. Long jets use paired aft engines. Shadows and navigation lights follow the same projection as the body.
+
+The 5 × 7 character grid often compresses a small aircraft into a few cells. Vertical separation between biplane wings, pusher propellers, amphibious hulls, twin booms and individual tail shapes remain simplified. ULAC and ZZZZ provide insufficient detail for one particular shape and retain category fallback. Missing codes still use the existing short-lived size memory only for eligible reports. No new callsigns, paint assignments or offline flights are involved.
+
+## Coverage check
+
+We used aggregate type counts from the [world-flights hourly replay](https://huggingface.co/datasets/milleleaf/world-flights), based on data from [adsb.lol contributors](https://www.adsb.lol/) under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The sample covers 480 UTC hours on December 1, 7–21 and 23–26, 2026. The replay takes the first observation of each aircraft per 30-second interval. We counted observations through 12,000 ft. Receiver coverage and time spent inside the area affect these counts. They do not estimate flights or individual aircraft.
+
+The 49 additional designators matched 31,693 of 706,055 observations within 25 nautical miles of KLAS, including 3,836 of 282,997 within 8 nautical miles. Forty-eight of those designators appeared in the wider sample. RV9 shares the manufacturer's reference with the other Van’s designs and was included for coverage.
+
+Run `blood test --release --guard -k 'Additional aircraft' -k 'KLAS types' -k 'Reported airframes'`. The [checks](../src/lighttypetests.blood) cover projection in metres, exact types, category conflicts, interpolation and expiry. Each profile appears with its shadow at eight headings over a half-sample offset. The checks require printable output and matching damage masks.
+
+On Apple silicon the first 49 profiles passed 22 focused release checks and the 902-test native release suite. Two Linux-only checks were skipped. A private comparison over the prepared valley map matched 1,960 cached ASCII views against full redraws, including 490 motion blends and 114 cases with the aircraft centre outside the viewport and the shadow centre inside it. Only synthetic reports were used for rendering.
+
+A useful next step is to give canards and single-engine jet trainers their own outlines before adding those codes. The existing conventional tail and paired engine positions would misrepresent them.
