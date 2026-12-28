@@ -1,0 +1,136 @@
+namespace projector
+
+// The island is a hole in the mapped Sunset Lake multipolygon.
+// Read its existing day samples directly, including at nightfall.
+// Unknown surveys or missing terrain leave this layer off.
+const POND_LEFT:i32=3638
+const POND_TOP:i32=533
+const POND_WIDTH:i32=150
+const POND_HEIGHT:i32=64
+const POND_BYTES:u64=3*(63*1536+150)
+
+fn pond_visible(p:Pan)->bool {
+    p.valley && p.x+2560>2*POND_LEFT && p.x<2*(POND_LEFT+POND_WIDTH) &&
+        p.y+1664>2*POND_TOP && p.y<2*(POND_TOP+POND_HEIGHT)
+}
+
+// Only the known Sunset water samples in the two registered surveys.
+// Keep uncertain mixed shoreline samples out of the wake.
+@inline
+fn pond_sample(r:u8,g:u8,b:u8)->bool {
+    if r==6 {return b>=65 && b<=85 && g==b+1}
+    r>=20 && r<=38 && g>=r+33 && g<=r+34 && b>=r+10 && b<=r+11
+}
+
+// A highlight may change the best 5 × 7 glyph for a whole cell.
+// Check every terrain sample contributing to that cell, including
+// the extra east and south samples on a half-step camera.
+fn pond_water(chart:[u8],p:Pan,x:i32,y:i32)->bool {
+    if x<0 || x>=2560 || y<0 || y>=1664 || chart.len()!=POND_BYTES {return false}
+    let row=(y+1)/7
+    let top=(p.y-(p.y&1))/2
+    let left=p.x/2+(x/5*5)/2-POND_LEFT
+    let right=left+2+(p.x&1)
+    let a=top+std.num.max(0,row*7-1)/2-POND_TOP
+    let b=top+std.num.min(1663,row*7+5)/2+(p.y&1)-POND_TOP
+    if left<0 || right>=POND_WIDTH || a<0 || b>=POND_HEIGHT {return false}
+    for v in a..=b {
+        for u in left..=right {
+            let at=(3*(v*VALLEY_EAST+u)).to_u64()
+            if !pond_sample(chart[at+2],chart[at+1],chart[at]) {return false}
+        }
+    }
+    true
+}
+
+priv fn pond_dot(mut pixels:[u32],mut keys:[u64],mut tiles:u64,chart:[u8],p:Pan,
+        q:MapPin,color:u32,power:i32) {
+    let x=std.f64.floor(q.x).to_i32()
+    let y=std.f64.floor(q.y).to_i32()
+    let dx=((q.x-x.to_f64())*256.0).to_i32()
+    let dy=((q.y-y.to_f64())*256.0).to_i32()
+    for j in 0i32..2 {
+        let v=if j==0 {256-dy} else {dy}
+        for i in 0i32..2 {
+            let u=if i==0 {256-dx} else {dx}
+            let amount=(u*v*power+32768)/65536
+            if amount>0 && pond_water(chart,p,x+i-p.x,y+j-p.y) {
+                hotel_dot(mut pixels,mut keys,mut tiles,x+i-p.x,y+j-p.y,color,amount.to_u32())
+            }
+        }
+    }
+}
+
+// Five small buoys on each bend of the race oval. Practice leaves
+// the water unmarked. We estimate its placement within the pond.
+priv fn pond_turns(mut pixels:[u32],mut keys:[u64],mut tiles:u64,chart:[u8],
+        p:Pan,origin:MapPin,power:i32) {
+    for side in 0i32..2 {
+        for i in 0i32..5 {
+            let phase=0.30+side.to_f64()*0.50+i.to_f64()*0.05
+            let g=pond_track(phase,10.60,true)
+            let at=site_point(origin,g.x,g.y,0.12)
+            pond_dot(mut pixels,mut keys,mut tiles,chart,p,at,0xff7442,power*3/5)
+        }
+    }
+}
+
+// The hull itself is a subpixel glint. Two short trails of foam
+// follow its previous positions, so a turn also bends the wake.
+priv fn pond_boat(mut pixels:[u32],mut keys:[u64],mut tiles:u64,chart:[u8],p:Pan,
+        origin:MapPin,run:PondRun,lane:i32,elapsed:i64,power:i32) {
+    if power<=0 {return}
+    let pos=pond_position(run,lane,elapsed)
+    let bow=site_point(origin,pos.x,pos.y,0.18)
+    let last=bow
+    let stride=if run.heat.listed {85i64} else {280}
+    let steps=if run.heat.listed {8i32} else {5}
+    for i in 1i32..steps {
+        let old=pond_position(run,lane,elapsed-stride*i.to_i64())
+        let at=site_point(origin,old.x,old.y,0.0)
+        let x=at.x-last.x
+        let y=at.y-last.y
+        let gap=0.20*i.to_f64()/std.f64.max(0.15,std.f64.sqrt(x*x+y*y))
+        let foam=power*(steps-i)/steps
+        for sign in [-1.0f64,1.0] {
+            let q=MapPin{x:at.x+sign*gap*y,y:at.y-sign*gap*x}
+            pond_dot(mut pixels,mut keys,mut tiles,chart,p,q,0xb8eff2,foam*3/4)
+        }
+        last=at
+    }
+    let hull=[0xffcc33u32,0xff5531,0xdffcef,0x52e8ff,0xff974b,0xb6f549,0xff80b1]
+    pond_dot(mut pixels,mut keys,mut tiles,chart,p,bow,hull[((run.seed+lane)%7).to_u64()],power)
+}
+
+fn pond_draw(mut pixels:[u32],mut keys:[u64],mut tiles:u64,chart:[u8],p:Pan,
+        clock:DistrictClock,join:MotionJoin,run:PondRun) {
+    if run.power<=0 || chart.len()!=POND_BYTES || pixels.len()!=2560*1664 ||
+            keys.len()<512*238 || !pond_visible(p) {return}
+    let origin=if run.heat.listed {site_origin(36.065675,-115.11362)}
+        else {site_origin(36.066035,-115.11394)}
+    let old=if join.outgoing==clock.phase || join.weight>256 {0i32} else {join.weight.to_i32()}
+    let start=clock.now-run.age.to_i64()
+    let active=0i32
+    for lane in 0i32..run.heat.boats {
+        let left=pond_stop(run,lane)-run.age
+        let power=run.power*lamp_fade(std.num.min(run.age,left),1100)/256
+        if power<=0 {continue}
+        active=std.num.max(active,power)
+        if old>0 {
+            pond_boat(mut pixels,mut keys,mut tiles,chart,p,origin,run,lane,join.outgoing-start,power*old/256)
+        }
+        if old<256 {
+            pond_boat(mut pixels,mut keys,mut tiles,chart,p,origin,run,lane,clock.phase-start,power*(256-old)/256)
+        }
+    }
+    if run.heat.listed && active>0 {pond_turns(mut pixels,mut keys,mut tiles,chart,p,origin,active)}
+}
+
+fn pond_foreground(mut pixels:[u32],mut keys:[u64],mut tiles:u64,bytes:[u8],p:Pan,
+        clock:DistrictClock,join:MotionJoin,run:PondRun) {
+    let stamp=site_stamp(bytes,[3740,570,3691,560,3772,593,3724,589],2,2)
+    // Original survey and the measured 2024 daylight palette.
+    if stamp!=0x4aece43c7d538ce2 && stamp!=0x25f78c88c84fed92 {return}
+    let start=32+3*site_offset(POND_LEFT,POND_TOP,POND_WIDTH)
+    pond_draw(mut pixels,mut keys,mut tiles,bytes[start..start+POND_BYTES],p,clock,join,run)
+}

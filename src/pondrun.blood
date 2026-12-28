@@ -1,0 +1,119 @@
+namespace projector
+
+@derive(Copy,Eq)
+struct PondRun {
+    heat:PondHeat=PondHeat{},age:i32=0,seed:i32=0,power:i32=0
+}
+
+// Assign the heat totals to anonymous lanes. Lower ranks finish the
+// longest distance first. A different lane leads in each heat.
+priv fn pond_rank(run:PondRun,lane:i32)->i32 {(lane+run.seed)%run.heat.boats}
+fn pond_laps(run:PondRun,lane:i32)->i32 {
+    let rank=run.heat.boats-1-pond_rank(run,lane)
+    let counts=run.heat.counts
+    for n in 1i32..run.heat.longest {
+        if rank<counts%10 {return n}
+        rank-=counts%10
+        counts=counts/10
+    }
+    run.heat.longest
+}
+
+// Match both ends of the recorded finish window. Spread intermediate
+// boats around the remaining mean. Shorter runs use an estimated pace
+// near the full-distance average and stop on their assigned lap.
+priv fn pond_elapsed(run:PondRun,lane:i32)->i32 {
+    let h=run.heat
+    let rank=pond_rank(run,lane)
+    let n=h.finishers
+    if rank>=n {return h.tenths*(960+grain(run.seed,lane)%81)/10}
+    let first=h.first*100
+    let last=h.last*100
+    if rank==0 {return first}
+    if rank==n-1 {return last}
+    let mid=std.num.clamp((h.tenths*100*n-first-last)/(n-2),first,last)
+    let half=std.num.min(mid-first,last-mid)
+    mid+half*(2*rank+1-n)/(n-1)
+}
+
+fn pond_period(run:PondRun,lane:i32)->i32 {
+    if !run.heat.listed {return 32400+grain(run.seed,lane)%8100}
+    pond_elapsed(run,lane)/run.heat.longest
+}
+
+fn pond_stop(run:PondRun,lane:i32)->i32 {
+    if !run.heat.listed {return run.heat.tenths*100}
+    pond_elapsed(run,lane)*pond_laps(run,lane)/run.heat.longest
+}
+
+// Practice is an occasional simulated outing, never a listed race.
+// Limit it to the daylight portion of 09:00–15:00 Pacific. A single
+// battery lasts 12–17 minutes, with fewer visits on workdays.
+priv fn pond_practice(t:VegasTime,date:i32,minute:i32)->PondHeat {
+    if minute<540 || minute>=900 {return PondHeat{}}
+    let slot=minute/30
+    let seed=grain(date,4120+slot)
+    let weekend=t.weekday==0 || t.weekday==6
+    if seed%100>=(if weekend {19i32} else {5}) {return PondHeat{}}
+    let n=if weekend && seed/100%4==0 {2i32} else {1}
+    PondHeat{start:slot*30+seed/100%11,boats:n,tenths:7200+grain(seed,date)%3001}
+}
+
+fn pond_run(t:VegasTime,clock:DistrictClock)->PondRun {
+    if t.hour<8 || t.hour>=18 || t.daylight<=0 {return PondRun{}}
+    let minute=60*t.hour+t.minute
+    let date=(t.year*100+t.month)*100+t.day
+    let h=pond_schedule(date,minute)
+    if !h.listed {h=pond_practice(t,date,minute)}
+    if h.boats==0 {return PondRun{}}
+    let age=((minute-h.start)*60+t.second)*1000+(clock.now%1000).to_i32()
+    let run=PondRun{heat:h,age:age,seed:grain(date,h.start)}
+    if age<0 {return PondRun{}}
+    let end=0i32
+    for i in 0i32..h.boats {end=std.num.max(end,pond_stop(run,i))}
+    if age>=end {return PondRun{}}
+
+    // Recover the wind magnitude before breeze's display stretch.
+    // Motorized models can run in calm air. Fade spray and activity
+    // as conditions deteriorate and clear the pond in a storm.
+    let w=if clock.sky.interpolated {clock.sky} else {settled(clock.sky)}
+    if w.storm_light>0 {return PondRun{}}
+    let x=w.east.to_f64()
+    let y=w.south.to_f64()/0.69
+    let wind=std.f64.sqrt((x*x+y*y)/2.0).to_i32()
+    let dry=256-lamp_fade(w.wet,192)
+    let calm=256-lamp_fade(wind-810,540)
+    run.power=t.daylight*dry*calm/65536
+    run
+}
+
+// Ground metres. Use the 330 ft straight from the NAMBA example.
+// A model turns outside the buoys. Speed eases into each semicircle
+// and picks up on the straight, with equal derivatives at both joins.
+fn pond_track(fraction:f64,radius:f64,racing:bool)->MapPin {
+    let half=if racing {50.292} else {17.0}
+    let along=if racing {0.60} else {0.52}
+    let second=fraction>=0.5
+    let u=if second {2.0*fraction-1.0} else {2.0*fraction}
+    let normal= -radius
+    let forward=0.0
+    if u<along {
+        let a=u/along
+        let bend=1.0-std.f64.PI*radius*along/(2.0*half*(1.0-along))
+        forward=2.0*half*(a+bend*a*(1.0-a)*(2.0*a-1.0)-0.5)
+    } else {
+        let angle=std.f64.PI*(u-along)/(1.0-along)
+        normal= -radius*std.f64.cos(angle)
+        forward=half+radius*std.f64.sin(angle)
+    }
+    if second {normal= -normal;forward= -forward}
+    MapPin{x:normal*0.96-forward*0.28,y:normal*0.28+forward*0.96}
+}
+
+fn pond_position(run:PondRun,lane:i32,elapsed:i64)->MapPin {
+    let period=pond_period(run,lane).to_i64()
+    let offset=if run.heat.listed {period*15/100} else {lane.to_i64()*period/2}
+    let f=((elapsed%period+period+offset)%period).to_f64()/period.to_f64()
+    let radius=if run.heat.listed {11.8+lane.to_f64()*1.5} else {7.5+lane.to_f64()*2.4}
+    pond_track(f,radius,run.heat.listed)
+}
