@@ -1,0 +1,99 @@
+namespace projector
+
+// Both types carry a short centre cabin ahead of an open tail. The
+// Cessna has a front tractor and rear pusher on the same axis. The
+// Bronco instead has a propeller at the front of each boom.
+@derive(Copy)
+struct BoomPlan {side:f64,tail:f64,prop:f64,wide:f64,beam:f64,aft:f64}
+
+@inline
+fn boom_plan(form:WingForm)->BoomPlan {
+    if form==.PushPull {
+        BoomPlan{side:3.64,tail: -12.75,prop:15.2,wide:2.31,beam:1.48,aft: -4.2}
+    } else {
+        BoomPlan{side:4.88,tail: -13.6,prop:6.3,wide:3.04,beam:1.32,aft: -4.28}
+    }
+}
+
+@inline
+fn boom_outline(form:WingForm,a:f64,v:f64)->AirOutline {
+    let p=boom_plan(form)
+    let centre=form==.PushPull
+    let nose=std.f64.max(0.0,a-9.0)
+    let rear=std.f64.max(0.0, -0.65-a)
+    let beam=p.beam-0.026*nose*nose-0.072*rear*rear
+    let body=std.f64.min(std.f64.min(16.0-a,a-p.aft),beam-v)
+    let chord=if centre {3.39-0.081*v} else {3.04}
+    let main=std.f64.min(14.0-v,chord-std.f64.abs(a-small_sweep(form,v)))
+    let station=std.f64.abs(v-p.side)
+    let boom=std.f64.min(std.f64.min(4.65-a,15.9+a),0.28-station+(if centre {0.0} else {0.021*(a+13.2)}))
+    let stabilizer=std.f64.min(p.side+0.13-v,1.84-std.f64.abs(a-p.tail))
+    let fin=std.f64.max(stabilizer,std.f64.min(0.32-station,2.35-std.f64.abs(a+13.65)))
+    let engine= -100.0f64
+    if centre {
+        let disks=std.f64.min(p.wide-v,0.32-std.f64.min(std.f64.abs(a-p.prop),std.f64.abs(a+4.75)))
+        let mounts=std.f64.min(0.76-v,1.85-std.f64.min(std.f64.abs(a-13.45),std.f64.abs(a+2.94)))
+        engine=std.f64.max(disks,mounts)
+    } else {
+        let disk=std.f64.min(p.wide-station,0.36-std.f64.abs(a-p.prop))
+        let pod=std.f64.min(0.84-station,4.02-std.f64.abs(a-2.25))
+        engine=std.f64.max(disk,pod)
+    }
+    let edge=std.f64.max(std.f64.max(main,body),std.f64.max(boom,std.f64.max(fin,engine)))
+    AirOutline{body:body,fin:fin,engine:engine,edge:edge}
+}
+
+fn boom_source(mut map:[u32],form:WingForm,ax:AirAxes,x:f64,y:f64,wing:u32,alpha:i32) {
+    let p=boom_plan(form)
+    for sign in [-0.5f64,0.5] {
+        let v=sign*p.side
+        let cx=x+v*ax.right_x
+        let cy=y+v*ax.right_y
+        for i in 0i32..8 {
+            let u= -i.to_f64()
+            air_ink(mut map,cx+u*ax.u,cy+u*ax.v,if i>5 {0x36cbe7u32} else {wing},alpha/2)
+        }
+        for w in [0.0f64,0.5] {
+            let f=0.5*p.tail
+            air_ink(mut map,x+f*ax.u+w*v*ax.right_x,y+f*ax.v+w*v*ax.right_y,wing,alpha/2)
+        }
+        if form==.PushPull {
+            for a in [p.prop,-4.75] {
+                let u=0.5*a
+                let r=sign*p.wide
+                air_ink(mut map,x+u*ax.u+r*ax.right_x,y+u*ax.v+r*ax.right_y,0x41526c,alpha/3)
+            }
+        } else {
+            let u=0.5*p.prop
+            for w in [-0.5f64,0.0,0.5] {
+                let r=w*p.wide
+                air_ink(mut map,cx+u*ax.u+r*ax.right_x,cy+u*ax.v+r*ax.right_y,0x41526c,alpha/2)
+            }
+        }
+    }
+}
+
+test "Twin booms carry the tail across a clear gap behind each compact cabin" {
+    for code in ["C337","V10"] {
+        let model=airframe(code,"A7")
+        let f=model.form
+        let p=boom_plan(f)
+        assert model.quality==2 && !model.rotor
+        for a in [-10.0f64,-8.0,-6.0] {
+            assert type_outline(f,a,0.0).edge<0.0
+            assert type_outline(f,a,p.side).edge>0.0
+            assert type_outline(f,a,p.side+1.0).edge<0.0
+        }
+        assert type_outline(f,p.tail,0.0).fin>0.0
+        assert type_outline(f,p.tail,p.side+0.5).fin<0.0
+        assert type_outline(f,0.0,0.0).body>0.0
+        assert type_outline(f,small_sweep(f,13.9),13.9).edge>0.0
+    }
+    assert type_outline(.PushPull,15.2,2.12).engine>0.0
+    assert type_outline(.PushPull,-4.75,2.12).engine>0.0
+    assert type_outline(.PushPull,6.3,4.88).engine<0.0
+    assert type_outline(.TwinBoom,6.3,4.88).engine>0.0
+    assert type_outline(.TwinBoom,6.3,2.15).engine>0.0
+    assert type_outline(.TwinBoom,6.3,0.0).engine<0.0
+    assert type_outline(.TwinBoom,-4.75,0.0).engine<0.0
+}
