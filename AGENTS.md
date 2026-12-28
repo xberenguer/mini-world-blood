@@ -70,3 +70,20 @@ desert and future map extensions on macOS, Linux and the web.
 * Keep updates reproducible and independent of private accounts.
   Record work still needed in the progress log. Keep the project usable
   offline when a public service is absent.
+
+## Carry seasons across the Mojave
+
+Plan the Las Vegas to Los Angeles corridor as continuous terrain. Check
+the intervening desert, mountain passes and valleys along with both
+cities. Use the same clock and geographic registration across adjacent
+sheets. Account for differences in elevation, slope, snow, vegetation,
+irrigation and night lighting where observations support them.
+
+* State the resolution, source years and uncertainty of each layer.
+  Separate typical seasonal behavior from current weather and historic
+  observations. Keep unsurveyed local activity distinct from mapped data.
+* Preserve the detailed city view and manual camera as coverage grows.
+  Check that adjacent sheets agree at each scale and that a missing
+  regional pack leaves existing views and offline use intact.
+* Verify all new terrain through the same printable ASCII checks. Track
+  startup cost, memory, travel across joins, date jumps and redraw cost.
