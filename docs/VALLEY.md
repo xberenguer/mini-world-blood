@@ -1,6 +1,8 @@
 # East and south of the airport
 
-The camera now reaches Sunset Park east of the airfield and follows Las Vegas Boulevard and I-15 south past Town Square and Silverton to South Point. The optional map adds 14,499,840 samples. The complete map has 28,016,640 samples, just over twice the area of the earlier north and south maps together. The size of a city block on screen stays the same.
+The camera now reaches Sunset Park east of the airfield and follows Las Vegas Boulevard and I-15 south past Town Square and Silverton to South Point. The optional map adds 14,499,840 samples. These three regions have 28,016,640 samples, just over twice the area of the earlier north and south maps together. The size of a city block on screen stays the same.
+
+For North Las Vegas Airport, Springs Preserve and Lake Sahara, add the [west valley survey](WEST.md).
 
 ## Prepare the extension
 

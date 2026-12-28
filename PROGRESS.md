@@ -2,6 +2,16 @@
 
 ## 27 December 2026
 
+### West valley, camera handoff and browser checks
+
+The optional [western map](docs/WEST.md) adds 13,074,432 ground samples. Six guarded tests exercised coverage, camera bounds, manual destination selection, the final half sample of the left wing and checkpoint compatibility. The first complete Mac and Linux ARM64 renders matched all nine fixed frames and the new map file. Each platform passed 120 independent crop checks and 144 cold redraws.
+
+The [live Mac camera](https://github.com/xberenguer/mini-world-blood/pull/72) now waits for a manual tour request. Its integrated successor at `26d3730` passed 1,099 Mac, 1,094 Linux and 1,061 portable tests. Both native window runs drew 96 updates across four sizes. The signed release confirmed a single held camera after restart.
+
+The [hosted viewer](https://xberenguer.github.io/mini-world-blood/) at `2b08c7e` passed reload, manual movement, clock and local tower playback checks. With matching private inputs, 46 fixed browser frames matched all 195,952,640 native pixels. User artwork, clip packs, feeds and saved positions stay outside Git.
+
+Next, compare the procedural texture phase across all four western strips, verify map loading in the browser and add water traffic where there is evidence for it.
+
 ### Aircraft profiles and lighting
 
 The [regional sample](docs/LIGHTTYPES.md) covers 712 hours of a 720-hour Pacific window. Within 25 nautical miles of LAS up to 12,000 feet, the 487-designator catalog recognized 990,137 of 1,051,796 observations. Another 61,179 had no type and 480 used the generic ULAC or ZZZZ codes. Within eight nautical miles the respective counts were 405,130, 20,668 and 53 out of 425,851. These are 30-second observations. Aircraft that remain in the area longer contribute more samples.

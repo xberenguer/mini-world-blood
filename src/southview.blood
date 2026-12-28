@@ -38,6 +38,10 @@ struct CropOffset {x:i32=1281,y:i32=0}
 fn crop_offset(map:South,left:i32,top:i32,level:i32)->CropOffset {
     if level!=map.level {return CropOffset{}}
     // Decode each origin using its own pitch, even across the seam.
+    if map.origin>=WEST_ORIGIN {
+        let old=(map.origin-WEST_ORIGIN).to_i32()
+        return CropOffset{x:left-WEST_LEFT-old%WEST_WIDTH,y:top-NORTH_TOP-old/WEST_WIDTH}
+    }
     if map.origin>=VALLEY_ORIGIN {
         let old=(map.origin-VALLEY_ORIGIN).to_i32()
         return CropOffset{x:left-NORTH_LEFT-old%VALLEY_W,y:top-NORTH_TOP-old/VALLEY_W}
@@ -62,20 +66,24 @@ fn fresh_span(mut crop:[u32],d:CropOffset,y:i32,first:i32,end:i32)->(i32,i32) {
     if first<a {(first,a)} else {(b,end)}
 }
 
-// A row spans at most two survey sources. At the height of the original
-// Strip it can touch just one edge, since that plate is wider than 1281.
+// Walk the new strip, northern survey, original map and remaining
+// valley samples in that order. Rows can now span three sources.
+// Reuse the overlap only once, before splitting the uncovered interval.
 fn survey_crop(mut map:South,left:i32,top:i32,level:i32) {
     // The extra neighbour at each old travel limit can enter the
     // new band on a half step without changing the integer crop origin.
     let outer=(left+1281>MAP_RIGHT || top+833>MAP_H) && valley_ready(map)
-    let key=if outer {
+    let key=if left<NORTH_LEFT {
+        WEST_ORIGIN+((top-NORTH_TOP)*WEST_WIDTH+left-WEST_LEFT).to_u64()
+    } else if outer {
         VALLEY_ORIGIN+((top-NORTH_TOP)*VALLEY_W+left-NORTH_LEFT).to_u64()
     } else if left<MAP_LEFT || top<0 {
         SOUTH_SIZE+((top-NORTH_TOP)*NORTH_COLS+left-NORTH_LEFT).to_u64()
     } else {(top*MAP_W+left-MAP_LEFT).to_u64()}
     if map.level==level && map.origin==key {return}
     let d=crop_offset(map,left,top,level)
-    let west=std.num.max(0,MAP_LEFT-left)
+    let west=std.num.clamp(MAP_LEFT-left,0,1281)
+    let seam=std.num.clamp(NORTH_LEFT-left,0,1281)
     let limit=std.num.min(1281,(if outer {VALLEY_RIGHT} else {MAP_RIGHT})-left)
     let east=std.num.clamp(MAP_RIGHT-left,0,limit)
     let bottom=if outer {VALLEY_BASE} else {MAP_H}
@@ -91,6 +99,13 @@ fn survey_crop(mut map:South,left:i32,top:i32,level:i32) {
         let first=span.0
         let end=if row>=MAP_H {0i32} else {std.num.min(span.1,east)}
         let dest=(1281*y).to_u64()
+        if first<seam && first<span.1 {
+            let .Some(b)=map.west else {return}
+            let last=std.num.min(span.1,seam)
+            let at=((row-NORTH_TOP)*WEST_WIDTH+left+first-WEST_LEFT).to_u64()
+            packed_span(mut map.current[dest+first.to_u64()..dest+last.to_u64()],b,at,WEST_AREA,level,sky)
+            first=last
+        }
         if first<end && (row<0 || first<west) {
             let .Some(n)=map.north else {return}
             let last=if row<0 {end} else {std.num.min(end,west)}
@@ -103,12 +118,12 @@ fn survey_crop(mut map:South,left:i32,top:i32,level:i32) {
             let src=(row*MAP_W+left+first-MAP_LEFT).to_u64()
             survey_span(mut map.current,dest+first.to_u64(),map.light,map.dark,src,(end-first).to_u64(),level)
         }
-        let next=std.num.max(span.0,end)
+        let next=std.num.max(first,end)
         if next<span.1 {
             let .Some(v)=map.valley else {return}
             let at=if row>=MAP_H {VALLEY_BAND+((row-MAP_H)*VALLEY_W+left+next-NORTH_LEFT).to_u64()}
                 else {((row-NORTH_TOP)*VALLEY_EAST+left+next-MAP_RIGHT).to_u64()}
-            valley_span(mut map.current[dest+next.to_u64()..dest+span.1.to_u64()],v.bytes,at,level,sky)
+            packed_span(mut map.current[dest+next.to_u64()..dest+span.1.to_u64()],v.bytes,at,VALLEY_SIZE,level,sky)
         }
         if span.0<span.1 && map.solar.strength>0 {
             solar_row(mut map.current[dest+span.0.to_u64()..dest+span.1.to_u64()],left+span.0,row,map.solar)
