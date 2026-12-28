@@ -25,6 +25,12 @@ The Strip opens with about 23 MB of compressed map data, a 5.6 MB shadow layer a
 
 The public survey casts shadows across the central Strip and outlying districts. The direction follows Las Vegas solar time. Direct sunlight fades toward sunset and stays off overnight. The illustration keeps its own lighting. The browser checks the shadow layer against each map as it arrives. A missing, slow, corrupt or outdated layer leaves the affected area on its original exposure.
 
+### Optional airport weather
+
+Open **? → Use airport weather** to request the [National Weather Service observation at Harry Reid Airport](NWS.md). The switch starts off on every visit. The panel shows the observation time in Las Vegas, which can be earlier than the city clock. Cloud cover affects brightness and shadows. Wind moves fountain spray. Reported rain and thunderstorms affect the simulated scene. A single airport reading cannot describe conditions everywhere in the valley.
+
+Requests use a fixed public station, without credentials or device location. They pause in hidden tabs and during previews. Choose **Now** to resume. If the reading expires, fails validation or cannot be fetched, the city returns to simulated weather. Turn the switch off to discard the observation.
+
 ### Local screens
 
 Under **?**, the Sphere accepts a [local motion pack](SPHERE.md) up to 64 MiB. Each Resorts World tower accepts its own [local wall pack](rwglass.md) up to 32 MiB. Select `rwwest.bin` and `rweast.bin` separately or together. A file for the wrong wall or a damaged clip leaves the previous display intact. Both towers follow the same Las Vegas clock as the rest of the city. The files stay in memory on your device until you close or reload the page.

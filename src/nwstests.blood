@@ -179,3 +179,78 @@ test "NWS KLAS rapid corrections preserve the visible weather and expire during 
     assert nws_conditions(mut state,at+40000,true)==Conditions{}
     assert state.report.sky.at==0
 }
+
+test "NWS KLAS browser only requests in live time and only after an explicit opt-in" {
+    let page=NwsBrowser{}
+    let real=1709210096000i64
+    let raw=std.bytes.of_str(nws_fixture())
+    let n=raw.len().to_i32()
+    let live=CityDial{}
+    let off=nws_browser(mut page,0,real,0,live,n,raw)
+    assert off.request==0 && off.observed==0 && off.sky==Conditions{}
+    for s in [ -86400000i64,60000,86400000] {
+        let preview=nws_browser(mut page,1,real,s,live,0,raw[..0])
+        assert preview.request== -1 && preview.observed== -3 && preview.sky==Conditions{}
+    }
+    for dial in [CityDial{running:true},CityDial{value:60000}] {
+        let holding=nws_browser(mut page,1,real,0,dial,0,raw[..0])
+        assert holding.request== -1 && holding.observed== -3 && holding.sky==Conditions{}
+    }
+    let first=nws_browser(mut page,1,real,0,live,0,raw[..0])
+    assert first.request==16383 && first.observed== -1 && first.sky==Conditions{}
+    assert nws_browser(mut page,1,real+20,0,live,0,raw[..0]).request==0
+    let fresh=nws_browser(mut page,1,real+50,0,live,n,raw)
+    assert fresh.observed==real && fresh.sky.at==real && fresh.sky.wet==0 && fresh.request==0
+    let revisit=nws_browser(mut page,1,real+15050,60000,live,0,raw[..0])
+    assert revisit.sky==Conditions{} && revisit.observed== -3
+    let now=nws_browser(mut page,1,real+30050,0,live,0,raw[..0])
+    assert now.observed==real && now.sky.wet==256 && now.sky.cover==1536
+    assert nws_browser(mut page,1,real+1800049,0,live,0,raw[..0]).request==0
+    let poll=nws_browser(mut page,1,real+1800050,0,live,0,raw[..0])
+    assert poll.request==16383 && poll.observed==real
+    let repeated=nws_browser(mut page,1,real+1800051,0,live,n,raw)
+    assert repeated.sky==now.sky && repeated.observed==real
+    let expired=nws_browser(mut page,1,real+5400001,0,live,0,raw[..0])
+    assert expired.request==16383 && expired.observed== -1 && expired.sky==Conditions{}
+    let stale=nws_browser(mut page,1,real+5400002,0,live,n,raw)
+    assert stale.sky==Conditions{} && stale.observed== -2 && stale.request==0
+}
+
+test "NWS KLAS browser drops invalid refreshes and backs off while simulation continues" {
+    let real=1709210096000i64
+    let raw=std.bytes.of_str(nws_fixture())
+    let n=raw.len().to_i32()
+    let live=CityDial{}
+    for result in [ -1i32,7,n-1,16384] {
+        let page=NwsBrowser{}
+        assert nws_browser(mut page,1,real,0,live,0,raw[..0]).request==16383
+        assert nws_browser(mut page,1,real,0,live,n,raw).observed==real
+        let next=real+1800000
+        assert nws_browser(mut page,1,next,0,live,0,raw[..0]).request==16383
+        let packet=raw[..if result==7 {7u64} else {raw.len()}]
+        let invalid=nws_browser(mut page,1,next,0,live,result,packet)
+        assert invalid.observed== -2 && invalid.sky==Conditions{} && invalid.request==0
+        assert nws_browser(mut page,1,next+3599999,0,live,0,raw[..0]).request==0
+        assert nws_browser(mut page,1,next+3600000,0,live,0,raw[..0]).request==16383
+    }
+}
+
+test "NWS KLAS browser cancels interrupted requests and clears readings between opt-ins" {
+    let real=1709210096000i64
+    let raw=std.bytes.of_str(nws_fixture())
+    let n=raw.len().to_i32()
+    let live=CityDial{}
+    let page=NwsBrowser{}
+    assert nws_browser(mut page,1,real,0,live,0,raw[..0]).request==16383
+    let cancel=nws_browser(mut page,1,real+20,60000,live, -2,raw[..0])
+    assert cancel.observed== -3 && !page.pending
+    assert nws_browser(mut page,1,real+59999,0,live,n,raw).observed== -2
+    assert nws_browser(mut page,1,real+60000,0,live,0,raw[..0]).request==16383
+    assert nws_browser(mut page,1,real+60001,0,live,n,raw).observed==real
+    // Off then on within a single frame must also clear the observation.
+    let fresh=nws_browser(mut page,2,real+61000,0,live,0,raw[..0])
+    assert fresh.request==0 && fresh.observed== -2 && fresh.sky==Conditions{}
+    assert nws_browser(mut page,2,real+120000,0,live,0,raw[..0]).request==16383
+    let off=nws_browser(mut page,0,real+120001,0,live,n,raw)
+    assert off.request==0 && off.observed==0 && !page.pending && page.reports.report.sky.at==0
+}
