@@ -61,6 +61,9 @@ if [[ $mode != check ]]; then
 27a9dff9511b168e3b19b031b7e1e7ff27112c11e3e7cb48b1ebc0e3d891e40a  deuce.json
 EDITION
         capture=--illustrated
+        if [[ -e "$maps/bepis.txt.gz" || -L "$maps/bepis.txt.gz" ]]; then
+            "$root/tools/bepis.sh" native "$PWD" "$maps/bepis.txt.gz"
+        fi
     else
         capture=--take
     fi

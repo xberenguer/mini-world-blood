@@ -199,7 +199,7 @@ function present(data) {
   }
   if (city.dataset.leds !== String(data.leds)) {
     city.dataset.leds = data.leds;
-    if (data.leds === 1) byId('led-tip').textContent = 'Playing your local Sphere pack.';
+    if (data.leds === 1) byId('led-tip').textContent = 'Added your local recordings to Sphere playback.';
     if (data.leds === -1) notice('Invalid Sphere pack. Keeping the previous display.');
   }
   const walls = data.walls & 3;

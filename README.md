@@ -2,7 +2,7 @@
 
 An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas keeps local time, down to the queues at traffic lights and the last fountain show at midnight.
 
-**[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · [152 things to find and 171 replay links](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
+**[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · [154 things to find and 173 replay links](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
 
 [40 animations with close-ups](docs/WATCH.md) · [Replays by date](docs/REPLAYS.md) · [City details](docs/DETAILS.md) · [Ideas](docs/IDEAS.md)
 
@@ -26,7 +26,7 @@ The [browser view](docs/BROWSER.md) runs the same Blood scene at Las Vegas time.
 |:---:|:---:|
 | <a href="https://xberenguer.github.io/mini-world-blood/gallery/rio.gif?v=c892542"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rio.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rio.gif?v=c892542" alt="Violet and blue light travels up the two curved Rio towers" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/high-roller.gif?v=c892542"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/high-roller.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/high-roller.gif?v=c892542" alt="Colored cabin lights rotate around the High Roller observation wheel" width="100%"></picture></a> |
 
-The fountain banks sweep across the lake in groups. [Play any of the 56 Sphere designs](docs/SPHERE-SHOWS.md) or [watch the countdown through midnight](https://xberenguer.github.io/mini-world-blood/#view=1798790391000,0,0). A verified [local recording](docs/SPHERE.md) takes priority when loaded. See the [Paris tower, hotel and Strip lighting notes](docs/STRIP-LIGHTS.md). Each clip shows a continuous interval. The examples span different times and seasons. The two Rio towers share a lighting sequence, while the High Roller follows its own opening hours.
+The fountain banks sweep across the lake in groups. [Play BEPIS](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,0,0) on the Sphere or [pick one of 56 simulated shows](docs/SPHERE-SHOWS.md) or [watch the countdown through midnight](https://xberenguer.github.io/mini-world-blood/#view=1798790391000,0,0). The [public ASCII edition](docs/SPHERE.md#bepis) can share a cycle with verified local recordings. See the [Paris tower, hotel and Strip lighting notes](docs/STRIP-LIGHTS.md). Each clip shows a continuous interval. The examples span different times and seasons. The two Rio towers share a lighting sequence, while the High Roller follows its own opening hours.
 
 ## Eight hours of sunlight
 

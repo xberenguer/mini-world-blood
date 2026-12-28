@@ -1,12 +1,18 @@
 # Sphere playback
 
-[**Play all 56 simulated designs**](SPHERE-SHOWS.md) · [Watch the last nine seconds of the year](https://xberenguer.github.io/mini-world-blood/#view=1798790391000,0,0)
+[Play BEPIS](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,0,0) · [56 simulated designs](SPHERE-SHOWS.md) · [Watch the last nine seconds of the year](https://xberenguer.github.io/mini-world-blood/#view=1798790391000,0,0)
 
 On macOS, Linux and the web, the lights come on automatically. Blood draws the changing faces, moving surfaces and reflections, then fits the scene to the same printable characters as the city. The same clock instant gives the same design.
 
-If you load a verified local motion pack, its recorded exposures replace the simulated program. There is no live schedule feed. The [partnership gallery](https://www.thesphere.com/partnerships/gallery), [XO Art](https://www.thesphere.com/xo-art) and [Sphere Studios](https://www.spherestudios.com/work/exosphere-art) help identify the works. Verify the installation, the actual source edit, any camera moves and the timing of each clip. Record the capture date separately from its publication date.
+## BEPIS
 
-The [renderer](../src/localled.blood) reads a registered 64 × 58 RGB frame. Its curved mask protects the skyline and foreground. The two pools below the screen reflect that frame's average color. Lettering can disappear in the final printable characters. The simulated program needs no files. Public builds contain no recorded media. The simulation makes no claim about the actual show at that time.
+The public illustrated edition plays a cola parody automatically. Watch the ice give way to a pull tab, then follow the pour into a stadium and a cascade of cherries. At the end the letters spin past the viewer. The [reference spot](https://www.youtube.com/watch?v=FEDieQ3WEso) was published in February 2024. BEPIS is an unofficial, relettered ASCII interpretation. Its place in the cycle is simulated. There is no live schedule feed.
+
+The [drawing book](../src/bepis.blood) contains 2,699 printable grids at 30 frames per second. The camera movement is registered against the curved display. Each drawing has 64 columns and 58 rows. A character picks a color from a 95-entry palette. The [glass and reflections](../src/localled.blood) are drawn into the city before the final 5 × 7 character pass. Small lettering can merge at this scale. The book contains no audio, source video, surrounding skyline, local recordings or private maps.
+
+On a prepared macOS or Linux build, run `tools/bepis.sh native .` from the project root to stage the [pinned release](https://github.com/xberenguer/mini-world-blood/releases/tag/bepis-ascii-v1) beside the local map. The helper checks both file sizes and SHA-256 digests. Pass a downloaded `bepis.txt.gz` as the last argument for offline setup. To uninstall, move `bepis.txt` out of the working directory and relaunch. A local pack still plays independently if the book is missing. Without either file the source build uses the simulated programme.
+
+The [shared clock](../src/sphereplayer.blood) advances 4,000 ticks per drawing at 120,000 ticks per second, retaining the fractional last second across loops. A verified local pack follows the book in its existing order. Each explicit catalogue visit temporarily selects its listed show. Live time passing through the same instant never selects that visit. An undisturbed seek to the same instant with the same files is repeatable.
 
 ## Dated parking and pedestrian activity
 
@@ -34,7 +40,7 @@ The [official gallery](https://www.thesphere.com/partnerships/gallery) shows exa
 | Baseball stitching and October lantern | [Baseball appearance](https://www.reviewjournal.com/?p=3316863) and [the opening displays](https://www.explore.com/1354616/las-vegas-sphere-explained/). The baseball omits team marks. |
 | Cubes, color fields, bubbles, a turning tunnel, coral and ribbons | [XO/Art](https://www.thesphere.com/xo-art). These use the subjects of documented works, with independent geometry. |
 
-## Timing
+## Timing of the simulated catalogue
 
 [The scheduler](../src/domeclock.blood) chooses 20 different displays in each ten-minute block. Normal scenes last 21–39 seconds with a 1.6-second dissolve. Two slots are for yellow faces. The other new surfaces alternate between two groups, with occasional seasonal inserts. The date limits which ones appear on a given day. The local clock, sunrise, sunset, July 4 openings and the [last 30 seconds of the year](https://www.sphereentertainmentco.com/sphere-new-years-eve-celebration/) retain their cues.
 

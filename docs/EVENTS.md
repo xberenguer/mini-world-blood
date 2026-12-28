@@ -1,8 +1,8 @@
-# 152 things to look for in Las Vegas
+# 154 things to look for in Las Vegas
 
 **Try the winter rink at [Fontainebleau](#the-strat-fontainebleau-and-the-convention-center) (38), then the summer pool on the same deck (42).** For a surprise that lasts only seconds, catch the photo at the Welcome sign (69) or the Town Square balloon drop (80).
 
-**Click a bold date to replay it in the browser.** The 171 replay links open the city at the indicated camera and Las Vegas time. The clock runs at normal speed. Reload to start again, or use **Now** to return to the present at the same spot. Times and crowds describe a simulation. They do not establish what happened on the street.
+**Click a bold date to replay it in the browser.** The 173 replay links open the city at the indicated camera and Las Vegas time. The clock runs at normal speed. Reload to start again, or use **Now** to return to the present at the same spot. Times and crowds describe a simulation. They do not establish what happened on the street.
 
 [Open the city](https://xberenguer.github.io/mini-world-blood/) · [Chance encounters](#streets-crossings-and-roadside-surprises) · [Winter rink and summer pool](#the-strat-fontainebleau-and-the-convention-center) · [Recent additions](#more-places-to-visit) · [Neon and the growing year](#neon-and-the-growing-year) · [West valley replays](#three-west-valley-replays) · [Replay examples](#replay-an-exact-moment)
 
@@ -45,7 +45,7 @@ The [release notes below](#version-differences) explain which activities need a 
 
 ## Sphere, including the small lot south of the screen
 
-At Home, look below the Sphere for the south aisle and the paths to the plaza. **Entries 16–21 follow the parking calendar.** The screen plays [56 simulated designs](SPHERE-SHOWS.md) unless you load a verified local recording (123). Opening a replay never loads a recording. The [older preview](#version-differences) used these six numbers for screen scenes.
+At Home, look below the Sphere for the south aisle and the paths to the plaza. **Entries 16–21 follow the parking calendar.** The public screen plays [BEPIS](SPHERE.md#bepis) (154). A [catalogue link](SPHERE-SHOWS.md) selects a single simulated design. Your optional recordings (123) stay on your device.The [older preview](#version-differences) used these six numbers for screen scenes.
 
 | No. | Where to look | What to watch for and when | Source |
 | --- | --- | --- | --- |
@@ -206,7 +206,7 @@ At Home, look below the Sphere for the south aisle and the paths to the plaza. *
 | 120 | [Cyan aircraft](VGTAPRON.md) | **Live desktop only.** Look for cyan markings on reported aircraft. The current build accepts North Las Vegas ground reports on selected runway, taxiway and apron sections. Two fresh, compatible observations are required. A gap in the mapped pavement hides the aircraft. Waiting or stale feeds keep simulated runway movements off. | [Report checks](../src/flights.blood), [pavement](../src/vgtapron.blood) |
 | 121 | [Changing bus predictions](TERMINAL.md) | With current desktop transit updates, eligible Deuce and Terminal 1 calls can shift from the schedule. Dwell, curb queues and passengers follow the modeled stop. Routes 117, 201, 202 and 207 follow local schedules in builds that include them. | [`deuce_predictions`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/rtfeed.blood#L246), [`terminal_observed`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/terminalpaint.blood#L94) |
 | 122 | [Resorts World walls](rwglass.md) | Choose a matching local clip for either wall to see its own moving display. A wall without a valid pack keeps its reflective glass. The two inputs are independent. | [`rwglass`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/rwglass.blood#L131), [`rwglass_video`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/rwglass.blood#L28) |
-| 123 | [Sphere recording](SPHERE.md#local-motion-pack) | On desktop or under **?** in the browser, a verified local `xoled.bin` lights the glass and colors the two reflections. The [simulated show](SPHERE-SHOWS.md) plays by default. The public release supplies no video. | [Screen and reflections](../src/localled.blood), [local files](BROWSER.md#what-runs-locally) |
+| 123 | [Sphere recording](SPHERE.md#local-motion-pack) | On desktop or under **?** in the browser, a verified local `xoled.bin` lights the glass and colors the two reflections. The recording joins the public show. The release supplies no video. | [Screen and reflections](../src/localled.blood), [local files](BROWSER.md#what-runs-locally) |
 
 ## More places to visit
 
@@ -257,6 +257,18 @@ Use a clear sky. The parade follows nine announced dates. The bookstore and pool
 | 151 | [St John’s courtyard bookstore visit](BOOKSTORE.md) | Just below the dome, a violet coat disappears behind the west wing. Look for the tiny red book when the reader stops outside. The shop lists 09:00–17:00 on weekdays and opens after Sunday liturgy. The model uses 11:30–12:30 on December 27. The January 10 visit uses the 2026 Winterfest hours. Winterfest **[Jan 10, 2026 at 11:01:31](https://xberenguer.github.io/mini-world-blood/#view=1768071691000,-1052,3036)** · Saturday **[Dec 26, 2026 at 12:00:00](https://xberenguer.github.io/mini-world-blood/#view=1798315200000,-1052,3036)** · Walking in **[Dec 27, 2026 at 11:30:30](https://xberenguer.github.io/mini-world-blood/#view=1798399830000,-1052,3036)** · Hidden **[Dec 27, 2026 at 11:30:51](https://xberenguer.github.io/mini-world-blood/#view=1798399851000,-1052,3036)** · Reading **[Dec 27, 2026 at 11:31:31](https://xberenguer.github.io/mini-world-blood/#view=1798399891000,-1052,3036)** · Weekday **[Dec 28, 2026 at 09:01:32](https://xberenguer.github.io/mini-world-blood/#view=1798477292000,-1052,3036)** (-1052, 3036) | [Bookstore hours and path](../src/johnbooks.blood) |
 | 152 | [The two Spanish Trail gate pools](GATEPOOLS.md) | Find the red cap at the year-round west pool, low on the left. The east pool near the top center opens April through October. Watch for one swimmer there in October and a violet and pink pair in April and July. The model selects daylight visits in 15-minute intervals. Heat and rain can reduce activity. March **[Mar 31, 2026 at 09:07:08](https://xberenguer.github.io/mini-world-blood/#view=1774973228000,-2880,3984)** · April **[Apr 1, 2026 at 09:22:08](https://xberenguer.github.io/mini-world-blood/#view=1775060528000,-2880,3984)** · July **[Jul 5, 2026 at 09:07:08](https://xberenguer.github.io/mini-world-blood/#view=1783267628000,-2880,3984)** · Both pools quiet **[Jul 18, 2026 at 15:07:08](https://xberenguer.github.io/mini-world-blood/#view=1784412428000,-2880,3984)** · October **[Oct 31, 2026 at 09:22:08](https://xberenguer.github.io/mini-world-blood/#view=1793463728000,-2880,3984)** · November **[Nov 1, 2026 at 09:22:08](https://xberenguer.github.io/mini-world-blood/#view=1793553728000,-2880,3984)** · Winter **[Dec 27, 2026 at 09:07:08](https://xberenguer.github.io/mini-world-blood/#view=1798391228000,-2880,3984)** (-2880, 3984) | [Pool seasons and swimming](../src/gatepools.blood) |
 
+## Runway lights at Harry Reid
+
+| No. | Where to look | What to watch for and when | Source |
+| --- | --- | --- | --- |
+| 153 | [Harry Reid runway identifiers](AIRPORT.md#approach-lighting) | Let the clock run from the quiet first frame. Two white lights flash together at each threshold. Watch 19L at upper left, then 01R below, 19R back at upper left and 08R at lower right. The model repeats this pattern twice a second. **[Dec 27, 2026 at 22:00](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,3000,1000)** (3000, 1000) | [`reil_lights`](https://github.com/xberenguer/mini-world-blood/blob/93e8531b01c95e3cd0e9e2218ec6e59fbe5ecf3c/src/reil.blood#L23) |
+
+## The BEPIS parody
+
+| No. | Where to look | What to watch for and when | Source |
+| --- | --- | --- | --- |
+| 154 | [BEPIS](SPHERE.md#bepis) | In the upper right of the Strip, watch the letters freeze, the tab lift, the stadium appear and the cherries pile up. **[Dec 27, 2026 at 22:00](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,0,0)** | [ASCII edition](../src/bepis.blood) and [playlist](../src/sphereplayer.blood) |
+
 ## What actually reaches the screen
 
 - **Shared renderer.** The desktop and [browser bridge](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/web/bridge.blood.in) reach [draw_view](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/living.blood#L284) through [window_observations](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/windowcity.blood) or the Linux [run_city](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/living.blood) loop. Original Strip activity goes through [panel_services](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/living.blood#L38) and [scheduled_foreground](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/guests.blood#L305). Extended scenes use [district_view](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/farview.blood#L77) and [cached_district_layer](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/regional.blood#L40). Neighborhood overlays can skip a mismatched survey. Tiny effects may blend into surrounding printable cells or be hidden by a roof. The final pass is [ASCII](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/asciifinish.blood).
@@ -285,7 +297,7 @@ Each bold date opens a [browser replay](BROWSER.md#replay-a-moment). On a prepar
 ```
 
 <details>
-<summary>Show all 171 desktop replay times and cameras</summary>
+<summary>Show all 172 desktop replay times and cameras</summary>
 
 Replace the three numbers in the command with one row below. They give Unix milliseconds, horizontal pan and vertical pan. Each browser link uses the same three values, separated by commas. The table includes selected test moments from [valley activity](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/valleyactivity.blood#L39), [event checks](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/eventcheck.blood#L5) and the linked scene notes.
 
@@ -462,5 +474,7 @@ Replace the three numbers in the command with one row below. They give Unix mill
 | 152 | One swimmer at each pool on October 31 | `1793463728000 -2880 3984` |
 | 152 | West lap only after the east season | `1793553728000 -2880 3984` |
 | 152 | Red cap in winter at the west gate | `1798391228000 -2880 3984` |
+| 153 | Harry Reid runway identifiers, start between flashes | `1798437600000 3000 1000` |
+| 154 | BEPIS on the Sphere | `1798437600000 0 0` |
 
 </details>
