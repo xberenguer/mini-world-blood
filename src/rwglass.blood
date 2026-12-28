@@ -23,25 +23,80 @@ priv fn rwglass_registered(n:North)->bool {
         newyear_registered(n,NewYearRoof{x:429,y: -75,rank:2,stamp:0x09c592fccba0e998})
 }
 
-@derive(Copy)
-struct RwGlassBand {crest:i32=0,echo:i32=0,amber:u32=0}
+// First simultaneous view of the two screens, CES 2026. Keep the
+// measured layout at character scale without extending the east wall
+// across the glass that faces our southwest camera. No live ad feed.
+priv fn rwglass_led(x:i32,z:i32)->u32 {
+    let row=z-13
+    if x>=429 {
+        // The narrow screen has pale type above and below a much taller
+        // blue field. Only a strip of light clears the corner.
+        if row==1 || row==3 || row==6 || row==21 || row==23 {return 0xfaf9ff}
+        if row<=6 || row>=20 {return 0x191532}
+        if row==9 || row==13 {return 0xff287b}
+        if row==7 || row==19 || (x==430 && row>=14) {return 0x39ecff}
+        return 0x305afa
+    }
+    let u=rwglass_coordinate(x)
+    // Compact white-lit frame and lettering on dark glass. Only the
+    // observed bright and dark masses resolve after fitting the font.
+    // A single line gets averaged away by the printable 5 x 7 fit.
+    // Sample its light over the two neighboring rows of the same panel.
+    if row>=6 && row<=18 && u>=3 && u<=21 {
+        if row<=7 || row>=17 || u<=4 || u>=20 {return 0xfff8ff}
+        if row==8 && u>=7 && u<=17 {return 0xfffaff}
+        if row>=10 && row<=14 && u>=5 && u<=19 && u!=10 {return 0xfffaff}
+        return 0x241831
+    }
+    if row<6 && u>=7 && u<13 && row%3==0 {return 0xff9a92}
+    if row<8 && u>=12 && u<=17 && row>u-12 {return 0xff853c}
+    if row>19 && u>=7 && u<=12+row-20 {return if u<10 {0xff852c} else {0xffbde1}}
+    if u<3 && row>=5 && row<=18 {return if row%4==0 {0xffb995} else {0xd8427a}}
+    if u>21 && row>=9 && row<=15 {return 0xff8630}
+    if u==19 && row>=19 {return 0xb76a7e}
+    0x1d152b
+}
 
-// Two overlapping ribbons of light. Use distance along the curved
-// wall in decimetres, so the steep end of the west wing foreshortens.
-// Only a grazing return of the Strip-facing east display fits here.
-priv fn rwglass_band(x:i32,ms:i64)->RwGlassBand {
-    if (x<350 || x>372) && (x<429 || x>430) {return RwGlassBand{}}
+priv fn rwglass_coordinate(x:i32)->i32 {
+    // Distances along the west curve in decimetres. Interpolate in
+    // facade space so the steep left return foreshortens correctly.
     let arc=[24i32,83,143,202,261,321,376,421,466,511,556,600,
         645,688,723,758,793,828,863,899,934,969,1004]
-    let distance=if x>=429 {1036+98*(x-429)} else {arc[(x-350).to_u64()]}
-    let u=distance.to_f64()/1036.0
-    let turn=6.283185307179586
-    let t=((ms%600000+600000)%600000).to_f64()/600000.0
-    let a=std.f64.sin(turn*(0.79*u-31.0*t))
-    let b=std.f64.sin(turn*(1.12*u+23.0*t))
-    let gold=std.f64.sin(turn*(0.43*u-7.0*t))
-    RwGlassBand{crest:192+(116.0*a+32.0*b).to_i32(),echo:192+(132.0*b).to_i32(),
-        amber:(128.0+126.0*gold).to_u32()}
+    arc[(x-350).to_u64()]*25/1036
+}
+
+// Samsung First Look, CES 2026. The upper blue field has a cyan
+// vertical near center, a bright upper-right name and a light lower
+// title. Only the narrow return of the east display is visible.
+priv fn rwglass_blue(x:i32,z:i32)->u32 {
+    let row=z-13
+    if x>=429 {
+        if row==2 || row==18 || row==20 {return 0xffdff6}
+        if row>=6 && row<=15 {return if row>=13 {0xb4dfff} else {0x495aff}}
+        return 0x191835
+    }
+    let u=rwglass_coordinate(x)
+    if u>=16 && row>=1 && row<=3 {return 0xf8faff}
+    if row>=17 {
+        if row>=19 && row<=21 && u>=7 && u<=18 {return 0xffffff}
+        if row==22 && u>=7 && u<=18 {return 0xbad4ff}
+        if u<=5 {return 0xcac4ff}
+        return 0x3836cc
+    }
+    if u<5 && row>=16-u/2 {return 0xaaa3ff}
+    if u>=12 && u<=14 && row>=8 {
+        return twilight(0x7bfcff,0x1e47ec,((row-8)*32).to_u32())
+    }
+    if u<2 || u>20 {return 0x20205c}
+    if u<7 || u>14 {return 0x282aaf}
+    0x163ff0
+}
+
+// This is a local rotation of two observations. Both walls switch
+// together. Reduce before computing the fade so reverse seeks agree.
+priv fn rwglass_phase(ms:i64)->u32 {
+    let t=((ms%30000+30000)%30000).to_i32()
+    (lamp_fade(t-14100,900)-lamp_fade(t-29100,900)).to_u32()
 }
 
 // z is depth below the local crown. The two displays are about 25
@@ -52,26 +107,25 @@ priv fn rwglass_mesh(x:i32,z:i32)->bool {
     x>=350 && x<=372 && !((x-350)%4<2 && (z-13)%3==1)
 }
 
-priv fn rwglass_pane(x:i32,z:i32,day:u32,night:u32,band:RwGlassBand,sky:SkyBands)->u32 {
+priv fn rwglass_pane(x:i32,z:i32,day:u32,night:u32,sky:SkyBands,blue:u32)->u32 {
     let rim=z==0 || x==343 || x==349 || x==374 || x==430
     let reflection=std.num.max(0,23-std.i32.abs(x-365)*3)+std.num.max(0,26-std.i32.abs(x-408)*2)
     let glass=if rim {0xb82728u32} else {tint(0x713b3e,reflection+(48-z)/4)}
     let sun=twilight(glass,day,if rim {202} else {148})
-    // Keep the lamp field and its halos. The brightest rooms pass
-    // through verbatim at night and dim rooms can only gain light.
+    // Keep the room pattern behind the bronze glass. Transmitted
+    // room light is lower than direct LED and white roof marker light.
     let peak=std.num.max(night>>16,std.num.max((night>>8)&255,night&255)).to_i32()
     let room=std.num.clamp(176-peak,0,80)
-    let dark=plus_light(night,0xf52317,if rim {room} else if z==1 {room/2} else {room/12})
+    let dark=plus_light(ink_tone(night,164),0xf52317,if rim {100} else if z==1 {room/2} else {room/12})
     if rwglass_mesh(x,z) {
-        if band.crest== -999 {return sun_pixel(sun,plus_light(dark,0xff5443,room/2),sky)}
-        let y=(z-13)*16
-        let first=std.num.max(0,96-std.i32.abs(y-band.crest))
-        let second=std.num.max(0,72-std.i32.abs(y-band.echo))
-        let gold=twilight(0xffc256,0xff5341,band.amber)
-        let hue=twilight(gold,0x36dbe7,((first+12)*256/(first+second+24)).to_u32())
-        let gain=18+first+second/2
-        sun=twilight(hue,sun,(gain*2/3).to_u32())
-        dark=plus_light(dark,hue,gain*room/100)
+        let c=twilight(rwglass_blue(x,z),rwglass_led(x,z),blue)
+        sun=twilight(c,sun,174)
+        dark=twilight(c,dark,246)
+    } else if z>=2 && z<=4 && ((x>=351 && x<=358) ||
+            (x>=369 && x<=372) || (x>=417 && x<=424)) {
+        // White rooftop lettering is separate from the active displays.
+        dark=twilight(0xfff6ee,dark,235)
+        sun=twilight(0xe9e4de,sun,89)
     }
     sun_pixel(sun,dark,sky)
 }
@@ -119,12 +173,11 @@ fn rwglass(mut view:[u32],mut marks:[u64],map:South,pan:Pan,ms:i64,level:i32) {
     let .Some(n)=map.north else {return}
     if !rwglass_registered(n) {return}
     let sky=sky_bands(level)
+    let blue=rwglass_phase(ms)
     let crown=rwglass_crown()
     let before=[0u32;6840]
     let after=[0u32;6840]
     for x in 342i32..=431 {
-        let band=rwglass_band(x,ms)
-        if map.survey_time>0 {band=RwGlassBand{crest: -999,echo: -999,amber:256}}
         let start=if x>=343 && x<=430 {crown[(x-343).to_u64()]} else {0i32}
         for y in -104i32.. -28 {
             let at=((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()
@@ -133,13 +186,13 @@ fn rwglass(mut view:[u32],mut marks:[u64],map:South,pan:Pan,ms:i64,level:i32) {
             let night=n.dark[at]
             before[k]=sun_pixel(day,night,sky)
             let z=y-start
-            after[k]=if z>=0 && z<50 {rwglass_pane(x,z,day,night,band,sky)} else {before[k]}
+            after[k]=if z>=0 && z<50 {rwglass_pane(x,z,day,night,sky,blue)} else {before[k]}
         }
     }
     rwglass_place(mut view,mut marks,pan,before,after)
 }
 
-test "Resorts World keeps the crown registered, the west windows open and both ribbons continuous" {
+test "Resorts World west LED and narrow east return preserve the crown and mesh openings" {
     let empty=North{light:Vec.filled(0,0u32),dark:Vec.filled(0,0u32)}
     assert !rwglass_registered(empty)
     let crown=rwglass_crown()
@@ -151,34 +204,25 @@ test "Resorts World keeps the crown registered, the west windows open and both r
         let east=0i32
         let holes=0i32
         for x in 343i32..=430 {
-            let first=rwglass_band(x,0)
-            let later=rwglass_band(x,5000)
-            let last=rwglass_band(x,599999)
             for z in 0i32..50 {
-                let a=rwglass_pane(x,z,0xdbb083,0x2c2735,first,sky)
-                let b=rwglass_pane(x,z,0xdbb083,0x2c2735,later,sky)
-                if level==0 {
-                    assert rwglass_pane(x,z,0xdbb083,0xffca81,first,sky)==0xffca81
-                }
+                let a=rwglass_pane(x,z,0xdbb083,0x2c2735,sky,0)
                 if !rwglass_mesh(x,z) {
-                    assert a==b
-                    if x>=350 && x<=372 && z>=13 && z<38 {holes+=1}
+                    if x>=350 && x<=372 && z>=13 && z<38 {
+                        holes+=1
+                        if level==0 {assert a==plus_light(ink_tone(0x2c2735,164),0xf52317,6)}
+                    }
                     continue
                 }
-                if a!=b {
-                    if x<373 {west+=1} else {east+=1}
-                }
-                let prior=rwglass_pane(x,z,0xdbb083,0x2c2735,last,sky)
-                assert prior==rwglass_pane(x,z,0xdbb083,0x2c2735,rwglass_band(x,-1),sky)
-                assert a==rwglass_pane(x,z,0xdbb083,0x2c2735,rwglass_band(x,600000),sky)
-                for shift in [0u32,8,16] {
-                    let delta=((a>>shift)&255).to_i32()-((prior>>shift)&255).to_i32()
-                    assert std.i32.abs(delta)<=5
-                }
+                if x<373 {west+=1} else {east+=1}
+                assert a!=0
             }
         }
-        assert holes==96 && west>300 && east>30
+        assert holes==96 && west==479 && east==50
     }
+    assert rwglass_led(361,25)==0xfffaff
+    assert rwglass_led(430,29)==0x39ecff
+    assert rwglass_led(429,26)==0xff287b
+    assert !rwglass_mesh(428,20) && !rwglass_mesh(375,25)
 }
 
 test "Resorts World matches both camera half steps, clipping and exact dirty groups" {
@@ -188,10 +232,9 @@ test "Resorts World matches both camera half steps, clipping and exact dirty gro
     let crown=rwglass_crown()
     let sky=sky_bands(0)
     for x in 343i32..=430 {
-        let band=rwglass_band(x,43210)
         for z in 0i32..50 {
             let y=crown[(x-343).to_u64()]+z
-            after[((y+104)*90+x-342).to_u64()]=rwglass_pane(x,z,0xdbb083,0x261e29,band,sky)
+            after[((y+104)*90+x-342).to_u64()]=rwglass_pane(x,z,0xdbb083,0x261e29,sky,0)
         }
     }
     for step in 0i32..5 {
@@ -236,4 +279,19 @@ test "Resorts World matches both camera half steps, clipping and exact dirty gro
         let footprint=[4399i32,4482,4487,4571,1812]
         assert count==footprint[step.to_u64()]
     }
+}
+
+test "Resorts World transitions remain inside both registered LED surfaces when seeking" {
+    assert rwglass_phase(0)==0 && rwglass_phase(14100)==0
+    assert rwglass_phase(15000)==256 && rwglass_phase(-10000)==256
+    assert rwglass_phase(-1)==rwglass_phase(29999)
+    assert rwglass_phase(14550)==128 && rwglass_phase(29550)==128
+    let sky=sky_bands(0)
+    for x in 343i32..=430 {for z in 0i32..50 {
+        let a=rwglass_pane(x,z,0xdbb083,0x261e29,sky,0)
+        let b=rwglass_pane(x,z,0xdbb083,0x261e29,sky,256)
+        if !rwglass_mesh(x,z) {assert a==b}
+        if x==360 && z==18 {assert (b&255)>(a&255)}
+        if x==430 && z==29 {assert a!=b}
+    }}
 }
