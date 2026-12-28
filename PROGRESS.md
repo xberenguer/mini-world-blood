@@ -2,6 +2,14 @@
 
 ## 27 December 2026
 
+### Mac camera controls
+
+**LV → Move map** nudges the desktop in four directions or holds the last visible tour frame. **Central Strip** centers the camera independently of the clock. In the focused window, W A S D tap or hold an edge and H or Home recenters. Both use the [shared camera](src/controls.blood). The desktop still passes clicks through to Finder. [Map limits and keyboard scope](docs/CAMERA.md) include the side-only fallback.
+
+Blood 0.0.22 passed 51 guarded input and menu checks, 874 macOS release tests, 869 on ARM64 Linux and 840 in the portable suite. All three fresh map caches and 15 fixed RGB files matched across hosts. A cache made before the Sphere update differed on the first Linux preparation. Rebuilding in a separate directory preserved the original files. Each host checked 7,920,640 printable cells across 65 frames. A headless Sway replay verified tap, drag, clock hold, return to live, single history ownership and restart at (2560, 1408).
+
+Two CLI and two packaged AppKit launches each completed 96 animated updates and three resizes at 1×. The two packaged runs had one submission gap over 25 ms each, at most 50.1 ms. The detached menu exercised AppKit actions. Key transitions, handoffs and returns from the limits used synthetic input. Next check physical Retina scaling and key delivery on alternate layouts. Measure sustained presentation separately for [issue 6](https://github.com/xberenguer/mini-world-blood/issues/6).
+
 ### I-15 coaches, motorhomes and flatbeds
 
 A few of the existing long vehicles on I-15 now carry charter passengers, camping equipment or flatbed loads. Coaches have a continuous roof, dark glass, paired air conditioners and soft cabin light after dusk. Motorhomes have a short cab, roof vent and offset solar panel. Flatbeds can run empty, carry strapped lumber or take a covered load. The details are easier to see in daylight. At night, head and tail lamps remain the strongest cues.

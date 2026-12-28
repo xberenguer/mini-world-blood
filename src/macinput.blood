@@ -6,7 +6,7 @@ struct MacQueue {events:Vec<u64>,count:u64=0}
 struct MacInput {
     keys:MacQueue,pointer:MacQueue,quit:bool=false
     active:u64=0,pressed:i64=0,due:i64=0,expires:i64=0
-    captured:bool=false,start_x:f64=0.0,start_y:f64=0.0
+    bearing:i64=0,captured:bool=false,start_x:f64=0.0,start_y:f64=0.0
 }
 
 fn mac_input()->MacInput {
@@ -29,12 +29,60 @@ fn mac_release(mut input:MacInput) {
 }
 fn mac_blur(mut input:MacInput) {
     mac_release(mut input)
-    if input.captured {
+    if input.captured || input.bearing!=0 {
         // A press in the interior drops the camera grab without turning
         // an interrupted click into a nudge.
         mac_push(mut input.pointer,message(1,1280,832))
         input.captured=false
+        input.bearing=0
     }
+}
+
+// Both the LV submenu and local W/A/S/D use the existing camera border.
+// The menu sends a tap. The window can keep an edge held until key-up.
+const MAC_LEFT:i64=100
+const MAC_RIGHT:i64=101
+const MAC_UP:i64=102
+const MAC_DOWN:i64=103
+
+fn mac_bearing(key:u16)->i64 {
+    match key {0=>MAC_LEFT,2=>MAC_RIGHT,13=>MAC_UP,1=>MAC_DOWN,_=>0}
+}
+fn mac_edge(code:i64,stamp:u32)->u64 {
+    let x=if code==MAC_LEFT {100i32} else if code==MAC_RIGHT {2460} else {1280}
+    let y=if code==MAC_UP {100i32} else if code==MAC_DOWN {1564} else {832}
+    timed_message(1,x,y,stamp)
+}
+
+fn mac_window_key(mut input:MacInput,key:u16,down:bool,repeated:bool,ms:i64,flags:u64,ready:bool)->bool {
+    let code=mac_bearing(key)
+    let home=key==4 || key==115
+    if code==0 && !home {return mac_key(mut input,key,down,repeated,ms)}
+    // Keep command, option and control chords for AppKit. A modifier
+    // arriving during a grab must never swallow its key-up.
+    if down && flags&(7u64<<18)!=0 {return false}
+    if home {
+        if down && !repeated {
+            mac_push(mut input.keys,6)
+            input.bearing=0
+            input.captured=false
+        }
+        return true
+    }
+    if !ready {return false}
+    let stamp=(ms.to_u64()&0xffffffff).to_u32()
+    if !down {
+        if input.bearing==code {
+            mac_push(mut input.pointer,timed_message(3,0,0,stamp))
+            input.bearing=0
+        }
+        return true
+    }
+    if input.captured || input.bearing==code || repeated {return true}
+    if input.bearing!=0 {mac_push(mut input.pointer,timed_message(3,0,0,stamp))}
+    input.bearing=code
+    mac_push(mut input.pointer,mac_edge(code,stamp))
+    true
 }
 
 // Only the active arrow owns the hold. A late key-up from the previous
@@ -86,6 +134,8 @@ fn mac_mouse_at(mut input:MacInput,kind:u64,x:f64,y:f64,stamp:u32)->bool {
         if x<0.0 || y<0.0 || x>=2560.0 || y>=1664.0 {return false}
         let d=direction(x.to_i32(),y.to_i32())
         if d.0==0 && d.1==0 {return false}
+        // A real edge grab takes over from a held key at the current view.
+        input.bearing=0
         input.captured=true
         input.start_x=x
         input.start_y=y
@@ -221,4 +271,91 @@ test "Mac hour steps disarm a hold and preserve subsequent minute taps and live 
     assert d.value==prior+3540000
     mac_hour(mut d,3,500)
     assert d.value==0 && selected_time(1798358400123,d)==1798358400123
+}
+
+test "Mac map keys tap in four directions, hold on the frame clock and stop on blur" {
+    let city=window_city()
+    let input=mac_input()
+    let keys=[0u16,2,13,1]
+    let dx=[-320i32,320,0,0]
+    let dy=[0i32,0,-224,224]
+    for i in 0u64..4 {
+        city.pan=valley_pan(0,0)
+        let key=keys[i]
+        for mod in [1u64<<18,1u64<<19,1u64<<20] {
+            assert !mac_window_key(mut input,key,true,false,30,mod,true)
+        }
+        assert !mac_window_key(mut input,key,true,false,30,0,false)
+        assert mac_window_key(mut input,key,true,false,40,0,true)
+        assert mac_window_key(mut input,key,true,true,53,0,true)
+        assert mac_window_key(mut input,key,false,false,90,1u64<<20,true)
+        assert input.keys.count==0 && input.pointer.count==2
+        window_controls(mut city,9000,120,[],input.pointer.events[..input.pointer.count])
+        mac_clear(mut input)
+        tick_pan(mut city.pan,440)
+        assert city.pan.x==dx[i] && city.pan.y==dy[i] && !city.pan.held
+        assert mac_window_key(mut input,key,true,false,600,0,true)
+        window_controls(mut city,9500,600,[],input.pointer.events[..input.pointer.count])
+        mac_clear(mut input)
+        window_controls(mut city,9800,900,[],[])
+        let x=city.pan.x
+        let y=city.pan.y
+        assert city.pan.scrolling && (x!=dx[i] || y!=dy[i])
+        mac_blur(mut input)
+        assert mac_window_key(mut input,key,false,false,910,0,true)
+        assert input.pointer.count==1 && input.bearing==0
+        window_controls(mut city,9810,910,[],input.pointer.events[..input.pointer.count])
+        tick_pan(mut city.pan,2100)
+        assert !city.pan.held && city.pan.x==x && city.pan.y==y
+        mac_clear(mut input)
+    }
+}
+
+test "Mac H and Home center during a pan without releasing the clock or hijacking Command H" {
+    let city=window_city()
+    for key in [4u16,115] {
+        let input=mac_input()
+        city.pan=valley_pan(3200,800)
+        city.dial=CityDial{}
+        assert !mac_window_key(mut input,4,true,false,100,1u64<<20,true)
+        assert mac_window_key(mut input,123,true,false,100,0,true)
+        assert mac_window_key(mut input,2,true,false,110,0,true)
+        window_controls(mut city,90000,120,input.keys.events[..input.keys.count],input.pointer.events[..input.pointer.count])
+        mac_clear(mut input)
+        assert city.pan.held && city.dial.value== -60000
+        mac_pulse(mut input,355)
+        assert mac_window_key(mut input,key,true,false,370,0,true)
+        assert mac_window_key(mut input,key,true,true,371,0,true)
+        assert mac_window_key(mut input,key,false,false,372,0,true)
+        assert mac_window_key(mut input,2,false,false,373,0,true)
+        assert input.keys.count==2 && input.keys.events[0]==4 && input.keys.events[1]==6
+        assert input.active==1 && input.bearing==0 && input.pointer.count==0
+        window_controls(mut city,90260,380,input.keys.events[..input.keys.count],[])
+        window_controls(mut city,90360,480,[],[])
+        assert city.dial.running && city.dial.value< -60000 && !city.dial.home
+        assert city.pan.x==0 && city.pan.y==0 && !city.pan.held && city.pan.valley
+    }
+}
+
+test "Mac window takes a new map direction and a mouse grab without stale releases" {
+    let input=mac_input()
+    let city=window_city()
+    city.pan=valley_pan(PAN_FAR_EAST,0)
+    assert mac_window_key(mut input,2,true,false,100,0,true)
+    assert mac_window_key(mut input,0,true,false,150,0,true)
+    assert mac_window_key(mut input,2,false,false,180,0,true)
+    assert input.bearing==MAC_LEFT
+    assert input.pointer.count==3
+    window_controls(mut city,100000,180,[],input.pointer.events[..input.pointer.count])
+    mac_clear(mut input)
+    tick_pan(mut city.pan,480)
+    let x=city.pan.x
+    assert x<PAN_FAR_EAST && city.pan.held
+    assert mac_mouse_at(mut input,1,120.0,800.0,481)
+    assert mac_window_key(mut input,0,false,false,490,0,true)
+    assert mac_window_key(mut input,13,true,false,495,0,true)
+    assert input.bearing==0 && input.captured && input.pointer.count==1
+    assert mac_mouse_at(mut input,2,620.0,800.0,540)
+    window_controls(mut city,100360,540,[],input.pointer.events[..input.pointer.count])
+    assert city.pan.x==x-500 && !city.pan.held
 }
