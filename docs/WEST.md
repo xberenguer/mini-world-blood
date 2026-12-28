@@ -27,6 +27,8 @@ The camera can reach −7110 horizontally. Home returns to the Strip and keeps t
 
 [Washington Avenue and Rancho Drive](WESTTRAFFIC.md) use public hourly traffic counts. Their through lanes, signals, congestion and individual vehicles are simulated. The renderer checks each corridor against the installed map before adding traffic.
 
+With live observations enabled, [North Las Vegas aircraft](VGTAPRON.md) can appear on selected paved surfaces across all three runways and parts of the taxiways and aprons. Flight data by [adsb.fi](https://adsb.fi/). Coverage varies and ground reports may be absent.
+
 The [North Las Vegas Airport](VGTHOURS.md) model has three registered runways, 171 runway lamps and 449 blue taxiway fixtures. Daylight and published tower hours determine when the lights appear. The [practice flights](VGTTRAINING.md), examples of after-hours pilot calls and a hypothetical boat trip at Lake Sahara appear only in offline tests.
 
 At the Springs Preserve camera, follow a [Route 207 coach](WESTBUS.md) along Meadows Lane. The route and service times come from the RTC schedule. A [modeled passenger](MEADOWS.md) leaves the eastbound coach, waits on the crossing island, walks toward the mall and returns later to the opposite stop. Vehicle positions between stops and trips on foot are estimates.

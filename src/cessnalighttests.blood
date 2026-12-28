@@ -1,0 +1,98 @@
+namespace projector
+
+test "Cessna report lights follow roll, taxi, stop and air transitions without adding equipment" {
+    for code in ["C152","C172","C182","C82S"] {
+        let small=code=="C152"
+        let p=Plane{model:airframe(code,""),opacity:256,ground:true,lamp_offset:317}
+        assert cessna_lamps(p.model)
+        for speed in [0.0f64,0.5,1.0,2.0,14.0,0.0] {
+            p.speed=speed
+            let moving=speed>0.5
+            let lit=cessna_report(p,-317)
+            assert lit.position==moving && (lit.beacon==256)==moving
+            assert lit.landing==0 && lit.strobe==0
+            assert lit.taxi.to_i32()==(if small || !moving {0} else {taxi_beam(speed)})
+            assert cessna_report(p,283).strobe==0
+            assert lit==cessna_report(p,883)
+        }
+        p.ground=false
+        p.speed=80.0
+        p.feet=9999.0
+        assert cessna_report(p,283)==trainer_lights(600,small)
+        p.feet=10000.0
+        let high=cessna_report(p,283)
+        assert high.position && high.taxi==0 && high.landing==0
+        assert (high.strobe>0)==(!small)
+        assert cessna_report(p,-317).beacon==256
+    }
+    for code in ["","C150","C82R","B738","R44","PA44"] {
+        let p=Plane{model:airframe(code,"A1"),opacity:256,speed:120.0}
+        assert !cessna_lamps(p.model) && cessna_report(p,0)==JetLights{}
+    }
+}
+
+test "Cessna reported rolls need speed, alignment and pavement at both airports" {
+    let p=land_jet(25.0)
+    p.model=airframe("C172","")
+    p.speed=50.0
+    assert cessna_roll(p) && cessna_report(p,600)==trainer_lights(600,false)
+    p.track=0.0
+    assert !cessna_roll(p)
+    for i in 0i32..3 {
+        let r=vgt_axis(i)
+        for dir in [ -1.0f64,1.0] {
+            for sideways in [ -37.6f64, -37.4,0.0,37.4,37.6,120.0] {
+                p=vgt_aircraft(r,VgtTrainer{along:1350.0,side:sideways,da:dir,knots:50.0,opacity:256})
+                let roll=std.f64.abs(sideways)<37.5
+                assert cessna_roll(p)==roll
+                let light=cessna_report(p,600)
+                assert (light.strobe==256)==roll && (light.landing==256)==roll && (light.taxi==0)==roll
+                p.speed=49.99
+                assert !cessna_roll(p)
+                p.speed=51.0
+                p.track+=12.0
+                assert !cessna_roll(p)
+            }
+            for beyond in [ -1.0f64,r.feet+1.0] {
+                p=vgt_aircraft(r,VgtTrainer{along:beyond,da:dir,knots:60.0,opacity:256})
+                assert !cessna_roll(p)
+            }
+        }
+    }
+}
+
+test "Cessna lamp snapshots survive odd cameras and agree with the basic Strip pass" {
+    let p=vgt_aircraft(vgt_axis(2),VgtTrainer{along:1500.0,da:1.0,knots:57.0,opacity:256})
+    p.lamp_offset=317
+    let batch=[RampJet{};2]
+    let n=0u64
+    for i in 0i32..2 {
+        camera_flight(mut batch,mut n,p,west_pan(-6388+i,-3316+i),.Reported,0,AircraftSun{},283,.Away,-1)
+    }
+    assert n==2 && batch[0].x==batch[1].x+0.5 && batch[0].y==batch[1].y+0.5
+    let direct=RampJet{p:p,style:.Strip}
+    let lamps=lamp_snapshot(direct,283)
+    assert lamps==trainer_lights(600,false)
+    for j in batch {assert j.lights is .Some(_) && lamp_snapshot(j,900)==lamps}
+    assert lamp_snapshot(RampJet{p:p,style:.Stand},283)==JetLights{}
+    let taxi=JetLights{position:true,taxi:256}
+    let landing=JetLights{position:true,landing:256}
+    let warm=trainer_ink(taxi,true,7.2,-7.05,7.05,0)
+    assert warm!=0 && warm!=trainer_ink(landing,true,7.2,-7.05,7.05,0)
+    assert trainer_ink(taxi,true,7.2,7.05,7.05,0)==0
+    assert trainer_ink(taxi,true,14.4,0.0,0.0,0)==0
+    let x=7.05*11.0/28.0
+    assert std.f64.abs(x-109.0*0.0254)<0.01
+    let a=air_shape(p)
+    let j=RampJet{p:p,x:640.0-3.6*a.u+3.525*a.right_x,y:416.0-3.6*a.v+3.525*a.right_y}
+    let map=Vec.filled(1280*832,0u32)
+    let centre=416u64*1280+640
+    for day in [0i32,256] {
+        map[centre]=0
+        trainer_glow(mut map,j,taxi,day)
+        assert map[centre]==plus_light(0,0xffecd8,84-day/6)
+        map[centre]=0
+        trainer_glow(mut map,j,landing,day)
+        assert map[centre]==plus_light(0,0xfff9e5,118-day/5)
+    }
+}
