@@ -19,6 +19,12 @@ A direction uses the same camera step as an edge tap. On the extended map this i
 
 The window uses the physical W, A, S, D and H positions on a US keyboard. The arrow keys control time. Switching windows cancels a held key. No global shortcut, accessibility permission or wallpaper setting is required.
 
+### Resuming a desktop view on macOS
+
+Both desktop launch modes start on the central Strip and wait for your input. The tour is opt-in. A launcher replacing a running app can pass the previous position with `./projector --desktop-live --at 6072 365`. Those coordinates open Sunset Park on a prepared valley map. The offline `--desktop` accepts the same option.
+
+Only launches with `--at X Y` print a line such as `Held view 6072 365` to standard output at startup and when a manually selected view settles. X and Y are signed pixel offsets from the central view. The app clamps them to the loaded map and discards any previous camera motion. A launcher may reuse the last complete line when updating. Neither the renderer nor the menu writes a preference or a camera file.
+
 ## Moving around
 
 Tap the exposed 200-pixel border to move by one step. Hold for continuous travel and release to coast briefly. A tap and a hold start the same way, and both carry the current speed through release. Repeated taps add destinations without raising the speed limit. A diagonal hold slows as it reaches a map boundary and keeps sliding on the remaining axis. Drag from the border for direct placement.
