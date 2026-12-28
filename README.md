@@ -97,7 +97,9 @@ For the STRAT, Arts District and Downtown, follow [the optional north map instru
 
 The [optional valley extension](docs/VALLEY.md) adds Town Square, Sunset Park, Silverton and South Point. With the north and south maps installed, run `./projector --valley-prepare` in the same directory. This uses the public Nevada extract already on disk. It leaves the two existing maps and original artwork alone.
 
-For an [offline frame on macOS or Linux](DEVELOPMENT.md#reproduce-a-camera-view-on-macos-or-linux), run `./projector --view-proof 1798428750000 1361 1061` in the prepared data directory. It writes `view-proof.ppm` without opening a window, contacting a feed or moving the desktop.
+The [west valley](docs/WEST.md) adds North Las Vegas Airport, Springs Preserve and [Lake Sahara](docs/SAHARA.md). Use `./projector --sun-prepare` and `./projector --west-prepare` with the same Nevada extract. Pan left or pick **LV → West valley** on macOS. The view stays where you put it. You can also [capture a fixed camera and time](DEVELOPMENT.md#reproduce-a-camera-view-on-linux-or-macos) without opening a window.
+
+For an [offline frame on macOS or Linux](DEVELOPMENT.md#reproduce-a-camera-view-on-linux-or-macos), run `./projector --view-proof 1798428750000 1361 1061` in the prepared data directory. It writes `view-proof.ppm` without opening a window, contacting a feed or moving the desktop.
 
 ### macOS
 

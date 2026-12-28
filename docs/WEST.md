@@ -12,7 +12,7 @@ Use one [Nevada extract from Geofabrik](https://download.geofabrik.de/north-amer
 ./projector --west-check
 ```
 
-The first command prepares the three earlier regions and their shared sunlight data. If those files already match the same extract, start with the second command. The last command renders nine local PPM frames at noon, sunset and night. Allow about 110 MiB for these checks in addition to the map. Preparation leaves a different existing file intact.
+The first command prepares the three earlier regions and their shared sunlight data. If those files already match the same extract, start with the second command. The last command renders nine local PPM frames at noon, sunset and night and two offline [Lake Sahara boat test](SAHARA.md) frames. It also rewinds to calm water and checks that replay restores the exact image. Allow about 135 MiB for these checks in addition to the map. Preparation leaves a different existing file intact.
 
 Move left past the former Downtown edge. On a Mac the **LV → West valley** submenu is available with the verified layer installed. These are manual stops in display pixels.
 
@@ -35,3 +35,9 @@ The reader uses [OpenStreetMap](https://www.openstreetmap.org/copyright) ways an
 The 84,983,844-byte local `west.bin` contains a 32-byte MWLW v1 header, two packed RGB24 exposures, 1,344 × 2,432 height and ground-mask pairs, and a CRC32C. Exposure and solar geometry are generated together from four strips, each with a 128-sample overlap for roofs, trees and lamp bloom. Keep the binary and PBF outside Git.
 
 The loader requires validated north, south, valley and sun data from the same edition. It checks the new header, origin, dimensions, timestamp, length and checksum before extending travel. Legacy files and camera coordinates retain their original formats.
+
+## Strip continuity
+
+Asphalt texture, parking paint, trees, windows and roof markings use their position in the full survey. The four-row lighting kernel and two-row solar grid remain aligned at every cut. The south map's I-15 deck tags are disabled in this area so an elevated road cannot gain trees because of a change in local row number.
+
+With the December 26 extract, the ordinary four 1,216-row strips and an independent five-strip bake of 884, 1,000, 812, 1,172 and 996 rows produced byte-identical files. This compares all 13,074,432 samples in each exposure and all 3,268,608 shadow tiles. The earlier maps keep their own material rules. A matching split test inside the west map cannot guarantee that a building or unrecorded road across the old boundary is complete.

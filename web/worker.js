@@ -1,13 +1,18 @@
 // The browser provides files, a clock, input and a place to present pixels.
 // Blood owns a single long-lived city, including rendering and camera motion.
-const layers = [null, ['south', 42467360], ['north', 65667108], ['valley', 87012388], ['sun', 68008356]];
+// Keep travel levels separate from the file identifiers in the Blood
+// bridge. Solar data is optional at startup. Files 5–8 are local media.
+const layers = [
+  ['sun', 68008356, 4], ['south', 42467360, 1], ['north', 65667108, 2],
+  ['valley', 87012388, 3], ['west', 84983844, 9]
+];
 let wasm, stack, screen, running = false, hidden = false, timer, failed = false;
 let level = 0, requested = 1, incoming = 0, loading = false;
 let artwork, artworkChanged = false;
 const maps = new Map(), events = [];
 
 async function readLayer(index, signal) {
-  const [name, size] = layers[index];
+  const [name, size, part] = layers[index];
   const response = await fetch('./' + name + '.bin.gz', { signal });
   if (!response.ok) throw new Error('Could not load ' + name + ' map.');
   // Some HTTP hosts decode gzip themselves. Use the decoded bytes in that case.
@@ -16,9 +21,9 @@ async function readLayer(index, signal) {
     stream = stream.pipeThrough(new DecompressionStream('gzip'));
   }
   const reader = stream.getReader();
-  // The final layer has a variable-length table of ground corrections.
+  // The sunlight file has a variable-length table of ground corrections.
   // Grow only as needed and enforce the Blood decoder's upper bound.
-  const variable = index === 4;
+  const variable = part === 4;
   let bytes = new Uint8Array(variable ? 22 * 1024 * 1024 : size);
   let used = 0, last = -1;
   try {
@@ -41,7 +46,7 @@ async function readLayer(index, signal) {
     if (used !== size) await reader.cancel().catch(() => {});
   }
   if (variable ? used < 14008356 : used !== size) throw new Error('Incomplete map.');
-  maps.set(index, bytes.subarray(0, used));
+  maps.set(part, bytes.subarray(0, used));
 }
 
 async function extend() {
@@ -133,8 +138,16 @@ function draw() {
   if (!running || hidden) return;
   const start = performance.now();
   try {
+    const candidate = incoming;
     wasm.asyncify_start_rewind(stack);
     suspend();
+    // A valid transfer may still be from a different survey. If Blood
+    // rejected it, keep drawing and wait for an explicit retry.
+    if (candidate > level) {
+      maps.delete(layers[candidate][2]);
+      requested = level;
+      postMessage({ type: 'unavailable', index: candidate });
+    }
     extend();
     timer = setTimeout(draw, Math.max(0, 1000 / 30 - (performance.now() - start)));
   } catch (error) {
@@ -151,7 +164,7 @@ async function start(canvas) {
   // Give the smaller companion the whole map download plus a short grace
   // period. An unresponsive server must never block the first frame.
   const optional = new AbortController();
-  const sunlight = readLayer(4, optional.signal).catch(() => {});
+  const sunlight = readLayer(0, optional.signal).catch(() => {});
   const [{ instance }] = await Promise.all([loadCode, readLayer(1)]).catch(error => {
     optional.abort();
     throw error;
@@ -188,7 +201,7 @@ self.onmessage = ({ data }) => {
       events.push(data.event);
       break;
     case 'layers':
-      requested = Math.max(requested, data.count);
+      requested = Math.max(requested, Math.min(data.count, layers.length - 1));
       extend();
       break;
     case 'timetable':
