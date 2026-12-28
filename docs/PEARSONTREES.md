@@ -60,7 +60,7 @@ Four cottonwoods have irregular open crowns. The seven
 have rounded crowns and more variable fall color.
 
 For seasonal context, six 20 m cells covering the mulberries in the
-[Copernicus Sentinel-2 L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a)
+[Copernicus Sentinel-2 Collection 1 L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-c1-l2a)
 T11SPA monthly series show median NDVI rising from 0.503 on January 10
 to 0.733 on April 9 in 2024, and from 0.425 on January 14 to 0.642 on
 April 9 in 2025. December readings varied from 0.411 on December 20,
@@ -82,8 +82,10 @@ activates this layer. Inside the park it reconstructs the original
 grass grain beneath 316 green samples including the inferred landscaping
 and shade. It leaves night lighting in place. Both the northern cover
 and solar ground masks must admit all contributors, even on half steps.
-Crown shadows use maximum overlapping coverage and shorten near the
-horizon. Every changed row goes through normal terrain damage and ASCII.
+Overlapping crowns use the strongest coverage. Shadows lengthen as
+the sun drops and fade with direct light. They share the survey’s
+low-angle limit. The temporary drawing area follows the crowns so
+the longer casts can reach the ground beyond the original grove. Every changed row goes through normal terrain damage and ASCII.
 
 For the integrated run, each replacement recovers the original planted
 sample from the [seasonal survey](GROWING.md) before applying the turf

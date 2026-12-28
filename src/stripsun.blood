@@ -169,6 +169,7 @@ fn strip_light(mut dst:[u32],day:[u32],night:[u32],first:i32,pitch:i32,offset:i3
 // even when the selected sky colour is exactly the same at both ends.
 fn city_exposure(mut cache:ProjectionCache,mut base:[u32],mut frame:[u32],day:[u32],night:[u32],
         mut wings:[u32],md:[u32],mn:[u32],mut edge:WingCache,pan:Pan,last:i32,level:i32,t:VegasTime,sky:Conditions,now:i64) {
+    if far_light(mut cache,pan,last,level) {return}
     if cache.south.solar.survey_center || cache.south.solar.data is .None || !sun_artwork(day) {
         if cache.strip_sun.key.level>=0 {
             cache.strip_sun=StripSun{}
@@ -176,8 +177,7 @@ fn city_exposure(mut cache:ProjectionCache,mut base:[u32],mut frame:[u32],day:[u
             cache.aligned=false
             edge=WingCache{}
         }
-        update_wings(mut wings,md,mn,mut edge,pan.x,level)
-        prepare_light(mut cache,mut base,mut frame,day,night,last,level)
+        prepare_light(mut cache,mut base,mut frame,day,night,mut wings,md,mn,mut edge,pan,t,last,level)
         return
     }
     if solar_update(mut cache.south.solar,pan,t,sky,now) {cache.south.level= -1}
@@ -190,33 +190,27 @@ fn city_exposure(mut cache:ProjectionCache,mut base:[u32],mut frame:[u32],day:[u
         cache.aligned=false
         edge=WingCache{}
     }
-    let changed=cache.clean_level!=level
-    prepare_light(mut cache,mut base,mut frame,day,night,last,level)
     if !active {
-        update_wings(mut wings,md,mn,mut edge,pan.x,level)
+        prepare_light(mut cache,mut base,mut frame,day,night,mut wings,md,mn,mut edge,pan,t,last,level)
         return
     }
     if cache.strip_sun.receivers is .None && cache.south.solar.data is .Some(raw) {
         cache.strip_sun.receivers=.Some(strip_receivers(day,md,raw))
     }
     let .Some(mask)=cache.strip_sun.receivers else {return}
-    if cache.prepared {
-        strip_light(mut frame,day,night,0,1280,0,1280,mask,cache.south.solar,level)
-        pavement_day(mut frame,day,night,mask,cache.south.solar,level)
-    } else if changed {
-        strip_light(mut base,day,night,0,1280,0,1280,mask,cache.south.solar,level)
-        pavement_day(mut base,day,night,mask,cache.south.solar,level)
-    }
+    prepare_surface(mut cache,mut base,mut frame,day,night,t,last,level,mask)
     if md.len()!=day.len() || mn.len()!=md.len() || wings.len()!=199*832 {return}
     if pan.x<0 && (edge.west!=99 || edge.west_level!=level) {
         edge.west=0
         update_wings(mut wings,md,mn,mut edge,-198,level)
         strip_light(mut wings,md,mn,MAP_LEFT,199,0,99,mask,cache.south.solar,level)
+        leaf_exposure(mut wings,cache.south.gardens.wings,t,level,0,99)
     }
     if pan.x>0 && (edge.east!=100 || edge.east_level!=level) {
         edge.east=0
         update_wings(mut wings,md,mn,mut edge,200,level)
         strip_light(mut wings,md,mn,1280,199,99,100,mask,cache.south.solar,level)
+        leaf_exposure(mut wings,cache.south.gardens.wings,t,level,99,100)
     }
 }
 
@@ -230,4 +224,85 @@ test "General sunlight keeps all Paris receivers for their local cast" {
         for x in roof[2*i]..=roof[2*i+1] {assert strip_keep(x,514+i.to_i32())}
     }
     assert !strip_keep(880,550) && !strip_keep(967,521)
+}
+
+// Only the flat interior of the sandy cast registered in nightlot.
+// Paired 12 x 3 integer means are (198,174,159) and (83,84,111).
+// Restore at most a quarter of the difference, tapering on both axes.
+priv fn sand_day_rgb(c:u32,x:i32,y:i32,strength:i32,cover:u8)->u32 {
+    if x<504 || x>509 || y<58 || y>63 || strength<=0 || cover==255 {return c}
+    let r=((c>>16)&255).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    if r<72 || r>85 || g<78 || g>84 || b<102 || b>112 ||
+        g-r< -3 || g-r>7 || b-g<24 || b-g>33 {return c}
+    let edge=std.num.min(x-503,510-x)*std.num.min(y-57,64-y)
+    let gain=edge*std.num.min(strength,100)*(255-cover.to_i32())
+    let red=((115*gain+459000)/918000).to_u32()
+    let green=((90*gain+459000)/918000).to_u32()
+    let blue=((48*gain+459000)/918000).to_u32()
+    c+((red<<16)|(green<<8)|blue)
+}
+
+// Fresh centre exposure only. Never overwrite an existing receiver,
+// other painted detail, a partially occupied tile or a missing ray.
+fn sand_day(mut dst:[u32],day:[u32],night:[u32],mask:[u8],grid:SolarGrid,level:i32) {
+    if grid.survey_center || grid.strength<=0 || grid.epoch<0 || level<=0 ||
+        day.len()!=1280*832 || dst.len()!=day.len() || night.len()!=day.len() ||
+        mask.len()!=1479*832 {return}
+    let .Some(raw)=grid.data else {return}
+    let .Some(shade)=grid.shade else {return}
+    if raw.len()<SOLAR_BASE || shade.len()!=(SUN_W*SUN_H).to_u64() {return}
+    let col=(504-NORTH_LEFT)/2-grid.x
+    let row=(58-NORTH_TOP)/2-grid.y
+    if col<0 || col+3>=SUN_W || row<0 || row+2>=SUN_H {return}
+    if lot_stamp(day,MapBox{left:475,top:50,right:517,bottom:70})!=0xd277099403c01be3 {return}
+    let k=sky_bands(level)
+    for y in 58i32..64 {
+        let v=(y-NORTH_TOP)/2
+        for x in 504i32..510 {
+            let u=(x-NORTH_LEFT)/2
+            let q=32u64+2*(v*SOLAR_W+u).to_u64()
+            if raw[q]!=0 || raw[q+1]!=15 || mask[(1479*y+x-MAP_LEFT).to_u64()]!=0 {continue}
+            let at=(1280*y+x).to_u64()
+            let cover=shade[((v-grid.y)*SUN_W+u-grid.x).to_u64()]
+            let c=sand_day_rgb(day[at],x,y,grid.strength,cover)
+            if c!=day[at] && (dst[at]&0xffffff)==sun_pixel(day[at],night[at],k) {
+                dst[at]=(dst[at]&0xff000000)|sun_pixel(c,night[at],k)
+            }
+        }
+    }
+}
+
+test "Sandy daylight stays inside six by six and preserves surface detail" {
+    let c=0xa54b516eu32
+    let full=sand_day_rgb(c,506,60,100,0)
+    assert full==0xa568687a
+    let count=0i32
+    for y in 50i32..70 {for x in 475i32..517 {
+        let out=sand_day_rgb(c,x,y,100,0)
+        if out!=c {
+            assert x>=504 && x<=509 && y>=58 && y<=63
+            assert sun_material(c)==0 && !strip_keep(x,y)
+            count+=1
+        }
+    }}
+    assert count==36
+    assert sand_day_rgb(c,504,58,100,0)==0xa54e546f
+    for mark in [0x77738au32,0x494949,0xffffff,0xc7b0a4,0x4b5173] {
+        assert sand_day_rgb(mark,506,60,100,0)==mark
+    }
+}
+
+test "Sandy daylight follows live obstruction and cannot brighten night" {
+    let c=0x4b516eu32
+    let prev=sand_day_rgb(c,506,60,100,0)
+    assert sun_pixel(prev,0x123456,sky_bands(0))==0x123456
+    assert sand_day_rgb(c,506,60,0,0)==c
+    for w in 1i32..256 {
+        let out=sand_day_rgb(c,506,60,100,w.to_u8())
+        assert luma(out)<=luma(prev)
+        prev=out
+    }
+    assert prev==c
 }

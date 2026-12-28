@@ -9,6 +9,11 @@ For individual crowns, visit [Ethel Pearson Park](PEARSONTREES.md).
 The trees there follow their species and the local calendar. Compare
 the changing shadows under the cottonwoods with the nearby pines.
 
+The same calendar now reaches [natural playing fields](GROWINGPITCHES.md)
+and [the illustrated Strip](GARDENS.md). The field checks distinguish
+natural grass from synthetic surfaces and protect the bases, chalk and
+clay. On the Strip an unrecognized image keeps its original colors.
+
 | Pacific time | Unix milliseconds | Camera |
 | --- | --- | --- |
 | January 15, 2026 at noon | 1768507200000 | `-2880 3984` |
@@ -127,6 +132,12 @@ the usual building shadows, traffic and final printable ASCII fit.
 The same world coordinates span the west and valley edges. Night
 exposure receives zero correction. The browser uses the same code
 as both desktops, including on the central public survey.
+
+The [illustrated Strip](GARDENS.md) shares the lawn and crown curves.
+Its own registration checks the painting against the stable night
+colors in the southern survey. This lets the illustration respond to
+the calendar before the optional sunlight data arrives. Custom plates
+outside that registration retain their original colors.
 
 Run `blood test --release --guard -k 'Growing cover'` and
 `./projector --ascii-check` on a prepared map. When adding a material,
