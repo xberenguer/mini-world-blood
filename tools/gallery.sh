@@ -6,6 +6,8 @@ export LC_ALL=C
 root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 mode=${1:-check}
 ff=${FFMPEG:-ffmpeg}
+regional_only=0
+if [[ $mode == regional ]]; then regional_only=1; mode=site; fi
 if [[ $mode != survey ]]; then
     command -v "$ff" >/dev/null || { echo 'FFmpeg required' >&2; exit 1; }
 fi
@@ -19,7 +21,7 @@ elif [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
     out="$parent/$(basename -- "$3")"
     mkdir -- "$out"
 elif [[ $mode != check || $# -gt 1 ]]; then
-    echo 'Usage: tools/gallery.sh check | tools/gallery.sh survey MAPS | tools/gallery.sh render MAPS NEW_DIRECTORY | tools/gallery.sh site SITE NEW_DIRECTORY' >&2
+    echo 'Usage: tools/gallery.sh check | tools/gallery.sh survey MAPS | tools/gallery.sh render MAPS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
     exit 2
 fi
 work=$(mktemp -d)
@@ -164,7 +166,17 @@ encode() {
 # name, epoch ms, pan x/y, first column/row, width/height in cells,
 # frame count, simulation step in ms, playback fps, still frame index.
 if [[ $mode == site ]]; then
-    cp "$root/tools/site-shots.txt" shots
+    if (( regional_only )); then : > shots; else cp "$root/tools/site-shots.txt" shots; fi
+    if [[ -f "$maps/index.html" ]] && grep -Fq 'data-region="20261228"' "$maps/index.html"; then
+        [[ "$capture" == --illustrated && ! -L "$maps/index.html" && -s summerlin.bin ]]
+        # Use the exact release bytes. Do not pick up local packs or a
+        # partial set, even when a lighter desktop fallback could run.
+        python3 -B "$root/tools/terrain/stage.py" native "$PWD" --source "$maps"
+        cat "$root/tools/regional-shots.txt" >> shots
+    elif (( regional_only )); then
+        echo "Stage the regional survey on the illustrated site first." >&2
+        exit 3
+    fi
 else
     cat > shots <<'SHOTS'
 airfield 1798315267000 4000 500 49 21 449 189 1 100 10 0
@@ -202,6 +214,7 @@ while read -r name ms x y col row cols rows frames step fps poster; do
     if [[ $mode != check ]]; then
         # Bash 3.2 treats an empty array as unset with nounset enabled.
         args=("$capture" "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step")
+        if [[ $name == regional-* ]]; then args+=(--regional); fi
         if [[ $name == return-home ]]; then args+=(--return-home); fi
         if [[ $name == bepis* ]]; then args+=(--require-bepis); fi
         if [[ $name == example-flight-* || $name == example-lake-sahara ]]; then args+=("--example=$name"); fi

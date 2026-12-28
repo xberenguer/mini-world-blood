@@ -1,5 +1,9 @@
 # Cycling past Calico Hills
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798393044000,-14394,7460"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-calico.webp?v=28r1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-calico.gif?v=28r1" alt="An orange cyclist and a turquoise cyclist climb the bend in Scenic Drive at Red Rock Canyon." width="510"></picture></a>
+
+[Find the second cyclist](https://xberenguer.github.io/mini-world-blood/#view=1798393044000,-14394,7460) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-calico-view.webp?v=28r1) · 4.2× speed · Dec 27, 2026 · 9:37 AM PST
+
 An orange jersey rounds the bend. A turquoise one follows 3.6 seconds later.
 
 Choose **Red Rock · Calico Hills** on the regional map. Look just below the

@@ -1,5 +1,9 @@
 # Which city footprints fit the mountain study?
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,-2190,-5270"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-north.webp?v=28r1" alt="A morning view across North Las Vegas streets and rooftops." width="840"></a>
+
+[Explore North Las Vegas](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,-2190,-5270) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-north.webp?v=28r1) · Dec 28, 2026 · 9:30 AM PST
+
 The [mountain rectangle](VALLEYPLAN.md) contains the **entire boundary polygons** of Henderson, North Las Vegas, Las Vegas and Census urban area 47995. The registered map M covers about 3.77% of Henderson and 4.27% of North Las Vegas by area. The two static study packs add roughly 2,033 km and 1,452 km of road centreline in those cities respectively. Area coverage alone tells us little about street density, population or building detail.
 
 The counts and lengths below are **outside M**. The urban area overlaps all three cities and extends beyond them. Read that row separately.

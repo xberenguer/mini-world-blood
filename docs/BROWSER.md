@@ -19,6 +19,10 @@
 
 ## Mountains and Lake Mead
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,-17592,7598"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-red-rock.webp?v=28r1" alt="Desert slopes and bands of relief at High Point Overlook on the Red Rock scenic loop." width="840"></a>
+
+[Go to High Point Overlook](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,-17592,7598) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-red-rock.webp?v=28r1) · Dec 28, 2026 · 9:30 AM PST
+
 Open **Destinations → Mountains & Lake Mead** and choose a stop. Try [Calico Hills in the morning](https://xberenguer.github.io/mini-world-blood/#view=1798393056000,-14394,7460) or [Hemenway Harbor at noon](https://xberenguer.github.io/mini-world-blood/#view=1797364800000,25032,-9710). Choose **Load map** to continue. The city stays available while the map loads. The camera moves to the destination once all five files are ready. If you pan to a city boundary, **Explore farther** offers the same download while keeping your current position. **Home** takes you back to the central Strip.
 
 The regional download adds **430 MB** to the ordinary city and reserves **1,408 MiB** of WebAssembly memory in total. Browser overhead and textures use more. A slow connection, limited memory or an older browser can prevent loading. Normal startup and panning within the city do not request these files. An outer replay link also waits for your approval. You can cancel with Escape, the Cancel button or Home. The browser can keep the memory reservation until you refresh. Retrying reuses it.
