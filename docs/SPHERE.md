@@ -12,7 +12,7 @@ Look for the yellow face in the upper right of the Home view. The two illustrate
 | --- | --- |
 | [Flushed](https://xberenguer.github.io/mini-world-blood/#view=1798437512000,0,0) | The eyelids lift, the eyes dart sideways and the cheeks turn pink. The head follows the gaze. After 46 seconds, the smile falters. |
 | [Crying](https://xberenguer.github.io/mini-world-blood/#view=1798437558000,0,0) | The blush fades. The eyes fill, two streams begin and the first tears pool at the bottom. A second cry fills the dome. |
-| [Watch the water settle](https://xberenguer.github.io/mini-world-blood/#view=1798437591000,0,0) | In the last three seconds, the waterline contracts into the lower blue band of the BEPIS drawing. The first untouched frame of the show takes over. |
+| [Watch the water settle](https://xberenguer.github.io/mini-world-blood/#view=1798437591000,0,0) | Watch the lettering turn as the pool drains into the moving blue band. The same reel carries on under clear glass. |
 
 The [face renderer](../src/reactions.blood) turns one spherical surface. It samples the [blushing](../src/flushed.blood) and [crying](../src/crying.blood) expressions at the selected time. [The water](../src/tearpool.blood) stays level as the head tilts. The two expressions share a pose at their boundary. There is no blackout between them or at the water transition. A brief dip after BEPIS leaves space for other shows.
 
@@ -22,7 +22,9 @@ The public illustrated edition plays a cola parody automatically. Watch the ice 
 
 The [drawing book](../src/bepis.blood) contains 2,699 printable grids at 30 frames per second. The camera movement is registered against the curved display. Each drawing has 64 columns and 58 rows. A character picks a color from a 95-entry palette. The [glass and reflections](../src/localled.blood) are drawn into the city before the final 5 × 7 character pass. Small lettering can merge at this scale. The book contains no audio, source video, surrounding skyline, local recordings or private maps.
 
-The second edition restores the image to the edge of the glass. The previous packing mask left a black ring around the reel. The original 2,556 samples in each frame, the palette, reflected light and timing are unchanged. The extra 327 samples come from the same drawing before that mask was applied. The water at the end of Crying now flows into this full-width opening frame.
+The second edition restores the image to the edge of the glass. The previous packing mask left a black ring around the reel. The original 2,556 samples in each frame, the palette, reflected light and timing are unchanged. The extra 327 samples come from the same drawing before that mask was applied. The full-width artwork moves under the water as Crying ends.
+
+The [three-second reveal](https://xberenguer.github.io/mini-world-blood/#view=1798437597000,0,0) uses the first 90 drawings of the book. The clock advances at 30 frames per second throughout. The last drawing of the reveal is already unobstructed. The existing BEPIS link lands on the next drawing, three seconds into the reel. The two faces and the book now run for about 174.97 seconds in total.
 
 On a prepared macOS or Linux build, move any previous `bepis.txt` outside the working directory for rollback. Then run `tools/bepis.sh native .` from the project root to stage the [pinned release](https://github.com/xberenguer/mini-world-blood/releases/tag/bepis-ascii-v2) beside the local map. The helper checks both file sizes and SHA-256 digests. Pass a downloaded `bepis.txt.gz` as the last argument for offline setup. To uninstall, move `bepis.txt` out of the working directory and relaunch. The two expressions are built in. If the book is absent, the water fills the Sphere and the optional recordings or the next expression follow after a brief dip.
 
