@@ -121,6 +121,56 @@ The [New Year's at Noon listing](https://southpointcasino.com/nye) supplies a mi
 
 The [showroom](https://southpointcasino.com/entertainment/showroom) and [individual tickets](https://www.ticketmaster.com/south-point-showroom-at-south-point-tickets-las-vegas/venue/189411) add selected 7 PM dates through April 1. Separate 10 PM starts have an approach only. The busier of two overlapping arrival waves sets the peak. March 17 and 18 remain open questions because published times disagree.
 
+### Waiting for Route 117 before the showroom doors
+
+On Tuesday, March 16, 2027, look just above the hotel drive at pan
+`6400 4736`. Follow the blue-grey car into the north row. Two people
+walk from the car, stop near (1287, 759) as the blue coach turns and
+cross behind it toward the hotel. The same car stays through the later
+arrival peak. These are local replay targets pending frame review.
+
+| Pacific daylight time | Replay (Unix ms, pan x, pan y) | Look for |
+| --- | --- | --- |
+| 17:56:22 | `1805244982000 6400 4736` | Before the car enters |
+| 17:56:46 | `1805245006000 6400 4736` | Turning into the row near (1284, 744) |
+| 17:57:31.900 | `1805245051900 6400 4736` | Pair waiting, coach across their path |
+| 17:58:00 | `1805245080000 6400 4736` | Pair at the second crossing, coach at the stop |
+| 17:58:38 | `1805245118000 6400 4736` | Walk over, car parked |
+| 20:42:10 | `1805254930000 6400 4736` | Backing out at the estimated departure |
+| 20:42:40 | `1805254960000 6400 4736` | Car clear of the aisle |
+| March 17 at 17:57:31.900 | `1805331451900 6400 4736` | Same weekday coach, no showroom pair |
+
+The December 28, 2026 review recorded ForJoury at 19:00 PDT on March 16
+in both the [resort calendar](https://southpointcasino.com/entertainment/showroom)
+and the [individual listing](https://www.ticketmaster.com/forjoury-tribute-to-foreigner-journey-las-vegas-nevada-03-16-2027/event/1700658AA21FF8BD).
+The latter gives 18:00 doors. The [March 17](https://www.ticketmaster.com/forjoury-tribute-to-foreigner-journey-las-vegas-nevada-03-17-2027/event/1700658AA221F8C1)
+and [March 18](https://www.ticketmaster.com/forjoury-tribute-to-foreigner-journey-las-vegas-nevada-03-18-2027/event/1700658AA223F8C3)
+tickets give 19:07 doors and 20:07 starts against the resort's 19:00
+start. Both dates stay out pending agreement. No annual repeat.
+
+[RTC's weekday schedule](RTC117.md#schedule) independently places Route
+117 at the hotel at 17:58. Neither schedule confirms an actual trip,
+attendance or any connection between the operator and the event. The
+[parking model](../src/southpointdrive.blood) allows 217 seconds before
+doors for one existing showroom visit. The stall, pair, 18:35 general
+arrival peak, 20:42 departure and all movement are estimates. The
+[walk](../src/southpointwalk.blood) uses the first marked crossing
+on the north approach described below. A conflicting coach shifts
+nine seconds of walking time to a stop there, including braking and
+starting again. With no registered bus route they walk straight through.
+The indoor performance and attendance remain outside the scene.
+
+For review, run `blood test --release --guard -k 'South Point ForJoury'`
+and the full South Point and Route 117 groups. The
+[guards](../src/pointdoorstests.blood) cover the date, approach, bus
+clearance, registration fallback, clipping, camera steps and ASCII
+rewind. The prepared valley's `--ascii-check` adds four camera stops.
+Compare fresh, held and returning frames, including pan `6401 4735`.
+For a whole-cell motion crop on a regional test map, use
+`--mountain-sequence 1805245044000 6400 4736 201 100 1250 734 120 91`.
+Check the frame at index 79 against the corresponding still. No
+additional clock, feed or per-frame collection is needed.
+
 ## New Year's Eve 2026
 
 The [published resort schedule](https://southpointcasino.com/nye) lists doors at 8 PM in the Grand Ballroom, 9 PM in the Exhibit Hall and 9:30 PM in the Showroom. The final sets end at 12:30 AM, 1 AM and 12:15 AM respectively on January 1. The model applies bounded entrance and departure weights to existing visitor routes, including the calendar change. The number and precise timing of walkers, drivers and passengers are estimates.

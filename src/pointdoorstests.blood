@@ -1,0 +1,182 @@
+namespace projector
+
+test "South Point ForJoury moves one showroom car to the March 16 doors only" {
+    let doors=1805245200000i64
+    let t=vegas_date(doors)
+    assert t.year==2027 && t.month==3 && t.day==16 && t.weekday==2
+    assert t.offset== -420 && t.hour==18 && t.minute==0 && t.second==0
+    assert point_shows(t) && point_demand(t)==PointDemand{}
+    let visit=point_visit(t,2)
+    assert visit==PointVisit{arrive:64583,leave:74520,wait_at:27500}
+    assert point_visit(t,0)==PointVisit{} && point_visit(t,1)==PointVisit{}
+    assert point_park(2,visit,64582999).amount==0
+    let turn=point_park(2,visit,64606000)
+    assert turn.amount==256 && turn.x<0.0 && turn.y<0.0 && turn.u>218.7 && turn.u<225.1
+    // The same car stays through the later peak, with no second turn.
+    for ms in [64800000i32,66900000,68400000,74520000] {
+        let parked=point_park(2,visit,ms)
+        assert parked.amount==256 && parked.u==218.7 && parked.v==44.1 && parked.y==0.0
+    }
+    assert point_demand(vegas_date(1805247300000)).arrivals==96
+    assert point_demand(vegas_date(1805248800000)).showroom==256
+    assert point_park(2,visit,74530000).y>0.0 && point_park(2,visit,74560000).amount==0
+    // Adjacent days, both disputed evenings and the next year.
+    for days in [-1i64,1,2,366] {
+        let other=vegas_date(doors+days*86400000)
+        assert other.hour==18 && !point_shows(other) && point_visit(other,2)==PointVisit{}
+    }
+    assert point_visit(vegas_date(doors-217000),2)==visit
+}
+
+test "South Point ForJoury pair yields to the 17:58 coach and clears the valet lane" {
+    let due=1805245080000i64
+    let call=rtc117_call(due)
+    assert call.due==due && call.profile==5 && due-call.origin==1078*60000
+    let run=rtc117_run(call)
+    let visit=point_visit(vegas_date(due),2)
+    let start=call.origin+visit.arrive.to_i64()*1000+36600+point_pause(visit,58.2,false).to_i64()
+    assert start==due-60400
+    // At either end of the dwell, seek from a conflicting ambient phase.
+    for age in [36000i32,28000,32300] {
+        let now=start+age.to_i64()
+        let curb=point_curb(now,now+600000,MotionJoin{outgoing:now-600000,weight:128},true)
+        assert curb.phase==now && curb.old==0 && curb.call.due==due
+        assert point_party_age(visit,now,age,false,58.2)==27500
+        assert point_party_age(visit,now+600000,age,false,58.2)==age
+    }
+    let closest=99999.0
+    let last=0i32
+    for tick in 0i32..=960 {
+        let age=tick*100
+        let now=start+age.to_i64()
+        let step=point_party_age(visit,now,age,false,58.2)
+        assert step>=last && step-last<=100
+        if age<=27000 {assert step==age}
+        if age>=37000 {assert step==age-9000}
+        last=step
+        let pos=terminal_position(run,now)
+        let bus=rtc117_bus(pos.at)
+        let valet=point_valet((now%45000).to_i32())
+        for i in 0i32..2 {
+            let d=(step-i*1450).to_f64()*0.00131-58.2
+            if d<= -58.2 || d>=53.6 {continue}
+            let q=point_walk(2,d)
+            let ahead=point_walk(2,d+0.8)
+            let side=if i==0 { -0.52f64} else {0.52}
+            let u=q.x+side*(ahead.y-q.y)
+            let v=q.y-side*(ahead.x-q.x)
+            if std.f64.abs(valet.v-v)<4.5 {assert std.f64.abs(valet.u-u)>4.0}
+            // Distance to the whole 12 m centre segment, including the turn.
+            let along=std.f64.clamp((u-bus.u)*bus.x+(v-bus.v)*bus.y,-6.0,6.0)
+            let dx=u-bus.u-along*bus.x
+            let dy=v-bus.v-along*bus.y
+            closest=std.f64.min(closest,dx*dx+dy*dy)
+        }
+    }
+    assert closest>6.3*6.3 && closest<7.5*7.5
+}
+
+test "South Point ForJoury crossing survives clipping, bus fallback and ASCII rewind" {
+    let .Some(site)=point_model(0x176f9b437a4162c8u64) else {assert false;return}
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let fits=Vec.filled(4096,0u64)
+    let raw=Vec.filled(48*70,0u32)
+    let final=Vec.filled(raw.len(),0u32)
+    let at=1805245051900i64
+    let through=1805245080000i64
+    // Isolate the two walkers from the independently moving coach. Test
+    // the four pan parities and clip through the right and bottom edges.
+    let shots=[(at,6400i32,4736i32,true),(at,6401,4736,true),(at,6400,4735,true),
+        (at,6401,4735,true),(at,5128,3833,true),(at,6400,4736,false),
+        (through,6400,4736,true),(1805245118000,6400,4736,true),
+        (at+86400000,6400,4736,true),(1805244982999,6400,4736,true),
+        (at,6400,4736,true)]
+    for i in 0u64..shots.len() {
+        let shot=shots[i]
+        let now=shot.0
+        let p=valley_pan(shot.1,shot.2)
+        assert point_visible(p)
+        site.rtc117=shot.3
+        let t=vegas_date(now)
+        let ms=(t.hour*3600+t.minute*60+t.second)*1000+(now%1000).to_i32()
+        let tiles=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        point_party(mut pix,mut keys,mut tiles,site,p,point_visit(t,2),2,ms,now)
+        let held=now==at && site.rtc117
+        let active=now==at || now==through
+        let hits=0i32
+        for j in 0u64..raw.len() {
+            let x=7660+j.to_i32()%48-p.x
+            let y=5470+j.to_i32()/48-p.y
+            if x>=2560 || y>=1664 {continue}
+            let color=pix[(y*2560+x).to_u64()]
+            if i==0 {raw[j]=color}
+            if held {assert color==raw[j]}
+            if color==0 {continue}
+            hits+=1
+            let col=x/5
+            let row=(y+1)/7
+            assert point_mask(site,x+p.x,y+p.y)==.Open
+            assert keys[(row*512+col).to_u64()]==0 && damaged(keys,(row/17*16+col/32).to_u64())
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+        }
+        assert (hits>0)==active && (tiles!=0)==active
+        if i==0 {ascii_finish(mut pix,keys)}
+        else {ascii_repaint(mut pix,keys,mut fits)}
+        if i==0 || now==through || p.x==5128 {assert ascii_frame(pix)}
+        let ink=false
+        let changed=false
+        for j in 0u64..final.len() {
+            let x=7660+j.to_i32()%48-p.x
+            let y=5470+j.to_i32()/48-p.y
+            if x>=2560 || y>=1664 {continue}
+            let k=(y*2560+x).to_u64()
+            if i==0 {final[j]=pix[k]}
+            if final[j]!=pix[k] {changed=true}
+            if pix[k]!=0 {ink=true}
+            pix[k]=0
+        }
+        assert ink==active
+        if p.x==6400 && p.y==4736 {assert changed==!held}
+    }
+    for color in pix {assert color==0}
+}
+
+test "South Point ForJoury leaves a distinct printable cell beside the same weekday coach" {
+    let .Some(site)=point_model(0x176f9b437a4162c8u64) else {assert false;return}
+    site.rtc117=true
+    let p=valley_pan(6400,4736)
+    let at=1805245051900i64
+    let level=vegas_date(at).sunlight
+    let reference=[0u32;70]
+    // Hold exposure and camera constant. The next day runs the same
+    // 17:58 service without this visit. Return on a stale motion phase.
+    for i in 0i32..3 {
+        let now=if i==1 {at+86400000} else {at}
+        let phase=if i==2 {at+600000} else {now}
+        let clock=DistrictClock{now:now,phase:phase}
+        let join=if i==2 {MotionJoin{outgoing:at-600000,weight:256}} else {MotionJoin{}}
+        let pix=Vec.filled(2560*1664,0u32)
+        let keys=Vec.filled(patch_cells(),1u64)
+        let tiles=0u64
+        clear_damage(mut keys)
+        point_foreground(mut pix,mut keys,mut tiles,site,p,clock,vegas_date(now),level,join,[])
+        ascii_finish(mut pix,keys)
+        let changed=false
+        let coach=false
+        for j in 0u64..70 {
+            let x=1285+j%5+(j/35)*5
+            let y=755+(j%35)/5+(j/35)*7
+            let color=pix[y*2560+x]
+            if i==0 {reference[j]=color}
+            if j<35 && color!=reference[j] {changed=true}
+            if j>=35 {
+                assert color==reference[j]
+                if color!=0 {coach=true}
+            }
+        }
+        assert coach && changed==(i==1)
+    }
+}
