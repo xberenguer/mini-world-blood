@@ -22,3 +22,26 @@ grid. Keep the simulation and scene rendering in shared Blood code.
   See [the verification instructions](DEVELOPMENT.md#ascii-gallery).
 * Keep artwork, local maps, personal data, observations, media packs,
   credentials, saved state and intermediate captures out of Git.
+
+## Keep adding small things to discover
+
+During ongoing city development, keep one agent dedicated to place-specific
+activity. Take a detail from research through implementation, testing and a
+replay example, then pick the next unclaimed place. Rotate through ordinary
+neighborhoods as well as landmarks. Coordinate locations with the other
+contributors. Keep the camera under the viewer's control.
+
+* Start with a real place and an action a viewer can spot, such as the
+  skaters on the Fontainebleau pool deck. Check that the scene is missing.
+  Use public evidence for the location, date or operating hours. Identify
+  modeled motion, timing and attendance in the documentation.
+* Show what happens before, during and after the moment. Keep rare events
+  rare. A published date must not become an annual event by accident.
+  Simulated choices should replay at the same clock and conditions.
+* Use the shared Blood renderer. Check an active frame, a quiet comparison,
+  a time jump in each direction, camera movement, performance and ASCII.
+  Verify the normal macOS, Linux and browser paths before listing a scene
+  as available there. Keep test-only examples separate.
+* Record the place, local time, camera, visible clue, sources, checks and
+  next site in the guide or progress log. Keep finished work on a project
+  branch and include the test results in each pull request.
