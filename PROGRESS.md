@@ -2,6 +2,20 @@
 
 ## 27 December 2026
 
+### Aircraft colors and live coverage
+
+[Aircraft colors](docs/airpaint.md) distinguish operating-carrier estimates, dated commercial fleet matches and modeled gate visits. Restricted data clears colors on delayed and fading positions. The LV menu and both hosts’ data checks report regional counts. They do not log individual aircraft.
+
+Build `af4e431` passed 955 macOS, 950 Linux ARM64 and 920 portable tests. Ten standard palettes at eight headings and three light levels exercised 240 paired outputs after the character conversion. The catalog and stand assignments stayed separate. A brief live test on the combined scene had 28 simultaneous tracks at peak, 27 by type and one by category, with 17 color matches. This sample cannot establish typical fleet coverage.
+
+Next, compare the visible tail area with the colored report marker and expand the regional fleet evidence. Test small rotorcraft separately from fixed-wing aircraft.
+
+### Aircraft at LAS stands
+
+The [gate survey and operator counts](docs/GATE-TURNS.md) inform 39 of 57 parked positions and four moving turns. The 2026 replay applied monthly operator counts to 66,280 of 96,554 parked visits. The remaining visits retained the airport-wide fallback. All 34,369 moving bookings retained their original size from approach to climb. Annual fitted shares were within 0.18 percentage points in the combined 39-stand sample.
+
+The integrated tree at `1e4bdc9` passed 929 macOS release, 924 ARM64 Linux and 894 portable tests. The four reference images and both 56-frame replays passed. Next, separate the colors of modeled flights from confirmed reports. More complete gate-use evidence would let shared stands handle multiple carriers.
+
 ### Mac camera controls
 
 **LV → Move map** nudges the desktop in four directions or holds the last visible tour frame. **Central Strip** centers the camera independently of the clock. In the focused window, W A S D tap or hold an edge and H or Home recenters. Both use the [shared camera](src/controls.blood). The desktop still passes clicks through to Finder. [Map limits and keyboard scope](docs/CAMERA.md) include the side-only fallback.
@@ -22,7 +36,7 @@ A simulation check sampled the centre view every five seconds on Sunday, 27 Dece
 
 The [389-designator catalog](docs/jettypes.md) from `5703728` includes the seven types that fell back to categories in a short LAS sample. It supersedes an earlier 43-designator expansion. The integrated change refines the projected engines, sweep and shadows of 27 types. [Five nominal dimensions](docs/AIRPORT.md#reported-shapes) now use manufacturer figures.
 
-The earlier branch passed 885 macOS release tests, 880 on ARM64 Linux and 853 portable. After integrating the larger catalog, 21 selected guarded tests passed including the seven types and four-engine clipping. Next run the expanded heading replay with all 54 representative types and compare new full builds on both hosts.
+After integration, `6e1f370` passed 899 macOS release tests, 894 on ARM64 Linux, 867 portable and 21 selected guarded tests. The ASCII replay covered 54 representative types at eight headings each. The portable run included four reference hashes and two 56-frame sequences. Next compare these shapes with anonymized frequencies across a longer Las Vegas sample, including rotorcraft and light aircraft.
 
 ### Small aircraft
 
