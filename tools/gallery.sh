@@ -41,8 +41,8 @@ if [[ $mode == render ]]; then
     "${check[@]}" <<'SHA256'
 b18a7acfe57b28807954fe38f70a2de6f34a3729fff81b392aefd9f1adb01d6d  north.bin
 9b732abd8b2ec3b7478ab7d02cde45d8cf5e1b12ca8a2a3c87f9bebc9e9a44a2  south.bin
-003282b90ac741eb8a295d7a079166b67d7ff1bb477d3f609c50e4eed6b24547  sun.bin
-f63079960714dfd85b60a93fd40d8768e4d716bfdac4a1794b1a5d963bf806b6  valley.bin
+8f9269c2b85595ce5b3673269b1b544e32c82b3d8b81f6383184ee4a4a2ef0dc  sun.bin
+11c81962f75b0a6567fe2aef5368c9c1729a587d3a8ad0835c5c7648316446ab  valley.bin
 SHA256
 fi
 

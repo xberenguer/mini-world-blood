@@ -20,7 +20,9 @@ Next, verify the deployed site against the same desktop frame sequence and keep 
 
 On macOS, 100 focused guards passed. All 143 moving and stationary ASCII frames matched cold redraws across current, older, mixed and Valley-only maps. The prepared survey passed the 80-frame ASCII check.
 
-Next, compare the two rebuilt sheets on Linux and confirm course visibility when the browser attaches the West layer after the Valley.
+Debian ARM64 passed 144 focused guards and all 9,748,480 cells in the 80-frame check. The five rebuilt files matched macOS byte for byte. A full gallery refresh with the two new input digests reproduced all 29 committed files exactly.
+
+Next, confirm course visibility when the browser attaches the West layer after the Valley. Compare the nearby public parks against their own surveys before extending this treatment.
 
 ### Memory during map loads
 
