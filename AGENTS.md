@@ -23,6 +23,17 @@ grid. Keep the simulation and scene rendering in shared Blood code.
 * Keep artwork, local maps, personal data, observations, media packs,
   credentials, saved state and intermediate captures out of Git.
 
+## Match traffic to the streets
+
+Keep one agent focused on traffic throughout active city development.
+Work toward one visible vehicle per real vehicle where the evidence
+and view support it. Verify each approach against dated lane use,
+directional counts by hour and day, signal phases and queue observations.
+Compare arrivals, discharges, turns and stopped lines in rendered frames.
+Include bus and pedestrian conflicts, individual driving styles and the
+effects of special events. Distinguish nearby counters from measurements
+at the junction. Report assumptions and gaps alongside performance costs.
+
 ## Keep adding small things to discover
 
 During ongoing city development, keep one agent dedicated to place-specific
@@ -77,6 +88,8 @@ desert and future map extensions on macOS, Linux and the web.
   offline when a public service is absent.
 
 ## Carry seasons across the Mojave
+Before starting valley work, check the [shared work split](docs/VALLEYWORK.md)
+and the latest upstream changes. Keep terrain and host integration separate.
 
 Plan the Las Vegas to Los Angeles corridor as continuous terrain. Check
 the intervening desert, mountain passes and valleys along with both
