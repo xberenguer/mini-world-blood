@@ -3,7 +3,7 @@ const byId = id => document.getElementById(id);
 const city = byId('city'), status = byId('status'), clock = byId('clock');
 const place = byId('place'), help = byId('help'), art = byId('art');
 const loading = byId('loading'), error = byId('error');
-const dialog = byId('region'), stopRegion = byId('region-stop');
+const dialog = byId('region'), stopRegion = byId('region-stop'), edgeButton = byId('region-edge');
 const region = document.documentElement.dataset.region === '20261228' && typeof dialog?.showModal === 'function';
 const destinations = [
   [13, 'City tour', 3], [10, 'Central Strip', 1], [11, 'South Strip', 1],
@@ -125,6 +125,10 @@ if (region) {
   };
   dialog.oncancel = e => { e.preventDefault(); cancel(); };
   byId('region-cancel').onclick = stopRegion.onclick = cancel;
+  if (edgeButton) edgeButton.onclick = () => {
+    edgeButton.hidden = true;
+    if (layer < 6 && !regionPending()) navigate(null, 6);
+  };
   byId('region-load').onclick = () => {
     if (!dialog.open || !regionPending()) return;
     dialog.close();
@@ -227,10 +231,26 @@ function present(data) {
       : lastReport === -1 ? 'Checking KLAS. Showing simulated weather.'
       : 'No recent KLAS report available. Showing simulated weather.';
   }
-  if (deferred && layer >= deferred.required) navigate(deferred.code);
+  if (deferred && layer >= deferred.required) {
+    // Expanding at a manually reached boundary never moves the camera.
+    if (deferred.code === null) {
+      deferred = null;
+      loading.hidden = true;
+    } else navigate(deferred.code);
+  }
   // A stationary link near the edge (e.g. Fremont) isn't a request to
   // continue west. Start the normal edge prefetch when the camera moves.
   const atEntry = data.view === 1 && data.x === entry?.[1] && data.y === entry?.[2];
+  if (region && edgeButton && maxLayer >= 6) {
+    // Only a click and a subsequent confirmation can load the region.
+    // Let a drag end first, and leave replay links and tours undisturbed.
+    const atLimit = (layer >= 2 && data.y === -3328) ||
+      (layer >= 3 && (data.y === 4736 || data.x === 7226)) ||
+      (layer === 5 && data.x === -12486);
+    const show = layer < 6 && atLimit && data.place === 104 && !atEntry && !waiting &&
+      !deferred && !pointer && !edgeLoad && loading.hidden && error.hidden && !help.open;
+    if (edgeButton.hidden === show) edgeButton.hidden = !show;
+  }
   if (!atEntry && !waiting && !regionPending()) {
     if (data.y >= 1200 || data.x >= 3900) explore(3);
     if (data.place === 104 && data.x <= -1450) explore(4);
