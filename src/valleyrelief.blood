@@ -1,0 +1,141 @@
+namespace projector
+
+// Shared lattice. The last site is on the far edge, followed by one
+// guard site on all four sides for the central differences. Each record
+// stores decimetres, land class, mineral contrast, leaf and albedo codes.
+const RIDGE_WIDTH:u64=8195
+const RIDGE_HEIGHT:u64=10755
+const RIDGE_GRID:u64=RIDGE_WIDTH*RIDGE_HEIGHT*4
+const RIDGE_CLIMATE:u64=513*337*24
+const RIDGE_WORDS:u64=35*65536
+
+@inline
+fn ridge_offset(u:i32,v:i32)->u64 {
+    4*((v+1).to_u64()*RIDGE_WIDTH+(u+1).to_u64())
+}
+@inline
+priv fn ridge_dm(raw:[u8],at:u64)->i32 {
+    raw[at].to_i32()+256*raw[at+1].to_i32()
+}
+
+// Trace the terrain towards the sun. Coarser spacing in the distance
+// keeps travel across a section bounded. Read the same world lattice
+// however the camera cuts it.
+@inline
+priv fn ridge_visibility(raw:[u8],sun:MojaveSun,u:i32,v:i32,z:f64)->f64 {
+    if sun.up<=0.0 {return 0.0}
+    if sun.up>=0.93 {return 1.0}
+    let dx=(0.277079*sun.east-0.267761*sun.north)*0.25
+    let dy=( -0.186376*sun.east-0.195327*sun.north)*0.5
+    let visible=1.0
+    for r in [13.0f64,23.0,34.0,48.0,64.0,85.0,110.0,138.0,176.0,219.0,275.0,345.0,
+        435.0,541.0,685.0,860.0,1080.0,1350.0,1700.0,2120.0,2660.0,3340.0,4210.0,5300.0,6620.0] {
+        let x=std.f64.floor(u.to_f64()+r*dx+0.5).to_i32()
+        let y=std.f64.floor(v.to_f64()+r*dy+0.5).to_i32()
+        if x<0 || x>8192 || y<0 || y>10752 {break}
+        let h=ridge_dm(raw,ridge_offset(x,y)).to_f64()*0.1
+        let gap=z+sun.up*r-h
+        let soft=2.0+0.01*r
+        if gap< -soft {return 0.0}
+        visible=std.f64.min(visible,0.50+0.5*gap/soft)
+    }
+    visible
+}
+
+@inline
+@overflow(wrap)
+priv fn ridge_hash(x:i32,y:i32)->u32 {
+    let v=x.to_u32()*51719+y.to_u32()*12527
+    v=v^(v>>16)
+    v=v*0x7feb352du32
+    v=v^(v>>15)
+    v=v*0x846ca68bu32
+    v^(v>>16)
+}
+
+// The broad night survey measures light reaching space. It cannot
+// locate fixtures. Concentrate the simulated lamps on developed land
+// and keep empty water, dry washes and ridgelines dark.
+@inline
+fn ridge_night(k:i32,s:RidgeSeason,key:u32,exposure:f64)->u32 {
+    let power=desert_fraction((s.light-12.0)/108.0)
+    let low=if k==7 {0x03080fu32} else if k==0 {0x060810} else {0x0b0d17}
+    let glow=power*power
+    let passive=desert_tint(low,0x493433,glow*(if k==7 {0.06} else if k==4 {0.74} else {0.29}))
+    let dusk=brighten(passive,(185.0+62.0*exposure).to_u32())
+    if k!=4 {return dusk}
+    let spot=(key&255).to_f64()/255.0
+    let strength=desert_fraction((spot-0.81+0.15*power)*4.2)
+    let paint=desert_tint(0xeb914c,0xe5edf7,((key>>9)&255).to_f64()/255.0)
+    desert_tint(dusk,paint,glow*strength*strength*0.85)
+}
+
+@inline
+fn ridge_soil(k:i32,z:i32,c:u32,local:RidgeSeason)->u32 {
+    let rock=(c&31).to_i32()
+    let leaf=((c>>5)&15).to_f64()*0.038
+    let green=desert_fraction(if rock==0 {local.green}
+        else {0.42*local.green+0.58*leaf})
+    let index=(c>>9).to_f64()
+    let body=mojave_material(k,green,z,(local.albedo+0.5).to_i32())
+    if rock!=0 && (k==1 || k==2 || k==5 || k==10) {
+        let density=desert_fraction((green-0.085)*3.4)
+        let iron=desert_fraction((rock-15).to_f64()/11.0)
+        let pale=desert_fraction((index-3.4)*0.42)
+        let grey=desert_tint(0x9d978f,0xd4cbba,pale)
+        let sand=desert_tint(0xb09577,0xe2c7aa,pale)
+        let base=desert_tint(grey,sand,(rock-7).to_f64()/7.0)
+        let earth=desert_tint(base,0xbb5234,iron)
+        let shrub=if k==2 || k==10 {0x58652cu32} else {0x585c3e}
+        body=desert_tint(earth,shrub,density)
+    }
+    let gain=if rock!=0 {std.f64.clamp(1.0+(index-3.2)*0.068,0.83,1.19)}
+        else {std.f64.clamp(1.0+(local.albedo-4.0)*0.035,0.87,1.12)}
+    if k!=7 {body=brighten(body,(gain*256.0).to_u32())}
+    if local.snow>0.0 && k!=7 {
+        body=desert_tint(body,0xe4eaed,local.snow*(if k==0 {0.78} else {1.12}))
+    }
+    body
+}
+
+@inline
+fn ridge_knot(raw:[u8],u:i32,v:i32,sun:MojaveSun,s:RidgeSeason)->u32 {
+    let at=ridge_offset(u,v)
+    let h=ridge_dm(raw,at)
+    let z=h.to_f64()*0.1
+    let c=ridge_dm(raw,at+2).to_u32()
+    let k=(c&15).to_i32()
+    let key=ridge_hash(u,v)
+    let a=(ridge_dm(raw,at+4)-ridge_dm(raw,at-4)).to_f64()/80.0
+    let b=(ridge_dm(raw,at+4*RIDGE_WIDTH)-ridge_dm(raw,at-4*RIDGE_WIDTH)).to_f64()/40.0
+    let east=0.277079*a-0.186376*b
+    let north= -0.267761*a-0.195327*b
+    let face=if k==7 {sun.up} else {mojave_incidence(sun,east,north)}
+    let exposure=desert_fraction(0.78-0.35*east+0.26*north)
+    if sun.up<= -0.12 {return ridge_night(k,s,key,exposure)}
+    let body=ridge_soil(k,h/10,c>>4,s)
+    let beam=if face>0.0 {ridge_visibility(raw,sun,u,v,z)*desert_fraction(face)} else {0.0}
+    let daylight=desert_fraction((sun.up+0.12)*5.0)
+    let low=desert_fraction(1.0-sun.up*2.65)
+    let ambient=0.32+0.11*desert_fraction(sun.up*2.0)
+    let luminance=ambient+0.78*beam
+    let shadow=1.0-beam
+    let red=((body>>16).to_f64()*luminance*(1.0+low*0.30)).to_i32()
+    let green=(((body>>8)&255).to_f64()*luminance*(1.0-low*0.06)+4.0*shadow).to_i32()
+    let blue=((body&255).to_f64()*luminance*(1.0-low*0.31)+15.0*shadow).to_i32()
+    let ground=rgb_lamp(red,green,blue)
+    if k==7 {
+        // Dark clear water with soft, discontinuous nearshore scattering.
+        let edge=0.0f64
+        for d in [4u64,16,4*RIDGE_WIDTH,16*RIDGE_WIDTH] {
+            if at>=d && at+d+3<raw.len() && (d>=4*RIDGE_WIDTH || (u>=4 && u<=8188)) {
+                if (raw[at-d+2]&15)!=7 {edge+=0.12}
+                if (raw[at+d+2]&15)!=7 {edge+=0.12}
+            }
+        }
+        let clear=desert_tint(0x1c3944,0x546e67,edge)
+        ground=brighten(clear,(177.0+99.0*beam).to_u32())
+    }
+    if daylight>=1.0 {return ground}
+    desert_tint(ridge_night(k,s,key,exposure),ground,daylight*daylight*(3.0-2.0*daylight))
+}

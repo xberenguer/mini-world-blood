@@ -1,0 +1,184 @@
+namespace projector
+
+// Each climate node covers 64 x 64 source samples in the oblique grid.
+// Phase and illumination follow the same UTC ephemeris as the Strip.
+@derive(Copy)
+struct MojaveSky {meridian:f64=1.0,east:f64=0.0,pole:f64=0.0}
+
+// A vector towards the geometric sun in local grid east, grid north
+// and vertical axes. Keep the negative elevation below the horizon.
+@derive(Copy)
+struct MojaveSun {east:f64=0.0,north:f64=0.0,up:f64= -1.0}
+
+// Once per frame. Share the Strip clock's fractional UTC ephemeris.
+// Its transit is at 115.1728 W. The meridian farther west transits later.
+fn mojave_sky(ms:i64)->MojaveSky {
+    let stamp=std.num.clamp(ms,0i64,253402300799999i64)
+    let (dec,transit)=vegas_solar(stamp.to_f64()/86400000.0-10957.5)
+    let utc=(stamp%86400000).to_f64()/60000.0
+    let h=((utc-transit)/4.0+115.1728-117.0)*(std.f64.PI/180.0)
+    let radius=std.f64.cos(dec)
+    MojaveSky{meridian:radius*std.f64.cos(h),east: -radius*std.f64.sin(h),pole:std.f64.sin(dec)}
+}
+
+// Month indices start at zero for January. mix weights the second month.
+@derive(Copy)
+struct MojavePhase {first:u64=0,second:u64=1,mix:f64=0.0}
+
+@derive(Copy)
+struct MojaveSample {
+    height:i32=0,primary:i32=0,secondary:i32=0,weight:i32=255
+    night:i32=0,months:i32=0,green:f64=0.0,snow:f64=0.0
+    // The high nibble of byte 5 holds red-band reflectance in units
+    // of 0.04. A zero code indicates a missing measurement.
+    albedo:i32=0
+}
+
+@inline
+fn mojave_height(data:[u8],at:u64)->i32 {
+    if data.len()<2 || at>data.len()-2 {return 0}
+    (data[at].to_i32()|(data[at+1].to_i32()<<8))-512
+}
+
+// Under the same Pacific rules as vegas_date, March's second Sunday
+// and November's first Sunday both precede the 15th. Local noon on
+// each monthly anchor is therefore 19 UTC in March–October, 20 otherwise.
+priv fn mojave_noon(day:i32,month:u64)->i64 {
+    let hour=if month>=2 && month<=9 {19i64} else {20}
+    day.to_i64()*86400000+hour*3600000
+}
+
+// Compute once per frame. Interpolating elapsed milliseconds across
+// the actual noons keeps both clock changes continuous. The cubic
+// eases to zero slope at each measurement without overshooting it.
+fn mojave_phase(ms:i64)->MojavePhase {
+    let now=std.num.clamp(ms,0i64,253402300799999i64)
+    let year=vegas_year((now/86400000).to_i32())
+    let jan=vegas_january(year)
+    let feb=vegas_january(year+1)-jan-337
+    let days=[31i32,feb,31,30,31,30,31,31,30,31,30,31]
+    let month=0u64
+    let day=jan+14
+    let start=mojave_noon(day-31,11)
+    let end=mojave_noon(day,month)
+    while now>=end {
+        start=end
+        day+=days[month]
+        month=(month+1)%12
+        end=mojave_noon(day,month)
+    }
+    let f=(now-start).to_f64()/(end-start).to_f64()
+    MojavePhase{first:(month+11)%12,second:month,mix:f*f*(3.0-2.0*f)}
+}
+
+@inline
+priv fn mojave_snow(data:[u8],at:u64,month:u64)->f64 {
+    let pair=data[at+18+month/2]
+    if month%2==0 {(pair&15).to_f64()} else {(pair>>4).to_f64()}
+}
+
+// Use the same phase for vegetation and snow. The count of reliable
+// months is separate from the twelve estimates, including filled months.
+@inline
+fn mojave_sample(data:[u8],at:u64,phase:MojavePhase)->MojaveSample {
+    if data.len()<24 || at>data.len()-24 || phase.first>=12 || phase.second>=12 {return MojaveSample{}}
+    let classes=data[at+2].to_i32()
+    let coverage=data[at+5].to_i32()
+    let green0=data[at+6+phase.first].to_f64()
+    let green1=data[at+6+phase.second].to_f64()
+    let snow0=mojave_snow(data,at,phase.first)
+    let snow1=mojave_snow(data,at,phase.second)
+    MojaveSample{height:mojave_height(data,at),primary:classes&15,secondary:classes>>4,
+        weight:data[at+3].to_i32(),night:data[at+4].to_i32(),months:coverage&15,albedo:coverage>>4,
+        green:(green0+(green1-green0)*phase.mix-40.0)/200.0,
+        snow:(snow0+(snow1-snow0)*phase.mix)/15.0}
+}
+
+@derive(Copy)
+struct RidgeSky {
+    sky:MojaveSky=MojaveSky{}
+    phase:MojavePhase=MojavePhase{}
+}
+
+// Inverse of strip_xy. The east and north components follow the local
+// ground axes in metres, so no UTM convergence enters the relief slopes.
+fn ridge_sun(sky:MojaveSky,x:i32,y:i32)->MojaveSun {
+    let a=x.to_f64()-830.8245
+    let b=y.to_f64()-513.8031
+    let det= -0.277079*0.195327-0.267761*0.186376
+    let lon=(1.8272+(-0.195327*a+0.267761*b)/(det*90000.0))*(std.f64.PI/180.0)
+    let lat=(36.1142+(0.186376*a+0.277079*b)/(det*111000.0))*(std.f64.PI/180.0)
+    let c=std.f64.cos(lon)
+    let s=std.f64.sin(lon)
+    let m=sky.meridian*c+sky.east*s
+    let r=std.f64.sin(lat)
+    let q=std.f64.cos(lat)
+    MojaveSun{east:sky.east*c-sky.meridian*s,north:sky.pole*q-m*r,up:sky.pole*r+m*q}
+}
+
+@inline
+fn ridge_lerp(a:f64,b:f64,f:f64)->f64 {a+f*(b-a)}
+
+@derive(Copy)
+struct RidgeSeason {
+    green:f64=0.0,snow:f64=0.0,albedo:f64=0.0,light:f64=0.0
+}
+
+@inline
+fn ridge_season_mix(a:RidgeSeason,b:RidgeSeason,f:f64)->RidgeSeason {
+    RidgeSeason{green:ridge_lerp(a.green,b.green,f),snow:ridge_lerp(a.snow,b.snow,f),
+        albedo:ridge_lerp(a.albedo,b.albedo,f),light:ridge_lerp(a.light,b.light,f)}
+}
+
+@inline
+fn ridge_weather(data:[u8],p:MojavePhase,ix:i32,iy:i32)->RidgeSeason {
+    let c=mojave_sample(data,(513*iy+ix).to_u64()*24,p)
+    RidgeSeason{green:if c.months==0 {0.085} else {c.green},snow:c.snow,
+        albedo:if c.albedo==0 {4.0} else {c.albedo.to_f64()},light:c.night.to_f64()}
+}
+
+@inline
+priv fn desert_fraction(value:f64)->f64 {
+    std.f64.clamp(value,0.0,1.0)
+}
+@inline
+priv fn desert_tint(a:u32,b:u32,t:f64)->u32 {
+    twilight(b,a,(desert_fraction(t)*256.0+0.5).to_u32())
+}
+
+// Each pair represents the same material at low and high green cover.
+// Relative pigment comes from monthly vegetation. The palette itself
+// is an interpretation, not true-colour photography.
+@inline
+fn mojave_material(kind:i32,green:f64,height:i32,albedo:i32)->u32 {
+    if kind==7 {return if height<2 {0x284757} else {0x345e69}}
+    if kind==6 {return 0xdee2e3}
+    if kind==8 || kind==9 {return desert_tint(0x7a7756,0x385e44,(green-0.1)*1.8)}
+    if kind==0 {
+        let cold=desert_fraction((height-1250).to_f64()/1200.0)
+        let low=desert_tint(0x93815e,0x706f56,cold)
+        let high=desert_tint(0x415b33,0x344b41,cold)
+        return desert_tint(low,high,(green-0.10)*1.8)
+    }
+    if kind==1 {return desert_tint(0xb59b79,0x555f32,(green-0.065)*2.8)}
+    if kind==2 || kind==10 {return desert_tint(0xc5aa7a,0x607332,(green-0.08)*2.2)}
+    if kind==3 {return desert_tint(0xad8859,0x49652b,(green-0.08)*1.6)}
+    if kind==4 {return desert_tint(0xb1a49b,0x777862,(green-0.04)*1.65)}
+    let sand=if albedo==0 {0xbb9875u32}
+        else {desert_tint(0x997561,0xd5b895,(albedo-2).to_f64()*0.17)}
+    let bright=desert_tint(sand,0xe6dacf,(albedo-8).to_f64()*0.21)
+    desert_tint(bright,0x78804b,(green-0.06)*2.5)
+}
+
+@inline
+fn mojave_sun_mix(a:MojaveSun,b:MojaveSun,t:f64)->MojaveSun {
+    MojaveSun{east:a.east+(b.east-a.east)*t,
+        north:a.north+(b.north-a.north)*t,up:a.up+(b.up-a.up)*t}
+}
+
+// dz/de and dz/dn use the immediately adjacent height samples, including
+// both sides of a tile boundary. At the survey perimeter, use one side.
+@inline
+fn mojave_incidence(sun:MojaveSun,east:f64,north:f64)->f64 {
+    (sun.up-east*sun.east-north*sun.north)/std.f64.sqrt(1.0+east*east+north*north)
+}
