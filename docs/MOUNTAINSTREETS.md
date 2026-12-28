@@ -1,5 +1,7 @@
 # Outer valley streets
 
+The [neighborhood supplement](OUTERHOMES.md) uses the same integer street samples to reject overlapping structures. Daylight asphalt now preserves a worn shoulder along the surveyed width. The separate [I‑11 simulation](OUTERHOMES.md#past-college-drive) runs near College Drive and Horizon Drive.
+
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,14916,-2576"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-henderson.webp?v=28r2" alt="The street grid around the mapped center of Henderson." width="840"></a>
 
 [Explore Henderson](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,14916,-2576) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-henderson.webp?v=28r2) · Dec 28, 2026 · 9:30 AM PST

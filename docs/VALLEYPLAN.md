@@ -6,9 +6,9 @@
 
 The 215 crosses the edge of the original map in this frame. Trace either carriageway from the upper left toward the center. The join runs vertically through column 1,214 of the full-size view, just left of center. The hills to the left belong to the regional survey. The neighborhoods on the right use the original city renderer.
 
-[Open the map](https://xberenguer.github.io/mini-world-blood/) · [Download the five map layers](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-region-20261228) · [Preparing a native build](VALLEYWORK.md#download-prepared-data)
+[Open the map](https://xberenguer.github.io/mini-world-blood/) · [Five base layers](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-region-20261228) · [outer building layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-lots-20261228) · [Preparing a native build](VALLEYWORK.md#download-prepared-data)
 
-On the web, choose **Mountains & Lake Mead** in Destinations or click a scene below. **Load map** adds 430 MB and reserves about 1.4 GiB of browser memory in total. Panning to the city edge offers **Explore farther** without changing the view. On a prepared Mac, open **LV → Mountains & Lake Mead**. Choose **Central Strip** to come back.
+On the web, choose **Mountains & Lake Mead** in Destinations or click a scene below. **Load map** adds 436 MB and reserves about 1.4 GiB of browser memory in total. Panning to the city edge offers **Explore farther** without changing the view. On a prepared Mac, open **LV → Mountains & Lake Mead**. Choose **Central Strip** to come back.
 
 The clips below show simulated trips and visits. Select a clip to open the same camera and starting time at normal speed. Each full view shows the area around the close-up.
 
@@ -40,6 +40,14 @@ Watch the line unwind at [Alexander and Hualapai](ALEXANDER.md). Nearby traffic 
 
 A wagon passes the lights at [Gilcrease Orchard](GILCREASE.md). At [the same spot in October](https://xberenguer.github.io/mini-world-blood/#view=1791047102000,-14532,-5510), look for rows of pumpkins. The dates come from the 2026 events.
 
+## In the north valley
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798412400000,-9984,-5952"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-highlands-clock.webp?v=28n1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-highlands-clock.gif?v=28n1" alt="Sunlight leaves the roofs and different windows switch on and off around the park overnight." width="800"></picture></a>
+
+[Start at three in the afternoon](https://xberenguer.github.io/mini-world-blood/#view=1798412400000,-9984,-5952) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-highlands-clock-view.webp?v=28n1) · 15 minutes per frame · Dec 27, 2026 · 3:00 PM PST
+
+Follow [four new neighborhood views](OUTERHOMES.md). Compare the last light on the roofs with the same blocks at 2 AM. The camera stays still while the clock advances.
+
 ## At the Speedway
 
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1791150723500,-930,-12108"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-speedway.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-speedway.gif?v=28r2" alt="The group of cars follows the bank through the north bend of the main oval." width="510"></picture></a>
@@ -61,6 +69,12 @@ Follow the pack through the banked turn at [Las Vegas Motor Speedway](SPEEDWAY.m
 [Visit Jean](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,12806,19692) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-jean.webp?v=28r2) · Dec 28, 2026 · 9:30 AM PST
 
 ## Southeast toward Boulder City
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798507768074,16640,-1344"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-college.webp?v=28n1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-college.gif?v=28n1" alt="Headlights and red taillights pass each other on the divided freeway in Henderson." width="600"></picture></a>
+
+[Follow I‑11 past College Drive](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,16640,-1344) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-college-view.webp?v=28n1) · Normal speed · Dec 28, 2026 · 5:29 PM PST
+
+The freeway curves past [McCullough Vista Park](OUTERHOMES.md#past-college-drive). Follow the two sets of headlights through Henderson, then continue toward the rail crossing.
 
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1791047822000,21068,-2586"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-railroad-pass.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-railroad-pass.gif?v=28r2" alt="An orange engine leads three blue coaches across the freeway bridge at Railroad Pass." width="600"></picture></a>
 

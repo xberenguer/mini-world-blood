@@ -22,13 +22,15 @@ let bepisFetch;
 
 // Level 6 is opt-in. Blood owns validation, staging and the final atlas.
 // Keep this separate from ordinary automatic travel through level 5.
+const lots = ['lots', 8482508, 24];
 const regionFiles = [
   ['season', 4149144, 16], ['mountain-roads', 2149888, 17],
-  ['mountain-streets', 1665044, 18], ['ridge', 352548900, 19], ['basin', 401313492, 20]
+  ['mountain-streets', 1665044, 18], ['ridge', 352548900, 19], ['basin', 401313492, 20],
+  lots
 ];
 const regionTotal = regionFiles.reduce((n, file) => n + file[1], 0);
 const MiB = 1024 * 1024;
-let offerRegion = false, supportsRegion = false, wantRegion = false, regionJob, regionAck;
+let offerRegion = false, offeredLots = false, supportsRegion = false, wantRegion = false, regionJob, regionAck;
 
 // The worker invokes the suspended Blood loop synchronously. Keep only
 // this chunk until it has been copied. A missing chunk discards a short
@@ -365,11 +367,17 @@ const env = {
       wantsCast = true;
       return maps.get(12)?.length ?? 0;
     }
+    // Only the six-file bridge checks the decoded lots size before it
+    // confirms part 15. An older bridge probes 15 alone and stays in town.
+    if (part === 25 && length === 0) {
+      offeredLots = offerRegion && sliced;
+      return offeredLots ? lots[1] : 0;
+    }
     if (part === 15 && length === 0) {
-      supportsRegion = offerRegion && sliced;
+      supportsRegion = offeredLots;
       return +supportsRegion;
     }
-    if (length === 0 && transferring >= 16 && transferring <= 20) {
+    if (length === 0 && ((transferring >= 16 && transferring <= 20) || transferring === 24)) {
       if (part === 23) return regionJob?.reserved ? 1 : 0;
       if (part === 21 || part === 22) {
         regionAck = part;
@@ -613,7 +621,7 @@ self.onmessage = ({ data }) => {
   if (failed) return;
   switch (data.type) {
     case 'start':
-      offerRegion = data.region === true;
+      offerRegion = data.region === '20261228b';
       replay = data.view;
       hidden = data.hidden;
       start(data.canvas, data.edition, data.illustrated).catch(stop);

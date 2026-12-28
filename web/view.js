@@ -4,7 +4,8 @@ const city = byId('city'), status = byId('status'), clock = byId('clock');
 const place = byId('place'), help = byId('help'), art = byId('art');
 const loading = byId('loading'), error = byId('error');
 const dialog = byId('region'), stopRegion = byId('region-stop'), edgeButton = byId('region-edge');
-const region = document.documentElement.dataset.region === '20261228' && typeof dialog?.showModal === 'function';
+const regionVersion = '20261228b';
+const region = document.documentElement.dataset.region === regionVersion && typeof dialog?.showModal === 'function';
 const destinations = [
   [13, 'City tour', 3], [10, 'Central Strip', 1], [11, 'South Strip', 1],
   [14, 'The STRAT', 2], [22, 'Fontainebleau', 2], [15, 'Fremont Street', 2],
@@ -23,6 +24,8 @@ function addRegionStops() {
   for (const [code, name] of [
     [52, 'Cliff Shadows · 215'], [53, 'Alexander & Hualapai'],
     [54, 'Gilcrease Orchard'], [55, 'Las Vegas Motor Speedway'],
+    [59, 'Highlands Gardens Park'], [60, 'Warm Springs & Racetrack'],
+    [61, 'McCullough Vista Park'], [62, 'Bicentennial & Anthem Highlands'],
     [41, 'Red Rock · Calico Hills'], [42, 'Sandstone Quarry'], [43, 'High Point Overlook'],
     [44, 'Ice Box Canyon'], [45, 'Charleston Peak'], [46, 'Potosi Mountain'], [51, 'Jean'],
     [56, 'Railroad Pass'], [57, 'Hemenway Valley Park'], [58, 'Boulder Basin'],
@@ -354,7 +357,8 @@ worker.onmessage = ({ data }) => {
 };
 worker.onerror = () => notice('The city worker stopped. Reload in a current browser to retry.', true);
 const canvas = city.transferControlToOffscreen?.();
-worker.postMessage({ type: 'start', canvas, edition, illustrated, region, hidden: document.hidden, view: entry }, canvas ? [canvas] : []);
+worker.postMessage({ type: 'start', canvas, edition, illustrated, region: region && regionVersion,
+  hidden: document.hidden, view: entry }, canvas ? [canvas] : []);
 
 function cancelPointer() {
   if (!pointer) return;
