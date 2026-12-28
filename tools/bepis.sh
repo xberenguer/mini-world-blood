@@ -6,9 +6,9 @@ if [[ $# -lt 2 || $# -gt 3 || ( $1 != native && $1 != site ) ]]; then
     echo "Usage: tools/bepis.sh native|site EXISTING_DIRECTORY [bepis.txt.gz]" >&2
     exit 2
 fi
-tag=bepis-ascii-v1
-raw=28447f056dbf923b2c143edb517fa49c70374a7c50db36a17fe45a1319ec6587
-packed=27a11ae576e9ed6e916532aac09da419adf670c4108d3fdd23405d77889fb2d9
+tag=bepis-ascii-v2
+raw=d4be7b3fe34fbd5a785982c9e34bf993247daefda946d90a0481f6e9f971588b
+packed=cc05270966ed553862c28e93ddf66453a7f49c87ba1efc54155f489bab7f1f3a
 if ! command -v sha256sum >/dev/null; then
     sha256sum() { shasum -a 256 "$@"; }
 fi
@@ -22,15 +22,15 @@ fi
 work=$(mktemp -d "$dest/.bepis.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 if [[ $# == 3 ]]; then
-    [[ -f $3 && ! -L $3 && $(wc -c < "$3") -eq 2734520 ]]
+    [[ -f $3 && ! -L $3 && $(wc -c < "$3") -eq 2906719 ]]
     cp -- "$3" "$work/bepis.txt.gz"
 else
     url="https://github.com/xberenguer/mini-world-blood/releases/download/$tag/bepis.txt.gz"
     curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 90 \
-        --max-filesize 2734520 "$url" -o "$work/bepis.txt.gz"
+        --max-filesize 2906719 "$url" -o "$work/bepis.txt.gz"
 fi
 cd "$work"
-[[ $(wc -c < bepis.txt.gz) -eq 2734520 ]]
+[[ $(wc -c < bepis.txt.gz) -eq 2906719 ]]
 echo "$packed  bepis.txt.gz" | sha256sum -c -
 gzip -dc bepis.txt.gz | head -c 10205967 > bepis.txt
 [[ $(wc -c < bepis.txt) -eq 10205966 ]]
