@@ -2,10 +2,30 @@
 
 The simulation, lighting, clock, input and ASCII drawing are written in Blood. Linux uses Wayland and GTK. Apple silicon uses AppKit and Core Animation. Both hosts share the same rendering and control code. The macOS window defaults to offline mode. Feed transport and native event delivery live in the platform hosts.
 
+## ASCII gallery
+
+The whole scene must resolve to printable ASCII, including the smallest moving lights. Mark new foreground details before `ascii_repaint` and verify the final output with `./projector --ascii-check`. A still or animation in this repository must meet the same rule.
+
+Use Blood 0.0.22 and FFmpeg with the WebP encoder and GIF palette filters. Set `FFMPEG` to the absolute path of the executable if it is outside your search path. Checking the committed gallery needs no maps or private files.
+
+```sh
+tools/gallery.sh check
+```
+
+To refresh the gallery, use the public survey prepared by [the web build](docs/BROWSER.md). Pass the directory containing the four compressed survey layers and a new output directory outside the checkout.
+
+```sh
+tools/gallery.sh render ../site ../gallery-review
+```
+
+The script checks the four pinned layers, renders in an empty directory, tests every full frame and crops only complete cells. Its shot list records the camera, clock, crop in characters, sample interval, playback rate and still frame. Use lossless RGB WebP for the stills and one undithered palette per GIF. The credit uses the same font. Never resize a capture or add a graphics overlay.
+
+Both commands decode the media to RGBA. Blood checks the size, frame count, opacity, two-colour limit and all glyph masks in every frame. It also rejects blank frames and motionless animations. Review the results at native size, copy just the approved files into `docs/gallery`, then rerun the check. Add any new shot to the list so no file escapes verification.
+
 ## Frame path
 
 * `living.blood` brings together the calendar, lighting, road traffic, feeds and presentation. `run_city` is the Linux host loop. `draw_view` renders one frame. `onepic.blood` owns the immutable GTK texture. The display is 2560 × 1664 BGRx, with 512 × 238 ASCII cells. Preserve the aspect ratio on Retina displays and convert pointer coordinates into this space before hit-testing.
-* `shift.blood` handles one-minute taps, holds and live reset. A host sends 1 for earlier, 2 for later and 3 for reset. Send 4 after 250 ms of continuous contact and every 140 ms thereafter. Send 5 immediately on release, modifier release or focus loss. Use a monotonic clock in milliseconds. Advance the dial once each frame. The first press takes effect before any repeat.
+* `shift.blood` handles one-minute taps, holds and live reset. A host sends 1 for earlier, 2 for later and 3 for reset. The Linux shortcut queue treats a complete F6 press at live time as a 12-hour lookback. Direct host resets stay absolute. Send 4 after 250 ms of continuous contact and every 140 ms thereafter. Send 5 immediately on release, modifier release or focus loss. Use a monotonic clock in milliseconds. Advance the dial once each frame. The first press takes effect before any repeat.
 * `selected_time` gives Pacific calendar events, solar exposure, parking and home windows. `motion_time` advances shorter animation cycles in the chosen direction at roughly 3.8× to 15× during a hold. Without this limit a single frame at 60 Hz can skip 90 seconds of street movement. During a hold, each vehicle keeps its original departure hour. On release the selected clock runs at 1× immediately. The renderer blends the last moving scene into the selected one over 500 ms, before ASCII projection. A new press or live reset cancels the blend. Current aircraft, transit updates and weather belong only to live time.
 * `homesites.blood` locates 369 window positions on 135 residential-style façades. The routines in `houses.blood` are simulated. Hotel room assignments and returning guests use their own clocks. Vehicle reactions, lane occupancy and traffic light phases are estimates. The light shows are original local interpretations.
 
@@ -44,7 +64,7 @@ GTK can combine several movements into one refresh. On Linux, read the [motion h
 
 Records use the GTK 4 [GdkTimeCoord layout](https://docs.gtk.org/gdk4/struct.TimeCoord.html). The Linux host reads the first 32 bytes through axis Y of each 104-byte record. It checks both axis flags and subtracts the current surface position to recover widget-relative displacement. A new GTK ABI would require verifying these offsets before enabling the path.
 
-Run `blood test --release --guard -k Pointer` for [late and batched events](src/contacttests.blood), clock rollover, focus loss and repeated taps. The tests vary delivery times across all eight directions and every whole millisecond from 0 to 500. For a host check with the extended map, start centered. Tap (2450, 1590) for about 120 ms and let the glide settle at (320, 224). Drag from (2440, 1580) to (200, 108), beginning motion within 100 ms. The view should reach (2560, 1408). Then hold the left edge away from the corners. A 250 ms contact moves the view west and coasts briefly after release. The Linux camera log reports the measured duration when available. Check that duration because the compositor round trip can lengthen a synthetic press.
+Run `blood test --release --guard -k Pointer` for [late and batched events](src/contacttests.blood), clock rollover, focus loss and repeated taps. The tests vary delivery times across four diagonal pointer directions and four single-axis key commands at every whole millisecond from 0 to 500. For a host check with the extended map, start centered. Tap (2450, 1590) for about 120 ms and let the glide settle at (320, 233). Drag from (2440, 1580) to (200, 108), beginning motion within 100 ms. The view should reach (2560, 1408). Then hold the left edge just above its midpoint. A 250 ms contact moves the view up and left and coasts briefly after release. The Linux camera log reports the measured duration when available. Check that duration because the compositor round trip can lengthen a synthetic press.
 
 ## Timed district activity
 

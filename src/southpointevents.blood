@@ -46,6 +46,20 @@ priv fn point_peak(s:i32,centre:i32,before:i32,after:i32)->i32 {
     else {lamp_fade(centre+after-s,after)}
 }
 
+// Exhibit floor openings in local hours. Zero means no scheduled cue.
+// Photo Booth Expo passes cover the floor separately from seminars.
+// https://photoboothexpo.com/agenda
+// Glass Craft classes start March 31. Public exhibits start April 2.
+// https://www.glasscraftexpo.com/faq.php
+priv fn point_expo_hour(t:VegasTime)->i32 {
+    if t.year!=2027 {return 0}
+    match t.month*100+t.day {
+        209=>15i32,210=>9,
+        402=>8,403=>9,404=>10,
+        _=>0
+    }
+}
+
 fn point_demand(t:VegasTime)->PointDemand {
     let d=PointDemand{}
     let s=t.hour*3600+t.minute*60+t.second
@@ -132,6 +146,13 @@ fn point_demand(t:VegasTime)->PointDemand {
             d.arrivals=std.num.max(d.arrivals,enter*3/8)
             d.departures=std.num.max(d.departures,exit*3/8)
         }
+    }
+    // Use the same estimated approach as Mecum. Share the stronger
+    // arrival signal and leave departures and parking unchanged.
+    let expo=point_expo_hour(t)
+    if expo>0 {
+        let approach=point_peak(s,expo*3600,1800,1920)*3/8
+        d.arrivals=std.num.max(d.arrivals,approach)
     }
     d
 }
@@ -305,4 +326,45 @@ test "South Point spring shows keep only one reserved bay when two shows share t
         let t=vegas_date(start)
         assert t.hour==19 && t.minute==0 && point_demand(t).showroom==256
     }
+}
+
+test "South Point expo floor openings use Pacific time and only the dated hotel approach" {
+    // Feb 9 and 10 PST, Apr 2 through 4 PDT. Independent UTC instants.
+    let times=[1802214000000i64,1802278800000,1806678000000,1806768000000,1806858000000]
+    let hours=[15i32,9,8,9,10]
+    let closes=[21i32,15,17,18,15]
+    for i in 0u64..times.len() {
+        let now=times[i]
+        let t=vegas_date(now)
+        assert t.offset==(if i<2 { -480i32} else { -420})
+        assert t.hour==hours[i] && t.minute==0 && point_expo_hour(t)==hours[i]
+        assert point_demand(t)==PointDemand{arrivals:96}
+        for delta in [-1800i64,1920] {
+            assert point_demand(vegas_date(now+delta*1000))==PointDemand{}
+        }
+        for delta in [-900i64,960] {
+            assert point_demand(vegas_date(now+delta*1000))==PointDemand{arrivals:48}
+        }
+        for bay in 0i32..3 {assert point_visit(t,bay)==PointVisit{}}
+        let close=now+(closes[i]-hours[i]).to_i64()*3600000
+        for delta in [0i64,600,2400] {
+            assert point_demand(vegas_date(close+delta*1000))==PointDemand{}
+        }
+        let active=point_flow(t,Conditions{})
+        t.year=2028
+        assert point_expo_hour(t)==0 && point_demand(t)==PointDemand{}
+        let quiet=point_flow(t,Conditions{})
+        assert active.enter>quiet.enter && active.valet>quiet.valet
+        assert active.leave==quiet.leave && active.lot==quiet.lot && active.deck==quiet.deck
+    }
+}
+
+test "South Point expo skips seminar and class days and preserves the April 1 showroom" {
+    for date in [208i32,211,331,401,405] {
+        let t=VegasTime{year:2027,month:date/100,day:date%100,hour:9}
+        assert point_expo_hour(t)==0 && point_demand(t)==PointDemand{}
+    }
+    let curtain=vegas_date(1806631200000i64)
+    assert curtain.month==4 && curtain.day==1 && curtain.hour==19
+    assert point_demand(curtain).showroom==256 && point_visit(curtain,2).arrive==66900
 }

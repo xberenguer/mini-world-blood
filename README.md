@@ -10,7 +10,7 @@ An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas ke
 
 Click or drag to move. Tap a time arrow for one minute, hold to speed up, or pick a time on the clock. **Now** takes you back to Vegas time. Try **Destinations → City tour** to explore hands-free.
 
-The [browser view](docs/BROWSER.md) runs the Blood simulation on a public map. It uses the current clock and simulated traffic. The desktop can also use live observations and [Mini World](https://themini.world/wallpapers/#las_vegas) artwork by Marcelo Eduardo Oliveira, with map data © Google. To see your own desktop artwork in the browser, open **?** and choose your local files. This is an independent project.
+The [browser view](docs/BROWSER.md) runs the same Blood scene at Las Vegas time. The illustrated edition uses [Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira, map data © Google, and [RTC Southern Nevada](https://www.rtcsnv.com/ways-to-travel/transit-services/for-developers/) bus schedules. [Explore the street survey](https://xberenguer.github.io/mini-world-blood/?map=survey) to see the underlying terrain. Traffic is simulated. Live desktop reports can change the vehicles and weather you see. This is an independent project.
 
 ## On the Strip
 
@@ -113,7 +113,7 @@ With the north map, choose **LV → North Strip & The STRAT**, **Downtown & Frem
 
 ### Linux
 
-Run `./projector --city` offline or `./projector --city-weather` for [optional live data](DATA.md). The wallpaper needs Wayland layer shell and defaults to `eDP-1` at 2560 × 1664. Set `MINI_WORLD_OUTPUT` to another connector name if needed. Within 200 pixels of an exposed edge, tap to move one step, hold to keep moving or drag to position the view. Corners move diagonally when the map extends in both directions.
+Run `./projector --city` offline or `./projector --city-weather` for [optional live data](DATA.md). The wallpaper needs Wayland layer shell and defaults to `eDP-1` at 2560 × 1664. Set `MINI_WORLD_OUTPUT` to another connector name if needed. Within 200 pixels of an exposed edge, tap to move one step, hold to keep moving or drag to position the view. Every half-edge moves diagonally toward its nearest corner. See [the four click areas](docs/CAMERA.md#moving-around).
 
 Once the clock is ready, it accepts `SIGUSR1` for one minute earlier, `SIGUSR2` for one minute later and `SIGWINCH` for live time. No global shortcuts are installed.
 
@@ -127,6 +127,7 @@ Both platforms run at real speed. A held key accelerates through the previous 24
 
 Run `python3 tools/vegas_check.py` with Blood on your path to test the shared renderer offline. It exercises 56 moving frames and two fixed scenes without a display or artwork.
 
+- Run [`tools/gallery.sh check`](DEVELOPMENT.md#ascii-gallery) to verify every still and every frame of the GitHub animations against the same printable font.
 - Run `./projector --ascii-check` with the registered city and prepared valley, including the airport people mover, to verify each character in the finished frames.
 - On either system, run `./projector --show-proof` and `./projector --nye-proof` separately. Each overwrites `proof.ppm`. Compare it before the next run. For a direct comparison, use identical `strip.png` and `margins.png` on both systems and omit `deuce.json`. Native JPEG decoding and resampling can produce different input pixels.
 - On macOS, run `./projector --window-check` twice to exercise startup, animation, three resizes and clean exit. Each run requires 96 updates, changing frame pixels and at least four distinct backing sizes.
