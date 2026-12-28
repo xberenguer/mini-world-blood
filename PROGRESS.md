@@ -2,6 +2,14 @@
 
 ## 27 December 2026
 
+### Combined city with 63 registered views
+
+The [integrated sources](https://github.com/xberenguer/mini-world-blood/commit/a63092c277d9060f65090d1bf6778d9f82b5b9f5) combine the stadium and UNLV controls, aircraft types and fitted stands, operator colors, Symphony Park and the printable glyph cache. The release passed 966 tests on macOS, 961 on ARM64 Linux and 931 portable. Both hosts matched 65 ASCII frames, 121 valley redraws, 63 dated activity views, 648 activity redraws, 126 holds and 63 release blends. The stadium, New Year, RTC and Sway replays passed as well. The live deployment uses one feed client. The core simulator remains shared Blood code.
+
+On the M4 a local timing build ordered the non-activating test window behind applications and buffered interval samples until the end of the run. It used the ordinary steady replay after 30 warm-up submissions. The central window delivered 600 updates in 10.000 s and the tour from Tropicana to KLAS delivered 600 in 19.995 s. The respective 99th percentile submission intervals were 17.67 ms and 36.01 ms with no gaps above 1.5 periods. Process CPU averaged 16.4% and 21.9% of a core. These figures include the AppKit upload. They exclude WindowServer and cannot measure the display itself. This is one run during other build work.
+
+Next integrate the children's museum, test the faster camera projection and connect a party's parking, walk and exit queue. Preserve the same outcome through clock changes and camera holds.
+
 ### Aircraft colors and live coverage
 
 [Aircraft colors](docs/airpaint.md) distinguish operating-carrier estimates, dated commercial fleet matches and modeled gate visits. Restricted data clears colors on delayed and fading positions. The LV menu and both hosts’ data checks report regional counts. They do not log individual aircraft.
