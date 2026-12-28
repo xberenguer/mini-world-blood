@@ -34,8 +34,8 @@ fn sphere_gain(at:i64,duration:i64,last:u8)->u32 {
     else {led_edge(last|1u8,duration-at)}
 }
 // Leave room for new spots after BEPIS. The two performances and the
-// water handoff share an uninterrupted clock. The first 90 exposures of
-// the book run under the water. Keep both face links exact with or
+// water handoff share an uninterrupted clock. The lettering turns under the
+// water and reaches center as the pool drains. Keep both face links exact with or
 // without the optional file.
 const FLUSH_SPAN:i64=46*LED_HZ
 const CRY_SPAN:i64=39*LED_HZ
@@ -48,50 +48,73 @@ fn sphere_player(mut out:[u32],day:[u32],ms:i64,t:VegasTime,pack:Option<LedPack>
     sphere_player_cached(mut out,day,ms,t,pack,edition,archive,.None)
 }
 
-// The two slots follow the complete old rotation. Keep the first private
-// exposure, both face links and the water-to-book handoff at their old UTCs.
+// The clock starts on the closing BEPIS label. Ohio is already
+// coming over the left limb when the first ocean pixels are revealed.
+// Use the visible arc of the turn, never a wait on the empty reverse.
 const SPHERE_PLANET_SPAN:i64=30*LED_HZ
-const SPHERE_PLANET_BLEND:i64=3*LED_HZ/5
-
-// Earth is periodic. Let it run into the first 600 ms of the finite
-// Ohio pass. Mix both the lens and the spill before the one glass pass.
-priv fn sphere_planet_join(mut pix:[u32],lens:PlanetShow,local:i64)->Option<u32> {
-    let next=[0u32;3712]
-    let .Some(a)=planet_frame(mut pix,lens,local,SPHERE_PLANET_SPAN,false) else {return .None}
-    let .Some(b)=planet_frame(mut next,lens,local,SPHERE_PLANET_SPAN,true) else {return .None}
-    let k=dome_mix(local.to_f64()/SPHERE_PLANET_BLEND.to_f64())
-    for i in 0u64..3712 {pix[i]=twilight(next[i],pix[i],k)}
-    .Some(twilight(b,a,k))
-}
-fn sphere_planet_sample(mut pix:[u32],lens:PlanetShow,at:i64)->Option<u32> {
-    let slot=SPHERE_PLANET_SPAN
-    if at<0 || at>=2*slot {return .None}
-    if at<slot {return planet_frame(mut pix,lens,at,slot,false)}
-    if at-slot<SPHERE_PLANET_BLEND {return sphere_planet_join(mut pix,lens,at-slot)}
-    planet_frame(mut pix,lens,at-slot,slot,true)
-}
-
-// Let the finite island finish behind the existing Flushed head ramp.
-// Spread 300 ms of overlap across the last five seconds. Unit derivative
-// at both ends, positive throughout. The centered pass is unchanged.
+const OHIO_LEAD:i64=7*LED_HZ
+const SPHERE_WORLD:i64=18*LED_HZ
+const SPHERE_ROLL:i64=7*LED_HZ/5
 const PLANET_TAIL:i64=3*LED_HZ/10
-priv fn planet_departure(local:i64)->i64 {
-    let end=2*SPHERE_PLANET_SPAN
-    let start=end-5*LED_HZ
-    if local<=start {return local}
-    let q=(local-start).to_f64()/(5*LED_HZ+PLANET_TAIL).to_f64()
-    local-(PLANET_TAIL.to_f64()*q*q*(3.0-2.0*q)+0.5).to_i64()
+
+fn sphere_planet_sample(mut pix:[u32],lens:PlanetShow,at:i64)->Option<u32> {
+    if at<0 || at>=SPHERE_WORLD {return .None}
+    planet_frame(mut pix,lens,OHIO_LEAD+at,SPHERE_PLANET_SPAN,true)
 }
 
-// Use the old public opacity for both the surface and reflected hue.
-// Earth can run under the outgoing book or water because it is periodic.
-// Keep the private pack's two authored boundaries on their usual path.
+// Turn the closing label on the glass itself. Inverse rotation about
+// the vertical axis finds each source longitude. Rays behind the
+// original surface see the rotating ocean. Keep the lit perimeter and
+// coast in the same optical pass and never paint a dark sample outside
+// the source footprint onto the water.
+priv fn sphere_sea_join(mut pixels:[u32],lens:PlanetShow,book:[u8],at:i64)->Option<u32> {
+    let .Some(sea)=sphere_planet_sample(mut pixels,lens,at) else {return .None}
+    if at>=SPHERE_ROLL {return .Some(sea)}
+    let face=[0u32;3712]
+    let hue=bepis_samples(mut face,book,BEPIS_SPAN-BEPIS_STEP)
+    // The final drawing has already occupied one 30 Hz exposure.
+    let q=(at+BEPIS_STEP).to_f64()/(SPHERE_ROLL+BEPIS_STEP).to_f64()
+    let angle=std.f64.PI*q*(0.60+0.40*q)
+    let c=std.f64.cos(angle)
+    let s=std.f64.sin(angle)
+    let weight=0u32
+    let count=0u32
+    for j in 0u64..58 {
+        for i in 0u64..64 {
+            let p=j*64+i
+            let ray=lens.rays[p]
+            if ray.width==0 {continue}
+            count+=1
+            let x=i.to_f64()-32.0
+            let z=ray.depth.to_f64()/1024.0
+            let facing=x*s+z*c
+            if facing<=0.0 {continue}
+            let from=std.num.clamp(32.0+c*x-s*z,0.0,62.99999)
+            let u=from.to_u64()
+            let l=j*64+u
+            let a=face[l]
+            let b=face[l+1]
+            let valid=lens.rays[l].width>0 && a!=0
+            let next=lens.rays[l+1].width>0 && b!=0
+            if !valid && !next {continue}
+            let color=if !valid {b} else if !next {a}
+                else {twilight(b,a,((from-u.to_f64())*256.0+0.5).to_u32())}
+            let k=dome_mix(facing/2.4)
+            pixels[p]=twilight(color,pixels[p],k)
+            weight+=k
+        }
+    }
+    if count==0 {return .None}
+    .Some(twilight(hue,sea,(weight+count/2)/count))
+}
+
+// The same angular clock continues underneath the brief overlap at
+// either edge. No time remapping, even when the face comes back.
 priv fn planet_under(mut canvas:[u32],lens:PlanetShow,at:i64,span:i64,
                      hue:u32,gain:u32)->Option<u32> {
     let back=[0u32;3712]
-    let local=if at<PLANET_TAIL {planet_departure(2*SPHERE_PLANET_SPAN+at)}
-        else {SPHERE_PLANET_SPAN-(span-at)}
-    let .Some(tint)=sphere_planet_sample(mut back,lens,local) else {return .None}
+    let local=if at<PLANET_TAIL {SPHERE_WORLD+at} else {at-span}
+    let .Some(tint)=planet_frame(mut back,lens,OHIO_LEAD+local,SPHERE_PLANET_SPAN,true) else {return .None}
     for i in 0u64..3712 {canvas[i]=twilight(canvas[i],back[i],gain)}
     .Some(twilight(hue,tint,gain))
 }
@@ -100,7 +123,7 @@ fn sphere_player_cached(mut out:[u32],day:[u32],ms:i64,t:VegasTime,pack:Option<L
                         edition:Option<Vec<u8>>,archive:DomeCut,planets:Option<PlanetShow>) {
     if sphere_archive(archive,ms) {exosphere(mut out,day,ms,t);return}
     let span=FACES_SPAN
-    if edition is .Some(_) {span+=BEPIS_SPAN}
+    if edition is .Some(_) {span+=BEPIS_PLAY}
     let cycle=span
     let boundary=3u8
     if pack is .Some(source) {
@@ -109,13 +132,21 @@ fn sphere_player_cached(mut out:[u32],day:[u32],ms:i64,t:VegasTime,pack:Option<L
         if source.cuts.len()==12+n {boundary=source.cuts[7+n]}
     }
     let base=cycle
-    if planets is .Some(_) {cycle+=2*SPHERE_PLANET_SPAN}
+    let join=edition is .Some(_) && pack is .None && planets is .Some(_)
+    if planets is .Some(_) {cycle+=SPHERE_WORLD}
     let at=sphere_phase(ms,cycle)
     if at>=base {
         if planets is .Some(lens) {
             let local=at-base
             let canvas=[0u32;3712]
-            if sphere_planet_sample(mut canvas,lens,planet_departure(local)) is .Some(hue) {
+            if join && local<SPHERE_ROLL {
+                if edition is .Some(book) {
+                    if sphere_sea_join(mut canvas,lens,book,local) is .Some(hue) {
+                        led_glass(mut out,day,t,256,hue,[],canvas)
+                        return
+                    }
+                }
+            } else if sphere_planet_sample(mut canvas,lens,local) is .Some(hue) {
                 let power=256u32
                 if pack is .Some(_) {power=led_edge(boundary|2u8,local)}
                 led_glass(mut out,day,t,power,hue,[],canvas)
@@ -132,7 +163,7 @@ fn sphere_player_cached(mut out:[u32],day:[u32],ms:i64,t:VegasTime,pack:Option<L
         }
         return
     }
-    let gain=sphere_gain(at,span,boundary)
+    let gain=if join && at>=span-PLANET_TAIL {256u32} else {sphere_gain(at,span,boundary)}
     let face=[0u32;3712]
     let hue=0u32
     if at<FACES_SPAN {

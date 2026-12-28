@@ -1,54 +1,123 @@
 namespace projector
 
 // Include with the existing sphereplayertests and localledtests fixtures.
-test "Two planet windows keep the old starts and carry the sub-ms book tail" {
-    let slot=SPHERE_PLANET_SPAN
-    let old=FACES_SPAN+BEPIS_SPAN
-    let cycle=old+2*slot
-    assert slot==3600000 && cycle==28196000
+test "Ohio starts with the last book tick and carries the sub-ms tail" {
+    let old=FACES_SPAN+BEPIS_PLAY
+    let cycle=old+SPHERE_WORLD
+    assert SPHERE_WORLD==2160000 && cycle==23336000
     for at in [1798437512000i64,1798437517000,1798437558000,1798437588600,
-               1798437594600,1798437597000,1798437600000,1798437686966] {
+               1798437594600,1798437597000,1798437600000,1798437688466] {
         assert sphere_phase(at,cycle)==sphere_phase(at,old)
         assert sphere_link(at,0,0)==DomeCut{}
     }
-    for i in 0i64..BEPIS_FRAMES {
+    for i in 0i64..BEPIS_PLAY/BEPIS_STEP {
         let ms=SPHERE_EPOCH-3000+(1000*i+29)/30
         assert (sphere_phase(ms,cycle)-FACES_SPAN)/BEPIS_STEP==i
     }
-    let earth=SPHERE_EPOCH+86967
-    for i in 0i64..3 {
-        let ms=earth+30000*i
-        let edge=(old+i*slot)%cycle
+    let ohio=SPHERE_EPOCH+88467
+    for i in [0i64,1400,8000,18000] {
+        let ms=ohio+i
+        let edge=(old+120*i)%cycle
         assert sphere_phase(ms-1,cycle)==(edge+cycle-80)%cycle
         assert sphere_phase(ms,cycle)==edge+40
-        assert sphere_phase(ms+234967,cycle)==edge+80
-        assert sphere_phase(ms+469933,cycle)==edge
-        assert sphere_phase(ms+704900,cycle)==edge+40
-        assert sphere_phase(ms-704900,cycle)==edge+40
+        assert sphere_phase(ms+194467,cycle)==edge+80
+        assert sphere_phase(ms+388933,cycle)==edge
+        assert sphere_phase(ms+583400,cycle)==edge+40
+        assert sphere_phase(ms-583400,cycle)==edge+40
         assert sphere_link(ms,0,0)==DomeCut{}
     }
 }
 
-test "A single optical dissolve advances both surfaces and the reflected hue on rewind" {
+test "Ohio is already turning at entry and no real continents enter the running player" {
     let .Some(lens)=planet_prepare() else {assert false;return}
+    assert lens.levels.len()==0
     let a=Vec.filled(3712,0u32)
     let b=a.clone()
-    let mixed=a.clone()
-    let slot=SPHERE_PLANET_SPAN
-    let fade=SPHERE_PLANET_BLEND
-    assert sphere_planet_sample(mut mixed,lens, -1) is .None
-    assert sphere_planet_sample(mut mixed,lens,2*slot) is .None
-    for q in [0i64,fade/2,fade,fade/2,0] {
-        let .Some(left)=planet_frame(mut a,lens,if q==0 {slot} else {q},slot,false) else {assert false;return}
-        let .Some(right)=planet_frame(mut b,lens,q,slot,true) else {assert false;return}
-        let .Some(hue)=sphere_planet_sample(mut mixed,lens,slot+q) else {assert false;return}
-        let k=if q==0 {0u32} else if q==fade {256u32} else {128u32}
-        assert hue==twilight(right,left,k)
-        for i in 0u64..3712 {assert mixed[i]==twilight(b[i],a[i],k)}
+    let ocean=b.clone()
+    assert sphere_planet_sample(mut a,lens, -1) is .None
+    assert sphere_planet_sample(mut a,lens,SPHERE_WORLD) is .None
+    let previous=0i32
+    for q in [0i64,LED_HZ/2,LED_HZ,2*LED_HZ,8*LED_HZ,SPHERE_WORLD-1,0] {
+        let t=q+OHIO_LEAD
+        let .Some(first)=sphere_planet_sample(mut a,lens,q) else {assert false;return}
+        let .Some(second)=planet_frame(mut b,lens,t,SPHERE_PLANET_SPAN,true) else {assert false;return}
+        assert planet_frame(mut ocean,lens,t,SPHERE_PLANET_SPAN,false) is .Some(_)
+        assert first==second && first!=0
+        let land=0i32
+        for i in 0u64..3712 {
+            assert a[i]==b[i]
+            if lens.rays[i].width>0 {assert a[i]!=0}
+            if a[i]!=ocean[i] {
+                land+=1
+                if q<=LED_HZ {assert i%64<32}
+            }
+        }
+        if q<=8*LED_HZ {assert land>previous && land>65}
+        if q==8*LED_HZ {assert land>1200}
+        previous=if q>8*LED_HZ {0i32} else {land}
     }
 }
 
-test "Cached player preserves the private rotation and revisits both globes through one glass" {
+test "The final BEPIS drawing rolls away to Ohio on the left before the label leaves on the right" {
+    let .Some(lens)=planet_prepare() else {assert false;return}
+    let book=Vec.filled(BEPIS_BYTES,32u8)
+    let last=BEPIS_BYTES-3778
+    book[last]=65
+    // A bright red terminal exposure and a matching red reflection.
+    for i in 0u64..6 {
+        let ch=if i<2 {102u8} else {48u8}
+        book[last+1+i]=ch
+        book[8+i]=ch
+    }
+    let a=Vec.filled(3712,0u32)
+    let water=a.clone()
+    let prior=3000i32
+    let ocean=a.clone()
+    for q in [0i64,SPHERE_ROLL/3,SPHERE_ROLL/2,SPHERE_ROLL*2/3,SPHERE_ROLL-1,SPHERE_ROLL,SPHERE_ROLL+1] {
+        let .Some(hue)=sphere_sea_join(mut a,lens,book,q) else {assert false;return}
+        let .Some(tint)=planet_frame(mut water,lens,q+OHIO_LEAD,SPHERE_PLANET_SPAN,true) else {assert false;return}
+        assert planet_frame(mut ocean,lens,q+OHIO_LEAD,SPHERE_PLANET_SPAN,false) is .Some(_)
+        let shore=0i32
+        let red=0i32
+        for i in 0u64..3712 {
+            if lens.rays[i].width==0 {assert a[i]==0} else {assert a[i]!=0}
+            if a[i]==0xff0000 {red+=1}
+            if q>=SPHERE_ROLL {assert a[i]==water[i]}
+            if i%64<32 && a[i]==water[i] && water[i]!=ocean[i] {shore+=1}
+        }
+        if q==0 {assert red>2600}
+        if q==SPHERE_ROLL/2 {assert shore>65 && red>500}
+        if q<SPHERE_ROLL-1 {assert red<prior}
+        if q>=SPHERE_ROLL {assert red==0 && hue==tint}
+        prior=red
+    }
+}
+
+test "Ohio keeps angular speed through the middle and covers only the front hemisphere" {
+    let .Some(lens)=planet_prepare() else {assert false;return}
+    let display=Vec.filled(3712,0u32)
+    let ocean=display.clone()
+    let slot=SPHERE_PLANET_SPAN
+    let last=0i64
+    for second in [0i64,14,15,16,30] {
+        let t=second*LED_HZ
+        assert planet_frame(mut display,lens,t,slot,true) is .Some(_)
+        assert planet_frame(mut ocean,lens,t,slot,false) is .Some(_)
+        let x=0i64
+        let count=0i64
+        for j in 0u64..3712 {
+            if display[j]!=ocean[j] {x+=(j%64).to_i64();count+=1}
+        }
+        if second==0 || second==30 {assert count==0} else {
+            assert count>1200
+            let center=x*100/count
+            if second>14 {assert center-last>380 && center-last<730}
+            last=center
+        }
+    }
+}
+
+test "Cached player preserves the private rotation and revisits Ohio through one glass" {
     let planets=planet_prepare()
     let .Some(lens)=planets else {assert false;return}
     let day=Vec.filled(1280*274,0u32)
@@ -65,38 +134,37 @@ test "Cached player preserves the private rotation and revisits both globes thro
         assert old[center]!=0 && old[center]==out[center]
         assert old[center+1]==out[center+1]
     }
-    let earth=first+2001
-    let slot=SPHERE_PLANET_SPAN
-    for offset in [15000i64,30300,45000,45000+147001,15000-147001,15000] {
-        let at=(offset+147001)%147001*120
+    let ohio=first+2001
+    for offset in [1600i64,3500,8000,12000,16100,8000+105001,1600-105001,1600] {
+        let at=(offset+105001)%105001*120
         let pix=Vec.filled(3712,0u32)
         let .Some(hue)=sphere_planet_sample(mut pix,lens,at) else {assert false;return}
         let expected=Vec.filled(day.len(),0u32)
         let out=expected.clone()
         led_glass(mut expected,day,VegasTime{},256,hue,[],pix)
-        sphere_player_cached(mut out,day,earth+offset,VegasTime{},local,.None,DomeCut{},planets)
-        assert at<2*slot && expected[center]!=0
+        sphere_player_cached(mut out,day,ohio+offset,VegasTime{},local,.None,DomeCut{},planets)
+        assert at<SPHERE_WORLD && expected[center]!=0
         for i in [center,center+1,center-9,211u64*1280+889,246u64*1280+886] {
             assert out[i]==expected[i]
         }
     }
 }
 
-test "The three out-of-order LED4 works keep their first exposures before Earth" {
+test "The three out-of-order LED4 works keep their first exposures before Ohio" {
     let data=led_playlist_fixture()
-    let base=FACES_SPAN+BEPIS_SPAN+led_duration(data)
-    let cycle=base+2*SPHERE_PLANET_SPAN
+    let base=FACES_SPAN+BEPIS_PLAY+led_duration(data)
+    let cycle=base+SPHERE_WORLD
     let edges=[0i64,125125,245125]
     let frames=[0u64,25,55]
     for i in 0u64..3 {
-        let ms=SPHERE_EPOCH-3000+(BEPIS_SPAN+edges[i]+119)/120
-        let at=sphere_phase(ms,cycle)-FACES_SPAN-BEPIS_SPAN
+        let ms=SPHERE_EPOCH-3000+(BEPIS_PLAY+edges[i]+119)/120
+        let at=sphere_phase(ms,cycle)-FACES_SPAN-BEPIS_PLAY
         assert at>=edges[i] && at<edges[i]+120
         assert led_at(data,at,[],true).0==44+frames[i]*LED_STRIDE
     }
-    let start=1798437690010i64
+    let start=1798437691510i64
     assert sphere_phase(start-1,cycle)==base-45
     assert sphere_phase(start,cycle)==base+75
-    assert sphere_phase(start-1904075,cycle)==base+75
-    assert sphere_phase(start+1904075,cycle)==base+75
+    assert sphere_phase(start-1580075,cycle)==base+75
+    assert sphere_phase(start+1580075,cycle)==base+75
 }
