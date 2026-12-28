@@ -4,6 +4,7 @@ Only public source files are handled here. Blood owns all survey processing.
 """
 from email.utils import parsedate_to_datetime
 import errno
+import gzip
 import hashlib
 from http.client import IncompleteRead
 import os
@@ -148,9 +149,44 @@ def fetch(name, url, size, expected):
     download(name, url, size, expected)
 
 
+# Optional, explicit reuse of this exact public edition. Keep the archive
+# identity separate from the decoded survey pins. No art, local maps, fetch
+# URLs supplied by the caller or private inputs belong in this transaction.
+PUBLIC_MAPS = {
+    "south.bin": (42467360, 22895522, "06da5fcd520233eaac8ab9e1a3084df1d9c37f17bf7c7375681337df9144dc2e"),
+    "north.bin": (65667108, 38393329, "97f1fad96a6e5a0977af53d0cd9010382b29482fb7578b3d9fa5306a07228535"),
+    "valley.bin": (87012388, 53173413, "be0b71f44d1e23c4a9033536896549e4eca65938312b5e09a45dd5f141a932b9"),
+    "sun.bin": (21286236, 5689556, "04f1e24debc4ca4d62bcf608261f8189db8b6d92b866757ee4f5942c23f5c4ac"),
+    "west.bin": (84983844, 52869404, "ef9dd7e4530386a4989a22cb24c6653a3c90b70274f9ac8765ff7d3d0cf41957"),
+    "summerlin.bin": (84983844, 49649141, "4a09855da2a1794d652fbd3cb7fad0af59fb2a6ddd2a646e5bebf043bcb3b3b1"),
+    "northcast.bin": (5716, 2720, "3c21e8e1727cc551f0f6cde469c9af8ee072c439351a349b70f98cfc9119ad12"),
+}
+
+
+def published():
+    if "PBF" in os.environ or "DISTRICT_INPUTS" in os.environ:
+        raise SystemExit("Choose published maps or offline district inputs separately.")
+    manifest = Path(__file__).with_name("district.sha256")
+    pins = {name: digest for digest, name in
+            (line.split() for line in manifest.read_text().splitlines())}
+    del pins["nevada-roofs.bin"]  # Build intermediate, never served.
+    pins["northcast.bin"] = "1b5d9b4160038afca32e282eadde7c2621b29d097f2385f28327408fede223b0"
+    if pins.keys() != PUBLIC_MAPS.keys():
+        raise SystemExit("Refresh the published district registry for this revision.")
+    for name, (size, packed_size, packed_digest) in PUBLIC_MAPS.items():
+        archive = name + ".gz"
+        download(archive, "https://xberenguer.github.io/mini-world-blood/" + archive,
+                 packed_size, packed_digest)
+        with gzip.open(archive, "rb") as source:
+            copy_checked(source, name, size, pins[name])
+
+
 def main():
     if os.environ.get("DISTRICT") != "1":
         raise SystemExit("Use DISTRICT=1 web/maps.sh with a fresh site.")
+    if os.environ.get("PUBLISHED_DISTRICT") == "1":
+        published()
+        return
     fetch("nevada-latest.osm.pbf",
           "https://download.geofabrik.de/north-america/us/nevada/nevada-261226.osm.pbf",
           124670407, "9c3bddcb5d2fcbc0c648e59301325a34def8986118c1943c26db9afa77ee3c25")
