@@ -1,7 +1,21 @@
 # Wagon rides at Gilcrease Orchard
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1791047102000,-14532,-5510"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-gilcrease-autumn.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-gilcrease-autumn.gif?v=28r2" alt="The wagon travels past pumpkins between the rows at Gilcrease Orchard." width="510"></picture></a>
+
+[Ride past the pumpkins](https://xberenguer.github.io/mini-world-blood/#view=1791047102000,-14532,-5510) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-gilcrease-autumn-view.webp?v=28r2) · 6.72× speed · Oct 3, 2026 · 10:05 AM PDT
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1797732422000,-14532,-5510"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-gilcrease.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-gilcrease.gif?v=28r2" alt="A wagon headlamp passes three strings of lights at Gilcrease Orchard." width="510"></picture></a>
+
+[Follow the headlamp](https://xberenguer.github.io/mini-world-blood/#view=1797732422000,-14532,-5510) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-gilcrease-view.webp?v=28r2) · 6.72× speed · Dec 19, 2026 · 6:07 PM PST
+
 A little wagon passes rows of pumpkins in October. Return in December
 and follow its headlamp through three strings of orchard lights.
+
+Choose **Gilcrease Orchard** under **Mountains & Lake Mead**. For the seasonal lights, open the dated December link above. Regular navigation keeps the current clock.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1797300450000,-14532,-5510"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-orchard-closed.webp?v=28r2" alt="The same rows after dark on a Monday without a scheduled ride." width="680"></a>
+
+[Visit on a closed night](https://xberenguer.github.io/mini-world-blood/#view=1797300450000,-14532,-5510) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-orchard-closed.webp?v=28r2) · Dec 14, 2026 · 6:07 PM PST
 
 ## Offline regional replay
 

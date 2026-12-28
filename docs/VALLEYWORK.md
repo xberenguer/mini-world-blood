@@ -77,9 +77,9 @@ For an offline install, add `--source /path/to/archives` with all five original 
 
 ## Exploring the full rectangle
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1798507768074,-13700,600"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215.webp?v=28r1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215.gif?v=28r1" alt="Headlights and red taillights cross the 215 through the old map edge in both directions at dusk." width="800"></picture></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798507768074,-13700,600"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215.gif?v=28r2" alt="Headlights and red taillights cross the 215 through the old map edge in both directions at dusk." width="800"></picture></a>
 
-[Cross the old boundary](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,-13700,600) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215-view.webp?v=28r1) · Normal speed · Dec 28, 2026 · 5:29 PM PST
+[Cross the old boundary](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,-13700,600) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215-view.webp?v=28r2) · Normal speed · Dec 28, 2026 · 5:29 PM PST
 
 [Explore the boundaries and replay guide](VALLEYPLAN.md)
 
@@ -135,6 +135,18 @@ Wayland compositor changed size, animated and restarted. A Linux virtual
 machine provided that comparison.
 
 ### Open desert after dark
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798419180000,25088,-21504"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-desert-dusk.webp?v=28r2" alt="Ridgelines become silhouettes in the last light." width="780"></a>
+
+[Watch twilight](https://xberenguer.github.io/mini-world-blood/#view=1798419180000,25088,-21504) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-desert-dusk.webp?v=28r2) · Dec 27, 2026 · 4:53 PM PST
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798452000000,25088,-21504"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-desert-night.webp?v=28r2" alt="Faint dots mark exposed desert slopes after dark in an unlit corner." width="780"></a>
+
+[Inspect unlit ground at night](https://xberenguer.github.io/mini-world-blood/#view=1798452000000,25088,-21504) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-desert-night.webp?v=28r2) · Dec 28, 2026 · 2:00 AM PST
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,25088,-21504"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-desert-day.webp?v=28r2" alt="Morning light reveals the northeast corner of the survey." width="780"></a>
+
+[Compare daytime](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,25088,-21504) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-desert-day.webp?v=28r2) · Dec 28, 2026 · 9:30 AM PST
 
 The first printable dot needs a cell luma of 13. Unlit desert slopes
 previously peaked at 12, leaving spaces even on steep ridges. The

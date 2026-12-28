@@ -1,8 +1,8 @@
 # Alexander Road and Hualapai Way
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1798507719750,-13648,-172"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-alexander.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-alexander.gif?v=28r2" alt="Brake lights line up below the junction. Cars turn left past the waiting traffic on Alexander Road." width="640"></picture></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798507719750,-13648,-172"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-alexander.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-alexander.gif?v=28r2" alt="The waiting line at Alexander Road and Hualapai Way breaks up as the signal changes." width="500"></picture></a>
 
-[Replay the queue](https://xberenguer.github.io/mini-world-blood/#view=1798507719750,-13648,-172) · December 28, 2026 · 5:28 PM PST · Normal speed
+[Replay the queue](https://xberenguer.github.io/mini-world-blood/#view=1798507719750,-13648,-172) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-alexander-view.webp?v=28r2) · Normal speed · Dec 28, 2026 · 5:28 PM PST
 
 Watch the red line below the signal break up as cars turn left toward [CC 215](CLIFF215.md). Follow them west across the old survey edge and over the freeway. The intersection sits beside the entrance to [Majestic Park](https://www.lasvegasnevada.gov/Residents/Parks-Facilities/Majestic-Park). All journeys, queues and signal changes are simulated. They require the matching regional map.
 

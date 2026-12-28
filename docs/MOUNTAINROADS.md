@@ -1,8 +1,8 @@
 # Main roads in the mountain study
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,-13700,600"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff-day.webp?v=28r1" alt="The highway and residential streets on either side of the western survey boundary in daylight." width="840"></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,-13700,600"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff-day.webp?v=28r2" alt="The highway and residential streets on either side of the western survey boundary in daylight." width="840"></a>
 
-[Inspect the Summerlin join](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,-13700,600) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff-day.webp?v=28r1) · Dec 28, 2026 · 9:30 AM PST
+[Inspect the Summerlin join](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,-13700,600) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff-day.webp?v=28r2) · Dec 28, 2026 · 9:30 AM PST
 
 The [mountain rectangle](VALLEYPLAN.md) includes the Red Rock scenic drive, the I-15 approaches to Sloan and Jean, and Nevada’s Lake Mead shoreline. VRD1 indexes **157,608 road pieces** across the 64 × 42 planning tiles. The optional [shared Blood pass](../src/valleyroadink.blood) shades static pavement before the detailed city cut and final ASCII projection. The [Cliff Shadows replay](CLIFF215.md) shows how a separate traffic model crosses this survey.
 

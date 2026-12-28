@@ -1,5 +1,9 @@
 # Stock cars at Las Vegas Motor Speedway
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1791150723500,-930,-12108"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-speedway.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-speedway.gif?v=28r2" alt="The group of cars follows the bank through the north bend of the main oval." width="510"></picture></a>
+
+[Watch the turn](https://xberenguer.github.io/mini-world-blood/#view=1791150723500,-930,-12108) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-speedway-view.webp?v=28r2) · 1.32× speed · Oct 4, 2026 · 2:52 PM PDT
+
 Follow a bright group into the banked north turn. Under yellow the
 cars slow and gather behind the leader. They spread out again when
 racing resumes.
@@ -73,3 +77,15 @@ Four checks of local blocks in `basin.bin` protect the alignment.
 The [tests](../src/valleyspeedwaytests.blood) check all four races by
 the second, total laps, flag transitions, closure of the curve and
 absent data. Everything passes through the ordinary printable ASCII fit.
+
+## From empty track to caution
+
+Choose **Las Vegas Motor Speedway** in **Mountains & Lake Mead** for the current time. These two views use the same camera on race day. The replay shows a representative group of cars.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1791149400000,-930,-12108"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-oval-quiet.webp?v=28r2" alt="The full oval before the simulated race starts." width="780"></a>
+
+[Compare the quiet circuit](https://xberenguer.github.io/mini-world-blood/#view=1791149400000,-930,-12108) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-oval-quiet.webp?v=28r2) · Oct 4, 2026 · 2:30 PM PDT
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1791151620000,-930,-12108"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-oval-yellow.webp?v=28r2" alt="Cars draw together on the full oval under a modeled caution." width="780"></a>
+
+[Look for the field under yellow](https://xberenguer.github.io/mini-world-blood/#view=1791151620000,-930,-12108) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-oval-yellow.webp?v=28r2) · Oct 4, 2026 · 3:07 PM PDT
