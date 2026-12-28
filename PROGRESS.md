@@ -2,11 +2,13 @@
 
 ## 27 December 2026
 
-### Observed aircraft types and terrain integration
+### Aircraft profiles and lighting
 
 The [regional sample](docs/LIGHTTYPES.md) covers 712 hours of a 720-hour Pacific window. Within 25 nautical miles of LAS up to 12,000 feet, the 487-designator catalog recognized 990,137 of 1,051,796 observations. Another 61,179 had no type and 480 used the generic ULAC or ZZZZ codes. Within eight nautical miles the respective counts were 405,130, 20,668 and 53 out of 425,851. These are 30-second observations. Aircraft that remain in the area longer contribute more samples.
 
-Next, check the final eight archive hours when published, then review aircraft lighting against each modeled phase of a flight. Keep generic and missing reports separate from exact designators.
+The shared renderer now distinguishes additional [engine layouts](docs/ENGINELAYOUTS.md) and [thirteen light aircraft](docs/LIGHTPROFILES.md). [Jet lighting](docs/FLIGHT-LIGHTS.md) follows simulated ground and flight phases. Reports do not identify switch positions or a specific paint scheme.
+
+Next, check the last eight archive hours when available. Keep unknown reports generic and compare how these models read against the busy terminal backdrop in changing light.
 
 ### Unlit blocks and park lighting
 
