@@ -1,8 +1,14 @@
-# Paint on reported aircraft
+# Aircraft colors at Las Vegas
 
 A cyan tail means a reported aircraft in the detailed airport view. Body and engine colors are estimates. A known aircraft type gives dimensions, but the report does not establish which paint is on the aircraft today. The examples below reduce broad color areas to a few printable cells. Designs omit lettering, logos and detailed artwork.
 
-## How a color is selected
+## Simulated arrivals and stays
+
+Amber marks a modeled aircraft. [Fitted stays](GATE-TURNS.md) use the operator assigned to the surveyed stand and its monthly aircraft mix. The four moving turns keep the same assignment on the way in, parked and leaving. The [model](../src/airline.blood) can use the standard Southwest, American, Delta, United, Frontier, Allegiant, Alaska, JetBlue and Viva colors. A shared or unsupported gate, unavailable size or incompatible aircraft keeps neutral paint. No simulated booking can receive a dated special scheme. A real report never borrows a gate estimate.
+
+In the shared `--data-check` output, the count at the busiest sampled instant covers the eight-nautical-mile reporting region. Only aircraft still visible in the delayed playback buffer count. Type, category and generic counts are disjoint. A color match is a subset of type matches. The **LV** menu on macOS shows the current counts in live mode, and hides the row when reports are unavailable or time is shifted. Moving the camera can hide an aircraft without changing the regional total.
+
+## How a reported color is selected
 
 The [adsb.fi area response](https://github.com/adsbfi/opendata) uses the [aircraft fields](https://www.adsbexchange.com/version-2-api/) `t` (type), `r` (database registration), `flight` (aircraft identification) and `dbFlags`. Paint selection uses a valid position's observation time.
 
@@ -12,7 +18,7 @@ The [adsb.fi area response](https://github.com/adsbfi/opendata) uses the [aircra
 
 The first two accepted positions settle the paint. One can supply missing details for the other. Conflicting colors or incompatible supplied types leave the pair neutral. A documented special can refine the same operator's standard color. Later omissions and color changes leave that choice in place. A newly restricted report clears all buffered color for that track, including earlier positions still fading on screen. A new public segment can acquire color independently.
 
-Each plane carries one paint byte. The code compares a temporary FNV-1a value against constants derived from published commercial fleet assignments. These constants are reproducible from public sources. Neither the received text nor its lookup value enters the playback buffer, logs, files or history. No additional network request is made.
+Each plane has two separate one-byte fields for reported and scheduled colors. The code compares a temporary FNV-1a value against constants derived from published commercial fleet assignments. These constants are reproducible from public sources. Neither the received text nor its lookup value enters the playback buffer, logs, files or history. No additional network request is made.
 
 ## Individual aircraft evidence
 

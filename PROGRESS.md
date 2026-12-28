@@ -2,6 +2,14 @@
 
 ## 27 December 2026
 
+### Aircraft colors and live coverage
+
+[Aircraft colors](docs/airpaint.md) distinguish operating-carrier estimates, dated commercial fleet matches and modeled gate visits. Restricted data clears colors on delayed and fading positions. The LV menu and both hosts’ data checks report regional counts. They do not log individual aircraft.
+
+Build `af4e431` passed 955 macOS, 950 Linux ARM64 and 920 portable tests. Ten standard palettes at eight headings and three light levels exercised 240 paired outputs after the character conversion. The catalog and stand assignments stayed separate. A brief live test on the combined scene had 28 simultaneous tracks at peak, 27 by type and one by category, with 17 color matches. This sample cannot establish typical fleet coverage.
+
+Next, compare the visible tail area with the colored report marker and expand the regional fleet evidence. Test small rotorcraft separately from fixed-wing aircraft.
+
 ### Aircraft at LAS stands
 
 The [gate survey and operator counts](docs/GATE-TURNS.md) inform 39 of 57 parked positions and four moving turns. The 2026 replay applied monthly operator counts to 66,280 of 96,554 parked visits. The remaining visits retained the airport-wide fallback. All 34,369 moving bookings retained their original size from approach to climb. Annual fitted shares were within 0.18 percentage points in the combined 39-stand sample.
