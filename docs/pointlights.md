@@ -1,5 +1,9 @@
 # South Point exterior lighting and rooftop flags
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798456851400,6400,4736"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/quiet-rooms.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/quiet-rooms.gif?v=75324cd" alt="Gold rooflines and vertical piers outline South Point as lights change in individual rooms" width="740"></picture></a>
+
+[Open the hotel after midnight](https://xberenguer.github.io/mini-world-blood/#view=1798456851400,6400,4736) · Watch one row of windows. The exterior trim stays lit as the rooms change.
+
 ## Photographic evidence
 
 The [2026 NSTP venue photo](https://nstp.org/event/2026-ea-boot-camp-las-vegas)
@@ -13,6 +17,9 @@ Publication dates do not establish the capture dates of promotional photos.
 The colors and falloff below are visual estimates. No fixture measurements,
 photographs or sign artwork are embedded.
 
+<details>
+<summary>Photographs used for the two rooftops</summary>
+
 * **South Point.** The [January 2026 Bowlers Journal exterior, page 13](https://images.bowl.com/bowl/media/assets/bowlersjournal/pdfs/2026-bji-january-magazine.pdf#page=13)
   and the [Nevada PERS brochure, page 5](https://www.nvpers.org/sites/default/files/publications/Registration%20Brochure%202022%20Liaison%20Conference%20-1.pdf#page=5)
   show a US flag above the hotel. The central tower is identifiable, but
@@ -23,9 +30,15 @@ photographs or sign artwork are embedded.
   from (406, 679) to (442, 658) in the renderer's base map samples.
   That line does not establish the mast's setback or its height above the roof.
 
+</details>
+
 The [South Point survey](pointflag.md) resolves a column above the crown. The flag uses an estimated cloth size. The [Rio observations](rioflag.md) still leave its mast location unresolved.
 
 ## Registration
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1782068400000,6428,4736"><img src="https://xberenguer.github.io/mini-world-blood/gallery/point-crown-day.webp?v=vegas1" alt="The South Point hotel wings around a turquoise pool and the low entrance roof in bright sun" width="735"></a>
+
+[Compare the hotel at noon](https://xberenguer.github.io/mini-world-blood/#view=1782068400000,6428,4736) · Follow the same piers down toward the pool. Only their daytime material is visible.
 
 The model uses the [hotel footprint](https://www.openstreetmap.org/way/747285316),
 [tower part](https://www.openstreetmap.org/way/747285317) and

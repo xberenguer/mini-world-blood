@@ -1,5 +1,9 @@
 # Resorts World glass and LED walls
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437930000,-400,-880"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rw-glass-night.webp?v=vegas1" alt="Dim windows and a red roofline run along the curved bronze facade of Resorts World" width="744"></a>
+
+[Open the tower after dark](https://xberenguer.github.io/mini-world-blood/#view=1798437930000,-400,-880) · The public view shows the glass and rooms. Neither wall plays a recorded campaign.
+
 The [2026 fact sheet](https://www.rwlasvegas.com/wp-content/uploads/2026/02/03.2026-Fact-Sheet.pdf#page=2) lists two separate building displays, 100,000 square feet on the west tower and 19,000 on the east. The [exterior specifications](https://www.rwlasvegas.com/wp-content/uploads/2025/03/CCW-00054-Update-Convention-Branding-Guide.pdf#page=3) give the west wall 2,069 × 1,788 LEDs at 50 mm pitch, about 340 × 294 feet. The east wall is about 64 × 300 feet. [Enclos](https://enclos.com/project/resorts-world-las-vegas/) describes the bronze curtain wall.
 
 ## Recorded motion
@@ -9,6 +13,9 @@ The West and East walls have independent video inputs. A video made for one wall
 The [player](../src/wallmedia.blood) follows the selected motion clock, with the same 120 kHz precision as the [Sphere](SPHERE.md). A missing or invalid input leaves the architectural glass, roof markers and rooms. A true black pixel in a valid exposure remains black. There is no drawn campaign, slideshow or automatic dissolve.
 
 ## Private input
+
+<details>
+<summary>Preparing a private recording for a registered wall</summary>
 
 Prepare a permitted silent recording registered to the actual screen. Each headerless RGB24 frame is 23 columns by 25 rows for the west wall or two by 25 for the small visible east return. For the west, the 23 sample centers along the curved face are at 24, 83, 143, 202, 261, 321, 376, 421, 466, 511, 556, 600, 645, 688, 723, 758, 793, 828, 863, 899, 934, 969 and 1004 decimetres along a 1036 decimetre arc. Average light between the midpoints of neighboring samples. Retain all original exposures.
 
@@ -21,7 +28,13 @@ python3 tools/pack_wall.py /path/to/east.json /path/to/staging/rweast.bin
 
 The RWM1 header stores wall ID, exposure count and ticks per frame in little endian. The exact RGB samples follow, then CRC32C. The 32 MiB size limit applies to each wall. Validation rejects a second of unchanged visible samples, including motion confined to mesh openings. This is a guard against freezes. Compression noise can pass the check, so human review is still essential.
 
+</details>
+
 ## Camera and registration
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1782068400000,-400,-880"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rw-glass-day.webp?v=vegas1" alt="The curved bronze Resorts World tower above its podium in full daylight" width="744"></a>
+
+[Compare the west face at noon](https://xberenguer.github.io/mini-world-blood/#view=1782068400000,-400,-880) · Follow the curve from the broad left face to the narrow return at the right edge.
 
 [Way 316303708](https://www.openstreetmap.org/way/316303708) supplies the footprint and height. Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The map projects the 205.4 m tower to 113 half-samples in height. The roof and two samples of the glass must match the reference survey before painting.
 
