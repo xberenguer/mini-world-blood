@@ -7,7 +7,7 @@ extern service Browser {
     fn next(mut events:[i32])->i32="vegas_web_next"
     fn data(layer:i32,mut bytes:[u8])->i32="vegas_web_data"
     fn plates(mut strip:[u32],mut margins:[u32])->i32="vegas_web_plates"
-    fn picture(colors:[u32],now:i64,x:i32,y:i32,shift:i64,place:i32,layer:i32,art:i32)="vegas_web_present"
+    fn picture(colors:[u32],now:i64,x:i32,y:i32,shift:i64,place:i32,layer:i32,art:i32,leds:i32)="vegas_web_present"
 }
 
 fn web_south()->South needs {Browser} {
@@ -55,7 +55,20 @@ fn web_contact(x:i32,y:i32,stamp:u32)->u64 {
     mac_edge(if y<832 {MAC_UP} else {MAC_DOWN},stamp)
 }
 
-fn web_dispatch(mut city:WindowCity,mut nav:MacNavigation,mut offset:i64,events:[i32],ms:i64) {
+// Resolve a wall-clock time on today's Las Vegas calendar, independent of
+// the visitor's local time zone. Prefer the current offset in an autumn fold.
+// Spring's missing hour advances to the corresponding first valid hour.
+fn web_pick_time(real:i64,minutes:i32)->i64 {
+    let today=vegas_date(real)
+    let delta=(minutes-today.hour*60-today.minute).to_i64()*60000
+    let first=vegas_date(real+delta)
+    let adjust=delta+(today.offset-first.offset).to_i64()*60000
+    let fixed=vegas_date(real+adjust)
+    if fixed.hour*60+fixed.minute==minutes {return adjust}
+    std.num.max(delta,adjust)
+}
+
+fn web_dispatch(mut city:WindowCity,mut nav:MacNavigation,mut input:MacInput,mut shift:i64,events:[i32],ms:i64,real:i64) {
     let n=std.num.clamp(events[3],0,64).to_u64()
     for i in 0u64..n {
         let k=8+4*i
@@ -70,16 +83,41 @@ fn web_dispatch(mut city:WindowCity,mut nav:MacNavigation,mut offset:i64,events:
         } else if code==2 || code==3 {
             gesture_event(mut city.pan,timed_message(code.to_u64(),a,b,stamp),ms)
         } else if code==4 {
-            // Calendar preview advances across midnight and DST by elapsed
-            // time. The next frame still uses the ordinary shared clock.
-            if a==0 {offset=0} else {offset=std.num.clamp(offset+a.to_i64()*60000,-31536000000i64,31536000000i64)}
-            dial_key(mut city.dial,3,ms)
-            city.dial.value=offset%86400000
-            city.bus.last=0
+            // Web presses use the same key queue, pulse cadence, acceleration,
+            // release and focus-loss timeouts as a native window.
+            let key=if a==0 {37u16} else if a<0 {123u16} else {124u16}
+            let _=mac_key(mut input,key,b!=1,false,ms)
+            if b==2 {mac_release(mut input)}
         } else if code==5 {
             mac_navigate(mut nav,mut city,a.to_i64(),ms)
+        } else if code==6 && a>=0 && a<1440 {
+            mac_release(mut input)
+            input.keys.count=0
+            dial_key(mut city.dial,3,ms)
+            shift=web_pick_time(real,a)
+            city.dial.value=shift%86400000
+            city.bus.last=0
         }
     }
+}
+
+// Preserve forward calendar steps in the browser, even across midnight.
+// The native preview is a rolling 24-hour clock, so carry the day separately.
+fn web_clock(dial:CityDial,keys:[u64],shift:i64,ms:i64)->(i64,i64) {
+    let sample=dial
+    let offset=shift
+    for k in keys {
+        dial_key(mut sample,k,ms)
+        if k==1 {offset-=60000} else if k==2 {offset+=60000} else if k==3 {offset=0}
+    }
+    let previous=sample.value
+    let direction=sample.direction
+    dial_tick(mut sample,ms)
+    let change=sample.value-previous
+    if direction>0 && change<0 {change+=86400000}
+    if direction<0 && change>0 {change-=86400000}
+    offset=(offset+change)%86400000
+    (offset,offset-city_moment(0,sample.value))
 }
 
 // Classic ImageData expects tightly packed RGBA8. Keep the native frame
@@ -106,8 +144,10 @@ pub fn browser()->i32 needs {Browser} {
     let events=[0i32;264]
     let blank=[0u64;1]
     let nav=MacNavigation{}
+    let input=mac_input()
     let offset=0i64
     let layer=1i32
+    let leds=0i32
     let art=web_ground(mut day,mut night,mut md,mut mn,city.cache.south)
     while Browser.next(mut events)>0 {
         let real=events[0].to_i64()*86400000+events[1].to_i64()
@@ -128,12 +168,25 @@ pub fn browser()->i32 needs {Browser} {
             city.edge=WingCache{}
         }
         if art== -2 {return 4}
-        web_dispatch(mut city,mut nav,mut offset,events,ms)
+        if events[7]>0 && events[7].to_u64()<=LED_LIMIT {
+            let pack=Vec.filled(events[7].to_u64(),0u8)
+            if Browser.data(5,mut pack)==1 && led_valid(pack) {
+                city.cache.south.leds=.Some(pack)
+                city.cache.valid=false
+                leds=1
+            } else {leds= -1}
+        }
+        mac_clear(mut input)
+        web_dispatch(mut city,mut nav,mut input,mut offset,events,ms,real)
+        mac_pulse(mut input,ms)
         if nav.choice==13 {city.pan=mac_map_camera(13,ms-nav.start_ms,city.pan.north,city.pan.valley)}
-        let wall=real+offset-city_moment(0,city.dial.value)
-        if !window_frame(mut city,day,night,md,mn,rtc,wall,ms,blank[..0],blank[..0]) {return 2}
+        let keys=input.keys.events[..input.keys.count]
+        let preview=web_clock(city.dial,keys,offset,ms)
+        offset=preview.0
+        let wall=real+preview.1
+        if !window_frame(mut city,day,night,md,mn,rtc,wall,ms,keys,blank[..0]) {return 2}
         web_rgba(mut canvas,city.pixels)
-        Browser.picture(canvas,city.now,city.pan.x,city.pan.y,offset,nav.choice.to_i32(),layer,art)
+        Browser.picture(canvas,city.now,city.pan.x,city.pan.y,offset,nav.choice.to_i32(),layer,art,leds)
     }
     0
 }
