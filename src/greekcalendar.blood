@@ -1,0 +1,114 @@
+namespace projector
+
+// Public starts at the El Camino Road parish. Las Vegas minutes
+// after midnight, -1 if absent. See docs/GREEKCALENDAR.md.
+@derive(Copy,Eq)
+struct GreekDay {
+    orthros:i32= -1,liturgy:i32= -1,vespers:i32= -1,paraklesis:i32= -1,unction:i32= -1
+    festival_open:i32= -1,festival_close:i32= -1,tour:i32= -1,winter:bool=false
+}
+
+fn greek_day(t:VegasTime)->GreekDay {
+    if (t.year!=2026 && t.year!=2027) || t.month<1 || t.month>12 || t.day<1 {return GreekDay{}}
+    // Both years in the snapshot have 365 days.
+    let base=[0i32,31,59,90,120,151,181,212,243,273,304,334,365]
+    let m=(t.month-1).to_u64()
+    if t.day>base[m+1]-base[m] {return GreekDay{}}
+    let date=t.year*10000+t.month*100+t.day
+    let day=match date {
+        20260624|20260629|20260630|20260806|20260815|20260829|20260908|20260914|
+        20261020|20261026|20261109|20261121|20261130|20261212|20270106|20270107|
+        20270118|20270130=>GreekDay{orthros:480,liturgy:540},
+        20261023=>GreekDay{liturgy:540},
+        20261125=>GreekDay{orthros:1020,liturgy:1080},
+        20261225|20270101=>GreekDay{orthros:540,liturgy:600},
+        // Count each vesperal liturgy as a single arrival wave.
+        20261224|20270105=>GreekDay{liturgy:1080},
+        20260805|20260814=>GreekDay{vespers:1080},
+        20261114|20261219=>GreekDay{vespers:1020},
+        20260803|20260807|20260810|20260812=>GreekDay{paraklesis:1080},
+        20260923=>GreekDay{unction:1020},
+        // Pascha has a special order. No verified local hours here.
+        20260412|20270502=>GreekDay{},
+        _=>if (vegas_january(t.year)+base[m]+t.day+3)%7==0 {
+            GreekDay{orthros:525,liturgy:600}
+        } else {GreekDay{}}
+    }
+    // Preserve the Sunday services before the September 27 opening.
+    match date {
+        20260110=>GreekDay{winter:true,festival_open:660,festival_close:1080},
+        20270109=>GreekDay{winter:true,festival_open:600,festival_close:1200},
+        20260925|20260926|20260927=>{
+            day.festival_open=if t.day==25 {900} else {720}
+            day.festival_close=if t.day==27 {1320} else {1380}
+            day.tour=if t.day==25 {960} else {840}
+            day
+        },
+        _=>day
+    }
+}
+
+// Dimensionless aggregate weights from 0 to 256. Service occupancy and
+// interior lighting exclude outdoor festival crowds. The latter can
+// light the sanctuary briefly during a published tour.
+@derive(Copy,Eq)
+struct GreekActivity {
+    service:i32=0,festival:i32=0,arrive:i32=0,depart:i32=0,parking:i32=0
+    shuttle:i32=0,indoor:i32=0,festival_open:bool=false
+}
+
+priv fn greek_service(day:GreekDay,sec:i32)->GreekActivity {
+    let prayer=std.num.max(day.unction,std.num.max(day.vespers,day.paraklesis))
+    let main=60*std.num.max(prayer,day.liturgy)
+    if main<0 {return GreekActivity{}}
+    let first=if day.orthros>=0 {60*day.orthros} else {main}
+    let end=main+if day.liturgy>=0 {5400i32} else {3600}
+    if sec<first-1800 || sec>=end+2700 {return GreekActivity{}}
+    let scale=if day.orthros==525 {224i32} else if day.liturgy>=0 {136} else {90}
+    let joined=lamp_fade(sec-main+1200,1500)
+    let early=lamp_fade(sec-first+900,1200)
+    let inwards=if first<main {(early+2*joined)/3} else {joined}
+    let count=std.num.min(inwards,lamp_fade(end+2100-sec,2100))*scale/256
+    let doors=mack_peak(sec,main-1800,main-540,main+540)
+    if first<main {doors=std.num.max(doors,mack_peak(sec,first-1500,first-360,first+420)/2)}
+    GreekActivity{service:count,parking:count,arrive:doors*scale/256,
+        depart:mack_peak(sec,end-180,end+480,end+2700)*scale/256,
+        indoor:std.num.min(lamp_fade(sec-first+1200,1200),lamp_fade(end+1500-sec,1500))}
+}
+
+priv fn greek_festival(mut a:GreekActivity,day:GreekDay,sec:i32) {
+    let start=60*day.festival_open
+    let end=60*day.festival_close
+    if start<0 || sec<start-2400 || sec>=end+4500 {return}
+    let winter=day.winter
+    let scale=if winter {144i32} else {256}
+    let meal=std.num.max(mack_peak(sec,39600,48600,57600),mack_peak(sec,57600,66600,77400))
+    let gate=std.num.min(lamp_fade(sec-start,1800),lamp_fade(end-sec,900))
+    a.festival_open=sec>=start && sec<end
+    a.festival=gate*(128+meal/2)/256*scale/256
+    let arrive=std.num.max(mack_peak(sec,start-2400,start+600,start+4200),meal*gate*3/1024)
+    let depart=std.num.max(mack_peak(sec,end-2400,end+300,end+4500),meal*gate/768)
+    let onsite=std.num.min(lamp_fade(sec-start+2400,3000),lamp_fade(end+4500-sec,4500))
+    a.arrive=std.num.min(256,a.arrive+arrive*lamp_fade(end-sec,2700)/256*scale/256)
+    a.depart=std.num.min(256,a.depart+depart*lamp_fade(sec-start,3600)/256*scale/256)
+    // The September event directs motorists off site. Keep local
+    // parking pressure separate from demand on the free shuttle.
+    a.parking=std.num.min(256,a.parking+onsite*(if winter {116i32} else {80})/256)
+    if a.festival_open && !winter {
+        a.shuttle=96+std.num.max(arrive,depart)*160/256
+        let tour=day.tour*60
+        let visit=std.num.min(lamp_fade(sec-tour+300,300),lamp_fade(tour+1800-sec,600))
+        a.indoor=std.num.max(a.indoor,visit/2)
+    }
+}
+
+fn greek_activity(ms:i64,t:VegasTime)->GreekActivity {
+    // Friday and Saturday departures taper past midnight. Only the
+    // outgoing pulse and local parking can carry into the next day.
+    let carry=t.year==2026 && t.month==9 && (t.day==26 || t.day==27) && t.hour==0 && t.minute<15
+    let day=greek_day(if carry {vegas_date(ms-43200000)} else {t})
+    let sec=3600*t.hour+60*t.minute+t.second+if carry {86400i32} else {0}
+    let activity=greek_service(day,sec)
+    greek_festival(mut activity,day,sec)
+    activity
+}

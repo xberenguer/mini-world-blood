@@ -1,0 +1,217 @@
+namespace projector
+
+test "Durango reconciles the NDOT week, peak hours and 2025 scaling without clipping" {
+    let sums=[116543i32,121342]
+    let order=[10214334i32,10684945]
+    let peaks=[1373i32,1801]
+    let dispatch=[609669i32,634782]
+    for id in 0i32..2 {
+        let k=id.to_u64()
+        let line=NorthLine{road:durango_road(id),count:durango_count(id)}
+        assert line.count.daily==32000 && line.count.week==237885
+        assert line.count.lanes==3 && line.road.lanes==line.count.lanes
+        let sum=0i32
+        let moment=0i32
+        let high=0i32
+        let rates=0i32
+        for h in 0i32..168 {
+            let n=line.count.hourly[h.to_u64()]
+            assert n>0
+            sum+=n
+            moment+=(h+1)*n
+            high=std.num.max(high,n)
+            let rate=north_rate(line,VegasTime{weekday:h/24,hour:h%24})
+            assert rate>0 && rate<10000
+            rates+=rate
+        }
+        assert sum==sums[k] && moment==order[k] && rates==dispatch[k]
+        assert high==peaks[k] && line.count.hourly[65-k]==high
+        // The dispatch probability is anchored to the same local entry
+        // even if a later frame belongs to another hour or DST offset.
+        for now in [1798446600000i64,1805020200000,1793521800000,1793525400000] {
+            let chance=south_chance(north_demand(line,south_clock(now-15000,(0,0))),0)
+            for gap in [1i32,15000,15500,818222] {
+                let late=north_demand(line,south_clock(now-15000+gap.to_i64(),(0,0)))
+                assert south_chance(late,gap)==chance
+            }
+        }
+    }
+}
+
+test "Durango preserves the six mapped approaches, through lanes and signal phases" {
+    let gates=[(-9589i32,-1548i32),(-9580,-2377),(-9587,-3197),(-9572,-3237),(-9574,-2412),(-9574,-1594)]
+    for id in 0i32..2 {
+        let road=durango_road(id)
+        let other=durango_road(1-id)
+        assert road.length==2020 && road.stops==3
+        for i in 0u64..3 {
+            let g=road.gates[i]
+            let expected=gates[id.to_u64()*3+i]
+            let point=south_point(road,g.metre.to_f64(),0.0)
+            let ref=strip_xy(36.1142+expected.1.to_f64()/111000.0, -115.1728+expected.0.to_f64()/90000.0)
+            assert gate_sq(gate_metres(MapPin{x:point.x,y:point.y},ref))<36.0
+            assert g.start==other.gates[2-i].start
+            let start=g.start.to_i64()
+            assert south_signal(south_phase(start-1,g))==0xff3231
+            assert south_signal(south_phase(start,g))==0x44ffad
+            assert south_signal(south_phase(start+61000,g))==0xffbf30
+            assert south_signal(south_phase(start+65000,g))==0xff3231
+        }
+        for lane in 0i32..3 {
+            assert south_speed(road,lane)>=15200 && south_speed(road,lane)<=20116
+            for m in 0i32..=road.length {
+                let p=south_point(road,m.to_f64(),west_offset(4+id,lane))
+                assert (p.dx>0.0)==(id==0) && (p.dy>0.0)==(id==0)
+                assert p.x> -1457.0 && p.x< -911.0 && p.y>2566.0 && p.y<2966.0
+                let b=if lane==0 {south_point(other,(road.length-m).to_f64(),west_offset(5-id,0))}
+                    else {south_point(road,m.to_f64(),west_offset(4+id,lane-1))}
+                let distance=gate_sq(gate_metres(MapPin{x:p.x,y:p.y},MapPin{x:b.x,y:b.y}))
+                if lane==0 {assert distance>2.75*2.75}
+                else {assert distance>3.05*3.05 && distance<3.15*3.15}
+            }
+        }
+    }
+}
+
+test "Durango stops under full admission, keeps spacing and exits only in the release window" {
+    let full=SouthDemand{before:10000,current:10000,after:10000,elapsed:0}
+    let first=1798558146000i64
+    let last=[SouthCar{};256]
+    let next=[SouthCar{};256]
+    for id in 0i32..2 {
+        let road=durango_road(id)
+        for lane in 0i32..3 {
+            let max_move=south_speed(road,lane).to_f64()/2000.0+0.03
+            let n=south_lane(mut last,road,lane,first,full)
+            let stopped=0i32
+            let passed=[0i32;3]
+            for step in 1i64..=576 {
+                let at=first+500*step
+                let count=south_lane(mut next,road,lane,at,full)
+                assert count>0 && count<next.len()
+                let k=0u64
+                for j in 0u64..count {
+                    let b=next[j]
+                    if j>0 {assert next[j-1].metres-b.metres>10.6}
+                    while k<n && last[k].ticket<b.ticket {k+=1}
+                    if k==n || last[k].ticket!=b.ticket {assert b.metres<=max_move;continue}
+                    let a=last[k]
+                    assert a.paint==b.paint && b.metres>=a.metres && b.metres<=a.metres+max_move
+                    if b.metres==a.metres && b.brake>0 {stopped+=1}
+                    for i in 0u64..road.stops {
+                        let g=road.gates[i]
+                        let hold=(g.metre-3).to_f64()
+                        if a.metres<=hold && b.metres>hold {
+                            assert south_phase(at,g)<SOUTH_GREEN+4500
+                            passed[i]+=1
+                        }
+                    }
+                }
+                for j in 0u64..count {last[j]=next[j]}
+                n=count
+            }
+            assert stopped>100
+            for value in passed {assert value>20}
+        }
+    }
+}
+
+test "Durango reclaims six disjoint books and reconstructs the same tickets on an arbitrary seek" {
+    let cars=[SouthCar{};256]
+    let fresh=[SouthCar{};256]
+    let base=1798558146000i64
+    for id in 0i32..2 {
+        let line=NorthLine{road:durango_road(id),count:durango_count(id)}
+        let r=line.road
+        for x in [2*r.left-2559,2*r.right] {
+            for y in [2*r.top-1663,2*r.bottom] {
+                let pan=Pan{x:x,y:y,west:true,north:true,valley:true}
+                assert south_in_frame(r,pan) && durango_visible(pan) && west_traffic_visible(pan)
+                assert !south_streets_visible(pan)
+                assert !west_corridor_visible(pan,true) && !west_corridor_visible(pan,false)
+            }
+        }
+        for lane in 0i32..3 {
+            let slot=west_car_slot(id+4,lane)
+            assert slot==(3*id+lane).to_u64()
+            let book=SouthBook{}
+            let previous=west_road(2)
+            let _=booked_south(mut cars,previous,lane,base,SouthDemand{before:0,current:0,after:0,elapsed:0},mut book)
+            for at in [base,base+1,base+17,base+1134321,base-42300000,base] {
+                let demand=north_demand(line,south_clock(at,(0,0)))
+                let n=south_lane(mut fresh,r,lane,at,demand)
+                assert booked_south(mut cars,r,lane,at,demand,mut book)==n
+                assert book.stream==400+r.id*4+lane
+                for k in 0u64..n {
+                    let a=cars[k]
+                    let b=fresh[k]
+                    assert a.paint==b.paint && a.ticket==b.ticket && a.metres==b.metres && a.brake==b.brake
+                }
+            }
+        }
+    }
+}
+
+test "Durango clips shadows, signals and headlights to open western ground" {
+    assert !durango_visible(valley_pan(PAN_WEST,4350))
+    assert !durango_visible(west_pan( -2800,2000)) && !durango_registered([])
+    let light=vegas_date(1798401600000)
+    let night=vegas_date(1798437600000)
+    let sun=durango_shade(light,100)
+    assert sun.power==100 && gate_sq(sun.delta)>0.0
+    assert durango_shade(light,35).power==35 && durango_shade(light,0).power==0
+    assert durango_shade(night,100).power==0
+    let cover=Vec.filled(WEST_SUN_BYTES,0u8)
+    let view=Vec.filled(1280*832,0x927f6fu32)
+    let marks=[0u64;832]
+    let books=[SouthBook{};1]
+    let pan=west_pan( -3021,4351)
+    let road=durango_road(0)
+    let pos=south_point(road,road.gates[1].metre.to_f64(),0.0)
+    assert !durango_shadow(mut view,cover,pan,pos,sun,256)
+    assert west_streams(mut view,mut marks,cover,pan,1798401600000,light,mut books[..0],4,6,sun)==0
+    for color in view {assert color==0x927f6f}
+    for v in mut cover {v=15}
+    assert durango_shadow(mut view,cover,pan,pos,sun,256)
+    assert !durango_shadow(mut view,cover,pan,pos,sun,0)
+    let changed=0i32
+    for color in view {if color!=0x927f6f {changed+=1}}
+    assert changed>0 && changed<=8
+    let car=SouthCar{paint:131,brake:0}
+    let model=surface_profile(car)
+    let off=fleet_lamps(model,car.paint,9,256,0)
+    let head=fleet_lamps(model,car.paint,9,0,0)
+    let stop=fleet_lamps(model,car.paint,9,0,256)
+    assert off.0<head.0 && head.0==stop.0 && stop.1>head.1
+}
+
+test "Durango marks all changed pixels on both clocks and all camera parities" {
+    let cover=Vec.filled(WEST_SUN_BYTES,15u8)
+    let a=Vec.filled(1280*832,0x927f6fu32)
+    let b=a.clone()
+    let books=Vec.filled(6,SouthBook{})
+    let day=1798401600000i64
+    for k in 0i32..4 {
+        let pan=west_pan( -3020+(k%2),4350+k/2)
+        for at in [day,day+33,day+36000000] {
+            let t=vegas_date(at)
+            let shade=durango_shade(t,90)
+            let ma=[0u64;832]
+            let mb=[0u64;832]
+            let n=west_streams(mut a,mut ma,cover,pan,at,t,mut books[..],4,6,shade)
+            assert n>0 && west_streams(mut b,mut mb,cover,pan,at,t,mut books[..0],4,6,shade)==n
+            for y in 0u64..832 {assert ma[y]==mb[y]}
+            let changed=0i32
+            for i in 0u64..a.len() {
+                assert a[i]==b[i]
+                if a[i]!=0x927f6f {
+                    assert (ma[i/1280]&(1u64<<((i%1280)/20)))!=0
+                    a[i]=0x927f6f
+                    b[i]=0x927f6f
+                    changed+=1
+                }
+            }
+            assert changed>n
+        }
+    }
+}
