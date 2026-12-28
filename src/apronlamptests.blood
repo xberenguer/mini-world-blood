@@ -1,0 +1,91 @@
+namespace projector
+
+test "Gate floodlights prefer a nearby elevated return on the terminal side" {
+    let heads=apron_returns()
+    assert heads.len()==45
+    for h in heads {
+        assert h.height>=15.0 && h.height<=25.0
+        assert h.at.x>2080.0 && h.at.x<2840.0 && h.at.y>425.0 && h.at.y<925.0
+    }
+    let g=GateStand{at:MapPin{x:2460.0,y:754.0},east:1.0,key:1}
+    let aft=ApronHead{at:gate_at(g,34.0),height:20.0}
+    let nose=ApronHead{at:gate_at(g,-16.0),height:20.0}
+    let side=gate_pixels(51.0,-34.0)
+    let off=ApronHead{at:MapPin{x:g.at.x+side.x,y:g.at.y+side.y},height:20.0}
+    let basic=apron_beam(g,[aft,nose,off])
+    assert !basic.matched && basic.east==1.0 && basic.north==0.0
+    let tilt=gate_pixels(42.0,8.0)
+    let lamp=ApronHead{at:MapPin{x:g.at.x+tilt.x,y:g.at.y+tilt.y},height:24.4}
+    let far=ApronHead{at:gate_at(g,-65.0),height:17.3}
+    let hit=apron_beam(g,[far,lamp,off])
+    assert hit.matched && hit.height==24.4 && hit.east>0.97 && hit.north>0.18 && hit.north<0.19
+    let first=apron_beam(g,[lamp,far])
+    assert hit.north==first.north && hit.east==first.east
+}
+
+test "Gate floodlights fade beyond the wings and overlapping stand lines do not double light" {
+    let g=GateStand{at:MapPin{x:2460.0,y:754.0},east:1.0,key:1}
+    let beam=apron_beam(g,[])
+    let power=Vec.filled((APRON_WIDTH*APRON_ROWS).to_u64(),0u8)
+    let nose=apron_strength(beam,MapPin{x:10.0})
+    let tail=apron_strength(beam,MapPin{x: -20.0})
+    assert nose>70 && nose<100 && tail>0 && tail<nose
+    assert apron_strength(beam,MapPin{x: -31.0})==0
+    assert apron_strength(beam,MapPin{x:44.0})<tail
+    assert apron_strength(beam,MapPin{x:46.0})==0
+    assert apron_strength(beam,MapPin{y:31.0})==0
+    let point=MapPin{x:5.0,y:16.0}
+    let high=beam
+    high.height=24.5
+    assert apron_strength(high,point)>apron_strength(beam,point)
+    apron_aim(mut power,g,beam)
+    let copy=power.clone()
+    apron_aim(mut power,g,beam)
+    let count=0i32
+    for i in 0u64..power.len() {
+        assert power[i]==copy[i]
+        if power[i]!=0 {count+=1}
+    }
+    assert count>200 && count<500
+}
+
+test "Gate floodlights reject mixed taxiway taps, other pavement and projected roofs" {
+    let f=terrain_sheet(20,128)
+    let x=MAP_LEFT+8
+    let y=6i32
+    let w=MapWay{kind:.Apron}
+    for row in 12i32..14 {map_span(mut f,w,0,MapBox{},row,16,18,area_base(w),0)}
+    assert apron_clear(f,x,y)
+    for row in 12i32..14 {
+        for col in 16i32..18 {
+            let k=(row*f.cols+col).to_u64()
+            let saved=f.ground[k]
+            assert saved==gate_tile(col,row)
+            f.ground[k]=taxi_color(taxi_pave(0,0.0,false,col,row)).0
+            assert !apron_clear(f,x,y)
+            f.ground[k]=saved
+            f.zone[k]=MAP_POOL
+            assert !apron_clear(f,x,y)
+            f.zone[k]=1
+            f.height[k]=1u32<<24
+            assert !apron_clear(f,x,y)
+            f.height[k]=0
+            assert apron_clear(f,x,y)
+        }
+    }
+    let roof=(37*f.cols+17).to_u64()
+    f.height[roof]=23u32<<24
+    assert apron_clear(f,x,y)
+    f.height[roof]=24u32<<24
+    assert !apron_clear(f,x,y)
+    f.height[roof]=0
+    f.height[(238*f.cols+16).to_u64()]=225u32<<24
+    assert !apron_clear(f,x,y)
+}
+
+test "Gate floodlights preserve bright lamps and limit their change to eligible samples" {
+    let dark=[0x171427u32,0x181420,0xf5f1a5,0x211729]
+    apron_lighting(mut dark,[ApronLight{at:1,power:80},ApronLight{at:2,power:80}])
+    assert dark[0]==0x171427 && dark[2]==0xf5f1a5 && dark[3]==0x211729
+    assert luma(dark[1])>80 && luma(dark[1])<130
+}

@@ -1,0 +1,91 @@
+namespace projector
+
+// Each half-sample uses four temporary bits. The low pair holds the
+// ordinary shadow. The upper pair can add a canopy, mast or pod. Keep
+// both separate from the material that supplies the nighttime colors.
+@inline(always)
+fn mark_cast(mut mask:[u8],k:u64,code:u8) {
+    mask[k/2]|=code<<((k%2)*4).to_u8()
+}
+
+@inline(always)
+fn cast_ground(f:MapField,k:u64)->u32 {
+    let c=f.ground[k]
+    if f.cast.len()==0 {return c}
+    let code=(f.cast[k/2]>>((k%2)*4).to_u8())&15
+    if code==0 {return c}
+    let edge=code&3
+    if edge!=0 {
+        let gain=if edge==1 {150u32} else {187}
+        c=(c&0xff000000)|twilight(ink_tone(c,gain),0x403e64,221)
+    }
+    match code>>2 {
+        1=>ground_tone(c,171),2=>ground_tone(c,201),3=>ground_tone(c,151),_=>c
+    }
+}
+
+// Install only the sparse daylight differences after deriving all night
+// lights from the original material. Keep later foreground structures.
+@derive(Copy)
+struct DayPatch {at:u64,prior:u32,day:u32}
+fn finish_day(mut light:[u32],patch:[DayPatch]) {
+    for p in patch {
+        if light[p.at]==p.prior {light[p.at]=p.day}
+    }
+}
+
+test "Day casts keep the night detector and explicit lights independent of the sun" {
+    let f=terrain_sheet(48,48)
+    let sheet=survey()
+    sheet.ways.push(MapWay{kind:.Tower,rise:60})
+    for y in 30i32..40 {
+        for x in 44i32..54 {f.height[(y*f.cols+x).to_u64()]=22u32<<24}
+    }
+    let lamp=20u64*48+15
+    f.glow[lamp]=0xffd29d
+    let day=Vec.filled(48*48,0u32)
+    let night=day.clone()
+    let plain=map_project(mut day,mut night,f,sheet)
+    assert plain.len()==0
+    let before=day.clone()
+    let raw=night.clone()
+    survey_night(day,mut night,48,48,3250,530,[])
+    let dark=night.clone()
+    let base=f.ground.clone()
+    map_shadows(mut f)
+    let fixed=map_project(mut day,mut night,f,sheet)
+    assert fixed.len()>20 && f.cast.len()==48*48*2
+    for i in 0u64..base.len() {assert base[i]==f.ground[i]}
+    for i in 0u64..day.len() {
+        assert day[i]==before[i] && night[i]==raw[i]
+    }
+    survey_night(day,mut night,48,48,3250,530,[])
+    finish_day(mut day,fixed)
+    let changed=0i32
+    for i in 0u64..day.len() {
+        assert night[i]==dark[i]
+        if day[i]!=before[i] {changed+=1}
+    }
+    assert changed.to_u64()==fixed.len() && luma(night[lamp])>100
+}
+
+test "Day casts isolate neighbours when the mast, pod or canopy overlaps ordinary shade" {
+    let f=terrain_sheet(8,8)
+    f.cast=Vec.filled(f.ground.len()/2,0u8)
+    for i in 0u64..16 {
+        let k=i*3
+        let c=0x0f327990u32
+        f.ground[k]=c
+        let code=i.to_u8()
+        mark_cast(mut f.cast,k,code&3)
+        mark_cast(mut f.cast,k,code&12)
+        let expected=c
+        if (code&3)!=0 {
+            let gain=if (code&3)==1 {150u32} else {187}
+            expected=0x0f000000|twilight(ink_tone(c,gain),0x403e64,221)
+        }
+        if i>=4 {expected=ground_tone(expected,if i<8 {171} else if i<12 {201} else {151})}
+        assert cast_ground(f,k)==expected
+        assert cast_ground(f,k^1)==f.ground[k^1]
+    }
+}

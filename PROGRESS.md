@@ -7,6 +7,11 @@
 A [night exposure curve](docs/NIGHT.md) keeps saturated lamps bright while lowering the gray floor in the city, fields and airport. The 17:41 Sunset Park view showed fields 8 and 10 in use and 9 quiet. The lit outfield samples dropped from median luma 69.9 and 67.9 to 41.4 and 35.3 in the field lighting comparison. The schedule and surface reflectance are simulated.
 
 The 1,027 macOS release tests passed. The four updated portable proofs agreed on macOS and Linux ARM64. Next, test the same camera positions with separate daytime casts and apron lighting, including poses after a clock rewind.
+### Surveyed building shadows
+
+[Separate casts](docs/SHADOWS.md#keeping-casts-out-of-the-night-exposure) keep sun direction out of the night exposure. The corrected bake uses the same daylight, roads and height data. The registered sites, four New Year roofs, stadium events and 708 activity redraws passed both with and without the optional solar file.
+
+Next compare dawn, noon, dusk and midnight, check partially clipped towers through a camera move, then confirm that the browser loads the same optional relief.
 
 ### Sunset Park night seam
 
