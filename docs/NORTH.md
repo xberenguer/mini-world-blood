@@ -4,6 +4,8 @@ The optional `north.bin` adds Fremont Street, the north Strip and a western flan
 
 The [Sahara approach](NORTHTRAFFIC.md) carries traffic in both directions above the original map edge.
 
+At the north end of Downtown, the [Neon Boneyard](BONEYARD.md) has a summer evening schedule, a year-round display and small groups stopping for photos.
+
 ## Prepare locally
 
 Use the release executable in a private working directory with a registered `strip.png` and `margins.png`. Use the sorted [Geofabrik Nevada extract](https://download.geofabrik.de/north-america/us/nevada.html) named `nevada-latest.osm.pbf`. Keep the extract, map caches and proof files outside Git.

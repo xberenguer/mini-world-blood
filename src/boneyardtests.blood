@@ -1,0 +1,110 @@
+namespace projector
+
+priv fn yard_at(ms:i64)->NeonVisit {
+    boneyard_time(vegas_date(ms),DistrictClock{now:ms,phase:ms})
+}
+
+test "Neon Boneyard switches to summer evenings and respects the final admission hour" {
+    for open in [1798412400000i64,1788300000000,1709247600000] {
+        assert yard_at(open-1).people==0 && yard_at(open).people==0
+        assert yard_at(open+60000).people==256 && yard_at(open+60000).last==25200000
+        assert yard_at(open+28800000).people==0
+        let v=yard_at(open+25200000)
+        assert v.elapsed==v.last && v.people==256
+        assert boneyard_entry(v,42)==v.last && boneyard_entry(v,43)>v.last
+    }
+    let june=1780369200000i64
+    assert yard_at(june-3600000).people==0 && yard_at(june+60000).people==256
+    assert yard_at(june-86400000-3600000).people==256
+    assert yard_at(june+14400000).people==0
+    let v=yard_at(june+10800000)
+    assert v.last==10800000 && boneyard_entry(v,18)==v.last && boneyard_entry(v,19)>v.last
+    assert yard_at(1788242400000).people==256
+    assert yard_at(1788300000000-3600000).people==0
+    let prev= -1i32
+    for i in 0i32..=18 {
+        let start=boneyard_entry(v,i)
+        assert start>prev && start<=v.last
+        prev=start
+    }
+}
+
+test "Neon Boneyard separates restored tubes, sunset lamps and outdoor visits" {
+    let daylight=1798414200000i64
+    let night=1798425000000i64
+    assert yard_at(daylight).flood==0 && yard_at(daylight).people==256
+    assert yard_at(night).flood==256 && yard_at(night).people==256
+    for at in [1798441200000i64,1798790399999,1798790400000,1798790400001] {
+        assert yard_at(at).people==0 && yard_at(at).flood==256
+    }
+    let t=vegas_date(night)
+    let wet=boneyard_time(t,DistrictClock{now:night,phase:night,sky:Conditions{rain:true}})
+    let wind=boneyard_time(t,DistrictClock{now:night,phase:night,sky:Conditions{at:night,speed:18}})
+    let storm=boneyard_time(t,DistrictClock{now:night,phase:night,sky:Conditions{storm:true}})
+    assert wet.people==128 && wind.people==128 && storm.people==0
+    assert wet.flood==256 && wind.flood==256 && storm.flood==256
+    assert !boneyard_powered(434,vegas_date(1583092800000-86400000i64))
+    assert boneyard_powered(434,vegas_date(1583092800000))
+    assert !boneyard_powered(455,vegas_date(1600286400000-86400000i64))
+    assert boneyard_powered(455,vegas_date(1600286400000))
+    assert !boneyard_registered([],[]) && !boneyard_visible(Pan{})
+}
+
+test "Neon Boneyard visitors walk a continuous loop before returning to the entrance" {
+    let door=boneyard_path(0)
+    let old=door
+    for i in 0i32..=36000 {
+        let point=boneyard_path(i*100)
+        assert point.x> -187.0 && point.x< -158.0 && point.y> -2958.0 && point.y< -2920.0
+        let x=point.x-old.x
+        let y=point.y-old.y
+        assert x*x+y*y<0.01
+        old=point
+    }
+    assert std.f64.abs(door.x-old.x)<0.001 && std.f64.abs(door.y-old.y)<0.001
+}
+
+test "Neon Boneyard covers and clips signs and groups before ASCII fitting" {
+    let pix=Vec.filled(2560*1664,0x20321bu32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let mask=Vec.filled(NORTH_BAND,15u8)
+    let ref=Vec.filled(52*76,0x20321bu32)
+    let at=1798425000000i64
+    let t=vegas_date(at)
+    for i in 0i32..11 {
+        if i==1 {for value in mut mask {value=0}}
+        let p=match i {
+            8=>valley_pan( -175, -3300),9=>valley_pan( -1452, -2940),
+            _=>valley_pan( -1452+i%2, -3300+(i/2)%2)
+        }
+        let phase=if i>=5 && i<=7 {at+1710} else {at}
+        let join=if i==5 || i==7 {MotionJoin{outgoing:at,weight:if i==5 {256} else {128}}}
+            else {MotionJoin{}}
+        let tiles=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        boneyard_draw(mut pix,mut keys,mut tiles,p,mask,t,DistrictClock{now:at,phase:phase},join)
+        let count=0i32
+        let changed=0i32
+        for j in 0u64..ref.len() {
+            let x= -202+(j%52).to_i32()-p.x
+            let y= -2980+(j/52).to_i32()-p.y
+            if x<0 || y<0 || x>=2560 || y>=1664 {continue}
+            let k=(2560*y+x).to_u64()
+            if i==1 {ref[j]=pix[k]}
+            if pix[k]!=ref[j] {changed+=1}
+            if pix[k]==0x20321b {continue}
+            count+=1
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(512*row+col).to_u64()]==0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            if i!=10 {pix[k]=0x20321b}
+        }
+        if i==0 {assert count==0 && tiles==0} else {assert count>0}
+        if i==6 || i==7 {assert changed>10} else {assert changed==0}
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+}
