@@ -16,6 +16,10 @@ priv fn letter_mean(total:u64,count:u64)->u32 {
 // Choose the glyph whose ink best separates the two fields. Compare
 // squared correlation by cross multiplication. Testing the sign gives
 // light-on-dark and dark-on-light at the cost of one font search.
+// Return the original index so equal scores keep the first glyph.
+// For 35 pixels, |gain| and var are at most 17×18. The largest
+// product is therefore 306³, which fits comfortably in an i32.
+@overflow(wrap)
 priv fn letter_fit(mask:u64,n:i32,shapes:[u64],skip:u64)->(u64,bool) {
     let bits=(1u64<<n.to_u64())-1
     let area=coverage(mask)
@@ -25,8 +29,8 @@ priv fn letter_fit(mask:u64,n:i32,shapes:[u64],skip:u64)->(u64,bool) {
     let spread=1i32
     for i in 0u64..shapes.len() {
         let q=(shapes[i]>>skip)&bits
-        if q==mask {return (q,false)}
-        if (bits^q)==mask {return (q,true)}
+        if q==mask {return (i,false)}
+        if (bits^q)==mask {return (i,true)}
         let b=coverage(q)
         let var=b*(n-b)
         if var==0 {continue}
@@ -35,15 +39,67 @@ priv fn letter_fit(mask:u64,n:i32,shapes:[u64],skip:u64)->(u64,bool) {
         if rank*spread<=score*var {continue}
         score=rank
         spread=var
-        best=q
+        best=i
         reverse=gain<0
     }
     (best,reverse)
 }
 
-priv fn letter_finish(mut out:[u32],x:u64,y:u64,shapes:[u64]) {
+// Use the high 12 bits of a wrapping product as a table index. A
+// collision can replace an entry, but the full 35-bit mask must match
+// before reuse. The low byte stores the glyph index and reversal bit.
+@overflow(wrap)
+priv fn letter_slot(mask:u64)->u64 {(mask*0x9e3779b97f4a7c15u64)>>52}
+priv fn letter_shape(mask:u64,n:i32,shapes:[u64],skip:u64,mut fits:[u64])->(u64,bool) {
+    let slot=letter_slot(mask)
+    // Top and bottom crops have different visible ink. A uniform
+    // cell never reaches the cache, so a zero word is always empty.
+    if n==35 && slot<fits.len() {
+        let hit=fits[slot]
+        if hit>>8==mask {return (shapes[hit&127],hit&128!=0)}
+        let pair=letter_fit(mask,n,shapes,0)
+        fits[slot]=(mask<<8)|pair.0|(if pair.1 {128u64} else {0})
+        return (shapes[pair.0],pair.1)
+    }
+    let pair=letter_fit(mask,n,shapes,skip)
+    ((shapes[pair.0]>>skip)&((1u64<<n.to_u64())-1),pair.1)
+}
+
+// A foreground footprint can cover unmodified terrain, especially
+// around the fountains. In a two-colour cell each mean is the colour
+// itself. Reversing the fields negates every gain and leaves the order
+// of squared scores unchanged. The one-dot glyph guarantees a nonzero
+// best score for every nonuniform mask. Skip even the writes when the
+// original shape is printable.
+priv fn finish_two_tone(mut out:[u32],start:u64,shapes:[u64],mut fits:[u64])->bool {
+    let a=out[start]
+    let b=a
+    let mask=0u64
+    for j in 0u64..7 {
+        let at=start+j*2560
+        for k in 0u64..5 {
+            let c=out[at+k]
+            if c==a {continue}
+            if b!=a && c!=b {return false}
+            b=c
+            mask=mask|(1u64<<(j*5+k))
+        }
+    }
+    if mask==0 {return true}
+    // The general path strips the unused high byte on nonuniform RGB.
+    if a>0xffffff || b>0xffffff {return false}
+    let shape=letter_shape(mask,35,shapes,0,mut fits)
+    if mask!=shape.0 && mask!=(shape.0^0x7ffffffff) {
+        if shape.1 {ink_cell(mut out,start,7,shape.0,a,b)}
+        else {ink_cell(mut out,start,7,shape.0,b,a)}
+    }
+    true
+}
+
+priv fn letter_finish(mut out:[u32],x:u64,y:u64,shapes:[u64],mut fits:[u64]) {
     let start=std.num.max(0,y.to_i32()*7-1).to_u64()*2560+x*5
     let rows=if y==0 || y==237 {6i32} else {7}
+    if rows==7 && fits.len()!=0 && finish_two_tone(mut out,start,shapes,mut fits) {return}
     let n=rows*5
     let skip=if y==0 {5u64} else {0}
     let pixels=[0u32;35]
@@ -80,19 +136,24 @@ priv fn letter_finish(mut out:[u32],x:u64,y:u64,shapes:[u64]) {
     let high=0u64
     for i in 0u64..n.to_u64() {
         let c=pixels[i]
-        if 2*((c>>shift)&255)<=mid {continue}
-        high+=wide(c)
-        mask=mask|(1u64<<i)
+        let bit=if 2*((c>>shift)&255)>mid {1u64} else {0}
+        high+=wide(c)*bit
+        mask=mask|(bit<<i)
     }
     let count=coverage(mask).to_u64()
     let a=letter_mean(high,count)
     let b=letter_mean(total-high,n.to_u64()-count)
-    let result=letter_fit(mask,n,shapes,skip)
+    let result=letter_shape(mask,n,shapes,skip,mut fits)
     if result.1 {ink_cell(mut out,start,rows,result.0,b,a)}
     else {ink_cell(mut out,start,rows,result.0,a,b)}
 }
 
+// Keep one-off proofs and cold redraws on the uncached colour path.
 fn ascii_finish(mut out:[u32],keys:[u64]) {
+    let none=[0u64;1]
+    ascii_repaint(mut out,keys,mut none[..0])
+}
+fn ascii_repaint(mut out:[u32],keys:[u64],mut fits:[u64]) {
     let shapes=[0u64;95]
     for i in 0u64..95 {shapes[i]=glyph(32+i.to_i32())}
     let rows=[0u64;238]
@@ -104,7 +165,7 @@ fn ascii_finish(mut out:[u32],keys:[u64]) {
             let x=std.u64.trailing_zeros(changed)*8
             changed=changed&(changed-1)
             for col in x..x+8 {
-                if keys[y*512+col]==0 {letter_finish(mut out,col,y,shapes)}
+                if keys[y*512+col]==0 {letter_finish(mut out,col,y,shapes,mut fits)}
             }
         }
     }

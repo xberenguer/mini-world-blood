@@ -12,6 +12,54 @@ Run `./projector --ascii-check` on a prepared city with the airport guideways, n
 
 [Foreground drawing](../src/asciifinish.blood) uses the same grid as the terrain. The camera and vehicles can still move in fractions of a cell. Fine samples such as a train window or a light on a wing influence the ink and glyph, then disappear into that cell. The resolver visits only the foreground cells marked for repaint. The full-frame verifier runs only in checks.
 
+## Foreground glyph selection
+
+The [foreground resolver](../src/asciifinish.blood) uses a 32 KiB table in each projection cache. A 35-bit mask identifies the samples on one side of the colour split. Each entry stores the entire mask, the winning printable font index and which field gets the ink. On a collision the resolver checks the font again and replaces that entry. The first and last rows use their own 30-pixel scores. The table stores no colours or positions.
+
+Foreground damage can include whole rectangles around the fountains, even where the original letters remain intact. For two-colour cells each field's mean is its original colour. Swapping the two fields reverses each correlation but leaves the squared scores and their ties unchanged. A matching glyph can stay in place. Other cells use the winning shape and the colours of the current frame.
+
+Run `blood test --release --guard -k ASCII` for [mask collisions, reversed fields, colour changes and cropped rows](../src/asciifinishtests.blood). Run `--frame-check` for the timed foreground pass against a cold redraw and `--ascii-check` to inspect every cell in 65 final frames.
+
+### Paired release replay
+
+A private headless Blood 0.0.22 replay compared `beebc01` and `0d8be70` on a shared Apple silicon Mac. Each pair alternated which renderer went first. Times are mean process CPU milliseconds per frame from input and clocks through the final 2560 × 1664 raster. They exclude startup, comparisons, uploads, display scheduling and WindowServer. Both renderers loaded the same three map files and local Deuce timetable.
+
+Each fixed or panning case ran three times with clear offline conditions and three times with simulated 2/8 cloud, a 7-knot west wind and 15 synthetic tracks. Each run discarded ten warm-ups and measured 120 frames, giving 720 measured pairs per view. The default start was noon Pacific on Sunday, December 27, 2026, as the first fountain show began. The last three Strip cases used the twilight, traffic and fountain times from `--frame-check` on December 26.
+
+| View | Simulated Hz | Before, ms | After, ms | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Strip centre | 60 | 1.878 | 1.472 | −21.6% |
+| East at +200 | 60 | 2.007 | 1.616 | −19.5% |
+| West at −198 | 60 | 2.063 | 1.672 | −19.0% |
+| Pan by 13 pixels with wraparound | 60 | 4.906 | 4.511 | −8.1% |
+| Twilight | 60 | 3.438 | 3.038 | −11.6% |
+| Traffic | 60 | 2.105 | 2.079 | −1.3% |
+| Fountains | 60 | 3.040 | 2.648 | −12.9% |
+| STRAT | 60 | 0.716 | 0.520 | −27.5% |
+| Sunset Park | 30 | 0.344 | 0.279 | −18.9% |
+| Town Square | 30 | 0.640 | 0.632 | −1.3% |
+| Silverton | 30 | 0.341 | 0.344 | +0.9% |
+| East valley (7226, 1664) | 30 | 0.026 | 0.025 | −2.1% |
+| South valley (2200, 3000) | 30 | 0.373 | 0.366 | −1.9% |
+| KLAS | 30 | 1.088 | 0.949 | −12.8% |
+| Fremont Street | 30 | 0.488 | 0.368 | −24.5% |
+
+The entire 18-stop route ran once at 30 updates per simulated second, starting at the same noon with the simulated weather and tracks. Each stop lasted 24 seconds and each move took eight seconds.
+
+| Route phase | Frames | Before, ms | After, ms | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Stopped | 12,960 | 1.122 | 0.990 | −11.7% |
+| Moving | 4,320 | 4.803 | 4.686 | −2.4% |
+| Whole tour | 17,280 | 2.042 | 1.914 | −6.3% |
+
+All 28,980 pairs including warm-ups matched final pixels, keys, damage, retained map crops, road reservations, bus positions and guest outings. The two in-memory ledgers also encoded identically at 120-frame intervals and the end of each run. A further 1,440 pairs matched during clock holds, release and live reset. No save files or live feeds were opened.
+
+The nine focused ASCII tests passed under the release guard, AddressSanitizer and UndefinedBehaviorSanitizer. Separate macOS release builds matched both fixed RGB proofs byte for byte and passed the 65-frame ASCII survey, seven frame checks and 14 tour checks. These checks passed again after merging the sun and camera updates, comparing `bb7e710` against `aa61fca`. The modified renderer also compiled to Linux ARM64 and x86-64 objects.
+
+The merged release passed 28 guarded ASCII, Home and pointer cases. Its separate offline tour check recorded seven of 1,680 measured frames over 16.67 ms, all during northward travel, with a worst elapsed time of 56.154 ms. The baseline recorded none. Other builds ran concurrently and these two standalone runs had different host loads. These elapsed times exclude the display.
+
+The 60 Hz pan still exceeds the 4.17 ms scene budget for 25% of one core, even before display. Check moving projection and client-side frame delivery next on both platforms.
+
 ## CPU work
 
 Run the checks in the prepared image directory. Both diagnostics use fixed Pacific instants, an empty timetable, no network and no history writer. They warm up for 30 frames per case and measure 120 more. Each step advances the clock at 60 Hz regardless of how quickly the machine renders.

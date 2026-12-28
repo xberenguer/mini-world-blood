@@ -1,0 +1,72 @@
+namespace projector
+
+test "ASCII mask tags distinguish collisions and exclude the two cropped rows" {
+    let shapes=[0u64;95]
+    for i in 0u64..95 {shapes[i]=glyph(32+i.to_i32())}
+    let cache=projection_cache()
+    assert cache.fits.len()==4096
+    let a=glyph(65)
+    let slot=letter_slot(a)
+    let b=0u64
+    for mask in 1u64..65536 {
+        if letter_slot(mask)==slot {b=mask;break}
+    }
+    assert b!=0 && b!=a
+    for mask in [a,a,b,b,a,b,a] {
+        let direct=letter_fit(mask,35,shapes,0)
+        let hit=letter_shape(mask,35,shapes,0,mut cache.fits)
+        assert hit.0==shapes[direct.0] && hit.1==direct.1
+        assert cache.fits[slot]>>8==mask
+    }
+    let saved=cache.fits[slot]
+    // The same bits mean something different when the top row is gone.
+    for skip in [0u64,5] {
+        for mask in [a,b] {
+            let direct=letter_fit(mask,30,shapes,skip)
+            let hit=letter_shape(mask,30,shapes,skip,mut cache.fits)
+            assert hit.0==((shapes[direct.0]>>skip)&0x3fffffff) && hit.1==direct.1
+            assert cache.fits[slot]==saved
+        }
+    }
+}
+
+test "ASCII cached resolution matches cold means for reversed fields and changing palettes" {
+    let fast=Vec.filled(2560*1664,0x3e631cu32)
+    let slow=fast.clone()
+    let cache=projection_cache()
+    // Include every single-dot position, every glyph and mixtures that
+    // need a font search. Repaint the same masks with new colours.
+    for size in [512u64*238,damage_cells(),patch_cells()] {
+        let keys=Vec.filled(size,1u64)
+        clear_damage(mut keys)
+        for pass in 0u64..4 {
+            let left=if pass==0 {0xe13378u32} else if pass==1 {0x0f5011} else {0x2e01b7}
+            let right=if pass==0 {0x1133e1u32} else if pass==1 {0xef30f1} else {0xb7012e}
+            for y in [0i32,1,117,236,237] {
+                let top=std.num.max(0,7*y-1).to_u64()*2560
+                let n=if y==0 || y==237 {30u64} else {35}
+                for x in 0u64..512 {
+                    let mask=if x<35 {1u64<<x} else if x<130 {glyph(x.to_i32()-3)}
+                        else {(x*93712637+y.to_u64()*64729)&0x7ffffffff}
+                    if pass==2 {mask=mask^0x7ffffffff}
+                    for i in 0u64..n {
+                        let c=if (mask&(1u64<<i))==0 {left} else {right}
+                        if pass==3 {
+                            if x%3==0 {c=c|0x5e000000}
+                            if x%3==1 && i+1==n {c=0x31ed17}
+                            if x%3==2 {c=((i*1273193+x*8309)&0xffffff).to_u32()}
+                        }
+                        let at=top+(i/5)*2560+x*5+i%5
+                        fast[at]=c
+                        slow[at]=c
+                    }
+                    mark_foreground(mut keys,x.to_i32(),y)
+                }
+            }
+            ascii_finish(mut slow,keys)
+            ascii_repaint(mut fast,keys,mut cache.fits)
+            for i in 0u64..fast.len() {assert fast[i]==slow[i]}
+            assert ascii_frame(fast)
+        }
+    }
+}
