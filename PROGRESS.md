@@ -6,7 +6,11 @@
 
 Built [the illustrated edition](docs/BROWSER.md#illustrated-edition) in a clean Linux ARM64 directory. Both registered image planes agree with the reference desktop across all 8,519,680 bytes. The published RTC archive yields the same 785 trip patterns. A fresh browser loaded both without file selection. Phone and desktop checks covered the survey link, airport jump, manual override, time step, reset, reload, independent missing files, modified data, truncation and a stalled transfer. The source JPEG and personal files stay out of the release.
 
-Next, verify the deployed site against the same desktop frame sequence and keep any current observations separate from the simulation when the clock moves.
+[Published revision `3fa3e90`](https://github.com/xberenguer/mini-world-blood/actions/runs/52230279169) matched the corresponding desktop rendering in all 124 fixed frames across 528,220,160 pixels. Chromium used the hosted Wasm, five layers, City 1 and scheduled buses. Each side used the same simulated clock and inputs with current observations disabled. The default site and desktop preview both use the identified simulated Sphere sequence when no local recording is loaded.
+
+Fresh desktop and phone-sized browser sessions passed startup, the independent survey link, manual movement, airport jump, a one-minute change, return to live time, Home and reload. Blocking either resource, changing bytes or lengths, breaking a gzip stream and stalling both resources preserved the expected fallback on the published site.
+
+Next, keep current observations separate from previews and verify the western extension on both hosts before the next release.
 
 ### Browser and desktop comparison
 
