@@ -2,17 +2,19 @@
 
 [The Lakes Association](https://www.lakesassociation.com/the_lake.htm) describes a private residential lake. Its [published rules](https://www.lakesassociation.com/regulations.htm) allow battery-powered boats up to 18 feet long and call for lights on all sides after dark. They ask for particular quiet after 10 p.m. The page gives no fixed boating hours or numerical speed limit. The [Las Vegas Sun](https://lasvegassun.com/news/2010/dec/07/annual-boat-parade-festival-light-lakes-community/) announced a light parade for December 11, 2010. The simulation does not repeat that historical event.
 
-## What moves
+## Offline movement test
+
+Only `--west-check` enables the launch. Ordinary wallpaper views and `--view-proof` keep the mapped lake clear. The association documents which boats may use the lake. No verified calendar or boat position is available.
 
 One [simulated electric launch](../src/saharaboats.blood) at most visits the main channel. Its 4.8 m hull first appears about 20 m off the mapped [slipway](https://www.openstreetmap.org/way/1312131907) and returns to the same water. A 1.39 km circuit takes 19 min 45 s to 23 min 50 s. Speed eases near the slipway and stays below 1.5 m/s. A faint wake follows the stern through bends. Red port, green starboard and all-round white lights come on as the sun sets. The route, hull, speed and timings are estimates. There are no real boat tracks or dock assignments.
 
-The local date selects occasional morning, midday, sunset and evening outings. Weekends are busier, winter is quieter and summer midday trips are rare. The simulation stays clear from 10 p.m. to 8 a.m. and suppresses activity in rain, thunderstorms and strong winds. The same clock instant recovers the same trip after a restart or rewind with matching weather.
+The offline test date selects occasional morning, midday, sunset and evening outings. Weekends are busier, winter is quieter and summer midday trips are rare. The simulation stays clear from 10 p.m. to 8 a.m. and suppresses activity in rain, thunderstorms and strong winds. The same clock instant recovers the same trip after a restart or rewind with matching weather.
 
 ## Shoreline and checks
 
 The Nevada extract has one 831-node closed [lake outline](https://www.openstreetmap.org/way/27514665) and no associated inner rings. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0. The [renderer](../src/saharaboatsink.blood) checks four local 2 × 2 patches in the west daylight exposure. At any hour, every sample behind a changed ASCII cell must match the open-water palette. That includes the extra camera samples on half steps. Unregistered maps suppress the layer.
 
-Run `blood test --release --guard -k 'Lake Sahara'` for [calendar, motion, weather, clipping and replay checks](../src/saharaboatstests.blood). In calm conditions, try these fixed instants at camera offset (−6610, 3050) in display pixels.
+Run `blood test --release --guard -k 'Lake Sahara'` for [calendar, motion, weather, clipping and replay checks](../src/saharaboatstests.blood). In calm conditions, the offline tests use these fixed instants at camera offset (−6610, 3050) in display pixels.
 
 | Pacific time | Unix milliseconds | Example |
 | --- | ---: | --- |
