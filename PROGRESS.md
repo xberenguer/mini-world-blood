@@ -2,6 +2,14 @@
 
 ## 28 December 2026
 
+### Tropicana and the Southeast
+
+The [Tropicana replays](docs/EVENTS.md#tropicana-and-nearby-stops) separate three dated restrictions. The single eastbound lane by OYO belongs to March and April 2024. The [reports reviewed](docs/TROPICANA.md) did not confirm a December 2026 repeat. The gas work is westbound on its reporting date. The ballpark power work leaves equipment in place overnight on Frank Sinatra Drive. Compare the parked trucks with an active [freeway crew](docs/I15WORK.md) and five [South Strip bays](docs/WORKZONES.md). On the stadium site, the [long working arm and short brace](docs/BALLPARK.md) now turn together.
+
+Start at [The Orleans](docs/ORLEANS.md), find the [Decatur pickup window](docs/DECATUR.md) and wait for a [hockey shuttle](docs/PUBSHUTTLE.md). Farther east, the [Route 202 detour](docs/RTC202BRIDGE.md) uses RTC trip times. Look for [disc golf](docs/DISCGOLF.md) at Sunset Park and compare the two seasons at [Opportunity Village](docs/OAKEY.md). The [Airbus lamps](docs/AIRBUSLIGHTS.md) use type-specific positions on the taxiway and runway. All new animation runs in shared Blood. The guide now has 161 entries with 208 timed links and the [close-up index](docs/WATCH.md) has 51 animations.
+
+The first cross-platform comparison matched 706 fixed Mac and browser frames. A separate redraw check caught the missing parked equipment in the test's reference view at two adjacent camera positions. Restoring that layer in the independent projection fixed the comparison without changing the display. For the next update, check the next county work plan, verify any new Tropicana lane restrictions against dated notices, and compare transitions between adjoining work zones with both past and current clocks.
+
 ### West of the Strip
 
 [Summerlin](docs/SUMMERLIN.md) and [Desert Shores](docs/SHORES.md) extend the same camera to the second western survey. The [first six-map release](https://github.com/xberenguer/mini-world-blood/pull/120) passed 1,519 guarded checks on macOS and 1,514 on Linux ARM64. At fixed times with live observations off, all 509 staged browser frames matched the Mac. Both desktops passed animation, resize and restart checks. The [Sphere examples](docs/SPHERE-SHOWS.md) cover each simulated design twice. An optional private recording takes precedence where installed.
