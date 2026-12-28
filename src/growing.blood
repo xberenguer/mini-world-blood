@@ -1,0 +1,110 @@
+namespace projector
+
+// Monthly medians of the normalized difference vegetation index, scaled
+// by 1,000. The observations set the timing and relative amplitude.
+// Ink changes are simulated in the existing survey palette. See
+// docs/GROWING.md. Contains modified Copernicus Sentinel data 2023–2026.
+const GROW_LAWN:u32=1
+const GROW_FAIR:u32=2
+const GROW_GREEN:u32=3
+const GROW_ROUGH:u32=4
+const GROW_SCRUB:u32=5
+const GROW_PARK:u32=6
+const GROW_CROWN:u32=7
+const GROW_SPANISH:u32=8
+const GROW_PIN:u32=9
+const GROW_COLLAR:u32=10
+
+// The midpoint in each series is the 15th in Las Vegas. Count civil
+// days between the two adjacent observations, including February 29.
+// A day changes at local midnight when daylight contributes no colour.
+@derive(Copy)
+struct GrowingDate {first:u64=0,second:u64=0,age:i32=0,span:i32=1}
+
+fn growing_date(t:VegasTime)->GrowingDate {
+    let month=std.num.clamp(t.month,1,12)
+    let feb=vegas_january(t.year+1)-vegas_january(t.year)-337
+    let days=[31i32,feb,31,30,31,30,31,31,30,31,30,31]
+    let k=(if t.day<15 {(month+10)%12} else {month-1}).to_u64()
+    let age=if t.day<15 {days[k]+t.day-15} else {t.day-15}
+    GrowingDate{first:k,second:(k+1)%12,age:age,span:days[k]}
+}
+
+fn growing_value(d:GrowingDate,series:[i32;12])->i32 {
+    (series[d.first]*(d.span-d.age)+series[d.second]*d.age+d.span/2)/d.span
+}
+
+@derive(Copy,Eq)
+struct GrowingInk {r:i32=0,g:i32=0,b:i32=0}
+
+priv fn growing_range(n:i32,low:i32,high:i32,dry:GrowingInk,green:GrowingInk)->GrowingInk {
+    let span=high-low
+    let wet=std.num.clamp(n-low,0,span)
+    let a=span-wet
+    GrowingInk{r:(dry.r*a+green.r*wet)/span,
+        g:(dry.g*a+green.g*wet)/span,b:(dry.b*a+green.b*wet)/span}
+}
+
+fn growing_ink(kind:u32,d:GrowingDate)->GrowingInk {
+    if kind==GROW_LAWN {
+        let n=growing_value(d,[285,287,427,543,594,608,613,628,621,583,492,385])
+        return growing_range(n,285,628,GrowingInk{r:45,g: -16,b:19},GrowingInk{r: -2,g:2})
+    }
+    // The valley-wide fairway sample greens up after a September
+    // dip. Spanish Trail's 27 mapped corridors have a much larger
+    // winter decline. Do not transfer either schedule to the other.
+    if kind==GROW_FAIR {
+        let n=growing_value(d,[763,795,803,774,791,776,758,739,674,808,814,816])
+        return growing_range(n,674,816,GrowingInk{r:22,g: -8,b:8},GrowingInk{r: -1,g:3})
+    }
+    if kind==GROW_GREEN {
+        let n=growing_value(d,[668,683,722,720,726,723,738,745,734,786,767,725])
+        return growing_range(n,668,786,GrowingInk{r:11,g: -8,b:3},GrowingInk{r: -4,g:2})
+    }
+    if kind==GROW_ROUGH {
+        let n=growing_value(d,[499,495,562,596,685,671,661,654,628,721,699,603])
+        return growing_range(n,495,721,GrowingInk{r:27,g: -9,b:11},GrowingInk{r: -4,g:4})
+    }
+    if kind==GROW_SCRUB {
+        let n=growing_value(d,[100,102,95,96,96,95,98,83,90,93,89,105])
+        return growing_range(n,83,105,GrowingInk{r:3,g: -1,b:1},GrowingInk{r: -2,g:2})
+    }
+    if kind==GROW_PARK {
+        let n=growing_value(d,[186,177,183,209,222,219,223,217,232,242,237,220])
+        return growing_range(n,177,242,GrowingInk{r:5,g: -3,b:2},GrowingInk{r: -4,g:4})
+    }
+    // A mild response for inferred mixed planting. A tree inventory
+    // can replace individual crowns with a species-specific canopy.
+    if kind==GROW_CROWN {
+        let n=growing_value(d,[284,236,326,333,354,355,343,305,319,339,326,290])
+        return growing_range(n,236,355,GrowingInk{r:13,g: -10,b:5},GrowingInk{r: -2,g:2})
+    }
+    if kind==GROW_SPANISH || kind==GROW_COLLAR {
+        let n=growing_value(d,[306,293,456,641,711,735,727,739,740,721,593,405])
+        if kind==GROW_COLLAR {
+            return growing_range(n,293,740,GrowingInk{r:18,g: -7,b:6},GrowingInk{r: -5,g:4})
+        }
+        return growing_range(n,293,740,GrowingInk{r:35,g: -6,b:11},GrowingInk{r: -7,g:11,b: -4})
+    }
+    if kind==GROW_PIN {
+        let n=growing_value(d,[652,648,724,743,767,754,767,774,774,805,782,701])
+        return growing_range(n,648,805,GrowingInk{r:9,g: -6,b:5},GrowingInk{r: -5,g:7,b: -3})
+    }
+    GrowingInk{}
+}
+
+// Apply the same daylight weights as the underlying terrain. Keep
+// every byte of the night layer, including all local lamps, unchanged.
+fn growing_sky(c:GrowingInk,sky:SkyBands)->GrowingInk {
+    GrowingInk{r:c.r*sky.r.to_i32()/65536,g:c.g*sky.g.to_i32()/65536,
+        b:c.b*sky.b.to_i32()/65536}
+}
+
+@inline
+fn growing_shift(c:u32,ink:GrowingInk)->u32 {
+    rgb_lamp(((c>>16)&255).to_i32()+ink.r,((c>>8)&255).to_i32()+ink.g,(c&255).to_i32()+ink.b)
+}
+
+fn growing_lawn(colour:u32,t:VegasTime)->u32 {
+    growing_shift(colour,growing_ink(GROW_LAWN,growing_date(t)))
+}

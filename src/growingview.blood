@@ -1,0 +1,86 @@
+namespace projector
+
+// Each checked sheet owns a sparse, sorted list of planted samples.
+// The source colours, geometry and checksum remain untouched. Sharing
+// this with the solar grid keeps both operations on newly exposed spans.
+struct GrowingMap {
+    south:Option<Vec<u32>> = .None
+    north:Option<Vec<u32>> = .None
+    valley:Option<Vec<u32>> = .None
+    west:Option<Vec<u32>> = .None
+    ink:[GrowingInk;11]=[GrowingInk{};11]
+    date:i32=0,light:i32=0
+}
+
+fn growing_register(mut map:South,band:i32) {
+    let .Some(sun)=map.solar.data else {return}
+    if sun.len()<SOLAR_BASE || (band<=3 && map.solar.bands<band) {return}
+    let no_bytes=[0u8]
+    let no_pixels=[0u32]
+    if band==1 && map.light.len()==SOUTH_SIZE && map.solar.plants.south is .None {
+        map.solar.plants.south=.Some(growing_rows(1,map.light,no_bytes[..0],sun))
+    }
+    if band==2 && map.north is .Some(n) && n.light.len()==NORTH_SIZE && map.solar.plants.north is .None {
+        map.solar.plants.north=.Some(growing_rows(2,n.light,no_bytes[..0],sun))
+    }
+    if band==3 && map.valley is .Some(v) && v.bytes.len()>=VALLEY_FILE && map.solar.plants.valley is .None {
+        map.solar.plants.valley=.Some(growing_rows(3,no_pixels[..0],v.bytes,sun))
+    }
+    // west_receive has split the ground mask out and trimmed the RGB
+    // bytes to one read-ahead word beyond the two packed exposures.
+    if band==4 && map.west is .Some(w) && w.len()==WEST_CAST+4 && map.solar.west is .Some(mask) &&
+            mask.len()==WEST_SUN_BYTES && map.solar.plants.west is .None {
+        map.solar.plants.west=.Some(growing_rows(4,no_pixels[..0],w,mask))
+    }
+}
+
+fn growing_update(mut plants:GrowingMap,t:VegasTime,level:i32)->bool {
+    if plants.south is .None {return false}
+    let key=if level>0 {(t.year*13+t.month)*32+t.day} else {0i32}
+    if key==plants.date && level==plants.light {return false}
+    let changed=plants.date!=key
+    plants.date=key
+    plants.light=level
+    if level>0 {
+        let date=growing_date(t)
+        let sky=sky_bands(level)
+        for i in 1u64..plants.ink.len() {
+            plants.ink[i]=growing_sky(growing_ink(i.to_u32(),date),sky)
+        }
+    }
+    changed
+}
+
+fn growing_span(mut dst:[u32],x:i32,y:i32,rows:[u32],ink:[GrowingInk]) {
+    let row=(y-NORTH_TOP).to_u64()
+    let first=rows[row].to_u64()
+    let end=rows[row+1].to_u64()
+    if first==end {return}
+    let start=((x-WEST_LEFT).to_u32()<<8)
+    let stop=start+(dst.len().to_u32()<<8)
+    if rows[first]>=stop || rows[end-1]<start {return}
+    let last=end
+    while first<last {
+        let mid=(first+last)/2
+        if rows[mid]<start {first=mid+1} else {last=mid}
+    }
+    for i in first..end {
+        let sample=rows[i]
+        if sample>=stop {break}
+        let pos=((sample-start)>>8).to_u64()
+        dst[pos]=growing_shift(dst[pos],ink[(sample&255).to_u64()])
+    }
+}
+
+fn growing_row(mut dst:[u32],x:i32,y:i32,p:GrowingMap) {
+    if p.light<=0 || dst.len()==0 || y<NORTH_TOP || y>=VALLEY_BASE || x<WEST_LEFT || x>=VALLEY_RIGHT {return}
+    let right=x+dst.len().to_i32()
+    if x<NORTH_LEFT && p.west is .Some(w) {growing_span(mut dst,x,y,w,p.ink)}
+    if y<MAP_H && right>NORTH_LEFT {
+        if (y<0 || x<MAP_LEFT) && x<MAP_RIGHT && p.north is .Some(n) {growing_span(mut dst,x,y,n,p.ink)}
+        if y>=0 && x<MAP_RIGHT && right>MAP_LEFT && p.south is .Some(s) {growing_span(mut dst,x,y,s,p.ink)}
+    }
+    if (y>=MAP_H || right>MAP_RIGHT) && right>NORTH_LEFT && p.valley is .Some(v) {
+        growing_span(mut dst,x,y,v,p.ink)
+    }
+}

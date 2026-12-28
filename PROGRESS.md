@@ -2,6 +2,16 @@
 
 ## 27 December 2026
 
+### Seasonal ground and Spanish Trail
+
+Start with [the growing-year notes](docs/GROWING.md) and the [Spanish Trail year](docs/gallery/spanish-trail-year.gif). The calibration covers 155 monthly panel observations on 58 dates. The public district map registered 924,725 exposed samples in the initial four-sheet trial. No new map downloads are needed for an installation with matched sunlight and terrain.
+
+On the first test build, all 540 public frames were printable. The 180 views covered 12 individual months, leap day, both clock changes, a year boundary, cloudy conditions and nine cameras. Each was checked when first shown, held, and after forcing a redraw. Nine fixed comparisons against the identical renderer with the response disabled changed zero night pixels. On one Mac, medians of three isolated runs at Spanish Trail were 0.126 ms held, 2.880 ms in a slow pan and 8.628 ms forcing the entire crop new each time. The same runs with the response disabled took 0.125, 2.882 and 7.302 ms. These exclude display uploads.
+
+The [browser release at 13f0443](https://github.com/xberenguer/mini-world-blood/actions/runs/52241187460) included the district, manual replay links, Route 201 and the Springs Preserve train. Its 157 browser frames matched the desktop and its 33 Linux comparisons matched the Mac. That release predates this seasonal work, the keeper at the Flamingo, the Gold Coast approaches and Desert Breeze.
+
+For the next integration, build from the combined source, including the current gallery tools. Use the same five verified surveys on both hosts. Check the January and July cameras and both sides of the western join, then compare the browser at the same times. Keep the simulation offline-capable and scenes fully ASCII. Follow up with registered Strip planting, species-specific park trees and verified natural sports turf. Keep uncertain pitches unchanged.
+
 ### A year in Las Vegas
 
 The [field guide](docs/EVENTS.md) describes 123 details in the illustrated preview at `0af59a1`, including 73 fixed replay examples. It distinguishes dates, simulated chance, routines, optional reports and features limited to diagnostics. Separate entries cover the newer parks, festival and South Durango. The [calendar register](docs/CALENDAR.md) tracks 20 checks for dated changes and source gaps. The project now keeps a contributor on small discoveries and treats seasonal realism as a continuing goal.

@@ -1,0 +1,111 @@
+namespace projector
+
+// Match only complete, known daylight shades. These are the same
+// additive texture offsets the ground painters use. The four-sample
+// average of an uninterrupted patch is also in that range. Leave
+// mixed edges, asphalt, untyped pitches and water alone.
+const PLANT_SLOTS:u64=2048
+
+@inline
+priv fn plant_slot(c:u32)->u64 {
+    ((((c>>16)&255)*23+((c>>8)&255)*137+(c&255)*401)&2047).to_u64()
+}
+
+priv fn plant_range(mut table:[u32],kind:u32,base:u32,lo:i32,hi:i32) {
+    for variation in lo..=hi {
+        let c=day_grade(tint(base,variation))
+        let slot=plant_slot(c)
+        while table[slot]!=0 && (table[slot]&0xffffff)!=c {slot=(slot+1)%PLANT_SLOTS}
+        table[slot]=(kind<<24)|c
+    }
+}
+
+fn plant_materials()->Vec<u32> {
+    let table=Vec.filled(PLANT_SLOTS,0u32)
+    // area_base, map_span and valley_paint in cartography and valleyland.
+    plant_range(mut table,GROW_LAWN,0x799143, -37,37)
+    plant_range(mut table,GROW_ROUGH,0x758348, -31,31)
+    plant_range(mut table,GROW_FAIR,0x648c44, -19,28)
+    plant_range(mut table,GROW_GREEN,0x8ead58, -14,14)
+    plant_range(mut table,GROW_SCRUB,0x82764f, -31,31)
+    plant_range(mut table,GROW_PARK,0x757543, -25,25)
+    for c in [0x5c8337u32,0x70853c,0x3f7337,0x648832,0x798f40] {
+        plant_range(mut table,GROW_CROWN,c, -55,38)
+    }
+    // Fairway cut, practice area, putting surface and collar. The
+    // dry buffer has its own material and never inherits this cycle.
+    plant_range(mut table,GROW_SPANISH,0x6b7754, -11,11)
+    plant_range(mut table,GROW_SPANISH,0x6a7252, -10,10)
+    plant_range(mut table,GROW_PIN,0x657a57, -4,4)
+    plant_range(mut table,GROW_COLLAR,0x777848, -11,11)
+    table
+}
+
+@inline
+fn plant_material(table:[u32],day:u32,x:i32,y:i32)->u32 {
+    let g=(day>>8)&255
+    if g>177 || g<(day&255)+13 || g+11<((day>>16)&255) {return 0}
+    let slot=plant_slot(day)
+    while table[slot]!=0 {
+        let record=table[slot]
+        if record&0xffffff==day {
+            let kind=record>>24
+            if kind>=GROW_SPANISH && (x< -1370 || x>= -300 || y<2000 || y>=2780) {return 0}
+            return kind
+        }
+        slot=(slot+1)%PLANT_SLOTS
+    }
+    0
+}
+
+// One ordered list per registered map. A scanline index means an
+// exposure change never rescans millions of buildings and road samples.
+// The first entry of the next row is the exclusive end of this row.
+const GROW_ROWS:u64=4865
+
+priv fn growing_read(mut rows:Vec<u32>,table:[u32],light:[u32],packed:[u8],sun:[u8],
+        x:i32,y:i32,at:u64,count:i32,west:bool) {
+    let row=y-NORTH_TOP
+    let left=if west {WEST_LEFT} else {NORTH_LEFT}
+    let width=if west {WEST_SUN_W} else {SOLAR_W}
+    let start=if west {0u64} else {32}
+    let base=start+2*((row/2)*width).to_u64()
+    for n in 0u64..count.to_u64() {
+        let c=if light.len()!=0 {light[at+n]} else {
+            std.bytes.load_u32_le(packed,32+3*(at+n))&0xffffff
+        }
+        let px=x+n.to_i32()
+        let kind=plant_material(table,c,px,y)
+        if kind==0 {continue}
+        // Require the solar bake's four visible ground subsamples.
+        // Roof, wall and covered samples must keep their original ink.
+        let col=px-left
+        let bit=(col%2+2*(row%2)).to_u8()
+        if (sun[base+2*(col/2).to_u64()+1]&(1u8<<bit))==0 {continue}
+        rows.push(((px-WEST_LEFT).to_u32()<<8)|kind)
+    }
+}
+
+fn growing_rows(band:i32,light:[u32],packed:[u8],sun:[u8])->Vec<u32> {
+    let rows=Vec.filled(GROW_ROWS,0u32)
+    let table=plant_materials()
+    for y in NORTH_TOP..VALLEY_BASE {
+        rows[(y-NORTH_TOP).to_u64()]=rows.len().to_u32()
+        if band==1 && y>=0 && y<MAP_H {
+            growing_read(mut rows,table,light,packed,sun,MAP_LEFT,y,(y*MAP_W).to_u64(),MAP_W,false)
+        } else if band==2 && y<MAP_H {
+            let at=if y<0 {((y-NORTH_TOP)*NORTH_COLS).to_u64()} else {NORTH_BAND+(y*WEST_COLS).to_u64()}
+            let size=if y<0 {NORTH_COLS} else {WEST_COLS}
+            growing_read(mut rows,table,light,packed,sun,NORTH_LEFT,y,at,size,false)
+        } else if band==3 {
+            let base=if y<MAP_H {((y-NORTH_TOP)*VALLEY_EAST).to_u64()}
+                else {VALLEY_BAND+((y-MAP_H)*VALLEY_W).to_u64()}
+            let x=if y<MAP_H {MAP_RIGHT} else {NORTH_LEFT}
+            growing_read(mut rows,table,light,packed,sun,x,y,base,VALLEY_RIGHT-x,false)
+        } else if band==4 {
+            growing_read(mut rows,table,light,packed,sun,WEST_LEFT,y,((y-NORTH_TOP)*WEST_WIDTH).to_u64(),WEST_WIDTH,true)
+        }
+    }
+    rows[GROW_ROWS-1]=rows.len().to_u32()
+    rows
+}
