@@ -95,18 +95,33 @@ fn vgt_elevation(lat:f64,lon:f64)->f64 {
     height/weight
 }
 
+// Cheap broad phase for nearby reports. This convex region encloses
+// every VGT ground chord and is disjoint from the KLAS fence. Only
+// vgt_apron can admit a surface position.
+fn vgt_near(lat:f64,lon:f64)->bool {
+    lat>=36.17 && lat<=36.25 && lon>= -115.24 && lon<= -115.15
+}
+
 // Drawing height only. Extend the local grade past the field edge
 // before returning smoothly to the existing KLAS datum. This cannot
 // establish ground contact or change which reports are admitted.
-fn vgt_air_level(lat:f64,lon:f64)->f64 {
+fn vgt_air_mix(lat:f64,lon:f64)->f64 {
+    if !vgt_near(lat,lon) {return 0.0}
     let x=(lon+115.1944)*90000.0
     let y=(lat-36.2107)*111000.0
     let sq=x*x+y*y
-    if sq>=12250000.0 {return airport_level(lon)}
+    if sq>=12250000.0 {return 0.0}
+    if sq<=2250000.0 {return 1.0}
+    let u=(3500.0-std.f64.sqrt(sq))/2000.0
+    u*u*(3.0-2.0*u)
+}
+
+fn vgt_air_level(lat:f64,lon:f64)->f64 {
+    let k=vgt_air_mix(lat,lon)
+    if k==0.0 {return airport_level(lon)}
     let h=vgt_elevation(lat,lon)
-    if sq<=2250000.0 {return h}
-    let u=(std.f64.sqrt(sq)-1500.0)/2000.0
-    h+(airport_level(lon)-h)*u*u*(3.0-2.0*u)
+    if k==1.0 {return h}
+    h+(airport_level(lon)-h)*(1.0-k)
 }
 
 // Extra admission rule for a surface observation at this airport.
@@ -114,14 +129,17 @@ fn vgt_air_level(lat:f64,lon:f64)->f64 {
 // must be a direct transponder, not a non-transponder vehicle, relay
 // or estimated position. The caller still checks age, motion and pairs.
 fn vgt_surface_report(row:std.json.DocNode)->bool {
-    if report_text(row,"alt_baro")!="ground" || report_text(row,"type")!="adsb_icao" ||
-            !air_public(row,air_key(row)) {return false}
+    report_text(row,"alt_baro")=="ground" && vgt_apron(air_number(row,"lat"),air_number(row,"lon")) &&
+        vgt_civil_report(row)
+}
+
+fn vgt_civil_report(row:std.json.DocNode)->bool {
+    if report_text(row,"type")!="adsb_icao" || !air_public(row,air_key(row)) {return false}
     let category=report_text(row,"category")
-    let supported=match report_text(row,"t") {
+    match report_text(row,"t") {
         "C152" | "C172" | "C182" | "C82R" | "SR22" |
         "P28A" | "PA23" | "PA44" | "BE76"=>category=="A1",
         "R22" | "R44"=>category=="A7",
         _=>false,
     }
-    supported && vgt_apron(air_number(row,"lat"),air_number(row,"lon"))
 }

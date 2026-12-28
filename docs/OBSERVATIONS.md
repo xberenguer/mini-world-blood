@@ -10,6 +10,10 @@ The [Mac reader](../src/macfeed.blood) polls three fixed HTTPS endpoints in live
 
 The [adsb.fi terms](https://github.com/adsbfi/opendata#terms) allow personal, noncommercial use and require attribution. The Deuce needs the matching local [timetable](../DATA.md#transit). The same response also supplies [direct Terminal 1 forecasts](TERMINAL.md#live-timing-at-terminal-1) for the 108 and RED LINE using their built-in schedule. The **LV** menu counts near-term T1 calls separately from Deuce trip updates. Neither total measures vehicles in view. A fresh header can have zero matches.
 
+### Aircraft near North Las Vegas
+
+The [VGT pavement filter](VGTAPRON.md) accepts a small set of explicitly typed, public light-aircraft and helicopter ground observations on selected runway, taxiway and apron surfaces. The same live request reaches only the southern portion of the field. Gaps, ambiguous pairs and missing reports stay empty. Projected height and shadows blend toward the local runway grades. KLAS keeps its own ground filter.
+
 ## Weather across the map
 
 Both hosts use one [KLAS airport observation](https://aviationweather.gov/data/api/) as a visual approximation for the whole city. Rain near the airport can differ from conditions on Fremont Street. The scene has no neighborhood radar, rainfall rate or observed lightning positions.
