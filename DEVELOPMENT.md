@@ -12,6 +12,14 @@ Use Blood 0.0.22 and FFmpeg with the WebP encoder and GIF palette filters. Set `
 tools/gallery.sh check
 ```
 
+To run the full camera, clock, shadow and ASCII check on the public map, point the following command at the unmodified [browser build](docs/BROWSER.md). This mode requires Blood and the prepared surveys. It uses no artwork or media encoder.
+
+```sh
+tools/gallery.sh survey ../site
+```
+
+The script extracts the pinned survey layers into an empty directory, including the optional Summerlin layer when present. The sweep uses the same sunlight code as the public browser. For the center and both side strips it compares the cached daylight colors against fresh rows from the survey horizon. It then checks the whole rendered frame on a cold visit, a return trip, a preview clock change and a reset. The illustrated desktop command `./projector --ascii-check` also checks the registered Paris road, which only exists in the illustrated layer at those coordinates.
+
 To refresh the survey archive, use the public survey prepared by [the web build](docs/BROWSER.md). Pass the directory containing the six compressed survey layers, including `west.bin.gz` and `summerlin.bin.gz`, and a new output directory outside the checkout.
 
 ```sh

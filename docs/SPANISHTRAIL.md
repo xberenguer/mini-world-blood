@@ -9,6 +9,8 @@ Lakes No. 3 plays across water. The eastern side of the
 [clubhouse](https://www.openstreetmap.org/way/136537212) faces the
 [practice facilities](https://www.spanishtrailcc.com/Experience-Golf/Practice-Facilities).
 
+The [two pools beside the tennis courts](GATEPOOLS.md) have different swimming seasons. Compare them in July and December from the same camera.
+
 ## Survey and model
 
 Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),

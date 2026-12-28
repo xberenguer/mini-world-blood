@@ -1,0 +1,126 @@
+namespace projector
+
+priv fn shop_visit_at(ms:i64)->JohnBooks {
+    john_books(vegas_date(ms),DistrictClock{now:ms,phase:ms})
+}
+
+test "El Camino bookstore follows ordinary weekday hours and the parish calendar limits" {
+    for ms in [1798477200000i64,1784563200000] {
+        assert shop_visit_at(ms-1)==JohnBooks{}
+        let open=shop_visit_at(ms)
+        assert open.start==540 && open.end==1020 && open.power==0
+        assert shop_visit_at(ms+30000).power==256 && shop_visit_at(ms+91000).power==256
+        assert shop_visit_at(ms+28800000-1).end==1020 && shop_visit_at(ms+28800000)==JohnBooks{}
+    }
+    for ms in [1798315200000i64,1776018600000,1809282600000,1709229600000,
+            1798790399999,1798790400000,1798790400001,1799521291000] {
+        assert shop_visit_at(ms)==JohnBooks{}
+    }
+    let fair=shop_visit_at(1768071691000)
+    assert fair.start==660 && fair.end==1080 && fair.power==256
+    assert shop_visit_at(1768071600000+7*3600000)==JohnBooks{}
+    assert shop_visit_at(1790373600000-1).end==900 && shop_visit_at(1790373600000)==JohnBooks{}
+}
+
+test "El Camino bookstore waits for Sunday liturgy and yields to the September gates" {
+    for start in [1798399800000i64,1772994600000,1793561400000,1790533800000] {
+        assert greek_day(vegas_date(start)).liturgy==600
+        assert shop_visit_at(start-1)==JohnBooks{}
+        let d=shop_visit_at(start+91000)
+        assert d.start==690 && d.power==256 && d.age==76000
+        let minutes=if start==1790533800000 {30i64} else {60}
+        assert d.end==690+minutes.to_i32()
+        assert shop_visit_at(start+minutes*60000)==JohnBooks{}
+    }
+}
+
+test "El Camino bookstore quiets in heat and rain and replays the same visit after a jump" {
+    let ms=1798477292000i64
+    let d=shop_visit_at(ms)
+    assert d.power==256 && d.age==77000 && d.heat<500
+    for sky in [Conditions{storm:true},Conditions{rain:true}] {
+        assert john_books(vegas_date(ms),DistrictClock{now:ms,phase:ms,sky:sky}).power==0
+    }
+    let wet=Conditions{interpolated:true,wet:128}
+    assert john_books(vegas_date(ms),DistrictClock{now:ms,phase:ms,sky:wet}).power==128
+    let hot=0i32
+    let cool=0i32
+    for i in 0i64..24 {
+        let a=1784584800000+i*300000
+        let b=1798498800000+i*300000
+        for offset in [30000i64,90000,150000,210000,270000] {
+            if shop_visit_at(a+offset).power>0 {hot+=1}
+            if shop_visit_at(b+offset).power>0 {cool+=1}
+        }
+    }
+    assert hot<cool && cool>0 && shop_visit_at(ms)==d
+}
+
+test "El Camino bookstore follows the south walk and pauses with the book open" {
+    let prior=john_reader(0)
+    for i in 0i32..1021 {
+        let q=john_reader(i*100)
+        assert john_floor(q.e,q.n,0).part==.Walk
+        assert john_sq(q.e+25.0,q.n-14.5)>8.0
+        let e=q.e-prior.e
+        let n=q.n-prior.n
+        assert e*e+n*n<0.17*0.17
+        prior=q
+    }
+    let inbound=john_reader(15000)
+    let pause=john_reader(77000)
+    let departure=john_reader(89000)
+    assert !inbound.book && inbound.speed>0.9
+    assert pause.book && pause.read==1.0 && pause.speed==0.0
+    assert departure.e>pause.e && departure.book && departure.read==0.0
+    assert shop_visit_at(1798477251000).power==0
+    assert shop_visit_at(1798477317000).power==0
+}
+
+test "El Camino bookstore marks every moving or clipped glyph and respects projected cover" {
+    let .Some(site)=john_model(JOHN_STAMP) else {assert false;return}
+    let pix=Vec.filled(2560*1664,0x544532u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let at=1798477292000i64
+    let ref=Vec.filled(40*24,0x544532u32)
+    for i in 0i32..14 {
+        let p=match i {
+            8=>west_pan(204,3036),9=>west_pan(204-2560,3036),
+            10=>west_pan( -1052,3867),11=>west_pan( -1052,3867-1664),
+            _=>valley_pan( -1052+i%2,3036+(i/2)%2)
+        }
+        let now=match i {0=>1798477251000i64,12=>1798477230000,_=>at}
+        let phase=if i>=5 && i<=7 {now-1050} else {now}
+        let join=if i==5 || i==7 {MotionJoin{outgoing:now,weight:if i==5 {256} else {128}}}
+            else {MotionJoin{}}
+        let tiles=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        let clock=DistrictClock{now:now,phase:phase}
+        john_book_draw(mut pix,mut keys,mut tiles,site,p,clock,join,shop_visit_at(now))
+        let count=0i32
+        let changed=0i32
+        for j in 0u64..ref.len() {
+            let x=184+(j%40).to_i32()-p.x
+            let y=3857+(j/40).to_i32()-p.y
+            if x<0 || y<0 || x>=2560 || y>=1664 {continue}
+            let k=(2560*y+x).to_u64()
+            if i==1 {ref[j]=pix[k]}
+            if pix[k]!=ref[j] {changed+=1}
+            if pix[k]==0x544532 {continue}
+            count+=1
+            assert john_screen(site,x+p.x,y+p.y)==.Walk
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(512*row+col).to_u64()]==0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            if i!=13 {pix[k]=0x544532}
+        }
+        if i==0 {assert count==0 && tiles==0}
+        else if i>=8 && i<=11 {assert count>0} else {assert count>10}
+        if i==6 || i==7 || i==12 {assert changed>0} else {assert changed==0}
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+}

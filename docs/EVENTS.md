@@ -1,16 +1,16 @@
-# 149 things to look for in Las Vegas
+# 152 things to look for in Las Vegas
 
 **Try the winter rink at [Fontainebleau](#the-strat-fontainebleau-and-the-convention-center) (38), then the summer pool on the same deck (42).** For a surprise that lasts only seconds, catch the photo at the Welcome sign (69) or the Town Square balloon drop (80).
 
-**Click a bold date to replay it in the browser.** The 152 replay links open the city at the indicated camera and Las Vegas time. The clock runs at normal speed. Reload to start again, or use **Now** to return to the present at the same spot. Times and crowds describe a simulation. They do not establish what happened on the street.
+**Click a bold date to replay it in the browser.** The 171 replay links open the city at the indicated camera and Las Vegas time. The clock runs at normal speed. Reload to start again, or use **Now** to return to the present at the same spot. Times and crowds describe a simulation. They do not establish what happened on the street.
 
-[Open the city](https://xberenguer.github.io/mini-world-blood/) · [Chance encounters](#streets-crossings-and-roadside-surprises) · [Winter rink and summer pool](#the-strat-fontainebleau-and-the-convention-center) · [Recent additions](#more-places-to-visit) · [Neon and the growing year](#neon-and-the-growing-year) · [Replay examples](#replay-an-exact-moment)
+[Open the city](https://xberenguer.github.io/mini-world-blood/) · [Chance encounters](#streets-crossings-and-roadside-surprises) · [Winter rink and summer pool](#the-strat-fontainebleau-and-the-convention-center) · [Recent additions](#more-places-to-visit) · [Neon and the growing year](#neon-and-the-growing-year) · [West valley replays](#three-west-valley-replays) · [Replay examples](#replay-an-exact-moment)
 
 | Winter at Fontainebleau | Two cars stop on I-15 |
 | :---: | :---: |
 | <a href="OASIS.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rink.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rink.gif?v=c892542" alt="Skaters on the two sheets of ice"></picture></a> | <a href="INCIDENTS.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/assistance.webp?v=c892542"><img src="https://xberenguer.github.io/mini-world-blood/gallery/assistance.gif?v=c892542" alt="Stopped cars and an amber service beacon"></picture></a> |
 
-[36 animations with close-ups](WATCH.md) · [119 more replays by date](REPLAYS.md) · [City details](DETAILS.md) · [Ideas](IDEAS.md)
+[40 animations with close-ups](WATCH.md) · [119 more replays by date](REPLAYS.md) · [City details](DETAILS.md) · [Ideas](IDEAS.md)
 
 [Open still frames](GALLERY.md) · [Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira · Map data © Google and [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)
 
@@ -19,7 +19,7 @@
 - In the [browser](BROWSER.md#replay-a-moment), wait for the area to load. Moving or adjusting the clock during a download cancels the pending jump. After arrival, drag, use the arrow keys or choose **Destinations**. Pick a time on the displayed date with the clock. Tap **+** or **−** for a minute, or hold to travel faster.
 - On [desktop](../README.md#macos), the Mac **LV** menu moves the camera, changes time and starts a tour. The focused Mac window supports **W A S D**, **Home**, time arrows and **L** for the present. Linux uses the exposed edges and its [clock controls](CAMERA.md). The native preview rolls through the preceding 24 hours.
 - The two numbers after a replay date are camera offsets from the central Strip. For a still at any linked moment, use the [desktop replay table](#replay-an-exact-moment). Moving the camera never starts a performance.
-- A time, route or date supplies most of the apparent randomness. With the same build, map and inputs, the same simulated trip or stop can be found again. Other effects need a timetable, recording or current airport report. The map expands through the [south](../MAP.md), [north](NORTH.md), [valley](VALLEY.md) and [west](WEST.md) layers. The last one is a manual destination outside the regular tour.
+- A time, route or date supplies most of the apparent randomness. With the same build, map and inputs, the same simulated trip or stop can be found again. Other effects need a timetable, recording or current airport report. The map expands through the [south](../MAP.md), [north](NORTH.md), [valley](VALLEY.md), [west](WEST.md) and [Summerlin](SUMMERLIN.md) layers. The two western sheets are available outside the regular tour.
 
 The [release notes below](#version-differences) explain which activities need a particular build. Replays use simulated weather. Current aircraft and bus reports require a live desktop session. See [calendar checks](CALENDAR.md) for the dates to review next.
 
@@ -228,7 +228,7 @@ Echo Trail and Paul Meyer require the [district survey](BROWSER.md#optional-dist
 
 ## Neon and the growing year
 
-The museum, Mantis and dog run follow local hours. The seasonal comparisons use the same camera at full daylight. The 2025 pairs are both at noon. The 2026 pairs are at noon in January and 13:00 in July. These colors repeat each year and depend on the [matching map layers](#version-differences).
+The museum, Mantis and dog run follow local hours. The seasonal comparisons use the same camera at full daylight. Lorenzi, Sunset Park and the Summerlin fairways use local noon in both seasons. Spanish Trail and the illustrated gardens use noon in January and 13:00 in July. These colors repeat each year and depend on the [matching map layers](#version-differences).
 
 | No. | Where to look | What to watch for and when | Source |
 | --- | --- | --- | --- |
@@ -247,6 +247,15 @@ The museum, Mantis and dog run follow local hours. The seasonal comparisons use 
 | 147 | [Dusk at Desert Shores](SUMMERLIN.md) | Follow the bends of the shore as the water darkens. The streets pick up light while the lakes stay dark. Compare the same view in the afternoon. Afternoon **[Jul 15, 2026 at 14:00:00](https://xberenguer.github.io/mini-world-blood/#view=1784149200000,-10080,-700)** · Dusk **[Jul 15, 2026 at 19:05:00](https://xberenguer.github.io/mini-world-blood/#view=1784167500000,-10080,-700)** · After dark **[Jul 15, 2026 at 20:23:00](https://xberenguer.github.io/mini-world-blood/#view=1784172180000,-10080,-700)** (-10080, -700) | [Night exposure](../src/summerlinlight.blood) |
 | 148 | [Market in the Alley](ALLEY.md) | On April 18, look above Imperial Avenue for an artist drawing a six-petal flower. Shoppers collect parcels and move between the tents. The drawing outlasts the stalls by about an hour. Setup **[Apr 18, 2027 at 10:40:00](https://xberenguer.github.io/mini-world-blood/#view=1808070000000,-1128,-2188)** · Artist **[Apr 18, 2027 at 13:00:00](https://xberenguer.github.io/mini-world-blood/#view=1808078400000,-1128,-2188)** · Both lots **[Apr 18, 2027 at 15:00:00](https://xberenguer.github.io/mini-world-blood/#view=1808085600000,-1128,-2188)** · Only chalk **[Apr 18, 2027 at 17:00:00](https://xberenguer.github.io/mini-world-blood/#view=1808092800000,-1128,-2188)** · Clear **[Apr 18, 2027 at 18:00:00](https://xberenguer.github.io/mini-world-blood/#view=1808096400000,-1128,-2188)** · Summer **[Jul 18, 2027 at 13:00:00](https://xberenguer.github.io/mini-world-blood/#view=1815940800000,-1128,-2188)** (-1128, -2188) | [Stalls and chalk](../src/alleyview.blood) |
 | 149 | [Lagoon Beach Park](SHORES.md) | Find the gold paddle boat and its wake just right of center at Lake Jacqueline. The three swimming caps are in the neighboring lagoon. Watch the boat head back an hour before the park closes. January **[Jan 17, 2026 at 11:30:51](https://xberenguer.github.io/mini-world-blood/#view=1768678251000,-10080,-700)** · Boat only **[Feb 7, 2026 at 11:30:51](https://xberenguer.github.io/mini-world-blood/#view=1770492651000,-10080,-700)** · Return **[May 3, 2026 at 16:59:38](https://xberenguer.github.io/mini-world-blood/#view=1777852778000,-10080,-700)** · Swimmers **[May 3, 2026 at 17:00:12](https://xberenguer.github.io/mini-world-blood/#view=1777852812000,-10080,-700)** · Closed **[May 3, 2026 at 18:00:00](https://xberenguer.github.io/mini-world-blood/#view=1777856400000,-10080,-700)** · July **[Jul 18, 2026 at 10:30:54](https://xberenguer.github.io/mini-world-blood/#view=1784395854000,-10080,-700)** (-10080, -700) | [Water access](../src/shorehours.blood) |
+## Three west valley replays
+
+Use a clear sky. The parade follows nine announced dates. The bookstore and pool visits are simulated within the hours and seasons described below. For short clips, see [Park Centre Drive](WATCH.md#park-centre-drive), [the courtyard](WATCH.md#st-johns-courtyard), [winter laps](WATCH.md#winter-laps-at-the-west-gate) and [summer exercises](WATCH.md#summer-at-the-east-gate).
+
+| No. | Where to look | What to watch for and when | Source |
+| --- | --- | --- | --- |
+| 150 | [Park Centre Drive holiday parade](PARADE.md) | Below Las Vegas Ballpark, follow the lights up and left from the scheduled 18:00 start. On December 18 alone, four pairs of horses lead a red wagon. Compare the gold float on December 19. The model fades spectators in from 17:35 and out from 18:18 to 18:30. The flurries are part of the parade. Black Friday **[Nov 27, 2026 at 18:07:56](https://xberenguer.github.io/mini-world-blood/#view=1795831676000,-9728,3780)** · Curbs filling **[Dec 18, 2026 at 17:47:30](https://xberenguer.github.io/mini-world-blood/#view=1797644850000,-9728,3780)** · Visiting team **[Dec 18, 2026 at 18:07:56](https://xberenguer.github.io/mini-world-blood/#view=1797646076000,-9728,3780)** · Crowd fading **[Dec 18, 2026 at 18:24:00](https://xberenguer.github.io/mini-world-blood/#view=1797647040000,-9728,3780)** · Route clear **[Dec 18, 2026 at 18:30:00](https://xberenguer.github.io/mini-world-blood/#view=1797647400000,-9728,3780)** · Regular floats **[Dec 19, 2026 at 18:07:56](https://xberenguer.github.io/mini-world-blood/#view=1797732476000,-9728,3780)** (-9728, 3780) | [Parade hours](../src/paradehours.blood) |
+| 151 | [St John’s courtyard bookstore visit](BOOKSTORE.md) | Just below the dome, a violet coat disappears behind the west wing. Look for the tiny red book when the reader stops outside. The shop lists 09:00–17:00 on weekdays and opens after Sunday liturgy. The model uses 11:30–12:30 on December 27. The January 10 visit uses the 2026 Winterfest hours. Winterfest **[Jan 10, 2026 at 11:01:31](https://xberenguer.github.io/mini-world-blood/#view=1768071691000,-1052,3036)** · Saturday **[Dec 26, 2026 at 12:00:00](https://xberenguer.github.io/mini-world-blood/#view=1798315200000,-1052,3036)** · Walking in **[Dec 27, 2026 at 11:30:30](https://xberenguer.github.io/mini-world-blood/#view=1798399830000,-1052,3036)** · Hidden **[Dec 27, 2026 at 11:30:51](https://xberenguer.github.io/mini-world-blood/#view=1798399851000,-1052,3036)** · Reading **[Dec 27, 2026 at 11:31:31](https://xberenguer.github.io/mini-world-blood/#view=1798399891000,-1052,3036)** · Weekday **[Dec 28, 2026 at 09:01:32](https://xberenguer.github.io/mini-world-blood/#view=1798477292000,-1052,3036)** (-1052, 3036) | [Bookstore hours and path](../src/johnbooks.blood) |
+| 152 | [The two Spanish Trail gate pools](GATEPOOLS.md) | Find the red cap at the year-round west pool, low on the left. The east pool near the top center opens April through October. Watch for one swimmer there in October and a violet and pink pair in April and July. The model selects daylight visits in 15-minute intervals. Heat and rain can reduce activity. March **[Mar 31, 2026 at 09:07:08](https://xberenguer.github.io/mini-world-blood/#view=1774973228000,-2880,3984)** · April **[Apr 1, 2026 at 09:22:08](https://xberenguer.github.io/mini-world-blood/#view=1775060528000,-2880,3984)** · July **[Jul 5, 2026 at 09:07:08](https://xberenguer.github.io/mini-world-blood/#view=1783267628000,-2880,3984)** · Both pools quiet **[Jul 18, 2026 at 15:07:08](https://xberenguer.github.io/mini-world-blood/#view=1784412428000,-2880,3984)** · October **[Oct 31, 2026 at 09:22:08](https://xberenguer.github.io/mini-world-blood/#view=1793463728000,-2880,3984)** · November **[Nov 1, 2026 at 09:22:08](https://xberenguer.github.io/mini-world-blood/#view=1793553728000,-2880,3984)** · Winter **[Dec 27, 2026 at 09:07:08](https://xberenguer.github.io/mini-world-blood/#view=1798391228000,-2880,3984)** (-2880, 3984) | [Pool seasons and swimming](../src/gatepools.blood) |
 
 ## What actually reaches the screen
 
@@ -255,11 +264,11 @@ The museum, Mantis and dog run follow local hours. The seasonal comparisons use 
 - **Reports.** The [browser](BROWSER.md) can opt into current KLAS weather. It passes empty aircraft and bus observations into the scene. Current desktop observations are optional in `--city-weather` or Mac `--desktop-live`. [Preview clocks](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/windowcity.blood) omit current reports. Stale or missing weather leaves clear conditions. In an active aircraft feed, the [waiting and stale cases](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/airport.blood#L144) leave moving simulated runway flights off. Parked aircraft and service carts keep their own logic. [Live inputs](../DATA.md#live-inputs) and [observation limits](OBSERVATIONS.md) cover this distinction.
 - **Timetables.** The Deuce needs matching local stop times for scheduled positions. The illustrated browser edition can supply them. [Route 117](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/rtc117.blood#L27), [201](RTC201.md) and [207](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/westbus.blood#L19) use service dates Aug 23, 2026 to Aug 21, 2027. [Route 202](GOLDCOAST.md#route-202) only covers Dec 27, 2026 through Jan 7, 2027. [Terminal 1](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/terminalcalendar.blood#L5) keeps weekday and weekend patterns beyond the dated exceptions. A stop time can fall after midnight of the service date.
 - **What is absent.** The [Lake Sahara launch](SAHARA.md), after-hours [VGT pilot lighting](VGTHOURS.md) and [training circuits](VGTTRAINING.md) are limited to tests and [west diagnostics](../src/westcheck.blood). Ordinary views and fixed camera proofs leave those switches off. The [Rio flag](rioflag.md) is survey research only. The live Strip uses [observed_center and observed_south](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/observedpanels.blood), leaving the older `harmon_screen`, `south_displays` and `north_signs` motion paths outside the active scene. Caesars, Wynn and South Point have steady display faces unless their lighting changes. [Lighting notes](STRIP-LIGHTS.md) explain the masks. There is no live ad or incident feed.
-- **Scope of the simulation.** The [church foreground](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/john.blood#L45) consumes parking, interior and festival weights. It draws no parish shuttle or service procession. The [Mantis](MANTIS.md) shares its show hours with the photo stop. Individual bursts and visitor pauses are simulated. [Household bookings](HOUSEHOLDS.md) visibly connect selected Sphere visitors and Meadows shoppers. A general household lookup or a trip count is not a separate moving scene.
+- **Scope of the simulation.** The [church foreground](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/john.blood#L45) consumes parking, interior and festival weights. The separate [bookstore visit](../src/johnreader.blood) draws a reader in the courtyard. The scene has no parish shuttle or service procession. The [Mantis](MANTIS.md) shares its show hours with the photo stop. Individual bursts and visitor pauses are simulated. [Household bookings](HOUSEHOLDS.md) visibly connect selected Sphere visitors and Meadows shoppers. A general household lookup or a trip count is not a separate moving scene.
 
 ## Version differences
 
-The [illustrated edition](https://xberenguer.github.io/mini-world-blood/) uses the same central artwork as the desktop. The [survey option](https://xberenguer.github.io/mini-world-blood/?map=survey) shows the underlying street and building data. The site includes the district layers for Echo Trail and Paul Meyer. The [Summerlin map](SUMMERLIN.md) loads on demand. The ballpark and Desert Shores need it and a matching second-generation west survey. On the desktop, prepare both in the same data directory. Optional recordings stay on your device.
+The [illustrated edition](https://xberenguer.github.io/mini-world-blood/) uses the same central artwork as the desktop. The [survey option](https://xberenguer.github.io/mini-world-blood/?map=survey) shows the underlying street and building data. The site includes the district layers for Echo Trail and Paul Meyer. The [Summerlin map](SUMMERLIN.md) loads on demand. The ballpark, Park Centre Drive parade and Desert Shores need it and a matching second-generation west survey. On the desktop, prepare both in the same data directory. Optional recordings stay on your device.
 
 The browser loads the last published release. An older build can open the right place and time without showing a newer activity. For example, the first illustrated gallery release showed [Desert Breeze](BREEZE.md) before the skaters arrived.
 
@@ -269,14 +278,14 @@ The [Spring Valley dog run](DOGRUN.md) uses the western survey. The [Boneyard](B
 
 ## Replay an exact moment
 
-Each bold date opens a [browser replay](BROWSER.md#replay-a-moment). On a prepared Mac or Linux build, this [native command](../src/viewproof.blood) selects the same two ice sheets as item 38. It writes one local still to `view-proof.ppm` and replaces the previous still. It uses the prepared central images, south, north, valley and matching sun files. A western view also requires the matching west map. See the [build notes](../DEVELOPMENT.md#reproduce-a-camera-view-on-linux-or-macos).
+Each bold date opens a [browser replay](BROWSER.md#replay-a-moment). On a prepared Mac or Linux build, this [native command](../src/viewproof.blood) selects the same two ice sheets as item 38. It writes one local still to `view-proof.ppm` and replaces the previous still. It uses the prepared central images, south, north, valley and matching sun files. For the Spanish Trail pools include the matching west map. The parade requires both western maps in version 2. See the [build notes](../DEVELOPMENT.md#reproduce-a-camera-view-on-linux-or-macos).
 
 ```sh
 ./projector --view-proof 1798428600000 -368 -1243
 ```
 
 <details>
-<summary>Show all 152 desktop replay times and cameras</summary>
+<summary>Show all 171 desktop replay times and cameras</summary>
 
 Replace the three numbers in the command with one row below. They give Unix milliseconds, horizontal pan and vertical pan. Each browser link uses the same three values, separated by commas. The table includes selected test moments from [valley activity](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/valleyactivity.blood#L39), [event checks](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/eventcheck.blood#L5) and the linked scene notes.
 
@@ -434,5 +443,24 @@ Replace the three numbers in the command with one row below. They give Unix mill
 | 149 | Caps after the boat returns | `1777852812000 -10080 -700` |
 | 149 | Empty lagoon at close | `1777856400000 -10080 -700` |
 | 149 | Paddle boat, spray and three swim caps | `1784395854000 -10080 -700` |
+| 150 | Quiet on Black Friday | `1795831676000 -9728 3780` |
+| 150 | Spectators along both curbs | `1797644850000 -9728 3780` |
+| 150 | Eight horses and the red wagon | `1797646076000 -9728 3780` |
+| 150 | Curbside crowd halfway through its fade | `1797647040000 -9728 3780` |
+| 150 | Clear street after the parade | `1797647400000 -9728 3780` |
+| 150 | Gold float at the front | `1797732476000 -9728 3780` |
+| 151 | Reading during the Winterfest exception | `1768071691000 -1052 3036` |
+| 151 | Saturday without a bookstore visit | `1798315200000 -1052 3036` |
+| 151 | Heading for the west wing | `1798399830000 -1052 3036` |
+| 151 | Out of sight behind the wing | `1798399851000 -1052 3036` |
+| 151 | Reading in the courtyard | `1798399891000 -1052 3036` |
+| 151 | First weekday visit | `1798477292000 -1052 3036` |
+| 152 | West lap only before the east season | `1774973228000 -2880 3984` |
+| 152 | West lap and east exercise pair on April 1 | `1775060528000 -2880 3984` |
+| 152 | A lap and synchronized exercises | `1783267628000 -2880 3984` |
+| 152 | Quiet in the afternoon heat | `1784412428000 -2880 3984` |
+| 152 | One swimmer at each pool on October 31 | `1793463728000 -2880 3984` |
+| 152 | West lap only after the east season | `1793553728000 -2880 3984` |
+| 152 | Red cap in winter at the west gate | `1798391228000 -2880 3984` |
 
 </details>

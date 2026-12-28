@@ -11,9 +11,10 @@ import vm from 'node:vm';
 const source = readFileSync(process.argv[2] || 'web/worker.js', 'utf8');
 const turn = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture(mode) {
+function fixture(mode, prepare) {
   const requests = [], posts = [], staged = [];
   let resets = 0, state = 0, drawing;
+  const words = prepare ? 272 : 268;
   const buffer = new ArrayBuffer(8192);
   const host = {
     mode, self: {}, AbortController, DecompressionStream, setTimeout, clearTimeout,
@@ -21,6 +22,8 @@ function fixture(mode) {
     postMessage: msg => posts.push(msg),
     fetch: (url, options) => new Promise(resolve => requests.push({ url, options, resolve })),
   };
+  const yields = [];
+  if (prepare) host.setTimeout = (fn, ms) => ms === 0 ? yields.push(fn) : setTimeout(fn, ms);
   vm.runInNewContext(source + `
     globalThis.bind = instance => {
       wasm = instance;
@@ -39,9 +42,9 @@ function fixture(mode) {
       const presented = n => { level = n; };
       const north = () => { level = requested = 1; layers[2][1] = 4; };
       const frame = () => { draw(); clearTimeout(timer); };
-      return { env, readWeather, north, frame, presented, status: () => ({ level, loading, incoming, requested, failed }) };
+      return { env, readWeather, north, frame, presented, due: () => { nextDraw = 0; }, status: () => ({ level, loading, incoming, requested, failed }) };
     };`, host);
-  const { env, readWeather, north, frame, presented, status } = host.bind({
+  const { env, readWeather, north, frame, presented, due, status } = host.bind({
     memory: { buffer },
     asyncify_start_rewind() { state = 2; },
     asyncify_get_state() { return state; },
@@ -50,12 +53,20 @@ function fixture(mode) {
     asyncify_stop_unwind() { state = 0; },
     vegas_web_run() {
       if (drawing) {
-        assert.equal(env.vegas_web_next(0, 268), 1);
+        assert.equal(env.vegas_web_next(0, words), 1);
         drawing();
-        assert.equal(env.vegas_web_next(0, 268), 0);
+        assert.equal(env.vegas_web_next(0, words), 0);
         return;
       }
-      assert.equal(env.vegas_web_next(0, 268), 2);
+      const action = env.vegas_web_next(0, words);
+      if (action === 3) {
+        assert.equal(status().incoming, 0);
+        assert.equal(status().loading, true);
+        prepare(env, status().level + 1, buffer);
+        assert.equal(env.vegas_web_next(0, words), 0);
+        return;
+      }
+      assert.equal(action, 2);
       const part = status().level === 4 ? 11 : 9;
       const n = env.vegas_web_data(part, 0, 0);
       if (n === -1) { staged.length = 0; resets++; }
@@ -64,9 +75,10 @@ function fixture(mode) {
         assert.equal(env.vegas_web_data(part, 1100, n), 1);
         staged.push(...new Uint8Array(buffer, 1100, n));
       }
-      assert.equal(env.vegas_web_next(0, 268), 0);
+      assert.equal(env.vegas_web_next(0, words), 0);
     },
   });
+  if (prepare) assert.equal(env.vegas_web_data(13, 0, 0), 1);
   const send = data => host.self.onmessage({ data });
   function west(cancel) {
     let stream;
@@ -93,14 +105,14 @@ function fixture(mode) {
     assert.equal(env.vegas_web_next(0, 268), 1);
     return new Int32Array(buffer, 0, 268);
   }
-  const rejectNorth = () => { drawing = () => {}; frame(); drawing = undefined; };
+  const drawWithoutInstall = () => { drawing = () => {}; frame(); drawing = undefined; };
   function accept(n) {
     drawing = () => {
       assert.equal(new Int32Array(buffer)[4], n);
-      if (n <= 3) assert.equal(env.vegas_web_data(n, 1100, 4), 1);
-      if (n === 2 && mode === 'merged') assert.equal(env.vegas_web_data(12, 1200, 76), 1);
+      if (!prepare && n <= 3) assert.equal(env.vegas_web_data(n, 1100, 4), 1);
+      if (!prepare && n === 2 && mode === 'merged') assert.equal(env.vegas_web_data(12, 1200, 76), 1);
       if (n === 2 && mode === 'old-cast') assert.equal(env.vegas_web_data(11, 0, 0), 0);
-      if (n === 3) env.vegas_web_data(9, 0, 0);
+      if (n === 3 && mode !== 'no-survey') env.vegas_web_data(9, 0, 0);
       if (n === 4 && (mode === 'merged' || mode === 'summer-only')) env.vegas_web_data(11, 0, 0);
       presented(n); // stand in for Browser.picture after the eligibility probe
     };
@@ -110,7 +122,7 @@ function fixture(mode) {
     assert.equal(status().level, n);
   }
   return { west, discarded, next, send, status, staged, readWeather, requests, env, buffer, accept,
-    posts, north, rejectNorth };
+    posts, north, drawWithoutInstall, due, yields };
 }
 
 test('exact length is provisional until EOF, trailing bytes cancel and discard', async () => {
@@ -308,7 +320,7 @@ test('failed map, retry and rejected bridge never retain a companion', async () 
   reply(second.map, northBytes);
   await turn();
   assert.equal(f.env.vegas_web_data(12, 0, 0), 76);
-  f.rejectNorth();
+  f.drawWithoutInstall();
   assert.equal(f.status().failed, false);
   assert.equal(f.env.vegas_web_data(12, 0, 0), 0);
   assert.equal(f.env.vegas_web_data(2, 0, 0), 0);
@@ -355,8 +367,8 @@ test('a complete-looking companion with a trailing byte stays unavailable until 
   assert.equal(body.locked, false);
 });
 
-async function reachWest(mode) {
-  const f = fixture(mode);
+async function reachWest(mode, prepare) {
+  const f = fixture(mode, prepare);
   f.send({ type: 'layers', count: 5 });
   if (mode === 'merged') {
     const cast = f.requests.shift();
@@ -408,3 +420,125 @@ for (const mode of ['west-v1', 'old-cast']) {
     assert.equal(f.posts.at(-1).oldWest, true);
   });
 }
+
+test('sliced North and Valley, then streamed West and Summerlin each require their own acknowledgement', async () => {
+  const ticks = [];
+  const f = await reachWest('merged', (env, n, buffer) => {
+    const second = ticks.at(-1) === n;
+    ticks.push(n);
+    if (n <= 3) {
+      assert.equal(env.vegas_web_data(n, second ? 1102 : 1100, 2), 1);
+      if (second) assert.deepEqual([...new Uint8Array(buffer, 1100, 4)], [...northBytes]);
+    }
+    if (n === 2) {
+      // A size probe must neither acknowledge the tick nor lose the cast on return.
+      assert.equal(env.vegas_web_data(12, 0, 0), 76);
+      assert.equal(env.vegas_web_data(12, 1200, 1), 0);
+      if (second) {
+        assert.equal(env.vegas_web_data(12, 1200, 76), 1);
+        assert.deepEqual(new Uint8Array(buffer, 1200, 76), envelope());
+      }
+    }
+    if (second) assert.equal(env.vegas_web_data(13, 0, 0), 1);
+  });
+  assert.deepEqual(f.requests.map(r => r.url), ['./summerlin.bin.gz']);
+  reply(f.requests.shift(), northBytes);
+  await turn();
+  assert.deepEqual(f.staged, [...northBytes]);
+  assert.deepEqual(ticks, [2, 2, 3, 3, 4, 4, 5, 5]);
+  assert.equal(f.status().incoming, 5);
+  f.accept(5);
+});
+
+test('a visible draw can run between preparation ticks without an early install or lost input', async () => {
+  let ticks = 0;
+  const f = fixture('no-survey', (env, n) => {
+    assert.equal(n, 2);
+    if (++ticks === 1) f.due();
+    else {
+      assert.equal(env.vegas_web_data(2, 1100, 4), 1);
+      assert.equal(env.vegas_web_data(13, 0, 0), 1);
+    }
+  });
+  f.send({ type: 'input', event: [1, 2, 3, 4] });
+  f.send({ type: 'view', view: [86400042, 12, 24] });
+  f.send({ type: 'layers', count: 2 });
+  assert.deepEqual(f.requests.map(j => j.url), ['./north.bin.gz']);
+  reply(f.requests.shift(), northBytes);
+  await turn();
+  assert.equal(ticks, 1);
+  assert.equal(f.status().incoming, 0);
+  assert.equal(f.yields.length, 1);
+  f.drawWithoutInstall(); // ordinary draw during loading, no candidate yet
+  const words = new Int32Array(f.buffer, 0, 272);
+  assert.deepEqual([...words.slice(3, 5)], [1, 0]);
+  assert.deepEqual([...words.slice(8, 12)], [1, 2, 3, 4]);
+  assert.deepEqual([...words.slice(268)], [1, 42, 12, 24]);
+  f.yields.shift()();
+  await turn();
+  assert.equal(ticks, 2);
+  assert.equal(f.status().incoming, 2);
+  f.accept(2);
+  assert.equal(words[3], 0);
+  assert.deepEqual([...words.slice(268)], [1, 42, 12, 24]);
+});
+
+test('sliced mode blocks West without matching survey and ignores premature part 11 probes', async () => {
+  for (const mode of ['no-survey', 'old-cast']) {
+    const f = fixture(mode, (env, n) => {
+      if (n <= 3) assert.equal(env.vegas_web_data(n, 1100, 4), 1);
+      assert.equal(env.vegas_web_data(13, 0, 0), 1);
+    });
+    const last = mode === 'no-survey' ? 3 : 4;
+    f.send({ type: 'layers', count: 5 });
+    for (let n = 2; n <= last; n++) {
+      reply(f.requests.shift(), northBytes);
+      await turn();
+      f.accept(n);
+    }
+    assert.equal(f.requests.length, 0);
+    assert.equal(f.status().requested, last);
+    assert.equal(f.posts.at(-1).index, last + 1);
+    assert.equal(f.posts.at(-1)[last === 3 ? 'missingSurvey' : 'oldWest'], true);
+  }
+});
+
+test('sliced rejection discards unread North cast and allows a retry without it', async () => {
+  let ticks = 0;
+  const f = fixture('merged', (env, n) => {
+    assert.equal(n, 2);
+    assert.equal(env.vegas_web_data(2, 1100, 4), 1);
+    assert.equal(env.vegas_web_data(12, 0, 0), ++ticks === 1 ? 76 : 0);
+    assert.equal(env.vegas_web_data(13, 0, 0), 1);
+  });
+  const a = pair(f);
+  reply(a.proof, envelope());
+  reply(a.map, northBytes);
+  await turn();
+  assert.equal(f.status().incoming, 2);
+  f.drawWithoutInstall();
+  assert.equal(f.env.vegas_web_data(12, 0, 0), 0);
+  assert.equal(f.status().requested, 1);
+  const b = pair(f);
+  b.proof.resolve({ ok: false });
+  reply(b.map, northBytes);
+  await turn();
+  f.accept(2);
+  assert.equal(ticks, 2);
+});
+
+test('an unacknowledged preparation is bounded and releases unread North inputs', async () => {
+  let ticks = 0;
+  const f = fixture('merged', () => { ticks++; });
+  const { proof, map } = pair(f);
+  reply(proof, envelope());
+  reply(map, northBytes);
+  await turn();
+  assert.equal(ticks, 512);
+  assert.equal(f.status().failed, true);
+  assert.equal(f.status().incoming, 0);
+  assert.equal(f.status().loading, false);
+  assert.equal(f.posts.at(-1).type, 'error');
+  assert.equal(f.env.vegas_web_data(12, 0, 0), 0);
+  assert.equal(f.env.vegas_web_data(2, 0, 0), 0);
+});
