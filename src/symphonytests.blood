@@ -1,0 +1,111 @@
+namespace projector
+
+test "Symphony three rooms, 134 curtain times and one triple date stay on their Las Vegas dates" {
+    let starts=[0i32;3]
+    let rooms=[SymphonyRoom.Hall,SymphonyRoom.Club,SymphonyRoom.Studio]
+    let dates=0i32
+    let pairs=0i32
+    let triples=0i32
+    // A fixed daily UTC sample lands at local noon or 13:00 across DST.
+    for i in 0i64..215 {
+        let now=1796155200000i64+86400000*i
+        let t=vegas_date(now)
+        let date=t.year*10000+t.month*100+t.day
+        let used=0i32
+        for j in 0u64..rooms.len() {
+            let bill=symphony_bills(date,rooms[j])
+            if bill.first==0 {assert bill==SymphonyBills{};continue}
+            used+=1
+            assert bill.span>=60 && bill.span<=150
+            assert bill.second==0 || bill.second>=bill.first+bill.span
+            for minute in [bill.first,bill.second] {
+                if minute==0 {continue}
+                starts[j]+=1
+                let at=now+(minute-t.hour*60).to_i64()*60000
+                let wall=vegas_date(at)
+                assert wall.day==t.day && 60*wall.hour+wall.minute==minute
+                let d=symphony_day(wall,DistrictClock{now:at,phase:at-9800000})
+                let g=if j==0 {d.hall} else if j==1 {d.club} else {d.studio}
+                assert g.light==256 && g.arrival>0
+                assert minute+bill.span+50<1440
+            }
+        }
+        if used>0 {dates+=1}
+        if used==2 {pairs+=1}
+        if used==3 {assert date==20270306;triples+=1}
+    }
+    assert dates==93 && starts[0]==63 && starts[1]==62 && starts[2]==9
+    assert pairs==14 && triples==1
+    assert symphony_bills(20261225,.Hall)==SymphonyBills{}
+    assert symphony_bills(20271227,.Hall)==SymphonyBills{}
+    assert symphony_bills(20270306,.Studio)==SymphonyBills{first:600,second:780,span:60}
+    assert symphony_bills(20270306,.Hall)==SymphonyBills{first:840,second:1170,span:150}
+    assert symphony_bills(20270306,.Club)==SymphonyBills{first:1020,second:1200,span:83}
+    assert symphony_bills(20270203,.Club)==SymphonyBills{first:1140,span:120}
+    assert symphony_bills(20270508,.Club)==SymphonyBills{first:1080,second:1230,span:83}
+    assert symphony_bills(20270613,.Hall)==SymphonyBills{first:840,second:1170,span:100}
+}
+
+test "Symphony parking, rain and overlapping audiences follow curtain time independently" {
+    let curtain=1798408800000i64
+    let dry=DistrictClock{now:curtain,phase:0}
+    let wet=DistrictClock{now:curtain,phase:0,sky:Conditions{rain:true}}
+    let fade=DistrictClock{now:curtain,phase:0,sky:Conditions{interpolated:true,wet:300}}
+    let before=vegas_date(curtain-3600000)
+    let early=symphony_day(before,dry).hall
+    let rain=symphony_day(before,wet).hall
+    assert symphony_day(vegas_date(curtain-7200000),dry).hall==SymphonyGate{}
+    assert early.arrival>0 && early.light==256 && early.departure==0
+    assert rain==symphony_day(before,fade).hall
+    assert rain.arrival<early.arrival && rain.cart>early.cart
+    let full=symphony_day(vegas_date(curtain-1710000),dry).hall
+    assert full.arrival==256 && full.cart==256 && full.curb>0
+    assert symphony_day(vegas_date(curtain+900000),dry).hall==SymphonyGate{light:256}
+    let out=symphony_day(vegas_date(curtain+7620000),dry).hall
+    assert out.departure==256 && out.arrival==0 && out.curb>0
+    assert symphony_day(vegas_date(curtain+10200000),dry).hall==SymphonyGate{}
+    let family=symphony_day(vegas_date(1804370820000),dry)
+    assert family.studio.departure==256 && family.hall.arrival>0 && family.club.light==0
+    let change=symphony_day(vegas_date(1804379820000),dry)
+    assert change.studio.light==0 && change.hall.departure==256 && change.club.arrival>0
+    let boman=symphony_day(vegas_date(1809829620000),dry)
+    assert boman.club.arrival>0 && boman.club.departure>0 && boman.studio.arrival>0
+    assert boman.hall==SymphonyGate{}
+    assert symphony_day(vegas_date(1798428600000),dry)==SymphonyDay{}
+}
+
+test "Symphony Downtown Loop has 24 calls inside each operating day and a stationary open door" {
+    for day in 0i32..7 {
+        let first=if day==5 || day==6 {15i32} else {11}
+        let calls=0i32
+        for m in 0i32..1440 {
+            let t=VegasTime{weekday:day,hour:m/60,minute:m%60}
+            let age=symphony_loop(t,0)
+            if t.hour<first || t.hour>=first+7 {assert age==900000;continue}
+            if age!=0 {continue}
+            let minute=m-first*60
+            if calls==0 {assert minute==4}
+            if calls==8 {assert minute==152}
+            if calls==23 {assert minute==418}
+            assert symphony_loop(t,743)==743 && symphony_loop(t,-1)==999
+            calls+=1
+        }
+        assert calls==24
+    }
+    let call=symphony_day(vegas_date(1798407129000),DistrictClock{now:1798407129000,phase:0})
+    assert call.loop_age==9000 && call.hall.arrival==256
+    let parked=symphony_stop(9000)
+    assert parked.alpha==256 && parked.doors==256
+    assert symphony_stop(-22000).alpha==0 && symphony_stop(30000).alpha==0
+    let v= -81.0f64
+    for i in -21999i32..30000 {
+        let bus=symphony_stop(i)
+        assert bus.at.v>=v && bus.at.v-v<1.1
+        v=bus.at.v
+        assert v-3.5> -92.6 && v+3.5<70.1
+        if bus.doors>0 {
+            assert bus.at.u==parked.at.u && v==parked.at.v
+            assert i>0 && i<20000
+        }
+    }
+}
