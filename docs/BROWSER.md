@@ -120,3 +120,19 @@ A native guarded test compared uneven 65,533-byte chunks and all footer splits a
 Headless Chrome 159 ran each public build six times on the same Mac, twice each at noon, dusk and night. Each build went first in three pairs. The median draw that attached the west map fell from 46.8 to 11.9 ms. Each new draw took 9.2–17.5 ms. Checking the incoming chunks still takes time. Median total time from the local west request to the first west frame was 473 ms before and 469 ms after. Peak linear memory plus explicit worker map buffers matched in every pair, reaching 383.25 MiB at noon and 382.88 MiB otherwise. These results measure local transfers with the live desktop running. They do not predict network speed.
 
 Run `blood test --release --guard -k 'West transfer'` to repeat the checksum comparison.
+
+### Keeping controls responsive during map downloads
+
+When many decoded chunks are already waiting, the worker can keep copying them while the draw timer waits. A visible worker now yields to the timer when a frame is due. It then gives the loader at least 8 ms before yielding again, even if rendering runs behind. Loading continues on the same connection, independently of draw callbacks. Hidden pages skip these yields.
+
+The same six launch sequences also included this worker with the checksumming program. The table compares it with the preceding worker on that same program. Each gap is the median of the longest interval between presented frames during each request, including the frame that attached the map.
+
+| Map | Earlier gap | New gap | Earlier time to first frame | New time to first frame |
+| --- | ---: | ---: | ---: | ---: |
+| North | 264.8 ms | 169.8 ms | 463.7 ms | 535.8 ms |
+| Valley | 245.4 ms | 141.7 ms | 515.4 ms | 652.1 ms |
+| West | 210.2 ms | 54.6 ms | 469.1 ms | 581.5 ms |
+
+The worker drew 12–15 frames during each west download, up from 2–3. Median local time to load all three extensions grew from 1.45 to 1.76 seconds while serving those additional frames. Peak tracked memory stayed the same in every comparison. The remaining north and valley pauses include 142 and 106 ms respectively for their first draws. The next step is to profile how much of that work can move to the incoming chunks.
+
+Both workers passed the same failure, retry and mixed-version checks. A deliberately slow, HTTP-decoded west transfer continued while hidden, including with a simulated overdue draw deadline. Resuming the page applied the queued minute step once and kept the camera at Home after a canceled jump. Without sunlight and with the older v1 north layer, the browser kept the prior map and matched all 19 reference frames in each case.
