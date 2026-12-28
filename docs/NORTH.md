@@ -92,6 +92,8 @@ Look between SAHARA, Westgate and the Convention Center. The [northbound](https:
 
 The [regular operating hours](https://www.lvmonorail.com/getting-monorail/) determine the first and last service periods. The previous evening determines service after midnight. Simulated headways of 4, 5, 6 or 7½ minutes fall within the [operator’s usual range](https://www.lvmonorail.com/frequently-asked-questions/). Train positions, wrap colours, 24-second Westgate stop and 46-second turnaround are illustrative. Special hours and service disruptions are not tracked.
 
+For [New Year’s Eve 2026](https://press.lvcva.com/news-releases/countdown-to-2027-las-vegas-delivers-skyline-fireworks-and-star-studded-stages-this-new-years-eve/s/7b810432-c3b2-41dd-8f7c-ef05846533ad), trains run for 43 hours straight from 7 AM on December 31 to 2 AM on January 2, Las Vegas time. This keeps service open early on January 1 and ends it an hour earlier than usual on January 2. The time dial selects service hours. The moving cars keep their normal animation speed.
+
 The four cars span about 41.6 metres, based on the [Las Vegas vehicle description in §4.2.2](https://mytdot.tn.gov/wp-content/uploads/2026/12/SE_Corridor_Monorail_Revised_Final_Report_020215.pdf#page=38). Each car follows the bends individually. The tower and station roofs conceal passing cars one section at a time. The guideways are shaded once in memory when the northern map loads. Existing maps work without a new bake.
 
 ## West edge of the northern cache

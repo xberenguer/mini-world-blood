@@ -2,6 +2,12 @@
 
 ## 27 December 2026
 
+### Browser travel beyond Downtown
+
+The [browser](docs/BROWSER.md#reaching-the-west-valley) now streams North Las Vegas Airport, Springs Preserve and Lake Sahara on demand. The public staging build passed all three destinations, a manual crossing and return, camera cancellation, clock controls, seven solar failure cases and five rejected west transfers. With matching private inputs, all 58 frames matched the native renderer. The [Pages file list](https://github.com/xberenguer/mini-world-blood/pull/77) accepts both previous releases and the extra public survey.
+
+Next, check memory use on a physical mobile device and measure map transition timing independently of network speed. A phone-sized desktop browser only checks layout and input.
+
 ### West valley, camera handoff and browser checks
 
 The optional [western map](docs/WEST.md) adds 13,074,432 ground samples. Six guarded tests exercised coverage, camera bounds, manual destination selection, the final half sample of the left wing and checkpoint compatibility. The first complete Mac and Linux ARM64 renders matched all nine fixed frames and the new map file. Each platform passed 120 independent crop checks and 144 cold redraws.
@@ -10,7 +16,9 @@ The [live Mac camera](https://github.com/xberenguer/mini-world-blood/pull/72) no
 
 The [hosted viewer](https://xberenguer.github.io/mini-world-blood/) at `2b08c7e` passed reload, manual movement, clock and local tower playback checks. With matching private inputs, 46 fixed browser frames matched all 195,952,640 native pixels. User artwork, clip packs, feeds and saved positions stay outside Git.
 
-Next, compare the procedural texture phase across all four western strips, verify map loading in the browser and add water traffic where there is evidence for it.
+A second preparation using five different cuts matched all 84,983,844 bytes of the four-strip map. Both native builds matched eleven proof frames including the two [Lake Sahara outings](docs/SAHARA.md). The lake check rewinds each trip to an hour when boats are absent and verifies exact replay. The same signed camera and millisecond arguments can now be used on both platforms with `--view-proof`.
+
+Next, verify late loading of west.bin in the browser, measure the join with the earlier map and connect surveyed traffic to the airport and preserve.
 
 ### Aircraft profiles and lighting
 

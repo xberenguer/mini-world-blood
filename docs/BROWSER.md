@@ -21,7 +21,7 @@ The public release runs a local simulation. It does not stream anyone’s deskto
 
 Open **?** to select the matching `strip.png` and `margins.png` from [desktop preparation](../README.md#las-vegas) together. Only use artwork you have permission to use. Your browser reads both locally. The default public map needs no personal files.
 
-The Strip opens with about 23 MB of compressed map data, a 5.6 MB shadow layer and the program. Downtown adds about 39 MB. Exploring the outer valley adds about 53 MB. A current browser with WebAssembly SIMD and gzip decompression is required.
+The Strip opens with about 23 MB of compressed map data, a 5.6 MB shadow layer and the program. Downtown adds about 39 MB. Exploring the outer valley adds about 53 MB. The optional [west valley](WEST.md) adds another 53 MB when you pan past the old Downtown boundary or choose North Las Vegas Airport, Springs Preserve or Lake Sahara. The initial view and the city tour do not require this download. A current browser with WebAssembly SIMD and gzip decompression is required.
 
 The public survey casts shadows across the central Strip and outlying districts. The direction follows Las Vegas solar time. Direct sunlight fades toward sunset and stays off overnight. Local illustrations keep their own lighting. The browser checks the shadow layer against each map as it arrives. A missing, slow, corrupt or outdated layer leaves the affected area on its original exposure.
 
@@ -49,6 +49,14 @@ Visit the local site. Test a stationary scene, both directions of motion, the cl
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The [survey build](https://github.com/xberenguer/mini-world-blood/blob/da77ae6dca1bef66610c811ec9ecf9e1fe441442/web/maps.sh) verifies the [December 26 Nevada extract](https://download.geofabrik.de/north-america/us/nevada-261226.osm.pbf) from Geofabrik, then projects the south, north and valley layers and their solar companion. An identical local extract can be passed via an absolute `PBF` path. No desktop wallpaper is used to build these layers.
 
 This product was made utilizing [VIIRS Nighttime Lights](https://eogdata.mines.edu/products/vnl/) data produced by the Earth Observation Group, Payne Institute for Public Policy, Colorado School of Mines. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Elvidge et al., 2017](https://doi.org/10.1080/01431161.2017.1342050). The [lighting model](NORTH.md) interpolates medians of five 2025 monthly radiance composites to guide simulated street lighting.
+
+## Reaching the west valley
+
+Each destination is a manual choice. During a download, click elsewhere or choose Home to cancel the jump. A late map can still finish loading, but it cannot take over the camera. An unavailable map leaves the current city running. Choose the destination again to retry. The west layer needs the matching sunlight and earlier maps. Reload the page if one of those files was absent or out of date.
+
+The browser and Mac matched 58 fixed frames across all 247,070,720 pixels with identical local plates, a 785-trip timetable and no live observations. The added frames cover all three western stops at several hours, including daytime and evening [Lake Sahara outings](SAHARA.md). The public view also crossed the old boundary in both directions, reached the far-left limit and returned to Home. A phone-sized viewport and reload kept the camera under manual control.
+
+A missing transfer, short or oversized file, bad checksum and well-formed file from a different survey each left the previous map and clock usable. The test canceled a jump before a good retry finished and checked that the camera stayed at Home until the next selection.
 
 ## December 27, 2026 rendering checks
 
