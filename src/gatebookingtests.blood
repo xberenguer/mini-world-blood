@@ -1,0 +1,77 @@
+namespace projector
+
+test "KLAS parked demand recovers the twelve LAS totals and leaves time between bookings" {
+    // January through September 2026, then October through December
+    // 2025. See the filters and units in docs/GATE-TURNS.md.
+    let total=0i32
+    for month in 1i32..=12 {
+        let m=(month-1).to_u64()
+        let days=[31i32,28,31,30,31,30,31,31,30,31,30,31][m]
+        let flights=[14695i32,13809,16215,15920,15744,14834,15557,15042,14630,16987,15445,15828][m]
+        assert ((gate_overnight(month)+gate_daily(month))*109*days+5000)/10000==flights
+        total+=flights
+    }
+    assert total==184706
+    for h in 0i32..24 {
+        for large in [true,false] {
+            let slot=if large {GATE_LONG} else {GATE_SHORT}
+            let last=0i64
+            for i in 0i32..1001 {
+                let span=gate_dwell(h,large,i*999)
+                assert span>=last && span>=27*60000 && span+9*60000<=slot*60000
+                last=span
+            }
+        }
+    }
+}
+
+test "KLAS parked stays hold across service days, Pacific clock changes and skipped opportunities" {
+    // Twelve two-day windows, including both time changes, using
+    // synthetic stand keys. No network, map or aircraft records.
+    let visits=0i32
+    let long=0i32
+    let short=0i32
+    let overnight=0i32
+    let midday=0i32
+    let midnight=vegas_january(2026).to_i64()*86400000+28800000
+    for d in [0i64,31,66,90,120,151,181,212,243,273,304,334] {
+        let start=midnight+d*86400000-43200000
+        let last=[0i64;57]
+        for step in 0i64..288 {
+            let ms=start+step*600000
+            let b=gate_bank(ms)
+            let prev=gate_bank(b.start-1)
+            let h=vegas_date(ms).hour
+            assert b.start<=ms && ms<b.start+b.span && prev.start+prev.span==b.start
+            for i in 0u64..57 {
+                let key=(i+1).to_i32()
+                let v=gate_visit(key,ms,b,prev)
+                if v.age==0 {assert last[i]<=ms;continue}
+                if h==1 || h==2 {overnight+=1}
+                if h==11 || h==12 {midday+=1}
+                let begin=ms-v.age
+                let end=begin+v.span
+                if last[i]>ms {assert last[i]==end;continue}
+                assert last[i]==0 || begin-last[i]>=300000
+                last[i]=end
+                if begin<start {continue}
+                assert v.month==vegas_date(begin).month
+                let first=gate_test_visit(key,begin+8000)
+                let final=gate_test_visit(key,end-8000)
+                assert first.age==8000 && final.age==v.span-8000
+                assert first.code==v.code && final.code==v.code
+                assert first.month==v.month && final.month==v.month
+                assert gate_test_visit(key,begin).age==0 && gate_test_visit(key,end).age==0
+                if v.span>4*3600000 {long+=1}
+                if v.span<70*60000 {short+=1}
+                visits+=1
+            }
+        }
+    }
+    // About 4.64 arrivals per stand per day, 16% long stays,
+    // a 69-minute median, and many more parked overnight.
+    assert visits>5900 && visits<6800
+    assert long*100>visits*13 && long*100<visits*19
+    assert short*100>visits*46 && short*100<visits*56
+    assert overnight*10>midday*18
+}
