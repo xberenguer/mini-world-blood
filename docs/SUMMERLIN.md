@@ -2,6 +2,8 @@
 
 The next western sheet continues the [West valley](WEST.md) projection by 2,688 samples. It covers x −6243 through −3556, y −1664 through 3199. This includes Las Vegas Ballpark and the lakes at Desert Shores. The measurements below describe ground lighting. They do not imply that any field or venue has its lamps on.
 
+See [Desert Shores from the water](SHORES.md) for the lagoon, seasonal park hours and the paddle boat replay.
+
 ## Night exposure
 
 The [radiance table](../src/summerlinlight.blood) adds 770 medians at 15 arcsecond spacing to the 2,553 used by the preceding regions. These are [VIIRS nighttime light measurements](https://eogdata.mines.edu/products/vnl/) from the Earth Observation Group at the Colorado School of Mines, via [Esri NighttimeLightsMDNB](https://di-lawimagery1.img.arcgis.com/arcgis/rest/services/NighttimeLightsMDNB/ImageServer). The source data are [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The simulation interpolates the rounded medians and sets the local exposure separately from vehicle lights, street lamps and building details.
