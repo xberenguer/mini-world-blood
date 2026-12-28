@@ -1,0 +1,27 @@
+# Passenger apron lighting at LAS
+
+With the public south survey loaded, pan to (3672, 392) at 21:00 Pacific on December 27, 2026. Look for pools of light on the concrete around the aircraft noses. The effect follows the mapped boarding positions, including vacant ones. The open fields, runways and taxi lights keep their original exposure.
+
+## Evidence and limits
+
+* [Bechtel's Terminal 3 construction record](https://www.bechtel.com/press-releases/bechtel-marks-major-milestone-at-mccarran-airport-expansion-project/) identifies apron lighting separately from taxiway lighting. The [Illuminating Engineering Society](https://ies.org/lda/las-vegass-mccarran-airport-retrofits-to-led-2/) and [2017 retrofit announcement](https://airportimprovement.com/article/las-vegas-mccarran-international-airport-retrofits-lighting-for-quality-efficiency-and-reduced-maintenance/) describe LED replacements on more than 170 poles near the gates. [Musco](https://intl.musco.com/es/harryreid/) describes fitting the original poles. The airport's [exterior lighting standard](https://fsweb.harryreidairport.com/fswebfile/88e00892-8a6e-493c-a6f3-ddc2dc8bcbb6/1401500/26%2056%2000%20Exterior%20Lighting.pdf?t=20211220-162838) calls for LEDs on new work and replacements.
+* The [Nevada extract](https://download.geofabrik.de/north-america/us/nevada.html) used here is dated December 26, 2026. Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). No local street-lamp node was close enough to identify a terminal mast. The [stand survey](../src/gatemap.blood) matches parking lead-ins to jet bridges. It found 106 usable lines across A–E before the moving-aircraft clearance check. Two lines can serve one gate.
+* The [USGS 3DEP Clark County point cloud](https://portal.opentopography.org/usgsDataset?dsid=NV_ClarkCo_2_B22) covers July 8 through August 1, 2022. The [45 measured positions](../src/apronreturns.blood) represent compact elevated objects near terminal faces. Their spacing, height and shape are consistent with potential lighting supports. The point cloud cannot identify individual luminaires, tell whether they still exist or measure their output.
+
+These are simulated work lights. Exact aim, color, brightness and operating hours are unknown. No live feed or certified photometric plan is used.
+
+## Reproducing the location check
+
+1. Use the [public point cloud](https://s3-us-west-2.amazonaws.com/usgs-lidar-public/NV_ClarkCo_2_B22/ept.json) at depths 6 and above. Around 110 OSM gate nodes, the local check retained 8,699,028 returns within 71 m of a gate. Estimate ground height in 3 m cells using class 2 returns, filling sparse cells from the nearest populated cell and averaging over a 3 × 3 neighborhood.
+2. Group elevated returns on a 0.5 m grid. Expand by one cell and use eight-way connectivity. Outside the terminal roofs the repeated elevations differ by concourse. Use a 14 m floor at A/B, 22 m at C/D and 16 m at E. Keep groups within 31 m of a gate with at least six returns, horizontal bounding diagonal 1–4.3 m and vertical range at most 2 m. Check the repeated median-height bands of 14.9–16.4 m, 23.6–25 m and 17–17.6 m respectively. Round coordinates to five decimal places and heights to tenths of a metre.
+3. The [bake](../src/apronlamps.blood) uses the nearest plausible candidate to a point 44 m toward the terminal, accepting only 22–70 m ahead of the aircraft center and at most 30 m to either side. In this survey 37 candidates served 57 lead-ins. For the other 49 lines, the model centers the beam on the lead-in using an estimated 17.3 m mounting height.
+
+Each work area tapers over ground distance and spreads with height. Overlapping beams use their maximum intensity. A sample needs four unobstructed concrete taps and no prior lamp glow or taxiway mask. The final pass adds reflected light after bloom, preventing spill onto a neighboring surface. Only the offline [south preparation](../MAP.md) changes. The cache format, runtime rendering and private plate stay unchanged.
+
+## Checks
+
+Run `blood test --release --guard -k 'Gate floodlights' -k 'KLAS' -k taxiway -k runway -k 'Gate ' -k 'gate '`. Prepare a fresh public map in a separate directory with `--sun-prepare` to keep the solar file bound to the new south checksum.
+
+Against `2a2212c`, the December 26 survey changed 20,439 night samples, raising their average 8-bit luma from 32.7 to 74.4. All daylight and traffic bytes matched. An independent check of the four subpixel positions against five runway, 343 taxiway and 30 taxilane ways found no intersection with their pavement or casing. The December 27 noon, 16:52, 21:00 and following 01:00 crops were checked at native scale with and without the experimental darker night exposure. Both noon comparisons matched exactly. Every changed pixel in the other six comparisons fell inside the 3,439 affected character cells.
+
+At the next survey, compare the candidate positions with an airport fixture inventory if one becomes public. Recheck the fixture directions and terminal changes before making stronger claims about individual stands.

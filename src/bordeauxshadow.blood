@@ -1,0 +1,48 @@
+namespace projector
+
+// The equal-height cross in the survey projects 18 samples forward
+// (tile rows 514 to 532). The painted caps are 19 apart. Keep the
+// shorter reach and the narrower visible cap at x=937..943.
+// sun is cast displacement per vertical metre, not the direction to light.
+fn bordeaux_cover(x:i32,y:i32,sun:MapPin)->f64 {
+    if sun.y>=0.0 || y<=486 {return 0.0}
+    let distance=if sun.x<0.0 {937-x} else {x-943}
+    if distance<=0 {return 0.0}
+    // Trace back from the wall. Stop at the nose or when the ray
+    // clears the roof, whichever comes first. Soften one sample.
+    let rise=std.f64.min(18.0/(-sun.y),(y-486).to_f64()/0.275)
+    roof_curve(std.f64.abs(sun.x)*rise-distance.to_f64()+0.5)
+}
+
+// Called on restored plate samples, before the room and sign passes.
+// Remove only a share of the day channel, retaining the night exposure.
+fn bordeaux_shadow(mut out:[u32],day:[u32],t:VegasTime,sky:Conditions,clip:PlateClip) {
+    if t.sun_up<=0 || t.sunlight<=0 || out.len()!=1280*832 || day.len()!=out.len() ||
+            clip.right<=910 || clip.left>=970 || clip.bottom<=489 || clip.top>=510 {return}
+    let sun=solar_shift(t,1.0)
+    if sun.y>=0.0 {return}
+    let cloud=if sky.interpolated {std.num.clamp(sky.cover,0,2048)} else {std.num.clamp(sky.clouds,0,8)*256}
+    let direct=roof_curve(t.sun_up.to_f64()/260000.0)*(1.0-0.82*cloud.to_f64()/2048.0)
+    // The face normal points toward increasing ground y. Undo the
+    // solar_shift denominator and normalize by strip_xy's y-axis scale.
+    let incidence=std.f64.min(1.0,(-sun.y)*std.num.max(70000,t.sun_up).to_f64()/270000.0)
+    let power=100.0*direct*incidence
+    if power<0.5 {return}
+    let bands=sky_bands(conditions_light(t,sky))
+    // Exactly the Bordeaux stone piers in parishotel. Exclude the
+    // ends below the trees and deck, glass, eaves and projecting nose.
+    for x in [910i32,912,917,919,922,927,932,949,951,956,963,966,969] {
+        if x<clip.left || x>=clip.right {continue}
+        let end=if x<935 {508i32} else {510}
+        for y in std.num.max(489,clip.top)..std.num.min(end,clip.bottom) {
+            let weight=std.f64.round(power*bordeaux_cover(x,y,sun)).to_u32()
+            if weight==0 {continue}
+            let i=(1280*y+x).to_u64()
+            let light=twilight(sun_pixel(day[i],0,bands),0,weight)
+            let c=out[i]
+            out[i]=rgb_lamp(((c>>16)&255).to_i32()-(light>>16).to_i32(),
+                ((c>>8)&255).to_i32()-((light>>8)&255).to_i32(),
+                (c&255).to_i32()-(light&255).to_i32())|(c&0xff000000)
+        }
+    }
+}

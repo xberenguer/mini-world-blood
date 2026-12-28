@@ -10,6 +10,20 @@ The shared renderer now distinguishes additional [engine layouts](docs/ENGINELAY
 
 Next, check the last eight archive hours when available. Keep unknown reports generic. At printable scale, compare high-wing trainers with the common low-wing aircraft against a range of backgrounds.
 
+### Unlit blocks and park lighting
+
+A [night exposure curve](docs/NIGHT.md) keeps saturated lamps bright while lowering the gray floor in the city, fields and airport. The 17:41 Sunset Park view showed fields 8 and 10 in use and 9 quiet. The lit outfield samples dropped from median luma 69.9 and 67.9 to 41.4 and 35.3 in the field lighting comparison. The schedule and surface reflectance are simulated.
+
+The 1,027 macOS release tests passed. The four updated portable proofs agreed on macOS and Linux ARM64. Next, test the same camera positions with separate daytime casts and apron lighting, including poses after a clock rewind.
+
+### Sunset Park night seam
+
+The [shared radiance grid](docs/VALLEY.md#night-light) now includes 82 missing medians derived from 410 VIIRS monthly readings. A single world lookup covers the central view and all three surveys. A strip of airport pavement used to transition away from a distant cell at the edge of the original plate. Its two neighbouring samples now both read 67. All 28,016,640 day samples and the road metadata remained identical after a fresh bake.
+
+The coverage test visits every ground position and checks overlapping exposures at eight joins. The release passed 1,023 macOS and 988 portable tests. Four fixed images matched on macOS and Linux ARM64. With and without the solar companion, the event and New Year checks passed, all four roof sites registered and the activity replay matched 708 redraws, 140 holds and 70 release blends.
+
+Next, separate sun shadows from the night bake and check the same pavement after the shadow contrast pass. Rebuild all four companion files together.
+
 ### Browser launch
 
 [Explore the city](https://xberenguer.github.io/mini-world-blood/) in a regular browser. The [release notes](docs/BROWSER.md) explain how to reproduce the public map, load personal artwork locally and verify a release. GitHub Pages built the Blood renderer and map from pinned public inputs on Linux x86-64. The published app passed a Chrome walkthrough from the Strip to Downtown and Sunset Park, with time shifts, touch movement and a clean restart.
