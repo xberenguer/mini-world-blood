@@ -2,6 +2,12 @@
 
 ## 27 December 2026
 
+### Illustrated browser scene
+
+Built [the illustrated edition](docs/BROWSER.md#illustrated-edition) in a clean Linux ARM64 directory. Both registered image planes agree with the reference desktop across all 8,519,680 bytes. The published RTC archive yields the same 785 trip patterns. A fresh browser loaded both without file selection. Phone and desktop checks covered the survey link, airport jump, manual override, time step, reset, reload, independent missing files, modified data, truncation and a stalled transfer. The source JPEG and personal files stay out of the release.
+
+Next, verify the deployed site against the same desktop frame sequence and keep any current observations separate from the simulation when the clock moves.
+
 ### Browser and desktop comparison
 
 The [preview](https://xberenguer.github.io/mini-world-blood/) now identifies the simulated Sphere display next to the local recording control. The two builds share the [Meadows round trips](docs/MEADOWS.md), moving aircraft and LED playback. Ground observations require the opt-in native data source. The hypothetical Lake Sahara boat is limited to the offline check.
