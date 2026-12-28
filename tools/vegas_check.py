@@ -75,8 +75,8 @@ SYNTHETIC = {
     "--nye-proof": "0bac911845be353b9b722e8adb91dd9937cf2b3335e7a7e5d1874d0a635df661",
 }
 CITY = {
-    "--show-proof": "2ee5c00c45cf88e460ee8cf743e257f38ad014f3468b0ca3eb516bccb26ccaff",
-    "--nye-proof": "50ebfd4d851f678c315a69928016dee0d817fc6ef9ff6ab18b14f44d59e58af6",
+    "--show-proof": "b3bdc1f7506fe087674b4cb25c8e169b3284e6affe06f6d7a0d047a6a9736110",
+    "--nye-proof": "1d16190c6df4be495a03b384632fc690df69dffcec57d8fd31ff97427b0b9e44",
 }
 RGB = "887085f2748ee4a02fa30f6504d4e1772d7885676c51962d15c229c54995ca33"
 
