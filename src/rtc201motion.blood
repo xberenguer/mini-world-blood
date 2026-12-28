@@ -1,0 +1,98 @@
+namespace projector
+
+// Coach centres in east or west metres from the entry to each lane.
+// Place the front door four metres ahead, beside the signed stop.
+fn rtc201_berths(west:bool)->[i32;5] {
+    if west {[44i32,515,854,1212,0]} else {[77i32,360,820,1106,1641]}
+}
+
+// Rebuild the same illustrative intermediate requests on a jump.
+// The ends always serve. A late-night trip has fewer intermediate
+// pickups, without changing the schedule or using passenger records.
+fn rtc201_requests(call:TerminalCall)->i32 {
+    let hour=((call.due-call.origin)/3600000)%24
+    let target=if hour<6 || hour>=22 {2i32} else {3}
+    let bits=0i32
+    for i in 1i32..4 {
+        if auto_seed(call.due/1000,20100+i+call.profile*4)%5<target {bits=bits|(1<<i)}
+    }
+    bits
+}
+
+// Keep the departure or pass at each published second. Each requested
+// stop has a five-second dwell, ten at the eastbound Rainbow timepoint.
+// Avoid inserting a short-hop stop that would need acceleration above
+// 1.2 m/s². From rest the symmetric triangular limit is a × time² / 4.
+fn rtc201_run(call:TerminalCall,requests:i32)->TerminalRun {
+    let run=TerminalRun{}
+    if call.due==0 || call.profile<0 || call.profile>=13 {return run}
+    let west=call.profile>=6
+    let times=rtc201_times(call.profile)
+    let centres=rtc201_berths(west)
+    let n=if west {4u64} else {5}
+    let first=call.due+times[0].to_i64()*1000
+    terminal_knot(mut run,first-(if west {14000i64} else {22000}),0,if west {7} else {9})
+    for i in 0u64..n {
+        let at=call.due+times[i].to_i64()*1000
+        let stop=i==0 || i+1==n
+        if !stop && (requests&(1<<i.to_i32()))!=0 {
+            let free=times[i]-times[i-1]-5
+            stop=run.knots[run.size-1].speed>0 || 3*free*free>=10*(centres[i]-centres[i-1])
+        }
+        if stop {
+            terminal_knot(mut run,at-(if i==0 && !west {10000i64} else {5000}),centres[i],0)
+            run.knots[run.size-1].doors=true
+            terminal_knot(mut run,at,centres[i],0)
+        } else {
+            let before=(centres[i]-centres[i-1])/(times[i]-times[i-1])
+            let after=(centres[i+1]-centres[i])/(times[i+1]-times[i])
+            terminal_knot(mut run,at,centres[i],std.num.min(9,std.num.min(before,after)))
+        }
+    }
+    let last=call.due+times[n-1].to_i64()*1000
+    terminal_knot(mut run,last+(if west {26000i64} else {13000}),if west {1497} else {1740},13)
+    run
+}
+
+// Solve the distance integral for the lower cruise-speed root. Ramp
+// at 1.2 m/s² up to that speed and back to the next knot's speed.
+// Every segment can be sampled independently, including skipped stops.
+fn rtc201_move(a:TerminalKnot,b:TerminalKnot,phase:i64)->TerminalPosition {
+    if b.at<=a.at || phase<a.at || phase>b.at {return TerminalPosition{}}
+    if a.metre==b.metre {return terminal_move(a,b,phase)}
+    let elapsed=(phase-a.at).to_f64()/1000.0
+    let length=(b.metre-a.metre).to_f64()
+    let duration=(b.at-a.at).to_f64()/1000.0
+    let u=a.speed.to_f64()
+    let w=b.speed.to_f64()
+    let sum=1.2*duration+u+w
+    let disc=sum*sum-2.0*(u*u+w*w+2.4*length)
+    if disc<0.0 {return TerminalPosition{}}
+    let cruise=0.5*(sum-std.f64.sqrt(disc))
+    let rise=(cruise-u)/1.2
+    let fall=(cruise-w)/1.2
+    let tail=duration-elapsed
+    let speed=cruise
+    let distance=cruise*elapsed-0.6*rise*rise
+    if elapsed<rise {
+        speed=u+1.2*elapsed
+        distance=elapsed*(u+speed)*0.5
+    } else if tail<fall {
+        speed=w+1.2*tail
+        distance=length-tail*(speed+w)*0.5
+    }
+    TerminalPosition{at:a.metre.to_f64()+distance,speed:speed,power:256,
+        brake:tail<fall || speed<0.12}
+}
+
+fn rtc201_position(run:TerminalRun,phase:i64)->TerminalPosition {
+    if run.size<2 || phase<run.knots[0].at || phase>=run.knots[run.size-1].at {return TerminalPosition{}}
+    for i in 1u64..run.size {
+        if phase>=run.knots[i].at {continue}
+        let pos=rtc201_move(run.knots[i-1],run.knots[i],phase)
+        let edge=std.num.min(phase-run.knots[0].at,run.knots[run.size-1].at-phase)
+        pos.power=pos.power*lamp_fade(edge.to_i32(),3300)/256
+        return pos
+    }
+    TerminalPosition{}
+}
