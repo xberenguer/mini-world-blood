@@ -2,6 +2,8 @@
 
 [St John the Baptist Greek Orthodox Church](https://www.vegasgreekorthodox.com/contact/) is at 5300 South El Camino Road. The [parish history](https://www.vegasgreekorthodox.com/our-history) describes the church and shows the front elevation. See the [parish calendar](GREEKCALENDAR.md) for services and festivals and [Hacienda and Russell](HACIENDATRAFFIC.md) for the surrounding traffic.
 
+Watch [a reader cross the courtyard](BOOKSTORE.md) after Sunday liturgy or during weekday bookstore hours.
+
 ## Registering the site
 
 The [site plan](../src/johnplan.blood) traces [the parish](https://www.openstreetmap.org/way/27525093), [nave](https://www.openstreetmap.org/way/1263981711), [hall and west wing](https://www.openstreetmap.org/way/1236461294) and [small service building](https://www.openstreetmap.org/way/1263981712). Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0. The three gates open toward Hacienda and El Camino. Projected vertices are in decimetres around 36.091667 N, 115.228384 W. The valley loader verifies four local patches on the day layer before enabling the model. A different footprint leaves the base survey intact.

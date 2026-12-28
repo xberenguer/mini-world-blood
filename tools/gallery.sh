@@ -6,16 +6,20 @@ export LC_ALL=C
 root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 mode=${1:-check}
 ff=${FFMPEG:-ffmpeg}
-command -v "$ff" >/dev/null || { echo 'FFmpeg required' >&2; exit 1; }
+if [[ $mode != survey ]]; then
+    command -v "$ff" >/dev/null || { echo 'FFmpeg required' >&2; exit 1; }
+fi
 out="$root/docs/gallery"
-if [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
+if [[ $mode == survey && $# == 2 ]]; then
+    maps=$(cd -- "$2" && pwd -P)
+elif [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
     maps=$(cd -- "$2" && pwd -P)
     parent=$(cd -- "$(dirname -- "$3")" && pwd -P)
     [[ "$parent" != "$root" && "$parent" != "$root/"* ]]
     out="$parent/$(basename -- "$3")"
     mkdir -- "$out"
 elif [[ $mode != check || $# -gt 1 ]]; then
-    echo 'Usage: tools/gallery.sh check | tools/gallery.sh render MAPS NEW_DIRECTORY | tools/gallery.sh site SITE NEW_DIRECTORY' >&2
+    echo 'Usage: tools/gallery.sh check | tools/gallery.sh survey MAPS | tools/gallery.sh render MAPS NEW_DIRECTORY | tools/gallery.sh site SITE NEW_DIRECTORY' >&2
     exit 2
 fi
 work=$(mktemp -d)
@@ -35,7 +39,7 @@ if [[ $mode != check ]]; then
     # The archive also visits Spanish Trail, across the west join.
     # Only site mode can opt into the separately verified Pages inputs.
     layers=(south north valley sun)
-    if [[ $mode == render || -f "$maps/west.bin.gz" ]]; then
+    if [[ $mode != site || -f "$maps/west.bin.gz" ]]; then
         layers+=(west)
         if [[ -f "$maps/summerlin.bin.gz" ]]; then layers+=(summerlin); fi
     fi
@@ -78,6 +82,10 @@ EDITION
     done > expected-maps
     [[ $(wc -l < expected-maps) == "${#layers[@]}" ]]
     "${check[@]}" < expected-maps
+    if [[ $mode == survey ]]; then
+        "$gallery" --survey-check
+        exit 0
+    fi
 fi
 
 # Prefer RGB throughout. Chroma subsampling and dithering can add a third

@@ -4,12 +4,14 @@ namespace projector
 // The illustrated centre shares the horizon through its own ground mask.
 const SUN_W:i32=768
 const SUN_H:i32=544
+const SUN_TILES:u64=768*544
 struct SolarGrid {
     data:Option<Vec<u8>> = .None
     // Signed x remains relative to the SUN1 origin, including west of it.
     west:Option<Vec<u8>> = .None
     summerlin:Option<Vec<u8>> = .None
     strength:i32=0,epoch:i64= -1,x:i32=0,y:i32=0
+    // Ordinary horizon, optionally followed by one byte of short tips per tile.
     shade:Option<Vec<u8>> = .None
     // A survey-only centre has no illustration to protect. A streaming
     // host can also encounter a map file from a different generation.
@@ -76,6 +78,56 @@ fn solar_clear(data:[u8],band_id:i32,mut pixels:[u32],mut valley:[u8]) {
     }
 }
 
+// Sparse contact estimate on the first half of a neighbouring tile.
+// SUN1 stores the maximum, not a footprint. Require a closed caster,
+// codes 2..5, and cap the near half at 56/255 (about a quarter of
+// full overlap). Retire both axes as the tip reaches a whole tile.
+priv fn solar_tips(sun:MapPin)->[u8;6] {
+    let table=[0u8;6]
+    let x=std.f64.round(std.f64.abs(sun.x)*256.0/1.1).to_i32()
+    let y=std.f64.round(std.f64.abs(sun.y)*256.0/1.1).to_i32()
+    for h in 2i32..6 {
+        let limit=2*(256-h*std.num.max(x,y))
+        if limit<=0 {break}
+        let a=std.num.min(7,(std.num.min(limit,x*h)+8)/16)
+        let b=std.num.min(7,(std.num.min(limit,y*h)+8)/16)
+        if a>0 {table[h.to_u64()]=(if sun.x<0.0 {8+a} else {a}).to_u8()}
+        if b>0 {table[h.to_u64()]|=((if sun.y<0.0 {8+b} else {b})*16).to_u8()}
+    }
+    table
+}
+
+@inline
+fn solar_plane_size(n:u64)->bool {n==SUN_TILES || n==2*SUN_TILES}
+
+// The low nibble addresses X, the high one Y. Bit 3 selects the
+// near half (odd for a negative cast). One predecessor per axis.
+// Both axes and the original horizon compete for ONE exposure.
+@inline
+fn solar_weight(shade:[u8],at:u64,col:i32,row:i32)->i32 {
+    let w=shade[at].to_i32()
+    if shade.len()!=2*SUN_TILES || w>=56 {return w}
+    let edge=shade[SUN_TILES+at].to_i32()
+    if edge==0 {return w}
+    if (edge&8)==(col%2)*8 {w=std.num.max(w,(edge&7)*8)}
+    if (edge&128)==(row%2)*128 {w=std.num.max(w,(edge&112)/2)}
+    w
+}
+
+// Use signed world tile coordinates even at the western join. The
+// original guard already includes the preceding column and row.
+@inline
+priv fn solar_tip_write(mut shade:[u8],x:i32,y:i32,tip:u8) {
+    if (tip&15)!=0 && y>=0 && y<SUN_H {
+        let col=if (tip&8)!=0 {x-1} else {x+1}
+        if col>=0 && col<SUN_W {shade[SUN_TILES+(y*SUN_W+col).to_u64()]|=tip&15}
+    }
+    if (tip&240)!=0 && x>=0 && x<SUN_W {
+        let row=if (tip&128)!=0 {y-1} else {y+1}
+        if row>=0 && row<SUN_H {shade[SUN_TILES+(row*SUN_W+x).to_u64()]|=tip&240}
+    }
+}
+
 // One parallel horizon per integer ray. The shear is anchored at the
 // map origin, so an identical tile sees identical upstream samples after
 // a pan. The projected drop is measured in 1/256 of a tile. A partial
@@ -117,8 +169,11 @@ fn solar_horizon_at(mut shade:[u8],raw:[u8],west:[u8],outer:[u8],ox:i32,oy:i32,s
     let added=if across {WEST_SUN_W} else {1i32}
     let width=if across {SUN_W} else {1i32}
     // With |slope| <= 1, j - shear stays in [-5119,5310] on either
-    // axis, including the second western strip. Offset only the ray index. Shifting line before rounding
-    // would move shadows on existing streets near diagonal boundaries.
+    // axis, including the second western strip. Offset only the ray
+    // index. Shifting line before rounding would move shadows on
+    // existing streets near diagonal boundaries.
+    let tips=solar_tips(sun)
+    let detail=shade.len()==2*SUN_TILES
     let horizon=[0i32;11136]
     for step in -guard..size {
         let line=first+sign*step
@@ -142,6 +197,17 @@ fn solar_horizon_at(mut shade:[u8],raw:[u8],west:[u8],outer:[u8],ox:i32,oy:i32,s
             let h=if j<far {outer[2*(extra+WEST_SUN_W+j*added).to_u64()].to_i32()}
                 else if j<split {west[2*(extra+j*added).to_u64()].to_i32()}
                 else {raw[32+2*(base+j*stride).to_u64()].to_i32()}
+            if detail && h>=2 && h<=5 && tips[h.to_u64()]!=0 {
+                // The caster and its coverage must come from the same sheet.
+                let bits=if j<far {outer[1+2*(extra+WEST_SUN_W+j*added).to_u64()]}
+                    else if j<split {west[1+2*(extra+j*added).to_u64()]}
+                    else {raw[33+2*(base+j*stride).to_u64()]}
+                if (bits&15)==0 {
+                    let x=if across {line} else {j}
+                    let y=if across {j} else {line}
+                    solar_tip_write(mut shade,x-ox,y-oy,tips[h.to_u64()])
+                }
+            }
             let last=horizon[ray]
             horizon[ray]=std.num.max(last,distance+h*reach)
             if step>=0 && j>=low && j<low+side && last>distance-128 {
@@ -166,12 +232,17 @@ fn solar_update(mut grid:SolarGrid,p:Pan,t:VegasTime,sky:Conditions,now:i64)->bo
     // Divide from a nonnegative origin so odd western offsets floor.
     let x=std.num.max(left,(p.x-PAN_SUMMERLIN)/4-2*WEST_SUN_W)
     let y=(p.y-PAN_NORTH)/4
+    // survey_crop repeats its final column and row at the valley limits.
+    // Keep the full lookahead at every interior origin, including half steps.
     if grid.epoch==epoch && x>=grid.x && y>=grid.y &&
-            x+641<=grid.x+SUN_W && y+417<=grid.y+SUN_H {return changed}
+            std.num.min(x+641,SOLAR_W)<=grid.x+SUN_W &&
+            std.num.min(y+417,SOLAR_H)<=grid.y+SUN_H {return changed}
     grid.x=std.num.clamp(x-64,left,SOLAR_W-SUN_W)
     grid.y=std.num.clamp(y-64,0,SOLAR_H-SUN_H)
-    let shade=Vec.filled((SUN_W*SUN_H).to_u64(),0u8)
     let sun=solar_shift(vegas_date(epoch*10000+5000),1.0)
+    let tips=solar_tips(sun)
+    let size=if (tips[2]|tips[3]|tips[4]|tips[5])==0 {SUN_TILES} else {2*SUN_TILES}
+    let shade=Vec.filled(size,0u8)
     if grid.west is .Some(west) {
         if grid.summerlin is .Some(outer) {solar_horizon_at(mut shade,data,west,outer,grid.x,grid.y,sun)}
         else {solar_horizon(mut shade,data,west,grid.x,grid.y,sun)}
@@ -224,7 +295,11 @@ priv fn solar_samples(mut dst:[u32],x:i32,y:i32,grid:SolarGrid,shade:[u8],tiles:
     for i in first.to_u64()..last.to_u64() {
         let col=start+i.to_i32()
         let u=col/2
-        let w=shade[(base+u).to_u64()].to_i32()
+        let at=(base+u).to_u64()
+        // Mixed roof/ground tiles retain only their original exposure.
+        let w=if shade.len()==2*SUN_TILES && tiles[2*u.to_u64()]==0 {
+            solar_weight(shade,at,col,row)
+        } else {shade[at].to_i32()}
         if w==0 {continue}
         let bit=(col%2+2*(row%2)).to_u8()
         if (tiles[1+2*u.to_u64()]&(1u8<<bit))==0 {continue}
@@ -240,4 +315,39 @@ priv fn solar_samples(mut dst:[u32],x:i32,y:i32,grid:SolarGrid,shade:[u8],tiles:
         }
         if power>0 {dst[i]=solar_tone(dst[i],power)}
     }
+}
+
+test "A pinned valley camera keeps its cached horizon at the east and south limits" {
+    let noon=1782068400000i64
+    let grid=SolarGrid{strength:100,epoch:noon/10000,data:.Some(Vec.filled(SOLAR_BASE,0u8))}
+    for p in [valley_pan(PAN_FAR_EAST,PAN_NORTH),valley_pan(PAN_WEST,PAN_FAR_SOUTH),
+              valley_pan(PAN_FAR_EAST,PAN_FAR_SOUTH)] {
+        grid.x=if p.x==PAN_FAR_EAST {SOLAR_W-SUN_W} else {0}
+        grid.y=if p.y==PAN_FAR_SOUTH {SOLAR_H-SUN_H} else {0}
+        // A same-epoch rebuild also returns false. This marker cannot
+        // survive a re-sweep of the empty synthetic height field.
+        let field=Vec.filled(2*SUN_TILES,0u8)
+        field[SUN_TILES]=7
+        grid.shade=.Some(field)
+        assert !solar_update(mut grid,p,vegas_date(noon),Conditions{},noon)
+        let .Some(cached)=grid.shade else {assert false;return}
+        assert cached.len()==2*SUN_TILES && cached[SUN_TILES]==7
+    }
+}
+
+test "Short tips retire near the horizon and preserve the sign of the short Y axis" {
+    let dawn=1797866020000i64
+    let low=solar_tips(solar_shift(vegas_date(dawn+5000),1.0))
+    for v in low {assert v==0}
+    let noon=solar_tips(solar_shift(vegas_date(1782068405000i64),1.0))
+    assert noon[4]==0x9e
+    let last=solar_tips(MapPin{x:126.0*1.1/256.0})
+    let off=solar_tips(MapPin{x:127.0*1.1/256.0})
+    assert last[2]==1 && off[2]==0
+    // A negative Y cast from just below the crop reaches its last odd row.
+    let field=Vec.filled(2*SUN_TILES,0u8)
+    solar_tip_write(mut field,0,SUN_H,noon[4])
+    let i=((SUN_H-1)*SUN_W).to_u64()
+    assert field[SUN_TILES+i]==0x90
+    assert solar_weight(field,i,0,0)==0 && solar_weight(field,i,0,1)==8
 }

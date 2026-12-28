@@ -209,37 +209,28 @@ fn mac_application(kind:MacMode)->Option<MacObject> needs {Cocoa,std.sys.Stdio} 
     .Some(app)
 }
 
-fn mac_window(mut day:[u32],mut night:[u32],mut margins:[u32],mut dark:[u32],kind:MacMode,initial:MacStartup)->i32 needs {std.tasks.Tasks,Cocoa,MacImage,MacFeedNet,std.sys.Fs,std.sys.Stdio} {
+// A ready window is owned by mac_window. Its layer stays in the
+// caller's autorelease pool. No window is ordered until the first image.
+@derive(Copy)
+enum MacPreparation {Pending,Failed(i32),Ready(MacObject,MacObject)}
+
+fn mac_prepare_window(app:MacObject,kind:MacMode,mut setup:MacStartup)->MacPreparation needs {Cocoa,MacImage,std.sys.Stdio} {
     let desktop=kind==.Desktop || kind==.Tour || kind==.LiveDesktop
-    let pool=Cocoa.new(Cocoa.pool())
-    defer Cocoa.drain(pool)
-    let ready=margins.len()!=0
-    let setup=initial
-    let (pending,map)=if mac_parallel_window(kind,ready) {
-        let (p,loaded)=mac_load_window(kind,mut setup)
-        join_exposures(mut day,mut night,mut margins,mut dark,mut loaded)
-        (p,loaded)
-    } else {
-        let loaded=if ready {local_map(mut day,mut night,mut margins,mut dark)} else {no_extension()}
-        (mac_application(kind),loaded)
-    }
-    let .Some(app)=pending else {return 2}
-    night_plate(mut night,mut dark)
+    let before=if kind==.Check {MacImage.clock(4)} else {0u64}
     // Finish a CLI check launch under the prohibited activation policy.
     // Switch only this process to accessory before creating the window.
     if kind==.Check && (Cocoa.current_policy(app)!=2 || Cocoa.active(app)!=0 ||
             Cocoa.policy(app,1)==0 || Cocoa.current_policy(app)!=1 || Cocoa.active(app)!=0) {
         std.sys.Stdio.eprintln("Window check could not start as an inactive accessory")
-        return 4
+        return .Failed(4)
     }
-    let .Some(screen)=Cocoa.main_screen(Cocoa.screen()) else {return 2}
+    let .Some(screen)=Cocoa.main_screen(Cocoa.screen()) else {return .Failed(2)}
     let area=Cocoa.frame(screen)
     let width=std.f64.min(1280.0,std.f64.min(area.w*0.8,area.h*0.75/0.65))
     let rect=if desktop {area} else {MacRect{w:width,h:width*0.65}}
     // Titled, closable, miniaturizable and resizable. Buffered backing.
-    let .Some(w)=Cocoa.init(Cocoa.alloc(Cocoa.window()),rect,if desktop {0} else {15},2,0) else {return 2}
+    let .Some(w)=Cocoa.init(Cocoa.alloc(Cocoa.window()),rect,if desktop {0} else {15},2,0) else {return .Failed(2)}
     Cocoa.auto_close(w,0)
-    defer Cocoa.release(w)
     if kind==.Check {
         // A bundled process can receive the launch hide notification
         // on the first poll. Only this diagnostic stays ordered behind
@@ -248,7 +239,7 @@ fn mac_window(mut day:[u32],mut night:[u32],mut margins:[u32],mut dark:[u32],kin
         Cocoa.restore(w,0)
         Cocoa.click_through(w,1)
         Cocoa.set_level(w,MAC_CHECK_LEVEL)
-        if !mac_check_window(app,w) {return 4}
+        if !mac_check_window(app,w) {Cocoa.release(w);return .Failed(4)}
     }
     Cocoa.title(w,mac_text(c"Mini World — Las Vegas"))
     Cocoa.background(w,Cocoa.black(Cocoa.color()))
@@ -262,7 +253,10 @@ fn mac_window(mut day:[u32],mut night:[u32],mut margins:[u32],mut dark:[u32],kin
         Cocoa.behavior(w,1|16|64)
         Cocoa.can_hide(w,0)
         Cocoa.place(w,area,1)
-        if Cocoa.ignores(w)==0 || Cocoa.level(w)!=level || level>=Cocoa.window_level(18).to_i64() {return 2}
+        if Cocoa.ignores(w)==0 || Cocoa.level(w)!=level || level>=Cocoa.window_level(18).to_i64() {
+            Cocoa.release(w)
+            return .Failed(2)
+        }
         std.sys.Stdio.eprintln("Desktop · level ${level} below icons · click-through")
     } else {
         Cocoa.minimum(w,MacPair{x:320.0,y:208.0})
@@ -273,6 +267,35 @@ fn mac_window(mut day:[u32],mut night:[u32],mut margins:[u32],mut dark:[u32],kin
     let view=Cocoa.view(w)
     Cocoa.host(view,layer)
     Cocoa.enable(view,1)
+    if kind==.Check {setup.window=MacImage.clock(4)-before}
+    .Ready(w,layer)
+}
+
+fn mac_window(mut day:[u32],mut night:[u32],mut margins:[u32],mut dark:[u32],kind:MacMode,initial:MacStartup)->i32 needs {std.tasks.Tasks,Cocoa,MacImage,MacFeedNet,std.sys.Fs,std.sys.Stdio} {
+    let pool=Cocoa.new(Cocoa.pool())
+    defer Cocoa.drain(pool)
+    let ready=margins.len()!=0
+    let setup=initial
+    let prepared=MacPreparation.Pending
+    let (pending,map)=if mac_parallel_window(kind,ready) {
+        let (p,loaded)=mac_load_window(kind,mut setup,mut prepared)
+        join_exposures(mut day,mut night,mut margins,mut dark,mut loaded)
+        (p,loaded)
+    } else {
+        let loaded=if ready {local_map(mut day,mut night,mut margins,mut dark)} else {no_extension()}
+        (mac_application(kind),loaded)
+    }
+    let .Some(app)=pending else {return 2}
+    night_plate(mut night,mut dark)
+    if prepared is .Pending {prepared=mac_prepare_window(app,kind,mut setup)}
+    if prepared is .Failed(error) {return error}
+    let .Ready(w,layer)=prepared else {return 2}
+    defer Cocoa.release(w)
+    if setup.early && (Cocoa.visible(w)!=0 || Cocoa.mini(w)!=0 || (kind==.Check && !mac_check_window(app,w))) {
+        std.sys.Stdio.eprintln("Window preflight lost hidden placement")
+        if Cocoa.visible(w)!=0 || Cocoa.mini(w)!=0 {Cocoa.close(w)}
+        return 4
+    }
     let code=mac_loop(app,w,layer,day,night,margins,dark,kind,move map,setup)
     if Cocoa.visible(w)!=0 || Cocoa.mini(w)!=0 {Cocoa.close(w)}
     code
@@ -343,6 +366,8 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
     let original=Vec.filled(if check {2560*1664} else {0},0u32)
     let trace=Vec.filled(if check {MAC_WINDOW_FRAMES} else {0},MacCheckFrame{})
     let ordered=0u64
+    let second=0u64
+    let poll=MacFirstPoll{}
     let blocked=0u64
     let animated=false
     let nominal=0u64
@@ -389,7 +414,9 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
                 }
             }
             let visible=Cocoa.visible(w)!=0
-            let asleep=mac_window_asleep(check,Cocoa.mini(w)!=0,Cocoa.hidden(app)!=0)
+            let mini=Cocoa.mini(w)!=0
+            let hidden=Cocoa.hidden(app)!=0
+            let asleep=mac_window_asleep(check,mini,hidden)
             if check && (!visible || asleep || !mac_check_window(app,w)) {
                 std.sys.Stdio.eprintln("Window check lost its visible, inactive window after ${frames} submissions")
                 return 4
@@ -400,6 +427,7 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
             if check {
                 trace[frames].poll+=polled-monotonic
                 trace[frames].dispatch+=tick-polled
+                if frames==1 {mac_first_poll(mut poll,monotonic,next,polled,hidden)}
             }
             if tick<next {continue}
             // A display change can leave the window wholly off screen.
@@ -471,6 +499,7 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
             if steady {timing.send+=MacImage.clock(12)-drawn_cpu}
             if check || steady {
                 if check {
+                    if frames==1 {second=sent-setup.opened}
                     let previous=if frames==0 {start} else {submissions.last}
                     mac_check_submit(mut trace[frames],previous,drawn,timing.packed_at,sent,state.copied,state.spills)
                     work+=trace[frames].draw
@@ -526,6 +555,9 @@ fn mac_loop(app:MacObject,w:MacObject,layer:MacObject,day:[u32],night:[u32],marg
                 if !mac_check_window(app,w) || Cocoa.visible(w)==0 || Cocoa.mini(w)!=0 {return 4}
                 std.sys.Stdio.eprintln("Window check · accessory behind ordinary windows · click-through · no activation or restoration · ${blocked} activation events withheld")
                 std.sys.Stdio.eprintln("Window startup through order ${ordered/1000} µs · setup ${(start-setup.opened)/1000} µs including ${setup.polls} launch polls in ${setup.pump/1000} µs")
+                std.sys.Stdio.eprintln("Window preflight · map and AppKit ${setup.parallel/1000} µs · waiting for map ${setup.waiting/1000} µs · prepare window ${setup.window/1000} µs · queued ${setup.queued}")
+                std.sys.Stdio.eprintln("Window overlap · prepared during load ${setup.early} · layer peek ${setup.peeked} · took ${setup.layer_poll/1000} µs")
+                std.sys.Stdio.eprintln("Window second submission ${second/1000} µs · ${poll.count} polls · first requested ${poll.wait/1000} µs · took ${poll.elapsed/1000} µs · app hidden ${poll.hidden}")
                 mac_check_report(trace)
                 std.sys.Stdio.eprintln("${frames} updates in ${elapsed} ms · ${resized} backing sizes · RGB changed ${animated} · ${work/(frames*1000)} µs draw · ${uploads/(frames*1000)} µs upload")
                 std.sys.Stdio.eprintln("Submission gaps over 1.5 intervals ${submissions.gaps} · worst ${submissions.worst/1000} µs · ${cpu} µs process CPU/update")

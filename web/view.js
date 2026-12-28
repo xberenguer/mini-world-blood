@@ -235,6 +235,7 @@ worker.onmessage = ({ data }) => {
     // Do not retry a failed edge automatically on every stationary frame.
     requested = data.index;
     notice(data.oldWest ? 'Summerlin needs a newer west map. Reload to check for an update.'
+      : data.missingSurvey ? 'The west valley needs matching maps and sunlight data. Reload to try again.'
       : 'Map extension unavailable. ' + retry);
   }
   if (data.type === 'error') notice('Couldn’t start the city. Reload to retry. ' + data.message, true);

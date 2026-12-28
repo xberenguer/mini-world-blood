@@ -12,7 +12,7 @@ let level = 0, requested = 1, incoming = 0, loading = false;
 let artwork, artworkChanged = false, imageSource = 'survey';
 const maps = new Map(), events = [];
 const streamed = new Set();
-let transferring = 0;
+let transferring = 0, sliced = false, prepared = false;
 let nextDraw = Infinity, replay;
 
 // The worker invokes the suspended Blood loop synchronously. Keep only
@@ -80,9 +80,6 @@ function cancelWeather() {
 async function readLayer(index, signal, activity) {
   const [name, size, part] = layers[index];
   const partial = streamed.has(part);
-  // Blood advertises part 11 only after accepting a matching v2 west.
-  // Never fetch a full Summerlin file for an older survey or viewer.
-  if (part === 11 && !partial) throw new Error('No matching western survey.');
   const response = await fetch('./' + name + '.bin.gz', { signal });
   if (!response.ok) throw new Error('Could not load ' + name + ' map.');
   // Some HTTP hosts decode gzip themselves. Use the decoded bytes in that case.
@@ -140,11 +137,39 @@ async function readLayer(index, signal, activity) {
   if (!partial) maps.set(part, bytes.subarray(0, used));
 }
 
+// Let a visible draw run between short Blood preparation steps. A
+// transfer tick leaves user input and the replay clock alone. The
+// largest sheet needs fewer than 360 ticks at current chunk sizes.
+async function prepareLayer() {
+  prepared = false;
+  let yieldAfter = 0;
+  for (let i = 0; i < 512 && !failed; i++) {
+    if (!hidden && performance.now() >= Math.max(nextDraw, yieldAfter)) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      yieldAfter = performance.now() + 8;
+    }
+    transfer(12, null);
+    if (prepared) return;
+  }
+  if (!failed) stop(new Error('Unable to finish map preparation.'));
+}
+
+function unavailable(index, reason) {
+  requested = level;
+  replay = undefined;
+  postMessage({ type: 'unavailable', index, ...reason });
+}
+
 async function extend() {
   if (!running || hidden || loading || incoming || level === 0 || level >= requested) return;
-  loading = true;
   const index = level + 1;
   const part = layers[index][2];
+  // Blood advertises west after accepting matching survey and sunlight
+  // files, and Summerlin after a v2 west. Older programs without the
+  // preparation handshake may still need west in one whole buffer.
+  if (part === 9 && sliced && !streamed.has(part)) return unavailable(index, { missingSurvey: true });
+  if (part === 11 && !streamed.has(part)) return unavailable(index, { oldWest: true });
+  loading = true;
   const job = new AbortController();
   let timeout;
   // A dropped connection can leave a reader open without another chunk.
@@ -156,14 +181,14 @@ async function extend() {
   try {
     activity();
     await readLayer(index, job.signal, activity);
+    clearTimeout(timeout);
+    if (sliced && !failed) await prepareLayer();
     if (!failed) incoming = index;
   } catch {
     job.abort();
     if (streamed.has(part) && !failed) transfer(part, null);
     if (failed) return;
-    requested = level;
-    replay = undefined;
-    postMessage({ type: 'unavailable', index, oldWest: part === 11 && !streamed.has(part) });
+    unavailable(index);
   } finally {
     clearTimeout(timeout);
     loading = false;
@@ -172,14 +197,22 @@ async function extend() {
 
 const env = {
   vegas_web_data(part, pointer, length) {
+    // Modern Blood asks once at startup and acknowledges the final
+    // step after decoding, validating and indexing an extension.
+    if (part === 12 && length === 0) {
+      if (transferring === 12) prepared = true;
+      else sliced = true;
+      return 1;
+    }
     const bytes = maps.get(part);
     if ((part === 9 || part === 11) && length === 0) {
       streamed.add(part);
       return bytes?.length ?? (transferring === part ? -1 : 0);
     }
     if ((part === 4 || part === 2) && length === 0) return bytes?.length ?? 0;
-    // North can be read sequentially or in one call by an older build.
-    if (!bytes || length > bytes.length || (part !== 2 && length !== bytes.length)) return 0;
+    // Only the two fixed-size raster decoders can request subspans.
+    const span = part === 2 || (part === 3 && transferring === 12);
+    if (!bytes || length > bytes.length || (!span && length !== bytes.length)) return 0;
     new Uint8Array(wasm.memory.buffer, pointer, length).set(bytes.subarray(0, length));
     if (length === bytes.length) maps.delete(part);
     else maps.set(part, bytes.subarray(length));
@@ -197,7 +230,7 @@ const env = {
       return 0;
     }
     wasm.asyncify_stop_rewind();
-    if (transferring) return 2;
+    if (transferring) return transferring === 12 ? 3 : 2;
     const words = new Int32Array(wasm.memory.buffer, pointer, length);
     const now = Date.now();
     words.fill(0);
@@ -276,9 +309,7 @@ function draw() {
     // rejected it, keep drawing and wait for an explicit retry.
     if (candidate > level) {
       maps.delete(layers[candidate][2]);
-      requested = level;
-      replay = undefined;
-      postMessage({ type: 'unavailable', index: candidate });
+      unavailable(candidate);
     }
     extend();
     nextDraw = start + 1000 / 30;

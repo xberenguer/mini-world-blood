@@ -280,6 +280,14 @@ Find the cones and the crew by Mandalay Bay. [Play](https://xberenguer.github.io
 |:---:|:---:|
 | <a href="https://xberenguer.github.io/mini-world-blood/gallery/aviators-view.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/aviators-view.webp?v=017087a" alt="Full view of Las Vegas Ballpark" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/aviators.gif?v=017087a"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/aviators.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/aviators.gif?v=017087a" alt="Watch the last arrivals at the west gate. The batter and fielders appear fifteen minutes into the sequence." width="100%"></picture></a> |
 
+### Park Centre Drive
+
+[**Eight horses and a red wagon**](PARADE.md) · Watch the four brown pairs at the head of the parade and the flakes beside the floats. On the next evening a gold float leads. [Play](https://xberenguer.github.io/mini-world-blood/#view=1797646076000,-9728,3780) · Dec 18, 2026 · 6:07:56 PM
+
+| Full view · below the field | Close-up · 8× speed |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/parade-view.webp?v=3e573a4"><img src="https://xberenguer.github.io/mini-world-blood/gallery/parade-view.webp?v=3e573a4" alt="Full view of Park Centre Drive" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/parade.gif?v=3e573a4"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/parade.webp?v=3e573a4"><img src="https://xberenguer.github.io/mini-world-blood/gallery/parade.gif?v=3e573a4" alt="Watch the four brown pairs at the head of the parade and the flakes beside the floats. On the next evening a gold float leads." width="100%"></picture></a> |
+
 ### Summerlin fairways
 
 [**A year in Summerlin**](SUMMERLIN.md) · Watch the open fairways green up around the smaller greens and ponds, then fade again. [Play](https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-9966,1140) · Jan 1, 2026 · 12:00:00 PM
@@ -295,6 +303,30 @@ Find the cones and the crew by Mandalay Bay. [Play](https://xberenguer.github.io
 | Full view · middle right | Close-up · 9.6× speed |
 |:---:|:---:|
 | <a href="https://xberenguer.github.io/mini-world-blood/gallery/lagoon-view.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/lagoon-view.webp?v=017087a" alt="Full view of Lagoon Beach Park" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/lagoon.gif?v=017087a"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/lagoon.webp?v=017087a"><img src="https://xberenguer.github.io/mini-world-blood/gallery/lagoon.gif?v=017087a" alt="Trace the wake of a gold paddle boat on Lake Jacqueline. Three swimmers follow separate paths in the lagoon." width="100%"></picture></a> |
+
+### Winter laps at the west gate
+
+[**Year-round swimming**](GATEPOOLS.md) · The red cap turns at the end of the pool by the courts. The other pool across the fairways is quiet in winter. [Play](https://xberenguer.github.io/mini-world-blood/#view=1798391228000,-2880,3984) · Dec 27, 2026 · 9:07:08 AM
+
+| Full view · lower left | Close-up · 5× speed |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/west-laps-view.webp?v=095ddea"><img src="https://xberenguer.github.io/mini-world-blood/gallery/west-laps-view.webp?v=095ddea" alt="Full view of Winter laps at the west gate" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/west-laps.gif?v=095ddea"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/west-laps.webp?v=095ddea"><img src="https://xberenguer.github.io/mini-world-blood/gallery/west-laps.gif?v=095ddea" alt="The red cap turns at the end of the pool by the courts. The other pool across the fairways is quiet in winter." width="100%"></picture></a> |
+
+### Summer at the east gate
+
+[**Two swimmers in step**](GATEPOOLS.md) · A violet cap and a pink cap move together. The pool by the east courts opens from April through October. [Play](https://xberenguer.github.io/mini-world-blood/#view=1783267628000,-2880,3984) · Jul 5, 2026 · 9:07:08 AM
+
+| Full view · upper middle | Close-up · 5× speed |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/east-pair-view.webp?v=095ddea"><img src="https://xberenguer.github.io/mini-world-blood/gallery/east-pair-view.webp?v=095ddea" alt="Full view of Summer at the east gate" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/east-pair.gif?v=095ddea"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/east-pair.webp?v=095ddea"><img src="https://xberenguer.github.io/mini-world-blood/gallery/east-pair.gif?v=095ddea" alt="A violet cap and a pink cap move together. The pool by the east courts opens from April through October." width="100%"></picture></a> |
+
+### St John’s courtyard
+
+[**A small red book**](BOOKSTORE.md) · Find the violet coat on the path. A red book appears when the visitor comes back from the shop. [Play](https://xberenguer.github.io/mini-world-blood/#view=1798399815000,-1052,3036) · Dec 27, 2026 · 11:30:15 AM
+
+| Full view · below the dome | Close-up · 10× speed |
+|:---:|:---:|
+| <a href="https://xberenguer.github.io/mini-world-blood/gallery/bookshop-view.webp?v=37ec5ad"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bookshop-view.webp?v=37ec5ad" alt="Full view of St John’s courtyard" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/gallery/bookshop.gif?v=37ec5ad"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/bookshop.webp?v=37ec5ad"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bookshop.gif?v=37ec5ad" alt="Find the violet coat on the path. A red book appears when the visitor comes back from the shop." width="100%"></picture></a> |
 
 ### Las Vegas Mini Grand Prix
 

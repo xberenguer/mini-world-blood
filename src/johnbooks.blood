@@ -1,0 +1,71 @@
+namespace projector
+
+// The El Camino bookstore shares the 2026-27 parish snapshot. Public
+// hours cover weekdays and the period after Sunday Divine Liturgy.
+// Only the 2026 Winterfest notice confirms a Saturday shop opening.
+@derive(Copy,Eq)
+struct JohnBooks {
+    start:i32=0,end:i32=0,age:i32=0,heat:i32=0,power:i32=0
+}
+
+fn john_book_hours(t:VegasTime)->(i32,i32) {
+    if t.year!=2026 && t.year!=2027 {return (0,0)}
+    let day=greek_day(t)
+    if t.year==2026 && day.winter {return (day.festival_open,day.festival_close)}
+    if t.weekday==6 {return (0,0)}
+    let start=540i32
+    let end=1020i32
+    if t.weekday==0 {
+        if day.liturgy<0 {return (0,0)}
+        // Use the same 90 minutes as greek_service. The following
+        // hour is an estimate. No Sunday closing time was posted.
+        start=day.liturgy+90
+        end=start+60
+    }
+    // Leave the grounds to the September gate model during the fair.
+    if day.festival_open>=0 {end=std.num.min(end,day.festival_open)}
+    (start,end)
+}
+
+fn john_books(t:VegasTime,clock:DistrictClock)->JohnBooks {
+    let h=john_book_hours(t)
+    let ms=minute_ms(t,clock.now).to_i32()
+    let into=ms-h.0*60000
+    if into<0 || ms>=h.1*60000 {return JohnBooks{}}
+    let date=t.year*512+t.month*32+t.day
+    let slot=into/300000
+    let opening=slot==0
+    let offset=if opening {15000i32} else {8000+grain(date,slot+3601)%56001*3}
+    let age=into-slot*300000-offset
+    let heat=breeze_heat(t,ms)
+    let d=JohnBooks{start:h.0,end:h.1,age:age,heat:heat}
+    if age<=0 || age>=102000 || (age>=30000 && age<=50000) {return d}
+    // Most five-minute slots are empty on weekdays. Model the first
+    // errand after opening, then fewer crossings in the afternoon heat.
+    let busy=t.weekday==0 || t.weekday==6
+    let draw=if busy {226i32} else {87}
+    let heat_loss=lamp_fade(heat-920,125)
+    if !opening && grain(date,slot+810)%256>=draw*(256-heat_loss*3/4)/256 {return d}
+    let sky=if clock.sky.interpolated {clock.sky} else {settled(clock.sky)}
+    let dry=256-std.num.max(sky.wet,sky.storm_light)
+    let edge=if age<30000 {std.num.min(age,30000-age)}
+        else {std.num.min(age-50000,102000-age)}
+    d.power=lamp_fade(edge,3700)*dry/256
+    d
+}
+
+@derive(Copy)
+struct JohnReader {e:f64,n:f64,speed:f64,read:f64,book:bool}
+
+fn john_reader(age:i32)->JohnReader {
+    let a=pressure(age,0,30000)
+    let b=pressure(age,50000,20000)
+    let c=pressure(age,84000,18000)
+    let s=a-0.58*b-0.42*c
+    let speed=4.0*(a*(1.0-a)+b*(1.0-b)+c*(1.0-c))
+    // Walk north of the fountain. Return from the cover of the west
+    // wing and pause to look inside the book before walking on.
+    let read=pressure(age,70000,1800)-pressure(age,82200,1800)
+    JohnReader{e: -8.8-31.2*s,n:21.4+5.0*s+2.0*std.f64.sin(std.f64.PI*s),
+        speed:speed,book:age>=50000,read:read}
+}

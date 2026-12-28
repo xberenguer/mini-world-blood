@@ -23,7 +23,7 @@ Process CPU includes the host loop and excludes WindowServer. Upload includes pa
 
 A packaged app can receive a hide notification on its first event poll. For the check alone, the window stays visible when that happens. The check still fails on a hidden or minimized **window**, activation or a changed placement. It never unhides the application. It withholds queued application-activation events from the diagnostic’s own event loop and reports their count. Both before and after polling it checks actual focus and placement. Normal windows and desktop input keep their existing dispatch. Test a signed bundle as well as the standalone command with `"Mini World.app/Contents/MacOS/Mini World" --window-check`. The menu and resources should load before the four sizes appear in the trace.
 
-With registered margins, one [Blood task](../src/macstartup.blood) reads the local map while the main thread starts AppKit. Two immediate event polls can take tens of milliseconds even with no events. The main thread can do this work during an active read. It stops after two peeks, when a queued event appears or when the worker finishes. Peeking leaves input queued. The first draw uses the joined result, including the usual fallback for missing or invalid data. Desktop and sustained runs keep sequential startup.
+With registered margins, one [Blood task](../src/macstartup.blood) reads the local map while the main thread starts AppKit. Two immediate event polls can take tens of milliseconds even with no events. The main thread can do this work during an active read. The initial peeks stop after two calls, at the first queued event or when the worker finishes. If the read is still active, the main thread prepares the hidden window and attaches its layer. It can peek once more if preparation succeeded, the read is still active and no event was already queued. All peeks request zero wait and leave input queued. The first draw uses the joined result, including the usual fallback for missing or invalid data. Ordering still follows the first submission. Desktop and sustained runs keep sequential startup.
 
 In four fresh processes per path on a shared Apple silicon Mac, median time through the first raster fell from 434 to 339 ms. The map and AppKit portion fell from 284 to 186 ms. Median peak memory footprint went from 358.5 to 359.2 MiB. One pair reversed by 2.6 ms amid variation in plate decoding time. The comparison alternated order, reused the same local files, left the system file cache alone and kept both paths offscreen.
 
@@ -32,6 +32,10 @@ All 666 paired frames matched across full, south-only, unreadable, corrupt and m
 ### Reading the window check
 
 The startup line measures from command dispatch through the call ordering the window. It includes the time before the loop and reports the number and cost of launch peeks. The 96 intervals still begin at the loop timer. They have no warm-up exclusions.
+
+The preflight line measures the whole parallel map and AppKit phase and the part spent waiting at the join. It also times window creation through attaching the layer and records whether the launch peeks encountered a queued event. The second submission line gives elapsed time from the same command start to the end of submission 2. It counts polls between the first two submissions and shows the wait requested for the first one, its measured cost and whether AppKit reported the application hidden after dispatch. A late first frame can leave zero requested wait. These lines are emitted after all 96 submissions.
+
+The overlap line reports whether preparation began during an active read and whether the optional layer peek ran. Its duration is included in the total launch polls. Overlapping stages share wall time. Compare the command-to-order and command-to-second times directly.
 
 `--window-check` buffers one row per submission and writes all 96 rows to stderr after measuring the run. Each `Window frame` row starts with its frame number and elapsed interval in microseconds. Row 1 starts at the loop timer and ends with the first submission. Only intervals from row 2 onward count toward the worst gap. Row 2 includes the initial window show. Rows 25, 49 and 73 include the three scripted resize calls, which follow submissions 24, 48 and 72.
 
@@ -60,6 +64,24 @@ Two earlier 1× foreground checks on a shared Apple silicon Mac both detected an
 | 73 | 16.15 | 17.74 | Resize to 800 × 520 | 2.15 | 2.56 |
 
 The two runs recorded two and four intervals above 25 ms. All occurred by frame 16. The sole fallback copy took place in a 17.79 ms interval. No scripted resize crossed the gap threshold. A prolonged mouse drag and a move between displays of different scales still need separate checks.
+
+### Comparing signed starts
+
+Build a control and a candidate from the same release configuration. Give both the same resource hashes, bundle identity and signing policy. Keep the display, foreground app and file caches undisturbed. Run the signed executable with `--window-check` directly, once per process, saving each complete stderr log. Alternate control, candidate, candidate, control and then reverse the order for the next four. Run any unbundled comparison separately.
+
+Require all 96 rows, four backing sizes, changing RGB and the inactive, click-through placement check on every run. Keep the first launch and report failures. Compare the paired command-to-order and command-to-second times, frame 2 interval, show, first poll request and cost, and all later gaps above 25 ms. Check the overlap line for skipped work. A shorter second interval on its own cannot establish a faster launch.
+
+Four paired signed starts on an Apple silicon Mac compared `7b78e98` with `dd9a434` using identical map and image inputs. The candidate ordered its window and submitted its second frame earlier in all four pairs. Its extra peek ran each time. There were no fallback copies. Times below are medians in milliseconds.
+
+| Measurement | Control | Overlapped |
+| --- | ---: | ---: |
+| Command to window ordering | 2,395 | 2,287 |
+| Command to second submission | 2,429 | 2,320 |
+| Second frame interval | 42.9 | 33.1 |
+| First poll after ordering | 30.2 | 25.0 |
+| 95th percentile after frame 2 | 17.8 | 18.3 |
+
+All eight starts had one interval above 25 ms at frame 2 and none later. The sample supports a quicker start on this configuration. It shows no improvement in sustained frame pacing. The desktop background keeps its previous startup sequence.
 
 ### Desktop display checks
 

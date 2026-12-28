@@ -34,6 +34,32 @@ priv fn ascii_cast(city:WindowCity,day:[u32],md:[u32],left:i32,right:i32)->i32 {
     count
 }
 
+// In the public survey, compare every row against a fresh reading of
+// the visible horizon. This tests real ground in place of a feature
+// that exists only in the illustration. Include both packed margins.
+priv fn ascii_public_cast(city:WindowCity,day:[u32],md:[u32],left:i32,right:i32)->i32 {
+    let width=right-left
+    if width<1 || width>1280 || city.cache.south.solar.epoch!=city.now/10000 ||
+            city.cache.south.solar.strength<=0 || city.cache.south.solar.shade is .None {return 0}
+    let count=0i32
+    let row=[0u32;1280]
+    let wing=left!=0
+    for y in 0i32..832 {
+        let k=join_address(left,y).0
+        let src=if wing {md} else {day}
+        let n=width.to_u64()
+        copy_pixels(mut row,0,src,k,n)
+        solar_row(mut row[..n],left,y,city.cache.south.solar)
+        let first=if wing {(199*y+(if left<0 {0} else {99})).to_u64()} else {k}
+        for x in 0u64..n {
+            let c=if wing {city.wings[first+x]} else {city.base[first+x]}
+            if (row[x]&0xffffff)!=(c&0xffffff) {return -1}
+            if luma(c)<luma(src[k+x]) {count+=1}
+        }
+    }
+    count
+}
+
 // Check the final pixels after all motion, including a repeated camera,
 // an odd half-step and a return trip. Requires a prepared map so this
 // cannot silently validate only the central illustration.
@@ -52,12 +78,14 @@ fn ascii_survey(day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->i32 nee
     if map.gardens.center.len()!=0 || map.gardens.wings.len()!=0 {
         std.sys.Stdio.eprintln("Strip gardens · center ${map.gardens.center.len()} · margins ${map.gardens.wings.len()}")
     }
-    let registered=map.solar.data is .Some(_) && !map.solar.survey_center
+    let survey=map.solar.survey_center
+    let solar=map.solar.data is .Some(_)
+    let registered=solar && !survey
     if registered && !sun_artwork(day) {
         std.sys.Stdio.eprintln("Unregistered artwork with a prepared solar field")
         return 11
     }
-    if !registered {std.sys.Stdio.eprintln("Optional illustrated solar field unavailable · skipping ground counts")}
+    if !solar {std.sys.Stdio.eprintln("Optional solar field unavailable · skipping ground counts")}
     let sun_counts=[0i32;3]
     let city=window_city()
     city.cache.south=map
@@ -96,7 +124,11 @@ fn ascii_survey(day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->i32 nee
             std.sys.Stdio.eprintln("Solar pose or ASCII failed at step ${frames} · selected ${city.now}")
             return 6
         }
-        if registered {
+        if survey && solar {
+            if frames==1 {sun_counts[2]=ascii_public_cast(city,day,md,1280,1380)}
+            if frames==4 {sun_counts[0]=ascii_public_cast(city,day,md,MAP_LEFT,0)}
+            if frames==8 {sun_counts[1]=ascii_public_cast(city,day,md,0,1280)}
+        } else if registered {
             if frames==1 {sun_counts[2]=ascii_cast(city,day,md,1280,1380)}
             if frames==4 {sun_counts[0]=ascii_cast(city,day,md,MAP_LEFT,0)}
             if frames==8 {sun_counts[1]=ascii_cast(city,day,md,0,1280)}
@@ -104,7 +136,7 @@ fn ascii_survey(day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->i32 nee
         let road=luma(city.frame[537*1280+866])
         // At home the receiver lies in glyph (346,153). Check RGB
         // after all layers so a stale projected cell cannot pass.
-        if q.0==0 && q.1==0 && (frames==0 || q.3==noon) {
+        if !survey && q.0==0 && q.1==0 && (frames==0 || q.3==noon) {
             let moved=false
             for i in 0u64..35 {
                 let rgb=city.pixels[(1070+i/5)*2560+1730+i%5]&0xffffff
@@ -133,7 +165,7 @@ fn ascii_survey(day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->i32 nee
                 }
             }
         }
-        if q.3==noon {
+        if !survey && q.3==noon {
             if road<=shaded || (clear!=0 && road!=clear) {
                 std.sys.Stdio.eprintln("Paris ground failed at equal exposure · step ${frames} · ${shaded} to ${road}")
                 return 9
@@ -142,8 +174,12 @@ fn ascii_survey(day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->i32 nee
         }
         frames+=1
     }
-    std.sys.Stdio.eprintln("Solar center · ${frames} frames · Paris luma ${shaded} to ${clear} · cold replay matched")
-    if registered {
+    if survey {
+        std.sys.Stdio.eprintln("Survey center · ${frames} frames · cold replay matched")
+    } else {
+        std.sys.Stdio.eprintln("Solar center · ${frames} frames · Paris luma ${shaded} to ${clear} · cold replay matched")
+    }
+    if solar {
         let w=sun_counts[0]
         let c=sun_counts[1]
         let e=sun_counts[2]
@@ -178,6 +214,9 @@ fn ascii_survey(day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->i32 nee
         ("Fields",6072,365,1789664400000),
         ("Joust",6072,365,1791663308500),
         ("Preserve",-3760,-1592,1798401670000),
+        ("El Camino bookstore",-1052,3036,1798399891000),
+        ("West gate lap",-2880,3984,1798391228000),
+        ("Two pool pavilions",-2880,3984,1783267628000),
         ("Winter fairway",-2880,3984,1768507200000),
         ("Summer fairway",-2880,3984,1784145600000),
         ("Leap day at the join",-1735,3037,1709236800000),
@@ -199,6 +238,7 @@ fn ascii_survey(day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->i32 nee
         ("Quiet lagoon",-10080,-700,1768678251000),
         ("Boat return",-10080,-700,1777852778000),
         ("Lagoon boat",-10080,-700,1784395854000),
+        ("Park Centre parade",-9728,3780,1797646076000),
         ("Aviators opener",-9728,3780,1774663860000),
         ("Ballpark off season",-9728,3780,1798437600000),
         ("Return",0,0,1798790877600)
@@ -224,4 +264,30 @@ fn ascii_survey(day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->i32 nee
     }
     std.sys.Stdio.eprintln("ASCII · ${frames} frames · ${frames*121856} cells · printable 5 × 7 font only")
     0
+}
+
+test "Public survey checks the current horizon and catches stale RGB on either margin" {
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    let shade=Vec.filled((SUN_W*SUN_H).to_u64(),255u8)
+    let color=0x967a6au32
+    let day=Vec.filled(1280*832,color)
+    let city=window_city()
+    let u=(0-NORTH_LEFT)/2
+    let v=(0-NORTH_TOP)/2
+    for x in [0i32,-2,1280] {
+        let bit=((x-NORTH_LEFT)%2+2*((0-NORTH_TOP)%2)).to_u8()
+        raw[33+2*(v*SOLAR_W+(x-NORTH_LEFT)/2).to_u64()]=1u8<<bit
+    }
+    city.cache.south.solar=SolarGrid{data:.Some(raw),shade:.Some(shade),
+        survey_center:true,x:u-50,y:v,strength:100,epoch:0}
+    copy_pixels(mut city.base,0,day,0,day.len())
+    copy_pixels(mut city.wings,0,day,0,199*832)
+    for p in [(0i32,1280i32,0u64),(MAP_LEFT,0,97),(1280,1380,99)] {
+        assert ascii_public_cast(city,day,day,p.0,p.1)== -1
+        if p.0==0 {city.base[0]=solar_tone(color,100)}
+        else {city.wings[p.2]=solar_tone(color,100)}
+        assert ascii_public_cast(city,day,day,p.0,p.1)==1
+    }
+    city.now=10000
+    assert ascii_public_cast(city,day,day,0,1280)==0
 }
