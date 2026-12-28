@@ -65,3 +65,45 @@ compared changed ground colors and zone values over the 256 × 720 sample
 overlap beginning at (−995, 2060). The two passes modified the same
 80,159 half-samples and agreed on every value. The original road,
 parking, path and water samples stayed untouched before streetscape.
+
+## People and carts
+
+The [activity model](../src/spanishplay.blood) is deterministic and
+anonymous. It shows small groups on nine representative greens, two
+practice greens and the range. Players stay within 3.9 m of the
+respective cup on the mapped putting surfaces. The [six cart sections](../src/spanishcarts.blood)
+follow [Sunrise 1](https://www.openstreetmap.org/way/136537511),
+[the Lakes return](https://www.openstreetmap.org/way/136538116),
+[Canyon outbound](https://www.openstreetmap.org/way/136541159),
+[Lakes 3](https://www.openstreetmap.org/way/136539331),
+[the western turn](https://www.openstreetmap.org/way/136539323) and
+[Sunrise 9](https://www.openstreetmap.org/way/136537510).
+A 100 ms trace of the six sections placed all 9,006 centers on the
+survey's path or curb mask. The largest sampled speed was 3.70 m/s.
+The sampled routes remained clear of mapped water, buildings and sand.
+
+The [organizer](https://cessenergy.com/2026-cess-charity-golf-tournament/)
+advertised an April 3, 2026 event. Its
+[flyer](https://cessenergy.com/wp-content/uploads/2026/03/2026-CESS-CARES-CHARITY-GOLF-FLYER.pdf#page=2)
+lists carts, four-person teams, 06:45 registration and an 08:30 shotgun
+start. Only this date receives extra staging and a modeled four-hour
+window of foursomes. The listing does not establish actual turnout,
+specific holes, player locations, or whether anyone attended.
+
+Ordinary groups use staggered 14-minute opportunities with quiet gaps.
+The model favors weekends and reduces summer midday activity. Simulated
+play starts after the later of 06:00 and 12 minutes after sunrise and
+ends eight minutes before sunset. These are simulation choices. There
+is no claim of official tee times, operating hours or live tracking.
+Wind, rain and storms reduce or suspend outdoor activity. The local date
+controls eligibility and the movement clock controls short trips and
+putting activity through a dial hold. The [foreground](../src/spanishink.blood)
+marks affected glyphs for the final ASCII pass. Integration should
+enable movement only on a registered course map.
+
+The guarded checks also cover cart easing, the scheduled start, daylight,
+weather, all four camera alignments, damage bits and handoff. A local
+public-survey replay at pan (−2880, 3984) checked six full frames through
+`ascii_repaint` and `ascii_frame`. Five daytime examples changed 265–630
+final pixels. The 22:00 control changed none. A useful pair for inspection
+is December 27, 2026 at 12:10:25 and 12:10:45 Pacific.
