@@ -1,5 +1,9 @@
 # Outer valley streets
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,14916,-2576"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-henderson.webp?v=28r1" alt="The street grid around the mapped center of Henderson." width="840"></a>
+
+[Explore Henderson](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,14916,-2576) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-henderson.webp?v=28r1) · Dec 28, 2026 · 9:30 AM PST
+
 The optional VST1 companion adds about **4,221 km** of mapped centreline to the [mountain study’s main roads](MOUNTAINROADS.md). It covers the area outside the [registered city rectangle M](VALLEYPLAN.md). Each section draws streets on the same scale as the main survey. The overlay contains no house numbers, street labels, traffic, intersection rules or destination data.
 
 Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/), via the [Geofabrik Nevada extract](https://download.geofabrik.de/north-america/us/nevada.html) of December 26, 2026 at 21:21:21 UTC. Carry the credit with any visible map and the license with a redistributed derived database. The companion uses the same survey as VRD1.

@@ -77,6 +77,12 @@ For an offline install, add `--source /path/to/archives` with all five original 
 
 ## Exploring the full rectangle
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798507768074,-13700,600"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215.webp?v=28r1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215.gif?v=28r1" alt="Headlights and red taillights cross the 215 through the old map edge in both directions at dusk." width="800"></picture></a>
+
+[Cross the old boundary](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,-13700,600) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff215-view.webp?v=28r1) · Normal speed · Dec 28, 2026 · 5:29 PM PST
+
+[Explore the boundaries and replay guide](VALLEYPLAN.md)
+
 Place the five uncompressed files beside the existing district files in
 a separate test installation. Start the ordinary city window. On macOS,
 choose **LV → Mountains & Lake Mead**. The submenu covers four Red Rock
@@ -142,3 +148,21 @@ roads remain visible in the fixed frame. The rest of the valley still
 needs individual checks of bridges, obstructions, lanes and local traffic.
 Next, compare all crossings at night, include dated work zones where
 verified and keep time-of-day estimates distinct from observed counts.
+
+### Combined view checks on December 28
+
+The regional scenes at `5a639ba` and the browser loader at `31a7644`
+rendered the same 111 fixed views in macOS, Linux and WebAssembly.
+These include both cycling jerseys at Calico Hills, traffic through
+the CC 215 join, the train at Railroad Pass, the sheep at Hemenway
+and quiet times when the visitors are gone. The native ASCII audit
+checked 49,473,536 cells across 406 frames per host. Both window hosts
+animated, resized and restarted. The browser checks covered camera
+movement, held views, four boundary prompts, interrupted downloads,
+an older worker and low memory. The optional regional files came from
+the [December 28 release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-region-20261228).
+
+Next, address two far corners where the darkest night frames contain
+only space glyphs. Preserve the unlit desert, the city lights and the
+daytime relief. Check the northwestern beltway crossing and Gilcrease
+Orchard separately before extending the public replays.

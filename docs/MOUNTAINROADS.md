@@ -1,6 +1,10 @@
 # Main roads in the mountain study
 
-The [mountain rectangle](VALLEYPLAN.md) includes the Red Rock scenic drive, the I-15 approaches to Sloan and Jean, and Nevada’s Lake Mead shoreline. VRD1 indexes **157,608 road pieces** across the 64 × 42 planning tiles. The optional [shared Blood pass](../src/valleyroadink.blood) shades static pavement before the detailed city cut and final ASCII projection. This study alone makes no camera, routing or traffic changes.
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,-13700,600"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff-day.webp?v=28r1" alt="The highway and residential streets on either side of the western survey boundary in daylight." width="840"></a>
+
+[Inspect the Summerlin join](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,-13700,600) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-cliff-day.webp?v=28r1) · Dec 28, 2026 · 9:30 AM PST
+
+The [mountain rectangle](VALLEYPLAN.md) includes the Red Rock scenic drive, the I-15 approaches to Sloan and Jean, and Nevada’s Lake Mead shoreline. VRD1 indexes **157,608 road pieces** across the 64 × 42 planning tiles. The optional [shared Blood pass](../src/valleyroadink.blood) shades static pavement before the detailed city cut and final ASCII projection. The [Cliff Shadows replay](CLIFF215.md) shows how a separate traffic model crosses this survey.
 
 ## Coverage
 
@@ -35,6 +39,6 @@ All fields are little-endian. The 32-byte header holds ASCII `VRD1`, then seven 
 
 Quantize in the [common projection](../src/mapdata.blood) before subdividing long edges to at most 64 samples per axis. Include each complete piece anywhere its physical half-width, 1.5 m soft fringe and one-sample margin could touch. Do not clip endpoints to the section border. Stroke distance uses the inverse affine metric. This preserves the street registration at the expense of small geographic scale errors away from the city.
 
-Use `valley_road_ink` on a 256 × 256 RGB buffer with the local sun. For reflected city light, `valley_road_light` also accepts 65 × 129 row-major night codes at four-column, two-row intervals including the far edges. Share knots between sections. It interpolates the [terrain model’s](../src/mojaveland.blood) 2025 log-radiance proxy over the pavement. Missing samples use dim asphalt. The modeled tint supplies no headlights or individual streetlights.
+Use `valley_road_ink` on a 256 × 256 RGB buffer with the local sun. For reflected city light, `valley_road_light` also accepts 65 × 129 row-major night codes at four-column, two-row intervals including the far edges. Share knots between sections. It interpolates the [terrain model’s](../src/valleyseason.blood) 2025 log-radiance proxy over the pavement. Missing samples use dim asphalt. The modeled tint supplies no headlights or individual streetlights.
 
 The optional proxy uses [VIIRS Nighttime Lights](https://eogdata.mines.edu/products/vnl/) data produced by the Earth Observation Group, Payne Institute for Public Policy, Colorado School of Mines, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). VRD1 contains no radiance samples.

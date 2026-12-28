@@ -64,6 +64,18 @@ For a district site with either centre, keep its generated `index.html` and opti
 
 Each motion crop has a full camera view at its poster time. Keep the rendered files on Pages. Link to the deployed files from the guides and refresh the image revision in those links when a capture changes. Keep local captures, live data, display recordings and source artwork outside Git.
 
+### Regional close-ups
+
+Stage a fresh [illustrated site with the optional valley](docs/BROWSER.md#stage-the-optional-region) first. The site target reads the additional [regional shot list](tools/regional-shots.txt) only when the site advertises that edition. The renderer requires both western surveys, the five verified regional layers and the exact camera. It rejects private LED packs. The release verification compares every registered filename, image size, motion poster and linked camera.
+
+```sh
+tools/gallery.sh regional ../site ../region-review
+tools/gallery.sh site ../site ../gallery-full
+python3 -B tools/guide_check.py --coverage --gallery ../gallery-full
+```
+
+The first command produces just the regional views for a quick inspection. The full gallery also contains the original scenes. Use a new directory for each run. At the central city and regional boundary, verify the same instant on the desktop with `--mountain-proof`. The small regional credit names the terrain providers. The full [map credits and methods](docs/TERRAIN-BUILD.md) accompany the [regional gallery](docs/VALLEYPLAN.md).
+
 ## Frame path
 
 * `living.blood` brings together the calendar, lighting, road traffic, feeds and presentation. `run_city` is the Linux host loop. `draw_view` renders one frame. `onepic.blood` owns the immutable GTK texture. The display is 2560 × 1664 BGRx, with 512 × 238 ASCII cells. Preserve the aspect ratio on Retina displays and convert pointer coordinates into this space before hit-testing.

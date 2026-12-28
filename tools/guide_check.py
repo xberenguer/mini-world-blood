@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 SITE = "https://xberenguer.github.io/mini-world-blood/"
 GALLERY = SITE + "gallery/"
+DAY_RELEASE = "https://github.com/xberenguer/mini-world-blood/releases/download/strip-day-1/strip-day.gif"
 
 
 def require(valid, message):
@@ -20,11 +21,20 @@ def require(valid, message):
 
 def read_shots():
     shots = {}
-    for line in (ROOT / "tools/site-shots.txt").read_text().splitlines():
+    rows = (ROOT / "tools/site-shots.txt").read_text().splitlines()
+    regions = (ROOT / "tools/regional-shots.txt").read_text().splitlines()
+    require(rows and regions and all(r.startswith("regional-") for r in regions), "regional registry")
+    require(not any(r.startswith("regional-") for r in rows), "mixed registries")
+    for line in rows + regions:
         name, *args = line.split()
         require(re.fullmatch(r"[a-z0-9-]+", name) and name not in shots, name)
         values = list(map(int, args))
         ms, x, y, col, row, w, h, count, step, fps, poster = values
+        if name.startswith("regional-"):
+            require(-37888 <= x <= 25088 and -21504 <= y <= 19840, name)
+            require(x < -12486 or x > 7226 or y < -3328 or y > 4736, name)
+        else:
+            require(-12486 <= x <= 7226 and -3328 <= y <= 4736, name)
         require(0 <= col < col+w <= 512 and 1 <= row < row+h <= 237, name)
         hold = name == "strip-day"
         if hold:
@@ -75,9 +85,21 @@ class Guide(HTMLParser):
     def check(self, args):
         at = f"{self.page}:{self.getpos()[0]}"
         url = canonical(args.get("src", ""))
+        # GitHub serves the large opening GIF from a pinned mirror. Its still
+        # and the rest of the sequence use the same registered camera.
+        if url == DAY_RELEASE:
+            url = GALLERY + "strip-day.gif"
         if not url.startswith(GALLERY):
-            if url.startswith("gallery/"):
-                require((ROOT / "docs" / url).is_file(), f"{at} missing archive file")
+            archive = "docs/gallery/" if self.page == "README.md" else "gallery/"
+            if url.startswith(archive):
+                path = ROOT / "docs" / "gallery" / url[len(archive):]
+                require(path.is_file() and path.parent == ROOT / "docs" / "gallery",
+                        f"{at} missing archive file")
+                require(args.get("alt", "").strip(), f"{at} missing alt text")
+                if path.suffix == ".gif":
+                    require(canonical(self.poster) == url[:-4] + ".webp"
+                            and path.with_suffix(".webp").is_file(),
+                            f"{at} missing archive poster")
                 self.count += 1
             return
         name = url[len(GALLERY):]
@@ -131,7 +153,7 @@ def main():
     args = parser.parse_args()
     shots = read_shots()
     guides = sorted((ROOT / "docs").glob("*.md"))
-    guides += [ROOT / name for name in ("MAP.md", "DATA.md", "DEVELOPMENT.md", "PROGRESS.md")]
+    guides += [ROOT / name for name in ("README.md", "MAP.md", "DATA.md", "DEVELOPMENT.md", "PROGRESS.md")]
     images = 0
     used = set()
     for path in guides:

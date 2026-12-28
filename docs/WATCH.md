@@ -4,7 +4,7 @@
 
 Choose a full view to enlarge it, or a close-up to open the animation. The full view and the close-up share a camera. **Play** opens the city at the start of the scene at normal speed. Times are local to Las Vegas. The speed shown below applies to the small preview only.
 
-[Tropicana and the southeast](#tropicana-and-the-southeast) · [Across the west valley](#across-the-west-valley) · [Follow the sun](#follow-the-sun) · [Sphere expressions](#sphere-expressions) · [Evening on the Strip](#evening-on-the-strip) · [Downtown and winter evenings](#downtown-and-winter-evenings) · [Around Harry Reid](#around-harry-reid) · [Between the hotels and the stadium](#between-the-hotels-and-the-stadium) · [South Point and the highway](#south-point-and-the-highway)
+[Mountains and Lake Mead](VALLEYPLAN.md) · [Tropicana and the southeast](#tropicana-and-the-southeast) · [Across the west valley](#across-the-west-valley) · [Follow the sun](#follow-the-sun) · [Sphere expressions](#sphere-expressions) · [Evening on the Strip](#evening-on-the-strip) · [Downtown and winter evenings](#downtown-and-winter-evenings) · [Around Harry Reid](#around-harry-reid) · [Between the hotels and the stadium](#between-the-hotels-and-the-stadium) · [South Point and the highway](#south-point-and-the-highway)
 
 The city simulates these movements. The [event guide](EVENTS.md) distinguishes published dates, schedules and modeled timing. Enabling reduced motion shows stills in place of the loops. Private display footage and live observations stay out of the gallery.
 

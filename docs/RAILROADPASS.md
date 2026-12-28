@@ -1,5 +1,9 @@
 # Across I-11 at Railroad Pass
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1791047822000,21068,-2586"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-railroad-pass.webp?v=28r1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-railroad-pass.gif?v=28r1" alt="An orange engine leads three blue coaches across the freeway bridge at Railroad Pass." width="600"></picture></a>
+
+[Catch the train](https://xberenguer.github.io/mini-world-blood/#view=1791047822000,21068,-2586) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-railroad-pass-view.webp?v=28r1) · 6× speed · Oct 3, 2026 · 10:17 AM PDT
+
 An orange locomotive pulls three blue coaches over the freeway. Ten
 minutes later the coaches lead the way back toward Boulder City.
 

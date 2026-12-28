@@ -1,5 +1,9 @@
 # Build the Las Vegas terrain and seasonal grids
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-35040,10912"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-charleston-year.webp?v=28r1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-charleston-year.gif?v=28r1" alt="A year of seasonal color and changing sunlight near Charleston Peak, seen at three-day intervals." width="840"></picture></a>
+
+[Explore Charleston Peak](https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-35040,10912) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-charleston-year-view.webp?v=28r1) · Three days per frame · Jan 1, 2026 · 12:00 PM PST
+
 The optional regional camera runs from the Spring Mountains to Lake Mead. Its
 [relief](../src/valleyrelief.blood) and [seasonal model](../src/valleyseason.blood)
 use two numeric files. The [ordinary city](VALLEY.md) keeps its own detailed
