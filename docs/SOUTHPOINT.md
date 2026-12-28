@@ -52,6 +52,12 @@ Unix milliseconds. All vehicles and people are simulated.
   confirms December 27 at 19:00. The model allows 90 minutes per show.
   None of these dates repeat automatically.
 
+## Special doors and late arrivals
+
+The [New Year's at Noon listing](https://southpointcasino.com/nye) supplies a midday event on December 31, 2026. Doors open at noon for a 1 PM show. [Mecum](https://www.mecum.com/auctions/lv-motorcycles-2027/) gates open at 8 AM from February 3 through 6. The [arena ticket](https://www.ticketmaster.com/tuff-hedeman-bull-riding-las-vegas-nevada-03-13-2027/event/17006590D2F1D3A7) gives March 13 doors and a 7 PM start. The arrival peak is estimated. No fixed auction or arena release is assumed.
+
+The [showroom](https://southpointcasino.com/entertainment/showroom) and [individual tickets](https://www.ticketmaster.com/south-point-showroom-at-south-point-tickets-las-vegas/venue/189411) add selected 7 PM dates through April 1. Separate 10 PM starts have an approach only. The busier of two overlapping arrival waves sets the peak. March 17 and 18 remain open questions because published times disagree.
+
 ## Getting to the doors
 
 The operator describes [free parking](https://southpointcasino.com/hotel/casino-parking)
