@@ -1,0 +1,63 @@
+namespace projector
+
+priv fn nevada_test_row(ring:str)->str {
+    "    {\"type\":\"Feature\",\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[${ring}]]},\"properties\":{\"release\":1,\"capture_dates_range\":\"\"}}"
+}
+
+priv fn nevada_test_data(rows:str)->Vec<u8> {
+    let s="{\r\n  \"type\":\"FeatureCollection\",\r\n  \"features\":\r\n  [\r\n${rows}\r\n  ]\r\n}\r\n"
+    let raw=Vec.with_capacity<u8>(s.len())
+    for i in 0u64..s.len() {raw.push(s.byte(i))}
+    raw
+}
+
+test "Nevada roofs use the first point for the radius union and preserve closed geometry" {
+    // Synthetic triangles. The first two straddle the eastern boundary
+    // in opposite directions. A repeated point is legal in this source.
+    let a=nevada_test_row("[-115.200050,36.091667],[-115.2001,36.0917],[-115.2001,36.0916],[-115.200050,36.091667]")
+    let b=nevada_test_row("[-115.200051,36.091667],[-115.2,36.0917],[-115.2,36.0917],[-115.2,36.0916],[-115.200051,36.091667]")
+    let c=nevada_test_row("[-115.2617,36.0952],[-115.2616,36.0952],[-115.2617,36.0953],[-115.2617,36.0952]")
+    let both=nevada_test_row("[-115.245,36.093],[-115.245,36.092],[-115.244,36.092],[-115.245,36.093]")
+    let rows="${a},\r\n${b},\r\n${c},\r\n${both}"
+    let testdata=nevada_test_data(rows)
+    let found=nevada_collection(testdata,4)
+    assert found is .Some(_)
+    if found is .Some(s) {
+        assert s.ways.len()==3 && s.points.len()==13
+        let p=strip_xy(36.091667,-115.200051)
+        assert s.points[0].x==p.x && s.points[0].y==p.y
+        assert s.points[1].x==s.points[2].x && s.points[1].y==s.points[2].y
+        assert s.ways[0].start==0 && s.ways[0].end==5 && s.ways[2].end==13
+        for j in 0u64..3 {
+            let w=s.ways[j]
+            assert w.closed && w.kind==.Tower && w.id==NEVADA_ROOF_ID+j+2
+            assert w.rise==0 && w.floors==0 && w.layer==0
+            assert s.points[w.start].x==s.points[w.end-1].x && s.points[w.start].y==s.points[w.end-1].y
+        }
+    }
+    assert nevada_collection(nevada_test_data(a),1) is .None
+    assert nevada_collection(testdata,3) is .None
+    assert nevada_collection(testdata,5) is .None
+    assert nevada_roofs(testdata) is .None
+}
+
+test "Nevada roofs reject every partial row, bad bounds and alternate layouts" {
+    let real=nevada_test_row("[-115.23000000000001,36.090000000000001],[-115.231,36.09],[-115.23,36.091],[-115.23000000000001,36.090000000000001]")
+    let raw=nevada_test_data(real)
+    assert nevada_collection(raw,1) is .Some(_)
+    for k in 0u64..raw.len() {assert nevada_collection(raw[..k],1) is .None}
+    for corrupt in [real.replace("Polygon","MultiPolygon"),real.replace("Feature","Featurex"),
+            real.replace("36.091","91.0"),real.replace("115.231","181.0"),
+            real.replace("115.231","0115.231"),real.replace("115.231","0.0"),
+            real.replace("36.091","36.09100000000000001"),real.replace("36.091","NaN"),
+            real.replace("36.091","36.09e2"),real.replace("release\":1","release\":9"),
+            real.replace("36.091","36."),real.replace("36.091","36.091]],[[-115.23,36.091"),
+            real.replace("36.091","36.09"),real.replace("capture_dates_range","unexpected"),
+            real.replace("\"\"","\"longer-than-the-maximum-range-in-the-source\"")] {
+        assert nevada_collection(nevada_test_data(corrupt),1) is .None
+    }
+    let bad=nevada_test_row("[-115.23,36.09],[-115.231,36.09],[-115.23,36.091],[-115.23,36.092]")
+    assert nevada_collection(nevada_test_data(bad),1) is .None
+    assert nevada_collection(nevada_test_data(""),0) is .None
+    assert nevada_roofs([]) is .None
+}
