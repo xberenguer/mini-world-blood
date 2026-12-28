@@ -32,6 +32,8 @@ The arrival rate peaks 84–52 minutes before kickoff. A trip lasts 10 minutes 2
 
 Run `blood test --release --guard -k Hacienda` with Blood 0.0.22. The [fixtures](../src/haciendatests.blood) check the ten game windows, setup days, path continuity, trip completion, clipped drawing, damage coverage and the release endpoints. An absent map or a mismatch at any of the 17 day/night registration pins disables this layer.
 
+With a matching `sun.bin`, [solar clearing](../src/solarfield.blood) removes the fixed shadow at the eastern approach (1299, 1058) before registration. On the December 26 extract that day sample changes from `#1f1921` to `#5c4c4b`. The other 16 day samples, all 17 night samples and the route geometry are unchanged. The bridge accepts the complete cleared fingerprint only when the solar field is loaded. The original fingerprint still works without the optional file.
+
 For a local replay, use `--event-check` or pan to (1360, 1060). On December 27 compare 12:03, 13:05, 16:29 and 17:20 PST. For an evening exit try January 25 at 20:40 PST. A separate replay of the integrated renderer matched all 512 forced redraws at 16 camera positions and 372 frames through acceleration, release and live reset. All 540 animation frames remained identical after isolating the pass to the mixed southern camera.
 
 At the next survey, recheck the west landing and the connecting path to the north entrance. Replace estimated access windows and demand curves when more dated reports are available.

@@ -100,6 +100,15 @@ details. It checks the existing south map's local RGB fingerprint on both
 exposures and skips an unfamiliar map. It writes neither the map nor the
 terrain buffer. A camera outside the area skips registration and animation.
 
+The registration covers 4,002 samples, including part of KLAS northeast
+of the island. Rebuilding the December 26 extract before and after the
+taxiway update (`51e369c` and `28ac03b`) reproduces the two accepted
+fingerprints. The update changed 235 day and 416 night samples inside
+the rectangle. All 499 possible backing samples under the island mask
+across the four camera parities match on both exposures. The closest
+change is more than 14 source samples away from that mask. Keep the
+full two-exposure check when reviewing future map updates.
+
 * [Geometry and drawing checks](../src/welcometests.blood) cover the slot
   between the four lanes, camera parities, edge clipping, foreground
   replacement, damage tracking, night exposure and clock release.
