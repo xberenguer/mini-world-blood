@@ -7,6 +7,8 @@ them. Look right of the casino for arriving parties, the two surface
 lots and the driveway. Follow the first marked car from about
 (1230, 725) to (1259, 749) as it turns into the row.
 
+Look west of the arena for the [freeway sign](pointdisplay.md) and above the crown for the [flag](pointflag.md). The [hotel lighting](pointlights.md) follows the piers after dark. In June the [morning shadow](pointshade.md) falls over the pool and retreats toward the building by noon.
+
 ## Dated visits
 
 The [calendar](../src/southpointevents.blood) follows Las Vegas civil

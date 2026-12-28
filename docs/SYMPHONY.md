@@ -10,8 +10,9 @@ The [calendar](../src/symphonycalendar.blood) contains 134 selected starts
 on 93 dates in Las Vegas. It covers three stages in two buildings. On
 March 6, 2027 each stage has two performances. Their separate clocks
 let an audience leave one room as another audience arrives. The program
-ends June 23, 2027. Dates do not recur next season. Only the Loop and
-ordinary building lighting operate between the listed events.
+ends June 23, 2027. Dates do not recur next season. The Loop and the
+adjacent [children’s museum](DISCOVERY.md) follow separate schedules
+between performances.
 
 ## Replay
 
@@ -54,8 +55,8 @@ walkers, shuttle movements and the glow of the buildings are simulations.
   Ways 135294818 and 182464619 set the two footprints. The museum
   and three garages occlude both buildings and road users.
 * A matching day and night signature at the site enables the scene.
-  The 4,038 building samples cover every original half-sample of the
-  two venues and add the stepped profiles. Before the final ASCII fit,
+  The 4,948 building samples include the theater roofs, carillon and
+  [museum](DISCOVERY.md#survey-and-visibility). Before the final ASCII fit,
   all four taps of each visitor or light check the building mask.
   The final 5 × 7 cell can span two surfaces at an edge.
 
@@ -238,5 +239,16 @@ the city and display.
 
 Recheck the program for rescheduling and new performances after June.
 Replace the historical Loop offsets once the City publishes a new
-timetable. The adjoining museum shares parking and walking space with
-the theaters. Its daytime visits warrant a separate calendar.
+timetable. Recheck the shared garage and pedestrian routes when either
+venue updates its arrival plan.
+
+### South Strip integration
+
+The shared tree at `851ed41` passed 927 macOS tests, 922 Linux ARM64
+tests and 892 portable tests. Four reference images and the two
+56-frame portable motion checks passed. A separate combined release at
+`a63092c` included the new gate and aircraft data. Its Mac and Linux
+renderings agreed on all 63 dated views, including five in Symphony Park.
+The replay exercised 648 redraws, 126 held frames and 63 blends back to
+live time. An ordinary AppKit window and a headless Sway session both
+passed restart and input checks.

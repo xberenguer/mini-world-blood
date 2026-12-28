@@ -2,6 +2,28 @@
 
 ## 27 December 2026
 
+### Combined city with 63 registered views
+
+The [integrated sources](https://github.com/xberenguer/mini-world-blood/commit/a63092c277d9060f65090d1bf6778d9f82b5b9f5) combine the stadium and UNLV controls, aircraft types and fitted stands, operator colors, Symphony Park and the printable glyph cache. The release passed 966 tests on macOS, 961 on ARM64 Linux and 931 portable. Both hosts matched 65 ASCII frames, 121 valley redraws, 63 dated activity views, 648 activity redraws, 126 holds and 63 release blends. The stadium, New Year, RTC and Sway replays passed as well. The live deployment uses one feed client. The core simulator remains shared Blood code.
+
+On the M4 a local timing build ordered the non-activating test window behind applications and buffered interval samples until the end of the run. It used the ordinary steady replay after 30 warm-up submissions. The central window delivered 600 updates in 10.000 s and the tour from Tropicana to KLAS delivered 600 in 19.995 s. The respective 99th percentile submission intervals were 17.67 ms and 36.01 ms with no gaps above 1.5 periods. Process CPU averaged 16.4% and 21.9% of a core. These figures include the AppKit upload. They exclude WindowServer and cannot measure the display itself. This is one run during other build work.
+
+Next integrate the children's museum, test the faster camera projection and connect a party's parking, walk and exit queue. Preserve the same outcome through clock changes and camera holds.
+
+### Aircraft colors and live coverage
+
+[Aircraft colors](docs/airpaint.md) distinguish operating-carrier estimates, dated commercial fleet matches and modeled gate visits. Restricted data clears colors on delayed and fading positions. The LV menu and both hosts’ data checks report regional counts. They do not log individual aircraft.
+
+Build `af4e431` passed 955 macOS, 950 Linux ARM64 and 920 portable tests. Ten standard palettes at eight headings and three light levels exercised 240 paired outputs after the character conversion. The catalog and stand assignments stayed separate. A brief live test on the combined scene had 28 simultaneous tracks at peak, 27 by type and one by category, with 17 color matches. This sample cannot establish typical fleet coverage.
+
+Next, compare the visible tail area with the colored report marker and expand the regional fleet evidence. Test small rotorcraft separately from fixed-wing aircraft.
+
+### Aircraft at LAS stands
+
+The [gate survey and operator counts](docs/GATE-TURNS.md) inform 39 of 57 parked positions and four moving turns. The 2026 replay applied monthly operator counts to 66,280 of 96,554 parked visits. The remaining visits retained the airport-wide fallback. All 34,369 moving bookings retained their original size from approach to climb. Annual fitted shares were within 0.18 percentage points in the combined 39-stand sample.
+
+The integrated tree at `1e4bdc9` passed 929 macOS release, 924 ARM64 Linux and 894 portable tests. The four reference images and both 56-frame replays passed. Next, separate the colors of modeled flights from confirmed reports. More complete gate-use evidence would let shared stands handle multiple carriers.
+
 ### Mac camera controls
 
 **LV → Move map** nudges the desktop in four directions or holds the last visible tour frame. **Central Strip** centers the camera independently of the clock. In the focused window, W A S D tap or hold an edge and H or Home recenters. Both use the [shared camera](src/controls.blood). The desktop still passes clicks through to Finder. [Map limits and keyboard scope](docs/CAMERA.md) include the side-only fallback.
@@ -22,7 +44,7 @@ A simulation check sampled the centre view every five seconds on Sunday, 27 Dece
 
 The [389-designator catalog](docs/jettypes.md) from `5703728` includes the seven types that fell back to categories in a short LAS sample. It supersedes an earlier 43-designator expansion. The integrated change refines the projected engines, sweep and shadows of 27 types. [Five nominal dimensions](docs/AIRPORT.md#reported-shapes) now use manufacturer figures.
 
-The earlier branch passed 885 macOS release tests, 880 on ARM64 Linux and 853 portable. After integrating the larger catalog, 21 selected guarded tests passed including the seven types and four-engine clipping. Next run the expanded heading replay with all 54 representative types and compare new full builds on both hosts.
+After integration, `6e1f370` passed 899 macOS release tests, 894 on ARM64 Linux, 867 portable and 21 selected guarded tests. The ASCII replay covered 54 representative types at eight headings each. The portable run included four reference hashes and two 56-frame sequences. Next compare these shapes with anonymized frequencies across a longer Las Vegas sample, including rotorcraft and light aircraft.
 
 ### Small aircraft
 
@@ -274,11 +296,11 @@ The new paths passed 315 Linux tests and 307 portable tests. The shared and Linu
 
 The [ballpark](docs/BALLPARK.md) follows dated construction with a simulated delivery lane. The [UNLV courts](docs/MACK.md) have separate schedules, approaches and parking. The [airport](docs/AIRPORT.md) adds a modeled 19R arrival and monthly aircraft sizes. The full desktop route visits 20 stops. The new menu destinations bring Allegiant Stadium and Thomas & Mack into view directly. The original window controls and the desktop's click-through behavior remain separate.
 
-The combined sources passed `blood check`. Component runs passed nine guarded ballpark tests and matched 92 fresh redraws in 708 frames. The UNLV branch passed 839 Mac and 813 portable tests. KLAS matched 1,944 held frames, and the central renderer change matched 8,180 paired frames. The combined release, all 58 activity crops, Linux comparisons and the new menu still need full verification. Keep this branch in draft until those checks pass.
+The integrated build at `929c3a0` passed 918 release tests on macOS, 913 on ARM64 Linux, 883 portable checks and 50 additional guarded tests. Both hosts matched on the 58 dated views, 588 redraws, 112 held frames and 56 release blends. They also matched on the north, valley, game and New Year’s Eve replays. All 92,955 RTC trips cleared the last stop on time.
 
-Next, check the report of the desktop getting stuck at the right edge. Keep Finder clicks available. Give desktop users an explicit way to recenter or step the view, verify the menu in a packaged launch and test the ordinary window with all three maps. The current desktop runs the version through #53.
+The [desktop camera](DEVELOPMENT.md) now has four directions, hold and a return to the central Strip. Two launches of the signed local app each exercised the LV menu, 96 changing frames and four backing sizes with no full-copy fallback. The Linux Sway input and owner tests passed. Four AppKit runs had worst submission gaps of 259, 22, 60 and 56 ms, rounded to milliseconds. These are functional checks. Physical display pacing still needs measurement on both systems.
 
-Separate checkpoints await review. [Parked aircraft](https://github.com/xberenguer/mini-world-blood/commit/a592ab20789c840e639cad61c451a5cebef923d3) needs guest and integration tests. [Symphony Park](https://github.com/xberenguer/mini-world-blood/commit/7b7d0af583931ae7307eedcbb8c4514efce4076d) is a work in progress. [Held camera changes](https://github.com/xberenguer/mini-world-blood/commit/49ff5d7d67921b312e83826a3bcc58e419a15196) matched the preceding 17,280-frame tour but still need the final guarded, release and Linux checks. Keep large test suites sequential on memory-constrained hosts.
+Next, test the [fitted stays](https://github.com/xberenguer/mini-world-blood/pull/59) and the Symphony Park calendar in the same scene as the newer aircraft catalogs and glyph cache. Keep checking the earliest frame intervals independently of steady playback.
 
 ### Window launch and tour measurements
 

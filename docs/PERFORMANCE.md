@@ -58,7 +58,58 @@ The nine focused ASCII tests passed under the release guard, AddressSanitizer an
 
 The merged release passed 28 guarded ASCII, Home and pointer cases. Its separate offline tour check recorded seven of 1,680 measured frames over 16.67 ms, all during northward travel, with a worst elapsed time of 56.154 ms. The baseline recorded none. Other builds ran concurrently and these two standalone runs had different host loads. These elapsed times exclude the display.
 
-The 60 Hz pan still exceeds the 4.17 ms scene budget for 25% of one core, even before display. Check moving projection and client-side frame delivery next on both platforms.
+In this foreground replay, the 60 Hz pan exceeded the 4.17 ms budget for 25% of one core, even before display. The next comparison isolates glyph projection during travel.
+
+## Projecting pairs of glyphs during travel
+
+A moving camera can resample all 15,232 groups of eight cells. In [inkgroups.blood](../src/inkgroups.blood), each row of 20 samples supplies four vectors from columns 0–3, 5–8, 10–13 and 15–18. The projector transposes them and gathers columns 4, 9, 14 and 19 to give each lane a five-column span. Two neighboring glyphs share the middle column.
+
+The color calculation keeps the same area weights. For contrast, the projector averages each byte separately, rounds down at both steps and applies the integer weights 19, 183, 54 and 0 to BGRx. Blood can use a four-byte dot product on ARM64 and widening arithmetic on other targets. Comparing the original side sums preserves the directional tie rules. Sparse and full updates use the same code and keep the existing damage and key formats.
+
+Run `blood test --release --guard -k 'Grouped ink' -k 'Packed' -k 'Ink table'` for unaligned spans, every pair of byte values, all 16,777,216 RGB luminances, contrast ties, both crops, dense and sparse output and the independent padded pixel walk.
+
+### Paired release measurements
+
+A private Blood 0.0.22 comparison on a shared Apple silicon Mac replayed `2f58723` and `bf52703` in one process. The order alternated every frame. Times below are mean process CPU per frame in milliseconds. They exclude uploads, display and pacing.
+
+The isolated projection replay rotated eight local day and night views. Each case ran three times with six warm-ups and 80 measured frames. All 1,290 pairs including warm-ups matched every pixel, key, change count and damage bit. A stationary camera normally skips unchanged groups.
+
+| Case | Measured frames | Before, ms | After, ms | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Full projection of changing views | 240 | 2.695 | 2.336 | −13.3% |
+| 27 active groups per row | 240 | 1.507 | 1.372 | −9.0% |
+| 3 active groups per row | 240 | 0.345 | 0.334 | −3.4% |
+| 3 groups per row with foreground edits | 240 | 0.228 | 0.213 | −6.2% |
+| Forced full scan of a held source | 240 | 1.190 | 0.817 | −31.3% |
+
+The full-scene replay used the three map files, local Deuce timetable, clear and simulated weather, and synthetic tracks from the [foreground replay](#paired-release-replay). The center and panning cases advanced at 60 Hz. Horizontal steps wrapped within the inclusive range −198 to 200. The 1- and 71-pixel steps each visited every position once per weather case. The 13-pixel case ran three times per weather case for 120 measured updates each. District checks ran at 30 Hz for six runs of 120 updates and three longer airport runs of 420, per weather case. All these measurements excluded ten warm-ups per run.
+
+The continuous 18-stop route ran once at 30 Hz from noon Pacific on December 27, 2026. Each segment allocated 24 seconds to the stop and eight to travel.
+
+| Case | Measured frames | Before, ms | After, ms | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Center at noon | 720 | 1.486 | 1.465 | −1.4% |
+| Pan by 1 pixel | 798 | 4.464 | 4.051 | −9.2% |
+| Pan by 13 pixels | 720 | 4.437 | 4.027 | −9.3% |
+| Pan by 71 pixels | 798 | 5.024 | 4.557 | −9.3% |
+| Silverton hold | 1,440 | 0.376 | 0.385 | +2.3% |
+| Airport hold | 1,440 | 0.974 | 0.993 | +1.9% |
+| Longer airport hold | 2,520 | 0.972 | 0.996 | +2.5% |
+| Tour stop intervals | 12,960 | 0.902 | 0.897 | −0.6% |
+| Tour travel intervals | 4,320 | 4.551 | 4.135 | −9.1% |
+| Whole tour | 17,280 | 1.814 | 1.706 | −6.0% |
+
+Every travel leg used less CPU, with savings of 7.0–11.3%. Seven of the 18 legs still averaged over the 4.17 ms budget for 25% of one core at 60 Hz before presentation. Town Square to Tropicana reached 5.77 ms. Check upload cost and sustained cadence on each target host.
+
+The small district differences changed sign in two additional comparisons under load. Reversing renderer placement reduced the longer airport and Silverton costs by 7.5% and 5.3%. A third build used the same scene functions for both cities and swapped renderers every two frames at the raster step. It measured reductions of 2.3% and 1.7%. Treat those hold results as inconclusive. The 13-pixel pan used 7.7% and 8.0% less CPU in these controls, and all 12,200 additional pairs matched.
+
+All 48,128 primary full-scene pairs including warm-ups matched final pixels, keys, damage, terrain crops, road bookings, guest outings, bus positions and foreground cache contents. Both in-memory ledgers encoded identically every 120 frames and at the end of each case. These checks included jumps at the survey boundaries and 1,440 frames of clock holds, release and live reset. The harness used no saved state or network access.
+
+The guarded release passed 38 focused tests. A 36-test subset passed under both AddressSanitizer and UndefinedBehaviorSanitizer. Independent macOS release builds without a timetable produced 89 byte-identical RGB proofs across the valley, activity, north, south, event, New Year and show cases. Both passed the 65-frame ASCII survey and the frame and tour checks.
+
+In separate elapsed-time checks, seven of 840 measured frames exceeded 16.67 ms on the new projection during `--frame-check`, with a worst time of 33.811 ms. None of its 1,680 measured frames exceeded that interval during `--tour-check`. The baseline recorded zero and seven respectively. These standalone checks ran under different host loads.
+
+Cross-compiling the renderer produced Linux ARM64 and x86-64 objects. The ARM64 build used the native dot product and the x86-64 build widened the bytes before multiplication. Linux runtime measurements remain separate.
 
 ## CPU work
 

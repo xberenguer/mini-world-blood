@@ -4,7 +4,7 @@ An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas ke
 
 [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
 
-<a href="docs/gallery/strip.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/strip.webp"><img src="docs/gallery/strip.gif" alt="A spiral on the Sphere above the High Roller, the Strip and Bellagio fountains" width="100%"></picture></a>
+<a href="docs/gallery/vegas.webp"><img src="docs/gallery/strip.webp" alt="Central Las Vegas on the public survey at night" width="100%"></a>
 
 [Open the wide view](docs/gallery/vegas.webp) · Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)
 
@@ -12,31 +12,23 @@ These clips show the Blood renderer running offline on OpenStreetMap terrain. So
 
 ## On the Strip
 
-| Bellagio fountains | Sphere |
+| Bellagio fountains | Plaza fireworks |
 |:---:|:---:|
-| <a href="docs/gallery/bellagio.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/bellagio.webp"><img src="docs/gallery/bellagio.gif" alt="Banks of white jets arc across the blue lake, then fall away in sequence" width="100%"></picture></a> | <a href="docs/gallery/sphere.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/sphere.webp"><img src="docs/gallery/sphere.gif" alt="A selection of original Sphere animations, from a turning globe to a solar eclipse" width="100%"></picture></a> |
-
-| Snoozing and smiling | Around the Sphere |
-|:---:|:---:|
-| <a href="docs/gallery/expressions.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/expressions.webp"><img src="docs/gallery/expressions.gif" alt="The yellow face dozes, wakes, takes a sip of coffee and changes with the seasons" width="100%"></picture></a> | <a href="docs/gallery/exhibits.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/exhibits.webp"><img src="docs/gallery/exhibits.gif" alt="A rotating soccer ball, a baseball, popcorn, Earth, glowing coral and a winter scene" width="100%"></picture></a> |
+| <a href="docs/gallery/bellagio.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/bellagio.webp"><img src="docs/gallery/bellagio.gif" alt="Banks of white jets arc across the blue lake, then fall away in sequence" width="100%"></picture></a> | <a href="docs/gallery/plaza.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/plaza.webp"><img src="docs/gallery/plaza.gif" alt="Gold and pink fireworks expand above Downtown Las Vegas near the Plaza" width="100%"></picture></a> |
 
 | Rio | High Roller |
 |:---:|:---:|
 | <a href="docs/gallery/rio.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/rio.webp"><img src="docs/gallery/rio.gif" alt="Violet and blue light travels up the two curved Rio towers" width="100%"></picture></a> | <a href="docs/gallery/high-roller.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/high-roller.webp"><img src="docs/gallery/high-roller.gif" alt="Colored cabin lights rotate around the High Roller observation wheel" width="100%"></picture></a> |
 
-The fountain banks sweep across the lake in groups. The [Sphere program](docs/SPHERE.md) includes the morning coffee, holiday faces and rotating sports displays. The clips here cut between different times and seasons. The two Rio towers share a lighting sequence, while the High Roller follows its own opening hours.
+The fountain banks sweep across the lake in groups. [Sphere playback](docs/SPHERE.md) uses reviewed local stills and video excerpts. The public gallery leaves its glass unlit. See the [Paris tower, hotel and Strip lighting notes](docs/STRIP-LIGHTS.md). The clips here cut between different times and seasons. The two Rio towers share a lighting sequence, while the High Roller follows its own opening hours.
 
 ## New Year’s Eve
-
-| Midnight on the Sphere | Plaza fireworks |
-|:---:|:---:|
-| <a href="docs/gallery/midnight.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/midnight.webp"><img src="docs/gallery/midnight.gif" alt="The last seconds of the year count down to a burst of color on the Sphere" width="100%"></picture></a> | <a href="docs/gallery/plaza.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/plaza.webp"><img src="docs/gallery/plaza.gif" alt="Gold and pink fireworks expand above Downtown Las Vegas near the Plaza" width="100%"></picture></a> |
 
 | Fontainebleau | Fremont Street |
 |:---:|:---:|
 | <a href="docs/gallery/rink.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/rink.webp"><img src="docs/gallery/rink.gif" alt="Skaters move across a lit winter rink beside the blue hotel tower" width="100%"></picture></a> | <a href="docs/gallery/fremont.gif"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/fremont.webp"><img src="docs/gallery/fremont.gif" alt="Light patterns move down the Fremont Street canopy between downtown hotels" width="100%"></picture></a> |
 
-At midnight the Sphere finishes its countdown and fireworks rise over the Plaza. Downtown, the [street closures](docs/NEWYEAR.md) change where cars and pedestrians can go. The [winter rink](docs/OASIS.md) occupies the same deck as the summer pool.
+At midnight fireworks rise over the Plaza. Downtown, the [street closures](docs/NEWYEAR.md) change where cars and pedestrians can go. The [winter rink](docs/OASIS.md) occupies the same deck as the summer pool.
 
 ## From the airport to the Strip
 
@@ -95,6 +87,8 @@ Open `proof.ppm` to check a frame without starting a window or desktop layer. Ke
 
 For the southern resorts, Allegiant Stadium and airport, follow [the optional map instructions](MAP.md). The extra coverage is drawn locally from OpenStreetMap data. Both platforms can pan in two dimensions when it is present. The [Luxor beam and stadium lights](docs/LANDMARKS.md) follow sunset and dated fixtures. On game days, [lots and pickup areas](docs/STADIUMLOTS.md) fill and empty around Allegiant. The [airport model](docs/AIRPORT.md) follows aircraft through landing, taxi, parking and takeoff.
 
+The optional [moving shadows](docs/SHADOWS.md) follow the Vegas sun across the survey. Compare the [South Point pool and marquee](docs/SOUTHPOINT.md) at breakfast and after dark, or watch the [Resorts World glass](docs/rwglass.md) reflect the evening light. Reported aircraft use [model dimensions](docs/jettypes.md) and [estimated paint](docs/airpaint.md).
+
 Run `./projector --city-weather` on either platform to add [live observations](DATA.md#live-inputs) to the city. Flight data from [adsb.fi](https://adsb.fi/) is for personal, noncommercial use. In the airport view, **cyan tails** identify reported aircraft. **Amber tails** identify simulated aircraft. Parked aircraft and service carts follow a model even when reports are on. A nearby report takes priority. Only the offline city and time previews use the simulated runway traffic.
 
 For the STRAT, Arts District and Downtown, follow [the optional north map instructions](docs/NORTH.md). Use the same public Nevada extract. The camera can then cross the original view in any direction, from the airport to Fremont Street. Both hosts share the [walks and gathering times](docs/NORTHWALK.md).
@@ -136,7 +130,7 @@ Run `python3 tools/vegas_check.py` with Blood on your path to test the shared re
 - Run `./projector --frame-check` to compare the Strip at fixed times. With the extended map, `./projector --tour-check` also measures moving and stationary views, then checks each final frame against a full redraw. See [timing notes](docs/PERFORMANCE.md).
 - With the north extension, `./projector --north-check` verifies the map, redraws the show and exports eleven local views. The tour check then covers 14 scenes.
 - With all three maps, run `./projector --valley-check` for 120 ground comparisons, 121 full redraws and twelve pictures of the eastern and southern valley.
-- Use `./projector --valley-events` on the [registered v2 survey](docs/VALLEY.md#follow-a-journey) to check 63 dated views, including the ballpark, UNLV, both seasonal venues and [Symphony Park performances](docs/SYMPHONY.md). Follow a [KLAS landing](docs/AIRPORT.md), [Route 117 at South Point](docs/RTC117.md) or a [simulated freeway clearance](docs/INCIDENTS.md).
+- Use `./projector --valley-events` on the [registered v2 survey](docs/VALLEY.md#follow-a-journey) to check 68 dated views, including the ballpark, UNLV, both seasonal venues, [Symphony Park performances](docs/SYMPHONY.md) and [museum visitors](docs/DISCOVERY.md). Follow a [KLAS landing](docs/AIRPORT.md), [Route 117 at South Point](docs/RTC117.md) or a [simulated freeway clearance](docs/INCIDENTS.md).
 - With both extensions, run `./projector --newyear-check` to inspect six [fixed New Year views](docs/NEWYEAR.md#inspect-the-scene-offline) at any time. The `newyear-*.ppm` files stay local.
 - See [data and checks](DATA.md) for offline diagnostics and the optional Deuce timetable.
 
