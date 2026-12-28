@@ -13,13 +13,31 @@
 | Set a time | The clock between the arrows |
 | Return to the present | Now or 0 |
 
+## Mountains and Lake Mead
+
+Open **Destinations → Mountains & Lake Mead** and choose a stop. Try [Calico Hills in the morning](https://xberenguer.github.io/mini-world-blood/#view=1798393056000,-14394,7460) or [Hemenway Harbor at noon](https://xberenguer.github.io/mini-world-blood/#view=1797364800000,25032,-9710). Choose **Load map** to continue. The city stays available while the map loads. The camera moves to the destination once all five files are ready. **Home** takes you back to the central Strip.
+
+The regional download adds **430 MB** to the ordinary city and reserves **1,408 MiB** of WebAssembly memory in total. Browser overhead and textures use more. A slow connection, limited memory or an older browser can prevent loading. Normal startup and panning within the city do not request these files. An outer replay link also waits for your approval. You can cancel with Escape, the Cancel button or Home. The browser can keep the memory reservation until you refresh. Retrying reuses it.
+
+At Calico Hills, move east toward Summerlin. The old streets and the new terrain share a camera, a clock and a single final ASCII grid. See [coverage and limitations](VALLEYWORK.md#exploring-the-full-rectangle) for the difference in survey detail.
+
+### Stage the optional region
+
+For an illustrated build with the western and district surveys already staged, run the following command from the project root. Use a new site directory outside Git. The [release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-region-20261228) contains only the five numerical layers. Add `--source /path/to/archives` to use local copies of the same gzip files.
+
+```sh
+python3 -B tools/terrain/stage.py site "$site"
+```
+
+The installer checks the compressed and decoded sizes and hashes before it adds the menu to the generated page. The worker reads the five same-origin responses in sequence. Blood accepts each layer into staging, checks its length and content, then attaches the set at a frame boundary. A missing, damaged or oversized response leaves the previous map in place. A stalled transfer expires after 90 seconds without progress. Offline checks run with `python3 -B tools/terrain/test_stage.py` and `node --max-old-space-size=64 tests/worker-streams.mjs`.
+
 ## Replay a moment
 
 [Open Fontainebleau on December 27, 2026 at 7:30 p.m.](https://xberenguer.github.io/mini-world-blood/#view=1798428600000,-368,-1243) The link sets the camera and starts the Las Vegas clock at that instant once the required map is ready. The clock then runs at normal speed. **Preview** shows the local date and year. You can move freely, step across midnight or set a time on the displayed date.
 
 Reload to replay the original moment. **Now** or **0** returns to live time at the same camera and removes the replay fragment. Moving around never rewrites the link. During a download, move the camera or use a clock control to cancel the pending replay. A failed map leaves the previous view usable.
 
-The fragment stores `#view=UTC_MILLISECONDS,PAN_X,PAN_Y`. Use decimal integers and a Las Vegas date in 2020–2099. With all the maps the camera spans −12486 to 7226 horizontally and −3328 to 4736 vertically. A link at −7110 can still use the earlier west map. Farther west, the viewer waits for a matching pair of western maps before moving the camera or starting the replay clock. Invalid links leave the normal startup unchanged. The browser sends no fragment to the server and saves no view preferences. Replays use simulated weather and the installed city model, so they cannot establish what happened on a particular date.
+The fragment stores `#view=UTC_MILLISECONDS,PAN_X,PAN_Y`. Use decimal integers and a Las Vegas date in 2020–2099. The city spans −12486 to 7226 horizontally and −3328 to 4736 vertically. With the optional region those limits extend to −37888 through 25088 and −21504 through 19840. A link at −7110 can still use the earlier west map. Farther west, the viewer waits for a matching pair of western maps before moving the camera or starting the replay clock. Invalid links leave the normal startup unchanged. The browser sends no fragment to the server and saves no view preferences. Replays use simulated weather and the installed city model, so they cannot establish what happened on a particular date.
 
 To see [Las Vegas Ballpark](AVIATORS.md) at the 2026 opener, use `#view=1774663860000,-9728,3780` for March 27 at 7:11 p.m. Pacific. Try `#view=1798437600000,-10080,-700` for Desert Shores at 10 p.m. on December 27.
 

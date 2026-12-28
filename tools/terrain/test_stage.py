@@ -1,0 +1,111 @@
+"""Tiny, offline tests of the desktop and Pages installer."""
+import gzip
+from hashlib import sha256
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import stage
+
+
+class Staging(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        self.site = self.root / "city"
+        self.source = self.root / "archives"
+        self.site.mkdir()
+        self.source.mkdir()
+        self.index = self.site / "index.html"
+        self.old = '<html lang="en" data-edition="city1"><!-- region-credit --></html>'
+        self.index.write_text(self.old)
+        for name in ("north", "south", "west", "sun", "valley", "summerlin", "strip"):
+            (self.site / (name + ".bin.gz")).write_bytes(b"existing")
+        self.before = set(self.site.iterdir())
+        archives = {}
+        layers = []
+        for name, _, _ in stage.SURVEY:
+            raw = name.encode() * 4
+            compressed = gzip.compress(raw, mtime=0)
+            (self.source / (name + ".gz")).write_bytes(compressed)
+            archives[name] = (len(compressed), sha256(compressed).hexdigest())
+            layers.append((name, len(raw), sha256(raw).hexdigest()))
+        for name, value in (("SURVEY", layers), ("ARCHIVES", archives)):
+            p = patch.object(stage, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def unchanged(self):
+        self.assertEqual(set(self.site.iterdir()), self.before)
+        self.assertEqual(self.index.read_text(), self.old)
+
+    def test_site_and_native(self):
+        stage.stage("site", self.site, self.source)
+        self.assertIn(f'data-region="{stage.VERSION}"', self.index.read_text())
+        self.assertIn("WorldCover", self.index.read_text())
+        native = self.root / "native"
+        native.mkdir()
+        stage.stage("native", native, self.source)
+        for name, _, _ in stage.SURVEY:
+            arc = name + ".gz"
+            self.assertEqual((native / name).read_bytes(), name.encode()*4)
+            self.assertEqual((self.site / arc).read_bytes(), (self.source / arc).read_bytes())
+        with self.assertRaises(ValueError):
+            stage.stage("native", native, self.source)
+        with self.assertRaises(ValueError):
+            stage.stage("site", self.site, self.source)
+
+    def test_compressed_and_raw_fail_closed(self):
+        target = self.source / "basin.bin.gz"
+        data = target.read_bytes()
+        for altered in (data + b"!", data[:-1], data[:-1] + b"!"):
+            target.write_bytes(altered)
+            with self.assertRaises(ValueError):
+                stage.stage("site", self.site, self.source)
+            self.unchanged()
+        target.write_bytes(data)
+        a, b, _ = stage.SURVEY[-1]
+        stage.SURVEY[-1] = (a, b, "0"*64)
+        with self.assertRaises(ValueError):
+            stage.stage("site", self.site, self.source)
+        self.unchanged()
+
+    def test_no_follow_or_overwrite(self):
+        target = self.source / "ridge.bin.gz"
+        saved = target.rename(self.root / "save")
+        target.symlink_to(saved)
+        with self.assertRaises(ValueError):
+            stage.stage("site", self.site, self.source)
+        self.unchanged()
+        target.unlink()
+        saved.rename(target)
+        link = self.site / "ridge.bin.gz"
+        link.symlink_to(self.root / "missing")
+        with self.assertRaises(ValueError):
+            stage.stage("site", self.site, self.source)
+        self.assertTrue(link.is_symlink())
+        link.unlink()
+        self.unchanged()
+
+    def test_rollback_on_failed_install(self):
+        with patch.object(stage.os, "replace", side_effect=OSError):
+            with self.assertRaises(OSError):
+                stage.stage("site", self.site, self.source)
+        self.unchanged()
+
+    def test_cannot_arm_old_site_or_missing_sheet(self):
+        with patch.object(stage, "download") as fetch:
+            self.index.write_text("<html></html>")
+            with self.assertRaises(ValueError):
+                stage.stage("site", self.site)
+            self.index.write_text(self.old)
+            (self.site / "summerlin.bin.gz").unlink()
+            with self.assertRaises(ValueError):
+                stage.stage("site", self.site)
+            fetch.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
