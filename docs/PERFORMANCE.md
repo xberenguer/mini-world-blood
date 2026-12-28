@@ -425,3 +425,23 @@ Times are mean process CPU milliseconds from input to the complete 2560 × 1664 
 All 12,480 pairs, including warm-ups, matched final pixels, source buffers, glyph keys, damage, reservations, bus positions and guest outings. An additional 4,180 pairs matched in a replay that added New Year, a rainstorm and clock changes including a return to live time. The two in-memory guest ledgers also matched at 15-frame intervals and at the end of each run.
 
 The three trials saved 4.8–5.0% of mean frame CPU time at 30 Hz and 4.8–5.2% at 60 Hz. For the 60 Hz pan, the 95th percentile fell from 4.182 ms to 4.008 ms, close to the 4.17 ms budget for a quarter of one CPU core. The next measurement should include uploads and presentation on each desktop and record actual frame intervals.
+
+### Survey registration work
+
+West Hall bounds the first possible roof intersection before casting in
+3 m steps. The site mask first checks the largest character rectangle.
+If that 10 × 14 patch has no holes, every alignment is safe. Borders and
+interior gaps still use individual checks. Run
+`blood test --release --guard -k 'West Hall' -k 'Valley site' -k 'South Point'`
+to exercise all 101,728 West Hall rays and compare site permissions with
+a direct scan of every glyph on solid, perforated and clipped samples.
+
+A local Blood 0.0.22 release probe on Apple silicon alternated each old
+and new builder in one process. After four warm-up pairs, median thread
+CPU across 24 pairs fell from 9.171 to 7.625 ms for West Hall relief and
+13.544 to 8.241 ms for the South Point model, a site mask consumer.
+Every pair agreed on checksums over West Hall day, night and detail
+samples plus South Point palette colors, coverage, cell masks, relief
+and accent powers. These figures isolate one-time geometry work when
+registering a survey. Browser startup and frame rates were outside the
+timed sections.
