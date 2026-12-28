@@ -100,7 +100,75 @@ priv fn college_registered(roads:[u8])->bool {
 // College crosses BELOW I-11. Fade only past that interchange.
 priv fn college_portal()->SouthBand {belt_strip(229,114, -10000000,3789200)}
 
-priv fn college_flow(mut view:[u32],pan:Pan,phase:i64,day:i32,shade:RoadShade)->i32 {
+// N/B Exit 20. NDOT TRINA 0030899, modelled hourly trips at the
+// upstream reservation. The ramp counter is about 37 seconds later.
+// May 12–18, 2025 profile. Pool Mon–Thu, omit missing Mon 00–03,
+// fill Sun 18–23 from Sat × 1739/1824 and scale to 7 × 2,700 AADT.
+// https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0030899.pdf
+priv fn college_exit_hour(t:VegasTime)->i64 {
+    let data=match t.weekday {
+        5=>[12i32,8,11,11,22,55,126,239,184,154,159,190,194,246,288,265,252,180,165,113,86,65,49,36],
+        6=>[18i32,9,11,4,16,27,48,86,131,152,163,164,187,161,141,144,155,144,128,82,77,56,45,33],
+        0=>[21i32,10,12,10,9,26,43,66,83,122,137,157,171,162,159,183,157,151,122,77,74,53,44,31],
+        _=>[7i32,6,4,6,21,47,154,236,192,153,153,161,169,222,224,270,239,200,135,103,85,47,32,16]
+    }
+    data[t.hour.to_u64()].to_i64()
+}
+
+// Distribute a fixed number of right-lane reservations across the
+// hour. Rotating the phase preserves the count and ticket identities.
+priv fn college_exit_slot(hour:i64,n:i64,j:i64,exits:i64)->bool {
+    if exits<=0 || exits>n {return false}
+    let i=j*exits+auto_seed(hour,899).to_i64()%n
+    i/n!=(i+exits)/n
+}
+
+priv fn college_exit_registered(roads:[u8])->bool {
+    let section=valley_roads(roads,8448, -512)
+    if section.first!=83294 || section.count!=177 {return false}
+    let p=VALLEY_ROAD_DATA+12*section.first
+    std.hash.crc32c(roads[p..p+12*section.count])==0x663467c8u32
+}
+
+const COLLEGE_FORK:f64=3294.0
+
+// OSM 700848479 allows through or slight right in lane 3. Ways
+// 1442039443 and 14279357 carry a single 45 mph lane. Match the
+// right-lane tangent at node 137407348, not the carriageway centre.
+priv fn college_ramp(main:BeltLine)->BeltLine {
+    let road=SouthRoad{id:0,lanes:1}
+    south_survey(mut road,[
+          0i32,167574,-119101,  109,167035,-118149,  125,166956,-118009,
+        155,166819,-117750,     185,166684,-117476,  231,166511,-117056,
+        254,166425,-116836,     299,166291,-116410,  387,166041,-115571,
+        481,165784,-114666,     543,165614,-114065,  564,165546,-113869])
+    belt_line(road,0.0,.Some(belt_sample(main,COLLEGE_FORK)))
+}
+
+// Integrate a simulated free-flow exit. First clear the fork, brake
+// from 25.85 to 20 m/s, then ease to 8 m/s before the terminal split.
+// Negative station retires this same ticket. No turn onto Horizon is
+// assumed and the car never reappears on the continuing mainline.
+priv fn college_departure(s:f64)->BeltMove {
+    let seconds=(s-COLLEGE_FORK)/25.85
+    if seconds<0.0 {return BeltMove{metres:s}}
+    let knots=[(0.0f64,25.85f64),(42.0,25.85),(145.0,20.0),(440.0,20.0),(564.0,8.0)]
+    for i in 0u64..4 {
+        let a=knots[i]
+        let b=knots[i+1]
+        let span=2.0*(b.0-a.0)/(a.1+b.1)
+        if seconds<span {
+            let f=seconds/span
+            let v=a.1+0.5*f*(b.1-a.1)
+            let brake=if a.1==b.1 {0i32} else {(840.0*f*(1.0-f)).to_i32()}
+            return BeltMove{metres:a.0+seconds*v,branch:true,brake:brake}
+        }
+        seconds-=span
+    }
+    BeltMove{metres: -1.0,branch:true}
+}
+
+priv fn college_flow(mut view:[u32],pan:Pan,phase:i64,day:i32,shade:RoadShade,horizon:bool)->i32 {
     if view.len()!=1280*832 || phase<105000 {return 0}
     let deck=[college_portal()]
     let count=0i32
@@ -120,21 +188,31 @@ priv fn college_flow(mut view:[u32],pan:Pan,phase:i64,day:i32,shade:RoadShade)->
                 let limit=std.num.min(n,(end-epoch)*n/3600000+1)
                 if first>=limit {continue}
                 let path=belt_line(road,3.6*(lane-1).to_f64(),.None)
+                let exits=if horizon && north && lane==2 {college_exit_hour(local)} else {0i64}
+                let ramp=if exits>0 {college_ramp(path)} else {BeltLine{}}
                 for j in first..limit {
                     let trip=college_trip(hour,north,lane,n,j)
                     let s=college_station(trip,phase,north,lane)
-                    if s<0.0 || s>=path.length.to_f64() {continue}
-                    let p=belt_pose(path,s,false)
+                    if s<0.0 {continue}
+                    let leave=exits>0 && college_exit_slot(hour,n,j,exits)
+                    let run=if leave {college_departure(s)} else {BeltMove{metres:s}}
+                    if run.metres<0.0 || (!run.branch && s>=path.length.to_f64()) {continue}
+                    let p=if run.branch {belt_pose(ramp,run.metres,false)} else {belt_pose(path,s,false)}
                     let x=p.x*2.0-pan.x.to_f64()
                     let y=p.y*2.0-pan.y.to_f64()
                     if x< -10.0 || x>2570.0 || y< -10.0 || y>1674.0 {continue}
                     let edge=if north {s} else {path.length.to_f64()-s}
-                    let weight=if edge>=135.0 {256i32} else {lamp_fade(edge.to_i32(),135)}
+                    let weight=if run.branch {lamp_fade((564.0-run.metres).to_i32(),48)}
+                        else if edge>=135.0 {256i32} else {lamp_fade(edge.to_i32(),135)}
                     if weight==0 {continue}
-                    let car=SouthCar{ticket:trip.ticket,metres:s,paint:trip.paint}
+                    let car=SouthCar{ticket:trip.ticket,metres:run.metres,paint:trip.paint,brake:run.brake}
                     let cast=RoadShade{delta:shade.delta,power:shade.power*weight/256}
                     let _=cliff_shadow(mut view,pan,p,cast,deck)
                     if road_fleet_pixels(mut view,pan,p,car,day,weight,deck,[],false) {count+=1}
+                    if leave && s>=COLLEGE_FORK-116.0 && s<COLLEGE_FORK+92.0 {
+                        let age=(phase+trip.ticket*233)%720-4500
+                        belt_indicator(mut view,p,pan,false,age,day,deck)
+                    }
                 }
             }
         }
@@ -151,9 +229,10 @@ fn valley_college(mut city:WindowCity,t:VegasTime,level:i32) {
             city.view.len()!=1280*832 || !college_registered(city.ridges.roads) {return}
     let sun=air_sun(t,level)
     let shade=durango_shade(t,std.f64.round(100.0*sun.power).to_i32())
+    let horizon=south_overlap(p,8422, -357,8719, -262) && college_exit_registered(city.ridges.roads)
     let join=city.cache.join
     if join.weight==0 {
-        let _=college_flow(mut city.view,p,city.phase,t.daylight,shade)
+        let _=college_flow(mut city.view,p,city.phase,t.daylight,shade,horizon)
         return
     }
     let left=std.num.clamp(8421-p.x/2,0,1280).to_u64()
@@ -166,8 +245,8 @@ fn valley_college(mut city:WindowCity,t:VegasTime,level:i32) {
         let i=y*1280+left
         copy_pixels(mut city.cache.prior_view,i,city.view,i,right-left)
     }
-    let _=college_flow(mut city.cache.prior_view,p,join.outgoing,t.daylight,shade)
-    let _=college_flow(mut city.view,p,city.phase,t.daylight,shade)
+    let _=college_flow(mut city.cache.prior_view,p,join.outgoing,t.daylight,shade,horizon)
+    let _=college_flow(mut city.view,p,city.phase,t.daylight,shade,horizon)
     for y in top..bottom {
         let i=y*1280
         join_pixels(mut city.view[i+left..i+right],city.cache.prior_view[i+left..i+right],join.weight)
@@ -244,21 +323,136 @@ test "College freeway moves by light and after dark with stable shifted and rewo
     for now in [1798507770074i64,1798488000000] {
         let t=vegas_date(now)
         let shade=durango_shade(t,80)
-        let n=college_flow(mut a,p,now,t.daylight,shade)
+        let n=college_flow(mut a,p,now,t.daylight,shade,true)
         assert n>140 && n<285
-        let _=college_flow(mut b,ridge_pan(16650, -1330),now,t.daylight,shade)
+        let _=college_flow(mut b,ridge_pan(16650, -1330),now,t.daylight,shade,true)
         for y in 0u64..825 {for x in 0u64..1275 {
             assert a[(y+7)*1280+x+5]==b[y*1280+x]
         }}
         for c in mut b {c=blank}
-        let _=college_flow(mut b,p,now+500,t.daylight,shade)
+        let _=college_flow(mut b,p,now+500,t.daylight,shade,true)
         let delta=0i32
         for i in 0u64..a.len() {
             if a[i]!=b[i] {delta+=1}
             b[i]=blank
         }
         assert delta>n*2
-        assert college_flow(mut b,p,now,t.daylight,shade)==n
+        assert college_flow(mut b,p,now,t.daylight,shade,true)==n
         for i in 0u64..a.len() {assert a[i]==b[i];a[i]=blank;b[i]=blank}
+    }
+}
+
+test "College freeway splits the annualized Horizon demand out of the existing right lane only" {
+    let monday=1798444800000i64/3600000
+    let weekly=0i64
+    let booked=0i64
+    for d in 0i64..7 {
+        let day=0i64
+        for h in monday+24*d..monday+24*d+24 {
+            let t=vegas_date(h*3600000)
+            let total=college_hour(t,true)
+            let demand=college_exit_hour(t)
+            let n=cliff_slots(h,total,2)
+            assert demand>0 && n>=2*demand
+            let split=0i64
+            let last= -2i64
+            for j in 0i64..n {
+                if !college_exit_slot(h,n,j,demand) {continue}
+                let q=college_trip(h,true,2,n,j)
+                assert q.at/3600000==h && j-last>=2
+                assert college_station(q,q.at,true,2)<COLLEGE_FORK
+                last=j
+                split+=1
+            }
+            assert split==demand
+            let continuing=cliff_slots(h,total,0)+cliff_slots(h,total,1)+n-split
+            assert continuing+split==total.to_i64()
+            day+=split
+            booked+=continuing+split+college_hour(t,false).to_i64()
+        }
+        assert day==(match d {4=>3110i64,5=>2182,6=>2080,_=>2882})
+        weekly+=day
+    }
+    assert weekly==2700*7 && booked==76000*7
+}
+
+test "College freeway rejects a matching ramp directory without its surveyed pavement" {
+    assert !college_exit_registered([])
+    let raw=Vec.filled(RIDGE_ROAD_SIZE,0u8)
+    let head=[0x31445256u32,1798320081,18944,10752,128,84,256,175570]
+    for i in 0u64..8 {std.bytes.store_u32_le_slice(mut raw,i*4,head[i])}
+    let off=32u64+4*(40*128+107)
+    std.bytes.store_u32_le_slice(mut raw,off,83294)
+    std.bytes.store_u32_le_slice(mut raw,off+4,83471)
+    assert valley_roads(raw,8448, -512).count==177
+    assert !college_exit_registered(raw)
+}
+
+test "College freeway Horizon split keeps the tangent and brakes before the terminal fork" {
+    let source=belt_line(college_road(true),3.6,.None)
+    let branch=college_ramp(source)
+    let a=belt_sample(source,COLLEGE_FORK)
+    let b=belt_sample(branch,0.0)
+    assert a.x==b.x && a.y==b.y && a.dx==b.dx && a.dy==b.dy
+    let point=belt_pose(branch,0.0,false)
+    for metre in 1i32..=branch.length {
+        let next=belt_pose(branch,metre.to_f64(),false)
+        assert next.x<point.x && next.y<point.y
+        assert next.dx*point.dx+next.dy*point.dy>0.999
+        assert next.x>=8466.0 && next.x<8664.0 && next.y>= -348.0 && next.y< -283.0
+        point=next
+    }
+    let arrival=college_departure(COLLEGE_FORK-0.001)
+    assert !arrival.branch && arrival.metres==COLLEGE_FORK-0.001
+    let prev=college_departure(COLLEGE_FORK)
+    assert prev.branch && prev.metres==0.0 && prev.brake==0
+    let pace=25.85f64
+    for tick in 1i32..=297 {
+        let state=college_departure(COLLEGE_FORK+tick.to_f64()*2.585)
+        let speed=10.0*(state.metres-prev.metres)
+        assert state.branch && state.metres<=564.0 && speed>7.99
+        assert speed<=pace+0.00001 && pace-speed<0.138
+        if tick==40 {assert state.brake>180 && speed<24.0}
+        if tick==155 {assert state.brake==0 && std.f64.abs(speed-20.0)<0.00001}
+        if tick==255 {assert state.brake>180 && speed<15.0}
+        prev=state
+        pace=speed
+    }
+    let done=college_departure(COLLEGE_FORK+30.0*25.85)
+    assert done.branch && done.metres<0.0
+    let counter=belt_pose(branch,250.0,false)
+    assert std.f64.abs(2.0*counter.x-17145.0)<4.0
+    assert std.f64.abs(2.0*counter.y+613.0)<5.0
+}
+
+test "College freeway exit traffic replaces the continuing vehicle and leaves the approach untouched" {
+    let now=1798507784300i64
+    let t=vegas_date(now)
+    let hour=now/3600000
+    let n=cliff_slots(hour,college_hour(t,true),2)
+    assert college_exit_slot(hour,n,399,college_exit_hour(t))
+    let ticket=college_trip(hour,true,2,n,399)
+    let bar=college_station(ticket,now,true,2)
+    let run=college_departure(bar)
+    assert run.branch && std.f64.abs(run.metres-248.0)<4.0
+    let line=belt_line(college_road(true),3.6,.None)
+    let ramp=college_ramp(line)
+    let taken=belt_pose(ramp,run.metres,false)
+    let old=belt_pose(line,bar,false)
+    let p=ridge_pan(16640, -1344)
+    let blank=0x332255u32
+    let a=Vec.filled(1280*832,blank)
+    let b=Vec.filled(1280*832,blank)
+    let _=college_flow(mut a,p,now,t.daylight,RoadShade{},true)
+    let _=college_flow(mut b,p,now,t.daylight,RoadShade{},false)
+    let offset=(std.f64.round(taken.y+672.0).to_u64()*1280+std.f64.round(taken.x-8320.0).to_u64())
+    let prior=(std.f64.round(old.y+672.0).to_u64()*1280+std.f64.round(old.x-8320.0).to_u64())
+    assert a[offset]!=blank && b[offset]==blank
+    assert b[prior]!=blank && a[prior]!=b[prior]
+    for i in 0u64..a.len() {
+        if a[i]==b[i] {continue}
+        let x=(i%1280).to_i32()
+        let y=(i/1280).to_i32()
+        assert x>100 && x<400 && y>314 && y<410
     }
 }

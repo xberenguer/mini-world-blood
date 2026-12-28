@@ -6,6 +6,16 @@
 
 ## 28 December 2026
 
+### Northbound Horizon exit and outer blocks
+
+[Follow one car down Exit 20](docs/OUTERHOMES.md#take-exit-20) from the approach to the last split. An ordinary simulated week now routes 18,900 of the existing 532,000 freeway reservations down this ramp. The [hourly report](https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0030899.pdf) supplies the observed traffic pattern. The guide identifies the ten missing hours and the modeled braking, timing and end of the route. Check the junction beyond the ramp against turning counts and signal phases before extending the trip.
+
+The roof renderer skips rows north of the farthest possible shadow and avoids reserving surfaces when a neighboring section contributes nothing. In a comparison against the previous renderer, all 2,191 nearby sections matched in four light settings, including two long casts. Across five runs on one Mac, median time spent in this pass fell by about 5–13% depending on lighting. This measures the roof pass alone.
+
+The Mac and Linux guard suites passed 1,763 and 1,758 checks respectively. In the staged browser, 41 regional replay links and 529 original city links opened at the recorded camera and time. The regional gallery check decoded 1,256 frames. Two previous full views changed at the exit, so their image links have fresh versions.
+
+Two places to revisit are [Ridgeland Street and Thorntree Avenue](https://www.openstreetmap.org/way/724298581) at `-6988 -7324` and [Flowing Breeze Street](https://www.openstreetmap.org/way/630884221) at `14070 6268`. In a 56 × 48 sample area centered at map coordinates `-2858 -3245`, 35 otherwise plausible outlines fell below the 2021 built-up threshold. A [county land-use check](https://maps.clarkcountynv.gov/arcgis/rest/services/GISMO/Address/FeatureServer/2) confirms [single-family parcels](https://www.clarkcountynv.gov/assets/documents/government/assessor/final-land-use-code-table.pdf) there. Parcel boundaries alone cannot establish a roof or construction date. Compare recent independent outlines on both streets before revising the six-layer survey. Keep existing roofs, water and mapped pavement clear.
+
 ### Outer neighborhoods and Henderson traffic
 
 [Visit the new blocks](docs/OUTERHOMES.md) and [replay the freeway](docs/OUTERHOMES.md#past-college-drive). The six-layer survey adds 197,237 building outlines. At 4,441,907 distinct ground samples the offline audit found no conflict with road cores, roof tags, water tags or the original city. The road finish keeps the mapped width through the neighborhood layer. The Speedway now has pit road and three frontstretch seating sections.

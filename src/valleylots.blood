@@ -164,6 +164,19 @@ fn lot_draw(mut out:[u32],mut mask:[u8],data:[u8],k:u64,x:i32,y:i32,w:i32,l:Basi
     }
 }
 
+// VLT1 records are sorted by (y,x) within each section. Only the
+// southern edge of the section above can reach this one. Keep the first
+// equal row, including every span on it, to preserve depth ordering.
+fn lot_first_row(data:[u8],start:u64,end:u64,row:i32)->u64 {
+    let lo=start
+    let hi=end
+    while lo<hi {
+        let mid=lo+(hi-lo)/2
+        if data[LOT_START+8*mid+1].to_i32()<row {lo=mid+1} else {hi=mid}
+    }
+    lo
+}
+
 priv fn lot_paint(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,l:BasinLight) {
     let rays=[LotSun{};12]
     let reach=4i32
@@ -173,7 +186,7 @@ priv fn lot_paint(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,l:BasinLight)
         reach=std.num.max(reach,r.steps)
     }
     let mask=[0u8;65536]
-    lot_reserve(mut mask,basin,basin_tile(basin,ix,iy))
+    let touched=false
     for row in std.num.max(0,iy-1)..std.num.min(84,iy+2) {
         for col in std.num.max(0,ix-1)..std.num.min(128,ix+2) {
             let i=(row*128+col).to_u64()
@@ -182,22 +195,28 @@ priv fn lot_paint(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,l:BasinLight)
             if end>LOT_COUNT || start>=end {continue}
             let dx=(col-ix)*256
             let dy=(row-iy)*256
-            for j in start..end {
+            let first=if dy<0 {lot_first_row(data,start,end,256-reach)} else {start}
+            for j in first..end {
                 let k=LOT_START+8*j
                 let y=dy+data[k+1].to_i32()
-                if y< -reach {continue}
                 if y>=256+reach {break}
                 let x=dx+data[k].to_i32()
                 let w=data[k+2].to_i32()
                 if x+w<= -reach || x>=256+reach {continue}
                 let h=data[k+4].to_u64()
                 if h<3 || h>11 {continue}
+                // A neighboring section can be occupied yet contribute
+                // no wall, eave or shadow here. Decode only on first use.
+                if !touched {
+                    lot_reserve(mut mask,basin,basin_tile(basin,ix,iy))
+                    touched=true
+                }
                 if l.strength>0 {lot_shadow(mut mask,x,y,w,rays[h],l.strength)}
                 lot_draw(mut out,mut mask,data,k,x,y,w,l)
             }
         }
     }
-    if l.strength>0 {
+    if touched && l.strength>0 {
         for i in 0u64..65536 {
             if mask[i]>0 && mask[i]<128 {out[i]=solar_tone(out[i],mask[i].to_i32())}
         }
