@@ -1,8 +1,15 @@
 # Engine positions on reported aircraft
 
+<a href="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-engines.gif?v=vegas1"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-engines.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-engines.gif?v=vegas1" alt="A simulated Boeing 727-200 moving diagonally across the sunlit runway" width="750"></picture></a>
+
+[Open the simulated 727](https://xberenguer.github.io/mini-world-blood/gallery/example-flight-engines.gif?v=vegas1) · Follow the narrow wings back to the thicker tail. This offline example uses a synthetic B722 report.
+
 The renderer selects an outline from the exact aircraft type. This pass preserves the existing [FAA length and span](jettypes.md) of each model. Engine count and layout change in the compact drawing, the airport pass and the shadow. Photographs and diagrams guide the placement of nacelles and control surfaces. Their projected positions are estimates.
 
 [FAA Order JO 7360.1K](https://www.faa.gov/documentLibrary/media/Order/FAA_Order_JO_7360.1K_Aircraft_Type_Designators.pdf), PDF pages 24, 31, 33, 56–57, 71, 95 and 103, gives the aircraft families and engine counts. The [catalog](../src/jettypes.blood) retains separate designators for closely related variants.
+
+<details>
+<summary>Engine positions and sources by designator</summary>
 
 | Designators | Layout and reference |
 | --- | --- |
@@ -12,6 +19,8 @@ The renderer selects an outline from the exact aircraft type. This pass preserve
 | C130, C30J | Four turboprops in a row along the straight leading edge. See the [Hercules drawing](https://cdn.arstechnica.net/wp-content/uploads/2017/05/vacrmanual.pdf#page=114) and [Lockheed Martin C-130J-30 specifications](https://lockheedmartin.com/content/dam/lockheed-martin/aero/documents/C-130J/MG180389_C-130Brochure_NewPurchase_Final_Web.pdf#page=13). |
 | C17 | Four engine pods ahead of a high swept wing, with the outer pair farther aft. See the [C-17A drawing](https://cdn.arstechnica.net/wp-content/uploads/2017/05/vacrmanual.pdf#page=113) and [Air Mobility Command](https://www.amc.af.mil/About-Us/Fact-Sheets/Display/Article/977489/c-17-globemaster-iii/). |
 | K35R | Two underwing engine pairs. The [KC-135R](https://www.af.mil/About-Us/Fact-Sheets/Display/Article/1319895/kc-135r/) uses the same approximate four-engine stations as the RC-135. |
+
+</details>
 
 The [single-engine and three-engine outlines](../src/dorsaljets.blood) draw the centre intake over the fuselage. The [transport outlines](../src/transportengines.blood) use separate engine stations and propeller discs. On a 5 × 7 cell grid nearby engines can merge. The model cannot resolve individual propeller blades, the height of a T-tail or the exact engine retrofit. It never infers an agency, role, cargo or route.
 

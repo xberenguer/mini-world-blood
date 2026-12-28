@@ -1,5 +1,9 @@
 # Aircraft lights at Harry Reid and North Las Vegas
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798467050000,4160,789"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/a5-exit.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/a5-exit.gif?v=75324cd" alt="A simulated jet turns off runway 26L with red and green lights visible before sunrise" width="735"></picture></a>
+
+[Replay the A5 exit](https://xberenguer.github.io/mini-world-blood/#view=1798467050000,4160,789) · Follow the wingtip lights around the curve as the aircraft slows.
+
 Both aircraft passes read one [Blood snapshot](../src/flightlights.blood) at the motion clock for each swept-wing jet. It follows the simulated [D-gate turn](../src/airportpaths.blood), including the longer valley approaches and climbs. Parked stands stay dark. [ERJ-140 and ERJ-145 profiles](REGIONALJETS.md#reported-lights), [reported Cessnas](#reported-high-wing-cessnas) and [helicopters](ROTORCRAFT.md#simulated-lighting) use their own lamp positions.
 
 ## Operating assumptions
@@ -29,11 +33,20 @@ Reported flights never inherit a modeled booking. A surface fix below 0.5 kt sta
 
 ## Reported high-wing Cessnas
 
+<a href="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-cessna.gif?v=vegas1"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-cessna.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-cessna.gif?v=vegas1" alt="A simulated Cessna 172 rolls to the right between two rows of runway lights at North Las Vegas" width="750"></picture></a>
+
+[Open the simulated Cessna](https://xberenguer.github.io/mini-world-blood/gallery/example-flight-cessna.gif?v=vegas1) · The moving speck between the two light rows is a C172. A synthetic ground report drives this offline example.
+
 The [shared model](../src/cessnalights.blood) derives the visible lamps from existing motion and aircraft shape. The [712-hour sample](LIGHTTYPES.md#coverage-check) contains 19,574 surface observations of C152, C172, C182 and C82S within 25 nautical miles of KLAS. The C172 alone accounts for 18,178. These are replay rows across the whole area, including points outside the current feed radius. They measure neither flights nor switch states. The [VGT admission list](VGTAPRON.md) stays unchanged. C82S is outside that list.
+
+<details>
+<summary>Landing light locations in three Cessna handbooks</summary>
 
 * The [1978 152 handbook, p. 118](https://aacit.org/wp-content/uploads/2021/11/1978-Pilots-Operating-Handbook-Cessna-152.pdf#page=118) places one landing light in the nose cap. We omit the optional second bulb and strobes, as in the [training circuit](VGTTRAINING.md#rendering-the-circuit).
 * The [172S handbook, p. 211](https://www.flygoodyear.com/images/downloads/Cessna%20CE-172SP%20POH.pdf#page=211) locates landing and taxi lights in the left leading edge. The [maintenance manual](https://pdfcoffee.com/cessna-172-amm-2-pdf-free.html) puts them between wing stations 100 and 118. The [station diagram](https://www.aeroelectric.com/Reference_Docs/Cessna/cessna-misc/C172_Training_Manual-SAMPLE-1Jul2011.pdf#page=23) shows that bay. One point represents both lamps about 109 inches (2.77 m) left of centre.
 * The [182T handbook, p. 289](https://spartanflightacademy.com/wp-content/uploads/2025/10/182T-poh.pdf#page=289) describes both a left cluster and an LED installation in both wings. We use the left cluster and approximate the same spanwise position as the 172S for both [Skylane profiles](LIGHTPROFILES.md).
+
+</details>
 
 After the existing position filters, the [renderer](../src/trainerlights.blood) treats a ground speed of 0.5 kt or less as stopped and dark. This can hide a powered aircraft waiting in place. Moving ground reports have navigation lights, a tail beacon and, when fitted, a warm taxi light. Its intensity reaches full strength at 2 kt. Ordinary taxi omits landing lights and white flashes. A roll needs at least 50 kt within the physical runway ends and width, tracking within about 11.5° of the axis in either direction. [North Las Vegas](../src/vgtfield.blood) uses its own 75 ft width. A fast but misaligned crossing still reads as taxi.
 

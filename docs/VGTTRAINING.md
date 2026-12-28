@@ -1,6 +1,10 @@
 # North Las Vegas training traffic
 
-This illustration runs only in the offline western camera exercise and unit tests. The wallpaper and saved public map views omit these hypothetical training flights. A Cessna 152 identified in a real report uses its measured profile independently.
+<a href="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-training.gif?v=vegas1"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-training.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/example-flight-training.gif?v=vegas1" alt="A small simulated training aircraft touches down from the left on runway 12L" width="735"></picture></a>
+
+[Open the simulated lesson](https://xberenguer.github.io/mini-world-blood/gallery/example-flight-training.gif?v=vegas1) · Follow the trainer from left to right. The offline exercise covers three seconds on each side of touchdown.
+
+The training circuit runs in offline camera exercises, gallery examples and tests. The wallpaper and saved public map views omit these hypothetical flights. A Cessna 152 identified in a real report uses its measured profile independently.
 
 The [Blood sampler](../src/vgttraining.blood) illustrates small aircraft practising repeated touch-and-goes on 12L/30R. Every arrival, departure and time is simulated. There are no individual tracks, identifiers, live weather inputs, traffic clearances or connections to KLAS aircraft. This is a scene model. Do not use it for flight planning or navigation.
 
@@ -23,6 +27,9 @@ The [lighting notes](VGTHOURS.md) trace the [county’s 226,518 operations in 20
 
 ## Sampling and checks
 
+<details>
+<summary>Sampling the circuit and checking a year of lessons</summary>
+
 Call `vgt_training(t,ms)` with a matching `VegasTime` and Unix timestamp in milliseconds. Each of the two slots is independent. Draw only active slots. Use runway axis 2 from the 12L pavement end for both directions. `along` and `side` are feet, with positive side to the right looking down 12L. `da` and `ds` form the unit tangent in those same coordinates. `north` selects 30R, `small` selects the 152, `agl` is feet above a flat field, `knots` is ground speed and `opacity` runs from 0 to 256. Wheels touch when `agl == 0`.
 
 The geometry, speeds, 340-second nominal lap and four-second boundary fades are illustrative. Each entry joins downwind, each landing rolls briefly before climbing again and the last crosswind leg carries the trainer beyond the northern map edge. The straight segments and quarter-turns meet at matching speeds and positions. The model omits taxiing, actual terrain clearance, airspace, weather and controller decisions.
@@ -30,6 +37,8 @@ The geometry, speeds, 340-second nominal lap and four-second boundary fades are 
 Run `blood test --release --guard -k 'VGT training' -k 'VGT lighting'`. The [tests](../src/vgttrainingtests.blood) cover both directions, altitude and speed continuity, repeated seeks, 606,330 paired positions at one-second steps across the gap range, and a 2025 replay every 12 seconds. The spacing check allows for both aiming offsets and the motion between samples. Simulated pairs stay over 4,000 ft apart with one trainer at most rolling on the runway. This is a visual separation check only.
 
 The 2,628,000 replay samples yielded 8,351 simulated lessons and 24,954 contacts (5.78 per available hour). Of those contacts 14,357 ran south and 10,597 north. Every active sample fell inside staffed daylight. A future public hourly series of VGT training counts could replace the broad time weights.
+
+</details>
 
 ## Rendering the circuit
 
@@ -43,4 +52,4 @@ For offline touch-and-go checks use UTC milliseconds `1735743822544` (30R) and `
 
 On a matching western survey, `--west-check` now compares 32 more full images across approach, touchdown, roll, climb, empty nighttime views and rewind. At `3ce64cf`, macOS and Linux ARM64 each passed 173 focused release tests, 120 independent crops and 213 cold redraw comparisons. All 13 exported western frames matched across platforms. The circuit uses the shared aircraft catalog. The more detailed [Cessna 152 profile](https://github.com/xberenguer/mini-world-blood/pull/83) can land independently.
 
-The next step is to register eligible live ground reports to airport pavement. The training schedule remains separate from reported flights.
+The [pavement checks](VGTAPRON.md) for live surface reports are independent of the training schedule.

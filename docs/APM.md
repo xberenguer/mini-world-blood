@@ -1,10 +1,17 @@
 # Airport people movers
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798458342440,3200,672"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/c-gates.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/c-gates.gif?v=75324cd" alt="Small lit windows move along the exposed Green Line track between airport buildings" width="720"></picture></a>
+
+[Replay the Green Line crossing](https://xberenguer.github.io/mini-world-blood/#view=1798458342440,3200,672) · Look below the terminal curb for the moving row of warm windows. The train disappears indoors.
+
 The shared Blood renderer follows the [LAS airport trams](https://www.harryreidairport.com/busses-shuttles/airport-trams) from Terminal 1 toward C Gates on Green and D Gates on Blue. The [line inventory](https://www.metrorouteatlas.net/airports/cities/LAS-KLAS.html) describes a third Red shuttle from Terminal 3 to D Gates entirely underground. Red remains hidden. The [RTC RED LINE](TERMINAL.md) visible on the public roads is a separate bus route.
 
 ## Survey and visibility
 
 Geometry comes from the December 26, 2026 21:21 UTC [Nevada extract from Geofabrik](https://download.geofabrik.de/north-america/us/nevada.html), © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Distances use the map’s local east and north axes. The following measurements cover the eligible outdoor spans. The visible length accounts for blocked display columns at deck height.
+
+<details>
+<summary>Surveyed track lengths and exposed sections</summary>
 
 | Track from T1 | Elevated way | Open ramp | Outdoor span | Visible deck | Clear columns |
 | --- | --- | --- | ---: | ---: | ---: |
@@ -12,6 +19,8 @@ Geometry comes from the December 26, 2026 21:21 UTC [Nevada extract from Geofabr
 | Green B | [111339188](https://www.openstreetmap.org/way/111339188) | — | 349.6 m | 348.8 m | 251 of 252 |
 | Blue A | [179220518](https://www.openstreetmap.org/way/179220518) | [179220516](https://www.openstreetmap.org/way/179220516) | 438.5 m | 430.4 m | 319 of 325 |
 | Blue B | [179220519](https://www.openstreetmap.org/way/179220519) | [34009704](https://www.openstreetmap.org/way/34009704) | 446.5 m | 433.1 m | 322 of 332 |
+
+</details>
 
 A and B identify parallel tracks in this simulation. Each train reverses along its own guideway. The [survey](../src/apmmap.blood) checks track identities, layers, bridge tags, ramp joins, lengths and geographic bounds. Indoor, covered and tunnel tags take precedence even on a [positive bridge layer at C](https://www.openstreetmap.org/way/1281976680). Blue stops drawing at the two [D tunnel](https://www.openstreetmap.org/way/179220517) [portals](https://www.openstreetmap.org/way/34009697). No part of the [Red](https://www.openstreetmap.org/way/543168093) [tunnels](https://www.openstreetmap.org/way/543168096) is drawn.
 
@@ -42,10 +51,15 @@ Use the offline camera at (3312, 645) for the following examples, in Las Vegas o
 | 22:02:54 | 1798524174000 | Opposite tracks in the same sequence with lit windows and portals |
 | 00:10:00 | 1798445400000 | Both secondary shuttles parked inside T1 |
 
+<details>
+<summary>Tram checks and cache compatibility</summary>
+
 Run `blood test --release -k "LAS tram"` with Blood 0.0.22. The fixtures cover the survey filters, cache validation, carriage spacing, station dwells, clock changes, service pauses, four-edge clipping, damage masks and redraws during a hold release. The [foreground pass](../src/apmpaint.blood) uses the same motion clock and half-second transition as the other district traffic.
 
 Both the older road cache and the new tram cache passed `--south-check` and `--north-check` headlessly on Apple silicon. The checks include 24 southern views, five stages of an offline flight, 36 northern and junction views and 117 redraw comparisons. Of 24 output frames, 20 matched byte for byte. Differences in the other four stayed inside the airport guideway rectangle. A separate window-renderer replay matched fresh projections across 320 warm redraws, 80 reloads and 60 hold-release frames, including 24 intermediate blends.
 
 A [held camera](../src/apmhold.blood) retains a fixed guideway only where its 40 × 7 display group contains no other foreground. Moving trains, old positions, vehicle overlaps and terrain changes still trigger restoration. In three local runs with 600 paired frames each, the mean number of damaged groups per frame fell from 334 to 305 by day, 325 to 287 at night and 267 to 219 during the December 2 pause. The full window-renderer median improved by 21–46 µs in that run. Timings vary with hardware and concurrent work.
+
+</details>
 
 The next survey should recheck route identifiers after airport construction and compare the new fleet dimensions and observed service intervals with these historical assumptions.

@@ -1,5 +1,9 @@
 # How long aircraft stay at LAS
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798653900000,3848,288"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/gate-stays.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/gate-stays.gif?v=vegas1" alt="Time lapse of aircraft occupying and vacating a diagonal row of Harry Reid gates from morning into night" width="740"></picture></a>
+
+[Open the morning view](https://xberenguer.github.io/mini-world-blood/#view=1798653900000,3848,288) · Each frame advances ten minutes. Follow one bridge from 10:05 a.m. to 11:05 p.m. as different aircraft park there.
+
 The [57 surveyed parking positions](AIRPORT.md#aircraft-at-the-surveyed-stands) now fill through the evening and empty in a morning rush. Most daytime visits last about an hour. A jet can spend the night at its bridge, with occasional service visits. These are simulated stays in both offline and live views. A nearby aircraft report takes visual priority.
 
 At camera **(3848, 288)**, compare December 30, 2026 at **10:05 a.m. Pacific** (`1798653900000` ms) with **11:05 p.m.** (`1798700700000` ms). In the morning, look for the short regional jet near the center at E9 and the 42.1 m 737 at D35 to its lower right. The evening view has more occupied stands.
@@ -30,6 +34,9 @@ The simulation allows five minutes between visits. To estimate how often an over
 
 Run `blood test --release --guard -k 'KLAS parked'` without artwork. The checks use synthetic keys across 24 days, including both Pacific clock changes. They cover arrival and departure endpoints, the minimum gap, overnight occupancy, type continuity, size limits and clipping.
 
+<details>
+<summary>Occupancy targets and replay results</summary>
+
 A separate Apple silicon replay used all 57 decoded keys and sampled every five minutes in Las Vegas calendar year 2026. It counted each arrival once and checked the same size again two seconds before departure. No size changed. The smallest gap was 300.426 seconds. The busiest departure periods and individual gates remain estimates.
 
 | Measure | Historical input or scaled target | Simulation |
@@ -47,6 +54,8 @@ A second local check covered 52 camera positions, time seeks and alternating liv
 
 The baseline without operator hints at `715512f` passed 925 native macOS tests, 920 ARM64 Linux tests and 890 portable tests. The portable renderer matched four fixed images and two 56-frame clock and pan replays.
 
+</details>
+
 ## Aircraft sizes by operator
 
 A parked Southwest aircraft now draws from the three 737 sizes it flew into LAS in this sample. At Frontier's E8 and E10, the model fits its A320 but lacks room for the larger A321. At the four moving stands, Delta supplies the size mix for D41, D40 and D42, and American for D14. These choices estimate what fits the drawing. They do not identify a particular flight.
@@ -54,6 +63,9 @@ A parked Southwest aircraft now draws from the three 737 sizes it flew into LAS 
 The [Chockwise LAS survey](https://chockwise.com/airports/las) for November 29 through December 26, 2026 associates a gate with an airline when the airline and its regional partners together flew at least 70% of movements there. It reports activity at 108 gates. The [109-gate airport count](#what-the-public-data-measures) remains the denominator for estimating visits. The survey is a short, rolling sample. Airlines share gates and can change their assignments.
 
 For the [monthly counts](../src/operatorfleet.blood), split the [T-100 arrivals](AIRPORT.md#aircraft-sizes-in-the-offline-fleet) by `UNIQUE_CARRIER`, calendar month and size group. Each row below shows the reporting carrier's totals at LAS from October 2025 through September 2026. Regional carriers retain their own codes. A reporting carrier can cover several brands, so an aircraft size alone cannot confirm the paint. The count in the eight supported groups excludes other sizes before any further limits at the stand. Only the airport-wide fallback includes the E175.
+
+<details>
+<summary>Arrival counts and parking positions by airline</summary>
 
 | Gate survey | T-100 code | All arrivals | In eight groups | Parked positions using this mix |
 | --- | --- | ---: | ---: | ---: |
@@ -67,6 +79,8 @@ For the [monthly counts](../src/operatorfleet.blood), split the [T-100 arrivals]
 | [JetBlue](https://chockwise.com/airports/las/jetblue) | B6 | 4,030 | 4,028 | 1 |
 | [Breeze](https://chockwise.com/airports/las/breeze) | MX | 2,003 | 0 | 0 |
 | [Viva Aerobus](https://chockwise.com/airports/las/viva-aerobus) | VB | 971 | 971 | 1 |
+
+</details>
 
 Of the 57 positions, 13 lack a clear [operator hint](../src/gateoperators.blood). Five others lack a represented size that fits in every month. The carriers at E9 and D3 have no fitting size. At D5, only American's 115 A319 arrivals would fit, and at E14 only Alaska's six 737-700 arrivals. Both have months with none. Breeze's types at D32 fall outside these eight sizes. All 18 positions keep their previous monthly size selection for the available space.
 
