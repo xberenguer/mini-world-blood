@@ -32,6 +32,8 @@ For the authorized project site, select **illustrated** and **district** on the 
 tools/gallery.sh site ../site ../previews
 ```
 
+For a district site with either centre, keep its generated `index.html` and optional `northcast.bin.gz` with the verified maps. The site renderer checks the district layers and the companion before loading it for fresh previews. Older sites without it retain the previous lighting. A companion on an ordinary survey site fails verification. The archive `render` and `check` paths stay independent of this file.
+
 Each motion crop has a full camera view at its poster time. Keep the rendered files on Pages. Link to the deployed files from the guides and refresh the image revision in those links when a capture changes. Keep local captures, live data, display recordings and source artwork outside Git.
 
 ## Frame path

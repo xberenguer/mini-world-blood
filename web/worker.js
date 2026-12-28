@@ -11,6 +11,10 @@ let level = 0, requested = 1, incoming = 0, loading = false;
 let artwork, artworkChanged = false, imageSource = 'survey';
 const maps = new Map(), events = [];
 let streamWest = false, transferring = false;
+// An optional file for the North transaction, never a travel level.
+// The bridge probes part 11 only after accepting the solar file.
+const northCast = ['northcast', 360036, 11];
+let wantsCast = false;
 let nextDraw = Infinity, replay;
 
 // The worker invokes the suspended Blood loop synchronously. Keep only
@@ -75,9 +79,11 @@ function cancelWeather() {
   weatherDelivery = -2;
 }
 
-async function readLayer(index, signal) {
-  const [name, size, part] = layers[index];
-  const response = await fetch('./' + name + '.bin.gz', { signal });
+async function readLayer(index, signal, file = layers[index]) {
+  const [name, size, part] = file;
+  const companion = part === 11;
+  const response = await fetch('./' + name + '.bin.gz', companion
+    ? { signal, mode: 'same-origin', redirect: 'error' } : { signal });
   if (!response.ok) throw new Error('Could not load ' + name + ' map.');
   // Some HTTP hosts decode gzip themselves. Use the decoded bytes in that case.
   let stream = response.body;
@@ -87,9 +93,9 @@ async function readLayer(index, signal) {
   const reader = stream.getReader();
   // The sunlight file has a variable-length table of ground corrections.
   // Grow only as needed and enforce the Blood decoder's upper bound.
-  const variable = part === 4;
+  const variable = part === 4 || companion;
   const partial = part === 9 && streamWest;
-  let bytes = partial ? null : new Uint8Array(variable ? 22 * 1024 * 1024 : size);
+  let bytes = partial ? null : new Uint8Array(companion ? 8192 : variable ? 22 * 1024 * 1024 : size);
   let used = 0, last = -1, ended = false, yieldAfter = 0;
   try {
     for (;;) {
@@ -128,6 +134,14 @@ async function readLayer(index, signal) {
     if (!ended) reader.cancel().catch(() => {});
     reader.releaseLock();
   }
+  if (companion) {
+    // Blood checks the CRC, both surveys and every record. Never publish
+    // from an asynchronous callback that could outlive a failed North.
+    if (used < 76 || (used - 36) % 20) return;
+    const head = new DataView(bytes.buffer);
+    if (head.getUint32(0, true) !== 0x3153434e || head.getUint32(4, true) !== 1) return;
+    return bytes.subarray(0, used);
+  }
   if (variable ? used < 14008356 : used !== size) throw new Error('Incomplete map.');
   if (!partial) maps.set(part, bytes.subarray(0, used));
 }
@@ -136,8 +150,19 @@ async function extend() {
   if (!running || hidden || loading || incoming || level === 0 || level >= requested) return;
   loading = true;
   const index = level + 1;
+  const optional = index === 2 && wantsCast ? new AbortController() : null;
+  let grace;
   try {
+    // Start the companion first. Only commit the pair on this attempt,
+    // before announcing North. A timeout or failed fetch is ordinary North.
+    const proof = optional && readLayer(index, optional.signal, northCast).catch(() => {});
     await readLayer(index);
+    if (proof && !failed) {
+      const bytes = await Promise.race([proof, new Promise(resolve => {
+        grace = setTimeout(resolve, 250);
+      })]);
+      if (bytes && !failed) maps.set(11, bytes);
+    }
     if (!failed) incoming = index;
   } catch {
     if (index === 4 && streamWest) transferWest(null);
@@ -146,12 +171,18 @@ async function extend() {
     replay = undefined;
     postMessage({ type: 'unavailable', index });
   } finally {
+    clearTimeout(grace);
+    optional?.abort();
     loading = false;
   }
 }
 
 const env = {
   vegas_web_data(part, pointer, length) {
+    if (part === 11 && length === 0) {
+      wantsCast = true;
+      return maps.get(11)?.length ?? 0;
+    }
     const bytes = maps.get(part);
     if (part === 9 && length === 0) {
       streamWest = true;
@@ -251,6 +282,8 @@ function draw() {
     const candidate = incoming;
     wasm.asyncify_start_rewind(stack);
     suspend();
+    // A rejected header, mismatched survey or v1 map may skip the read.
+    if (candidate === 2) maps.delete(11);
     // A valid transfer may still be from a different survey. If Blood
     // rejected it, keep drawing and wait for an explicit retry.
     if (candidate > level) {

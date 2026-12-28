@@ -3,7 +3,8 @@
 // suspended import stub. The decoder and weather parser stay in Blood.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ReadableStream } from 'node:stream/web';
+import { gzipSync } from 'node:zlib';
+import { DecompressionStream, ReadableStream } from 'node:stream/web';
 import test from 'node:test';
 import vm from 'node:vm';
 
@@ -12,10 +13,10 @@ const turn = () => new Promise(resolve => setImmediate(resolve));
 
 function fixture() {
   const requests = [], posts = [], staged = [];
-  let resets = 0, state = 0;
-  const buffer = new ArrayBuffer(2048);
+  let resets = 0, state = 0, drawing;
+  const buffer = new ArrayBuffer(8192);
   const host = {
-    self: {}, AbortController, setTimeout, clearTimeout, performance,
+    self: {}, AbortController, DecompressionStream, setTimeout, clearTimeout, performance,
     postMessage: msg => posts.push(msg),
     fetch: (url, options) => new Promise(resolve => requests.push({ url, options, resolve })),
   };
@@ -26,9 +27,11 @@ function fixture() {
       running = true;
       layers[4][1] = 4; // Four bytes stand in for the full decoded West file.
       env.vegas_web_data(9, 0, 0);
-      return { env, readWeather, status: () => ({ loading, incoming, requested, failed }) };
+      const north = () => { level = requested = 1; layers[2][1] = 4; };
+      const frame = () => { draw(); clearTimeout(timer); };
+      return { env, readWeather, north, frame, status: () => ({ loading, incoming, requested, failed }) };
     };`, host);
-  const { env, readWeather, status } = host.bind({
+  const { env, readWeather, north, frame, status } = host.bind({
     memory: { buffer },
     asyncify_start_rewind() { state = 2; },
     asyncify_get_state() { return state; },
@@ -36,6 +39,12 @@ function fixture() {
     asyncify_start_unwind() { state = 1; },
     asyncify_stop_unwind() { state = 0; },
     vegas_web_run() {
+      if (drawing) {
+        assert.equal(env.vegas_web_next(0, 268), 1);
+        drawing();
+        assert.equal(env.vegas_web_next(0, 268), 0);
+        return;
+      }
       assert.equal(env.vegas_web_next(0, 268), 2);
       const n = env.vegas_web_data(9, 0, 0);
       if (n === -1) { staged.length = 0; resets++; }
@@ -73,7 +82,9 @@ function fixture() {
     assert.equal(env.vegas_web_next(0, 268), 1);
     return new Int32Array(buffer, 0, 268);
   }
-  return { west, discarded, next, send, status, staged, readWeather, requests, env, buffer };
+  const rejectNorth = () => { drawing = () => {}; frame(); drawing = undefined; };
+  return { west, discarded, next, send, status, staged, readWeather, requests, env, buffer,
+    posts, north, rejectNorth };
 }
 
 test('exact length is provisional until EOF, trailing bytes cancel and discard', async () => {
@@ -154,4 +165,166 @@ test('opt-in only, canceled reply cannot replace a pending report during West re
   assert.equal(f.env.vegas_web_data(10, 1100, 1), 1);
   assert.equal(new Uint8Array(f.buffer)[1100], 42);
   assert.equal(f.next()[267], 0);
+});
+
+// Only the transport envelope is synthetic. CRC, tap and survey checks
+// belong to Blood. Four bytes stand in for the complete northern raster.
+const northBytes = Uint8Array.of(7, 8, 9, 10);
+function envelope(length = 76) {
+  const data = new Uint8Array(length);
+  data.set([78, 67, 83, 49, 1]);
+  data[length - 1] = 47;
+  return data;
+}
+function reply(job, bytes, compressed = false) {
+  const wire = compressed ? gzipSync(bytes) : bytes;
+  job.resolve({ ok: true, headers: { get: () => compressed ? null : 'gzip' },
+    body: new ReadableStream({ start(c) {
+      c.enqueue(wire.subarray(0, 3));
+      c.enqueue(wire.subarray(3));
+      c.close();
+    } }) });
+}
+function pair(f) {
+  f.send({ type: 'layers', count: 2 });
+  const proof = f.requests.shift(), map = f.requests.shift();
+  assert.equal(proof?.url, './northcast.bin.gz');
+  assert.equal(proof.options.mode, 'same-origin');
+  assert.equal(proof.options.redirect, 'error');
+  assert.equal(map?.url, './north.bin.gz');
+  return { proof, map };
+}
+function startNorth() {
+  const f = fixture();
+  f.north();
+  assert.equal(f.env.vegas_web_data(11, 0, 0), 0);
+  return f;
+}
+function ordinary(f) {
+  assert.equal(f.status().incoming, 2);
+  assert.equal(f.status().failed, false);
+  assert.equal(f.env.vegas_web_data(11, 0, 0), 0);
+  assert.equal(f.env.vegas_web_data(2, 1100, 4), 1);
+  assert.deepEqual([...new Uint8Array(f.buffer, 1100, 4)], [...northBytes]);
+  assert.ok(!f.posts.some(p => p.type === 'unavailable'));
+}
+
+test('no companion request without an aligned bridge probe', async () => {
+  const f = fixture();
+  f.north();
+  f.send({ type: 'layers', count: 2 });
+  assert.deepEqual(f.requests.map(r => r.url), ['./north.bin.gz']);
+  reply(f.requests.shift(), northBytes);
+  await turn();
+  ordinary(f);
+});
+
+test('North plus optional companion supports whole and sequential reads', async () => {
+  for (const chunks of [[4], [1, 2, 1]]) {
+    const f = startNorth(), { map, proof } = pair(f);
+    const ncs = envelope(5716);
+    reply(proof, ncs, chunks.length > 1);
+    await turn();
+    assert.equal(f.status().incoming, 0);
+    assert.equal(f.env.vegas_web_data(11, 0, 0), 0);
+    reply(map, northBytes);
+    for (let i = 0; i < 100 && f.status().loading; i++)
+      await new Promise(resolve => setTimeout(resolve, 1));
+    assert.equal(f.next()[4], 2);
+    let offset = 0;
+    for (const count of chunks) {
+      assert.equal(f.env.vegas_web_data(2, 0, 0), 4 - offset);
+      assert.equal(f.env.vegas_web_data(2, 1100 + offset, count), 1);
+      offset += count;
+    }
+    assert.deepEqual([...new Uint8Array(f.buffer, 1100, 4)], [...northBytes]);
+    assert.equal(f.env.vegas_web_data(11, 0, 0), ncs.length);
+    assert.equal(f.env.vegas_web_data(11, 1200, 1), 0);
+    assert.equal(f.env.vegas_web_data(11, 1200, ncs.length), 1);
+    assert.deepEqual([...new Uint8Array(f.buffer, 1200, ncs.length)], [...ncs]);
+    assert.equal(f.env.vegas_web_data(11, 0, 0), 0);
+    assert.deepEqual(f.posts.filter(p => p.type === 'progress').map(p => p.index), [2, 2]);
+  }
+});
+
+test('optional 404, malformed framing, interruption and excess bytes keep North usable', async () => {
+  for (const input of [null, 'error', envelope(56), envelope(77), new Uint8Array(76), envelope(360037)]) {
+    const f = startNorth(), { map, proof } = pair(f);
+    if (!input) proof.resolve({ ok: false });
+    else if (input === 'error') proof.resolve({ ok: true, headers: { get: () => 'gzip' },
+      body: new ReadableStream({ start(c) { c.error(new Error('interrupted')); } }) });
+    else reply(proof, input);
+    reply(map, northBytes);
+    await turn();
+    ordinary(f);
+  }
+});
+
+test('stalled companion cannot block North or publish bytes after the deadline', async () => {
+  const f = startNorth(), { map, proof } = pair(f);
+  reply(map, northBytes);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.ok(proof.options.signal.aborted);
+  reply(proof, envelope());
+  await turn();
+  ordinary(f);
+});
+
+test('failed map, retry and rejected bridge never retain a companion', async () => {
+  const f = startNorth(), first = pair(f);
+  first.map.resolve({ ok: false });
+  await turn();
+  assert.ok(first.proof.options.signal.aborted);
+  assert.equal(f.status().requested, 1);
+  const second = pair(f);
+  reply(first.proof, envelope(96));
+  reply(second.proof, envelope());
+  reply(second.map, northBytes);
+  await turn();
+  assert.equal(f.env.vegas_web_data(11, 0, 0), 76);
+  f.rejectNorth();
+  assert.equal(f.status().failed, false);
+  assert.equal(f.env.vegas_web_data(11, 0, 0), 0);
+  assert.equal(f.env.vegas_web_data(2, 0, 0), 0);
+  assert.equal(f.status().requested, 1);
+});
+
+test('weather is independent of North, including opt-out in the same frame', async () => {
+  for (const cancel of [false, true]) {
+    const f = startNorth(), { map, proof } = pair(f);
+    f.send({ type: 'weather', enabled: true });
+    const weather = f.readWeather(100), payload = new Uint8Array(76).fill(42);
+    const job = f.requests.shift();
+    job.resolve({ status: 200, body: new ReadableStream({ start(c) { c.enqueue(payload); c.close(); } }) });
+    await weather;
+    reply(map, northBytes);
+    reply(proof, envelope());
+    await turn();
+    if (cancel) f.send({ type: 'weather', enabled: false });
+    const words = f.next();
+    assert.equal(words[4], 2);
+    assert.equal(words[267], cancel ? 0 : 76);
+    assert.equal(f.env.vegas_web_data(11, 0, 0), 76);
+    assert.equal(f.env.vegas_web_data(11, 1100, 76), 1);
+    assert.equal(new Uint8Array(f.buffer)[1100], 78);
+    assert.equal(f.env.vegas_web_data(10, 1200, 76), cancel ? 0 : 1);
+    if (!cancel) assert.equal(new Uint8Array(f.buffer)[1200], 42);
+  }
+});
+
+test('a complete-looking companion with a trailing byte stays unavailable until EOF', async () => {
+  const f = startNorth(), { map, proof } = pair(f);
+  let chunks;
+  const body = new ReadableStream({ start(c) { chunks = c; } });
+  proof.resolve({ ok: true, headers: { get: () => 'gzip' }, body });
+  chunks.enqueue(envelope(5716));
+  reply(map, northBytes);
+  await turn();
+  assert.equal(f.status().incoming, 0);
+  assert.equal(f.env.vegas_web_data(11, 0, 0), 0);
+  chunks.enqueue(Uint8Array.of(42));
+  chunks.close();
+  await turn();
+  ordinary(f);
+  assert.equal(body.locked, false);
 });

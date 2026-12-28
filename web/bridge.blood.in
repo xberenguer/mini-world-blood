@@ -21,6 +21,8 @@ fn web_south()->South needs {Browser} {
         if Browser.data(4,mut raw)==1 && solar_valid(raw) &&
                 std.bytes.load_u32_le(raw,8)==std.bytes.load_u32_le(bytes,24) {
             solar_clear(raw,0,mut map.light,mut spare[..0])
+            // Advertise part 11 only for a validated, aligned southern survey.
+            if solar_grid_matches(raw,map.survey_time) {let _=Browser.data(11,mut spare[..0])}
             map.solar.data=.Some(raw)
         }
     }
@@ -31,8 +33,8 @@ fn web_south()->South needs {Browser} {
 // source would otherwise remain in the Wasm high-water mark even after
 // release. Commit the new raster and sunlight registration only after
 // checking every channel and the CRC over the complete file.
-fn web_north_read(mut n:North,mut grid:SolarGrid)->bool needs {Browser} {
-    let header=[0u8;36]
+fn web_north_read(mut n:North,mut header:[u8])->bool needs {Browser} {
+    if header.len()!=36 {return false}
     let size=Browser.data(2,mut header[..0])
     if size==0 {
         // An older worker can only send the whole file in a single call.
@@ -64,20 +66,68 @@ fn web_north_read(mut n:North,mut grid:SolarGrid)->bool needs {Browser} {
         n.survey_time=std.bytes.load_u64_le(header,24)
         if mask.len()!=0 {n.cover=.Some(mask)}
     }
-    if grid.data is .Some(data) {
-        if !web_solar_match(data,2,header) {grid.bands=1}
-    }
     true
+}
+
+// Both north readers have checked every channel and the full CRC.
+// Only bytes 32..36 are common to their headers. Use the decoded
+// survey stamp, original day samples and v2 cover before north_finish.
+fn web_north_plan(n:North,data:[u8],stamp:u64,crc:u32)->Option<NorthCorrections> needs {Browser} {
+    if n.cover is .None || n.survey_time!=stamp || !solar_grid_matches(data,stamp) ||
+            data.len()<SOLAR_BASE+4 || std.bytes.load_u32_le(data,12)!=crc {return .None}
+    let spare=[0u8]
+    let size=Browser.data(11,mut spare[..0])
+    if !web_cast_size(size) {return .None}
+    let raw=Vec.filled(size.to_u64(),0u8)
+    if Browser.data(11,mut raw)!=1 {return .None}
+    nc_prepare(n,data,raw,crc)
+}
+
+fn web_cast_size(size:i32)->bool {
+    size>=76 && size.to_u64()<=NC_LIMIT && (size-36)%20==0
+}
+
+fn web_north_commit(mut n:North,mut grid:SolarGrid,plan:NorthCorrections) {
+    let .Some(cover)=n.cover else {return}
+    let .Some(data)=grid.data else {return}
+    if cover.len()!=NORTH_BAND || data.len()<SOLAR_BASE+4 || grid.bands<2 {return}
+    let sites=nc_apply(mut n.light,plan)
+    if !sites.strat || !sites.canopy {return}
+    // The streaming grid retains the sparse valley repairs and trailer.
+    // Change only the decoded receiver bits, after all north checks.
+    nc_protect(mut data[..SOLAR_BASE],cover)
+    grid.data=.Some(move data)
+    grid.landmarks=sites
+    grid.shade=.None
+    grid.epoch= -1
+}
+
+test "Web north cast length is bounded before allocation" {
+    assert !web_cast_size(-1) && !web_cast_size(56) && !web_cast_size(75)
+    assert web_cast_size(76) && web_cast_size(5716) && !web_cast_size(5717)
+    assert web_cast_size(NC_LIMIT.to_i32()) && !web_cast_size(NC_LIMIT.to_i32()+20)
 }
 
 fn web_extend(mut map:South,part:i32)->bool needs {Browser} {
     let empty=[0u8]
     if part==2 {
         let n=north_raster()
-        if !web_north_read(mut n,mut map.solar) {return false}
+        let header=[0u8;36]
+        if !web_north_read(mut n,mut header) {return false}
+        let plan:Option<NorthCorrections> = .None
         if map.solar.data is .Some(data) && map.solar.bands>=2 {
-            north_finish(mut n,data)
+            if web_solar_match(data,2,header) {
+                plan=web_north_plan(n,data,map.survey_time,std.bytes.load_u32_le(header,32))
+                north_finish(mut n,data)
+            } else {
+                map.solar.bands=1
+                north_finish(mut n,empty[..0])
+            }
         } else {north_finish(mut n,empty[..0])}
+        if plan is .Some(p) {web_north_commit(mut n,mut map.solar,p)}
+        // The caller registers vegetation and resets plate/held-camera
+        // keys as part of the same successful layer transition.
+        map.level= -1
         map.north=.Some(n)
         return north_ready(map)
     }

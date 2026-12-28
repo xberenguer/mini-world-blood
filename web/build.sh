@@ -21,6 +21,11 @@ assets=(index.html view.css view.js worker.js)
 for file in bridge.blood.in terrain.blood.in "${assets[@]}"; do
     [[ -s web/$file && ! -L web/$file ]] || fail "Missing or linked web/$file"
 done
+# Shared decoder and projection are source dependencies. The optional
+# northcast.bin.gz is supplied separately from this program build.
+for file in northcast.blood northcastlight.blood; do
+    [[ -s src/$file && ! -L src/$file ]] || fail "Missing or linked src/$file"
+done
 for tool in blood clang wasm-ld wasm-opt; do
     command -v "$tool" >/dev/null || fail "Missing $tool on PATH"
 done

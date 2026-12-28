@@ -17,7 +17,9 @@ case ${DISTRICT-0} in
        } ;;
     *) echo 'Use DISTRICT=1 for the registered district or omit it for ordinary maps.' >&2; exit 1 ;;
 esac
-for map in "${maps[@]}"; do
+# Reserve the optional name even on a survey-only build.
+[[ ! -e "$site/northcast.bin" && ! -L "$site/northcast.bin" ]]
+for map in "${maps[@]}" northcast; do
     [[ ! -e "$site/$map.bin.gz" && ! -L "$site/$map.bin.gz" ]] || {
         echo 'Choose a new site directory to prevent mixed map sets.' >&2
         exit 1
@@ -47,6 +49,13 @@ blood build projector.main --release -o survey
 ./survey
 if [[ $builder == district ]]; then
     sha256sum -c "$root/web/build/district.sha256"
+    # Only the current district bake can supply this optional companion.
+    # Pin the uncompressed bytes after all five mandatory maps have passed.
+    if [[ -e northcast.bin || -L northcast.bin ]]; then
+        [[ -f northcast.bin && ! -L northcast.bin && $(stat -c %s northcast.bin) == 5716 ]]
+        echo '1b5d9b4160038afca32e282eadde7c2621b29d097f2385f28327408fede223b0  northcast.bin' | sha256sum -c -
+        maps+=(northcast)
+    fi
     sed '/<!-- district-credit -->/c\          District outlines © <a href="https://github.com/microsoft/USBuildingFootprints" target="_blank" rel="noopener noreferrer">Microsoft</a> (ODbL 1.0), checked against USDA NAIP 2024.' "$site/index.html" > index.html
 fi
 for map in "${maps[@]}"; do

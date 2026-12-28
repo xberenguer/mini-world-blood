@@ -59,7 +59,21 @@ EDITION
         done > district
         [[ $(wc -l < district) == "${#layers[@]}" ]]
         "${check[@]}" < district
+        # The site renderer reads this optional NCS1 beside the verified
+        # district north and sun layers. Keep archive captures independent.
+        if [[ $mode == site && ( -e "$maps/northcast.bin.gz" || -L "$maps/northcast.bin.gz" ) ]]; then
+            file="$maps/northcast.bin.gz"
+            [[ ! -L "$maps/index.html" && -f "$file" && ! -L "$file" ]]
+            [[ $(wc -c < "$file") -le 8192 ]]
+            gzip -dc "$file" | head -c 5717 > northcast.bin
+            [[ $(wc -c < northcast.bin) -eq 5716 ]]
+            echo '1b5d9b4160038afca32e282eadde7c2621b29d097f2385f28327408fede223b0  northcast.bin' | "${check[@]}"
+        fi
     else
+        if [[ $mode == site && ( -e "$maps/northcast.bin.gz" || -L "$maps/northcast.bin.gz" ) ]]; then
+            echo 'northcast.bin.gz requires the verified district maps.' >&2
+            exit 1
+        fi
         "${check[@]}" <<'SHA256'
 b18a7acfe57b28807954fe38f70a2de6f34a3729fff81b392aefd9f1adb01d6d  north.bin
 9b732abd8b2ec3b7478ab7d02cde45d8cf5e1b12ca8a2a3c87f9bebc9e9a44a2  south.bin
