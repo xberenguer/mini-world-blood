@@ -2,6 +2,12 @@
 
 ## 27 December 2026
 
+### Ethel Pearson Park and the Neon Museum
+
+[Park trees](docs/PEARSONTREES.md) at `-1700 -3170` compare 19 independently supported planting sites with the original park ground. Try July and December. The [Neon Boneyard](docs/BONEYARD.md) at `-1452 -3300` has daylight visitors, ground lighting near sunset and a quiet, lit yard after closing. Its current-site model needs a dated update when the move is announced.
+
+The integrated build passed 280 selected tests on macOS and 280 on Linux ARM64. The final grid check covered 130 frames. All 102 paired park replays matched after cache resets, including the moving camera. Six more tree locations need independent confirmation. Keep the public survey and illustrated edition in sync when testing the next browser release.
+
 ### Seasonal ground and Spanish Trail
 
 Start with [the growing-year notes](docs/GROWING.md) and the [Spanish Trail year](docs/gallery/spanish-trail-year.gif). The calibration covers 155 monthly panel observations on 58 dates. The public district map registered 924,725 exposed samples in the initial four-sheet trial. No new map downloads are needed for an installation with matched sunlight and terrain.

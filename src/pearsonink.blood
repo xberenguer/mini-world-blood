@@ -1,0 +1,140 @@
+namespace projector
+
+fn pearson_visible(p:Pan)->bool {
+    p.extended && p.north && south_overlap(p,-548,-1375,-468,-1295)
+}
+
+fn pearson_shift(t:VegasTime,height:i32)->MapPin {
+    // Shade centre at roughly two thirds of the crown height. Shorten
+    // the lowest-angle projection as the direct component vanishes.
+    let h=height.to_f64()*0.64*std.f64.min(1.0,t.sun_up.to_f64()/360000.0)
+    solar_shift(t,h)
+}
+
+// Take the strongest coverage where neighboring crowns overlap. The
+// small, local mask is rebuilt from the clock and never enters the crop.
+fn pearson_shadow(mut shade:[u8],tree:PearsonTree,leaves:PearsonLeaves,
+        pin:MapPin,t:VegasTime,direct:i32) {
+    let off=pearson_shift(t,tree.h)
+    let cx=(pin.x-0.5)*0.5+off.x
+    let cy=(pin.y-0.5)*0.5+off.y
+    let r=std.f64.max(0.65,tree.width.to_f64()*0.1926)
+    let power=direct*(28+leaves.density*3/4)/256
+    let sx=std.f64.round(cx).to_i32()
+    let sy=std.f64.round(cy).to_i32()
+    for y in std.num.max(0,sy-3)..std.num.min(80,sy+4) {
+        let v=(y.to_f64()-cy)/0.70
+        for x in std.num.max(0,sx-4)..std.num.min(80,sx+5) {
+            let u=x.to_f64()-cx
+            let edge=std.f64.min(1.0,(r*r-u*u-v*v)/r+0.5)
+            if edge<=0.0 {continue}
+            let k=(y*80+x).to_u64()
+            shade[k]=std.num.max(shade[k],std.f64.round(edge*power.to_f64()).to_u8())
+        }
+    }
+}
+
+// A 2 × 2 footprint uses the same half-sample centre and projection
+// as the park. Stable object-space gaps reveal the branch forks while
+// opening and closing a crown. No frame index or pan decides a leaf.
+fn pearson_ink(tree:PearsonTree,leaves:PearsonLeaves,dx:f64,up:f64,seed:i32,sun:MapPin)->u32 {
+    let h=up/(0.55*tree.h.to_f64())
+    if h< -0.06 || h>1.08 {return 0}
+    let x=dx/(0.385*tree.width.to_f64())
+    let side=std.f64.abs(x)
+    let branch=h>0.30 && h<0.84 && std.f64.abs(side-1.45*(h-0.30))<0.13
+    let wood=if (std.f64.abs(dx)<0.58 && h<0.64) || (tree.kind!=.Pine && branch) {0x533421u32} else {0}
+    let edge=(seed%19-9).to_f64()*0.018
+    let layer=0i32
+    if tree.kind==.Pine {
+        let fold=(h*12.0).to_i32()%4
+        if h<0.13 || side>1.10-h*0.90-fold.to_f64()*0.055+edge {return wood}
+        layer=fold*6-10
+    } else {
+        let rise=(h-0.64)*2.40
+        if x*x+rise*rise>1.0+edge || (seed/19)%256>=leaves.density {return wood}
+        if tree.kind==.Cottonwood && seed%13==0 {return wood}
+    }
+    let contour=(21.0*h-14.0*side-5.0-x*sun.x-h*sun.y).to_i32()
+    tint(leaves.colour,layer+contour+seed%33-16)
+}
+
+fn pearson_crown(mut view:[u32],cover:[u8],sun:[u8],p:Pan,tree:PearsonTree,leaves:PearsonLeaves,
+        pin:MapPin,sky:SkyBands,beam:MapPin) {
+    let cx=std.f64.round((pin.x-p.x.to_f64())*0.5).to_i32()
+    let cy=std.f64.round((pin.y-p.y.to_f64())*0.5).to_i32()
+    let radius=0.47*tree.width.to_f64()
+    let top=0.60*tree.h.to_f64()
+    for y in std.num.max(0,cy-5)..std.num.min(832,cy+2) {
+        let wy=p.y+2*y
+        let up=pin.y-wy.to_f64()
+        if up< -0.5 || up>top+1.0 {continue}
+        for x in std.num.max(0,cx-4)..std.num.min(1280,cx+5) {
+            let wx=p.x+2*x
+            let dx=wx.to_f64()-pin.x
+            if dx>radius || dx< -radius-1.0 {continue}
+            let hits=0i32
+            let red=0i32
+            let green=0i32
+            let blue=0i32
+            for j in 0i32..2 {
+                for i in 0i32..2 {
+                    let seed=grain(wx+i-2*NORTH_LEFT+60+tree.e,wy+j-2*NORTH_TOP+100+tree.n)
+                    let c=pearson_ink(tree,leaves,dx+i.to_f64(),up-j.to_f64(),seed,beam)
+                    if c==0 {continue}
+                    hits+=1
+                    red+=(c>>16).to_i32()
+                    green+=((c>>8)&255).to_i32()
+                    blue+=(c&255).to_i32()
+                }
+            }
+            if hits==0 || !pearson_open(cover,sun,wx,wy) {continue}
+            let day=rgb_lamp(red/hits,green/hits,blue/hits)
+            let c=sun_pixel(day,night_exposure(roof_night(day)),sky)
+            let k=(y*1280+x).to_u64()
+            view[k]=twilight(c,view[k],(64*hits).to_u32())
+        }
+    }
+}
+
+fn pearson_trees(mut view:[u32],mut marks:[u64],map:South,p:Pan,t:VegasTime) {
+    let .Some(n)=map.north else {return}
+    let .Some(cover)=n.cover else {return}
+    let .Some(sun)=map.solar.data else {return}
+    if view.len()!=1280*832 || n.dark.len()<NORTH_BAND || cover.len()!=NORTH_BAND ||
+            sun.len()<SOLAR_BASE || !pearson_registered(n.light) {return}
+    let sky=sky_bands(t.sunlight)
+    pearson_restore(mut view,n,cover,sun,p,t,sky,map.solar.plants)
+    let ox=(-1016-p.x)/2-40
+    let oy=(-2670-p.y)/2-40
+    let origin=site_origin(36.18023,-115.14766)
+    let grove=pearson_grove()
+    let direct=std.num.clamp(map.solar.strength,0,100)
+    let beam=MapPin{}
+    if direct>0 && t.sun_up>0 {
+        let shade=[0u8;6400]
+        for tree in grove {
+            let pin=site_point(origin,tree.e.to_f64(),tree.n.to_f64(),0.0)
+            pin.x-=(p.x+2*ox).to_f64()
+            pin.y-=(p.y+2*oy).to_f64()
+            pearson_shadow(mut shade,tree,pearson_leaves(tree,t),pin,t,direct)
+        }
+        for j in std.num.max(0,-oy)..std.num.min(80,832-oy) {
+            for i in std.num.max(0,-ox)..std.num.min(80,1280-ox) {
+                let weight=shade[(j*80+i).to_u64()].to_i32()
+                if weight==0 {continue}
+                let x=i+ox
+                let y=j+oy
+                if !pearson_open(cover,sun,p.x+2*x,p.y+2*y) {continue}
+                let k=(y*1280+x).to_u64()
+                view[k]=solar_tone(view[k],weight)
+            }
+        }
+        beam=solar_shift(t,0.36*direct.to_f64())
+    }
+    for tree in grove {
+        let pin=site_point(origin,tree.e.to_f64(),tree.n.to_f64(),0.0)
+        pearson_crown(mut view,cover,sun,p,tree,pearson_leaves(tree,t),pin,sky,beam)
+    }
+    region_mark(mut marks,ox+40,oy+40,40)
+}

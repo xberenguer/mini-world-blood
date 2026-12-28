@@ -1,0 +1,98 @@
+namespace projector
+
+// Keep this narrow pilot conditional on the matching northern survey.
+// The stamp covers all 48 × 48 native samples, after solar_clear.
+@overflow(wrap)
+fn pearson_registered(day:[u32])->bool {
+    if day.len()<NORTH_BAND {return false}
+    let h=14695981039346656037u64
+    for y in -1359i32.. -1311 {
+        let at=((y-NORTH_TOP)*NORTH_COLS-532-NORTH_LEFT).to_u64()
+        for x in 0u64..48 {h=(h^day[at+x].to_u64())*1099511628211}
+    }
+    h==0x36048c77557e6e03
+}
+
+// Every contributing source tap must show ground in both matching
+// surveys. This applies to the old lawn, moving shade and new crowns.
+fn pearson_open(cover:[u8],sun:[u8],x:i32,y:i32)->bool {
+    if cover.len()!=NORTH_BAND || sun.len()<SOLAR_BASE || !north_ground_open(cover,x,y) {return false}
+    let col=x-2*NORTH_LEFT
+    let row=y-2*NORTH_TOP
+    for j in row/2..=(row+1)/2 {
+        for i in col/2..=(col+1)/2 {
+            let k=33+2*((j/2)*SOLAR_W+i/2).to_u64()
+            if sun[k]&(1u8<<((i%2)+2*(j%2)).to_u8())==0 {return false}
+        }
+    }
+    true
+}
+
+// Restore the park's pre-landscaping grass using the original .Lawn
+// texture and vertical-then-horizontal filtering from the north bake.
+priv fn pearson_grass(u:i32,v:i32)->u32 {
+    let bias=(1365203646%31)-15+grain(u/4,v/3)%29-14+grain(u,v)%17-8
+    tint(0x799143,bias)
+}
+
+fn pearson_turf(x:i32,y:i32,day:u32)->u32 {
+    let g=((day>>8)&255).to_i32()
+    if g-(day>>16).to_i32()<18 || g-(day&255).to_i32()<12 {return day}
+    let u=2*(x-NORTH_LEFT)
+    let v=2*(y-NORTH_TOP)
+    let base=day_grade(avg(avg(pearson_grass(u,v),pearson_grass(u,v+1)),
+        avg(pearson_grass(u+1,v),pearson_grass(u+1,v+1))))
+    if base==day {return day}
+    // Simplified park boundary in tenths of a native sample.
+    let ring=[-4935i32,-13128,-4973,-13121,-5010,-13212,-5322,-13429,
+        -5324,-13441,-5219,-13501,-5112,-13577,-5071,-13589,-5039,-13587,
+        -5015,-13579,-4872,-13478,-4857,-13460,-4850,-13438,-4865,-13440]
+    if site_inside(ring,x.to_f64(),y.to_f64()) {base} else {day}
+}
+
+// The original sample may be a shrub, a tree, turf or unclassified.
+// Look it up in the same sorted row used by solar_row. Subtract the
+// colour already in the view, including just that sample's daylight ink.
+// This avoids a second seasonal tint beneath the new crown.
+fn pearson_existing(plants:GrowingMap,x:i32,y:i32,c:u32)->u32 {
+    let pixel=[c]
+    growing_row(mut pixel,x,y,plants)
+    pixel[0]
+}
+
+// Change only the inferred planting's contribution. Half-step cameras
+// divide the correction between taps, retaining the original neighbors,
+// ground shade and independently exposed night lighting.
+fn pearson_restore(mut view:[u32],n:North,cover:[u8],sun:[u8],p:Pan,t:VegasTime,sky:SkyBands,plants:GrowingMap) {
+    if t.sunlight==0 {return}
+    let lawn=if plants.light>0 && plants.north is .Some(_) {plants.ink[GROW_LAWN.to_u64()]} else {GrowingInk{}}
+    let dx=p.x&1
+    let dy=p.y&1
+    let taps=(1+dx)*(1+dy)
+    for y in -1359i32.. -1311 {
+        let row=(2*y-p.y-dy)/2
+        if row+dy<0 || row>=832 {continue}
+        for x in -532i32.. -484 {
+            let col=(2*x-p.x-dx)/2
+            if col+dx<0 || col>=1280 {continue}
+            let k=((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()
+            let day=n.light[k]
+            let base=pearson_turf(x,y,day)
+            if base==day {continue}
+            let night=night_exposure(n.dark[k])
+            let old=pearson_existing(plants,x,y,sun_pixel(day,night,sky))
+            let fresh=growing_shift(sun_pixel(base,night,sky),lawn)
+            let dr=((fresh>>16).to_i32()-(old>>16).to_i32())/taps
+            let dg=(((fresh>>8)&255).to_i32()-((old>>8)&255).to_i32())/taps
+            let db=((fresh&255).to_i32()-(old&255).to_i32())/taps
+            for j in row..=row+dy {
+                for i in col..=col+dx {
+                    if i<0 || i>=1280 || j<0 || j>=832 || !pearson_open(cover,sun,p.x+2*i,p.y+2*j) {continue}
+                    let index=(j*1280+i).to_u64()
+                    let c=view[index]
+                    view[index]=rgb_lamp((c>>16).to_i32()+dr,((c>>8)&255).to_i32()+dg,(c&255).to_i32()+db)
+                }
+            }
+        }
+    }
+}
