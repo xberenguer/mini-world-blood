@@ -24,3 +24,9 @@ Each standalone KLAS row shows the run with the median percentage change among t
 Run `blood test --release --guard -k 'KLAS solar'` to [compare both profiles](../src/airshadowtests.blood) and check a shadow entering the Valley ahead of the aircraft. Keep the formulas in sync when an airframe changes.
 
 Both renderers matched on pixels, retained source views, keys, damage, clocks and bus state. Checks covered 14,400 tour frames, 8,028 weather and aircraft samples including warm-up, and 1,440 frames during clock adjustments. Extra checks covered 46,080 casts, 100 visible detached shadows and 55 matching release proofs. The shadow code compiled to Linux arm64 and x86-64 objects. Repeat the timing on Linux and after gate changes.
+
+## Selected solar direction
+
+The [clock](../src/time.blood) evaluates the Sun at the selected UTC instant, including fractional seconds. Dawn and sunset still use Pacific noon for the local day. Twelve reference points from the [US Naval Observatory](https://aa.usno.navy.mil/data/celnav) cover 08, 12 and 16 Pacific on March 20, June 21, September 22 and December 21, 2026, at 36.1142° N and 115.1728° W. The maximum direction error is under 0.0072°. Separate checks cover both midnights and both daylight saving transitions.
+
+The airport test uses a January 2026 dusk and April 2027 dawn when the simulated taxi crosses civil twilight. The departure keeps its original runway.
