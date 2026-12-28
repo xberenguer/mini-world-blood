@@ -86,6 +86,30 @@ The added packed row entries occupy 35,324 bytes before vector capacity.
 The reference comparison preserved all older entries. No new map, artwork,
 network request or render pass is required.
 
+## Sunset infield stripes
+
+Fields 3, 4, 6 and 9 use the same local survey check and daylight
+adjustment as their outfields. The stripes keep their two original
+greens. Their shared night colour identifies grass after filtering.
+The renderer applies the shift before adding lamp light and blending
+edge coverage. Night, a stale date or light level, a changed local
+survey or any other field number leaves the original paint in place.
+
+The four field models have 557, 629, 1,579 and 1,688 grass half-samples
+respectively. These 4,453 include stripes beyond the base paths and are
+separate from the terrain count above. The four camera alignments
+(even/even, odd/even, even/odd, odd/odd) yield 1,106, 1,104, 1,097
+and 1,096 filtered grass samples. A test reconstructs every 2 × 2
+footprint for all eleven fields. Clay, chalk, bases, mixed materials
+and the other seven fields retain their original colours.
+
+## Verification
+
+The Mac release run with `--guard -k Growing -k Sunset` passed all
+38 selected tests. At `(5950,132)`, disabling only the infield tint
+changed 6,602 final pixels at the January noon above, 5,877 at the
+July noon and zero at midnight on January 1, 2025.
+
 The isolated Mac release check compared 148 cached and fresh frame pairs,
 including clock presses, holds and releases, half steps, clipped edges,
 rewind, storms, midnight, New Year and leap day. Restart matched the
