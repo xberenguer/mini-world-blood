@@ -1,0 +1,150 @@
+namespace projector
+
+test "Aviators bowl keeps the plate, seats, measured canopy, decks and outside clearances distinct" {
+    let plate=aviators_plate()
+    assert std.f64.abs(plate.x+8457.313)<0.002 && std.f64.abs(plate.y-4640.818)<0.002
+    assert aviators_floor(0.0,0.0,0,0).part==.Chalk
+    assert aviators_floor(7.0,9.0,0,0).part==.Turf
+    assert aviators_floor(45.0,60.0,0,0).part==.Turf
+    assert aviators_floor(32.0,20.0,0,0).part==.Clay
+    assert aviators_floor(40.0,101.0,0,0).part==.Clay
+    assert aviators_floor(-15.0,25.0,0,0).part==.Dugout
+    assert aviators_floor(-40.0,30.0,0,0).rise==8
+    assert aviators_floor(-25.0,-25.0,0,0).rise==11
+    assert aviators_floor(-27.0,78.0,0,0).part==.Deck
+    assert aviators_floor(78.0,-26.0,0,0).rise==6
+    for pos in [(101.0f64,68.0f64),(107.0,16.0),(35.0,135.0),(-75.0,22.0),(61.0,-59.0)] {
+        assert aviators_floor(pos.0,pos.1,0,0).part==.Outside
+    }
+    assert aviators_site([]) is .None
+    assert aviators_visible(Pan{extended:true,x: -9728,y:3780})
+    assert !aviators_visible(Pan{x: -9728,y:3780})
+    assert !aviators_visible(Pan{extended:true,x: -6714,y:3096})
+    let site=aviators_build()
+    assert site.dots.len()>5200 && site.dots.len()<9000
+    assert site.palette.colors.len()==site.cells.len() && site.lamps.len()==site.cells.len()
+    for k in 0u64..4 {assert site.palette.first[k+1]>site.palette.first[k]+1000}
+    let seats=0i32
+    let bulbs=0i32
+    let bases=0i32
+    for dot in site.dots {
+        assert dot.x>AVIATORS_X && dot.x<AVIATORS_X+AVIATORS_W-1
+        assert dot.y>AVIATORS_Y && dot.y<AVIATORS_Y+AVIATORS_H-1
+        if dot.seat>=0 {seats+=1}
+        if dot.lamp==0xf2f4ea {bulbs+=1}
+        if dot.alpha!=238 {continue}
+        for pair in [( -8457i32,4641i32),( -8442,4631),( -8457,4620),( -8472,4630),( -8457,4631)] {
+            if dot.x==pair.0 && dot.y==pair.1 {bases+=1}
+        }
+    }
+    assert seats>200 && bulbs==9 && bases==5
+}
+
+test "Aviators attendance, gate movement, dimming and exit stay tied to the local clock" {
+    let pitch=1774663860000i64
+    let gate=pitch-66*60000
+    let end=pitch+159*60000
+    let full=aviators_flow(aviators_at(pitch),0)
+    let early=aviators_flow(aviators_at(gate),0)
+    let peak=aviators_flow(aviators_at(pitch-900000),0)
+    let late=aviators_flow(aviators_at(end+360000),0)
+    assert early.seats==0 && early.waiting>0 && early.enter>0 && !early.playing
+    assert peak.enter>early.enter && peak.seats<full.seats && peak.waiting==0
+    assert full.playing && full.lamps==256 && full.seats==213 && full.leave==0
+    assert !late.playing && late.leave>0 && late.enter==0 && late.seats<full.seats
+    assert aviators_flow(aviators_at(pitch),65536).lamps==0
+    assert aviators_flow(aviators_at(pitch),32768).lamps==128
+    assert aviators_flow(aviators_at(1798455480000),0)==AviatorsFlow{}
+    assert aviators_flow(aviators_at(end+7200000),0)==AviatorsFlow{}
+    let stop=1786762380000i64
+    let shelter=aviators_flow(aviators_at(stop+360000),0)
+    assert !shelter.playing && shelter.lamps==100 && shelter.leave==0
+    assert aviators_flow(aviators_at(stop+1560000),0).leave>0
+    let paused=aviators_flow(aviators_at(1786846980000),0)
+    let second=aviators_flow(aviators_at(1786849380000),0)
+    assert !paused.playing && paused.seats==second.seats && second.playing
+    assert paused.enter==0 && paused.leave==0 && paused.lamps==256
+    assert aviators_flow(aviators_at(pitch),0)==full
+}
+
+test "Aviators walking legs have continuous positions at mapped walking speed" {
+    let site=aviators_build()
+    let marks=Vec.filled((AVIATORS_W*AVIATORS_H).to_u64(),false)
+    for q in site.dots {marks[((q.y-AVIATORS_Y)*AVIATORS_W+q.x-AVIATORS_X).to_u64()]=true}
+    for i in 0u64..2 {
+        let path=site.paths[i]
+        assert path.time>80000 && path.time<135000
+        let start=aviators_walk(path,0)
+        let finish=aviators_walk(path,path.time)
+        if i==0 {assert start.x< -8536.0 && finish.x> -8475.0}
+        else {assert start.x> -8361.0 && finish.x< -8449.0}
+        let prev=start
+        for j in 1i32..=path.time/100 {
+            let q=aviators_walk(path,j*100)
+            let dx=q.x-prev.x
+            let dy=q.y-prev.y
+            assert dx*dx+dy*dy<0.011
+            assert q.x> -8540.0 && q.x< -8353.0 && q.y>=4610.0 && q.y<4675.0
+            // Include the subpixel shoulders, head and shoe taps.
+            for tap in [(0.17f64,0.16f64),(0.0,-0.53),(0.0,-1.16)] {
+                let x=std.f64.floor(q.x+tap.0).to_i32()-AVIATORS_X
+                let y=std.f64.floor(q.y+tap.1).to_i32()-AVIATORS_Y
+                for u in x..=x+1 {
+                    for v in y..=y+1 {
+                        if u>=0 && u<AVIATORS_W && v>=0 && v<AVIATORS_H {
+                            assert !marks[(v*AVIATORS_W+u).to_u64()]
+                        }
+                    }
+                }
+            }
+            prev=q
+        }
+    }
+}
+
+test "Aviators held camera restores the night field after a game at the edge of the frame" {
+    let site=aviators_build()
+    let p=Pan{extended:true,x: -8463,y:4573}
+    let clean=Vec.filled(CROP_SIZE,0x10141bu32)
+    let view=Vec.filled(1280*832,0x10141bu32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let pix=Vec.filled(2560*1664,0u32)
+    let tiles=0u64
+    let _=project(mut pix,view,mut keys,mut tiles)
+    let dirty=[0u64;832]
+    let idle=1798455480000i64
+    let sample=Vec.filled(144*104,0u32)
+    let warmed=false
+    for now in [idle,1774662960000,1774663860000,idle] {
+        let clock=DistrictClock{now:now,phase:now}
+        let t=vegas_date(now)
+        let rows=[0u64;238]
+        clear_district(mut view,clean,dirty,mut rows,p)
+        foreground_rows(mut rows,keys)
+        dirty=[0u64;832]
+        aviators_ground(mut view,mut dirty,site,p,clock,t,0)
+        for y in 0u64..832 {
+            rows[(2*y+1)/7]|=dirty[y]
+            rows[(2*y+2)/7]|=dirty[y]
+        }
+        let _=project_rows(mut pix,view,mut keys,mut tiles,rows)
+        aviators_foreground(mut pix,mut keys,mut tiles,site,p,clock,t,0,MotionJoin{})
+        assert tiles!=0
+        let changed=0i32
+        for y in 0u64..104 {
+            for x in 0u64..144 {
+                let k=y*144+x
+                let dot=pix[y*2560+x]
+                if dot!=sample[k] {changed+=1}
+            }
+        }
+        if now==idle && warmed {assert changed==0}
+        else {assert changed>1000}
+        if now==idle {
+            warmed=true
+            for y in 0u64..104 {
+                for x in 0u64..144 {sample[y*144+x]=pix[y*2560+x]}
+            }
+        }
+    }
+}
