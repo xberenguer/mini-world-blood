@@ -2,6 +2,8 @@
 
 Select Sunset Park or pan to `6072,365`. In the middle of the view, fields 11–14 surround a common plaza. Another cluster sits above and to the left. Fields 8–10 are below and to the right. The [county park guide](https://www.clarkcountynv.gov/government/departments/parks___recreation/services/area_reservations/sunset-park-webpage) lists the park hours as 06:00–23:00. The [field plan on pages 5–7](https://www.clarkcountynv.gov/adobe/assets/urn%3Aaaid%3Aaem%3A0e0d2724-b292-4855-92a1-e6fb5085ca08/original/as/sunset-park.pdf#page=5) identifies the complexes and the alternative distances between bases. The model uses 60 feet for 3–4 and 70 feet for the others.
 
+On October 9–11, 2026, the [Age of Chivalry festival](CHIVALRY.md) adds a jousting ring and an encampment above the pond. The market stays open between the simulated riding demonstrations.
+
 ## Layout and ground measurements
 
 The [local field frames](../src/parkfield.blood) come from the 26 December 2026 [Nevada extract](https://download.geofabrik.de/north-america/us/nevada.html), © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL](https://opendatacommons.org/licenses/odbl/1-0/). Intersect the two longest fence edges and split their angular error to get perpendicular axes pointing toward first and third. Estimate the backstop setback and project once with the existing map transform. The home plates and base configuration are estimates.
