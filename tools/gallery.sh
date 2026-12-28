@@ -7,6 +7,7 @@ root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 mode=${1:-check}
 ff=${FFMPEG:-ffmpeg}
 regional_only=0
+regional_option=--regional
 if [[ $mode == regional ]]; then regional_only=1; mode=site; fi
 if [[ $mode != survey ]]; then
     command -v "$ff" >/dev/null || { echo 'FFmpeg required' >&2; exit 1; }
@@ -167,11 +168,16 @@ encode() {
 # frame count, simulation step in ms, playback fps, still frame index.
 if [[ $mode == site ]]; then
     if (( regional_only )); then : > shots; else cp "$root/tools/site-shots.txt" shots; fi
-    if [[ -f "$maps/index.html" ]] && grep -Fq 'data-region="20261228b"' "$maps/index.html"; then
+    if [[ -f "$maps/index.html" ]] && grep -Eq 'data-region="20261228[bc]"' "$maps/index.html"; then
         [[ "$capture" == --illustrated && ! -L "$maps/index.html" && -s summerlin.bin ]]
         # Use the exact release bytes. Do not pick up local packs or a
         # partial set, even when a lighter desktop fallback could run.
-        python3 -B "$root/tools/terrain/stage.py" native "$PWD" --source "$maps"
+        stage_args=(native "$PWD" --source "$maps")
+        if grep -Fq 'data-region="20261228c"' "$maps/index.html"; then
+            stage_args+=(--supplements)
+            regional_option=--regional-supplements
+        fi
+        python3 -B "$root/tools/terrain/stage.py" "${stage_args[@]}"
         cat "$root/tools/regional-shots.txt" >> shots
     elif (( regional_only )); then
         echo "Stage the regional survey on the illustrated site first." >&2
@@ -214,7 +220,7 @@ while read -r name ms x y col row cols rows frames step fps poster; do
     if [[ $mode != check ]]; then
         # Bash 3.2 treats an empty array as unset with nounset enabled.
         args=("$capture" "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step")
-        if [[ $name == regional-* ]]; then args+=(--regional); fi
+        if [[ $name == regional-* ]]; then args+=("$regional_option"); fi
         if [[ $name == return-home ]]; then args+=(--return-home); fi
         if [[ $name == bepis* ]]; then args+=(--require-bepis); fi
         if [[ $name == example-flight-* || $name == example-lake-sahara ]]; then args+=("--example=$name"); fi

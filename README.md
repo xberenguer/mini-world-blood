@@ -54,7 +54,7 @@ Watch the fairways green up in spring. The small putting greens hold their color
 
 [Start at three in the afternoon](https://xberenguer.github.io/mini-world-blood/#view=1798412400000,-9984,-5952) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-highlands-clock-view.webp?v=28n1) · 15 minutes per frame · Dec 27, 2026 · 3:00 PM PST
 
-Follow the shadows around Highlands Gardens Park and watch windows go dark across the north valley. [Explore four neighborhoods](docs/OUTERHOMES.md) or [follow I‑11 through Henderson](docs/OUTERHOMES.md#past-college-drive). The optional regional download adds 436 MB.
+Follow the shadows around Highlands Gardens Park and watch windows go dark across the north valley. [Explore four neighborhoods](docs/OUTERHOMES.md) or [follow I‑11 through Henderson](docs/OUTERHOMES.md#past-college-drive). [Watch the headlights on I-15](docs/REGIONALTRAFFIC.md). The optional regional download adds 441 MB.
 
 ## New Year’s Eve
 

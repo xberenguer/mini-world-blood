@@ -6,6 +6,8 @@
 
 The [mountain rectangle](VALLEYPLAN.md) includes the Red Rock scenic drive, the I-15 approaches to Sloan and Jean, and Nevada’s Lake Mead shoreline. VRD1 indexes **157,608 road pieces** across the 64 × 42 planning tiles. The optional [shared Blood pass](../src/valleyroadink.blood) shades static pavement before the detailed city cut and final ASCII projection. The [Cliff Shadows replay](CLIFF215.md) shows how a separate traffic model crosses this survey.
 
+[Follow vehicles on I-15 at dusk](REGIONALTRAFFIC.md) and compare the freeway with South Las Vegas Boulevard. The optional fleet and streetlight files load separately from the pavement.
+
 ## Coverage
 
 Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/), via [Geofabrik’s Nevada extract](https://download.geofabrik.de/north-america/us/nevada.html), survey time 2026-12-26 21:21:21 UTC. Keep the attribution with any displayed map and the license with any redistributed derived database. The survey is a snapshot with no live closure or passability information.

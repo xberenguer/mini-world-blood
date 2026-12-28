@@ -693,32 +693,36 @@ test('show timeout and fatal worker guard discard even a late successful respons
 // synchronous Wasm boundary so the low-memory CI run needs no public data.
 const regionOrder = ['season', 'mountain-roads', 'mountain-streets', 'ridge', 'basin', 'lots'];
 
-function regionalFixture({ version = '20261228b', supports = true, memory = true } = {}) {
+function regionalFixture({ version = '20261228b', supports = true, memory = true, edition, probe = 'both', intervals } = {}) {
   const requests = [], posts = [], calls = [];
   const host = {
     self: {}, AbortController, performance, DecompressionStream, clearTimeout,
     // Drain the cooperative chunk yields before turn() advances the fixture.
-    setTimeout: (fn, ms) => ms === 0 ? queueMicrotask(fn) : setTimeout(fn, ms),
-    postMessage: event => posts.push(event), calls, memory, version, supports,
+    setTimeout: (fn, ms) => ms === 0 ? queueMicrotask(fn) :
+      ms === 15000 && intervals ? intervals.push(fn) :
+      ms === 15000 && probe === 'timeout' ? setTimeout(fn, 0) : setTimeout(fn, ms),
+    postMessage: event => posts.push(event), calls, memory, version, supports, edition, probe,
     fetch: (url, options) => new Promise(resolve => requests.push({url, options, resolve})),
   };
   vm.runInNewContext(source + `
     start = async () => {};
-    self.onmessage({data: {type: 'start', region: version, hidden: false}});
+    self.onmessage({data: {type: 'start', region: version, supplements: edition, hidden: false}});
     level = requested = 5;
     running = true;
     // A four-byte Wasm scratch area plus a simulated memory reservation.
     const buffer = new ArrayBuffer(4);
     Object.defineProperty(buffer, 'byteLength', {value: 512 * MiB, writable: true});
-    let used = 0;
+    let used = 0, previous = 0;
     wasm = { memory: {buffer, grow(pages) {
-      if (!memory) throw new RangeError('capacity');
+      if (!memory || (memory === 'six' && buffer.byteLength >= 1408 * MiB)) throw new RangeError('capacity');
       buffer.byteLength += pages * 65536;
     }}, asyncify_start_rewind() {}, asyncify_get_state: () => 1, asyncify_stop_unwind() {},
     vegas_web_run() {
       const part = transferring;
       calls.push(part);
       if (part === 15) { used = 0; return; }
+      if (part !== previous) used = 0;
+      previous = part;
       if (!used && part === 16 && !env.vegas_web_data(23, 0, 0)) throw new Error('no reservation');
       const count = env.vegas_web_data(part, 0, 0);
       if (!count || !env.vegas_web_data(part, used, count)) throw new Error('no chunk');
@@ -733,6 +737,12 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
     if (supports === 'five-files' || (supports && env.vegas_web_data(25, 0, 0) === expected)) {
       env.vegas_web_data(15, 0, 0);
     }
+    if (probe !== 'none' && env.vegas_web_data(27, 0, 0) === 10646156 &&
+        (probe === 'traffic-only' || env.vegas_web_data(30, 0, 0) === 31704 + Number(probe === 'wrong'))) {
+      env.vegas_web_data(29, 0, 0);
+    }
+    for (const file of rimFiles) file[1] = 4;
+    globalThis.take = () => env.vegas_web_data(28, 0, 0);
     for (const file of regionFiles) file[1] = 4;
     globalThis.status = () => ({incoming, level, regionJob, failed, supportsRegion});
   `, host);
@@ -751,7 +761,7 @@ function regionalFixture({ version = '20261228b', supports = true, memory = true
     request.resolve({ status, headers: { get: () => encoding }, body });
     return controller;
   }
-  return { start, send, cancel, supply, requests, posts, calls, status: host.status };
+  return { start, send, cancel, supply, requests, posts, calls, status: host.status, take: host.take };
 }
 
 test('region requires a current site, a current bridge, consent and sufficient memory', () => {
@@ -886,4 +896,133 @@ test('bad region sizes, a rejected file or trailing data keep the city available
     assert.equal(f.status().regionJob, undefined);
     assert.equal(f.requests.length, 0);
   }
+});
+
+const rimTraffic = 'mountain-traffic-bad85f46c30b1cdb1744694df1aff9b9a09f38477a6394017e10e279f3c9c004';
+const rimLights = 'mountain-lamps-19cbe4cf43e3401464c3e74d974788fd2943f73dfecbba51c102d974b6d00b88';
+async function throughSurvey(options = {}) {
+  const f = regionalFixture({edition: '20261228c', ...options});
+  const stream = await reachLots(f);
+  stream.enqueue(Uint8Array.of(1, 2, 3, 4));
+  stream.close();
+  await turn();
+  return f;
+}
+
+test('c keeps six for old negotiated versions, partial probes or insufficient extra memory', async () => {
+  for (const options of [{edition:'20261228b'}, {probe:'none'}, {probe:'traffic-only'},
+                         {probe:'wrong'}, {memory:'six'}]) {
+    const f = await throughSurvey(options);
+    assert.equal(f.requests.length, 0);
+    assert.equal(f.status().incoming, 6);
+    assert.equal(f.take(), 0);
+    f.cancel();
+  }
+});
+
+test('two independent checked supplements need separate EOFs and one normal frame', async () => {
+  const f = await throughSurvey();
+  for (const name of [rimTraffic, rimLights]) {
+    const stream = f.supply(name);
+    stream.enqueue(Uint8Array.of(1, 2));
+    stream.enqueue(Uint8Array.of(3, 4));
+    await turn();
+    assert.equal(f.status().incoming, 0);
+    assert.equal(f.take(), 0);
+    stream.close();
+    await turn();
+  }
+  assert.deepEqual(f.calls, [16,17,18,19,20,24,26,26,31,31]);
+  assert.equal(f.status().incoming, 6);
+  assert.equal(f.take(), 3);
+  assert.equal(f.take(), 0);
+  f.cancel();
+});
+
+test('missing, truncated, rejected, trailing and broken gzip streams lose only their bit', async () => {
+  for (const bad of [rimTraffic, rimLights]) {
+    for (const chunks of [null, [], [[1,2]], [[255,2,3,4]], [[1,2,3,4],[5]], 'gzip']) {
+      const f = await throughSurvey();
+      for (const name of [rimTraffic, rimLights]) {
+        const parts = name === bad ? chunks : [[1,2,3,4]];
+        const stream = f.supply(name, parts ? 200 : 404, parts === 'gzip' ? null : 'gzip');
+        if (stream) {
+          if (parts === 'gzip') stream.enqueue(Uint8Array.of(31,139,8));
+          else for (const part of parts) stream.enqueue(Uint8Array.from(part));
+          stream.close();
+        }
+        for (let n = 0; n < 100 && !f.requests.length && f.status().regionJob; n++) {
+          await new Promise(r => setTimeout(r, 1));
+        }
+      }
+      assert.equal(f.status().incoming, 6);
+      assert.equal(f.take(), bad === rimTraffic ? 2 : 1);
+      assert.ok(!f.calls.includes(15) && !f.posts.some(p => p.type === 'unavailable'));
+      f.cancel();
+    }
+  }
+});
+
+test('optional timeout opens six and cancellation revokes both pending publications', async () => {
+  const slow = await throughSurvey({probe:'timeout'});
+  for (let i = 0; i < 100 && slow.status().regionJob; i++) await new Promise(r => setTimeout(r, 1));
+  assert.equal(slow.status().incoming, 6);
+  for (const name of [rimTraffic, rimLights]) {
+    const old = slow.supply(name);
+    old.enqueue(Uint8Array.of(1,2,3,4));
+    old.close();
+    await turn();
+  }
+  assert.equal(slow.take(), 0);
+  assert.deepEqual(slow.calls, [16,17,18,19,20,24]);
+  slow.cancel();
+  for (const finish of [false,true]) {
+    const f = await throughSurvey();
+    for (const name of [rimTraffic, rimLights]) {
+      const stream = f.supply(name);
+      stream.enqueue(Uint8Array.of(1,2,3,4));
+      if (finish || name === rimTraffic) stream.close();
+      await turn();
+    }
+    f.cancel();
+    assert.equal(f.status().incoming, 0);
+    assert.equal(f.calls.at(-1), 15);
+    assert.equal(f.take(), 0);
+  }
+});
+
+
+test('active slow region additions continue across multiple timeout intervals', async () => {
+  const intervals = [];
+  const f = await throughSurvey({ intervals });
+  const interval = async () => {
+    assert.equal(intervals.length, 1);
+    intervals.shift()();
+    await turn();
+  };
+  const stream = f.supply(rimTraffic);
+  for (let n = 1; n <= 4; ++n) {
+    stream.enqueue(Uint8Array.of(n));
+    await turn();
+    await interval();
+    assert.equal(f.requests.length, 0);
+    assert.equal(f.status().incoming, 0);
+  }
+  stream.close();
+  await turn();
+  // The fixture keeps canceled callbacks. Drop the obsolete traffic timer.
+  assert.equal(intervals.length, 2);
+  intervals.shift();
+  const lamps = f.supply(rimLights);
+  lamps.enqueue(Uint8Array.of(1, 2));
+  await turn();
+  await interval();
+  // A real stall of the second file preserves the completed first file.
+  await interval();
+  assert.equal(f.status().incoming, 6);
+  assert.equal(f.take(), 1);
+  lamps.close();
+  await turn();
+  assert.equal(f.take(), 0);
+  f.cancel();
 });
