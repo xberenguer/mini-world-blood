@@ -25,6 +25,19 @@ Both desktop launch modes start on the central Strip and wait for your input. Th
 
 Only launches with `--at X Y` print a line such as `Held view 6072 365` to standard output at startup and when a manually selected view settles. X and Y are signed pixel offsets from the central view. The app clamps them to the loaded map and discards any previous camera motion. A launcher may reuse the last complete line when updating. Neither the renderer nor the menu writes a preference or a camera file.
 
+## Jumping to a place on Linux
+
+On the full desktop map, open **Vegas Places**, type part of a name and press Enter. You can also select a row with the mouse. Try **Hemenway Harbor**, **Callville Bay** or **Calico Hills**. The clock stays where you set it. Command + F3 brings you back to the Strip.
+
+To open the same picker from a checkout, run `python3 tools/vegas_places.py`. It uses GTK 4 with PyGObject. The command-line options only need Python 3.
+
+```sh
+python3 tools/vegas_places.py --list
+python3 tools/vegas_places.py --go "Callville Bay"
+```
+
+The desktop needs the complete Summerlin map. Eleven additional stops also need the [regional files](VALLEYWORK.md). Requests expire after three seconds. The picker sends only a named location through a private file in `XDG_RUNTIME_DIR`. It leaves display scale, shortcuts and the clock queue alone.
+
 ## Returning to a saved view on Linux
 
 On a regional installation, let go of the border and leave the view still for about two seconds. The next start resumes there, even at Lake Mead. Returning to the Strip and letting it settle replaces that saved view.
