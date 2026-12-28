@@ -2,6 +2,14 @@
 
 ## 27 December 2026
 
+### Browser and desktop comparison
+
+The [preview](https://xberenguer.github.io/mini-world-blood/) now identifies the simulated Sphere display next to the local recording control. The two builds share the [Meadows round trips](docs/MEADOWS.md), moving aircraft and LED playback. Ground observations require the opt-in native data source. The hypothetical Lake Sahara boat is limited to the offline check.
+
+At `244ddf4`, all 124 fixed comparisons matched across 528,220,160 pixels on macOS and Chromium with identical local plates, a 785-trip schedule and live observations disabled. The cases cover both VGT circuits, the walk from Meadows Lane, boarding, rewinds and returning home. The five survey digests matched the native files. Chrome passed manual navigation, the final western column, phone-sized layout, clock and reload, delayed completion after cancellation, bad map data and private wall playback.
+
+Next, compare the [published tower hours](docs/VGTHOURS.md) and newer airline assignments, then repeat these checks on the Summerlin extension before adding it to the public map. Verify peak resident memory on a phone when one is available.
+
 ### Western travel and motion in the browser
 
 The [browser changes](https://github.com/xberenguer/mini-world-blood/pull/85) keep the prior view while the western map arrives. With matching local artwork, five map layers and the same 785 trip patterns, the preview at `040ac07` matched the Mac image in 100 full frames (425,984,000 pixels). These included approaches to both ends of 12L/30R, a stop on [Meadows Lane](docs/WESTBUS.md), a closed-door signal wait, a quiet street, and the return home. The comparison deliberately split all four bytes of the western checksum across separate transfers.
