@@ -67,10 +67,12 @@ async function extend() {
 const env = {
   vegas_web_data(part, pointer, length) {
     const bytes = maps.get(part);
-    if (part === 4 && length === 0) return bytes?.length ?? 0;
-    if (bytes?.length !== length) return 0;
-    new Uint8Array(wasm.memory.buffer, pointer, length).set(bytes);
-    maps.delete(part);
+    if ((part === 4 || part === 2) && length === 0) return bytes?.length ?? 0;
+    // North can be read sequentially or in one call by an older build.
+    if (!bytes || length > bytes.length || (part !== 2 && length !== bytes.length)) return 0;
+    new Uint8Array(wasm.memory.buffer, pointer, length).set(bytes.subarray(0, length));
+    if (length === bytes.length) maps.delete(part);
+    else maps.set(part, bytes.subarray(length));
     return 1;
   },
   vegas_web_plates(day, n, margins, m) {

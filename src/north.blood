@@ -46,9 +46,18 @@ fn north_header(bytes:[u8])->bool {
 fn north_valid(bytes:[u8])->bool {
     if bytes.len()!=NORTH_FILE || !north_header(bytes) ||
         std.bytes.load_u32_le(bytes,NORTH_FILE-4)!=std.hash.crc32c(bytes[..NORTH_FILE-4]) {return false}
-    let split=if std.bytes.load_u32_le(bytes,4)==2 {NORTH_BAND} else {0u64}
-    for i in 0u64..split {if bytes[35+4*i]>15 {return false}}
-    for i in split..(2*NORTH_SIZE) {if bytes[35+4*i]!=0 {return false}}
+    north_channels(bytes[32..NORTH_FILE-4],north_mask_size(bytes))
+}
+
+fn north_mask_size(header:[u8])->u64 {
+    if std.bytes.load_u32_le(header,4)==2 {NORTH_BAND} else {0}
+}
+
+// Only the day samples inside the v2 northern band can carry cover bits.
+fn north_channels(raw:[u8],masked:u64)->bool {
+    if raw.len()%4!=0 || masked>raw.len()/4 {return false}
+    for i in 0u64..masked {if raw[3+4*i]>15 {return false}}
+    for i in masked..raw.len()/4 {if raw[3+4*i]!=0 {return false}}
     true
 }
 
@@ -64,19 +73,27 @@ fn north_load(solar:[u8])->Option<North> needs {std.sys.Fs,std.sys.Stdio} {
     north_from_cache(raw,solar)
 }
 
-// Host input must pass the shared header, length and CRC check first.
-fn north_from_cache(raw:[u8],solar:[u8])->Option<North> {
-    let n=North{survey_time:std.bytes.load_u64_le(raw,24),light:Vec.filled(NORTH_SIZE,0u32),dark:Vec.filled(NORTH_SIZE,0u32)}
-    for i in 0u64..NORTH_SIZE {
-        n.light[i]=std.bytes.load_u32_le(raw,32+4*i)&0xffffff
-        n.dark[i]=std.bytes.load_u32_le(raw,32+4*(NORTH_SIZE+i))
-    }
-    if std.bytes.load_u32_le(raw,4)==2 {
-        let mask=Vec.filled(NORTH_BAND,0u8)
-        for i in 0u64..NORTH_BAND {mask[i]=raw[35+4*i]}
-        n.cover=.Some(mask)
-        n.roads=.Some(north_lines())
-    }
+fn north_raster()->North {
+    North{light:Vec.filled(NORTH_SIZE,0u32),dark:Vec.filled(NORTH_SIZE,0u32)}
+}
+
+// The caller has checked the channel encoding for this span.
+fn north_plane(mut image:[u32],mut cover:[u8],raw:[u8]) {
+    for i in 0u64..image.len() {image[i]=std.bytes.load_u32_le(raw,4*i)&0xffffff}
+    for i in 0u64..cover.len() {cover[i]=raw[3+4*i]}
+}
+
+fn north_unpack(mut n:North,raw:[u8]) {
+    n.survey_time=std.bytes.load_u64_le(raw,24)
+    let mask=Vec.filled(north_mask_size(raw),0u8)
+    let mid=32+4*NORTH_SIZE
+    north_plane(mut n.light,mut mask,raw[32..mid])
+    north_plane(mut n.dark,mut mask[..0],raw[mid..NORTH_FILE-4])
+    if mask.len()!=0 {n.cover=.Some(mask)}
+}
+
+fn north_finish(mut n:North,solar:[u8]) {
+    if n.cover is .Some(_) {n.roads=.Some(north_lines())}
     n.oasis=oasis_model(oasis_stamp(n.light,n.dark))
     n.symphony=symphony_model(symphony_stamp(n.light,n.dark))
     n.gateway=gateway_model(gateway_stamp(n.light,n.dark))
@@ -86,6 +103,13 @@ fn north_from_cache(raw:[u8],solar:[u8])->Option<North> {
     north_guideway(mut n.light,mut n.dark)
     let unused=[0u8]
     solar_clear(solar,1,mut n.light,mut unused[..0])
+}
+
+// Host input must pass the shared header, length and CRC check first.
+fn north_from_cache(raw:[u8],solar:[u8])->Option<North> {
+    let n=north_raster()
+    north_unpack(mut n,raw)
+    north_finish(mut n,solar)
     Option.Some(n)
 }
 
