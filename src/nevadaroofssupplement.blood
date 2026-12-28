@@ -1,0 +1,100 @@
+namespace projector
+
+// MWRF v1. All points use untranslated strip_xy coordinates. Repeat
+// the first vertex at decode time so map code sees the usual closed way.
+const NEVADA_SUPPLEMENT_STAMP:u64=1798320081
+const NEVADA_SUPPLEMENT_WAYS:u64=4316
+const NEVADA_SUPPLEMENT_POINTS:u64=29852
+const NEVADA_SUPPLEMENT_FILE:u64=36+5*NEVADA_SUPPLEMENT_WAYS+8*(NEVADA_SUPPLEMENT_POINTS-NEVADA_SUPPLEMENT_WAYS)
+const NEVADA_SUPPLEMENT_CRC:u32=0x2cc42aff
+const NEVADA_SUPPLEMENT_CREDIT:str="Building outlines © Microsoft and © OpenStreetMap contributors (ODbL 1.0) · USDA NAIP 2024"
+
+priv fn nv_append_ring(mut raw:Vec<u8>,id:u64,prior:u64,points:[MapPin])->bool {
+    if id<=NEVADA_ROOF_ID || id<=prior || id>NEVADA_ROOF_ID+NEVADA_ROOF_RECORDS ||
+        !nv_candidate(points) {return false}
+    raw.push_u32_le((id-NEVADA_ROOF_ID).to_u32())
+    raw.push(points.len().to_u8())
+    for p in points[..points.len()-1] {
+        raw.push_u32_le(std.f64.round((4000.0+p.x)*100000.0).to_u32())
+        raw.push_u32_le(std.f64.round((4000.0+p.y)*100000.0).to_u32())
+    }
+    true
+}
+
+priv fn nv_extract_ring(mut out:Survey,raw:[u8],mut cursor:u64)->bool {
+    if cursor>raw.len() || raw.len()-cursor<5 || out.ways.len()>=NEVADA_SUPPLEMENT_WAYS {return false}
+    let ordinal=std.bytes.load_u32_le(raw,cursor).to_u64()
+    let count=raw[cursor+4].to_u64()
+    let start=out.points.len()
+    if ordinal==0 || ordinal>NEVADA_ROOF_RECORDS || count<4 || count>33 ||
+        start+count>NEVADA_SUPPLEMENT_POINTS || 8*(count-1)>raw.len()-cursor-5 {return false}
+    let id=NEVADA_ROOF_ID+ordinal
+    if out.ways.len()>0 && out.ways[out.ways.len()-1].id>=id {return false}
+    let points=[MapPin{};33]
+    let pos=cursor+5
+    for i in 0u64..count-1 {
+        points[i]=MapPin{x:std.bytes.load_u32_le(raw,pos).to_f64()/100000.0-4000.0,
+                         y:std.bytes.load_u32_le(raw,pos+4).to_f64()/100000.0-4000.0}
+        pos+=8
+    }
+    points[count-1]=points[0]
+    if !nv_candidate(points[..count]) {return false}
+    for i in 0u64..count {out.points.push(points[i])}
+    out.ways.push(MapWay{kind:.Tower,id:id,start:start,end:start+count,closed:true})
+    cursor=pos
+    true
+}
+
+priv fn nv_pack_supplement(roofs:Survey,keep:[u8])->Option<Vec<u8>> {
+    if keep.len()!=19986 || roofs.ways.len()!=keep.len() || roofs.points.len()!=154577 ||
+        std.hash.crc32c(keep)!=0x57a3eade {return .None}
+    let raw=Vec.with_capacity<u8>(NEVADA_SUPPLEMENT_FILE)
+    raw.push_u32_le(0x4652574d)
+    raw.push_u32_le(1)
+    raw.push_u64_le(NEVADA_SUPPLEMENT_STAMP)
+    raw.push_u32_le(NEVADA_SUPPLEMENT_WAYS.to_u32())
+    raw.push_u32_le(NEVADA_SUPPLEMENT_POINTS.to_u32())
+    raw.push_u32_le(0x05ab3c07)
+    raw.push_u32_le(0x8b44b1cf)
+    let prior=NEVADA_ROOF_ID
+    let rings=0u64
+    for i in 0u64..keep.len() {
+        if keep[i]==0 {continue}
+        let w=roofs.ways[i]
+        if keep[i]!=1 || !w.closed || w.kind!=.Tower || w.start>=w.end || w.end>roofs.points.len() ||
+            !nv_append_ring(mut raw,w.id,prior,roofs.points[w.start..w.end]) {return .None}
+        rings+=1
+        prior=w.id
+    }
+    if rings!=NEVADA_SUPPLEMENT_WAYS || raw.len()!=NEVADA_SUPPLEMENT_FILE-4 ||
+        std.hash.crc32c(raw)!=NEVADA_SUPPLEMENT_CRC {return .None}
+    raw.push_u32_le(NEVADA_SUPPLEMENT_CRC)
+    .Some(move raw)
+}
+
+fn nevada_supplement(raw:[u8],stamp:u64)->Option<Survey> {
+    if stamp!=NEVADA_SUPPLEMENT_STAMP || raw.len()!=NEVADA_SUPPLEMENT_FILE ||
+        std.bytes.load_u32_le(raw,0)!=0x4652574d || std.bytes.load_u32_le(raw,4)!=1 ||
+        std.bytes.load_u64_le(raw,8)!=stamp ||
+        std.bytes.load_u32_le(raw,16).to_u64()!=NEVADA_SUPPLEMENT_WAYS ||
+        std.bytes.load_u32_le(raw,20).to_u64()!=NEVADA_SUPPLEMENT_POINTS ||
+        std.bytes.load_u32_le(raw,24)!=0x05ab3c07 || std.bytes.load_u32_le(raw,28)!=0x8b44b1cf {return .None}
+    let end=NEVADA_SUPPLEMENT_FILE-4
+    if std.bytes.load_u32_le(raw,end)!=NEVADA_SUPPLEMENT_CRC ||
+        std.hash.crc32c(raw[..end])!=NEVADA_SUPPLEMENT_CRC {return .None}
+    let out=Survey{timestamp:stamp.to_i64(),points:Vec.with_capacity<MapPin>(NEVADA_SUPPLEMENT_POINTS),
+        ways:Vec.with_capacity<MapWay>(NEVADA_SUPPLEMENT_WAYS)}
+    let pos=32u64
+    for i in 0u64..NEVADA_SUPPLEMENT_WAYS {
+        if !nv_extract_ring(mut out,raw[..end],mut pos) {return .None}
+    }
+    if pos!=end || out.points.len()!=NEVADA_SUPPLEMENT_POINTS {return .None}
+    .Some(move out)
+}
+
+fn read_nevada_supplement(file:str,stamp:u64)->Option<Survey> needs {std.sys.Fs} {
+    if stamp!=NEVADA_SUPPLEMENT_STAMP {return .None}
+    let raw=try {std.sys.Fs.read_regular_bounded_nofollow(file,NEVADA_SUPPLEMENT_FILE)?}
+        catch {std.sys.IoError{..}=>return .None}
+    nevada_supplement(raw.view_of(),stamp)
+}

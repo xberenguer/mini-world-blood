@@ -1,0 +1,110 @@
+namespace projector
+
+priv fn nv_test_geometry()->Survey {
+    Survey{points:Vec.with_capacity<MapPin>(16),ways:Vec.with_capacity<MapWay>(2)}
+}
+
+test "Nevada roofs reconstruct representative corners across the seam and preserve ordered IDs" {
+    let a=MapPin{x:-870.156784,y:2175.844173}
+    let b=MapPin{x:-861.205649,y:2174.409324}
+    let c=MapPin{x:-860.328736,y:2180.107922}
+    let d=MapPin{x:-869.425017,y:2181.804385}
+    let e=MapPin{x:903.012007,y:1420.315621}
+    let f=MapPin{x:916.143982,y:1420.315621}
+    let g=MapPin{x:916.143982,y:1431.817333}
+    let points=[a,b,c,c,d,a,e,f,g,e]
+    let first=NEVADA_ROOF_ID+1
+    let last=NEVADA_ROOF_ID+NEVADA_ROOF_RECORDS
+    let buf=Vec.with_capacity<u8>(90)
+    assert nv_append_ring(mut buf,first,0,points[..6])
+    assert nv_append_ring(mut buf,last,first,points[6..])
+    assert buf.len()==74
+    let s=nv_test_geometry()
+    let j=0u64
+    assert nv_extract_ring(mut s,buf,mut j) && j==45
+    assert nv_extract_ring(mut s,buf,mut j) && j==buf.len()
+    assert s.ways.len()==2 && s.points.len()==10
+    assert s.ways[0].id==first && s.ways[1].id==last
+    assert s.ways[0].start==0 && s.ways[0].end==6 && s.ways[1].start==6 && s.ways[1].end==10
+    for w in s.ways {
+        assert w.kind==.Tower && w.closed && w.rise==0 && w.floors==0
+        assert nv_loop(s.points[w.start..w.end])
+    }
+    for i in 0u64..10 {
+        assert std.f64.abs(s.points[i].x-points[i].x)<=0.00000501
+        assert std.f64.abs(s.points[i].y-points[i].y)<=0.00000501
+    }
+    assert s.points[0].x< -867.0 && s.points[1].x> -867.0
+}
+
+test "Nevada roofs reject incomplete records, invalid IDs, unsafe coordinates and duplicate ordinals" {
+    let a=MapPin{x:20.0,y:2060.0}
+    let b=MapPin{x:30.0,y:2060.0}
+    let c=MapPin{x:30.0,y:2070.0}
+    let d=MapPin{x:20.0,y:2070.0}
+    let pts=[a,b,c,d,a]
+    let buf=Vec.with_capacity<u8>(40)
+    let id=NEVADA_ROOF_ID+17
+    assert !nv_append_ring(mut buf,NEVADA_ROOF_ID,0,pts)
+    assert !nv_append_ring(mut buf,NEVADA_ROOF_ID+NEVADA_ROOF_RECORDS+1,0,pts)
+    assert !nv_append_ring(mut buf,id,id,pts)
+    assert !nv_append_ring(mut buf,id,0,pts[..4])
+    assert buf.len()==0 && nv_append_ring(mut buf,id,0,pts)
+    let s=nv_test_geometry()
+    let j=0u64
+    for k in 0u64..buf.len() {
+        assert !nv_extract_ring(mut s,buf[..k],mut j) && j==0
+    }
+    for n in [0u8,3,34,255] {
+        buf[4]=n
+        assert !nv_extract_ring(mut s,buf,mut j)
+    }
+    buf[4]=5
+    for n in [0u32,1006279,0xffffffff] {
+        std.bytes.store_u32_le_slice(mut buf,0,n)
+        assert !nv_extract_ring(mut s,buf,mut j)
+    }
+    std.bytes.store_u32_le_slice(mut buf,0,17)
+    std.bytes.store_u32_le_slice(mut buf,5,0xffffffff)
+    assert !nv_extract_ring(mut s,buf,mut j)
+    assert j==0 && s.points.len()==0 && s.ways.len()==0
+    std.bytes.store_u32_le_slice(mut buf,5,402000000)
+    assert nv_extract_ring(mut s,buf,mut j)
+    j=0
+    assert !nv_extract_ring(mut s,buf,mut j) && j==0
+    assert s.points.len()==5 && s.ways.len()==1
+}
+
+test "Nevada roofs pin district limits, map revision and the exact supplemental body" {
+    assert nevada_district_node(MapPin{x:-2650.0,y:560.0})
+    assert nevada_district_node(MapPin{x:1949.99,y:3799.99})
+    assert !nevada_district_node(MapPin{x:-2650.01,y:560.0})
+    assert !nevada_district_node(MapPin{x:1950.0,y:560.0})
+    assert !nevada_district_node(MapPin{x:100.0,y:559.99})
+    assert !nevada_district_node(MapPin{x:100.0,y:3800.0})
+    let s=nv_test_geometry()
+    assert !s.hacienda && !nevada_district_complete(s)
+    s.hacienda=true
+    assert !map_decode(mut s,[])
+    s.valley=true
+    assert !map_decode(mut s,[])
+    assert nv_pack_supplement(s,[]) is .None
+    let raw=Vec.filled(NEVADA_SUPPLEMENT_FILE,0u8)
+    assert raw.len()==225904
+    let end=raw.len()-4
+    std.bytes.store_u32_le_slice(mut raw,0,0x4652574d)
+    std.bytes.store_u32_le_slice(mut raw,4,1)
+    std.bytes.store_u64_le_slice(mut raw,8,NEVADA_SUPPLEMENT_STAMP)
+    std.bytes.store_u32_le_slice(mut raw,16,4316)
+    std.bytes.store_u32_le_slice(mut raw,20,29852)
+    std.bytes.store_u32_le_slice(mut raw,24,0x05ab3c07)
+    std.bytes.store_u32_le_slice(mut raw,28,0x8b44b1cf)
+    std.bytes.store_u32_le_slice(mut raw,end,NEVADA_SUPPLEMENT_CRC)
+    assert nevada_supplement(raw,NEVADA_SUPPLEMENT_STAMP) is .None
+    let other=std.hash.crc32c(raw[..end])
+    assert other!=NEVADA_SUPPLEMENT_CRC
+    std.bytes.store_u32_le_slice(mut raw,end,other)
+    assert nevada_supplement(raw,NEVADA_SUPPLEMENT_STAMP) is .None
+    assert nevada_supplement(raw,NEVADA_SUPPLEMENT_STAMP+1) is .None
+    assert nevada_supplement(raw[..end],NEVADA_SUPPLEMENT_STAMP) is .None
+}

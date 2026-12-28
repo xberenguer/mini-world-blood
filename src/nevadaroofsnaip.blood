@@ -1,0 +1,108 @@
+namespace projector
+
+// Pinned 16 May 2024 USDA NAIP exports, independent of the display
+// backends. All input and decoded image buffers live only during prep.
+const NV_ROW:u64=8008*4
+const NV_MOSAIC:u64=NV_ROW*5392
+
+priv fn nv_paeth(a:i32,b:i32,c:i32)->i32 {
+    let da=std.i32.abs(b-c)
+    let db=std.i32.abs(a-c)
+    let dc=std.i32.abs(a+b-2*c)
+    if da<=db && da<=dc {a} else if db<=dc {b} else {c}
+}
+
+// Only the first-row Sub and succeeding Paeth predictors used by
+// these eight indexed exports. Predictors reset at each tile margin.
+priv fn nv_rows(mut pixels:[u8],at:u64,lines:[u8],width:u64,height:u64,bands:u64)->bool {
+    if width==0 || width>4560 || height==0 || height>2696 ||
+        (bands!=1 && bands!=3) || at>=pixels.len() || pixels.len()>NV_MOSAIC ||
+        at%NV_ROW+4*width>NV_ROW || at+NV_ROW*(height-1)+4*width>pixels.len() ||
+        lines.len()!=(width*bands+1)*height {return false}
+    let q=0u64
+    let channel=if bands==1 {3u64} else {0}
+    for y in 0u64..height {
+        if lines[q]!=(if y==0 {1u8} else {4}) {return false}
+        q+=1
+        for x in 0u64..width {
+            let dst=at+y*NV_ROW+4*x+channel
+            for k in 0u64..bands {
+                let p=dst+k
+                let a=if x==0 {0i32} else {pixels[p-4].to_i32()}
+                let pred=a
+                if y>0 {
+                    let b=pixels[p-NV_ROW].to_i32()
+                    let c=if x==0 {0i32} else {pixels[p-NV_ROW-4].to_i32()}
+                    pred=nv_paeth(a,b,c)
+                }
+                pixels[p]=((pred+lines[q].to_i32())&255).to_u8()
+                q+=1
+            }
+        }
+    }
+    true
+}
+
+// Fixed IHDR, tRNS, contiguous IDAT chunks, IEND. Neither dimensions
+// nor allocation sizes can be selected by the compressed input.
+priv fn nv_unpack(mut pixels:[u8],png:[u8],slot:u64)->bool {
+    if pixels.len()!=NV_MOSAIC || slot>=8 || png.len()<80 || png.len()>22336526 {return false}
+    let width=if slot%4<2 {3448u64} else {4560}
+    let bands=if slot<4 {3u64} else {1}
+    if std.bytes.load_u32_be(png,0)!=0x89504e47 || std.bytes.load_u32_be(png,4)!=0x0d0a1a0a ||
+        std.bytes.load_u32_be(png,8)!=13 || std.bytes.load_u32_be(png,12)!=0x49484452 ||
+        std.bytes.load_u32_be(png,16).to_u64()!=width || std.bytes.load_u32_be(png,20)!=2696 ||
+        png[24]!=8 || png[25].to_u64()!=bands-1 || png[26]!=0 || png[27]!=0 || png[28]!=0 ||
+        std.bytes.load_u32_be(png,33).to_u64()!=bands*2 || std.bytes.load_u32_be(png,37)!=0x74524e53 {return false}
+    let end=png.len()-12
+    if std.bytes.load_u32_be(png,end)!=0 || std.bytes.load_u32_be(png,end+4)!=0x49454e44 {return false}
+    let packed=Vec.filled(png.len(),0u8)
+    let offset=45+bands*2
+    let used=0u64
+    while offset<end {
+        if end-offset<12 || std.bytes.load_u32_be(png,offset+4)!=0x49444154 {return false}
+        let size=std.bytes.load_u32_be(png,offset).to_u64()
+        offset+=8
+        if size==0 || size>8192 || size>end-offset-4 {return false}
+        let _=std.slice.copy_from(mut packed[used..used+size],png[offset..offset+size])
+        used+=size
+        offset+=size+4
+    }
+    if used==0 || offset!=end {return false}
+    let limit=(width*bands+1)*2696
+    let lines=try {std.compress.deflate.inflate_zlib(packed[..used],std.compress.deflate.Options{max_out:limit,size_hint:limit})?}
+        catch {
+            std.compress.deflate.Error.Malformed | std.compress.deflate.Error.Truncated |
+            std.compress.deflate.Error.OutputTooLarge | std.compress.deflate.Error.ChecksumMismatch |
+            std.compress.deflate.Error.BlockLimit | std.compress.deflate.Error.UnsupportedDictionary=>return false
+        }
+    let west=if width==3448 {0u64} else {3448*4}
+    let north=if slot%2==0 {NV_ROW*2696} else {0}
+    nv_rows(mut pixels,north+west,lines,width,2696,bands)
+}
+
+priv fn nv_naip_file(directory:str,slot:u64)->Option<std.bytes.Bytes> needs {std.sys.Fs} {
+    let names=["126223--5448_-2464_-2000_232","126223--5448_232_-2000_2928",
+               "126220--2000_-2464_2560_232","126220--2000_232_2560_2928"]
+    let sizes=[15400656u64,17215188,20431782,22336526,5018694,5637416,6688351,7453330]
+    let hashes=[0x53ddd0cau32,0xb2f0d7e7,0xa3a916f2,0x0ab622b4,0x7aa00a8c,0x3211d05b,0x8a9b3c32,0xc65587df]
+    if directory.len()==0 || slot>=8 {return .None}
+    let name=names[slot%4]
+    let plane=if slot<4 {"rgb"} else {"nir"}
+    let path="${directory}/${plane}-${name}.png"
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow(path,sizes[slot])?}
+        catch {std.sys.IoError{..}=>return .None}
+    if bytes.len()!=sizes[slot] || std.hash.crc32c(bytes.view_of())!=hashes[slot] {return .None}
+    .Some(move bytes)
+}
+
+priv fn read_nevada_naip(directory:str)->Option<Vec<u8>> needs {std.sys.Fs} {
+    let out=Vec.with_capacity<u8>(0)
+    for slot in 0u64..8 {
+        let .Some(bytes)=nv_naip_file(directory,slot) else {return .None}
+        if slot==0 {out=Vec.filled(NV_MOSAIC,0u8)}
+        if !nv_unpack(mut out,bytes.view_of(),slot) {return .None}
+    }
+    if std.hash.crc32c(out)!=0x8b44b1cf {return .None}
+    .Some(move out)
+}

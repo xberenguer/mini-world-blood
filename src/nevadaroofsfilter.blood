@@ -1,0 +1,79 @@
+namespace projector
+
+priv fn nv_loop(points:[MapPin])->bool {
+    if points.len()<4 {return false}
+    let end=points[points.len()-1]
+    points[0].x==end.x && points[0].y==end.y
+}
+
+// Only ground occupancy matters. Raised map silhouettes depend on
+// viewpoint and can legitimately hide the pavement behind a building.
+priv fn nv_obstacles(mut mask:[u64],base:Survey,mut hits:[i32])->bool {
+    for w in base.ways {
+        if w.kind==.Ignore || w.kind==.Block || w.kind==.Palms || w.kind==.Stand {continue}
+        if w.end<=w.start || w.end>base.points.len() || w.end-w.start>4096 {return false}
+        let line=ground_order(w.kind)>=4 && ground_order(w.kind)<=8
+        if !line && !w.closed {continue}
+        let pts=base.points[w.start..w.end]
+        let west=true
+        let east=true
+        let north=true
+        let south=true
+        for p in pts {
+            if !(p.x> -32000.0 && p.x<32000.0 && p.y> -32000.0 && p.y<32000.0) {return false}
+            if p.x>= -2008.0 {west=false}
+            if p.x<=1304.0 {east=false}
+            if p.y>=1000.0 {north=false}
+            if p.y<=3288.0 {south=false}
+        }
+        if west || east || north || south {continue}
+        if line {
+            if pts.len()<2 || w.width<0 || w.width>100 || w.lanes<0 || w.lanes>12 {return false}
+            nv_road(mut mask,pts,w)
+        } else {
+            if pts.len()<4 {continue}
+            if !nv_loop(pts) || !nv_outline(mut mask,pts,mut hits,false) {return false}
+        }
+    }
+    true
+}
+
+// Measure in local metres, before isometric foreshortening. A small
+// accessory shed and a long sliver can occupy similar projected boxes.
+priv fn nv_candidate(pts:[MapPin])->bool {
+    if pts.len()>33 || !nv_loop(pts) {return false}
+    let area=0.0f64
+    let perimeter=0.0f64
+    let a=MapPin{}
+    for p in pts {
+        if !(p.x>= -1983.0 && p.x<1279.0 && p.y>=1025.0 && p.y<3263.0) {return false}
+        let b=gate_metres(p,pts[0])
+        area+=a.x*b.y-a.y*b.x
+        let e=b.x-a.x
+        let n=b.y-a.y
+        perimeter+=std.f64.sqrt(e*e+n*n)
+        a=b
+    }
+    let square=0.5*std.f64.abs(area)
+    square>=45.0 && 4.0*square>=5.0*perimeter
+}
+
+// Use exactly one, untranslated, complete district for both sheets.
+// Resolve duplicate candidates in the original statewide order. A
+// rejected footprint leaves no stray marks that could block its peers.
+fn nevada_filter(roofs:Survey,base:Survey)->Vec<u8> {
+    let keep=Vec.filled(roofs.ways.len(),0u8)
+    if roofs.ways.len()==0 || roofs.ways.len()>19986 || base.ways.len()==0 {return keep}
+    let mask=Vec.filled(NV_MASK_WORDS,0u64)
+    let hits=[0i32;4096]
+    if !nv_obstacles(mut mask,base,mut hits) {return keep}
+    for i in 0u64..roofs.ways.len() {
+        let w=roofs.ways[i]
+        if w.kind!=.Tower || !w.closed || w.end<=w.start || w.end>roofs.points.len() {continue}
+        let points=roofs.points[w.start..w.end]
+        if !nv_candidate(points) || !nv_outline(mut mask,points,mut hits,true) {continue}
+        let _=nv_outline(mut mask,points,mut hits,false)
+        keep[i]=1
+    }
+    keep
+}
