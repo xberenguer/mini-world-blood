@@ -30,12 +30,16 @@ priv fn pavement_cast(c:u32)->bool {
 
 // Distance inside the angled paving edges. Leave a buffer at the
 // tower foot. Taper the additive lift over four source samples.
-priv fn pavement_lift(x:i32,y:i32,c:u32,n:u32,peer:i32)->u32 {
-    if peer<=0 || !pavement_cast(c) {return n}
+priv fn pavement_room(x:i32,y:i32)->i32 {
     let left=x-1070-std.num.max(0,y-605)*4/5
     let top=y-600+std.num.min(0,x-1089)/5
     let right=std.num.min(1103,1094+std.num.max(0,y-606))-x
-    let room=std.num.min(std.num.min(left,right),std.num.min(top,620-y))
+    std.num.min(std.num.min(left,right),std.num.min(top,620-y))
+}
+
+priv fn pavement_lift(x:i32,y:i32,c:u32,n:u32,peer:i32)->u32 {
+    if peer<=0 || !pavement_cast(c) {return n}
+    let room=pavement_room(x,y)
     if room<=0 {return n}
     // Preserve lights and the high byte. Never feed a changed pixel
     // back into the reference, bloom, or edge-lamp detector.
@@ -132,4 +136,87 @@ test "Pavement night checks registration and limits changes on padded rows" {
             }
         }
     }
+}
+
+// Same registered pavement as the night pass. The two 12 x 3 patches
+// in nightlot give lit minus shaded RGB (112,94,64). Restore at most
+// three quarters, only in direct sun. Never infer a change on a wall.
+priv fn pavement_day_rgb(c:u32,room:i32,strength:i32,cover:u8)->u32 {
+    if room<=0 || strength<=0 || cover==255 || !pavement_cast(c) {return c}
+    let gain=(192*std.num.min(room,4)*std.num.min(strength,100)*(255-cover.to_i32())+51000)/102000
+    let r=((112*gain+128)/256).to_u32()
+    let g=((94*gain+128)/256).to_u32()
+    let b=((64*gain+128)/256).to_u32()
+    // The strict material bounds keep each channel below 256.
+    c+((r<<16)|(g<<8)|b)
+}
+
+priv fn pavement_open(height:u8,bits:u8,receiver:u8)->bool {
+    height==0 && bits==15 && receiver==0
+}
+
+// Only after strip_light on a freshly exposed centre. Ordinary receivers
+// have priority. A missing ray is unknown, never a sunlit opening.
+fn pavement_day(mut dst:[u32],day:[u32],night:[u32],mask:[u8],grid:SolarGrid,level:i32) {
+    if grid.survey_center || grid.strength<=0 || grid.epoch<0 || level<=0 ||
+        day.len()!=1280*832 || dst.len()!=day.len() || night.len()!=day.len() ||
+        mask.len()!=1479*832 {return}
+    let .Some(raw)=grid.data else {return}
+    let .Some(shade)=grid.shade else {return}
+    if raw.len()<SOLAR_BASE || shade.len()!=(SUN_W*SUN_H).to_u64() {return}
+    if lot_stamp(day,MapBox{left:1063,top:594,right:1118,bottom:626})!=0x87ce9826d5a3ebb3 {return}
+    let k=sky_bands(level)
+    for y in 601i32..620 {
+        let v=(y-NORTH_TOP)/2
+        let j=v-grid.y
+        if j<0 || j>=SUN_H {continue}
+        for x in 1071i32..1103 {
+            let u=(x-NORTH_LEFT)/2
+            let i=u-grid.x
+            if i<0 || i>=SUN_W {continue}
+            let q=32u64+2*(v*SOLAR_W+u).to_u64()
+            if !pavement_open(raw[q],raw[q+1],mask[(1479*y+x-MAP_LEFT).to_u64()]) {continue}
+            let at=(1280*y+x).to_u64()
+            let cover=shade[(j*SUN_W+i).to_u64()]
+            let corrected=pavement_day_rgb(day[at],pavement_room(x,y),grid.strength,cover)
+            if corrected!=day[at] {
+                dst[at]=(dst[at]&0xff000000)|sun_pixel(corrected,night[at],k)
+            }
+        }
+    }
+}
+
+test "Pavement day uses only the open fraction and preserves marks and night" {
+    let c=0xa5333143u32
+    let full=pavement_day_rgb(c,pavement_room(1090,612),100,0)
+    assert full==0xa5877873
+    assert pavement_day_rgb(c,4,100,255)==c
+    assert pavement_day_rgb(c,4,0,0)==c
+    assert pavement_day_rgb(c,pavement_room(1090,620),100,0)==c
+    let rim=pavement_day_rgb(c,pavement_room(1090,619),100,0)
+    let part=pavement_day_rgb(c,4,100,128)
+    assert luma(c)<luma(rim) && luma(rim)<luma(part) && luma(part)<luma(full)
+    for mark in [0x323232u32,0x453551,0x335577,0xe0dfc8,0xa38e85] {
+        assert pavement_day_rgb(mark,4,100,0)==mark
+    }
+    assert sun_pixel(full,0xfedcba,sky_bands(0))==0xfedcba
+    assert sun_pixel(full,0xfedcba,sky_bands(65536))==0x877873
+}
+
+test "Pavement day excludes occupied tiles, incomplete ground and existing receivers" {
+    assert pavement_open(0,15,0)
+    assert !pavement_open(1,15,0) && !pavement_open(0,15,1)
+    for bits in 0i32..15 {assert !pavement_open(0,bits.to_u8(),0)}
+    assert !pavement_open(0,255,0)
+}
+
+test "Pavement day limits the eastern lot to its inset" {
+    let count=0i32
+    for y in 601i32..620 {
+        for x in 1071i32..1103 {
+            if pavement_room(x,y)>0 {count+=1}
+        }
+    }
+    assert count==413
+    assert pavement_room(1071,615)<=0 && pavement_room(1102,606)<=0
 }
