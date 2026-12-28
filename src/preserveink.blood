@@ -1,0 +1,90 @@
+namespace projector
+
+// Share west traffic's exposure test, including both halves of odd
+// positions. The train passes behind the surveyed canopy and depot.
+priv fn preserve_dot(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],
+        point:MapPin,ink:u32,power:i32) {
+    let x=std.f64.floor(point.x).to_i32()
+    let y=std.f64.floor(point.y).to_i32()
+    let dx=((point.x-x.to_f64())*256.0).to_i32()
+    let dy=((point.y-y.to_f64())*256.0).to_i32()
+    for j in 0i32..2 {
+        let v=if j==0 {256-dy} else {dy}
+        for i in 0i32..2 {
+            let u=if i==0 {256-dx} else {dx}
+            let a=(u*v*power+32768)/65536
+            if a>0 && west_ground_open(mask,x+i,y+j) {
+                hotel_dot(mut pix,mut keys,mut tiles,x+i-p.x,y+j-p.y,ink,a.to_u32())
+            }
+        }
+    }
+}
+
+priv fn preserve_riders(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],
+        origin:MapPin,age:i32,power:i32) {
+    // A party leaves the depot on the pedestrian path into Boomtown.
+    // Another gathers by the trailhead before the next departure.
+    let depot=age>=220000 && age<300000
+    if !depot && age<480000 {return}
+    let coats=[0xff4e31u32,0x1540d6,0x048999,0xf89317,0x681dbb]
+    for i in 0i32..5 {
+        let ms=if depot {age-220000-i*1600} else {age-480000-i*9000}
+        let edge=if depot {std.num.min(ms,67000-ms)} else {std.num.min(ms,600000-age)}
+        let strength=lamp_fade(edge,6500)*power/256
+        if strength==0 {continue}
+        let q=if depot {site_point(origin, -202.5+(i%2).to_f64(),333.0-65.0*pressure(ms,0,67000),0.0)}
+            else {site_point(origin,3.6-(7.8-i.to_f64())*pressure(ms,0,12000),4.6,0.0)}
+        preserve_dot(mut pix,mut keys,mut tiles,p,mask,q,coats[i.to_u64()],strength)
+        preserve_dot(mut pix,mut keys,mut tiles,p,mask,MapPin{x:q.x,y:q.y-1.0},0xffddb6,strength)
+    }
+}
+
+priv fn preserve_trip(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],
+        phase:i64,power:i32) {
+    if power<=0 {return}
+    let origin=site_origin(36.1706072, -115.1890429)
+    let age=((phase%600000+600000)%600000).to_i32()
+    preserve_riders(mut pix,mut keys,mut tiles,p,mask,origin,age,power)
+    if (age>=225000 && age<255000) || age>=480000 {return}
+    let face=if age<225000 {1.0f64} else {-1.0}
+    for k in 0i32..4 {
+        let i=3-k
+        let d=preserve_car(age,i)
+        let edge=std.f64.min(d,PRESERVE_RUN-d)
+        if edge<2.59 {continue}
+        let strength=power*lamp_fade((100.0*edge).to_i32()-259,480)/256
+        let a=preserve_lane(d-2.59*face)
+        let b=preserve_lane(d+2.59*face)
+        let east=(b.x-a.x)/5.18
+        let north=(b.y-a.y)/5.18
+        // Dark rubber wheels, a shaded sill, alternating seats under the
+        // canopy and a small funnel at the leading end of the engine.
+        for j in 0i32..8 {
+            let m=j.to_f64()*0.74
+            let e=a.x+m*east
+            let n=a.y+m*north
+            let base=site_point(origin,e,n,0.0)
+            let window=if i==0 {0xff3400u32} else if j%2!=0 {0x02392b} else {0x00fff0}
+            preserve_dot(mut pix,mut keys,mut tiles,p,mask,base,0x100e0f,strength)
+            preserve_dot(mut pix,mut keys,mut tiles,p,mask,site_point(origin,e,n,1.1),window,strength)
+            for side in [ -1.5f64, -0.75,0.0,0.75,1.5] {
+                let roof=site_point(origin,e-north*side,n+east*side,2.9)
+                let ink=if i==0 {0xff1100u32} else {0x00ffff}
+                preserve_dot(mut pix,mut keys,mut tiles,p,mask,roof,ink,strength)
+            }
+        }
+        if i==0 {
+            preserve_dot(mut pix,mut keys,mut tiles,p,mask,site_point(origin,b.x,b.y,4.0),0x102023,strength)
+            preserve_dot(mut pix,mut keys,mut tiles,p,mask,site_point(origin,b.x,b.y,1.5),0xfff9be,strength)
+        }
+    }
+}
+
+fn preserve_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],
+        clock:DistrictClock,join:MotionJoin,power:i32) {
+    if power<=0 || !preserve_visible(p) || mask.len()!=WEST_SUN_BYTES ||
+            pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let prior=if join.outgoing==clock.phase || join.weight>256 {0i32} else {join.weight.to_i32()}
+    if prior>0 {preserve_trip(mut pix,mut keys,mut tiles,p,mask,join.outgoing,power*prior/256)}
+    if prior<256 {preserve_trip(mut pix,mut keys,mut tiles,p,mask,clock.phase,power*(256-prior)/256)}
+}
