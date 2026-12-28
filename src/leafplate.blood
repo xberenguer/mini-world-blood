@@ -1,0 +1,105 @@
+namespace projector
+
+// One-time material index for the illustrated Strip. The two dense planes
+// follow day and md exactly, including the unused middle of the latter.
+// Inspect the registered exposures before join_band mixes in the survey.
+fn plate_plants(day:[u32],md:[u32],map:South)->Vec<u8> {
+    if map.current.len()!=CROP_SIZE || map.light.len()!=SOUTH_SIZE || map.dark.len()!=SOUTH_SIZE {
+        return Vec.filled(0,0u8)
+    }
+    let all=MapBox{left:0,top:0,right:1280,bottom:832}
+    let strip=lot_stamp(day,all)
+    // Original RGB and the same plate after road_relief, respectively.
+    if (strip!=0x2924097a70a54f3f && strip!=0x2d7bd9698111a379) ||
+        lot_stamp(md,all)!=0x6efe0cd2de62183c {return Vec.filled(0,0u8)}
+    leaf_scan(day,md,map.dark)
+}
+
+// Muted yellow-greens only. Blue above red rules out even the green
+// portions of the water, glass and turquoise-painted surfaces.
+priv fn leaf_paint(c:u32)->bool {
+    let r=((c>>16)&255).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    r>=34 && g>=40 && g<=172 && b<=93 && g>=r-3 && g<=r+45 && g>=b+25 && r>=b+6
+}
+
+// The survey's unlit planted ground has a distinctive dusk_sample ramp.
+// Warm roofs, street lighting and blue water fall outside it. The dark
+// exposure is stable when solar_clear replaces daytime shadow samples.
+priv fn leaf_ground(c:u32)->bool {
+    let r=((c>>16)&255).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    r<=14 && g>=r+6 && b>=g && b<=g+7 && b<=36
+}
+
+priv fn leaf_patch(day:[u32],md:[u32],dark:[u32],x:i32,y:i32,c:u32)->u8 {
+    let greens=0i32
+    let painted=0i32
+    let low=255i32
+    let high=0i32
+    for j in y-1..y+2 {
+        for i in x-1..x+2 {
+            let a=join_address(i,j)
+            if leaf_ground(dark[a.1]) {greens+=1}
+            let sample=if i<0 || i>=1280 {md[a.0]} else {day[a.0]}
+            if leaf_paint(sample) {
+                painted+=1
+                let light=luma(sample)
+                low=std.num.min(low,light)
+                high=std.num.max(high,light)
+            }
+        }
+    }
+    if greens<6 || painted<5 {return 0}
+    let r=((c>>16)&255).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    // Measure variation within the foliage only. A bright adjacent roof
+    // or a dark path should never turn a flat lawn into a tree.
+    if high-low<=24 {
+        if painted>=7 && g>=r+6 {return 1}
+    } else if b<=73 && r>=b+12 && g>=b+28 && (g>=r || painted>=7) {
+        return 2
+    }
+    0
+}
+
+// Test the spatial alignment with the survey independently of its date.
+// Enough patches should match, and match better here than when displaced
+// by four source samples in any cardinal direction.
+fn leaf_scan(day:[u32],md:[u32],dark:[u32])->Vec<u8> {
+    if day.len()!=1280*832 || md.len()!=day.len() || dark.len()!=SOUTH_SIZE {
+        return Vec.filled(0,0u8)
+    }
+    let plants=Vec.filled(2*day.len(),0u8)
+    let aligned=0i32
+    let west=0i32
+    let east=0i32
+    let north=0i32
+    let south=0i32
+    let rows=(4*MAP_W).to_u64()
+    // Exclude the maximum reach of all four join bands, including the
+    // two that activate only with the northern extension.
+    for y in 17i32..803 {
+        for x in -25i32..1306 {
+            let a=join_address(x,y)
+            let wing=x<0 || x>=1280
+            let c=if wing {md[a.0]} else {day[a.0]}
+            if !leaf_paint(c) {continue}
+            let k=a.1
+            if leaf_ground(dark[k-4]) {west+=1}
+            if leaf_ground(dark[k+4]) {east+=1}
+            if leaf_ground(dark[k-rows]) {north+=1}
+            if leaf_ground(dark[k+rows]) {south+=1}
+            if !leaf_ground(dark[k]) {continue}
+            aligned+=1
+            let out=if wing {a.0+day.len()} else {a.0}
+            plants[out]=leaf_patch(day,md,dark,x,y,c)
+        }
+    }
+    let other=std.num.max(std.num.max(west,east),std.num.max(north,south))
+    if aligned<8192 || aligned*20<other*21 {return Vec.filled(0,0u8)}
+    plants
+}
