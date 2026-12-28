@@ -1,0 +1,137 @@
+namespace projector
+
+test "Airline palettes require a plausible service and a compatible model" {
+    let names=["SWA","AAL","DAL","UAL","FFT","AAY","ASA","JBU","MXY","VIV"]
+    let codes=["B737","B38M","B739","A21N","A20N","A319","B39M","A321","BCS3","A320"]
+    let ops=[Airline.Southwest,.American,.Delta,.United,.Frontier,.Allegiant,.Alaska,.JetBlue,.Breeze,.Viva]
+    for i in 0u64..ops.len() {
+        let name=names[i]
+        for suffix in ["1","023","9988","7X","100A ","3    ","0123X"] {
+            let service="${name}${suffix}"
+            assert reported_livery(service,codes[i])==ops[i]
+            for bad in ["","?","UNKNOWN","CL35","AT46","C172","AS50"] {
+                assert reported_livery(service,bad)==.Unknown
+            }
+        }
+    }
+    for bad in ["","SWA","SWA "," SWA31","SWA000","SWA9 1","SWA-2","SWA1a",
+            "SWA99AA","SWA11111","SWA11   A","swa1","SWA2\t","SWA2\0","N123AB","ZZZ3","SWA🚀","SWA1  A"] {
+        assert reported_livery(bad,"B738")==.Unknown
+    }
+    assert reported_livery("SWA1","A321")==.Unknown
+    assert reported_livery("AAL1","B739")==.Unknown
+    assert reported_livery("DAL1","B38M")==.Unknown
+    assert reported_livery("ASA1","A332")==.Unknown
+    assert reported_livery("JBU1","BCS3")==.JetBlue
+    assert reported_livery("DAL1","BCS3")==.Delta
+    assert reported_livery("MXY1","BCS3")==.Breeze
+    assert reported_livery("NKS1","A320")==.Unknown
+}
+
+priv fn colour_packet(code:str,service:str)->str {
+    let text=test_air_packet().replace(r#""track""#,r#""t":"MODEL","flight":"SERVICE","track""#)
+    text.replace("MODEL",code).replace("SERVICE",service)
+}
+
+test "Airline reports lock after an agreeing pair and a later segment starts fresh" {
+    let t=1798361742000i64
+    let cases=["SWA9    ","SWA9","DAL1","AAL3","","SWA1","SWA9A"]
+    let types=["B738","B738","B738","B738","B738","A321","B38M"]
+    for i in 0u64..cases.len() {
+        let flights=FlightPool{}
+        let first=colour_packet("B738","SWA9")
+        let second=colour_packet(types[i],cases[i]).replace("1742500","1747500")
+        let third=colour_packet("","").replace("1742500","1752500")
+        let out=[Plane{};1]
+        let expected=if i<2 {Airline.Southwest} else {Airline.Unknown}
+        assert update_flights(mut flights,first,t+500)
+        assert flight_points(mut out,flights,t+12100)==0
+        assert update_flights(mut flights,second,t+5500)
+        assert flight_points(mut out,flights,t+12100)==1 && out[0].livery==expected
+        assert update_flights(mut flights,third,t+10500)
+        for age in [12500i64,16000,21100] {
+            assert flight_points(mut out,flights,t+age)==1
+            assert out[0].livery==expected && out[0].model==airframe("B738","")
+        }
+        let fourth=colour_packet("B739","UAL2").replace("1742500","1764500")
+        let fifth=fourth.replace("1764500","1769500")
+        assert update_flights(mut flights,fourth,t+22500)
+        assert flight_points(mut out,flights,t+26000)==0
+        assert update_flights(mut flights,fifth,t+27500)
+        assert flight_points(mut out,flights,t+35000)==1
+        assert out[0].livery==.United && out[0].model==airframe("B739","")
+    }
+}
+
+test "Airline turns keep their color on approach, at the stand, on departure and on rewind" {
+    let seen=[0i32;4]
+    let skipped=0i32
+    let pan=valley_pan(3430,765)
+    for i in 0i64..144 {
+        let start=1798315200000i64+i*600000
+        let slot=(start/600000%4).to_i32()
+        if !departure_plan(slot,start).booked {continue}
+        let parked=mapped_turn(slot,start+900000,pan)
+        assert parked.phase==.Gate
+        let p=parked.plane
+        if p.livery==.Unknown {skipped+=1}
+        else {
+            assert p.livery==turn_operator(slot)
+            seen[slot.to_u64()]+=1
+        }
+        for age in [1999000i64,36000,1820000,0,900000] {
+            let turn=mapped_turn(slot,start+age,pan)
+            assert turn.phase!=.Away && turn.plane.model==p.model
+            assert turn.plane.livery==p.livery
+        }
+        let before=mapped_turn(slot,start-1,pan)
+        let .Some(early)=valley_inbound(before,start-1) else {assert false;continue}
+        assert early.livery==p.livery && early.model==p.model
+        let late=start+KLAS_WEST_EXIT.to_i64()*1000+3000
+        if valley_outbound(mapped_turn(slot,late,pan),late) is .Some(later) {
+            assert later.livery==p.livery && later.model==p.model
+        }
+    }
+    for n in seen {assert n>0}
+    assert skipped>0
+    assert simulated_livery(.Unknown,turn_airframe(1798315200000))==.Unknown
+    assert simulated_livery(.Southwest,airframe("B738",""))==.Unknown
+}
+
+test "Airline parking respects uncertain gates and changes the stamp even at the same size" {
+    let colored=0i32
+    let generic=0i32
+    for i in 0u64..57 {
+        for n in 0i64..48 {
+            let start=1798315200000+n*5400000
+            let key=i.to_i32()+16
+            let a=GateVisit{age:1000,month:12}
+            let b=GateVisit{age:4900000,month:12}
+            gate_dock(mut a,i,key,start+a.age)
+            gate_dock(mut b,i,key,start+b.age)
+            assert a.model==b.model && a.livery==b.livery
+            if a.livery==.Unknown {generic+=1}
+            else {colored+=1;assert a.livery==gate_operator(i)}
+            if gate_operator(i)==.Unknown {assert a.livery==.Unknown}
+        }
+    }
+    assert colored>0 && generic>0
+    let cache=StandStamp{}
+    let ink=Vec.filled(2560*1664,0x625d53u32)
+    let cold=Vec.filled(ink.len(),0x625d53u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let check=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    let ref_tiles=0u64
+    let p=Plane{opacity:256,ground:true,track:91.0,model:airframe("B738",""),livery:.United}
+    let j=RampJet{p:p,x:614.25,y:384.0,style:.Stand}
+    stand_detail(mut ink,mut keys,mut tiles,j,256,mut cache)
+    let next=j
+    next.p.livery=.Delta
+    assert !same_outline(j,next)
+    for index in 0u64..ink.len() {ink[index]=0x625d53}
+    stand_detail(mut ink,mut keys,mut tiles,next,256,mut cache)
+    airframe_detail(mut cold,mut check,mut ref_tiles,next,256)
+    assert cache.jet.p.livery==.Delta && tiles==ref_tiles
+    for index in 0u64..ink.len() {assert ink[index]==cold[index]}
+}
