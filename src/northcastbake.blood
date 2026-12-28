@@ -1,0 +1,98 @@
+namespace projector
+
+// Offline capture only. Run during an ordinary solar bake in a separate
+// workspace. Never alter a material, exposure, map header or solar bit.
+fn nc_capture(mut proof:Vec<u8>,f:MapField,n:North,neutral:[u32],sun:[u8],sites:NorthSites,stamp:i64)->bool {
+    let .Some(cover)=n.cover else {return false}
+    if !sites.strat || !sites.canopy || stamp<=0 || sun.len()<SOLAR_BASE ||
+       cover.len()!=NORTH_BAND || neutral.len()<NORTH_BAND ||
+       f.cols!=2*NORTH_COLS || f.rows<2*NORTH_ROWS ||
+       f.ground.len()<(4*NORTH_BAND) || f.cast.len()<(2*NORTH_BAND) || proof.len()!=0 {return false}
+    proof.push_u32_le(NC_MAGIC)
+    proof.push_u32_le(1)
+    proof.push_u32_le(stamp.to_u32())
+    proof.push_u32_le(0)
+    proof.push_u32_le(0)
+    proof.push_u32_le(std.f64.round(sites.base.x*1000000.0).to_u32())
+    proof.push_u32_le(std.f64.round(-sites.base.y*1000000.0).to_u32())
+    proof.push_u32_le(std.f64.round(sites.spike/0.275).to_u32())
+    let saved=sites
+    saved.base.x=std.bytes.load_u32_le(proof,20).to_f64()/1000000.0
+    saved.base.y= -std.bytes.load_u32_le(proof,24).to_f64()/1000000.0
+    for box in nc_boxes() {
+        let count=0i32
+        for y in box.top..box.bottom {
+            for x in box.left..box.right {
+                let code=nc_fixed(sites,x,y)
+                if nc_fixed(saved,x,y)!=code {return false}
+                if code==0 {continue}
+                let k=((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()
+                if !nc_open(sun,cover,k) {continue}
+                let start=proof.len()
+                proof.push_u32_le(k.to_u32())
+                for i in 0i32..4 {
+                    let q=(((y-NORTH_TOP)*2+i/2)*f.cols+2*(x-NORTH_LEFT)+i%2).to_u64()
+                    let flags=(f.cast[q/2]>>((q%2)*4).to_u8())&15
+                    if f.ground[q]>>24!=0 || (flags>>2)!=(code>>2) {return false}
+                    proof.push_u32_le(f.ground[q]|(flags.to_u32()<<24))
+                }
+                let .Some(p)=nc_pair(proof[start..start+20],code) else {return false}
+                if p.at!=k || p.prior!=neutral[k] {return false}
+                if p.day!=p.prior {count+=1}
+            }
+        }
+        if count==0 {return false}
+    }
+    proof.len()+4<=NC_LIMIT
+}
+
+// Check the actual post-finish_day, cropped day plane separately.
+// The same four taps must reproduce both endpoints exactly.
+fn nc_baked(proof:[u8],light:[u32])->bool {
+    if proof.len()<72 || proof.len()>NC_LIMIT-4 || (proof.len()-32)%20!=0 {return false}
+    for j in 0u64..(proof.len()-32)/20 {
+        let off=32+20*j
+        let code=proof[off+7]&12
+        let .Some(p)=nc_pair(proof[off..off+20],code) else {return false}
+        if p.at>=NORTH_BAND || p.at>=light.len() || light[p.at]!=p.day {return false}
+    }
+    true
+}
+
+fn nc_seal(mut proof:Vec<u8>,pack:[u8])->bool {
+    if proof.len()<72 || proof.len()+4>NC_LIMIT || pack.len()<SOLAR_BASE+4 {return false}
+    let stamp=std.bytes.load_u32_le(pack,4).to_u64()
+    let sun_crc=std.bytes.load_u32_le(pack,pack.len()-4)
+    let crc=std.bytes.load_u32_le(pack,12)
+    if crc==0 {return false}
+    std.bytes.store_u32_le_slice(mut proof,12,sun_crc)
+    std.bytes.store_u32_le_slice(mut proof,16,crc)
+    let check=std.hash.crc32c(proof)
+    proof.push_u32_le(check)
+    nc_header(proof,stamp,crc,sun_crc) is .Some(_)
+}
+
+fn nc_offer(proof:[u8]) needs {std.sys.Fs,std.sys.Stdio} {
+    if proof.len()==0 {
+        std.sys.Stdio.eprintln("North solar companion skipped · no complete matched capture")
+    } else if !write_map_cache("northcast.bin",NC_LIMIT,proof) {
+        std.sys.Stdio.eprintln("North solar companion skipped · check destination or existing file")
+    } else {
+        std.sys.Stdio.eprintln("Matched northcast.bin · ${(proof.len()-36)/20} samples")
+    }
+}
+
+test "North cast capture rejects a different final day sample" {
+    let proof=Vec.filled(32,0u8)
+    for i in 0u32..2 {
+        proof.push_u32_le(i)
+        for j in 0u32..4 {proof.push_u32_le(0x04968676)}
+    }
+    let .Some(p)=nc_pair(proof[32..52],4) else {assert false;return}
+    let day=[p.day,p.day]
+    assert nc_baked(proof,day)
+    day[1]=p.day^1
+    assert !nc_baked(proof,day)
+    assert !nc_baked(proof[..71],day)
+    assert !nc_baked(proof,day[..1])
+}

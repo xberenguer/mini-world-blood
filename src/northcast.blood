@@ -1,0 +1,155 @@
+namespace projector
+
+// Optional NCS1. Native readers only. Unmodified MWLN v2 + SUN1 remain
+// authoritative. Entries are strictly ordered by northern sample index.
+// Integer averaging and grading cannot be reliably inverted.
+// Keep all four original supersamples and their cast nibbles instead.
+const NC_LIMIT:u64=32+20*18000+4
+const NC_MAGIC:u32=0x3153434e
+
+fn nc_header(raw:[u8],stamp:u64,crc:u32,sun_crc:u32)->Option<NorthSites> {
+    if raw.len()<76 || raw.len()>NC_LIMIT || (raw.len()-36)%20!=0 ||
+        std.bytes.load_u32_le(raw,0)!=NC_MAGIC || std.bytes.load_u32_le(raw,4)!=1 ||
+        std.bytes.load_u32_le(raw,8).to_u64()!=stamp || stamp==0 ||
+        std.bytes.load_u32_le(raw,12)!=sun_crc || std.bytes.load_u32_le(raw,16)!=crc ||
+        std.bytes.load_u32_le(raw,raw.len()-4)!=std.hash.crc32c(raw[..raw.len()-4]) {return .None}
+    let x=std.bytes.load_u32_le(raw,20).to_f64()/1000000.0
+    let y= -std.bytes.load_u32_le(raw,24).to_f64()/1000000.0
+    let h=std.bytes.load_u32_le(raw,28)
+    if std.f64.abs(x-274.7)>=2.0 || std.f64.abs(y+496.05)>=2.0 || h<345 || h>355 {return .None}
+    .Some(NorthSites{strat:true,canopy:true,base:MapPin{x:x,y:y},spike:h.to_f64()*0.275})
+}
+
+// Mirror only the old bake's support, never use this as a moving ray.
+fn nc_fixed(s:NorthSites,x:i32,y:i32)->u8 {
+    if s.canopy && x>= -221 && x< -46 && y>= -1220 && y< -1161 {
+        let dx=x.to_f64()+210.1793+7.3
+        let dy=y.to_f64()+1177.6643-7.3/3.0
+        let v=(dy+31.0397*dx/156.4028)/(6.5056+31.0397*2.6727/156.4028)
+        let u=(dx-2.6727*v)/156.4028
+        if u>=0.0 && u<=1.0 && std.f64.abs(v)<=0.5 {return 4}
+    }
+    if s.strat && x>=168 && x<290 && y>= -509 && y< -452 {
+        let h=s.base.x-x.to_f64()
+        if h<0.0 || h>s.spike {return 0}
+        let r=if h>77.0 {0.75} else if h>=65.0 {0.72*strat_radius(h)}
+            else {2.3+std.f64.max(0.0,(21.0-h)*0.11)}
+        if std.f64.abs(y.to_f64()-s.base.y-h/3.0)<=r {return if h>77.0 {8} else {12}}
+    }
+    0
+}
+
+// The same vertical then horizontal integer filtering as map_project.
+// Reject water, partial structures and mixed or impossible nibbles.
+fn nc_pair(record:[u8],code:u8)->Option<DayPatch> {
+    if record.len()!=20 || (code!=4 && code!=8 && code!=12) {return .None}
+    let base=[0u32;4]
+    let cast=[0u32;4]
+    for i in 0u64..4 {
+        let c=std.bytes.load_u32_le(record,4+4*i)
+        let flags=(c>>24).to_u8()
+        if (flags>>2)!=(code>>2) || (flags&3)==3 {return .None}
+        base[i]=c&0xffffff
+        cast[i]=cast_colour(base[i],flags)
+    }
+    let a=day_grade(avg(avg(base[0],base[2]),avg(base[1],base[3])))
+    let b=day_grade(avg(avg(cast[0],cast[2]),avg(cast[1],cast[3])))
+    .Some(DayPatch{at:std.bytes.load_u32_le(record,0).to_u64(),prior:a,day:b})
+}
+
+fn nc_receiver(cover:u8,mask:u8,bit:u8)->bool {
+    cover==0 && bit<4 && (mask&(1u8<<bit))!=0
+}
+
+fn nc_open(sun:[u8],cover:[u8],k:u64)->bool {
+    if k>=NORTH_BAND || cover.len()!=NORTH_BAND || sun.len()<SOLAR_BASE {return false}
+    let x=k%NORTH_COLS.to_u64()
+    let y=k/NORTH_COLS.to_u64()
+    let i=33+2*(y/2*SOLAR_W.to_u64()+x/2)
+    nc_receiver(cover[k],sun[i],(x%2+2*(y%2)).to_u8())
+}
+
+// Take this short-lived plan only from a newly decoded, independently
+// validated MWLN and SUN1 pair. crc is the verified MWLN trailer.
+// Neither input needs to be rehashed or kept alive through north_finish.
+struct NorthCorrections {sites:NorthSites,split:u64,entries:Vec<DayPatch>}
+
+fn nc_prepare(n:North,sun:[u8],raw:[u8],crc:u32)->Option<NorthCorrections> {
+    let .Some(cover)=n.cover else {return .None}
+    let stamp=n.survey_time
+    if n.light.len()!=NORTH_SIZE || n.dark.len()!=NORTH_SIZE || cover.len()!=NORTH_BAND ||
+            sun.len()<SOLAR_BASE+4 || !solar_grid_matches(sun,stamp) ||
+            std.bytes.load_u32_le(sun,12)!=crc {return .None}
+    let .Some(s)=nc_header(raw,stamp,crc,std.bytes.load_u32_le(sun,sun.len()-4)) else {return .None}
+    let pending=Vec.with_capacity<DayPatch>((raw.len()-36)/20)
+    let pos=32u64
+    let split=0u64
+    for box in nc_boxes() {
+        let count=0i32
+        for y in box.top..box.bottom {
+            for x in box.left..box.right {
+                let code=nc_fixed(s,x,y)
+                if code==0 {continue}
+                let k=((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()
+                if !nc_open(sun,cover,k) {continue}
+                if pos+20>raw.len()-4 {return .None}
+                let .Some(p)=nc_pair(raw[pos..pos+20],code) else {return .None}
+                if p.at!=k || n.light[k]!=p.day {return .None}
+                if p.prior!=p.day {pending.push(p);count+=1}
+                pos+=20
+            }
+        }
+        if count==0 {return .None}
+        if split==0 {split=pending.len()}
+    }
+    if pos!=raw.len()-4 {return .None}
+    .Some(NorthCorrections{sites:s,split:split,entries:move pending})
+}
+
+// Run once, on the same raster after north_finish. Both sites must
+// retain a real correction. Preserve local edits even on a valid pair.
+fn nc_apply(mut light:[u32],plan:NorthCorrections)->NorthSites {
+    if !plan.sites.strat || !plan.sites.canopy || plan.split==0 ||
+            plan.split>=plan.entries.len() {return NorthSites{}}
+    let canopy=false
+    let tower=false
+    for i in 0u64..plan.entries.len() {
+        let p=plan.entries[i]
+        if p.at>=light.len() || (i>0 && p.at<=plan.entries[i-1].at) {return NorthSites{}}
+        if light[p.at]!=p.day || p.day==p.prior {continue}
+        if i<plan.split {canopy=true} else {tower=true}
+    }
+    if !canopy || !tower {return NorthSites{}}
+    for p in plan.entries {if light[p.at]==p.day {light[p.at]=p.prior}}
+    plan.sites
+}
+
+fn nc_boxes()->[MapBox;2] {
+    [MapBox{left: -221,right: -46,top: -1220,bottom: -1161},
+     MapBox{left:168,right:290,top: -509,bottom: -452}]
+}
+
+fn nc_load(n:North,crc:u32,sun:[u8])->Option<NorthCorrections> needs {std.sys.Fs} {
+    if n.cover is .None || sun.len()<SOLAR_BASE+4 || !solar_grid_matches(sun,n.survey_time) ||
+            std.bytes.load_u32_le(sun,12)!=crc {return .None}
+    let b=try {std.sys.Fs.read_regular_bounded_nofollow("northcast.bin",NC_LIMIT)?}
+        catch {std.sys.IoError {..}=>return .None}
+    nc_prepare(n,sun,b.view_of(),crc)
+}
+
+// Work only on the decoded, private height plane, after all ordinary
+// clear-table consumers. Retain heights and other samples in each tile.
+fn nc_protect(mut data:[u8],cover:[u8]) {
+    if data.len()!=SOLAR_BASE || cover.len()!=NORTH_BAND {return}
+    for tower in [false,true] {
+        let box=north_box(tower)
+        for y in box.top-NORTH_TOP..box.bottom-NORTH_TOP {
+            for x in box.left-NORTH_LEFT..box.right-NORTH_LEFT {
+                if cover[(y*NORTH_COLS+x).to_u64()]==0 {continue}
+                let i=33+2*((y/2)*SOLAR_W+x/2).to_u64()
+                let bit=1u8<<(x%2+2*(y%2)).to_u8()
+                data[i]=data[i]&(255u8^bit)
+            }
+        }
+    }
+}

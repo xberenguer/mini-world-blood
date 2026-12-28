@@ -1,0 +1,113 @@
+namespace projector
+
+// Source samples, independent of camera. One horizon byte represents a
+// 2 x 2 square whose centre is half a sample past the even tile corner.
+// Merge coverage before cloud attenuation and before checking ground bits.
+priv fn nc_disc(mut shade:[u8],ox:i32,oy:i32,x:f64,y:f64,r:f64) {
+    let u=(x-NORTH_LEFT.to_f64()-0.5)*0.5
+    let v=(y-NORTH_TOP.to_f64()-0.5)*0.5
+    let a=std.f64.floor(u).to_i32()
+    let b=std.f64.floor(v).to_i32()
+    let radius=(r*0.5+1.5).to_i32()
+    let left=std.num.max(std.num.max(0,ox),a-radius)
+    let right=std.num.min(std.num.min(NORTH_COLS/2,ox+SUN_W),a+radius+1)
+    let top=std.num.max(oy,b-radius)
+    let end=std.num.min(std.num.min(NORTH_ROWS/2,oy+SUN_H),b+radius+1)
+    if left>=right || top>=end {return}
+    for j in top..end {
+        let dy=(j.to_f64()-v)/0.70
+        for i in left..right {
+            let dx=i.to_f64()-u
+            let d=dx*dx+dy*dy
+            if d>=(r+1.0)*(r+1.0)*0.25 {continue}
+            let w=roof_curve(0.5+r*0.5-std.f64.sqrt(d))
+            let at=((j-oy)*SUN_W+i-ox).to_u64()
+            shade[at]=std.num.max(shade[at],std.f64.round(w*255.0).to_u8())
+        }
+    }
+}
+
+// strat_sample evaluates flare at up=h-front, with front=k*spread.
+// Solve each of the two linear branches at true lift h.
+fn nc_spread(h:f64,k:f64)->f64 {
+    let low=(1.86+4.65*(22.0-h)/22.0)/(1.0-4.65*k/22.0)
+    let high=(1.86+4.65*(h-42.0)/23.0)/(1.0+4.65*k/23.0)
+    std.f64.max(1.86,std.f64.max(low,high))
+}
+
+// Sweep the same vertical sections as strat_sample. Explicit gaps
+// between the legs and the core, then pod and narrowing mast.
+priv fn nc_strat(mut shade:[u8],ox:i32,oy:i32,s:NorthSites,ray:MapPin) {
+    let dx=ray.x*s.spike
+    let dy=ray.y*s.spike
+    let x=s.base.x-NORTH_LEFT.to_f64()-2.0*ox.to_f64()
+    let y=s.base.y-NORTH_TOP.to_f64()-2.0*oy.to_f64()
+    if std.f64.max(x,x+dx)< -14.0 || std.f64.min(x,x+dx)>2.0*SUN_W.to_f64()+14.0 ||
+       std.f64.max(y,y+dy)< -14.0 || std.f64.min(y,y+dy)>2.0*SUN_H.to_f64()+14.0 {return}
+    let steps=400+std.f64.max(std.f64.abs(dx),std.f64.abs(dy)).to_i32()*2
+    for i in 0i32..=steps {
+        let h=s.spike*i.to_f64()/steps.to_f64()
+        let cx=s.base.x+h*ray.x
+        let cy=s.base.y+h*ray.y
+        if h<=65.5 {
+            let spread=nc_spread(h,0.47)
+            nc_disc(mut shade,ox,oy,cx-spread,cy+0.47*spread,1.03)
+            nc_disc(mut shade,ox,oy,cx+spread,cy+0.47*spread,1.03)
+        }
+        if h<66.5 {
+            nc_disc(mut shade,ox,oy,cx,cy+0.74*nc_spread(h,0.74),1.74)
+        }
+        if h>=65.0 {
+            let radius=if h<=77.0 {strat_radius(h)} else if h<87.0 {1.3}
+                else {std.f64.max(0.31,1.1-0.11*(h-87.0))}
+            nc_disc(mut shade,ox,oy,cx,cy,radius)
+        }
+    }
+}
+
+// Sweep the curved deck from one side to the other. Sampling density
+// follows the projected slope. Nothing is extruded below the open span
+// except the paired supports at the eight existing stations.
+priv fn nc_fremont(mut shade:[u8],ox:i32,oy:i32,ray:MapPin) {
+    let left=NORTH_LEFT+2*ox
+    let top=NORTH_TOP+2*oy
+    if left>120 || left+2*SUN_W< -380 || top> -1050 || top+2*SUN_H< -1340 {return}
+    let speed=std.f64.max(std.f64.abs(ray.x),std.f64.abs(ray.y))
+    let steps=16+(5.0*speed).to_i32()
+    for j in 0i32..=steps {
+        let v=j.to_f64()/steps.to_f64()-0.5
+        let z=fremont_lift(v)
+        for i in 0i32..=200 {
+            let p=fremont_ground(i.to_f64()/200.0,v)
+            nc_disc(mut shade,ox,oy,p.x+ray.x*z,p.y+ray.y*z,0.65)
+        }
+    }
+    let rise=10+(9.0*speed).to_i32()
+    for i in 0i32..8 {
+        for v in [-0.44f64,0.44] {
+            let p=fremont_ground(i.to_f64()/7.0,v)
+            for j in 0i32..=rise {
+                let h=6.65*j.to_f64()/rise.to_f64()
+                let x=p.x+ray.x*h
+                let y=p.y+ray.y*h
+                nc_disc(mut shade,ox,oy,x,y,0.45)
+                if h>4.0 {
+                    let dx=0.82*(h-4.0)
+                    nc_disc(mut shade,ox,oy,x-dx,y,0.32)
+                    nc_disc(mut shade,ox,oy,x+dx,y,0.32)
+                }
+            }
+        }
+    }
+}
+
+fn nc_project(mut shade:[u8],ox:i32,oy:i32,s:NorthSites,sun:MapPin) {
+    if sun.x==0.0 && sun.y==0.0 {return}
+    if shade.len()!=(SUN_W*SUN_H).to_u64() || oy<0 || oy>=NORTH_ROWS/2 ||
+            ox< -WEST_SUN_W || ox>=NORTH_COLS/2 || ox+SUN_W<=0 {return}
+    // solar_shift is displacement per metre. Existing lift units are
+    // 0.275 native screen samples per metre.
+    let ray=MapPin{x:sun.x/0.275,y:sun.y/0.275}
+    if s.strat {nc_strat(mut shade,ox,oy,s,ray)}
+    if s.canopy {nc_fremont(mut shade,ox,oy,ray)}
+}

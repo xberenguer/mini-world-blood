@@ -1,0 +1,169 @@
+namespace projector
+
+test "North cast requires matching header, site, survey and checksum" {
+    let raw=Vec.with_capacity<u8>(76)
+    raw.push_u32_le(NC_MAGIC)
+    raw.push_u32_le(1)
+    raw.push_u32_le(123)
+    raw.push_u32_le(99)
+    raw.push_u32_le(89)
+    raw.push_u32_le(274700000)
+    raw.push_u32_le(496050000)
+    raw.push_u32_le(350)
+    for i in 0u32..10 {raw.push_u32_le(i)}
+    let crc=std.hash.crc32c(raw)
+    raw.push_u32_le(crc)
+    let .Some(s)=nc_header(raw,123,89,99) else {assert false;return}
+    assert nc_fixed(s,185,-466)==8 && nc_fixed(s,235,-483)==12
+    assert nc_fixed(s,-139,-1191)==4 && nc_fixed(s,-139,-1207)==0
+    assert nc_header(raw,123,88,99) is .None
+    assert nc_header(raw,123,89,98) is .None
+    assert nc_header(raw,124,89,99) is .None
+    assert nc_header(raw[..75],123,89,99) is .None
+    raw[70]=raw[70]^1
+    assert nc_header(raw,123,89,99) is .None
+    std.bytes.store_u32_le_slice(mut raw,28,330)
+    let next=std.hash.crc32c(raw[..72])
+    std.bytes.store_u32_le_slice(mut raw,72,next)
+    assert nc_header(raw,123,89,99) is .None
+}
+
+test "North cast original four taps survive compound ordinary and landmark shade" {
+    let f=terrain_sheet(4,4)
+    f.cast=Vec.filled(32,0u8)
+    for tag in [4u8,8,12] {
+        let record=Vec.with_capacity<u8>(20)
+        record.push_u32_le(27)
+        let a=[0u32;4]
+        let b=[0u32;4]
+        for i in 0u64..4 {
+            let k=(i/2)*8+i%2
+            f.ground[k]=0xa9a593+i.to_u32()*0x030507
+            let code=tag|(i%3).to_u8()
+            f.cast[k/2]=if i%2==0 {code} else {f.cast[k/2]|(code<<4)}
+            a[i]=f.ground[k]
+            b[i]=cast_ground(f,k)
+            record.push_u32_le(a[i]|(code.to_u32()<<24))
+        }
+        let .Some(p)=nc_pair(record,tag) else {assert false;return}
+        assert p.at==27 && p.prior==day_grade(avg(avg(a[0],a[2]),avg(a[1],a[3])))
+        assert p.day==day_grade(avg(avg(b[0],b[2]),avg(b[1],b[3])))
+        assert luma(p.day)<luma(p.prior)
+        record[19]=0
+        assert nc_pair(record,tag) is .None
+        record[19]=tag|3
+        assert nc_pair(record,tag) is .None
+    }
+}
+
+test "North cast projected tower changes sides and the curved canopy leaves its old path" {
+    let s=NorthSites{strat:true,canopy:true,base:MapPin{x:274.7,y: -496.05},spike:96.25}
+    let a=Vec.filled((SUN_W*SUN_H).to_u64(),0u8)
+    let b=a.clone()
+    let left=(((-466-NORTH_TOP)/2-60)*SUN_W+(185-NORTH_LEFT)/2-180).to_u64()
+    let tip=(((-496-NORTH_TOP)/2-60)*SUN_W+(365-NORTH_LEFT)/2-180).to_u64()
+    nc_project(mut a,180,60,s,MapPin{x:0.275})
+    nc_project(mut b,180,60,s,MapPin{x: -0.275})
+    assert a[left]==0 && a[tip]>0 && b[tip]==0
+    let arch=(((-1186-NORTH_TOP)/2-60)*SUN_W+(-132-NORTH_LEFT)/2-180).to_u64()
+    let c=Vec.filled(a.len(),0u8)
+    nc_project(mut c,180,60,s,MapPin{y:0.275})
+    assert c[arch]>0
+    let turn=c.clone()
+    nc_project(mut c,180,60,s,MapPin{y:0.275})
+    for i in 0u64..c.len() {assert c[i]==turn[i]}
+}
+
+test "North cast shares the same grid across pans, rewind and interrupted projections" {
+    let s=NorthSites{strat:true,canopy:true,base:MapPin{x:274.7,y: -496.05},spike:96.25}
+    let a=Vec.filled((SUN_W*SUN_H).to_u64(),0u8)
+    let b=a.clone()
+    let solar=solar_shift(vegas_date(1798401605000),1.0)
+    nc_project(mut a,180,60,s,solar)
+    nc_project(mut b,221,49,s,solar)
+    let hits=0i32
+    for y in 60i32..49+SUN_H {
+        for x in 221i32..180+SUN_W {
+            let u=((y-60)*SUN_W+x-180).to_u64()
+            let v=((y-49)*SUN_W+x-221).to_u64()
+            assert a[u]==b[v]
+            if a[u]>0 {hits+=1}
+        }
+    }
+    assert hits>0
+    for i in 0u64..b.len() {b[i]=0}
+    nc_project(mut b,180,60,NorthSites{},solar)
+    nc_project(mut b,180,60,s,MapPin{})
+    for i in 0u64..b.len() {assert b[i]==0}
+    b[12345]=255
+    nc_project(mut b,180,60,s,solar)
+    for i in 0u64..b.len() {
+        if i==12345 {assert b[i]==255} else {assert a[i]==b[i]}
+    }
+}
+
+test "North cast needs a fully uncovered sample and its own solar bit" {
+    for bit in 0i32..4 {
+        let b=bit.to_u8()
+        let mask=1u8<<b
+        assert nc_receiver(0,mask,b)
+        assert !nc_receiver(0,255u8^mask,b)
+        for cover in 1i32..16 {assert !nc_receiver(cover.to_u8(),mask,b)}
+    }
+    assert !nc_receiver(0,255,4)
+}
+
+test "North cast leg and core lift round trip through the fixed STRAT section" {
+    for k in [0.47f64,0.74] {
+        for h in [0.0f64,11.0,22.0,31.0,42.0,59.0,65.5] {
+            let spread=nc_spread(h,k)
+            let up=h-k*spread
+            let flare=std.f64.max(0.0,std.f64.max((22.0-up)/22.0,(up-42.0)/23.0))
+            assert std.f64.abs(spread-1.86-4.65*flare)<0.000001
+        }
+    }
+}
+
+test "North cast solar cache repeats after summer, overcast, night and winter rewind" {
+    let s=NorthSites{strat:true,canopy:true,base:MapPin{x:274.7,y: -496.05},spike:96.25}
+    let p=north_pan(-731,-1825)
+    let t=1798401600000i64
+    let u=1782068400000i64
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    let grid=SolarGrid{data:.Some(raw),landmarks:s}
+    assert solar_update(mut grid,p,vegas_date(t),Conditions{},t)
+    let .Some(first)=grid.shade else {assert false;return}
+    let winter=first.clone()
+    assert !solar_update(mut grid,p,vegas_date(t+1),Conditions{},t+1)
+    assert solar_update(mut grid,p,vegas_date(t),Conditions{clouds:8},t)
+    assert grid.strength==18
+    assert solar_update(mut grid,p,vegas_date(u),Conditions{},u)
+    let .Some(summer)=grid.shade else {assert false;return}
+    let hits=0i32
+    let different=0i32
+    for i in 0u64..winter.len() {
+        if winter[i]>0 {hits+=1}
+        if summer[i]!=winter[i] {different+=1}
+    }
+    assert hits>0 && different>0
+    assert solar_update(mut grid,p,VegasTime{},Conditions{},u+36000000)
+    assert grid.strength==0
+    assert solar_update(mut grid,p,vegas_date(t),Conditions{},t)
+    let .Some(replay)=grid.shade else {assert false;return}
+    for i in 0u64..winter.len() {assert winter[i]==replay[i]}
+}
+
+test "North cast rejects a changed whole site before touching the other" {
+    let sites=NorthSites{canopy:true,strat:true}
+    let entries=Vec.with_capacity<DayPatch>(3)
+    for i in 0u64..3 {entries.push(DayPatch{at:i,prior:99,day:11})}
+    let plan=NorthCorrections{sites:sites,split:1,entries:move entries}
+    let day=[11u32,55,66]
+    let missing=nc_apply(mut day,plan)
+    assert !missing.strat && day==[11u32,55,66]
+    assert !nc_apply(mut day[..2],plan).canopy
+    assert day==[11u32,55,66]
+    day[2]=11
+    let both=nc_apply(mut day,plan)
+    assert both.canopy && both.strat && day==[99u32,55,99]
+}
