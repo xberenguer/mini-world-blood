@@ -60,7 +60,7 @@ Four cottonwoods have irregular open crowns. The seven
 have rounded crowns and more variable fall color.
 
 For seasonal context, six 20 m cells covering the mulberries in the
-[Copernicus Sentinel-2 L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a)
+[Copernicus Sentinel-2 Collection 1 L2A](https://earth-search.aws.element84.com/v1/collections/sentinel-2-c1-l2a)
 T11SPA monthly series show median NDVI rising from 0.503 on January 10
 to 0.733 on April 9 in 2024, and from 0.425 on January 14 to 0.642 on
 April 9 in 2025. December readings varied from 0.411 on December 20,

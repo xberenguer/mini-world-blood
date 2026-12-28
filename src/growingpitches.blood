@@ -1,0 +1,100 @@
+namespace projector
+
+// Only the surveyed groups with both explicit grass tags and repeated
+// vegetation support. These are eligibility windows, never the shape
+// of the playing surface. The bake supplies actual coverage and grain.
+// See docs/GROWINGPITCHES.md. Bounds use inclusive native samples.
+@derive(Copy)
+struct PitchWindow {left:i32,right:i32,top:i32,bottom:i32,stamp:u64}
+
+fn pitch_windows()->[PitchWindow;8] {
+    [
+        PitchWindow{left: -1373,right: -1281,top: -747,bottom: -687,stamp:0x1a74fa3db42f6e0a},
+        PitchWindow{left: -2145,right: -2096,top:956,bottom:989,stamp:0x65b5837a7a238feb},
+        PitchWindow{left: -2226,right: -2199,top:462,bottom:486,stamp:0x2bb6ef9079e21578},
+        PitchWindow{left: -1797,right: -1765,top:259,bottom:275,stamp:0xb59dc41eb4077352},
+        PitchWindow{left: -2102,right: -2033,top:999,bottom:1048,stamp:0x800a1bdb5e609ff0},
+        PitchWindow{left:3567,right:3640,top:473,bottom:512,stamp:0x42a1f3bb20b9366b},
+        PitchWindow{left:3874,right:3924,top:804,bottom:829,stamp:0x085d5466bb27be1f},
+        PitchWindow{left:3644,right:3666,top:424,bottom:440,stamp:0x5150ba765b97d703}
+    ]
+}
+
+@inline
+fn growing_open(sun:[u8],base:u64,col:i32,row:i32)->bool {
+    let bit=(col%2+2*(row%2)).to_u8()
+    sun[base+2*(col/2).to_u64()+1]&(1u8<<bit)!=0
+}
+
+// The two packed, validated sheets use different row strides and solar
+// origins. Hash every daylight sample and its foreground coverage once,
+// including the gaps between diamonds. Never sample an unregistered map.
+@overflow(wrap)
+priv fn pitch_stamp(area:PitchWindow,packed:[u8],sun:[u8],west:bool)->u64 {
+    let left=if west {WEST_LEFT} else {MAP_RIGHT}
+    let width=if west {WEST_WIDTH} else {VALLEY_EAST}
+    let origin=if west {WEST_LEFT} else {NORTH_LEFT}
+    let tiles=if west {WEST_SUN_W} else {SOLAR_W}
+    let start=if west {0u64} else {32}
+    let hash=14695981039346656037u64
+    for y in area.top..=area.bottom {
+        let row=y-NORTH_TOP
+        let base=start+2*((row/2)*tiles).to_u64()
+        for x in area.left..=area.right {
+            let k=32+3*(row*width+x-left).to_u64()
+            let c=std.bytes.load_u32_le(packed,k)&0xffffff
+            if growing_open(sun,base,x-origin,row) {c=c|0x1000000}
+            hash=(hash^c.to_u64())*1099511628211
+        }
+    }
+    hash
+}
+
+fn pitch_registration(band:i32,packed:[u8],sun:[u8])->u32 {
+    let west=band==4
+    if west {
+        if packed.len()!=WEST_CAST+4 || sun.len()!=WEST_SUN_BYTES || !west_header(packed,1798320081) {return 0}
+    } else {
+        if band!=3 || sun.len()<SOLAR_BASE || (packed.len()!=VALLEY_FILE && packed.len()!=VALLEY_DRIVE_FILE) ||
+                !valley_header(packed) || std.bytes.load_u64_le(packed,24)!=1798320081 {return 0}
+    }
+    let enabled=0u32
+    let areas=pitch_windows()
+    for i in 0u64..areas.len() {
+        if (i<5)!=west {continue}
+        if pitch_stamp(areas[i],packed,sun,west)==areas[i].stamp {enabled=enabled|(1u32<<i.to_u32())}
+    }
+    enabled
+}
+
+fn pitch_grass(enabled:u32,kind:u32,x:i32,y:i32)->bool {
+    let areas=pitch_windows()
+    for i in 0u64..areas.len() {
+        if enabled&(1u32<<i.to_u32())==0 {continue}
+        let a=areas[i]
+        if x<a.left || x>a.right || y<a.top || y>a.bottom {continue}
+        if i<5 {return kind==GROW_WEST_BALL}
+        if i==7 {return kind==GROW_SOCCER}
+        if kind!=GROW_SUNSET_BALL {return false}
+        // Separate the opposing foul lines. The lower wedge belongs
+        // to #5, and the upper-left corner by #9 belongs to #8. These
+        // two neighbors have no explicit surface in this survey.
+        if i==5 {return 10*(y-494)<=7*std.i32.abs(x-3608)}
+        return x>=3878 || y>=809
+    }
+    false
+}
+
+test "Growing pitch stamps reject a changed daylight sample and a changed terrain mask" {
+    let raw=[0u8;64]
+    let sun=[15u8;2]
+    let area=PitchWindow{left:WEST_LEFT,right:WEST_LEFT+1,top:NORTH_TOP,bottom:NORTH_TOP,stamp:0}
+    let stamp=pitch_stamp(area,raw,sun,true)
+    raw[35]=12
+    assert pitch_stamp(area,raw,sun,true)!=stamp
+    raw[35]=0
+    sun[1]=13
+    assert pitch_stamp(area,raw,sun,true)!=stamp
+    sun[1]=15
+    assert pitch_stamp(area,raw,sun,true)==stamp
+}
