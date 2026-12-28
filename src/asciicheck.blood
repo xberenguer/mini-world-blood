@@ -1,5 +1,14 @@
 namespace projector
 
+// Same registered artwork and loaded map throughout. Keep only RGB row
+// fingerprints of the first cold frame, independent of renderer keys.
+@overflow(wrap)
+priv fn ascii_sun_row(row:[u32])->u64 {
+    let h=14695981039346656037u64
+    for c in row {h=(h^(c&0xffffff).to_u64())*1099511628211}
+    h
+}
+
 // Check the final pixels after all motion, including a repeated camera,
 // an odd half-step and a return trip. Requires a prepared map so this
 // cannot silently validate only the central illustration.
@@ -19,6 +28,80 @@ fn ascii_survey(day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->i32 nee
     city.cache.terrain=Vec.filled(day.len(),0u32)
     let rtc=rtc_load()
     let frames=0i64
+    // March 21, 2026 PDT. Pan before changing the light. Both daytime
+    // instants have identical exposure. The Paris street receiver in
+    // solarparistests is under the upper shaft at 11:15 and clear at noon.
+    let am=1774116900000i64
+    let noon=1774119600000i64
+    let late=noon+36000000
+    let cold=[0u64;1664]
+    let earlier=[1u64;45]
+    let ink=[0u32;35]
+    let shaded=0i32
+    let clear=0i32
+    let path=[
+        (0i32,0i32,am,am),(200,0,am,am),(201,1,am,am),
+        (-199,-1,am,am),(-198,0,am,am),(-198,0,noon,noon),(-198,0,am,am),
+        (0,0,am,am),(0,0,am,am),
+        (0,0,noon-1,noon-1),(0,0,noon,noon),
+        (0,0,noon,am),(0,0,noon,noon),
+        (0,0,late,late),(0,0,am,am),(0,0,am,am)
+    ]
+    for q in path {
+        if frames==0 || city.pan.x!=q.0 || city.pan.y!=q.1 {city.pan=valley_pan(q.0,q.1)}
+        let at=1000+frames*33
+        // Only the preview has a wall clock different from the city.
+        // Send 45 one-minute taps in one input batch. Reset on the next frame.
+        let ok=if q.2!=q.3 {window_frame(mut city,day,night,md,mn,rtc,q.2,at,earlier,[])}
+            else if city.dial.value!=0 {window_frame(mut city,day,night,md,mn,rtc,q.2,at,[3],[])}
+            else {window_frame(mut city,day,night,md,mn,rtc,q.2,at,[],[])}
+        if !ok || city.now!=q.3 || city.phase!=q.3 || city.pan.x!=q.0 || city.pan.y!=q.1 ||
+                city.level!=(if q.3==late {0i32} else {65536}) || !ascii_frame(city.pixels) {
+            std.sys.Stdio.eprintln("Solar pose or ASCII failed at step ${frames} · selected ${city.now}")
+            return 6
+        }
+        let road=luma(city.frame[537*1280+866])
+        // At home the receiver lies in glyph (346,153). Check RGB
+        // after all layers so a stale projected cell cannot pass.
+        if q.0==0 && q.1==0 && (frames==0 || q.3==noon) {
+            let moved=false
+            for i in 0u64..35 {
+                let rgb=city.pixels[(1070+i/5)*2560+1730+i%5]&0xffffff
+                if frames==0 {ink[i]=rgb} else if ink[i]!=rgb {moved=true}
+            }
+            if frames!=0 && !moved {
+                std.sys.Stdio.eprintln("Paris glyph stayed frozen at step ${frames}")
+                return 10
+            }
+        }
+        if frames==0 {shaded=road}
+        if q.3==am {
+            if road!=shaded {
+                std.sys.Stdio.eprintln("Paris ground changed at fixed time · step ${frames} · ${road} vs ${shaded}")
+                return 7
+            }
+            if q.0==0 && q.1==0 {
+                for y in 0u64..1664 {
+                    let start=2560*y
+                    let stamp=ascii_sun_row(city.pixels[start..start+2560])
+                    if frames==0 {cold[y]=stamp}
+                    else if cold[y]!=stamp {
+                        std.sys.Stdio.eprintln("Cold center RGB differs at step ${frames} · output row ${y}")
+                        return 8
+                    }
+                }
+            }
+        }
+        if q.3==noon {
+            if road<=shaded || (clear!=0 && road!=clear) {
+                std.sys.Stdio.eprintln("Paris ground failed at equal exposure · step ${frames} · ${shaded} to ${road}")
+                return 9
+            }
+            clear=road
+        }
+        frames+=1
+    }
+    std.sys.Stdio.eprintln("Solar center · ${frames} frames · Paris luma ${shaded} to ${clear} · cold replay matched")
     let cameras=[
         ("Strip",0i32,0i32,1798357582000i64),
         ("Daytime",200,0,1798398000000),
