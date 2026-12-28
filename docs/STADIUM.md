@@ -1,5 +1,9 @@
 # Allegiant Stadium exterior
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798387200000,1200,1664"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/sun-stadium.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sun-stadium.gif?v=vegas1" alt="Allegiant Stadium casts a moving shadow across its surrounding pavement." width="640"></picture></a>
+
+[Follow the stadium shadow](https://xberenguer.github.io/mini-world-blood/#view=1798387200000,1200,1664) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/sun-stadium-view.webp?v=vegas1) · Five minutes pass between frames. Use the roof edge to track the sun.
+
 Try the South Strip camera at (1360, 1060). `--event-check` holds that view through arrivals, kickoff, departure and closing. Compare `stadium-concert.ppm` with `stadium-quiet.ppm` for the same evening hour on consecutive dates. The upper strip reflects down the dark glass. A few windows warm as the gates open. The field lights are visible through the membrane.
 
 ## Roof and footprint

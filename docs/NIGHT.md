@@ -1,5 +1,9 @@
 # Night contrast
 
+| [Sunset Park at noon](https://xberenguer.github.io/mini-world-blood/#view=1798401600000,6072,365) | [The same ground at night](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,6072,365) |
+| :---: | :---: |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798401600000,6072,365"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sunset-day.webp?v=vegas1" alt="The pond and surrounding green spaces in full daylight." width="332"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798437600000,6072,365"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sunset-dark.webp?v=vegas1" alt="The park falls into shadow between lit streets." width="332"></a> |
+
 The [exposure curve](../src/nightexposure.blood) lowers the brightness of unlit ground while preserving the strongest lights. It uses the greater of weighted display luma and two thirds of the brightest RGB channel. From code 16 to 80 it smoothly increases the gain from 40/256 to full strength. A lamp with luma at least 80 or any channel at least 120 keeps its original color. Stored flags survive the calculation.
 
 The registered plate and margins receive this curve once, after the joins. Survey rows apply it to newly exposed night samples before the sky blends them with daylight. Reused rows retain the previous result. Programmed vehicles, events and LEDs draw afterward. A custom pair of user-supplied day and night images retains its own exposure.

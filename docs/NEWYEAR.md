@@ -1,5 +1,9 @@
 # New Year’s Eve 2026–27
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798790456600,-1540,-3212"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/plaza.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/plaza.gif?v=vegas1" alt="A streak rises above the Plaza and spreads into a burst over downtown." width="500"></picture></a>
+
+[Open the New Year replay](https://xberenguer.github.io/mini-world-blood/#view=1798790456600,-1540,-3212) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/plaza-view.webp?v=vegas1) · Follow the launch above the roof just after midnight.
+
 The scene starts on **January 1, 2027 at 00:00 Pacific** (08:00 UTC). The dial replays the preceding 24 hours. Use the fixed-time checks below to inspect the scene outside that interval. From the Strip centre, move east for MGM Grand. A little north of the original map, `north_pan(-730,-1420)` frames the three northern launches. Downtown, `north_pan(-1540,-3212)` includes the Plaza and Fremont canopy. The northern sites require [the registered map](NORTH.md). The original central view works without a map cache.
 
 ## What was announced

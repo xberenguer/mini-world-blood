@@ -1,5 +1,9 @@
 # Strip lighting and display evidence
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437724000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/high-roller.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/high-roller.gif?v=vegas1" alt="Bands of light separate along the rim of the High Roller." width="545"></picture></a>
+
+[Watch the rim at dusk](https://xberenguer.github.io/mini-world-blood/#view=1798437724000,0,0) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/high-roller-view.webp?v=vegas1) · Follow the short white interval between two color patterns.
+
 The central masks follow the existing illustration. The extended map uses survey coordinates. Where the evidence supports only illumination, the renderer shades the visible face with daylight and leaves out advertisements, slides and inferred motion. Colors and intensity are estimates. Recorded programs are replays. There is no live playlist feed.
 
 | Location | What plays or lights up | Limits |
@@ -37,6 +41,10 @@ Run `blood test --release --guard -k 'Night lot'` for the material, registration
 Before bloom, 1,039 samples changed. At a luma threshold of 130, 57 fell below it and none rose above it. On one Apple silicon Mac, two receivers together took 0.057 ms median during preparation (51 batches of 20 release calls). The per-frame path has no new work.
 
 ## Quiet water and working fountains
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437795200,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/bellagio.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bellagio.gif?v=vegas1" alt="The fountain jets rise and fall in front of the Bellagio." width="468"></picture></a>
+
+[Watch the water](https://xberenguer.github.io/mini-world-blood/#view=1798437795200,0,0) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/bellagio-view.webp?v=vegas1)
 
 The [illustrated water pass](../src/stripwater.blood) runs once after bloom. Wet samples within the existing Bellagio jet area start a four-way flood on both sides of the fountain pipes. Reaching the edge of the search area rejects the fill. The existing [small pool checks](../src/poolfield.blood) keep isolated glass and parasols separate. Four additional anchors correspond to pool sites on the terrace south of the lake in the [December 26 Nevada survey](../MAP.md), © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). One anchor uses an adjacent wet sample where the two projections differ.
 

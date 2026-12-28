@@ -1,5 +1,9 @@
 # Restoring a still camera
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437724000,0,0"><img src="https://xberenguer.github.io/mini-world-blood/gallery/vegas.webp?v=vegas1" alt="A stationary view of the Strip and the Sphere after dark." width="690"></a>
+
+[Open this camera](https://xberenguer.github.io/mini-world-blood/#view=1798437724000,0,0) · Move to a landmark, let the camera settle and compare the view after a restart.
+
 A 1280 × 832 sample view has 64 groups of 20 samples per row. One bit per group marks the samples to restore after the previous drawing pass. The [base restore](../src/aligned.blood) and [settled camera](../src/settled.blood) visit each set bit once. A whole group copies as one checked slice. A half step still reads the neighbour and compares the blended result. At the east stop the hidden 100 samples are restored separately, leaving 59 visible groups from the central plate.
 
 The [district restore](../src/farview.blood) and [full survey](../src/southview.blood) use the same sampling code for 20 and 1280 samples. It selects whole, horizontal, vertical or diagonal sampling once per span. Diagonal samples round twice horizontally before rounding vertically. The crop still includes its extra right and bottom samples. No extra frame buffers or persistent state are needed.

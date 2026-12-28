@@ -1,5 +1,9 @@
 # Las Vegas calendar checks
 
+| [December on the pool deck](https://xberenguer.github.io/mini-world-blood/#view=1798428600000,-368,-1243) | [June at the same camera](https://xberenguer.github.io/mini-world-blood/#view=1782070200000,-368,-1243) |
+| :---: | :---: |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798428600000,-368,-1243"><img src="https://xberenguer.github.io/mini-world-blood/gallery/winter.webp?v=vegas1" alt="The winter deck at Fontainebleau, with the temporary ice rink in place." width="332"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1782070200000,-368,-1243"><img src="https://xberenguer.github.io/mini-world-blood/gallery/summer.webp?v=vegas1" alt="The summer pool deck in daylight." width="332"></a> |
+
 The [visitor guide](EVENTS.md) uses Las Vegas local time. The original checks cover entries 1–123 at `0af59a1` and 124–134 through `c43c2fe`. The linked scene notes cover the revised Sphere and airport entries and additions 135–161. Dates describe the simulation. The review used project records without rechecking outside listings or changing schedules. See [release differences](EVENTS.md#version-differences) for availability.
 
 **First check the holiday changes together.** Then look for the next Rio shows and the next county work plan. The Downtown Loop has the oldest timetable gap. The last date in the model never establishes that a place closed.

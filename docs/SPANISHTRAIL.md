@@ -1,5 +1,9 @@
 # Spanish Trail Country Club
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-2880,3984"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/spanish-trail-year.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/spanish-trail-year.gif?v=vegas1" alt="Winter fairways warm to summer green, then fade back into winter at Spanish Trail." width="640"></picture></a>
+
+[Follow one growing year](https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-2880,3984) · The camera stays fixed. Each frame advances three days.
+
 The [club's overview](https://www.spanishtrailcc.com/Golf/Guest_Info)
 describes a private 27-hole course. The three nines are
 [Lakes](https://spanishtrailcc.com/Golf/Course_Tour/The_Lakes_Course),
@@ -69,6 +73,10 @@ overlap beginning at (−995, 2060). The two passes modified the same
 parking, path and water samples stayed untouched before streetscape.
 
 ## People and carts
+
+| [West pool in December](https://xberenguer.github.io/mini-world-blood/#view=1798391228000,-2880,3984) | [East pool in summer](https://xberenguer.github.io/mini-world-blood/#view=1783267628000,-2880,3984) |
+| :---: | :---: |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798391228000,-2880,3984"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/west-laps.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/west-laps.gif?v=vegas1" alt="A single red cap reaches the end of a swimming lane." width="332"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1783267628000,-2880,3984"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/east-pair.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/east-pair.gif?v=vegas1" alt="Two caps travel close together in adjacent lanes." width="332"></picture></a> |
 
 The [activity model](../src/spanishplay.blood) is deterministic and
 anonymous. It shows small groups on nine representative greens, two

@@ -1,5 +1,9 @@
 # West Fremont hotel architecture
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437611652,-1540,-3212"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/fremont.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/fremont.gif?v=vegas1" alt="The colored canopy threads between the West Fremont hotels." width="690"></picture></a>
+
+[Open West Fremont](https://xberenguer.github.io/mini-world-blood/#view=1798437611652,-1540,-3212) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/fremont-view.webp?v=vegas1) · Use the moving strip of light to find the hotel fronts on either side.
+
 The [northern map](NORTH.md) shows three more recognizable hotels around the western end of the canopy. Look near the middle of `north_pan(-1540,-3212)`. The existing city alphabet spells the names on the buildings. No photographs, traced logos, show material or extra map files are needed.
 
 ## What was measured

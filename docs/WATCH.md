@@ -54,6 +54,8 @@ Look at the ground between the tree crowns. Lower sunlight carries their shadows
 
 ## Sphere expressions
 
+[Browse the 56 simulated designs side by side](SPHERE-SHOWS.md)
+
 ### Flushed
 
 A sleepy face opens its eyes, looks up and blushes. The cheeks stay pink as the head follows the glance. [Play](https://xberenguer.github.io/mini-world-blood/#view=1798437512000,0,0)

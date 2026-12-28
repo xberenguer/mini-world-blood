@@ -1,5 +1,9 @@
 # Coordinating the larger Las Vegas map
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437724000,6072,365"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sunset-roads.webp?v=vegas1" alt="Street lighting outlines the original eastern survey near Sunset Park." width="630"></a>
+
+[Inspect the existing city](https://xberenguer.github.io/mini-world-blood/#view=1798437724000,6072,365) · This public replay is inside the old boundary. The outer terrain requires the regional files below.
+
 The current city, its Linux host and the mountain branch can advance
 independently. Check the latest commits on `main`, `vegas-dev` and
 `codex/vegas-mountain-map` before taking a task. Change this table if

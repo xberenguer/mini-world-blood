@@ -1,5 +1,9 @@
 # West valley
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1784395854000,-10080,-700"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/lagoon.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/lagoon.gif?v=vegas1" alt="A gold boat leaves a wake in Lake Jacqueline while swimmers move in the lagoon." width="490"></picture></a>
+
+[Explore Desert Shores](https://xberenguer.github.io/mini-world-blood/#view=1784395854000,-10080,-700) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/lagoon-view.webp?v=vegas1) · Follow the wake, then look for the swimmers beside it.
+
 The western survey runs from the west side of North Las Vegas Airport to the residential canals of Lake Sahara and the neighborhoods around Desert Breeze Park. It adds 2,688 × 4,864 samples at the existing scale. The map through West Valley covers 8,448 × 4,864 samples, or 46.7% more area than the original 5,760 × 4,864 valley. The optional [Summerlin sheet](SUMMERLIN.md) extends it to 11,136 × 4,864.
 
 ## Build and explore

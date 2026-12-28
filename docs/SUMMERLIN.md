@@ -1,5 +1,9 @@
 # Summerlin survey
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-9966,1140"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/summerlin-year.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/summerlin-year.gif?v=vegas1" alt="A full year of seasonal change in Summerlin at one camera position." width="640"></picture></a>
+
+[Start the year in Summerlin](https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-9966,1140) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/summerlin-year-view.webp?v=vegas1) · Each frame advances three days.
+
 The next western sheet continues the [West valley](WEST.md) projection by 2,688 samples. It covers x −6243 through −3556, y −1664 through 3199. This includes Las Vegas Ballpark and the lakes at Desert Shores. The measurements below describe ground lighting. They do not imply that any field or venue has its lamps on.
 
 See [Desert Shores from the water](SHORES.md) for the lagoon, seasonal park hours and the paddle boat replay.

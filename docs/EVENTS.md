@@ -2,7 +2,7 @@
 
 **Try the winter rink at [Fontainebleau](#the-strat-fontainebleau-and-the-convention-center) (38), then the summer pool on the same deck (42).** For a surprise that lasts only seconds, catch the photo at the Welcome sign (69) or the Town Square balloon drop (80).
 
-**Click a bold date to replay it in the browser.** The 212 replay links open the city at the indicated camera and Las Vegas time. The clock runs at normal speed. Reload to start again, or use **Now** to return to the present at the same spot. Times and crowds describe a simulation. They do not establish what happened on the street.
+**Click a bold date to replay it in the browser.** The replay links open the city at the indicated camera and Las Vegas time. The clock runs at normal speed. Reload to start again, or use **Now** to return to the present at the same spot. Times and crowds describe a simulation. They do not establish what happened on the street.
 
 [Tropicana and nearby stops](#tropicana-and-nearby-stops) · [Open the city](https://xberenguer.github.io/mini-world-blood/) · [Chance encounters](#streets-crossings-and-roadside-surprises) · [Winter rink and summer pool](#the-strat-fontainebleau-and-the-convention-center) · [Recent additions](#more-places-to-visit) · [Neon and the growing year](#neon-and-the-growing-year) · [West valley replays](#three-west-valley-replays) · [Replay examples](#replay-an-exact-moment)
 
@@ -10,7 +10,7 @@
 | :---: | :---: |
 | <a href="OASIS.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rink.webp?v=two-expressions-1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rink.gif?v=two-expressions-1" alt="Skaters on the two sheets of ice"></picture></a> | <a href="INCIDENTS.md"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/assistance.webp?v=two-expressions-1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/assistance.gif?v=two-expressions-1" alt="Stopped cars and an amber service beacon"></picture></a> |
 
-[53 animations with close-ups](WATCH.md) · [119 more replays by date](REPLAYS.md) · [City details](DETAILS.md) · [Ideas](IDEAS.md)
+[56 animations with close-ups](WATCH.md) · [119 more replays by date](REPLAYS.md) · [City details](DETAILS.md) · [Ideas](IDEAS.md)
 
 [Open still frames](GALLERY.md) · [Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira · Map data © Google and [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)
 
@@ -24,6 +24,8 @@
 The [release notes below](#version-differences) explain which activities need a particular build. Replays use simulated weather. Current aircraft and bus reports require a live desktop session. See [calendar checks](CALENDAR.md) for the dates to review next.
 
 ## Central Strip, from the lake to the high rises
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437724000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/high-roller.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/high-roller.gif?v=vegas1" alt="Colored bands meet at the top of the High Roller." width="358"></picture></a>
 
 | No. | Where to look | What to watch for and when | Source |
 | --- | --- | --- | --- |
@@ -45,6 +47,8 @@ The [release notes below](#version-differences) explain which activities need a 
 
 ## Sphere, including the small lot south of the screen
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798429315738,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/guest-plaza.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/guest-plaza.gif?v=vegas1" alt="A pair leave their car and walk toward the Sphere." width="358"></picture></a>
+
 At Home, look below the Sphere for the south aisle and the paths to the plaza. **Entries 16–21 follow the parking calendar.** The public screen plays [two expressions](SPHERE.md#two-expressions) (164–165) and [BEPIS](SPHERE.md#bepis) (154). A [catalogue link](SPHERE-SHOWS.md) selects a single simulated design. Your optional recordings (123) stay on your device. The [older preview](#version-differences) used these six numbers for screen scenes.
 
 | No. | Where to look | What to watch for and when | Source |
@@ -59,6 +63,8 @@ At Home, look below the Sphere for the south aisle and the paths to the plaza. *
 | 23 | [Returning households](HOUSEHOLDS.md) | Two parking approaches can reuse a household and car color on another date. In the south aisle, watch a driver signal, park, switch off, reverse with white lights, pause to change gear and leave. | [`sphere_ride`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/sphereaisle.blood#L62), [`sphere_bay`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/spherepark.blood#L192) |
 
 ## Streets, crossings and roadside surprises
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798461000000,1540,1120"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/cutter.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/cutter.gif?v=vegas1" alt="A worker pushes the turf cutter under white task lights." width="358"></picture></a>
 
 | No. | Where to look | What to watch for and when | Source |
 | --- | --- | --- | --- |
@@ -79,6 +85,8 @@ At Home, look below the Sphere for the south aisle and the paths to the plaza. *
 
 ## The STRAT, Fontainebleau and the Convention Center
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798848077680,0,-1344"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/westgate.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/westgate.gif?v=vegas1" alt="Two monorails pass near Westgate." width="358"></picture></a>
+
 | No. | Where to look | What to watch for and when | Source |
 | --- | --- | --- | --- |
 | 38 | [Fontainebleau ice rink](OASIS.md) | Compare a quiet noon with 19:30 on Dec 27, 2026. Skaters circle at different speeds beside firepits and a lit tree. The Nov 18, 2026 to Jan 4, 2027 season has variable hours. A storm suppresses skating. **[Dec 27, 2026 at 19:30](https://xberenguer.github.io/mini-world-blood/#view=1798428600000,-368,-1243)** (-368, -1243) | [`oasis_program`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/oasishours.blood#L35), [`oasis_foreground`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/oasis.blood#L133) |
@@ -95,6 +103,8 @@ At Home, look below the Sphere for the south aisle and the paths to the plaza. *
 
 ## Downtown, East Fremont and Symphony Park
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798425000200,-1088,-3276"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/mantis.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/mantis.gif?v=vegas1" alt="Flames above the mantis on East Fremont." width="358"></picture></a>
+
 | No. | Where to look | What to watch for and when | Source |
 | --- | --- | --- | --- |
 | 49 | [Fremont canopy](NORTHWALK.md) | For seven minutes at the top of each hour from 18:00 through 02:00, color moves down the canopy. Watch the audience assemble before the lights and thin afterward. **[Dec 27, 2026 at 20:01](https://xberenguer.github.io/mini-world-blood/#view=1798430460000,-1540,-3212)** (-1540, -3212) | [`canopy_age`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/northwalktime.blood#L24), [`fremont_show`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/fremontshow.blood#L60), [`north_audience`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/northwalkaudience.blood#L31) |
@@ -110,6 +120,8 @@ At Home, look below the Sphere for the south aisle and the paths to the plaza. *
 
 ## The midnight changeover from 2026 to 2027
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798790456600,-1540,-3212"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/plaza.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/plaza.gif?v=vegas1" alt="A firework opens over the Plaza at midnight." width="358"></picture></a>
+
 | No. | Where to look | What to watch for and when | Source |
 | --- | --- | --- | --- |
 | 59 | [Strip traffic drains](NEWYEAR.md) | On Dec 31 the Deuce leaves its mapped Strip stops from 17:00. Some drivers divert from 17:30. At 20:00 the closure cuts through traffic and marks the Flamingo crossing. The model reopens at 02:00. | [`diverted`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/deuce.blood#L42), [`strip_diversion`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/closures.blood#L42), [`party_closure`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/party.blood#L5) |
@@ -119,6 +131,8 @@ At Home, look below the Sphere for the south aisle and the paths to the plaza. *
 | 63 | [Plaza fireworks](NEWYEAR.md) | Downtown has its own faster, warmer launch. It runs only for the first 64 seconds of Jan 1, 2027 on the registered Plaza roof. **[Jan 01, 2027 at 00:00:04](https://xberenguer.github.io/mini-world-blood/#view=1798790404000,-1540,-3212)** (-1540, -3212) | [`newyear_salvo`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/newyearburst.blood#L137), [`newyear_registered`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/newyear.blood#L34) |
 
 ## South Strip, UNLV and the stadium
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798428140000,1280,1344"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/field-tray.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/field-tray.gif?v=vegas1" alt="Allegiant Stadium rolls its natural grass field outdoors." width="358"></picture></a>
 
 | No. | Where to look | What to watch for and when | Source |
 | --- | --- | --- | --- |
@@ -138,6 +152,8 @@ At Home, look below the Sphere for the south aisle and the paths to the plaza. *
 
 ## Town Square, Sunset Park and Henderson
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1774713603900,6072,365"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/long-drive.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/long-drive.gif?v=vegas1" alt="A disc skips on the grass at Sunset Park." width="358"></picture></a>
+
 | No. | Where to look | What to watch for and when | Source |
 | --- | --- | --- | --- |
 | 77 | [Beltway airport exit](BELTWAY.md) | Near Town Square watch an eastbound driver signal right for Exit 10 to the airport. A westbound return can signal left and accelerate into a gap under I-15. | [`belt_flow`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/beltway.blood#L42), [`belt_indicator`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/beltway.blood#L29) |
@@ -153,6 +169,8 @@ At Home, look below the Sphere for the south aisle and the paths to the plaza. *
 
 ## Silverton and South Point
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798427703120,6428,4736"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/valet-shuttle.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/valet-shuttle.gif?v=vegas1" alt="The airport shuttle follows the South Point canopy." width="358"></picture></a>
+
 | No. | Where to look | What to watch for and when | Source |
 | --- | --- | --- | --- |
 | 87 | [Silverton shuttle](SILVERTON.md) | A small airport shuttle turns at the canopy. Look just after quarter past for departures and just before quarter to for returns, from 07:00 through the 21:00 hour, skipping 13:00 and 17:00. **[Dec 27, 2026 at 21:15:09](https://xberenguer.github.io/mini-world-blood/#view=1798434909000,4195,3805)** (4195, 3805) | [`silver_transfer`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/silvershuttle.blood#L36), [`silver_shuttle`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/silvershuttle.blood#L51) |
@@ -167,6 +185,8 @@ At Home, look below the Sphere for the south aisle and the paths to the plaza. *
 
 ## West valley and the western edge of the valley map
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798388100000,-1052,3036"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/el-camino.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/el-camino.gif?v=vegas1" alt="The grounds of the church at El Camino Road." width="358"></picture></a>
+
 | No. | Where to look | What to watch for and when | Source |
 | --- | --- | --- | --- |
 | 96 | [El Camino Road church](ELCAMINO.md) | At St John the Baptist, parked cars and church lighting track 08:45 and 10:00 Sunday services in 2026-27, plus dated services. Special Pascha dates are quiet. The congregation is represented through parking and light. **[Dec 27, 2026 at 10:00](https://xberenguer.github.io/mini-world-blood/#view=1798394400000,-1052,3036)** (-1052, 3036) | [`greek_day`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/greekcalendar.blood#L11), [`john_foreground`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/john.blood#L45) |
@@ -179,6 +199,8 @@ At Home, look below the Sphere for the south aisle and the paths to the plaza. *
 | 103 | [A shopper comes back](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/docs/MEADOWS.md) | On Dec 28, 2026 follow the same coat from the eastbound door at 11:43:54, across the pedestrian refuge, then back to the westbound door at 12:28:06. This is the mall end of a simulated round trip. **[Dec 28, 2026 at 11:44:21.413](https://xberenguer.github.io/mini-world-blood/#view=1798487061413,-3760,-1592)** (-3760, -1592) | [`meadows_rider`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/meadowspaint.blood#L53), [`meadows_layer`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/meadowspaint.blood#L74) |
 
 ## The two airports
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798402811600,2682,1533"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/landing.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/landing.gif?v=vegas1" alt="A plane descends toward a runway at Harry Reid." width="358"></picture></a>
 
 | No. | Where to look | What to watch for and when | Source |
 | --- | --- | --- | --- |
@@ -198,6 +220,8 @@ At Home, look below the Sphere for the south aisle and the paths to the plaza. *
 
 ## Sunlight, weather and optional inputs
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798387200000,-1700,-3170"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/sun-grove.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sun-grove.gif?v=vegas1" alt="Shadows change direction across a grove of trees." width="358"></picture></a>
+
 | No. | Where to look | What to watch for and when | Source |
 | --- | --- | --- | --- |
 | 117 | [Sun moving across town](SHADOWS.md) | Compare morning and afternoon shadows on Wynn, Paris, the Gateway Arches or South Point. The public survey can cast moving shadows across the larger map with a matching sunlight layer. The illustration keeps some painted shadows. | [`solar_update`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/solarfield.blood#L135), [`wynn_roof`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/wynnshade.blood#L85), [`paris_ground_shadow`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/solarparis.blood#L148) |
@@ -209,6 +233,8 @@ At Home, look below the Sphere for the south aisle and the paths to the plaza. *
 | 123 | [Sphere recording](SPHERE.md#local-motion-pack) | On desktop or under **?** in the browser, a verified local `xoled.bin` lights the glass and colors the two reflections. The recording joins the public show. The release supplies no video. | [Screen and reflections](../src/localled.blood), [local files](BROWSER.md#what-runs-locally) |
 
 ## More places to visit
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798408800000,-3940,3011"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/dogrun.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/dogrun.gif?v=vegas1" alt="Dogs move across the park." width="358"></picture></a>
 
 Echo Trail and Paul Meyer require the [district survey](BROWSER.md#optional-district-roofs). If a link opens the right place but the activity is missing, check the [release differences](#version-differences).
 
@@ -227,6 +253,8 @@ Echo Trail and Paul Meyer require the [district survey](BROWSER.md#optional-dist
 | 134 | [Route 202 at Gold Coast](GOLDCOAST.md#route-202) | Move south from Home to Flamingo Road, west of the Rio. The eastbound 202 brakes at stop 1000, opens its doors by 21:24:55 and pulls out by 21:25:01. The westbound bus passes on the opposite carriageway between stops 997 and 1001. East **[Dec 27, 2026 at 21:24:46](https://xberenguer.github.io/mini-world-blood/#view=1798435486000,0,96)** · West **[Dec 27, 2026 at 21:33:22.5](https://xberenguer.github.io/mini-world-blood/#view=1798436002500,0,96)** · Both **[Dec 31, 2026 at 06:52:13](https://xberenguer.github.io/mini-world-blood/#view=1798728733000,0,96)** (0, 96) | [Service](../src/rtc202clock.blood), [approach](../src/rtc202show.blood) |
 
 ## Neon and the growing year
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1767297600000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/garden-year.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/garden-year.gif?v=vegas1" alt="Wynn lawns and tree crowns change through a year." width="358"></picture></a>
 
 The museum, Mantis and dog run follow local hours. The seasonal comparisons use the same camera at full daylight. Lorenzi, Sunset Park and the Summerlin fairways use local noon in both seasons. Spanish Trail and the illustrated gardens use noon in January and 13:00 in July. These colors repeat each year and depend on the [matching map layers](#version-differences).
 
@@ -249,6 +277,8 @@ The museum, Mantis and dog run follow local hours. The seasonal comparisons use 
 | 149 | [Lagoon Beach Park](SHORES.md) | Find the gold paddle boat and its wake just right of center at Lake Jacqueline. The three swimming caps are in the neighboring lagoon. Watch the boat head back an hour before the park closes. January **[Jan 17, 2026 at 11:30:51](https://xberenguer.github.io/mini-world-blood/#view=1768678251000,-10080,-700)** · Boat only **[Feb 7, 2026 at 11:30:51](https://xberenguer.github.io/mini-world-blood/#view=1770492651000,-10080,-700)** · Return **[May 3, 2026 at 16:59:38](https://xberenguer.github.io/mini-world-blood/#view=1777852778000,-10080,-700)** · Swimmers **[May 3, 2026 at 17:00:12](https://xberenguer.github.io/mini-world-blood/#view=1777852812000,-10080,-700)** · Closed **[May 3, 2026 at 18:00:00](https://xberenguer.github.io/mini-world-blood/#view=1777856400000,-10080,-700)** · July **[Jul 18, 2026 at 10:30:54](https://xberenguer.github.io/mini-world-blood/#view=1784395854000,-10080,-700)** (-10080, -700) | [Water access](../src/shorehours.blood) |
 ## Three west valley replays
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1784395854000,-10080,-700"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/lagoon.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/lagoon.gif?v=vegas1" alt="A paddle boat crosses Lake Jacqueline." width="358"></picture></a>
+
 Use a clear sky. The parade follows nine announced dates. The bookstore and pool visits are simulated within the hours and seasons described below. For short clips, see [Park Centre Drive](WATCH.md#park-centre-drive), [the courtyard](WATCH.md#st-johns-courtyard), [winter laps](WATCH.md#winter-laps-at-the-west-gate) and [summer exercises](WATCH.md#summer-at-the-east-gate).
 
 | No. | Where to look | What to watch for and when | Source |
@@ -259,17 +289,23 @@ Use a clear sky. The parade follows nine announced dates. The bookstore and pool
 
 ## Runway lights at Harry Reid
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437600000,3000,1000"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/identifiers.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/identifiers.gif?v=vegas1" alt="The airfield lights change after dark." width="358"></picture></a>
+
 | No. | Where to look | What to watch for and when | Source |
 | --- | --- | --- | --- |
 | 153 | [Harry Reid runway identifiers](AIRPORT.md#approach-lighting) | Let the clock run from the quiet first frame. Two white lights flash together at each threshold. Watch 19L at upper left, then 01R below, 19R back at upper left and 08R at lower right. The model repeats this pattern twice a second. **[Dec 27, 2026 at 22:00](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,3000,1000)** (3000, 1000) | [`reil_lights`](https://github.com/xberenguer/mini-world-blood/blob/93e8531b01c95e3cd0e9e2218ec6e59fbe5ecf3c/src/reil.blood#L23) |
 
 ## The BEPIS parody
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798437594600,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/bepis-water.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bepis-water.gif?v=vegas1" alt="A splash spreads across the simulated Sphere." width="358"></picture></a>
+
 | No. | Where to look | What to watch for and when | Source |
 | --- | --- | --- | --- |
 | 154 | [BEPIS](SPHERE.md#bepis) | In the upper right of the Strip, watch the letters freeze, the tab lift, the stadium appear and the cherries pile up. **[Dec 27, 2026 at 22:00](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,0,0)** | [ASCII edition](../src/bepis.blood) and [playlist](../src/sphereplayer.blood) |
 
 ## Tropicana and nearby stops
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798486500000,1412,748"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/ropes.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/ropes.gif?v=vegas1" alt="The long arms of three cranes swing around their masts." width="358"></picture></a>
 
 Follow the street from The Orleans to Koval and Paradise. Open each date separately. The historical rail work, gas relocation and bus detour took place on different dates. For other nearby crews see [I-15](I15WORK.md) and [the South Strip](WORKZONES.md).
 
@@ -286,6 +322,10 @@ Follow the street from The Orleans to Koval and Paradise. Open each date separat
 | 163 | [Disc golf at Sunset Park](DISCGOLF.md) | A pink disc bends and skips toward the basket. The player in blue walks up for the putt. After lunch, look for a turquoise disc from a shorter tee. The throws and break are simulated. Long tee **[Mar 28, 2026 at 09:00:03](https://xberenguer.github.io/mini-world-blood/#view=1774713603900,6072,365)** · Putt **[Mar 28, 2026 at 09:01:08](https://xberenguer.github.io/mini-world-blood/#view=1774713668500,6072,365)** · Lunch **[Mar 28, 2026 at 12:00:00](https://xberenguer.github.io/mini-world-blood/#view=1774724400000,6072,365)** · Short tee **[Mar 28, 2026 at 13:00:03](https://xberenguer.github.io/mini-world-blood/#view=1774728003900,6072,365)** (6072, 365) | [Tees and play](../src/discgolf.blood) |
 
 ## Two expressions on the Sphere
+
+| [Flushed](https://xberenguer.github.io/mini-world-blood/#view=1798437517000,0,0) | [Crying](https://xberenguer.github.io/mini-world-blood/#view=1798437588600,0,0) |
+| :---: | :---: |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798437517000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/flushed.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/flushed.gif?v=vegas1" alt="Rosy cheeks on the simulated Sphere." width="310"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798437588600,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/crying.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/crying.gif?v=vegas1" alt="Tears flow down the face of the Sphere." width="310"></picture></a> |
 
 | No. | Where to look | What to watch for and when | Source |
 | --- | --- | --- | --- |

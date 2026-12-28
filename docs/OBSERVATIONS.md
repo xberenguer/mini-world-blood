@@ -1,5 +1,9 @@
 # Live observations on macOS
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798402811600,2682,1533"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/landing.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/landing.gif?v=vegas1" alt="A simulated aircraft descends over the airport approach." width="515"></picture></a>
+
+[Replay an approach](https://xberenguer.github.io/mini-world-blood/#view=1798402811600,2682,1533) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/landing-view.webp?v=vegas1) · The capture uses the offline flight model. It contains no live aircraft reports.
+
 The [Mac reader](../src/macfeed.blood) polls three fixed HTTPS endpoints in live mode. Start a window with `--city-weather` or a click-through desktop with `--desktop-live`. The desktop opens on the central Strip and keeps the camera still until you move it or explicitly select a tour. The **LV** menu reports source age or availability. You can switch to offline mode and quit from this menu. It uses the same [airport weather](../src/weather.blood), [trip update](../src/rtfeed.blood) and [aircraft](../src/flights.blood) parsers as Linux. All scheduling, filtering and animation logic is Blood. Foundation handles HTTPS with its default certificate checks.
 
 | Source | Next request after success | Maximum body | Display |

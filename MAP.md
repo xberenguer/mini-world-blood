@@ -1,5 +1,9 @@
 # Southern Strip and airport map
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798435882000,1000,600"><img src="https://xberenguer.github.io/mini-world-blood/gallery/south-strip.webp?v=vegas1" alt="The South Strip and its neighboring interchanges in the city renderer." width="612"></a>
+
+[Open the southern map](https://xberenguer.github.io/mini-world-blood/#view=1798435882000,1000,600) · Use the same camera to follow the landmarks below.
+
 ## Build a local map
 
 The [City 1 wallpaper](https://themini.world/wallpapers/#las_vegas) covers the original 1479 × 832 area. Keep the original source image and its two prepared PNGs local. The surrounding area uses [OpenStreetMap data](https://www.openstreetmap.org/copyright) © OpenStreetMap contributors, available under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The [Geofabrik Nevada download](https://download.geofabrik.de/north-america/us/nevada.html) supplies geometry. The Blood program draws its own roads, structures and lighting. It does not fetch map tiles or copy other wallpapers.

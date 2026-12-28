@@ -1,5 +1,9 @@
 # Idle cameras and I-15 redraws
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798942500000,1740,1408"><img src="https://xberenguer.github.io/mini-world-blood/gallery/traffic.webp?v=vegas1" alt="I-15 and the roads around the stadium from a fixed camera." width="695"></a>
+
+[Hold the I-15 camera](https://xberenguer.github.io/mini-world-blood/#view=1798942500000,1740,1408) · Leave this view still to separate changes in traffic from camera movement.
+
 [macOS](../src/macwindow.blood) and [Linux](../src/living.blood) already skip ordinary display updates when no cells are marked dirty. The shared renderer still checks the clock, weather, flights and coaches each tick so an aircraft or a light change can appear in a previously empty view.
 
 - Outside the [south street](../src/southroad.blood) bounds, the renderer skips building routes, calendars and queues. The tests check all four extreme camera origins for each of the 14 directions, including each road’s eight-sample margin. Recheck the bounds whenever a street changes.

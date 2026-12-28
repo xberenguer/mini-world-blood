@@ -1,5 +1,9 @@
 # A KLAS weather observation for the browser
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798315267000,4000,500"><img src="https://xberenguer.github.io/mini-world-blood/gallery/airfield.webp?v=vegas1" alt="Runways, concourses and taxiways at Harry Reid International Airport." width="690"></a>
+
+[Open the airport](https://xberenguer.github.io/mini-world-blood/#view=1798315267000,4000,500) · This offline frame locates the airfield. The live weather button requests the current KLAS report.
+
 Use the [National Weather Service latest station observation](https://api.weather.gov/stations/KLAS/observations/latest) only for the current scene. Its [documented API](https://www.weather.gov/documentation/services-web-api) and [OpenAPI schema](https://api.weather.gov/openapi.json) expose a GeoJSON feature with structured weather fields. The field `rawMessage` can be empty. Observations can be delayed, and the weather at Harry Reid International Airport may differ from weather across the valley.
 
 The browser requests `application/geo+json` only after **? → Use airport weather**. It uses an HTTPS GET, the [browser's default User-Agent](https://github.com/weather-gov/api/discussions/312), CORS, no redirects, no credentials and no referrer. The service can see the ordinary network request, including the browser's origin and IP address. The page never requests a device location or sends local inputs. A December 28, 2026 check with the GitHub Pages origin returned HTTP 200 and `Access-Control-Allow-Origin: *`. The [Aviation Weather Center API](https://aviationweather.gov/data/api/) explicitly disallows cross-origin access. The existing native clients keep their own provider and parser.

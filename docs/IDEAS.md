@@ -1,5 +1,9 @@
 # Twenty ideas for Las Vegas
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798428600000,-368,-1243"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rink.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rink.gif?v=vegas1" alt="Skaters circle the seasonal rink above the Strip." width="460"></picture></a>
+
+[Visit a finished scene](https://xberenguer.github.io/mini-world-blood/#view=1798428600000,-368,-1243) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/rink-view.webp?v=vegas1) · The rink already runs in the city. The proposals below describe future scenes.
+
 [Open the city](https://xberenguer.github.io/mini-world-blood/) · [Animations](WATCH.md) · [City details](DETAILS.md) · [Replay calendar](REPLAYS.md)
 
 ## Details to try

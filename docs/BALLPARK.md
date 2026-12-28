@@ -1,5 +1,9 @@
 # Ballpark construction at Tropicana
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798486500000,1412,748"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/ropes.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/ropes.gif?v=vegas1" alt="Three crane booms pivot above the Las Vegas ballpark site." width="610"></picture></a>
+
+[Watch the cranes from Tropicana](https://xberenguer.github.io/mini-world-blood/#view=1798486500000,1412,748) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/ropes-view.webp?v=vegas1) · Follow the cables from the short counterweight arm to the end of the long boom.
+
 Choose **LV → Tropicana & Ballpark** on the Mac desktop or move to
 (1360, 1060) on either host with the registered south map. Look just
 above the middle of the frame. The clearing at Las Vegas Boulevard

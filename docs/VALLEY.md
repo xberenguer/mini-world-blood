@@ -1,5 +1,9 @@
 # East and south of the airport
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1774713603900,6072,365"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/long-drive.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/long-drive.gif?v=vegas1" alt="A pink disc crosses Sunset Park and skips across the grass near a basket." width="505"></picture></a>
+
+[Follow a throw at Sunset Park](https://xberenguer.github.io/mini-world-blood/#view=1774713603900,6072,365) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/long-drive-view.webp?v=vegas1) · Look from the upper right toward the basket at lower left.
+
 The camera now reaches Sunset Park east of the airfield and follows Las Vegas Boulevard and I-15 south past Town Square and Silverton to South Point. The optional map adds 14,499,840 samples. These three regions have 28,016,640 samples, just over twice the area of the earlier north and south maps together. The size of a city block on screen stays the same.
 
 For North Las Vegas Airport, Springs Preserve and Lake Sahara, add the [west valley survey](WEST.md).
@@ -58,6 +62,10 @@ The [coverage checks](../src/valleysurvey.blood) require 70,000 retained ways an
 One visible case is [Sunset Lake](https://www.openstreetmap.org/relation/3214896). The water tag belongs to a relation joining the [shoreline](https://www.openstreetmap.org/way/27696978) and [island](https://www.openstreetmap.org/way/238471947). The park boundary alone would fill both with park colors. For local context see [Clark County's park guide](https://www.clarkcountynv.gov/government/departments/parks___recreation/services/area_reservations/sunset-park-webpage) and [Nevada's pond description](https://www.ndow.org/waters/sunset-park-pond/).
 
 ## Night light
+
+| [Daylight](https://xberenguer.github.io/mini-world-blood/#view=1798401600000,6072,365) | [After dark](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,6072,365) |
+| :---: | :---: |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798401600000,6072,365"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sunset-day.webp?v=vegas1" alt="Sunset Park in daylight." width="332"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798437600000,6072,365"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sunset-dark.webp?v=vegas1" alt="The same view after sunset." width="332"></a> |
 
 This product was made utilizing [VIIRS Nighttime Lights](https://eogdata.mines.edu/products/vnl/) data produced by the Earth Observation Group, Payne Institute for Public Policy, Colorado School of Mines. See the [EOG data notice](https://eogdata.mines.edu/files/EOG_products_CC_License.pdf), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and [Elvidge et al., 2017](https://doi.org/10.1080/01431161.2017.1342050).
 

@@ -9,6 +9,8 @@ Use local Las Vegas time. Movement, crowds and light sequences are simulated unl
 
 ## Strip lights and signs
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798427040000,-150,1408"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/orleans.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/orleans.gif?v=vegas1" alt="The sign by the entrance to The Orleans." width="380"></picture></a>
+
 Times follow Las Vegas. The [illustrated Strip and street survey](BROWSER.md) show different details. Light patterns are modeled, and [sign colors](STRIP-LIGHTS.md) are estimates.
 
 ### Moving lights
@@ -31,6 +33,8 @@ Times follow Las Vegas. The [illustrated Strip and street survey](BROWSER.md) sh
 - [South Point](pointdisplay.md) — At night west of the arena, two warm lanterns flank the base of the blue-white freeway sign.
 
 ## Airports and aircraft
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798443611500,4160,789"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/pushback.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/pushback.gif?v=vegas1" alt="A tug moves a jet away from a concourse." width="380"></picture></a>
 
 Flights and ground activity are simulated unless marked as reported. The [browser](BROWSER.md) uses simulated traffic.
 
@@ -55,6 +59,8 @@ Flights and ground activity are simulated unless marked as reported. The [browse
 - [North Las Vegas Airport](VGTHOURS.md) — Modeled runway lights dim by day and follow tower hours, 6 a.m. to 9 p.m. April–September and 6 a.m. to 8 p.m. October–March.
 
 ## Cars and lanes
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798744453471,960,896"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/taxis.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/taxis.gif?v=vegas1" alt="Cars in the taxi line move ahead." width="380"></picture></a>
 
 Times are local to Las Vegas. [Traffic counts and typical signal cycles](../DATA.md#local-simulation) guide the model. The cars, queues and light changes are simulated. Some roads need the [extended map](../MAP.md).
 
@@ -85,6 +91,8 @@ The breakdown and two-car stop are fictional.
 
 ## Public transport and shuttles
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798358333000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/deuce-paris.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/deuce-paris.gif?v=vegas1" alt="A Deuce bus at Paris Las Vegas." width="380"></picture></a>
+
 [RTC schedules](../DATA.md#transit) guide bus trips. Desktop predictions can adjust Deuce and Terminal 1 times. Movement between stops and the people boarding are simulated.
 
 - [Deuce](RIDERS.md#behavior) — With the timetable loaded, watch evening riders line up at Paris or Park MGM, board at the front and leave by the rear.
@@ -97,6 +105,8 @@ The breakdown and two-car stop are fictional.
 - [Silverton shuttle](SILVERTON.md) — Around 9:15 p.m., watch a small shuttle turn beside the valet canopy. Only the hotel end of the trip appears.
 
 ## Small street details
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798401600000,2350,1408"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/welcome-photo.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/welcome-photo.gif?v=vegas1" alt="A group stops for a photograph at the Welcome sign." width="380"></picture></a>
 
 - [Vehicle details](../src/fleettrim.blood) — In daylight, look for ladders on vans, pickup toolboxes and flatbeds. At dusk, [drivers switch lights on at different times](../src/daydrivers.blood).
 - [Patrol cars and ambulances](../src/responders.blood) — Occasional service vehicles wait in the same queues as everyone else.
@@ -120,6 +130,8 @@ Times are local to Las Vegas. **Scheduled** marks published dates or hours, **Re
 
 ### Downtown and East Fremont
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1808067600000,-1128,-2188"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/alley.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/alley.gif?v=vegas1" alt="Tents appear on Market in the Alley day." width="380"></picture></a>
+
 - [Market in the Alley](ALLEY.md) · **Scheduled** — On April 18, 2027, find the stalls on either side of Imperial Avenue. The artist starts the first petal at 11:30 and the last chalk fades by 18:00.
 
 - [Fremont Street Experience](../src/northwalktime.blood) · **Scheduled** — Hourly shows from 18:00 through 02:00 draw modeled arrivals and departures along the mall.
@@ -142,6 +154,8 @@ Times are local to Las Vegas. **Scheduled** marks published dates or hours, **Re
 
 ### North Strip and Convention Center
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798428600000,-368,-1243"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rink.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rink.gif?v=vegas1" alt="Skaters loop around the Fontainebleau rink." width="380"></picture></a>
+
 - [Gateway Arches](NORTHWALK.md) · **Model** — Photographers pause on the hotel approach while other pedestrians continue past the arches.
 - [Fontainebleau Oasis pools](OASIS.md) · **Scheduled** — Mar 6–Oct 31, 2026, swimmers leave wakes across the pools during the 09:00–18:00 daytime session.
 - [Oasis Cinema Club](OASIS.md#pool-season-and-outdoor-cinema) · **Scheduled** — On 15 dates from May 1 to Sep 24, 2026 the terrace fills from 19:00 for 20:00 screenings.
@@ -152,6 +166,8 @@ Times are local to Las Vegas. **Scheduled** marks published dates or hours, **Re
 - [West Hall show days](LVCC.md) · **Scheduled** — Jan 6–9 inbound service starts at 07:30. Afternoon departures start at 16:00, moving to 14:00 on Jan 9.
 
 ### Central Strip and Sphere
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798430428000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/show-03.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/show-03.gif?v=vegas1" alt="A blue Earth turns over the plaza." width="380"></picture></a>
 
 - [Venetian lagoon](GONDOLAS.md) · **Scheduled** — Outdoor rides run 10:00–23:00, last departure 22:45. Modeled boats turn in the basin and return under the bridge when weather permits.
 - [High Roller](../src/boulevard.blood) · **Model** — Half-hour rotations start at noon and stop at midnight Mon–Thu or 02:00 after Fri–Sun. Jan 1, 2027 has a 01:00 stop.
@@ -173,6 +189,8 @@ Times are local to Las Vegas. **Scheduled** marks published dates or hours, **Re
 - [Sphere shared rows](SPRING-PARKING.md) · **Model** — Mar 26, 2027, the 13:45 film has a 12:45 parking pass. The previous audience keeps both rows until 12:51, so new arrivals start later.
 
 ### South Strip and stadium district
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798387200000,1200,1664"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/sun-stadium.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sun-stadium.gif?v=vegas1" alt="The stadium shadow swings across the pavement." width="380"></picture></a>
 
 - [T-Mobile Arena hockey](ARENA.md) · **Scheduled** — 22 Golden Knights and nine Vanguards home games follow the Dec 26, 2026 replay through Apr 10, 2027.
 - [Vanguards vs. New York](ARENA.md) · **Scheduled** — Dec 29, 2026, doors at 18:00 and puck drop at 19:00 bring arrivals to the garage approach.
@@ -198,6 +216,8 @@ Times are local to Las Vegas. **Scheduled** marks published dates or hours, **Re
 
 ### South valley
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1783188021568,4195,3805"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/silver-tray.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/silver-tray.gif?v=vegas1" alt="A guest returns with a tray on the Silverton deck." width="380"></picture></a>
+
 - [Town Square shops](TOWNSQUARE.md) · **Scheduled** — Walkers gather around the bridge and park during retail hours of 10:00–21:00 Mon–Thu, 10:00–22:00 Fri–Sat and 11:00–20:00 Sun.
 - [Town Square Children’s Park](TOWNSQUARE.md) · **Scheduled** — Play begins at 10:00 and ends at 20:30 Mon–Thu, 21:30 Fri–Sat and 19:30 Sun.
 - [Town Square splash pad](TOWNSQUARE.md) · **Model** — Water jets follow play hours May 18–Oct 29, 2026, using a conservative season between documented dates.
@@ -217,6 +237,8 @@ Times are local to Las Vegas. **Scheduled** marks published dates or hours, **Re
 
 ### UNLV, Sunset Park and Henderson
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1776009239000,6072,365"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/pond-start.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/pond-start.gif?v=vegas1" alt="Racing boats start into a bend at Sunset Park." width="380"></picture></a>
+
 - [Thomas & Mack Center](MACK.md) · **Scheduled** — 17 men’s home games from Nov 3, 2026 through Mar 2, 2027 bring queues to both stairways. Doors open an hour before tipoff.
 - [The Pavilion](../src/mackgames.blood) · **Scheduled** — 14 women’s home games use the east entrance, including UC Davis on Dec 30, 2026 at 18:30.
 - [Two UNLV courts](../src/mackgames.blood) · **Scheduled** — Jan 2 at 14:00 and 17:00, Jan 30 at 14:00 and 19:00, and Feb 24 at 17:30 and 19:30 in 2027 bring both lots into use.
@@ -229,6 +251,8 @@ Times are local to Las Vegas. **Scheduled** marks published dates or hours, **Re
 - [Winter Wonderland](GARDEN.md) · **Scheduled** — Dec 29, 2026, snow begins at 17:30 before the 18:00 screening. The half-hour snowfall and audience departure are modeled.
 
 ### West valley
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798391228000,-2880,3984"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/west-laps.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/west-laps.gif?v=vegas1" alt="A swimmer reaches the far end of a pool at Spanish Trail." width="380"></picture></a>
 
 - [Rio · Teller & Friends](VENUE.md) · **Scheduled** — Dec 25–30, 2026 and Jan 1–2, 2027, the 20:00 show brings parties through the north lot for an estimated 90-minute stay.
 - [Rio · VooDoo Lounge](VENUE.md) · **Scheduled** — The Dec 31, 2026 package runs 21:00–01:00. Parties use covered parking and leave through a shared queue.
@@ -243,11 +267,15 @@ Times are local to Las Vegas. **Scheduled** marks published dates or hours, **Re
 
 ### Summerlin and Desert Shores
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-9966,1140"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/summerlin-year.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/summerlin-year.gif?v=vegas1" alt="The year unfolds at a fixed Summerlin camera." width="380"></picture></a>
+
 - [Las Vegas Ballpark](AVIATORS.md) · **Replay** — On March 27, 2026, the last arrivals stream toward the stands at 18:56. The first pitch at 19:11 brings the fielders onto the diamond. The 2027 regular season uses scheduled starts and estimated attendance.
 - [Summerlin fairways](SUMMERLIN.md#light-and-growing-season) · **Model** — Select the same clock in January and July to compare the changing grass and the length of each shadow.
 - [Lagoon Beach Park](SHORES.md) · **Model** — Watch Lake Jacqueline on May 3, 2026. The paddle boat returns by 17:00 and swimmers stay in the lagoon until 18:00. The association sets the hours. The movements are simulated.
 
 ## More places to visit
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1799024398400,7226,-1344"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/garden-last.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/garden-last.gif?v=vegas1" alt="A visit to the garden in Henderson." width="380"></picture></a>
 
 - [Downtown Container Park](MANTIS.md) — Look for two green lights beside the photo stop. [Try 6:30 PM](https://xberenguer.github.io/mini-world-blood/#view=1798425000000,-1088,-3276) and wait a few seconds for a burst of fire.
 - [Neon Boneyard](BONEYARD.md) — Follow the diagonal row of signs. Compare [late afternoon](https://xberenguer.github.io/mini-world-blood/#view=1798414200000,-1452,-3300) with [night](https://xberenguer.github.io/mini-world-blood/#view=1798434000000,-1452,-3300).
