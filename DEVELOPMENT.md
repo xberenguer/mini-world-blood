@@ -2,6 +2,26 @@
 
 The simulation, lighting, clock, input and ASCII drawing are written in Blood. Linux uses Wayland and GTK. Apple silicon uses AppKit and Core Animation. Both hosts share the same rendering and control code. The macOS window defaults to offline mode. Feed transport and native event delivery live in the platform hosts.
 
+## ASCII gallery
+
+The whole scene must resolve to printable ASCII, including the smallest moving lights. Mark new foreground details before `ascii_repaint` and verify the final output with `./projector --ascii-check`. A still or animation in this repository must meet the same rule.
+
+Use Blood 0.0.22 and FFmpeg with the WebP encoder and GIF palette filters. Set `FFMPEG` to the absolute path of the executable if it is outside your search path. Checking the committed gallery needs no maps or private files.
+
+```sh
+tools/gallery.sh check
+```
+
+To refresh the gallery, use the public survey prepared by [the web build](docs/BROWSER.md). Pass the directory containing the four compressed survey layers and a new output directory outside the checkout.
+
+```sh
+tools/gallery.sh render ../site ../gallery-review
+```
+
+The script checks the four pinned layers, renders in an empty directory, tests every full frame and crops only complete cells. Its shot list records the camera, clock, crop in characters, sample interval, playback rate and still frame. Use lossless RGB WebP for the stills and one undithered palette per GIF. The credit uses the same font. Never resize a capture or add a graphics overlay.
+
+Both commands decode the media to RGBA. Blood checks the size, frame count, opacity, two-colour limit and all glyph masks in every frame. It also rejects blank frames and motionless animations. Review the results at native size, copy just the approved files into `docs/gallery`, then rerun the check. Add any new shot to the list so no file escapes verification.
+
 ## Frame path
 
 * `living.blood` brings together the calendar, lighting, road traffic, feeds and presentation. `run_city` is the Linux host loop. `draw_view` renders one frame. `onepic.blood` owns the immutable GTK texture. The display is 2560 × 1664 BGRx, with 512 × 238 ASCII cells. Preserve the aspect ratio on Retina displays and convert pointer coordinates into this space before hit-testing.
