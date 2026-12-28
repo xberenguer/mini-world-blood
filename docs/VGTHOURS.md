@@ -1,6 +1,16 @@
 # North Las Vegas airport lighting
 
-[The Blood timer](../src/vgtcycle.blood) returns a simulated activation level from 0 through 256. Its inputs are the same Unix milliseconds and local Pacific time used for the current scene. The renderer applies daylight and weather separately. This is an illustration, with no live tower status, radio traffic or individual aircraft data. Do not use it for navigation.
+[The Blood timer](../src/vgtcycle.blood) returns a simulated activation level from 0 through 256. Its inputs are the same Unix milliseconds and local Pacific time used for the current scene. The renderer fades the lamps with the sun. There is no observation of visibility at the field. This is an illustration, with no live tower status, radio traffic or individual aircraft data. Do not use it for navigation.
+
+## Field geometry
+
+The [airport record](https://www.airnav.com/airport/vgt/) gives nominal lengths of 5,005 ft for 7/25, 5,000 ft for 12R/30L and 4,199 ft for 12L/30R. All three are 75 ft wide. The [Blood pavement pass](../src/vgtfield.blood) matches the three full [OpenStreetMap](https://www.openstreetmap.org/copyright) ways in either direction. It accepts the 199 ft threshold displacement at 30R. A missing, duplicate, shortened or off-axis way leaves the generic field in place.
+
+The painted numbers, side stripes, instrument threshold keys and aiming points follow the published marking categories and the [FAA marking guide](https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap2_section_3.html). Strokes are slightly widened for the ASCII cells. A pavement edge no longer triggers a row of artificial window lights.
+
+The [lighting pass](../src/vgtlights.blood) uses the faces seen from the 7, 12R and 12L approaches throughout the scene. It shows green at the near thresholds, red at the far physical ends and amber along the last 2,000 ft of the instrument runways. The edge rows use intervals of at most 200 ft before omitting fixtures at runway crossings. See the [FAA lighting guide](https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap2_section_1.html) and [FAA AC 150/5340-30J](https://www.faa.gov/documentLibrary/media/Advisory_Circular/150-5340-30J.pdf). End clusters, taxiway spacings, falloff, brightness and twilight response are visual approximations. This view omits directional approach cues and individual strobes.
+
+The December 26 survey yielded 449 blue taxiway fixtures and 171 runway lamps. The western cache packs four taxiway flags above each four-bit open-ground mask. Loading drops those flags from the solar grid. An older file keeps its baked lights until regenerated. The new file needs the corresponding renderer for the moving lights.
 
 ## Published timing
 
@@ -37,3 +47,9 @@ Run `blood test --release --guard -k 'VGT lighting'`. The [tests](../src/vgtcycl
 | Tower handoff to 22:00 | 12,721 | 32,171 of 32,820 (98.0%) |
 
 These results describe the simulated timer before the renderer applies visibility. Public hourly counts covering VGT outside tower hours would allow a better estimate of evening demand.
+
+## Render checks
+
+Run `blood test --release --guard -k VGT -k west -k West -k KLAS -k taxiway -k runway` and [build the western survey](WEST.md). The focused run passed all 148 tests. Native macOS and Linux ARM64 builds produced the same 84,983,844 bytes and 13 full frames. The 151 comparisons with cold redraws include a two-second expiry at an odd camera position, a repeated dark frame and a rewind. Rebuilding in six strips with cuts through the field at world rows −1,216 and −1,104 reproduced the four-strip file byte for byte.
+
+Compared with the previous western survey, 28,960 daytime and 86,769 night samples changed, all in the airport area. Every height and open-ground bit matched. The dynamic lamps use no per-frame allocation or file access.
