@@ -1,0 +1,60 @@
+namespace projector
+
+// The median distance to the next light among 213 high masts is 79.7 m.
+// A narrow bright pool alone leaves even the closest carriageway dark.
+// Keep the existing emitter. Model just its pavement return inside 60 m,
+// before roof spans, weather and traffic. This is an artistic estimate,
+// not measured horizontal illuminance or a claim about fixture output.
+priv fn rim_mast_return(mut out:[u32],surface:[u8],x:i32,y:i32,u:i32,v:i32,power:u32) {
+    if u< -24*64 || v< -17*64 || u>280*64 || v>273*64 || power==0 ||
+            out.len()!=65536 || surface.len()!=65536 {return}
+    let cx=(u+32)/64
+    let cy=(v+32)/64
+    for row in std.num.max(0,cy-17)..std.num.min(256,cy+18) {
+        let dy=(row*64-v).to_f64()/64.0
+        for col in std.num.max(0,cx-24)..std.num.min(256,cx+25) {
+            let k=(row*256+col).to_u64()
+            let road=surface[k]
+            // No off-road illumination here. Honor elevated-deck ownership,
+            // the original survey and bright signs already in the basin.
+            if road<=44 || road>=128 || !rim_open(x+col,y+row) {continue}
+            let ink=out[k]
+            let peak=std.num.max(ink>>16,std.num.max((ink>>8)&255,ink&255))
+            if peak>=78 {continue}
+            let dx=(col*64-u).to_f64()/64.0
+            let d=valley_road_dot(dx,dy,dx,dy)
+            if d>=3600.0 {continue}
+            let ring=1.0-d/3600.0
+            let fade=std.num.min(64u32,road.to_u32()-44)
+            let energy=(ring*ring*36.0*256.0+0.5).to_u32()
+            let gain=(power*fade*energy+2097152)/4194304
+            let add=std.num.min(78-peak,gain)
+            out[k]=ink+(add<<16)+(((add*243+127)/255)<<8)+(add*221+127)/255
+        }
+    }
+}
+
+test "High mast return follows the mapped pavement across tile seams" {
+    let ink=0x11151du32
+    let a=Vec.filled(65536,ink)
+    let b=a.clone()
+    let road=Vec.filled(65536,127u8)
+    let k=128u64*256
+    road[k+4]=0
+    road[k+5]=255
+    road[k+6]=44
+    road[k+7]=66
+    a[k+8]=0x987341
+    let x=VALLEY_TILE_LEFT
+    let y=VALLEY_TILE_TOP
+    rim_mast_return(mut a,road,x+256,y,0,8192,256)
+    rim_mast_return(mut b,road,x,y,16384,8192,256)
+    assert b[k+255]==a[k+1] && b[k+241]==a[k+15]
+    assert a[k+4]==ink && a[k+5]==ink && a[k+6]==ink && a[k+7]>ink
+    assert a[k+8]==0x987341 && a[k+9]>a[k+7] && a[k+9]>a[k+15]
+    assert a[k+15]>ink && a[k+24]==ink
+    let day=Vec.filled(65536,ink)
+    rim_mast_return(mut day,road,x,y,8192,8192,0)
+    rim_mast_return(mut day,road,0,0,8192,8192,256)
+    for colour in day {assert colour==ink}
+}
