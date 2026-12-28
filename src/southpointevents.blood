@@ -14,7 +14,17 @@ fn point_shows(t:VegasTime)->bool {
     let d=t.day
     // southpointcasino.com/entertainment/showroom, checked Dec 27.
     // Phat Cat Swinger and Bohemian Queen, both at 19:00 PST.
-    if t.month==2 {return (d>=5 && d<=7) || (d>=11 && d<=13)}
+    // South Point Showroom and Ticketmaster venue 189411, dated runs.
+    // Hold Mar 17/18, for which the resort and ticket times differ.
+    if t.month==2 {
+        return (d>=5 && d<=7) || (d>=11 && d<=13) ||
+            (d>=16 && d<=21) || (d>=23 && d<=28)
+    }
+    if t.month==3 {
+        return (d>=5 && d<=7) || (d>=9 && d<=11) || d==16 ||
+            (d>=23 && d<=28) || d==30 || d==31
+    }
+    if t.month==4 {return d==1}
     if t.month!=1 {return false}
     (d>=8 && d<=10) || (d>=12 && d<=17) || (d>=19 && d<=24) ||
         (d>=26 && d<=27) || (d>=29 && d<=30)
@@ -95,10 +105,18 @@ fn point_demand(t:VegasTime)->PointDemand {
         d.arrivals=point_peak(s,start-1500,1800,1920)*3/8
         d.departures=point_peak(s,finish+480,480,1920)*3/8
     }
+    // Ticketmaster 17006590D2F1D3A7, South Point Arena, March 13.
+    // Doors 18:00, start 19:00 PST. Model only a bounded approach,
+    // peaking 25 minutes before the start. No posted finish or bay.
+    if t.year==2027 && t.month==3 && t.day==13 {
+        let arena=point_peak(s,19*3600-1500,2100,1500)*3/8
+        d.arrivals=std.num.max(d.arrivals,arena)
+    }
     // Ticketmaster 189411 lists separate 22:00 Spazmatics sets.
     // Arrival cue only. No posted end, no second booking in bay 2.
     if t.year==2027 && ((t.month==1 && (t.day==9 || t.day==16 || t.day==23 || t.day==30)) ||
-        (t.month==2 && (t.day==6 || t.day==13))) {
+        (t.month==2 && (t.day==6 || t.day==13 || t.day==20 || t.day==27)) ||
+        (t.month==3 && (t.day==6 || t.day==13 || t.day==20 || t.day==27))) {
         let late=point_peak(s,1320*60-1500,1800,1920)*3/8
         d.arrivals=std.num.max(d.arrivals,late)
     }
@@ -199,7 +217,7 @@ test "South Point Dec 31 noon doors and 21 to 22:30 UTC matinee stay separate fr
     assert point_demand(t)==PointDemand{}
 }
 
-test "South Point second curtain at 06 UTC only on six late bills, no invented exit" {
+test "South Point first six late bills at 06 UTC, no invented exit" {
     let first=1799560800000i64
     // Every night Jan 2 through Feb 14. Feb 20 also has a ticket
     // listing outside this snapshot, so it is not a negative case.
@@ -215,5 +233,71 @@ test "South Point second curtain at 06 UTC only on six late bills, no invented e
         } else {assert late==PointDemand{}}
         assert point_demand(vegas_date(start+600000))==PointDemand{}
         assert point_demand(vegas_date(start+7200000))==PointDemand{}
+    }
+}
+
+test "South Point March 13 arena entry stays independent of the later showroom and March clock change" {
+    let start=1804993200000i64
+    let doors=start-3600000
+    let t=vegas_date(start)
+    assert t.day==13 && t.month==3 && t.hour==19 && t.offset== -480
+    assert !point_shows(t) && point_visit(t,2)==PointVisit{}
+    for ms in [doors-1,doors,start,start+7200000,start+11400000] {
+        assert point_demand(vegas_date(ms))==PointDemand{}
+    }
+    for ms in [start-1500000,start+9300000,start-1500000] {
+        let q=vegas_date(ms)
+        assert point_demand(q)==PointDemand{arrivals:96}
+        let flow=point_flow(q,Conditions{})
+        assert flow.enter>flow.leave
+    }
+}
+
+test "South Point spring shows keep only one reserved bay when two shows share the room" {
+    let curtains=0i32
+    let sets=0i32
+    let double_count=0i32
+    for n in 0i64..47 {
+        // 20 UTC each day Feb 15 through Apr 2, safely after the skipped hour.
+        let day=1802721600000i64+n*86400000
+        let t=vegas_date(day)
+        let show=day+(19-t.hour).to_i64()*3600000
+        let arrival=vegas_date(show-1500000)
+        let late=vegas_date(show+9300000)
+        let early=point_shows(t)
+        let second=point_demand(late).arrivals>0
+        let bay=point_visit(early,2)
+        if early {
+            curtains+=1
+            assert bay==PointVisit{arrive:66900,leave:74520}
+            assert point_demand(arrival).arrivals==96
+        } else {
+            assert bay==PointVisit{}
+            if t.month==3 && t.day==13 {assert point_demand(arrival)==PointDemand{arrivals:96}}
+            else {assert point_demand(arrival)==PointDemand{}}
+        }
+        if second {
+            sets+=1
+            assert point_demand(late)==PointDemand{arrivals:96}
+            assert point_visit(late,2)==bay
+            if early {
+                double_count+=1
+                assert bay.leave+40<21*3600+300
+            } else {assert t.month==3 && (t.day==13 || t.day==20)}
+            assert point_demand(vegas_date(show+11400000))==PointDemand{}
+        }
+        if t.month==3 && (t.day==17 || t.day==18) {assert !early && !second}
+        t.year=2028
+        assert !point_shows(t)
+    }
+    assert curtains==28 && sets==6 && double_count==4
+    for start in [1805004000000i64,1805605200000,1806210000000] {
+        let t=vegas_date(start)
+        assert t.hour==22 && t.minute==0 && t.offset==(if t.day==13 { -480i32} else { -420})
+        assert point_demand(vegas_date(start-1500000)).arrivals==96
+    }
+    for start in [1802833200000i64,1806631200000] {
+        let t=vegas_date(start)
+        assert t.hour==19 && t.minute==0 && point_demand(t).showroom==256
     }
 }
