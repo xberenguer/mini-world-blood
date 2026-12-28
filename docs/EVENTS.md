@@ -1,8 +1,8 @@
-# 142 things to look for in Las Vegas
+# 144 things to look for in Las Vegas
 
 **Try the winter rink at [Fontainebleau](#the-strat-fontainebleau-and-the-convention-center) (38), then the summer pool on the same deck (42).** For a surprise that lasts only seconds, catch the photo at the Welcome sign (69) or the Town Square balloon drop (80).
 
-**Click a bold date to replay it in the browser.** The 121 replay links open the city at the indicated camera and Las Vegas time. The clock runs at normal speed. Reload to start again, or use **Now** to return to the present at the same spot. Times and crowds describe a simulation. They do not establish what happened on the street.
+**Click a bold date to replay it in the browser.** The 129 replay links open the city at the indicated camera and Las Vegas time. The clock runs at normal speed. Reload to start again, or use **Now** to return to the present at the same spot. Times and crowds describe a simulation. They do not establish what happened on the street.
 
 [Open the city](https://xberenguer.github.io/mini-world-blood/) · [Chance encounters](#streets-crossings-and-roadside-surprises) · [Winter rink and summer pool](#the-strat-fontainebleau-and-the-convention-center) · [Recent additions](#more-places-to-visit) · [Neon and the growing year](#neon-and-the-growing-year) · [Replay examples](#replay-an-exact-moment)
 
@@ -240,6 +240,8 @@ The museum, Mantis and dog run follow local hours. The seasonal comparisons use 
 | 140 | [Sunset Park stripes](GROWINGPITCHES.md#sunset-infield-stripes) | On diamonds 3, 4, 6 and 9, both shades of striped turf change with the outfield. Use the clay paths, bases and chalk as fixed references. The other seven infields keep their colors. Winter **[Jan 12, 2025 at 12:00](https://xberenguer.github.io/mini-world-blood/#view=1736712000000,5950,132)** · Summer **[Jul 03, 2025 at 12:00](https://xberenguer.github.io/mini-world-blood/#view=1751569200000,5950,132)** (5950, 132) | [Infield paint](../src/parkfield.blood) |
 | 141 | [Illustrated Strip gardens](GARDENS.md) | At Home, compare the lawns around the Wynn course and the smaller crowns at the Flamingo habitat. The model uses the registered painting and the southern survey. Custom artwork keeps its original planting colors. Winter **[Jan 15, 2026 at 12:00](https://xberenguer.github.io/mini-world-blood/#view=1768507200000,0,0)** · Summer **[Jul 15, 2026 at 13:00](https://xberenguer.github.io/mini-world-blood/#view=1784145600000,0,0)** (0, 0) | [Planted patches](../src/leafplate.blood) |
 | 142 | [Spring Valley dog run](DOGRUN.md) | Find the violet jacket in the sandy clearing. The red dog bows and runs right. The cyan dog takes a shortcut. By 16 seconds both are resting. Compare a quiet Monday with Sunday, then a cool July morning with the hot afternoon. Pair **[Dec 27, 2026 at 14:00](https://xberenguer.github.io/mini-world-blood/#view=1798408800000,-3940,3011)** · Quiet **[Dec 28, 2026 at 14:00](https://xberenguer.github.io/mini-world-blood/#view=1798495200000,-3940,3011)** · Morning **[Jul 18, 2026 at 07:00:07.4](https://xberenguer.github.io/mini-world-blood/#view=1784383207400,-3940,3011)** · Heat **[Jul 18, 2026 at 15:00](https://xberenguer.github.io/mini-world-blood/#view=1784412000000,-3940,3011)** (-3940, 3011) | [Visits and play](../src/dogrun.blood) |
+| 143 | [Las Vegas Mini Grand Prix](KARTS.md) | Start at the queue on the left. Watch the lights change and the karts accelerate down the straights. All four circuits can be active together. Compare the last public heat on Dec 31, 2026 with the early close. Queue **[Dec 27, 2026 at 18:30:08](https://xberenguer.github.io/mini-world-blood/#view=1798425008000,-7068,-626)** · Racing **[Dec 27, 2026 at 18:31:05](https://xberenguer.github.io/mini-world-blood/#view=1798425065000,-7068,-626)** · Last heat **[Dec 31, 2026 at 17:56:05](https://xberenguer.github.io/mini-world-blood/#view=1798768565000,-7068,-626)** · Closed **[Dec 31, 2026 at 18:00:00](https://xberenguer.github.io/mini-world-blood/#view=1798768800000,-7068,-626)** (-7068, -626) | [Public heats](../src/karthours.blood) |
+| 144 | [Island Pacific Tropicana](MARKET.md) | A worker in a red apron wheels yellow and green bags to a blue car. Watch the hatch lift, the cart return empty and the car leave by the west aisle. The extra group at the entrance models a listed May 9 event near Spanish Trail. Pickup **[May 9, 2026 at 16:05:25](https://xberenguer.github.io/mini-world-blood/#view=1778367925000,-4212,4379)** · Departure **[May 9, 2026 at 16:06:06](https://xberenguer.github.io/mini-world-blood/#view=1778367966000,-4212,4379)** · One week later **[May 16, 2026 at 16:05:25](https://xberenguer.github.io/mini-world-blood/#view=1778972725000,-4212,4379)** · Evening **[Dec 27, 2026 at 17:05:25](https://xberenguer.github.io/mini-world-blood/#view=1798419925000,-4212,4379)** (-4212, 4379) | [Pickup path](../src/markettrip.blood) |
 
 ## What actually reaches the screen
 
@@ -269,7 +271,7 @@ Each bold date opens a [browser replay](BROWSER.md#replay-a-moment). On a prepar
 ```
 
 <details>
-<summary>Show all 121 desktop replay times and cameras</summary>
+<summary>Show all 129 desktop replay times and cameras</summary>
 
 Replace the three numbers in the command with one row below. They give Unix milliseconds, horizontal pan and vertical pan. Each browser link uses the same three values, separated by commas. The table includes selected test moments from [valley activity](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/valleyactivity.blood#L39), [event checks](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/eventcheck.blood#L5) and the linked scene notes.
 
@@ -396,5 +398,13 @@ Replace the three numbers in the command with one row below. They give Unix mill
 | 142 | The same run on Monday | `1798495200000 -3940 3011` |
 | 142 | July morning chase | `1784383207400 -3940 3011` |
 | 142 | Quiet in the afternoon heat | `1784412000000 -3940 3011` |
+| 143 | Queue before the kart heat | `1798425008000 -7068 -626` |
+| 143 | Four Rainbow circuits in motion | `1798425065000 -7068 -626` |
+| 143 | Last public heat on New Year’s Eve | `1798768565000 -7068 -626` |
+| 143 | Tracks after the early close | `1798768800000 -7068 -626` |
+| 144 | Curbside pickup during the May 9 gathering | `1778367925000 -4212 4379` |
+| 144 | Car leaving Island Pacific | `1778367966000 -4212 4379` |
+| 144 | Regular Saturday at Island Pacific | `1778972725000 -4212 4379` |
+| 144 | Evening order on Tropicana | `1798419925000 -4212 4379` |
 
 </details>
