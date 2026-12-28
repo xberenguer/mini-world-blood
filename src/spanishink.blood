@@ -1,0 +1,111 @@
+namespace projector
+
+fn spanish_visible(pan:Pan)->bool {
+    pan.valley && (pan.west || pan.x>=PAN_WEST) &&
+        pan.x> -2740-2560 && pan.x< -600 && pan.y>4000-1664 && pan.y<5560
+}
+
+// A cart occupies about two native dots. Keep subpixel coverage and
+// mark every affected character, including shadows on an odd camera.
+priv fn spanish_shadow(p:MapPin,t:VegasTime,h:f64)->MapPin {
+    let s=h/std.num.max(250000,t.sun_up).to_f64()
+    site_point(p,t.cast_east.to_f64()*s,t.cast_north.to_f64()*s,0.0)
+}
+
+priv fn spanish_buggy(mut pix:[u32],mut keys:[u64],mut tiles:u64,pan:Pan,t:VegasTime,
+        pos:RoadPoint,power:i32) {
+    let base=site_point(spanish_origin(),pos.x,pos.y,0.0)
+    let shade=spanish_shadow(base,t,1.65)
+    park_dot(mut pix,mut keys,mut tiles,pan,shade,0x171919,power*3/4)
+    for d in [ -0.72f64,0.64] {
+        let tire=site_point(base,d*pos.dx,d*pos.dy,0.0)
+        park_dot(mut pix,mut keys,mut tiles,pan,tire,0x2f3336,power)
+    }
+    for d in [ -0.58f64,0.48] {
+        let roof=site_point(base,d*pos.dx,d*pos.dy,1.77)
+        park_dot(mut pix,mut keys,mut tiles,pan,roof,0xfff4d5,power)
+    }
+}
+
+priv fn spanish_player(mut pix:[u32],mut keys:[u64],mut tiles:u64,pan:Pan,t:VegasTime,
+        pt:MapPin,power:i32,index:i32) {
+    let shirt=match index%5 {
+        0=>0xffbc76u32,1=>0xf2f4e7,2=>0x87cef2,3=>0xf38472,_=>0xd1eea0
+    }
+    park_dot(mut pix,mut keys,mut tiles,pan,spanish_shadow(pt,t,1.3),0x191c1e,power*2/3)
+    park_dot(mut pix,mut keys,mut tiles,pan,MapPin{x:pt.x,y:pt.y-0.6},shirt,power)
+    park_dot(mut pix,mut keys,mut tiles,pan,MapPin{x:pt.x,y:pt.y-1.2},0xf5e9cd,power/2)
+}
+
+// Nine representative putting greens, followed by two practice
+// greens. Each public OSM pin has at least 5 m to the mapped fringe.
+priv fn spanish_pin(i:i32)->MapPin {
+    let pins=[1023i32,359, 1094,146, 592,84, 115,219, -807,227, -976,375,
+        185,-172, -1403,-169, 32,-156, 667,292, 733,166]
+    let j=(i*2).to_u64()
+    site_point(spanish_origin(),pins[j].to_f64(),pins[j+1].to_f64(),0.0)
+}
+
+priv fn spanish_party(i:i32,visit:SpanishVisit,person:i32)->MapPin {
+    // Take turns approaching the cup. A player covers three metres in
+    // four seconds and waits briefly before stepping aside.
+    let at=(visit.age+person*23000)%(visit.people*23000)
+    let take=lamp_fade(at-3800,4000)-lamp_fade(at-12600,4000)
+    let distance=3.9-3.0*take.to_f64()/256.0
+    let angle=i.to_f64()*0.73+std.f64.PI*2.0*person.to_f64()/visit.people.to_f64()
+    site_point(spanish_pin(i),distance*std.f64.cos(angle),distance*std.f64.sin(angle),0.0)
+}
+
+// No actor crosses the survey boundary. Gate each group on its own
+// registered side without changing animation when the camera crosses.
+priv fn spanish_active(play:SpanishPlay,pt:MapPin)->bool {
+    if pt.x<PAN_WEST.to_f64() {play.west} else {play.valley}
+}
+
+priv fn spanish_round(mut pix:[u32],mut keys:[u64],mut tiles:u64,pan:Pan,t:VegasTime,
+        play:SpanishPlay,phase:i64,weight:i32) {
+    if weight==0 {return}
+    for i in 0i32..6 {
+        let visit=spanish_visit(play,phase,i,172000)
+        if visit.power==0 {continue}
+        let q=spanish_cart(i,visit.age)
+        let pt=site_point(spanish_origin(),q.x,q.y,0.0)
+        if !spanish_active(play,pt) {continue}
+        spanish_buggy(mut pix,mut keys,mut tiles,pan,t,q,visit.power*weight/256)
+    }
+    for i in 0i32..11 {
+        let visit=spanish_visit(play,phase,i+10,if i<9 {258000i32} else {510000})
+        if visit.power==0 || !spanish_active(play,spanish_pin(i)) {continue}
+        for j in 0i32..visit.people {
+            let pt=spanish_party(i,visit,j)
+            spanish_player(mut pix,mut keys,mut tiles,pan,t,pt,visit.power*weight/256,i+j)
+        }
+    }
+    if !play.valley {return}
+    for i in 0i32..3 {
+        let visit=spanish_visit(play,phase,i+30,550000)
+        if visit.power==0 {continue}
+        // Walk from the chairs out to the grass tee and back.
+        let k=visit.age%57000
+        let a=lamp_fade(k,6800)-lamp_fade(k-45600,6800)
+        let pt=site_point(spanish_origin(),716.5+5.7*a.to_f64()/256.0,222.0+11.0*i.to_f64(),0.0)
+        spanish_player(mut pix,mut keys,mut tiles,pan,t,pt,visit.power*weight/256,i+1)
+    }
+}
+
+fn spanish_foreground(mut pix:[u32],mut keys:[u64],mut tiles:u64,pan:Pan,t:VegasTime,
+        clock:DistrictClock,play:SpanishPlay,join:MotionJoin) {
+    if pix.len()!=2560*1664 || keys.len()<512*238 || !spanish_visible(pan) {return}
+    if play.power==0 {return}
+    if play.valley && play.staging>0 {
+        // Model a few staged carts north of the clubhouse, away from
+        // the occupied practice green. No roster or live attendance.
+        for i in 0i32..4 {
+            let cart=RoadPoint{x:654.0+3.0*i.to_f64(),y:267.0+2.5*i.to_f64(),dx:1.0,dy:0.0}
+            spanish_buggy(mut pix,mut keys,mut tiles,pan,t,cart,play.power*play.staging/256)
+        }
+    }
+    let old=if join.outgoing==clock.phase || join.weight>256 {0i32} else {join.weight.to_i32()}
+    if old>0 {spanish_round(mut pix,mut keys,mut tiles,pan,t,play,join.outgoing,old)}
+    spanish_round(mut pix,mut keys,mut tiles,pan,t,play,clock.phase,256-old)
+}

@@ -2,11 +2,27 @@
 
 ## 27 December 2026
 
+### Printable gallery
+
+Rebuilt the [20 stills](docs/GALLERY.md) and nine animated examples from the public survey. The rink, skaters, lights and credit go through the same 5 × 7 font as the city. [The gallery check](DEVELOPMENT.md#ascii-gallery) passed all 650 decoded frames and 3,328,342 cells. It rejected the previous rink and a third colour introduced into the final cell of a test animation.
+
+For future scenes, check a full frame in motion and at rest. Regenerate any affected gallery views and inspect them at native size before publishing.
+
 ### Illustrated browser scene
 
 Built [the illustrated edition](docs/BROWSER.md#illustrated-edition) in a clean Linux ARM64 directory. Both registered image planes agree with the reference desktop across all 8,519,680 bytes. The published RTC archive yields the same 785 trip patterns. A fresh browser loaded both without file selection. Phone and desktop checks covered the survey link, airport jump, manual override, time step, reset, reload, independent missing files, modified data, truncation and a stalled transfer. The source JPEG and personal files stay out of the release.
 
 Next, verify the deployed site against the same desktop frame sequence and keep any current observations separate from the simulation when the clock moves.
+
+### Spanish Trail Country Club
+
+[Spanish Trail](docs/SPANISHTRAIL.md) now spans the West and Valley surveys. Public course geometry, measured surface colours and clubhouse heights guide the scene. Daylight, wind and rain affect simulated groups and carts. A date-specific event uses the organizer's published start time. Older sheets still load and only matching areas show activity.
+
+On macOS, 100 focused guards passed. All 143 moving and stationary ASCII frames matched cold redraws across current, older, mixed and Valley-only maps. The prepared survey passed the 80-frame ASCII check.
+
+Debian ARM64 passed 144 focused guards and all 9,748,480 cells in the 80-frame check. The five rebuilt files matched macOS byte for byte. A full gallery refresh with the two new input digests reproduced all 29 committed files exactly.
+
+Next, confirm course visibility when the browser attaches the West layer after the Valley. Compare the nearby public parks against their own surveys before extending this treatment.
 
 ### Memory during map loads
 
