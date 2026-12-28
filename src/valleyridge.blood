@@ -1,8 +1,23 @@
 namespace projector
 
+// zoom_band centres full cameras on the two halves of each axis.
+// At n=224 the origins can be 1120 x 728 samples apart. Including
+// both guards gives 2400 x 1560 samples, up to 11 x 8 unaligned tiles.
+const RIDGE_WIDE_SLOTS:u64=11*8
+const RIDGE_WIDE_WORDS:u64=RIDGE_WIDE_SLOTS*65536
+
+// Regional indices are nonnegative. Ink and traffic must use the
+// same wrap on both axes, including through the old city boundary.
+@inline
+fn ridge_slot(col:i32,row:i32,wide:bool)->u64 {
+    if wide {return (row%8*11+col%11).to_u64()}
+    (row%5*7+col%7).to_u64()
+}
+
 struct RidgeAtlas {
     // The raised footprint is static across clock, light and weather changes.
-    lot_ids:[u64;35]=[0u64;35],lot_mode:i32=0
+    // Regional IDs are 1..10752. All 88 fit in less space than 35 u64s.
+    lot_ids:[u16;88]=[0u16;88],lot_mode:i32=0
     lot_bits:Vec<u8>=Vec.filled(0,0u8)
     details:Vec<u8>=Vec.filled(0,0u8),with_details:bool=false
     poles:Vec<u8>=Vec.filled(0,0u8)
@@ -11,13 +26,55 @@ struct RidgeAtlas {
     basin:Vec<u8>=Vec.filled(0,0u8),air:Conditions=Conditions{}
     lots:Vec<u8>=Vec.filled(0,0u8)
     streets:Vec<u8>=Vec.filled(0,0u8)
-    stored:[u64;35]=[0u64;35],ms:i64=0
+    stored:[u64;35]=[0u64;35],extra_keys:Vec<u64>=Vec.filled(0,0u64),ms:i64=0
     grid:Vec<u32>,misses:i32=0
+}
+
+@inline
+fn ridge_slots(r:RidgeAtlas)->u64 {
+    if r.ink.len()==RIDGE_WORDS && r.extra_keys.len()==0 {return r.stored.len()}
+    if r.ink.len()==RIDGE_WIDE_WORDS && r.extra_keys.len()==RIDGE_WIDE_SLOTS-r.stored.len() {
+        return RIDGE_WIDE_SLOTS
+    }
+    0
+}
+
+@inline
+priv fn ridge_store(mut r:RidgeAtlas,slot:u64,key:u64) {
+    let n=r.stored.len()
+    if slot<n {r.stored[slot]=key}
+    else {r.extra_keys[slot-n]=key}
+}
+
+priv fn ridge_clear_ink(mut r:RidgeAtlas) {
+    r.stored=[0u64;35]
+    for key in mut r.extra_keys {key=0}
 }
 
 fn ridge_atlas(move raw:Vec<u8>,move season:Vec<u8>,move roads:Vec<u8>)->RidgeAtlas {
     RidgeAtlas{base:move raw,climate:move season,roads:move roads,ink:Vec.filled(RIDGE_WORDS,0u32),
         grid:Vec.filled(CROP_SIZE,0u32)}
+}
+
+fn ridge_forget(mut r:RidgeAtlas) {
+    r.ms=0
+    r.misses=0
+    ridge_clear_ink(mut r)
+    r.lot_ids=[0u16;88]
+}
+
+// Select once before the first regional pane. Repeated selections keep
+// the resident tiles. Drop the old layout before allocating its replacement.
+// Empty and partially loaded atlases have no cache to switch.
+fn ridge_wide(mut r:RidgeAtlas,wide:bool) {
+    let words=if wide {RIDGE_WIDE_WORDS} else {RIDGE_WORDS}
+    if r.ink.len()==words || ridge_slots(r)==0 || r.grid.len()!=CROP_SIZE {return}
+    ridge_forget(mut r)
+    r.lot_bits=Vec.filled(0,0u8)
+    r.ink=Vec.filled(0,0u32)
+    let extra=if wide {RIDGE_WIDE_SLOTS-r.stored.len()} else {0u64}
+    r.extra_keys=Vec.filled(extra,0u64)
+    r.ink=Vec.filled(words,0u32)
 }
 
 // The 25 climate samples overlap the neighbouring sections at their
@@ -144,27 +201,28 @@ fn ridge_lot_stencil(mode:i32)->bool {
 
 // now drives transient water only. Keep ms as the unchanged terrain key.
 fn ridge_fill_frame(mut r:RidgeAtlas,w:ValleyTiles,ms:i64,force:bool,city:bool,now:i64)->bool {
-    if w.count==0 || w.count>30 || r.ink.len()!=RIDGE_WORDS || r.grid.len()!=CROP_SIZE ||
+    let slots=ridge_slots(r)
+    if w.count==0 || w.count>30 || slots==0 || r.grid.len()!=CROP_SIZE ||
        !ridge_crop(w) {return false}
     let l=RidgeSky{sky:mojave_sky(ms),phase:mojave_phase(ms)}
     let exposure=if r.basin.len()==BASIN_SIZE {basin_light(vegas_date(ms),r.air)} else {BasinLight{}}
     let mode=ridge_lot_mode(r.lots.len(),r.basin.len(),r.traffic.len())
     let cover=ridge_lot_stencil(mode)
-    let allocate=cover && r.lot_bits.len()!=LOT_SLOTS
+    let allocate=cover && r.lot_bits.len()!=slots*LOT_BITS
     // The optional file has its own identity, independent of the two VLT
-    // editions. Recreate the shared 35-slot cache when it arrives or leaves.
+    // editions. Invalidate both tag sets when it arrives or leaves.
     let details=r.details.len()==RIM_DETAILS && r.basin.len()==BASIN_SIZE &&
         valley_street_size(r.streets.len())
     let reset=force || allocate || mode!=r.lot_mode || r.with_details!=details
     r.with_details=details
-    if allocate {r.lot_bits=Vec.filled(LOT_SLOTS,0u8)}
+    if allocate {r.lot_bits=Vec.filled(slots*LOT_BITS,0u8)}
     if reset {
         r.lot_mode=mode
-        for k in 0u64..35 {r.lot_ids[k]=0}
+        for k in 0u64..slots {r.lot_ids[k]=0}
     }
     if ms!=r.ms || reset {
         r.ms=ms
-        for k in 0u64..35 {r.stored[k]=0}
+        ridge_clear_ink(mut r)
     }
     let written=0i32
     r.misses=0
@@ -174,16 +232,17 @@ fn ridge_fill_frame(mut r:RidgeAtlas,w:ValleyTiles,ms:i64,force:bool,city:bool,n
         if city && a.count==0 {continue}
         let col=(a.x-VALLEY_TILE_LEFT)/256
         let row=(a.y-VALLEY_TILE_TOP)/256
-        let slot=(row%5*7+col%7).to_u64()
+        let slot=ridge_slot(col,row,slots==RIDGE_WIDE_SLOTS)
         let off=slot*65536
-        let previous=r.stored[slot]
+        let n=r.stored.len()
+        let previous=if slot<n {r.stored[slot]} else {r.extra_keys[slot-n]}
         let receiver=if (previous&16383)==a.id {(previous&16384)!=0}
             else {basin_receiver(r.basin,col,row,exposure) || lots_near(r.lots,col,row) ||
                   (r.poles.len()==RIM_POLES && col>=38 && col<=83 && row>=27 && row<=48) ||
                   (details && rim_detail_near(r.details,col,row))}
         let key=ridge_key(a.id,receiver,exposure)
-        if r.stored[slot]!=key {
-            r.stored[slot]=0
+        if previous!=key {
+            ridge_store(mut r,slot,0)
             let length=if receiver {r.basin.len()} else {0u64}
             let limit=if details {RIM_DETAILS} else {0u64}
             if !ridge_tile_detail(mut r.ink[off..off+65536],r.base,r.climate,r.roads,r.streets,
@@ -192,14 +251,14 @@ fn ridge_fill_frame(mut r:RidgeAtlas,w:ValleyTiles,ms:i64,force:bool,city:bool,n
             if details {rim_detail_tile(mut r.ink[off..off+65536],r.details,col,row,exposure.level)}
             // Only new geography needs a fresh stencil. The ink still
             // repaints on every ordinary exposure or minute cache miss.
-            let save=cover && r.lot_ids[slot]!=a.id
+            let save=cover && r.lot_ids[slot]!=a.id.to_u16()
             let lo=if save {slot*LOT_BITS} else {0u64}
             let hi=if save {lo+LOT_BITS} else {0u64}
             valley_lots_cover(mut r.ink[off..off+65536],r.lots,r.basin,col,row,exposure,r.climate,
                 mut r.lot_bits[lo..hi])
-            if save {r.lot_ids[slot]=a.id}
+            if save {r.lot_ids[slot]=a.id.to_u16()}
             r.misses+=1
-            r.stored[slot]=key
+            ridge_store(mut r,slot,key)
         }
         let size=(a.clip.right-a.clip.left).to_u64()
         for yy in a.clip.top..a.clip.bottom {
@@ -230,4 +289,65 @@ test "Regional traffic stencils distinguish optional layers and empty fallbacks"
     assert ridge_lot_mode(0,BASIN_SIZE,RIM_SIZE)==1
     assert ridge_lot_mode(lot_next_size()-1,BASIN_SIZE,RIM_SIZE)==1
     assert ridge_lot_mode(lot_next_size(),0,RIM_SIZE)==0
+}
+
+test "Wide ridge holds all four guarded panes and switches only at a layout change" {
+    let r=ridge_empty()
+    ridge_wide(mut r,true)
+    assert r.ink.len()==0 && r.lot_bits.len()==0
+    assert ridge_slots(r)==0
+    r.ink=Vec.filled(RIDGE_WORDS,0u32)
+    r.grid=Vec.filled(CROP_SIZE,0u32)
+    r.stored[34]=7
+    r.lot_ids[34]=7
+    ridge_wide(mut r,false)
+    assert r.stored[34]==7 && r.lot_ids[34]==7 && r.ink.len()==RIDGE_WORDS
+    ridge_wide(mut r,true)
+    assert r.stored[34]==0 && r.lot_ids[34]==0 && r.ink.len()==RIDGE_WIDE_WORDS
+    assert r.lot_bits.len()==0 && !ridge_ready(r) && ridge_slots(r)==88
+    // Synthetic resident tiles, no map files. Any miss must fail the fill.
+    // n=224 at centre (-35088,-19448) touches columns 0..10 and rows 0..7.
+    let ms=1798479000000i64
+    r.ms=ms
+    r.lot_bits=Vec.filled(LOT_WIDE_SLOTS,0u8)
+    for j in 0u64..8 {
+        for i in 0u64..11 {
+            let slot=j*11+i
+            let id=j*128+i+1
+            ridge_store(mut r,slot,id)
+            r.lot_ids[slot]=id.to_u16()
+            r.ink[slot*65536]=id.to_u32()
+            r.lot_bits[slot*LOT_BITS+slot]=1
+        }
+    }
+    let pans=[(-37488i32,-21008i32),(-35248,-21008),(-37488,-19552),(-35248,-19552)]
+    for index in [0u64,1,2,3,3,2,1,0] {
+        ridge_wide(mut r,true)
+        let w=valley_tiles(pans[index].0,pans[index].1,false)
+        assert ridge_fill(mut r,w,ms,false,false) && r.misses==0
+        for k in 0u64..w.count {
+            let a=valley_tile(w,k)
+            let slot=(a.id-1)/128*11+(a.id-1)%128
+            assert r.lot_ids[slot]==a.id.to_u16()
+            assert lot_blocks(r.lot_bits,a.x+(slot%32).to_i32()*8,a.y+(slot/32).to_i32())
+            if a.x>=w.source.left && a.y>=w.source.top {
+                let dst=((a.y-w.source.top)*1281+a.x-w.source.left).to_u64()
+                assert r.grid[dst]==a.id.to_u32()
+            }
+        }
+    }
+    // The city owns this entire crop. Exercise the real reset paths
+    // without painting a replacement cache entry or reading any pack.
+    let home=valley_tiles(0,0,false)
+    assert ridge_fill(mut r,home,ms+60000,false,true)
+    assert r.stored[34]==0 && r.extra_keys[52]==0 && r.lot_ids[87]!=0
+    ridge_store(mut r,87,907)
+    assert ridge_fill(mut r,home,ms+60000,true,true)
+    assert r.extra_keys[52]==0 && r.lot_ids[87]==0
+    r.extra_keys.truncate(52)
+    assert ridge_slots(r)==0 && !ridge_fill(mut r,home,ms,false,true)
+    r.extra_keys.push(0)
+    ridge_wide(mut r,false)
+    assert r.ink.len()==RIDGE_WORDS && r.lot_bits.len()==0 && r.ms==0
+    assert r.extra_keys.len()==0 && r.lot_ids[87]==0 && ridge_slots(r)==35
 }
