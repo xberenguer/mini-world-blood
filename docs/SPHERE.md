@@ -1,19 +1,29 @@
 # Sphere playback
 
-The Sphere uses individually reviewed stills and short video segments from actual displays. The [official partnership gallery](https://www.thesphere.com/partnerships/gallery), [XO Art](https://www.thesphere.com/xo-art) and [Sphere Studios](https://www.spherestudios.com/work/exosphere-art) identify the works. Verify that a photograph shows the installation and distinguish its capture date from upload time. A mockup, an old filename or a title alone cannot establish what appeared on the surface.
+The desktop plays reviewed motion from recordings of the real display. There is no live schedule feed. The [partnership gallery](https://www.thesphere.com/partnerships/gallery), [XO Art](https://www.thesphere.com/xo-art) and [Sphere Studios](https://www.spherestudios.com/work/exosphere-art) help identify the works. Verify the installation, the actual source edit, any camera moves and the timing of each clip. Record the capture date separately from its publication date.
 
-The [renderer](../src/localled.blood) samples the photographed curvature, masks off the skyline and foreground, and derives both reflected pools from the same frame. Each crop is 64 × 58 RGB samples before conversion to printable cells. Lettering can disappear at this size.
+The [renderer](../src/localled.blood) reads a registered 64 × 58 RGB frame. Its curved mask protects the skyline and foreground. The two pools below the screen reflect that frame's average color. Lettering can disappear in the final printable characters. Without a valid local pack, the base surface remains visible. Public builds contain no media or substitute show.
 
-The order, the 15-second holds for stills and short fades are simulated. Motion excerpts run once at their measured speed with eight source samples per second. All seeking uses the selected motion clock, including reverse and reset. There is no live programming feed. The original illustrated shows and timed countdown have been removed. Without a valid local pack the renderer leaves the base surface alone.
+## Local motion pack
 
-## Building a local pack
+Prepare silent recordings that you have permission to use, keeping every source exposure in order. Export headerless 64 × 58 RGB24 video with the center near (32,30) and the cap radius near 31. Check the crop throughout, especially at edits, then watch at actual display scale. Reject camera shake masquerading as animation, stills, slideshows and incomplete sequences.
 
-Use your own reviewed, permitted source images. Prepare a tightly registered 64 × 58 RGB24 frame or a headerless sequence of up to 480 frames at 8 fps. Place the center near (32,30), radius 31, leaving the physical base below the visible lower boundary. Check at least the first, middle and last frames against the curved mask.
+Keep the manifest and all files private. Each item in the JSON array needs the following fields.
 
-Keep a private JSON array with one object per work. Each has a unique positive integer `id`, `title`, `source` URL, relative `file`, `fps` (0 for stills), `sha256` of the reviewed raw pixels and `verified` set to true after inspection. Use stable IDs even when a web gallery reorders its cards. Do not put source files or the local manifest in the public tree.
+| Field | Meaning |
+| --- | --- |
+| `id` | Unique positive 32-bit integer, stable across gallery reorderings |
+| `title`, `source` | Work title and URL for the actual recording |
+| `file` | Path to raw video beneath the manifest directory |
+| `fps` | Integer or exact fraction string, e.g. `"24000/1001"` |
+| `sha256` | SHA-256 of the reviewed RGB bytes |
+| `verified`, `motion_reviewed` | Set both to `true` only after review |
 
 ```sh
 python3 tools/pack_sphere.py /path/to/manifest.json /path/to/staging/xoled.bin
+python3 -m unittest discover -s tools -p 'test_pack_sphere.py'
 ```
 
-The [packer](../tools/pack_sphere.py) rejects changed pixels, duplicate IDs and inconsistent frame sizes. It writes atomically. The player checks the LED2 directory and CRC32C before use. Limits are 512 works and 32 MiB. Stage the pack beside the executable, inspect playback, then restart with the verified files. Public screenshots use an empty surface. Media and packs are excluded from the source release.
+The [packer](../tools/pack_sphere.py) writes atomically. The LED3 directory records the ID, exposure count and exposure length in ticks of a 120 kHz clock. The limits are 512 works and 64 MiB total. The player accepts exact rates from 8 to 60 fps on that clock. It rejects incomplete frames, bad checksums and a second of identical screen samples. Pixel changes alone cannot establish that motion is genuine. Older LED2 clips can still play at 8 fps when every clip passes the same motion checks. Rebuild older mixed packs before upgrading.
+
+Playback follows ascending IDs and cuts directly between recordings at their actual duration. Order and repetition are local choices. The motion clock supports reverse, hold and reset without keeping an independent video cursor. Inspect a full cycle, including every boundary, before installing the pack beside the executable.
