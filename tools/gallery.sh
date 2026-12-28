@@ -172,7 +172,7 @@ while read -r name ms x y col row cols rows frames step fps poster; do
         # Bash 3.2 treats an empty array as unset with nounset enabled.
         args=("$capture" "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step")
         if [[ $name == bepis* ]]; then args+=(--require-bepis); fi
-        if [[ $name == example-flight-* ]]; then args+=("--example=$name"); fi
+        if [[ $name == example-flight-* || $name == example-lake-sahara ]]; then args+=("--example=$name"); fi
         "$gallery" "${args[@]}"
         encode "$name" "$width" "$height" "$frames" "$fps" "$poster"
         rm frame-*.ppm
