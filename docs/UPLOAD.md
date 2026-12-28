@@ -71,6 +71,18 @@ Build a control and a candidate from the same release configuration. Give both t
 
 Require all 96 rows, four backing sizes, changing RGB and the inactive, click-through placement check on every run. Keep the first launch and report failures. Compare the paired command-to-order and command-to-second times, frame 2 interval, show, first poll request and cost, and all later gaps above 25 ms. Check the overlap line for skipped work. A shorter second interval on its own cannot establish a faster launch.
 
+Four paired signed starts on an Apple silicon Mac compared `7b78e98` with `dd9a434` using identical map and image inputs. The candidate ordered its window and submitted its second frame earlier in all four pairs. Its extra peek ran each time. There were no fallback copies. Times below are medians in milliseconds.
+
+| Measurement | Control | Overlapped |
+| --- | ---: | ---: |
+| Command to window ordering | 2,395 | 2,287 |
+| Command to second submission | 2,429 | 2,320 |
+| Second frame interval | 42.9 | 33.1 |
+| First poll after ordering | 30.2 | 25.0 |
+| 95th percentile after frame 2 | 17.8 | 18.3 |
+
+All eight starts had one interval above 25 ms at frame 2 and none later. The sample supports a quicker start on this configuration. It shows no improvement in sustained frame pacing. The desktop background keeps its previous startup sequence.
+
 ### Desktop display checks
 
 The desktop window checks the main display bounds on the first active tick after a second has elapsed, even when the view is quiet or fully covered. This lets the window recover if a display change leaves it off screen. Hidden and minimized windows pause the check. On return, one check covers the elapsed time. The host resizes only its own window when the bounds differ.
