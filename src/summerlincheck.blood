@@ -1,0 +1,84 @@
+namespace projector
+
+// Check static crops against the scalar reference separately from
+// dynamic glyphs. In particular hit the half-column on either side of
+// the join and jump from a southern row directly to a northern one.
+fn summerlin_check(day:[u32],night:[u32],margins:[u32],dark:[u32],move map:South)->i32
+        needs {std.sys.Fs,std.sys.Stdio} {
+    if !summerlin_ready(map) {
+        std.sys.Stdio.eprintln("Need both western surveys at version 2 and matching earlier maps")
+        return 3
+    }
+    let city=window_city()
+    city.cache.south=map
+    city.cache.terrain=Vec.filled(day.len(),0u32)
+    let rtc=rtc_load()
+    let noon=1798401600000i64
+    let sunset=noon+(vegas_date(noon).sunset-720).to_i64()*60000
+    let checks=0i64
+    let repeat=0i64
+    let copy=Vec.filled(city.pixels.len(),0u32)
+    for ms in [noon,sunset,noon+36000000] {
+        let period=if ms==noon {"noon"} else if ms==sunset {"sunset"} else {"night"}
+        for p in [summerlin_pan(PAN_SUMMERLIN,PAN_NORTH),summerlin_pan(PAN_SUMMERLIN+1,PAN_NORTH+1),
+                summerlin_pan(PAN_SUMMERLIN,4736),summerlin_pan(PAN_SUMMERLIN+1,4735),
+                summerlin_pan(-9728,3780),summerlin_pan(-9727,3781),summerlin_pan(-10080,-700),
+                summerlin_pan(-10079,-699),summerlin_pan(-9671,4735),summerlin_pan(-9670,4736),
+                summerlin_pan(-9669,4736),summerlin_pan(-9668,4735),summerlin_pan(-9669,4734),
+                summerlin_pan(-8390,4700),summerlin_pan(-8390,802),summerlin_pan(-8391,803),
+                summerlin_pan(-7112,4735),summerlin_pan(-7111,4736),summerlin_pan(-7110,4736),
+                summerlin_pan(-7109,4735),summerlin_pan(-7110,4734),summerlin_pan(-7111,4734),
+                summerlin_pan(-7111,-3327),summerlin_pan(-7110,-3328),summerlin_pan(-7109,-3327),
+                summerlin_pan(-7111,-3328),summerlin_pan(-7110,-3327),summerlin_pan(-7111,-3327),
+                summerlin_pan(-6388,-3316),summerlin_pan(-2758,0),summerlin_pan(-2757,0),
+                summerlin_pan(-7110,1),summerlin_pan(-7111,0),summerlin_pan(-7112,-1)] {
+            city.pan=summerlin_pan(p.x,p.y)
+            let elapsed=(checks+repeat)*33
+            if !window_frame(mut city,day,night,margins,dark,rtc,ms,elapsed,[],[]) {return 4}
+            if city.pan.x!=p.x || city.pan.y!=p.y ||
+                    !survey_matches(city.cache.terrain,city.frame,city.sides,city.cache.south,p,city.level) {
+                std.sys.Stdio.eprintln("Summerlin crop differs at ${p.x},${p.y} · ${period} · check ${checks}")
+                return 5
+            }
+            if p.x== -9728 && ppm_frame("summerlin-ballpark-${period}.ppm",city.pixels)!=0 {return 3}
+            if p.x== -10080 && ppm_frame("summerlin-shores-${period}.ppm",city.pixels)!=0 {return 3}
+            if p.x== -8390 && p.y==802 && ppm_frame("summerlin-join-${period}.ppm",city.pixels)!=0 {return 3}
+            checks+=1
+        }
+        for p in [summerlin_pan(-9728,3780),summerlin_pan(-10080,-700),
+                summerlin_pan(-9670,4735),summerlin_pan(-7110,3600),summerlin_pan(-8390,802)] {
+            for step in [0i32,0,1,2,1,0,-1,0] {
+                city.pan=summerlin_pan(p.x+step,p.y+step)
+                let result=west_redraw(mut city,mut copy,day,night,margins,dark,rtc,ms+repeat*67,(checks+repeat)*33)
+                if result!=0 {return result}
+                repeat+=1
+            }
+        }
+    }
+    // Reuse the same camera across dates at full daylight, leap day
+    // and New Year. Check both sides of the half-sample boundary.
+    for x in [-8390i32,-8389] {
+        city.pan=summerlin_pan(x,802)
+        for ms in [1768507200000i64,1784142000000,1709236800000,1798790399999,1798790400000,1768507200000] {
+            let result=west_redraw(mut city,mut copy,day,night,margins,dark,rtc,ms,(checks+repeat)*33)
+            if result!=0 {return result}
+            repeat+=1
+        }
+    }
+    // Hold and revisit the field through a gate, first pitch, exits,
+    // the August weather suspension and both games the following day.
+    if city.cache.south.aviators is .Some(_) {
+        for ms in [1774662960000i64,1774663860000,1774673760000,1786762379999,
+                1786762380000,1786838700000,1786846980000,1786849380000,noon+36000000,
+                1774663860000] {
+            for step in [0i32,1,1,0] {
+                city.pan=summerlin_pan(-9728+step,3780+step)
+                let result=west_redraw(mut city,mut copy,day,night,margins,dark,rtc,ms,(checks+repeat)*33)
+                if result!=0 {return result}
+                repeat+=1
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("${checks} independent Summerlin crops · ${repeat} full redraws · noon, sunset and night")
+    0
+}

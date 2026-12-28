@@ -2,9 +2,9 @@
 
 An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas keeps local time, down to the queues at traffic lights and the last fountain show at midnight.
 
-**[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · [144 things to find and 129 replay links](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
+**[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · [149 things to find and 152 replay links](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
 
-[30 animations with close-ups](docs/WATCH.md) · [Replays by date](docs/REPLAYS.md) · [City details](docs/DETAILS.md) · [Ideas](docs/IDEAS.md)
+[36 animations with close-ups](docs/WATCH.md) · [Replays by date](docs/REPLAYS.md) · [City details](docs/DETAILS.md) · [Ideas](docs/IDEAS.md)
 
 <a href="https://xberenguer.github.io/mini-world-blood/"><img src="https://xberenguer.github.io/mini-world-blood/gallery/strip.webp?v=c892542" alt="The illustrated central Strip at night, looking across the High Roller toward Bellagio" width="100%"></a>
 
@@ -122,6 +122,8 @@ For the STRAT, Arts District and Downtown, follow [the optional north map instru
 The [optional valley extension](docs/VALLEY.md) adds Town Square, Sunset Park, Silverton and South Point. With the north and south maps installed, run `./projector --valley-prepare` in the same directory. This uses the public Nevada extract already on disk. It leaves the two existing maps and original artwork alone.
 
 The [west valley](docs/WEST.md) adds North Las Vegas Airport, Springs Preserve and [Lake Sahara](docs/SAHARA.md). Use `./projector --sun-prepare` and `./projector --west-prepare` with the same Nevada extract. Pan left or pick **LV → West valley** on macOS. The view stays where you put it. You can also [capture a fixed camera and time](DEVELOPMENT.md#reproduce-a-camera-view-on-linux-or-macos) without opening a window.
+
+Continue to [Summerlin](docs/SUMMERLIN.md) with `./projector --summerlin-prepare` after preparing the matching west survey. In the browser, choose **Las Vegas Ballpark** or **Desert Shores** to load the next map. On the Mac both stops are under **LV → West valley**. [Catch the first pitch](https://xberenguer.github.io/mini-world-blood/#view=1774663860000,-9728,3780) or [watch the paddle boat](https://xberenguer.github.io/mini-world-blood/#view=1784395854000,-10080,-700).
 
 For an [offline frame on macOS or Linux](DEVELOPMENT.md#reproduce-a-camera-view-on-linux-or-macos), run `./projector --view-proof 1798428750000 1361 1061` in the prepared data directory. It writes `view-proof.ppm` without opening a window, contacting a feed or moving the desktop.
 

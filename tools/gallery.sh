@@ -35,8 +35,15 @@ if [[ $mode != check ]]; then
     # The archive also visits Spanish Trail, across the west join.
     # Only site mode can opt into the separately verified Pages inputs.
     layers=(south north valley sun)
-    if [[ $mode == render ]]; then layers+=(west); fi
+    if [[ $mode == render || -f "$maps/west.bin.gz" ]]; then
+        layers+=(west)
+        if [[ -f "$maps/summerlin.bin.gz" ]]; then layers+=(summerlin); fi
+    fi
     for map in "${layers[@]}"; do
+        [[ -f "$maps/$map.bin.gz" && ! -L "$maps/$map.bin.gz" ]] || {
+            echo "Missing regular map archive $map.bin.gz" >&2
+            exit 3
+        }
         gzip -dc "$maps/$map.bin.gz" > "$map.bin"
     done
     if command -v sha256sum >/dev/null; then check=(sha256sum -c -)
@@ -54,22 +61,23 @@ EDITION
         capture=--take
     fi
     if [[ -f "$maps/index.html" ]] && grep -Fq 'District outlines' "$maps/index.html"; then
-        for map in "${layers[@]}"; do
-            grep -F "  $map.bin" "$root/web/build/district.sha256"
-        done > district
-        [[ $(wc -l < district) == "${#layers[@]}" ]]
-        "${check[@]}" < district
+        manifest="$root/web/build/district.sha256"
+        west_v1=207b7aa31768baacd7558df8ada11dd483054f938b5ffb0e5536566f059d483a
     else
-        "${check[@]}" <<'SHA256'
-b18a7acfe57b28807954fe38f70a2de6f34a3729fff81b392aefd9f1adb01d6d  north.bin
-9b732abd8b2ec3b7478ab7d02cde45d8cf5e1b12ca8a2a3c87f9bebc9e9a44a2  south.bin
-8f9269c2b85595ce5b3673269b1b544e32c82b3d8b81f6383184ee4a4a2ef0dc  sun.bin
-11c81962f75b0a6567fe2aef5368c9c1729a587d3a8ad0835c5c7648316446ab  valley.bin
-SHA256
-        if [[ $mode == render ]]; then
-            echo '2e96ad9bf36049cd93e147bcbd1e7121bce12be4134514b00a877e5b144f9f60  west.bin' | "${check[@]}"
-        fi
+        manifest="$root/web/build/survey.sha256"
+        west_v1=2e96ad9bf36049cd93e147bcbd1e7121bce12be4134514b00a877e5b144f9f60
     fi
+    # The previous release can still render every earlier crop. Blood
+    # requires a v2 West before extending the camera into Summerlin.
+    for map in "${layers[@]}"; do
+        if [[ $map == west ]] && printf '%s  west.bin\n' "$west_v1" | "${check[@]}" >/dev/null 2>&1; then
+            printf '%s  west.bin\n' "$west_v1"
+        else
+            grep -F "  $map.bin" "$manifest"
+        fi
+    done > expected-maps
+    [[ $(wc -l < expected-maps) == "${#layers[@]}" ]]
+    "${check[@]}" < expected-maps
 fi
 
 # Prefer RGB throughout. Chroma subsampling and dithering can add a third

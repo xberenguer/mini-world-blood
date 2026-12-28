@@ -1,0 +1,75 @@
+namespace projector
+
+// Desert Shores Community Association, Lagoon Beach Park. The dated
+// Shore Talk notice takes priority over the general park calendar.
+@derive(Copy,Eq)
+struct ShoreHours {close:i32=0,pool:bool=false}
+@derive(Copy,Eq)
+struct ShoreDay {
+    heat:i32=0,boat:i32=0,cap:i32=0,pair:i32=0,third:i32=0,offset:i32=0
+}
+
+fn shore_visible(p:Pan)->bool {
+    p.summerlin && south_overlap(p, -4279,74, -4241,112)
+}
+
+fn shore_registered(raw:[u8])->bool {
+    // The two surveys use identical pitches. Shift the six sand,
+    // lagoon and lake samples into the West reader's coordinate space.
+    let w=WEST_WIDTH
+    west_site_stamp(raw,[(w-4263,110),(w-4257,104),(w-4264,103),
+        (w-4271,90),(w-4265,85),(w-4248,86)])==0xc4c63377ca7ead23
+}
+
+fn shore_hours(t:VegasTime)->ShoreHours {
+    if t.month==1 || t.month==12 {return ShoreHours{}}
+    let weekend=t.weekday==0 || t.weekday==6
+    if t.month<5 || t.month>9 {
+        if !weekend || (t.year==2026 && t.month==2 && t.day<7) {return ShoreHours{}}
+        return ShoreHours{close:960}
+    }
+    if t.year==2026 && t.month==9 && t.day>27 {return ShoreHours{}}
+    // Last Monday in May through the first Monday in September.
+    // The 2026 summer session began the Friday before Memorial Day.
+    let may=if t.year==2026 {t.day>=22} else {t.day-(t.weekday+6)%7>=25}
+    let sep=t.day+(8-t.weekday)%7<=7
+    if (t.month==5 && !may) || (t.month==9 && !sep) {
+        return ShoreHours{close:1080,pool:weekend || t.weekday==5}
+    }
+    ShoreHours{close:t.sunset,pool:true}
+}
+
+fn shore_active(d:ShoreDay)->bool {d.boat>0 || d.cap>0}
+
+fn shore_day(t:VegasTime,clock:DistrictClock)->ShoreDay {
+    let hours=shore_hours(t)
+    let ms=minute_ms(t,clock.now).to_i32()
+    let left=hours.close*60000-ms
+    if left<=0 || ms<36000000 {return ShoreDay{}}
+    let sky=if clock.sky.interpolated {clock.sky} else {settled(clock.sky)}
+    let dry=256-std.num.max(sky.wet,sky.storm_light)
+    let heat=breeze_heat(t,ms)
+    let d=ShoreDay{heat:heat,offset:hours.close%2*60000}
+    if dry<=0 {return d}
+    let date=t.year*512+t.month*32+t.day
+    let early=ms-36000000
+    // End the final circuit at the park's earlier boat cutoff. Group
+    // departures in twelve-minute visits with a short fade at the dock.
+    let ride=left-3600000
+    if ride>0 {
+        let span=720000
+        let slot=(ride-1)/span
+        let remain=ride-slot*span
+        let ramp=lamp_fade(std.num.min(early,std.num.min(remain,span-remain)),7500)
+        let demand=285-lamp_fade(heat-915,130)*190/256-lamp_fade(620-heat,160)*168/256
+        let seats=lamp_fade(demand-grain(date,slot+1901)%256,25)
+        d.boat=seats*ramp/256*dry/256
+    }
+    if hours.pool {
+        let gate=lamp_fade(std.num.min(early,left),90000)*dry/256
+        d.cap=gate*lamp_fade(heat-610,115)/256
+        d.pair=d.cap*lamp_fade(heat-720,90)/256
+        d.third=d.pair*lamp_fade(heat-810,90)/256
+    }
+    d
+}

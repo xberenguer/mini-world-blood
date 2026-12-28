@@ -105,19 +105,19 @@ fn web_extend(mut map:South,part:i32)->bool needs {Browser} {
     false
 }
 
-// A new worker supplies the number of available bytes and reports a
-// canceled download with a negative count. Older workers always return
-// zero here and send the whole map via web_extend. No pointer survives a
-// browser call and no partial map can be seen by the renderer.
-fn web_west_input(mut raw:Vec<u8>,mut sum:WestChecksum) needs {Browser} {
+// Both western sheets have the same byte budget. The worker streams
+// one at a time and reports a canceled transfer with a negative count.
+// Older workers can still send a whole west file via web_extend.
+// Part 10 belongs to weather and never contributes to a map checksum.
+fn web_west_input(part:i32,mut raw:Vec<u8>,mut sum:WestChecksum) needs {Browser} {
     let none=[0u8]
-    let count=Browser.data(9,mut none[..0])
+    let count=Browser.data(part,mut none[..0])
     if count==0 {return}
     let start=raw.len()
     if count>0 && count.to_u64()<=WEST_FILE-start {
         if start==0 {raw=Vec.with_capacity<u8>(WEST_FILE)}
         raw.resize_u8(start+count.to_u64(),0)
-        if Browser.data(9,mut raw[start..])==1 {
+        if Browser.data(part,mut raw[start..])==1 {
             west_scan(mut sum,raw)
             return
         }
@@ -183,15 +183,24 @@ fn web_view(mut city:WindowCity,mut nav:MacNavigation,mut input:MacInput,mut clo
     if year<2020 || year>2099 {return 0}
     let x=events[270]
     let y=events[271]
-    if x<PAN_FAR_WEST || x>PAN_FAR_EAST || y<PAN_NORTH || y>PAN_FAR_SOUTH {return 0}
+    if x<PAN_SUMMERLIN || x>PAN_FAR_EAST || y<PAN_NORTH || y>PAN_FAR_SOUTH {return 0}
     let first=south_pan(x,y)
-    let need=if x<PAN_WEST {4i32} else if x>PAN_EAST || y>PAN_SOUTH {3}
+    let need=if x<PAN_FAR_WEST {5i32} else if x<PAN_WEST {4} else if x>PAN_EAST || y>PAN_SOUTH {3}
         else if first.x!=x || first.y!=y {2} else {1}
     if layer<need {return need}
     mac_restore(MacAnchor{active:true,x:x,y:y},mut city.pan,true,mut nav)
     web_select(mut city,mut input,mut clock,at-real,ms)
     clock.replay=true
     0
+}
+
+// The tour still visits only its original stops. Keep the manually
+// loaded bounds available when the visitor interrupts it or goes Home.
+fn web_tour(elapsed:i64,current:Pan)->Pan {
+    let p=mac_map_camera(13,elapsed,current.north,current.valley)
+    p.west=current.west
+    p.summerlin=current.summerlin
+    p
 }
 
 // Resolve a wall-clock time on the selected Las Vegas calendar, independent of
@@ -313,15 +322,17 @@ pub fn browser()->i32 needs {Browser} {
         // A transfer resumes the suspended city without advancing the
         // clock, consuming queued input or rendering an extra frame.
         if action==2 {
-            if layer==3 {web_west_input(mut west,mut checksum)}
+            if layer==3 {web_west_input(9,mut west,mut checksum)}
+            else if layer==4 {web_west_input(11,mut west,mut checksum)}
             continue
         }
         let real=events[0].to_i64()*86400000+events[1].to_i64()
         let ms=events[2].to_i64()
         let extra=false
         if events[4]==layer+1 {
-            if layer==3 && west.len()!=0 {
-                extra=west_receive(mut city.cache.south,move west,.Some(checksum))
+            if (layer==3 || layer==4) && west.len()!=0 {
+                if layer==3 {extra=west_receive(mut city.cache.south,move west,.Some(checksum))}
+                else {extra=summerlin_receive(mut city.cache.south,move west,.Some(checksum))}
                 west=Vec.filled(0,0u8)
                 checksum=WestChecksum{}
             } else {extra=web_extend(mut city.cache.south,layer+1)}
@@ -332,6 +343,13 @@ pub fn browser()->i32 needs {Browser} {
             city.pan.north=layer>=2
             city.pan.valley=layer>=3
             city.pan.west=layer>=4
+            city.pan.summerlin=layer>=5
+            // A v1 west file is still usable. Only a verified v2 pair
+            // can extend the camera across its western edge.
+            if layer==4 && summerlin_sources(city.cache.south) {
+                let empty=[0u8]
+                let _=Browser.data(11,mut empty[..0])
+            }
         }
         if events[5]!=0 || extra {
             if events[5]!=0 || art!=0 {art=web_ground(mut day,mut night,mut md,mut mn,mut city.cache.south)}
@@ -387,7 +405,7 @@ pub fn browser()->i32 needs {Browser} {
         web_dispatch(mut city,mut nav,mut input,mut clock,events,ms,real)
         let waiting=web_view(mut city,mut nav,mut input,mut clock,events,layer,ms,real)
         mac_pulse(mut input,ms)
-        if nav.choice==13 {city.pan=mac_map_camera(13,ms-nav.start_ms,city.pan.north,city.pan.valley)}
+        if nav.choice==13 {city.pan=web_tour(ms-nav.start_ms,city.pan)}
         let keys=input.keys.events[..input.keys.count]
         let wall=real+web_clock(city.dial,keys,mut clock,ms)
         if !window_start(mut city,day,night,md,mn,wall,ms,keys,blank[..0]) {return 2}
@@ -424,13 +442,15 @@ test "Web replay validates Pacific years and both camera limits before asking fo
     let first=1577865600000i64
     let last=4102473599999i64
     for bad in [web_test_link(0,0,0),web_test_link(first-1,PAN_FAR_WEST,0),
-            web_test_link(last+1,0,0),web_test_link(real,PAN_FAR_WEST-1,0),
+            web_test_link(last+1,0,0),web_test_link(real,PAN_SUMMERLIN-1,0),
             web_test_link(real,PAN_FAR_EAST+1,0),web_test_link(real,0,PAN_NORTH-1),
             web_test_link(real,0,PAN_FAR_SOUTH+1)] {
         assert web_view(mut city,mut nav,mut input,mut clock,bad,1,0,real)==0
         assert !clock.replay && clock.shift==0 && city.pan.x==27 && city.pan.y==65
     }
     for row in [(first,PAN_FAR_WEST,PAN_NORTH,4i32),(last,PAN_FAR_EAST,PAN_FAR_SOUTH,3),
+            (first,PAN_SUMMERLIN,PAN_FAR_SOUTH,5),(last,PAN_FAR_WEST-1,PAN_NORTH,5),
+            (real,-9728,3780,5),(real,-10080,-700,5),(real,-6714,3096,4),
             (real,PAN_WEST,0,2),(real,-368,-1243,2),(real,0,0,1)] {
         let words=web_test_link(row.0,row.1,row.2)
         for layer in 1i32..row.3 {
@@ -440,6 +460,7 @@ test "Web replay validates Pacific years and both camera limits before asking fo
         city.pan.north=row.3>=2
         city.pan.valley=row.3>=3
         city.pan.west=row.3>=4
+        city.pan.summerlin=row.3>=5
         assert web_view(mut city,mut nav,mut input,mut clock,words,row.3,9000,real+9000)==0
         let wall=real+9000+web_clock(city.dial,[],mut clock,9000)
         window_controls(mut city,wall,9000,[],[])
@@ -447,6 +468,33 @@ test "Web replay validates Pacific years and both camera limits before asking fo
         assert city.pan.x==row.1 && city.pan.y==row.2
         clock=WebClock{}
         city.pan=south_pan(27,65)
+    }
+}
+
+test "Web tour preserves checked western sheets without adding a tour stop" {
+    for initial in [valley_pan(0,0),west_pan(-6714,3096),summerlin_pan(-10080,-700)] {
+        let has_west=initial.west
+        let has_summerlin=initial.summerlin
+        let city=window_city()
+        city.pan=initial
+        let nav=MacNavigation{}
+        mac_navigate(mut nav,mut city,13,0)
+        for ms in [0i64,9000,36000,87000,190000] {
+            let expected=mac_map_camera(13,ms,true,true)
+            city.pan=web_tour(ms,city.pan)
+            assert city.pan.x==expected.x && city.pan.y==expected.y
+            assert city.pan.west==has_west && city.pan.summerlin==has_summerlin
+        }
+        mac_navigate(mut nav,mut city,MAC_MANUAL,190000)
+        mac_navigate(mut nav,mut city,29,190100)
+        assert (nav.choice==29)==has_summerlin
+        if has_summerlin {
+            assert city.pan.x== -9728 && city.pan.y==3780
+            mac_navigate(mut nav,mut city,28,190200)
+            assert city.pan.summerlin && city.pan.x== -6714
+            mac_navigate(mut nav,mut city,30,190300)
+            assert city.pan.x== -10080 && city.pan.y== -700
+        }
     }
 }
 

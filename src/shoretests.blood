@@ -1,0 +1,131 @@
+namespace projector
+
+priv fn shore_at(ms:i64)->ShoreDay {
+    shore_day(vegas_date(ms),DistrictClock{now:ms,phase:ms})
+}
+
+test "Desert Shores follows the 2026 notice and resumes the general holiday rule" {
+    for ms in [1767290400000i64,1769968800000,1709229600000,1790614800000,
+            1796493600000,1798790399999,1798790400000,1798790400001] {
+        assert shore_hours(vegas_date(ms))==ShoreHours{}
+        assert shore_at(ms)==ShoreDay{}
+    }
+    for ms in [1770487200000i64,1772989200000,1777222800000,1791046800000,
+            1793556000000,1795975200000] {
+        assert shore_hours(vegas_date(ms))==ShoreHours{close:960}
+        assert shore_at(ms-1)==ShoreDay{} && shore_at(ms).heat>0
+        assert shore_at(ms+5*3600000).boat==0
+        assert shore_at(ms+6*3600000-1).heat>0
+        assert shore_at(ms+6*3600000)==ShoreDay{}
+    }
+    for ms in [1777654800000i64,1789146000000,1790528400000,1811696400000] {
+        assert shore_hours(vegas_date(ms))==ShoreHours{close:1080,pool:true}
+    }
+    for ms in [1777914000000i64,1779382800000,1788886800000,1820336400000] {
+        assert shore_hours(vegas_date(ms))==ShoreHours{close:1080}
+        assert shore_at(ms+4*3600000).cap==0
+    }
+    for ms in [1779469200000i64,1779728400000,1788800400000,1811782800000,1820250000000] {
+        let t=vegas_date(ms)
+        assert shore_hours(t)==ShoreHours{close:t.sunset,pool:true}
+        let end=ms+(t.sunset-600).to_i64()*60000
+        assert shore_at(end-3600000).boat==0 && shore_at(end-3600000).cap>0
+        assert shore_at(end-1).heat>0 && shore_at(end)==ShoreDay{}
+    }
+}
+
+test "Desert Shores returns the boat before swimmers leave and responds to heat and rain" {
+    let open=1777827600000i64
+    assert shore_at(open-1)==ShoreDay{} && !shore_active(shore_at(open))
+    let stop=open+7*3600000
+    assert shore_at(stop-22000).boat==256 && shore_at(stop-22000).cap==256
+    assert shore_at(stop-3750).boat==128 && shore_at(stop).boat==0
+    assert shore_at(stop+1800000).cap==256
+    assert shore_at(stop+3600000)==ShoreDay{}
+    assert shore_at(1770492651000).cap==0 && shore_at(1770492651000).boat>0
+    let ms=1784395854000i64
+    let hot=shore_at(1784412044000)
+    let dry=shore_at(ms)
+    assert dry.boat==256 && dry.third==256
+    assert hot.heat>dry.heat && hot.boat==0 && hot.third==256
+    for sky in [Conditions{rain:true},Conditions{storm:true}] {
+        assert !shore_active(shore_day(vegas_date(ms),DistrictClock{now:ms,phase:ms,sky:sky}))
+    }
+    let sky=Conditions{interpolated:true,wet:128}
+    let wet=shore_day(vegas_date(ms),DistrictClock{now:ms,phase:ms,sky:sky})
+    assert wet.boat==128 && wet.third==128 && shore_at(ms)==dry
+}
+
+test "Desert Shores keeps the paddle boat on Lake Jacqueline and all caps inside the lagoon" {
+    let origin=site_origin(36.206241, -115.267343)
+    let ranges=[( -8545i32, -8497i32,157i32,181i32),( -8541, -8530,206,210),
+        ( -8521, -8509,208,213),( -8525, -8519,202,208)]
+    for lane in 0i32..4 {
+        let box=ranges[lane.to_u64()]
+        let prior=shore_pose(0,lane)
+        for i in 0i64..1201 {
+            let q=shore_pose(i*100,lane)
+            let pt=site_point(origin,q.e,q.n,0.0)
+            assert pt.x>=box.0.to_f64() && pt.x<=box.1.to_f64()
+            assert pt.y>=box.2.to_f64() && pt.y<=box.3.to_f64()
+            let dx=prior.e-q.e
+            let dy=prior.n-q.n
+            assert dx*dx+dy*dy<0.27*0.27
+            prior=q
+        }
+    }
+    let start=shore_pose(0,0)
+    assert start.e==25.0 && start.n==61.0 && start.speed==0.0
+    assert shore_pose(60000,0).speed==1.0
+    assert shore_pose( -2000,0).speed==0.0
+    assert std.f64.abs(shore_pose(118000,0).e-start.e)<0.000001
+}
+
+test "Desert Shores marks clipped, moving and held ASCII cells and blends a released clock" {
+    assert !shore_visible(west_pan( -7100, -700)) && !shore_registered([])
+    assert !shore_visible(summerlin_pan( -9728,3780)) && shore_visible(summerlin_pan( -10080, -700))
+    let pix=Vec.filled(2560*1664,0x20321bu32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let mask=Vec.filled(WEST_SUN_BYTES,0u8)
+    let ref=Vec.filled(80*80,0x20321bu32)
+    let at=1784395854000i64
+    let t=vegas_date(at)
+    for i in 0i32..13 {
+        if i==1 {for value in mut mask {value=255}}
+        let p=match i {
+            8=>summerlin_pan( -8520, -700),9=>summerlin_pan( -11080, -700),
+            10=>summerlin_pan( -10080,185),11=>summerlin_pan( -10080, -1479),
+            _=>summerlin_pan( -10080+i%2, -700+(i/2)%2)
+        }
+        let phase=if i>=5 && i<=7 {at-31800} else {at}
+        let join=if i==5 || i==7 {MotionJoin{outgoing:at,weight:if i==5 {256} else {128}}}
+            else {MotionJoin{}}
+        let tiles=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        shore_draw(mut pix,mut keys,mut tiles,p,mask,t,DistrictClock{now:at,phase:phase},join,shore_at(at))
+        let count=0i32
+        let changed=0i32
+        for j in 0u64..ref.len() {
+            let x= -8560+(j%80).to_i32()-p.x
+            let y=147+(j/80).to_i32()-p.y
+            if x<0 || y<0 || x>=2560 || y>=1664 {continue}
+            let k=(2560*y+x).to_u64()
+            if i==1 {ref[j]=pix[k]}
+            if pix[k]!=ref[j] {changed+=1}
+            if pix[k]==0x20321b {continue}
+            count+=1
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(512*row+col).to_u64()]==0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            if i!=12 {pix[k]=0x20321b}
+        }
+        if i==0 {assert count==0 && tiles==0}
+        else if i>=8 && i<=11 {assert count>0} else {assert count>28}
+        if i==6 || i==7 {assert changed>20} else {assert changed==0}
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+}

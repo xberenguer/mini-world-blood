@@ -19,7 +19,9 @@
 
 Reload to replay the original moment. **Now** or **0** returns to live time at the same camera and removes the replay fragment. Moving around never rewrites the link. During a download, move the camera or use a clock control to cancel the pending replay. A failed map leaves the previous view usable.
 
-The fragment stores `#view=UTC_MILLISECONDS,PAN_X,PAN_Y`. Use decimal integers and a Las Vegas date in 2020–2099. The camera spans −7110 to 7226 horizontally and −3328 to 4736 vertically. Invalid links leave the normal startup unchanged. The browser sends no fragment to the server and saves no view preferences. Replays use simulated weather and the installed city model, so they cannot establish what happened on a particular date.
+The fragment stores `#view=UTC_MILLISECONDS,PAN_X,PAN_Y`. Use decimal integers and a Las Vegas date in 2020–2099. With all the maps the camera spans −12486 to 7226 horizontally and −3328 to 4736 vertically. A link at −7110 can still use the earlier west map. Farther west, the viewer waits for a matching pair of western maps before moving the camera or starting the replay clock. Invalid links leave the normal startup unchanged. The browser sends no fragment to the server and saves no view preferences. Replays use simulated weather and the installed city model, so they cannot establish what happened on a particular date.
+
+To see [Las Vegas Ballpark](AVIATORS.md) at the 2026 opener, use `#view=1774663860000,-9728,3780` for March 27 at 7:11 p.m. Pacific. Try `#view=1798437600000,-10080,-700` for Desert Shores at 10 p.m. on December 27.
 
 ## What runs locally
 
@@ -31,7 +33,9 @@ The browser and desktop play [56 simulated Sphere designs](SPHERE-SHOWS.md) auto
 
 The viewer simulates traffic on your device. [Live desktop reports](../DATA.md#live-inputs) can change the aircraft, bus positions and weather. Neither your saved camera nor your optional recordings are published. Open **?** to select your own matching `strip.png` and `margins.png` from [desktop preparation](../README.md#las-vegas). File selections last until reload. Use artwork you have permission to use.
 
-The Strip opens with about 23 MB of compressed map data, a 5.6 MB shadow layer and the program. Downtown adds about 39 MB. Exploring the outer valley adds about 53 MB. The optional [west valley](WEST.md) adds another 53 MB when you pan past the old Downtown boundary or choose North Las Vegas Airport, Springs Preserve, Lake Sahara or Spanish Trail. The initial view and the city tour do not require this download. A current browser with WebAssembly SIMD and gzip decompression is required.
+The Strip opens with about 23 MB of compressed map data, a 6 MB shadow layer and the program. Downtown adds about 39 MB. Exploring the outer valley adds about 53 MB. The optional [west valley](WEST.md) adds another 53 MB when you pan past the old Downtown boundary or choose North Las Vegas Airport, Springs Preserve, Lake Sahara or Spanish Trail.
+
+To continue into [Summerlin](SUMMERLIN.md), move left to the end of the west map, wait for the next 50 MB and keep going. You can also choose **Las Vegas Ballpark** or **Desert Shores** under **Destinations**. Neither western download is needed for the initial Strip view or the city tour. A current browser with WebAssembly SIMD and gzip decompression is required.
 
 The public survey casts shadows across the central Strip and outlying districts. The direction follows Las Vegas solar time. Direct sunlight fades toward sunset and stays off overnight. The illustrated edition applies the same [solar horizon](SHADOWS.md#what-moves-at-home) where the survey and artwork agree on open ground. The browser checks the shadow layer against each map as it arrives. A missing, slow, corrupt or outdated layer leaves the affected area on its original exposure.
 
@@ -72,15 +76,23 @@ DISTRICT=1 web/maps.sh "$site"
 
 For a Pages release, run the **Las Vegas browser release** workflow on main. Supply the tested full revision and enable **Include the verified El Camino and Spanish Trail district survey**. The district option works with either the illustrated or survey center. Older revisions without the district build fail that option before publication. Leave it off for the original survey. Matching layers enable [Echo Trail and Paul Meyer](SPRINGPARKS.md).
 
-Only this opt-in step retrieves the extra [Microsoft outlines and USDA NAIP exports](NEVADAROOFS.md#optional-aerial-comparison). It checks all lengths and SHA-256 digests, including the dated Nevada extract and the one ZIP member. [Shared Blood code](../web/build/district.blood.in) prepares the district and bakes the same five layers used on desktop. The [reference hashes](../web/build/district.sha256) cover the intermediate geometry and all five maps. An unexpected source or bake stops packaging. Generate a complete set in a fresh directory for each release.
+Only this opt-in step retrieves the extra [Microsoft outlines and USDA NAIP exports](NEVADAROOFS.md#optional-aerial-comparison). It checks all lengths and SHA-256 digests, including the dated Nevada extract and the one ZIP member. [Shared Blood code](../web/build/district.blood.in) prepares the district and bakes the same layers used on desktop. Both the [ordinary](../web/build/survey.sha256) and [district](../web/build/district.sha256) manifests cover all six maps, including the paired v2 west and Summerlin layers. The district manifest also covers the intermediate geometry. An unexpected source or bake stops packaging. Generate a complete set in a fresh directory for each release.
 
 For a fully offline map step, use `DISTRICT=1 DISTRICT_INPUTS=/absolute/input/directory web/maps.sh "$site"` with the same newly built viewer. The directory must contain `nevada-latest.osm.pbf`, `Nevada.geojson.zip` and the eight named PNGs under `naip/` from the [Linux recipe](NEVADAROOFS.md#optional-linux-district-bake). An absolute `PBF` can supply the same extract from another directory. Supplying only `PBF` in district mode stops the build to prevent unexpected network access.
 
 Help credits the additional building outlines © [Microsoft](https://github.com/microsoft/USBuildingFootprints), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/), checked against USDA NAIP imagery from May 2024. The imagery and the outline cache stay out of the viewer. The ordinary survey remains available through `web/maps.sh "$site"` with no district variables.
 
-Run `python3 -B web/build/test_district.py` without any source files to check the size cap, altered inputs, links, redirects and offline failure paths. To compare all five compressed layers to a verified native bake, follow the [deployment check](NEVADAROOFS.md#deployment).
+Run `python3 -B web/build/test_district.py` without any source files to check the size cap, altered inputs, links, redirects and offline failure paths. For a local comparison with the native district bake, run this from the repository root with `site` set to the fresh output directory. Use `survey.sha256` for an ordinary release.
 
-On Linux ARM64 with Blood 0.0.22 and Binaryen 133, a fresh WebAssembly viewer and the pinned local inputs produced exactly ten public files per edition. All five decompressed layers matched their respective native references. North and south also matched byte for byte after compression across editions. The build refused a bad mode, local inputs without opt-in, missing inputs, the wrong PBF, a PBF alone in district mode and a previously packaged site. This offline packaging check did not publish the viewer or repeat the downloads.
+```sh
+set -euo pipefail
+while read -r digest file; do
+    [[ "$file" == nevada-roofs.bin ]] && continue
+    gzip -dc "$site/$file.gz" | sha256sum | grep -Fx "$digest  -"
+done < web/build/district.sha256
+```
+
+Before the Summerlin extension, a fresh WebAssembly viewer and the pinned local inputs produced exactly ten public files per edition on Linux ARM64 with Blood 0.0.22 and Binaryen 133. All five decompressed layers matched their respective native references. North and south also matched byte for byte after compression across editions. The build refused a bad mode, local inputs without opt-in, missing inputs, the wrong PBF, a PBF alone in district mode and a previously packaged site. This offline packaging check did not publish the viewer or repeat the downloads.
 
 ### Checking replay links
 
@@ -93,10 +105,12 @@ cp src/*.blood "$scratch/src/"
 cp web/bridge.blood.in "$scratch/src/bridge.blood"
 cp web/terrain.blood.in "$scratch/src/terrain.blood"
 sed 's/symbols: \[/symbols: ["vegas_web_*",/' package.blood > "$scratch/package.blood"
-(cd "$scratch" && blood test --release --guard -k 'Web replay' -k 'NWS KLAS browser')
+(cd "$scratch" && blood test --release --guard -k 'Web ' -k 'Public survey' -k 'NWS KLAS browser')
 ```
 
 For a browser check, open the Fontainebleau link, change the time and reload. Try the same instant at `-6714,3096` with the west download delayed. Check the first frame there, cancel another attempt with Home, and confirm that **Now** keeps the current camera. Also check a plain link, a date outside the supported years and an out-of-bounds camera.
+
+To test early cancellation, delay `north.bin.gz` and open [Desert Shores](https://xberenguer.github.io/mini-world-blood/#view=1784395854000,-10080,-700). Choose Home while the north map is loading, then release the response. The camera and clock should stay live at Home. The north map can finish, but no requests for the valley, west or Summerlin should follow. Open a new [Ballpark link](https://xberenguer.github.io/mini-world-blood/#view=1774663860000,-9728,3780) and verify that all three maps can load.
 
 ### Illustrated edition
 
@@ -116,13 +130,27 @@ The browser checks sizes and digests independently. A missing, late or changed i
 
 ## Map and lighting credits
 
-Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The [survey build](../web/maps.sh) verifies the [December 26 Nevada extract](https://download.geofabrik.de/north-america/us/nevada/nevada-261226.osm.pbf) from Geofabrik, then projects the south, north, valley and west layers and their solar data. An identical local extract can be passed via an absolute `PBF` path. No desktop wallpaper is used to build these layers.
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The [survey build](../web/maps.sh) verifies the [December 26 Nevada extract](https://download.geofabrik.de/north-america/us/nevada/nevada-261226.osm.pbf) from Geofabrik, then projects the south, north, valley, west and Summerlin layers and their solar data. An identical local extract can be passed via an absolute `PBF` path. No desktop wallpaper is used to build these layers.
 
 This product was made utilizing [VIIRS Nighttime Lights](https://eogdata.mines.edu/products/vnl/) data produced by the Earth Observation Group, Payne Institute for Public Policy, Colorado School of Mines. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [Elvidge et al., 2017](https://doi.org/10.1080/01431161.2017.1342050). The [lighting model](NORTH.md) interpolates medians of five 2025 monthly radiance composites to guide simulated street lighting.
 
 ## Reaching the west valley
 
-Each destination is a manual choice. During a download, click elsewhere or choose Home to cancel the jump. A late map can still finish loading, but it cannot take over the camera. An unavailable map leaves the current city running. Choose the destination again to retry. The west layer needs the matching sunlight and earlier maps. Reload the page if one of those files was absent or out of date.
+Each destination is a manual choice. During a download, click elsewhere, choose Home or adjust the clock to cancel the jump. A map in progress can still finish loading. Further maps for that jump stay queued only while the destination is active. An unavailable map leaves the current city running. Choose the destination again to retry. Reload the page to retry a link or replace outdated maps.
+
+The west layer needs the matching sunlight and earlier maps. A v1 west map stops at −7110 and never triggers a Summerlin download. With a v2 west map, the viewer streams Summerlin through the same bounded transfer buffer, checking its own header, origin, survey time, length and CRC32C before extending the camera. Part 9 carries west, 10 remains reserved for airport weather and 11 carries Summerlin. If the decoded percentage stops changing for 90 seconds, an extension request expires. A retry starts with an empty buffer and a fresh checksum.
+
+### Checking the Summerlin extension
+
+For the December 28, 2026 check, a Linux ARM64 WebAssembly build ran in Chrome 159 on macOS with public survey maps. Both the ordinary and district sets matched their manifests. Twelve guarded native browser tests and three district input tests passed. In each edition, six fixed browser frames passed the full 121,856-cell ASCII check and matched native RGBA checksums. The samples included the opener, a quiet midday at the park, Desert Shores at night, both `-12486,4736` and `-7111,-3328`, and a return to the opener. These comparisons used no artwork, live reports or recordings.
+
+Test the v1 boundary, then cross the same boundary in both directions with v2. Cancel once while west is loading and once during Summerlin. Return Home, adjust the time, interrupt a tour and repeat after reload. In the local check, a missing file, dropped connection, short body, oversized body, stalled stream, changed payload, v1 header, stale survey and swapped sheet each kept Lake Sahara usable. A subsequent request succeeded. The stall test used an accelerated timeout. A cached older worker and a separate run with older WebAssembly both kept west destinations usable without fetching Summerlin or leaving a loading message up. A 390 × 844 touch viewport also passed movement, clock and resize checks.
+
+With the compressed district maps staged locally, the final 49.7 MB request took 681, 702 and 767 ms to its first Summerlin frame at noon, the opener and night. Each run presented ten frames during that interval using OffscreenCanvas. The longest gaps were 211, 212 and 247 ms. Across the touch and desktop checks the WebAssembly high-water mark reached 482 MiB, excluding canvas, browser and stream overhead. These measurements come from desktop hardware. Physical phone memory and the pause when a map joins remain worth checking.
+
+The eleven staged files for the district survey totalled about 226 MB before adding the optional edition or gallery. The workflow checks the complete site after the gallery step. [GitHub Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits) include a 1 GB site size, ten minutes to deploy and a soft monthly bandwidth limit of 100 GB. The checks above used local files and did not measure a deployment.
+
+### Earlier west valley checks
 
 The browser and Mac matched 58 fixed frames across all 247,070,720 pixels with identical local plates, a 785-trip timetable and no live observations. The added frames cover all three western stops at several hours, including daytime and evening [Lake Sahara outings](SAHARA.md). The public view also crossed the old boundary in both directions, reached the far-left limit and returned to Home. A phone-sized viewport and reload kept the camera under manual control.
 

@@ -1,0 +1,69 @@
+namespace projector
+
+// Market in the Alley. Exact public dates at Main and Commerce.
+// The September 2026 change predates the shorter 11-4 schedule.
+// See docs/ALLEY.md for the vendor forms and the display model.
+fn alley_hours(t:VegasTime)->(i32,i32) {
+    let d=t.month*100+t.day
+    if t.year==2026 {
+        if d==920 {return (10,17)}
+        if d==1018 || d==1128 || d==1220 {return (11,16)}
+    }
+    if t.year==2027 && (d==130 || d==227 || d==327 || d==418 ||
+            d==1030 || d==1127 || d==1218) {return (11,16)}
+    (0,0)
+}
+
+@overflow(wrap)
+fn alley_registered(day:[u32],night:[u32])->bool {
+    if day.len()<NORTH_BAND || night.len()<NORTH_BAND {return false}
+    let h=14695981039346656037u64
+    for y in -700i32.. -655 {
+        for x in 65i32..92 {
+            let k=((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()
+            let pair=(day[k]&0xffffff).to_u64()|((night[k]&0xffffff).to_u64()<<24)
+            h=(h^pair)*1099511628211
+        }
+    }
+    h==0xbeb4b3d54fc66b10
+}
+
+fn alley_visible(p:Pan)->bool {
+    p.north && south_overlap(p,62, -700,92, -655)
+}
+
+@derive(Copy,Eq)
+struct AlleyDay {
+    show:bool=false,open:bool=false,elapsed:i32=0,left:i32=0,visitors:i32=0
+    art:i32=0,chalk:i32=0,anniversary:bool=false,wet:i32=0,heat:i32=0
+}
+
+fn alley_day(t:VegasTime,clock:DistrictClock)->AlleyDay {
+    let hours=alley_hours(t)
+    if hours.1==0 {return AlleyDay{}}
+    let ms=minute_ms(t,clock.now).to_i32()
+    let elapsed=ms-hours.0*3600000
+    let left=hours.1*3600000-ms
+    let paint=t.year==2027 && t.month==4 && t.day==18
+    if elapsed<= -2700000 || left<= -7200000 || (!paint && left<= -2700000) {
+        return AlleyDay{}
+    }
+    let sky=if clock.sky.interpolated {clock.sky} else {settled(clock.sky)}
+    let wet=std.num.max(sky.wet,sky.storm_light)
+    let heat=breeze_heat(t,ms)
+    let visitors=lamp_fade(std.num.min(elapsed,left),900000)*(256-wet)/256
+    let busy=visitors*(256-lamp_fade(heat-850,145)*3/4)/256
+    let art=if paint {std.num.clamp(elapsed-1800000,0,10800000)} else {0}
+    let chalk=if art>0 {lamp_fade(left+7200000,4500000)*(256-wet)/256} else {0}
+    AlleyDay{show:true,open:elapsed>=0 && left>0,elapsed:elapsed,left:left,visitors:busy,
+        art:art,chalk:chalk,anniversary:t.year==2027 && t.month==10 && t.day==30,
+        wet:wet,heat:heat}
+}
+
+fn alley_tent(day:AlleyDay,i:i32)->i32 {
+    if !day.show {return 0}
+    // Main fills from the north end. The smaller row behind the
+    // antiques mall goes up last and comes down first.
+    let delay=i*117000
+    lamp_fade(std.num.min(day.elapsed,day.left)+2700000-delay,420000)
+}
