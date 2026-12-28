@@ -65,23 +65,41 @@ lights are simulated. The arrangement stays fixed across calendar
 dates. Recheck both harbors when refreshing the shoreline or after
 a reported move. This layer makes no claim about launch availability.
 
+## Scale and light
+
+The dock endpoints stay registered to the December observations. For
+every sample we invert the city projection and measure distance along
+the dock and across the water in metres. Two rows at different bearings
+now have the same spacing in the ground plane. A right angle on the lake
+can look acute on screen. Adjacent roofs, edges and boats follow the
+same basis. Gaps between surveyed rows are retained.
+
+The [operator's Hemenway moorage list](https://boatinglakemead.com/moorage-info/)
+includes 10- and 12-foot slips and wider covered berths. Open slots use
+a modeled pitch of 4.65 or 5.7 m including part of a finger or clearance.
+A pair of boats can share one printable cell. Four sub-samples per
+map sample resolve small hulls against their actual water background.
+Slot sizes, occupancy and colors are examples. The scaled strokes at
+Callville use the same rendering convention, with no individual berth
+assignments. See the [Callville slip information](https://callvillebay.com/slip-rental-information/).
+
+The illustrative covers stand about four metres above the lake. Their
+casts move with the sun at each marina, soften near the horizon and
+disappear at night. Roof pitch, railings and shaded openings are local
+construction details. The marina does not move with a replay's lake level.
+
 ## Integration and checks
 
-Call `valley_harbors(mut out,x,y,light,raw)` on each completed
+Call `valley_harbors(mut out,x,y,sky,raw)` on each completed
 256 by 256 relief tile before cutting out the city and converting to
-ASCII. Pass the signed source origin, daylight from 0 to 256 and the
-survey starting at the first guard record. Only five aligned tiles
-intersect. Every mark, including lamps and hull edges, requires the
-nearest knot to have water class 7.
+ASCII. Pass the signed source origin, the regional sky for this minute
+and the survey starting at the first guard record. Only five aligned
+tiles intersect. Every mark, including lamps, hull edges and projected
+shadows, requires the nearest knot to have water class 7.
 
-Four targeted release guards cover wet and dry masks, off-map input,
-day and night colors, odd cuts and neighboring tiles. A separate
-local Blood probe used the actual December survey mask, a uniform
-water backdrop and the shared `convert` and `ascii_frame` functions.
-Each of the two cameras and a shifted crop passed at light 0, 128,
-256 and back to 0, including repeated draws. Across the two harbors
-the probe found 7,209 and 1,584 changed source samples respectively,
-all on water. The five active tiles took about 4 to 65 microseconds
-each on a shared Apple silicon Mac, excluding the surrounding map
-and glyph conversion. This isolated check leaves integrated city and
-platform verification to the regional build.
+The release tests cover wet and dry masks, off-map inputs, matching
+section edges, an offset crop, bright and dark palettes, ground-plane
+right angles and a changing solar vector. Check both harbor cameras
+above. Pan across the angled open slips on the right at Hemenway and
+the joined center walk at Callville. Compare a morning, an afternoon
+and a night at the same pan before refreshing the shoreline.
