@@ -74,7 +74,30 @@ fn rim_seek(data:[u8],r:RimRoute,age:i64)->u64 {
 
 @inline
 fn rim_lane(data:[u8],at:u64,lane:i32)->i32 {
-    rim_side(data,RIM_LANES+16*basin_pair(data,at+12)+lane.to_u64()*2)
+    rim_slot(data,at,RIM_LANES+lane.to_u64()*2)
+}
+
+@inline
+fn rim_slot(data:[u8],at:u64,slot:u64)->i32 {
+    rim_side(data,slot+16*basin_pair(data,at+12))
+}
+
+// Each boundary contributes its own eased delta. A short slot can
+// appear and disappear inside one window, even with equal endpoints.
+fn rim_lateral(data:[u8],slot:u64,before:u64,after:u64,age:i64)->f64 {
+    let at=before
+    let prev=rim_slot(data,at,slot)
+    let offset=prev.to_f64()
+    while at<after {
+        at+=16
+        let next=rim_slot(data,at,slot)
+        if next==prev {continue}
+        let change=std.bytes.load_u32_le(data,at+8).to_i64()
+        let w=std.f64.clamp((age-change+1800).to_f64()/3600.0,0.0,1.0)
+        offset+=(next-prev).to_f64()*w*w*(3.0-2.0*w)
+        prev=next
+    }
+    offset
 }
 
 // Offset each stream toward geographic right, before the tilted projection. A car
@@ -92,23 +115,12 @@ fn rim_point_at(data:[u8],r:RimRoute,age:i64,lane:i32,at:u64)->RoadPoint {
     let dx=(rim_word(data,at+16)-x).to_f64()
     let dy=(rim_word(data,at+20)-y).to_f64()
     let frac=(age-start).to_f64()/(end-start).to_f64()
-    let offset=rim_lane(data,at,lane).to_f64()
     // Join a lane reassignment across a bounded approach even when the
     // survey splits a tangent into several very short source chords.
     let before=if age-start>=1800 || at==r.first {at} else {rim_seek(data,r,age-1800)}
     let after=if end-age>=1800 || at+32>=r.first+r.points*16 {at} else {rim_seek(data,r,age+1800)}
-    if before!=after {
-        let l=rim_lane(data,before,lane)
-        let h=rim_lane(data,after,lane)
-        if l!=h {
-            let change=at
-            while change>before && rim_lane(data,change-16,lane)!=l {change-=16}
-            while change<after && rim_lane(data,change,lane)==l {change+=16}
-            let at_ms=std.bytes.load_u32_le(data,change+8).to_i64()
-            let w=std.f64.clamp((age-at_ms+1800).to_f64()/3600.0,0.0,1.0)
-            offset=l.to_f64()+(h-l).to_f64()*w*w*(3.0-2.0*w)
-        }
-    }
+    let offset=if before==after {rim_lane(data,at,lane).to_f64()}
+        else {rim_lateral(data,RIM_LANES+lane.to_u64()*2,before,after,age)}
     let scale=offset*0.1/std.f64.sqrt(valley_road_dot(dx,dy,dx,dy))
     let e=(-0.195327*dx+0.267761*dy)/ -0.104025233969
     let n=(0.186376*dx+0.277079*dy)/ -0.104025233969
