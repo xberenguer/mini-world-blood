@@ -1,0 +1,130 @@
+namespace projector
+
+test "Rotorcraft mast, skid and stabilizer measurements follow the representative drawings" {
+    let bk=airframe("BK17","")
+    let bell=airframe("B429","")
+    assert bk.rotor_type==.Bk117 && bell.rotor_type==.Bell429
+    assert bk!=airframe("EC45","") && bell!=airframe("B407","")
+    for row in [(bk,2.50f64,2.71f64),(bell,2.67,3.00)] {
+        let plan=rotor_plan(row.0.rotor_type)
+        let scale=row.0.span.to_f64()/1400.0
+        assert plan.endplates && plan.gear==.Skids && plan.tail==.Open && plan.blades==4
+        assert std.f64.abs(scale*rotor_skid(plan)-row.1)<0.01
+        assert std.f64.abs(scale*plan.fin-row.2)<0.01
+    }
+    assert rotor_plan(.Md530).endplates
+    for row in [(bk,3.23f64),(airframe("EC30",""),3.385)] {
+        let nose=16.0-rotor_plan(row.0.rotor_type).hub
+        assert std.f64.abs(row.0.length.to_f64()*nose/3200.0-row.1)<0.01
+    }
+    for row in [("EC30",2.73f64),("AS50",2.53)] {
+        let m=airframe(row.0,"")
+        let light=rotor_lamps(m.rotor_type,rotor_plan(m.rotor_type))
+        assert std.f64.abs(m.span.to_f64()*light.side/1400.0-row.1)<0.01
+    }
+}
+
+test "Rotorcraft lights face port, starboard and aft at the family attachment points" {
+    let ax=AirAxes{u:1.0,v:0.0,right_x:0.0,right_y:1.0}
+    for k in [RotorType.H130,.H125,.H145,.Aw139,.Md530,.R22,.R44,.Bk117,.Bell429] {
+        let plan=rotor_plan(k)
+        let l=rotor_lamps(k,plan)
+        assert l.front>plan.hub && l.rear<= -12.0
+        match k {
+            .H130 | .H125 | .H145 | .Aw139 | .Bk117 | .Bell429=>{assert l.along== -12.0 && l.side==plan.fin}
+            .Md530=>{assert l.along==plan.hub+4.5 && l.side==rotor_skid(plan)}
+            .R22 | .R44=>{assert l.along==plan.hub && l.side==plan.beam+0.25}
+            _=>{assert false}
+        }
+        let pix=Vec.filled(2560*32,0u32)
+        rotor_positions(mut pix,ax,64.0,16.0,l,256)
+        let x=(64.5+l.along).to_u64()
+        let left=pix[(16.5-l.side).to_u64()*2560+x]
+        let right=pix[(16.5+l.side).to_u64()*2560+x]
+        let white=pix[16*2560+(64.5+l.rear).to_u64()]
+        assert ((left>>16)&255)>((left>>8)&255)
+        assert ((right>>16)&255)<((right>>8)&255)
+        assert (white&255)>40 && ((white>>8)&255)>40 && ((white>>16)&255)>40
+    }
+}
+
+test "Rotorcraft beacon beats repeat across negative time, seeks and temporary slot offsets" {
+    for code in ["EC30","AS50","H500","R44","EC45","BK17","B429"] {
+        let p=Plane{model:airframe(code,""),opacity:256}
+        let period=if code=="EC30" {1000i64} else {1200}
+        assert rotor_beacon(p,0)==256 && rotor_beacon(p,period)==256
+        p.lamp_offset=317
+        assert rotor_beacon(p,0)==0
+        for offset in [0u16,317,1199] {
+            p.lamp_offset=offset
+            for n in [0i64,9,-3,1,-1,0] {
+                let t=n*period-offset.to_i64()
+                assert rotor_beacon(p,t-1)==0 && rotor_beacon(p,t)==256
+                assert rotor_beacon(p,t+60)==256 && rotor_beacon(p,t+100)==128
+                assert rotor_beacon(p,t+140)==0 && rotor_beacon(p,t+600)==0
+            }
+        }
+        p.ground=true
+        p.speed=0.5
+        assert rotor_beacon(p,-1199)==0
+        p.speed=0.501
+        assert rotor_beacon(p,-1199)==256
+        p.opacity=0
+        assert rotor_beacon(p,-1199)==0
+    }
+}
+
+// The samples in a pair are eight whole character rows apart, on
+// identical solids. Only the instant in the beacon cycle differs.
+priv fn rotor_probe(i:u64,h:u64,r:i32)->RampJet {
+    let codes=["EC30","AS50","H500","R44","EC45","BK17","B429"]
+    let p=Plane{model:airframe(codes[i],""),opacity:256,track:45.0*h.to_f64(),
+        ground:r%3!=1,speed:if r%3==2 {4.0} else {0.0},lamp_offset:317}
+    let x=40.25+(8*i+h).to_f64()*20.0+(if r%6>=3 {0.5} else {0.0})
+    RampJet{x:x,y:20.25+r.to_f64()*66.5,style:.Reported,p:p}
+}
+
+test "Rotorcraft beacon reaches printable cells on both day and night backgrounds" {
+    let src=Vec.filled(1280*832,0x192538u32)
+    for i in 512000u64..src.len() {src[i]=0xabc1d3}
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    for pass in 0i32..2 {
+        if pass==1 {let _=project(mut pix,src,mut keys,mut tiles)}
+        for r in 0i32..12 {
+            let light=if r<6 {0i32} else {256}
+            for i in 0u64..7 {
+                for h in 0u64..8 {
+                    let j=rotor_probe(i,h,r)
+                    for t in [-317i64,283] {
+                        if pass==0 {paint_ramp(mut src,j,t,light)}
+                        else {airframe_detail(mut pix,mut keys,mut tiles,j,light)}
+                        j.y+=28.0
+                    }
+                }
+            }
+        }
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+    for r in 0i32..12 {
+        for i in 0u64..7 {
+            let hits=0i32
+            for h in 0u64..8 {
+                let j=rotor_probe(i,h,r)
+                let cx=(j.x*2.0+0.5).to_u64()
+                let cy=(j.y*2.0+0.5).to_u64()
+                let changed=false
+                for y in cy-10..cy+11 {
+                    for x in cx-12..cx+13 {
+                        if pix[2560*y+x]!=pix[2560*(y+56)+x] {changed=true}
+                    }
+                }
+                if changed {hits+=1}
+            }
+            if r%3==0 {assert hits==0}
+            else {assert hits==8}
+        }
+    }
+}
