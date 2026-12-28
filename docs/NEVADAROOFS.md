@@ -84,3 +84,74 @@ The [reader](../src/nevadaroofssupplement.blood) accepts `read_nevada_supplement
 Readers check source registrations, the 225,904-byte length, 4,316 ascending ordinals, 29,852 reconstructed points, geometry bounds and the exact terminal offset. They restore the omitted closing vertex from the first coordinate. An independent encoder reproduced every byte. Two consecutive native guarded preparations completed in 4.90 and 4.96 seconds on the test Mac. All 29,852 corners round-tripped within 0.00000501 source samples per axis and 0.000023 local metres.
 
 In the original sheet layout 2,071 rings lie wholly west, 2,167 wholly in the valley, 20 cross that join, 49 lie wholly south, two wholly north and seven cross the south/valley edge. Account for those seven before enabling a single side of the latter join. Check both ground and solar cuts against the same registered survey.
+
+## Optional Linux district bake
+
+The ordinary preparation flags continue to use only the PBF, even if an outline cache sits beside it. `--nevada-roofs-prepare` builds the supplement. `--district-prepare` explicitly requires it and generates a matching map set. Both commands run offline on the two native hosts without artwork, a window or a live data feed.
+
+Use the [Linux build dependencies](../README.md#build) plus curl, unzip and GNU coreutils. Allow space for the existing native build and about 1 GB of separate preparation files. Use an empty directory outside the repository. The [dated Geofabrik extract](https://download.geofabrik.de/north-america/us/nevada/nevada-261226.osm.pbf) is subject to archive rotation. Keep a matching local copy when available. A newer daily extract requires another registration.
+
+```sh
+set -eu
+work=$(mktemp -d)
+blood build --release -o "$work/projector"
+cd "$work"
+mkdir naip
+curl -fsSL --max-filesize 124670407 -o nevada-latest.osm.pbf \
+  https://download.geofabrik.de/north-america/us/nevada/nevada-261226.osm.pbf
+curl -fsSL --max-filesize 39893988 -o Nevada.geojson.zip \
+  https://minedbuildings.z5.web.core.windows.net/legacy/usbuildings-v2/Nevada.geojson.zip
+sha256sum -c <<'SUMS'
+9c3bddcb5d2fcbc0c648e59301325a34def8986118c1943c26db9afa77ee3c25  nevada-latest.osm.pbf
+5a6a9e51368e427d0e9c6b5485cb40c77af89be167319ffe46f824c15feefe0c  Nevada.geojson.zip
+SUMS
+unzip -n Nevada.geojson.zip Nevada.geojson
+
+url=https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer/exportImage
+while read -r id stem width bbox rgb nir
+do
+  rule=$(printf '{"mosaicMethod":"esriMosaicLockRaster","lockRasterIds":[%s]}' "$id")
+  for plane in rgb nir
+  do
+    if [ "$plane" = rgb ]
+    then
+      bands=0,1,2
+      format=png24
+      size=$rgb
+    else
+      bands=3
+      format=png
+      size=$nir
+    fi
+    file="naip/$plane-$id-$stem.png"
+    curl -fsSLG --max-filesize "$size" -o "$file" "$url" \
+      --data-urlencode "bbox=$bbox" -d bboxSR=3857 -d imageSR=3857 \
+      --data-urlencode "size=$width,2696" -d "format=$format" \
+      --data-urlencode "bandIds=$bands" --data-urlencode "mosaicRule=$rule" \
+      -d interpolation=RSP_BilinearInterpolation -d adjustAspectRatio=false -d f=image
+    test "$(wc -c < "$file")" -eq "$size"
+    sleep 2
+  done
+done <<'TILES'
+126223 -5448_-2464_-2000_232 3448 -12833903.57165448,4310184.38704803,-12829638.798273865,4313529.883751636 15400656 5018694
+126223 -5448_232_-2000_2928 3448 -12833903.57165448,4313529.883751636,-12829638.798273865,4316876.414541462 17215188 5637416
+126220 -2000_-2464_2560_232 4560 -12829638.798273865,4310184.38704803,-12823998.610740338,4313529.883751636 20431782 6688351
+126220 -2000_232_2560_2928 4560 -12829638.798273865,4313529.883751636,-12823998.610740338,4316876.414541462 22336526 7453330
+TILES
+./projector --nevada-roofs-prepare
+./projector --district-prepare
+sha256sum nevada-roofs.bin south.bin north.bin valley.bin sun.bin west.bin
+```
+
+The [district pass](../src/nevadaroofsbake.blood) adds 4,258 complete lower-band rings with 29,424 points. The seven south/valley crossings and 51 rings wholly on the older two sheets remain excluded. Both lower-band crops include the same 20 seam crossings. Existing OSM way indices, raised surfaces and marked ground take priority. The ordinary height and colour estimates still apply. Keep the five map files together. The viewer has no dependency on the project inputs or the supplemental file.
+
+The reference native Mac run took 24.44 s for the map stage. North and south stayed byte-identical, including when standard commands ran beside a valid supplement. The solar correction count changed from 595,797 to 606,490. All 136 sampled registration pixels agreed before and after the solar corrections on both sets, covering Spanish Trail, Lake Sahara, El Camino, Hacienda and Russell. The following SHA-256 values describe that Mac run. The Linux recipe has not been executed on Linux for this revision.
+
+```text
+5c5964f30ebbac5e54629cec2a4426628f57ea621262c372738d34bcc7289859  nevada-roofs.bin
+9b732abd8b2ec3b7478ab7d02cde45d8cf5e1b12ca8a2a3c87f9bebc9e9a44a2  south.bin
+b18a7acfe57b28807954fe38f70a2de6f34a3729fff81b392aefd9f1adb01d6d  north.bin
+d8daff2dac9dadd4f1afdcbb5be219bc4b41874eace0c2890f8b3618275f3f47  valley.bin
+d1c777b9809fc24ebb6658866bb61b2df0fc88cab52f58324ca83c361e3f1d23  sun.bin
+207b7aa31768baacd7558df8ada11dd483054f938b5ffb0e5536566f059d483a  west.bin
+```
