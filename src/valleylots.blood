@@ -1,0 +1,223 @@
+namespace projector
+
+// VLT1 is a sparse set of ground spans. The survey stores no colors,
+// frames, imagery, names or addresses. The shared renderer supplies the
+// roof material, walls, lights and sun direction when the tile is cold.
+const VALLEY_LOTS_SIZE:u64=8482508
+const LOT_START:u64=32+4*10753
+const LOT_COUNT:u64=1054933
+
+@inline
+fn lot_index(raw:[u8],i:u64)->u64 {
+    std.bytes.load_u32_le(raw,32+4*i).to_u64()
+}
+
+fn valley_lots_valid(data:[u8])->bool {
+    if data.len()!=VALLEY_LOTS_SIZE || data.len()!=LOT_START+LOT_COUNT*8 {return false}
+    let header=[0x31544c56u32,128,84,197237,1054933,4441907,256,8]
+    for n in 0u64..8 {
+        if std.bytes.load_u32_le(data,n*4)!=header[n] {return false}
+    }
+    if std.hash.crc32c(data)!=0xa8a4dd93 || lot_index(data,0)!=0 {return false}
+    let at=0u64
+    let samples=0u64
+    for i in 0u64..10752 {
+        let last=lot_index(data,i+1)
+        if last<at || last>LOT_COUNT {return false}
+        let low=0u64
+        for j in at..last {
+            let k=LOT_START+j*8
+            let xy=basin_pair(data,k)
+            let w=data[k+2].to_u64()
+            if xy<low || w==0 || w>200 || (i%128)*256+(xy&255)+w>32768 ||
+                    data[k+4]<3 || data[k+4]>11 || data[k+5]>3 ||
+                    data[k+6]>=data[k+7] || data[k+7]>160 {return false}
+            samples+=w
+            low=xy
+        }
+        at=last
+    }
+    at==LOT_COUNT && samples==4441907
+}
+
+@derive(Copy)
+struct LotSun {x:i32=0,y:i32=0,steps:i32=0}
+
+// The same metres and solar vector as the neighboring BSN1 casters.
+// A 200-sample span plus a 48-sample cast cannot skip a whole tile.
+fn lot_sun(l:BasinLight,h:i32)->LotSun {
+    if l.strength<=0 {return LotSun{}}
+    let x=std.f64.round(l.shift.x*h.to_f64()).to_i32()
+    let y=std.f64.round(l.shift.y*h.to_f64()).to_i32()
+    let n=std.num.max(std.i32.abs(x),std.i32.abs(y))
+    if n>48 {x=x*48/n;y=y*48/n;n=48}
+    LotSun{x:x,y:y,steps:n}
+}
+
+// The low range holds the darkest obstruction. The high range records
+// the depth above each foot, so a nearer wall hides a more distant one
+// regardless of section order. Existing buildings and water win ties.
+fn lot_reserve(mut mask:[u8],data:[u8],at:u64) {
+    if at==0 {return}
+    let base=at+BASIN_BLOCK+(if basin_pair(data,at)>0 {16384u64} else {0})
+    for j in 0u64..1024 {
+        let gid=basin_pair(data,at+8+j*2)
+        if gid==0 {continue}
+        let off=base+(gid-1)*192
+        if off+192>data.len() {return}
+        let top=(j/32)*2048+(j%32)*8
+        for p in 0u64..64 {
+            let kind=data[off+p*3+2]>>4
+            if kind==2 || kind==3 {mask[top+(p/8)*256+p%8]=255}
+        }
+    }
+}
+
+fn lot_shadow(mut mask:[u8],x:i32,y:i32,w:i32,s:LotSun,strength:i32) {
+    let n=s.steps
+    if n==0 {return}
+    let dx=if s.x<0 { -n/2} else {n/2}
+    let dy=if s.y<0 { -n/2} else {n/2}
+    for step in 1i32..n+1 {
+        let row=y+(s.y*step+dy)/n
+        if row<0 || row>=256 {continue}
+        let start=x+(s.x*step+dx)/n
+        let a=std.num.max(0,start)
+        let b=std.num.min(256,start+w)
+        if b<=a {continue}
+        let weight=(strength*(100-26*step/n)/100).to_u8()
+        for u in a..b {
+            let k=(row*256+u).to_u64()
+            if mask[k]<weight {mask[k]=weight}
+        }
+    }
+}
+
+// Illustrative occupancy in Vegas time. Different windows go dark
+// gradually, with a quieter overnight floor and a morning rise.
+fn lot_windows(t:VegasTime)->i32 {
+    let levels=[26i32,14,9,8,11,24,45,54,39,29,27,27,30,
+                29,30,33,44,57,68,77,80,75,63,43,26]
+    let hour=t.hour.to_u64()
+    (levels[hour]*(60-t.minute)+levels[hour+1]*t.minute+30)/60
+}
+
+// Match the warm whites, clay and concrete of the existing sections.
+// Only the outline is observed. Material and height are illustrative.
+fn lot_coat(seed:i32,style:i32)->u32 {
+    if style==3 {return tint(0xdfd8ce,seed%31-15)}
+    if style==2 {return tint(0xd8c7b8,seed%39-19)}
+    let tile=[0xdcbaa6u32,0xe4d6ca,0xc8b5a7,0xcda188,0xe6d2c3,0xbeb4ab,0xd9c6b9,0xe1cabb]
+    tint(tile[(seed%8).to_u64()],(seed/8)%17-8)
+}
+
+// Fade the bevel through neutral when the sun crosses the ridge.
+// Compute both axes once per exposure, including the cloud strength.
+fn lot_pitch(axis:f64,strength:i32)->i32 {
+    std.f64.round(std.f64.clamp(axis*8.0, -1.0,1.0)*strength.to_f64()*0.25).to_i32()
+}
+
+// A low sun catches one pitch. Large flat roofs have a raised lip
+// and occasional vent, with no daylight facets in the night exposure.
+fn lot_draw(mut out:[u32],mut mask:[u8],data:[u8],k:u64,x:i32,y:i32,w:i32,l:BasinLight) {
+    let seed=data[k+3].to_i32()
+    let height=data[k+4].to_i32()
+    let style=data[k+5].to_i32()
+    let row=data[k+6].to_i32()
+    let rows=data[k+7].to_i32()
+    let lift=(height+1)/3
+    let top=y-lift
+    if y<0 || top>=256 || x+w<=0 || x>=256 {return}
+    let coat=lot_coat(seed,style)
+    let night=tint(0x1c1c29,(seed%19)-9)
+    let wall=twilight(0xd4bea5,coat,145)
+    for u in std.num.max(0,x)..std.num.min(256,x+w) {
+        let c=u-x
+        let side=if 2*c+1<=w {l.pitch_x} else { -l.pitch_x}
+        if top>=0 {
+            let index=(top*256+u).to_u64()
+            let z=(128+lift).to_u8()
+            if mask[index]<z {
+                let bias=0i32
+                if style>=2 {
+                    if row==0 || row+1==rows || c==0 || c+1==w {bias=15}
+                    else if (row+seed)%7==0 && (c+seed)%9==3 {bias= -55}
+                } else {
+                    bias=if (seed&8)==0 {side} else if row*2+1<=rows {l.pitch_y} else { -l.pitch_y}
+                    if c==0 || c+1==w {bias+=7}
+                }
+                out[index]=sun_pixel(tint(coat,bias),night,l.sky)
+                mask[index]=z
+            }
+        }
+        for v in std.num.max(0,top+1)..std.num.min(256,y+1) {
+            let index=(v*256+u).to_u64()
+            let z=(128+y-v).to_u8()
+            if mask[index]>=z {continue}
+            let frame=(c+seed+3*(v-top))%5==0
+            let warm=frame && grain(seed+7*c,5*row+v-top)%100<l.windows
+            let glow=if warm {if seed%5==1 {0xa5a4a0u32} else {0xd8ac77u32}} else {0x0a0a12}
+            let factor=if frame {105u32} else {(170+side).to_u32()}
+            out[index]=sun_pixel(ink_tone(wall,factor),glow,l.sky)
+            mask[index]=z
+        }
+    }
+}
+
+priv fn lot_paint(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,l:BasinLight) {
+    let rays=[LotSun{};12]
+    let reach=4i32
+    for h in 3i32..12 {
+        let r=lot_sun(l,h)
+        rays[h.to_u64()]=r
+        reach=std.num.max(reach,r.steps)
+    }
+    let mask=[0u8;65536]
+    lot_reserve(mut mask,basin,basin_tile(basin,ix,iy))
+    for row in std.num.max(0,iy-1)..std.num.min(84,iy+2) {
+        for col in std.num.max(0,ix-1)..std.num.min(128,ix+2) {
+            let i=(row*128+col).to_u64()
+            let start=lot_index(data,i)
+            let end=lot_index(data,i+1)
+            if end>LOT_COUNT || start>=end {continue}
+            let dx=(col-ix)*256
+            let dy=(row-iy)*256
+            for j in start..end {
+                let k=LOT_START+8*j
+                let y=dy+data[k+1].to_i32()
+                if y< -reach {continue}
+                if y>=256+reach {break}
+                let x=dx+data[k].to_i32()
+                let w=data[k+2].to_i32()
+                if x+w<= -reach || x>=256+reach {continue}
+                let h=data[k+4].to_u64()
+                if h<3 || h>11 {continue}
+                if l.strength>0 {lot_shadow(mut mask,x,y,w,rays[h],l.strength)}
+                lot_draw(mut out,mut mask,data,k,x,y,w,l)
+            }
+        }
+    }
+    if l.strength>0 {
+        for i in 0u64..65536 {
+            if mask[i]>0 && mask[i]<128 {out[i]=solar_tone(out[i],mask[i].to_i32())}
+        }
+    }
+}
+
+// A three-row directory check keeps distant desert tiles independent
+// of neighborhood cloud changes, even with all six surveys installed.
+fn lots_near(data:[u8],ix:i32,iy:i32)->bool {
+    if data.len()!=VALLEY_LOTS_SIZE || ix<0 || ix>=128 || iy<0 || iy>=84 {return false}
+    for row in std.num.max(0,iy-1)..std.num.min(84,iy+2) {
+        let a=(row*128+std.num.max(0,ix-1)).to_u64()
+        let b=(row*128+std.num.min(128,ix+2)).to_u64()
+        if lot_index(data,b)>lot_index(data,a) {return true}
+    }
+    false
+}
+
+fn valley_lots(mut out:[u32],data:[u8],basin:[u8],ix:i32,iy:i32,l:BasinLight) {
+    if out.len()==65536 && basin.len()==BASIN_SIZE && lots_near(data,ix,iy) {
+        lot_paint(mut out,data,basin,ix,iy,l)
+    }
+}

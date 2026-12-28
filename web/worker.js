@@ -22,7 +22,7 @@ let bepisFetch;
 
 // Level 6 is opt-in. Blood owns validation, staging and the final atlas.
 // Keep this separate from ordinary automatic travel through level 5.
-const lots = ['lots', 8478116, 24];
+const lots = ['lots', 8482508, 24];
 const regionFiles = [
   ['season', 4149144, 16], ['mountain-roads', 2149888, 17],
   ['mountain-streets', 1665044, 18], ['ridge', 352548900, 19], ['basin', 401313492, 20],

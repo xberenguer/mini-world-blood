@@ -1,4 +1,4 @@
-"""Export only the five registered public numeric layers for the regional viewer.
+"""Export only the six registered public numeric layers for the regional viewer.
 
 Inputs remain outside the checkout. No general-purpose directory archiving.
 The raw hashes identify the data independently of the gzip implementation.
@@ -17,6 +17,7 @@ SURVEY = (
     ("mountain-streets.bin", 1665044, "009acc00dbc9a9b7d121dcc4cca4590998e6ad8b319199f0c6fbc78756fc0b59"),
     ("ridge.bin", 352548900, "c6b17916630d5b31a7addf90ad0c2bd529ff23842efa2ee7bb0019f29c8712f2"),
     ("basin.bin", 401313492, "a29d891b7703517cfb97a8b04c539471fc9b982d91368861aca02df17a2c26b1"),
+    ("lots.bin", 8482508, "01b42c809f653e28ea32269e97d6e51588bf50d5967a31ada44cd7d21ed47fae"),
 )
 
 

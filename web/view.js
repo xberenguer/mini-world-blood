@@ -24,6 +24,8 @@ function addRegionStops() {
   for (const [code, name] of [
     [52, 'Cliff Shadows · 215'], [53, 'Alexander & Hualapai'],
     [54, 'Gilcrease Orchard'], [55, 'Las Vegas Motor Speedway'],
+    [59, 'Highlands Gardens Park'], [60, 'Warm Springs & Racetrack'],
+    [61, 'McCullough Vista Park'], [62, 'Bicentennial & Anthem Highlands'],
     [41, 'Red Rock · Calico Hills'], [42, 'Sandstone Quarry'], [43, 'High Point Overlook'],
     [44, 'Ice Box Canyon'], [45, 'Charleston Peak'], [46, 'Potosi Mountain'], [51, 'Jean'],
     [56, 'Railroad Pass'], [57, 'Hemenway Valley Park'], [58, 'Boulder Basin'],

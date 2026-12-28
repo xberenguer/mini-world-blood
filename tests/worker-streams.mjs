@@ -775,7 +775,7 @@ test('region waits for the sixth EOF, cancels cleanly and retries without old by
   f.send({ type: 'layers', count: 6 });
   assert.equal(f.requests.length, 0);
   f.start();
-  assert.equal(f.posts[0].total, 770304584);
+  assert.equal(f.posts[0].total, 770308976);
   const old = f.requests.shift();
   f.cancel();
   assert.equal(old.options.signal.aborted, true);
