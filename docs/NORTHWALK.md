@@ -2,6 +2,8 @@
 
 Prepare [the north map](NORTH.md) first. Try `north_pan(-731,-1825)` for the STRAT and `north_pan(-1540,-3212)` for Fremont Street. Compare Sunday 27 December 2026 at 04:00, sunset, 21:56, 22:03 and 22:09 Las Vegas time. Watch for pairs waiting at the curb, people stopping for photos and small groups forming between the canopy supports.
 
+On the [Market in the Alley dates](ALLEY.md), try camera **-1128 -2188** for shoppers and stalls in the Arts District. Return at 5 p.m. on April 18, 2027 for the chalk drawing left after packout.
+
 ## Routes and crossings
 
 The [route table](../src/northwalkroutes.blood) follows 40 selected stretches of paths and sidewalks, 6,559.3 m in total. Their lengths include connecting legs and hidden parts. A separate [137 m branch](GATEWAY.md#the-west-sidewalk) follows the west sidewalk from the Bob Stupak crossing toward the Gateway Arches. The paths are separate samples of street life. A single visitor does not walk the entire distance. The [SAHARA site plan](https://cdn.saharalasvegas.com/wp-content/uploads/2025/08/20250813-Property-Map.pdf) helps distinguish its boulevard frontage from the indoor route to the monorail. Downtown paths pass the Arts Factory, Circa, Golden Gate, Four Queens, El Cortez and Container Park.

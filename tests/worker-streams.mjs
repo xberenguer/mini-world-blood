@@ -197,13 +197,13 @@ function pair(f) {
 function startNorth() {
   const f = fixture();
   f.north();
-  assert.equal(f.env.vegas_web_data(11, 0, 0), 0);
+  assert.equal(f.env.vegas_web_data(12, 0, 0), 0);
   return f;
 }
 function ordinary(f) {
   assert.equal(f.status().incoming, 2);
   assert.equal(f.status().failed, false);
-  assert.equal(f.env.vegas_web_data(11, 0, 0), 0);
+  assert.equal(f.env.vegas_web_data(12, 0, 0), 0);
   assert.equal(f.env.vegas_web_data(2, 1100, 4), 1);
   assert.deepEqual([...new Uint8Array(f.buffer, 1100, 4)], [...northBytes]);
   assert.ok(!f.posts.some(p => p.type === 'unavailable'));
@@ -226,7 +226,7 @@ test('North plus optional companion supports whole and sequential reads', async 
     reply(proof, ncs, chunks.length > 1);
     await turn();
     assert.equal(f.status().incoming, 0);
-    assert.equal(f.env.vegas_web_data(11, 0, 0), 0);
+    assert.equal(f.env.vegas_web_data(12, 0, 0), 0);
     reply(map, northBytes);
     for (let i = 0; i < 100 && f.status().loading; i++)
       await new Promise(resolve => setTimeout(resolve, 1));
@@ -238,11 +238,11 @@ test('North plus optional companion supports whole and sequential reads', async 
       offset += count;
     }
     assert.deepEqual([...new Uint8Array(f.buffer, 1100, 4)], [...northBytes]);
-    assert.equal(f.env.vegas_web_data(11, 0, 0), ncs.length);
-    assert.equal(f.env.vegas_web_data(11, 1200, 1), 0);
-    assert.equal(f.env.vegas_web_data(11, 1200, ncs.length), 1);
+    assert.equal(f.env.vegas_web_data(12, 0, 0), ncs.length);
+    assert.equal(f.env.vegas_web_data(12, 1200, 1), 0);
+    assert.equal(f.env.vegas_web_data(12, 1200, ncs.length), 1);
     assert.deepEqual([...new Uint8Array(f.buffer, 1200, ncs.length)], [...ncs]);
-    assert.equal(f.env.vegas_web_data(11, 0, 0), 0);
+    assert.equal(f.env.vegas_web_data(12, 0, 0), 0);
     assert.deepEqual(f.posts.filter(p => p.type === 'progress').map(p => p.index), [2, 2]);
   }
 });
@@ -281,10 +281,10 @@ test('failed map, retry and rejected bridge never retain a companion', async () 
   reply(second.proof, envelope());
   reply(second.map, northBytes);
   await turn();
-  assert.equal(f.env.vegas_web_data(11, 0, 0), 76);
+  assert.equal(f.env.vegas_web_data(12, 0, 0), 76);
   f.rejectNorth();
   assert.equal(f.status().failed, false);
-  assert.equal(f.env.vegas_web_data(11, 0, 0), 0);
+  assert.equal(f.env.vegas_web_data(12, 0, 0), 0);
   assert.equal(f.env.vegas_web_data(2, 0, 0), 0);
   assert.equal(f.status().requested, 1);
 });
@@ -304,8 +304,8 @@ test('weather is independent of North, including opt-out in the same frame', asy
     const words = f.next();
     assert.equal(words[4], 2);
     assert.equal(words[267], cancel ? 0 : 76);
-    assert.equal(f.env.vegas_web_data(11, 0, 0), 76);
-    assert.equal(f.env.vegas_web_data(11, 1100, 76), 1);
+    assert.equal(f.env.vegas_web_data(12, 0, 0), 76);
+    assert.equal(f.env.vegas_web_data(12, 1100, 76), 1);
     assert.equal(new Uint8Array(f.buffer)[1100], 78);
     assert.equal(f.env.vegas_web_data(10, 1200, 76), cancel ? 0 : 1);
     if (!cancel) assert.equal(new Uint8Array(f.buffer)[1200], 42);
@@ -321,7 +321,7 @@ test('a complete-looking companion with a trailing byte stays unavailable until 
   reply(map, northBytes);
   await turn();
   assert.equal(f.status().incoming, 0);
-  assert.equal(f.env.vegas_web_data(11, 0, 0), 0);
+  assert.equal(f.env.vegas_web_data(12, 0, 0), 0);
   chunks.enqueue(Uint8Array.of(42));
   chunks.close();
   await turn();

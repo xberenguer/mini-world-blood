@@ -1,0 +1,112 @@
+namespace projector
+
+// Metres east and north of the lagoon, with the projected bearing
+// of the boat and a stroke clock for its paddles or the swimmers.
+@derive(Copy)
+struct ShorePose {e:f64,n:f64,dx:f64=0.0,dy:f64=0.0,speed:f64=0.0,stroke:f64=0.0}
+
+fn shore_pose(phase:i64,lane:i32)->ShorePose {
+    let period=match lane {0=>120000i64,1=>46000,2=>50000,_=>38000}
+    let age=((phase%period+period)%period).to_i32()
+    let f=if lane==0 {pressure(age,2000,116000)} else {age.to_f64()/period.to_f64()}
+    let c=std.f64.cos(f*std.f64.TAU)
+    let s=std.f64.sin(f*std.f64.TAU)
+    let stroke=std.f64.sin(age.to_f64()*std.f64.TAU/2000.0)
+    if lane==0 {
+        let a=site_point(MapPin{},29.0*s+5.0*c, -11.0*s+18.0*c,0.0)
+        let dist=std.f64.sqrt(a.x*a.x+a.y*a.y)
+        return ShorePose{e:54.0-29.0*c+5.0*s,n:50.0+11.0*c+18.0*s,
+            dx:a.x/dist,dy:a.y/dist,speed:4.0*f*(1.0-f),stroke:stroke*4.0*f*(1.0-f)}
+    }
+    if lane==1 {return ShorePose{e: -9.0-5.0*c+1.5*s,n:11.0+3.0*c+s,stroke:stroke}}
+    if lane==2 {return ShorePose{e:6.0-4.5*c+s,n: -11.0+4.0*c+3.0*s,stroke: -stroke}}
+    ShorePose{e:7.0+4.0*c+s,n:3.0+2.0*c-2.0*s,stroke:stroke}
+}
+
+priv fn shore_hull(pt:MapPin,a:ShorePose,u:f64,v:f64)->MapPin {
+    MapPin{x:pt.x+u*a.dx-v*a.dy,y:pt.y+u*a.dy+v*a.dx}
+}
+
+priv fn shore_boat(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],
+        origin:MapPin,phase:i64,power:i32,light:u32) {
+    let a=shore_pose(phase,0)
+    let pt=site_point(origin,a.e,a.n,0.0)
+    let rail=twilight(0xff6a00,0xf17328,light)
+    let deck=twilight(0xffef34,0xffde6d,light)
+    for side in [ -1.0f64,1.0] {
+        for i in 0i32..11 {
+            let k=i.to_f64()
+            let wake=shore_hull(pt,a, -2.2-0.55*k,(1.25+0.19*k+0.3*a.stroke)*side)
+            let spray=(power.to_f64()*a.speed*(1.0-k*0.052)).to_i32()
+            preserve_dot(mut pix,mut keys,mut tiles,p,mask,wake,0xcaFFFF,spray)
+        }
+    }
+    for i in -5i32..6 {
+        let u=i.to_f64()*0.52
+        for j in -3i32..4 {
+            if u>1.7 && (j>=2 || j<= -2) {continue}
+            let v=j.to_f64()*0.52
+            let color=if j==3 || j== -3 || i== -5 {rail} else {deck}
+            preserve_dot(mut pix,mut keys,mut tiles,p,mask,shore_hull(pt,a,u,v),color,power)
+        }
+    }
+    for side in [ -1.0f64,1.0] {
+        let seat=shore_hull(pt,a, -0.25,side*0.8)
+        for x in [ -0.4f64,0.0,0.4] {
+            for y in [0.4f64,0.95,1.5] {
+                let hat=MapPin{x:seat.x+x,y:seat.y-y}
+                preserve_dot(mut pix,mut keys,mut tiles,p,mask,hat,0xf80d3c,power)
+            }
+        }
+        let splash=shore_hull(pt,a,side*a.stroke,side*2.05)
+        preserve_dot(mut pix,mut keys,mut tiles,p,mask,splash,0xe6ffff,power)
+    }
+}
+
+priv fn shore_group(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],
+        origin:MapPin,phase:i64,d:ShoreDay,weight:i32,light:u32) {
+    let boat=d.boat*weight/256
+    if boat>0 {
+        shore_boat(mut pix,mut keys,mut tiles,p,mask,origin,phase-d.offset.to_i64(),boat,light)
+    }
+    let caps=[0x7704dbu32,0xff0016,0x130b84]
+    let group=[d.cap,d.pair,d.third]
+    for i in 0u64..3 {
+        let power=group[i]*weight/256
+        if power<=0 {continue}
+        let a=shore_pose(phase,i.to_i32()+1)
+        let pt=site_point(origin,a.e,a.n,0.0)
+        for side in [ -1.0f64,1.0] {
+            for step in [0.0f64,0.5,1.0] {
+                let hand=MapPin{x:pt.x+(1.05+step)*side,y:pt.y+0.35+side*a.stroke*step}
+                preserve_dot(mut pix,mut keys,mut tiles,p,mask,hand,0xffffff,power)
+            }
+        }
+        for x in [ -1.0f64, -0.5,0.0,0.5,1.0] {
+            for y in [ -1.0f64, -0.5,0.0,0.5] {
+                let cap=MapPin{x:pt.x+x,y:pt.y+y+a.stroke*0.17}
+                preserve_dot(mut pix,mut keys,mut tiles,p,mask,cap,caps[i],power)
+            }
+        }
+    }
+}
+
+fn shore_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],
+        t:VegasTime,clock:DistrictClock,join:MotionJoin,d:ShoreDay) {
+    if !shore_active(d) || !shore_visible(p) || mask.len()!=WEST_SUN_BYTES ||
+            pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    // Translate the origin and camera together for the West exposure
+    // test. The mask passed here belongs to the Summerlin survey.
+    let shift=WEST_WIDTH*2
+    let camera=Pan{x:p.x+shift,y:p.y}
+    let origin=site_origin(36.206241, -115.267343)
+    origin.x+=shift.to_f64()
+    let prior=if join.outgoing==clock.phase || join.weight>256 {0i32} else {join.weight.to_i32()}
+    let level=t.daylight.to_u32()
+    if prior>0 {
+        shore_group(mut pix,mut keys,mut tiles,camera,mask,origin,join.outgoing,d,prior,level)
+    }
+    if prior<256 {
+        shore_group(mut pix,mut keys,mut tiles,camera,mask,origin,clock.phase,d,256-prior,level)
+    }
+}

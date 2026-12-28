@@ -5,7 +5,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 site=$(realpath -- "${1:?Pass the site directory created by web/build.sh}")
 [[ "$site" != "$root" && "$site" != "$root/"* && -s "$site/vegas.wasm" && ! -L "$site/vegas.wasm" ]]
-maps=(south north valley sun west)
+maps=(south north valley sun west summerlin)
 case ${DISTRICT-0} in
     0) builder=survey
        [[ -z ${DISTRICT_INPUTS+x} ]] || { echo 'DISTRICT_INPUTS requires DISTRICT=1' >&2; exit 1; } ;;
@@ -47,10 +47,12 @@ fi
 echo '9c3bddcb5d2fcbc0c648e59301325a34def8986118c1943c26db9afa77ee3c25  nevada-latest.osm.pbf' | sha256sum -c -
 blood build projector.main --release -o survey
 ./survey
+# Check the complete survey, including the paired v2 western sheets.
+# No local desktop map is used by this build.
+sha256sum -c "$root/web/build/$builder.sha256"
 if [[ $builder == district ]]; then
-    sha256sum -c "$root/web/build/district.sha256"
     # Only the current district bake can supply this optional companion.
-    # Pin the uncompressed bytes after all five mandatory maps have passed.
+    # Pin the uncompressed bytes after all six mandatory maps have passed.
     if [[ -e northcast.bin || -L northcast.bin ]]; then
         [[ -f northcast.bin && ! -L northcast.bin && $(stat -c %s northcast.bin) == 5716 ]]
         echo '1b5d9b4160038afca32e282eadde7c2621b29d097f2385f28327408fede223b0  northcast.bin' | sha256sum -c -

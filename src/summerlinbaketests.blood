@@ -1,0 +1,117 @@
+namespace projector
+
+test "Summerlin header distinguishes adjacent surveys even when dates and sizes match" {
+    let raw=[0u8;32]
+    let stamp=1798320081u64
+    west_write_at(mut raw,stamp,SUMMERLIN_LEFT)
+    assert west_header_at(raw,stamp,SUMMERLIN_LEFT)
+    assert !west_header(raw,stamp) && !west_valid_at(raw,stamp,SUMMERLIN_LEFT)
+    assert !west_header_at(raw,stamp-1,SUMMERLIN_LEFT)
+    assert !west_header_at(raw[..31],stamp,SUMMERLIN_LEFT)
+    for i in 0u64..raw.len() {
+        raw[i]^=1
+        assert !west_header_at(raw,stamp,SUMMERLIN_LEFT)
+        raw[i]^=1
+    }
+    raw[4]=1
+    assert !west_header_at(raw,stamp,SUMMERLIN_LEFT)
+    west_header_write(mut raw,stamp)
+    assert !west_header_at(raw,stamp,SUMMERLIN_LEFT)
+    assert raw[4]==2 && west_header(raw,stamp)
+    raw[4]=1
+    assert west_header(raw,stamp)
+    raw[4]=3
+    assert !west_header(raw,stamp)
+    assert west_node_at(MapPin{x: -6723.0,y: -2144.0},SUMMERLIN_LEFT)
+    assert !west_node_at(MapPin{x: -6723.1,y:0.0},SUMMERLIN_LEFT)
+    assert west_node_at(MapPin{x: -2275.1,y:0.0},SUMMERLIN_LEFT)
+    assert !west_node_at(MapPin{x: -2275.0,y:0.0},SUMMERLIN_LEFT)
+}
+
+test "Summerlin needs distributed ways and three road joins without airport tags" {
+    let c=WestCoverage{}
+    let road=MapWay{kind:.Road}
+    for y in 0i32..64 {
+        for x in 0i32..48 {
+            let p=MapPin{x:(SUMMERLIN_LEFT+x*56).to_f64(),y:(NORTH_TOP+y*76).to_f64()}
+            west_feature_at(mut c,road,[p,p],SUMMERLIN_LEFT)
+        }
+    }
+    for y in [-0.5f64,0.0,1536.0] {
+        for k in 0i32..8 {
+            west_feature_at(mut c,road,[MapPin{x: -3556.0,y:y},MapPin{x: -3555.0,y:y}],SUMMERLIN_LEFT)
+        }
+    }
+    assert !summerlin_covered(c)
+    c.water=12
+    assert summerlin_covered(c) && !west_covered(c)
+    for i in 0u64..3 {
+        c.joins[i]-=1
+        assert !summerlin_covered(c)
+        c.joins[i]+=1
+    }
+    for i in 0u64..48 {
+        let mask=c.bins[i]
+        c.bins[i]=0x7fffffff
+        assert !summerlin_covered(c)
+        c.bins[i]=mask
+    }
+    assert summerlin_covered(c)
+}
+
+test "Summerlin materials and roadside lighting use the old west texture coordinates" {
+    for start in [0i32,-2640] {
+        let a=terrain_cut(104,96,start-48,0)
+        let b=terrain_cut(56,96,start,0)
+        for y in 10i32..108 {
+            let w=if y<26 {MapWay{kind:.Lawn,land:.Fairway}} else if y<49 {MapWay{kind:.Lot}}
+                else if y<73 {MapWay{kind:.Garage}} else {MapWay{kind:.Tower,surface:.Silver}}
+            let rise=if y<49 {0i32} else {27}
+            map_span(mut a,w,1,MapBox{},y,96,208,0xa5a09d,rise)
+            map_span(mut b,w,1,MapBox{},y,0,112,0xa5a09d,rise)
+        }
+        let road=MapWay{kind:.Road,lanes:2}
+        let x=MAP_LEFT.to_f64()
+        let full=[MapPin{x:x+55.0,y:68.0},MapPin{x:x+95.0,y:71.0}]
+        let cut=[MapPin{x:x+7.0,y:68.0},MapPin{x:x+47.0,y:71.0}]
+        lay_road(mut a,full,road,false,false)
+        lay_road(mut b,cut,road,false,false)
+        roadside(mut a,road,full)
+        roadside(mut b,road,cut)
+        for i in 0u64..b.ground.len() {
+            let j=i%112+96+i/112*208
+            assert a.ground[j]==b.ground[i] && a.zone[j]==b.zone[i] && a.height[j]==b.height[i]
+        }
+        for i in 0u64..b.glow.len() {assert a.glow[i%56+48+i/56*104]==b.glow[i]}
+    }
+    for f in [14i32,33,57,72,152] {
+        for x in -5376i32..256 {
+            let phase=texture_cycle(x,f)
+            assert phase>=0 && phase<f && phase==texture_cycle(x+f,f)
+        }
+    }
+}
+
+test "Summerlin verifies a streaming checksum against only its own origin and complete payload" {
+    let stamp=1798320081u64
+    let raw=Vec.filled(WEST_FILE,0u8)
+    west_write_at(mut raw,stamp,SUMMERLIN_LEFT)
+    raw[WEST_CAST-1]=17
+    raw[WEST_CAST+1]=0xf4
+    let sum=WestChecksum{}
+    west_scan(mut sum,raw[..WEST_CAST])
+    assert !west_verified_at(raw,stamp,SUMMERLIN_LEFT,.Some(sum))
+    west_scan(mut sum,raw[..WEST_FILE-2])
+    std.bytes.store_u32_le_slice(mut raw,WEST_FILE-4,sum.value)
+    assert west_verified_at(raw,stamp,SUMMERLIN_LEFT,.Some(sum))
+    assert west_valid_at(raw,stamp,SUMMERLIN_LEFT)
+    assert !west_verified(raw,stamp,.Some(sum))
+    assert !west_verified_at(raw,stamp+1,SUMMERLIN_LEFT,.Some(sum))
+    assert !west_verified_at(raw[..WEST_FILE-1],stamp,SUMMERLIN_LEFT,.Some(sum))
+    let tiles=west_tiles(raw)
+    assert tiles.len()==WEST_SUN_BYTES && tiles[1]==4
+    raw[WEST_CAST]^=1
+    sum=WestChecksum{}
+    west_scan(mut sum,raw)
+    assert !west_verified_at(raw,stamp,SUMMERLIN_LEFT,.Some(sum))
+}

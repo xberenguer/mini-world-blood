@@ -1,0 +1,97 @@
+namespace projector
+
+test "Summerlin motion respects loaded limits, odd columns, repeated holds and Home" {
+    let p=summerlin_pan(PAN_FAR_WEST,0)
+    assert PAN_SUMMERLIN== -12486 && left_stop(p)==PAN_SUMMERLIN
+    assert left_stop(west_pan(PAN_SUMMERLIN,0))==PAN_FAR_WEST
+    gesture_event(mut p,message(1,42,780),0)
+    gesture_event(mut p,message(3,0,0),50)
+    tick_pan(mut p,980)
+    assert p.x==PAN_FAR_WEST-320 && p.y== -233 && p.summerlin
+    gesture_event(mut p,message(1,42,70),1000)
+    tick_pan(mut p,16000)
+    gesture_event(mut p,message(3,0,0),16000)
+    assert p.x==PAN_SUMMERLIN && p.y==PAN_NORTH && !p.held
+    tick_pan(mut p,86400000)
+    assert p.x==PAN_SUMMERLIN && p.y==PAN_NORTH
+    let dial=CityDial{home:true}
+    assert home_camera(mut p,mut dial,86400001)
+    for k in 0i64..961 {
+        tick_pan(mut p,86400001+k)
+        assert p.x>=PAN_SUMMERLIN && p.x<=36 && p.y>=PAN_NORTH && p.y<=36
+    }
+    assert p.x==0 && p.tx==0 && p.y==0 && p.ty==0 && p.summerlin
+    for x in PAN_SUMMERLIN..PAN_FAR_WEST {
+        assert survey_left(x)==std.f64.floor(x.to_f64()/2.0).to_i32()
+    }
+    let empty=no_extension()
+    assert !summerlin_ready(empty) && !summerlin_sources(empty)
+    assert !far_available(summerlin_pan(-9728,3780),empty)
+    let bad=Vec.filled(32,0u8)
+    assert !summerlin_attach(mut empty,move bad) && !summerlin_ready(empty)
+}
+
+test "Summerlin checkpoints retain a valid clipped view at every older extent" {
+    let a=blank_ledger()
+    a.epoch=1798358400000
+    for p in [summerlin_pan(PAN_SUMMERLIN,PAN_NORTH),summerlin_pan(PAN_SUMMERLIN,PAN_FAR_SOUTH),
+            summerlin_pan(-9728,3780),summerlin_pan(PAN_FAR_WEST-1,1),summerlin_pan(-10080,-700)] {
+        remember_pan(mut a,p)
+        assert valid_ledger(a) && a.summerlin_pan is .Some(_) && a.west_pan is .Some(_)
+        let raw=std.json.encode(a)
+        assert valid_ledger(camera_legacy(raw))
+        a=camera_decode(raw)
+        let fallback=loaded_camera(a,true,true,true,true)
+        assert fallback.x==PAN_FAR_WEST && fallback.y==p.y && !fallback.summerlin
+        remember_pan(mut a,fallback)
+        remember_pan(mut a,survey_camera(a,true,true,true))
+        remember_pan(mut a,restored_camera(a,true,true))
+        remember_pan(mut a,restored_pan(a,true))
+        let restored=available_camera(a,true,true,true,true,true)
+        assert restored.summerlin && restored.x==p.x && restored.y==p.y
+        assert !camera_moved(a,restored)
+    }
+    a.summerlin_pan=.Some(StoredPan{x:PAN_SUMMERLIN-1,y: -700})
+    assert !valid_ledger(a)
+    a.summerlin_pan=.Some(StoredPan{x:PAN_FAR_WEST,y: -700})
+    assert !valid_ledger(a)
+    a.summerlin_pan=.Some(StoredPan{x:PAN_SUMMERLIN,y: -701})
+    assert !valid_ledger(a)
+    remember_pan(mut a,west_pan(-3980,111))
+    assert valid_ledger(a) && a.summerlin_pan is .None
+    let p=available_camera(a,true,true,true,true,true)
+    assert p.x== -3980 && p.y==111 && p.summerlin
+}
+
+test "Summerlin sun projects across both sides of the second join with a stable ray index" {
+    let old=Vec.filled(SOLAR_BASE,0u8)
+    let w=Vec.filled(WEST_SUN_BYTES,0u8)
+    let outer=Vec.filled(WEST_SUN_BYTES,0u8)
+    let seam= -WEST_SUN_W
+    w[2*(308*WEST_SUN_W+4).to_u64()]=7
+    outer[2*(301*WEST_SUN_W-3).to_u64()]=12
+    let n=(SUN_W*SUN_H).to_u64()
+    for sun in [MapPin{x:1.1},MapPin{x: -1.1},MapPin{x:1.1,y:0.47},
+            MapPin{x: -1.1,y:0.47},MapPin{x:0.89,y:1.1},MapPin{x: -0.89,y: -1.1},
+            MapPin{x:1.0,y:1.0},MapPin{x:1.0,y: -1.0}] {
+        let a=Vec.filled(n,0u8)
+        let b=Vec.filled(n,0u8)
+        solar_horizon_at(mut a,old,w,outer,seam-70,0,sun)
+        solar_horizon_at(mut b,old,w,outer,seam-1,73,sun)
+        for y in 73i32..SUN_H {
+            for x in -1i32..SUN_W-70 {
+                assert a[(y*SUN_W+x+70).to_u64()]==b[((y-73)*SUN_W+x+1).to_u64()]
+            }
+        }
+        if sun.y==0.0 && sun.x>0.0 {
+            assert a[(300*SUN_W+70).to_u64()]==255
+            assert a[(300*SUN_W+79).to_u64()]==128 && a[(300*SUN_W+80).to_u64()]==0
+        }
+        if sun.y==0.0 && sun.x<0.0 {
+            assert a[(308*SUN_W+69).to_u64()]==255
+            assert a[(308*SUN_W+67).to_u64()]==128 && a[(308*SUN_W+66).to_u64()]==0
+        }
+        solar_horizon_at(mut b,old,w,outer,-2*WEST_SUN_W,SOLAR_H-SUN_H,sun)
+        solar_horizon_at(mut b,old,w,outer,SOLAR_W-SUN_W,SOLAR_H-SUN_H,sun)
+    }
+}
