@@ -1,5 +1,9 @@
 # Two-car stops on I-15
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798084195000,2097,1992"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/assistance.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/assistance.gif?v=75324cd" alt="Traffic moves around two stopped cars on northbound I-15 as an amber service light flashes." width="760"></picture></a>
+
+[Find the service pickup](https://xberenguer.github.io/mini-world-blood/#view=1798084195000,2097,1992) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/assistance-view.webp?v=75324cd) · Dec 23, 2026 · 7:49:55 PM
+
 Two stopped cars can slow one side of the freeway. Traffic moves inward and brake lamps pick out the approach. A service pickup can arrive and stay after the traffic lanes reopen. Its amber bar and the two hazard flashers have independent cycles. The other carriageway keeps its own traffic.
 
 These are fictional scenes generated from aggregate patterns. No individual report, name, incident number, location trace or live alert is part of the project. A position and date on this map say nothing about current or historical road conditions there.
@@ -10,16 +14,19 @@ Choose the [extended map](VALLEY.md). The camera positions use screen pixels fro
 
 | Camera | Simulated date and time | Unix milliseconds | View |
 | --- | --- | ---: | --- |
-| 2097, 1992 | Dec 23 2026, 19:39:46 | 1798083586000 | Ordinary northbound traffic |
-| 2097, 1992 | Dec 23, 19:49:55 | 1798084195000 | Two cars and the pickup under amber lights |
-| 2097, 1992 | Dec 23, 19:55:50 | 1798084550000 | Cars along the shoulder, passing traffic recovering |
-| 2097, 1992 | Dec 23, 20:40:50 | 1798087250000 | Clear again |
-| 2372, 2218 | Dec 28, 14:18:18 | 1798496298000 | Southbound traffic near Town Square |
-| 5281, 4312 | Jan 18 2027, 07:51:49 | 1800287509000 | A shoulder-only stop |
+| 2097, 1992 | Dec 23 2026, 19:39:46 | 1798083586000 | [Ordinary northbound traffic](https://xberenguer.github.io/mini-world-blood/#view=1798083586000,2097,1992) |
+| 2097, 1992 | Dec 23, 19:49:55 | 1798084195000 | [Two cars and the pickup under amber lights](https://xberenguer.github.io/mini-world-blood/#view=1798084195000,2097,1992) |
+| 2097, 1992 | Dec 23, 19:55:50 | 1798084550000 | [Cars along the shoulder, passing traffic recovering](https://xberenguer.github.io/mini-world-blood/#view=1798084550000,2097,1992) |
+| 2097, 1992 | Dec 23, 20:40:50 | 1798087250000 | [Clear again](https://xberenguer.github.io/mini-world-blood/#view=1798087250000,2097,1992) |
+| 2372, 2218 | Dec 28, 14:18:18 | 1798496298000 | [Southbound traffic near Town Square](https://xberenguer.github.io/mini-world-blood/#view=1798496298000,2372,2218) |
+| 5281, 4312 | Jan 18 2027, 07:51:49 | 1800287509000 | [A shoulder-only stop](https://xberenguer.github.io/mini-world-blood/#view=1800287509000,5281,4312) |
 
 These episodes replay on the movement clock. A held time key keeps the cars moving at a readable rate. After release the two render samples join over the usual half second. Jumping straight to the middle needs no background job or persisted event state.
 
 ## Calibration
+
+<details>
+<summary>Crash report filters, aggregate counts and timing assumptions</summary>
 
 The [NDOT five-year rolling layer](https://gis.dot.nv.gov/rhgis/rest/services/TSE_Crash/PublicCrashData/FeatureServer/0) was queried on December 27, 2026. Rates cover all 1,826 days in 2021–25. The layer changes over time. To repeat the aggregation on the same vintage use geographic envelope `-115.185,36.009,-115.176,36.090` in EPSG 4326, intersect, omit geometry and count rows in grouped statistics. Use these filters.
 
@@ -45,6 +52,8 @@ Use elapsed minutes from crash to arrival, roadway clearance and final incident 
 For cases with a usable roadway clock, group by clearance at minute zero, 1–10, 11–30, 31–60 or 61–180. These groups have 104, 103, 79, 58 and 43 reports. For each interval use its 10th, 30th, 50th, 70th and 90th percentiles within each group, selecting the nearest index on the zero-based sorted range. The [clock code](../src/incidentclock.blood) uses independent draws from those five points. It reserves at least two minutes after arrival and reopening, and treats a zero-minute lane obstruction as a shoulder-only stop. These assumptions smooth the long tail and cannot reproduce every correlation.
 
 Starting in 2026, each direction can draw at most one call per local date. The seed uses the date and direction. The hour, location band and duration are separate draws. Late calls survive midnight. An overlapping call on the same side is dropped. The spring gap cannot start an event, and the autumn repeat uses the second occurrence. A five-year replay from January 2026 produced 158 southbound and 248 northbound calls including overnight cases. The broader area, ramps and injuries are outside this model.
+
+</details>
 
 ## Layout, timing and restoration
 

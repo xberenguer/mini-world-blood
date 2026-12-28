@@ -1,5 +1,11 @@
 # South Strip work zones
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798461000000,1540,1120"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/cutter.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/cutter.gif?v=75324cd" alt="A turf load moves under the white task lights. A worker pushes a gutter saw just below it." width="700"></picture></a>
+
+[Watch the loader and the saw](https://xberenguer.github.io/mini-world-blood/#view=1798461000000,1540,1120) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/cutter-view.webp?v=75324cd) · Dec 28, 2026 · 4:30 AM
+
+Look for the loader carrying a green patch of turf. A worker pushes a saw below it. [See the same crew in daylight](https://xberenguer.github.io/mini-world-blood/#view=1798471818000,1540,1120) or [return when the equipment clears](https://xberenguer.github.io/mini-world-blood/#view=1798477200000,1540,1120).
+
 [Clark County Public Works](https://www.clarkcountynv.gov/government/departments/public_works_department/las-vegas-blvd-ph-c-d) publishes weekly plans for Phases C and D of the Las Vegas Boulevard work. These are planned lane restrictions, subject to change. Dates and times below are Pacific. Each shift begins at midnight. The published plan leaves two lanes open in each direction between Reno Avenue and Four Seasons Drive.
 
 | Source week | Through 09:00 | Through 08:00 |
@@ -26,6 +32,10 @@ The county notices mention signal, bollard, turf and gutter work. The simulation
 At each bay the outside cone line moves inward over 48 m, then returns to the curb over 32 m. Both existing travel groups shift up to 1.6 m toward the median. Their separation remains 5.9 m. At full setup the outside stream stays at least 2.85 m from the cones. Each bay has a pickup, amber beacons and a two-person crew. Small reflectors and vests are drawn again after projection to survive text shading. The opening and closing fades each last 90 seconds. These are illustrative distances, timings and vehicle paths.
 
 ### What to watch at the curb
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798444897320,1600,1120"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/work-crew.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/work-crew.gif?v=75324cd" alt="Amber markers separate the overnight crew and equipment from passing cars near Mandalay Bay." width="760"></picture></a>
+
+[See the shift just after midnight](https://xberenguer.github.io/mini-world-blood/#view=1798444897320,1600,1120) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/work-crew-view.webp?v=75324cd) · Dec 28, 2026 · 12:01:37.32 AM
 
 All four weekly plans list the same four jobs. The [crew model](../src/workzonecrew.blood) assigns those jobs to the existing bays. The weekly plans leave the exact locations, tools, personnel and sequence unspecified. These are simulated work cycles. Watch the equipment end of each bay while the helper walks the 14 m supply route to the truck and back.
 
@@ -60,6 +70,9 @@ An offline comparison with `d0b5a5d` used 92 full public survey views at four ca
 
 ### Original lane model checks
 
+<details>
+<summary>Reference frames, vehicle spacing and timings</summary>
+
 A separate offline check on Apple silicon with Blood 0.0.22 compared this change with `a4f96b5`.
 
 - All 35 standard north, south and event proof files were byte-identical. A separate sequence with work enabled matched 192 fresh draws at 24 camera positions, comparing both the source map and final pixels. Sunday, 11:00 after work and the New Year closure matched the unmodified renderer.
@@ -67,3 +80,5 @@ A separate offline check on Apple silicon with Blood 0.0.22 compared this change
 - Two alternating CPU comparisons measured the local road pass plus the new post-projection detail at pan `(1541,1121)`. Each had 16 warm-up and 480 measured frames per case with surveyed I-15 enabled. Median extra work was 68–69 µs at 04:30 and 87 µs at 07:30 on December 28. The December 29 evening comparison added 7–10 µs and the New Year closure added 3 µs. These are local costs, excluding the rest of the scene and display.
 
 Recheck the cone, crew and shifted road positions against the winning half-sample road IDs after refreshing the map. Add later work only after reviewing further county notices.
+
+</details>

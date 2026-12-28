@@ -1,5 +1,11 @@
 # I-15 from Town Square to South Point
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798682400000,4195,3805"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/silverton-flow.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/silverton-flow.gif?v=vegas1" alt="White headlights and red taillights move in opposite directions on the diagonal freeway beside Silverton." width="760"></picture></a>
+
+[Follow I-15 past Silverton](https://xberenguer.github.io/mini-world-blood/#view=1798682400000,4195,3805) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/silverton-flow-view.webp?v=vegas1) · Dec 30, 2026 · 6:00 PM
+
+Find the lit grounds of [Silverton](SILVERTON.md) to the left of the freeway. Pick a pair of headlights and follow it past the hotel.
+
 The [original freeway](../MAP.md#i-15-south-of-the-original-view) now continues another 8.5 km along each carriageway when the valley survey is present. Follow the mainline through the I-215 interchange, past Silverton and on to South Point. The four illustrated streams keep their upstream drivers, reservations, individual pace, paint, lamps and overnight diversion. The mainline has traffic in both directions. The [beltway and two Exit 10 ramps](BELTWAY.md) carry their own traffic. The I-15 ramps and other cross streets remain static.
 
 See [simulated incidents](INCIDENTS.md) for two-car stops and a calibrated clearance clock. See [idle cameras and I-15 redraws](QUIETVIEWS.md) for CPU measurements, simulated flights and weather, and road visibility tests.
@@ -24,6 +30,9 @@ Use the same extract as an I-15-enabled `south.bin` and a prepared `north.bin`. 
 
 ## Verification
 
+<details>
+<summary>Route checks and redraw timings</summary>
+
 Run `blood test --release --guard -k 'Valley I-15'` without private maps. The synthetic routes exercise both formats, CRC and timestamp checks, invalid connections, sixteenth-sample positions past x=4095, lane changes, deck edges, four pan parities, repaint marks and motion release. The viaduct test checks both ends, both directions, a detached approach, an opposing lane, another freeway and a crossing deck.
 
 With local maps run `./projector --valley-check`. Compare the Town Square, Silverton and South Point proofs at noon, sunset and night. The [proof script](../src/valleycheck.blood) also samples the original seams and the last valid row and column. A local Apple silicon run with Blood 0.0.22 checked both versions.
@@ -36,3 +45,5 @@ With local maps run `./projector --valley-check`. Compare the Town Square, Silve
 - The renderer can skip the bridge search if the whole search band is open. In 3,024 paired road frames after warm-up this reduced mean road CPU cost by 16–28% across nine views. At Silverton it fell from 599 to 432 µs. The test timed only I-15. The rendered pixels and redraw marks matched the full search.
 
 Future work can connect the I-15 ramps after measuring their local traffic and reserving merges. Keep the mainline driver identity across every split and join.
+
+</details>

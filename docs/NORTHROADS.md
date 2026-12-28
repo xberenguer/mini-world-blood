@@ -1,8 +1,19 @@
 # Traffic around Fremont Street
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798682478000,-1540,-3212"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/main-green.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/main-green.gif?v=vegas1" alt="Brake lights line up beside the west end of the Fremont Street canopy before cars cross the intersection." width="700"></picture></a>
+
+[Watch the lights on Main](https://xberenguer.github.io/mini-world-blood/#view=1798682478000,-1540,-3212) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/main-green-view.webp?v=vegas1) · Dec 30, 2026 · 6:01:18 PM
+
+Look just left of center in the full view. The light on Main Street changes six seconds into the replay. [Compare the New Year’s Eve hold](https://xberenguer.github.io/mini-world-blood/#view=1798790456600,-1540,-3212) at the same intersection.
+
 Look along Main Street west of the canopy, at Casino Center below it and on Fourth Street to the east. The existing [Sahara traffic](NORTHTRAFFIC.md) keeps its reservations. The added vehicles use the shared Blood renderer on both hosts.
 
+<details>
+<summary>Preparing the downtown map locally</summary>
+
 Use a new private directory to [prepare the northern map](NORTH.md#prepare-locally). A v1 `north.bin` still loads, including the original people and boulevard traffic. The new roads require v2. The application never replaces a different map in place. Keep both maps, artwork, the Nevada extract and proof images outside the checkout.
+
+</details>
 
 ## What the counters measure
 
@@ -36,17 +47,26 @@ During preparation, check the exposed centres of all lanes and access curves aga
 
 ## December 31, 2026 to January 1, 2027
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798790456600,-1540,-3212"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/plaza.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/plaza.gif?v=75324cd" alt="Fireworks rise over the Plaza while through traffic waits outside the viewing block on Main Street." width="760"></picture></a>
+
+[See the Plaza show during the hold](https://xberenguer.github.io/mini-world-blood/#view=1798790456600,-1540,-3212) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/plaza-view.webp?v=75324cd) · Jan 1, 2027 · 12:00:56.6 AM
+
 The [city notice](https://content.govdelivery.com/accounts/NVLASVEGAS/bulletins/43379b1) and [closure map](https://content.govdelivery.com/attachments/fancy_images/NVLASVEGAS/2026/11/14774039/7266980/fsenye_crop.png) apply from 17:00 through the 04:00 reopening, Pacific time. Casino Center closes from Carson to Ogden. Fourth closes at Fremont. The short closure on Main affects the east lane. The model shows amber markers and turns at open approaches. Turns and the brief clearing fades are illustrative. The ten curves had 1,807 exposed quarter-metre samples on pavement and 433 concealed behind buildings.
 
 The [Plaza](https://www.plazahotelcasino.com/entertainment/new-years-eve/) also identifies a viewing area on Main Street closed to vehicles during its midnight show. It does not publish separate traffic-control times. In the simulation, remaining through traffic waits at Carson and Ogden from 23:57 so the block can clear before midnight. It resumes on green after the estimated 64-second show. That extra hold and the car routes are estimates. The scene has no police control feed or event cancellation feed.
 
 ## Checks
 
+<details>
+<summary>Closure and replay checks</summary>
+
 Run `blood test --release --guard -k 'Downtown'`, then `./projector --north-check` with both local maps. Inspect the three `north-fremont-*.ppm` files. The new comparisons cover both ends of the closure and the Plaza hold at even and odd camera offsets.
 
 A private replay counted crossings every two seconds from January 3 to January 10, 2027, starting at midnight Pacific. The counter distances were 2,174.3 and 2,338.9 m on Main, 1,979.4 m on Fourth and 1,332.4 and 363.2 m on Casino Center. It recorded 214,185 crossings across 2,419,208 stream samples, compared with 214,200 expected from the three published daily averages. The same averages set the probabilities, so this checks implementation and sampling. It does not independently validate actual January traffic. Across 36,148,624 vehicle transitions there were no reversals, unexpected mid-route arrivals or departures, or steps beyond the modeled free speed.
 
 A separate 125 ms replay stressed the three affected Main through lanes with observed demand, 40%, 89% and full dispatch. Across 5,396,087 consecutive vehicle transitions, the minimum following distance exceeded 10.68 m. No vehicle entered on red or occupied the viewing block during the modeled fireworks. The separate east lane continued to turn away from the closure.
+
+</details>
 
 ## Shared reservations
 

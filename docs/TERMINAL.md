@@ -1,5 +1,11 @@
 # Airport terminal roads
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798456067400,3200,672"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/red-curb.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/red-curb.gif?v=75324cd" alt="A red articulated bus follows the curved road beside Terminal 1 in the small hours." width="760"></picture></a>
+
+[Find the RED LINE at Level Zero](https://xberenguer.github.io/mini-world-blood/#view=1798456067400,3200,672) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/red-curb-view.webp?v=75324cd) · Dec 28, 2026 · 3:07:47.4 AM
+
+Watch the small red coach beside the terminal. On the same morning, [a blue 108 boards at 10:21 AM](https://xberenguer.github.io/mini-world-blood/#view=1798482080000,3312,645) and [a RED LINE coach takes its place](https://xberenguer.github.io/mini-world-blood/#view=1798482213000,3312,645). These replays use the timetable.
+
 The optional South Strip bake traces public transit access to Terminal 1 at Harry Reid International Airport. It covers the [RTC RED LINE](https://rtcws.rtcsnv.com/routepdf/redline.pdf) between South Strip Transit Terminal (SSTT) and Maryland Parkway near Tropicana, plus [Route 108](https://rtcws.rtcsnv.com/routepdf/108.pdf) from Paradise Road and toward University Center Drive. The two services share the Level Zero stop. These are public roads outside the aircraft movement area.
 
 ## Survey and credit
@@ -19,9 +25,14 @@ For each pair of stops the survey followed connected OSM edges in travel order, 
 
 ## Compatibility and checks
 
+<details>
+<summary>Map versions, survey generation and checks</summary>
+
 Run [south preparation](../MAP.md) in a separate working directory with the Nevada extract. No additional download or timetable file is required by the bake. The v1 cache uses 84,120 spare high bytes of its daylight exposure, starting at sample 11,264. Its checksum covers this block and all earlier metadata. Each coordinate has 1/32-sample precision. A zero word hides an obscured metre. Existing readers discard these high bytes. Earlier caches, missing data and mismatched timestamps leave the transit layer off. A detached or invalid route is disabled independently.
 
 A headless Apple silicon release build with Blood 0.0.22 passed `blood test --release -k Terminal` and both `--south-check` and `--north-check` on newly baked and previous maps. The two terminal areas changed 2,076 day pixels and 5,608 night pixels in the source. The previous I-15 and gate metadata remained byte-for-byte identical. The old and new maps retained all 57 surveyed aircraft stands. Twenty of the 24 fixed proofs matched byte for byte, with changes limited to KLAS. Future road splits and service changes require rechecking the corridor and route identifiers before enabling a replacement sequence.
+
+</details>
 
 ## Service and movement
 
@@ -83,6 +94,9 @@ The first preview frame, accelerated holds and their release use scheduled servi
 
 ### Prediction checks
 
+<details>
+<summary>Offline fixtures and live timing comparisons</summary>
+
 Run `blood test --release -k 'Terminal predictions'` offline. The [fixtures](../src/terminalfeedtests.blood) generate their own wire messages. They exercise missing and conflicting predictions, shared Deuce updates, expiry, delayed turns, calendar boundaries and full-frame comparisons during acceleration and live reset. At camera (3312, 645) and Unix milliseconds `1798482080000`, the delayed-turn example moves the 108 arrival three minutes later and its departure two minutes later. The RED LINE then serves the curb first.
 
 On Apple silicon with Blood 0.0.22, the release suite passed 675 tests with two Linux-only skips. Linux x86-64 IR emission succeeded. The same local map passed `--south-check`, `--north-check` and 117 redraw comparisons. All 24 fixed images matched the preceding release. In a separate headless probe with invented predictions, 186 warm redraws and 24 map reloads matched every pixel across corrections, expiry, half-sample camera offsets and clipping.
@@ -97,3 +111,5 @@ The five service-day windows above were also replayed at one-second intervals wi
 | KLAS frame after expiry | 1.899 / 2.245 ms | 1.893 / 2.238 ms |
 
 Each row used 600 alternating pairs after warmup. The decoder baseline handled only the Deuce with an empty local table. The frame baseline used the same binary and map with scheduled service. These timings exclude network transfers and desktop presentation.
+
+</details>

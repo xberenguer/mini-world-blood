@@ -1,5 +1,11 @@
 # I-215 and the Airport Connector
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798596000000,3555,1945"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/airport-fork.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/airport-fork.gif?v=vegas1" alt="Red taillights divide between the I-215 mainline and the airport ramp on the right." width="760"></picture></a>
+
+[Follow the Exit 10 fork](https://xberenguer.github.io/mini-world-blood/#view=1798596000000,3555,1945) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/airport-fork-view.webp?v=vegas1) · Dec 29, 2026 · 6:00 PM
+
+Look just right of center in the full view. Follow the red lights toward the upper right. Some peel away along the ramp while others stay on the freeway. [Compare the morning commute](https://xberenguer.github.io/mini-world-blood/#view=1798556400000,3555,1945).
+
 At Town Square, follow the Bruce Woodbury Beltway under [I-15](VALLEYROADS.md). An eastbound driver can signal right and take Exit 10 toward Harry Reid International Airport. A returning driver signals left and accelerates into a gap in westbound traffic. The [RED LINE](TERMINAL.md) keeps its own service times and lane.
 
 ## Where the cars run
@@ -30,6 +36,9 @@ The [movement model](../src/beltmotion.blood) assigns an entire trip to one slot
 
 ## Checks and next steps
 
+<details>
+<summary>Replays, lane checks and rendering cost</summary>
+
 Run `blood test --release --guard -k 'Beltway'` without local maps. With a registered [valley survey](VALLEYROADS.md#prepare-and-check), use `./projector --valley-check` to compare the three Town Square frames. For a closer look, use camera (3555, 1945) at Unix milliseconds `1798556400000` for the weekday morning peak and `1798610400000` for late evening.
 
 Local Apple silicon checks with Blood 0.0.22 sampled each path every 0.125 m at all four camera alignments. All 548,377 visible centre positions touched the corresponding carriageway. Among 115,651 distinct lane and sample pairs, no paint footprint reached a surveyed upper crossing or a roof. The largest deviation from the chosen offset of the mapped line was 0.50 source sample. A sweep at 20 ms intervals of both outer streams and their ramp choices found a minimum separation of 15.7 m between neighbouring reservations.
@@ -37,3 +46,5 @@ Local Apple silicon checks with Blood 0.0.22 sampled each path every 0.125 m at 
 Of 36 fixed images compared with the previous build, only Town Square changed. All 23,851 changed pixels were in cells touched by the measured footprint. The 12 v1 valley images were byte-identical. Both cache versions passed 120 independent terrain comparisons and 121 forced redraws. In a weekday morning replay of 2,016 frames after warm-up, mean CPU time for this layer was 136 µs at Town Square and 184 µs at camera (3560, 2050). Host load affects timings.
 
 The I-15 ramps need their own directional observations and reservations on the existing I-15 streams. Recheck the road and bridge samples before enabling this layer on a changed survey.
+
+</details>

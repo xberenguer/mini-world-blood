@@ -1,5 +1,11 @@
 # Las Vegas Boulevard at the northern seam
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798682422000,-580,-1530"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/sahara-green.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/sahara-green.gif?v=vegas1" alt="Northbound brake lights form a diagonal line below the Sahara crossing and clear as the signal changes." width="700"></picture></a>
+
+[Wait for green at Sahara](https://xberenguer.github.io/mini-world-blood/#view=1798682422000,-580,-1530) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/sahara-green-view.webp?v=vegas1) · Dec 30, 2026 · 6:00:22 PM
+
+Follow the line of red tail lamps up to the crosswalk. Northbound traffic waits while people cross. The small curb light turns green about 14 seconds into this replay.
+
 The traffic layer runs when [the northern cache](NORTH.md) is present. Its geometry uses the same Nevada extract.
 
 ## Placement and ownership
@@ -25,6 +31,11 @@ The [Sahara crosswalk](https://www.openstreetmap.org/way/396443742) uses the ill
 
 ## Verification
 
+<details>
+<summary>Lane alignment, signal timing and replay checks</summary>
+
 An independent local calculation recovered the original lane durations of 275659 and 255565 ms. At 100 ms intervals beyond y −37, the largest horizontal difference from the extracted carriageway was 0.235 southbound and 0.126 northbound samples, rounded up. Four integer and half-sample camera combinations kept the center of the incoming line clear of bright median samples over rows −1 to −21. The first 17 ms motion steps through that taper range from 0.068 to 0.086 samples. A sweep of 96,000 millisecond offsets checked first entry and one following reservation. Only walk route 0 crosses the traces. The nearest sampled path center for route 5 stays about 2.5 source samples away.
 
 The Blood checks cover forward playback, rewinding, a cold draw, a cached draw, the walking interval, closure and recovery. With the two maps present, run `--north-check` for 36 geographic checks and 81 redraws, including the transition to a fully northern camera.
+
+</details>

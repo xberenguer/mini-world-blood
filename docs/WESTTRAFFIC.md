@@ -1,5 +1,11 @@
 # Washington Avenue and Rancho Drive
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798605116000,-6190,-2764"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/rancho-green.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/rancho-green.gif?v=vegas1" alt="Three rows of brake lights gather at the signal on Rancho Drive and move off in succession." width="760"></picture></a>
+
+[Watch the queue on Rancho](https://xberenguer.github.io/mini-world-blood/#view=1798605116000,-6190,-2764) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/rancho-green-view.webp?v=vegas1) · Dec 29, 2026 · 8:31:56 PM
+
+At Smoke Ranch Road and Carey Avenue, both directions on Rancho get a green light four seconds into the replay. [Watch Washington at Valley View](https://xberenguer.github.io/mini-world-blood/#view=1798605019000,-4578,-2046) on the same evening.
+
 With the [west survey](WEST.md) installed, look along the north edge of Springs Preserve or the east side of North Las Vegas Airport. Both streets use the shared Blood arterial queues, fleet, signals, headlights and brake lights. The traffic is simulated from public counts. There are no vehicle tracks or live signal feeds.
 
 ## How busy are the roads?
@@ -28,6 +34,9 @@ The signals follow mapped approaches at Decatur, Valley View and Rancho on Washi
 
 ## Registration and checks
 
+<details>
+<summary>Survey alignment and repeatability</summary>
+
 `scheduled_west` checks the west header, survey time and six 2 × 2 daylight patches per road. Each corridor can fail independently. The road shader checks the west solar ground bits under every contributing sample, including half-step pans. Recheck the patches and road clearance after changing the extract, projection or baker.
 
 The incoming pass reuses booking slots 0–9. These views end west of the southern routes. Distinct stream keys invalidate stale queues on a jump, and Downtown uses separate slots when both are visible. The outgoing clock blend rebuilds the older queues without touching current bookings.
@@ -35,3 +44,5 @@ The incoming pass reuses booking slots 0–9. These views end west of the southe
 Run `blood test --engine native --release --guard -k 'West traffic'` for the counts, geometry, signal stops, following gaps, light response, mask taps, rewind and booking checks. With a local survey, compare cold and cached draws at (−4700, −1932), (−6620, −3224), (−4980, −2120) and (−2714, −2474), adding one display pixel to either axis and then both.
 
 A local quarter-metre sweep placed all 84,384 lane samples within the projected road widths. Foreground cover hid 28 samples. At four alignments and seven motion times per camera, all 112 paired renders matched in pixels and damage marks. The mixed-view check used the surveyed west masks and an open test mask for Downtown. On the combined arterial view, the noon and 20:30 passes changed 178 and 370 ASCII cells respectively on December 29, 2026.
+
+</details>

@@ -1,15 +1,24 @@
 # The Flamingo bus on East Tropicana
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1797291930500,1620,470"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/bridge202.webp?v=75324cd"><img src="https://xberenguer.github.io/mini-world-blood/gallery/bridge202.gif?v=75324cd" alt="Two buses leave opposite lights at Koval and pass each other on East Tropicana." width="720"></picture></a>
+
+[Watch two Route 202 coaches meet](https://xberenguer.github.io/mini-world-blood/#view=1797291930500,1620,470) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/bridge202-view.webp?v=75324cd) · Dec 14, 2026 · 3:45:30.5 PM
+
 At **15:45:30 PST on December 14, 2026**, look both ways at Koval Lane
 near OYO. Two Route 202 coaches wait across the intersection from one
 another. They move off together, stop on opposite sides of Koval and
 continue in different directions. The eastbound coach picks up a rider.
+
+<details>
+<summary>Camera and crop for the crossing</summary>
 
 Use display pan **(1620, 470)** on the public survey. At 2560 × 1664,
 the two coaches start near (1267, 856) and (1290, 814). A crop of
 150 × 105 at (1210, 783) keeps whole ASCII cells around the crossing.
 Start at 1797291930500 and advance 400 ms per frame for 50 frames.
 A second 100 × 77 crop at (1315, 755) shows the eastbound pickup.
+
+</details>
 
 | Unix milliseconds | Simulated detail |
 | ---: | --- |
@@ -20,6 +29,8 @@ A second 100 × 77 crop at (1315, 755) shows the eastbound pickup.
 | 1797291988145 | A rider approaches the open eastbound door |
 | 1797292060000 | Eastbound beyond the stop, approaching Paradise |
 | 1797242736000 | Earlier example in darkness at the eastbound stop |
+
+[Watch the eastbound pickup](https://xberenguer.github.io/mini-world-blood/#view=1797291988145,1620,470) or [see the stop after dark](https://xberenguer.github.io/mini-world-blood/#view=1797242736000,1620,470).
 
 ## What RTC published
 
@@ -95,6 +106,9 @@ coach lights, ground clipping, shadows and release transition.
 
 ## Checks
 
+<details>
+<summary>Detour, motion and survey checks</summary>
+
 The [guarded tests](../src/rtc202bridgetests.blood) compare all retained
 stop estimates against independent schedule totals and weighted sums.
 They check both ends of the date window, overnight carry, speed and
@@ -110,3 +124,5 @@ changed 2–8 glyph cells. Pixels outside the tested coach and rider
 neighbourhoods matched the baseline. An independent 0.1 m sweep of the
 2.6 m wide track envelope found road coverage and unobstructed ground at
 710,370 samples on each survey.
+
+</details>
