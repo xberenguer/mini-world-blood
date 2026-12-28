@@ -60,6 +60,72 @@ class Baseline(unittest.TestCase):
         self.assertIn('Review potential travel gaps [(-37888, -21504, 3.0)]', log.getvalue())
 
 
+class Details(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=Path(__file__).parent)
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.path = self.folder/'mountain-details.bin'
+        # A test-only layout with three lights and three pairs. First and
+        # last sections own lights, one section owns two distinct pairs.
+        raw = bytearray(23180)
+        struct.pack_into('<4s', raw, 0, b'VXD1')
+        struct.pack_into('<5I', raw, 40, 3, 2, 3, 21572, 22772)
+        raw[66:21568] = b'\x02\x00'*10751
+        struct.pack_into('<H', raw, 21568, 3)
+        struct.pack_into('<3I', raw, 21572, 0, (1 << 28) | 1, 0x1fffffff)
+        struct.pack_into('<9H', raw, 22772, 0, 0, 2, 0, 3, 5, 10751, 2, 0)
+        self.path.write_bytes(raw)
+        self.pin = audit.sha256(raw).hexdigest()
+
+    def test_reject_before_survey_or_output(self):
+        dest = self.folder/'report.csv'
+        args = ['audit_light.py', str(self.folder), '--details', str(self.path), '--csv', str(dest)]
+        raw = self.path.read_bytes()
+        with patch.object(sys, 'argv', args), patch.object(audit, 'directory') as read:
+            for bad in (raw, raw[:-1], raw+b'!', None):
+                if bad is None:
+                    self.path.unlink()
+                else:
+                    self.path.write_bytes(bad)
+                with self.assertRaisesRegex(ValueError, 'VXD1'):
+                    audit.main()
+            read.assert_not_called()
+        self.assertFalse(dest.exists())
+
+    def test_both_road_indices_are_section_local(self):
+        raw = self.path.read_bytes()
+        for section, count in ((0, 5), (10751, 2)):
+            paved = audit.np.full(10752, 6)
+            paved[section] = count
+            with self.assertRaisesRegex(ValueError, 'VRD1'):
+                audit.detail_sections(raw, paved)
+
+    def test_opt_in_keeps_unknown_and_zero_distinct(self):
+        def inputs(*args):
+            return [row(0), row(40, row=30, poles=0), row(127, row=83)]
+        def run(name, *options):
+            dest = self.folder/name
+            args = ['audit_light.py', str(self.folder), '--csv', str(dest), *options]
+            with patch.object(sys, 'argv', args), contextlib.redirect_stdout(io.StringIO()) as log:
+                audit.main()
+            with dest.open() as f:
+                return list(csv.DictReader(f)), log.getvalue()
+        with patch.object(audit, 'directory', return_value=audit.np.arange(10753)*6), \
+                patch.object(audit, 'base_records', inputs):
+            old, summary = run('old.csv')  # Present file must be ignored.
+            with patch.object(audit, 'DETAIL_SHA', self.pin):
+                new, report = run('new.csv', '--details', str(self.path))
+        cols = ['vxd_lights', 'vxd_masts', 'vxd_joins']
+        self.assertEqual(list(new[0]), list(old[0])+cols)
+        self.assertEqual([[int(q.pop(k)) for k in cols] for q in new],
+                         [[2, 1, 2], [0, 0, 0], [1, 1, 1]])
+        self.assertEqual(new, old)
+        self.assertEqual([q['poles'] for q in new], ['-1', '0', '-1'])
+        self.assertNotIn('VXD1', summary)
+        self.assertTrue(report.endswith('3 2 3\n'+summary))
+
+
 class Relative(unittest.TestCase):
     def test_lot_ground_split(self):
         pack = b''.join(struct.pack('8B', x, 1, w, 0, 4, 0, 0, 1)

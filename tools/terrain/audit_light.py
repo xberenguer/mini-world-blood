@@ -8,6 +8,7 @@ the absence of a municipal lamp record. Read only verified survey files.
 from argparse import ArgumentParser
 from collections import Counter
 import csv
+from hashlib import sha256
 from math import isfinite, log2
 from pathlib import Path
 import struct
@@ -128,9 +129,54 @@ def fixtures(path):
     return out
 
 
-def records(folder, traffic=None, lamps=None):
-    light = climate(folder)
+# Raw edition from tools/outer_details.py. Pin the entire layout (including
+# registration, directory, flags, references and checksum) before indexing.
+DETAIL_SIZE = 23180
+DETAIL_SHA = 'f87797b44e6cfedf0f73fb472ea114b23e31ba94f157a3e767196ffdf370db20'
+
+
+def read_details(path):
+    if not path.is_file() or path.stat().st_size != DETAIL_SIZE:
+        raise ValueError(f'expected a {DETAIL_SIZE}-byte VXD1 file')
+    with path.open('rb') as f:
+        data = f.read(DETAIL_SIZE+1)
+    if sha256(data).hexdigest() != DETAIL_SHA:
+        raise ValueError('unreviewed VXD1 edition')
+    return data
+
+
+def detail_sections(data, paved):
+    """Count each lamp in its own section and each through-road pair once."""
+    lights, _, pairs, poles, table = struct.unpack_from('<5I', data, 40)
+    idx = np.frombuffer(data, '<u2', NC*NR+1, 64)
+    flags = np.frombuffer(data, '<u4', lights, poles) >> 28
+    prefix = np.zeros(lights+1, dtype=np.int32)
+    np.cumsum(flags, out=prefix[1:])
+    refs = np.frombuffer(data, '<u2', pairs*3, table).reshape(-1, 3)
+    sections = refs[:, 0]
+    if np.any(refs[:, 1:].max(axis=1) >= paved[sections]):
+        raise ValueError('VXD1 join outside local VRD1 section')
+    return np.diff(idx), np.diff(prefix[idx]), np.bincount(sections, minlength=NC*NR)
+
+
+def records(folder, traffic=None, lamps=None, details=None):
+    if details is None:
+        yield from base_records(folder, traffic, lamps)
+        return
+    data = read_details(details)
     paved = np.diff(directory(folder/'mountain-roads.bin'))
+    added, masts, joins = detail_sections(data, paved)
+    for record in base_records(folder, traffic, lamps, paved):
+        i = record['row']*NC + record['col']
+        record.update(vxd_lights=int(added[i]), vxd_masts=int(masts[i]),
+                      vxd_joins=int(joins[i]))
+        yield record
+
+
+def base_records(folder, traffic, lamps, paved=None):
+    light = climate(folder)
+    if paved is None:
+        paved = np.diff(directory(folder/'mountain-roads.bin'))
     local = np.diff(directory(folder/'mountain-streets.bin',16))
     roofs = lot_pixels(folder)
     height, density = support(folder)
@@ -245,11 +291,16 @@ def main():
     cli.add_argument('folder',type=Path)
     cli.add_argument('--traffic',type=Path)
     cli.add_argument('--lamps',type=Path)
+    cli.add_argument('--details', type=Path, metavar='VXD1',
+                     help='count supplemental lamps, high masts and through-road pairs separately')
     cli.add_argument('--csv',type=Path)
     cli.add_argument('--relative', type=Path, metavar='NIGHT_NPY',
                      help='rank continuous VIIRS against mapped peers using pinned night.npy')
     opts = cli.parse_args()
-    rows = list(records(opts.folder, opts.traffic, opts.lamps))
+    rows = list(records(opts.folder, opts.traffic, opts.lamps, opts.details))
+    if opts.details is not None:
+        print('VXD1 lights (including high masts), high masts, matched road joins',
+              *(sum(q[k] for q in rows) for k in ('vxd_lights', 'vxd_masts', 'vxd_joins')))
     if opts.relative:
         report_relative(rows, opts.relative)
     if opts.csv:
