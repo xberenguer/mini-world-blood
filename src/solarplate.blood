@@ -34,6 +34,12 @@ fn caesars_fixed(c:u32,y:i32)->f64 {
 // stationary central camera. Interpolate coverage across rays, never
 // their heights. Take the union so overlapping blockers shade once.
 fn caesars_ray(raw:[u8],u:i32,v:i32,sun:MapPin)->f64 {
+    caesars_above(raw,u,v,sun,0)
+}
+
+// A raised receiver only sees the portion of each caster above its own
+// surface. A zero receiver retains the original road calculation.
+priv fn caesars_above(raw:[u8],u:i32,v:i32,sun:MapPin,level:i32)->f64 {
     if raw.len()<SOLAR_BASE {return 0.0}
     let across=std.f64.abs(sun.x)>std.f64.abs(sun.y)
     let a=if across {sun.x} else {sun.y}
@@ -48,7 +54,7 @@ fn caesars_ray(raw:[u8],u:i32,v:i32,sun:MapPin)->f64 {
     let width=if across {SOLAR_H} else {SOLAR_W}
     let stride=if across {SOLAR_W} else {1i32}
     let best=0.0f64
-    let last=std.f64.floor(reach*255.0+0.5).to_i32()
+    let last=std.f64.floor(reach*(255-level).to_f64()+0.5).to_i32()
     for d in 1i32..=last {
         let axis=start+sign*d
         let line=side.to_f64()+slope*d.to_f64()
@@ -57,9 +63,9 @@ fn caesars_ray(raw:[u8],u:i32,v:i32,sun:MapPin)->f64 {
         let tile=if across {low*SOLAR_W+axis} else {axis*SOLAR_W+low}
         let z=raw[32+2*tile.to_u64()]
         let w=raw[32+2*(tile+stride).to_u64()]
-        if z==0 && w==0 {continue}
-        let left=roof_curve(z.to_i32().to_f64()*reach-d.to_f64()+0.5)
-        let right=roof_curve(w.to_i32().to_f64()*reach-d.to_f64()+0.5)
+        if z.to_i32()<=level && w.to_i32()<=level {continue}
+        let left=roof_curve((z.to_i32()-level).to_f64()*reach-d.to_f64()+0.5)
+        let right=roof_curve((w.to_i32()-level).to_f64()*reach-d.to_f64()+0.5)
         let cover=left+(right-left)*(line-low.to_f64())
         if cover>=1.0 {return 1.0}
         best=std.f64.max(best,cover)
@@ -71,10 +77,14 @@ fn caesars_ray(raw:[u8],u:i32,v:i32,sun:MapPin)->f64 {
 // Add only the signed difference to the restored exposure. No repaint,
 // second dimming of the core or dependence on a previous frame.
 fn caesars_delta(base:u32,y:i32,weight:f64,k:SkyBands)->u32 {
-    let f=weight/65536.0
     let dr=if y<=442 {89.0f64} else {86.0}
     let dg=if y<=442 {76.0f64} else {70.0}
     let db=if y<=442 {50.0f64} else {41.0}
+    caesars_rgb(base,weight,k,dr,dg,db)
+}
+
+priv fn caesars_rgb(base:u32,weight:f64,k:SkyBands,dr:f64,dg:f64,db:f64)->u32 {
+    let f=weight/65536.0
     let r=((base>>16)&255).to_i32()+std.f64.round(f*dr*k.r.to_f64()).to_i32()
     let g=((base>>8)&255).to_i32()+std.f64.round(f*dg*k.g.to_f64()).to_i32()
     let b=(base&255).to_i32()+std.f64.round(f*db*k.b.to_f64()).to_i32()
@@ -82,11 +92,56 @@ fn caesars_delta(base:u32,y:i32,weight:f64,k:SkyBands)->u32 {
         (std.num.clamp(g,0,255).to_u32()<<8)|std.num.clamp(b,0,255).to_u32()
 }
 
+// Caesars low roof. These eight runs end before the darker joint and
+// equipment. The 32 pale reference samples at x=590..593 are read only.
+priv fn caesars_roof_runs()->[i32;16] {
+    [605i32,606, 601,606, 599,606, 598,606, 596,603, 595,602, 594,600, 595,598]
+}
+
+// Measured core and reference luma are 77 and 186.5. Recover at most
+// three quarters of the RGB deficit. Retain the local variation and
+// taper mixed samples at the painted edge. Never darken the old cast.
+priv fn caesars_roof_pixel(base:u32,c:u32,light:f64,k:SkyBands)->u32 {
+    let fraction=std.num.clamp(186-luma(c),0,109).to_f64()/109.0
+    caesars_rgb(base,0.75*fraction*light,k,129.0,108.0,65.0)
+}
+
+priv fn caesars_roof(mut frame:[u32],day:[u32],t:VegasTime,sky:Conditions,clip:PlateClip,raw:[u8]) {
+    if t.sun_up<=0 || clip.right<=594 || clip.left>606 || clip.bottom<=528 || clip.top>535 {return}
+    if lot_stamp(day,MapBox{left:590,top:528,right:607,bottom:536})!=0x4670231c751ef0da {return}
+    // Check the local high wing before trusting the height field.
+    let wing=((538-NORTH_TOP)/2*SOLAR_W+(627-NORTH_LEFT)/2).to_u64()
+    if raw[32+2*wing]!=73 {return}
+    let cloud=if sky.interpolated {std.num.clamp(sky.cover,0,2048)} else {std.num.clamp(sky.clouds,0,8)*256}
+    let fade=roof_curve(t.sun_up.to_f64()/260000.0)
+    let direct=fade*(1.0-0.82*cloud.to_f64()/2048.0)
+    let bands=sky_bands(conditions_light(t,sky))
+    let sun=solar_shift(t,1.0)
+    let spans=caesars_roof_runs()
+    // Four tile rows, seven columns. At most 17 occupied tiles.
+    let light=[-1.0f64;28]
+    for y in std.num.max(528,clip.top)..std.num.min(536,clip.bottom) {
+        let j=(2*(y-528)).to_u64()
+        // Code 12 projects the cap six samples above its footprint.
+        let v=(y+6-NORTH_TOP)/2
+        for x in std.num.max(spans[j],clip.left)..std.num.min(spans[j+1]+1,clip.right) {
+            let u=(x-NORTH_LEFT)/2
+            if raw[32+2*(v*SOLAR_W+u).to_u64()]!=12 {continue}
+            let h=(7*((y-528)/2)+(x-593)/2).to_u64()
+            if light[h]<0.0 {light[h]=fade*(1.0-direct*caesars_above(raw,u,v,sun,12))}
+            let i=(y*1280+x).to_u64()
+            frame[i]=caesars_roof_pixel(frame[i],day[i],light[h],bands)
+        }
+    }
+}
+
 fn caesars_asphalt(mut frame:[u32],day:[u32],t:VegasTime,sky:Conditions,clip:PlateClip,grid:SolarGrid) {
-    if t.sunlight<=0 || clip.right<=713 || clip.left>770 || clip.bottom<=425 || clip.top>466 ||
-        day.len()!=1280*832 || frame.len()!=day.len() {return}
+    if t.sunlight<=0 || day.len()!=1280*832 || frame.len()!=day.len() {return}
     let .Some(raw)=grid.data else {return}
-    if raw.len()<SOLAR_BASE || caesars_fixed(day[442*1280+732],442)!=1.0 ||
+    if raw.len()<SOLAR_BASE {return}
+    caesars_roof(mut frame,day,t,sky,clip,raw)
+    if clip.right<=713 || clip.left>770 || clip.bottom<=425 || clip.top>466 {return}
+    if caesars_fixed(day[442*1280+732],442)!=1.0 ||
         caesars_fixed(day[443*1280+732],443)!=0.0 || caesars_fixed(day[465*1280+765],465)!=1.0 {return}
     let cover=if sky.interpolated {std.num.clamp(sky.cover,0,2048)} else {std.num.clamp(sky.clouds,0,8)*256}
     let direct=roof_curve(t.sun_up.to_f64()/260000.0)*(1.0-0.82*cover.to_f64()/2048.0)
@@ -113,4 +168,34 @@ fn caesars_asphalt(mut frame:[u32],day:[u32],t:VegasTime,sky:Conditions,clip:Pla
             frame[i]=caesars_delta(frame[i],y,fixed-shade,k)
         }
     }
+}
+
+test "Caesars roof runs share one sample of shade per surveyed tile" {
+    let spans=caesars_roof_runs()
+    let covered=[false;28]
+    let count=0i32
+    let tiles=0i32
+    for y in 528i32..536 {
+        let j=(2*(y-528)).to_u64()
+        assert spans[j]>=594 && spans[j]<=spans[j+1] && spans[j+1]<=606
+        for x in spans[j]..=spans[j+1] {
+            let local=7*((y-528)/2)+(x-593)/2
+            let col=(x-NORTH_LEFT)/2-(593-NORTH_LEFT)/2
+            let row=(y+6-NORTH_TOP)/2-(534-NORTH_TOP)/2
+            assert col>=0 && col<7 && row>=0 && row<4 && local==row*7+col
+            if !covered[local.to_u64()] {covered[local.to_u64()]=true;tiles+=1}
+            count+=1
+        }
+    }
+    assert count==52 && tiles==17
+}
+
+test "Caesars roof correction preserves dark exposure, reference colors and upper bytes" {
+    let full=sky_bands(65536)
+    let c=0xff404661u32
+    assert caesars_roof_pixel(c,c,1.0,full)==0xffa19792
+    assert caesars_roof_pixel(c,c,0.0,full)==c
+    assert caesars_roof_pixel(c,c,1.0,sky_bands(0))==c
+    assert caesars_roof_pixel(c,0xffffff,1.0,full)==c
+    assert caesars_above([],0,0,MapPin{x:1.1},12)==0.0
 }
