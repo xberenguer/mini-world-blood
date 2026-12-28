@@ -98,8 +98,24 @@ is no claim of official tee times, operating hours or live tracking.
 Wind, rain and storms reduce or suspend outdoor activity. The local date
 controls eligibility and the movement clock controls short trips and
 putting activity through a dial hold. The [foreground](../src/spanishink.blood)
-marks affected glyphs for the final ASCII pass. Integration should
-enable movement only on a registered course map.
+marks affected glyphs for the final ASCII pass.
+
+## Registration and replay
+
+Prepare the southern Valley and West surveys with the same Nevada
+extract. For the matching moving sun, run `--sun-prepare` in a fresh
+directory, then `--west-prepare`. The two bakes apply the course before
+streetscape and projection, using the same coordinates in the 128-sample
+margin on either side. Neither file format changes.
+
+After normal file validation, [the local checks](../src/spanishsurvey.blood)
+sample six 2 × 2 day patches per sheet. The measured Valley signature is
+`d25f24960c84df23`, and West is `4515a70e2d6b1b2c`. None of these samples
+has a fixed shadow correction. An older or unrecognized sheet retains its
+own terrain. Only the matching side gets players and carts. Each route
+and green remains on a single sheet. If a later survey changes these
+samples, check the paths, nearby water and greens before accepting a new
+signature.
 
 The guarded checks also cover cart easing, the scheduled start, daylight,
 weather, all four camera alignments, damage bits and handoff. A local
@@ -107,3 +123,12 @@ public-survey replay at pan (−2880, 3984) checked six full frames through
 `ascii_repaint` and `ascii_frame`. Five daytime examples changed 265–630
 final pixels. The 22:00 control changed none. A useful pair for inspection
 is December 27, 2026 at 12:10:25 and 12:10:45 Pacific.
+
+A macOS replay using only the public survey compared 91 full frames with
+cold redraws at seven cameras. It included the first pixel on either
+side of the join, odd offsets, held cameras, clock handoff, storm, night
+and event staging. Another 52 pairs covered the previous survey, each
+partial upgrade and an absent West sheet. All pairs matched and all
+frames passed `ascii_frame`. The shared `--ascii-check` pass covered
+80 more frames. The new bake left the South and North files, the eastern
+Valley strip and the Valley road records unchanged.
