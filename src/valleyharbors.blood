@@ -1,0 +1,137 @@
+namespace projector
+
+// Lake Mead, measured again on 10 and 15 December 2026. Coordinates are
+// signed strip_xy samples. Keep this layer on the relief tile, before
+// cutting out the city and fitting the shared printable font.
+// Contains OpenStreetMap and modified Copernicus Sentinel data.
+// See docs/HARBORS.md for registration, attribution and uncertainty.
+priv fn mead_site(x:i32,y:i32)->i32 {
+    if x>13300-256 && x<13612 && y> -4540-256 && y< -4354 {return 1}
+    if x>11680-256 && x<11936 && y> -7870-256 && y< -7750 {return 2}
+    0
+}
+
+priv fn mead_tone(low:u32,high:u32,day:u32)->u32 {
+    let night=256-day
+    let rb=((low&0xff00ff)*night+(high&0xff00ff)*day)>>8
+    let g=((low&0xff00)*night+(high&0xff00)*day)>>8
+    (rb&0xff00ff)|(g&0xff00)
+}
+
+@derive(Copy)
+struct MeadTile {
+    x:i32,y:i32
+    walk:u32,pile:u32,boat:u32,trim:u32,roof:u32,edge:u32,light:u32
+}
+
+// Only a few lattice rows can touch a single tile. For an odd cut the
+// first nearest neighbour moves by one. Never snap a pier to dry land.
+@inline
+priv fn mead_point(mut out:[u32],t:MeadTile,mask:[u8],x:i32,y:i32,c:u32) {
+    let i=x-t.x
+    let j=y-t.y
+    if i<0 || i>=256 || j<0 || j>=256 {return}
+    let u=(x+18946)/4-(t.x+18946)/4
+    let v=(y+10753)/2-(t.y+10753)/2
+    if (mask[4*(8195*v+u).to_u64()+2]&15)==7 {out[(256*j+i).to_u64()]=c}
+}
+
+// Walkways, open slips and covered rows have different cross sections.
+// Start every stroke at its world anchor so the two sides of a section
+// join keep the same berth spacing. Boats and lights are illustrative.
+priv fn mead_line(mut out:[u32],t:MeadTile,mask:[u8],a:i32,b:i32,c:i32,d:i32,kind:i32) {
+    if std.num.max(a,c)<t.x-4 || std.num.min(a,c)>=t.x+260 ||
+            std.num.max(b,d)<t.y-4 || std.num.min(b,d)>=t.y+260 {return}
+    let dx=std.i32.abs(c-a)
+    let dy=std.i32.abs(d-b)
+    let n=std.num.max(dx,dy)
+    if n==0 {return}
+    let sx=if dx<dy {1i32} else {0}
+    let sy=1-sx
+    for i in 0i32..=n {
+        let x=(a*(n-i)+c*i+n/2)/n
+        let y=(b*(n-i)+d*i-n/2)/n
+        if kind==0 {
+            let bulb=i%31==7
+            mead_point(mut out,t,mask,x,y,if bulb {t.light} else {t.walk})
+            mead_point(mut out,t,mask,x+sx,y+sy,if bulb {t.light} else {t.pile})
+        } else if kind==1 {
+            mead_point(mut out,t,mask,x,y,t.walk)
+            for side in [-1i32,1] {
+                let q=i+(if side>0 {9i32} else {0})
+                let berth=q%6
+                if berth==0 {
+                    for r in 1i32..4 {mead_point(mut out,t,mask,x+sx*side*r,y+sy*side*r,t.pile)}
+                } else if (berth==2 || berth==3) && (q/6)%5!=3 {
+                    for r in 1i32..=4 {
+                        let col=if r==2 && (q/6)%3!=0 {t.trim} else {t.boat}
+                        mead_point(mut out,t,mask,x+sx*side*r,y+sy*side*r,col)
+                    }
+                }
+            }
+        } else {
+            for r in -3i32..=3 {
+                let col=if r==3 {t.edge} else if r==0 || i%12==0 {t.boat} else {t.roof}
+                mead_point(mut out,t,mask,x+sx*r,y+sy*r,col)
+            }
+        }
+    }
+}
+
+// Each row gives two signed endpoints followed by 0 for a walkway,
+// 1 for open berths or 2 for cover. The order keeps access paths clear.
+priv fn mead_rows(mut out:[u32],x:i32,y:i32,light:i32,mask:[u8],site:i32) {
+    let day=std.num.clamp(light,0,256).to_u32()
+    let t=MeadTile{x:x,y:y,
+        walk:mead_tone(0x5c4733,0xe7bd81,day),pile:mead_tone(0x142330,0x826645,day),
+        boat:mead_tone(0x334150,0xfff5de,day),trim:mead_tone(0x0f1b24,0x377a89,day),
+        roof:mead_tone(0x223142,0xbcced1,day),edge:mead_tone(0x111f2b,0x657c89,day),
+        light:mead_tone(0xffc368,0xf0e2b3,day)}
+    if site==1 {
+        // Las Vegas Boat Harbor and Lake Mead Marina at Hemenway.
+        for r in [
+            [13313i32,-4531,13307,-4436,2],[13334,-4522,13434,-4514,2],
+            [13335,-4509,13409,-4505,1],[13333,-4499,13408,-4495,2],
+            [13334,-4490,13408,-4488,1],[13331,-4478,13406,-4475,2],
+            [13329,-4465,13407,-4463,2],[13328,-4453,13406,-4449,2],
+            [13354,-4437,13404,-4435,2],[13436,-4505,13463,-4501,1],
+            [13429,-4491,13462,-4489,1],[13428,-4479,13457,-4475,1],
+            [13426,-4463,13450,-4461,1],[13424,-4453,13453,-4450,1],
+            [13422,-4442,13450,-4439,1],[13422,-4430,13447,-4428,1],
+            [13342,-4417,13366,-4418,2],[13342,-4417,13341,-4397,0],
+            [13366,-4418,13370,-4391,0],[13552,-4475,13568,-4462,1],
+            [13537,-4463,13557,-4453,1],[13527,-4449,13549,-4441,1],
+            [13518,-4434,13537,-4427,1],[13508,-4422,13523,-4418,1],
+            [13499,-4408,13513,-4400,1],[13491,-4396,13505,-4386,1],
+            [13580,-4469,13603,-4456,1],[13567,-4451,13591,-4443,1],
+            [13557,-4437,13580,-4429,1],[13549,-4424,13573,-4416,1],
+            [13541,-4411,13558,-4405,1],[13531,-4399,13551,-4393,1],
+            [13520,-4387,13532,-4382,1],[13371,-4520,13368,-4436,0],
+            [13444,-4503,13436,-4430,0],[13517,-4400,13568,-4472,0],
+            [13532,-4400,13581,-4466,0],[13509,-4388,13499,-4367,0]
+        ] {mead_line(mut out,t,mask,r[0],r[1],r[2],r[3],r[4])}
+    } else {
+        // Callville Bay. Leave the older inland approach empty.
+        for r in [
+            [11694i32,-7773,11702,-7763,1],[11733,-7786,11747,-7768,1],
+            [11749,-7804,11773,-7775,1],[11766,-7817,11790,-7786,1],
+            [11792,-7827,11815,-7796,1],[11813,-7834,11831,-7809,1],
+            [11840,-7827,11853,-7813,1],[11890,-7851,11899,-7818,2],
+            [11918,-7858,11925,-7821,2],[11694,-7760,11713,-7763,0],
+            [11713,-7763,11767,-7781,0],[11767,-7781,11818,-7800,0],
+            [11818,-7800,11854,-7814,0],[11870,-7832,11930,-7842,0]
+        ] {mead_line(mut out,t,mask,r[0],r[1],r[2],r[3],r[4])}
+    }
+}
+
+// A cropped relief window starts at the nearest masked knot. Preserve
+// the original 8195-record row stride, including the survey guard ring.
+priv fn mead_origin(x:i32,y:i32)->u64 {
+    4*(((y+10753)/2+1)*8195+(x+18946)/4+1).to_u64()
+}
+
+fn valley_harbors(mut out:[u32],x:i32,y:i32,light:i32,raw:[u8]) {
+    let site=mead_site(x,y)
+    if site==0 || out.len()!=256*256 || raw.len()<4*8195*10755 {return}
+    mead_rows(mut out,x,y,light,raw[mead_origin(x,y)..],site)
+}
