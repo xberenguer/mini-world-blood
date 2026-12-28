@@ -1,87 +1,40 @@
 namespace projector
 
-// The optional readsb flight field is also used for registrations. Look
-// only for a known operator prefix followed by a positive one-to-four
-// digit number, one optional uppercase suffix and end padding. Keep only
-// the small palette enum. Never retain the identifier or any part of it.
-// https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap3_section_3.html
-priv fn service_operator(raw:str)->Airline {
-    let bytes=std.bytes.of_str(raw)
-    if bytes.len()<4 || bytes.len()>8 {return .Unknown}
-    let i=3u64
-    let number=0i32
-    while i<bytes.len() && bytes[i]>=48 && bytes[i]<=57 {
-        if i>=7 {return .Unknown}
-        number=number*10+bytes[i].to_i32()-48
-        i+=1
-    }
-    if number==0 {return .Unknown}
-    if i<bytes.len() && bytes[i]>=65 && bytes[i]<=90 {i+=1}
-    while i<bytes.len() {
-        if bytes[i]!=32 {return .Unknown}
-        i+=1
-    }
-    if raw.starts_with("SWA") {return .Southwest}
-    if raw.starts_with("AAL") {return .American}
-    if raw.starts_with("DAL") {return .Delta}
-    if raw.starts_with("UAL") {return .United}
-    if raw.starts_with("FFT") {return .Frontier}
-    if raw.starts_with("AAY") {return .Allegiant}
-    if raw.starts_with("ASA") {return .Alaska}
-    if raw.starts_with("JBU") {return .JetBlue}
-    if raw.starts_with("MXY") {return .Breeze}
-    if raw.starts_with("VIV") {return .Viva}
-    .Unknown
-}
-
-// Restrict guesses to plausible airline/type combinations at LAS.
-// See docs/AIRPORT.md for the T-100 groups, dates and unresolved cases.
-// Codes with ambiguous branding after a merger stay neutral.
-priv fn airline_match(op:Airline,code:str)->bool {
+// Reuse the live catalog's standard colors, never its individual
+// assignments. Keep the scheduled palette separate from reported paint
+// even if the same aircraft gets passed to both drawing paths.
+fn airline_scheme(op:Airline)->u8 {
     match op {
-        .Southwest=>match code {"B737"|"B738"|"B38M"=>true,_=>false},
-        .American=>match code {
-            "A319"|"A320"|"A321"|"A21N"|"B738"|"B38M"|"B772"|"B788"=>true,_=>false
-        },
-        .Delta=>match code {
-            "A319"|"A320"|"A321"|"A21N"|"A332"|"A333"|"A339"|"A359"|
-            "B738"|"B739"|"B752"|"B753"|"B763"|"B764"|"BCS1"|"BCS3"=>true,_=>false
-        },
-        .United=>match code {
-            "A319"|"A320"|"A21N"|"B738"|"B739"|"B38M"|"B39M"|
-            "B752"|"B753"|"B763"|"B764"|"B772"|"B78X"=>true,_=>false
-        },
-        .Frontier=>match code {"A320"|"A20N"|"A321"|"A21N"=>true,_=>false},
-        .Allegiant=>code=="A319" || code=="A320",
-        .Alaska=>match code {"B737"|"B738"|"B739"|"B38M"|"B39M"=>true,_=>false},
-        .JetBlue=>match code {"A320"|"A321"|"A21N"|"BCS3"=>true,_=>false},
-        .Breeze=>code=="BCS3" || code=="E190",
-        .Viva=>code=="A320" || code=="A321",
-        .Unknown=>false
+        .Southwest=>SWA_HEART,.American=>AAL_SILVER,.Delta=>DAL_NAVY,
+        .United=>UAL_BLUE,.Frontier=>FFT_GREEN,.Allegiant=>AAY_SUN,
+        .Alaska=>ASA_GLACIER,.JetBlue=>JBU_BLUE,.Viva=>VIV_LIME,
+        .Breeze | .Unknown=>0
     }
 }
 
-fn reported_livery(service:str,code:str)->Airline {
-    let op=service_operator(service)
-    if airline_match(op,code) {op} else {.Unknown}
-}
-
-// A simulated size can stand for two variants. Only use an operator
-// associated with this particular stand and a compatible size. Do not
-// change a booking to fit a paint scheme, including on a reverse seek.
-fn simulated_livery(op:Airline,model:Airframe)->Airline {
-    if op==.Unknown || model.quality!=0 {return .Unknown}
+fn simulated_livery(op:Airline,model:Airframe)->u8 {
+    let carrier=airline_scheme(op)
+    if carrier==0 || model.quality!=0 {return 0}
     let nominal=model
     nominal.quality=2
     for code in ["B737","A319","A320","B738","B38M","B739","B39M","A321"] {
         if nominal!=airframe(code,"") {continue}
-        if airline_match(op,code) || (code=="A321" && airline_match(op,"A21N")) {return op}
-        break
+        // Two variants share this length and span. Alaska's A321
+        // counts include another brand, so the type check stays in force.
+        if code=="A321" && op==.United {return air_select_paint(carrier,0,"A21N")}
+        return air_select_paint(carrier,0,code)
     }
-    .Unknown
+    0
 }
 
 fn dress_turn(mut p:Plane,start:i64,slot:i32) {
     p.model=turn_size_for(start,slot)
-    p.livery=simulated_livery(turn_operator(slot),p.model)
+    p.scheduled_paint=simulated_livery(turn_operator(slot),p.model)
+}
+
+@inline
+fn visible_paint(p:Plane,style:PlanePaint)->u8 {
+    if style==.Strip || style==.Reported {return p.paint}
+    if p.model.quality!=0 || p.paint!=0 || p.scheduled_paint>15 {return 0}
+    p.scheduled_paint
 }

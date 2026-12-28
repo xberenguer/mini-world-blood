@@ -6,7 +6,7 @@ namespace projector
 @derive(Copy)
 struct Plane {
     lat:f64=0.0,lon:f64=0.0,feet:f64=0.0,track:f64=0.0,speed:f64=0.0,opacity:i32=0
-    ground:bool=false,surface_pair:bool=false,model:Airframe=Airframe{},livery:Airline=Airline.Unknown
+    ground:bool=false,surface_pair:bool=false,paint:u8=0,scheduled_paint:u8=0,model:Airframe=Airframe{}
 }
 @derive(Copy)
 struct AirFix { at:i64=0, point:Plane=Plane{}, segment:i64=0, hold:i64=0 }
@@ -14,7 +14,7 @@ struct AirFix { at:i64=0, point:Plane=Plane{}, segment:i64=0, hold:i64=0 }
 struct AirLine {
     key:i32=0, fixes:[AirFix;6]=[AirFix{};6]
 }
-struct FlightPool { stamp:i64=0, tracking:bool=false, lines:[AirLine;48]=[AirLine{};48] }
+struct FlightPool { stamp:i64=0, tracking:bool=false, lines:[AirLine;48]=[AirLine{};48],sizes:[AirSize;96]=[AirSize{};96] }
 
 fn air_number(row:std.json.DocNode,field:str)->f64 {
     let .Some(v)=row.get(field) else {return -9999999.0}
@@ -37,19 +37,19 @@ fn air_key(row:std.json.DocNode)->i32 {
 }
 // Synthetic callers supply observations without transport delay.
 fn air_insert(mut flights:FlightPool,key:i32,fix:AirFix) {
-    air_receive(mut flights,key,fix,fix.at)
+    let _=air_receive(mut flights,key,fix,fix.at)
 }
-fn air_receive(mut flights:FlightPool,key:i32,fix:AirFix,now:i64) {
+fn air_receive(mut flights:FlightPool,key:i32,fix:AirFix,now:i64)->bool {
     let slot=flights.lines.len()
     for i in 0u64..flights.lines.len() {
         if flights.lines[i].key==key {slot=i;break}
         if slot==flights.lines.len() && flights.lines[i].key==0 {slot=i}
     }
-    if slot==flights.lines.len() {return}
+    if slot==flights.lines.len() {return false}
     let line=flights.lines[slot]
     let last=line.fixes[0]
     let dt=fix.at-last.at
-    if dt<500 {return}
+    if dt<500 {return false}
     if line.key!=0 && dt<=11000 {
         // Drop implausible jumps. A future valid fix can still bridge one miss.
         let dx=(fix.point.lon-last.point.lon)*90000.0
@@ -59,7 +59,7 @@ fn air_receive(mut flights:FlightPool,key:i32,fix:AirFix,now:i64) {
             // A taxiing jet cannot cross the terminal between polls.
             22.0+dt.to_f64()*(0.004+0.00070*speed)
         } else {65.0+dt.to_f64()*(0.08+0.0006*speed)}
-        if dx*dx+dy*dy>reach*reach || std.f64.abs(fix.point.feet-last.point.feet)>250.0+dt.to_f64()*0.3 {return}
+        if dx*dx+dy*dy>reach*reach || std.f64.abs(fix.point.feet-last.point.feet)>250.0+dt.to_f64()*0.3 {return false}
     }
     for j in 1u64..line.fixes.len() {
         let n=line.fixes.len()-j
@@ -78,23 +78,19 @@ fn air_receive(mut flights:FlightPool,key:i32,fix:AirFix,now:i64) {
     // After that the silhouette is fixed for the entire segment even
     // if later records omit the type or change their emitter category.
     if !split {
-        let same_model=point.model==last.point.model
+        if last.at==last.segment {
+            point.paint=air_pair_paint(last.point,point)
+            line.fixes[1].point.paint=point.paint
+        } else {point.paint=last.point.paint}
         if last.at==last.segment && point.model.quality>last.point.model.quality {
             line.fixes[1].point.model=point.model
         } else {point.model=last.point.model}
-        // Confirm a compatible palette twice, before the pair can be
-        // drawn. Never repaint in flight when a later field disappears.
-        if last.at==last.segment {
-            if point.livery!=last.point.livery || !same_model {
-                point.livery=Airline.Unknown
-            }
-            line.fixes[1].point.livery=point.livery
-        } else {point.livery=last.point.livery}
     }
     line.key=key
     line.fixes[0]=AirFix{at:fix.at,point:point,segment:if split {fix.at} else {last.segment},
         hold:if split {0i64} else {lag}}
     flights.lines[slot]=line
+    true
 }
 fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
     // A failed request must never turn on the offline demonstration.
@@ -109,6 +105,9 @@ fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
     flights.stamp=stamp
     for line in mut flights.lines {
         if line.key!=0 && line.fixes[0].at<stamp-16000 {line=AirLine{}}
+    }
+    for size in mut flights.sizes {
+        if size.key!=0 && size.at<stamp-1800000 {size=AirSize{}}
     }
     let entries=rows.elems()
     while true {
@@ -125,7 +124,17 @@ fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
         let ground=report_text(row,"alt_baro")=="ground"
         let category=report_text(row,"category")
         let code=report_text(row,"t")
+        if !(age>=0.0 && age<=10.0) {continue}
+        let key=air_key(row)
+        let at=stamp-std.f64.round(age*1000.0).to_i64()
+        if key==0 || at<now-11000 {continue}
+        let eligible=air_public(row,key)
         let model=airframe(code,category)
+        if code=="" && eligible {
+            for size in flights.sizes {
+                if size.key==key && at>=size.at {model=size.model;break}
+            }
+        }
         // Drift over the ground need not be the direction a helicopter
         // faces. Accept a valid true heading at a hover or in sideways flight.
         if model.rotor && !ground {
@@ -140,13 +149,12 @@ fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
             ft=airport_level(lon)
         }
         if !(lat>=35.5 && lat<=36.6 && lon>=-115.8 && lon<=-114.5 &&
-            ft>0.0 && ft<=65000.0 && gs>=0.0 && gs<=1000.0 && track>=0.0 && track<=360.0 &&
-            age>=0.0 && age<=10.0) {continue}
-        let key=air_key(row)
-        let at=stamp-std.f64.round(age*1000.0).to_i64()
-        if key==0 || at<now-11000 {continue}
-        air_receive(mut flights,key,AirFix{at:at,point:Plane{lat:lat,lon:lon,feet:ft,track:track,speed:gs,
-            ground:ground,model:model,livery:reported_livery(report_text(row,"flight"),code)}},now)
+            ft>0.0 && ft<=65000.0 && gs>=0.0 && gs<=1000.0 && track>=0.0 && track<=360.0) {continue}
+        let accepted=air_receive(mut flights,key,AirFix{at:at,point:Plane{lat:lat,lon:lon,feet:ft,track:track,speed:gs,
+            ground:ground,model:model,paint:air_report_paint(row,code,model,at)}},now)
+        if accepted && (code!="" || !eligible) {
+            air_remember(mut flights.sizes,key,at,if eligible {model} else {Airframe{}})
+        }
     }
     true
 }
@@ -188,7 +196,7 @@ fn flight_points(mut out:[Plane],flights:FlightPool,now:i64)->i32 {
             let heading=bearing_blend(p.track,q.track,f)
             out[count.to_u64()]=Plane{lat:p.lat+(q.lat-p.lat)*f,lon:p.lon+(q.lon-p.lon)*f,
                 feet:p.feet+(q.feet-p.feet)*f,track:heading,speed:p.speed+(q.speed-p.speed)*f,opacity:opacity,
-                model:p.model,livery:p.livery,surface_pair:p.ground || q.ground,
+                model:p.model,paint:p.paint,surface_pair:p.ground || q.ground,
                 ground:if f>=1.0 {q.ground} else if f<=0.0 {p.ground} else {p.ground && q.ground}}
             count=count+1
             break

@@ -10,12 +10,6 @@ After the shared border glide and home spring landed, Blood 0.0.22 passed 94 gua
 
 Two CLI and two packaged AppKit launches each completed 96 animated updates and three resizes at 1×. The largest submission gaps were 28.4 ms from the CLI and 306.8 ms in the signed app during concurrent builds. The detached menu exercised AppKit actions. Key transitions, handoffs and returns from the limits used synthetic input. Next check physical Retina scaling and key delivery on alternate layouts. Measure sustained presentation separately for [issue 6](https://github.com/xberenguer/mini-world-blood/issues/6).
 
-### Aircraft with a reported type
-
-Added [43 type designators](docs/AIRPORT.md#reported-shapes) and approximate outlines for regional turboprops, rear-engine regional jets and long business jets. One LAS response had usable types on 33 initially eligible rows. Seven used category shapes before this change. All seven codes now have explicit dimensions. A single sample cannot establish ongoing coverage.
-
-Blood 0.0.22 passed 885 macOS release tests, 880 on ARM64 Linux, 853 portable and 17 selected guarded tests. All 344 heading and model combinations survived the ASCII pass. Four portable proof hashes and two 56-frame replays passed. Next check how many supported jets can use an operator palette while keeping unidentified planes neutral.
-
 ### I-15 coaches, motorhomes and flatbeds
 
 A few of the existing long vehicles on I-15 now carry charter passengers, camping equipment or flatbed loads. Coaches have a continuous roof, dark glass, paired air conditioners and soft cabin light after dusk. Motorhomes have a short cab, roof vent and offset solar panel. Flatbeds can run empty, carry strapped lumber or take a covered load. The details are easier to see in daylight. At night, head and tail lamps remain the strongest cues.
@@ -23,6 +17,12 @@ A few of the existing long vehicles on I-15 now carry charter passengers, campin
 The [vehicle model](src/fleettrim.blood) assigns the same appearance to both legs of a booking. The mix is illustrative. These vehicles reuse existing freeway space and keep the same clearance, corner markers, brake response and dispatch times. [Fleet checks](src/fleettrimtests.blood) cover 15 equipment layouts on eight headings after ASCII projection. A repeatable view at 10:55 and 18:55 Pacific on 27 December 2026 includes all three additions along I-15.
 
 A simulation check sampled the centre view every five seconds on Sunday, 27 December 2026, Pacific time. Among 49,940 distinct I-15 legs seen at least once, 189 were charter coaches, 205 were motorhomes and 175 were flatbeds (142 loaded, 33 empty). All three appeared in every hour. Across the 14 central road streams, 25,647 driver IDs appeared on both outward and return legs. Every one kept its vehicle, equipment and paint. The count uses the lane, scheduled start and booking ID for each leg. It excludes the separate RTC bus, south and north traffic layers. These are simulation checks, not observed traffic volumes.
+
+### Regional and long-range aircraft
+
+The [389-designator catalog](docs/jettypes.md) from `5703728` includes the seven types that fell back to categories in a short LAS sample. It supersedes an earlier 43-designator expansion. The integrated change refines the projected engines, sweep and shadows of 27 types. [Five nominal dimensions](docs/AIRPORT.md#reported-shapes) now use manufacturer figures.
+
+The earlier branch passed 885 macOS release tests, 880 on ARM64 Linux and 853 portable. After integrating the larger catalog, 21 selected guarded tests passed including the seven types and four-engine clipping. Next run the expanded heading replay with all 54 representative types and compare new full builds on both hosts.
 
 ### Small aircraft
 
