@@ -1,0 +1,106 @@
+namespace projector
+
+test "Calico timing survives clock changes and never overlaps a later pair" {
+    for start in [1768061460000i64,1772982900000,1781968920000,1784424360000,
+            1793548920000,1795709040000,1798214580000,1798392960000] {
+        assert calico_age(vegas_date(start-1),start-1)== -1
+        for j in [0i32,1,50,3599,3600,35500,59999,60000,60001,149999,150000,153599] {
+            let ms=start+j.to_i64()
+            assert calico_age(vegas_date(ms),ms)==j
+        }
+        let end=start+153600
+        assert calico_age(vegas_date(end),end)== -1
+    }
+    let counts=[0i32;12]
+    for i in 0i64..365 {
+        let t=vegas_date(1767297600000+i*86400000)
+        let prev= -10i32
+        for m in 0i32..1440 {
+            t.hour=m/60
+            t.minute=m%60
+            let age=calico_age(t,0)
+            if age<0 {continue}
+            assert m>=380 && m>=t.dawn+15 && m<t.sunset-45 && m<calico_close(t)-60
+            if t.month>=6 && t.month<=8 {assert m<600 || m>=1080}
+            if age==0 {
+                assert m-prev>=5
+                prev=m
+                counts[(t.month-1).to_u64()]+=1
+            }
+            assert age==(m-prev)*60000
+        }
+    }
+    for c in counts {assert c>0}
+    assert counts[0]>counts[6] && counts[9]>counts[7]
+}
+
+test "Calico hours include the fourth Thursday and the Christmas early close" {
+    for month in 1i32..13 {
+        let hours=[17i32,17,19,20,20,20,20,20,20,19,17,17]
+        assert calico_close(VegasTime{month:month})==hours[(month-1).to_u64()]*60
+    }
+    for day in 21i32..30 {
+        let t=VegasTime{month:11,day:day,weekday:4}
+        assert (calico_close(t)==720)==(day>=22 && day<=28)
+        t.weekday=5
+        assert calico_close(t)==1020
+        t.month=12
+        assert (calico_close(t)==720)==(day==25)
+    }
+    assert calico_dry(Conditions{})==256 && calico_dry(Conditions{rain:true})==0
+    assert calico_dry(Conditions{storm:true})==0
+    assert calico_dry(Conditions{interpolated:true,wet:37,storm_light:88})==168
+}
+
+test "Calico climbs all 21 VRD1 strokes once and refuses missing or changed surveys" {
+    let last=3u64
+    let progress=0.0f64
+    for i in 0i32..=6000 {
+        let (k,f)=calico_leg(i*25)
+        assert k==last || k==last+1
+        assert f>=0.0 && f<=1.0
+        if k==last {assert f>=progress}
+        last=k
+        progress=f
+    }
+    assert last==23 && progress==1.0
+    let source=MapBox{left: -7197,top:3730,right: -5917,bottom:4562}
+    let data=Vec.filled(VALLEY_ROAD_DATA+26*12+4,0u8)
+    let roads=ValleyRoads{first:0,count:26}
+    assert !calico_registered(data,roads)
+    assert !calico_registered(data[..100],roads)
+    let out=Vec.filled(1281*833,0x456789u32)
+    let ms=1798392960000i64+95000
+    let t=vegas_date(ms)
+    assert !valley_calico(mut out,source,ms,data,t,Conditions{})
+    assert !valley_calico(mut out,MapBox{},ms,data,t,Conditions{})
+    assert !valley_calico(mut out[..10],source,ms,data,t,Conditions{})
+    for color in out {assert color==0x456789}
+}
+
+test "Calico jersey survives fractional pans, all four camera edges and a rain fade" {
+    let base=0x876d4fu32
+    let frame=Vec.filled(1281*12,base)
+    let crop=Vec.filled(1281*12,base)
+    let r=ValleyRoad{x0:110.0,y0:63.15625,x1:97.625,y1:62.859375,kind:1}
+    let s=MapBox{left: -6565,top:4153,right: -6540,bottom:4165}
+    let ink=0x16fdeau32
+    for f in [0.0f64,0.25,0.5,0.75,1.0] {
+        let x=std.f64.floor( -6656.0+r.x0+(r.x1-r.x0)*f).to_i32()
+        let y=std.f64.floor(4096.0+r.y0+(r.y1-r.y0)*f).to_i32()
+        for i in 0u64..frame.len() {frame[i]=base}
+        assert !calico_jersey(mut frame,s,r,f,95000,ink,0)
+        assert calico_jersey(mut frame,s,r,f,95000,ink,256)
+        for edge in 0i32..4 {
+            let b=s
+            if edge==0 {b.left=x} else if edge==1 {b.right=x+1}
+            else if edge==2 {b.top=y} else {b.bottom=y+1}
+            for i in 0u64..crop.len() {crop[i]=base}
+            assert calico_jersey(mut crop,b,r,f,95000,ink,256)
+            for j in b.top..b.bottom {for k in b.left..b.right {
+                assert crop[((j-b.top)*1281+k-b.left).to_u64()]==
+                    frame[((j-s.top)*1281+k-s.left).to_u64()]
+            }}
+        }
+    }
+}
