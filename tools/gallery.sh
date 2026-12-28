@@ -110,6 +110,26 @@ fi
 verify() {
     local file=$1 width=$2 height=$3 frames=$4
     [[ -s "$file" && ! -L "$file" ]]
+    # Decode each frame once, then validate in bounded batches. The full
+    # day in RGBA is over a GiB. Keep the verifier's 128 MiB ceiling.
+    if (( width * height * 4 * frames > 120 * 1024 * 1024 )); then
+        local images batch first n
+        mkdir decoded
+        "$ff" -nostdin -loglevel error -xerror -i "$file" -map 0:v:0 -fps_mode passthrough \
+            -pix_fmt rgba -c:v pam -f image2 decoded/%05d.pam
+        images=(decoded/*.pam)
+        (( ${#images[@]} == frames ))
+        batch=$(( 120 * 1024 * 1024 / (width * height * 4) ))
+        for ((first=0; first<frames; first+=batch)); do
+            n=$batch
+            if (( n > frames-first )); then n=$((frames-first)); fi
+            cat "${images[@]:first:n}" > decoded.pam
+            "$gallery" --verify "$width" "$height" "$n"
+            rm decoded.pam "${images[@]:first:n}"
+        done
+        rmdir decoded
+        return
+    fi
     "$ff" -nostdin -loglevel error -xerror -y -i "$file" -map 0:v:0 -fps_mode passthrough \
         -pix_fmt rgba -c:v pam -f image2pipe decoded.pam
     "$gallery" --verify "$width" "$height" "$frames"
@@ -122,9 +142,20 @@ encode() {
         -c:v libwebp -lossless 1 -pix_fmt bgra "$out/$name.webp"
     verify "$out/$name.webp" "$width" "$height" 1
     if (( frames > 1 )); then
-        "$ff" -nostdin -loglevel error -xerror -y -framerate "$fps" -i frame-%d.ppm \
-            -filter_complex '[0:v]split[video][colors];[colors]palettegen=stats_mode=full[palette];[video][palette]paletteuse=dither=none' \
-            -frames:v "$frames" -loop 0 "$out/$name.gif"
+        if [[ $name == strip-day ]]; then
+            # Two passes avoid buffering the whole native-size movie in
+            # the palette filter. No resizing or added transition frames.
+            "$ff" -nostdin -loglevel error -xerror -y -framerate "$fps" -i frame-%d.ppm \
+                -vf palettegen=stats_mode=full -frames:v 1 -threads 1 -update 1 palette.png
+            "$ff" -nostdin -loglevel error -xerror -y -framerate "$fps" -i frame-%d.ppm -i palette.png \
+                -filter_complex '[0:v][1:v]paletteuse=dither=none' \
+                -frames:v "$frames" -loop 0 "$out/$name.gif"
+            rm palette.png
+        else
+            "$ff" -nostdin -loglevel error -xerror -y -framerate "$fps" -i frame-%d.ppm \
+                -filter_complex '[0:v]split[video][colors];[colors]palettegen=stats_mode=full[palette];[video][palette]paletteuse=dither=none' \
+                -frames:v "$frames" -loop 0 "$out/$name.gif"
+        fi
         verify "$out/$name.gif" "$width" "$height" "$frames"
     fi
 }
@@ -171,6 +202,10 @@ while read -r name ms x y col row cols rows frames step fps poster; do
         # Bash 3.2 treats an empty array as unset with nounset enabled.
         args=("$capture" "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step")
         if [[ $name == bepis* ]]; then args+=(--require-bepis); fi
+        if [[ $name == strip-day ]]; then
+            (( fps * step == 1000 ))
+            args+=(--day-hold)
+        fi
         "$gallery" "${args[@]}"
         encode "$name" "$width" "$height" "$frames" "$fps" "$poster"
         rm frame-*.ppm
