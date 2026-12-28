@@ -38,11 +38,11 @@ The lighting follows the Las Vegas clock and solar direction. Clouds soften the 
 
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798507768074,16640,-1344"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-college.webp?v=28n1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-college.gif?v=28n1" alt="Headlights and red taillights pass each other on the divided freeway in Henderson." width="600"></picture></a>
 
-[Follow I‑11 past College Drive](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,16640,-1344) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-college-view.webp?v=28n1) · Normal speed · Dec 28, 2026 · 5:29 PM PST
+[Follow I‑11 past College Drive](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,16640,-1344) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-college-view.webp?v=28h1) · Normal speed · Dec 28, 2026 · 5:29 PM PST
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,16640,-1344"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-vista-park.webp?v=28n1" alt="I‑11 through the houses and streets near McCullough Vista Park." width="840"></a>
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,16640,-1344"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-vista-park.webp?v=28h1" alt="I‑11 through the houses and streets near McCullough Vista Park." width="840"></a>
 
-[Explore the McCullough Vista area](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,16640,-1344) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-vista-park.webp?v=28n1) · Dec 28, 2026 · 9:30 AM PST
+[Explore the McCullough Vista area](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,16640,-1344) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-vista-park.webp?v=28h1) · Dec 28, 2026 · 9:30 AM PST
 
 Between College Drive and Horizon Drive, the two directions of I‑11 follow separate curves. Watch for vehicles disappearing under the Horizon decks. Just to the right of center, the green patch is [McCullough Vista Park](https://www.openstreetmap.org/way/469217443).
 

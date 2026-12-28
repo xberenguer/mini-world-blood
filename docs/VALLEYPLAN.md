@@ -72,7 +72,7 @@ Follow the pack through the banked turn at [Las Vegas Motor Speedway](SPEEDWAY.m
 
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798507768074,16640,-1344"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-college.webp?v=28n1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-college.gif?v=28n1" alt="Headlights and red taillights pass each other on the divided freeway in Henderson." width="600"></picture></a>
 
-[Follow I‑11 past College Drive](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,16640,-1344) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-college-view.webp?v=28n1) · Normal speed · Dec 28, 2026 · 5:29 PM PST
+[Follow I‑11 past College Drive](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,16640,-1344) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-college-view.webp?v=28h1) · Normal speed · Dec 28, 2026 · 5:29 PM PST
 
 The freeway curves past [McCullough Vista Park](OUTERHOMES.md#past-college-drive). Follow the two sets of headlights through Henderson, then continue toward the rail crossing.
 
