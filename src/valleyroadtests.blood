@@ -1,0 +1,139 @@
+namespace projector
+
+priv fn valley_roads_seal(mut raw:[u8]) {
+    let last=raw.len()-4
+    let crc=std.hash.crc32c(raw[..last])
+    std.bytes.store_u32_le_slice(mut raw,last,crc)
+}
+
+priv fn valley_roads_pair(x:i32,y:i32)->u32 {
+    ((x+65536).to_u32()&65535)|(((y+65536).to_u32()&65535)<<16)
+}
+
+// Across the world origin, a local diagonal under a motorway deck.
+// The deck centreline stays one sample above the lower sections.
+priv fn valley_roads_fixture()->Vec<u8> {
+    let raw=Vec.filled(VALLEY_ROAD_DATA+8*12+4,0u8)
+    let head=[0x31445256u32,1798320081,18944,10752,128,84,256,8]
+    for i in 0u64..8 {std.bytes.store_u32_le_slice(mut raw,4*i,head[i])}
+    let count=0u32
+    for i in 0u64..10752 {
+        let x=(74-i.to_i32()%128)*16384
+        let y=(42-i.to_i32()/128)*16384
+        if (x==0 || x==16384) && (y==0 || y==16384) {
+            let a=VALLEY_ROAD_DATA+12*count.to_u64()
+            std.bytes.store_u32_le_slice(mut raw,a,valley_roads_pair(x-1536,y-1536))
+            std.bytes.store_u32_le_slice(mut raw,a+4,valley_roads_pair(x+1536,y+1536))
+            std.bytes.store_u32_le_slice(mut raw,a+8,0x07010050)
+            std.bytes.store_u32_le_slice(mut raw,a+12,valley_roads_pair(x-1536,y-64))
+            std.bytes.store_u32_le_slice(mut raw,a+16,valley_roads_pair(x+1536,y-64))
+            std.bytes.store_u32_le_slice(mut raw,a+20,0x190700a0)
+            count+=2
+        }
+        std.bytes.store_u32_le_slice(mut raw,36+4*i,count)
+    }
+    valley_roads_seal(mut raw)
+    raw
+}
+
+test "Mountain roads share exact endpoints across all four signed sections" {
+    let raw=valley_roads_fixture()
+    assert valley_roads_valid(raw)
+    let next=0u64
+    for row in -42i32..42 {
+        for col in -74i32..54 {
+            let x=col*256
+            let y=row*256
+            let s=valley_roads(raw,x,y)
+            if col< -1 || col>0 || row< -1 || row>0 {
+                assert s.count==0
+                continue
+            }
+            assert s.first==next && s.count==2
+            let a=valley_road(raw,s,0)
+            let b=valley_road(raw,s,1)
+            assert a.kind==1 && a.layer== -1 && !a.bridge && a.half==4.0
+            assert a.x0+x.to_f64()== -24.0 && a.y0+y.to_f64()== -24.0
+            assert a.x1+x.to_f64()==24.0 && a.y1+y.to_f64()==24.0
+            assert b.kind==7 && b.layer==1 && b.bridge && b.half==8.0
+            assert b.y0+y.to_f64()== -1.0 && b.y1==b.y0 && b.x0==a.x0 && b.x1==a.x1
+            assert valley_road(raw,s,s.count).kind==0
+            assert valley_road(raw,s,0xffffffffffffffffu64).kind==0
+            next+=2
+        }
+    }
+    assert next==8
+    let z=(-2147483648i64).to_i32()
+    for n in [z,-19200,-18944,-11008,-257,-255,-1,1,255,10752,13824,2147483647] {
+        assert valley_roads(raw,n,0).count==0 && valley_roads(raw,0,n).count==0
+    }
+    assert valley_road(raw,ValleyRoads{first:0xffffffffffffffffu64,count:1},0).kind==0
+    assert valley_road(raw,ValleyRoads{first:8,count:1},0).kind==0
+    assert valley_road(raw,ValleyRoads{count:1025},0).kind==0
+}
+
+test "Mountain roads reject damage, stale registration, unsafe spans and inverted decks" {
+    let raw=valley_roads_fixture()
+    let end=raw.len()-4
+    let a=VALLEY_ROAD_DATA
+    assert !valley_roads_valid([]) && !valley_roads_valid(raw[..end])
+    raw[a]=raw[a]^1
+    assert !valley_roads_valid(raw)
+    raw[a]=raw[a]^1
+    // Repair CRC after each mutation to check the content guard itself.
+    for edit in [(0u64,0u32),(4,1798320082),(8,0),(12,0),(16,129),(20,80),(24,512),
+            (28,0xffffffff),(32,1),(36,1),(36,9),(a,0),(a,a.to_u32()),
+            (a,std.bytes.load_u32_le(raw,a+4)),(a+8,0x07010018),(a+8,0x070101e1),
+            (a+8,0x07000050),(a+8,0x07080050),(a+8,0x02010050),(a+8,0x28010050),
+            (a+8,0x1a010050)] {
+        let old=std.bytes.load_u32_le(raw,edit.0)
+        std.bytes.store_u32_le_slice(mut raw,edit.0,edit.1)
+        valley_roads_seal(mut raw)
+        assert !valley_roads_valid(raw)
+        std.bytes.store_u32_le_slice(mut raw,edit.0,old)
+    }
+    valley_roads_seal(mut raw)
+    assert valley_roads_valid(raw)
+}
+
+test "Mountain roads measure oblique metres and carry shoulders and reflected light over joins" {
+    let east=strip_xy(36.1142,-115.1728+1.0/90000.0)
+    let north=strip_xy(36.1142+1.0/111000.0,-115.1728)
+    let e=east.x-830.8245
+    let f=east.y-513.8031
+    let n=north.x-830.8245
+    let m=north.y-513.8031
+    assert std.f64.abs(valley_road_dot(e,f,e,f)-1.0)<0.00000001
+    assert std.f64.abs(valley_road_dot(n,m,n,m)-1.0)<0.00000001
+    assert std.f64.abs(valley_road_dot(e,f,n,m))<0.00000001
+    let raw=valley_roads_fixture()
+    let sky=MojaveSun{up:1.0}
+    let dim=MojaveSun{up: -1.0}
+    let back=0xc9a585u32
+    let tile=Vec.filled(65536,back)
+    let glow=Vec.filled(65*129,124u8)
+    valley_road_ink(mut tile,raw,1,0,sky)
+    valley_road_ink(mut tile[..65535],raw,0,0,sky)
+    assert tile[0]==back
+    valley_road_ink(mut tile,raw,0,0,sky)
+    let deck=brighten(0x716d68,290)
+    let local=brighten(0x776e65,290)
+    assert tile[0]==deck && tile[16]==deck && tile[36]==back
+    assert tile[256*17+17]==local && tile[256*17+24]==back
+    valley_road_ink(mut tile,raw,-256,-256,sky)
+    assert tile[65535]==deck && tile[256*239+239]==local
+    valley_road_light(mut tile,raw,-256,-256,dim,glow)
+    assert tile[65535]==0x382f2a
+    valley_road_light(mut tile,raw,0,0,dim,glow)
+    assert tile[0]==0x382f2a
+    valley_road_light(mut tile,raw,0,0,dim,glow[..1])
+    assert tile[0]==0x10131b
+    glow[0]=8
+    valley_road_light(mut tile,raw,0,0,dim,glow)
+    assert tile[0]==0x10131b && tile[4]==0x382f2a
+    assert luma(tile[0])<luma(tile[2]) && luma(tile[2])<luma(tile[4])
+    valley_road_ink(mut tile,raw,0,0,MojaveSun{up:0.0})
+    assert luma(tile[0])>luma(0x10131b) && luma(tile[0])<luma(deck)
+    valley_road_light(mut tile,raw,0,0,sky,glow)
+    assert tile[0]==deck
+}

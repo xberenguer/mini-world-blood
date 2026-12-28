@@ -1,0 +1,76 @@
+namespace projector
+
+// Optional MJV1 log-radiance codes on the same 65 by 129 corner grid
+// as the terrain, four source columns by two rows per interval. Blend
+// a little reflected city light into asphalt, without adding lamps.
+@inline
+priv fn valley_road_night(night:[u8],x:i32,y:i32)->u32 {
+    if night.len()!=65*129 {return 0x10131b}
+    let i=(y/2*65+x/4).to_u64()
+    let u=x%4
+    let v=y%2
+    let a=night[i].to_i32()*(4-u)+night[i+1].to_i32()*u
+    let b=night[i+65].to_i32()*(4-u)+night[i+66].to_i32()*u
+    let proxy=((2-v)*a+v*b+4)/8
+    let glow=std.num.clamp(proxy-11,0,113)
+    twilight(0x382f2a,0x10131b,(glow*glow*256/(113*113)).to_u32())
+}
+
+// Invert strip_xy's two metre vectors. The dot product in world metres
+// includes a small cross term. A circle in screen pixels would widen
+// north-south roads as the direction of travel changes.
+@inline
+priv fn valley_road_dot(x:f64,y:f64,u:f64,v:f64)->f64 {
+    6.735696431046359*x*u+13.720109500699932*y*v-0.060998238240329*(x*v+y*u)
+}
+
+priv fn valley_road_stroke(mut out:[u32],r:ValleyRoad,day:u32,exposure:u32,night:[u8]) {
+    let radius=r.half+1.5
+    // Row norms of strip_xy, rounded up. Test actual round-ended
+    // distance below. Keep endpoints outside the tile for joins.
+    let left=std.num.max(0,std.f64.ceil(std.f64.min(r.x0,r.x1)-radius*0.386).to_i32())
+    let right=std.num.min(256,std.f64.floor(std.f64.max(r.x0,r.x1)+radius*0.386).to_i32()+1)
+    let top=std.num.max(0,std.f64.ceil(std.f64.min(r.y0,r.y1)-radius*0.271).to_i32())
+    let bottom=std.num.min(256,std.f64.floor(std.f64.max(r.y0,r.y1)+radius*0.271).to_i32()+1)
+    if left>=right || top>=bottom {return}
+    let dx=r.x1-r.x0
+    let dy=r.y1-r.y0
+    let inv=1.0/valley_road_dot(dx,dy,dx,dy)
+    let pavement=if r.kind==1 {0x776e65u32} else if r.kind>=5 {0x716d68} else {0x686568}
+    let body=brighten(pavement,exposure)
+    let rail=brighten(0x928980,exposure)
+    for y in top..bottom {
+        let b=y.to_f64()-r.y0
+        for x in left..right {
+            let a=x.to_f64()-r.x0
+            let t=std.f64.clamp(valley_road_dot(a,b,dx,dy)*inv,0.0,1.0)
+            let u=a-t*dx
+            let v=b-t*dy
+            let d2=valley_road_dot(u,v,u,v)
+            if d2>=radius*radius {continue}
+            let d=std.f64.sqrt(d2)
+            let alpha=std.f64.min(256.0,(radius-d)*(256.0/3.0)+0.5).to_u32()
+            let color=if r.bridge && d>=r.half-0.9 {rail} else {body}
+            if day<256 {color=twilight(color,valley_road_night(night,x,y),day)}
+            let k=(y*256+x).to_u64()
+            out[k]=twilight(color,out[k],alpha)
+        }
+    }
+}
+
+// Paint the section before the city cut and the shared ASCII pass.
+// No access to unvalidated paths, traffic, clock state or adjacent tiles.
+fn valley_road_light(mut out:[u32],raw:[u8],x:i32,y:i32,sun:MojaveSun,night:[u8]) {
+    if out.len()!=256*256 {return}
+    let s=valley_roads(raw,x,y)
+    let day=(std.f64.clamp((sun.up+0.12)*5.0,0.0,1.0)*256.0+0.5).to_u32()
+    let exposure=(125.0+165.0*std.f64.clamp(sun.up,0.0,1.0)).to_u32()
+    for j in 0u64..s.count {
+        let r=valley_road(raw,s,j)
+        if r.kind>0 {valley_road_stroke(mut out,r,day,exposure,night)}
+    }
+}
+
+fn valley_road_ink(mut out:[u32],raw:[u8],x:i32,y:i32,sun:MojaveSun) {
+    valley_road_light(mut out,raw,x,y,sun,[])
+}
