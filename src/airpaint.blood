@@ -99,12 +99,26 @@ fn air_special(index:u64,code:str,day:i64)->u8 {
 }
 
 fn air_select_paint(carrier:u8,special:u8,code:str)->u8 {
-    if special!=0 && (carrier==0 || carrier==(special&15)) {return special}
-    if carrier==SWA_HEART && code!="" && code!="B737" && code!="B738" && code!="B38M" {return 0}
-    if (carrier==FFT_GREEN || carrier==JBU_BLUE) && code.starts_with("B") {return 0}
-    // Require a listed type for each new operator. In particular, the
-    // Alaska operator alone cannot distinguish its two passenger brands.
-    let compatible=match carrier {
+    // Use the reported designator, never the shape or the first
+    // letter. BCS3 is an A220-300 and B38M includes the 737-8200.
+    let individual=special!=0 && (carrier==0 || carrier==(special&15))
+    let operator=if individual {special&15} else {carrier}
+    let compatible=match operator {
+        SWA_HEART=>code=="B737" || code=="B738" || code=="B38M",
+        UAL_BLUE=>code=="A319" || code=="A320" || code=="A21N" ||
+            code=="B737" || code=="B738" || code=="B739" || code=="B38M" || code=="B39M" ||
+            code=="B752" || code=="B753" || code=="B763" || code=="B764" ||
+            code=="B772" || code=="B77W" || code=="B788" || code=="B789" || code=="B78X",
+        DAL_NAVY=>code=="BCS1" || code=="BCS3" || code=="A319" || code=="A320" ||
+            code=="A321" || code=="A21N" || code=="A332" || code=="A333" ||
+            code=="A339" || code=="A359" || code=="B738" || code=="B739" ||
+            code=="B752" || code=="B753" || code=="B763" || code=="B764",
+        AAL_SILVER=>code=="A319" || code=="A320" || code=="A321" || code=="A21N" ||
+            code=="B738" || code=="B38M" || code=="B772" || code=="B77W" || code=="B788" || code=="B789",
+        JBU_BLUE=>code=="BCS3" || code=="A320" || code=="A321" || code=="A21N",
+        FFT_GREEN=>code=="A320" || code=="A20N" || code=="A321" || code=="A21N",
+        AAY_SUN=>code=="A319" || code=="A320" || code=="B38M",
+        // The Alaska operator alone cannot distinguish its two brands.
         ASA_GLACIER=>code=="B737" || code=="B738" || code=="B739" || code=="B38M" || code=="B39M",
         MXY_SKY=>code=="BCS3",
         SCX_ORANGE=>code=="B738",
@@ -114,32 +128,38 @@ fn air_select_paint(carrier:u8,special:u8,code:str)->u8 {
         VOI_MAGENTA | VIV_LIME=>code=="A320" || code=="A20N" || code=="A321" || code=="A21N",
         BAW_UNION=>code=="B772" || code=="B77W" || code=="B788" || code=="B789" ||
             code=="B78X" || code=="A35K" || code=="A388",
-        _=>true,
+        _=>false,
     }
     if !compatible {return 0}
-    carrier
+    if individual {special} else {carrier}
 }
 
-fn air_report_paint(row:std.json.DocNode,code:str,model:Airframe,at:i64)->u8 {
-    if model.rotor || model.form!=.Swept || model.length<2500 ||
-        report_text(row,"hex").starts_with("~") {return 0}
-    if row.get("dbFlags") is .Some(bits) {
-        let flags=bits.as_i64() ?? -1
-        // Exclude military, PIA, LADD and malformed/unknown flags.
-        if flags!=0 && flags!=2 {return 0}
-    }
+// Only called for public addresses and flags. Some(0) means a
+// missing detail that the other opening report can supply. None
+// prevents a contradictory report from borrowing its partner's paint.
+fn air_report_paint(row:std.json.DocNode,code:str,model:Airframe,at:i64)->Option<u8> {
+    if model.rotor || model.form!=.Swept || model.length<2500 {return Option.None}
     let carrier=0u8
     if row.get("flight") is .Some(field) {
-        let .Some(value)=field.as_str() else {return 0}
+        let .Some(value)=field.as_str() else {return Option.None}
         carrier=air_operator(value)
-        if carrier==0 && value!="" && value!="        " {return 0}
+        if carrier==0 && value!="" && value!="        " {return Option.None}
     }
+    // A remembered model can fill in dimensions, never a designator.
+    if code=="" {
+        if row.get("t") is .Some(field) && field.as_str() is .None {return Option.None}
+        return Option.Some(0)
+    }
+    if model.quality<2 {return Option.None}
     // Only consult the registration for aircraft types in the catalogue.
     let special=0u8
     if code=="B738" || code=="B38M" || code=="B78X" || code=="A21N" || code=="A359" || code=="B77W" {
         special=air_special(air_fleet_index(report_text(row,"r")),code,at/86400000)
-    } else if code!="" && model.quality<2 {return 0}
-    air_select_paint(carrier,special,code)
+    }
+    if carrier==0 && special==0 {return Option.Some(0)}
+    let paint=air_select_paint(carrier,special,code)
+    if paint==0 {return Option.None}
+    Option.Some(paint)
 }
 
 // Settle the scheme once, when two accepted fixes can first be shown.
