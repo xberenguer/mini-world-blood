@@ -48,4 +48,4 @@ A local replay used the December 26 extract and compared 154 held-camera frames 
 
 With the paired surveys in [Summerlin](SUMMERLIN.md), run `./projector --summerlin-check`. When the home plate registration matches, the test adds 40 full redraw comparisons at the opener, gate traffic, departures, a weather stoppage and the August resumption. Check a game directly with `./projector --view-proof 1774663860000 -9728 3780`. The camera moves only on request.
 
-Apple silicon and Linux ARM64 each passed 192 focused release guards, 102 source crops and 160 redraw comparisons, including those 40 activity frames. Next, compare browser playback against the same clocks and check new schedules against the venue before extending the calendar.
+Apple silicon and Linux ARM64 each passed 189 focused release guards, 102 source crops and 160 redraw comparisons, including those 40 activity frames. Next, compare browser playback against the same clocks and check new schedules against the venue before extending the calendar.
