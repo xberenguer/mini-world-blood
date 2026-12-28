@@ -18,14 +18,14 @@ fn mac_separator(menu:MacObject) needs {Cocoa} {
     Cocoa.append(menu,Cocoa.separator(Cocoa.item_class()))
 }
 
-fn mac_status(app:MacObject,ready:bool,expanded:bool,north:bool,valley:bool,west:bool)->MacMenu needs {Cocoa} {
+fn mac_status(app:MacObject,ready:bool,expanded:bool,north:bool,valley:bool,west:bool,summerlin:bool)->MacMenu needs {Cocoa} {
     let item=Cocoa.status(Cocoa.status_bar(Cocoa.bar()), -1.0)
     let button=Cocoa.button(item)
     Cocoa.title(button,mac_text(c"LV"))
     Cocoa.tip(button,mac_text(c"Mini World — Las Vegas"))
     let menu=Cocoa.new(Cocoa.menu_type())
     defer Cocoa.release(menu)
-    let actions=mac_items(app,menu,ready,expanded,north,valley,west)
+    let actions=mac_items(app,menu,ready,expanded,north,valley,west,summerlin)
     Cocoa.menu(item,menu)
     actions
 }
@@ -50,7 +50,7 @@ fn mac_move_menu(menu:MacObject,q:MacObject,expanded:bool) needs {Cocoa} {
 }
 
 const MAC_WEST_MENU:i64=106
-fn mac_west_menu(menu:MacObject,q:MacObject) needs {Cocoa} {
+fn mac_west_menu(menu:MacObject,q:MacObject,summerlin:bool) needs {Cocoa} {
     let item=Cocoa.add(menu,mac_text(c"West valley"),0,mac_text(c""))
     let places=Cocoa.new(Cocoa.menu_type())
     defer Cocoa.release(places)
@@ -58,11 +58,15 @@ fn mac_west_menu(menu:MacObject,q:MacObject) needs {Cocoa} {
     mac_action(places,q,c"Springs Preserve",27)
     mac_action(places,q,c"Lake Sahara",28)
     mac_action(places,q,c"Spanish Trail",32)
+    if summerlin {
+        mac_action(places,q,c"Las Vegas Ballpark",29)
+        mac_action(places,q,c"Desert Shores",30)
+    }
     Cocoa.tag(item,MAC_WEST_MENU)
     Cocoa.submenu(item,places)
 }
 
-fn mac_items(app:MacObject,menu:MacObject,ready:bool,expanded:bool,north:bool,valley:bool,west:bool)->MacMenu needs {Cocoa} {
+fn mac_items(app:MacObject,menu:MacObject,ready:bool,expanded:bool,north:bool,valley:bool,west:bool,summerlin:bool)->MacMenu needs {Cocoa} {
     let q=Cocoa.array(Cocoa.mutable_array())
     let label=Cocoa.add(menu,mac_text(c"Las Vegas"),0,mac_text(c""))
     mac_action(menu,q,c"One hour earlier",1)
@@ -92,7 +96,7 @@ fn mac_items(app:MacObject,menu:MacObject,ready:bool,expanded:bool,north:bool,va
                 mac_action(menu,q,c"South Point",19)
                 mac_action(menu,q,c"Ethel M Cactus Garden",23)
                 mac_action(menu,q,c"St John the Baptist · El Camino",31)
-                if west {mac_west_menu(menu,q)}
+                if west {mac_west_menu(menu,q,summerlin)}
             }
         }
         mac_separator(menu)
@@ -137,6 +141,7 @@ fn mac_clock_label(menu:MacMenu,t:VegasTime,offset:i64,choice:i64) needs {Cocoa}
         22=>"Viewing Fontainebleau",23=>"Viewing the cactus garden",
         24=>"Viewing UNLV",25=>"Viewing Allegiant Stadium",
         26=>"Viewing North Las Vegas Airport",27=>"Viewing Springs Preserve",28=>"Viewing Lake Sahara",
+        29=>"Viewing Las Vegas Ballpark",30=>"Viewing Desert Shores",
         31=>"Viewing St John the Baptist",32=>"Viewing Spanish Trail",
         _=>"Viewing the central Strip"
     }}
@@ -162,6 +167,8 @@ fn mac_landmark(choice:i64)->Pan {
         26=>west_pan(-6388,-3316),
         27=>west_pan(-3760,-1592),
         28=>west_pan(-6714,3096),
+        29=>summerlin_pan(-9728,3780),
+        30=>summerlin_pan(-10080,-700),
         31=>valley_pan(-1052,3036),
         32=>west_pan(-2880,3984),
         _=>south_pan(0,0)
@@ -227,17 +234,22 @@ fn mac_navigate(mut nav:MacNavigation,mut city:WindowCity,code:i64,ms:i64) {
         let _=home_camera(mut city.pan,mut city.dial,ms)
     } else if code==MAC_MANUAL {
         let p=city.pan
-        city.pan=Pan{x:p.x,y:p.y,tx:p.x,ty:p.y,sx:p.x,sy:p.y,extended:p.extended,north:p.north,valley:p.valley,west:p.west,when:ms}
+        city.pan=Pan{x:p.x,y:p.y,tx:p.x,ty:p.y,sx:p.x,sy:p.y,extended:p.extended,north:p.north,valley:p.valley,west:p.west,summerlin:p.summerlin,when:ms}
     } else if code>=MAC_LEFT && code<=MAC_DOWN {
         if !city.pan.extended && (code==MAC_UP || code==MAC_DOWN) {return}
         gesture_event(mut city.pan,mac_edge(code,0),ms)
         gesture_event(mut city.pan,message(3,0,0),ms)
-    } else if city.pan.extended && city.pan.west && city.pan.valley && ((code>=26 && code<=28) || code==32) {
+    } else if city.pan.extended && city.pan.west && city.pan.valley && ((code>=26 && code<=30) || code==32) {
+        let wider=city.pan.summerlin
+        if (code==29 || code==30) && !wider {return}
         city.pan=mac_landmark(code)
+        city.pan.summerlin=wider
     } else if city.pan.extended && mac_destination(code,city.pan.north,city.pan.valley) {
         let loaded=city.pan.west
+        let wider=city.pan.summerlin
         city.pan=mac_map_camera(code,0,city.pan.north,city.pan.valley)
         city.pan.west=loaded
+        city.pan.summerlin=wider
     } else {return}
     nav.choice=if code>=MAC_LEFT && code<=MAC_DOWN {MAC_MANUAL} else {code}
     nav.start_ms=ms
@@ -312,7 +324,7 @@ test "The Mac tour rests at each district, returns to center and never zooms" {
 fn mac_menu_check(app:MacObject)->bool needs {Cocoa,MacFeedNet,std.sys.Stdio} {
     let menu=Cocoa.new(Cocoa.menu_type())
     defer Cocoa.release(menu)
-    let m=mac_items(app,menu,true,true,true,true,true)
+    let m=mac_items(app,menu,true,true,true,true,true,true)
     if Cocoa.hidden(m.coverage)==0 {return false}
     mac_coverage(m,AirCoverage{total:7,typed:5,category:1,painted:3})
     if Cocoa.hidden(m.coverage)!=0 {return false}
@@ -378,14 +390,14 @@ fn mac_menu_check(app:MacObject)->bool needs {Cocoa,MacFeedNet,std.sys.Stdio} {
     }
     let .Some(west)=Cocoa.tagged(menu,MAC_WEST_MENU) else {return false}
     let .Some(places)=Cocoa.children(west) else {return false}
-    city.pan=west_pan(0,0)
-    for code in [26i64,27,28,32] {
+    city.pan=summerlin_pan(0,0)
+    for code in [26i64,27,28,29,30,32] {
         let at=Cocoa.index(places,code)
         if at<0 {return false}
         Cocoa.choose(places,at)
         mac_commands(mut nav,mut city,m,65000)
         let p=mac_landmark(code)
-        if nav.choice!=code || city.pan.x!=p.x || city.pan.y!=p.y || !city.pan.west {return false}
+        if nav.choice!=code || city.pan.x!=p.x || city.pan.y!=p.y || !city.pan.west || !city.pan.summerlin {return false}
     }
     mac_clock_label(m,vegas_date(1798401600000),0,13)
     std.sys.Stdio.eprintln("LV menu · earlier, later, live, nineteen camera choices, hold, four directions, center and feed toggle passed")

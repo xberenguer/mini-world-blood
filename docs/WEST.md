@@ -42,7 +42,7 @@ The reader uses [OpenStreetMap](https://www.openstreetmap.org/copyright) ways an
 
 ## Cache
 
-The 84,983,844-byte local `west.bin` contains a 32-byte MWLW v1 header, two packed RGB24 exposures, 1,344 × 2,432 height and ground-mask pairs, and a CRC32C. Exposure and solar geometry are generated together from four strips, each with a 128-sample overlap for roofs, trees and lamp bloom. Keep the binary and PBF outside Git.
+Version 2 reads a wider area along the [Summerlin](SUMMERLIN.md) edge. The earlier version 1 map works on its own. Prepare both western maps with this version for continuous coverage. The 84,983,844-byte local `west.bin` contains a 32-byte MWLW v2 header, two packed RGB24 exposures, 1,344 × 2,432 height and ground-mask pairs, and a CRC32C. Exposure and solar geometry are generated together from four strips, each with a 128-sample overlap for roofs, trees and lamp bloom. Keep the binary and PBF outside Git.
 
 The loader requires validated north, south, valley and sun data from the same edition. It checks the new header, origin, dimensions, timestamp, length and checksum before extending travel. Legacy files and camera coordinates retain their original formats.
 

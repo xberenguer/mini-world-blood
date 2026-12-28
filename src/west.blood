@@ -8,14 +8,20 @@ const WEST_CAST:u64=32+6*WEST_AREA
 const WEST_FILE:u64=WEST_CAST+WEST_AREA/2+4
 const PAN_FAR_WEST:i32=2*WEST_LEFT
 
-// MWLW v1. Two RGB24 exposures followed by one pair of bytes per
+// MWLW v2 retains the v1 layout and widens the source survey at the
+// shared edge. A v1 file still works as the last available sheet.
+// Two RGB24 exposures are followed by one pair of bytes per
 // 2 x 2 tile. All offsets derive from fixed dimensions, never file data.
-fn west_header(raw:[u8],stamp:u64)->bool {
-    raw.len()>=32 && stamp>0 && stamp<=4102444800 &&
-        std.bytes.load_u32_le(raw,0)==0x574c574d && std.bytes.load_u32_le(raw,4)==1 &&
+fn west_header(raw:[u8],stamp:u64)->bool {west_header_at(raw,stamp,WEST_LEFT)}
+
+fn west_header_at(raw:[u8],stamp:u64,left:i32)->bool {
+    if raw.len()<32 || (left!=WEST_LEFT && left!=SUMMERLIN_LEFT) {return false}
+    let version=std.bytes.load_u32_le(raw,4)
+    stamp>0 && stamp<=4102444800 && (version==2 || (left==WEST_LEFT && version==1)) &&
+        std.bytes.load_u32_le(raw,0)==0x574c574d &&
         std.bytes.load_u32_le(raw,8)==WEST_WIDTH.to_u32() &&
         std.bytes.load_u32_le(raw,12)==VALLEY_H.to_u32() &&
-        std.bytes.load_u32_le(raw,16)==(-WEST_LEFT).to_u32() &&
+        std.bytes.load_u32_le(raw,16)==(-left).to_u32() &&
         std.bytes.load_u32_le(raw,20)==(-NORTH_TOP).to_u32() &&
         std.bytes.load_u64_le(raw,24)==stamp
 }
@@ -33,19 +39,31 @@ fn west_scan(mut sum:WestChecksum,raw:[u8]) {
 }
 
 fn west_verified(raw:[u8],stamp:u64,stream:Option<WestChecksum>)->bool {
-    if raw.len()!=WEST_FILE || !west_header(raw,stamp) {return false}
+    west_verified_at(raw,stamp,WEST_LEFT,stream)
+}
+
+fn west_verified_at(raw:[u8],stamp:u64,left:i32,stream:Option<WestChecksum>)->bool {
+    if raw.len()!=WEST_FILE || !west_header_at(raw,stamp,left) {return false}
     let stored=std.bytes.load_u32_le(raw,WEST_FILE-4)
     if stream is .Some(sum) {return sum.checked==WEST_FILE-4 && sum.value==stored}
     stored==std.hash.crc32c(raw[..WEST_FILE-4])
 }
 
 fn west_valid(raw:[u8],stamp:u64)->bool {
-    west_verified(raw,stamp,.None)
+    west_valid_at(raw,stamp,WEST_LEFT)
+}
+
+fn west_valid_at(raw:[u8],stamp:u64,left:i32)->bool {
+    west_verified_at(raw,stamp,left,.None)
 }
 
 fn west_header_write(mut raw:[u8],stamp:u64) {
-    let header=[0x574c574du32,1,WEST_WIDTH.to_u32(),VALLEY_H.to_u32(),
-        (-WEST_LEFT).to_u32(),(-NORTH_TOP).to_u32(),stamp.to_u32(),0]
+    west_write_at(mut raw,stamp,WEST_LEFT)
+}
+
+fn west_write_at(mut raw:[u8],stamp:u64,left:i32) {
+    let header=[0x574c574du32,2,WEST_WIDTH.to_u32(),VALLEY_H.to_u32(),
+        (-left).to_u32(),(-NORTH_TOP).to_u32(),stamp.to_u32(),0]
     for i in 0u64..header.len() {std.bytes.store_u32_le_slice(mut raw,4*i,header[i])}
 }
 
@@ -103,4 +121,4 @@ fn west_pan(x:i32,y:i32)->Pan {
 
 // Keeping the division nonnegative floors odd offsets on both sides
 // of the old map edge and at the final half step onto the artwork.
-fn survey_left(x:i32)->i32 {WEST_LEFT+(x-PAN_FAR_WEST)/2}
+fn survey_left(x:i32)->i32 {SUMMERLIN_LEFT+(x-PAN_SUMMERLIN)/2}
