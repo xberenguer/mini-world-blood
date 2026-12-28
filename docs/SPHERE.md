@@ -43,4 +43,16 @@ python3 -m unittest discover -s tools -p 'test_pack_sphere.py'
 
 The [packer](../tools/pack_sphere.py) writes atomically into an existing directory. Both LED3 and LED4 store the ID, exposure count and ticks per exposure in each directory row. CRC32C covers the header, directory and all frame data. The limits are 512 works and 64 MiB total. Each recording must last at least one second at a rate from 8 to 60 fps representable on the 120 kHz clock. The reader rejects incomplete frames, bad checksums and a second of identical screen samples within a recording. Pixel changes alone cannot establish that motion is genuine. Older LED2 clips can still play at 8 fps when every clip passes the same motion checks.
 
-The clock sums exact exposure durations across mixed rates, retaining repeated recorded frames and fractional milliseconds through the wrap. Playback cuts directly between recordings and supports reverse, hold and reset. Review the screen and reflections for a full cycle, including the last cut back to the first recording. Reordering can reduce a visible jump but cannot guarantee a seamless cut.
+The clock sums exact exposure durations across mixed rates, retaining repeated recorded frames and fractional milliseconds through the wrap. Playback supports reverse, hold and reset. By default it cuts directly between recordings. Review the screen and reflections for a full cycle, including the last cut back to the first recording. Reordering can reduce a visible jump but cannot guarantee a seamless cut.
+
+## Optional desktop cut review
+
+Leave native fades, continuous loops, authored edits and uncertain joins alone. For an abrupt change between reviewed recordings the desktop can dim only the active picture and its reflected light. This is an optional display model. Two observed changes in a [February 2026 replay](https://www.youtube.com/watch?v=hQG8l3S8UDM&t=14s) passed through brief near-black states around 16.5 and 76.4 seconds. They do not establish a standard duration or a rule for other programs.
+
+An optional private file named `xoled.cuts` beside `xoled.bin` applies only to its verified LED4 pack at startup. Use one byte per physical playlist row, describing the join **after** it, including the wrap. Zero preserves both sides. Use 1 for an abrupt outgoing edge with a native incoming fade, 2 for the reverse, and 3 only when both edges need treatment. Leave a single recording at zero unless its loop has a reviewed abrupt join.
+
+Each selected side ramps over 0.2 seconds inside its own runtime. When both sides are selected they share another 0.2 seconds of dark glass, half on each side. These are modeling choices. No picture is held, replaced by another source or moved in time. Edge exposures can be hidden by the dip.
+
+A matched review prints `Sphere · reviewed transitions matched to this playlist` at startup.
+
+The file contains ASCII `LCT1`, the pack's four CRC32C trailer bytes, the row bytes, then a little-endian CRC32C over everything preceding it in the review file. A missing or rejected review leaves the original cuts in place. Browser uploads retain original playback. Keep review files private and recheck boundaries after any playlist change.
