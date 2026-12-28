@@ -29,7 +29,9 @@ function addRegionStops() {
     [41, 'Red Rock · Calico Hills'], [42, 'Sandstone Quarry'], [43, 'High Point Overlook'],
     [44, 'Ice Box Canyon'], [45, 'Charleston Peak'], [46, 'Potosi Mountain'], [51, 'Jean'],
     [56, 'Railroad Pass'], [57, 'Hemenway Valley Park'], [58, 'Boulder Basin'],
-    [47, 'Las Vegas Bay Overlook'], [48, 'Callville Bay'], [49, 'Boulder Beach'], [50, 'Hemenway Harbor']
+    [47, 'Las Vegas Bay Overlook'], [48, 'Callville Bay'], [49, 'Boulder Beach'], [50, 'Hemenway Harbor'],
+    [63, 'Sloan Bend · I-15'], [64, 'I-15 & Las Vegas Boulevard'],
+    [65, 'Apex/Garnet · I-15 & US 93']
   ]) {
     destinations.push([code, name, 6]);
     group.append(new Option(name, code));

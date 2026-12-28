@@ -26,7 +26,7 @@ class Destinations(unittest.TestCase):
         self.assertEqual({row[0] for row in places.STOPS if row[0] >= 41}, shared)
 
     def test_ids_and_filter(self):
-        ids = set(range(10, 13)) | set(range(14, 20)) | set(range(22, 33)) | set(range(41, 63))
+        ids = set(range(10, 13)) | set(range(14, 20)) | set(range(22, 33)) | set(range(41, 66))
         self.assertEqual({row[0] for row in places.STOPS}, ids)
         self.assertEqual(len(places.STOPS), len(ids))
         self.assertEqual([r[0] for r in places.matches("MEAD lake")], [50, 48, 49, 47, 58])
@@ -39,6 +39,14 @@ class Destinations(unittest.TestCase):
         self.assertFalse(places.matches("unknown"))
         with self.assertRaises(ValueError):
             places.publish(20)
+
+    def test_road_stop_search(self):
+        for query, code in (("Sloan", 63), ("bend I15", 63), ("Las Vegas Boulevard", 64),
+                            ("BLVD I-15", 64), ("Apex", 65), ("Garnet", 65), ("US93", 65),
+                            ("US-93 interstate 15", 65)):
+            self.assertEqual([r[0] for r in places.matches(query)], [code])
+        self.assertEqual([r[0] for r in places.matches("I-15")], [63, 64, 65])
+        self.assertEqual(places.matches("")[0][0], 10)
 
     def test_single_command_is_private_and_does_not_touch_the_clock(self):
         clock = self.root / "vegas-ascii.clock"
