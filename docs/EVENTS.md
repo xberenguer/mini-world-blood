@@ -1,4 +1,4 @@
-# 178 things to look for in Las Vegas
+# 179 things to look for in Las Vegas
 
 **Try the winter rink at [Fontainebleau](#the-strat-fontainebleau-and-the-convention-center) (38), then the summer pool on the same deck (42).** For a surprise that lasts only seconds, catch the photo at the Welcome sign (69) or the Town Square balloon drop (80).
 
@@ -358,6 +358,7 @@ The positions of people, wildlife and vehicles are estimates.
 | 176 | [A year on Charleston Peak](VALLEYPLAN.md#above-the-valley) | Compare winter and summer on the same slope. The [animation](VALLEYPLAN.md#above-the-valley) advances three days per frame. **[Jan 01, 2026 at 12:00:00](https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-35040,10912)** |
 | 177 | [Highlands Gardens Park](OUTERHOMES.md#from-afternoon-to-morning) | Afternoon shadows turn toward the park. Move the clock through dusk and midnight to compare the lit windows. **[Dec 27, 2026 at 15:00](https://xberenguer.github.io/mini-world-blood/#view=1798412400000,-9984,-5952)** |
 | 178 | [Henderson on I‑11](OUTERHOMES.md#past-college-drive) | Watch headlights pass below Horizon Drive toward College Drive as the two carriageways curve. **[Dec 28, 2026 at 17:29:28](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,16640,-1344)** |
+| 179 | [The Horizon Drive exit](OUTERHOMES.md#take-exit-20) | Look for a turn signal on northbound I‑11. Follow the car down the ramp as it slows twice. **[Dec 28, 2026 at 17:29:28](https://xberenguer.github.io/mini-world-blood/#view=1798507768300,16640,-1344)** |
 
 ## What actually reaches the screen
 
@@ -609,7 +610,7 @@ Replace the three numbers in the command with one row below. They give Unix mill
 </details>
 
 <details>
-<summary>Show the 13 regional cameras for items 166–178</summary>
+<summary>Show the 14 regional cameras for items 166–179</summary>
 
 With [all six regional files](BROWSER.md#stage-the-optional-region) installed, use
 `./projector --mountain-proof` with one row of numbers. For instance,
@@ -630,5 +631,6 @@ With [all six regional files](BROWSER.md#stage-the-optional-region) installed, u
 | 176 | A year on Charleston Peak | `1767297600000 -35040 10912` |
 | 177 | Highlands Gardens Park | `1798412400000 -9984 -5952` |
 | 178 | Henderson on I‑11 | `1798507768074 16640 -1344` |
+| 179 | The Horizon Drive exit | `1798507768300 16640 -1344` |
 
 </details>
