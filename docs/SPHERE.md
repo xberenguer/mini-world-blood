@@ -6,7 +6,7 @@
 
 [Flushed](https://xberenguer.github.io/mini-world-blood/#view=1798437512000,0,0) · [Crying](https://xberenguer.github.io/mini-world-blood/#view=1798437558000,0,0) · [Play BEPIS](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,0,0) · [56 simulated designs](SPHERE-SHOWS.md) · [Watch the last nine seconds of the year](https://xberenguer.github.io/mini-world-blood/#view=1798790391000,0,0)
 
-On macOS, Linux and the web, the lights come on automatically. Blood draws the changing faces, moving surfaces and reflections, then fits the scene to the same printable characters as the city. The same clock instant gives the same design.
+On macOS, Linux and the web, the lights come on automatically. Blood draws the changing faces, moving surfaces and reflections, then fits the scene to the same printable characters as the city. With the same files loaded, the same instant in the regular rotation gives the same design.
 
 ## Two expressions
 
@@ -18,7 +18,7 @@ Look for the yellow face in the upper right of the Home view. The two illustrate
 | [Crying](https://xberenguer.github.io/mini-world-blood/#view=1798437558000,0,0) | The blush fades. Two broad streams run off the glass. The face catches its breath. Only the second cry fills the dome. |
 | [Watch the water settle](https://xberenguer.github.io/mini-world-blood/#view=1798437591000,0,0) | Watch the lettering turn as the pool drains into the moving blue band. The same reel carries on under clear glass. |
 
-The [face renderer](../src/reactions.blood) turns one spherical surface. It samples the [blushing](../src/flushed.blood) and [crying](../src/crying.blood) expressions at the selected time. [The water](../src/tearpool.blood) stays level as the head tilts. The two expressions share a pose at their boundary. There is no blackout between them or at the water transition. A brief dip after BEPIS leaves space for other shows.
+The [face renderer](../src/reactions.blood) turns one spherical surface. It samples the [blushing](../src/flushed.blood) and [crying](../src/crying.blood) expressions at the selected time. [The water](../src/tearpool.blood) stays level as the head tilts. The two expressions share a pose at their boundary. There is no blackout between them or at the water transition. With no local recordings, the end of the book blends into a turning Earth.
 
 ## BEPIS
 
@@ -34,9 +34,22 @@ The second edition restores the image to the edge of the glass. The previous pac
 
 The [three-second reveal](https://xberenguer.github.io/mini-world-blood/#view=1798437597000,0,0) uses the first 90 drawings of the book. The clock advances at 30 frames per second throughout. The last drawing of the reveal is already unobstructed. The existing BEPIS link lands on the next drawing, three seconds into the reel. The two faces and the book now run for about 174.97 seconds in total.
 
-On a prepared macOS or Linux build, move any previous `bepis.txt` outside the working directory for rollback. Then run `tools/bepis.sh native .` from the project root to stage the [pinned release](https://github.com/xberenguer/mini-world-blood/releases/tag/bepis-ascii-v2) beside the local map. The helper checks both file sizes and SHA-256 digests. Pass a downloaded `bepis.txt.gz` as the last argument for offline setup. To uninstall, move `bepis.txt` out of the working directory and relaunch. The two expressions are built in. If the book is absent, the water fills the Sphere and the optional recordings or the next expression follow after a brief dip.
+On a prepared macOS or Linux build, move any previous `bepis.txt` outside the working directory for rollback. Then run `tools/bepis.sh native .` from the project root to stage the [pinned release](https://github.com/xberenguer/mini-world-blood/releases/tag/bepis-ascii-v2) beside the local map. The helper checks both file sizes and SHA-256 digests. Pass a downloaded `bepis.txt.gz` as the last argument for offline setup. To uninstall, move `bepis.txt` out of the working directory and relaunch. The two expressions are built in. If the book is absent, the water fills the Sphere. Local recordings play next if loaded. Otherwise the water blends into Earth.
 
 The [shared clock](../src/sphereplayer.blood) advances 4,000 ticks per drawing at 120,000 ticks per second, retaining the fractional last second across loops. A verified local pack follows the book in its existing order. Each explicit catalogue visit temporarily selects its listed show. Live time passing through the same instant never selects that visit. An undisturbed seek to the same instant with the same files is repeatable.
+
+## Two turning globes
+
+| Earth | Ohio |
+| :---: | :---: |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798437693967,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/orbit-earth.webp?v=28p"><img src="https://xberenguer.github.io/mini-world-blood/gallery/orbit-earth.gif?v=28p" alt="The Americas and the Pacific rotate across the blue Sphere" width="318"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798437727967,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/orbit-ohio.webp?v=28p"><img src="https://xberenguer.github.io/mini-world-blood/gallery/orbit-ohio.gif?v=28p" alt="A single Ohio-shaped continent turns into the light" width="318"></picture></a> |
+| [Replay Earth](https://xberenguer.github.io/mini-world-blood/#view=1798437693967,0,0) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/orbit-earth-view.webp?v=28p) | [Replay Ohio](https://xberenguer.github.io/mini-world-blood/#view=1798437727967,0,0) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/orbit-ohio-view.webp?v=28p) |
+
+Earth turns once in 30 seconds. As it turns away, the Ohio mainland comes into view as a single island. The northern edge follows the Lake Erie shoreline. The island crosses the center and fades into Flushed at the right edge.
+
+The links use the public rotation with BEPIS loaded. If the map starts before the download finishes, select the replay again once the book has loaded. On a desktop with local recordings, the globes follow those clips. Each has a 30-second slot. With no recordings, a full rotation lasts about 234.97 seconds with BEPIS or 145 seconds without it. The [56 catalogue choices](SPHERE-SHOWS.md) keep their own replays, including Turning Earth and Earth at night.
+
+Both scenes use [Natural Earth](https://www.naturalearthdata.com/) coordinates at 1:50 million. The [world grid](../src/worldmask.blood) combines Land 4.1.0 and Lakes 5.0.0. The [Ohio outline](../src/ohiocoast.blood) follows the lakes edition of Admin 1 States and Provinces 5.1.1. Small islands and channels can disappear at this scale. The colors, clouds and lighting are illustrative.
 
 ## Dated parking and pedestrian activity
 

@@ -49,7 +49,7 @@ The [release notes below](#version-differences) explain which activities need a 
 
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798429315738,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/guest-plaza.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/guest-plaza.gif?v=vegas1" alt="A pair leave their car and walk toward the Sphere." width="358"></picture></a>
 
-At Home, look below the Sphere for the south aisle and the paths to the plaza. **Entries 16–21 follow the parking calendar.** The public screen plays [two expressions](SPHERE.md#two-expressions) (164–165) and [BEPIS](SPHERE.md#bepis) (154). A [catalogue link](SPHERE-SHOWS.md) selects a single simulated design. Your optional recordings (123) stay on your device. The [older preview](#version-differences) used these six numbers for screen scenes.
+At Home, look below the Sphere for the south aisle and the paths to the plaza. **Entries 16–21 follow the parking calendar.** The public rotation includes [two expressions](SPHERE.md#two-expressions) (164–165), [BEPIS](SPHERE.md#bepis) (154) when loaded, and [two turning globes](SPHERE.md#two-turning-globes). A [catalogue link](SPHERE-SHOWS.md) selects a single simulated design. Your optional recordings (123) stay on your device. The [older preview](#version-differences) used these six numbers for screen scenes.
 
 | No. | Where to look | What to watch for and when | Source |
 | --- | --- | --- | --- |

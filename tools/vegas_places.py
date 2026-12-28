@@ -53,12 +53,21 @@ STOPS = (
     (32, "Spanish Trail", "West valley"),
     (29, "Las Vegas Ballpark", "Summerlin"),
     (30, "Desert Shores", "West valley"),
+    (63, "Sloan Bend · I-15", "South valley"),
+    (64, "I-15 & Las Vegas Boulevard", "South valley"),
+    (65, "Apex/Garnet · I-15 & US 93", "North valley"),
 )
+
+
+ROAD_ALIASES = {63: "i15 interstate 15", 64: "i15 interstate 15 las vegas blvd",
+                65: "i15 interstate 15 us93 us-93 apex garnet"}
 
 
 def matches(text):
     words = text.casefold().split()
-    return [row for row in STOPS if all(w in (" ".join(row[1:])).casefold() for w in words)]
+    return [row for row in STOPS
+            if all(w in (" ".join(row[1:]).casefold() + " " + ROAD_ALIASES.get(row[0], ""))
+                   for w in words)]
 
 
 def publish(code):

@@ -1,0 +1,102 @@
+namespace projector
+
+// Include with the existing sphereplayertests and localledtests fixtures.
+test "Two planet windows keep the old starts and carry the sub-ms book tail" {
+    let slot=SPHERE_PLANET_SPAN
+    let old=FACES_SPAN+BEPIS_SPAN
+    let cycle=old+2*slot
+    assert slot==3600000 && cycle==28196000
+    for at in [1798437512000i64,1798437517000,1798437558000,1798437588600,
+               1798437594600,1798437597000,1798437600000,1798437686966] {
+        assert sphere_phase(at,cycle)==sphere_phase(at,old)
+        assert sphere_link(at,0,0)==DomeCut{}
+    }
+    for i in 0i64..BEPIS_FRAMES {
+        let ms=SPHERE_EPOCH-3000+(1000*i+29)/30
+        assert (sphere_phase(ms,cycle)-FACES_SPAN)/BEPIS_STEP==i
+    }
+    let earth=SPHERE_EPOCH+86967
+    for i in 0i64..3 {
+        let ms=earth+30000*i
+        let edge=(old+i*slot)%cycle
+        assert sphere_phase(ms-1,cycle)==(edge+cycle-80)%cycle
+        assert sphere_phase(ms,cycle)==edge+40
+        assert sphere_phase(ms+234967,cycle)==edge+80
+        assert sphere_phase(ms+469933,cycle)==edge
+        assert sphere_phase(ms+704900,cycle)==edge+40
+        assert sphere_phase(ms-704900,cycle)==edge+40
+        assert sphere_link(ms,0,0)==DomeCut{}
+    }
+}
+
+test "A single optical dissolve advances both surfaces and the reflected hue on rewind" {
+    let .Some(lens)=planet_prepare() else {assert false;return}
+    let a=Vec.filled(3712,0u32)
+    let b=a.clone()
+    let mixed=a.clone()
+    let slot=SPHERE_PLANET_SPAN
+    let fade=SPHERE_PLANET_BLEND
+    assert sphere_planet_sample(mut mixed,lens, -1) is .None
+    assert sphere_planet_sample(mut mixed,lens,2*slot) is .None
+    for q in [0i64,fade/2,fade,fade/2,0] {
+        let .Some(left)=planet_frame(mut a,lens,if q==0 {slot} else {q},slot,false) else {assert false;return}
+        let .Some(right)=planet_frame(mut b,lens,q,slot,true) else {assert false;return}
+        let .Some(hue)=sphere_planet_sample(mut mixed,lens,slot+q) else {assert false;return}
+        let k=if q==0 {0u32} else if q==fade {256u32} else {128u32}
+        assert hue==twilight(right,left,k)
+        for i in 0u64..3712 {assert mixed[i]==twilight(b[i],a[i],k)}
+    }
+}
+
+test "Cached player preserves the private rotation and revisits both globes through one glass" {
+    let planets=planet_prepare()
+    let .Some(lens)=planets else {assert false;return}
+    let day=Vec.filled(1280*274,0u32)
+    let center=172u64*1280+890
+    day[center+1]=0xffffff
+    let local:Option<LedPack> = .Some(LedPack{data:led_fixture(false)})
+    let first=SPHERE_EPOCH-3000
+    // No book, private pack lasts exactly 2,001 ms. Check both rates.
+    for dt in [0i64,999,1001,2000] {
+        let old=Vec.filled(day.len(),0u32)
+        let out=old.clone()
+        sphere_player(mut old,day,first+dt,VegasTime{},local,.None,DomeCut{})
+        sphere_player_cached(mut out,day,first+dt,VegasTime{},local,.None,DomeCut{},planets)
+        assert old[center]!=0 && old[center]==out[center]
+        assert old[center+1]==out[center+1]
+    }
+    let earth=first+2001
+    let slot=SPHERE_PLANET_SPAN
+    for offset in [15000i64,30300,45000,45000+147001,15000-147001,15000] {
+        let at=(offset+147001)%147001*120
+        let pix=Vec.filled(3712,0u32)
+        let .Some(hue)=sphere_planet_sample(mut pix,lens,at) else {assert false;return}
+        let expected=Vec.filled(day.len(),0u32)
+        let out=expected.clone()
+        led_glass(mut expected,day,VegasTime{},256,hue,[],pix)
+        sphere_player_cached(mut out,day,earth+offset,VegasTime{},local,.None,DomeCut{},planets)
+        assert at<2*slot && expected[center]!=0
+        for i in [center,center+1,center-9,211u64*1280+889,246u64*1280+886] {
+            assert out[i]==expected[i]
+        }
+    }
+}
+
+test "The three out-of-order LED4 works keep their first exposures before Earth" {
+    let data=led_playlist_fixture()
+    let base=FACES_SPAN+BEPIS_SPAN+led_duration(data)
+    let cycle=base+2*SPHERE_PLANET_SPAN
+    let edges=[0i64,125125,245125]
+    let frames=[0u64,25,55]
+    for i in 0u64..3 {
+        let ms=SPHERE_EPOCH-3000+(BEPIS_SPAN+edges[i]+119)/120
+        let at=sphere_phase(ms,cycle)-FACES_SPAN-BEPIS_SPAN
+        assert at>=edges[i] && at<edges[i]+120
+        assert led_at(data,at,[],true).0==44+frames[i]*LED_STRIDE
+    }
+    let start=1798437690010i64
+    assert sphere_phase(start-1,cycle)==base-45
+    assert sphere_phase(start,cycle)==base+75
+    assert sphere_phase(start-1904075,cycle)==base+75
+    assert sphere_phase(start+1904075,cycle)==base+75
+}
