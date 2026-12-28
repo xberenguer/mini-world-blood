@@ -160,3 +160,9 @@ The same six launch sequences also included this worker with the checksumming pr
 The worker drew 12–15 frames during each west download, up from 2–3. Median local time to load all three extensions grew from 1.45 to 1.76 seconds while serving those additional frames. Peak tracked memory stayed the same in every comparison. The remaining north and valley pauses include 142 and 106 ms respectively for their first draws. The next step is to profile how much of that work can move to the incoming chunks.
 
 Both workers passed the same failure, retry and mixed-version checks. A deliberately slow, HTTP-decoded west transfer continued while hidden, including with a simulated overdue draw deadline. Resuming the page applied the queued minute step once and kept the camera at Home after a canceled jump. Without sunlight and with the older v1 north layer, the browser kept the prior map and matched all 19 reference frames in each case.
+
+### Combined western survey and airport weather
+
+After integrating the Spanish Trail and optional weather changes at `475ca7c`, 110 focused release tests passed on both macOS and Linux ARM64. Chrome ran the fresh Linux-built Wasm against the public survey. It crossed the old boundary in both directions, downloaded the west layer only once, held each of the three western destinations through animation, returned Home and reloaded at the default time and position. Resizing to 390 by 844 kept the selected destination.
+
+A missing file, short stream, oversized stream, stale header and failed checksum each left the previous camera and working clock intact. A delayed transfer completed after the user returned Home without moving the camera again. Separate weather tests covered opt-in, opt-out, hidden tabs, stale data, timeouts, malformed replies and the mobile layout with synthetic responses. These checks used a desktop browser and a phone-sized viewport.
