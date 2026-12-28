@@ -1,0 +1,114 @@
+namespace projector
+
+// Local east and north in metres. Ground and walks use the same
+// registration to the Echo Trail parcel (OSM 210546119).
+fn echo_origin()->MapPin {site_origin(36.086892622, -115.263383667)}
+
+// The marked doubles court is narrower than the surrounding apron.
+priv fn spring_tennis(e:f64,n:f64)->u32 {
+    let x=std.f64.abs(e)
+    let y=std.f64.abs(n)
+    if x>5.9 || y>12.3 {return 0x7d9268}
+    if x>5.1 || y>11.5 || y<0.55 || std.f64.abs(y-6.4)<0.36 ||
+            (y<6.4 && x<0.31) {return 0xb1beb1}
+    0x79818b
+}
+
+priv fn echo_inside(q:MapPin)->bool {
+    // Decimetres, © OpenStreetMap contributors, ODbL 1.0.
+    site_inside([1982i32,1840, -1383,1919, -1471,1985, -1939,1971,
+        -1945,-1930, 1968,-1976],q.x,q.y)
+}
+
+priv fn echo_plaza(x:f64,y:f64)->u32 {
+    if x<68.0 || y> -7.0 {return 0}
+    let g=(x-142.0)/48.0
+    let h=(y+52.0)/35.5
+    if g*g+h*h<1.0 && y> -86.0 {return 0x98946b}
+    if x>117.0 && x<171.0 && y> -125.0 && y< -90.0 {
+        if std.f64.abs(x-145.0)<2.5 || std.f64.abs(y+109.0)<1.8 {return 0xd0bf9a}
+        return if (x-117.0).to_i32()%3==0 {0xa29e90u32} else {0x7e7973}
+    }
+    // Water play surface next to the two shaded play structures.
+    if x>=129.0 && x<163.0 && y>= -158.0 && y<= -132.0 {
+        if x<145.0 && y>= -156.0 && y<= -144.0 {return 0x759daf}
+        if x>=146.0 && y>= -154.0 {
+            if std.f64.abs(y+143.0)<1.3 {return 0xbdbfab}
+            return if (x+y).to_i32()%4==0 {0x408f98u32} else {0x6ea461}
+        }
+    }
+    if (x>117.0 && x<126.0 && y> -162.0 && y< -151.0) ||
+            (x>133.0 && x<145.0 && std.f64.abs(y+149.0)>7.0 &&
+            std.f64.abs(y+149.0)<13.0) {return 0xad6961}
+    if y<= -125.0 && y>= -166.0 && x>=94.0 && x<163.0 {return 0xd9d4c9}
+    let a=(x-132.0)/57.0
+    let b=(y+136.0)/54.0
+    if a*a+b*b<1.0 && (y< -167.0 || x<92.0) {return 0x858354}
+    0
+}
+
+// Both exposures use little-endian packed RGB. Only change the
+// decoded daytime surface after CRC and solar correction checks.
+priv fn spring_day(mut bytes:[u8],at:u64,c:u32) {
+    bytes[at]=c.to_u8()
+    bytes[at+1]=(c>>8).to_u8()
+    bytes[at+2]=(c>>16).to_u8()
+}
+
+priv fn spring_grass(c:u32)->bool {
+    let r=(c>>16).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    // Existing grass and inferred leafy cover. Leave the grayer
+    // pavement, margins, court, concrete and light roofs alone.
+    g-r>= -12 && g-b>=25
+}
+
+priv fn echo_day(q:MapPin,x:i32,y:i32,c:u32)->u32 {
+    if !echo_inside(q) {return c}
+    let fine=grain(x,y)%11-5
+    if std.f64.abs(q.x-103.5)<9.5 && std.f64.abs(q.y+146.5)<18.0 {
+        let g=((c>>8)&255).to_i32()
+        if g-(c>>16).to_i32()>35 && (c&255).to_i32()>g {
+            return day_grade(tint(spring_tennis(q.x-103.5,q.y+146.5),fine))
+        }
+    }
+    if !spring_grass(c) {return c}
+    let ink=echo_plaza(q.x,q.y)
+    let mottled=grain(x/6,y/5)%13-6
+    if ink!=0 {return day_grade(tint(ink,fine+mottled))}
+    // Most of the western lot is open. Keep the central disturbed soil
+    // slightly darker than the outer sand and leave the path intact.
+    // A light diagonal track cuts through the disturbed area. Broad
+    // cross sections are in local decimetres, with a broken soil edge.
+    let open=site_inside([ -1640i32,60, -1140,1480, -770,1310, 790,1110,
+        1420,1290, 1610,290, 1100,200, 580,-290, 550,-900, 130,-1620,
+        -750,-1580, -1170,-1170, -1660,-450],q.x+fine.to_f64(),q.y+mottled.to_f64())
+    let sand=if open {0xd6b995u32} else {0xe0ccad}
+    let scrub=grain(x,y)%116<2
+    let track=q.x> -130.0 && q.x<28.0 && std.f64.abs(q.y-0.31*q.x+62.0)<2.8
+    let shade=if track {0xe1c9aau32} else if scrub {0x978462} else {sand}
+    day_grade(tint(shade,fine+mottled))
+}
+
+fn echo_register(mut bytes:[u8])->bool {
+    if bytes.len()!=VALLEY_DRIVE_FILE && bytes.len()!=VALLEY_FILE {return false}
+    let stamp=echo_stamp(bytes)
+    // An early map already has the corrected turf in the prepared layer.
+    if stamp==0x7490d5e8adeba8fcu64 {return true}
+    if stamp!=0x71f7e15f5eb98130u64 {return false}
+    let origin=echo_origin()
+    // Average of the four projected half-samples at (2x+.5,2y+.5).
+    origin.x-=0.5
+    origin.y-=0.5
+    for y in 2550i32..2702 {
+        let row=32+3*site_offset(-725,y,219)
+        for x in -725i32.. -506 {
+            let i=row+3*(x+725).to_u64()
+            let c=std.bytes.load_u32_le(bytes,i)&0xffffff
+            let color=echo_day(site_base(origin,2*x,2*y),x,y,c)
+            if color!=c {spring_day(mut bytes,i,color)}
+        }
+    }
+    true
+}
