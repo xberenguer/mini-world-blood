@@ -218,9 +218,14 @@ fn basin_shadows(mut shade:[u8],raw:[u8],ix:i32,iy:i32,l:BasinLight,survey:[u8])
 
 @inline
 fn basin_colour(data:[u8],q:u32,l:BasinLight,profile:u8)->u32 {
+    basin_tinted(data,q,l,profile,0)
+}
+
+@inline
+priv fn basin_tinted(data:[u8],q:u32,l:BasinLight,profile:u8,tone:u8)->u32 {
     let day=std.bytes.load_u32_le(data,64+4*(q&1023).to_u64())&0xffffff
     if l.level==0 {return std.bytes.load_u32_le(data,4160+4*((q>>10)&1023).to_u64())&0xffffff}
-    if profile!=0 {day=valley_road_finish(day,q>>20,profile)}
+    if profile!=0 {day=hill_day(day,q>>20,profile,tone)}
     let ink=day
     if l.level<65536 {
         let night=std.bytes.load_u32_le(data,4160+4*((q>>10)&1023).to_u64())&0xffffff
@@ -322,7 +327,7 @@ priv fn valley_verge_ink(data:[u8],q:u32,l:BasinLight,road:u8,ground:u32,mix:u32
     sun_pixel(day,night,l.sky)
 }
 
-fn basin_neighborhoods(mut out:[u32],data:[u8],x:i32,y:i32,l:BasinLight,survey:[u8],profile:[u8],night:[u8])->bool {
+fn basin_neighborhoods(mut out:[u32],data:[u8],x:i32,y:i32,l:BasinLight,survey:[u8],profile:[u8],night:[u8],paired:bool)->bool {
     if data.len()==0 {return true}
     if out.len()!=65536 || data.len()!=BASIN_SIZE {return false}
     let ix=(x-VALLEY_TILE_LEFT)/256
@@ -333,8 +338,12 @@ fn basin_neighborhoods(mut out:[u32],data:[u8],x:i32,y:i32,l:BasinLight,survey:[
     let start=at+BASIN_BLOCK+(if at!=0 && basin_pair(data,at)>0 {16384u64} else {0})
     let shade=[0u8;16384]
     let harbor=old_harbor_tile(x,y)
-    let verge=night.len()==65*129 && at!=0 && basin_pair(data,at)==0 && valley_verge_tile(x,y)
-    let glint=l.level<65536 && profile.len()==65536 && night.len()==65*129 && !valley_verge_tile(x,y)
+    let verge=paired && night.len()==65*129 && at!=0 && basin_pair(data,at)==0 && valley_verge_tile(x,y)
+    // The 25 source knots bound all interpolated light codes in ridge_tile_detail.
+    let toned=profile.len()==131072
+    let painted=profile.len()==65536 || toned
+    let glint=paired && l.level<65536 && painted && valley_glint_tile(night,x,y)
+    let finish=paired && (l.level>0 || glint)
     if active {basin_shadows(mut shade,data,ix,iy,l,survey)}
     for gy in 0i32..32 {
         for gx in 0i32..32 {
@@ -357,7 +366,9 @@ fn basin_neighborhoods(mut out:[u32],data:[u8],x:i32,y:i32,l:BasinLight,survey:[
                     let kind=(word>>20).to_i32()
                     if harbor && old_harbor_mark(x+px,y+py,survey) {continue}
                     let density=((8-col)*left+col*right+32)/64
-                    let road=if profile.len()==65536 {profile[off]} else {0u8}
+                    // Bare substrate always yields to the painted profile. Preserve
+                    // the legacy unpaired colour for existing finished materials.
+                    let road=if painted && (kind==0 || finish) {profile[off]} else {0u8}
                     let weight=basin_substrate(basin_weight(x+px,y+py,density,kind),kind,road)
                     let cast=shade[(py/2*128+px/2).to_u64()]
                     if weight==0 && cast==0 {continue}
@@ -367,10 +378,11 @@ fn basin_neighborhoods(mut out:[u32],data:[u8],x:i32,y:i32,l:BasinLight,survey:[
                         if verge && (kind==4 || kind==11 || (l.level<65536 && kind<=1)) {
                             mix=valley_verge_mix(x+px,y+py,valley_road_code(night,px,py),density)
                         }
+                        let tone=if toned && road!=0 {profile[65536+off]} else {0u8}
                         let color=if mix>0 {valley_verge_ink(data,word,l,road,ground,mix)}
                             else if glint && valley_glint_core(x+px,y+py,kind,road,density) {
-                                valley_glint_colour(data,word,l,road,density,valley_road_code(night,px,py))
-                            } else {basin_colour(data,word,l,road)}
+                                valley_glint_tinted(data,word,l,road,density,valley_road_code(night,px,py),tone)
+                            } else {basin_tinted(data,word,l,road,tone)}
                         ground=if weight==256 {color} else {twilight(color,ground,weight)}
                     }
                     out[off]=basin_cast(ground,kind,cast,l)

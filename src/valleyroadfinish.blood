@@ -52,6 +52,10 @@ priv fn valley_glint_core(x:i32,y:i32,kind:i32,road:u8,density:i32)->bool {
 // MJV1 measures area light. Reuse the asphalt endpoint before daylight
 // mixing, never the current frame or an emitter. The tapers are visual.
 priv fn valley_glint_colour(data:[u8],q:u32,l:BasinLight,road:u8,density:i32,code:i32)->u32 {
+    valley_glint_tinted(data,q,l,road,density,code,0)
+}
+
+priv fn valley_glint_tinted(data:[u8],q:u32,l:BasinLight,road:u8,density:i32,code:i32,tone:u8)->u32 {
     let day=std.bytes.load_u32_le(data,64+4*(q&1023).to_u64())&0xffffff
     let dark=std.bytes.load_u32_le(data,4160+4*((q>>10)&1023).to_u64())&0xffffff
     if code>40 && valley_road_neutral(day) {
@@ -70,11 +74,11 @@ priv fn valley_glint_colour(data:[u8],q:u32,l:BasinLight,road:u8,density:i32,cod
         }
     }
     if l.level==0 {return dark}
-    sun_pixel(valley_road_finish(day,1,road),dark,l.sky)
+    sun_pixel(hill_day(day,1,road,tone),dark,l.sky)
 }
 
 // ridge_tile interpolates these 25 MJV1 nodes. If none can qualify,
-// keep the no-profile path at night, including unlit rural sections.
+// omit asphalt reflection work only. Ground still needs the profile.
 priv fn valley_glint_tile(night:[u8],x:i32,y:i32)->bool {
     if night.len()!=65*129 || valley_verge_tile(x,y) {return false}
     for v in 0u64..5 {
@@ -97,20 +101,34 @@ fn valley_road_neighborhood(mut out:[u32],roads:[u8],streets:[u8],x:i32,y:i32,
     if (mast || basin_tile(data,col,row)!=0) &&
             (valley_roads(roads,x,y).count!=0 || valley_roads(local,x,y).count!=0) {
         let limit=if mast {RIM_DETAILS} else {0u64}
-        return valley_road_surface(mut out,roads,local,x,y,sun,night,data,light,survey,joins,details[0..limit])
+        // Match valley_street_joins on a rejected nonempty wrapper.
+        let seams=if paired || streets.len()==0 {joins} else {joins[..0]}
+        return valley_road_surface(mut out,roads,local,x,y,sun,night,data,light,survey,seams,details[0..limit])
     }
     valley_street_joins(mut out,roads,streets,x,y,sun,night,joins)
-    basin_neighborhoods(mut out,data,x,y,light,survey,[],[])
+    basin_neighborhoods(mut out,data,x,y,light,survey,[],[],false)
 }
 
 priv fn valley_road_surface(mut out:[u32],roads:[u8],local:[u8],x:i32,y:i32,
         sun:MojaveSun,night:[u8],data:[u8],light:BasinLight,survey:[u8],joins:[u8],details:[u8])->bool {
+    if light.level>0 && hill_section(local,x,y) {
+        // The upper plane is the winning surface index. Allocate only
+        // for a daylight tile in the measured group, never per car.
+        let both=Vec.filled(131072,0u8)
+        return valley_road_planes(mut out,roads,local,x,y,sun,night,data,light,survey,joins,details,mut both)
+    }
     let profile=[0u8;65536]
+    valley_road_planes(mut out,roads,local,x,y,sun,night,data,light,survey,joins,details,mut profile)
+}
+
+priv fn valley_road_planes(mut out:[u32],roads:[u8],local:[u8],x:i32,y:i32,
+        sun:MojaveSun,night:[u8],data:[u8],light:BasinLight,survey:[u8],joins:[u8],details:[u8],mut profile:[u8])->bool {
     valley_street_paint(mut out,roads,local,x,y,sun,night,mut profile,joins)
     let end=if !valley_verge_tile(x,y) || (valley_roads(roads,x,y).count!=0 && valley_roads(local,x,y).count==0) {night.len()} else {0u64}
-    if !basin_neighborhoods(mut out,data,x,y,light,survey,profile,night[0..end]) {return false}
+    // local is the whole paired payload, even on tiles with no local strokes.
+    if !basin_neighborhoods(mut out,data,x,y,light,survey,profile,night[0..end],local.len()!=0) {return false}
     if details.len()==RIM_DETAILS {
-        rim_detail_pass(mut out,details,(x-VALLEY_TILE_LEFT)/256,(y-VALLEY_TILE_TOP)/256,light.level,profile)
+        rim_detail_pass(mut out,details,(x-VALLEY_TILE_LEFT)/256,(y-VALLEY_TILE_TOP)/256,light.level,profile[..65536])
     }
     true
 }
