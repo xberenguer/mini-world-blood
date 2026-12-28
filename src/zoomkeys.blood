@@ -1,0 +1,155 @@
+namespace projector
+
+// One frame, in order. Clamp after each tap, including opposing taps at
+// a limit. Within 0..count the three steps are +1, 0 (restore 1x), -1.
+const ZOOM_BATCH:u64=64
+const ZOOM_RESET:u64=0
+const ZOOM_IN:u64=1
+const ZOOM_OUT:u64=2
+
+@derive(Copy)
+struct ZoomKeys {count:u64=0,plus:u64=0,reset:u64=0}
+
+fn zoom_press(mut keys:ZoomKeys,action:u64)->bool {
+    if keys.count>=ZOOM_BATCH || action>ZOOM_OUT {return false}
+    if action==ZOOM_IN {keys.plus=keys.plus|(1u64<<keys.count)}
+    if action==ZOOM_RESET {keys.reset=keys.reset|(1u64<<keys.count)}
+    keys.count+=1
+    true
+}
+
+fn zoom_step(keys:ZoomKeys,i:u64)->i32 {
+    if i>=keys.count || i>=ZOOM_BATCH || keys.reset&(1u64<<i)!=0 {return 0}
+    if keys.plus&(1u64<<i)!=0 {1} else { -1}
+}
+
+// ZK2 NUL followed by up to 4096 LE64 words. High bits are strictly
+// increasing CLOCK_MONOTONIC nanoseconds. The low two bits hold the action.
+const ZOOM_BYTES:u64=4+4096*8
+@derive(Copy,Eq)
+struct ZoomFile {inode:u64=0,size:u64=0,sec:u64=0,ns:u64=0}
+struct ZoomReader {
+    dir:i32= -1,owner:u64=0,last:ZoomFile=ZoomFile{},seen:u64=0,after:u64=0
+}
+
+fn zoom_packet(mut state:ZoomReader,raw:[u8],ns:u64)->ZoomKeys {
+    if raw.len()<12 || raw.len()>ZOOM_BYTES || raw.len()%8!=4 ||
+        std.bytes.load_u32_le(raw,0)!=0x00324b5a {return ZoomKeys{}}
+    let keys=ZoomKeys{}
+    let stamp=0u64
+    let through=state.seen
+    for i in 0u64..((raw.len()-4)/8) {
+        let word=std.bytes.load_u64_le(raw,4+8*i)
+        let at=word>>2
+        let action=word&3
+        if at<=stamp || at>ns || action>ZOOM_OUT {return ZoomKeys{}}
+        stamp=at
+        if at>state.seen && ns-at<3000000000u64 && zoom_press(mut keys,action) {through=at}
+    }
+    // Validate even the tail before committing. Never advance over a
+    // queued tap that did not fit in this frame.
+    state.seen=through
+    keys
+}
+
+// The active Linux city already owns the session directory descriptor.
+// Opt out before any stat. Seed the cursor so restarting never replays taps.
+fn zoom_reader(dir:i32)->ZoomReader needs {Gst,Back,std.sys.Env} {
+    let mode=std.sys.Env.var("MINI_WORLD_ZOOM_KEYS") ?? "1"
+    if dir<0 || mode!="1" {return ZoomReader{}}
+    let info=[0u64;32]
+    // AT_EMPTY_PATH, STATX_TYPE | MODE | UID. Private directory only.
+    if Gst.stat(dir,c"",0x1000,0xb,mut info)!=0 || (info[0]&0xb)!=0xb ||
+        ((info[3]>>32)&0xf03f)!=0x4000 {return ZoomReader{}}
+    ZoomReader{dir:dir,owner:info[2]>>32,seen:Back.now().to_u64()*1000+999}
+}
+
+priv fn zoom_file(dir:i32,owner:u64)->ZoomFile needs {Gst} {
+    let info=[0u64;32]
+    // statx without following links. Include size and mtime so rapid
+    // replacements still wake the reader when an inode number is reused.
+    if Gst.stat(dir,c"vegas-ascii.zoom",0x100,0x34f,mut info)!=0 ||
+        (info[0]&0x34f)!=0x34f || info[2]>>32!=owner || (info[2]&0xffffffff)!=1 ||
+        ((info[3]>>32)&0xf03f)!=0x8000 || info[5]<12 || info[5]>ZOOM_BYTES {return ZoomFile{}}
+    ZoomFile{inode:info[4],size:info[5],sec:info[14],ns:info[15]}
+}
+
+fn zoom_requests(mut state:ZoomReader,ms:u64)->ZoomKeys needs {Edge,Gst,Back,std.sys.Fs} {
+    if state.dir<0 || ms<state.after {return ZoomKeys{}}
+    state.after=ms+16
+    let file=zoom_file(state.dir,state.owner)
+    if file==state.last {return ZoomKeys{}}
+    if file.inode==0 {state.last=file;return ZoomKeys{}}
+    let base=Edge.runtime_dir().to_str() ?? ""
+    if base=="" {return ZoomKeys{}}
+    let msg=try {std.sys.Fs.read_regular_bounded_nofollow("${base}/vegas-ascii.zoom",ZOOM_BYTES)?}
+        catch {std.sys.IoError {..}=>return ZoomKeys{}}
+    let raw=std.bytes.Bytes.into_vec(move msg)
+    // Each rename publishes a complete history. A newer snapshot is safe
+    // too. Remember only the pre-read identity and deduplicate by ticket.
+    let keys=zoom_packet(mut state,raw,Back.now().to_u64()*1000+999)
+    if keys.count==ZOOM_BATCH {state.last=ZoomFile{};state.after=0}
+    else {state.last=file}
+    keys
+}
+
+test "Zoom reader validates the whole packet before committing a tap" {
+    // Also checked byte for byte by the Python writer fixture.
+    let raw=[0u8;28]
+    std.bytes.store_u32_le_slice(mut raw,0,0x00324b5a)
+    std.bytes.store_u64_le_slice(mut raw,4,42)
+    std.bytes.store_u64_le_slice(mut raw,12,45)
+    std.bytes.store_u64_le_slice(mut raw,20,48)
+    let state=ZoomReader{seen:10}
+    assert zoom_packet(mut state,raw,11).count==0 && state.seen==10
+    let q=zoom_packet(mut state,raw,12)
+    assert q.count==2 && zoom_step(q,0)==1 && zoom_step(q,1)==0 && state.seen==12
+    assert zoom_packet(mut state,raw,13).count==0
+    state.seen=0
+    assert zoom_packet(mut state,raw,3000000012u64).count==0
+    let recent=zoom_packet(mut state,raw,3000000011u64)
+    assert recent.count==1 && zoom_step(recent,0)==0
+    state.seen=0
+    for bad in [44u64,40,51,0] {
+        std.bytes.store_u64_le_slice(mut raw,20,bad)
+        assert zoom_packet(mut state,raw,20).count==0 && state.seen==0
+    }
+    assert zoom_packet(mut state,raw[..27],20).count==0
+    raw[2]=49
+    assert zoom_packet(mut state,raw[..12],20).count==0 && state.seen==0
+}
+
+test "Zoom catches up across frames without losing a reset or reapplying old taps" {
+    let raw=[0u8;1044]
+    std.bytes.store_u32_le_slice(mut raw,0,0x00324b5a)
+    for i in 0u64..130 {std.bytes.store_u64_le_slice(mut raw,4+i*8,4*(i+1)+i%3)}
+    let state=ZoomReader{}
+    // A bad tail also rejects the first full frame.
+    assert zoom_packet(mut state,raw,129).count==0 && state.seen==0
+    let expected=[0i32,1,-1]
+    let done=0u64
+    for n in [64u64,64,2,0] {
+        let keys=zoom_packet(mut state,raw,130)
+        assert keys.count==n
+        for i in 0u64..n {
+            assert zoom_step(keys,i)==expected[done%3]
+            done+=1
+        }
+        assert state.seen==done
+    }
+    assert done==130
+}
+
+test "Opposite zoom taps at a limit stay ordered around 1x reset" {
+    let keys=ZoomKeys{}
+    for action in [ZOOM_IN,ZOOM_OUT,ZOOM_RESET,ZOOM_OUT,ZOOM_OUT,ZOOM_IN] {
+        assert zoom_press(mut keys,action)
+    }
+    let level=1i32
+    let expected=[1i32,0,0,-1,-1,0]
+    for i in 0u64..keys.count {
+        let step=zoom_step(keys,i)
+        level=if step==0 {0} else {std.num.clamp(level+step,-1i32,1i32)}
+        assert level==expected[i]
+    }
+}

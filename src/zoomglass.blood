@@ -1,0 +1,110 @@
+namespace projector
+
+// Reference kernel. Width relative to the normal field is n/128.
+// Input is raw colour before any glyphs, measured in 1/64 display pixels.
+// Each band owns [first,stop) destination samples on one axis.
+@derive(Copy)
+struct ZoomBand {
+    first:i32=0,stop:i32=0,pan:i32=0,local:i32=0,step:i32=0
+}
+
+// centre and both half-open world bounds are in display pixels.
+// Pass legal bounds of the loaded map, never pan maxima as world maxima.
+// Native 128 stays on the ordinary compositor, including odd Home offsets.
+fn zoom_band(centre:i32,lo:i32,hi:i32,size:i32,n:i32,part:i32)->ZoomBand {
+    if (size!=1280 && size!=832) || n<32 || n>240 || n==128 ||
+        lo< -40000 || hi>40000 || lo>=hi || lo%2!=0 || hi%2!=0 ||
+        hi-lo<size*2 || (hi-lo)*64<size*n {return ZoomBand{}}
+    let count=if n<128 {1i32} else {2i32}
+    if part<0 || part>=count {return ZoomBand{}}
+    let length=size/count
+    let first=part*length
+    let span=size*n
+    let origin=std.num.clamp(std.num.clamp(centre,lo,hi)*64-span/2,lo*64,hi*64-span)
+    let start=origin+first*n
+    // Snap the camera, never the reconstruction footprint. Round a
+    // nonnegative displacement so west and north do not truncate to zero.
+    let spare=2*(start-lo*64)+length*n-size*128
+    let pan=lo+std.num.min(hi-lo-size*2,2*(std.num.max(0,spare+128)/256))
+    let offset=start-pan*64
+    if offset<0 || offset+length*n>size*128 {return ZoomBand{}}
+    ZoomBand{first:first,stop:first+length,pan:pan,local:offset,step:n}
+}
+
+// Exact box reference for native base samples (unit 128) or raw
+// display detail (64). Caller has checked all bounds once per band.
+// Weights sum to n*n. Even at 240, 255*n*n fits in a u32.
+priv fn zoom_colour(raw:[u32],pitch:i32,unit:i32,x:i32,y:i32,n:i32)->u32 {
+    let red=0u32
+    let green=0u32
+    let blue=0u32
+    let endx=(x+n+unit-1)/unit
+    let endy=(y+n+unit-1)/unit
+    for j in y/unit..endy {
+        let dy=std.num.min(y+n,(j+1)*unit)-std.num.max(y,j*unit)
+        for i in x/unit..endx {
+            let dx=std.num.min(x+n,(i+1)*unit)-std.num.max(x,i*unit)
+            let w=(dx*dy).to_u32()
+            let c=raw[(j*pitch+i).to_u64()]
+            red+=((c>>16)&255)*w
+            green+=((c>>8)&255)*w
+            blue+=(c&255)*w
+        }
+    }
+    let d=(n*n).to_u32()
+    (((red+d/2)/d)<<16)|(((green+d/2)/d)<<8)|((blue+d/2)/d)
+}
+
+priv fn zoom_band_ok(a:ZoomBand,size:i32)->bool {
+    if a.step<32 || a.step>240 || a.step==128 || a.first<0 || a.stop>size ||
+        a.first>=a.stop || a.local<0 || a.local>size*128 {return false}
+    a.local+(a.stop-a.first)*a.step<=size*128
+}
+
+// Submit each owned rectangle once. Do not alias src and dst.
+// Only call project on the assembled destination after all parts succeed.
+fn zoom_take(mut dst:[u32],src:[u32],x:ZoomBand,y:ZoomBand)->bool {
+    if dst.len()!=1280*832 || !zoom_band_ok(x,1280) || !zoom_band_ok(y,832) ||
+        x.step!=y.step || (src.len()!=1280*832 && src.len()!=2560*1664) {return false}
+    let detail=src.len()==2560*1664
+    let pitch=if detail {2560i32} else {1280i32}
+    let unit=if detail {64i32} else {128i32}
+    for j in y.first..y.stop {
+        let v=y.local+(j-y.first)*y.step
+        for i in x.first..x.stop {
+            let u=x.local+(i-x.first)*x.step
+            dst[(1280*j+i).to_u64()]=zoom_colour(src,pitch,unit,u,v,x.step)
+        }
+    }
+    true
+}
+
+test "Zoom ownership is contiguous across negative and odd display positions" {
+    for c in [-37888i32,-1,0,1,1778,27648] {
+        for n in [129i32,159,192,239,240] {
+            let a=zoom_band(c,-37888,27648,1280,n,0)
+            let b=zoom_band(c,-37888,27648,1280,n,1)
+            assert a.stop==640 && b.first==640 && b.stop==1280
+            assert a.pan%2==0 && b.pan%2==0
+            assert a.pan*64+a.local+640*n==b.pan*64+b.local
+            assert a.local+640*n<=2560*64 && b.local+640*n<=2560*64
+        }
+    }
+    let a=zoom_band(-1,-21504,21504,832,239,0)
+    let b=zoom_band(-1,-21504,21504,832,239,1)
+    assert a.pan*64+a.local+416*239== -64 && b.pan*64+b.local== -64
+    assert zoom_band(1280,0,2560,1280,64,0).local==640*64
+    assert zoom_band(1280,0,2560,1280,129,0).stop==0
+    assert zoom_band(1280,0,2560,1280,128,0).stop==0
+}
+
+test "Zoom integrates raw RGB before glyph selection with one rounding" {
+    let c=[0xff0000u32,0x00ff00,0x0000ff,0xffffff]
+    assert zoom_colour(c,2,64,0,0,64)==0xff0000
+    assert zoom_colour(c,2,64,0,0,128)==0x808080
+    assert zoom_colour(c,2,128,64,64,128)==0x808080
+    let w=[0xffffffu32;25]
+    assert zoom_colour(w,5,64,63,63,240)==0xffffff
+    let tiny=[0u32;1]
+    assert !zoom_take(mut tiny,c,ZoomBand{},ZoomBand{})
+}

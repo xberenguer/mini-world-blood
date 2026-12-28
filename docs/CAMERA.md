@@ -4,7 +4,7 @@
 
 [Start south of Home](https://xberenguer.github.io/mini-world-blood/#view=1798437700000,560,350) · This slowed replay uses the Home key. Your camera only moves when you ask it to.
 
-Returning home springs back to the original Strip and Sphere view in about half a second nearby or just under a second from across the valley. The zoom stays fixed. Grab the border mid-flight to take control again. The selected time keeps running. A held edge stops, and releasing the mouse leaves the camera at home.
+Returning home springs back to the original Strip and Sphere view in about half a second nearby or just under a second from across the valley. Grab the border mid-flight to take control again. The selected time keeps running. A held edge stops, and releasing the mouse leaves the camera at home.
 
 ## macOS
 
@@ -15,13 +15,14 @@ The desktop layer passes clicks through to Finder. Open **LV** in the menu bar t
 | Move left or right | Move map → Left or Right | Tap or hold A or D |
 | Move up or down | Move map → Up or Down | Tap or hold W or S |
 | Center on the Strip | Central Strip | H or Home |
+| Zoom out, restore 1× or zoom in | — | Command with minus, 0 or plus |
 | Stop the tour here | Move map → Hold this view | The window starts in manual mode |
 | Restart the tour | Tour the map | Available in desktop mode |
 | Return to live time | Return to current time | L |
 
 Menu and keyboard commands move along one axis. On the extended map a step moves 320 display pixels across or 224 vertically, with a stop at the center when crossing either axis. A direction at the map limit stays there. The opposite direction always moves back. Choose a named district to jump farther. Without the southern map, only the side margins are available. Without registered margins, the view stays centered.
 
-The window uses the physical W, A, S, D and H positions on a US keyboard. The arrow keys control time. Switching windows cancels a held key. No global shortcut, accessibility permission or wallpaper setting is required.
+The focused map uses the physical W, A, S, D and H positions on a US keyboard. For plus, press Command + Shift + equals. Each zoom press sends one request. Holding a key does not repeat it. The arrow keys control time. Switching windows cancels a held key. No global shortcut, accessibility permission or wallpaper setting is required.
 
 ### Resuming a desktop view on macOS
 
@@ -33,6 +34,8 @@ Only launches with `--at X Y` print a line such as `Held view 6072 365` to stand
 
 On the full desktop map, open **Vegas Places**, type part of a name and press Enter. You can also select a row with the mouse. Try **Hemenway Harbor**, **Callville Bay**, **Calico Hills** or **Las Vegas Motor Speedway**. Search for **Hemenway** to pick the floating docks or the park in Boulder City. The clock stays where you set it. Command + F3 brings you back to the Strip.
 
+Use **−**, **1×** and **+** beside the search box to zoom out, return to normal magnification or zoom in. The picker stays open. Press **Tab** from search to reach the controls. With a control or a result focused, type **−**, **0** or **+**. While editing a search, the same keys enter text as usual.
+
 To open the same picker from a checkout, run `python3 tools/vegas_places.py`. It uses GTK 4 with PyGObject. The command-line options only need Python 3.
 
 ```sh
@@ -40,7 +43,9 @@ python3 tools/vegas_places.py --list
 python3 tools/vegas_places.py --go "Callville Bay"
 ```
 
-The desktop needs the complete Summerlin map. Eleven additional stops also need the [regional files](VALLEYWORK.md). Requests expire after three seconds. The picker sends only a named location through a private file in `XDG_RUNTIME_DIR`. It leaves display scale, shortcuts and the clock queue alone.
+The desktop needs the complete Summerlin map. Eleven additional stops also need the [regional files](VALLEYWORK.md). Requests expire after three seconds. The picker sends named locations and zoom requests through separate private files in `XDG_RUNTIME_DIR`. It leaves desktop display scale, shortcuts and the clock queue alone.
+
+Keep [vegas_zoom.py](../tools/vegas_zoom.py) beside [vegas_places.py](../tools/vegas_places.py). A launcher can send a single tap with `/usr/bin/python3 -ISB tools/vegas_zoom.py +`, substituting `-` or `0` for zoom out or reset. Neither file installs a shortcut. The active wallpaper reads zoom requests by default. To disable the reader, start the projector with `MINI_WORLD_ZOOM_KEYS=0`.
 
 ## Returning to a saved view on Linux
 

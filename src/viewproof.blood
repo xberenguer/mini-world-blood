@@ -3,7 +3,7 @@ namespace projector
 // Offline native frames, independent camera cuts or a fixed-camera sequence. Keep this diagnostic out of the
 // portable and web source sets along with both desktop entry points.
 @derive(Copy,Eq)
-struct ViewProof {ms:i64,x:i32,y:i32,mountains:bool=false,
+struct ViewProof {ms:i64,x:i32,y:i32,mountains:bool=false,lens:i32=128,
     frames:i32=1,step:i64=0,left:i32=0,top:i32=0,width:i32=2560,height:i32=1664}
 
 // At most 13 decimal digits fit the simulation horizon. Check the
@@ -29,12 +29,14 @@ fn view_proof_usage()->u8 needs {std.sys.Stdio} {
     std.sys.Stdio.eprintln("Use --mountain-proof TIMEMS PANX PANY with the regional survey · x ${RIDGE_LEFT}..${RIDGE_RIGHT} · y ${RIDGE_TOP}..${RIDGE_BOTTOM}")
     std.sys.Stdio.eprintln("Use --mountain-views TIMEMS X Y [TIMEMS X Y ...] · 1..48 independent full regional views in argument order")
     std.sys.Stdio.eprintln("Use --mountain-sequence TIMEMS PANX PANY COUNT STEPMS LEFT TOP WIDTH HEIGHT · 1..240 frames · up to 384 MiB RGB")
+    std.sys.Stdio.eprintln("Use --zoom-views TIMEMS X Y FIELD [TIMEMS X Y FIELD ...] or --zoom-sequence with an extra FIELD after HEIGHT · 32..224 in 128ths")
     return 1
 }
 
 fn view_proof_mode(args:[str])->bool {
     args.len()>0 && (args[0]=="--view-proof" || args[0]=="--mountain-proof" ||
-        args[0]=="--mountain-sequence" || args[0]=="--mountain-views")
+        args[0]=="--mountain-sequence" || args[0]=="--mountain-views" ||
+        args[0]=="--zoom-views" || args[0]=="--zoom-sequence")
 }
 
 priv fn proof_triplet(values:[str],wide:bool)->Option<ViewProof> {
@@ -81,6 +83,28 @@ fn view_proof_args(args:[str])->Option<ViewProof> {
 struct ViewProofJob {shots:Vec<ViewProof>,cuts:bool}
 
 fn view_proof_job(args:[str])->Option<ViewProofJob> {
+    if args.len()>0 && args[0]=="--zoom-views" {
+        if args.len()<5 || args.len()>193 || (args.len()-1)%4!=0 {return .None}
+        let n=(args.len()-1)/4
+        let shots=Vec.with_capacity<ViewProof>(n)
+        for i in 0u64..n {
+            let start=1u64+4u64*i
+            let .Some(q)=proof_triplet(args[start..start+3],true) else {return .None}
+            let .Some(width)=view_integer(args[start+3],32,224) else {return .None}
+            q.lens=width.to_i32()
+            shots.push(q)
+        }
+        return .Some(ViewProofJob{shots:move shots,cuts:true})
+    }
+    if args.len()>0 && args[0]=="--zoom-sequence" {
+        if args.len()!=11 {return .None}
+        let .Some(width)=view_integer(args[10],32,224) else {return .None}
+        let inner=["--mountain-sequence",args[1].clone(),args[2].clone(),args[3].clone(),
+            args[4].clone(),args[5].clone(),args[6].clone(),args[7].clone(),args[8].clone(),args[9].clone()]
+        let .Some(q)=view_proof_args(inner) else {return .None}
+        q.lens=width.to_i32()
+        return .Some(ViewProofJob{shots:Vec.filled(1,q),cuts:false})
+    }
     if args.len()>0 && args[0]=="--mountain-views" {
         if args.len()<4 || args.len()>145 || (args.len()-1)%3!=0 {return .None}
         let n=(args.len()-1)/3
@@ -100,6 +124,7 @@ fn view_proof_job(args:[str])->Option<ViewProofJob> {
 // verified plates, terrain, optional layers, timetable or screen programs.
 // Like --tour-check, zero glyph keys force every output cell to be painted.
 priv fn proof_cut(mut city:WindowCity) {
+    if city.cache.capturing {lens_end(mut city)}
     city.dial=CityDial{}
     city.bus=CoachView{}
     city.memory=blank_ledger()
@@ -169,7 +194,7 @@ priv fn proof_output(numbered:bool,i:i32)->str {
     if numbered {"view-proof-${i}.ppm"} else {"view-proof.ppm"}
 }
 
-fn view_proof(job:ViewProofJob,day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->u8 needs {std.sys.Fs,std.sys.Stdio} {
+fn view_proof(job:ViewProofJob,day:[u32],night:[u32],md:[u32],mn:[u32],move map:South)->u8 needs {std.sys.Fs,std.sys.Stdio,std.sys.Clock} {
     if job.shots.len()==0 || job.shots.len()>48 {return view_proof_usage()}
     let q=job.shots[0]
     if !valley_ready(map) || map.solar.data is .None {
@@ -210,16 +235,24 @@ fn view_proof(job:ViewProofJob,day:[u32],night:[u32],md:[u32],mn:[u32],move map:
             if i>0 {proof_cut(mut city)}
             q=job.shots[i.to_u64()]
             proof_place(mut city,q,west,outer)
+            city.lens.width=q.lens
+            city.lens.target=q.lens
         }
         // Only --mountain-sequence advances by a step and retains history.
         let time=if job.cuts {q.ms} else {q.ms+i.to_i64()*q.step}
-        if !window_frame(mut city,day,night,md,mn,rtc,time,0,[],[]) ||
+        let start=std.sys.Clock.now()
+        let rendered=window_frame(mut city,day,night,md,mn,rtc,time,0,[],[])
+        let cost=(std.sys.Clock.now()-start)/1000
+        if !rendered || city.lens.width!=q.lens || city.cache.capturing!=(q.lens!=128) ||
                 city.now!=time || city.phase!=time || city.pan.x!=q.x || city.pan.y!=q.y ||
                 !city.pan.valley || city.pan.mountains!=q.mountains ||
                 (job.cuts && (city.pan.home_distance!=0 || city.pan.tx!=q.x || city.pan.ty!=q.y)) ||
                 (first && city.damage==0) || !ascii_frame(city.pixels) {
             std.sys.Stdio.eprintln("Could not verify native ASCII frame ${i}")
             return 4
+        }
+        if q.lens!=128 {
+            std.sys.Stdio.eprintln("Lens ${q.lens}/128 · ${cost} us · ${city.ridges.misses} terrain misses")
         }
         let name=proof_output(job.cuts || q.step!=0,i)
         if ppm_write(name,city.pixels,box,true)!=0 {
@@ -395,4 +428,13 @@ test "Cut clears stale controls, history, terrain and glyph keys before the exac
         assert city.ridges.lot_bits[0]==0
         assert city.ridges.stored[4]==0 && city.ridges.lot_ids[4]==0
     }
+}
+
+test "Zoom proof checks every position, field width and recording limit" {
+    let .Some(a)=view_proof_job(["--zoom-views","1798394981000","-228","-1289","64",
+        "1798474296000","13363","19840","224"]) else {assert false;return}
+    assert a.cuts && a.shots.len()==2 && a.shots[0].lens==64 && a.shots[1].lens==224
+    assert view_proof_job(["--zoom-views","1798394981000","-228","-1289","31"]) is .None
+    assert view_proof_job(["--zoom-views","1798394981000","-228","-1289","225"]) is .None
+    assert view_proof_job(["--zoom-sequence","1798394981000","-228","-1289","240","17","0","0","2560","1664","64"]) is .None
 }
