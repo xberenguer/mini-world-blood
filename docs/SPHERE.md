@@ -12,22 +12,29 @@ The [CES visitor guide](https://www.ces.tech/lenovo) lists a 14:30 queue opening
 
 Prepare silent recordings that you have permission to use, keeping every source exposure in order. Export headerless 64 × 58 RGB24 video with the center near (32,30) and the cap radius near 31. Check the crop throughout, especially at edits, then watch at actual display scale. Reject camera shake masquerading as animation, stills, slideshows and incomplete sequences.
 
-Keep the manifest and all files private. Each item in the JSON array needs the following fields.
+Keep the manifest and all files private. Each recording in the JSON array needs the following fields.
 
 | Field | Meaning |
 | --- | --- |
-| `id` | Unique positive 32-bit integer, stable across gallery reorderings |
+| `id` | Stable unsigned integer from 1 through 4294967295. Zero is reserved |
 | `title`, `source` | Work title and URL for the actual recording |
 | `file` | Path to raw video beneath the manifest directory |
 | `fps` | Integer or exact fraction string, e.g. `"24000/1001"` |
 | `sha256` | SHA-256 of the reviewed RGB bytes |
 | `verified`, `motion_reviewed` | Set both to `true` only after review |
 
+## Choosing playback order
+
+- **LED3** — A plain array of recordings keeps the original behavior. The packer sorts by increasing ID even when the input array is unsorted.
+- **LED4** — Use a JSON object with exactly two fields. Put the same array in `recordings` and the desired sequence of integer IDs in `playlist`. For example, given recordings with IDs 7, 2 and 9, use `"playlist": [9, 2, 7]` to play 9 first, then 2, then 7 and return to 9. Each recording must have a unique ID and appear exactly once. The order of the `recordings` array has no effect.
+
+The packer writes the directory and the matching blocks of frames in playback order. LED4 requires an updated reader. Keep a working LED3 pack for rollback with an older player. The updated reader still requires strictly increasing IDs in LED2 and LED3 files.
+
 ```sh
-python3 tools/pack_sphere.py /path/to/manifest.json /path/to/staging/xoled.bin
+python3 tools/pack_sphere.py manifest.json staging/xoled.bin
 python3 -m unittest discover -s tools -p 'test_pack_sphere.py'
 ```
 
-The [packer](../tools/pack_sphere.py) writes atomically. The LED3 directory records the ID, exposure count and exposure length in ticks of a 120 kHz clock. The limits are 512 works and 64 MiB total. The player accepts exact rates from 8 to 60 fps on that clock. It rejects incomplete frames, bad checksums and a second of identical screen samples. Pixel changes alone cannot establish that motion is genuine. Older LED2 clips can still play at 8 fps when every clip passes the same motion checks. Rebuild older mixed packs before upgrading.
+The [packer](../tools/pack_sphere.py) writes atomically into an existing directory. Both LED3 and LED4 store the ID, exposure count and ticks per exposure in each directory row. CRC32C covers the header, directory and all frame data. The limits are 512 works and 64 MiB total. Each recording must last at least one second at a rate from 8 to 60 fps representable on the 120 kHz clock. The reader rejects incomplete frames, bad checksums and a second of identical screen samples within a recording. Pixel changes alone cannot establish that motion is genuine. Older LED2 clips can still play at 8 fps when every clip passes the same motion checks.
 
-Playback follows ascending IDs and cuts directly between recordings at their actual duration. Order and repetition are local choices. The motion clock supports reverse, hold and reset without keeping an independent video cursor. Inspect a full cycle, including every boundary, before installing the pack beside the executable.
+The clock sums exact exposure durations across mixed rates, retaining repeated recorded frames and fractional milliseconds through the wrap. Playback cuts directly between recordings and supports reverse, hold and reset. Review the screen and reflections for a full cycle, including the last cut back to the first recording. Reordering can reduce a visible jump but cannot guarantee a seamless cut.
