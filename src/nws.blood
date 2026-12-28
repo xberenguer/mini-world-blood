@@ -1,0 +1,183 @@
+namespace projector
+
+// One fixed public station. No URL, fetch, save file or UI here.
+// See docs/NWS.md for accepted units and missing-data behaviour.
+const NWS_LIMIT:u64=16383
+
+@derive(Copy,Eq)
+struct NwsObservation {
+    sky:Conditions=Conditions{}
+    temperature_tenths:Option<i32>=.None
+    visibility_m:Option<i32>=.None
+}
+
+fn nws_current(at:i64,now:i64)->bool {
+    at>0 && now>=0 && now-at>= -30000 && now-at<=5400000
+}
+
+// The NWS observation time carries its own offset. Use the host's
+// real clock only for the age check, never as a substitute timestamp.
+priv fn nws_stamp(raw:str)->i64 {
+    if raw.len()<20 || raw.len()>35 || raw.byte(10)!=84 {return 0}
+    // Restrict civil years before converting to signed nanoseconds.
+    if !raw.starts_with("19") && !raw.starts_with("20") && !raw.starts_with("21") {return 0}
+    let time=try {std.time.parse_rfc3339(raw)?} catch {std.Malformed {..}=>return 0}
+    time.ns/1000000
+}
+
+// Do not pick an arbitrary station, time or measurement when the
+// producer repeats a key. Work is bounded by the small field limits.
+priv fn nws_fields(row:std.json.DocNode,limit:u64)->bool {
+    if !row.is_object() || row.len()>limit {return false}
+    let fields=row.fields()
+    for i in 0u64..row.len() {
+        let .Some(item)=fields.next(row) else {return false}
+        if item.key().len()>80 {return false}
+        let prior=row.fields()
+        for j in 0u64..i {
+            let .Some(old)=prior.next(row) else {return false}
+            if std.bytes.eq(old.key(),item.key()) {return false}
+        }
+    }
+    true
+}
+
+priv fn nws_station(p:std.json.DocNode)->bool {
+    let found=false
+    if p.get("stationId") is .Some(id) {
+        if (id.as_str() ?? "")!="KLAS" {return false}
+        found=true
+    }
+    if p.get("station") is .Some(uri) {
+        if (uri.as_str() ?? "")!="https://api.weather.gov/stations/KLAS" {return false}
+        found=true
+    }
+    found
+}
+
+priv fn nws_quantity(q:std.json.DocNode,temperature:bool)->Option<f64> {
+    if !nws_fields(q,8) {return .None}
+    if q.get("qualityControl") is .Some(check) {
+        let code=check.as_str() ?? ""
+        if code!="V" && code!="S" && code!="C" && code!="G" && !(temperature && code=="T") {return .None}
+    }
+    let .Some(value)=q.get("value") else {return .None}
+    let .Some(n)=value.as_f64() else {return .None}
+    if !std.f64.is_finite(n) {return .None}
+    .Some(n)
+}
+
+priv fn nws_temperature(p:std.json.DocNode)->Option<i32> {
+    let .Some(q)=p.get("temperature") else {return .None}
+    let .Some(v)=nws_quantity(q,true) else {return .None}
+    if report_text(q,"unitCode")!="wmoUnit:degC" || v< -90.0 || v>65.0 {return .None}
+    .Some(std.f64.round(v*10.0).to_i32())
+}
+
+priv fn nws_visibility(p:std.json.DocNode)->Option<i32> {
+    let .Some(q)=p.get("visibility") else {return .None}
+    let .Some(v)=nws_quantity(q,false) else {return .None}
+    if report_text(q,"unitCode")!="wmoUnit:m" || v<0.0 || v>200000.0 {return .None}
+    .Some(std.f64.round(v).to_i32())
+}
+
+priv fn nws_wind(p:std.json.DocNode,mut sky:Conditions)->bool {
+    let .Some(speed)=p.get("windSpeed") else {return false}
+    let .Some(v)=nws_quantity(speed,false) else {return false}
+    if v<0.0 || v>334.0 {return false}
+    let kt=match report_text(speed,"unitCode") {
+        "wmoUnit:km_h-1" | "wmoUnit:km.h-1"=>v/1.852,
+        "wmoUnit:m_s-1" | "wmoUnit:m.s-1"=>v*3.6/1.852,
+        "wmoUnit:kt"=>v,
+        _=>return false
+    }
+    if kt>180.0 {return false}
+    let .Some(dir)=p.get("windDirection") else {return false}
+    if !nws_fields(dir,8) || report_text(dir,"unitCode")!="wmoUnit:degree_(angle)" {return false}
+    let .Some(degrees)=dir.get("value") else {return false}
+    // Calm or variable direction supplies no vector to the fountains.
+    if degrees.is_null() {return true}
+    let .Some(d)=nws_quantity(dir,false) else {return false}
+    if d<0.0 || d>360.0 {return false}
+    sky.direction=std.f64.round(d).to_i32()
+    if sky.direction>0 {sky.speed=std.num.min(32,std.f64.round(kt).to_i32())}
+    true
+}
+
+priv fn nws_clouds(p:std.json.DocNode,mut sky:Conditions)->bool {
+    let .Some(layers)=p.get("cloudLayers") else {return false}
+    if !layers.is_array() || layers.len()==0 || layers.len()>12 {return false}
+    for i in 0u64..layers.len() {
+        let .Some(layer)=layers.at(i) else {return false}
+        if !nws_fields(layer,4) {return false}
+        let amount=match report_text(layer,"amount") {
+            "CLR" | "SKC"=>0i32,
+            "FEW"=>2, "SCT"=>4, "BKN"=>6, "OVC" | "VV"=>8,
+            _=>return false
+        }
+        if amount==0 && layers.len()!=1 {return false}
+        sky.clouds=std.num.max(sky.clouds,amount)
+    }
+    true
+}
+
+// NWS may decode a compound -TSRA item as rain. Parse only whole
+// two-letter METAR groups, never substrings of prose or remarks.
+priv fn nws_phenomenon(raw:str,mut sky:Conditions)->bool {
+    if raw=="" {return true}
+    let start=if raw.starts_with("-") || raw.starts_with("+") {1u64} else {0}
+    if raw.len()>16 || raw.len()<=start || (raw.len()-start)%2!=0 {return false}
+    let bytes=std.bytes.of_str(raw)
+    for i in 0u64..(raw.len()-start)/2 {
+        let at=start+2*i
+        let code=std.text.from_utf8_slice(bytes[at..at+2]) ?? ""
+        match code {
+            "RA" | "DZ"=>sky.rain=true,
+            "TS"=>sky.storm=true,
+            "VC" | "MI" | "PR" | "BC" | "DR" | "BL" | "SH" | "FZ" |
+            "SN" | "SG" | "IC" | "PL" | "GR" | "GS" | "UP" | "BR" |
+            "FG" | "FU" | "VA" | "DU" | "SA" | "HZ" | "PY" | "PO" |
+            "SQ" | "FC" | "SS" | "DS"=>{},
+            _=>return false
+        }
+    }
+    true
+}
+
+priv fn nws_weather(p:std.json.DocNode,mut sky:Conditions)->bool {
+    let .Some(weather)=p.get("presentWeather") else {return false}
+    if !weather.is_array() || weather.len()>12 {return false}
+    for i in 0u64..weather.len() {
+        let .Some(item)=weather.at(i) else {return false}
+        if !nws_fields(item,7) {return false}
+        match report_text(item,"weather") {
+            "rain" | "drizzle"=>sky.rain=true,
+            "thunderstorms"=>sky.storm=true,
+            "fog_mist" | "dust_storm" | "dust" | "funnel_cloud" | "fog" | "smoke" |
+            "hail" | "snow_pellets" | "haze" | "ice_crystals" | "ice_pellets" |
+            "dust_whirls" | "spray" | "sand" | "snow_grains" | "snow" |
+            "squalls" | "sand_storm" | "volcanic_ash"=>{},
+            _=>return false
+        }
+        if item.get("rawString") is .Some(token) {
+            let .Some(raw)=token.as_str() else {return false}
+            if !nws_phenomenon(raw,mut sky) {return false}
+        }
+    }
+    true
+}
+
+fn nws_sample(raw:[u8],now:i64)->NwsObservation {
+    let none=NwsObservation{}
+    if raw.len()<10 || raw.len()>NWS_LIMIT {return none}
+    let options=std.json.ParseOptions{max_depth:12,surrogates:.Reject}
+    let doc=try {std.json.Doc.parse_bytes_with(raw,options)?} catch {std.json.Bad {..}=>return none}
+    let root=doc.root()
+    if !nws_fields(root,16) || report_text(root,"type")!="Feature" {return none}
+    let .Some(p)=root.get("properties") else {return none}
+    if !nws_fields(p,64) || !nws_station(p) {return none}
+    let sky=Conditions{at:nws_stamp(report_text(p,"timestamp"))}
+    if !nws_current(sky.at,now) || !nws_wind(p,mut sky) || !nws_clouds(p,mut sky) ||
+            !nws_weather(p,mut sky) {return none}
+    NwsObservation{sky:sky,temperature_tenths:nws_temperature(p),visibility_m:nws_visibility(p)}
+}
