@@ -6,7 +6,7 @@ The extended map shows KLAS at its registered scale. **Amber tails** mark simula
 
 **Cyan tails** mark reported aircraft on the airport view. Live mode uses a short playback buffer to interpolate positions. A missing report never turns into a simulated flight. On startup the runway can be empty until two usable observations bracket the display time. Stale tracks fade out. No callsigns, registrations or raw reports go into city history.
 
-The renderer recognizes [405 aircraft designators](jettypes.md), including [eleven four-engine variants](jetdetail.md) and [18 helicopter families](ROTORCRAFT.md). Length and span follow representative models. The [paint lookup](airpaint.md) distinguishes 15 dated commercial aircraft assignments from 15 estimated operator palettes. It uses neutral colors when there is no match. Logos and fine lettering fall below the character grid.
+The renderer recognizes [409 aircraft designators](jettypes.md), including [eleven four-engine variants](jetdetail.md) and [22 helicopter families](ROTORCRAFT.md). Length and span follow representative models. The [paint lookup](airpaint.md) distinguishes 15 dated commercial aircraft assignments from 15 estimated operator palettes. It uses neutral colors when there is no match. Logos and fine lettering fall below the character grid.
 
 This is an illustrative desktop scene. It cannot establish current runway use, air traffic clearances or flight status.
 
