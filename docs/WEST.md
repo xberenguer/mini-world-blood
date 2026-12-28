@@ -20,6 +20,7 @@ Move left past the former Downtown edge. On a Mac the **LV → West valley** sub
 | --- | ---: | ---: |
 | North Las Vegas Airport | −6388 | −3316 |
 | [Springs Preserve train](PRESERVE.md) | −3760 | −1592 |
+| [Las Vegas Mini Grand Prix](KARTS.md) | −7068 | −626 |
 | Lake Sahara | −6714 | 3096 |
 | [Desert Breeze skatepark](BREEZE.md) | −5358 | 3115 |
 

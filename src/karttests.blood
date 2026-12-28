@@ -1,0 +1,89 @@
+namespace projector
+
+priv fn kart_at(ms:i64)->KartDay {
+    kart_day(vegas_date(ms),DistrictClock{now:ms,phase:ms})
+}
+
+test "Mini Grand Prix keeps the private event and winter exceptions on their listed dates" {
+    // Opening instant and hours until close in Pacific time. Includes
+    // both clock changes, Feb 29 and the following regular Christmas.
+    for date in [(1797534000000i64,10i64),(1797620400000,11),(1797721200000,7),
+            (1797789600000,13),(1798135200000,7),(1798228800000,6),(1798308000000,13),
+            (1798743600000,7),(1798826400000,13),(1799085600000,11),
+            (1800208800000,13),(1800295200000,11),(1802628000000,13),(1802714400000,11),
+            (1805043600000,13),(1805475600000,13),(1805562000000,12),
+            (1805997600000,12),(1806080400000,13),(1806166800000,12),
+            (1825610400000,11),(1709233200000,10),(1829757600000,12),(1830362400000,12)] {
+        let close=date.0+date.1*3600000
+        assert !kart_at(date.0-1).open && kart_at(date.0).open
+        assert kart_at(close-1).open && !kart_at(close).open
+        assert kart_at(close).lights==0 && kart_at(close).chance==0
+    }
+    assert !kart_at(1798790399999).open && !kart_at(1798790400000).open
+    assert !kart_visible(Pan{}) && !kart_visible(west_pan(0,0))
+    assert !kart_registered([]) && !kart_registered([1u8,2,3])
+}
+
+test "Mini Grand Prix lights the evening and suspends the outdoor heats during rain" {
+    let ms=1798425065000i64
+    let t=vegas_date(ms)
+    let evening=kart_at(ms)
+    let midday=kart_at(1798408865000)
+    let hot=kart_at(1784412065000)
+    assert evening.open && evening.lights==256 && midday.lights==0
+    assert hot.open && hot.heat>1030 && hot.chance<midday.chance
+    assert kart_at(1784435465000).chance>hot.chance
+    for lane in 0i32..4 {
+        assert kart_entries(evening,ms,lane)==4-lane
+        assert kart_entries(kart_at(1798768800000),ms,lane)==0
+        for sky in [Conditions{rain:true},Conditions{storm:true}] {
+            let wet=kart_day(t,DistrictClock{now:ms,phase:ms,sky:sky})
+            assert wet.wet==256 && wet.lights==256 && kart_entries(wet,ms,lane)==0
+        }
+    }
+    assert kart_entries(hot,1784412065000,0)==2 && kart_entries(hot,1784412065000,1)==0
+    assert kart_at(ms)==evening
+}
+
+priv fn kart_check(path:[(i32,i32,i32)],metres:f64,lane:i32) {
+    let origin=site_origin(36.188025, -115.243585)
+    let final=path.len()-1
+    let lap=path[final].2
+    let distance=0.0f64
+    assert path[0].0==path[final].0 && path[0].1==path[final].1
+    assert path[0].2==0 && lap>0
+    for i in 1u64..path.len() {
+        let a=path[i-1]
+        let b=path[i]
+        let e=(b.0-a.0).to_f64()*0.1
+        let n=(b.1-a.1).to_f64()*0.1
+        let d=std.f64.sqrt(e*e+n*n)
+        assert d>0.0 && b.2>a.2 && d*1000.0<13.0*(b.2-a.2).to_f64()
+        distance+=d
+    }
+    assert std.f64.abs(distance-metres)<0.1
+    let finish=12000+kart_duration(lap)+(3-lane)*3200
+    assert finish+18000<kart_age(299999,lane)
+    for driver in 0i32..(4-lane) {
+        let start=kart_pose(origin,path,kart_travel(0,lap,driver))
+        let end=kart_pose(origin,path,kart_travel(finish,lap,driver))
+        assert start.x==end.x && start.y==end.y
+    }
+    let prev=kart_pose(origin,path, -10)
+    for i in 0i32..(lap/10+2) {
+        let now=kart_pose(origin,path,i*10)
+        let dx=now.x-prev.x
+        let dy=now.y-prev.y
+        assert dx*dx+dy*dy<0.11*0.11
+        assert now.x>= -6292.0 && now.x<= -6158.0 && now.y>=150.0 && now.y<=252.0
+        prev=now
+    }
+}
+
+test "Mini Grand Prix laps stay continuous around all four surveyed circuits and clear before close" {
+    kart_check(kart_euro(),503.3,0)
+    kart_check(kart_road(),315.9,1)
+    kart_check(kart_sprint(),179.2,2)
+    kart_check(kart_junior(),51.8,3)
+    assert kart_age( -1,0)==299999 && kart_age(300000,0)==0
+}
