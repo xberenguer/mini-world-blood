@@ -1,0 +1,29 @@
+# Small aircraft over the valley
+
+The [Blood profiles](../src/lightprofiles.blood) position the wings, tail, cockpit and propellers for seven common reports. Each designator keeps its [FAA reference length and span](jettypes.md). A designator can cover more than one model year or variant. The drawings below provide representative shapes.
+
+| Code | Length × span in metres | Reference and visible differences |
+| --- | --- | --- |
+| DA40 | 8.02 × 11.95 | [Diamond flight manual 6.01.01-E, §1.7](https://www.norcalflight.com/pdfs/poh/POH_DA40.pdf#page=125) and [DA40 XLT specifications](https://www.diamondaircraft.com/fileadmin/diamondaircraft/documents/da40/DA40_NG_Product_Folder_2025_SCREEN.pdf#page=12). The long, narrow wing sits forward of the centre. The tailplane has a shorter span than the Warrior's. |
+| DA42 | 8.56 × 13.56 | [Diamond flight manual 7.01.05-E, §1.7](https://www.sealandair.ca/pdf/DA42-POH-r10.pdf#page=41) and [DA42-VI drawing](https://www.diamondaircraft.com/fileadmin/diamondaircraft/documents/da42/DA42_DiamondAircraft_4pager_2026_digital.pdf#page=3). Two separate nacelles extend ahead of the wing. Each carries a propeller. |
+| P28A | 7.25 × 10.67 | [Piper Warrior II handbook VB-1180, figure 1-1](https://baeflyingclub.co.uk/F_Club/App_Docs/Docs/PA-28-161WarriorII.pdf#page=13). The inner wing has constant chord. The outer panels taper. A wide stabilator crosses the tail. The PA-28-161 represents a broader group of PA-28 variants. |
+| PC12 | 14.42 × 16.25 | [Pilatus PC-12 NGX three-view drawing](https://oldwww.pilatus-aircraft.com/data/document/Pilatus-Aircraft-Ltd-PC-12NGX-Spectre-Brochure.pdf#page=32). A long nose ahead of the cockpit carries one propeller. The wing tapers to a narrow tip. |
+| SR20, SR22, S22T | 7.92 × 11.67 | [Cirrus SR22T handbook 13772-007, figure 1-1](https://bluetailaviation.com/wp-content/uploads/2023/06/Pilots-Operating-Handbook_SR22T.pdf#page=14) and manufacturer data for the [SR20](https://cirrusaircraft.com/wp-content/uploads/2025/10/International_SR20_PriceList_2026.pdf#page=3), [SR22](https://cirrusaircraft.com/wp-content/uploads/2024/01/NorthAmerica_SR22_PriceList_2026.pdf#page=4) and [SR22T](https://cirrusaircraft.com/wp-content/uploads/2025/10/International_SR22T_PriceList_2026.pdf#page=4). The three codes share an SR22T outline with a broad cabin and a slightly forward-tapered wing. |
+
+[FAA Order JO 7360.1K](https://www.faa.gov/documentLibrary/media/Order/FAA_Order_JO_7360.1K_Aircraft_Type_Designators.pdf) identifies the families. The projected length and span follow the catalog even where individual drawings differ slightly. For example the Pilatus drawing shows 14.40 × 16.28 m.
+
+To reproduce the shape estimates, place the origin halfway from the nose to the end of the tail. Scale each top view to a length of 32 units, with the nose at +16, and a span of 28 units, with each wingtip 14 units from the centreline. On each wing, measure the midpoints and half the distances between leading and trailing edges at the root and tip. Interpolate between them, keeping the inner section of the Warrior straight. The DA42 propeller centres are about 3.43 units either side of the centreline. The [compact pass](../src/lightcraft.blood) uses half these coordinates. The [fine pass](../src/airportdetail.blood) shares the outline with the [shadow](../src/airshadow.blood).
+
+Cabin glass, tail taper, propeller discs and average height above the ground for shadows are approximate. Neither the three-dimensional shape nor individual blades can be resolved on the 5 × 7 grid. These profiles do not change the route, paint, report acceptance or fallback for unknown aircraft.
+
+## Coverage and checks
+
+The [712-hour sample](LIGHTTYPES.md#coverage-check) runs from November 27 at 08:00 UTC through December 26 at 23:59 UTC, 2026. [World-flights](https://huggingface.co/datasets/milleleaf/world-flights) samples aircraft every 30 seconds from [adsb.lol contributors](https://www.adsb.lol/) under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). At or below 12,000 feet these seven codes account for 91,900 of 1,051,796 observations within 25 nautical miles of KLAS, including 18,137 of 425,851 within 8 nautical miles. An aircraft can contribute many observations.
+
+Run `blood test --release --guard -k 'Profiled light aircraft'`. The [tests](../src/lightprofiletests.blood) check the dimensions, taper, glass, propeller positions and separated DA42 nacelles. They compare each new outline with the old one under both lighting conditions at eight headings. The same subpixel and grid offsets apply to each pair. The tests also check that a projected shadow appears in its own region when requested and that every output cell remains printable.
+
+A private map check used a synthetic report 110 feet above field elevation with a speed of 95 knots. The two fixed times were December 26 at noon and December 27 at 00:55:42.5 local time in Las Vegas, 2026. With the position fixed, the heading advanced by 45° from north. All 112 pairs differed in the final 40 × 35 pixel crops. A pixel had a sum of absolute red, green and blue differences of at least 24 in 106 pairs. The remaining six, one heading per Cirrus code at each time, showed smaller colour changes. The C172 control stayed identical in all 16 pairs. A small aircraft often covers only a couple of cells, so even different models may be hard to distinguish on light pavement.
+
+All 44 focused checks passed on Apple silicon. All 840 cached map views matched fresh redraws, including 210 motion blends and 49 views with the aircraft centre outside the viewport and the shadow centre inside.
+
+The next comparison should include the more frequent high-wing Cessnas at parked and airborne angles. Check whether the upper wing still crosses the cabin after conversion to printable cells.

@@ -1,0 +1,103 @@
+namespace projector
+
+// Approximate centre positions and half-widths from the three-view
+// drawings in docs/LIGHTPROFILES.md. The full chord is twice the
+// half-width. The fore-aft axis covers ±16 and the wing covers ±14.
+@derive(Copy)
+struct LightProfile {
+    root:f64,tip:f64,chord:f64,cap:f64,knee:f64=1.5
+    tail:f64,fin:f64,half:f64,beam:f64,back:f64,taper:f64
+    canopy:f64,glazing:f64,prop:f64,disc:f64,height:f64
+}
+
+@inline
+fn has_light_profile(form:WingForm)->bool {
+    match form {.Da40 | .Da42 | .Warrior | .Pc12 | .Cirrus=>true,_=>false}
+}
+
+@inline
+fn profile_plan(form:WingForm)->LightProfile {
+    match form {
+        .Da40=>LightProfile{root:4.76,tip:5.10,chord:2.90,cap:1.76,
+            tail: -13.92,fin:3.80,half:1.88,beam:1.40,back:2.2,taper:0.22,
+            canopy:7.98,glazing:1.86,prop:14.81,disc:2.11,height:1.01},
+        .Da42=>LightProfile{root:3.54,tip:3.75,chord:3.14,cap:1.92,
+            tail: -13.96,fin:3.60,half:1.71,beam:1.22,back:0.8,taper:0.17,
+            canopy:8.04,glazing:1.72,prop:9.82,disc:1.97,height:1.05},
+        .Warrior=>LightProfile{root:2.86,tip:2.93,chord:3.49,cap:2.45,knee:6.7,
+            tail: -14.30,fin:4.98,half:1.70,beam:1.45,back:1.8,taper:0.086,
+            canopy:8.09,glazing:1.42,prop:13.86,disc:1.92,height:1.15},
+        .Pc12=>LightProfile{root:2.62,tip:3.07,chord:2.35,cap:1.18,
+            tail: -13.74,fin:4.53,half:1.35,beam:1.55,back: -1.4,taper:0.11,
+            canopy:8.22,glazing:1.27,prop:14.91,disc:2.27,height:2.02},
+        _=>LightProfile{root:2.81,tip:3.65,chord:3.10,cap:1.68,
+            tail: -12.84,fin:4.69,half:1.61,beam:1.80,back:1.12,taper:0.177,
+            canopy:7.72,glazing:1.64,prop:14.30,disc:2.25,height:1.31}
+    }
+}
+
+@inline
+priv fn profile_fraction(plan:LightProfile,v:f64)->f64 {
+    std.f64.max(0.0,v-plan.knee)/(14.0-plan.knee)
+}
+
+@inline
+fn profile_wing(plan:LightProfile,v:f64)->f64 {
+    plan.root+(plan.tip-plan.root)*profile_fraction(plan,v)
+}
+
+@inline
+fn profile_glass(form:WingForm,a:f64,v:f64)->bool {
+    let plan=profile_plan(form)
+    v<plan.beam*0.80 && std.f64.abs(a-plan.canopy)<plan.glazing
+}
+
+@inline
+fn profile_outline(form:WingForm,a:f64,v:f64)->AirOutline {
+    let plan=profile_plan(form)
+    let fraction=profile_fraction(plan,v)
+    let chord=plan.chord+(plan.cap-plan.chord)*fraction
+    let wing=std.f64.min(14.0-v,chord-std.f64.abs(a-profile_wing(plan,v)))
+    let nose=std.f64.max(0.0,a-8.9)
+    let rear=std.f64.max(0.0,plan.back-a)
+    let beam=std.f64.max(0.21,plan.beam-plan.taper*rear-0.026*nose*nose)
+    let body=std.f64.min(16.0-std.f64.abs(a),beam-v)
+    let taper=if form==.Warrior {0.0} else {0.12}
+    let fin=std.f64.min(plan.fin-v,plan.half-taper*v-std.f64.abs(a-plan.tail))
+    let station=if form==.Da42 {std.f64.abs(v-3.43)} else {v}
+    let engine=std.f64.min(0.31-std.f64.abs(a-plan.prop),plan.disc-station)
+    if form==.Da42 {
+        let nacelle=std.f64.min(5.23-std.f64.abs(a-4.60),0.71-station)
+        engine=std.f64.max(engine,nacelle)
+    }
+    let edge=std.f64.max(std.f64.max(wing,body),std.f64.max(fin,engine))
+    AirOutline{body:body,fin:fin,engine:engine,edge:edge}
+}
+
+// Small aircraft can occupy less than two character cells. Use a
+// bilinear stroke for the tail and the front edge of each propeller.
+fn profile_source(mut map:[u32],form:WingForm,ax:AirAxes,x:f64,y:f64,wing:u32,alpha:i32) {
+    let plan=profile_plan(form)
+    let u=0.5*plan.tail
+    for side in [-0.5f64,0.5] {
+        let w=side*plan.fin
+        for r in [0.5f64,1.0] {
+            air_ink(mut map,x+u*ax.u+r*w*ax.right_x,y+u*ax.v+r*w*ax.right_y,wing,alpha/2)
+        }
+        let offset=if form==.Da42 {side*3.43} else {0.0}
+        if form==.Da42 {
+            for a in [0.0f64,1.5,3.0,4.5] {
+                air_ink(mut map,x+a*ax.u+offset*ax.right_x,y+a*ax.v+offset*ax.right_y,wing,alpha/2)
+            }
+        }
+        let px=x+0.5*plan.prop*ax.u
+        let py=y+0.5*plan.prop*ax.v
+        let v=offset+side*plan.disc
+        air_ink(mut map,px+v*ax.right_x,py+v*ax.right_y,0x485875,alpha/3)
+        if form==.Da42 {
+            let inner=offset-side*plan.disc
+            air_ink(mut map,px+offset*ax.right_x,py+offset*ax.right_y,0x485875,alpha/3)
+            air_ink(mut map,px+inner*ax.right_x,py+inner*ax.right_y,0x485875,alpha/3)
+        }
+    }
+}
