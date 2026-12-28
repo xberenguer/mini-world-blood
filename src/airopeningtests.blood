@@ -1,0 +1,135 @@
+namespace projector
+
+// Synthetic positions only. A long gap removes the first segment
+// from playback but retains the confirmed dimensions.
+priv fn opening_packet(at:i64,code:str)->str {
+    let base=test_air_packet().replace("1798361742500","${at}")
+        .replace(r#""lat""#,r#""true_heading":73,"lat""#)
+    if code=="" {return base}
+    base.replace(r#""lat""#,r#""t":"TYPE","lat""#).replace("TYPE",code)
+}
+
+test "Air opening prefers a fresh type over memory and keeps its lights and angle through the segment" {
+    let t=1798361742500i64
+    for pair in [("B738","C172"),("C172","B738"),("B738","A320"),("C172","EC30"),("EC30","C172")] {
+        let pool=FlightPool{}
+        let points=[Plane{};1]
+        let old=airframe(pair.0,"")
+        let current=airframe(pair.1,"")
+        assert update_flights(mut pool,opening_packet(t,pair.0),t)
+        assert update_flights(mut pool,opening_packet(t+100000,""),t+100000)
+        assert pool.lines[0].opening_saved && pool.lines[0].fixes[0].point.model==old
+        assert flight_points(mut points,pool,t+112000)==0
+        let typed=opening_packet(t+105000,pair.1)
+        if pair.1=="A320" || pair.1=="B738" {
+            let op=if pair.1=="A320" {"DAL"} else {"SWA"}
+            typed=typed.replace(r#""lat""#,r#""flight":"@1","lat""#).replace("@",op)
+        }
+        assert update_flights(mut pool,typed,t+105000)
+        assert !pool.lines[0].opening_saved && pool.lines[0].opening_other<0.0
+        assert pool.sizes[0].model==current
+        let angle=if current.rotor {73.0} else {359.0}
+        for fix in pool.lines[0].fixes[..2] {
+            assert fix.point.model==current && fix.point.track==angle && fix.point.paint==0
+        }
+        assert flight_points(mut points,pool,t+113000)==1
+        let p=points[0]
+        assert p.model==current && p.track==angle && p.paint==0
+        assert flight_lights(p,.Reported,.Away,-1,t).position==(current.form==.Swept && !current.rotor)
+        // Later observations can correct the cache for the next segment.
+        assert update_flights(mut pool,opening_packet(t+110000,pair.0),t+110000)
+        assert pool.sizes[0].model==old
+        assert flight_points(mut points,pool,t+118000)==1
+        assert points[0].model==current && points[0].track==angle && points[0].paint==0
+        assert update_flights(mut pool,opening_packet(t+200000,""),t+200000)
+        assert pool.lines[0].fixes[0].point.model==old
+    }
+}
+
+test "Air opening separates rotorcraft categories from stale fixed wings in either order" {
+    let t=1798361742500i64
+    for reverse in [false,true] {
+        for rotor in [false,true] {
+            let pool=FlightPool{}
+            let points=[Plane{};1]
+            let old=if rotor {"B738"} else {"EC30"}
+            let category=if rotor {"A7"} else {"A1"}
+            assert update_flights(mut pool,opening_packet(t,old),t)
+            for i in 0i64..2 {
+                let now=t+100000+i*5000
+                let sample=opening_packet(now,"")
+                if rotor {sample=sample.replace("115.5","0.0")}
+                if (i==1)==reverse {
+                    sample=sample.replace(r#""lat""#,r#""category":"@","lat""#).replace("@",category)
+                    if rotor {sample=sample.replace("track","unused")}
+                }
+                assert update_flights(mut pool,sample,now)
+            }
+            assert flight_points(mut points,pool,t+113000)==1
+            let p=points[0]
+            assert p.model==category_shape(category) && p.paint==0
+            assert p.track==(if rotor {73.0} else {359.0})
+            if rotor {
+                assert p.speed==0.0 && flight_lights(p,.Reported,.Away,-1,t)==JetLights{}
+                let hover=opening_packet(t+110000,"").replace("track","unused").replace("115.5","0.0")
+                assert update_flights(mut pool,hover,t+110000)
+                assert flight_points(mut points,pool,t+118000)==1 && points[0].model==p.model
+                assert points[0].speed==0.0 && points[0].track==73.0
+            }
+        }
+    }
+}
+
+test "Air opening preserves the first of two explicit models and discards rejected headings" {
+    let t=1798361742500i64
+    let pool=FlightPool{}
+    let points=[Plane{};1]
+    let fixed=opening_packet(t,"C172")
+    assert update_flights(mut pool,fixed,t)
+    let missing=opening_packet(t+2000,"B738").replace("track","unused")
+    assert update_flights(mut pool,missing,t+2000)
+    assert pool.lines[0].fixes[0].at==t-500 && pool.sizes[0].model==airframe("C172","")
+    assert update_flights(mut pool,opening_packet(t+5000,"EC30"),t+5000)
+    assert flight_points(mut points,pool,t+13000)==1
+    assert points[0].model==airframe("C172","") && points[0].track==359.0
+    assert pool.sizes[0].model==airframe("EC30","")
+}
+
+test "Air opening never reuses an airborne hover without a course as an airplane fix" {
+    let t=1798361742500i64
+    let pool=FlightPool{}
+    let points=[Plane{};1]
+    assert update_flights(mut pool,opening_packet(t,"EC30"),t)
+    let hover=opening_packet(t+100000,"").replace("track","unused").replace("115.5","0.0")
+    assert update_flights(mut pool,hover,t+100000)
+    assert pool.lines[0].opening_saved && pool.lines[0].fixes[0].point.track==73.0
+    assert update_flights(mut pool,opening_packet(t+105000,"C172"),t+105000)
+    assert flight_points(mut points,pool,t+113000)==0
+    assert pool.lines[0].fixes[0].segment==t+104500
+    assert update_flights(mut pool,opening_packet(t+110000,""),t+110000)
+    assert flight_points(mut points,pool,t+118000)==1
+    assert points[0].model==airframe("C172","") && points[0].track==359.0
+}
+
+test "Air opening keeps the ground heading and rejects vehicles and obstacles with numeric altitude too" {
+    let t=1798361742500i64
+    let ground=opening_packet(t+100000,"").replace("2800",r#""ground""#).replace("115.5","0.0")
+    for category in ["C1","C2","C3","C4","C5"] {
+        for packet in [ground.clone(),opening_packet(t+100000,"B738")] {
+            let pool=FlightPool{}
+            assert update_flights(mut pool,opening_packet(t,"C172"),t)
+            let vehicle=packet.replace(r#""lat""#,r#""category":"@","lat""#).replace("@",category)
+            assert update_flights(mut pool,vehicle,t+100000)
+            assert pool.lines[0].key==0 && pool.sizes[0].model==airframe("C172","")
+        }
+    }
+    let pool=FlightPool{}
+    let points=[Plane{};1]
+    assert update_flights(mut pool,opening_packet(t,"B738"),t)
+    assert update_flights(mut pool,ground,t+100000)
+    let parked=opening_packet(t+105000,"R44").replace("2800",r#""ground""#).replace("115.5","0.0")
+    assert update_flights(mut pool,parked,t+105000)
+    assert flight_points(mut points,pool,t+113000)==1
+    assert points[0].model==airframe("R44","") && points[0].ground && points[0].track==73.0
+    assert points[0].speed==0.0 && points[0].paint==0
+}
