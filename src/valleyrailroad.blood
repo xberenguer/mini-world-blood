@@ -1,0 +1,90 @@
+namespace projector
+
+// Nevada Southern Railway over I-11 at Railroad Pass. The museum
+// publishes station times. Only the two short bridge passages are
+// simulated here. See docs/RAILROADPASS.md for scope and dates.
+priv fn pass_trip(t:VegasTime,ms:i64)->(bool,i32) {
+    let date=t.year*10000+t.month*100+t.day
+    if (t.weekday!=6 && t.weekday!=0) || date<20260926 || date>20270627 ||
+        (date>=20261010 && date<=20261101) || (date>=20261126 && date<=20270115) {
+        return (false,0)
+    }
+    let since=t.hour*60+t.minute-600
+    if since<0 || since>=270 {return (false,0)}
+    let local=(since%90)*60000+(ms%60000).to_i32()
+    let back=local>1350000
+    let offset=local-(if back {1650000i32} else {1050000})
+    if std.i32.abs(offset)>=51000 {return (false,0)}
+    (true,if back {offset} else { -offset})
+}
+
+// Approximate local metres from the west, followed by signed map
+// samples in hundredths. Derived from ways 655662353, 554972752 and
+// 380508998. © OpenStreetMap contributors, ODbL 1.0. The marked span
+// runs from 105.15 m to 216.70 m. The two motorways cross underneath.
+priv fn pass_line(m:f64)->(f64,f64) {
+    let d=[0i32,10515,15682,18455,19957,21670,23459,25192,28265,30376,32744]
+    let x=[1111422i32,1115130,1116949,1117930,1118467,1119088,1119761,1120418,1121594,1122408,1123318]
+    let y=[ -85959i32, -87087, -87645, -87938, -88088, -88241, -88343, -88424, -88514, -88501, -88460]
+    let i=0u64
+    while i<9 && m*100.0>d[i+1].to_f64() {i+=1}
+    let f=(m*100.0-d[i].to_f64())/(d[i+1]-d[i]).to_f64()
+    ((x[i].to_f64()+f*(x[i+1]-x[i]).to_f64())/100.0,
+        (y[i].to_f64()+f*(y[i+1]-y[i]).to_f64())/100.0)
+}
+
+priv fn pass_registered(roads:[u8])->bool {
+    let sec=valley_roads(roads,11008,-1024)
+    if sec.count!=71 {return false}
+    let first=VALLEY_ROAD_DATA+sec.first*12
+    std.hash.crc32c(roads[first..first+71*12])==0x34e2ab0eu32
+}
+
+// The permanent deck goes on top of the signed road survey. Blend
+// the two short approaches away at the ends of the measured corridor.
+priv fn pass_track(mut grid:[u32],s:MapBox,light:i32) {
+    for k in 0i32..164 {
+        let m=k*2
+        let (x,y)=pass_line(m.to_f64())
+        let alpha=std.num.min(256,std.num.min(m,327-m)*8)*light/256
+        if m>=105 && m<=217 {
+            let _=basin_ink(mut grid,s,x,y+0.95,0x382f2b,alpha*3/4)
+            let _=basin_ink(mut grid,s,x,y-0.35,0xd2c8b5,alpha)
+            let _=basin_ink(mut grid,s,x,y+0.34,0x76675d,alpha)
+        }
+        let _=basin_ink(mut grid,s,x,y-0.11,0x463f39,alpha)
+    }
+}
+
+// As the excursion reverses, the locomotive stays at the western
+// end. Coupling gaps follow the same curve as the individual coaches.
+priv fn pass_train(mut grid:[u32],s:MapBox,offset:i32) {
+    let center=160.925+offset.to_f64()*0.0042
+    for k in 0i32..84 {
+        let m=center+k.to_f64()-41.5
+        if m<=0.0 || m>=327.44 {continue}
+        let (x,y)=pass_line(m)
+        let fade=std.num.min(1.0,std.f64.min(m,327.44-m)/21.0)
+        let a=(256.0*fade).to_i32()
+        let joint=k==17 || k==18 || k==39 || k==40 || k==61 || k==62
+        let _=basin_ink(mut grid,s,x,y+0.16,0x231c19,a)
+        if joint {continue}
+        let body=if k<17 {0xff9c09u32} else {0x145fa2}
+        let roof=if k<5 {0xffee87u32} else if k<17 {0xff9915} else {0x98c4e5}
+        let _=basin_ink(mut grid,s,x,y-0.49,body,a)
+        let _=basin_ink(mut grid,s,x,y-0.94,body,a)
+        let _=basin_ink(mut grid,s,x,y-1.50,roof,a)
+    }
+}
+
+fn valley_railroad(mut grid:[u32],s:MapBox,ms:i64,roads:[u8],t:VegasTime)->bool {
+    if s.left>=11237 || s.right<=11111 || s.top>= -856 || s.bottom<= -889 ||
+        s.left<VALLEY_TILE_LEFT || s.top<VALLEY_TILE_TOP || s.right>VALLEY_TILE_RIGHT ||
+        s.bottom>VALLEY_TILE_BOTTOM || s.left>=s.right || s.top>=s.bottom ||
+        s.right-s.left>1281 || s.bottom-s.top>833 || grid.len()!=1281*833 ||
+        ms<0 || ms>253402300799999 || !pass_registered(roads) {return false}
+    pass_track(mut grid,s,20+t.daylight*236/256)
+    let (active,offset)=pass_trip(t,ms)
+    if active {pass_train(mut grid,s,offset)}
+    active
+}
