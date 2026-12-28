@@ -1,0 +1,86 @@
+namespace projector
+
+test "Growing pitches require the surveyed sheet, individual registration and exact material" {
+    assert pitch_registration(4,[],[])==0 && pitch_registration(3,[0u8;32],[])==0
+    assert pitch_registration(1,[],[])==0 && pitch_registration(2,[],[])==0
+    let fields=pitch_windows()
+    for i in 0u64..fields.len() {
+        let f=fields[i]
+        let bit=1u32<<i.to_u32()
+        let kind=if i<5 {GROW_WEST_BALL} else if i<7 {GROW_SUNSET_BALL} else {GROW_SOCCER}
+        let x=(f.left+f.right)/2
+        let y=(f.top+f.bottom)/2
+        assert pitch_grass(bit,kind,x,y)
+        assert !pitch_grass(255-bit,kind,x,y)
+        assert !pitch_grass(255,GROW_LAWN,x,y)
+        assert !pitch_grass(bit,kind,f.left-1,y) && !pitch_grass(bit,kind,x,f.bottom+1)
+        assert !pitch_grass(bit,if kind==GROW_SOCCER {GROW_SUNSET_BALL} else {GROW_SOCCER},x,y)
+    }
+}
+
+test "Growing pitches exclude artificial, untyped and conflicting surface examples" {
+    // Three artificial rectangles, a synthetic ball field and a soccer
+    // pitch with conflicting city and OSM descriptions. None may enter
+    // any of the three measured field groups, even with all gates open.
+    for sample in [(2925i32,305i32),(-341,452),(-1138,-162),(-2009,2037),(1255,-1139)] {
+        for kind in [GROW_WEST_BALL,GROW_SUNSET_BALL,GROW_SOCCER] {
+            assert !pitch_grass(255,kind,sample.0,sample.1)
+        }
+    }
+    // Opposite sides of the Sunset Park fence between #3–6 and #8–9.
+    assert pitch_grass(255,GROW_SUNSET_BALL,3608,490)
+    assert !pitch_grass(255,GROW_SUNSET_BALL,3608,501)
+    assert pitch_grass(255,GROW_SUNSET_BALL,3875,811)
+    assert !pitch_grass(255,GROW_SUNSET_BALL,3875,804)
+}
+
+test "Growing pitches keep seasonal timing separate from lawns and preserve unlit colours" {
+    let winter=growing_date(VegasTime{year:2024,month:1,day:15})
+    let july=growing_date(VegasTime{year:2024,month:7,day:15})
+    let sep=growing_date(VegasTime{year:2024,month:9,day:15})
+    for kind in [GROW_WEST_BALL,GROW_SUNSET_BALL,GROW_SOCCER] {
+        let dry=growing_ink(kind,winter)
+        let sun=growing_ink(kind,july)
+        assert dry.r>sun.r && dry.g<sun.g && dry.b>sun.b
+        assert dry!=growing_ink(GROW_LAWN,winter)
+        assert growing_sky(dry,sky_bands(0))==GrowingInk{}
+        assert growing_sky(dry,sky_bands(65536))==dry
+        let previous=growing_ink(kind,growing_date(VegasTime{month:12,day:31}))
+        for i in 0i32..366 {
+            let date=vegas_date((vegas_january(2024)+i).to_i64()*86400000+72000000)
+            let next=growing_ink(kind,growing_date(date))
+            assert std.i32.abs(previous.r-next.r)<=2
+            assert std.i32.abs(previous.g-next.g)<=1 && std.i32.abs(previous.b-next.b)<=1
+            previous=next
+        }
+    }
+    assert growing_ink(GROW_WEST_BALL,july).g>growing_ink(GROW_WEST_BALL,sep).g
+    assert growing_ink(GROW_SUNSET_BALL,july).g<growing_ink(GROW_SUNSET_BALL,sep).g
+}
+
+test "Growing pitches restore just their registered sparse cells when rewound" {
+    let clear=Vec.filled(GROW_ROWS,GROW_ROWS.to_u32())
+    let plants=GrowingMap{south:.Some(clear)}
+    let y=480i32
+    let x=3608i32
+    let rows=Vec.filled(GROW_ROWS,GROW_ROWS.to_u32())
+    for i in (y-NORTH_TOP+1).to_u64()..GROW_ROWS {rows[i]+=1}
+    rows.push(((x-WEST_LEFT).to_u32()<<8)|GROW_SUNSET_BALL)
+    plants.valley=.Some(rows)
+    let original=day_grade(0x73934d)
+    let winter=VegasTime{month:1,day:15}
+    let summer=VegasTime{month:7,day:15}
+    let dry=[original;3]
+    for step in 0i32..4 {
+        let t=if step==1 {summer} else {winter}
+        let light=if step==2 {0i32} else {65536}
+        assert growing_update(mut plants,t,light)
+        let row=[original;3]
+        growing_row(mut row,x-1,y,plants)
+        assert row[0]==original && row[2]==original
+        if step==0 {dry=row;assert row[1]!=original}
+        if step==1 {assert row[1]!=dry[1]}
+        if step==2 {assert row[1]==original}
+        if step==3 {assert row[1]==dry[1]}
+    }
+}
