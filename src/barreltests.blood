@@ -1,0 +1,195 @@
+namespace projector
+
+priv fn barrel_at(ms:i64)->BarrelMeet {
+    barrel_meet(vegas_date(ms),DistrictClock{now:ms,phase:ms})
+}
+
+test "Horseman's Park keeps practice, break and barrel racing on Friday May 8" {
+    let practice=1778284800000i64
+    let race=1778293800000i64
+    assert barrel_at(practice-600000).setup==0 && barrel_at(practice-1).rider==0
+    let p=barrel_at(practice+10000)
+    assert p.practice && p.setup==256 && p.rider==256 && p.age==8000 && p.lamps==0
+    let active=0i32
+    for i in 0i64..80 {
+        let d=barrel_at(practice+i*90000+10000)
+        if d.rider>0 {active+=1}
+        assert barrel_at(practice+i*90000+40000).rider==0
+    }
+    assert active>0 && active<80
+    for i in 0i64..180 {
+        let d=barrel_at(practice+7200000+i*10000)
+        assert d.setup==256 && !d.practice && d.rider==0
+    }
+    for i in 0i64..30 {
+        let d=barrel_at(race+i*60000+8100)
+        assert d.rider==256 && d.age==8100 && !d.practice && d.lamps>0 && d.slot==i.to_i32()
+        assert barrel_at(race+i*60000+29705).rider==0
+    }
+    assert barrel_at(race+1800000).rider==0 && barrel_at(race+2400000).setup==0
+    for ms in [1709236800000i64,1778380208100,1778466608100,1798790400000,1809829808100] {
+        assert barrel_at(ms)==BarrelMeet{}
+    }
+}
+
+priv fn barrel_gap(a:MapPin,b:MapPin)->f64 {
+    std.f64.sqrt((a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y))
+}
+
+test "Horseman's Park standard cloverleaf clears all three drums at a continuous speed" {
+    let pin=barrel_pin(0)
+    assert std.f64.abs(pin.x+27.0-60.0*0.3048)<0.0001
+    assert std.f64.abs(barrel_gap(pin,barrel_pin(1))-90.0*0.3048)<0.0001
+    for i in 0i32..2 {assert std.f64.abs(barrel_gap(barrel_pin(i),barrel_pin(2))-105.0*0.3048)<0.0001}
+    let close=[0i32;3]
+    let fast=0.0f64
+    let last=barrel_run(0)
+    let old_speed=2.0f64
+    for k in 1i32..=2970 {
+        let ms=k*10
+        let q=barrel_run(ms)
+        let speed=100.0*barrel_gap(q,last)
+        fast=std.f64.max(fast,speed)
+        assert speed>1.3 && speed<14.0 && std.f64.abs(speed-old_speed)<0.09
+        assert barrel_footing(q.x,q.y)==1
+        if ms>4000 && ms<25705 {assert q.x> -27.0} else {assert q.x<= -27.0}
+        for i in 0i32..3 {
+            let b=barrel_pin(i)
+            let r=barrel_gap(q,b)
+            assert r>=2.7499
+            if r<2.7501 {
+                let turn=(last.x-b.x)*(q.y-b.y)-(last.y-b.y)*(q.x-b.x)
+                if i==0 {assert turn>0.0} else {assert turn<0.0}
+                close[i.to_u64()]+=1
+            }
+        }
+        old_speed=speed
+        last=q
+    }
+    assert fast>11.0 && close[0]>=227 && close[1]>=231 && close[2]>=188
+    assert barrel_gap(barrel_run(0),barrel_run(29705))<0.0001
+    assert barrel_gap(barrel_run(4000),barrel_run(25705))<0.0001
+    assert barrel_footing( -49.0,2.0)==1 && barrel_footing( -49.0,8.0)==3
+    assert barrel_footing(48.0,23.0)==0 && barrel_footing(0.0,25.0)==0
+}
+
+test "Horseman's Park changes dust and footing with weather and blocks a hidden sample" {
+    let ms=1778293808100i64
+    let t=vegas_date(ms)
+    let rain=barrel_meet(t,DistrictClock{now:ms,phase:ms,sky:Conditions{rain:true}})
+    let windy=barrel_meet(t,DistrictClock{now:ms,phase:ms,sky:Conditions{speed:22,at:ms}})
+    assert rain.wet==256 && rain.rider==256 && rain.age==8100 && rain.lamps>0
+    assert windy.wet==0 && windy.east!=0 && windy.south!=0
+    assert !barrel_registered([]) && !barrel_visible(south_pan(0,0)) && !barrel_open([],7960, -3015)
+    let sun=Vec.filled(SOLAR_BASE,255u8)
+    let u=3980-NORTH_LEFT
+    let v= -1508-NORTH_TOP
+    let k=33+2*((v/2)*SOLAR_W+u/2).to_u64()
+    assert barrel_open(sun,7960, -3015)
+    sun[k]=0
+    for y in -3017i32.. -3014 {
+        for x in 7959i32..7962 {assert !barrel_open(sun,x,y)}
+    }
+}
+
+test "Horseman's Park keeps lights and rider aligned through an edge crop and rewind" {
+    let grid=SolarGrid{data:.Some(Vec.filled(SOLAR_BASE,255u8))}
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let ref=Vec.filled(100*77,0u32)
+    let at=1778293823200i64
+    for i in 0i32..10 {
+        let p=match i {
+            4=>valley_pan(7960-2560, -3328),5=>valley_pan(6680, -3015),
+            6=>valley_pan(7968-2560, -3013),_=>valley_pan(6680+i%2, -3328+(i/2)%2)
+        }
+        let ms=match i {7=>at-9200,8=>1778380200000i64,_=>at}
+        let tiles=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        barrel_draw(mut pix,mut keys,mut tiles,p,grid,vegas_date(ms),barrel_at(ms))
+        let changed=0i32
+        let count=0i32
+        for j in 0u64..ref.len() {
+            let x=7910+(j%100).to_i32()-p.x
+            let y= -3055+(j/100).to_i32()-p.y
+            if x<0 || y<0 || x>=2560 || y>=1664 {continue}
+            let k=(y*2560+x).to_u64()
+            if i==0 {ref[j]=pix[k]}
+            if pix[k]!=ref[j] {changed+=1}
+            if pix[k]==0 {continue}
+            count+=1
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(512*row+col).to_u64()]==0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+            if i<9 {pix[k]=0}
+        }
+        if i==7 || i==8 {assert changed>20} else {assert changed==0}
+        assert count>250
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+
+    // A dirt sample beside the lip on Dec 27 at 15:30 PST. Move the
+    // synthetic horizon on and off while keeping the actual pose fixed.
+    let winter=1798414200000i64
+    let field=Vec.filled(SUN_TILES,0u8)
+    grid.x=SOLAR_W-SUN_W
+    let col=(7952-2*NORTH_LEFT)/2
+    let row=( -2994-2*NORTH_TOP)/2
+    field[((row/2)*SUN_W+col/2-grid.x).to_u64()]=255
+    grid.shade=.Some(field)
+    let bare=0u32
+    let lip=0u32
+    for step in 0i32..5 {
+        let p=valley_pan(6680+step%2, -3328+step%2)
+        let tiles=0u64
+        grid.bands=if step==3 {2i32} else {3}
+        grid.strength=if step==0 || step==4 {0i32} else {73}
+        barrel_draw(mut pix,mut keys,mut tiles,p,grid,vegas_date(winter),barrel_at(winter))
+        let k=(( -2994-p.y)*2560+7952-p.x).to_u64()
+        if step==0 {bare=pix[k];lip=pix[k+1]}
+        assert bare!=0 && lip!=0 && pix[k+1]==lip
+        if step==1 || step==2 {
+            assert pix[k]==solar_tone(bare,73) && pix[k]!=bare
+        } else {assert pix[k]==bare}
+    }
+}
+
+test "Horseman's Park averages four horizon cells across negative Y without double shading" {
+    // The even corner is the last column and row of one SUN1 tile.
+    // Half a sample to the right and down touches four different tiles.
+    let x=7960i32
+    let y= -3014i32
+    let col=(x-2*NORTH_LEFT)/4
+    let row=(y-2*NORTH_TOP)/4
+    let left=SOLAR_W-SUN_W
+    let i=(row*SUN_W+col-left).to_u64()
+    let mask=Vec.filled(SOLAR_BASE,0u8)
+    let k=32+2*(row*SOLAR_W+col).to_u64()
+    let stride=2*SOLAR_W.to_u64()
+    for off in [k,k+2,k+stride,k+stride+2] {mask[off+1]=15}
+    assert barrel_open(mask,x+1,y+1)
+    let field=Vec.filled(2*SUN_TILES,0u8)
+    let below=i+SUN_W.to_u64()
+    field[SUN_TILES+i]=15
+    field[i+1]=255
+    field[below]=128
+    field[SUN_TILES+below+1]=48
+    let g=SolarGrid{x:left,strength:100,shade:.Some(field)}
+    assert barrel_power(g,mask,x,y)==22
+    assert barrel_power(g,mask,x+2,y)==100
+    assert barrel_power(g,mask,x,y+2)==50
+    assert barrel_power(g,mask,x+2,y+2)==9
+    assert barrel_power(g,mask,x+1,y+1)==45
+    // A mixed-height tile ignores short tips. A missing neighbour
+    // invalidates the whole interpolation, never just one quarter of it.
+    mask[k]=1
+    assert barrel_power(g,mask,x,y)==0 && barrel_power(g,mask,x+1,y+1)==40
+    mask[k+stride+3]=0
+    assert !barrel_open(mask,x+1,y+1)
+    g.y=row+1
+    assert barrel_power(g,mask,x+2,y)==0
+}

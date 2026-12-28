@@ -1,10 +1,10 @@
-# 179 things to look for in Las Vegas
+# 184 things to look for in Las Vegas
 
 **Try the winter rink at [Fontainebleau](#the-strat-fontainebleau-and-the-convention-center) (38), then the summer pool on the same deck (42).** For a surprise that lasts only seconds, catch the photo at the Welcome sign (69) or the Town Square balloon drop (80).
 
 **Click a bold date to replay it in the browser.** The replay links open the city at the indicated camera and Las Vegas time. The clock runs at normal speed. Reload to start again, or use **Now** to return to the present at the same spot. Times and crowds describe a simulation. They do not establish what happened on the street.
 
-[Regional replays](#beyond-the-old-city-limits) · [Tropicana and nearby stops](#tropicana-and-nearby-stops) · [Open the city](https://xberenguer.github.io/mini-world-blood/) · [Chance encounters](#streets-crossings-and-roadside-surprises) · [Winter rink and summer pool](#the-strat-fontainebleau-and-the-convention-center) · [Recent additions](#more-places-to-visit) · [Neon and the growing year](#neon-and-the-growing-year) · [West valley replays](#three-west-valley-replays) · [Replay examples](#replay-an-exact-moment)
+[Park dates and regional details](#two-park-dates-and-three-regional-details) · [Regional replays](#beyond-the-old-city-limits) · [Tropicana and nearby stops](#tropicana-and-nearby-stops) · [Open the city](https://xberenguer.github.io/mini-world-blood/) · [Chance encounters](#streets-crossings-and-roadside-surprises) · [Winter rink and summer pool](#the-strat-fontainebleau-and-the-convention-center) · [Recent additions](#more-places-to-visit) · [Neon and the growing year](#neon-and-the-growing-year) · [West valley replays](#three-west-valley-replays) · [Replay examples](#replay-an-exact-moment)
 
 | Winter at Fontainebleau | Two cars stop on I-15 |
 | :---: | :---: |
@@ -360,6 +360,18 @@ The positions of people, wildlife and vehicles are estimates.
 | 178 | [Henderson on I‑11](OUTERHOMES.md#past-college-drive) | Watch headlights pass below Horizon Drive toward College Drive as the two carriageways curve. **[Dec 28, 2026 at 17:29:28](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,16640,-1344)** |
 | 179 | [The Horizon Drive exit](OUTERHOMES.md#take-exit-20) | Look for a turn signal on northbound I‑11. Follow the car down the ramp as it slows twice. **[Dec 28, 2026 at 17:29:28](https://xberenguer.github.io/mini-world-blood/#view=1798507768300,16640,-1344)** |
 
+## Two park dates and three regional details
+
+These five replay targets are awaiting desktop and browser review. The links select a camera and time. A published build may still show just the underlying map. The first two dates are historical. For 182–184, load the regional map. The cart and practice are modeled visits, and the Sloan example follows the sun.
+
+| No. | Place | What to look for at Las Vegas time |
+| --- | --- | --- |
+| 180 | [Silverado Ranch Park](HARMONIES.md) | Follow the visitor in turquoise from the harp to the banjo during the 2026 installation. **[Feb 24, 2026 at 11:00:15.500](https://xberenguer.github.io/mini-world-blood/#view=1771959615500,6900,4400)** |
+| 181 | [Horseman's Park](BARRELS.md) | The rider rounds the third red barrel and heads back toward the east gate. **[May 8, 2026 at 19:30:20](https://xberenguer.github.io/mini-world-blood/#view=1778293820000,6680,-3328)** |
+| 182 | [Callville Bay handcart](REGIONAL-ACTIVITY.md#callville-bay) | On the diagonal walkway, watch for an orange load on the way out and a dark basket on the return. **[Dec 14, 2026 at 13:35:24](https://xberenguer.github.io/mini-world-blood/#view=1797284124000,22136,-16342)** |
+| 183 | [Aventura Park](REGIONAL-ACTIVITY.md#aventura-park) | On the north field, follow the pale ball from the yellow shirt to the pink shirt. **[Sep 24, 2026 at 16:28:28.673](https://xberenguer.github.io/mini-world-blood/#view=1790292508673,13568,5824)** |
+| 184 | [Sloan bend](REGIONAL-ACTIVITY.md#sloan-bend) | Compare the west walls of four industrial buildings south of center with the same view two hours earlier. **[Jun 21, 2026 at 16:00:00](https://xberenguer.github.io/mini-world-blood/#view=1782082800000,11244,11580)** |
+
 ## What actually reaches the screen
 
 - **Shared renderer.** The desktop and [browser bridge](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/web/bridge.blood.in) reach [draw_view](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/living.blood#L284) through [window_observations](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/windowcity.blood) or the Linux [run_city](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/living.blood) loop. Original Strip activity goes through [panel_services](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/living.blood#L38) and [scheduled_foreground](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/guests.blood#L305). Extended scenes use [district_view](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/farview.blood#L77) and [cached_district_layer](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/regional.blood#L40). Neighborhood overlays can skip a mismatched survey. Tiny effects may blend into surrounding printable cells or be hidden by a roof. The final pass is [ASCII](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/asciifinish.blood).
@@ -388,7 +400,7 @@ Each bold date opens a [browser replay](BROWSER.md#replay-a-moment). On a prepar
 ```
 
 <details>
-<summary>Show the 212 city replay times and cameras</summary>
+<summary>Show the 214 city replay times and cameras</summary>
 
 Replace the three numbers in the command with one row below. They give Unix milliseconds, horizontal pan and vertical pan. Each browser link uses the same three values, separated by commas. The table includes selected test moments from [valley activity](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/valleyactivity.blood#L39), [event checks](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/eventcheck.blood#L5) and the linked scene notes.
 
@@ -606,11 +618,13 @@ Replace the three numbers in the command with one row below. They give Unix mill
 | 163 | Turquoise disc from the short tee | `1774728003900 6072 365` |
 | 164 | Flushed | `1798437512000 0 0` |
 | 165 | Crying | `1798437558000 0 0` |
+| 180 | Silverado Ranch Park, first crank | `1771959615500 6900 4400` |
+| 181 | Horseman's Park, third barrel | `1778293820000 6680 -3328` |
 
 </details>
 
 <details>
-<summary>Show the 14 regional cameras for items 166–179</summary>
+<summary>Show the 17 regional replays for items 166–179 and 182–184</summary>
 
 With [all six regional files](BROWSER.md#stage-the-optional-region) installed, use
 `./projector --mountain-proof` with one row of numbers. For instance,
@@ -632,5 +646,8 @@ With [all six regional files](BROWSER.md#stage-the-optional-region) installed, u
 | 177 | Highlands Gardens Park | `1798412400000 -9984 -5952` |
 | 178 | Henderson on I‑11 | `1798507768074 16640 -1344` |
 | 179 | The Horizon Drive exit | `1798507768300 16640 -1344` |
+| 182 | Callville Bay, loaded handcart | `1797284124000 22136 -16342` |
+| 183 | Aventura Park, third pass | `1790292508673 13568 5824` |
+| 184 | Sloan, west walls | `1782082800000 11244 11580` |
 
 </details>

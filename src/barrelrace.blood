@@ -1,0 +1,115 @@
+namespace projector
+
+// Horseman's Park, uncovered main arena. Friday's time-only runs
+// and the race start appear on two NGRA calendars. Riding order,
+// durations, lighting and pattern fit are modeled in docs/BARRELS.md.
+@derive(Copy,Eq)
+struct BarrelMeet {
+    setup:i32=0,lamps:i32=0,rider:i32=0,age:i32=0,slot:i32=0,practice:bool=false
+    wet:i32=0,east:i32=0,south:i32=0
+}
+
+fn barrel_visible(p:Pan)->bool {
+    p.valley && p.x+2560>7910 && p.x<8010 && p.y+1664> -3055 && p.y< -2978
+}
+
+fn barrel_registered(raw:[u8])->bool {
+    // Gate, clock, three drums and the perimeter. Clear of the
+    // optional sunlight correction at the southeast corner.
+    site_stamp(raw,[3991i32, -1519,3986, -1514,3977, -1513,3985, -1508,
+        3973, -1505,3967, -1501,3984, -1519,3964, -1505,3974, -1498,3994, -1513],
+        3,3)==0x047accd787aa2cae
+}
+
+fn barrel_meet(t:VegasTime,clock:DistrictClock)->BarrelMeet {
+    let sky=if clock.sky.interpolated {clock.sky} else {settled(clock.sky)}
+    let d=BarrelMeet{wet:std.num.max(sky.wet,sky.storm_light),east:sky.east,south:sky.south}
+    if t.year!=2026 || t.month!=5 || t.day!=8 {return d}
+    let ms=minute_ms(t,clock.now).to_i32()
+    let setup=lamp_fade(std.num.min(ms-60600000,72600000-ms),600000)
+    if setup==0 {return d}
+    d.setup=setup
+    d.lamps=setup*(256-t.daylight)/256
+    let practice=ms>=61200000 && ms<68400000
+    let race=ms>=70200000 && ms<72000000
+    if !practice && !race {return d}
+    let interval=if practice {90000i32} else {60000}
+    let elapsed=if practice {ms-61200000} else {ms-70200000}
+    let slot=elapsed/interval
+    // Let some practice slots go by with the gate empty.
+    if practice && slot!=0 && grain(slot,5800)%4==0 {return d}
+    let age=if practice {elapsed%interval*4/5} else {elapsed%interval}
+    d.practice=practice
+    d.slot=slot
+    d.age=age
+    d.rider=lamp_fade(std.num.min(age,29705-age),900)
+    d
+}
+
+// Long axis points west and slightly south from the east gate.
+// Local coordinates are metres down the lane and across to the right.
+fn barrel_origin()->MapPin {site_origin(36.1118878378, -115.0492833333)}
+fn barrel_point(origin:MapPin,x:f64,y:f64,h:f64)->MapPin {
+    site_point(origin, -0.99955*x-0.03000*y, -0.03000*x+0.99955*y,h)
+}
+
+fn barrel_pin(i:i32)->MapPin {
+    // 60 ft from timer to row, 90 ft across, 105 ft to the third.
+    if i==2 {return MapPin{x:20.203866925,y:0.0}}
+    MapPin{x: -8.712,y:if i==0 {13.716f64} else { -13.716}}
+}
+
+priv fn barrel_arc(i:i32,angle:f64)->MapPin {
+    let c=barrel_pin(i)
+    MapPin{x:c.x+2.75*std.f64.cos(angle),y:c.y+2.75*std.f64.sin(angle)}
+}
+
+priv fn barrel_blend(u:f64,a:f64,b:f64,start:f64,end:f64)->f64 {
+    // Cubic Hermite with specified entry and exit velocities.
+    a+(b-a)*roof_curve(u)+u*(1.0-u)*(start*(1.0-u)-end*u)
+}
+
+priv fn barrel_line(u:f64,a:MapPin,b:MapPin,start:f64,end:f64)->MapPin {
+    let w=barrel_blend(u,0.0,1.0,start,end)
+    MapPin{x:a.x+(b.x-a.x)*w,y:a.y+(b.y-a.y)*w}
+}
+
+// Tangents to the three 2.75 m turns. The first and second share
+// an inside tangent. The second and third use an outside tangent.
+// The return crosses the timing line and slows before reaching the gate.
+fn barrel_run(age:i32)->MapPin {
+    let ms=std.num.clamp(age,0,29705)
+    let clock=MapPin{x: -27.0,y:0.0}
+    if ms<4000 {
+        let u=ms.to_f64()/4000.0
+        return MapPin{x:barrel_blend(u, -48.0, -27.0,8.0,34.655),
+            y:barrel_blend(u,2.0,0.0,0.0,19.976)}
+    }
+    let a= -1.047884734f64
+    let b=3.343456595f64
+    let c=0.201863941f64
+    let e=2.013707371f64
+    let f= -1.629087271f64
+    if ms<6967 {
+        return barrel_line((ms-4000).to_f64()/2967.0,clock,barrel_arc(0,a),
+            10.0*2.967/22.694,5.3*2.967/22.694)
+    }
+    if ms<9245 {return barrel_arc(0,a+(b-a)*(ms-6967).to_f64()/2278.0)}
+    if ms<12845 {
+        let v=5.3*3.6/26.874981
+        return barrel_line((ms-9245).to_f64()/3600.0,barrel_arc(0,b),barrel_arc(1,c),v,v)
+    }
+    if ms<15165 {return barrel_arc(1,c+(e-std.f64.TAU-c)*(ms-12845).to_f64()/2320.0)}
+    if ms<19215 {
+        let v=5.3*4.05/32.004
+        return barrel_line((ms-15165).to_f64()/4050.0,barrel_arc(1,e),barrel_arc(2,e),v,v)
+    }
+    if ms<21105 {return barrel_arc(2,e+(f-e)*(ms-19215).to_f64()/1890.0)}
+    if ms<25705 {
+        return barrel_line((ms-21105).to_f64()/4600.0,barrel_arc(2,f),clock,
+            5.3*4.6/47.123694,10.4*4.6/47.123694)
+    }
+    let u=(ms-25705).to_f64()/4000.0
+    MapPin{x:barrel_blend(u, -27.0, -48.0, -41.529, -5.6),
+        y:barrel_blend(u,0.0,2.0,2.424,0.0)}
+}

@@ -1,0 +1,54 @@
+namespace projector
+
+// West faces of the four existing industrial footprints at the Sloan
+// bend. OSM ways 374522522, 374522519, 374522517 and 374522513.
+// Invert strip_xy on the shadow per metre. The horizontal sun points
+// the opposite way. Wall normals range from (-.974,.225) to (-.973,.231).
+priv fn sloan_west_gain(l:BasinLight)->u32 {
+    if l.strength<=0 || l.level<=0 {return 0}
+    let e=(0.195327*l.shift.x-0.267761*l.shift.y)/0.104025233969
+    let n=( -0.186376*l.shift.x-0.277079*l.shift.y)/0.104025233969
+    let cosine=(0.9736*e-0.228*n)/std.f64.sqrt(1.0+e*e+n*n)
+    // Skip grazing directions that might put a neighbour in the ray.
+    // The existing direct-light gate also falls away at the horizon.
+    let facing=roof_curve((cosine-0.32)/0.18)
+    let light=std.num.min(100,l.strength).to_f64()
+    std.f64.round(2.56*light*std.f64.clamp(cosine,0.0,1.0)*facing).to_u32()
+}
+
+// Move only the day component toward the existing lit low-wall tone.
+// The middle pair already averages one light and one dark half-column.
+priv fn sloan_wall_colour(day:u32,night:u32,k:u32,l:BasinLight)->u32 {
+    let c=twilight(0xb1968b,day,k)
+    if l.level>=65536 {c} else {sun_pixel(c,night,l.sky)}
+}
+
+// Called only after a cold BSN1 pass, before lot coverage or traffic.
+// Fail closed on a changed block, material or previously painted sample.
+priv fn sloan_walls(mut out:[u32],data:[u8],at:u64,start:u64,l:BasinLight) {
+    let gain=sloan_west_gain(l)
+    if gain==0 || basin_pair(data,at)!=5 ||
+        basin_pair(data,at+8+231*2)!=232 || basin_pair(data,at+8+232*2)!=233 {return}
+    let p=start+231*192
+    if p+384>data.len() || std.hash.crc32c(data[p..p+192])!=0x1ce4f1a7 ||
+        std.hash.crc32c(data[p+192..p+384])!=0x772553f0 {return}
+    sloan_wall_strip(mut out,data[..8256],data[p..p+384],gain,l)
+}
+
+priv fn sloan_wall_strip(mut out:[u32],data:[u8],rows:[u8],gain:u32,l:BasinLight) {
+    if out.len()!=65536 || data.len()!=8256 || rows.len()!=384 || gain==0 || gain>256 {return}
+    let x=[61u64,63,67,67,68,68]
+    let y=[56u64,57,61,62,62,63]
+    let changed=[0u32;6]
+    for i in 0u64..6 {
+        let j=(x[i]/8-7)*64+(y[i]%8)*8+x[i]%8
+        let word=std.bytes.load_u32_le(rows,3*j)&0xffffff
+        if word>>20!=3 {return}
+        let day=std.bytes.load_u32_le(data,64+4*(word&1023).to_u64())&0xffffff
+        let expected=if x[i]==67 {0x867271u32} else {0x5d4f52}
+        if day!=expected || out[y[i]*256+x[i]]!=basin_colour(data,word,l,0) {return}
+        let night=std.bytes.load_u32_le(data,4160+4*((word>>10)&1023).to_u64())&0xffffff
+        changed[i]=sloan_wall_colour(day,night,gain,l)
+    }
+    for i in 0u64..6 {out[y[i]*256+x[i]]=changed[i]}
+}

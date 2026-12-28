@@ -1,0 +1,87 @@
+namespace projector
+
+// Callville Bay. A modeled visitor pushes a loaded handcart, pauses,
+// then pulls it back empty. No particular guest, slip, trip or cart bay.
+// The local-hour gate is a subset of the marina's posted day hours.
+priv fn callville_age(t:VegasTime,ms:i64)->i32 {
+    if t.hour<9 || t.hour>=15 || t.daylight<=0 || ms<0 || ms>253402300799999 {return -1}
+    let day=(t.year*512+t.month*32+t.day).to_i64()
+    let seed=auto_seed(day,20570+t.hour*60)
+    if seed>=200000 {return -1}
+    let first=5+seed%50
+    let minute=t.hour*60+first
+    if minute<t.dawn+30 || minute+2>t.sunset-30 {return -1}
+    let age=(t.minute-first)*60000+(ms%60000).to_i32()
+    if age<0 || age>=102000 { -1} else {age}
+}
+
+// Two seconds of acceleration and braking, steady walking in between.
+priv fn callville_leg(age:i32,span:i32)->f64 {
+    let a=std.num.clamp(age,0,span).to_f64()
+    let b=span.to_f64()-a
+    let distance=if a<2000.0 {a*a/4000.0}
+        else if b<2000.0 {span.to_f64()-2000.0-b*b/4000.0} else {a-1000.0}
+    distance/(span.to_f64()-2000.0)
+}
+
+priv fn callville_station(age:i32)->f64 {
+    10.0+52.0*(callville_leg(age,48000)-callville_leg(age-60000,42000))
+}
+
+// Repeat the axis of the central kind-0 line in mead_sweep. The selected
+// 10..62 metre interval ends before the first modeled bulb at station 72.
+// Ground offsets follow the same inverse metric as the walk across x=11776.
+priv fn callville_paint(mut grid:[u32],s:MapBox,raw:[u8],age:i32,light:i32)->bool {
+    let origin=mead_origin(11768,-7792)
+    if raw.len()<mead_origin(11790,-7780)+3-origin || light<=0 || light>256 {return false}
+    let d=callville_station(age)
+    let ax=berth_axis(51.0,-19.0)
+    let cx=std.f64.floor(11767.0+51.0*d/ax.span).to_i32()
+    let cy=std.f64.floor(-7781.0-19.0*d/ax.span).to_i32()
+    let left=std.num.max(cx-3,std.num.max(s.left,11768))
+    let right=std.num.min(cx+4,std.num.min(s.right,11791))
+    let top=std.num.max(cy-2,std.num.max(s.top,-7792))
+    let bottom=std.num.min(cy+3,std.num.min(s.bottom,-7779))
+    if left>=right || top>=bottom {return false}
+    let load=std.num.clamp(55000-age,0,2000)*256/2000
+    let basket=twilight(0xff4615,0x253f52,load.to_u32())
+    let hit=false
+    for y in top..bottom {
+        let v=(y+7781).to_f64()
+        for x in left..right {
+            let u=(x-11767).to_f64()
+            let along=u*ax.tx+v*ax.ty
+            let r=(u*ax.nx+v*ax.ny)/3.1
+            if std.f64.abs(r)>=1.0 || along<6.0 || along>64.55 {continue}
+            if (raw[mead_origin(x,y)-origin+2]&15)!=7 {continue}
+            // Sub-cell contrast weights, not the physical dimensions of a cart.
+            let a=(along-d)/2.55
+            let b=(along-d+1.7)/2.3
+            let power=light.to_f64()*(1.0-r*r)
+            let cart=(power*std.f64.max(0.0,1.0-a*a)+0.5).to_u32()
+            let coat=(power*std.f64.max(0.0,1.0-b*b)+0.5).to_u32()
+            if cart==0 && coat==0 {continue}
+            let k=((y-s.top)*1281+x-s.left).to_u64()
+            grid[k]=twilight(basket,twilight(0x006682,grid[k],coat),cart)
+            hit=true
+        }
+    }
+    hit
+}
+
+// Fresh exterior grid only. Reuse the existing regional dry-weather fade.
+fn valley_cart(mut grid:[u32],s:MapBox,ms:i64,raw:[u8],t:VegasTime,sky:Conditions)->bool {
+    if s.right<=11768 || s.left>=11791 || s.bottom<= -7792 || s.top>= -7779 ||
+        s.left<VALLEY_TILE_LEFT || s.top<VALLEY_TILE_TOP ||
+        s.right>VALLEY_TILE_RIGHT || s.bottom>VALLEY_TILE_BOTTOM ||
+        s.left>=s.right || s.top>=s.bottom || s.right-s.left>1281 || s.bottom-s.top>833 ||
+        grid.len()!=CROP_SIZE || raw.len()!=RIDGE_GRID {return false}
+    let age=callville_age(t,ms)
+    if age<=0 {return false}
+    let fade=std.num.min(256,std.num.min(age,102000-age)*256/3000)
+    let light=std.num.min(fade,std.num.clamp(t.daylight,0,256))*calico_dry(sky)/256
+    if light<=0 {return false}
+    // Pass a borrowed local wet-mask window with the original row stride.
+    let rows=raw[mead_origin(11768,-7792)..mead_origin(11790,-7780)+3]
+    callville_paint(mut grid,s,rows,age,light)
+}

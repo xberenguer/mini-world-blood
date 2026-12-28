@@ -1,0 +1,153 @@
+namespace projector
+
+// Two whole eight-cell groups and eight interior glyph rows. The first
+// glyph row is even. Include the right and bottom camera half-step taps.
+priv fn outing_keys(grid:[u32],parity:i32)->[u32;128] {
+    let view=[0u32;1160]
+    for y in 0u64..29 {
+        let p=1281*y
+        sample_span(mut view[y*40..y*40+40],grid[p..p+1322],parity%2==1,parity>=2)
+    }
+    let keys=[0u32;128]
+    for j in 0u64..8 {
+        let first=if j%2==0 {1u64} else {2}
+        for g in 0u64..2 {
+            let i=(7*j+1)/2*40+g*20
+            let cells=grouped_ink(view[i..i+20],view[i+40..i+60],
+                view[i+80..i+100],view[i+120..i+140],first,3-first,35)
+            for k in 0u64..8 {
+                let ch=cells[k]>>24
+                assert ch>=32 && ch<=126
+                keys[j*16+g*8+k]=cells[k]
+            }
+        }
+    }
+    keys
+}
+
+test "Cart load changes at the same station in every pan parity and never reaches a dry knot" {
+    let s=MapBox{left:11768,top: -7794,right:11809,bottom: -7764}
+    let base=0xe7bd81u32
+    let out=Vec.filled(1281*30,base)
+    let back=Vec.filled(1281*30,base)
+    let wet=Vec.filled(7*8195*4,7u8)
+    let dry=Vec.filled(7*8195*4,0u8)
+    assert !callville_paint(mut out,s,[],24000,256)
+    assert !callville_paint(mut out,s,dry,24000,256)
+    assert callville_paint(mut out,s,wet,24000,256)
+    assert callville_paint(mut back,s,wet,81000,256)
+    for parity in 0i32..4 {
+        let a=outing_keys(out,parity)
+        let b=outing_keys(back,parity)
+        let peak=0i32
+        for k in 0u64..128 {
+            let red=((a[k]>>16)&255).to_i32()-((b[k]>>16)&255).to_i32()
+            peak=std.num.max(peak,red)
+        }
+        assert peak>=25
+    }
+    let count=0i32
+    for j in 0i32..30 {
+        for i in 0i32..41 {
+            let k=(j*1281+i).to_u64()
+            if out[k]==base {continue}
+            let x=s.left+i
+            let y=s.top+j
+            let one=MapBox{left:x,right:x+1,top:y,bottom:y+1}
+            let edge=[base,base]
+            assert callville_paint(mut edge,one,wet,24000,256)
+            assert edge[0]==out[k] && edge[1]==base
+            count+=1
+        }
+    }
+    assert count>=2
+    // A quiet fresh source must invalidate both the load and the return.
+    let clean=Vec.filled(1281*30,base)
+    assert !callville_paint(mut clean,s,wet,81000,calico_dry(Conditions{storm:true}))
+    let dirty=false
+    for j in 0u64..30 {
+        let i=1281*j
+        if changed_group(clean,i,back,i) {dirty=true}
+    }
+    assert dirty
+    let _=std.slice.copy_from(mut out[..],clean[..])
+    assert !callville_paint(mut out,s,wet,24000,0)
+    let restored=outing_keys(out,3)
+    for key in restored {assert (key&0xffffff)==base}
+}
+
+test "Aventura third pass keeps a bright ball between the shirts across both half steps" {
+    let s=MapBox{left:7424,top:3471,right:7465,bottom:3501}
+    let base=0x407c39u32
+    let field=Vec.filled(1281*30,base)
+    let p=aventura_project(aventura_ball(28673,0))
+    assert aventura_touch(mut field,s,p,256)
+    for parity in 0i32..4 {
+        let keys=outing_keys(field,parity)
+        let red=0u32
+        for key in keys {red=std.num.max(red,(key>>16)&255)}
+        assert red>=64+14
+    }
+}
+
+// Exercise the same compare unit on fresh, held, cleared and reverse
+// exposures. No actor may write back into a retained ground tile.
+test "Aventura clipped taps reproduce the full pass and disappear on a fresh wet frame" {
+    let s=MapBox{left:7424,top:3471,right:7465,bottom:3501}
+    let r=AventuraRun{age:28673,style:0}
+    let shade=solar_tone(0x407c39,70)
+    let field=Vec.filled(1281*30,shade)
+    let clean=Vec.filled(1281*30,shade)
+    let seek=Vec.filled(1281*30,shade)
+    assert aventura_paint(mut field,s,r,256)
+    assert aventura_paint(mut seek,s,AventuraRun{age:60000,style:0},256)
+    let _=std.slice.copy_from(mut seek[..],clean[..])
+    assert aventura_paint(mut seek,s,r,256)
+    assert !aventura_paint(mut clean,s,r,calico_dry(Conditions{interpolated:true,wet:256}))
+    let changed=0i32
+    for j in 0i32..30 {
+        for g in 0i32..2 {
+            let start=(j*1281+20*g).to_u64()
+            assert !changed_group(field,start,seek,start)
+            if changed_group(field,start,clean,start) {changed+=1}
+        }
+        for i in 0i32..41 {
+            let k=(j*1281+i).to_u64()
+            assert clean[k]==shade
+            if field[k]==shade {continue}
+            let x=s.left+i
+            let y=s.top+j
+            let one=MapBox{left:x,right:x+1,top:y,bottom:y+1}
+            let edge=[shade,shade]
+            assert aventura_paint(mut edge,one,r,256)
+            assert edge[0]==field[k] && edge[1]==shade
+        }
+    }
+    assert changed>=4
+    for parity in 0i32..4 {
+        let a=outing_keys(field,parity)
+        let b=outing_keys(clean,parity)
+        let count=0i32
+        for k in 0u64..128 {
+            assert (b[k]&0xffffff)==shade
+            if (a[k]&0xffffff)!=shade {count+=1}
+        }
+        assert count>=5
+    }
+}
+
+test "Aventura and Sloan leave the original regional surface intact without the basin survey" {
+    let ms=1790292508673i64
+    let t=vegas_date(ms)
+    let p=ridge_place(62)
+    let w=valley_tiles(p.x+1,p.y+1,false)
+    assert aventura_run(t,ms).age==28673
+    let base=0x345620u32
+    let grid=Vec.filled(CROP_SIZE,base)
+    assert !valley_aventura(mut grid,w.source,ms,[],t,Conditions{})
+    assert !valley_aventura(mut grid,w.source,ms,[0u8;64],t,Conditions{})
+    let light=basin_light(vegas_date(1782082800000),Conditions{})
+    assert sloan_west_gain(light)>0
+    assert basin_neighborhoods(mut grid[..65536],[],6144,6400,light,[],[],[],true)
+    for value in grid {assert value==base}
+}

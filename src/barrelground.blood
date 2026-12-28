@@ -1,0 +1,103 @@
+namespace projector
+
+// The county gives 325 by 160 ft. Fit the rounded corners and the
+// gap on the east rail to the 2024 aerial. The park survey otherwise
+// carries grass through much of this dirt arena.
+fn barrel_footing(a:f64,b:f64)->i32 {
+    let x=std.f64.max(0.0,std.f64.abs(a)-40.15)
+    let y=std.f64.max(0.0,std.f64.abs(b)-15.00)
+    let r=x*x+y*y
+    if r>88.0 {return 0}
+    if a< -46.0 && b> -1.9 && b<5.9 {return 1}
+    if r>51.0 {3i32} else if r>36.0 {2} else {1}
+}
+
+fn barrel_open(mask:[u8],x:i32,y:i32)->bool {
+    if mask.len()<SOLAR_BASE || x<7910 || x>=8010 || y< -3055 || y>= -2978 {return false}
+    let u=x-2*NORTH_LEFT
+    let v=y-2*NORTH_TOP
+    let a=u/2
+    let b=v/2
+    if !hacienda_traffic_ground(mask,a,b) || (u%2==1 && !hacienda_traffic_ground(mask,a+1,b)) {return false}
+    v%2==0 || (hacienda_traffic_ground(mask,a,b+1) && (u%2==0 || hacienda_traffic_ground(mask,a+1,b+1)))
+}
+
+// The opaque ring replaces already shaded survey ground. Read the
+// existing horizon only after barrel_open admitted every contributing
+// source sample. Subtract the map origin before halving negative Y.
+priv fn barrel_power(grid:SolarGrid,mask:[u8],x:i32,y:i32)->i32 {
+    if grid.strength<=0 || grid.bands<3 {return 0}
+    let .Some(shade)=grid.shade else {return 0}
+    if !solar_plane_size(shade.len()) {return 0}
+    let u=x-2*NORTH_LEFT
+    let v=y-2*NORTH_TOP
+    let cols=1+u%2
+    let rows=1+v%2
+    let sum=0i32
+    for j in 0i32..rows {
+        let row=v/2+j
+        let b=row/2-grid.y
+        if b<0 || b>=SUN_H {return 0}
+        for i in 0i32..cols {
+            let col=u/2+i
+            let a=col/2-grid.x
+            if a<0 || a>=SUN_W {return 0}
+            let at=(b*SUN_W+a).to_u64()
+            let w=if shade.len()==2*SUN_TILES && mask[32+2*((row/2)*SOLAR_W+col/2).to_u64()]==0 {
+                solar_weight(shade,at,col,row)
+            } else {shade[at].to_i32()}
+            sum+=(w*grid.strength+127)/255
+        }
+    }
+    let n=rows*cols
+    (sum+n/2)/n
+}
+
+priv fn barrel_ground(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        mask:[u8],origin:MapPin,t:VegasTime,d:BarrelMeet,grid:SolarGrid) {
+    let level=std.num.min(256,t.daylight+d.lamps*3/4)
+    let rail=twilight(0x4b3026,0x161425,level.to_u32())
+    let lip=twilight(0xf5d197,0x211f28,level.to_u32())
+    let tone=twilight(0xcf9862,0xe3bd8a,d.lamps.to_u32())
+    let dirt=twilight(tone,0x1b151f,(level*(256-d.wet/4)/256).to_u32())
+    let grain_size=1+level/21
+    for y in -3046i32.. -2984 {
+        if y<p.y || y>=p.y+1664 {continue}
+        for x in 7917i32..8004 {
+            if x<p.x || x>=p.x+2560 {continue}
+            let q=site_base(origin,x,y)
+            let a= -0.99955*q.x-0.03*q.y
+            let b= -0.03000*q.x+0.99955*q.y
+            let part=barrel_footing(a,b)
+            if part==0 || !barrel_open(mask,x,y) {continue}
+            let fleck=grain(x,y+4096)%grain_size-grain_size/2
+            // The aerial shows grooming passes parallel to the long
+            // rails. Turn them around the ends and soften in the dark.
+            let oval=std.f64.max(0.0,std.f64.abs(a)-24.0)
+            let row=std.f64.sqrt(oval*oval+b*b).to_i32()
+            let groove=if row%6<2 {grain_size} else { -grain_size/3}
+            let earth=tint(dirt,fleck-groove)
+            let ink=if part==3 {rail} else if part==2 {lip} else {earth}
+            if part==1 {
+                let power=barrel_power(grid,mask,x,y)
+                if power>0 {ink=solar_tone(earth,power)}
+            }
+            hotel_dot(mut pix,mut keys,mut tiles,x-p.x,y-p.y,ink,256)
+        }
+    }
+    if d.lamps<=0 {return}
+    // Only the evening session uses the estimated pool of arena light.
+    // The fixture count and exact positions are illustrative.
+    for a in [ -31.0f64,31.0] {
+        for b in [ -24.5f64,24.5] {
+            let q=barrel_point(origin,a,b,12.0)
+            let foot=barrel_point(origin,a,b,0.0)
+            park_line(mut pix,mut keys,mut tiles,p,foot,q,0x423946,d.lamps)
+            for u in [ -1.8f64, -1.2, -0.6,0.0,0.6,1.2,1.8] {
+                for v in [ -1.12f64, -0.56,0.0,0.56,1.12] {
+                    park_dot(mut pix,mut keys,mut tiles,p,MapPin{x:q.x+u,y:q.y+v},0xfff7cb,std.num.min(256,d.lamps*3/2))
+                }
+            }
+        }
+    }
+}
