@@ -25,6 +25,12 @@ Both desktop launch modes start on the central Strip and wait for your input. Th
 
 Only launches with `--at X Y` print a line such as `Held view 6072 365` to standard output at startup and when a manually selected view settles. X and Y are signed pixel offsets from the central view. The app clamps them to the loaded map and discards any previous camera motion. A launcher may reuse the last complete line when updating. Neither the renderer nor the menu writes a preference or a camera file.
 
+## Returning to a saved view on Linux
+
+On a regional installation, let go of the border and leave the view still for about two seconds. The next start resumes there, even at Lake Mead. Returning to the Strip and letting it settle replaces that saved view.
+
+With fewer map layers the camera opens at the nearest available edge. A routine history update keeps the original coordinates for the next full launch. Moving to a different place on the smaller map replaces them. Older releases can still read the shorter camera path.
+
 ## Moving around
 
 Each half of the 200-pixel border points to its nearest corner. The center passes through. Only the exposed part of the wallpaper receives input. The same split applies in the focused Mac window after fitting the image.

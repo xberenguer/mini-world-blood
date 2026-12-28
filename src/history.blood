@@ -38,10 +38,10 @@ struct Ledger {
     observation:i64=0,direction:i32=0,knots:i32=0,clouds:i32=0,rain:bool=false,storm:bool=false
     guests:Vec<GuestMemory>,drivers:TrafficHistory,rooms:Vec<RoomReturn>,samples:Vec<Interval>
     map_pan:Option<StoredPan>,north_pan:Option<StoredPan>,valley_pan:Option<StoredPan>,west_pan:Option<StoredPan>
-    summerlin_pan:Option<StoredPan>
+    summerlin_pan:Option<StoredPan>,ridge_pan:Option<StoredPan>
 }
 fn blank_ledger()->Ledger {
-    Ledger{map_pan:.None,north_pan:.None,valley_pan:.None,west_pan:.None,summerlin_pan:.None,guests:Vec.filled(0,GuestMemory{}),drivers:TrafficHistory{},rooms:Vec.filled(0,RoomReturn{}),samples:Vec.filled(0,Interval{})}
+    Ledger{map_pan:.None,north_pan:.None,valley_pan:.None,west_pan:.None,summerlin_pan:.None,ridge_pan:.None,guests:Vec.filled(0,GuestMemory{}),drivers:TrafficHistory{},rooms:Vec.filled(0,RoomReturn{}),samples:Vec.filled(0,Interval{})}
 }
 fn valid_ledger(a:Ledger)->bool {
     if a.version!=1 || a.epoch<1577836800000 || a.epoch>4102444800000 {return false}
@@ -73,6 +73,13 @@ fn valid_ledger(a:Ledger)->bool {
         if p.x<PAN_SUMMERLIN || p.x>=PAN_FAR_WEST || p.y<PAN_NORTH || p.y>PAN_FAR_SOUTH {return false}
         let fallback=loaded_camera(a,true,true,true,true)
         if fallback.x!=PAN_FAR_WEST || fallback.y!=p.y {return false}
+    }
+    if a.ridge_pan is .Some(p) {
+        if p.x<RIDGE_LEFT || p.x>RIDGE_RIGHT || p.y<RIDGE_TOP || p.y>RIDGE_BOTTOM {return false}
+        let clipped=summerlin_pan(p.x,p.y)
+        if clipped.x==p.x && clipped.y==p.y {return false}
+        let fallback=available_camera(a,true,true,true,true,true)
+        if fallback.x!=clipped.x || fallback.y!=clipped.y {return false}
     }
     if a.observation<0 || a.observation>a.epoch+30000 || a.knots<0 || a.knots>32 ||
         a.clouds<0 || a.clouds>8 || a.direction<0 || a.direction>360 {return false}
@@ -169,8 +176,17 @@ fn available_camera(a:Ledger,expanded:bool,north:bool,valley:bool,west:bool,summ
     summerlin_pan(p.x,p.y)
 }
 
+// Only the host that actually loaded the regional atlas may resume its
+// camera. Older readers and reduced maps still get the same v1 chain.
+fn regional_camera(a:Ledger,base:Pan,mountains:bool)->Pan {
+    if !mountains || !base.summerlin {return base}
+    if a.ridge_pan is .Some(p) {return ridge_pan(p.x,p.y)}
+    ridge_pan(base.x,base.y)
+}
+
 fn camera_moved(a:Ledger,p:Pan)->bool {
-    let before=available_camera(a,p.extended,p.north,p.valley,p.west,p.summerlin)
+    let base=available_camera(a,p.extended,p.north,p.valley,p.west,p.summerlin)
+    let before=regional_camera(a,base,p.mountains)
     p.x!=before.x || p.y!=before.y
 }
 
@@ -183,8 +199,17 @@ fn remember_pan(mut a:Ledger,p:Pan) {
     a.valley_pan=.None
     a.west_pan=.None
     a.summerlin_pan=.None
+    a.ridge_pan=.None
     let x=p.x
     let y=p.y
+    if p.extended && p.north && p.valley && p.west && p.summerlin && p.mountains {
+        let clipped=summerlin_pan(x,y)
+        if x!=clipped.x || y!=clipped.y {
+            a.ridge_pan=.Some(StoredPan{x:x,y:y})
+            x=clipped.x
+            y=clipped.y
+        }
+    }
     if p.extended && p.north && p.valley && p.west && p.summerlin && x<PAN_FAR_WEST {
         a.summerlin_pan=.Some(StoredPan{x:x,y:y})
         x=PAN_FAR_WEST
