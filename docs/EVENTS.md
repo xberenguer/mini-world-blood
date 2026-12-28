@@ -1,4 +1,4 @@
-# 176 things to look for in Las Vegas
+# 178 things to look for in Las Vegas
 
 **Try the winter rink at [Fontainebleau](#the-strat-fontainebleau-and-the-convention-center) (38), then the summer pool on the same deck (42).** For a surprise that lasts only seconds, catch the photo at the Welcome sign (69) or the Town Square balloon drop (80).
 
@@ -338,9 +338,9 @@ Follow the street from The Orleans to Koval and Paradise. Open each date separat
 | :---: | :---: |
 | <a href="https://xberenguer.github.io/mini-world-blood/#view=1791150723500,-930,-12108"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-speedway.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-speedway.gif?v=28r2" alt="The group of cars follows the bank through the north bend of the main oval." width="380"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1797732422000,-14532,-5510"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-gilcrease.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-gilcrease.gif?v=28r2" alt="A wagon headlamp passes three strings of lights at Gilcrease Orchard." width="380"></picture></a> |
 
-The [valley guide](VALLEYPLAN.md) has all eleven clips with full views.
+The [valley guide](VALLEYPLAN.md) has all thirteen clips with full views.
 Choose **Load map** to open a replay in the browser. The extra download
-is 430 MB. Published schedules and surveyed sites guide the simulation.
+is 436 MB. Published schedules and surveyed sites guide the simulation.
 The positions of people, wildlife and vehicles are estimates.
 
 | No. | Place | What to look for at Las Vegas time |
@@ -356,6 +356,8 @@ The positions of people, wildlife and vehicles are estimates.
 | 174 | [Boulder Basin](BOULDER.md) | Look behind the amber stern for two spreading lines of foam. **[Jun 20, 2026 at 08:10:20](https://xberenguer.github.io/mini-world-blood/#view=1781968220550,23490,-13372)** |
 | 175 | [Callville Bay dock lights](HARBORS.md) | Warm lights emerge between the floating docks at dusk. The [clip](VALLEYPLAN.md#across-the-water) speeds up the change. **[Dec 14, 2026 at 15:30:00](https://xberenguer.github.io/mini-world-blood/#view=1797291000000,22136,-16342)** |
 | 176 | [A year on Charleston Peak](VALLEYPLAN.md#above-the-valley) | Compare winter and summer on the same slope. The [animation](VALLEYPLAN.md#above-the-valley) advances three days per frame. **[Jan 01, 2026 at 12:00:00](https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-35040,10912)** |
+| 177 | [Highlands Gardens Park](OUTERHOMES.md#from-afternoon-to-morning) | Afternoon shadows turn toward the park. Move the clock through dusk and midnight to compare the lit windows. **[Dec 27, 2026 at 15:00](https://xberenguer.github.io/mini-world-blood/#view=1798412400000,-9984,-5952)** |
+| 178 | [Henderson on I‑11](OUTERHOMES.md#past-college-drive) | Watch headlights pass below Horizon Drive toward College Drive as the two carriageways curve. **[Dec 28, 2026 at 17:29:28](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,16640,-1344)** |
 
 ## What actually reaches the screen
 
@@ -607,9 +609,9 @@ Replace the three numbers in the command with one row below. They give Unix mill
 </details>
 
 <details>
-<summary>Show the 11 regional cameras for items 166–176</summary>
+<summary>Show the 13 regional cameras for items 166–178</summary>
 
-With [all five regional files](BROWSER.md#stage-the-optional-region) installed, use
+With [all six regional files](BROWSER.md#stage-the-optional-region) installed, use
 `./projector --mountain-proof` with one row of numbers. For instance,
 `./projector --mountain-proof 1791150723500 -930 -12108` opens the Speedway.
 
@@ -626,5 +628,7 @@ With [all five regional files](BROWSER.md#stage-the-optional-region) installed, 
 | 174 | Boulder Basin | `1781968220550 23490 -13372` |
 | 175 | Callville Bay dock lights | `1797291000000 22136 -16342` |
 | 176 | A year on Charleston Peak | `1767297600000 -35040 10912` |
+| 177 | Highlands Gardens Park | `1798412400000 -9984 -5952` |
+| 178 | Henderson on I‑11 | `1798507768074 16640 -1344` |
 
 </details>

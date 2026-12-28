@@ -1,0 +1,125 @@
+namespace projector
+
+test "Outer roofs reject partial files and isolate nearby sections" {
+    let v=Vec.filled(VALLEY_LOTS_SIZE,0u8)
+    assert !valley_lots_valid([]) && !valley_lots_valid(v)
+    assert !lots_near(v,0,0) && !lots_near(v,127,83)
+    // Place a single row in the very last section.
+    std.bytes.store_u32_le_slice(mut v,LOT_START-4,1)
+    assert lots_near(v,127,83) && lots_near(v,126,82)
+    assert !lots_near(v,125,82) && !lots_near(v,127,81)
+    assert !lots_near(v,128,83) && !lots_near(v,127,84)
+    assert !lots_near(v[..VALLEY_LOTS_SIZE-1],127,83)
+    assert !lots_near(v, -1,0) && !lots_near(v,0, -1)
+    let out=Vec.filled(65536,0x203040u32)
+    valley_lots(mut out,v,[],127,83,BasinLight{})
+    for p in out {assert p==0x203040}
+}
+
+test "Outer roofs sweep over both sides of a section join without darkening twice" {
+    let left=Vec.filled(65536,0u8)
+    let right=Vec.filled(65536,0u8)
+    let whole=Vec.filled(65536,0u8)
+    for dx in [ -3.4f64,2.2] {
+        let l=BasinLight{strength:81,shift:MapPin{x:dx,y:0.8}}
+        let ray=lot_sun(l,9)
+        lot_shadow(mut left,252,45,9,ray,81)
+        lot_shadow(mut right, -4,45,9,ray,81)
+        lot_shadow(mut right, -4,45,9,ray,81)
+        lot_shadow(mut whole,124,45,9,ray,81)
+    }
+    let hits=0i32
+    for y in 0u64..256 {
+        for x in 0u64..256 {
+            let k=y*256+x
+            assert whole[k]==(if x<128 {left[k+128]} else {right[k-128]})
+            if whole[k]!=0 {hits+=1}
+        }
+    }
+    assert hits>60
+    assert lot_sun(BasinLight{strength:0,shift:MapPin{x:1.5,y:1.0}},7).steps==0
+    let limit=lot_sun(BasinLight{strength:1,shift:MapPin{x:5.0,y: -2.5}},11)
+    assert limit.steps==48 && limit.x==48 && limit.y<0
+}
+
+test "Outer roofs keep eaves and wall windows continuous at corners and protect water" {
+    let ink=0x111215u32
+    let whole=Vec.filled(65536,ink)
+    let mask=Vec.filled(65536,0u8)
+    let span=[254u8,1,8,63,9,1,2,5]
+    let l=BasinLight{level:21760,sky:sky_bands(21760),strength:40,windows:65}
+    lot_draw(mut whole,mut mask,span,0,126,129,8,l)
+    for y in 0i32..2 {
+        for x in 0i32..2 {
+            let out=Vec.filled(65536,ink)
+            let depth=Vec.filled(65536,0u8)
+            lot_draw(mut out,mut depth,span,0,254-x*256,257-y*256,8,l)
+            for v in 0i32..4 {
+                for u in 0i32..8 {
+                    let px=254+u-256*x
+                    let py=254+v-256*y
+                    if px>=0 && px<256 && py>=0 && py<256 {
+                        let p=(py*256+px).to_u64()
+                        let q=((126+v)*256+126+u).to_u64()
+                        assert out[p]==whole[q] && out[p]!=ink && depth[p]==mask[q]
+                    }
+                }
+            }
+        }
+    }
+    // Construct a tiny published-style 8x8 block with building and lake.
+    let data=Vec.filled(4096,0u8)
+    data[16]=1
+    data[8+BASIN_BLOCK+2]=0x30
+    data[8+BASIN_BLOCK+5]=0x20
+    lot_reserve(mut mask,data,8)
+    lot_draw(mut whole,mut mask,span,0,0,3,8,l)
+    assert mask[0]==255 && mask[1]==255 && mask[2]==131
+    assert whole[0]==ink && whole[1]==ink && whole[2]!=ink
+}
+
+test "Outer roofs follow the Vegas clock with fewer windows lit overnight" {
+    let evening=vegas_date(1798430400000)
+    let night=vegas_date(1798452000000)
+    assert evening.hour==20 && night.hour==2
+    assert lot_windows(evening)>70 && lot_windows(night)<15
+    let prev=lot_windows(VegasTime{hour:23,minute:59})
+    for h in 0i32..24 {
+        for m in 0i32..60 {
+            let n=lot_windows(VegasTime{hour:h,minute:m})
+            assert std.i32.abs(n-prev)<=1 && n>=0 && n<=100
+            prev=n
+        }
+    }
+    let a=Vec.filled(65536,0u32)
+    let b=Vec.filled(65536,0u32)
+    let ma=Vec.filled(65536,0u8)
+    let mb=Vec.filled(65536,0u8)
+    let e=basin_light(evening,Conditions{})
+    let n=basin_light(night,Conditions{})
+    assert e.strength==0 && n.strength==0 && e.level==0 && n.level==0
+    for k in 0i32..32 {
+        let span=[0u8,0,18,k.to_u8(),7,1,2,5]
+        lot_draw(mut a,mut ma,span,0,k*7,18,7,e)
+        lot_draw(mut b,mut mb,span,0,k*7,18,7,n)
+    }
+    let changed=0i32
+    for k in 0u64..65536 {
+        if a[k]!=b[k] {
+            assert ma[k]==mb[k] && ma[k]<130 && luma(a[k])>luma(b[k])
+            changed+=1
+        }
+    }
+    assert changed>30
+}
+
+test "Outer roofs ease the sun across both pitches without a noon flash" {
+    assert lot_pitch(0.0,100)==0 && lot_pitch(0.1,0)==0
+    assert lot_pitch(1.0,100)==25 && lot_pitch( -1.0,100)== -25
+    for time in [1782067740000i64,1782073980000] {
+        let a=basin_light(vegas_date(time-60000),Conditions{})
+        let b=basin_light(vegas_date(time),Conditions{})
+        assert a.level==65536 && b.level==65536
+        assert std.i32.abs(a.pitch_x-b.pitch_x)<=1 && std.i32.abs(a.pitch_y-b.pitch_y)<=1
+    }
+}

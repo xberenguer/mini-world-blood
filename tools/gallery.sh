@@ -167,7 +167,7 @@ encode() {
 # frame count, simulation step in ms, playback fps, still frame index.
 if [[ $mode == site ]]; then
     if (( regional_only )); then : > shots; else cp "$root/tools/site-shots.txt" shots; fi
-    if [[ -f "$maps/index.html" ]] && grep -Fq 'data-region="20261228"' "$maps/index.html"; then
+    if [[ -f "$maps/index.html" ]] && grep -Fq 'data-region="20261228b"' "$maps/index.html"; then
         [[ "$capture" == --illustrated && ! -L "$maps/index.html" && -s summerlin.bin ]]
         # Use the exact release bytes. Do not pick up local packs or a
         # partial set, even when a lighter desktop fallback could run.

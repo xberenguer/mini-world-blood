@@ -23,21 +23,21 @@
 
 [Go to High Point Overlook](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,-17592,7598) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-red-rock.webp?v=28r2) · Dec 28, 2026 · 9:30 AM PST
 
-Open **Destinations → Mountains & Lake Mead** and choose a stop. Try [Calico Hills in the morning](https://xberenguer.github.io/mini-world-blood/#view=1798393056000,-14394,7460) or [Hemenway Harbor at noon](https://xberenguer.github.io/mini-world-blood/#view=1797364800000,25032,-9710). Choose **Load map** to continue. The city stays available while the map loads. The camera moves to the destination once all five files are ready. If you pan to a city boundary, **Explore farther** offers the same download while keeping your current position. **Home** takes you back to the central Strip.
+Open **Destinations → Mountains & Lake Mead** and choose a stop. Try [Calico Hills in the morning](https://xberenguer.github.io/mini-world-blood/#view=1798393056000,-14394,7460) or [Hemenway Harbor at noon](https://xberenguer.github.io/mini-world-blood/#view=1797364800000,25032,-9710). Choose **Load map** to continue. The city stays available while the map loads. The camera moves to the destination once all six files are ready. If you pan to a city boundary, **Explore farther** offers the same download while keeping your current position. **Home** takes you back to the central Strip.
 
-The regional download adds **430 MB** to the ordinary city and reserves **1,408 MiB** of WebAssembly memory in total. Browser overhead and textures use more. A slow connection, limited memory or an older browser can prevent loading. Normal startup and panning within the city do not request these files. An outer replay link also waits for your approval. You can cancel with Escape, the Cancel button or Home. The browser can keep the memory reservation until you refresh. Retrying reuses it.
+The regional download adds **436 MB** to the ordinary city and reserves **1,408 MiB** of WebAssembly memory in total. Browser overhead and textures use more. A slow connection, limited memory or an older browser can prevent loading. Normal startup and panning within the city do not request these files. An outer replay link also waits for your approval. You can cancel with Escape, the Cancel button or Home. The browser can keep the memory reservation until you refresh. Retrying reuses it.
 
 At Calico Hills, move east toward Summerlin. The old streets and the new terrain share a camera, a clock and a single final ASCII grid. See [coverage and limitations](VALLEYWORK.md#exploring-the-full-rectangle) for the difference in survey detail.
 
 ### Stage the optional region
 
-For an illustrated build with the western and district surveys already staged, run the following command from the project root. Use a new site directory outside Git. The [release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-region-20261228) contains only the five numerical layers. Add `--source /path/to/archives` to use local copies of the same gzip files.
+For an illustrated build with the western and district surveys already staged, run the following command from the project root. Use a new site directory outside Git. The [release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-region-20261228) provides five layers. The installer also fetches the [outer building layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-lots-20261228). Add `--source /path/to/archives` to use local copies of the same gzip files.
 
 ```sh
 python3 -B tools/terrain/stage.py site "$site"
 ```
 
-The installer checks the compressed and decoded sizes and hashes before it adds the menu to the generated page. The worker reads the five same-origin responses in sequence. Blood accepts each layer into staging, checks its length and content, then attaches the set at a frame boundary. A missing, damaged or oversized response leaves the previous map in place. A stalled transfer expires after 90 seconds without progress. Offline checks run with `python3 -B tools/terrain/test_stage.py` and `node --max-old-space-size=64 tests/worker-streams.mjs`.
+The installer checks the compressed and decoded sizes and hashes before it adds the menu to the generated page. The worker reads the six same-origin responses in sequence. Blood accepts each layer into staging, checks its length and content, then attaches the set at a frame boundary. A missing, damaged or oversized response leaves the previous map in place. A stalled transfer expires after 90 seconds without progress. Offline checks run with `python3 -B tools/terrain/test_stage.py` and `node --max-old-space-size=64 tests/worker-streams.mjs`.
 
 ## Replay a moment
 

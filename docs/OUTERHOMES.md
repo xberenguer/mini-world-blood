@@ -1,0 +1,106 @@
+# Homes and streets beyond the original city
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,-9984,-5952"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-highlands-day.webp?v=28n1" alt="Curving blocks of houses around the green strip at Highlands Gardens Park." width="840"></a>
+
+[Explore Highlands Gardens Park](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,-9984,-5952) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-highlands-day.webp?v=28n1) · Dec 28, 2026 · 9:30 AM PST
+
+The green bend at the center is [Highlands Gardens Park](https://www.openstreetmap.org/way/552742909). Follow the residential streets around the bend. Move left toward [Centennial and Valley](https://www.openstreetmap.org/node/5575200588) to see the change in the street grid.
+
+Open **Mountains & Lake Mead** from the Mac’s **LV** menu or from **Destinations** in the browser. Four new stops open these blocks directly. Each keeps your current clock. Clicking a picture opens the same camera at the time shown. The browser asks before loading the extra map.
+
+## From afternoon to morning
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798412400000,-9984,-5952"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-highlands-clock.webp?v=28n1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-highlands-clock.gif?v=28n1" alt="Sunlight leaves the roofs and different windows switch on and off around the park overnight." width="800"></picture></a>
+
+[Start at three in the afternoon](https://xberenguer.github.io/mini-world-blood/#view=1798412400000,-9984,-5952) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-highlands-clock-view.webp?v=28n1) · 15 minutes per frame · Dec 27, 2026 · 3:00 PM PST
+
+The clip advances from 3 PM to 8 AM in 15-minute steps. The link opens the scene at normal speed. Watch how the roof slopes catch the light before sunset. On the street side, a changing subset of windows stays warm. The two views below keep the exact same camera.
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798430400000,-9984,-5952"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-highlands-evening.webp?v=28n1" alt="Windows and streetlights in the north valley at eight in the evening." width="760"></a>
+
+[Open the evening view](https://xberenguer.github.io/mini-world-blood/#view=1798430400000,-9984,-5952) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-highlands-evening.webp?v=28n1) · Dec 27, 2026 · 8:00 PM PST
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798452000000,-9984,-5952"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-highlands-night.webp?v=28n1" alt="Fewer lit windows in the same blocks at two in the morning." width="760"></a>
+
+[Check the same blocks after midnight](https://xberenguer.github.io/mini-world-blood/#view=1798452000000,-9984,-5952) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-highlands-night.webp?v=28n1) · Dec 28, 2026 · 2:00 AM PST
+
+The lighting follows the Las Vegas clock and solar direction. Clouds soften the shadows. A roof casts no solar shadow at night. Window activity follows a simulated schedule, independent of real residents.
+
+## East along Warm Springs
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,15104,-4416"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-warm-springs.webp?v=28n1" alt="An older Henderson street grid meets curving subdivisions above a green park." width="840"></a>
+
+[Go to Warm Springs and Racetrack](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,15104,-4416) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-warm-springs.webp?v=28n1) · Dec 28, 2026 · 9:30 AM PST
+
+[Warm Springs and Racetrack](https://www.openstreetmap.org/node/5302741812) is above and right of center. Look for the transition from long straight blocks to tight curves. Some roads run through open ground. A road alone never creates a row of houses.
+
+## Past College Drive
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798507768074,16640,-1344"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-college.webp?v=28n1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-college.gif?v=28n1" alt="Headlights and red taillights pass each other on the divided freeway in Henderson." width="600"></picture></a>
+
+[Follow I‑11 past College Drive](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,16640,-1344) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-college-view.webp?v=28n1) · Normal speed · Dec 28, 2026 · 5:29 PM PST
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,16640,-1344"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-vista-park.webp?v=28n1" alt="I‑11 through the houses and streets near McCullough Vista Park." width="840"></a>
+
+[Explore the McCullough Vista area](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,16640,-1344) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-vista-park.webp?v=28n1) · Dec 28, 2026 · 9:30 AM PST
+
+Between College Drive and Horizon Drive, the two directions of I‑11 follow separate curves. Watch for vehicles disappearing under the Horizon decks. Just to the right of center, the green patch is [McCullough Vista Park](https://www.openstreetmap.org/way/469217443).
+
+[NDOT station 0030912](https://gis.dot.nv.gov/agsphs/rest/services/TRINA_Stations/FeatureServer/0/query?where=Name%3D%270030912%27&outFields=Name%2CLOCATION_D%2CAADT_2025&returnGeometry=false&f=json) lists 76,000 vehicles per day in its 2025 annual field. The [directional report](https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0030912.pdf) gives a more precise road figure of 76,229. We use the station field for the annual target and the report’s May 12–19, 2025 counts to distribute the traffic by hour and direction.
+
+The [Blood model](../src/valleycollege.blood) joins the two parts of Monday, averages Monday through Thursday and keeps separate Friday, Saturday and Sunday profiles. The resulting week has 532,000 simulated passages. Three lanes in each direction share the flow. Speeds, spacing and lane assignment are estimates. The episode covers the through lanes only.
+
+## South to Anthem Highlands
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798479000000,13568,5824"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-anthem.webp?v=28n1" alt="The divided roads at Bicentennial Parkway and Anthem Highlands Drive with Aventura Park farther down." width="840"></a>
+
+[Continue south to Anthem Highlands](https://xberenguer.github.io/mini-world-blood/#view=1798479000000,13568,5824) · [Full size](https://xberenguer.github.io/mini-world-blood/gallery/regional-anthem.webp?v=28n1) · Dec 28, 2026 · 9:30 AM PST
+
+Follow [Bicentennial and Anthem Highlands](https://www.openstreetmap.org/node/13464809372) near the center. [Aventura Park](https://www.openstreetmap.org/way/728287429) is lower in the full frame. The roads and building outlines share the same oblique projection as the Strip.
+
+## What the data can tell us
+
+The outer map now has **197,237 additional building outlines**. They include homes and larger structures. Heights, wall finishes, roof colors, vents and window schedules are illustrative. Microsoft inferred the outlines from imagery of different dates. The land-cover check can miss newer buildings. Some apparent gaps are survey gaps.
+
+The four stops cover very different street patterns. Here is the count of **additional outlines** whose center falls within each full 1,280 × 832 survey view. The count excludes buildings that were already on the map. One outline may cover several homes or an entire commercial building.
+
+| Stop | Additional outlines |
+| --- | ---: |
+| [Highlands Gardens Park](#homes-and-streets-beyond-the-original-city) | 7,568 |
+| [Warm Springs and Racetrack](#east-along-warm-springs) | 4,417 |
+| [McCullough Vista Park](#past-college-drive) | 5,141 |
+| [Bicentennial and Anthem Highlands](#south-to-anthem-highlands) | 5,796 |
+
+Across the full expansion, the new survey passed the following checks.
+
+| Local check | Result |
+| --- | ---: |
+| Outer candidates after bounds and geometry checks | 349,280 |
+| Clear after the road, water, roof and land-cover filters | 197,434 |
+| Retained after rejecting overlapping polygons | 197,237 |
+| Distinct ground samples | 4,441,907 |
+| Spans crossing a vertical section edge | 12,902 |
+| Raised roof rows crossing a horizontal edge | 6,277 |
+
+The [audit](../tools/terrain/audit_lots.py) checked every ground sample against the two road files, existing roof and water tags, and the original city boundary. It found no conflicts in this edition. A pitched roof can still appear in front of a road in the oblique view. The existing city remains authoritative inside its rectangle.
+
+The [Blood renderer](../src/valleylots.blood) reads neighboring sections for overhanging roofs and moving shadows. The final image always goes through the same 5 × 7 ASCII cells as the rest of the valley. The [street pass](../src/valleyroadfinish.blood) uses mapped widths for pavement and shoulders. It leaves painted markings and the night map intact.
+
+## Install or reproduce
+
+Use the [six-layer installer](VALLEYWORK.md#download-prepared-data) with a new directory. The [outer building layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-lots-20261228) adds 5,516,645 compressed bytes. If you already have all five original regional files, put copies in a fresh directory and add the verified, decoded `lots.bin` there. The original five files have the same hashes.
+
+To rebuild only the supplemental data, use the five registered files plus [Microsoft’s Nevada archive](https://minedbuildings.z5.web.core.windows.net/legacy/usbuildings-v2/Nevada.geojson.zip). Extract `Nevada.geojson` outside the checkout. Its SHA-256 is `0d99e0dd66a799d615689447e3f5014bff2f349cce0bf51fd105a1e69c39492b`. Python with NumPy and Shapely prepares numerical inputs. The simulation and the drawing run in Blood.
+
+```sh
+python3 -B tools/terrain/lots.py "$survey/Nevada.geojson" "$survey" "$survey/lots.bin"
+python3 -B tools/terrain/audit_lots.py "$survey"
+python3 -B -m unittest tools.terrain.test_lots
+blood test --release --guard -k 'Outer roofs' -k 'Outer streets'
+./projector --mountain-proof 1798479000000 -9984 -5952
+./projector --mountain-proof 1798507768074 16640 -1344
+```
+
+The [converter](../tools/terrain/lots.py) aligns the outlines to the street grid, excludes existing structures and requires built-up land under at least one quarter of each retained footprint. VLT1 contains a 32-byte header, 10,753 little-endian offsets in units of records, and eight-byte records. Each record stores local x and y, horizontal length, a stable material seed, estimated metres, roof group, relative row and total rows. The file contains no photographs, names or address fields.
+
+Derived database licensed under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Building data from [Microsoft US Building Footprints](https://github.com/microsoft/USBuildingFootprints). Road geometry, parks, and exclusion data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) via [Geofabrik](https://download.geofabrik.de/north-america/us/nevada.html). Land cover adapted from [ESA WorldCover 2021](https://esa-worldcover.org/en/data-access), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See the [terrain credits and processing](TERRAIN-BUILD.md) for the underlying map.

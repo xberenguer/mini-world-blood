@@ -41,6 +41,19 @@ class Staging(unittest.TestCase):
         self.assertEqual(set(self.site.iterdir()), self.before)
         self.assertEqual(self.index.read_text(), self.old)
 
+    def test_footprint_release_is_separate_and_required(self):
+        self.assertEqual(len(stage.SURVEY), 6)
+        with patch.object(stage.subprocess, "run") as execute:
+            for name, size, _ in stage.SURVEY:
+                stage.download(name, "target", size)
+                base = stage.LOTS_BASE if name == "lots.bin" else stage.BASE
+                self.assertEqual(execute.call_args[0][0][-1], f"{base}/{name}.gz")
+        self.assertNotEqual(stage.LOTS_BASE, stage.BASE)
+        (self.source / "lots.bin.gz").unlink()
+        with self.assertRaises(ValueError):
+            stage.stage("site", self.site, self.source)
+        self.unchanged()
+
     def test_site_and_native(self):
         stage.stage("site", self.site, self.source)
         self.assertIn(f'data-region="{stage.VERSION}"', self.index.read_text())

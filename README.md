@@ -2,7 +2,7 @@
 
 An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas keeps local time, down to the queues at traffic lights and the last fountain show at midnight.
 
-**[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · [176 things to find](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
+**[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · [178 things to find](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
 
 [Explore the full valley](docs/VALLEYPLAN.md) · [57 city animations](docs/WATCH.md) · [56 Sphere designs in pictures](docs/SPHERE-SHOWS.md) · [Replays by date](docs/REPLAYS.md) · [City details](docs/DETAILS.md) · [Ideas](docs/IDEAS.md)
 
@@ -47,6 +47,14 @@ Watch the fairways green up in spring. The small putting greens hold their color
 [Visit Spanish Trail in January](https://xberenguer.github.io/mini-world-blood/#view=1768507200000,-2880,3984) · [Compare July](https://xberenguer.github.io/mini-world-blood/#view=1784145600000,-2880,3984) · [How the seasons work](docs/GROWING.md)
 
 <sub>Public survey · © OpenStreetMap contributors · Microsoft building footprints (ODbL) · Contains modified Copernicus Sentinel data 2023–2026.</sub>
+
+## Neighborhoods beyond the Strip
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798412400000,-9984,-5952"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-highlands-clock.webp?v=28n1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-highlands-clock.gif?v=28n1" alt="Sunlight leaves the roofs and different windows switch on and off around the park overnight." width="800"></picture></a>
+
+[Start at three in the afternoon](https://xberenguer.github.io/mini-world-blood/#view=1798412400000,-9984,-5952) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-highlands-clock-view.webp?v=28n1) · 15 minutes per frame · Dec 27, 2026 · 3:00 PM PST
+
+Follow the shadows around Highlands Gardens Park and watch windows go dark across the north valley. [Explore four neighborhoods](docs/OUTERHOMES.md) or [follow I‑11 through Henderson](docs/OUTERHOMES.md#past-college-drive). The optional regional download adds 436 MB.
 
 ## New Year’s Eve
 
