@@ -1,0 +1,131 @@
+namespace projector
+
+// Use the first and last physical pixel, independently of the camera's
+// origin-relative integer division. Exercise every legal half-step.
+priv fn valley_axis_check(p:i32,n:i32,lo:i32,hi:i32,halo:bool,
+        start:i32,end:i32,a:i32,b:i32,first:i32,last:i32) {
+    assert start==std.f64.floor(p.to_f64()/2.0).to_i32()
+    assert end==std.f64.floor((p+n-1).to_f64()/2.0).to_i32()+1
+    assert a==if halo && start>lo {start-1} else {start}
+    assert b==if halo && end<hi {end+1} else {end}
+    assert lo+256*first<=a && a<lo+256*(first+1)
+    assert lo+256*(last-1)<b && b<=lo+256*last
+}
+
+test "Valley tiles cover every signed camera offset and clamp both halo edges" {
+    for halo in [false,true] {
+        for x in -37888i32..=25088 {
+            let w=valley_tiles(x,-1,halo)
+            assert w.x==x && w.y== -1
+            valley_axis_check(x,2560,-18944,13824,halo,w.source.left,w.source.right,
+                w.cover.left,w.cover.right,w.tiles.left,w.tiles.right)
+            assert w.tiles.right-w.tiles.left<=if halo {7i32} else {6}
+        }
+        for y in -21504i32..=19840 {
+            let w=valley_tiles(0,y,halo)
+            assert w.x==0 && w.y==y
+            valley_axis_check(y,1664,-10752,10752,halo,w.source.top,w.source.bottom,
+                w.cover.top,w.cover.bottom,w.tiles.top,w.tiles.bottom)
+            assert w.tiles.bottom-w.tiles.top<=5
+        }
+    }
+    assert valley_tiles(-1,-1,false).count==30
+    assert valley_tiles(0,-1,true).count==35
+    let low=(-2147483648i64).to_i32()
+    let a=valley_tiles(low,low,true)
+    let b=valley_tiles(2147483647,2147483647,true)
+    assert a.x== -37888 && a.y== -21504 && a.cover.left== -18944 && a.cover.top== -10752
+    assert b.x==25088 && b.y==19840 && b.cover.right==13824 && b.cover.bottom==10752
+    assert valley_tile(a,0).id==1 && valley_tile(b,b.count-1).id==10752
+    assert valley_tile(a,a.count).id==0 && valley_tile(b,0xffffffffffffffffu64).id==0
+    let malformed=a
+    malformed.x=low
+    assert valley_tile(malformed,1).id==0
+    malformed=a
+    malformed.tiles.right=malformed.tiles.left
+    assert valley_tile(malformed,0).id==0
+}
+
+priv fn valley_test_area(c:MapBox)->i32 {
+    (c.right-c.left)*(c.bottom-c.top)
+}
+
+priv fn valley_test_overlap(a:MapBox,b:MapBox)->i32 {
+    let w=std.num.min(a.right,b.right)-std.num.max(a.left,b.left)
+    let h=std.num.min(a.bottom,b.bottom)-std.num.max(a.top,b.top)
+    std.num.max(0,w)*std.num.max(0,h)
+}
+
+// Independently prove the clipped pieces partition exactly the exterior.
+// Matching area alone would allow two overlapping pieces to hide a hole.
+priv fn valley_test_pieces(tile:ValleyTile)->i32 {
+    let city=MapBox{left: -6243,right:4893,top: -1664,bottom:3200}
+    let total=0i32
+    assert tile.count<=2
+    for part in tile.outside[..tile.count] {
+        assert part.left<part.right && part.top<part.bottom
+        assert valley_test_overlap(part,tile.clip)==valley_test_area(part)
+        assert valley_test_overlap(part,city)==0
+        total+=valley_test_area(part)
+    }
+    if tile.count==2 {assert valley_test_overlap(tile.outside[0],tile.outside[1])==0}
+    assert total==valley_test_area(tile.clip)-valley_test_overlap(tile.clip,city)
+    total
+}
+
+test "Valley tiles give every regional tile a unique key and cut all four city corners" {
+    let total=0i32
+    let corners=0i32
+    for row in 0i32..84 {
+        for col in 0i32..128 {
+            let x=256*(col-74)
+            let y=256*(row-42)
+            let w=valley_tiles(2*x,2*y,false)
+            let k=(row-w.tiles.top)*(w.tiles.right-w.tiles.left)+col-w.tiles.left
+            let t=valley_tile(w,k.to_u64())
+            assert t.id==(1+128*row+col).to_u64()
+            assert t.x==x && t.y==y && t.x%256==0 && t.y%256==0
+            assert t.clip.left==x && t.clip.top==y && t.clip.right==x+256 && t.clip.bottom==y+256
+            total+=valley_test_pieces(t)
+            if t.count==2 {corners+=1}
+        }
+    }
+    assert corners==4 && total==32768*21504-11136*4864
+}
+
+test "Valley tiles place each partial row and column once across camera and city seams" {
+    let city=MapBox{left: -6243,right:4893,top: -1664,bottom:3200}
+    for halo in [false,true] {
+        for px in [-37888i32,-12486,-512,0,512,7226,25088] {
+            for py in [-21504i32,-3328,-512,0,512,4736,19840] {
+                for dx in -2i32..=2 {
+                    for dy in -2i32..=2 {
+                        let w=valley_tiles(px+dx,py+dy,halo)
+                        let x=w.cover.left
+                        let y=w.cover.top
+                        let last=0u64
+                        let total=0i32
+                        assert w.count>0 && w.count<=if halo {35u64} else {30}
+                        for k in 0u64..w.count {
+                            let t=valley_tile(w,k)
+                            let c=t.clip
+                            assert t.id>last && t.id<=10752
+                            assert c.left==x && c.top==y && c.left<c.right && c.top<c.bottom
+                            assert c.left>=t.x && c.right<=t.x+256 && c.top>=t.y && c.bottom<=t.y+256
+                            assert t.dx+2*(c.left-t.x)==2*c.left-w.x
+                            assert t.dy+2*(c.top-t.y)==2*c.top-w.y
+                            assert t.dx+2*(c.right-t.x)==2*c.right-w.x
+                            assert t.dy+2*(c.bottom-t.y)==2*c.bottom-w.y
+                            total+=valley_test_pieces(t)
+                            last=t.id
+                            x=c.right
+                            if x==w.cover.right {x=w.cover.left;y=c.bottom}
+                        }
+                        assert x==w.cover.left && y==w.cover.bottom
+                        assert total==valley_test_area(w.cover)-valley_test_overlap(w.cover,city)
+                    }
+                }
+            }
+        }
+    }
+}
