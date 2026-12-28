@@ -1,0 +1,98 @@
+namespace projector
+
+priv fn vgt_level(now:i64)->i32 {
+    vgt_activation(vegas_date(now),now)
+}
+
+test "VGT lighting uses local seasonal hours and fades after a staffed handoff" {
+    // Local closing time on March 31, April 1, September 30 and October 1.
+    for close in [1775012400000i64,1775102400000,1790827200000,1790910000000] {
+        assert vgt_level(close-1)==256
+        assert vgt_level(close)==256
+        assert vgt_level(close+1000)==128
+        assert vgt_level(close+2000)==0
+        assert vgt_level(close-3600000)==256
+        let opening=close-3600000*(vegas_date(close).hour-6).to_i64()
+        assert vegas_date(opening).hour==6 && vgt_level(opening)==256
+    }
+    let midday=1798488000000i64
+    let t=vegas_date(midday)
+    t.daylight=0
+    t.sunlight=0
+    assert vgt_activation(t,midday)==256
+    t.daylight=256
+    t.sunlight=65536
+    assert vgt_activation(t,midday)==256
+}
+
+test "VGT lighting renewals hold a full fifteen minutes across midnight and seeks" {
+    let midnight=1798444800000i64
+    // The last request on the previous date is 23:46:11.223.
+    assert vgt_level(midnight)==256
+    assert vgt_level(midnight+71223)==256
+    assert vgt_level(midnight+72223)==128
+    assert vgt_level(midnight+73223)==0
+    let first=midnight+36*60000+19670
+    let last=midnight+40*60000+4185
+    assert vgt_level(first-1)==0 && vgt_level(first)==256
+    assert vgt_level(first+902000)==256
+    assert vgt_level(last+900000)==256
+    assert vgt_level(last+901000)==128 && vgt_level(last+902000)==0
+    assert vgt_level(first)==256 && vgt_level(first-1)==0
+    let t=vegas_date(first-1)
+    t.daylight=256
+    assert vgt_activation(t,first-1)==0
+}
+
+test "VGT lighting measures elapsed time across both Pacific clock changes" {
+    // A request at 01:58:49.821 PST expires at 03:13:49.821 PDT.
+    let spring=1741514400000i64
+    assert vegas_date(spring-1).hour==1 && vegas_date(spring).hour==3
+    assert vgt_level(spring-1)==256 && vgt_level(spring)==256
+    assert vgt_level(spring+830821)==128 && vgt_level(spring+831821)==0
+    // The repeated autumn 01:10 has a different set of requests.
+    let fall=1825578000000i64
+    assert vegas_date(fall-1).hour==1 && vegas_date(fall).hour==1
+    assert vgt_level(fall)==256 && vgt_level(fall+185467)==128
+    assert vgt_level(fall-3600000+600000)==256 && vgt_level(fall+600000)==0
+}
+
+test "VGT lighting agrees with a forward timer through a year of quiet and shoulder hours" {
+    let start=1735718400000i64
+    let last=0i64
+    let minutes=[0i32,0]
+    let requests=[0i32,0]
+    let lit=[0i32,0]
+    // Prime the previous night. Sample just before each minute ends,
+    // after all possible requests in that minute and any closing fade.
+    for h in -4i64..8760 {
+        let hour=start+h*3600000
+        let t=vegas_date(hour)
+        let close=if t.month>=4 && t.month<=9 {21i32} else {20}
+        if t.hour>=6 && t.hour<close {
+            assert vgt_activation(t,hour)==256
+            last=0
+            continue
+        }
+        let band=if t.hour>=22 || t.hour<6 {0u64} else {1}
+        for k in 0i32..60 {
+            let now=hour+k.to_i64()*60000
+            let offset=vgt_request(now/60000,t.hour*60+k)
+            assert offset>= -1 && offset<60000
+            if offset>=0 {last=now+offset.to_i64()}
+            if h<0 {continue}
+            t.minute=k
+            t.second=59
+            let level=vgt_activation(t,now+59999)
+            let age=now+59999-last
+            let expected=if age>=902000 {0i32} else {vgt_release(age.to_i32()-900000)}
+            assert level==expected && level>=0 && level<=256
+            minutes[band]+=1
+            if offset>=0 {requests[band]+=1}
+            if level>=128 {lit[band]+=1}
+        }
+    }
+    assert minutes[0]==175200 && minutes[1]==32820
+    assert requests[0]==8584 && requests[1]==12721
+    assert lit[0]==95125 && lit[1]==32171
+}

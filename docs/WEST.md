@@ -12,7 +12,7 @@ Use one [Nevada extract from Geofabrik](https://download.geofabrik.de/north-amer
 ./projector --west-check
 ```
 
-The first command prepares the three earlier regions and their shared sunlight data. If those files already match the same extract, start with the second command. The last command renders nine local PPM frames at noon, sunset and night and two [Lake Sahara boat](SAHARA.md) frames. It also rewinds to calm water and checks that replay restores the exact image. Allow about 135 MiB for these checks in addition to the map. Preparation leaves a different existing file intact.
+The first command prepares the three earlier regions and their shared sunlight data. If those files already match the same extract, start with the second command. The last command renders nine local PPM frames at noon, sunset and night and two [Lake Sahara boat](SAHARA.md) frames. It also rewinds to calm water and checks that replay restores the exact image. The [North Las Vegas Airport](VGTHOURS.md) check adds two frames of the same field with its lights active and then quiet. Allow about 159 MiB for these checks in addition to the map. Preparation leaves a different existing file intact.
 
 Move left past the former Downtown edge. On a Mac the **LV → West valley** submenu is available with the verified layer installed. These are manual stops in display pixels.
 
