@@ -3,7 +3,7 @@ namespace projector
 // Sphere, Ticketmaster and CES listings checked 27 Dec 2026. Times are
 // local minutes after midnight. Positive = 75 min film, negative = stage
 // event. Dated starts are published. No live occupancy, attendance or
-// parking capacity is inferred. After January, replay sample film patterns.
+// parking capacity is inferred. Empty dates retain an empty schedule.
 @derive(Copy,Eq)
 struct SphereBill {
     starts:[i32;5]=[0i32;5], listed:bool=true
@@ -31,11 +31,53 @@ fn sphere_bill(t:VegasTime)->SphereBill {
         if d==30 {return SphereBill{starts:[660i32,840,-1230,0,0]}}
         return SphereBill{starts:[1020i32,1200,0,0,0]}
     }
-    // Historical examples only. Never repeat a dated concert.
-    if t.weekday==0 || t.weekday==6 {
-        return SphereBill{starts:[660i32,840,1020,1200,0],listed:false}
+    // Ticketmaster venue 189524, Feb 1-14. Metallica Feb 4/6, UNITY
+    // Feb 12/13. Suites and two-night passes are not separate starts.
+    if date>=20270201 && date<=20270214 {
+        let d=t.day
+        if d==4 {return SphereBill{starts:[840i32,-1230,0,0,0]}}
+        if d==5 {return SphereBill{starts:[840i32,1020,1200,0,0]}}
+        if d==6 {return SphereBill{starts:[660i32,840,-1230,0,0]}}
+        if d==7 {return SphereBill{starts:[660i32,840,1020,0,0]}}
+        if d==12 || d==13 {return SphereBill{starts:[660i32,840,1020,-1290,0]}}
+        if d==14 {return SphereBill{starts:[600i32,780,0,0,0]}}
+        return SphereBill{starts:[1020i32,1200,0,0,0]}
     }
-    SphereBill{starts:[1020i32,1200,0,0,0],listed:false}
+    // Venue 189524, selected spring 2027 bills. Count a performance once
+    // even if it has its own suites or admission products.
+    if date>=20270215 && date<=20270530 {
+        if date==20270215 || date==20270216 || date==20270217 || date==20270219 {
+            return SphereBill{starts:[840i32,1020,1200,0,0]}
+        }
+        if date==20270218 {
+            return SphereBill{starts:[840i32,-1230,0,0,0]}
+        }
+        if date==20270220 || date==20270225 || date==20270227 || date==20270304 ||
+            date==20270306 || date==20270311 || date==20270313 {
+            return SphereBill{starts:[660i32,840,-1230,0,0]}
+        }
+        if date==20270221 || date==20270314 {
+            return SphereBill{starts:[660i32,840,1020,0,0]}
+        }
+        if date==20270326 || date==20270327 {
+            return SphereBill{starts:[660i32,825,-1230,0,0]}
+        }
+        if date==20270402 || date==20270403 || date==20270408 || date==20270410 ||
+            date==20270415 || date==20270417 || date==20270418 || date==20270430 ||
+            date==20270501 || date==20270505 || date==20270507 || date==20270508 ||
+            date==20270512 || date==20270514 || date==20270515 || date==20270521 ||
+            date==20270523 || date==20270526 || date==20270528 || date==20270530 {
+            return SphereBill{starts:[660i32,-1200,0,0,0]}
+        }
+        if date==20270404 {
+            return SphereBill{starts:[-720i32,-1080,0,0,0]}
+        }
+        if date==20270411 || date==20270428 {
+            return SphereBill{starts:[840i32,-1200,0,0,0]}
+        }
+    }
+    // Do not create unscheduled films on empty or unreviewed dates.
+    SphereBill{listed:false}
 }
 
 @derive(Copy,Eq)
@@ -47,8 +89,30 @@ struct SphereVisit {
 // www.ces.tech/lenovo and www.ces.tech/keynotes, checked Dec 27.
 const SPHERE_CES_2027:i64=1799283600000
 
+// Ticketmaster parking passes 17006431176EFB93 and 1700636BD92BE795
+// open lots 60 min before the film. Doors are separate (45 min). Two
+// dated 10:00 PST first shows on Dec 28 and 30, 2026, both 18 UTC.
+priv fn sphere_early_plaza(start:i64)->bool {
+    start==1798480800000 || start==1798653600000
+}
+
+// Five separate Sphere concert parking passes, Dec 27/29/31 and
+// Jan 1/2. NYE starts at 22:00 PST, the other four at 20:00 PST.
+// Ticketmaster single-night parking, January 2027 (PST). Eagles
+// Jan 8/9, 15/16, 22/23 and Metallica Jan 28/30. Doors 19:00,
+// these lots 19:30, show 20:30. The two-night pass adds no visit.
+priv fn sphere_hour_pass(start:i64)->bool {
+    start==1798430400000 || start==1798603200000 || start==1798783200000 ||
+        start==1798862400000 || start==1798948800000 ||
+        start==1799469000000 || start==1799555400000 ||
+        start==1800073800000 || start==1800160200000 ||
+        start==1800678600000 || start==1800765000000 ||
+        start==1801197000000 || start==1801369800000
+}
+
 fn sphere_lead(start:i64,stage:bool)->i32 {
-    if !stage {return 52}
+    if stage && sphere_hour_pass(start) {return 60}
+    if !stage {return if sphere_early_plaza(start) {60i32} else {52}}
     if start==SPHERE_CES_2027 {150} else {98}
 }
 
@@ -58,13 +122,21 @@ fn sphere_visit(ms:i64,t:VegasTime)->SphereVisit {
     let carry=t.hour<2
     let local=if carry {vegas_date(ms-14400000)} else {t}
     let bill=sphere_bill(local)
-    let clock=((if carry {1440i32} else {0})+t.hour*60+t.minute)*60000+t.second*1000+(ms%1000).to_i32()
+    // Count elapsed minutes across a repeated 01:00 on the previous evening's clock.
+    let prior=if carry {1440+local.offset-t.offset} else {0}
+    let clock=(prior+t.hour*60+t.minute)*60000+t.second*1000+(ms%1000).to_i32()
     for slot in bill.starts {
         if slot==0 {break}
         let age=clock-std.i32.abs(slot)*60000
         // 135 minutes for concert dwell is a model, not a scheduled end.
         let start=ms-age.to_i64()
-        let duration=if slot<0 && start==SPHERE_CES_2027 {90i32} else if slot<0 {135} else {75}
+        // Sphere describes the April 2-4 engagement as two hours.
+        // Restrict this to those four performances, including both Sunday starts.
+        let weekend=local.year==2027 && local.month==4 &&
+            (((local.day==2 || local.day==3) && slot== -1200) ||
+            (local.day==4 && (slot== -720 || slot== -1080)))
+        let duration=if slot<0 && start==SPHERE_CES_2027 {90i32} else if weekend {120}
+            else if slot<0 {135} else {75}
         let early=sphere_lead(start,slot<0)
         let late=if slot<0 {55i32} else {36}
         if age< -early*60000 || age>=(duration+late)*60000 {continue}
@@ -86,7 +158,7 @@ struct SphereBay {
 fn sphere_bay(ev:SphereVisit,i:i32)->SphereBay {
     let seed=ev.start/60000
     let pick=auto_seed(seed,i)
-    let busy=if !ev.listed {57i32} else if ev.stage {87} else {66}
+    let busy=if ev.stage {87i32} else {66}
     if ev.minutes==0 || pick%100>=busy+auto_seed(seed,29)%12 {return SphereBay{}}
     let arrive=auto_seed(seed,40+i)
     let depart=auto_seed(seed,70+i)
@@ -94,6 +166,17 @@ fn sphere_bay(ev:SphereVisit,i:i32)->SphereBay {
     // Distribute arrivals through the pre-show window and allow a walk
     // back after the performance. The same driver retains the same bay.
     b.enter=if ev.stage { -840000-5*arrive} else { -420000-27*arrive/10}
+    // Retiming one already occupied south approach sample is a model.
+    // The opening is published. Neither queue nor occupancy is measured.
+    if !ev.stage && ev.listed && i==13 && sphere_early_plaza(ev.start) {
+        b.enter= -60*60000
+    }
+    // Dated passes open one hour before the event. Scale the same
+    // ordered draws into the 46 minutes before the last approach.
+    // No simultaneous clamping at opening. Keep the return sample.
+    if ev.stage && ev.listed && sphere_hour_pass(ev.start) {
+        b.enter= -840000-276*arrive/100
+    }
     if ev.stage && ev.start==SPHERE_CES_2027 && arrive>=666667 {
         // Estimated early visitors. Map the earliest third of the seed
         // range into 14:30–15:22 in the same order. No extra bookings.
@@ -130,6 +213,13 @@ fn sphere_parked(mut out:[u32],b:SphereBay,age:i32,day:i32) {
     let v=b.vy.to_f64()/5.0
     let x=b.x.to_f64()-travel*b.vx.to_f64()
     let y=b.y.to_f64()-travel*b.vy.to_f64()
+    sphere_body(mut out,b,day,RoadPoint{x:x,y:y,dx:u,dy:v},alpha,lamp,0,false)
+}
+fn sphere_body(mut out:[u32],b:SphereBay,day:i32,p:RoadPoint,alpha:i32,lamp:i32,brake:i32,reverse:bool) {
+    let x=p.x
+    let y=p.y
+    let u=p.dx
+    let v=p.dy
     let paint=[0xf8f2ebu32,0x32405a,0x9eafc5,0xffffff,0xba4d42,0x24303b,0xebd7b8,0x6588a2,0xd4d9e1,0x79787d]
     let colour=paint[b.paint.to_u64()]
     let roof=brighten(colour,(182+day*74/256).to_u32())
@@ -148,17 +238,19 @@ fn sphere_parked(mut out:[u32],b:SphereBay,age:i32,day:i32) {
         let level=lamp*alpha/256*(320-day)/320
         jet_ink(mut out,x+u,y+v,0xffefbb,level)
         jet_ink(mut out,x-u,y-v,0xff5443,level)
+        if brake>0 {jet_ink(mut out,x-u,y-v,0xff311b,brake*alpha/256)}
+        if reverse {jet_ink(mut out,x-u-0.6*v,y-v+0.6*u,0xfff6dd,alpha*(380-day)/380)}
     }
 }
 fn sphere_parking(mut out:[u32],ms:i64,t:VegasTime) {
     let ev=sphere_visit(ms,t)
     if ev.minutes==0 {return}
-    for i in 0i32..18 {sphere_parked(mut out,sphere_bay(ev,i),ev.age,t.daylight)}
+    for i in 0i32..18 {sphere_space(mut out,sphere_bay(ev,i),i,ev.age,t.daylight)}
 }
 
-test "Sphere calendar covers 75-minute films, concerts, CES and historical weekends" {
+test "Sphere calendar covers 75-minute films, concerts, CES and unscheduled days" {
     let first=1798272000000i64
-    for n in 0i64..37 {
+    for n in 0i64..51 {
         let midnight=first+n*86400000
         let bill=sphere_bill(vegas_date(midnight))
         assert bill.listed
@@ -171,7 +263,15 @@ test "Sphere calendar covers 75-minute films, concerts, CES and historical weeke
             assert visit.age==0 && visit.start==ms && visit.listed
             assert visit.stage==(slot<0)
             assert visit.minutes==(if slot>0 {75} else if slot== -1020 {90} else {135})
-            let lead=if ms==1799283600000 {150i32} else if slot<0 {98} else {52}
+            let t=vegas_date(ms)
+            let january=t.year==2027 && t.month==1 && slot== -1230 &&
+                (t.day==8 || t.day==9 || t.day==15 || t.day==16 || t.day==22 ||
+                 t.day==23 || t.day==28 || t.day==30)
+            let concert=january || ms==1798430400000 || ms==1798603200000 || ms==1798783200000 ||
+                ms==1798862400000 || ms==1798948800000
+            let lead=if ms==1799283600000 {150i32} else if concert {60} else if slot<0 {98}
+                else if ms==1798480800000 || ms==1798653600000 {60} else {52}
+            assert sphere_lead(ms,slot<0)==lead
             assert minute-lead>=last
             last=minute+visit.minutes+(if slot<0 {55} else {36})
         }
@@ -182,9 +282,9 @@ test "Sphere calendar covers 75-minute films, concerts, CES and historical weeke
     assert special.starts==[660i32,840,1020,-1320,0]
     assert sphere_visit(1799283600000,vegas_date(1799283600000)).minutes==90
     assert sphere_visit(1799444700000,vegas_date(1799444700000)).age==0
-    for ms in [1802134800000i64,1805058000000,1825624800000] {
+    for ms in [1812412800000i64,1812315600000,1825624800000] {
         let visit=sphere_visit(ms,vegas_date(ms))
-        assert visit.minutes==75 && visit.age==0 && !visit.listed && !visit.stage
+        assert visit==SphereVisit{} && !sphere_bill(vegas_date(ms)).listed
     }
 }
 
@@ -206,7 +306,7 @@ test "Only the Jan 6 keynote admits the early showcase window" {
     assert sphere_visit(end,vegas_date(end))==SphereVisit{}
     // NYE stays a 22:00 concert and Jan 7 keeps its 17:00 film.
     for other in [1798783200000i64,start+86400000] {
-        let lead=if other<start {98i64} else {52}
+        let lead=if other<start {60i64} else {52}
         let first=other-lead*60000
         assert sphere_visit(first-1,vegas_date(first-1)).start!=other
         let ev=sphere_visit(first,vegas_date(first))
@@ -285,4 +385,291 @@ test "Sphere lots survive final ASCII projection, retain stationary cars and emp
         sphere_parking(mut out,1798801200000,vegas_date(1798801200000))
         assert convert(mut pix,out,mut cache)==changed
     }
+}
+
+test "Sphere February 2027 listed bills preserve late departures and cross the 14th" {
+    let feb=1801468800000i64
+    let films=0i32
+    let concerts=0i32
+    for n in 0i64..14 {
+        let t=vegas_date(feb+n*86400000)
+        assert t.year==2027 && t.month==2 && t.day==n.to_i32()+1 && t.hour==0 && t.offset== -480
+        let bill=sphere_bill(t)
+        assert bill.listed
+        let slots=bill.starts
+        if t.day==4 {assert slots==[840i32,-1230,0,0,0]}
+        else if t.day==5 {assert slots==[840i32,1020,1200,0,0]}
+        else if t.day==6 {assert slots==[660i32,840,-1230,0,0]}
+        else if t.day==7 {assert slots==[660i32,840,1020,0,0]}
+        else if t.day==12 || t.day==13 {assert slots==[660i32,840,1020,-1290,0]}
+        else if t.day==14 {assert slots==[600i32,780,0,0,0]}
+        else {assert slots==[1020i32,1200,0,0,0]}
+        for slot in slots {
+            if slot<0 {concerts+=1}
+            if slot>0 {films+=1}
+        }
+    }
+    assert films==31 && concerts==4
+    for start in [1801801800000i64,1801974600000,1802496600000,1802583000000] {
+        let a=sphere_visit(start,vegas_date(start))
+        assert a.stage && a.listed && a.start==start && a.age==0
+        for minute in [-99i64,-98,150,189,190,0] {
+            let now=start+minute*60000
+            let e=sphere_visit(now,vegas_date(now))
+            if minute< -98 || minute>=190 {assert e==SphereVisit{}}
+            else {assert e.stage && e.start==start && e.age.to_i64()==minute*60000}
+        }
+    }
+    for ms in [1801801800000i64,1801974600000] {
+        let gap=ms-210*60000
+        assert sphere_visit(gap,vegas_date(gap))==SphereVisit{}
+    }
+    // UNITY both nights. Keep the same visit and bay seeds across
+    // local midnight and stop at 00:40, including on a reverse seek.
+    for start in [1802496600000i64,1802583000000] {
+        let midnight=start+150*60000
+        let end=start+190*60000
+        let a=sphere_visit(midnight-1,vegas_date(midnight-1))
+        assert sphere_visit(end,vegas_date(end))==SphereVisit{}
+        let last=sphere_visit(end-1,vegas_date(end-1))
+        let b=sphere_visit(midnight,vegas_date(midnight))
+        assert last.start==start && last.age==190*60000-1
+        assert a.start==start && b.start==start && b.age==a.age+1
+        for i in 0i32..18 {assert sphere_bay(a,i)==sphere_bay(b,i)}
+    }
+    let early=1802628000000i64
+    assert sphere_visit(early,vegas_date(early)).start==early
+    assert sphere_bill(vegas_date(feb+14*86400000)).starts==[840i32,1020,1200,0,0]
+    assert !sphere_bill(VegasTime{year:2028,month:2,day:12}).listed
+}
+
+test "Sphere Jan 5 has an empty bill between the Jan 4 films and Jan 6 keynote" {
+    let fifth=SPHERE_CES_2027-41*3600000
+    let t=vegas_date(fifth)
+    assert t.day==5 && t.month==1 && t.hour==0 && sphere_bill(t)==SphereBill{}
+    for h in [0i64,11,14,17,20,23] {
+        let now=fifth+h*3600000
+        assert sphere_visit(now,vegas_date(now))==SphereVisit{}
+    }
+}
+
+test "Sphere spring replacement bills keep one visitor and one booking per bay across Pacific DST" {
+    let days=0i32
+    let film=0i32
+    let stage=0i32
+    // Anchor at 20 UTC, always after the March clock change on that day.
+    for n in 0i64..106 {
+        let anchor=1802721600000i64+n*86400000
+        let t=vegas_date(anchor)
+        let bill=sphere_bill(t)
+        if !bill.listed {continue}
+        days+=1
+        let last= -1i32
+        for slot in bill.starts {
+            if slot==0 {break}
+            let minute=std.i32.abs(slot)
+            let ms=anchor+(minute-t.hour*60).to_i64()*60000
+            let e=sphere_visit(ms,vegas_date(ms))
+            assert e.listed && e.start==ms && e.age==0 && e.stage==(slot<0)
+            assert minute-sphere_lead(ms,e.stage)>=last
+            last=minute+e.minutes+(if e.stage {55} else {36})
+            if slot<0 {stage+=1} else {film+=1}
+            for i in 0i32..18 {
+                let car=sphere_bay(e,i)
+                if car.x==0 {continue}
+                for dt in [car.leave-1,car.enter] {
+                    let now=ms+dt.to_i64()
+                    let back=sphere_visit(now,vegas_date(now))
+                    assert back.start==ms && back.age==dt && sphere_bay(back,i)==car
+                }
+            }
+        }
+    }
+    assert days==39 && film==59 && stage==34
+    for ms in [1802728800000i64,1803011400000,1804998600000,1805047200000,1806118200000,1810954800000,1811732400000] {
+        let t=vegas_date(ms)
+        assert t.offset==(if ms<1805018400000 { -480i32} else { -420})
+        let e=sphere_visit(ms,t)
+        assert e.start==ms && e.listed && e.age==0
+        assert e.minutes==(if e.stage {135i32} else {75})
+    }
+    assert !sphere_bill(VegasTime{year:2028,month:4,day:4}).listed
+}
+
+test "Pacific midnight and both 2027 offset changes preserve exact visit boundaries" {
+    for row in [(1798790400000i64,20261231i32,20270101i32),
+                (1805011200000,20270313,20270314),(1805094000000,20270314,20270315),
+                (1825570800000,20271106,20271107),(1825660800000,20271107,20271108)] {
+        let a=vegas_date(row.0-1)
+        let b=vegas_date(row.0)
+        assert a.year*10000+a.month*100+a.day==row.1 && minute_ms(a,row.0-1)==86399999
+        assert b.year*10000+b.month*100+b.day==row.2 && minute_ms(b,row.0)==0
+    }
+    for jump in [1805018400000i64,1825578000000] {
+        let spring=jump==1805018400000
+        let a=vegas_date(jump-1)
+        let b=vegas_date(jump)
+        assert a.year==2027 && a.weekday==0 && b.year==a.year && b.month==a.month && b.day==a.day
+        assert minute_ms(a,jump-1)==7199999 && minute_ms(b,jump)==(if spring {10800000i64} else {3600000})
+        if spring {assert a.month==3 && a.day==14 && a.offset== -480 && b.offset== -420}
+        else {assert a.month==11 && a.day==7 && a.offset== -420 && b.offset== -480}
+    }
+    // The March 13 evening window ends at 23:40 PST. The next opens at 10:08 PDT.
+    let last=1805010000000i64
+    let first=1805044080000i64
+    assert sphere_visit(last-1,vegas_date(last-1)).start==1804998600000
+    for ms in [last,1805011199999,1805011200000,1805018399999,1805018400000,first-1] {
+        assert sphere_visit(ms,vegas_date(ms))==SphereVisit{} && plaza_crowd(ms,vegas_date(ms)).size==0
+    }
+    assert sphere_visit(first,vegas_date(first)).start==1805047200000
+}
+
+test "Sphere return walkers keep identity and stride through local midnight and reverse seeks" {
+    for midnight in [1802505600000i64,1802592000000,1802505600000] {
+        let a=plaza_crowd(midnight-1,vegas_date(midnight-1))
+        let b=plaza_crowd(midnight,vegas_date(midnight))
+        assert a.size==(if midnight==1802505600000 {3u64} else {2}) && b.size==a.size
+        for i in 0u64..a.size {
+            assert a.guests[i].tag==b.guests[i].tag && b.guests[i].step==a.guests[i].step+1
+            assert a.guests[i].shade==256 && b.guests[i].shade==256
+        }
+    }
+    for ms in [1798790399999i64,1798790400000,1798794599999] {
+        let v=sphere_visit(ms,vegas_date(ms))
+        assert v.start==1798783200000 && v.age.to_i64()==ms-v.start
+    }
+    assert sphere_visit(1798794600000,vegas_date(1798794600000))==SphereVisit{}
+    // NYE 22:00 concert. Check the first and last nonzero pedestrian samples.
+    for edge in [1798791957400i64,1798794521593] {
+        let other=if edge==1798791957400 {edge-1} else {edge+1}
+        assert plaza_crowd(other,vegas_date(other)).size==0
+        let g=plaza_crowd(edge,vegas_date(edge))
+        assert g.size==1 && g.guests[0].shade==1
+        assert sphere_visit(edge,vegas_date(edge)).start==1798783200000
+    }
+}
+
+test "Sphere April Sunday clears the noon audience before the evening arrival window" {
+    let noon=1806865200000i64
+    let eve=1806886800000i64
+    for start in [1806721200000i64,1806807600000,noon,eve,noon] {
+        let e=sphere_visit(start,vegas_date(start))
+        assert e.start==start && e.stage && e.minutes==120
+        let last=start+175*60000-1
+        assert sphere_visit(last,vegas_date(last)).start==start
+    }
+    for ms in [noon+175*60000,eve-98*60000-1] {
+        assert sphere_visit(ms,vegas_date(ms))==SphereVisit{}
+    }
+    let first=eve-98*60000
+    assert sphere_visit(first,vegas_date(first)).start==eve
+}
+
+test "Only the two holiday first films move one existing south approach booking to the parking opening" {
+    for start in [1798480800000i64,1798653600000,1798480800000] {
+        let first=start-3600000
+        let t=vegas_date(first)
+        assert t.year==2026 && t.month==12 && (t.day==28 || t.day==30)
+        assert t.hour==9 && t.minute==0 && t.offset== -480
+        assert sphere_visit(first-1,vegas_date(first-1))==SphereVisit{}
+        let e=sphere_visit(first,t)
+        assert e.start==start && !e.stage && e.listed && e.minutes==75
+        let b=sphere_bay(e,13)
+        assert b.x==922 && b.y==218 && b.enter==e.age && b.family.person==0
+        for i in 0i32..18 {
+            if i!=13 {assert sphere_bay(e,i).enter>= -52*60000}
+        }
+        let monday=t.day==28
+        let visits=plaza_bookings(e)
+        let q=visits[13]
+        assert q.people==(if monday {2i32} else {1})
+        assert q.inbound-b.enter==(if monday {35159i32} else {49689})
+        // Preserve the same car, seeded trip home and baseline return walk.
+        assert start+b.leave.to_i64()==(if monday {1798486949820i64} else {1798660075283})
+        assert start+q.outbound.to_i64()==(if monday {1798486816304i64} else {1798659936318})
+        for dt in [q.inbound+30000,q.outbound+30000,q.inbound+30000] {
+            let ms=start+dt.to_i64()
+            let v=sphere_visit(ms,vegas_date(ms))
+            assert sphere_bay(v,13)==b
+            let list=plaza_bookings(v)
+            assert list[13]==q
+            let g=plaza_guest(q,dt,0)
+            assert g.shade==256 && g.tag==q.tag
+        }
+        let probe=first+80000
+        let group=plaza_crowd(probe,vegas_date(probe))
+        assert group.size==q.people.to_u64() && !group.north[0]
+        assert sphere_lead(start+10800000,false)==52 && sphere_lead(start,true)==98
+    }
+    assert sphere_lead(1798570800000,false)==52
+    assert sphere_lead(1799283600000,true)==150
+}
+
+test "Five concert parking passes keep preopening lots empty and retain all return bookings" {
+    let cars=0i32
+    let people=0i32
+    let early=0i32
+    for start in [1798430400000i64,1798603200000,1798783200000,1798862400000,1798948800000] {
+        let open=start-3600000
+        let t=vegas_date(open)
+        assert t.hour==(if t.day==31 {21i32} else {19}) && t.minute==0 && t.offset== -480
+        assert sphere_visit(open-1,vegas_date(open-1))==SphereVisit{}
+        let e=sphere_visit(open,t)
+        assert e.listed && e.start==start && e.stage && e.age== -3600000
+        let walks=plaza_bookings(e)
+        for i in 0i32..18 {
+            let b=sphere_bay(e,i)
+            if b.x==0 {continue}
+            cars+=1
+            let p=walks[i.to_u64()]
+            people+=p.people
+            let seed=start/60000
+            if 840000+5*auto_seed(seed,40+i)>3600000 {early+=1}
+            assert b.enter>= -3600000 && b.enter<= -840000
+            assert b.leave==8700000+27*auto_seed(seed,70+i)/10
+            assert p.people>0 && p.inbound>=b.enter+29000 && p.outbound+p.span<=b.leave-31000
+            for dt in [b.enter,b.leave-1,b.enter] {
+                let now=start+dt.to_i64()
+                let v=sphere_visit(now,vegas_date(now))
+                assert v.start==start && v.age==dt && sphere_bay(v,i)==b
+            }
+        }
+    }
+    assert cars==81 && people==143 && early==36
+    assert sphere_lead(1798344000000,true)==98 && sphere_lead(1799035200000,true)==98
+}
+
+test "January 2027 Sphere concert lots open half an hour after doors on eight listed dates" {
+    let cars=0i32
+    let people=0i32
+    let early=0i32
+    // Jan 1 00:00 PST. Build independent local slots, never match by artist or weekday.
+    for day in [8i64,9,15,16,22,23,28,30] {
+        let start=1798790400000i64+(day-1)*86400000+1230*60000
+        let open=start-3600000
+        let t=vegas_date(open)
+        assert t.year==2027 && t.month==1 && t.day==day.to_i32()
+        assert t.hour==19 && t.minute==30 && t.offset== -480
+        for at in [open-1800000,open-1] {
+            assert sphere_visit(at,vegas_date(at))==SphereVisit{}
+        }
+        let e=sphere_visit(open,t)
+        assert e.listed && e.stage && e.start==start && e.age== -3600000
+        let walks=plaza_bookings(e)
+        for i in 0i32..18 {
+            let b=sphere_bay(e,i)
+            if b.x==0 {continue}
+            let seed=start/60000
+            let p=walks[i.to_u64()]
+            cars+=1
+            people+=p.people
+            if 840000+5*auto_seed(seed,40+i)>3600000 {early+=1}
+            assert b.enter>= -3600000 && b.enter<= -840000
+            assert b.leave==8700000+27*auto_seed(seed,70+i)/10
+            assert p.people>0 && p.inbound>=b.enter+29000 && p.outbound+p.span<=b.leave-31000
+        }
+    }
+    assert cars==135 && people==247 && early==60
+    // Jan 28 matinee and Feb 4 concert keep their original leads.
+    assert sphere_lead(1801173600000,false)==52 && sphere_lead(1801801800000,true)==98
 }
