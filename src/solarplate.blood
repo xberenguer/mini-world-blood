@@ -1,0 +1,116 @@
+namespace projector
+
+// Strip approach by Caesars. Inclusive asphalt runs, one per source
+// row, y=425..466. Keep the green island, both signs and facades out.
+// Require the same day exposure registration AND clear survey ground.
+fn caesars_runs()->[i32;84] {
+    [713i32,716,713,717,714,718,714,718,715,718,716,720,717,720,
+     718,719,724,724,723,728,722,727,723,728,724,729,726,730,
+     727,731,728,732,729,733,730,734,
+     732,735,732,736,732,740,733,741,734,742,735,744,736,744,
+     738,748,745,748,744,749,746,750,
+     750,752,750,755,753,757,754,758,753,760,757,760,758,762,
+     758,763,758,765,764,767,765,768,764,769,764,770]
+}
+
+// Fractions refer to the old baked shadow. Negative means unknown.
+// Only the eleven rows around the sunlit opening have mixed exposure.
+// Keep the two cool cores at unit weight so local variations survive.
+fn caesars_fixed(c:u32,y:i32)->f64 {
+    let r=((c>>16)&255).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    if y<425 || y>466 || r<36 || g<34 || b<50 || r>152 || g>136 || b>132 ||
+        r-g< -8 || r-g>20 || b-g< -18 || b-g>30 {return -1.0}
+    if y<443 || y>453 {
+        if r>72 || g>70 || b>90 || b-r<8 || b-g<9 {return -1.0}
+        return 1.0
+    }
+    std.num.clamp(126-r,0,64).to_f64()/64.0
+}
+
+// In tiles, the tip of a height code h is h * max(|dx|,|dy|)/1.1.
+// Trace back to the sun in the validated height plane even with a
+// stationary central camera. Interpolate coverage across rays, never
+// their heights. Take the union so overlapping blockers shade once.
+fn caesars_ray(raw:[u8],u:i32,v:i32,sun:MapPin)->f64 {
+    if raw.len()<SOLAR_BASE {return 0.0}
+    let across=std.f64.abs(sun.x)>std.f64.abs(sun.y)
+    let a=if across {sun.x} else {sun.y}
+    let b=if across {sun.y} else {sun.x}
+    let reach=std.f64.abs(a)/1.1
+    if reach<0.000001 {return 0.0}
+    let sign=if a>0.0 { -1i32} else {1}
+    let slope=sign.to_f64()*b/a
+    let start=if across {u} else {v}
+    let side=if across {v} else {u}
+    let size=if across {SOLAR_W} else {SOLAR_H}
+    let width=if across {SOLAR_H} else {SOLAR_W}
+    let stride=if across {SOLAR_W} else {1i32}
+    let best=0.0f64
+    let last=std.f64.floor(reach*255.0+0.5).to_i32()
+    for d in 1i32..=last {
+        let axis=start+sign*d
+        let line=side.to_f64()+slope*d.to_f64()
+        let low=std.f64.floor(line).to_i32()
+        if axis<0 || axis>=size || low<0 || low+1>=width {break}
+        let tile=if across {low*SOLAR_W+axis} else {axis*SOLAR_W+low}
+        let z=raw[32+2*tile.to_u64()]
+        let w=raw[32+2*(tile+stride).to_u64()]
+        if z==0 && w==0 {continue}
+        let left=roof_curve(z.to_i32().to_f64()*reach-d.to_f64()+0.5)
+        let right=roof_curve(w.to_i32().to_f64()*reach-d.to_f64()+0.5)
+        let cover=left+(right-left)*(line-low.to_f64())
+        if cover>=1.0 {return 1.0}
+        best=std.f64.max(best,cover)
+    }
+    best
+}
+
+// Measured changes to reach the nearby median sunlit RGB, in display RGB.
+// Add only the signed difference to the restored exposure. No repaint,
+// second dimming of the core or dependence on a previous frame.
+fn caesars_delta(base:u32,y:i32,weight:f64,k:SkyBands)->u32 {
+    let f=weight/65536.0
+    let dr=if y<=442 {89.0f64} else {86.0}
+    let dg=if y<=442 {76.0f64} else {70.0}
+    let db=if y<=442 {50.0f64} else {41.0}
+    let r=((base>>16)&255).to_i32()+std.f64.round(f*dr*k.r.to_f64()).to_i32()
+    let g=((base>>8)&255).to_i32()+std.f64.round(f*dg*k.g.to_f64()).to_i32()
+    let b=(base&255).to_i32()+std.f64.round(f*db*k.b.to_f64()).to_i32()
+    (base&0xff000000)|(std.num.clamp(r,0,255).to_u32()<<16)|
+        (std.num.clamp(g,0,255).to_u32()<<8)|std.num.clamp(b,0,255).to_u32()
+}
+
+fn caesars_asphalt(mut frame:[u32],day:[u32],t:VegasTime,sky:Conditions,clip:PlateClip,grid:SolarGrid) {
+    if t.sunlight<=0 || clip.right<=713 || clip.left>770 || clip.bottom<=425 || clip.top>466 ||
+        day.len()!=1280*832 || frame.len()!=day.len() {return}
+    let .Some(raw)=grid.data else {return}
+    if raw.len()<SOLAR_BASE || caesars_fixed(day[442*1280+732],442)!=1.0 ||
+        caesars_fixed(day[443*1280+732],443)!=0.0 || caesars_fixed(day[465*1280+765],465)!=1.0 {return}
+    let cover=if sky.interpolated {std.num.clamp(sky.cover,0,2048)} else {std.num.clamp(sky.clouds,0,8)*256}
+    let direct=roof_curve(t.sun_up.to_f64()/260000.0)*(1.0-0.82*cover.to_f64()/2048.0)
+    let k=sky_bands(conditions_light(t,sky))
+    let sun=solar_shift(t,1.0)
+    let runs=caesars_runs()
+    for y in std.num.max(425,clip.top)..std.num.min(467,clip.bottom) {
+        let row=(2*(y-425)).to_u64()
+        let v=(y-NORTH_TOP)/2
+        let prior= -1i32
+        let shade=0.0f64
+        for x in std.num.max(runs[row],clip.left)..std.num.min(runs[row+1]+1,clip.right) {
+            let u=(x-NORTH_LEFT)/2
+            let j=32u64+2*(v*SOLAR_W+u).to_u64()
+            let bit=((x-NORTH_LEFT)%2+2*((y-NORTH_TOP)%2)).to_u8()
+            if raw[j]!=0 || (raw[j+1]&(1u8<<bit))==0 {continue}
+            let i=(y*1280+x).to_u64()
+            let fixed=caesars_fixed(day[i],y)
+            if fixed<0.0 {continue}
+            if u!=prior && direct>0.0 {
+                shade=direct*caesars_ray(raw,u,v,sun)
+                prior=u
+            }
+            frame[i]=caesars_delta(frame[i],y,fixed-shade,k)
+        }
+    }
+}
