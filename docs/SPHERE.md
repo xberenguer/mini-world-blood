@@ -1,18 +1,44 @@
 # Sphere playback
 
-The desktop plays reviewed motion from recordings of the real display. There is no live schedule feed. The [partnership gallery](https://www.thesphere.com/partnerships/gallery), [XO Art](https://www.thesphere.com/xo-art) and [Sphere Studios](https://www.spherestudios.com/work/exosphere-art) help identify the works. Verify the installation, the actual source edit, any camera moves and the timing of each clip. Record the capture date separately from its publication date.
+[**Play all 56 simulated designs**](SPHERE-SHOWS.md) · [Watch the last nine seconds of the year](https://xberenguer.github.io/mini-world-blood/#view=1798790391000,0,0)
 
-The [renderer](../src/localled.blood) reads a registered 64 × 58 RGB frame. Its curved mask protects the skyline and foreground. The two pools below the screen reflect that frame's average color. Lettering can disappear in the final printable characters. This preview branch uses an original simulated light show when there is no valid pack. Public builds contain no recorded media. The simulation makes no claim about the actual show at that time.
+On macOS, Linux and the web, the lights come on automatically. Blood draws the changing faces, moving surfaces and reflections, then fits the scene to the same printable characters as the city. The same clock instant gives the same design.
+
+If you load a verified local motion pack, its recorded exposures replace the simulated program. There is no live schedule feed. The [partnership gallery](https://www.thesphere.com/partnerships/gallery), [XO Art](https://www.thesphere.com/xo-art) and [Sphere Studios](https://www.spherestudios.com/work/exosphere-art) help identify the works. Verify the installation, the actual source edit, any camera moves and the timing of each clip. Record the capture date separately from its publication date.
+
+The [renderer](../src/localled.blood) reads a registered 64 × 58 RGB frame. Its curved mask protects the skyline and foreground. The two pools below the screen reflect that frame's average color. Lettering can disappear in the final printable characters. The simulated program needs no files. Public builds contain no recorded media. The simulation makes no claim about the actual show at that time.
 
 ## Dated parking and pedestrian activity
 
 The [venue calendar](https://www.ticketmaster.com/sphere-tickets-las-vegas/venue/189524) and event announcements supply local starts. The December 27 review includes daily bills from December 26, 2026 through February 14, 2027, then [46 selected dates through May 31](../src/spherepark.blood#L524), with 75 film starts and 34 stage starts in that later period. The [March 26–27 additions](https://www.sphereentertainmentco.com/eagles-live-in-concert-at-sphere-due-to-demand-more-shows-added-friday-march-26-saturday-march-27/) and both [April 4 performances](https://www.thesphere.com/shows/oprah-winfrey) are separate bookings. The April 2–4 engagement uses two hours. Other stage visits use an estimated 135 minutes unless a specific duration applies. Films use 75 minutes.
 
-A car can return with the same paint and occupants on another scheduled date. The arrivals, seats in each vehicle, parking and walks are estimates. There is no assumed film on an unlisted date. January 5 has an empty public bill. The December 31 concert carries its last departures into January 1. A performance time controls arrivals only. The LEDs use a separate local recording playlist.
+A car can return with the same paint and occupants on another scheduled date. The arrivals, seats in each vehicle, parking and walks are estimates. There is no assumed film on an unlisted date. January 5 has an empty public bill. The December 31 concert carries its last departures into January 1. A performance time controls arrivals only. The display runs independently of parking and admissions.
 
 ## January 6 arrivals
 
 The [CES visitor guide](https://www.ces.tech/lenovo) lists a 14:30 queue opening and 15:30 showcase on January 6, 2027. The [keynote schedule](https://www.ces.tech/keynotes/) gives 17:00–18:30 Pacific. The [parking model](../src/spherepark.blood) lets the earliest group reach the venue up to 150 minutes before the keynote. Vehicles keep their original bays and departure order. The share of early vehicles, arrival positions and walking times are estimates. This schedule has no effect on exterior video.
+
+## What the references tell us
+
+The [official gallery](https://www.thesphere.com/partnerships/gallery) shows examples of the exterior displays. It provides no running schedule. The game has its own drawings, paths, colors and timing. It does not stream, record or redistribute the shows. The small yellow faces are original pictograms. They interpret documented actions without copying the venue’s mascot.
+
+| What you can see | Basis for the action |
+| --- | --- |
+| A nap, floating Zs and a smile on waking | [Snoozin’ and Smilin’](https://www.thesphere.com/partnerships/gallery/details?vId=873832180) and [the design team’s interview](https://neon.reviewjournal.com/?p=3312496) |
+| Looking between the ground and the hotels, down at a passing train, up at a departure or over at a tee shot | [Local reporting on the movements](https://neon.reviewjournal.com/?p=3312585) and [the golf shot](https://neon.reviewjournal.com/?p=3312496). These are timed glances, independent of real vehicles. |
+| A wink around sunrise, a yawn and morning coffee | [Sunrise account](https://neon.reviewjournal.com/?p=3317043), [2 News Nevada](https://www.2news.com/news/local/las-vegas-sphere-emoji-gets-official-name/article_36e7b5e0-f537-11ef-a179-df3e0aec084c.html) and [the venue](https://www.sphereentertainmentco.com/hello-my-name-is-orbi/) |
+| Looking up into the night sky | [A collection of night and daytime appearances](https://www.youtube.com/watch?v=yPc84ywCaPM) |
+| A sweat drop, a face sagging in the heat and sunglasses | [Review-Journal](https://neon.reviewjournal.com/?p=3312585) and [Advertising Week](https://advertisingweek.com/aw360/news/meet-orbi-the-iconic-las-vegas-sphere-emoji/8071). The summer window approximates hot afternoons. |
+| Snowflakes, weekend party hat, Valentine hearts, Halloween fangs and New Year glasses | [Sphere’s account of the occasions](https://www.sphereentertainmentco.com/hello-my-name-is-orbi/). The date and weekday use Vegas time. |
+| Soccer ball, popcorn, Earth at the boundary of day and night, holiday snow globe | [Campaign and art gallery](https://www.thesphere.com/partnerships/gallery) |
+| Baseball stitching and October lantern | [Baseball appearance](https://www.reviewjournal.com/?p=3316863) and [the opening displays](https://www.explore.com/1354616/las-vegas-sphere-explained/). The baseball omits team marks. |
+| Cubes, color fields, bubbles, a turning tunnel, coral and ribbons | [XO/Art](https://www.thesphere.com/xo-art). These use the subjects of documented works, with independent geometry. |
+
+## Timing
+
+[The scheduler](../src/domeclock.blood) chooses 20 different displays in each ten-minute block. Normal scenes last 21–39 seconds with a 1.6-second dissolve. Two slots are for yellow faces. The other new surfaces alternate between two groups, with occasional seasonal inserts. The date limits which ones appear on a given day. The local clock, sunrise, sunset, July 4 openings and the [last 30 seconds of the year](https://www.sphereentertainmentco.com/sphere-new-years-eve-celebration/) retain their cues.
+
+Seeking to the same instant gives the same program. [Schedule tests](../src/domeqa.blood) check both Pacific clock changes, solar cues, duplicate scenes, seasonal windows and visible movement. [Expressions](../src/expressions.blood) and [other new surfaces](../src/exhibits.blood) use the same rendering path on Linux, macOS and the web.
 
 ## Local motion pack
 

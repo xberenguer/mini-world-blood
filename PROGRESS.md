@@ -2,6 +2,12 @@
 
 ## 28 December 2026
 
+### The Sphere with or without a recording
+
+[All 56 designs](docs/SPHERE-SHOWS.md) now have an individual Home replay. The day, clock, time zone and daylight determine the simulated show. Valid local packs still play their own frames at source speed. No recordings ship with the project. Keep both paths when integrating new playback work.
+
+The signed Mac build of f9f8662 passed 70 targeted checks, 216 full ASCII frames and a 96-update resize and animation run. A second render at the first instant reproduced the original screen after a 1.5-second jump. The expanded schedule check includes December 31 so it can exercise the countdown. For each guide entry, the new test checks the design and motion inside the glass, excluding reflections. Next compare all 56 replays in the illustrated website and check the local recording override again.
+
 ### Follow the sun at Home
 
 The [sun guide](docs/SHADOWS.md) compares a tower at the same hours on both solstices. Central ground and both bordering strips now receive daylight casts from the same registered height field that shades the outer districts. Separate Paris receivers, lamps and pre-existing roof detail keep their own lighting. [Ethel Pearson Park](docs/PEARSONTREES.md) uses the shared low-sun limit. Remaining work includes shorter house shadows at high elevations of the sun, older painted casts without matching open ground, and Downtown’s fixed landmark shading.

@@ -27,7 +27,7 @@ The renderer, city, camera and clock are written in Blood. A worker runs the com
 
 The illustrated edition loads [Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira, map data © Google. The two desktop crops add about 3.7 MB. The [RTC timetable](../DATA.md#transit) adds 60 KB and supplies scheduled bus positions on covered dates. A fresh visit needs no file selections. For an unillustrated view, choose **? → Open the street survey** or [open it directly](https://xberenguer.github.io/mini-world-blood/?map=survey).
 
-The browser and desktop leave the [Sphere](SPHERE.md) unlit until you choose a verified recording. The public release contains no recorded media. Venue hours and estimated crowds continue independently.
+The browser and desktop play [56 simulated Sphere designs](SPHERE-SHOWS.md) automatically. An optional [verified recording](SPHERE.md) replaces the simulation while loaded. The public release contains no recorded media. Venue hours and estimated crowds continue independently.
 
 The viewer simulates traffic on your device. [Live desktop reports](../DATA.md#live-inputs) can change the aircraft, bus positions and weather. Neither your saved camera nor your optional recordings are published. Open **?** to select your own matching `strip.png` and `margins.png` from [desktop preparation](../README.md#las-vegas). File selections last until reload. Use artwork you have permission to use.
 
