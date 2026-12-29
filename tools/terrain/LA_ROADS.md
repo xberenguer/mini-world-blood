@@ -63,3 +63,33 @@ Of these, 6,957 distinct locations with supported pole or bridge descriptions an
 * Each six-byte lamp record holds two signed i16 coordinates, u8 lamp family and u8 watts capped at 255. Coordinates use 1/16 m and widths 1/8 m. Source clipping uses 1/256 m.
 
 Validate immutable bytes once with `la_roads_valid`. The caller supplies the ground and calls `la_roads(mut view,roads,LaView{},day)` before buildings and the final ASCII projection. Day is 0–256. The 1280×832 working field holds RGB24 in u32. The returned count includes the padded camera margin. `la_xy` projects local metres and height above ground. `la_ground` inverts the ground plane, returning east as x and north as y.
+
+## Echo Park extension
+
+The second LAR1 district centers on 383788 E, 3771064 N. In City Hall metres the bounds are −3,500 to 500 east and 250 to 4,250 north. Downtown retains all roads and lamps inside its square. The packer subtracts that square from each new line before rounding the endpoints. This adds 11.625 km² and keeps the downtown file unchanged. The result spans 27.625 km².
+
+Use a separate input directory with three files. The second OpenStreetMap response, also named `roads.json`, has the same 2026-12-28T20:36:08Z base time and [ODbL attribution](https://www.openstreetmap.org/copyright) as downtown. The query returned 10,891 ways.
+
+```text
+[out:json][timeout:60];way["highway"](34.0542590,-118.2830579,34.0935081,-118.2358918);out body geom;
+```
+
+Use the same December 29 [Bureau of Street Lighting](https://maps.lacity.org/lahub/rest/services/Bureau_of_Street_Lighting/MapServer/0) query above with `geometry=381788,3769064,385788,3773064` and offsets 0 and 4000. The two pages contain 5,424 mapped fixtures before filtering.
+
+```sh
+python3 tools/pack_la_roads.py --echo ECHO_INPUT /tmp/la-echo-roads.bin
+tools/check_la_roads.sh /tmp/la-roads.bin /tmp/la-echo-frames /tmp/la-echo-roads.bin
+```
+
+The extension adds 1,185 ways split into 6,166 segments over 170.724 km, including 22 bridge and one enclosed tunnel segment. It adds 2,731 selected lamp positions. None duplicates a downtown position. The nearest modeled road edge is about 12.4 m from [Echo Park Lake](https://www.openstreetmap.org/relation/3250889). All 96 lamps within 150 m of the mapped shore are on land.
+
+`la-echo-roads.bin` is 115,138 bytes. CRC32C is `3853b163` and SHA-256 is `0f22d077bd859db7851e4a2296e60b828810df35e3008c970b7184bea6f43ced`. Validate with `la_echo_roads_valid` on load. Call `la_echo_roads(mut view,echo,v,day)` after `la_roads` and before buildings. Both take the same City Hall camera.
+
+The probe checks the 36 road ends on the shared boundary in both directions. Each has exactly one match in position, width, class, layer, flags and lane count. It repeats the first six downtown views alone and adds five views of both districts. The day and night lake views use a neutral background to isolate the road system.
+
+| Index | Check | Local east, north in m | Zoom | Visible segments including edge padding |
+| --- | --- | --- | ---: | ---: |
+| 6 and 7 | Echo Park Lake by day and night | −1,600, 2,200 | 3 | 937 |
+| 8 | Northwest corner of the downtown square | −2,000, 2,000 | 5 | 420 |
+| 9 | Western join | −2,000, 1,300 | 4 | 474 |
+| 10 | Both districts | −750, 1,125 | 0.34 | 16,011 |

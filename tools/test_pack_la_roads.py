@@ -1,7 +1,7 @@
 """Offline district pack checks. No external map data needed."""
 import unittest
-from pack_la_roads import (BRIDGE, HEADER, LIGHT, ONE, ROAD, TUNNEL, clip,
-                           geometry, lights, local, pack, section)
+from pack_la_roads import (BRIDGE, ECHO, HEADER, LIGHT, ONE, ROAD, TUNNEL, clip,
+                           geometry, lights, local, pack, pieces, section)
 
 
 class TestLARoads(unittest.TestCase):
@@ -12,6 +12,20 @@ class TestLARoads(unittest.TestCase):
         self.assertIsNone(clip((-600000, 0), (-600000, 999)))
         self.assertIsNone(clip((-520000, 504000), (-504000, 520000)))
         self.assertEqual(clip((-17, 49), (128, -31)), (-1, 3, 8, -2))
+
+    def test_downtown_owns_the_overlap_and_clips_both_sides_of_the_corner(self):
+        def fragments(a, b):
+            start, stop = (tuple(256*x for x in q) for q in (a, b))
+            return [tuple(v/16+shift for v, shift in zip(line, (-1500, 2250)*2))
+                    for line, _ in pieces(start, stop, ECHO)]
+        self.assertEqual(fragments((-1000, 1000), (0, 700)), [])
+        self.assertEqual(fragments((-2000, 500), (-2000, 2000)), [])
+        self.assertEqual(fragments((-4000, 500), (0, 500)), [(-3500, 500, -2000, 500)])
+        self.assertEqual(fragments((-1500, 1000), (-1500, 5000)), [(-1500, 2000, -1500, 4250)])
+        self.assertEqual(fragments((-3000, 500), (0, 3500)),
+                         [(-3000, 500, -2000, 1500), (-1500, 2000, 0, 3500)])
+        self.assertEqual(section({'highway': 'residential', 'width': "19'6\""})[0], 48)
+        self.assertTrue(section({'highway': 'residential', 'oneway': '-1'})[3] & ONE)
 
     def test_vehicle_classes_and_access(self):
         for tags in ({'highway': 'service'}, {'highway': 'service', 'service': 'parking_aisle'},
@@ -39,6 +53,11 @@ class TestLARoads(unittest.TestCase):
         lamps = lights(points, roads)
         self.assertEqual(lamps, [(0, 32, 2, 70)])
         self.assertEqual(lights(points, [roads[0]]), [])
+        # A pole astride the west boundary belongs only to downtown, even
+        # where both road ends are within the permitted placement radius.
+        edge = [(-8320, -20000, -8000, -20000, *roads[1][4:])]
+        nearby = [fixture(x, 1000) for x in (-2001, -2000, -1999)]
+        self.assertEqual(lights(nearby, edge, ECHO), [(-8016, -20000, 2, 70)])
         data = pack(roads, lamps)
         self.assertEqual(len(data), HEADER.size + 3*ROAD.size + LIGHT.size)
         self.assertEqual(HEADER.unpack_from(data)[16:], (0, 0, 0, 1, 2, 3, 3, 3))

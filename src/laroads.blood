@@ -10,6 +10,26 @@ const LA_LIGHT_COUNT:u64=6957
 const LA_ROAD_START:u64=96
 const LA_LIGHT_START:u64=LA_ROAD_START+LA_ROAD_COUNT*16
 
+// The adjacent plate uses the same format. Its local Q4 origin is
+// 1,500 m west and 2,250 m north of City Hall. No downtown bytes move.
+const LA_ECHO_ROAD_BYTES:u64=115138
+const LA_ECHO_LIGHT_START:u64=LA_ROAD_START+6166*16
+const LA_ECHO_LIGHT_COUNT:u64=2731
+
+priv fn la_echo_header(data:[u8])->bool {
+    if data.len()!=LA_ECHO_ROAD_BYTES {return false}
+    let expect=[0x3152414cu32,32611,383788,3771064,2000,16,8,1798490168,
+        20261229,1185,6166,2731,22,1,16,6,0,0,0,1,6144,6166,6166,6166]
+    for i in 0u64..expect.len() {
+        if std.bytes.load_u32_le(data,i*4)!=expect[i] {return false}
+    }
+    true
+}
+
+fn la_echo_roads_valid(data:[u8])->bool {
+    la_echo_header(data) && std.hash.crc32c(data)==0x3853b163
+}
+
 priv fn la_road_header(data:[u8])->bool {
     if data.len()!=LA_ROAD_BYTES {return false}
     let expect=[0x3152414cu32,32611,LA_ORIGIN_E.to_u32(),LA_ORIGIN_N.to_u32(),2000,16,8,1798490168,
@@ -39,12 +59,12 @@ struct LaStroke {
 
 // Width, shoulder, lamp colour and line style are an illustration.
 // Keep the same pavement mix on both sides of each mapped bend.
-priv fn la_stroke(data:[u8],at:u64,day:u32)->LaStroke {
+priv fn la_stroke(data:[u8],at:u64,end:u64,day:u32)->LaStroke {
     let kind=data[at+9]
     let flags=data[at+11]
     let code=std.bytes.load_u32_le(data,at+12)>>16
     let first=at==LA_ROAD_START || (std.bytes.load_u32_le(data,at-4)>>16)!=code
-    let last=at+16==LA_LIGHT_START || (std.bytes.load_u32_le(data,at+28)>>16)!=code
+    let last=at+16==end || (std.bytes.load_u32_le(data,at+28)>>16)!=code
     let concrete=flags&16!=0
     let deck=flags&1!=0
     let a=if kind>=7 {0x737778u32} else if kind>=4 {0x696a6d} else if kind>=2 {0x777472} else {0x898179}
@@ -184,7 +204,22 @@ priv fn la_light(mut view:[u32],q:MapPin,kind:u8,power:u8,zoom:f64,night:f64) {
 // including their cast edges. Leave enclosed tunnel interiors hidden.
 // Return the number of surface segments inside the padded camera box.
 fn la_roads(mut view:[u32],roads:[u8],v:LaView,day:i32)->i32 {
-    if view.len()!=1280*832 || !la_road_header(roads) ||
+    if !la_road_header(roads) {return 0}
+    la_road_draw(mut view,roads,v,day,LA_LIGHT_START,LA_LIGHT_COUNT)
+}
+
+fn la_echo_roads(mut view:[u32],roads:[u8],v:LaView,day:i32)->i32 {
+    if !la_echo_header(roads) || v.zoom<=0.0 {return 0}
+    // Both inverse frame radii are less than 2,300 m at 1x. Avoid
+    // visiting Echo records when the entire view falls in the overlap.
+    let reach=40.0+2300.0/v.zoom
+    if v.east-reach> -2000.0 && v.north+reach<2000.0 {return 0}
+    let local=LaView{east:v.east+1500.0,north:v.north-2250.0,zoom:v.zoom}
+    la_road_draw(mut view,roads,local,day,LA_ECHO_LIGHT_START,LA_ECHO_LIGHT_COUNT)
+}
+
+priv fn la_road_draw(mut view:[u32],roads:[u8],v:LaView,day:i32,lights:u64,count:u64)->i32 {
+    if view.len()!=1280*832 ||
             !std.f64.is_finite(v.zoom) || !std.f64.is_finite(v.east) || !std.f64.is_finite(v.north) ||
             v.zoom<=0.0 || v.zoom>10000.0 {return 0}
     let boundary=2048.0+3000.0/v.zoom
@@ -216,7 +251,7 @@ fn la_roads(mut view:[u32],roads:[u8],v:LaView,day:i32)->i32 {
             let scale=std.f64.sqrt((dx*dx+dy*dy)/length)
             if scale<0.000001 {continue}
             let across=(0.277079*0.195327+0.267761*0.186376)*v.zoom*v.zoom/scale
-            let style=la_stroke(roads,at,light.to_u32())
+            let style=la_stroke(roads,at,lights,light.to_u32())
             seen+=1
             let deck=style.flags&1!=0
             let drop=if deck {(0.84+0.54*(layer.to_i32()-3).to_f64())*v.zoom} else {0.0}
@@ -226,8 +261,8 @@ fn la_roads(mut view:[u32],roads:[u8],v:LaView,day:i32)->i32 {
     }
     if light<224 {
         let night=(224-light).to_f64()/224.0
-        for i in 0u64..LA_LIGHT_COUNT {
-            let at=LA_LIGHT_START+i*6
+        for i in 0u64..count {
+            let at=lights+i*6
             let q=la_xy(v,la_metres(roads,at),la_metres(roads,at+2),0.0)
             la_light(mut view,q,roads[at+4],roads[at+5],v.zoom,night)
         }
