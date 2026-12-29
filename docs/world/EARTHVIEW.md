@@ -31,7 +31,7 @@ on the hosted page or the standalone HTML file.
 
 The Cloud archive menu selects 5 or 12 February 2024 at 21:56 UTC. **Clouds**
 switches the layer on or off at the same camera and time. These are the
-only two instants that use the archive. Without a matching record the viewer
+only two instants with bundled observations. Without a matching record the viewer
 shows the base survey. Clouds fade below 60 km and disappear by 12.5 km.
 
 The [NOAA GFS model](https://registry.opendata.aws/noaa-gfs-bdp-pds/)
@@ -41,37 +41,67 @@ The [Mojave observations](MOJAVEWEATHER.md) provide finer samples on approach.
 Texture and lighting are illustrative. Neither edition asks the browser
 for the device location.
 
-## Current global forecast
+## One NOAA model hour
 
-On the hosted page, **NOAA now** loads one forecast for the current UTC
-hour's model field. The camera stays in place. The clock advances to the
-request time on success and then stays fixed. The footer shows the forecast
-hour. Its tooltip gives the model cycle and publication time. Select **Now**
-to update just the clock. A selected time before the request or beyond the
-hour cannot use that field. A shared link restores the point and time.
-It never initiates another forecast download.
+On the hosted page, select a UTC date and time, then **NOAA clouds**.
+Choose **Now** first for the current hour. The camera and clock stay
+fixed. The footer distinguishes a GFS analysis from a forecast and gives
+the forecast lead. Its tooltip lists the valid hour, cycle, product and
+index posting times and retrieval time. AWS Last-Modified describes each
+object's posting and may reflect a later replacement. Changing hours shows
+the base survey until another download or a matching bundled comparison.
+The two satellite replays always take priority. Opening a link, selecting
+a date and using **Now** never trigger a NOAA request.
 
-The button starts a separate same-origin worker. It receives no camera or
-browser location. It reads the [NOAA GFS quarter-degree product](https://registry.opendata.aws/noaa-gfs-bdp-pds/)
-on public AWS storage with credentials and referrer omitted. Like any web
-request, this exposes the connection IP and site origin to the provider.
-The worker requests a UTC-based file index and a single range for
-instantaneous whole-atmosphere cloud cover. Allow 3.5 hours for publication
-of each six-hour model cycle. A late index permits one older cycle for the
-same valid hour, with forecast lead bounded to 11 hours. Index bodies are
-capped at 128 KiB each, the data response at 2 MiB. A 15-second timeout,
-unavailable product or incompatible data leaves the previous view intact.
-No automatic refresh or browser storage is used.
+The [GFS v16 change notice](https://www.weather.gov/media/notification/pdf2/scn21-20gfs_v16.0_aac.pdf)
+dates the first instantaneous whole-atmosphere cloud fractions to
+**22 March 2021 at 12:00 UTC**. Earlier data include averages, which the
+viewer rejects. Future times and hours before that first run disable
+the button. Coverage depends on the available
+[NOAA GFS archive](https://registry.opendata.aws/noaa-gfs-bdp-pds/).
 
-The decoder accepts a single GRIB2 message using [representation 5.3](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp5-3.shtml)
+* For a completed UTC hour, request the 00, 06, 12 or 18 UTC analysis
+  at the start of its cycle or the corresponding +1 to +5 hour forecast.
+  This retrospective field can have appeared after the displayed time.
+* For the current hour, allow 3.5 hours for publication and require both
+  objects to have been posted by the selected second. The existing ECL1
+  rule still excludes earlier seconds and all other hours.
+* A missing index allows one preceding cycle targeting the same UTC
+  hour, with at most 11 hours of forecast lead. No other hour substitutes
+  for missing data. Unavailable or malformed data leave the view intact.
+
+Only the button starts a separate same-origin worker. The request to
+NOAA's public AWS archive identifies a model cycle and lead. It omits
+credentials, referrer and map position. As with any web request, the
+provider sees the connection IP and site origin. One index and one byte
+range usually total about 0.9 MB. Indexes are limited to 128 KiB each,
+the range to 2 MiB and the download to 15 seconds. There is no automatic
+refresh or persistent browser storage.
+
+The decoder checks HTTP 206, length, dates, parameter, grid, units, both
+poles and the [NCEP model identifier](https://www.nco.ncep.noaa.gov/pmb/docs/on388/tablea.html)
+(81 for analysis, 96 for forecast). It accepts one GRIB2 message with
+[representation 5.3](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp5-3.shtml)
 and [data template 7.3](https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp7-3.shtml).
-It verifies HTTP 206, length, dates, grid, parameter, section bounds,
-units and both poles. The browser may hide Content-Range. A matching
-ECL1 record reaches Blood for CRC, clock checks, sampling and shading.
-The modified NOAA data are illustrative and carry no NOAA endorsement.
-The check at 12:16:29 UTC on 29 December 2026 used the 06Z cycle at lead
-six. Transfers were 40,467 and 866,339 bytes. All 1,038,240 percentages
-matched the GDAL reference. The browser frame matched native Blood.
+The data are modified for illustration without NOAA endorsement.
+
+### Retrospective records
+
+`ECR1` is a separate 1,038,308-byte record with the ECL1 grid, 64-byte
+little-endian header and trailing CRC32C. Header words 1–7 match ECL1.
+Words 8–15 store the selected second, valid hour, exclusive end, cycle,
+product posting, constant 2, retrieval and index posting. Times are UTC
+epoch seconds. Retrieval must follow both postings and the end of that
+hour. [Blood](../../src/eartharchive.blood) validates these records and
+uses the same shading as ECL1. An archived field holds across its hour
+while sunlight follows the selected millisecond. The native entry point
+is `earth_archive_surface`. Neither ECL1 nor ECR1 accepts the other tag.
+
+Seven archived fields from 2021–2026 matched all 7,267,680 independently
+decoded GDAL percentages. The first 12Z analysis used 31,842 index and
+810,007 range bytes. At `#view=1616416500879,51000000,9000000,8500000,1`
+the native and browser PPM SHA-256 was
+`f4ab071563a69d3d69be671c7781a468b5ef4ff74f0bb471ead3042d1a261d85`.
 
 ## Build
 
@@ -104,9 +134,8 @@ The standalone page contains all inputs and has no network worker. Serve
 the hosted HTML, SHA-named gzip files and SHA-named worker script together
 over HTTPS or localhost. The base view fetches only the same-site grids.
 The tested build used 12,594,188 bytes for the global grid, 1,159,787 for
-the optional layers, 101,643 for HTML with Wasm and 8,867 for the opt-in
-worker script. Compression
-groups the sixteen survey fields into planes, XORs consecutive monthly
+the optional layers, about 105 KB for HTML with Wasm and 10,000 bytes for the
+opt-in worker script. Compression groups the sixteen survey fields into planes, XORs consecutive monthly
 palette indices and stores signed height deltas. The worker reverses this
 before verifying all 58,321,092 EAR1 bytes. Blood checks the header and
 CRC. Both normal and reduced sampling use the shared projection, lighting
@@ -135,4 +164,8 @@ motionless initial view, narrow and landscape layouts, city links and a
 missing optional file. It serves the hosted edition on loopback and
 intercepts NOAA requests with a numeric fixture. To compare against the
 three original GDAL references without network access, pass the cached
-GFS directory to `node tests/earth-gfs.cjs "$work/gfs"`.
+GFS directory to `node tests/earth-gfs.cjs "$work/gfs"`. An optional
+second directory accepts the seven archive ranges named in that test.
+Each file is one `cloud_model.fetch(run.key, bounds)` message. Obtain
+`bounds` from `cloud_model.locate(index, run)` using the matching `.idx`
+in the [numeric producer](../../tools/weather/cloud_model.py).

@@ -89,7 +89,8 @@ async function test(browser) {
     const h=req.headers();
     if (h.cookie || h.authorization || h.referer) errors.push('Unexpected request headers');
     const {index,b}=fixture(m[1]+m[2],Number(m[3]));
-    const headers={'Access-Control-Allow-Origin':'*','Last-Modified':new Date(Date.now()-3600000).toUTCString()};
+    const day=m[1], cycle=Date.UTC(+day.slice(0,4),+day.slice(4,6)-1,+day.slice(6),+m[2]);
+    const headers={'Access-Control-Allow-Origin':'*','Last-Modified':new Date(cycle+12345000).toUTCString()};
     remote.push(path);
     if (m[4]) return route.fulfill({headers,status:200,body:index});
     if (h.range!=='bytes=5000-5216') errors.push('Unexpected GFS range');
@@ -199,9 +200,11 @@ async function test(browser) {
   if (hosted) {
     opted=true;
     const snapshot=await change(p,()=>p.click('#current'));
-    assert.equal(snapshot.weather,'2');
+    assert.equal(snapshot.weather,'3');
     assert.equal(snapshot.lon,chosen.lon);
-    assert.match(await p.textContent('#source'),/GFS model/);
+    assert.equal(snapshot.ms,chosen.ms);
+    assert.match(remote[0],/^gfs\.20240206\/18\/.*f003\.idx$/);
+    assert.match(await p.textContent('#source'),/GFS archive · \+3 h forecast · 21:00 UTC/);
     assert(seen.has(script));
     assert.equal(remote.length,2);
     const before=await digest(p);
@@ -213,17 +216,63 @@ async function test(browser) {
     opted=false;
     await p.focus('#canvas');
     assert.equal((await change(p,()=>p.keyboard.press(']'))).weather,'0');
-    assert.equal((await change(p,()=>p.keyboard.press('['))).weather,'2');
+    assert.equal((await change(p,()=>p.keyboard.press('['))).weather,'3');
     assert.equal(await digest(p),before);
     await p.reload();
     const again=await settle(p);
     assert.equal(again.weather,'0');
     assert.equal(again.ms,snapshot.ms);
     assert.equal(remote.length,4);
-    if (weather) {
-      await change(p,()=>p.selectOption('#archive',epoch));
-      assert.equal((await state(p)).weather,'1');
+    const choose = ms=>change(p,()=>p.evaluate(t=>{
+      location.hash='#view='+t+',35000000,-117000000,11700000,1';
+    },ms));
+    for (const unsupported of [Date.UTC(2021,2,22,12)-1,Date.UTC(2099,11,31)]) {
+      assert.equal((await choose(unsupported)).weather,'0');
+      assert(await p.isDisabled('#current'));
     }
+    assert.equal(remote.length,4);
+    damage=false;
+    const leap=Date.UTC(2024,1,29), selected=leap+3599999;
+    await choose(selected);
+    assert.equal(remote.length,4);
+    opted=true;
+    const analysis=await change(p,()=>p.click('#current'));
+    opted=false;
+    assert.equal(analysis.weather,'3');
+    assert.equal(+analysis.ms,selected);
+    assert.match(remote[4],/^gfs\.20240229\/00\/.*f000\.idx$/);
+    assert.match(await p.textContent('#source'),/GFS archive · analysis · 00:00 UTC/);
+    assert.match(await p.getAttribute('#source','title'),/Product posted 2024-02-29 03:25:45 UTC/);
+    assert.equal((await choose(selected+1)).weather,'0');
+    assert.equal((await choose(leap)).weather,'3');
+    assert.equal((await choose(leap-1)).weather,'0');
+    assert.equal(remote.length,6);
+    if (weather) {
+      await choose(+epoch-60000);
+      opted=true;
+      assert.equal((await change(p,()=>p.click('#current'))).weather,'3');
+      opted=false;
+      for (const ms of [epoch,control]) {
+        assert.equal((await change(p,()=>p.selectOption('#archive',ms))).weather,'1');
+        assert(await p.isDisabled('#current'));
+        assert.match(await p.textContent('#source'),/GOES-18/);
+        assert.equal(await digest(p),ms===epoch ?
+          '3e3b3a28cd363c817a83f56e689c6542e68aab5d040fe27424d56f20ed34c7f1' :
+          '515a389bf13886c1d2d030082e86d15c58fa60ff61442eb15c09d7cd431508d7');
+      }
+    }
+    const present=await change(p,()=>p.click('#now'));
+    assert.equal(present.weather,'0');
+    const count=remote.length;
+    opted=true;
+    const current=await change(p,()=>p.click('#current'));
+    opted=false;
+    assert.equal(current.weather,'2');
+    assert.equal(current.ms,present.ms);
+    assert.match(await p.textContent('#source'),/GFS model/);
+    assert.equal(remote.length,count+2);
+    assert.equal((await choose(selected)).weather,'0');
+    assert.equal(remote.length,count+2);
   }
   await p.click('#about');
   assert(await p.isVisible('#info'));

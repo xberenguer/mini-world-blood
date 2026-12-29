@@ -19,50 +19,66 @@ const bundled = document.querySelectorAll('script[data-size]').length === 5;
 let stamp = clamp(Date.now(),first,last), altitude = places.home[2], weather = true;
 let observed = false, ready = false, busy = false, dirty = false, draft = false;
 let worker, context, settle, pending, frame = 0, commands = [];
-// Only this explicit click can launch the separate network worker. It gets
-// the word "now", with no page URL, camera, chosen date or local inputs.
+// Only an explicit click sends the selected UTC second to this worker.
 const forecastScript = $('current').dataset.worker;
 const canDownload = hosted && /^[0-9a-f]{64}$/.test(forecastScript);
+const firstModel = Date.UTC(2021,2,22,12);
 let downloader, deadline, model;
+function comparison(ms) {
+  return observed && epochs.includes(ms);
+}
 function inForecast(ms) {
-  return !!model && ms>=model.request*1000 && ms<(model.valid+3600)*1000;
+  return !!model && ms>=(model.archive ? model.valid : model.request)*1000 &&
+    ms<(model.valid+3600)*1000 && !comparison(ms);
+}
+function updateDownload() {
+  const button = $('current');
+  const pinned = comparison(stamp);
+  button.disabled = !!downloader || pinned || stamp<firstModel || stamp>Date.now();
+  button.title = pinned ? 'GFS and GOES observations included for this time' :
+    'Load one global NOAA GFS model for the selected UTC hour (about 1 MB)';
 }
 function stopDownload() {
   downloader?.terminate();
   downloader = undefined;
   clearTimeout(deadline);
-  $('current').disabled = false;
-  $('current').textContent = 'NOAA now · ~1 MB';
+  $('current').textContent = 'NOAA clouds · ~1 MB';
+  updateDownload();
 }
-function loadCurrent() {
-  if (!canDownload || downloader) return;
+function loadModel() {
+  if (!canDownload || downloader || comparison(stamp) || stamp<firstModel || stamp>Date.now()) return;
+  const selected = stamp, request = Math.floor(stamp/1000);
   $('current').disabled = true;
   $('current').textContent = 'Loading NOAA…';
+  let active;
   const unavailable = () => {
+    if (active!==downloader) return;
     stopDownload();
     $('source').textContent = 'NOAA unavailable · view unchanged';
   };
   try {
     const url = new URL('./'+forecastScript+'.js',location.href);
-    downloader = new Worker(url,{credentials:'omit'});
+    active = downloader = new Worker(url,{credentials:'omit'});
     deadline = setTimeout(unavailable,20000);
-    downloader.onerror = unavailable;
-    downloader.onmessage = ({data}) => {
+    active.onerror = unavailable;
+    active.onmessage = ({data}) => {
+      if (active!==downloader || selected!==stamp) return;
       const now = Date.now();
       if (data?.kind!=='model' || !(data.data instanceof Uint8Array) || data.data.length!==1038308 ||
-          ![data.request,data.cycle,data.valid,data.arrival].every(Number.isSafeInteger) ||
-          data.request*1000>now || now-data.request*1000>30000 || Math.floor(now/3600000)!==data.valid/3600) {
-        return unavailable();
-      }
+          ![data.request,data.cycle,data.valid,data.arrival,data.indexed,data.received].every(Number.isSafeInteger) ||
+          data.request!==request || data.valid!==Math.floor(request/3600)*3600 ||
+          data.received*1000>now || now-data.received*1000>30000 ||
+          data.archive!==(data.valid+3600<=data.received) ||
+          (!data.archive && Math.floor(now/3600000)!==data.valid/3600)) return unavailable();
       stopDownload();
       model = data;
       weather = true;
-      setTime(model.request*1000);
+      setTime(selected);
     };
-    downloader.postMessage('now');
+    active.postMessage(request);
   } catch {unavailable();}
 }
-$('current').onclick = loadCurrent;
+$('current').onclick = loadModel;
 function sourceNote(f) {
   const source = $('source');
   source.title = '';
@@ -70,13 +86,20 @@ function sourceNote(f) {
     model = undefined;
     controls();
     source.textContent = 'GFS model unavailable';
-  } else if (f.weather===2) {
-    const utc = seconds=>new Date(1000*seconds).toISOString().slice(0,16).replace('T',' ')+' UTC';
-    source.textContent = 'GFS model · '+utc(model.valid);
-    source.title = 'Cycle '+utc(model.cycle)+' · Published '+utc(model.arrival);
-  } else if (inForecast(f.ms) || (observed && epochs.includes(f.ms))) {
+  } else if (f.weather===2 || f.weather===3) {
+    const utc = seconds=>new Date(1000*seconds).toISOString().slice(0,19).replace('T',' ')+' UTC';
+    const lead = (model.valid-model.cycle)/3600;
+    const field = lead ? '+'+lead+' h forecast' : 'analysis';
+    const hour = new Date(model.valid*1000).toISOString().slice(11,13);
+    source.textContent = (f.weather===3 ? 'GFS archive' : 'GFS model')+' · '+field+' · '+hour+':00 UTC';
+    source.title = 'Valid '+utc(model.valid)+' · Cycle '+utc(model.cycle)+
+      ' · Product posted '+utc(model.arrival)+' · Index posted '+utc(model.indexed)+
+      ' · Retrieved '+utc(model.received);
+  } else if (inForecast(f.ms) || comparison(f.ms)) {
     source.textContent = !weather ? 'Clouds off' : !f.weather ? 'Below the cloud layer' :
       'GFS model · GOES-18 where observed';
+  } else if (canDownload && (f.ms<firstModel || f.ms>Date.now())) {
+    source.textContent = f.ms<firstModel ? 'GFS starts 22 Mar 2021 at 12 UTC' : 'Select a past or current UTC time';
   } else {
     source.textContent = !observed && bundled ? 'Cloud archive unavailable' : 'No observations at this time';
   }
@@ -101,7 +124,8 @@ function controls() {
   const date = new Date(stamp).toISOString();
   $('date').value = date.slice(0,10);
   $('clock').value = date.slice(11,16);
-  const archived = observed && epochs.includes(stamp);
+  const archived = comparison(stamp);
+  if (canDownload) updateDownload();
   $('archive').value = archived ? String(stamp) : '';
   const available = archived || inForecast(stamp);
   $('clouds').hidden = !observed && !model;

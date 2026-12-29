@@ -105,7 +105,7 @@ async function frame(commands,ms=storm,weather=true,draft=false) {
   const {cycleAt,packet}=require('./earth-gfs.cjs');
   const request=1798546589, run=cycleAt(request);
   const model=packet(new Uint8Array(1038240).fill(65),run,request,run.valid);
-  const recent=(ms,data)=>ask({kind:'view',ms,weather:2,model:data,draft:false,commands:[]},'frame');
+  const recent=(ms,data,draft=false)=>ask({kind:'view',ms,weather:2,model:data,draft,commands:[]},'frame');
   const sample=await recent(request*1000,model);
   assert.equal(sample.weather,2);
   assert(ascii(sample.bytes)>1000);
@@ -113,6 +113,23 @@ async function frame(commands,ms=storm,weather=true,draft=false) {
   assert.equal((await recent((run.valid+3600)*1000)).weather,-1);
   model[64]^=1;
   assert.equal((await recent(request*1000,model)).weather,-1);
+  assert.equal((await frame([orbit])).sha,first.sha);
+  const chosen=1709164800, leap=cycleAt(chosen,false,true);
+  const data=packet(new Uint8Array(1038240).fill(65),leap,chosen+840,1709177379,request,1709177403);
+  const historic=await recent(chosen*1000,data);
+  assert.equal(historic.weather,3);
+  assert(ascii(historic.bytes)>1000);
+  assert.equal((await recent(chosen*1000-1)).weather,-1);
+  assert.equal((await recent((chosen+3600)*1000-1,null,true)).weather,3);
+  assert.equal((await recent((chosen+3600)*1000)).weather,-1);
+  assert.equal((await recent(request*1000)).weather,-1);
+  data[2543]^=1;
+  assert.equal((await recent(chosen*1000,data)).weather,-1);
+  const sameHour=cycleAt(storm/1000,false,true);
+  const overlay=packet(new Uint8Array(1038240).fill(65),sameHour,storm/1000-60,
+    sameHour.valid+4231,request,sameHour.valid+4233);
+  assert.equal((await recent(storm-60000,overlay)).weather,3);
+  assert.equal((await recent(storm)).weather,clouds ? 1 : 3);
   assert.equal((await frame([orbit])).sha,first.sha);
   await ask({kind:'view',ms:storm,weather:true,draft:false,commands:Array(33).fill(orbit)},'error');
   console.log('Earth worker, public survey, replay, camera and printable glyphs passed.');

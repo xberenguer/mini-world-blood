@@ -3,6 +3,7 @@
 // 5.3 and 7.3 only, at 0.25 degrees with 0.1 percent precision. The
 // weather clock, geographical interpolation and rendering stay in Blood.
 const cells = 1440*721;
+const firstCycle = Date.UTC(2021,2,22,12)/1000; // First instantaneous TCDC in GFS v16.
 function requireGrid(condition) {
   if (!condition) throw new Error('Unexpected GFS field.');
 }
@@ -27,8 +28,9 @@ function decodeCloud(b,cycle,lead) {
     u32(g+59)===359750000 && u32(g+63)===250000 && u32(g+67)===250000 && b[g+71]===0);
   const p = 109;
   // Whole-atmosphere total cloud cover, instantaneous for this UTC hour.
-  requireGrid(u32(p+5)===0 && b[p+9]===6 && b[p+10]===1 && b[p+17]===1 &&
-    u32(p+18)===lead && b[p+22]===10 && b[p+28]===255);
+  // NCEP Table A identifies GFS analysis (81) and GFS forecast (96).
+  requireGrid(u32(p+5)===0 && b[p+9]===6 && b[p+10]===1 && b[p+13]===(lead ? 96 : 81) &&
+    b[p+17]===1 && u32(p+18)===lead && b[p+22]===10 && b[p+28]===255);
   const d = 143;
   requireGrid(u32(d+5)===cells && u16(d+9)===3 && u32(d+11)===0 && u16(d+15)===0 &&
     u16(d+17)===1 && b[d+20]===0 && b[d+21]===1 && b[d+22]===0 &&
@@ -90,24 +92,29 @@ function record(index,run) {
   return {first,length};
 }
 
-function cycleAt(request,prior=false) {
-  // Give the six-hour cycle time to publish its short forecasts. The
-  // requested UTC hour is unchanged when using the preceding cycle.
-  const cycle = Math.floor((request-12600)/21600)*21600-(prior ? 21600 : 0);
+function cycleAt(request,prior=false,archive=false) {
+  // Prefer analysis at 00, 06, 12 and 18 UTC. For a live clock give
+  // each new run time to publish, and require both objects to exist then.
+  const cycle = Math.floor((request-(archive ? 0 : 12600))/21600)*21600-(prior ? 21600 : 0);
   const valid = Math.floor(request/3600)*3600;
   const lead = (valid-cycle)/3600;
   const date = new Date(cycle*1000).toISOString().replace(/\D/g,'').slice(0,10);
   return {cycle,valid,lead,date};
 }
 
-function packet(field,run,request,arrival) {
+function packet(field,run,request,arrival,received=0,indexed=0) {
   const {cycle,valid,lead} = run;
-  requireGrid(field.length===cells && cycle%21600===0 && lead>=0 && lead<=11 &&
-    arrival>=cycle && arrival<=request && valid===cycle+lead*3600 &&
-    valid<=request && request<valid+3600);
+  const archive = received!==0;
+  requireGrid([cycle,valid,lead,request,arrival,received,indexed].every(Number.isSafeInteger) &&
+    field.length===cells && cycle>=firstCycle && cycle%21600===0 && lead>=0 && lead<=11 &&
+    arrival>=cycle && valid===cycle+lead*3600 && valid<=request && request<valid+3600 &&
+    request<4102444800 && (archive ? received<4102444800 && received>=valid+3600 &&
+      arrival<=received && indexed>=cycle && indexed<=received : arrival<=request && indexed===0));
   const body = new Uint8Array(cells+68);
   const view = new DataView(body.buffer);
-  const header = [0x314c4345,body.length,4326,1440,721,4,1,1,request,valid,valid+3600,cycle,arrival,1,0,0];
+  // Never backdate a later analysis into a publication-aware ECL1 record.
+  const header = [archive ? 0x31524345 : 0x314c4345,body.length,4326,1440,721,4,1,1,
+    request,valid,valid+3600,cycle,arrival,archive ? 2 : 1,received,indexed];
   header.forEach((value,i)=>view.setUint32(4*i,value,true));
   body.set(field,64);
   const table = new Uint32Array(256);
@@ -155,39 +162,45 @@ async function read(url,signal,run,request,range) {
   return {bytes:bytes.subarray(0,at),arrival};
 }
 
-async function currentCloud(signal) {
-  const request=Math.floor(Date.now()/1000);
-  requireGrid(request>=1577836800 && request<4102444800);
+async function hourCloud(signal,request) {
+  const now=Math.floor(Date.now()/1000);
+  requireGrid(Number.isInteger(request) && request>=firstCycle && request<=now && now<4102444800);
+  const archive=Math.floor(request/3600)<Math.floor(now/3600);
+  const cutoff=archive ? now : request;
   function product(run) {
     const hour=run.date.slice(8);
     return 'https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.'+run.date.slice(0,8)+'/'+
       hour+'/atmos/gfs.t'+hour+'z.pgrb2.0p25.f'+String(run.lead).padStart(3,'0');
   }
-  let run=cycleAt(request), index;
+  let run=cycleAt(request,false,archive), index;
   try {
-    index=await read(product(run)+'.idx',signal,run,request);
+    index=await read(product(run)+'.idx',signal,run,cutoff);
   } catch (e) {
-    // Late publication. At most one older index, still for the same hour.
-    if (signal.aborted || run.lead>5) throw e;
-    run=cycleAt(request,true);
-    index=await read(product(run)+'.idx',signal,run,request);
+    // At most one earlier index, still targeting exactly this UTC hour.
+    if (signal.aborted || run.lead>5 || run.cycle<=firstCycle) throw e;
+    run=cycleAt(request,true,archive);
+    index=await read(product(run)+'.idx',signal,run,cutoff);
   }
   const span=record(new TextDecoder().decode(index.bytes),run);
-  const raw=await read(product(run),signal,run,request,span);
+  const raw=await read(product(run),signal,run,cutoff,span);
   const field=decodeCloud(raw.bytes,run.cycle,run.lead);
-  const data=packet(field,run,request,raw.arrival);
-  requireGrid(Math.floor(Date.now()/3600000)===run.valid/3600);
-  return {kind:'model',data,request,cycle:run.cycle,valid:run.valid,arrival:raw.arrival};
+  const received=Math.floor(Date.now()/1000);
+  requireGrid(received>=now && (archive || Math.floor(received/3600)===run.valid/3600));
+  const data=archive ? packet(field,run,request,raw.arrival,received,index.arrival)
+    : packet(field,run,request,raw.arrival);
+  return {kind:'model',data,archive,request,cycle:run.cycle,valid:run.valid,
+    arrival:raw.arrival,indexed:index.arrival,received};
 }
 
-// Separate one-shot worker. It never receives a camera, URL or user date.
+// Only the selected UTC second enters this worker. Only the model
+// cycle and forecast lead appear in requests to the fixed NOAA host.
 self.onmessage = async ({data}) => {
-  if (data!=='now') return;
+  if (!Number.isSafeInteger(data)) return;
   self.onmessage=null;
   const abort=new AbortController();
   const timer=setTimeout(()=>abort.abort(),15000);
   try {
-    const result=await currentCloud(abort.signal);
+    const result=await hourCloud(abort.signal,data);
     postMessage(result,[result.data.buffer]);
   } catch {
     postMessage({kind:'unavailable'});
