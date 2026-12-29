@@ -1,0 +1,142 @@
+namespace projector
+
+// The park axis runs up from City Hall toward the Music Center. Both
+// coordinates are local metres, u along that axis and w to the right.
+priv fn grand_xy(v:LaView,u:f64,w:f64,h:f64)->MapPin {
+    la_xy(v,( -0.782*u+0.623*w)/0.999653,(0.623*u+0.782*w)/0.999653,h)
+}
+
+priv fn grand_pin(v:LaView,q:[i16],i:u64)->MapPin {
+    la_xy(v,q[i].to_f64()/16.0,q[i+1].to_f64()/16.0,0.0)
+}
+
+priv fn grand_visible(v:LaView)->bool {
+    if v.zoom<0.025 || v.zoom>256.0 {return false}
+    let p=la_xy(v, -244.0,188.0,0.0)
+    let w=117.0*v.zoom+4.0
+    let h=52.0*v.zoom+4.0
+    p.x>= -w && p.y>= -h && p.x<1280.0+w && p.y<832.0+h
+}
+
+priv fn grand_in(p:MapPin,margin:f64)->bool {
+    p.x>= -margin && p.x<1280.0+margin && p.y>= -margin && p.y<832.0+margin
+}
+
+@derive(Copy)
+struct GrandClock {
+    ms:i32,day:i32,night:i32,open:i32,display:i32,party:i32,age:i32
+    pad:i32,plumes:i32,lunch:i32
+}
+
+priv fn grand_night(l:BasinLight)->i32 {lamp_fade(48300-l.level,38400)}
+
+priv fn grand_clock(ms:i64,l:BasinLight)->GrandClock {
+    let t=la_date(ms)
+    let time=minute_ms(t,ms).to_i32()
+    let day=t.year*10000+t.month*100+t.day
+    let park=lamp_fade(std.num.min(time-19800000,79200000-time),180000)
+    let age=if day==20261231 {time-72000000} else if day==20270101 {14400000+time} else { -1}
+    let party=lamp_fade(std.num.min(age,18000000-age),21000)
+    let gallery=if day>=20261024 && day<=20261102 {
+        lamp_fade(std.num.min(time-28800000,75600000-time),18000)
+    } else {0i32}
+    let lunch=if t.weekday>=2 && t.weekday<=4 && day>=20120726 {
+        lamp_fade(std.num.min(time-39600000,50400000-time),36000)
+    } else {0i32}
+    // Lower play water remains listed as open. The separate upper
+    // display is confined to early years with documented operation.
+    let hours=lamp_fade(std.num.min(time-28800000,72000000-time),30000)
+    let history=day>=20120726 && day<=20200202
+    let closed=day<20120726 || (day>=20260831 && day<=20260904)
+    GrandClock{ms:time,day:day,night:grand_night(l),open:std.num.max(park,party),
+        age:age,party:party,display:gallery,lunch:lunch,pad:if closed {0i32} else {hours},
+        plumes:if history {park} else {0i32}}
+}
+
+// Warm light on paving, cooler leaf colors away from the paths.
+// All ground swaths precede traffic and the joint building shadows.
+priv fn grand_ring(mut g:[u32],v:LaView,l:BasinLight,pts:[i16],kind:i32) {
+    let day=[0x648541u32,0x8bb553,0xd8c8ab,0xaa907d,0x526c3b,0xb2946c,0x638995,0x7fb8b8]
+    let dark=[0x245345u32,0x356548,0x99795c,0x956f6d,0x335653,0x845f4b,0x375b7a,0x417f96]
+    let tone=sun_pixel(day[kind.to_u64()],dark[kind.to_u64()],l.sky)
+    let sheen=if kind<=1 {sun_pixel(0xd0cf75,0x759453,l.sky)}
+        else if kind>=6 {sun_pixel(0xd3ebe7,0x7fbbd2,l.sky)}
+        else {sun_pixel(0xf0e1bc,0xffc47d,l.sky)}
+    let anchor=la_xy(v, -244.0,188.0,0.0)
+    la_ground_ring(mut g,v,pts,MapPin{},anchor,tone,sheen,kind==7)
+}
+
+priv fn grand_walks(mut g:[u32],v:LaView,l:BasinLight,pts:[i16]) {
+    let path=sun_pixel(0xdbcebb,0xba946c,l.sky)
+    let edge=sun_pixel(0xa29379,0x89694e,l.sky)
+    let last=MapPin{}
+    let linked=false
+    for i in 0u64..pts.len()/2 {
+        if pts[2*i]==0 {linked=false;continue}
+        let p=grand_pin(v,pts,2*i)
+        if linked {
+            if v.zoom>=1.3 {la_brush(mut g,[],v,last,p,v.zoom*1.36,edge,188,false)}
+            la_brush(mut g,[],v,last,p,v.zoom*0.93,path,246,false)
+        }
+        linked=true
+        last=p
+    }
+}
+
+priv fn grand_stairs(mut g:[u32],v:LaView,l:BasinLight,pts:[i16]) {
+    let tread=sun_pixel(0xefe5cf,0xc9a67e,l.sky)
+    let rail=sun_pixel(0x92938b,0xfff1c7,l.sky)
+    let night=grand_night(l)
+    for i in 0u64..pts.len()/5 {
+        let a=grand_pin(v,pts,5*i)
+        let b=grand_pin(v,pts,5*i+2)
+        let wide=pts[5*i+4].to_f64()/16.0
+        let width=std.f64.max(1.05,0.355*wide)*v.zoom
+        la_brush(mut g,[],v,a,b,width*1.22,0x645a54,196,false)
+        la_brush(mut g,[],v,a,b,width,tread,238,false)
+        if wide<=0.0 {continue}
+        let dx=b.x-a.x
+        let dy=b.y-a.y
+        let len=std.f64.sqrt(dx*dx+dy*dy)
+        if len<0.1 {continue}
+        for side in [ -0.36f64,0.36] {
+            let x= -side*width*dy/len
+            let y=side*width*dx/len-0.21*v.zoom
+            let p=MapPin{x:a.x+x,y:a.y+y}
+            let q=MapPin{x:b.x+x,y:b.y+y}
+            if night>0 {la_brush(mut g,[],v,p,q,0.56*v.zoom,0xffc15c,night/2,false)}
+            la_brush(mut g,[],v,p,q,0.10*v.zoom,rail,254,false)
+        }
+    }
+}
+
+fn la_grand_park(mut ground:[u32],v:LaView,light:BasinLight,now:i64) {
+    if !grand_visible(v) || ground.len()!=1280*832 {return}
+    grand_surface(mut ground,v,light)
+}
+
+// Frame-stable park detail. Cache after building relief and before
+// any local wallpaper. Flags, walkers, water and events run separately.
+fn la_grand_furnishings(mut ground:[u32],depth:[u16],v:LaView,light:BasinLight,now:i64) {
+    if v.zoom<0.25 || !grand_visible(v) || ground.len()!=1280*832 || depth.len()!=ground.len() {return}
+    let clock=grand_clock(now,light)
+    grand_basin(mut ground,depth,v,light,clock)
+    grand_seating(mut ground,depth,v,light,clock)
+    grand_furniture(mut ground,depth,v,light,clock)
+}
+
+fn la_grand_lights(mut ground:[u32],depth:[u16],v:LaView,light:BasinLight,now:i64,wallpaper:bool) {
+    if v.zoom<0.25 || !grand_visible(v) || ground.len()!=1280*832 || depth.len()!=ground.len() {return}
+    // The entire park falls inside the City Hall image's solid interior.
+    // Hide local motion while its daytime blend has positive weight.
+    if wallpaper && light.level>14417 && v.zoom<9.5 {return}
+    let clock=grand_clock(now,light)
+    grand_flag_garden(mut ground,depth,v,light,clock)
+    if grand_in(grand_xy(v,490.0,1.0,0.0),16.0*v.zoom+3.0) {
+        grand_jets(mut ground,depth,v,light,clock)
+        grand_splash(mut ground,depth,v,light,clock)
+    }
+    grand_routes(mut ground,depth,v,light,clock)
+    grand_lunch(mut ground,depth,v,light,clock)
+    grand_special(mut ground,depth,v,light,clock)
+}
