@@ -75,7 +75,7 @@ def assemble(wasm, folder, target, online=False):
     content = (BASE/"index.html").read_text()
     files = [payload(code,None)] + [payload(data, target.parent if online else None) for data in layers]
     replacements = {"@@TERRAIN_NOTICE@@": (BASE.parent/"terrain-notice.html").read_text(encoding="utf-8"),
-                    "@@FILES@@":"\n".join(files), "@@WORKER@@":script("worker.js"),
+                    "@@FILES@@":"\n".join(files), "@@WORKER@@":script("../weather/wire.js") + "\n" + script("worker.js"),
                     "@@VIEW@@":script("../regional.js") + "\n" + script("view.js"),
                     "@@ACCESS@@":"'self' https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py"
                     if online else "'none'"}

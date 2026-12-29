@@ -80,7 +80,7 @@ def assemble(wasm, maps, target, *, online=False):
     else:
         parts.extend(blob(survey(maps, pin)) for pin in pins)
     for mark, value in [("__TERRAIN_NOTICE__", (BASE.parent / "terrain-notice.html").read_text(encoding="utf-8")),
-                        ("__LA_INPUTS__", "\n".join(parts)), ("__LA_WORKER__", script("worker.js")),
+                        ("__LA_INPUTS__", "\n".join(parts)), ("__LA_WORKER__", script("../weather/wire.js") + "\n" + script("worker.js")),
                         ("__LA_VIEW__", script("../regional.js") + "\n" + script("view.js"))]:
         if html.count(mark) != 1:
             raise ValueError(f"Invalid template marker {mark}")

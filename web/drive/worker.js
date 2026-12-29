@@ -10,26 +10,17 @@ const imports = {
     map[slot] = null;
     return 1;
   },
-  drive_web_step(pointer, slots, weather, limit) {
+  drive_web_step(pointer, slots, weather, limit, grid, gridLimit) {
     if (wasm.asyncify_get_state() !== 2) {
       wasm.asyncify_start_unwind(stack);
       return 0;
     }
     wasm.asyncify_stop_rewind();
-    if (!request || slots !== 6 || limit !== 524288) return 0;
-    let size = -1;
-    if (request.reports === null) size = 0;
-    else if (request.reports === 'archive') size = -3;
-    else if (request.reports !== undefined) {
-      size = -2;
-      if (request.reports instanceof Uint8Array && request.reports.length > 0 && request.reports.length <= limit) {
-        size = request.reports.length;
-        new Uint8Array(wasm.memory.buffer, weather, size).set(request.reports);
-      }
-    }
+    if (!request || slots !== 7) return 0;
+    const [size,scan] = RegionWire.write(wasm.memory,request,weather,limit,grid,gridLimit);
     const {start, seek, position, zoom} = request;
     new Int32Array(wasm.memory.buffer,pointer,slots).set([
-      Math.floor(start / 86400000), start % 86400000, +seek, position, zoom, size
+      Math.floor(start / 86400000), start % 86400000, +seek, position, zoom, size, scan
     ]);
     return 1;
   },
