@@ -318,7 +318,7 @@ function present(data) {
   if (city.dataset.walls !== String(walls)) {
     city.dataset.walls = walls;
     if (walls) byId('wall-tip').textContent = [
-      '', 'West wall loaded.', 'East wall loaded.', 'Both walls loaded.'
+      '', 'West wall loaded.', 'East wall loaded. The west loop continues.', 'Both walls loaded.'
     ][walls] + ' Files stay on this device.';
   }
   if (data.walls & 4) notice('Invalid tower pack. The affected wall kept its previous display.');
