@@ -1,0 +1,142 @@
+namespace projector
+
+// TRB1 indexes complete LAH1 records by absolute UTM tile. The low two
+// key bits identify the independent source. Keep the original LAB1 and
+// LAM1 contiguous, with the district's raised clearances and exact tiers.
+const TRIP_BUILDING_BYTES:u64=4594230
+const TRB_TILES:u64=3593
+const TRB_CITY:u64=3538326
+const TRB_ROOFS:u64=TRB_CITY+LA_BUILDING_BYTES
+
+priv fn trb_header(d:[u8])->bool {
+    if d.len()!=TRIP_BUILDING_BYTES {return false}
+    let words=[0x31425254u32,TRIP_BUILDING_BYTES.to_u32(),32611,380000,3760000,
+        670000,4005000,250,1160,980,2,800,110032,TRB_TILES.to_u32(),
+        TRB_CITY.to_u32(),TRB_ROOFS.to_u32()]
+    for i in 0u64..words.len() {
+        if std.bytes.load_u32_le(d,4*i)!=words[i] {return false}
+    }
+    true
+}
+
+fn trip_buildings_valid(data:[u8])->bool {
+    if !trb_header(data) || std.hash.crc32c(data)!=0x7c08a899 ||
+            !la_building_valid(data[TRB_CITY..TRB_ROOFS]) ||
+            !la_roofs_valid(data[TRB_ROOFS..]) {return false}
+    let cursor=64+20*TRB_TILES
+    let total=0u64
+    let last=0u64
+    for i in 0u64..TRB_TILES {
+        let p=68+20*i
+        let key=lab_word(data,p-4)
+        if (i>0 && key<=last) || key>=1160*980*4 || key%4==3 {return false}
+        last=key
+        let count=lab_pair(data,p+4)
+        if lab_word(data,p)!=cursor || count==0 || count>256 ||
+                lah_local(data,p+8)< -500.0 || lah_local(data,p+10)< -500.0 ||
+                lah_local(data,p+12)>750.0 || lah_local(data,p+14)>750.0 {return false}
+        total+=count
+        let peak=0u64
+        let previous=255u64
+        for j in 0u64..count {
+            if cursor+10>TRB_CITY {return false}
+            let span=data[cursor].to_u64()
+            let vertices=data[cursor+1].to_u64()
+            let flags=lab_pair(data,cursor+2)
+            let height=flags&4095
+            if span==0 || span>previous || flags&12288!=0 || height<20 || height>4000 ||
+                    (flags&16384!=0 && lab_pair(data,cursor+8)==0) {return false}
+            previous=span
+            peak=std.num.max(peak,height)
+            cursor+=10
+            if vertices==0 {
+                if cursor+2>TRB_CITY {return false}
+                let rings=lab_pair(data,cursor)
+                cursor+=2
+                if rings==0 || rings>LAB_LIMIT/3 || cursor+2*rings>TRB_CITY {return false}
+                for ring in 0u64..rings {
+                    let corners=lab_pair(data,cursor)
+                    if corners<3 {return false}
+                    vertices+=corners
+                    cursor+=2
+                }
+            }
+            if vertices<3 || vertices>LAB_LIMIT {return false}
+            cursor+=vertices*(if flags&32768!=0 {4u64} else {2})
+        }
+        if lab_pair(data,p+6)!=peak {return false}
+    }
+    cursor==TRB_CITY && total==lab_word(data,48)
+}
+
+priv fn trb_search(data:[u8],key:u64)->u64 {
+    let lo=0u64
+    let hi=TRB_TILES
+    while lo<hi {
+        let mid=(lo+hi)/2
+        if lab_word(data,64+20*mid)<key {lo=mid+1} else {hi=mid}
+    }
+    lo
+}
+
+// Unlike LA district calls, v.east and v.north are absolute metres.
+// The screen bounds include the tallest possible 400 m offscreen caster.
+// Only the final LAB1 pass converts the camera to the City Hall origin.
+priv fn trb_pass(mut ground:[u32],mut depth:[u16],data:[u8],v:LaView,l:BasinLight,shadow:bool) {
+    if depth.len()!=1280*832 || (!shadow && ground.len()!=depth.len()) ||
+            !lab_finite(v,l) || v.zoom<1.5 || v.zoom>14.0 || !trb_header(data) {return}
+    let direction=if shadow {l.shift} else {MapPin{x:0.0,y: -0.2725}}
+    let unit=lah_shift(v.zoom,direction)
+    let shift=lah_shift(400.0,unit)
+    let left= -std.f64.max(0.0,shift.x)
+    let right=1280.0-std.f64.min(0.0,shift.x)
+    let top= -std.f64.max(0.0,shift.y)
+    let bottom=832.0-std.f64.min(0.0,shift.y)
+    let x0=lah_bound(la_ground(v,left,bottom).x-380000.0-500.0,1160)
+    let x1=lah_bound(la_ground(v,right,top).x-380000.0+750.0,1160)
+    let y0=lah_bound(la_ground(v,right,bottom).y-3760000.0-500.0,980)
+    let y1=lah_bound(la_ground(v,left,top).y-3760000.0+750.0,980)
+    if x0>=x1 || y0>=y1 {return}
+    let first=trb_search(data,y0*4640)
+    let stop=trb_search(data,y1*4640)
+    if first<stop {
+        let cutoff=std.f64.ceil(3.2/v.zoom).to_u64()
+        let scan=lab_scan()
+        for i in first..stop {
+            let p=64+20*i
+            let cell=lab_word(data,p)/4
+            let x=cell%1160
+            if x<x0 || x>=x1 {continue}
+            let origin=MapPin{x:380000.0+x.to_f64()*250.0,y:3760000.0+(cell/1160).to_f64()*250.0}
+            lah_tile(mut scan,mut ground,mut depth,data[..TRB_CITY],[],p+4,origin,cutoff,unit,v,l,shadow)
+        }
+    }
+    if lah_visible(v,382000.0,3765000.0,389000.0,3773000.0,shift,
+            if shadow {la_foot_border(la_foot_reach(400,v.zoom))} else {0.0}) {
+        let local=LaView{east:v.east-LA_ORIGIN_E.to_f64(),north:v.north-LA_ORIGIN_N.to_f64(),zoom:v.zoom}
+        lab_draw(mut ground,mut depth,data[TRB_CITY..TRB_ROOFS],data[TRB_ROOFS..],local,l,shadow)
+    }
+}
+
+fn trip_building_shadows(mut depth:[u16],data:[u8],v:LaView,l:BasinLight) {
+    if l.strength<=0 || (l.shift.x==0.0 && l.shift.y==0.0) {return}
+    let unused=[0u32;1]
+    trb_pass(mut unused,mut depth,data,v,l,true)
+}
+
+fn trip_building_bodies(mut ground:[u32],mut depth:[u16],data:[u8],v:LaView,l:BasinLight) {
+    trb_pass(mut ground,mut depth,data,v,l,false)
+}
+
+test "trip building surveys are optional and reject unrelated map bytes" {
+    let wrong=[84u8,82,66,49]
+    assert !trip_buildings_valid(wrong) && !trip_buildings_valid([])
+    let ground=Vec.filled(1280*832,0x987654u32)
+    let depth=Vec.filled(1280*832,19u16)
+    let light=BasinLight{strength:98,shift:MapPin{x:0.4,y: -0.15}}
+    let camera=LaView{east:385288.0,north:3768814.0,zoom:2.5}
+    trip_building_shadows(mut depth,wrong,camera,light)
+    trip_building_bodies(mut ground,mut depth,wrong,camera,light)
+    for c in ground {assert c==0x987654}
+    for d in depth {assert d==19}
+}

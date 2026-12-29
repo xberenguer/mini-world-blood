@@ -1,0 +1,152 @@
+namespace projector
+
+test "Trip car faces forward around bends and stays on its absolute UTM axle centre" {
+    let p=MapPin{x:663541.25,y:3998160.49}
+    for zoom in [1.5f64,4.0,7.0,14.0,16.0,24.0] {
+        let v=LaView{east:p.x+0.75,north:p.y-1.30,zoom:zoom}
+        let origin=la_xy(v,p.x,p.y,0.0)
+        for i in 0i32..32 {
+            let angle=i.to_f64()*std.f64.PI/16.0
+            let e=std.f64.cos(angle)
+            let n=std.f64.sin(angle)
+            let c=trip_car_pose(v,p,e,n)
+            assert c.p.x==origin.x && c.p.y==origin.y
+            assert c.size>=v.zoom && c.size/v.zoom*1.92<11.0
+            if zoom>=16.0 {assert c.size==zoom}
+            let end=la_xy(v,p.x+e,p.y+n,0.0)
+            let dx=end.x-origin.x
+            let dy=end.y-origin.y
+            assert dx*c.along.x+dy*c.along.y>0.0
+            assert std.f64.abs(dx*c.along.y-dy*c.along.x)<0.000001
+            assert dx*c.across.y-dy*c.across.x>0.0
+            let roof=trip_point(c,0.36, -0.71,1.6)
+            let q=trip_local(c,roof.x-c.p.x,roof.y-c.p.y)
+            assert std.f64.abs(q.x+1.6*c.du-0.36)<0.000001
+            assert std.f64.abs(q.y+1.6*c.dw+0.71)<0.000001
+        }
+    }
+}
+
+test "Trip car lights follow the driver's left, right and tail through a full circle" {
+    let a=Vec.filled(1280*832,0x101820u32)
+    let b=Vec.filled(a.len(),0x101820u32)
+    let l=basin_light(la_date(1790394000000),Conditions{})
+    assert l.strength==0 && trip_car_ink(l,false,0,0).night==256
+    for (ms,on) in [( -1i64,0i32),(0,1),(379,1),(380,0),(749,0),(750,1)] {
+        assert trip_car_ink(l,false,1,ms).indicator==on
+        assert trip_car_ink(l,false, -1,ms).indicator== -on
+    }
+    for zoom in [1.5f64,14.0] {
+        let v=LaView{zoom:zoom}
+        for i in 0i32..16 {
+            let angle=i.to_f64()*std.f64.PI/8.0
+            let e=std.f64.cos(angle)
+            let n=std.f64.sin(angle)
+            let c=trip_car_pose(v,MapPin{},e,n)
+            trip_car(mut a,v,MapPin{},e,n,l,false)
+            let ahead=0i32
+            for turn in -1i32..2 {
+                trip_car_turn(mut b,v,MapPin{},e,n,l,turn==0,turn,0)
+                let change=0.0f64
+                for y in -96i32..97 {
+                    for x in -96i32..97 {
+                        let k=((416+y)*1280+640+x).to_u64()
+                        if a[k]==0x101820 && b[k]==a[k] {continue}
+                        let q=trip_local(c,x.to_f64(),y.to_f64())
+                        if turn==0 && ((a[k]>>8)&255)>40 {
+                            if q.x>3.45 {ahead+=1}
+                            assert q.x>= -3.45
+                        }
+                        if b[k]!=a[k] {change+=if turn==0 { -q.x} else {q.y*turn.to_f64()}}
+                        b[k]=0x101820
+                        if turn==1 {a[k]=0x101820}
+                    }
+                }
+                assert change>5.0
+            }
+            assert ahead>8
+        }
+    }
+}
+
+test "Trip car daylight cast follows the light and vanishes at night" {
+    let g=Vec.filled(1280*832,0x626975u32)
+    let c=trip_car_pose(LaView{zoom:7.0},MapPin{},0.6, -0.8)
+    for sign in [ -1.0f64,1.0] {
+        let light=BasinLight{strength:85,shift:MapPin{x:sign*1.24,y:0.35}}
+        trip_car_cast(mut g,c,light)
+        let moment=0i32
+        for y in 390i32..442 {
+            for x in 605i32..675 {
+                let k=(1280*y+x).to_u64()
+                if g[k]!=0x626975 {moment+=x-640}
+                g[k]=0x626975
+            }
+        }
+        assert moment.to_f64()*sign>50.0
+    }
+    let night=basin_light(la_date(1790394000000),Conditions{})
+    night.shift=MapPin{x:1.4,y: -2.1}
+    trip_car_cast(mut g,c,night)
+    trip_car(mut g,LaView{},MapPin{},0.0,0.0,night,false)
+    trip_car(mut g,LaView{zoom:0.0},MapPin{},1.0,1.0,night,false)
+    trip_car(mut g,LaView{east:15000.0},MapPin{},1.0,1.0,night,false)
+    trip_car(mut g[..96],LaView{},MapPin{},1.0,1.0,night,false)
+    for ink in g {assert ink==0x626975}
+}
+
+test "Trip car clips on all edges and matches the same UTM point in a panned view" {
+    let a=Vec.filled(1280*832,0x252a35u32)
+    let b=Vec.filled(a.len(),0x252a35u32)
+    let p=MapPin{x:385454.84,y:3769089.28}
+    let v=LaView{east:p.x,north:p.y,zoom:14.0}
+    for now in [1790345100000i64,1790394000000] {
+        let l=basin_light(la_date(now),Conditions{})
+        for ink in mut a {ink=0x252a35}
+        trip_car_turn(mut a,v,p, -9.92,11.66,l,true,1,now)
+        for (dx,dy) in [(43i32, -17i32),(640,3),( -640,1),(7,416),(4, -416)] {
+            let q=la_ground(v,640.0+dx.to_f64(),416.0+dy.to_f64())
+            let pan=LaView{east:q.x,north:q.y,zoom:v.zoom}
+            trip_car_turn(mut b,pan,p, -9.92,11.66,l,true,1,now)
+            let seen=0i32
+            for j in 0i32..832 {
+                for i in 0i32..1280 {
+                    let k=(j*1280+i).to_u64()
+                    let x=i+dx
+                    let y=j+dy
+                    let expected=if x>=0 && x<1280 && y>=0 && y<832 {a[(1280*y+x).to_u64()]} else {0x252a35u32}
+                    assert b[k]==expected
+                    if b[k]!=0x252a35 {seen+=1}
+                    b[k]=0x252a35
+                }
+            }
+            assert seen>20
+        }
+    }
+}
+
+test "Trip car changes printable cells on motion, braking and signaling and replays after rewind" {
+    let g=Vec.filled(1280*832,0x475260u32)
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    assert project(mut out,g,mut keys,mut tiles)==512*238
+    for (zoom,ms) in [(1.5f64,1781640000000i64),(4.0,1790394000000),(7.0,1790345100000),(14.0,1790394000000)] {
+        let v=LaView{east:449663.85,north:3769946.50,zoom:zoom}
+        let l=basin_light(la_date(ms),Conditions{})
+        let start=MapPin{x:v.east,y:v.north}
+        trip_car(mut g,v,start, -2.15, -5.54,l,false)
+        assert project(mut out,g,mut keys,mut tiles)>=6 && ascii_frame(out)
+        let initial=keys[0..512*238].to_vec()
+        for (offset,braking,turn,now) in [(0.0f64,true,0i32,0i64),(0.0,true, -1,379),
+                (0.0,true, -1,380),(1.0,false,0,1050),(0.0,false, -1,500)] {
+            for ink in mut g {ink=0x475260}
+            let p=MapPin{x:v.east-offset*2.15,y:v.north-offset*5.54}
+            trip_car_turn(mut g,v,p, -2.15, -5.54,l,braking,turn,now)
+            assert project(mut out,g,mut keys,mut tiles)>0 && ascii_frame(out)
+            assert project(mut out,g,mut keys,mut tiles)==0
+        }
+        for k in 0u64..512*238 {assert initial[k]==keys[k]}
+        for ink in mut g {ink=0x475260}
+    }
+}

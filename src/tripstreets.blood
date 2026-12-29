@@ -1,0 +1,208 @@
+namespace projector
+
+// Surveyed secondary roads and the opposite carriageway. Project the
+// absolute metre grid through the same tilted camera as the car.
+fn trip_secondary(mut g:[u32],data:[u8],v:LaView,day:u32)->i32 {
+    if data.len()!=TRIP_STREET_BYTES {return 0}
+    let radius=2370.0/v.zoom+40.0
+    let col0=std.f64.floor((v.east-380928.0-radius)/512.0).to_i32()
+    let col1=std.f64.floor((v.east-380928.0+radius)/512.0).to_i32()+1
+    let row0=std.f64.floor((v.north-3763200.0-radius)/512.0).to_i32()
+    let row1=std.f64.floor((v.north-3763200.0+radius)/512.0).to_i32()+1
+    let pavement=[0x9e9082u32,0x837e78,0x797777,0x78777a,0x777678]
+    let wide=[2.05f64,3.85,3.25,7.10,6.2]
+    let lanes=[1i32,2,1,4,3]
+    let flags=[0u8,0,4,32,36]
+    let kind=[1u8,2,4,5,7]
+    let pad=12.0*v.zoom
+    let count=0
+    for row in row0..row1 {
+        for col in col0..col1 {
+            let tile=trip_tile(data,col,row)
+            if tile==0 {continue}
+            let first=std.bytes.load_u32_le(data,TRIP_BASE+(tile-1)*4).to_u64()
+            let last=std.bytes.load_u32_le(data,TRIP_BASE+tile*4).to_u64()
+            let ex=(TRIP_WEST+col*512).to_f64()
+            let ny=(TRIP_SOUTH+row*512).to_f64()
+            for i in first..last {
+                let at=581108+8*i
+                let x=basin_pair(data,at)
+                let id=x>>13
+                let e=ex+(x&8191).to_f64()*0.1
+                let n=ny+basin_pair(data,at+2).to_f64()*0.1
+                let u=ex+basin_pair(data,at+4).to_f64()*0.1
+                let w=ny+basin_pair(data,at+6).to_f64()*0.1
+                let a=la_xy(v,e,n,0.0)
+                let b=la_xy(v,u,w,0.0)
+                if (a.x< -pad && b.x< -pad) || (a.y< -pad && b.y< -pad) ||
+                    (a.x>1280.0+pad && b.x>1280.0+pad) ||
+                    (a.y>832.0+pad && b.y>832.0+pad) {continue}
+                let dx=b.x-a.x
+                let dy=b.y-a.y
+                let length=(u-e)*(u-e)+(w-n)*(w-n)
+                if length<0.0001 {continue}
+                let scale=std.f64.sqrt((dx*dx+dy*dy)/length)
+                let across=(0.277079*0.195327+0.267761*0.186376)*v.zoom*v.zoom/scale
+                let style=LaStroke{kind:kind[id],flags:flags[id],lanes:lanes[id],half:wide[id],
+                    phase:0.0,first:false,last:false,
+                    body:twilight(pavement[id],if id<2 {0x1c1c26u32} else {0x24252f},day),
+                    curb:twilight(0xb7ab9d,0x2a2930,day),
+                    paint:twilight(0xe1dbcb,0x696868,day),
+                    median:twilight(0xe2b463,0x736345,day)}
+                la_band(mut g,a,b,style,scale,across)
+                count+=1
+            }
+        }
+    }
+    count
+}
+
+// Distances from the centre of the followed lane to the inner and
+// outer paint. Even counts put the extra lane on the right. Widths
+// approximate the through lanes and taper at changes in lane count.
+priv fn trip_edges(s:f64)->MapPin {
+    let lanes=trip_lane_count(s)
+    let left=if s>426860.0 {3} else {(lanes-1)/2}
+    let pitch=if s<865.26 || s>426652.55 {3.3} else {3.66}
+    // Leave clearance to the east-side wall on the Broadway approach.
+    let inner=if s>426860.0 {9.5} else {(left.to_f64()+0.5)*pitch}
+    MapPin{x:inner,y:((lanes-left).to_f64()-0.5)*pitch}
+}
+
+priv fn trip_taper(s:f64)->MapPin {
+    let a=trip_edges(s-28.0)
+    let b=trip_edges(s+28.0)
+    if a.x==b.x && a.y==b.y {return a}
+    let low=s-28.0
+    let high=s+28.0
+    for _ in 0..8 {
+        let middle=0.5*(low+high)
+        let m=trip_edges(middle)
+        if m.x==a.x && m.y==a.y {low=middle} else {high=middle}
+    }
+    let f=roof_curve((s-low+28.0)/56.0)
+    MapPin{x:ridge_lerp(a.x,b.x,f),y:ridge_lerp(a.y,b.y,f)}
+}
+
+@derive(Copy)
+struct TripSurface {
+    road:u32,edge:u32,paint:u32,yellow:u32,gravel:u32,rail:u32,shade:u32
+}
+
+priv fn trip_surface(day:u32,city:bool)->TripSurface {
+    let road=if city {0x716e6cu32} else {0x757471}
+    let night=if city {0x292833u32} else {0x161922}
+    TripSurface{road:twilight(road,night,day),edge:twilight(0x686564,0x181821,day),
+        paint:twilight(0xf6f0de,0xa8a7a4,day),yellow:twilight(0xf1b94f,0xc18c3d,day),
+        gravel:twilight(0xab9c89,0x20212b,day),rail:twilight(0xbbb8ae,0x4a4849,day),
+        shade:twilight(0x514f4b,0x0e1017,day)}
+}
+
+// Work in metres on the road. This keeps a broken line continuous
+// through arbitrary chord lengths, turns and tile boundaries.
+priv fn trip_pave(mut g:[u32],v:LaView,a:I15Pin,b:I15Pin,ink:TripSurface) {
+    let start=la_xy(v,a.east,a.north,0.0)
+    let end=la_xy(v,b.east,b.north,0.0)
+    let pad=9.0*v.zoom+3.0
+    if (start.x< -pad && end.x< -pad) || (start.y< -pad && end.y< -pad) ||
+            (start.x>1280.0+pad && end.x>1280.0+pad) ||
+            (start.y>832.0+pad && end.y>832.0+pad) {return}
+    let length=b.metre-a.metre
+    if length<=0.01 {return}
+    let l=trip_taper(a.metre)
+    let r=trip_taper(b.metre)
+    let city=a.stage==0 || a.stage==7
+    let lane:f64=if city {3.3} else {3.66}
+    let shoulder:f64=if city {0.65} else {2.5}
+    let inside:f64=if city {0.55} else {1.0}
+    let minrow=std.f64.max(0.0,std.f64.min(start.y,end.y)-pad).to_i32()
+    let maxrow=std.f64.min(832.0,std.f64.max(start.y,end.y)+pad+1.0).to_i32()
+    let x0=std.f64.max(0.0,std.f64.min(start.x,end.x)-pad).to_i32()
+    let x1=std.f64.min(1280.0,std.f64.max(start.x,end.x)+pad+1.0).to_i32()
+    let det=v.zoom*(0.277079*0.195327+0.267761*0.186376)
+    let along=(0.195327*a.de-0.186376*a.dn)/det
+    let side=(0.195327*a.dn+0.186376*a.de)/det
+    let dx=(0.277079*a.de-0.267761*a.dn)*v.zoom
+    let dy=(0.186376*a.de+0.195327*a.dn)*v.zoom
+    let unit=v.zoom*det/std.f64.sqrt(dx*dx+dy*dy)
+    let stroke=std.f64.max(0.40,unit*0.14)
+    for y in minrow..maxrow {
+        let hit=la_ground(v,x0.to_f64(),y.to_f64())
+        let u=(hit.x-a.east)*a.de+(hit.y-a.north)*a.dn
+        let w=(hit.x-a.east)*a.dn-(hit.y-a.north)*a.de
+        for x in x0..x1 {
+            let t=u
+            let lateral=w
+            u+=along
+            w+=side
+            if t< -3.0 || t>length+3.0 {continue}
+            let f=std.f64.clamp(t/length,0.0,1.0)
+            let left=ridge_lerp(l.x,r.x,f)
+            let right=ridge_lerp(l.y,r.y,f)
+            let dist=if lateral<0.0 { -lateral-left} else {lateral-right}
+            let outer=dist-(if lateral<0.0 {inside} else {shoulder})
+            if outer>0.95 {continue}
+            let at=(y*1280+x).to_u64()
+            // At a bend a short cap fills the outside triangle. Keep
+            // each adjacent stripe in charge of its own end.
+            if t<0.0 || t>length {
+                if dist< -0.35 && g[at]!=ink.road && t> -0.2 && t<length+0.2 {g[at]=ink.road}
+                continue
+            }
+            let s=a.metre+t
+            if outer>0.0 {g[at]=if outer<0.28 {ink.shade} else {ink.gravel};continue}
+            let base=if dist>0.0 {ink.edge} else {ink.road}
+            let color=base
+            let offset=std.f64.abs(dist)*unit
+            if offset<stroke+0.48 {
+                let line=if lateral<0.0 {ink.yellow} else {ink.paint}
+                color=twilight(line,base,(std.f64.min(1.0,stroke+0.48-offset)*231.0).to_u32())
+            } else if dist< -0.6 {
+                let dash=s-12.192*std.f64.floor(s/12.192)
+                let stripe=std.f64.abs(lateral)-lane*0.5
+                let edge=std.f64.abs(stripe-lane*std.f64.round(stripe/lane))*unit
+                if dash<3.048 && edge<stroke+0.42 && lane*unit>1.5 {
+                    color=twilight(ink.paint,base,(std.f64.min(1.0,stroke+0.42-edge)*201.0).to_u32())
+                } else if dash>5.9 && dash<6.24 && edge<0.44 && unit>1.0 {
+                    color=ink.rail
+                } else if unit>1.8 {
+                    // Subtle two-wheel wear within each resolved lane.
+                    let pos=std.f64.abs(lateral-lane*std.f64.round(lateral/lane))
+                    if pos>0.60 && pos<0.99 {color=twilight(ink.shade,base,38)}
+                }
+            }
+            g[at]=color
+        }
+    }
+}
+
+fn trip_trunk(mut g:[u32],route:[u8],v:LaView,mid:f64,day:u32) {
+    let count=i15_count(route)
+    if count<2 {return}
+    let lo=0u64
+    let hi=count-1
+    let distance=std.f64.max(4400.0,6200.0/v.zoom)
+    while lo+1<hi {
+        let k=(lo+hi)/2
+        if i15_point(route,k).metre<mid-distance {lo=k} else {hi=k}
+    }
+    let p=i15_point(route,lo)
+    for j in lo+1..count {
+        let q=i15_point(route,j)
+        if p.metre>mid+distance {break}
+        let reach=2380.0/v.zoom
+        if std.f64.abs(p.east-v.east)<reach+q.metre-p.metre &&
+                std.f64.abs(p.north-v.north)<reach+q.metre-p.metre {
+            let ink=trip_surface(day,p.metre<22500.0 || p.metre>348000.0)
+            // Split long chords for culling and a bounded lane taper.
+            let a=p
+            while a.metre+32.0<q.metre {
+                let b=i15_sample(route,a.metre+32.0)
+                trip_pave(mut g,v,a,b,ink)
+                a=b
+            }
+            trip_pave(mut g,v,a,q,ink)
+        }
+        p=q
+    }
+}

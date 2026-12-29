@@ -1,0 +1,88 @@
+namespace projector
+
+// Exercise the shipping reader on the actual numerical pack, independently
+// of terrain, projection, camera or app assets.
+pub fn main()->u8 needs {std.sys.Stdio,std.sys.Fs,std.sys.Clock} {
+    let file=try {std.sys.Fs.read_regular_bounded_nofollow("i15-route.bin",I15_BYTES)?}
+        catch {std.sys.IoError{..}=>return 1}
+    let data=file.view_of()
+    if !i15_route_valid(data) || i15_length(data)!=427323.74 {return 2}
+    let count=i15_count(data)
+    if count!=3680 || i15_sample(data, -1.0).metre!=0.0 ||
+            i15_sample(data,500000.0).metre!=i15_length(data) {return 3}
+    for mark in [(0u64,0.0f64,664401.35f64,3998221.73f64,0u32),
+            (32,865.26,663541.25,3998160.49,1),
+            (60,1343.05,663736.98,3997761.82,2),
+            (413,42305.63,651075.61,3960927.46,2),
+            (535,62006.22,645880.59,3942157.62,2),
+            (550,62606.89,645694.77,3941586.73,2),
+            (561,71583.82,642867.49,3933066.65,2),
+            (580,73337.47,642247.44,3931430.26,2),
+            (581,73350.91,642243.01,3931417.57,2),
+            (596,74523.18,641943.49,3930285.11,2),
+            (960,142275.81,584294.84,3902663.99,2),
+            (1590,243698.85,497907.45,3860417.89,2),
+            (1936,292051.50,472406.32,3822679.15,2),
+            (2211,325265.30,456286.70,3796833.45,2),
+            (2582,359491.17,449708.94,3770183.66,3),
+            (2627,360178.46,449279.16,3769778.35,4),
+            (3490,422300.25,389370.66,3768958.96,5),
+            (3530,423773.27,387955.32,3768960.68,5),
+            (3568,424916.95,386906.93,3768672.74,5),
+            (3613,426466.15,385454.84,3769089.28,6),
+            (3620,426527.53,385421.76,3769140.03,6),
+            (3641,426652.55,385506.96,3769186.25,7),
+            (3661,426779.86,385421.76,3769140.03,7),
+            (3679,427323.74,385064.29,3768823.18,7)] {
+        let p=i15_point(data,mark.0)
+        if p.metre!=mark.1 || p.east!=mark.2 || p.north!=mark.3 ||
+                p.stage!=mark.4 {return 4}
+    }
+    // Seek backwards through every vertex and every intervening midpoint.
+    let b=i15_point(data,count)
+    for i in 0u64..count {
+        let a=i15_point(data,count-i-1)
+        let q=i15_sample(data,a.metre)
+        if a.east!=q.east || a.north!=q.north || a.stage!=q.stage ||
+                a.de!=q.de || a.dn!=q.dn ||
+                std.f64.abs(a.de*a.de+a.dn*a.dn-1.0)>0.00000001 {return 5}
+        if i>0 {
+            let span=b.metre-a.metre
+            let e=b.east-a.east
+            let n=b.north-a.north
+            let chord=std.f64.sqrt(e*e+n*n)
+            if span<1.0 || span>5500.0 || chord/span<0.993 || chord/span>1.011 ||
+                    a.de*b.de+a.dn*b.dn<0.966 || a.stage>b.stage ||
+                    b.stage>a.stage+1 {return 6}
+            let mid=i15_sample(data,a.metre+span*0.5)
+            if mid.stage!=a.stage || std.f64.abs(mid.east-a.east-e*0.5)>0.0000001 ||
+                    std.f64.abs(mid.north-a.north-n*0.5)>0.0000001 {return 7}
+        }
+        b=a
+    }
+    // Every skew crossing must span the pavement and both shoulders.
+    for deck in TRIP_SPANS {
+        let car=i15_sample(data,deck.metre)
+        let across=std.f64.abs(car.de*deck.dn-car.dn*deck.de)
+        let along=std.f64.abs(car.de*deck.de+car.dn*deck.dn)
+        let pavement=1.83*trip_lane_count(deck.metre).to_f64()
+        if deck.reach*across-deck.width*0.5*along<pavement+4.0 {return 9}
+    }
+    let arcadia=TRIP_SPANS[TRIP_SPANS.len()-1]
+    let below=i15_sample(data,arcadia.metre)
+    let above=i15_sample(data,426779.86)
+    if below.stage!=6 || above.stage!=7 || above.east!=below.east ||
+            above.north!=below.north || above.de*arcadia.de+above.dn*arcadia.dn<0.99 {return 10}
+    let start=std.sys.Clock.now()
+    for metre in 1u64..427324 {
+        let p=i15_sample(data,metre.to_f64())
+        let e=p.east-b.east
+        let n=p.north-b.north
+        let d=std.f64.sqrt(e*e+n*n)
+        if d<0.992 || d>1.01 || p.metre!=metre.to_f64() {return 8}
+        b=p
+    }
+    let us=(std.sys.Clock.now()-start)/1000
+    std.sys.Stdio.eprintln("I-15 drive · 3680 vertices · 427323 one-metre steps in ${us} us")
+    0
+}

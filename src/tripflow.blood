@@ -1,0 +1,173 @@
+namespace projector
+
+// Two sparse streams travel in the driver's direction on the I15B
+// through stages. No oncoming highway, connector, ramp or street flow.
+// Reconstruct each departure from route time, including on a seek.
+@derive(Copy)
+struct TripPass {
+    at:f64=0.0,side:f64=0.0,truck:bool=false,seed:i32=0,alpha:i32=0
+    depth:f64=0.0,ground:MapPin=MapPin{},de:f64=0.0,dn:f64=0.0
+}
+
+// Integrate d/v along the route, or invert the same clock. Each lane
+// changes speeds at the same locations without a position discontinuity.
+// Bands are estimates for the valley, desert, Barstow, Victorville,
+// Cajon Pass and the western urban stretch. See docs/world/TRIPCAR.md.
+priv fn trip_progress(value:f64,right:bool,to_metres:bool)->f64 {
+    let result=0.0f64
+    let left=value
+    let start=0.0f64
+    for (end,slow,fast) in [(22000.0f64,22.3f64,26.6f64),(238000.0,24.3,31.0),
+            (255000.0,22.3,26.6),(280000.0,24.3,31.0),(309000.0,22.3,26.6),
+            (339000.0,19.5,24.3),(430000.0,22.3,26.6)] {
+        let speed=if right {slow} else {fast}
+        let d=end-start
+        let t=d/speed
+        let limit=if to_metres {t} else {d}
+        if left<=limit || end==430000.0 {
+            return result+(if to_metres {left*speed} else {left/speed})
+        }
+        result+=if to_metres {d} else {t}
+        left-=limit
+        start=end
+    }
+    result
+}
+
+priv fn trip_period(now:i64,interval:i32)->f64 {
+    let span=interval.to_i64()*4096000
+    ((now%span+span)%span).to_f64()/1000.0
+}
+
+priv fn trip_freight(key:i32,stage:u32,right:bool)->bool {
+    // On two-lane I-15 the only adjacent stream carries ~15%
+    // trucks. On I-10 both lanes together average ~3%.
+    right && grain(key,1739)<(if stage==2 {9830i32} else {3932})
+}
+
+priv fn trip_clearance(zoom:f64,gap:f64,offset:f64,truck:bool)->i32 {
+    // Leave room for the wide-view driver's *displayed* dimensions.
+    // At street zoom the adjacent lane stays open for a full pass.
+    let scale=trip_display_scale(zoom)/zoom
+    // The truck envelope includes 0.54 m of sweep on a sharp bend.
+    let side=std.f64.abs(offset)-0.96*scale-(if truck {1.81f64} else {0.96})-0.20
+    let along=std.f64.abs(gap)-2.38*scale-(if truck {10.15f64} else {2.38})-1.5
+    std.f64.round(256.0*roof_curve(std.f64.max(side/0.32,along/12.0))).to_i32()
+}
+
+// In a side view a near trailer roof can occupy the same cells as the
+// featured car despite real ground clearance. Project the two heights
+// back to road coordinates before deciding visibility. In an end-on
+// view the passing lane remains visible throughout the overtake.
+priv fn trip_cell_space(c:TripCar,delta:f64,offset:f64,truck:bool)->f64 {
+    if std.f64.abs(delta)>60.0 {return 1.0}
+    let scale=c.size/c.zoom
+    let side=if offset>0.0 {c.dw} else { -c.dw}
+    let along=if delta>0.0 {c.du} else { -c.du}
+    let high=if truck {3.97f64} else {1.60}
+    let across=std.f64.abs(offset)-(0.96+std.f64.max(0.0, -side*1.60))*scale-
+        (if truck {1.25f64} else {0.96})-std.f64.max(0.0,side*high)-0.16
+    let length=std.f64.abs(delta)-(2.38+std.f64.max(0.0, -along*1.60))*scale-
+        (if truck {10.0f64} else {2.38})-std.f64.max(0.0,along*high)-0.38
+    roof_curve(std.f64.max(across/0.50,length/9.0))
+}
+
+// Mountain Pass separates truck screening from the passenger inspection
+// lane. Keep the modeled split and the single-lane canopy clear. Apply
+// the same limit to the driver and the entire footprint of a neighbour.
+priv fn trip_inspection(at:f64,truck:bool)->f64 {
+    let margin=if truck {std.f64.max(71569.8-at,at-75650.2)}
+               else {std.f64.max(73047.5-at,at-73602.5)}
+    roof_curve(margin/125.0)
+}
+
+// There is no passing lane to the driver's left on these sections.
+// Fade out before the lane drops. Never move a vehicle into another
+// lane or invent traffic on the opposite carriageway.
+priv fn trip_left_open(at:f64)->f64 {
+    let lo=0u64
+    let hi=TRIP_LANES.len()
+    while lo+1<hi {
+        let mid=(lo+hi)/2
+        if at<TRIP_LANES[mid].0 {hi=mid} else {lo=mid}
+    }
+    if TRIP_LANES[lo].1<3 {return 0.0}
+    let d=200.0f64
+    if lo>0 && TRIP_LANES[lo-1].1<3 {d=at-TRIP_LANES[lo].0}
+    if hi<TRIP_LANES.len() && TRIP_LANES[hi].1<3 {d=std.f64.min(d,TRIP_LANES[hi].0-at)}
+    roof_curve((d-2.5)/150.0)
+}
+
+// For the winding stretches request an extra margin around the camera.
+// Cap the activity at a little over two kilometres from the driver.
+priv fn trip_pack(mut nearby:[TripPass],v:LaView,data:[u8],driver:I15Pin,now:i64)->u64 {
+    if (driver.stage!=2 && driver.stage!=4) || !(v.zoom>=1.5 && v.zoom<=32.0) {return 0}
+    if trip_inspection(driver.metre,false)==0.0 {return 0}
+    let centre=la_xy(v,driver.east,driver.north,0.0)
+    if !grand_in(centre,940.0*v.zoom) {return 0}
+    let focus=trip_car_pose(v,MapPin{x:driver.east,y:driver.north},driver.de,driver.dn)
+    let reach=std.f64.min(2240.0,250.0+(940.0+std.f64.abs(centre.x-640.0)+std.f64.abs(centre.y-416.0))/(0.26*v.zoom))
+    let start=i15_point(data,I15_HEADER[8+driver.stage.to_u64()].to_u64()).metre
+    let end=i15_point(data,I15_HEADER[9+driver.stage.to_u64()].to_u64()).metre
+    let entry=roof_curve(std.f64.min(driver.metre-start,end-driver.metre)/90.0)
+    let count=0u64
+    for right in [true,false] {
+        let offset=if right {3.66f64} else { -3.66}
+        let interval=if driver.stage==4 {7i32} else if right {8} else {11}
+        let headway=interval.to_f64()
+        let phase=trip_period(now,interval)
+        let lo=trip_progress(driver.metre-reach,right,false)
+        let hi=trip_progress(driver.metre+reach,right,false)
+        let first=std.f64.floor((phase-hi)/headway).to_i32()-1
+        let last=std.f64.ceil((phase-lo)/headway).to_i32()+1
+        for j in first..last {
+            let key=(j%4096+4096)%4096
+            let seed=grain(key,if right {331i32} else {294})
+            let jitter=(seed.to_f64()/65536.0-0.5)*0.48
+            let elapsed=phase-(j.to_f64()+jitter)*headway
+            if elapsed<lo || elapsed>hi {continue}
+            let at=trip_progress(elapsed,right,true)
+            let truck=trip_freight(key,driver.stage,right)
+            let alpha=trip_clearance(v.zoom,at-driver.metre,offset,truck)
+            let radius=if truck {10.2f64} else {2.5}
+            let transition=roof_curve((std.f64.min(at-start,end-at)-radius)/90.0)
+            let screening=std.f64.min(trip_inspection(at,truck),trip_inspection(driver.metre,truck))
+            if !right {screening*=trip_left_open(at)}
+            screening*=trip_cell_space(focus,at-driver.metre,offset,truck)
+            let far=roof_curve((2240.0-std.f64.abs(at-driver.metre))/120.0)
+            alpha=std.f64.round(alpha.to_f64()*entry*transition*screening*far).to_i32()
+            if alpha<=0 {continue}
+            let p=i15_sample(data,at)
+            if p.stage!=driver.stage {continue}
+            let ground=MapPin{x:p.east+p.dn*offset,y:p.north-p.de*offset}
+            let screen=la_xy(v,ground.x,ground.y,0.0)
+            if !grand_in(screen,30.0*v.zoom+2.0) {continue}
+            if count==nearby.len() {return count}
+            let k=count
+            while k>0 && nearby[k-1].depth>screen.y {
+                nearby[k]=nearby[k-1]
+                k-=1
+            }
+            nearby[k]=TripPass{at:at,side:offset,truck:truck,seed:seed,alpha:alpha,depth:screen.y,
+                ground:ground,de:p.de,dn:p.dn}
+            count+=1
+        }
+    }
+    count
+}
+
+// Opt in after drawing the through road, before the driver's car.
+// Caller validates I15B once at load. No per-frame route or screen scan.
+fn trip_companions(mut surface:[u32],v:LaView,data:[u8],s:f64,light:BasinLight,now:i64) {
+    if surface.len()!=1280*832 || !std.f64.is_finite(s) {return}
+    let driver=i15_sample(data,s)
+    if driver.stage!=2 && driver.stage!=4 {return}
+    let nearby=[TripPass{};64]
+    let count=trip_pack(mut nearby,v,data,driver,now)
+    for i in 0u64..count {trip_traffic_ground(mut surface,v,nearby[i],light)}
+    for i in 0u64..count {
+        let passing=nearby[i]
+        if passing.truck {trip_semi(mut surface,v,data,passing,light)}
+        else {trip_neighbor(mut surface,v,passing,light)}
+    }
+}

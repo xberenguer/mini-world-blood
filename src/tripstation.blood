@@ -1,0 +1,129 @@
+namespace projector
+
+// Passenger inspection at Mountain Pass. Local u follows the chosen
+// I15B lane. Positive w is to the driver's right. The existing building
+// survey owns the adjoining office. See docs/world/MOUNTAINPASS.md.
+const TRIP_CHECKPOINT:f64=73344.0
+const TRIP_BAYS:[f64;6]=[ -12.17f64, -6.05,0.0,6.14,12.22,18.34]
+const TRIP_ISLANDS:[f64;7]=[ -15.23f64, -9.11, -3.00,3.10,9.19,15.25,21.43]
+
+priv fn trip_checkpoint(route:[u8],v:LaView,reach:f64)->Option<TripCar> {
+    if !(v.zoom>=1.5 && v.zoom<=14.0) ||
+            !grand_in(la_xy(v,642245.29,3931424.09,0.0),reach*v.zoom+4.0) {return .None}
+    let pin=i15_sample(route,TRIP_CHECKPOINT)
+    if pin.stage!=2 || std.f64.abs(pin.east-642245.29)>1.0 ||
+            std.f64.abs(pin.north-3931424.09)>1.0 {return .None}
+    .Some(trip_pose_at(v,MapPin{x:pin.east,y:pin.north},pin.de,pin.dn,v.zoom))
+}
+
+fn trip_station_ground(mut g:[u32],route:[u8],v:LaView,light:BasinLight) {
+    if g.len()!=1280*832 {return}
+    let .Some(c)=trip_checkpoint(route,v,83.0) else {return}
+    trip_apron(mut g,v,c,light)
+    if !grand_in(c.p,58.0*v.zoom+4.0) {return}
+    trip_station_shade(mut g,c,light)
+    trip_bollards(mut g,v,c,light)
+}
+
+fn trip_station_roof(mut g:[u32],route:[u8],v:LaView,light:BasinLight,now:i64) {
+    if g.len()!=1280*832 {return}
+    let .Some(c)=trip_checkpoint(route,v,24.0) else {return}
+    trip_station_build(mut g,v,c,light,now)
+}
+
+priv fn trip_gate_line(mut g:[u32],v:LaView,c:TripCar,u:f64,w:f64,x:f64,y:f64,
+        z:f64,thick:f64,ink:u32,power:i32) {
+    la_brush(mut g,[],v,trip_point(c,u,w,z),trip_point(c,x,y,z),
+        std.f64.max(0.55,thick*c.zoom),ink,power,false)
+}
+
+priv fn trip_gate_panel(mut g:[u32],c:TripCar,u:f64,w:f64,x:f64,y:f64,
+        z:f64,ink:u32,power:i32) {
+    la_plane(mut g,[],trip_point(c,u,w,z),trip_point(c,u,y,z),
+        trip_point(c,x,y,z),trip_point(c,x,w,z),ink,power)
+}
+
+// Outer pavement edges and interior divider lines, in metres from
+// the inspection lane. The first and last cross-sections meet the
+// adjoining freeway. The six bays merge in pairs to three lanes.
+@derive(Copy)
+struct TripGateRow {u:f64,edge:[f64;7],slab:u32}
+
+priv fn trip_gate_rows()->[TripGateRow;10] {
+    [
+        TripGateRow{u: -212.0,edge:[ -6.28f64, -2.62,1.04,4.70,8.36,12.02,15.68],slab:0},
+        TripGateRow{u: -181.8,edge:[ -6.82f64, -3.07,0.68,4.44,8.20,11.96,15.72],slab:42},
+        TripGateRow{u: -110.0,edge:[ -11.7f64, -6.0, -1.48,4.26,9.83,14.53,19.5],slab:175},
+        TripGateRow{u: -90.0,edge:[ -13.4f64, -7.52, -1.88,4.09,10.10,15.72,21.54],slab:230},
+        TripGateRow{u: -52.0,edge:[ -14.1f64, -8.12, -2.45,3.36,9.45,15.44,21.45],slab:256},
+        TripGateRow{u: -16.0,edge:TRIP_ISLANDS,slab:256},
+        TripGateRow{u:8.0,edge:TRIP_ISLANDS,slab:256},
+        TripGateRow{u:39.0,edge:[ -13.9f64, -8.60, -3.10,2.91,8.67,14.46,20.34],slab:242},
+        TripGateRow{u:100.0,edge:[ -12.0f64, -7.58, -4.01, -0.42,4.28,9.48,13.90],slab:117},
+        TripGateRow{u:184.8,edge:[ -7.77f64, -5.94, -4.11, -2.28, -0.45,1.38,3.21],slab:0}
+    ]
+}
+
+priv fn trip_strip_pair(mut g:[u32],c:TripCar,u:f64,w:f64,x:f64,y:f64,
+        r:f64,t:f64,shade:u32) {
+    la_plane(mut g,[],trip_point(c,u,w,0.0),trip_point(c,u,w+r,0.0),
+        trip_point(c,x,y+t,0.0),trip_point(c,x,y,0.0),shade,256)
+}
+
+priv fn trip_apron(mut g:[u32],v:LaView,c:TripCar,l:BasinLight) {
+    let ink=trip_surface(((l.level+128)/256).to_u32(),false)
+    let slab=sun_pixel(0xa59c8e,0x272d39,l.sky)
+    let rows=trip_gate_rows()
+    for j in 1u64..rows.len() {
+        let a=rows[j-1]
+        let b=rows[j]
+        let u=a.u
+        let x=b.u
+        let amount=(a.slab+b.slab)/2
+        let base=twilight(slab,ink.road,amount)
+        let edge=twilight(slab,ink.edge,amount*2/3)
+        trip_strip_pair(mut g,c,u,a.edge[0]-1.15,x,b.edge[0]-1.15,1.15,1.15,edge)
+        trip_strip_pair(mut g,c,u,a.edge[6],x,b.edge[6],2.5,2.5,edge)
+        for i in 0u64..6 {
+            let w=a.edge[i]
+            let y=b.edge[i]
+            let r=a.edge[i+1]-w
+            let t=b.edge[i+1]-y
+            let paint=if i%2==0 {base} else {twilight(ink.shade,base,amount/15)}
+            trip_strip_pair(mut g,c,u,w,x,y,r,t,paint)
+            if c.zoom>=3.0 && t>3.4 {
+                for track in [ -0.82f64,0.82] {
+                    trip_gate_line(mut g,v,c,u,w+r*0.5+track,x,y+t*0.5+track,0.0,0.138,ink.shade,48)
+                }
+            }
+        }
+        for i in 0u64..7 {
+            let w=a.edge[i]
+            let y=b.edge[i]
+            if i==0 || i==6 {
+                trip_gate_line(mut g,v,c,u,w,x,y,0.0,0.081,if i==0 {ink.yellow} else {ink.paint},240)
+            } else if u>= -90.1 && x<=39.1 {
+                trip_gate_line(mut g,v,c,u,w,x,y,0.0,0.061,ink.paint,215)
+            } else if x<=100.1 || i%2==0 {
+                let at=u
+                while at<x-0.3 {
+                    let end=std.f64.min(x,at+3.5)
+                    let from=w+(y-w)*(at-u)/(x-u)
+                    let to=w+(y-w)*(end-u)/(x-u)
+                    trip_gate_line(mut g,v,c,at,from,end,to,0.0,0.065,ink.paint,188)
+                    at+=12.0
+                }
+            }
+        }
+    }
+    for w in TRIP_BAYS {
+        trip_gate_line(mut g,v,c, -11.45,w-1.85, -11.45,w+1.85,0.0,0.184,ink.paint,239)
+    }
+}
+
+priv fn trip_gate_box(mut g:[u32],c:TripCar,w:f64,half:f64,z0:f64,z1:f64,
+        x0:f64,x1:f64,top:u32,side:u32,end:u32,power:i32) {
+    let axis=c
+    axis.p=trip_point(c,0.0,w,0.0)
+    trip_crate(mut g,axis,half,z0,z1,x0,x1,top,side,end,power)
+}

@@ -1,0 +1,141 @@
+namespace projector
+
+struct TripCapture {start:i64,position:i64,zoom:f64,distance:bool}
+
+fn trip_capture(args:[str])->Option<TripCapture> {
+    if args.len()!=4 || (args[0]!="--drive-view" && args[0]!="--drive-at") {return .None}
+    let .Some(start)=view_integer(args[1],TRIP_FIRST,TRIP_LAST) else {return .None}
+    let distance=args[0]=="--drive-at"
+    let .Some(position)=view_integer(args[2],0,if distance {427323740i64} else {86400000i64}) else {return .None}
+    let .Some(zoom)=view_integer(args[3],1500,14000) else {return .None}
+    .Some(TripCapture{start:start,position:position,zoom:zoom.to_f64()/1000.0,distance:distance})
+}
+
+fn trip_files()->TripMap needs {std.sys.Fs} {
+    TripMap{route:la_read("i15-route.bin",I15_BYTES),land:la_read("i15-land.bin",TRIP_LAND_BYTES),
+        streets:la_read("i15-streets.bin",TRIP_STREET_BYTES),
+        buildings:la_read("trip-buildings.bin",TRIP_BUILDING_BYTES)}
+}
+
+fn trip_proof(args:[str])->u8 needs {std.sys.Stdio,std.sys.Fs} {
+    let .Some(q)=trip_capture(args) else {
+        std.sys.Stdio.eprintln("Use --drive-view UTC_START_MS ELAPSED_MS ZOOM or --drive-at UTC_START_MS METRES_MM ZOOM · zoom 1500..14000")
+        return 1
+    }
+    let map=trip_files()
+    if !trip_map_valid(map) {
+        std.sys.Stdio.eprintln("Need matching i15-route.bin, i15-land.bin and i15-streets.bin. Optional trip-buildings.bin must match this release.")
+        return 3
+    }
+    let frame=trip_frame()
+    if !trip_prepare(mut frame,map.route,q.start) {
+        std.sys.Stdio.eprintln("Invalid trip date or timetable")
+        return 2
+    }
+    let elapsed=if q.distance {trip_at_metres(frame.plan,q.position.to_f64()/1000.0)} else {q.position}
+    if !trip_render(mut frame,map,q.start,elapsed,q.zoom) || !ascii_frame(frame.pixels) {
+        std.sys.Stdio.eprintln("Could not draw the trip as 121,856 ASCII cells")
+        return 4
+    }
+    if ppm_write("drive.ppm",frame.pixels,MapBox{left:0,top:0,right:2560,bottom:1664},true)!=0 {
+        std.sys.Stdio.eprintln("Cannot write drive.ppm")
+        return 5
+    }
+    let seconds=frame.car.elapsed
+    let total=trip_total(frame.plan)
+    let dist=std.f64.round(frame.car.pin.metre*1000.0).to_i64()
+    let speed=std.f64.round(frame.car.speed*1000.0).to_i64()
+    let step=frame.car.pin.stage
+    std.sys.Stdio.eprintln("drive.ppm · 2560 × 1664 ASCII · elapsed ${seconds} of ${total} ms · distance ${dist} mm · speed ${speed} mm/s · stage ${step}")
+    0
+}
+
+// Walk a complete real trip without waiting on a realtime clock. Check
+// the invertible speed profile at every metre and replay representative
+// frames across both sides of the old Las Vegas cutoff and city arrival.
+fn trip_check()->u8 needs {std.sys.Stdio,std.sys.Fs,std.sys.Clock} {
+    let map=trip_files()
+    if !trip_map_valid(map) || map.buildings.len()!=TRIP_BUILDING_BYTES {return 1}
+    let frame=trip_frame()
+    let start=1798389000000i64
+    if !trip_prepare(mut frame,map.route,start) {return 2}
+    let total=trip_total(frame.plan)
+    let last= -1i64
+    let prior=0.0
+    let stages=0u32
+    for i in 0i32..427324 {
+        let t=trip_at_metres(frame.plan,i.to_f64())
+        let car=trip_drive(map.route,frame.plan,t)
+        let delta=std.f64.abs(car.pin.metre-i.to_f64())
+        if delta>0.017 || t<=last || car.pin.metre<prior || car.speed>31.4 {
+            let error=std.f64.round(delta*1000000.0).to_i64()
+            let speed=std.f64.round(car.speed*1000.0).to_i64()
+            std.sys.Stdio.eprintln("Bad station ${i} m · ${error} µm from requested · ${speed} mm/s · ms ${last} to ${t}")
+            return 3
+        }
+        last=t
+        prior=car.pin.metre
+        stages|=1u32<<car.pin.stage
+        if i%16==0 {
+            let v=trip_camera(map.route,car,1.5)
+            for x in [0.0f64,640.0,1280.0] {
+                for y in [0.0f64,416.0,832.0] {
+                    let a=la_ground(v,x,y)
+                    if trip_tile(map.land,(a.x-380928.0).to_i32()>>9,
+                            (a.y-3763200.0).to_i32()>>9)==0 {return 4}
+                }
+            }
+        }
+    }
+    if stages!=255 || trip_drive(map.route,frame.plan,total).pin.metre!=TRIP_END {return 5}
+    // A forward-only pass at one-second intervals. This also catches a
+    // jump across a nominal map boundary that a series of seeks can hide.
+    let prev=trip_drive(map.route,frame.plan,0)
+    let n=0i64
+    while n<total {
+        n=std.num.min(n+1000,total)
+        let next=trip_drive(map.route,frame.plan,n)
+        let dx=next.pin.east-prev.pin.east
+        let dy=next.pin.north-prev.pin.north
+        if next.pin.metre<prev.pin.metre || dx*dx+dy*dy>1000.0 {return 6}
+        prev=next
+    }
+    if prev.pin.metre!=TRIP_END || prev.speed!=0.0 {return 7}
+    let points=[0.0f64,830.0,865.26,1310.0,2448.4,42186.0,42242.21,42305.63,43802.0,43824.73,
+        43853.0,62006.22,73330.0,142275.81,243698.85,292051.50,325265.30,359491.17,
+        359759.30,360178.46,422300.25,423786.0,426466.15,426527.53,426779.86,427323.74]
+    let compare=Vec.filled(2560*1664,0u32)
+    let count=0i32
+    let elapsed=0u64
+    for zoom in [1.5f64,7.0,14.0] {
+        for point in points {
+            let t=trip_at_metres(frame.plan,point)
+            let tick=std.sys.Clock.now()
+            if !trip_render(mut frame,map,start,t,zoom) {return 8}
+            elapsed+=std.sys.Clock.now()-tick
+            count+=1
+            if !ascii_frame(frame.pixels) {return 9}
+            if point==43824.73 && zoom==7.0 {
+                for j in 0u64..compare.len() {compare[j]=frame.pixels[j]}
+            }
+        }
+    }
+    let back=trip_at_metres(frame.plan,43824.73)
+    if !trip_render(mut frame,map,start,back,7.0) {return 10}
+    for j in 0u64..compare.len() {if compare[j]!=frame.pixels[j] {return 11}}
+    let avg=elapsed/count.to_u64()/1000
+    std.sys.Stdio.eprintln("I-15 · 427324 metre stations · all eight stages · 1 s forward pass · ${total} ms to LA")
+    std.sys.Stdio.eprintln("I-15 · ${count} full ASCII frames · exact rewind at the valley edge · ${avg} µs per frame")
+    0
+}
+
+test "Trip camera fixed frames require a bounded time, metre seek and zoom" {
+    assert trip_capture(["--drive-at","1798389000000","427323740","14000"]) is .Some(_)
+    assert trip_capture(["--drive-view","1798389000000","1200","1500"]) is .Some(_)
+    assert trip_capture(["--drive-at","1798389000000","427323741","7000"]) is .None
+    assert trip_capture(["--drive-view","1798389000000","-1","7000"]) is .None
+    assert trip_capture(["--drive-view","1798389000000","20","0"]) is .None
+    assert trip_capture(["--drive-view","1798389000000","20","14001"]) is .None
+    assert trip_capture(["--drive-view","1798389000000","20","7000","extra"]) is .None
+    assert !trip_index_valid(b"TRL1",false) && !trip_index_valid(b"TRS1",true)
+}

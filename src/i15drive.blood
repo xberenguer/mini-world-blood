@@ -1,0 +1,77 @@
+namespace projector
+
+// I15B. W Flamingo Road to N Broadway, via southbound I-15. See
+// docs/world/I15ROUTE.md for the 2026 Census and OpenStreetMap inputs.
+// Mt. Pass © OpenStreetMap contributors, ODbL 1.0.
+const I15_BYTES:u64=44224
+const I15_HEADER:[u32;16]=[0x42353149u32,32611,2026,100,12,3680,42732374,64,
+    0,32,60,2582,2627,3490,3613,3641]
+
+@derive(Copy)
+struct I15Pin {
+    metre:f64=0.0, east:f64=0.0, north:f64=0.0, de:f64=0.0, dn:f64=0.0, stage:u32=0
+}
+
+// Validate once when loading a file. Repeated queries only need the
+// bounded header and the points at the requested distance.
+fn i15_count(data:[u8])->u64 {
+    if data.len()!=I15_BYTES {return 0}
+    for i in 0u64..I15_HEADER.len() {
+        if std.bytes.load_u32_le(data,i*4)!=I15_HEADER[i] {return 0}
+    }
+    I15_HEADER[5].to_u64()
+}
+fn i15_route_valid(data:[u8])->bool {
+    i15_count(data)>0 && std.hash.crc32c(data)==0x03e629dd
+}
+fn i15_length(data:[u8])->f64 {
+    if i15_count(data)==0 {return 0.0}
+    I15_HEADER[6].to_f64()/100.0
+}
+
+priv fn i15_distance(data:[u8],i:u64)->f64 {
+    (std.bytes.load_u32_le(data,64+12*i)&0x1fffffff).to_f64()/100.0
+}
+
+// Tangent points towards California, in UTM axes. The outgoing stage
+// belongs to its first vertex. Only the terminus uses the previous chord.
+priv fn i15_chord(data:[u8],i:u64,s:f64)->I15Pin {
+    let at=64+12*i
+    let a=std.bytes.load_u32_le(data,at)
+    let b=std.bytes.load_u32_le(data,at+12)
+    let from=(a&0x1fffffff).to_f64()/100.0
+    let to=(b&0x1fffffff).to_f64()/100.0
+    let e=std.bytes.load_u32_le(data,at+4).to_f64()
+    let n=std.bytes.load_u32_le(data,at+8).to_f64()
+    let de=std.bytes.load_u32_le(data,at+16).to_f64()-e
+    let dn=std.bytes.load_u32_le(data,at+20).to_f64()-n
+    let norm=std.f64.sqrt(de*de+dn*dn)
+    if norm<=0.0 || from>=to || s<from || s>to {return I15Pin{}}
+    let f=(s-from)/(to-from)
+    I15Pin{metre:s,east:(e+de*f)/100.0,north:(n+dn*f)/100.0,
+        de:de/norm,dn:dn/norm,stage:a>>29}
+}
+
+fn i15_point(data:[u8],index:u64)->I15Pin {
+    let count=i15_count(data)
+    if count==0 {return I15Pin{}}
+    let i=std.num.min(index,count-1)
+    i15_chord(data,std.num.min(i,count-2),i15_distance(data,i))
+}
+
+// No previous-frame cursor, so jumps, time reversal and scrubbing agree.
+// Compare metres at the same precision as i15_point to keep an exact
+// stage handoff even when converting a decimal centimetre to binary.
+fn i15_sample(data:[u8],metres:f64)->I15Pin {
+    let count=i15_count(data)
+    if count==0 {return I15Pin{}}
+    let end=I15_HEADER[6].to_f64()/100.0
+    let s=if !(metres>0.0) {0.0} else if metres>end {end} else {metres}
+    let lo=0u64
+    let hi=count-1
+    while lo+1<hi {
+        let mid=(lo+hi)/2
+        if s<i15_distance(data,mid) {hi=mid} else {lo=mid}
+    }
+    i15_chord(data,lo,s)
+}

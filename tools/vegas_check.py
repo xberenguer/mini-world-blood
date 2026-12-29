@@ -16,7 +16,7 @@ import tempfile
 # The source mixes pure declarations with the Linux
 # host in these files. Select whole declarations in a throwaway package.
 # Anchors deliberately fail on layout changes rather than changing the repo.
-OMIT = {"back", "main", "viewproof", "pacing", "review", "onepic", "texring", "sweep", "mac", "macimage", "macwindow", "macmenu",
+OMIT = {"back", "main", "viewproof", "tripproof", "tourcheck", "pacing", "review", "onepic", "texring", "sweep", "mac", "macimage", "macwindow", "macmenu",
         "macfeed", "macfeedtests", "macreports", "macstartup", "macanchor"}
 REMOVE = {
     # Keep the shared road edition and registration check for I-11.
@@ -30,7 +30,7 @@ REMOVE = {
     "history": [("extern service Diary", "@derive(")],
     "living": [("fn run_city(", "fn draw_view("), ("fn city_check(", None)],
     "margins": [("fn prepare_margins(", "fn shade_margins(")],
-    "plate": [("extern service Plate", "fn proof_time(")],
+    "plate": [("extern service Plate", "fn proof_time("), ("fn la_photo_linux(", None)],
     "shift": [("@target(", "@derive("), ("fn dial_inode(", "fn motion_time(")],
     "stream": [("extern service Gst", "fn source_width("), ("fn stream_open(", None)],
     "tiles": [("fn mount_tiles(", "test ")],
