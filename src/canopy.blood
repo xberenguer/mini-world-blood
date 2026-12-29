@@ -1,0 +1,265 @@
+namespace projector
+
+// CNP1 is optional and belongs only to one complete neutral survey.
+// File coordinates start at (-6243,-1664), including the two west strips.
+// Count offsets index pairs of bytes. Every 16 × 8 source block has
+// 16 half-rows of four eight-bit lanes with up to four distinct classes.
+const CANOPY_COLS:i32=696
+const CANOPY_ROWS:i32=608
+const CANOPY_RECORDS:u64=3875177
+const CANOPY_START:u64=64+4*(696*608+1)
+const CANOPY_FILE:u64=CANOPY_START+2*CANOPY_RECORDS+4
+const CANOPY_CRC:u32=0x380fb3c6
+
+@derive(Copy)
+struct CanopyEdition {sun:u32=0,west:u32=0,summerlin:u32=0}
+
+fn canopy_registered(edition:CanopyEdition,sun:[u8],south:u32)->bool {
+    sun.len()==SOLAR_BASE && std.bytes.load_u32_le(sun,0)==0x314e5553 &&
+        std.bytes.load_u32_le(sun,4)==1798320081 && south==557152606 &&
+        std.bytes.load_u32_le(sun,8)==south && std.bytes.load_u32_le(sun,12)==3635120216 &&
+        std.bytes.load_u32_le(sun,16)==1956967931 && edition.west==2186164117 &&
+        edition.summerlin==2338484650 && edition.sun==2745241252
+}
+
+fn canopy_records(raw:[u8])->bool {
+    if raw.len()!=CANOPY_FILE || std.bytes.load_u32_le(raw,64)!=0 {return false}
+    let start=0u64
+    for block in 0u64..696*608 {
+        let stop=std.bytes.load_u32_le(raw,68+4*block).to_u64()
+        if stop<start || stop>CANOPY_RECORDS || stop-start>256 {return false}
+        let last= -1i32
+        let used=0u8
+        for j in start..stop {
+            let bits=raw[CANOPY_START+2*j]
+            let key=raw[CANOPY_START+2*j+1].to_i32()
+            if key<=last || bits==0 {return false}
+            if (key>>2)!=(last>>2) {used=0}
+            if (used&bits)!=0 {return false}
+            used|=bits
+            last=key
+        }
+        start=stop
+    }
+    start==CANOPY_RECORDS
+}
+
+fn canopy_valid(raw:[u8])->bool {
+    if raw.len()!=CANOPY_FILE {return false}
+    let words=[0x31504e43u32,1798320081,11136,4864,4294961053,4294965632,16,8,
+        CANOPY_RECORDS.to_u32(),557152606,3635120216,1956967931,2186164117,2338484650,2745241252,0]
+    for i in 0u64..words.len() {
+        if std.bytes.load_u32_le(raw,4*i)!=words[i] {return false}
+    }
+    std.bytes.load_u32_le(raw,CANOPY_FILE-4)==CANOPY_CRC &&
+        std.hash.crc32c(raw[..CANOPY_FILE-4])==CANOPY_CRC && canopy_records(raw)
+}
+
+fn canopy_load(e:CanopyEdition,sun:[u8],south:u32)->Option<Vec<u8>> needs {std.sys.Fs,std.sys.Stdio} {
+    if !canopy_registered(e,sun,south) {return .None}
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("canopy.bin",CANOPY_FILE)?}
+        catch {std.sys.IoError {..}=>return .None}
+    if !canopy_valid(bytes.view_of()) {
+        std.sys.Stdio.eprintln("Ignoring damaged or mismatched canopy.bin")
+        return .None
+    }
+    std.sys.Stdio.eprintln("Solar relief · neutral survey trees and parked cars")
+    .Some(std.bytes.Bytes.into_vec(move bytes))
+}
+
+// Displacement in thirds of a half-sample. The inverse area scale of
+// strip_xy gives 1/(2*sqrt(0.1040252...)) metres per brush step. Estimate
+// crown height from one physical diameter and a parked roof at 1.5 m.
+@derive(Copy,Eq)
+struct CanopyRay {x:i32=0,y:i32=0}
+
+fn canopy_ray(sun:MapPin,kind:i32)->CanopyRay {
+    let height=if kind==1 {1.5} else {kind.to_f64()/0.3225294311671417}
+    CanopyRay{x:std.f64.round(6.0*height*sun.x).to_i32(),
+        y:std.f64.round(6.0*height*sun.y).to_i32()}
+}
+
+@derive(Copy,Eq)
+struct CanopyKey {
+    x:i32=0,y:i32=0,center:bool=false
+    car:CanopyRay=CanopyRay{},small:CanopyRay=CanopyRay{}
+    medium:CanopyRay=CanopyRay{},large:CanopyRay=CanopyRay{}
+}
+
+// The atlas is shared. Each horizon owns two 4-bit counts per byte.
+// Each count is 0..12 from four half-samples in three subpixel phases.
+struct CanopyCache {
+    key:CanopyKey=CanopyKey{}
+    counts:Vec<u8>=Vec.filled(0,0u8)
+}
+
+@inline
+fn canopy_matches(cache:CanopyCache,x:i32,y:i32,center:bool)->bool {
+    cache.counts.len()==CANOPY_SIZE && cache.key.x==x && cache.key.y==y && cache.key.center==center
+}
+
+fn canopy_swap(mut a:CanopyCache,mut b:CanopyCache) {
+    let t=move a
+    a=move b
+    b=move t
+}
+
+@derive(Copy)
+struct CanopyStep {x:i32=0,y:i32=0,planes:u32=0}
+
+// The three phases stratify both axes. Floor negative displacement at
+// the same thresholds as positive. The four-degree limit bounds the car
+// at 17 half-samples and the tallest crown at 137. Parked bodies extend
+// down to the ground. Only the raised foliage moves with a crown.
+fn canopy_steps(ray:CanopyRay,car:bool)->Vec<CanopyStep> {
+    let n=if car {std.num.clamp((std.num.max(std.i32.abs(ray.x),std.i32.abs(ray.y))+2)/3,1,17)} else {1i32}
+    let taps=Vec.with_capacity<CanopyStep>((3*n).to_u64())
+    for i in 1i32..=n {
+        let x=std.f64.round((ray.x*i).to_f64()/n.to_f64()).to_i32()
+        let y=std.f64.round((ray.y*i).to_f64()/n.to_f64()).to_i32()
+        for j in 0i32..3 {
+            let u=(x+768+j)/3-256
+            let v=(y+768+(j+1)%3)/3-256
+            // Identical steps share one lane write. The multiplier
+            // replicates an eight-bit mask into disjoint phase bytes.
+            let plane=1u32<<(8*j).to_u8()
+            let merged=false
+            for k in 0u64..taps.len() {
+                if taps[k].x==u && taps[k].y==v {
+                    taps[k].planes|=plane
+                    merged=true
+                    break
+                }
+            }
+            if !merged {taps.push(CanopyStep{x:u,y:v,planes:plane})}
+        }
+    }
+    taps
+}
+
+const CANOPY_PITCH:i32=SUN_W/2
+const CANOPY_SIZE:u64=2*SUN_TILES
+
+// A lane may begin just outside either side. Never spill a bit into
+// another row or another phase. The high byte is the unshifted brush.
+@inline
+fn canopy_plot(mut field:[u32],x:i32,y:i32,bits:u8,planes:u32) {
+    if y<0 || y>=4*SUN_H || x<= -8 || x>=4*SUN_W {return}
+    if x<0 {
+        field[(y*CANOPY_PITCH).to_u64()]|=(bits>>(-x).to_u8()).to_u32()*planes
+        return
+    }
+    let at=(y*CANOPY_PITCH+x/8).to_u64()
+    let offset=(x%8).to_u8()
+    field[at]|=(bits<<offset).to_u32()*planes
+    if offset!=0 && x<4*SUN_W-8 {
+        field[at+1]|=(bits>>(8u8-offset)).to_u32()*planes
+    }
+}
+
+// Hidden survey plants under the illustrated Strip cannot cast across
+// its boundary. The right edge at x=1380 splits a lane after six bits.
+@inline
+fn canopy_visible(bits:u8,x:i32,y:i32,center:bool)->u8 {
+    if center || y<3328 || y>=4992 || x<12288 || x>=15246 {return bits}
+    if x==15240 {bits&192} else {0}
+}
+
+@inline
+priv fn canopy_lane(mut field:[u32],x:i32,y:i32,bits:u8,taps:[CanopyStep]) {
+    for step in taps {canopy_plot(mut field,x+step.x,y+step.y,bits,step.planes)}
+}
+
+fn canopy_project(mut field:[u32],raw:[u8],key:CanopyKey) {
+    if raw.len()!=CANOPY_FILE || field.len()!=CANOPY_SIZE {return}
+    // Signed SUN1 tiles to nonnegative half-samples. Include upstream
+    // blocks even where the ray came from another sheet or camera.
+    let left=4*(key.x+2*WEST_SUN_W)
+    let top=4*key.y
+    let dx=key.large.x
+    let dy=key.large.y
+    let first=std.num.max(0,left-(std.num.max(0,dx)+2)/3)/32
+    let last=std.num.min(CANOPY_COLS,(left+4*SUN_W+(std.num.max(0,-dx)+2)/3+31)/32)
+    let begin=std.num.max(0,top-(std.num.max(0,dy)+2)/3)/16
+    let end=std.num.min(CANOPY_ROWS,(top+4*SUN_H+(std.num.max(0,-dy)+2)/3+15)/16)
+    let car=canopy_steps(key.car,true)
+    let small=canopy_steps(key.small,false)
+    let medium=canopy_steps(key.medium,false)
+    let large=canopy_steps(key.large,false)
+    for row in begin..end {
+        for col in first..last {
+            let index=64u64+4*(row*CANOPY_COLS+col).to_u64()
+            let a=std.bytes.load_u32_le(raw,index).to_u64()
+            let b=std.bytes.load_u32_le(raw,index+4).to_u64()
+            for j in a..b {
+                let code=raw[CANOPY_START+2*j+1].to_i32()
+                let u=col*32+((code>>2)&3)*8
+                let v=row*16+(code>>4)
+                let bits=canopy_visible(raw[CANOPY_START+2*j],u,v,key.center)
+                if bits==0 {continue}
+                let x=u-left
+                let y=v-top
+                canopy_plot(mut field,x,y,bits,0x01000000)
+                match code&3 {
+                    0=>canopy_lane(mut field,x,y,bits,car),
+                    1=>canopy_lane(mut field,x,y,bits,small),
+                    2=>canopy_lane(mut field,x,y,bits,medium),
+                    _=>canopy_lane(mut field,x,y,bits,large)
+                }
+            }
+        }
+    }
+}
+
+@inline
+priv fn canopy_exposed(word:u32)->u32 {
+    word&((255u32^(word>>24))*0x010101)
+}
+
+// Union before counting. All phases discard the exact occupied half
+// samples, including mixed car/crown pixels and intersections of classes.
+fn canopy_resolve(mut counts:[u8],field:[u32]) {
+    if field.len()!=CANOPY_SIZE || counts.len()!=CANOPY_SIZE {return}
+    for y in 0u64..2*SUN_H.to_u64() {
+        for col in 0u64..CANOPY_PITCH.to_u64() {
+            let k=y*CANOPY_PITCH.to_u64()+col
+            let i=k+y*CANOPY_PITCH.to_u64()
+            let top=field[i]
+            let low=field[i+CANOPY_PITCH.to_u64()]
+            if (top|low)==0 {continue}
+            let bits=canopy_exposed(top).to_u64()|(canopy_exposed(low).to_u64()<<32)
+            let mask=0x0303030303030303u64
+            counts[2*k]=std.u64.popcount(bits&mask).to_u8()|
+                (std.u64.popcount((bits>>2)&mask).to_u8()<<4)
+            counts[2*k+1]=std.u64.popcount((bits>>4)&mask).to_u8()|
+                (std.u64.popcount((bits>>6)&mask).to_u8()<<4)
+        }
+    }
+}
+
+// A new ten-second sun horizon often retains the same subpixel rays.
+// Strength and clouds are applied later with the existing direct term.
+fn canopy_update(mut cache:CanopyCache,raw:[u8],x:i32,y:i32,center:bool,sun:MapPin) {
+    if raw.len()!=CANOPY_FILE || (sun.x==0.0 && sun.y==0.0) {
+        cache=CanopyCache{}
+        return
+    }
+    let key=CanopyKey{x:x,y:y,center:center,car:canopy_ray(sun,1),small:canopy_ray(sun,2),
+        medium:canopy_ray(sun,3),large:canopy_ray(sun,4)}
+    if cache.counts.len()==CANOPY_SIZE && key==cache.key {return}
+    let field=Vec.filled(CANOPY_SIZE,0u32)
+    canopy_project(mut field,raw,key)
+    let counts=Vec.filled(CANOPY_SIZE,0u8)
+    canopy_resolve(mut counts,field)
+    cache=CanopyCache{key:key,counts:move counts}
+}
+
+// One exposure, capped at the established Silverado leaf weight of
+// 36 per covered half-sample. Read only within the solar_samples clip.
+@inline
+fn canopy_weight(counts:[u8],at:u64,col:i32,w:i32)->i32 {
+    let pair=counts[at]
+    if pair==0 || w>=144 {return w}
+    let hits=if (col&1)==0 {pair&15} else {pair>>4}
+    std.num.max(w,12*hits.to_i32())
+}
