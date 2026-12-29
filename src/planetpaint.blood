@@ -121,8 +121,27 @@ priv fn valley_sample(field:[u32],i:u64,a:u32,b:u32)->u32 {
 // At y=10668..10752 the registered TRL1 footprint with a full ring of
 // neighboring 512 m pages is x=6428..7474. Taper inside that interval
 // so other roads retain their original coverage even in the same view.
+const JEAN_WEST:f64=6428.0
+const JEAN_EAST:f64=7474.0
 priv fn planet_jean_band(x:f64)->u32 {
-    (256.0*roof_curve(std.f64.min(x-6428.0,7474.0-x)/132.0)+0.5).to_u32()
+    (256.0*roof_curve(std.f64.min(x-JEAN_WEST,JEAN_EAST-x)/132.0)+0.5).to_u32()
+}
+
+// Where the detailed ground ends, the 200 m survey may show the same
+// desert at a different exposure. Distribute that difference across
+// the existing overlap. Keep distinct structures, vehicle lamps and
+// darker pavement on the original narrow fade outside the road ties.
+// These are display weights in ground coordinates. Taper over the outer
+// 1024 samples on each side. No additional road coverage is inferred.
+const JEAN_TONE_WEST:f64=JEAN_WEST-1536.0
+const JEAN_TONE_EAST:f64=JEAN_EAST+1536.0
+@inline
+priv fn valley_tone_share(a:u32,b:u32)->u32 {
+    let r=std.i32.abs(((a>>16)&255).to_i32()-((b>>16)&255).to_i32())
+    let g=std.i32.abs(((a>>8)&255).to_i32()-((b>>8)&255).to_i32())
+    let bl=std.i32.abs((a&255).to_i32()-(b&255).to_i32())
+    let gap=std.num.max(r,std.num.max(g,bl))
+    std.num.clamp(56-gap,0,32).to_u32()*8
 }
 
 @derive(Copy)
@@ -207,7 +226,9 @@ fn planet_overlay(mut out:[u32],under:[u32],valley:[u32],w:PlanetWindow,alt:f64,
     let top=r.top
     let bottom=r.bottom
     let road=[0u32;1280]
-    let crossing=handoff>r.south && bottom<832.0+handoff && first.x+640.0*f>6428.0 && first.x-640.0*f<7474.0
+    let tone=[0u32;1280]
+    let crossing=handoff>r.south && bottom<832.0+handoff &&
+        first.x+640.0*f>JEAN_TONE_WEST && first.x-640.0*f<JEAN_TONE_EAST
     // The pose is separable. Source columns and the west/east fade
     // are identical on all 832 rows. The interior has one opacity per
     // row, while the two margins still need both independent fades.
@@ -226,7 +247,12 @@ fn planet_overlay(mut out:[u32],under:[u32],valley:[u32],w:PlanetWindow,alt:f64,
         source[j]=fx.to_u64()
         blend[j]=((fx-source[j].to_f64())*256.0).to_u32()
         fade[j]=roof_curve(std.f64.min(xx-lo,hi-xx)/soft)
-        if crossing {road[j]=planet_jean_band(first.x+(xx-640.0)*f)}
+        if crossing {
+            let ground=first.x+(xx-640.0)*f
+            road[j]=planet_jean_band(ground)
+            let distance=std.f64.min(ground-JEAN_TONE_WEST,JEAN_TONE_EAST-ground)
+            tone[j]=(256-road[j])*(256.0*roof_curve(distance/1024.0)+0.5).to_u32()
+        }
         first_x=std.num.min(first_x,x)
         last_x=x+1
         if fade[j]==1.0 {
@@ -251,7 +277,12 @@ fn planet_overlay(mut out:[u32],under:[u32],valley:[u32],w:PlanetWindow,alt:f64,
             // neighboring column outside the survey has zero correction.
             for j in first_x.to_u64()..last_x.to_u64() {
                 let rgb=valley_sample(valley,line+source[j],blend[j],b)
-                let k=(alpha*(256-road[j])+low*road[j]+128)>>8
+                let share=road[j]
+                if tone[j]>0 {
+                    let diffuse=valley_tone_share(rgb,under[row+j])
+                    share+=(tone[j]*diffuse+32768)>>16
+                }
+                let k=(alpha*(256-share)+low*share+128)>>8
                 out[row+j]=twilight(rgb,under[row+j],k)
             }
             continue
