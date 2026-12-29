@@ -1,4 +1,4 @@
-# 192 things to look for in Las Vegas
+# 195 things to look for in Las Vegas
 
 **Try the winter rink at [Fontainebleau](#the-strat-fontainebleau-and-the-convention-center) (38), then the summer pool on the same deck (42).** For a surprise that lasts only seconds, catch the photo at the Welcome sign (69) or the Town Square balloon drop (80).
 
@@ -387,6 +387,9 @@ The positions of people, wildlife and vehicles are estimates.
 | 190 | [Fly LINQ](LINQ.md) | Look for riders clearing the east end of the Promenade. Watch the empty harnesses travel back west. **[Dec 27, 2026 at 18:15:56.779](https://xberenguer.github.io/mini-world-blood/#view=1798424156779,0,0)** |
 | 191 | [An overnight stop at Circus Circus](CIRCUS-RV.md) | Follow an RV into a pull-through space. Try the same view after dark to see which cabins have lights. **[Dec 29, 2026 at 14:03:48.8](https://xberenguer.github.io/mini-world-blood/#view=1798581828800,-400,-880)** |
 | 192 | [East Desert Inn at Hollywood](REGIONALTRAFFIC.md#east-desert-inn-road-at-hollywood-boulevard) | Load **Full map**. Two queues form at a stop sign while drivers wait for a gap on Hollywood Boulevard. **[Dec 29, 2026 at 16:42:29.082](https://xberenguer.github.io/mini-world-blood/#view=1798591349082,6516,-5224)** |
+| 193 | [Big Shot at the STRAT](BIGSHOT.md) | Follow the red car up the mast. It drops, rebounds and settles back at the observation deck. **[Dec 27, 2026 at 14:01:04.8](https://xberenguer.github.io/mini-world-blood/#view=1798408864800,-730,-1824)** |
+| 194 | [Sahara Express at Blue Willow](WILLOWSX.md) | Watch the two coaches serve opposite sides of the median. Look for the first driver to pull away. **[Dec 28, 2026 at 12:50:05](https://xberenguer.github.io/mini-world-blood/#view=1798491005000,-8862,3752)** |
+| 195 | [Topgolf behind MGM Grand](TOPGOLF.md) | Trace the balls from the bays to the targets. Watch for a cart sweeping the range after dark. **[Dec 27, 2026 at 19:00:30](https://xberenguer.github.io/mini-world-blood/#view=1798426830000,1240,284)** |
 
 ## What actually reaches the screen
 
@@ -416,7 +419,7 @@ Each bold date opens a [browser replay](BROWSER.md#replay-a-moment). On a prepar
 ```
 
 <details>
-<summary>Show the 235 city replay times and cameras</summary>
+<summary>Show the 242 city replay times and cameras</summary>
 
 Replace the three numbers in the command with one row below. They give Unix milliseconds, horizontal pan and vertical pan. Each browser link uses the same three values, separated by commas. The table includes selected test moments from [valley activity](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/valleyactivity.blood#L39), [event checks](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/eventcheck.blood#L5) and the linked scene notes.
 
@@ -657,6 +660,13 @@ Replace the three numbers in the command with one row below. They give Unix mill
 | 191 | Setting up camp | `1798581828800 -400 -880` |
 | 191 | Amber cabin windows | `1798603200000 -400 -880` |
 | 191 | Packing up and pulling out | `1798655421100 -400 -880` |
+| 193 | Big Shot launches | `1798408864800 -730 -1824` |
+| 193 | After dark on the mast | `1798426876800 -730 -1824` |
+| 193 | The idle car | `1798581680000 -730 -1824` |
+| 194 | A pair of SX coaches | `1798491005000 -8862 3752` |
+| 195 | Afternoon on the range | `1798408830000 1240 284` |
+| 195 | Shots after dark | `1798426830000 1240 284` |
+| 195 | Before the bays open | `1798383600000 1240 284` |
 
 </details>
 
