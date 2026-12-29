@@ -1,0 +1,47 @@
+namespace projector
+
+test "Vegas NOAA area preserves individual wind, visibility, ceilings and historic rain" {
+    let book=region_book()
+    let sky=Conditions{}
+    let t=1707170160000i64
+    let raw=r#"[{"icaoId":"KLAS","obsTime":1707170160,"cover":"SCT","wspd":20,"wdir":320,"wgst":30,"visib":"10+","temp":10,"precip":0.24},{"icaoId":"KHND","obsTime":1707170140,"cover":"BKN","clouds":[{"cover":"FEW","base":200},{"cover":"BKN","base":1200}],"wdir":"VRB","wspd":7,"wxString":"-RA BR","visib":"1.75"},{"icaoId":"KLAS","obsTime":1707162960,"cover":"OVC","wxString":"TSRA"},{"icaoId":"KVGT","obsTime":1707170161,"cover":"OVC","wxString":"+RA"}]"#
+    assert vegas_metars(mut book,mut sky,std.bytes.of_str(raw),t)
+    assert book.size==3 && region_latest(book,29,t+100000).at==0
+    assert sky.at==t && sky.speed==20 && sky.direction==320 && !sky.rain && !sky.interpolated
+    let a=region_latest(book,28,t)
+    assert a.at==t && a.hundredths==24 && a.rain==0 && a.gust==30
+    assert a.feet_visibility==52800 && a.tenths_f==500
+    let b=region_latest(book,27,t)
+    assert b.at==t-20000 && b.rain==80 && b.fog>0 && b.direction== -1 && b.knots==7
+    assert b.ceiling==1200 && b.base==200 && b.cloud==6 && b.feet_visibility==9240
+    let earlier=region_latest(book,28,t-7200000)
+    assert earlier.at==t-7200000 && earlier.thunder && earlier.rain==170
+    assert region_latest(book,28,t-7200001).at==0 && region_latest(book,28,t-1).at==0
+    let v=VegasArchive{}
+    let off=vegas_reports(v,book,Pan{},t,t,CityDial{},false,sky)
+    assert off.sky==Conditions{} && off.source.at==0
+    let live=vegas_reports(v,book,Pan{},t,t,CityDial{},true,sky)
+    assert live.source.site==28 && live.source.at==t && live.sky.interpolated
+    assert vegas_reports(v,book,Pan{},t,t-7200000,CityDial{value: -7200000},true,sky).sky.storm
+    assert vegas_reports(v,book,Pan{},t,t-7200001,CityDial{value: -7200001},true,sky).sky==Conditions{}
+    for i in 27u64..32 {
+        let id=REGION_SOURCES[i].0
+        assert vegas_airport("K${id}")==i
+    }
+}
+
+test "Vegas NOAA invalid replacement retains the last complete station book" {
+    let book=region_book()
+    let sky=Conditions{}
+    let t=1707170160000i64
+    let row=r#"[{"icaoId":"KBVU","obsTime":1707170160,"wspd":0,"wdir":0}]"#
+    assert vegas_metars(mut book,mut sky,std.bytes.of_str(row),t)
+    assert sky.at==0 && book.size==1
+    for bad in ["[]","{}","[{]","[1]",row.replace("KBVU","KLAX"),row.replace("wspd","wdir"),
+                row.replace("1707170160","1707170162"),row.replace("wdir\":0","wdir\":370")] {
+        assert !vegas_metars(mut book,mut sky,std.bytes.of_str(bad),t)
+    }
+    assert !vegas_metars(mut book,mut sky,std.bytes.of_str(row),t+5400001)
+    assert !vegas_metars(mut book,mut sky,[255u8;32],t)
+    assert region_latest(book,31,t).at==t && book.size==1 && sky.at==0
+}
