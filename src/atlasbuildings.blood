@@ -86,10 +86,10 @@ priv fn atlas_drive_worker(queue:std.sync.Channel<AtlasRoofs>,data:[u8],l:AtlasD
 }
 
 priv fn atlas_drive_floor(mut g:[u32],mut ground:AtlasGround,map:TripMap,l:AtlasDriveLens,
-        ms:i64,phase:i64,mesh:[MapPin])->bool {
+        ms:i64,phase:i64,mesh:[MapPin],light:BasinLight,power:u32)->AtlasDriveRange {
     if l.warp {atlas_ground_mesh(mut g,mut ground,map.land,l.v,ms,mesh)}
     else {atlas_ground(mut g,mut ground,map.land,l.v,ms)}
-    atlas_drive_mesh(mut g,map.route,map.streets,l.q,ms,phase,mesh)
+    atlas_drive_lower(mut g,map.route,map.streets,l,ms,phase,mesh,light,power)
 }
 
 // The open drive only supplies ground-level traffic. Where a raised wall
@@ -105,41 +105,46 @@ priv fn atlas_drive_begin(mut state:AtlasDriveScene,map:TripMap,q:EarthView)->Op
     state.foreground=false
     let .Some(l)=atlas_drive_lens(q) else {return .None}
     if map.streets.len()!=TRIP_STREET_BYTES || map.land.len()!=TRIP_LAND_BYTES ||
-        i15_count(map.route)==0 || !atlas_drive_tiles(map.streets,l) {return .None}
+        i15_count(map.route)==0 || std.bytes.load_u32_le(map.streets,0)!=0x31535254 ||
+        !atlas_drive_tiles(map.streets,l) {return .None}
     .Some(l)
 }
 
 fn atlas_drive_sheet(mut g:[u32],mut state:AtlasDriveScene,map:TripMap,
         q:EarthView,ms:i64,phase:i64,mesh:[MapPin])->bool needs {std.tasks.Tasks} {
     let .Some(l)=atlas_drive_begin(mut state,map,q) else {return false}
+    let power=atlas_drive_gain(l.v.zoom,0.12,0.34)
+    if g.len()!=1280*832 || power==0 {return false}
     let gain=atlas_drive_gain(l.v.zoom,0.22,0.44)
     let (light,_)=trip_light(ms,l.v)
+    let span=AtlasDriveRange{}
+    // Keep the existing sequential path for a narrow task pool.
     if gain==0 || !atlas_drive_solids(map.buildings,l.v,light) {
-        return atlas_drive_floor(mut g,mut state.ground,map,l,ms,phase,mesh)
-    }
-    let ok=false
-    // The owner may already be running both LA terrain readers. A narrow
-    // pool always has a sequential path, including single-core hosts.
-    if std.tasks.Tasks.width()>3 {
+        gain=0
+        span=atlas_drive_floor(mut g,mut state.ground,map,l,ms,phase,mesh,light,power)
+    } else if std.tasks.Tasks.width()>3 {
         let queue=std.sync.Channel<AtlasRoofs>.new(1)
         let _=queue.try_send(move state.layer)
         state.layer=AtlasRoofs{}
         scope {
             let work=fork {atlas_drive_worker(queue,map.buildings,l,mesh,light)}
-            ok=atlas_drive_floor(mut g,mut state.ground,map,l,ms,phase,mesh)
+            span=atlas_drive_floor(mut g,mut state.ground,map,l,ms,phase,mesh,light,power)
             state.layer=std.tasks.Task.join_ok(move work)
         }
         std.sync.Channel.close(queue)
         std.sync.Channel.release(move queue)
     } else {
-        ok=atlas_drive_floor(mut g,mut state.ground,map,l,ms,phase,mesh)
+        span=atlas_drive_floor(mut g,mut state.ground,map,l,ms,phase,mesh,light,power)
         atlas_drive_roofs(mut state.layer,map.buildings,l,mesh,light)
     }
-    if ok {
+    // After the join, both serial and parallel paths have this frame's
+    // receiver mask. A zero gain disables any retained mask from a prior view.
+    atlas_drive_upper(mut g,map.route,l,mesh,span,light,power,state.layer.shadow,state.layer.z,gain)
+    if gain>0 {
         atlas_drive_resolve(mut g,state.layer,gain,light)
         state.foreground=true
     }
-    ok
+    true
 }
 
 test "Atlas drive keeps foreground solids in front of moving lanes and clears them on departure" {

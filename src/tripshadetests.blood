@@ -1,0 +1,116 @@
+namespace projector
+
+test "Trip shade takes one maximum including partial edges and the last column" {
+    let a=TripShadeBand{a:MapPin{x: -4.0},c:1.0,length:1288.0,radius:1.25,peak:1.0,
+        edge:1.0,right:1280,past:2}
+    let b=a
+    b.radius=1.75
+    let one=[0xabcdefu32;2560]
+    let two=[0xabcdefu32;2560]
+    let mask=[0u16;2560]
+    let solid=[0u16;2560]
+    solid[2]=60
+    mask[2]=65535
+    mask[0]=65535
+    mask[1]=LA_FOOT_MARK+14
+    trip_shade_resolve(mut one,mask,solid,120*256,[a,b,a],[],110.08,1.0)
+    trip_shade_resolve(mut two,mask,solid,120*256,[b,a],[],110.08,1.0)
+    for i in 0u64..2560 {assert one[i]==two[i]}
+    assert one[0]==0xabcdef && mask[0]==65535 && mask[1]==LA_FOOT_MARK+14
+    assert one[2]==one[1]
+    assert one[1]==twilight(0x191925,0xabcdef,110)
+    assert one[1279]==one[1] && one[1280]==twilight(0x191925,0xabcdef,83)
+    assert one[2559]==one[1280]
+    assert trip_shade_union(110,120*128)==65 && trip_shade_union(50,120*128)==0
+    assert trip_shade_union(110,0)==110
+}
+
+test "Trip shade leaves the face clear through the free camera fade" {
+    let b=TripShadeBand{a:MapPin{x:2.0,y:1.0},c:1.0,length:12.0,radius:2.5,
+        peak:1.0,edge:0.5,left:2,right:15,past:3}
+    let f=b
+    f.radius=1.5
+    let field=[0x558899u32;3840]
+    trip_shade_resolve(mut field,[],[],0,[b],[f],55.04,0.5)
+    // Half the body across the edge, half scale opacity. The upper
+    // face that follows will attenuate the residual by another 1/4.
+    assert field[1288]==0x558899 && field[8]==twilight(0x191925,0x558899,37)
+    assert field[2568]==field[8] && field[2]==0x558899 && field[14]==0x558899
+    assert field[3]==twilight(0x191925,0x558899,19)
+}
+
+test "Trip shade uses the current sun and range on the separate driver and atlas lenses" {
+    let route=trip_example()
+    let d=TRIP_SPANS[10]
+    let p=i15_sample(route,d.metre)
+    let span=AtlasDriveRange{low:d.metre,high:d.metre}
+    let g=Vec.filled(1280*832,0x809090u32)
+    for z in [1.0f64,14.0] {
+        let v=LaView{east:p.east,north:p.north,zoom:z}
+        let lens:Option<AtlasDriveLens>=.None
+        if z==1.0 {
+            let .Some(l)=atlas_drive_lens(planet_degrees(v.east,v.north,PLANET_NEAR)) else {assert false;return}
+            assert !l.warp
+            lens=.Some(l)
+        }
+        let (am,_)=trip_light(1798478546000,v)
+        let (pm,_)=trip_light(1798496546000,v)
+        let (dark,_)=trip_light(1798514508000,v)
+        assert am.strength==100 && pm.strength==100 && dark.strength==0
+        let x=std.f64.round(640.0+am.shift.x*5.8*z).to_u64()
+        let y=std.f64.round(416.0+am.shift.y*5.8*z).to_u64()
+        let i=y*1280+x
+        let j=std.f64.round(416.0+pm.shift.y*5.8*z).to_u64()*1280+
+            std.f64.round(640.0+pm.shift.x*5.8*z).to_u64()
+        trip_shade_spans(mut g,route,v,lens,[],span,dark,256,[],[],0)
+        trip_shade_spans(mut g,route,v,lens,[],span,am,0,[],[],0)
+        trip_shade_spans(mut g,route,v,lens,[],AtlasDriveRange{},am,256,[],[],0)
+        for pixel in g {assert pixel==0x809090}
+        trip_shade_spans(mut g,route,v,lens,[],span,am,256,[],[],0)
+        let shade=twilight(0x191925,0x809090,110)
+        assert g[i]==shade && g[j]==0x809090
+        for pixel in mut g {pixel=0x809090}
+        trip_shade_spans(mut g,route,v,lens,[],span,pm,256,[],[],0)
+        assert g[j]==shade && g[i]==0x809090
+        for pixel in mut g {pixel=0x809090}
+    }
+}
+
+test "Trip shade inverts the current curved transition knots at the displaced station" {
+    let q=planet_degrees(647184.67,3951055.444,PLANET_NEAR/0.5)
+    let .Some(l)=atlas_drive_lens(q) else {assert false;return}
+    assert l.warp
+    let c=Corridor{}
+    corridor_mesh(mut c,q)
+    let (light,_)=trip_light(1798478546000,l.v)
+    let delta=gate_metres(light.shift,MapPin{})
+    let e=l.v.east+5.8*delta.x
+    let n=l.v.north+5.8*delta.y
+    let p=trip_shade_pin(l.v,.Some(l),c.mesh,e,n)
+    let at=atlas_drive_ground(l,c.mesh,p)
+    assert std.f64.abs(e-at.x)+std.f64.abs(n-at.y)<0.005
+}
+
+test "Trip shade pins each of the 66 upper axes at the registered lower pass" {
+    let route=trip_example()
+    let bands=[TripShadeBand{};66]
+    assert TRIP_SPANS.len()==bands.len()
+    let shift=MapPin{x: -0.45,y:0.18}
+    let offset=gate_metres(shift,MapPin{})
+    for d in TRIP_SPANS {
+        let p=i15_sample(route,d.metre)
+        let span=AtlasDriveRange{low:d.metre,high:d.metre}
+        let v=LaView{east:p.east,north:p.north,zoom:1.5}
+        assert trip_shade_collect(mut bands,route,v,.None,[],span,offset)==1
+        let b=bands[0]
+        assert std.f64.abs(b.a.x+b.length*b.c*0.5-640.0-5.8*v.zoom*shift.x)<0.00001
+        assert std.f64.abs(b.a.y+b.length*b.s*0.5-416.0-5.8*v.zoom*shift.y)<0.00001
+        let area=(2.0*b.radius-1.0)*b.length
+        let det=0.277079*0.195327+0.267761*0.186376
+        assert std.f64.abs(area-2.0*d.reach*d.width*det*v.zoom*v.zoom)<0.00001
+    }
+    let high=AtlasDriveRange{low:426779.86,high:426779.86}
+    let last=i15_sample(route,426527.53)
+    let view=LaView{east:last.east,north:last.north,zoom:1.5}
+    assert trip_shade_collect(mut bands,route,view,.None,[],high,offset)==0
+}

@@ -1,0 +1,284 @@
+namespace projector
+
+// Headless diagnostic. No writes, clock input, production edits
+// or alternate painter. All positions are directed LST1 centimetres.
+fn under_view(z:f64)->LaView {
+    LaView{east:10855.219,north: -2405.648,zoom:z}
+}
+
+fn under_cover(mut cover:[LaDeck],map:LaSurvey,v:LaView)->i32 {
+    let spans=[LaRegionalBridge{};18]
+    let n=la_regional_bridges(mut spans,map.regional,v)
+    let k=la_regional_street_cover(mut cover,spans[..n],433538)
+    if v.zoom<=0.36 {return if k==0 {0} else { -1}}
+    if k!=1 || !la_101_under(cover[..k],640.0,416.0) {return -1}
+    let other=[LaDeck{};18]
+    if la_regional_street_cover(mut other,spans[..n],433542)!=0 {return -1}
+    for road in 26u64..28 {
+        let m=la_regional_cover(mut other,spans[..n],road)
+        if la_101_under(other[..m],640.0,416.0) {return -1}
+    }
+    1
+}
+
+// Evaluate the actual ticket against its mapped controls, then recover it
+// from the production four-second agenda. No time integration by frame.
+fn under_arrival(d:LaStreetData,r:RimRoute,p:RimPass,n:i64,cm:i64,gates:[RimGate])->i64 {
+    let target=la_street_at(d,r.first,r.first+r.points-1,cm)
+    let lo=p.stamp
+    let hi=lo+r.length+54000*r.stops.to_i64()+1000
+    while lo+1<hi {
+        let mid=(lo+hi)/2
+        if rim_travel(d.demand,r,p,n,mid,gates).clock<target {lo=mid} else {hi=mid}
+    }
+    hi
+}
+
+// The unmasked colour is already rounded to 8 bits. Allow the two
+// independent alpha roundings only during the transition.
+fn under_colour(raw:u32,shown:u32,z:f64)->bool {
+    if z<=0.36 {return raw==shown}
+    if z>=0.81 {return shown==0}
+    let f=(z-0.36)/0.45
+    let keep=1.0-f*f*(3.0-2.0*f)
+    for k in 0u32..3 {
+        let a=((raw>>(k*8))&255).to_f64()
+        let b=((shown>>(k*8))&255).to_f64()
+        if std.f64.abs(a*keep-b)>2.0 {return false}
+    }
+    true
+}
+
+struct UnderFrame {
+    raw:Vec<u32>=Vec.filled(1064960,0u32)
+    shown:Vec<u32>=Vec.filled(1064960,0u32)
+    depth:Vec<u16>=Vec.filled(1064960,0u16)
+    block:Vec<u16>=Vec.filled(1064960,1u16)
+    saved:Vec<u32>=Vec.filled(65536,0u32)
+}
+
+// One isolated scheduled ticket. Compare both images byte for byte on
+// the reverse zoom sweep. The 64-square follows the survey axis, leaving
+// room at 6x for the lane offset, body, roof height and full headlamps.
+fn under_sweep(mut f:UnderFrame,map:LaSurvey,line:LaStreetLine,ms:i64,day:i32,
+        pin:LaVehiclePin,station:u64)->bool needs {std.sys.Stdio} {
+    let zooms=[0.359f64,0.36,0.361,0.37,0.585,0.81,1.0,6.0]
+    let inside=station>=3 && station<=5
+    let outside=station<2 || station>6
+    for step in 0u64..16 {
+        let slot=if step<8 {step} else {15-step}
+        let z=zooms[slot]
+        let v=under_view(z)
+        let cover=[LaDeck{};1]
+        let masks=under_cover(mut cover,map,v)
+        if masks<0 {return false}
+        let decks=cover[..masks.to_u64()]
+        let a=la_street_line(mut f.raw,f.depth,map,v,day,0,ms,line,1.0,[])
+        let b=la_street_line(mut f.shown,f.depth,map,v,day,0,ms,line,1.0,decks)
+        let center=la_xy(v,pin.east,pin.north,0.0)
+        let base=(center.y.to_u64()-32)*1280+center.x.to_u64()-32
+        let total=0i32
+        let hidden=0i32
+        let lit=0i32
+        let valid=true
+        for y in 0u64..64 {
+            for x in 0u64..64 {
+                let i=base+1280*y+x
+                let u=f.raw[i]
+                let w=f.shown[i]
+                let j=slot*4096+64*y+x
+                if step<8 {f.saved[j]=u;f.saved[j+32768]=w}
+                else if f.saved[j]!=u || f.saved[j+32768]!=w {valid=false}
+                if u==0 && w==0 {continue}
+                f.raw[i]=0
+                f.shown[i]=0
+                if u==0 || x==0 || y==0 || x==63 || y==63 {valid=false}
+                total+=1
+                if w!=0 {lit+=1}
+                if la_101_under(decks,(i%1280).to_f64(),(i/1280).to_f64()) {
+                    hidden+=1
+                    if !under_colour(u,w,z) {valid=false}
+                } else if w!=u {valid=false}
+            }
+        }
+        if inside && z>=0.585 && hidden!=total {valid=false}
+        if inside && z>=0.81 && lit!=0 {valid=false}
+        if outside && (hidden!=0 || lit!=total) {valid=false}
+        if !inside && !outside && z==6.0 && (lit==0 || lit==total) {valid=false}
+        if !valid || a!=1 || total==0 || b!=(if lit>0 {1i32} else {0}) {
+            std.sys.Stdio.eprintln("sweep step ${step} station ${station} pixels ${total} covered ${hidden} surviving ${lit} draws ${a}/${b}")
+            return false
+        }
+    }
+    true
+}
+
+// Full ordinary-street dispatch at the approach and beneath the median.
+// Limit the depth opening to the local station. The unmasked target page
+// must paint there with all queued cars present. Replay both buffers.
+fn under_dispatch(mut f:UnderFrame,mut book:LaStreetBook,map:LaSurvey,
+        ms:i64,day:i32,id:u64,p:RimPass,pin:LaVehiclePin,inside:bool)->bool needs {std.sys.Stdio} {
+    let sizes=[6u64,1,6]
+    for step in 0u64..sizes.len() {
+        let size=sizes[step]
+        let v=under_view(size.to_f64())
+        if !inside {v.east=pin.east;v.north=pin.north}
+        let d=2*size
+        for y in 416-d..417+d {
+            for x in 640-d..641+d {f.block[y*1280+x]=0}
+        }
+        let shown=la_street_traffic(mut f.shown,f.block,mut book,map,v,ms,day,0)
+        let k=book.index[id].to_u64()
+        if k==0 || book.grid.slot[id]==0 {return false}
+        let matches=0i32
+        for ride in book.lines[k-1].rides {
+            if ride.trip.ticket==p.ticket && ride.trip.stamp==p.stamp {matches+=1}
+        }
+        let raw=la_street_line(mut f.raw,f.block,map,v,day,0,ms,book.lines[k-1],1.0,[])
+        let pixels=0u64
+        let ink=0u64
+        for y in 416-d..417+d {
+            for x in 640-d..641+d {
+                let i=y*1280+x
+                if f.shown[i]!=0 {ink+=1}
+                let j=(y-404)*25+x-628
+                if step==0 {f.saved[j]=f.raw[i];f.saved[j+625]=f.shown[i]}
+                if step==2 && (f.saved[j]!=f.raw[i] || f.saved[j+625]!=f.shown[i]) {return false}
+                if f.raw[i]!=0 {pixels+=1}
+                f.raw[i]=0
+                f.shown[i]=0
+                f.block[i]=1
+            }
+        }
+        if matches!=1 || raw<=0 || pixels==0 || (shown==0)!=inside || (ink==0)!=inside {
+            std.sys.Stdio.eprintln("dispatch zoom ${size} matches ${matches} unmasked ${raw} pixels ${pixels} masked ${shown}")
+            return false
+        }
+    }
+    true
+}
+
+// Controlled pressure fixture only. Use consecutive scheduled identities
+// at the entry lip. Both free poses are just inside the deck. A hidden
+// leader must still push the follower back onto the visible approach.
+fn under_queue(mut f:UnderFrame,map:LaSurvey,r:RimRoute,lead:RimPass,follow:RimPass,
+        n:i64,lane:u64,mid:i64,day:i32)->bool {
+    let v=under_view(6.0)
+    let cover=[LaDeck{};1]
+    if under_cover(mut cover,map,v)!=1 {return false}
+    let line=LaStreetLine{r:r}
+    let last=r.first+r.points-1
+    let a=la_street_at(map.street,r.first,last,mid-1610)
+    let b=la_street_at(map.street,r.first,last,mid-1650)
+    let front=CityRide{trip:lead,n:n,point:lane,mode:2,shift:a}
+    let rear=CityRide{trip:follow,n:n,point:lane,mode:2,shift:b}
+    line.rides.push(front)
+    if la_street_line(mut f.shown,f.depth,map,v,day,0,0,line,1.0,cover)!=0 {return false}
+    line.rides[0]=rear
+    if la_street_line(mut f.shown,f.depth,map,v,day,0,0,line,1.0,cover)!=0 {return false}
+    line.rides[0]=front
+    line.rides.push(rear)
+    if la_street_line(mut f.shown,f.depth,map,v,day,0,0,line,1.0,cover)!=1 {return false}
+    let i=la_street_seek(map.street.demand,r.first,last,a)
+    let cm=la_street_cm(map.street,i,a)-605.0
+    if la_street_mark(map.street.paths,i).to_f64()>cm {return false}
+    if !la_street_car(mut f.raw,f.depth,map,v,day,0,r,i,cm,rear,1.0,cover) {return false}
+    let lit=0u64
+    for j in 0u64..f.raw.len() {
+        if f.raw[j]!=f.shown[j] {return false}
+        if f.raw[j]!=0 {lit+=1;f.raw[j]=0;f.shown[j]=0}
+    }
+    lit>0
+}
+
+// Southbound crosses WB then EB. Northbound crosses EB then WB.
+// Two controls per end include the 433546 transition north of Wilcox.
+fn under_ticket(mut f:UnderFrame,mut book:LaStreetBook,map:LaSurvey,hit:LaStreetHit,
+        lane:i32,day:i32)->u8 needs {std.sys.Stdio} {
+    let south=hit.id==91866
+    let stops=if south {[223459i64,225744,227459,228376,229544,230709,231629,233344,235629]}
+        else {[230944i64,233229,234944,235864,237029,238197,239114,240829,243114]}
+    let indices=if south {[805937u64,805939,805940,805940,805941,805941,805941,805941,805942]}
+        else {[1638072u64,1638073,1638073,1638073,1638073,1638074,1638074,1638075,1638078]}
+    let r=la_street_route(map.street,hit.id)
+    if r.count!=2 || r.stops!=18 || r.rank!=3 || hit.lo.to_i64()>stops[0] || hit.hi.to_i64()<stops[8] {return 10}
+    let h=rim_hour(if day==256 {499580i64} else {499590i64})
+    let whole=la_street_count(map.street.demand,r,h)
+    let n=la_street_share(whole,r,h,lane)
+    if n<2 {return 11}
+    let j=n/3
+    while j+1<n && auto_seed(rim_pass(h,r,lane,n,j).ticket,4507)>=280000 {j+=1}
+    if j+1>=n {return 12}
+    let p=rim_pass(h,r,lane,n,j)
+    let next=rim_pass(h,r,lane,n,j+1)
+    std.sys.Stdio.eprintln("route ${hit.id} lane ${lane} day ${day} ticket ${p.ticket} ordinal ${j} of ${n}")
+    let gates=[RimGate{};18]
+    rim_gates(map.street.demand,r,mut gates)
+    let agenda=LaStreetLine{}
+    let solo=LaStreetLine{r:r}
+    for gate in gates {solo.gates.push(gate)}
+    let previous=p.stamp
+    for k in 0u64..stops.len() {
+        let ms=under_arrival(map.street,r,p,n,stops[k],gates)
+        if ms<=previous {return 13}
+        previous=ms
+        let hours=[RimHour{};5]
+        for q in 0u64..5 {hours[q]=rim_hour(ms/3600000+q.to_i64()-3)}
+        la_street_agenda(mut agenda,map.street,hit,ms,hours)
+        solo.rides.truncate(0)
+        let prior=0u64
+        let stamp= -1i64
+        for ride in agenda.rides {
+            if ride.point<prior || (ride.point==prior && ride.trip.stamp<=stamp) {return 14}
+            prior=ride.point
+            stamp=ride.trip.stamp
+            if ride.trip.ticket==p.ticket {solo.rides.push(ride)}
+        }
+        if solo.rides.len()!=1 {return 15}
+        let ride=solo.rides[0]
+        if ride.point!=lane.to_u64() || ride.n!=n || ride.trip.paint!=p.paint || ride.trip.stamp!=p.stamp {return 16}
+        let pos=city_traffic_move(map.street.demand,r,ride,ms,solo.gates)
+        if pos.clock!=rim_travel(map.street.demand,r,p,n,ms,gates).clock {return 17}
+        let i=la_street_seek(map.street.demand,r.first,r.first+r.points-1,pos.clock)
+        let cm=la_street_cm(map.street,i,pos.clock)
+        if i!=indices[k] || std.f64.abs(cm-stops[k].to_f64())>3.0 {return 18}
+        let pav=std.bytes.load_u32_le(map.street.paths,LA_TRIP_POINTS+20*i+12)
+        let key=if (south && k==0) || (!south && k==8) {433546u32} else {433538}
+        if (pav&0x3fffff)!=key || ((pav>>22)&7)!=2 {return 19}
+        let a=la_street_mark(map.street.paths,i)
+        let b=la_street_mark(map.street.paths,i+1)
+        let pin=la_trip_span(map.street.paths,i,(cm-a.to_f64())/(b-a).to_f64()).pin
+        if (south && pin.dn>=0.0) || (!south && pin.dn<=0.0) {return 20}
+        if !under_sweep(mut f,map,solo,ms,day,pin,k) {return 21}
+        if (k==1 || k==4) && !under_dispatch(mut f,mut book,map,ms,day,hit.id,p,pin,k==4) {return 22}
+    }
+    if !under_queue(mut f,map,r,p,next,n,lane.to_u64(),stops[4],day) {return 23}
+    0
+}
+
+pub fn main()->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    let map=la_empty_survey()
+    map.street=la_street_read()
+    if map.street.paths.len()==0 {return 1}
+    map.regional=la_read("la-regional-roads.bin",LA_REGIONAL_ROAD_BYTES)
+    if !la_regional_roads_valid(map.regional) {return 2}
+    let grid=LaStreetGrid{}
+    la_street_hits(mut grid,map.street,under_view(6.0))
+    let f=UnderFrame{}
+    let book=LaStreetBook{}
+    let routes=[91866u64,156106]
+    for light in 0u64..2 {
+        let day=if light==0 {256i32} else {0}
+        for side in 0u64..2 {
+            let id=routes[if light==0 {side} else {1-side}]
+            let slot=grid.slot[id].to_u64()
+            if slot==0 {return 3}
+            for lane in 0i32..2 {
+                let err=under_ticket(mut f,mut book,map,grid.hits[slot-1],lane,day)
+                if err!=0 {std.sys.Stdio.eprintln("Wilcox failure ${err}");return err}
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("Wilcox PASS | 8 tickets x 9 stations x 8 zooms x 2 orders | 48 dispatcher views | 8 queue fixtures")
+    0
+}

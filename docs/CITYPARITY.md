@@ -80,6 +80,8 @@ Use [map registration](../MAP.md), [the terrain recipe](TERRAIN-BUILD.md), [regi
 
 ## Roads and trips
 
+See [the Vegas to LA drive](world/REGISTERED-DRIVE.md) for the route, camera stops, coverage and limits.
+
 **Partial · verify every new coverage area.** Compare the [whole-network audit](ROADNETWORK.md) and [Vegas through routes](CITYTRAFFIC.md) with [LA district streets](../tools/terrain/LA_ROADS.md), [regional geometry](../tools/terrain/LA_REGIONAL_ROADS.md) and [freeway movement](../tools/terrain/LA_REGIONAL_TRAFFIC.md). Preserve the number and direction of people and vehicles across all levels of detail. Report any sampled subset.
 
 ### What actually has a route
