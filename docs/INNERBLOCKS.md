@@ -1,4 +1,22 @@
-# Residential blocks inside M
+# Restoring streets with missing houses
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-11518,-1368"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/city-bossa.webp?v=29i"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-bossa.gif?v=29i" alt="The light changes over the homes and long avenue at Bossa Nova Drive in Summerlin." width="580"></picture></a>
+
+[Bossa Nova Drive at noon](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-11518,-1368) · December 28, 2026 · The clip follows the same block from 6 a.m. to midnight in 15-minute steps. Select a picture to open its camera. The original city can show every example here without downloading the mountains.
+
+| Living Rose Street | Hope Valley Street |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798412115000,7122,3160"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-rose.webp?v=29i" alt="A daylight crop of the houses off Living Rose Street." width="362"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798412115000,1250,4736"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-hope.webp?v=29i" alt="Small roofs fill the streets near Hope Valley and Anticline." width="362"></a> |
+
+| Florrie Avenue | Elm Drive |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798412115000,4738,-3128"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-florrie.webp?v=29i" alt="New roof outlines along the northern streets near Florrie Avenue." width="362"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798412115000,2530,-3328"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-elm.webp?v=29i" alt="The junctions and nearby buildings in the Elm Drive neighborhood." width="362"></a> |
+
+| Palace Monaco Avenue after dark | Eastern survey at noon |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798434115000,-5294,2632"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-monaco.webp?v=29i" alt="Warm and unlit windows on side streets near Palace Monaco Avenue." width="362"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,7226,1408"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-east.webp?v=29i" alt="East side streets and roofs at the former travel limit." width="362"></a> |
+
+## What changed
 
 The December 29, 2026 UTC survey adds **33,078 building outlines** along
 residential streets in the [original map](VALLEYPLAN.md). It retains all
@@ -129,6 +147,24 @@ sampled June 21 and December 28, 2026 every 15 minutes. Rays from those
 exterior buildings entered M at 24 of 192 times, reaching 35 samples at
 most. At `1798471800000`, 95 receivers were open and four were already
 covered by the retained roofs.
+
+## Install the original city supplement
+
+The [numeric release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-rim-buildings-20261229) packages the 41,279 outlines, their daylight finishes and compact lighting data in `city-homes.bin.gz`. Run the following command beside the repository with an existing prepared city outside Git. It installs only the 1.34 MB download and refuses to replace an existing file.
+
+```sh
+python3 -B tools/terrain/stage.py city ../prepared-city
+```
+
+For the regional atlas as well, use the [full installation](VALLEYWORK.md#download-prepared-data). A missing or mismatched file leaves the earlier city available. Each installed survey must match the registered elevation or map checksums before it receives any new roofs. The worker checks the decoded SHA-256. Both hosts check the header, CRC32C, tile order, building heights and projected bounds in Blood.
+
+### Light at the map edge
+
+`city-homes.bin` starts with the VIB1 data above. Its next 13,552 bytes are a 176 × 77 window of the seasonal night field. The same bilinear interpolation as the full map gives each span its ambient light. The last 202,068 bytes are VSC1, a shadow-only directory of 19,878 exterior spans within 48 samples of an edge. These spans include widths and heights and never draw buildings. They let the small map receive shadows before the mountain download. In the opposite direction, the full renderer reads the city spans directly at the boundary. A single depth comparison keeps the strongest cast and protects existing surfaces.
+
+The combined file is 2,067,272 bytes with SHA-256
+`8bfa438d8f7fad137f4bff9e7abeb464730527f14127ed5d2566beb7ff5eee00`
+and CRC32C `9d5fd928`. The shared 30-section cache holds up to 7.5 MiB of paint and shadow values. Panning reuses sections for the current minute and cloud cover. Returning to the Strip keeps its own lighting and illustration intact.
 
 ## Reproduce
 

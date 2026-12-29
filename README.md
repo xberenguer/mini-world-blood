@@ -56,7 +56,11 @@ Watch the fairways green up in spring. The small putting greens hold their color
 
 [Start at three in the afternoon](https://xberenguer.github.io/mini-world-blood/#view=1798412400000,-9984,-5952) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-highlands-clock-view.webp?v=28n1) · 15 minutes per frame · Dec 27, 2026 · 3:00 PM PST
 
-Explore 214,334 additional buildings across the region and [watch the sun move across 8,217 more eastern roofs](docs/EASTBLOCKS.md). Follow the shadows around Highlands Gardens Park and watch windows go dark across the north valley. [Explore four neighborhoods](docs/OUTERHOMES.md) or [follow I‑11 through Henderson](docs/OUTERHOMES.md#past-college-drive). [Watch the headlights on I-15](docs/REGIONALTRAFFIC.md). The optional regional download adds 443 MB.
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-11518,-1368"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/city-bossa.webp?v=29i"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-bossa.gif?v=29i" alt="The light changes over the homes and long avenue at Bossa Nova Drive in Summerlin." width="580"></picture></a>
+
+[Explore Summerlin](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-11518,-1368) · [Hope Valley Street](https://xberenguer.github.io/mini-world-blood/#view=1798412115000,1250,4736) · [More neighborhoods](docs/INNERBLOCKS.md)
+
+The original map now includes **33,078 more building outlines** along residential streets. The small city download includes their roofs, windows and moving shadows. Choose **Full map** for [outer neighborhoods](docs/RIMBLOCKS.md), [measured roof colors](docs/ROOFCOLORS.md) and [I‑11 through Henderson](docs/OUTERHOMES.md#past-college-drive). The regional download adds 443 MB.
 
 ## New Year’s Eve
 

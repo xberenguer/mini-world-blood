@@ -14,6 +14,20 @@ The 214,334-building VLT1 and the [expanded street survey](MOUNTAINSTREETS.md#re
 stay unchanged. The new heights follow the existing VLT1 shape and area
 model. Outline counts do not establish dwelling counts, use or occupancy.
 
+## Watch the outer neighborhoods
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-6912,-8256"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-rim-north.webp?v=29i"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-rim-north.gif?v=29i" alt="Shadows shorten and windows light up among the curved streets of the northern survey." width="580"></picture></a>
+
+[Northern streets at noon](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-6912,-8256) · December 28, 2026 · Each frame advances 15 minutes. Accept **Load map** to see the outer streets. All three previews below open their exact camera.
+
+| West | South |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-16576,-1600"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-rim-west.webp?v=29i" alt="Roof finishes and small roads beyond the western edge of the original map." width="362"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-3456,6336"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-rim-south.webp?v=29i" alt="The road pattern and roofs south of the earlier survey at noon." width="362"></a> |
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,14080,-4416"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-rim-east.webp?v=29i" alt="The daylit roofs and roads in the eastern expansion." width="490"></a>
+
+[East at noon](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,14080,-4416) · [Install the regional edition](VALLEYWORK.md#download-prepared-data) · [Inside the original city](INNERBLOCKS.md)
+
 ## A common grid
 
 Use projected source coordinates. West and east run the full height of

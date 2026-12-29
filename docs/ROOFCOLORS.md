@@ -22,6 +22,14 @@ have measured colors. Across the map, 28,208 roofs use grays and whites,
 The data describes the top surface seen from above. It cannot identify
 the construction material, wall paint or a change since the flight.
 
+## Roof finishes in the city and beyond
+
+| Original eastern edge | Outer eastern streets |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,7226,1408"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-east.webp?v=29i" alt="East side streets and roofs at the former travel limit." width="362"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,14080,-4416"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-rim-east.webp?v=29i" alt="The daylit roofs and roads in the eastern expansion." width="362"></a> |
+
+The [original city supplement](INNERBLOCKS.md) keeps the 6,836 measured colors in the overlap and adds 28,792 more. Across the two surveys combined, 144,062 of 258,318 supplementary outlines have measured color classes. Each building counts once. The 15 possible colors describe the observed material under daylight. Roof pitch and shading vary with the current sun. Individual window lights follow a simulated schedule.
+
 ## Observations and uncertainty
 
 The [USDA National Agriculture Imagery Program](https://catalog.data.gov/dataset/national-agriculture-imagery-program-naip-imagery)
