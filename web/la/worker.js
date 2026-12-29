@@ -19,23 +19,36 @@ const env = {
     localArt = null;
     return 1;
   },
-  la_web_step(pointer, length) {
+  la_web_step(pointer, length, weather, limit) {
     if (wasm.asyncify_get_state() !== 2) {
       wasm.asyncify_start_unwind(stack);
       return 0;
     }
     wasm.asyncify_stop_rewind();
-    if (length !== 11 || !current) return 0;
+    if (length !== 12 || limit !== 524288 || !current) return 0;
+    let size = -1;
+    if (current.reports === null) size = 0;
+    else if (current.reports === 'archive') size = -3;
+    else if (current.reports !== undefined) {
+      size = -2;
+      if (current.reports instanceof Uint8Array && current.reports.length > 0 && current.reports.length <= limit) {
+        size = current.reports.length;
+        new Uint8Array(wasm.memory.buffer, weather, size).set(current.reports);
+      }
+    }
     const {ms, camera, art} = current;
     new Int32Array(wasm.memory.buffer, pointer, length).set([
-      Math.floor(ms / 86400000), ms % 86400000, ...camera, art
+      Math.floor(ms / 86400000), ms % 86400000, ...camera, art, size
     ]);
     return 1;
   },
-  la_web_show(pointer, length, east, north, zoom, day) {
+  la_web_show(pointer, length, east, north, zoom, day, at, words) {
     if (length !== 2560*1664) throw new Error('Invalid projection size.');
     const rgba = new Uint8ClampedArray(wasm.memory.buffer, pointer, length*4);
-    const info = {kind:'frame', ms:current.ms, east, north, zoom, day};
+    if (words !== 15) throw new Error('Invalid report summary.');
+    const weather = Array.from(new Int32Array(wasm.memory.buffer, at, words));
+    const info = {kind:'frame', ms:current.ms, east, north, zoom, day, weather,
+      version:current.version};
     if (screen) {
       screen.putImageData(new ImageData(rgba, 2560, 1664), 0, 0);
       postMessage(info);

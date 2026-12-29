@@ -43,6 +43,25 @@ let stamp = replay ? clamp(replay[0],first,last) : 1798408836217;
 let ready = false, busy = false, changed = true, timer, context;
 let art = 0, plates, personal = false, serial = 0;
 let zoom, continuousZoom, queue = [], worker;
+const online = !!document.querySelector('script[data-archive]');
+const weather = weatherControl({online,redraw:request,button:$('weather'),
+  status:$('weather-status'),file:$('weather-file'),pick:$('weather-pick')});
+if (online) {
+  $('weather-note').textContent = 'Weather asks Iowa State for public station reports on the date you choose. Live checks for new reports every 15 minutes. Only station codes, dates and fields are sent. No device location or personal files are used.';
+}
+function rainReplay(ms,pose = [-1000000,-7900000,61]) {
+  $('about').close();
+  setTime(ms,false);
+  jump('personal',pose);
+  weather.archive();
+}
+$('deluge').onclick = () => rainReplay(1707170160000);
+$('sunbreak').onclick = () => rainReplay(1707774960000);
+$('channel').onclick = () => rainReplay(1707169500000,[-20481000,12257000,12000]);
+$('shower').onclick = () => rainReplay(1707094560000,[-1585000,2200000,7000]);
+const bundled = document.querySelectorAll('script[data-size]').length>=23;
+for (const id of ['deluge','sunbreak','channel','shower','weather-examples']) $(id).hidden = !bundled;
+$('weather-file').addEventListener('change', () => $('about').close());
 const readTime = () => live ? Date.now() : clamp(Math.round(stamp + (paused ? 0 : performance.now()-start)),first,last);
 const pacific = new Intl.DateTimeFormat('en-US', {timeZone:'America/Los_Angeles',
   hourCycle:'h23', year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
@@ -100,7 +119,8 @@ function draw() {
   const transfer = plates ? plates.map(p => p.buffer) : [];
   busy = true;
   changed = false;
-  worker.postMessage({kind:'view',ms:readTime(),camera,art,plates},transfer);
+  const ms = readTime();
+  worker.postMessage({kind:'view',ms,camera,art,plates,...weather.command(ms)},transfer);
   if (art) personal = art === 1;
   plates = undefined;
   art = 0;
@@ -114,6 +134,7 @@ function receive({data}) {
   if (data.kind !== 'frame') return;
   if (data.bytes) context.putImageData(new ImageData(data.bytes,2560,1664),0,0);
   for (const field of ['ms','east','north','zoom','day']) canvas.dataset[field] = data[field];
+  weather.show(data);
   canvas.dataset.frame = ++serial;
   canvas.dataset.personal = String(personal);
   $('note').textContent = '';

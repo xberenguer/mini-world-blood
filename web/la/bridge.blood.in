@@ -5,8 +5,8 @@ namespace projector
 extern service LaHost {
     fn read(part:i32,mut bytes:[u8])->i32="la_web_read"
     fn plates(mut one:[u32],mut two:[u32])->i32="la_web_plates"
-    fn step(mut command:[i32])->i32="la_web_step"
-    fn show(pixels:[u32],east:i32,north:i32,zoom:i32,day:i32)="la_web_show"
+    fn step(mut command:[i32],mut raw:[u8])->i32="la_web_step"
+    fn show(pixels:[u32],east:i32,north:i32,zoom:i32,day:i32,weather:[i32])="la_web_show"
 }
 
 @export("la_web_run")
@@ -17,6 +17,8 @@ pub fn los_angeles()->i32 needs {LaHost} {
         orange:Vec.filled(LA_ORANGE_BUILDING_BYTES,0u8),
         repairs:Vec.filled(LA_BASIN_REPAIR_BYTES,0u8),
         yards:Vec.filled(LA_YARD_BYTES,0u8),
+        sepground:Vec.filled(LA_SEPULVEDA_GROUND_BYTES,0u8),
+        river:Vec.filled(LA_SEPULVEDA_BYTES,0u8),scans:Vec.filled(REGION_MAX_SCANS*REGION_SCAN_BYTES,0u8),
         regional:Vec.filled(LA_REGIONAL_ROAD_BYTES,0u8),
         cover:Vec.filled(LA_COVER_BYTES,0u8),
         relief:Vec.filled(LA_GROUND_BYTES,0u8),roads:Vec.filled(LA_ROAD_BYTES,0u8),
@@ -34,12 +36,23 @@ pub fn los_angeles()->i32 needs {LaHost} {
             LaHost.read(13,mut map.ring)!=1 || LaHost.read(14,mut map.freeway)!=1 ||
             LaHost.read(15,mut map.orange)!=1 ||
             LaHost.read(16,mut map.repairs)!=1 ||
-            LaHost.read(17,mut map.yards)!=1 || !la_valid(map) {return 1}
+            LaHost.read(17,mut map.yards)!=1 {return 1}
+    let reports=region_input()
+    let replay=Vec.filled(REGION_REPLAY_BYTES,0u8)
+    if LaHost.read(18,mut map.river)==1 {
+        if LaHost.read(19,mut map.scans)!=1 || LaHost.read(20,mut replay)!=1 ||
+                LaHost.read(21,mut map.sepground)!=1 || !region_load(mut reports.archive,replay) {return 1}
+    } else {
+        map.sepground=Vec.filled(0,0u8)
+        map.river=Vec.filled(0,0u8)
+        map.scans=Vec.filled(0,0u8)
+    }
+    if !la_valid(map) {return 1}
     let frame=la_new_scene()
-    let cmd=[0i32;11]
+    let cmd=[0i32;12]
     let view=LaView{}
     let rgba=Vec.filled(2560*1664,0u32)
-    while LaHost.step(mut cmd)>0 {
+    while LaHost.step(mut cmd,mut reports.wire)>0 {
         let ms=cmd[0].to_i64()*86400000+cmd[1].to_i64()
         if cmd[2]==1 {
             view=LaView{east:cmd[3].to_f64()/1000.0,north:cmd[4].to_f64()/1000.0,
@@ -58,6 +71,12 @@ pub fn los_angeles()->i32 needs {LaHost} {
             map.lake=Vec.filled(0,0u32)
             frame.stamp= -1
         }
+        region_input_tick(mut reports,cmd[11],ms)
+        if reports.status==2 {
+            la_observe(mut frame,reports.archive,reports.latest,map.scans,view,ms,true)
+        } else {
+            la_observe(mut frame,reports.book,reports.latest,map.scans,view,ms,reports.status==1)
+        }
         if !la_render(mut frame,map,view,ms) {return 2}
         for i in 0u64..rgba.len() {
             let c=frame.pixels[i]
@@ -65,7 +84,7 @@ pub fn los_angeles()->i32 needs {LaHost} {
         }
         LaHost.show(rgba,std.f64.round(view.east*1000.0).to_i32(),
             std.f64.round(view.north*1000.0).to_i32(),std.f64.round(view.zoom*1000.0).to_i32(),
-            (frame.light.level+128)/256)
+            (frame.light.level+128)/256,region_summary(reports,frame.air,ms,frame.scan))
     }
     0
 }

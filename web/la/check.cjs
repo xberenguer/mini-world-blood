@@ -293,7 +293,7 @@ async function test(browser) {
   await p.close();
   await ctx.close();
   assert.deepEqual(errors,[]);
-  if (hosted) assert.equal(requested.size,18);
+  if (hosted) assert.equal(requested.size,(readFileSync(file,'utf8').match(/ data-archive=/g) || []).length);
   console.log('no external requests or script errors');
 }
 (async () => {

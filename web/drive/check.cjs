@@ -1,6 +1,6 @@
 'use strict';
 // node web/drive/check.cjs /path/to/I-15.html [native digest directory]
-// Set DRIVE_HOSTED=1 for drive/index.html with its four adjacent .gz layers.
+// Set DRIVE_HOSTED=1 for drive/index.html with its adjacent .gz layers.
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
@@ -242,11 +242,46 @@ async function test(browser) {
     assert.equal(await p.textContent('#placeName'),'I-15 south · Cajon Wash');
     if (checks) assert.equal(await digest(p),readFileSync(join(checks,name+'.sha'),'utf8').trim());
   }
+  if (!await p.locator('#history').evaluate(el=>el.disabled)) {
+    const archives=[
+      ['ford-rain','4.90 mm/h','cef55e576a26ed44942ed02e345b8fbc4a9394ca932992733d0af6ae25a5fdc0'],
+      ['desert-rain','0.80 mm/h','c0c27c7b6bdc7af3e88dec3d2f20fe5c7c554605df55cb678e9030e84a2ffb97'],
+      ['pass-snow','100% cloud','35ea026e4ac497de4da4146e237819557eb444528c7d95cd1c435335ba288df5'],
+      ['pass-feb9','100% cloud','9feaf745d006b7aecb3fc45377c481aac9af81076cced5a906164ffa1dc75619'],
+      ['pass-feb12','NOAA','ed406f6ca7b62a7b34531b656c646375316bf1068912451dbf6aa658b4261309'],
+      ['wash-sun','0% cloud','e082932013848348efcfc56d96fba1d6ad66946c7256610875bb38bc5be08627'],
+      ['wash-rain','4.00 mm/h','55f469717b5922cc01be7e96885386264a508eecc159638adc33874c3ee4ef0b']
+    ];
+    for (const [key,rate,sha] of archives) {
+      await move(()=>p.selectOption('#stop',key));
+      await wait(p,rate=>document.querySelector('#weather-status').textContent.includes(rate),rate);
+      assert.equal(await digest(p),sha,key);
+    }
+    assert.equal(await p.getAttribute('#weather','aria-pressed'),'true');
+    for (const [width,height] of [[360,760],[420,844],[844,390],[1280,800]]) {
+      await p.setViewportSize({width,height});
+      assert.ok(await p.evaluate(()=>document.body.scrollWidth<=innerWidth &&
+        document.body.scrollHeight<=innerHeight+2 && document.querySelector('canvas').clientHeight>=130));
+    }
+    if (hosted) {
+      await wait(p,()=>{
+        const f=document.querySelector('canvas').dataset;
+        return location.hash==='#trip='+[f.start,f.elapsed,f.zoom,'wx'].join(',');
+      });
+      const deep=await open(new URL(p.url()).hash);
+      assert.equal(await digest(deep),archives.at(-1)[2]);
+      await deep.close();
+    }
+    await move(()=>p.click('#weather'));
+    assert.equal(await p.getAttribute('#weather','aria-pressed'),'false');
+    assert.ok(await p.isHidden('#weather-status'));
+    assert.notEqual(await digest(p),archives.at(-1)[2]);
+  }
   await p.close();
   await ctx.close();
   assert.deepEqual(errors,[]);
   if (hosted) {
-    assert.equal(requested.size,8);
+    assert.equal(requested.size,(readFileSync(file,'utf8').match(/ data-archive=/g) || []).length);
     corrupt=true;
     const bad=await browser.newPage();
     await bad.goto(url);

@@ -16,7 +16,7 @@ const files = [...html.matchAll(/<script type="application\/octet-stream" data-s
     requests.set(href, archive);
     return {size:+size,href,digest};
   });
-assert.equal(files.length,9);
+assert([9,12].includes(files.length));
 assert.equal(files[0].href,undefined);
 assert.equal(requests.size, files[1].href ? files.length-1 : 0);
 assert(html.includes(requests.size ? "connect-src 'self'" : "connect-src 'none'"));
@@ -46,8 +46,8 @@ async function ask(command,kind) {
 }
 // Compare actual browser-worker results against matched native Mac/Linux
 // frames, including the old map join, a station hold and an exact rewind.
-async function frame(distance,zoom,sha,start=1798389000000) {
-  const out = await ask({kind:'render',id:1,start,zoom,seek:true,position:distance},'frame');
+async function frame(distance,zoom,sha,start=1798389000000,reports) {
+  const out = await ask({kind:'render',id:1,start,zoom,seek:true,position:distance,reports},'frame');
   assert.deepEqual([out.start,out.zoom],[start,zoom]);
   assert(Math.abs(out.metres-distance)<=25);
   assert(ascii(out.pixels)>1000);
@@ -81,5 +81,25 @@ async function frame(distance,zoom,sha,start=1798389000000) {
   const end=await frame(427323740,3100,'017d1c11cf9afef44830af098bac4d0cded3f78589f3262406daba754bdb9137');
   assert.deepEqual([end.elapsed,end.stage,end.speed],[start.total,7,0]);
   assert.equal((await frame(43824730,5200,jean)).elapsed,old.elapsed);
+  if (files.length===12) {
+    const wash=[337770120,5200,'55f469717b5922cc01be7e96885386264a508eecc159638adc33874c3ee4ef0b',1707150697747];
+    const wet=await frame(...wash,'archive');
+    assert.equal(wet.start+wet.elapsed,1707162960000);
+    assert.deepEqual(wet.weather.slice(10,12),[400,100]);
+    const dry=await frame(337770120,5200,'e082932013848348efcfc56d96fba1d6ad66946c7256610875bb38bc5be08627',1707755497747);
+    assert.deepEqual(dry.weather.slice(10,12),[0,0]);
+    const flood=await frame(332499700,1500,'cef55e576a26ed44942ed02e345b8fbc4a9394ca932992733d0af6ae25a5fdc0',1707109961109);
+    assert.deepEqual(flood.weather.slice(10,12),[490,100]);
+    const desert=await frame(135999900,2220,'c0c27c7b6bdc7af3e88dec3d2f20fe5c7c554605df55cb678e9030e84a2ffb97',1707150697747);
+    assert.equal(desert.weather[2],-1);
+    assert.deepEqual(desert.weather.slice(10,12),[80,100]);
+    const snowy=await frame(88400000,7000,'35ea026e4ac497de4da4146e237819557eb444528c7d95cd1c435335ba288df5',1707500414516);
+    assert.equal(snowy.start+snowy.elapsed,1707503668000);
+    assert.deepEqual(snowy.weather.slice(10,12),[0,100]);
+    await frame(88800000,3500,'9feaf745d006b7aecb3fc45377c481aac9af81076cced5a906164ffa1dc75619',1707500399968);
+    await frame(88800000,3500,'ed406f6ca7b62a7b34531b656c646375316bf1068912451dbf6aa658b4261309',1707759599968);
+    assert.deepEqual((await frame(...wash)).weather,wet.weather);
+    assert.equal((await frame(43824730,5200,jean,1798389000000,null)).weather[0],0);
+  }
   console.log('I-15 verified from Flamingo to City Hall, including Jean, Mountain Pass, Cajon and rewind');
 })().catch(e=>{console.error(e);process.exitCode=1;});

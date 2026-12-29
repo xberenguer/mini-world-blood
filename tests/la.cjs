@@ -16,7 +16,7 @@ const files = [...html.matchAll(/<script type="application\/octet-stream" data-s
     requests.set(href, archive);
     return {size:+size,href,codec,digest};
   });
-assert.equal(files.length,19);
+assert([19,23].includes(files.length));
 assert.equal(files[0].href,undefined);
 assert.equal(requests.size, files[1].href ? files.length-1 : 0);
 assert(html.includes(requests.size ? "connect-src 'self'" : "connect-src 'none'"));
@@ -44,8 +44,8 @@ async function ask(command,kind) {
   assert.equal(last?.kind,kind,last?.message);
   return last;
 }
-async function frame(ms,east,north,zoom) {
-  const out = await ask({kind:'view',ms,camera:[1,east,north,zoom,0,0,0,0],art:0},'frame');
+async function frame(ms,east,north,zoom,reports) {
+  const out = await ask({kind:'view',ms,reports,camera:[1,east,north,zoom,0,0,0,0],art:0},'frame');
   assert.deepEqual([out.ms,out.east,out.north,out.zoom],[ms,east,north,zoom]);
   assert(ascii(out.bytes)>1000);
   const rgb = Buffer.allocUnsafe(2560*1664*3);
@@ -80,6 +80,19 @@ async function frame(ms,east,north,zoom) {
   assert.notEqual(midnight,await frame(1798790400600,62000,43000,6500));
   assert.equal(midnight,await frame(1798790400000,62000,43000,6500));
   assert.equal(original,await frame(...hall));
+  if (files.length===23) {
+    const river=[1707169500000,-20481000,12257000,12000];
+    const high=await frame(...river,'archive');
+    assert.equal(high,'ac1f31c59631a97287044f14d82874598112b4749be90b5832c2026057c6f00a');
+    assert.deepEqual(last.weather.slice(10,12),[320,100]);
+    assert.equal(await frame(1706996700000,...river.slice(1)),'ec66d190b6a755b44d170bd8eb6d6631b3e6d8031b55782c12a07ac195750bec');
+    assert.deepEqual(last.weather.slice(10,12),[0,100]);
+    assert.equal(high,await frame(...river));
+    assert.equal(await frame(1707170160000,0,0,4800),'7832b95d907c64c8f806dcc55dc1f1b78bdea9070b0776a23780094bd4466980');
+    assert.equal(await frame(1707170160000,0,0,4800,null),'749a2c5d5546caa0ad8d960fc90e817cb5f63fca72bc5106cd9e2ffb0eb73168');
+    assert.equal(last.weather[0],0);
+    assert.equal(original,await frame(...hall));
+  }
   console.log('LA daylight, night, moving traffic, repeat and printable characters verified');
   console.log('City Hall',original,'Downtown',night);
 })().catch(e => { console.error(e);process.exitCode = 1; });

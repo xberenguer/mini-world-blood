@@ -1,6 +1,6 @@
 'use strict';
 // Blood alone advances the vehicle, illuminates the terrain and renders
-// the glyphs. The worker owns the eight immutable arrays and the Wasm heap.
+// the glyphs. The worker owns the survey and weather arrays and the Wasm heap.
 let wasm, stack, map, request, ready = false, stopped = false;
 const imports = {
   drive_web_read(slot, pointer, size) {
@@ -10,24 +10,36 @@ const imports = {
     map[slot] = null;
     return 1;
   },
-  drive_web_step(pointer, slots) {
+  drive_web_step(pointer, slots, weather, limit) {
     if (wasm.asyncify_get_state() !== 2) {
       wasm.asyncify_start_unwind(stack);
       return 0;
     }
     wasm.asyncify_stop_rewind();
-    if (!request || slots !== 5) return 0;
+    if (!request || slots !== 6 || limit !== 524288) return 0;
+    let size = -1;
+    if (request.reports === null) size = 0;
+    else if (request.reports === 'archive') size = -3;
+    else if (request.reports !== undefined) {
+      size = -2;
+      if (request.reports instanceof Uint8Array && request.reports.length > 0 && request.reports.length <= limit) {
+        size = request.reports.length;
+        new Uint8Array(wasm.memory.buffer, weather, size).set(request.reports);
+      }
+    }
     const {start, seek, position, zoom} = request;
     new Int32Array(wasm.memory.buffer,pointer,slots).set([
-      Math.floor(start / 86400000), start % 86400000, +seek, position, zoom
+      Math.floor(start / 86400000), start % 86400000, +seek, position, zoom, size
     ]);
     return 1;
   },
-  drive_web_show(pointer, count, elapsed, total, metres, speed, stage, east, north, height) {
+  drive_web_show(pointer, count, elapsed, total, metres, speed, stage, east, north, height, at, words) {
+    if (words !== 15) throw new Error('Invalid weather summary.');
+    const weather = Array.from(new Int32Array(wasm.memory.buffer,at,words));
     if (count !== 2560 * 1664) throw new Error('Unexpected drive frame.');
     const pixels = new Uint8ClampedArray(wasm.memory.buffer, pointer, count * 4).slice();
     postMessage({kind:'frame', id:request.id, start:request.start, zoom:request.zoom,
-      pixels,elapsed,total,metres,speed,stage,east,north,height},[pixels.buffer]);
+      pixels,elapsed,total,metres,speed,stage,east,north,height,weather,version:request.version},[pixels.buffer]);
   }
 };
 function run() {
@@ -80,7 +92,7 @@ self.onmessage = async ({data}) => {
   if (stopped) return;
   try {
     if (data.kind === 'load' && !wasm) {
-      if (data.files.length !== 9) throw new Error('Missing drive data.');
+      if (![9,12].includes(data.files.length)) throw new Error('Missing drive data.');
       const [code,...surveys] = await Promise.all(data.files.map(unpack));
       map = surveys;
       const instance = await WebAssembly.instantiate(code,{env:imports});
