@@ -1,0 +1,145 @@
+namespace projector
+
+test "Primm controls enroll only a replay whose ordinary bridge arrival is inside one wait" {
+    let r=trip_example()
+    let f=trip_frame()
+    let start=1677054173073i64
+    assert trip_prepare(mut f,r,start)
+    let ordinary=trip_total(f.plan)
+    let bridge=trip_at_metres(f.plan,PRIMM_BRIDGE)
+    for time in [PRIMM_WIND-1,PRIMM_BREAK,PRIMM_LATER-1,PRIMM_OPEN] {
+        assert trip_primm_delay(mut f.plan,time-bridge).code==0 && trip_total(f.plan)==ordinary
+    }
+    for time in [PRIMM_WIND,PRIMM_BREAK-1,PRIMM_LATER,PRIMM_OPEN-1] {
+        let q=trip_primm_delay(mut f.plan,time-bridge)
+        assert q.code==if time<PRIMM_BREAK {4} else {6}
+        assert q.release<=time-bridge+trip_at_metres(f.plan,PRIMM_BRIDGE)
+        assert trip_total(f.plan)<86400000
+        assert trip_primm_status(q,q.begin-1,PRIMM_MARK)==0
+        assert trip_primm_status(q,q.begin,PRIMM_MARK)==q.code
+        assert trip_primm_status(q,q.release-1,PRIMM_MARK)==q.code
+        assert trip_primm_status(q,q.release,PRIMM_MARK)==5
+        assert trip_primm_status(q,q.release+PRIMM_CLEAR,PRIMM_MARK)==0
+        assert trip_primm_status(q,q.begin,49500.0)==0
+        assert trip_timetable(mut f.plan,r,start)
+    }
+    assert trip_prepare_replay(mut f,r,start,true)
+    let q=f.primm
+    assert f.replay && !f.halloran && q.code==4 && q.slot>=0 && q.slot<41
+    assert q.slot==trip_primm_slot(start+trip_at_metres(f.plan,PRIMM_MARK))
+    let hold=trip_station(q.hold)
+    let leave=q.release-start+2000*(q.slot+1).to_i64()
+    for t in [leave-1,trip_at_metres(f.plan,hold)+1,leave-60000,leave-1] {
+        let p=trip_drive(r,f.plan,t)
+        assert p.speed==0.0 && p.pin.metre==hold && p.braking
+    }
+    let moving=trip_drive(r,f.plan,leave+1000)
+    assert moving.pin.metre>hold && moving.speed>1.59 && moving.speed<1.61
+    for i in 1u64..TRIP_STATIONS {
+        let a=f.plan[i-1]
+        let b=f.plan[i]
+        assert b.arrival>a.leave && b.leave>=b.arrival
+        let dv=(b.speed-a.speed)/(b.arrival-a.leave)
+        assert dv>= -2.200001 && dv<=1.600001
+    }
+    assert trip_prepare(mut f,r,start) && f.primm.code==0 && !f.replay && trip_total(f.plan)==ordinary
+    for delta in [ -604800000i64,1209600000] {
+        assert trip_prepare_replay(mut f,r,start+delta,true)
+        assert !f.replay && f.primm.code==0 && trip_total(f.plan)==ordinary
+    }
+}
+
+test "Primm quarter-hour southbound admissions clear the counter at the reported lane speeds" {
+    let admission=[0i32;2]
+    for lane in 0i32..3 {
+        let (early,late,a,b)=trip_primm_lane(lane)
+        let previous= -900.0f64
+        for rank in 0i32..early+late {
+            let t=trip_primm_pass(lane,rank)
+            assert t>previous && t<900.0
+            previous=t
+            admission[if t<0.0 {0u64} else {1}]+=1
+            let (s,v,_)=trip_primm_position(lane,rank,PRIMM_MID+std.f64.round(1000.0*t).to_i64())
+            assert std.f64.abs(s-PRIMM_MARK)<0.004
+            assert std.f64.abs(v-(if t<0.0 {a} else {b}))<0.000001
+        }
+        let pos=[0.0f64;41]
+        let speed=[0.0f64;41]
+        for tick in -10700i64..=14000 {
+            for rank in 0i32..early+late {
+                let (s,v,_)=trip_primm_position(lane,rank,PRIMM_MID+tick*100)
+                let k=rank.to_u64()
+                if tick> -10700 {
+                    assert std.f64.abs((s-pos[k])*10.0-v)<0.111
+                    assert v>=speed[k]-0.220001 && v<=speed[k]+0.160001
+                }
+                if k>0 {assert pos[k-1]-s>=9.99999}
+                assert s<=61440.0
+                pos[k]=s
+                speed[k]=v
+            }
+        }
+    }
+    assert admission[0]==50 && admission[1]==39
+}
+
+test "Primm queue replaces one middle-lane ticket and releases from the front without overtaking" {
+    let r=trip_example()
+    let f=trip_frame()
+    assert trip_prepare_replay(mut f,r,1677054173073,true)
+    let q=f.primm
+    let s=trip_station(q.hold)
+    let pin=i15_sample(r,s)
+    let cars=[TripPass{};91]
+    assert trip_primm_flow(q,PRIMM_MID,PRIMM_MARK)==0.0
+    assert trip_primm_flow(q,PRIMM_MID,59000.0)==1.0
+    assert trip_primm_flow(q,q.release+PRIMM_CLEAR,PRIMM_MARK)==1.0
+    for zoom in [1.5f64,7.0,14.0] {
+        let v=LaView{east:pin.east,north:pin.north,zoom:zoom}
+        let n=trip_primm_cars(mut cars,v,r,pin,q,f.plan,PRIMM_MID+1500000)
+        assert n>10 && n<=90
+        for i in 0u64..n {
+            let a=cars[i]
+            assert a.speed==0.0 && a.brake && a.at<61474.0
+            if i>0 {assert a.depth>=cars[i-1].depth}
+            if a.side==0.0 {assert std.f64.abs(a.at-s)>=10.0}
+        }
+        assert trip_primm_cars(mut cars,v,r,pin,q,f.plan,q.release+PRIMM_CLEAR)==0
+    }
+    for tick in 0i64..=1700 {
+        let now=q.release+100*tick
+        for lane in 0i32..3 {
+            let (a,b,_,_)=trip_primm_lane(lane)
+            let previous=70000.0f64
+            for rank in -1i32..a+b {
+                if lane==1 && rank== -1 {continue}
+                let (at,speed,_)=trip_primm_row(r,f.plan,q,lane,rank,now)
+                assert previous-at>=9.99999 && speed>=0.0
+                if tick==1700 {assert at>62750.0}
+                if lane==1 && rank==q.slot {
+                    let p=trip_drive(r,f.plan,now-f.start)
+                    assert std.f64.abs(p.pin.metre-at)<0.001
+                }
+                previous=at
+            }
+        }
+    }
+}
+
+test "Primm opposing traffic covers only two reported lanes near the paired detector" {
+    let counters=[0i32;4]
+    let prev=[ -900.0f64;2]
+    for i in 0i32..8 {
+        let (t,speed,lane)=trip_primm_crossing(i)
+        assert (lane==0 || lane==1) && t>prev[lane.to_u64()] && t<900.0
+        let index=lane.to_u64()+(if t<0.0 {0u64} else {2})
+        counters[index]+=1
+        let mph=[54.0f64,70.0,53.0,73.0]
+        assert std.f64.abs(speed-0.44704*mph[index])<0.000001
+        prev[lane.to_u64()]=t
+    }
+    assert counters[0]==4 && counters[1]==1 && counters[2]==2 && counters[3]==1
+    assert trip_primm_north_fade(PRIMM_NORTH)==1.0
+    assert trip_primm_north_fade(PRIMM_NORTH-280.0)==0.0
+    assert trip_primm_north_fade(PRIMM_NORTH+1100.0)==0.0
+}

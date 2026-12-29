@@ -1,13 +1,10 @@
 """Link Vegas to the two shared observation streams already checked in LA."""
-from gzip import GzipFile
 from hashlib import sha256
-from io import BytesIO
 from pathlib import Path
-import re
 import sys
 from tempfile import NamedTemporaryFile
 
-from observations import FIELD, REPORTS
+from observations import FIELD, REPORTS, find_layer
 from region_transport import noaa_worker
 
 WASH = ("flamingo-wash.bin", 2540, "ce22b7322c867c010ddec11bfe869d11dd478b90a847b8f2302ccbc79e0ec390")
@@ -20,27 +17,6 @@ def grid_module():
     return (control.read_text(encoding="utf-8") + "\nexport {weatherGrid};\n"
             "if (typeof document === 'undefined') {\n" + noaa_worker() +
             "\n}\n").encode("utf-8")
-
-
-def find_layer(folder, page, pin):
-    _, size, digest = pin
-    pattern = (rf'data-size="{size}" data-archive="([0-9a-f]{{64}})" '
-               rf'data-codec="raw" data-digest="{digest}"')
-    hits = re.findall(pattern, page)
-    if len(hits) != 1:
-        raise ValueError("Expected one shared LA observation layer")
-    key = hits[0]
-    src = folder / (key + ".gz")
-    if src.is_symlink() or not src.is_file() or src.stat().st_size > size+65536:
-        raise ValueError("Invalid weather layer")
-    wire = src.read_bytes()
-    if sha256(wire).hexdigest() != key:
-        raise ValueError("Unexpected gzip digest")
-    with GzipFile(fileobj=BytesIO(wire)) as stream:
-        raw = stream.read(size+1)
-    if len(raw) != size or sha256(raw).hexdigest() != digest:
-        raise ValueError("Unexpected observation data")
-    return key
 
 
 def stage(site, gauge=None):

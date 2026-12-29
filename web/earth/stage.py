@@ -11,11 +11,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from observations import EARTH_WEATHER as INPUTS, unpack_weather
 
 RECORD = 983172
-TIMES = (1707170160, 1707774960)
+TIMES = (1677044760, 1693092120, 1693696920, 1694301720,
+         1707159329, 1707170160, 1707242400, 1707774960)
 
 
 def comparison(data):
-    """Extract the two regional observations paired with global fields."""
+    """Extract the regional observations paired with global fields."""
     if not data or len(data) % RECORD or len(data) > INPUTS[-1][1]:
         raise ValueError("Invalid regional archive length")
     matched = []
@@ -30,7 +31,7 @@ def comparison(data):
     out = b"".join(matched)
     _, length, digest = EARTH_WEATHER[-1]
     if len(out) != length or hashlib.sha256(out).hexdigest() != digest:
-        raise ValueError("Wrong observation pair")
+        raise ValueError("Wrong regional observations")
     return out
 
 

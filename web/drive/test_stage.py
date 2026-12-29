@@ -80,6 +80,80 @@ class ReleaseTest(unittest.TestCase):
             self.build()
         self.assertEqual(page.read_text(), text)
 
+    def weather_layers(self):
+        import observations
+        names = ("regional-skies.bin", "regional-replay.csv", "i15-snow.bin")
+        layers = [(n, len(n), hashlib.sha256(n.encode()).hexdigest()) for n in names]
+        for module in (stage, assemble):
+            self.override(module, "DRIVE_WEATHER", layers)
+        self.override(observations, "FIELD", layers[0])
+        self.override(observations, "REPORTS", layers[1])
+
+        def unpack(archive, output, pins):
+            self.assertEqual(archive, self.archive)
+            self.assertEqual(pins, layers)
+            for name, _, _ in pins:
+                (output / name).write_bytes(name.encode())
+
+        self.override(stage, "unpack_weather", unpack)
+        folder = self.site / "la"
+        folder.mkdir()
+        tags = []
+        for name, size, digest in layers[:2]:
+            data = gzip.compress(name.encode(), mtime=0)
+            key = hashlib.sha256(data).hexdigest()
+            (folder / (key + ".gz")).write_bytes(data)
+            tags.append(f'<script data-size="{size}" data-archive="{key}" '
+                        f'data-codec="raw" data-digest="{digest}"></script>')
+        (folder / "index.html").write_text("\n".join(tags))
+        return folder
+
+    def test_only_sky_and_reports_can_be_shared(self):
+        folder = self.weather_layers()
+        stage.stage(self.archive, self.wasm, self.site, self.archive, share_weather=True)
+        page = self.site / "drive/index.html"
+        html = page.read_text()
+        self.assertEqual(html.count('data-share="la"'), 2)
+        for source in folder.glob("*.gz"):
+            self.assertIn(f'data-archive="{source.stem}" data-share="la"', html)
+        self.assertCountEqual([gzip.decompress(a.read_bytes()) for a in page.parent.glob("*.gz")],
+                              [*self.sample.values(), b"i15-snow.bin"])
+
+    def test_sharing_requires_both_verified_sources(self):
+        def attempt():
+            with self.assertRaises(ValueError):
+                stage.stage(self.archive, self.wasm, self.site, self.archive, share_weather=True)
+            self.assertFalse((self.site / "drive").exists())
+
+        with self.assertRaisesRegex(ValueError, "requires the pinned archive"):
+            stage.stage(self.archive, self.wasm, self.site, share_weather=True)
+        attempt()
+        folder = self.weather_layers()
+        page = folder / "index.html"
+        original = page.read_text()
+        page.write_text(original + original)
+        attempt()
+        page.write_text(original)
+        source = next(folder.glob("*.gz"))
+        raw = source.read_bytes()
+        source.write_bytes(bytes(len(raw)))
+        attempt()
+        source.unlink()
+        attempt()
+        outside = self.root / "outside.gz"
+        outside.write_bytes(raw)
+        source.symlink_to(outside)
+        attempt()
+        self.assertEqual(list(self.site.iterdir()), [folder])
+
+    def test_standalone_weather_does_not_require_la(self):
+        folder = self.weather_layers()
+        (folder / "index.html").unlink()
+        stage.stage(self.archive, self.wasm, self.site, self.archive)
+        page = self.site / "drive/index.html"
+        self.assertNotIn('data-share="la"', page.read_text())
+        self.assertEqual(len(list(page.parent.glob("*.gz"))), len(self.sample) + 3)
+
     def test_offline_remains_a_single_file(self):
         with tempfile.TemporaryDirectory() as folder:
             maps = Path(folder)

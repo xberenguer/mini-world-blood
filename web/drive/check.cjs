@@ -12,25 +12,25 @@ const requested = new Set();
 let corrupt=false;
 let url = pathToFileURL(file).href;
 // Exercise the deployed directory through an isolated loopback origin.
-// Only serve the assembled HTML and hash-named layers next to it.
+// Only serve the assembled HTML and hash-named drive or shared LA layers.
 async function serve() {
   const {createServer} = require('node:http');
   const {createReadStream} = require('node:fs');
   const {dirname} = require('node:path');
   const app = createServer((req,res) => {
-    const layer = /^\/drive\/([0-9a-f]{64}\.gz)$/.exec(req.url);
+    const layer = /^\/(drive|la)\/([0-9a-f]{64}\.gz)$/.exec(req.url);
     if (req.method !== 'GET' || (!layer && req.url !== '/drive/')) {
       res.writeHead(404).end();
       return;
     }
     if (corrupt && layer) { res.writeHead(200).end('broken'); return; }
-    const stream = createReadStream(layer ? join(dirname(file),layer[1]) : file);
+    const stream = createReadStream(layer ? join(dirname(file),'..',layer[1],layer[2]) : file);
     stream.on('error', () => res.destroy());
     res.setHeader('Content-Type',layer ? 'application/gzip' : 'text/html; charset=utf-8');
     if (layer) {
-      requested.add(layer[1]);
+      requested.add(req.url);
       // Both pre-decompressed responses and actual archives must work.
-      if (parseInt(layer[1][0],16) < 8) res.setHeader('Content-Encoding','gzip');
+      if (parseInt(layer[2][0],16) < 8) res.setHeader('Content-Encoding','gzip');
       res.setHeader('Cache-Control','public, max-age=86400, immutable');
     }
     stream.pipe(res);
@@ -110,8 +110,16 @@ const wait = (p,fn,arg) => p.waitForFunction(fn,arg,{timeout:18000});
 async function test(browser) {
   const ctx=await browser.newContext({offline:!hosted,viewport:{width:1280,height:800}});
   const errors=[];
+  const allowed = new Set();
+  if (hosted) {
+    allowed.add(url);
+    const entry = / data-archive="([0-9a-f]{64})"(?: data-share="(la)")?/g;
+    for (const [,key,share] of readFileSync(file,'utf8').matchAll(entry)) {
+      allowed.add(new URL((share?'../la/':'./')+key+'.gz',url).href);
+    }
+  }
   ctx.on('request',req=>{
-    if (/^https?:/.test(req.url()) && !(hosted && req.url().startsWith(url))) errors.push('external request');
+    if (/^https?:/.test(req.url()) && !allowed.has(req.url().split('#')[0])) errors.push('external request');
   });
   async function open(fragment='') {
     const p=await ctx.newPage();
@@ -255,6 +263,9 @@ async function test(browser) {
   }
   if (!await p.locator('#history').evaluate(el=>el.disabled)) {
     const closures=[
+      ['primm-approach',4,2264927,61203431,4133,'fe862e21db1dcb9ed4b589dedf78b06c81741af7fd889c95c5600456433b0fd8'],
+      ['primm-letgo',5,16673927,61210000,0,'91475fa7901e5729daa25a57e51a59ddced1bb31dfc385de48f3c61d014c3528'],
+      ['primm-again',6,2340000,61450000,0,'3b8c534392b13d9f0ceefb272a7a587794e43f234c7221c4371f00e869e09f20'],
       ['barstow-flood',3,8520000,242036258,25053,'970bef6625b8d6ff87d532ef6de098a00fc7f4b170eb64c811a82343904730f5'],
       ['halloran-hold',1,4530000,111810000,0,'0aeeb58db6384449fb7b9139a058bdf509842b9aaec2b6c9833f38a8e3bd11c0'],
       ['halloran-go',1,13379000,111810000,0,'20592c06f144d0f94d9f88b0133420ce29cc8a3863ac76e5e399b5545b4d4e4b']
@@ -262,7 +273,7 @@ async function test(browser) {
     for (const [key,incident,elapsed,metres,speed,sha] of closures) {
       f=await move(()=>p.selectOption('#stop',key));
       assert.deepEqual([+f.incident,+f.elapsed,+f.metres,+f.speed],[incident,elapsed,metres,speed],key);
-      assert.match(await p.getAttribute('#placeName','title'),/February 2024 replay/);
+      assert.match(await p.getAttribute('#placeName','title'),incident>=4 ? /February 2023 replay/ : /February 2024 replay/);
       assert.equal(await digest(p),sha,key);
     }
     if (hosted) {
@@ -282,6 +293,8 @@ async function test(browser) {
     assert.ok(Math.abs(+f.metres-111810000)<25,'Opt-out preserves the displayed distance');
     assert.equal(await digest(p),'8a6caed87dc857d64607f942c49f68a3b7a8aa7a3c276de1ac26520088c78098');
     const archives=[
+      ['primm-dust','100% cloud','3d16e4571c428e52bcb1953fe4977894838907a1768286a828e1148d322744b6'],
+      ['primm-vicinity','0% cloud','b4283ade587e616d4d34a10a91638ae3465b94c9f0f3c75ad9d6b85e66766f7a'],
       ['jean-dry','0% cloud','e46ca495c69d0d27daf4a90d2fb41ff99bb8c555edefb7f1a1aa057f0df32ee1'],
       ['jean-rain','13.00 mm/h','7c5c4c1ec020e2f3fb6fa4806908b4532aa51ff9aaa55a8d426ba228444abc2b'],
       ['jean-clear','0% cloud','9c4043b7efde486dae3e93205446b3e073c79ff8da2305546767ba1eddb07eb8'],

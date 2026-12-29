@@ -1,0 +1,140 @@
+namespace projector
+
+// WorldCover grassland in TRL1 can be open mineral soil between plants.
+// Limit the correction to the dry-season anchors. The Pacific monthly
+// clock already eases the two shoulder months across their 15th noons.
+fn trip_mineral_season(p:MojavePhase)->f64 {
+    if p.first==4 {return p.mix}
+    if p.first>=5 && p.first<=7 {return 1.0}
+    if p.first==8 {return 1.0-p.mix}
+    0.0
+}
+
+// Screen the climate quadrant once per row. Require all twelve measured
+// monthly medians, grass or bare cover, a bright red return, low night
+// radiance and no snow signal in any of the seasonal anchors.
+fn trip_mineral_weight(d:[u8],at:u64,m:MojaveSample,season:f64)->u32 {
+    if season<=0.0 || m.months!=12 || m.albedo<5 || m.night>30 ||
+        (m.primary!=2 && m.primary!=5) || m.green>=0.17 || d.len()<24 || at>d.len()-24 {return 0}
+    let low=255i32
+    let high=0i32
+    for j in 0u64..12 {
+        let q=d[at+6+j].to_i32()
+        low=std.num.min(low,q)
+        high=std.num.max(high,q)
+    }
+    // NDVI [0,0.20], minimum <=0.145, range <=0.07. Taper out as
+    // the interpolated anchor rises from 0.14 to 0.17.
+    if low<40 || low>69 || high>80 || high-low>14 {return 0}
+    for j in 0u64..6 {if d[at+18+j]!=0 {return 0}}
+    let u=desert_fraction((0.17-m.green)/0.03)
+    (192.0*season*u*u*(3.0-2.0*u)+0.5).to_u32()
+}
+
+// Four 4 m sites share an 8 m centre. Any unknown, infrared support
+// bit, vegetation or other substrate keeps the old palette. Mix the
+// two measured sample medians before relief, weather and road masking.
+priv fn trip_mineral_quad(d:[u8],at:u64,base:u32,day:u32,weight:u32)->u32 {
+    let sand=0u32
+    for j in 0u64..4 {
+        let code=d[at+(j>>1)*16+(j&1)]
+        if code==10 {sand+=64} else if code!=9 {return base}
+    }
+    let target=twilight(0xae9471,0xa38a68,sand)
+    twilight(twilight(target,0x10111b,day),base,weight)
+}
+
+// Taper inside the last 32 m of support. Only the facing horizontal,
+// vertical or diagonal neighbour can be that close. Centres and
+// squared distances use 4 m steps, independent of zoom or camera.
+priv fn trip_mineral_edge(land:[u8],d:[u8],x:i32,y:i32)->u32 {
+    let i=x&7
+    let j=y&7
+    let e=if i<4 {x-8} else {x+8}
+    let n=if j<4 {y-8} else {y+8}
+    let a=2*std.num.min(i,7-i)+1
+    let b=2*std.num.min(j,7-j)+1
+    let rr=64i32
+    if trip_plant_block(d,trip_tile(land,e>>6,y>>6),e,y)==0 {rr=a*a}
+    if b*b<rr && trip_plant_block(d,trip_tile(land,x>>6,n>>6),x,n)==0 {rr=b*b}
+    if a*a+b*b<rr && trip_plant_block(d,trip_tile(land,e>>6,n>>6),e,n)==0 {rr=a*a+b*b}
+    let q=(64-rr).to_u32()
+    256-((q*q+8)>>4)
+}
+
+fn trip_mineral(land:[u8],d:[u8],tile:u64,x:i32,y:i32,base:u32,day:u32,weight:u32)->u32 {
+    let block=trip_plant_block(d,tile,x,y)
+    if block==0 || land.len()!=TRIP_LAND_BYTES {return base}
+    let tone=trip_mineral_quad(d,block+((y&7)*32+(x&7)*2).to_u64(),base,day,weight)
+    if tone==base {return base}
+    twilight(tone,base,trip_mineral_edge(land,d,x,y))
+}
+
+test "Trip mineral pigment excludes cold seasons and uncertain climates" {
+    let record=[0u8,0,2,255,18,108,73,74,76,74,68,67,67,69,70,71,70,71,0,0,0,0,0,0]
+    let p=MojavePhase{first:5,second:6,mix:0.0}
+    let m=mojave_sample(record,0,p)
+    assert trip_mineral_season(MojavePhase{})==0.0
+    assert trip_mineral_season(MojavePhase{first:4,mix:0.25})==0.25
+    assert trip_mineral_season(p)==1.0
+    assert trip_mineral_season(MojavePhase{first:8,mix:0.25})==0.75
+    assert trip_mineral_season(MojavePhase{first:9})==0.0
+    assert trip_mineral_weight(record,0,m,1.0)==192
+    assert trip_mineral_weight(record,0,m,0.0)==0
+    assert trip_mineral_weight(record,0,m,0.5)==96
+    for j in 0u64..24 {
+        let old=record[j]
+        record[j]=if j==5 {107} else {255}
+        if j>=2 && j!=3 {assert trip_mineral_weight(record,0,mojave_sample(record,0,p),1.0)==0}
+        record[j]=old
+    }
+    record[5]=76
+    assert trip_mineral_weight(record,0,mojave_sample(record,0,p),1.0)==0
+    record[5]=108
+    record[6]=61
+    assert trip_mineral_weight(record,0,mojave_sample(record,0,p),1.0)==0
+    record[6]=73
+    m.green=0.155
+    assert trip_mineral_weight(record,0,m,1.0)==96
+    m.green=0.17
+    assert trip_mineral_weight(record,0,m,1.0)==0
+}
+
+test "Trip mineral colour needs all four registered soil samples" {
+    let d=[0u8;256]
+    let base=0xb89a6du32
+    assert trip_mineral([],[],1,7,7,base,256,192)==base
+    d[238]=9;d[239]=9;d[254]=9;d[255]=9
+    assert trip_mineral_quad(d,238,base,256,192)==twilight(0xa38a68,base,192)
+    for k in 0u64..4 {
+        let slot=238+(k>>1)*16+(k&1)
+        for q in 0u64..256 {
+            if q==9 || q==10 {continue}
+            d[slot]=q.to_u8()
+            assert trip_mineral_quad(d,238,base,256,192)==base
+        }
+        d[slot]=10
+        assert trip_mineral_quad(d,238,base,256,192)==
+            twilight(twilight(0xae9471,0xa38a68,(k+1).to_u32()*64),base,192)
+    }
+    assert trip_mineral_quad(d,238,0x10111b,0,192)==0x10111b
+}
+
+test "Trip mineral support tapers at a side and corner across tile boundaries" {
+    let land=Vec.filled(TRIP_LAND_BYTES,0u8)
+    let d=Vec.filled(TRIP_PLANT_BYTES,0u8)
+    // The four tiles meeting at (64,64) in 8 m survey coordinates.
+    land[64]=1;land[66]=2;land[1216]=3;land[1218]=4
+    d[190]=1
+    for j in 0u64..256 {d[TRIP_PLANT_INDEX+j]=9}
+    let base=0xb89a6du32
+    let soil=twilight(0xa38a68,base,192)
+    assert trip_mineral_edge(land[..],d[..],63,63)==8
+    assert trip_mineral(land[..],d[..],1,63,63,base,256,192)==twilight(soil,base,8)
+    assert trip_mineral(land[..],d[..],2,64,63,base,256,192)==base
+    d[304]=2;d[334]=3
+    assert trip_mineral_edge(land[..],d[..],63,63)==16
+    assert trip_mineral_edge(land[..],d[..],60,60)==256
+    d[448]=4
+    assert trip_mineral(land[..],d[..],1,63,63,base,256,192)==soil
+}

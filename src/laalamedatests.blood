@@ -1,0 +1,114 @@
+namespace projector
+
+test "LA Alameda water uses the Sunday reports and the two eastbound segments only" {
+    let a=LA_ALAMEDA_START
+    let b=LA_ALAMEDA_END
+    let start=vegas_date(a)
+    let last=vegas_date(b-1)
+    assert start.weekday==0 && start.hour==22 && start.minute==14
+    assert last.weekday==0 && last.hour==22 && last.minute==39
+    let rain=la_wetness(1.0,0.9)
+    for ms in [a-604800000,a-1,a,b,b+1,b+604800000] {
+        assert la_alameda_level(ms,rain)==0.0
+    }
+    assert la_alameda_level(a+30000,rain)==0.5
+    assert la_alameda_level(a+39999,rain)==la_alameda_level(b-30000,rain)
+    assert la_alameda_level(a+60000,rain)==1.0 && la_alameda_level(b-60000,rain)==1.0
+    assert la_alameda_level(a+60000,LaWetness{})==0.0
+    assert la_alameda_level(a+60000,la_wetness(1.0,0.0))==0.0
+    assert la_alameda_link(426664,0xb8d762c4,0x5f0)
+    assert la_alameda_link(426674,0x1857c2e3,0x75d)
+    assert !la_alameda_link(426664,0x1857c2e3,0x75d)
+    assert !la_alameda_link(426664,0xb8d762c5,0x5f0)
+    assert !la_alameda_link(426674,0x1857c2e3,0x75e)
+    let ink=0x17181cu32
+    // Two stations on opposite sides of the join. Offset to the left
+    // for the westbound centre and to the right for the ramp.
+    for sign in [ -1.0f64,1.0] {
+        let de=if sign<0.0 {0.932568098f64} else {0.902773133}
+        let dn=if sign<0.0 {0.360994103f64} else {0.430117042}
+        let p=MapPin{x:190.0+sign*26.0*de,y: -3294.0+sign*26.0*dn}
+        let wet=la_alameda_water(ink,1.0,p)
+        assert wet!=ink
+        for side in [ -17.0f64, -7.0,7.0,18.9] {
+            assert la_alameda_water(ink,1.0,MapPin{x:p.x-side*dn,y:p.y+side*de})==ink
+        }
+        let off=MapPin{x:p.x+100.0*sign*de,y:p.y+100.0*sign*dn}
+        assert la_alameda_water(ink,1.0,off)==ink
+        for z in [3.3f64,12.5,18.0] {
+            let v=LaView{east:203.0+z,north: -3270.0,zoom:z}
+            let xy=la_xy(v,p.x,p.y,0.0)
+            assert la_alameda_water(ink,1.0,la_ground(v,xy.x,xy.y))==wet
+        }
+    }
+}
+
+test "LA Alameda leaves other roads and the unreported hours alone" {
+    let eb=LaHighway{id:1,first:110,end:221}
+    let now=LA_ALAMEDA_START+70000
+    let a=23700.0f64
+    let b=24570.0f64
+    assert la_alameda(eb,now,a,b).lead==50.0
+    for t in [LA_ALAMEDA_START-1,LA_ALAMEDA_START,LA_ALAMEDA_END,LA_ALAMEDA_END+1] {
+        assert la_alameda(eb,t,a,b).lead==0.0
+    }
+    assert la_alameda(eb,now,0.0,a).lead==0.0
+    assert la_alameda(eb,now,b,25573.62).lead==0.0
+    assert la_alameda(LaHighway{id:0,first:0,end:110},now,a,b).lead==0.0
+    for i in 0i64..30 {
+        if i==1 {continue}
+        eb.id=i
+        assert la_alameda(eb,now,a,b).lead==0.0
+    }
+    eb.id=1
+    eb.first+=1
+    assert la_alameda(eb,now,a,b).lead==0.0
+}
+
+test "LA Alameda preserves moving tickets across both admissions hours and both fades" {
+    let road=LaHighway{id:1,first:110,end:221,length:25573.62,daily:243000,peak:14700}
+    let h=LA_ALAMEDA_START/3600000
+    let prev=la_101_flow(rim_hour(h-1),rim_hour(h),0,0.0)
+    let curr=la_101_flow(rim_hour(h),rim_hour(h+1),0,la_101_distance(prev,h*3600000))
+    assert la_highway_count(road,prev.hour)==5443 && la_highway_count(road,curr.hour)==5003
+    let salt=auto_seed(road.id,9121).to_i64()
+    let step=la_fleet(12.5).step
+    let prior=[0.0f64;1400]
+    let entries=0i32
+    for k in -1i64..=15601 {
+        let ms=LA_ALAMEDA_START+100*k
+        let now=la_101_distance(curr,ms)
+        let speed=la_wet_speed(curr,ms)
+        let q=la_alameda(road,ms,23600.0,24600.0)
+        let front=1.0e9f64
+        for flow in [prev,curr] {
+            let n=la_highway_count(road,flow.hour)
+            let first=std.num.max(0i64,la_highway_cut(flow,now-24700.0,n)-2)
+            let last=std.num.min(n,la_highway_cut(flow,now-23600.0,n)+2)
+            let j=first+(step-(first+salt)%step)%step
+            while j<last {
+                let pass=la_highway_pass(road,flow.hour,n,j)
+                let free=now-la_101_distance(flow,pass.stamp)
+                let (s,v,brake)=la_alameda_move(q,free,speed)
+                assert s>=free && s-free<=50.000001 && front-s>77.0
+                assert v>16.5 && v<24.9 && brake>=0 && brake<=180
+                if free<=23700.0 || free>=24570.0 || q.lead==0.0 {
+                    assert s==free && v==speed && brake==0
+                }
+                let slot=(700*(flow.hour.key+1-h)+j/step).to_u64()
+                if prior[slot]>0.0 {
+                    let measured=(s-prior[slot])*10.0
+                    assert std.f64.abs(measured-v)<0.09
+                    if prior[slot]<24450.0 && s>=24450.0 && q.lead==50.0 {
+                        assert brake>0 && v<speed
+                        entries+=1
+                    }
+                }
+                prior[slot]=s
+                front=s
+                j+=step
+            }
+        }
+    }
+    assert entries>240
+}

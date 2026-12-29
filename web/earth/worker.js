@@ -1,7 +1,7 @@
 'use strict';
 // The worker moves only clocks, gestures and complete frames across the
 // boundary. Blood owns geography, surface sampling, light and every glyph.
-const sizes = [0,58321092,2076616,123016,1966344,3264068];
+const sizes = [0,58321092,8306464,492064,7865376,3264068];
 let wasm, stack, layers, current, display, started, stopped = false;
 const env = {
   earth_web_read(part, pointer, length) {
@@ -142,11 +142,14 @@ self.onmessage = async ({data}) => {
       resume();
       // Read only acquisition and posting times for attribution, after
       // full-file verification and Blood's packet checks in resume().
-      const pinned = clouds.length === 3 ? [0,61508].map(start=>{
+      const pinned = clouds.length === 3 ? Array.from({length:clouds[1].length/61508},(_,index)=>{
+        const start = 61508*index;
         const b = new DataView(clouds[1].buffer,clouds[1].byteOffset+start,64);
-        return {ms:1000*b.getUint32(32,true),observed:b.getUint32(36,true),arrival:b.getUint32(48,true)};
+        const g = new DataView(clouds[0].buffer,clouds[0].byteOffset+index*1038308,64);
+        return {ms:1000*b.getUint32(32,true),observed:b.getUint32(36,true),arrival:b.getUint32(48,true),
+          valid:g.getUint32(36,true),cycle:g.getUint32(44,true),posted:g.getUint32(48,true)};
       }) : [];
-      postMessage({kind:'ready',weather:pinned.length === 2,pinned,mojave:!!mojave});
+      postMessage({kind:'ready',weather:pinned.length > 0,pinned,mojave:!!mojave});
     } else if (data.kind === 'view' && wasm) {
       current = data;
       started = performance.now();

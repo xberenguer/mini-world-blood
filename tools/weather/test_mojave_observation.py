@@ -24,14 +24,26 @@ STORM = 1707170160
 
 
 class Selection(unittest.TestCase):
-    def test_public_replay_includes_complete_measurements_only(self):
+    def test_public_replay_includes_only_pinned_measurements(self):
         times = noaa.replay_times()
-        self.assertEqual(len(times), 46)
+        self.assertEqual(len(times), 59)
         self.assertTrue(all(a < b for a, b in zip(times, times[1:])))
         self.assertIn(1693696920, times)
         self.assertNotIn(1798543282, times)
+        early = {1676451600, 1677044760, 1677056400, 1677070800, 1678266000}
+        self.assertTrue(early.issubset(times))
         for when in times:
-            self.assertEqual(list(noaa.select(noaa.pinned(when), when, False)), list(range(5)))
+            expected = list(range(4 if when in early else 5))
+            self.assertEqual(list(noaa.select(noaa.pinned(when), when, False)), expected)
+
+    def test_early_missing_top_never_excuses_a_missing_radar_or_cloud_mask(self):
+        items = noaa.pinned(1676451600)
+        self.assertEqual(len(items), 4)
+        for slot in range(4):
+            broken = [s for s in items if s.slot != slot] + [items[(slot+1) % 4]]
+            with patch.object(noaa, "pinned", return_value=broken):
+                with self.assertRaisesRegex(ValueError, "Missing source"):
+                    wx.replay(None, True)
 
     @patch.object(noaa, "read", side_effect=AssertionError("network during offline replay"))
     def test_replay_rejects_missing_or_corrupt_sources(self, _):

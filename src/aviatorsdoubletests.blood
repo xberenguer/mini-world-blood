@@ -1,0 +1,91 @@
+namespace projector
+
+test "Aviators September 2023 rainout moves play to two Saturday windows with one crowd" {
+    let scheduled=1693620300000i64
+    let friday=vegas_date(scheduled)
+    assert friday.hour==19 && friday.minute==5 && friday.offset== -420
+    assert aviators_at(scheduled)==AviatorsWindow{}
+    assert aviators_at(scheduled+172800000)==AviatorsWindow{}
+    let g=aviators_at(1693690200000).game
+    assert g.date==20230902 && g.gates==870 && g.start==965 && g.actual
+    assert g.reported==7901 && !g.suspended && !g.fireworks
+    for (a,b) in [(1693695868475i64,1693701740031i64),(1693704740611,1693711408313)] {
+        assert !aviators_at(a-1).playing && aviators_at(a).playing
+        assert aviators_at(b-1).playing && !aviators_at(b).playing
+    }
+    let interval=aviators_flow(aviators_at(1693702800000),0)
+    assert !interval.playing && interval.enter==0 && interval.leave==0 && interval.seats==202
+    assert aviators_flow(aviators_at(1693704750000),0).seats==interval.seats
+    assert aviators_flow(aviators_at(1693711800000),0).leave>0
+    let near=aviators_side(1693696920000)
+    assert !near.home && !near.leaving && near.until==13180
+    let last=0i32
+    for i in 0u64..AVIATORS_HALVES.len() {
+        let (a,b)=AVIATORS_HALVES[i]
+        let side=aviators_side(AVIATORS_FOUR+a.to_i64())
+        assert a>last && b>a && side.elapsed<0 && side.home==((i<13)==(i%2==0))
+        last=b
+        if i==12 || i==26 {continue}
+        let end=AVIATORS_FOUR+b.to_i64()
+        let out=aviators_side(end)
+        let next=aviators_side(end+26000)
+        assert out.leaving && out.elapsed==0 && out.home==side.home
+        assert !next.leaving && next.elapsed==0 && next.home!=side.home && next.until>26000
+    }
+}
+
+test "Aviators defenses jog inside the pitch and clear it before the change of sides" {
+    for home in [false,true] {
+        for leaving in [false,true] {
+            for t in 0i32..=520 {
+                let s=AviatorsSide{home:home,leaving:leaving,elapsed:t*100,until:52000-t*100}
+                let prev=AviatorsSide{home:home,leaving:leaving,elapsed:t*100-100,until:52100-t*100}
+                for i in 0u64..10 {
+                    let (e,n,a)=aviators_leg(s,i)
+                    if leaving && t>=260 {assert a==0}
+                    if !leaving && t==520 {assert a==256}
+                    if t>0 {
+                        let (x,y,_)=aviators_leg(prev,i)
+                        assert (x-e)*(x-e)+(y-n)*(y-n)<0.181
+                    }
+                    if a==0 {continue}
+                    assert aviators_pitch(e,n)
+                    for j in 0u64..i {
+                        let (x,y,alpha)=aviators_leg(s,j)
+                        assert alpha==0 || (x-e)*(x-e)+(y-n)*(y-n)>4.0
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "Aviators clipped change of sides restores the same printable field on rewind" {
+    let view=Vec.filled(1280*832,0x354b2fu32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let pix=Vec.filled(2560*1664,0u32)
+    let tiles=0u64
+    let _=project(mut pix,view,mut keys,mut tiles)
+    let start=1693697275740i64
+    let saved=Vec.filled(128*96,0u32)
+    for step in [0i32,1,2,3,4] {
+        let rows=[0u64;238]
+        foreground_rows(mut rows,keys)
+        let _=project_rows(mut pix,view,mut keys,mut tiles,rows)
+        let p=Pan{extended:true,x: -8463+step%4,y:4573}
+        let offset=[0i64,6260,25500,37000,0]
+        aviators_sides(mut pix,mut keys,mut tiles,p,start+offset[step.to_u64()])
+        ascii_finish(mut pix,keys)
+        assert ascii_frame(pix)
+        let changed=0i32
+        for y in 0u64..96 {
+            for x in 0u64..128 {
+                let k=y*128+x
+                let dot=pix[y*2560+x]
+                if step==0 {saved[k]=dot}
+                if dot!=saved[k] {changed+=1}
+            }
+        }
+        if step>0 && step<4 {assert changed>35} else {assert changed==0}
+    }
+}

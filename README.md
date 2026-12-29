@@ -4,11 +4,11 @@ An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas ke
 
 **[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · **[Full map](https://xberenguer.github.io/mini-world-blood/?region=full)** · [195 things to find](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
 
-**[Explore Los Angeles](https://xberenguer.github.io/mini-world-blood/la/)** · [Offline download](https://github.com/xberenguer/mini-world-blood/releases/download/city-storms-20261229/Los-Angeles.html) · [Los Angeles guide](docs/la/README.md) · [Earth and the Mojave](docs/world/README.md)
+**[Explore Los Angeles](https://xberenguer.github.io/mini-world-blood/la/)** · [Offline download](https://github.com/xberenguer/mini-world-blood/releases/download/weather-routes-20261229/Los-Angeles.html) · [Los Angeles guide](docs/la/README.md) · [Earth and the Mojave](docs/world/README.md)
 
-**[Drive from Vegas to LA](https://xberenguer.github.io/mini-world-blood/drive/)** · [Download the offline drive](https://github.com/xberenguer/mini-world-blood/releases/download/city-storms-20261229/I-15.html) · [Route and controls](docs/world/DRIVE.md) · [Cajon Wash in February 2024](docs/world/DRIVE.md#cajon-wash)
+**[Drive from Vegas to LA](https://xberenguer.github.io/mini-world-blood/drive/)** · [Download the offline drive](https://github.com/xberenguer/mini-world-blood/releases/download/weather-routes-20261229/I-15.html) · [Route and controls](docs/world/DRIVE.md) · [Cajon Wash in February 2024](docs/world/DRIVE.md#cajon-wash)
 
-**[Explore Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · [Offline globe](https://github.com/xberenguer/mini-world-blood/releases/download/city-storms-20261229/Earth.html) · [Weather and historical replays](docs/world/WEATHER.md)
+**[Explore Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · [Offline globe](https://github.com/xberenguer/mini-world-blood/releases/download/weather-routes-20261229/Earth.html) · [Weather and historical replays](docs/world/WEATHER.md)
 
 [Valley coverage](docs/VALLEYPLAN.md) · [57 city animations](docs/WATCH.md) · [56 Sphere designs in pictures](docs/SPHERE-SHOWS.md) · [Replays by date](docs/REPLAYS.md) · [City details](docs/DETAILS.md) · [Ideas](docs/IDEAS.md)
 
@@ -39,6 +39,14 @@ Click a picture to open that exact scene. Press **Play** in Los Angeles to watch
 [The Mojave from Earth](docs/world/EARTHMOJAVE.md) · [Low tide at Playa del Rey](docs/la/BALLONA.md#playa-del-rey) · [Mojave River at Victorville](docs/world/VICTORVILLE.md) · [Umbrellas on Fremont](docs/VISITORRAIN.md) · [Practice resumes](docs/CLUBRAIN.md)
 
 Satellite, radar, weather station and stream gauge records constrain these scenes. Individual aircraft, road spray, cloud texture and races are animated in Blood. The [source guide](docs/world/OBSERVATION-SOURCES.md) lists the dates and limits.
+
+## Waiting at the Nevada state line
+
+| February 2023 · Primm wind closure | Same road · estimated restart |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#trip=1677054173073,2264927,14000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-drive-primm.webp"><img src="docs/gallery/weather-drive-primm.gif" alt="Brake lights in a southbound queue at Primm" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#trip=1677054173073,16673927,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-drive-primm-release.webp"><img src="docs/gallery/weather-drive-primm-release.gif" alt="The line starts to move in the estimated reopening window" width="100%"></picture></a> |
+
+[Follow the queue at Primm](docs/world/PRIMM.md) · [Dust at the airport](docs/world/TRIPDUST.md) · [A ballgame postponed](docs/AVIATORS.md#the-september-2023-rainout)
 
 ## Across Los Angeles
 

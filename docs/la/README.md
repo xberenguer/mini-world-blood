@@ -1,7 +1,7 @@
 # Explore Los Angeles
 
 [Explore Los Angeles in your browser](https://xberenguer.github.io/mini-world-blood/la/)
-or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/city-storms-20261229/Los-Angeles.html)
+or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-routes-20261229/Los-Angeles.html)
 and open it in a recent desktop browser. The file works offline. No install,
 account or local artwork is needed. Start at City Hall at 2 PM Pacific on
 December 27, 2026. **Live** returns to the current time in Los Angeles.
@@ -41,6 +41,21 @@ Drag or use the arrow keys. A click recentres the view. Use the wheel,
 two fingers or **+** and **−** to zoom. **Home** returns to City Hall.
 The two clock arrows move 15 minutes. Hold Shift to move an hour.
 Dated replays set the event time and start playback. **Pause** freezes time while you explore. The camera only moves on input.
+
+## From the freeway to the pool
+
+| February 5 · all activities canceled | February 12 · modeled laps |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707162960000,-13271000,-14659000,7000,wx"><img src="../gallery/weather-la-wiseburn-rain.webp" alt="Empty swimming lanes at Wiseburn on the closure date"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707767760000,-13271000,-14659000,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-wiseburn.webp"><img src="../gallery/weather-la-wiseburn.gif" alt="Swimmers turn at the ends of both short courses"></picture></a> |
+
+Watch the [two short courses at Wiseburn](WISEBURN.md) at 11:56 a.m.
+on consecutive Mondays. Both cameras use the same public survey.
+The first date follows the city's closure notice. On the second,
+the pool has simulated swimmers during regular hours.
+
+Earlier in the storm, [water spread across the eastbound lanes of I-10](ALAMEDA.md)
+near Alameda Street. Look for light reflecting off the roadway on the
+right of the frame.
 
 ## Tuesday morning in the storm
 
@@ -125,7 +140,7 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 
 ## Native reproduction
 
-Download [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/weather-days-20261229/observations.zip) for the optional station, river and radar layers. See [the weather guide](../world/WEATHER.md) for the matching clocks and source terms.
+Download [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/weather-crossings-20261229/observations.zip) for the optional station, river and radar layers. See [the weather guide](../world/WEATHER.md) for the matching clocks and source terms.
 
 For fixed-frame tests, download the [eighteen public numeric layers](https://github.com/xberenguer/mini-world-blood/releases/download/la-coastal-20261229/la-survey.zip)
 and keep the [source notices](SOURCES.md) alongside them. Use the

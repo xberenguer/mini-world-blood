@@ -8,12 +8,13 @@ const ascii = require('./printable.cjs');
 const html = fs.readFileSync(process.argv[2],'utf8');
 const base = 'https://example.invalid/drive/';
 const requests = new Map();
-const files = [...html.matchAll(/<script type="application\/octet-stream" data-size="(\d+)" data-digest="([a-f0-9]{64})"(?: data-archive="([a-f0-9]{64})")?>([a-zA-Z0-9+/=]*)<\/script>/g)]
-  .map(([,size,digest,archive,body]) => {
+const files = [...html.matchAll(/<script type="application\/octet-stream" data-size="(\d+)" data-digest="([a-f0-9]{64})"(?: data-archive="([a-f0-9]{64})"(?: data-share="(la)")?)?>([a-zA-Z0-9+/=]*)<\/script>/g)]
+  .map(([,size,digest,archive,share,body],i) => {
+    if (share) assert(i===9 || i===10,'Only weather may use the adjacent LA directory');
     if (!archive) return {size:+size,digest,bytes:Uint8Array.from(Buffer.from(body,'base64')).buffer};
     assert.equal(body,'');
-    const href = base+archive+'.gz';
-    requests.set(href, archive);
+    const href = new URL((share?'../la/':'./')+archive+'.gz',base).href;
+    requests.set(href, {archive,share});
     return {size:+size,href,digest};
   });
 assert([9,12].includes(files.length));
@@ -22,10 +23,12 @@ assert.equal(requests.size, files[1].href ? files.length-1 : 0);
 assert(html.includes(requests.size ? "connect-src 'self'" : "connect-src 'none'"));
 globalThis.fetch = async (url,opts) => {
   assert.deepEqual(opts,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});
-  const archive = requests.get(url.href);
-  assert(archive,'Unlisted file request');
+  const layer = requests.get(url.href);
+  assert(layer,'Unlisted file request');
   requests.delete(url.href);
-  const wire = fs.readFileSync(path.join(path.dirname(process.argv[2]),archive+'.gz'));
+  const {archive,share} = layer;
+  const dir=path.dirname(process.argv[2]);
+  const wire=fs.readFileSync(path.join(share ? path.join(dir,'..','la') : dir,archive+'.gz'));
   assert.equal(crypto.createHash('sha256').update(wire).digest('hex'),archive);
   return new Response(wire);
 };
@@ -85,6 +88,13 @@ async function checkIncidents() {
     [pass,13379000,1,111810000,0,0,100,239,244,'20592c06f144d0f94d9f88b0133420ce29cc8a3863ac76e5e399b5545b4d4e4b'],
     [pass,13389000,2,111874800,14400,0,100,249,254,'3ed3f30e119548a5b8132a48501e0b00ad8df8db44db586f85b40ab40cb23fc3']
   ];
+  const primm=1677054173073;
+  cases.push(
+    [primm,2226927,4,61010003,5100,0,100,0,66,'6e676e7df077593a71b6b84a5fff0e6b27ff2da82483428a0ccd531f8807341a'],
+    [primm,2264927,4,61203431,4133,0,100,38,104,'fe862e21db1dcb9ed4b589dedf78b06c81741af7fd889c95c5600456433b0fd8'],
+    [primm,2271927,4,61210000,0,0,100,45,111,'925cb7bdb81f8866882d1cece977d09bb53cf5a01999e86ddd1a67ccb77c926d'],
+    [primm,16681927,5,61249200,11200,0,100,55,121,'52bbc1cad957ee10493d2b076d6e6e06464410aaf2f7938818b6bd039e41415e']
+  );
   for (const [start,t,code,metres,speed,rate,cover,radar,cloud,sha] of cases) {
     const f=await at(start,t,start===town?'archive':undefined);
     assert.deepEqual([f.incident,f.metres,f.speed],[code,metres,speed]);
@@ -92,6 +102,11 @@ async function checkIncidents() {
     assert.deepEqual(f.weather.slice(10),[rate,cover,start===town?7300:-1,radar,cloud]);
     matchPixels(f,sha);
   }
+  const again=await at(1677073200000,2340000);
+  assert.deepEqual([again.incident,again.metres,again.speed],[6,61450000,0]);
+  matchPixels(again,'3b8c534392b13d9f0ceefb272a7a587794e43f234c7221c4371f00e869e09f20');
+  assert.equal((await at(primm,2271927,null)).incident,0);
+  matchPixels(await at(primm,2271927,'archive'),'925cb7bdb81f8866882d1cece977d09bb53cf5a01999e86ddd1a67ccb77c926d');
   // Halloran uses the one-minute fallback. At Barstow the regional
   // radar still covers the car after the lane restriction ends.
   for (const [start,t,code] of [[pass,13404000,0],[pass,13349999,1],

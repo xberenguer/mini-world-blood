@@ -155,3 +155,43 @@ error of the edge averages fell from 2.78 to 0.82 marks per cell. At the
 sparser Jean check the revised average was 0.47 versus 0.41 in the held-out
 data. These checks target visible joins and do not establish accuracy
 over the entire transition or in other years.
+
+## Exposed soil in seasonal grassland
+
+Compare the flats north of Victorville at
+[281.58 km, 7×](https://xberenguer.github.io/mini-world-blood/drive/#drive=1718469000000,281580000,7000)
+and [283.86 km, 3.5×](https://xberenguer.github.io/mini-world-blood/drive/#drive=1718469000000,283860000,3500)
+with [spring at 283.82 km](https://xberenguer.github.io/mini-world-blood/drive/#drive=1710522000000,283820000,7000).
+The first two drives leave at 16:30 UTC on June 15, 2024. The clock
+advances with the car. The seasonal colours describe typical conditions.
+A storm or an unusual bloom in a particular year can change them.
+
+[Blood](../../src/tripmineral.blood) checks each 8 m TRL1 grass site against
+its four 4 m samples. All four must be warm earth or light sand (9 or 10),
+with no vegetation bits. The [seasonal record](MOJAVEPACK.md) must have
+grass or bare primary cover, red code ≥5, night code ≤30, twelve supported
+months and zero snow codes. Require annual NDVI anchors within 0–0.20,
+a low ≤0.145 and range ≤0.07. These conservative screens leave 10,285
+candidate sites. A low NDVI alone cannot identify bare soil.
+
+Between May 15 and October 15 the blend rises over the first month and
+falls over the last, following the Pacific-noon anchors. It fades from
+NDVI 0.14 to 0.17 and tapers **inside** the final 32 m of TRV1 coverage.
+The target contributes at most 75% of the daylight palette before relief,
+weather and road rendering. Missing support and full night retain the old
+colour. Plants, roads and their placement are unchanged.
+
+* For a colour check, split the 512 m TRL1 tiles by parity of column plus
+  row from the southwest. On even tiles, the median 2024 NAIP 8 m sample
+  at sites with four matching codes was RGB (163, 138, 104) for warm earth
+  and (174, 148, 113) for light sand. Weight these by the four codes.
+  At the June anchor, including the edge taper, mean absolute error over
+  the 5,714 odd-tile sites fell from 7.61 to 3.86 per RGB channel.
+  This checks the unshaded palette against another scale of the same
+  survey. It cannot validate actual lighting or the full rendered scene.
+* For an independent alignment check, locate the 8 m centres directly on
+  the 200 m Mojave grid. Across 162 distinct cells, the 2020–25 MOD13Q1
+  composites with midpoints inside that dry window gave 8,576 valid NDVI
+  readings. 99.1% were ≤0.20 and the maximum was 0.247. January–April
+  reached 0.4803, supporting the spring exclusion. The nominal 250 m
+  satellite measurements cannot resolve individual shrubs or small plots.

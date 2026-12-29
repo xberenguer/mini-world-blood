@@ -1,0 +1,70 @@
+namespace projector
+
+// Two NWS Los Angeles flash flood reports, Sunday February 4, 2024,
+// 22:14 and 22:39 PST. These are reported minutes, not closure times.
+// See docs/la/ALAMEDA.md. Water uses the ten-second ground cache.
+const LA_ALAMEDA_START:i64=1707113640000
+const LA_ALAMEDA_END:i64=1707115200000
+
+priv fn la_alameda_level(ms:i64,wet:LaWetness)->f64 {
+    if ms<LA_ALAMEDA_START || ms>=LA_ALAMEDA_END || wet.surface<=0.0 || wet.falling<=0.0 {return 0.0}
+    let t=(ms-LA_ALAMEDA_START)/10000
+    wet.surface*la_101_taper(std.num.min(t,156-t).to_f64()/6.0)
+}
+
+// LRS1 tile 432. Only the eastbound I-10 segments carried by LRT1
+// path 1 at indices 216 and 217. Leave the ramps and westbound dry
+// except for their ordinary rain film.
+priv fn la_alameda_link(j:u64,low:u32,high:u32)->bool {
+    (j==426664 && low==0xb8d762c4 && high==0x5f0) ||
+    (j==426674 && low==0x1857c2e3 && high==0x75d)
+}
+
+priv fn la_alameda_water(color:u32,level:f64,p:MapPin)->u32 {
+    // The bearings meet at (+190,-3294), 122 m before Alameda.
+    // Use signed ground coordinates so glints stay put during a pan.
+    let x=p.x-190.0
+    let y=p.y+3294.0
+    let west=x*0.918+y*0.396<0.0
+    let de=if west {0.932568098f64} else {0.902773133}
+    let dn=if west {0.360994103f64} else {0.430117042}
+    let s=x*de+y*dn
+    let u=y*de-x*dn
+    let reach=la_101_taper((s+55.0)/40.0)*la_101_taper((108.0-s)/36.0)
+    if reach<=0.0 || level<=0.0 || std.f64.abs(u)>6.5 {return color}
+    let pool=region_noise(s/15.0,u/4.0,1010)
+    let cover=la_101_taper((3.4+2.1*pool-std.f64.abs(u+0.65))/1.5)
+    if cover<=0.0 {return color}
+    let broken=region_noise(s*0.52+u*0.11,u*2.1-s*0.09,1011)
+    let glint=la_101_taper((broken-0.35)/0.62)
+    let sky=la_101_ink(0x354253,0x94a2ad,glint*glint)
+    la_101_ink(color,sky,level*cover*reach*(0.37+0.52*pool))
+}
+
+@derive(Copy)
+struct LaAlameda {lead:f64=0.0,rate:f64=0.0}
+
+// Caution is illustrative. Keep the traffic clock independent of the
+// camera's rain sample, so panning cannot change a driver's position.
+priv fn la_alameda(path:LaHighway,ms:i64,from:f64,until:f64)->LaAlameda {
+    if path.id!=1 || path.first!=110 || path.end!=221 || ms<=LA_ALAMEDA_START ||
+            ms>=LA_ALAMEDA_END || from>=24570.0 || until<=23700.0 {return LaAlameda{}}
+    let a=ms-LA_ALAMEDA_START
+    let b=LA_ALAMEDA_END-ms
+    let t=std.f64.min(1.0,std.num.min(a,b).to_f64()/60000.0)
+    LaAlameda{lead:50.0*la_101_taper(t),rate:(if a<b {5.0f64} else { -5.0})*t*(1.0-t)}
+}
+
+// A gentle run-in makes room to slow at the water and regain the
+// original schedule before Alameda. All tickets pass. The derivative
+// supplies tire spray with the speed of the moving vehicle.
+priv fn la_alameda_move(q:LaAlameda,free:f64,speed:f64)->(f64,f64,i32) {
+    if free<=23700.0 || free>=24570.0 || q.lead<=0.0 {return (free,speed,0)}
+    let approach=free<24250.0
+    let t=if approach {(free-23700.0)/550.0} else {(24570.0-free)/320.0}
+    let scale=la_101_taper(t)
+    let slope=6.0*t*(1.0-t)/(if approach {550.0f64} else { -320.0})
+    let lights=la_101_taper((free-24200.0)/90.0)*la_101_taper((24450.0-free)/100.0)
+    let v=speed*(1.0+q.lead*slope)+q.rate*scale
+    (free+q.lead*scale,v,std.f64.round(3.6*q.lead*lights).to_i32())
+}

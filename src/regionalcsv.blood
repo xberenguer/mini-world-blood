@@ -42,15 +42,18 @@ fn region_number(raw:str,min:i32,max:i32)->Option<i32> {
 
 priv fn region_layers(cols:[str],mut sample:RegionReport)->bool {
     for j in 0u64..4 {
+        // IEM sometimes pads the two-letter vertical visibility code
+        // to the width of FEW/BKN/OVC. Keep the original report bytes.
+        let obscured=cols[2+j]=="VV" || cols[2+j]=="VV "
         let c=match cols[2+j] {
             "M"=> -1,"CLR"=>0,"SKC"=>0,"NSC"=>0,"FEW"=>2,"SCT"=>4,
-            "BKN"=>6,"OVC"=>8,"VV"=>8,_=>return false
+            "BKN"=>6,"OVC"=>8,"VV"=>8,"VV "=>8,_=>return false
         }
         let .Some(h)=region_number(cols[6+j],0,9000000) else {return false}
         sample.cloud=std.num.max(sample.cloud,c)
         if c>0 && h!=REGION_MISSING {
             let feet=h/100
-            if sample.base<0 || feet<sample.base {sample.base=feet}
+            if !obscured && (sample.base<0 || feet<sample.base) {sample.base=feet}
             if c>=6 && (sample.ceiling<0 || feet<sample.ceiling) {sample.ceiling=feet}
         }
     }
@@ -136,7 +139,11 @@ priv fn region_row(line:[u8])->(u64,RegionReport) {
 // A failed download cannot overwrite a good history. Stage the
 // bounded import and swap only after a complete parse.
 fn region_load(mut book:RegionBook,raw:[u8])->bool {
-    if raw.len()<=REGION_HEADER.len() || raw.len()>REGION_LIMIT {return false}
+    if raw.len()<=REGION_HEADER.len() || raw.len()>REGION_REPLAY_BYTES {return false}
+    // Only allow a larger table for the bundled, checked replay. Live
+    // and imported single-day reports retain their bounded buffer.
+    if raw.len()>REGION_LIMIT && !region_public_replay(raw) {return false}
+    let site_limit=if raw.len()>REGION_LIMIT {REGION_PER_SITE} else {448u64}
     let staged=region_book()
     let row=0u64
     let a=0u64
@@ -149,7 +156,8 @@ fn region_load(mut book:RegionBook,raw:[u8])->bool {
                 if (std.text.from_utf8_slice(line) ?? "")!=REGION_HEADER {return false}
             } else {
                 let (station,measurement)=region_row(line)
-                if station==REGION_SITES || !region_add(mut staged,station,measurement) {return false}
+                if station==REGION_SITES || !region_add(mut staged,station,measurement) ||
+                    staged.count[station]>site_limit {return false}
             }
             row+=1
         }

@@ -142,15 +142,18 @@ class Archive(unittest.TestCase):
         with self.assertRaises(ValueError):
             pack_archive.pack(ROOT, self.zip)
 
-    def test_earth_uses_the_exact_comparison_pair(self):
+    def test_earth_extracts_only_the_paired_scenes_in_strict_order(self):
         def record(stamp):
             return b"MWX1" + bytes(32) + struct.pack("<I", stamp)
-        a, b = map(record, stage.TIMES)
+        self.assertEqual(len(stage.TIMES), 8)
+        a, *middle, b = map(record, stage.TIMES)
+        pair = a + b"".join(middle) + b
+        extra = record(stage.TIMES[0]+1)
         before = record(stage.TIMES[0]-5)
-        with patch.multiple(stage, RECORD=len(a), EARTH_WEATHER=(pin("test", a+b),)):
-            self.assertEqual(stage.comparison(before+a+b), a+b)
-            for raw in (b"", a, b+a, a+a+b, a+b+b"!", a+b*18, b"bad!"+a[4:]+b,
-                        a+b"MWX1"+b"\1"+b[5:]):
+        with patch.multiple(stage, RECORD=len(a), EARTH_WEATHER=(pin("test", pair),)):
+            self.assertEqual(stage.comparison(before+a+extra+pair[len(a):]), pair)
+            for raw in (b"", a, b+a, a+pair, pair+b"!", pair+b*18, b"bad!"+pair[4:],
+                        pair[:-len(b)], pair[:-len(b)]+b"MWX1"+b"\1"+b[5:]):
                 with self.assertRaises(ValueError):
                     stage.comparison(raw)
 

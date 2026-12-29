@@ -34,8 +34,8 @@ function stageGrid(grid) {
   }
 }
 const historicLayers = [
-  [60, 502663, 'ed4e5866cc6247599e793b923bdb076ef9379c94540fbb552d11311df941cf88'],
-  [61, 45225912, 'dbc37cd08f6bad0f4580a22396dc5fa9b7bcb418a73cbd3bcffe8a1632343470']
+  [60, 597725, '04011f7b1c8e7183b791cd208a9e451b095420ca0c30bfc78d44c1fd3f34b6c2'],
+  [61, 58007148, '3f07737eaf9a0a3de2b4bc88370866f265419aee3c2051e301204b794069398f']
 ];
 function cancelHistory() {
   if (!historyJob) return;
@@ -1239,7 +1239,7 @@ async function loadCityLayer(name, pin, part, signal) {
 
 async function start(canvas, edition, illustrated) {
   screen = canvas?.getContext('2d', { alpha: false });
-  const code = groundAdvertised() || pavementAdvertised() ? './vegas.wasm?v=20261229s'
+  const code = groundAdvertised() || pavementAdvertised() ? './vegas.wasm?v=20261229t'
     : cityAdvertised() || colorsAdvertised() ? './vegas.wasm?v=20261229i'
     : infillAdvertised() ? './vegas.wasm?v=20261229h'
     : streetAdvertised() ? './vegas.wasm?v=20261229a'

@@ -32,9 +32,10 @@ on the hosted page or the standalone HTML file.
 
 ## Cloud comparison
 
-The Cloud archive menu selects 5 or 12 February 2024 at 21:56 UTC. **Clouds**
-switches the layer on or off at the same camera and time. These are the
-only two instants with bundled observations. Without a matching record the viewer
+The Cloud archive menu includes eight [dated skies](EARTHCLOUDS.md#a-storm-over-the-mojave).
+Compare 5 and 12 February 2024 at 21:56 UTC, or three Saturdays in
+2023 at 23:22 UTC. **Clouds** toggles the layer at the same camera
+and time. Without a matching record the viewer
 shows the base survey. Clouds fade below 60 km and disappear by 12.5 km.
 
 The [NOAA GFS model](https://registry.opendata.aws/noaa-gfs-bdp-pds/)
@@ -57,7 +58,7 @@ clear. **Model only** means the view uses GFS without a satellite layer.
 Hover over the footer for valid, cycle, posting and retrieval times.
 AWS Last-Modified may reflect a later replacement. Changing hours shows
 the base survey until another download or a bundled comparison.
-The two satellite replays always take priority. Opening a link, selecting
+The bundled satellite replays always take priority. Opening a link, selecting
 a date and using **Now** never trigger a NOAA request.
 
 The [GFS v16 change notice](https://www.weather.gov/media/notification/pdf2/scn21-20gfs_v16.0_aac.pdf)
@@ -140,26 +141,22 @@ To include the optional regional ground, add
 It works with or without the cloud comparisons and adds about 646 KB
 compressed. Keep the original `earth.bin` and observation packs unchanged.
 
-For the optional comparison, use the two [Earth cloud samples](EARTHCLOUDS.md)
-and the matching MWX1 files. Pair the earlier record first in each file.
-The [assembler](../../web/earth/assemble.py) checks lengths and SHA-256
-before writing any output. The two-record regional file is specific to
-this page. Keep a larger city or drive archive separate.
+For the [eight comparisons](EARTHCLOUDS.md), use the
+[observation archive](https://github.com/xberenguer/mini-world-blood/releases/download/weather-crossings-20261229/observations.zip).
+The staging tool verifies it, pairs the eight exact MWX1 records with
+the matching Earth fields and leaves the full regional file intact.
+Pass a fresh output directory outside the checkout.
 
 ```sh
-cat "$work/storm-ecl.bin" "$work/clear-ecl.bin" > "$maps/earth-ecl.bin"
-cat "$work/storm-ecm.bin" "$work/clear-ecm.bin" > "$maps/earth-ecm.bin"
-cat "$work/storm.bin" "$work/clear.bin" > "$maps/regional-skies.bin"
-python3 -B web/earth/assemble.py "$out/earth.wasm" "$maps" "$out/Earth.html" --weather
-mkdir "$out/earth"
-python3 -B web/earth/assemble.py "$out/earth.wasm" "$maps" "$out/earth/index.html" --weather --online
+python3 -BS web/earth/stage.py "$work/observations.zip" "$out/earth.wasm" "$out" --offline
+python3 -BS web/earth/stage.py "$work/observations.zip" "$out/earth.wasm" "$out"
 ```
 
 The standalone page contains all inputs and has no network worker. Serve
 the hosted HTML, SHA-named gzip files and SHA-named worker script together
 over HTTPS or localhost. The base view fetches only the same-site grids.
-The tested build used 12,594,188 bytes for the global grid, 1,159,787 for
-the optional layers, about 113 KB for HTML with Wasm and 50,731 bytes for the
+The tested build used 12,594,188 bytes for the global grid, 4,581,361 for
+the cloud layers, about 133 KB for HTML with Wasm and 50,731 bytes for the
 opt-in worker script. Compression groups the sixteen survey fields into planes, XORs consecutive monthly
 palette indices and stores signed height deltas. The worker reverses this
 before verifying all 58,321,092 EAR1 bytes. Blood checks the header and
@@ -195,6 +192,6 @@ second directory accepts the seven archive ranges named in that test.
 Each file is one `cloud_model.fetch(run.key, bounds)` message. Obtain
 `bounds` from `cloud_model.locate(index, run)` using the matching `.idx`
 in the [numeric producer](../../tools/weather/cloud_model.py).
-For the swath comparison, pass local directories containing the 18
+For the swath comparison, pass local directories containing the 59
 [pinned GOES objects](../../tools/weather/mojave_events.txt), plus the
 optional 2026 scan, to `node tests/earth-goes.cjs "$work/raw"`.

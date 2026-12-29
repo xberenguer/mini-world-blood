@@ -157,6 +157,76 @@ On one Mac, two 720-frame runs for each of the fixed and moving views
 averaged 0.25–0.82 ms per frame for the full beltway traffic layer.
 To repeat the wet view, use `./projector --weather-proof 1707149458300 3772 2140`.
 
+## Airport traffic before the northbound merge
+
+<a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707149566900,4474,1456,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-connector.webp"><img src="gallery/weather-vegas-connector.gif" alt="Brake lights on the airport connector as cars close the gap ahead of the merge"></picture></a>
+
+[Watch five cars approach the merge](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707149569500,4474,1456,wx)
+at 08:12:49 PST on February 5, 2024. Follow the diagonal toward the upper
+left between the airport flyover and Pilot Road. Compare [08:22:30 as speeds
+recover](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707150150000,4474,1456,wx)
+and [the same spot a week later](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707754369500,4474,1456,wx).
+
+Use the same [RTC FAST table](https://bugatti.nvfast.org/Detectors.aspx),
+07:00 start, polling checks and quarter-hour convention as above. Choose
+Airport Connector `496_1_266`. Both lanes had positive readings, 15 polls
+and zero failures. Speeds below are volume-weighted harmonic means at the
+detector. The display shows about one vehicle in six.
+
+| February 5 PST | Vehicles in both lanes | At 1 in 6 | Simulated crossings | Measured mph | Simulated mph |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 07:45–08:00 | 659 | 110 | 110 | 17.6 | 18.5 |
+| 08:00–08:15 | 621 | 104 | 100 | 14.7 | 14.9 |
+| 08:15–08:30 | 567 | 95 | 113 | 24.8 | 26.7 |
+
+The two lane speeds in the middle quarter were 13 and 17 mph. Mean
+occupancy reached 39.5%. By 08:30 both lanes reported 52 mph. In the
+08:00 quarter the parallel one-lane ramp `495_1_266` reported 71 mph,
+the opposing branch `494_1_266` averaged 43.6 mph and the three lanes
+downstream at `500_1_265` averaged 53.4 mph. Only the two-lane approach
+receives this adjustment.
+
+[The storm archive](VEGASWEATHER.md) puts the detector in column 346,
+row 39. At [08:10:58](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707149458300,4474,1456,wx)
+and 08:22:30 the [earlier](https://noaa-mrms-pds.s3.amazonaws.com/CONUS/PrecipRate_00.00/20240205/MRMS_PrecipRate_00.00_20240205-161000.grib2.gz)
+and [later](https://noaa-mrms-pds.s3.amazonaws.com/CONUS/PrecipRate_00.00/20240205/MRMS_PrecipRate_00.00_20240205-162200.grib2.gz)
+NOAA radar readings gave 1.2 and 2.7 mm/h. Both GOES-West masks gave
+100% cloud. The February 12 scans gave zero for both and the 08:00 speed
+was 44.5 mph. Across all five dry comparison Mondays that speed ranged
+from 19.1 to 55.4 mph. On January 29 traffic even slowed to 17.4 mph
+at 08:15. The evidence supports a dated slowdown without establishing its
+cause or any lane closure.
+
+### How the turn is timed
+
+Project 36.0660421, −115.1481370 using the local `strip_xy` registration.
+The pin falls about 0.7 m from two-lane [way 233930909](https://www.openstreetmap.org/way/233930909)
+and 6.7 m from parallel way 256668277. They merge into way 101682112
+roughly 50 m later. Repeat in [Overpass](https://overpass-api.de/api/interpreter)
+using `[out:json][date:"2024-02-05T16:10:00Z"];way(id:233930909,256668277,101682112);out geom;`.
+The simplified curve in the viewer passes about 6 m from the detector at
+metre 1,482 of Exit 10. The OSM and NDOT credits above apply.
+
+The [model](../src/connectorflow.blood) keeps every reservation at the fork.
+The fixed exit choices explain much of the difference in counts, especially
+the 18 extra illustrated cars in the last quarter. Trips also cross the two
+detectors at different times. Each driver's appointment selects a smooth
+blend of the three speeds about 96 seconds later. Cars brake over 100 m,
+keep that speed for 84 m and accelerate over 126 m. A small red lamp
+brightens as each car brakes. The slowdown adds up to 14.5 seconds to the
+trip to the portal. Those distances, the transition times and each driver's
+delay are estimates. Easing into and out of the observed window raises the
+simulated mean speeds slightly. The same clock runs with weather off.
+
+Run `blood test --engine native --release --guard -k 'Airport Connector'`
+and `./projector --weather-proof 1707149569500 4474 1456`. The
+[checks](../src/connectorflowtests.blood) sample every ramp reservation at
+10 Hz through braking and recovery. The smallest gap exceeded 16.7 m
+between centers. Within the 150 m before the merge the example frame has
+five cars in place of two at the ordinary pace. This is one simulated
+instant within the quarter. All five comparison dates kept their original
+traffic.
+
 ## Checks and next steps
 
 <details>

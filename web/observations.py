@@ -1,16 +1,18 @@
 """Strict allow-list for the optional public observation archive."""
 import hashlib
+import re
+from gzip import GzipFile
 from pathlib import Path
 import stat
 from io import BytesIO
 from zipfile import ZipFile
 
 REGIONAL_PINS = (
-    ("regional-skies.bin", 45225912, "dbc37cd08f6bad0f4580a22396dc5fa9b7bcb418a73cbd3bcffe8a1632343470"),
-    ("regional-replay.csv", 502663, "ed4e5866cc6247599e793b923bdb076ef9379c94540fbb552d11311df941cf88"),
+    ("regional-skies.bin", 58007148, "3f07737eaf9a0a3de2b4bc88370866f265419aee3c2051e301204b794069398f"),
+    ("regional-replay.csv", 597725, "04011f7b1c8e7183b791cd208a9e451b095420ca0c30bfc78d44c1fd3f34b6c2"),
     ("sepulveda.bin", 1556, "3d1e1d4a2caa559fc170f837a91c5fc0961f944b27f2dce55f0ee6ef629e1afe"),
-    ("earth-ecl.bin", 2076616, "875520b82a874df2bdaa0a31e511683f0a63b7563d753a325deb9f24d439fed5"),
-    ("earth-ecm.bin", 123016, "7637159c60181767571fb0e6e268e25de5b1b0bd1697de38d7c735e0574a63cb"),
+    ("earth-ecl.bin", 8306464, "8a67844a4ee195639974b2031df46d1b5544ecb1e76fbd813e801ae882e9cf6a"),
+    ("earth-ecm.bin", 492064, "6db798187241c44750e7db188b100ad5d897eab1b649ec9dae97b64130cbe860"),
     ("la-sepulveda-ground.bin", 124248, "b4143b19fa7360219ac4dd3abda450028731b550626fef75f249fe9d706fd899"),
     ("i15-snow.bin", 53078, "726cbbf911f94d3caec762eaf5d017ca8ade71e01500bcd87073a100ad423bff"),
     ("earth.bin", 58321092, "2223e7be369e238236784b788d32647ed043c267392083432203b13405510d48"),
@@ -19,8 +21,40 @@ FIELD, REPORTS, RIVER, MODEL, WEST, BANKS, SNOW, EARTH = REGIONAL_PINS
 LA_WEATHER = (RIVER, FIELD, REPORTS, BANKS)
 DRIVE_WEATHER = (FIELD, REPORTS, SNOW)
 EARTH_WEATHER = (EARTH, MODEL, WEST, FIELD)
-ARCHIVE_SIZE = 24225693
-ARCHIVE_SHA = "6b1f9f377ad68dfa23a8e6ee9b3b3db0166b31c75e2f2f53840c9f22eafd915a"
+ARCHIVE_SIZE = 28430035
+ARCHIVE_SHA = "4b386f3f2f813eb14e3c907a71d7dce63611feff14ff37e79991ccd41cbee231"
+
+
+def find_layer(folder, page, pin):
+    _, size, digest = pin
+    pattern = (rf'data-size="{size}" data-archive="([0-9a-f]{{64}})" '
+               rf'data-codec="raw" data-digest="{digest}"')
+    hits = re.findall(pattern, page)
+    if len(hits) != 1:
+        raise ValueError("Expected one shared LA observation layer")
+    key = hits[0]
+    src = folder / (key + ".gz")
+    if src.is_symlink() or not src.is_file() or src.stat().st_size > size+65536:
+        raise ValueError("Invalid weather layer")
+    wire = src.read_bytes()
+    if hashlib.sha256(wire).hexdigest() != key:
+        raise ValueError("Unexpected gzip digest")
+    with GzipFile(fileobj=BytesIO(wire)) as stream:
+        raw = stream.read(size+1)
+    if len(raw) != size or hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError("Unexpected observation data")
+    return key
+
+
+def shared_keys(site):
+    """Verify both stored LA streams before another viewer links to them."""
+    la = site / "la"
+    source = la / "index.html"
+    if (la.is_symlink() or source.is_symlink() or not source.is_file()
+            or source.stat().st_size > 4*1024*1024):
+        raise ValueError("Missing or invalid LA page")
+    page = source.read_text(encoding="utf-8")
+    return {pin[0]: find_layer(la, page, pin) for pin in (FIELD, REPORTS)}
 
 
 def unpack_weather(path, output, layers):

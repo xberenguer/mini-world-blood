@@ -1,0 +1,167 @@
+namespace projector
+
+// Primm, February 21–22, 2023. NDOT's first southbound alert,
+// a reported temporary opening around 05:00, RTC's 06:05 update
+// and movement reported at 11:03 PST. These bound a simulated wait.
+// The state-line counter still recorded some passages. See PRIMM.md.
+const PRIMM_WIND:i64=1677044760000
+const PRIMM_BREAK:i64=1677070800000
+const PRIMM_LATER:i64=1677074700000
+const PRIMM_OPEN:i64=1677092580000
+const PRIMM_MID:i64=1677056400000
+// Allow the last modeled row 86 s beyond its staggered start to
+// leave the 62,750 m display envelope before ordinary cars return.
+const PRIMM_CLEAR:i64=180000
+const PRIMM_MARK:f64=61012.25
+const PRIMM_BRIDGE:f64=62006.22
+
+@derive(Copy)
+struct TripPrimm {
+    code:i32=0,begin:i64=0,release:i64=0
+    slot:i32= -1,hold:u64=6145
+}
+
+priv fn trip_primm_window(ms:i64)->bool {
+    ms>=PRIMM_WIND-5400000 && ms<PRIMM_OPEN
+}
+
+priv fn trip_primm_event(ms:i64)->TripPrimm {
+    if ms>=PRIMM_WIND && ms<PRIMM_BREAK {
+        return TripPrimm{code:4,begin:PRIMM_WIND,release:PRIMM_BREAK}
+    }
+    if ms>=PRIMM_LATER && ms<PRIMM_OPEN {
+        return TripPrimm{code:6,begin:PRIMM_LATER,release:PRIMM_OPEN}
+    }
+    TripPrimm{}
+}
+
+priv fn trip_primm_status(q:TripPrimm,ms:i64,metre:f64)->i32 {
+    if q.code==0 || ms<q.begin || ms>=q.release+PRIMM_CLEAR ||
+            metre<58600.0 || metre>63000.0 {return 0}
+    if ms<q.release {q.code} else {5}
+}
+
+// RTC FAST 435_1_359, outside lanes to the right. Separate the
+// vehicle count from its lane speed. The two quarter-hour labels
+// are interpreted as starts. Vehicle identities and times within
+// each quarter are synthetic. Do not extrapolate their admissions.
+priv fn trip_primm_lane(lane:i32)->(i32,i32,f64,f64) {
+    if lane==0 {return (7,7,2.23520,0.89408)}
+    if lane==1 {return (23,18,6.70560,3.57632)}
+    (20,14,2.23520,3.12928)
+}
+
+priv fn trip_primm_slot(ms:i64)->i32 {
+    let age=ms-PRIMM_MID
+    if age< -900000 {return -1}
+    if age<0 {return ((age+900000)*23/900000).to_i32()}
+    if age<900000 {return 23+(age*18/900000).to_i32()}
+    41
+}
+
+// Anticipate the same stopping and acceleration limits as the
+// ordinary 10 m speed stations. No change to stations already behind
+// the braking envelope. Return the first modified segment.
+priv fn trip_primm_brake(mut plan:[TripStation],stop:u64)->u64 {
+    let i=stop
+    while i>0 {
+        let v=plan[i].speed
+        let cap=std.f64.sqrt(v*v+44.0)
+        if plan[i-1].speed<=cap {break}
+        i-=1
+        plan[i].speed=cap
+    }
+    i
+}
+
+priv fn trip_primm_delay(mut plan:[TripStation],start:i64)->TripPrimm {
+    if plan.len()!=TRIP_STATIONS || !trip_primm_window(start) {return TripPrimm{}}
+    let q=trip_primm_event(start+trip_at_metres(plan,PRIMM_BRIDGE))
+    if q.code==0 {return q}
+    let first=q.hold
+    if q.code==4 {
+        let arrival=start+trip_at_metres(plan,PRIMM_MARK)
+        let t=arrival-PRIMM_MID
+        if t>= -900000 && t<900000 {
+            // Lane 2. Include the time needed to decelerate in the
+            // transition between the two measured approach speeds.
+            let (_,_,a,b)=trip_primm_lane(1)
+            let speed=a+(b-a)*roof_curve((t+50000).to_f64()/60000.0)
+            plan[6092].speed=speed
+            first=trip_primm_brake(mut plan,6092)
+            let seconds=plan[first-1].leave
+            for j in first..=6092 {
+                seconds+=20.0/(plan[j-1].speed+plan[j].speed)
+            }
+            seconds+=(PRIMM_MARK-60920.0)/speed
+            q.slot=trip_primm_slot(start+std.f64.round(1000.0*seconds).to_i64())
+            q.hold=(6144-q.slot).to_u64()
+            for j in 6092u64..q.hold {plan[j].speed=speed}
+        } else if t>=900000 {
+            q.slot=41
+            q.hold=6103
+        }
+    }
+    plan[q.hold].speed=0.0
+    first=std.num.min(first,trip_primm_brake(mut plan,q.hold))
+    let k=q.hold
+    while k+1<TRIP_STATIONS {
+        let v=plan[k].speed
+        let limit=std.f64.sqrt(v*v+32.0)
+        if plan[k+1].speed<=limit {break}
+        k+=1
+        plan[k].speed=limit
+    }
+    let resume=(q.release-start).to_f64()/1000.0+2.0*std.num.max(0,q.slot+1).to_f64()
+    for i in first..TRIP_STATIONS {
+        let a=plan[i-1]
+        let arrival=a.leave+2.0*(trip_station(i)-trip_station(i-1))/(a.speed+plan[i].speed)
+        plan[i].arrival=arrival
+        plan[i].leave=if i==q.hold {std.f64.max(arrival,resume)} else {arrival+trip_hold(i)}
+    }
+    q
+}
+
+// Integrate a thirty-second change in lane speed about 01:00. Using
+// a common clock preserves ordering even in the accelerating lane.
+priv fn trip_primm_clock(lane:i32,t:f64)->(f64,f64) {
+    let (_,_,a,b)=trip_primm_lane(lane)
+    if t<= -15.0 {return (t*a,a)}
+    if t>=15.0 {return (t*b,b)}
+    let u=t+15.0
+    (t*a+(b-a)*u*u/60.0,a+(b-a)*u/30.0)
+}
+
+priv fn trip_primm_pass(lane:i32,rank:i32)->f64 {
+    let (first,next,_,_)=trip_primm_lane(lane)
+    let j=if rank<first {rank} else {rank-first}
+    let n=if rank<first {first} else {next}
+    let p=0.35+0.30*grain(rank,9733+lane).to_f64()/65536.0
+    (if rank<first { -900.0f64} else {0.0})+900.0*(j.to_f64()+p)/n.to_f64()
+}
+
+// Place the stopped line before the Primm exit branches at 61,474 m.
+// Allow the last measured vehicle in every lane to clear the detector.
+priv fn trip_primm_position(lane:i32,rank:i32,ms:i64)->(f64,f64,bool) {
+    let target=61440.0-(if lane==0 {12.0f64} else if lane==1 {10.0} else {11.0})*rank.to_f64()
+    let t=(ms-PRIMM_MID).to_f64()/1000.0
+    let ticket=trip_primm_pass(lane,rank)
+    let (b,speed)=trip_primm_clock(lane,ticket)
+    if t<ticket {
+        // Backward braking envelope, reaching the measured lane speed
+        // at metre 60,920. Do not crawl indefinitely up the approach.
+        let span=std.f64.max(0.0,ticket-t-(PRIMM_MARK-60920.0)/speed)
+        let run=std.f64.min(span,(30.64-speed)/2.2)
+        let at=PRIMM_MARK-speed*(ticket-t)-2.2*run*(span-0.5*run)
+        return (at,speed+2.2*run,run>0.0 && span<=run)
+    }
+    let (a,v)=trip_primm_clock(lane,t)
+    let free=PRIMM_MARK+a-b
+    let d=target-free
+    if d<= -12.0 {return (target,0.0,true)}
+    if d<12.0 {
+        let u=(d+12.0)/24.0
+        return (target-12.0*u*u,v*u,true)
+    }
+    (free,v,lane!=2 && ms>PRIMM_MID-15000 && ms<PRIMM_MID+15000)
+}

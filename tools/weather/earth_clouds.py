@@ -124,6 +124,46 @@ def observation(regional, folder):
                   item.observed+1201, int(start.timestamp()), item.arrival)
 
 
+def series(path, goes_cache, cache, offline):
+    """Rebuild the dated global and western layers from the same MWX1 clocks."""
+    if __package__:
+        from .check_earth_clouds import PINS, check_pair
+        from .pack_archive import REGIONAL_PINS
+    else:
+        from check_earth_clouds import PINS, check_pair
+        from pack_archive import REGIONAL_PINS
+
+    pins = {name: (size, digest) for name, size, digest in REGIONAL_PINS}
+    noaa.outside(path)
+    size, digest = pins["regional-skies.bin"]
+    if not path.is_file() or path.stat().st_size != size:
+        raise ValueError("Expected the complete regional sky archive")
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError("Unrecognized regional observations")
+
+    wanted = sorted(t for (t, mode) in PINS if mode == 0)
+    models, masks = bytearray(), bytearray()
+    matched = []
+    for start in range(0, len(raw), mwx.SIZE):
+        header = mwx.HEADER.unpack_from(raw, start)
+        stamp = header[9]
+        if stamp not in wanted:
+            continue
+        mask = observation(raw[start:start+mwx.SIZE], goes_cache)
+        model = forecast(stamp, 0, cache, offline)
+        check_pair(model, mask)
+        matched.append(stamp)
+        models.extend(model)
+        masks.extend(mask)
+    if matched != wanted:
+        raise ValueError("Incomplete or unordered Earth timestamps")
+    for name, raw in (("earth-ecl.bin", models), ("earth-ecm.bin", masks)):
+        if (len(raw), hashlib.sha256(raw).hexdigest()) != pins[name]:
+            raise ValueError(f"Unexpected edition of {name}")
+    return models, masks
+
+
 def write(path, data):
     with path.open("xb") as file:
         file.write(data)
@@ -138,13 +178,17 @@ def main():
     clock.add_argument("--at", type=int, help="UTC epoch seconds")
     clock.add_argument("--now", action="store_true", help="Current UTC, once")
     clock.add_argument("--mwx", type=Path, help="Pair with an existing MWX1 snapshot")
+    clock.add_argument("--replay", type=Path, help="Rebuild the Earth series from regional-skies.bin")
     parser.add_argument("--goes-cache", type=Path, help="Directory of original GOES inputs for MWX1")
     parser.add_argument("--ecm", type=Path, help="New external ECM1 path")
     parser.add_argument("--cache", type=Path, help="Optional external GFS input directory")
     parser.add_argument("--offline", action="store_true", help="Require pinned local GFS records")
     args = parser.parse_args()
-    if bool(args.mwx) != bool(args.ecm) or bool(args.mwx) != bool(args.goes_cache):
-        parser.error("Use --mwx, --goes-cache and --ecm together")
+    paired = bool(args.mwx or args.replay)
+    if paired != bool(args.ecm) or paired != bool(args.goes_cache):
+        parser.error("Use --mwx or --replay with --goes-cache and --ecm")
+    if args.goes_cache:
+        noaa.outside(args.goes_cache)
     if args.ecm and args.ecm.resolve() == args.output.resolve():
         parser.error("Earth outputs must be distinct")
     if args.cache:
@@ -154,6 +198,13 @@ def main():
             noaa.outside(path)
             if path.exists() or not path.parent.is_dir():
                 parser.error("Choose a fresh file in an existing directory")
+    if args.replay:
+        models, masks = series(args.replay, args.goes_cache, args.cache, args.offline)
+        for path, data in ((args.output, models), (args.ecm, masks)):
+            with path.open("xb") as file:
+                file.write(data)
+            print(path.name, len(data), hashlib.sha256(data).hexdigest())
+        return
     when, mode = (int(time.time()), 1) if args.now else (args.at, 0)
     if args.mwx:
         with args.mwx.open("rb") as file:

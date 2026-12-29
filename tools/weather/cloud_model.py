@@ -14,7 +14,7 @@ from rasterio.io import MemoryFile
 
 SERVER = "https://noaa-gfs-bdp-pds.s3.amazonaws.com/"
 PINS = Path(__file__).with_name("earth_cloud_inputs.txt")
-INVENTORY = "d0a2de677047562a701c00b0ac43254e0a0990162c51f893d688c40160504535"
+INVENTORY = "e541025163fad88875ee570ed3faf3d65d439498bf98d358f38d144e77d9bff3"
 UTC = timezone.utc
 
 
