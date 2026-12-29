@@ -5,10 +5,10 @@ import numpy as np
 import shapely
 
 if __package__:
-    from .export import HOMES, SURVEY
+    from .export import HOMES, STREETS, SURVEY
     from .lots import OLD, WIDTH, checked, ground, surfaces, unpack
 else:
-    from export import HOMES, SURVEY
+    from export import HOMES, STREETS, SURVEY
     from lots import OLD, WIDTH, checked, ground, surfaces, unpack
 
 
@@ -19,9 +19,21 @@ def road_segments(path, skip):
     return index, pieces.reshape(-1,6)
 
 
+def editions(folder):
+    # The street and building updates can be installed independently.
+    # File size chooses a pin. Only the full digest admits a layer.
+    for original in SURVEY:
+        name = original[0]
+        for update in (HOMES, STREETS):
+            if name == update[0] and (folder/name).stat().st_size == update[1]:
+                yield update
+                break
+        else:
+            yield original
+
+
 def audit(folder):
-    entries = (*SURVEY[:5], HOMES) if (folder/'lots.bin').stat().st_size == HOMES[1] else SURVEY
-    for name, size, digest in entries:
+    for name, size, digest in editions(folder):
         checked(folder/name, size, digest)
     data = (folder/'lots.bin').read_bytes()
     starts = np.frombuffer(data, '<u4', 10753, 32)

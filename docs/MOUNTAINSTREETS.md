@@ -45,3 +45,65 @@ The 135,165 records occupy 1,495 sections, 309 without major roads. The busiest 
 A long diagonal occupies a fraction of its bounding box. At each row, the [stroke pass](../src/valleyroadink.blood) starts near the extended centreline and allows for both the projected horizontal radius and the possible shift over the vertical radius. It tests the original finite segment inside this interval. Nearly horizontal and short pieces keep the original box.
 
 Two paired native runs alternated the old and new draw order between sections. Each compared every source sample of all 2,768 occupied sections across both packs at day, twilight and night, with varying background and light codes. All 544,210,944 samples per run matched exactly. Across the six comparisons this reduced isolated road shading time by about 33–36% on the test Mac. The 17 final ASCII frame hashes and changed-cell counts also matched. These numbers exclude terrain, caching and presentation.
+
+## Residential subdivisions
+
+The optional subdivision edition keeps the original 135,165 records and adds
+**1,544.326 km** of mapped streets across 859 sections. Compare the same view
+at pan `9216 -3648` or `-1024 7616` with both editions. The city rectangle
+and main roads stay fixed.
+
+The [selector](../tools/valley_streets.py) reuses the December 26 Nevada
+extract, projection, widths and grade rules above. It adds residential,
+living-street and unclassified ways for which the only previously
+disqualifying access value is `private`. This records physical geometry
+behind gates. It grants no access and supplies no routes or traffic.
+Service roads, driveways, parking aisles and covered passages remain
+outside the additions. The original selection already includes streets
+marked `destination` or `permissive`.
+
+The [converter](../tools/terrain/residential.py) reproduces the
+[214,334 expanded footprints](OUTERHOMES.md#install-or-reproduce) against
+the original roads. It trims new strokes against those continuous polygons
+before indexing. The cuts allow 0.25 m beyond the estimated half-width,
+plus 0.15 m for buffer approximation and rounding. This removed 11.857 km
+from 1,556.183 km of eligible geometry. A gap can reflect disagreement
+between the sources. No replacement route is inferred.
+
+| Building centres farther than 100 m from | Original | With subdivisions |
+| --- | ---: | ---: |
+| Nearest mapped road centreline | 23,458 | 3,447 |
+| Nearest modeled pavement edge | 22,411 | 3,206 |
+
+Both checks use polygon centroids, both road layers and the inverse scene
+projection. Buildings include nonresidential uses. Proximity alone cannot
+establish access, surface condition or whether a road is visible behind a
+raised roof in the final ASCII frame.
+
+Keep the five original layers in `$survey` with the pinned Nevada PBF,
+Microsoft outlines and Overture ranges from the footprint recipe.
+Use Python 3.11 or newer with osmium 4.4.0, NumPy, Shapely 2.1+ and PyArrow.
+Choose a new `$out` outside the checkout. The example audits the expanded
+building edition. The original `lots.bin` also passes.
+
+```sh
+mkdir "$out"
+OSMIUM_POOL_THREADS=1 python3 -B -m tools.terrain.residential "$survey" \
+  "$survey/nevada-latest.osm.pbf" "$survey/Nevada.geojson" "$survey/ranges" \
+  "$out/mountain-streets.bin"
+for layer in ridge season mountain-roads basin lots; do
+  cp "$survey/$layer.bin" "$out/"
+done
+python3 -B tools/terrain/audit_lots.py "$out"
+python3 -B -m unittest tools.terrain.test_residential
+```
+
+The 2,536,052-byte VST1 has SHA-256
+`8a6103bc85beb4ef3dd4d5d706aa43beda20bb1e96dca80f181ecfbafb0773a7`.
+The 207,749 records represent 189,680 distinct pieces in 1,608 sections.
+The busiest has 686 records. Independent decoding found all required
+section copies and no repeated segment against either earlier road layer.
+Both footprint editions cleared the decoded road cores at every ground
+sample. Retain the [OpenStreetMap](https://www.openstreetmap.org/copyright)
+and [building data credits](OUTERHOMES.md#install-or-reproduce) and
+[ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) with this edition.
