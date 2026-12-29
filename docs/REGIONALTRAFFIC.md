@@ -15,7 +15,52 @@ At this camera the two freeway carriageways each have three mapped lanes. South 
 * Every driver has a departure slot, lane, speed and lamp settings. A car keeps its identity as it crosses a section boundary. Short changes in lane alignment ease through successive bends. Where mapped, traffic passes behind a bridge deck and reappears on the other side. A queue releases progressively. Typical signal timing here is simulated. The model does not know every turn restriction, phase plan or driveway.
 * The original city owns its existing roads. Some rural tracks, access-controlled roads and incomplete junctions are held out. A road drawn in the background need not carry traffic. A quiet view may also be between arrivals.
 
+## Where a road leads
+
+The [local demand review](../tools/quiet_roads.py) changes 62 pairs of
+unmetered directions in the registered regional inventory. It considers
+legal network connections, barriers, length, service and driveway contacts
+and nearby development. A crossing on another level provides no access.
+Counted roads, plausible through routes and ambiguous map cuts keep their
+profiles. A fractional daily carry lets an hour have no car. These are
+estimates, including where the model has only indirect evidence.
+
+A [directed access check](../src/rimaccess.blood) also holds modeled
+through trips on five disconnected pieces. Viento Puntero Drive
+(240203826) and Los Feliz Street (438650324) have a barrier and only
+construction links beyond the isolated piece. South Kiel Street
+(1186358527) has a proposed connection. Edwards Bay Court (1472499740)
+and Dean Harbor Court (1472499741) depend on a construction approach.
+These are OpenStreetMap way numbers in the December 26 snapshot.
+Check access again with each survey. Private activity remains unknown.
+
+At camera `11947 16460` the [Knight Ranch Road turn](https://www.openstreetmap.org/node/137146536)
+leads away from South Las Vegas Boulevard. The mapped branch reaches
+a [gate](https://www.openstreetmap.org/node/3303032720). Tracks continue,
+but we found no corresponding [NDOT count](https://gis.dot.nv.gov/trina/)
+or paved through route. The default class profile gave it 570 movements
+per day. The [visit model](../src/rimvisit.blood) replaces that profile.
+One existing southbound driver can turn, wait at the far end and rejoin
+an existing northbound slot. The approach includes four upstream signals.
+The 2025 count stations 0030011 and 0035360 are near Sloan, well north
+of this turn. Neither measures turning traffic here.
+
+The estimate uses one visit per thousand eligible southbound slots on
+weekdays and three per thousand at weekends, from 8 AM until 4 PM local
+time, at most one departure per hour. These are scenario choices. The
+2026 replay has 388 round trips, 139 days without a visit and the same
+839,500 boulevard slots. At `1798485708512` a vehicle turns off, returning
+at `1798489790454`. At `1798518101000` the branch is empty.
+
 ## What the lights measure
+
+The [regional night pass](../src/valleyroadnight.blood) reconstructs
+diffuse pavement, shoulders and affected open ground from daytime
+materials before drawing mapped fixtures and vehicles. It removes bright
+edges and repeated lamp marks in the old night palette. Check the above
+three roads against Exit 27. There are no verified fixtures reaching
+the Knight Ranch view in this edition. Actual lighting is unknown there.
+
 
 The [seasonal grid](TERRAIN-BUILD.md) uses [VIIRS night measurements](https://eogdata.mines.edu/products/vnl/) to estimate the brightness of a neighborhood. Those measurements cover hundreds of meters. They set ambient light and help scale the windows on the [additional buildings](OUTERHOMES.md). Terrain can stay dark next to a busy freeway.
 

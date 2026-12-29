@@ -23,7 +23,7 @@ def source(raw, rates):
 
 // From tools/quiet_roads.py, for the checked VFO1 only. The keys are
 // direction IDs. Percentages scale the unmetered local model, never
-// a count station or a through road. See docs/QUIETROADS.md.
+// a count station or a through road. See docs/REGIONALTRAFFIC.md.
 fn rim_percent(id:u64)->i64 {
     match id {
 """ + ''.join('        '+''.join(items[i:i+6])+'\n' for i in range(0,len(items),6))+"""        _=>100

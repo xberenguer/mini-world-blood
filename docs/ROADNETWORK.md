@@ -2,6 +2,23 @@
 
 The standing goal is to trace every road from the survey to the pavement on screen and then to the people and vehicles that can use it. Start with the [traffic guide](REGIONALTRAFFIC.md) for observations and simulation limits. The cameras below replay the December 28 checks in Las Vegas time.
 
+## Target for every road
+
+Aim for 1:1 operation on the whole map, including the original city,
+connecting roads and future areas. Record a source, date, direction,
+segment limits, coverage and confidence for each feature. Distinguish
+a direct measurement, a nearby proxy, a model and an unknown. Log
+a discrepancy even when it is too small to draw at the current zoom.
+Keep the following cases as release controls.
+
+| Location | What to check |
+|---|---|
+| Central Strip and resort approaches | Count visible streams and hourly crossings by direction. Separate through lanes, buses, turning traffic, closures and queued vehicles. Compare peaks with quiet hours. |
+| I-15 by Sloan and South Las Vegas Boulevard | Retain the measured corridor totals, check each lane against the geometry and keep passing lights independent of poles. |
+| [Knight Ranch turn](REGIONALTRAFFIC.md#where-a-road-leads) | Trace departures, upstream delays and returns. Compare a full local year with the unmetered baseline. Inspect bare ground with traffic absent. |
+| Southern Highlands Exit 27 and a city light | Preserve inventoried lights at their coordinates while suppressing procedural ones. |
+| New region, inner city and every join | Test both directions, legal access, camera motion, daylight and night. Track unresolved links, dispatch limits and rendering losses. |
+
 ## Daylight road edges near Lake Mead
 
 At pan `25088 -8035`, follow both sides of the highway through source samples `(13706,-3508)` and `(13706,-3507)`. The two samples share the same coarse terrain cell and development density. The neighborhood pack tags the first as part of a lamp disc. Its old daylight blend used 134 parts in 256 of neighborhood color against 8 on the adjacent ground.
@@ -30,6 +47,11 @@ The [roadside check](../src/valleyroadglow.blood) uses nearby asphalt, ground co
 | Connections | Nodes, gates, turns and changes of grade | Investigate unexplained ends, seams and parallel roads. A crossing can be a bridge. |
 | Appearance | Pavement samples, bends, shadows and overlaps with ground or buildings | Distinguish real roofs hiding the street from a house placed on pavement. Check moving and stationary views. |
 | Driving | Eligible distance by direction, traffic paths and moving vehicles at multiple times | Check lane counts, junction continuity and traffic demand. A single empty frame proves little. |
+| Lane use | Directional through counts, turn pockets, bus restrictions, reversible lanes, merges and drops | Check each occupied lane on screen and at every change of width. |
+| Signs and speeds | Sign location and facing, posted and conditional limits, measured speeds and queue travel times | Respect time windows and restrictions. Never infer a legal speed from a simulated pace. |
+| Signals and turns | Stop lines, phase plans, permissive and protected turns, applicable rules and posted exceptions | For turns on red check stop, permitted direction, conflicting vehicles, pedestrian priority, signs and time windows. Flag unresolved cases. |
+| Fixed lighting | Fixture inventory, scope and date, lit and unlit controls | Compare the same view with vehicles present and absent. Exclude unsupported lamps and reflections without a source. |
+| Trip continuity | Origin and destination access, approach volume, queue release and turning counts | Preserve upstream delay and vehicle identity across turns. Check peak, overnight and yearly totals separately. |
 | Walking | Mapped paths, safe crossings, entrances and access restrictions | Flag homes far from the network. Do not infer a public walkway from a nearby road. |
 
 Run the [street preparation tests](MOUNTAINSTREETS.md), compare the [traffic evidence](REGIONALTRAFFIC.md), then render reference views in daylight and darkness with the native and browser engines. Include boundaries of the original city and any new extent. Preserve failed examples until the cause is understood. The first bend under review is [I-15 at Sloan](https://xberenguer.github.io/mini-world-blood/#view=1798474200000,11494,11987).

@@ -38,6 +38,20 @@ Aim for 60 fps during interaction and lower CPU use at rest. Check actual
 presentation gaps separately from renderer timings and inspect the ASCII
 recording for rectangular updates and changes on release.
 
+## Aim for 1:1 realism on every road
+
+Review the original map and every expansion by road segment, direction
+and approach. Match through lanes, merges, drops, turn pockets and bus
+lanes to dated evidence. Record signs, posted and conditional speed
+limits, streetlights, stop lines, crossings, signal phases and priority.
+Keep measured speed distinct from the legal limit. Check turns on red
+against jurisdiction, direction, posted exceptions, time restrictions,
+pedestrian phases and conflicting traffic. Test a full stop and yielding
+before permitted movement. Never infer a permitted turn from a missing
+tag. Track unknown evidence, spatial coverage and actual behavior in the
+[release checklist](docs/ROADNETWORK.md). Verify what is visible on the
+shared ASCII grid as well as what the simulation counts.
+
 ## Match traffic to the streets
 
 Keep one agent focused on traffic throughout active city development.
@@ -48,6 +62,24 @@ Compare arrivals, discharges, turns and stopped lines in rendered frames.
 Include bus and pedestrian conflicts, individual driving styles and the
 effects of special events. Distinguish nearby counters from measurements
 at the junction. Report assumptions and gaps alongside performance costs.
+
+Apply this across every map edition, including the Strip and resort
+drives. Preserve measured directional totals at their count lines. Do not
+treat a nearby count, a road class or lane capacity as observed demand at
+a junction. Trace trips to legal connections and destinations, propagate
+upstream waits through turns and check the same vehicle on each side.
+Let isolated branches sit empty. Compare the full year of modeled flow
+with dated controls, including weekend peaks and quiet nights.
+
+## Verify fixed road lighting
+
+Require location evidence for fixed fixtures. Road class, a repeating
+spacing, a bright image edge and area radiance cannot establish a lamp.
+Separate the unlit surface, verified fixtures, signals, vehicle lights
+and reflections in every renderer and overview. Keep an unknown fixture
+unconfirmed. For every release test an unlit branch, its parent, an
+interstate, a mapped light, an urban junction and a busy Strip section
+with and without traffic. Inspect dawn, noon, night and moving views.
 
 ## Check the entire road network
 

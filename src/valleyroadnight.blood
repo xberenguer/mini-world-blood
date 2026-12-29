@@ -1,0 +1,70 @@
+namespace projector
+
+// A BSN1 colour is a flattened night exposure, not evidence of a pole.
+// The old road brush, its bloom and the contrast detector reached four
+// different tags. Recover the unlit endpoint before adding the independent
+// VLP1/VXD1 fixtures. Never erase a light by painting over the final scene.
+@inline
+priv fn road_night_surface(kind:i32,beside:bool,density:i32)->bool {
+    if kind==1 || kind==4 {return true}
+    if kind!=0 && kind!=11 {return false}
+    // On open ground the old edge detector also lights unpaved tracks
+    // outside the drivable network. In town require a road in reach.
+    beside || density<40
+}
+
+@inline
+priv fn road_night_albedo(day:u32,code:i32)->u32 {
+    // Diffuse exposure only. No bright-edge test, random emitter, or
+    // nearest-lamp extrapolation. Limit pale gravel under an unlit sky
+    // to the same range as the neighbouring Mojave relief. A brighter
+    // area can tint a material but never place a point source.
+    let c=night_exposure(dusk_sample(day,255,255,0,0,0))
+    let u=std.num.clamp(code-32,0,100)
+    let bound=11+u*u/500
+    let light=luma(c)
+    if light<=bound {return c}
+    ink_tone(c,(bound*256/light).to_u32())
+}
+
+@inline
+priv fn road_night_tint(data:[u8],word:u32,l:BasinLight,road:u8,tone:u8,
+                       code:i32,density:i32,glint:bool)->u32 {
+    let day=std.bytes.load_u32_le(data,64+4*(word&1023).to_u64())&0xffffff
+    let kind=word>>20
+    let dark=road_night_albedo(day,code)
+    if glint && valley_road_neutral(day) {
+        dark=valley_road_reflection(day,dark,road,density,code)
+    }
+    if l.level==0 {return dark}
+    if road!=0 {day=hill_day(day,kind,road,tone)}
+    let ink=if l.level==65536 {day} else {sun_pixel(day,dark,l.sky)}
+    if kind==11 {ink=growing_shift(ink,l.plants[7])}
+    ink
+}
+
+test "The Knight Ranch shoulder cannot turn a packed glow or bright edge into a lamp" {
+    let data=Vec.filled(8256,0u8)
+    let sky=BasinLight{level:0,sky:sky_bands(0)}
+    let dusk=BasinLight{level:24576,sky:sky_bands(24576)}
+    // Unmarked lit asphalt and dirt beside the T, plus a canopy.
+    for day in [0x726260u32,0xcdae97,0x344523] {
+        std.bytes.store_u32_le_slice(mut data,64,day)
+        std.bytes.store_u32_le_slice(mut data,4160,0x7fabe2)
+        std.bytes.store_u32_le_slice(mut data,4164,0xffc06d)
+        for k in [0u32,1,4,11] {
+            let q=k<<20
+            assert road_night_surface(k.to_i32(),true,180)
+            let base=road_night_tint(data,q,sky,127,0,18,0,false)
+            assert luma(base)<=12 && base==road_night_tint(data,q+1024,sky,127,0,18,0,false)
+            assert road_night_tint(data,q,BasinLight{},127,0,18,0,false)==basin_colour(data,q,BasinLight{},127)
+            assert road_night_tint(data,q,dusk,127,0,18,0,false)==sun_pixel(hill_day(day,k,127,0),base,dusk.sky)
+        }
+    }
+    for k in [2i32,3,5,6,7,8,9,10,12,13,14,15] {
+        assert !road_night_surface(k,true,0)
+    }
+    assert !road_night_surface(0,false,90) && road_night_surface(0,false,0)
+    assert luma(valley_road_asphalt(18))<13
+    assert luma(valley_road_asphalt(125))>luma(valley_road_asphalt(60))
+}
