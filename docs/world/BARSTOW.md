@@ -44,9 +44,9 @@ under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/
 
 * Only the bundled weather replay with the return road survey enables
   [the merge](../../src/tripbarstow.blood). Local reports and ordinary
-  driving leave it off. The station and radar replay has no fresh coverage
-  here at this time. No water depth, rain rate or emergency response
-  is reconstructed.
+  driving leave it off. [Local MRMS and GOES-18 observations](INCIDENTSKY.md)
+  supply estimated precipitation and sky conditions for that minute.
+  No water depth or emergency response is reconstructed.
 * Six northbound TRS1 segments from the I-40 crossing to the exit use
   one broken divider. Lane 2 vehicles move left over 69 m, leave space
   for the complete rig and return over 98 m before the ramp. Truck

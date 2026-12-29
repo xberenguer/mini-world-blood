@@ -1,0 +1,55 @@
+namespace projector
+
+// NOAA MRMS and GOES-18, available by the start of each short replay.
+// See docs/world/INCIDENTSKY.md and tools/weather/incident_skies.py.
+// Use the existing regional samplers without changing any published scan.
+const TRIP_SKY_STOP:i64=1707397200000
+const TRIP_SKY_RELEASE:i64=1707406050000
+
+// UTC milliseconds. Keep scan-end tenths, product lifetimes and the
+// restricted incident window independent of the observation age.
+priv fn trip_sky_sample(incident:i32,ms:i64,e:f64,n:f64)->RegionScan {
+    let s=RegionScan{}
+    if incident==3 && ms>=BARSTOW_START && ms<BARSTOW_END &&
+        e>=498000.0 && e<501000.0 && n>=3859000.0 && n<3862000.0 {
+        s=RegionScan{at:BARSTOW_START,rain_at:1707253920000,cloud_at:1707253734500}
+    } else if (incident==1 || incident==2) &&
+            e>=608000.0 && e<611000.0 && n>=3917000.0 && n<3920000.0 {
+        if incident==1 && ms>=TRIP_SKY_STOP && ms<TRIP_SKY_STOP+60000 {
+            s=RegionScan{at:TRIP_SKY_STOP,rain_at:1707396960000,cloud_at:1707396834700}
+        }
+        if ms>=TRIP_SKY_RELEASE && ms<HALLORAN_END+24000 &&
+                (if ms<HALLORAN_END {incident==1} else {incident==2}) {
+            s=RegionScan{at:TRIP_SKY_RELEASE,rain_at:1707405840000,cloud_at:1707405834700}
+        }
+    }
+    if s.at==0 {return s}
+    if ms>=s.rain_at && ms-s.rain_at<=600000 {s.mask|=1}
+    if ms>=s.cloud_at && ms-s.cloud_at<=1200000 {s.mask|=4}
+    s
+}
+
+// A 3 km square for the car, with one surveyed cell of support on
+// each side. The sparse prefix is allocated only on a matching replay.
+// Unset flags outside these 25 sites mean missing, even for a dry scan.
+priv fn trip_sky_grid(at:i64)->Vec<u8> {
+    let town=at==BARSTOW_START
+    if !town && at!=TRIP_SKY_STOP && at!=TRIP_SKY_RELEASE {return Vec.filled(0,0u8)}
+    let origin=if town {169u64*384+177} else {111u64*384+287}
+    let b=Vec.filled(8*(origin+4*384+5),0u8)
+    // Reprojected PrecipRate, tenths of mm/h, NW to SE. All three
+    // windows have 25 valid rates. Both Halloran windows measure zero.
+    let tenths=[11u8,11,16,18,26,10,17,17,29,30,13,18,19,32,50,16,21,21,38,39,14,23,34,45,42]
+    let clear=at==TRIP_SKY_STOP
+    for i in 0u64..25 {
+        let p=(origin+i/5*384+i%5)*8
+        let rate=if town {10u32*tenths[i].to_u32()} else {0}
+        b[p]=rate.to_u8()
+        b[p+1]=(rate>>8).to_u8()
+        // All central ACM classes agree with their quality-screened
+        // neighbourhood. Clear at the first stop, cloudy at the others.
+        b[p+3]=if clear {0} else {100}
+        b[p+7]=if clear {5} else {5|(3<<5)}
+    }
+    b
+}

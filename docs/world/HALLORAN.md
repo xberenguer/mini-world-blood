@@ -54,9 +54,10 @@ discharges. The display returns to ordinary through traffic over the first
 northbound streams fade near the crossing. The outside stream keeps its
 usual geometry and simulated speed. The report cannot establish how long
 the northbound restriction lasted. No specific crash, emergency vehicle,
-snow depth, queue length or speed measurement is inferred. The bundled
-station and radar series do not cover these hours. The [later snow
-survey](I15SNOW.md) begins on February 9.
+snow depth, queue length or speed measurement is inferred. [Two local
+MRMS and GOES-18 samples](INCIDENTSKY.md) cover the 05:00 minute and
+the reopening. Both have zero estimated precipitation at the car.
+The [later snow survey](I15SNOW.md) begins on February 9.
 
 ## Activation and replay checks
 
