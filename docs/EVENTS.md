@@ -186,6 +186,9 @@ At Home, look below the Sphere for the south aisle and the paths to the plaza. *
 Nearby at Silverado Ranch Park, follow the four hand cranks in
 [Play Art](HARMONIES.md) on **[February 24, 2026 at 11:00 AM](https://xberenguer.github.io/mini-world-blood/#view=1771959600000,6900,4400)**.
 
+On **[December 30, 2026 at 5:55:30 PM](https://xberenguer.github.io/mini-world-blood/#view=1798682130000,6900,4400)**,
+watch the east forecourt before the [Enterprise board meeting](SILVERADOMEETING.md).
+
 ## West valley and the western edge of the valley map
 
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798388100000,-1052,3036"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/el-camino.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/el-camino.gif?v=vegas1" alt="The grounds of the church at El Camino Road." width="358"></picture></a>
