@@ -1,0 +1,119 @@
+namespace projector
+
+test "LA canopy resolves each LAC1 seam, the odd South nibble and missing packs" {
+    let city=Vec.filled(3453189,0u8)
+    let south=Vec.filled(1804752,0u8)
+    city[64]=0xcd
+    city[64+1124999]=0xc0
+    city[64+1125000]=0x0d
+    city[64+2328124]=0xd0
+    city[64+2328125]=0x0c
+    city[3453188]=0xd0
+    south[64]=0xdc
+    south[64+1374999]=0xc0
+    south[64+1375000]=0x0d
+    south[1804751]=0x0c
+    assert canopy_code(city,south, -1000, -1000)==13
+    assert canopy_code(city,south,999,124)==12
+    assert canopy_code(city,south, -1750,125)==13
+    assert canopy_code(city,south,999,999)==13
+    assert canopy_code(city,south, -1750,1000)==12
+    assert canopy_code(city,south,249,2124)==13
+    assert canopy_code(city,south, -2375, -2375)==12
+    assert canopy_code(city,south, -376, -1001)==12
+    assert canopy_code(city,south, -2375, -1000)==13
+    assert canopy_code(city,south, -1001, -376)==12
+    assert canopy_code(city,[], -1001, -376)==0
+    for (x,y) in [(250i32,2124i32),( -2376, -2375),( -375, -1001),( -1751,125),
+            ( -1001, -375),(999,1000),( -1750,2125),( -1000, -2376)] {
+        assert canopy_code(city,south,x,y)==0
+    }
+}
+
+test "LA canopy anchors are unique per eight metres and violet is seasonal" {
+    let sites=canopy_sites()
+    assert sites.len()==674
+    for i in 0u64..337 {
+        let x=sites[2*i].to_i32()
+        let y=sites[2*i+1].to_i32()
+        if i>0 {assert y>=sites[2*i-1].to_i32()}
+        for j in 0u64..i {
+            let u=sites[2*j].to_i32()
+            let v=sites[2*j+1].to_i32()
+            assert (x+4096)/4!=(u+4096)/4 || (y+4096)/4!=(v+4096)/4
+        }
+    }
+    let l=BasinLight{}
+    let spring=canopy_sun(LaView{},l,la_date(1778872035000))
+    let winter=canopy_sun(LaView{},l,la_date(1768075635000))
+    let summer=canopy_sun(LaView{},l,la_date(1786388835000))
+    let fall=canopy_sun(LaView{},l,la_date(1796674035000))
+    assert winter.bloom==0 && spring.bloom==256 && summer.bloom==0 && fall.bloom==0
+    assert spring.top[4]!=winter.top[4] && summer.top[3]!=fall.top[3]
+    assert winter.top[0]==fall.top[0] && spring.top[1]!=summer.top[1]
+}
+
+test "LA canopy shades only confirmed foliage through pan, replay, season and night" {
+    let city=Vec.filled(3453189,0x99u8)
+    let south=Vec.filled(1804752,0xbbu8)
+    let a=Vec.filled(1280*832,0x596444u32)
+    let b=Vec.filled(a.len(),0x596444u32)
+    let v=LaView{east: -2000.151,north: -2000.251,zoom:5.0}
+    let now=1778872035000i64
+    let light=basin_light(la_date(now),Conditions{})
+    city[64]=0x9c
+    assert canopy_near(city,south, -1000, -1000)==0
+    la_canopy(mut a,city,south,v,light,now)
+    for color in a {assert color==0x596444}
+    // Four quadrants meet here. Alternate canopy with low vegetation,
+    // dark pavement and water. The southern rows change width at -1000.
+    for y in -1024i32.. -976 {
+        for x in -1024i32.. -976 {
+            let byte=if (x+1024)%6<4 {0xdcu8} else if y%3==0 {0x2e} else {0x9b}
+            if x>= -1000 && y>= -1000 {
+                city[64+(((y+1000)*2000+x+1000)/2).to_u64()]=byte
+            } else {
+                let pos=if y< -1000 {(y+2375)*2000+x+2375} else {2750000+(y+1000)*1375+x+2375}
+                south[64+(pos/2).to_u64()]=byte
+            }
+        }
+    }
+    la_canopy(mut a[0..6],city,south,v,light,now)
+    la_canopy(mut a,city[0..64],south,v,light,now)
+    la_canopy(mut a,city,south[0..4],v,light,now)
+    la_canopy(mut a,city,south,LaView{east:30000.0},light,now)
+    for color in a {assert color==0x596444}
+    la_canopy(mut a,city,south,v,light,now)
+    let changed=0i32
+    for i in 0u64..a.len() {
+        if a[i]==0x596444 {continue}
+        let p=la_ground(v,(i%1280).to_f64(),(i/1280).to_f64())
+        assert canopy_cover(city,south,std.f64.floor(p.x/2.0).to_i32(),std.f64.floor(p.y/2.0).to_i32())
+        changed+=1
+    }
+    assert changed>3500
+    for (dx,dy) in [(17i32, -27i32),(652,9),( -607,3),(3,421),(0, -411),(0,0)] {
+        let p=la_ground(v,640.0+dx.to_f64(),416.0+dy.to_f64())
+        let pan=LaView{east:p.x,north:p.y,zoom:v.zoom}
+        for x in mut b {x=0x596444}
+        la_canopy(mut b,city,south,pan,light,now)
+        for j in 0i32..832 {
+            let y=j+dy
+            if y<0 || y>=832 {continue}
+            for i in 0i32..1280 {
+                let x=i+dx
+                if x>=0 && x<1280 {assert b[(j*1280+i).to_u64()]==a[(y*1280+x).to_u64()]}
+            }
+        }
+    }
+    let keys=Vec.filled(patch_cells(),0u64)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let tiles=0u64
+    assert project(mut pixels,a,mut keys,mut tiles)==512*238
+    for ms in [1796674035000i64,1798428735000,now] {
+        for x in mut b {x=0x596444}
+        la_canopy(mut b,city,south,v,basin_light(la_date(ms),Conditions{}),ms)
+        assert project(mut pixels,b,mut keys,mut tiles)>12 && ascii_frame(pixels)
+    }
+    assert project(mut pixels,a,mut keys,mut tiles)==0
+}

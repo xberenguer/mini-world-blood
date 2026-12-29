@@ -1,0 +1,144 @@
+namespace projector
+
+@derive(Copy)
+struct AveTime {minute:i32,pool:bool,service:bool,activity:i32}
+
+priv fn ave_time(t:VegasTime)->AveTime {
+    let m=t.hour*60+t.minute
+    AveTime{minute:m,pool:m>=300 && m<1320,service:m>=660 && m<t.sunset,
+        activity:lot_windows(t)}
+}
+
+@derive(Copy)
+struct AveColor {wall:u32,pane:u32,cap:u32,lip:u32,light:u32,shadow:u32}
+
+priv fn ave_finish(l:BasinLight,t:AveTime,b:AveBlock)->AveColor {
+    let style=b.skin.to_u64()
+    let wall=[0xbfa48bu32,0xa9bac4,0xe0d6bf,0x969eab,0xe9dcc0,0x317783,0x5299a5,0xb6a17f]
+    let night=[0x493735u32,0x43546d,0x54505a,0x2a2b39,0x80674c,0x14505a,0x184348,0x504541]
+    let roof=[0xb0a082u32,0xd4dce0,0xd6c8b3,0xa3a497,0xd9c3a3,0x449fb9,0x3da8b2,0xe3d1b4]
+    let dark=[0x413941u32,0x596274,0x59505a,0x353541,0x997955,0x226479,0x20767e,0x575653]
+    let top=if style==5 && t.pool {0x30c2c7u32} else if style==7 && t.pool {0xc28f4f} else {dark[style]}
+    let day=if style==7 && t.service {0xf0d99eu32} else {roof[style]}
+    let pane=if style==2 {0x31506au32} else if style==1 {0x456e88} else {0x565865}
+    let pane_night=if style==0 {0x5f4240u32} else {0x171f30}
+    AveColor{wall:sun_pixel(wall[style],night[style],l.sky),pane:sun_pixel(pane,pane_night,l.sky),
+        cap:sun_pixel(day,top,l.sky),lip:sun_pixel(0xebe7d7,0xb0a190,l.sky),
+        light:sun_pixel(0xb4c9d1,0xffc978,l.sky),shadow:sun_pixel(0x51433e,0x211c29,l.sky)}
+}
+
+// Windows are persistent groups across the same floor. Daily local
+// phases vary the neighboring suites without using occupancy records.
+@inline
+priv fn ave_window(l:BasinLight,t:AveTime,style:i32,col:i32,floor:i32,dim:u32)->u32 {
+    let room=grain(col/2+style*247,floor)
+    let switch=(t.minute+room%143)%143
+    let hotel=style==1
+    let open=if hotel {t.activity/2+19} else if style==0 {
+        if t.minute>=480 && t.minute<1320 {80i32} else {19}
+    } else {t.activity*4/5}
+    let active=(room/17)%100<open && switch>19
+    if !active {return tint(dim,(room%13)-5)}
+    let lamp=if hotel {[0xffdf9cu32,0xc7d6e4,0xf1b673,0xffeabb][(room%4).to_u64()]}
+        else {[0xffb762u32,0xffd487,0xffdfb7,0xdf9150][(room%4).to_u64()]}
+    let rate=if room%7==0 {239u32} else if room%3==0 {121} else {188}
+    twilight(lamp,dim,rate*grand_night(l).to_u32()/256)
+}
+
+priv fn ave_wall(mut g:[u32],mut d:[u16],v:LaView,l:BasinLight,t:AveTime,b:AveBlock,
+        c:AveColor,x:i32,front:f64,start:i32,end:i32,dist:f64,edge:i32) {
+    let hotel=b.skin==1
+    let commercial=b.skin==0
+    let room=if hotel {3.14f64} else if commercial {4.5} else {2.87}
+    let pitch=if commercial {51i32} else if hotel {34} else {32}
+    let along=dist/room
+    let corner=b.skin==2 && b.high>50.0 && (dist<4.18 || dist>b.w-3.83)
+    let direct=std.f64.clamp( -l.shift.y*1.6, -1.0,1.0)
+    let light=(direct*l.strength.to_f64()*0.13).to_i32()
+    let shade=if edge==0 {light+3} else { -21}
+    let face=if corner {twilight(c.wall,c.pane,78)} else {tint(c.wall,shade)}
+    let glass=tint(c.pane,shade/2)
+    let scale=10.0/(0.2725*v.zoom)
+    let top=(b.high*10.0+0.5).to_i32()
+    for y in start..end {
+        let at=(1280*y+x).to_u64()
+        let z=std.num.min(top-1,std.num.max(0,((front-y.to_f64())*scale+0.5).to_i32()))
+        if d[at].to_i32()>z {continue}
+        d[at]=(z+1).to_u16()
+        let ink=face
+        if b.skin<=2 {
+            let story=z/pitch
+            let h=z%pitch
+            let offset=if hotel && story%2==0 {0.41f64} else {0.0}
+            let bay=along+offset
+            let column=bay.to_i32()
+            let lateral=bay-column.to_f64()
+            let pier=if corner {lateral<0.08} else if hotel {lateral<0.29}
+                else if commercial {lateral<0.13} else {lateral<0.24}
+            let inside=h>=(if corner {2i32} else {6}) && h<pitch-3
+            let opening=if v.zoom>=1.83 {inside && !pier} else {
+                inside && (column+story)%5!=0
+            }
+            if top-z<7 {ink=c.lip}
+            else if opening {
+                ink=ave_window(l,t,b.skin,column+edge*57,story,glass)
+                if hotel && z>=215 && z<249 && t.pool {ink=twilight(c.light,ink,129)}
+                if commercial && h>pitch-10 {ink=twilight(c.light,ink,128)}
+            } else if h<3 {ink=tint(face, -20)}
+        } else if b.skin==3 && (dist.to_i32()%3)==0 {ink=tint(face, -12)}
+        g[at]=ink
+    }
+}
+
+// Each column intersects the actual projected quadrilateral. Choose
+// the nearest face and keep any higher registered building in front.
+priv fn ave_draw(mut g:[u32],mut d:[u16],v:LaView,l:BasinLight,t:AveTime,b:AveBlock) {
+    let corners=ave_corners(v,b)
+    let lo=1280.0f64
+    let hi=0.0f64
+    let top=832.0f64
+    let bottom=0.0f64
+    let scale=0.2725*v.zoom
+    for p in corners {
+        lo=std.f64.min(lo,p.x)
+        hi=std.f64.max(hi,p.x)
+        top=std.f64.min(top,p.y-scale*b.high)
+        bottom=std.f64.max(bottom,p.y-scale*b.low)
+    }
+    if lo>=1280.0 || hi<0.0 || top>=832.0 || bottom<0.0 {return}
+    let first=std.num.max(0,std.f64.ceil(lo).to_i32())
+    let last=std.num.min(1280,std.f64.ceil(hi).to_i32())
+    let c=ave_finish(l,t,b)
+    let h=(b.high*10.0+1.5).to_u16()
+    for x in first..last {
+        let rear=100000.0f64
+        let front= -100000.0f64
+        let edge=0i32
+        let distance=0.0f64
+        for j in 0u64..4 {
+            let p=corners[j]
+            let q=corners[(j+1)%4]
+            if (p.x<=x.to_f64())==(q.x<=x.to_f64()) {continue}
+            let u=(x.to_f64()-p.x)/(q.x-p.x)
+            let y=p.y+u*(q.y-p.y)
+            rear=std.f64.min(rear,y)
+            if y>front {
+                front=y
+                edge=j.to_i32()
+                distance=u*(if j%2==0 {b.w} else {b.h})
+            }
+        }
+        if rear>=front {continue}
+        let back=std.num.max(0,std.f64.ceil(rear-b.high*scale).to_i32())
+        let lip=std.num.clamp(std.f64.ceil(front-b.high*scale).to_i32(),0,832)
+        let foot=std.num.min(832,std.f64.ceil(front-b.low*scale).to_i32())
+        for y in back..lip {
+            let i=(y*1280+x).to_u64()
+            if d[i]>=h {continue}
+            d[i]=h
+            let rim=y==back && back>0 && b.skin<4
+            g[i]=if rim {c.lip} else {c.cap}
+        }
+        if lip<foot {ave_wall(mut g,mut d,v,l,t,b,c,x,front,lip,foot,distance,edge)}
+    }
+}

@@ -8,8 +8,8 @@ from zipfile import ZipFile
 
 from assemble import PINS, assemble
 
-ZIP_BYTES = 96255737
-ZIP_SHA = "a775b03efcf0e02e2ed034b65a03c5f67347303b7adcd4681d5c87ed601e3a45"
+ZIP_BYTES = 114723095
+ZIP_SHA = "4c4c8154e16ad1065669a93b53520c79d2534bd2dfa92b500cacb3fb3748bc37"
 
 
 def read_archive(archive, folder):

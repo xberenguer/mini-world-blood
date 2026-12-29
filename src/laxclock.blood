@@ -1,0 +1,132 @@
+namespace projector
+
+// Physical pavement ends in metres relative to LA City Hall. All four
+// axes point west. The inner pair has displaced landing thresholds.
+// FAA effective 2026-12-24 via AirNav, details in tools/terrain/LAX.md.
+@derive(Copy)
+struct LaxStrip {
+    e:f64,n:f64,de:f64,dn:f64,length:f64,half:f64
+    near:f64,far:f64,arrival:bool,exit:f64,side:f64
+}
+
+fn lax_strip(index:u64)->LaxStrip {
+    let east=[ -14832.46f64, -14566.69, -12801.88, -13076.99]
+    let north=[ -11083.36f64, -11268.95, -12466.88, -12742.09]
+    let west=[ -17536.49f64, -17864.23, -16716.83, -16438.16]
+    let south=[ -11377.80f64, -11627.95, -12893.23, -13108.09]
+    let near=[0.0f64,244.14,291.69,0.0]
+    let far=[0.0f64,163.68,253.59,0.0]
+    let x=west[index]-east[index]
+    let y=south[index]-north[index]
+    let length=std.f64.sqrt(x*x+y*y)
+    LaxStrip{e:east[index],n:north[index],de:x/length,dn:y/length,length:length,
+        half:if index==3 {30.48} else {22.86},near:near[index],far:far[index],
+        arrival:index==0 || index==3,exit:if index==0 {1820.0} else {1780.0},
+        side:if index<2 {1.0} else { -1.0}}
+}
+
+@inline
+fn lax_xy(r:LaxStrip,s:f64,t:f64)->MapPin {
+    MapPin{x:r.e+s*r.de-t*r.dn,y:r.n+s*r.dn+t*r.de}
+}
+
+// West-flow movements averaged from the hourly bars on page 16 of
+// LAWA's fourth quarter 2025 noise report. Only the four primary roles
+// are modeled. North/south ratios follow the three periods on page 15.
+fn lax_hour(i:u64,h:u64)->i64 {
+    let out=[28i64,10,3,2,3,11,28,35,44,50,49,47,37,45,39,32,33,28,33,34,26,29,31,36]
+    let inc=[8i64,3,2,1,3,6,15,33,45,40,38,41,40,35,36,36,39,46,38,41,45,46,34,23]
+    let arrival=i==0 || i==3
+    let total=if arrival {inc[h]} else {out[h]}
+    let dark=h<7 || h>=22
+    let a=if arrival {if dark {30i64} else {44}} else {if dark {25} else {40}}
+    let b=if arrival {if dark {44i64} else if h<19 {46} else {47}}
+        else {if dark {63} else if h<19 {46} else {48}}
+    let north=(total*a+(a+b)/2)/(a+b)
+    if i<2 {north} else {total-north}
+}
+
+// Assign each aircraft once in UTC. The slot offset staggers the four
+// runways. The Pacific clock selects the hourly total, including DST.
+fn lax_stamp(i:u64,key:i64,j:i64,n:i64)->(i64,i64) {
+    let offset=[ -32000i64, -49000,34000,43000]
+    let ticket=key*512+i.to_i64()*64+j
+    let spread=(auto_seed(ticket,10291)%18001).to_i64()-9000
+    (key*3600000+(2*j+1)*1800000/n+offset[i]+spread,ticket)
+}
+
+@derive(Copy)
+struct LaxFlight {
+    e:f64=0.0,n:f64=0.0,de:f64=0.0,dn:f64=0.0,z:f64=0.0,tilt:f64=0.0,
+    weight:f64=0.0,ticket:i64=0,model:Airframe=Airframe{}
+}
+
+fn lax_type(ticket:i64)->Airframe {
+    let id=auto_seed(ticket,10297)%100
+    if id<27 {airframe("B738","")}
+    else if id<53 {airframe("A21N","")}
+    else if id<70 {airframe("A321","")}
+    else if id<82 {airframe("A320","")}
+    else if id<92 {airframe("B789","")}
+    else {airframe("B77W","")}
+}
+
+// The first stretch only, stopping before the parallel runway.
+fn lax_turn(r:LaxStrip,roll:f64)->f64 {
+    r.side*0.50*(if roll<56.0 {roll*roll/112.0} else {roll-28.0})
+}
+
+// Modelled final approach, braking and the beginning of a rapid exit.
+// On the inner pair, line-up leads into a constant-acceleration roll
+// then a smooth climb. The same ground distance holds at both joins.
+fn lax_flight(r:LaxStrip,ticket:i64,t:f64)->LaxFlight {
+    let model=lax_type(ticket)
+    let heavy=model.length>5200
+    let s=0.0
+    let across=0.0
+    let turn=0.0
+    let height=0.0
+    let tilt=0.0
+    let opacity=1.0
+    if r.arrival {
+        let speed=if heavy {73.0} else {69.0}
+        let touch=if heavy {346.0} else {310.0}
+        let exit=r.exit+(if heavy {200.0} else {0.0})
+        let duration=2.0*(exit-touch)/(speed+12.0)
+        if t<0.0 {
+            s=touch+t*speed
+            let gap= -t*speed
+            height=0.052408*(if gap<90.0 {gap*gap/180.0} else {gap-45.0})
+            tilt=0.04+0.04*la_101_taper(1.0+t/4.0)
+            opacity=la_101_taper((t+115.0)/12.0)
+        } else if t<=duration {
+            s=touch+speed*t-0.5*(speed-12.0)*t*t/duration
+            tilt=0.08*(1.0-la_101_taper(t/3.5))
+        } else {
+            let roll=(t-duration)*12.0
+            s=exit+roll
+            turn=r.side*0.50*std.f64.min(1.0,roll/56.0)
+            across=lax_turn(r,roll)
+            opacity=1.0-la_101_taper((roll-118.0)/72.0)
+        }
+    } else {
+        let v=if heavy {85.0} else {78.0}
+        let roll=if heavy {53.0} else {42.0}
+        let start=r.near+48.0
+        let u=std.f64.max(0.0,t)
+        opacity=la_101_taper((t+10.0)/7.0)*(1.0-la_101_taper((t-116.0)/12.0))
+        if u<roll {
+            s=start+0.5*v*u*u/roll
+            tilt=0.12*la_101_taper((u-roll+3.0)/3.0)
+        } else {
+            let climb=u-roll
+            s=start+0.5*v*roll+v*climb
+            height=7.4*(if climb<4.0 {climb*climb/8.0} else {climb-2.0})
+            tilt=0.12
+        }
+    }
+    let p=lax_xy(r,s,across)
+    let norm=1.0/std.f64.sqrt(1.0+turn*turn)
+    LaxFlight{e:p.x,n:p.y,de:(r.de-turn*r.dn)*norm,dn:(r.dn+turn*r.de)*norm,
+        z:height,tilt:tilt,weight:opacity,ticket:ticket,model:model}
+}

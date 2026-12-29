@@ -1,0 +1,117 @@
+namespace projector
+
+// Local east and north in the shared Mojave sky. The sine/cosine
+// constants are for the airport camera in EPSG:32611 at 369871,3756574.
+priv fn lax_shadow(ms:i64)->MapPin {
+    let sky=mojave_sky(ms)
+    let m=0.999698025*sky.meridian-0.024573532*sky.east
+    let e=0.999698025*sky.east+0.024573532*sky.meridian
+    let n=0.829607081*sky.pole-0.558347644*m
+    let up=std.f64.max(0.14,0.558347644*sky.pole+0.829607081*m)
+    MapPin{x: -(0.999905829*e+0.013723452*n)/up,
+        y: -(0.999905829*n-0.013723452*e)/up}
+}
+
+// Use the shared airframe plan in local fuselage coordinates. The
+// airport overview expands small silhouettes until their tips resolve.
+// Ground positions, altitude and shadow displacement stay in metres.
+priv fn lax_jet(mut view:[u32],depth:[u16],v:LaView,p:LaxFlight,ms:i64,day:u32,
+        shift:MapPin,shadow:bool)->bool {
+    let h=p.z+(if p.model.length>=5200 {5.1} else {3.2})
+    let center=if shadow {la_xy(v,p.e+h*shift.x,p.n+h*shift.y,0.0)}
+        else {la_xy(v,p.e,p.n,h)}
+    let z=v.zoom*std.f64.clamp(1.25/v.zoom,1.0,2.9)
+    let length=z*p.model.length.to_f64()/3240.0
+    let width=z*p.model.span.to_f64()/2800.0
+    let fx=length*(0.277079*p.de-0.267761*p.dn)
+    let fy= -length*(0.186376*p.de+0.195327*p.dn+(if shadow {0.0} else {0.2725*p.tilt}))
+    let sx= -width*(0.277079*p.dn+0.267761*p.de)
+    let sy=width*(0.186376*p.dn-0.195327*p.de)
+    let inv=1.0/(fx*sy-fy*sx)
+    let rx=std.f64.max(17.0*std.f64.abs(fx)+5.5*std.f64.abs(sx),
+        6.0*std.f64.abs(fx)+14.5*std.f64.abs(sx))+4.0
+    let ry=std.f64.max(17.0*std.f64.abs(fy)+5.5*std.f64.abs(sy),
+        6.0*std.f64.abs(fy)+14.5*std.f64.abs(sy))+4.0
+    if center.x< -rx || center.x>=1280.0+rx || center.y< -ry || center.y>=832.0+ry {return false}
+    let plan=jet_plan(p.model)
+    let trim=[0x2658afu32,0x158b82,0xdf4c38,0x3c4e83,0xf39a29]
+    let tail=trim[auto_seed(p.ticket,10805).to_u64()%5]
+    let hull=twilight(0xfffefb,0xa0b6d6,day)
+    let wing=twilight(0xc4d0da,0x7184ad,day)
+    let grain=0.32*std.f64.min(length,width)
+    let gain=p.weight*la_101_taper((v.zoom-0.065)/0.14)
+    let lights=(256-day).to_f64()/256.0
+    let flash=(ms+auto_seed(p.ticket,11101).to_i64())%1350<113
+    let lit=(if flash {1.00} else {0.76})*(0.19+0.81*lights)
+    let shade=0.54*day.to_f64()/256.0*(1.0-la_101_taper(h/320.0))
+    let x0=std.f64.max(0.0,center.x-rx).to_i32()
+    let x1=std.f64.min(1280.0,center.x+rx+1.0).to_i32()
+    let y0=std.f64.max(0.0,center.y-ry).to_i32()
+    let y1=std.f64.min(832.0,center.y+ry+1.0).to_i32()
+    let seen=false
+    for y in y0..y1 {
+        let dy=y.to_f64()-center.y
+        for x in x0..x1 {
+            let at=(1280*y+x).to_u64()
+            if depth[at]!=0 && (shadow || depth[at].to_f64()>10.0*h+1.0) {continue}
+            let dx=x.to_f64()-center.x
+            let a=(dx*sy-dy*sx)*inv
+            let b=(dy*fx-dx*fy)*inv
+            let t=std.f64.abs(b)
+            let shape=jet_outline(plan,a,t)
+            let cover=0.56+grain*shape.edge
+            if shadow {
+                if cover>0.0 {la_mix(mut view,at,0x0d1427,gain*shade*std.f64.min(1.0,cover))}
+                continue
+            }
+            let back=view[at]
+            let color=la_101_ink(back,0x101627,0.94*std.f64.min(1.0,cover+1.06))
+            if cover>0.0 {
+                let body=if a< -9.6 {tail} else if shape.body>0.0 {hull}
+                    else if shape.engine>0.0 {0x485773u32} else {wing}
+                if a>12.1 && a<13.5 && shape.body>0.0 {body=0x1d3652}
+                color=la_101_ink(color,body,cover)
+            }
+            let scale=std.f64.min(1.15,grain)
+            let tip=lax_bleed(a+3.8,t-13.75,scale)
+            let front=lax_bleed(a-14.6,t,scale*0.72)
+            let nav=if flash {0xf8ffffu32} else if b>0.0 {0xff2612} else {0x27ff9d}
+            color=la_101_ink(color,nav,tip*lit)
+            color=la_101_ink(color,0xfff4cd,front*lights)
+            if color!=back {
+                la_mix(mut view,at,color,gain)
+                seen=true
+            }
+        }
+    }
+    seen
+}
+
+// One previous and one following hour cover every takeoff and landing.
+// Cull before computing the plane model. The current camera never
+// participates in slot selection or motion.
+fn la_lax_aircraft(mut view:[u32],depth:[u16],v:LaView,ms:i64,day:i32)->i32 {
+    if view.len()!=1280*832 || depth.len()!=view.len() || !lax_visible(v) ||
+            ms<1577836800000 || ms>4102444800000 {return 0}
+    let level=std.num.clamp(day,0,256).to_u32()
+    let shift=lax_shadow(ms)
+    let count=0i32
+    for key in ms/3600000-1..ms/3600000+2 {
+        let h=rim_hour(key).index%24
+        for i in 0u64..4 {
+            let n=lax_hour(i,h)
+            for j in 0i64..n {
+                let (time,id)=lax_stamp(i,key,j,n)
+                let age=ms-time
+                if age< -115000 || age>128000 {continue}
+                let p=lax_flight(lax_strip(i),id,age.to_f64()/1000.0)
+                if p.weight<=0.0 {continue}
+                if level>0 && p.z<320.0 {
+                    let _=lax_jet(mut view,depth,v,p,ms,level,shift,true)
+                }
+                if lax_jet(mut view,depth,v,p,ms,level,shift,false) {count+=1}
+            }
+        }
+    }
+    count
+}

@@ -1,0 +1,109 @@
+namespace projector
+
+// Local section, back edge Y/Z, trough Y/Z, near edge Y/Z, followed
+// by the terrace Y/Z. Rounded measurements from the B23 point cloud.
+@derive(Copy)
+struct HallSpan {
+    x:f64,back:f64,high:f64,axis:f64,sag:f64,front:f64,rise:f64,toe:f64,deck:f64
+}
+
+priv fn hall_span(x:f64,y:f64,z:f64,b:f64,c:f64,u:f64,h:f64,t:f64,w:f64)->HallSpan {
+    HallSpan{x:x,back:y,high:z,axis:b,sag:c,front:u,rise:h,toe:t,deck:w}
+}
+
+priv fn hall_sections()->[HallSpan;17] {
+    [
+        hall_span( -32.0,27.5,36.4,8.0,32.7, -19.5,38.3, -37.9,23.3),
+        hall_span( -27.0,31.6,35.0,12.4,31.2, -22.3,38.4, -36.7,22.8),
+        hall_span( -22.0,32.4,34.2,8.4,31.5, -25.1,38.5, -34.2,20.3),
+        hall_span( -17.0,32.1,33.1,8.0,30.7, -27.5,38.4, -36.3,20.5),
+        hall_span( -12.0,31.1,32.4,6.8,30.0, -30.6,38.4, -42.6,21.1),
+        hall_span( -7.0,36.4,39.1,3.8,30.4, -33.0,38.5, -48.5,22.9),
+        hall_span( -2.0,46.6,42.3, -1.2,30.7, -35.6,38.4, -47.7,23.2),
+        hall_span(3.0,46.6,42.5, -4.0,30.8, -39.0,38.4, -46.8,22.0),
+        hall_span(8.0,43.4,42.6, -5.9,30.7, -40.9,38.5, -50.5,18.1),
+        hall_span(13.0,41.3,42.5, -8.2,30.6, -39.9,38.0, -42.8,17.0),
+        hall_span(18.0,39.7,42.3, -14.2,30.4, -30.5,35.8, -39.2,16.4),
+        hall_span(23.0,38.4,42.0, -13.9,30.4, -27.7,30.9, -37.8,14.2),
+        hall_span(28.0,35.3,40.1, -12.7,30.7, -26.2,32.3, -35.2,12.7),
+        hall_span(33.0,29.4,41.8, -8.7,30.2, -26.3,33.4, -35.7,12.4),
+        hall_span(38.0,27.3,42.3, -5.4,31.3, -25.5,34.5, -31.9,12.4),
+        hall_span(43.0,24.4,43.5, -9.6,30.7, -24.0,35.8, -32.4,14.0),
+        hall_span(47.8,22.3,43.6, -4.1,31.9, -21.0,36.7, -29.7,15.0)
+    ]
+}
+
+priv fn hall_fold(s:HallSpan,kind:i32,t:f64)->HallPoint {
+    if kind==0 {
+        let k=1.0-t
+        return hall_at(s.x,s.axis+k*(s.back-s.axis),s.sag+k*k*(s.high-s.sag))
+    }
+    if kind==1 {
+        return hall_at(s.x,s.axis+t*(s.front-s.axis),s.sag+t*t*(s.rise-s.sag))
+    }
+    let sweep=t*(1.0-t)
+    hall_at(s.x,s.front+t*(s.toe-s.front)+sweep*7.4,s.rise+t*(s.deck-s.rise))
+}
+
+priv fn hall_ribbon(mut g:[u32],mut d:[u16],v:LaView,l:HallLight) {
+    let sections=hall_sections()
+    let count=if v.zoom<2.0 {5i32} else if v.zoom<4.5 {9} else {15}
+    for i in 0u64..16 {
+        let a=sections[i]
+        let b=sections[i+1]
+        let x=(a.x+b.x)*0.5
+        for kind in 0i32..3 {
+            let p=hall_fold(a,kind,0.0)
+            let q=hall_fold(b,kind,0.0)
+            for j in 1i32..=count {
+                let t=j.to_f64()/count.to_f64()
+                let m=hall_fold(a,kind,t)
+                let n=hall_fold(b,kind,t)
+                let steel=hall_steel(l,x,t-0.5/count.to_f64(),kind)
+                let gap=if kind==2 && i>=11 {18i32} else if kind==2 && i>=5 { -13} else {0}
+                hall_face(mut g,mut d,v,p,q,n,m,tint(steel,gap))
+                p=m
+                q=n
+            }
+        }
+        // The south lip breaks sharply at the edge of the auditorium.
+        let p=hall_fold(a,1,1.0)
+        let q=hall_fold(b,1,1.0)
+        let w=std.f64.clamp(2.72/v.zoom,0.44,1.25)
+        hall_face(mut g,mut d,v,p,q,hall_at(q.x,q.y,q.z-w),hall_at(p.x,p.y,p.z-w),l.edge)
+    }
+    hall_lips(mut g,mut d,v,l,sections)
+}
+
+// A second break in the returns runs from the north crown down toward
+// Grand Avenue, where the edge of the curving skin turns up sharply.
+priv fn hall_lips(mut g:[u32],mut d:[u16],v:LaView,l:HallLight,sections:[HallSpan]) {
+    let edge=[43.6f64,40.8,35.8,32.0,28.1,23.1,18.3,13.3,9.4,6.9,4.7]
+    let rim=[41.4f64,39.4,38.7,38.3,37.7,37.4,37.2,37.5,37.7,38.0,38.2]
+    for i in 0u64..10 {
+        let a=sections[i+6]
+        let b=sections[i+7]
+        let p=hall_at(a.x,a.back,a.high)
+        let q=hall_at(b.x,b.back,b.high)
+        for j in 1i32..=8 {
+            let f=j.to_f64()/8.0
+            let m=hall_at(a.x,a.back+f*(edge[i]-a.back),a.high+f*(rim[i]-a.high))
+            let n=hall_at(b.x,b.back+f*(edge[i+1]-b.back),b.high+f*(rim[i+1]-b.high))
+            let ink=hall_steel(l,33.0-a.x,f,1)
+            hall_face(mut g,mut d,v,p,q,n,m,ink)
+            p=m
+            q=n
+        }
+        let k=std.f64.clamp(3.4/v.zoom,1.65,3.2)
+        hall_face(mut g,mut d,v,p,q,hall_at(q.x,q.y,q.z-k),hall_at(p.x,p.y,p.z-k),l.shadow)
+    }
+    // The west roof meets a shorter raised shoulder beside the garden.
+    let base=hall_at( -32.0,25.7,36.6)
+    let joint=hall_at( -27.1,12.1,37.9)
+    let toe=hall_at( -12.3, -4.7,32.4)
+    let aft=hall_at( -30.2,14.4,32.6)
+    let near=hall_at( -17.8,3.1,36.5)
+    hall_face(mut g,mut d,v,base,joint,near,aft,hall_steel(l,0.0,0.46,1))
+    hall_face(mut g,mut d,v,aft,near,toe,hall_at( -26.5,4.6,32.2),hall_steel(l,0.0,0.83,2))
+    hall_face(mut g,mut d,v,near,joint,hall_at( -16.2,8.0,31.1),toe,l.edge)
+}

@@ -726,3 +726,17 @@ that check, with one frame submission gap of 40 ms. The 258 terrain tests,
 Next, examine places such as Briar Knoll where the projected building would
 hide a sidewalk. Check road elevation and foreground depth there before
 admitting more outlines. Retain drainage basins and confirmed open ground.
+
+### A smaller elevation download for the two cities
+
+The hosted survey now groups the four byte channels into blocks of 24
+rows. The first row predicts from the west. Later rows predict from the
+north, and the low elevation byte also records changes in the slope. The
+viewer restores each block before Blood sees it. A previous d1 site and
+an unpacked site still load through their original paths.
+
+The rehearsal transferred 121,307,013 compressed bytes for the elevation
+grid, down from 147,988,809. All 352,548,900 decoded bytes matched the
+survey. The five preparation checks, 57 stream tests and 87 repeated
+browser views passed. The test used the actual chunk decoder with both
+fragmented streams and multiple blocks arriving together.
