@@ -9,6 +9,11 @@ ff=${FFMPEG:-ffmpeg}
 regional_only=0
 la_only=0
 drive_only=0
+weather_only=0
+if [[ $mode == render && $# == 4 && $2 == --weather ]]; then
+    weather_only=1
+    set -- render "$3" "$4"
+fi
 if [[ $mode == render && $# == 4 && $2 == --drive ]]; then
     drive_only=1
     set -- render "$3" "$4"
@@ -32,7 +37,7 @@ elif [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
     out="$parent/$(basename -- "$3")"
     mkdir -- "$out"
 elif [[ $mode != check || $# -gt 1 ]]; then
-    echo 'Usage: tools/gallery.sh check | tools/gallery.sh survey MAPS | tools/gallery.sh render [--la|--drive] MAPS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
+    echo 'Usage: tools/gallery.sh check | tools/gallery.sh survey MAPS | tools/gallery.sh render [--la|--drive|--weather] MAPS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
     exit 2
 fi
 work=$(mktemp -d)
@@ -49,7 +54,22 @@ cd "$work"
 blood build projector.main --release -o gallery
 gallery="$work/gallery"
 cd "$work/capture"
-if (( drive_only )); then
+if (( weather_only )); then
+    # Only pinned public editions, even when a working directory also
+    # contains a current report, a local overlay or an optional map.
+    python3 -BS - "$root/web" "$maps" <<'PYWX'
+from pathlib import Path
+import sys
+sys.path.insert(0,sys.argv[1])
+from drive.assemble import PINS as DRIVE, read
+from la.assemble import PINS as LA
+from observations import REGIONAL_PINS
+for pin in (*DRIVE,*LA,*REGIONAL_PINS):
+    data = read(Path(sys.argv[2]),pin)
+    with open(pin[0],"xb") as out:
+        out.write(data)
+PYWX
+elif (( drive_only )); then
     # This branch reads only the four pinned public surveys. It never
     # opens the Vegas scene, a local wallpaper or a recording pack.
     python3 -BS - "$root/web/drive" "$maps" <<'PYDRIVE'
@@ -205,7 +225,9 @@ encode() {
 
 # name, epoch ms, pan x/y, first column/row, width/height in cells,
 # frame count, simulation step in ms, playback fps, still frame index.
-if (( drive_only )); then
+if (( weather_only )); then
+    cp "$root/tools/weather-shots.txt" shots
+elif (( drive_only )); then
     cp "$root/tools/drive-shots.txt" shots
 elif (( la_only )); then
     cp "$root/tools/la-shots.txt" shots
@@ -285,9 +307,17 @@ SHOTS
 fi
 # A final field identifies LA and drive zoom in thousandths. The regular
 # Vegas archive command and Pages manifests remain independent.
-if [[ $mode == check ]]; then cat "$root/tools/la-shots.txt" "$root/tools/drive-shots.txt" >> shots; fi
+if [[ $mode == check ]]; then cat "$root/tools/la-shots.txt" "$root/tools/drive-shots.txt" "$root/tools/weather-shots.txt" >> shots; fi
 while read -r name ms x y col row cols rows frames step fps poster zoom; do
-    if [[ $name == drive-* ]]; then
+    if [[ $name == weather-* ]]; then
+        [[ $zoom =~ ^[0-9]+$ && ( $mode == check || $weather_only == 1 ) ]]
+        case "$name" in
+            weather-la-*) capture=--la-weather ;;
+            weather-drive-*) capture=--drive-weather ;;
+            weather-earth-*) capture=--earth-weather ;;
+            *) exit 2 ;;
+        esac
+    elif [[ $name == drive-* ]]; then
         [[ $zoom =~ ^[0-9]+$ && ( $mode == check || $drive_only == 1 ) ]]
     elif [[ $name == la-* ]]; then
         [[ $zoom =~ ^[0-9]+$ && ( $mode == check || $la_only == 1 ) ]]
@@ -305,7 +335,7 @@ while read -r name ms x y col row cols rows frames step fps poster zoom; do
     if [[ $mode != check ]]; then
         # Bash 3.2 treats an empty array as unset with nounset enabled.
         args=("$capture" "$ms" "$x" "$y" "$col" "$row" "$cols" "$rows" "$frames" "$step")
-        if (( la_only || drive_only )); then args+=("$zoom"); fi
+        if (( la_only || drive_only || weather_only )); then args+=("$zoom"); fi
         if [[ $name == regional-* ]]; then args+=("$regional_option"); fi
         if [[ $name == return-home ]]; then args+=(--return-home); fi
         if [[ $name == bepis* || $name == orbit-* ]]; then args+=(--require-bepis); fi
