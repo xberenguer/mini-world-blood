@@ -1,0 +1,151 @@
+namespace projector
+
+@derive(Copy)
+struct EarthCloud {
+    cover:f64= -1.0
+    slope:f64=0.0
+    opacity:f64=1.0
+    cast:f64=0.0
+    top:f64=0.0
+}
+
+// Whole-grid sample indices. ECM1 starts five degrees west of the date
+// line and continues east across it. Its 255 sentinel casts no shadow.
+@inline
+fn earth_mask_node(masks:[u8],offset:u64,x:i32,y:i32)->f64 {
+    if offset==0 || y<144 || y>=304 {return -1.0}
+    let u=(x+20)%1440
+    if u>=384 {return -1.0}
+    let v=masks[offset+((y-144)*384+u).to_u64()]
+    if v>100 { -1.0} else {v.to_f64()*0.01}
+}
+
+@inline
+priv fn earth_cover_square(nw:f64,ne:f64,sw:f64,se:f64,a:f64,b:f64,p:EarthHit)->EarthCloud {
+    let north=ridge_lerp(nw,ne,a)
+    let south=ridge_lerp(sw,se,a)
+    let c=ridge_lerp(north,south,b)
+    // Approximate the sunward change across one sample. Taper the gradient
+    // along cell edges where the bilinear slope is discontinuous.
+    let dx=ridge_lerp(ne-nw,se-sw,b)*(4.0*a*(1.0-a))
+    let dy=(north-south)*(4.0*b*(1.0-b))
+    EarthCloud{cover:c,slope:p.sun.east*dx+p.sun.north*dy}
+}
+
+@inline
+fn earth_cloud_grid(f:EarthCloudFrame,p:EarthHit,models:[u8],masks:[u8])->EarthCloud {
+    let u=(p.lon+180.0)*4.0
+    let v=(90.0-p.lat)*4.0
+    let x=std.f64.floor(u).to_i32()
+    let y=std.num.clamp(std.f64.floor(v).to_i32(),0,720)
+    let a=u-x.to_f64()
+    let b=v-y.to_f64()
+    x=(x%1440+1440)%1440
+    let next=(x+1)%1440
+    let row=std.num.min(y+1,720)
+    let result=EarthCloud{}
+    if f.model>0 {
+        let j=f.model+y.to_u64()*1440
+        let k=f.model+row.to_u64()*1440
+        let nw=models[j+x.to_u64()].to_f64()*0.01
+        let ne=models[j+next.to_u64()].to_f64()*0.01
+        let sw=models[k+x.to_u64()].to_f64()*0.01
+        let se=models[k+next.to_u64()].to_f64()*0.01
+        result=earth_cover_square(nw,ne,sw,se,a,b,p)
+    }
+    if f.mask==0 || y<144 || y>=303 || (x>=364 && x<1419) {return result}
+    let nw=earth_mask_node(masks,f.mask,x,y)
+    let ne=earth_mask_node(masks,f.mask,next,y)
+    let sw=earth_mask_node(masks,f.mask,x,row)
+    let se=earth_mask_node(masks,f.mask,next,row)
+    if nw>=0.0 && ne>=0.0 && sw>=0.0 && se>=0.0 {
+        return earth_cover_square(nw,ne,sw,se,a,b,p)
+    }
+    // The swath ends along a curve. Smoothly hand back to the model over
+    // the last cell without interpreting missing observations as clear.
+    if result.cover<0.0 || (nw<0.0 && ne<0.0 && sw<0.0 && se<0.0) {return result}
+    let base=result.cover
+    earth_cover_square(if nw<0.0 {base} else {nw},if ne<0.0 {base} else {ne},
+        if sw<0.0 {base} else {sw},if se<0.0 {base} else {se},a,b,p)
+}
+
+// Forward counterpart of mojave_basis, restricted to the MWX1 region.
+// WGS84 / UTM zone 11N. Also return the grid convergence in radians.
+fn earth_weather_utm(lat:f64,lon:f64)->(f64,f64,f64) {
+    let phi=lat*EARTH_RAD
+    let d=(lon+117.0)*EARTH_RAD
+    let s=std.f64.sin(phi)
+    let c=std.f64.cos(phi)
+    let s2=2.0*s*c
+    let c2=c*c-s*s
+    let s4=2.0*s2*c2
+    let s6=s4*c2+(2.0*c2*c2-1.0)*s2
+    let m=6364902.166302432*phi-16032.09292982233*s2+16.825467847777546*s4-0.021792045906*s6
+    let e2=0.0066943799901413165
+    let ep=e2/(1.0-e2)
+    let k=6375585.7452/std.f64.sqrt(1.0-e2*s*s)
+    let t=s*s/(c*c)
+    let h=ep*c*c
+    let a=d*c
+    let u=a*a
+    let x=500000.0+k*a*(1.0+u*((1.0-t+h)/6.0+u*(5.0-18.0*t+t*t+72.0*h-58.0*ep)/120.0))
+    let y=m+k*(s/c)*u*(0.5+u*((5.0-t+9.0*h+4.0*h*h)/24.0+
+        u*(61.0-58.0*t+t*t+600.0*h-330.0*ep)/720.0))
+    (x,y,s*d*(1.0+u*(1.0+3.0*h)/3.0))
+}
+
+@inline
+priv fn earth_pixel_cloud(q:RegionReturn)->f64 {
+    if q.cover<0 {return -1.0}
+    if q.state==0 {return 0.0}
+    let actual=if q.state==3 {1.0} else if q.state==2 {0.76} else {0.24}
+    actual*0.58+q.cover.to_f64()*0.0042
+}
+
+fn earth_local_cloud(f:EarthCloudFrame,p:EarthHit,base:EarthCloud,scans:[u8])->EarthCloud {
+    if f.scan.mask&4==0 || p.lat<33.50 || p.lat>36.5 || p.lon< -119.1 || p.lon> -114.7 {return base}
+    let (e,n,angle)=earth_weather_utm(p.lat,p.lon)
+    let q=region_echo(scans,f.scan,e,n)
+    if q.cover<0 {return base}
+    let u=(e-320500.0)/1000.0
+    let v=(4031500.0-n)/1000.0
+    let i=std.f64.floor(u)
+    let j=std.f64.floor(v)
+    let west=320500.0+i*1000.0
+    let north=4031500.0-j*1000.0
+    let nw=earth_pixel_cloud(region_echo(scans,f.scan,west,north))
+    let ne=earth_pixel_cloud(region_echo(scans,f.scan,west+1000.0,north))
+    let sw=earth_pixel_cloud(region_echo(scans,f.scan,west,north-1000.0))
+    let se=earth_pixel_cloud(region_echo(scans,f.scan,west+1000.0,north-1000.0))
+    if nw<0.0 || ne<0.0 || sw<0.0 || se<0.0 {return base}
+    let fine=earth_cover_square(nw,ne,sw,se,u-i,v-j,p)
+    if q.state==0 {fine.cover=0.0}
+    let border=std.f64.min(std.f64.min(u,383.0-u),std.f64.min(v,319.0-v))
+    let w=f.local*roof_curve(border/12.0)
+    let result=base
+    if result.cover<0.0 {result.cover=0.0}
+    result.cover=ridge_lerp(result.cover,fine.cover,w)
+    result.slope=ridge_lerp(base.slope,fine.slope,w)
+    if q.depth>0 {
+        let strength=q.depth.to_f64()/(q.depth.to_f64()+400.0)
+        result.opacity=ridge_lerp(1.0,0.34+0.79*strength,w)
+    }
+    if q.top>0 {
+        result.top=q.top.to_f64()*w
+        // Approximate a sunward column from a fraction of the measured top.
+        // A cloud base, wind or shadow footprint cannot be recovered here.
+        if p.sun.up>0.08 {
+            let scale=std.f64.min(18000.0,q.top.to_f64()*0.64/p.sun.up)
+            let de=(p.sun.east-angle*p.sun.north)*scale
+            let dn=(p.sun.north+angle*p.sun.east)*scale
+            let toward=region_echo(scans,f.scan,e+de,n+dn)
+            let other=earth_pixel_cloud(toward)
+            if other>=0.0 {result.cast=(other-fine.cover)*w}
+            if toward.top>0 {
+                let rise=(toward.top-q.top).to_f64()/2600.0
+                result.slope+=std.f64.clamp(rise,-0.9,0.9)*w
+            }
+        }
+    }
+    result
+}
