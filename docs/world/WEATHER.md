@@ -146,7 +146,7 @@ have their own observation times and end points.
 
 | Viewer | What to use | Source and limits |
 | --- | --- | --- |
-| Earth | Choose a UTC date and **NOAA clouds** on the hosted site. | [One GFS hour and an available GOES-West scan](EARTHVIEW.md). The scan expires after 20 minutes and supplies the same local cloud grid as the ground views. The two bundled dates work offline. |
+| Earth | Choose a UTC date and **NOAA clouds** on the hosted site. | [One GFS hour and an available GOES-West scan](EARTHVIEW.md). The scan expires after 20 minutes and supplies the same local cloud grid as the ground views. Eight bundled times work offline. |
 | Los Angeles | Choose **Weather · 2024 and 2026**, then **Play**. For another time, leave the replay and switch on **Weather**. | A local station estimate can differ across neighborhoods. The status shows the source, with more detail on hover. |
 | Drive | Choose **Weather · 2023–24**. Use the departure clock for other dates. | Weather follows the car as the trip advances. The link uses a departure time and either distance or elapsed time. |
 | Las Vegas | Choose **Weather replays** or use the live airport checkbox under **?**. | The KLAS report and NOAA radar and cloud observations have separate switches. Try the [wind hold at Bellagio](../BELLAGIOWIND.md). |
@@ -186,7 +186,7 @@ network request. The packaged replays run without contacting those providers.
 
 Download [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-routes-20261229/Earth.html), [Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-routes-20261229/Los-Angeles.html)
 or [I-15.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-routes-20261229/I-15.html) and open that file in a desktop browser.
-For native checks, extract [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/weather-crossings-20261229/observations.zip) into
+For native checks, extract [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/weather-rivers-20261229/observations.zip) into
 a separate local data directory. Keep its source notice. The LA and drive
 commands also need the [LA survey](../la/README.md#rebuild-the-viewer)
 and [road survey](DRIVE.md#reproduce-a-frame) respectively. Keep their
