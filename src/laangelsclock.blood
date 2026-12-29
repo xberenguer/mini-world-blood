@@ -1,0 +1,72 @@
+namespace projector
+
+// Estimated dispatches at Angels Flight. Only the public hours,
+// anniversary fare and talk dates come from the published schedules.
+// Both cities keep Pacific time. Lighting comes from the LA caller.
+const AF_OPEN:i32=24300000
+const AF_CLOSE:i32=79200000
+const AF_RIDE:i32=75000
+const AF_BOTTOM:f64=4.5
+const AF_TOP:f64=78.6
+const AF_REST:f64=44.25
+
+@derive(Copy)
+struct AngelsTrip {
+    olivet:f64=AF_REST,age:i32=0,power:i32=0
+    trip:i32=0,up:i32=0,down:i32=0,talk:i32=0
+}
+
+// Integral of a smooth speed ramp, constant cruise and reversed ramp.
+// Start and stop with both speed and acceleration zero.
+priv fn af_motion(elapsed:i32,duration:i32)->f64 {
+    if elapsed<=0 {return 0.0}
+    if elapsed>=duration {return 1.0}
+    let t=elapsed.to_f64()/duration.to_f64()
+    let k=std.f64.min(t,1.0-t)
+    let edge=0.125
+    let u=k/edge
+    let x=if k<edge {edge*u*u*u*(1.0-0.5*u)} else {k-edge*0.5}
+    let s=x/(1.0-edge)
+    if t<=0.5 {s} else {1.0-s}
+}
+
+// An even number of runs per quarter-hour brings both cars back to
+// the same terminals before the modeled headway changes.
+priv fn af_runs(t:VegasTime,nickel:bool)->i32 {
+    let h=t.hour
+    let weekend=t.weekday==6 || t.weekday==0
+    if nickel || (weekend && h>=11 && h<17) {return 6}
+    if h<8 || h>=20 || (weekend && h<10) {return 2}
+    4
+}
+
+priv fn af_trip(now:i64)->AngelsTrip {
+    let t=vegas_date(now)
+    let date=t.year*10000+t.month*100+t.day
+    if date<20231122 {return AngelsTrip{}}
+    let ms=minute_ms(t,now).to_i32()
+    let power=lamp_fade(std.num.min(ms-AF_OPEN+120000,AF_CLOSE+90000-ms),30000)
+    if ms<AF_OPEN || ms>=AF_CLOSE {
+        // Empty moves between the overnight passing loop and platforms.
+        let edge=if ms<AF_OPEN {ms-AF_OPEN+80000} else {AF_CLOSE+55000-ms}
+        let k=af_motion(edge,43000)
+        return AngelsTrip{olivet:AF_REST+k*(AF_BOTTOM-AF_REST),power:power}
+    }
+    let nickel=date==20261231
+    let count=af_runs(t,nickel)
+    let period=900000/count
+    let slot=(ms-AF_OPEN)%900000/period
+    let trip=6*((ms-AF_OPEN)/900000)+slot
+    let seed=auto_seed(date.to_i64(),trip+821)
+    let elapsed=(ms-AF_OPEN)%period-33000-seed%18001
+    let k=af_motion(elapsed,AF_RIDE)
+    let s=if slot%2==0 {k} else {1.0-k}
+    let crowd=if date==20270102 {
+        lamp_fade(std.num.min(ms-43200000,50400000-ms),1650000)
+    } else {0i32}
+    let base=if nickel {7i32} else if count==6 {3} else if count==4 {1} else {0}
+    let up=base+1+seed/29%4
+    let down=base+seed/773%4
+    AngelsTrip{olivet:AF_BOTTOM+(AF_TOP-AF_BOTTOM)*s,power:power,trip:seed,
+        age:elapsed,up:up,down:down,talk:crowd}
+}
