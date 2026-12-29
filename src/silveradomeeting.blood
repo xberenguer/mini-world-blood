@@ -1,0 +1,189 @@
+namespace projector
+
+// Enterprise Town Advisory Board, Silverado Ranch Community Center,
+// 9855 Gilespie Street. Wednesday Dec 30, 2026, 18:00 PST. The county
+// index and agenda agree. See docs/SILVERADOMEETING.md for the
+// December 28 source review, registration limits and replay positions.
+// Three illustrative approaches before the posted start. No observed
+// attendance, identified door, public hours extension or known finish.
+const SILVERADO_MEETING:i64=1798682400000
+
+// Use the selected instant even while the ambient motion clock is being
+// scrubbed. Skip the gap between the first two walkers and the last one.
+fn silverado_meeting_active(p:Pan,now:i64)->bool {
+    if !p.valley || now<SILVERADO_MEETING-300000 || now>=SILVERADO_MEETING-36000 {return false}
+    if now>=SILVERADO_MEETING-247000 && now<SILVERADO_MEETING-80000 {return false}
+    p.x>8079-2560 && p.x<8108 && p.y>5125-1664 && p.y<5167
+}
+
+// USDA NAIP, public ImageServer raster 126221. East and north in metres
+// from the same origin as the park. The parking sidewalk and the west
+// side of the circular forecourt meet short of the apparent east roof.
+// Positions are estimates. Neither walk crosses the planted island.
+priv fn silverado_meeting_path(south:bool,f:f64)->MapPin {
+    let en=if south {
+        traced_walk([ -18.8f64,106.5, -16.4,110.1, -14.0,115.5, -13.3,122.2,
+            -14.0,130.1, -15.2,136.1, -17.0,141.5],f)
+    } else {
+        traced_walk([33.4f64,147.0, 24.3,147.1, 12.1,147.2, 4.9,147.7,
+            -2.4,148.8, -8.5,147.8, -13.3,144.3, -17.0,141.5],f)
+    }
+    site_point(harmony_origin(),en.0,en.1,0.0)
+}
+
+// Alternate feet and the opposite sleeves. The small vertical motion
+// belongs to the stride. All coverage goes through the native cell marks.
+priv fn silverado_meeting_walker(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        q:MapPin,age:i32,coat:u32,power:i32) {
+    let stride=std.f64.sin(std.f64.TAU*(age%1060).to_f64()/1060.0)
+    let shoulder=q.y-2.1-0.17*stride*stride
+    for side in [ -1.0f64,1.0] {
+        let swing=side*stride
+        let shoe=MapPin{x:q.x+side*0.51+0.28*swing,y:q.y-0.36*std.f64.max(0.0,swing)}
+        let arm=MapPin{x:q.x+side*1.05,y:shoulder+0.58+0.39*swing}
+        park_dot(mut pix,mut keys,mut tiles,p,shoe,0x58657b,power)
+        park_dot(mut pix,mut keys,mut tiles,p,arm,coat,power*3/4)
+    }
+    for dx in [ -0.65f64,0.0,0.65] {
+        for dy in [0.0f64,0.86] {
+            park_dot(mut pix,mut keys,mut tiles,p,MapPin{x:q.x+dx,y:shoulder+dy},coat,power)
+        }
+    }
+    park_dot(mut pix,mut keys,mut tiles,p,MapPin{x:q.x,y:shoulder-0.95},0xeec89e,power)
+}
+
+// Call immediately after the registered community center foreground.
+// The center owns map registration. No fields or temporary artwork need
+// to be active. At most two people are in the frame at the same time.
+fn silverado_meeting_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,clock:DistrictClock) {
+    if !silverado_meeting_active(p,clock.now) || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let sky=if clock.sky.interpolated {clock.sky} else {settled(clock.sky)}
+    let dry=256-std.num.clamp(std.num.max(sky.wet,sky.storm_light),0,256)
+    if dry==0 {return}
+    let ms=(clock.now-(SILVERADO_MEETING-300000)).to_i32()
+    for walk in [(0i32,44000i32,false,0x5cddecu32),(22000,31000,true,0xffab62),
+            (220000,44000,false,0xffdb85)] {
+        let age=ms-walk.0
+        if age<0 || age>=walk.1 {continue}
+        let power=lamp_fade(std.num.min(age,walk.1-age),1800)*dry/256
+        if power<=0 {continue}
+        let q=silverado_meeting_path(walk.2,age.to_f64()/walk.1.to_f64())
+        silverado_meeting_walker(mut pix,mut keys,mut tiles,p,q,age,walk.3,power)
+    }
+}
+
+test "Silverado meeting uses one Wednesday and skips the empty minutes" {
+    let posted=1798682400000i64
+    let t=vegas_date(posted)
+    assert t.year==2026 && t.month==12 && t.day==30 && t.weekday==3
+    assert t.hour==18 && t.minute==0 && t.second==0 && t.offset== -480
+    let p=valley_pan(6900,4400)
+    for before in [300000i64,270000,247001,80000,60000,36001] {
+        assert silverado_meeting_active(p,posted-before)
+    }
+    for before in [300001i64,247000,80001,36000,1,0, -1, -3600000] {
+        assert !silverado_meeting_active(p,posted-before)
+    }
+    let at=posted-270000
+    for days in [ -365i64, -7, -1,1,2,3,4,7,365] {
+        assert !silverado_meeting_active(p,at+days*86400000)
+    }
+    assert !silverado_meeting_active(Pan{x:6900,y:4400},at)
+    assert !silverado_meeting_active(valley_pan(5519,4400),at)
+    assert silverado_meeting_active(valley_pan(5520,4400),at)
+    assert !silverado_meeting_active(valley_pan(6900,3461),at)
+    assert silverado_meeting_active(valley_pan(6900,3462),at)
+}
+
+test "Silverado meeting walks converge east of the roof" {
+    // Eastmost apparent roof x at grade is 8077.09. Even the left
+    // sleeve and its fractional coverage must remain beyond it.
+    for south in [false,true] {
+        let ticks=if south {310i32} else {440}
+        let q=silverado_meeting_path(south,0.0)
+        if south {assert q.x>8097.9 && q.x<8098.1 && q.y>5164.8 && q.y<5165.0}
+        else {assert q.x>8105.1 && q.x<8105.3 && q.y>5129.5 && q.y<5129.7}
+        for i in 1i32..=ticks {
+            let a=silverado_meeting_path(south,i.to_f64()/ticks.to_f64())
+            assert a.x>8080.1 && a.x<8105.4 && a.y>5129.5 && a.y<5165.0
+            let d=(a.x-q.x)*(a.x-q.x)+(a.y-q.y)*(a.y-q.y)
+            assert d>0.0036 && d<0.0081
+            q=a
+        }
+        assert q.x>8080.2 && q.x<8080.3 && q.y>5150.5 && q.y<5150.6
+    }
+    for i in 220i32..=440 {
+        let a=silverado_meeting_path(false,i.to_f64()/440.0)
+        let b=silverado_meeting_path(true,(i-220).to_f64()/310.0)
+        assert (a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y)>7.5*7.5
+    }
+}
+
+test "Silverado meeting marks both walkers and rewinds in printable ASCII" {
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let fits=Vec.filled(4096,0u64)
+    let raw=Vec.filled(44*56,0u32)
+    let final=Vec.filled(raw.len(),0u32)
+    let at=1798682130000i64
+    // Shift by single samples, cut through the first walker at two
+    // camera edges, move, clear, revisit and seek back from another day.
+    let clear=Conditions{}
+    let shots=[(at,6900i32,4400i32,true,clear),(at,6901,4400,true,clear),(at,6900,4401,true,clear),
+        (at,6901,4401,true,clear),(at,8085-2560,4400,true,clear),(at,6900,5142-1664,true,clear),
+        (at+5500,6900,4400,true,clear),(at+15000,6900,4400,true,clear),(at+30000,6900,4400,false,clear),
+        (at+210000,6900,4400,true,clear),(at+270000,6900,4400,false,clear),
+        (at-31000,6900,4400,false,clear),(at+86400000,6900,4400,false,clear),
+        (at,6900,4400,false,Conditions{rain:true}),(at,6900,4400,false,Conditions{storm:true}),
+        (at,6900,4400,true,clear)]
+    for i in 0u64..shots.len() {
+        let shot=shots[i]
+        let p=valley_pan(shot.1,shot.2)
+        let active=shot.3
+        let same=shot.0==at && active
+        let phase=if i+1==shots.len() {at+86400000} else {at}
+        let clock=DistrictClock{now:shot.0,phase:phase,sky:shot.4}
+        let tiles=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        silverado_meeting_draw(mut pix,mut keys,mut tiles,p,clock)
+        let hits=0i32
+        for j in 0u64..raw.len() {
+            let x=8072+j.to_i32()%44-p.x
+            let y=5118+j.to_i32()/44-p.y
+            if x>=2560 || y>=1664 {continue}
+            let color=pix[(2560*y+x).to_u64()]
+            if i==0 {raw[j]=color}
+            if same {assert color==raw[j]}
+            if color==0 {continue}
+            hits+=1
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(512*row+col).to_u64()]==0 && damaged(keys,(row/17*16+col/32).to_u64())
+            assert (tiles&(1u64<<(8*(row/34)+col/64).to_u64()))!=0
+        }
+        assert (hits>0)==active && (tiles!=0)==active
+        if i==0 {ascii_finish(mut pix,keys)}
+        else {ascii_repaint(mut pix,keys,mut fits)}
+        if i==0 || p.y==5142-1664 || shot.0==at+5500 {assert ascii_frame(pix)}
+        let upper=false
+        let lower=false
+        let changed=false
+        for j in 0u64..final.len() {
+            let x=8072+j.to_i32()%44-p.x
+            let y=5118+j.to_i32()/44-p.y
+            if x>=2560 || y>=1664 {continue}
+            let k=(2560*y+x).to_u64()
+            if i==0 {final[j]=pix[k]}
+            if final[j]!=pix[k] {changed=true}
+            if pix[k]!=0 {
+                if y+p.y<5151 {upper=true} else {lower=true}
+            }
+            pix[k]=0
+        }
+        assert (upper || lower)==active
+        if same && p.x>=6900 && p.y>=4400 {assert upper && lower}
+        if p.x==6900 && p.y==4400 {assert changed==!same}
+    }
+    for color in pix {assert color==0}
+}
