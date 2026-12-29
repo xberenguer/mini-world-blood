@@ -72,12 +72,15 @@ def drive_shots():
     for row in (ROOT / "tools/drive-shots.txt").read_text().splitlines():
         name, *fields = row.split()
         require(re.fullmatch(r"drive-[a-z0-9-]+", name) and name not in result, name)
-        ms, mm, reserved, col, line, w, h, count, step, fps, poster, zoom = map(int, fields)
+        ms, mm, camera, col, line, w, h, count, step, fps, poster, zoom = map(int, fields)
         require(1577865600000 <= ms < 4102387200000 and 0 <= mm <= 427323740, name)
-        require(reserved == 0 and 0 <= col < col+w <= 512 and 1 <= line < line+h <= 237, name)
+        require(camera in (0, 2) and 0 <= col < col+w <= 512 and 1 <= line < line+h <= 237, name)
         require(1500 <= zoom <= 14000 and 0 <= poster < count <= 160, name)
         require(1 <= fps <= 99 and 1 <= step <= 604800000 and count*w*h <= 1600000, name)
-        result[name] = (f"{SITE}drive/#drive={ms},{mm},{zoom}", count)
+        if camera == 2:
+            require(138884130 < mm < 144275000, name)
+        suffix = ",baker" if camera == 2 else ""
+        result[name] = (f"{SITE}drive/#drive={ms},{mm},{zoom}{suffix}", count)
     require(result, "Empty drive capture list")
     return result
 
@@ -242,7 +245,7 @@ def main():
     guides += sorted(p for p in (ROOT / "docs/la").glob("*.md") if p.name != "SOURCES.md")
     guides.extend(ROOT / "docs/world" / name for name in
                   ("DRIVE.md", "WEATHER.md", "README.md", "I15SNOW.md", "EARTHCLOUDS.md",
-                   "HALLORAN.md", "BARSTOW.md", "HALLORANGROUND.md",
+                   "HALLORAN.md", "BARSTOW.md", "BAKER.md", "HALLORANGROUND.md",
                    "VICTORVILLE.md", "EARTHMOJAVE.md", "JEAN.md", "IVANPAH.md",
                    "PRIMM.md", "TRIPDUST.md", "ELMONTE.md", "RIOHONDO.md",
                    "IVANPAHFLOW.md", "MOJAVEWEATHER.md", "JEANFLOOD.md", "FREEWAYPLANTS.md", "SHADOWMTNS.md"))

@@ -82,6 +82,50 @@ An arm64 release probe took 0.026–0.050 ms for the modeled layer at
 5× and about 11 ns off screen. The elapsed and distance replays gave
 identical ASCII frames for all four times above.
 
+## Follow the boulevard
+
+| December morning | July night |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1798389000000,142004660,14000,baker"><img src="../gallery/drive-boulevard-day.webp" alt="The morning tower shadow crosses the gift shop court toward Baker Boulevard"></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1784174400000,142004660,14000,baker"><img src="../gallery/drive-boulevard-night.webp" alt="The red tower column lights the round base beside the dark boulevard"></a> |
+
+In Drive, choose **Baker Boulevard · tower camera** for a 14× look at the
+tower and courtyard. Resume or move the slider to follow the road. The
+camera rejoins the freeway at the far end. Choose **Baker thermometer ·
+freeway** or another stop to return to the car. Outside the two ramps,
+the ordinary view stays unchanged. The desktop wallpaper never navigates
+here by itself.
+
+The camera runs along the surveyed road at the same fraction of the
+branch as the car has covered on I-15. The dashboard still shows the
+car's speed, mileage and clock. At freeway metre 142,004.66 the camera
+is 3,119.16 m along the branch, about 25 m from the thermometer.
+Weather and the Earth link follow the view. The red column shows a
+seasonal model. Both images use the same camera.
+
+```sh
+./projector --drive-at 1798389000000 142004660 14000 --baker
+./projector --drive-at 1784174400000 142004660 14000 --baker
+```
+
+Append `--baker` after any `--weather` option on distance, elapsed or
+section captures. Browser bookmarks append `,baker` after any `,wx`.
+To reproduce the camera geometry, use the original San Bernardino County
+[TIGER/Line roads](https://www2.census.gov/geo/tiger/TIGER2026/ROADS/tl_2026_06071_roads.zip)
+and [I15B](I15ROUTE.md). Set `BAKER_ZIP` and `BAKER_I15B` to their external
+paths. The audit uses Python 3.12, pyshp 3.2.0 and pyproj 3.8.0.
+
+```sh
+export BAKER_ZIP BAKER_I15B
+python3 tools/terrain/baker_branch.py "$BAKER_ZIP" "$BAKER_I15B"
+python3 tools/terrain/baker_branch.py "$BAKER_ZIP" "$BAKER_I15B" --blood | cmp - src/tripbakerpath.blood
+python3 tools/terrain/test_baker_branch.py -v
+```
+
+The audit checks four exact source joins, the duplicate business route
+name, both freeway tangents and separation along every segment. Vertices
+are 3.17 to 294.88 m apart. Centimetres are the encoding precision.
+The public drive layers supply the streets, roofs and ground.
+
 ## Southbound through Baker
 
 The [TIGER/Line camera path](../../tools/terrain/baker_branch.py) connects

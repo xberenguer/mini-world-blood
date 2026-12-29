@@ -19,7 +19,14 @@ All 25 new road frames matched on macOS and Linux. The offline browser
 test matched 52 native views and repeated selections, including recovery
 from disconnected stops. The 200 m survey and the older 50 m corridor
 file remain usable. [Next steps](docs/world/README.md#connect-the-valleys-passes-and-roads-between-the-two-cities)
-start with checking the ramps and directions through Baker.
+continue with the [Baker Boulevard camera](docs/world/BAKER.md#follow-the-boulevard).
+
+The optional camera follows 109 points between two southbound ramps.
+It passes within 25 m of the thermometer. All 45 Baker captures matched
+on Mac and Linux. The browser reproduced the same day, night, section
+and elapsed views. Both joins preserve the freeway timetable and ordinary
+view. Before the car can take this branch, reconcile the surveyed ramp
+ends, verify lanes and implement the signal and through stop.
 
 ### Earth and the 96 regional skies
 
