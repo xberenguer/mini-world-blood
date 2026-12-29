@@ -44,3 +44,33 @@ The shared airframe outlines use nominal dimensions from the [aircraft catalog](
 ## Verification
 
 The release tests check the four lengths, daily flight totals, separation of movements on each runway, continuous travel through the roll and exit, aircraft visibility, replay after a clock jump and occlusion. The public-map harness used LAG1, LRS1, LRT1 and the central LAH1 buildings. Eight day and night 2560 × 1664 printable frames matched byte for byte on two runs. No personal wallpaper inputs were used.
+
+## Terminal complex and courtyards
+
+County record 1654917 covers a connected 145,319 m² airport complex. Its 677 half-metre vertices after rounding and removal of collinear points exceed the 640-edge limit of the broad building pass. The small supplementary table restores that one object alongside the central LAH1 edition. The original regional files and their hashes remain unchanged.
+
+[County of Los Angeles, LARIAC, Pictometry and EagleView, Countywide Building Outlines 2020](https://www.arcgis.com/home/item.html?id=e6a1e375e12a4fe6849d896a26ec028a), accessed December 29, 2026 Pacific time. The [County terms of use](https://egis-lacounty.hub.arcgis.com/pages/terms-of-use) and [regional data credits](../../docs/la/BASINBUILDINGS.md#sources) apply. The County provides the survey for information without warranty. No endorsement is implied.
+
+The original eight rings include seven courtyards. A topology-preserving 0.5 m simplification followed by quarter-metre rounding brings the base to 584 edges and 145,254 m². The revised outline has no positive-area intersection with other LAH1 buildings in the terminal area. The nearest runway edge is about 243 m away. This is a dated outline. Later terminal construction, bridges and individual gates may differ.
+
+[USGS 3DEP, CA Los Angeles 1 B23](https://s3-us-west-2.amazonaws.com/usgs-lidar-public/CA_LosAngeles_1_B23/ept.json) covers winter 2023–24. Nine level-nine nodes provide 210,144 points. For each of 25,185 unclassified returns inside the terminal, the preparation subtracts the median elevation of the nine nearest ground returns outside. The resulting relative-height quartiles are 10.56, 14.71 and 21.19 m. Terrain under the building and exact roof surfaces cannot be observed by this calculation.
+
+The preparation pools heights from 2.5 to 45 m into 14 m squares aligned with runway 25R. Cells with at least four returns contribute a median. Breaks at 12.5, 17.5, 23.5 and 30.5 m separate the five bands. Each level uses its median cell height. Upper bands are simplified, clipped to the preceding footprint and stripped of small isolated patches. Their edges model the principal roof steps. The glass, roof materials and evening illumination are illustrative.
+
+| Height | Area inside this band | Edges |
+| ---: | ---: | ---: |
+| 10.3 m | 145,254 m² | 584 |
+| 14.5 m | 105,709 m² | 482 |
+| 20.1 m | 59,188 m² | 188 |
+| 26.2 m | 28,757 m² | 66 |
+| 34.1 m | 7,063 m² | 19 |
+
+Use Python 3.12, Shapely 2.2.0, NumPy 2.3.5, SciPy 1.18.1, pyproj 3.8.0, laspy 2.7.0 and lazrs 0.9.0. The first command fetches one County page and nine USGS nodes. The second repeats the comparison offline. The generated table in `src/laxhall.blood` holds 1,374 unsigned words. Each band starts with its height in decimetres in the high 16 bits and a ring count in the low 16 bits. Each ring has a vertex count followed by pairs of 12-bit quarter-metre coordinates relative to (−15800, −12600) m.
+
+```sh
+python3 tools/terrain/lax_terminal.py /tmp/lax-survey --download
+python3 tools/terrain/lax_terminal.py /tmp/lax-survey
+blood test --release --guard -k 'LA LAX'
+```
+
+For the combined viewer, repeat the morning, evening, two-second and takeoff commands above and add `./la --la-view 1798478546000 -15300000 -12000000 1600` and `./la --la-view 1798514508000 -15300000 -12000000 1600` to inspect the terminal. All six public-map frames passed the release viewer's printable check and reproduced byte for byte. Each band is checked for winding, area, edge count and separation from all four runways.
