@@ -7,9 +7,9 @@ second to see the taillights and tire spray move through reflected light.
 ## What was reported
 
 The National Weather Service in Los Angeles [relayed a 9:02 p.m. law
-enforcement report](https://mesonet.agron.iastate.edu/p.php?pid=202402050507-KLOX-NWUS56-LSRLOX)
+enforcement report](https://mesonet.agron.iastate.edu/api/1/nwstext/202402050507-KLOX-NWUS56-LSRLOX)
 of a foot of water across I-405 near Sawtelle Boulevard. Its [event
-summary](https://mesonet.agron.iastate.edu/p.php?pid=202402121340-KLOX-NWUS56-LSRLOX)
+summary](https://mesonet.agron.iastate.edu/api/1/nwstext/202402121340-KLOX-NWUS56-LSRLOX)
 also records widespread flooding on I-405 near Olympic at 9:20 p.m.
 Both reports give 34.04° N, 118.44° W, rounded to hundredths of a degree.
 The [Santa Monica Airport observations](https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station=SMO&data=wxcodes&data=vsby&data=skyc1&data=skyl1&year1=2024&month1=02&day1=05&hour1=05&minute1=00&year2=2024&month2=02&day2=05&hour2=05&minute2=21&tz=UTC&format=onlycomma&report_type=3&report_type=4)

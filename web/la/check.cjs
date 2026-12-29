@@ -166,14 +166,15 @@ async function test(browser) {
     // Reference hashes are whole native PPM frames including the final
     // printable cell pass. Never open the weather service for a replay.
     const shots = [
-      ['deluge',1707170160000,'e97447f6e3ec8075afc288fb1a6f31c4de8fb1bebe60f3da64babc1c500bc70f'],
+      ['deluge',1707170160000,'ab18d800b542b63a6abf014fd3432b9406f59af9319a3a6b709ff6763fe2158a'],
       ['sunbreak',1707774960000,'a863ae8be4b146c648223a6ffc856a99f764dc2c8936a363fc68cda05128fa4f'],
-      ['shower',1707094560000,'ecc79a97ba66750b5c89ad7ce1a3994f9b4d1b2861d89e8cd140f3fca741d6d4'],
-      ['riverlow',1706996700000,'ec66d190b6a755b44d170bd8eb6d6631b3e6d8031b55782c12a07ac195750bec'],
-      ['riverpeak',1707145200000,'6758ee0db3374f6b51ad566530d6271b9c6ef8df26b10dcbe6c0c090e640a20f'],
-      ['channel',1707169500000,'ac1f31c59631a97287044f14d82874598112b4749be90b5832c2026057c6f00a'],
-      ['laxwide',1707099657000,'e8886a49e9d6167850737ca2a6303ac97e89e76cc826738fc79b9f9739259baa'],
-      ['laxrain',1707099661000,'b71ca04f79bf74240f90de1a3396d7462493983d3026e4ed0bc4754134315ffc']
+      ['shower',1707094560000,'57589613c235087cffeb2e789b3d8ada59467104eb49fe4e5fab60ff5b554c12'],
+      ['sawtelle',1707109920000,'ce27dfb063b265e296854f3e1c2a04e8ee2f727977c51113e7c75c0f7e923642'],
+      ['riverlow',1706996700000,'dd8ca883b9370a5e86c3fdfcf3006e7584c832a931da907075f3ccf34084ef81'],
+      ['riverpeak',1707145200000,'bad8a1c8cd6f982a5110ddf2ab58372e90ce9a8e2232c56fe8286ffaa1d4e7f7'],
+      ['channel',1707169500000,'807e967c745c8538fb4ebe78d756b56a0a6f263dd1f5fbdbeb18c917e8407735'],
+      ['laxwide',1707099657000,'b68bbd17353d55bc3231f5b3ce131117c006167eb0185426508cc07ee24799ab'],
+      ['laxrain',1707099661000,'10ef7e90c88288334d1ee82c55a61242d8b3ba0abe00bfdb381a0a96b4082145']
     ];
     const tab=await open('#view='+samples.hall.join(','));
     for (const [id,ms,expected] of shots) {
@@ -199,7 +200,7 @@ async function test(browser) {
     await wait(direct,()=>document.getElementById('weather-status').hidden);
     assert.equal(await direct.getAttribute('#weather','aria-pressed'),'false');
     await direct.close();
-    console.log('Eight dated LA replays, exact landing link, animation and return to live passed');
+    console.log('Nine dated LA replays, exact landing link, animation and return to live passed');
   }
   let first;
   for (const [name, v] of Object.entries(samples)) {

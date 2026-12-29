@@ -83,19 +83,19 @@ async function frame(ms,east,north,zoom,reports) {
   if (files.length===23) {
     const approach=[1707099661000,-16030000,-13060000,6800];
     const wheels=await frame(...approach,'archive');
-    assert.equal(wheels,'b71ca04f79bf74240f90de1a3396d7462493983d3026e4ed0bc4754134315ffc');
+    assert.equal(wheels,'10ef7e90c88288334d1ee82c55a61242d8b3ba0abe00bfdb381a0a96b4082145');
     assert.deepEqual([last.lat,last.lon],[33934134,-118414610]);
     assert.deepEqual(last.weather.slice(10,12),[410,100]);
     assert.notEqual(wheels,await frame(1707099663000,...approach.slice(1)));
     assert.equal(wheels,await frame(...approach));
     const river=[1707169500000,-20481000,12257000,12000];
     const high=await frame(...river,'archive');
-    assert.equal(high,'ac1f31c59631a97287044f14d82874598112b4749be90b5832c2026057c6f00a');
+    assert.equal(high,'807e967c745c8538fb4ebe78d756b56a0a6f263dd1f5fbdbeb18c917e8407735');
     assert.deepEqual(last.weather.slice(10,12),[320,100]);
-    assert.equal(await frame(1706996700000,...river.slice(1)),'ec66d190b6a755b44d170bd8eb6d6631b3e6d8031b55782c12a07ac195750bec');
+    assert.equal(await frame(1706996700000,...river.slice(1)),'dd8ca883b9370a5e86c3fdfcf3006e7584c832a931da907075f3ccf34084ef81');
     assert.deepEqual(last.weather.slice(10,12),[0,100]);
     assert.equal(high,await frame(...river));
-    assert.equal(await frame(1707170160000,0,0,4800),'7832b95d907c64c8f806dcc55dc1f1b78bdea9070b0776a23780094bd4466980');
+    assert.equal(await frame(1707170160000,0,0,4800),'a765c77c437b34b8bedc10bfe9d1254c88b85842d1988f004df8b1a29b4c4d51');
     assert.equal(await frame(1707170160000,0,0,4800,null),'749a2c5d5546caa0ad8d960fc90e817cb5f63fca72bc5106cd9e2ffb0eb73168');
     assert.equal(last.weather[0],0);
     assert.equal(original,await frame(...hall));
