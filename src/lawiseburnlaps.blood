@@ -1,0 +1,108 @@
+namespace projector
+
+// Only this short comparison period. The city closed the center on
+// February 5. Other weekday laps model a common daytime session, with
+// no inference of a closure from a missing or rainy weather packet.
+priv fn wise_session(ms:i64)->bool {
+    // Monday Feb 5 at 09:00 PST through Tuesday Feb 13 at 13:00.
+    if ms<1707152400000 || ms>=1707858000000 {return false}
+    let t=la_date(ms)
+    t.day!=5 && t.weekday>=1 && t.weekday<=5 && t.hour>=9 && t.hour<13
+}
+
+// Backstroke markers five yards in from either end of each short
+// course. The four rows agree with the December overhead returns.
+priv fn wise_flags(mut g:[u32],d:[u16],v:LaView,l:BasinLight) {
+    if v.zoom<4.0 {return}
+    let cord=sun_pixel(0x28324b,0x101321,l.sky)
+    let white=sun_pixel(0xfff9e8,0x263543,l.sky)
+    let gold=sun_pixel(0xffbc4e,0x231d20,l.sky)
+    for y in [4.572f64,18.288,34.912,48.628] {
+        let end=wise_at(v, -0.45,y,2.25)
+        la_brush(mut g,d,v,end,wise_at(v, -0.45,y,0.0),0.055*v.zoom,cord,200,false)
+        for i in 0i32..=20 {
+            let u=(i-10).to_f64()/10.0
+            let x=12.5+u*12.5
+            let h=1.85+0.4*u*u
+            let top=wise_at(v,x,y,h)
+            la_brush(mut g,d,v,end,top,0.047*v.zoom,cord,177,false)
+            la_brush(mut g,d,v,top,wise_at(v,x,y,h-0.35),0.122*v.zoom,
+                if i%2==0 {white} else {gold},228,false)
+            end=top
+        }
+        let post=wise_at(v,25.45,y,2.25)
+        la_brush(mut g,d,v,end,post,0.047*v.zoom,cord,177,false)
+        la_brush(mut g,d,v,post,wise_at(v,25.45,y,0.0),0.055*v.zoom,cord,200,false)
+    }
+}
+
+@derive(Copy)
+struct WiseLap {
+    x:f64,y:f64,forward:f64,side:f64,speed:f64,trail:f64,stroke:f64
+}
+
+// One swimmer per occupied lane. Accelerate over one second, ease
+// into the wall, then roll the heading around during the pause.
+priv fn wise_lap(ms:i64,i:i32)->WiseLap {
+    let lanes=[0i32,2,3,5,7,9,11,12,14,16,18]
+    let lane=lanes[i.to_u64()]
+    let x=1.25+2.5*(lane%10).to_f64()
+    let start=if lane<10 {0.0f64} else {30.34}
+    let move_ms=17000+(i*3527)%9000
+    let turn=1250+(i*517)%1100
+    let leg=move_ms+turn
+    let tick=(ms%(2*leg).to_i64()).to_i32()
+    let age=(tick+2131+i*2249)%(2*leg)
+    let dir=if age<leg {1.0f64} else { -1.0}
+    let t=age%leg
+    let ramp=std.num.min(1000,std.num.min(t,move_ms-t))
+    let speed=std.num.max(0,ramp).to_f64()*0.001
+    let distance=if t<1000 {500.0*speed*speed}
+        else if t>move_ms-1000 {(move_ms-1000).to_f64()-500.0*speed*speed}
+        else {t.to_f64()-500.0}
+    let along=20.56*distance/(move_ms-1000).to_f64()
+    let y=start+11.43+dir*(along-10.28)
+    let a=std.f64.PI*roof_curve((t-move_ms).to_f64()/turn.to_f64())
+    let phase=std.f64.TAU*t.to_f64()/(1510+79*(i%6)).to_f64()
+    WiseLap{x:x,y:y,forward:dir*std.f64.cos(a),side:std.f64.sin(a),speed:speed,
+        trail:std.f64.min(3.5*speed,along),stroke:phase}
+}
+
+priv fn wise_stroke(v:LaView,q:WiseLap,along:f64,across:f64,h:f64)->MapPin {
+    wise_at(v,q.x+q.side*along+q.forward*across,q.y+q.forward*along-q.side*across,h)
+}
+
+priv fn wise_swimmer(mut g:[u32],d:[u16],v:LaView,ms:i64,i:i32) {
+    let q=wise_lap(ms,i)
+    let z=v.zoom
+    let caps=[0xffc31au32,0xff5732,0xfffceb,0xff8e28,0xdfff61]
+    let crown=wise_stroke(v,q,0.62,0.0,0.16)
+    let shoulders=wise_stroke(v,q,0.26,0.0,0.06)
+    let heel=wise_stroke(v,q, -0.94,0.0,0.0)
+    let pulse=std.f64.sin(q.stroke)*q.speed
+    for side in [ -1.0f64,1.0] {
+        if q.trail>0.08 {
+            let wave=wise_stroke(v,q, -0.8-q.trail,side*(0.74+0.11*pulse),0.0)
+            let foam=wise_stroke(v,q, -0.51,side*0.24,0.0)
+            la_brush(mut g,d,v,foam,wave,z*0.18+0.53,0xfbffff,(244.0*q.speed).to_i32(),false)
+        }
+        if z>=3.0 {
+            let hand=wise_stroke(v,q,0.35+0.65*side*pulse,0.42*side,0.14)
+            la_brush(mut g,d,v,shoulders,hand,z*0.125,0xe3b58a,244,false)
+        }
+    }
+    // Keep contrasting bands readable through the common 5 x 7 fit.
+    la_brush(mut g,d,v,heel,shoulders,z*0.26+0.45,0x0a2035,256,false)
+    la_oval(mut g,d,crown,z*0.092+1.03,z*0.081+0.94,caps[(i%5).to_u64()],256)
+    if q.speed>0.0 {
+        let hip=wise_stroke(v,q, -0.33,0.0,0.03)
+        la_brush(mut g,d,v,heel,hip,z*0.16,0xedffff,(q.speed*(100.0+77.0*pulse)).to_i32(),false)
+    }
+}
+
+fn la_wiseburn_laps(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64) {
+    if v.zoom<1.75 || !wise_visible(v) || g.len()!=1280*832 || d.len()!=g.len() {return}
+    if !wise_session(ms) {return}
+    for i in 0i32..11 {wise_swimmer(mut g,d,v,ms,i)}
+    wise_flags(mut g,d,v,l)
+}
