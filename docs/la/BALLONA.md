@@ -1,6 +1,10 @@
 # Ballona Creek during the February storm
 
-[Look down on the collector at 1:56 PM on February 5](https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,-19782000,-9907000,7000,wx).
+| Feb 3 · northern barrier | Feb 5 · after the damage |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1706997360000,-19782000,-9907000,7000,wx"><img src="../gallery/weather-la-ballona-quiet.webp" alt="The north boom leaves a passage on the south side of Ballona Creek" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,-19782000,-9907000,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-ballona.webp"><img src="../gallery/weather-la-ballona.gif" alt="Debris follows the remaining south boom into the collector" width="100%"></picture></a> |
+
+[Still frame](../gallery/weather-la-ballona.webp) · [Look down on the collector at 1:56 PM on February 5](https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,-19782000,-9907000,7000,wx).
 Small clusters drift down the southern side of the creek, catch on the
 curved boom and slide toward the conveyor. Compare the
 [quiet afternoon on February 3](https://xberenguer.github.io/mini-world-blood/la/#view=1706997360000,-19782000,-9907000,7000,wx)
