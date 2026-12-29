@@ -1,5 +1,11 @@
 # Storm runoff at Nellis Boulevard
 
+| Feb 3 · 3.72 ft³/s | Feb 5 · 643 ft³/s |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1706996700000,4069,-4620,wx"><img src="gallery/weather-vegas-wash-low.webp" alt="A narrow stream runs under the two sides of Nellis Boulevard" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707159329000,4069,-4620,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-wash-peak.webp"><img src="gallery/weather-vegas-wash-peak.gif" alt="High flow widens across the concrete just before the drop" width="100%"></picture></a> |
+
+[Still · Feb 3 · 3.72 ft³/s](gallery/weather-vegas-wash-low.webp) · [Still · Feb 5 · 643 ft³/s](gallery/weather-vegas-wash-peak.webp)
+
 Centre the [regional weather replay](VEGASWEATHER.md) at **4069, −4620**
 with the outer map loaded. Follow Flamingo Wash from the lower left,
 under both carriageways of Nellis Boulevard and into the green belt.

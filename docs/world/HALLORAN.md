@@ -1,5 +1,11 @@
 # The overnight hold near Halloran Summit
 
+| 5:00 a.m. · stopped | 7:28 a.m. · moving again |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#trip=1707392700000,4530000,14000,wx"><img src="../gallery/weather-drive-halloran.webp" alt="Traffic stopped behind trucks near Halloran Summit" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#trip=1707392700000,13379000,14000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-drive-release.webp"><img src="../gallery/weather-drive-release.gif" alt="Brake lights go out in sequence as cars pull away" width="100%"></picture></a> |
+
+[Still · 5:00 a.m. · stopped](../gallery/weather-drive-halloran.webp) · [Still · 7:28 a.m. · moving again](../gallery/weather-drive-release.webp)
+
 Choose the **February 8, 2024 weather replay** and follow the southbound
 car from a 03:45 PST departure. At [05:00:30](https://xberenguer.github.io/mini-world-blood/drive/#trip=1707392700000,4530000,14000,wx)
 the car sits in the queue on the approach to Halloran Summit Road. At

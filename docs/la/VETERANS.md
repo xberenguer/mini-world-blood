@@ -1,5 +1,11 @@
 # Sandbag pickup at Veterans Memorial Stadium
 
+| Feb 4 · 4:25 p.m. | Feb 4 · 7:56 p.m. |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707092700000,9425000,-25150000,24000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-sandbags.webp"><img src="../gallery/weather-la-sandbags.gif" alt="A truck pulls forward for bags of sand in Long Beach" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707105390000,9425000,-25150000,24000,wx"><img src="../gallery/weather-la-sandbags-night.webp" alt="Work lights pick out the pickup point after sunset" width="100%"></a> |
+
+[Still · Feb 4 · 4:25 p.m.](../gallery/weather-la-sandbags.webp) · [Still · Feb 4 · 7:56 p.m.](../gallery/weather-la-sandbags-night.webp)
+
 [Watch the afternoon pickup](https://xberenguer.github.io/mini-world-blood/la/#view=1707092700000,9425000,-25150000,24000,wx)
 or [return after dark](https://xberenguer.github.io/mini-world-blood/la/#view=1707105390000,9425000,-25150000,24000,wx).
 Follow the bags into the truck bed. As the first truck pulls away, the

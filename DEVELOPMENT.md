@@ -190,13 +190,22 @@ uses the street survey and the two verified data streams beside that page.
 ```sh
 tools/gallery.sh render --weather "$maps" "$out/weather"
 tools/gallery.sh render --vegas-weather "$site" "$out/vegas-weather"
+tools/gallery.sh render --vegas-gauge "$site" "$numbers" "$out/vegas-gauge"
 tools/gallery.sh check
 python3 -B tools/guide_check.py --coverage
 ```
 
 The [weather registry](tools/weather-shots.txt) uses the LA format.
-Drive rows use millimetres along the route and zero, then zoom in thousandths.
+Drive rows use millimetres along the route and zero for a distance seek.
+For a trip clock they use elapsed milliseconds and one. Both end in zoom
+in thousandths.
 Earth uses latitude and longitude in microdegrees, then altitude in metres.
-[Vegas rows](tools/vegas-weather-shots.txt) use the normal pan offsets and
-have no zoom field. Use fresh output paths. After reviewing the render, copy
+[Vegas rows](tools/vegas-weather-shots.txt) use the normal pan offsets.
+An optional final zero shows a timed event without borrowing weather from
+another hour. For the [gauge shots](tools/vegas-gauge-shots.txt), set
+`numbers` to the expanded native survey from `tools/terrain/stage.py native`
+with all supplements through ground. The command reads the verified
+[Flamingo Wash record](docs/FLAMINGOWASH.md) from the staged site and
+only the registered numeric survey layers from `numbers`.
+Use fresh output paths. After reviewing the render, copy
 only registered full-cell captures to `docs/gallery` and repeat both checks.

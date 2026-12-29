@@ -1,5 +1,9 @@
 # A northbound merge in Barstow
 
+<a href="https://xberenguer.github.io/mini-world-blood/drive/#trip=1707245610000,8520000,14000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-drive-barstow.webp"><img src="../gallery/weather-drive-barstow.gif" alt="A northbound truck moves toward the median while traffic passes on the opposite side" width="100%"></picture></a>
+
+[Still](../gallery/weather-drive-barstow.webp)
+
 Follow the southbound car at [13:15:30 PST on February 6, 2024](https://xberenguer.github.io/mini-world-blood/drive/#trip=1707245610000,8520000,14000,wx).
 Across the median, watch the northbound truck steer left. Its trailer
 follows the same bend. At [7×](https://xberenguer.github.io/mini-world-blood/drive/#trip=1707245610000,8520000,7000,wx)
