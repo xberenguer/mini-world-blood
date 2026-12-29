@@ -1,0 +1,138 @@
+namespace projector
+
+test "Blue Diamond counter takes a lunch break and closes early on Saturday" {
+    for day in 0i32..7 {
+        for minute in 0i32..1440 {
+            let t=VegasTime{year:2026,month:12,day:6+day,weekday:day,hour:minute/60,minute:minute%60}
+            let weekday=(minute>=570 && minute<720) || (minute>=750 && minute<960)
+            let saturday=minute>=480 && minute<690
+            assert blue_counter(t)==(if day==0 {false} else if day==6 {saturday} else {weekday})
+        }
+    }
+    assert !blue_counter(VegasTime{year:2025,month:1,day:9,weekday:4,hour:11})
+    assert blue_counter(VegasTime{year:2021,month:6,day:19,weekday:6,hour:11})
+    assert blue_counter(VegasTime{year:2026,month:7,day:3,weekday:5,hour:11})
+    assert !blue_counter(VegasTime{year:2027,month:7,day:5,weekday:1,hour:11})
+}
+
+test "Blue Diamond checks both USPS calendars and allows only one large parcel a day" {
+    for year in 2026i32..=2027 {
+        let closures=if year==2026 {[101i32,119,216,525,619,704,907,1012,1111,1126,1225]}
+            else {[101i32,118,215,531,619,705,906,1011,1111,1125,1225]}
+        let visits=0i32
+        let paired=0i32
+        for d in vegas_january(year)..vegas_january(year+1) {
+            let noon=vegas_date(d.to_i64()*86400000+68400000)
+            let closed=noon.weekday==0
+            for date in closures {if date==noon.month*100+noon.day {closed=true}}
+            let heavy=0i32
+            for slot in 32i32..64 {
+                let t=noon
+                t.hour=slot/4
+                t.minute=slot%4*15
+                if closed {assert !blue_counter(t)}
+                let n=0i32
+                for j in 0i32..15 {
+                    let a=blue_visit(t,0)
+                    if a.age>=0 {
+                        if n==0 {
+                            if a.help {
+                                assert t.hour==11
+                                heavy+=1
+                            }
+                            visits+=1
+                        }
+                        n+=1
+                        assert !closed && a.inside>=29000 && a.inside<=59000
+                    }
+                    t.minute+=1
+                }
+                assert n<=3
+            }
+            assert heavy<=1
+            paired+=heavy
+        }
+        if year==2026 {assert visits==1567 && paired==77}
+        else {assert visits==1520 && paired==78}
+    }
+}
+
+test "Blue Diamond customer steps inside before the neighbor takes one end of the box" {
+    let start=1798313017000i64
+    assert blue_visit(vegas_date(start),start).age<0
+    let mid=blue_visit(vegas_date(start+88000),start+88000)
+    assert mid==BlueVisit{age:88000,inside:35000,help:true}
+    let quiet=start+108000
+    assert blue_visit(vegas_date(quiet),quiet).age<0
+    for help in [true,false] {
+        let last=BlueWalk{}
+        for i in 0i32..=1080 {
+            let age=100*i
+            let w=blue_walkers(BlueVisit{age:age,inside:35000,help:help})
+            let x=w.guest.x
+            assert x>= -3039.11 && x<= -3027.24
+            assert w.guest.y>=5882.99 && w.guest.y<=5885.40
+            if i>0 {
+                assert std.f64.abs(x-last.guest.x)<0.047
+                assert std.f64.abs(w.neighbor.x-last.neighbor.x)<0.054
+            }
+            if age>=31000 && age<=66000 {assert w.customer==0}
+            if !help || age<=43500 {assert w.helper==0}
+            if age<=66000 {assert w.lift<0}
+            if help && age>=68500 && age<=76000 {
+                assert x== -3027.25 && w.neighbor.x< -3029.86
+                assert w.helper==256 && w.box.x<x && w.box.x>w.neighbor.x
+            }
+            if help && age>=73300 {
+                assert w.lift==256
+                assert std.f64.abs(w.box.x*2.0-x-w.neighbor.x)<0.00001
+            }
+            last=w
+        }
+        assert last.helper==0 && last.customer==0
+    }
+}
+
+test "Blue Diamond rejects missing street and terrain packs and redraws across signed edges" {
+    let ms=1798313105000i64
+    let t=vegas_date(ms)
+    let s=MapBox{left: -3048,right: -3016,top:5872,bottom:5896}
+    let frame=Vec.filled(CROP_SIZE,0x81746cu32)
+    let copy=Vec.filled(1281*24,0x81746cu32)
+    assert !valley_blue(mut frame,s,ms,[],[],[],t,Conditions{})
+    assert !valley_blue(mut frame[..10],s,ms,[],[],[],t,Conditions{})
+    assert !valley_blue(mut frame,MapBox{},ms,[],[],[],t,Conditions{})
+    for c in frame {assert c==0x81746c}
+    let light=basin_light(t,Conditions{})
+    let v=blue_visit(t,ms)
+    blue_scene(mut frame,s,v,blue_walkers(v),light,256)
+    for edge in 0i32..4 {
+        let b=s
+        if edge==0 {b.left= -3032} else if edge==1 {b.right= -3032}
+        else if edge==2 {b.top=5884} else {b.bottom=5884}
+        for c in mut copy {c=0x81746c}
+        blue_scene(mut copy,b,v,blue_walkers(v),light,256)
+        for j in b.top..b.bottom {
+            for i in b.left..b.right {
+                assert copy[((j-b.top)*1281+i-b.left).to_u64()]==frame[((j-s.top)*1281+i-s.left).to_u64()]
+            }
+        }
+    }
+    for c in mut copy {c=0x81746c}
+    blue_scene(mut copy,s,v,blue_walkers(v),light,valley_dry(Conditions{rain:true}))
+    for c in copy {assert c==0x81746c}
+    let cloud=basin_light(t,Conditions{clouds:8})
+    assert light.strength>cloud.strength
+    blue_scene(mut copy,s,v,blue_walkers(v),cloud,256)
+    let changed=0i32
+    for j in 0u64..copy.len() {if copy[j]!=frame[j] {changed+=1}}
+    assert changed>0
+    for delta in [9000i64,0, -72000,0] {
+        for c in mut copy {c=0x81746c}
+        let w=blue_visit(vegas_date(ms+delta),ms+delta)
+        blue_scene(mut copy,s,w,blue_walkers(w),light,256)
+        let same=true
+        for j in 0u64..copy.len() {if copy[j]!=frame[j] {same=false}}
+        assert same==(delta==0)
+    }
+}

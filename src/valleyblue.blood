@@ -1,0 +1,158 @@
+namespace projector
+
+// 2 Diamond Street. USPS supplies the box delivery and counter hours.
+// The visitors, packages and assistance outside are simulated.
+// See docs/BLUEDIAMOND.md for the sources and replay.
+priv fn blue_counter(t:VegasTime)->bool {
+    let m=t.hour*60+t.minute
+    if m<480 || m>=960 || t.weekday==0 {return false}
+    if t.weekday==6 {if m>=690 {return false}}
+    else if m<570 || (m>=720 && m<750) {return false}
+
+    let date=t.month*100+t.day
+    if t.year==2025 && date==109 {return false}
+    if holiday(t) && !(date==619 && t.year<=2021) {return false}
+    // Observe a Sunday holiday on Monday. The preceding Friday
+    // stays open for a Saturday holiday.
+    t.weekday!=1 || (date!=102 && (date!=620 || t.year<=2021) &&
+        date!=705 && date!=1112 && date!=1226)
+}
+
+@derive(Copy,Eq)
+struct BlueVisit {age:i32= -1,inside:i32=0,help:bool=false}
+
+priv fn blue_visit(t:VegasTime,ms:i64)->BlueVisit {
+    if !blue_counter(t) {return BlueVisit{}}
+    let day=(t.year*512+t.month*32+t.day).to_i64()
+    let slot=t.hour*4+t.minute/15
+    // Allow one bulky pickup at most, in the hour after boxes fill.
+    let help=auto_seed(day,62881)%100<(if t.month==12 {45i32} else {25}) &&
+        slot==44+auto_seed(day,62882)%(if t.weekday==6 {2i32} else {4})
+    let hot=t.month>=5 && t.month<=9
+    let chance=if t.hour==11 {50i32} else if hot && slot>=50 {11} else {19}
+    if !help && auto_seed(day,62890+slot)%100>=chance {return BlueVisit{}}
+    let key=auto_seed(day,62980+slot)
+    let age=(minute_ms(t,ms)%900000).to_i32()-1000*(30+key%680)
+    let inside=(29+key/680%31)*1000
+    if age<=0 || age>=inside+73000 {return BlueVisit{}}
+    BlueVisit{age:age,inside:inside,help:help}
+}
+
+// Check only this front walk and the roof across the y=5888 boundary.
+// BSN1's north section is sparse. Its first block is not numbered one.
+priv fn blue_registered(data:[u8],streets:[u8],roads:[u8])->bool {
+    if !valley_street_pair(streets,roads) {return false}
+    let local=streets[16..]
+    let sec=valley_roads(local, -3072,5632)
+    if sec.first!=133939 || sec.count!=29 {return false}
+    let p=VALLEY_ROAD_DATA+12*(sec.first+24)
+    if std.hash.crc32c(local[p..p+12])!=0xb3aafcbbu32 {return false}
+    let marks=[0x8d07fc03u32,0xa1fd7c36,0x203e89de]
+    for row in 0u64..3 {
+        let tile=basin_tile(data,62,64+row.to_i32()/2)
+        if tile==0 || basin_pair(data,tile)!=5 {return false}
+        let first=if row==2 {3u64} else {963+32*row}
+        let block=if row==2 {3u64} else {770+32*row}
+        let offset=tile+BASIN_BLOCK+16384+192*block
+        if offset+768>data.len() {return false}
+        for k in 0u64..4 {
+            if basin_pair(data,tile+8+2*(first+k))!=block+k+1 {return false}
+        }
+        if std.hash.crc32c(data[offset..offset+768])!=marks[row] {return false}
+    }
+    true
+}
+
+// A tenth of the walking time at each end for easing in and out.
+priv fn blue_stride(age:i32,span:i32)->f64 {
+    let a=std.num.clamp(age,0,span).to_f64()/span.to_f64()
+    if a<0.1 {5.0*a*a/0.9}
+    else if a>0.9 {1.0-5.0*(1.0-a)*(1.0-a)/0.9}
+    else {(a-0.05)/0.9}
+}
+
+// Parallel to Diamond Street, way 14315082, outside post office
+// way 1417652876. © OpenStreetMap contributors, ODbL 1.0.
+priv fn blue_walk(x:f64)->MapPin {MapPin{x:x,y:5882.94-0.203*(x+3027.0)}}
+
+@derive(Copy)
+struct BlueWalk {
+    guest:MapPin=MapPin{},neighbor:MapPin=MapPin{},box:MapPin=MapPin{}
+    customer:i32=0,helper:i32=0,lift:i32=0
+}
+
+priv fn blue_walkers(v:BlueVisit)->BlueWalk {
+    let back=v.age-31000-v.inside
+    let leave=blue_stride(back-10000,32000)
+    let door= -3027.25f64
+    let start= -3039.10f64
+    let room=if v.help {2.62f64} else {0.0}
+    let guest=door+(start-door)*(1.0-blue_stride(v.age,28500))+(start+room-door)*leave
+    let turn=blue_stride(back+22500,25000)
+    let other=start+(door-room-start)*(turn-leave)
+    let pick=blue_stride(back-3400,3900)
+    let box=if v.help {guest-0.18-(room*0.5-0.18)*pick} else {guest-0.29}
+    let fade=std.num.clamp((42000-back)/12,0,256)
+    let arrival=std.num.min(v.age,31000-v.age)
+    let customer=std.num.min(fade,std.num.clamp(std.num.max(arrival,back)/10,0,256))
+    let helper=if v.help {std.num.min(fade,std.num.clamp((back+22500)/12,0,256))} else {0}
+    BlueWalk{guest:blue_walk(guest),neighbor:blue_walk(other),box:blue_walk(box),
+        customer:customer,helper:helper,lift:if back>0 {std.f64.round(256.0*pick).to_i32()} else { -1}}
+}
+
+priv fn blue_customer(mut grid:[u32],s:MapBox,p:MapPin,coat:u32,gain:i32) {
+    if gain==0 {return}
+    for side in [ -0.51f64,0.51] {
+        let _=basin_ink(mut grid,s,p.x+side,p.y+0.20,0x241924,gain)
+        let _=basin_ink(mut grid,s,p.x+side,p.y-0.20,coat,gain)
+        let _=basin_ink(mut grid,s,p.x+side,p.y-0.86,coat,gain)
+        let _=basin_ink(mut grid,s,p.x+side,p.y-1.23,coat,gain)
+    }
+    let _=basin_ink(mut grid,s,p.x,p.y-0.59,coat,gain)
+    let _=basin_ink(mut grid,s,p.x,p.y-1.25,coat,gain)
+}
+
+priv fn blue_scene(mut grid:[u32],s:MapBox,v:BlueVisit,w:BlueWalk,l:BasinLight,gain:i32) {
+    let a=gain*w.customer/256
+    let b=gain*w.helper/256
+    let shadow=l.strength*7/8
+    let _=basin_ink(mut grid,s,w.guest.x+1.7*l.shift.x,w.guest.y+1.7*l.shift.y,0x342428,a*shadow/100)
+    if b>0 {
+        let _=basin_ink(mut grid,s,w.neighbor.x+1.7*l.shift.x,w.neighbor.y+1.7*l.shift.y,0x342428,b*shadow/100)
+    }
+    blue_customer(mut grid,s,w.guest,0x0049ff,a)
+    blue_customer(mut grid,s,w.neighbor,0xff003b,b)
+    if a==0 {return}
+    if w.lift<0 {
+        let _=basin_ink(mut grid,s,w.guest.x+0.56,w.guest.y-0.32,0xffffda,a)
+        return
+    }
+    // The helper takes one end and together they raise the box.
+    let y=w.box.y+(if v.help {1.39-0.79*w.lift.to_f64()/256.0} else {0.12})
+    if v.help {
+        for side in [ -0.57f64,0.57] {
+            let _=basin_ink(mut grid,s,w.box.x+side,y+0.52,0xa64400,a)
+            let _=basin_ink(mut grid,s,w.box.x+side,y-0.13,0xffcf00,a)
+            let _=basin_ink(mut grid,s,w.box.x+side,y-0.52,0xffd500,a)
+        }
+        let _=basin_ink(mut grid,s,w.box.x,y+0.38,0xffae00,a)
+    }
+    let _=basin_ink(mut grid,s,w.box.x,y,0xffd500,a)
+    let _=basin_ink(mut grid,s,w.box.x,y-0.36,0xffdb00,a)
+}
+
+fn valley_blue(mut grid:[u32],s:MapBox,ms:i64,data:[u8],streets:[u8],roads:[u8],t:VegasTime,sky:Conditions)->bool {
+    if s.left>= -3016 || s.right<= -3048 || s.top>=5896 || s.bottom<=5872 ||
+        s.left<VALLEY_TILE_LEFT || s.right>VALLEY_TILE_RIGHT || s.top<VALLEY_TILE_TOP ||
+        s.bottom>VALLEY_TILE_BOTTOM || s.left>=s.right || s.top>=s.bottom ||
+        s.right-s.left>1281 || s.bottom-s.top>833 || grid.len()!=CROP_SIZE ||
+        ms<0 || ms>253402300799999 {return false}
+    let v=blue_visit(t,ms)
+    if v.age<0 {return false}
+    let gain=t.daylight*valley_dry(sky)/256
+    if gain<=0 {return false}
+    let w=blue_walkers(v)
+    if (w.customer==0 && w.helper==0) || !blue_registered(data,streets,roads) {return false}
+    blue_scene(mut grid,s,v,w,basin_light(t,sky),gain)
+    true
+}
