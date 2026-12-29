@@ -45,9 +45,9 @@ def windows():
     return rows
 
 
-def url(key, color):
+def url(key, color, *, step=edges.STEP):
     raster, x, y, w, h = key
-    region = f"{x:.2f},{y:.2f},{x + w * edges.STEP:.2f},{y + h * edges.STEP:.2f}"
+    region = f"{x:.2f},{y:.2f},{x + w * step:.2f},{y + h * step:.2f}"
     rule = dict(mosaicMethod="esriMosaicLockRaster", lockRasterIds=[raster])
     query = dict(bbox=region, bboxSR=32611, imageSR=32611, size=f"{w},{h}",
                  format="png24" if color else "png", bandIds="0,1,2" if color else "3",
@@ -56,14 +56,14 @@ def url(key, color):
     return SERVICE + "?" + urlencode(query)
 
 
-def read(folder, key, color, pin, fetch=False):
+def read(folder, key, color, pin, fetch=False, *, step=edges.STEP):
     length, digest = pin
     path = folder / ("-".join(map(str, key)) + ("-rgb.png" if color else "-nir.png"))
     if path.is_symlink():
         raise ValueError("Expected a regular NAIP window")
     acquire = fetch and not path.exists()
     if acquire:
-        req = Request(url(key, color), headers={
+        req = Request(url(key, color, step=step), headers={
             "User-Agent": "MiniWorldTerrain/1.0 (numerical footprint review)"})
         with urlopen(req, timeout=75) as src:
             data = src.read(length + 1)
