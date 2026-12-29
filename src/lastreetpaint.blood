@@ -1,0 +1,189 @@
+namespace projector
+
+@derive(Copy)
+struct LaTripSpan {pin:LaVehiclePin,length:f64}
+
+fn la_trip_span(paths:[u8],idx:u64,t:f64)->LaTripSpan {
+    let at=LA_TRIP_POINTS+20*idx
+    let e=std.bytes.load_u32_le(paths,at).to_f64()
+    let n=std.bytes.load_u32_le(paths,at+4).to_f64()
+    let de=std.bytes.load_u32_le(paths,at+20).to_f64()-e
+    let dn=std.bytes.load_u32_le(paths,at+24).to_f64()-n
+    let scale=std.f64.sqrt(de*de+dn*dn)
+    if scale==0.0 {return LaTripSpan{pin:LaVehiclePin{},length:0.0}}
+    LaTripSpan{pin:LaVehiclePin{east:0.1*(e+t*de)-385288.0,north:0.1*(n+t*dn)-3768814.0,
+        de:de/scale,dn:dn/scale},length:0.1*scale}
+}
+
+@inline
+fn la_trip_shared(flags:u8,opposed:[u8],idx:u64)->bool {
+    flags&1==0 || (opposed[idx/8].to_u32()&(1u32<<(idx%8).to_u32()))!=0
+}
+
+// The centreline is sometimes the sole stroke for a pair of OSM
+// carriageways. Keep right of that stroke even for signed one-ways.
+fn la_trip_offset(half:f64,shared:bool,count:i32,lane:u64)->f64 {
+    let width=if shared {half} else {half*2.0}
+    let n=count.to_f64()
+    let spacing=std.f64.min(3.45,width/n)
+    let middle=if shared {spacing*n*0.5} else {0.0}
+    middle+spacing*(lane.to_f64()+0.5-n*0.5)
+}
+
+fn la_trip_half(map:LaSurvey,source:u64,tier:u64,key:u64)->f64 {
+    if source==0 {
+        let widths=[7.35f64,8.6,7.6,3.2,5.8,3.85]
+        return widths[tier]
+    }
+    let p=LA_ROAD_START+key*16+8
+    if source==1 {return map.roads[p].to_f64()/16.0}
+    if source==2 {return map.echo[p].to_f64()/16.0}
+    if source==3 && p<map.southroads.len() {return map.southroads[p].to_f64()/16.0}
+    0.0
+}
+
+@inline
+fn la_trip_visible(pavement:u32,active:u32)->bool {
+    let source=(pavement>>20)&3
+    if source!=0 {return active&(1u32<<(source-1))!=0}
+    let zones=(pavement>>25)&7
+    if zones&1!=0 {active&1==0} else {zones&active==0}
+}
+
+fn la_street_car(mut view:[u32],depth:[u16],map:LaSurvey,v:LaView,day:i32,active:u32,
+        r:RimRoute,i:u64,cm:f64,ride:CityRide,opacity:f64)->bool {
+    let at=LA_TRIP_POINTS+20*i
+    let pav=std.bytes.load_u32_le(map.street.paths,at+12)
+    if !la_trip_visible(pav,active) {return false}
+    let key=(pav&0xfffff).to_u64()
+    let tier=((pav>>22)&7).to_u64()
+    let source=((pav>>20)&3).to_u64()
+    if source==0 && tier==5 && (v.zoom<=0.21 || la_street_alley(key)!=0) {return false}
+    let attr=LA_TRIP_ATTR+16*(la_trip_read(map.street.paths,at+16)&0xffffff)
+    let flags=map.street.paths[attr+12]
+    if flags&8!=0 {return false}
+    let a=la_street_mark(map.street.paths,i)
+    let b=la_street_mark(map.street.paths,i+1)
+    let t=std.f64.clamp((cm-a.to_f64())/(b-a).to_f64(),0.0,1.0)
+    let span=la_trip_span(map.street.paths,i,t)
+    if span.length<=0.0 {return false}
+    let mid=la_xy(v,span.pin.east,span.pin.north,0.0)
+    let radius=4.0+8.0*v.zoom
+    if mid.x< -radius || mid.y< -radius || mid.x>=1280.0+radius || mid.y>=832.0+radius {return false}
+    let half=la_trip_half(map,source,tier,key)
+    if half<0.4 {return false}
+    let shared=la_trip_shared(flags,map.street.opposed,i)
+    let side=la_trip_offset(half,shared,r.count,ride.point)
+    let along=t*span.length
+    let ahead=span.length-along
+    let p=span.pin
+    let reach=std.f64.min(14.0,span.length*0.5)
+    let extent=std.f64.max(0.47,0.32*v.zoom*half)+0.32
+    let clip=LaCarClip{road:la_car_stroke(v,p,along,ahead,extent),extent2:extent*extent}
+    let alpha=opacity
+    if source==0 {alpha*=la_regional_style(tier,v.zoom,day.to_u32()).opacity}
+    let end=la_street_mark(map.street.paths,r.first+r.points-1).to_f64()
+    alpha*=la_101_taper(std.f64.min(cm,end-cm)/1050.0)
+    if alpha<=0.0 {return false}
+    // Blend the offset vector through the join. A change from divided
+    // to shared pavement must occur at the same place for both links.
+    let right=MapPin{x:p.dn*side,y: -p.de*side}
+    for k in 0u64..2 {
+        let gap=if k==0 {along} else {ahead}
+        if gap>14.0+1.5/v.zoom || (k==0 && i==r.first) || (k==1 && i+2>=r.first+r.points) {continue}
+        let j=if k==0 {i-1} else {i+1}
+        let joint=la_trip_span(map.street.paths,j,if k==0 {1.0} else {0.0})
+        if joint.length<=0.0 {continue}
+        let alt=LA_TRIP_POINTS+20*j
+        let road=std.bytes.load_u32_le(map.street.paths,alt+12)
+        let other=LA_TRIP_ATTR+16*(la_trip_read(map.street.paths,alt+16)&0xffffff)
+        let af=map.street.paths[other+12]
+        let half2=la_trip_half(map,((road>>20)&3).to_u64(),((road>>22)&7).to_u64(),(road&0xfffff).to_u64())
+        if af&8==0 && la_trip_visible(road,active) {
+            if k==0 {clip.prev=la_car_stroke(v,joint.pin,joint.length,0.0,extent)}
+            else {clip.next=la_car_stroke(v,joint.pin,0.0,joint.length,extent)}
+        }
+        let width=std.f64.min(reach,joint.length*0.5)
+        if gap>=width {continue}
+        let s=la_trip_offset(half2,la_trip_shared(af,map.street.opposed,j),r.count,ride.point)
+        let u=0.5*la_101_taper(1.0-gap/width)
+        right.x+=(joint.pin.dn*s-right.x)*u
+        right.y-=(joint.pin.de*s+right.y)*u
+        let dx=p.de+(joint.pin.de-p.de)*u
+        let dy=p.dn+(joint.pin.dn-p.dn)*u
+        let size=std.f64.sqrt(dx*dx+dy*dy)
+        if size>0.001 {p.de=dx/size;p.dn=dy/size}
+    }
+    p.east+=right.x
+    p.north+=right.y
+    let center=la_xy(v,p.east,p.north,0.0)
+    la_highway_paint(mut view,depth,v,center,p,ride.trip,day,alpha,clip,[])
+}
+
+// Keep a whole street's clock independent of scale. Thin the rendered
+// population only after resolving the queues for each through lane.
+fn la_street_line(mut view:[u32],depth:[u16],map:LaSurvey,v:LaView,day:i32,active:u32,
+        ms:i64,line:LaStreetLine,alpha:f64)->i32 {
+    let r=line.r
+    let end=r.first+r.points-1
+    let lane=6u64
+    let clear=1000000000000.0f64
+    let count=0i32
+    let z=std.f64.min(1.0,v.zoom*1.25)
+    for car in line.rides {
+        if car.point!=lane {lane=car.point;clear=1000000000000.0f64}
+        let travel=city_traffic_move(map.street.demand,r,car,ms,line.gates)
+        if travel.clock<0 || travel.clock>=r.length || clear<=0.0 {continue}
+        let i=la_street_seek(map.street.demand,r.first,end,travel.clock)
+        let cm=la_street_cm(map.street,i,travel.clock)
+        if cm>clear {
+            cm=clear
+            let last=i+1
+            let first=r.first
+            while first+1<last {
+                let k=(first+last)/2
+                if la_street_mark(map.street.paths,k).to_f64()<=cm {first=k} else {last=k}
+            }
+            i=first
+        }
+        clear=cm-605.0
+        let weight=alpha
+        if z<1.0 {
+            let sample=auto_seed(car.trip.ticket,4507).to_f64()*0.000001
+            weight*=la_101_taper((z-0.8*sample)*5.0)
+        }
+        if weight>0.0 && la_street_car(mut view,depth,map,v,day,active,r,i,cm,car,weight) {count+=1}
+    }
+    count
+}
+
+fn la_street_traffic(mut view:[u32],depth:[u16],mut book:LaStreetBook,
+        map:LaSurvey,v:LaView,ms:i64,day:i32,active:u32)->i32 {
+    if map.street.paths.len()==0 || v.zoom<=0.12 {return 0}
+    if book.index.len()==0 {book.index=Vec.filled(LA_TRIP_PATHS,0u32)}
+    la_street_hits(mut book.grid,map.street,v)
+    let hours=[RimHour{};5]
+    for h in 0u64..5 {hours[h]=rim_hour(ms/3600000+h.to_i64()-3)}
+    let seen=0i32
+    for i in 0u64..book.grid.hits.len() {
+        let hit=book.grid.hits[i]
+        let p=464+20*hit.id
+        if std.bytes.load_u32_le(map.street.demand,p)==0 {continue}
+        let rank=map.street.demand[p+14]
+        let start=if rank<=2 {0.21f64} else if rank==3 {0.17} else {0.12}
+        if v.zoom<=start {continue}
+        let weight=1.0
+        if v.zoom<0.70 {
+            let sample=auto_seed(hit.id.to_i64(),6599).to_f64()*0.000001
+            let span=0.70-start
+            weight=la_101_taper(((v.zoom-start)/span-0.70*sample)/0.30)
+        }
+        if weight<=0.0 {continue}
+        let slot=la_street_page(mut book,hit.id)
+        la_street_agenda(mut book.lines[slot],map.street,hit,ms,hours)
+        if book.lines[slot].rides.len()>0 {
+            seen+=la_street_line(mut view,depth,map,v,day,active,ms,book.lines[slot],weight)
+        }
+    }
+    seen
+}

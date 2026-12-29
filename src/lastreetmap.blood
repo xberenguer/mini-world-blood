@@ -1,0 +1,126 @@
+namespace projector
+
+// LST1 matches signed OSM routes to the four actual pavement layers.
+// LAD1 contains the independent directional budget and clock. Missing
+// packs leave other LA scenes intact. Never combine different editions.
+const LA_TRIP_PATHS:u64=178399
+const LA_TRIP_FIELDS:u64=1625060
+const LA_TRIP_POINTS:u64=7333828
+const LA_TRIP_ATTR:u64=49140148
+const LA_TRIP_RUN:u64=3568444
+const LA_TRIP_CONTROLS:u64=11929708
+
+struct LaStreetData {
+    paths:Vec<u8>=Vec.filled(0,0u8),opposed:Vec<u8>=Vec.filled(0,0u8)
+    windows:Vec<u8>=Vec.filled(0,0u8),demand:Vec<u8>=Vec.filled(0,0u8)
+}
+
+fn la_street_valid(data:LaStreetData)->bool {
+    if data.paths.len()!=55760980 || data.opposed.len()!=261290 ||
+            data.windows.len()!=2856640 || data.demand.len()!=13367848 {return false}
+    let head=[0x3144414cu32,1,0xdeb92b8f,178399,2090316,119845,64,464,3568444,11929708,13367848]
+    for i in 0u64..head.len() {
+        if std.bytes.load_u32_le(data.demand,4*i)!=head[i] {return false}
+    }
+    std.hash.crc32c(data.demand)==0x84f99ed6 && std.hash.crc32c(data.windows)==0xbd9b2504 &&
+        std.hash.crc32c(data.opposed)==0x82de649f && std.hash.crc32c(data.paths)==0xdeb92b8f
+}
+
+fn la_street_read()->LaStreetData needs {std.sys.Fs} {
+    let demand=la_read("la-demand.bin",13367848)
+    if demand.len()==0 {return LaStreetData{}}
+    let data=LaStreetData{demand:move demand,paths:la_read("la-graph.bin",55760980),
+        windows:la_read("la-graph-windows.bin",2856640),opposed:la_read("la-graph-opposed.bin",261290)}
+    if !la_street_valid(data) {return LaStreetData{}}
+    data
+}
+
+@derive(Copy)
+struct LaStreetHit {id:u64,lo:u32,hi:u32}
+
+struct LaStreetGrid {
+    slot:Vec<u32>=Vec.filled(0,0u32)
+    hits:Vec<LaStreetHit>=Vec.with_capacity<LaStreetHit>(0)
+}
+
+@inline
+fn la_trip_read(d:[u8],pos:u64)->u64 {std.bytes.load_u32_le(d,pos).to_u64()}
+
+fn la_street_hits(mut q:LaStreetGrid,d:LaStreetData,v:LaView) {
+    if q.slot.len()==0 {q.slot=Vec.filled(LA_TRIP_PATHS,0u32)}
+    for i in 0u64..q.hits.len() {q.slot[q.hits[i].id]=0}
+    q.hits.truncate(0)
+    let a=la_ground(v, -16.0, -16.0)
+    let b=la_ground(v,1296.0, -16.0)
+    let c=la_ground(v, -16.0,848.0)
+    let e=la_ground(v,1296.0,848.0)
+    let x0=std.f64.clamp((c.x+65288.0)/500.0,0.0,256.0).to_u64()
+    let x1=std.f64.clamp((b.x+65288.0)/500.0+1.0,0.0,256.0).to_u64()
+    let y0=std.f64.clamp((e.y+56814.0)/500.0,0.0,192.0).to_u64()
+    let y1=std.f64.clamp((a.y+56814.0)/500.0+1.0,0.0,192.0).to_u64()
+    // Each hit covers every segment through this cell, including trips
+    // whose endpoints are both outside. Coalesce before issuing tickets.
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let middle=la_xy(v,x.to_f64()*500.0-65038.0,y.to_f64()*500.0-56564.0,0.0)
+            if std.f64.abs(middle.x-640.0)>656.0+136.22*v.zoom ||
+                    std.f64.abs(middle.y-416.0)>432.0+95.43*v.zoom {continue}
+            let cell=128+4*(256*y+x)
+            let end=la_trip_read(d.paths,cell+4)
+            for i in la_trip_read(d.paths,cell)..end {
+                let id=la_trip_read(d.paths,196740+4*i)
+                let k=q.slot[id].to_u64()
+                let lo=std.bytes.load_u32_le(d.windows,8*i)
+                let hi=std.bytes.load_u32_le(d.windows,8*i+4)
+                if k==0 {
+                    q.hits.push(LaStreetHit{id:id,lo:lo,hi:hi})
+                    q.slot[id]=q.hits.len().to_u32()
+                } else {
+                    q.hits[k-1].lo=std.num.min(q.hits[k-1].lo,lo)
+                    q.hits[k-1].hi=std.num.max(q.hits[k-1].hi,hi)
+                }
+            }
+        }
+    }
+}
+
+@inline
+fn la_street_clock(d:[u8],i:u64)->i64 {
+    std.bytes.load_u32_le(d,LA_TRIP_RUN+4*i).to_i64()
+}
+
+@inline
+fn la_street_mark(paths:[u8],i:u64)->i64 {
+    std.bytes.load_u32_le(paths,LA_TRIP_POINTS+20*i+8).to_i64()
+}
+
+// idx is the start of an outgoing interval, including at a vertex.
+fn la_street_seek(d:[u8],first:u64,last:u64,age:i64)->u64 {
+    let lo=first
+    let hi=last
+    while lo+1<hi {
+        let p=(lo+hi)/2
+        if la_street_clock(d,p)<=age {lo=p} else {hi=p}
+    }
+    lo
+}
+
+fn la_street_at(data:LaStreetData,first:u64,last:u64,cm:i64)->i64 {
+    let lo=first
+    let hi=last
+    while lo+1<hi {
+        let p=(lo+hi)/2
+        if la_street_mark(data.paths,p)<=cm {lo=p} else {hi=p}
+    }
+    let a=la_street_mark(data.paths,lo)
+    let b=la_street_mark(data.paths,lo+1)
+    let begin=la_street_clock(data.demand,lo)
+    begin+(la_street_clock(data.demand,lo+1)-begin)*(cm-a)/(b-a)
+}
+
+fn la_street_cm(data:LaStreetData,i:u64,clock:i64)->f64 {
+    let a=la_street_mark(data.paths,i)
+    let b=la_street_mark(data.paths,i+1)
+    let ms=la_street_clock(data.demand,i)
+    a.to_f64()+((clock-ms)*(b-a)).to_f64()/(la_street_clock(data.demand,i+1)-ms).to_f64()
+}

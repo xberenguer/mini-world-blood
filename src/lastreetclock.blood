@@ -1,0 +1,142 @@
+namespace projector
+
+// Reuse Vegas's absolute ticket clock, signal queue and smooth braking.
+// A four-second agenda preserves the original car identity through pan,
+// pinch, civil clock changes and replay. It never advances by frame count.
+const LA_LINE_CACHE:u64=12288
+
+struct LaStreetLine {
+    key:u64=LA_TRIP_PATHS,start:i64= -10000,lo:i64=0,hi:i64=0
+    r:RimRoute=RimRoute{}
+    gates:Vec<RimGate>=Vec.with_capacity<RimGate>(0)
+    rides:Vec<CityRide>=Vec.with_capacity<CityRide>(0)
+}
+
+struct LaStreetBook {
+    grid:LaStreetGrid=LaStreetGrid{}
+    index:Vec<u32>=Vec.filled(0,0u32),next:u64=0
+    lines:Vec<LaStreetLine>=Vec.with_capacity<LaStreetLine>(0)
+}
+
+@inline
+fn la_street_route(data:LaStreetData,id:u64)->RimRoute {
+    let k=464+20*id
+    let base=LA_TRIP_FIELDS+32*id
+    RimRoute{first:la_trip_read(data.paths,base),points:la_trip_read(data.paths,base+4),
+        signals:LA_TRIP_CONTROLS+12*la_trip_read(data.demand,k+8),stops:data.demand[k+12].to_u64(),
+        length:la_trip_read(data.demand,k+4).to_i64(),count:data.demand[k+13].to_i32(),
+        rank:data.demand[k+14].to_i32(),week:k,key:500011+id.to_i64()}
+}
+
+// County paired weekend volume is about 85% of adjacent weekdays.
+// One seven-day budget, distributed first by day and then by the LADOT
+// equal-site hourly profile. A carry keeps small streets from rounding
+// every hour to zero. A real DST gap or repeated hour follows rim_hour.
+fn la_street_count(data:[u8],r:RimRoute,h:RimHour)->i64 {
+    let mean=std.bytes.load_u32_le(data,r.week).to_i64()
+    if mean==0 {return 0}
+    let day=h.index/24
+    let hour=h.index%24
+    let weekend=day==0 || day==6
+    let prior=if day==0 {0i64} else {17+20*(day.to_i64()-1)}
+    let off=auto_seed(r.key,8863).to_i64()%134
+    let weight=if weekend {17i64} else {20i64}
+    let volume=((prior+weight)*7*mean+off)/134-(prior*7*mean+off)/134
+    let k=64+4*hour+(if weekend {100u64} else {0u64})+(if r.rank<=2 {0u64} else {200u64})
+    let carry=auto_seed(r.key*149+h.key-hour.to_i64(),8873).to_i64()
+    let first=std.bytes.load_u32_le(data,k).to_i64()*volume+carry
+    let last=std.bytes.load_u32_le(data,k+4).to_i64()*volume+carry
+    last/1000000-first/1000000
+}
+
+@inline
+fn la_street_share(whole:i64,r:RimRoute,h:RimHour,lane:i32)->i64 {
+    let all=r.count.to_i64()
+    (whole+(r.key+h.key+lane.to_i64())%all)/all
+}
+
+// On long boulevards a camera may start several kilometres from the
+// beginning. Find a conservative prefix to skip instead of ticking every
+// vehicle that left earlier. All decisions use the original departure.
+fn la_street_prefix(data:[u8],r:RimRoute,h:RimHour,lane:i32,n:i64,first:i64,
+        last:i64,start:i64,high:i64,gates:[RimGate])->i64 {
+    let lo=first
+    let hi=last
+    while hi-lo>12 {
+        let m=(lo+hi)/2
+        let ticket=rim_pass(h,r,lane,n,m)
+        let pos=rim_travel(data,r,ticket,n,start,gates)
+        if pos.clock>high+12000 {lo=m} else {hi=m}
+    }
+    lo
+}
+
+fn la_street_agenda(mut line:LaStreetLine,data:LaStreetData,hit:LaStreetHit,ms:i64,hours:[RimHour]) {
+    if line.key!=hit.id {
+        line.key=hit.id
+        line.start= -10000
+        line.r=la_street_route(data,hit.id)
+        while line.gates.len()<line.r.stops {line.gates.push(RimGate{})}
+        if line.r.stops>0 {rim_gates(data.demand,line.r,mut line.gates)}
+    }
+    if ms>=line.start && ms<line.start+CITY_TICKET_SPAN &&
+            hit.lo.to_i64()>=line.lo && hit.hi.to_i64()<=line.hi {return}
+    let r=line.r
+    let last=r.first+r.points-1
+    let cm=la_street_mark(data.paths,last)
+    line.lo=std.num.max(0i64,hit.lo.to_i64()-34000)
+    line.hi=std.num.min(cm,hit.hi.to_i64()+34000)
+    let low=if line.lo==0 {0i64} else {la_street_at(data,r.first,last,line.lo)}
+    let high=if line.hi==cm {r.length} else {la_street_at(data,r.first,last,line.hi)}
+    let start=ms-(ms+r.key*157)%CITY_TICKET_SPAN
+    line.start=start
+    line.rides.truncate(0)
+    let from=start-high-54000*r.stops.to_i64()-16000
+    let until=start-low+CITY_TICKET_SPAN+1600
+    let counts=[0i64;5]
+    for j in 0u64..hours.len() {
+        let h=hours[j]
+        if (h.key+1)*3600000>from && h.key*3600000<=until {
+            counts[j]=la_street_count(data.demand,r,h)
+        }
+    }
+    for lane in 0i32..r.count {
+        for k in 0u64..hours.len() {
+            if counts[k]==0 {continue}
+            let h=hours[k]
+            let n=la_street_share(counts[k],r,h,lane)
+            if n<=0 {continue}
+            let epoch=h.key*3600000
+            let lo=std.num.max(0i64,(from-epoch)*n/3600000/4*4)
+            let hi=std.num.min(n,((until-epoch)*n/3600000/4+1)*4)
+            if hi-lo>12 {
+                lo=la_street_prefix(data.demand,r,h,lane,n,lo,hi,start,high,line.gates)
+            }
+            for j in lo..hi {
+                let ticket=rim_pass(h,r,lane,n,j)
+                if ticket.stamp<from || ticket.stamp>until {continue}
+                let pos=rim_travel(data.demand,r,ticket,n,start,line.gates)
+                if pos.clock>high+12000 {continue}
+                if pos.clock<low-CITY_TICKET_SPAN-2400 {break}
+                let ride=city_ride(data.demand,r,ticket,n,start,line.gates,pos)
+                // Here point is the through lane. The path is sought by
+                // the absolute clock so it survives a backward time jump.
+                ride.point=lane.to_u64()
+                line.rides.push(ride)
+            }
+        }
+    }
+}
+
+// Constant-sized page cache, independent of trips in the full map.
+// The direct locator contains indices only. No scan over cold routes.
+fn la_street_page(mut book:LaStreetBook,id:u64)->u64 {
+    let page=book.index[id].to_u64()
+    if page!=0 {return page-1}
+    let j=book.next
+    if book.lines.len()<LA_LINE_CACHE {book.lines.push(LaStreetLine{})}
+    else {book.index[book.lines[j].key]=0}
+    book.index[id]=(j+1).to_u32()
+    book.next=(j+1)%LA_LINE_CACHE
+    j
+}

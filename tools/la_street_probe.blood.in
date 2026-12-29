@@ -1,0 +1,109 @@
+namespace projector
+
+// Separate diagnostic entry point. Every count is a scheduled movement or
+// a drawn contribution before ASCII fitting, never a live count.
+fn la_probe_budget(map:LaSurvey)->bool needs {std.sys.Stdio} {
+    let open=0i64
+    let exact=0i64
+    let total=0i64
+    let peakhour=0i64
+    let peak=0u64
+    let longest=0u64
+    for id in 0u64..LA_TRIP_PATHS {
+        let r=la_street_route(map.street,id)
+        let target=std.bytes.load_u32_le(map.street.demand,r.week).to_i64()
+        if target==0 {continue}
+        open+=1
+        if la_trip_read(map.street.demand,r.week+16)!=0 {exact+=1}
+        let actual=0i64
+        longest=std.num.max(longest,r.stops)
+        for t in 0u64..168 {
+            let h=RimHour{key:500000+t.to_i64(),index:t}
+            let count=la_street_count(map.street.demand,r,h)
+            let sum=0i64
+            for lane in 0i32..r.count {
+                let share=la_street_share(count,r,h,lane)
+                if share>peakhour {peakhour=share;peak=id}
+                sum+=share
+            }
+            if sum!=count || count<0 {return false}
+            actual+=sum
+        }
+        if actual!=7*target {return false}
+        total+=actual
+    }
+    std.sys.Stdio.eprintln("LA scheduled paths ${open}, count-backed ${exact}, week ${total}, max lane ${peakhour} on ${peak}, most controls ${longest}")
+    open==177836 && exact==15163 && peakhour<=1700 && longest<=84
+}
+
+fn la_probe_visible(map:LaSurvey,v:LaView,ms:i64,k:i32)->bool needs {std.sys.Clock,std.sys.Stdio} {
+    let f=la_new_scene()
+    let active=la_district_mask(map,v)
+    la_backdrop(mut f,map,v,ms)
+    let day=(f.light.level+128)/256
+    let original=Vec.filled(1280*832,0u32)
+    let time=[0i64;81]
+    let low=1000000i32
+    let high=0i32
+    let changed=0i64
+    let served=0u64
+    let touched=0u64
+    let first=0i64
+    let seen=0i32
+    for frame in 0u64..81 {
+        copy_pixels(mut f.surface,0,f.base,0,1280*832)
+        let stamp=ms+frame.to_i64()*73
+        let start=std.sys.Clock.now()
+        let n=la_street_traffic(mut f.surface,f.depth,mut f.street,map,v,stamp,day,active)
+        let us=((std.sys.Clock.now()-start)/1000).to_i64()
+        if frame==0 {
+            first=us
+            seen=n
+            copy_pixels(mut original,0,f.surface,0,1280*832)
+            touched=f.street.grid.hits.len()
+            served=f.street.lines.len()
+        }
+        let at=frame
+        while at>0 && time[at-1]>us {time[at]=time[at-1];at-=1}
+        time[at]=us
+        low=std.num.min(low,n)
+        high=std.num.max(high,n)
+    }
+    for j in 0u64..original.len() {
+        if original[j]!=f.surface[j] {changed+=1}
+    }
+    let median=time[40]
+    let slow=time[76]
+    let max=time[80]
+    std.sys.Stdio.eprintln("camera ${k} | tiles reach ${touched} | schedules ${served} | painted ${low}..${high} | changed ${changed} | cold ${first} us | median ${median} p95 ${slow} max ${max}")
+    let visit=la_move(v,640.0,416.0, -460.0,205.0,v.zoom*0.76)
+    let extra=la_street_traffic(mut f.surface,f.depth,mut f.street,map,visit,ms+35309678,day,la_district_mask(map,visit))
+    copy_pixels(mut f.surface,0,f.base,0,1280*832)
+    let end=la_street_traffic(mut f.surface,f.depth,mut f.street,map,v,ms,day,active)
+    if end!=seen {std.sys.Stdio.eprintln("changed admission ${seen} -> ${end}");return false}
+    for j in 0u64..original.len() {
+        if original[j]!=f.surface[j] {std.sys.Stdio.eprintln("replay mismatch ${j}");return false}
+    }
+    for i in 0u64..f.depth.len() {f.depth[i]=1}
+    copy_pixels(mut f.surface,0,f.base,0,1280*832)
+    let blocked=la_street_traffic(mut f.surface,f.depth,mut f.street,map,v,ms,day,active)
+    if blocked!=0 {return false}
+    if v.zoom<=0.12 {return high==0 && served==0}
+    changed>0 && high>0
+}
+
+pub fn main()->u8 needs {std.sys.Fs,std.sys.Stdio,std.sys.Clock} {
+    let map=la_local_map(Vec.filled(0,0u32),Vec.filled(0,0u32))
+    if !la_valid(map) || !la_street_valid(map.street) {return 1}
+    if !la_probe_budget(map) {return 2}
+    let views=[LaView{east:10750.973,north: -2052.009},LaView{},LaView{east: -17634.0,north: -2260.0},
+        LaView{east: -7480.0,north: -45.0},LaView{east:10200.0,north: -27000.0},
+        LaView{east:25000.0,north: -35000.0},LaView{east: -18000.0,north:15800.0},
+        LaView{east: -3120.0,north:2200.0},LaView{zoom:0.68},LaView{zoom:0.32},LaView{zoom:0.118},
+        LaView{east:10750.973,north: -2052.009,zoom:1.0}]
+    for k in 0u64..views.len() {
+        let ms=if k==11 {1864985040000i64} else if k==1 || k==3 {1798478546000i64} else {1865035620000i64}
+        if !la_probe_visible(map,views[k],ms,k.to_i32()) {return 10+k.to_u8()}
+    }
+    0
+}
