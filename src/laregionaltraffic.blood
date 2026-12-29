@@ -1,16 +1,40 @@
 namespace projector
 
-// Nested subsets keep the same physical tickets when zooming in.
-// At 1x a single representative stream shows one in eight admissions.
-// At lower scales the weaker half fades out before each stride change.
+// Keep all visible clocks at 1x. Distant selections are nested in
+// each clock, never a stride through a flattened list of all lanes.
 @derive(Copy)
-struct LaFleet {step:i64=8,soft:f64=1.0}
+struct LaFleet {step:i64=1,soft:f64=1.0}
 
 fn la_fleet(zoom:f64)->LaFleet {
-    let desired=8.0/std.f64.clamp(zoom,0.003,1.0)
-    let step=8i64
+    let z=std.f64.clamp(zoom,0.012,1.0)
+    let desired=1.0/(z*std.f64.max(z,0.125))
+    let step=1i64
     while (2*step).to_f64()<=desired {step*=2}
     LaFleet{step:step,soft:2.0*step.to_f64()/desired-1.0}
+}
+
+// A short final pair may select an absent ordinal. Never promote the
+// last available car just because the remaining block is incomplete.
+@inline
+fn la_fleet_child(seed:i64,base:i64,half:i64)->i64 {
+    if auto_seed(seed+base,3901+half.to_i32())<500000 {base} else {base+half}
+}
+
+fn la_fleet_pick(seed:i64,base:i64,width:i64)->i64 {
+    let start=base
+    let span=width
+    while span>1 {
+        span/=2
+        start=la_fleet_child(seed,start,span)
+    }
+    start
+}
+
+@inline
+fn la_fleet_weight(seed:i64,base:i64,width:i64,soft:f64)->f64 {
+    if soft>=1.0 {return 1.0}
+    let pair=base/(2*width)*(2*width)
+    if la_fleet_child(seed,pair,width)==base {1.0} else {soft}
 }
 
 priv fn la_highway_fade(p:LaVehiclePin,at:f64,length:f64,z:f64,active:u32)->f64 {
@@ -22,20 +46,160 @@ priv fn la_highway_fade(p:LaVehiclePin,at:f64,length:f64,z:f64,active:u32)->f64 
     la_101_taper((left-pad)/(130.0+pad))
 }
 
+// Keep the exact projected centerline for clipping. Blend the signed
+// tangent across shared vertices, including a tile edge, so a displaced
+// lane does not teleport at a bend. The blend fits in both half chords.
+fn la_lane_pin(roads:[u8],survey:[u8],path:LaHighway,link:u64,axis:LaVehiclePin,
+        behind:f64,ahead:f64,side:f64)->LaVehiclePin {
+    let p=axis
+    let reach=std.f64.min(16.0,0.5*(behind+ahead))
+    let weight=0.0
+    let other=axis
+    if behind<reach && link>path.first {
+        let first=if link==path.first+1 {0.0} else {la_link_end(survey,link-2)}
+        reach=std.f64.min(reach,(la_link_end(survey,link-1)-first)*0.5)
+        if reach>behind {
+            weight=0.5*la_101_taper(1.0-behind/reach)
+            other=la_highway_pin(roads,la_link_key(survey,link-1),1.0)
+        }
+    } else if ahead<reach && link+1<path.end {
+        reach=std.f64.min(reach,(la_link_end(survey,link+1)-la_link_end(survey,link))*0.5)
+        if reach>ahead {
+            weight=0.5*la_101_taper(1.0-ahead/reach)
+            other=la_highway_pin(roads,la_link_key(survey,link+1),0.0)
+        }
+    }
+    if weight>0.0 {
+        let de=axis.de+(other.de-axis.de)*weight
+        let dn=axis.dn+(other.dn-axis.dn)*weight
+        let length=std.f64.sqrt(de*de+dn*dn)
+        if length>0.0001 {p.de=de/length;p.dn=dn/length}
+    }
+    p.east-=side*p.dn
+    p.north+=side*p.de
+    p
+}
+
+// Match la_regional_line's dominant-axis stroke, including both round
+// caps. The clip stays on the road even when the vehicle moves sideways.
+@derive(Copy)
+struct LaCarStroke {
+    x:f64=0.0,y:f64=0.0,fx:f64=0.0,fy:f64=0.0
+    lo:f64=0.0,hi:f64=0.0,inv:f64=0.0,limit:f64=0.0
+}
+
+fn la_car_stroke(v:LaView,a:LaVehiclePin,behind:f64,ahead:f64,extent:f64)->LaCarStroke {
+    let p=la_xy(v,a.east,a.north,0.0)
+    let fx=v.zoom*(0.277079*a.de-0.267761*a.dn)
+    let fy= -v.zoom*(0.186376*a.de+0.195327*a.dn)
+    let major=if std.f64.abs(fx)>=std.f64.abs(fy) {fx} else {fy}
+    LaCarStroke{x:p.x,y:p.y,fx:fx,fy:fy,lo: -behind,hi:ahead,inv:1.0/major,
+        limit:extent*extent*(fx*fx+fy*fy)}
+}
+
+@inline
+fn la_car_ink(stroke:LaCarStroke,x:f64,y:f64,extent2:f64)->bool {
+    let dx=x-stroke.x
+    let dy=y-stroke.y
+    let cross=dx*stroke.fy-dy*stroke.fx
+    if cross*cross>=stroke.limit {return false}
+    let major=if std.f64.abs(stroke.fx)>=std.f64.abs(stroke.fy) {dx} else {dy}
+    let along=major*stroke.inv
+    if along>=stroke.lo && along<=stroke.hi {return true}
+    let end=std.f64.clamp(along,stroke.lo,stroke.hi)
+    let u=dx-end*stroke.fx
+    let w=dy-end*stroke.fy
+    u*u+w*w<extent2
+}
+
+@derive(Copy)
+struct LaCarClip {
+    road:LaCarStroke,extent2:f64
+    prev:LaCarStroke=LaCarStroke{},next:LaCarStroke=LaCarStroke{}
+}
+
+fn la_car_clip(roads:[u8],survey:[u8],v:LaView,path:LaHighway,link:u64,
+        axis:LaVehiclePin,behind:f64,ahead:f64)->LaCarClip {
+    // Link lengths are differences of rounded centimetre stations.
+    // Leave 0.01 m of projected tolerance in addition to antialiasing.
+    let extent=std.f64.max(0.71,7.35*v.zoom*0.32)+0.42-0.004*v.zoom
+    let clip=LaCarClip{road:la_car_stroke(v,axis,behind,ahead,extent),extent2:extent*extent}
+    // Include the adjoining stroke when a roof or headlight straddles
+    // a link boundary, even when the camera cut fell at that vertex.
+    let reach=12.0+2.0/v.zoom
+    if behind<reach && link>path.first {
+        let start=if link==path.first+1 {0.0} else {la_link_end(survey,link-2)}
+        let len=la_link_end(survey,link-1)-start
+        let prev=la_highway_pin(roads,la_link_key(survey,link-1),1.0)
+        clip.prev=la_car_stroke(v,prev,len,0.0,extent)
+    }
+    if ahead<reach && link+1<path.end {
+        let len=la_link_end(survey,link+1)-la_link_end(survey,link)
+        let next=la_highway_pin(roads,la_link_key(survey,link+1),0.0)
+        clip.next=la_car_stroke(v,next,0.0,len,extent)
+    }
+    clip
+}
+
+@inline
+fn la_car_open(clip:LaCarClip,x:f64,y:f64)->bool {
+    la_car_ink(clip.road,x,y,clip.extent2) ||
+        (clip.prev.limit>0.0 && la_car_ink(clip.prev,x,y,clip.extent2)) ||
+        (clip.next.limit>0.0 && la_car_ink(clip.next,x,y,clip.extent2))
+}
+
+// Use the established regional fleet type (1), independent of lane
+// position. Reuse the US 101 body shader inside the road and depth masks.
+priv fn la_highway_detail(mut view:[u32],depth:[u16],v:LaView,center:MapPin,p:LaVehiclePin,
+        pass:RimPass,day:i32,weight:f64,clip:LaCarClip)->bool {
+    let z=v.zoom
+    let fx=z*(0.277079*p.de-0.267761*p.dn)
+    let fy= -z*(0.186376*p.de+0.195327*p.dn)
+    let sx= -z*(0.277079*p.dn+0.267761*p.de)
+    let sy=z*(0.186376*p.dn-0.195327*p.de)
+    let m=la_101_motor(pass,1,day,fy/std.f64.sqrt(fx*fx+fy*fy))
+    let inv=1.0/(fx*sy-fy*sx)
+    let du= -sx*inv*0.2725*z
+    let dw=fx*inv*0.2725*z
+    let gain=0.32*z
+    let pool=if day<256 {3.8} else {0.0}
+    let radius=1.5+(m.length+pool+m.side+0.7)*z*0.39+0.2725*z*m.top
+    let x0=std.f64.max(0.0,center.x-radius).to_i32()
+    let x1=std.f64.min(1280.0,center.x+radius+1.0).to_i32()
+    let y0=std.f64.max(0.0,center.y-radius).to_i32()
+    let y1=std.f64.min(832.0,center.y+radius+1.0).to_i32()
+    let shown=false
+    for y in y0..y1 {
+        let b=y.to_f64()-center.y
+        for x in x0..x1 {
+            let i=(1280*y+x).to_u64()
+            if depth[i]!=0 {continue}
+            let a=x.to_f64()-center.x
+            let u=(a*sy-b*sx)*inv
+            let w=(b*fx-a*fy)*inv
+            if std.f64.abs(w)>m.side+0.9+m.top+0.6/gain ||
+                    std.f64.abs(u)>m.length+pool+m.top+0.6/gain {continue}
+            if !la_car_open(clip,x.to_f64(),y.to_f64()) {continue}
+            let back=view[i]
+            let color=la_101_finish(back,m,u,w,du,dw,gain)
+            if color!=back {
+                let ink=la_101_ink(back,color,weight)
+                if ink!=back {view[i]=ink;shown=true}
+            }
+        }
+    }
+    shown
+}
+
 // At overview scales a car is a fraction of a working sample. Integrate
 // its roof and facing lamp on the same axis as the painted primary road.
-priv fn la_highway_paint(mut view:[u32],depth:[u16],v:LaView,p:LaVehiclePin,
-        pass:RimPass,day:i32,weight:f64,behind:f64,ahead:f64)->bool {
+priv fn la_highway_paint(mut view:[u32],depth:[u16],v:LaView,center:MapPin,p:LaVehiclePin,
+        pass:RimPass,day:i32,weight:f64,clip:LaCarClip)->bool {
     let z=v.zoom
-    let center=la_xy(v,p.east,p.north,0.0)
-    let bound=5.0*z+2.0
-    if center.x< -bound || center.y< -bound || center.x>=1280.0+bound ||
-            center.y>=832.0+bound {return false}
     let shown=false
     let detail=la_101_taper((z-1.0)/1.4)
     if detail>0.0 {
-        let empty=[LaDeck{};1]
-        shown=la_vehicle_paint(mut view,depth,empty[0..0],v,p,pass,1,day,0,weight*detail)
+        shown=la_highway_detail(mut view,depth,v,center,p,pass,day,weight*detail,clip)
         if detail>=1.0 {return shown}
     }
     let fx=0.277079*p.de-0.267761*p.dn
@@ -45,9 +209,9 @@ priv fn la_highway_paint(mut view:[u32],depth:[u16],v:LaView,p:LaVehiclePin,
     let tail=if pass.paint%4==0 {0xff5331u32} else {0xff2318}
     let roof=car_roof(pass.paint,256)
     let end=std.f64.max(0.0,1.60*scale*z-0.08)
-    let radius=1.15+0.15*z
-    let extent=std.f64.max(0.71,7.35*z*0.32)+0.42
-    let vertical=std.f64.abs(fx)<std.f64.abs(fy)
+    // A Wilcox lane projects to 1.10 samples at 1x. Narrow the
+    // coverage kernel continuously while keeping the same paint.
+    let radius=1.15+0.15*z-0.39*la_101_taper((z-0.22)/0.78)
     let pad=end+radius
     let x0=std.f64.max(0.0,center.x-pad).to_i32()
     let x1=std.f64.min(1280.0,center.x+pad+1.0).to_i32()
@@ -64,20 +228,11 @@ priv fn la_highway_paint(mut view:[u32],depth:[u16],v:LaView,p:LaVehiclePin,
             let gap=std.f64.max(0.0,std.f64.abs(along)-end)
             let d=std.f64.sqrt(gap*gap+side*side)
             if d>=radius {continue}
-            // The dominant-axis rasterizer uses circular end caps.
-            // A very short clipped link can end inside the lens radius.
-            if std.f64.abs(side)>extent {continue}
-            let station=(if vertical {dy/fy} else {dx/fx})/z
-            if station< -behind || station>ahead {
-                let end=std.f64.clamp(station, -behind,ahead)*z
-                let ex=dx-end*fx
-                let ey=dy-end*fy
-                if ex*ex+ey*ey>extent*extent {continue}
-            }
+            if !la_car_open(clip,x.to_f64(),y.to_f64()) {continue}
             let front=fy/scale+along*z
             let lamp=la_101_ink(tail,head,0.5+front)
             let ink=twilight(roof,lamp,day.to_u32())
-            let alpha=weight*(1.0-detail)*std.f64.min(1.0,1.25*(radius-d))
+            let alpha=weight*(1.0-detail)*std.f64.min(1.0,1.45*(radius-d))
             let back=view[id]
             let color=la_101_ink(back,ink,alpha)
             if color!=back {view[id]=color;shown=true}
@@ -86,33 +241,84 @@ priv fn la_highway_paint(mut view:[u32],depth:[u16],v:LaView,p:LaVehiclePin,
     shown
 }
 
+// Draw one admitted car on a half-open interval containing its final
+// station. Defer the road clip until the projected center is in range.
+priv fn la_highway_draw(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],v:LaView,day:i32,
+        active:u32,path:LaHighway,begin:u64,end:u64,position:LaLaneMove,pass:RimPass,opacity:f64)->bool {
+    let at=position.station
+    let lo=begin
+    let hi=end-1
+    while lo<hi {
+        let mid=(lo+hi)/2
+        if la_link_end(survey,mid)<=at {lo=mid+1} else {hi=mid}
+    }
+    let a=if lo==path.first {0.0} else {la_link_end(survey,lo-1)}
+    let b=la_link_end(survey,lo)
+    if b<=a {return false}
+    let axis=la_highway_pin(roads,la_link_key(survey,lo),(at-a)/(b-a))
+    let pin=la_lane_pin(roads,survey,path,lo,axis,at-a,b-at,position.side)
+    let alpha=opacity*la_highway_fade(pin,at,path.length,v.zoom,active)
+    if alpha<=0.0 {return false}
+    let center=la_xy(v,pin.east,pin.north,0.0)
+    let pad=5.0*v.zoom+2.0
+    if center.x< -pad || center.y< -pad || center.x>=1280.0+pad || center.y>=832.0+pad {return false}
+    let clip=la_car_clip(roads,survey,v,path,lo,axis,at-a,b-at)
+    la_highway_paint(mut view,depth,v,center,pin,pass,day,alpha,clip)
+}
+
+// Project only links near the viewport at close scales. The margin
+// includes the largest lane offset, body, roof and lights. Tile culling
+// remains the inexpensive first stage at every scale.
+@inline
+priv fn la_highway_visible(roads:[u8],key:u32,v:LaView,visible:[bool])->bool {
+    if !visible[((key>>20)&1023).to_u64()] {return false}
+    if v.zoom<0.35 {return true}
+    let a=la_highway_pin(roads,key,0.0)
+    let b=la_highway_pin(roads,key,1.0)
+    let p=la_xy(v,a.east,a.north,0.0)
+    let q=la_xy(v,b.east,b.north,0.0)
+    let pad=8.0*v.zoom+3.0
+    std.f64.max(p.x,q.x)>= -pad && std.f64.min(p.x,q.x)<1280.0+pad &&
+        std.f64.max(p.y,q.y)>= -pad && std.f64.min(p.y,q.y)<832.0+pad
+}
+
+// This bound only skips clocks invisible throughout a clipped span.
+// Final occupancy is always evaluated at the individual ticket station.
+priv fn la_highway_limit(path:LaHighway,from:f64,until:f64)->i64 {
+    let id=path.id.to_u64()
+    let bound=1i32
+    for k in LA_LANE_HEAD[id]..LA_LANE_HEAD[id+1] {
+        let run=LA_LANE_SPANS[k]
+        if run.0.to_f64()*0.01>=until {break}
+        if run.1.to_f64()*0.01>from {bound=std.num.max(bound,run.2)}
+    }
+    bound.to_i64()
+}
+
 priv fn la_highway_span(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],v:LaView,day:i32,
-        active:u32,path:LaHighway,begin:u64,end:u64,flow:LaFlow,now:f64,n:i64,fleet:LaFleet)->i32 {
+        active:u32,path:LaHighway,begin:u64,end:u64,flow:LaFlow,now:LaRoadTime,n:i64,fleet:LaFleet)->i32 {
     let from=if begin==path.first {0.0} else {la_link_end(survey,begin-1)}
     let until=la_link_end(survey,end-1)
-    let first=std.num.max(0i64,la_highway_cut(flow,now-until,n)-2)
-    let last=std.num.min(n,la_highway_cut(flow,now-from,n)+2)
-    let salt=auto_seed(path.id,9121).to_i64()
-    let j=first+(fleet.step-(first+salt)%fleet.step)%fleet.step
+    let clocks=std.num.min(la_clock_count(n),la_highway_limit(path,from,until))
     let seen=0i32
-    while j<last {
-        let pass=la_highway_pass(path,flow.hour,n,j)
-        let at=now-la_101_distance(flow,pass.stamp)
-        let opacity=if ((j+salt)/fleet.step)%2==0 {1.0} else {fleet.soft}
-        j+=fleet.step
-        if at<from || at>=until || opacity<=0.0 {continue}
-        let lo=begin
-        let hi=end-1
-        while lo<hi {
-            let mid=(lo+hi)/2
-            if la_link_end(survey,mid)<=at {lo=mid+1} else {hi=mid}
+    for r in 0i64..clocks {
+        let stream=la_road_stream(path,flow.hour,n,r)
+        let (first,last)=la_highway_window(flow,now.metres-until,now.metres-from,stream.size)
+        let base=first/fleet.step*fleet.step
+        while base<last {
+            let k=if fleet.step==1 {base} else {la_fleet_pick(stream.seed,base,fleet.step)}
+            let opacity=la_fleet_weight(stream.seed,base,fleet.step,fleet.soft)
+            base+=fleet.step
+            if k<first || k>=last || opacity<=0.0 {continue}
+            let pass=la_highway_pass(stream,k)
+            if pass.stamp>now.ms {break}
+            let s=la_highway_station(flow,now,pass,stream)
+            if s<from-LA_TRAVEL_PAD || s>=until+LA_TRAVEL_PAD {continue}
+            let position=la_lane_move(la_lane_run(path,s),s,stream,k,pass)
+            if position.gain<=0.0 || position.station<from || position.station>=until {continue}
+            if la_highway_draw(mut view,depth,roads,survey,v,day,active,path,begin,end,
+                    position,pass,opacity*position.gain) {seen+=1}
         }
-        let a=if lo==path.first {0.0} else {la_link_end(survey,lo-1)}
-        let b=la_link_end(survey,lo)
-        if b<=a {continue}
-        let pin=la_highway_pin(roads,la_link_key(survey,lo),(at-a)/(b-a))
-        let alpha=opacity*la_highway_fade(pin,at,path.length,v.zoom,active)
-        if alpha>0.0 && la_highway_paint(mut view,depth,v,pin,pass,day,alpha,at-a,b-at) {seen+=1}
     }
     seen
 }
@@ -145,20 +351,20 @@ fn la_regional_traffic(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],
     for i in 0u64..LA_FLOW_COUNT {
         let path=la_highway(survey,i)
         if path.first>=path.end || path.end>LA_FLOW_LINKS {return 0}
-        let lane=(i/2%3).to_i32()
-        let early=la_101_flow(a,b,lane,0.0)
-        let prev=la_101_flow(b,c,lane,la_101_distance(early,b.key*3600000))
-        let curr=la_101_flow(c,d,lane,la_101_distance(prev,c.key*3600000))
-        let now=la_101_distance(curr,ms)
+        let profile=(i/2%3).to_i32()
+        let early=la_101_flow(a,b,profile,0.0)
+        let prev=la_101_flow(b,c,profile,la_101_distance(early,b.key*3600000))
+        let curr=la_101_flow(c,d,profile,la_101_distance(prev,c.key*3600000))
+        let now=la_road_time(curr,ms)
         let j=path.first
         while j<path.end {
-            if !visible[((la_link_key(survey,j)>>20)&1023).to_u64()] {j+=1;continue}
+            if !la_highway_visible(roads,la_link_key(survey,j),v,visible) {j+=1;continue}
             let begin=j
             j+=1
-            while j<path.end && visible[((la_link_key(survey,j)>>20)&1023).to_u64()] {j+=1}
+            while j<path.end && la_highway_visible(roads,la_link_key(survey,j),v,visible) {j+=1}
             for flow in [early,prev,curr] {
-                if flow.hour.key<0 || now-flow.base<0.0 ||
-                        now-la_101_distance(flow,(flow.hour.key+1)*3600000)>path.length {continue}
+                if flow.hour.key<0 || now.metres-flow.base<0.0 ||
+                        now.metres-la_101_distance(flow,(flow.hour.key+1)*3600000)>path.length+LA_TRAVEL_PAD {continue}
                 let n=la_highway_count(path,flow.hour)
                 if n>0 {
                     seen+=la_highway_span(mut view,depth,roads,survey,v,light,active,path,begin,j,

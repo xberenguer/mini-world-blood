@@ -45,14 +45,21 @@ struct RimPass {
 // ends. The ordered random offsets create clusters and open stretches.
 // A counter fixes the number passing within its hour, not their spacing.
 fn rim_pass(h:RimHour,r:RimRoute,lane:i32,n:i64,j:i64)->RimPass {
+    let key=(r.key*37+h.key*191+lane.to_i64()*13)*8192
+    let ticket=key+j
+    let stamp=rim_pass_offset(key,n,j,if r.rank>=6 {1230i64} else {1830})
+    RimPass{ticket:ticket,paint:auto_seed(ticket,1447)/100,stamp:h.key*3600000+stamp}
+}
+
+// Ordered time within an hour. The caller owns the identity, count,
+// and minimum start spacing of this particular stream.
+fn rim_pass_offset(key:i64,n:i64,j:i64,minimum:i64)->i64 {
     let group=j/4*4
     let k=j-group
     let size=std.num.min(4i64,n-group)
-    let key=(r.key*37+h.key*191+lane.to_i64()*13)*8192
-    let ticket=key+j
     let first=group*3600000/n
     let width=(group+size)*3600000/n-first
-    let gap=std.num.min(width/size,if r.rank>=6 {1230i64} else {1830})
+    let gap=std.num.min(width/size,minimum)
     let a=auto_seed(key+group,1403)
     let b=if size>=2 {auto_seed(key+group,1411)} else {1000000}
     let c=if size>=3 {auto_seed(key+group,1429)} else {1000000}
@@ -67,8 +74,7 @@ fn rim_pass(h:RimHour,r:RimRoute,lane:i32,n:i64,j:i64)->RimPass {
         2=>std.num.max(std.num.max(low,m),std.num.min(high,p)),
         _=>std.num.max(high,p)
     }
-    let stamp=first+gap*k+gap/2+(width-gap*size)*roll.to_i64()/1000000
-    RimPass{ticket:ticket,paint:auto_seed(ticket,1447)/100,stamp:h.key*3600000+stamp}
+    first+gap*k+gap/2+(width-gap*size)*roll.to_i64()/1000000
 }
 
 @derive(Copy)
@@ -80,7 +86,13 @@ struct RimMove {
 // passing through a slower driver in the same lane. Ease into a wave
 // over a few seconds, preserving each reservation at the count line.
 fn rim_advance(ms:i64,key:i64,n:i64)->i64 {
-    let phase=std.i64.abs(ms)
+    let advance=std.f64.round(rim_advance_ms(std.i64.abs(ms),key,n)).to_i64()
+    if ms<0 { -advance} else {advance}
+}
+
+// The regional LA camera uses the continuous result directly. Vegas
+// retains the same signed nearest millisecond on its existing clocks.
+fn rim_advance_ms(phase:i64,key:i64,n:i64)->f64 {
     let period=5300+auto_seed(key,1423).to_i64()%6300
     let k=phase/period
     let f=(phase%period).to_f64()/period.to_f64()
@@ -88,8 +100,7 @@ fn rim_advance(ms:i64,key:i64,n:i64)->i64 {
     let b=auto_seed(key+k+1,1571)-500000
     let v=a.to_f64()+(b-a).to_f64()*f*f*(3.0-2.0*f)
     let bound=std.num.min(365i64,436000/n)
-    let advance=std.f64.round(v*bound.to_f64()/500000.0).to_i64()
-    if ms<0 { -advance} else {advance}
+    v*bound.to_f64()/500000.0
 }
 
 // Approach and release at zero speed. Clock is measured in free-flow

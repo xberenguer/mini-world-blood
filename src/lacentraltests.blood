@@ -1,0 +1,209 @@
+namespace projector
+
+test "LA traffic central keeps annual references separate from modeled through tickets" {
+    let annual=[16676i64,34398,18734,23371,0,0,0,0]
+    let daily=[2779i64,5733,3122,3895,81,104,179,160]
+    let hour16=[252i64,355,190,242,6,3,16,9]
+    for r in 0u64..8 {
+        assert lac_aadt(r)==annual[r]
+        for day in [499304i64,499352] {
+            let total=0i64
+            let prior=0i64
+            let stops=[LaBroadStop{};3]
+            let slots=[LaBroadQueue{};3]
+            let size=lac_stops(mut stops,r)
+            for i in day..day+24 {
+                let h=rim_hour(i)
+                let n=lac_count(r,h)
+                if i==499320 {assert n==hour16[r]}
+                assert n<=503
+                if r>=4 {assert n<=19}
+                total+=n
+                for j in 0i64..n {
+                    let pass=lac_pass(r,h,n,j)
+                    assert pass.stamp>=i*3600000 && pass.stamp<(i+1)*3600000
+                    assert pass.stamp-prior>=3500
+                    prior=pass.stamp
+                    if r>=4 {continue}
+                    let last=slots[size-1].release
+                    let pos=lac_move(mut slots,stops[0..size],pass.stamp,pass.stamp+350000)
+                    assert pos.spill==0 && pos.clock>77000
+                    assert slots[size-1].release>=last+2000
+                    for k in 0u64..size {
+                        let phase=la_broadway_phase(stops[k],slots[k].release)
+                        assert phase>=2100 && phase<stops[k].green-1000
+                    }
+                }
+            }
+            assert total==daily[r]
+        }
+    }
+}
+
+test "LA traffic central retains Pacific profiles and distinct tickets across clock changes" {
+    let a=rim_hour(498200)
+    let b=rim_hour(498201)
+    assert a.index==b.index && a.index%24==1
+    assert rim_hour(492489).index%24==1 && rim_hour(492490).index%24==3
+    for r in 0u64..8 {
+        let n=lac_count(r,a)
+        assert n>0 && n==lac_count(r,b)
+        let x=lac_pass(r,a,n,0)
+        let y=lac_pass(r,b,n,0)
+        assert x.stamp<y.stamp && x.ticket!=y.ticket
+        assert lac_pass(r,a,n,0).stamp==x.stamp
+    }
+}
+
+test "LA traffic central interlocks Spring and both Broadway crossings" {
+    let third=[LaBroadStop{};3]
+    let fifth=[LaBroadStop{};3]
+    let spring=[LaBroadStop{};3]
+    let broad=[LaBroadStop{};12]
+    assert lac_stops(mut third,1)==3 && lac_stops(mut fifth,3)==2
+    assert lac_stops(mut spring,2)==2
+    for south in [false,true] {
+        la_broadway_stops(mut broad,south)
+        let a3=if south {4u64} else {7}
+        let a5=if south {7u64} else {4}
+        let along=[spring[0],broad[a3],broad[a5]]
+        let across=[third[0],third[1],fifth[0]]
+        for j in 0u64..3 {
+            assert along[j].green==47000 && across[j].green==33000
+            assert (along[j].offset+38000)%90000==across[j].offset
+            for s in 0i64..90 {
+                let a=la_broadway_phase(along[j],s*1000)
+                let b=la_broadway_phase(across[j],s*1000)
+                if b<33000 {assert a>=52000 && a<85000}
+            }
+        }
+    }
+}
+
+test "LA traffic central brakes and restarts a queue without reversing" {
+    let stops=[LaBroadStop{};3]
+    for r in 0u64..4 {
+        let size=lac_stops(mut stops,r)
+        let gate=stops[0]
+        let red=960000-gate.offset
+        let stamp=red-gate.position
+        let prior=0i64
+        for k in 0i64..81 {
+            let now=red-3000+500*k
+            let slots=[LaBroadQueue{};3]
+            let a=lac_move(mut slots,stops[0..size],stamp,now)
+            let b=lac_move(mut slots,stops[0..size],stamp+4000,now)
+            if k>0 {assert a.clock>=prior && a.clock-prior<=500}
+            prior=a.clock
+            if k==26 {
+                assert a.clock==gate.position && a.brake==256
+                assert b.clock==gate.position-690 && b.brake==256
+            }
+            if k==80 {assert a.clock>gate.position && b.clock>gate.position}
+        }
+    }
+}
+
+test "LA traffic central stops only Welcome and yields to both Council directions" {
+    let h=rim_hour(499320)
+    for r in 4u64..6 {
+        for council in 6u64..8 {
+            let p=lac_pass(council,h,lac_count(council,h),0)
+            let cross=p.stamp+lac_cross(council)
+            let straight=lac_residential(council,h,p.stamp,cross)
+            assert straight.clock==lac_cross(council) && straight.brake==0
+            // Force a conflict at the nominal end of the minimum stop.
+            let stamp=cross-lac_cross(r)-5000
+            let held=lac_residential(r,h,stamp,cross)
+            assert held.clock==lac_cross(r)-1000 && held.brake==256 && held.delay>=11000
+            let at=stamp+held.delay+lac_cross(r)
+            for d in 6u64..8 {
+                let n=lac_count(d,h)
+                for j in 0i64..n {
+                    let event=lac_pass(d,h,n,j).stamp+lac_cross(d)
+                    assert at>=event+6000 || at<=event-6000
+                }
+            }
+            let go=lac_residential(r,h,stamp,at+3000)
+            assert go.clock==lac_cross(r)+3000 && go.brake==0
+        }
+    }
+}
+
+test "LA traffic central honors registration and the Welcome right side in both directions" {
+    // Six authentic OSM-derived LAR1 records in an otherwise empty
+    // fixture. Exercises the per-chain gate without reading a pack.
+    let raw=Vec.filled(LA_ROAD_BYTES,0u8)
+    let header=[0x3152414cu32,32611,385288,3768814,2000,16,8,1798490168,
+        20261229,2666,9881,6957,414,35,16,6,0,1,3,34,9405,9787,9845,9881]
+    for i in 0u64..header.len() {std.bytes.store_u32_le_slice(mut raw,4*i,header[i])}
+    let pairs=[0x4b3892ff4ace9308u64,0xb900022000023e,0x532492674b3892ff,0xb91b022000023e,
+        0x5376926153249267,0xb917022000023e,0x53d9925c53769261,0xb92c022000023e,
+        0x5b6e91f353d9925c,0xb944022000023e,0x5bd891ed5b6e91f3,0xb92a022000023e]
+    let start=LA_ROAD_START+1470*16
+    for i in 0u64..pairs.len() {std.bytes.store_u64_le_slice(mut raw,start+8*i,pairs[i])}
+    let north=[LaKnot{};7]
+    let south=[LaKnot{};7]
+    assert lac_path(mut north,raw,4)==7 && lac_path(mut south,raw,5)==7
+    assert north[3].east== -1753.9375 && north[3].north==1335.375
+    assert north[3].east==south[3].east && north[3].north==south[3].north
+    let a=lac_pin(raw,north,4,north[3].metres)
+    let b=lac_pin(raw,south,5,south[3].metres)
+    assert a.dn>0.99 && b.dn< -0.99 && a.east-b.east>3.8
+    let spare=[LaKnot{};35]
+    assert lac_path(mut spare,raw,0)==0
+    let v=LaView{east: -1753.9375,north:1335.375,zoom:14.0}
+    let field=Vec.filled(1280*832,0x756944u32)
+    let depth=Vec.filled(1280*832,0u16)
+    let h=rim_hour(499320)
+    let pass=lac_pass(4,h,lac_count(4,h),0)
+    let ms=pass.stamp+lac_cross(4)+1200
+    assert la_central_traffic(mut field,depth,raw,v,ms,0)>0
+    for d in mut depth {d=77}
+    assert la_central_traffic(mut field,depth,raw,v,ms+5000,0)==0
+    assert la_central_traffic(mut field,depth,[],v,ms,0)==0
+    raw[start+8]=63
+    assert lac_path(mut north,raw,4)==0 && lac_path(mut south,raw,5)==0
+}
+
+test "LA traffic central follows the same projected trajectory across camera scales" {
+    let path=[LaKnot{},LaKnot{north:100.0,metres:100.0}]
+    let car=lac_pin([],path,4,25.0)
+    assert std.f64.abs(car.east-1.9375)<0.000001 && std.f64.abs(car.north-25.0)<0.000001
+    for z in [0.03f64,0.08,0.21,0.24,1.0,4.0,18.0,48.0] {
+        let v=LaView{east:80.0,north: -120.0,zoom:z}
+        let p=la_xy(v,car.east,car.north,0.0)
+        let q=la_ground(v,p.x,p.y)
+        assert std.f64.abs(q.x-car.east)<0.000001 && std.f64.abs(q.y-car.north)<0.000001
+    }
+    assert lac_scale(0,0.03)==0.0 && lac_scale(0,0.21)==1.0
+    assert lac_scale(4,0.21)==0.0 && lac_scale(4,0.4)==1.0
+    assert lac_fade(7.0,100.0)==0.0 && lac_fade(95.0,100.0)==0.0
+    assert lac_fade(50.0,100.0)==1.0
+}
+
+// Optional integration check with the caller's real downtown bytes.
+fn la_central_probe(roads:[u8])->bool {
+    if !la_roads_valid(roads) {return false}
+    let sizes=[35u64,20,20,12,7,7,9,9]
+    let cm=[76127i64,35873,34291,27578,27321,27321,19047,19047]
+    let knots=[LaKnot{};35]
+    for r in 0u64..8 {
+        let n=lac_path(mut knots,roads,r)
+        if n!=sizes[r] || std.f64.round(100.0*knots[n-1].metres).to_i64()!=cm[r] {return false}
+        for j in 0u64..n {
+            let v=LaView{east:knots[j].east,north:knots[j].north,zoom:48.0}
+            if !lac_visible(la_xy(v,0.0,0.0,0.0),v.zoom,r) {return false}
+        }
+        let s=7.0
+        while s<knots[n-1].metres-7.0 {
+            let p=lac_pin(roads,knots[0..n],r,s)
+            let a=la_road_sample(knots[0..n],s)
+            let dx=p.east-a.x
+            let dy=p.north-a.y
+            if dx*dx+dy*dy>4.41 || std.f64.abs(p.de*p.de+p.dn*p.dn-1.0)>0.000001 {return false}
+            s+=0.25
+        }
+    }
+    true
+}
