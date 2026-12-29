@@ -8,6 +8,10 @@ Look just right of center in the full view. Follow the red lights toward the upp
 
 At Town Square, follow the Bruce Woodbury Beltway under [I-15](VALLEYROADS.md). An eastbound driver can signal right and take Exit 10 toward Harry Reid International Airport. A returning driver signals left and accelerates into a gap in westbound traffic. The [RED LINE](TERMINAL.md) keeps its own service times and lane.
 
+[Follow eastbound cars slowing before the airport exit](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707149458300,3772,2140,wx)
+at 08:10 PST on February 5, 2024. Watch the brake lights as traffic
+moves toward the upper right. [Compare the next Monday](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707754258300,3772,2140,wx).
+
 [Watch westbound cars bunch up as they leave the Gilespie Street underpass](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707153494900,3757,2132,wx)
 at 09:18 PST on February 5, 2024. Follow the cars moving toward the lower
 left. [Compare the same minute one week later](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707758294900,3757,2132,wx).
@@ -71,7 +75,7 @@ rain coincided. These records establish neither a cause nor a lane closure.
   Eastbound detector `26_1_97`
   showed a smaller difference, 57 mph against 68–69 mph. The 09:00
   westbound density comparisons disagree. By 09:30 westbound speed was
-  back near 59 mph. Only the 09:15 westbound quarter affects the replay.
+  back near 59 mph. Only the 09:15 quarter affects the westbound replay.
 * As at [Russell Road](RUSSELLFLOW.md), the public table omits the time
   zone and whether a label starts or ends an interval. Use the label as
   its Pacific start, UTC milliseconds `[1707153300000, 1707154200000)`.
@@ -88,6 +92,70 @@ faster on either side to preserve their scheduled slots. The adjustment
 ends by 555 m from the pin, clear of the airport merge and Las Vegas
 Boulevard. The ordinary vehicle supply stays fixed, so the model cannot
 also match the detector's absolute speeds and passing counts.
+
+## Eastbound counts and speeds before the airport exit
+
+| Feb 5 · 8:10 a.m. | Feb 12 · 8:10 a.m. |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707149458300,3772,2140,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-east.webp"><img src="gallery/weather-vegas-east.gif" alt="Cars approach the airport exit on the eastbound Beltway in the storm replay" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707754258300,3772,2140,wx"><img src="gallery/weather-vegas-east-clear.webp" alt="The following Monday at the same eastbound detector" width="100%"></a> |
+
+The [eastbound detector](https://bugatti.nvfast.org/Detectors.aspx)
+has a fuller record. At 08:00 on February 5, fewer vehicles passed
+and their representative speed fell below every dry Monday above.
+Mean occupancy was higher than on any of those dates. At 08:15 speeds
+recovered even as the number passing continued to fall.
+
+Repeat the FAST check above with 215 EB, `26_1_97`, starting at 07:00.
+All five channels had positive speeds, 15 polls and zero failures in
+each quarter below. Sum their volumes, divide by six and round once.
+Use the same volume-weighted harmonic speed calculation as above.
+The figures describe all five channels together.
+
+| February 5 PST | Target at 1 in 6 | Modeled crossings | Ordinary model | Target speed | Modeled speed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 07:45–08:00 | 291 | 291 | 344 | 52.1 mph | 52.1 mph |
+| 08:00–08:15 | 258 | 258 | 350 | 42.6 mph | 42.6 mph |
+| 08:15–08:30 | 241 | 241 | 355 | 57.0 mph | 57.0 mph |
+
+The eastbound detector projects to metre 2,294 of the illustrated
+carriageway, about 456 m before the split. The pin lies about 16 m from
+the 2024 mainline and 14 m from a single-lane ramp. The FAST direction
+and five channels support using the five-lane eastbound mainline,
+[OSM way 123105700](https://www.openstreetmap.org/way/123105700).
+The westbound table reported
+only channels 3–5 beside [five mapped lanes](https://www.openstreetmap.org/way/663986484).
+That is why the westbound replay uses a relative density change.
+Repeat the lane check in [Overpass](https://overpass-api.de/api/interpreter)
+with `[out:json][date:"2024-02-05T17:15:00Z"];way(id:123105700,14287052,663986484);out geom;`
+under the map attribution above.
+
+The [eastbound model](../src/belteast.blood) runs once in UTC milliseconds
+`[1707147900000, 1707150600000)`. The following are modeling choices.
+
+* Preserve all 327 airport turns and use the ordinary 40:60 split
+  between streams. Reduce only through departures. The decision uses
+  each existing driver's fixed appointment at the fork, allowing 110 s
+  before and 50 s after for a full journey inside the replay. A change
+  in the camera time can never remove a car halfway through its trip.
+* Fit the two admission thresholds to the three scaled totals using the
+  ordinary draw per ticket. Evaluate the quarter about 17 s before
+  each appointment. Blend across each boundary over three minutes and
+  ease the reductions in and out over 80 s inside the travel limits.
+* Fit the speed reductions to the harmonic speeds at the sensor, easing
+  in and out over 90 s and blending across the same two boundaries.
+  Drivers briefly gain time on the approach and brake before the
+  sensor. They return to their own schedules by metre 2,494, ahead of
+  the ordinary ramp maneuver. The observations do not identify individual
+  vehicles, airport destinations or how far the slowdown extended.
+
+The [tests](../src/belteasttests.blood) locate each simulated crossing
+to a millisecond and measure the distance traveled over 100 ms around
+it. A separate 10 Hz sweep through the 45 minutes found a smallest
+same-lane center gap of 34.1 m and a peak acceleration magnitude of
+2.4 m/s². The five dry comparisons retained their original frames.
+On one Mac, two 720-frame runs for each of the fixed and moving views
+averaged 0.25–0.82 ms per frame for the full beltway traffic layer.
+To repeat the wet view, use `./projector --weather-proof 1707149458300 3772 2140`.
 
 ## Checks and next steps
 

@@ -6,8 +6,8 @@ from io import BytesIO
 from zipfile import ZipFile
 
 REGIONAL_PINS = (
-    ("regional-skies.bin", 17697096, "f398e515ab28abfd69a7c2826586ceeaebfa89537c062d9377b0b3f472d79a0e"),
-    ("regional-replay.csv", 412707, "f9708114739093268f19cda069b59f3392c41404cff426a701c8296f566afd07"),
+    ("regional-skies.bin", 45225912, "dbc37cd08f6bad0f4580a22396dc5fa9b7bcb418a73cbd3bcffe8a1632343470"),
+    ("regional-replay.csv", 502663, "ed4e5866cc6247599e793b923bdb076ef9379c94540fbb552d11311df941cf88"),
     ("sepulveda.bin", 1556, "3d1e1d4a2caa559fc170f837a91c5fc0961f944b27f2dce55f0ee6ef629e1afe"),
     ("earth-ecl.bin", 2076616, "875520b82a874df2bdaa0a31e511683f0a63b7563d753a325deb9f24d439fed5"),
     ("earth-ecm.bin", 123016, "7637159c60181767571fb0e6e268e25de5b1b0bd1697de38d7c735e0574a63cb"),
@@ -19,8 +19,8 @@ FIELD, REPORTS, RIVER, MODEL, WEST, BANKS, SNOW, EARTH = REGIONAL_PINS
 LA_WEATHER = (RIVER, FIELD, REPORTS, BANKS)
 DRIVE_WEATHER = (FIELD, REPORTS, SNOW)
 EARTH_WEATHER = (EARTH, MODEL, WEST, FIELD)
-ARCHIVE_SIZE = 20376474
-ARCHIVE_SHA = "6070b89a3e6d244530e76e375e5392b2241e8df4c6115519732775fe09a4e37c"
+ARCHIVE_SIZE = 24225693
+ARCHIVE_SHA = "6b1f9f377ad68dfa23a8e6ee9b3b3db0166b31c75e2f2f53840c9f22eafd915a"
 
 
 def unpack_weather(path, output, layers):

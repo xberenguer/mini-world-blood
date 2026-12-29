@@ -1,12 +1,12 @@
 # Explore Los Angeles
 
 [Explore Los Angeles in your browser](https://xberenguer.github.io/mini-world-blood/la/)
-or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/native-weather-20261229/Los-Angeles.html)
+or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/city-storms-20261229/Los-Angeles.html)
 and open it in a recent desktop browser. The file works offline. No install,
 account or local artwork is needed. Start at City Hall at 2 PM Pacific on
 December 27, 2026. **Live** returns to the current time in Los Angeles.
 
-Choose **February 2024 · Weather** to open a scene with archived conditions and press **Play**. Try the [Coliseum races](COLISEUM.md#a-saturday-race-before-the-february-2024-storm), [I-405 flooding](SAWTELLE.md), [LA River](SEPULVEDAGROUND.md), [Long Beach sandbag pickup](VETERANS.md) and [Ballona Creek](BALLONA.md). Compare [all four viewers](../world/WEATHER.md) at the same time.
+Choose **Weather · 2024 and 2026** to open a scene with archived conditions and press **Play**. Try the [Coliseum races](COLISEUM.md#a-saturday-race-before-the-february-2024-storm), [I-405 flooding](SAWTELLE.md), [LA River](SEPULVEDAGROUND.md), [Long Beach sandbag pickup](VETERANS.md) and [Ballona Creek](BALLONA.md). Compare [all four viewers](../world/WEATHER.md) at the same time.
 
 <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1057000,-265000,2350"><img src="../gallery/la-skyline.webp" alt="Daylight on the glass and granite towers of the Financial District" width="100%"></a>
 
@@ -41,6 +41,13 @@ Drag or use the arrow keys. A click recentres the view. Use the wheel,
 two fingers or **+** and **−** to zoom. **Home** returns to City Hall.
 The two clock arrows move 15 minutes. Hold Shift to move an hour.
 Dated replays set the event time and start playback. **Pause** freezes time while you explore. The camera only moves on input.
+
+## Tuesday morning in the storm
+
+Watch the [eastbound crawl in Arcadia](ARCADIA.md) at 8 a.m. on
+February 6, 2024. Two hours later [Villa Parke](VILLAPARKE.md) is
+missing its usual Tuesday market. Compare it with the following week.
+Each view opens at the event time with the weather archive loaded.
 
 ## Along the freeways
 
@@ -118,7 +125,7 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 
 ## Native reproduction
 
-Download [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/observations.zip) for the optional station, river and radar layers. See [the weather guide](../world/WEATHER.md) for the matching clocks and source terms.
+Download [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/weather-days-20261229/observations.zip) for the optional station, river and radar layers. See [the weather guide](../world/WEATHER.md) for the matching clocks and source terms.
 
 For fixed-frame tests, download the [eighteen public numeric layers](https://github.com/xberenguer/mini-world-blood/releases/download/la-coastal-20261229/la-survey.zip)
 and keep the [source notices](SOURCES.md) alongside them. Use the

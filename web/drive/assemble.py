@@ -78,6 +78,7 @@ def assemble(wasm, folder, target, online=False):
     replacements = {"@@TERRAIN_NOTICE@@": (BASE.parent/"terrain-notice.html").read_text(encoding="utf-8"),
                     "@@FILES@@":"\n".join(files) + regional_worker(online),
                     "@@WORKER@@":script("../weather/wire.js") + "\n" + script("worker.js"),
+                    "@@SIZES@@":str([len(code)] + [size for _, size, _ in pins]),
                     "@@VIEW@@":regional_view(online, script),
                     "@@ACCESS@@":REGION_CONNECT if online else "'none'"}
     for key, value in replacements.items():

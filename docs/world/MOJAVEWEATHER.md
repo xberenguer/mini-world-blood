@@ -10,11 +10,20 @@ this derivative. Never use it for weather alerts or navigation.
 
 Use Python 3.11+, NumPy, pyproj and Rasterio with GDAL GRIB2 and netCDF
 support. Tested with Rasterio 1.5.2 and GDAL 3.12.2. Choose a fresh directory
-`$work` outside the checkout. The nineteen [pinned scenes](../../tools/weather/mojave_events.txt)
-list 307,935,508 bytes of input objects before deduplication. Eighteen
-are historical samples for the cities and the route. The last is a
-separate test of publication time. Add `--offline` to replay cached
-scenes. The last command separately samples current conditions once.
+`$work` outside the checkout. The 46 [historical scenes](../../tools/weather/mojave_events.txt)
+use 230 NOAA objects (725,995,484 bytes before deduplication). The
+additional publication-time test stays outside the viewer. Build the two
+shared inputs with the following commands. Add `--offline` after the
+first pass to rebuild them from the checked caches. Each output path
+must be new.
+
+```sh
+python3 -B tools/weather/regional_reports.py "$work/regional-replay.csv" --cache "$work/iem" --replay
+python3 -B tools/weather/mojave_observation.py "$work/regional-skies.bin" --cache "$work/raw" --replay
+```
+
+To inspect a single time, use the commands below. The last command
+samples current conditions once.
 
 ```sh
 python3 -B tools/weather/test_mojave_observation.py
@@ -67,6 +76,35 @@ matter even near cell boundaries. Use cloud tops only for illustrative
 solar projection. They give neither cloud base nor shadow position, and
 satellite parallax remains.
 
+## Cloud edges in the regional views
+
+The Mojave map, Los Angeles and the drive keep the original containing
+cell for the weather readout. The visible cloud layer interpolates
+the optical response of the four surrounding MWX1 centres. A missing
+neighbour contributes no new measurement. The response tapers on the
+cloud side of a confirmed clear cell. The same registration applies
+to the estimated sunward shadow. This leaves station observations,
+MRMS rates, precipitation type and observation times unchanged.
+
+On the north-up map the sampling points stay fixed in UTM metres while
+the camera moves. Compare the western side of Cajon Pass on February 12
+at 21:56 UTC with its appearance in the storm a week earlier. The later
+scan has no measured rain here, but still shows cloud west of the pass.
+Use `mojave.bin` and the two regional archive files. The
+[50 m terrain supplement](MOJAVERELIEF.md) is optional.
+
+```sh
+./projector --mojave-weather 1707774960000 456287 3796833 25
+./projector --mojave-weather 1707774960000 456787 3796833 25
+./projector --mojave-weather 1707170160000 456287 3796833 25
+./projector --mojave-weather 1707170160000 456787 3796833 25
+blood test --engine native --release --guard -k 'Regional cloud' -k 'Regional weather'
+```
+
+The 500 m eastward pan moves the same terrain left by 40 output pixels,
+exactly eight glyphs. The tests check the two sides of a cell edge,
+missing and clear observations and movement across the 150 m scale change.
+
 ## Filtering and controls
 
 The four-state [mask](https://www.ncei.noaa.gov/access/metadata/landing-page/bin/iso?id=gov.noaa.ncdc%3AC01503)
@@ -107,6 +145,6 @@ same precipitation observation. You can append more input pairs.
 tools/weather/check_mrms.sh rate.grib2.gz snapshot.bin
 ```
 
-The check compares all 122,880 rates per observation. Sixteen archived
-scans matched 1,966,080 cells, including 633,844 with precipitation.
+The check compares all 122,880 rates per observation. All 46 archived
+scans matched 5,652,480 cells, including 1,468,111 with precipitation.
 Raw products and snapshots stay outside Git.

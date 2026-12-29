@@ -1,0 +1,73 @@
+namespace projector
+
+test "LA traffic Arcadia selects only eastbound I-210 and the observed Tuesday" {
+    let road=LaHighway{id:6,first:1153,end:1504}
+    let now=1707235200000i64
+    let local=vegas_date(now)
+    assert local.weekday==2 && local.hour==8 && local.minute==0
+    for t in [now-604800000,now-300000,now+360000,now+1800000,now+604800000] {
+        assert la_arcadia(road,t,47000.0,49000.0).loss==0.0
+    }
+    assert la_arcadia(road,now,44300.0,46799.0).loss==0.0
+    assert la_arcadia(road,now,50501.0,52500.0).loss==0.0
+    assert la_arcadia(road,now,48400.0,49000.0).loss==0.865
+    for i in 0i64..30 {
+        if i==6 {continue}
+        road.id=i
+        assert la_arcadia(road,now,0.0,70403.18).loss==0.0
+    }
+    road.id=6
+    road.first+=1
+    assert la_arcadia(road,now,0.0,70403.18).loss==0.0
+}
+
+test "LA traffic Arcadia keeps the same timed tickets and the signed velocity through the hour" {
+    let road=LaHighway{id:6,first:1153,end:1504,length:70403.18,daily:243000,peak:16500}
+    let h=LA_ARCADIA_MS/3600000
+    let prev=la_101_flow(rim_hour(h-1),rim_hour(h),0,0.0)
+    let curr=la_101_flow(rim_hour(h),rim_hour(h+1),0,la_101_distance(prev,LA_ARCADIA_MS))
+    let n=la_highway_count(road,prev.hour)
+    assert n==6982
+    let salt=auto_seed(road.id,9121).to_i64()
+    let fleet=la_fleet(12.5)
+    let prior=[0.0f64;900]
+    for step in -3000i64..=3600 {
+        let ms=LA_ARCADIA_MS+100*step
+        let flow=if step<0 {prev} else {curr}
+        let now=la_101_distance(flow,ms)
+        let speed=la_wet_speed(flow,ms)
+        let q=la_arcadia(road,ms,46700.0,52180.0)
+        let before=0i32
+        let after=0i32
+        let front=1.0e9f64
+        let first=la_highway_cut(prev,now-50800.0,n)-2
+        let last=la_highway_cut(prev,now-46500.0,n)+2
+        assert first>=0 && last<=n
+        let j=first+(fleet.step-(first+salt)%fleet.step)%fleet.step
+        while j<last {
+            let pass=la_highway_pass(road,prev.hour,n,j)
+            let free=now-la_101_distance(prev,pass.stamp)
+            let (s,v,brake)=la_arcadia_move(q,free,speed)
+            assert front-s>8.5 && v>1.3 && v<24.3
+            assert std.f64.abs(s-free)<=465.0*q.loss+0.000001
+            if brake>0 {assert s<q.centre && brake<=217}
+            if free<46799.0 || free>50501.0 || q.loss==0.0 {
+                assert s==free && v==speed && brake==0
+            }
+            if step>=0 && step<600 && std.f64.abs(free-q.centre)<=330.0 {
+                assert std.f64.abs(v/0.44704-3.0)<0.005
+            }
+            let k=(j/fleet.step).to_u64()
+            if prior[k]>0.0 {
+                let measured=(s-prior[k])*10.0
+                assert measured>1.3 && measured<24.3 && std.f64.abs(measured-v)<0.10
+            }
+            prior[k]=s
+            if std.f64.abs(free-48684.0)<75.0 {before+=1}
+            if std.f64.abs(s-48684.0)<75.0 {after+=1}
+            front=s
+            j+=fleet.step
+        }
+        if step==0 {assert before==2 && after==12}
+    }
+}

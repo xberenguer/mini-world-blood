@@ -67,7 +67,7 @@ exceeds this budget the decoder reads only the regional chunks.
 The 19 scans needed 396,402–527,587 bytes in 6–8 ranges for both grids.
 
 Run the network-free worker test with Node 22 or newer. The optional
-second form compares every fraction and central class to the 18 MWX1
+second form compares every fraction and central class to the 46 MWX1
 records in `regional-skies.bin`, using locally retained source files from
 [the inventory](../../tools/weather/mojave_events.txt). It also checks
 the separate 2026 sample if available.
@@ -77,8 +77,8 @@ node tests/weather-goes.cjs
 node tests/weather-goes.cjs /path/to/regional-skies.bin /path/to/noaa-cache
 ```
 
-The 19 pinned scans took 108,359 to 147,193 mask bytes each in 6 or 7
-ranges, excluding the catalogue. Additional checks on 4 January 2023,
+The 46 regional scans matched 5,652,480 cloud fractions and centre
+classes. Each took 108,053 to 126,497 mask bytes, excluding the catalogue. Additional checks on 4 January 2023,
 14 August 2025 and 29 December 2026 matched the
 [Python mask computation](../../tools/weather/mojave_observation.py)
 on all sites. The earliest scan took 10 ranges totaling 107,927 bytes.

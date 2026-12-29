@@ -1,0 +1,135 @@
+namespace projector
+
+// A short transition in the illustrative 8 m fallback. A local estimate
+// carries plant density and broad colour, never individual positions,
+// beyond the last complete 64 m infrared block.
+@derive(Copy)
+struct TripFringe {
+    row:i32= -1,east:i32=0,north:i32=0,base:u64=0,patch:u64=0
+}
+
+@derive(Copy)
+struct TripDensity {
+    kind:u32=0,chance:u32=0,green:u32=0,canopy:u32=0
+}
+
+// The nearest observed 32 m square is fixed in the UTM grid. The
+// sixteen 8 m cells in the destination square can reuse its address.
+priv fn trip_fringe(d:[u8],plants:[u8],x:i32,y:i32)->TripFringe {
+    let f=TripFringe{row:y>>2}
+    if d.len()!=TRIP_LAND_BYTES || plants.len()!=TRIP_PLANT_BYTES {return f}
+    let target=trip_tile(d,x>>6,y>>6)
+    if target==0 || target>TRIP_TILES || trip_plant_block(plants,target,x,y)!=0 {return f}
+    let a=x-(x&3)
+    let b=y-(y&3)
+    let best=401i32
+    for j in -2i32..=2 {
+        let n=y-(y&7)+j*8
+        let sy=std.num.clamp(b,n,n+4)
+        let dy=b-sy
+        for i in -2i32..=2 {
+            let e=x-(x&7)+i*8
+            let sx=std.num.clamp(a,e,e+4)
+            let dx=a-sx
+            let distance=dx*dx+dy*dy
+            if distance==0 || distance>=best {continue}
+            let tile=trip_tile(d,sx>>6,sy>>6)
+            let at=trip_plant_block(plants,tile,sx,sy)
+            if at==0 {continue}
+            f.east=sx
+            f.north=sy
+            best=distance
+            f.base=TRIP_BASE+(tile-1)*TRIP_BLOCK+((sy&63)*32+((sx&63)>>1)).to_u64()
+            f.patch=at+((sy&7)*32+(sx&7)*2).to_u64()
+        }
+    }
+    f
+}
+
+priv fn trip_density(d:[u8],plants:[u8],q:TripFringe,kind:u32)->TripDensity {
+    let f=TripDensity{kind:kind}
+    if q.patch==0 || kind==0 || (kind>=6 && kind<=8) || kind>=15 {return f}
+    let sample=0u32
+    let sites=0u32
+    let total=0u32
+    let green=0u32
+    let canopy=0u32
+    for j in 0u64..4 {
+        for i in 0u64..4 {
+            let c=d[q.base+j*32+(i>>1)].to_u32()
+            if ((c>>((i&1)*4).to_u32())&15)!=kind {continue}
+            sample+=1
+            let old=total
+            for k in 0u64..4 {
+                let v=plants[q.patch+j*32+i*2+(k>>1)*16+(k&1)].to_u32()
+                let code=v&15
+                if code==0 || code>5 {continue}
+                let count=std.u64.popcount((v>>4).to_u64()).to_u32()
+                total+=count
+                if code>=3 {green+=count}
+                if code==5 {canopy+=count}
+            }
+            if total!=old {sites+=1}
+        }
+    }
+    // A single bush, an isolated material or very sparse evidence
+    // cannot expand the plant cover. Keep the original texture there.
+    if sample<3 || sites<2 || total<4 || 2*total<sample {return f}
+    f.chance=(16*total+sample/2)/sample
+    f.green=(256*green+total/2)/total
+    f.canopy=(256*canopy+total/2)/total
+    f
+}
+
+// Leave the surveyed river channel and a bank margin alone even
+// where the dry-season land classification includes canopy.
+priv fn trip_river_margin(x:i32,y:i32)->bool {
+    let e=TRIP_WEST+8*x+4
+    let n=TRIP_SOUTH+8*y+4
+    if e<472810 || e>473034 || n<3822736 || n>3823396 {return false}
+    for j in 0u64..63 {
+        let p=victor_point(j)
+        let dx=p.x-e.to_f64()
+        let dy=p.y-n.to_f64()
+        if dx*dx+dy*dy<900.0 {return true}
+    }
+    false
+}
+
+// Distance to the nearest side or corner in 4 m steps. The weight
+// (1 - d^2 / 112^2)^2 falls smoothly to zero before the second block.
+priv fn trip_fringe_use(f:TripFringe,x:i32,y:i32)->bool {
+    if f.patch==0 {return false}
+    let a=(x-f.east)*2+1
+    let b=(y-f.north)*2+1
+    let dx=a-std.num.clamp(a,0,8)
+    let dy=b-std.num.clamp(b,0,8)
+    let rem=784-dx*dx-dy*dy
+    if rem<=0 || trip_river_margin(x,y) {return false}
+    (trip_grain(x+777,y+1023)&255)<(rem*rem*256/(784*784)).to_u32()
+}
+
+priv fn trip_fringe_site(f:TripDensity,east:i32,north:i32)->u32 {
+    let bits=trip_grain(east+9237,north+6601)
+    let flags=0u32
+    for i in 0u32..4 {
+        if ((bits>>(i*8))&255)<f.chance {flags|=16u32<<i}
+    }
+    if flags==0 {return 0}
+    let hue=trip_grain(east+4809,north+8731)&255
+    let c=if hue<f.canopy {5u32} else if hue<f.green {3} else {1}
+    if c!=5 && (flags&(flags-1))!=0 {c+=1}
+    flags|c
+}
+
+priv fn trip_fringe_draw(mut g:[u32],v:LaView,l:BasinLight,day:u32,f:TripDensity,
+        x:i32,y:i32,ground:u32) {
+    for j in 0i32..4 {
+        let e=2*x+((3-j)&1)
+        let n=2*y+((3-j)>>1)
+        let site=trip_fringe_site(f,e,n)
+        if site==0 {continue}
+        let p=la_xy(v,380930.0+4.0*e.to_f64(),3763202.0+4.0*n.to_f64(),0.0)
+        trip_botany(mut g,v,l,day,site&15,site,p,ground,e,n,f.kind==1)
+    }
+}

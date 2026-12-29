@@ -2,12 +2,24 @@
 import argparse
 import base64
 import gzip
+from hashlib import sha256
 from pathlib import Path
 import os
 import tempfile
 
 
-def assemble(engine, output, survey=None):
+def pinned(path, size, digest):
+    if path.is_symlink() or not path.is_file() or path.stat().st_size != size:
+        raise ValueError(f"Expected a regular {size}-byte file")
+    with path.open("rb") as f:
+        h = sha256()
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    if h.hexdigest() != digest:
+        raise ValueError("The relief file requires the matching MJV1 and MJR1 surveys")
+
+
+def assemble(engine, output, survey=None, relief=None):
     base = Path(__file__).resolve().parent
     if output.exists() or output.is_symlink():
         raise FileExistsError("Choose a new output path")
@@ -19,6 +31,11 @@ def assemble(engine, output, survey=None):
         with survey.open('rb') as stream:
             if stream.read(4) != b'MJV1':
                 raise ValueError("Expected an MJV1 survey")
+    if relief is not None:
+        if survey is None:
+            raise ValueError("Use --survey with --relief")
+        pinned(survey, 73728068, 'ddfd043542e19119b5ea3479d9e28307e28c530c2d6919344c4846f39e30334a')
+        pinned(relief, 6647616, '9f4d0730661a6664ed0a1d3c359fd167efe0e068b65de47db7a7b837a7727fb4')
     html = (base / 'atlas.html').read_text(encoding='utf-8')
     def script(name):
         text = (base / name).read_text(encoding='utf-8')
@@ -31,13 +48,18 @@ def assemble(engine, output, survey=None):
         if html.count(key) != 1:
             raise ValueError(key)
         html = html.replace(key, value)
-    left, right = html.split('__ATLAS_PACK__')
+    left, tail = html.split('__ATLAS_PACK__')
+    middle, right = tail.split('__ATLAS_RELIEF__')
     with tempfile.TemporaryDirectory(dir=output.parent) as root:
         page = Path(root) / 'viewer'
         with page.open('wb') as out:
             out.write(left.encode('utf-8'))
             if survey is not None:
                 payload = gzip.compress(survey.read_bytes(), compresslevel=5, mtime=0)
+                out.write(base64.b64encode(payload))
+            out.write(middle.encode('utf-8'))
+            if relief is not None:
+                payload = gzip.compress(relief.read_bytes(), compresslevel=5, mtime=0)
                 out.write(base64.b64encode(payload))
             out.write(right.encode('utf-8'))
         os.link(page, output)
@@ -48,5 +70,6 @@ if __name__ == '__main__':
     parser.add_argument('engine', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--survey', type=Path, help='Embed a local numerical MJV1 pack for personal use')
+    parser.add_argument('--relief', type=Path, help='Add the matching optional MJR1 daytime detail')
     args = parser.parse_args()
-    assemble(args.engine, args.output, args.survey)
+    assemble(args.engine, args.output, args.survey, args.relief)

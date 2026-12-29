@@ -1,0 +1,127 @@
+namespace projector
+
+test "Beltway eastbound uses whole trips inside the archive and keeps airport and westbound tickets" {
+    let road=belt_line(belt_route(0),0.0,.None)
+    let sensor=belt_sample(road,BELT_EAST_METRE)
+    assert std.f64.abs(sensor.x-2525.92)<0.1 && std.f64.abs(sensor.y-1485.95)<0.1
+    for d in [ -28i64, -7,7,21,28,366] {
+        let t=1707149250000+d*86400000
+        assert belt_east_loss(t)==0.0 && !belt_east_skip(t,0,1)
+    }
+    for stamp in [BELT_EAST_START-1,BELT_EAST_START,BELT_EAST_END,BELT_EAST_END+1,BELT_FAST_START] {
+        assert belt_east_loss(stamp)==0.0
+    }
+    let start=BELT_EAST_START/BELT_SLOT
+    let stop=BELT_EAST_END/BELT_SLOT
+    for ticket in start-52..=stop+52 {
+        for lane in 0i32..4 {
+            let time=belt_time(ticket,lane)
+            let book=belt_clock(time)
+            let trip=belt_trip(book,ticket,lane,time)
+            assert trip==belt_trip(belt_clock(time-155000),ticket,lane,time)
+            assert trip==belt_trip(belt_clock(time+155000),ticket,lane,time)
+            let rate=belt_chance(book,time,(lane/2).to_u64())
+            let draw=auto_seed(ticket,450+lane)%1000
+            let limit=if lane%2==0 {(2*rate+1)/3} else {rate}
+            let exit=lane%2!=0 && draw<belt_chance(book,time,(lane/2+2).to_u64())
+            if exit {assert trip==2}
+            if draw>=limit {assert trip==0}
+            if draw<limit && trip==0 {
+                assert lane<2 && !exit
+                let paint=auto_seed(ticket,480+lane)/100
+                let pref=belt_preference(ticket*4+lane.to_i64())
+                assert belt_position(lane,false,BELT_EAST_START-time,paint,pref).metres<0.0
+                assert belt_position(lane,false,BELT_EAST_END-time,paint,pref).metres>3855.0
+            }
+        }
+    }
+}
+
+priv fn belt_east_site(lane:i32,turn:bool,at:i64,time:i64,paint:i32,pref:i32)->f64 {
+    let m=belt_position(lane,turn,time-at,paint,pref)
+    belt_east_move(m,lane,belt_east_loss(time)).metres
+}
+
+test "Beltway eastbound matches counts and harmonic speeds across all three quarters" {
+    let count=[0i32;3]
+    let seconds=[0.0f64;3]
+    let expect=[52.15f64,42.58,57.0]
+    for lane in 0i32..2 {
+        let last=0i64
+        for ticket in BELT_EAST_START/BELT_SLOT..=BELT_EAST_END/BELT_SLOT+10 {
+            let at=belt_time(ticket,lane)
+            let trip=belt_trip(belt_clock(at),ticket,lane,at)
+            if trip==0 {continue}
+            let turn=trip==2
+            let paint=auto_seed(ticket,480+lane)/100
+            let pref=belt_preference(ticket*4+lane.to_i64())
+            let left=at-30000
+            let right=at-8000
+            while right-left>1 {
+                let t=(left+right)/2
+                if belt_east_site(lane,turn,at,t,paint,pref)<BELT_EAST_METRE {left=t}
+                else {right=t}
+            }
+            if right<BELT_EAST_START || right>=BELT_EAST_END {continue}
+            assert right-last>1800
+            last=right
+            let a=belt_east_site(lane,turn,at,right-50,paint,pref)
+            let b=belt_east_site(lane,turn,at,right+50,paint,pref)
+            assert a<BELT_EAST_METRE && b>BELT_EAST_METRE
+            let q=((right-BELT_EAST_START)/900000).to_u64()
+            count[q]+=1
+            seconds[q]+=0.1/(b-a)
+        }
+    }
+    assert count[0]==291 && count[1]==258 && count[2]==241
+    for i in 0u64..3 {
+        let mph=count[i].to_f64()/seconds[i]/0.44704
+        assert std.f64.abs(mph-expect[i])<0.05
+    }
+}
+
+test "Beltway eastbound adjustment is monotone and joins the ordinary route before Exit 10" {
+    for lane in 0i32..4 {
+        let prev= -1.0f64
+        for j in 0i32..=3855 {
+            let m=BeltMove{metres:j.to_f64(),brake:5}
+            let dry=belt_east_move(m,lane,0.0)
+            assert dry.metres==m.metres && dry.brake==m.brake
+            let q=belt_east_move(m,lane,0.289)
+            assert !q.branch && q.metres-prev>0.71099 && q.metres-prev<1.124
+            if lane>=2 || j<=994 || j>=2494 {
+                assert q.metres==m.metres && q.brake==m.brake
+            }
+            let ramp=belt_east_move(BeltMove{metres:m.metres,branch:true,brake:27},lane,0.289)
+            assert ramp.branch && ramp.metres==m.metres && ramp.brake==27
+            prev=q.metres
+        }
+    }
+}
+
+test "Beltway eastbound keeps moving through fades, quarter changes and schedule recovery" {
+    for second in [0i64,45,90,810,900,990,1350,1710,1800,1890,2610,2655,2700] {
+        let now=BELT_EAST_START+second*1000
+        let clock=belt_clock(now)
+        let centre=now/BELT_SLOT
+        for lane in 0i32..2 {
+            let ahead=4000.0f64
+            for ticket in centre..=centre+38 {
+                let at=belt_time(ticket,lane)
+                let trip=belt_trip(clock,ticket,lane,at)
+                if trip==0 {continue}
+                let turn=trip==2
+                let paint=auto_seed(ticket,480+lane)/100
+                let pref=belt_preference(ticket*4+lane.to_i64())
+                let b=belt_east_site(lane,turn,at,now,paint,pref)
+                if b<850.0 || b>2550.0 {continue}
+                let a=belt_east_site(lane,turn,at,now-100,paint,pref)
+                let c=belt_east_site(lane,turn,at,now+100,paint,pref)
+                assert ahead-b>30.0
+                assert c-a>3.4 && c-a<6.6
+                assert std.f64.abs(c+a-2.0*b)*100.0<2.5
+                ahead=b
+            }
+        }
+    }
+}

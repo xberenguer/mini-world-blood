@@ -1,0 +1,147 @@
+namespace projector
+
+// Rainbow Family Park, 7151 W Oakey. Water_Play_Pts_View 25–28,
+// hardscape 1702 and the controls south of the round inset. Dimensions
+// and site offsets are in metres. See docs/RAINBOWPARK.md.
+fn rainbow_origin()->MapPin {site_origin(36.14993968, -115.24802892)}
+
+// Bounds in source samples, aligned to the 2 × 2 solar tiles.
+const RAINBOW_LEFT:i32= -2125
+const RAINBOW_RIGHT:i32= -2093
+const RAINBOW_TOP:i32=984
+const RAINBOW_BOTTOM:i32=1018
+
+fn rainbow_visible(p:Pan)->bool {
+    p.west && south_overlap(p,RAINBOW_LEFT,RAINBOW_TOP,RAINBOW_RIGHT,RAINBOW_BOTTOM)
+}
+
+fn rainbow_registered(raw:[u8])->bool {
+    west_site_stamp(raw,[( -2107,1001),( -2112,999),( -2104,1001),( -2115,997),
+        ( -2119,997),( -2107,998),( -2104,1000),( -2116,1002)])==0xf97097d62c634f6f
+}
+
+// This whole patch of open ground, including the paths from the benches
+// and tables, is clear on the public survey. Leave newly mapped roofs alone.
+priv fn rainbow_clear(mask:[u8])->bool {
+    if mask.len()!=WEST_SUN_BYTES {return false}
+    let left=(RAINBOW_LEFT-WEST_LEFT)/2
+    let width=((RAINBOW_RIGHT-RAINBOW_LEFT)/2).to_u64()
+    let top=(RAINBOW_TOP-NORTH_TOP)/2
+    let bottom=(RAINBOW_BOTTOM-NORTH_TOP)/2
+    for row in top..bottom {
+        let first=2*(row*WEST_SUN_W+left).to_u64()+1
+        for col in 0u64..width {if mask[first+col*2]&15!=15 {return false}}
+    }
+    true
+}
+
+@derive(Copy)
+struct RainbowDay {light:i32=0,shadow:i32=0,spray:i32=0}
+
+fn rainbow_day(t:VegasTime,sky:Conditions)->RainbowDay {
+    let light=lamp_fade(t.sun_up,178000)
+    let w=if sky.interpolated {sky} else {settled(sky)}
+    let shade=lamp_fade(t.sun_up-260000,300000)*(256-lamp_fade(w.cover,1024))/256
+    let day=RainbowDay{light:light,shadow:shade}
+    // The early city opening was for spring break 2026 only.
+    let early=t.year==2026 && t.month==3 && t.day>=13 && t.day<=23
+    if light==0 || (!early && (t.month<5 || t.month>9)) || t.hour<10 || t.hour>=20 {return day}
+    let wind=std.num.max(std.i32.abs(std.num.clamp(w.east, -4096,4096)),
+        std.i32.abs(std.num.clamp(w.south, -4096,4096)))
+    let now=(t.hour*60+t.minute)*60+t.second
+    let warmup=lamp_fade(std.num.min(now-36000,72000-now),180)
+    let dry=256-lamp_fade(std.num.max(w.wet,w.storm_light),172)
+    day.spray=light*warmup/256*dry/256*(256-lamp_fade(wind-1030,560))/256
+    day
+}
+
+// Paths begin under the north trees and at the three south tables.
+// One party walks around the swings and the other crosses the apron.
+// Visitors circle the outside of the four fixtures before walking back.
+priv fn rainbow_place(s:f64,north:bool)->MapPin {
+    if north {
+        if s<8.0 {return MapPin{x: -3.6+0.71*s,y:24.8-0.65*s}}
+        if s<18.0 {return MapPin{x:2.08+0.37*(s-8.0),y:19.6-0.96*(s-8.0)}}
+        if s<23.0 {return MapPin{x:5.78-0.54*(s-18.0),y:10.0-0.82*(s-18.0)}}
+        if s<27.0 {return MapPin{x:0.77*(27.0-s),y:3.30+0.65*(27.0-s)}}
+        // Take the western walk back to the shaded seats.
+        if s>=79.0 {return MapPin{x: -3.60-11.2*(90.0-s)/11.0,y:24.8-2.0*(90.0-s)/11.0}}
+        if s>=66.0 {return MapPin{x: -13.1-1.7*(s-66.0)/13.0,y:5.0+17.8*(s-66.0)/13.0}}
+        if s>=58.0 {return MapPin{x: -6.3-0.85*(s-58.0),y:2.1+2.9*(s-58.0)/8.0}}
+        if s>=53.0 {return MapPin{x: -3.3-0.60*(s-53.0),y:0.42*(s-53.0)}}
+        let end=roof_curve((s-27.0)/26.0)
+        let angle=1.21*std.f64.sin((s-27.0)*std.f64.TAU/26.0)*(1.0-end)-end*std.f64.PI/2.0
+        return MapPin{x:3.30*std.f64.sin(angle),y:3.30*std.f64.cos(angle)}
+    }
+    let a=std.f64.min(s,90.0-s)
+    if a<8.0 {return MapPin{x:5.28-0.66*a,y: -7.9+0.575*a}}
+    let angle=1.20*std.f64.sin((a-8.0)*std.f64.TAU/23.0)
+    MapPin{x:3.30*std.f64.sin(angle),y: -3.30*std.f64.cos(angle)}
+}
+
+priv fn rainbow_watch(s:f64,north:bool)->MapPin {
+    if !north {
+        let q=rainbow_place(std.f64.min(4.0,std.f64.min(s,90.0-s)),false)
+        return MapPin{x:q.x-1.55,y:q.y}
+    }
+    if s<21.0 || s>=66.0 {
+        let q=rainbow_place(s,true)
+        return MapPin{x:q.x+1.60,y:q.y}
+    }
+    let walk=std.f64.max(0.0,(s-49.0)/17.0)
+    MapPin{x:5.76-17.26*walk,y:7.54-2.54*walk}
+}
+
+priv fn rainbow_spout(i:i32)->MapPin {
+    let pos=[MapPin{x: -0.98,y:1.53},MapPin{x:1.50,y:1.09},
+        MapPin{x:0.99,y: -1.53},MapPin{x: -1.49,y: -1.09}]
+    pos[i.to_u64()]
+}
+
+// A short, staggered burst around the circular pad. The sprayer
+// positions are measured. The arcs and controls are illustrative.
+priv fn rainbow_play(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,t:VegasTime,
+        origin:MapPin,phase:i64,power:i32) {
+    if power==0 {return}
+    let age=((phase%90000+121200)%90000).to_i32()
+    let active=lamp_fade(std.num.min(age-8300,80800-age),2200)
+    let s=age.to_f64()/1000.0
+    // A quick outdoor shower leaves a deeper blue patch. Lighter
+    // reflections travel out to the rim as the jets pulse in turn.
+    for i in 0i32..4 {
+        let a=rainbow_spout(i)
+        let jet=lamp_fade(5100-std.i32.abs((age+1650*i)%13500-6750),2000)*active/256
+        if jet>0 {
+            let strength=jet.to_f64()/256.0
+            let w=power*jet/256
+            let run=1.3+strength*0.89
+            let wet=site_point(origin,run*a.x,run*a.y,0.0)
+            park_line(mut pix,mut keys,mut tiles,p,origin,wet,0x26c3de,w*4/5)
+            park_dot(mut pix,mut keys,mut tiles,p,wet,0xa9f5ff,w)
+            for j in 0i32..5 {
+                let u=(j.to_f64()+((age%250).to_f64()/250.0))/5.0
+                let r=1.0-1.85*u*strength
+                let h=0.57*(1.0-u)+6.6*u*(1.0-u)*strength
+                let q=site_point(origin,r*a.x,r*a.y,h)
+                let water=if j<3 {0xf3ffffu32} else {0x88dbf5}
+                park_dot(mut pix,mut keys,mut tiles,p,q,water,w)
+            }
+        }
+    }
+    for i in 0i32..2 {
+        let q=rainbow_place(s,i==0)
+        let r=rainbow_watch(s,i==0)
+        let runner=site_point(origin,q.x,q.y,0.0)
+        let watcher=site_point(origin,r.x,r.y,0.0)
+        spanish_player(mut pix,mut keys,mut tiles,p,t,watcher,power,i+3)
+        // A light towel over the shoulder. At full scale a person
+        // projects to about one pixel, so keep the spray separate.
+        let towel=if i==0 {0xff7742u32} else {0xffdf54}
+        park_line(mut pix,mut keys,mut tiles,p,site_point(watcher, -0.54,0.0,0.71),
+            site_point(watcher,0.29,0.0,1.32),towel,power)
+        park_dot(mut pix,mut keys,mut tiles,p,spanish_shadow(runner,t,1.25),0x1b2434,power*3/4)
+        park_dot(mut pix,mut keys,mut tiles,p,site_point(runner,0.0,0.0,0.68),
+            if i==0 {0xf13c43u32} else {0x2d3a92},power)
+        park_dot(mut pix,mut keys,mut tiles,p,site_point(runner,0.0,0.0,1.31),0xffc997,power*2/3)
+    }
+}

@@ -48,7 +48,7 @@ const scales = [300, 240, 200, 150, 100, 75, 50, 35, 25];
 const view = { kind: 'view', ms: 1768507200000, east: 512000, north: 3886000,
   scale: 300, metre: -1, route: false, serial: 0 };
 let worker, busy = false, ready = false;
-const size = 73728068;
+const size = 73728068, reliefSize = 6647616;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 function local(ms) {
   const p = Object.fromEntries(pacific.formatToParts(new Date(ms)).map(x => [x.type, x.value]));
@@ -133,7 +133,7 @@ const unpack = s => {
   for (let i = 0; i < raw.length; i++) a[i] = raw.charCodeAt(i);
   return a;
 };
-function start(pack, compressed) {
+function start(pack, compressed, relief = null) {
   if (worker) worker.terminate();
   ready = busy = false;
   busyState('Opening the survey', 'Checking the local measurements and preparing sunlight.');
@@ -144,18 +144,27 @@ function start(pack, compressed) {
     worker.onmessage = ({ data }) => display(data);
     worker.onerror = e => unavailable(e.message || 'Cannot open the local survey worker.');
     const module = unpack($('engine').textContent);
-    worker.postMessage({ kind: 'load', module, pack, compressed }, [module.buffer, pack.buffer]);
+    const transfer = [module.buffer, pack.buffer];
+    if (relief) transfer.push(relief.buffer);
+    worker.postMessage({ kind: 'load', module, pack, compressed, relief }, transfer);
   } catch (e) {
     unavailable(e.message);
   }
 }
 $('choose').onclick = () => $('file').click();
 $('file').onchange = async () => {
-  const file = $('file').files[0];
-  if (!file) return;
+  const files = Array.from($('file').files);
+  if (!files.length) return;
   $('file').value = '';
-  if (file.size !== size) return unavailable('Please select a complete MJV1 file (73,728,068 bytes).');
-  try { start(new Uint8Array(await file.arrayBuffer()), false); }
+  const file = files.find(f => f.size === size);
+  const relief = files.find(f => f.size === reliefSize);
+  if (!file || files.length !== (relief ? 2 : 1)) {
+    return unavailable('Select mojave.bin, optionally together with mojave-relief.bin.');
+  }
+  try {
+    start(new Uint8Array(await file.arrayBuffer()), false,
+          relief ? new Uint8Array(await relief.arrayBuffer()) : null);
+  }
   catch (e) { unavailable(e.message); }
 };
 function manual(east, north, scale = view.scale) {
@@ -277,9 +286,12 @@ const embedded = $('pack');
 if (embedded.textContent.length) {
   try {
     const bytes = unpack(embedded.textContent);
+    const detail = $('relief');
+    const relief = detail.textContent.length ? unpack(detail.textContent) : null;
     embedded.remove();
-    start(bytes, true);
+    detail.remove();
+    start(bytes, true, relief);
   } catch (e) { unavailable(e.message); }
 } else {
-  unavailable('Select a prepared mojave.bin file. The survey stays on this device.');
+  unavailable('Select mojave.bin, optionally with mojave-relief.bin. Both files stay on this device.');
 }

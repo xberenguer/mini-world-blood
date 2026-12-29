@@ -1,15 +1,17 @@
-// The host loads one fixed-size MJV1 file and presents only the completed
+// The host loads MJV1 and optional MJR1 and presents only the completed
 // Blood glyph buffer. No map service, timers, tracking or storage writes.
 'use strict';
-const size = 73728068;
-let wasm, state, pixels, stack;
+const size = 73728068, reliefSize = 6647616;
+const parts = [];
+let wasm, state, stack;
 let loaded = false, stopped = false, startedAt;
 const imports = {
   mojave_web_read(pointer, length) {
-    if (!pixels || length !== size || pixels.length !== length) return 0;
-    new Uint8Array(wasm.memory.buffer, pointer, length).set(pixels);
-    pixels = null;
-    return 1;
+    const next = parts.shift();
+    if (!next || next.length !== length) return 0;
+    new Uint8Array(wasm.memory.buffer, pointer, length).set(next);
+    // The first read announces how many surveys are available.
+    return 1 + parts.length;
   },
   mojave_web_step(pointer, length) {
     if (wasm.asyncify_get_state() !== 2) {
@@ -42,21 +44,21 @@ function run() {
   }
   wasm.asyncify_stop_unwind();
 }
-async function unpack(zipped) {
+async function unpack(zipped, expected) {
   const stream = new Blob([zipped]).stream().pipeThrough(new DecompressionStream('gzip'));
-  const reader = stream.getReader(), value = new Uint8Array(size);
+  const reader = stream.getReader(), value = new Uint8Array(expected);
   let index = 0;
   for (;;) {
     const block = await reader.read();
     if (block.done) break;
-    if (index + block.value.length > size) {
+    if (index + block.value.length > expected) {
       await reader.cancel();
       throw new Error('Survey exceeds the expected size.');
     }
     value.set(block.value, index);
     index += block.value.length;
   }
-  if (index !== size) throw new Error('Incomplete terrain survey.');
+  if (index !== expected) throw new Error('Incomplete terrain survey.');
   return value;
 }
 self.onmessage = async ({ data }) => {
@@ -64,7 +66,13 @@ self.onmessage = async ({ data }) => {
   try {
     if (data.kind === 'load') {
       if (wasm) throw new Error('Survey already open.');
-      pixels = data.compressed ? await unpack(data.pack) : new Uint8Array(data.pack);
+      const load = async (bytes, count) => {
+        if (data.compressed) return unpack(bytes, count);
+        if (!(bytes instanceof Uint8Array) || bytes.length !== count) throw new Error('Wrong survey size.');
+        return bytes;
+      };
+      parts.push(await load(data.pack, size));
+      if (data.relief) parts.push(await load(data.relief, reliefSize));
       const result = await WebAssembly.instantiate(data.module, { env: imports });
       wasm = result.instance.exports;
       wasm.__wasm_call_ctors?.();

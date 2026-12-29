@@ -235,6 +235,17 @@ async function test(browser) {
   await p.waitForTimeout(250);
   await move(()=>p.click('#restart'));
   assert.equal(await digest(p),init);
+  const playa=[
+    ['ivanpah-bare',1693247673314,'144a855ba117330ad11a043015b1aa6b623b4af7a9743c3500b431700b4ea2d9'],
+    ['ivanpah-pools',1694111672933,'5e583ae2db14f43256e8fb73cea6c44acfa0ce07d749fd2080fde9f0bec2e0ef']
+  ];
+  for (const [name,scan,sha] of [...playa,playa[0]]) {
+    f=await move(()=>p.selectOption('#stop',name));
+    assert.deepEqual([+f.start + +f.elapsed,+f.metres,+f.zoom],[scan,64249992,3500],name);
+    assert.equal(await p.textContent('#placeName'),'I-15 south · Ivanpah Dry Lake');
+    assert.equal(await p.getAttribute('#weather','aria-pressed'),'false');
+    assert.equal(await digest(p),sha,name);
+  }
   for (const [name,departure] of [['wash',1707150697747],['washdry',1707755497747]]) {
     f=await move(()=>p.selectOption('#stop',name));
     assert.equal(+f.start,departure);
@@ -244,7 +255,7 @@ async function test(browser) {
   }
   if (!await p.locator('#history').evaluate(el=>el.disabled)) {
     const closures=[
-      ['barstow-flood',3,8520000,242036258,25053,'24853b54a65e9e277f825ffba50ebb59397ced4ff774602c978df2333fb2482c'],
+      ['barstow-flood',3,8520000,242036258,25053,'970bef6625b8d6ff87d532ef6de098a00fc7f4b170eb64c811a82343904730f5'],
       ['halloran-hold',1,4530000,111810000,0,'0aeeb58db6384449fb7b9139a058bdf509842b9aaec2b6c9833f38a8e3bd11c0'],
       ['halloran-go',1,13379000,111810000,0,'20592c06f144d0f94d9f88b0133420ce29cc8a3863ac76e5e399b5545b4d4e4b']
     ];
@@ -271,13 +282,16 @@ async function test(browser) {
     assert.ok(Math.abs(+f.metres-111810000)<25,'Opt-out preserves the displayed distance');
     assert.equal(await digest(p),'8a6caed87dc857d64607f942c49f68a3b7a8aa7a3c276de1ac26520088c78098');
     const archives=[
-      ['ford-rain','4.90 mm/h','cef55e576a26ed44942ed02e345b8fbc4a9394ca932992733d0af6ae25a5fdc0'],
-      ['desert-rain','0.80 mm/h','c0c27c7b6bdc7af3e88dec3d2f20fe5c7c554605df55cb678e9030e84a2ffb97'],
-      ['pass-snow','100% cloud','35ea026e4ac497de4da4146e237819557eb444528c7d95cd1c435335ba288df5'],
-      ['pass-feb9','100% cloud','9feaf745d006b7aecb3fc45377c481aac9af81076cced5a906164ffa1dc75619'],
-      ['pass-feb12','NOAA','ed406f6ca7b62a7b34531b656c646375316bf1068912451dbf6aa658b4261309'],
-      ['wash-sun','0% cloud','e082932013848348efcfc56d96fba1d6ad66946c7256610875bb38bc5be08627'],
-      ['wash-rain','4.00 mm/h','55f469717b5922cc01be7e96885386264a508eecc159638adc33874c3ee4ef0b']
+      ['jean-dry','0% cloud','e46ca495c69d0d27daf4a90d2fb41ff99bb8c555edefb7f1a1aa057f0df32ee1'],
+      ['jean-rain','13.00 mm/h','7c5c4c1ec020e2f3fb6fa4806908b4532aa51ff9aaa55a8d426ba228444abc2b'],
+      ['jean-clear','0% cloud','9c4043b7efde486dae3e93205446b3e073c79ff8da2305546767ba1eddb07eb8'],
+      ['ford-rain','4.90 mm/h','85be71d517c0f35a6fd9e6fb98b620d19e401b07de2a70961217ab0832b2b9f5'],
+      ['desert-rain','0.80 mm/h','5cd93c26898fc5173ff0e8fda658efe242a4afe3ba120e32357f1fa5388c70be'],
+      ['pass-snow','100% cloud','65d4e58297bc76770772aa61c1c409b17c7bff940fdc361583209d8e7c20d2bd'],
+      ['pass-feb9','100% cloud','ec558b5c7da906dbbfe63ee17433b5c35b4a043067a32236f25284f6ee74bb5d'],
+      ['pass-feb12','NOAA','c5f80f2e6d7408b3cc501a8509b4bbea6548ddca91c0043ceba2f477bfa19992'],
+      ['wash-sun','0% cloud','3eafaa8a3931944009ff42d9f5e615630998546a8763d1d2cddab452a795965e'],
+      ['wash-rain','4.00 mm/h','be07672499f518de76b8055dca1816506b2c915916ec7f78d441441e8f971a36']
     ];
     for (const [key,rate,sha] of archives) {
       await move(()=>p.selectOption('#stop',key));

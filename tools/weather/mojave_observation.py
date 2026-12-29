@@ -270,11 +270,32 @@ def prepare(when, published, cache, offline):
     return encode(when, published, chosen, cells)
 
 
+def replay(cache, offline):
+    """Reconstruct the published regional shots, excluding the live-mode test."""
+    if __package__:
+        from .pack_archive import REGIONAL_PINS
+    else:
+        from pack_archive import REGIONAL_PINS
+    _, size, digest = next(pin for pin in REGIONAL_PINS if pin[0] == "regional-skies.bin")
+    times = noaa.replay_times()
+    if not times or len(times)*SIZE != size:
+        raise ValueError("Incomplete observation inventory")
+    data = bytearray()
+    for stamp in times:
+        if len(noaa.pinned(stamp)) != 5:
+            raise ValueError("Missing source for a regional observation")
+        data.extend(prepare(stamp, False, cache, offline))
+    if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError("Regional replay differs from the checked edition")
+    return data
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     select = parser.add_mutually_exclusive_group(required=True)
     select.add_argument("--at", type=int, help="Historical UTC epoch seconds")
+    select.add_argument("--replay", action="store_true", help="Rebuild all dated regional snapshots")
     select.add_argument("--now", action="store_true", help="Snapshot the latest published data once")
     parser.add_argument("--as-published", action="store_true", help="Require arrival before the cutoff")
     parser.add_argument("--cache", type=Path, help="Optional external directory for original NOAA inputs")
@@ -285,6 +306,14 @@ def main():
         parser.error("Choose a fresh output file")
     if args.cache:
         noaa.outside(args.cache)
+    if args.replay:
+        if args.as_published:
+            parser.error("Use the measurement clock for the regional replay")
+        data = replay(args.cache, args.offline)
+        with args.output.open("xb") as file:
+            file.write(data)
+        print(args.output.name, len(data)//SIZE, len(data), hashlib.sha256(data).hexdigest())
+        return
     stamp = int(time.time()) if args.now else args.at
     data = prepare(stamp, args.now or args.as_published, args.cache, args.offline)
     with args.output.open("xb") as file:

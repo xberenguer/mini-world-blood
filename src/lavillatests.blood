@@ -1,0 +1,111 @@
+namespace projector
+
+test "Villa Parke uses local Tuesday hours with the storm and calendar gaps" {
+    for begin in [1707841800000i64,1718119800000] {
+        let a=la_date(begin)
+        assert a.weekday==2 && a.hour==8 && a.minute==30
+        assert !villa_market(la_date(begin-1)) && villa_market(a)
+        assert villa_market(la_date(begin+12599999)) && !villa_market(la_date(begin+12600000))
+    }
+    let t=la_date(1707242400000)
+    assert t.year==2024 && t.month==2 && t.day==6 && t.weekday==2 && t.hour==10 && t.offset== -480
+    for ms in [1675792800000i64,1704218400000,1707156000000,1707242400000,1707328800000,
+            1735063200000,1735668000000,1736272800000,1738087200000,1762884000000,
+            1766512800000,1767722400000,1799776800000] {assert !villa_market(la_date(ms))}
+    for ms in [1704823200000i64,1707847200000,1708452000000,1734458400000,
+            1738692000000,1768327200000,1797962400000,1798567200000] {assert villa_market(la_date(ms))}
+}
+
+test "Villa Parke shoppers stop at three pitches, turn and stay clear of displays" {
+    for (s,y) in [(5.0f64, -15.3f64),(26.0, -1.7),(46.0,11.9)] {
+        assert std.f64.abs(villa_walk(s).y-y)<0.001 && villa_walk(s).y==villa_walk(s+4.0).y
+    }
+    for i in 0i32..840 {
+        let s=i.to_f64()/10.0
+        let p=villa_walk(s)
+        let q=villa_walk(s+0.1)
+        let cart=p.x+0.81*std.f64.sin(roof_curve((s-53.0)/3.0)*std.f64.PI)
+        assert p.y>= -21.01 && p.y<=11.91 && p.x> -1.3 && cart+0.4<1.84
+        assert std.f64.abs(p.y-q.y)<0.119 && std.f64.abs(p.x-q.x)<0.114
+        for j in 1i32..4 {
+            let other=villa_walk(((i+210*j)%840).to_f64()/10.0)
+            assert std.f64.abs(other.x-p.x)>1.4 || std.f64.abs(other.y-p.y)>1.9
+        }
+    }
+}
+
+test "Villa Parke is quiet off camera and preserves depth, pavement and missing observations" {
+    let d=Vec.filled(1280*832,0u16)
+    let g=Vec.filled(d.len(),0x626557u32)
+    let v=LaView{east:9308.2,north:11071.0,zoom:7.0}
+    let ms=1707847200000i64
+    let l=basin_light(la_date(ms),Conditions{})
+    let none=region_wet(RegionAir{})
+    assert none.falling==0.0 && none.surface==0.0
+    la_villa(mut g,d,LaView{},l,ms,none)
+    la_villa(mut g,d,LaView{east:v.east,north:v.north,zoom:0.5},l,ms,none)
+    la_villa(mut g[0..8],d,v,l,ms,none)
+    la_villa(mut g,d[0..8],v,l,ms,none)
+    for j in 0u64..g.len() {
+        assert g[j]==0x626557
+        if j%7==0 {d[j]=1}
+    }
+    let quiet=Vec.filled(g.len(),0x626557u32)
+    villa_paving(mut quiet,d,v,l,none)
+    la_villa(mut g,d,v,l,1707242400000,none)
+    for j in 0u64..g.len() {assert quiet[j]==g[j]}
+    for j in 0u64..g.len() {g[j]=0x626557}
+    la_villa(mut g,d,v,l,ms,none)
+    let added=0i32
+    for j in 0u64..g.len() {
+        if g[j]!=quiet[j] {added+=1}
+        if j%7==0 {assert g[j]==0x626557 && d[j]==1}
+    }
+    assert added>1000
+    for j in 0u64..g.len() {
+        d[j]=0
+        g[j]=0x626557
+        quiet[j]=0x626557
+    }
+    villa_paving(mut quiet,d,v,l,none)
+    la_villa(mut g,d,v,l,ms,none)
+    let clear=0i32
+    for j in 0u64..g.len() {if g[j]!=quiet[j] {clear+=1}}
+    assert clear>1200 && clear>added
+}
+
+test "Villa Parke composes through clipped pans and printable travel, wet, cancellation and rewind" {
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(a.len(),0u32)
+    let d=Vec.filled(a.len(),0u16)
+    let v=LaView{east:9308.125,north:11071.125,zoom:7.0}
+    let ms=1707847200000i64
+    let l=basin_light(la_date(ms),Conditions{})
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    la_villa(mut a,d,v,l,ms,LaWetness{})
+    assert project(mut out,a,mut keys,mut tiles)==512*238 && ascii_frame(out)
+    for (dx,dy) in [(18i32, -17i32),(602,15),( -651,2),(0,412),(0, -403),(0,0)] {
+        let q=la_ground(v,640.0+dx.to_f64(),416.0+dy.to_f64())
+        let pan=LaView{east:q.x,north:q.y,zoom:v.zoom}
+        for i in 0u64..b.len() {b[i]=0}
+        la_villa(mut b,d,pan,l,ms,LaWetness{})
+        for j in 0i32..832 {
+            let y=j+dy
+            if y<0 || y>=832 {continue}
+            for i in 0i32..1280 {
+                let x=i+dx
+                if x<0 || x>=1280 {continue}
+                assert b[(j*1280+i).to_u64()]==a[(y*1280+x).to_u64()]
+            }
+        }
+    }
+    for (now,rain) in [(ms+2800,false),(ms,false),(1707242400000,false),
+            (1707242400000,true),(ms,true),(ms,false)] {
+        for i in 0u64..b.len() {b[i]=0}
+        la_villa(mut b,d,v,l,now,if rain {la_wetness(0.74,0.48)} else {LaWetness{}})
+        assert project(mut out,b,mut keys,mut tiles)>6 && ascii_frame(out)
+        if now==ms && !rain {assert project(mut out,a,mut keys,mut tiles)==0}
+    }
+}

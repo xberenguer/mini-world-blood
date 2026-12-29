@@ -6,6 +6,16 @@ Click any picture for its camera and clock. The February comparisons use 2024 da
 Earth shows UTC. The cities and the drive show Pacific time. The four viewers
 share geographic and clock information through links. Each opens its own scene.
 
+## Other dates to try
+
+- [Three Saturdays on I-15](JEAN.md) compare measured traffic and
+  rainfall north of Jean. See [pools in the lakebed](IVANPAH.md)
+  on the next September satellite pass.
+- [Arcadia](../la/ARCADIA.md) and [Villa Parke](../la/VILLAPARKE.md)
+  show two different effects of the February 2024 storm.
+- [Rainbow Family Park](../RAINBOWPARK.md) follows the city’s early
+  March 2026 opening even on a cooler afternoon.
+
 ## From orbit to the coast
 
 | February 5 at 21:56 UTC | February 12 at 21:56 UTC |
@@ -75,6 +85,13 @@ The [Mountain Pass snow](I15SNOW.md) uses snow analyses and a satellite pass.
 Street-level coverage is estimated. The road surface cannot tell you
 whether a road was open, plowed or safe to drive.
 
+## The beach after the storm
+
+At [Cabrillo Outer Beach](../la/CABRILLO.md), compare the posted
+water closure on February 6, 2024 with a dry, windy afternoon in
+March 2026. The beach signs follow the reports. The windsurfers
+illustrate the measured conditions.
+
 ## Where the storm changed plans
 
 | Time in February 2024, Pacific | What to watch |
@@ -96,12 +113,12 @@ have their own observation times and end points.
 | Viewer | What to use | Source and limits |
 | --- | --- | --- |
 | Earth | Choose a UTC date and **NOAA clouds** on the hosted site. | [One GFS hour and an available GOES-West scan](EARTHVIEW.md). The scan expires after 20 minutes and supplies the same local cloud grid as the ground views. The two bundled dates work offline. |
-| Los Angeles | Choose **February 2024 · Weather**, then **Play**. For another time, leave the replay and switch on **Weather**. | A local station estimate can differ across neighborhoods. The status shows the source, with more detail on hover. |
-| Drive | Choose **Weather · 2024**. Use the departure clock for other dates. | Weather follows the car as the trip advances. The link uses a departure time and either distance or elapsed time. |
+| Los Angeles | Choose **Weather · 2024 and 2026**, then **Play**. For another time, leave the replay and switch on **Weather**. | A local station estimate can differ across neighborhoods. The status shows the source, with more detail on hover. |
+| Drive | Choose **Weather · 2023–24**. Use the departure clock for other dates. | Weather follows the car as the trip advances. The link uses a departure time and either distance or elapsed time. |
 | Las Vegas | Choose **Weather replays** or use the live airport checkbox under **?**. | The KLAS report and NOAA radar and cloud observations have separate switches. Try the [wind hold at Bellagio](../BELLAGIOWIND.md). |
 
-The dated examples use 5,154 station reports across 32 stations over selected
-intervals and 18 regional radar and satellite snapshots. No one station sees
+The dated examples use 6,297 reports at 32 stations in 15 separate
+intervals and 46 regional radar and satellite snapshots. No one station sees
 every street. Missing or expired measurements leave room for the simulation.
 Rain accumulated during a previous hour cannot by itself start falling rain.
 Archived conditions can include data released **after** the scene time.
@@ -133,9 +150,9 @@ network request. The packaged replays run without contacting those providers.
 
 ## Offline and native use
 
-Download [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/native-weather-20261229/Earth.html), [Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/native-weather-20261229/Los-Angeles.html)
-or [I-15.html](https://github.com/xberenguer/mini-world-blood/releases/download/native-weather-20261229/I-15.html) and open that file in a desktop browser.
-For native checks, extract [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/observations.zip) into
+Download [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/city-storms-20261229/Earth.html), [Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/city-storms-20261229/Los-Angeles.html)
+or [I-15.html](https://github.com/xberenguer/mini-world-blood/releases/download/city-storms-20261229/I-15.html) and open that file in a desktop browser.
+For native checks, extract [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/weather-days-20261229/observations.zip) into
 a separate local data directory. Keep its source notice. The LA and drive
 commands also need the [LA survey](../la/README.md#rebuild-the-viewer)
 and [road survey](DRIVE.md#reproduce-a-frame) respectively. Keep their

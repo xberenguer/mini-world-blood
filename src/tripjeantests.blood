@@ -1,0 +1,77 @@
+namespace projector
+
+test "Trip opposing Jean uses the one local quarter and only the matching return stretch" {
+    let pin=TRIP_JEAN_PIN
+    let now=1693696920000i64
+    let time=vegas_date(now)
+    assert time.weekday==6 && time.hour==16 && time.minute==22
+    for t in [1693092120000i64,1694301720000,1693696499999,1693696500000,
+            1693697400000,1693697400001,1707254130000,1707397200000] {
+        assert trip_jean_gate(t,pin-350.0,pin+350.0)==0.0
+    }
+    assert trip_jean_gate(now,380000.0,pin-1300.0)==0.0
+    assert trip_jean_gate(now,pin+1300.0,393000.0)==0.0
+    assert trip_jean_gate(now,pin-10.0,pin+10.0)==1.0
+    for ms in [1i64,45000,89999,90000,450000] {
+        let p=trip_jean_gate(TRIP_JEAN_START+ms,pin,pin+40.0)
+        assert p>0.0 && p==trip_jean_gate(TRIP_JEAN_END-ms,pin-40.0,pin)
+        if ms==45000 {assert p==0.5}
+    }
+}
+
+test "Trip opposing Jean follows the measured lane order with clearance through both tapers" {
+    let pin=TRIP_JEAN_PIN
+    for lane in 0i32..3 {
+        let t=trip_north_clock(pin,lane,false)
+        let v=trip_north_clock(t+1.0,lane,true)-pin
+        let (a,_)=trip_jean_move(pin-v,lane,1.0)
+        let (b,_)=trip_jean_move(pin+v,lane,1.0)
+        let mph=if lane==0 {51.0f64} else if lane==1 {50.0} else {55.0}
+        assert std.f64.abs((b-a)/0.89408-mph)<0.001
+        let prev=pin-1302.0
+        for i in -1301i32..=1301 {
+            let free=pin+i.to_f64()
+            let (s,brake)=trip_jean_move(free,lane,1.0)
+            assert std.f64.abs(s-free)<69.0 && s-prev>0.803 && s-prev<1.128
+            if i==0 || i<= -1300 || i>=1300 {assert s==free && !brake}
+            if brake {assert i< -245 && i> -455 && lane>0}
+            let (next,_)=trip_jean_move(free+v*1.135,lane,1.0)
+            assert next-s>25.0
+            prev=s
+        }
+    }
+}
+
+test "Trip opposing Jean preserves every crossing while the clock slows and recovers" {
+    let pin=TRIP_JEAN_PIN
+    let phase=trip_period(TRIP_JEAN_START,24)
+    for lane in 0i32..3 {
+        let t=trip_north_clock(pin,lane,false)
+        let first=std.f64.floor((phase-t)/1.5).to_i32()-2
+        let total=0.0f64
+        for j in first..first+605 {
+            let key=(j%65536+65536)%65536
+            let sec=t+1.5*j.to_f64()+trip_north_offset(key,lane)-phase
+            if sec<0.0 || sec>=900.0 {continue}
+            let now=TRIP_JEAN_START+std.f64.floor(sec*1000.0).to_i64()
+            let time=vegas_date(now)
+            let rates=trip_north_rates(time.weekday,16.0+time.minute.to_f64()/60.0+
+                time.second.to_f64()/3600.0)
+            let truck=trip_north_truck(key,lane)
+            let weight=trip_north_admit(pin,rates,lane,key,truck)
+            total+=weight
+            let prev=pin-36.0
+            for i in -10i32..=10 {
+                let gate=trip_jean_gate(now+i.to_i64()*100,pin-50.0,pin+50.0)
+                let free=trip_north_clock(t+i.to_f64()*0.1,lane,true)
+                let (s,_)=trip_jean_move(free,lane,gate)
+                if i==0 {assert std.f64.abs(s-pin)<0.000001}
+                if i> -10 {assert s-prev>2.2 && s-prev<3.2}
+                assert weight==trip_north_admit(s,rates,lane,key,truck)
+                prev=s
+            }
+        }
+        let ordinary=if lane==0 {95.446f64} else if lane==1 {172.296} else {171.091}
+        assert std.f64.abs(total-ordinary)<0.01
+    }
+}

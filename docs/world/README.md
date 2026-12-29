@@ -1,6 +1,6 @@
 # Earth and the first two cities
 
-**[Open Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · [Download Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/native-weather-20261229/Earth.html) · [Weather replays](WEATHER.md)
+**[Open Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · [Download Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/city-storms-20261229/Earth.html) · [Weather replays](WEATHER.md)
 
 | February 5 at 21:56 UTC | February 12 at 21:56 UTC |
 | --- | --- |
@@ -33,6 +33,10 @@ in signed millionths of a degree, then metres above the sphere. Each call
 replaces `earth.ppm` after verifying every glyph. In the examples the camera
 stays over Los Angeles from daylight into the night. Try either pole or the
 date line. A ray that misses the planet leaves the camera where it was.
+
+[Explore the passes offline](https://github.com/xberenguer/mini-world-blood/releases/download/weather-days-20261229/Regional.html).
+The [50 m relief survey](MOJAVERELIEF.md) shows gullies and ridges
+along the drive. Select Cajon, Halloran or Jean to compare slopes.
 
 The [regional view](MOJAVEPACK.md) uses UTM 11N easting, northing and
 metres per sample. Its [I-15 route](MOJAVEROAD.md) follows the centre of the

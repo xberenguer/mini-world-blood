@@ -38,6 +38,7 @@ function segment(d,stage) {
   if (km<20) return 'I-15 south · Las Vegas';
   if (km<51) return 'I-15 south · Jean';
   if (km<63) return 'I-15 south · Primm';
+  if (km>=63.8 && km<68.7) return 'I-15 south · Ivanpah Dry Lake';
   if (km<72.7) return 'I-15 south · California';
   if (km<73.8) return 'Mountain Pass inspection';
   if (km>=110.5 && km<112.5) return 'I-15 south · Halloran Summit';
@@ -221,6 +222,9 @@ $('rate').onchange=()=>{if (playing && lastFrame) {offset=lastFrame.elapsed;anch
 $('stop').onchange=event=>{
   const value=event.target.value;
   const replays={
+    'jean-dry':[1693090466798,39553500,14000],
+    'jean-rain':[1693695266798,39553500,14000],
+    'jean-clear':[1694300066798,39553500,14000],
     'ford-rain':[1707109961109,332499700,1500],
     'desert-rain':[1707150697747,135999900,2220],
     'wash-rain':[1707150697747,337770120,5200],
@@ -249,6 +253,11 @@ $('stop').onchange=event=>{
     zoom=scale;
     weather.archive();
     jump(distance);
+  } else if (value==='ivanpah-bare' || value==='ivanpah-pools') {
+    // Departure plus 2,324,950 ms reaches each actual Sentinel-2A overpass.
+    start=value==='ivanpah-bare' ? 1693245348364 : 1694109347983;
+    zoom=3500;
+    jump(64250000);
   } else if (value==='wash' || value==='washdry') {
     start=value==='wash' ? 1707150697747 : 1707755497747;
     zoom=14000;
@@ -307,9 +316,12 @@ document.addEventListener('visibilitychange',()=>{if (document.hidden && playing
 async function init() {
   if (!ctx || !globalThis.DecompressionStream || !crypto.subtle) throw new Error('Use a recent browser with WebAssembly and gzip support.');
   const nodes=document.querySelectorAll('script[type="application/octet-stream"]');
-  const files=Array.from(nodes,el=>{
+  // The full historical sky can be larger than the terrain. Validate
+  // each layer against the exact edition selected by the assembler.
+  if (nodes.length!==driveSizes.length) throw new Error('Missing drive layer.');
+  const files=Array.from(nodes,(el,i)=>{
     const {size,digest,archive}=el.dataset;
-    if (!/^[a-f0-9]{64}$/.test(digest) || !Number.isSafeInteger(+size) || +size<=0 || +size>35942464) {
+    if (!/^[a-f0-9]{64}$/.test(digest) || size!==String(driveSizes[i])) {
       throw new Error('Invalid layer manifest.');
     }
     if (archive) {

@@ -171,7 +171,7 @@ async function parity(archive,dirs) {
   require('../web/weather/goes.js');
   require('../web/weather/mrms.js');
   const all = readFileSync(archive);
-  assert.equal(sha(all),'f398e515ab28abfd69a7c2826586ceeaebfa89537c062d9377b0b3f472d79a0e');
+  assert.equal(sha(all),'dbc37cd08f6bad0f4580a22396dc5fa9b7bcb418a73cbd3bcffe8a1632343470');
   const inventory = readFileSync(join(__dirname,'../tools/weather/mojave_events.txt'),'utf8');
   const pairs = new Map(), aggregate = createHash('sha256');
   for (const line of inventory.trim().split('\n')) {
@@ -230,8 +230,8 @@ async function parity(archive,dirs) {
     }
     for (const r of rows) delete r.body;
   }
-  assert.equal(n,18);
-  assert.equal(aggregate.digest('hex'),'63887985045ff8931af46ac75b90af15d0af3e3ae4e82c7182258ea3a0af513d');
+  assert.equal(n,46);
+  assert.equal(aggregate.digest('hex'),'9046eebce9c5a3fe3d7d3b9b08057c51ef0e1611662aee65a8a86d36884059fd');
   console.log('Offline parity:',transfers.length,'packets,',Math.min(...transfers),'to',Math.max(...transfers),'bytes.');
 }
 

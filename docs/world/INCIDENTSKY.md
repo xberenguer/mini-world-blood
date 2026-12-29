@@ -5,7 +5,25 @@ They use the clock and position of the southbound car. Neither weather
 nor cloud cover changes the traffic timetable. The separate road reports
 explain the [Barstow merge](BARSTOW.md) and [Halloran hold](HALLORAN.md).
 
-| Replay camera, Pacific time | MRMS at the car | GOES-18 sky | Local observation window, end excluded |
+## What the full archive shows
+
+At Barstow the February 6 replay uses the [regional observations](WEATHERARCHIVE.md).
+At 13:15:30 PST, the car’s 1 km cell had **2.00 mm/h** on radar,
+100% cloud and an estimated cloud top of 7,300 m. The rate was 90 seconds
+old and the cloud scan 96 seconds old. After the merge ends at 13:16 the
+car reaches another cell measuring 1.60 mm/h. Rain can continue there.
+
+The [21:14 UTC radar field](https://noaa-mrms-pds.s3.amazonaws.com/CONUS/PrecipRate_00.00/20240206/MRMS_PrecipRate_00.00_20240206-211400.grib2.gz)
+was published at 21:16:42 UTC. This historical view uses the measurement
+time. A live viewer at the original instant would have seen an older rate.
+
+## Local fallback when regional data is absent
+
+The local pairs below use only observations already published at the
+beginning of each incident window. Halloran uses these pairs in the
+full archive too. An earlier archive also uses them at Barstow.
+
+| Replay camera, Pacific time | Fallback MRMS | GOES-18 sky | Local observation window, end excluded |
 | --- | ---: | --- | --- |
 | [Barstow, February 6, 2024 at 13:15:30](https://xberenguer.github.io/mini-world-blood/drive/#trip=1707245610000,8520000,7000,wx) | 1.90 mm/h | Cloudy | 13:15:00–13:16:00 |
 | [Halloran Summit, February 8 at 05:00:30](https://xberenguer.github.io/mini-world-blood/drive/#trip=1707392700000,4530000,14000,wx) | 0.00 mm/h | Clear | 05:00:00–05:01:00 |
@@ -18,7 +36,7 @@ remains clear and dark. Radar estimated no precipitation near the car
 during these two Halloran samples. The earlier snow report explains
 the hold, but does not establish falling snow at either replay time.
 
-## Source times and scope
+### Local source times and scope
 
 Derived from NOAA [Multi-Radar/Multi-Sensor System](https://registry.opendata.aws/noaa-mrms-pds/)
 PrecipRate and [Geostationary Operational Environmental Satellites](https://registry.opendata.aws/noaa-goes/)
@@ -73,7 +91,7 @@ blood test --engine native --release --guard -k "Incident skies"
 ./projector --drive-view 1707392700000 13379000 7000 --weather
 ```
 
-The weather summary shows MRMS and GOES ages in whole seconds. At the
-three linked clocks the age pairs are 210 and 395, 270 and 395, then
+The weather summary shows MRMS and GOES ages in whole seconds. With
+only local fallback data the age pairs are 210 and 395, 270 and 395, then
 239 and 244. Removing the archive or using a separate local weather file
 leaves these incident observations off.
