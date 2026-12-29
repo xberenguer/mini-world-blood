@@ -9,9 +9,37 @@ At this camera the two freeway carriageways each have three mapped lanes. South 
 ## How the cars get there
 
 * The map follows the [registered pavement](MOUNTAINROADS.md) using the same oblique projection and December 26 Nevada survey. The expansion adds 41,663 directional routes on top of the existing city fleets. The 42,169 streams are schedules for generating traffic. They do not describe the number of cars visible at once.
-* Both directions near Sloan use measured hourly lane patterns. The next 170 routes use a short count or a matched hourly profile. The remaining 41,491 routes use estimates, including some constrained by annual counts. Quiet roads, ramps and freeways have different demand. There is no live vehicle feed.
+* Both directions near Sloan use measured hourly lane patterns. The next 170 routes use a short count or a matched hourly profile. The renderer now uses directional counts on [two more routes in Henderson](#a-signal-near-aventura-park). The remaining 41,489 routes use estimates, including some constrained by annual counts. Quiet roads, ramps and freeways have different demand. There is no live vehicle feed.
 * Every driver has a departure slot, lane, speed and lamp settings. A car keeps its identity as it crosses a section boundary. Short changes in lane alignment ease through successive bends. Where mapped, traffic passes behind a bridge deck and reappears on the other side. A queue releases progressively. Typical signal timing here is simulated. The model does not know every turn restriction, phase plan or driveway.
 * The original city owns its existing roads. Some rural tracks, access-controlled roads and incomplete junctions are held out. A road drawn in the background need not carry traffic. A quiet view may also be between arrivals.
+
+## A signal near Aventura Park
+
+[Watch the queue form](https://xberenguer.github.io/mini-world-blood/#view=1798594166884,13568,5824) · [See the red light](https://xberenguer.github.io/mini-world-blood/#view=1798594212884,13568,5824) · [Watch the green](https://xberenguer.github.io/mini-world-blood/#view=1798594218884,13568,5824) · [Check again after 38 seconds](https://xberenguer.github.io/mini-world-blood/#view=1798594256884,13568,5824) · [Compare 2 AM](https://xberenguer.github.io/mini-world-blood/#view=1798538400000,13568,5824)
+
+Just left of center, follow the red tail lamps up the diagonal on Bicentennial Parkway. At 5:30:12 PM PST on Tuesday, December 29, 2026, 19 modeled eastbound vehicles and four westbound vehicles wait at Anthem Highlands Drive. The two directions get green together six seconds later. Watch the line shorten from the front. Several vehicles can share a character at this scale.
+
+[NDOT station 0031546](https://gis.dot.nv.gov/agsphs/rest/services/TRINA_Stations/FeatureServer/0/query?where=Name%3D%270031546%27&outFields=Name%2CROUTE_NAME%2CSTREET_FRO%2CSTREET_TO%2CLAT_DECIMAL%2CLON_DECIMAL%2CAADT_2025&returnGeometry=false&f=json) lies about 118 m northeast of the junction, toward Sun City Anthem Drive. Its [March 11–18, 2025 report](https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0031546.pdf) records 30,279 westbound and 50,340 eastbound passages over 168 hours. We join Tuesday at 11 AM and use the annual directional split of 4,036 to 6,711. Scaling to the station's rounded 10,700 daily average gives 28,128 westbound and 46,772 eastbound reservations per ordinary week. The [model](../src/anthem.blood) rounds cumulative shares within each direction. Delays can shift a crossing into another hour.
+
+The December 26 [road survey](MOUNTAINROADS.md) maps signals on the [eastbound](https://www.openstreetmap.org/node/13464809367), [westbound](https://www.openstreetmap.org/node/13464809368) and [northbound](https://www.openstreetmap.org/node/13464809366) approaches and the [north driveway](https://www.openstreetmap.org/node/13464809369). Southbound vehicles wait offscreen until the driveway can release them. The four curb lights and the 95-second cycle are illustrative. Each axis has 42 seconds of green, four of amber and 1.5 of clearance. Each approach shares one through slot at the crossing. The 1.9-second release spacing follows an [FHWA reference](https://ops.fhwa.dot.gov/publications/fhwahop09008/chapter3.htm). Cross-street demand, lane assignments and stops are estimates. Turning counts, pedestrian and bus conflicts, and the local phase plan still need field checks.
+
+<details>
+<summary>Repeat the checks</summary>
+
+Use the current traffic supplement and the two-page hourly report above. The [offline check](../tools/check_anthem.py) needs Python and pypdf (tested with 6.21.4). It checks the input digests, unique route keys, gate positions and the two hourly profiles used by the [Blood tests](../src/anthemtests.blood). Keep both files outside the checkout. Run the last two commands in a separate prepared city directory.
+
+```sh
+python3 -B tools/check_anthem.py "$city/mountain-traffic.bin" "$hourly_pdf"
+blood test --release --guard -k Anthem
+./projector --ascii-check
+./projector --mountain-sequence 1798594166884 13568 5824 96 1000 940 646 470 357
+```
+
+The macOS release passed the 430-frame ASCII survey and the 96-frame cycle. A cold render matched the crop at frame 46 byte for byte. Repeating the original camera and clock after other views restored the full frame. Complete cells in the overlap agreed after a 10 by 14 pixel pan.
+
+A separate release probe sampled the four route clocks every 100 ms for one hour starting at the sequence time. It counted a crossing from the upstream hold line to the far carriageway centerline, or from the first mapped point on the driveway exit. Both axes occupied those intervals in 4,469 of 36,000 samples at `e83ae53` and zero after the change. These observations describe simulated overlap only. Across five paired runs, the median process CPU time for those four route calculations rose from 26 to 48 µs per sample on one Mac. This excludes drawing, display and the rest of the city.
+
+</details>
 
 ## What the lights measure
 

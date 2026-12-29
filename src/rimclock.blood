@@ -17,7 +17,9 @@ fn rim_hour(hour:i64)->RimHour {
 fn rim_count(data:[u8],r:RimRoute,h:RimHour,lane:i32)->i64 {
     let at=r.week+2*h.index
     if r.exact {return basin_pair(data,at+336*lane.to_u64()).to_i64()}
-    let count=basin_pair(data,at).to_i64()
+    let count=if r.key==ANTHEM_EAST || r.key==ANTHEM_WEST {
+        anthem_hour(r.key==ANTHEM_WEST,h.index)
+    } else {basin_pair(data,at).to_i64()}
     let extra=(r.key+h.key+lane.to_i64())%r.count.to_i64()
     (count+extra)/r.count.to_i64()
 }
@@ -105,7 +107,7 @@ fn rim_wait(now:i64,stop:i64,wait:i64,speed:i64,signal:bool)->RimMove {
 // two seconds after red. All cuts refer to the same stream of tickets.
 @derive(Copy)
 struct RimGate {
-    offset:i64=0,lag:i64=0
+    offset:i64=0,lag:i64=0,anthem:i64=0
 }
 
 // Once per visible route window, invert the previous green releases at
@@ -118,6 +120,12 @@ fn rim_gates(data:[u8],r:RimRoute,mut gates:[RimGate]) {
         if data[k+10]!=1 {first=j+1;continue}
         let mark=std.bytes.load_u32_le(data,k).to_i64()
         let key=std.bytes.load_u32_le(data,k+4).to_i64()
+        let anthem=anthem_signal(r.key,key)
+        if anthem!=0 {
+            gates[j]=RimGate{offset:(mark+anthem)%95000,anthem:anthem}
+            first=j+1
+            continue
+        }
         let bias=if data[k+11]==0 {0i64} else {47500}
         let offset=(mark+key+bias+1000)%95000
         let edge=95000-offset
@@ -135,12 +143,19 @@ fn rim_gates(data:[u8],r:RimRoute,mut gates:[RimGate]) {
 // Model opposite movements together where mapped approaches end at
 // the same signal node. STOP is a complete halt. Give-way has only a
 // short hesitation in the absence of a documented cross-traffic feed.
-fn rim_travel(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64,gates:[RimGate])->RimMove {
+fn rim_travel(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64,gates:[RimGate],mut previous:i64)->RimMove {
     let age=phase-trip.stamp
     let pos=age+r.anchor+rim_advance(age,trip.ticket,n)
     // Decide each signal once on the ticket timeline. Instantaneous
     // speed variation must never change a previous red into a green.
     let origin=trip.stamp-r.anchor
+    if r.key==ANTHEM_SOUTH {
+        // The driveway lies outside the pack. Reserve its southbound
+        // car 1.2 s before the route begins, roughly 18 m after the light.
+        let hold=anthem_wait(mut previous,origin-1200,ANTHEM_SIDE)
+        pos-=hold
+        origin+=hold
+    }
     let source=origin
     let brakes=0i32
     for j in 0u64..r.stops {
@@ -151,7 +166,10 @@ fn rim_travel(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64,gates:[RimGate])
         let speed=basin_pair(data,k+8).to_i64()
         let kind=data[k+10]
         let pause=0i64
-        if kind==1 {
+        if kind==1 && gates[j].anthem!=0 {
+            pause=anthem_wait(mut previous,origin+mark,gates[j].anthem)
+            if pause==0 {source=origin;continue}
+        } else if kind==1 {
             let gate=gates[j]
             let arrival=(origin+gate.offset)%95000
             // Retain 30% of entry spacing during simulated discharge.
@@ -165,7 +183,7 @@ fn rim_travel(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64,gates:[RimGate])
             pause=580+auto_seed(trip.ticket+key,1471).to_i64()%1150
         }
         origin+=pause
-        if kind!=1 {source=origin}
+        if kind!=1 || gates[j].anthem!=0 {source=origin}
         let motion=rim_wait(pos,mark,pause,speed,kind==1)
         pos=motion.clock
         brakes=std.num.max(brakes,motion.brake)
