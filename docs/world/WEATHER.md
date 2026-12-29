@@ -193,8 +193,8 @@ have their own observation times and end points.
 | Drive | Choose **Weather · 2023–24**. Use the departure clock for other dates. | Weather follows the car as the trip advances. The link uses a departure time and either distance or elapsed time. |
 | Las Vegas | Choose **Weather replays** or use the live airport checkbox under **?**. | The KLAS report and NOAA radar and cloud observations have separate switches. Try the [wind hold at Bellagio](../BELLAGIOWIND.md). |
 
-The dated examples use 7,437 reports at 32 stations in 21 separate
-intervals and 64 regional radar and satellite snapshots. No one station sees
+The dated examples use 7,599 reports at 32 stations in 22 separate
+intervals and 90 regional radar and satellite snapshots. No one station sees
 every street. Missing or expired measurements leave room for the simulation.
 Rain accumulated during a previous hour cannot by itself start falling rain.
 Archived conditions can include data released **after** the scene time.

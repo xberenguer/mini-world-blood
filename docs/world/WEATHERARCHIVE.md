@@ -65,14 +65,14 @@ and decoded products. Failed transfers can consume additional bandwidth.
 
 Run offline with Node 22.2 or newer. The optional replay uses local
 [NOAA objects](../../tools/weather/mojave_events.txt) and the
-64-scene archive. Supply additional cache directories as needed.
+90-scene archive. Supply additional cache directories as needed.
 
 ```sh
 node tests/weather-archive.cjs
 node tests/weather-archive.cjs /path/to/regional-skies.bin /path/to/noaa-cache
 ```
 
-All 64 two-field packets matched the corresponding Python measurements,
+All 90 two-field packets matched the corresponding Python measurements,
 header and CRC32C. A separate published-mode test also matched. Replaying
 recorded S3 responses in a Chrome worker took 682,195 body bytes for
 2024-02-05 21:56 UTC and 769,627 for 2026-12-29 12:47 UTC in live mode.
