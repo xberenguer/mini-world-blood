@@ -135,6 +135,89 @@ weather.onchange = () => {
   tell({ type: 'weather', enabled: weather.checked });
 };
 
+// The optional module lives on this site. Only an explicit check imports
+// it. A replay link carries neither consent nor an online observation.
+const gridOption = byId('grid-option'), noaa = byId('noaa'), gridTip = byId('grid-tip');
+const gridKey = document.documentElement.dataset.noaa;
+const offersGrid = gridOption && noaa && gridTip && /^[0-9a-f]{64}$/.test(gridKey) &&
+  /^[0-9a-f]{64}:[0-9a-f]{64}$/.test(observations);
+let grid, activation = 0, gridRevision = 0;
+function gridStatus(text) {
+  if (gridTip.textContent !== text) gridTip.textContent = text;
+  gridTip.hidden = !text;
+}
+function gridDelivery() {
+  const data = grid?.take();
+  if (data !== undefined) tell({type:'grid',grid:data,revision:++gridRevision});
+}
+function stopGrid() {
+  if (!offersGrid) return;
+  ++activation;
+  lastReport = 0;
+  noaa.checked = false;
+  grid?.stop();
+  gridDelivery();
+  gridStatus('');
+}
+function seekGrid() {
+  if (!noaa?.checked || !grid) return;
+  grid.seek();
+  gridDelivery();
+  gridStatus('Waiting for the selected time…');
+}
+function frameGrid(data, preview) {
+  if (!offersGrid || data.grid === undefined) return;
+  gridOption.hidden = false;
+  noaa.disabled = loadingArchive || !!data.history;
+  if (!noaa.checked) return;
+  if (noaa.disabled) { stopGrid(); return; }
+  if (!grid || document.hidden || activeSeek || data.grid < 0 || data.view > 1) return;
+  // A frame queued before a seek or a refresh cannot pair its values
+  // with a newer acquisition time.
+  if (data.gridRevision !== gridRevision) return;
+  grid.follow(data.now, !preview);
+  if (data.gridRevision !== gridRevision) return;
+  const {message,observation} = grid.state();
+  const parts = [];
+  if (message) parts.push(message);
+  if (observation) {
+    if ((data.grid & 2) && observation.radar) {
+      const rate = ((data.grid >>> 3) & 65535) / 100;
+      parts.push('MRMS ' + rate.toFixed(2) + ' mm/h · ' + reportTime.format(observation.radar*1000));
+    }
+    if ((data.grid & 4) && observation.cloud) {
+      const cover = (data.grid >>> 19) & 127;
+      parts.push('GOES-West ' + cover + '% cloud · ' + reportTime.format(observation.cloud*1000));
+    }
+    if (data.grid === 1) parts.push('No local reading');
+    if (data.grid === 0) parts.push('No valid NOAA data');
+  }
+  gridStatus(parts.join(' · ') || 'Checking NOAA…');
+}
+if (noaa) {
+  noaa.checked = false;
+  noaa.onchange = async () => {
+    if (!noaa.checked) { stopGrid(); return; }
+    if (!offersGrid || noaa.disabled || !layer) { noaa.checked=false; return; }
+    const id = ++activation;
+    lastReport = 0;
+    gridStatus('Loading NOAA…');
+    try {
+      if (!grid) {
+        const url = new URL('./weather-' + gridKey + '.js', import.meta.url);
+        const {weatherGrid} = await import(url);
+        if (id !== activation || !noaa.checked) return;
+        grid = weatherGrid({change:gridDelivery,createGridWorker:()=>new Worker(url,{type:'module'})});
+      }
+      seekGrid();
+    } catch {
+      if (id !== activation) return;
+      stopGrid();
+      gridStatus('The NOAA reader is unavailable.');
+    }
+  };
+}
+
 function notice(message, fatal = false) {
   clearTimeout(errorTimer);
   error.textContent = message;
@@ -142,6 +225,8 @@ function notice(message, fatal = false) {
   loading.hidden = true;
   if (fatal) {
     if (dialog?.open) dialog.close();
+    stopGrid();
+    if (noaa) noaa.disabled = true;
     worker.terminate();
     weather.disabled = true;
     enable(false);
@@ -153,6 +238,7 @@ function notice(message, fatal = false) {
 }
 
 function send(code, a, b = 0, time = performance.now()) {
+  if (code === 4 || code === 6) seekGrid();
   if ((code === 4 || code === 6) && (waiting || deferred)) cancelPending();
   // A left step can be clipped at the exact end of a linked west view.
   if ((code === 5 && a === 100) || (code === 1 && a < 1280)) entry = undefined;
@@ -314,6 +400,8 @@ function present(data) {
     lastReport = data.observed;
     weatherTip.textContent = lastReport > 0
       ? 'NWS · KLAS observed ' + reportTime.format(lastReport) + '.'
+      : noaa?.checked ? (lastReport === -3 ? 'Choose Now for airport observations.'
+        : lastReport === -1 ? 'Checking KLAS.' : 'No recent KLAS report available.')
       : lastReport === -3 ? 'Preview uses simulated weather. Choose Now for airport observations.'
       : lastReport === -1 ? 'Checking KLAS. Showing simulated weather.'
       : 'No recent KLAS report available. Showing simulated weather.';
@@ -351,6 +439,7 @@ function present(data) {
   describeHistory(data);
   const minute = Math.floor(data.now / 60000);
   const preview = data.shift !== 0 || data.view === 1;
+  frameGrid(data, preview);
   const mode = data.history>0 ? 'Replay' : preview ? 'Preview' : 'Live';
   if (!data.history && clock.title !== 'Las Vegas local time') clock.title = 'Las Vegas local time';
   if (minute !== lastMinute || status.textContent !== mode) {
@@ -492,7 +581,10 @@ city.addEventListener('pointercancel', cancelPointer);
 city.addEventListener('lostpointercapture', cancelPointer);
 window.addEventListener('blur', cancelPointer);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) cancelPointer();
+  if (document.hidden) {
+    grid?.cancel();
+    cancelPointer();
+  }
   tell({ type: 'visibility', hidden: document.hidden });
 });
 
@@ -538,6 +630,8 @@ function openReplay() {
   cancelPointer();
   releaseSeek();
   cancelPending();
+  if (view[3] === 1) stopGrid();
+  else seekGrid();
   entry = view;
   activeLink = true;
   tell({ type: 'view', view });
@@ -592,6 +686,7 @@ const tripLink = byId('drive');
 if (tripLink) tripLink.onclick = () => { tripLink.href = driveLink(); };
 place.onchange = () => {
   if (observations && Object.hasOwn(stormViews,place.value)) {
+    stopGrid();
     const hash = stormViews[place.value];
     place.value = '';
     if (location.hash === hash) openReplay();

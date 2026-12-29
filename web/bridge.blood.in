@@ -8,7 +8,7 @@ extern service Browser {
     fn data(layer:i32,mut bytes:[u8])->i32="vegas_web_data"
     fn plates(mut strip:[u32],mut margins:[u32])->i32="vegas_web_plates"
     fn picture(colors:[u32],now:i64,x:i32,y:i32,shift:i64,place:i32,layer:i32,art:i32,leds:i32,trips:i32,walls:i32,request:i32,observed:i64,
-        view:i32,history:i32,site:i32,lat:i32,lon:i32)="vegas_web_present"
+        view:i32,history:i32,site:i32,lat:i32,lon:i32,grid:i32)="vegas_web_present"
 }
 
 fn web_south()->South needs {Browser} {
@@ -562,6 +562,101 @@ fn web_history_code(s:VegasSkySource,requested:bool,state:i32)->i32 {
     (if s.site<REGION_SITES {1i32} else {0})+(if s.radar {2} else {0})+(if s.clouds {4} else {0})
 }
 
+// Part 63 carries only the dedicated NOAA request. A stale worker leaves
+// word 274 at zero. Do not reserve a packet on an opt-out or older page.
+fn web_grid_read(mut grid:RegionWebInput,size:i32,ms:i64) needs {Browser} {
+    if size<=0 && !grid.online && size!= -2 {return}
+    if size>0 {
+        if grid.wire.len()==0 {grid.wire=Vec.filled(REGION_SCAN_BYTES,0u8)}
+        if size!=REGION_SCAN_BYTES.to_i32() || Browser.data(63,mut grid.wire)!=1 {
+            region_web_tick(mut grid, -2,ms)
+            return
+        }
+    }
+    region_web_tick(mut grid,size,ms)
+}
+
+// Separate from the curated station and gauge book. An archive query
+// can never stand in for a published live observation, or vice versa.
+fn web_grid_scan(grid:RegionWebInput,ms:i64,live:bool)->RegionScan {
+    if !grid.ready || grid.wire.len()!=REGION_SCAN_BYTES ||
+            std.bytes.load_u32_le(grid.wire,44)!=(if live {1u32} else {0u32}) {return RegionScan{}}
+    region_scan_at(grid.wire,ms)
+}
+
+fn web_grid_sky(m:RegionReturn,scan:RegionScan,point:MapPin,prior:Conditions)->VegasSky {
+    if m.rate<0 && m.cover<0 {return VegasSky{sky:prior}}
+    // Keep the airport's smoothed wind and thunder. Resolve rain very
+    // near KLAS by the same station distance and age rule as the region.
+    let a=RegionAir{sky:prior}
+    if prior.at>0 {
+        let site=region_index("LAS")
+        let dx=point.x-REGION_SOURCES[site].1.to_f64()
+        let dy=point.y-REGION_SOURCES[site].2.to_f64()
+        a.range_m=std.f64.sqrt(dx*dx+dy*dy).to_i32()
+        a.site=site
+    }
+    let c=region_combine(a,m,scan)
+    VegasSky{sky:c.sky,source:VegasSkySource{at:c.sky.at,site:a.site,
+        radar:m.rate>=0,clouds:m.cover>=0}}
+}
+
+// Present the raw local measurements, independent of how strongly the
+// airport affects the animation. Bit 1 and bits 3..18 give hundredths of
+// mm/h, bit 2 and bits 19..25 give cloud coverage in whole percent.
+fn web_grid_code(m:RegionReturn,enabled:bool,valid:bool)->i32 {
+    if !enabled {return -1}
+    if !valid {return 0}
+    let code=0i32
+    if m.rate>=0 {code=2|(m.rate<<3)}
+    if m.cover>=0 {code|=4|(m.cover<<19)}
+    if code==0 {1} else {code}
+}
+
+test "Web NOAA cells distinguish dry, unknown, expired and complete readings" {
+    let m=RegionReturn{rate:65534,cover:100}
+    assert web_grid_code(m,false,true)== -1
+    assert web_grid_code(m,true,false)==0
+    assert web_grid_code(RegionReturn{},true,true)==1
+    assert web_grid_code(RegionReturn{rate:0},true,true)==2
+    assert web_grid_code(RegionReturn{cover:0},true,true)==4
+    let q=web_grid_code(m,true,true)
+    assert q&7==6 && (q>>3)&65535==65534 && q>>19==100
+    let input=region_web_input()
+    let ms=1707170160000i64
+    // Exercise selection separately from the MWX1 validation tests.
+    input.ready=true
+    std.bytes.store_u32_le_slice(mut input.wire,36,1707170160)
+    std.bytes.store_u32_le_slice(mut input.wire,40,5)
+    std.bytes.store_u32_le_slice(mut input.wire,64,1707170160)
+    std.bytes.store_u32_le_slice(mut input.wire,72,1707170070)
+    assert web_grid_scan(input,ms,true).mask==0 && web_grid_scan(input,ms-1,false).mask==0
+    assert web_grid_scan(input,ms,false).mask==5
+    std.bytes.store_u32_le_slice(mut input.wire,44,1)
+    assert web_grid_scan(input,ms,false).mask==0
+    assert web_grid_scan(input,ms+600000,true).mask==5
+    assert web_grid_scan(input,ms+600001,true).mask==4
+    assert web_grid_scan(input,ms+1110001,true).mask==0
+}
+
+test "Web NOAA supplements KLAS without erasing airport winds or inferring missing measurements" {
+    let s=RegionScan{at:1707170160000,mask:5}
+    let airport=MapPin{x:665387.0,y:3993484.0}
+    let north=MapPin{x:665387.0,y:3997484.0}
+    let station=Conditions{at:s.at-100000,interpolated:true,east:510,south: -150,cover:400,wet:200}
+    assert web_grid_sky(RegionReturn{},s,north,station)==VegasSky{sky:station}
+    let dry=RegionReturn{rate:0}
+    let a=web_grid_sky(dry,s,airport,station)
+    let b=web_grid_sky(dry,s,north,station)
+    assert a.sky.wet==200 && b.sky.wet==0 && b.sky.cover==400
+    assert b.source.radar && !b.source.clouds && b.sky.east==510 && b.sky.south== -150
+    let cloud=RegionReturn{cover:100,state:3}
+    let c=web_grid_sky(cloud,s,north,station)
+    assert c.sky.wet==200 && c.sky.cover==2048 && !c.source.radar && c.source.clouds
+    let d=web_grid_sky(cloud,s,north,Conditions{})
+    assert d.sky.at==s.at && d.source.at==s.at && d.source.site==REGION_SITES
+}
+
 // Part 10 carries an individual response, never a map or a local file.
 fn web_weather(mut weather:NwsBrowser,events:[i32],real:i64,offset:i64,dial:CityDial)->NwsFrame needs {Browser} {
     let size=events[267]
@@ -610,8 +705,10 @@ pub fn browser()->i32 needs {Browser} {
     // A worker without replay links also leaves 268–271 zero.
     // Only an explicit dated weather link sets word 272.
     // Word 273 signals one validated, optional gauge record.
-    let events=[0i32;274]
+    // Word 274 accepts a single optional, separately clocked NOAA grid.
+    let events=[0i32;275]
     let archive=VegasArchive{}
+    let grid=RegionWebInput{wire:Vec.filled(0,0u8),empty:Vec.filled(0,0u8)}
     let history_state=0i32
     let weather=NwsBrowser{}
     let blank=[0u64;1]
@@ -837,11 +934,19 @@ pub fn browser()->i32 needs {Browser} {
             }
         }
         city.ridges.flamingo_active=wanted && history_state==1 && city.now<=real
+        let point=vegas_weather_point(city.pan)
+        let settled_grid= !wanted && waiting==0 && !city.dial.running
+        let latest=gate==0 && current_clock(city.dial)
+        web_grid_read(mut grid,if settled_grid && city.now<=real {events[274]} else {0},city.now)
+        let scan=web_grid_scan(grid,city.now,latest)
+        let m=region_echo(grid.wire,scan,point.x,point.y)
         let selected=if wanted {web_observed(archive,city.pan,city.dial,real,city.now)}
-            else {VegasSky{sky:sample.sky}}
+            else {web_grid_sky(m,scan,point,sample.sky)}
         let source=selected.source
         let history=web_history_code(source,wanted,history_state)
-        let point=vegas_weather_point(city.pan)
+        // Keep the replay and gauge flags independent. These bits describe
+        // only fresh measurements actually present at the camera centre.
+        let grid_code=web_grid_code(m,settled_grid,scan.mask!=0)
         let (lat,lon)=region_earth_link(std.f64.round(point.x).to_i32(),std.f64.round(point.y).to_i32())
         // ridge_scene owns the clamped solar crop for a mixed frame.
         if art!=1 && (!city.pan.mountains || valley_city_inside(valley_tiles(city.pan.x,city.pan.y,false))) {
@@ -852,7 +957,7 @@ pub fn browser()->i32 needs {Browser} {
         web_rgba(mut canvas,city.pixels)
         Browser.picture(canvas,city.now,city.pan.x,city.pan.y,clock.shift,nav.choice.to_i32(),layer,art,leds,
             (rtc.times.len()/12).to_i32(),walls,sample.request,if wanted {source.at} else {sample.observed},
-            if waiting>0 {waiting} else if clock.replay {1} else {0},history,source.site.to_i32(),lat,lon)
+            if waiting>0 {waiting} else if clock.replay {1} else {0},history,source.site.to_i32(),lat,lon,grid_code)
     }
     0
 }

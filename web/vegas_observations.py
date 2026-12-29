@@ -8,8 +8,18 @@ import sys
 from tempfile import NamedTemporaryFile
 
 from observations import FIELD, REPORTS
+from region_transport import noaa_worker
 
 WASH = ("flamingo-wash.bin", 2540, "ce22b7322c867c010ddec11bfe869d11dd478b90a847b8f2302ccbc79e0ec390")
+
+
+def grid_module():
+    # The same content-addressed module can be imported by a page or
+    # started as a dedicated worker. Only the worker installs decoders.
+    control = Path(__file__).resolve().parent / "weather" / "control.js"
+    return (control.read_text(encoding="utf-8") + "\nexport {weatherGrid};\n"
+            "if (typeof document === 'undefined') {\n" + noaa_worker() +
+            "\n}\n").encode("utf-8")
 
 
 def find_layer(folder, page, pin):
@@ -45,10 +55,19 @@ def stage(site, gauge=None):
     city = target.read_text(encoding="utf-8")
     sky = source.read_text(encoding="utf-8")
     tag = '<html lang="en"'
-    if city.count(tag) != 1 or 'data-observations=' in city or city.count('id="weather-views"') != 1:
+    if (city.count(tag) != 1 or 'data-observations=' in city or 'data-noaa=' in city or
+            city.count('id="weather-views"') != 1 or city.count('id="grid-option"') > 1):
         raise ValueError("The Vegas weather menu is missing or already linked")
     pair = ":".join(find_layer(la, sky, pin) for pin in (REPORTS, FIELD))
     attributes = f'data-observations="{pair}"'
+    grid = None
+    if 'id="grid-option"' in city:
+        module = grid_module()
+        key = sha256(module).hexdigest()
+        grid = site / f"weather-{key}.js"
+        if grid.exists() or grid.is_symlink():
+            raise FileExistsError(grid.name)
+        attributes += f' data-noaa="{key}"'
     if gauge is not None:
         name, size, digest = WASH
         if ('data-wash=' in city or gauge.name != name or gauge.is_symlink() or
@@ -61,6 +80,9 @@ def stage(site, gauge=None):
         with (site / f"wash-{digest}.bin").open("xb") as out:
             out.write(data)
         attributes += f' data-wash="{digest}"'
+    if grid is not None:
+        with grid.open("xb") as out:
+            out.write(module)
     new = city.replace(tag, f'{tag} {attributes}')
     with NamedTemporaryFile("w", encoding="utf-8", dir=site, delete=False) as temp:
         temp.write(new)
