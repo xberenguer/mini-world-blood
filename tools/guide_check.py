@@ -40,7 +40,7 @@ def read_shots():
         if hold:
             require((count, step, fps) == (170, 100, 10), name)
         require(0 <= poster < count <= (170 if hold else 160) and 1 <= fps <= 99, name)
-        require(1 <= step <= 259200000 and 1577836800000 <= ms, name)
+        require(1 <= step <= 604800000 and 1577836800000 <= ms, name)
         require(ms + step*(count-1) <= 4102444800000, name)
         header = f"P7\nWIDTH {w*5}\nHEIGHT {h*7}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n"
         # gallery.sh verifies large sequences in groups of at most 120 MiB.
