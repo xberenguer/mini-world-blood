@@ -65,7 +65,7 @@
     return {key, size, arrival, start, end};
   }
 
-  function ranges(source, signal) {
+  function ranges(source, signal, broad) {
     const {key, size, arrival} = source;
     const chunks = [];
     const stats = {requests:0, bytes:0};
@@ -78,7 +78,7 @@
           return data.subarray(at-start, at-start+n);
       }
       const len = Math.min(size-at, Math.max(n, prefetch)), last = at+len-1;
-      check(++stats.requests <= 12 && len <= 131072 && (stats.bytes += len) <= 220000,
+      check(++stats.requests <= 12 && len <= 131072 && (stats.bytes += len) <= (broad ? 950000 : 220000),
         'range budget exceeded');
       const res = await fetch('https://noaa-goes18.s3.amazonaws.com/' + key, {
         signal, credentials:'omit', redirect:'error', referrerPolicy:'no-referrer', cache:'no-store',
@@ -334,7 +334,11 @@
     }
   }
 
-  async function chunkIndex(get, links, name, size) {
+  function corridor({row,col}) {
+    return (row === 250 || row === 500) && col === 2000;
+  }
+
+  async function chunkIndex(get, links, name, size, broad) {
     const obj = await header(get, links.get(name));
     const attrs = await attributes(get, obj);
     expect(attrs, '_FillValue', [255]);
@@ -373,23 +377,47 @@
       check(n > 0 && n <= 65536 && at >= 48 && at+n <= size && u32(tree,p+4) === 0 &&
         row === 250*Math.floor(i/10) && col === 250*(i%10) && u64(tree,p+24) === 0,
         'invalid chunk index');
-      if ((row === 250 || row === 500) && col === 2000) found.push({row, col, at, n});
+      if (broad || corridor({row,col})) found.push({row, col, at, n});
     }
     return found;
   }
 
-  async function plane(get, parts, signal) {
+  // Adjacent compressed chunks can share a single range. Never request
+  // the intervening unrelated fields or assume either variable's offset.
+  async function prefetch(data, get, stats) {
+    const runs = [];
+    let bytes = stats.bytes;
+    for (const {at,n} of data) {
+      const prev = runs.at(-1);
+      if (prev && prev.at+prev.n === at && prev.n+n <= 131072) prev.n += n;
+      else runs.push({at,n});
+      bytes += n;
+    }
+    if (runs.length+stats.requests > 12 || bytes > 950000) return false;
+    for (const run of runs) await get(run.at,run.n);
+    return true;
+  }
+
+  async function plane(get, parts, signal, broad) {
     const out = new Uint8Array(WIDTH*HEIGHT);
+    const all = broad ? new Uint8Array(2500*1500) : null;
     for (const {row, col, at, n} of parts) {
+      const local = corridor({row,col});
+      if (!broad && !local) continue;
       const raw = await get(at,n);
       const z = RegionGrid.inflate(raw,'deflate');
       const tile = await RegionGrid.exactly(z, 250*250, signal);
+      if (all) {
+        for (let i=0; i<250; i++)
+          all.set(tile.subarray(i*250,i*250+250),(row+i)*2500+col);
+      }
+      if (!local) continue;
       for (let y = Math.max(row,TOP); y < Math.min(row+250,TOP+HEIGHT); y++) {
         const start = (y-row)*250+LEFT-col;
         out.set(tile.subarray(start,start+WIDTH),(y-TOP)*WIDTH);
       }
     }
-    return out;
+    return {out,all};
   }
 
   // Match mask_codes in tools/weather/mojave_observation.py. A missing
@@ -422,7 +450,7 @@
     return {cloud, center};
   }
 
-  async function read(input, sites, {signal} = {}) {
+  async function read(input, sites, {signal,west} = {}) {
     const source = sourceInfo(input);
     if (!signal) signal = globalThis.AbortSignal?.timeout?.(30000);
     signal?.throwIfAborted();
@@ -431,7 +459,8 @@
     const positions = new Uint16Array(sites);
     check(positions.every(i => i >= WIDTH && i < WIDTH*(HEIGHT-1) && i%WIDTH > 0 &&
       i%WIDTH < WIDTH-1), 'site outside mask window');
-    const {get, stats} = ranges(source, signal);
+    const broad = typeof west === 'function';
+    const {get, stats} = ranges(source, signal, broad);
     const {out:links, global} = await directory(get,source);
     expect(global,'dataset_name', source.key.split('/').pop());
     expect(global,'platform_ID', 'G18');
@@ -440,15 +469,18 @@
     expect(global,'time_coverage_start', iso(source.start));
     expect(global,'time_coverage_end', iso(source.end));
     await fixedGrid(get, links);
-    const mask = await chunkIndex(get,links,'ACM',source.size);
-    const quality = await chunkIndex(get,links,'DQF',source.size);
+    const mask = await chunkIndex(get,links,'ACM',source.size,broad);
+    const quality = await chunkIndex(get,links,'DQF',source.size,broad);
     const data = mask.concat(quality).sort((a,b) => a.at-b.at);
     for (let i = 1; i < data.length; i++)
       check(data[i-1].at+data[i-1].n <= data[i].at, 'overlapping mask chunks');
-    const acm = await plane(get,mask,signal);
-    const dqf = await plane(get,quality,signal);
+    const complete = broad && await prefetch(data,get,stats);
+    const acm = await plane(get,mask,signal,complete);
+    const dqf = await plane(get,quality,signal,complete);
     signal?.throwIfAborted();
-    return {...grid(acm,dqf,positions), ...stats};
+    const result = grid(acm.out,dqf.out,positions);
+    if (complete) result.west = west(acm.all,dqf.all,Math.floor(source.start/1000),signal);
+    return {...result, ...stats};
   }
 
   globalThis.GoesMask = Object.freeze({read,cells});

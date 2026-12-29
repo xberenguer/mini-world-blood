@@ -87,7 +87,7 @@ have their own observation times and end points.
 
 | Viewer | What to use | Source and limits |
 | --- | --- | --- |
-| Earth | Choose a UTC date and **NOAA clouds** on the hosted site. | One hour of global GFS cloud estimates. The archive can have gaps or publication delays. The two bundled dates include satellite data. |
+| Earth | Choose a UTC date and **NOAA clouds** on the hosted site. | [One GFS hour and an available GOES-West scan](EARTHVIEW.md). The scan expires after 20 minutes and supplies the same local cloud grid as the ground views. The two bundled dates work offline. |
 | Los Angeles | Choose **February 2024 · Weather**, then **Play**. For another time, leave the replay and switch on **Weather**. | A local station estimate can differ across neighborhoods. The status shows the source, with more detail on hover. |
 | Drive | Choose **Weather · 2024**. Use the departure clock for other dates. | Weather follows the car as the trip advances. The link uses a departure time and either distance or elapsed time. |
 | Las Vegas | Choose **Weather replays** or use the live airport checkbox under **?**. | The KLAS report and NOAA radar and cloud observations have separate switches. Try the [wind hold at Bellagio](../BELLAGIOWIND.md). |

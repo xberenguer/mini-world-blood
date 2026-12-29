@@ -117,6 +117,11 @@ function packet(field,run,request,arrival,received=0,indexed=0) {
     request,valid,valid+3600,cycle,arrival,archive ? 2 : 1,received,indexed];
   header.forEach((value,i)=>view.setUint32(4*i,value,true));
   body.set(field,64);
+  return sealCloudPacket(body);
+}
+
+function sealCloudPacket(body) {
+  const view=new DataView(body.buffer,body.byteOffset,body.length);
   const table = new Uint32Array(256);
   for (let i=0; i<256; i++) {
     let crc=i;
@@ -192,17 +197,27 @@ async function hourCloud(signal,request) {
     arrival:raw.arrival,indexed:index.arrival,received};
 }
 
-// Only the selected UTC second enters this worker. Only the model
-// cycle and forecast lead appear in requests to the fixed NOAA host.
+// The one-shot worker receives the UTC second and clock mode. No camera,
+// location or station information enters this worker or any request.
 self.onmessage = async ({data}) => {
-  if (!Number.isSafeInteger(data)) return;
+  const {request,latest} = data || {};
+  if (!Number.isSafeInteger(request) || typeof latest!=='boolean') return;
   self.onmessage=null;
   const abort=new AbortController();
   const timer=setTimeout(()=>abort.abort(),15000);
   try {
-    const result=await hourCloud(abort.signal,data);
-    postMessage(result,[result.data.buffer]);
+    const scan=earthObservation(request,latest,abort.signal).catch(()=>null);
+    const result=await hourCloud(abort.signal,request);
+    const satellite=await scan;
+    const transfer=[result.data.buffer];
+    if (satellite && (!latest || Date.now()-satellite.observed*1000<=1200000)) {
+      result.satellite=satellite;
+      transfer.push(satellite.fine.buffer);
+      if (satellite.west) transfer.push(satellite.west.buffer);
+    }
+    postMessage(result,transfer);
   } catch {
+    abort.abort();
     postMessage({kind:'unavailable'});
   } finally {
     clearTimeout(timer);

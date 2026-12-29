@@ -8,6 +8,7 @@ const {dirname,join} = require('node:path');
 const {pathToFileURL} = require('node:url');
 const {chromium} = require('playwright');
 const {fixture} = require('./earth-gfs.cjs');
+const satellite = require('./weather-goes-fixture.cjs');
 const file = process.argv[2], html = readFileSync(file,'utf8');
 const archives = [...html.matchAll(/data-archive="([a-f0-9]{64})"/g)].map(m => m[1]+'.gz');
 const hosted = archives.length>0;
@@ -77,8 +78,43 @@ async function test(browser) {
   // Intercept every NOAA call in the browser test. The real provider is
   // never contacted by the automated checks, even during the opt-in path.
   const provider='https://noaa-gfs-bdp-pds.s3.amazonaws.com/';
+  const goes='https://noaa-goes18.s3.amazonaws.com/';
   const remote=[];
-  let opted=false,damage=false;
+  const lists=[];
+  let opted=false,damage=false,pause;
+  const {raw,source}=satellite({whole:true,index:0});
+  await ctx.route(goes+'**',async route=>{
+    const req=route.request(), u=new URL(req.url()), h=await req.allHeaders();
+    if (!opted || req.method()!=='GET' || h.cookie || h.authorization || h.referer) {
+      errors.push('Unexpected satellite request');
+      return route.abort();
+    }
+    const headers={'Access-Control-Allow-Origin':'*'};
+    if (u.pathname==='/') {
+      const prefix=u.searchParams.get('prefix');
+      lists.push(prefix);
+      if (pause) {
+        await pause;
+        return route.abort().catch(()=>{});
+      }
+      if (prefix!=='ABI-L2-ACMC/2024/036/21/') return route.fulfill({status:503,headers});
+      // End 21:53:54.3, posted 21:55:08. This is a retrospective scan
+      // at the selected 21:55:00, never an as-of publication.
+      const body='<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'+
+        '<Name>noaa-goes18</Name><Prefix>'+prefix+'</Prefix><KeyCount>1</KeyCount>'+
+        '<MaxKeys>32</MaxKeys><IsTruncated>false</IsTruncated><Contents><Key>'+source.key+
+        '</Key><LastModified>2024-02-05T21:55:08.000Z</LastModified><Size>'+raw.length+
+        '</Size></Contents></ListBucketResult>';
+      return route.fulfill({status:200,headers,body});
+    }
+    const span=/^bytes=(\d+)-(\d+)$/.exec(h.range);
+    if (u.pathname!=='/'+source.key || !span || +span[2]>=raw.length || +span[2]-span[1]>=131072) {
+      errors.push('Unexpected satellite range');
+      return route.abort();
+    }
+    headers['Last-Modified']=new Date(source.arrival*1000).toUTCString();
+    return route.fulfill({headers,status:206,body:raw.subarray(+span[1],+span[2]+1)});
+  });
   await ctx.route(provider+'**',async route=>{
     const req=route.request(), path=req.url().slice(provider.length);
     const m=/^gfs\.(\d{8})\/(\d{2})\/atmos\/gfs\.t\2z\.pgrb2\.0p25\.f(\d{3})(\.idx)?$/.exec(path);
@@ -97,7 +133,7 @@ async function test(browser) {
     return route.fulfill({headers,status:damage ? 200 : 206,body:b});
   });
   ctx.on('request',req => {
-    if (opted && req.url().startsWith(provider)) return;
+    if (opted && (req.url().startsWith(provider) || req.url().startsWith(goes))) return;
     if (/^https?:/.test(req.url()) && !(hosted && req.url().startsWith(url))) errors.push('external request');
   });
   const open = async fragment => {
@@ -115,6 +151,7 @@ async function test(browser) {
   assert.equal(await digest(p),weather ?
     '3e3b3a28cd363c817a83f56e689c6542e68aab5d040fe27424d56f20ed34c7f1' : base);
   if (weather) {
+    assert.match(await p.textContent('#source'),/GOES-18 21:53:54 UTC where observed/);
     if (hosted) {
       for (const name of ['la','vegas','drive']) {
         assert.ok((await p.getAttribute('#'+name,'href')).endsWith(',wx'));
@@ -124,7 +161,11 @@ async function test(browser) {
     assert.equal(await digest(p),base);
     const dry = await change(p,()=>p.selectOption('#archive',control));
     assert.equal(dry.ms,control);
+    assert.match(await p.textContent('#source'),/GOES-18 21:53:55 UTC/);
     assert.equal(await digest(p),'515a389bf13886c1d2d030082e86d15c58fa60ff61442eb15c09d7cd431508d7');
+    const clear=await change(p,()=>p.selectOption('#place','vegas'));
+    assert.equal(clear.goes,'3');
+    assert.match(await p.textContent('#source'),/ · 0% cloud nearby/);
     await change(p,()=>p.selectOption('#archive',epoch));
     await change(p,()=>p.selectOption('#place','mojave'));
     assert.equal(await digest(p),'191cc1d90b3f623a91780aa0ed31c3aeb67ca686cacc5de68c901446fc6e0827');
@@ -202,10 +243,13 @@ async function test(browser) {
   assert.equal(await p.isVisible('#current'),hosted);
   assert.equal(seen.has(script),false);
   assert.equal(remote.length,0);
+  assert.deepEqual(lists,[]);
   if (hosted) {
     opted=true;
     const snapshot=await change(p,()=>p.click('#current'));
     assert.equal(snapshot.weather,'3');
+    assert.equal(snapshot.goes,'0');
+    assert.match(await p.textContent('#source'),/Model only/);
     assert.equal(snapshot.lon,chosen.lon);
     assert.equal(snapshot.ms,chosen.ms);
     assert.match(remote[0],/^gfs\.20240206\/18\/.*f003\.idx$/);
@@ -255,8 +299,26 @@ async function test(browser) {
     if (weather) {
       await choose(+epoch-60000);
       opted=true;
-      assert.equal((await change(p,()=>p.click('#current'))).weather,'3');
+      const paired=await change(p,()=>p.click('#current'));
       opted=false;
+      assert.equal(paired.weather,'3');
+      assert.equal(paired.goes,'1');
+      assert.match(await p.textContent('#source'),/GOES-West 21:53:54 UTC/);
+      assert.match(await p.getAttribute('#source','title'),/Posted 2024-02-05 21:55:08 UTC/);
+      const requests=lists.length;
+      const local=await change(p,()=>p.selectOption('#place','mojave'));
+      assert.equal(+local.goes,3|(100<<2));
+      assert.match(await p.textContent('#source'),/100% cloud nearby/);
+      await p.setViewportSize({width:320,height:560});
+      assert(await fit(),'Narrow layout with active western and regional observations');
+      await p.setViewportSize({width:1280,height:800});
+      const hidden=await change(p,()=>p.click('#clouds'));
+      assert.equal(hidden.goes,'0');
+      assert.equal((await change(p,()=>p.click('#clouds'))).goes,local.goes);
+      await change(p,()=>p.selectOption('#place','home'));
+      assert.equal((await choose(+epoch-60001)).goes,'0'); // before the selected acquisition
+      assert.equal((await choose(+epoch-60000)).goes,'1');
+      assert.equal(lists.length,requests);
       for (const ms of [epoch,control]) {
         assert.equal((await change(p,()=>p.selectOption('#archive',ms))).weather,'1');
         assert(await p.isDisabled('#current'));
@@ -278,6 +340,23 @@ async function test(browser) {
     assert.equal(remote.length,count+2);
     assert.equal((await choose(selected)).weather,'0');
     assert.equal(remote.length,count+2);
+    // Leave a NOAA listing in flight and seek away. A delayed answer must
+    // never switch on a model or overwrite the new clock's source label.
+    let release;
+    pause=new Promise(resolve=>release=resolve);
+    opted=true;
+    const pending=p.waitForRequest(r=>r.url().startsWith(goes));
+    await p.click('#current');
+    await pending;
+    const moved=await choose(selected+7200000);
+    release();
+    pause=undefined;
+    assert.equal(await p.isDisabled('#current'),false);
+    await p.waitForTimeout(100);
+    opted=false;
+    assert.deepEqual(await state(p),moved);
+    assert.equal(moved.goes,'0');
+    assert.match(await p.textContent('#source'),/No observations/);
   }
   await p.click('#about');
   assert(await p.isVisible('#info'));

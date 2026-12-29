@@ -41,15 +41,19 @@ The [Mojave observations](MOJAVEWEATHER.md) provide finer samples on approach.
 Texture and lighting are illustrative. Neither edition asks the browser
 for the device location.
 
-## One NOAA model hour
+## One NOAA cloud snapshot
 
 On the hosted page, select a UTC date and time, then **NOAA clouds**.
 Choose **Now** first for the current hour. The camera and clock stay
 fixed. The footer distinguishes a GFS analysis from a forecast and gives
-the forecast lead. Its tooltip lists the valid hour, cycle, product and
-index posting times and retrieval time. AWS Last-Modified describes each
-object's posting and may reflect a later replacement. Changing hours shows
-the base survey until another download or a matching bundled comparison.
+the forecast lead. When a GOES-West scan is available it gives the scan
+end time. Over LA, Las Vegas and the drive, zoom below 2,000 km for the
+nearby cloud fraction from the [same grid](GOESMASK.md) used on the
+ground. A reading of 0% means all valid samples were clear or probably
+clear. **Model only** means the view uses GFS without a satellite layer.
+Hover over the footer for valid, cycle, posting and retrieval times.
+AWS Last-Modified may reflect a later replacement. Changing hours shows
+the base survey until another download or a bundled comparison.
 The two satellite replays always take priority. Opening a link, selecting
 a date and using **Now** never trigger a NOAA request.
 
@@ -70,13 +74,26 @@ the button. Coverage depends on the available
   hour, with at most 11 hours of forecast lead. No other hour substitutes
   for missing data. Unavailable or malformed data leave the view intact.
 
-Only the button starts a separate same-origin worker. The request to
-NOAA's public AWS archive identifies a model cycle and lead. It omits
+From **4 January 2023 at 18:00 UTC**, the same click also requests the
+newest eligible [GOES-18 scan](EARTHCLOUDS.md) that ended by the selected
+second. **Now** requires publication by that second and checks freshness
+again on receipt. A historical query can use a later posting. Both the
+western swath and finer grid expire together 20 minutes from scan end.
+Moving before the request also drops both grids. GFS fills gaps and
+remains available if the satellite read fails. The on-demand snapshot
+omits rain, cloud height and optical depth. Cloud texture is illustrative.
+
+Only the button starts a separate same-origin worker. Requests to
+NOAA's public AWS archive identify the model cycle and lead, and the
+satellite hour and object where applicable. They omit
 credentials, referrer and map position. As with any web request, the
-provider sees the connection IP and site origin. One index and one byte
-range usually total about 0.9 MB. Indexes are limited to 128 KiB each,
-the range to 2 MiB and the download to 15 seconds. There is no automatic
-refresh or persistent browser storage.
+provider sees the connection IP and site origin. Budget about 1.5 MB for
+the combined snapshot. The GFS index and range usually take 0.9 MB, with
+limits of 128 KiB per index and 2 MiB per range. At most two 32 KiB GOES
+listings and 950,000 bytes of ranges supply both satellite grids. The
+worker stops downloads after 15 seconds. Changing the time or hiding
+the page cancels the request. There is no automatic refresh or persistent
+browser storage.
 
 The decoder checks HTTP 206, length, dates, parameter, grid, units, both
 poles and the [NCEP model identifier](https://www.nco.ncep.noaa.gov/pmb/docs/on388/tablea.html)
@@ -134,7 +151,7 @@ The standalone page contains all inputs and has no network worker. Serve
 the hosted HTML, SHA-named gzip files and SHA-named worker script together
 over HTTPS or localhost. The base view fetches only the same-site grids.
 The tested build used 12,594,188 bytes for the global grid, 1,159,787 for
-the optional layers, about 105 KB for HTML with Wasm and 10,000 bytes for the
+the optional layers, about 113 KB for HTML with Wasm and 50,731 bytes for the
 opt-in worker script. Compression groups the sixteen survey fields into planes, XORs consecutive monthly
 palette indices and stores signed height deltas. The worker reverses this
 before verifying all 58,321,092 EAR1 bytes. Blood checks the header and
@@ -149,6 +166,7 @@ uses the exact coordinates in the shared link.
 bash tests/earth-camera.sh
 python3 -B tests/earth-assemble.py
 node tests/earth-gfs.cjs
+node tests/earth-goes.cjs
 for page in "$out/earth/index.html" "$out/Earth.html" "$out/Base.html"
 do
     node tests/earth.cjs "$page"
@@ -169,3 +187,6 @@ second directory accepts the seven archive ranges named in that test.
 Each file is one `cloud_model.fetch(run.key, bounds)` message. Obtain
 `bounds` from `cloud_model.locate(index, run)` using the matching `.idx`
 in the [numeric producer](../../tools/weather/cloud_model.py).
+For the swath comparison, pass local directories containing the 18
+[pinned GOES objects](../../tools/weather/mojave_events.txt), plus the
+optional 2026 scan, to `node tests/earth-goes.cjs "$work/raw"`.

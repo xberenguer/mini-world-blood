@@ -62,6 +62,60 @@ test "Earth web current model rejects an archive, a future request and an expire
     assert !earth_web_current(b,1707170160000) && !earth_web_current([],1707170160000)
 }
 
+test "Earth web GOES applies a single acquisition to both zoom levels and expires at 20 minutes" {
+    let input=region_web_input()
+    let header=[0x3158574du32,983172,32611,320000,4032000,384,320,1000,8,
+        1707170160,4,0,600,1200,18,0,0,0,1707170034,0,0,0,0,1707170108,0,0,0,0,1,0,0,0]
+    for i in 0u64..32 {std.bytes.store_u32_le_slice(mut input.wire,i*4,header[i])}
+    for i in 128u64..983168 {if i%8!=7 {input.wire[i]=255}}
+    input.wire[131]=0
+    input.wire[135]=4
+    earth_cloud_seal(mut input.wire)
+    let b=earth_cloud_fixture(false)
+    assert earth_web_local(input.wire,1707170160) && !earth_web_local(input.wire,1707170161)
+    assert earth_web_pair(b,input.wire) && !earth_web_pair(b,[])
+    let q=EarthView{ms:1707170160000,alt:500000.0}
+    let frame=earth_web_frame(q,b,input.wire)
+    assert frame.model==64 && frame.mask==64 && frame.scan.mask==4 && frame.local==1.0
+    assert earth_web_source(frame,input.wire,320500.0,4031500.0)==3
+    assert earth_web_source(frame,input.wire,321500.0,4031500.0)==1
+    q.alt=11700000.0
+    frame=earth_web_frame(q,b,input.wire)
+    assert frame.mask==64 && frame.scan.mask==0
+    q.alt=12500.0
+    assert earth_web_frame(q,b,input.wire).mask==0
+    q.alt=450000.0
+    for ms in [1707170159999i64,1707171234000,1707171234001] {
+        q.ms=ms
+        frame=earth_web_frame(q,b,input.wire)
+        assert frame.model==64
+        assert (frame.mask==64)==(ms==1707171234000)
+        assert (frame.scan.mask==4)==(ms==1707171234000)
+    }
+    // A later publication must use the retrospective tag, an actual
+    // receipt time, and the same source acquisition as the nearby grid.
+    std.bytes.store_u32_le_slice(mut input.wire,92,1707170200)
+    earth_cloud_seal(mut input.wire)
+    assert !earth_web_pair(b,input.wire)
+    std.bytes.store_u32_le_slice(mut b,48,1707170200)
+    earth_cloud_seal(mut b)
+    assert !earth_web_pair(b,input.wire)
+    let h=[0x31574345u32,61508,4326,384,160,4,1,18,1707170160,
+        1707170034,1707171235,1707169877,1707170200,2,1707170300,0]
+    for i in 0u64..16 {std.bytes.store_u32_le_slice(mut b,i*4,h[i])}
+    earth_cloud_seal(mut b)
+    assert earth_web_pair(b,input.wire) && !earth_masks_valid(b)
+    for i in 0u64..16 {
+        std.bytes.store_u32_le_slice(mut b,i*4,if i==15 {1u32} else {0u32})
+        earth_cloud_seal(mut b)
+        assert !earth_web_pair(b,input.wire)
+        std.bytes.store_u32_le_slice(mut b,i*4,h[i])
+    }
+    b[64]=101
+    earth_cloud_seal(mut b)
+    assert !earth_web_pair(b,input.wire)
+}
+
 test "Earth web GFS retrospective fields preserve publication dates and stay in one UTC hour" {
     let b=earth_cloud_fixture(true)
     assert !earth_archive_valid(b) && !earth_archive_at(b,1707170160000)

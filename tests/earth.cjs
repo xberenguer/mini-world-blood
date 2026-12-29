@@ -27,7 +27,8 @@ if (requests.size) {
   assert.match(script,/^[0-9a-f]{64}$/);
   const src = fs.readFileSync(path.join(path.dirname(file),script+'.js'));
   assert.equal(crypto.createHash('sha256').update(src).digest('hex'),script);
-  assert.deepEqual(src,fs.readFileSync(path.join(__dirname,'../web/earth/gfs.js')));
+  assert.equal(src.toString(),['weather/region-grid.js','weather/goes.js','weather/archive.js',
+    'earth/west.js','earth/gfs.js'].map(f=>fs.readFileSync(path.join(__dirname,'../web',f),'utf8')).join('\n'));
 } else {
   assert.equal(script,'');
   assert(!html.includes('amazonaws.com'));

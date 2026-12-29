@@ -63,6 +63,22 @@ Prefer satellite measurements where available. The scan must match all
 A quarter-degree sample requires the full cell, a good centre and 73
 good taps of 81. It counts probably cloudy and cloudy as covered.
 
+### On-demand observations
+
+The [browser](EARTHVIEW.md) computes both grids from one [GOES-18
+mask](GOESMASK.md). It pairs the swath with a cloud-only [MWX1](MOJAVEWEATHER.md)
+record for the same request, acquisition and posting. GFS fills unknown
+cells. Blood blends in the local grid between 2,000 and 600 km altitude
+and fades its edges over 12 km. The two satellite layers share the
+stricter regional expiry at 1,200,000 ms from the whole scan end second.
+
+An observation posted after the selected second is eligible only in a
+historical view. In that case the transient swath uses `ECW1`, with
+the same size, grid, timestamps and CRC as ECM1. Words 13–15 are 2,
+retrieval UTC seconds and 0. Retrieval must follow or equal publication.
+The [web bridge](../../web/earth/bridge.blood.in) checks the pair before
+drawing. Existing ECM1 files keep their publication rule.
+
 ## Checks
 
 | UTC request | Cycle and lead | Model arrival UTC | Area-weighted global cover | Paired gzip bytes |
@@ -78,3 +94,8 @@ percentage point on average per scene, with a 95th percentile of 3.
 Satellite and model differences averaged 21–28 points over the overlap.
 They represent different times, spatial footprints and methods. At the
 nighttime Las Vegas airport control GFS gave 79% and GOES gave 0%.
+
+Across 19 scans the browser matched all 1,167,360 quarter-degree cells,
+including unknowns, against the [Python producer](../../tools/weather/earth_clouds.py).
+Replaying the two February NOAA inputs with the bundled observations
+disabled reproduced the full 11,700 km comparison frames byte for byte.

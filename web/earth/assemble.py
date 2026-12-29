@@ -8,6 +8,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 BASE = Path(__file__).resolve().parent
+PROVIDERS = ("../weather/region-grid.js", "../weather/goes.js", "../weather/archive.js",
+             "west.js", "gfs.js")
 EARTH = ("earth.bin", 58321092, "2223e7be369e238236784b788d32647ed043c267392083432203b13405510d48")
 EARTH_WEATHER = (
     ("earth-ecl.bin", 2076616, "875520b82a874df2bdaa0a31e511683f0a63b7563d753a325deb9f24d439fed5"),
@@ -103,7 +105,7 @@ def assemble(wasm, maps, target, *, online=False, weather=False):
         # Neither the page nor the projection worker may fetch outside the site.
         forecast = ""
         if online:
-            src = (BASE / "gfs.js").read_bytes()
+            src = b"\n".join((BASE / path).read_bytes() for path in PROVIDERS)
             forecast = digest(src)
             (folder / (forecast + ".js")).write_bytes(src)
         layers = [payload(code)]

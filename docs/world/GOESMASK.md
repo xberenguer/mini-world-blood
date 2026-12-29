@@ -58,6 +58,14 @@ must be HTTP 206 with matching length and Last-Modified. Validate
 Content-Range when exposed by CORS. Unlike the offline fixtures, a
 partial response cannot prove a whole-object SHA-256.
 
+The [Earth viewer](EARTHVIEW.md) can pass `west:earthWestMask` to
+resample the western swath from the same scan. This option validates
+both complete chunk indexes and coalesces adjacent ACM and DQF ranges.
+It allows at most 12 ranges of up to 128 KiB each, 950,000 bytes total
+and two 2,500 × 1,500 byte planes after decompression. If the index
+exceeds this budget the decoder reads only the regional chunks.
+The 19 scans needed 396,402–527,587 bytes in 6–8 ranges for both grids.
+
 Run the network-free worker test with Node 22 or newer. The optional
 second form compares every fraction and central class to the 18 MWX1
 records in `regional-skies.bin`, using locally retained source files from
