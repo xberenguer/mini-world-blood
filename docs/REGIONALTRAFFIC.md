@@ -105,6 +105,8 @@ A release probe compared the four approaches with `ed411ba`. It sampled every se
 
 Across 6,624 samples 91.301 s apart starting at midnight PST on December 27, overlapping samples at Russell and Fort Apache fell from 708 to 552. At Russell and Hualapai they fell from 1,136 to 936. Seven paired CPU runs of 18,000 four-approach samples each took a median 13.30 microseconds per sample before and 12.74 after, excluding drawing. The macOS release passed 430 ASCII frames. All 248,832 cells in the clip matched printable glyphs. Frame 40 matched a cold render and a pan preserved the overlapping complete cells.
 
+A second timing check at Hualapai counted a narrower crossing interval, from 550 ms before the near knot to 550 ms after the far knot. Simultaneous samples there rose from 297 to 331 of 6,624. That tradeoff remains open. Compare both intervals when refining the offset and keep the same ticket schedule.
+
 </details>
 
 ## What the lights measure

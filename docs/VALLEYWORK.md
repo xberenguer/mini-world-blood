@@ -267,3 +267,24 @@ don't establish sustained frame rate.
 
 Next, check how signals farther along each route respond to changed queue
 spacing. Keep the same arrivals and test weekday and weekend traffic.
+
+### Russell Road and Heritage Street
+
+[Heritage Holidays](HERITAGE.md) shows a simulated cocoa handoff at the
+Clark County Museum on the two published 2026 evenings. The
+[Russell signal](REGIONALTRAFFIC.md#russell-road-at-grand-canyon-drive)
+preserves the four approach schedules. Follow both cross streets as the
+queues clear. Check the narrower crossing interval at Hualapai next.
+
+At `eded8aa`, 1,858 guarded tests passed on macOS and 1,853 on Debian
+ARM64. Both native runs audited 430 ASCII frames. Nineteen full frames
+matched byte for byte across both systems and the staged web worker,
+including both evenings, cleanup, pan and return, and six comparison
+scenes. The worker replayed the same views and returned to live time.
+The signed Mac window ran 96 updates over four backing sizes in 1.612 s.
+One interval exceeded 25 ms. All six new gallery files and 31 archive
+files passed the glyph audit.
+
+The prior release at `f0d69c5` deployed the street survey and marina
+and Anthem clips. The worker and WebAssembly program from Pages matched
+all 19 native street test frames with the same pinned public maps.
