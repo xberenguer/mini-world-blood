@@ -1,0 +1,84 @@
+namespace projector
+
+// TRH1 stores a quarter-metre ground grid on the TRL1 material centres.
+// Each 2 by 4 group shares a mid-range u16 anchor. Each tile then
+// stores 4,096 signed residuals in row-major order.
+// USGS 3DEP describes bare ground, including the ground below bridges.
+const TRIP_HEIGHT_BYTES:u64=35942464
+const TRIP_HEIGHT_STRIDE:u64=5120
+const TRIP_VOID:i32= -32768
+
+fn trip_height_valid(raw:[u8])->bool {
+    if raw.len()!=TRIP_HEIGHT_BYTES {return false}
+    let header=[0x31485254u32,35942464,32611,380928,3763200,576,480,512,7020,64,
+        5120,8,4,2,4,0xa7743ed1]
+    for j in 0u64..16 {if std.bytes.load_u32_le(raw,4*j)!=header[j] {return false}}
+    std.hash.crc32c(raw)==0x7009e2ea
+}
+
+@inline
+fn trip_quarters(h:[u8],base:u64,i:i32,j:i32)->i32 {
+    let anchor=basin_pair(h,base+2*((j>>2)*32+(i>>1)).to_u64()).to_i32()
+    let b=h[base+1024+(j*64+i).to_u64()].to_i32()
+    anchor+(if b<128 {b} else {b-256})
+}
+
+fn trip_height_at(d:[u8],h:[u8],x:i32,y:i32)->i32 {
+    let tile=trip_tile(d,x>>6,y>>6)
+    if tile==0 || tile>TRIP_TILES {return TRIP_VOID}
+    trip_quarters(h,64+(tile-1)*TRIP_HEIGHT_STRIDE,x&63,y&63)
+}
+
+// Use the fractional position of the car. Rounding to the nearest
+// metre first would make the readout jump as a driver crests a grade.
+fn trip_ground_height(d:[u8],h:[u8],east:f64,north:f64)->f64 {
+    if d.len()!=TRIP_LAND_BYTES || !std.f64.is_finite(east) || !std.f64.is_finite(north) ||
+        east<380928.0 || east>=675840.0 || north<3763200.0 || north>=4008960.0 {return 0.0}
+    let e=(east-380928.0)/8.0-0.5
+    let n=(north-3763200.0)/8.0-0.5
+    let x=std.f64.floor(e).to_i32()
+    let y=std.f64.floor(n).to_i32()
+    if h.len()==TRIP_HEIGHT_BYTES {
+        let a=trip_height_at(d,h,x,y)
+        let b=trip_height_at(d,h,x+1,y)
+        let c=trip_height_at(d,h,x,y+1)
+        let f=trip_height_at(d,h,x+1,y+1)
+        if a!=TRIP_VOID && b!=TRIP_VOID && c!=TRIP_VOID && f!=TRIP_VOID {
+            let u=e-x.to_f64()
+            return 0.25*ridge_lerp(ridge_lerp(a.to_f64(),b.to_f64(),u),
+                ridge_lerp(c.to_f64(),f.to_f64(),u),n-y.to_f64())
+        }
+    }
+    trip_height(d,(east.to_i32()-TRIP_WEST)/32,(north.to_i32()-TRIP_SOUTH)/32,0.0)
+}
+
+fn trip_profile(mut q:[i32],d:[u8],h:[u8],west:i32,south:i32,side:i32) {
+    for j in 0i32..side {
+        let y=south+j
+        let base=0u64
+        for i in 0i32..side {
+            let x=west+i
+            if i==0 || (x&63)==0 {
+                let id=trip_tile(d,x>>6,y>>6)
+                base=if id==0 || id>TRIP_TILES {0u64} else {64+(id-1)*TRIP_HEIGHT_STRIDE}
+            }
+            q[j.to_u64()*TRIP_STEP+i.to_u64()]=if base==0 {TRIP_VOID}
+                else {trip_quarters(h,base,x&63,y&63)}
+        }
+    }
+}
+
+test "TRH1 separates anchor blocks and signed height residuals" {
+    let h=[0u8;5120]
+    h[0]=220;h[1]=1;h[2]=8;h[3]=2;h[64]=205;h[65]=7
+    h[1024]=128;h[1025]=255;h[1026]=127;h[1024+3*64]=12;h[1024+4*64]=129
+    assert trip_quarters(h,0,0,0)==348
+    assert trip_quarters(h,0,1,0)==475
+    assert trip_quarters(h,0,2,0)==647
+    assert trip_quarters(h,0,0,3)==488
+    assert trip_quarters(h,0,0,4)==1870
+    h[1022]=254;h[1023]=17;h[5119]=254
+    assert trip_quarters(h,0,63,63)==4604
+    assert !trip_height_valid(h)
+    assert trip_ground_height([],[],0.0,0.0)==0.0
+}

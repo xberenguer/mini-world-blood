@@ -1,0 +1,100 @@
+namespace projector
+
+test "Trip opposing departures keep a safe gap without locking adjacent lanes to one rhythm" {
+    for lane in 0i32..3 {
+        let coincident=0i32
+        let different=0i32
+        let short=0i32
+        let long=0i32
+        for k in 0i32..65536 {
+            let t=trip_north_offset(k,lane)
+            let gap=1.5+trip_north_offset((k+1)%65536,lane)-t
+            assert std.f64.abs(t)<1.5 && gap>1.135 && gap<1.865
+            if gap<1.35 {short+=1}
+            if gap>1.65 {long+=1}
+            let phase=(trip_north_offset(k,(lane+1)%3)-t)/1.5
+            if std.f64.abs(phase-std.f64.round(phase))<1.0/30.0 {coincident+=1}
+            if std.f64.abs(trip_north_offset((k+4096)%65536,lane)-t)>0.2 {different+=1}
+            if lane==2 {assert !trip_north_truck(k,lane)}
+        }
+        assert coincident>3900 && coincident<4800 && different>47000
+        assert short>5000 && long>5000
+    }
+}
+
+test "Trip opposing distance clocks invert at every speed change and wrap without a jump" {
+    for lane in 0i32..3 {
+        for s in [4111.20f64,87800.0,111000.0,137000.0,175000.0,188000.0,405447.66,425119.63] {
+            let t=trip_north_clock(s,lane,false)
+            assert std.f64.abs(trip_north_clock(t,lane,true)-s)<0.000001
+            let v=trip_north_clock(t+0.5,lane,true)-trip_north_clock(t-0.5,lane,true)
+            assert v>=20.79 && v<31.0
+        }
+    }
+    assert trip_period(98303999,24)>98303.998 && trip_period(98304000,24)==0.0
+}
+
+test "Trip opposing weekly clocks reproduce the count station hours and avoid a midnight seam" {
+    let sun=trip_north_rates(0,4.5)
+    let fri=trip_north_rates(5,15.5)
+    let primm=TRIP_PRIMM_MEAN_0+TRIP_PRIMM_MEAN_1
+    let jean=TRIP_JEAN_MEAN_0+TRIP_JEAN_MEAN_1+TRIP_JEAN_MEAN_2
+    assert std.f64.abs(sun.primm*primm-174.97)<0.01
+    assert std.f64.abs(fri.primm*primm-2362.77)<0.01
+    assert std.f64.abs(sun.jean*jean-179.53)<0.01
+    assert std.f64.abs(fri.jean*jean-2483.93)<0.01
+    let end=trip_north_rates(6,24.0)
+    let start=trip_north_rates(0,0.0)
+    assert end.primm==start.primm && end.jean==start.jean && end.metro==start.metro
+    assert sun.outside>fri.outside && sun.freight/sun.primm>fri.freight/fri.primm
+    let totals=0.0f64
+    let cargo=0.0f64
+    for j in 0i32..168 {
+        let r=trip_north_rates(j/24,(j%24).to_f64()+0.5)
+        for lane in 0i32..3 {
+            let (cars,rigs)=trip_north_rate(284285.21,r,lane)
+            assert rigs<=cars && (lane<2 || cars==0.0)
+            totals+=cars
+            cargo+=rigs
+        }
+    }
+    assert std.f64.abs(totals-805.0*168.0)<0.01
+    assert std.f64.abs(cargo-120.0*168.0)<0.01
+}
+
+test "Trip opposing through streams leave shoulder conflicts and every two lane run clear" {
+    for m in [56850.0f64,64391.0,135085.0,183616.46,240000.0,288232.09,
+            315786.20,322794.09,356873.68,365190.38] {
+        assert trip_north_left(m)==0.0
+        assert trip_north_admit(m,TripRates{},2,100,false)==0.0
+    }
+    assert trip_north_left(300000.0)==1.0
+    assert trip_north_left(365250.0)>0.0 && trip_north_left(365250.0)<1.0
+    let visible=[TripOther{};4]
+    assert trip_opposite_pack(mut visible,LaView{zoom:7.0},[],[],I15Pin{stage:2},1790394048500)==0
+}
+
+test "Trip opposing matches a signed freeway normal but rejects a ramp, cross street and second axis" {
+    let raw=Vec.filled(TRIP_STREET_BYTES,0u8)
+    std.bytes.store_u32_le_slice(mut raw,64,1)
+    std.bytes.store_u32_le_slice(mut raw,TRIP_BASE+4,1)
+    let q=I15Pin{east:381028.0,north:3763300.0,de:1.0,dn:0.0}
+    let at=581108u64
+    // 10..200 m east and 104 m north. Four metres left of the path.
+    std.bytes.store_u32_le_slice(mut raw,at,(1040<<16)+(4<<13)+100)
+    std.bytes.store_u32_le_slice(mut raw,at+4,(1040<<16)+2000)
+    let a=trip_match(raw,q,3.66)
+    assert a.fade==1.0 && a.shift== -4.0
+    assert a.ground.x==q.east && std.f64.abs(a.ground.y-q.north-0.34)<0.000001
+    let transverse=I15Pin{east:q.east,north:q.north,de:0.0,dn:1.0}
+    assert trip_match(raw,transverse,0.0).fade==0.0
+    std.bytes.store_u32_le_slice(mut raw,at,(1040<<16)+(2<<13)+100)
+    assert trip_match(raw,q,0.0).fade==0.0
+    std.bytes.store_u32_le_slice(mut raw,at,(1040<<16)+(4<<13)+100)
+    std.bytes.store_u32_le_slice(mut raw,TRIP_BASE+4,2)
+    std.bytes.store_u32_le_slice(mut raw,at+8,(990<<16)+(4<<13)+100)
+    std.bytes.store_u32_le_slice(mut raw,at+12,(990<<16)+2000)
+    assert trip_match(raw,q,0.0).fade==0.0
+    q.north-=18.0
+    assert trip_match(raw,q,0.0).fade==0.0
+}

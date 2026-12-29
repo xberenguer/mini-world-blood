@@ -1,0 +1,92 @@
+namespace projector
+
+priv fn return_example()->Vec<u8> {
+    let bytes=Vec.filled(I15_RETURN_BYTES,0u8)
+    for i in 0u64..I15_RETURN_HEADER.len() {
+        std.bytes.store_u32_le_slice(mut bytes,4*i,I15_RETURN_HEADER[i])
+    }
+    // Synthetic 3-4-5 chord followed by an eastbound arc.
+    for i in 3u64..2125 {
+        std.bytes.store_u32_le_slice(mut bytes,64+12*i,0x20000000u32+1201+i.to_u32())
+    }
+    for row in [(0u64,0u32,38500000u32,376900000u32),
+                (1,0x20000000+501,38500300,376900400),
+                (2,0x20000000+1201,38501000,376900400),
+                (2125,0xe0000000+42614676,66439000,399820000),
+                (2126,0xe0000000+42616176,66440500,399820000)] {
+        let at=64+row.0*12
+        std.bytes.store_u32_le_slice(mut bytes,at,row.1)
+        std.bytes.store_u32_le_slice(mut bytes,at+4,row.2)
+        std.bytes.store_u32_le_slice(mut bytes,at+8,row.3)
+    }
+    bytes
+}
+
+test "I-15 return rejects missing, mislabeled, outbound and damaged packs" {
+    assert !i15_return_valid([]) && i15_return_length([])==0.0
+    assert i15_return_point([],0).east==0.0 && i15_return_sample([],0.0).de==0.0
+    let bytes=return_example()
+    assert i15_count(bytes)==0 && !i15_route_valid(bytes)
+    assert i15_return_count(bytes)==2127 && !i15_return_valid(bytes)
+    assert i15_return_point(bytes,4).dn==0.0
+    for i in 0u64..I15_RETURN_HEADER.len() {
+        bytes[i*4]^=1
+        assert i15_return_count(bytes)==0 && i15_return_length(bytes)==0.0
+        assert i15_return_sample(bytes,123.0).east==0.0
+        bytes[i*4]^=1
+    }
+    std.bytes.store_u32_le_slice(mut bytes,0,I15_HEADER[0])
+    assert i15_return_count(bytes)==0
+}
+
+test "I-15 return seeks in either direction and holds the outgoing stage" {
+    let data=return_example()
+    let end=i15_return_sample(data,9000000.0)
+    assert end.metre==426161.76 && end.de==1.0 && end.stage==7
+    assert end.east==664405.0 && end.north==3998200.0
+    assert end.metre==i15_return_point(data,1000000).metre
+    let p=i15_return_sample(data,2.505)
+    assert p.east==385001.5 && p.north==3769002.0 && p.stage==0
+    assert std.f64.abs(p.de-0.6)<0.0000001 && std.f64.abs(p.dn-0.8)<0.0000001
+    let joint=i15_return_point(data,1)
+    let q=i15_return_sample(data,joint.metre)
+    assert q.metre==5.01 && q.de==1.0 && q.dn==0.0 && q.stage==1
+    assert i15_return_sample(data,q.metre-0.0001).stage==0
+    assert i15_return_sample(data,q.metre+0.75).east==q.east+0.75
+    let start=i15_return_sample(data, -1.0)
+    assert start.metre==0.0 && start.east==385000.0 && start.de==p.de
+}
+
+test "I-15 return counts only its own eastbound and northbound transitions" {
+    let previous=RETURN_LANES[0]
+    assert previous.0==0.0 && previous.1==5 && return_lane_count( -1.0)==5
+    for i in 1u64..RETURN_LANES.len() {
+        let p=RETURN_LANES[i]
+        assert p.0>previous.0 && p.1>=1 && p.1<=7 && p.1!=previous.1
+        assert return_lane_count(p.0-0.001)==previous.1 && return_lane_count(p.0)==p.1
+        previous=p
+    }
+    assert return_lane_count(66447.67)==2 && return_lane_count(67945.96)==4
+    assert return_lane_count(183616.46)==2 && return_lane_count(288232.09)==3
+    assert return_lane_count(315786.20)==2 && return_lane_count(322794.09)==3
+    assert return_lane_count(356873.68)==2 && return_lane_count(365190.38)==3
+    assert return_lane_count(425119.63)==1 && return_lane_count(500000.0)==5
+}
+
+test "I-15 return passes below two Ontario ramps and above I-215 at Devore" {
+    let previous=0.0
+    let ontario=0i32
+    for p in RETURN_SPANS {
+        assert p.metre>previous && p.metre<426161.76
+        assert std.f64.abs(p.de*p.de+p.dn*p.dn-1.0)<0.00015
+        assert p.width>=10.0 && p.width<=64.0 && p.reach>=24.0
+        if p.metre>=66447.67 && p.metre<67945.96 {
+            assert p.width==11.6 && (p.metre==67217.69 || p.metre==67269.56)
+            ontario+=1
+        }
+        assert p.metre<89600.0 || p.metre>90000.0
+        previous=p.metre
+    }
+    assert ontario==2 && RETURN_SPANS.len()==86
+    assert RETURN_SPANS[0].metre==943.40 && previous==424880.01
+}

@@ -1,0 +1,96 @@
+namespace projector
+
+// Exercise the return reader on the actual numerical pack, independently
+// of terrain, projection, camera or app assets.
+pub fn main()->u8 needs {std.sys.Stdio,std.sys.Fs,std.sys.Clock} {
+    let file=try {std.sys.Fs.read_regular_bounded_nofollow("i15-return.bin",I15_RETURN_BYTES)?}
+        catch {std.sys.IoError{..}=>return 1}
+    let data=file.view_of()
+    if !i15_return_valid(data) || i15_return_length(data)!=426161.76 {return 2}
+    let count=i15_return_count(data)
+    if count!=2127 || i15_return_sample(data, -1.0).metre!=0.0 ||
+            i15_return_sample(data,500000.0).metre!=i15_return_length(data) {return 3}
+    if i15_route_valid(data) || i15_count(data)!=0 {return 11}
+    for mark in [(0u64,0.00f64,385063.76f64,3768824.95f64,0u32),
+            (3,119.09,385137.63,3768918.34,0),
+            (13,398.65,385312.30,3769136.52,0),
+            (20,412.86,385322.43,3769146.05,0),
+            (48,763.80,385597.09,3768929.01,1),
+            (63,1000.06,385803.48,3768819.71,2),
+            (79,2022.16,386811.23,3768667.22,2),
+            (88,2431.45,387178.68,3768766.38,2),
+            (119,4111.20,388779.45,3768759.81,3),
+            (798,66447.67,448911.20,3769753.26,4),
+            (808,67015.42,449475.91,3769708.28,4),
+            (834,67945.96,449741.44,3770474.01,5),
+            (958,89798.90,462177.18,3787245.11,5),
+            (1065,101776.76,456406.80,3796751.76,5),
+            (1105,105753.91,456546.21,3799992.09,5),
+            (1208,130148.61,470466.35,3818920.91,5),
+            (1396,182957.53,498021.06,3860381.79,5),
+            (1422,184342.19,499377.44,3860532.64,5),
+            (1718,283869.55,583987.39,3902376.95,5),
+            (1899,349823.75,641299.06,3928222.11,5),
+            (1916,363877.01,645725.48,3941559.95,5),
+            (1970,390061.69,654061.81,3965980.55,5),
+            (2058,421990.19,663817.60,3994584.67,5),
+            (2081,425119.63,663769.17,3997713.71,6),
+            (2107,425605.42,663855.17,3998176.29,6),
+            (2113,425680.60,663927.12,3998195.74,7),
+            (2126,426161.76,664407.13,3998205.56,7)] {
+        let p=i15_return_point(data,mark.0)
+        if p.metre!=mark.1 || p.east!=mark.2 || p.north!=mark.3 ||
+                p.stage!=mark.4 {return 4}
+    }
+    // Seek backwards through every vertex and every intervening midpoint.
+    let b=i15_return_point(data,count)
+    for i in 0u64..count {
+        let a=i15_return_point(data,count-i-1)
+        let q=i15_return_sample(data,a.metre)
+        if a.east!=q.east || a.north!=q.north || a.stage!=q.stage ||
+                a.de!=q.de || a.dn!=q.dn ||
+                std.f64.abs(a.de*a.de+a.dn*a.dn-1.0)>0.00000001 {return 5}
+        if i>0 {
+            let span=b.metre-a.metre
+            let e=b.east-a.east
+            let n=b.north-a.north
+            let chord=std.f64.sqrt(e*e+n*n)
+            if span<1.0 || span>4500.0 || chord/span<0.993 || chord/span>1.011 ||
+                    a.de*b.de+a.dn*b.dn<0.975 || a.stage>b.stage ||
+                    b.stage>a.stage+1 {return 6}
+            let mid=i15_return_sample(data,a.metre+span*0.5)
+            if mid.stage!=a.stage || std.f64.abs(mid.east-a.east-e*0.5)>0.0000001 ||
+                    std.f64.abs(mid.north-a.north-n*0.5)>0.0000001 {return 7}
+        }
+        b=a
+    }
+    // Every skew crossing must span the pavement and both shoulders.
+    for deck in RETURN_SPANS {
+        let car=i15_return_sample(data,deck.metre)
+        let across=std.f64.abs(car.de*deck.dn-car.dn*deck.de)
+        let along=std.f64.abs(car.de*deck.de+car.dn*deck.dn)
+        let pavement=1.83*return_lane_count(deck.metre).to_f64()
+        if deck.reach*across-deck.width*0.5*along<pavement+4.0 {return 9}
+    }
+    // Direction checks span the first right turn, US 101 departure, the
+    // Ontario flyover, Devore, the northbound exit and Flamingo east.
+    for check in [(10.0f64,0.59f64,0.8f64),(460.0,0.78, -0.62),
+            (2022.16,0.985, -0.174),(66447.67,0.98, -0.2),
+            (67945.96,0.0,1.0),(89798.9, -0.56,0.83),
+            (425119.63,0.15,0.99),(426161.76,1.0,0.0)] {
+        let p=i15_return_sample(data,check.0)
+        if p.de*check.1+p.dn*check.2<0.94 {return 10}
+    }
+    let start=std.sys.Clock.now()
+    for metre in 1u64..426162 {
+        let p=i15_return_sample(data,metre.to_f64())
+        let e=p.east-b.east
+        let n=p.north-b.north
+        let d=std.f64.sqrt(e*e+n*n)
+        if d<0.992 || d>1.01 || p.metre!=metre.to_f64() {return 8}
+        b=p
+    }
+    let us=(std.sys.Clock.now()-start)/1000
+    std.sys.Stdio.eprintln("I-15 return · 2127 vertices · 426161 one-metre steps in ${us} us")
+    0
+}

@@ -1,0 +1,64 @@
+namespace projector
+
+test "Cajon Wash clock integrates a synthetic triangular hydrograph across all knots" {
+    let raw=Vec.filled(TRIP_WASH_BYTES,0u8)
+    let start=1700000000000i64
+    std.bytes.store_u32_le_slice(mut raw,16,1700000000)
+    for k in 0u64..192 {
+        std.bytes.store_u32_le_slice(mut raw,1552+4*k,(40000u32<<16)+20000)
+    }
+    raw[2320]=32
+    raw[2321]=78
+    let mid=wash_pulse(raw, -1024,start+450000)
+    let peak=wash_pulse(raw,512,start+900000)
+    assert mid.flow==300.0 && mid.alpha==256 && mid.rain==0.0
+    assert peak.flow==400.0 && peak.rain==1.0 && peak.width>mid.width
+    assert std.f64.abs(mid.travel-528.75)<0.000001
+    assert std.f64.abs(peak.travel-1170.0)<0.000001
+    let rain=wash_pulse(raw,256,start+450000)
+    assert rain.travel==mid.travel && rain.width==mid.width && rain.alpha==mid.alpha
+    for k in 1i64..384 {
+        let mark=start+k*900000
+        let prev=wash_pulse(raw,0,mark-1)
+        let point=wash_pulse(raw,0,mark)
+        let next=wash_pulse(raw,0,mark+1)
+        assert prev.travel<point.travel && point.travel<next.travel
+        assert next.travel-prev.travel<0.0032
+        assert std.f64.abs(point.travel-1170.0*k.to_f64())<0.000001
+    }
+    assert wash_pulse(raw,0,start).alpha==256
+    assert wash_pulse(raw,0,start+384*900000).alpha==256
+    assert wash_pulse(raw,256,start-1).alpha==0
+    assert wash_pulse(raw,256,start+384*900000+1).alpha==0
+    assert wash_pulse([],256,start).alpha==0
+    assert !trip_wash_valid(raw)
+}
+
+test "Cajon Wash rain alone cannot create a flood or change the roadway" {
+    let raw=Vec.filled(TRIP_WASH_BYTES,0u8)
+    let field=Vec.filled(1280*832,0x214259u32)
+    let v=LaView{east:457775.0,north:3790155.0,zoom:14.0}
+    std.bytes.store_u32_le_slice(mut raw,1552,(9000u32<<16)+3000)
+    assert wash_pulse(raw,256,900000).alpha==0
+    assert trip_wash(mut field,v,raw,256,256,900000)==0
+    assert trip_wash_ford(mut field,v,raw,256,256,900000)==0
+    for color in field {assert color==0x214259}
+}
+
+test "Cajon Wash patches share edges and their banks remain inside the survey" {
+    let a=WashSection{centre:MapPin{x:15.0,y:21.0},left:MapPin{x:0.0,y:21.0},
+        right:MapPin{x:23.0,y:21.0},metre:1611.5}
+    let b=WashSection{centre:MapPin{x:16.0,y:52.0},left:MapPin{x:1.0,y:52.0},
+        right:MapPin{x:24.0,y:52.0},metre:1642.5}
+    let end=wash_slice(a,b,1.0,1620)
+    let start=wash_slice(b,a,0.0,1620)
+    assert end.left.x==start.left.x && end.right.x==start.right.x
+    assert end.left.y==start.left.y && end.right.y==start.right.y
+    for k in 0i32..101 {
+        let cut=wash_slice(a,b,k.to_f64()*0.01,1620)
+        let l=wash_point(cut,1.0)
+        let r=wash_point(cut, -1.0)
+        assert l.x<cut.centre.x && r.x>cut.centre.x
+        assert cut.centre.x-l.x<=15.001 && r.x-cut.centre.x<=8.001
+    }
+}

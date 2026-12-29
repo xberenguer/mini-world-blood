@@ -80,7 +80,29 @@ const cases = [
   ['exit',426779860,11000,1798389000000],
   ['freight',326650000,7000,1798389000000],
   ['freightwide',326650000,1500,1798389000000],
-  ['freightlate',326650000,7000,1798434933568]
+  ['freightlate',326650000,7000,1798434933568],
+  ['thermo',142020000,5000,1798389000000],
+  ['mine',86660000,1500,1798389000000],
+  ['calico',225675000,2700,1798389000000],
+  ['rise',328511000,1700,1798389000000],
+  ['evening',328511000,1700,1798406500000],
+  ['bank',329890000,7200,1798389000000],
+  ['basin',140650000,1960,1798389000000],
+  ['ridge',92392300,3500,1798389000000],
+  ['rock',91825000,10000,1798389000000],
+  ['storm',413929000,3620,1707158160000],
+  ['trees',333440000,6500,1798389000000],
+  ['primmfri',62210100,7000,1781902800000],
+  ['rush',142275810,7000,1781902800000],
+  ['bakerbridge',142275810,4100,1781902800000],
+  ['nighttraffic',142275810,6100,1781937000000],
+  ['striproad',3368500,5200,1781596800000],
+  ['verge',49300000,13000,1798389000000],
+  ['creek',332620000,1500,1707120000000],
+  ['fords',332499700,1500,1707109961109],
+  ['wash',337770120,14000,1707150697747],
+  ['crest',337789320,14000,1707116922937],
+  ['washdry',337770120,14000,1707755497747]
 ];
 const END = 427323740;
 const departure = 1798389000000;
@@ -213,11 +235,18 @@ async function test(browser) {
   await p.waitForTimeout(250);
   await move(()=>p.click('#restart'));
   assert.equal(await digest(p),init);
+  for (const [name,departure] of [['wash',1707150697747],['washdry',1707755497747]]) {
+    f=await move(()=>p.selectOption('#stop',name));
+    assert.equal(+f.start,departure);
+    assert.equal(+f.zoom,14000);
+    assert.equal(await p.textContent('#placeName'),'I-15 south · Cajon Wash');
+    if (checks) assert.equal(await digest(p),readFileSync(join(checks,name+'.sha'),'utf8').trim());
+  }
   await p.close();
   await ctx.close();
   assert.deepEqual(errors,[]);
   if (hosted) {
-    assert.equal(requested.size,4);
+    assert.equal(requested.size,8);
     corrupt=true;
     const bad=await browser.newPage();
     await bad.goto(url);

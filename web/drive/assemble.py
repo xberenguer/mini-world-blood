@@ -1,4 +1,4 @@
-"""Assemble the I-15 viewer from one Wasm module and four numeric surveys."""
+"""Assemble the I-15 viewer from one Wasm module and eight numeric surveys."""
 import argparse
 import base64
 import gzip
@@ -13,6 +13,10 @@ PINS = (
     ("i15-land.bin",19198144,"55423c63a2a5460b969c1a73b426a80feed603bcebf47778253532d4c7cfd227"),
     ("i15-streets.bin",2277700,"ee72d8e503c787f420993abccbf41370f1f60cf90948497c9babffcf8f5758df"),
     ("trip-buildings.bin",4594230,"0e98b9a4bdaa3d7e2c2da11c52e873a276f184e426455581d25dc3a3f5ba0af3"),
+    ("i15-height.bin",35942464,"f9920c639946470033f7c6a5779e54856a5fb73ca16fbe290268f3b0277cf3f7"),
+    ("i15-return.bin",25588,"bf4fc5c39a4e35ded75446a3869057083ddb85ada461d170ef7b6009b472e832"),
+    ("i15-plants.bin",10322496,"aabad5077746f88bc1583add2caf547ea611c3c588c30f4775b89ecb306e67e2"),
+    ("i15-wash.bin",2322,"37a59528aa1c4f881cb5c4b8d09d7dc61f97f1f4b16f3e8007567d369cadab32"),
 )
 
 
@@ -28,7 +32,10 @@ def read(folder, pin):
 
 
 def payload(raw, site):
-    zipped = gzip.compress(raw,compresslevel=9,mtime=0)
+    # The high-relief grid has many repeated delta sequences. Level six
+    # avoids a long search through nearly equivalent encodings.
+    level = 6 if len(raw) >= 32_000_000 else 9
+    zipped = gzip.compress(raw,compresslevel=level,mtime=0)
     sha = hashlib.sha256(raw).hexdigest()
     attrs = f'data-size="{len(raw)}" data-digest="{sha}"'
     if site:
