@@ -14,7 +14,7 @@ const places = {
 };
 const first = Date.UTC(2020,0,1), last = Date.UTC(2100,0,1)-1;
 const hosted = !!document.querySelector('script[data-archive]');
-const bundled = document.querySelectorAll('script[data-size]').length >= 5;
+const bundled = !!document.querySelector('script[data-hour]') || document.querySelectorAll('script[data-size]').length >= 5;
 let stamp = clamp(Date.now(),first,last), altitude = places.home[2], weather = true;
 let latest = true;
 let observed = false, ready = false, busy = false, dirty = false, draft = false;
@@ -104,7 +104,9 @@ function sourceNote(f) {
       ' · GFS outside observed coverage';
   }
   source.title = '';
-  if (f.weather<0) {
+  if (f.weather===-2) {
+    source.textContent = 'Cloud archive unavailable · Try this time again';
+  } else if (f.weather<0) {
     model = undefined;
     controls();
     source.textContent = 'GFS model unavailable';
@@ -129,7 +131,7 @@ function sourceNote(f) {
       const lead = (sky.valid-sky.cycle)/3600;
       source.title = 'GFS '+(lead ? '+'+lead+' h forecast' : 'analysis')+' valid '+utc(sky.valid)+
         ' · Cycle '+utc(sky.cycle)+' · Posted '+utc(sky.posted);
-      if (f.goes) satellite('GOES-18',sky);
+      if (f.goes) satellite(sky.received ? 'GOES-18 replay' : 'GOES-18',sky);
       else {
         source.textContent+=' · Model only';
         source.title+=' · No eligible satellite measurement for this view';
@@ -254,12 +256,33 @@ function request(moving) {
   if (moving) settle = setTimeout(() => request(false),135);
   pump();
 }
+// Keep the eight named comparisons at the top. Add the other recorded
+// instants once, in time order, without inventing an observation cadence.
+function addComparisons() {
+  const menu=$('archive'), named=new Set([...menu.options].map(o=>o.value));
+  const fmt=new Intl.DateTimeFormat('en-GB',{month:'short',day:'numeric',timeZone:'UTC'});
+  let day;
+  for (const {ms} of replays) {
+    if (named.has(String(ms))) continue;
+    const date=new Date(ms);
+    const label=fmt.format(date)+' '+date.getUTCFullYear()+' · UTC';
+    if (!day || day.label!==label) {
+      day=document.createElement('optgroup');
+      day.label=label;
+      menu.append(day);
+    }
+    const clock=date.toISOString().slice(11,ms%60000 ? 19 : 16);
+    day.append(new Option(fmt.format(date)+' · '+clock,String(ms)));
+  }
+}
+
 function receive({data:f}) {
   if (f.kind === 'error') return fail(f.message);
   if (f.kind === 'ready') {
     ready = true;
     observed = f.weather;
     replays = f.pinned;
+    addComparisons();
     $('terrainInfo').hidden = !f.mojave;
     document.querySelector('.compare').hidden = !observed && !canDownload;
     $('weatherInfo').hidden = $('archive').hidden = !observed;
@@ -402,7 +425,7 @@ new ResizeObserver(() => {
 
 function file(t) {
   const {archive,digest} = t.dataset;
-  const size = Number(t.dataset.size), body = t.textContent.trim();
+  const size = Number(t.dataset.size || t.dataset.bytes), body = t.textContent.trim();
   t.remove();
   if (archive) {
     if (body || !/^[0-9a-f]{64}$/.test(archive)) throw new Error('Invalid archive name.');
@@ -425,8 +448,14 @@ function openViewer() {
   worker.onerror = e => fail(e.message || 'Worker unavailable.');
   worker.onmessage = receive;
   const files = [...document.querySelectorAll('script[data-size]')].map(file);
-  const transfer = files.filter(f => f.bytes).map(f => f.bytes);
-  const message = {kind:'start',files};
+  const history = [...document.querySelectorAll('script[data-hour]')].map(t=>{
+    const hour=Number(t.dataset.hour);
+    let records;
+    try { records=JSON.parse(t.dataset.records); } catch { records=[]; }
+    return {hour,records,...file(t)};
+  });
+  const transfer = [...files,...history].filter(f => f.bytes).map(f => f.bytes);
+  const message = {kind:'start',files,history};
   if (!replaying && canvas.transferControlToOffscreen && typeof OffscreenCanvas !== 'undefined') {
     message.canvas = canvas.transferControlToOffscreen();
     transfer.push(message.canvas);

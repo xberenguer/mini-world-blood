@@ -5,8 +5,9 @@ const sizes = [0,58321092,8306464,492064,7865376,3264068];
 let wasm, stack, layers, current, display, started, stopped = false;
 const env = {
   earth_web_read(part, pointer, length) {
+    if (part===8 && length===0) return current?.period?.length || 0;
     if (part===7 && length===0) return layers[7] ? 1 : 0;
-    const field = part===4 ? 'model' : part===5 ? 'fine' : part===6 ? 'west' : null;
+    const field = part===4 ? 'model' : part===5 ? 'fine' : part===6 ? 'west' : part===8 ? 'period' : null;
     const bytes = field ? current?.[field] : layers[part];
     if (!bytes || length !== bytes.length) return 0;
     new Uint8Array(wasm.memory.buffer,pointer,length).set(bytes);
@@ -24,7 +25,7 @@ const env = {
     const {ms,weather,draft,commands,model,fine,west} = current;
     if (commands.length > 32 || commands.some(c => c.length !== 6)) return 0;
     new Int32Array(wasm.memory.buffer,pointer,length).set([
-      Math.floor(ms/86400000),ms%86400000,+weather|(model ? 4 : 0)|(fine ? 8 : 0)|(west ? 16 : 0),
+      Math.floor(ms/86400000),ms%86400000,+weather|(model ? 4 : 0)|(fine ? 8 : 0)|(west ? 16 : 0)|(current.refresh ? 32 : 0),
       +draft,commands.length,...commands.flat()
     ]);
     return 1;
@@ -75,9 +76,10 @@ function unpackEarth(bytes) {
   return out;
 }
 
-async function decode({size,digest,href,bytes},index) {
+async function decode({size,digest,href,bytes},index,signal) {
   if (!Number.isSafeInteger(size) || !/^[0-9a-f]{64}$/.test(digest) ||
-      (index ? size !== sizes[index] : size < 8 || size > 4*1024*1024)) {
+      (index===-1 ? size < 2082988 || size > 9396224 :
+       index ? size !== sizes[index] : size < 8 || size > 4*1024*1024)) {
     throw new Error('Invalid data manifest.');
   }
   let stream;
@@ -85,7 +87,7 @@ async function decode({size,digest,href,bytes},index) {
     const url = new URL(href);
     if (!index || bytes || !/^https?:$/.test(url.protocol) || !/\/[0-9a-f]{64}\.gz$/.test(url.pathname) ||
         url.search || url.hash) throw new Error('Invalid grid request.');
-    const response = await fetch(url,{mode:'same-origin',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});
+    const response = await fetch(url,{mode:'same-origin',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal});
     if (!response.ok || !response.body) throw new Error('Could not load a grid.');
     stream = response.body;
     // A server may declare Content-Encoding and let the browser inflate.
@@ -115,6 +117,75 @@ async function decode({size,digest,href,bytes},index) {
   return raw;
 }
 
+// The index is only for the menu and picking a file. Blood selects and
+// verifies the actual observation again, including the exact UTC limits.
+const historyHours = new Map();
+let loadedHour = 0;
+function historyIndex(hours) {
+  if (!hours || hours.length===0) return [];
+  const pinned = [];
+  let previous = 0;
+  try {
+    if (!Array.isArray(hours) || hours.length!==57) throw Error();
+    for (const file of hours) {
+      const {hour,records,size}=file;
+      if (!Number.isSafeInteger(hour) || hour%3600 || hour<=previous || hour>=4102444800 ||
+          !Array.isArray(records) || !records.length || records.length>8 ||
+          size!==1038240+1044748*records.length) throw Error();
+      for (const row of records) {
+        if (!Array.isArray(row) || row.length!==6 || !row.every(Number.isSafeInteger)) throw Error();
+        const [at,observed,arrival,cycle,posted,received]=row;
+        if (at<=previous || at<hour || at>=hour+3600 || cycle<=0 || cycle>posted ||
+            posted>at || observed>at || at-observed>1200 || arrival<observed ||
+            (arrival>at ? received<arrival || received>=4102444800 : received!==0)) throw Error();
+        previous=at;
+        pinned.push({ms:at*1000,observed,arrival,valid:hour,cycle,posted,received});
+      }
+      historyHours.set(hour,file);
+    }
+    if (pinned.length!==96) throw Error();
+    return pinned;
+  } catch {
+    historyHours.clear();
+    return [];
+  }
+}
+
+// Verify the menu clocks against the exact bytes before attributing a scan.
+function matchesIndex(bytes,{hour,records}) {
+  const d = new DataView(bytes.buffer,bytes.byteOffset,bytes.length);
+  const uint = p=>d.getUint32(p,true);
+  return records.every(([at,observed,arrival,cycle,posted,received],i)=>{
+    const g=1038240+i*1044748, b=g+68;
+    return uint(g+32)===at && uint(g+36)===hour && uint(g+44)===cycle && uint(g+48)===posted &&
+      uint(b+32)===at && uint(b+36)===observed && uint(b+48)===arrival &&
+      (!received || uint(b+56)===received);
+  });
+}
+
+async function selectHour(data) {
+  const hour=Math.floor(data.ms/3600000)*3600, file=historyHours.get(hour);
+  if (!file || data.ms<file.records[0][0]*1000) return;
+  if (+data.weather===2 && !file.records.some(row=>row[0]*1000===data.ms)) return;
+  data.weather=3;
+  if (loadedHour===hour) return;
+  loadedHour=0;
+  data.refresh=true;
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),12000);
+  try {
+    const bytes=await decode(file,-1,controller.signal);
+    if (matchesIndex(bytes,file)) {
+      data.period=bytes;
+      loadedHour=hour;
+    }
+  } catch {
+    // An unavailable hour clears the previous one and leaves the map usable.
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 self.onmessage = async ({data}) => {
   if (stopped) return;
   try {
@@ -126,7 +197,7 @@ self.onmessage = async ({data}) => {
       // An unavailable regional survey must not hide the cloud archive
       // or vice versa. The two optional groups have independent hashes.
       const end = count>=5 ? 5 : 2;
-      const jobs = data.files.slice(0,end).map(decode);
+      const jobs = data.files.slice(0,end).map((file,index)=>decode(file,index));
       const optional = Promise.all(jobs.slice(2)).catch(() => []);
       const land = count===end ? null : decode(data.files[end],5).catch(() => null);
       const [module,earth,clouds,mojave] = await Promise.all([jobs[0],jobs[1],optional,land]);
@@ -148,9 +219,10 @@ self.onmessage = async ({data}) => {
         const g = new DataView(clouds[0].buffer,clouds[0].byteOffset+index*1038308,64);
         return {ms:1000*b.getUint32(32,true),observed:b.getUint32(36,true),arrival:b.getUint32(48,true),
           valid:g.getUint32(36,true),cycle:g.getUint32(44,true),posted:g.getUint32(48,true)};
-      }) : [];
+      }) : historyIndex(data.history);
       postMessage({kind:'ready',weather:pinned.length > 0,pinned,mojave:!!mojave});
     } else if (data.kind === 'view' && wasm) {
+      if (data.weather && historyHours.size) await selectHour(data);
       current = data;
       started = performance.now();
       wasm.asyncify_start_rewind(stack);

@@ -25,9 +25,10 @@ def rewrite(doc, old_bytes, new_bytes):
     return page.replace(ridge.FLAG, FLAG)
 
 
-def repack(folder):
-    old = regular(folder / (NAME + ".gz"))
-    new = folder / ARCHIVE
+def publish_verified(folder, *, source, archive, tool, size, digest, update, label, node_flags=()):
+    """Only install a worker-verified replacement in its matching site."""
+    old = regular(folder / source)
+    new = folder / archive
     if new.exists() or new.is_symlink():
         raise FileExistsError(new)
     index = regular(folder / "index.html")
@@ -40,13 +41,13 @@ def repack(folder):
         raise ValueError("Rebuild the matching worker and viewer before packing")
     with tempfile.TemporaryDirectory(dir=folder) as root:
         data = Path(root) / "encoded.gz"
-        cmd = ["node", TOOL, old, data, str(SIZE), DIGEST]
+        cmd = ["node", *node_flags, tool, old, data, str(size), digest]
         result = subprocess.run(cmd, capture_output=True, text=True)
         if result.returncode:
-            raise ValueError("Basin packing failed\n" + result.stderr)
+            raise ValueError(f"{label} packing failed\n" + result.stderr)
         a, b = old.stat().st_size, data.stat().st_size
         page = Path(root) / "page"
-        page.write_text(rewrite(doc, a, b))
+        page.write_text(update(doc, a, b))
         os.link(data, new)
         try:
             os.replace(page, index)
@@ -54,7 +55,12 @@ def repack(folder):
             new.unlink()
             raise
         old.unlink()
-        print(f"Verified {SIZE:,} decoded bytes. Saved {a - b:,} bytes on the wire.")
+        print(f"Verified {size:,} decoded bytes. Saved {a - b:,} bytes on the wire.")
+
+
+def repack(folder):
+    publish_verified(folder, source=NAME + ".gz", archive=ARCHIVE, tool=TOOL,
+                     size=SIZE, digest=DIGEST, update=rewrite, label="Basin")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # Earth and the first two cities
 
-**[Open Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · [Download Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/Earth.html) · [Weather replays](WEATHER.md)
+**[Open Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · [Download Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-earth-history-20261229/Earth.html) · [Weather replays](WEATHER.md)
 
 | February 5 at 21:56 UTC | February 12 at 21:56 UTC |
 | --- | --- |

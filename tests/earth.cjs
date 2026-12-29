@@ -16,9 +16,25 @@ const files = [...html.matchAll(/<script type="application\/octet-stream" data-s
     requests.set(href,archive);
     return {size:+size,href,digest};
   });
-const clouds = files.length >= 5;
+const archiveURLs=new Map(), loaded=[];
+const history=[...html.matchAll(/<script type="application\/octet-stream" data-hour="(\d+)" data-records="(\[[\d,\[\]]+\])" data-bytes="(\d+)" data-digest="([a-f0-9]{64})"(?: data-archive="([a-f0-9]{64})")?>([^<]*)<\/script>/g)]
+  .map(([,hour,clocks,size,digest,archive,body])=>{
+    const item={hour:+hour,records:JSON.parse(clocks),size:+size,digest};
+    if (!archive) return {...item,bytes:Buffer.from(body,'base64')};
+    assert.equal(body,'');
+    const href='https://example.invalid/earth/'+archive+'.gz';
+    archiveURLs.set(href,archive);
+    return {...item,href};
+  });
+const extended=history.length>0;
+assert.equal(extended,html.includes('data-hour="'));
+if (extended) {
+  assert.equal(history.length,57);
+  assert.equal(archiveURLs.size,files[1].href ? 57 : 0);
+}
+const clouds = extended || files.length >= 5;
 const mojave = files.at(-1).size === 3264068;
-assert.equal(files.length,2+3*Number(clouds)+Number(mojave));
+assert.equal(files.length,2+3*Number(clouds && !extended)+Number(mojave));
 if (mojave) assert.equal(files.at(-1).digest,
   'a1d99fe7f18e5186e8d6620d992f1c68cedd174c341aeb2d806fe6ff50761035');
 assert.equal(files[0].href,undefined);
@@ -39,8 +55,14 @@ if (requests.size) {
 assert.equal(html.match(/<script id="host" type="text\/plain">([\s\S]*?)<\/script>/)[1],
   fs.readFileSync(path.join(__dirname,'../web/earth/worker.js'),'utf8'));
 globalThis.fetch = async (url,opts) => {
-  assert.deepEqual(opts,{mode:'same-origin',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});
-  const archive = requests.get(url.href);
+  const {signal,...rest}=opts;
+  assert.deepEqual(rest,{mode:'same-origin',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});
+  const timed=archiveURLs.has(url.href);
+  if (timed) {
+    assert(signal instanceof AbortSignal);
+    loaded.push(url.href);
+  } else assert.equal(signal,undefined);
+  const archive = timed ? archiveURLs.get(url.href) : requests.get(url.href);
   assert(archive,'Unlisted or repeated request');
   requests.delete(url.href);
   const wire = fs.readFileSync(path.join(path.dirname(file),archive+'.gz'));
@@ -71,6 +93,7 @@ const skyViews = new Map([
   [1707774960000,'43185f33c7ea094bd5517e7e29813e5b923752f5fd86cfa3351aa8facdebe34e']
 ]);
 const storm = 1707170160000, clear = 1707774960000;
+const times=extended ? history.flatMap(h=>h.records.map(r=>r[0]*1000)) : [...skyViews.keys()];
 const orbit = [1,35000000,-117000000,11700000,0,0];
 const noCloud = '85a40f7ae2cc343ec7bbe8944d1a47718c56ad5c2ed3688be8cb6c4d684851ec';
 const overcast = '3e3b3a28cd363c817a83f56e689c6542e68aab5d040fe27424d56f20ed34c7f1';
@@ -79,9 +102,9 @@ async function frame(commands,ms=storm,weather=true,draft=false) {
   const out = await ask({kind:'view',ms,commands,weather,draft},'frame');
   assert.equal(out.ms,ms);
   assert.equal(out.draft,draft);
-  const recorded=[...skyViews.keys()].some(t=>ms>=t &&
+  const recorded=times.some(t=>ms>=t &&
     Math.floor(ms/3600000)===Math.floor(t/3600000));
-  assert.equal(!!out.weather,clouds && weather && recorded && out.alt>12500);
+  assert.equal(out.weather,Number(clouds && weather && recorded && out.alt>12500));
   assert(ascii(out.bytes)>1000);
   const rgb = Buffer.allocUnsafe(2560*1664*3);
   for (let i=0,j=0; i<out.bytes.length; i+=4) {
@@ -95,13 +118,20 @@ async function frame(commands,ms=storm,weather=true,draft=false) {
   return out;
 }
 (async () => {
-  const ready = await ask({kind:'start',files},'ready');
+  const ready = await ask({kind:'start',files,history},'ready');
   assert.equal(ready.weather,clouds);
   assert.equal(ready.mojave,mojave);
-  assert.deepEqual(ready.pinned.map(p=>p.ms),clouds ? [...skyViews.keys()] : []);
+  assert.deepEqual(ready.pinned.map(p=>p.ms),clouds ? times : []);
+  assert.equal(loaded.length,0,'No archive fetch at startup');
+  if (extended) {
+    assert.equal(ready.pinned.length,96);
+    assert.equal(ready.pinned.filter(p=>p.received).length,36);
+  }
   for (const p of ready.pinned) {
     assert(p.observed*1000<=p.ms && p.ms-p.observed*1000<=1200000);
-    assert(p.observed<=p.arrival && p.arrival*1000<=p.ms);
+    assert(p.observed<=p.arrival);
+    if (p.received) assert(p.received>=p.arrival && p.arrival*1000>p.ms);
+    else assert(p.arrival*1000<=p.ms);
     assert(p.cycle<=p.posted && p.posted*1000<=p.ms);
     assert(p.valid*1000<=p.ms && p.ms<(p.valid+3600)*1000);
   }
@@ -123,6 +153,19 @@ async function frame(commands,ms=storm,weather=true,draft=false) {
     const desert = [1,35100000,-117000000,560000,0,0];
     if (clouds) {
       for (const [ms,sha] of skyViews) assert.equal((await frame([desert],ms)).sha,sha);
+      if (extended) {
+        // Compare all 96 PPM hashes in UTC order to the native Blood capture.
+        loaded.length=0;
+        const sum=crypto.createHash('sha256');
+        for (const ms of times) {
+          const view=await frame([desert],ms);
+          sum.update('hour-'+ms/1000+' '+view.sha+'\n');
+        }
+        assert.equal(sum.digest('hex'),'4444de4f4bc001a27e62be3d895810c0de89378cb40f56d91018ee8c1a31ba70');
+        assert.equal(loaded.length,archiveURLs.size,'One request per UTC hour');
+        assert.equal(new Set(loaded).size,loaded.length);
+        console.log('All 96 native Earth captures match in 57 UTC hours.');
+      }
       const early = skyViews.keys().next().value;
       await frame([],early-1,true,true);
       await frame([],early+1,true,true);
@@ -150,7 +193,7 @@ async function frame(commands,ms=storm,weather=true,draft=false) {
     // The 17:58:54 scan is valid through 18:18:54.000 inclusive,
     // while the 18:00 model remains valid until 19:00 exclusive.
     const utc=1707242400000, last=1707243534000;
-    assert.equal((await frame([],utc-1,true,true)).weather,0);
+    assert.equal((await frame([],utc-1,true,true)).weather,extended ? 1 : 0);
     for (const camera of [orbit,[1,35100000,-117000000,560000,0,0]]) {
       const live=await frame([camera],last,true,true);
       assert.ok(live.goes&1);

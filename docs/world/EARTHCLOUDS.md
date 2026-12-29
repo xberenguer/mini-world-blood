@@ -24,12 +24,11 @@ GFS estimates cover outside the observed area. The ASCII cloud
 texture is simulated. A white cloud alone cannot tell you if it
 was raining on the road.
 
-The eight Earth times are a subset of the 96 [regional captures](WEATHER.md).
-For each one, the US-wide and local cloud grids use the same
-satellite scan. Blood checks the request, scan and posting times as
-it opens the archive. Moving the camera reuses those checked grids.
-Changing the time beyond a bundled instant switches away from that
-comparison. The hosted viewer can request another date explicitly.
+[Download Earth with all 96 cloud comparisons](https://github.com/xberenguer/mini-world-blood/releases/download/weather-earth-history-20261229/Earth.html). Select February 5, 2024 at 21:45 UTC, then 21:56 UTC. The forecast hour stays fixed while the GOES view changes. The first scan was published after the selected instant, so the viewer labels it as a replay. The second was already available. Check the source readout for the scan and posting times.
+
+The eight named skies come first. The other 88 instants are grouped by UTC date. The 96 [regional captures](WEATHER.md) span 57 GFS hours and 95 distinct satellite scans. In 60 cases the satellite product had been published by the scene time. In 36 it arrived 1–83 seconds later. These are historical reconstructions. They never qualify as current observations for a live request.
+
+The regional and wider masks share a scan. The local grid retains cloud height and optical depth. Blood checks the paired records and uses the most recent eligible request in the same UTC hour. Both satellite grids expire 20 minutes after scan end. The model expires at the hour boundary. A failed download clears the previous comparison. The hosted viewer requests a missing hour again when you return to it.
 
 ## Reproduce
 
@@ -52,7 +51,7 @@ python3 -B "$tool" "$work/historical.bin" --at 1707170160 --cache "$work/gfs"
 python3 -B "$tool" "$work/current.bin" --now
 ```
 
-To reproduce the complete Earth archive, start with a verified
+To reproduce the eight named pairs, start with a verified
 [`regional-skies.bin`](MOJAVEWEATHER.md) and its original satellite cache.
 Create the two output files in a fresh directory. For an offline rebuild,
 add `--offline` after caching the GFS inputs once.
@@ -62,6 +61,24 @@ python3 -B tools/weather/earth_clouds.py "$work/earth-ecl.bin" \
   --replay "$work/regional-skies.bin" --goes-cache "$work/raw" \
   --cache "$work/gfs" --ecm "$work/earth-ecm.bin"
 ```
+
+## All 96 comparisons
+
+Download both numerical files from the [Earth history release](https://github.com/xberenguer/mini-world-blood/releases/tag/weather-earth-history-20261229) into a new directory named `history` under `$work`. The [input manifest](../../tools/weather/earth_history_inputs.txt) and [builder](../../tools/weather/earth_history.py) describe the forecast products and scans. Use the full `regional-skies.bin` from the [observations archive](https://github.com/xberenguer/mini-world-blood/releases/download/weather-foothills-20261229/observations.zip). The eight named pairs are also verified against their original hashes.
+
+```sh
+python3 -BS tools/weather/test_earth_history.py --generated "$work/history"
+python3 -BS web/earth/history.py "$work/history" "$maps/regional-skies.bin" "$maps/earth-history"
+```
+
+Run these from the directory with `earth.bin`, the generated `earth-history` folder and optionally `earth-mojave.bin`. Use a new output folder when rebuilding.
+
+```sh
+./projector --earth-history 1707169500000 35100000 -117000000 560000
+./projector --earth-history 1707170160000 35100000 -117000000 560000
+```
+
+The browser downloads one hour at a time from the site. The offline page holds all 57 hours locally. Each hour contains a single common forecast grid with separate request headers, wider satellite swaths and complete local observations.
 
 ## Fields and timing
 

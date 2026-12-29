@@ -3,6 +3,7 @@ import argparse
 import base64
 import gzip
 import hashlib
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -63,9 +64,14 @@ def planes(data):
     return out
 
 
-def payload(raw, folder=None, *, earth=False):
+def payload(raw, folder=None, *, earth=False, hour=None, records=None):
     wire = gzip.compress(planes(raw) if earth else raw, compresslevel=6, mtime=0)
-    info = f'data-size="{len(raw)}" data-digest="{digest(raw)}"'
+    if hour is None:
+        info = f'data-size="{len(raw)}"'
+    else:
+        clocks = json.dumps(records, separators=(",", ":"))
+        info = f'data-hour="{hour}" data-records="{clocks}" data-bytes="{len(raw)}"'
+    info += f' data-digest="{digest(raw)}"'
     if folder is None:
         blob = base64.b64encode(wire).decode("ascii")
     else:
@@ -84,7 +90,7 @@ def script(name):
     return text
 
 
-def assemble(wasm, maps, target, *, online=False, weather=False, mojave=None):
+def assemble(wasm, maps, target, *, online=False, weather=False, mojave=None, history=None):
     if (wasm.is_symlink() or not wasm.is_file() or not 8 <= wasm.stat().st_size <= 4*1024*1024
             or maps.is_symlink() or not maps.is_dir() or target.is_symlink()
             or target.resolve().is_relative_to(BASE.parents[1])):
@@ -110,8 +116,15 @@ def assemble(wasm, maps, target, *, online=False, weather=False, mojave=None):
             forecast = digest(src)
             (folder / (forecast + ".js")).write_bytes(src)
         layers = [payload(code)]
-        for pin in (EARTH,) + (EARTH_WEATHER if weather else ()):
+        for pin in (EARTH,) + (EARTH_WEATHER if weather and history is None else ()):
             layers.append(payload(survey(maps, pin), folder if online else None, earth=pin == EARTH))
+        if history is not None:
+            if __package__:
+                from .history import groups
+            else:
+                from history import groups
+            for hour, records, data in groups(history, maps / "regional-skies.bin"):
+                layers.append(payload(data, folder if online else None, hour=hour, records=records))
         if mojave is not None:
             if mojave.name != MOJAVE[0]:
                 raise ValueError("Use the regional earth-mojave.bin survey")
@@ -138,8 +151,9 @@ if __name__ == "__main__":
     parser.add_argument("wasm", type=Path)
     parser.add_argument("maps", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--weather", action="store_true", help="Add the two dated NOAA cloud comparisons")
+    parser.add_argument("--weather", action="store_true", help="Include eight NOAA cloud comparisons")
     parser.add_argument("--mojave", type=Path, help="Optional path to earth-mojave.bin for closer views")
     parser.add_argument("--online", action="store_true", help="Keep SHA-named compressed layers beside the page")
+    parser.add_argument("--history", type=Path, help="Use the expanded NOAA comparison directory")
     args = parser.parse_args()
-    assemble(args.wasm, args.maps, args.output, weather=args.weather, online=args.online, mojave=args.mojave)
+    assemble(args.wasm, args.maps, args.output, weather=args.weather, online=args.online, mojave=args.mojave, history=args.history)
