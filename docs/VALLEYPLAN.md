@@ -26,6 +26,8 @@ The red and white lights follow separate lanes in the [Cliff Shadows traffic mod
 
 Look for an orange jersey followed by a turquoise one on the [Scenic Drive climb](CALICO.md).
 
+In [Blue Diamond](BLUEDIAMOND.md), look below the ball field for a neighbor in red. [Watch two people carry a parcel](https://xberenguer.github.io/mini-world-blood/#view=1798313017000,-7331,10936) away from the village post office.
+
 ## Through the northwest
 
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798507719750,-13648,-172"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-alexander.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-alexander.gif?v=28r2" alt="The waiting line at Alexander Road and Hualapai Way breaks up as the signal changes." width="500"></picture></a>

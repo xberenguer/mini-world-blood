@@ -109,6 +109,38 @@ A second timing check at Hualapai counted a narrower crossing interval, from 550
 
 </details>
 
+## Warm Springs Road at Cimarron Road
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798421464000,-988,6004"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-cimarron-warm.webp?v=29a1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-cimarron-warm.gif?v=29a1" alt="The white line of westbound headlights moves across Cimarron while red tail lamps climb the opposite side of Warm Springs Road." width="640"></picture></a>
+
+[Both sides waiting](https://xberenguer.github.io/mini-world-blood/#view=1798421499000,-988,6004) · [Full frame](https://xberenguer.github.io/mini-world-blood/gallery/regional-cimarron-warm-view.webp?v=29a1) · [Cimarron moves](https://xberenguer.github.io/mini-world-blood/#view=1798421549000,-988,6004) · [Sunday at midday](https://xberenguer.github.io/mini-world-blood/#view=1798406869000,-988,6004)
+
+At 5:31:39 PM PST on Sunday, December 27, 2026, eight modeled eastbound cars and four westbound cars wait on Warm Springs. Watch the red tail lamps below the center. Five seconds later, two cars from each side are crossing. By 5:32:29, both directions on Cimarron have the green.
+
+[Clark County approved the signal and widening project in 2022](https://clark.legistar.com/LegislationDetail.aspx?GUID=08CDDD36-0C68-4E51-9DFA-5F1DCA0E38EA&ID=5568566). [The county recorded the switch-on](https://content.govdelivery.com/accounts/NVCLARK/bulletins/36c653f) on August 3, 2023. At that time [local reporting](https://www.ktnv.com/traffic/warm-springs-cimarron-gets-new-traffic-signal-thanks-to-sierra-vista-high-school-students) put daily traffic at about 17,000 on Warm Springs and 3,500 on Cimarron. Through traffic in the scene averages 6,800 and 2,800 respectively. The model follows [four mapped approaches](https://www.openstreetmap.org/#map=19/36.05555/-115.27017) with one scheduled stream each. Current lane-by-lane counts, turning traffic, pedestrian calls and school travel remain open questions.
+
+The [simulated signal](../src/rimpaired.blood) runs one second earlier than the previous eastbound cycle. The two directions share a 40 s green and release a queued car every 1.9 s. A check across 95 candidate offsets considered the queues east at Buffalo and west at Durango as well as the four stop lines here.
+
+<details>
+<summary>Repeat the Warm Springs checks</summary>
+
+Use Python 3.10 or newer. Run the final two commands in a prepared city directory outside Git.
+
+```sh
+python3 -B tools/check_rim_pairs.py "$city/mountain-traffic.bin"
+blood test --release --guard -k Cimarron -k Russell
+./projector --ascii-check
+./projector --mountain-sequence 1798421464000 -988 6004 96 1000 1100 706 360 252
+```
+
+The same [crossing test](#russell-road-at-grand-canyon-drive) compared this clock with `c84b95e` and preserved all 4,476 reservations across eight sampled hours. Sunday at 1 PM retained 732 tickets and reduced simultaneous occupancy from 20 of 3,600 samples to zero. Saturday at 11 AM went from 15 to zero and 3 AM stayed clear.
+
+In the weekly sweep the two axes occupied the crossing together in 31 of 6,624 samples before and zero after. Stopped-car observations fell from 21,183 to 16,202 here and from 21,048 to 9,246 at the next two signals. None of those six queues grew longer at its peak. The neighboring crossings also had fewer overlapping samples, from 855 to 669 at Durango and from 367 to 248 at Buffalo.
+
+Seven paired CPU runs of 18,000 samples took a median 17.47 microseconds per four-route sample before and 17.20 after. These timings exclude drawing. The macOS release passed 430 ASCII frames, matched all 248,832 printable cells in the clip and reproduced frame 40 from a cold start. The pan overlap and the earlier Russell frame matched exactly.
+
+</details>
+
 ## What the lights measure
 
 The [seasonal grid](TERRAIN-BUILD.md) uses [VIIRS night measurements](https://eogdata.mines.edu/products/vnl/) to estimate the brightness of a neighborhood. Those measurements cover hundreds of meters. They set ambient light and help scale the windows on the [additional buildings](OUTERHOMES.md). Terrain can stay dark next to a busy freeway.

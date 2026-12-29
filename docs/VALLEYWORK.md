@@ -330,3 +330,28 @@ Next, look for clear sites beyond the original city on all four sides.
 Use newer imagery where a 2021 classification missed subsequent
 construction. Keep surveying open industrial land separately from homes.
 Profile the long frames when the view crosses a tile or the sun changes.
+
+### Blue Diamond and Warm Springs
+
+The [post office](BLUEDIAMOND.md) has a Saturday pickup before the
+counter closes. A neighbor helps lift a large parcel. The visit is
+simulated during published service hours. The [Cimarron signal](REGIONALTRAFFIC.md#warm-springs-road-at-cimarron-road)
+releases both directions on Warm Springs. Queue lengths and timings
+remain estimates. The guide lists the count gaps along both streets.
+
+Checked `d34d0e8` against the eastern building archive and expanded streets.
+All 22 full frames matched on Mac, ARM64 Linux and the staged browser
+worker. The tests included a return to the same instant after moving,
+single-pixel offsets, the end of counter hours, both signal phases
+and a return to the central Strip. The worker also replayed each frame and went
+back to live time. Both native hosts passed 430 ASCII frames. Guarded
+release tests passed 1,867 on Mac and 1,862 on Linux. All ten regional
+files survived the browser to native conversion. The gallery verified
+six new files and all 31 archive files. The signed Mac app submitted
+96 updates across four sizes in 1.616 seconds. One interval exceeded
+25 ms. The replacement desktop held its previous camera.
+
+The [preceding web release](https://github.com/xberenguer/mini-world-blood/actions/runs/52433838277)
+passed all five new public animation downloads and 19 hosted worker
+replays against native frames. Next, check the two pedestrian crossings
+on each axis at Carey and add a weekend stop at Pumpkin Park.
