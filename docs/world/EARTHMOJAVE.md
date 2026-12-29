@@ -1,5 +1,15 @@
 # The Mojave from Earth
 
+| February 5 · storm | February 12 · break in the clouds |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707170160000,35100000,-117000000,560000,1"><img src="../gallery/weather-earth-mojave-storm.webp" alt="A connected cloud deck over the mountain passes and the basin" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707774960000,35100000,-117000000,560000,1"><img src="../gallery/weather-earth-mojave.webp" alt="Los Angeles, Las Vegas and the desert between them emerge under scattered cloud" width="100%"></a> |
+
+These two views look down from 560 km at 21:56 UTC. Click a picture to open that date in the Earth viewer. Come closer for the breakwaters or look east across the valley toward Lake Mead.
+
+| Santa Monica Bay and the harbor | Las Vegas Valley and western Lake Mead |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707774960000,33940000,-118408000,76000,1"><img src="../gallery/weather-earth-harbor.webp" alt="The Pacific coast curves toward the breakwaters beyond Palos Verdes" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707774960000,36114200,-115172800,450000,1"><img src="../gallery/weather-earth-valley.webp" alt="The city lies between mountain ranges with the reservoir to the east" width="100%"></a> |
+
 With the optional EMJ1 survey, choose **Los Angeles**, **Las Vegas** or
 **Mojave Desert** on the [Earth page](EARTHVIEW.md). Try 12 February 2024
 at 21:56 UTC to see the harbor, the mountain passes and the urban edges
@@ -41,6 +51,14 @@ python3 -B web/earth/stage.py "$archive" "$out/earth.wasm" "$site" \
 The 3,264,068-byte output has SHA-256
 `a1d99fe7f18e5186e8d6620d992f1c68cedd174c341aeb2d806fe6ff50761035`.
 In the tested hosted edition gzip level 6 produced 645,861 bytes.
+Put [earth-mojave.bin](https://github.com/xberenguer/mini-world-blood/releases/download/native-weather-20261229/earth-mojave.bin)
+beside `earth.bin` to see the same terrain in native frames. Both
+`--earth-view` and `--earth-weather` use it below 2,000 km altitude.
+They skip absent files, symbolic links, bad headers and checksum failures.
+For a daylight control, run
+`./projector --earth-view 1707774960000 33940000 -118408000 76000`.
+The browser and [gallery](../../DEVELOPMENT.md#weather-captures) use the same plane.
+
 The web worker verifies the raw digest independently of the global
 and sky files. A missing or unreadable supplement leaves those files
 available. Offline HTML embeds the compressed bytes.

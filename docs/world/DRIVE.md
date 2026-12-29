@@ -35,7 +35,7 @@ six simulated seconds. Lane lights and stop times are modeled.
 | --- | --- |
 | <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707500399968,88800000,3500,wx"><img src="../gallery/weather-drive-snow.webp" alt="Snow among shrubs beside the Mountain Pass bend" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707759599968,88800000,3500,wx"><img src="../gallery/weather-drive-thaw.webp" alt="The same bend three days later with exposed ground" width="100%"></a> |
 
-Choose **Weather · 2024** for dated replays. Follow the [snow line](I15SNOW.md) or see the [rain and river levels](WEATHER.md) along the route. The surface left open to traffic in these two frames is a simulation. For reported closures, see [Barstow](BARSTOW.md), [Halloran Summit](HALLORAN.md) and the [weather recorded near the car](INCIDENTSKY.md).
+Choose **Weather · 2024** for dated replays. Compare [snow at Mountain Pass](I15SNOW.md), [snow beside the Halloran queue](HALLORANGROUND.md) and [the swollen Mojave River at Victorville](VICTORVILLE.md). The [weather guide](WEATHER.md) follows the rain from the coast to the valley. The surface left open to traffic in these two frames is a simulation. For reported closures, see [Barstow](BARSTOW.md), [Halloran Summit](HALLORAN.md) and the [weather recorded near the car](INCIDENTSKY.md).
 
 <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1798389000000,328511000,1700"><img src="../gallery/drive-slope.webp" alt="I-15 winds through the sunlit spurs, gullies and shaded slopes of Cajon Pass" width="100%"></a>
 

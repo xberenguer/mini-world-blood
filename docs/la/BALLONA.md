@@ -57,6 +57,10 @@ These permanent features remain between replays.
 
 ## Playa del Rey
 
+| 7:30 a.m. · higher water | 1:56 p.m. · falling tide |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707147000000,-19732000,-10096000,7000,wx"><img src="../gallery/weather-la-playa.webp" alt="The surf comes up to the base of the south jetty near sunrise" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,-19732000,-10096000,7000,wx"><img src="../gallery/weather-la-playa-low.webp" alt="An arc of wet sand widens beside the jetty" width="100%"></a> |
+
 Compare [February 5 at 7:30 AM](https://xberenguer.github.io/mini-world-blood/la/#view=1707147000000,-19732000,-10096000,7000,wx)
 with [1:56 PM from the same beach camera](https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,-19732000,-10096000,7000,wx).
 Look for the extra width of wet sand beside the south jetty as the tide

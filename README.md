@@ -36,6 +36,8 @@ Click a picture to open that exact scene. Press **Play** in Los Angeles to watch
 
 [Flamingo Wash rising at Nellis](docs/FLAMINGOWASH.md) · [I-15 reopening at Halloran](docs/world/HALLORAN.md) · [Long Beach sandbag pickup](docs/la/VETERANS.md) · [Ballona Creek after the storm](docs/la/BALLONA.md)
 
+[The Mojave from Earth](docs/world/EARTHMOJAVE.md) · [Low tide at Playa del Rey](docs/la/BALLONA.md#playa-del-rey) · [Mojave River at Victorville](docs/world/VICTORVILLE.md) · [Umbrellas on Fremont](docs/VISITORRAIN.md) · [Practice resumes](docs/CLUBRAIN.md)
+
 Satellite, radar, weather station and stream gauge records constrain these scenes. Individual aircraft, road spray, cloud texture and races are animated in Blood. The [source guide](docs/world/OBSERVATION-SOURCES.md) lists the dates and limits.
 
 ## Across Los Angeles

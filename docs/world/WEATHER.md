@@ -23,6 +23,14 @@ and [five places in Las Vegas](../VEGASWEATHER.md). The sky over the western
 US combines [satellite observations and a global cloud model](EARTHCLOUDS.md).
 The rendered cloud texture and light scattering are approximations.
 
+## The same sky over the route
+
+| February 5 · storm | February 12 · break in the clouds |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707170160000,35100000,-117000000,560000,1"><img src="../gallery/weather-earth-mojave-storm.webp" alt="A connected cloud deck over the mountain passes and the basin" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707774960000,35100000,-117000000,560000,1"><img src="../gallery/weather-earth-mojave.webp" alt="Los Angeles, Las Vegas and the desert between them emerge under scattered cloud" width="100%"></a> |
+
+[Approach from Earth](EARTHMOJAVE.md) at 21:56 UTC. The regional ground survey stays fixed across the two dates. The sky combines satellite observations with modeled cloud cover.
+
 ## A race a day early
 
 | Saturday at 6:16 p.m. | Sunday at 6:16 p.m. |

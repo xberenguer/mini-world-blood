@@ -1,5 +1,11 @@
 # Snow beside the Halloran queue
 
+| Before sunrise · queue | After sunrise · release |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#trip=1707392700000,4530000,14000,wx"><img src="../gallery/weather-drive-halloran.webp" alt="Snow between shrubs outside the line of stopped vehicles" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#trip=1707392700000,13379000,14000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-drive-release.webp"><img src="../gallery/weather-drive-release.gif" alt="Southbound cars start to move with patches of snow still beside the roadway" width="100%"></picture></a> |
+
+[Still after the release](../gallery/weather-drive-release.webp) · The snow remains outside the travel lanes.
+
 In the [February 8, 2024 replay](HALLORAN.md), look between the shrubs
 beside the interstate [before sunrise](https://xberenguer.github.io/mini-world-blood/drive/#trip=1707392700000,4530000,14000,wx)
 and [as traffic starts to move](https://xberenguer.github.io/mini-world-blood/drive/#trip=1707392700000,13379000,7000,wx).

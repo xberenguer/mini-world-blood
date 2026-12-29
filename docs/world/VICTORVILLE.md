@@ -1,5 +1,11 @@
 # The Mojave River at Victorville
 
+| February 4 · 9 a.m. | February 6 · 9 a.m. |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707055645987,291364000,7000,wx"><img src="../gallery/weather-drive-victorville-quiet.webp" alt="Trees and pale riverbed at the two openings beside the interstate" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707228445987,291364000,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-drive-victorville.webp"><img src="../gallery/weather-drive-victorville.gif" alt="Muddy current passes under the freeway as cars cross the bridge" width="100%"></picture></a> |
+
+[Still of the river below the deck](../gallery/weather-drive-victorville.webp) · Look just beyond the trees on either side of the bridge. The flow is based on a downstream gauge. Its width and sediment color here are estimates.
+
 Follow the [I-15 drive at 09:00 PST on February 6, 2024](https://xberenguer.github.io/mini-world-blood/drive/#trip=1707228445987,10354013,14000,wx).
 Water moves between the trees and under both carriageways. Compare
 [the same crossing two mornings earlier](https://xberenguer.github.io/mini-world-blood/drive/#trip=1707055645987,10354013,14000,wx).

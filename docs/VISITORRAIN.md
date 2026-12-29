@@ -7,6 +7,18 @@ also brought umbrella sales and people sharing cover at the sign.
 
 ## Two views at 10:01 a.m. PST
 
+| Rain at the Welcome sign | Dry comparison |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707156052600,2350,1408,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-sign-rain.webp"><img src="gallery/weather-vegas-sign-rain.gif" alt="Bright umbrellas move through the photo line at the Welcome sign" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707760864600,2350,1408,wx"><img src="gallery/weather-vegas-sign-dry.webp" alt="Queue on the same island a week later" width="100%"></a> |
+
+[Still of the Welcome sign](gallery/weather-vegas-sign-rain.webp)
+
+| Rain on Fremont Street | Dry comparison |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707156061200,-1540,-3212,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-fremont-rain.webp"><img src="gallery/weather-vegas-fremont-rain.gif" alt="Small colored umbrellas travel past the Fremont Street storefronts" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707760864600,-1540,-3212,wx"><img src="gallery/weather-vegas-fremont-dry.webp" alt="Same Fremont storefronts in dry conditions" width="100%"></a> |
+
+[Still of Fremont Street](gallery/weather-vegas-fremont-rain.webp)
+
 Use the public survey with [weather replay](VEGASWEATHER.md) on. Both
 comparisons use the same local clock one week later.
 
