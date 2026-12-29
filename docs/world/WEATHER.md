@@ -1,10 +1,38 @@
-# One winter storm at four scales
+# Weather from orbit to street level
 
 **[Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · **[Los Angeles](https://xberenguer.github.io/mini-world-blood/la/)** · **[I-15](https://xberenguer.github.io/mini-world-blood/drive/)** · **[Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · [Data sources](OBSERVATION-SOURCES.md)
 
-Click any picture for its camera and clock. The February comparisons use 2024 dates.
+Click a picture for its camera and clock. The dates span 2021 to 2026.
 Earth shows UTC. The cities and the drive show Pacific time. The four viewers
 share geographic and clock information through links. Each opens its own scene.
+
+## The wind closure at Primm
+
+| February 22, 2023 · 1 a.m. | Around 5 a.m. · estimated restart |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#trip=1677054173073,2264927,14000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-drive-primm.webp"><img src="../gallery/weather-drive-primm.gif" alt="Brake lights in a southbound queue at Primm" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#trip=1677054173073,16673927,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-drive-primm-release.webp"><img src="../gallery/weather-drive-primm-release.gif" alt="The line starts to move in the estimated reopening window" width="100%"></picture></a> |
+
+Start with [Earth over southern Nevada](https://xberenguer.github.io/mini-world-blood/earth/#view=1677044760000,35100000,-117000000,560000,1)
+at 05:46 UTC. Las Vegas is still on February 21, at 9:46 p.m.
+The [airport reported blowing dust](TRIPDUST.md) and three miles of
+visibility. The cloud mask says how much of the sky was covered.
+It cannot measure dust at the road.
+
+[Follow the queue](PRIMM.md) later that night. The reported closure and
+detector counts constrain the scene. The reconstruction estimates the
+length of this driver's wait. Move to the [second closure](https://xberenguer.github.io/mini-world-blood/drive/#trip=1677073200000,2340000,14000,wx)
+to see the southbound stream stop again.
+
+## The market moves a week
+
+| September 1, 2023 · 5:50 p.m. | September 8 · 5:50 p.m. |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1693615800000,-1304,-2454,wx"><img src="../gallery/weather-vegas-garden-quiet.webp" alt="The bare plaza and parking lot on September 1"></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1694220600000,-1304,-2454,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-vegas-garden.webp"><img src="../gallery/weather-vegas-garden.gif" alt="Visitors cross between the market and the food trucks"></picture></a> |
+
+It can be dry at a venue and still be too late to open. At [Art Square](../ARTSQUARE.md)
+the food trucks arrive a week later. In [Summerlin](../AVIATORS.md#the-september-2023-rainout),
+compare a dark diamond at the scheduled first pitch on September 1
+with the change of sides in the first game of the next day's doubleheader.
 
 ## Other dates to try
 
@@ -100,8 +128,11 @@ illustrate the measured conditions.
 | Time in February 2024, Pacific | What to watch |
 | --- | --- |
 | Sun 4 · 4:25 p.m. | The [Long Beach pickup](../la/VETERANS.md) loads sandbags before dark. |
+| Sun 4 · 10:15 p.m. | [Eastbound I-10 at Alameda](../la/ALAMEDA.md) slows as water spreads across the lanes. |
+| Mon 5 · 8:12 a.m. | [The airport ramp](../BELTWAY.md#airport-traffic-before-the-northbound-merge) slows on the approach to the merge. |
 | Mon 5 · 8:22 a.m. | Compare [northbound traffic near Russell](../RUSSELLFLOW.md) with the next Monday. The detector does not establish the cause of the slowdown. |
 | Mon 5 · 10:55 a.m. | The [Flamingo Wash gauge](../FLAMINGOWASH.md) reaches 643 ft³/s at Nellis Boulevard. |
+| Mon 5 · 11:56 a.m. | [Wiseburn](../la/WISEBURN.md) is closed. Compare the empty lanes with a simulated practice the next Monday. |
 | Mon 5 · 1:56 p.m. | Debris follows the remaining boom at the [Ballona Creek collector](../la/BALLONA.md). |
 | Mon 5 · evening | Look below Allegiant Stadium for the [outdoor field cover](../FIELD.md#a-rain-cover-for-february-5-2024). |
 | Tue 6 · 1:15 p.m. | Follow the [truck merging near Barstow](BARSTOW.md) during the reported lane closure. |
@@ -153,8 +184,8 @@ network request. The packaged replays run without contacting those providers.
 
 ## Offline and native use
 
-Download [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/city-storms-20261229/Earth.html), [Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/city-storms-20261229/Los-Angeles.html)
-or [I-15.html](https://github.com/xberenguer/mini-world-blood/releases/download/city-storms-20261229/I-15.html) and open that file in a desktop browser.
+Download [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-routes-20261229/Earth.html), [Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-routes-20261229/Los-Angeles.html)
+or [I-15.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-routes-20261229/I-15.html) and open that file in a desktop browser.
 For native checks, extract [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/weather-crossings-20261229/observations.zip) into
 a separate local data directory. Keep its source notice. The LA and drive
 commands also need the [LA survey](../la/README.md#rebuild-the-viewer)
