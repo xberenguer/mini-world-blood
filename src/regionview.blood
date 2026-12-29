@@ -11,9 +11,8 @@ const REGION_DATA:u64=REGION_FINE+2048*1344*3
 
 struct RegionView {
     day:Vec<u8>=Vec.filled(0,0u8),night:Vec<u8>=Vec.filled(0,0u8)
-    surface:Vec<u32>=Vec.filled(0,0u32),pending:Vec<u32>=Vec.filled(0,0u32)
-    x:i32=0,y:i32=0,n:i32=0,level:i32= -1,cursor:i32=0
-    refined:bool=false,last:i64=0,seen:i64=0
+    surface:Vec<u32>=Vec.filled(0,0u32),atlas:TravelAtlas=TravelAtlas{}
+    x:i32=0,y:i32=0,n:i32=0,level:i32= -1,seen:i64=0
 }
 
 fn region_ready(r:RegionView)->bool {
@@ -27,7 +26,7 @@ fn region_origin(pos:i32,lo:i32,hi:i32,size:i32,n:i32)->i32 {
     std.num.clamp((anchor-lo)*64-size*n/2,0,remaining)
 }
 
-// Filter the two private raw-colour levels while the camera moves.
+// Fill only unvisited land and the brief fade into a newly rendered page.
 // Use 16-bit lanes and one unsigned rounding step per interpolation.
 @inline(always)
 @overflow(wrap)
@@ -62,18 +61,19 @@ priv fn region_filter(raw:[u8],x:RegionTap,y:RegionTap,base:u64)->u64 {
 }
 
 @overflow(wrap)
-fn region_preview(mut dst:[u32],day:[u8],night:[u8],left:i32,top:i32,n:i32,level:i32) {
+fn region_unseen(mut dst:[u32],day:[u8],night:[u8],left:i32,top:i32,n:i32,level:i32,
+        u0:i32,u1:i32,v0:i32,v1:i32) {
     let fine=n<1280
     let unit=if fine {512i32} else {2048}
     let w=REGION_X/unit
     let h=REGION_Y/unit
     let base=if fine {0u64} else {REGION_FINE}
     let cols=[RegionTap{};1280]
-    for i in 0i32..1280 {cols[i.to_u64()]=region_tap(left+i*n,n,unit,w,3)}
-    for j in 0i32..832 {
+    for i in u0..u1 {cols[i.to_u64()]=region_tap(left+i*n,n,unit,w,3)}
+    for j in v0..v1 {
         let v=region_tap(top+j*n,n,unit,h,3*w)
         let offset=(1280*j).to_u64()
-        for i in 0u64..1280 {
+        for i in u0.to_u64()..u1.to_u64() {
             let u=cols[i]
             let c=0u64
             if level==256 {c=region_filter(day,u,v,base)}
@@ -126,53 +126,52 @@ fn region_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
     let y=region_origin(city.pan.y,RIDGE_TOP,RIDGE_BOTTOM,832,n)
     let level=(conditions_light(t,sky)+128)/256
     let old=move city.lens.overview
-    city.lens.overview=RegionView{}
-    let changed=old.n!=n || old.x!=x || old.y!=y || old.level!=level ||
-        city.now<old.seen || city.now-old.seen>1500
+    city.lens.overview=RegionView{n:n}
+    let changed=old.n!=n || old.x!=x || old.y!=y || old.level!=level
+    let reset=old.seen!=0 && (city.now<old.seen || city.now-old.seen>1500)
     old.seen=city.now
     city.reported=0
-    if changed {
-        if old.surface.len()==0 {
-            old.surface=Vec.filled(1280*832,0u32)
-            old.pending=Vec.filled(1280*832,0u32)
-        }
-        region_preview(mut old.surface,old.day,old.night,x,y,n,level)
-        old.x=x
-        old.y=y
-        old.n=n
-        old.level=level
-        old.cursor=0
-        old.refined=false
-        old.last=0
-    } else if n==city.lens.target && (!old.refined || n<768 || city.now-old.last>=100) {
-        let nx=region_count(1280,n)
-        let ny=region_count(832,n)
-        let count=nx*ny
-        if old.cursor==0 && !old.refined {copy_pixels(mut old.pending,0,old.surface,0,1280*832)}
-        let k=(old.cursor+(ny/2)*nx+nx/2)%count
-        let u=region_span(x,REGION_X,1280,n,k%nx,nx)
-        let v=region_span(y,REGION_Y,832,n,k/nx,ny)
-        let original=city.pan.clone()
-        city.pan=ridge_pan(RIDGE_LEFT+u.pan,RIDGE_TOP+v.pan)
-        let ok=u.b>u.a && v.b>v.a && zoom_draw(mut city,day,night,md,mn,rtc,t,sky,reports)
-        city.pan=original
-        if ok {
-            if city.cache.plain {region_transfer(mut old.pending,city.view,u,v,n)}
-            else {region_transfer(mut old.pending,city.lens.rgb,u,v,n)}
-            old.cursor+=1
-            old.last=city.now
-            if old.cursor==count {
-                lens_exchange(mut old.pending,mut old.surface)
-                old.cursor=0
-                old.refined=true
-            } else if old.refined {
-                for j in v.a..v.b {
-                    let at=(1280*j+u.a).to_u64()
-                    copy_pixels(mut old.surface,at,old.pending,at,(u.b-u.a).to_u64())
-                }
-            }
-        } else {old.cursor=0;old.refined=false}
+    if old.surface.len()==0 {old.surface=Vec.filled(1280*832,0u32)}
+    if reset && !city.dial.running {old.atlas=TravelAtlas{}}
+    travel_begin(mut old.atlas)
+    let cols=[TravelCut{};26]
+    let rows=[TravelCut{};26]
+    for j in 0i32..26 {
+        cols[j.to_u64()]=travel_cut(x,n,1280,j)
+        rows[j.to_u64()]=travel_cut(y,n,832,j)
     }
+    if changed && (x<0 || y<0) {
+        region_unseen(mut old.surface,old.day,old.night,x,y,n,level,0,1280,0,832)
+    }
+    let next=travel_visible(mut old.atlas,cols,rows,n,level)
+    let core=old.atlas.pages[TRAVEL_CORE.to_u64()].touched==old.atlas.serial
+    // At 60 Hz the home panel and surrounding world have alternating
+    // slots. Coordinates and gesture state never select the render path.
+    if core && (old.atlas.serial-old.atlas.pages[TRAVEL_CORE.to_u64()].changed>=2 ||
+            old.atlas.pages[TRAVEL_CORE.to_u64()].scale==0) {
+        let _=travel_capture(mut city,mut old.atlas,TRAVEL_CORE,cols[15],rows[13],day,night,md,mn,rtc,t,sky,reports,level)
+    } else if next>=0 {
+        let k=next.to_u64()
+        let _=travel_capture(mut city,mut old.atlas,next,cols[k%26],rows[k/26],day,night,md,mn,rtc,t,sky,reports,level)
+    }
+    for k in 0u64..676 {
+        if old.atlas.pages[k].touched!=old.atlas.serial {continue}
+        let u=cols[k%26]
+        let v=rows[k/26]
+        let age=old.atlas.serial-old.atlas.pages[k].first
+        let s=old.atlas.pages[k].scale
+        if s==0 {
+            if changed || reset {region_unseen(mut old.surface,old.day,old.night,x,y,n,level,u.a,u.b,v.a,v.b)}
+            continue
+        }
+        if !changed && age>10 && old.atlas.pages[k].changed!=old.atlas.serial {continue}
+        if age<10 {region_unseen(mut old.surface,old.day,old.night,x,y,n,level,u.a,u.b,v.a,v.b)}
+        travel_blit(mut old.surface,old.atlas.pages[k].cells,s,u,v,n,std.num.min(256i64,26*(age+1)).to_u32())
+    }
+    old.x=x
+    old.y=y
+    old.n=n
+    old.level=level
     copy_pixels(mut city.lens.field,0,old.surface,0,1280*832)
     city.lens.overview=move old
     rain_light(mut city.lens.field,sky,city.now)

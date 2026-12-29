@@ -84,3 +84,77 @@ test "Overview averages full-resolution pixels before projecting once" {
     assert region_mix(0x1100220033u64,0xff00ff00ffu64,0)==0x1100220033u64
     assert region_mix(0x1100220033u64,0xff00ff00ffu64,256)==0xff00ff00ffu64
 }
+
+test "The continuous camera keeps every page on the same world samples through drag and zoom" {
+    for n in 129i32..=REGION_FIT {
+        for size in [1280i32,832] {
+            let lo=if size==1280 {RIDGE_LEFT} else {RIDGE_TOP}
+            let hi=if size==1280 {RIDGE_RIGHT} else {RIDGE_BOTTOM}
+            let total=(hi-lo+2*size)*64
+            for pos in [lo,lo+191, -1,0,1031,hi-3,hi] {
+                let start=region_origin(pos,lo,hi,size,n)
+                let cursor=std.num.max(0,(n-1-start-n/2)/n)
+                for axis in 0i32..26 {
+                    let c=travel_cut(start,n,size,axis)
+                    if c.a==c.b {continue}
+                    assert c.a==cursor && c.b>c.a && c.b<=size
+                    assert c.pan%2==0 && lo+c.pan>=lo && lo+c.pan<=hi
+                    assert c.pan*64+c.at==start+c.a*n && c.at+n/2>=0
+                    assert c.at+(c.b-c.a-1)*n+n/2<size*128
+                    if axis==(if size==1280 {15i32} else {13}) {assert c.pan+lo==0}
+                    cursor=c.b
+                }
+                assert cursor==std.num.min(size,(total-start+n-1-n/2)/n)
+            }
+        }
+    }
+}
+
+test "Distant camera reductions preserve the lit foreground and exact RGB roundoff" {
+    for factor in [1i32,2] {
+        let raw=Vec.filled((1280*832*factor*factor).to_u64(),0u32)
+        let pitch=1280*factor
+        for j in 0i32..36 {
+            for i in 0i32..36 {
+                let q=(j*pitch+i).to_u64()
+                raw[q]=(0xff000000u32)|((q*9913237)&0xffffff).to_u32()
+            }
+        }
+        raw[raw.len()-1]=0xffffffff
+        for s in [1i32,2,4,8,16] {
+            let d=s*factor
+            let count=(1280*832/(s*s)).to_u64()
+            let reduced=Vec.filled(count,0u32)
+            travel_reduce(mut reduced,raw,s)
+            for j in 0i32..32/d {
+                for i in 0i32..32/d {
+                    let actual=reduced[(j*(1280/s)+i).to_u64()]&0xffffff
+                    assert actual==zoom_colour(raw,pitch,1,i*d,j*d,d)
+                }
+            }
+            assert (reduced[count-1]&0xffffff)==zoom_colour(raw,pitch,1,pitch-d,832*factor-d,d)
+        }
+    }
+}
+
+test "Pointer input cannot evict a live page or restart its playback" {
+    let a=TravelAtlas{}
+    travel_begin(mut a)
+    let u=[TravelCut{};26]
+    let v=[TravelCut{};26]
+    u[15]=TravelCut{a:0,b:600}
+    v[13]=TravelCut{a:0,b:600}
+    travel_size(mut a,TRAVEL_CORE,2)
+    let k=TRAVEL_CORE.to_u64()
+    a.pages[k].cells[976]=0xef837a
+    a.pages[k].first=1
+    a.pages[k].changed=1
+    for i in 0i32..400 {
+        travel_begin(mut a)
+        u[15].a=i
+        v[13].b=600-i
+        let next=travel_visible(mut a,u,v,317,255)
+        assert next== -1 && a.pages[k].touched==a.serial && a.pages[k].first==1
+        assert a.pages[k].cells[976]==0xef837a && a.pages[k].changed==1
+    }
+}

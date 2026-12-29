@@ -55,7 +55,7 @@ With fewer map layers the camera opens at the nearest available edge. A routine 
 
 ## Moving around
 
-On the Linux wallpaper, click and drag from any exposed point. A middle press stays still until you drag. Spreading two fingers on the trackpad zooms in around the pointer. Pinching zooms out, up to the whole map when the regional survey is installed. At the boundaries the camera stops where the imagery runs out. Only gestures over the wallpaper are handled. Windows in front keep their normal input and no keyboard focus is requested.
+On the Linux wallpaper, click and drag from any exposed point. A click in the center stays still until you drag. Spreading two fingers on the trackpad zooms toward the pointer. The original **1×** view is the closest scale for all interactive controls. Pinching zooms out, up to the whole map when the regional survey is installed. At the boundaries the camera stops where the imagery runs out. Only gestures over the wallpaper are handled. Windows in front keep their normal input and no keyboard focus is requested.
 
 Each half of the 200-pixel border still points to its nearest corner. Press there to step diagonally or hold to keep traveling. A drag takes over in any direction. The focused macOS window retains its own edge controls.
 
