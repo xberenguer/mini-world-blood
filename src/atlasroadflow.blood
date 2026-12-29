@@ -216,10 +216,42 @@ priv fn fleet_width(s:f64,leg:u32)->i32 {
     if (leg&1)==0 {trip_lane_count(s)} else {opposite_lanes(s,leg-1)}
 }
 
+// Bound candidate work by the actual road in this view. Look on both
+// sides of the window for a taper. A brief wider section in the middle
+// must count even when both endpoints have fewer lanes.
+priv fn fleet_margin(leg:u32)->f64 {
+    if (leg&1)==0 {28.0f64} else {22.0}
+}
+
+priv fn fleet_window_lanes(leg:u32,a:f64,b:f64)->i32 {
+    if !(b>a) {return 0}
+    let pad=fleet_margin(leg)
+    let left=a-pad
+    let right=b+pad
+    let peak=fleet_width(left,leg)
+    if (leg&1)==0 {
+        for row in TRIP_LANES {
+            if row.0>right {break}
+            if row.0>left && row.1>peak {peak=row.1}
+        }
+    } else if leg==3 {
+        for row in ATLAS_NORTH_LANES {
+            if row.0>right {break}
+            if row.0>left && row.1>peak {peak=row.1}
+        }
+    } else {
+        for row in ATLAS_EAST_LANES {
+            if row.0>right {break}
+            if row.0>left && row.1>peak {peak=row.1}
+        }
+    }
+    peak
+}
+
 // Keep each taper shorter than the shortest auxiliary lane. On the NB survey the route is
 // the middle of the carriageway, while I15B follows the driver's lane.
 priv fn fleet_placement(q:AtlasTicket,at:f64)->MapPin {
-    let pad=if (q.leg&1)==0 {28.0f64} else {22.0}
+    let pad=fleet_margin(q.leg)
     let a=fleet_width(at-pad,q.leg)
     let b=fleet_width(at+pad,q.leg)
     let weight=fleet_density(q,at,a)
@@ -230,6 +262,16 @@ priv fn fleet_placement(q:AtlasTicket,at:f64)->MapPin {
         for _ in 0..9 {
             let m=0.5*(lo+hi)
             if fleet_width(m,q.leg)==a {lo=m} else {hi=m}
+        }
+        // Zero means there is no reliable alignment. Keep the footprint,
+        // fade and lateral centre entirely on the supported pavement.
+        if a==0 || b==0 {
+            let n=if a==0 {b} else {a}
+            let side=if n%2==0 {0.5f64} else {0.0}
+            let clearance=if q.truck {10.6f64} else {2.8}
+            let distance=if a==0 {at-hi} else {lo-at}
+            let k=roof_curve((distance-clearance)/(pad-clearance))
+            return MapPin{x:(q.lane.to_f64()-side)*3.66,y:k*fleet_density(q,at,n)}
         }
         let f=roof_curve((at-lo+pad)/(pad*2.0))
         weight=ridge_lerp(weight,fleet_density(q,at,b),f)
@@ -300,8 +342,8 @@ priv fn fleet_assemble(mut pool:AtlasRoadPool,mut rows:[u64],data:[u8],mesh:[Map
     if !(b>a) {return}
     let back=if (leg&1)==1 {leg-1} else {0u32}
     let mask=atlas_drive_gain(p.lens.v.zoom,0.34,0.60)
-    // Signed lane bounds for the maximum supported count on this stage.
-    let lanes=if leg==4 {5i32} else {6}
+    let lanes=fleet_window_lanes(leg,a,b)
+    if lanes==0 {return}
     for lane in ( -((lanes-1)/2))..=(lanes/2) {
         let salt=fleet_salt(leg,lane)
         let first=(phase-(1000.0*fleet_clock(leg,lane,b,false)).to_i64())/FLEET_TICK-2
