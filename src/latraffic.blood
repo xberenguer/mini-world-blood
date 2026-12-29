@@ -1,0 +1,62 @@
+namespace projector
+
+// A ticket more than 230 seconds old has cleared the longer path,
+// even at the slowest modelled speed of 14.9 m/s. Look up the few
+// groups of four admissions that can still be in the frame.
+priv fn la_101_stream(mut view:[u32],depth:[u16],v:LaView,day:i32,ms:i64,
+        path:[LaKnot],decks:[LaDeck],south:bool,lane:i32,flow:LaFlow,now:f64)->i32 {
+    let h=flow.hour
+    let t=ms-h.key*3600000
+    if t<0 || t>3830000 {return 0}
+    let n=la_101_count(h,south,lane)
+    let first=std.num.max(0i64,(t-230000)*n/3600000-4)
+    let last=std.num.min(n,t*n/3600000+5)
+    let seen=0i32
+    for j in first..last {
+        let pass=la_101_ticket(h,south,lane,n,j)
+        if pass.stamp>ms {break}
+        let s=la_101_entry(south)-10.0+now-la_101_distance(flow,pass.stamp)
+        if s>la_101_exit(south)+10.0 {continue}
+        let pin=la_101_pin(path,south,lane,s)
+        if la_101_paint(mut view,depth,decks,v,pin,pass,lane,day) {seen+=1}
+    }
+    seen
+}
+
+// Call once on a copy of the cached terrain and buildings. Camera
+// position and frame cadence do not affect admissions, paint or speed.
+// The caller validates the downtown road edition once at load time.
+fn la_traffic(mut view:[u32],depth:[u16],roads:[u8],v:LaView,ms:i64,day:i32)->i32 {
+    if view.len()!=1280*832 || depth.len()!=view.len() ||
+            !std.f64.is_finite(v.zoom) || !std.f64.is_finite(v.east) || !std.f64.is_finite(v.north) ||
+            v.zoom<0.28 || v.zoom>256.0 || ms<0 || ms>253402300799999 {return 0}
+    let reach=40.0+2300.0/v.zoom
+    if v.east< -2000.0-reach || v.east>500.0+reach ||
+            v.north< -reach || v.north>2000.0+reach {return 0}
+    let decks=[LaDeck{};18]
+    if la_101_decks(mut decks,roads,v)!=18 {return 0}
+    let prev=rim_hour(ms/3600000-1)
+    let hour=rim_hour(ms/3600000)
+    let next=rim_hour(ms/3600000+1)
+    let light=std.num.clamp(day,0,256)
+    let seen=0i32
+    let knots=[LaKnot{};68]
+    for south in [false,true] {
+        let size=la_101_path(mut knots,roads,south)
+        if size<2 {continue}
+        for k in 0i32..3 {
+            let lane=if south {k} else {2-k}
+            let earlier=la_101_flow(prev,hour,lane,0.0)
+            let start=la_101_distance(earlier,hour.key*3600000)
+            let current=la_101_flow(hour,next,lane,start)
+            let pos=la_101_distance(current,ms)
+            if hour.key>0 {
+                seen+=la_101_stream(mut view,depth,v,light,ms,knots[0..size],decks,
+                    south,lane,earlier,pos)
+            }
+            seen+=la_101_stream(mut view,depth,v,light,ms,knots[0..size],decks,
+                south,lane,current,pos)
+        }
+    }
+    seen
+}

@@ -93,3 +93,15 @@ The probe checks the 36 road ends on the shared boundary in both directions. Eac
 | 8 | Northwest corner of the downtown square | −2,000, 2,000 | 5 | 420 |
 | 9 | Western join | −2,000, 1,300 | 4 | 474 |
 | 10 | Both districts | −750, 1,125 | 0.34 | 16,011 |
+
+## US 101 through traffic
+
+Call `la_traffic(mut view,depth,roads,v,ms,day)` on a fresh copy of the cached 1280×832 ground, streets and buildings. The u16 building depth uses zero for open ground. The pilot reads the same validated downtown road edition. It returns the number of vehicles that changed a working pixel. Finish the scene before the 5×7 pass.
+
+At `LaView{east: -532.0,north:992.0,zoom:12.0}`, compare UTC milliseconds `1798473600000` and `1798473600500` for the Four Level interchange during the simulated Monday morning peak. Try `1798513200000` for evening lighting. `LaView{east:150.0,north:278.0,zoom:22.0}` shows traffic passing under North Spring Street. Run `blood test --release --guard -k 'LA traffic'` for admission, clock change, clearance and depth checks.
+
+The mapped paths from [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) use 67 northbound and 59 southbound segments from the downtown file. The three through lanes on each carriageway run under [North Alameda Street](https://www.openstreetmap.org/way/186220856) and [North Bonnie Brae Street](https://www.openstreetmap.org/way/173268113), about 3.13 and 3.14 km. Lane counts and the [northbound](https://www.openstreetmap.org/way/607788623) and [southbound](https://www.openstreetmap.org/way/1343743555) splits are mapped. Lane center offsets, 3.54 m spacing, vehicle dimensions, speed profiles and taper distances are illustrative. The lateral offsets narrow near Broadway and the Four Level where adjacent axes converge. Eighteen mapped spans on nine crossing streets mask the vehicle bodies and lights. The pilot omits ramp and exit-only movements.
+
+The [Caltrans Traffic Census Program](https://dot.ca.gov/programs/traffic-operations/census) reports 221,000 average daily vehicles and a 13,500 peak hour between Spring Street and Route 110. See rows 4156–4157 of [2024 AADT](https://dot.ca.gov/-/media/dot-media/programs/traffic-operations/documents/census/2024/2024-traffic-volumes-ca-a11y.xlsx) for the adjacent ahead and back values. Row 2031 of [2024 Truck AADT](https://dot.ca.gov/-/media/dot-media/programs/traffic-operations/documents/census/2024/2024-truck-aadt-a11y.xlsx) gives 7,713 trucks, an estimated 3.49% share.
+
+The pilot applies a modeled three-quarter through share to that reference section and carries those streams along the whole path. A regular 24-hour day produces 165,750 simulated admissions, with a weekday peak of 10,125 across six lanes. Weekday and weekend curves, even directional split and truck placement on the outer through lane are assumptions. The hourly figures are simulated. Pacific clock changes skip or repeat an hour while ticket identity follows elapsed UTC time. The same instant is reproducible after a jump or camera change.

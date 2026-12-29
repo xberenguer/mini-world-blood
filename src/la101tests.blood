@@ -1,0 +1,92 @@
+namespace projector
+
+test "LA traffic conserves its through share and headways on weekdays and weekends" {
+    for day in [0u64,3,6] {
+        let total=0i64
+        let peak=0i64
+        let previous=[0i64;6]
+        for i in 0u64..24 {
+            let h=RimHour{key:496000+i.to_i64(),index:day*24+i}
+            let count=0i64
+            for south in [false,true] {
+                for lane in 0i32..3 {
+                    let k=lane.to_u64()+(if south {3u64} else {0})
+                    let n=la_101_count(h,south,lane)
+                    let speed=la_101_speed(h,lane)
+                    assert speed>=14.89 && speed<=24.5
+                    for j in 0i64..n {
+                        let pass=la_101_ticket(h,south,lane,n,j)
+                        assert pass.stamp>=h.key*3600000 && pass.stamp<(h.key+1)*3600000
+                        assert pass.stamp-previous[k]>=1230
+                        previous[k]=pass.stamp
+                    }
+                    count+=n
+                }
+            }
+            assert count==75*la_101_hundreds(h)
+            total+=count
+            peak=std.num.max(peak,count)
+        }
+        assert total==165750 && peak<=10125
+        if day==3 {assert peak==10125}
+    }
+}
+
+test "LA traffic follows absolute time through both Pacific clock changes" {
+    for k in [492489i64,498200,499576] {
+        let a=rim_hour(k)
+        let b=rim_hour(k+1)
+        let c=rim_hour(k+2)
+        let cut=b.key*3600000
+        for lane in 0i32..3 {
+            let early=la_101_flow(a,b,lane,0.0)
+            let now=la_101_distance(early,cut)
+            let late=la_101_flow(b,c,lane,now)
+            assert la_101_distance(late,cut)==now
+            let before=now-la_101_distance(early,cut-1)
+            let after=la_101_distance(late,cut+1)-now
+            assert before>0.0148 && after<0.0246 && std.f64.abs(before-after)<0.000001
+            let n=la_101_count(a,true,lane)
+            let m=la_101_count(b,true,lane)
+            let x=la_101_ticket(a,true,lane,n,0)
+            let y=la_101_ticket(b,true,lane,m,0)
+            assert x.ticket!=y.ticket && x.stamp<y.stamp
+        }
+    }
+}
+
+test "LA traffic keeps roofs and overpass edges clear, including lights at night" {
+    let field=Vec.filled(1280*832,0x756944u32)
+    let depth=Vec.filled(1280*832,0u16)
+    let v=LaView{zoom:16.0}
+    let pass=RimPass{paint:17,ticket:1995}
+    let pin=LaVehiclePin{de:1.0}
+    let decks=[LaDeck{x:640.0,y:300.0,c:0.0,s:1.0,length:230.0,half:3.0}]
+    for y in 350u64..480 {
+        for x in 576u64..640 {depth[y*1280+x]=1}
+    }
+    assert la_101_paint(mut field,depth,decks,v,pin,pass,0,0)
+    for y in 350u64..480 {
+        for x in 576u64..644 {assert field[y*1280+x]==0x756944}
+    }
+    for z in mut depth {z=10}
+    assert !la_101_paint(mut field,depth,decks,v,pin,pass,0,256)
+    assert la_traffic(mut field,depth,[],v,1798473600000,256)==0
+}
+
+test "LA traffic eases the inside lane and keeps clear spacing through both tapers" {
+    let path=[LaKnot{},LaKnot{east:3600.0,metres:3600.0}]
+    for south in [false,true] {
+        let prev=la_101_pin(path,south,0,0.0)
+        for s in 1i32..3550 {
+            let a=la_101_pin(path,south,0,s.to_f64())
+            let b=la_101_pin(path,south,1,s.to_f64())
+            let c=la_101_pin(path,south,2,s.to_f64())
+            assert std.f64.abs(a.east-s.to_f64())<0.000000001 && std.f64.abs(a.de-1.0)<0.000000001 && a.dn==0.0
+            assert a.north>3.21 && a.north<5.31
+            assert a.north-b.north>3.53 && b.north-c.north>3.53
+            assert std.f64.abs(prev.north-a.north)<0.05
+            prev=a
+        }
+    }
+}
