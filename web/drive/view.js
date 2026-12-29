@@ -350,6 +350,13 @@ $('depart').onclick=()=>{pause();setFields(start);$('time').showModal();};
 $('now').onclick=()=>setFields(Date.now());
 $('cancel').onclick=()=>$('time').close();
 $('apply').onclick=()=>{
+  // The fields only display minutes. Confirming them unchanged must
+  // preserve sub-minute observations and elapsed time during a hold.
+  const [day,clock]=details(start);
+  if ($('date').value===day && $('hours').value===clock) {
+    $('time').close();
+    return;
+  }
   const ms=pacific($('date').value,$('hours').value);
   if (ms===null) {
     $('invalid').textContent='Choose a valid Pacific date and time between 2020 and 2099.';

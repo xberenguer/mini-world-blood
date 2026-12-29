@@ -2,6 +2,7 @@
 // Blood alone advances the vehicle, illuminates the terrain and renders
 // the glyphs. The worker owns the survey and weather arrays and the Wasm heap.
 let wasm, stack, map, request, ready = false, stopped = false;
+let blocked = false;
 const imports = {
   drive_web_read(slot, pointer, size) {
     const source = map[slot];
@@ -26,6 +27,8 @@ const imports = {
     return 1;
   },
   drive_web_blocked() {
+    // Blood rejected the origin before consuming the weather command.
+    blocked = true;
     postMessage({kind:'blocked',id:request.id});
   },
   drive_web_show(pointer, count, elapsed, total, metres, speed, stage, east, north, height, lat, lon, at, words, incident) {
@@ -101,6 +104,13 @@ self.onmessage = async ({data}) => {
       ready = true;
       postMessage({kind:'ready'});
     } else if (data.kind === 'render' && ready) {
+      // Retry the pending replay selection on the next valid trip. An
+      // explicit opt-out (null) or a new selection always takes priority.
+      if (blocked) {
+        if (data.reports === undefined) data.reports = request.reports;
+        if (data.grid === undefined) data.grid = request.grid;
+        blocked = false;
+      }
       request = data;
       wasm.asyncify_start_rewind(stack);
       run();
