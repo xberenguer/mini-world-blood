@@ -33,13 +33,13 @@ const imports = {
     ]);
     return 1;
   },
-  drive_web_show(pointer, count, elapsed, total, metres, speed, stage, east, north, height, at, words) {
+  drive_web_show(pointer, count, elapsed, total, metres, speed, stage, east, north, height, lat, lon, at, words) {
     if (words !== 15) throw new Error('Invalid weather summary.');
     const weather = Array.from(new Int32Array(wasm.memory.buffer,at,words));
     if (count !== 2560 * 1664) throw new Error('Unexpected drive frame.');
     const pixels = new Uint8ClampedArray(wasm.memory.buffer, pointer, count * 4).slice();
     postMessage({kind:'frame', id:request.id, start:request.start, zoom:request.zoom,
-      pixels,elapsed,total,metres,speed,stage,east,north,height,weather,version:request.version},[pixels.buffer]);
+      pixels,elapsed,total,metres,speed,stage,east,north,height,lat,lon,weather,version:request.version},[pixels.buffer]);
   }
 };
 function run() {
