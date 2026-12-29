@@ -1,0 +1,79 @@
+namespace projector
+
+// Traffic is optical energy on the current frame, never stored in a
+// terrain page. Split across sample boundaries before choosing the 5x7
+// glyph. Coordinates have eight fractional bits, also on a stationary pan.
+@derive(Copy)
+struct MotorLens {
+    n:i32,level:i32,day:i32,area:f64,clip:WideClip
+    shade_x:i32=0,shade_y:i32=0,strength:i32=0
+}
+
+fn motor_lens(n:i32,level:i32,t:VegasTime,clip:WideClip)->MotorLens {
+    let sun=air_sun(t,level*256)
+    let shade=durango_shade(t,std.f64.round(100.0*sun.power).to_i32())
+    let scale=32768.0/n.to_f64()
+    MotorLens{n:n,level:level,day:t.daylight,area:16384.0/(n*n).to_f64(),clip:clip,
+        shade_x:std.f64.round(shade.delta.x*scale).to_i32(),
+        shade_y:std.f64.round(shade.delta.y*scale).to_i32(),strength:shade.power}
+}
+
+// Apply the body, running lights and tail at their respective centroids.
+// At a distance their footprints become one. Perpendicular filter taps
+// keep the light from jumping a full column when its centre crosses a cell.
+fn motor_glow(mut taps:Vec<WideTap>,clip:WideClip,x:i32,y:i32,du:i32,dv:i32,
+        ink:u32,power:i32,wing:i32) {
+    if power<=0 {return}
+    let c=WideFlux{a:0,r:((ink>>16).to_i32()*power+128)/256,
+        g:(((ink>>8)&255).to_i32()*power+128)/256,b:((ink&255).to_i32()*power+128)/256}
+    let side=wide_share(c,wing)
+    let core=wide_rest(wide_rest(c,side),side)
+    wide_split(mut taps,clip,x,y,core)
+    if wing==0 {return}
+    wide_split(mut taps,clip,x+dv,y-du,side)
+    wide_split(mut taps,clip,x-dv,y+du,side)
+}
+
+fn motor_mark(mut taps:Vec<WideTap>,v:MotorLens,u:i32,w:i32,p:RoadPoint,car:SouthCar,weight:i32) {
+    if weight<=0 || u< -1024 || w< -1024 || u>1284*256 || w>836*256 {return}
+    let dy=std.f64.round(p.dy*16.0).to_i32()
+    let area=v.area*weight.to_f64()/256.0
+    if v.strength>0 {
+        let a=std.f64.round(v.strength.to_f64()*area).to_i32()
+        if a>0 {wide_split(mut taps,v.clip,u+v.shade_x,w+v.shade_y,WideFlux{a:a,r:0,g:0,b:0})}
+    }
+    // Once the axle spacing is smaller than half a source pixel, use
+    // the integral for the whole vehicle. No fractional time buckets.
+    if v.n>=576 {
+        wide_split(mut taps,v.clip,u,w,wide_flux(car.paint,dy,v.level,v.day,car.brake,area))
+        return
+    }
+    let shape=surface_profile(car)
+    let reach=(256-wide_fraction(v.n,336,576)).to_i32()
+    let nose=if shape.kind==.Bike {10i32} else {15}
+    let size=(nose*8*reach).to_f64()/v.n.to_f64()
+    let du=std.f64.round(size*p.dx).to_i32()
+    let dv=std.f64.round(size*p.dy).to_i32()
+    let color=car_roof(car.paint,v.level)
+    let base=car.paint/20%5
+    let length=if base==0 {479i32} else if base<=2 {551} else {618}
+    let mass=std.f64.round(length.to_f64()*area).to_i32()
+    let material=WideFlux{a:mass,r:((color>>16).to_i32()*mass+128)/256,
+        g:(((color>>8)&255).to_i32()*mass+128)/256,b:((color&255).to_i32()*mass+128)/256}
+    let wing=(256-wide_fraction(v.n,136,304)).to_i32()
+    if wing>0 {
+        let side=wide_share(material,wing/4)
+        wide_split(mut taps,v.clip,u-du,w-dv,side)
+        wide_split(mut taps,v.clip,u+du,w+dv,side)
+        wide_split(mut taps,v.clip,u,w,wide_rest(wide_rest(material,side),side))
+    } else {wide_split(mut taps,v.clip,u,w,material)}
+    let lamps=fleet_lamps(shape,car.paint,dy,v.day,car.brake)
+    let dim=lamp_fade(160-v.day,160)
+    let white=std.num.min(511,lamps.0*(500-v.day+dim*3/8)/256)
+    let red=std.num.min(511,lamps.1*(460-v.day/2+dim*5/8)/256)
+    let head=if car.paint%6==0 {0xd9ecffu32} else {0xffedc9}
+    let front=std.f64.round(area*white.to_f64()*(4.60+0.005*dim.to_f64())).to_i32()
+    let back=std.f64.round(area*red.to_f64()*(4.10+0.0045*dim.to_f64())).to_i32()
+    motor_glow(mut taps,v.clip,u+du,w+dv,du,dv,head,front,wing/4)
+    motor_glow(mut taps,v.clip,u-du,w-dv,du,dv,rear_glass(car.brake,v.day),back,wing/4)
+}
