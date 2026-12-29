@@ -4,6 +4,14 @@ Look between the parallel roads and the west bank of [Rio Hondo](RIOHONDO.md).
 The same belt of green now follows the embankment in LA and on the drive.
 Compare the gaps near the houses on the opposite side, too.
 
+The pictures open the same crossing on February 5 at 1:56 PM PST.
+Follow the vegetation along the concrete edge through the rain. Use
+the table below to match the two cameras more closely.
+
+| LA · above the channel | Drive · approaching the bridge |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,17858516,1758471,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-rio.webp"><img src="../gallery/weather-la-rio.gif" alt="Storm water and rain at the Rio Hondo crossing in El Monte"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707155352111,407991200,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-drive-rio.webp"><img src="../gallery/weather-drive-rio.gif" alt="The westbound car crossing Rio Hondo in rain on February 5"></picture></a> |
+
 | February 2024 at 21:56 UTC | LA basin | I-10 westbound |
 | --- | --- | --- |
 | 5, in rain | [West bank](https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,17839708,1769286,7000,wx) | [Cross the river](https://xberenguer.github.io/mini-world-blood/drive/#drive=1707155352111,407991200,7000,wx) |

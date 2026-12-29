@@ -112,6 +112,18 @@ driver, route to the parking aisle and waiting spot are illustrative.
 
 ### Follow the same driver
 
+[Leave I-15 at Exit 12](https://xberenguer.github.io/mini-world-blood/drive/#trip=1693701103391,1782271,7000,wx)
+at 18:01 PDT. The orange car follows the ramp away from the through lanes.
+
+<a href="https://xberenguer.github.io/mini-world-blood/drive/#trip=1693701103391,1782271,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-drive-jean-exit.webp"><img src="../gallery/weather-drive-jean-exit.gif" alt="The orange car peels off I-15 at the Jean exit" width="620"></picture></a>
+
+Compare the tree and the corner of the roof as the headlights come on.
+The parking spot and the time this car pulls out are estimates.
+
+| September 2 · waiting at 18:32 | September 3 · moving at 01:00 |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#trip=1693701103391,3636609,14000,wx"><img src="../gallery/weather-drive-jean-hold.webp" alt="The car waits by a tree and a red roof in the evening light"></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#trip=1693701103391,26899809,14000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-drive-jean-go.webp"><img src="../gallery/weather-drive-jean-go.gif" alt="Headlights sweep across the same lot as the trip resumes overnight"></picture></a> |
+
 These commands follow the car that passed the counter at 18:00. Times are
 milliseconds **since leaving Las Vegas**. The last frame shows the car
 moving again 3.2 seconds into the estimated reopening. There is no

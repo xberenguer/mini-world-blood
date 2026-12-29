@@ -12,6 +12,8 @@ same 01:32 UTC radar scan on September 3. The 1 km grid changes from
 7.20 mm/h to 0.00 mm/h. The cell boundary does not establish a sharp
 rainfall change over two metres.
 
+[Open the wet cell](https://xberenguer.github.io/mini-world-blood/drive/#section=1693704740000,85415950,0,3500,wx) · [Open the adjacent dry cell](https://xberenguer.github.io/mini-world-blood/drive/#section=1693704740000,85417950,0,3500,wx) · [Continue 30 seconds](https://xberenguer.github.io/mini-world-blood/drive/#section=1693704740000,85415950,30000,7000,wx)
+
 ```sh
 ./projector --drive-section 1693704740000 85415950 0 3500 --weather
 ./projector --drive-section 1693704740000 85417950 0 3500 --weather

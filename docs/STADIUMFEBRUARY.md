@@ -4,6 +4,16 @@ On the [south Strip](STADIUM.md), keep the camera at `1280 1344`.
 Find the green rectangle below the stadium, then look for the parallel
 rails it reveals as the field rolls into the building.
 
+| February 9 · the 65-minute roll | February 11 · final approach |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707494400000,1280,1344,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-allegiant-field.webp"><img src="gallery/weather-vegas-allegiant-field.gif" alt="The turf tray glides indoors, exposing the tracks under the field"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707694196600,1280,1344,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-allegiant.webp"><img src="gallery/weather-vegas-allegiant.gif" alt="White trails from six jets pass over the silver stadium roof"></picture></a> |
+
+Click to open the same street survey. The first clip compresses the move
+into five seconds. The second plays at real speed. At the flyover the
+[NOAA archive](world/OBSERVATION-SOURCES.md) shows a dry, clear cell over
+the stadium. The 3:28 and 3:36 PM PST scans bracket the pass. The replay
+uses observation time, so a report published later can appear here.
+
 ## The field comes inside
 
 The [February 5 cover](FIELD.md#a-rain-cover-for-february-5-2024)

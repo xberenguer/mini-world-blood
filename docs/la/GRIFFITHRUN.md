@@ -6,6 +6,23 @@ on the west side of the golf course. The front rows pass under the orange
 arch first. By 10:32 AM, look for smaller groups coming back past the
 picnic area. Four weeks earlier, the trail is clear of race equipment.
 
+Open either date at the same bend. The clock starts 16 seconds past 10 AM.
+
+| February 4 · postponed | March 3 · the start |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707069616000,-3320000,8830000,7000,wx"><img src="../gallery/weather-la-griffith-empty.webp" alt="The path north of the ranger station is empty on the postponed Sunday"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1709488816000,-3320000,8830000,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-griffith-start.webp"><img src="../gallery/weather-la-griffith-start.gif" alt="Runners round the bend in waves beneath the orange arch"></picture></a> |
+
+| February 4 · 11:28 AM | March 3 · 10:31:55 AM |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707074880000,-3320000,8830000,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-griffith-rain.webp"><img src="../gallery/weather-la-griffith-rain.gif" alt="Light rain crosses the same trail later on February 4"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1709490715000,-3320000,8830000,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-griffith-back.webp"><img src="../gallery/weather-la-griffith-back.gif" alt="Smaller groups return past the picnic area"></picture></a> |
+
+The [radar and cloud archive](../world/OBSERVATION-SOURCES.md) samples
+both Sundays every eight minutes from 9:44 through 11:28 AM PST. The
+radar cell at the bend read 0.00 mm/h at 10 AM on **both** dates.
+By the last scan it read 0.30 mm/h on February 4 and 0.00 mm/h on March 3.
+The schedule decides whether the race takes place. The scans determine
+the sky and rain over the path.
+
 ```sh
 ./projector --la-weather 1707069616000 -3320000 8830000 7000
 ./projector --la-weather 1709488816000 -3320000 8830000 7000

@@ -6,6 +6,11 @@ and open it in a recent desktop browser. The file works offline. No install,
 account or local artwork is needed. Start at City Hall at 2 PM Pacific on
 December 27, 2026. **Live** returns to the current time in Los Angeles.
 
+[Compare two Sundays at Griffith Park](GRIFFITHRUN.md). The same trail
+is empty in February and full of runners in March. Farther east,
+[follow the planted bank of Rio Hondo](../world/FREEWAYPLANTS.md)
+from the city view to the freeway.
+
 Choose **Weather · 2024 and 2026** to open a scene with archived conditions and press **Play**. Try the [Coliseum races](COLISEUM.md#a-saturday-race-before-the-february-2024-storm), [I-405 flooding](SAWTELLE.md), [LA River](SEPULVEDAGROUND.md), [Long Beach sandbag pickup](VETERANS.md) and [Ballona Creek](BALLONA.md). Compare [all four viewers](../world/WEATHER.md) at the same time.
 
 <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1057000,-265000,2350"><img src="../gallery/la-skyline.webp" alt="Daylight on the glass and granite towers of the Financial District" width="100%"></a>
@@ -154,7 +159,7 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 
 ## Native reproduction
 
-Download [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/weather-rivers-20261229/observations.zip) for the optional station, river and radar layers. See [the weather guide](../world/WEATHER.md) for the matching clocks and source terms.
+Download [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/weather-foothills-20261229/observations.zip) for the five optional LA layers. These cover airport reports, the radar and cloud grid, river flow, the Sepulveda banks and roadside vegetation. See [the weather guide](../world/WEATHER.md) for the matching clocks and source terms.
 
 For fixed-frame tests, download the [eighteen public numeric layers](https://github.com/xberenguer/mini-world-blood/releases/download/la-coastal-20261229/la-survey.zip)
 and keep the [source notices](SOURCES.md) alongside them. Use the

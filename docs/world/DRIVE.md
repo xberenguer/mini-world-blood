@@ -20,6 +20,11 @@ six simulated seconds. Lane lights and stop times are modeled.
 northbound headlights with the next visible passing car. The lane totals
 come from a permanent counter. Individual trips are simulated.
 
+During the September 2023 flood, [follow the orange car off I-15](JEANFLOOD.md#follow-the-same-driver)
+and watch it wait out the closure. [Start a separate trip at Mountain Pass](DRIVESECTION.md)
+to inspect the radar between Jean and Baker. Near LA, compare the
+[planted banks along I-10](FREEWAYPLANTS.md) from both viewers.
+
 ## Controls
 
 | To | Use |
@@ -170,7 +175,7 @@ python3 -B tools/terrain/check_trip_streets.py "$route" "$roads" "$out/i15-stree
 
 For a browser build, use the [web toolchain](../BROWSER.md).
 The offline file loads its own Wasm and numerical layers. The web release
-uses eight same-origin map downloads plus three [weather layers](https://github.com/xberenguer/mini-world-blood/releases/download/weather-rivers-20261229/observations.zip).
+uses eight same-origin map downloads plus three [weather layers](https://github.com/xberenguer/mini-world-blood/releases/download/weather-foothills-20261229/observations.zip).
 For the offline build, put the verified regional files beside the survey files.
 For the staged site, supply the archive path as `weather`. The Pages
 workflow builds LA first and passes `--share-weather` to the drive.
