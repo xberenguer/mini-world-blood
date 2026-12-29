@@ -47,6 +47,12 @@ The [mapped one-way drive](SOUTHPOINT.md#getting-to-the-doors) keeps its station
 
 Run `blood test --release --guard -k "South Point"`. Compare held and moving views, reverse through the turn and check the [Route 117 crossing](RTC117.md) separately.
 
+## Spring Mountain Road and Sands Avenue at the Strip
+
+Replay Dec 28, 2026 at pan `0 0` from `1798507619600` (5:26:59.600 PM PST). Watch the westbound compact near display `1279 371` and the eastbound motorcycle near `1103 464`. Each used to creep as the vehicle ahead moved. From green to its own brake release the compact advanced 0.39 source samples and the motorcycle 0.37. Both now hold their booked positions until `1798507622874` and `1798507628246` respectively. The crossing slots are unchanged.
+
+These are model probes. [NDOT 0030068](../src/counters.blood) east of Mel Torme Way supplied directional profiles from Apr 24 to May 1, 2023. [RTC FAST 2192](../src/sands.blood) supplied the Dec 22 and 26, 2026 splits used to estimate signal windows. Neither measures individual stops here. Run `blood test --release --guard -k "Sands"` and replay both holds after a rewind.
+
 ## Release checklist
 
 | Check | Evidence to collect | Follow-up |
