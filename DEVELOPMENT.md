@@ -212,3 +212,17 @@ with all supplements through ground. The command reads the verified
 only the registered numeric survey layers from `numbers`.
 Use fresh output paths. After reviewing the render, copy
 only registered full-cell captures to `docs/gallery` and repeat both checks.
+
+For the Vegas replays, run both browser paths on the same published survey.
+With Playwright and Chromium available, use
+
+```sh
+node tests/vegas-observations.cjs "$site" --outer
+node tests/vegas-observations.cjs "$site" --outer --frames
+```
+
+The first run checks the normal canvas path. The second uses the fallback
+that transfers RGBA bytes from the worker. It compares the first frame at
+each exact timestamp and camera with a native `--weather-proof` PPM.
+Before updating a hash, compare the rendered scene and confirm macOS and
+Linux give identical PPM bytes with the same public layers.

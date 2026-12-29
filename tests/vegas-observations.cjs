@@ -1,5 +1,5 @@
 'use strict';
-// node tests/vegas-observations.cjs /external/staged/site
+// node tests/vegas-observations.cjs /external/staged/site [--outer [--frames]]
 // Only serve the public page, the core viewer and its nearby map assets.
 const assert=require('node:assert/strict');
 const {createHash}=require('node:crypto');
@@ -17,6 +17,8 @@ const reader=/data-noaa="([0-9a-f]{64})"/.exec(index);
 const readerName=reader && 'weather-'+reader[1]+'.js';
 if (reader) assert.equal(createHash('sha256').update(readFileSync(join(root,readerName))).digest('hex'),reader[1]);
 const outer=process.argv[3]==='--outer';
+const comparePixels=process.argv.includes('--frames');
+assert(!comparePixels || outer,'Use --outer to load the survey before comparing frames.');
 const fileGauge=gauge && 'wash-'+gauge[1]+'.bin';
 let corrupt=false, countGauge=0, countModule=0;
 const seen=[],errors=[];
@@ -52,6 +54,32 @@ const wait=(page,fn,arg)=>page.waitForFunction(fn,arg,{timeout:45000});
 const state=p=>p.evaluate(()=>[document.querySelector('#status').textContent,
   document.querySelector('#clock').dateTime,document.querySelector('#history-note').textContent,
   {...document.querySelector('#city').dataset}]);
+// Read the first exact replay millisecond. The regular test uses the offscreen
+// canvas. Here we select the supported transferable byte path, which also
+// allows the test to compare the Blood buffer before the clock advances.
+function watchReplays() {
+  Object.defineProperty(HTMLCanvasElement.prototype,'transferControlToOffscreen',{value:undefined});
+  window.Worker=class extends Worker {
+    constructor(url,options) {
+      super(url,options);
+      this.addEventListener('message',async ({data:f})=>{
+        if (!window.targetFrame || !f || f.type!=='frame' || !f.pixels || !(f.history>0)) return;
+        const key=[f.now,f.x,f.y].join(',');
+        if (key!==window.targetFrame) return;
+        window.targetFrame=null;
+        const head=new TextEncoder().encode('P6\n2560 1664\n255\n');
+        const ppm=new Uint8Array(head.length+2560*1664*3);
+        ppm.set(head);
+        for (let i=0,j=head.length;i<f.pixels.length;i+=4) {
+          ppm[j++]=f.pixels[i]; ppm[j++]=f.pixels[i+1]; ppm[j++]=f.pixels[i+2];
+        }
+        const hash=await crypto.subtle.digest('SHA-256',ppm);
+        window.capturedFrame={key,sha:[...new Uint8Array(hash)].map(v=>v.toString(16).padStart(2,'0')).join('')};
+      });
+    }
+  };
+}
+
 async function run(browser,url) {
   const ctx=await browser.newContext({viewport:{width:1120,height:780},serviceWorkers:'block'});
   let opted=false;
@@ -75,6 +103,7 @@ async function run(browser,url) {
   });
   ctx.on('page',p=>p.on('pageerror',e=>errors.push(e.message)));
   const p=await ctx.newPage();
+  if (comparePixels) await p.addInitScript(watchReplays);
   try {
     await p.goto(url+'?map=survey');
     await wait(p,()=>document.querySelector('#status').textContent==='Live');
@@ -136,14 +165,20 @@ async function run(browser,url) {
         assert.match(note,/USGS flow/);
         console.log(id,stamp,note);
       }
+      // SHA-256 of the 2560 × 1664 PPM from --weather-proof on both hosts.
       const trips=[
-        ['dust',1677044760000,3365,1715],['dust-later',1677056400000,3365,1715],
-        ['connector',1707149566900,4474,1456],
-        ['aviators-rain',1693620300000,-9728,3780],['aviators-sides',1693697275740,-9728,3780],
-        ['aviators-gap',1693702800000,-9728,3780],['garden-quiet',1693615800000,-1304,-2454],
-        ['garden',1694220600000,-1304,-2454]
+        ['dust',1677044760000,3365,1715,'4532e754898706224c4e058804c2c33783133b596ad983c2748ca1e392b32c50'],
+        ['dust-later',1677056400000,3365,1715,'28ab4bc7840119a513e41abbd1a3cfc6575e8ad41c1e6416052fa542109b626c'],
+        ['connector',1707149566900,4474,1456,'4e4744d9f755da8392767bfdc5df194e76734784697c72c05c9948b9d53ce46e'],
+        ['aviators-rain',1693620300000,-9728,3780,'f43e2956e1aea1004fa20dc2f7dbe8a32a348f58419b0679a0f8d403ea20ba9a'],
+        ['aviators-sides',1693697275740,-9728,3780,'8b68a6597e5f39963d4de8a9f4e0c440ba029d9680c165e25d69c297bbe77572'],
+        ['aviators-gap',1693702800000,-9728,3780,'646a5b1b2408e8fc8a30ffb1abd67893b57490b88ca2c44d9ea214366cfad582'],
+        ['garden-quiet',1693615800000,-1304,-2454,'0236baf6a266f71bb03121415bb129b4417627a29da7f7a01e2c49f387a74f54'],
+        ['garden',1694220600000,-1304,-2454,'6acd3fcd03227248ba45e07709c4c2b26cbefd076f54109fd489e776895741a5']
       ];
-      for (const [id,ms,x,y] of trips) {
+      for (const [id,ms,x,y,sha] of trips) {
+        const key=[ms,x,y].join(',');
+        if (comparePixels) await p.evaluate(k=>{window.targetFrame=k},key);
         await p.selectOption('#place',id);
         await wait(p,at=>document.querySelector('#clock').dateTime.startsWith(at) &&
           document.querySelector('#status').textContent==='Replay',new Date(ms).toISOString().slice(0,19));
@@ -151,6 +186,11 @@ async function run(browser,url) {
         assert.deepEqual([+v.x,+v.y],[x,y],id);
         assert.match(note,/K(LAS|VGT|HND|LSV|BVU)/);
         assert.doesNotMatch(note,/USGS/);
+        if (comparePixels) {
+          await wait(p,k=>window.capturedFrame?.key===k,key);
+          assert.equal(await p.evaluate(()=>window.capturedFrame.sha),sha,id);
+          console.log('Matched native frame',id);
+        }
         console.log(id,stamp,note);
       }
       assert.equal(countGauge,1);
