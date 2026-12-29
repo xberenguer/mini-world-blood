@@ -312,6 +312,41 @@ async function testSections(open) {
   await p.close();
 }
 
+async function testBaker(open) {
+  const p=await open('#drive=1798389000000,142004660,14000');
+  const move=mover(p);
+  const link=hash=>move(()=>p.evaluate(value=>{location.hash=value;},hash));
+  const car=await state(p);
+  assert.equal(car.camera,'car');
+  assert.equal(await digest(p),'5053ba337864f9c760aeb95a177e3c2b53440dfa63bbeb3b02bf0a3aa844c9aa');
+  const f=await move(()=>p.selectOption('#stop','baker'));
+  assert.equal(f.camera,'baker');
+  for (const k of ['start','elapsed','metres','total','speed','stage']) assert.equal(f[k],car[k],k);
+  assert.deepEqual([+f.east,+f.north],[584322,3903010]);
+  assert.match(await p.textContent('#placeName'),/car on I-15/);
+  const day=await digest(p);
+  assert.equal(day,'b78d3e4baa11a540d97bd86062271e3a2ed97fdce5404d4e4af3099c8fe74ef3');
+  if (hosted) await wait(p,()=>location.hash==='#trip=1798389000000,5227291,14000,baker');
+  await link('#drive=1784174400000,142004660,14000,baker');
+  assert.equal(await digest(p),'944d8589b471d97577076a65e42e09db83a2b6de7253ac066055986805fb5178');
+  await link('#section=1798389000000,142004660,0,14000,baker');
+  assert.equal(await digest(p),'7bc52aa4adddf59bc295f21dfedf8d3c94be10fcc6692fc06194e9173aad3e40');
+  await link('#trip=1798389000000,5227803,14000,baker');
+  assert.equal(await digest(p),'2aeb7796feb98668c00e0f70fca9da94435ec0555c48e2a6aff33a7c72d2d909');
+  for (const mm of [138880000,144285000]) {
+    const off=await link('#drive=1798389000000,'+mm+',1500,baker');
+    assert.equal(off.camera,'car');
+    const carFrame=await digest(p);
+    await link('#drive=1798389000000,'+mm+',1500');
+    assert.equal(await digest(p),carFrame);
+  }
+  await link('#trip=1798389000000,5227291,14000,baker');
+  assert.equal(await digest(p),day);
+  assert.equal((await move(()=>p.selectOption('#stop','142020000'))).camera,'car');
+  await p.close();
+  console.log('Baker Boulevard · native day, night, distance, elapsed, section, both joins and rewind');
+}
+
 async function test(browser) {
   const ctx=await browser.newContext({offline:!hosted,viewport:{width:1280,height:800}});
   const errors=[];
@@ -335,6 +370,7 @@ async function test(browser) {
     assert.equal(await p.textContent('#play')==='Pause',false);
     return p;
   }
+  await testBaker(open);
   await testSections(open);
   if (focused) {
     await ctx.close();
