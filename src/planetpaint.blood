@@ -173,14 +173,25 @@ fn planet_overlay(mut out:[u32],under:[u32],valley:[u32],w:PlanetWindow,alt:f64)
         let row=y.to_u64()*1280
         let vertical=roof_curve(std.f64.min(yy-top,bottom-yy)/soft)
         let alpha=(weight*vertical*256.0+0.5).to_u32()
-        if alpha==256 {
-            for j in middle.to_u64()..limit.to_u64() {
-                out[row+j]=valley_sample(valley,line+source[j],blend[j],b)
-            }
-        } else {
-            for j in middle.to_u64()..limit.to_u64() {
-                let rgb=valley_sample(valley,line+source[j],blend[j],b)
-                out[row+j]=twilight(rgb,under[row+j],alpha)
+        // At the valley boundary the two grids are often almost 1:1.
+        // Use four lanes only while the four source pairs are adjacent.
+        // A skipped or repeated column still uses the scalar equation.
+        let at=middle.to_u64()
+        let end=limit.to_u64()
+        while at<end {
+            let i=line+source[at]
+            if at+4<=end && source[at]+1==source[at+1] && source[at]+2==source[at+2] && source[at]+3==source[at+3] {
+                let a=std.simd.u32x4.load_slice(blend,at)
+                let up=twilight_four(std.simd.u32x4.load_slice(valley,i+1),std.simd.u32x4.load_slice(valley,i),a)
+                let down=twilight_four(std.simd.u32x4.load_slice(valley,i+1281),std.simd.u32x4.load_slice(valley,i+1280),a)
+                let rgb=la_four(down,up,b)
+                if alpha<256 {rgb=la_four(rgb,std.simd.u32x4.load_slice(under,row+at),alpha)}
+                std.simd.u32x4.store_slice(rgb,mut out,row+at)
+                at+=4
+            } else {
+                let rgb=valley_sample(valley,i,blend[at],b)
+                out[row+at]=if alpha==256 {rgb} else {twilight(rgb,under[row+at],alpha)}
+                at+=1
             }
         }
         for side in 0i32..2 {
@@ -194,6 +205,24 @@ fn planet_overlay(mut out:[u32],under:[u32],valley:[u32],w:PlanetWindow,alt:f64)
     }
 }
 
+// The LA overlap guard is too narrow for the 200 m road survey. At
+// 115.04292 W it cut through the Vegas view and changed the background
+// sampler during an eastbound drag. Keep the same grid through the last
+// visible valley corner and out to the actual MJC1 footprint.
+priv fn planet_survey_view(q:EarthView,valley:bool,drive:bool)->bool {
+    if q.alt>=PLANET_LA_LIMIT {return false}
+    if std.f64.abs(q.lat-34.05376)<2.6 && std.f64.abs(q.lon+118.24292)<3.2 {return true}
+    if !drive || q.alt>PLANET_LEVEL {return false}
+    if valley {return true}
+    // Same geographic rejection as corridor_pin. The projected distance
+    // to a screen corner uses the conservative bound from la_overlap.
+    if q.lat<30.0 || q.lat>40.0 || q.lon< -123.0 || q.lon> -111.0 {return false}
+    let pos=planet_utm(q)
+    let reach=2340.0*q.alt/PLANET_NEAR
+    pos.x>=320000.0-reach && pos.x<=704000.0+reach &&
+        pos.y>=3712000.0-reach && pos.y<=4032000.0+reach
+}
+
 fn atlas_frame(mut a:AtlasSession,map:LaSurvey,orders:std.sync.Channel<LaOrder>,edges:std.sync.Channel<LaOrder>,
         results:std.sync.Channel<LaSheet>,threaded:bool,parallel:bool,ms:i64,phase:i64,wall:i64,w:PlanetWindow,valley:[u32])->bool needs {std.tasks.Tasks} {
     let view=a.input.pose.globe
@@ -205,8 +234,7 @@ fn atlas_frame(mut a:AtlasSession,map:LaSurvey,orders:std.sync.Channel<LaOrder>,
     let v=LaView{}
     let wide=map.basin.len()==LA_BASIN_BYTES
     let regional=false
-    if map.relief.len()>0 && view.alt<PLANET_LA_LIMIT &&
-        std.f64.abs(view.lat-34.05376)<2.6 && std.f64.abs(view.lon+118.24292)<3.2 {
+    if map.relief.len()>0 && planet_survey_view(view,w.near,wide && a.drive_ready) {
         v=planet_la(view)
         if wide {
             // Small border for the curved part of the projection.
