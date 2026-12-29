@@ -1,0 +1,167 @@
+namespace projector
+
+test "Palazzo arrival favors local check-in and leaves the drive empty during street restrictions" {
+    let first=1798585200000i64
+    for day in -5i64..=5 {
+        let ms=first+day*86400000
+        let t=vegas_date(ms)
+        let arrival=palazzo_call(t,ms)
+        assert t.hour==15 && t.minute==0 && arrival.age==0 && arrival.cross
+        assert arrival.wait>=25000 && arrival.wait<38000
+        assert palazzo_call(vegas_date(ms-1),ms-1).age<0
+        assert palazzo_call(vegas_date(ms+134999),ms+134999).age==134999
+        assert palazzo_call(vegas_date(ms+135000),ms+135000).age<0
+        assert palazzo_call(t,ms)==arrival
+    }
+    assert !palazzo_access(vegas_date(1659295800000))
+    for hour in [7i32,8,18,22,23] {
+        assert palazzo_access(VegasTime{year:2026,hour:hour})==(hour>=8 && hour<23)
+    }
+    for (year,day,hour) in [(2023i32,16i32,17i32),(2023,18,17),(2024,21,15),(2024,23,15),
+        (2025,19,20),(2025,20,13),(2025,22,13),(2026,18,20),(2026,19,13),(2026,21,13)] {
+        let time=VegasTime{year:year,month:11,day:day,hour:hour-1,minute:59}
+        assert palazzo_access(time)
+        time.hour=hour
+        time.minute=0
+        assert !palazzo_access(time)
+        time.year=2027
+        assert palazzo_access(time)
+    }
+    assert palazzo_access(VegasTime{year:2026,month:12,day:31,hour:17,minute:29})
+    assert !palazzo_access(VegasTime{year:2026,month:12,day:31,hour:17,minute:30})
+    let mixed=0i32
+    for slot in 0i64..300 {
+        let ms=first-7*3600000+slot*180000+30000
+        let call=palazzo_call(vegas_date(ms),ms)
+        if call.age>=0 && !call.cross {mixed+=1}
+    }
+    assert mixed>40 && mixed<220
+}
+
+test "Palazzo arrival routes meet twice and vanish under their respective obstructions" {
+    let drive=palazzo_loop()
+    let foot=palazzo_foot()
+    assert drive[120]==30331 && foot[72]==14410
+    for i in 1u64..31 {assert drive[4*i]>drive[4*i-4]}
+    for i in 1u64..19 {assert foot[4*i]>foot[4*i-4]}
+    for (road,walk) in [(13.50f64,7.47f64),(289.15,22.06)] {
+        let a=palazzo_position(drive,road)
+        let b=palazzo_position(foot,walk)
+        assert std.f64.abs(a.x-b.x)<0.001 && std.f64.abs(a.y-b.y)<0.001
+        assert palazzo_road_light(road)==256 && palazzo_foot_light(walk)==256
+    }
+    for d in [40.5f64,76.0,110.0,150.0,168.0,175.0,200.0,269.0,305.0] {assert palazzo_road_light(d)==0}
+    for d in [57.5f64,132.5,189.0,230.0,280.0] {assert palazzo_road_light(d)>0}
+    for d in [52.0f64,101.0,131.0,145.0] {assert palazzo_foot_light(d)==0}
+    for d in [72.0f64,117.0,141.0] {assert palazzo_foot_light(d)==256}
+}
+
+test "Palazzo arrival yields for both cases then stops under the glass without jumping" {
+    let call=PalazzoCall{cross:true,wait:25000}
+    for (age,m) in [(4000i32,8.0f64),(15600,8.0),(19600,16.0),(55600,160.0),
+        (59600,168.0),(84600,168.0),(88600,176.0)] {
+        call.age=age
+        assert std.f64.abs(palazzo_metres(call)-m)<0.001
+    }
+    assert palazzo_guest(15600,1)-1.28>7.47+5.0
+    assert palazzo_guest(134999,1)-1.28>144.1
+    for cross in [false,true] {
+        for wait in [25000i32,37999] {
+            call=PalazzoCall{wait:wait,cross:cross}
+            let last=0.0f64
+            for j in 0i32..=2700 {
+                call.age=j*50
+                let d=palazzo_metres(call)
+                assert d>=last && d-last<0.201
+                last=d
+            }
+            assert last>303.31
+        }
+    }
+}
+
+test "Palazzo arrival projects the canopy and water within the damaged cells at every edge" {
+    let ms=1798585210500i64
+    let t=vegas_date(ms)
+    let p=Pan{}
+    let blank=0x654321u32
+    let day=Vec.filled(1280*832,blank)
+    let frame=Vec.filled(2560*1664,blank)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    clear_damage(mut keys)
+    let clock=DistrictClock{now:ms,phase:ms}
+    palazzo_arrival(mut frame,mut keys,mut tiles,day,p,t,clock)
+    assert tiles==0
+    palazzo_facade(mut frame,p,sky_bands(t.sunlight),clock)
+    let glass=0i32
+    let water=0i32
+    for i in 0u64..frame.len() {
+        if frame[i]==blank {continue}
+        let x=(i%2560).to_i32()
+        let y=(i/2560).to_i32()
+        assert x>=1236 && x<1268 && y>=476 && y<=508 && (y<491 || y>=497)
+        if y>=497 {water+=1} else {glass+=1}
+        frame[i]=blank
+    }
+    assert water==114 && glass==212
+    let box=MapBox{left:609,top:234,right:640,bottom:281}
+    festival_damage(mut keys,mut tiles,p,box)
+    palazzo_front(mut frame,p,t,clock)
+    for i in 0u64..frame.len() {
+        if frame[i]==blank {continue}
+        let x=(i%2560).to_i32()
+        let y=(i/2560).to_i32()
+        assert x>=1218 && x<1280 && y>=468 && y<562
+        assert keys[(512*((y+1)/7)+x/5).to_u64()]==0
+    }
+    let control=Vec.filled(frame.len(),blank)
+    for pan in [Pan{x:1,y:1},Pan{x:1240},Pan{x: -1310},Pan{y:492},Pan{y: -1140}] {
+        for c in mut control {c=blank}
+        palazzo_front(mut control,pan,t,clock)
+        for y in 468i32..562 {
+            for x in 1218i32..1280 {
+                let u=x-pan.x
+                let v=y-pan.y
+                if u<0 || v<0 || u>=2560 || v>=1664 {continue}
+                assert control[(v*2560+u).to_u64()]==frame[(y*2560+x).to_u64()]
+            }
+        }
+    }
+    ascii_finish(mut frame,keys)
+    assert ascii_frame(frame)
+}
+
+test "Palazzo arrival fades the walkers in rain while the driver holds the same position" {
+    let ms=1798585210500i64
+    let t=vegas_date(ms)
+    let call=palazzo_call(t,ms)
+    assert call.cross && call.age==10500 && palazzo_metres(call)==8.0
+    let blank=0x221133u32
+    let frame=Vec.filled(2560*1664,blank)
+    let control=Vec.filled(frame.len(),blank)
+    let p=Pan{}
+    let previous=0i32
+    for sky in [Conditions{},Conditions{interpolated:true,wet:132},Conditions{rain:true},Conditions{storm:true}] {
+        let clock=DistrictClock{now:ms,phase:ms,sky:sky}
+        let sun=sky_bands(conditions_light(t,sky))
+        palazzo_facade(mut control,p,sun,clock)
+        palazzo_sedan(mut control,p,call,sun)
+        palazzo_front(mut frame,p,t,clock)
+        let delta=0i32
+        for y in 468i32..562 {
+            for x in 1218i32..1280 {
+                let k=(y*2560+x).to_u64()
+                for shift in [0u32,8,16] {
+                    delta+=std.i32.abs(((frame[k]>>shift)&255).to_i32()-((control[k]>>shift)&255).to_i32())
+                }
+                frame[k]=blank
+                control[k]=blank
+            }
+        }
+        if sky.rain || sky.storm {assert delta==0}
+        else if sky.interpolated {assert delta>0 && delta<previous}
+        else {assert delta>0}
+        previous=delta
+    }
+}
