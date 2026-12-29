@@ -1,0 +1,141 @@
+namespace projector
+
+// A bounded, request-driven reader for GOES-West ABI-L2-ACMC. The host
+// owns the listing, age policy, range transport and response headers.
+// Only call put after verifying 206, exact range, size and Last-Modified.
+const GOES_LIMIT:u64=220000
+const GOES_MISS:u64=GOES_LIMIT+1
+const GOES_ABSENT:u64=0xffffffffffffffff
+
+@derive(Copy,Eq)
+struct NoaaGoesRange {at:u64=0,size:u64=0,ready:bool=false}
+
+@derive(Copy)
+struct GoesSpan {at:u64=0,size:u64=0}
+
+struct NoaaGoes {
+    valid:bool=false,size:u64=0,key:[u8;96]=[0u8;96],data:Vec<u8>
+    pending:NoaaGoesRange=NoaaGoesRange{},ranges:[GoesSpan;12]=[GoesSpan{};12]
+    tiles:[GoesSpan;4]=[GoesSpan{};4],count:u64=0,used:u64=0
+}
+
+fn goes_text(b:[u8],at:u64,s:str)->bool {
+    if at>b.len() || s.len()>b.len()-at {return false}
+    for i in 0u64..s.len() {if b[at+i]!=s.byte(i) {return false}}
+    true
+}
+
+fn goes_same(a:[u8],b:[u8])->bool {
+    if a.len()!=b.len() {return false}
+    for i in 0u64..a.len() {if a[i]!=b[i] {return false}}
+    true
+}
+
+priv fn goes_digits(b:[u8])->i64 {
+    let value=0i64
+    for c in b {
+        if c<48 || c>57 {return -1}
+        value=value*10+c.to_i64()-48
+    }
+    value
+}
+
+priv fn goes_leap(year:i64)->bool {
+    year%4==0 && (year%100!=0 || year%400==0)
+}
+
+// The three file-key timestamps are YYYYDDDHHMMSSt. Preserve tenths
+// until comparison with the whole-second acquisition from the listing.
+fn goes_stamp(b:[u8])->i64 {
+    if b.len()!=14 {return -1}
+    let year=goes_digits(b[..4])
+    let day=goes_digits(b[4..7])
+    let h=goes_digits(b[7..9])
+    let m=goes_digits(b[9..11])
+    let t=goes_digits(b[11..])
+    if year<2023 || year>2106 || day<1 || day>366 || (day==366 && !goes_leap(year)) ||
+            h<0 || h>=24 || m<0 || m>=60 || t<0 || t>=600 {return -1}
+    let days=day-1
+    let y=1970i64
+    while y<year {days+=if goes_leap(y) {366} else {365};y+=1}
+    ((days*24+h)*60+m)*600+t
+}
+
+fn goes_time_coverage(text:[u8],stamp:[u8])->bool {
+    if text.len()!=22 || stamp.len()!=14 || text[4]!=45 || text[7]!=45 || text[10]!=84 ||
+            text[13]!=58 || text[16]!=58 || text[19]!=46 || text[21]!=90 ||
+            !goes_same(text[..4],stamp[..4]) || !goes_same(text[11..13],stamp[7..9]) ||
+            !goes_same(text[14..16],stamp[9..11]) || !goes_same(text[17..19],stamp[11..13]) ||
+            text[20]!=stamp[13] {return false}
+    let days=[31i64,28,31,30,31,30,31,31,30,31,30,31]
+    if goes_leap(goes_digits(stamp[..4])) {days[1]=29}
+    let d=goes_digits(stamp[4..7])
+    for i in 0u64..12 {
+        if d<=days[i] {return goes_digits(text[5..7])==i.to_i64()+1 && goes_digits(text[8..10])==d}
+        d-=days[i]
+    }
+    false
+}
+
+fn noaa_goes_open(key:[u8],size:u64,arrival:i64,observed:i64)->NoaaGoes {
+    let g=NoaaGoes{data:Vec.filled(0,0u8)}
+    if key.len()!=96 || size<131072 || size>16777216 || arrival<0 || arrival>=4294967296 ||
+            !goes_text(key,0,"ABI-L2-ACMC/") || key[16]!=47 || key[20]!=47 ||
+            !goes_text(key,23,"/OR_ABI-L2-ACMC-M6_G18_s") || !goes_text(key,61,"_e") ||
+            !goes_text(key,77,"_c") || !goes_text(key,93,".nc") ||
+            !goes_same(key[12..16],key[47..51]) || !goes_same(key[17..20],key[51..54]) ||
+            !goes_same(key[21..23],key[54..56]) {return g}
+    let start=goes_stamp(key[47..61])
+    let end=goes_stamp(key[63..77])
+    let created=goes_stamp(key[79..93])
+    if start<16728552000 || end<=start || end-start>3000 || created<end ||
+            end/10!=observed || arrival<created/10 {return g}
+    let _=std.slice.copy_from(mut g.key,key)
+    g.size=size
+    g.data=Vec.filled(GOES_LIMIT,0u8)
+    g.valid=true
+    g
+}
+
+// Replay the metadata walk against at most twelve packed ranges. The
+// first uncovered byte interval becomes the sole outstanding request.
+// Never allocate a file-sized buffer or follow an unchecked address.
+fn goes_get(mut g:NoaaGoes,at:u64,n:u64,hint:u64)->u64 {
+    if g.pending.size!=0 || at>=g.size || n==0 || n>g.size-at || n>131072 {return GOES_MISS}
+    let pos=0u64
+    for i in 0u64..g.count {
+        let part=g.ranges[i]
+        if part.at<=at && at+n<=part.at+part.size {return pos+(at-part.at)}
+        pos+=part.size
+    }
+    let size=std.num.min(g.size-at,std.num.max(n,hint))
+    if g.count<12 && size<=131072 && size<=GOES_LIMIT-g.used {
+        g.pending=NoaaGoesRange{at:at,size:size}
+    }
+    GOES_MISS
+}
+
+// ready is the only success condition. A zero-length non-ready request
+// rejects the object. Repeated calls before put return the same range.
+fn noaa_goes_range(mut g:NoaaGoes)->NoaaGoesRange {
+    if !g.valid {return NoaaGoesRange{}}
+    if g.pending.size!=0 || g.pending.ready {return g.pending}
+    if goes_plan(mut g) {g.pending.ready=true}
+    else if g.pending.size==0 {g.valid=false}
+    g.pending
+}
+
+fn noaa_goes_put(mut g:NoaaGoes,at:u64,bytes:[u8])->bool {
+    let r=g.pending
+    if !g.valid || r.ready || r.size==0 || r.at!=at || r.size!=bytes.len() || g.count>=12 ||
+            g.used>GOES_LIMIT || r.size>GOES_LIMIT-g.used || g.data.len()!=GOES_LIMIT {
+        g.valid=false
+        return false
+    }
+    let _=std.slice.copy_from(mut g.data[g.used..g.used+r.size],bytes)
+    g.ranges[g.count]=GoesSpan{at:at,size:r.size}
+    g.count+=1
+    g.used+=r.size
+    g.pending=NoaaGoesRange{}
+    true
+}

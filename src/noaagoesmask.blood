@@ -1,0 +1,152 @@
+namespace projector
+
+priv fn goes_pipeline(data:[u8],f:GoesSpan)->bool {
+    let b=data[f.at..f.at+f.size]
+    // DEFLATE, optionally following shuffle on one-byte elements.
+    if b.len()==12 {
+        if !goes_same(b[..8],[2u8,1,1,0,1,0,1,0]) {return false}
+    } else if b.len()==22 {
+        if !goes_same(b[..18],[2u8,2,2,0,1,0,1,0,1,0,0,0,1,0,1,0,1,0]) {return false}
+    } else {return false}
+    goes_u32(b,b.len()-4)<=9
+}
+
+priv fn goes_plane(mut g:NoaaGoes,links:GoesNames,mask:bool,mut parts:[GoesSpan])->bool {
+    let obj=GoesObject{}
+    if !goes_item(mut g,links,if mask {"ACM"} else {"DQF"},mut obj) ||
+            !goes_bytes(g.data,obj.attrs,"_FillValue",[255u8]) ||
+            !goes_expect(g.data,obj.attrs,"grid_mapping","goes_imager_projection") {return false}
+    if mask {
+        if !goes_expect(g.data,obj.attrs,"coordinates","y x") ||
+                !goes_bytes(g.data,obj.attrs,"flag_values",[0u8,1,2,3]) ||
+                !goes_expect(g.data,obj.attrs,"flag_meanings","clear probably_clear probably_cloudy cloudy") {return false}
+    } else {
+        if !goes_expect(g.data,obj.attrs,"units","1") ||
+                !goes_bytes(g.data,obj.attrs,"flag_values",[0u8,1,2,3,4,5,6]) ||
+                !goes_expect(g.data,obj.attrs,"flag_meanings","good_quality_qf bad_quality_qf space_qf spare spare spare degraded_quality_qf") ||
+                goes_field(g.data,obj.attrs,"flag_masks").kind.size!=0 {return false}
+    }
+    let fill=obj.fields[5]
+    let layout=obj.fields[8]
+    let p=layout.at
+    if !goes_dims(g.data,obj.fields[1],1500,2500) || !goes_bytes_type(g.data,obj.fields[3]) ||
+            !goes_same(g.data[fill.at..fill.at+fill.size],[3u8,43,1,0,0,0,255]) ||
+            !goes_pipeline(g.data,obj.fields[11]) || layout.size!=23 ||
+            g.data[p]!=3 || g.data[p+1]!=2 || g.data[p+2]!=3 ||
+            goes_u32(g.data,p+11)!=250 || goes_u32(g.data,p+15)!=250 || goes_u32(g.data,p+19)!=1 {return false}
+    // A complete single-leaf v1 tree with 6 x 10 tiles. The regional
+    // observation and its one-cell halo use only tiles 18 and 28.
+    let address=goes_u64(g.data,p+3)
+    let tree=goes_get(mut g,address,2424,0)
+    if tree==GOES_MISS || !goes_text(g.data,tree,"TREE") || goes_u16(g.data,tree+4)!=1 ||
+            goes_u16(g.data,tree+6)!=60 || goes_u64(g.data,tree+8)!=GOES_ABSENT ||
+            goes_u64(g.data,tree+16)!=GOES_ABSENT {return false}
+    for i in 0u64..60 {
+        let q=tree+24+40*i
+        let n=goes_u32(g.data,q)
+        let at=goes_u64(g.data,q+32)
+        if n==0 || n>65536 || at<48 || at>g.size || n>g.size-at || goes_u32(g.data,q+4)!=0 ||
+                goes_u64(g.data,q+8)!=(i/10)*250 || goes_u64(g.data,q+16)!=(i%10)*250 ||
+                goes_u64(g.data,q+24)!=0 {return false}
+        if i==18 || i==28 {parts[(i-18)/10]=GoesSpan{at:at,size:n}}
+    }
+    true
+}
+
+fn goes_plan(mut g:NoaaGoes)->bool {
+    let links=GoesNames{}
+    let parts=[GoesSpan{};4]
+    if !goes_directory(mut g,mut links) || !goes_grid(mut g,links) ||
+            !goes_plane(mut g,links,true,mut parts[..2]) || !goes_plane(mut g,links,false,mut parts[2..]) {return false}
+    for i in 0u64..4 {
+        let a=parts[i]
+        for j in 0u64..i {
+            let b=parts[j]
+            if a.at<b.at+b.size && b.at<a.at+a.size {return false}
+        }
+    }
+    for i in 0u64..4 {
+        let a=parts[i]
+        let at=goes_get(mut g,a.at,a.size,0)
+        if at==GOES_MISS {return false}
+        g.tiles[i]=GoesSpan{at:at,size:a.size}
+    }
+    true
+}
+
+priv fn goes_extract(raw:[u8],bottom:bool,mut out:[u8])->bool {
+    let tile=try {std.compress.deflate.inflate_zlib(raw,std.compress.deflate.Options{max_out:62500,size_hint:62500})?}
+        catch {
+            std.compress.deflate.Error.Malformed | std.compress.deflate.Error.Truncated |
+            std.compress.deflate.Error.OutputTooLarge | std.compress.deflate.Error.ChecksumMismatch |
+            std.compress.deflate.Error.BlockLimit | std.compress.deflate.Error.UnsupportedDictionary=>return false
+        }
+    if tile.len()!=62500 {return false}
+    // Only source columns 2005..2209 and rows 491..615 are retained.
+    let start=if bottom {9u64} else {0}
+    let end=if bottom {125u64} else {9}
+    for y in start..end {
+        let offset=250*((y+491)%250)+5
+        let _=std.slice.copy_from(mut out[y*205..y*205+205],tile[offset..offset+205])
+    }
+    true
+}
+
+// Inverse UTM 11N followed by GOES sweep-x on GRS80. ABI coordinate
+// coefficients are float32 in the file. Preserve those exact values.
+fn goes_cell(i:u64)->u64 {
+    let (lat,d,_,_)=mojave_basis(320500+1000*(i%384).to_i32(),4031500-1000*(i/384).to_i32())
+    let lon=d+20.0*std.f64.PI/180.0
+    let s=std.f64.sin(lat)
+    let e=(2.0-1.0/298.257222101)/298.257222101
+    let r=6378137.0/std.f64.sqrt(1.0-e*s*s)
+    let radius=r*std.f64.sqrt(1.0-s*s)
+    let dx=42164160.0-radius*std.f64.cos(lon)
+    let dy=radius*std.f64.sin(lon)
+    let dz=r*(1.0-e)*s
+    let step=0.000056f32.to_f64()
+    let x=std.f64.floor((std.f64.atan2(dy,std.f64.sqrt(dx*dx+dz*dz))+0.069972f32.to_f64())/step+0.5).to_i32()-2005
+    let y=std.f64.floor((0.128212f32.to_f64()-std.f64.atan2(dz,dx))/step+0.5).to_i32()-491
+    if x<1 || x>=204 || y<1 || y>=124 {return GOES_MISS}
+    (y*205+x).to_u64()
+}
+
+// For MWX1 bit 2, 255 means unknown and 0 means a measured zero.
+// The separate ACM central class occupies bits 5 and 6 only when valid.
+fn noaa_goes_decode(g:NoaaGoes,mut cover:[u8],mut state:[u8])->bool {
+    if !g.valid || !g.pending.ready || g.used>GOES_LIMIT || g.data.len()!=GOES_LIMIT ||
+            cover.len()!=122880 || state.len()!=122880 {return false}
+    let planes=Vec.filled(2*205*125,255u8)
+    for i in 0u64..4 {
+        let r=g.tiles[i]
+        let p=(i/2)*205*125
+        if r.at>g.used || r.size==0 || r.size>g.used-r.at ||
+                !goes_extract(g.data[r.at..r.at+r.size],i%2==1,mut planes[p..p+205*125]) {return false}
+    }
+    let quality=205*125u64
+    let known=false
+    for i in 0u64..122880 {
+        let p=goes_cell(i)
+        if p==GOES_MISS {return false}
+        if planes[p]>3 || planes[quality+p]!=0 {
+            cover[i]=255
+            state[i]=0
+            continue
+        }
+        let total=0u32
+        let cloud=0u32
+        for y in 0u64..3 {
+            let q=p-206+y*205
+            for j in q..q+3 {
+                if planes[j]<=3 && planes[quality+j]==0 {
+                    total+=1
+                    if planes[j]>=2 {cloud+=1}
+                }
+            }
+        }
+        cover[i]=((cloud*100+total/2)/total).to_u8()
+        state[i]=planes[p]
+        known=true
+    }
+    known
+}
