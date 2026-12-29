@@ -1,0 +1,122 @@
+namespace projector
+
+test "Jean diversion respects the archived gate, projected passage and ordinary options" {
+    let r=trip_example()
+    let f=trip_frame()
+    let start=1693701103391i64
+    assert trip_prepare(mut f,r,start)
+    let normal=trip_total(f.plan)
+    let mm8=trip_at_metres(f.plan,JEAN_MM8)
+    let fork=trip_at_metres(f.plan,41775.76)
+    let earlier=trip_at_metres(f.plan,JEAN_FLOW_DRIVER)
+    assert !trip_jean_delay(mut f.plan,JEAN_ALERT-mm8-1)
+    assert !trip_jean_delay(mut f.plan,JEAN_CLEAR-fork)
+    assert !trip_jean_delay(mut f.plan,JEAN_CLEAR)
+    assert trip_total(f.plan)==normal
+    assert trip_jean_delay(mut f.plan,JEAN_ALERT-mm8)
+    assert trip_at_metres(f.plan,JEAN_FLOW_DRIVER)==earlier
+    assert trip_prepare_replay(mut f,r,start,true)
+    assert f.jean && !f.halloran && f.primm.code==0
+    assert trip_total(f.plan)>normal+21600000
+    assert trip_at_metres(f.plan,JEAN_MM8)>JEAN_CLEAR-start
+    assert trip_at_metres(f.plan,JEAN_FLOW_DRIVER)==earlier
+    assert trip_prepare_replay(mut f,r,start,false)
+    assert !f.jean && trip_total(f.plan)==normal
+    for stamp in [start-604800000,start+604800000,1693695266798,1694110000000,1707392700000] {
+        assert trip_prepare_replay(mut f,r,stamp,true) && !f.jean
+    }
+    assert trip_jean_notice(JEAN_ALERT-1,JEAN_PARK)==0
+    assert trip_jean_notice(JEAN_ALERT,JEAN_PARK)==7
+    assert trip_jean_notice(JEAN_CLEAR-1,JEAN_PARK)==7
+    assert trip_jean_notice(JEAN_CLEAR,JEAN_PARK)==8
+    assert trip_jean_notice(JEAN_CLEAR,JEAN_JOIN+0.1)==0
+    assert trip_jean_notice(JEAN_CLEAR,JEAN_FLOW_DRIVER-2000.0)==0
+}
+
+test "Jean diversion route crosses the driveway twice, waits off the freeway and joins smoothly" {
+    let r=trip_example()
+    let f=trip_frame()
+    let start=1693701103391i64
+    assert trip_prepare_replay(mut f,r,start,true) && f.jean
+    let wait=trip_at_metres(f.plan,JEAN_PARK)
+    let resume=JEAN_CLEAR-start
+    assert wait<resume
+    for elapsed in [wait+1000,1693704740000-start,resume-1,resume] {
+        let car=trip_jean_car(trip_drive(r,f.plan,elapsed))
+        assert car.pin.metre==JEAN_PARK && car.speed==0.0
+        assert std.f64.abs(car.pin.east-650697.306)<0.001
+        assert std.f64.abs(car.pin.north-3961058.005)<0.001
+        let v=trip_jean_camera(r,car,7.0)
+        assert std.f64.abs(v.east-car.pin.east)<0.001 && std.f64.abs(v.north-car.pin.north)<0.001
+    }
+    assert trip_jean_car(trip_drive(r,f.plan,resume+1200)).pin.metre>JEAN_PARK
+    let last=trip_jean_point(0)
+    let length=0.0f64
+    for i in 1u64..JEAN_SHAPE.len() {
+        let q=trip_jean_point(i)
+        let dx=q.x-last.x
+        let dy=q.y-last.y
+        let d=std.f64.sqrt(dx*dx+dy*dy)
+        let arc=JEAN_SHAPE[i].0.to_f64()/1000.0
+        assert d>0.25 && std.f64.abs(arc-length-d)<0.001
+        let p=trip_jean_position(arc)
+        assert std.f64.abs(p.x-q.x)+std.f64.abs(p.y-q.y)<0.0001
+        length+=d
+        last=q
+    }
+    assert std.f64.abs(length-JEAN_TRIP_ARC)<0.001
+    assert trip_jean_arc(JEAN_EXIT).1==1.0 && trip_jean_arc(JEAN_JOIN).1==1.0
+    let prev= -1i64
+    for m in 41000i32..43501 {
+        let s=m.to_f64()
+        let t=trip_at_metres(f.plan,s)
+        assert t>prev
+        let car=trip_jean_car(trip_drive(r,f.plan,t))
+        assert std.f64.abs(car.pin.metre-s)<0.017
+        assert car.speed>=0.0 && car.speed<31.0
+        assert std.f64.abs(car.pin.de*car.pin.de+car.pin.dn*car.pin.dn-1.0)<0.0001
+        prev=t
+    }
+}
+
+test "Jean diversion keeps through starts out of the flood and allows an independent California section" {
+    let r=trip_example()
+    let f=trip_frame()
+    let start=1693704740000i64
+    for stop in [41200000i64,41775000,42300000,45000000,49732000] {
+        assert !trip_prepare_section(mut f,r,start,true,stop)
+        assert trip_prepare_section(mut f,r,start,false,stop) && !f.jean
+    }
+    assert trip_prepare_section(mut f,r,start,true,85415950) && !f.jean
+    assert std.f64.abs(trip_drive(r,f.plan,0).pin.metre-85415.95)<0.000001
+    assert trip_prepare_replay(mut f,r,1693701416093,true) && f.jean
+    assert trip_at_metres(f.plan,85415.95)>JEAN_CLEAR-1693701416093
+    assert trip_prepare_replay(mut f,r,1693701416093,false) && !f.jean
+}
+
+test "Jean diversion follows the access turns without abrupt steering or braking" {
+    let r=trip_example()
+    let f=trip_frame()
+    let start=1693701103391i64
+    assert trip_prepare_replay(mut f,r,start,true) && f.jean
+    let arrive=trip_at_metres(f.plan,JEAN_PARK)
+    let resume=JEAN_CLEAR-start
+    for (a,b) in [(trip_at_metres(f.plan,41680.0),arrive),(resume,trip_at_metres(f.plan,42920.0))] {
+        let t=a
+        let previous=trip_jean_car(trip_drive(r,f.plan,t))
+        while t+50<=b {
+            t+=50
+            let car=trip_jean_car(trip_drive(r,f.plan,t))
+            let change=car.pin.de*previous.pin.dn-car.pin.dn*previous.pin.de
+            let lateral=std.f64.abs(change)*20.0*car.speed
+            let acceleration=(car.speed-previous.speed)*20.0
+            assert lateral<3.3
+            assert acceleration>= -2.2 && acceleration<=1.6
+            let dx=car.pin.east-previous.pin.east
+            let dy=car.pin.north-previous.pin.north
+            let expected=(car.speed+previous.speed)*0.025
+            assert std.f64.abs(std.f64.sqrt(dx*dx+dy*dy)-expected)<0.015
+            previous=car
+        }
+    }
+}

@@ -69,3 +69,112 @@ transitions, truck mix and visibility are estimates.
 
 Run `blood test --engine native --release --guard -k "Jean flood"` for
 all six directional samples, spacing, date and position controls.
+
+## Why the through-car leaves the freeway
+
+The [Clark County Regional Flood Control District, 2023 Storm Reports,
+pp. 46–47](https://gustfront.ccrfcd.org/pdf_arch1/Flood%20Event%20Reports/2023%20Storm%20Reports.pdf#page=46)
+documents a seven-hour I-15 closure, especially affecting southbound
+traffic. The Jean Southwest gauge recorded 3.31 inches over two hours.
+[KTNV's 17:50 PDT update](https://www.ktnv.com/news/flood-watch-stay-updated-as-las-vegas-could-experience-rain-gusty-winds)
+reported flooding by mile marker 8 and diversions around markers 9–10.
+The [Review-Journal's overnight account](https://www.reviewjournal.com/local/southbound-i-15-traffic-resumes-near-primm-after-7-hour-closure-2898489/)
+describes a forced exit at Goodsprings Road as late as 00:45 on September
+3, southbound reopening around 01:00 and northbound reopening around
+20:00 the previous evening.
+
+Use the first report and approximate southbound reopening as model
+bounds, **00:50–08:00 UTC on September 3**. Actual lane-by-lane closure
+times and intermediate releases are unknown. The detector readings
+above show that traffic continued through the approaches. The model
+keeps both local southbound streams. It does not place a barrier at
+Exit 12 or put floodwater in the parking area.
+
+There is evidence against assuming every lane stayed empty throughout.
+[FHWA TMAS 2023](https://data.transportation.gov/Roadways-and-Bridges/Travel-Monitoring-Analysis-System-TMAS-Traffic-Vol/kv7k-jsg5)
+has no September 2 rows for state 32 station `035440`, the [nearby
+NDOT counter](IVANPAHFLOW.md). Its September 3 hour labelled 00:00
+has 295 southbound passages across three lanes (direction 5).
+This hourly record does not identify the vehicles, give a time zone
+offset or resolve when a particular lane was accessible. The driver
+waits for the reported general reopening.
+
+The [state mileage convention](https://www.dot.nv.gov/safety/roadway-safety-improvements/milepost-signs)
+and [route crossing](I15ROUTE.md) at 62,606.89 m place MM8 near
+49,732.14 m. A simulated through-car whose ordinary trip clears that
+point before the alert continues normally. So does a car reaching the
+exit after the estimated reopening. Other through-cars make a
+precautionary turn at the last interchange, wait off the road and
+rejoin after the opening. This can put a driver on the exit ramp a few
+minutes before the first report. Only the reported interval carries the
+closure notice. It describes downstream conditions. The particular
+driver, route to the parking aisle and waiting spot are illustrative.
+
+### Follow the same driver
+
+These commands follow the car that passed the counter at 18:00. Times are
+milliseconds **since leaving Las Vegas**. The last frame shows the car
+moving again 3.2 seconds into the estimated reopening. There is no
+nearby fresh weather in that last frame.
+
+```sh
+./projector --drive-view 1693701103391 1782271 7000 --weather
+./projector --drive-view 1693701103391 1832792 7000 --weather
+./projector --drive-view 1693701103391 3636609 14000 --weather
+./projector --drive-view 1693701103391 26899809 14000 --weather
+```
+
+The first two show the exit ramp and NV 161. The wait begins at
+1,913,392 ms and ends at 26,896,609 ms for this departure. At 18:32:20
+PDT the car is still parked near 35.782056, −115.332608. The second
+counter camera above uses a later departure. To visit Mountain Pass
+at that same instant, [start an independent section in
+California](DRIVESECTION.md). A through trip reaches it hours later.
+
+### Exit geometry and limitations
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
+[ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Request
+this dated [Overpass](https://overpass-api.de/) selection. Keep the
+way nodes and directions.
+
+```overpass
+[out:json][timeout:25][date:"2023-09-03T01:32:00Z"];
+(
+  way(id:14279114,619764756,1188997443,1188997444,
+    697655113,697655110,697655115,697655111,
+    1188997442,14309407,227699758);
+  rel(9696087);
+);
+out body geom;
+```
+
+Project to EPSG:32611. The southbound exit node 137041164 lies at route
+metre 41,775.76. Take the first four ways in order, then 697655113
+inbound, 697655110 as far as node 6551854636 and parking aisle
+697655115. Rejoin 697655110 at 6551854639, leave via 697655111 and
+node 11040414819, then take the last three ways to the southbound
+on-ramp. All consecutive ways share nodes. Relation 9696087 has only
+a from-way in this snapshot. The car avoids leaving by that driveway.
+The simulation cannot certify turn permissions or parking access.
+
+The [steering survey](../../src/tripjeanshape.blood) retains the
+[TRS1](../../tools/terrain/trip_streets.py) Census road alignments for
+both ramps and the crossing. It fits rounded corners, a waiting point
+2.7 m to the side of the short parking aisle and the transitions to
+the surveyed carriageway. The [local painter](../../src/tripjeanflood.blood)
+adds the missing ramp ends and service roads during this diversion.
+Widths and steering are estimates. A continuous 1.12 m buffer on
+either side of the 2,031.794 m path fits the combined pavement.
+The nearest TRB1 footprint is 8.70 m from the centre path and 3.30 m
+from the added paving. The survey joins I15B within a millimetre at
+either end. That precision measures numerical alignment only.
+
+The route ruler advances from 41,620 m to 42,980 m along the loop.
+The parking point corresponds to 42,300 m. These are equivalent
+mainline positions. The speed display follows physical travel along
+the branch. The route clock uses continuous distance and speed at both
+joins, retains the same destination and remains reversible by seeking.
+A section may not start within the diversion and active flood approach.
+Run `blood test --engine native --release --guard -k "Jean diversion"`
+for the alert limits, motion, wait, reopening and separate section.

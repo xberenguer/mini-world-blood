@@ -9,7 +9,7 @@ struct TripFrame {
     field:Vec<u32>,sheet:Vec<u32>,slopes:Vec<f64>,profile:Vec<i32>,depth:Vec<u16>,pixels:Vec<u32>,keys:Vec<u64>
     air:RegionAir=RegionAir{},scan:RegionScan=RegionScan{},incident:i32=0
     incident_grid:Vec<u8>=Vec.filled(0,0u8)
-    primm:TripPrimm=TripPrimm{}
+    primm:TripPrimm=TripPrimm{},jean:bool=false
     plan:Vec<TripStation>,start:i64=0,origin:i64=0,replay:bool=false,halloran:bool=false,car:TripDrive=TripDrive{},view:LaView=LaView{}
 }
 
@@ -47,7 +47,7 @@ fn trip_prepare_replay(mut frame:TripFrame,route:[u8],ms:i64,replay:bool)->bool 
 // not start inside a known closure or truncate the braking envelope.
 fn trip_prepare_section(mut frame:TripFrame,route:[u8],ms:i64,replay:bool,origin:i64)->bool {
     if origin<0 || origin>=427323740 {return false}
-    let eligible=replay && (trip_halloran_window(ms) || trip_primm_window(ms))
+    let eligible=replay && (trip_halloran_window(ms) || trip_primm_window(ms) || trip_jean_window(ms))
     if frame.start!=ms || frame.start==0 || frame.replay!=eligible || frame.origin!=origin {
         frame.start=0
         frame.replay=eligible
@@ -57,6 +57,8 @@ fn trip_prepare_section(mut frame:TripFrame,route:[u8],ms:i64,replay:bool,origin
         frame.halloran=eligible && s<112000.0 && trip_halloran_delay(mut frame.plan,ms)
         frame.primm=if eligible && s<62610.0 {trip_primm_delay(mut frame.plan,ms)} else {TripPrimm{}}
         if (frame.halloran && s>111500.0) || (frame.primm.code!=0 && s>60500.0) {return false}
+        frame.jean=eligible && s<50000.0 && trip_jean_delay(mut frame.plan,ms)
+        if frame.jean && s>41000.0 {return false}
         if ms+trip_total(frame.plan)>TRIP_LAST {return false}
         frame.start=ms
     }
@@ -106,11 +108,13 @@ fn trip_section_render(mut frame:TripFrame,map:TripMap,ms:i64,elapsed:i64,zoom:f
     if !std.f64.is_finite(zoom) || zoom<1.5 || zoom>14.0 ||
         !trip_prepare_section(mut frame,map.route,ms,replay,origin) {return false}
     let car=trip_drive(map.route,frame.plan,elapsed)
-    let v=trip_camera(map.route,car,zoom)
+    if frame.jean {car=trip_jean_car(car)}
+    let v=if frame.jean {trip_jean_camera(map.route,car,zoom)} else {trip_camera(map.route,car,zoom)}
     if v.east<380928.0 || v.north<3763200.0 {return false}
     let now=ms+car.elapsed
     frame.incident=trip_incident(replay,frame.halloran,map.north.len()==I15_RETURN_BYTES,now,car.pin.metre)
     if frame.primm.code!=0 {frame.incident=trip_primm_status(frame.primm,now,car.pin.metre)}
+    if frame.jean {frame.incident=trip_jean_notice(now,car.pin.metre)}
     let wind=region_wind(reports)
     let prior=frame.scan
     frame.scan=region_scan_at(scans,now)
@@ -140,6 +144,9 @@ fn trip_section_render(mut frame:TripFrame,map:TripMap,ms:i64,elapsed:i64,zoom:f
     let weather=TripRain{reports:reports,wind:wind,scan:frame.scan}
     monte_slab(mut frame.field,v,day,frame.air.surface)
     let roads=trip_secondary_weather(mut frame.field,map.streets,v,day,returning,weather,readings)
+    if frame.jean && car.pin.metre>38000.0 && car.pin.metre<47000.0 {
+        trip_jean_pavement(mut frame.field,v,day,weather,readings)
+    }
     let _=trip_wash_ford(mut frame.field,v,map.wash,day,sky.wet,now)
     trip_trunk_weather(mut frame.field,map.route,v,car.pin.metre,day,weather,readings)
     monte_paving(mut frame.field,v,day,frame.air.surface)
@@ -160,7 +167,9 @@ fn trip_section_render(mut frame:TripFrame,map:TripMap,ms:i64,elapsed:i64,zoom:f
         let _=trip_opposing_scene(mut frame.field,v,map.north,map.streets,car.pin,light,now,held,barstow,
             frame.primm.code==4,counter,weather,readings)
     }
-    trip_companion_scene(mut frame.field,v,map.route,car.pin.metre,light,now,held,frame.primm,frame.plan,weather,readings)
+    let off=frame.jean && car.pin.metre>=JEAN_EXIT && car.pin.metre<=JEAN_JOIN
+    let driver=if off {car.pin} else {i15_sample(map.route,car.pin.metre)}
+    trip_companion_scene(mut frame.field,v,map.route,driver,off,light,now,held,frame.primm,frame.plan,weather,readings)
     let p=MapPin{x:car.pin.east,y:car.pin.north}
     trip_car_weather(mut frame.field,v,p,car.pin.de,car.pin.dn,light,car.braking,car.turn,now,frame.air,car.speed)
     trip_station_roof(mut frame.field,map.route,v,light,now)
