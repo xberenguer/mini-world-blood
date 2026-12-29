@@ -1,5 +1,9 @@
 # Earth cloud snapshots
 
+| February 5 at 21:56 UTC | February 12 at 21:56 UTC |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707170160000,35000000,-117000000,11700000,1"><img src="../gallery/weather-earth-storm.webp" alt="Storm over the eastern Pacific and Southern California at 21:56 UTC" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707774960000,35000000,-117000000,11700000,1"><img src="../gallery/weather-earth-clear.webp" alt="More of Southern California visible at the same hour one week later" width="100%"></a> |
+
 The optional global layer uses [NOAA GFS](https://registry.opendata.aws/noaa-gfs-bdp-pds/)
 model estimates. The independent satellite layer uses the [GOES-18](https://registry.opendata.aws/noaa-goes/)
 observation already cached for [MWX1](MOJAVEWEATHER.md). Mini World

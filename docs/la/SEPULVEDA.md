@@ -1,5 +1,9 @@
 # The Los Angeles River below Sepulveda Dam
 
+| Feb 3 at 1:45 p.m. PST | Feb 5 at 1:45 p.m. PST |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1706996700000,-20481000,12257000,12000,wx"><img src="../gallery/weather-la-riverlow.webp" alt="River channel under Sepulveda Boulevard before the storm" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707169500000,-20481000,12257000,12000,wx"><img src="../gallery/weather-la-riverhigh.webp" alt="Brown runoff in the same channel during the rise" width="100%"></a> |
+
 At 07:00 PST on February 4, 2024, [USGS station 11092450](https://waterdata.usgs.gov/monitoring-location/USGS-11092450/)
 recorded 35 ft³/s and 0.91 ft of gauge height. Exactly one day later the
 approved record peaked at 17,400 ft³/s and 13.54 ft. Water rose 3.85 m.

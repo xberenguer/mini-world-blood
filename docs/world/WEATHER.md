@@ -1,0 +1,118 @@
+# One winter storm at four scales
+
+**[Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · **[Los Angeles](https://xberenguer.github.io/mini-world-blood/la/)** · **[I-15](https://xberenguer.github.io/mini-world-blood/drive/)** · **[Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · [Data sources](OBSERVATION-SOURCES.md)
+
+Click any picture for its camera and clock. The February comparisons use 2024 dates.
+Earth shows UTC. The cities and the drive show Pacific time. The four viewers
+share geographic and clock information through links. Each opens its own scene.
+
+## From orbit to the coast
+
+| February 5 at 21:56 UTC | February 12 at 21:56 UTC |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707170160000,35000000,-117000000,11700000,1"><img src="../gallery/weather-earth-storm.webp" alt="Storm over the eastern Pacific and Southern California at 21:56 UTC" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707774960000,35000000,-117000000,11700000,1"><img src="../gallery/weather-earth-clear.webp" alt="More of Southern California visible at the same hour one week later" width="100%"></a> |
+
+| Rain over Los Angeles | The same camera one week later |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,-1000000,-7900000,61,wx"><img src="../gallery/weather-la-storm.webp" alt="Low clouds over the Los Angeles basin and the Santa Monica mountains" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707774960000,-1000000,-7900000,61,wx"><img src="../gallery/weather-la-clear.webp" alt="Hills, street grid and Pacific shoreline visible a week later" width="100%"></a> |
+
+The storm reached Southern California on a Sunday. By Monday afternoon, the Santa
+Monica station reported heavy rain and mist while the valley around Las Vegas
+had light rain in some places and none in others. Compare the [station reports](../la/WEATHERPLAYBACK.md)
+and [five places in Las Vegas](../VEGASWEATHER.md). The sky over the western
+US combines [satellite observations and a global cloud model](EARTHCLOUDS.md).
+The rendered cloud texture and light scattering are approximations.
+
+## A race a day early
+
+| Saturday at 6:16 p.m. | Sunday at 6:16 p.m. |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707012960000,-4207000,-4353000,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-clash.webp"><img src="../gallery/weather-la-clash.gif" alt="Stock cars on the floodlit Coliseum oval a day ahead of schedule" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707099360000,-4207000,-4353000,7000,wx"><img src="../gallery/weather-la-rainout.webp" alt="The unlit, rain-soaked oval at the same time on Sunday" width="100%"></a> |
+
+The [Coliseum moved two races to Saturday](../la/COLISEUM.md#a-saturday-race-before-the-february-2024-storm).
+The cars follow a measured oval. Their spacing and laps are simulated.
+[Still of the race](../gallery/weather-la-clash.webp)
+
+## Sunday evening
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707099660000,-16030000,-13060000,6800,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-lax.webp"><img src="../gallery/weather-la-lax.gif" alt="Runway lighting and a modeled arrival through the rain at LAX" width="100%"></picture></a>
+
+**6:21 p.m. at LAX.** Watch the landing lights move in front of the aircraft.
+[Pilot and station reports](../../tools/terrain/LAX.md#february-4-2024-storm)
+constrain the runway use and weather. The flight, livery, trajectory and
+touchdown second are illustrative. [Still of the landing](../gallery/weather-la-lax.webp)
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707109920000,-18252000,-1316000,4800,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-sawtelle.webp"><img src="../gallery/weather-la-sawtelle.gif" alt="Reflections and spray on I-405 by Olympic Boulevard" width="100%"></picture></a>
+
+**9:12 p.m. on I-405.** Look where the wet glare crosses the road near Olympic.
+The [two flood reports](../la/SAWTELLE.md) place water on the freeway.
+The reflection width, spray and traffic speeds come from the simulation.
+[Still of I-405](../gallery/weather-la-sawtelle.webp)
+
+## After the rain
+
+| Feb 3 at 1:45 p.m. PST | Feb 5 at 1:45 p.m. PST |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1706996700000,-20481000,12257000,12000,wx"><img src="../gallery/weather-la-riverlow.webp" alt="River channel under Sepulveda Boulevard before the storm" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707169500000,-20481000,12257000,12000,wx"><img src="../gallery/weather-la-riverhigh.webp" alt="Brown runoff in the same channel during the rise" width="100%"></a> |
+
+A [USGS gauge](../la/SEPULVEDA.md) drives the river near Sepulveda Boulevard.
+Look for the water changing between the [two banks](../la/SEPULVEDAGROUND.md).
+Depth at any particular point and apparent current are estimates.
+
+| Feb 9 | Feb 12 |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707500399968,88800000,3500,wx"><img src="../gallery/weather-drive-snow.webp" alt="Snow among shrubs beside the Mountain Pass bend" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707759599968,88800000,3500,wx"><img src="../gallery/weather-drive-thaw.webp" alt="The same bend three days later with exposed ground" width="100%"></a> |
+
+The [Mountain Pass snow](I15SNOW.md) uses snow analyses and a satellite pass.
+Street-level coverage is estimated. The road surface cannot tell you
+whether a road was open, plowed or safe to drive.
+
+## Try a different time
+
+| Viewer | What to use | Source and limits |
+| --- | --- | --- |
+| Earth | Choose a UTC date and **NOAA clouds** on the hosted site. | One hour of global GFS cloud estimates. The archive can have gaps or publication delays. The two bundled dates include satellite data. |
+| Los Angeles | Choose **February 2024 · Weather**, then **Play**. For another time, leave the replay and switch on **Weather**. | A local station estimate can differ across neighborhoods. The status shows the source, with more detail on hover. |
+| Drive | Choose **Weather · 2024**. Use the departure clock for other dates. | Weather follows the car as the trip advances. The link uses a departure time and either distance or elapsed time. |
+| Las Vegas | Choose **Weather replays** or use the live airport checkbox under **?**. | The live browser switch uses KLAS. The dated presets can also use radar and satellite data. Try the [wind hold at Bellagio](../BELLAGIOWIND.md). |
+
+The dated examples use 5,154 station reports across 32 stations over selected
+intervals and 18 regional radar and satellite snapshots. No one station sees
+every street. Missing or expired measurements leave room for the simulation.
+Rain accumulated during a previous hour cannot by itself start falling rain.
+Archived conditions can include data released **after** the scene time.
+This is a reconstruction. Use official forecasts and travel information for
+real-world decisions.
+
+The hosted LA and drive controls request public station data from Iowa State
+for the selected date, including recent reports when the clock is live.
+The Earth control requests NOAA model data on AWS for the chosen hour.
+The live Las Vegas control requests the latest KLAS observation from the
+National Weather Service. These options do not use device location, an
+account, personal files or a private API key. The provider receives the
+network request. The packaged replays run without contacting those providers.
+
+## Offline and native use
+
+Download [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/Earth.html), [Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/Los-Angeles.html)
+or [I-15.html](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/I-15.html) and open that file in a desktop browser.
+For native checks, extract [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/observations.zip) into
+a separate local data directory. Keep its source notice. The LA and drive
+commands also need the [LA survey](../la/README.md#rebuild-the-viewer)
+and [road survey](DRIVE.md#reproduce-a-frame) respectively. Keep their
+source notices separate. A local `regional-weather.csv` takes priority over
+`regional-replay.csv`. Use a clean folder to compare the bundled dates.
+
+```sh
+./projector --earth-weather 1707170160000 35000000 -117000000 11700000
+./projector --la-weather 1707099661000 -16030000 -13060000 6800
+./projector --drive-at 1707500399968 88800000 3500 --weather
+./projector --weather-at 1707170160000
+```
+
+The [desktop time dial](../VEGASWEATHER.md) covers the previous 24 hours.
+The Las Vegas browser links open the older dates directly.
+See the [gallery instructions](../../DEVELOPMENT.md#weather-captures) for
+reproducible scenes. [Observation credits](OBSERVATION-SOURCES.md) ·
+[Terrain licences](REGIONAL-TERRAIN.md) · [LA map credits](../la/SOURCES.md) ·
+[Drive credits](DRIVE-SOURCES.md) · Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).

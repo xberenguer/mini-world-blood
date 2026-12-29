@@ -1,5 +1,9 @@
 # Both banks at Sepulveda Boulevard
 
+| Feb 3 at 1:45 p.m. PST | Feb 5 at 1:45 p.m. PST |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1706996700000,-20481000,12257000,12000,wx"><img src="../gallery/weather-la-riverlow.webp" alt="River channel under Sepulveda Boulevard before the storm" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707169500000,-20481000,12257000,12000,wx"><img src="../gallery/weather-la-riverhigh.webp" alt="Brown runoff in the same channel during the rise" width="100%"></a> |
+
 In the [river replay](SEPULVEDA.md), the small footbridge sits just west
 of the boulevard. Its north approach meets a path, service streets run
 between the larger buildings and four parking aisles lie south of the

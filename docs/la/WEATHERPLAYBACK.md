@@ -1,5 +1,11 @@
 # A wet Monday and a clear one
 
+| Rain over Los Angeles | The same camera one week later |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,-1000000,-7900000,61,wx"><img src="../gallery/weather-la-storm.webp" alt="Low clouds over the Los Angeles basin and the Santa Monica mountains" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707774960000,-1000000,-7900000,61,wx"><img src="../gallery/weather-la-clear.webp" alt="Hills, street grid and Pacific shoreline visible a week later" width="100%"></a> |
+
+Try **Feb 4 · LAX landing** in the places menu for Sunday evening. [More replays and data](../world/WEATHER.md)
+
 These six sampler tests compare the [February 2024 atmospheric river](https://www.wpc.ncep.noaa.gov/storm_summaries/event_reviews.php?YYYYMMDD=20240204&product=h2)
 with two dry controls. Choose a station and the UTC milliseconds below.
 Reports are the latest at or before playback, zero to nine minutes old.

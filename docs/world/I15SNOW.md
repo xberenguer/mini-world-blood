@@ -1,5 +1,9 @@
 # Snow on the approaches to Mountain Pass
 
+| Feb 9 | Feb 12 |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707500399968,88800000,3500,wx"><img src="../gallery/weather-drive-snow.webp" alt="Snow among shrubs beside the Mountain Pass bend" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707759599968,88800000,3500,wx"><img src="../gallery/weather-drive-thaw.webp" alt="The same bend three days later with exposed ground" width="100%"></a> |
+
 Use the [I-15 drive](DRIVE.md) at **88.4 km on February 9, 2024**. At 7×
 look for pale ground between the shrubs, on either side of the carriageways.
 At 1.5× the terrain shading continues across snow and bare ground. The car

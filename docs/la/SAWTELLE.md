@@ -1,5 +1,9 @@
 # A flooded stretch of I-405
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707109920000,-18252000,-1316000,4800,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-sawtelle.webp"><img src="../gallery/weather-la-sawtelle.gif" alt="Reflections and spray on I-405 by Olympic Boulevard" width="100%"></picture></a>
+
+[Still frame](../gallery/weather-la-sawtelle.webp) · [Replay guide](../world/WEATHER.md)
+
 At 9:12 p.m. PST on February 4, 2024, look along both carriageways by
 Olympic Boulevard in West Los Angeles. Move the clock ahead by half a
 second to see the taillights and tire spray move through reflected light.

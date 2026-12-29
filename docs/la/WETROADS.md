@@ -1,5 +1,9 @@
 # Wet streets and moving lights
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707109920000,-18252000,-1316000,4800,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-sawtelle.webp"><img src="../gallery/weather-la-sawtelle.gif" alt="Reflections and spray on I-405 by Olympic Boulevard" width="100%"></picture></a>
+
+[Still frame](../gallery/weather-la-sawtelle.webp) · [Where the water was reported](SAWTELLE.md)
+
 A wet evening at North Spring Street brings out the color of each lamp
 and a pair of short wakes behind faster vehicles on US 101. On Broadway
 the wakes shrink in a queue. A stopped car can still reflect its brake lights.
