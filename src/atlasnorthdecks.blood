@@ -1,0 +1,95 @@
+namespace projector
+
+// I15N c63c51e2 x OPP1 00524ffc. Indices in RETURN_SPANS. Sampled
+// I15N centre in UTM metres, then the normal towards I15B and a
+// conservative limit in that direction. These are local upper ways
+// above NB only. No new backwall, lane count or claim about SB.
+// OpenStreetMap contributors, ODbL 1.0 and FHWA NBI. See I15RETURN.
+@derive(Copy)
+struct AtlasNorthDeck {index:u64,east:f64,north:f64,de:f64,dn:f64,stop:f64}
+
+const ATLAS_NORTH_DECKS:[AtlasNorthDeck;6]=[
+    AtlasNorthDeck{index:31,east:457508.439331,north:3780556.009037,de: -0.70284595,dn:0.71134209,stop:15.8},
+    AtlasNorthDeck{index:37,east:465075.043757,north:3809543.582570,de: -0.82834522,dn:0.56021799,stop:16.2},
+    AtlasNorthDeck{index:39,east:469222.718668,north:3816028.141907,de: -0.88846418,dn:0.45894597,stop:13.0},
+    AtlasNorthDeck{index:42,east:471034.673900,north:3820849.210443,de: -0.91696622,dn:0.39896485,stop:12.4},
+    AtlasNorthDeck{index:43,east:471042.443289,north:3820867.204957,de: -0.91716265,dn:0.39851308,stop:12.4},
+    AtlasNorthDeck{index:47,east:484771.692986,north:3845660.333941,de: -0.75877655,dn:0.65135102,stop:17.3}
+]
+
+// Project the registered rectangle and intersect it with one half
+// plane parallel to the facing carriageway. The same edge translates
+// with the upper surface for the solar pass. No full-width TRS1 cut.
+priv fn atlas_north_band(l:AtlasDriveLens,mesh:[MapPin],s:AtlasNorthDeck,shift:MapPin)->TripShadeBand {
+    let e=s.east+shift.x
+    let n=s.north+shift.y
+    if std.f64.abs(e-l.v.east)>l.radius || std.f64.abs(n-l.v.north)>l.radius {return TripShadeBand{}}
+    let p=atlas_drive_pin(l,mesh,e,n)
+    let z=l.v.zoom
+    let d=RETURN_SPANS[s.index]
+    let u=gate_pixels(d.de,d.dn)
+    let w=gate_pixels( -d.dn,d.de)
+    let k=z*d.reach/std.f64.sqrt(d.de*d.de+d.dn*d.dn)
+    let part=AtlasDeckPiece{a:MapPin{x:p.x-k*u.x,y:p.y-k*u.y},b:MapPin{x:p.x+k*u.x,y:p.y+k*u.y},
+        metres:2.0*d.reach,skew:(u.x*w.x+u.y*w.y)/(u.x*w.y-u.y*w.x)}
+    let slab=trip_shade_piece(part,d.width,z)
+    // All six outward normals face screen left. Keep x > cut(y).
+    let tangent=gate_pixels( -s.dn,s.de)
+    let normal=gate_pixels(s.de,s.dn)
+    let slope=tangent.x/tangent.y
+    slab.clipped=true
+    slab.cut=MapPin{x:p.x+z*s.stop*(normal.x-slope*normal.y),y:slope}
+    slab.cut.x+=slope*(slab.a.y-p.y)
+    slab
+}
+
+priv fn atlas_north_collect(mut bands:[TripShadeBand],l:AtlasDriveLens,mesh:[MapPin],shift:MapPin)->u64 {
+    if !l.north_decks {return 0}
+    let count=0u64
+    for s in ATLAS_NORTH_DECKS {
+        let b=atlas_north_band(l,mesh,s,shift)
+        if b.left>=b.right || b.top>=b.past {continue}
+        if count==bands.len() {break}
+        bands[count]=b
+        count+=1
+    }
+    count
+}
+
+// Use the same coverage for the neutral deck tint and the post-traffic
+// restore. Row maxima keep the two real Mojave decks separate even
+// when their subpixel edges overlap. Only the solar pass tapers ends.
+priv fn atlas_north_faces(mut g:[u32],base:[u32],l:AtlasDriveLens,mesh:[MapPin],day:u32,power:u32) {
+    if !l.north_decks || power==0 {return}
+    let parts=[TripShadeBand{};6]
+    let count=atlas_north_collect(mut parts,l,mesh,MapPin{})
+    if count==0 {return}
+    let tint=twilight(0x85827e,0x2b2931,day)
+    let top=832i32
+    let past=0i32
+    for i in 0u64..count {
+        parts[i].edge=0.0
+        top=std.num.min(top,parts[i].top)
+        past=std.num.max(past,parts[i].past)
+    }
+    let row=[0u8;1280]
+    for y in top..past {
+        let lo=1280i32
+        let hi=0i32
+        for b in parts[..count] {
+            if y<b.top || y>=b.past {continue}
+            trip_shade_row(mut row,b,y,255.0,0.0)
+            lo=std.num.min(lo,b.left)
+            hi=std.num.max(hi,b.right)
+        }
+        for x in lo..hi {
+            let k=x.to_u64()
+            let weight=row[k].to_u32()
+            if weight==0 {continue}
+            row[k]=0
+            let i=(1280*y+x).to_u64()
+            if base.len()==g.len() {g[i]=base[i]}
+            else {g[i]=twilight(tint,g[i],(weight*power+127)/255)}
+        }
+    }
+}
