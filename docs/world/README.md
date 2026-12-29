@@ -34,9 +34,25 @@ replaces `earth.ppm` after verifying every glyph. In the examples the camera
 stays over Los Angeles from daylight into the night. Try either pole or the
 date line. A ray that misses the planet leaves the camera where it was.
 
-[Explore the passes offline](https://github.com/xberenguer/mini-world-blood/releases/download/weather-days-20261229/Regional.html).
-The [50 m relief survey](MOJAVERELIEF.md) shows gullies and ridges
-along the drive. Select Cajon, Halloran or Jean to compare slopes.
+[Explore the Mojave offline](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-regional-20261229/Regional.html). Open the downloaded file, select Charleston Peak or Telescope Peak and change the hour. The [50 m surface](MOJAVERELIEF.md) covers 122,880 km², including terrain far from the freeway. Compare [seven connected paths](MOJAVENETWORK.md) or select your own stops. The separate drive simulates one car.
+
+With [all three survey files](https://github.com/xberenguer/mini-world-blood/releases/tag/mojave-regional-20261229) in the current directory, use these examples for the surrounding roads, the long route through Kelso and a position 176,124 m from its start.
+
+```sh
+./projector --mojave-view 1798480800000 617169 4014930 25 --roads
+./projector --mojave-view 1798480800000 512000 3886000 300 --path 7
+./projector --mojave-view 1798480800000 512000 3886000 35 --path 7 176124
+```
+
+To build the offline viewer, run the following from a checkout with the normal Blood web tools installed. Use a new output directory and the matching files from the release.
+
+```sh
+bash web/mojave/build.sh "$out/atlas.wasm"
+python3 -BS web/mojave/assemble.py "$out/atlas.wasm" "$out/Regional.html" \
+  --survey "$maps/mojave.bin" --relief "$maps/mojave-relief.bin" \
+  --network "$maps/mojave-network.bin"
+node tests/mojave.cjs "$out/Regional.html"
+```
 
 The [regional view](MOJAVEPACK.md) uses UTM 11N easting, northing and
 metres per sample. Its [I-15 route](MOJAVEROAD.md) follows the centre of the
@@ -59,6 +75,8 @@ carriageway, lane profile and dated closures remain the reference drive.
 | 3. Demonstrate alternatives | Trace distinct connected itineraries through verified junctions. Allow selecting a road and following its distance in either direction. | Recompute the chain and length. Inspect the overlaps and actual changes of highway. Reject disconnected stops. Describe these as map traces while directions and turns are unknown. |
 | 4. Make each route drivable | Verify each carriageway, ramp, crossing level, permitted turns, closure period and road profile. Add detailed ground strips around accepted roads. | Run the same vehicle continuously from an origin to a destination, in each supported direction. Check merges, waits, time jumps, replay, return trips and road closures. |
 | 5. Fill out the region | Work outwards to local connectors, town streets and trailheads. Add drainage, rock, vegetation, land use, buildings, night lights and activity from dated evidence. | Check coverage by area and connected road length. Compare the same camera across seasons and weather. Retest Linux, macOS and the browser as each layer lands. |
+
+The regional viewer now supports steps 1–3 with 50 m relief, 10,436.1 km of mapped edges and seven comparison paths. The 319 separate components include roads clipped at survey boundaries. For step 4, check Baker Boulevard first. Its 5.39 km branch fits inside the existing detailed ground survey. Next, check the Foothill Freeway and I-605, the National Trails Highway through Helendale, and I-215 through San Bernardino. Confirm ramp direction and turns before moving a simulated car onto any of them.
 
 Use one clock and geographic reference across the region. Load detail
 near the camera, keep the existing offline view working and preserve

@@ -6,6 +6,21 @@
 
 ## 29 December 2026
 
+### Beyond I-15
+
+[Explore the Mojave offline](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-regional-20261229/Regional.html) or compare
+[the two relief surveys](docs/world/MOJAVERELIEF.md) at the same hour.
+The 50 m terrain now reaches all 49,152,000 sample centers in the
+384 × 320 km region. [Seven traces and custom stops](docs/world/MOJAVENETWORK.md)
+use public road centerlines across three counties. The existing drive
+continues to use its own measured lane geometry.
+
+All 25 new road frames matched on macOS and Linux. The offline browser
+test matched 52 native views and repeated selections, including recovery
+from disconnected stops. The 200 m survey and the older 50 m corridor
+file remain usable. [Next steps](docs/world/README.md#connect-the-valleys-passes-and-roads-between-the-two-cities)
+start with checking the ramps and directions through Baker.
+
 ### Stough Canyon and the Halloran queue
 
 Compare [Burbank's open trail and heat closure](docs/la/STOUGH.md).
