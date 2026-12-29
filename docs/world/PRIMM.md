@@ -8,6 +8,10 @@ wait. It gives no current travel information.
 
 ## Why the driver stops
 
+| 01:00 · approaching the line | 05:00 · modeled restart |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#trip=1677054173073,2264927,14000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-drive-primm.webp"><img src="../gallery/weather-drive-primm.gif" alt="Brake lights in a southbound queue at Primm" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#trip=1677054173073,16673927,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-drive-primm-release.webp"><img src="../gallery/weather-drive-primm-release.gif" alt="The line starts to move in the estimated reopening window" width="100%"></picture></a> |
+
 Times are Pacific standard time, UTC−8. The simulation checks when the
 ordinary southbound trip would reach West Primm Boulevard at route metre
 62,006.22. A car due there in either interval waits upstream of the exit.

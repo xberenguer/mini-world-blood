@@ -26,6 +26,10 @@ For 2026, match the venue and home club, then use each game's official date, sch
 
 ## The September 2023 rainout
 
+| September 1 · rainout | September 2 · changing sides |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1693620300000,-9728,3780,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-aviators-cleared.webp"><img src="gallery/weather-vegas-aviators-cleared.gif" alt="An empty diamond under the September 1 storm"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1693697275740,-9728,3780,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-aviators-sides.webp"><img src="gallery/weather-vegas-aviators-sides.gif" alt="Players crossing the diamond between half innings"></picture></a> |
+
 The [club advertised](https://www.milb.com/app-firstpitch/las-vegas/press-release/aviators-host-salt-lake-sacramento-in-12-game-homestand-from-august-29-september) a Friday, September 1 game at 7:05 p.m. PDT. By [5:50 p.m.](https://www.fox5vegas.com/2023/09/01/las-vegas-first-friday-celebration-canceled-due-weather/?outputType=amp) the team had postponed it for weather and field conditions. [Saturday gates](https://www.reviewjournal.com/sports/aviators/las-vegas-ballpark-sees-first-ever-rainout-aviators-game-postponed-2898088/) were set for 2:30 p.m. with two seven-inning games scheduled to begin at 4:05. The [official schedule](https://statsapi.mlb.com/api/v1/schedule?sportId=11&teamId=400&startDate=2023-09-01&endDate=2023-09-02) ties Friday's rainout to Saturday's second game.
 
 Compare the quiet diamond at Friday's scheduled start with the changing sides at 4:27:55 p.m. Saturday. Hold the Summerlin camera at (−9728, 3780). With matching surveys and local weather packets, run

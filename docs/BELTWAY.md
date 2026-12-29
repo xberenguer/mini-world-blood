@@ -159,6 +159,8 @@ To repeat the wet view, use `./projector --weather-proof 1707149458300 3772 2140
 
 ## Airport traffic before the northbound merge
 
+<a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707149566900,4474,1456,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-connector.webp"><img src="gallery/weather-vegas-connector.gif" alt="Brake lights on the airport connector as cars close the gap ahead of the merge"></picture></a>
+
 [Watch five cars approach the merge](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707149569500,4474,1456,wx)
 at 08:12:49 PST on February 5, 2024. Follow the diagonal toward the upper
 left between the airport flyover and Pilot Road. Compare [08:22:30 as speeds

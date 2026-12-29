@@ -17,6 +17,10 @@ partition. Its wake narrows as the swimmer turns, then opens out again.
 
 ## What changed
 
+| February 5 · closed | February 12 · simulated laps |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707162960000,-13271000,-14659000,7000,wx"><img src="../gallery/weather-la-wiseburn-rain.webp" alt="Empty swimming lanes at Wiseburn on the closure date"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707767760000,-13271000,-14659000,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-wiseburn.webp"><img src="../gallery/weather-la-wiseburn.gif" alt="Swimmers turn at the ends of both short courses"></picture></a> |
+
 At 10:52 PM on February 4, [El Segundo announced](https://content.govdelivery.com/accounts/CAELSEGUNDO/bulletins/388b5e1)
 a full closure for Monday because of heavy rain and possible flooding.
 The notice names the aquatics center and anticipates normal hours on

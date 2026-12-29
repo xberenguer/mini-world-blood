@@ -8,6 +8,8 @@ traffic keeps its ordinary pace.
 
 ## Two reports in the rain
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707113710000,245000,-3268000,12500,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-alameda.webp"><img src="../gallery/weather-la-alameda.gif" alt="Brake lights and broad reflections on the flooded eastbound side of I-10"></picture></a>
+
 The [National Weather Service in Los Angeles](https://mesonet.agron.iastate.edu/api/1/nwstext/202402121340-KLOX-NWUS56-LSRLOX)
 recorded two law enforcement reports as flash floods. At 10:14 p.m.
 several eastbound lanes were flooded between Central Avenue and Alameda
