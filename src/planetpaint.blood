@@ -143,7 +143,8 @@ fn atlas_frame(mut a:AtlasSession,map:LaSurvey,orders:std.sync.Channel<LaOrder>,
         }
         else {local=v.zoom>0.25 && std.f64.abs(v.east)<20000.0 && std.f64.abs(v.north)<20000.0}
     }
-    if !dirty && !w.near && (!local || (wall-a.refresh<32 && ms/1000==a.last/1000)) {return false}
+    if !dirty && !w.near && (!local || (wall-a.refresh<32 && ms/1000==a.last/1000)) &&
+            atlas_traffic_tick(a.road_plan,phase)==a.road_tick {return false}
     let selecting=(a.last<0 || a.land.arrival>=0) && !a.input.drag && !a.input.pinch && a.flight.span==0
     a.last=ms;a.refresh=wall;a.input.dirty=false
     let core=local && planet_fade(v.zoom,wide)>=1.0 &&
@@ -161,10 +162,24 @@ fn atlas_frame(mut a:AtlasSession,map:LaSurvey,orders:std.sync.Channel<LaOrder>,
         }
     }
     if wide && dirty && !joined {la_orbit_under(mut a.base,mut a.orbit,map.basin,view)}
-    if dirty && !core && a.drive_ready {
-        let _=atlas_drive_mesh(mut a.base,a.drive.route,a.drive.streets,view,ms,phase,a.ground.mesh)
+    // Keep the clean surveyed backdrop separate. Moving objects can rewind,
+    // disappear or leave the field without leaving traces in the next frame.
+    if dirty {
+        a.drive_pulse=pulse
+        a.road_plan=.None
+        if !core && a.drive_ready &&
+            atlas_drive_mesh(mut a.base,a.drive.route,a.drive.streets,view,ms,phase,a.ground.mesh) {
+            a.road_plan=atlas_traffic_plan(a.drive.route,view)
+        }
     }
-    if dirty {a.drive_pulse=pulse}
+    a.road_tick=atlas_traffic_tick(a.road_plan,phase)
+    let moving=false
+    if a.road_tick>=0 && view.alt<=PLANET_LEVEL {
+        // At this altitude the curved LA compositor cannot own basin.
+        if a.basin.len()!=a.base.len() {a.basin=Vec.filled(1280*832,0u32)}
+        moving=atlas_traffic_paint(mut a.basin,a.base,a.drive.route,a.ground.mesh,
+            a.road_plan,ms,phase)
+    }
     let painted=false
     if local {
         if threaded && wide {
@@ -177,8 +192,12 @@ fn atlas_frame(mut a:AtlasSession,map:LaSurvey,orders:std.sync.Channel<LaOrder>,
             planet_basin_mesh(mut a.basin,a.scene.surface,a.base,view,v,a.ground.mesh)
             return convert(mut a.scene.pixels,a.basin,mut a.scene.keys)>=0
         }
-        if !core {planet_wash(mut a.scene.surface,a.base,v,wide)}
-    } else if !w.near {return convert(mut a.scene.pixels,a.base,mut a.scene.keys)>=0}
+        if moving {planet_wash(mut a.scene.surface,a.basin,v,wide)}
+        else if !core {planet_wash(mut a.scene.surface,a.base,v,wide)}
+    } else if !w.near {
+        if moving {return convert(mut a.scene.pixels,a.basin,mut a.scene.keys)>=0}
+        return convert(mut a.scene.pixels,a.base,mut a.scene.keys)>=0
+    } else if moving {planet_overlay(mut a.scene.surface,a.basin,valley,w,view.alt)}
     else {planet_overlay(mut a.scene.surface,a.base,valley,w,view.alt)}
     convert(mut a.scene.pixels,a.scene.surface,mut a.scene.keys)>=0
 }
