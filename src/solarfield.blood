@@ -16,6 +16,7 @@ struct SolarGrid {
     // A survey-only centre has no illustration to protect. A streaming
     // host can also encounter a map file from a different generation.
     survey_center:bool=false,bands:i32=3
+    east:EastHouses=EastHouses{}
     plants:GrowingMap=GrowingMap{}
     landmarks:NorthSites=NorthSites{}
 }
@@ -275,22 +276,41 @@ fn solar_row(mut dst:[u32],x:i32,y:i32,grid:SolarGrid) {
     if top<0 || top>=SUN_H {return}
     if x<WEST_LEFT && grid.summerlin is .Some(outer) {
         let k=(row*WEST_SUN_W*2).to_u64()
-        solar_samples(mut dst,x,y,grid,shade,outer[k..k+2*WEST_SUN_W.to_u64()],SUMMERLIN_LEFT,grid.x+2*WEST_SUN_W)
+        solar_samples(mut dst,x,y,grid,shade,outer[k..k+2*WEST_SUN_W.to_u64()],SUMMERLIN_LEFT,grid.x+2*WEST_SUN_W,[])
     }
     if x<NORTH_LEFT && x+dst.len().to_i32()>WEST_LEFT && grid.west is .Some(west) {
         let k=(row*WEST_SUN_W*2).to_u64()
-        solar_samples(mut dst,x,y,grid,shade,west[k..k+2*WEST_SUN_W.to_u64()],WEST_LEFT,grid.x+WEST_SUN_W)
+        solar_samples(mut dst,x,y,grid,shade,west[k..k+2*WEST_SUN_W.to_u64()],WEST_LEFT,grid.x+WEST_SUN_W,[])
     }
     if x+dst.len().to_i32()>NORTH_LEFT {
         let k=32u64+(row*SOLAR_W*2).to_u64()
-        solar_samples(mut dst,x,y,grid,shade,data[k..k+2*SOLAR_W.to_u64()],NORTH_LEFT,grid.x)
+        solar_samples(mut dst,x,y,grid,shade,data[k..k+2*SOLAR_W.to_u64()],NORTH_LEFT,grid.x,[])
+    }
+}
+
+// Eastern infill can share a receiver with the existing solar field.
+// Combine both casts before shading. Never darken a road twice. This
+// strip lies wholly within the eastern file, far beyond the art plate.
+fn solar_east(mut dst:[u32],x:i32,y:i32,grid:SolarGrid,marks:[u32]) {
+    growing_row(mut dst,x,y,grid.plants)
+    let row=(y-NORTH_TOP)/2
+    if grid.strength>0 && grid.bands>=3 && row>=grid.y && row<grid.y+SUN_H &&
+            grid.data is .Some(data) && grid.shade is .Some(shade) {
+        let k=32u64+(row*SOLAR_W*2).to_u64()
+        solar_samples(mut dst,x,y,grid,shade,data[k..k+2*SOLAR_W.to_u64()],NORTH_LEFT,grid.x,marks)
+    }
+    // When SUN1 is unavailable no receiver has been verified. Preserve
+    // the roofs but leave other surfaces at their existing exposure.
+    for i in 0u64..marks.len() {
+        let v=marks[i]
+        if v>=EAST_SURFACE {dst[i]=v&0xffffff}
     }
 }
 
 // Each two-byte tile covers two samples across, so the length of one
 // packed row is also its ground width. Clip before dividing or taking
 // the bit offset. In particular x = -868 is the last west sample.
-priv fn solar_samples(mut dst:[u32],x:i32,y:i32,grid:SolarGrid,shade:[u8],tiles:[u8],left:i32,ox:i32) {
+priv fn solar_samples(mut dst:[u32],x:i32,y:i32,grid:SolarGrid,shade:[u8],tiles:[u8],left:i32,ox:i32,marks:[u32]) {
     let start=x-left
     let first=std.num.max(0,std.num.max(0,2*ox)-start)
     let last=std.num.min(dst.len().to_i32(),std.num.min(tiles.len().to_i32(),2*(ox+SUN_W))-start)
@@ -305,7 +325,8 @@ priv fn solar_samples(mut dst:[u32],x:i32,y:i32,grid:SolarGrid,shade:[u8],tiles:
         let w=if shade.len()==2*SUN_TILES && tiles[2*u.to_u64()]==0 {
             solar_weight(shade,at,col,row)
         } else {shade[at].to_i32()}
-        if w==0 {continue}
+        let extra=if i<marks.len() && marks[i]<128 {marks[i].to_i32()} else {0i32}
+        if w==0 && extra==0 {continue}
         let bit=(col%2+2*(row%2)).to_u8()
         if (tiles[1+2*u.to_u64()]&(1u8<<bit))==0 {continue}
         // The illustration has its own lighting. Ease into the public
@@ -313,7 +334,7 @@ priv fn solar_samples(mut dst:[u32],x:i32,y:i32,grid:SolarGrid,shade:[u8],tiles:
         let px=x+i.to_i32()
         if grid.bands<3 && (px>=MAP_RIGHT || y>=MAP_H) {continue}
         if grid.bands<2 && (px<MAP_LEFT || y<0) {continue}
-        let power=(w*grid.strength+127)/255
+        let power=std.num.max(extra,(w*grid.strength+127)/255)
         if !grid.survey_center {
             let gap=std.num.max(std.num.max(MAP_LEFT-px,px-1379),std.num.max(-y,y-831))
             if gap<12 {power=power*std.num.max(0,gap)/12}
