@@ -12,25 +12,25 @@ const requested = new Set();
 let corrupt=false;
 let url = pathToFileURL(file).href;
 // Exercise the deployed directory through an isolated loopback origin.
-// Only serve the assembled HTML and hash-named layers next to it.
+// Only serve the assembled HTML and hash-named drive or shared LA layers.
 async function serve() {
   const {createServer} = require('node:http');
   const {createReadStream} = require('node:fs');
   const {dirname} = require('node:path');
   const app = createServer((req,res) => {
-    const layer = /^\/drive\/([0-9a-f]{64}\.gz)$/.exec(req.url);
+    const layer = /^\/(drive|la)\/([0-9a-f]{64}\.gz)$/.exec(req.url);
     if (req.method !== 'GET' || (!layer && req.url !== '/drive/')) {
       res.writeHead(404).end();
       return;
     }
     if (corrupt && layer) { res.writeHead(200).end('broken'); return; }
-    const stream = createReadStream(layer ? join(dirname(file),layer[1]) : file);
+    const stream = createReadStream(layer ? join(dirname(file),'..',layer[1],layer[2]) : file);
     stream.on('error', () => res.destroy());
     res.setHeader('Content-Type',layer ? 'application/gzip' : 'text/html; charset=utf-8');
     if (layer) {
-      requested.add(layer[1]);
+      requested.add(req.url);
       // Both pre-decompressed responses and actual archives must work.
-      if (parseInt(layer[1][0],16) < 8) res.setHeader('Content-Encoding','gzip');
+      if (parseInt(layer[2][0],16) < 8) res.setHeader('Content-Encoding','gzip');
       res.setHeader('Cache-Control','public, max-age=86400, immutable');
     }
     stream.pipe(res);
@@ -110,8 +110,16 @@ const wait = (p,fn,arg) => p.waitForFunction(fn,arg,{timeout:18000});
 async function test(browser) {
   const ctx=await browser.newContext({offline:!hosted,viewport:{width:1280,height:800}});
   const errors=[];
+  const allowed = new Set();
+  if (hosted) {
+    allowed.add(url);
+    const entry = / data-archive="([0-9a-f]{64})"(?: data-share="(la)")?/g;
+    for (const [,key,share] of readFileSync(file,'utf8').matchAll(entry)) {
+      allowed.add(new URL((share?'../la/':'./')+key+'.gz',url).href);
+    }
+  }
   ctx.on('request',req=>{
-    if (/^https?:/.test(req.url()) && !(hosted && req.url().startsWith(url))) errors.push('external request');
+    if (/^https?:/.test(req.url()) && !allowed.has(req.url().split('#')[0])) errors.push('external request');
   });
   async function open(fragment='') {
     const p=await ctx.newPage();

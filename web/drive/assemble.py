@@ -62,7 +62,7 @@ def script(name):
     return text
 
 
-def assemble(wasm, folder, target, online=False):
+def assemble(wasm, folder, target, online=False, *, shared=None):
     if (wasm.is_symlink() or not wasm.is_file() or not 8 <= wasm.stat().st_size <= 8*1024*1024
             or target.exists() or target.is_symlink() or target.resolve().is_relative_to(BASE.parents[1])):
         raise ValueError("Use a regular Wasm file and a fresh destination outside the checkout")
@@ -74,7 +74,21 @@ def assemble(wasm, folder, target, online=False):
         pins.extend(DRIVE_WEATHER)
     layers = [read(folder,p) for p in pins]
     content = (BASE/"index.html").read_text()
-    files = [payload(code,None)] + [payload(data, target.parent if online else None) for data in layers]
+    files = [payload(code, None)]
+    if shared and (not online or len(pins) == len(PINS)
+                   or set(shared) != {pin[0] for pin in DRIVE_WEATHER[:2]}):
+        raise ValueError("Expected exactly the regional grid and station report layers")
+    for (name, size, digest), data in zip(pins, layers):
+        if shared and name in shared:
+            # These came from the same validated archive as the drive's own
+            # snow survey. Reuse the verified gzip stream.
+            key = shared[name]
+            if len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
+                raise ValueError("Invalid shared layer digest")
+            files.append(f'<script type="application/octet-stream" data-size="{size}" '
+                         f'data-digest="{digest}" data-archive="{key}" data-share="la"></script>')
+        else:
+            files.append(payload(data, target.parent if online else None))
     replacements = {"@@TERRAIN_NOTICE@@": (BASE.parent/"terrain-notice.html").read_text(encoding="utf-8"),
                     "@@FILES@@":"\n".join(files) + regional_worker(online),
                     "@@WORKER@@":script("../weather/wire.js") + "\n" + script("worker.js"),

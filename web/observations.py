@@ -1,5 +1,7 @@
 """Strict allow-list for the optional public observation archive."""
 import hashlib
+import re
+from gzip import GzipFile
 from pathlib import Path
 import stat
 from io import BytesIO
@@ -21,6 +23,38 @@ DRIVE_WEATHER = (FIELD, REPORTS, SNOW)
 EARTH_WEATHER = (EARTH, MODEL, WEST, FIELD)
 ARCHIVE_SIZE = 24225693
 ARCHIVE_SHA = "6b1f9f377ad68dfa23a8e6ee9b3b3db0166b31c75e2f2f53840c9f22eafd915a"
+
+
+def find_layer(folder, page, pin):
+    _, size, digest = pin
+    pattern = (rf'data-size="{size}" data-archive="([0-9a-f]{{64}})" '
+               rf'data-codec="raw" data-digest="{digest}"')
+    hits = re.findall(pattern, page)
+    if len(hits) != 1:
+        raise ValueError("Expected one shared LA observation layer")
+    key = hits[0]
+    src = folder / (key + ".gz")
+    if src.is_symlink() or not src.is_file() or src.stat().st_size > size+65536:
+        raise ValueError("Invalid weather layer")
+    wire = src.read_bytes()
+    if hashlib.sha256(wire).hexdigest() != key:
+        raise ValueError("Unexpected gzip digest")
+    with GzipFile(fileobj=BytesIO(wire)) as stream:
+        raw = stream.read(size+1)
+    if len(raw) != size or hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError("Unexpected observation data")
+    return key
+
+
+def shared_keys(site):
+    """Verify both stored LA streams before another viewer links to them."""
+    la = site / "la"
+    source = la / "index.html"
+    if (la.is_symlink() or source.is_symlink() or not source.is_file()
+            or source.stat().st_size > 4*1024*1024):
+        raise ValueError("Missing or invalid LA page")
+    page = source.read_text(encoding="utf-8")
+    return {pin[0]: find_layer(la, page, pin) for pin in (FIELD, REPORTS)}
 
 
 def unpack_weather(path, output, layers):

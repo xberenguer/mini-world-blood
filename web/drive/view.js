@@ -320,13 +320,16 @@ async function init() {
   // each layer against the exact edition selected by the assembler.
   if (nodes.length!==driveSizes.length) throw new Error('Missing drive layer.');
   const files=Array.from(nodes,(el,i)=>{
-    const {size,digest,archive}=el.dataset;
+    const {size,digest,archive,share}=el.dataset;
+    if (share!==undefined && (share!=='la' || !bundled || !archive || (i!==9 && i!==10))) {
+      throw new Error('Invalid shared layer.');
+    }
     if (!/^[a-f0-9]{64}$/.test(digest) || size!==String(driveSizes[i])) {
       throw new Error('Invalid layer manifest.');
     }
     if (archive) {
       if (!/^[a-f0-9]{64}$/.test(archive) || el.textContent) throw new Error('Invalid survey path.');
-      const url=new URL('./'+archive+'.gz',location.href);
+      const url=new URL((share?'../la/':'./')+archive+'.gz',location.href);
       if (url.origin!==location.origin) throw new Error('Invalid survey origin.');
       return {size:+size,digest,href:url.href};
     }
