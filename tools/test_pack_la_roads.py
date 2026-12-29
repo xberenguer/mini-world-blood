@@ -1,7 +1,7 @@
 """Offline district pack checks. No external map data needed."""
 import unittest
-from pack_la_roads import (BRIDGE, ECHO, HEADER, LIGHT, ONE, ROAD, TUNNEL, clip,
-                           geometry, lights, local, pack, pieces, section)
+from pack_la_roads import (BRIDGE, ECHO, HEADER, LIGHT, ONE, ORIGIN, ROAD, SOUTH, TUNNEL, clip,
+                           earlier, geometry, lights, local, pack, pieces, section)
 
 
 class TestLARoads(unittest.TestCase):
@@ -26,6 +26,24 @@ class TestLARoads(unittest.TestCase):
                          [(-3000, 500, -2000, 1500), (-1500, 2000, 0, 3500)])
         self.assertEqual(section({'highway': 'residential', 'width': "19'6\""})[0], 48)
         self.assertTrue(section({'highway': 'residential', 'oneway': '-1'})[3] & ONE)
+
+    def test_south_and_subsequent_district_ownership(self):
+        def fragments(center, a, b):
+            shift = tuple(x-y for x, y in zip(center, ORIGIN))
+            start, stop = (tuple(256*x for x in q) for q in (a, b))
+            return [tuple(v/16+s for v, s in zip(line, shift*2))
+                    for line, _ in pieces(start, stop, center)]
+
+        self.assertEqual(earlier(ORIGIN), ())
+        self.assertEqual(earlier(SOUTH), (ORIGIN,))
+        self.assertEqual(fragments(SOUTH, (-5000, -1000), (0, -1000)), [(-4750, -1000, -2000, -1000)])
+        self.assertEqual(fragments(SOUTH, (-1000, 0), (-1000, -5000)), [(-1000, -2000, -1000, -4750)])
+        self.assertEqual(fragments(SOUTH, (-2000, -1800), (-2000, -1000)), [])
+        self.assertEqual(fragments(SOUTH, (-3000, -1500), (-1500, -3000)), [(-3000, -1500, -1500, -3000)])
+        west = (ORIGIN[0]-3000, ORIGIN[1])
+        self.assertEqual(earlier(west), (ORIGIN, ECHO, SOUTH))
+        self.assertEqual(fragments(west, (-3000, -2200), (-3000, 2200)), [(-3000, -750, -3000, 250)])
+        self.assertEqual(fragments(west, (-1500, -2200), (-1500, 2200)), [])
 
     def test_vehicle_classes_and_access(self):
         for tags in ({'highway': 'service'}, {'highway': 'service', 'service': 'parking_aisle'},
@@ -58,6 +76,9 @@ class TestLARoads(unittest.TestCase):
         edge = [(-8320, -20000, -8000, -20000, *roads[1][4:])]
         nearby = [fixture(x, 1000) for x in (-2001, -2000, -1999)]
         self.assertEqual(lights(nearby, edge, ECHO), [(-8016, -20000, 2, 70)])
+        edge = [(12000, 11680, 12000, 12000, *roads[1][4:])]
+        nearby = [fixture(-2000, y) for y in (-2001, -2000, -1999)]
+        self.assertEqual(lights(nearby, edge, SOUTH), [(12000, 11984, 2, 70)])
         data = pack(roads, lamps)
         self.assertEqual(len(data), HEADER.size + 3*ROAD.size + LIGHT.size)
         self.assertEqual(HEADER.unpack_from(data)[16:], (0, 0, 0, 1, 2, 3, 3, 3))

@@ -94,6 +94,32 @@ The probe checks the 36 road ends on the shared boundary in both directions. Eac
 | 9 | Western join | −2,000, 1,300 | 4 | 474 |
 | 10 | Both districts | −750, 1,125 | 0.34 | 16,011 |
 
+## Optional South Park roads
+
+This third 4 km window has UTM center (382538, 3766064), or (−2750, −2750) metres from City Hall. The original district owns the 1,250 × 1,250 m overlap, leaving 14.4375 km² of new coverage. All 34 shared road ends match the downtown edition on position, width, lane count, class, flags and grade. The largest difference in dash phase at those joins is 0.246 m.
+
+**Loading.** Preserve the existing Civic and Echo files. The additional numerical file is `la-south-roads.bin` at 176,410 bytes. Its SHA-256 is `76db0dc4e44c8bf37dc5f13c8cfa1793f072ee14ab13a136695293fa73afc6a9` and CRC32C is `9c0e208e`. Bound input by `LA_SOUTH_ROAD_BYTES`, check `la_south_roads_valid(data)` once and retain the validated bytes. Skip this layer for a missing or invalid add-on. Call `la_south_roads(mut view,data,v,day)` after the other roads and before buildings when refreshing the static cache. Use the same City Hall camera and light level. Invalidate that cache if the enabled district set changes.
+
+The © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) snapshot uses the same timestamp and ODbL terms as downtown. Of 12,423 ways returned, 2,099 contribute 8,767 segments over 270.466 km. These include 714 elevated bridge and three hidden tunnel segments. Construction on West Pico Boulevard between Figueroa Street and L.A. Live Way is omitted from the open network, consistent with the [Convention Center's December 2025 through March 2028 closure notice](https://www.laconventioncenter.com/visit/visit/getting-here). The December 29 [Bureau of Street Lighting](https://maps.lacity.org/lahub/rest/services/Bureau_of_Street_Lighting/MapServer/0) responses at offsets 0, 4000 and 8000 contain 8,364 records. The selection keeps 6,007 distinct positions.
+
+```sh
+python3 tools/pack_la_roads.py --plan -2750 -2750
+python3 tools/pack_la_roads.py --south SOUTH_INPUT /tmp/la-south-roads.bin
+tools/check_la_roads.sh /tmp/la-roads.bin /tmp/la-three-frames /tmp/la-echo-roads.bin /tmp/la-south-roads.bin
+```
+
+The first command prints the exact Overpass query and lighting envelope. All other light query parameters match downtown. Planning is offline. For another window, pass its City Hall offsets in whole metres, review both responses and pin their hashes, date and final pack digest in `DISTRICTS`. Append the window after its predecessors. The packer subtracts the union of earlier intersecting squares in Q8 before rounding road endpoints to Q4. A fixture exactly on a shared boundary belongs to the earliest window. Each new edition also needs a validated loader and a seam check against every adjacent edition.
+
+The probe with both optional packs renders the eleven original views unchanged, verifies joins in both directions and checks six more printable 5×7 frames. Three clean macOS release builds reproduced all seventeen byte for byte.
+
+| Index | Check | Local east, north in m | Zoom | Visible segments including edge padding |
+| --- | --- | --- | ---: | ---: |
+| 11 | Figueroa at 11th Street | −2,074, −1,091 | 4 | 431 |
+| 12 and 13 | Santa Monica and Harbor freeways by day and night | −2,892, −1,700 | 3 | 1,307 |
+| 14 | Figueroa at Exposition Boulevard | −3,686, −3,890 | 3 | 762 |
+| 15 | Southwest corner of the downtown square | −2,000, −2,000 | 4 | 724 |
+| 16 | All three districts | −1,375, −250 | 0.28 | 24,775 |
+
 ## US 101 through traffic
 
 Call `la_traffic(mut view,depth,roads,v,ms,day)` on a fresh copy of the cached 1280×832 ground, streets and buildings. The u16 building depth uses zero for open ground. The pilot reads the same validated downtown road edition. It returns the number of vehicles that changed a working pixel. Finish the scene before the 5×7 pass.
@@ -158,7 +184,7 @@ Each frame passed the printable 5×7 cell check. All twelve frames repeated byte
 
 ## Street lighting after dusk
 
-The two districts share 9,688 selected fixtures. The Bureau of Street Lighting inventory classifies 8,972 as LED and 634 as high-pressure sodium. The remaining 82 use the other lamp families accepted by the packer. Each fixture uses its surveyed position. The [Bureau's notes on streetlights](https://www.lalights.lacity.org/residents/stlighting_and_benefits_of_stlights.html) describe a range of LED colors, generally on the warmer side. In this illustration sodium is amber and LED colors run from warm to cooler white according to the nominal power group. The color assignment, reach and brightness are simulated. The inventory does not specify the color temperature of each selected fixture.
+The original downtown and Echo Park districts share 9,688 selected fixtures. The Bureau of Street Lighting inventory classifies 8,972 as LED and 634 as high-pressure sodium. The remaining 82 use the other lamp families accepted by the packer. Each fixture uses its surveyed position. The [Bureau's notes on streetlights](https://www.lalights.lacity.org/residents/stlighting_and_benefits_of_stlights.html) describe a range of LED colors, generally on the warmer side. In this illustration sodium is amber and LED colors run from warm to cooler white according to the nominal power group. The color assignment, reach and brightness are simulated. The inventory does not specify the color temperature of each selected fixture.
 
 The city's [street lighting design guidelines, page 7](https://ladot.lacity.org/sites/default/files/2022-08/bsl-street-lighhting-design-standards-and-guidelines.pdf#page=7) distinguish local, collector and major streets and give higher illumination targets to intersections. The renderer applies that ordering where major roads and collectors cross at grade. It excludes bridge crossings from the extra boost and keeps broad reflections off covered or explicitly unlit stretches. Only the short glow at the fixture can extend onto a sidewalk. No lamp outages or measured lux levels are inferred.
 
