@@ -1,0 +1,246 @@
+namespace projector
+
+// TCW1. USGS 11063510 and 3DEP, NWS San Diego, Census, and
+// © OpenStreetMap contributors (ODbL 1.0). See docs/world/CAJONWASH.md.
+const TRIP_WASH_BYTES:u64=2322
+
+fn trip_wash_valid(raw:[u8])->bool {
+    raw.len()==TRIP_WASH_BYTES && std.bytes.load_u32_le(raw,0)==0x31574354 &&
+        std.bytes.load_u32_le(raw,4)==32611 && std.bytes.load_u32_le(raw,20)==900 &&
+        std.bytes.load_u32_le(raw,24)==385 && std.bytes.load_u32_le(raw,32)==175 &&
+        std.bytes.load_u32_le(raw,36)==11 && std.bytes.load_u32_le(raw,40)==64 &&
+        std.bytes.load_u32_le(raw,44)==1552 && std.hash.crc32c(raw)==0xd5473565
+}
+
+@derive(Copy)
+struct WashPulse {
+    flow:f64=0.0,travel:f64=0.0,width:f64=0.0,rain:f64=0.0,alpha:i32=0
+}
+
+priv fn wash_rate(raw:[u8],i:u64)->f64 {
+    basin_pair(raw,1552+2*i).to_f64()*0.01
+}
+
+// Advance debris along the channel with the integral of an assumed
+// speed. This avoids jumping or reversing at a measurement boundary.
+// The gauge measures discharge, not the speed or depth at these fords.
+priv fn wash_pulse(raw:[u8],wet:i32,utc:i64)->WashPulse {
+    if raw.len()!=TRIP_WASH_BYTES {return WashPulse{}}
+    let first=std.bytes.load_u32_le(raw,16).to_i64()*1000
+    if utc<first || utc>first+384*900000 {return WashPulse{}}
+    let time=utc-first
+    let i=std.num.min(383u64,(time/900000).to_u64())
+    let frac=(time-i.to_i64()*900000).to_f64()/900000.0
+    let a=wash_rate(raw,i)
+    let flow=ridge_lerp(a,wash_rate(raw,i+1),frac)
+    // Highlight one sustained high-flow interval in the selected storm.
+    // This visual fade is unrelated to any official flood-stage threshold.
+    let ramp=roof_curve((flow-90.0)/65.0)
+    let alpha=std.f64.round(256.0*ramp).to_i32()
+    if alpha==0 {return WashPulse{}}
+    let sum=(a+flow)*frac*0.5
+    if i>0 {
+        sum+=(wash_rate(raw,0)+a)*0.5
+        for j in 1u64..i {sum+=wash_rate(raw,j)}
+    }
+    let rain=std.num.clamp(wet,0,256).to_f64()/256.0
+    WashPulse{flow:flow,travel:0.00055*time.to_f64()+2.25*sum,
+        width:std.f64.min(1.0,0.26+0.56*std.f64.sqrt(flow/500.0)),rain:rain,alpha:alpha}
+}
+
+@derive(Copy)
+struct WashSection {
+    centre:MapPin,left:MapPin,right:MapPin,metre:f64
+}
+
+priv fn wash_vertex(raw:[u8],i:u64)->MapPin {
+    let p=64+i*8
+    MapPin{x:457000.0+0.1*basin_pair(raw,p).to_f64(),y:3786000.0+0.1*basin_pair(raw,p+2).to_f64()}
+}
+
+// Adjacent faces share their bank points, even on the tighter upstream
+// bends. Widths are local illustrative bounds from the 8 m ground grid.
+priv fn wash_section(raw:[u8],v:LaView,i:u64,first:u64,last:u64,pulse:WashPulse)->WashSection {
+    let p=64+i*8
+    let a=wash_vertex(raw,if i>first {i-1} else {first})
+    let b=wash_vertex(raw,std.num.min(i+1,last))
+    let q=wash_vertex(raw,i)
+    let e=b.x-a.x
+    let n=b.y-a.y
+    let scale=0.1*pulse.width/std.f64.max(0.1,std.f64.sqrt(e*e+n*n))
+    let right=raw[p+6].to_f64()*scale
+    let left=raw[p+7].to_f64()*scale
+    WashSection{centre:la_xy(v,q.x,q.y,0.0),metre:basin_pair(raw,p+4).to_f64()*0.1,
+        left:la_xy(v,q.x-n*left,q.y+e*left,0.0),right:la_xy(v,q.x+n*right,q.y-e*right,0.0)}
+}
+
+@inline
+priv fn wash_lerp(a:MapPin,b:MapPin,f:f64)->MapPin {
+    MapPin{x:ridge_lerp(a.x,b.x,f),y:ridge_lerp(a.y,b.y,f)}
+}
+
+@inline
+priv fn wash_point(a:WashSection,w:f64)->MapPin {
+    wash_lerp(a.centre,if w>0.0 {a.left} else {a.right},std.f64.abs(w))
+}
+
+// Unresolved bars and shallows stay fixed in metres. The water moves
+// past them. Fine variation remains inside the relief-constrained banks.
+priv fn wash_bar(m:f64,pitch:f64,salt:i32)->f64 {
+    let u=m/pitch
+    let j=std.f64.floor(u).to_i32()
+    ridge_lerp(grain(j,salt).to_f64(),grain(j+1,salt).to_f64(),roof_curve(u-j.to_f64()))/65536.0
+}
+
+priv fn wash_slice(a:WashSection,b:WashSection,x:f64,salt:i32)->WashSection {
+    let m=ridge_lerp(a.metre,b.metre,x)
+    let q=wash_lerp(a.centre,b.centre,x)
+    let left=wash_lerp(a.left,b.left,x)
+    let right=wash_lerp(a.right,b.right,x)
+    let l=0.68+0.32*wash_bar(m,8.5,salt)
+    let r=0.68+0.32*wash_bar(m,7.1,salt+1)
+    WashSection{centre:q,left:wash_lerp(q,left,l),right:wash_lerp(q,right,r),metre:m}
+}
+
+priv fn wash_bed(mut g:[u32],a:WashSection,b:WashSection,salt:i32,power:i32,day:u32) {
+    let margin=twilight(0xa5997d,0x32363c,day)
+    let bed=twilight(0x7b8073,0x283940,day)
+    let deep=twilight(0x536662,0x1d2a33,day)
+    let lb=0.48+0.49*wash_bar(b.metre,16.0,salt+2)
+    let rb=0.48+0.49*wash_bar(b.metre,13.0,salt+3)
+    let la=0.48+0.49*wash_bar(a.metre,16.0,salt+2)
+    let ra=0.48+0.49*wash_bar(a.metre,13.0,salt+3)
+    let centre=wash_bar(a.metre,32.0,salt+4)*0.84
+    let next=wash_bar(b.metre,32.0,salt+4)*0.84
+    la_plane(mut g,[],a.left,a.right,b.right,b.left,margin,power*4/5)
+    la_plane(mut g,[],wash_point(a,la),wash_point(a, -ra),wash_point(b, -rb),
+        wash_point(b,lb),bed,power*15/16)
+    la_plane(mut g,[],wash_point(a,la*centre),wash_point(a, -ra*(0.84-centre)),
+        wash_point(b, -rb*(0.84-next)),wash_point(b,lb*next),deep,power*3/4)
+}
+
+// Transport patches through survey joins, clipping the tail and nose
+// independently. Shorter streaks catch light near the turbulent edges.
+priv fn wash_current(mut g:[u32],v:LaView,a:WashSection,b:WashSection,
+        pulse:WashPulse,day:u32,branch:bool) {
+    let span=b.metre-a.metre
+    if span<=0.0 {return}
+    let light=twilight(0xe4deca,0x708694,day)
+    let dark=twilight(0x5c5442,0x101921,day)
+    let salt=if branch {939i32} else {741}
+    for row in 0i32..4 {
+        let bank=row<2
+        let pitch=if bank {4.65f64} else {8.40}
+        let phase=pulse.travel*(0.71+0.094*row.to_f64())
+        let first=std.f64.floor((a.metre-phase)/pitch).to_i32()-1
+        let last=std.f64.ceil((b.metre-phase)/pitch).to_i32()+1
+        for i in first..last {
+            let slot=grain(i,salt+row).to_f64()/65536.0
+            let start=phase+(i.to_f64()+slot*0.86)*pitch
+            let r=grain(i,salt+row+10).to_f64()/65536.0
+            let length=if bank {0.9+r*(1.8+pulse.rain)} else {2.1+4.7*r}
+            let lo=std.f64.max(0.0,(start-a.metre)/span)
+            let hi=std.f64.min(1.0,(start+length-a.metre)/span)
+            if hi<=lo {continue}
+            let offset=grain(i,salt+row+20).to_f64()/65536.0
+            let side=if bank {(if row==0 { -1.0f64} else {1.0})*(0.58+offset*0.36)}
+                else {offset*1.16-0.58}
+            let x=wash_point(a,side)
+            let y=wash_point(b,side)
+            let ripple=bank || row==2
+            let power=if ripple {82.0+60.0*pulse.rain+91.0*r} else {112.0}
+            let width=if ripple {0.053+0.114*r} else {0.18+0.17*r}
+            la_brush(mut g,[],v,wash_lerp(x,y,lo),wash_lerp(x,y,hi),width*v.zoom,
+                if ripple {light} else {dark},power.to_i32()*pulse.alpha/256,false)
+        }
+    }
+}
+
+priv fn wash_run(mut g:[u32],v:LaView,raw:[u8],day:u32,pulse:WashPulse,first:u64,last:u64)->u64 {
+    let branch=first!=0
+    let start=wash_section(raw,v,first,first,last,pulse)
+    let end=wash_section(raw,v,last,first,last,pulse).metre
+    let visible=0u64
+    for i in first+1..=last {
+        let a=start
+        let b=wash_section(raw,v,i,first,last,pulse)
+        start=b
+        // Survey chords have a maximum length of 48 m.
+        if !grand_in(a.centre,26.0*v.zoom+1.0) {continue}
+        let m=(a.metre+b.metre)*0.5
+        let flow=pulse
+        let fade=if branch {roof_curve(m/75.0)} else {roof_curve(std.f64.min(m,end-m)/130.0)}
+        flow.alpha=std.f64.round(pulse.alpha.to_f64()*fade).to_i32()
+        if flow.alpha<=0 {continue}
+        let cuts=std.f64.ceil((b.metre-a.metre)/5.0).to_i32()
+        let salt=if branch {1630i32} else {1820}
+        let back=wash_slice(a,b,0.0,salt)
+        for j in 1i32..=cuts {
+            let front=wash_slice(a,b,j.to_f64()/cuts.to_f64(),salt)
+            wash_bed(mut g,back,front,salt,flow.alpha,day)
+            wash_current(mut g,v,back,front,flow,day,branch)
+            back=front
+        }
+        visible+=1
+    }
+    visible
+}
+
+// Place the wash below the roadway layer, including every Devore deck.
+fn trip_wash(mut g:[u32],v:LaView,raw:[u8],day:u32,wet:i32,utc:i64)->u64 {
+    if g.len()!=1280*832 || !(v.zoom>=1.5 && v.zoom<=14.0) {return 0}
+    let r=2400.0/v.zoom+50.0
+    if v.east+r<457000.0 || v.east-r>463000.0 || v.north+r<3786000.0 ||
+        v.north-r>3791000.0 || !trip_wash_valid(raw) {return 0}
+    let pulse=wash_pulse(raw,wet,utc)
+    if pulse.alpha==0 {return 0}
+    let n=wash_run(mut g,v,raw,day,pulse,0,174)
+    n+wash_run(mut g,v,raw,day,pulse,175,185)
+}
+
+priv fn wash_signed(raw:[u8],at:u64)->f64 {
+    let x=basin_pair(raw,at).to_i32()
+    (if x>=32768 {x-65536} else {x}).to_f64()*0.0001
+}
+
+// The single timed NWS flood report concerns Keenbrook Road. A short
+// display envelope around that instant highlights only the two mapped
+// at-grade fords. No freeway, traffic speed or right of way is changed.
+fn trip_wash_ford(mut g:[u32],v:LaView,raw:[u8],day:u32,wet:i32,utc:i64)->u64 {
+    if g.len()!=1280*832 || !(v.zoom>=1.5 && v.zoom<=14.0) ||
+            !grand_in(la_xy(v,457775.0,3790155.0,0.0),34.0*v.zoom) ||
+            !trip_wash_valid(raw) {return 0}
+    let report=std.bytes.load_u32_le(raw,28).to_i64()*1000
+    if utc<=report-900000 || utc>=report+900000 {return 0}
+    let pulse=wash_pulse(raw,wet,utc)
+    let elapsed=(utc-report).to_f64()
+    let power=std.f64.round(pulse.alpha.to_f64()*roof_curve(1.0-std.f64.abs(elapsed)/900000.0)).to_i32()
+    if power<=0 {return 0}
+    let hits=0u64
+    for i in [48u64,56u64] {
+        let e=457000.0+0.1*basin_pair(raw,i).to_f64()
+        let n=3786000.0+0.1*basin_pair(raw,i+2).to_f64()
+        if !grand_in(la_xy(v,e,n,0.0),5.0*v.zoom) {continue}
+        let de=wash_signed(raw,i+4)
+        let dn=wash_signed(raw,i+6)
+        let r=pulse.width*(if i==48 {11.5f64} else {5.0})
+        let a=la_xy(v,e-5.7*de,n-5.7*dn,0.0)
+        let b=la_xy(v,e+5.7*de,n+5.7*dn,0.0)
+        let x=la_xy(v,e-r*dn,n+r*de,0.0)
+        let y=la_xy(v,e+r*dn,n-r*de,0.0)
+        let dx=x.x-y.x
+        let dy=x.y-y.y
+        let width=std.f64.sqrt(dx*dx+dy*dy)
+        la_brush(mut g,[],v,a,b,width,twilight(0x746753,0x354147,day),power*7/8,false)
+        let phase=pulse.travel/3.8
+        for j in 0i32..3 {
+            let k=(phase-std.f64.floor(phase)+j.to_f64())/3.0
+            let front=wash_lerp(a,b,k)
+            la_brush(mut g,[],v,MapPin{x:front.x+0.35*dx,y:front.y+0.35*dy},
+                MapPin{x:front.x-0.35*dx,y:front.y-0.35*dy},0.11*v.zoom,
+                twilight(0xded4b5,0x67727a,day),power*3/4,false)
+        }
+        hits+=1
+    }
+    hits
+}
