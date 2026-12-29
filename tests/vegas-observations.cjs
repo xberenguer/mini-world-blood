@@ -32,7 +32,7 @@ const seen=[],errors=[];
 const server=createServer((request,response)=>{
   const file=new URL(request.url,'http://localhost/').pathname.slice(1)||'index.html';
   const allowed=outer && (file===fileGauge ||
-    /^(?:ridge-d2|basin-b1|lots|mountain-(?:roads|streets|(?:traffic|lamps)-[a-f0-9]{64}))\.bin\.gz$/.test(file) ||
+    /^(?:ridge-d[23]|basin-b1|lots|mountain-(?:roads|streets|(?:traffic|lamps)-[a-f0-9]{64}))\.bin\.gz$/.test(file) ||
     /^lots-[a-f0-9]{64}\/lots\.bin\.gz$/.test(file));
   if (request.method!=='GET' || (!allowed && file!==readerName && !tables.includes(file) &&
       !/^(?:index\.html|view\.(?:js|css)|worker\.js|vegas\.wasm|deuce\.json|bepis\.txt\.gz|(?:strip|sun|south|north|northcast|west|summerlin|valley|season)\.bin\.gz|(?:city|mountain)-[a-z]+-[0-9a-f]{64}\/[a-z-]+(?:\.bin)?\.gz)$/.test(file))) {
