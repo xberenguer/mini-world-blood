@@ -59,6 +59,50 @@ priv fn la_cover_tap(data:[u8],ink:[u32],x:i32,y:i32,near:u32)->u32 {
     if key>0 {ink[key]} else {near}
 }
 
+// Rows have an even number of nibbles. For two interior samples, a
+// single byte or the join of two adjacent bytes gives both classes.
+@inline
+priv fn la_cover_pair(data:[u8],at:u64,odd:bool)->u64 {
+    let b=data[at].to_u64()
+    if odd {(b>>4)|((data[at+1].to_u64()&15)<<4)} else {b}
+}
+
+@inline
+priv fn la_cover_bilinear(data:[u8],ink:[u32],u:f64,w:f64)->u32 {
+    let x=std.f64.floor(u-0.5).to_i32()
+    let y=std.f64.floor(w-0.5).to_i32()
+    let left=la_cover_index(x,y)
+    let stride=if y<1124 {1000i32} else if y>=1125 && y<1999 {1375}
+        else if y>=2000 && y<3124 && x<1999 {1000} else {0}
+    let sw=0u32
+    let se=0u32
+    let nw=0u32
+    let ne=0u32
+    if stride!=0 && left>=0 && x<2749 {
+        let pos=64+(left/2).to_u64()
+        let south=la_cover_pair(data,pos,left&1!=0)
+        let north=la_cover_pair(data,pos+stride.to_u64(),left&1!=0)
+        sw=ink[south&15]
+        if south==north && (south&15)==south>>4 {return sw}
+        se=ink[south>>4]
+        nw=ink[north&15]
+        ne=ink[north>>4]
+    } else {
+        // Close the outermost half-cell on each side. No extension
+        // outside the survey, including the two cutouts.
+        let key=la_cover_code(data,la_cover_index(u.to_i32(),w.to_i32()))
+        if key==0 {return 0}
+        let c=ink[key]
+        sw=la_cover_tap(data,ink,x,y,c)
+        se=la_cover_tap(data,ink,x+1,y,c)
+        nw=la_cover_tap(data,ink,x,y+1,c)
+        ne=la_cover_tap(data,ink,x+1,y+1,c)
+    }
+    let ku=std.f64.round((u-0.5-x.to_f64())*256.0).to_u32()
+    let kv=std.f64.round((w-0.5-y.to_f64())*256.0).to_u32()
+    twilight(twilight(ne,nw,ku),twilight(se,sw,ku),kv)
+}
+
 fn la_cover(mut ground:[u32],data:[u8],v:LaView,light:BasinLight) {
     if ground.len()!=1280*832 || !la_cover_header(data) || !std.f64.is_finite(v.east) ||
             !std.f64.is_finite(v.north) || !std.f64.is_finite(v.zoom) ||
@@ -79,22 +123,14 @@ fn la_cover(mut ground:[u32],data:[u8],v:LaView,light:BasinLight) {
             let u=a+along*dx
             let w=b+along*dy
             if u<0.0 || u>=2750.0 || w<0.0 || w>=3125.0 {continue}
-            let key=la_cover_code(data,la_cover_index(u.to_i32(),w.to_i32()))
-            if key==0 {continue}
-            let c=ink[key]
+            let c=0u32
             if v.zoom>=1.5 {
-                // Interpolate class colours around cell centers. At a
-                // clipped boundary extend the last measured class only
-                // inside its own footprint. Leave the outer map intact.
-                let x=std.f64.floor(u-0.5).to_i32()
-                let y=std.f64.floor(w-0.5).to_i32()
-                let ku=std.f64.round((u-0.5-x.to_f64())*256.0).to_u32()
-                let kv=std.f64.round((w-0.5-y.to_f64())*256.0).to_u32()
-                let sw=la_cover_tap(data,ink,x,y,c)
-                let se=la_cover_tap(data,ink,x+1,y,c)
-                let nw=la_cover_tap(data,ink,x,y+1,c)
-                let ne=la_cover_tap(data,ink,x+1,y+1,c)
-                c=twilight(twilight(ne,nw,ku),twilight(se,sw,ku),kv)
+                c=la_cover_bilinear(data,ink,u,w)
+                if c==0 {continue}
+            } else {
+                let key=la_cover_code(data,la_cover_index(u.to_i32(),w.to_i32()))
+                if key==0 {continue}
+                c=ink[key]
             }
             let index=(row*1280+col).to_u64()
             ground[index]=twilight(c,ground[index],230)
@@ -118,4 +154,21 @@ test "LA landcover is optional and reads the low nibble first" {
     let frame=Vec.filled(1280*832,0xcbac81u32)
     la_cover(mut frame,bytes,LaView{},BasinLight{})
     assert frame[0]==0xcbac81 && frame[1280*416+640]==0xcbac81
+}
+
+test "LA cover pairs preserve odd starts and sample only the measured half cells" {
+    let pair=[0x21u8,0x43,0x65]
+    assert la_cover_pair(pair,0,false)==0x21 && la_cover_pair(pair,0,true)==0x32
+    assert la_cover_pair(pair,1,true)==0x54 && la_cover_pair(pair,2,false)==0x65
+    let data=Vec.filled(LA_COVER_BYTES,0x21u8)
+    let ink=la_cover_inks(BasinLight{})
+    assert la_cover_bilinear(data,ink,750.5,0.5)==ink[1]
+    assert la_cover_bilinear(data,ink,751.5,0.5)==ink[2]
+    assert la_cover_bilinear(data,ink,752.0,0.5)==twilight(ink[1],ink[2],128)
+    assert la_cover_bilinear(data,ink,749.9,1124.9)==0
+    assert la_cover_bilinear(data,ink,750.0,1124.0)==ink[1]
+    assert la_cover_bilinear(data,ink,0.0,1125.0)==ink[1]
+    assert la_cover_bilinear(data,ink,2749.9,1999.9)==ink[2]
+    assert la_cover_bilinear(data,ink,2000.0,2000.0)==0
+    assert la_cover_bilinear(data,ink,1999.9,3124.9)==ink[2]
 }
