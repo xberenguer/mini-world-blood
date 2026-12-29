@@ -127,3 +127,32 @@ right angles and a changing solar vector. Check both harbor cameras
 above. Pan across the angled open slips on the right at Hemenway and
 the joined center walk at Callville. Compare a morning, an afternoon
 and a night at the same pan before refreshing the shoreline.
+
+### December 22 and 25 recheck
+
+An additional comparison of 10 m red and near infrared reflectance on
+December 22 and 25, 2026 recovered the two fields at Hemenway. This
+edition keeps the original 43 and 16 strokes as shoreline exclusions.
+It splits the open and covered stretches at the Boat Harbor's central
+walk, preserves the bright extension on the south side and adds the
+smaller bright group by the diagonal marina landing. Some strokes
+include several structures. Coverage, slip spacing and finishes are
+estimates. The additional deck edges have no assumed fixtures.
+
+Five open traces follow the persistent narrow returns near
+[the outer harbor](https://www.openstreetmap.org/way/539950409),
+[the inner marina](https://www.openstreetmap.org/way/539950408) and
+[its eastern edge](https://www.openstreetmap.org/way/539950407).
+At 10 m intervals the center was brighter than both 30 m flanks by
+over 0.004 in the lower of bands B04 and B08 on at least three of
+four dates at 37/38, 20/20, 27/28, 19/20 and 24/24 samples.
+Allow 10–20 m alignment uncertainty. The model omits a weaker sixth
+return (10/17). No bridge or driving connection crosses the channel.
+
+The optional [LMD1 survey](../tools/terrain/mead.py) corrects water
+classes under land before rendering. All four visits contribute to the
+evidence. It corrects a static map and is independent of the preview
+clock. Elevation is retained. A new water level or relocation of a
+marina calls for a new survey, a mask check and fresh day and night
+overviews. Contains modified Copernicus Sentinel data (2026) and
+© OpenStreetMap contributors (ODbL).
