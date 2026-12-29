@@ -76,6 +76,8 @@ Follow the pack through the banked turn at [Las Vegas Motor Speedway](SPEEDWAY.m
 
 The freeway curves past [McCullough Vista Park](OUTERHOMES.md#past-college-drive). Rewind to [Sunday’s pickup game](OUTERHOMES.md#a-pass-on-the-grass) on the grass. At dusk, follow the headlights through Henderson toward the rail crossing.
 
+At [Clark County Museum on Boulder Highway](HERITAGE.md), two visitors stop for cocoa between rows of decorated houses. [Watch the handoff](https://xberenguer.github.io/mini-world-blood/#view=1797040710000,17814,-2884) on the first night of Heritage Holidays.
+
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1791047822000,21068,-2586"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-railroad-pass.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-railroad-pass.gif?v=28r2" alt="An orange engine leads three blue coaches across the freeway bridge at Railroad Pass." width="600"></picture></a>
 
 [Catch the train](https://xberenguer.github.io/mini-world-blood/#view=1791047822000,21068,-2586) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-railroad-pass-view.webp?v=28r2) · 6× speed · Oct 3, 2026 · 10:17 AM PDT
