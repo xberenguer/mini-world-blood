@@ -62,6 +62,8 @@ The [tests](../src/valleyaliantetests.blood) cover the full year, both direction
 
 [Warm Springs and Racetrack](https://www.openstreetmap.org/node/5302741812) is above and right of center. Look for the transition from long straight blocks to tight curves. Some roads run through open ground. A road alone never creates a row of houses.
 
+At [Pumpkin Park](PUMPKINPARK.md) on Drake Street, a blue shirt and a yellow tub move between the beds. [Follow the produce to the wash station](https://xberenguer.github.io/mini-world-blood/#view=1798304545000,15156,-3758) on market day.
+
 ## Past College Drive
 
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798507768074,16640,-1344"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-college.webp?v=28n1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-college.gif?v=28n1" alt="Headlights and red taillights pass each other on the divided freeway in Henderson." width="600"></picture></a>

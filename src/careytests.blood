@@ -1,0 +1,70 @@
+namespace projector
+
+priv fn carey_test_mark(mut raw:[u8],at:u64,ms:u32,key:u32,speed:u8) {
+    std.bytes.store_u32_le_slice(mut raw,at,ms)
+    std.bytes.store_u32_le_slice(mut raw,at+4,key)
+    raw[at+8]=speed
+    raw[at+10]=1
+    raw[at+11]=1
+}
+
+test "Carey holds at the approach, clears the crosswalk, and keeps the next signal" {
+    let data=Vec.filled(RIM_LANES,0u8)
+    for arm in [(1845u64,700048092i64,1260284954u32,1466504912u32,24317u32,29023u32,156u8,1149338895u32,107556u32),
+            (2077,38454978,1218747877,727763436,81945,85545,179,1572758789,144326),
+            (2505,1253167986,1625527875,1165142644,226082,230143,156,1213739737,242780),
+            (2932,1611870736,1424707047,1735115223,916525,920093,179,1291228263,929332)] {
+        let at=RIM_MARKS+12*arm.0
+        carey_test_mark(mut data,at-12,arm.4,arm.2,arm.6)
+        carey_test_mark(mut data,at,arm.5,arm.3,arm.6)
+        carey_test_mark(mut data,at+12,arm.8,arm.7,arm.6)
+        let route=RimRoute{signals:at-12,stops:3,key:arm.1,count:1}
+        let gates=[RimGate{};3]
+        rim_gates(data,route,mut gates)
+        let stop=arm.4.to_i64()
+        let cross=arm.5.to_i64()
+        let down=arm.8.to_i64()
+        assert gates[0].red==0 && gates[0].offset==(stop+arm.2.to_i64()+48500)%95000
+        assert gates[1].red==RIM_SHARED_CROSSING && gates[2].red==0
+        let epoch=1798592400000i64/95000*95000-gates[0].offset
+        let trip=RimPass{ticket:562,stamp:epoch}
+        let previous=0i64
+        let wait=rim_travel(data,route,trip,510,epoch+stop+20000,gates,mut previous)
+        assert wait.clock==stop && wait.brake==256
+        let clear=rim_travel(data,route,trip,510,epoch+stop+60500,gates,mut previous)
+        assert clear.clock>cross+1000 && clear.brake==0
+
+        // Compare with two distinct controls throughout the entire cycle.
+        // Leaving a phantom gate in the inverse lag calculation also fails.
+        carey_test_mark(mut data,RIM_MARKS,arm.4,arm.2,arm.6)
+        carey_test_mark(mut data,RIM_MARKS+12,arm.8,arm.7,arm.6)
+        let reference=RimRoute{signals:RIM_MARKS,stops:2,key:arm.1,count:1}
+        let pair=[RimGate{};2]
+        rim_gates(data,reference,mut pair)
+        assert pair[1].offset==gates[2].offset && pair[1].lag==gates[2].lag
+        let red=false
+        for t in 0i64..95 {
+            let pass=RimPass{ticket:120+t,stamp:epoch+t*1000}
+            for sample in [cross+25000,down+33000,down+70000,down+120000] {
+                let now=pass.stamp+sample
+                let a=rim_travel(data,route,pass,510,now,gates,mut previous)
+                let b=rim_travel(data,reference,pass,510,now,pair,mut previous)
+                assert a.clock==b.clock && a.brake==b.brake
+                if a.clock==down && a.brake==256 {red=true}
+            }
+        }
+        assert red && previous==0
+        let exit=arm.3.to_i64()
+        assert !carey_crossing(data,route,at,exit+1)
+        assert !carey_crossing(data,route,at+12,exit)
+        assert !carey_crossing(data,reference,RIM_MARKS,exit)
+        route.key+=1
+        assert !carey_crossing(data,route,at,exit)
+        route.key=arm.1
+        data[at-2]=2
+        assert !carey_crossing(data,route,at,exit)
+        carey_test_mark(mut data,at-12,arm.4,arm.2+1,arm.6)
+        rim_gates(data,route,mut gates)
+        assert gates[1].red==0 && gates[1].offset==(cross+exit+48500)%95000
+    }
+}
