@@ -678,3 +678,26 @@ bytes are in this change.
 Next, check the published gallery and leave room in the Pages budget for the
 next building and terrain surveys. Keep the real street and solar work shared
 with the Los Angeles pilot.
+
+### A smaller terrain transfer with the original elevation grid
+
+The December 29 Pages build packs successive blocks of 65,536 terrain
+samples. Each block separates the four byte lanes, stores differences
+modulo 256 and resets all four accumulators. The final block is shorter.
+Staging reads through gzip EOF, decodes into the original order and
+checks the full SHA-256 before changing the consent text. The original
+release archives and native staging commands keep their existing formats.
+
+The 352,548,900-byte terrain grid took 147,988,809 compressed bytes, down
+from 238,701,002. This saves 90,712,193 bytes, including the whole plateau
+and mountain profile. A full transfer now asks for about 353 MB. Decoded
+Wasm memory is unchanged. The worker keeps a pair of 256 KiB buffers and
+passes each reconstructed block to the usual Blood loader. A page without
+the new marker still requests the original archive. Reload if an older
+tab needs to fetch a missing archive after deployment.
+
+Two independent packs agreed byte for byte. All 56 worker tests and 242
+terrain tests passed. The full browser load requested the packed URL and
+matched all 67 native checks including the new events. Chrome exercised
+consent, animation, eight full-map drags, resize and return
+to live time. Next, verify the hosted download and the six new replay stops.

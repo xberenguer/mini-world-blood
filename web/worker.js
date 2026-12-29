@@ -360,12 +360,53 @@ async function readStreets(job, original) {
   postMessage({ type: 'progress', layer: 6, loaded: job.loaded, total: job.total });
 }
 
+// The public download groups the four byte lanes in 65,536-sample
+// blocks. Adjacent byte differences compress well in gzip. The pack,
+// the raw registration checks and the final EOF gate in Blood are unchanged.
+let reliefPacked = false;
+function ridgeDecoder(size) {
+  const limit = 65536 * 4;
+  const packed = new Uint8Array(limit);
+  const restored = new Uint8Array(limit);
+  let used = 0, remaining = size;
+  return function* decode(bytes) {
+    if (bytes.length > remaining - used) throw new Error('Oversize region');
+    for (let i = 0; i < bytes.length;) {
+      const target = Math.min(limit, remaining);
+      const n = Math.min(bytes.length - i, target - used);
+      packed.set(bytes.subarray(i, i + n), used);
+      i += n;
+      used += n;
+      if (used !== target) continue;
+      if (target % 4) throw new Error('Misaligned relief');
+      let j = 0;
+      for (let lane = 0; lane < 4; lane++) {
+        let previous = 0;
+        for (let k = lane; k < target; k += 4) {
+          previous = (previous + packed[j++]) & 255;
+          restored[k] = previous;
+        }
+      }
+      remaining -= target;
+      used = 0;
+      // transfer() copies synchronously before the next block reuses this view.
+      yield restored.subarray(0, target);
+    }
+  };
+}
+
+function* regionChunks(bytes) {
+  for (let i = 0; i < bytes.length; i += MiB) yield bytes.subarray(i, i + MiB);
+}
+
 async function readRegionFile(job, [name, size, part], cache = 'default') {
+  const packed = part === 19 && reliefPacked;
+  const decode = packed ? ridgeDecoder(size) : undefined;
   const signal = job.controller.signal;
   const stale = () => job !== regionJob || signal.aborted;
   let response;
   try {
-    response = await fetch('./' + name + '.bin.gz', {
+    response = await fetch(packed ? './ridge-d1.bin.gz' : './' + name + '.bin.gz', {
       signal, mode: 'same-origin', credentials: 'omit', redirect: 'error', cache
     });
   } catch (error) {
@@ -399,8 +440,7 @@ async function readRegionFile(job, [name, size, part], cache = 'default') {
         return;
       }
       if (value.length > size - used) throw new Error('Oversize region');
-      for (let i = 0; i < value.length; i += MiB) {
-        const chunk = value.subarray(i, i + MiB);
+      for (const chunk of packed ? decode(value) : regionChunks(value)) {
         regionAck = 0;
         transfer(part, chunk);
         used += chunk.length;
@@ -1068,6 +1108,7 @@ self.onmessage = ({ data }) => {
       offeredHomes = data.lots;
       offeredDetails = data.details;
       offeredStreets = data.streets;
+      reliefPacked = offerRim && data.relief === 'd1';
       offeredInfill = data.infill;
       offeredColors = data.roofs;
       offeredCity = data.cityHomes;

@@ -388,6 +388,7 @@ worker.onerror = () => notice('The city worker stopped. Reload in a current brow
 const canvas = city.transferControlToOffscreen?.();
 worker.postMessage({ type: 'start', canvas, edition, illustrated, region: region && '20261228b',
   lots: lotEdition, details: detailEdition, streets: streetEdition, infill: infillEdition,
+  relief: region && regionVersion === '20261228c' ? document.documentElement.dataset.relief : undefined,
   roofs: colorEdition, cityHomes: cityEdition, cityPavement: pavementEdition, cityGround: groundEdition, build: revision,
   supplements: region && regionVersion === '20261228c' ? regionVersion : undefined,
   hidden: document.hidden, view: entry }, canvas ? [canvas] : []);
