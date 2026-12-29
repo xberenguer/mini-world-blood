@@ -15,7 +15,7 @@ these optional regular files in the working directory before startup.
 
 * `regional-weather.csv` supplies station reports (up to 512 KiB).
 * `regional-replay.csv` supplies the public replay set if no local report file is present.
-* `regional-skies.bin` supplies 59 MWX1 scans in the public edition.
+* `regional-skies.bin` supplies 64 MWX1 scans in the public edition.
 
 Each file is checked independently. An invalid, missing or linked file
 contributes nothing. Any eligible local radar or cloud scan takes

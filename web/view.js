@@ -77,7 +77,7 @@ const pavementTag = document.documentElement.dataset.cityPavement;
 const pavementEdition = /^city-pavement-[0-9a-f]{64}$/.test(pavementTag) ? pavementTag : undefined;
 const build = document.documentElement.dataset.build;
 const revision = /^[0-9a-f]{24}$/.test(build) ? build : undefined;
-const workerPath = groundEdition || pavementEdition ? './worker.js?v=20261229t' : cityEdition || colorEdition ? './worker.js?v=20261229i' : infillEdition ? './worker.js?v=20261229h' : streetEdition ? './worker.js?v=20261229a' : detailEdition ? './worker.js?v=20261228e' : lotEdition ? './worker.js?v=20261228d' :
+const workerPath = groundEdition || pavementEdition ? './worker.js?v=20261229u' : cityEdition || colorEdition ? './worker.js?v=20261229i' : infillEdition ? './worker.js?v=20261229h' : streetEdition ? './worker.js?v=20261229a' : detailEdition ? './worker.js?v=20261228e' : lotEdition ? './worker.js?v=20261228d' :
   regionVersion === '20261228c' ? './worker.js?v=20261228c' : './worker.js';
 // A code-only update can leave every map hash unchanged.
 const workerScript = revision ? workerPath + (workerPath.includes('?') ? '&' : '?') + 'build=' + revision : workerPath;

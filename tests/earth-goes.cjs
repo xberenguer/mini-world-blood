@@ -125,10 +125,10 @@ async function archive(dirs) {
   Date.now=clock;
   // Independent rasterio/PROJ sample_mask() in tools/weather/earth_clouds.py,
   // ACM and DQF sampled in pinned UTC order including unknowns.
-  assert([59,60].includes(count));
-  assert.equal(digest.digest('hex'),count===60 ?
-    'c8d9c3aa2b1ec0df79a5c5329a37c83b0d3193910eb55fdb10044c820afb397d' :
-    '481f7076b284c95d27ef8e64d4e4bc9b9db9e309fb0d3fdf4a6bd5fe9aeb3776');
+  assert([64,65].includes(count));
+  assert.equal(digest.digest('hex'),count===65 ?
+    'a5fbce1448ef24c0d7cbf551c920c546bff4858d452f1e8da95f752e20786179' :
+    '55b187f3c2f7b97041e3fc0609f37d050abbcb4517cce7bad4349d4797b68ef7');
   console.log('Earth GOES:',count*61440,'reference cells matched, largest mask transfer',largest,'bytes.');
 }
 synthetic().then(()=>process.argv.length>2 && archive(process.argv.slice(2)))

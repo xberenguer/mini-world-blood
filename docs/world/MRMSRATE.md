@@ -47,7 +47,7 @@ spacing. The nominal 0.01 degree step would misplace 17 regional sites.
 
 ## Verification
 
-Run the synthetic worker tests with Node 22.2 or newer. To verify all 59
+Run the synthetic worker tests with Node 22.2 or newer. To verify all 64
 replays, also supply the pinned `regional-skies.bin` and directories
 containing the [listed MRMS sources](../../tools/weather/mojave_events.txt).
 The optional separate 2026 file is checked against the Python output digest.
@@ -58,7 +58,7 @@ node tests/weather-mrms.cjs
 node tests/weather-mrms.cjs /path/to/regional-skies.bin /path/to/noaa-cache
 ```
 
-All 7,249,920 values in the 59 regional scans matched the
+All 7,864,320 values in the 64 regional scans matched the
 [Python reader](../../tools/weather/mojave_observation.py).
-The median compressed MRMS object was 643,886 bytes. Separate checks at 00:00 UTC
+The median compressed MRMS object was 608,728 bytes. Separate checks at 00:00 UTC
 on 14 October 2020 and 12:44 UTC on 29 December 2026 also matched.

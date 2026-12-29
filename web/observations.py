@@ -8,7 +8,7 @@ from io import BytesIO
 from zipfile import ZipFile
 
 REGIONAL_PINS = (
-    ("regional-skies.bin", 58007148, "3f07737eaf9a0a3de2b4bc88370866f265419aee3c2051e301204b794069398f"),
+    ("regional-skies.bin", 62923008, "d7d87d1bbafac78988b15342891794cfb8b3e7051d7966cf2c43151da5f720ef"),
     ("regional-replay.csv", 597725, "04011f7b1c8e7183b791cd208a9e451b095420ca0c30bfc78d44c1fd3f34b6c2"),
     ("sepulveda.bin", 1556, "3d1e1d4a2caa559fc170f837a91c5fc0961f944b27f2dce55f0ee6ef629e1afe"),
     ("earth-ecl.bin", 8306464, "8a67844a4ee195639974b2031df46d1b5544ecb1e76fbd813e801ae882e9cf6a"),
@@ -21,8 +21,8 @@ FIELD, REPORTS, RIVER, MODEL, WEST, BANKS, SNOW, EARTH = REGIONAL_PINS
 LA_WEATHER = (RIVER, FIELD, REPORTS, BANKS)
 DRIVE_WEATHER = (FIELD, REPORTS, SNOW)
 EARTH_WEATHER = (EARTH, MODEL, WEST, FIELD)
-ARCHIVE_SIZE = 28430035
-ARCHIVE_SHA = "4b386f3f2f813eb14e3c907a71d7dce63611feff14ff37e79991ccd41cbee231"
+ARCHIVE_SIZE = 29475392
+ARCHIVE_SHA = "b782a3dead8418189ca5b5801bcf14ac7e6c7152a7d6f5d7dd06be184db31356"
 
 
 def find_layer(folder, page, pin):

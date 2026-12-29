@@ -24,7 +24,7 @@ SUPPLEMENT_ARCHIVES = {
 }
 
 VERSION = "20261228b"
-CITY_VIEW_VERSION = "20261229t"
+CITY_VIEW_VERSION = "20261229u"
 TAG = "vegas-region-20261228"
 BASE = "https://github.com/xberenguer/mini-world-blood/releases/download/" + TAG
 LOTS_BASE = "https://github.com/xberenguer/mini-world-blood/releases/download/vegas-outer-lots-20261228"

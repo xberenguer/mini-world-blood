@@ -23,7 +23,7 @@ unsuitable for travel, weather warnings or flood assessment.
   [Exact requests and input checksums](https://github.com/xberenguer/mini-world-blood/blob/main/tools/weather/regional_reports.py)
   allow a repeat build. A report can describe the prior hour's
   precipitation even if no rain is falling now.
-* `regional-skies.bin` concatenates 59 MWX1 observations in increasing time
+* `regional-skies.bin` concatenates 64 MWX1 observations in increasing time
   order. NOAA [Multiple Radar Multiple Sensor](https://registry.opendata.aws/noaa-mrms-pds/)
   precipitation estimates and composite radar reflectivity are independent
   of [GOES-West](https://registry.opendata.aws/noaa-goes/) satellite cloud
@@ -33,6 +33,11 @@ unsuitable for travel, weather warnings or flood assessment.
   cloud-height product in the inventory. Missing height stays unknown.
   Three radar cells without a return at 09:00 UTC on Feb 15 are flagged
   as missing. The recorded snapshots use measurement time.
+  The archive includes September 2, 2023 at 23:10 and 23:16 UTC, the
+  Buena Park closure on February 5, 2024 at 01:00 UTC (5 p.m. local
+  time on February 4), and three El Monte comparisons that afternoon
+  at 20:56, 21:56 and 22:56 UTC. Radar is valid for at most ten
+  minutes. Cloud products are valid for at most twenty minutes.
   A product may have reached the archive later. The live feed also checks
   the publication time. Every source key, length, publication time and
   digest is in the [NOAA inventory](https://github.com/xberenguer/mini-world-blood/blob/main/tools/weather/mojave_events.txt).

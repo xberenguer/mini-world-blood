@@ -121,7 +121,7 @@ have their own observation times and end points.
 | Las Vegas | Choose **Weather replays** or use the live airport checkbox under **?**. | The KLAS report and NOAA radar and cloud observations have separate switches. Try the [wind hold at Bellagio](../BELLAGIOWIND.md). |
 
 The dated examples use 7,437 reports at 32 stations in 21 separate
-intervals and 59 regional radar and satellite snapshots. No one station sees
+intervals and 64 regional radar and satellite snapshots. No one station sees
 every street. Missing or expired measurements leave room for the simulation.
 Rain accumulated during a previous hour cannot by itself start falling rain.
 Archived conditions can include data released **after** the scene time.
