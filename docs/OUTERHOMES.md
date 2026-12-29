@@ -48,7 +48,35 @@ Between College Drive and Horizon Drive, the two directions of I‑11 follow sep
 
 [NDOT station 0030912](https://gis.dot.nv.gov/agsphs/rest/services/TRINA_Stations/FeatureServer/0/query?where=Name%3D%270030912%27&outFields=Name%2CLOCATION_D%2CAADT_2025&returnGeometry=false&f=json) lists 76,000 vehicles per day in its 2025 annual field. The [directional report](https://gis.dot.nv.gov/TrafficInformation/Hourlys/HourlyTrina/2023/0030912.pdf) gives a more precise road figure of 76,229. We use the station field for the annual target and the report’s May 12–19, 2025 counts to distribute the traffic by hour and direction.
 
-The [Blood model](../src/valleycollege.blood) joins the two parts of Monday, averages Monday through Thursday and keeps separate Friday, Saturday and Sunday profiles. The resulting week has 532,000 simulated passages. Three lanes in each direction share the flow. Speeds, spacing and lane assignment are estimates. The next view follows one of these cars off the freeway.
+The [Blood model](../src/valleycollege.blood) joins the two parts of Monday, averages Monday through Thursday and keeps separate Friday, Saturday and Sunday profiles. The resulting week has 532,000 simulated passages. Three lanes in each direction share the flow. Speeds, spacing and lane assignment are estimates. [Follow one car off the freeway](#take-exit-20) or stop at the park.
+
+### A pass on the grass
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798392120000,16640,-1344"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-vista-pass.webp?v=28p1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-vista-pass.gif?v=28p1" alt="Two red shirts and two cyan shirts move across the grass to the left of the blue court. A pale speck travels from right to left." width="690"></picture></a>
+
+[Watch the throw](https://xberenguer.github.io/mini-world-blood/#view=1798392120000,16640,-1344) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-vista-pass-view.webp?v=28p1) · Normal speed · Dec 27, 2026 · 9:22 AM PST
+
+Choose **Mountains & Lake Mead → McCullough Vista Park**. Find the blue basketball court just right of center. On the grass to its left, a red shirt drops back and throws ahead of the other red shirt. A cyan defender closes the gap after the catch. Follow the receiver back for the handoff. Compare [a June morning](https://xberenguer.github.io/mini-world-blood/#view=1781362685400,16640,-1344) with [the same field after the December game](https://xberenguer.github.io/mini-world-blood/#view=1798392660000,16640,-1344).
+
+[Henderson](https://www.cityofhenderson.com/Home/Components/FacilityDirectory/FacilityDirectory/255/) lists multipurpose fields at 990 Greenway Road and park hours of 6 AM to 10 PM. The [Review-Journal](https://www.reviewjournal.com/local/local-las-vegas/henderson-opens-mccullough-vista-park-photos/) documented four people playing football here on opening day, June 13, 2015. The teams, visits and plays in this scene are fictional.
+
+<details>
+<summary>When the game appears and how to replay it</summary>
+
+The [Blood simulation](../src/valleyvista.blood) gives weekends a 24% chance of a game and weekdays 7%. It picks one 12-minute visit at most, starting at least 45 minutes after sunrise and ending at least 40 minutes before sunset. May through September starts fall between 7:10 and 8:25 AM, informed by [Clark County's heat guidance](https://www.clarkcountynv.gov/government/departments/fire/heat-safety). Other months favor weekend mornings and weekday afternoons. The valley rain and storm effects fade the players out. The 2026 model schedules 51 visits before weather.
+
+The [grass outline](https://www.openstreetmap.org/way/567194688) in the December 26, 2026 map sets the field axis. The players stay at least five meters inside that outline, clear of the [court](https://www.openstreetmap.org/way/567194685). Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), ODbL 1.0. The city listing we checked on December 28, 2026 gave a 2025 target for turf conversion without marking its footprint. Check the field again when a revised plan or map becomes available.
+
+On a [prepared map](VALLEYWORK.md#download-prepared-data), capture a play or the instant halfway through the two-second throw.
+
+```sh
+./projector --mountain-sequence 1798392120000 16640 -1344 141 100 1445 769 230 154
+./projector --mountain-proof 1798392125400 16640 -1344
+```
+
+The [checks](../src/valleyvistatests.blood) cover all 75 routes, catches on both sides of a terrain boundary, cloud cover, shadows and crops. On one Mac, 63 views matched on repeat and fresh redraw, including one-pixel pans. Replacing one byte at a time in the two terrain sections stopped play in all 48 trials. The mid-throw crop differed from the previous build in 14 cells. At 9:31 AM the full views matched.
+
+</details>
 
 ## Take Exit 20
 

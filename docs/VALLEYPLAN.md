@@ -74,7 +74,7 @@ Follow the pack through the banked turn at [Las Vegas Motor Speedway](SPEEDWAY.m
 
 [Follow I‑11 past College Drive](https://xberenguer.github.io/mini-world-blood/#view=1798507768074,16640,-1344) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-college-view.webp?v=28h1) · Normal speed · Dec 28, 2026 · 5:29 PM PST
 
-The freeway curves past [McCullough Vista Park](OUTERHOMES.md#past-college-drive). Follow the two sets of headlights through Henderson, then continue toward the rail crossing.
+The freeway curves past [McCullough Vista Park](OUTERHOMES.md#past-college-drive). Rewind to [Sunday’s pickup game](OUTERHOMES.md#a-pass-on-the-grass) on the grass. At dusk, follow the headlights through Henderson toward the rail crossing.
 
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1791047822000,21068,-2586"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-railroad-pass.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-railroad-pass.gif?v=28r2" alt="An orange engine leads three blue coaches across the freeway bridge at Railroad Pass." width="600"></picture></a>
 
