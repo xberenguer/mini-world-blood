@@ -1,0 +1,160 @@
+namespace projector
+
+test "NYE south opening keeps the former through ticket outside the closed segment" {
+    let t=1798797600000i64
+    let r=south_route(SOUTH_STRIP_SB)
+    for now in [t-1,t,t+1,t-1] {
+        let d=south_demand(r,south_clock(now,(0,0)))
+        d.route=r.id
+        d.event=south_event(now)
+        d.stadium=stadium_admission(now,vegas_date(now))
+        d.shift=workzone_shift(now,vegas_date(now))
+        let cars=[SouthCar{};256]
+        let n=south_lane(mut cars,r,0,now,d)
+        let seen=0i32
+        for i in 0u64..n {
+            let car=cars[i]
+            if car.ticket!=285537120 {continue}
+            seen+=1
+            assert car.paint==738 && car.metres>1850.75 && car.metres<1850.80
+            let p=south_point(r,car.metres,south_position(r,0,car.metres,d))
+            let segment=r.size-2
+            let live=south_lane_point(r,car.metres,south_position(r,0,car.metres,d),mut segment)
+            assert std.f64.abs(p.x-live.x)<0.001 && std.f64.abs(p.y-live.y)<0.001
+            assert std.f64.abs(p.x-1600.5)<1.0 && std.f64.abs(p.y-1081.5)<1.0
+            assert south_sight(r,0,1850)==256 && !south_open(r.id,1850,.StripDiversion)
+            assert strip_diversion(vegas_date(now),car.paint)==(now<t)
+            assert strip_diversion(vegas_date(t-139156),car.paint)
+            let last=south_last_closed(r,0,now,now)
+            if now>=t {assert car.ticket<=last}
+            assert south_car_rule(r.id,car,vegas_date(now),last,.Open)==.StripDiversion
+            assert south_car_rule(r.id,car,vegas_date(t+2100000), -1,.Open)==.Open
+        }
+        assert seen==1
+    }
+}
+
+test "NYE Aria held motion has a stopped cab at civil release" {
+    let t=1798797600000i64
+    let phase=t+1680000
+    let slot=phase/180000
+    let age=(phase%180000).to_i32()-4000-auto_seed(slot,71200)%48000
+    let q=aria_line(slot,vegas_date(slot*180000))
+    assert age==24695 && q.count==1 && q.first==35988 && q.roster==1
+    assert aria_cab(q,0,age).x==992.5 && aria_cab(q,0,age).brake==256
+    assert party_closure(vegas_date(t-1)) && !party_closure(vegas_date(t))
+    assert party_closure(vegas_date(t-age.to_i64()))
+    let shade=0x333333u32
+    for step in [-1i64,0,24694,24695,24696,0] {
+        let out=Vec.filled(1280*832,shade)
+        aria_at(mut out,phase,t+step,vegas_date(t+step))
+        assert (out[1280*699+992]!=shade)==(step>=24695)
+    }
+}
+
+test "Flamingo pre-release bookings have exited before the gate expires" {
+    let t=1798797600000i64
+    let path=flamingo_path()
+    let empty=Vec.filled(0,0u32)
+    let rows=Vec.filled(14*192,Reservation{})
+    for lane in [8i32,9] {
+        let duration=if lane==8 {251606i32} else {268959}
+        let size=(duration+152000+6*155000)/(3600000/lane_slots(lane))+2
+        for step in [599999i64,600000,600001,599999] {
+            let now=t+step
+            let log=TrafficHistory{}
+            booked_lane(mut empty,now,0,-1,path,lane,2.0,mut log,mut rows)
+            let newest=driver_ticket(now,lane)
+            let found=0i32
+            for i in 0i32..size {
+                let key=newest-(size-1-i).to_i64()
+                let r=rows[lane.to_u64()*192+(key%192).to_u64()]
+                assert r.ticket==key
+                if r.trip.id==0 || r.trip.start>=t {continue}
+                let age=(now-r.trip.start).to_i32()
+                assert age>=r.plan.clear && age-r.plan.delay>duration
+                found+=1
+            }
+            assert found>0
+        }
+    }
+}
+
+test "NYE each southern lane preserves upstream cars at reopening and clears after its last booking" {
+    let t=1798797600000i64
+    let upstream=0i32
+    let held=0i32
+    let admitted=0i32
+    for id in [SOUTH_STRIP_SB,SOUTH_STRIP_NB] {
+        let r=south_route(id)
+        for lane in 0i32..south_tracks(r) {
+            let last=south_last_closed(r,lane,t,t)
+            assert last==south_last_closed(r,lane,t+19000,t+19000)
+            assert last==south_last_closed(r,lane,t,t)
+            assert south_last_closed(r,lane,t-1,t-1)== -1
+            assert south_last_closed(r,lane,t+2100000,t+2100000)== -1
+            let cars=[SouthCar{};256]
+            let d=south_demand(r,south_clock(t-1,(0,0)))
+            d.route=id
+            d.event=south_event(t-1)
+            d.stadium=stadium_admission(t-1,vegas_date(t-1))
+            d.shift=workzone_shift(t-1,vegas_date(t-1))
+            let n=south_lane(mut cars,r,lane,t-1,d)
+            for j in 0u64..n {
+                let c=cars[j]
+                let m=c.metres.to_i32()
+                let route=south_car_rule(id,c,vegas_date(t),last,.Open)
+                assert south_open(id,m,route)==south_open(id,m,.StripDiversion)
+                if route==.Open {admitted+=1}
+                if id==SOUTH_STRIP_NB && m<2425 {upstream+=1;assert route==.Open}
+                if !south_open(id,m,route) {held+=1}
+            }
+        }
+    }
+    assert upstream>0 && admitted>=upstream && held>0
+}
+
+priv fn russell_exposure(now:i64,phase:i64,ticket:i64)->i32 {
+    let r=south_route(SOUTH_STRIP_NB)
+    let t=vegas_date(now)
+    let d=south_demand(r,south_clock(phase,(0,0)))
+    d.route=r.id
+    d.event=south_event(now)
+    d.stadium=stadium_admission(now,t)
+    d.shift=workzone_shift(now,t)
+    let cars=[SouthCar{};256]
+    let n=south_lane(mut cars,r,0,phase,d)
+    let opening=south_opening(r,0,now,phase)
+    for i in 0u64..n {
+        let c=cars[i]
+        if c.ticket!=ticket {continue}
+        let m=c.metres.to_i32()
+        let rule=south_car_rule(r.id,c,t,opening.closed,.Open)
+        if !south_open(r.id,m,rule) {return -1}
+        return south_ticket_fade(r.id,ticket,m,std.num.min(m,r.length-m),rule,opening)
+    }
+    -2
+}
+
+test "NYE Russell preserves separate northbound exposures through release and rewind" {
+    let t=1798797600000i64
+    let phase=t-60000
+    let r=south_route(SOUTH_STRIP_NB)
+    let opening=south_opening(r,0,t,phase)
+    assert opening.closed==285537075 && opening.count==2
+    for (dt,alpha) in [(-1i64,40i32),(0,40),(32,40),(2048,94),(4096,148),
+            (6144,202),(8191,255),(8192,256),(4096,148),(0,40),(-1,40)] {
+        assert russell_exposure(t+dt,phase,285537085)==alpha
+        assert russell_exposure(t+dt,phase+dt,285537085)==alpha
+        assert russell_exposure(t+dt,phase,285537075)== -1
+    }
+    assert russell_exposure(t,phase,285537088)==253
+    assert russell_exposure(t+4096,phase,285537088)==254
+    assert russell_exposure(t+86400000,phase,285537085)==256
+    // In motion the eligible driver passes Russell during the fade.
+    // Moving the prior sample 500 ms ahead instead puts it inside the closure.
+    assert russell_exposure(t+4096,t-11500+4096,285537085)==129
+    assert russell_exposure(t+4096,t-11000+4096,285537085)== -1
+    assert russell_exposure(t+4096,t-11500+4096,285537085)==129
+    for lane in 0i32..south_tracks(r) {assert south_opening(r,lane,t,t).count==0}
+}

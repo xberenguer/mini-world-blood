@@ -1,0 +1,96 @@
+namespace projector
+
+// Enumerate actual local hours, including both DST transitions. Reconstruct
+// the signal and leader-adjusted clocks independently of visit_trip.
+// Verify the join itself and both adjacent milliseconds for double ownership.
+priv fn road_check_visits(data:[u8])->bool needs {std.sys.Stdio} {
+    let a=rim_route(data,VEGAS_SOUTH)
+    let b=rim_route(data,VEGAS_NORTH)
+    let away=rim_route(data,KNIGHT_OUT)
+    let back=rim_route(data,KNIGHT_BACK)
+    let sa=[RimGate{};24]
+    let sb=[RimGate{};24]
+    rim_gates(data,a,mut sa)
+    rim_gates(data,b,mut sb)
+    if a.stops!=4 || b.stops!=4 || a.count!=1 || b.count!=1 || away.leg!=1 || back.leg!=2 ||
+            a.leg!=3 || b.leg!=4 || away.count!=1 || back.count!=1 {return false}
+    let quiet=0i32
+    let today=0i64
+    let delayed=0i32
+    let meets=0i64
+    let samples=0i64
+    let pairs=0i64
+    let counters=0i64
+    let failures=0i64
+    let old=0i64
+    let changed=0i64
+    let gap=3600000i64
+    for slot in 0i64..8760 {
+        let h=rim_hour(1767254400i64/3600+slot)
+        let next=rim_hour(h.key+1)
+        let n=rim_count(data,a,h,0)
+        let m=rim_count(data,b,next,0)
+        let g=rim_count(data,away,h,0)
+        let v=rim_count(data,back,next,0)
+        counters+=n+rim_count(data,b,h,0)
+        old+=basin_pair(data,away.week+2*h.index).to_i64()+basin_pair(data,back.week+2*h.index).to_i64()
+        today+=g
+        if h.index%24==23 {
+            if today==0 {quiet+=1}
+            today=0
+        }
+        if g==0 && v==0 {continue}
+        if g!=1 || v!=1 || n<40 || m<40 {return false}
+        meets+=g
+        pairs+=v
+        let pick=visit_select(data,h)
+        if pick.index<0 || pick.index>=n {return false}
+        if pick.index!=visit_slot(h,n,false) {changed+=1}
+        let u=rim_booking(data,h,a,0,n,pick.index)
+        let x=rim_booking(data,h,away,0,g,0)
+        let y=rim_booking(data,next,back,0,v,0)
+        let z=rim_booking(data,next,b,0,m,visit_slot(h,m,true))
+        let at=x.stamp-away.anchor
+        let end=y.stamp+back.length-back.anchor
+        if at>=1798444800000 && at<1798531200000 {
+            if samples==0 && (at!=1798485708512 || end!=1798489790454 || x.ticket!=612322849439765) {return false}
+            if samples==1 && (at!=1798501265844 || end!=1798505278867 || x.ticket!=612322855698466) {return false}
+            samples+=1
+            std.sys.Stdio.eprintln("Knight Dec 28 replay | outbound ${at}, rejoin ${end} | ticket ${x.ticket}")
+        }
+        let front=[RimMove{clock:a.length+7200000};8]
+        let step=RimMove{}
+        for j in 0i64..pick.index+1 {
+            let book=rim_booking(data,h,a,0,n,j)
+            let motion=rim_travel(data,a,book,n,at,sa)
+            step=rim_follow(data,a,mut front,0,motion)
+        }
+        let arrival=step.clock-891344
+        // Check every actual northbound booking with its speed adjustment
+        // and leader at the left turn. Do not reuse the dispatch predicate.
+        let opp=[RimMove{clock:b.length+7200000};8]
+        let count=rim_count(data,b,h,0)
+        for j in 0i64..count {
+            let ticket=rim_booking(data,h,b,0,count,j)
+            let moving=rim_travel(data,b,ticket,count,at,sb)
+            let other=rim_follow(data,b,mut opp,0,moving)
+            if rim_visible_trip(ticket,other.clock) {
+                gap=std.num.min(gap,std.i64.abs(other.clock-501116))
+            }
+        }
+        let dep=rim_travel(data,b,z,m,end,sb).clock-501116
+        let stay=end-at-away.length-back.length
+        if g!=1 || v!=1 || u.leg!=3 || x.leg!=1 || y.leg!=2 || z.leg!=4 || u.ticket!=x.ticket ||
+            x.ticket!=y.ticket || y.ticket!=z.ticket || u.paint!=x.paint || x.paint!=y.paint || y.paint!=z.paint ||
+            x.stamp/3600000!=h.key || y.stamp/3600000!=next.key || stay<600000 ||
+            arrival!=0 || dep!=0 || h.index%24<8 || h.index%24>=16 {failures+=1}
+        if at-521396>u.stamp {delayed+=1}
+        if !rim_visible_trip(u,891343) || rim_visible_trip(u,891344) ||
+                rim_visible_trip(z,501115) || !rim_visible_trip(z,501116) {failures+=1}
+    }
+    std.sys.Stdio.eprintln("Knight Ranch 2026 model | 8760 hours | trips ${meets} back ${pairs} empty days ${quiet} upstream delays ${delayed} join errors ${failures}")
+    std.sys.Stdio.eprintln("Parent slots ${counters} | unmetered default replaced ${old} branch movements")
+    std.sys.Stdio.eprintln("Knight | alternate slots ${changed} | shortest opposing clearance ${gap} route ms")
+    samples==2 && failures==0 && changed>0 && gap>=2100 && meets==388 && pairs==meets && counters==839500 && quiet==139 &&
+        delayed>0 && old==208060
+}

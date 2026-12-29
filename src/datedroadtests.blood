@@ -1,0 +1,145 @@
+namespace projector
+
+test "Dated road Bellagio markers follow selected midnight in both directions" {
+    let end=1798617600000i64
+    let before=end-240000
+    let after=end+240000
+    assert bellagio_notice(before).lanes==1 && bellagio_notice(after).lanes==0
+    let path=strip_path()
+    let image=Vec.filled(1280*832,0u32)
+    let first=Vec.filled(1280*832,0u32)
+    let sides=Vec.filled(0,0u32)
+    let rows=Vec.filled(14*192,Reservation{})
+    let quiet=1799395200000i64
+    for phase in [before,after,quiet] {
+        let sign=if phase==after {-1i64} else {1}
+        let d=CityDial{calendar:true,wall:phase,running:true,start:1000,pulse:1500,direction:sign}
+        dial_tick(mut d,1500)
+        let held=selected_time(phase,d)
+        assert d.running && held==phase+sign*dial_distance(500)
+        for step in 0i32..3 {
+            let selected=if step==1 {held} else {phase}
+            for i in 0u64..image.len() {image[i]=0}
+            let log=TrafficHistory{}
+            dated_batch(mut image,phase,0,-1,path,0,strip_car_offset(),mut log,mut rows,
+                mut sides,false,PlateClip{},true,selected)
+            let changed=0i32
+            for y in 529u64..570 {
+                for x in 836u64..890 {
+                    let k=y*1280+x
+                    if step==0 {first[k]=image[k]}
+                    if first[k]!=image[k] {changed+=1}
+                }
+            }
+            if step==1 {assert (changed>0)==(phase!=quiet)}
+            if step==2 {assert changed==0}
+        }
+    }
+}
+
+test "Dated road Bellagio extra ranks keep motion time and rebook only affected merges" {
+    let phase=1798506000000i64
+    let old=1797642000000i64
+    let path=strip_path()
+    let empty=Vec.filled(0,0u32)
+    let warm=BoulevardCache{}
+    // Inject a large offset to exercise both published notices at one
+    // fixed dispatch group. Neither clock is in the NYE roster window.
+    for selected in [phase,old,old+1,phase] {
+        let log=TrafficHistory{}
+        dated_boulevard_draw(mut empty,phase,0,-1,path,[],0,mut log,PlateClip{},mut warm,selected)
+        let shift=selected-phase
+        let cold=BoulevardCache{}
+        projected_boulevard_book(mut cold,path,phase/BOULEVARD_GROUP,-1,0,shift)
+        assert warm.gate_delta==0 && warm.merge_range.lower<=shift && shift<warm.merge_range.upper
+        assert warm.trips.len()==cold.trips.len() && warm.holds.len()==cold.holds.len()
+        for i in 0u64..cold.trips.len() {assert warm.trips[i]==cold.trips[i]}
+        for i in 0u64..cold.holds.len() {assert warm.holds[i]==cold.holds[i]}
+    }
+    let car=BoulevardTrip{start:phase,finish:phase,id:1}
+    let t=warm.road.at
+    let travel=(t[35]-t[32]).to_i64()
+    let at=phase+t[32].to_i64()
+    let now=phase+t[35].to_i64()+30000
+    for (entry,loss) in [(1799395200000i64,0i64),(old,travel/3),(phase,travel/5)] {
+        let a=dated_boulevard_motion([],t,car,now,entry-at)
+        let b=dated_boulevard_motion([],t,car,now+1000,entry-at-1000)
+        assert a.clock==now-phase-loss && a.brake==0
+        assert b.clock==a.clock+1000 && b.brake==0
+    }
+}
+
+test "Dated road projected merge entries use half open bounds" {
+    // Isolate the zipper from the signal calendar with an open test cycle.
+    let phase=1798506000000i64
+    let car=BoulevardTrip{start:phase,id:1}
+    let gates=[BoulevardGate{at:10000,signal:4}]
+    let holds=Vec.with_capacity<BoulevardHold>(1)
+    let cycles=[BoulevardCycle{};14]
+    cycles[4]=BoulevardCycle{start:phase,green:phase,end:phase+60000}
+    let begin=1795420800000i64
+    let end=1798185600000i64
+    for entry in [begin-1,begin,end-1,end] {
+        let valid=AccessRange{}
+        let merge=phase+10000
+        let shift=entry-(phase+12000)
+        let trip=boulevard_follow(mut holds,gates,BoulevardTrip{},car,12000,mut merge,mut cycles,0,mut valid,shift,red_review(.FashionSouthToDrive))
+        assert valid.lower<=shift && shift<valid.upper
+        if entry>=begin && entry<end {
+            assert trip.finish==phase+950 && valid.lower==begin-phase-12000 && valid.upper==end-phase-12000
+        } else {assert trip.finish==phase}
+    }
+}
+
+// Use the real booking from kovalcoast.blood with injected clock pairs.
+// Entry, rather than the current frame, decides who takes the detour.
+test "Dated road Koval preserves the booked release through both projected entry edges" {
+    let phase=1798438167000i64-27500
+    let path=flamingo_path()
+    let rows=Vec.filled(14*192,Reservation{})
+    let empty=Vec.filled(0,0u32)
+    let sides=Vec.filled(0,0u32)
+    let bare=[Reservation{};1]
+    let log=TrafficHistory{}
+    booked_lane(mut empty,phase,0,-1,path,8,2.0,mut log,mut rows)
+    let slot=1536u64
+    for k in 1536u64..1728 {
+        if rows[k].trip.id==220970 {slot=k;break}
+    }
+    let saved=rows[slot]
+    assert saved.trip.id==220970 && saved.plan.koval>0 && saved.plan.coast==32
+    let index=saved.plan.koval.to_u64()-1
+    let a=saved.plan.marks[index]
+    let begin=1798775400000i64
+    let end=1798797600000i64
+    for entry in [begin-1,begin,begin+1,end-1,end,end+1,begin,saved.trip.start] {
+        let selected=phase+(entry-saved.trip.start)
+        let warm=TrafficHistory{}
+        let cold=TrafficHistory{}
+        dated_batch(mut empty,phase,0,-1,path,8,2.0,mut warm,mut rows,mut sides,false,PlateClip{},false,selected)
+        dated_batch(mut empty,phase,0,-1,path,8,2.0,mut cold,mut bare,mut sides,false,PlateClip{},false,selected)
+        assert warm==cold
+        let r=rows[slot]
+        assert r.trip==saved.trip && r.plan.delay==saved.plan.delay && r.plan.size==saved.plan.size
+        let b=r.plan.marks[index]
+        assert a.reach+a.cost==b.reach+b.cost && a.launch==b.launch
+        if entry>=begin && entry<end {
+            assert r.plan.koval==0 && r.plan.coast==0 && b.reach==a.reach-288
+        } else {
+            assert r.plan.koval==saved.plan.koval && r.plan.coast==32 && b.reach==a.reach
+        }
+    }
+    // Back at zero offset, match uncached real-time driving on both
+    // sides of the known brake transition for this same booking.
+    for dt in [0i64,367,463,1000] {
+        let warm=TrafficHistory{}
+        let cold=TrafficHistory{}
+        booked_lane(mut empty,phase+dt,0,-1,path,8,2.0,mut warm,mut rows)
+        auto_lane(mut empty,phase+dt,0,-1,path,8,2.0,mut cold)
+        assert warm==cold && rows[slot].trip==saved.trip
+        let m=replay_queue(rows[slot].plan,(phase+dt-saved.trip.start).to_i32())
+        if dt==0 {assert m.0==151375}
+        if dt==367 {assert m.1==0}
+        if dt==463 {assert m.1==256}
+    }
+}

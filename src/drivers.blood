@@ -100,6 +100,11 @@ fn driver_trip(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced:i
     gated_trip(ticket,lane,local,opposite,forced,mut hours,0)
 }
 fn gated_trip(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced:i32,mut hours:[DispatchHour],delta:i64)->CarTrip {
+    let unused=AccessRange{lower:0,upper:0}
+    bounded_trip(ticket,lane,local,opposite,forced,mut hours,delta,mut unused)
+}
+fn bounded_trip(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced:i32,
+        mut hours:[DispatchHour],delta:i64,mut span:AccessRange)->CarTrip {
     let plan=car_plan(ticket,lane)
     let profile=auto_seed(5401,plan.id)
     let out=if plan.home {opposite} else {local}
@@ -133,6 +138,12 @@ fn gated_trip(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced:i3
             // Retain completed rotations. They determine the same driver
             // history and starting offset on both sides of a slow join.
             let shift=if turn==plan.shift {delta} else {0i64}
+            // Previous rotations never move. For a willing driver bound
+            // BOTH legs before either one can reject the booking.
+            if take && turn==plan.shift && span.lower<span.upper {
+                strip_gate_bound(mut span,start,delta,plan.id)
+                strip_gate_bound(mut span,home,delta,plan.id)
+            }
             let leave=if shift==0 {d} else {dispatch_clock(mut hours,start+shift)}
             if strip_diversion(leave,plan.id) || strip_diversion(dispatch_clock(mut hours,home+shift),plan.id) {take=false}
         }
@@ -217,10 +228,13 @@ struct QueuePlan {
 // row of each lane uses batch, the newest ticket in its complete replay.
 @derive(Copy)
 struct Reservation {
-    ticket:i64= -1,trip:CarTrip=CarTrip{},demand:i32= -1,batch_hour:i32= -1,batch:i64= -1,plan:QueuePlan=QueuePlan{},north:bool=false,coach_veto:bool=false
+    ticket:i64= -1,trip:CarTrip=CarTrip{},demand:i32= -1,batch_hour:i32= -1,batch:i64= -1,plan:QueuePlan=QueuePlan{},north:bool=false,coach_veto:bool=false,red_reviewed:bool=false
     // Even a rejected ticket remembers its eligibility clock. The newest
     // slot also identifies the projection used by the whole batch.
     gate_delta:i64=0
+    // Disjoint uses. Lane 8 stores its batch's Koval coast window.
+    // Lanes 0, 1, 12 and 13 store one projected interval per ticket.
+    access_range:AccessRange=AccessRange{}
 }
 fn booking(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced:i32,mut hours:[DispatchHour],mut rows:[Reservation])->CarTrip {
     gated_booking(ticket,lane,local,opposite,forced,mut hours,mut rows,0)
@@ -230,8 +244,17 @@ fn gated_booking(ticket:i64,lane:i32,local:FirstLight,opposite:FirstLight,forced
         return gated_trip(ticket,lane,local,opposite,forced,mut hours,delta)
     }
     let k=lane.to_u64()*192+(ticket%192).to_u64()
-    if rows[k].ticket!=ticket || rows[k].demand!=forced || rows[k].gate_delta!=delta {
-        rows[k]=Reservation{ticket:ticket,demand:forced,gate_delta:delta,trip:gated_trip(ticket,lane,local,opposite,forced,mut hours,delta)}
+    if rows[k].ticket==ticket && rows[k].demand==forced {
+        if rows[k].gate_delta==delta {return rows[k].trip}
+        // Reuse only the trip. A different ticket can still change its
+        // queue, so the lane's exact projection check stays in force.
+        if (lane<2 || lane>=12) && delta>=rows[k].access_range.lower && delta<rows[k].access_range.upper {
+            rows[k].gate_delta=delta
+            return rows[k].trip
+        }
     }
-    rows[k].trip
+    let valid=AccessRange{}
+    let trip=bounded_trip(ticket,lane,local,opposite,forced,mut hours,delta,mut valid)
+    rows[k]=Reservation{ticket:ticket,demand:forced,gate_delta:delta,trip:trip,access_range:valid}
+    trip
 }

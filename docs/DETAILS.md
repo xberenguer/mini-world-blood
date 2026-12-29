@@ -72,12 +72,14 @@ Times are local to Las Vegas. [Traffic counts and typical signal cycles](../DATA
 - [Exit 10](BELTWAY.md) — Eastbound drivers signal right for the Airport Connector. Returning drivers signal left and speed up into a westbound gap.
 - [West valley traffic](WESTTRAFFIC.md) — Compare Washington Avenue and Rancho Drive at rush hour and overnight. Traffic varies with the day and hour.
 
-### Two possible right turns on red
+### Waiting at a red light
 
-These are modeled decisions. Only a stopped lead car can turn, and it may wait for green. Try these Las Vegas times in December 2026.
-
-- [Washington Avenue](../src/westred.blood) — Around 8:03:32 p.m. on December 27, an eastbound car can turn south onto North Valley View Boulevard if the nearby lanes are clear.
-- [Fashion Show Drive](../src/fashionred.blood) — Around 5:11:45 p.m. on December 31, a southbound car can turn from the Strip if the curb and crossings are clear. This only happens during the [bus detour](RIDERS.md#new-years-eve-detour) before 5:30 p.m.
+The eastbound approach on [Washington Avenue](../src/westred.blood) at
+Valley View and the southbound approach to [Fashion Show Drive](../src/fashionred.blood)
+both hold on red. The [detour](RIDERS.md#new-years-eve-detour) alone cannot
+authorize the Fashion Show turn. See [the evidence needed to release a
+turn](ROADCHECKS.md#turns-signs-and-crossings). Ordinary green movements
+still use their own bookings.
 
 ### Roadside calls and planned closures
 

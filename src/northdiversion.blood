@@ -30,11 +30,60 @@ fn north_diversion(road:i32,track:i32,now:i64)->NorthDiversion {
     }
     if plan.first==0 {return plan}
     plan.closed=now>=FREMONT_CLOSED && now<FREMONT_REOPEN
-    // Clear the affected cars before closing, then restore traffic only
-    // after reopening. Hold and release both use the selected calendar.
+    // Retain the clearing fade before closing. After reopening the
+    // barricades fade independently of the prior turn decisions.
     plan.strength=if now<FREMONT_CLOSED {256-((FREMONT_CLOSED-now)/32).to_i32()}
         else if now>=FREMONT_REOPEN {256-((now-FREMONT_REOPEN)/32).to_i32()} else {256}
     plan
+}
+
+// These lanes cannot overtake. A single inclusive ticket bound keeps
+// the old route on both sides of the hidden interval. Never use the
+// barrier fade to send a vehicle back onto the straight path.
+@derive(Copy)
+struct NorthTurns {plan:NorthDiversion=NorthDiversion{},last:i64= -1}
+
+priv fn north_turns(line:NorthLine,cars:[SouthCar],plan:NorthDiversion,selected:i64,motion:i64)->NorthTurns {
+    if cars.len()==0 {return NorthTurns{}}
+    if selected<FREMONT_REOPEN {
+        return NorthTurns{plan:plan,last:cars[cars.len()-1].ticket}
+    }
+    // The entire north_dispatch horizon fits within one hour.
+    if selected>=FREMONT_REOPEN+3600000 {return NorthTurns{}}
+    let old=north_diversion(line.road.id,line.track,FREMONT_REOPEN-1)
+    if !old.closed {return NorthTurns{}}
+    let prior=motion-(selected-FREMONT_REOPEN)-1
+    let fork=old.approach-10
+    // Reject impossible candidates cheaply. The dispatch offset, jitter
+    // and signal waits are all nonnegative. Only the queue decides a turn.
+    let latest=(prior+86400000-south_duration(fork,line.road.speed).to_i64())/line.road.slot.to_i64()
+    for car in cars {
+        if car.ticket>latest || car.metres<=fork.to_f64() {break}
+        if car.metres>=(old.returning+10).to_f64() {continue}
+        return north_committed(line,old,prior)
+    }
+    NorthTurns{}
+}
+
+priv fn north_committed(line:NorthLine,old:NorthDiversion,prior:i64)->NorthTurns {
+    // Seek the last closed millisecond on the independent motion clock.
+    // Sample all leaders without changing the current lane's warm book.
+    let before=[SouthCar{};256]
+    let d=north_demand(line,south_clock(prior,(0,0)))
+    let hold=north_hold(line.road.id,line.track,FREMONT_REOPEN-1)
+    let n=north_lane(mut before,line,prior,d,hold)
+    let turns=NorthTurns{plan:old}
+    for i in 0u64..n {
+        if before[i].metres<=(old.approach-10).to_f64() {break}
+        turns.last=before[i].ticket
+    }
+    turns
+}
+
+@inline
+priv fn north_car_access(road:SouthRoad,turns:NorthTurns,car:SouthCar,p:RoadPoint)->(RoadPoint,i32) {
+    if car.ticket>turns.last {return (p,256)}
+    north_access(road,turns.plan,car.metres,p)
 }
 
 // The city specifies the affected streets. The turns are an illustration

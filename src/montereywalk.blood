@@ -1,0 +1,112 @@
+namespace projector
+
+// In LRS1 storage order. Each station is in centimetres, measured from
+// the first endpoint of that pavement record. Coalesce a divided pair
+// only where the art has a single stroke. See ROADCHECKS.md for sources.
+// Columns are record, station, ladder. The others have two bounds.
+const MP_WALKS:[(u64,i32,bool);20]=[
+    (430567u64,583i32,false),(430567,3186,false),(430684,1003,false),(430687,45491,false),
+    (430727,2476,true),(430729,4912,true),(432609,463,true),
+    (433287,12767,false),(433288,958,false),(433290,12834,false),(433291,912,false),
+    (433538,12106,false),(433546,1264,false),(433574,1065,true),(433574,2920,true),
+    (435406,259,true),(435406,2248,true),(435406,18713,true),(435406,20503,true),
+    (435440,9310,true)
+]
+
+// Pixel-average a band on the road plane. A ladder converges to its
+// mean paint coverage before individual bars drop below the ASCII grid.
+// The style is symbolic. Width, reflectance and pitch are estimates.
+priv fn mp_band(d:f64,half:f64,pixel:f64)->f64 {
+    std.f64.clamp((half+0.5*pixel-std.f64.abs(d))/pixel,0.0,std.f64.min(1.0,2.0*half/pixel))
+}
+
+priv fn mp_paint(along:f64,side:f64,pixel:f64,ladder:bool)->f64 {
+    let edge=mp_band(along-1.52,0.105,pixel)+mp_band(along+1.52,0.105,pixel)
+    if !ladder {return edge}
+    let detail=la_101_taper((0.58-pixel)/0.36)
+    let near=side-std.f64.round(side/1.1)*1.1
+    let bars=0.4*(1.0-detail)+mp_band(near,0.22,pixel)*detail
+    std.f64.min(1.0,edge+bars*mp_band(along,1.415,pixel))
+}
+
+fn mp_tier(j:u64)->u64 {
+    if j==430567 || (j>=433287 && j<=433291) {return 1}
+    if j==432609 || j>=435406 {return 5}
+    2
+}
+
+fn mp_key(j:u64)->u32 {
+    let tile=if j<433287 {434u32} else {435}
+    (tile<<20)|j.to_u32()
+}
+
+// After all ground pavement has been ranked, before any overpass,
+// shadow or car is drawn. Use the width of the actual registered
+// stroke. A nearby walk may span a join, but never another deck.
+fn mp_crosswalks(mut view:[u32],data:[u8],cover:[u8],v:LaView,day:u32,field:[f64])->i32 {
+    if v.zoom<=0.44 || cover.len()!=view.len() || data.len()!=LA_REGIONAL_ROAD_BYTES {return 0}
+    let reach=2400.0/v.zoom
+    if std.f64.abs(v.east-10625.0)>320.0+reach || std.f64.abs(v.north+2060.0)>450.0+reach {return 0}
+    let painted=0i32
+    for (j,cm,ladder) in MP_WALKS {
+        let key=mp_key(j)
+        let p=la_highway_pin(data,key,0.0)
+        let q=la_highway_pin(data,key,1.0)
+        let e=p.east+p.de*cm.to_f64()/100.0
+        let n=p.north+p.dn*cm.to_f64()/100.0
+        if !std.f64.is_finite(e) || !std.f64.is_finite(n) {continue}
+        let center=la_xy(v,e,n,0.0)
+        let pad=5.0*v.zoom+2.0
+        if center.x< -pad || center.x>=1280.0+pad || center.y< -pad || center.y>=832.0+pad {continue}
+        let a=la_xy(v,p.east,p.north,0.0)
+        let b=la_xy(v,q.east,q.north,0.0)
+        let tier=mp_tier(j)
+        let style=la_street_section(field,la_regional_style(tier,v.zoom,day),tier,v,a,b,day)
+        let scale=la_alley_scale(v,a,b)
+        if scale<=0.0 {continue}
+        let half=(style.radius-style.walk-style.border)/scale
+        if half<=0.0 {continue}
+        let pixel=1.0/scale
+        let ink=twilight(0xdad6c7,0x514e56,day)
+        let fade=0.89*la_101_taper((v.zoom-0.44)/0.74)
+        let x0=std.f64.max(0.0,center.x-pad).to_i32()
+        let x1=std.f64.min(1280.0,center.x+pad+1.0).to_i32()
+        let y0=std.f64.max(0.0,center.y-pad).to_i32()
+        let y1=std.f64.min(832.0,center.y+pad+1.0).to_i32()
+        let hits=0i32
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let i=(1280*y+x).to_u64()
+                if cover[i]==0 || cover[i]>63 {continue}
+                let m=la_ground(v,x.to_f64(),y.to_f64())
+                let along=(m.x-e)*p.de+(m.y-n)*p.dn
+                if std.f64.abs(along)>1.63+0.5*pixel {continue}
+                let side=(m.x-e)*p.dn-(m.y-n)*p.de
+                let edge=mp_band(side,half,pixel)
+                if edge<=0.0 {continue}
+                let opacity=fade*edge*mp_paint(along,side,pixel,ladder)
+                if opacity<=0.0 {continue}
+                la_mix(mut view,i,ink,opacity)
+                hits+=1
+            }
+        }
+        if hits>0 {painted+=1}
+    }
+    painted
+}
+
+test "Monterey Park paint fades to coverage and leaves unmarked legs and the unresolved refuge alone" {
+    let ladders=0i32
+    let east=0i32
+    for (j,cm,ladder) in MP_WALKS {
+        if ladder {ladders+=1}
+        if j==435406 {east+=1}
+        if j==435440 {assert cm==9310 && ladder}
+        assert j!=430550 && j!=433555 && j!=433561
+    }
+    assert ladders==10 && east==4
+    assert mp_paint(0.0,0.0,0.1,false)==0.0 && mp_paint(1.52,0.0,0.1,false)==1.0
+    assert mp_paint(0.0,0.0,0.1,true)==1.0 && mp_paint(0.0,0.55,0.1,true)==0.0
+    assert mp_paint(0.0,0.0,1.0,true)==mp_paint(0.0,0.55,1.0,true)
+    assert mp_paint(2.0,0.0,0.2,true)==0.0
+}

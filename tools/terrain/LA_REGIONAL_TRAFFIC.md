@@ -8,7 +8,13 @@ Read at most `LA_REGIONAL_TRAFFIC_BYTES` from `la-regional-traffic.bin`. Validat
 
 Call `la_regional_traffic(mut view,depth,roads,survey,v,ms,day,active)` on a copy of the cached 1280 × 832 RGB scene. Supply the same camera, light level and district bits as the road pass, UTC milliseconds and the building depth plane. Nonzero depth hides traffic. The return value counts visible vehicles. The layer starts at zoom 0.012.
 
-At I-10 and I-405 try City Hall offsets (−17647, −2258) m, zoom 1.0, light 0 and UTC 1798513200000. The isolated road test shows 218 vehicles at both the initial instant and two seconds later, with 3,392 changed working samples. At light 256 and UTC 1798473600000, 250 visible vehicles increase to 254 after two seconds. A vehicle passing under a deck remains in the schedule even while fully hidden.
+At I-10 and I-405 try City Hall offsets (−17647, −2258) m, zoom 1.0, light 0 and UTC 1798513200000. The isolated road test shows 602 vehicles drawn at the initial instant and 603 two seconds later, with 5,031 changed working samples. At light 256 and UTC 1798473600000, 544 visible vehicles increase to 545 after two seconds. These are modeled draws across the field of view. A vehicle passing under a deck remains in the schedule even while fully hidden.
+
+## Directional coverage
+
+The [release record](../../docs/ROADCHECKS.md#freeways-and-dated-access) identifies the 179 supported multi-lane spans, including I-710 at Willow. Inspect the three interior positions at local (3000, −26840) m and (2956, −28814) m, and the omitted extra ranks by the PCH bridge. PeMS and road records constrain these positions. The hourly split is modeled. Keep lane count, painted width, legal through movements, timing and demand separate.
+
+The [local street loader](../../src/lastreetmap.blood) validates the original graph, geometry windows, opposing traffic and LAD1 bytes before applying the [eight-path Monterey Park speed correction](../../src/montereyspeed.blood) in memory. Preserve the daily counts and do not write the corrected clock back to the pack. When rebuilding, reconcile the registered limits with updated geometry and retire overlapping corrections.
 
 ## Source and interpretation
 
@@ -96,4 +102,4 @@ The signed Census LINEARIDs in `RUNS` specify source order and reviewed half-ope
 
 The 64-byte little-endian header includes the LRS1 CRC32C. Thirty 32-byte path records store the link range, length in cm, daily and peak counts, route number, source row and a reserved word. Each of the 4,954 eight-byte links stores its LRS1 index in bits 0–19, tile in bits 20–29, reverse flag in bit 30, then cumulative distance in cm.
 
-The release probe checks every link and all counts, replays time jumps and a fully covered depth plane, exports twelve printable 5×7 frames and checks 48 timestamps at each of fourteen cameras. In the 672-frame sweep, every changed working sample must land on a regional road and outside active detailed roads.
+The release probe checks every link and all counts, replays time jumps and a fully covered depth plane, exports sixteen printable 5×7 frames and checks 48 timestamps at each of fourteen cameras, plus five replay and depth checks at each of two Wilcox cameras. In the 672-frame sweep, every changed working sample must land on a regional road and outside active detailed roads.

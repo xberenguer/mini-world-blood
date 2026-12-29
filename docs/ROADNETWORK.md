@@ -63,6 +63,14 @@ Replay Dec 28, 2026 at pan `0 0` from `1798507619600` (5:26:59.600 PM PST). Watc
 
 These are model probes. [NDOT 0030068](../src/counters.blood) east of Mel Torme Way supplied directional profiles from Apr 24 to May 1, 2023. [RTC FAST 2192](../src/sands.blood) supplied the Dec 22 and 26, 2026 splits used to estimate signal windows. Neither measures individual stops here. Run `blood test --release --guard -k "Sands"` and replay both holds after a rewind.
 
+## Measured coverage and outstanding work
+
+The [road verification record](ROADCHECKS.md) follows each active renderer,
+its sources and its open questions. The desktop release runs
+`./projector --road-check` against the prepared files before promotion.
+It replays vehicle bookings, crossing times, opposing conflicts and road
+illumination. Repeat the visual checks below even if every replay passes.
+
 ## Release checklist
 
 | Check | Evidence to collect | Follow-up |

@@ -1,0 +1,131 @@
+namespace projector
+
+// Release-only. Call once after la_valid(map) in road_check_la.
+// The full release requires LRT1 even though normal startup permits its absence.
+// Require an explicit edition. Never infer success from the observed table size.
+fn la_lrt_release(map:LaSurvey)->bool {
+    if map.regional.len()!=LA_REGIONAL_ROAD_BYTES || map.freeway.len()!=LA_REGIONAL_TRAFFIC_BYTES ||
+            LA_FLOW_COUNT!=30 || LA_FLOW_LINKS!=4954 || LA_LANE_HEAD.len()!=31 ||
+            LA_LANE_HEAD[0]!=0 || LA_LANE_HEAD[30]!=LA_LANE_SPANS.len() {return false}
+    let d=map.freeway
+    let h=RimHour{key:518065,index:41}
+    // First direction of each pair. +/-1 east/west, +/-2 north/south.
+    let heading=[ -1i32, -2,1,1,2,2,2, -1, -2, -2,2, -2, -1,1, -1]
+    let previous=0u64
+    let reversed=0u64
+    let distance=0i64
+    let peak=0i64
+    let clocks=0i64
+    let active=0u64
+    let seams=0u64
+    let full=0u64
+    let runs=[0u64;5]
+    let cm=[0i64;5]
+    let mid=[0u64;5]
+    for i in 0u64..LA_FLOW_COUNT {
+        let path=la_highway(d,i)
+        if path.id!=i.to_i64() || path.first!=previous || path.first>=path.end ||
+                path.end>LA_FLOW_LINKS || LA_LANE_HEAD[i]>LA_LANE_HEAD[i+1] ||
+                LA_LANE_HEAD[i+1]>LA_LANE_SPANS.len() {return false}
+        previous=path.end
+        let a=la_highway_pin(map.regional,la_link_key(d,path.first),0.0)
+        let b=la_highway_pin(map.regional,la_link_key(d,path.end-1),1.0)
+        let sign=heading[i/2]*(if i%2==0 {1i32} else { -1})
+        let delta=if sign==1 || sign== -1 {b.east-a.east} else {b.north-a.north}
+        if delta*sign.to_f64()<=0.0 {return false}
+        let n=la_highway_count(path,h)
+        if n<=0 || n*2!=path.peak {return false}
+        peak+=n
+        clocks+=la_clock_count(n)
+        if LA_LANE_HEAD[i]!=LA_LANE_HEAD[i+1] {active+=1}
+        for k in LA_LANE_HEAD[i]..LA_LANE_HEAD[i+1] {
+            let row=LA_LANE_SPANS[k]
+            if row.2<2 || row.2>4 || row.0<0 || row.1<=row.0 ||
+                    row.1.to_f64()*0.01>path.length {return false}
+            runs[row.2.to_u64()]+=1
+            cm[row.2.to_u64()]+=(row.1-row.0).to_i64()
+        }
+        let start=0.0
+        let prior=1024u32
+        for j in path.first..path.end {
+            let key=la_link_key(d,j)
+            if key&0x40000000!=0 {reversed+=1}
+            let last=la_link_end(d,j)
+            if last<=start {return false}
+            let tile=(key>>20)&1023
+            if j>path.first && prior!=tile {
+                seams+=1
+                let run=la_lane_run(path,start)
+                if run.count>=2 && start-run.first>=245.0 && run.end-start>=245.0 {
+                    if run.count>4 || !la_lrt_seam(map,path,j,start,last,run.count) {return false}
+                    full+=1
+                }
+            }
+            prior=tile
+            let count=la_lane_run(path,(start+last)*0.5).count
+            if count<0 || count==1 || count>4 {return false}
+            mid[count.to_u64()]+=1
+            start=last
+        }
+        if start!=path.length {return false}
+        distance+=std.f64.round(start*100.0).to_i64()
+    }
+    if seams!=296 || full!=85 {return false}
+    if previous!=4954 || reversed!=2496 || distance!=104453829 || active!=28 ||
+            peak!=221400 || clocks!=110 || runs[2]!=46 || runs[3]!=105 || runs[4]!=28 ||
+            cm[2]!=10168624 || cm[3]!=23456086 || cm[4]!=6375749 ||
+            mid[0]!=3151 || mid[2]!=496 || mid[3]!=1018 || mid[4]!=289 {return false}
+    if !la_lrt_pin(map,18,3333,193021,30217.47,2992.914, -26785.223,3) ||
+            !la_lrt_pin(map,19,3446,193052,9291.03,3010.545, -26899.767,3) ||
+            !la_lrt_pin(map,26,4283,433201,9277.01,10752.779, -2417.799,4) ||
+            !la_lrt_pin(map,27,4589,433205,35956.13,10750.970, -2394.0,4) {return false}
+    let south=la_highway(d,18)
+    let west=la_highway(d,27)
+    if la_lane_run(south,37450.0).count!=0 || la_lane_run(south,32744.27).count!=0 ||
+            la_lane_run(west,36930.59).count!=4 || la_lane_run(west,36930.61).count!=0 {return false}
+    la_lrt_pin(map,18,3346,157916,32253.26,2956.0, -28814.0,3)
+}
+
+// Independent local coordinates on the signed road. Test the real peak
+// allocation at interior points, not just the count stored in a table.
+priv fn la_lrt_pin(map:LaSurvey,id:u64,j:u64,record:u32,s:f64,e:f64,n:f64,slots:i32)->bool {
+    let d=map.freeway
+    let path=la_highway(d,id)
+    if j<=path.first || j>=path.end {return false}
+    let key=la_link_key(d,j)
+    let lo=la_link_end(d,j-1)
+    let hi=la_link_end(d,j)
+    if (key&0xfffff)!=record || s<lo-0.000001 || s>=hi {return false}
+    let pin=la_highway_pin(map.regional,key,(s-lo)/(hi-lo))
+    if std.f64.abs(pin.east-e)>0.01 || std.f64.abs(pin.north-n)>0.01 {return false}
+    let run=la_lane_run(path,s)
+    let hour=RimHour{key:518065,index:41}
+    let count=la_highway_count(path,hour)
+    if run.count!=slots || la_clock_count(count)!=slots.to_i64() {return false}
+    let side=if slots==3 {[0.0f64,3.54, -3.54,0.0]} else {[ -1.77f64,1.77, -5.31,5.31]}
+    let total=0i64
+    for r in 0i64..slots.to_i64() {
+        let stream=la_road_stream(path,hour,count,r)
+        let pass=la_highway_pass(stream,5)
+        let car=la_lane_move(run,s,stream,5,pass)
+        if car.gain!=1.0 || std.f64.abs(car.side-side[r.to_u64()])>0.000001 {return false}
+        total+=stream.size
+    }
+    total==count
+}
+
+// Compare both signed endpoints only where a fully separated lane run
+// crosses tiles. Other transitions retain their ordinary tapers.
+priv fn la_lrt_seam(map:LaSurvey,path:LaHighway,j:u64,s:f64,last:f64,k:i32)->bool {
+    let first=if j==path.first+1 {0.0} else {la_link_end(map.freeway,j-2)}
+    let a=la_highway_pin(map.regional,la_link_key(map.freeway,j-1),1.0)
+    let b=la_highway_pin(map.regional,la_link_key(map.freeway,j),0.0)
+    for r in 0i32..k {
+        let side=1.77*(k-1-2*r).to_f64()
+        let p=la_lane_pin(map.regional,map.freeway,path,j-1,a,s-first,0.0,side)
+        let q=la_lane_pin(map.regional,map.freeway,path,j,b,0.0,last-s,side)
+        if std.f64.abs(p.east-q.east)+std.f64.abs(p.north-q.north)>0.000001 ||
+                std.f64.abs(p.de-q.de)+std.f64.abs(p.dn-q.dn)>0.000001 {return false}
+    }
+    true
+}

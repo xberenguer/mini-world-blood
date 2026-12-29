@@ -337,7 +337,11 @@ struct WideHead {
 
 @inline
 fn wide_cursor(v:WideView,r:RimRoute,count:i64,first:i64,last:i64,precise:bool)->WideHead {
-    let group=wide_group(v.n,count,r.rank,precise)
+    // Keep each feeder ticket and its queue leaders at unit weight.
+    // Grouping only one side of a visit erases or doubles it at the T.
+    // visit_leg identifies exactly two one-stream feeders in this VFO1.
+    let group=if r.leg==3 || r.leg==4 {WideGroup{step:1,blend:0}}
+        else {wide_group(v.n,count,r.rank,precise)}
     let lo=std.num.max(0i64,first*count/3600000/4*4)
     let hi=std.num.min(count,(last*count/3600000/4+1)*4)
     // On paired, multi-stream freeways rim_follow needs every leader.
@@ -387,9 +391,12 @@ fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
     let r=rim_route(data,s.id.to_u64())
     let precise=wide_freeway(r,data[RIM_ROUTES+32*s.id.to_u64()+28])
     let ordered=r.stops!=0 || (r.count>1 && !r.exact)
-    // Keep the stream and queue margin. Bound each retained control by
-    // the 54 s maximum hold plus two seconds of approach and release.
-    let pad=if ordered {56000*r.stops.to_i64()+26000*r.count.to_i64()+9000} else {600i64}
+    // Keep the ordinary 54 s hold plus two seconds for the ramps.
+    // Coordinated STOPs need the near painter's longer queue margin.
+    let site=rim_stop_site(data,r)
+    let queue=RimStopQueue{}
+    let pad=if site!=RIM_STOP_NONE {rim_stop_pad(r)}
+        else if ordered {56000*r.stops.to_i64()+26000*r.count.to_i64()+9000} else {600i64}
     let first=v.phase+r.anchor-s.b.to_i64()-pad
     let last=v.phase+r.anchor-s.a.to_i64()+600
     let gates=[RimGate{};24]
@@ -420,6 +427,9 @@ fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
             if count==0 {continue}
             let k=lane.to_u64()
             heads[k]=wide_cursor(v,r,count,first-epoch,last-epoch,precise)
+            // Keep every predecessor until after following, even when
+            // the other three arms lie outside the painted road list.
+            if site!=RIM_STOP_NONE {heads[k].whole=true}
             wide_advance(data,mut heads[k],r,hour,lane,first,last)
         }
         while true {
@@ -435,7 +445,7 @@ fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
             if lane<0 {break}
             let k=lane.to_u64()
             let trip=heads[k].ticket
-            let step=rim_travel(data,r,trip,heads[k].count,v.phase,gates)
+            let step=rim_queued(data,r,trip,heads[k].count,v.phase,gates,site,v.hours,mut queue)
             step=rim_follow(data,r,mut front,lane,step)
             if step.clock>=s.a.to_i64() && step.clock<=s.b.to_i64() {
                 let weight=wide_weight(heads[k],r.key+lane.to_i64()*37)
@@ -506,5 +516,24 @@ fn wide_cars(mut dst:[u32],mut work:WideCars,r:RidgeAtlas,left:i32,top:i32,n:i32
     for tap in work.taps {
         let i=tap.at.to_u64()
         dst[i]=wide_over(dst[i],tap.keep,tap.add)
+    }
+}
+
+test "WideCars keeps a Knight visit and both feeder queues at unit weight" {
+    // Dec 28 2026, 15:00 Pacific. Ticket 34 used to lose to 35 at field 256.
+    let h=rim_hour(499583)
+    assert visit_draw(h,67,97) && visit_slot(h,67,false)==34 && visit_slot(h,97,true)==91
+    for n in [129i32,214,255,256,300,384,496,944,1792,3309] {
+        let v=wide_view(0,0,n,h.key*3600000,vegas_date(h.key*3600000),0,false)
+        for leg in [3i32,4] {
+            let r=RimRoute{leg:leg,rank:4,count:1,stops:4}
+            let count=if leg==3 {67i64} else {97i64}
+            let head=wide_cursor(v,r,count,0,3600000,false)
+            assert head.group.step==1 && head.group.blend==0 && !head.whole
+            assert head.next==0 && head.hi==count
+        }
+        let regular=wide_cursor(v,RimRoute{rank:4,count:1,stops:4},67,0,3600000,false)
+        let group=wide_group(n,67,4,false)
+        assert regular.group.step==group.step && regular.group.blend==group.blend
     }
 }

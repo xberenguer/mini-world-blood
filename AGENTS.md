@@ -66,6 +66,21 @@ tag. Track unknown evidence, spatial coverage and actual behavior in the
 [release checklist](docs/ROADNETWORK.md). Verify what is visible on the
 shared ASCII grid as well as what the simulation counts.
 
+Treat 1:1 as the target for Las Vegas, Los Angeles, every connector and
+every future region. For every released road system name the owner,
+data edition, observation dates, limits and missing evidence in the
+[road verification record](docs/ROADCHECKS.md). Include one occupied
+and one excluded movement, a coverage denominator, the relevant
+directional counts, controls and an explicit fixed-light check. New
+territory must extend these checks. Never carry the evidence from a
+different approach, date, neighboring road or renderer into a claim.
+
+Before promotion, run the guarded Blood tests, then the exact packaged
+binary with `--road-check` and `--ascii-check` in its prepared data
+directory. Preserve the exit codes, logs and camera comparisons. A failed
+or missing check blocks promotion. Reconcile changed data or assumptions
+with new evidence before updating a baseline. Keep a tested rollback.
+
 ## Check each urban neighborhood for missing trips
 
 Treat a populated block that never receives a reachable trip as a coverage

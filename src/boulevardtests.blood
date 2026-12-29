@@ -32,53 +32,6 @@ test "Boulevard hourly bins conserve the raw station volumes and leave linked bo
     }
 }
 
-// Count a crossing once at the midpoint of section 25 (x770). Include
-// cars already on the road at the hour boundary and exclude later ones.
-// Linked cars use their own booked queue clocks, before small cruise and
-// following adjustments. The additional traffic uses its actual motion.
-fn boulevard_passages(epoch:i64)->[i32;4] {
-    let path=strip_path()
-    let cache=BoulevardCache{}
-    let counts=[0i32;4]
-    let rows=Vec.filled(14*192,Reservation{})
-    let probe=Vec.filled(0,0u32)
-    let log=TrafficHistory{}
-    let cut=[0i32;2]
-    for lane in 0i32..2 {
-        let k=lane.to_u64()
-        for j in 0u64..52 {
-            let dt=std.f64.round(path_len(path,3*j)*1000000.0/lane_pace(lane).to_f64()).to_i32()
-            if (lane==0 && j<25) || (lane==1 && j>25) {cut[k]+=dt}
-            if j==25 {cut[k]+=dt/2}
-        }
-    }
-    for j in 0i64..24 {
-        let at=epoch+BOULEVARD_GROUP*j
-        let end=at+BOULEVARD_GROUP-1
-        boulevard_book(mut cache,path,at/BOULEVARD_GROUP,-1)
-        let station=(cache.road.at[25]+cache.road.at[26])/2
-        for car in cache.trips {
-            let x=if car.lane==0 {station} else {cache.road.at[52]-station}
-            if boulevard_motion(cache.holds,cache.road.at,car,at-1).clock<x.to_i64() &&
-                    boulevard_motion(cache.holds,cache.road.at,car,end).clock>=x.to_i64() {
-                counts[2+car.lane.to_u64()]+=1
-            }
-        }
-        for lane in 0i32..2 {
-            let k=lane.to_u64()
-            booked_lane(mut probe,end,0,-1,path,lane,strip_car_offset(),mut log,mut rows)
-            for r in rows[k*192..k*192+192] {
-                if r.trip.id==0 || (r.plan.branch>=0 && r.plan.branch<cut[k]) {continue}
-                let age=(end-r.trip.start).to_i32()
-                if replay_queue(r.plan,age-150000).0<cut[k] && replay_queue(r.plan,age).0>=cut[k] {
-                    counts[k]+=1
-                }
-            }
-        }
-    }
-    counts
-}
-
 test "Boulevard section 25 passes the measured Monday and Friday peaks and quiet early morning" {
     let epoch=[1798506000000i64,1797642000000,1798459200000]
     let target=[1382i32,1566,1496,1840,215,270]
@@ -264,8 +217,8 @@ test "Boulevard residual honours the dated stagger, hard close and service resta
     let back=1798797600000i64
     let cache=BoulevardCache{}
     let path=strip_path()
-    // Existing tickets 191877575 and 191877613 cross the added
-    // ranks on their way to the curb. Include their lateral approach.
+    // Without a confirmed red movement, do not reserve 95 m for
+    // tickets 191877575 and 191877613. Stop at the normal line.
     for at in [1798765905267i64,1798766262013] {
         let waiting=false
         for i in -20i64..=35 {
@@ -275,8 +228,7 @@ test "Boulevard residual honours the dated stagger, hard close and service resta
                 if car.lane!=0 || car.start>t {continue}
                 let m=boulevard_move(cache.holds,car,t)
                 let d=m.clock-cache.road.gates[1].at.to_i64()
-                assert d<= -7400 || d>=1500
-                if d== -7600 && m.brake==256 {waiting=true}
+                if d==0 && m.brake==256 {waiting=true}
             }
         }
         assert waiting
@@ -333,4 +285,27 @@ test "Boulevard coach clearance and camera clipping keep the same reservations" 
         }
     }
     assert changed>20
+}
+
+test "Sands keeps the outside zipper together over both three-lane spans and untagged Palazzo" {
+    // OSM 601644233 SB, 601644238 NB, 1197093735 and 255169900 NB.
+    // Source x runs south. Sample at 0.01, including both edge roundings.
+    let buses=[Coach{sb:true,y:220000,trip:1},Coach{sb:false,y:200000,trip:2}]
+    for lane in 0i32..2 {
+        let inner=BoulevardTrip{lane:lane,rank:2}
+        let outer=BoulevardTrip{lane:lane,rank:3}
+        for j in 0i32..=6000 {
+            let x=570.0+j.to_f64()/100.0
+            let boxed=if lane==0 {x>=583.86 && x<=588.30}
+                else {(x>=578.29 && x<=581.69) || x>=607.48}
+            if !boxed {continue}
+            assert boulevard_fourth(x,lane)==0.0
+            let y=if lane==0 {220.0} else {200.0}
+            for count in [0i32,2] {
+                assert boulevard_offset(x,y,inner,0,buses,count)==boulevard_offset(x,y,outer,0,buses,count)
+            }
+        }
+        assert boulevard_fourth(570.0,lane)==1.0
+        assert boulevard_fourth(598.0,lane)==1.0
+    }
 }

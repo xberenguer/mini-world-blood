@@ -1,0 +1,100 @@
+namespace projector
+
+// Exercise the same registered emitters used by both the cold renderer
+// and the overview builder, without a car, brake light or signal present.
+priv fn road_check_pools(poles:[u8],details:[u8])->bool needs {std.sys.Stdio} {
+    if !rim_poles_checked(poles) || !rim_details_checked(details) {return false}
+    let tile=Vec.filled(65536,0u32)
+    let expected=Vec.filled(65536,0u32)
+    let mapped=0i32
+    for col in 93i32..=95 {
+        for row in 56i32..=58 {
+            let x=VALLEY_TILE_LEFT+256*col
+            let y=VALLEY_TILE_TOP+256*row
+            for level in [65536i32,45056,28672,0] {
+                for i in 0u64..65536 {tile[i]=0;expected[i]=0}
+                rim_detail_tile(mut tile,details,col,row,level)
+                rim_pole_tile(mut tile,poles,col,row,level)
+                let power=if level>=45056 {0u32} else if level==0 {256} else {128}
+                // Each lamp owns exactly one core. Generate the reference
+                // once per point, without the patch or either directory.
+                let xy=exit_median()
+                for j in 0u64..16 {
+                    let u=xy[2*j]-x*64
+                    let v=xy[2*j+1]-y*64
+                    rim_pool(mut expected,x,y,u,v,power)
+                    if level==0 && u>=0 && u<16384 && v>=0 && v<16384 {
+                        if tile[((v/64)*256+u/64).to_u64()]==0 {return false}
+                        mapped+=1
+                    }
+                }
+                for i in 0u64..65536 {if tile[i]!=expected[i] {return false}}
+            }
+        }
+    }
+    if mapped!=16 {return false}
+    for i in 0u64..65536 {tile[i]=0}
+    // The whole Knight Ranch viewport, including the highway and the
+    // right-hand arm. Only consider cells in the camera, not the margins.
+    for col in 97i32..=102 {
+        for row in 74i32..=77 {
+            let x=VALLEY_TILE_LEFT+256*col
+            let y=VALLEY_TILE_TOP+256*row
+            rim_pole_tile(mut tile,poles,col,row,0)
+            rim_detail_tile(mut tile,details,col,row,0)
+            for i in 0u64..65536 {
+                if tile[i]==0 {continue}
+                let u=x+(i%256).to_i32()
+                let v=y+(i/256).to_i32()
+                if u>=5973 && u<=7253 && v>=8230 && v<=9062 {return false}
+                tile[i]=0
+            }
+        }
+    }
+    // A known surveyed pole outside the city overlay. A missing
+    // directory cannot pass a dark-road check by simply disabling light.
+    let col=(VALLEY_TILE_LEFT* -1-6753)/256
+    let row=(VALLEY_TILE_TOP* -1-3205)/256
+    let tap=((-3205-VALLEY_TILE_TOP-256*row)*256-6753-VALLEY_TILE_LEFT-256*col).to_u64()
+    rim_pole_tile(mut tile,poles,col,row,65536)
+    if tile[tap]!=0 {return false}
+    rim_pole_tile(mut tile,poles,col,row,0)
+    if tile[tap]==0 {return false}
+    std.sys.Stdio.eprintln("Fixtures | VLP1 7468 | VXD1 300 | Exit 27 ${mapped} median cores | Knight Ranch 0 fixed taps")
+    true
+}
+
+priv fn road_night_pixel(data:[u8],x:i32,y:i32)->i32 {
+    let i=(8192*((y-VALLEY_TILE_TOP)/4)+(x-VALLEY_TILE_LEFT)/4).to_u64()*3
+    std.num.max(data[i],std.num.max(data[i+1],data[i+2])).to_i32()
+}
+
+// Do not ship the previous night image with the new close view.
+// The coarse cell is an average, so test for exposure, not a white dot.
+priv fn road_check_exposure()->bool needs {std.sys.Fs,std.sys.Stdio} {
+    if !urban_night_header(la_read("urban-night.bin",URBAN_NIGHT_FILE)) {return false}
+    let day=region_read("region-day.bin",0x32444752)
+    let night=region_read("region-night.bin",0x324e4752)
+    if day.len()!=REGION_FILE || night.len()!=REGION_FILE ||
+            std.bytes.load_u32_le(day,REGION_DATA+4)!=std.bytes.load_u32_le(night,REGION_DATA+4) {return false}
+    let xy=exit_median()
+    for i in 0u64..16 {
+        let x=xy[2*i]/64
+        let y=xy[2*i+1]/64
+        if road_night_pixel(night,x,y)<22 {
+            std.sys.Stdio.eprintln("Exit 27 missing from overview at ${x},${y}. Rebuild the paired day and night views.")
+            return false
+        }
+    }
+    let dark=[6577i32,8588,6862,8687,7032,-4934,12804,-3844,13706,-3508]
+    for i in 0u64..5 {
+        let x=dark[2*i]
+        let y=dark[2*i+1]
+        if road_night_pixel(night,x,y)>32 || road_night_pixel(day,x,y)<64 {
+            std.sys.Stdio.eprintln("Unexpected road exposure at ${x},${y}")
+            return false
+        }
+    }
+    std.sys.Stdio.eprintln("Lighting | ULN1 + paired regional overviews | 16 median samples and 5 dark controls")
+    true
+}

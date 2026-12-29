@@ -67,10 +67,15 @@ fn boulevard_primary(group:i64,lane:i32,forced:i32,local:FirstLight,other:FirstL
     dated_boulevard_primary(group,lane,forced,local,other,mut hours,0)
 }
 fn dated_boulevard_primary(group:i64,lane:i32,forced:i32,local:FirstLight,other:FirstLight,mut hours:[DispatchHour],delta:i64)->i32 {
+    let unused=AccessRange{lower:0,upper:0}
+    bounded_boulevard_primary(group,lane,forced,local,other,mut hours,delta,mut unused)
+}
+fn bounded_boulevard_primary(group:i64,lane:i32,forced:i32,local:FirstLight,other:FirstLight,
+        mut hours:[DispatchHour],delta:i64,mut valid:AccessRange)->i32 {
     let first=driver_ticket(group*BOULEVARD_GROUP,lane)
     let accepted=0i32
     for i in 0i64..16 {
-        let trip=gated_trip(first+i,lane,local,other,forced,mut hours,delta)
+        let trip=bounded_trip(first+i,lane,local,other,forced,mut hours,delta,mut valid)
         if trip.id!=0 {accepted+=1}
     }
     accepted
@@ -92,6 +97,8 @@ struct BoulevardCache {
     // The same motion group can straddle different selected dates.
     // Key both the linked subtraction and the added starts by their offset.
     group:i64= -1,forced:i32= -2,gate_delta:i64=0
+    gate_range:AccessRange=AccessRange{lower:0,upper:0}
+    merge_range:AccessRange=AccessRange{},red_reviewed:bool=false
     road:BoulevardRoad=BoulevardRoad{}
     trips:Vec<BoulevardTrip>=Vec.with_capacity<BoulevardTrip>(0)
     holds:Vec<BoulevardHold>=Vec.with_capacity<BoulevardHold>(0)
@@ -134,7 +141,8 @@ fn boulevard_hold(mut holds:Vec<BoulevardHold>,first:u64,at:i32,origin:i64) {
 // a 46 s Sands split. Headways and 8.6-9.1 m parked pitches are model
 // parameters, not measured discharge rates.
 fn boulevard_follow(mut holds:Vec<BoulevardHold>,gates:[BoulevardGate],lead:BoulevardTrip,
-        trip:BoulevardTrip,frontage:i32,mut merge:i64,mut cycles:[BoulevardCycle],delta:i64)->BoulevardTrip {
+        trip:BoulevardTrip,frontage:i32,mut merge:i64,mut cycles:[BoulevardCycle],delta:i64,
+        mut valid:AccessRange,shift:i64,rule:RedReview)->BoulevardTrip {
     let car=trip
     car.first=holds.len()
     let i=lead.first
@@ -144,14 +152,9 @@ fn boulevard_follow(mut holds:Vec<BoulevardHold>,gates:[BoulevardGate],lead:Boul
     let pitch=690+draw%36
     let gap=(if car.lane==0 {1320i64} else {1175})+(draw/36%55).to_i64()
     for gate in gates {
-        // The existing Fashion red turn can cross the outside ranks
-        // only during the dated Deuce detour. Stage the approach clear
-        // five minutes in advance. Hold 95 m upstream of
-        // the usual line (20.35 samples of lateral approach plus both
-        // body ends), then fit the entire pocket inside through green.
-        let turn=car.lane==0 && gate.signal==11 && entry>=FASHION_DETOUR-300000 &&
-            entry<FASHION_CLOSING
-        let setback=if turn {7600i32} else {0}
+        // Do not move a through queue 95 m upstream for a turn that
+        // cannot be booked. Share the same dated permission as lane 0.
+        let setback=fashion_setback(rule,entry,car.lane,gate.signal)
         let line=gate.at-setback
         // Leave room for the intersection, trailing half-body and ramp.
         while i<lead.last && holds[i].at-pitch<=gate.at+6200 {
@@ -169,7 +172,7 @@ fn boulevard_follow(mut holds:Vec<BoulevardHold>,gates:[BoulevardGate],lead:Boul
         // long red. A 950 ms slot leaves 712 ms even at 3/4 speed.
         if car.lane==0 && gate.signal==4 {
             let enter=release+(frontage-gate.at).to_i64()
-            if bellagio_notice(enter).lanes==2 && release<merge+950 {
+            if release<merge+950 && entry_restricted(mut valid,enter,shift,BELLAGIO_TWO_BEGIN,BELLAGIO_TWO_END) {
                 release=boulevard_green(merge+950,gate.signal,car.id,0,mut cycles[4])
             }
             merge=std.num.max(merge,release)
@@ -192,7 +195,26 @@ fn boulevard_book(mut cache:BoulevardCache,path:[i32],group:i64,forced:i32) {
     dated_boulevard_book(mut cache,path,group,forced,0)
 }
 fn dated_boulevard_book(mut cache:BoulevardCache,path:[i32],group:i64,forced:i32,delta:i64) {
-    if cache.group==group && cache.forced==forced && cache.gate_delta==delta {return}
+    projected_boulevard_book(mut cache,path,group,forced,delta,delta)
+}
+
+// The NYE eligibility offset can be zero during a Bellagio seek.
+// Only a change in two-lane merge eligibility can alter these holds.
+fn projected_boulevard_book(mut cache:BoulevardCache,path:[i32],group:i64,forced:i32,delta:i64,projection:i64) {
+    reviewed_boulevard_book(mut cache,path,group,forced,delta,projection,red_review(.FashionSouthToDrive))
+}
+
+priv fn reviewed_boulevard_book(mut cache:BoulevardCache,path:[i32],group:i64,forced:i32,
+        delta:i64,projection:i64,rule:RedReview) {
+    let allowed=fashion_reviewed(rule)
+    if cache.group==group && cache.forced==forced && cache.red_reviewed==allowed &&
+            delta>=cache.gate_range.lower && delta<cache.gate_range.upper &&
+            projection>=cache.merge_range.lower && projection<cache.merge_range.upper {
+        cache.gate_delta=delta
+        return
+    }
+    let valid=AccessRange{}
+    cache.red_reviewed=allowed
     cache.gate_delta=delta
     cache.group=group
     cache.forced=forced
@@ -201,6 +223,11 @@ fn dated_boulevard_book(mut cache:BoulevardCache,path:[i32],group:i64,forced:i32
     if cache.road.at[52]==0 {cache.road=boulevard_road(path)}
     let hours=[DispatchHour{};41]
     let cycles=[BoulevardCycle{};14]
+    let first=std.num.max(0i64,group-16)
+    let cut=boulevard_cut(path,first)
+    // The curb gap and setback have their own projected clocks. Keep
+    // exact offsets whenever a reviewed turn could use them.
+    if allowed {cut.valid=AccessRange{lower:delta,upper:delta+1}}
     for lane in 0i32..2 {
         let local=first_light(path,lane)
         let other=first_light(path,lane^1)
@@ -209,12 +236,16 @@ fn dated_boulevard_book(mut cache:BoulevardCache,path:[i32],group:i64,forced:i32
         let merge=0i64
         // Rebuild at fixed absolute boundaries. Warm up well before the
         // oldest active car. Only retain trips touching this 150 s interval.
-        for batch in std.num.max(0i64,group-16)..=group {
+        for batch in first..=group {
             let t=batch*BOULEVARD_GROUP
             let demand=boulevard_quota(batch,lane,forced,mut hours)
             // Demand, identity, green phases and queue ages use motion.
             // Only eligibility moves, for both the subtracted and added trips.
-            let n=demand-dated_boulevard_primary(batch,lane,forced,local,other,mut hours,delta)
+            // An exit before the station must not use one of its slots.
+            // Northbound traffic crosses 0030270 before the Wynn turn.
+            let linked=if lane==0 {boulevard_cut_primary(mut cut,batch,forced,local,other,mut hours,delta,!allowed)}
+                else {bounded_boulevard_primary(batch,lane,forced,local,other,mut hours,delta,mut cut.valid)}
+            let n=demand-linked
             if n<=0 {continue}
             let seed=auto_seed(batch,500+lane)
             for j in 0i32..n {
@@ -224,12 +255,14 @@ fn dated_boulevard_book(mut cache:BoulevardCache,path:[i32],group:i64,forced:i32
                 let shift=std.num.clamp(240+auto_seed(batch,id)%520,
                     if j==0 {350} else {240},if j==n-1 {650} else {759})
                 let start=t+((1000*j+shift)*150/n).to_i64()
+                strip_gate_bound(mut cut.valid,start,delta,id)
                 if strip_diversion(dispatch_clock(mut hours,start+delta),id) {continue}
                 let track=(j+seed)%2
                 let rank=if track==0 {1i32} else {2+(j/2+seed/2)%2}
                 let slot=track.to_u64()
                 let car=boulevard_follow(mut cache.holds,cache.road.gates[base..base+6],leads[slot],
-                    BoulevardTrip{start:start,id:id,lane:lane,rank:rank},cache.road.at[32],mut merge,mut cycles,delta)
+                    BoulevardTrip{start:start,id:id,lane:lane,rank:rank},cache.road.at[32],mut merge,mut cycles,delta,
+                    mut valid,projection,rule)
                 leads[slot]=car
                 if car.finish+cache.road.at[52].to_i64()+10000>group*BOULEVARD_GROUP {
                     cache.trips.push(car)
@@ -237,6 +270,8 @@ fn dated_boulevard_book(mut cache:BoulevardCache,path:[i32],group:i64,forced:i32
             }
         }
     }
+    cache.gate_range=cut.valid
+    cache.merge_range=valid
 }
 
 // Average the exact piecewise-linear trip over +/- 1.1 s. This is the
@@ -268,9 +303,12 @@ fn boulevard_move(holds:[BoulevardHold],car:BoulevardTrip,ms:i64)->RimMove {
 }
 
 fn boulevard_motion(holds:[BoulevardHold],times:[i32],car:BoulevardTrip,ms:i64)->RimMove {
+    dated_boulevard_motion(holds,times,car,ms,0)
+}
+fn dated_boulevard_motion(holds:[BoulevardHold],times:[i32],car:BoulevardTrip,ms:i64,shift:i64)->RimMove {
     let m=boulevard_move(holds,car,ms)
     if car.lane==0 && m.clock>times[32].to_i64()-1500 {
-        let drag=frontage_drag(car.finish+times[32].to_i64(),m.clock.to_i32()-times[32],times[35]-times[32])
+        let drag=frontage_drag(car.finish+times[32].to_i64()+shift,m.clock.to_i32()-times[32],times[35]-times[32])
         m.clock-=drag.0.to_i64()
         m.brake=std.num.max(m.brake,drag.1)
     }

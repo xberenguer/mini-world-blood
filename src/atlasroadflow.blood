@@ -90,11 +90,14 @@ priv fn fleet_rig_slots(lane:i32)->i32 {
     if lane>0 {FLEET_HEAVY} else if lane==0 {96} else if lane== -1 {5} else {0}
 }
 
-// Monotone travel clock and its inverse. Both work in the direction of
-// motion. Speed bands are modeled. No cross-carriageway distance ratios.
-// Columns are section end, right lane speed, fast lane speed in m/s.
-const FLEET_SB_SPEED:[(f64,f64,f64);8]=[
-    (71500.0f64,24.3f64,30.6f64),(75600.0,18.0,21.0),
+// Modeled lane paces. Each row gives the virtual end in metres and
+// the slow and fast reference speeds in m/s.
+// Mapped speed context comes from docs/world/I15PROFILE.md,
+// ATLAS_NORTH_LANES and ATLAS_EAST_LANES. Keep unverified gaps hidden.
+// © OpenStreetMap contributors, ODbL. No live or inferred speed limits.
+const FLEET_SB_SPEED:[(f64,f64,f64);10]=[
+    (71500.0f64,24.3f64,30.6f64),(73020.0,18.0,21.0),
+    (73670.0,15.4,15.4),(75800.0,18.0,21.0),
     (238000.0,24.3,30.8),(255000.0,22.3,26.6),
     (280000.0,24.3,30.8),(309000.0,22.3,26.6),
     (339000.0,19.5,24.3),(430000.0,22.3,26.6)]
@@ -102,6 +105,48 @@ const FLEET_NB_SPEED:[(f64,f64,f64);7]=[
     (21000.0f64,22.3f64,26.6f64),(49200.0,19.5,24.3),
     (78800.0,22.3,26.6),(104000.0,24.3,30.8),
     (121000.0,22.3,26.6),(296450.079,24.3,30.8),(360000.0,25.3,30.8)]
+
+@inline
+priv fn fleet_rate(lane:i32,slow:f64,fast:f64)->f64 {
+    if lane>0 {slow-0.64*(lane-1).to_f64()}
+    else if lane==0 {fast-1.72} else if lane== -1 {fast-0.42} else {fast}
+}
+
+@inline
+priv fn fleet_band(leg:u32,lane:i32,k:u64)->(f64,f64) {
+    let (end,slow,fast)=if leg==3 {FLEET_NB_SPEED[k]} else {FLEET_SB_SPEED[k]}
+    if leg==2 && k==2 {return (end,slow)}
+    let v=fleet_rate(lane,slow,fast)
+    if leg==2 && (k==1 || k==3) {
+        // Match the original lane time for the 4100 m approach and
+        // the following 200 m of open road. Reserve 650 m
+        // at 15.4 m/s around the 35 mph inspection lane, still masked.
+        // The other 3650 m stay below 55 mph. Even the fastest recovery
+        // starts after 75625 m (75800 - 7 * 22.881 > 75639).
+        let after=fleet_rate(lane,FLEET_SB_SPEED[4].1,FLEET_SB_SPEED[4].2)
+        return (end,3650.0/(4100.0/v+200.0/after-650.0/15.4))
+    }
+    (end,v)
+}
+
+// Integral of smoothstep velocity, relative to the old clock corner.
+// At +/-half it joins both linear pieces in position, speed and
+// acceleration. Only forward distance queries inside a ramp need Newton.
+@inline
+priv fn fleet_ramp(v:f64,w:f64,half:f64,t:f64)->f64 {
+    let u=(t+half)/(2.0*half)
+    v*t+(w-v)*half*u*u*u*(2.0-u)
+}
+
+priv fn fleet_seconds(v:f64,w:f64,half:f64,x:f64)->f64 {
+    let t=if x<0.0 {x/v} else {x/w}
+    for _ in 0..4 {
+        let u=(t+half)/(2.0*half)
+        let speed=v+(w-v)*u*u*(3.0-2.0*u)
+        t-=(fleet_ramp(v,w,half,t)-x)/speed
+    }
+    t
+}
 
 priv fn fleet_clock(leg:u32,lane:i32,x:f64,inverse:bool)->f64 {
     if leg==4 || leg==5 {
@@ -113,15 +158,30 @@ priv fn fleet_clock(leg:u32,lane:i32,x:f64,inverse:bool)->f64 {
     let rest=x
     let n=if leg==3 {FLEET_NB_SPEED.len()} else {FLEET_SB_SPEED.len()}
     for k in 0u64..n {
-        let (end,slow,fast)=if leg==3 {FLEET_NB_SPEED[k]} else {FLEET_SB_SPEED[k]}
-        let v=if lane>0 {slow-0.64*(lane-1).to_f64()}
-              else if lane==0 {fast-1.72} else if lane== -1 {fast-0.42} else {fast}
+        let (end,v)=fleet_band(leg,lane,k)
         let ds=end-prev
         let dt=ds/v
-        let limit=if inverse {dt} else {ds}
-        if rest<=limit || k+1==n {return total+(if inverse {rest*v} else {rest/v})}
-        rest-=limit
-        total+=if inverse {ds} else {dt}
+        let a=if inverse {dt} else {ds}
+        let b=if inverse {ds} else {dt}
+        // Only 17.921 m to the NB Primm counter. Its 1 m/s step
+        // takes 1.30 s and finishes before the measurement line.
+        let half=if leg==3 && end==296450.079 {0.65f64} else {7.0}
+        let d=rest-a
+        let before=if inverse {half} else {half*v}
+        if k+1==n || d<= -before {
+            return total+(if inverse {rest*v} else {rest/v})
+        }
+        if inverse {
+            if d<half {
+                let w=fleet_band(leg,lane,k+1).1
+                return total+b+fleet_ramp(v,w,half,d)
+            }
+        } else {
+            let w=fleet_band(leg,lane,k+1).1
+            if d<half*w {return total+b+fleet_seconds(v,w,half,d)}
+        }
+        rest=d
+        total+=b
         prev=end
     }
     0.0
@@ -352,6 +412,23 @@ priv fn fleet_salt(leg:u32,lane:i32)->i32 {
     113+leg.to_i32()*19+lane
 }
 
+// Individual passenger pace varies by ticket and 128 m road interval.
+// Zero displacement, slope and curvature at every boundary. The maximum
+// speed change is 1.01%. Leave counter intervals and rig clearances exact.
+priv fn fleet_drift(leg:u32,seed:i32,s:f64)->f64 {
+    if s<=0.0 {return s}
+    let block=std.f64.floor(s/128.0)
+    let left=block*128.0
+    for i in 0u64..3 {
+        let meter=fleet_meter(leg,i)
+        if meter>=left && meter<left+128.0 {return s}
+    }
+    let u=(s-left)/128.0
+    let k=4.0*u*(1.0-u)
+    let amp=(grain(seed,block.to_i32()).to_f64()-32768.0)*(0.375/32768.0)
+    s+amp*k*k*k
+}
+
 priv fn fleet_pass(mut q:AtlasTicket,j:i64,salt:i32,phase:i64)->TripPass {
     let number=(j%1000000000).to_i32()
     let seed=grain(number,salt+420)
@@ -372,7 +449,16 @@ priv fn fleet_pass(mut q:AtlasTicket,j:i64,salt:i32,phase:i64)->TripPass {
     let t=j*FLEET_TICK
     let nudge=std.f64.clamp(jitter,(q.from-t).to_f64()*0.001,(q.epoch-1-t).to_f64()*0.001)
     let elapsed=(phase-t-q.bias).to_f64()*0.001-nudge
-    TripPass{at:fleet_clock(q.leg,q.lane,elapsed,true),truck:q.truck,seed:seed}
+    let at=fleet_clock(q.leg,q.lane,elapsed,true)
+    if q.leg==2 && at>72000.0 && at<74700.0 {
+        // Compress only the departure jitter near the slow booth.
+        // Even adjacent candidates keep >25 m, including both drifts.
+        let u=std.f64.min(1.0,std.f64.min(at-72000.0,74700.0-at)/750.0)
+        let ease=u*u*u*(10.0-u*(15.0-6.0*u))
+        at=fleet_clock(2,q.lane,elapsed+0.625*nudge*ease,true)
+    }
+    if !q.truck {at=fleet_drift(q.leg,seed,at)}
+    TripPass{at:at,truck:q.truck,seed:seed}
 }
 
 priv fn fleet_fade(leg:u32,at:f64,truck:bool,start:f64,end:f64)->f64 {

@@ -142,18 +142,133 @@ test "NYE selected detour reserves the same turn clearance on the extra ranks" {
     assert !dated_fashion_red_gap(motion-10000,0,-25000,-30000,stop,false,at-motion+10000)
     let cache=BoulevardCache{}
     let path=strip_path()
-    for delta in [0i64,at-motion,0] {
-        dated_boulevard_book(mut cache,path,motion/BOULEVARD_GROUP,-1,delta)
-        let line=cache.road.gates[1].at
-        let waiting=0i32
-        for car in cache.trips {
-            if car.lane!=0 || car.start<motion-180000 {continue}
-            for j in car.first..car.last {
-                let x=cache.holds[j].at
-                if delta!=0 {assert x<=line-7600 || x>line}
-                if x==line-(if delta==0 {0i32} else {7600}) {waiting+=1}
+    // A detour can clear the bus curb. Only the hypothetical reviewed
+    // approach gets a setback. Reuse one cache in both directions.
+    for selected in [false,true,false] {
+        let delta=if selected {at-motion} else {0i64}
+        for fixture in [false,true,false] {
+            if fixture {
+                reviewed_boulevard_book(mut cache,path,motion/BOULEVARD_GROUP,-1,delta,delta,
+                    red_fixture(.FashionSouthToDrive))
+                assert cache.gate_range.lower==delta && cache.gate_range.upper==delta+1
+            } else {dated_boulevard_book(mut cache,path,motion/BOULEVARD_GROUP,-1,delta)}
+            let line=cache.road.gates[1].at
+            let waiting=0i32
+            let reserve=fixture && selected
+            for car in cache.trips {
+                if car.lane!=0 || car.start<motion-180000 {continue}
+                for j in car.first..car.last {
+                    let x=cache.holds[j].at
+                    if reserve {assert x<=line-7600 || x>line}
+                    if x==line-(if reserve {7600i32} else {0}) {waiting+=1}
+                }
+            }
+            assert waiting>0
+        }
+    }
+}
+
+priv fn check_nye_book(mut hot:BoulevardCache,ms:i64,delta:i64) {
+    let path=strip_path()
+    let cold=BoulevardCache{}
+    dated_boulevard_book(mut hot,path,ms/BOULEVARD_GROUP,-1,delta)
+    dated_boulevard_book(mut cold,path,ms/BOULEVARD_GROUP,-1,delta)
+    assert hot.gate_delta==delta && hot.gate_range.lower<=delta && delta<hot.gate_range.upper
+    assert hot.holds.len()==cold.holds.len() && hot.trips.len()==cold.trips.len()
+    for i in 0u64..hot.holds.len() {assert hot.holds[i]==cold.holds[i]}
+    for i in 0u64..hot.trips.len() {assert hot.trips[i]==cold.trips[i]}
+}
+
+test "NYE reverse hold reuses bookings without rounding the dial" {
+    let ms=1798744804000i64
+    let dial=CityDial{}
+    dial_key(mut dial,1,0)
+    dial_key(mut dial,4,250)
+    dial_tick(mut dial,266)
+    let real=ms+60016
+    let motion=motion_time(real,dial,266)
+    let selected=selected_time(real,dial)
+    assert motion==ms-61 && selected==ms-6147
+    let delta=strip_gate_delta(selected,motion,0)
+    let hot=BoulevardCache{}
+    dated_boulevard_book(mut hot,strip_path(),ms/BOULEVARD_GROUP,-1,0)
+    // Tighten a valid bound. Only a warm hit can retain this marker.
+    assert delta== -6086 && hot.gate_range.lower<delta && hot.gate_range.upper>0
+    hot.gate_range.lower=delta
+    check_nye_book(mut hot,motion,delta)
+    assert hot.gate_range.lower==delta
+    check_nye_book(mut hot,ms,0)
+    assert hot.gate_range.lower==delta
+}
+
+test "NYE linked and supplemental boundaries agree with cold queues both ways" {
+    let hot=BoulevardCache{}
+    // First bracket is set by returns. In the second the last
+    // northbound Friday entry reopens 1,476 ms before the
+    // southbound one. Both matter even when still off screen.
+    let hours=[DispatchHour{};41]
+    let group=11991959i64
+    let id=5310985
+    let path=strip_path()
+    let span=AccessRange{}
+    let n=boulevard_quota(group,1,-1,mut hours)-bounded_boulevard_primary(group,1,-1,
+        first_light(path,1),first_light(path,0),mut hours,3600000,mut span)
+    assert n==26 && 5000000+(group%9216).to_i32()*160+80+n-1==id
+    let shift=240+auto_seed(group,id)%520
+    let when=group*BOULEVARD_GROUP+((1000*(n-1)+shift)*150/n).to_i64()
+    assert shift==528 && when==1798793997276
+    assert strip_diversion(vegas_date(when+3602723),id)
+    assert !strip_diversion(vegas_date(when+3602724),id)
+    let south=5310900
+    let shift_s=240+auto_seed(group,south)%520
+    let s=group*BOULEVARD_GROUP+((1000*20+shift_s)*150/21).to_i64()
+    assert boulevard_quota(group,0,-1,mut hours)==21 && shift_s==412 && s==when-1476
+    assert strip_diversion(vegas_date(s+3604199),south)
+    assert !strip_diversion(vegas_date(s+3604200),south)
+    for (ms,selected,lower,upper) in [(1798506000000i64,1798763400000i64,-138281i64,318254i64),
+            (1798795800000,1798799400000,-1350,2724)] {
+        let d=strip_gate_delta(selected,ms,0)
+        dated_boulevard_book(mut hot,strip_path(),ms/BOULEVARD_GROUP,-1,d)
+        assert hot.gate_range.lower==d+lower && hot.gate_range.upper==d+upper
+        for step in [1i64,lower,lower-1,lower,upper-1,upper,upper-1,0] {
+            check_nye_book(mut hot,ms,d+step)
+        }
+    }
+}
+
+priv fn check_nye_return(path:[i32],lane:i32,mut rows:[Reservation]) {
+    let local=first_light(path,lane)
+    let opposite=first_light(path,lane^1)
+    let hours=[DispatchHour{};41]
+    let newest=driver_ticket(1798506000000,lane)
+    for ticket in newest-40..newest {
+        let trip=gated_booking(ticket,lane,local,opposite,-1,mut hours,mut rows,0)
+        if trip.id==0 || !trip.home {continue}
+        let k=lane.to_u64()*192+(ticket%192).to_u64()
+        let close=NEWYEAR_2027+(strip_close_minute(trip.id)-1440).to_i64()*60000
+        let open=NEWYEAR_2027+7200000
+        // A later return reaches the stagger first. Its earlier
+        // outward departure is the last to leave the closure.
+        for edge in [close-trip.start,close-trip.previous,open-trip.start,open-trip.previous] {
+            for dt in [-1i64,0,1,0,-1] {
+                let d=edge+dt
+                let warm=gated_booking(ticket,lane,local,opposite,-1,mut hours,mut rows,d)
+                assert warm==gated_trip(ticket,lane,local,opposite,-1,mut hours,d)
+                let diverted_pair=strip_diversion(vegas_date(trip.start+d),trip.id) ||
+                    strip_diversion(vegas_date(trip.previous+d),trip.id)
+                assert (warm.id==0)==diverted_pair && rows[k].gate_delta==d
+                if !diverted_pair {assert warm==trip}
             }
         }
-        assert waiting>0
+        return
+    }
+    assert false
+}
+
+test "NYE cached Strip and Sands tickets include both legs of a rejected trip" {
+    let rows=Vec.filled(14*192,Reservation{})
+    for lane in 0i32..2 {
+        check_nye_return(strip_path(),lane,mut rows)
+        check_nye_return(sands_path(),lane+12,mut rows)
     }
 }

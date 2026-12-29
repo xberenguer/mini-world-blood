@@ -1,0 +1,153 @@
+namespace projector
+
+// Checked VFO1 only. Four first STOPs, two axes, one stream each, one
+// common Q64 knot and no earlier controller. ID order breaks exact ties.
+// Do not extend the table without checking the local swept paths, rate
+// envelope and the clearance to the NEXT control on every arm.
+const RIM_STOP_IDS:[u64;20]=[
+    355u64,10964,30978,31447, 1527,5253,6359,6360, 6279,6280,7453,7454,
+    8743,24855,32826,34970, 29430,32469,41024,41025
+]
+const RIM_STOP_NONE:u64=20
+const RIM_STOP_CLEAR:i64=4500
+const RIM_STOP_HISTORY:i64=420000
+const RIM_STOP_PAD:i64=152000
+
+@inline
+fn rim_stop_site(data:[u8],r:RimRoute)->u64 {
+    if r.stops==0 || r.count!=1 || data.len()!=RIM_SIZE || r.signals<RIM_MARKS ||
+            r.signals>RIM_LANES-12 || data[r.signals+10]!=2 {return RIM_STOP_NONE}
+    // rim_checked already verified the payload at load time.
+    if std.bytes.load_u32_le(data,32)!=56831826 {return RIM_STOP_NONE}
+    let base=match std.bytes.load_u32_le(data,r.signals+4) {
+        1489506381=>0u64,1380022306=>4,1941193588=>8,1504449912=>12,450784513=>16,
+        _=>RIM_STOP_NONE
+    }
+    if base!=RIM_STOP_NONE {
+        for i in base..base+4 {
+            let p=RIM_ROUTES+32*RIM_STOP_IDS[i]
+            if RIM_MARKS+12*std.bytes.load_u32_le(data,p+4).to_u64()==r.signals {return i}
+        }
+    }
+    RIM_STOP_NONE
+}
+
+// Reuse the model's 10 m approach in place of the old 2.5 m STOP
+// setback. v is decimetres per second. The original dwell stays intact.
+@inline
+fn rim_stop_line(mark:i64,v:i64)->i64 {mark-(75000+v-1)/v}
+@inline
+fn rim_stop_dwell(ticket:i64,node:i64)->i64 {880+auto_seed(ticket+node,1459).to_i64()%1080}
+
+// With go=24*v, the ramp covers >=20 m of nominal road in 4500 ms
+// at all three speeds. 2541 ms even clears the preceding 6.4 m pitch
+// before a second 1959 ms dwell. These are modeled clearance bounds.
+// Retain the ordinary speed wave outside the junction. Ease it to zero
+// before braking and back in after clearance. Arrival and departure in
+// the reservation clock now agree exactly with rim_wait, even on a seek.
+fn rim_stop_clock(now:i64,free:i64,line:i64,wait:i64,v:i64)->i64 {
+    let d=std.num.max(line-16*v-free,free-(line+wait-24*v+RIM_STOP_CLEAR))
+    // Clamp between two monotone clocks. Multiplying an already
+    // rounded wave by a fade can give an occasional backwards tick.
+    let cap=std.num.max(0i64,d/8)
+    std.num.max(free-cap,std.num.min(free+cap,now))
+}
+
+// One local four-way merge per ordered route window. No state survives
+// a frame. Each arm visits only its own groups, including hidden tickets.
+@derive(Copy)
+struct RimStopArm {
+    at:i64=0,key:i64=0,hour:i64=0,n:i64=0,j:i64=0,shift:i64=0
+}
+struct RimStopQueue {
+    arms:[RimStopArm;4]=[RimStopArm{};4]
+    site:u64=RIM_STOP_NONE,last:i64=0,release:i64=0
+}
+
+fn rim_stop_hour(hours:[RimHour],h:i64)->RimHour {
+    for k in hours {if k.key==h {return k}}
+    rim_hour(h)
+}
+
+// Start in the four-ticket cell containing the cutoff, never round to
+// the next one. An empty hour has a boundary marker, never an admission.
+fn rim_stop_head(data:[u8],hours:[RimHour],id:u64,cut:i64,reset:bool,mut a:RimStopArm) {
+    if reset || a.j+1>=a.n {
+        let r=rim_route(data,id)
+        if reset {
+            let v=basin_pair(data,r.signals+8).to_i64()
+            let mark=std.bytes.load_u32_le(data,r.signals).to_i64()
+            a.shift=rim_stop_line(mark,v)+16*v-r.anchor
+            a.hour=(cut-a.shift)/3600000
+        } else {a.hour+=1}
+        let h=rim_stop_hour(hours,a.hour)
+        a.n=rim_count(data,r,h,0)
+        a.key=rim_pass_key(h,r,0)
+        a.j=if reset {(cut-a.shift)%3600000*a.n/3600000/4*4} else {0i64}
+        if a.n==0 {
+            a.at=(a.hour+1)*3600000+a.shift
+            return
+        }
+    } else {a.j+=1}
+    // All twenty arms have rank < 6 and leg 0. Same slots as rim_pass,
+    // without fetching a new route or computing paint per predecessor.
+    a.at=a.hour*3600000+a.shift+rim_pass_offset(a.key,a.n,a.j,1830)
+}
+
+@inline
+fn rim_stop_best(arms:[RimStopArm])->u64 {
+    let k=0u64
+    for i in 1u64..4 {if arms[i].at<arms[k].at {k=i}}
+    k
+}
+
+// At most 32 + 504*(L+2)/3600000 arrivals in L ms, allowing two
+// partial groups per arm. A predecessor at least 420 s back cannot
+// influence a release. Its worst possible contribution is already
+// negative and decreases with age. No recursion through rim_travel.
+fn rim_stop_delay(data:[u8],hours:[RimHour],site:u64,r:RimRoute,trip:RimPass,
+        mut q:RimStopQueue)->i64 {
+    let base=site/4*4
+    let node=std.bytes.load_u32_le(data,r.signals+4).to_i64()
+    let v=basin_pair(data,r.signals+8).to_i64()
+    let mark=std.bytes.load_u32_le(data,r.signals).to_i64()
+    let arrival=trip.stamp-r.anchor+rim_stop_line(mark,v)+16*v
+    let cut=arrival-RIM_STOP_HISTORY
+    if q.site!=site || q.last>arrival || q.last<=cut {
+        q.site=site
+        q.release=cut-RIM_STOP_CLEAR
+        for i in 0u64..4 {rim_stop_head(data,hours,RIM_STOP_IDS[base+i],cut,true,mut q.arms[i])}
+    }
+    q.last=arrival
+    // Keep the prefix strictly before the requested (arrival, ID).
+    // Repeating a ticket therefore has no side effect.
+    let k=rim_stop_best(q.arms)
+    while q.arms[k].at<arrival || (q.arms[k].at==arrival && base+k<site) {
+        let head=q.arms[k]
+        if head.n>0 && head.at>=cut {
+            let ready=head.at+rim_stop_dwell(head.key+head.j,node)
+            q.release=std.num.max(ready,q.release+RIM_STOP_CLEAR)
+        }
+        rim_stop_head(data,hours,RIM_STOP_IDS[base+k],0,false,mut q.arms[k])
+        k=rim_stop_best(q.arms)
+    }
+    let ready=arrival+rim_stop_dwell(trip.ticket,node)
+    std.num.max(0i64,q.release+RIM_STOP_CLEAR-ready)
+}
+
+// 146 s bounds release minus stopped arrival (including rounding).
+// include both ramps (<=5360 ms) and the speed wave (<=365 ms).
+// Retain the near painter's usual later control and lane margins.
+@inline
+fn rim_stop_pad(r:RimRoute)->i64 {RIM_STOP_PAD+90000*(r.stops.to_i64()-1)+35000}
+
+@inline
+fn rim_queued(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64,gates:[RimGate],
+        site:u64,hours:[RimHour],mut q:RimStopQueue)->RimMove {
+    let extra= -1i64
+    // Even the earliest taper begins less than 6 s before the old mark.
+    if site!=RIM_STOP_NONE && phase-trip.stamp+r.anchor>=std.bytes.load_u32_le(data,r.signals).to_i64()-6000 {
+        extra=rim_stop_delay(data,hours,site,r,trip,mut q)
+    }
+    rim_motion(data,r,trip,n,phase,gates,extra)
+}

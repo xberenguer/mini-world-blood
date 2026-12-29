@@ -38,7 +38,7 @@ fn visit_hour(h:RimHour,leg:i32)->RimHour {
     h
 }
 
-fn visit_allowed(data:[u8],h:RimHour)->bool {
+fn visit_requested(data:[u8],h:RimHour)->bool {
     if data.len()!=RIM_SIZE || h.index>=168 || h.index%24<8 || h.index%24>=16 {return false}
     let south=basin_pair(data,RIM_WEEKS+336*291+2*h.index)
     let north=basin_pair(data,RIM_WEEKS+336*178+2*(h.index+1))
@@ -62,8 +62,8 @@ fn visit_slot(h:RimHour,n:i64,back:bool)->i64 {
 // and -521401 ms. Each time is read relative to the corresponding route's
 // first point. The junction is 556284 ms from both local anchors. The
 // following hour owns the northbound return appointment.
-fn visit_trip(leg:i32,h:RimHour,south:RimRoute,north:RimRoute,a:i64,b:i64)->RimPass {
-    let trip=rim_pass(h,south,0,a,visit_slot(h,a,false))
+fn visit_trip(leg:i32,h:RimHour,south:RimRoute,north:RimRoute,a:i64,b:i64,j:i64)->RimPass {
+    let trip=rim_pass(h,south,0,a,j)
     if leg==1 {trip.stamp+=521396+556284}
     if leg==2 || leg==4 {
         let next=RimHour{key:h.key+1,index:h.index+1}
@@ -74,31 +74,89 @@ fn visit_trip(leg:i32,h:RimHour,south:RimRoute,north:RimRoute,a:i64,b:i64)->RimP
     trip
 }
 
+// At this VFO1 T, the northbound signals are past the counter. Check
+// actual opposing slots in the turn hour, not next hour's return slot.
+// The estimated 2.5 s margin covers the 0.9 s half-turn and up to
+// 0.365 s of rim_advance. Decline a candidate straddling an hour edge.
+priv fn visit_clear(h:RimHour,north:RimRoute,n:i64,turn:i64)->bool {
+    let aim=turn+521401
+    let dt=aim-h.key*3600000
+    if n<=0 || dt<2500 || dt+2500>=3600000 {return false}
+    let lo=(dt-2500)*n/3600000/4*4
+    let hi=std.num.min(n,((dt+2500)*n/3600000/4+1)*4)
+    for j in lo..hi {
+        let other=rim_pass(h,north,0,n,j)
+        if std.i64.abs(other.stamp-aim)<2500 {return false}
+    }
+    true
+}
+
+@derive(Copy)
+struct RimChoice {index:i64= -1,turn:i64=0}
+
+// All four owners make the same bounded choice, regardless of zoom
+// or which feeder is visible. A rejected pair leaves both through slots.
+fn visit_select(data:[u8],h:RimHour)->RimChoice {
+    if !visit_requested(data,h) {return RimChoice{}}
+    let south=rim_route(data,VEGAS_SOUTH)
+    let north=rim_route(data,VEGAS_NORTH)
+    let a=basin_pair(data,south.week+h.index*2).to_i64()
+    let b=basin_pair(data,north.week+(h.index+1)*2).to_i64()
+    let n=basin_pair(data,north.week+h.index*2).to_i64()
+    let preferred=visit_slot(h,a,false)
+    let end=visit_trip(4,h,south,north,a,b,preferred).stamp-521401
+    let gates=[RimGate{};24]
+    rim_gates(data,south,mut gates)
+    for offset in [0i64, -1,1, -2,2] {
+        let j=preferred+offset
+        if j<0 || j>=a {continue}
+        let entry=visit_trip(3,h,south,north,a,b,j)
+        // The last signal is 742 s before the turn, clear of four reds.
+        let nominal=entry.stamp+521396
+        let arrival=rim_travel(data,south,entry,a,nominal,gates)
+        let turn=nominal+891344-arrival.clock
+        if (turn+556284)/3600000!=h.key || end-turn<2*1112566+600000 {continue}
+        if visit_clear(h,north,n,turn) {return RimChoice{index:j,turn:turn}}
+    }
+    RimChoice{}
+}
+
+fn visit_allowed(data:[u8],h:RimHour)->bool {
+    visit_select(data,h).index>=0
+}
+
 @inline
 fn rim_booking(data:[u8],h:RimHour,r:RimRoute,lane:i32,n:i64,j:i64)->RimPass {
     let leg=r.leg
     if leg!=0 && lane==0 {
         let first=visit_hour(h,leg)
-        if first.index%24>=8 && first.index%24<16 && (leg<=2 || j==visit_slot(first,n,leg==4)) && visit_allowed(data,first) {
-            let south=rim_route(data,VEGAS_SOUTH)
-            let north=rim_route(data,VEGAS_NORTH)
-            let a=basin_pair(data,south.week+first.index*2).to_i64()
-            let b=basin_pair(data,north.week+(first.index+1)*2).to_i64()
-            let trip=visit_trip(leg,first,south,north,a,b)
-            if leg==1 && south.stops>0 {
-                // Four upstream signals can delay the actual southbound
-                // arrival well past the nominal slot. The last one is
-                // 742 s before the turn, clear of even four full reds.
-                let entry=visit_trip(3,first,south,north,a,b)
-                let gates=[RimGate{};24]
-                rim_gates(data,south,mut gates)
-                let arrival=rim_travel(data,south,entry,a,trip.stamp-556284,gates)
-                trip.stamp+=891344-arrival.clock
+        if first.index%24>=8 && first.index%24<16 &&
+                (leg!=3 || std.i64.abs(j-visit_slot(first,n,false))<=2) &&
+                (leg!=4 || j==visit_slot(first,n,true)) {
+            let pick=visit_select(data,first)
+            if pick.index>=0 && (leg!=3 || j==pick.index) {
+                let south=rim_route(data,VEGAS_SOUTH)
+                let north=rim_route(data,VEGAS_NORTH)
+                let a=basin_pair(data,south.week+first.index*2).to_i64()
+                let b=basin_pair(data,north.week+(first.index+1)*2).to_i64()
+                let trip=visit_trip(leg,first,south,north,a,b,pick.index)
+                if leg==1 {trip.stamp=pick.turn+556284}
+                return trip
             }
-            return trip
         }
     }
     rim_pass(h,r,lane,n,j)
+}
+
+test "Knight rejects an opposing passage before choosing a different feeder ticket" {
+    let h=rim_hour(492836)
+    let north=RimRoute{key:726622657,anchor:1022517,count:1,rank:4,leg:4}
+    assert visit_slot(h,89,false)==12
+    assert rim_pass(h,north,0,137,61).stamp==1774211243825
+    assert !visit_clear(h,north,137,1774210721918)
+    assert visit_clear(h,north,137,1774210718374)
+    assert !visit_clear(h,north,137,h.key*3600000-521401)
+    assert !visit_allowed([],h)
 }
 
 // Keep the through profile and its measured time slot. Remove the two
@@ -126,10 +184,11 @@ test "A Knight Ranch visit borrows the same two count slots without spawning thr
         if !visit_draw(h,south,north) {continue}
         assert h.index%24>=8 && h.index%24<16
         visits+=1
-        let entry=visit_trip(3,h,a,b,south,north)
-        let turn=visit_trip(1,h,a,b,south,north)
-        let back=visit_trip(2,h,a,b,south,north)
-        let exit=visit_trip(4,h,a,b,south,north)
+        let slot=visit_slot(h,south,false)
+        let entry=visit_trip(3,h,a,b,south,north,slot)
+        let turn=visit_trip(1,h,a,b,south,north,slot)
+        let back=visit_trip(2,h,a,b,south,north,slot)
+        let exit=visit_trip(4,h,a,b,south,north,slot)
         let next=RimHour{key:h.key+1,index:h.index+1}
         assert visit_hour(next,2).key==h.key && visit_hour(next,4).index==h.index
         assert entry.stamp==rim_pass(h,a,0,south,visit_slot(h,south,false)).stamp

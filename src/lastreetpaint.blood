@@ -129,16 +129,25 @@ fn la_street_car(mut view:[u32],depth:[u16],map:LaSurvey,v:LaView,day:i32,active
 // population only after resolving the queues for each through lane.
 fn la_street_line(mut view:[u32],depth:[u16],map:LaSurvey,v:LaView,day:i32,active:u32,
         ms:i64,line:LaStreetLine,alpha:f64,wilcox:[LaDeck])->i32 {
+    let front=[1000000000000.0f64;8]
+    la_open_line(mut view,depth,map,v,day,active,ms,line,alpha,wilcox,LaOpening{},mut front)
+}
+
+priv fn la_open_line(mut view:[u32],depth:[u16],map:LaSurvey,v:LaView,day:i32,active:u32,
+        ms:i64,line:LaStreetLine,alpha:f64,wilcox:[LaDeck],reopen:LaOpening,mut front:[f64])->i32 {
     let r=line.r
     let end=r.first+r.points-1
-    let lane=6u64
+    let lane=8u64
     let clear=1000000000000.0f64
     let count=0i32
     let z=std.f64.min(1.0,v.zoom*1.25)
+    let lower=if line.begin!=0 {la_street_mark(map.street.paths,r.first).to_f64()} else {0.0}
+    let upper=if line.limit!=0 {la_street_mark(map.street.paths,end).to_f64()} else {0.0}
     for car in line.rides {
-        if car.point!=lane {lane=car.point;clear=1000000000000.0f64}
+        if !la_was_admitted(map.street.demand,line,car,reopen) {continue}
+        if car.point!=lane {lane=car.point;clear=front[lane]}
         let travel=city_traffic_move(map.street.demand,r,car,ms,line.gates)
-        if travel.clock<0 || travel.clock>=r.length || clear<=0.0 {continue}
+        if travel.clock<r.anchor || travel.clock>=r.length || clear<=lower {continue}
         let i=la_street_seek(map.street.demand,r.first,end,travel.clock)
         let cm=la_street_cm(map.street,i,travel.clock)
         if cm>clear {
@@ -152,7 +161,12 @@ fn la_street_line(mut view:[u32],depth:[u16],map:LaSurvey,v:LaView,day:i32,activ
             i=first
         }
         clear=cm-605.0
+        if reopen.cut.end!=0 && line.begin==reopen.cut.end {front[lane]=clear}
         let weight=alpha
+        // End the open run before the last vehicle body or its lamps
+        // would cover the closed entry. Never clamp a queue onto the cut.
+        if line.begin!=0 {weight*=la_101_taper((cm-lower-650.0)/1450.0)}
+        if line.limit!=0 {weight*=la_101_taper((upper-cm-650.0)/1450.0)}
         if z<1.0 {
             let sample=auto_seed(car.trip.ticket,4507).to_f64()*0.000001
             weight*=la_101_taper((z-0.8*sample)*5.0)
@@ -164,6 +178,12 @@ fn la_street_line(mut view:[u32],depth:[u16],map:LaSurvey,v:LaView,day:i32,activ
 
 fn la_street_traffic(mut view:[u32],depth:[u16],mut book:LaStreetBook,
         map:LaSurvey,v:LaView,ms:i64,day:i32,active:u32)->i32 {
+    dated_la_streets(mut view,depth,mut book,map,v,ms,day,active,ms)
+}
+
+priv fn dated_la_streets(mut view:[u32],depth:[u16],mut book:LaStreetBook,
+        map:LaSurvey,v:LaView,ms:i64,day:i32,active:u32,selected:i64)->i32 {
+    let access=la_road_access(selected)
     if map.street.paths.len()==0 || v.zoom<=0.12 {return 0}
     if book.index.len()==0 {book.index=Vec.filled(LA_TRIP_PATHS,0u32)}
     let under=[LaDeck{};1]
@@ -191,10 +211,34 @@ fn la_street_traffic(mut view:[u32],depth:[u16],mut book:LaStreetBook,
             weight=la_101_taper(((v.zoom-start)/span-0.70*sample)/0.30)
         }
         if weight<=0.0 {continue}
-        let slot=la_street_page(mut book,hit.id)
-        la_street_agenda(mut book.lines[slot],map.street,hit,ms,hours)
-        if book.lines[slot].rides.len()>0 {
-            seen+=la_street_line(mut view,depth,map,v,day,active,ms,book.lines[slot],weight,under[..masks])
+        let cut=la_street_cut(hit.id,access)
+        let reopen=la_opening(hit.id,selected,ms)
+        let front=[1000000000000.0f64;8]
+        if reopen.cut.end!=0 {
+            // Pre-release departures clear the far arm first. An
+            // entering through vehicle must still respect their tails.
+            let old=8+reopen.cut.slot
+            while book.arms.len()<=old {book.arms.push(LaStreetLine{})}
+            la_open_agenda(mut book.arms[old],map.street,hit,ms,hours,reopen.cut.end,0)
+            if book.arms[old].rides.len()>0 {
+                seen+=la_open_line(mut view,depth,map,v,day,active,ms,book.arms[old],weight,
+                    under[..masks],reopen,mut front)
+            }
+        }
+        if cut.end==0 || cut.first>0 {
+            let slot=la_street_page(mut book,hit.id)
+            la_open_agenda(mut book.lines[slot],map.street,hit,ms,hours,0,cut.first)
+            if book.lines[slot].rides.len()>0 {
+                seen+=la_open_line(mut view,depth,map,v,day,active,ms,book.lines[slot],weight,under[..masks],reopen,mut front)
+            }
+        }
+        if cut.end!=0 {
+            // Never evict a through line to cache its own continuation.
+            while book.arms.len()<=cut.slot {book.arms.push(LaStreetLine{})}
+            la_open_agenda(mut book.arms[cut.slot],map.street,hit,ms,hours,cut.end,0)
+            if book.arms[cut.slot].rides.len()>0 {
+                seen+=la_open_line(mut view,depth,map,v,day,active,ms,book.arms[cut.slot],weight,under[..masks],reopen,mut front)
+            }
         }
     }
     seen

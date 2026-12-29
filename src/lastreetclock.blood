@@ -7,7 +7,7 @@ const LA_LINE_CACHE:u64=12288
 
 struct LaStreetLine {
     key:u64=LA_TRIP_PATHS,start:i64= -10000,lo:i64=0,hi:i64=0
-    r:RimRoute=RimRoute{}
+    r:RimRoute=RimRoute{},begin:u64=0,limit:u64=0
     gates:Vec<RimGate>=Vec.with_capacity<RimGate>(0)
     rides:Vec<CityRide>=Vec.with_capacity<CityRide>(0)
 }
@@ -15,6 +15,7 @@ struct LaStreetLine {
 struct LaStreetBook {
     grid:LaStreetGrid=LaStreetGrid{}
     index:Vec<u32>=Vec.filled(0,0u32),next:u64=0
+    arms:Vec<LaStreetLine>=Vec.with_capacity<LaStreetLine>(0)
     lines:Vec<LaStreetLine>=Vec.with_capacity<LaStreetLine>(0)
 }
 
@@ -72,27 +73,44 @@ fn la_street_prefix(data:[u8],r:RimRoute,h:RimHour,lane:i32,n:i64,first:i64,
 }
 
 fn la_street_agenda(mut line:LaStreetLine,data:LaStreetData,hit:LaStreetHit,ms:i64,hours:[RimHour]) {
-    if line.key!=hit.id {
+    la_open_agenda(mut line,data,hit,ms,hours,0,0)
+}
+
+priv fn la_open_agenda(mut line:LaStreetLine,data:LaStreetData,hit:LaStreetHit,ms:i64,
+        hours:[RimHour],begin:u64,limit:u64) {
+    if line.key!=hit.id || line.begin!=begin || line.limit!=limit {
+        line.begin=begin
+        line.limit=limit
         line.key=hit.id
         line.start= -10000
-        line.r=la_street_route(data,hit.id)
+        line.r=la_open_route(data,hit.id,begin,limit)
         while line.gates.len()<line.r.stops {line.gates.push(RimGate{})}
         if line.r.stops>0 {rim_gates(data.demand,line.r,mut line.gates)}
     }
-    if ms>=line.start && ms<line.start+CITY_TICKET_SPAN &&
-            hit.lo.to_i64()>=line.lo && hit.hi.to_i64()<=line.hi {return}
+    if line.r.points<2 {line.rides.truncate(0);return}
     let r=line.r
     let last=r.first+r.points-1
     let cm=la_street_mark(data.paths,last)
-    line.lo=std.num.max(0i64,hit.lo.to_i64()-34000)
-    line.hi=std.num.min(cm,hit.hi.to_i64()+34000)
-    let low=if line.lo==0 {0i64} else {la_street_at(data,r.first,last,line.lo)}
+    let origin=if begin==0 {0i64} else {la_street_mark(data.paths,r.first)}
+    // The spatial query covers the entire surveyed line. Each arm
+    // caches only its intersection with that query, even across a cut.
+    let visible_lo=std.num.max(origin,hit.lo.to_i64())
+    let visible_hi=std.num.min(cm,hit.hi.to_i64())
+    if ms>=line.start && ms<line.start+CITY_TICKET_SPAN && visible_lo>=line.lo && visible_hi<=line.hi {return}
+    line.lo=std.num.max(origin,visible_lo-34000)
+    line.hi=std.num.min(cm,visible_hi+34000)
+    if line.hi<=origin || line.lo>=cm {
+        line.rides.truncate(0)
+        line.start= -10000
+        return
+    }
+    let low=if line.lo<=origin {r.anchor} else {la_street_at(data,r.first,last,line.lo)}
     let high=if line.hi==cm {r.length} else {la_street_at(data,r.first,last,line.hi)}
     let start=ms-(ms+r.key*157)%CITY_TICKET_SPAN
     line.start=start
     line.rides.truncate(0)
-    let from=start-high-54000*r.stops.to_i64()-16000
-    let until=start-low+CITY_TICKET_SPAN+1600
+    let from=start+r.anchor-high-54000*r.stops.to_i64()-16000
+    let until=start+r.anchor-low+CITY_TICKET_SPAN+1600
     let counts=[0i64;5]
     for j in 0u64..hours.len() {
         let h=hours[j]

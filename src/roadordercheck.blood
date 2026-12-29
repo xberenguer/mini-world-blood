@@ -1,0 +1,233 @@
+namespace projector
+
+// Independent street-order registration. A repaired or reordered survey
+// must match the surveyed endpoints, chainage, directional pavement and
+// clocks before reusing the indices in laorders.blood.
+priv fn nyela_check_span(d:LaStreetData,id:u64,first:u64,count:u64,lanes:i32,v:u64,
+        a:i64,b:i64,ta:i64,tb:i64,records:[u64])->bool {
+    let r=la_street_route(d,id)
+    if r.first!=first || r.points!=count || r.count!=lanes || r.key!=500011+id.to_i64() ||
+            v+records.len()>=count || la_trip_read(d.demand,r.week)==0 {return false}
+    let lo=first+v
+    let hi=lo+records.len()
+    let end=first+count-1
+    if la_street_mark(d.paths,lo)!=a || la_street_mark(d.paths,hi)!=b ||
+            la_street_clock(d.demand,lo)!=ta || la_street_clock(d.demand,hi)!=tb ||
+            la_street_at(d,first,end,a)!=ta || la_street_at(d,first,end,b)!=tb {return false}
+    for j in 0u64..records.len() {
+        let i=lo+j
+        let p=LA_TRIP_POINTS+20*i
+        let road=la_trip_read(d.paths,p+12)
+        let attr=LA_TRIP_ATTR+16*(la_trip_read(d.paths,p+16)&0xffffff)
+        if ((road>>20)&3)!=1 || (road&0xfffff)!=records[j] ||
+                d.paths[attr+13]!=0 || d.paths[attr+12]&8!=0 {return false}
+        let t=la_street_clock(d.demand,i)
+        let last=la_street_clock(d.demand,i+1)-1
+        if la_street_seek(d.demand,first,end,t)!=i || la_street_seek(d.demand,first,end,last)!=i ||
+                la_street_cm(d,i,t)!=la_street_mark(d.paths,i).to_f64() {return false}
+    }
+    true
+}
+
+priv fn nyela_path_probe(map:LaSurvey)->bool {
+    if map.street.paths.len()!=55760980 || map.street.demand.len()!=13367848 ||
+            map.roads.len()!=199934 || LA_BROADWAY_END!=179316 {return false}
+    // Spring SB Temple First
+    if !nyela_check_span(map.street,138494,1305585,41,3,23,47483,74803,31077,48958,[
+            7486u64,7487,7488,7489,7490,7921,7922,6296,6297,6298]) {return false}
+    // Spring SB First 2nd
+    if !nyela_check_span(map.street,138494,1305585,41,3,33,74803,92276,48958,60394,[
+            6744u64,6745,7014,7015,7016]) {return false}
+    // Olive SB First 2nd
+    if !nyela_check_span(map.street,175776,2039445,24,2,0,0,15758,0,11818,[
+            6069u64,6068,4904,5540,5539,5538]) {return false}
+    // Olive NB 2nd end
+    if !nyela_check_span(map.street,156248,1642993,21,2,17,27827,33744,20869,25307,[
+            5538u64,5539,5540]) {return false}
+    // Olive NB origin First
+    if !nyela_check_span(map.street,175775,2039442,3,4,0,0,6902,0,5176,[
+            6068u64,6069]) {return false}
+    // Hill NB 2nd Temple
+    if !nyela_check_span(map.street,154248,1566541,292,2,203,555478,603837,457885,497645,[
+            5544u64,5543,5542,5541,5588,4696,4695,5537,5536,5535,4907,4906,
+            4905,4911,4910,4909,4908,5668,5667,4915,4914,4913,4912]) {return false}
+    // Hill SB Temple 2nd
+    if !nyela_check_span(map.street,160459,1742137,289,2,61,135855,184214,109614,149374,[
+            4912u64,4913,4914,4915,5667,5668,4908,4909,4910,4911,4905,4906,
+            4907,5535,5536,5537,4695,4696,5588,5541,5542,5543,5544]) {return false}
+    // First WB Main Grand
+    if !nyela_check_span(map.street,125273,1118937,627,2,150,470925,533540,398323,463095,[
+            7351u64,7350,7349,7348,7347,6945,6944,6943,6912,6911,6910,7926,
+            7925,6909,6908,7328,7327,7332,7331,7330,7329,6886,6885,6884,
+            6883,7337,7338,7339,6752,8032,8033,8034]) {return false}
+    // First EB Grand Olive
+    if !nyela_check_span(map.street,154241,1565692,210,1,37,96515,108777,74130,86813,[
+            8034u64,8033,8032,6752,7339,7338,7337]) {return false}
+    // First EB Olive Main
+    if !nyela_check_span(map.street,154241,1565692,210,1,44,108777,159130,86813,138902,[
+            6883u64,6884,6885,6886,7329,7330,7331,7332,7327,7328,6908,6909,
+            7925,7926,6910,6911,6912,6943,6944,6945,7347,7348,7349,7350,
+            7351]) {return false}
+
+    let knots=[LaKnot{};66]
+    if la_broadway_path(mut knots,map.roads)!=66 {return false}
+    let ids=[5643u64,5644,4923,4924,5143,5144,4949,4950,4951,4952,4953,4954,4955,5641,5642]
+    for i in 0u64..ids.len() {
+        if knots[45+i].record!=ids[i] {return false}
+    }
+    for (i,cm,sb) in [(45u64,117755i64,61561i64),(49,135097,44219),(60,164348,14968)] {
+        if std.f64.round(knots[i].metres*100.0).to_i64()!=cm || LA_BROADWAY_END-cm!=sb {return false}
+    }
+    true
+}
+
+// Same motion tick for both sides of each civil-time change. At the
+// centre of First and Broadway only these two routes fit the viewport.
+// The lamps and controls may remain visible. Count vehicle draws only.
+priv fn nyela_seek(map:LaSurvey)->bool needs {std.sys.Stdio} {
+    let v=LaView{east: -241.75,north: -10.813,zoom:30.0}
+    let depth=Vec.filled(1280*832,0u16)
+    let pixels=Vec.filled(1280*832,0u32)
+    let book=LaStreetBook{}
+    let phase=1798678800000i64
+    let baseline=0u64
+    let blocked=0u64
+    let stamps=[1798466399999i64,1798466400000,1798678799999,1798678800000,1798811999999,1798812000000,1798869599999,1798869600000]
+    for i in [0u64,1,2,3,4,5,6,7,6,5,4,3,2,1,0] {
+        let selected=stamps[i]
+        let a=dated_la_streets(mut pixels,depth,mut book,map,v,phase,256,la_district_mask(map,v),selected)
+        let b=la_broadway(mut pixels,depth,map.roads,v,phase,256,selected)
+        if i==0 && baseline==0 {std.sys.Stdio.eprintln("First/Broadway | open draw ${a} local, ${b} Broadway")}
+        if i==3 || i==4 || i==5 {
+            if a!=0 || b!=0 {
+                std.sys.Stdio.eprintln("First/Broadway | unexpected traffic ${a} local, ${b} Broadway")
+                return false
+            }
+            blocked+=1
+        } else {
+            if a<=0 || b<=0 {return false}
+            let count=a.to_u64()*100000+b.to_u64()
+            if baseline!=0 && count!=baseline {return false}
+            baseline=count
+        }
+    }
+    baseline>0 && blocked==6
+}
+
+priv fn road_check_la()->bool needs {std.sys.Stdio,std.sys.Fs} {
+    let map=la_local_map(Vec.filled(0,0u32),Vec.filled(0,0u32))
+    if !la_valid(map) || !la_lrt_release(map) || !la_street_budget(map.street) ||
+            !mp_approaches(map) || !road_walk_register(map.regional) || !nyela_path_probe(map) || !nyela_reentry(map.street) ||
+            !nye_reopening_cases(map.street) {return false}
+    std.sys.Stdio.eprintln("LRT1 | 30 paths · 4954 links · 179 registered multi-lane spans · 85 full seams · 221400 peak slots")
+    let edges=0u64
+    let spring=0u64
+    for id in 0u64..LA_TRIP_PATHS {
+        let cut=la_street_cut(id,.Park)
+        let short=la_street_cut(id,.Spring)
+        if la_street_cut(id,.Open).end!=0 {return false}
+        if short.end!=0 {
+            if id!=138494 || short.first!=23 || short.end!=33 {return false}
+            spring+=short.end-short.first
+        }
+        if cut.end==0 {continue}
+        let full=la_street_route(map.street,id)
+        if cut.end>=full.points || cut.first>=cut.end {return false}
+        edges+=cut.end-cut.first
+        if cut.first>0 {
+            let prefix=la_open_route(map.street,id,0,cut.first)
+            if prefix.points!=cut.first+1 || prefix.key!=full.key || prefix.first!=full.first {return false}
+        }
+        let rest=la_open_route(map.street,id,cut.end,0)
+        if cut.end==full.points-1 {
+            if rest.points!=0 {return false}
+        } else if rest.points!=full.points-cut.end || rest.first!=full.first+cut.end ||
+                rest.key==full.key || rest.anchor!=la_street_clock(map.street.demand,rest.first) {return false}
+    }
+    if edges!=136 || spring!=10 || !nyela_seek(map) {return false}
+    std.sys.Stdio.eprintln("NYELA 2026 | Spring 10 | main 136 local + 30 Broadway | first crossing clear | warm seeks passed")
+    true
+}
+
+// One registered Olive departure was already 25.8 m into the closed
+// link when it reopened. The former continuation, not this trip, owns
+// the opposite side. Spring also has two different continuation origins.
+priv fn nyela_reentry(d:LaStreetData)->bool {
+    let a=la_open_route(d,138494,33,0)
+    let b=la_open_route(d,138494,38,0)
+    let h=rim_hour(499633)
+    let x=rim_pass(h,a,2,105,0)
+    let y=rim_pass(h,b,2,105,0)
+    if a.anchor!=48958 || b.anchor!=60394 || x.ticket==y.ticket {return false}
+    let line=LaStreetLine{r:la_street_route(d,175776)}
+    let hour=rim_hour(499669)
+    let count=la_street_share(la_street_count(d.demand,line.r,hour),line.r,hour,1)
+    if count!=34 {return false}
+    let trip=rim_pass(hour,line.r,1,count,33)
+    let ride=CityRide{trip:trip,n:count}
+    if trip.ticket!=986651942945 || trip.stamp!=LA_PARK_RETURN-1974 {return false}
+    for elapsed in [0i64,1973,1974,1975,0] {
+        let open=la_opening(175776,LA_PARK_RETURN+elapsed,LA_PARK_RETURN)
+        if la_was_admitted(d.demand,line,ride,open)!=(elapsed>=1974) {return false}
+    }
+    true
+}
+
+// R is the selected release. dt is dispatch, de is arrival at the cut
+// (or dispatch on a fresh arm), both relative to R in milliseconds.
+priv fn nye_case(d:LaStreetData,id:u64,v:u64,lane:i32,j:i64,R:i64,dt:i64,de:i64,old:bool)->bool {
+    let line=LaStreetLine{key:id,begin:v,r:la_open_route(d,id,v,0)}
+    let r=line.r
+    while line.gates.len()<r.stops {line.gates.push(RimGate{})}
+    if r.stops>0 {rim_gates(d.demand,r,mut line.gates)}
+    let h=rim_hour((R+dt)/3600000)
+    let n=la_street_share(la_street_count(d.demand,r,h),r,h,lane)
+    if j>=n {return false}
+    let trip=rim_pass(h,r,lane,n,j)
+    if trip.stamp!=R+dt {return false}
+    let ride=CityRide{trip:trip,n:n,point:lane.to_u64()}
+    if la_was_admitted(d.demand,line,ride,la_opening(id,R,R))!=((de>=0)!=old) {return false}
+    for ms in [1999i64,2000,2001,1999] {
+        let cut=la_opening(id,R+ms,R+de+2000)
+        if la_was_admitted(d.demand,line,ride,cut)!=((ms>=2000)!=old) {return false}
+    }
+    true
+}
+
+priv fn nye_reopening_cases(d:LaStreetData)->bool {
+    let c=LA_PARK_RETURN
+    let s=LA_SPRING_RETURN
+    if !nye_case(d,154241,0,0,54,c,-238161,-61286,false) {return false}
+    if !nye_case(d,154241,0,0,55,c,-126486,51352,false) {return false}
+    if !nye_case(d,154241,69,0,57,c,-77282,-77282,true) {return false}
+    if !nye_case(d,154241,69,0,0,c,34995,34995,true) {return false}
+    if !nye_case(d,125273,0,1,53,c,-1003103,-70106,false) {return false}
+    if !nye_case(d,125273,0,0,54,c,-950062,12573,false) {return false}
+    if !nye_case(d,125273,182,0,73,c,-1619,-1619,true) {return false}
+    if !nye_case(d,125273,182,0,0,c,2337,2337,true) {return false}
+    if !nye_case(d,154248,0,1,33,c,-915822,-14313,false) {return false}
+    if !nye_case(d,154248,0,0,33,c,-751609,168258,false) {return false}
+    if !nye_case(d,154248,226,1,42,c,-27713,-27713,true) {return false}
+    if !nye_case(d,154248,226,1,0,c,8263,8263,true) {return false}
+    if !nye_case(d,160459,0,0,40,c,-226207,-21741,false) {return false}
+    if !nye_case(d,160459,0,0,41,c,-195638,54038,false) {return false}
+    if !nye_case(d,160459,84,1,43,c,-28483,-28483,true) {return false}
+    if !nye_case(d,160459,84,0,0,c,37400,37400,true) {return false}
+    if !nye_case(d,175775,0,3,16,c,-29897,-29897,false) {return false}
+    if !nye_case(d,175775,0,3,0,c,26293,26293,false) {return false}
+    if !nye_case(d,156248,0,1,32,c,-75407,-2153,false) {return false}
+    if !nye_case(d,156248,0,1,33,c,-59569,2822,false) {return false}
+    if !nye_case(d,175776,0,1,33,c,-1974,-1974,false) {return false}
+    if !nye_case(d,175776,0,1,0,c,16031,16031,false) {return false}
+    if !nye_case(d,175776,6,1,32,c,-38806,-38806,true) {return false}
+    if !nye_case(d,175776,6,0,0,c,4087,4087,true) {return false}
+    if !nye_case(d,138494,33,0,13,c,-49838,-49838,false) {return false}
+    if !nye_case(d,138494,33,2,0,c,4981,4981,false) {return false}
+    if !nye_case(d,138494,38,0,12,c,-247984,-247984,true) {return false}
+    if !nye_case(d,138494,38,0,0,c,20419,20419,true) {return false}
+    if !nye_case(d,138494,0,0,45,s,-54442,-2095,false) {return false}
+    if !nye_case(d,138494,0,1,44,s,-44754,67649,false) {return false}
+    if !nye_case(d,138494,33,0,44,s,-26064,-26064,true) {return false}
+    if !nye_case(d,138494,33,1,0,s,6629,6629,true) {return false}
+    true
+}

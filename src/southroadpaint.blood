@@ -194,6 +194,76 @@ fn south_open(id:i32,metre:i32,restriction:SouthRestriction)->bool {
     true
 }
 
+// south_follow leaves over 10 m between centres. At most two
+// tickets per lane can occupy the final 16 m before Russell.
+@derive(Copy)
+struct SouthOpening {
+    closed:i64= -1,count:u64=0
+    tickets:[i64;2]=[0i64;2],alpha:[i32;2]=[256i32;2]
+}
+
+// Only during the bounded replay tail after the assumed NYE reopening.
+// Each lane advances in ticket order. The last ticket already inside
+// the closure at the preceding millisecond could not have entered.
+// Reconstruct the queue, including upstream stops and off-screen cars.
+// A northbound arrival still short of Russell can enter after release.
+priv fn south_opening(r:SouthRoad,lane:i32,selected:i64,motion:i64)->SouthOpening {
+    let opening=SouthOpening{}
+    let release=NEWYEAR_2027+7200000
+    let age=selected-release
+    if r.id>SOUTH_STRIP_NB || age<0 || age>=SOUTH_EVENT_TAIL.to_i64() {return opening}
+    let prior=motion-age-1
+    let t=vegas_date(release-1)
+    let d=south_demand(r,south_clock(prior,(0,0)))
+    d.route=r.id
+    d.event=south_event(release-1)
+    d.stadium=stadium_admission(release-1,t)
+    d.shift=workzone_shift(release-1,t)
+    let cars=[SouthCar{};256]
+    let n=south_lane(mut cars,r,lane,prior,d)
+    let blend=r.id==SOUTH_STRIP_NB && age<8192
+    for i in 0u64..n {
+        let m=cars[i].metres.to_i32()
+        if !south_open(r.id,m,.StripDiversion) {opening.closed=cars[i].ticket}
+        else if blend && 2425-m<16 && opening.count<2 {
+            // Start at this ticket's projected T-1 exposure, even if
+            // it subsequently crosses the line. Use service_fade's
+            // selected-clock cadence without looking up another date.
+            let from=lamp_fade(2425-m,16)
+            opening.tickets[opening.count]=cars[i].ticket
+            opening.alpha[opening.count]=from+(256-from)*(age.to_i32()/32)/256
+            opening.count+=1
+        }
+    }
+    opening
+}
+
+priv fn south_last_closed(r:SouthRoad,lane:i32,selected:i64,motion:i64)->i64 {
+    south_opening(r,lane,selected,motion).closed
+}
+
+@inline
+priv fn south_ticket_fade(id:i32,ticket:i64,metre:i32,edge:i32,rule:SouthRestriction,opening:SouthOpening)->i32 {
+    let distance=edge
+    if rule==.StripDiversion {
+        distance=std.num.min(edge,if id==SOUTH_STRIP_SB {metre-2100} else {2425-metre})
+    }
+    let fade=if distance>=16 {256i32} else {lamp_fade(distance,16)}
+    if id==SOUTH_STRIP_NB && rule==.Open {
+        for i in 0u64..opening.count {
+            if ticket==opening.tickets[i] {return std.num.min(fade,opening.alpha[i])}
+        }
+    }
+    fade
+}
+
+priv fn south_car_rule(id:i32,car:SouthCar,t:VegasTime,closed:i64,route:SouthRestriction)->SouthRestriction {
+    if id<=SOUTH_STRIP_NB && (car.ticket<=closed || strip_diversion(t,car.paint)) {
+        return .StripDiversion
+    }
+    route
+}
+
 priv fn south_traffic(mut view:[u32],pan:Pan,selected:i64,motion:i64,t:VegasTime,event:ArenaGame)->i32 {
     let none=[0u64;1]
     south_driving(mut view,pan,selected,motion,t,event,mut none[..0],false)
@@ -264,10 +334,11 @@ fn south_project(mut view:[u32],pan:Pan,selected:i64,motion:i64,t:VegasTime,even
             let first=south_track_first(road,lane)
             let end=south_track_last(road,lane)
             let segment=road.size-2
+            let opening=if n>0 && id<=SOUTH_STRIP_NB {south_opening(road,lane,selected,motion)} else {SouthOpening{}}
             for j in 0u64..n {
                 let car=cars[j]
                 let metre=car.metres.to_i32()
-                let rule=if id<=SOUTH_STRIP_NB && strip_diversion(t,car.paint) {SouthRestriction.StripDiversion} else {route}
+                let rule=south_car_rule(id,car,t,opening.closed,route)
                 if !south_open(id,metre,rule) {continue}
                 let offset=south_position(road,lane,car.metres,demand)
                 let p=south_lane_point(road,car.metres,offset,mut segment)
@@ -275,7 +346,7 @@ fn south_project(mut view:[u32],pan:Pan,selected:i64,motion:i64,t:VegasTime,even
                 let exposed=south_fleet_bands(mut bands,road,lane,metre)
                 if exposed<0 {continue}
                 let edge=std.num.min(metre-first,end-metre)
-                let fade=if edge>=16 {256i32} else {lamp_fade(edge,16)}
+                let fade=south_ticket_fade(id,car.ticket,metre,edge,rule,opening)
                 if fade<=0 {continue}
                 if stream.n>0 {
                     if p.x>=1380.0 || p.y>=832.0 {
@@ -289,17 +360,17 @@ fn south_project(mut view:[u32],pan:Pan,selected:i64,motion:i64,t:VegasTime,even
                 }
             }
         }
-        if stream.n>0 {continue}
-        let curb=south_offset(road,road.lanes-1)+4.25
-        for k in 0u64..road.stops {
-            let g=road.gates[k]
-            if !south_open(id,g.metre,restriction) {continue}
-            if south_sight(road,road.lanes-1,g.metre)==0 {continue}
-            let pin=south_point(road,g.metre.to_f64(),curb)
-            region_mark(mut marks,pin.x.to_i32()-pan.x/2,pin.y.to_i32()-pan.y/2,4)
-            south_lamp(mut view,pan,pin,south_signal(south_phase(motion,g)),290-day/3)
+        if !pan.road_backdrop && stream.n<256 {
+            let curb=south_offset(road,road.lanes-1)+4.25
+            for k in 0u64..road.stops {
+                let g=road.gates[k]
+                if !south_open(id,g.metre,restriction) {continue}
+                if south_sight(road,road.lanes-1,g.metre)==0 {continue}
+                let pin=south_point(road,g.metre.to_f64(),curb)
+                travel_gate(mut view,mut marks,pan,pin,g,motion,290-day/3,[],mut stream)
+            }
         }
-        if id==SOUTH_I15_NB && shift {
+        if stream.n==0 && id==SOUTH_I15_NB && shift {
             for k in 0i32..21 {
                 let p=south_point(road,(3680+k*35).to_f64(),south_offset(road,0))
                 region_mark(mut marks,p.x.to_i32()-pan.x/2,p.y.to_i32()-pan.y/2,4)

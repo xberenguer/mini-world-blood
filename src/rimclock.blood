@@ -41,11 +41,16 @@ struct RimPass {
     stamp:i64=0,ticket:i64=0,paint:i32=0,leg:i32=0
 }
 
+@inline
+fn rim_pass_key(h:RimHour,r:RimRoute,lane:i32)->i64 {
+    (r.key*37+h.key*191+lane.to_i64()*13)*8192
+}
+
 // Distribute free time among a group, leaving a minimum gap at both
 // ends. The ordered random offsets create clusters and open stretches.
 // A counter fixes the number passing within its hour, not their spacing.
 fn rim_pass(h:RimHour,r:RimRoute,lane:i32,n:i64,j:i64)->RimPass {
-    let key=(r.key*37+h.key*191+lane.to_i64()*13)*8192
+    let key=rim_pass_key(h,r,lane)
     let ticket=key+j
     let stamp=rim_pass_offset(key,n,j,if r.rank>=6 {1230i64} else {1830})
     RimPass{ticket:ticket,paint:auto_seed(ticket,1447)/100,stamp:h.key*3600000+stamp}
@@ -161,6 +166,15 @@ fn rim_gates(data:[u8],r:RimRoute,mut gates:[RimGate]) {
 // the same signal node. STOP is a complete halt. Give-way has only a
 // short hesitation in the absence of a documented cross-traffic feed.
 fn rim_travel(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64,gates:[RimGate])->RimMove {
+    let site=rim_stop_site(data,r)
+    if site==RIM_STOP_NONE {return rim_motion(data,r,trip,n,phase,gates, -1)}
+    let queue=RimStopQueue{}
+    rim_queued(data,r,trip,n,phase,gates,site,[],mut queue)
+}
+
+// A negative extra selects the original control path. A coordinated
+// first STOP changes the local mark and carries its hold downstream.
+fn rim_motion(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64,gates:[RimGate],extra:i64)->RimMove {
     let age=phase-trip.stamp
     let pos=age+r.anchor+(if trip.leg==0 {rim_advance(age,trip.ticket,n)} else {0i64})
     // Decide each signal once on the ticket timeline. Instantaneous
@@ -185,7 +199,12 @@ fn rim_travel(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64,gates:[RimGate])
             pause=std.num.min(54000i64,54000+3*elapsed/10-arrival)
             if pause<=0 {continue}
         } else if kind==2 {
-            pause=std.num.max(2500i64,speed*40)+880+auto_seed(trip.ticket+key,1459).to_i64()%1080
+            pause=std.num.max(2500i64,speed*40)+rim_stop_dwell(trip.ticket,key)
+            if j==0 && extra>=0 {
+                mark=rim_stop_line(mark,speed)
+                pause+=extra
+                pos=rim_stop_clock(pos,age+r.anchor,mark,pause,speed)
+            }
         } else {
             pause=580+auto_seed(trip.ticket+key,1471).to_i64()%1150
         }

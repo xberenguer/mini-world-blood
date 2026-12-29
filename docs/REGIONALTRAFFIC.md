@@ -50,7 +50,12 @@ weekdays and three per thousand at weekends, from 8 AM until 4 PM local
 time, at most one departure per hour. These are scenario choices. The
 2026 replay has 388 round trips, 139 days without a visit and the same
 839,500 boulevard slots. At `1798485708512` a vehicle turns off, returning
-at `1798489790454`. At `1798518101000` the branch is empty.
+at `1798489790454`. The second trip that day leaves at `1798501265844` and
+rejoins at `1798505278867`. At `1798518101000` the branch is empty.
+The [full-year check](../src/roadvisits.blood) preserves the ticket through
+both turns, compares the queued arrival and checks opposing clearance.
+The 2.5-second selection margin is an estimate. Sixty visits used a
+different eligible booking to keep the turn clear.
 
 ## What the lights measure
 
@@ -72,7 +77,7 @@ The [city inventory](https://mapdata.lasvegasnevada.gov/clvgis/rest/services/Tra
 
 [Full frame](https://xberenguer.github.io/mini-world-blood/gallery/regional-north-mast-view.webp?v=28e1) · [Look down the northern freeway at 10 PM](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,-6400,-9930) · [Follow I-15](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,-3180,-10570) · [Compare the rural stretch near Sloan](https://xberenguer.github.io/mini-world-blood/#view=1798437600000,11837,14084) · [Inspect a raised crossing by day](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,12420,-1064)
 
-The [road detail layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-details-20261228) puts another 300 mapped lights outside the original city. That brings the total to 7,768 regional light positions. Of 6,490 tagged candidates, 213 passed with an explicit high mast tag and 87 use the smaller pool. These include three lighting towers with unknown mounting height. The [selection tests](../tools/outer_lights.py) check distance to surveyed roads, nearby structures, conflicting tags and existing illumination. A lamp record can be missing even where the road has lights.
+The [road detail layer](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-details-20261228) puts another 300 mapped lights outside the original city. The two packed inventories contain 7,768 positions. A separate [supplement](../src/exitlights.blood) places 16 additional mapped I-15 median fixtures at Exit 27 for this exact edition, bringing the registered total to 7,784. The [release check](ROADCHECKS.md#fixed-lighting) guards against duplicate light contributions. Of 6,490 tagged candidates, 213 passed with an explicit high mast tag and 87 use the smaller pool. These include three lighting towers with unknown mounting height. The [selection tests](../tools/outer_lights.py) check distance to surveyed roads, nearby structures, conflicting tags and existing illumination. A lamp record can be missing even where the road has lights.
 
 The median distance from a selected high mast to the nearest additional light is about 80 m. A small bright core sits at the recorded point. We model dimmer illumination on nearby ground-level pavement out to 60 m, tapering to zero. We use the road coverage before fitting the roofs to the scene. The intensity, color and falloff are estimates. Separate satellite measurements supply the broader neighborhood glow.
 

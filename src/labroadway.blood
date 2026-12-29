@@ -98,7 +98,7 @@ priv fn la_broadway_signal(mut view:[u32],depth:[u16],v:LaView,p:LaVehiclePin,
     }
 }
 
-fn la_broadway(mut view:[u32],depth:[u16],roads:[u8],v:LaView,ms:i64,day:i32)->i32 {
+fn la_broadway(mut view:[u32],depth:[u16],roads:[u8],v:LaView,ms:i64,day:i32,selected:i64)->i32 {
     // Projected extrema of the 66 vertices with ten samples of padding
     // at unit zoom for lane offsets, signal heads and headlight pools.
     let org=la_xy(v,0.0,0.0,0.0)
@@ -108,31 +108,51 @@ fn la_broadway(mut view:[u32],depth:[u16],roads:[u8],v:LaView,ms:i64,day:i32)->i
     if la_broadway_path(mut knots,roads)!=66 {return 0}
     let decks=[LaDeck{};1]
     let seen=0i32
+    let access=la_road_access(selected)
     let current=ms/900000
+    let draining=selected>=LA_PARK_RETURN && selected<LA_PARK_RETURN+2700000
+    let opened=ms-(selected-LA_PARK_RETURN)
     for south in [false,true] {
         let stops=[LaBroadStop{};12]
-        let slots=[LaBroadQueue{};12]
         la_broadway_stops(mut stops,south)
-        let tail=LA_BROADWAY_END+1000
-        // Reconstruct the queue in admission order. Two prior quarters
-        // include a full warm-up even just after a quarter boundary.
-        for quarter in std.num.max(0i64,current-2)..current+1 {
-            let n=la_broadway_count(quarter,south)
-            for j in 0i64..n {
-                let pass=la_broadway_pass(quarter,south,n,j)
-                if pass.stamp>ms {break}
-                let pos=la_broadway_move(mut slots,stops,pass.stamp,ms)
-                if pos.clock>LA_BROADWAY_END {continue}
-                if pos.clock>tail-690 {pos.clock=tail-690;pos.brake=256}
-                tail=pos.clock
-                let at=if south {LA_BROADWAY_END-pos.clock} else {pos.clock}
-                let fade=std.num.min(at,177000-at)
-                if fade<=0 {continue}
-                let pin=la_broadway_pin(knots,south,pos.clock,false)
-                let opacity=std.f64.min(1.0,fade.to_f64()/5000.0)
-                if la_vehicle_paint(mut view,depth,decks[0..0],v,pin,pass,1,day,pos.brake,opacity) {
-                    la_broadway_lamps(mut view,depth,v,pin,pass,day,pos.brake,opacity)
-                    seen+=1
+        let frontier=LA_BROADWAY_END+1000
+        for second in [false,true] {
+            if second && access!=.Park && !draining {break}
+            let beyond=if draining {!second} else {second}
+            let arm=la_broad_arm(if beyond {LaAccess.Park} else {access},south,beyond)
+            let slots=[LaBroadQueue{};12]
+            let tail=if draining && !beyond {frontier} else {arm.end+1000}
+            // Reconstruct the queue in admission order. Two prior quarters
+            // include a full warm-up even just after a quarter boundary.
+            for quarter in std.num.max(0i64,current-2)..current+1 {
+                let n=la_broadway_count(quarter,south)
+                for j in 0i64..n {
+                    let pass=la_broad_arm_pass(quarter,south,n,j,beyond)
+                    if pass.stamp>ms || (draining && beyond && pass.stamp>=opened) {break}
+                    if draining && !beyond && pass.stamp<opened {
+                        // An earlier discharge may have ended at the turn.
+                        // Keep its upstream queue and no downstream stops.
+                        let old=slots
+                        let before=la_broad_arm(.Park,south,false)
+                        let check=la_broad_arm_move(mut old,stops,pass.stamp,opened-1,before)
+                        if check.clock>=before.end {slots=old;continue}
+                    }
+                    let pos=la_broad_arm_move(mut slots,stops,pass.stamp,ms,arm)
+                    if pos.clock>=arm.end {continue}
+                    if pos.clock>tail-690 {pos.clock=tail-690;pos.brake=256}
+                    tail=pos.clock
+                    if draining && beyond {frontier=tail}
+                    let at=if south {LA_BROADWAY_END-pos.clock} else {pos.clock}
+                    let fade=std.num.min(at,177000-at)
+                    if arm.begin>0 {fade=std.num.min(fade,pos.clock-arm.begin-900)}
+                    if arm.end<LA_BROADWAY_END {fade=std.num.min(fade,arm.end-pos.clock-900)}
+                    if fade<=0 {continue}
+                    let pin=la_broadway_pin(knots,south,pos.clock,false)
+                    let opacity=std.f64.min(1.0,fade.to_f64()/5000.0)
+                    if la_vehicle_paint(mut view,depth,decks[0..0],v,pin,pass,1,day,pos.brake,opacity) {
+                        la_broadway_lamps(mut view,depth,v,pin,pass,day,pos.brake,opacity)
+                        seen+=1
+                    }
                 }
             }
         }

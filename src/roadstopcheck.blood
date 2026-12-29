@@ -1,0 +1,148 @@
+namespace projector
+
+priv fn stop_fixture_roster(d:[u8])->bool {
+    let nodes=[1489506381u32,1380022306,1941193588,1504449912,450784513]
+    let x=[559726i32,520847,562486,370961,361896]
+    let y=[ -75744i32, -29981, -24515,90415, -64283]
+    let hits=0i32
+    for id in 0u64..(RIM_KNOTS-RIM_ROUTES)/32 {
+        let r=rim_route(d,id)
+        let site=rim_stop_site(d,r)
+        if site==RIM_STOP_NONE {continue}
+        if RIM_STOP_IDS[site]!=id || r.count!=1 || r.leg!=0 || r.rank>=6 || r.pending ||
+                r.percent!=100 || r.exact || r.stops>2 {return false}
+        let mark=std.bytes.load_u32_le(d,r.signals).to_i64()
+        let k=site/4
+        if nodes[k]!=std.bytes.load_u32_le(d,r.signals+4) {return false}
+        let a=rim_seek(d,r,mark)
+        let found=false
+        for j in 0u64..r.points {
+            let p=r.first+16*j
+            let dt=std.bytes.load_u32_le(d,p+8).to_i64()-mark
+            if dt>0 && dt<=1800 && rim_word(d,p)==x[k] && rim_word(d,p+4)==y[k] {found=true}
+        }
+        if !found || d[a+14]!=0 {return false}
+        hits+=1
+    }
+    hits==20
+}
+
+priv fn stop_fixture_delays(d:[u8])->bool {
+    // Site index, UTC hour, zero-based ordinal and expected additional ms.
+    // Includes the first crossing's two DST boundaries and a true tie on
+    // 6279/6280 at 1798769219525. Rewind between the two late probes.
+    let rows=[(3u64,499584i64,62i64,3698i64),(3,499587,27,3931),(3,499584,62,3698),
+        (2,499533,125,1032),(5,499534,6,2707),(9,499534,6,1990),
+        (13,499534,0,3616),(17,499534,1,2386),(8,499658,8,0),(9,499658,8,4749),
+        (2,492489,6,1654),(2,492490,1,4181),(3,498200,1,3492),(0,498201,7,1891),
+        (3,499584,0,3387),(1,499584,99,2078),(3,615298,0,4252),(14,717440,12,4929)]
+    let q=RimStopQueue{}
+    for row in rows {
+        let site=row.0
+        let h=rim_hour(row.1)
+        let r=rim_route(d,RIM_STOP_IDS[site])
+        let n=rim_count(d,r,h,0)
+        if row.2>=n {return false}
+        let t=rim_booking(d,h,r,0,n,row.2)
+        let hours=[rim_hour(h.key-2),rim_hour(h.key-1),h,rim_hour(h.key+1)]
+        let lag=rim_stop_delay(d,hours,site,r,t,mut q)
+        if lag!=row.3 || lag!=rim_stop_delay(d,hours,site,r,t,mut q) {return false}
+        let v=basin_pair(d,r.signals+8).to_i64()
+        let mark=std.bytes.load_u32_le(d,r.signals).to_i64()
+        let node=std.bytes.load_u32_le(d,r.signals+4).to_i64()
+        let line=rim_stop_line(mark,v)
+        let release=t.stamp-r.anchor+line+16*v+rim_stop_dwell(t.ticket,node)+lag
+        let gates=[RimGate{};24]
+        rim_gates(d,r,mut gates)
+        for ms in [release,release+RIM_STOP_CLEAR,release-880,release] {
+            let a=rim_travel(d,r,t,n,ms,gates)
+            let c=ms/3600000
+            let display=[rim_hour(c-2),rim_hour(c-1),rim_hour(c),rim_hour(c+1)]
+            let b=rim_queued(d,r,t,n,ms,gates,site,display,mut q)
+            if a.clock!=b.clock || a.brake!=b.brake {return false}
+            if ms<=release && (a.brake!=256 || a.clock!=line) {return false}
+            if ms>release && (a.clock-line)*v<200000 {return false}
+        }
+    }
+    true
+}
+
+// Use the displayed phase for the hour cache, the booking key for
+// identity. Carry the same queue and lane frontier across the seam.
+priv fn road_stop_center(d:[u8],id:u64,booking:i64,ordinal:i64,ms:i64,want:i64)->Option<RoadPoint> {
+    let r=rim_route(d,id)
+    if r.count!=1 || r.stops!=1 || r.leg!=0 || d[r.signals+10]!=2 ||
+            std.bytes.load_u32_le(d,r.signals+4)!=1489506381 {return .None}
+    let c=ms/3600000
+    let hours=[rim_hour(c-2),rim_hour(c-1),rim_hour(c),rim_hour(c+1)]
+    let site=rim_stop_site(d,r)
+    if site==RIM_STOP_NONE || ordinal<0 {return .None}
+    let q=RimStopQueue{}
+    let gates=[RimGate{};24]
+    rim_gates(d,r,mut gates)
+    let front=[RimMove{clock:r.length+7200000};8]
+    // Cover the whole route window and warm the queue even for ordinal 0.
+    let first=std.num.min(ms-RIM_STOP_HISTORY,ms+r.anchor-r.length-rim_stop_pad(r))
+    let last=ms+r.anchor+600
+    for h in hours {
+        let epoch=h.key*3600000
+        if h.key>booking || last<epoch || first>=epoch+3600000 {continue}
+        let n=rim_count(d,r,h,0)
+        if h.key==booking && ordinal>=n {return .None}
+        let lo=std.num.max(0i64,(first-epoch)*n/3600000/4*4)
+        let hi=if h.key==booking {ordinal+1} else {n}
+        if lo>=hi {continue}
+        for j in lo..hi {
+            let trip=rim_booking(d,h,r,0,n,j)
+            if trip.stamp<first {continue}
+            if trip.stamp>last {return .None}
+            let prior=q.last
+            let raw=rim_queued(d,r,trip,n,ms,gates,site,hours,mut q)
+            let target=h.key==booking && j==ordinal
+            if target {
+                // Require a distinct predecessor within the queue reuse window.
+                if prior==0 || q.last<=prior || q.last-prior>=RIM_STOP_HISTORY {return .None}
+                let cold=rim_travel(d,r,trip,n,ms,gates)
+                if cold.clock!=raw.clock || cold.brake!=raw.brake {return .None}
+                if id==31447 && raw.brake!=256 {return .None}
+            }
+            let step=rim_follow(d,r,mut front,0,raw)
+            if target {
+                if step.clock!=want || step.clock<=0 || step.clock>=r.length {return .None}
+                let p=rim_point(d,r,step.clock,0)
+                if p.under {return .None}
+                return .Some(p)
+            }
+        }
+    }
+    .None
+}
+
+priv fn road_stop_pair(d:[u8],ms:i64,ha:i64,ja:i64,hb:i64,jb:i64,clock_a:i64)->bool needs {std.sys.Stdio} {
+    // At each witness 31447 still occupies its modeled stop line.
+    let .Some(a)=road_stop_center(d,355,ha,ja,ms,clock_a) else {
+        std.sys.Stdio.eprintln("STOP 355 · UTC hour ${ha} slot ${ja} · phase ${ms} failed")
+        return false
+    }
+    let .Some(b)=road_stop_center(d,31447,hb,jb,ms,61493) else {
+        std.sys.Stdio.eprintln("STOP 31447 · UTC hour ${hb} slot ${jb} · phase ${ms} failed")
+        return false
+    }
+    let x=a.x-b.x
+    let y=a.y-b.y
+    let mm=std.f64.round(1000.0*std.f64.sqrt(valley_road_dot(x,y,x,y))).to_i64()
+    let same=std.f64.round(a.x*16.0)==std.f64.round(b.x*16.0) &&
+        std.f64.round(a.y*16.0)==std.f64.round(b.y*16.0)
+    std.sys.Stdio.eprintln("VFO1 355/31447 at ${ms} · ${mm} mm apart · same paint centre ${same}")
+    !same && mm>=8000
+}
+
+priv fn road_check_stops(d:[u8])->bool needs {std.sys.Stdio} {
+    if !stop_fixture_roster(d) || !stop_fixture_delays(d) {return false}
+    // Phase, then each road's absolute booking hour and zero-based slot.
+    if !road_stop_pair(d,1798504500916,499584,73,499584,62,27007) {return false}
+    if !road_stop_pair(d,1798515180778,499587,32,499587,27,27069) {return false}
+    if !road_stop_pair(d,1798771075717,499658,55,499658,47,26984) {return false}
+    // Rewind to 31447's release. Its slot belongs to the following UTC hour.
+    road_stop_pair(d,1798502340244,499583,126,499584,0,28128)
+}

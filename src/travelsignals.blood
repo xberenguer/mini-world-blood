@@ -1,0 +1,113 @@
+namespace projector
+
+// Travel pages outlive the traffic clock. Keep the native signal samples
+// separate until the page is filtered. The same page can then be reused
+// through a phase boundary, dial release or reversal without another crop.
+@derive(Copy)
+struct TravelSignal {
+    x:i32,y:i32,hue:u32,prior:u32,power:i32,face:bool,saved:u32=0
+}
+
+// Match road_fleet_lamp at the even native page origins. The north
+// boulevard and the east wing have additive spots without a dark face.
+fn travel_head(mut stream:UrbanPass,p:RoadPoint,hue:u32,prior:u32,power:i32,
+        cover:[u8],southern:bool,face:bool,radius:i32) {
+    let cx=std.f64.round(p.x*16.0).to_i32()
+    let cy=std.f64.round(p.y*16.0).to_i32()
+    let u=cx/16
+    let v=cy/16
+    if power<=0 || !urban_inside(stream,u-3,v-3,u+3,v+3) {return}
+    let limit=radius*radius*256
+    for y in v-2..=v+2 {
+        for x in u-2..=u+2 {
+            let a=16*x-cx
+            let b=16*y-cy
+            let rr=a*a+b*b
+            if rr>=limit {continue}
+            if cover.len()!=0 {
+                if !road_ground_open(cover,2*x,2*y) {continue}
+            } else if southern && x<1380 && y<832 {continue}
+            let glow=power*(limit-rr)/(limit+5*rr)
+            if glow>0 {
+                stream.heads.push(TravelSignal{x:x,y:y,hue:hue,prior:prior,power:glow,face:face})
+            }
+        }
+    }
+}
+
+// Preserve the native footprint and damage bookkeeping outside the
+// overview. The wide pass supplies no output slice or damage rows.
+fn travel_curb(mut view:[u32],mut marks:[u64],pan:Pan,p:RoadPoint,hue:u32,prior:u32,
+        power:i32,cover:[u8],mut stream:UrbanPass) {
+    if stream.n==0 {
+        road_lamp(mut view,pan,p,hue,power,cover)
+        region_mark(mut marks,p.x.to_i32()-pan.x/2,p.y.to_i32()-pan.y/2,4)
+    } else {
+        travel_head(mut stream,p,hue,prior,power,cover,true,true,2)
+    }
+}
+
+fn travel_gate(mut view:[u32],mut marks:[u64],pan:Pan,p:RoadPoint,g:SouthGate,motion:i64,
+        power:i32,cover:[u8],mut stream:UrbanPass) {
+    let hue=south_signal(south_phase(motion,g))
+    let prior=if stream.join.weight==0 {hue} else {south_signal(south_phase(stream.join.outgoing,g))}
+    travel_curb(mut view,mut marks,pan,p,hue,prior,power,cover,mut stream)
+}
+
+// These four heads belong to the packed east wing. Alexander has its
+// own survey registration and four separate indications including a left.
+fn travel_other_heads(mut stream:UrbanPass,map:South,motion:i64,t:VegasTime) {
+    let join=stream.join
+    if map.current.len()==CROP_SIZE && urban_inside(stream,1282,186,1310,207) {
+        let points=east_curb_points()
+        for i in 0u64..points.len()/3 {
+            let j=3*i
+            let id=points[j+2]
+            let p=RoadPoint{x:points[j].to_f64(),y:points[j+1].to_f64(),dx:0.0,dy:0.0}
+            let hue=junction_lamp(motion,id)
+            let prior=if join.weight==0 {hue} else {junction_lamp(join.outgoing,id)}
+            travel_head(mut stream,p,hue,prior,174-std.num.clamp(t.daylight,0,256)/3,[],false,false,3)
+        }
+    }
+    if motion<360000 || !urban_inside(stream,-6200,314,-6168,346) {return}
+    if !alexander_registered(map) {return}
+    for id in [0i32,2,3,4] {
+        let move_id=alexander_move(id)
+        let p=alexander_head(id)
+        let hue=alexander_hue(move_id,motion)
+        let prior=if join.weight==0 {hue} else {alexander_hue(move_id,join.outgoing)}
+        travel_head(mut stream,p,hue,prior,290-t.daylight/3,[],false,true,2)
+    }
+}
+
+priv fn travel_aspect(base:u32,s:TravelSignal,weight:u32)->u32 {
+    let c=if s.face {twilight(0x252337,base,std.num.min(176,s.power).to_u32())} else {base}
+    let live=south_beam(c,s.hue,s.power)
+    if weight==0 || s.hue==s.prior {return live}
+    twilight(south_beam(c,s.prior,s.power),live,weight)
+}
+
+// Only a visible full-resolution non-core page enters here. Apply the
+// sparse native samples for this one read, then undo in reverse order
+// so even overlapping halos leave the retained background byte-exact.
+fn travel_signal_blit(mut dst:[u32],mut raw:[u32],u:TravelCut,v:TravelCut,n:i32,
+        amount:u32,mut heads:[TravelSignal],weight:u32) {
+    let x0=VALLEY_TILE_LEFT+u.pan/2
+    let y0=VALLEY_TILE_TOP+v.pan/2
+    for i in 0u64..heads.len() {
+        let s=heads[i]
+        let x=s.x-x0
+        let y=s.y-y0
+        if x<0 || x>=1280 || y<0 || y>=832 {continue}
+        let k=(1280*y+x).to_u64()
+        heads[i].saved=raw[k]
+        raw[k]=travel_aspect(raw[k],s,weight)
+    }
+    travel_blit(mut dst,raw,1,u,v,n,amount)
+    for i in 0u64..heads.len() {
+        let s=heads[heads.len()-1-i]
+        let x=s.x-x0
+        let y=s.y-y0
+        if x>=0 && x<1280 && y>=0 && y<832 {raw[(1280*y+x).to_u64()]=s.saved}
+    }
+}

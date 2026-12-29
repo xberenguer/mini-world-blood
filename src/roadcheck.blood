@@ -1,0 +1,263 @@
+namespace projector
+
+// These checks run on request, outside the animation loop.
+// Count a crossing once at the midpoint of section 25 (x770). Include
+// cars already on the road at the hour boundary and exclude later ones.
+// Linked cars use their own booked queue clocks, before small cruise and
+// following adjustments. The additional traffic uses its actual motion.
+fn boulevard_passages(epoch:i64)->[i32;4] {
+    let path=strip_path()
+    let cache=BoulevardCache{}
+    let counts=[0i32;4]
+    let rows=Vec.filled(14*192,Reservation{})
+    let probe=Vec.filled(0,0u32)
+    let log=TrafficHistory{}
+    let cut=[0i32;2]
+    for lane in 0i32..2 {
+        let k=lane.to_u64()
+        for j in 0u64..52 {
+            let dt=std.f64.round(path_len(path,3*j)*1000000.0/lane_pace(lane).to_f64()).to_i32()
+            if (lane==0 && j<25) || (lane==1 && j>25) {cut[k]+=dt}
+            if j==25 {cut[k]+=dt/2}
+        }
+    }
+    for j in 0i64..24 {
+        let at=epoch+BOULEVARD_GROUP*j
+        let end=at+BOULEVARD_GROUP-1
+        boulevard_book(mut cache,path,at/BOULEVARD_GROUP,-1)
+        let station=(cache.road.at[25]+cache.road.at[26])/2
+        for car in cache.trips {
+            let x=if car.lane==0 {station} else {cache.road.at[52]-station}
+            if boulevard_motion(cache.holds,cache.road.at,car,at-1).clock<x.to_i64() &&
+                    boulevard_motion(cache.holds,cache.road.at,car,end).clock>=x.to_i64() {
+                counts[2+car.lane.to_u64()]+=1
+            }
+        }
+        for lane in 0i32..2 {
+            let k=lane.to_u64()
+            booked_lane(mut probe,end,0,-1,path,lane,strip_car_offset(),mut log,mut rows)
+            for r in rows[k*192..k*192+192] {
+                if r.trip.id==0 || (r.plan.branch>=0 && r.plan.branch<cut[k]) {continue}
+                let age=(end-r.trip.start).to_i32()
+                if replay_queue(r.plan,age-150000).0<cut[k] && replay_queue(r.plan,age).0>=cut[k] {
+                    counts[k]+=1
+                }
+            }
+        }
+    }
+    counts
+}
+
+fn la_street_budget(street:LaStreetData)->bool needs {std.sys.Stdio} {
+    if !la_street_valid(street) {return false}
+    let open=0i64
+    let exact=0i64
+    let total=0i64
+    let peakhour=0i64
+    let peak=0u64
+    let longest=0u64
+    let kinds=[0u64;4]
+    let week=[RimHour{};168]
+    for t in 0u64..168 {
+        week[t]=rim_hour(1767513600i64/3600+t.to_i64())
+        if week[t].index!=t {return false}
+    }
+    for id in 0u64..LA_TRIP_PATHS {
+        let r=la_street_route(street,id)
+        let target=std.bytes.load_u32_le(street.demand,r.week).to_i64()
+        if target==0 {continue}
+        if !road_approaches(street.demand,r,mut kinds) {return false}
+        open+=1
+        if la_trip_read(street.demand,r.week+16)!=0 {exact+=1}
+        let actual=0i64
+        longest=std.num.max(longest,r.stops)
+        for h in week {
+            let count=la_street_count(street.demand,r,h)
+            let sum=0i64
+            for lane in 0i32..r.count {
+                let share=la_street_share(count,r,h,lane)
+                if share>peakhour {peakhour=share;peak=id}
+                sum+=share
+            }
+            if sum!=count || count<0 {return false}
+            actual+=sum
+        }
+        if actual!=7*target {return false}
+        total+=actual
+    }
+    std.sys.Stdio.eprintln("LA scheduled paths ${open}, count-backed ${exact}, week ${total}, max lane ${peakhour} on ${peak}, most controls ${longest}")
+    road_tally("LA open paths",kinds,48790,70243,475) && open==177836 && exact==15160 && total==957804288 && peakhour<=1700 && longest<=84
+}
+
+// The counter is an aggregate of local hours. Keep the station targets
+// independent of the dispatch table. Report crossings separately from
+// allocated slots. A queue can carry a few bookings across the hour.
+priv fn road_check_strip()->bool needs {std.sys.Stdio} {
+    let times=[1798506000000i64,1797642000000,1798459200000]
+    let expected=[1382i32,1566,1496,1840,215,270]
+    for i in 0u64..3 {
+        let t=vegas_date(times[i])
+        let counts=boulevard_passages(times[i])
+        for lane in 0u64..2 {
+            let target=expected[2*i+lane]
+            let linked=counts[lane]
+            let extra=counts[2+lane]
+            let total=linked+extra
+            let dir=if lane==0 {"SB"} else {"NB"}
+            let hour=t.hour
+            let stamp=times[i]
+            std.sys.Stdio.eprintln("Strip ${stamp} local ${hour} ${dir} | saved May 2025 profile ${target} | model ${linked} linked + ${extra} through = ${total}")
+            if street_count(lane.to_i32(),hour,t.weekday)!=target || linked<=0 ||
+                    extra<=0 || std.i32.abs(total-target)>std.num.max(12,target/50) {return false}
+        }
+    }
+    // Count the complete Monday SB admission cohort. A driveway
+    // upstream of the detector is a different destination, not a
+    // reason to lose the station's through reservation.
+    let first=1798444800000i64/BOULEVARD_GROUP-2
+    let route=strip_path()
+    let q=boulevard_cut(route,first)
+    let hours=[DispatchHour{};41]
+    let local=first_light(route,0)
+    let other=first_light(route,1)
+    let roster=0i32
+    let bound=0i32
+    let extra=0i32
+    for group in first..first+576 {
+        let n=boulevard_cut_primary(mut q,group,-1,local,other,mut hours,0,true)
+        let quota=boulevard_quota(group,0,-1,mut hours)
+        let original=boulevard_primary(group,0,-1,local,other,mut hours)
+        if n>original || n>quota {return false}
+        roster+=original
+        bound+=n
+        extra+=quota-n
+    }
+    std.sys.Stdio.eprintln("0030270 SB | Monday starts ${roster} | bound ${bound} | additional ${extra}")
+    if roster!=5181 || bound!=5163 || bound+extra!=20929 {return false}
+    // Four distinct southbound placements, three northbound. The
+    // outside pair in a merge is one occupied rank at this section.
+    let y=[0.0f64;6]
+    let path=strip_path()
+    for lane in 0i32..2 {
+        for rank in 1i32..4 {
+            let vehicle=BoulevardTrip{lane:lane,rank:rank}
+            for j in 0i32..=1000 {
+                let f=j.to_f64()/1000.0
+                let p=boulevard_point(path,75,f,760.0+20.0*f,462.0+13.0*f,vehicle,0,[],0)
+                if p.x>=770.0 {y[(lane*3+rank-1).to_u64()]=p.y;break}
+            }
+        }
+    }
+    y[0]>472.0 && y[1]-y[0]>1.3 && y[2]-y[1]>1.3 &&
+        y[3]>460.0 && y[3]-y[4]>1.3 && y[4]==y[5]
+}
+
+// Sunday through Saturday in a normal Pacific week. Count admitted
+// movements, never multiply a two-way count by the number of lanes.
+priv fn road_check_week(data:[u8],original:bool)->bool needs {std.sys.Stdio} {
+    let size=if original {CITY_TRAFFIC_COUNT} else {(RIM_KNOTS-RIM_ROUTES)/32}
+    let capacity=if original {48u64} else {24}
+    let held=0u64
+    let empty=0u64
+    let quiet=0u64
+    let weekend=0u64
+    let controls=0u64
+    let entries=0i64
+    let exact=0u64
+    let reduced=0u64
+    let flows=[0i64;6]
+    let kinds=[0u64;4]
+    let week=[RimHour{};168]
+    for hour in 0u64..168 {
+        week[hour]=rim_hour(1767513600i64/3600+hour.to_i64())
+        if week[hour].index!=hour {return false}
+    }
+    for id in 0u64..size {
+        let r=if original {city_traffic_route(data,96+48*id)} else {rim_route(data,id)}
+        if r.count<1 || r.count>8 || r.length<=0 || r.points<2 || r.stops>capacity {
+            std.sys.Stdio.eprintln("Invalid lane geometry or controls on route ${id}")
+            return false
+        }
+        if r.exact {exact+=1}
+        if r.percent<100 {reduced+=1}
+        if r.pending {held+=1}
+        if !road_approaches(data,r,mut kinds) {return false}
+        controls+=r.stops
+        let wd=0i64
+        let we=0i64
+        for lane in 0i32..r.count {
+            let n=0i64
+            for h in week {
+                let loads=rim_count(data,r,h,lane)
+                if loads<0 || loads>8192 || (loads>0 && r.pending) {return false}
+                if h.index<24 || h.index>=144 {we+=loads} else {wd+=loads}
+                n+=loads
+            }
+            if !original && (id==28775 || id==30939) {
+                if r.count!=3 || !r.exact {return false}
+                flows[(if id==28775 {0u64} else {3})+lane.to_u64()]=n
+            }
+        }
+        if !r.pending {
+            if wd+we==0 {empty+=1}
+            if wd==0 {quiet+=1}
+            if we==0 {weekend+=1}
+        }
+        entries+=wd+we
+    }
+    let zone=if original {"VUC1 old city"} else {"VFO1 outer valley"}
+    std.sys.Stdio.eprintln("${zone} | ${size} directions | holds ${held} | empty week ${empty} weekdays ${quiet} weekends ${weekend} | controls ${controls} | scheduled ${entries}")
+    if empty!=0 || quiet!=0 || weekend!=0 {return false}
+    if original {return road_tally(zone,kinds,899,20,32) && size==110 && held==0 && controls==951 && entries==3125658}
+    let ref=[54866i64,72302,38242,59424,70032,36609]
+    for i in 0u64..6 {if flows[i]!=ref[i] {return false}}
+    std.sys.Stdio.eprintln("I-15 Sloan | NB 54866 72302 38242 | SB 59424 70032 36609 weekly lane slots")
+    std.sys.Stdio.eprintln("Regional | per-lane profiles ${exact} | adjusted branches ${reduced} | exempt holds ${held}")
+    road_tally(zone,kinds,2617,937,192) && size==41663 && exact==2 && held==10 && controls==3746 && reduced==124 && entries==90795106
+}
+
+// Repeat both the interior and the surveyed endpoints, independent
+// of the 5 m profile bins. The 35 mph inspection branch remains masked.
+priv fn road_check_controls()->bool needs {std.sys.Stdio} {
+    for lane in -2i32..=3 {
+        for (lo,hi,mph) in [(73162.13f64,73528.81f64,35.0f64),(74523.18,75627.18,55.0)] {
+            for k in 0i32..=256 {
+                let x=lo+(hi-lo)*k.to_f64()/256.0
+                let t=fleet_clock(2,lane,x,false)
+                let a=fleet_clock(2,lane,t-0.02,true)
+                let b=fleet_clock(2,lane,t+0.02,true)
+                if b<=a || (b-a)*1.0101>=0.04*mph*0.44704 {return false}
+            }
+        }
+    }
+    for site in [RedSite.WashingtonEastToValleySouth,.FashionSouthToDrive] {
+        let rule=red_review(site)
+        if rule.face!=.Unknown || rule.signs_checked || rule.crossings_checked ||
+                red_eligible(rule,site,1798765912617,1798765922617) {return false}
+    }
+    std.sys.Stdio.eprintln("Mountain Pass SB | 35 and 55 mph spans | red turns held at 2 unverified approaches")
+    true
+}
+
+fn road_release_check()->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    if !road_check_controls() {std.sys.Stdio.eprintln("FAIL sign, speed or red admission");return 12}
+    if !road_check_strip() {std.sys.Stdio.eprintln("FAIL central Strip lane or demand");return 2}
+    let data=la_read("mountain-traffic.bin",RIM_SIZE)
+    if !rim_checked(data) {std.sys.Stdio.eprintln("FAIL regional traffic survey");return 3}
+    if !road_check_visits(data) {std.sys.Stdio.eprintln("FAIL Knight Ranch visits");return 4}
+    if !road_check_stops(data) {std.sys.Stdio.eprintln("FAIL shared STOP clearance");return 11}
+    if !road_check_week(data,false) {std.sys.Stdio.eprintln("FAIL regional week");return 5}
+    let .Some(old)=city_traffic_load(CITY_TRAFFIC_STAMP) else {
+        std.sys.Stdio.eprintln("FAIL city traffic survey")
+        return 6
+    }
+    if !road_check_week(old,true) || !road_school(old) {std.sys.Stdio.eprintln("FAIL original city week");return 7}
+    if !road_check_la() {std.sys.Stdio.eprintln("FAIL LA week or access order");return 8}
+    if !road_check_pools(la_read("mountain-lamps.bin",RIM_POLES),la_read("mountain-details.bin",RIM_DETAILS)) {
+        std.sys.Stdio.eprintln("FAIL fixed road lighting")
+        return 9
+    }
+    if !road_check_exposure() {std.sys.Stdio.eprintln("FAIL registered night material");return 10}
+    std.sys.Stdio.eprintln("Road release checks passed")
+    0
+}
