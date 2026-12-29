@@ -37,6 +37,7 @@ function transport({raw,source}, options={}) {
 
 async function offline() {
   global.fetch = () => assert.fail('unexpected request');
+  require('../web/weather/region-grid.js');
   require('../web/weather/goes.js');
   const sites=GoesMask.cells();
   assert.equal(sites.length,384*320);

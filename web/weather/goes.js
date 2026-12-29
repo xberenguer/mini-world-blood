@@ -12,54 +12,21 @@
     if (!ok) throw new Error('GOES-18: ' + why);
   }
 
-  // Inverse Krueger series for EPSG:32611 site centres, then geostationary
-  // sweep x on GRS80. Index the small ACM window, including its one-cell halo.
+  // Geostationary sweep x on GRS80, including the one-cell ACM halo.
   function cells() {
     const out = new Uint16Array(SITES);
-    const f = 1 / 298.257223563, n = f / (2 - f), e = Math.sqrt(f * (2 - f));
-    const n2 = n*n, n3 = n2*n, n4 = n2*n2;
-    const factor = 0.9996 * A / (1 + n) * (1 + n2/4 + n4/64);
-    const beta = [0, n/2 - 2*n2/3 + 37*n3/96 - n4/360,
-      n2/48 + n3/15 - 437*n4/1440, 17*n3/480 - 37*n4/840, 4397*n4/161280];
     const eg = (2 - 1 / 298.257222101) / 298.257222101;
-    const east = new Float64Array(384 * 9);
-    for (let col = 0; col < 384; col++) {
-      const eta = (320500 + 1000*col - 500000) / factor, i = col * 9;
-      east[i] = eta;
-      for (let j = 1; j <= 4; j++) {
-        east[i+j] = Math.cosh(2*j*eta);
-        east[i+4+j] = Math.sinh(2*j*eta);
-      }
-    }
-    const s = new Float64Array(5), c = new Float64Array(5);
-    for (let row = 0; row < 320; row++) {
-      const xi = (4031500 - 1000*row) / factor;
-      for (let j = 1; j <= 4; j++) {
-        s[j] = beta[j] * Math.sin(2*j*xi);
-        c[j] = beta[j] * Math.cos(2*j*xi);
-      }
-      for (let col = 0; col < 384; col++) {
-        const i = col * 9;
-        let x = xi, y = east[i];
-        for (let j = 1; j <= 4; j++) {
-          x -= s[j] * east[i+j];
-          y -= c[j] * east[i+4+j];
-        }
-        const chi = Math.sin(x) / Math.cosh(y);
-        const psi = Math.atanh(chi);
-        let sinLat = chi;
-        for (let j = 0; j < 5; j++) sinLat = Math.tanh(psi + e*Math.atanh(e*sinLat));
-        const lon = Math.atan2(Math.sinh(y), Math.cos(x)) + 20*Math.PI/180;
-        const r = A / Math.sqrt(1 - eg*sinLat*sinLat);
-        const radius = r * Math.sqrt(1 - sinLat*sinLat);
-        const dx = H + A - radius*Math.cos(lon);
-        const dy = radius * Math.sin(lon), dz = r * (1 - eg) * sinLat;
-        const gx = Math.floor((Math.atan2(dy, Math.hypot(dx, dz)) - X0) / XS + 0.5) - LEFT;
-        const gy = Math.floor((Y0 - Math.atan2(dz, dx)) / XS + 0.5) - TOP;
-        check(gx >= 1 && gx < WIDTH-1 && gy >= 1 && gy < HEIGHT-1, 'outside mask grid');
-        out[row * 384 + col] = gy * WIDTH + gx;
-      }
-    }
+    RegionGrid.each((i, longitude, latitude) => {
+      const lon = longitude + 137*Math.PI/180, sinLat = Math.sin(latitude);
+      const r = A / Math.sqrt(1 - eg*sinLat*sinLat);
+      const radius = r * Math.sqrt(1 - sinLat*sinLat);
+      const dx = H + A - radius*Math.cos(lon);
+      const dy = radius * Math.sin(lon), dz = r * (1 - eg) * sinLat;
+      const gx = Math.floor((Math.atan2(dy, Math.hypot(dx, dz)) - X0) / XS + 0.5) - LEFT;
+      const gy = Math.floor((Y0 - Math.atan2(dz, dx)) / XS + 0.5) - TOP;
+      check(gx >= 1 && gx < WIDTH-1 && gy >= 1 && gy < HEIGHT-1, 'outside mask grid');
+      out[i] = gy * WIDTH + gx;
+    });
     return out;
   }
 
@@ -98,27 +65,6 @@
     return {key, size, arrival, start, end};
   }
 
-  // Cap the body even if the server or deflate stream supplies more than promised.
-  async function exactly(stream, length, signal) {
-    const out = new Uint8Array(length);
-    const reader = stream.getReader();
-    let used = 0;
-    try {
-      for (;;) {
-        signal?.throwIfAborted();
-        const {done, value} = await reader.read();
-        if (done) break;
-        check(value.length && value.length <= length-used, 'oversized stream');
-        out.set(value, used);
-        used += value.length;
-      }
-      check(used === length, 'short stream');
-      return out;
-    } finally {
-      await reader.cancel().catch(() => {});
-    }
-  }
-
   function ranges(source, signal) {
     const {key, size, arrival} = source;
     const chunks = [];
@@ -146,7 +92,7 @@
         await res.body?.cancel().catch(() => {});
         throw new Error('GOES-18: response does not match the selected object range');
       }
-      const data = await exactly(res.body, len, signal);
+      const data = await RegionGrid.exactly(res.body, len, signal);
       chunks.push({start:at, data});
       return data.subarray(0, n);
     }
@@ -436,17 +382,8 @@
     const out = new Uint8Array(WIDTH*HEIGHT);
     for (const {row, col, at, n} of parts) {
       const raw = await get(at,n);
-      // Do not feed a whole oversized compressed run before checking output.
-      // Backpressure limits the input in flight even for pathological streams.
-      let pos = 0;
-      const z = new ReadableStream({
-        pull(controller) {
-          if (pos >= n) return controller.close();
-          controller.enqueue(raw.subarray(pos, pos+512));
-          pos += 512;
-        }
-      }, {highWaterMark:0}).pipeThrough(new DecompressionStream('deflate'));
-      const tile = await exactly(z, 250*250, signal);
+      const z = RegionGrid.inflate(raw,'deflate');
+      const tile = await RegionGrid.exactly(z, 250*250, signal);
       for (let y = Math.max(row,TOP); y < Math.min(row+250,TOP+HEIGHT); y++) {
         const start = (y-row)*250+LEFT-col;
         out.set(tile.subarray(start,start+WIDTH),(y-TOP)*WIDTH);

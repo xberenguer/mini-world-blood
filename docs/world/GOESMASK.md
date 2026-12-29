@@ -5,7 +5,8 @@ NOAA GOES-West ABI Level 2 Clear Sky Mask, CONUS mode 6. It uses the
 [NOAA public archive on AWS](https://registry.opendata.aws/noaa-goes/).
 This is a resampled NOAA product. NOAA has not endorsed it.
 
-Loading the script and computing the site table are local operations.
+Load [the shared grid](../../web/weather/region-grid.js) first. Loading
+both scripts and computing the site table are local operations.
 Call `read` only after an explicit weather request. NOAA's S3 host sees
 the network address and selected scan. The decoder sends no location,
 cookies, credentials or referrer. It follows no redirects and stores no
