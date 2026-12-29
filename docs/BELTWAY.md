@@ -95,6 +95,10 @@ also match the detector's absolute speeds and passing counts.
 
 ## Eastbound counts and speeds before the airport exit
 
+| Feb 5 · 8:10 a.m. | Feb 12 · 8:10 a.m. |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707149458300,3772,2140,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-east.webp"><img src="gallery/weather-vegas-east.gif" alt="Cars approach the airport exit on the eastbound Beltway in the storm replay" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707754258300,3772,2140,wx"><img src="gallery/weather-vegas-east-clear.webp" alt="The following Monday at the same eastbound detector" width="100%"></a> |
+
 The [eastbound detector](https://bugatti.nvfast.org/Detectors.aspx)
 has a fuller record. At 08:00 on February 5, fewer vehicles passed
 and their representative speed fell below every dry Monday above.

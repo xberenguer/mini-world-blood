@@ -2,9 +2,9 @@
 
 | Monday · 1:56 p.m. | Tuesday · 11:55 a.m. |
 | --- | --- |
-| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707170160000,512,-1514"><img src="gallery/weather-vegas-practice-quiet.webp" alt="Empty grass and footbridge by the Las Vegas Country Club practice area" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707249318000,512,-1514"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-practice.webp"><img src="gallery/weather-vegas-practice.gif" alt="A cart stops and a red umbrella crosses the footbridge toward the green" width="100%"></picture></a> |
+| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707170160000,512,-1514,wx"><img src="gallery/weather-vegas-practice-quiet.webp" alt="Empty grass and footbridge by the Las Vegas Country Club practice area" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707249318000,512,-1514,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-practice.webp"><img src="gallery/weather-vegas-practice.gif" alt="A cart stops and a red umbrella crosses the footbridge toward the green" width="100%"></picture></a> |
 
-[See the umbrella on the bridge](gallery/weather-vegas-practice.webp) · One second of city time per frame. Both views isolate the activity with the sky layer off.
+[See the umbrella on the bridge](gallery/weather-vegas-practice.webp) · One second of city time per frame. Both views include the archived sky.
 
 On Tuesday, February 6, 2024, follow a pale cart to the water, then
 watch a red umbrella cross the bridge. At the south edge of the green
@@ -14,8 +14,8 @@ Use the public survey at **512, −1514**. These links use Pacific time.
 
 | Replay | What to look for |
 | --- | --- |
-| [Monday, 1:56 p.m.](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707170160000,512,-1514) | Quiet practice area |
-| [Tuesday, 11:55:18 a.m.](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707249318000,512,-1514) | Cart approaches from the east |
+| [Monday, 1:56 p.m.](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707170160000,512,-1514,wx) | Quiet practice area |
+| [Tuesday, 11:55:18 a.m.](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707249318000,512,-1514,wx) | Cart approaches from the east |
 | [11:55:53 a.m.](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707249353000,512,-1514) | Caddie on the bridge |
 | [11:56 a.m.](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707249360000,512,-1514) | Follow the umbrella toward the players |
 | [12:45 p.m.](https://xberenguer.github.io/mini-world-blood/?map=survey#view=1707252300000,512,-1514) | End of the illustration |
@@ -31,8 +31,7 @@ also recorded light rain. The airport and the course are separate sites.
 The report gives no official closure or reopening time. The **11:55 a.m.
 to 12:45 p.m. PST** vignette is a simulation on this date only. The
 anonymous figures, cart, umbrella, strokes and five-minute sequence are
-illustrative. Weather rendering remains independent. These links work
-without a local weather archive.
+illustrative. The people follow the same sequence with weather turned off.
 
 ## Registration
 

@@ -4,6 +4,10 @@ At San Pedro, look seaward from the lifeguard headquarters. On a dry
 westerly afternoon a visitor rigs a sail on the sand. Follow the
 boards offshore and watch their wakes curve as they turn.
 
+| Feb 6, 2024 · posted shoreline | Mar 16, 2026 · onshore breeze |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707242400000,-4163000,-38256000,7000,wx"><img src="../gallery/weather-la-cabrillo-posts.webp" alt="Closure signs along the Cabrillo beach with a line of storm debris" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1773698400000,-4163000,-38256000,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-cabrillo-reach.webp"><img src="../gallery/weather-la-cabrillo-reach.gif" alt="Windsurfers crossing the shallows while another sail lies on the sand" width="100%"></picture></a> |
+
 | Local replay at 7× | What to look for |
 | --- | --- |
 | [September 9, 2023 at 4:22 PM](https://xberenguer.github.io/mini-world-blood/la/#view=1694301720000,-4163000,-38256000,7000,wx) | Three simulated boards |

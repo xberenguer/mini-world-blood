@@ -1,5 +1,7 @@
 # A slow morning on the Foothill Freeway
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707235200000,17730000,10324000,12500,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-arcadia.webp"><img src="../gallery/weather-la-arcadia.gif" alt="Brake lights bunch on eastbound I-210 as westbound traffic passes through rain" width="100%"></picture></a>
+
 Watch [eastbound I-210 near Baldwin Avenue](https://xberenguer.github.io/mini-world-blood/la/#view=1707235200000,17730000,10324000,12500,wx)
 at 08:00 PST on Tuesday, February 6, 2024. Cars crawl from lower left to
 upper right. Across the median the westbound stream keeps its usual pace.

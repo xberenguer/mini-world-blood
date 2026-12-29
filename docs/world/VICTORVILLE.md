@@ -109,8 +109,9 @@ blood test --engine native --release --guard -k Victorville
 The active capture reaches 291,363.995 m at 17:00 UTC. The
 [worker test](../../tests/drive.cjs) compares native pixels at 7× and 14×
 and switches the archive off at 14×. Both modes report 27,758 mm/s and no
-road notice. The pre-storm frame and controls 4 km either side of the
-river matched the previous renderer byte for byte.
+road notice. At 09:00 on February 6 the radar measured zero rain
+at the car while GOES showed 100% cloud and a 5,900 m cloud top.
+The river can still run high after rain has passed upstream.
 
 In a separate release check, sample each lane center every 0.25 m over
 140 m through both crossings at 1.5×, 3.5×, 7× and 14×. Use the existing

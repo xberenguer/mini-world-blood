@@ -1,5 +1,13 @@
 # Closer views of the Mojave passes
 
+[Download Regional.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-days-20261229/Regional.html) · [Native survey and relief files](https://github.com/xberenguer/mini-world-blood/releases/download/weather-days-20261229/mojave-survey.zip)
+
+Open the HTML file in a desktop browser to explore the terrain offline.
+It contains the base map and the finer pass survey. To reproduce a
+historical sky in Blood, also extract [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/weather-days-20261229/observations.zip)
+in a separate local data directory alongside the survey layers. Keep
+the source notices from each download.
+
 Select **Cajon Pass** in the regional viewer. At the 64 km view, look
 west of the road at the branching drainage cuts. Zoom in twice to 32 km
 to see how they meet the main ravine. Halloran Summit Road and Jean

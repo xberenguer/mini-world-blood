@@ -34,6 +34,10 @@ replaces `earth.ppm` after verifying every glyph. In the examples the camera
 stays over Los Angeles from daylight into the night. Try either pole or the
 date line. A ray that misses the planet leaves the camera where it was.
 
+[Explore the passes offline](https://github.com/xberenguer/mini-world-blood/releases/download/weather-days-20261229/Regional.html).
+The [50 m relief survey](MOJAVERELIEF.md) shows gullies and ridges
+along the drive. Select Cajon, Halloran or Jean to compare slopes.
+
 The [regional view](MOJAVEPACK.md) uses UTM 11N easting, northing and
 metres per sample. Its [I-15 route](MOJAVEROAD.md) follows the centre of the
 corridor for 432.981 km. The [solar calculation](MOJAVESUN.md) uses grid

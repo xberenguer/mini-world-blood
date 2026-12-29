@@ -7,6 +7,26 @@ shows more of the approach. The simulation keeps the southbound trip
 and arrival time unchanged. This historical scene gives no current
 travel information.
 
+| Aug 26 · dry lanes | Sep 2 · 13 mm/h |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1693090466798,39553500,14000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-drive-jean-quiet.webp"><img src="../gallery/weather-drive-jean-quiet.gif" alt="The Jean freeway survey one Saturday earlier under clear skies" width="100%"></picture></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1693695266798,39553500,14000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-drive-jean.webp"><img src="../gallery/weather-drive-jean.gif" alt="Wet asphalt and two cars passing a northbound truck in rain" width="100%"></picture></a> |
+
+## Wet pavement in the drive
+
+Watch the truck on the right as it passes. White glints travel just
+ahead of the cab. A broken red reflection sits below the rear lamps.
+At speed, the two rear wheel tracks throw up a short fan that drifts
+with the crosswind. Stop and the spray disappears, while the brake
+lamps can still reflect in wet asphalt.
+
+The [surface and spray model](../../src/triprain.blood) samples the
+local weather at each vehicle and road segment. The 1 km radar grid
+gives the rain rate. Recent reports can leave a weaker sheen after
+rain ends. The [FHWA pavement spray study](https://www.fhwa.dot.gov/publications/research/infrastructure/pavements/ltpp/15062/index.cfm)
+describes the roles of vehicle speed and surface water. Film thickness,
+puddle positions, lamp use and plume size are estimates. Snow alone
+produces no water spray. Zoom out below 2× and the small effects fade.
+
 ## What the detector saw
 
 In [RTC FAST Freeway Flow Sensors](https://bugatti.nvfast.org/Detectors.aspx)
@@ -73,7 +93,8 @@ against the same simulation with ordinary speeds.
 
 ## Checks
 
-Run `blood test --engine native --release --guard -k 'Trip opposing'`.
+Run `blood test --engine native --release --guard -k 'Trip opposing'`
+and repeat with `-k 'Trip rain'`.
 Use the [drive files](DRIVE.md), including the optional return survey.
 For the three sky samples, supply the matching historical MWX1 packets
 in chronological order as `regional-skies.bin`. Omit `--weather` for a

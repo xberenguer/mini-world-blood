@@ -7,9 +7,17 @@ cart past the produce tables. On February 6, 2024 the strip stays empty.
 
 ## Replay at 10 AM Pacific
 
-Compare [January 30](https://xberenguer.github.io/mini-world-blood/la/#view=1706637600000,9308200,11071000,7000),
-[February 6](https://xberenguer.github.io/mini-world-blood/la/#view=1707242400000,9308200,11071000,7000)
-and [February 13](https://xberenguer.github.io/mini-world-blood/la/#view=1707847200000,9308200,11071000,7000).
+| Feb 6 · market canceled | Feb 13 · regular Tuesday |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707242400000,9308200,11071000,7000,wx"><img src="../gallery/weather-la-villa-rain.webp" alt="Rain over the vacant paved strip at Villa Parke" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707847200000,9308200,11071000,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-villa.webp"><img src="../gallery/weather-la-villa.gif" alt="A shopper leaves the flower stall in the modeled market" width="100%"></picture></a> |
+
+The radar estimate at the park changed from 2.0 mm/h on February 6
+to zero one week later. The second morning still had clouds. The
+market follows the dated cancellation independently of the rain layer.
+
+Compare [January 30](https://xberenguer.github.io/mini-world-blood/la/#view=1706637600000,9308200,11071000,7000,wx),
+[February 6](https://xberenguer.github.io/mini-world-blood/la/#view=1707242400000,9308200,11071000,7000,wx)
+and [February 13](https://xberenguer.github.io/mini-world-blood/la/#view=1707847200000,9308200,11071000,7000,wx).
 Let February 13 run for twelve seconds to see the flowers change hands.
 For wet pavement, step back to [Monday, February 5](https://xberenguer.github.io/mini-world-blood/la/#view=1707156000000,9308200,11071000,7000,wx).
 

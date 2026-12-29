@@ -8,6 +8,10 @@ darker sediment. The small grey-brown pools have additional evidence of
 surface water. Zoom out to 1.5× to see both groups, or continue towards
 65.15 km to follow the second one.
 
+| Aug 28 · exposed sediment | Sep 7 · shallow pools |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1693245348364,64250000,3500,wx"><img src="../gallery/weather-drive-ivanpah-dry.webp" alt="Pale dry lakebed beside both carriageways of I-15" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1694109347983,64250000,3500,wx"><img src="../gallery/weather-drive-ivanpah.webp" alt="Patches of water east of I-15 in the September satellite survey" width="100%"></a> |
+
 The August view uses the ordinary ground survey. On September 7 the
 extra layer appears at **11:34:32.933 PDT** (18:34:32.933 UTC), the
 catalogue time for the Sentinel-2A tile. It has full weight for 45 minutes,

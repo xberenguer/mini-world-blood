@@ -5,6 +5,10 @@ Just south of the swings a small round spot turns turquoise. Follow
 one pair down from the benches and back along the western walkway.
 Another pair approaches from the picnic tables to the south.
 
+| March 12 · dry | March 16 · special opening |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1773352800000,-5498,1168,wx"><img src="gallery/weather-vegas-rainbow-closed.webp" alt="The dry pad between the Rainbow Family Park fields" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/?map=survey#view=1773698400000,-5498,1168,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/weather-vegas-rainbow.webp"><img src="gallery/weather-vegas-rainbow.gif" alt="Spray from the dolphin fixtures as a pair walks down from the benches" width="100%"></picture></a> |
+
 ## Three afternoons at the same spot
 
 Use the public West survey at `(-5498, 1168)`. Each link starts at
