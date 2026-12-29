@@ -6,7 +6,7 @@ extern service EarthHost {
     fn read(part:i32,mut bytes:[u8])->i32="earth_web_read"
     fn step(mut cmd:[i32])->i32="earth_web_step"
     fn show(pixels:[u32],lat:i32,lon:i32,alt:i32,east:i32,north:i32,
-        vegas_x:i32,vegas_y:i32,weather:i32)="earth_web_show"
+        vegas_x:i32,vegas_y:i32,weather:i32,goes:i32)="earth_web_show"
 }
 
 // Move a point on the visible sphere under a new screen position. Orient
@@ -75,36 +75,71 @@ fn earth_web_camera(q:EarthView,c:[i32])->EarthView {
     q
 }
 
-// While a gesture continues, use the same rays and shading every four
-// samples, before conversion. The settled frame always uses the full grid.
-fn earth_web_preview(mut surface:[u32],data:[u8],q:EarthView,models:[u8],masks:[u8],scans:[u8],archive:bool) {
-    let frame=if archive {earth_archive_frame(q,models)} else {earth_cloud_frame(q,models,masks,scans)}
-    let lens=earth_lens(q)
-    let phase=mojave_phase(q.ms)
-    let air=roof_curve(q.alt/2200000.0)
-    for y in 0u64..208 {
-        for x in 0u64..320 {
-            let p=earth_ray(lens,(4*x+2).to_f64(),(4*y+2).to_f64())
-            let color=0x010307u32
-            if p.limb>=0.0 {
-                color=earth_ground(data,p,phase,air)
-                if frame.model!=0 || frame.mask!=0 || frame.scan.mask&4!=0 {
-                    let cloud=earth_cloud_grid(frame,p,models,masks)
-                    if frame.scan.mask&4!=0 {cloud=earth_local_cloud(frame,p,cloud,scans)}
-                    color=earth_cloud_light(color,p,cloud,frame)
-                }
-            }
-            let at=y*5120+x*4
-            for j in 0u64..4 {
-                for i in 0u64..4 {surface[at+j*1280+i]=color}
-            }
-        }
-    }
-}
-
 fn earth_web_current(b:[u8],ms:i64)->bool {
     b.len()==EARTH_MODEL_BYTES && earth_models_valid(b) && earth_cloud_word(b,13)==1 &&
         ms>=earth_cloud_word(b,8)*1000 && ms<earth_cloud_word(b,10)*1000
+}
+
+// A single cloud-only MWX1 anchored to the request that produced this
+// model. No current mask can be inherited across a different download.
+fn earth_web_local(scan:[u8],request:i64)->bool {
+    region_scan_valid(scan) && earth_cloud_word(scan,10)==4 &&
+        earth_cloud_word(scan,9)==request && earth_cloud_word(scan,18)>=1672855200
+}
+
+// Check the swath against the fine grid before using either resolution.
+// ECM1 retains its original publication rule. ECW1 is a retrospective
+// observation posted after the scene with a separate receipt second.
+fn earth_web_pair(b:[u8],scan:[u8])->bool {
+    if b.len()!=EARTH_MASK_BYTES || scan.len()!=REGION_SCAN_BYTES {return false}
+    let request=earth_cloud_word(scan,9)
+    let end=earth_cloud_word(scan,18)
+    let posted=earth_cloud_word(scan,23)
+    if earth_cloud_word(b,8)!=request || earth_cloud_word(b,9)!=end ||
+            earth_cloud_word(b,12)!=posted {return false}
+    if posted<=request {
+        return earth_cloud_word(b,13)==earth_cloud_word(scan,11) && earth_masks_valid(b)
+    }
+    let header=[0x31574345u32,61508,4326,384,160,4,1,18]
+    for i in 0u64..8 {
+        if std.bytes.load_u32_le(b,4*i)!=header[i] {return false}
+    }
+    let start=earth_cloud_word(b,11)
+    let receipt=earth_cloud_word(b,14)
+    if earth_cloud_word(scan,11)!=0 || earth_cloud_word(b,13)!=2 ||
+            earth_cloud_word(b,15)!=0 || receipt<posted || receipt>=4102444800 ||
+            start>=end || end-start>300 || earth_cloud_word(b,10)!=end+1201 ||
+            std.hash.crc32c(b[..61504])!=std.bytes.load_u32_le(b,61504) {return false}
+    let known=false
+    for i in 64u64..61504 {
+        if b[i]<=100 {known=true} else if b[i]!=255 {return false}
+    }
+    known
+}
+
+// The model has its own hourly validity. Both views of the satellite
+// expire together at millisecond precision, including during a drag.
+fn earth_web_frame(q:EarthView,west:[u8],scan:[u8])->EarthCloudFrame {
+    let f=earth_cloud_frame(q,[],[],[])
+    if f.opacity<=0.0 {return f}
+    f.model=64
+    let active=region_scan_at(scan,q.ms)
+    if active.mask&4!=0 {
+        if west.len()==EARTH_MASK_BYTES {f.mask=64}
+        if f.local>0.0 {f.scan=active}
+    }
+    f
+}
+
+// Bit 0 is broad coverage. Bit 1 reports a measured local cell, including
+// zero. Its 3 by 3 fraction is distinct from the visual cloud density.
+fn earth_web_source(f:EarthCloudFrame,scan:[u8],east:f64,north:f64)->i32 {
+    let code=if f.mask>0 {1i32} else {0}
+    if f.scan.mask&4!=0 {
+        let local=region_echo(scan,f.scan,east,north)
+        if local.cover>=0 {code|=2|(local.cover<<2)}
+    }
+    code
 }
 
 @export("earth_web_run")
@@ -117,7 +152,20 @@ pub fn earth_browser()->i32 needs {EarthHost} {
     let bundled=EarthHost.read(1,mut models)==1
     if bundled && (EarthHost.read(2,mut masks)!=1 || EarthHost.read(3,mut scans)!=1 ||
             !earth_models_valid(models) || !earth_masks_valid(masks) || !region_scans_valid(scans)) {return 2}
+    // Slot seven is independent of the weather archive and live data.
+    // A zero-length probe avoids allocating either buffer in older builds.
+    let terrain=Vec.filled(0,0u8)
+    let plane=Vec.filled(0,0u32)
+    let lit=0i64
+    if EarthHost.read(7,mut terrain)==1 {
+        let record=Vec.filled(EARTH_MOJAVE_BYTES,0u8)
+        if EarthHost.read(7,mut record)==1 && earth_mojave_valid(record) {
+            terrain=move record
+        }
+    }
     let live=Vec.filled(0,0u8)
+    let west=Vec.filled(0,0u8)
+    let local=Vec.filled(0,0u8)
     let surface=Vec.filled(1280*832,0u32)
     let pixels=Vec.filled(2560*1664,0u32)
     let rgba=Vec.filled(2560*1664,0u32)
@@ -137,9 +185,23 @@ pub fn earth_browser()->i32 needs {EarthHost} {
         // Bit 2 transfers a new opt-in model exactly once. Never replace
         // the archive or combine a recent forecast with a historic scan.
         if cmd[2]&4!=0 {
+            west=Vec.filled(0,0u8)
+            local=Vec.filled(0,0u8)
             let packet=Vec.filled(EARTH_MODEL_BYTES,0u8)
             if EarthHost.read(4,mut packet)==1 && (earth_web_current(packet,q.ms) ||
                     (earth_archive_at(packet,q.ms) && earth_archive_valid(packet))) {
+                if cmd[2]&8!=0 {
+                    let fine=Vec.filled(REGION_SCAN_BYTES,0u8)
+                    if EarthHost.read(5,mut fine)==1 && earth_web_local(fine,earth_cloud_word(packet,8)) {
+                        if cmd[2]&16!=0 {
+                            let broad=Vec.filled(EARTH_MASK_BYTES,0u8)
+                            if EarthHost.read(6,mut broad)==1 && earth_web_pair(broad,fine) {
+                                west=move broad
+                            }
+                        }
+                        local=move fine
+                    }
+                }
                 live=move packet
             } else {live=Vec.filled(0,0u8)}
         }
@@ -155,17 +217,20 @@ pub fn earth_browser()->i32 needs {EarthHost} {
                     q.ms<1000*earth_cloud_word(live,8) || q.ms>=1000*earth_cloud_word(live,10) {weather= -1}
             else if q.alt>12500.0 {weather=2}
         }
-        if cmd[3]!=0 {
-            if weather>=2 {earth_web_preview(mut surface,data,q,live,[],[],weather==3)}
-            else if weather==1 {earth_web_preview(mut surface,data,q,models,masks,scans,false)}
-            else {earth_web_preview(mut surface,data,q,[],[],[],false)}
-        } else if weather==3 {
-            if !earth_archive_surface(mut surface,data,q,live) {return 4}
-        } else if weather==2 {
-            if !earth_cloud_surface(mut surface,data,q,live,[],[]) {return 4}
+        if q.alt<2000000.0 && lit!=q.ms && terrain.len()==EARTH_MOJAVE_BYTES {
+            if plane.len()==0 {plane=Vec.filled(EARTH_MOJAVE_WORDS,0u32)}
+            if !earth_mojave_prepare(terrain,q.ms,mut plane) {return 4}
+            lit=q.ms
+        }
+        let frame=EarthCloudFrame{}
+        let preview=cmd[3]!=0
+        if weather>=2 {
+            frame=earth_web_frame(q,west,local)
+            if !earth_terrain_surface(mut surface,data,q,live,west,local,frame,plane,preview) {return 4}
         } else if weather==1 {
-            if !earth_cloud_surface(mut surface,data,q,models,masks,scans) {return 4}
-        } else if !earth_surface(mut surface,data,q) {return 4}
+            frame=earth_cloud_frame(q,models,masks,scans)
+            if !earth_terrain_surface(mut surface,data,q,models,masks,scans,frame,plane,preview) {return 4}
+        } else if !earth_terrain_surface(mut surface,data,q,[],[],[],frame,plane,preview) {return 4}
         let changed=convert(mut pixels,surface,mut keys)
         if changed<0 {return 4}
         if changed>0 {
@@ -174,17 +239,20 @@ pub fn earth_browser()->i32 needs {EarthHost} {
                 rgba[i]=0xff000000u32|((c&255)<<16)|(c&65280)|((c>>16)&255)
             }
         }
-        let east=0i32
-        let north=0i32
+        let east=0.0f64
+        let north=0.0f64
         if q.lat>=33.4 && q.lat<=36.6 && q.lon>= -119.2 && q.lon<= -114.6 {
             let utm=earth_weather_utm(q.lat,q.lon)
-            east=std.f64.round(utm.0).to_i32()
-            north=std.f64.round(utm.1).to_i32()
+            east=utm.0
+            north=utm.1
         }
         let pin=strip_xy(q.lat,q.lon)
+        let goes=if weather==1 {earth_web_source(frame,scans,east,north)}
+            else {earth_web_source(frame,local,east,north)}
         EarthHost.show(rgba,std.f64.round(q.lat*1000000.0).to_i32(),std.f64.round(q.lon*1000000.0).to_i32(),
-            q.alt.to_i32(),east,north,std.f64.round(2.0*pin.x-1280.0).to_i32(),
-            std.f64.round(2.0*pin.y-832.0).to_i32(),weather)
+            q.alt.to_i32(),std.f64.round(east).to_i32(),std.f64.round(north).to_i32(),
+            std.f64.round(2.0*pin.x-1280.0).to_i32(),
+            std.f64.round(2.0*pin.y-832.0).to_i32(),weather,goes)
     }
     0
 }

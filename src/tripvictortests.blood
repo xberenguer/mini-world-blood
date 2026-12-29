@@ -1,0 +1,83 @@
+namespace projector
+
+test "Victorville follows the dated surge, interpolates in metres and fades without looping" {
+    let first=VICTOR_FIRST
+    for t in [first-1,first,first+86400000,VICTOR_END-1,VICTOR_END,first+366*86400000] {
+        assert victor_pulse(t).alpha==0
+    }
+    assert VICTOR_END-first==480*900000
+    assert VICTOR_SPEED[244]==2343 && VICTOR_SPEED[260]==2106
+    let crest=victor_pulse(1707224400000)
+    let daylight=victor_pulse(1707238800000)
+    let later=victor_pulse(1707326100000)
+    assert crest.alpha==256 && daylight.alpha==256 && daylight.width==1.0
+    assert crest.travel<daylight.travel && daylight.travel<later.travel
+    assert later.alpha>0 && later.width<daylight.width
+    assert victor_pulse(VICTOR_END-7200000).alpha==128
+    for i in 1u64..480 {
+        let mark=first+i.to_i64()*900000
+        let at=victor_pulse(mark)
+        if at.alpha==0 {continue}
+        let pre=victor_pulse(mark-1)
+        let post=victor_pulse(mark+1)
+        assert pre.travel<at.travel && post.travel>at.travel
+        let expected=VICTOR_SPEED[i].to_f64()*0.000002
+        assert std.f64.abs(post.travel-pre.travel-expected)<0.000001
+    }
+}
+
+test "Victorville banks face downstream through the surveyed I-15 crossing" {
+    let v=LaView{east:472942.6,north:3823069.6,zoom:7.0}
+    let crossing=victor_section(v,31,1.0)
+    assert std.f64.abs(crossing.centre.x-640.0)<0.001
+    assert std.f64.abs(crossing.centre.y-416.0)<0.001
+    let high=victor_point(0)
+    let low=victor_point(62)
+    assert low.y-high.y>550.0 && high.x-low.x>100.0
+    let shortest=120.0f64
+    let longest=0.0f64
+    for i in 0u64..63 {
+        let site=victor_point(i)
+        let section=victor_section(v,i,1.0)
+        let l=la_ground(v,section.left.x,section.left.y)
+        let r=la_ground(v,section.right.x,section.right.y)
+        assert l.x<site.x && site.x<r.x
+        let span=std.f64.sqrt((l.x-r.x)*(l.x-r.x)+(l.y-r.y)*(l.y-r.y))
+        assert span>=28.19 && span<=33.41
+        if i>0 {
+            let prior=victor_point(i-1)
+            let x=site.x-prior.x
+            let y=site.y-prior.y
+            // Ten metres along the surveyed line can cut a shorter chord
+            // across a bend. Check the actual bounds and the turn itself.
+            let square=x*x+y*y
+            shortest=std.f64.min(shortest,square)
+            longest=std.f64.max(longest,square)
+            assert y>0.0
+            if i==28 {assert std.f64.abs(x+4.7)<0.001 && std.f64.abs(y-7.9)<0.001}
+        }
+    }
+    assert std.f64.abs(shortest-84.50)<0.001 && std.f64.abs(longest-101.80)<0.001
+}
+
+test "Victorville draws moving water at a fixed camera with exact rewind and geographic limits" {
+    let v=LaView{east:472942.6,north:3823069.6,zoom:14.0}
+    let away=LaView{east:v.east-4000.0,north:v.north,zoom:1.5}
+    let t=1707238800000i64
+    let a=Vec.filled(1280*832,0xa89878u32)
+    let b=Vec.filled(1280*832,0xa89878u32)
+    assert trip_victor(mut a,away,256,t)==0
+    assert trip_victor(mut a,v,256,t-172800000)==0
+    assert trip_victor(mut a,v,256,t)>8
+    assert trip_victor(mut b,v,256,t+1200)>8
+    let moving=0u64
+    let drawn=0u64
+    for i in 0u64..a.len() {
+        if a[i]!=b[i] {moving+=1}
+        if a[i]!=0xa89878 {drawn+=1}
+        b[i]=0xa89878
+    }
+    assert moving>500 && drawn>50000 && drawn<220000
+    assert trip_victor(mut b,v,256,t)>8
+    for i in 0u64..a.len() {assert a[i]==b[i]}
+}

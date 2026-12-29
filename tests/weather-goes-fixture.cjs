@@ -56,7 +56,7 @@ function attribute(key,x) {
     le(space.length,2),bytes(0),text(key),bytes(0),type,space,value));
 }
 
-function fixture({legacy=false,damage='',index}) {
+function fixture({legacy=false,damage='',index,whole=false}) {
   const key='ABI-L2-ACMC/2024/036/21/OR_ABI-L2-ACMC-M6_G18_s20240362151170_e20240362153543_c20240362154459.nc';
   const source={key, size:damage==='budget'?500000:240000, arrival:1707170108, observed:1707170034};
   const raw=Buffer.alloc(source.size);
@@ -87,11 +87,11 @@ function fixture({legacy=false,damage='',index}) {
       const p=24+40*i,row=250*Math.floor(i/10),col=250*(i%10);
       tree.writeUInt32LE(row,p+8);tree.writeUInt32LE(col,p+16);
       tree.writeUInt32LE(1,p);tree.writeUInt32LE(100000+i,p+32);
-      if (i!==18 && i!==28) continue;
+      if (!whole && i!==18 && i!==28) continue;
       const tile=Buffer.alloc(damage==='inflate'?70000:62500,mask && damage!=='clear'?3:0);
       for (let y=-1;y<=1;y++) for(let x=-1;x<=1;x++) {
         const a=cellY+y-row, b=cellX+x-col;
-        if (a<0 || a>=250) continue;
+        if (a<0 || a>=250 || b<0 || b>=250) continue;
         if (!x && !y) tile[a*250+b]=mask?(damage==='missing'?255:1):(damage==='quality'?6:0);
         if (x===1 && y===1 && !mask) tile[a*250+b]=255;
       }
@@ -102,6 +102,7 @@ function fixture({legacy=false,damage='',index}) {
       if (damage==='filter') tree[p+4]=1;
       if (damage==='coordinate') tree[p+8]^=1;
       compressed.copy(raw,data); data+=compressed.length;
+      if (damage==='scattered') data++; // no contiguous range to coalesce
     }
     const pipeline=hex(legacy?'020101000100010001000000':'02020200010001000100000001000100010004000000');
     const attrs={_FillValue:[255],grid_mapping:'goes_imager_projection',

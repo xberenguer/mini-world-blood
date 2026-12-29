@@ -15,15 +15,16 @@ const places = {
 const epochs = [1707170160000,1707774960000];
 const first = Date.UTC(2020,0,1), last = Date.UTC(2100,0,1)-1;
 const hosted = !!document.querySelector('script[data-archive]');
-const bundled = document.querySelectorAll('script[data-size]').length === 5;
+const bundled = document.querySelectorAll('script[data-size]').length >= 5;
 let stamp = clamp(Date.now(),first,last), altitude = places.home[2], weather = true;
+let latest = true;
 let observed = false, ready = false, busy = false, dirty = false, draft = false;
 let worker, context, settle, pending, frame = 0, commands = [];
 // Only an explicit click sends the selected UTC second to this worker.
 const forecastScript = $('current').dataset.worker;
 const canDownload = hosted && /^[0-9a-f]{64}$/.test(forecastScript);
 const firstModel = Date.UTC(2021,2,22,12);
-let downloader, deadline, model;
+let downloader, deadline, model, replays = [];
 function comparison(ms) {
   return observed && epochs.includes(ms);
 }
@@ -36,18 +37,18 @@ function updateDownload() {
   const pinned = comparison(stamp);
   button.disabled = !!downloader || pinned || stamp<firstModel || stamp>Date.now();
   button.title = pinned ? 'GFS and GOES observations included for this time' :
-    'Load one global NOAA GFS model for the selected UTC hour (about 1 MB)';
+    'Load one global NOAA GFS field and available GOES-West observations for the selected time (about 1.5 MB)';
 }
 function stopDownload() {
   downloader?.terminate();
   downloader = undefined;
   clearTimeout(deadline);
-  $('current').textContent = 'NOAA clouds · ~1 MB';
+  $('current').textContent = 'NOAA clouds · ~1.5 MB';
   updateDownload();
 }
 function loadModel() {
   if (!canDownload || downloader || comparison(stamp) || stamp<firstModel || stamp>Date.now()) return;
-  const selected = stamp, request = Math.floor(stamp/1000);
+  const selected = stamp, request = Math.floor(stamp/1000), asOf = latest;
   $('current').disabled = true;
   $('current').textContent = 'Loading NOAA…';
   let active;
@@ -70,24 +71,39 @@ function loadModel() {
           data.received*1000>now || now-data.received*1000>30000 ||
           data.archive!==(data.valid+3600<=data.received) ||
           (!data.archive && Math.floor(now/3600000)!==data.valid/3600)) return unavailable();
+      const sky=data.satellite;
+      if (sky && (!(sky.fine instanceof Uint8Array) || sky.fine.length!==983172 ||
+          (sky.west && (!(sky.west instanceof Uint8Array) || sky.west.length!==61508)) ||
+          ![sky.observed,sky.arrival,sky.received].every(Number.isSafeInteger) ||
+          sky.observed<1672855200 || sky.arrival<sky.observed || sky.latest!==asOf ||
+          sky.arrival>sky.received || sky.received*1000>now || now-sky.received*1000>30000 ||
+          sky.observed>request || selected-sky.observed*1000>1200000 ||
+          (asOf && (sky.arrival>request || now-sky.observed*1000>1200000)))) data.satellite=undefined;
       stopDownload();
       model = data;
       weather = true;
-      setTime(selected);
+      setTime(selected,asOf);
     };
-    active.postMessage(request);
+    active.postMessage({request,latest:asOf});
   } catch {unavailable();}
 }
 $('current').onclick = loadModel;
 function sourceNote(f) {
   const source = $('source');
+  const utc = seconds=>new Date(1000*seconds).toISOString().slice(0,19).replace('T',' ')+' UTC';
+  function satellite(name,sky) {
+    const local=f.goes&2 ? ' · '+(f.goes>>2)+'% cloud nearby' : ' where observed';
+    source.textContent+=' · '+name+' '+utc(sky.observed).slice(11)+local;
+    source.title+=(source.title ? ' · ' : '')+'GOES-18 scan ended '+utc(sky.observed)+
+      ' · Posted '+utc(sky.arrival)+(sky.received ? ' · Retrieved '+utc(sky.received) : '')+
+      ' · GFS outside observed coverage';
+  }
   source.title = '';
   if (f.weather<0) {
     model = undefined;
     controls();
     source.textContent = 'GFS model unavailable';
   } else if (f.weather===2 || f.weather===3) {
-    const utc = seconds=>new Date(1000*seconds).toISOString().slice(0,19).replace('T',' ')+' UTC';
     const lead = (model.valid-model.cycle)/3600;
     const field = lead ? '+'+lead+' h forecast' : 'analysis';
     const hour = new Date(model.valid*1000).toISOString().slice(11,13);
@@ -95,9 +111,16 @@ function sourceNote(f) {
     source.title = 'Valid '+utc(model.valid)+' · Cycle '+utc(model.cycle)+
       ' · Product posted '+utc(model.arrival)+' · Index posted '+utc(model.indexed)+
       ' · Retrieved '+utc(model.received);
+    const sky=model.satellite;
+    if (sky && f.goes) satellite('GOES-West',sky);
+    else {
+      source.textContent+=' · Model only';
+      source.title+=' · No eligible satellite measurement for this view';
+    }
   } else if (inForecast(f.ms) || comparison(f.ms)) {
-    source.textContent = !weather ? 'Clouds off' : !f.weather ? 'Below the cloud layer' :
-      'GFS model · GOES-18 where observed';
+    source.textContent = !weather ? 'Clouds off' : !f.weather ? 'Below the cloud layer' : 'GFS model';
+    const sky = replays.find(r=>r.ms===f.ms);
+    if (sky && f.goes) satellite('GOES-18',sky);
   } else if (canDownload && (f.ms<firstModel || f.ms>Date.now())) {
     source.textContent = f.ms<firstModel ? 'GFS starts 22 Mar 2021 at 12 UTC' : 'Select a past or current UTC time';
   } else {
@@ -112,6 +135,7 @@ function replay() {
   if (ms<first || ms>last || Math.abs(lat)>90000000 || Math.abs(lon)>180000000 ||
       alt<50 || alt>15600000) return false;
   if (downloader) stopDownload();
+  latest = false;
   stamp = ms;
   weather = m[5] !== '0';
   const view = [lat,lon,alt];
@@ -136,8 +160,9 @@ function controls() {
   $('in').disabled = altitude<=50;
   $('out').disabled = altitude>=15600000;
 }
-function setTime(ms) {
+function setTime(ms,asOf=false) {
   if (downloader) stopDownload();
+  latest = asOf;
   if (Number.isFinite(ms)) stamp = clamp(ms,first,last);
   controls();
   request(false);
@@ -148,13 +173,13 @@ $('date').onchange = $('clock').onchange = () => {
   }
   setTime(Date.parse($('date').value+'T'+$('clock').value+'Z'));
 };
-$('now').onclick = () => setTime(Date.now());
+$('now').onclick = () => setTime(Date.now(),true);
 $('archive').onchange = () => {
   if (!$('archive').value) return controls();
   weather = true;
   setTime(Number($('archive').value));
 };
-$('clouds').onclick = () => { weather = !weather; setTime(stamp); };
+$('clouds').onclick = () => { weather = !weather; setTime(stamp,latest); };
 $('about').onclick = () => $('info').showModal();
 $('close').onclick = () => $('info').close();
 
@@ -196,9 +221,14 @@ function pump() {
     busy = true;
     const mode = !weather ? 0 : inForecast(stamp) ? 2 : 1;
     const packet = mode===2 ? model.data : undefined;
-    worker.postMessage({kind:'view',ms:stamp,weather:mode,model:packet,draft:draft || dirty,
-      commands:batch},packet ? [packet.buffer] : []);
-    if (packet) model.data = undefined;
+    const sky = packet && model.satellite;
+    const transfer = [packet,sky?.fine,sky?.west].filter(Boolean).map(x=>x.buffer);
+    worker.postMessage({kind:'view',ms:stamp,weather:mode,model:packet,fine:sky?.fine,west:sky?.west,
+      draft:draft || dirty,commands:batch},transfer);
+    if (packet) {
+      model.data = undefined;
+      if (sky) sky.fine = sky.west = undefined;
+    }
   });
 }
 function request(moving) {
@@ -213,6 +243,8 @@ function receive({data:f}) {
   if (f.kind === 'ready') {
     ready = true;
     observed = f.weather;
+    replays = f.pinned;
+    $('terrainInfo').hidden = !f.mojave;
     document.querySelector('.compare').hidden = !observed && !canDownload;
     $('weatherInfo').hidden = $('archive').hidden = !observed;
     $('current').hidden = $('modelInfo').hidden = !canDownload;
@@ -223,7 +255,7 @@ function receive({data:f}) {
   if (f.bytes) context.putImageData(new ImageData(f.bytes,2560,1664),0,0);
   canvas.hidden = false;
   $('note').textContent = '';
-  for (const key of ['ms','lat','lon','alt','draft','weather','elapsed']) canvas.dataset[key] = f[key];
+  for (const key of ['ms','lat','lon','alt','draft','weather','goes','elapsed']) canvas.dataset[key] = f[key];
   canvas.dataset.frame = ++frame;
   busy = false;
   if (f.draft || dirty) return pump();
@@ -234,7 +266,10 @@ function receive({data:f}) {
   const fragment = '#view='+[f.ms,f.lat,f.lon,f.alt,+weather].join(',');
   if (location.hash !== fragment) history.replaceState(null,'',fragment);
 }
-document.onvisibilitychange = pump;
+document.onvisibilitychange = () => {
+  if (document.hidden && downloader) stopDownload();
+  pump();
+};
 window.onhashchange = replay;
 function jump(name,view = places[name]) {
   $('place').value = name;

@@ -76,7 +76,8 @@ sys.path.insert(0,sys.argv[1])
 from drive.assemble import PINS as DRIVE, read
 from la.assemble import PINS as LA
 from observations import REGIONAL_PINS
-for pin in (*DRIVE,*LA,*REGIONAL_PINS):
+from earth.assemble import MOJAVE
+for pin in (*DRIVE,*LA,*REGIONAL_PINS,MOJAVE):
     data = read(Path(sys.argv[2]),pin)
     with open(pin[0],"xb") as out:
         out.write(data)

@@ -28,8 +28,9 @@ conditions, road clearance, active snowfall or driving restrictions.
 ## Evidence and limits
 
 [The NWS Las Vegas storm report archived by Iowa State](https://mesonet.agron.iastate.edu/cgi-bin/request/gis/lsr.py?wfo=VEF&sts=2024-02-08T09:00Z&ets=2024-02-08T10:00Z&fmt=csv)
-places snow near Halloran Summit at 09:20 UTC on February 8. This is context
-for the later pass, outside the replay. During the February 4–6 rain event
+places snow near Halloran Summit at 09:20 UTC on February 8. A separate
+[hourly estimate](HALLORANGROUND.md) covers that morning only in the
+Halloran replay. During the February 4–6 rain event
 all 1,797,120 sampled 32 m sites across the drive had zero modeled depth
 at each 06 UTC analysis. This layer stays off for that event.
 

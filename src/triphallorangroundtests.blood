@@ -1,0 +1,75 @@
+namespace projector
+
+test "Halloran ground follows published analyses without looking ahead or repeating" {
+    let onset=HALLORAN_GROUND_FIRST
+    let end=HALLORAN_GROUND_END
+    for t in [onset-1,onset,end,onset+86400000,onset+366*86400000] {
+        let mm=halloran_depth(t)
+        for d in mm {assert d==0.0}
+    }
+    let times=[31743i64,35320,39035,42533,46191,49739,53341,56944]
+    let center=[0.0f64,1.0,11.0,35.0,43.0,43.0,40.0,39.0,39.0]
+    for i in 0u64..8 {
+        let t=HALLORAN_MIDNIGHT+times[i]*1000
+        let exact=halloran_depth(t)
+        let half=halloran_depth(t+300000)
+        let full=halloran_depth(t+600000)
+        assert exact[4]==center[i] && full[4]==center[i+1]
+        assert half[4]==(center[i]+center[i+1])*0.5
+    }
+    let before=halloran_depth(HALLORAN_START-600000)
+    let hold=halloran_depth(1707397230000)
+    let release=halloran_depth(HALLORAN_END)
+    let after=halloran_depth(HALLORAN_END+1800000)
+    assert before[4]==1.0 && hold[4]==43.0 && release[4]==39.0 && after[4]==39.0
+}
+
+test "Halloran ground samples a bounded patch of the Lambert grid" {
+    let wet=[48.0f64;9]
+    let empty=[0.0f64;9]
+    assert halloran_amount(empty,0.0,0.0,1.0)==0.0
+    assert halloran_amount(wet,0.0,0.0,0.0)==1.0
+    assert halloran_amount(wet,1300.0,0.0,1.0)==0.0
+    assert halloran_amount(wet,0.0,-1299.99,1.0)<0.000001
+    assert halloran_amount(wet,900.0,0.0,1.0)>halloran_amount(wet,900.0,0.0,0.0)
+    let mm=halloran_depth(1707397230000)
+    let center=halloran_amount(mm,0.0,0.0,1.0)
+    assert center>0.918 && center<0.924
+    assert halloran_amount(mm,0.0,400.0,0.0)>center
+    assert halloran_amount(mm,400.0,0.0,0.0)<center
+}
+
+test "Halloran ground preserves sealed surfaces, water, missing survey and archive opt-out" {
+    let v=LaView{east:609848.0,north:3918438.0,zoom:14.0}
+    let sun=MojaveSun{}
+    let clock=1707397230000i64
+    let land=Vec.filled(TRIP_LAND_BYTES,0u8)
+    let sheet=Vec.filled(TRIP_STEP*TRIP_STEP,0x605040u32)
+    let profile=Vec.filled(TRIP_STEP*TRIP_STEP,5016i32)
+    let cx=((v.east-380928.0)/8.0).to_i32()>>6
+    let cy=((v.north-3763200.0)/8.0).to_i32()>>6
+    for i in 0u64..2048 {land[TRIP_BASE+i]=0x22}
+    assert halloran_ground(mut sheet,profile,land,v,sun,256,clock,1.0,true)==0
+    for j in 0i32..5 {
+        for i in 0i32..5 {land[64+2*((cy+j-2)*576+cx+i-2).to_u64()]=1}
+    }
+    assert halloran_ground(mut sheet,profile,land,v,sun,256,clock,1.0,false)==0
+    assert halloran_ground(mut sheet,profile,land,v,sun,256,clock+86400000,1.0,true)==0
+    assert halloran_ground(mut sheet,profile,land,v,sun,256,HALLORAN_GROUND_END-1,1.0,true)==0
+    let away=LaView{east:v.east+2500.0,north:v.north,zoom:14.0}
+    assert halloran_ground(mut sheet,profile,land,away,sun,256,clock,1.0,true)==0
+    for kind in [0u8,0x66,0x77,0x88] {
+        for i in 0u64..2048 {land[TRIP_BASE+i]=kind}
+        assert halloran_ground(mut sheet,profile,land,v,sun,256,clock,1.0,true)==0
+    }
+    for i in 0u64..2048 {land[TRIP_BASE+i]=0x22}
+    profile[8*TRIP_STEP+8]=TRIP_VOID
+    sheet[1]=0x1000000
+    assert halloran_ground(mut sheet,profile,land,v,sun,256,clock,1.0,true)==2498
+    assert sheet[0]==0x605040 && sheet[1]==0x1000000
+    let center=sheet[trip_extent(v).to_u64()*(TRIP_STEP+1)]
+    let wide=LaView{east:v.east,north:v.north,zoom:7.0}
+    for i in 0u64..sheet.len() {sheet[i]=0x605040}
+    let count=halloran_ground(mut sheet,profile,land,wide,sun,256,clock,1.0,true)
+    assert count>8000 && center!=0x605040 && sheet[trip_extent(wide).to_u64()*(TRIP_STEP+1)]==center
+}

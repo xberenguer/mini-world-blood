@@ -1,0 +1,73 @@
+namespace projector
+
+test "NOAA read has no usable date before coverage, in the future, or on a stale live request" {
+    let a=NoaaRequest{serial:1,ms:1707170160000}
+    assert noaa_available(a,a.ms) && noaa_available(a,a.ms+86400000000)
+    assert !noaa_available(a,a.ms-1)
+    a.live=true
+    assert noaa_available(a,a.ms+60000) && !noaa_available(a,a.ms+60001)
+    a.ms=NOAA_MRMS_FIRST-1
+    assert !noaa_available(a,a.ms)
+    a.ms=NOAA_LAST+1
+    assert !noaa_available(a,a.ms)
+    a.ms=NOAA_MRMS_FIRST;a.serial=0
+    assert !noaa_available(a,a.ms)
+}
+
+test "NOAA read publication cutoff and independent freshness apply again on receipt" {
+    let t=1707170160000i64
+    let r=NoaaRequest{ms:t,serial:1,live:true}
+    let radar=NoaaObject{at:t-120000,posted:t/1000}
+    let cloud=NoaaObject{at:t-120000+300,posted:t/1000}
+    assert noaa_usable(r,radar,t+480000,false)
+    assert !noaa_usable(r,radar,t+480001,false)
+    assert noaa_usable(r,cloud,t+480001,true)
+    assert !noaa_usable(r,cloud,t+1080001,true)
+    radar.posted+=1
+    assert !noaa_usable(r,radar,t+100000,false)
+    r.live=false
+    assert noaa_usable(r,radar,t+12345678000,false)
+}
+
+test "NOAA read dry and unavailable cells remain distinct after the native packet round trip" {
+    let t=1707170160000i64
+    let r=NoaaRequest{ms:t,serial:1,live:true}
+    let radar=NoaaObject{at:t-120000,posted:t/1000}
+    let cloud=NoaaObject{at:t-126000+300,posted:t/1000-10}
+    let rate=Vec.filled(122880,65535u16)
+    let cover=Vec.filled(122880,255u8)
+    let state=Vec.filled(122880,0u8)
+    rate[0]=0;rate[1]=140;rate[3]=65534
+    cover[0]=0;cover[1]=100;state[1]=3;cover[2]=33;state[2]=1
+    let b=noaa_encode(r,t+1000,radar,cloud,rate,cover,state)
+    assert region_scan_valid(b)
+    let s=region_scan_at(b,t)
+    assert s.mask==5 && s.rain_at==t-120000 && s.cloud_at==t-126000
+    assert region_stamp_word(b,26)==3 && region_stamp_word(b,28)==3
+    assert region_stamp_word(b,11)==1 && region_scan_at(b,t-1).mask==0
+    let zero=region_echo(b,s,320500.0,4031500.0)
+    let wet=region_echo(b,s,321500.0,4031500.0)
+    let gap=region_echo(b,s,322500.0,4031500.0)
+    assert zero.rate==0 && zero.cover==0 && zero.state==0
+    assert wet.rate==140 && wet.cover==100 && wet.state==3 && wet.echo<0 && wet.depth<0
+    assert gap.rate<0 && gap.cover==33 && gap.state==1
+    assert region_echo(b,s,323500.0,4031500.0).rate==65534
+    assert region_scan_at(b,t+480001).mask==4 && region_scan_at(b,t+1074001).mask==0
+    let partial=noaa_encode(r,t+480001,radar,cloud,rate,cover,state)
+    assert region_scan_valid(partial) && region_scan_at(partial,t+480001).mask==4
+    state[0]=3
+    let checked=noaa_encode(r,t,radar,cloud,rate,cover,state)
+    assert region_scan_valid(checked) && region_scan_at(checked,t).mask==1
+    assert noaa_encode(r,t,radar,cloud,[],cover,state).len()==0
+    assert noaa_encode(r,t,radar,cloud,[],[],[]).len()==0
+}
+
+test "NOAA read checks cancellation before opening a catalogue" {
+    provide {std.sys.Host} {
+        let serial=std.sync.Atomic.new(7u64)
+        let q=NoaaRequest{ms:1707170160000,serial:6}
+        let r=noaa_read(q,serial)
+        assert r.calls==0 && r.bytes==0 && r.scan.len()==0
+        let _=std.sync.Atomic.into_inner(move serial)
+    }
+}

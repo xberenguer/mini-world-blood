@@ -1,0 +1,67 @@
+namespace projector
+
+priv fn goes_test_key()->[u8;96] {
+    let name="ABI-L2-ACMC/2024/036/21/OR_ABI-L2-ACMC-M6_G18_s20240362151170_e20240362153543_c20240362154459.nc"
+    let key=[0u8;96]
+    for i in 0u64..96 {key[i]=name.byte(i)}
+    key
+}
+
+test "NOAA GOES source key binds the scene, UTC acquisition, publication and object size" {
+    let key=goes_test_key()
+    assert noaa_goes_open(key,3353856,1707170108,1707170034).valid
+    assert !noaa_goes_open(key,131071,1707170108,1707170034).valid
+    assert !noaa_goes_open(key,16777217,1707170108,1707170034).valid
+    assert !noaa_goes_open(key,3353856,1707170084,1707170034).valid
+    assert !noaa_goes_open(key,3353856,1707170108,1707170033).valid
+    assert !noaa_goes_open(key[..95],3353856,1707170108,1707170034).valid
+    for i in 0u64..96 {
+        let edited=key
+        edited[i]=63
+        assert !noaa_goes_open(edited,3353856,1707170108,1707170034).valid
+    }
+    for i in [19u64,22,44,53,54,69,72,88] {
+        let edited=key
+        edited[i]=57
+        assert !noaa_goes_open(edited,3353856,1707170108,1707170034).valid
+    }
+}
+
+test "NOAA GOES rejects wrong ranges, repeated responses and invalid or oversized addresses" {
+    let key=goes_test_key()
+    let g=noaa_goes_open(key,3353856,1707170108,1707170034)
+    let b=Vec.filled(18000,0u8)
+    let out=Vec.filled(122880,0u8)
+    assert !noaa_goes_decode(g,mut b,mut out)
+    assert goes_get(mut g,GOES_ABSENT,4,0)==GOES_MISS && g.pending.size==0
+    assert goes_get(mut g,1,GOES_ABSENT,0)==GOES_MISS && g.pending.size==0
+    assert goes_get(mut g,0,131073,0)==GOES_MISS && g.pending.size==0
+    let r=noaa_goes_range(mut g)
+    assert !r.ready && r.at==0 && r.size==18000 && noaa_goes_range(mut g)==r
+    assert !noaa_goes_put(mut g,1,b) && !g.valid && noaa_goes_range(mut g).size==0
+    g=noaa_goes_open(key,3353856,1707170108,1707170034)
+    assert noaa_goes_range(mut g)==r
+    assert !noaa_goes_put(mut g,0,b[..17999]) && !g.valid
+    g=noaa_goes_open(key,3353856,1707170108,1707170034)
+    assert noaa_goes_range(mut g)==r && noaa_goes_put(mut g,0,b)
+    assert !noaa_goes_put(mut g,0,b)
+    g=noaa_goes_open(key,3353856,1707170108,1707170034)
+    for i in 0u64..12 {
+        assert goes_get(mut g,i*18000,18000,0)==GOES_MISS && g.pending.size==18000
+        assert noaa_goes_put(mut g,i*18000,b)
+        assert goes_get(mut g,i*18000+14,10,0)==i*18000+14
+    }
+    assert g.used==216000 && g.count==12
+    assert goes_get(mut g,216000,1,0)==GOES_MISS && g.pending.size==0
+    assert noaa_goes_range(mut g).size==0 && !g.valid
+}
+
+test "NOAA GOES all UTM site positions match the independent Krueger projection" {
+    let pixels=Vec.filled(245760,0u8)
+    for i in 0u64..122880 {
+        let p=goes_cell(i)
+        assert p>205 && p<205*124 && p%205>0 && p%205<204
+        std.bytes.store_u16_le_slice(mut pixels,2*i,p.to_u16())
+    }
+    assert std.hash.crc32c(pixels)==0xe9a5c8af
+}

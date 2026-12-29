@@ -8,7 +8,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 BASE = Path(__file__).resolve().parent
+PROVIDERS = ("../weather/region-grid.js", "../weather/goes.js", "../weather/archive.js",
+             "west.js", "gfs.js")
 EARTH = ("earth.bin", 58321092, "2223e7be369e238236784b788d32647ed043c267392083432203b13405510d48")
+MOJAVE = ("earth-mojave.bin", 3264068, "a1d99fe7f18e5186e8d6620d992f1c68cedd174c341aeb2d806fe6ff50761035")
 EARTH_WEATHER = (
     ("earth-ecl.bin", 2076616, "875520b82a874df2bdaa0a31e511683f0a63b7563d753a325deb9f24d439fed5"),
     ("earth-ecm.bin", 123016, "7637159c60181767571fb0e6e268e25de5b1b0bd1697de38d7c735e0574a63cb"),
@@ -81,7 +84,7 @@ def script(name):
     return text
 
 
-def assemble(wasm, maps, target, *, online=False, weather=False):
+def assemble(wasm, maps, target, *, online=False, weather=False, mojave=None):
     if (wasm.is_symlink() or not wasm.is_file() or not 8 <= wasm.stat().st_size <= 4*1024*1024
             or maps.is_symlink() or not maps.is_dir() or target.is_symlink()
             or target.resolve().is_relative_to(BASE.parents[1])):
@@ -103,12 +106,16 @@ def assemble(wasm, maps, target, *, online=False, weather=False):
         # Neither the page nor the projection worker may fetch outside the site.
         forecast = ""
         if online:
-            src = (BASE / "gfs.js").read_bytes()
+            src = b"\n".join((BASE / path).read_bytes() for path in PROVIDERS)
             forecast = digest(src)
             (folder / (forecast + ".js")).write_bytes(src)
         layers = [payload(code)]
         for pin in (EARTH,) + (EARTH_WEATHER if weather else ()):
             layers.append(payload(survey(maps, pin), folder if online else None, earth=pin == EARTH))
+        if mojave is not None:
+            if mojave.name != MOJAVE[0]:
+                raise ValueError("Use the regional earth-mojave.bin survey")
+            layers.append(payload(survey(mojave.parent, MOJAVE), folder if online else None))
         for mark, value in [("__EARTH_CURRENT__", forecast), ("__EARTH_INPUTS__", "\n".join(layers)), ("__EARTH_WORKER__", script("worker.js")),
                             ("__EARTH_VIEW__", script("view.js"))]:
             if html.count(mark) != 1:
@@ -132,6 +139,7 @@ if __name__ == "__main__":
     parser.add_argument("maps", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--weather", action="store_true", help="Add the two dated NOAA cloud comparisons")
+    parser.add_argument("--mojave", type=Path, help="Optional path to earth-mojave.bin for closer views")
     parser.add_argument("--online", action="store_true", help="Keep SHA-named compressed layers beside the page")
     args = parser.parse_args()
-    assemble(args.wasm, args.maps, args.output, weather=args.weather, online=args.online)
+    assemble(args.wasm, args.maps, args.output, weather=args.weather, online=args.online, mojave=args.mojave)

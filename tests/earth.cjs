@@ -16,8 +16,11 @@ const files = [...html.matchAll(/<script type="application\/octet-stream" data-s
     requests.set(href,archive);
     return {size:+size,href,digest};
   });
-const clouds = files.length === 5;
-assert(clouds || files.length === 2);
+const clouds = files.length >= 5;
+const mojave = files.at(-1).size === 3264068;
+assert.equal(files.length,2+3*Number(clouds)+Number(mojave));
+if (mojave) assert.equal(files.at(-1).digest,
+  'a1d99fe7f18e5186e8d6620d992f1c68cedd174c341aeb2d806fe6ff50761035');
 assert.equal(files[0].href,undefined);
 assert.equal(requests.size,files[1].href ? files.length-1 : 0);
 assert(html.includes(requests.size ? "connect-src 'self'" : "connect-src 'none'"));
@@ -27,7 +30,8 @@ if (requests.size) {
   assert.match(script,/^[0-9a-f]{64}$/);
   const src = fs.readFileSync(path.join(path.dirname(file),script+'.js'));
   assert.equal(crypto.createHash('sha256').update(src).digest('hex'),script);
-  assert.deepEqual(src,fs.readFileSync(path.join(__dirname,'../web/earth/gfs.js')));
+  assert.equal(src.toString(),['weather/region-grid.js','weather/goes.js','weather/archive.js',
+    'earth/west.js','earth/gfs.js'].map(f=>fs.readFileSync(path.join(__dirname,'../web',f),'utf8')).join('\n'));
 } else {
   assert.equal(script,'');
   assert(!html.includes('amazonaws.com'));
@@ -78,7 +82,9 @@ async function frame(commands,ms=storm,weather=true,draft=false) {
   return out;
 }
 (async () => {
-  assert.equal((await ask({kind:'start',files},'ready')).weather,clouds);
+  const ready = await ask({kind:'start',files},'ready');
+  assert.equal(ready.weather,clouds);
+  assert.equal(ready.mojave,mojave);
   assert.equal(requests.size,0);
   // Hashes of the native Blood renderer, including its binary PPM header.
   const first = await frame([orbit]);
@@ -86,11 +92,27 @@ async function frame(commands,ms=storm,weather=true,draft=false) {
   assert.equal((await frame([],storm,false)).sha,noCloud);
   if (clouds) {
     assert.equal((await frame([],clear)).sha,'515a389bf13886c1d2d030082e86d15c58fa60ff61442eb15c09d7cd431508d7');
-    assert.equal((await frame([[1,35100000,-117000000,560000,0,0]])).sha,
+    assert.equal((await frame([[1,35100000,-117000000,560000,0,0]])).sha,mojave ?
+      'cf7c1c820af731d25d1e24bf54353892a36b95b7b343afda0a14c194d6d694e2' :
       '191cc1d90b3f623a91780aa0ed31c3aeb67ca686cacc5de68c901446fc6e0827');
     const date = await frame([[1,51000000,180000000,2800000,0,0]],clear);
     assert.equal(date.lon,-180000000);
     assert.equal(date.sha,'ca10e972ae33a63c08cd85724ff71148d5ad3811f02cbac1528589e398c9f007');
+  }
+  if (mojave) {
+    const desert = [1,35100000,-117000000,560000,0,0];
+    const night = '4e4108b226e1d809f3556bddddb38912aea3e4de1f95c57443c2b4655c9e20aa';
+    assert.equal((await frame([desert],1707807360000,false)).sha,night);
+    await frame([[2,720000,310000,650000,320000,76000]],clear,true,true);
+    if (clouds) {
+      for (const [lat,lon,alt,hash] of [
+        [34053762,-118242921,450000,'b4fe895b2ca3f5ac9c865353f9a06ce45600c4c20045cf1e6c1d1979c146b1ac'],
+        [36114200,-115172800,450000,'2061abefada1a1fd0b2b795bf6b60ccfa2af18b1727e398e35bd5c2bb9843bb8'],
+        [33940000,-118408000,76000,'04d9691b8b0b84347aa719e294ef3faf8cdb0d6689de39ebced24d2ea28ccc6b'],
+        [36065000,-114762000,76000,'78db758676f7c7c17cdcd415697bb9c07c69f76bd3e387f7a1db6f3328ce6f0a']
+      ]) assert.equal((await frame([[1,lat,lon,alt,0,0]],clear)).sha,hash);
+    }
+    assert.equal((await frame([desert],1707807360000,false)).sha,night);
   }
   const other = await frame([orbit],storm+60000);
   assert.equal(other.sha,(await frame([],storm+60000,false)).sha);

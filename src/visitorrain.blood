@@ -1,0 +1,75 @@
+namespace projector
+
+// On Feb 5, 2024 people still queued at the sign and bought umbrellas
+// on Fremont. Keep each walking party, street crossing and camera flash
+// on its original clock. See docs/VISITORRAIN.md for the simulation.
+@derive(Copy)
+struct VisitorRain {wet:i32=0,lean:f64=0.0}
+
+priv fn visitor_rain(sky:Conditions,ms:i64)->VisitorRain {
+    if !vegas_fresh(sky.at,ms) {return VisitorRain{}}
+    let wet=if sky.interpolated {sky.wet} else if sky.rain {256i32} else {0}
+    if wet<24 || wet>256 {return VisitorRain{}}
+    // Tilt the top into the wind in the same projection as the raindrops.
+    let wind=breeze(sky)
+    VisitorRain{wet:wet,lean:std.f64.clamp( -wind.0.to_f64()/1100.0, -0.85,0.85)}
+}
+
+// Some groups have no umbrella. Stable, overlapping opening thresholds
+// allow a change in the local rain field to reach different parties in
+// turn. The simulated front group puts theirs aside for a photograph.
+priv fn visitor_open(v:VisitorRain,tag:i32,lawn:f64)->i32 {
+    if v.wet==0 || lawn>=1.0 {return 0}
+    let seed=auto_seed(tag.to_i64(),1871)
+    if seed%8==0 {return 0}
+    let sky=lamp_fade(v.wet-18-seed/8%109,38)
+    sky*(256-lamp_fade((lawn*256.0).to_i32()-32,202))/256
+}
+
+priv fn visitor_color(tag:i32)->u32 {
+    let colors=[0xff3628u32,0x08cbff,0xffc612,0xff2982,0x05d69b]
+    colors[(auto_seed(tag.to_i64(),1871)/953%5).to_u64()]
+}
+
+// The Fremont walkers already occupy one "i" on the font grid. Bring
+// up a contrasting "T" within that same marked cell before fitting.
+priv fn north_umbrella(mut pix:[u32],f:NorthWalkFrame,p:(f64,f64),guest:Walker) {
+    let tag=guest.tag/2
+    let power=guest.shade*visitor_open(f.rain,tag,0.0)/256
+    if power==0 {return}
+    let (x,y)=place_guest(2.0*p.0+0.5,2.0*p.1+0.5,f.px,f.py)
+    let (col,row)=person_cell(x-1.0,y-3.0)
+    if col<0 {return}
+    let start=(std.num.max(0,row*7-1)*2560+col*5).to_u64()
+    let rows=if row==0 || row==237 {6u64} else {7}
+    let shape=glyph(84)>>(if row==0 {5u64} else {0})
+    let color=visitor_color(tag)
+    for j in 0u64..rows {
+        for i in 0u64..5 {
+            let k=start+2560*j+i
+            let top=(shape&(1u64<<(5*j+i)))!=0
+            let shade=if top {color} else {0x0f2030u32}
+            pix[k]=twilight(shade,pix[k],power.to_u32())
+        }
+    }
+}
+
+// On the photo island, the people are smaller and walk on a diagonal.
+// Clip each tap to the same surveyed lane edges as the walking party.
+priv fn welcome_umbrella(mut pix:[u32],mut keys:[u64],mut tiles:u64,frame:WelcomeFrame,place:MapPin,
+        tag:i32,lawn:f64,weight:i32) {
+    let spread=visitor_open(frame.rain,tag,lawn)
+    let power=weight*spread/256
+    if power==0 {return}
+    let color=visitor_color(tag)
+    let width=spread.to_f64()/256.0
+    for j in -2i32..=2 {
+        let x=place.x+width*(j.to_f64()+frame.rain.lean)
+        let y=place.y+0.25*(j*j).to_f64()*width
+        for k in 0i32..4 {
+            let p=MapPin{x:x,y:y+(1-k).to_f64()*0.85}
+            let ink=if k==0 {0x161836u32} else {color}
+            welcome_pin(mut pix,mut keys,mut tiles,frame,p,ink,power)
+        }
+    }
+}

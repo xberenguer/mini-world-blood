@@ -54,9 +54,12 @@ discharges. The display returns to ordinary through traffic over the first
 northbound streams fade near the crossing. The outside stream keeps its
 usual geometry and simulated speed. The report cannot establish how long
 the northbound restriction lasted. No specific crash, emergency vehicle,
-snow depth, queue length or speed measurement is inferred. [Two local
+snow depth on the pavement, queue length or speed measurement is inferred.
+[Two local
 MRMS and GOES-18 samples](INCIDENTSKY.md) cover the 05:00 minute and
 the reopening. Both have zero estimated precipitation at the car.
+The [Halloran ground estimate](HALLORANGROUND.md) shows earlier snow
+among the shrubs before, during and after the stop.
 The [later snow survey](I15SNOW.md) begins on February 9.
 
 ## Activation and replay checks
@@ -92,8 +95,9 @@ blood test --engine native --release --guard -k Halloran
 
 For this departure the trip lasts 25,928,172 ms with the hold and
 16,552,264 ms without it. Native checks at 1.5×, 7× and 14× exercised the
-queue. Departures 1707375600000 and 1707403500000 yielded byte-identical
-7× frames at 111,810 m with and without the archive. Checking the
+queue. Departures 1707375600000 and 1707406500000 yielded byte-identical
+7× frames at 111,810 m with and without the archive. Departing at
+1707403500000 still shows snow beside an open road at 07:53 PST. Checking the
 unmodified crossing one millisecond either side of both cutoffs placed
 the affected departures in [1707379982656, 1707402004787) UTC ms for this
 edition. The code uses crossing time, so it can follow future clock changes.

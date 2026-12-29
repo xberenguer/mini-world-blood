@@ -34,7 +34,14 @@ On a shared Apple silicon machine, two release passes measured CPU time inside `
 
 ## Data handling
 
-Each session uses an [ephemeral configuration](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/ephemeral) with the URL cache, cookie storage and credential storage disabled. Requests use fixed Las Vegas coordinates and an application user agent. The services see the requesting IP address. The project saves no response files, aircraft identifiers or credentials.
+[Regional rain and cloud scans](VEGASWEATHER.md#compare-live-and-historical-noaa-readings)
+use a separate Blood worker and the system HTTPS client. It reads a
+fixed grid for the selected time. The NOAA archive host can see the IP
+address and requested UTC interval. Panning sends no location. The
+worker retains at most one valid downloaded grid for the selected clock.
+Its transfers do not run on the main queue.
+
+Each airport, bus and aircraft session uses an [ephemeral configuration](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/ephemeral) with the URL cache, cookie storage and credential storage disabled. Requests use fixed Las Vegas coordinates and an application user agent. The services see the requesting IP address. The project saves no response files, aircraft identifiers or credentials.
 
 One request per source can run at a time. Foundation delivers chunks on the main queue while network I/O proceeds asynchronously. The delegate checks the final URL and HTTP status, bounds the accumulated bytes even without a declared content length and discards incomplete responses. Foundation may follow a redirect. A changed final URL cannot publish a sample.
 

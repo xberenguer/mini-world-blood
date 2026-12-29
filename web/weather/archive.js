@@ -166,7 +166,7 @@
     if (!best) return null;
     const raw = product === RADAR ?
       await MrmsRate.read(best,{signal}) :
-      await GoesMask.read(best,sites ??= GoesMask.cells(),{signal});
+      await GoesMask.read(best,sites ??= GoesMask.cells(),{signal,west:ctx.west});
     const valid = validCount(product,raw);
     ctx.bytes += raw.bytes;
     ctx.requests += raw.requests;
@@ -211,7 +211,7 @@
     return data;
   }
 
-  async function read(ms,{signal,live=false}={}) {
+  async function read(ms,{signal,live=false,west}={}) {
     signal?.throwIfAborted();
     const wall = Date.now(), started = performance.now();
     if (!Number.isSafeInteger(ms) || ms < RADAR.start || ms > wall ||
@@ -221,9 +221,12 @@
     const cancel = () => controller.abort(signal.reason);
     signal?.addEventListener('abort',cancel,{once:true});
     const timer = setTimeout(() => controller.abort(new DOMException('NOAA timeout','TimeoutError')),30000);
-    const ctx = {ms,when,live,signal:controller.signal,bytes:0,requests:0};
+    const cloudsOnly = typeof west === 'function';
+    const ctx = {ms,when,live,west,signal:controller.signal,bytes:0,requests:0};
     try {
-      const results = await Promise.allSettled([sample(RADAR,ctx),sample(CLOUD,ctx)]);
+      // One opt-in Earth request. Never fetch radar when only the satellite
+      // measurement and its regional projection have been requested.
+      const results = await Promise.allSettled([cloudsOnly ? null : sample(RADAR,ctx),sample(CLOUD,ctx)]);
       signal?.throwIfAborted();
       const receipt = Math.max(Date.now(),wall+Math.floor(performance.now()-started));
       const [radar,cloud] = results.map(({value}) => {
@@ -236,8 +239,10 @@
         throw new Error(results.some(r => r.status === 'rejected') ?
           'Could not verify NOAA observations.' : 'No usable NOAA observations at this time.');
       }
-      return {data:encode(when,live,mask,radar,cloud),mask,when,live,partial:mask !== 5,
+      const result = {data:encode(when,live,mask,radar,cloud),mask,when,live,partial:mask !== (cloudsOnly ? 4 : 5),
         radar:radar?.source ?? null,cloud:cloud?.source ?? null,bytes:ctx.bytes,requests:ctx.requests};
+      if (cloudsOnly) result.west = cloud.raw.west;
+      return result;
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener('abort',cancel);

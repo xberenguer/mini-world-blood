@@ -81,9 +81,9 @@ async function checkIncidents() {
   // 14x native --drive-view captures with the released weather archive.
   const cases=[
     [town,8520000,3,242036258,25053,190,100,210,395,'24853b54a65e9e277f825ffba50ebb59397ced4ff774602c978df2333fb2482c'],
-    [pass,4530000,1,111810000,0,0,0,270,395,'fa3a3217ddbc2e7d0552c1d039bc5ee4639d6c513bb7dfd833a118341c54ef65'],
-    [pass,13379000,1,111810000,0,0,100,239,244,'7ef5b9f4ae519b0fb80a0d347c253fbb1d5a1e819d287a69b950005903f3ec83'],
-    [pass,13389000,2,111874800,14400,0,100,249,254,'e249d94b594e0757281aba284236a5731d1348f2ce864c319bfa8f3dfc41e680']
+    [pass,4530000,1,111810000,0,0,0,270,395,'0aeeb58db6384449fb7b9139a058bdf509842b9aaec2b6c9833f38a8e3bd11c0'],
+    [pass,13379000,1,111810000,0,0,100,239,244,'20592c06f144d0f94d9f88b0133420ce29cc8a3863ac76e5e399b5545b4d4e4b'],
+    [pass,13389000,2,111874800,14400,0,100,249,254,'3ed3f30e119548a5b8132a48501e0b00ad8df8db44db586f85b40ab40cb23fc3']
   ];
   for (const [start,t,code,metres,speed,rate,cover,radar,cloud,sha] of cases) {
     const f=await at(start,t,start===town?'archive':undefined);
@@ -104,7 +104,30 @@ async function checkIncidents() {
   const off=await at(town,8520000,null);
   assert.equal(off.incident,0);
   assert.deepEqual(off.weather.slice(10),missing);
-  matchPixels(off,'158ef4f5e5983b79f823f4cc26e71eed1c0dc86db725f6d8e3b469fc7bb95d87');
+  matchPixels(off,'ea6198df9665aae61fe2f9a3630dd393d2fa47a8e2153963395d8f2bad65c722');
+  // Hold the Barstow camera on the divider at both edges of the minute.
+  // Two lanes remain when the merge is absent, including on later trips.
+  for (const [start,t,sha] of [
+    [1707245580000,8519999,'7c5930bee63ddf0d0a9dd48c9eeb275f1358b48dde1b87bc35f6f4b7a35dcc4d'],
+    [1707245640000,8520000,'de2129879bee217bb8f56ae4aebf5fb16e95158465abfbd6b6b419f8554cc133']
+  ]) {
+    const ordinary=await at(start,t,'archive');
+    assert.equal(ordinary.incident,0);
+    assert(Math.abs(ordinary.metres-242036258)<30);
+    matchPixels(ordinary,sha);
+  }
+  await frame(242036258,14000,'cd77291fc3644941d67ab983f3ac47dc08c75fad2b7d57d624f5c3db457a7d80',1798389000000,null);
+  // At 07:53 PST the road has reopened, the sky has no fresh sample
+  // and ground tint follows archive selection even at the same position.
+  for (const [mode,sha] of [
+    ['archive','59e33d6df73330629c1018b6deebc3ba36c122025d3bb86537d6bcb4bb43bb28'],
+    [null,'fb7fa83079f8a79f48fa17415a5bc9fbfb773a2bd738f29fa73f2c14fcd8f16a']
+  ]) {
+    const f=await at(1707403500000,4123955,mode);
+    assert.deepEqual([f.incident,f.metres,f.speed,f.total],[0,111809990,29278,15844581]);
+    assert.deepEqual(f.weather.slice(10),missing);
+    matchPixels(f,sha);
+  }
 }
 (async()=>{
   await ask({kind:'load',files},'ready');
@@ -127,6 +150,17 @@ async function checkIncidents() {
   assert.deepEqual([end.elapsed,end.stage,end.speed],[start.total,7,0]);
   assert.equal((await frame(43824730,5200,jean)).elapsed,old.elapsed);
   if (files.length===12) {
+    // Lower Narrows discharge follows the car clock even without a weather
+    // file. The bridge remains open and the local sky has no fresh sample.
+    const river=[291364000,14000,'10c143af2262c8180ce1c5f1752417bb0a9782ed31fffe1ec0395e88cc7c9c61',1707228445987];
+    for (const mode of ['archive',null]) {
+      const crossing=await frame(...river,mode);
+      assert.equal(crossing.start+crossing.elapsed,1707238800000);
+      assert.deepEqual([crossing.incident,crossing.speed,crossing.total],[0,27758,15902242]);
+      assert.deepEqual(crossing.weather.slice(10),[-1,-1,-1,-1,-1]);
+    }
+    await frame(291364000,7000,'8fbbc062046ea546ed654dbfda33ef1427197ad4c96aedcf338b19a70dc86eb3',1707228445987,'archive');
+    await frame(291364000,14000,'6f11df85501c81472c8be523dd546b3706cb2091afc7865377154b0a34885571',1707055645987,'archive');
     const wash=[337770120,5200,'55f469717b5922cc01be7e96885386264a508eecc159638adc33874c3ee4ef0b',1707150697747];
     const wet=await frame(...wash,'archive');
     assert.equal(wet.start+wet.elapsed,1707162960000);

@@ -36,6 +36,14 @@ missing values, including reflectivity, optical depth and cloud height.
 No usable coverage or external cancellation rejects the call. A 30-second
 deadline allows a completed product to survive a timeout on the other.
 
+The [Earth worker](../../web/earth/west.js) calls the same reader with
+`west:earthWestMask`. This requests only the cloud product. It skips
+MRMS entirely, including the catalogue. A successful result has
+`mask === 4` and `partial === false`. The optional `west` member
+contains the quarter-degree samples and scan start. Both grids come
+from the same object. The cloud-only reader needs at most 14 GETs and
+1,015,536 accepted body bytes, separate from the global GFS download.
+
 ## Access and verification
 
 Each call contacts only [NOAA MRMS](https://registry.opendata.aws/noaa-mrms-pds/)

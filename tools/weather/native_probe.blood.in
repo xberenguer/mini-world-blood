@@ -1,0 +1,80 @@
+namespace projector
+
+// Optional end-to-end network check. Exercise the desktop's real mailbox,
+// clock and location sampler without opening a desktop or writing a save.
+priv fn verify_weather(input:std.sync.Channel<NoaaRequest>,output:std.sync.Channel<NoaaReply>,
+        serial:std.sync.Atomic<u64>)->u8 needs {std.sys.Clock,std.sys.Stdio} {
+    let local=VegasArchive{}
+    let book=region_book()
+    let cache=NoaaCache{}
+    let position=vegas_weather_point(Pan{})
+    let worst=0u64
+    let ticks=0u64
+    for i in 0u64..4 {
+        let target=[0i64,1707166560000,1707170160000,1707774960000][i]
+        let dial=CityDial{}
+        let start=std.sys.Clock.now()
+        let wall=std.sys.Clock.wall().ns/1000000
+        if target!=0 {dial.replay=target-1800-wall}
+        let revoked=serial.load(.Acquire)
+        loop {
+            let real=std.sys.Clock.wall().ns/1000000
+            let now=selected_time(real,dial)
+            let before=std.sys.Clock.now()
+            noaa_update(mut cache,input,output,serial,[],real,now,dial,true)
+            let cost=std.sys.Clock.now()-before
+            worst=std.num.max(worst,cost)
+            ticks+=1
+            if revoked!=0 && serial.load(.Acquire)==revoked {return 2}
+            let elapsed=(before-start)/1000000
+            if elapsed>43000 {return 3}
+            if i==1 && elapsed>=2000 {
+                if cache.pending==0 || cache.data.len()!=0 {return 4}
+                std.sys.Stdio.eprintln("Seeking away from an in-flight request")
+                break
+            }
+            if cache.data.len()!=0 {
+                if !region_scan_valid(cache.data) {return 5}
+                let scan=region_scan_at(cache.data,now)
+                let sample=region_echo(cache.data,scan,position.x,position.y)
+                let seen=vegas_downloads(local,cache.data,book,Pan{},real,now,dial,true,Conditions{})
+                let r=sample.rate
+                let c=sample.cover
+                std.sys.Stdio.eprintln("Target ${target} · rain ${r} hundredths mm/h · ${c}% cloud · ${elapsed} ms including settle")
+                if !seen.source.radar || !seen.source.clouds {return 6}
+                if i==2 && (r!=140 || c!=100 || seen.sky.wet<=0) {return 7}
+                if i==3 && (r!=0 || c!=0 || seen.sky.wet!=0) {return 8}
+                break
+            }
+            std.sys.Clock.sleep(std.time.Duration{ns:16000000})
+        }
+        if i==0 {
+            let real=std.sys.Clock.wall().ns/1000000
+            noaa_update(mut cache,input,output,serial,[],real,real,dial,false)
+            if cache.active || cache.data.len()!=0 || serial.load(.Acquire)!=0 {return 9}
+        }
+    }
+    std.sys.Stdio.eprintln("PASS · ${ticks} foreground checks · slowest update ${worst} ns")
+    0
+}
+
+pub fn main()->u8 {
+    provide {std.sys.Host,std.tasks.PoolTasks} {
+        if std.tasks.Tasks.width()<=1 {return 1}
+        let input=std.sync.Channel.new<NoaaRequest>(1)
+        let output=std.sync.Channel.new<NoaaReply>(1)
+        let serial=std.sync.Atomic.new(0u64)
+        let started=std.sync.Latch.new(1)
+        let status=scope {
+            let worker=fork {noaa_worker(input,output,serial,started)}
+            started.count_down()
+            let result=verify_weather(input,output,serial)
+            noaa_stop(input,output,serial)
+            std.tasks.Task.join_ok(move worker)
+            result
+        }
+        std.sync.Channel.release(move input)
+        std.sync.Channel.release(move output)
+        status
+    }
+}

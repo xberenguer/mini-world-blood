@@ -34,7 +34,7 @@ def comparison(data):
     return out
 
 
-def stage(archive, wasm, site, offline=False):
+def stage(archive, wasm, site, offline=False, *, mojave=None):
     target = site / ("Earth.html" if offline else "earth")
     if (site.is_symlink() or not site.is_dir() or target.is_symlink() or target.exists()
             or site.resolve().is_relative_to(Path(__file__).resolve().parents[2])):
@@ -45,11 +45,11 @@ def stage(archive, wasm, site, offline=False):
         sky = folder / "regional-skies.bin"
         sky.write_bytes(comparison(sky.read_bytes()))
         if offline:
-            assemble(wasm, folder, target, weather=True)
+            assemble(wasm, folder, target, weather=True, mojave=mojave)
         else:
             page = folder / "earth"
             page.mkdir(mode=0o755)
-            assemble(wasm, folder, page / "index.html", online=True, weather=True)
+            assemble(wasm, folder, page / "index.html", online=True, weather=True, mojave=mojave)
             page.rename(target)
 
 
@@ -59,5 +59,6 @@ if __name__ == "__main__":
     cli.add_argument("wasm", type=Path)
     cli.add_argument("site", type=Path)
     cli.add_argument("--offline", action="store_true")
+    cli.add_argument("--mojave", type=Path, help="Optional path to earth-mojave.bin")
     args = cli.parse_args()
-    stage(args.archive, args.wasm, args.site, args.offline)
+    stage(args.archive, args.wasm, args.site, args.offline, mojave=args.mojave)

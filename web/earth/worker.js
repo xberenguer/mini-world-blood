@@ -1,14 +1,16 @@
 'use strict';
 // The worker moves only clocks, gestures and complete frames across the
 // boundary. Blood owns geography, surface sampling, light and every glyph.
-const sizes = [0,58321092,2076616,123016,1966344];
+const sizes = [0,58321092,2076616,123016,1966344,3264068];
 let wasm, stack, layers, current, display, started, stopped = false;
 const env = {
   earth_web_read(part, pointer, length) {
-    const bytes = part===4 ? current?.model : layers[part];
+    if (part===7 && length===0) return layers[7] ? 1 : 0;
+    const field = part===4 ? 'model' : part===5 ? 'fine' : part===6 ? 'west' : null;
+    const bytes = field ? current?.[field] : layers[part];
     if (!bytes || length !== bytes.length) return 0;
     new Uint8Array(wasm.memory.buffer,pointer,length).set(bytes);
-    if (part===4) current.model = null;
+    if (field) current[field] = null;
     else layers[part] = null;
     return 1;
   },
@@ -19,18 +21,19 @@ const env = {
     }
     wasm.asyncify_stop_rewind();
     if (length !== 197 || !current) return 0;
-    const {ms,weather,draft,commands,model} = current;
+    const {ms,weather,draft,commands,model,fine,west} = current;
     if (commands.length > 32 || commands.some(c => c.length !== 6)) return 0;
     new Int32Array(wasm.memory.buffer,pointer,length).set([
-      Math.floor(ms/86400000),ms%86400000,+weather|(model ? 4 : 0),+draft,commands.length,...commands.flat()
+      Math.floor(ms/86400000),ms%86400000,+weather|(model ? 4 : 0)|(fine ? 8 : 0)|(west ? 16 : 0),
+      +draft,commands.length,...commands.flat()
     ]);
     return 1;
   },
-  earth_web_show(pointer, length, lat, lon, alt, east, north, vegasX, vegasY, weather) {
+  earth_web_show(pointer, length, lat, lon, alt, east, north, vegasX, vegasY, weather, goes) {
     if (length !== 2560*1664) throw new Error('Invalid Earth projection.');
     const rgba = new Uint8ClampedArray(wasm.memory.buffer,pointer,4*length);
     const {ms,draft} = current;
-    const info = {kind:'frame',ms,draft,lat,lon,alt,east,north,vegasX,vegasY,weather};
+    const info = {kind:'frame',ms,draft,lat,lon,alt,east,north,vegasX,vegasY,weather,goes};
     if (display) display.putImageData(new ImageData(rgba,2560,1664),0,0);
     else info.bytes = rgba.slice();
     info.elapsed = performance.now()-started;
@@ -116,14 +119,19 @@ self.onmessage = async ({data}) => {
   if (stopped) return;
   try {
     if (data.kind === 'start') {
-      if (layers || ![2,5].includes(data.files.length)) throw new Error('Invalid Earth package.');
+      const count = data.files.length;
+      if (layers || ![2,3,5,6].includes(count)) throw new Error('Invalid Earth package.');
       layers = [];
       if (data.canvas) display = data.canvas.getContext('2d',{alpha:false});
-      const jobs = data.files.map(decode);
-      // An unavailable optional grid leaves the base atlas available.
+      // An unavailable regional survey must not hide the cloud archive
+      // or vice versa. The two optional groups have independent hashes.
+      const end = count>=5 ? 5 : 2;
+      const jobs = data.files.slice(0,end).map(decode);
       const optional = Promise.all(jobs.slice(2)).catch(() => []);
-      const [module,earth,clouds] = await Promise.all([jobs[0],jobs[1],optional]);
+      const land = count===end ? null : decode(data.files[end],5).catch(() => null);
+      const [module,earth,clouds,mojave] = await Promise.all([jobs[0],jobs[1],optional,land]);
       layers = [earth,...clouds];
+      layers[7] = mojave;
       const init = await WebAssembly.instantiate(module,{env});
       wasm = init.instance.exports;
       wasm.__wasm_call_ctors?.();
@@ -132,7 +140,13 @@ self.onmessage = async ({data}) => {
       if (!stack) throw new Error('Unable to allocate the view.');
       new Uint32Array(wasm.memory.buffer,stack,2).set([stack+8,stack+size]);
       resume();
-      postMessage({kind:'ready',weather:clouds.length === 3});
+      // Read only acquisition and posting times for attribution, after
+      // full-file verification and Blood's packet checks in resume().
+      const pinned = clouds.length === 3 ? [0,61508].map(start=>{
+        const b = new DataView(clouds[1].buffer,clouds[1].byteOffset+start,64);
+        return {ms:1000*b.getUint32(32,true),observed:b.getUint32(36,true),arrival:b.getUint32(48,true)};
+      }) : [];
+      postMessage({kind:'ready',weather:pinned.length === 2,pinned,mojave:!!mojave});
     } else if (data.kind === 'view' && wasm) {
       current = data;
       started = performance.now();

@@ -281,6 +281,19 @@ fn earth_args(args:[str])->Option<EarthView> {
         lon:lon.to_f64()/1000000.0,alt:alt.to_f64()})
 }
 
+// The regional supplement is optional. A missing, stale or malformed
+// survey must not hide the global atlas or a valid cloud frame.
+fn earth_local_plane(q:EarthView)->Vec<u32> needs {std.sys.Fs} {
+    if q.alt<2000000.0 {
+        let ground=la_read("earth-mojave.bin",EARTH_MOJAVE_BYTES)
+        if earth_mojave_valid(ground) && std.bytes.load_u32_le(ground,EARTH_MOJAVE_BYTES-4)==0x8087b49au32 {
+            let plane=Vec.filled(EARTH_MOJAVE_WORDS,0u32)
+            if earth_mojave_prepare(ground,q.ms,mut plane) {return move plane}
+        }
+    }
+    Vec.filled(0,0u32)
+}
+
 fn earth_proof(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
     let .Some(q)=earth_args(args) else {
         std.sys.Stdio.eprintln("Use --earth-view or --earth-weather TIMEMS LAT_MICRODEG LON_MICRODEG ALT_METRES")
@@ -300,6 +313,8 @@ fn earth_proof(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
     let pixels=Vec.filled(2560*1664,0u32)
     let keys=Vec.filled(512*238,0u64)
     let skies=args[0]=="--earth-weather"
+    let plane=earth_local_plane(q)
+    if q.alt<2000000.0 {std.sys.Stdio.eprintln("Earth regional survey · ${plane.len()>0}")}
     let rendered=false
     if skies {
         let models=la_read("earth-ecl.bin",EARTH_MAX_CLOUDS*EARTH_MODEL_BYTES)
@@ -312,8 +327,8 @@ fn earth_proof(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
         }
         let wx=earth_cloud_frame(q,models,west,scans)
         std.sys.Stdio.eprintln("Earth cloud sources · GFS ${wx.model>0} · GOES ${wx.mask>0} · local ${wx.scan.mask!=0}")
-        rendered=earth_cloud_surface(mut screen,data,q,models,west,scans)
-    } else {rendered=earth_surface(mut screen,data,q)}
+        rendered=earth_terrain_surface(mut screen,data,q,models,west,scans,wx,plane,false)
+    } else {rendered=earth_terrain_surface(mut screen,data,q,[],[],[],EarthCloudFrame{},plane,false)}
     if !rendered || convert(mut pixels,screen,mut keys)<0 ||
             !ascii_frame(pixels) {
         std.sys.Stdio.eprintln("Earth projection failed printable ASCII verification")

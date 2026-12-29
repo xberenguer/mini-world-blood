@@ -245,8 +245,8 @@ async function test(browser) {
   if (!await p.locator('#history').evaluate(el=>el.disabled)) {
     const closures=[
       ['barstow-flood',3,8520000,242036258,25053,'24853b54a65e9e277f825ffba50ebb59397ced4ff774602c978df2333fb2482c'],
-      ['halloran-hold',1,4530000,111810000,0,'fa3a3217ddbc2e7d0552c1d039bc5ee4639d6c513bb7dfd833a118341c54ef65'],
-      ['halloran-go',1,13379000,111810000,0,'7ef5b9f4ae519b0fb80a0d347c253fbb1d5a1e819d287a69b950005903f3ec83']
+      ['halloran-hold',1,4530000,111810000,0,'0aeeb58db6384449fb7b9139a058bdf509842b9aaec2b6c9833f38a8e3bd11c0'],
+      ['halloran-go',1,13379000,111810000,0,'20592c06f144d0f94d9f88b0133420ce29cc8a3863ac76e5e399b5545b4d4e4b']
     ];
     for (const [key,incident,elapsed,metres,speed,sha] of closures) {
       f=await move(()=>p.selectOption('#stop',key));

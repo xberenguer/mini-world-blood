@@ -6,18 +6,32 @@
 
 Click a picture to open the public street survey with archived observations. [Weather guide](world/WEATHER.md) · [Wind hold](BELLAGIOWIND.md)
 
-With `--city-weather` or `--desktop-live` and live feeds enabled, put either
-or both regular files in the working directory before startup.
+On Linux start `--city-weather`. On macOS use `--desktop-live` or
+`--city-weather`. With the live feed enabled, a worker reads NOAA
+radar and GOES-West cloud observations for the current clock or a past
+selection. The downloaded grid covers both cities and the route. Moving
+the camera samples it locally. To use archived observations first, place
+these optional regular files in the working directory before startup.
 
 * `regional-weather.csv` supplies station reports (up to 512 KiB).
 * `regional-replay.csv` supplies the public replay set if no local report file is present.
 * `regional-skies.bin` supplies 18 MWX1 scans in the public edition.
 
 Each file is checked independently. An invalid, missing or linked file
-contributes nothing. Loading adds no network requests. Going offline
-releases the archive and re-enabling feeds reads it again. Without an
-eligible local estimate, the live clock uses the usual fresh NOAA KLAS
-report. Only that unblended airport report can enter saved history.
+contributes nothing. Any eligible local radar or cloud scan takes
+precedence over downloading a grid for that instant. A local station
+report can contribute alongside a downloaded grid. A fresh KLAS report
+can fill in for missing regional data on the live clock. Only the unblended
+airport report can enter saved history.
+
+The worker waits 0.8 seconds at live time and 1.8 seconds after a seek.
+It refreshes about every five minutes, sooner near expiry or when a
+source was missing. Each request has a time limit. A time change or
+switching off live feeds clears the grid immediately. An outstanding
+transfer can finish, but its reply cannot update the new clock. No
+background process survives closing the app. On a single-worker host
+local archives and station reports still work. The offline modes make
+no NOAA requests.
 
 The time dial covers the preceding 24 hours. After a selection settles,
 only observations at or before that instant can affect the preview.
@@ -76,3 +90,52 @@ in UTM 11N. The nearest station identifies a blended estimate. Wind
 drift is limited to 18 knots in the animation. The sampled velocities
 stay in metres per second. Run `blood test --release --guard -k 'Vegas local sky'`
 for checks with synthetic data.
+
+## Compare live and historical NOAA readings
+
+On macOS or Linux run the signed executable or a local build with one
+of these arguments. The check opens no window and writes no files.
+
+```sh
+./projector --noaa-check 1707170160000
+./projector --noaa-check 1707774960000
+./projector --noaa-check now
+```
+
+Each command requests [MRMS precipitation rate](world/MRMSRATE.md)
+and [GOES-18 cloud mask](world/GOESMASK.md) for the same fixed region.
+It prints the request time, acquisition and publication times, count,
+total data bytes, elapsed milliseconds and readings at the Strip, LAX
+and Santa Monica Airport. A value of −1 means unavailable. Exit 0
+means both sources passed. Exit 1 means invalid date or arguments, 2
+means neither product survived and 3 means just one was available.
+The command makes no request for a future time.
+
+| Date at 13:56 PST | Strip | LAX | Santa Monica | MWX1 CRC32C |
+| --- | ---: | ---: | ---: | ---: |
+| February 5, 2024 | 1.40 mm/h | 2.60 mm/h | 2.70 mm/h | 982011852 |
+| February 12, 2024 | 0 | 0 | 0 | 689664044 |
+
+These are radar estimates. The acquisition at 21:56 UTC on February 5
+appeared in the archive 176 seconds later. A historical request can use
+it at 21:56. A live clock at that instant would have had to use an older
+scan. A GOES scan needs to have finished by the requested whole second.
+The reader checks live age again after download, independently for each
+product. It never treats a missing rate as measured zero.
+
+To exercise a real live request, opt-out, cancelled replay and two dated
+comparisons without opening a window, run
+[`tools/weather/check_native.sh`](../tools/weather/check_native.sh).
+This optional network test needs the Blood compiler, at least two workers,
+both NOAA products and internet access. The normal regression tests run offline.
+
+Both desktop hosts use the system `/usr/bin/curl` for bounded HTTPS
+transfers only. The commands use an empty environment and disable curl
+configuration. They send fixed product identifiers and UTC times to
+NOAA’s public S3 buckets. They send no camera coordinates, account,
+artwork or saved state. The Blood reader validates each response and
+decodes the numeric records in memory. It rejects redirects, changed
+objects, incomplete ranges and shifted grids. A cloud scan reads up to
+12 byte ranges with a 220,000-byte total limit. A radar object is at
+most 3 MiB. The regional grid has 122,880 one-kilometre cells, with
+the same mask, units and time limits as the [browser](world/WEATHERARCHIVE.md).

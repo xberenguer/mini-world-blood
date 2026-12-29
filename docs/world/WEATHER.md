@@ -23,6 +23,14 @@ and [five places in Las Vegas](../VEGASWEATHER.md). The sky over the western
 US combines [satellite observations and a global cloud model](EARTHCLOUDS.md).
 The rendered cloud texture and light scattering are approximations.
 
+## The same sky over the route
+
+| February 5 · storm | February 12 · break in the clouds |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707170160000,35100000,-117000000,560000,1"><img src="../gallery/weather-earth-mojave-storm.webp" alt="A connected cloud deck over the mountain passes and the basin" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707774960000,35100000,-117000000,560000,1"><img src="../gallery/weather-earth-mojave.webp" alt="Los Angeles, Las Vegas and the desert between them emerge under scattered cloud" width="100%"></a> |
+
+[Approach from Earth](EARTHMOJAVE.md) at 21:56 UTC. The regional ground survey stays fixed across the two dates. The sky combines satellite observations with modeled cloud cover.
+
 ## A race a day early
 
 | Saturday at 6:16 p.m. | Sunday at 6:16 p.m. |
@@ -87,7 +95,7 @@ have their own observation times and end points.
 
 | Viewer | What to use | Source and limits |
 | --- | --- | --- |
-| Earth | Choose a UTC date and **NOAA clouds** on the hosted site. | One hour of global GFS cloud estimates. The archive can have gaps or publication delays. The two bundled dates include satellite data. |
+| Earth | Choose a UTC date and **NOAA clouds** on the hosted site. | [One GFS hour and an available GOES-West scan](EARTHVIEW.md). The scan expires after 20 minutes and supplies the same local cloud grid as the ground views. The two bundled dates work offline. |
 | Los Angeles | Choose **February 2024 · Weather**, then **Play**. For another time, leave the replay and switch on **Weather**. | A local station estimate can differ across neighborhoods. The status shows the source, with more detail on hover. |
 | Drive | Choose **Weather · 2024**. Use the departure clock for other dates. | Weather follows the car as the trip advances. The link uses a departure time and either distance or elapsed time. |
 | Las Vegas | Choose **Weather replays** or use the live airport checkbox under **?**. | The KLAS report and NOAA radar and cloud observations have separate switches. Try the [wind hold at Bellagio](../BELLAGIOWIND.md). |
@@ -112,7 +120,11 @@ reports every fifteen. Fast playback can outrun a download. Loading the
 page alone makes no off-site weather request. Choose **Weather** again
 to stop. The requests identify the region and times, without sending a
 street address, camera location or personal files.
-The Earth control requests NOAA model data on AWS for the chosen hour.
+The [Earth control](EARTHVIEW.md) requests an hourly NOAA model field
+and an available GOES-West satellite observation on AWS. Read the two
+times separately. On [macOS and Linux](../VEGASWEATHER.md) the same
+regional radar and satellite measurements can follow the desktop time
+with live feeds enabled.
 In Las Vegas the [two weather switches](../BROWSER.md) request the latest
 KLAS report from the National Weather Service and the selected radar and
 GOES observations from NOAA on AWS, respectively. These options do not use device location, an
@@ -121,8 +133,8 @@ network request. The packaged replays run without contacting those providers.
 
 ## Offline and native use
 
-Download [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/Earth.html), [Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/storm-replay-20261229/Los-Angeles.html)
-or [I-15.html](https://github.com/xberenguer/mini-world-blood/releases/download/storm-replay-20261229/I-15.html) and open that file in a desktop browser.
+Download [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/native-weather-20261229/Earth.html), [Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/native-weather-20261229/Los-Angeles.html)
+or [I-15.html](https://github.com/xberenguer/mini-world-blood/releases/download/native-weather-20261229/I-15.html) and open that file in a desktop browser.
 For native checks, extract [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/observations.zip) into
 a separate local data directory. Keep its source notice. The LA and drive
 commands also need the [LA survey](../la/README.md#rebuild-the-viewer)

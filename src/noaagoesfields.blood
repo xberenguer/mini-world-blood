@@ -1,0 +1,178 @@
+namespace projector
+
+// Restrict attributes to the descriptor, shape and byte types actually
+// used by the ABI CONUS files. Values are always bounded by their record.
+priv fn goes_names(data:[u8],items:GoesNames,links:bool)->bool {
+    let labels=[GoesSpan{};96]
+    for i in 0u64..items.count {
+        let r=items.records[i]
+        let p=r.at
+        let n=0u64
+        if links {
+            if r.size<20 || data[p]!=1 || data[p+1]!=4 {return false}
+            n=data[p+10].to_u64()
+            if n==0 || r.size!=11+n+8 {return false}
+            p+=11
+        } else {
+            if r.size<12 || data[p]!=3 || data[p+1]!=0 || data[p+8]!=0 {return false}
+            n=goes_u16(data,p+2)
+            let kind=goes_u16(data,p+4)
+            let shape=goes_u16(data,p+6)
+            if n<=1 || n>=128 || kind==0 || shape==0 || 9+n+kind+shape>r.size ||
+                    data[p+8+n]!=0 {return false}
+            p+=9
+            n-=1
+        }
+        for j in 0u64..i {
+            let prev=labels[j]
+            if prev.size==n && goes_same(data[prev.at..prev.at+n],data[p..p+n]) {return false}
+        }
+        labels[i]=GoesSpan{at:p,size:n}
+    }
+    true
+}
+
+fn goes_dataset(data:[u8],links:GoesNames,name:str)->u64 {
+    for i in 0u64..links.count {
+        let r=links.records[i]
+        if r.size==19+name.len() && goes_text(data,r.at+11,name) {
+            return goes_u64(data,r.at+11+name.len())
+        }
+    }
+    GOES_ABSENT
+}
+
+struct GoesField {kind:GoesSpan=GoesSpan{},shape:GoesSpan=GoesSpan{},value:GoesSpan=GoesSpan{}}
+fn goes_field(data:[u8],attrs:GoesNames,key:str)->GoesField {
+    for i in 0u64..attrs.count {
+        let r=attrs.records[i]
+        let n=goes_u16(data,r.at+2)
+        if n==key.len()+1 && goes_text(data,r.at+9,key) {
+            let start=r.at+9+n
+            let mid=start+goes_u16(data,r.at+4)
+            let end=mid+goes_u16(data,r.at+6)
+            return GoesField{kind:GoesSpan{at:start,size:mid-start},
+                shape:GoesSpan{at:mid,size:end-mid},value:GoesSpan{at:end,size:r.at+r.size-end}}
+        }
+    }
+    GoesField{}
+}
+
+fn goes_dims(data:[u8],f:GoesSpan,rows:u64,cols:u64)->bool {
+    let b=data[f.at..f.at+f.size]
+    if cols==0 {
+        return b.len()==20 && goes_u32(b,0)==0x01010102 && goes_u64(b,4)==rows && goes_u64(b,12)==rows
+    }
+    b.len()==36 && goes_u32(b,0)==0x01010202 && goes_u64(b,4)==rows && goes_u64(b,12)==cols &&
+        goes_u64(b,20)==rows && goes_u64(b,28)==cols
+}
+
+fn goes_bytes_type(data:[u8],f:GoesSpan)->bool {
+    f.size==12 && goes_u32(data,f.at)==16 && goes_u32(data,f.at+4)==1 && goes_u32(data,f.at+8)==0x80000
+}
+
+fn goes_bytes(data:[u8],attrs:GoesNames,name:str,values:[u8])->bool {
+    let f=goes_field(data,attrs,name)
+    goes_bytes_type(data,f.kind) && goes_dims(data,f.shape,values.len(),0) &&
+        goes_same(data[f.value.at..f.value.at+f.value.size],values)
+}
+
+priv fn goes_string(data:[u8],attrs:GoesNames,key:str)->GoesSpan {
+    let f=goes_field(data,attrs,key)
+    if f.kind.size==8 && goes_u32(data,f.kind.at)==19 && goes_u32(data,f.kind.at+4)==f.value.size &&
+            f.shape.size==4 && goes_u32(data,f.shape.at)==2 {return f.value}
+    GoesSpan{}
+}
+
+fn goes_expect(data:[u8],attrs:GoesNames,key:str,expected:str)->bool {
+    let v=goes_string(data,attrs,key)
+    v.size==expected.len() && goes_text(data,v.at,expected)
+}
+
+priv fn goes_number(data:[u8],attrs:GoesNames,key:str,narrow:bool,value:f64)->bool {
+    let f=goes_field(data,attrs,key)
+    if !goes_dims(data,f.shape,1,0) || f.kind.size!=20 {return false}
+    let b=data[f.kind.at..f.kind.at+20]
+    if narrow {
+        return goes_same(b,[17u8,32,31,0,4,0,0,0,0,0,32,0,23,8,0,23,127,0,0,0]) &&
+            f.value.size==4 && std.bytes.load_u32_le(data,f.value.at)==value.to_f32().to_bits()
+    }
+    goes_same(b,[17u8,32,63,0,8,0,0,0,0,0,64,0,52,11,0,52,255,3,0,0]) &&
+        f.value.size==8 && goes_u64(data,f.value.at)==value.to_bits()
+}
+
+fn goes_attrs(mut g:NoaaGoes,mut obj:GoesObject)->bool {
+    goes_dense(mut g,obj.fields[21],false,mut obj.attrs) && goes_names(g.data,obj.attrs,false)
+}
+
+priv fn goes_identity(data:[u8],attrs:GoesNames,key:[u8])->bool {
+    let name=goes_string(data,attrs,"dataset_name")
+    let start=goes_string(data,attrs,"time_coverage_start")
+    let end=goes_string(data,attrs,"time_coverage_end")
+    goes_same(data[name.at..name.at+name.size],key[24..]) &&
+        goes_expect(data,attrs,"platform_ID","G18") && goes_expect(data,attrs,"scene_id","CONUS") &&
+        goes_time_coverage(data[start.at..start.at+start.size],key[47..61]) &&
+        goes_time_coverage(data[end.at..end.at+end.size],key[63..77])
+}
+
+// The older writer keeps the second group of metadata near EOF.
+// These ranges are cache hints. All actual addresses come from HDF5.
+fn goes_directory(mut g:NoaaGoes,mut links:GoesNames)->bool {
+    let first=18000u64
+    let p=goes_get(mut g,0,48,first)
+    if p==GOES_MISS {return false}
+    let b=g.data[p..p+48]
+    if goes_u64(b,0)!=0x0a1a0a0d46444889 || goes_u32(b,8)!=0x00080802 ||
+            goes_u64(b,12)!=0 || goes_u64(b,20)!=GOES_ABSENT || goes_u64(b,28)!=g.size ||
+            goes_hash(b[..44])!=std.bytes.load_u32_le(b,44) {return false}
+    let root=goes_u64(b,36)
+    let obj=GoesObject{}
+    if !goes_header(mut g,root,mut obj) {return false}
+    if obj.flags&32!=0 {
+        let tail=g.size-81000
+        if goes_get(mut g,tail,81000,0)==GOES_MISS {return false}
+    } else if goes_get(mut g,first,131072-first,0)==GOES_MISS {return false}
+    goes_dense(mut g,obj.fields[2],true,mut links) && goes_names(g.data,links,true) &&
+        goes_attrs(mut g,mut obj) && goes_identity(g.data,obj.attrs,g.key)
+}
+
+fn goes_item(mut g:NoaaGoes,links:GoesNames,name:str,mut obj:GoesObject)->bool {
+    let at=goes_dataset(g.data,links,name)
+    at!=GOES_ABSENT && goes_header(mut g,at,mut obj) && goes_attrs(mut g,mut obj)
+}
+
+priv fn goes_axis(mut g:NoaaGoes,links:GoesNames,x:bool)->bool {
+    let obj=GoesObject{}
+    if !goes_item(mut g,links,if x {"x"} else {"y"},mut obj) {return false}
+    let n=if x {2500u64} else {1500}
+    let step=if x {0.000056} else { -0.000056}
+    let base=if x { -0.069972} else {0.128212}
+    let t=obj.fields[3]
+    let layout=obj.fields[8]
+    if !goes_expect(g.data,obj.attrs,"units","rad") ||
+            !goes_expect(g.data,obj.attrs,"axis",if x {"X"} else {"Y"}) ||
+            !goes_number(g.data,obj.attrs,"scale_factor",true,step) ||
+            !goes_number(g.data,obj.attrs,"add_offset",true,base) ||
+            !goes_dims(g.data,obj.fields[1],n,0) ||
+            !goes_same(g.data[t.at..t.at+t.size],[16u8,8,0,0,2,0,0,0,0,0,16,0]) ||
+            layout.size!=18 || goes_u16(g.data,layout.at)!=0x103 || goes_u64(g.data,layout.at+10)!=2*n {return false}
+    let offset=goes_u64(g.data,layout.at+2)
+    let p=goes_get(mut g,offset,n*2,0)
+    if p==GOES_MISS {return false}
+    for i in 0u64..n {if goes_u16(g.data,p+2*i)!=i {return false}}
+    true
+}
+
+fn goes_grid(mut g:NoaaGoes,links:GoesNames)->bool {
+    let obj=GoesObject{}
+    if !goes_item(mut g,links,"goes_imager_projection",mut obj) {return false}
+    goes_expect(g.data,obj.attrs,"grid_mapping_name","geostationary") &&
+        goes_expect(g.data,obj.attrs,"sweep_angle_axis","x") &&
+        goes_number(g.data,obj.attrs,"longitude_of_projection_origin",false, -137.0) &&
+        goes_number(g.data,obj.attrs,"latitude_of_projection_origin",false,0.0) &&
+        goes_number(g.data,obj.attrs,"perspective_point_height",false,35786023.0) &&
+        goes_number(g.data,obj.attrs,"semi_major_axis",false,6378137.0) &&
+        goes_number(g.data,obj.attrs,"semi_minor_axis",false,6356752.31414) &&
+        goes_number(g.data,obj.attrs,"inverse_flattening",false,298.2572221) &&
+        goes_axis(mut g,links,true) && goes_axis(mut g,links,false)
+}

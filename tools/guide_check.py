@@ -240,7 +240,8 @@ def main():
     guides += sorted(p for p in (ROOT / "docs/la").glob("*.md") if p.name != "SOURCES.md")
     guides.extend(ROOT / "docs/world" / name for name in
                   ("DRIVE.md", "WEATHER.md", "README.md", "I15SNOW.md", "EARTHCLOUDS.md",
-                   "HALLORAN.md", "BARSTOW.md"))
+                   "HALLORAN.md", "BARSTOW.md", "HALLORANGROUND.md",
+                   "VICTORVILLE.md", "EARTHMOJAVE.md"))
     guides += [ROOT / name for name in ("README.md", "MAP.md", "DATA.md", "DEVELOPMENT.md", "PROGRESS.md")]
     images = 0
     used = set()

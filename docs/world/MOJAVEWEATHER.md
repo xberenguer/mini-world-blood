@@ -87,3 +87,26 @@ The repeated daytime maximum 158.489 occurred at 10,374 and 151 sites
 respectively. Nighttime saturation at 16 affected 6,575 sites. These totals
 include quality rejects. None reached the output. At LA City Hall the storm
 gave 3.8 mm/h and an 8.2 km cloud top. The clear control was dry there.
+
+## Check the desktop radar decoder
+
+The [Blood reader](../../src/noaamrms.blood) accepts only the observed
+surface precipitation-rate product described above. It checks the gzip
+wrapper, time, GRIB sections, geographic extent, sample packing, PNG
+checksums, row filters and the inflated size before resampling. The
+input cap is 3 MiB and the inflated rows occupy 49,003,500 bytes during
+decoding. This reader makes no network requests on its own.
+
+Use `blood test --release --guard -k "NOAA MRMS"` to verify the grid
+registration, filters, missing and dry cells and rejection cases. For
+a data comparison run the following from the project directory. Supply
+a local MRMS file and an independently prepared MWX1 snapshot from the
+same precipitation observation. You can append more input pairs.
+
+```sh
+tools/weather/check_mrms.sh rate.grib2.gz snapshot.bin
+```
+
+The check compares all 122,880 rates per observation. Sixteen archived
+scans matched 1,966,080 cells, including 633,844 with precipitation.
+Raw products and snapshots stay outside Git.
