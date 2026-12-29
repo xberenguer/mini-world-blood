@@ -274,15 +274,29 @@ fn wide_emit(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,r:RimRoute,lane:i
 @derive(Copy)
 struct WideGroup {step:i64,blend:i32}
 
-fn wide_group(n:i32,count:i64,rank:i32)->WideGroup {
+const WIDE_FREEWAY_JOIN:i32=624
+
+// Open motorways with EXACT or PAIRED flags from tools/outer_pack.py. The
+// paired profiles can be analogues. Neither flag changes admissions.
+@inline
+fn wide_freeway(r:RimRoute,flags:u8)->bool {
+    r.rank==7 && r.stops==0 && (flags==2 || flags==4)
+}
+
+fn wide_group(n:i32,count:i64,rank:i32,precise:bool)->WideGroup {
+    if count<40 {return WideGroup{step:1,blend:0}}
     let step=1i64
     // Intersections carry many more queued tickets per projected pixel.
     // Keep the through freeway streams finer and retain quiet lanes whole.
     let trunk=rank>=6
     let density=if rank>=3 && rank<=5 {24i64} else {40}
     let second=if trunk {384i32} else if rank==5 {256} else {300}
-    for edge in [256i32,second,496,944,1792] {
-        if (trunk && step>=16) || count<40 || count<density*step {break}
+    // Give each ticket its own light through n=320. Transfer weight
+    // to siblings as the motor lens integrates the body and lamps. End
+    // each ramp before the next begins and rejoin the far schedule.
+    let edges=if precise {[384i32,512,WIDE_FREEWAY_JOIN,944,1792]} else {[256i32,second,496,944,1792]}
+    for edge in edges {
+        if (trunk && step>=16) || count<density*step {break}
         let ramp=edge/6
         if n<edge {
             let blend=lamp_fade(n-edge+ramp,ramp)
@@ -318,22 +332,29 @@ fn wide_ticket(group:WideGroup,seed:i64,start:i64,count:i64)->(i64,i32) {
 struct WideHead {
     next:i64=0,lo:i64=0,hi:i64=0,count:i64=0
     group:WideGroup=WideGroup{step:1,blend:0}
-    ticket:RimPass=RimPass{},weight:i32=0
+    ticket:RimPass=RimPass{},weight:i32=0,whole:bool=false
 }
 
 @inline
-fn wide_cursor(v:WideView,r:RimRoute,count:i64,first:i64,last:i64)->WideHead {
-    let group=wide_group(v.n,count,r.rank)
+fn wide_cursor(v:WideView,r:RimRoute,count:i64,first:i64,last:i64,precise:bool)->WideHead {
+    let group=wide_group(v.n,count,r.rank,precise)
     let lo=std.num.max(0i64,first*count/3600000/4*4)
     let hi=std.num.min(count,(last*count/3600000/4+1)*4)
-    WideHead{next:lo/group.step*group.step,lo:lo,hi:hi,count:count,group:group}
+    // On paired, multi-stream freeways rim_follow needs every leader.
+    // Only discard a sibling after it has advanced the lane frontier.
+    let whole=precise && !r.exact && r.count>1 && v.n<WIDE_FREEWAY_JOIN && group.step>1
+    // lo is already aligned to a block of four admissions.
+    WideHead{next:if whole || group.step<=4 {lo} else {lo/group.step*group.step},
+        lo:lo,hi:hi,count:count,group:group,whole:whole}
 }
 
 fn wide_advance(data:[u8],mut cursor:WideHead,r:RimRoute,h:RimHour,lane:i32,first:i64,last:i64) {
     let seed=r.key+lane.to_i64()*37
+    let single=cursor.whole || (cursor.group.step==1 && cursor.group.blend==0)
     while cursor.next<cursor.hi {
-        let (j,weight)=wide_ticket(cursor.group,seed,cursor.next,cursor.count)
-        cursor.next+=cursor.group.step
+        let (j,weight)=if single {(cursor.next,256i32)}
+            else {wide_ticket(cursor.group,seed,cursor.next,cursor.count)}
+        cursor.next+=if single {1i64} else {cursor.group.step}
         if weight==0 || j<cursor.lo || j>=cursor.hi {continue}
         let trip=rim_booking(data,h,r,lane,cursor.count,j)
         if trip.stamp<first {continue}
@@ -345,9 +366,18 @@ fn wide_advance(data:[u8],mut cursor:WideHead,r:RimRoute,h:RimHour,lane:i32,firs
     cursor.weight=0
 }
 
+@inline
+fn wide_weight(head:WideHead,seed:i64)->i32 {
+    if !head.whole {return head.weight}
+    let j=head.next-1
+    let start=j/head.group.step*head.group.step
+    let (pick,weight)=wide_ticket(head.group,seed,start,head.count)
+    if j==pick {weight} else {0}
+}
+
 // Merge the retained tickets in the same lane tie order as rim_ordered.
-// Use the real gates and following frontier. A distant queue represents
-// fewer individual bodies, never a faster free-flow replacement.
+// Gates and following use the same clock. On grouped approaches a
+// skipped leader can still shorten the queue seen from a distance.
 fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
     if s.limit<=v.n {return}
     let ramp=std.num.max(96,s.limit/4)
@@ -355,6 +385,7 @@ fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
     if gain==0 {return}
     let data=atlas.traffic[..]
     let r=rim_route(data,s.id.to_u64())
+    let precise=wide_freeway(r,data[RIM_ROUTES+32*s.id.to_u64()+28])
     let ordered=r.stops!=0 || (r.count>1 && !r.exact)
     // Keep the stream and queue margin. Bound each retained control by
     // the 54 s maximum hold plus two seconds of approach and release.
@@ -371,7 +402,7 @@ fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
             for lane in 0i32..r.count {
                 let count=rim_count(data,r,hour,lane)
                 if count==0 {continue}
-                let cursor=wide_cursor(v,r,count,first-epoch,last-epoch)
+                let cursor=wide_cursor(v,r,count,first-epoch,last-epoch,precise)
                 while cursor.next<cursor.hi {
                     wide_advance(data,mut cursor,r,hour,lane,first,last)
                     if cursor.weight==0 {break}
@@ -388,7 +419,7 @@ fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
             let count=rim_count(data,r,hour,lane)
             if count==0 {continue}
             let k=lane.to_u64()
-            heads[k]=wide_cursor(v,r,count,first-epoch,last-epoch)
+            heads[k]=wide_cursor(v,r,count,first-epoch,last-epoch,precise)
             wide_advance(data,mut heads[k],r,hour,lane,first,last)
         }
         while true {
@@ -407,7 +438,8 @@ fn wide_lane(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSpan) {
             let step=rim_travel(data,r,trip,heads[k].count,v.phase,gates)
             step=rim_follow(data,r,mut front,lane,step)
             if step.clock>=s.a.to_i64() && step.clock<=s.b.to_i64() {
-                wide_emit(mut taps,atlas,v,r,lane,trip,step,(gain*heads[k].weight+128)/256)
+                let weight=wide_weight(heads[k],r.key+lane.to_i64()*37)
+                if weight>0 {wide_emit(mut taps,atlas,v,r,lane,trip,step,(gain*weight+128)/256)}
             }
             wide_advance(data,mut heads[k],r,hour,lane,first,last)
         }
