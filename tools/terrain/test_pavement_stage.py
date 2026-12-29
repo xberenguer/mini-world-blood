@@ -74,7 +74,7 @@ class PavementInstall(unittest.TestCase):
         page = self.index.read_text()
         self.assertIn(stage.PAVEMENT_MARKER, page)
         self.assertIn(f'data-build="{new}"', page)
-        self.assertIn(f'view.js?v=20261229q&amp;build={new}', page)
+        self.assertIn(f'view.js?v=20261229r&amp;build={new}', page)
         self.run_stage("native", self.maps, self.site, **self.options)
         self.assertEqual((self.maps / "city-pavement.bin").read_bytes(), self.raw)
 
