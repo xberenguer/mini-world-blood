@@ -32,10 +32,13 @@ globalThis.fetch = async (url,opts) => {
 if (!globalThis.crypto) globalThis.crypto = crypto.webcrypto;
 assert(!html.includes('@@'));
 assert.equal(html.match(/<script id="worker" type="text\/plain">([\s\S]*?)<\/script>/)[1],
-  fs.readFileSync(path.join(__dirname,'../web/drive/worker.js'),'utf8'));
+  ['weather/wire','drive/worker'].map(name => fs.readFileSync(
+    path.join(__dirname,'../web/'+name+'.js'),'utf8')).join('\n'), 'Staged renderer differs from the tested worker');
+assert.equal(html.includes('id="regional-worker"'), !!requests.size);
 let last;
 globalThis.self = globalThis;
 globalThis.postMessage = data => { last = data; };
+require('../web/weather/wire.js');
 require('../web/drive/worker.js');
 
 async function ask(command,kind) {
