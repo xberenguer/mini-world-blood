@@ -1,0 +1,56 @@
+namespace projector
+
+// Optional LMD1 companion. BGRA materials at original relief knots,
+// never final light, masks or screen-space colours. The plate covers
+// x = 8192..13824, y = -9728..-3842 and ends on the last visible column.
+const MEAD_COLOUR_SIZE:u64=1409*2944*4
+const MEAD_COLOUR_CRC:u32=0xed842acd
+
+priv fn mead_colour_load()->Vec<u8> needs {std.sys.Fs,std.sys.Stdio} {
+    let data=try {std.sys.Fs.read_regular_bounded_nofollow("mead-colour.bin",MEAD_COLOUR_SIZE)?}
+        catch {std.sys.IoError {..}=>return Vec.filled(0,0u8)}
+    if data.view_of().len()!=MEAD_COLOUR_SIZE || std.hash.crc32c(data.view_of())!=MEAD_COLOUR_CRC {
+        std.sys.Stdio.eprintln("Lake Mead · using original materials · incompatible mead-colour.bin")
+        return Vec.filled(0,0u8)
+    }
+    std.sys.Stdio.eprintln("Lake Mead · December water and bank materials")
+    std.bytes.Bytes.into_vec(move data)
+}
+
+@inline
+priv fn mead_colour(colours:[u8],u:i32,v:i32)->u32 {
+    if u<6784 || u>8192 || v<512 || v>=3456 || colours.len()!=MEAD_COLOUR_SIZE {return 0}
+    let at=((v-512)*1409+u-6784).to_u64()*4
+    std.bytes.load_u32_le(colours,at)
+}
+
+@inline
+priv fn mead_finish(body:u32,pigment:u32)->u32 {
+    let w=pigment>>24
+    if w==0 {return body}
+    if w==255 {return pigment&0xffffff}
+    twilight(pigment&0xffffff,body,w)
+}
+
+test "Mead colour plate rejects incomplete records and shares knots across tiles" {
+    let small=[0u8;8]
+    assert mead_colour(small,6784,512)==0
+    let plate=Vec.filled(MEAD_COLOUR_SIZE,0u8)
+    let n=MEAD_COLOUR_SIZE
+    plate[0]=90
+    plate[3]=255
+    plate[n-4]=91
+    plate[n-1]=255
+    assert mead_colour(plate,6784,512)==0xff00005a
+    assert mead_colour(plate,8192,3455)==0xff00005b
+    assert mead_colour(plate,6783,512)==0 && mead_colour(plate,8193,3455)==0
+    assert mead_colour(plate,8192,3456)==0 && mead_colour(plate,6784,511)==0
+    assert mead_colour(plate[..n-1],8192,3455)==0
+    let a=4u64*(128*1409+64)
+    plate[a+2]=197
+    plate[a+3]=128
+    let q=mead_colour(plate,6848,640)
+    assert q==0x80c50000 && mead_finish(0x00121e,q)==twilight(0xc50000,0x00121e,128)
+    assert mead_finish(0x00121e,0x00223344)==0x00121e
+    assert mead_finish(0x00121e,0xff223344)==0x223344
+}

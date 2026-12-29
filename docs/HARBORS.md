@@ -156,3 +156,27 @@ clock. Elevation is retained. A new water level or relocation of a
 marina calls for a new survey, a mask check and fresh day and night
 overviews. Contains modified Copernicus Sentinel data (2026) and
 © OpenStreetMap contributors (ODbL).
+
+### Water colour and fishing access
+
+[mead_colour.py](../tools/terrain/mead_colour.py) uses the same four
+visits plus blue reflectance. A sample needs two usable dates. The
+water hues use the difference between green and near infrared, and
+blue and red, with a shorter pale-bottom response near the shore.
+This is an estimate. The model has no depth soundings. Bright floating
+objects are rejected, and mixed cells use adjacent open water. Dry
+nearshore mineral material uses red, green and blue ratios on bare,
+low-slope ground. The detailed [local ground survey](MEADGROUND.md)
+takes priority around the two harbors. Both resolutions feed the same
+sun calculation. Neither material contributes light after dark.
+
+Near [fishing access](https://www.openstreetmap.org/way/813012049) two
+small, isolated groups of 1 and 15 water labels sit on slopes at
+351.1–366.6 m, well above the connected lake. At the shoulder sample
+(11900, −4274) four December near-infrared measurements exceeded
+green by at least 0.0097. Shortwave infrared was 0.1506 and 0.1286,
+versus 0.0034 and 0.0045 over open water. USDA NAIP 2024 tile
+m_3611458_se_11_060_20240516 has a dark, neutral ground response
+at the road. These controls are checked on the exact registered ridge
+after LMD1. Only the low four land-cover bits change. The change
+preserves the road, all 16 soil codes and their measured elevations.
