@@ -1,0 +1,40 @@
+namespace projector
+
+// FHWA TMAS 035440 northbound, Wednesday Feb 22, 2023, midnight
+// through 02:59 PST. Volume only. Keep the ordinary lane clocks,
+// spacing, vehicle identities and geometry checks. See IVANPAHFLOW.md.
+const IVANPAH_FIRST:i64=1677052800000
+const IVANPAH_LAST:i64=1677063600000
+const IVANPAH_DRIVER:f64=49763.39
+const IVANPAH_NORTH:f64=376739.04
+
+// The early Primm plan exists only in a dated weather replay. Use
+// the driver's fixed arrival at this cross section even while seeking.
+priv fn trip_ivanpah_focus(q:TripPrimm,plan:[TripStation],start:i64,at:f64)->i64 {
+    if q.code!=4 || std.f64.abs(at-IVANPAH_DRIVER)>4500.0 ||
+            plan.len()!=TRIP_STATIONS {return 0}
+    let arrival=start+trip_at_metres(plan,IVANPAH_DRIVER)
+    if arrival>=IVANPAH_FIRST && arrival<IVANPAH_LAST {arrival} else {0}
+}
+
+// Midpoints of the gaps after the last selected ticket in each hour
+// and lane. Rank the ordinary sample relative to its class probability
+// at the crossing. The regression recomputes all nine order statistics.
+const IVANPAH_CUT:[i32;9]=[13740,5749,4379,6987,3107,2586,9456,12534,5356]
+
+priv fn trip_ivanpah_keep(arrival:i64,now:i64,elapsed:f64,key:i32,lane:i32,truck:bool)->bool {
+    let until=trip_north_clock(IVANPAH_NORTH,lane,false)-elapsed
+    let stamp=now+std.f64.round(until*1000.0).to_i64()
+    if stamp<IVANPAH_FIRST || stamp>=IVANPAH_LAST {return true}
+    // Compare two immutable crossing times. Restore ordinary demand
+    // over the outer minute on either side, one whole ticket at a time.
+    // No alpha ramp can extinguish a vehicle in the camera.
+    let gap=std.f64.abs((stamp-arrival).to_f64())
+    if gap>=120000.0 || grain(key,5141+lane).to_f64()>=
+            65536.0*roof_curve((120000.0-gap)/60000.0) {return true}
+    let seconds=(stamp-IVANPAH_FIRST)/1000
+    let rates=trip_north_rates(3,seconds.to_f64()/3600.0)
+    let probability=trip_north_chance(IVANPAH_NORTH,rates,lane,truck)
+    let cut=IVANPAH_CUT[(seconds/3600).to_u64()*3+lane.to_u64()]
+    grain(key,1968+lane).to_f64()<probability*cut.to_f64()
+}
