@@ -355,3 +355,29 @@ The [preceding web release](https://github.com/xberenguer/mini-world-blood/actio
 passed all five new public animation downloads and 19 hosted worker
 replays against native frames. Next, check the two pedestrian crossings
 on each axis at Carey and add a weekend stop at Pumpkin Park.
+
+### Carey and Pumpkin Park
+
+At [Carey](REGIONALTRAFFIC.md#carey-avenue-at-north-las-vegas-boulevard),
+the four marked exit crosswalks no longer act as a second set of red
+lights for vehicles. In Henderson, [Pumpkin Park](PUMPKINPARK.md) has a
+garden with a Saturday harvest and a volunteer shift. The location and
+public hours come from the city. Visits and activity are simulated.
+
+Checked `3bcf8d0` using the public maps. The 26 whole frames matched
+across macOS, ARM64 Linux and the staged WebAssembly worker. Checks
+included the garden before opening, Saturday, Sunday, volunteer day,
+rewind, an odd pan, both streets, the first eastern houses and the
+central Strip. The worker also repeated the views and returned to live
+time. A change farther up the boulevard at `-512 -8064` traced back to
+two through routes leaving Carey. The returning vehicles were unchanged.
+
+* 1,871 guarded release tests passed on macOS and 1,866 on Linux.
+  Both hosts passed 430 ASCII frames.
+* All ten regional files matched after conversion. Six new gallery files
+  and the 31 archived examples passed their printable-cell checks.
+* The signed Mac window submitted 96 updates across four sizes in 1.651 s
+  with one submission interval over 25 ms. Restart preserved the camera.
+
+Next, compare Deer Springs and Water Street, then check the stop lines
+at Spring Mountain and Sands against actual approach geometry.
