@@ -16,7 +16,7 @@ The central masks follow the existing illustration. The extended map uses survey
 | [Mandalay Bay](MARQUEES.md) | Warm freeway panel and [gold architectural strips](desertpanels.md) | The tower hides the Boulevard pylon. The strip chase rate is estimated |
 | [Allegiant Stadium](MARQUEES.md) | Cool white pedestal face clipped by the roof | The two low boards remain on the surveyed base map. The comparison view retains the housings without artwork |
 | [Wynn](https://www.youtube.com/watch?v=pY5rlmQnbnU&t=710s) | Cool white field with a separate gold signature | The November 25, 2026 approach supports the colors. Three central samples represent the signature within the existing five-by-five opening. Its position is estimated and no travel period is assumed |
-| [Resorts World](rwglass.md) | Independent West and East inputs. The supplier's West recording can play on West only | The campaign date is unknown. Missing media leaves the glass. The low facade and roadside sign have no program here |
+| [Resorts World](rwglass.md) | The original blue and mint west loop plays by default. Individual local inputs can replace the west program or light the east return | The film is an interpretation. The independent east return keeps its glass without a clip. The low facade and roadside sign have no program here |
 | [Luxor](desertpanels.md) | Blue-white obelisk, pyramid trim and sky beam | The separate roadside screen lacks a reliable registration |
 
 Inspect the printable view at noon, dusk and night. Hold exposure fixed while changing the motion clock. The steady fields should keep their color and stay inside their housings through a half-step camera move. Check recorded playback separately.
