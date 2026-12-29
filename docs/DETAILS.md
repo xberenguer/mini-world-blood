@@ -65,6 +65,7 @@ Flights and ground activity are simulated unless marked as reported. The [browse
 Times are local to Las Vegas. [Traffic counts and typical signal cycles](../DATA.md#local-simulation) guide the model. The cars, queues and light changes are simulated. Some roads need the [extended map](../MAP.md).
 
 - [Strip signals](../src/junctions.blood) — At Sands and Flamingo, watch for yellow, then red. The lead driver hesitates briefly when green returns.
+- [Two buses at Sands](SANDS.md) — Look for the white stop bars between Treasure Island and Palazzo. The northbound Deuce gets a head start.
 - [South Strip queues](SOUTHROADS.md) — Brake lights ripple back as drivers wait for room beyond the intersection.
 - [Westbound Flamingo](../src/flamingopair.blood) — By the eastern I-15 ramps, the first few cars can queue side by side, then leave in order.
 - [Wynn driveway](../src/drives.blood) — Near the end of green, a driver can signal right and wait for a coach, holding up the next car.
