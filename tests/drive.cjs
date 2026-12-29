@@ -53,6 +53,9 @@ async function frame(distance,zoom,sha,start=1798389000000,reports) {
   const out = await ask({kind:'render',id:1,start,zoom,seek:true,position:distance,reports},'frame');
   assert.deepEqual([out.start,out.zoom],[start,zoom]);
   assert(Math.abs(out.metres-distance)<=25);
+  return matchPixels(out,sha);
+}
+function matchPixels(out,sha) {
   assert(ascii(out.pixels)>1000);
   const rgb=Buffer.allocUnsafe(2560*1664*3);
   for (let i=0,j=0;i<out.pixels.length;i+=4) {
@@ -63,6 +66,45 @@ async function frame(distance,zoom,sha,start=1798389000000,reports) {
   const actual=crypto.createHash('sha256').update('P6\n2560 1664\n255\n').update(rgb).digest('hex');
   assert.equal(actual,sha);
   return out;
+}
+// The held car can occupy one metre for hours. Use elapsed time so the
+// weather, road notice and pixels are all tested at the same instant.
+async function checkIncidents() {
+  const town=1707245610000, pass=1707392700000, zoom=14000;
+  const missing=[-1,-1,-1,-1,-1];
+  async function at(start,position,reports) {
+    const f=await ask({kind:'render',id:3,start,zoom,seek:false,position,reports},'frame');
+    assert.deepEqual([f.start,f.elapsed,f.zoom],[start,position,zoom]);
+    assert.equal(f.weather[0],reports===null?0:2);
+    return f;
+  }
+  // 14x native --drive-view captures with the released weather archive.
+  const cases=[
+    [town,8520000,3,242036258,25053,190,100,210,395,'24853b54a65e9e277f825ffba50ebb59397ced4ff774602c978df2333fb2482c'],
+    [pass,4530000,1,111810000,0,0,0,270,395,'fa3a3217ddbc2e7d0552c1d039bc5ee4639d6c513bb7dfd833a118341c54ef65'],
+    [pass,13379000,1,111810000,0,0,100,239,244,'7ef5b9f4ae519b0fb80a0d347c253fbb1d5a1e819d287a69b950005903f3ec83'],
+    [pass,13389000,2,111874800,14400,0,100,249,254,'e249d94b594e0757281aba284236a5731d1348f2ce864c319bfa8f3dfc41e680']
+  ];
+  for (const [start,t,code,metres,speed,rate,cover,radar,cloud,sha] of cases) {
+    const f=await at(start,t,start===town?'archive':undefined);
+    assert.deepEqual([f.incident,f.metres,f.speed],[code,metres,speed]);
+    assert.deepEqual(f.weather.slice(4,7),[cover?2048:0,rate?90:0,0]);
+    assert.deepEqual(f.weather.slice(10),[rate,cover,-1,radar,cloud]);
+    matchPixels(f,sha);
+  }
+  // One millisecond before each sample and the first excluded instant.
+  // The road can still be closed while the sky has no observations.
+  for (const [start,t,code] of [[pass,13404000,0],[pass,13349999,1],
+      [pass,4560000,1],[pass,4499999,1],[town,8550000,0],[town,8489999,0]]) {
+    const f=await at(start,t);
+    assert.equal(f.incident,code);
+    assert.deepEqual(f.weather.slice(10),missing);
+  }
+  matchPixels(await at(town,8520000),cases[0].at(-1));
+  const off=await at(town,8520000,null);
+  assert.equal(off.incident,0);
+  assert.deepEqual(off.weather.slice(10),missing);
+  matchPixels(off,'158ef4f5e5983b79f823f4cc26e71eed1c0dc86db725f6d8e3b469fc7bb95d87');
 }
 (async()=>{
   await ask({kind:'load',files},'ready');
@@ -103,6 +145,7 @@ async function frame(distance,zoom,sha,start=1798389000000,reports) {
     await frame(88800000,3500,'ed406f6ca7b62a7b34531b656c646375316bf1068912451dbf6aa658b4261309',1707759599968);
     assert.deepEqual((await frame(...wash)).weather,wet.weather);
     assert.equal((await frame(43824730,5200,jean,1798389000000,null)).weather[0],0);
+    await checkIncidents();
   }
   console.log('I-15 verified from Flamingo to City Hall, including Jean, Mountain Pass, Cajon and rewind');
 })().catch(e=>{console.error(e);process.exitCode=1;});
