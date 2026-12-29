@@ -25,7 +25,7 @@ sed -e 's/entry: "projector.main"/entry: "projector.interstate"/' \
         $2 == "base"    {name = $4}
         $2 == "kind"    {print module "." name ":" $4}
     ' boundary.json | LC_ALL=C sort)
-    expected=$(printf 'env.drive_web_%s:func\n' read show step)
+    expected=$(printf 'env.drive_web_%s:func\n' blocked read show step)
     if [[ $imports != "$expected" ]]; then
         echo "Unexpected browser imports: $imports" >&2
         exit 1
