@@ -46,9 +46,23 @@ ANCHORS = SURFACE | {(664401, 3998222), (645695, 3941587), (385422, 3769140),
                      (434487, 3771473), (439405, 3817680), (436160, 3776197),
                      (661003, 3927267), (688727, 3926624), (389371, 3768959)}
 PROJECT = Transformer.from_crs(4326, 32611, always_xy=True)
+US95 = ("11042025562873", "11012814469225")
+
+
+def continuation(before, after):
+    """Two existing edges on one signed highway at an exact classification break."""
+    if before[-1] != after[0]:
+        raise ValueError("No shared vertex at US 95 split")
+    line = [before[-2], before[-1], after[1]]
+    a, b, c = [PROJECT.transform(*p) for p in line]
+    dot = sum((y-x)*(z-y) for x, y, z in zip(a, b, c))
+    if dot <= math.cos(math.radians(2))*math.dist(a, b)*math.dist(b, c):
+        raise ValueError("US 95 heading changed")
+    return line
 
 
 def roads(folder):
+    split = {}
     for county, digest in SOURCES.items():
         path = folder / f"tl_2026_{county}_roads.zip"
         if path.is_symlink() or not path.is_file():
@@ -65,9 +79,17 @@ def roads(folder):
                 if kind is None or (kind != 3 and not row.FULLNAME):
                     continue
                 shape = src.shape(row.oid)
+                if row.LINEARID in US95:
+                    if (county != "32003" or row.FULLNAME != "US Hwy 95" or len(shape.parts) != 1
+                            or kind != 1 + US95.index(row.LINEARID)):
+                        raise ValueError("Unexpected US 95 survey")
+                    split[row.LINEARID] = shape.points
                 stops = [*shape.parts, len(shape.points)]
                 for a, b in pairwise(stops):
                     yield kind, shape.points[a:b]
+    # Supply a through-line across the S1100 to S1200 change at I-11.
+    # Both edges already exist. Alias collapse retains the primary class.
+    yield 2, continuation(*(split[key] for key in US95))
 
 
 def fork(paths, links):

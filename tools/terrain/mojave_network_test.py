@@ -14,6 +14,25 @@ def read(rows):
 
 
 class Junctions(unittest.TestCase):
+    def test_signed_class_change(self):
+        start = [(-114.908790, 35.956692), (-114.908245, 35.956118)]
+        end = [start[-1], (-114.907466, 35.955250)]
+        fork = [*start, (-114.907200, 35.955800)]
+        rows = [(1, start), (1, fork), (2, end)]
+        _, separate = read(rows)
+        self.assertEqual(len(list(check.components(separate))), 2)
+        _, joined = read(rows + [(2, net.continuation(start, end))])
+        self.assertEqual(sorted(map(len, joined)), [1, 1, 1, 3])
+        self.assertEqual(sorted(k for edges in joined for k in edges.values()), [1]*4 + [2]*2)
+        self.assertRaises(ValueError, net.continuation, start, end[::-1])
+        self.assertRaises(ValueError, net.continuation, start, start[::-1])
+
+    def test_reversal(self):
+        points = [(0, 0), (10, 0), (0, 1), (10, 10)]
+        self.assertEqual(check.chain_length(points, [0, 1, 3]), 20.)
+        self.assertRaises(ValueError, check.chain_length, points, [0, 1, 2])
+        self.assertRaises(ValueError, check.chain_length, points, [0, 1, 3, 0])
+
     def test_two_through_lines(self):
         mid = (-117., 35.)
         freeway = [(-117.01, 35.), mid, (-116.99, 35.)]

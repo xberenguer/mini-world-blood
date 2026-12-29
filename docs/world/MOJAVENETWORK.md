@@ -11,22 +11,24 @@ detailed turns and the passenger inspection lanes at Mountain Pass.
 
 The [independent checker](../../tools/terrain/mojave_network_check.py)
 uses straight-line metres in EPSG 32611 and the same first and last nodes
-for each comparison. It requires each waypoint to be unambiguous and each
-chain to have zero repeated nodes. Distances are rounded to 0.1 km.
+for each comparison. It rejects ambiguous waypoints, repeated nodes and
+direction changes over 120 degrees. These checks catch reversals onto a
+parallel carriageway. Distances are rounded to 0.1 km.
 
 | Geographic comparison | Intermediate node IDs | Nodes | km |
 | --- | --- | ---: | ---: |
 | Shortest in this graph, via the Foothill Freeway and I-605 | None | 631 | 425.8 |
 | Primm and Ontario, I-10 west | 32749, 31147, 20990, 20944, 9697 | 648 | 426.8 |
+| Primm and San Bernardino, I-215 to I-10 west | 32749, 31147, 23000 | 711 | 449.8 |
 | Primm and Pearblossom Highway, west of Victorville | 32749, 31147, 20396 | 723 | 467.1 |
-| Searchlight and Nipton | 35128, 32458, 31007 | 730 | 488.8 |
+| Searchlight and Nipton, US 95 to SR 164 | 34893, 35128, 32458, 31007 | 769 | 489.9 |
 | Primm, Cima, Kelso and Baker | 32749, 31147, 30169, 30836, 30335, 29666 | 795 | 499.9 |
-| Searchlight, Kelso and Pearblossom Highway | 35128, 32458, 31007, 30169, 30836, 30335, 29666, 20396 | 947 | 602.6 |
+| Searchlight, Kelso and Pearblossom Highway | 34893, 35128, 32458, 31007, 30169, 30836, 30335, 29666, 20396 | 986 | 603.7 |
 
 Node 33071 is at 664401 E, 3998222 N. Node 9524 is at 385048 E,
-3768803 N. The eastern comparisons have a sharp reversal near the
-US 95 interchange at 689340 E, 3980890 N. Keep these as connectivity
-tests. The [National Park Service](https://www.nps.gov/moja/planyourvisit/conditions.htm)
+3768803 N. Node 23000 is on I-215 at 472140 E, 3773242 N. The two
+Searchlight chains follow I-11 through node 34893 at 685016 E, 3985889 N.
+The [National Park Service](https://www.nps.gov/moja/planyourvisit/conditions.htm)
 publishes changing road conditions and construction closures in the preserve.
 
 ## Sources and coverage
@@ -41,8 +43,8 @@ NAD83 geographic coordinates as WGS 84 at regional scale. It clips
 projected geometry to the integer-metre interior of MJV1. No names,
 addresses, source imagery or private map inputs enter the file.
 
-The 35,638 nodes have 37,663 undirected edges in 319 components. The
-largest connects 30,859 nodes and 9,649.7 of 10,436.1 km. Divided roads
+The 35,637 nodes have 37,663 undirected edges in 319 components. The
+largest connects 30,858 nodes and 9,649.7 of 10,436.1 km. Divided roads
 can contribute both carriageways. Coverage includes named S1100 primary
 roads, S1200 secondary roads, S1630 ramps, S1640 service drives, and a
 small selection of S1400 route-numbered or explicitly named links. Local
@@ -56,7 +58,7 @@ Join on exact source vertices before projection. Collapse aliases on the
 same edge. Keep independent through-lines apart, even at a shared shape
 point. A terminating mapped ramp can meet the mainline. Coincident
 surface endpoints across a freeway can continue on their own level.
-The builder separated 1,849 candidate crossings in the county inputs.
+The builder separated 1,848 candidate crossings in the county inputs.
 This rule can miss surface intersections and cannot prove grade everywhere.
 
 Three reviewed exceptions allow turns across a continuing ramp at each
@@ -77,9 +79,23 @@ Center turns on the I-15 survey. At 385422 E, 3769140 N, the US 101
 exit and Arcadia Street retain different nodes, 9681 and 9682. A
 coordinate-only join there would skip the loop under the bridge.
 
+At [the I-11 and US 95 interchange](https://www.dot.nv.gov/Home/Components/News/News/3662/16?arch=1&cftype=RZ20HKTB&npage=12&selcat=20),
+US 95 changes from primary to secondary. The builder verifies that Clark
+County LINEARIDs 11042025562873 and 11012814469225 share an exact endpoint
+at 688642 E, 3981104 N. Their headings differ by 1.55 degrees before
+rounding. Keeping that continuation avoids a 164-degree reversal.
+
+**Kramer Junction remains disconnected.** [Caltrans completed the SR 58
+realignment in December 2020](https://dot.ca.gov/ctnews/archive/2021-02b).
+The [interchange project](https://dot.ca.gov/caltrans-near-me/district-8/district-8-news/d8-news-release-2018-008-sr-58)
+includes ramps at US 395. The selected records instead show two through
+lines at 450574 E, 3872330 N with no ramp link. The checker keeps that
+SR 58 segment outside the component containing US 395. Adding a turn at
+the crossing would misrepresent the interchange.
+
 ## Rebuild and verify
 
-Use Python 3.10 or later with pyshp 3.2.0 and pyproj 3.8.0. Keep the input
+Use Python 3.12 with pyshp 3.2.0 and pyproj 3.8.0. Keep the input
 directory and both working and final map data outside the checkout.
 
 ```sh
@@ -88,18 +104,18 @@ python3 -B tools/terrain/mojave_network.py "$survey" "$output/mojave-network.bin
 python3 -B tools/terrain/mojave_network_check.py "$output/mojave-network.bin"
 ```
 
-The last command needs only the Python standard library. This edition
-is 1,172,884 bytes with SHA-256
-`4c52fb5dbeb2a9374b9657b22cc2550bc8cdfb8f7a41072591a182ee3785c7c9`.
+The last command needs only the Python 3.9+ standard library. This edition
+is 1,172,868 bytes with SHA-256
+`fbc0069a6f34fd7c20b840eff059f6359daa1db7b9551d2340ca613f9763a577`.
 
 MJN1 starts with 16 little-endian 32-bit words. The header is
 `MJN1, 1, 64, 32611, 320000, 4032000, 384000, 320000, 2026, 16, 8,
-35638, 75326, 37663, 1172884, 0`. Each node stores signed easting and
+35637, 75326, 37663, 1172868, 0`. Each node stores signed easting and
 northing, then unsigned first arc index and degree. Each arc stores an
 unsigned destination index and road class (1 primary, 2 secondary or
 selected local, 3 connector). All indices start at zero. Each list has
 strictly increasing destinations, symmetric reverse arcs, no loops and
-no zero-length spans. The last unsigned word is CRC32C `0x3b98968c`
+no zero-length spans. The last unsigned word is CRC32C `0xb48e949c`
 over all preceding bytes. Draw one copy of each edge.
 
 Junctions and class boundaries survive 8 m path simplification. An edge
