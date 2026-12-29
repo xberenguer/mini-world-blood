@@ -447,3 +447,36 @@ Next, expose full coverage at the first browser view. Check the large
 roads-only gaps in the original west, Summerlin, south and north sheets
 against the current outlines and imagery. Revisit the steel crown, reclad
 and crane when new site photographs establish the next construction stage.
+
+### Original neighborhoods and the four edges
+
+[Seven city blocks](INNERBLOCKS.md) show the new streetscape through the
+day. The [four outer crossings](RIMBLOCKS.md) use the same clock, building
+spans and shadows. The smaller browser download carries the city outlines
+and the nearby shadow casters. It can show all 41,279 city buildings
+before a visitor chooses the full map. On the Summerlin edge a car used
+to disappear on Alexander Road without the mountain download. The two
+maps now share the same in-bounds registration for Alexander and CC 215.
+
+The release adds 33,078 outlines on the old sheets and 2,689 beyond them.
+All 1,354,653 tested projected positions cleared the existing structures,
+sun receivers and protected areas. These numbers measure the accepted
+geometry. Some developments still lack outlines. Check the acquisition
+dates and the rejection counts before interpreting an empty parcel.
+
+* Release guards passed 1,926 tests on macOS and 1,921 on Linux. Each host
+  passed 505 ASCII frames covering 61,537,280 cells. On macOS both launches
+  completed 96 updates at four backing sizes, with a matching return frame.
+* All 68 fixed views matched byte for byte across macOS, Linux and
+  WebAssembly. All 51 in-city views also matched the smaller browser
+  download. Browser checks covered six window sizes, the download prompt,
+  the clock, navigation, the return to live time and the home camera.
+* Passed 79 browser bridge checks, 51 worker tests, 173 terrain tests and
+  the 31-file gallery audit. Verified 17 additional files rendered for the
+  site. All three [release archives](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-rim-buildings-20261229)
+  matched their published hashes after download.
+
+Next, compare mapped pavement colors at the same addresses, verify street
+traffic and crossings, and investigate the remaining rejected outlines.
+Keep the [shared desktop checks](../AGENTS.md#keep-a-managed-desktop-current-across-machines)
+in the handoff after each merge.
