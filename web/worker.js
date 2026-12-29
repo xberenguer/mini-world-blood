@@ -494,6 +494,124 @@ function ridgeDecoder(size, rows = false) {
   };
 }
 
+// d3 keeps the d2 block boundaries. Heights use two signed-residual
+// planes. The four exact land-cover fields use interleaved rANS streams
+// with one distribution per pair of previous and north neighbours.
+// Frequencies sum to 256. Each lookup packs the shifted field value,
+// start of its interval and 256 minus its frequency into a single word.
+function reliefTables(header, size) {
+  if (header.getUint32(0, true) !== 0x00334452 || header.getUint32(4, true) !== size) {
+    throw new Error('Invalid d3 header');
+  }
+  let p = 8;
+  return [[16, 0], [32, 4], [16, 9], [8, 13]].map(([count, shift]) => {
+    const table = new Uint32Array(count * count * 256);
+    for (let row = 0; row < table.length; row += 256) {
+      let base = 0;
+      for (let value = 0; value < count; value++) {
+        const frequency = header.getUint16(p, true);
+        p += 2;
+        if (!frequency) continue;
+        if (base + frequency > 256) throw new Error('Oversize d3 interval');
+        const word = (256 - frequency) << 24 | base << 16 | value << shift;
+        table.fill(word, row + base, row + base + frequency);
+        base += frequency;
+      }
+      if (base !== 256) throw new Error('Incomplete d3 interval');
+    }
+    return table;
+  });
+}
+
+// Four independent states avoid a serial dependency across the fields.
+// On every step a state in [2^15,2^31) needs at most one u16 refill.
+function reliefFields(data, output, samples, tables) {
+  let p = 0;
+  let a = data[p++] | data[p++] << 16;
+  let b = data[p++] | data[p++] << 16;
+  let c = data[p++] | data[p++] << 16;
+  let d = data[p++] | data[p++] << 16;
+  if (a < 32768 || b < 32768 || c < 32768 || d < 32768) throw new Error('Invalid d3 state');
+  const cover = tables[0], rock = tables[1], green = tables[2], light = tables[3];
+  const mul = Math.imul;
+  let left = 0;
+  for (let i = 1; i < 2 * samples; i += 2) {
+    const north = i > 2 * 8195 ? output[i - 2 * 8195] : 0;
+    // Index = (previous * alphabet + north) * 256 + low state byte.
+    const x = cover[((left & 15) << 12) | ((north & 15) << 8) | (a & 255)];
+    const y = rock[((left & 496) << 9) | ((north & 496) << 4) | (b & 255)];
+    const u = green[((left & 7680) << 3) | ((north & 7680) >>> 1) | (c & 255)];
+    const v = light[((left & 57344) >>> 2) | ((north & 57344) >>> 5) | (d & 255)];
+    left = (x | y | u | v) & 65535;
+    output[i] = left;
+    // Equivalent to floor(state / 256) * frequency + low byte - base.
+    a -= mul(a >>> 8, x >>> 24) + ((x >>> 16) & 255);
+    b -= mul(b >>> 8, y >>> 24) + ((y >>> 16) & 255);
+    c -= mul(c >>> 8, u >>> 24) + ((u >>> 16) & 255);
+    d -= mul(d >>> 8, v >>> 24) + ((v >>> 16) & 255);
+    if (a < 32768) a = (a << 16) | data[p++];
+    if (b < 32768) b = (b << 16) | data[p++];
+    if (c < 32768) c = (c << 16) | data[p++];
+    if (d < 32768) d = (d << 16) | data[p++];
+  }
+  if (p !== data.length || a !== 32768 || b !== 32768 || c !== 32768 || d !== 32768) {
+    throw new Error('Incomplete d3 stream');
+  }
+}
+
+function reliefDecoder(size) {
+  if (!Number.isSafeInteger(size) || size <= 0 || size % 4) throw new Error('Invalid d3 size');
+  const capacity = 8195 * 24;
+  const packed = new Uint8Array(4 * capacity + 20);
+  const header = new DataView(packed.buffer);
+  const codes = new Uint16Array(packed.buffer);
+  const bytes = new Uint8Array(4 * capacity);
+  const restored = new Uint16Array(bytes.buffer);
+  const littleEndian = new Uint8Array(Uint16Array.of(1).buffer)[0] === 1;
+  const swap = (a, from, to) => {
+    for (let i = from; i < to; i++) a[i] = (a[i] << 8) | (a[i] >>> 8);
+  };
+  let tables, used = 0, remaining = size;
+  let target = 8 + 2 * (16 ** 3 + 32 ** 3 + 16 ** 3 + 8 ** 3);
+  return function* decode(chunk) {
+    for (let i = 0; i < chunk.length;) {
+      if (!remaining) throw new Error('Oversize d3 region');
+      const n = Math.min(chunk.length - i, target - used);
+      packed.set(chunk.subarray(i, i + n), used);
+      i += n;
+      used += n;
+      if (used !== target) continue;
+      if (!tables) {
+        tables = reliefTables(header, size);
+        used = 0;
+        target = 4;
+        continue;
+      }
+      const samples = Math.min(capacity, remaining / 4);
+      if (target === 4) {
+        target = 4 + header.getUint32(0, true);
+        if (target % 2 || target < 20 + 2 * samples || target > packed.length ||
+            target > 20 + 10 * samples) throw new Error('Invalid d3 block length');
+        continue;
+      }
+      let slope = 0;
+      for (let j = 0; j < samples; j++) {
+        const q = packed[4 + j] | packed[4 + samples + j] << 8;
+        slope = (slope + ((q >>> 1) ^ -(q & 1))) & 65535;
+        restored[2 * j] = (j < 8195 ? 0 : restored[2 * (j - 8195)]) + slope;
+      }
+      if (!littleEndian) swap(codes, 2 + samples, target / 2);
+      reliefFields(codes.subarray(2 + samples, target / 2), restored, samples, tables);
+      if (!littleEndian) swap(restored, 0, 2 * samples);
+      remaining -= 4 * samples;
+      used = 0;
+      target = 4;
+      // transfer() copies synchronously, as with d2.
+      yield bytes.subarray(0, 4 * samples);
+    }
+  };
+}
+
 // b1 names frequent BSN1 material triplets with one or two bytes.
 // 254 escapes one triplet, 255 a u16le-sized literal run. Network
 // chunks may split the dictionary, either escape or any payload.
@@ -565,9 +683,11 @@ function* regionChunks(bytes) {
 async function readRegionFile(job, [name, size, part], cache = 'default') {
   const packed = part === 19 && reliefPacked;
   const rows = packed === 'd2' || packed === 'd2b1';
-  const basin = part === 20 && reliefPacked === 'd2b1';
-  const decode = basin ? basinDecoder(size) : packed ? ridgeDecoder(size, rows) : undefined;
-  const reliefPath = rows ? './ridge-d2.bin.gz' : './ridge-d1.bin.gz';
+  const d3 = packed === 'd3b1';
+  const basin = part === 20 && (reliefPacked === 'd2b1' || reliefPacked === 'd3b1');
+  const decode = basin ? basinDecoder(size) : d3 ? reliefDecoder(size)
+    : packed ? ridgeDecoder(size, rows) : undefined;
+  const reliefPath = d3 ? './ridge-d3.bin.gz' : rows ? './ridge-d2.bin.gz' : './ridge-d1.bin.gz';
   const path = basin ? './basin-b1.bin.gz' : packed ? reliefPath : './' + name + '.bin.gz';
   const signal = job.controller.signal;
   const stale = () => job !== regionJob || signal.aborted;
@@ -606,7 +726,7 @@ async function readRegionFile(job, [name, size, part], cache = 'default') {
         if (part === 32) job.homes = true;
         return;
       }
-      if (!basin && value.length > size - used) throw new Error('Oversize region');
+      if (!basin && !d3 && value.length > size - used) throw new Error('Oversize region');
       for (const chunk of decode ? decode(value) : regionChunks(value)) {
         regionAck = 0;
         transfer(part, chunk);
@@ -1294,7 +1414,7 @@ self.onmessage = ({ data }) => {
       offeredHomes = data.lots;
       offeredDetails = data.details;
       offeredStreets = data.streets;
-      reliefPacked = offerRim && (data.relief === 'd2' || data.relief === 'd2b1'
+      reliefPacked = offerRim && (data.relief === 'd2' || data.relief === 'd2b1' || data.relief === 'd3b1'
         ? data.relief : data.relief === 'd1');
       offeredInfill = data.infill;
       offeredColors = data.roofs;
