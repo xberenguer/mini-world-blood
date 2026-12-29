@@ -1,0 +1,129 @@
+namespace projector
+
+test "Stough Canyon responds to the three city dates only" {
+    let start=1773817200000i64
+    let end=1774076400000i64
+    let a=la_date(start)
+    let b=la_date(end)
+    assert a.year==2026 && a.month==3 && a.day==18 && a.hour==0 && a.minute==0 && a.offset== -420
+    assert b.day==21 && b.hour==0 && b.weekday==6
+    assert !stough_closed(start-1) && stough_closed(start)
+    assert stough_closed(end-1) && !stough_closed(end)
+    for day in 0i64..3 {
+        let heat=start+day*86400000+54000000
+        assert stough_closed(heat) && !stough_visit(heat)
+    }
+    // The city left reopening conditional. Do not announce a restart.
+    for ms in [end+54000000,start+365*86400000,start-86400000,start-365*86400000] {
+        assert !stough_visit(ms) && !stough_closed(ms)
+    }
+}
+
+test "Stough Canyon comparison walks use daylight and the local Pacific clock" {
+    for ms in [1773352800000i64,1773698400000] {
+        let t=la_date(ms)
+        assert t.hour==15 && t.minute==0 && stough_visit(ms) && !stough_closed(ms)
+        let dawn=ms-54000000+t.dawn.to_i64()*60000
+        let sunset=ms-54000000+t.sunset.to_i64()*60000
+        assert !stough_visit(dawn-1) && stough_visit(dawn)
+        assert stough_visit(sunset-1) && !stough_visit(sunset)
+        assert !stough_visit(ms+86400000) && !stough_visit(ms-365*86400000)
+    }
+}
+
+test "Stough Canyon follows the surveyed hairpin and passes beside the vehicle gate" {
+    let v=LaView{east: -5710.0,north:17775.0,zoom:14.0}
+    for i in 1u64..STOUGH_PATH.len() {
+        let a=STOUGH_PATH[i-1]
+        let b=STOUGH_PATH[i]
+        let x=(b.1-a.1).to_f64()
+        let y=(b.2-a.2).to_f64()
+        assert b.0>a.0 && std.f64.abs(std.f64.sqrt(x*x+y*y)-(b.0-a.0).to_f64())<2.0
+        let s=b.0.to_f64()*0.01
+        let p=stough_step(v,s-0.001,0.67)
+        let q=stough_step(v,s,0.67)
+        assert std.f64.abs(q.x-p.x)+std.f64.abs(q.y-p.y)<0.02
+    }
+    for w in [ -0.67f64,0.67] {
+        for i in 0i32..240 {
+            let p=stough_step(v,i.to_f64()*0.1,w)
+            let q=la_ground(v,p.x,p.y)
+            let e=q.x+5700.0
+            let n=q.y-17770.0
+            if i==141 {assert e> -1.80 && e< -1.70 && n> -1.90 && n< -1.75}
+            for (x,y) in [( -1.19f64, -0.81f64),( -2.40, -2.88),(0.56,3.52)] {
+                let dx=e-x
+                let dy=n-y
+                assert dx*dx+dy*dy>1.21
+            }
+        }
+    }
+}
+
+priv fn stough_test_draw(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64) {
+    for i in 0u64..g.len() {g[i]=0x636444}
+    la_stough_ground(mut g,d,v,l,ms,LaWetness{})
+    la_stough_trail(mut g,d,v,l,ms)
+}
+
+test "Stough Canyon stays on the map, respects roof depth and leaves the center accessible" {
+    let v=LaView{east: -5710.0,north:17775.0,zoom:14.0}
+    let ms=1773698400000i64
+    let l=basin_light(la_date(ms),Conditions{})
+    let a=Vec.filled(1280*832,0x636444u32)
+    let b=a.clone()
+    let d=Vec.filled(a.len(),2u16)
+    stough_test_draw(mut a,d,v,l,ms)
+    for i in 0u64..a.len() {assert a[i]==b[i];d[i]=0}
+    stough_test_draw(mut a,d,LaView{zoom:14.0},l,ms)
+    la_stough_ground(mut a,d[..1],v,l,ms,LaWetness{})
+    la_stough_trail(mut a[..1],d,v,l,ms)
+    for i in 0u64..a.len() {assert a[i]==b[i]}
+    stough_test_draw(mut a,d,v,l,ms)
+    stough_test_draw(mut b,d,v,l,1774044000000)
+    let walk=0i32
+    for n in 20i32..46 {
+        let p=stough_at(v,20.0,n.to_f64(),0.0)
+        let at=(1280*p.y.to_i32()+p.x.to_i32()).to_u64()
+        assert a[at]==b[at]
+        if a[at]!=0x636444 {walk+=1}
+    }
+    assert walk>20
+    for (dx,dy) in [(601i32, -9i32),( -584,14),(7,387),(0, -390)] {
+        let q=la_ground(v,640.0+dx.to_f64(),416.0+dy.to_f64())
+        let shift=LaView{east:q.x,north:q.y,zoom:v.zoom}
+        stough_test_draw(mut b,d,shift,l,ms)
+        for y in std.num.max(0, -dy)..std.num.min(832,832-dy) {
+            for x in std.num.max(0, -dx)..std.num.min(1280,1280-dx) {
+                assert b[(1280*y+x).to_u64()]==a[(1280*(y+dy)+x+dx).to_u64()]
+            }
+        }
+    }
+}
+
+test "Stough Canyon reads at both scales and rewinds after the posted closure" {
+    let a=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(a.len(),0u16)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let ms=1773698400000i64
+    let closed=1774044000000i64
+    // Fix the sun to count only changes at the trailhead.
+    let l=basin_light(la_date(ms),Conditions{})
+    for z in [7.0f64,14.0] {
+        let v=LaView{east: -5710.0,north:17775.0,zoom:z}
+        stough_test_draw(mut a,d,v,l,ms)
+        let _=convert(mut pixels,a,mut keys)
+        assert ascii_frame(pixels)
+        let first=pixels.clone()
+        stough_test_draw(mut a,d,v,l,ms+750)
+        assert convert(mut pixels,a,mut keys)>6 && ascii_frame(pixels)
+        stough_test_draw(mut a,d,v,l,closed)
+        assert convert(mut pixels,a,mut keys)>17 && ascii_frame(pixels)
+        stough_test_draw(mut a,d,v,l,closed+750)
+        assert convert(mut pixels,a,mut keys)==0
+        stough_test_draw(mut a,d,v,l,ms)
+        assert convert(mut pixels,a,mut keys)>17 && ascii_frame(pixels)
+        for i in 0u64..pixels.len() {assert pixels[i]==first[i]}
+    }
+}
