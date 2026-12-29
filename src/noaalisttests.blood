@@ -7,8 +7,12 @@ priv fn noaa_test_bytes(s:str)->Vec<u8> {
 }
 
 priv fn noaa_test_xml(cloud:bool,content:str,count:i32,cut:bool)->Vec<u8> {
+    noaa_test_xml_at(1707166800000,cloud,content,count,cut)
+}
+
+priv fn noaa_test_xml_at(hour:i64,cloud:bool,content:str,count:i32,cut:bool)->Vec<u8> {
     let bucket=noaa_bucket(cloud)
-    let prefix=noaa_prefix(1707166800000,cloud,false)
+    let prefix=noaa_prefix(hour,cloud,false)
     let flag=if cut {"true"} else {"false"}
     let root="<ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">"
     let head="<Name>${bucket}</Name><Prefix>${prefix}</Prefix><KeyCount>${count}</KeyCount>"
@@ -63,6 +67,25 @@ test "NOAA catalogue never rounds a satellite scan back into the previous second
     assert a.at==0 && b.at==t+300 && b.n==96 && b.posted==1707170108
     assert !noaa_eligible(b,true,t+1200001,false) && noaa_eligible(b,true,t+1200000,false)
     assert noaa_listing(raw,false,hour,t+1000,false) is .None
+}
+
+test "NOAA catalogue retains supported cloud scans beside a zero span mode 4 row" {
+    let h=1707145200000i64
+    let p=noaa_prefix(h,true,false)
+    let span="G18_s20240361520224_e20240361520224_c20240361525525.nc"
+    let skip=noaa_test_row("${p}OR_ABI-L2-ACMC-M4_${span}","2024-02-05T15:26:12.000Z","2971458","")
+    let bad=noaa_test_row("${p}OR_ABI-L2-ACMC-M6_${span}","2024-02-05T15:26:12.000Z","2971458","")
+    let ok=noaa_test_row("${p}OR_ABI-L2-ACMC-M6_G18_s20240361556190_e20240361558563_c20240361559493.nc",
+        "2024-02-05T16:00:01.000Z","2943392","")
+    let now=1707149458300i64
+    let mixed=noaa_test_xml_at(h,true,"${skip}${ok}",2,false)
+    let .Some(chosen)=noaa_listing(mixed,true,h,now,true) else {assert false;return}
+    assert chosen.at==h+3536300 && chosen.size==2943392
+    let only=noaa_test_xml_at(h,true,skip,1,false)
+    let .Some(empty)=noaa_listing(only,true,h,now,false) else {assert false;return}
+    assert empty.at==0 && empty.n==0
+    let invalid=noaa_test_xml_at(h,true,"${bad}${ok}",2,false)
+    assert noaa_listing(invalid,true,h,now,false) is .None
 }
 
 test "NOAA catalogue rejects mixed, partial, unsorted, duplicate or oversized keys and pages" {
