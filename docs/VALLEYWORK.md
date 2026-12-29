@@ -548,3 +548,29 @@ Next check the same samples with the deployed worker. For the remaining
 pale ground, exclude roof edges and living vegetation before comparing
 the clear ground samples. Leave the night exposure and original source
 bytes in place.
+
+### A drive, a crosswalk and an arena
+
+The [Palazzo arrival](PALAZZO.md), [Flamingo buses](STRIP202.md) and
+[Horseman’s Park](BARRELS.md) bring the [guide](EVENTS.md) to 189 entries.
+The arena comes from the other machine’s published change `25595bb`.
+Register it once as the valley loads. Keep the newer Silverado forecourt
+and extended shadow bounds. The live city uses the normal clock. Use
+the May 8, 2026 replay for the rodeo.
+
+All 1,869 departures matched the published GTFS calendar in the test
+period. A check of 85,103 passing positions found no bus overlaps, and
+145,255 successive measurements showed no sideways drift at a stop.
+The bus times are scheduled. The passing cars and the rides are simulated.
+
+The release passed 1,978 macOS and 1,973 Linux guards, with 525 ASCII
+frames on each. The native hosts and the full browser matched all 48
+tested views, including 44 on the smaller map. Two Mac launches each
+ran 96 updates across four backing sizes. Home repeated after two-way
+travel. Under simultaneous builds, one window submission took 348 ms.
+Recheck timing separately from builds before drawing a performance
+conclusion. The gallery verified 30 Pages files and 31 archived files.
+
+The browser release from `8084936` matched the tested 48 full and 44
+city views again using the published code. Check the later pavement
+release when it reaches Pages, then compare the new arena and bus clips.
