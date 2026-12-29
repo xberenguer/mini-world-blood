@@ -104,6 +104,8 @@ const stormViews = {
 };
 if (region && observations) {
   for (const [id,hash] of [
+    ['stadium-pass','#view=1707694196600,1280,1344,wx'],
+    ['stadium-field','#view=1707496350000,1280,1344,wx'],
     ['puebla','#view=1693696258500,-1604,-8354,wx'],
     ['kyle','#view=1694111672000,-31829,9715,wx'],
     ['kyle-leave','#view=1694301749000,-31829,9715,wx']
