@@ -1,0 +1,122 @@
+namespace projector
+
+// A settled weather selection may supply a local surface effect.
+// Keep the station's issue time distinct from the exact sampling time.
+@derive(Copy,Eq)
+struct VegasDust {
+    sampled:i64=0,observed:i64=0,site:u64=REGION_SITES
+    x:i32=0,y:i32=0,flow:RegionDust=RegionDust{}
+}
+
+fn vegas_dust_reading(book:RegionBook,p:Pan,ms:i64,air:RegionAir)->VegasDust {
+    if p.x<= -2560 || p.y<= -1664 || !beyond_plate(p) || !valley_city_bounds(p.x,p.y) {return VegasDust{}}
+    let f=region_dust_flow(region_now(book,ms),air,ms)
+    if f.amount<0.5 {return VegasDust{}}
+    VegasDust{sampled:ms,observed:air.sky.at,site:air.site,x:p.x,y:p.y,flow:f}
+}
+
+fn vegas_dust_select(mut cache:ProjectionCache,selected:VegasSky,p:Pan,
+        real:i64,ms:i64,dial:CityDial) {
+    let d=selected.dust
+    let active=ms>0 && ms<=real && !dial.running && ms==selected_time(real,dial) &&
+        d.sampled==ms && d.x==p.x && d.y==p.y && selected.source.site<REGION_SITES &&
+        d.site==selected.source.site && d.observed==selected.source.at &&
+        d.observed==selected.sky.at && vegas_fresh(d.observed,ms)
+    // The immutable survey crop survives. Rebuild its animated working
+    // copy each active frame and once more on exit, even at a held pan.
+    cache.far=false
+    cache.south.dust=if active {d.flow} else {RegionDust{}}
+}
+
+// Every visible source tap must be an open SUN1 receiver. Additional
+// VIB1 and VLB1 walls and roofs are recorded separately from SUN1.
+@overflow(wrap)
+priv fn vegas_dust_mask(mut mask:[u8],sun:[u8],east:EastHouses,left:i32,y:i32,bands:i32) {
+    let u=left-NORTH_LEFT
+    let v=y-NORTH_TOP
+    let end=if bands>=3 {VALLEY_RIGHT} else {MAP_RIGHT}
+    let limit=if y<0 || y>=VALLEY_BASE || (bands<3 && y>=MAP_H) {0} else {end-left}
+    let begin=if y<832 {1380-left} else { -left}
+    let base=33u64+((v/2)*SOLAR_W*2).to_u64()
+    for i in 0i32..1281 {
+        if i<begin || i>=limit {mask[i.to_u64()]=0;continue}
+        let col=u+i
+        let at=base+(col-(col&1)).to_u64()
+        mask[i.to_u64()]=(sun[at]>>((col&1)+2*(v&1)).to_u8())&1
+    }
+    if east.minute<0 || east.ink.len()!=EAST_WORDS {return}
+    let row=y-VALLEY_TILE_TOP
+    let at=left
+    while at<left+1281 {
+        let x=at-VALLEY_TILE_LEFT
+        let width=std.num.min(left+1281-at,256-x%256)
+        let slot=east_slot(x/256,row/256)
+        if east.ids[slot]==1+(row/256)*128+x/256 {
+            let src=slot*65536+((row%256)*256+x%256).to_u64()
+            for j in 0u64..width.to_u64() {
+                if east.ink[src+j]>=EAST_SURFACE {mask[(at-left).to_u64()+j]=0}
+            }
+        }
+        at+=width
+    }
+}
+
+// Anchor the interpolation lattice in map samples. Project short
+// (32-sample) row segments to UTM using the actual Vegas registration.
+priv fn vegas_dust_band(mut band:[u32],f:RegionDust,panx:i32,pany:i32) {
+    let b=vegas_weather_point(Pan{x:panx,y:pany})
+    for i in 0i32..41 {
+        let a=b
+        b=vegas_weather_point(Pan{x:panx+(i+1)*64,y:pany})
+        for j in 0i32..std.num.min(8,322-i*8) {
+            let u=j.to_f64()*0.125
+            let p=MapPin{x:ridge_lerp(a.x,b.x,u),y:ridge_lerp(a.y,b.y,u)}
+            band[(8*i+j).to_u64()]=region_dust_at(f,p,0.0)
+        }
+    }
+}
+
+// Apply to temporary ground after projection, before district activity.
+// No changes to the master exposures, their registration or the Strip.
+@overflow(wrap)
+fn vegas_dust_ground(mut view:[u32],map:South,p:Pan,light:i32) {
+    if p.x<= -2560 || p.y<= -1664 || !beyond_plate(p) || !valley_city_bounds(p.x,p.y) ||
+        map.dust.amount<0.5 || view.len()!=1280*832 || light<0 || light>65536 {return}
+    let .Some(sun)=map.solar.data else {return}
+    if !solar_grid_matches(sun,map.survey_time) {return}
+    let tint=twilight(0xd9bb8c,0x79604b,((light+128)/256).to_u32())
+    let i=p.x&7
+    let j=p.y&7
+    let left=survey_left(p.x)
+    let top=NORTH_TOP+(p.y-PAN_NORTH)/2
+    let across=(i&1).to_u64()
+    let down=(j&1).to_u64()*1281
+    let mask=[0u8;2562]
+    let band=[0u32;644]
+    let line=[0u32;322]
+    if down>0 {vegas_dust_mask(mut mask[..1281],sun,map.east,left,top,map.solar.bands)}
+    vegas_dust_band(mut band[..322],map.dust,p.x-i-1280,p.y-j-832)
+    for row in 0i32..832 {
+        let y=row*2+j
+        let a=((y>>3)&1).to_u64()*322
+        let b=322-a
+        if row==0 || (y&7)<2 {
+            vegas_dust_band(mut band[b..b+322],map.dust,p.x-i-1280,p.y-j-832+(y& -8)+8)
+        }
+        let s=if down==0 {0u64} else {((row+1)&1).to_u64()*1281}
+        let t=down-s
+        vegas_dust_mask(mut mask[s..s+1281],sun,map.east,left,top+row+(j&1),map.solar.bands)
+        let v=(y&7).to_u32()
+        for k in 0u64..322 {line[k]=band[a+k]*(8-v)+band[b+k]*v}
+        for col in 0u64..1280 {
+            if (mask[s+col]&mask[s+col+across]&mask[t+col]&mask[t+col+across])==0 {continue}
+            let k=row.to_u64()*1280+col
+            if view[k]==0 || view[k]==0x060912 {continue}
+            let x=2*col+i.to_u64()
+            let index=x>>3
+            let u=(x&7).to_u32()
+            let q=(line[index]*(8-u)+line[index+1]*u+32)>>6
+            view[k]=twilight(tint,view[k],q)
+        }
+    }
+}

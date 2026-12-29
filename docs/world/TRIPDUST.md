@@ -42,3 +42,24 @@ The car reaches the crossing 300.759 seconds later.
   seconds shifts the pattern about 83 left and 119 up. Both agreed to the
   nearest pixel in a comparison of the finished ASCII frames with and
   without the layer. Vehicles, buildings and decks draw above the dust.
+
+## The same moment in Las Vegas
+
+With the public valley survey and the same archive, compare the I-15
+crossing and the airport at 05:46 UTC, then the airport at 09:00 UTC.
+These times select the frame directly. The clearest movement is over
+the dark ground between the illuminated runways.
+
+```sh
+./projector --weather-proof 1677044760000 2543 2342
+./projector --weather-proof 1677044760000 3365 1715
+./projector --weather-proof 1677056400000 3365 1715
+```
+
+The [Vegas pass](../../src/vegasdust.blood) projects the broad streaks
+in the same UTM coordinates as the drive. Every contributing sample
+must be open ground in SUN1, including both sides of a half-sample pan.
+The pass also excludes raised VIB1 and VLB1 surfaces and the central
+plate. Traffic and foreground activity draw afterwards. A change in
+station, report time, camera or scene time invalidates an earlier sample.
+Switching weather off restores the original ground even at a held camera.
