@@ -1,0 +1,61 @@
+namespace projector
+
+// CBS Los Angeles reported 3 mph eastbound between Rosemead Boulevard
+// and Huntington Drive at 08:00 PST on February 6, 2024. This short
+// queue upstream of Baldwin Avenue illustrates that minute. Its length,
+// timing on either side and brake lamps are modeled. See docs/la/ARCADIA.md.
+const LA_ARCADIA_MS:i64=1707235200000
+
+@derive(Copy)
+struct LaArcadia {
+    centre:f64=0.0,velocity:f64=0.0,loss:f64=0.0,rate:f64=0.0
+}
+
+priv fn la_arcadia(path:LaHighway,ms:i64,from:f64,until:f64)->LaArcadia {
+    if path.id!=6 || path.first!=1153 || path.end!=1504 ||
+            ms<=LA_ARCADIA_MS-300000 || ms>=LA_ARCADIA_MS+360000 ||
+            until<=46799.0 || from>=50501.0 {return LaArcadia{}}
+    let t=(ms-LA_ARCADIA_MS).to_f64()*0.001-30.0
+    let sign=if t<0.0 {1.0f64} else { -1.0}
+    let age=std.f64.abs(t)
+    let edge=std.f64.max(0.0,age-30.0)
+    let u=edge/300.0
+    // The occupied fraction of the ordinary spacing stays above 13%.
+    // Let the compression travel upstream so the moving cars reach
+    // 3 mph without bringing adjacent roofs into contact.
+    let wave=(0.135*17.1-3.0*0.44704)/0.865
+    let coast=std.f64.min(1.0,edge/30.0)
+    let travel=std.f64.min(age,30.0)+30.0*(coast-call_integral(coast))
+    LaArcadia{centre:48650.0+sign*wave*travel,
+        velocity: -wave*(1.0-la_101_taper(coast)),
+        loss:0.865*(1.0-la_101_taper(u)),rate:sign*0.865*6.0*u*(1.0-u)/300.0}
+}
+
+// The derivative gives the speed used for spray. Ease off the brakes
+// as the queue reaches its crawl and recover the original positions
+// before leaving the reported corridor. The map preserves ticket order.
+priv fn la_arcadia_move(q:LaArcadia,free:f64,speed:f64)->(f64,f64,i32) {
+    if q.loss<=0.0 {return (free,speed,0)}
+    let s=free-q.centre
+    let d=std.f64.abs(s)
+    if d>=1800.0 {return (free,speed,0)}
+    let shift=d
+    let slope=1.0f64
+    if d>600.0 {
+        // Spread the recovery over 1,200 m. A linear middle with
+        // quadratic ends limits the peak speed on the outer approach.
+        let x=1800.0-d
+        let near=std.f64.min(x,1200.0-x)
+        let a=if near<150.0 {near*near/300.0} else {near-75.0}
+        shift=465.0*(if x<600.0 {a} else {1050.0-a})/1050.0
+        slope= -465.0*std.f64.min(1.0,near/150.0)/1050.0
+    } else if d>330.0 {
+        let u=(d-330.0)/270.0
+        shift=d-270.0*call_integral(u)
+        slope=1.0-la_101_taper(u)
+    }
+    if s<0.0 {shift= -shift}
+    let v=speed-q.rate*shift-q.loss*slope*(speed-q.velocity)
+    let lights=la_101_taper((s+600.0)/120.0)*la_101_taper(( -130.0-s)/210.0)
+    (free-q.loss*shift,v,std.f64.round(250.0*q.loss*lights).to_i32())
+}

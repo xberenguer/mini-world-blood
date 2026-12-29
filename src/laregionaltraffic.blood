@@ -31,6 +31,11 @@ priv fn la_highway_paint(mut view:[u32],depth:[u16],v:LaView,p:LaVehiclePin,
 
 priv fn la_highway_weather(mut view:[u32],depth:[u16],v:LaView,p:LaVehiclePin,
         pass:RimPass,day:i32,weight:f64,behind:f64,ahead:f64,decks:[LaDeck],track:LaWetTrack)->bool {
+    la_highway_brakes(mut view,depth,v,p,pass,day,weight,behind,ahead,decks,track,0)
+}
+
+priv fn la_highway_brakes(mut view:[u32],depth:[u16],v:LaView,p:LaVehiclePin,
+        pass:RimPass,day:i32,weight:f64,behind:f64,ahead:f64,decks:[LaDeck],track:LaWetTrack,brake:i32)->bool {
     let z=v.zoom
     let center=la_xy(v,p.east,p.north,0.0)
     let bound=5.0*z+2.0
@@ -43,7 +48,7 @@ priv fn la_highway_weather(mut view:[u32],depth:[u16],v:LaView,p:LaVehiclePin,
     let extra=0.52*track.wet.surface
     let detail=la_101_taper((z-1.0+extra)/(1.4+extra))
     if detail>0.0 {
-        shown=la_vehicle_weather(mut view,depth,decks,v,p,pass,1,day,0,weight*detail,track)
+        shown=la_vehicle_weather(mut view,depth,decks,v,p,pass,1,day,brake,weight*detail,track)
         if detail>=1.0 {return shown}
     }
     let fx=0.277079*p.de-0.267761*p.dn
@@ -100,14 +105,19 @@ priv fn la_highway_span(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],v:LaVi
         decks:[LaDeck],track:LaWetTrack)->i32 {
     let from=if begin==path.first {0.0} else {la_link_end(survey,begin-1)}
     let until=la_link_end(survey,end-1)
-    let first=std.num.max(0i64,la_highway_cut(flow,now-until,n)-2)
-    let last=std.num.min(n,la_highway_cut(flow,now-from,n)+2)
+    let queue=la_arcadia(path,track.ms,from,until)
+    // Invert the ordinary distance clock over the full displacement.
+    // Test the moved position against this span to keep tile ownership.
+    let reach=465.0*queue.loss
+    let first=std.num.max(0i64,la_highway_cut(flow,now-until-reach,n)-2)
+    let last=std.num.min(n,la_highway_cut(flow,now-from+reach,n)+2)
     let salt=auto_seed(path.id,9121).to_i64()
     let j=first+(fleet.step-(first+salt)%fleet.step)%fleet.step
     let seen=0i32
     while j<last {
         let pass=la_highway_pass(path,flow.hour,n,j)
-        let at=now-la_101_distance(flow,pass.stamp)
+        let free=now-la_101_distance(flow,pass.stamp)
+        let (at,speed,brake)=la_arcadia_move(queue,free,track.speed)
         let opacity=if ((j+salt)/fleet.step)%2==0 {1.0} else {fleet.soft}
         j+=fleet.step
         if at<from || at>=until || opacity<=0.0 {continue}
@@ -122,7 +132,9 @@ priv fn la_highway_span(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],v:LaVi
         if b<=a {continue}
         let pin=la_highway_pin(roads,la_link_key(survey,lo),(at-a)/(b-a))
         let alpha=opacity*la_highway_fade(pin,at,path.length,v.zoom,active)
-        if alpha>0.0 && la_highway_weather(mut view,depth,v,pin,pass,day,alpha,at-a,b-at,decks,track) {seen+=1}
+        let wake=track
+        wake.speed=speed
+        if alpha>0.0 && la_highway_brakes(mut view,depth,v,pin,pass,day,alpha,at-a,b-at,decks,wake,brake) {seen+=1}
     }
     seen
 }

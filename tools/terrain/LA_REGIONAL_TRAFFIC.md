@@ -32,7 +32,7 @@ The [Caltrans Traffic Census Program](https://dot.ca.gov/programs/traffic-operat
 | I-605 | 7020 | Beverly Blvd | 237,000 | 15,200 |
 | I-710 | 7114 | I-405 | 176,000 | 11,300 |
 
-Every ordinary 24-hour simulation day conserves the reference daily total. Weekdays assign the peak number to both 08:00 and 17:00 Pacific time. The remainder and the weekend hours follow the local US 101 model. The Pacific clock observes daylight saving changes. Speeds, headways, vehicle types and hourly variation are simulated. Current congestion and closures are unknown.
+Every ordinary 24-hour simulation day conserves the reference daily total. Weekdays assign the peak number to both 08:00 and 17:00 Pacific time. The remainder and the weekend hours follow the local US 101 model. The Pacific clock observes daylight saving changes. Speeds, headways, vehicle types and hourly variation are simulated. The [February 6 Arcadia replay](../../docs/la/ARCADIA.md) uses a reported eastbound speed on I-210. Current congestion and closures are unknown.
 
 A single stream follows each direction's centerline. At zoom 1 and above, one in eight admissions supplies an individual moving vehicle. Smaller scales retain progressively sparser subsets, with the same vehicle identities when panning or replaying. Lights and bodies fade out before path ends and active detailed districts. Vehicles remain on their assigned road axes. The model omits lane changes and ramp maneuvers.
 
