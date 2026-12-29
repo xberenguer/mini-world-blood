@@ -109,6 +109,13 @@ fn planet_wash(mut out:[u32],under:[u32],v:LaView,wide:bool) {
     }
 }
 
+// The working frame is already lit. Keep both 8-bit interpolation
+// rounds in the original order, including the last half-texel.
+@inline
+priv fn valley_sample(field:[u32],i:u64,a:u32,b:u32)->u32 {
+    twilight(twilight(field[i+1281],field[i+1280],a),twilight(field[i+1],field[i],a),b)
+}
+
 // Resample the moving valley BEFORE conversion to glyphs. The margin
 // belongs to the lower-resolution survey. Do not repeat edge texels.
 fn planet_overlay(mut out:[u32],under:[u32],valley:[u32],w:PlanetWindow,alt:f64) {
@@ -130,6 +137,33 @@ fn planet_overlay(mut out:[u32],under:[u32],valley:[u32],w:PlanetWindow,alt:f64)
     let hi=((RIDGE_RIGHT.to_f64()/2.0+1280.0)-first.x)/f+640.0
     let top=(RIDGE_TOP.to_f64()/2.0-first.y)/f+416.0
     let bottom=((RIDGE_BOTTOM.to_f64()/2.0+832.0)-first.y)/f+416.0
+    // The pose is separable. Source columns and the west/east fade
+    // are identical on all 832 rows. The interior has one opacity per
+    // row, while the two margins still need both independent fades.
+    let source=[0u64;1280]
+    let blend=[0u32;1280]
+    let fade=[0.0f64;1280]
+    let first_x=east
+    let last_x=west
+    let middle=east
+    let limit=west
+    for x in west..east {
+        let xx=(x.to_f64()+0.5-x0)/w.scale
+        if xx<0.0 || xx>=1280.0 {continue}
+        let fx=std.f64.clamp(xx-0.5,0.0,1278.99999)
+        let j=x.to_u64()
+        source[j]=fx.to_u64()
+        blend[j]=((fx-source[j].to_f64())*256.0).to_u32()
+        fade[j]=roof_curve(std.f64.min(xx-lo,hi-xx)/soft)
+        first_x=std.num.min(first_x,x)
+        last_x=x+1
+        if fade[j]==1.0 {
+            middle=std.num.min(middle,x)
+            limit=x+1
+        }
+    }
+    if first_x>=last_x {return}
+    if middle>=limit {middle=last_x;limit=last_x}
     for y in north..south {
         let yy=(y.to_f64()+0.5-y0)/w.scale
         if yy<0.0 || yy>=832.0 {continue}
@@ -137,17 +171,25 @@ fn planet_overlay(mut out:[u32],under:[u32],valley:[u32],w:PlanetWindow,alt:f64)
         let line=fy.to_u64()*1280
         let b=((fy-fy.to_u64().to_f64())*256.0).to_u32()
         let row=y.to_u64()*1280
-        let dy=std.f64.min(yy-top,bottom-yy)
-        for x in west..east {
-            let xx=(x.to_f64()+0.5-x0)/w.scale
-            if xx<0.0 || xx>=1280.0 {continue}
-            let fx=std.f64.clamp(xx-0.5,0.0,1278.99999)
-            let a=((fx-fx.to_u64().to_f64())*256.0).to_u32()
-            let i=line+fx.to_u64()
-            let rgb=twilight(twilight(valley[i+1281],valley[i+1280],a),twilight(valley[i+1],valley[i],a),b)
-            let edge=roof_curve(dy/soft)*roof_curve(std.f64.min(xx-lo,hi-xx)/soft)
-            let k=row+x.to_u64()
-            out[k]=earth_tint(out[k],rgb,weight*edge)
+        let vertical=roof_curve(std.f64.min(yy-top,bottom-yy)/soft)
+        let alpha=(weight*vertical*256.0+0.5).to_u32()
+        if alpha==256 {
+            for j in middle.to_u64()..limit.to_u64() {
+                out[row+j]=valley_sample(valley,line+source[j],blend[j],b)
+            }
+        } else {
+            for j in middle.to_u64()..limit.to_u64() {
+                let rgb=valley_sample(valley,line+source[j],blend[j],b)
+                out[row+j]=twilight(rgb,under[row+j],alpha)
+            }
+        }
+        for side in 0i32..2 {
+            let left=if side==0 {first_x} else {limit}
+            let right=if side==0 {middle} else {last_x}
+            for j in left.to_u64()..right.to_u64() {
+                let rgb=valley_sample(valley,line+source[j],blend[j],b)
+                out[row+j]=earth_tint(under[row+j],rgb,weight*(vertical*fade[j]))
+            }
         }
     }
 }
