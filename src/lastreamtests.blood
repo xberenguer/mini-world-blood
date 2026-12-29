@@ -93,3 +93,44 @@ test "LA page overview culling leaves every visible ground sample and a resampli
     }
     assert covered>100 && covered<160*104
 }
+
+test "LA cached pan rows retain fractional lighting and foreground depth across skips and soft edges" {
+    let samples=1280u64*99
+    let p=LaSheet{rgb:Vec.filled(samples,0u32),z:Vec.filled(samples,0u16)}
+    for i in 0u64..samples {
+        p.rgb[i]=((i*123571+i*i*191)&0xffffff).to_u32()
+        p.z[i]=((i*17+11)&65535).to_u16()
+    }
+    for soft in [false,true] {
+        let fast=LaScene{base:Vec.filled(samples,0x528761u32),surface:Vec.filled(0,0u32),
+            depth:Vec.filled(samples,7u16),pixels:Vec.filled(0,0u32),keys:Vec.filled(0,0u64)}
+        let reference=LaScene{base:Vec.filled(samples,0x528761u32),surface:Vec.filled(0,0u32),
+            depth:Vec.filled(samples,7u16),pixels:Vec.filled(0,0u32),keys:Vec.filled(0,0u64)}
+        for step in 0i32..4 {
+            let x=(step-2).to_f64()*0.1875
+            let y=step.to_f64()*0.125
+            let r=LaRect{x:x,y:y,left:if soft {20} else {0},right:if soft {1260} else {1280},bottom:96}
+            let skip=LaRect{left:69+step*32,right:900+step*113,top:15,bottom:59}
+            la_transfer(mut fast,p,r,skip,LaView{},soft)
+            // Force the scalar zoom loop. At these phases the perturbation
+            // stays below both the next 1/256 step and nearest depth tap.
+            r.scale=1.000000002
+            la_transfer(mut reference,p,r,skip,LaView{},soft)
+            for k in 0u64..samples {
+                assert fast.base[k]==reference.base[k] && fast.depth[k]==reference.depth[k]
+            }
+        }
+    }
+}
+
+test "LA street interval hints cannot change a boundary, reverse seek or separate arm" {
+    let times=Vec.filled(LA_TRIP_RUN+64,0u8)
+    for i in 0u64..16 {std.bytes.store_u32_le_slice(mut times,LA_TRIP_RUN+4*i,(i*i*1001).to_u32())}
+    for clock in [0i64,1001,49049,49048,120120,11999,1001,225225,243000,0] {
+        for hint in [0u64,4,5,6,7,8,14,15,4294967295] {
+            assert la_street_segment(times,0,15,clock,hint)==la_street_seek(times,0,15,clock)
+            assert la_street_segment(times,5,11,clock,hint)==la_street_seek(times,5,11,clock)
+        }
+    }
+    assert la_street_segment(times,0,15,49049,6)==7
+}

@@ -223,8 +223,14 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     let orders=std.sync.Channel<LaOrder>.new(1)
     let edges=std.sync.Channel<LaOrder>.new(1)
     let results=std.sync.Channel<LaSheet>.new(4)
+    // Reserve room for the display, two scenery workers and the
+    // intercity roof task before taking a slot for local traffic.
+    let streets=LaStreetPool{enabled:threaded && std.tasks.Tasks.width()>4,
+        requests:std.sync.Channel<LaStreetRequest>.new(1),
+        replies:std.sync.Channel<LaStreetBook>.new(1)}
     let status=0i32
     scope {
+        let vehicles=fork {if streets.enabled {la_street_worker(streets,survey)}}
         let job=fork {if threaded {la_worker(survey,orders,results)}}
         let guard=fork {if parallel && threaded {la_worker(survey,edges,results)}}
     while Back.visible(window)!=0 && Back.valid(monitor)!=0 {
@@ -337,7 +343,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
                 atlas.was_map=false
                 if box.near {window_layers(mut city,day,night,margin_day,margin_night,rtc,real,effective,live,false)}
                 let weather=if current_clock(city.dial) {effective} else {Conditions{}}
-                if atlas_frame(mut atlas,survey,orders,edges,results,threaded,parallel,city.now,city.phase,monotonic,box,city.lens.field,city.ridges.traffic,weather) {
+                if atlas_frame(mut atlas,survey,orders,edges,results,streets,threaded,parallel,city.now,city.phase,monotonic,box,city.lens.field,city.ridges.traffic,weather) {
                     if deliver_picture(mut gpu,mut buffers,picture,builder,atlas.scene.pixels,atlas.scene.keys)==0 {status=1;break}
                 }
                 continue
@@ -387,12 +393,17 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         std.sync.Channel.close(orders)
         std.sync.Channel.close(edges)
         std.sync.Channel.close(results)
+        std.sync.Channel.close(streets.requests)
+        std.sync.Channel.close(streets.replies)
+        std.tasks.Task.join_ok(move vehicles)
         std.tasks.Task.join_ok(move guard)
         std.tasks.Task.join_ok(move job)
     }
     std.sync.Channel.release(move orders)
     std.sync.Channel.release(move edges)
     std.sync.Channel.release(move results)
+    std.sync.Channel.release(move streets.requests)
+    std.sync.Channel.release(move streets.replies)
     status
 }
 fn draw_view(mut frame:[u32],mut view:[u32],base:[u32],day:[u32],wings:[u32],now:i64,phase:i64,t:VegasTime,sky:Conditions,rtc:Timetable,pan:Pan,rooms:[RoomReturn],live:Observations,mut coachview:CoachView,mut pix:[u32],mut prev:[u64],mut tiles:u64,mut snapshot:ProjectionCache,mut sides:[u32])->i32 {

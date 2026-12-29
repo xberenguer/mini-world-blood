@@ -50,28 +50,35 @@ fn la_trip_visible(pavement:u32,active:u32)->bool {
     if zones&1!=0 {active&1==0} else {zones&active==0}
 }
 
-fn la_street_car(mut view:[u32],depth:[u16],map:LaSurvey,v:LaView,day:i32,active:u32,
-        r:RimRoute,i:u64,cm:f64,ride:CityRide,opacity:f64,wilcox:[LaDeck])->bool {
+// Placement depends on the camera and ticket clock. Visibility depends
+// on the final roof heights and the roadway painted below each car.
+@derive(Copy)
+struct LaStreetPaint {
+    center:MapPin,pin:LaVehiclePin,trip:RimPass,alpha:f64,clip:LaCarClip,under:bool
+}
+
+priv fn la_prepare_car(mut cars:Vec<LaStreetPaint>,map:LaSurvey,v:LaView,day:i32,active:u32,
+        r:RimRoute,i:u64,cm:f64,ride:CityRide,opacity:f64) {
     let at=LA_TRIP_POINTS+20*i
     let pav=std.bytes.load_u32_le(map.street.paths,at+12)
-    if !la_trip_visible(pav,active) {return false}
+    if !la_trip_visible(pav,active) {return}
     let key=(pav&0xfffff).to_u64()
     let tier=((pav>>22)&7).to_u64()
     let source=((pav>>20)&3).to_u64()
-    if source==0 && tier==5 && (v.zoom<=0.21 || la_street_alley(key)!=0) {return false}
+    if source==0 && tier==5 && (v.zoom<=0.21 || la_street_alley(key)!=0) {return}
     let attr=LA_TRIP_ATTR+16*(la_trip_read(map.street.paths,at+16)&0xffffff)
     let flags=map.street.paths[attr+12]
-    if flags&8!=0 {return false}
+    if flags&8!=0 {return}
     let a=la_street_mark(map.street.paths,i)
     let b=la_street_mark(map.street.paths,i+1)
     let t=std.f64.clamp((cm-a.to_f64())/(b-a).to_f64(),0.0,1.0)
     let span=la_trip_span(map.street.paths,i,t)
-    if span.length<=0.0 {return false}
+    if span.length<=0.0 {return}
     let mid=la_xy(v,span.pin.east,span.pin.north,0.0)
     let radius=4.0+8.0*v.zoom
-    if mid.x< -radius || mid.y< -radius || mid.x>=1280.0+radius || mid.y>=832.0+radius {return false}
+    if mid.x< -radius || mid.y< -radius || mid.x>=1280.0+radius || mid.y>=832.0+radius {return}
     let half=la_trip_half(map,source,tier,key)
-    if half<0.4 {return false}
+    if half<0.4 {return}
     let shared=la_trip_shared(flags,map.street.opposed,i)
     let side=la_trip_offset(half,shared,r.count,ride.point)
     let along=t*span.length
@@ -84,7 +91,7 @@ fn la_street_car(mut view:[u32],depth:[u16],map:LaSurvey,v:LaView,day:i32,active
     if source==0 {alpha*=la_regional_style(tier,v.zoom,day.to_u32()).opacity}
     let end=la_street_mark(map.street.paths,r.first+r.points-1).to_f64()
     alpha*=la_101_taper(std.f64.min(cm,end-cm)/1050.0)
-    if alpha<=0.0 {return false}
+    if alpha<=0.0 {return}
     // Blend the offset vector through the join. A change from divided
     // to shared pavement must occur at the same place for both links.
     let right=MapPin{x:p.dn*side,y: -p.de*side}
@@ -117,12 +124,24 @@ fn la_street_car(mut view:[u32],depth:[u16],map:LaSurvey,v:LaView,day:i32,active
     p.east+=right.x
     p.north+=right.y
     let center=la_xy(v,p.east,p.north,0.0)
-    // Only the surveyed lower road passes under the pair at SR 60.
-    // Visibility never advances or cancels a trip.
-    if source==0 && key==433538 {
-        return la_highway_paint(mut view,depth,v,center,p,ride.trip,day,alpha,clip,wilcox)
+    cars.push(LaStreetPaint{center:center,pin:p,trip:ride.trip,alpha:alpha,
+        clip:clip,under:source==0 && key==433538})
+}
+
+priv fn la_paint_cars(mut view:[u32],depth:[u16],v:LaView,day:i32,cars:[LaStreetPaint],wilcox:[LaDeck])->i32 {
+    let seen=0i32
+    for c in cars {
+        let n=if c.under {wilcox.len()} else {0u64}
+        if la_highway_paint(mut view,depth,v,c.center,c.pin,c.trip,day,c.alpha,c.clip,wilcox[..n]) {seen+=1}
     }
-    la_highway_paint(mut view,depth,v,center,p,ride.trip,day,alpha,clip,[])
+    seen
+}
+
+fn la_street_car(mut view:[u32],depth:[u16],map:LaSurvey,v:LaView,day:i32,active:u32,
+        r:RimRoute,i:u64,cm:f64,ride:CityRide,opacity:f64,wilcox:[LaDeck])->bool {
+    let cars=Vec.with_capacity<LaStreetPaint>(1)
+    la_prepare_car(mut cars,map,v,day,active,r,i,cm,ride,opacity)
+    la_paint_cars(mut view,depth,v,day,cars,wilcox)>0
 }
 
 // Keep a whole street's clock independent of scale. Thin the rendered
@@ -130,16 +149,17 @@ fn la_street_car(mut view:[u32],depth:[u16],map:LaSurvey,v:LaView,day:i32,active
 fn la_street_line(mut view:[u32],depth:[u16],map:LaSurvey,v:LaView,day:i32,active:u32,
         ms:i64,line:LaStreetLine,alpha:f64,wilcox:[LaDeck])->i32 {
     let front=[1000000000000.0f64;8]
-    la_open_line(mut view,depth,map,v,day,active,ms,line,alpha,wilcox,LaOpening{},mut front)
+    let cars=Vec.with_capacity<LaStreetPaint>(0)
+    la_open_line(mut cars,map,v,day,active,ms,line,alpha,LaOpening{},mut front)
+    la_paint_cars(mut view,depth,v,day,cars,wilcox)
 }
 
-priv fn la_open_line(mut view:[u32],depth:[u16],map:LaSurvey,v:LaView,day:i32,active:u32,
-        ms:i64,line:LaStreetLine,alpha:f64,wilcox:[LaDeck],reopen:LaOpening,mut front:[f64])->i32 {
+priv fn la_open_line(mut cars:Vec<LaStreetPaint>,map:LaSurvey,v:LaView,day:i32,active:u32,
+        ms:i64,line:LaStreetLine,alpha:f64,reopen:LaOpening,mut front:[f64]) {
     let r=line.r
     let end=r.first+r.points-1
     let lane=8u64
     let clear=1000000000000.0f64
-    let count=0i32
     let z=std.f64.min(1.0,v.zoom*1.25)
     let lower=if line.begin!=0 {la_street_mark(map.street.paths,r.first).to_f64()} else {0.0}
     let upper=if line.limit!=0 {la_street_mark(map.street.paths,end).to_f64()} else {0.0}
@@ -148,7 +168,7 @@ priv fn la_open_line(mut view:[u32],depth:[u16],map:LaSurvey,v:LaView,day:i32,ac
         if car.point!=lane {lane=car.point;clear=front[lane]}
         let travel=city_traffic_move(map.street.demand,r,car,ms,line.gates)
         if travel.clock<r.anchor || travel.clock>=r.length || clear<=lower {continue}
-        let i=la_street_seek(map.street.demand,r.first,end,travel.clock)
+        let i=la_street_segment(map.street.demand,r.first,end,travel.clock,car.hint.to_u64())
         let cm=la_street_cm(map.street,i,travel.clock)
         if cm>clear {
             cm=clear
@@ -171,9 +191,8 @@ priv fn la_open_line(mut view:[u32],depth:[u16],map:LaSurvey,v:LaView,day:i32,ac
             let sample=auto_seed(car.trip.ticket,4507).to_f64()*0.000001
             weight*=la_101_taper((z-0.8*sample)*5.0)
         }
-        if weight>0.0 && la_street_car(mut view,depth,map,v,day,active,r,i,cm,car,weight,wilcox) {count+=1}
+        if weight>0.0 {la_prepare_car(mut cars,map,v,day,active,r,i,cm,car,weight)}
     }
-    count
 }
 
 fn la_street_traffic(mut view:[u32],depth:[u16],mut book:LaStreetBook,
@@ -183,20 +202,25 @@ fn la_street_traffic(mut view:[u32],depth:[u16],mut book:LaStreetBook,
 
 priv fn dated_la_streets(mut view:[u32],depth:[u16],mut book:LaStreetBook,
         map:LaSurvey,v:LaView,ms:i64,day:i32,active:u32,selected:i64)->i32 {
+    la_prepare_streets(mut book,map,v,ms,day,active,selected)
+    la_paint_cars(mut view,depth,v,day,book.cars,book.under[..book.masks])
+}
+
+priv fn la_prepare_streets(mut book:LaStreetBook,map:LaSurvey,v:LaView,ms:i64,day:i32,
+        active:u32,selected:i64) {
+    book.cars.truncate(0)
+    book.masks=0
     let access=la_road_access(selected)
-    if map.street.paths.len()==0 || v.zoom<=0.12 {return 0}
+    if map.street.paths.len()==0 || v.zoom<=0.12 {return}
     if book.index.len()==0 {book.index=Vec.filled(LA_TRIP_PATHS,0u32)}
-    let under=[LaDeck{};1]
-    let masks=0u64
     if la_regional_grade(v.zoom)>0.0 && grand_in(la_xy(v,10855.0, -2406.0,0.0),120.0*v.zoom+8.0) {
         let spans=[LaRegionalBridge{};18]
         let n=la_regional_bridges(mut spans,map.regional,v)
-        masks=la_regional_street_cover(mut under,spans[..n],433538)
+        book.masks=la_regional_street_cover(mut book.under,spans[..n],433538)
     }
     la_street_hits(mut book.grid,map.street,v)
     let hours=[RimHour{};5]
     for h in 0u64..5 {hours[h]=rim_hour(ms/3600000+h.to_i64()-3)}
-    let seen=0i32
     for i in 0u64..book.grid.hits.len() {
         let hit=book.grid.hits[i]
         let p=464+20*hit.id
@@ -221,15 +245,14 @@ priv fn dated_la_streets(mut view:[u32],depth:[u16],mut book:LaStreetBook,
             while book.arms.len()<=old {book.arms.push(LaStreetLine{})}
             la_open_agenda(mut book.arms[old],map.street,hit,ms,hours,reopen.cut.end,0)
             if book.arms[old].rides.len()>0 {
-                seen+=la_open_line(mut view,depth,map,v,day,active,ms,book.arms[old],weight,
-                    under[..masks],reopen,mut front)
+                la_open_line(mut book.cars,map,v,day,active,ms,book.arms[old],weight,reopen,mut front)
             }
         }
         if cut.end==0 || cut.first>0 {
             let slot=la_street_page(mut book,hit.id)
             la_open_agenda(mut book.lines[slot],map.street,hit,ms,hours,0,cut.first)
             if book.lines[slot].rides.len()>0 {
-                seen+=la_open_line(mut view,depth,map,v,day,active,ms,book.lines[slot],weight,under[..masks],reopen,mut front)
+                la_open_line(mut book.cars,map,v,day,active,ms,book.lines[slot],weight,reopen,mut front)
             }
         }
         if cut.end!=0 {
@@ -237,9 +260,8 @@ priv fn dated_la_streets(mut view:[u32],depth:[u16],mut book:LaStreetBook,
             while book.arms.len()<=cut.slot {book.arms.push(LaStreetLine{})}
             la_open_agenda(mut book.arms[cut.slot],map.street,hit,ms,hours,cut.end,0)
             if book.arms[cut.slot].rides.len()>0 {
-                seen+=la_open_line(mut view,depth,map,v,day,active,ms,book.arms[cut.slot],weight,under[..masks],reopen,mut front)
+                la_open_line(mut book.cars,map,v,day,active,ms,book.arms[cut.slot],weight,reopen,mut front)
             }
         }
     }
-    seen
 }

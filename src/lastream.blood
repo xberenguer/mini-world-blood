@@ -128,7 +128,7 @@ fn la_complete(r:LaRect)->bool {
     r.left==0 && r.top==0 && r.right==1280 && r.bottom==832
 }
 
-@inline
+@inline(always)
 priv fn la_texel(a:[u32],i:u64,u:u32,w:u32)->u32 {
     twilight(twilight(a[i+1281],a[i+1280],u),twilight(a[i+1],a[i],u),w)
 }
@@ -158,7 +158,14 @@ priv fn la_four_row(rgb:[u32],off:u64,k:u32)->simd<u32,4> {
     la_four(std.simd.u32x4.load_slice(rgb,off+1),std.simd.u32x4.load_slice(rgb,off),k)
 }
 
-priv fn la_run(mut out:[u32],mut z:[u16],p:LaSheet,first:u64,last:u64,dest:u64,
+// Previous row's horizontal interpolation at the same subpixel phase.
+// Retain only the strip actually computed. This is local to one page.
+struct LaScan {
+    row:u64=0,start:u64=0,count:u64=0
+    data:[u32;1280]=[0u32;1280]
+}
+
+priv fn la_run(mut scan:LaScan,mut out:[u32],mut z:[u16],p:LaSheet,first:u64,last:u64,dest:u64,
         row:u64,line:u64,w:u32,x0:[u64],xn:[u64],weight:[u32],pan:bool) {
     if last<=first {return}
     let k=first
@@ -173,16 +180,21 @@ priv fn la_run(mut out:[u32],mut z:[u16],p:LaSheet,first:u64,last:u64,dest:u64,
             let off=row+x0[start]
             let d=line+xn[start]
             let u=weight[start]
-            for t in 0u64..(stop-start)/8 {
-                let j=8*t
-                for part in 0u64..8 {z[dest+start+j+part]=p.z[d+j+part]}
+            let count=(stop-start)/8*8
+            let _=std.slice.copy_from(mut z[dest+start..dest+start+count],p.z[d..d+count])
+            let reuse=scan.row==row && scan.start==start && scan.count>=count
+            for t in 0u64..count/4 {
+                let j=4*t
                 let i=off+j
-                let hi=la_four(la_four_row(p.rgb,i+1280,u),la_four_row(p.rgb,i,u),w)
-                let lo=la_four(la_four_row(p.rgb,i+1284,u),la_four_row(p.rgb,i+4,u),w)
-                std.simd.u32x4.store_slice(hi,mut out,dest+start+j)
-                std.simd.u32x4.store_slice(lo,mut out,dest+start+j+4)
+                let top=if reuse {std.simd.u32x4.load_slice(scan.data,j)} else {la_four_row(p.rgb,i,u)}
+                let bottom=la_four_row(p.rgb,i+1280,u)
+                std.simd.u32x4.store_slice(bottom,mut scan.data,j)
+                std.simd.u32x4.store_slice(la_four(bottom,top,w),mut out,dest+start+j)
             }
-            k=start+(stop-start)/8*8
+            scan.row=row+1280
+            scan.start=start
+            scan.count=count
+            k=start+count
         }
     }
     for j in k..last {
@@ -249,6 +261,7 @@ fn la_transfer(mut f:LaScene,p:LaSheet,r:LaRect,skip:LaRect,vw:LaView,soft:bool)
         xn[k]=(u+0.5).to_u64()
         weight[k]=((u-x0[k].to_f64())*256.0+0.5).to_u32()
     }
+    let scan=LaScan{}
     for y in r.top..r.bottom {
         let v=std.f64.clamp(r.y+r.scale*y.to_f64(),0.0,831.0)
         let row=std.num.min(v.to_u64(),830u64)*1280
@@ -280,17 +293,44 @@ fn la_transfer(mut f:LaScene,p:LaSheet,r:LaRect,skip:LaRect,vw:LaView,soft:bool)
         let cut=y>=skip.top && y<skip.bottom && skip.left<skip.right
         let end=if cut {std.num.min(last,skip.left)} else {last}
         let pan=std.f64.abs(r.scale-1.0)<0.000000001
-        la_run(mut f.base,mut f.depth,p,first.to_u64(),end.to_u64(),dest,
+        la_run(mut scan,mut f.base,mut f.depth,p,first.to_u64(),end.to_u64(),dest,
             row,line,w,x0,xn,weight,pan)
         if cut {
-            la_run(mut f.base,mut f.depth,p,std.num.max(first,skip.right).to_u64(),last.to_u64(),
+            la_run(mut scan,mut f.base,mut f.depth,p,std.num.max(first,skip.right).to_u64(),last.to_u64(),
                 dest,row,line,w,x0,xn,weight,pan)
         }
     }
 }
 
+priv fn la_render_sheets(mut f:LaScene,s:LaStream,map:LaSurvey,hi:LaRect,lo:LaRect,v:LaView,ms:i64) {
+    if !la_complete(hi) {
+        if !la_complete(lo) {
+            la_land_preview(mut f.base,map.basin,v,f.light,ms)
+            for i in 0u64..f.depth.len() {f.depth[i]=0}
+        }
+        la_transfer(mut f,s.margin,lo,la_interior(hi),v,false)
+    }
+    la_transfer(mut f,s.detail,hi,LaRect{},v,!la_complete(hi))
+}
+
+struct LaStreetRequest {book:LaStreetBook,v:LaView,day:i32,ms:i64,phase:i64}
+struct LaStreetPool {
+    enabled:bool,requests:std.sync.Channel<LaStreetRequest>,replies:std.sync.Channel<LaStreetBook>
+}
+
+// Exactly one outstanding request. Completing it before drawing a
+// frame preserves the clock, occlusion order and view even on a seek.
+fn la_street_worker(pool:LaStreetPool,map:LaSurvey) {
+    while true {
+        let q=try {pool.requests.recv()?} catch {std.sync.ChannelClosed=>return}
+        la_prepare_streets(mut q.book,map,q.v,q.phase,q.day,la_district_mask(map,q.v),q.ms)
+        let _=pool.replies.send(move q.book)
+    }
+}
+
 fn la_stream(mut f:LaScene,mut s:LaStream,map:LaSurvey,orders:std.sync.Channel<LaOrder>,
-        edges:std.sync.Channel<LaOrder>,results:std.sync.Channel<LaSheet>,parallel:bool,v:LaView,ms:i64,phase:i64,wall:i64,dirty:bool,selecting:bool)->bool {
+        edges:std.sync.Channel<LaOrder>,results:std.sync.Channel<LaSheet>,streets:LaStreetPool,
+        parallel:bool,v:LaView,ms:i64,phase:i64,wall:i64,dirty:bool,selecting:bool)->bool {
     let change=dirty || f.stamp<0
     for _ in 0i32..4 {
         let .Ok(page)=results.try_recv() else {break}
@@ -309,15 +349,31 @@ fn la_stream(mut f:LaScene,mut s:LaStream,map:LaSurvey,orders:std.sync.Channel<L
         }
         s.arrival= -1
         f.light=la_camera_sun(ms,v)
-        if !la_complete(hi) {
-            if !la_complete(lo) {
-                la_land_preview(mut f.base,map.basin,v,f.light,ms)
-                for i in 0u64..f.depth.len() {f.depth[i]=0}
-            }
-            la_transfer(mut f,s.margin,lo,la_interior(hi),v,false)
+        // No extra scheduling for a stationary camera or a sparse view.
+        // The last query size only chooses where to do identical work.
+        let moved=f.pose.east!=v.east || f.pose.north!=v.north || f.pose.zoom!=v.zoom
+        let overlap=streets.enabled && moved && !selecting && f.stamp>=0 &&
+            ms>=f.stamp && ms-f.stamp<=1500 && v.zoom>0.12 && f.street.grid.hits.len()>=1200
+        if overlap {
+            let q=LaStreetRequest{book:move f.street,v:v,day:(f.light.level+128)/256,ms:ms,phase:phase}
+            f.street=LaStreetBook{}
+            // An unavailable channel must not consume the camera change.
+            // The synchronous path can rebuild a cold book if necessary.
+            overlap=streets.requests.try_send(move q) is .Ok(_)
         }
-        la_transfer(mut f,s.detail,hi,LaRect{},v,!la_complete(hi))
+        la_render_sheets(mut f,s,map,hi,lo,v,ms)
         f.pose=v
+        if overlap {
+            // This frame has exactly one owner for its street book.
+            // Recover with the current camera and clock on close.
+            let book=try {streets.replies.recv()?} catch {std.sync.ChannelClosed=>{
+                f.stamp=ms
+                return la_activity(mut f,map,v,ms,phase)
+            }}
+            f.street=move book
+            f.stamp=ms
+            return la_paint_activity(mut f,map,v,ms,phase)
+        }
         f.stamp=ms
     }
     la_activity(mut f,map,v,ms,phase)
