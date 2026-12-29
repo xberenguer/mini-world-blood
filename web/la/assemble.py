@@ -25,6 +25,7 @@ PINS = (
     ("la-basin-ring.bin", 23873988, "ce5f7cf9d67391f6b239fd789f81d1bb9d20ddf609fe60c8b6851c4b7294cbc0"),
     ("la-regional-traffic.bin", 40656, "43aa93f9563d23cb532a41b8ee84deafdb3e579c7c653282fa41773297799bcb"),
     ("la-orange-buildings.bin", 14053602, "e09660b40012df7b1a35aeff4a9aac06d9975ea45443025d21532c9f303576d3"),
+    ("la-basin-repairs.bin", 30276, "438daa33b7b57926d9f748f993b73bf481f61d197596679c8a4f8ab83cba8022"),
 )
 
 

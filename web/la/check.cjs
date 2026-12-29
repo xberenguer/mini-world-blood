@@ -236,7 +236,7 @@ async function test(browser) {
   await p.close();
   await ctx.close();
   assert.deepEqual(errors,[]);
-  if (hosted) assert.equal(requested.size,16);
+  if (hosted) assert.equal(requested.size,17);
   console.log('no external requests or script errors');
 }
 (async () => {
