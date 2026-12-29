@@ -10,7 +10,7 @@ work=$(cd -- "$work" && pwd -P)
 trap 'rm -r -- "$work"' EXIT
 mkdir "$work/src"
 cp "$1" "$work/i15-route.bin"
-cp "$root/src/i15drive.blood" "$work/src/"
+cp "$root/src/i15drive.blood" "$root/src/tripaxes.blood" "$work/src/"
 cp "$root/tools/i15_probe.blood.in" "$work/src/main.blood"
 cd "$work"
 printf 'Package {name: "projector", entry: "projector.main"}\n' >package.blood

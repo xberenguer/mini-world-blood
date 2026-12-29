@@ -5,6 +5,7 @@ One continuous **427,323.74 m** route starts on westbound W Flamingo Road,
 26 m before W 1st Street. This is a dated map for the simulation. It has
 no live restrictions, travel times, lane guidance or separate return path.
 Seeking backwards retraces the same carriageway.
+[The road profile](I15PROFILE.md) covers lanes and selected overpasses.
 
 ## Read the distance
 
