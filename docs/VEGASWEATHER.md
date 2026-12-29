@@ -6,18 +6,32 @@
 
 Click a picture to open the public street survey with archived observations. [Weather guide](world/WEATHER.md) · [Wind hold](BELLAGIOWIND.md)
 
-With `--city-weather` or `--desktop-live` and live feeds enabled, put either
-or both regular files in the working directory before startup.
+On Linux start `--city-weather`. On macOS use `--desktop-live` or
+`--city-weather`. With the live feed enabled, a worker reads NOAA
+radar and GOES-West cloud observations for the current clock or a past
+selection. The downloaded grid covers both cities and the route. Moving
+the camera samples it locally. To use archived observations first, place
+these optional regular files in the working directory before startup.
 
 * `regional-weather.csv` supplies station reports (up to 512 KiB).
 * `regional-replay.csv` supplies the public replay set if no local report file is present.
 * `regional-skies.bin` supplies 18 MWX1 scans in the public edition.
 
 Each file is checked independently. An invalid, missing or linked file
-contributes nothing. Loading adds no network requests. Going offline
-releases the archive and re-enabling feeds reads it again. Without an
-eligible local estimate, the live clock uses the usual fresh NOAA KLAS
-report. Only that unblended airport report can enter saved history.
+contributes nothing. Any eligible local radar or cloud scan takes
+precedence over downloading a grid for that instant. A local station
+report can contribute alongside a downloaded grid. A fresh KLAS report
+can fill in for missing regional data on the live clock. Only the unblended
+airport report can enter saved history.
+
+The worker waits 0.8 seconds at live time and 1.8 seconds after a seek.
+It refreshes about every five minutes, sooner near expiry or when a
+source was missing. Each request has a time limit. A time change or
+switching off live feeds clears the grid immediately. An outstanding
+transfer can finish, but its reply cannot update the new clock. No
+background process survives closing the app. On a single-worker host
+local archives and station reports still work. The offline modes make
+no NOAA requests.
 
 The time dial covers the preceding 24 hours. After a selection settles,
 only observations at or before that instant can affect the preview.
@@ -108,6 +122,12 @@ it at 21:56. A live clock at that instant would have had to use an older
 scan. A GOES scan needs to have finished by the requested whole second.
 The reader checks live age again after download, independently for each
 product. It never treats a missing rate as measured zero.
+
+To exercise a real live request, opt-out, cancelled replay and two dated
+comparisons without opening a window, run
+[`tools/weather/check_native.sh`](../tools/weather/check_native.sh).
+This optional network test needs the Blood compiler, at least two workers,
+both NOAA products and internet access. The normal regression tests run offline.
 
 Both desktop hosts use the system `/usr/bin/curl` for bounded HTTPS
 transfers only. The commands use an empty environment and disable curl
