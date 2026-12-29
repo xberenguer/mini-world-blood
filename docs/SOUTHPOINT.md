@@ -190,10 +190,12 @@ The car, stall and people are simulated. No actual trip is known.
 | Dec 31 19:49:59 | `1798775399000 6400 4736` | Empty stall |
 | Dec 31 19:50:23 | `1798775423000 6400 4736` | Turning into the row near (1291,744) |
 | Dec 31 19:51:30 | `1798775490000 6400 4736` | Pair on the first crossing near (1292,762) |
-| Dec 31 19:52:13 | `1798775533000 6400 4736` | Crossing the valet lane near (1278,785) |
+| Dec 31 19:52:06 | `1798775526000 6400 4736` | On the open approach near (1283,781) |
+| Dec 31 19:52:13 | `1798775533000 6400 4736` | The building hides the pair |
 | Dec 31 23:59:59 | `1798790399000 6400 4736` | Parked near (1294,743) |
 | Jan 1 00:00:00 | `1798790400000 6400 4736` | Same car, same stall |
-| Jan 1 00:38:24 | `1798792704000 6400 4736` | Pair returning across the valet lane |
+| Jan 1 00:38:24 | `1798792704000 6400 4736` | Pair still behind the hotel |
+| Jan 1 00:38:30.5 | `1798792710500 6400 4736` | Back in view on the marked walk |
 | Jan 1 00:39:06 | `1798792746000 6400 4736` | Crossing back toward the row |
 | Jan 1 00:40:09 | `1798792809000 6400 4736` | Car backing out near (1293,747) |
 | Jan 1 00:40:29 | `1798792829000 6400 4736` | Heading north near (1273,734) |
