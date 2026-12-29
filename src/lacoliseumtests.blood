@@ -1,0 +1,127 @@
+namespace projector
+
+test "LA Coliseum uses seven 2026 home games and a bounded estimate for the final quarter" {
+    for (start,minute,duration) in [(1788030060000i64,721i32,190i32),
+            (1788570300000,1085,183),(1789268460000,1201,189),
+            (1790465700000,995,218),(1791070500000,995,212),
+            (1793489520000,992,216),(1795303500000,925,190)] {
+        let t=la_date(start)
+        assert t.hour*60+t.minute==minute && t.year==2026
+        let c=col_game(start)
+        assert c.age==0 && c.minutes==duration && c.fill>=172 && c.lamps==256 && c.torch==0
+        assert col_game(start-6300001).minutes==0
+        let late=start+duration.to_i64()*45000
+        let end=start+duration.to_i64()*60000
+        assert col_game(late-1).torch==0 && col_game(late+3000).torch==256
+        assert col_game(end-3000).torch==256 && col_game(end).torch==0
+        assert col_game(end+3600000).minutes==0
+        assert col_game(start+31536000000).minutes==0
+    }
+    assert col_game(1790465700000).fill==256
+    assert col_game(1790465700000-604800000).minutes==0
+    assert col_game(1798428735000).minutes==0
+}
+
+test "LA Coliseum grid, pitched stands and lowered field follow survey elevations" {
+    let v=LaView{east: -4221.286,north: -4352.819,zoom:7.0}
+    let q=col_knots()
+    let field=col_pin(v,0.0,0.0,COL_FLOOR)
+    assert field.x==640.0 && std.f64.abs(field.y-439.69115)<0.001
+    for k in 0i32..72 {
+        let toe=col_level(v,q,k,0)
+        let rim=col_level(v,q,k,6)
+        assert toe.z==COL_FLOOR
+        assert rim.z==(if k<=5 || k>=67 {0.24f64} else {22.83})
+        for i in 0i32..6 {assert col_level(v,q,k,i+1).z>col_level(v,q,k,i).z}
+    }
+    let east=col_level(v,q,0,6)
+    let last=col_level(v,q,72,6)
+    assert east.p.x==last.p.x && east.p.y==last.p.y
+    let mast=la_ground(v,col_pin(v,161.1, -0.87,0.0).x,col_pin(v,161.1, -0.87,0.0).y)
+    assert std.f64.abs(mast.x+4060.21)<0.06 && std.f64.abs(mast.y+4355.46)<0.06
+}
+
+test "LA Coliseum fictional plays stay inside the boundaries and meet the following huddle" {
+    for side in 0i32..2 {
+        for i in 0i32..11 {
+            for play in 0i32..12 {
+                for tick in [0i32,6700,11000,13800,17000,25000,36000] {
+                    let p=col_player(play*39000+tick,side,i)
+                    assert std.f64.abs(p.x)<54.864 && std.f64.abs(p.y)<24.384
+                }
+                let a=col_player(play*39000+38999,side,i)
+                let b=col_player((play+1)*39000,side,i)
+                assert std.f64.abs(a.x-b.x)+std.f64.abs(a.y-b.y)<0.001
+            }
+        }
+    }
+}
+
+priv fn col_test_render(mut g:[u32],mut d:[u16],v:LaView,l:BasinLight,now:i64) {
+    for p in mut g {p=0x262335}
+    for p in mut d {p=0}
+    la_coliseum(mut g,mut d,v,l,now)
+    la_coliseum_life(mut g,d,v,l,now)
+}
+
+test "LA Coliseum preserves high club surfaces and leaves the distant camera untouched" {
+    let a=Vec.filled(1280*832,0x262335u32)
+    let d=Vec.filled(a.len(),0u16)
+    let near=LaView{east: -4207.0,north: -4353.0,zoom:7.5}
+    let far=LaView{east:0.0,north:0.0,zoom:1.0}
+    let ms=1793501280000i64
+    let l=basin_light(la_date(ms),Conditions{})
+    la_coliseum(mut a,mut d,far,l,ms)
+    la_coliseum_life(mut a,d,far,l,ms)
+    la_coliseum(mut a[0..18],mut d,near,l,ms)
+    la_coliseum_life(mut a,d[0..10],near,l,ms)
+    for i in 0u64..a.len() {assert a[i]==0x262335 && d[i]==0}
+    let p=col_level(near,col_knots(),54,4).p
+    let k=p.y.to_u64()*1280+p.x.to_u64()
+    d[k]=311
+    la_coliseum(mut a,mut d,near,l,ms)
+    assert d[k]==311 && a[k]==0x262335
+    let center=col_pin(near,0.0,0.0,COL_FLOOR)
+    let mid=center.y.to_u64()*1280+center.x.to_u64()
+    assert d[mid]==1 && a[mid]!=0x262335
+}
+
+test "LA Coliseum printable replay survives pan, clipping, rewind, game and dark idle" {
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(a.len(),0u32)
+    let d=Vec.filled(a.len(),0u16)
+    let e=Vec.filled(a.len(),0u16)
+    let v=LaView{east: -4207.125,north: -4353.125,zoom:6.0}
+    let ms=1793501280000i64
+    let l=basin_light(la_date(ms),Conditions{})
+    col_test_render(mut a,mut d,v,l,ms)
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    assert project(mut out,a,mut keys,mut tiles)==512*238 && ascii_frame(out)
+    for (dx,dy) in [(20i32, -22i32),(621,13),( -648,2),(0,397),(0, -403),(0,0)] {
+        let q=la_ground(v,640.0+dx.to_f64(),416.0+dy.to_f64())
+        let pan=LaView{east:q.x,north:q.y,zoom:v.zoom}
+        col_test_render(mut b,mut e,pan,l,ms)
+        for j in 0i32..832 {
+            let y=j+dy
+            if y<0 || y>=832 {continue}
+            for i in 0i32..1280 {
+                let x=i+dx
+                if x<0 || x>=1280 {continue}
+                let r=(j*1280+i).to_u64()
+                let s=(y*1280+x).to_u64()
+                assert b[r]==a[s] && e[r]==d[s]
+            }
+        }
+    }
+    for now in [ms-12345,ms,ms+15913,ms] {
+        col_test_render(mut b,mut e,v,l,now)
+        assert project(mut out,b,mut keys,mut tiles)>5 && ascii_frame(out)
+        if now==ms {assert project(mut out,a,mut keys,mut tiles)==0}
+    }
+    col_test_render(mut b,mut e,v,l,1798428735000)
+    assert project(mut out,b,mut keys,mut tiles)>0
+    col_test_render(mut b,mut e,v,l,1798428745000)
+    assert project(mut out,b,mut keys,mut tiles)==0
+}
