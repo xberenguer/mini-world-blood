@@ -175,6 +175,44 @@ additional clock, feed or per-frame collection is needed.
 
 The [published resort schedule](https://southpointcasino.com/nye) lists doors at 8 PM in the Grand Ballroom, 9 PM in the Exhibit Hall and 9:30 PM in the Showroom. The final sets end at 12:30 AM, 1 AM and 12:15 AM respectively on January 1. The model applies bounded entrance and departure weights to existing visitor routes, including the calendar change. The number and precise timing of walkers, drivers and passengers are estimates.
 
+### One car stays past midnight
+
+At pan `6400 4736`, follow a red-brown car into the second of the three
+modeled spaces on the north aisle. The pair walks toward the hotel. On
+January 1 they cross the same lanes in reverse, return to the car and
+back out. The [resort schedule](https://southpointcasino.com/nye)
+anchors this visit to the Grand Ballroom's 8 PM doors on December 31,
+2026 and 12:30 AM finish on January 1, 2027. These are scheduled times.
+The car, stall and people are simulated. No actual trip is known.
+
+| Pacific standard time | Replay (Unix ms, pan x, pan y) | Look for |
+| --- | --- | --- |
+| Dec 31 19:49:59 | `1798775399000 6400 4736` | Empty stall |
+| Dec 31 19:50:23 | `1798775423000 6400 4736` | Turning into the row near (1291,744) |
+| Dec 31 19:51:30 | `1798775490000 6400 4736` | Pair on the first crossing near (1292,762) |
+| Dec 31 19:52:13 | `1798775533000 6400 4736` | Crossing the valet lane near (1278,785) |
+| Dec 31 23:59:59 | `1798790399000 6400 4736` | Parked near (1294,743) |
+| Jan 1 00:00:00 | `1798790400000 6400 4736` | Same car, same stall |
+| Jan 1 00:38:24 | `1798792704000 6400 4736` | Pair returning across the valet lane |
+| Jan 1 00:39:06 | `1798792746000 6400 4736` | Crossing back toward the row |
+| Jan 1 00:40:09 | `1798792809000 6400 4736` | Car backing out near (1293,747) |
+| Jan 1 00:40:29 | `1798792829000 6400 4736` | Heading north near (1273,734) |
+| Jan 1 00:40:40 | `1798792840000 6400 4736` | Aisle clear of this car |
+
+The [parking visit](../src/southpointdrive.blood) uses the existing
+[estimated peaks](../src/southpointevents.blood) ten minutes before
+doors and ten minutes after the finish. It adds no demand or service.
+Using the second stall keeps the pair clear of another returning group.
+They clear the marked crossings before the [19:53 holiday coach](RTC117.md#schedule)
+turns across them. Both sides of midnight refer to one visit on the
+selected clock. No annual repeat or saved parking state is needed.
+
+Use the [South Point ballroom tests](../src/pointballroomtests.blood)
+for both dates, clearance, camera edges, damage and printable ASCII.
+For a whole-cell return sequence on the prepared valley, use
+`--mountain-sequence 1798792690000 6400 4736 151 1000 1250 713 65 84`.
+Compare frame 14 with the 00:38:24 still, then rewind through midnight.
+
 ## Getting to the doors
 
 [Open the South Point camera](https://xberenguer.github.io/mini-world-blood/#view=1798486500000,6428,4736). On the [extended map](VALLEY.md), choose **South Point** or move to (6428, 4736). In a 2560 × 1664 frame the hotel wings meet near (1180, 815). The halls are to the left, with the garage above them. Follow the first marked car from (1230, 725) to (1259, 749).
