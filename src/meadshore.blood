@@ -1,0 +1,116 @@
+namespace projector
+
+// LMD1 is a sparse correction to one full, already validated ridge.
+// A span is first sample (27 bits) plus length-1 (5 bits). Only dry
+// bank samples labelled water may change. Preserve surveyed elevations,
+// prior soil codes and working docks. See tools/terrain/mead.py.
+const MEAD_SIZE:u64=461204
+const MEAD_CRC:u32=0x6cc13521
+
+priv fn mead_validate(data:[u8],patch:[u8],stride:u64)->bool {
+    if data.len()%4!=0 || patch.len()<16 || stride==0 ||
+            std.bytes.load_u32_le(patch,0)!=0x31444d4c {return false}
+    let spans=std.bytes.load_u32_le(patch,4).to_u64()
+    let changes=std.bytes.load_u32_le(patch,8).to_u64()
+    let fills=std.bytes.load_u32_le(patch,12).to_u64()
+    if spans==0 || spans>changes || changes>data.len()/4 || fills>changes ||
+            patch.len()!=16+4*spans+2*fills {return false}
+    let tail=16+4*spans
+    let previous=0u64
+    let count=0u64
+    for i in 0u64..spans {
+        let record=std.bytes.load_u32_le(patch,16+4*i)
+        let start=(record&0x07ffffff).to_u64()
+        let end=start+1+(record>>27).to_u64()
+        if start<previous || end>data.len()/4 || start/stride!=(end-1)/stride {return false}
+        for j in start..end {
+            let material=basin_pair(data,4*j+2)
+            if material%16!=7 || basin_pair(data,4*j)>=4100 {return false}
+            let code=material/16
+            if code==0 {
+                if tail>=patch.len() {return false}
+                code=basin_pair(patch,tail)
+                tail+=2
+            }
+            if code>4095 || code%32==0 {return false}
+        }
+        count+=end-start
+        previous=end
+    }
+    count==changes && tail==patch.len()
+}
+
+priv fn mead_apply(mut data:[u8],patch:[u8],stride:u64)->bool {
+    if !mead_validate(data,patch,stride) {return false}
+    let spans=std.bytes.load_u32_le(patch,4).to_u64()
+    let tail=16+4*spans
+    for i in 0u64..spans {
+        let record=std.bytes.load_u32_le(patch,16+4*i)
+        let start=(record&0x07ffffff).to_u64()
+        for j in start..start+1+(record>>27).to_u64() {
+            let pos=4*j+2
+            let code=basin_pair(data,pos)/16
+            if code==0 {
+                code=basin_pair(patch,tail)
+                tail+=2
+            }
+            data[pos]=(code*16+5).to_u8()
+            data[pos+1]=(code/16).to_u8()
+        }
+    }
+    true
+}
+
+fn mead_shore(mut data:[u8],patch:[u8])->bool {
+    data.len()==RIDGE_GRID && patch.len()==MEAD_SIZE &&
+        std.hash.crc32c(patch)==MEAD_CRC && mead_apply(mut data,patch,RIDGE_WIDTH)
+}
+
+fn mead_load(mut data:[u8]) needs {std.sys.Fs,std.sys.Stdio} {
+    let patch=try {std.sys.Fs.read_regular_bounded_nofollow("mead.bin",MEAD_SIZE)?}
+        catch {std.sys.IoError {..}=>return}
+    if mead_shore(mut data,patch.view_of()) {
+        std.sys.Stdio.eprintln("Lake Mead · measured banks · modified Copernicus Sentinel data · Dec 10–25, 2026")
+    } else {
+        std.sys.Stdio.eprintln("Lake Mead · using original shore · incompatible mead.bin")
+    }
+}
+
+test "Lake Mead restores dry material without mutating water, slope or the previous valid map on bad input" {
+    let data=[0u8;32]
+    for i in 0u64..8 {data[4*i]=83;data[4*i+1]=12;data[4*i+2]=7}
+    data[10]=0x97
+    data[11]=0x46
+    let original=data
+    let patch=[0u8;28]
+    for p in [(0u64,0x31444d4cu32),(4,2),(8,3),(12,2),(16,0x08000001),(20,6),(24,0x0fff0123)] {
+        std.bytes.store_u32_le_slice(mut patch,p.0,p.1)
+    }
+    assert !mead_shore(mut data,patch)
+    assert !mead_apply(mut data,patch[..27],4)
+    for value in [1u32,2,8,0x08000003,0x08000006,0xffffffff] {
+        let bad=patch
+        std.bytes.store_u32_le_slice(mut bad,20,value)
+        assert !mead_apply(mut data,bad,4)
+        assert data==original
+    }
+    for value in [0u32,0x01200123,0x00111000,0x00111111] {
+        let bad=patch
+        std.bytes.store_u32_le_slice(mut bad,24,value)
+        assert !mead_apply(mut data,bad,4)
+        assert data==original
+    }
+    data[26]=6
+    assert !mead_apply(mut data,patch,4) && data[6]==7
+    data=original
+    data[25]=17
+    assert !mead_apply(mut data,patch,4) && data[6]==7
+    data=original
+    assert mead_apply(mut data,patch,4)
+    for i in 0u64..8 {
+        assert basin_pair(data,4*i)==basin_pair(original,4*i)
+        let expected=match i {1=>0x1235u64,2=>0x4695,6=>0xfff5,_=>7}
+        assert basin_pair(data,4*i+2)==expected
+    }
+    assert !mead_apply(mut data,patch,4)
+}
