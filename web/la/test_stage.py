@@ -1,4 +1,4 @@
-"""Offline publication checks using six synthetic survey files."""
+"""Offline publication checks using synthetic survey files."""
 import hashlib
 import io
 from pathlib import Path
@@ -55,7 +55,7 @@ class ReleaseTest(unittest.TestCase):
         text = page.read_text()
         self.assertNotIn("Unrelated private bytes", text)
         self.assertNotIn("__LA_", text)
-        self.assertEqual(text.count("data-size="), 7)
+        self.assertEqual(text.count("data-size="), len(assemble.PINS) + 1)
         self.assertEqual(list(page.parent.iterdir()), [page])
         self.assertEqual(list(self.site.iterdir()), [page.parent])
         with self.assertRaises(ValueError):

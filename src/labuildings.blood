@@ -129,22 +129,24 @@ priv fn lab_scan()->LabScan {
 @derive(Copy)
 struct LabBody {
     rise:f64,foot:f64,scale:f64,top:u16,seed:i32,civic:bool
-    roof:u32,rim:u32,wall:u32,night:u32,glass:u32
+    roof:u32,rim:u32,wall:u32,night:u32,glass:u32,finish:LaFinish=LaFinish{}
 }
 
 // Surface finishes and occupied windows are illustrative. All tiers of
 // a building share a coordinate seed, facade spacing and night pattern.
-priv fn lab_material(d:[u8],at:u64,v:LaView,l:BasinLight)->LabBody {
+priv fn lab_material(d:[u8],roofs:[u8],at:u64,v:LaView,l:BasinLight)->LabBody {
     let h=lab_pair(d,at+6)
     let seed=lab_pair(d,at+10).to_i32()
     let civic=d[at+9]&16!=0
     let high=h>=380
     let tile=[0xc9c5bcu32,0xc9b9a8,0xe0d5c3,0xb6b3aa,0xc2c0ba,0xd5c5b5,0xc7b4a4,0xb0aca8]
     let front=[0xcbbba5u32,0xb89c83,0xd7c9b7,0x959d9c,0xc1c1bd,0xcbaf94,0xba907f,0xa09890]
-    let tower=[0x9ca7acu32,0xb5aba3,0xbdb6ab,0x8298a7,0xa29e96,0xa79685,0x969189,0x8ba2a8]
+    let finish=la_finish_for(d.len()==LA_BUILDING_BYTES,(at-LAB_FIRST)/20,seed,h,civic)
     let k=(seed%8).to_u64()
-    let wall=if civic {0xe8decbu32} else if high {tower[k]} else {front[k]}
+    let wall=if civic {0xe8decbu32} else if finish.style!=0 {finish.wall} else {front[k]}
     let roof=if civic {0xe6dfd2u32} else {tint(tile[k],(seed/8)%23-11)}
+    let observed=la_roof_material(roofs,d,at)
+    if observed!=0 && !civic {roof=twilight(observed&0xffffff,roof,observed>>24)}
     let office=[0x44586eu32,0x574951,0x515161,0x325772,0x404b63,0x534650,0x434652,0x315463]
     let street=[0x574649u32,0x5b4540,0x565056,0x414d58,0x4d4c56,0x5f4c44,0x513f42,0x484957]
     let night=if civic {0xb3a697u32} else if high {office[k]} else {street[k]}
@@ -156,10 +158,10 @@ priv fn lab_material(d:[u8],at:u64,v:LaView,l:BasinLight)->LabBody {
     let cap=if civic && h>=1195 {0x747e8cu32} else if civic {0x504f58} else {deck[k]}
     let lip=if civic && h>=965 {0xfff2dcu32} else if civic {0xafa18a}
         else if bank {0xf5fbff} else if sail {0x73deff} else {tint(cap,19)}
-    let glass=if civic {0x615951u32} else if high {0x466682} else {0x52616b}
+    let glass=if civic {0x615951u32} else if finish.style!=0 {finish.glass} else {0x52616b}
     let scale=0.02725*v.zoom
     LabBody{rise:h.to_f64()*scale,foot:d[at+8].to_f64()*scale,scale:scale,
-        top:(h+1).to_u16(),seed:seed,civic:civic,wall:wall,night:night,glass:glass,
+        top:(h+1).to_u16(),seed:seed,civic:civic,finish:finish,wall:wall,night:night,glass:glass,
         roof:sun_pixel(roof,cap,l.sky),
         rim:sun_pixel(tint(roof,20),lip,l.sky)}
 }
@@ -318,16 +320,31 @@ priv fn lab_column(mut ground:[u32],mut depth:[u16],x:i32,back:f64,front:f64,
     let light=std.f64.clamp(angle*5.0, -1.0,1.0)*l.strength.to_f64()*0.26
     let tone=std.f64.round(light-13.0+edge.slope*normal*14.0).to_i32()
     let along=std.f64.abs(x.to_f64()-edge.x)*edge.rate
-    let bay=if body.civic {2.35f64} else {2.35+(body.seed%5).to_f64()*0.32}
+    let style=body.finish.style
+    let tower=style!=0
+    let bay=if tower {body.finish.bay} else if body.civic {2.35f64}
+        else {2.35+(body.seed%5).to_f64()*0.32}
     let col=std.f64.floor(along/bay).to_i32()
     let fy=along/bay-col.to_f64()
     let fine=body.scale>=0.11
-    let pier=fine && (fy<0.135 || fy>0.865)
+    let width=if tower {body.finish.pier} else {0.135}
+    let pier=fine && (fy<width || fy>1.0-width)
     let face=tint(body.wall,tone)
     let pane=tint(body.glass,tone/2)
+    let blend=la_glass_area(style)
+    // Paired suites and slender strips of reflected sky. Project the
+    // bay width along the visible edge, never against a screen origin.
+    let reflect=if tower {((grain(body.seed,col/3)/61)%19)-9} else {0}
+    let floor=if tower {body.finish.floor} else if body.civic {40i32} else {32+(body.seed/8)%5}
+    let density=std.f64.min(bay/edge.rate,floor.to_f64()*body.scale)
+    let detail=std.f64.clamp((density-1.35)*102.4,0.0,256.0).to_u32()
+    let stone=style==LA_RIBS || style==LA_STONE
+    let mullion=fy<width || fy>1.0-width
+    let sheen=if style==LA_MIRROR {50i32} else if stone {22} else {29}
+    let top_dm=body.top.to_i32()-1
+    let horizon=if tower {340+(grain(body.seed,17+col/4)/83)%515} else {0}
     let dusk=l.sky.r!=65536 || l.sky.g!=65536 || l.sky.b!=65536
     let dark=l.sky.r==0 && l.sky.g==0 && l.sky.b==0
-    let floor=if body.civic {40i32} else {32+(body.seed/8)%5}
     for y in end..bottom {
         let i=(y*1280+x).to_u64()
         let z=std.num.min(body.top.to_i32()-1,
@@ -338,10 +355,30 @@ priv fn lab_column(mut ground:[u32],mut depth:[u16],x:i32,back:f64,front:f64,
         let level=z/floor
         let local=z%floor
         let room=grain(body.seed+col,level)
-        let window=if fine {!pier && local>=8 && local<=floor-4}
+        let low=if style==LA_MIRROR {3i32} else if style==LA_BANDS {13}
+            else if style==LA_STONE {11} else {8}
+        let high=if style==LA_MIRROR {floor-2} else if style==LA_BANDS {floor-7}
+            else {floor-4}
+        let window=if fine {!pier && local>=low && local<=high}
             else {local>=11 && local<=floor-5 && room%5!=0}
         let ink=face
-        if window && body.top.to_i32()-z>=6 {
+        if tower && !dark {
+            let sky=std.num.min(z,2100)*sheen/2100
+            let tinting=sky+reflect+if z<horizon { -13i32} else {3}
+            let glass=tint(pane,tinting)
+            ink=twilight(glass,face,blend)
+            if detail>0 {
+                let trim=face
+                if mullion && fy<width*0.36 {trim=tint(face,16)}
+                else if !mullion && local>=low && local<=high {
+                    trim=tint(glass,room%12-6)
+                } else if !mullion && style==LA_MIRROR && local<3 {
+                    trim=tint(glass, -18)
+                } else if local<3 && !mullion {trim=tint(face,10)}
+                ink=twilight(trim,ink,detail)
+            }
+            if top_dm-z<6 {ink=tint(face,11)}
+        } else if window && body.top.to_i32()-z>=6 {
             ink=if fine || room%151<l.windows {pane} else {twilight(pane,face,133)}
         } else if fine && local<3 {ink=tint(face,11)}
         if dusk {
@@ -424,7 +461,7 @@ priv fn lab_vertex(d:[u8],at:u64,p:MapPin,v:LaView)->MapPin {
     la_xy(v,p.x+lab_q4(d,at),p.y+lab_q4(d,at+2),0.0)
 }
 
-priv fn lab_draw(mut ground:[u32],mut depth:[u16],data:[u8],v:LaView,l:BasinLight,shadow:bool) {
+priv fn lab_draw(mut ground:[u32],mut depth:[u16],data:[u8],roofs:[u8],v:LaView,l:BasinLight,shadow:bool) {
     if !lab_header(data) || depth.len()!=1280*832 || !lab_finite(v,l) {return}
     if !shadow && ground.len()!=depth.len() {return}
     let s=lab_sheet(data)
@@ -465,7 +502,7 @@ priv fn lab_draw(mut ground:[u32],mut depth:[u16],data:[u8],v:LaView,l:BasinLigh
                 }
             }
             if scan.count!=0 {
-                lab_fill(mut scan,mut ground,mut depth,lab_material(data,at,v,l),l,shadow)
+                lab_fill(mut scan,mut ground,mut depth,lab_material(data,roofs,at,v,l),l,shadow)
             }
         }
     }
@@ -477,7 +514,7 @@ priv fn lab_draw(mut ground:[u32],mut depth:[u16],data:[u8],v:LaView,l:BasinLigh
 fn la_building_shadows(mut depth:[u16],data:[u8],v:LaView,l:BasinLight) {
     if l.strength<=0 || (l.shift.x==0.0 && l.shift.y==0.0) {return}
     let unused=[0u32;1]
-    lab_draw(mut unused,mut depth,data,v,l,true)
+    lab_draw(mut unused,mut depth,data,[],v,l,true)
 }
 
 fn la_building_light(mut ground:[u32],mut depth:[u16],l:BasinLight) {
@@ -492,7 +529,7 @@ fn la_building_light(mut ground:[u32],mut depth:[u16],l:BasinLight) {
 }
 
 fn la_building_bodies(mut ground:[u32],mut depth:[u16],data:[u8],v:LaView,l:BasinLight) {
-    lab_draw(mut ground,mut depth,data,v,l,false)
+    lab_draw(mut ground,mut depth,data,[],v,l,false)
 }
 
 fn la_buildings_draw(mut ground:[u32],mut depth:[u16],data:[u8],v:LaView,l:BasinLight) {
@@ -508,6 +545,11 @@ fn la_buildings_draw(mut ground:[u32],mut depth:[u16],data:[u8],v:LaView,l:Basin
 // preserve projecting wings and shadows on both sides of each seam.
 fn la_building_districts(mut ground:[u32],mut depth:[u16],city:[u8],park:[u8],south:[u8],
         v:LaView,l:BasinLight) {
+    la_district_roofs(mut ground,mut depth,city,park,south,[],v,l)
+}
+
+fn la_district_roofs(mut ground:[u32],mut depth:[u16],city:[u8],park:[u8],south:[u8],
+        roofs:[u8],v:LaView,l:BasinLight) {
     if ground.len()!=1280*832 || depth.len()!=ground.len() || !lab_finite(v,l) {return}
     let civic=city.len()==LA_BUILDING_BYTES && lab_header(city)
     let echo=park.len()==LA_PARK_BUILDING_BYTES && lab_header(park)
@@ -517,9 +559,9 @@ fn la_building_districts(mut ground:[u32],mut depth:[u16],city:[u8],park:[u8],so
     if echo {la_building_shadows(mut depth,park,v,l)}
     if extension {la_building_shadows(mut depth,south,v,l)}
     la_building_light(mut ground,mut depth,l)
-    if civic {la_building_bodies(mut ground,mut depth,city,v,l)}
-    if echo {la_building_bodies(mut ground,mut depth,park,v,l)}
-    if extension {la_building_bodies(mut ground,mut depth,south,v,l)}
+    if civic {lab_draw(mut ground,mut depth,city,roofs,v,l,false)}
+    if echo {lab_draw(mut ground,mut depth,park,roofs,v,l,false)}
+    if extension {lab_draw(mut ground,mut depth,south,roofs,v,l,false)}
     la_building_relief(mut ground,depth,v,l)
 }
 

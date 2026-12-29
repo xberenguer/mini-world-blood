@@ -2,12 +2,16 @@
 const $ = id => document.getElementById(id);
 const canvas = $('canvas'), main = canvas.parentElement;
 const places = {
-  hall:[0,0,3300], park:[-244000,188000,5000], center:[-560700,203800,1100], bunker:[-700000,95000,3600],
+  hall:[0,0,3300], park:[-206000,157000,4300], center:[-560700,203800,1100], bunker:[-700000,95000,3600],
+  skyline:[-1057000,-265000,2350], bank:[-1057000,-172000,5200], wells:[-830000,-10000,6100],
+  wilshire:[-1580000,-271000,5400], broadway:[-242000,-11000,11000], arena:[-2265000,-1166000,3800],
+  usc:[-3937000,-3430000,4100], bowl:[-4203000,-4353000,5200],
   flight:[-677355,-259460,16000], four:[-532000,992000,4000],
   freeway:[-532000,992000,12000], lake:[-1574000,2160000,4000],
   boats:[-1585000,2200000,15000], union:[651400,246600,5000]
 };
 const replays = {
+  trains:[1798606482000,[755000,242000,25000]],
   nyela:[1798790390000,places.park],
   countdown:[1798790394000,[62000,43000,6500]],
   autumn:[1792893600000,places.park]
@@ -260,8 +264,8 @@ $('remove').onclick = () => {
 
 async function openViewer() {
   showTime(stamp);
-  if (replay) jump('personal',[clamp(replay[1],-3500000,2000000),
-    clamp(replay[2],-2000000,4250000),clamp(replay[3],550,32000)]);
+  if (replay) jump('personal',[clamp(replay[1],-4750000,2000000),
+    clamp(replay[2],-4750000,4250000),clamp(replay[3],550,32000)]);
   else jump('hall');
   if (!window.DecompressionStream || !window.Worker || !window.WebAssembly) {
     throw new Error('Open this file in a current browser with WebAssembly and gzip support.');
