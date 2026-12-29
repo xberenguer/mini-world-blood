@@ -1,0 +1,101 @@
+namespace projector
+
+test "Commerce separates through greens and uses the two recorded amber intervals" {
+    let base=1798592400000i64/95000*95000-COMMERCE_BIAS
+    let totals=[0i64;5]
+    for t in 0i64..95000 {
+        let a=commerce_hue(base+t,true)
+        let b=commerce_hue(base+t,false)
+        assert a==0xff3231 || b==0xff3231
+        if a==0x44ffad {totals[0]+=1}
+        else if a==0xffbf30 {totals[1]+=1}
+        else if b==0x44ffad {totals[2]+=1}
+        else if b==0xffbf30 {totals[3]+=1}
+        else {totals[4]+=1}
+    }
+    assert totals[0]==45000 && totals[1]==4700
+    assert totals[2]==20600 && totals[3]==3600
+    assert totals[4]==21100
+    assert commerce_hue(base+59199,false)==0xff3231
+    assert commerce_hue(base+59200,false)==0x44ffad
+    assert commerce_hue(base+83400,false)==0xff3231
+}
+
+test "Commerce reserves only the four registered gates and holds at each stop line" {
+    let base=1798592400000i64/95000*95000-COMMERCE_BIAS
+    for arm in [(CHEYENNE_WEST,644319721u32,489582u32,217u8,true),
+            (CHEYENNE_EAST,1490366981,161499,195,true),
+            (COMMERCE_SOUTH,503277863,150390,124,false),
+            (COMMERCE_NORTH,97054385,169006,156,false)] {
+        let mark=arm.2.to_i64()
+        let data=[0u8;12]
+        std.bytes.store_u32_le_slice(mut data,0,arm.2)
+        std.bytes.store_u32_le_slice(mut data,4,arm.1)
+        data[8]=arm.3
+        data[10]=1
+        data[11]=if arm.4 {1u8} else {0}
+        let route=RimRoute{key:arm.0,stops:1,count:if arm.4 {3i32} else {1}}
+        let gates=[RimGate{};1]
+        rim_gates(data,route,mut gates)
+        let open=base+if arm.4 {95000i64} else {59200}
+        let trip=RimPass{stamp:open-26000-mark,ticket:431}
+        let previous=0i64
+        let stopped=rim_travel(data,route,trip,620,open-12000,gates,mut previous)
+        assert stopped.clock==mark && stopped.brake==256
+        assert previous==open+2000
+        assert commerce_hue(open-12000,arm.4)==0xff3231
+        previous=0
+        let gone=rim_travel(data,route,trip,620,open+7000,gates,mut previous)
+        assert gone.clock>mark+4000 && gone.brake==0
+        assert commerce_hue(open+7000,arm.4)==0x44ffad
+        assert commerce_gate(arm.0,arm.1.to_i64()+1,mark).red==0
+        assert commerce_gate(arm.0+1,arm.1.to_i64(),mark).red==0
+    }
+}
+
+test "Commerce lets three Cheyenne lanes move together and rolls overflow past the merge" {
+    let mark=161499i64
+    let gate=commerce_gate(CHEYENNE_EAST,1490366981,mark)
+    let green=1798592400000i64/95000*95000-COMMERCE_BIAS
+    let slots=[0i64;3]
+    let close=0i64
+    // The first 23 cars in lane zero fit. The other two lanes received
+    // fewer earlier tickets and would otherwise keep the old green.
+    for n in 0i64..24 {
+        let at=green-41000+1900*n
+        let wait=rim_discharge(mut slots[0],at,gate.offset-mark,gate.red)
+        if slots[0]>close {close=cheyenne_cycle(mut slots,0)}
+        assert slots[0]==green+2000+(n/23)*95000+(n%23)*1900
+        assert at+wait==slots[0]
+        if n==0 || n==23 {
+            for k in 1u64..3 {
+                let pause=rim_discharge(mut slots[k],at+1,gate.offset-mark,gate.red)
+                assert at+1+pause==slots[0] && slots[k]==slots[0]
+            }
+        }
+    }
+    assert close==green+95000+44000
+}
+
+test "Commerce lamps on negative map coordinates keep their colors through a moving crop" {
+    let phase=1798592400000i64/95000*95000-COMMERCE_BIAS+22000
+    let v=rim_frame(MapBox{left: -2152,top: -2650},phase,0,RoadShade{})
+    let raw=Vec.filled(CROP_SIZE,0u32)
+    commerce_lamps(mut raw,v,[])
+    let last=0u32
+    for point in [( -1520i32, -2235i32,true),( -1505, -2233,true),
+            ( -1510, -2230,false),( -1513, -2239,false)] {
+        let index=((point.1-v.y)*1281+point.0-v.x).to_u64()
+        let ink=raw[index]
+        if point.2 {assert ((ink>>8)&255)>(ink>>16)}
+        else {assert (ink>>16)>((ink>>8)&255)}
+        if point.0== -1520 {last=ink}
+    }
+    let blocked=Vec.filled(LOT_SLOTS,255u8)
+    let other=Vec.filled(CROP_SIZE,0u32)
+    commerce_lamps(mut other,v,blocked)
+    for c in other {assert c==0}
+    let moved=rim_frame(MapBox{left: -1520-1280,top: -2235-832},phase,0,RoadShade{})
+    commerce_lamps(mut other,moved,[])
+    assert other[CROP_SIZE-1]==last && last!=0
+}
