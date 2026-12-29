@@ -1,0 +1,100 @@
+namespace projector
+
+test "Halloran replay brakes within limits, holds until reopening, and restores the ordinary clock" {
+    let r=trip_example()
+    let f=trip_frame()
+    let start=1707392700000i64
+    assert trip_prepare(mut f,r,start)
+    let baseline=trip_total(f.plan)
+    let crossing=trip_at_metres(f.plan,HALLORAN_CHECK)
+    assert !f.replay && !f.halloran && start+crossing>HALLORAN_START && start+crossing<HALLORAN_END
+    assert trip_prepare_replay(mut f,r,start,true)
+    let changed=trip_total(f.plan)
+    assert f.replay && f.halloran && changed>baseline
+    let leave=HALLORAN_END-start
+    let hold=trip_station(HALLORAN_HOLD)
+    let wait=trip_at_metres(f.plan,hold)
+    assert wait<leave-10000 && trip_at_metres(f.plan,HALLORAN_CHECK)>leave
+    for t in [leave-1,wait+1,leave-10000,wait+1] {
+        let p=trip_drive(r,f.plan,t)
+        assert p.speed==0.0 && p.pin.metre==hold && p.braking
+    }
+    let moving=trip_drive(r,f.plan,leave+1000)
+    assert moving.pin.metre>hold && moving.speed>1.59 && moving.speed<1.61
+    for i in 1u64..TRIP_STATIONS {
+        let a=f.plan[i-1]
+        let b=f.plan[i]
+        assert b.arrival>a.leave && b.leave>=b.arrival
+        let dv=(b.speed-a.speed)/(b.arrival-a.leave)
+        assert dv>= -2.200001 && dv<=1.600001
+        let t=trip_at_metres(f.plan,trip_station(i))
+        assert std.f64.abs(trip_drive(r,f.plan,t).pin.metre-trip_station(i))<0.017
+    }
+    assert trip_prepare(mut f,r,start) && !f.halloran && !f.replay
+    assert trip_total(f.plan)==baseline && trip_at_metres(f.plan,HALLORAN_CHECK)==crossing
+    assert trip_prepare_replay(mut f,r,start,true) && trip_total(f.plan)==changed
+    assert trip_prepare_replay(mut f,r,start+86400000,true) && !f.halloran && !f.replay
+    assert trip_total(f.plan)==baseline
+}
+
+test "Halloran uses the half-open passage interval and leaves all other departures alone" {
+    let r=trip_example()
+    let plan=Vec.filled(TRIP_STATIONS,TripStation{})
+    let start=1707392700000i64
+    assert trip_timetable(mut plan,r,start)
+    let crossing=trip_at_metres(plan,HALLORAN_CHECK)
+    let baseline=trip_total(plan)
+    for time in [HALLORAN_START-1,HALLORAN_END,HALLORAN_END+1] {
+        assert !trip_halloran_delay(mut plan,time-crossing) && trip_total(plan)==baseline
+    }
+    for time in [HALLORAN_START,HALLORAN_END-1] {
+        assert trip_timetable(mut plan,r,start)
+        assert trip_halloran_delay(mut plan,time-crossing)
+        assert time-crossing+trip_at_metres(plan,HALLORAN_CHECK)>=HALLORAN_END
+    }
+    assert !trip_halloran_window(1707500414516)
+}
+
+test "Halloran stopped traffic leaves the driver clear and preserves the open outer lane" {
+    let r=trip_example()
+    let now=1707397230000i64
+    let s=trip_station(HALLORAN_HOLD)
+    let pin=i15_sample(r,s)
+    let queue=[TripPass{};66]
+    for zoom in [1.5f64,7.0,14.0] {
+        let v=LaView{east:pin.east,north:pin.north,zoom:zoom}
+        assert trip_halloran_cars(mut queue,v,r,pin,HALLORAN_START-1)==0
+        assert trip_halloran_cars(mut queue,v,r,pin,HALLORAN_END+19000)==0
+        for t in [now,HALLORAN_END-1,HALLORAN_END+5000,now] {
+            let n=trip_halloran_cars(mut queue,v,r,pin,t)
+            assert n>15 && n<=66
+            let trucks=0i32
+            for i in 0u64..n {
+                let a=queue[i]
+                if i>0 {assert a.depth>=queue[i-1].depth}
+                assert trip_lane_count(a.at)==3 && a.alpha>0 && a.alpha<=256
+                if t<HALLORAN_END {assert a.brake && a.at<HALLORAN_CHECK-25.0}
+                if a.side==0.0 {assert std.f64.abs(a.at-s)>7.6}
+                if a.truck {
+                    assert a.side>0.0
+                    trucks+=1
+                }
+                for j in 0u64..i {
+                    let b=queue[j]
+                    if a.side!=b.side {continue}
+                    let min_gap=if a.truck && b.truck {22.8f64}
+                        else if a.truck || b.truck {15.2} else {7.5}
+                    assert std.f64.abs(a.at-b.at)>=min_gap
+                }
+            }
+            assert trucks>0
+        }
+    }
+    assert trip_halloran_through(now,s)==0.0 && trip_halloran_through(HALLORAN_END+24000,s)==1.0
+    assert trip_halloran_north(now,314629.9,0)==1.0
+    assert trip_halloran_north(now,314629.9,1)==0.0
+    assert trip_halloran_north(now,314629.9,2)==0.0
+    assert trip_halloran_north(now-30001,314629.9,2)==1.0
+    assert trip_halloran_north(now+30000,314629.9,2)==1.0
+    assert trip_halloran_north(now,315420.0,2)==1.0
+}

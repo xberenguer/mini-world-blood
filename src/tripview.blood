@@ -8,7 +8,7 @@ struct TripMap {
 struct TripFrame {
     field:Vec<u32>,sheet:Vec<u32>,slopes:Vec<f64>,profile:Vec<i32>,depth:Vec<u16>,pixels:Vec<u32>,keys:Vec<u64>
     air:RegionAir=RegionAir{},scan:RegionScan=RegionScan{}
-    plan:Vec<TripStation>,start:i64=0,car:TripDrive=TripDrive{},view:LaView=LaView{}
+    plan:Vec<TripStation>,start:i64=0,replay:bool=false,halloran:bool=false,car:TripDrive=TripDrive{},view:LaView=LaView{}
 }
 
 fn trip_frame()->TripFrame {
@@ -32,10 +32,19 @@ fn trip_map_valid(map:TripMap)->bool {
 }
 
 fn trip_prepare(mut frame:TripFrame,route:[u8],ms:i64)->bool {
-    if frame.start!=ms || frame.start==0 {
+    trip_prepare_replay(mut frame,route,ms,false)
+}
+
+// A departure only needs a second timetable if it can reach the
+// February 8 road control. Rebuild from baseline on every mode change.
+fn trip_prepare_replay(mut frame:TripFrame,route:[u8],ms:i64,replay:bool)->bool {
+    let eligible=replay && trip_halloran_window(ms)
+    if frame.start!=ms || frame.start==0 || frame.replay!=eligible {
         frame.start=0
-        if !trip_timetable(mut frame.plan,route,ms) ||
-                ms+trip_total(frame.plan)>TRIP_LAST {return false}
+        frame.replay=eligible
+        if !trip_timetable(mut frame.plan,route,ms) {return false}
+        frame.halloran=eligible && trip_halloran_delay(mut frame.plan,ms)
+        if ms+trip_total(frame.plan)>TRIP_LAST {return false}
         frame.start=ms
     }
     true
@@ -45,12 +54,17 @@ fn trip_render(mut frame:TripFrame,map:TripMap,ms:i64,elapsed:i64,zoom:f64)->boo
     trip_weather_render(mut frame,map,ms,elapsed,zoom,RegionNow{},[])
 }
 
-// Observations use the car clock. Speed, stops and route distance still
-// follow the same timetable. Changing the weather never resets a trip.
+// Ordinary and local weather never alter the journey. Only an explicit
+// replay can insert a documented historical stop.
 fn trip_weather_render(mut frame:TripFrame,map:TripMap,ms:i64,elapsed:i64,zoom:f64,
         reports:RegionNow,scans:[u8])->bool {
+    trip_replay_render(mut frame,map,ms,elapsed,zoom,reports,scans,false)
+}
+
+fn trip_replay_render(mut frame:TripFrame,map:TripMap,ms:i64,elapsed:i64,zoom:f64,
+        reports:RegionNow,scans:[u8],replay:bool)->bool {
     if !std.f64.is_finite(zoom) || zoom<1.5 || zoom>14.0 ||
-        !trip_prepare(mut frame,map.route,ms) {return false}
+        !trip_prepare_replay(mut frame,map.route,ms,replay) {return false}
     let car=trip_drive(map.route,frame.plan,elapsed)
     let v=trip_camera(map.route,car,zoom)
     if v.east<380928.0 || v.north<3763200.0 {return false}
@@ -79,10 +93,11 @@ fn trip_weather_render(mut frame:TripFrame,map:TripMap,ms:i64,elapsed:i64,zoom:f
     trip_cajon(mut frame.field,v,light,now)
     trip_baker(mut frame.field,v,light,now)
     trip_station_ground(mut frame.field,map.route,v,light)
+    let held=frame.halloran && trip_halloran_control(now,car.pin.metre)
     if map.north.len()==I15_RETURN_BYTES {
-        let _=trip_opposing(mut frame.field,v,map.north,map.streets,car.pin,light,now)
+        let _=trip_opposing_scene(mut frame.field,v,map.north,map.streets,car.pin,light,now,held)
     }
-    trip_companions(mut frame.field,v,map.route,car.pin.metre,light,now)
+    trip_companion_scene(mut frame.field,v,map.route,car.pin.metre,light,now,held)
     let p=MapPin{x:car.pin.east,y:car.pin.north}
     trip_car_turn(mut frame.field,v,p,car.pin.de,car.pin.dn,light,car.braking,car.turn,now)
     trip_station_roof(mut frame.field,map.route,v,light,now)
