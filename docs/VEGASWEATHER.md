@@ -15,7 +15,7 @@ these optional regular files in the working directory before startup.
 
 * `regional-weather.csv` supplies station reports (up to 512 KiB).
 * `regional-replay.csv` supplies the public replay set if no local report file is present.
-* `regional-skies.bin` supplies 18 MWX1 scans in the public edition.
+* `regional-skies.bin` supplies 46 MWX1 scans in the public edition.
 
 Each file is checked independently. An invalid, missing or linked file
 contributes nothing. Any eligible local radar or cloud scan takes
@@ -48,7 +48,7 @@ and 12, 2024 at 1:56 p.m. PST. The [wind hold](BELLAGIOWIND.md) jumps to
 Bellagio. The two [wash views](FLAMINGOWASH.md) visit Nellis Boulevard.
 The picker offers those jumps only with the necessary layers.
 
-Start with [the observation archive](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/observations.zip).
+Start with [the observation archive](https://github.com/xberenguer/mini-world-blood/releases/download/weather-days-20261229/observations.zip).
 For the wash, also put the [verified gauge file](https://github.com/xberenguer/mini-world-blood/releases/download/storm-replay-20261229/flamingo-wash.bin)
 beside the expanded survey. Use the public replay files without an
 overriding local report file. Neither the viewer nor the installer needs

@@ -183,7 +183,7 @@ Use `--motion-check` to compare nine locations across eighteen boundaries, inclu
 Use a new directory outside this checkout. Keep all three source notices.
 Set `maps` to the directory containing the 18 [LA layers](docs/la/README.md#native-reproduction),
 the eight [road layers](docs/world/DRIVE.md#reproduce-a-frame), the eight
-[weather and globe files](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/observations.zip)
+[weather and globe files](https://github.com/xberenguer/mini-world-blood/releases/download/weather-days-20261229/observations.zip)
 and the [regional Earth survey](https://github.com/xberenguer/mini-world-blood/releases/download/native-weather-20261229/earth-mojave.bin).
 You can also [rebuild the regional file](docs/world/EARTHMOJAVE.md) from the drive survey.
 Set `site` to a staged public

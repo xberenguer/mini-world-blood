@@ -66,8 +66,8 @@ The [later snow survey](I15SNOW.md) begins on February 9.
 
 The browser opts in with the bundled weather archive. Live and local
 reports leave the ordinary timetable intact. Native captures require
-`--weather` and the released `regional-replay.csv` (412,707 bytes, CRC32C
-`b454e6ea`). A differing local `regional-weather.csv` takes precedence
+`--weather` and the released `regional-replay.csv` (502,663 bytes, CRC32C
+`f92591fe`). The earlier 412,707-byte edition (`b454e6ea`) also works. A differing local `regional-weather.csv` takes precedence
 and disables the event. A copy of the same released archive is accepted.
 The replay mode enters the timetable cache key. Opting out restores the
 ordinary timetable. A client retaining position across a mode change

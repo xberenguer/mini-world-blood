@@ -100,8 +100,8 @@ have their own observation times and end points.
 | Drive | Choose **Weather · 2024**. Use the departure clock for other dates. | Weather follows the car as the trip advances. The link uses a departure time and either distance or elapsed time. |
 | Las Vegas | Choose **Weather replays** or use the live airport checkbox under **?**. | The KLAS report and NOAA radar and cloud observations have separate switches. Try the [wind hold at Bellagio](../BELLAGIOWIND.md). |
 
-The dated examples use 5,154 station reports across 32 stations over selected
-intervals and 18 regional radar and satellite snapshots. No one station sees
+The dated examples use 6,297 reports at 32 stations in 15 separate
+intervals and 46 regional radar and satellite snapshots. No one station sees
 every street. Missing or expired measurements leave room for the simulation.
 Rain accumulated during a previous hour cannot by itself start falling rain.
 Archived conditions can include data released **after** the scene time.
@@ -135,7 +135,7 @@ network request. The packaged replays run without contacting those providers.
 
 Download [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/native-weather-20261229/Earth.html), [Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/native-weather-20261229/Los-Angeles.html)
 or [I-15.html](https://github.com/xberenguer/mini-world-blood/releases/download/native-weather-20261229/I-15.html) and open that file in a desktop browser.
-For native checks, extract [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/observations.zip) into
+For native checks, extract [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/weather-days-20261229/observations.zip) into
 a separate local data directory. Keep its source notice. The LA and drive
 commands also need the [LA survey](../la/README.md#rebuild-the-viewer)
 and [road survey](DRIVE.md#reproduce-a-frame) respectively. Keep their

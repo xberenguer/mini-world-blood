@@ -10,11 +10,20 @@ this derivative. Never use it for weather alerts or navigation.
 
 Use Python 3.11+, NumPy, pyproj and Rasterio with GDAL GRIB2 and netCDF
 support. Tested with Rasterio 1.5.2 and GDAL 3.12.2. Choose a fresh directory
-`$work` outside the checkout. The nineteen [pinned scenes](../../tools/weather/mojave_events.txt)
-list 307,935,508 bytes of input objects before deduplication. Eighteen
-are historical samples for the cities and the route. The last is a
-separate test of publication time. Add `--offline` to replay cached
-scenes. The last command separately samples current conditions once.
+`$work` outside the checkout. The 46 [historical scenes](../../tools/weather/mojave_events.txt)
+use 230 NOAA objects (725,995,484 bytes before deduplication). The
+additional publication-time test stays outside the viewer. Build the two
+shared inputs with the following commands. Add `--offline` after the
+first pass to rebuild them from the checked caches. Each output path
+must be new.
+
+```sh
+python3 -B tools/weather/regional_reports.py "$work/regional-replay.csv" --cache "$work/iem" --replay
+python3 -B tools/weather/mojave_observation.py "$work/regional-skies.bin" --cache "$work/raw" --replay
+```
+
+To inspect a single time, use the commands below. The last command
+samples current conditions once.
 
 ```sh
 python3 -B tools/weather/test_mojave_observation.py
@@ -107,6 +116,6 @@ same precipitation observation. You can append more input pairs.
 tools/weather/check_mrms.sh rate.grib2.gz snapshot.bin
 ```
 
-The check compares all 122,880 rates per observation. Sixteen archived
-scans matched 1,966,080 cells, including 633,844 with precipitation.
+The check compares all 122,880 rates per observation. All 46 archived
+scans matched 5,652,480 cells, including 1,468,111 with precipitation.
 Raw products and snapshots stay outside Git.
