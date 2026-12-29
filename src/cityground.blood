@@ -1,0 +1,136 @@
+namespace projector
+
+// VGM1 covers bare ground and low vegetation in the registered city surveys.
+// Store the original run directory so a small pan needs no extra image buffer.
+// Daylight is sampled without modifying the plates used for site registration.
+const VGM_START:u64=64+4865*4
+const VGM_BYTES:u64=2655920
+const VGM_POINTS:u32=3712869
+const VGM_CRC:u32=0xf3c813f9
+
+priv fn vgm_row(data:[u8],row:u64)->u64 {
+    std.bytes.load_u32_le(data,64+4*row).to_u64()
+}
+
+priv fn vgm_read(data:[u8],i:u64)->u32 {
+    std.bytes.load_u32_le(data,VGM_START+i*4)
+}
+
+// One four-byte run has a 14-bit x, 4-bit palette index, 2-bit strength
+// and a 12-bit width minus one. Reject overlaps and unnecessary splits so
+// each position receives at most one adjustment on a fresh exposure.
+priv fn vgm_runs(data:[u8])->bool {
+    if data.len()<VGM_START || vgm_row(data,0)!=0 {return false}
+    let count=std.bytes.load_u32_le(data,36).to_u64()
+    if data.len()!=VGM_START+4*count || vgm_row(data,4864)!=count {return false}
+    let filled=0u32
+    let points=[0u32;4]
+    let begin=0u64
+    for row in 0u64..4864 {
+        let end=vgm_row(data,row+1)
+        if end>count || end<begin {return false}
+        if end==begin {continue}
+        let plate=row>=(-NORTH_TOP).to_u64() && row<(832-NORTH_TOP).to_u64()
+        let right=0u32
+        let last=0u32
+        let length=0u32
+        for i in begin..end {
+            let word=vgm_read(data,i)
+            let x=word&16383
+            let code=(word>>14)&63
+            let width=(word>>20)+1
+            if code<16 || (code&15)==0 || x<right || x+width>11136 {return false}
+            if x==right && last==code && length<4096 {return false}
+            right=x+width
+            if plate && right>(MAP_LEFT-SUMMERLIN_LEFT).to_u32() &&
+                    x<(1380-SUMMERLIN_LEFT).to_u32() {return false}
+            points[(code>>4).to_u64()]+=width
+            length=width
+            last=code
+        }
+        filled+=1
+        begin=end
+    }
+    if std.bytes.load_u32_le(data,44)!=filled || std.bytes.load_u32_le(data,60)!=0 {return false}
+    for i in 1u64..4 {
+        if points[i]!=std.bytes.load_u32_le(data,44+i*4) {return false}
+    }
+    points[1]+points[2]+points[3]==std.bytes.load_u32_le(data,40)
+}
+
+fn vgm_valid(data:[u8])->bool {
+    if data.len()!=VGM_BYTES {return false}
+    let header=[0x314d4756u32,11136,4864,6243,1664,15,3,1798320081,19524,
+        659099,VGM_POINTS,4864,510292,2661585,540992,0]
+    for i in 0u64..16 {
+        if std.bytes.load_u32_le(data,4*i)!=header[i] {return false}
+    }
+    std.hash.crc32c(data)==VGM_CRC && vgm_runs(data)
+}
+
+fn vgm_load()->Vec<u8> needs {std.sys.Fs,std.sys.Stdio} {
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("city-ground.bin",VGM_BYTES)?}
+        catch {std.sys.IoError {..}=>return Vec.filled(0,0u8)}
+    if !vgm_valid(bytes.view_of()) {
+        std.sys.Stdio.eprintln("Using original ground · incompatible city-ground.bin")
+        return Vec.filled(0,0u8)
+    }
+    std.sys.Stdio.eprintln("City ground · ${VGM_POINTS} samples · USDA NAIP 2024 and Copernicus Sentinel · © OpenStreetMap contributors")
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+// Start with the first run that extends into the crop, including when
+// the left edge cuts through the middle of a long uninterrupted run.
+fn vgm_span(mut dst:[u32],data:[u8],x:i32,y:i32,level:i32,sky:SkyBands,
+        light:[u32],dark:[u32],raw:[u8],first:u64,area:u64) {
+    if level<=1 || data.len()<VGM_START || dst.len()==0 || y<NORTH_TOP || y>=VALLEY_BASE {return}
+    let row=(y-NORTH_TOP).to_u64()
+    let start=vgm_row(data,row)
+    let end=vgm_row(data,row+1)
+    if start==end {return}
+    let left=x-SUMMERLIN_LEFT
+    let right=left+dst.len().to_i32()
+    if (vgm_read(data,start)&16383).to_i32()>=right {return}
+    let final=vgm_read(data,end-1)
+    if ((final&16383)+(final>>20)+1).to_i32()<=left {return}
+    let stop=end
+    while start<stop {
+        let mid=(start+stop)/2
+        let word=vgm_read(data,mid)
+        if ((word&16383)+(word>>20)+1).to_i32()<=left {start=mid+1} else {stop=mid}
+    }
+    let palette=[0u32,0x4d5639,0x616a49,0x797b77,0x9b9a93,0xc0c2b9,0x958673,0xac9e89,
+        0xc4b6a0,0xd8c9b0,0xe5d9c2,0xa78065,0xbd9f7d,0xcdb28e,0xdec49f,0xe5d0ad]
+    for i in start..end {
+        let word=vgm_read(data,i)
+        let a=(word&16383).to_i32()
+        if a>=right {break}
+        let b=a+(word>>20).to_i32()+1
+        let lo=(std.num.max(left,a)-left).to_u64()
+        let hi=(std.num.min(right,b)-left).to_u64()
+        let color=palette[((word>>14)&15).to_u64()]
+        let weight=((word>>18)&3)*64
+        if level==65536 {
+            for j in lo..hi {dst[j]=twilight(color,dst[j],weight)}
+        } else if area==0 {
+            for j in lo..hi {
+                let day=twilight(color,light[first+j],weight)
+                dst[j]=sun_pixel(day,night_exposure(dark[first+j]),sky)
+            }
+        } else {
+            for j in lo..hi {
+                let at=32+3*(first+j)
+                let day=twilight(color,std.bytes.load_u32_le(raw,at)&0xffffff,weight)
+                let night=std.bytes.load_u32_le(raw,at+3*area)&0xffffff
+                dst[j]=sun_pixel(day,night_exposure(night),sky)
+            }
+        }
+    }
+}
+
+// The two disjoint surveys use the same per-sheet registration checks.
+fn city_surface(mut dst:[u32],p:CityPavement,g:[u8],x:i32,y:i32,level:i32,sky:SkyBands,
+        light:[u32],dark:[u32],raw:[u8],first:u64,area:u64) {
+    if p.rows.len()>0 {vpm_span(mut dst,p,x,y,level,sky,light,dark,raw,first,area)}
+    if g.len()>0 {vgm_span(mut dst,g,x,y,level,sky,light,dark,raw,first,area)}
+}

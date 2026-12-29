@@ -1,0 +1,91 @@
+namespace projector
+
+priv fn soil_pair(bytes:[u8],p:u64,n:u64)->(u32,u32) {
+    (std.bytes.load_u32_le(bytes,32+3*p)&0xffffff,std.bytes.load_u32_le(bytes,32+3*(p+n))&0xffffff)
+}
+
+priv fn soil_exposure(map:South,x:i32,y:i32)->(u32,u32) {
+    if x<NORTH_LEFT {
+        let left=if x<WEST_LEFT {SUMMERLIN_LEFT} else {WEST_LEFT}
+        let p=((y-NORTH_TOP)*WEST_WIDTH+x-left).to_u64()
+        if x<WEST_LEFT {
+            if map.summerlin is .Some(b) {return soil_pair(b,p,WEST_AREA)}
+        } else if map.west is .Some(b) {return soil_pair(b,p,WEST_AREA)}
+    } else if y>=MAP_H || x>=MAP_RIGHT {
+        if map.valley is .Some(v) {return soil_pair(v.bytes,site_offset(x,y,1),VALLEY_SIZE)}
+    } else if y<0 || x<MAP_LEFT {
+        if map.north is .Some(n) {
+            let p=if y<0 {((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()}
+                  else {NORTH_BAND+(y*WEST_COLS+x-NORTH_LEFT).to_u64()}
+            return (n.light[p],n.dark[p])
+        }
+    } else {
+        let p=(y*MAP_W+x-MAP_LEFT).to_u64()
+        return (map.light[p],map.dark[p])
+    }
+    (0,0)
+}
+
+pub fn ground_plates(probe:bool)->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    let map=south_load()
+    if !summerlin_ready(map) || map.survey_time!=1798320081 {return 4}
+    let n=11136u64*4864
+    let raw=try {std.sys.Fs.read_regular_bounded_nofollow("eligible.bin",n)?}
+        catch {std.sys.IoError {..}=>return 2}
+    let t=raw.view_of()
+    if t.len()!=n {return 3}
+    let colors=Vec.filled(0,0u8)
+    if probe {
+        let data=try {std.sys.Fs.read_regular_bounded_nofollow("controls.bin",n)?}
+            catch {std.sys.IoError {..}=>return 9}
+        colors=std.bytes.Bytes.into_vec(move data)
+        if colors.len()!=n {return 9}
+    }
+    let levels=[0i32,1,1024,8192,16384,32768,49152,65535,65536]
+    let delta=[0i32;9]
+    let skies=[SkyBands{r:0,g:0,b:0};9]
+    for k in 0u64..9 {skies[k]=sky_bands(levels[k])}
+    let matched=0i32
+    let changed=0i32
+    let count=0i32
+    let visible=Vec.filled(n,0u8)
+    for i in 0u64..n {
+        let a=t[i].to_i32()
+        let code=if probe {colors[i]} else {0u8}
+        if code!=0 && (code>=64 || (code&15)==0 || (code>>4)==0 || a==0) {return 10}
+        if a==0 {continue}
+        if a>97 {return 5}
+        let x=(i%11136).to_i32()+SUMMERLIN_LEFT
+        let y=(i/11136).to_i32()+NORTH_TOP
+        let source=if a<=47 {tint(0xbda493,a-24)} else if a<=80 {tint(0xd2b59e,a-64)} else {tint(0xe6c1a3,a-89)}
+        let day=day_grade(source)
+        let pair=soil_exposure(map,x,y)
+        if pair.0!=day {
+            if code!=0 {return 11}
+            changed+=1
+            continue
+        }
+        if pair.1==day || night_exposure(pair.1)==day {return 7}
+        visible[i]=t[i]
+        matched+=1
+        if code==0 {continue}
+        let palette=[0u32,0x4d5639,0x616a49,0x797b77,0x9b9a93,0xc0c2b9,
+            0x958673,0xac9e89,0xc4b6a0,0xd8c9b0,0xe5d9c2,0xa78065,
+            0xbd9f7d,0xcdb28e,0xdec49f,0xe5d0ad]
+        let modulated=twilight(palette[(code&15).to_u64()],day,(code>>4).to_u32()*64)
+        let night=night_exposure(pair.1)
+        count+=1
+        for k in 0u64..9 {
+            if sun_pixel(day,night,skies[k])!=sun_pixel(modulated,night,skies[k]) {delta[k]+=1}
+        }
+    }
+    if probe {
+        for k in 0u64..9 {
+            std.sys.Stdio.eprintln("Sky ${levels[k]} · ${delta[k]} of ${count} changed")
+        }
+        if delta[0]!=0 || delta[1]!=0 || count==0 {return 12}
+    }
+    std.sys.Stdio.eprintln("Loaded daylight · ${matched} exact · ${changed} changed during setup")
+    if !write_map_cache("verified.bin",visible.len(),visible) {return 8}
+    0
+}
