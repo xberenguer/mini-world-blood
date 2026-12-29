@@ -23,6 +23,16 @@ grid. Keep the simulation and scene rendering in shared Blood code.
 * Keep artwork, local maps, personal data, observations, media packs,
   credentials, saved state and intermediate captures out of Git.
 
+## Show the change in visual pull requests
+
+Use the most useful verified public captures from testing in the pull request
+description. A single picture can show a new place. Pair the same camera and
+clock for a visual fix, or show a short loop for motion. Link to the replay,
+give the image meaningful alt text and use a still for reduced motion.
+Keep test results with the pictures. Skip pictures when there is no useful
+public capture or no visible change. Never publish a private desktop,
+work-in-progress capture, source artwork or local survey.
+
 ## Keep a managed desktop current across machines
 
 When a user has requested ongoing updates for a specific running desktop,
