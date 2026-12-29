@@ -49,11 +49,39 @@ snow depth and exact channel boundaries cannot be inferred from its
 shading. The terrain difference is relative to the GLO-90-derived
 MJV1 grid. Only numerical terrain products enter this supplement.
 
-Produced using Copernicus WorldDEM-30 and WorldDEM-90 © DLR e.V.
-2010–2014 and © Airbus Defence and Space GmbH 2014–2018 provided under
-COPERNICUS by the European Union and ESA. All rights reserved. Contains
-modified Copernicus data. The route window uses U.S. Census Bureau
+The route window uses U.S. Census Bureau
 [2026 TIGER/Line All Roads](https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html).
+
+## Data notices
+
+Include the standalone [survey notice](MOJAVE-NOTICE.md) with the
+release, alongside the numerical files and any offline viewer.
+
+The [official Copernicus DEM licences](https://dataspace.copernicus.eu/sites/default/files/media/files/2025-06/copernicus_contributing_mission_data_access_v2_cop_dem_licenses.pdf)
+cover GLO-90 on pages 19–21 and GLO-30 on pages 22–24. Articles 3–6
+grant rights to adapt, combine and distribute the data worldwide and set
+the conditions for their use. These data retain their own terms.
+
+> produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus
+> Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European
+> Union and ESA; all rights reserved.
+
+> The organisations in charge of the Copernicus programme by law or by
+> delegation do not incur any liability for any use of the Copernicus
+> WorldDEM-30.
+
+> produced using Copernicus WorldDEM™-90 © DLR e.V. 2010-2014 and © Airbus
+> Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European
+> Union and ESA; all rights reserved.
+
+> The organisations in charge of the Copernicus programme by law or by
+> delegation do not incur any liability for any use of the Copernicus
+> WorldDEM™-90.
+
+No endorsement is implied. Anyone redistributing or publicly displaying
+these data, including modified versions, must comply with Article 6 of
+the applicable licence. Keep the relevant notices and require downstream
+distributors to observe the same obligations.
 
 ## Sampling and lighting
 

@@ -8,7 +8,9 @@ tests. Supply the arrays separately. Acquiring and reprojecting the
 original satellite products is a separate step.
 
 The optional [50 m relief supplement](MOJAVERELIEF.md) uses the same
-survey to resolve finer slopes around the road at close zoom.
+survey to resolve finer slopes around the road at close zoom. Include
+the [data notices and licences](MOJAVE-NOTICE.md) when sharing either
+survey or its viewer.
 
 From the repository root, with Python and NumPy available, run
 
