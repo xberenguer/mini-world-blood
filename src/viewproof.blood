@@ -203,7 +203,7 @@ test "Mountain sequences are time bounded, camera exact and cropped in native di
 }
 
 fn mojave_args(args:[str])->Option<MojaveView> {
-    if (args.len()!=5 && args.len()!=6) || args[0]!="--mojave-view" ||
+    if (args.len()!=5 && args.len()!=6) || (args[0]!="--mojave-view" && args[0]!="--mojave-weather") ||
             (args.len()==6 && args[5]!="--route") {return .None}
     let .Some(ms)=view_integer(args[1],1577836800000,4102444800000) else {return .None}
     let .Some(east)=view_integer(args[2],320000,704000) else {return .None}
@@ -215,7 +215,7 @@ fn mojave_args(args:[str])->Option<MojaveView> {
 
 fn mojave_proof(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
     let .Some(q)=mojave_args(args) else {
-        std.sys.Stdio.eprintln("Use --mojave-view TIMEMS EAST NORTH SCALE [--route] · UTM zone 11N · metres per sample 25..300")
+        std.sys.Stdio.eprintln("Use --mojave-view or --mojave-weather TIMEMS EAST NORTH SCALE [--route] · UTM zone 11N · metres per sample 25..300")
         return 1
     }
     let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("mojave.bin",MOJAVE_FILE)?}
@@ -229,7 +229,14 @@ fn mojave_proof(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
         return 3
     }
     let atlas=mojave_atlas()
-    if !mojave_frame(mut atlas,data,q) || !ascii_frame(atlas.pixels) {
+    let drawn=false
+    if args[0]=="--mojave-weather" {
+        let book=region_book()
+        let scans=la_read("regional-skies.bin",REGION_MAX_SCANS*REGION_SCAN_BYTES)
+        if !region_files(mut book,scans,q.ms) {return 6}
+        drawn=mojave_weather_frame(mut atlas,data,q,region_now(book,q.ms),scans,region_scan_at(scans,q.ms))
+    } else {drawn=mojave_frame(mut atlas,data,q)}
+    if !drawn || !ascii_frame(atlas.pixels) {
         std.sys.Stdio.eprintln("Could not verify all 121,856 ASCII cells")
         return 4
     }
@@ -243,7 +250,7 @@ fn mojave_proof(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
 
 // Integer microdegrees preserve street locations across native and web runs.
 fn earth_args(args:[str])->Option<EarthView> {
-    if args.len()!=5 || args[0]!="--earth-view" {return .None}
+    if args.len()!=5 || (args[0]!="--earth-view" && args[0]!="--earth-weather") {return .None}
     let .Some(ms)=view_integer(args[1],1577836800000,4102444800000) else {return .None}
     let .Some(lat)=view_integer(args[2],-90000000,90000000) else {return .None}
     let .Some(lon)=view_integer(args[3],-180000000,180000000) else {return .None}
@@ -254,7 +261,7 @@ fn earth_args(args:[str])->Option<EarthView> {
 
 fn earth_proof(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
     let .Some(q)=earth_args(args) else {
-        std.sys.Stdio.eprintln("Use --earth-view TIMEMS LAT_MICRODEG LON_MICRODEG ALT_METRES")
+        std.sys.Stdio.eprintln("Use --earth-view or --earth-weather TIMEMS LAT_MICRODEG LON_MICRODEG ALT_METRES")
         return 1
     }
     let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("earth.bin",EARTH_FILE)?}
@@ -270,7 +277,22 @@ fn earth_proof(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
     let screen=Vec.filled(1280*832,0u32)
     let pixels=Vec.filled(2560*1664,0u32)
     let keys=Vec.filled(512*238,0u64)
-    if !earth_surface(mut screen,data,q) || convert(mut pixels,screen,mut keys)<0 ||
+    let skies=args[0]=="--earth-weather"
+    let rendered=false
+    if skies {
+        let models=la_read("earth-ecl.bin",EARTH_MAX_CLOUDS*EARTH_MODEL_BYTES)
+        let west=la_read("earth-ecm.bin",EARTH_MAX_CLOUDS*EARTH_MASK_BYTES)
+        let scans=la_read("regional-skies.bin",REGION_MAX_SCANS*REGION_SCAN_BYTES)
+        if (models.len()>0 && !earth_models_valid(models)) || (west.len()>0 && !earth_masks_valid(west)) ||
+                (scans.len()>0 && !region_scans_valid(scans)) || models.len()+west.len()+scans.len()==0 {
+            std.sys.Stdio.eprintln("Use valid earth-ecl.bin, earth-ecm.bin or regional-skies.bin")
+            return 6
+        }
+        let wx=earth_cloud_frame(q,models,west,scans)
+        std.sys.Stdio.eprintln("Earth cloud sources · GFS ${wx.model>0} · GOES ${wx.mask>0} · local ${wx.scan.mask!=0}")
+        rendered=earth_cloud_surface(mut screen,data,q,models,west,scans)
+    } else {rendered=earth_surface(mut screen,data,q)}
+    if !rendered || convert(mut pixels,screen,mut keys)<0 ||
             !ascii_frame(pixels) {
         std.sys.Stdio.eprintln("Earth projection failed printable ASCII verification")
         return 4
@@ -315,6 +337,17 @@ fn la_read(path:str,n:u64)->Vec<u8> needs {std.sys.Fs} {
     std.bytes.Bytes.into_vec(move blob)
 }
 
+fn region_files(mut book:RegionBook,scans:[u8],ms:i64)->bool needs {std.sys.Fs,std.sys.Stdio} {
+    let raw=la_read("regional-weather.csv",REGION_LIMIT)
+    if raw.len()==0 {raw=la_read("regional-replay.csv",REGION_LIMIT)}
+    if (scans.len()>0 && !region_scans_valid(scans)) || (raw.len()>0 && !region_load(mut book,raw)) ||
+            (raw.len()==0 && region_scan_at(scans,ms).mask==0) {
+        std.sys.Stdio.eprintln("Need a valid regional-weather.csv, regional-replay.csv or matching regional-skies.bin")
+        return false
+    }
+    true
+}
+
 fn la_local_map(move hall:Vec<u32>,move lake:Vec<u32>)->LaSurvey needs {std.sys.Fs} {
     LaSurvey{basin:la_read("la-basin.bin",LA_BASIN_BYTES),
         blocks:la_read("la-basin-buildings.bin",LA_BASIN_BUILDING_BYTES),
@@ -323,6 +356,7 @@ fn la_local_map(move hall:Vec<u32>,move lake:Vec<u32>)->LaSurvey needs {std.sys.
         repairs:la_read("la-basin-repairs.bin",LA_BASIN_REPAIR_BYTES),
         yards:la_read("la-yards.bin",LA_YARD_BYTES),
         river:la_read("sepulveda.bin",LA_SEPULVEDA_BYTES),
+        sepground:la_read("la-sepulveda-ground.bin",LA_SEPULVEDA_GROUND_BYTES),
         scans:la_read("regional-skies.bin",REGION_MAX_SCANS*REGION_SCAN_BYTES),
         freeway:la_read("la-regional-traffic.bin",LA_REGIONAL_TRAFFIC_BYTES),
         regional:la_read("la-regional-roads.bin",LA_REGIONAL_ROAD_BYTES),
@@ -345,13 +379,7 @@ fn la_proof(q:LaCapture,move map:LaSurvey)->u8 needs {std.sys.Fs,std.sys.Stdio} 
     let scene=la_new_scene()
     if q.weather {
         let book=region_book()
-        let raw=la_read("regional-weather.csv",REGION_LIMIT)
-        if raw.len()==0 {raw=la_read("regional-replay.csv",REGION_LIMIT)}
-        if (raw.len()>0 && !region_load(mut book,raw)) ||
-                (raw.len()==0 && region_scan_at(map.scans,q.ms).mask==0) {
-            std.sys.Stdio.eprintln("Need a valid regional-weather.csv or a matching regional-skies.bin")
-            return 6
-        }
+        if !region_files(mut book,map.scans,q.ms) {return 6}
         la_observe(mut scene,book,region_now(book,q.ms),map.scans,q.view,q.ms,true)
     }
     if !la_render(mut scene,map,q.view,q.ms) || !ascii_frame(scene.pixels) {

@@ -60,6 +60,22 @@ class Selection(unittest.TestCase):
         self.assertTrue(queries[4]["prefix"][0].endswith("2024/366/23/"))
         self.assertTrue(queries[5]["prefix"][0].endswith("2025/001/00/"))
 
+    def test_mixed_hour(self):
+        item = noaa.pinned(STORM)[2]
+        key = item.key.replace("-M6_G18_", "-M4_G18_")
+        with self.assertRaises(ValueError):
+            noaa.parse(key, item.size, item.arrival)
+        def mixed(url, _):
+            prefix = parse_qs(urlsplit(url).query)["prefix"][0]
+            if not item.key.startswith(prefix):
+                return b"<ListBucketResult/>", None
+            date = datetime.fromtimestamp(item.arrival, timezone.utc).isoformat()
+            rows = "".join(f"<Contents><Key>{k}</Key><Size>{item.size}</Size>"
+                           f"<LastModified>{date}</LastModified></Contents>" for k in (key, item.key))
+            return f"<ListBucketResult>{rows}</ListBucketResult>".encode(), None
+        with patch.object(noaa, "read", side_effect=mixed):
+            self.assertEqual(list(noaa.catalogue(STORM)), [replace(item, sha="")])
+
     def test_object_guards(self):
         item = noaa.pinned(STORM)[0]
         for key in (item.key+"x", item.key.replace("_G18_", "_G16_"), "../"+item.name):

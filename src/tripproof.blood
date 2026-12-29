@@ -1,14 +1,15 @@
 namespace projector
 
-struct TripCapture {start:i64,position:i64,zoom:f64,distance:bool}
+struct TripCapture {start:i64,position:i64,zoom:f64,distance:bool,weather:bool=false}
 
 fn trip_capture(args:[str])->Option<TripCapture> {
-    if args.len()!=4 || (args[0]!="--drive-view" && args[0]!="--drive-at") {return .None}
+    if (args.len()!=4 && (args.len()!=5 || args[4]!="--weather")) ||
+            (args[0]!="--drive-view" && args[0]!="--drive-at") {return .None}
     let .Some(start)=view_integer(args[1],TRIP_FIRST,TRIP_LAST) else {return .None}
     let distance=args[0]=="--drive-at"
     let .Some(position)=view_integer(args[2],0,if distance {427323740i64} else {86400000i64}) else {return .None}
     let .Some(zoom)=view_integer(args[3],1500,14000) else {return .None}
-    .Some(TripCapture{start:start,position:position,zoom:zoom.to_f64()/1000.0,distance:distance})
+    .Some(TripCapture{start:start,position:position,zoom:zoom.to_f64()/1000.0,distance:distance,weather:args.len()==5})
 }
 
 fn trip_files()->TripMap needs {std.sys.Fs} {
@@ -22,7 +23,7 @@ fn trip_files()->TripMap needs {std.sys.Fs} {
 
 fn trip_proof(args:[str])->u8 needs {std.sys.Stdio,std.sys.Fs} {
     let .Some(q)=trip_capture(args) else {
-        std.sys.Stdio.eprintln("Use --drive-view UTC_START_MS ELAPSED_MS ZOOM or --drive-at UTC_START_MS METRES_MM ZOOM · zoom 1500..14000")
+        std.sys.Stdio.eprintln("Use --drive-view UTC_START_MS ELAPSED_MS ZOOM or --drive-at UTC_START_MS METRES_MM ZOOM [--weather] · zoom 1500..14000")
         return 1
     }
     let map=trip_files()
@@ -36,7 +37,29 @@ fn trip_proof(args:[str])->u8 needs {std.sys.Stdio,std.sys.Fs} {
         return 2
     }
     let elapsed=if q.distance {trip_at_metres(frame.plan,q.position.to_f64()/1000.0)} else {q.position}
-    if !trip_render(mut frame,map,q.start,elapsed,q.zoom) || !ascii_frame(frame.pixels) {
+    let drawn=false
+    if q.weather {
+        let book=region_book()
+        let scans=la_read("regional-skies.bin",REGION_MAX_SCANS*REGION_SCAN_BYTES)
+        let now=q.start+std.num.clamp(elapsed,0i64,trip_total(frame.plan))
+        if !region_files(mut book,scans,now) {return 6}
+        let reports=region_now(book,now)
+        drawn=trip_weather_render(mut frame,map,q.start,elapsed,q.zoom,reports,scans)
+        let a=frame.air
+        if a.site<REGION_SITES {
+            let station=REGION_SOURCES[a.site].0
+            std.sys.Stdio.eprintln("At car · ${now} UTC ms · ${station} ${a.range_m} m · rain ${a.sky.wet}/256 · cover ${a.sky.cover}/2048")
+        } else if a.observed.rate<0 && a.observed.cover<0 {
+            std.sys.Stdio.eprintln("No fresh observations near this car")
+        }
+        if a.observed.rate>=0 {
+            std.sys.Stdio.eprintln("NOAA MRMS · ${a.observed.rate} hundredths mm/h · ${(now-frame.scan.rain_at)/1000} s old")
+        }
+        if a.observed.cover>=0 {
+            std.sys.Stdio.eprintln("GOES-West · ${a.observed.cover}% cloud · ${(now-frame.scan.cloud_at)/1000} s old")
+        }
+    } else {drawn=trip_render(mut frame,map,q.start,elapsed,q.zoom)}
+    if !drawn || !ascii_frame(frame.pixels) {
         std.sys.Stdio.eprintln("Could not draw the trip as 121,856 ASCII cells")
         return 4
     }
@@ -136,6 +159,8 @@ test "Trip camera fixed frames require a bounded time, metre seek and zoom" {
     assert trip_capture(["--drive-at","1798389000000","427323740","14000"]) is .Some(_)
     assert trip_capture(["--drive-view","1798389000000","1200","1500"]) is .Some(_)
     assert trip_capture(["--drive-at","1798389000000","427323741","7000"]) is .None
+    assert trip_capture(["--drive-at","1707150697747","337770120","14000","--weather"]) is .Some(_)
+    assert trip_capture(["--drive-view","1707150697747","0","1500","--weather","--weather"]) is .None
     assert trip_capture(["--drive-view","1798389000000","-1","7000"]) is .None
     assert trip_capture(["--drive-view","1798389000000","20","0"]) is .None
     assert trip_capture(["--drive-view","1798389000000","20","14001"]) is .None

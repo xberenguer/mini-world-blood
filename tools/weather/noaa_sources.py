@@ -14,7 +14,7 @@ from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = Path(__file__).with_name("mojave_events.txt")
-DIGEST = "a73c323fecb935ff10757951f5e5bd53fe9568519602e851e097a1cfc1fdfc43"
+DIGEST = "5fc50ed6db2918931dc5af1759db487df7c2db387e200fa7e75ca641e39bcc73"
 RADAR = ("PrecipRate_00.00", "MergedReflectivityQCComposite_00.50")
 CLOUD = ("ACMC", "CODC", "ACHA2KMC")
 SERVERS = ("https://noaa-mrms-pds.s3.amazonaws.com/", "https://noaa-goes18.s3.amazonaws.com/")
@@ -119,6 +119,12 @@ def catalogue(when):
                 key = row.findtext("{*}Key")
                 if not key.startswith(prefix):
                     raise ValueError("Unexpected NOAA catalogue result")
+                # An hourly GOES listing can include mode 4 scans, even
+                # ones starting later than the requested instant. This
+                # decoder only supports mode 6. Ignore the known alternate
+                # mode without relaxing parse() for inputs we actually use.
+                if not radar and key.startswith(prefix+f"OR_ABI-L2-{name}-M4_G18_s"):
+                    continue
                 arrival = datetime.fromisoformat(row.findtext("{*}LastModified").replace("Z", "+00:00"))
                 yield parse(key, int(row.findtext("{*}Size")), int(arrival.timestamp()))
 

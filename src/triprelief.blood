@@ -20,6 +20,17 @@ fn trip_delta(q:[i32],i:u64,h:i32)->i32 {
 // surrounding hollow. Distances are 8 and 32 m, elevations 1/4 m.
 // A bank can catch late sun on one side and shade its own bed.
 fn trip_facet(q:[i32],p:u64,s:MojaveSun,kind:u32)->i32 {
+    trip_facet_sky(q,p,s,kind,1.0)
+}
+
+// The same attenuation as basin_light. Diffuse daylight still reveals
+// the curvature of gullies after the sun-facing contrast has gone.
+fn trip_beam(sky:Conditions)->f64 {
+    let cover=if sky.interpolated {sky.cover} else {sky.clouds*256}
+    1.0-0.82*std.num.clamp(cover,0,2048).to_f64()/2048.0
+}
+
+fn trip_facet_sky(q:[i32],p:u64,s:MojaveSun,kind:u32,beam:f64)->i32 {
     if s.up<=0.0 || q[p]==TRIP_VOID || kind==0 {return 256}
     let h=q[p]
     let e=trip_delta(q,p+1,h)
@@ -37,14 +48,14 @@ fn trip_facet(q:[i32],p:u64,s:MojaveSun,kind:u32)->i32 {
     let bend=std.num.clamp((e+w+n+b)*3+(ee+ww+nn+bb)/2, -18,36)
     let factor=if kind>=6 && kind<=8 {0.53} else {1.0}
     let k=std.f64.min(1.0,s.up/0.15)*factor
-    256+((flank-bend.to_f64())*k).to_i32()
+    256+((flank*beam-bend.to_f64())*k).to_i32()
 }
 
 // Beyond the scale of the local normal, walk towards the sun from
 // each 32 m site. No slope, road colour or time-dependent shadow is
 // baked into the survey. Stop at the outer edge, never shadow from void.
 fn trip_horizon(mut rim:[f64],land:[u8],heights:[u8],x0:i32,y0:i32,span:i32,
-        s:MojaveSun)->bool {
+        s:MojaveSun,beam:f64)->bool {
     if s.up<=0.0 || s.up>=0.87 {return false}
     let len=std.f64.sqrt(s.east*s.east+s.north*s.north)
     if len<0.01 {return false}
@@ -80,7 +91,7 @@ fn trip_horizon(mut rim:[f64],land:[u8],heights:[u8],x0:i32,y0:i32,span:i32,
                     }
                 }
             }
-            rim[(j*110+i).to_u64()]=std.f64.min(1.0,shade)*std.f64.min(1.0,s.up/0.12)*92.0
+            rim[(j*110+i).to_u64()]=std.f64.min(1.0,shade)*std.f64.min(1.0,s.up/0.12)*92.0*beam
         }
     }
     any
@@ -121,6 +132,10 @@ test "TRH1 ground contours shade across the slope and release the water and nigh
     q[c+1]=1016;q[c-1]=984;q[c+4]=1064;q[c-4]=936
     let sun=MojaveSun{east:0.8,north:0.0,up:0.6}
     assert trip_facet(q,c,sun,11)<190
+    let overcast=trip_beam(Conditions{interpolated:true,cover:2048})
+    assert trip_beam(Conditions{})==1.0 && overcast==trip_beam(Conditions{clouds:8})
+    let face=trip_facet_sky(q,c,sun,11,overcast)
+    assert face>230 && face<256
     assert trip_facet(q,c,sun,0)==256
     sun.east= -0.8
     assert trip_facet(q,c,sun,11)>310
