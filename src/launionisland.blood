@@ -1,0 +1,160 @@
+namespace projector
+
+// A smooth elliptical pool on the platform surface. Use the same
+// radial law at all camera scales and preserve fractional pan offsets.
+priv fn union_pool(mut g:[u32],p:MapPin,r:f64,ink:u32,power:i32) {
+    if power==0 || r<0.5 {return}
+    let top=std.num.max(0,std.f64.ceil(p.y-0.70*r).to_i32())
+    let bottom=std.num.min(832,std.f64.ceil(p.y+0.70*r).to_i32())
+    let left=std.num.max(0,std.f64.ceil(p.x-r).to_i32())
+    let right=std.num.min(1280,std.f64.ceil(p.x+r).to_i32())
+    let scale=1.0/r
+    for y in top..bottom {
+        let ty=(y.to_f64()-p.y)*scale/0.70
+        let row=1.0-ty*ty
+        for x in left..right {
+            let tx=(x.to_f64()-p.x)*scale
+            let w=row-tx*tx
+            if w<=0.0 {continue}
+            let alpha=(power.to_f64()*w*w*w+0.5).to_u32()
+            let k=(y*1280+x).to_u64()
+            g[k]=twilight(ink,g[k],alpha)
+        }
+    }
+}
+
+// Two pairs of high lights on the island plus the row west of the
+// tracks. Positions follow high USGS survey returns. Lamps, warmth
+// and pools of reflected light are illustrative.
+priv fn union_lamp(mut g:[u32],v:LaView,l:BasinLight,u:f64,w:f64,lift:f64,service:i32) {
+    let p=union_pin(v,u,w,lift)
+    if !grand_in(p,5.0*v.zoom+5.0) {return}
+    let q=union_pin(v,u,w,7.77)
+    let glow=grand_night(l)*(158+service*98/256)/256
+    let metal=sun_pixel(0x7a7770,0x66657b,l.sky)
+    if lift>0.0 {
+        union_pool(mut g,p,5.60*v.zoom,0xffcb80,glow*3/5)
+    } else {
+        union_pool(mut g,p,6.15*v.zoom,0x8acada,glow/3)
+    }
+    if l.strength>0 && std.f64.abs(l.shift.x)+std.f64.abs(l.shift.y)<1.15 {
+        let a=MapPin{x:p.x+l.shift.x*v.zoom*6.6,y:p.y+l.shift.y*v.zoom*6.6}
+        la_brush(mut g,[],v,p,a,0.10*v.zoom,0x33283a,l.strength,false)
+    }
+    if v.zoom>1.25 {
+        la_brush(mut g,[],v,p,q,0.087*v.zoom,metal,245,false)
+        la_brush(mut g,[],v,union_pin(v,u-0.88,w,7.55),union_pin(v,u+0.88,w,7.55),
+            0.11*v.zoom,metal,245,false)
+    }
+    let beam=if lift>0.0 {0xffc17fu32} else {0xbaf4ff}
+    union_pool(mut g,q,1.25*v.zoom,beam,glow*5/8)
+    for j in [ -0.65f64,0.65] {
+        let x=union_pin(v,u+j,w,7.57)
+        let a=std.f64.max(0.68,0.136*v.zoom)
+        la_oval(mut g,[],x,a,a*0.82,sun_pixel(0xddd5be,0xfff5d4,l.sky),256)
+    }
+}
+
+priv fn union_island(mut g:[u32],v:LaView,l:BasinLight,now:i64) {
+    if !grand_in(union_pin(v,0.0,7.0,0.0),28.0*v.zoom+6.0) {return}
+    let wall=sun_pixel(0x564c4a,0x272739,l.sky)
+    let edge=sun_pixel(0xfadb72,0xf5b75c,l.sky)
+    let pad=sun_pixel(0xd4c3a9,0x756467,l.sky)
+    let line=sun_pixel(0x9d8b78,0x645364,l.sky)
+    la_plane(mut g,[],union_pin(v, -42.3,3.05,0.0),union_pin(v,42.3,3.05,0.0),
+        union_pin(v,42.3,3.05,1.15),union_pin(v, -42.3,3.05,1.15),wall,256)
+    la_plane(mut g,[],union_pin(v, -42.3,3.05,0.0),union_pin(v, -42.3,11.35,0.0),
+        union_pin(v, -42.3,11.35,1.15),union_pin(v, -42.3,3.05,1.15),wall,256)
+    union_floor(mut g,v, -42.3,7.20,42.3,7.20,1.15,4.15,pad,256)
+    if v.zoom>2.0 {
+        for i in -13i32..=13 {
+            let u=i.to_f64()*3.0
+            la_brush(mut g,[],v,union_pin(v,u,3.5,1.15),union_pin(v,u,10.9,1.15),
+                0.064*v.zoom,line,162,false)
+        }
+    }
+    for w in [3.38f64,11.02] {
+        union_floor(mut g,v, -42.3,w,42.3,w,1.17,0.30,edge,247)
+        if v.zoom>=5.0 {
+            for i in -52i32..=52 {
+                la_oval(mut g,[],union_pin(v,i.to_f64()*0.8,w,1.19),0.062*v.zoom,
+                    0.052*v.zoom,line,162)
+            }
+        }
+    }
+    // Keep the station lit at night. Between services, lower reflected
+    // light on the ground. The all-night run keeps its normal level.
+    let service=256i32
+    if grand_night(l)>0 {
+        let t=la_date(now)
+        if !(t.year==2027 && t.month==1 && t.day==1) {
+            let minute=t.hour*60+t.minute
+            service=256-lamp_fade(std.num.min(minute-62,225-minute),9)
+        }
+    }
+    for u in [ -42.5f64, -12.0,18.1,48.9] {union_lamp(mut g,v,l,u, -2.35,0.0,service)}
+    for u in [ -31.4f64,36.3] {
+        for w in [4.95f64,9.3] {union_lamp(mut g,v,l,u,w,1.15,service)}
+    }
+    if v.zoom<1.0 {return}
+    // Paired seats face the tracks. Leave both boarding edges clear.
+    for u in [ -35.0f64, -25.5, -15.0,38.5] {
+        union_floor(mut g,v,u-1.8,7.16,u+1.8,7.16,1.2,0.74,wall,185)
+        union_floor(mut g,v,u-1.8,7.16,u+1.8,7.16,1.61,0.64,
+            sun_pixel(0x6a837c,0x476778,l.sky),256)
+        union_floor(mut g,v,u-1.8,7.16,u+1.8,7.16,2.05,0.17,
+            sun_pixel(0xe8dfc6,0xd7c7a7,l.sky),256)
+    }
+    for u in [ -39.7f64, -9.5,34.4] {
+        let p=union_pin(v,u,7.1,1.15)
+        let q=union_pin(v,u,7.1,4.48)
+        la_brush(mut g,[],v,p,q,0.12*v.zoom,wall,256,false)
+        let a=union_pin(v,u-1.84,7.1,4.14)
+        let b=union_pin(v,u+1.84,7.1,4.14)
+        la_brush(mut g,[],v,a,b,0.40*v.zoom,0x232130,256,false)
+        la_brush(mut g,[],v,a,b,0.12*v.zoom,0xffbf56,222,false)
+    }
+}
+
+// West-side path 1212955337, connectors and the two lobes of the
+// mapped Lot D footprint 904559062. The stall pattern and mix of
+// parked vehicles are illustrative. Motor roads draw over this pass.
+priv fn union_west(mut g:[u32],v:LaView,l:BasinLight) {
+    if !grand_in(union_pin(v, -32.0, -27.0,0.0),54.0*v.zoom+5.0) {return}
+    let asphalt=sun_pixel(0x776f67,0x343341,l.sky)
+    let curb=sun_pixel(0xbab19b,0x4f5264,l.sky)
+    let alley=sun_pixel(0x8c8272,0x30313e,l.sky)
+    let mark=sun_pixel(0xe5ddc1,0x747383,l.sky)
+    union_floor(mut g,v, -148.8, -8.4,73.3, -8.4,0.0,5.1,alley,233)
+    union_floor(mut g,v, -148.8, -4.4,73.3, -4.5,0.0,1.01,curb,246)
+    union_floor(mut g,v, -148.8, -6.05,73.3, -6.15,0.0,0.13,mark,242)
+    union_floor(mut g,v,24.7, -33.58,68.8, -33.65,0.0,13.75,asphalt,244)
+    union_floor(mut g,v,68.8, -37.0,74.3, -37.0,0.0,10.5,asphalt,244)
+    union_floor(mut g,v,42.1, -58.45,71.3, -57.8,0.0,10.65,asphalt,244)
+    for u in [ -148.8f64, -53.5,26.4,35.0,39.4,49.8,74.0] {
+        let west=if u==26.4 { -43.3f64} else if u== -53.5 { -19.9} else { -13.0}
+        let a=union_pin(v,u,west,0.0)
+        let b=union_pin(v,u, -4.45,0.0)
+        la_brush(mut g,[],v,a,b,0.54*v.zoom,curb,221,false)
+    }
+    if v.zoom<1.1 {return}
+    let finish=[0x334a63u32,0xcbbda2,0xccc9c1,0x9a4d43,0x4a594c,0xece4c8,0x546678]
+    for (w,base,count) in [( -23.9f64,29.1f64,14i32),( -39.1,29.1,16),( -50.8,46.0,8),( -64.4,46.0,9)] {
+        let id= -w.to_i32()
+        for i in 0i32..count {
+            let u=base+2.7*i.to_f64()
+            if !grand_in(union_pin(v,u,w,0.0),1.8*v.zoom+2.0) {continue}
+            let seed=grain(i+1,id)
+            union_floor(mut g,v,u+1.27,w,u+1.42,w,0.0,2.54,mark,182)
+            if seed%9<4 {continue}
+            let size=1.86+(seed%4).to_f64()*0.12
+            let paint=finish[(seed%7).to_u64()]
+            let tint=sun_pixel(paint,twilight(paint,0x29263e,96),l.sky)
+            let glass=sun_pixel(0x283345,0x1c2030,l.sky)
+            union_floor(mut g,v,u-0.94,w,u+0.94,w,0.20,size,glass,234)
+            union_floor(mut g,v,u-0.91,w,u+0.91,w,0.72,size,tint,237)
+            union_floor(mut g,v,u-0.84,w,u+0.84,w,1.02,size*0.63,glass,227)
+            union_floor(mut g,v,u-0.78,w,u+0.78,w,1.38,size*0.38,tint,245)
+        }
+    }
+}

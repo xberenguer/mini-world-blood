@@ -1,0 +1,138 @@
+namespace projector
+
+// A six-axle high-floor light rail car is two rigid sections around
+// a shared central truck. Local m runs along one half of the vehicle.
+// Follow the rail tangent of each section through the throat curves.
+@derive(Copy)
+struct UnionHalf {
+    p:MapPin,along:MapPin,across:MapPin,lift:f64,alpha:i32,near:bool
+}
+
+priv fn union_half(v:LaView,north:bool,u:f64)->UnionHalf {
+    let a=union_rail(north,u-6.78)
+    let b=union_rail(north,u+6.78)
+    let run=13.56/std.f64.sqrt(13.56*13.56+(b-a)*(b-a))
+    let drift=run*(b-a)/13.56
+    let p=union_pin(v,u,(a+b)*0.5,0.0)
+    let q=union_pin(v,u+run,(a+b)*0.5+drift,0.0)
+    let r=union_pin(v,u-drift,(a+b)*0.5+run,0.0)
+    UnionHalf{p:p,along:MapPin{x:q.x-p.x,y:q.y-p.y},across:MapPin{x:r.x-p.x,y:r.y-p.y},
+        lift:0.2725*v.zoom,alpha:union_clip(u),near:!north && std.f64.abs(u)<55.0}
+}
+
+priv fn union_spot(h:UnionHalf,m:f64,w:f64,z:f64)->MapPin {
+    MapPin{x:h.p.x+h.along.x*m+h.across.x*w,y:h.p.y+h.along.y*m+h.across.y*w-h.lift*z}
+}
+
+priv fn union_side(mut g:[u32],d:[u16],h:UnionHalf,a:f64,b:f64,
+        bottom:f64,top:f64,ink:u32) {
+    la_plane(mut g,d,union_spot(h,a, -1.33,bottom),union_spot(h,b, -1.33,bottom),
+        union_spot(h,b, -1.33,top),union_spot(h,a, -1.33,top),ink,h.alpha)
+}
+
+priv fn union_roof(mut g:[u32],d:[u16],h:UnionHalf,a:f64,b:f64,
+        z:f64,r:f64,ink:u32) {
+    // Only the western train passes in front of the island access
+    // structures. Its roof clears their lower walls, never their roofs.
+    let below=if h.near {(z*10.0).to_u16()} else {0u16}
+    la_plane_above(mut g,d,union_spot(h,a, -r,z),union_spot(h,b, -r,z),
+        union_spot(h,b,r,z),union_spot(h,a,r,z),ink,h.alpha,below)
+}
+
+priv fn union_shade(mut g:[u32],d:[u16],v:LaView,l:BasinLight,h:UnionHalf) {
+    if l.strength==0 {return}
+    let a=union_spot(h, -6.7,0.0,0.0)
+    let b=union_spot(h,6.7,0.0,0.0)
+    let weight=lamp_fade(((1.8-std.f64.abs(l.shift.x)-std.f64.abs(l.shift.y))*100.0).to_i32(),90)
+    let shift=3.7*v.zoom
+    let p=MapPin{x:a.x+shift*l.shift.x,y:a.y+shift*l.shift.y}
+    let q=MapPin{x:b.x+shift*l.shift.x,y:b.y+shift*l.shift.y}
+    let power=h.alpha*l.strength*weight/65536
+    la_plane(mut g,d,a,b,q,p,0x221d36,power)
+    la_brush(mut g,d,v,p,q,0.93*v.zoom,0x221d36,power,false)
+}
+
+priv fn union_beams(mut g:[u32],d:[u16],v:LaView,l:BasinLight,h:UnionHalf,sign:f64) {
+    let glow=grand_night(l)*h.alpha/256
+    if glow==0 {return}
+    for i in 0i32..4 {
+        let r=i.to_f64()*0.4
+        let a=union_spot(h,6.45*sign,0.0,0.16)
+        let b=union_spot(h,(13.0+2.8*r)*sign,0.0,0.16)
+        la_brush(mut g,d,v,a,b,(0.55+r)*v.zoom,0xffeeb8,glow/(4+i),false)
+    }
+}
+
+priv fn union_section(mut g:[u32],d:[u16],v:LaView,l:BasinLight,c:UnionCall,h:UnionHalf,
+        front:bool,back:bool,link:bool) {
+    let ink=sun_pixel(0x423945,0x191827,l.sky)
+    let base=sun_pixel(0x397880,0x328795,l.sky)
+    let steel=sun_pixel(0xcfd5cb,0xa0b1b8,l.sky)
+    let glass=sun_pixel(0x315067,0xffdc8d,l.sky)
+    let top=sun_pixel(0xece5d0,0x8495a7,l.sky)
+    let cap=sun_pixel(0x96a8a6,0x5b6279,l.sky)
+    if v.zoom<2.5 {
+        let a=union_spot(h, -6.52,0.0,1.8)
+        let b=union_spot(h,6.52,0.0,1.8)
+        la_brush(mut g,d,v,a,b,1.23*v.zoom,base,h.alpha,false)
+        la_brush(mut g,d,v,a,b,0.56*v.zoom,sun_pixel(0xf7e5ce,0xffdf95,l.sky),h.alpha,false)
+    } else {
+        union_side(mut g,d,h, -6.70,6.70,0.30,3.30,ink)
+        union_side(mut g,d,h, -6.47,6.47,0.68,3.23,steel)
+        union_side(mut g,d,h, -6.47,6.47,0.68,1.26,base)
+        union_side(mut g,d,h, -6.47,6.47,1.65,3.13,ink)
+        for start in [ -5.89f64, -2.36, -0.69,0.99,4.37] {
+            union_side(mut g,d,h,start,start+1.36,1.89,2.96,glass)
+        }
+        // West platform side of the northbound train faces the viewer.
+        for door in [ -3.40f64,3.41] {
+            union_side(mut g,d,h,door-0.87,door+0.87,1.09,3.23,base)
+            union_side(mut g,d,h,door-0.55,door+0.55,1.94,2.77,glass)
+            if c.north && c.door>0 {
+                let w=0.80*c.door.to_f64()/256.0
+                union_side(mut g,d,h,door-w,door+w,1.14,3.16,
+                    sun_pixel(0x92674c,0xffb960,l.sky))
+                union_side(mut g,d,h,door-w,door+w,1.13,1.39,0xffefcc)
+            }
+        }
+        let a=union_spot(h, -6.52, -1.33,0.73)
+        let b=union_spot(h, -6.52,1.33,0.73)
+        let p=union_spot(h, -6.38, -1.33,3.32)
+        let q=union_spot(h, -6.38,1.33,3.32)
+        la_plane(mut g,d,a,b,q,p,if link {ink} else {base},h.alpha)
+        if !link {
+            la_plane(mut g,d,union_spot(h, -6.45, -1.23,1.56),union_spot(h, -6.45,1.23,1.56),
+                union_spot(h, -6.39,1.23,3.15),union_spot(h, -6.39, -1.23,3.15),
+                sun_pixel(0x254052,0x34334c,l.sky),h.alpha)
+            let r=union_spot(h, -6.38, -0.75,2.91)
+            let s=union_spot(h, -6.38,0.75,2.91)
+            la_brush(mut g,d,v,r,s,0.095*v.zoom,0xffbc59,h.alpha,false)
+        }
+        union_roof(mut g,d,h, -6.39,6.39,3.32,1.33,top)
+        union_roof(mut g,d,h, -3.61,2.86,3.64,0.98,cap)
+        if v.zoom>=6.0 {
+            for m in [ -2.67f64, -0.56,1.55] {
+                union_roof(mut g,d,h,m,m+0.83,3.76,0.72,ink)
+            }
+            if link {
+                let a0=union_spot(h, -5.1,0.0,3.44)
+                let a1=union_spot(h, -3.15,0.0,4.49)
+                let a2=union_spot(h, -5.57,0.0,5.75)
+                la_brush(mut g,d,v,a0,a1,0.065*v.zoom,ink,h.alpha,false)
+                la_brush(mut g,d,v,a1,a2,0.065*v.zoom,ink,h.alpha,false)
+                la_brush(mut g,d,v,union_spot(h, -5.57, -0.88,5.75),
+                    union_spot(h, -5.57,0.88,5.75),0.066*v.zoom,cap,h.alpha,false)
+            }
+        }
+    }
+    if !front && !back {return}
+    let lamp=if front {0xfff6d8u32} else {0xff412b}
+    let m=if front==c.north {6.49f64} else { -6.49}
+    let z=if m>0.0 {2.62f64} else {1.24}
+    for side in [ -0.87f64,0.87] {
+        let p=union_spot(h,m,side,z)
+        grand_halo(mut g,d,p,0.76*v.zoom,lamp,h.alpha*grand_night(l)/256)
+        let r=std.f64.max(0.79,0.114*v.zoom)
+        la_oval(mut g,d,p,r,r,lamp,h.alpha)
+    }
+}

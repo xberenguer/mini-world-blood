@@ -1,0 +1,148 @@
+namespace projector
+
+priv fn union_at(ms:i64,north:bool)->UnionCall {
+    let t=la_date(ms)
+    union_call(t,minute_ms(t,ms).to_i32(),north)
+}
+
+test "LA Union Station follows Pacific peak, weekend, holiday and through-night periods" {
+    assert union_at(1798558560000,true).age==0 && union_at(1798558560000,true).cars==3
+    assert union_at(1798212960000,true).age!=0
+    assert union_at(1798288440000,false).cars==2 && union_at(1798288440000,true).cars==2
+    for (month,day,weekday) in [(1i32,1i32,5i32),(5,31,1),(7,4,4),(9,6,1),(11,25,4),(12,25,5)] {
+        assert union_weekend(VegasTime{month:month,day:day,weekday:weekday})
+    }
+    assert !union_weekend(VegasTime{month:11,day:11,weekday:3})
+    assert union_at(1798619760000,false).age==0 && union_at(1798620780000,true).age==0
+    assert union_at(1798621200000,true).cars==0 && union_at(1798621200000,false).cars==0
+    assert union_at(1798798331000,true).door==256 && union_at(1798798331000,true).cars==3
+    assert union_at(1798884731000,true).cars==0 && union_at(1798884731000,false).cars==0
+    assert union_at(1798813440000,true).cars==3 && union_at(1798813440000,true).age==0
+    assert union_at(1798813440000+86400000,true).cars==0
+    assert union_at(1798574880000-365*86400000i64*4,true).cars==0
+}
+
+test "LA Union Station through trains brake and open opposite sides of the same island" {
+    let stamp=1798606560000i64
+    for north in [true,false] {
+        let dir=if north {1.0f64} else { -1.0}
+        let a=union_at(stamp-100000,north)
+        let b=union_at(stamp-92000,north)
+        let c=union_at(stamp-90000,north)
+        assert a.center*dir<b.center*dir && b.center*dir<0.0 && c.center==0.0
+        assert a.door==0 && b.door==0 && c.door==0 && c.cars==3
+        let early=union_at(stamp-88000,north)
+        assert early.door>0 && early.door<256 && early.center==0.0
+        assert union_at(stamp-80000,north).door==256 && union_at(stamp-6000,north).door==256
+        assert union_at(stamp-1200,north).door==0 && union_at(stamp,north).center==0.0
+        assert union_at(stamp+3000,north).center*dir>0.0 && union_at(stamp+3000,north).door==0
+        let rest=union_at(stamp-40000,north)
+        let v=LaView{east:755.64,north:242.13,zoom:16.0}
+        for i in 0i32..6 {
+            let p=union_part(v,rest,i).p
+            let q=la_ground(v,p.x,p.y)
+            let u=0.187355*(q.x-749.525)+0.982292*(q.y-243.302)
+            let w=0.982292*(q.x-749.525)-0.187355*(q.y-243.302)
+            assert std.f64.abs(u)+6.78<42.3
+            if north {assert w>12.70 && w<12.90} else {assert w>1.53 && w<1.70}
+        }
+    }
+    for i in -205i32..=298 {
+        let u=i.to_f64()
+        assert union_rail(true,u)-union_rail(false,u)>4.40
+    }
+}
+
+priv fn union_frame(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64) {
+    for pixel in mut g {pixel=0x292237}
+    la_union_yard(mut g,v,l,ms)
+    la_union_station(mut g,d,v,l,ms,false)
+}
+
+test "LA Union Station moving, idle, occluded and wallpaper views share the same guard" {
+    let ms=1798574835000i64
+    let day=basin_light(la_date(ms),Conditions{})
+    let night=basin_light(la_date(1798606482000),Conditions{})
+    let g=Vec.filled(1280*832,0x292237u32)
+    let d=Vec.filled(g.len(),0u16)
+    let near=LaView{east:755.0,north:242.0,zoom:6.0}
+    let far=LaView{east: -1600.0,north:2200.0,zoom:4.5}
+    la_union_yard(mut g,far,day,ms)
+    for mode in 0i32..7 {
+        let v=if mode==0 {far} else {near}
+        if mode==4 {v.zoom=9.50}
+        if mode==6 {for h in mut d {h=54}}
+        let now=if mode==5 {1798884731000i64} else {ms}
+        la_union_station(mut g,d,v,if mode==3 {night} else {day},now,mode==1 || mode==3 || mode==4)
+        let changed=0i32
+        for x in mut g {
+            if x!=0x292237 {changed+=1}
+            x=0x292237
+        }
+        assert (changed>0)==(mode>=2 && mode<=4)
+    }
+    la_union_yard(mut g[0..30],near,night,ms)
+    la_union_station(mut g,d[0..60],near,night,ms,false)
+    for x in g {assert x==0x292237}
+}
+
+test "LA Union Station clipped pan, replay, rewind, quiet and fresh draws stay printable" {
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(a.len(),0u32)
+    let d=Vec.filled(a.len(),0u16)
+    let v=LaView{east:755.125,north:242.625,zoom:12.0}
+    let ms=1798606482000i64
+    let l=basin_light(la_date(ms),Conditions{})
+    union_frame(mut a,d,v,l,ms)
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let plates=0u64
+    assert project(mut out,a,mut keys,mut plates)==512*238 && ascii_frame(out)
+    for (dx,dy) in [(21i32, -12i32),(625,0),( -638,3),(0,401),(0, -411),(0,0)] {
+        let q=la_ground(v,640.0+dx.to_f64(),416.0+dy.to_f64())
+        let pan=LaView{east:q.x,north:q.y,zoom:v.zoom}
+        union_frame(mut b,d,pan,l,ms)
+        for j in 0i32..832 {
+            let y=j+dy
+            if y<0 || y>=832 {continue}
+            for i in 0i32..1280 {
+                let x=i+dx
+                if x>=0 && x<1280 {assert b[(j*1280+i).to_u64()]==a[(y*1280+x).to_u64()]}
+            }
+        }
+    }
+    for now in [ms-21300,ms,ms+84000,ms] {
+        union_frame(mut b,d,v,l,now)
+        assert project(mut out,b,mut keys,mut plates)>40 && ascii_frame(out)
+        if now==ms {assert project(mut out,a,mut keys,mut plates)==0}
+    }
+    union_frame(mut b,d,v,l,1798884731000)
+    assert project(mut out,b,mut keys,mut plates)>0
+    union_frame(mut b,d,v,l,1798884761000)
+    assert project(mut out,b,mut keys,mut plates)==0
+}
+
+test "LA Union Station foreground roof clears only lower walls and the night casts no train shadow" {
+    let v=LaView{east:755.0,north:242.0,zoom:18.0}
+    let g=Vec.filled(1280*832,0x292237u32)
+    let d=Vec.filled(g.len(),0u16)
+    let west=union_half(v,false,0.0)
+    let east=union_half(v,true,0.0)
+    let day=basin_light(la_date(1798574835000),Conditions{})
+    let night=basin_light(la_date(1798606482000),Conditions{})
+    for mode in 0i32..5 {
+        if mode<2 {
+            union_shade(mut g,d,v,if mode==1 {night} else {day},west)
+        } else {
+            for x in mut d {x=if mode==4 {47u16} else {23}}
+            let h=if mode==3 {east} else {west}
+            union_roof(mut g,d,h, -6.39,6.39,3.32,1.33,0xabcabc)
+        }
+        let count=0i32
+        for x in mut g {
+            if x!=0x292237 {count+=1}
+            x=0x292237
+        }
+        assert (count>0)==(mode==0 || mode==2)
+    }
+}
