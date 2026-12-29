@@ -184,7 +184,7 @@ Use a new directory outside this checkout. Keep all three source notices.
 Set `maps` to the directory containing the 18 [LA layers](docs/la/README.md#native-reproduction),
 the eight [road layers](docs/world/DRIVE.md#reproduce-a-frame), the eight
 [weather and globe files](https://github.com/xberenguer/mini-world-blood/releases/download/weather-rivers-20261229/observations.zip)
-and the [regional Earth survey](https://github.com/xberenguer/mini-world-blood/releases/download/weather-routes-20261229/earth-mojave.bin).
+and the [regional Earth survey](https://github.com/xberenguer/mini-world-blood/releases/download/weather-valley-20261229/earth-mojave.bin).
 You can also [rebuild the regional file](docs/world/EARTHMOJAVE.md) from the drive survey.
 Set `site` to a staged public
 Vegas survey with the weather-enabled LA page in `la/`. The Vegas capture

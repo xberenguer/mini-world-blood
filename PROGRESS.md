@@ -6,6 +6,29 @@
 
 ## 29 December 2026
 
+### Two February Mondays at the same crossings
+
+[The Rio Hondo](docs/world/RIOHONDO.md) shows the same stretch of channel
+from the LA camera and the interstate. Compare the high flow on February 5
+with February 12, 2024. See [Buena Park](docs/la/BUENALOOP.md) and
+[Kyle Canyon](docs/KYLEWATER.md) for smaller changes on the ground.
+The [observation archive](https://github.com/xberenguer/mini-world-blood/releases/tag/weather-rivers-20261229)
+holds 64 radar and satellite comparisons and 7,437 station reports.
+Water extent between measured points, individual vehicles and people are
+modeled. No personal locations or artwork ship in the archive.
+
+All 315 desktop frame pairs matched, with 525 printable ASCII frames
+on each platform. Guarded tests passed on macOS (2,468) and Linux (2,463).
+Chrome covered 11 native Vegas comparisons, 93 LA cameras and 27 dated
+LA scenes, plus 48 highway cameras. Live Vegas and Earth completed all 19
+requests each. The [three offline viewers](https://github.com/xberenguer/mini-world-blood/releases/tag/weather-valley-20261229)
+rebuilt identically from 35 public inputs. All six published files matched
+a fresh download.
+
+Next compare the plants and ground on each bank from the highway and city
+views. Extend the observation windows around Griffith Park and check how a
+driver waits through the September flood at Jean.
+
 ### Dust, closures and a postponed opening
 
 [Follow the February dust](docs/world/TRIPDUST.md) from the airport to the
