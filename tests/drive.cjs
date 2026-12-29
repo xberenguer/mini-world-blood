@@ -104,7 +104,19 @@ async function checkIncidents() {
   const off=await at(town,8520000,null);
   assert.equal(off.incident,0);
   assert.deepEqual(off.weather.slice(10),missing);
-  matchPixels(off,'158ef4f5e5983b79f823f4cc26e71eed1c0dc86db725f6d8e3b469fc7bb95d87');
+  matchPixels(off,'ea6198df9665aae61fe2f9a3630dd393d2fa47a8e2153963395d8f2bad65c722');
+  // Hold the Barstow camera on the divider at both edges of the minute.
+  // Two lanes remain when the merge is absent, including on later trips.
+  for (const [start,t,sha] of [
+    [1707245580000,8519999,'7c5930bee63ddf0d0a9dd48c9eeb275f1358b48dde1b87bc35f6f4b7a35dcc4d'],
+    [1707245640000,8520000,'de2129879bee217bb8f56ae4aebf5fb16e95158465abfbd6b6b419f8554cc133']
+  ]) {
+    const ordinary=await at(start,t,'archive');
+    assert.equal(ordinary.incident,0);
+    assert(Math.abs(ordinary.metres-242036258)<30);
+    matchPixels(ordinary,sha);
+  }
+  await frame(242036258,14000,'cd77291fc3644941d67ab983f3ac47dc08c75fad2b7d57d624f5c3db457a7d80',1798389000000,null);
   // At 07:53 PST the road has reopened, the sky has no fresh sample
   // and ground tint follows archive selection even at the same position.
   for (const [mode,sha] of [

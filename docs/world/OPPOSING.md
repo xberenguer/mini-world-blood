@@ -89,7 +89,9 @@ gap exceeds 1.135 s. Across a cycle, 6.63–6.68% of adjacent lane
 opportunities align within 50 ms modulo 1.5 s. Class-specific thinning
 opens longer gaps. Speed is assumed at 20.8–30.6 m/s depending on
 section and lane. A continuous distance clock preserves vehicle order
-through speed changes. The model has no live congestion or lane changes.
+through speed changes. The [Barstow crossing](BARSTOW.md) keeps its
+two lane centres even with weather off. Only the archived closure minute
+adds a northbound merge. The model has no live congestion input.
 
 ## Reproduce the checks
 
