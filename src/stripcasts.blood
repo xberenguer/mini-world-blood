@@ -67,7 +67,16 @@ priv fn cast_bounds(s:CastSite)->MapBox {
 
 fn strip_survey(raw:[u8])->bool {
     // Both native (trimmed) and streamed SUN1 have passed the loader CRC.
-    solar_grid_matches(raw,1798320081) && std.bytes.load_u32_le(raw,8)==139595251
+    if !solar_grid_matches(raw,1798320081) {return false}
+    let south=std.bytes.load_u32_le(raw,8)
+    if south==139595251 {return true}
+    // The December neutral bake replaced tree and parked-car deposits.
+    // Its 14,008,320 bytes of heights and open bits match the wide grid.
+    // Native drops the repair list and CRC after verifying the survey.
+    if south!=557152606 || std.bytes.load_u32_le(raw,12)!=3635120216 ||
+            std.bytes.load_u32_le(raw,16)!=1956967931 {return false}
+    raw.len()==SOLAR_BASE ||
+        (raw.len()==21286668 && std.bytes.load_u32_le(raw,raw.len()-4)==2745241252)
 }
 
 priv fn cast_material(c:u32,s:CastSite)->bool {
@@ -296,4 +305,26 @@ test "Strip restoration windows avoid local casts and keep contact, glass, pool 
             assert p.0<s.box.left || p.0>=s.box.right || p.1<s.box.top || p.1>=s.box.bottom
         }
     }
+}
+
+test "Strip restoration requires the full neutral survey tuple and streamed checksum" {
+    let raw=Vec.filled(21286668,0u8)
+    std.bytes.store_u32_le_slice(mut raw,0,0x314e5553)
+    std.bytes.store_u32_le_slice(mut raw,4,1798320081)
+    std.bytes.store_u32_le_slice(mut raw,8,557152606)
+    std.bytes.store_u32_le_slice(mut raw,12,3635120216)
+    std.bytes.store_u32_le_slice(mut raw,16,1956967931)
+    assert strip_survey(raw[..SOLAR_BASE]) && !strip_survey(raw)
+    std.bytes.store_u32_le_slice(mut raw,21286664,2745241252)
+    assert strip_survey(raw)
+    for at in [0u64,4,8,12,16] {
+        let saved=raw[at]
+        raw[at]=saved^1
+        assert !strip_survey(raw) && !strip_survey(raw[..SOLAR_BASE])
+        raw[at]=saved
+    }
+    std.bytes.store_u32_le_slice(mut raw,21286652,2745241252)
+    assert !strip_survey(raw[..21286656])
+    std.bytes.store_u32_le_slice(mut raw,8,139595251)
+    assert strip_survey(raw[..SOLAR_BASE])
 }
