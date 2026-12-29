@@ -136,6 +136,23 @@ async function run(browser,url) {
         assert.match(note,/USGS flow/);
         console.log(id,stamp,note);
       }
+      const trips=[
+        ['dust',1677044760000,3365,1715],['dust-later',1677056400000,3365,1715],
+        ['connector',1707149566900,4474,1456],
+        ['aviators-rain',1693620300000,-9728,3780],['aviators-sides',1693697275740,-9728,3780],
+        ['aviators-gap',1693702800000,-9728,3780],['garden-quiet',1693615800000,-1304,-2454],
+        ['garden',1694220600000,-1304,-2454]
+      ];
+      for (const [id,ms,x,y] of trips) {
+        await p.selectOption('#place',id);
+        await wait(p,at=>document.querySelector('#clock').dateTime.startsWith(at) &&
+          document.querySelector('#status').textContent==='Replay',new Date(ms).toISOString().slice(0,19));
+        const [,stamp,note,v]=await state(p);
+        assert.deepEqual([+v.x,+v.y],[x,y],id);
+        assert.match(note,/K(LAS|VGT|HND|LSV|BVU)/);
+        assert.doesNotMatch(note,/USGS/);
+        console.log(id,stamp,note);
+      }
       assert.equal(countGauge,1);
       await p.selectOption('#place','rain');
       await wait(p,()=>document.querySelector('#city').dataset.x==='384');
