@@ -96,7 +96,7 @@ Requests use a fixed public station, without credentials or device location. The
 
 ### Local screens
 
-Under **?**, the Sphere accepts a [local motion pack](SPHERE.md) up to 64 MiB. Each Resorts World tower accepts its own [local wall pack](rwglass.md) up to 32 MiB. Select `rwwest.bin` and `rweast.bin` separately or together. A file for the wrong wall or a damaged clip leaves the previous display intact. Both towers follow the same Las Vegas clock as the rest of the city. The files stay in memory on your device until you close or reload the page.
+Under **?**, the Sphere accepts a [local motion pack](SPHERE.md) up to 64 MiB. The Resorts World west wall plays an original 130-second light film automatically. Each tower also accepts its own [local wall pack](rwglass.md) up to 32 MiB. Select `rwwest.bin` and `rweast.bin` separately or together. A file for the wrong wall or a damaged clip leaves the previous display intact. Both towers follow the same Las Vegas clock as the rest of the city. The files stay in memory on your device until you close or reload the page.
 
 ## Publishing a build
 

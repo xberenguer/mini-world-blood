@@ -1,0 +1,149 @@
+namespace projector
+
+// The original west loop in tools/motion/west.py, sampled directly on
+// the tower's 23 x 25 RGB mesh. No I/O or accumulating playback clock.
+// Keep highlights unclipped until the entire exposure has been mixed.
+@derive(Copy)
+priv struct WestInk {red:f64,green:f64,blue:f64}
+
+priv fn west_ink(c:u32)->WestInk {
+    WestInk{red:(c>>16).to_f64(),green:((c>>8)&255).to_f64(),blue:(c&255).to_f64()}
+}
+
+priv fn west_sat(x:f64)->f64 {std.f64.clamp(x,0.0,1.0)}
+
+priv fn west_smooth(x:f64)->f64 {
+    let u=west_sat(x)
+    u*u*(3.0-2.0*u)
+}
+
+priv fn west_gate(t:f64,a:f64,b:f64,fade:f64)->f64 {
+    west_smooth((t-a)/fade)*west_smooth((b-t)/fade)
+}
+
+priv fn west_mix(c:WestInk,d:WestInk,m:f64)->WestInk {
+    let k=west_sat(m)
+    WestInk{red:c.red+(d.red-c.red)*k,green:c.green+(d.green-c.green)*k,blue:c.blue+(d.blue-c.blue)*k}
+}
+
+priv fn west_add(c:WestInk,d:WestInk,k:f64)->WestInk {
+    WestInk{red:c.red+d.red*k,green:c.green+d.green*k,blue:c.blue+d.blue*k}
+}
+
+priv fn west_radius(x:f64,y:f64)->f64 {std.f64.sqrt(x*x+y*y)}
+priv fn west_band(x:f64,width:f64)->f64 {west_sat(width+0.5-std.f64.abs(x))}
+priv fn west_dot(x:f64,y:f64,r:f64)->f64 {west_sat(0.5+(r-west_radius(x,y))/0.7)}
+
+priv fn west_glow(x:f64)->f64 {
+    // exp(-x) for a radial falloff. Reduce to [0,1/8] so the same
+    // arithmetic works on the browser and desktop Blood targets.
+    if x>=40.0 {return 0.0}
+    let a=x
+    let n=0i32
+    while a>0.125 {a*=0.5;n+=1}
+    let v=1.0f64
+    for i in 0i32..10 {v=1.0-a*v/(10-i).to_f64()}
+    for i in 0i32..n {v*=v}
+    v
+}
+
+priv fn west_period(x:f64,p:f64)->f64 {x-p*std.f64.floor(x/p)}
+
+priv fn west_pixel(u:f64,v:f64,t:f64,phase:f64)->WestInk {
+    let blue=west_ink(0x1661ce)
+    let white=west_ink(0xe1f5ff)
+    let mint=west_ink(0x00d7b5)
+    let radial=west_radius(u,v)
+    let x=u+0.8*std.f64.sin(phase*7.0)
+    let y=v-3.4*std.f64.cos(phase*4.0)
+    let r=west_radius(x,y)
+    let under=west_mix(west_ink(0x030617),west_ink(0x111950),0.5+0.5*std.f64.cos(phase*13.0+v*0.28))
+    let base=west_add(under,blue,0.4*west_glow(r*r/67.0))
+    let angle=if radial==0.0 {0.0} else {std.f64.atan2(v,u)}
+    let ray=0.5+0.5*std.f64.cos(11.0*angle+phase*26.0+0.05*radial*radial)
+    let cube=ray*ray*ray
+    let spiral=radial-west_period(16.0*t,16.0)
+    let q=west_glow(0.47*spiral*spiral)
+    let light=west_add(base,white,west_glow(0.068*radial*radial)+cube*cube*(0.17+0.65*q))
+    let breath=radial-(4.0+2.0*std.f64.cos(phase*52.0))
+    light=west_mix(light,white,west_band(breath,0.98)*0.78)
+    if t>7.0 && t<25.0 {
+        let ar=west_radius(u-2.0*std.f64.sin(t),v*(1.28+0.4*std.f64.cos(t*1.5)))
+        let coil=west_band(std.f64.abs(ar-(8.0+1.5*std.f64.cos(t)))-2.4,0.7)
+        let z=west_mix(base,blue,coil)
+        z=west_mix(z,mint,west_band(y+1.6*std.f64.sin(0.45*u+t*2.1),0.85))
+        z=west_mix(z,white,west_dot(u-4.0*std.f64.cos(t*1.5),v-6.0*std.f64.sin(t*1.5),1.45))
+        light=west_mix(light,z,west_gate(t,7.0,25.0,1.2))
+    }
+    if t>21.0 && t<46.0 {
+        let z=base
+        for i in 0i32..3 {
+            let f=i.to_f64()
+            let dy=west_period(v+4.1*t+7.5*f+13.0,27.0)-13.0
+            let dx=u-6.0*(f-1.0)-0.7*std.f64.sin(t+f)
+            let ink=if i==0 {white} else if i==1 {mint} else {west_ink(0x967fff)}
+            z=west_mix(z,blue,0.43*west_band(dx,0.94))
+            z=west_add(z,ink,west_band(dx,1.25)*west_glow(0.04*dy*dy))
+        }
+        z=west_mix(z,white,west_smooth((37.5-t)*1.4+0.32*v)*west_smooth((t-32.7)*1.4-0.36*u)*0.92)
+        z=west_mix(z,blue,west_band(u-6.0*std.f64.sin(0.25*v+0.79*t),0.85)*west_gate(t,31.6,39.0,0.65))
+        light=west_mix(light,z,west_gate(t,21.0,46.0,1.4))
+    }
+    if t>41.0 && t<75.0 {
+        let hy=v-4.0*std.f64.cos(0.38*t)
+        let hx=u+4.0*std.f64.sin(0.51*t)
+        let rho=west_radius(hx,hy)
+        let sy=std.f64.sqrt(std.f64.max(0.1,106.0-hy*hy))
+        let arc=std.f64.asin(west_sat((hx/sy+1.0)*0.5)*2.0-1.0)
+        let alt=std.f64.cos(6.0*arc-t*2.22)+std.f64.cos(1.17*hy+1.1*std.f64.sin(t))
+        let z=west_mix(base,west_ink(0x095994),0.89*west_sat(10.2-rho))
+        z=west_mix(z,mint,west_sat(10.5-rho)*west_smooth(alt-0.41))
+        z=west_mix(z,white,west_band(rho-10.25,0.49)*west_sat(0.52-0.04*hy))
+        let wave=west_band(v-5.0*std.f64.sin(u*0.18+2.0*t),0.65)+west_band(v+4.0*std.f64.cos(u*0.14+t*1.7),0.7)
+        z=west_mix(z,west_add(base,white,0.68*wave),west_gate(t,50.0,70.0,1.8))
+        light=west_mix(light,z,west_gate(t,41.0,75.0,1.6))
+    }
+    if t>70.0 && t<107.0 {
+        let f=phase*59.0
+        let ry=v*(0.66+0.23*std.f64.sin(f))+2.1*std.f64.cos(phase*14.0)
+        let rx=u*(1.0+0.38*std.f64.sin(f))
+        let z=west_mix(under,west_ink(0x413a97),west_glow(0.018*(rx*rx+ry*ry)))
+        for i in 0i32..3 {
+            let dy=ry-3.2*(i.to_f64()-1.0)+0.45*std.f64.abs(rx)-0.6*std.f64.sin(f+2.0*i.to_f64())
+            let stroke=west_band(dy,0.8)*west_sat(9.0-std.f64.abs(rx)+2.0*std.f64.cos(f+rx*0.49))
+            let ink=if i==0 {west_ink(0x778fff)} else {white}
+            z=west_mix(z,ink,stroke)
+        }
+        z=west_mix(z,white,west_dot(u+10.0*std.f64.cos(f),v-6.0*std.f64.sin(f),1.0))
+        light=west_mix(light,z,west_gate(t,70.0,107.0,1.6))
+    }
+    if t>102.0 {
+        let ring=r-2.0*std.f64.cos(t)
+        let z=west_mix(west_ink(0x020915),west_ink(0x055558),west_glow(0.042*ring*ring))
+        for i in 0i32..5 {
+            let f=i.to_f64()
+            let dx=u-(f-2.0)*4.26
+            let dy=v-2.3*std.f64.cos(f*1.1-t*1.7)
+            let k=west_band(dx,1.59)*west_band(dy,1.5+0.9*std.f64.cos(1.22*t+f))
+            z=west_mix(z,west_add(mint,west_ink(0x802222),0.5+0.5*std.f64.sin(t*2.0+f)),k)
+        }
+        z=west_mix(z,white,west_band(radial-west_period(t*4.0,19.0),0.7)*0.21)
+        light=west_mix(light,z,west_gate(t,102.0,130.0,2.2))
+    }
+    light
+}
+
+fn west_film(mut frame:[u8],ms:i64) {
+    if frame.len()!=1725 {return}
+    let t=(((ms%130000+130000)%130000)/40).to_f64()/25.0
+    let phase=t*std.f64.TAU/130.0
+    for j in 0u64..25 {
+        for i in 0u64..23 {
+            let c=west_pixel(i.to_f64()-11.0,j.to_f64()-12.0,t,phase)
+            let k=3*(j*23+i)
+            frame[k]=std.f64.clamp(c.red+0.5,0.0,255.0).to_u8()
+            frame[k+1]=std.f64.clamp(c.green+0.5,0.0,255.0).to_u8()
+            frame[k+2]=std.f64.clamp(c.blue+0.5,0.0,255.0).to_u8()
+        }
+    }
+}
