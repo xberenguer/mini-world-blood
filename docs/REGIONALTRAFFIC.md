@@ -141,6 +141,43 @@ Seven paired CPU runs of 18,000 samples took a median 17.47 microseconds per fou
 
 </details>
 
+## Carey Avenue at North Las Vegas Boulevard
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798421246000,-2184,-5492"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-carey.webp?v=29a1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-carey.gif?v=29a1" alt="Eastbound tail lights climb diagonally across Carey. After the last car clears, headlights and tail lights move along the boulevard." width="640"></picture></a>
+
+[Carey moves](https://xberenguer.github.io/mini-world-blood/#view=1798421254000,-2184,-5492) · [Boulevard moves](https://xberenguer.github.io/mini-world-blood/#view=1798421266000,-2184,-5492) · [Full frame](https://xberenguer.github.io/mini-world-blood/gallery/regional-carey-view.webp?v=29a1)
+
+At 5:27:26 PM PST on Sunday, December 27, 2026, six eastbound cars wait on Carey. Eight seconds later five are crossing, and twelve seconds after that cars on the boulevard move through in both directions.
+
+The [mapped intersection](https://www.openstreetmap.org/#map=20/36.20314/-115.11818) has four approach signals and four [signalized pedestrian crossings](https://wiki.openstreetmap.org/wiki/Key:crossing:signals). Each exit crosswalk connects to the opposite approach and lies 61 to 73 m along the road from the entry signal. The [pack builder](../tools/outer_pack.py) groups signals less than 52 m apart. Here it assigned a second red to the departing cars, backing them into cross traffic.
+
+The [vehicle scheduler](../src/rimclock.blood) now honors the entry red once, preserving the crosswalks and all other controls. This follows the near-side stop line convention in [FHWA section 3B.19](https://mutcd.fhwa.dot.gov/pdfs/11th_Edition/part3.pdf#page=37). These skew roads have the same axis code in the pack. Their four simulated approach clocks still run independently, so the streets can move at the same time. There are no signal lamps drawn here. The scene omits temporary lane shifts from the [city's 2026 construction project](https://www.cityofnorthlasvegas.com/Home/Components/News/News/550/).
+
+Each direction keeps one estimated through stream. The [northeast](https://www.openstreetmap.org/way/1034421666) and [southwest](https://www.openstreetmap.org/way/1069201486) boulevard approaches each map four lanes, including turn lanes. Neither Carey approach gives a lane count in the December extract. The queues are simulated. Local turning volumes, pedestrian phases and bus conflicts remain unverified.
+
+<details>
+<summary>Check the Carey geometry, timing and replay</summary>
+
+Use Python 3.10 or newer. The optional second check uses osmium 4.4.0 and the December 26 Nevada extract. Run the final two commands in a prepared city directory outside Git.
+
+```sh
+python3 -B tools/check_carey.py "$city/mountain-traffic.bin"
+python3 -B tools/check_carey.py "$city/mountain-traffic.bin" --pbf "$nevada"
+blood test --release --guard -k Carey
+./projector --ascii-check
+./projector --mountain-sequence 1798421246000 -2184 -5492 96 250 1100 706 360 252
+```
+
+The checker reproduces all eight original marks. The [regression test](../src/careytests.blood) compares each route against the same entry and next independent signal with the intermediate wait omitted. It samples every second of the 95 s cycle and checks that other signal keys still work.
+
+A release probe compared the scheduler with `d6b7539` across eight one-hour windows, sampling every second. It preserved the 12,163 reservations and their ticket ID sums. Samples with a fully stopped car between the hold line and the last shared road node fell from 24,938 of 28,800 to zero. Samples with car centers on different roads within 3 m fell from 6,325 to 290. This proximity check uses lane positions near the junction and does not test vehicle outlines.
+
+In the 6,624-sample weekly sweep starting at midnight PST on December 27, 91.301 s apart, the 3 m count fell from 976 to 32 here. Across four other junctions sharing these routes it rose from 307 to 325. Stopped-car observations at the next four distinct controls fell from 85,210 to 30,317 in total, including an increase from 9,228 to 10,482 on westbound Carey at Civic Center Drive.
+
+Seven alternating CPU runs of 6,000 four-route samples took a median 109.43 microseconds per sample before and 100.79 after, excluding drawing. The macOS release passed all 430 ASCII frames. The 96-frame clip used 248,832 printable cells and matched a cold render of frame 80, a rewind and the overlapping pixels after a pan.
+
+</details>
+
 ## What the lights measure
 
 The [seasonal grid](TERRAIN-BUILD.md) uses [VIIRS night measurements](https://eogdata.mines.edu/products/vnl/) to estimate the brightness of a neighborhood. Those measurements cover hundreds of meters. They set ambient light and help scale the windows on the [additional buildings](OUTERHOMES.md). Terrain can stay dark next to a busy freeway.

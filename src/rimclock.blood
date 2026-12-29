@@ -110,6 +110,26 @@ struct RimGate {
     offset:i64=0,lag:i64=0,red:i64=0
 }
 
+// At Carey and North Las Vegas Boulevard each exit crosswalk is the
+// next mapped node after the last road crossing. It shares the entry
+// signal. VFO1 kept a second mark because these exits are over 52 m
+// from the approach signals. Only the vehicle scheduler skips a wait.
+const RIM_SHARED_CROSSING:i64= -1
+
+fn carey_crossing(data:[u8],r:RimRoute,at:u64,key:i64)->bool {
+    if at<RIM_MARKS+12 || at<=r.signals || r.count!=1 {return false}
+    // Both skew roads carry axis 1. Match the registered route, exit
+    // and preceding approach explicitly, never a bearing or distance.
+    let approach=match (at-RIM_MARKS)/12 {
+        1845=>if r.key==700048092 && key==1466504912 {1260284954u32} else {0u32},
+        2077=>if r.key==38454978 && key==727763436 {1218747877} else {0},
+        2505=>if r.key==1253167986 && key==1165142644 {1625527875} else {0},
+        2932=>if r.key==1611870736 && key==1735115223 {1424707047} else {0},
+        _=>0
+    }
+    approach!=0 && data[at-2]==1 && std.bytes.load_u32_le(data,at-8)==approach
+}
+
 // Each protected through lane has a separate queue. Narrow approaches
 // share one clock across all incoming streams. Use a 1.9 s headway at
 // saturation (FHWA 1.89 s rounded), rolling late arrivals to next green.
@@ -147,11 +167,16 @@ fn rim_gates(data:[u8],r:RimRoute,mut gates:[RimGate]) {
             first=j+1
             continue
         }
+        if carey_crossing(data,r,k,key) {
+            gates[j]=RimGate{red:RIM_SHARED_CROSSING}
+            continue
+        }
         let bias=if data[k+11]==0 {0i64} else {47500}
         let offset=(mark+key+bias+1000)%95000
         let edge=95000-offset
         let lag=0i64
         for i in first..j {
+            if gates[i].red==RIM_SHARED_CROSSING {continue}
             let a=(edge+gates[i].offset)%95000
             let open=std.num.max(0i64,a-54000)
             // Inverse of floor(3 * elapsed / 10), rounded up.
@@ -188,6 +213,7 @@ fn rim_travel(data:[u8],r:RimRoute,trip:RimPass,n:i64,phase:i64,gates:[RimGate],
         let kind=data[k+10]
         let pause=0i64
         if kind==1 && gates[j].red!=0 {
+            if gates[j].red==RIM_SHARED_CROSSING {continue}
             pause=rim_discharge(mut previous,origin+mark,gates[j].offset-mark,gates[j].red)
             if pause==0 {source=origin;continue}
         } else if kind==1 {
