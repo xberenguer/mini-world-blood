@@ -35,7 +35,7 @@ def comparison(data):
     return out
 
 
-def stage(archive, wasm, site, offline=False, *, mojave=None):
+def stage(archive, wasm, site, offline=False, *, mojave=None, history=None):
     target = site / ("Earth.html" if offline else "earth")
     if (site.is_symlink() or not site.is_dir() or target.is_symlink() or target.exists()
             or site.resolve().is_relative_to(Path(__file__).resolve().parents[2])):
@@ -44,13 +44,14 @@ def stage(archive, wasm, site, offline=False, *, mojave=None):
         folder = Path(work)
         unpack_weather(archive, folder, INPUTS)
         sky = folder / "regional-skies.bin"
-        sky.write_bytes(comparison(sky.read_bytes()))
+        if history is None:
+            sky.write_bytes(comparison(sky.read_bytes()))
         if offline:
-            assemble(wasm, folder, target, weather=True, mojave=mojave)
+            assemble(wasm, folder, target, weather=True, mojave=mojave, history=history)
         else:
             page = folder / "earth"
             page.mkdir(mode=0o755)
-            assemble(wasm, folder, page / "index.html", online=True, weather=True, mojave=mojave)
+            assemble(wasm, folder, page / "index.html", online=True, weather=True, mojave=mojave, history=history)
             page.rename(target)
 
 
@@ -61,5 +62,6 @@ if __name__ == "__main__":
     cli.add_argument("site", type=Path)
     cli.add_argument("--offline", action="store_true")
     cli.add_argument("--mojave", type=Path, help="Optional path to earth-mojave.bin")
+    cli.add_argument("--history", type=Path, help="Add all 96 comparisons from the history supplement")
     args = cli.parse_args()
-    stage(args.archive, args.wasm, args.site, args.offline, mojave=args.mojave)
+    stage(args.archive, args.wasm, args.site, args.offline, mojave=args.mojave, history=args.history)

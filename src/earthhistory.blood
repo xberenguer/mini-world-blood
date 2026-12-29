@@ -1,0 +1,106 @@
+namespace projector
+
+// Every UTC hour stores one global forecast field. Each request keeps
+// its own complete GFS header and seal, a GOES swath and the matching
+// 1 km MWX1 columns. All three records are validated in Blood.
+const EARTH_HOUR_GRID:u64=EARTH_MODEL_BYTES-68
+const EARTH_HOUR_ITEM:u64=68+EARTH_MASK_BYTES+REGION_SCAN_BYTES
+const EARTH_HOUR_LIMIT:u64=EARTH_HOUR_GRID+8*EARTH_HOUR_ITEM
+
+// A byte offset, with zero reserved for no eligible record. Reject
+// duplicates, mixed hours and any attempt to use a future observation.
+fn earth_hour_offset(data:[u8],ms:i64)->u64 {
+    if ms<=0 || data.len()<=EARTH_HOUR_GRID || data.len()>EARTH_HOUR_LIMIT ||
+            (data.len()-EARTH_HOUR_GRID)%EARTH_HOUR_ITEM!=0 {return 0}
+    let hour=ms/3600000*3600
+    let last=0i64
+    let offset=0u64
+    for i in 0u64..(data.len()-EARTH_HOUR_GRID)/EARTH_HOUR_ITEM {
+        let p=EARTH_HOUR_GRID+i*EARTH_HOUR_ITEM
+        let start=std.bytes.load_u32_le(data,p+32).to_i64()
+        if start<=last || start<hour || start>=hour+3600 || std.bytes.load_u32_le(data,p+36).to_i64()!=hour ||
+                std.bytes.load_u32_le(data,p+40).to_i64()!=hour+3600 {return 0}
+        last=start
+        if start*1000<=ms {offset=p}
+    }
+    offset
+}
+
+fn earth_hour_unpack(data:[u8],ms:i64,mut model:[u8],mut west:[u8],mut local:[u8])->bool {
+    if model.len()!=EARTH_MODEL_BYTES || west.len()!=EARTH_MASK_BYTES ||
+            local.len()!=REGION_SCAN_BYTES {return false}
+    let offset=earth_hour_offset(data,ms)
+    if offset==0 {return false}
+    let b=data[offset..offset+EARTH_HOUR_ITEM]
+    let _=std.slice.copy_from(mut model[..64],b[..64])
+    let _=std.slice.copy_from(mut model[64..EARTH_MODEL_BYTES-4],data[..EARTH_HOUR_GRID])
+    let _=std.slice.copy_from(mut model[EARTH_MODEL_BYTES-4..],b[64..68])
+    if !earth_models_valid(model) || earth_cloud_word(model,13)!=0 {return false}
+    let _=std.slice.copy_from(mut west,b[68..68+EARTH_MASK_BYTES])
+    let fine=b[68+EARTH_MASK_BYTES..]
+    let _=std.slice.copy_from(mut local[..128],fine[..128])
+    let _=std.slice.copy_from(mut local[REGION_SCAN_BYTES-4..],fine[128..132])
+    for j in 0u64..122880 {
+        let p=128+8*j
+        for k in 0u64..8 {local[p+k]=fine[132+k*122880+j]}
+    }
+    region_scan_valid(local) && earth_cloud_word(local,10)&4!=0 &&
+        earth_cloud_word(local,9)==earth_cloud_word(model,8) &&
+        earth_cloud_word(local,18)>=1672855200 && earth_pair_valid(west,local)
+}
+
+fn earth_hour_active(model:[u8],ms:i64)->bool {
+    model.len()==EARTH_MODEL_BYTES && earth_cloud_word(model,13)==0 &&
+        ms>=earth_cloud_word(model,8)*1000 && ms<earth_cloud_word(model,10)*1000
+}
+
+// A single cloud-only MWX1 anchored to the request that produced this
+// model. No current mask can be inherited across a different download.
+fn earth_local_cloud_valid(scan:[u8],request:i64)->bool {
+    region_scan_valid(scan) && earth_cloud_word(scan,10)==4 &&
+        earth_cloud_word(scan,9)==request && earth_cloud_word(scan,18)>=1672855200
+}
+
+// Check the swath against the fine grid before using either resolution.
+// ECM1 retains its original publication rule. ECW1 is a retrospective
+// observation posted after the scene with a separate receipt second.
+fn earth_pair_valid(b:[u8],scan:[u8])->bool {
+    if b.len()!=EARTH_MASK_BYTES || scan.len()!=REGION_SCAN_BYTES {return false}
+    let request=earth_cloud_word(scan,9)
+    let end=earth_cloud_word(scan,18)
+    let posted=earth_cloud_word(scan,23)
+    if earth_cloud_word(b,8)!=request || earth_cloud_word(b,9)!=end ||
+            earth_cloud_word(b,12)!=posted {return false}
+    if posted<=request {
+        return earth_cloud_word(b,13)==earth_cloud_word(scan,11) && earth_masks_valid(b)
+    }
+    let header=[0x31574345u32,61508,4326,384,160,4,1,18]
+    for i in 0u64..8 {
+        if std.bytes.load_u32_le(b,4*i)!=header[i] {return false}
+    }
+    let start=earth_cloud_word(b,11)
+    let receipt=earth_cloud_word(b,14)
+    if earth_cloud_word(scan,11)!=0 || earth_cloud_word(b,13)!=2 ||
+            earth_cloud_word(b,15)!=0 || receipt<posted || receipt>=4102444800 ||
+            start>=end || end-start>300 || earth_cloud_word(b,10)!=end+1201 ||
+            std.hash.crc32c(b[..61504])!=std.bytes.load_u32_le(b,61504) {return false}
+    let known=false
+    for i in 64u64..61504 {
+        if b[i]<=100 {known=true} else if b[i]!=255 {return false}
+    }
+    known
+}
+
+// The model has its own hourly validity. Both views of the satellite
+// expire together at millisecond precision, including during a drag.
+fn earth_paired_frame(q:EarthView,west:[u8],scan:[u8])->EarthCloudFrame {
+    let f=earth_cloud_frame(q,[],[],[])
+    if f.opacity<=0.0 {return f}
+    f.model=64
+    let active=region_scan_at(scan,q.ms)
+    if active.mask&4!=0 {
+        if west.len()==EARTH_MASK_BYTES {f.mask=64}
+        if f.local>0.0 {f.scan=active}
+    }
+    f
+}

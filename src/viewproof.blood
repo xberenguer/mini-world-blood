@@ -276,8 +276,12 @@ fn mojave_proof(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
 }
 
 // Integer microdegrees preserve street locations across native and web runs.
+fn earth_command(args:[str])->bool {
+    args.len()>0 && (args[0]=="--earth-view" || args[0]=="--earth-weather" || args[0]=="--earth-history")
+}
+
 fn earth_args(args:[str])->Option<EarthView> {
-    if args.len()!=5 || (args[0]!="--earth-view" && args[0]!="--earth-weather") {return .None}
+    if args.len()!=5 || !earth_command(args) {return .None}
     let .Some(ms)=view_integer(args[1],1577836800000,4102444800000) else {return .None}
     let .Some(lat)=view_integer(args[2],-90000000,90000000) else {return .None}
     let .Some(lon)=view_integer(args[3],-180000000,180000000) else {return .None}
@@ -301,7 +305,7 @@ fn earth_local_plane(q:EarthView)->Vec<u32> needs {std.sys.Fs} {
 
 fn earth_proof(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
     let .Some(q)=earth_args(args) else {
-        std.sys.Stdio.eprintln("Use --earth-view or --earth-weather TIMEMS LAT_MICRODEG LON_MICRODEG ALT_METRES")
+        std.sys.Stdio.eprintln("Use --earth-view, --earth-weather or --earth-history TIMEMS LAT_MICRODEG LON_MICRODEG ALT_METRES")
         return 1
     }
     let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("earth.bin",EARTH_FILE)?}
@@ -321,7 +325,28 @@ fn earth_proof(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
     let plane=earth_local_plane(q)
     if q.alt<2000000.0 {std.sys.Stdio.eprintln("Earth regional survey · ${plane.len()>0}")}
     let rendered=false
-    if skies {
+    if args[0]=="--earth-history" {
+        let hour=q.ms/3600000*3600
+        let input=la_read("earth-history/${hour}.bin",EARTH_HOUR_LIMIT)
+        let model=Vec.filled(EARTH_MODEL_BYTES,0u8)
+        let west=Vec.filled(EARTH_MASK_BYTES,0u8)
+        let local=Vec.filled(REGION_SCAN_BYTES,0u8)
+        if !earth_hour_unpack(input,q.ms,mut model,mut west,mut local) {
+            std.sys.Stdio.eprintln("No verified Earth history at ${q.ms} UTC ms in earth-history/${hour}.bin")
+            return 6
+        }
+        let wx=earth_paired_frame(q,west,local)
+        let request=earth_cloud_word(model,8)
+        let observed=earth_cloud_word(west,9)
+        let posted=earth_cloud_word(west,12)
+        std.sys.Stdio.eprintln("Earth history · GFS ${hour} · request ${request} · UTC seconds")
+        if wx.mask>0 {
+            let late=posted*1000>q.ms
+            std.sys.Stdio.eprintln("GOES-18 · end ${observed} · posted ${posted} · late at scene time ${late} · UTC seconds")
+        } else if wx.model>0 {std.sys.Stdio.eprintln("GFS only · satellite scan expired")}
+        else {std.sys.Stdio.eprintln("Below the cloud layer")}
+        rendered=earth_terrain_surface(mut screen,data,q,model,west,local,wx,plane,false)
+    } else if skies {
         let models=la_read("earth-ecl.bin",EARTH_MAX_CLOUDS*EARTH_MODEL_BYTES)
         let west=la_read("earth-ecm.bin",EARTH_MAX_CLOUDS*EARTH_MASK_BYTES)
         let scans=la_read("regional-skies.bin",REGION_MAX_SCANS*REGION_SCAN_BYTES)
