@@ -6,6 +6,38 @@
 
 ## 29 December 2026
 
+### Dust, closures and a postponed opening
+
+[Follow the February dust](docs/world/TRIPDUST.md) from the airport to the
+[state line](docs/world/PRIMM.md). The measured visibility and road
+notices set the scene. Individual waits and brake lights are simulated.
+Compare [First Friday a week apart](docs/ARTSQUARE.md), the
+[Aviators rainout and doubleheader](docs/AVIATORS.md#the-september-2023-rainout),
+and [the pool at Wiseburn](docs/la/WISEBURN.md).
+
+The [observation archive](https://github.com/xberenguer/mini-world-blood/releases/tag/weather-crossings-20261229)
+contains 7,437 reports from 32 stations across 21 intervals and 59 regional
+snapshots. Eight [Earth comparisons](docs/world/EARTHCLOUDS.md) share
+the regional cloud observations. The web drive and LA share two files,
+saving 7,480,657 bytes on Pages. The three
+[offline viewers](https://github.com/xberenguer/mini-world-blood/releases/tag/weather-routes-20261229)
+still work independently. Two builds matched, and all six release files
+passed a fresh download check.
+
+**Checks.** All 278 native comparison frames matched on Mac and Linux.
+Release tests passed on both systems, 2,434 on Mac and 2,429 on Linux,
+plus 525 ASCII frames on each. The Mac repeated the fixed camera after
+animation, four backing sizes and restart. The staged Vegas browser
+matched eight new opening frames against native. Chromium passed 93 LA
+cameras, 22 dated LA replays, 48 highway cameras and 18 highway replays
+in both editions. Live Vegas and Earth completed 21 and 20 requests.
+All 7,249,920 radar samples matched, including three missing returns.
+The gallery check passed 3,050 frames in 190 files.
+
+**Next.** Compare El Monte river flow before, during and after the storm.
+Check the Buena Park ride closures and the reported Alexander Road
+closure against the weather at their own locations.
+
 ### Weather on the road, at the coast and in the city
 
 Watch [three Saturdays north of Jean](docs/world/JEAN.md). In the
