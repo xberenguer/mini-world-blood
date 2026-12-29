@@ -94,10 +94,18 @@ priv fn la_mix(mut view:[u32],i:u64,color:u32,weight:f64) {
 // addresses the same 1280-wide frame. End caps join neighbouring spans.
 priv fn la_band(mut view:[u32],a:MapPin,b:MapPin,style:LaStroke,scale:f64,
         across:f64,drop:f64,shift:f64) {
+    let off=[0u8;1]
+    la_road_band(mut view,mut off,a,b,style,scale,across,drop,shift)
+}
+
+priv fn la_road_band(mut view:[u32],mut surface:[u8],a:MapPin,b:MapPin,style:LaStroke,
+        scale:f64,across:f64,drop:f64,shift:f64) {
     let dx=b.x-a.x
     let dy=b.y-a.y
     let length=std.f64.sqrt(dx*dx+dy*dy)
     if length<0.000001 {return}
+    let after_dark=surface.len()==1280*832
+    let tag=if after_dark {la_paving(style,dx,dy)} else {0u8}
     let flip=std.f64.abs(dx)<std.f64.abs(dy)
     let ax=if flip {a.y} else {a.x}
     let ay=if flip {a.x} else {a.y}
@@ -161,6 +169,7 @@ priv fn la_band(mut view:[u32],a:MapPin,b:MapPin,style:LaStroke,scale:f64,
             }
             let r=body+edge
             let i=(if flip {u*1280+v} else {v*1280+u}).to_u64()
+            if after_dark && d<=body+0.2 {surface[i]=la_intersection(surface[i],tag)}
             if d<=body-0.5 {view[i]=style.body}
             else {
                 // Shade only the exposed side of a deck. Keep the
@@ -201,32 +210,6 @@ priv fn la_band(mut view:[u32],a:MapPin,b:MapPin,style:LaStroke,scale:f64,
     }
 }
 
-// A measured pole has one small core and a soft pool at street level.
-// LED, sodium and other fixtures use distinct illustrative hues. Wattage
-// varies the pool size. These are not estimates of actual illumination.
-priv fn la_light(mut view:[u32],q:MapPin,kind:u8,power:u8,zoom:f64,night:f64) {
-    let size=std.f64.min(22.0,std.f64.max(1.0,zoom*(1.7+power.to_f64()/125.0)))
-    if q.x< -size || q.x>=1280.0+size || q.y< -size || q.y>=832.0+size {return}
-    let lamp=if kind==1 {0xffe7bdu32} else if kind==2 {0xffa945} else {0xcbe7ef}
-    let reach=size*size
-    let fade=std.f64.min(1.0,zoom*1.4)
-    let x0=std.f64.max(0.0,q.x-size).to_i32()
-    let x1=std.f64.min(1280.0,q.x+size+1.0).to_i32()
-    let y0=std.f64.max(0.0,q.y-size).to_i32()
-    let y1=std.f64.min(832.0,q.y+size+1.0).to_i32()
-    for y in y0..y1 {
-        let dy=y.to_f64()-q.y
-        for x in x0..x1 {
-            let dx=x.to_f64()-q.x
-            let r=dx*dx+dy*dy
-            if r>reach {continue}
-            let f=1.0-r/reach
-            let dot=std.f64.max(0.0,1.0-r/std.f64.max(0.98,zoom*zoom*0.055))
-            la_mix(mut view,(y*1280+x).to_u64(),lamp,night*fade*(0.18*f*f+0.74*dot))
-        }
-    }
-}
-
 // Read validated LAR1. Draw lower streets before the elevated decks,
 // including their cast edges. Leave enclosed tunnel interiors hidden.
 // Return the number of surface segments inside the padded camera box.
@@ -252,6 +235,8 @@ priv fn la_road_draw(mut view:[u32],roads:[u8],v:LaView,day:i32,lights:u64,count
     let boundary=2048.0+3000.0/v.zoom
     if std.f64.abs(v.east)>boundary || std.f64.abs(v.north)>boundary {return 0}
     let light=std.num.clamp(day,0,256)
+    let area=if light<224 {1280u64*832} else {0u64}
+    let surface=Vec.filled(area,0u8)
     let seen=0i32
     let axes=[La101Axis{};900]
     let pilot=lights==LA_LIGHT_START
@@ -287,7 +272,7 @@ priv fn la_road_draw(mut view:[u32],roads:[u8],v:LaView,day:i32,lights:u64,count
             let deck=style.flags&1!=0
             let drop=if deck {(0.84+0.54*(layer.to_i32()-3).to_f64())*v.zoom} else {0.0}
             let shift=if deck {0.52*v.zoom} else {0.0}
-            la_band(mut view,a,b,style,scale,across,drop,shift)
+            la_road_band(mut view,mut surface,a,b,style,scale,across,drop,shift)
         }
     }
     if light<224 {
@@ -295,7 +280,7 @@ priv fn la_road_draw(mut view:[u32],roads:[u8],v:LaView,day:i32,lights:u64,count
         for i in 0u64..count {
             let at=lights+i*6
             let q=la_xy(v,la_metres(roads,at),la_metres(roads,at+2),0.0)
-            la_light(mut view,q,roads[at+4],roads[at+5],v.zoom,night)
+            la_lamp(mut view,surface,q,roads[at+4],roads[at+5],v.zoom,night)
         }
     }
     seen
