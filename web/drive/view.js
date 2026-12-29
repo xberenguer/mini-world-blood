@@ -399,7 +399,11 @@ async function init() {
   // each layer against the exact edition selected by the assembler.
   if (nodes.length!==driveSizes.length) throw new Error('Missing drive layer.');
   const files=Array.from(nodes,(el,i)=>{
-    const {size,digest,archive,share}=el.dataset;
+    const {size,digest,archive,share,codec}=el.dataset;
+    if (codec!==undefined && (!archive ||
+        !((i===2 && codec==='land') || (i===5 && codec==='height')))) {
+      throw new Error('Invalid terrain layout.');
+    }
     if (share!==undefined && (share!=='la' || !bundled || !archive || (i!==9 && i!==10))) {
       throw new Error('Invalid shared layer.');
     }
@@ -410,7 +414,7 @@ async function init() {
       if (!/^[a-f0-9]{64}$/.test(archive) || el.textContent) throw new Error('Invalid survey path.');
       const url=new URL((share?'../la/':'./')+archive+'.gz',location.href);
       if (url.origin!==location.origin) throw new Error('Invalid survey origin.');
-      return {size:+size,digest,href:url.href};
+      return {size:+size,digest,href:url.href,codec};
     }
     const text=atob(el.textContent.trim()), bytes=new Uint8Array(text.length);
     for(let i=0;i<bytes.length;i++) bytes[i]=text.charCodeAt(i);

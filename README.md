@@ -10,7 +10,7 @@ An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas ke
 
 **[Explore the Mojave offline](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-regional-20261229/Regional.html)** · [Seven ways across the desert](docs/world/MOJAVENETWORK.md) · [Mountain views](docs/world/MOJAVERELIEF.md)
 
-**[Explore Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · [Offline globe](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/Earth.html) · [Weather and historical replays](docs/world/WEATHER.md)
+**[Explore Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · [Offline globe](https://github.com/xberenguer/mini-world-blood/releases/download/weather-earth-history-20261229/Earth.html) · [Weather and historical replays](docs/world/WEATHER.md)
 
 [Valley coverage](docs/VALLEYPLAN.md) · [57 city animations](docs/WATCH.md) · [56 Sphere designs in pictures](docs/SPHERE-SHOWS.md) · [Replays by date](docs/REPLAYS.md) · [City details](docs/DETAILS.md) · [Ideas](docs/IDEAS.md)
 

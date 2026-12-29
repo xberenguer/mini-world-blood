@@ -51,6 +51,51 @@ class TestEarthAssembly(unittest.TestCase):
         self.assertFalse(self.target.exists())
         self.assertEqual(list(self.folder.glob("*.gz")), [])
 
+    def test_history_sources_are_pinned_and_never_follow_links(self):
+        import history
+        history.load(self.file, self.pin)
+        self.file.write_bytes(b"dEmO")
+        with self.assertRaises(ValueError):
+            history.load(self.file, self.pin)
+        self.file.unlink()
+        self.file.symlink_to(self.wasm)
+        with self.assertRaises(ValueError):
+            history.load(self.file, (self.file.name, 8, earth.digest(self.wasm.read_bytes())))
+        outside = self.folder / "link"
+        outside.symlink_to(self.folder, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            list(history.groups(outside, self.file))
+
+    def test_interrupted_history_never_publishes_partial_hours(self):
+        import history
+
+        def interrupted(*_):
+            yield 1707166800, [[1707169500, 0, 0, 0, 0, 0]], b"first hour"
+            raise ValueError("incomplete observation")
+
+        with patch.object(earth, "EARTH", self.pin), patch.object(earth, "planes", bytes), \
+                patch.object(history, "groups", interrupted):
+            for online in (True, False):
+                with self.assertRaisesRegex(ValueError, "incomplete observation"):
+                    earth.assemble(self.wasm, self.folder, self.target, online=online,
+                                   weather=True, history=self.folder)
+                self.assertFalse(self.target.exists())
+            with self.assertRaisesRegex(ValueError, "incomplete observation"):
+                history.native(self.folder, self.file, self.folder / "hours")
+            self.assertEqual(set(self.folder.iterdir()), {self.file, self.wasm})
+
+    def test_history_rejects_wrong_shapes_and_keeps_optical_channels(self):
+        import history
+        field = bytes(range(8)) * 122880
+        header = bytearray(128)
+        header[40] = 4
+        scan = bytes(header) + field + b"seal"
+        self.assertEqual(history.columns(scan),
+                         bytes(header) + b"seal" + b"".join(bytes([i]) * 122880 for i in range(8)))
+        for bad in (scan[:-1], scan + b"x", bytes(len(scan))):
+            with self.assertRaises(ValueError):
+                history.columns(bad)
+
     def test_optional_terrain_has_its_own_pin(self):
         regional = self.folder / "earth-mojave.bin"
         regional.write_bytes(b"EMJ1")

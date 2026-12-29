@@ -8,14 +8,15 @@ const ascii = require('./printable.cjs');
 const html = fs.readFileSync(process.argv[2],'utf8');
 const base = 'https://example.invalid/drive/';
 const requests = new Map();
-const files = [...html.matchAll(/<script type="application\/octet-stream" data-size="(\d+)" data-digest="([a-f0-9]{64})"(?: data-archive="([a-f0-9]{64})"(?: data-share="(la)")?)?>([a-zA-Z0-9+/=]*)<\/script>/g)]
-  .map(([,size,digest,archive,share,body],i) => {
+const files = [...html.matchAll(/<script type="application\/octet-stream" data-size="(\d+)" data-digest="([a-f0-9]{64})"(?: data-archive="([a-f0-9]{64})"(?: data-share="(la)")?(?: data-codec="(land|height)")?)?>([a-zA-Z0-9+/=]*)<\/script>/g)]
+  .map(([,size,digest,archive,share,codec,body],i) => {
     if (share) assert(i===9 || i===10,'Only weather may use the adjacent LA directory');
     if (!archive) return {size:+size,digest,bytes:Uint8Array.from(Buffer.from(body,'base64')).buffer};
+    assert.equal(codec,i===2 ? 'land' : i===5 ? 'height' : undefined);
     assert.equal(body,'');
     const href = new URL((share?'../la/':'./')+archive+'.gz',base).href;
     requests.set(href, {archive,share});
-    return {size:+size,href,digest};
+    return {size:+size,href,digest,codec};
   });
 assert([9,12].includes(files.length));
 assert.equal(files[0].href,undefined);
@@ -28,9 +29,18 @@ globalThis.fetch = async (url,opts) => {
   requests.delete(url.href);
   const {archive,share} = layer;
   const dir=path.dirname(process.argv[2]);
-  const wire=fs.readFileSync(path.join(share ? path.join(dir,'..','la') : dir,archive+'.gz'));
-  assert.equal(crypto.createHash('sha256').update(wire).digest('hex'),archive);
-  return new Response(wire);
+  // Like a browser fetch, deliver bounded chunks and verify the entire
+  // transfer before signalling EOF to the decompressor.
+  async function* wire() {
+    const file=path.join(share ? path.join(dir,'..','la') : dir,archive+'.gz');
+    const hash=crypto.createHash('sha256');
+    for await (const chunk of fs.createReadStream(file)) {
+      hash.update(chunk);
+      yield chunk;
+    }
+    assert.equal(hash.digest('hex'),archive);
+  }
+  return new Response(wire());
 };
 if (!globalThis.crypto) globalThis.crypto = crypto.webcrypto;
 assert(!html.includes('@@'));
@@ -58,17 +68,19 @@ async function frame(distance,zoom,sha,start=1798389000000,reports) {
   assert(Math.abs(out.metres-distance)<=25);
   return matchPixels(out,sha);
 }
-function matchPixels(out,sha) {
-  assert(ascii(out.pixels)>1000);
+// Comparisons later in the drive only need the measurements. Let each
+// 16 MiB image go after checking its printable cells and full digest.
+function matchPixels({pixels,...state},sha) {
+  assert(ascii(pixels)>1000);
   const rgb=Buffer.allocUnsafe(2560*1664*3);
-  for (let i=0,j=0;i<out.pixels.length;i+=4) {
-    rgb[j++] = out.pixels[i];
-    rgb[j++] = out.pixels[i+1];
-    rgb[j++] = out.pixels[i+2];
+  for (let i=0,j=0;i<pixels.length;i+=4) {
+    rgb[j++] = pixels[i];
+    rgb[j++] = pixels[i+1];
+    rgb[j++] = pixels[i+2];
   }
   const actual=crypto.createHash('sha256').update('P6\n2560 1664\n255\n').update(rgb).digest('hex');
   assert.equal(actual,sha);
-  return out;
+  return state;
 }
 async function checkAir() {
   // Snapshot the weather at the car's own clock, including a moving
