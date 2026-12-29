@@ -1,0 +1,111 @@
+namespace projector
+
+test "Dockside viewing lasts only three hours on December 5 2026 Pacific time" {
+    let start=1796515200000i64
+    let end=1796526000000i64
+    let t=vegas_date(start)
+    assert t.year==2026 && t.month==12 && t.day==5 && t.weekday==6
+    assert t.hour==16 && t.minute==0 && t.offset== -480 && vegas_date(end).hour==19
+    assert dockside_age(start-1)== -1 && dockside_age(start)==0
+    assert dockside_age(end-1)==10799999 && dockside_age(end)== -1
+    for day in -366i64..=366 {
+        let age=dockside_age(start+7200000+day*86400000)
+        assert age==if day==0 {7200000} else { -1}
+    }
+    for ms in [1709236800000i64,1772982000000,1781968220550,1793548800000,1798790400000] {
+        assert dockside_age(ms)== -1
+    }
+}
+
+test "Dockside lights require water and reflect only in bare gaps between occupied rows" {
+    let mask=mead_test_grid()
+    let tile=Vec.filled(65536,0u32)
+    let boats=dockside_slips()
+    assert dockside_wet(mask) && !dockside_wet(mask[..10])
+    let dry=mead_origin(13515,-4393)-mead_origin(13312,-4608)+2
+    mask[dry]=5
+    assert dockside_wet(mask)
+    for base in [0u32,0xffffff] {
+        for c in mut tile {c=base}
+        mead_rows(mut tile,13312,-4608,0,mask,1)
+        for i in 0u64..13 {
+            let x=boats[i*4]
+            let y=boats[i*4+1]
+            let at=((y+4608)*256+x-13312).to_u64()
+            assert tile[at]!=base
+            assert tile[at+boats[i*4+2].to_u64()-boats[i*4+3].to_u64()*256]!=base
+            for d in 2u64..=5 {
+                for j in 0u64..3 {assert tile[at+d*256+j-1]==base}
+                let p=mead_origin(x,y+d.to_i32())-mead_origin(13312,-4608)+2
+                mask[p]=0x70
+                assert !dockside_wet(mask)
+                mask[p]=7
+            }
+        }
+    }
+    let grid=Vec.filled(CROP_SIZE,0x456789u32)
+    let s=valley_tiles(25032,-9710,false).source
+    assert !valley_dockside(mut grid,s,1796522400000,mask)
+    assert !valley_dockside(mut grid,MapBox{},1796522400000,mask)
+    assert !valley_dockside(mut grid[..24],s,1796522400000,mask)
+    for c in grid {assert c==0x456789}
+}
+
+test "Dockside visitors stay on the entrance walk, pause and retrace their steps" {
+    let mask=mead_test_grid()
+    let tile=Vec.filled(65536,0u32)
+    mead_rows(mut tile,13312,-4608,0,mask,1)
+    let (last_x,last_y)=dockside_walk(0)
+    for i in 0i32..=1120 {
+        let (x,y)=dockside_walk(i*100)
+        let (a,b)=dockside_walk(224000-i*100)
+        assert x==a && y==b
+        let pos=(std.f64.round(y).to_i32()+4608)*256+std.f64.round(x).to_i32()-13312
+        assert tile[pos.to_u64()]!=0
+        let dx=x-last_x
+        let dy=y-last_y
+        let distance=std.f64.sqrt(valley_road_dot(dx,dy,dx,dy))
+        if i==0 || i>1000 {assert distance==0.0}
+        else {assert distance>0.10 && distance<0.12}
+        last_x=x
+        last_y=y
+    }
+}
+
+test "Dockside lights gain reflections at dusk and the same slips stay lit after a rewind" {
+    let s=MapBox{left:13486,right:13552,top: -4413,bottom: -4364}
+    let frame=Vec.filled(1281*49,0u32)
+    let other=Vec.filled(1281*49,0u32)
+    let boats=dockside_slips()
+    let age=7200000i32
+    dockside_lights(mut frame,s,age,256)
+    dockside_lights(mut other,s,age,0)
+    for i in 0u64..13 {
+        let at=((boats[4*i+1]-s.top)*1281+boats[4*i]-s.left).to_u64()
+        assert frame[at]!=0 && other[at]!=0
+        assert frame[at+2562]!=0 && other[at+2562]==0
+    }
+    for c in mut frame {c=0}
+    dockside_show(mut frame,s,age,256)
+    for jump in [age+1000,0,10799999,age] {
+        for c in mut other {c=0}
+        dockside_show(mut other,s,jump,256)
+        let changed=0i32
+        for k in 0u64..frame.len() {
+            if jump==0 || jump==10799999 {assert other[k]==0}
+            if frame[k]!=other[k] {changed+=1}
+        }
+        if jump==age {assert changed==0} else {assert changed>60}
+    }
+    for edge in 0i32..4 {
+        let crop=s
+        if edge==0 {crop.left=13503} else if edge==1 {crop.right=13503}
+        else if edge==2 {crop.top= -4393} else {crop.bottom= -4393}
+        for c in mut other {c=0}
+        dockside_show(mut other,crop,age,256)
+        for y in crop.top..crop.bottom {for x in crop.left..crop.right {
+            assert other[((y-crop.top)*1281+x-crop.left).to_u64()]==
+                frame[((y-s.top)*1281+x-s.left).to_u64()]
+        }}
+    }
+}

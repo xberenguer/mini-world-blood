@@ -106,6 +106,8 @@ The [boat](BOULDER.md) leaves a spreading wake. Across the basin the slips at [C
 
 [Watch dusk at Callville Bay](https://xberenguer.github.io/mini-world-blood/#view=1797291000000,22136,-16342) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-callville-view.webp?v=28r2) · 96 seconds per frame · Dec 14, 2026 · 3:30 PM PST
 
+At [Hemenway Harbor on December 5](https://xberenguer.github.io/mini-world-blood/#view=1796522400000,25032,-9710), look for four short rows of colored lights. That year's [Parade of Lights](HARBORS.md#the-boats-that-stayed-at-the-dock) took place at the docks.
+
 ## Above the valley
 
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1767297600000,-35040,10912"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-charleston-year.webp?v=28r2"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-charleston-year.gif?v=28r2" alt="A year of seasonal color and changing sunlight near Charleston Peak, seen at three-day intervals." width="840"></picture></a>
