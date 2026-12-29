@@ -26,6 +26,16 @@ class Compact(unittest.TestCase):
             self.assertEqual(pack.compact(self.file, "ffmpeg"), 0)
             proc.assert_not_called()
 
+    def test_neighborhood_crop_threshold(self):
+        with patch.object(pack.subprocess, "run", side_effect=OSError("encoder reached")) as proc:
+            self.file.write_bytes(b"A" * 23_999)
+            self.assertEqual(pack.compact(self.file, "ffmpeg"), 0)
+            proc.assert_not_called()
+            self.file.write_bytes(b"A" * 24_000)
+            with self.assertRaisesRegex(OSError, "encoder reached"):
+                pack.compact(self.file, "ffmpeg")
+            self.assertEqual(self.file.read_bytes(), b"A" * 24_000)
+
     def test_link_refused(self):
         link = self.file.with_name("link.webp")
         link.symlink_to(self.file)
