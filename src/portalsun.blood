@@ -1,0 +1,130 @@
+namespace projector
+
+// The Spring Mountain relief spans 300 / (2 * 100) source rows.
+// Use this drawn separation for one level, in the cartography scale.
+// It is a rendering estimate, never a surveyed clearance.
+const PORTAL_DROP:f64=1.5
+const PORTAL_RISE:f64=PORTAL_DROP/0.275
+
+@derive(Copy,Eq)
+enum PortalSpan {Freeway,Walk,Spring,Loop}
+
+@derive(Copy)
+struct PortalStep {x:i32,y:i32,fx:i32,fy:i32}
+
+// Trace from the receiver back to the deck. Floor on both sides of
+// zero so the fractional footprint can cross a row in either direction.
+fn portal_step(ray:MapPin)->PortalStep {
+    let x=std.f64.floor(-ray.x)
+    let y=std.f64.floor(-ray.y)
+    PortalStep{x:x.to_i32(),y:y.to_i32(),
+        fx:std.f64.round((-ray.x-x)*256.0).to_i32(),
+        fy:std.f64.round((-ray.y-y)*256.0).to_i32()}
+}
+
+priv fn portal_source(span:PortalSpan,d:PortalDeck,x:i32,y:i32)->i32 {
+    if span==.Freeway {
+        if deck_depth(d,x,y)<0 {return 0}
+        return (255*deck_taper(d,x,y)+128)/256
+    }
+    if span==.Walk {return if walkway_gap(x,y)==0 {255} else {0}}
+    if span==.Loop {return if loop_gap(x,y)==0 {255} else {0}}
+    if spring_opening(x,y) && spring_gap(x,y)==0 {255} else {0}
+}
+
+// Only the translated, finite slab can block the sun. Sweeping from
+// its original footprint to the tip would fill in the open underpass.
+priv fn portal_hit(span:PortalSpan,d:PortalDeck,p:PortalStep,x:i32,y:i32)->i32 {
+    let u=x+p.x
+    let v=y+p.y
+    let a=portal_source(span,d,u,v)*(256-p.fx)+portal_source(span,d,u+1,v)*p.fx
+    let b=portal_source(span,d,u,v+1)*(256-p.fx)+portal_source(span,d,u+1,v+1)*p.fx
+    (a*(256-p.fy)+b*p.fy+32768)/65536
+}
+
+fn portal_cover(span:PortalSpan,d:PortalDeck,one:PortalStep,two:PortalStep,x:i32,y:i32)->i32 {
+    if span==.Freeway {
+        // Do not let a grazing ray land back on the same continuing
+        // cross street or on the small face just outside its top.
+        let depth=deck_depth(d,x,y)
+        if depth>=0 || (depth>=PORTAL_FACE && deck_taper(d,x,y)>0) {return 0}
+    }
+    if walkway_gap(x,y)==0 || road_cover(x,y) {return 0}
+    let cover=0i32
+    if span==.Spring {
+        // The loop can shade I-15 from one level above. Only on the
+        // lower street does its ray traverse two levels.
+        if spring_gap(x,y)==0 {
+            cover=portal_hit(.Loop,d,one,x,y)
+        } else {
+            cover=std.num.max(portal_hit(.Spring,d,one,x,y),portal_hit(.Loop,d,two,x,y))
+        }
+    } else {
+        cover=portal_hit(span,d,one,x,y)
+    }
+    if cover>0 && freeway_gantry(x,y) {return 0}
+    cover
+}
+
+@derive(Copy)
+struct PortalLight {
+    one:PortalStep,two:PortalStep,k:SkyBands,left:i32,top:i32,strength:i32
+}
+
+// Each box is half open. Clip the displaced footprint to the current
+// solar window. No cast buffer, no full-frame walk and no per-car work.
+priv fn portal_patch(mut dst:[u32],day:[u32],night:[u32],mask:[u8],shade:[u8],
+        sun:PortalLight,span:PortalSpan,d:PortalDeck,area:MapBox) {
+    let a=sun.one
+    let b=if span==.Spring {sun.two} else {a}
+    let left=std.num.max(sun.left,area.left-std.num.max(a.x,b.x)-1)
+    let top=std.num.max(sun.top,area.top-std.num.max(a.y,b.y)-1)
+    let right=std.num.min(sun.left+2*SUN_W,area.right-std.num.min(a.x,b.x))
+    let bottom=std.num.min(sun.top+2*SUN_H,area.bottom-std.num.min(a.y,b.y))
+    if left>=right || top>=bottom || left<0 || top<0 || right>1280 || bottom>832 {return}
+    for y in top..bottom {
+        let row=(y-sun.top)/2*SUN_W
+        for x in left..right {
+            let m=mask[(1479*y+x-MAP_LEFT).to_u64()].to_i32()
+            if m==0 {continue}
+            let cover=portal_cover(span,d,a,b,x,y)
+            if cover==0 {continue}
+            let tile=(row+(x-sun.left)/2).to_u64()
+            if cover<=solar_weight(shade,tile,x-sun.left,y-sun.top) {continue}
+            let power=(m*cover*sun.strength+32512)/65025
+            if power==0 {continue}
+            // Replace weaker horizon shade from the untouched plate.
+            // Neither the night lamps nor a previous cast get dimmed.
+            let at=(1280*y+x).to_u64()
+            dst[at]=(dst[at]&0xff000000)|sun_pixel(solar_tone(day[at],power),night[at],sun.k)
+        }
+    }
+}
+
+// Called once per fresh illustrated exposure, immediately after approach_day.
+fn portal_day(mut dst:[u32],day:[u32],night:[u32],mask:[u8],grid:SolarGrid,level:i32) {
+    if grid.survey_center || grid.strength<=0 || grid.epoch<0 || level<=0 ||
+        day.len()!=1280*832 || dst.len()!=day.len() || night.len()!=day.len() ||
+        mask.len()!=1479*832 || !sun_artwork(day) {return}
+    let .Some(shade)=grid.shade else {return}
+    if !solar_plane_size(shade.len()) {return}
+    let t=vegas_date(grid.epoch*10000+5000)
+    if t.sun_up<=0 {return}
+    // The artwork gives the visible top. Register it on the receiving
+    // plane before applying the horizontal offset in ground coordinates.
+    let ray=solar_shift(t,PORTAL_RISE)
+    ray.y=ray.y+PORTAL_DROP
+    let sun=PortalLight{one:portal_step(ray),two:portal_step(MapPin{x:2.0*ray.x,y:2.0*ray.y}),
+        left:2*grid.x+NORTH_LEFT,top:2*grid.y+NORTH_TOP,strength:grid.strength,k:sky_bands(level)}
+    for d in freeway_decks() {
+        let box=MapBox{left:d.x-22,top:d.y-22,right:d.x+23,bottom:d.y+23}
+        portal_patch(mut dst,day,night,mask,shade,sun,.Freeway,d,box)
+    }
+    portal_patch(mut dst,day,night,mask,shade,sun,.Spring,PortalDeck{},
+        MapBox{left:227,top:354,right:323,bottom:410})
+    for box in [MapBox{left:562,top:174,right:583,bottom:189},
+            MapBox{left:604,top:282,right:625,bottom:300},
+            MapBox{left:784,top:483,right:835,bottom:528}] {
+        portal_patch(mut dst,day,night,mask,shade,sun,.Walk,PortalDeck{},box)
+    }
+}
