@@ -5,16 +5,20 @@ namespace projector
 const LA_BASIN_BUILDING_BYTES:u64=65594942
 const LA_BASIN_RING_BYTES:u64=23873988
 const LA_ORANGE_BUILDING_BYTES:u64=14053602
+const LA_BASIN_REPAIR_BYTES:u64=30276
 
 priv fn lah_header(d:[u8])->bool {
     if d.len()!=LA_BASIN_BUILDING_BYTES && d.len()!=LA_BASIN_RING_BYTES &&
-            d.len()!=LA_ORANGE_BUILDING_BYTES {return false}
+            d.len()!=LA_ORANGE_BUILDING_BYTES && d.len()!=LA_BASIN_REPAIR_BYTES {return false}
     let words=if d.len()==LA_BASIN_BUILDING_BYTES {
         [0x3148414cu32,LA_BASIN_BUILDING_BYTES.to_u32(),32611,LA_ORIGIN_E.to_u32(),LA_ORIGIN_N.to_u32(),
             352000,3744000,416000,3792000,250,256,192,2,2026778,33593,1]
     } else if d.len()==LA_ORANGE_BUILDING_BYTES {
         [0x3148414cu32,LA_ORANGE_BUILDING_BYTES.to_u32(),32611,LA_ORIGIN_E.to_u32(),LA_ORIGIN_N.to_u32(),
             392000,3712000,448000,3760000,250,224,192,2,621106,17314,2]
+    } else if d.len()==LA_BASIN_REPAIR_BYTES {
+        [0x3150414cu32,LA_BASIN_REPAIR_BYTES.to_u32(),32611,LA_ORIGIN_E.to_u32(),LA_ORIGIN_N.to_u32(),
+            320000,3712000,448000,3808000,250,512,384,2,204,203,3]
     } else {
         [0x3148414cu32,LA_BASIN_RING_BYTES.to_u32(),32611,LA_ORIGIN_E.to_u32(),LA_ORIGIN_N.to_u32(),
             320000,3712000,448000,3808000,250,512,384,2,614774,16530,0]
@@ -37,26 +41,42 @@ fn la_orange_building_valid(data:[u8])->bool {
     data.len()==LA_ORANGE_BUILDING_BYTES && la_basin_buildings_valid(data)
 }
 
-// Check record boundaries once when loading. All three directories
-// are independent. Only the ring needs the rectangular central hole.
+fn la_basin_repair_valid(data:[u8])->bool {
+    data.len()==LA_BASIN_REPAIR_BYTES && la_basin_buildings_valid(data)
+}
+
+// LAP1 prefixes each populated LAH1 entry with its 32-bit tile number.
+// Only the ring needs the rectangular central hole.
 fn la_basin_buildings_valid(data:[u8])->bool {
     if !lah_header(data) {return false}
     let ring=data.len()==LA_BASIN_RING_BYTES
+    let sparse=data.len()==LA_BASIN_REPAIR_BYTES
     let crc=if ring {0x18db5b3eu32} else if data.len()==LA_ORANGE_BUILDING_BYTES {
         0x734c8144
+    } else if sparse {
+        0xd355646f
     } else {0x9e8a200c}
     if std.hash.crc32c(data)!=crc {return false}
     let columns=lab_word(data,40)
     let tiles=columns*lab_word(data,44)
-    let cursor=64+tiles*16
+    let entries=if sparse {lab_word(data,56)} else {tiles}
+    let stride=if sparse {20u64} else {16}
+    let cursor=64+entries*stride
+    let next_tile=0u64
     let active=0u64
     let total=0u64
-    for i in 0u64..tiles {
-        let p=64+i*16
+    for i in 0u64..entries {
+        let p=64+i*stride
+        if sparse {
+            let index=lab_word(data,p)
+            if index<next_tile || index>=tiles {return false}
+            next_tile=index+1
+            p+=4
+        }
         let count=lab_pair(data,p+4)
         if lab_word(data,p)!=cursor || count>256 {return false}
         if count==0 {
-            if lab_pair(data,p+6)!=0 || lab_word(data,p+8)!=0 || lab_word(data,p+12)!=0 {return false}
+            if sparse || lab_pair(data,p+6)!=0 || lab_word(data,p+8)!=0 || lab_word(data,p+12)!=0 {return false}
             continue
         }
         if ring && i%columns>=128 && i%columns<384 && i/columns>=128 && i/columns<320 {return false}
@@ -72,6 +92,7 @@ fn la_basin_buildings_valid(data:[u8])->bool {
             let vertices=data[cursor+1].to_u64()
             let bits=lab_pair(data,cursor+2)
             let height=bits&4095
+            if sparse && (bits&16384!=0 || lab_pair(data,cursor+8)==0) {return false}
             if span==0 || span>previous || bits&12288!=0 || height>4000 ||
                     (height!=0 && height<20) || ((height==0 || bits&16384!=0) &&
                     lab_pair(data,cursor+8)==0) {return false}
@@ -244,6 +265,18 @@ priv fn lah_pass(mut ground:[u32],mut depth:[u16],data:[u8],v:LaView,l:BasinLigh
     if x0>=x1 || y0>=y1 {return}
     let cutoff=std.f64.min(255.0,std.f64.ceil(3.2/v.zoom)).to_u64()
     let scan=lab_scan()
+    if data.len()==LA_BASIN_REPAIR_BYTES {
+        for i in 0u64..lab_word(data,56) {
+            let p=64+20*i
+            let tile=lab_word(data,p)
+            let x=tile%columns
+            let y=tile/columns
+            if x<x0 || x>=x1 || y<y0 || y>=y1 {continue}
+            let origin=MapPin{x:west+x.to_f64()*250.0,y:low+y.to_f64()*250.0}
+            lah_tile(mut scan,mut ground,mut depth,data,p+4,origin,cutoff,unit,v,l,shadow)
+        }
+        return
+    }
     for y in y0..y1 {
         let n=low+y.to_f64()*250.0
         for x in x0..x1 {
@@ -267,6 +300,7 @@ fn la_basin_buildings(mut ground:[u32],mut depth:[u16],data:[u8],v:LaView,l:Basi
 test "LA basin blocks reject absent or partial layers and preserve earlier depth" {
     let bad=[76u8,65,72,49,0,0,0,0]
     assert !la_basin_core_valid(bad) && !la_basin_ring_valid(bad) && !la_orange_building_valid(bad)
+    assert !la_basin_repair_valid(bad)
     assert !la_basin_buildings_valid([])
     let sky=BasinLight{strength:98,shift:MapPin{x: -0.38,y: -0.14}}
     let depth=Vec.filled(1280*832,12u16)
