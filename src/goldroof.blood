@@ -1,0 +1,119 @@
+namespace projector
+
+// North Strip. Use only the low roof runs supported by all four
+// projected half-samples of the December survey. An ordinary SUN1
+// height is a tile maximum and alone cannot exclude the near wall.
+// The enclosing artwork stamp, ownership and grade checks live in
+// extend_receivers. Positions below are sources, never cast directions.
+priv fn gold_roof_crc(rows:[u8],stride:u64,expected:u32)->bool {
+    if stride<38 || rows.len()<38 || stride>(rows.len()-38)/21 {return false}
+    let crc=0u32
+    for j in 0u64..22 {
+        let start=j*stride
+        crc=std.hash.crc32c_from(crc,rows[start..start+38])
+    }
+    crc==expected
+}
+
+fn gold_roof_survey(raw:[u8])->bool {
+    // Native (315,158)..(352,201), including donor caps and the
+    // full back-projection search. Check height and open bits together.
+    if raw.len()<SOLAR_BASE {return false}
+    let at=32u64+2*(911*SOLAR_W+591).to_u64()
+    gold_roof_crc(raw[at..],2*SOLAR_W.to_u64(),0x8848a0fd)
+}
+
+fn gold_roof_step(x:i32,y:i32)->i32 {
+    // OSM 326493305. Leave the mixed leading sample at 319,189.
+    if y==190 && x>=317 && x<=319 {return 5}
+    if x<328 || x>350 || y<169 || y>180 {return 0}
+    // The two-storey part 1458752974. Mixed brightness at the step
+    // falls just outside the common blue cap test.
+    if y==169 && x==342 {return 4}
+    if y==170 && ((x>=335 && x<=339) || x==343 || x==345) {return 4}
+    if y==171 && x<=333 {return 4}
+    if y<172 {return 0}
+    // The lower part of the same building, 182464621. Split around
+    // the trees at y=176. Do not lift the wall beyond the last row.
+    if y==176 && x>=345 && x<=347 {return 3}
+    let spans=[345i32,350,343,351,335,351,333,351,331,341,332,339,332,338,334,336,334,335]
+    let i=2*(y-172).to_u64()
+    if x>=spans[i] && x<spans[i+1] {3} else {0}
+}
+
+test "Gold roof requires all height rows and their exposure bits with no writes" {
+    let rows=[0u8;21*44+38]
+    let crc=std.hash.crc32c(rows[..38])
+    for j in 1u64..22 {crc=std.hash.crc32c_from(crc,rows[j*44..j*44+38])}
+    assert gold_roof_crc(rows,44,crc)
+    assert !gold_roof_crc(rows[..rows.len()-1],44,crc)
+    assert !gold_roof_crc(rows,37,crc) && !gold_roof_survey(rows)
+    rows[38]=99
+    assert gold_roof_crc(rows,44,crc)
+    rows[21*44+37]=1
+    assert !gold_roof_crc(rows,44,crc)
+    assert rows[38]==99 && rows[21*44+37]==1
+}
+
+test "Gold roof limits the lower plane, the upper transition and the small west cap" {
+    let count=[0i32;6]
+    let band=0i32
+    for y in 148i32..215 {for x in 298i32..378 {
+        let z=gold_roof_step(x,y)
+        if z==0 {continue}
+        assert z>=3 && z<=5
+        count[z.to_u64()]+=1
+        if x>=330 && x<=346 && y>=171 && y<=183 {band+=1}
+    }}
+    assert count[3]==76 && count[4]==14 && count[5]==3 && band==64
+    assert gold_roof_step(336,176)==3 && gold_roof_step(333,171)==4
+    assert gold_roof_step(318,190)==5
+    for p in [(319i32,189i32),(327,159),(333,174),(341,176),(343,176),
+              (348,176),(346,177),(336,179),(337,179),(334,181),(346,185),(379,145)] {
+        assert gold_roof_step(p.0,p.1)==0
+    }
+}
+
+test "Gold roof sees one winter shaft, its partial podium edge, clear noon and a lit night" {
+    // Real receiver at (336,176). Keep just two pairs of the measured
+    // footprint. These alone reproduce the full-field weights at this
+    // point on Dec 21 2026 at 09:00, 10:00 and 12:00 Las Vegas time.
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    std.bytes.store_u32_le_slice(mut raw,0,0x314e5553)
+    std.bytes.store_u32_le_slice(mut raw,4,1798320081)
+    std.bytes.store_u32_le_slice(mut raw,8,139595251)
+    raw[32+2*(921*2880+601)]=3
+    raw[32+2*(922*2880+619)]=104
+    raw[32+2*(923*2880+619)]=104
+    raw[32+2*(925*2880+618)]=104
+    raw[32+2*(926*2880+618)]=15
+    // An opaque ground horizon must never dim a raised receiver.
+    let grid=SolarGrid{data:.Some(move raw),shade:.Some(Vec.filled(SUN_TILES,255u8)),
+        x:300,y:700,strength:100}
+    let taps=[StripLift{x:336,y:176,rise:3,delta:0x5c593d,ambient:0x393546}]
+    let day=Vec.filled(1280*832,0xff857c93u32)
+    let night=Vec.filled(day.len(),0xffcc82u32)
+    let dst=Vec.filled(day.len(),0x857c93u32)
+    let mask=Vec.filled(1479*832,0u8)
+    let i=176u64*1280+336
+    for p in [(1797872400000i64,255i32),(1797876000000,107),(1797883200000,0),
+              (1782068400000,0),(1797872400000,255)] {
+        grid.epoch=p.0/10000
+        dst[i]=0x857c93
+        strip_recover(mut dst,day,night,mask,grid,65536,mut taps)
+        assert taps[0].cover==p.1 && taps[0].epoch==grid.epoch
+        let want=if p.1==255 {0x80787bu32} else if p.1==107 {0xb5aca9} else {0xe1d5d0}
+        assert dst[i]==want && dst[i-1]==0x857c93
+        strip_recover(mut dst,day,night,mask,grid,65536,mut taps)
+        assert dst[i]==want
+    }
+    grid.strength=0
+    grid.shade=.None
+    dst[i]=night[i]
+    strip_recover(mut dst,day,night,mask,grid,0,mut taps)
+    assert dst[i]==0xffcc82
+    night[i]=0x0b0910
+    dst[i]=night[i]
+    strip_recover(mut dst,day,night,mask,grid,0,mut taps)
+    assert dst[i]==0x393546
+}
