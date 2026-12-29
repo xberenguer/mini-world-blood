@@ -1,0 +1,45 @@
+namespace projector
+
+// Only for the stopped pair and service truck, which have no moving
+// reservation. Reuse the actual native clock, hazards, paint and masks.
+// The two backgrounds recover premultiplied RGB and body opacity.
+// The most transmissive channel avoids counting saturated lamps as metal.
+priv fn wide_i15_stops(mut taps:Vec<WideTap>,v:WideView,line:[u32],call:CallTraffic) {
+    if call.event.start==0 || call.age<=7100 || call.left<=7100 {return}
+    let a=i15_center(line,call.event.row.to_u64())-40
+    let b=832+call.event.row-32
+    let pan=Pan{x:2*a,y:2*b,extended:true}
+    // call_station shifts at most 19.45*0.591+2.55 rows and 24 columns.
+    // The native 16-square brush fits within the first 80 by 64 samples.
+    let dark=Vec.filled(1280*64,0u32)
+    let gray=Vec.filled(1280*64,0x808080u32)
+    let brush=[0u32;20480]
+    let deck=CallDeck{}
+    let marks=[0u64]
+    call_crew(mut dark,mut brush,line,pan,call,v.phase,v.day,256,mut deck,mut marks[..0])
+    call_crew(mut gray,mut brush,line,pan,call,v.phase,v.day,256,mut deck,mut marks[..0])
+    // Round cumulative energy, so a distant pickup and lamps never
+    // disappear merely because every constituent sample rounds to zero.
+    let area=std.f64.round(65536.0*v.motor.area).to_i32()
+    let rest=[32768i32;4]
+    for j in 0i32..64 {
+        for i in 0i32..80 {
+            let k=(j*1280+i).to_u64()
+            let c=dark[k]
+            if c==0 && gray[k]==0x808080 {continue}
+            let gap=gray[k]-c
+            let keep=std.num.max((gap>>16)&255,std.num.max((gap>>8)&255,gap&255))
+            let part=[std.num.max(0,256-2*keep.to_i32()),((c>>16)&255).to_i32(),
+                ((c>>8)&255).to_i32(),(c&255).to_i32()]
+            for m in 0u64..4 {
+                let s=rest[m]+part[m]*area
+                part[m]=s/65536
+                rest[m]=s&65535
+            }
+            let flux=WideFlux{a:part[0],r:part[1],g:part[2],b:part[3]}
+            let u=wide_axis((a+i).to_f64(),VALLEY_TILE_LEFT,v.left,v.n)
+            let w=wide_axis((b+j).to_f64(),VALLEY_TILE_TOP,v.top,v.n)
+            wide_split(mut taps,v.motor.clip,u,w,flux)
+        }
+    }
+}
