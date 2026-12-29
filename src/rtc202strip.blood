@@ -1,0 +1,89 @@
+namespace projector
+
+// RTC August 2026_20261103, route 202. All 480 trip templates have
+// one of these exact intervals. Recheck tools/check_rio202.py on a feed
+// change. An unsupported leg must never invent a departure.
+fn strip202_offset(span:i32,west:bool)->i32 {
+    if west {
+        if span==77 {return -217}
+        if span==85 {return -241}
+        if span==94 {return -265}
+        if span==103 {return -289}
+        if span==111 {return -313}
+    } else {
+        if span==68 {return 302}
+        if span==75 {return 333}
+        if span==82 {return 363}
+        if span==89 {return 393}
+        if span==96 {return 423}
+        if span==103 {return 453}
+        if span==116 {return 514}
+    }
+    0
+}
+
+// Find the same departure throughout a short approach, including
+// when a queue builds back toward the Strip from I-15.
+fn strip202_departure(now:i64,west:bool)->i64 {
+    if now<1798358400000 || now>=1799395200000 {return 0}
+    let run=rtc202_strip_leg(now,west)
+    if run.trip==0 {return 0}
+    let dt=strip202_offset(((run.end-run.begin)/1000).to_i32(),west)
+    if dt==0 {return 0}
+    let at=(if west {run.begin} else {run.end})+dt.to_i64()*1000
+    if std.i64.abs(now-at)>90000 {0i64} else {at}
+}
+
+fn strip202_age(now:i64,west:bool)->i32 {
+    // Every observed timepoint is on an exact minute.
+    let clock=now%60000
+    if clock>=5000 && clock<=51000 {return -9000}
+    let at=strip202_departure(now,west)
+    if at==0 || now-at<= -9000 || now-at>=5000 { -9000i32} else {(now-at).to_i32()}
+}
+
+// Choose once per booked trip. Subtract earlier charges from each
+// mark to recover its stop station. The last Strip signal is over
+// seven cruise seconds before either platform. Westbound, include the
+// possible delay of the next queue, 34 s away at the I-15 ramps.
+// A stopped driver must never move sideways as the bus arrives.
+fn strip202_meeting(plan:QueuePlan,west:bool,door:i32,start:i64,depart:i64)->i32 {
+    let early=(start-depart).to_i32()+door
+    let late=early
+    let delay=0i32
+    for i in 0u64..plan.size {
+        let m=plan.marks[i]
+        let ahead=m.reach-delay-door
+        if ahead< -7000 {early+=m.cost}
+        if ahead< -7000 || (west && ahead<40000) {late+=m.cost}
+        delay+=m.cost
+    }
+    // A long red further down the road need not delay a driver at
+    // this curb. Count at most one approach and dwell (3 s + 6 s)
+    // of that later wait when choosing a passing line.
+    std.num.clamp(0i32,early,std.num.min(early+9000,late))
+}
+
+// Change only the displayed line on the departure side of the two
+// bridges. Keep the booked stations, lights, waits and release order.
+fn strip202_pass(q:RoadPoint,west:bool,when:i32)->RoadPoint {
+    if when<= -16000 || when>=12000 {return q}
+    let x=q.x+2.0*q.dy
+    let begin=if west {758.0f64} else {830.0}
+    let end=if west {801.0f64} else {867.0}
+    if x<=begin || x>=end {return q}
+    let a=if west {773.0f64} else {839.0}
+    let b=if west {785.0f64} else {851.0}
+    let t=std.f64.min(1.0,std.num.min(16000+when,12000-when).to_f64()/4000.0)
+    let shift=(if west {0.9f64} else {0.5})*t*t*(3.0-2.0*t)
+    let turn=0.0f64
+    if x<a || x>b {
+        let span=if x<a {a-begin} else {b-end}
+        let f=(x-(if x<a {begin} else {end}))/span
+        turn= -q.dx*shift*6.0*f*(1.0-f)/span
+        shift=shift*f*f*(3.0-2.0*f)
+    }
+    let norm=std.f64.sqrt(1.0+turn*turn)
+    RoadPoint{x:q.x+q.dy*shift,y:q.y-q.dx*shift,
+        dx:(q.dx-q.dy*turn)/norm,dy:(q.dy+q.dx*turn)/norm}
+}

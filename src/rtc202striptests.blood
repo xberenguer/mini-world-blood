@@ -1,0 +1,146 @@
+namespace projector
+
+test "RTC 202 Strip timepoints share the existing service and preserve the detour hold" {
+    let at=1798560600000i64
+    let east=rtc202_strip_leg(at,false)
+    let west=rtc202_strip_leg(at,true)
+    assert east.trip==358046046 && west.trip==358046125
+    assert east.end+363000==at && west.begin-241000==at
+    assert strip202_offset(103,false)==453 && strip202_offset(103,true)== -289
+    assert strip202_offset(90,false)==0 && strip202_offset(90,true)==0
+    for wb in [false,true] {
+        for dt in [ -9001i32, -9000, -8999, -6000, -1,0,4999,5000,5001] {
+            let age=strip202_age(at+dt.to_i64(),wb)
+            assert age==if dt<= -9000 || dt>=5000 { -9000i32} else {dt}
+        }
+        assert strip202_age(at-7*86400000,wb)== -9000
+        assert strip202_age(at+14*86400000,wb)== -9000
+        // First and last trips that overlap the diversion in each direction.
+        let first=if wb {1798763460000i64} else {1798763040000}
+        let last=if wb {1798798200000i64} else {1798797540000}
+        assert strip202_age(first,wb)== -9000 && strip202_age(last,wb)== -9000
+    }
+    // Service from December 26 reaches 957 after midnight. Its stop
+    // at Valley View falls before the displayed date range.
+    assert strip202_age(1798358520000,false)==0
+    assert rtc202_strip_leg(1798358520000,false).trip==358047120
+    assert rtc202_leg(1798358127000,false).trip==0
+    assert strip202_age(1799394540000,false)==0 && strip202_age(1799394180000,true)==0
+}
+
+test "RTC 202 Strip calendar contains seven simultaneous 08:10 departures" {
+    let eb=0i32
+    let wb=0i32
+    let both=0i32
+    for i in 0i64..17280 {
+        let now=1798358400000+i*60000
+        let east=strip202_age(now,false)==0
+        let west=strip202_age(now,true)==0
+        if east {eb+=1}
+        if west {wb+=1}
+        if east && west {
+            assert i%1440==490
+            both+=1
+        }
+    }
+    assert eb==942 && wb==927 && both==7
+}
+
+test "RTC 202 Strip coaches keep their full roofs clear of the pedestrian bridges" {
+    for west in [false,true] {
+        let stop=curb202_stop(west,true)
+        let p=south_pan(0,0)
+        let now=1798560600000i64
+        let r=curb202_rider(-3700,now,p,stop)
+        let bus=curb202_coach(curb202_position(-3700),p,stop)
+        assert r.power==256 && bus.visible && bus.doors && bus.brake
+        for i in 0i32..=1330 {
+            let q=curb202_point(-15.375+0.025*i.to_f64(),stop)
+            // Bound every bilinear tap at the physical display scale,
+            // including the 1.67-pixel rise to the roof.
+            let x=2.0*q.x+0.5
+            let y=2.0*q.y+0.5
+            let lo=std.f64.floor(x-1.5).to_i32()/2
+            let hi=(std.f64.floor(x+1.5).to_i32()+1)/2
+            let top=std.f64.floor(y-1.68).to_i32()/2
+            let bottom=(std.f64.floor(y+0.4).to_i32()+1)/2
+            for sy in top..=bottom {for sx in lo..=hi {assert !road_cover(sx,sy)}}
+        }
+    }
+}
+
+test "RTC 202 Strip passing lane clears both coaches without moving the inbound stops" {
+    let p=flamingo_path()
+    for west in [false,true] {
+        let dir=if west { -1.0f64} else {1.0}
+        let stop=curb202_stop(west,true)
+        let a=curb202_point(-15.375,stop)
+        let b=curb202_point(17.875,stop)
+        let dx=b.x-a.x
+        let dy=b.y-a.y
+        let span=dx*dx+dy*dy
+        for k in [42u64,45,48,51,54,57,60] {
+            for i in 0i32..=96 {
+                let raw=lane_point(p,k,i.to_f64()/96.0,dir,2.0,0.0)
+                let q=strip202_pass(raw,west,0)
+                let outside=if west {k>=51} else {k<54}
+                if outside {assert q.x==raw.x && q.y==raw.y && q.dx==raw.dx && q.dy==raw.dy}
+                for when in [ -16000i32,12000] {
+                    let r=strip202_pass(raw,west,when)
+                    assert r.x==raw.x && r.y==raw.y && r.dx==raw.dx && r.dy==raw.dy
+                }
+                // Same full car and coach widths as at the Rio. Project
+                // both ends and the interior of the car onto the swept
+                // coach axis, including its approach and departure.
+                for z in -25i32..=25 {
+                    let x=q.x+0.1*z.to_f64()*q.dx-a.x
+                    let y=q.y+0.1*z.to_f64()*q.dy-a.y
+                    let f=std.f64.max(0.0,std.f64.min(1.0,(x*dx+y*dy)/span))
+                    let u=x-f*dx
+                    let v=y-f*dy
+                    assert u*u+v*v>1.95*1.95
+                }
+            }
+        }
+    }
+}
+
+test "RTC 202 Strip queued drivers commit before a coach arrives" {
+    // A westbound car booked 20 s early can meet the bus when a 31 s
+    // queue backs up from I-15. The next light beyond it is irrelevant.
+    let plan=QueuePlan{size:3}
+    plan.marks[0]=QueueMark{reach:90000,cost:2000}
+    plan.marks[1]=QueueMark{reach:133000,cost:31000}
+    plan.marks[2]=QueueMark{reach:204000,cost:24000}
+    let stop=1798560600000i64
+    let car=stop-122000
+    assert strip202_meeting(plan,true,100000,car,stop)== -11000
+    // Cars that will have gone past before boarding stay in their lane.
+    assert strip202_meeting(plan,true,100000,car-7000,stop)== -18000
+    assert strip202_meeting(plan,false,100000,car,stop)== -20000
+    let other=strip202_departure(stop+90000,true)
+    assert other==stop && strip202_departure(stop-90000,true)==stop
+    assert strip202_departure(stop-90001,true)==0 && strip202_departure(stop+90001,true)==0
+}
+
+test "RTC 202 Strip stopped queue paints the same on a cold start and a rewind" {
+    let p=flamingo_path()
+    let rows=Vec.filled(14*192,Reservation{})
+    let warm=Vec.filled(1280*832,0u32)
+    let cold=Vec.filled(1280*832,0u32)
+    let log=TrafficHistory{}
+    for dt in [0i64,100,400,2000,0,-100] {
+        let t=1798871216250+dt
+        booked_lane(mut warm,t,0,-1,p,9,2.0,mut log,mut rows)
+        auto_lane(mut cold,t,0,-1,p,9,2.0,mut log)
+        let ink=0i32
+        for y in 500u64..550 {for x in 750u64..810 {
+            let k=y*1280+x
+            assert warm[k]==cold[k]
+            if warm[k]!=0 {ink+=1}
+            warm[k]=0
+            cold[k]=0
+        }}
+        assert ink>0
+    }
+}
