@@ -6,7 +6,7 @@ namespace projector
 // the boundary from a clear line to a source inside it.
 @derive(Copy)
 struct BeamGrid {
-    x:f64=0.0,y:f64=0.0,pitch:f64=1.0,step:f64=1.0
+    x:f64=0.0,y:f64=0.0,pitch:f64=1.0,step:f64=1.0,registered:bool=false
     width:i32,height:i32,base:u64=0,bytes:u64=1
 }
 @derive(Copy)
@@ -17,7 +17,7 @@ struct BeamHit {
 }
 fn beam_grid()->BeamGrid {
     BeamGrid{x:NORTH_LEFT.to_f64()-0.5,y:NORTH_TOP.to_f64()-0.5,pitch:2.0,
-        step:1.0/0.55,width:SOLAR_W,height:SOLAR_H,base:32,bytes:2}
+        step:1.0/0.55,registered:true,width:SOLAR_W,height:SOLAR_H,base:32,bytes:2}
 }
 
 @inline
@@ -48,24 +48,50 @@ fn beam_trace(raw:[u8],g:BeamGrid,ox:f64,oy:f64,oz:f64,dir:Beam,limit:f64,skin:f
     let t=0.0f64
     let wall=0i32
     let origin=skin>0.0
+    let start_cap=0.0f64
     while t<limit {
         if !beam_inside(g,u,v) {
             return BeamHit{x:ox+d.x*t,y:oy+d.y*t,z:oz+dir.z*t,t:t,kind:4}
         }
         let cap=beam_ceiling(raw,g,u,v)
-        let z=oz+dir.z*t
         let last=std.f64.min(tx,std.f64.min(ty,limit))
-        // Bias only the connected launch surface. A second obstruction
-        // after any gap still wins, even if it is near the starting point.
-        if cap<z-0.00001 || cap==0.0 || t>=skin {origin=false}
-        if !origin && cap>0.0 && z<cap-0.00001 && last>t+0.00000001 {
-            let n=if wall==1 {Beam{e:0.277079,n: -0.267761}} else {Beam{e: -0.186376,n: -0.195327}}
+        if t==0.0 {start_cap=cap}
+        let first=t
+        let stop=last
+        let normal=Beam{}
+        let measured=false
+        // Resolve the actual facade within this column. The DDA still
+        // owns the back, the roof, the adjacent podium and open ground.
+        if g.registered && cap>=187.0 && cap<=206.0 && last>t {
+            let x=ox+d.x*t
+            let y=oy+d.y*t
+            let plane=beam_front(std.f64.round(cap/g.step).to_i32(),x,y)
+            if plane.valid {
+                let gap=beam_dot(beam_inverse(0.0,y-plane.grade),plane.normal)
+                let speed=beam_dot(dir,plane.normal)
+                if gap>= -0.0001 && speed>=0.0 {
+                    cap=0.0
+                } else if speed< -0.000001 && gap>=0.0 {
+                    first=t-gap/speed
+                    if first>=last {cap=0.0;first=t}
+                    else {normal=plane.normal;measured=true}
+                } else if gap>0.0 {cap=0.0}
+                else if speed>0.000001 {stop=std.f64.min(last,t-gap/speed)}
+            }
+        }
+        let z=oz+dir.z*first
+        // A launch bias ends at a gap or a change of height, even if
+        // the next obstruction touches the same footprint.
+        if cap<z-0.00001 || cap==0.0 || cap!=start_cap || first>=skin {origin=false}
+        if !origin && cap>0.0 && z<cap-0.00001 && stop>first+0.00000001 {
+            let n=if measured {normal} else if wall==1 {Beam{e:0.277079,n: -0.267761}}
+                else {Beam{e: -0.186376,n: -0.195327}}
             if beam_dot(n,dir)>0.0 {n=beam_reverse(n)}
-            return BeamHit{x:ox+d.x*t,y:oy+d.y*t,z:z,t:t,normal:beam_unit(n),kind:3}
+            return BeamHit{x:ox+d.x*first,y:oy+d.y*first,z:z,t:first,normal:beam_unit(n),kind:3}
         }
         if dir.z< -0.00000001 && !origin {
             let hit=(cap-oz)/dir.z
-            if hit>0.00001 && hit>=t-0.000000001 && hit<=last && hit<limit {
+            if hit>0.00001 && hit>=first-0.000000001 && hit<=stop && hit<limit {
                 return BeamHit{x:ox+d.x*hit,y:oy+d.y*hit,z:cap,t:hit,normal:Beam{z:1.0},
                     kind:if cap==0.0 {1} else {2}}
             }

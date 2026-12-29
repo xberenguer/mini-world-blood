@@ -4,7 +4,7 @@ namespace projector
 // First facade row at each x from 343 through 430. Intersect the near
 // chain (vertices 11 through 1) at integer x, subtract the survey rise
 // of 113 half-samples, then round inward. Leave the podium untouched.
-priv fn rwglass_crown()->[i32;88] {
+fn rwglass_crown()->[i32;88] {
     [
         -81i32,-81,-81,-81,-81,-81,-80,-81,-82,-84,-85,-87,-88,-89,-90,-91,
         -92,-93,-94,-95,-96,-97,-97,-98,-99,-99,-100,-101,-101,-102,-102,-103,
@@ -17,7 +17,7 @@ priv fn rwglass_crown()->[i32;88] {
 
 // Match the roof and a separate 3x3 sample of each wall in both
 // exposures. A map with different glass needs a fresh registration.
-priv fn rwglass_registered(n:North)->bool {
+fn rwglass_registered(n:North)->bool {
     newyear_registered(n,newyear_roof(1)) &&
         newyear_registered(n,NewYearRoof{x:362,y: -75,rank:2,stamp:0x4f92181239fe63df}) &&
         newyear_registered(n,NewYearRoof{x:429,y: -75,rank:2,stamp:0x09c592fccba0e998})
@@ -37,15 +37,25 @@ priv fn rwglass_video(frame:[u8],x:i32,z:i32)->Option<u32> {
 
 // z is depth below the local crown. The two displays are about 25
 // samples high. Omit paired window openings in the west mesh only.
-priv fn rwglass_mesh(x:i32,z:i32)->bool {
+fn rwglass_mesh(x:i32,z:i32)->bool {
     if z<13 || z>=38 {return false}
     if x==429 || x==430 {return true}
     x>=350 && x<=372 && !((x-350)%4<2 && (z-13)%3==1)
 }
 
 priv fn rwglass_pane(x:i32,z:i32,day:u32,night:u32,sky:SkyBands,frame:[u8])->u32 {
+    rwglass_finish(x,z,day,night,sky,frame,false)
+}
+priv fn rwglass_lit(x:i32,z:i32,day:u32,night:u32,sky:SkyBands,frame:[u8],book:MirrorBook)->u32 {
+    if book.ruby.len()!=4400 {return rwglass_pane(x,z,day,night,sky,frame)}
+    let flux=book.ruby[((x-343)*50+z).to_u64()]
+    if flux.reflected.r==0 && flux.sun==0 && flux.energy==0 {return rwglass_pane(x,z,day,night,sky,frame)}
+    let color=rwglass_finish(x,z,day,night,sky,frame,true)
+    ray_apply(book.table,book.back,color,flux)
+}
+priv fn rwglass_finish(x:i32,z:i32,day:u32,night:u32,sky:SkyBands,frame:[u8],traced:bool)->u32 {
     let rim=z==0 || x==343 || x==349 || x==374 || x==430
-    let reflection=std.num.max(0,23-std.i32.abs(x-365)*3)+std.num.max(0,26-std.i32.abs(x-408)*2)
+    let reflection=if traced {0i32} else {std.num.max(0,23-std.i32.abs(x-365)*3)+std.num.max(0,26-std.i32.abs(x-408)*2)}
     let glass=if rim {0xb82728u32} else {tint(0x713b3e,reflection+(48-z)/4)}
     let sun=twilight(glass,day,if rim {202} else {148})
     // Keep the room pattern behind the bronze glass. Transmitted
@@ -128,11 +138,12 @@ test "Resorts World retains the last half step on both sides of the facade" {
 }
 
 // One motion-time pass before the motion fork and printable projection.
-fn rwglass(mut view:[u32],mut marks:[u64],map:South,pan:Pan,ms:i64,level:i32) {
+fn rwglass(mut view:[u32],mut marks:[u64],map:South,pan:Pan,ms:i64,level:i32,mut book:MirrorBook,t:VegasTime) {
     if !pan.north || !pan.extended || !rwglass_intersects(pan.x,pan.y) ||
         view.len()!=1280*832 || !north_ready(map) {return}
     let .Some(n)=map.north else {return}
     if !rwglass_registered(n) {return}
+    mirror_north(mut book,map.solar,t,level)
     let sky=sky_bands(level)
     let empty=[0u8]
     let west=if map.rw_west is .Some(b) {
@@ -144,7 +155,7 @@ fn rwglass(mut view:[u32],mut marks:[u64],map:South,pan:Pan,ms:i64,level:i32) {
         b[i..i+150]
     } else {empty[..0]}
     if pan.x%2!=0 || pan.y%2!=0 {
-        rwglass_mixed(mut view,mut marks,n,pan,sky,level,west,east)
+        rwglass_mixed(mut view,mut marks,n,pan,sky,level,west,east,book)
         return
     }
     // Aligned cameras have one source per destination. Unpainted guard
@@ -165,7 +176,7 @@ fn rwglass(mut view:[u32],mut marks:[u64],map:South,pan:Pan,ms:i64,level:i32) {
             let night=n.dark[at]
             let old=rwglass_base(day,night,sky,level)
             if view[dest]!=old {continue}
-            let next=rwglass_pane(x,y-start,day,night,sky,frame)
+            let next=rwglass_lit(x,y-start,day,night,sky,frame,book)
             if old==next {continue}
             view[dest]=next
             if marks.len()==832 {marks[row]=marks[row]|bit}
@@ -174,7 +185,7 @@ fn rwglass(mut view:[u32],mut marks:[u64],map:South,pan:Pan,ms:i64,level:i32) {
 }
 
 priv fn rwglass_mixed(mut view:[u32],mut marks:[u64],n:North,pan:Pan,sky:SkyBands,
-        level:i32,west:[u8],east:[u8]) {
+        level:i32,west:[u8],east:[u8],book:MirrorBook) {
     let crown=rwglass_crown()
     let before=[0u32;6840]
     let after=[0u32;6840]
@@ -193,7 +204,7 @@ priv fn rwglass_mixed(mut view:[u32],mut marks:[u64],n:North,pan:Pan,sky:SkyBand
             let night=n.dark[at]
             before[k]=rwglass_base(day,night,sky,level)
             let z=y-start
-            after[k]=if z>=0 && z<50 {rwglass_pane(x,z,day,night,sky,frame)} else {before[k]}
+            after[k]=if z>=0 && z<50 {rwglass_lit(x,z,day,night,sky,frame,book)} else {before[k]}
         }
     }
     rwglass_place(mut view,mut marks,pan,before,after)

@@ -1,0 +1,174 @@
+namespace projector
+
+// Orthographic rays and a static height survey make visibility
+// independent of the pan. Keep the intersected sample, not its color.
+// -1 is sky, -2 is a fixed off-plate exposure, -3 is unknown.
+@derive(Copy)
+struct RaySource {
+    index:i32= -3,day:u32=0,night:u32=0,kind:i32=0
+}
+
+@derive(Copy)
+struct SpecPath {
+    primary:RaySource=RaySource{},secondary:RaySource=RaySource{},bounce:u32=0
+}
+
+@derive(Copy)
+struct RayOrigin {
+    x:f64=0.0,y:f64=0.0,z:f64=0.0,normal:Beam=Beam{}
+}
+
+fn ray_origin(p:Reflector)->RayOrigin {
+    RayOrigin{x:p.x.to_f64(),y:p.y.to_f64()+p.z*0.275,z:p.z,normal:p.normal}
+}
+
+priv fn ray_sky(z:f64)->RaySource {
+    let k=std.f64.round(240.0*std.f64.clamp(z,0.0,1.0)).to_u32()
+    RaySource{index: -1,day:twilight(0x629dda,0xd9e2e9,k),night:twilight(0x0d1424,0x402d35,k)}
+}
+
+priv fn ray_colour(hit:BeamHit,day:[u32],night:[u32],map:South,ray:Beam)->RaySource {
+    if hit.kind==0 || hit.kind==4 {
+        if ray.z>0.0 {return ray_sky(ray.z)}
+        return RaySource{}
+    }
+    // Reproject the actual hit height. Sampling only (x,y) would
+    // put the street at the foot of a wall in place of its windows.
+    let x=std.f64.round(hit.x).to_i32()
+    let y=std.f64.round(hit.y-0.275*hit.z).to_i32()
+    if x>=0 && y>=0 && x<1280 && y<832 {
+        let idx=y*1280+x
+        return RaySource{index:idx,day:day[idx.to_u64()],night:night[idx.to_u64()],kind:hit.kind}
+    }
+    if y<0 && x>=NORTH_LEFT && x<MAP_RIGHT && y>=NORTH_TOP && map.north is .Some(n) {
+        let i=((y-NORTH_TOP)*NORTH_COLS+x-NORTH_LEFT).to_u64()
+        if i<n.light.len() && i<n.dark.len() {
+            return RaySource{index: -2,day:n.light[i],night:n.dark[i],kind:hit.kind}
+        }
+    }
+    RaySource{}
+}
+
+fn ray_eta(kind:Glazing)->f64 {if kind==.Water {1.333f64} else {1.50}}
+fn ray_roughness(kind:Glazing)->f64 {if kind==.Water {0.075f64} else {0.055}}
+
+// Effective coating terms are estimates. They are applied only to
+// registered glazing. The air/water boundary has no metallic term.
+fn ray_coat(kind:Glazing)->Beam {
+    match kind {
+        .Water=>Beam{},
+        .Gold=>Beam{e:0.42,n:0.27,z:0.115},
+        .Bronze=>Beam{e:0.175,n:0.131,z:0.095},
+        .Ruby=>Beam{e:0.18,n:0.108,z:0.094}
+    }
+}
+
+fn ray_path(raw:[u8],map:South,day:[u32],night:[u32],faces:[Reflector],index:[u32],
+        origin:RayOrigin,eye:Beam,skin:f64)->SpecPath {
+    let g=beam_grid()
+    let ray=beam_mirror(eye,origin.normal)
+    let h=beam_trace(raw,g,origin.x,origin.y,origin.z,ray,1450.0,skin)
+    let first=ray_colour(h,day,night,map,ray)
+    let path=SpecPath{primary:first}
+    if first.index<0 || first.index.to_u64()>=index.len() || h.t<2.0 {return path}
+    let second=index[first.index.to_u64()]
+    if second==0 {return path}
+    let p=faces[second.to_u64()-1]
+    // An illustrated face projected over a ground hit is not the
+    // same surface. A second bounce needs matching elevation as well.
+    if std.f64.abs(h.z-p.z)>5.5 {return path}
+    let outgoing=beam_reverse(ray)
+    let mu=beam_dot(outgoing,p.normal)
+    if mu<=0.001 {return path}
+    let beam=beam_mirror(outgoing,p.normal)
+    let next=beam_trace(raw,g,h.x,h.y,h.z,beam,1450.0,5.0)
+    let src=ray_colour(next,day,night,map,beam)
+    if src.index== -3 || (first.index==src.index && next.t<6.0) {return path}
+    let f=beam_fresnel(mu,ray_eta(p.kind))
+    path.bounce=std.f64.round(4096.0*(f+(1.0-f)*ray_coat(p.kind).n)*p.coverage).to_u32()
+    path.secondary=src
+    path
+}
+
+// The strongest existing lamp in each small tile becomes an estimated
+// area source. Use the visible height of its surface on the SUN1 grid.
+// A nearer elevated receiver, curb or neighboring building can block it.
+// No inferred light is added to an untouched or unlit area.
+@derive(Copy)
+struct RayLamp {p:RayOrigin=RayOrigin{},source:RaySource=RaySource{},power:f64=0.0}
+
+@derive(Copy)
+struct LampRay {source:RaySource=RaySource{},energy:u32=0}
+
+fn ray_lamps(raw:[u8],night:[u32])->Vec<RayLamp> {
+    let lamps=Vec.filled(80*52,RayLamp{})
+    if night.len()!=1280*832 {return lamps}
+    let eye=beam_view()
+    let back=beam_reverse(eye)
+    let grid=beam_grid()
+    for u in 0i32..80 {for v in 0i32..52 {
+        let peak=93i32
+        let x=0i32
+        let y=0i32
+        for b in 16*v..16*v+16 {for a in 16*u..16*u+16 {
+            let power=luma(night[(1280*b+a).to_u64()])
+            if power>peak {peak=power;x=a;y=b}
+        }}
+        if peak<=93 {continue}
+        let h=beam_trace(raw,grid,x.to_f64(),y.to_f64()+132.0,480.0,back,690.0,0.0)
+        if h.kind==0 || h.kind==4 {continue}
+        // The window or lamp must face into the air immediately in
+        // front of its mounting surface. Street light height is modeled.
+        let height=if h.kind==1 {6.0f64} else {h.z+0.4}
+        let at=1280*y+x
+        let source=RaySource{index:at,night:night[at.to_u64()],kind:h.kind}
+        let point=RayOrigin{x:h.x,y:h.y,z:height,normal:h.normal}
+        lamps[(80*v+u).to_u64()]=RayLamp{p:point,source:source,power:peak.to_f64()/255.0}
+    }}
+    lamps
+}
+
+// Direct lighting uses a finite shadow segment and projected solid
+// angle. Its smooth rough lobe varies with the material, view and light.
+fn ray_light(raw:[u8],g:BeamGrid,o:RayOrigin,lamp:RayLamp,eye:Beam,kind:Glazing)->f64 {
+    let dir=beam_inverse(lamp.p.x-o.x,lamp.p.y-o.y)
+    dir.z=lamp.p.z-o.z
+    let r2=beam_dot(dir,dir)
+    if r2<25.0 || r2>90000.0 {return 0.0}
+    let light=beam_unit(dir)
+    if beam_dot(o.normal,light)<=0.0 {return 0.0}
+    let area=if lamp.source.kind==3 {
+        std.f64.max(0.0,-beam_dot(light,lamp.p.normal))
+    } else {1.0f64}
+    if area==0.0 {return 0.0}
+    let alpha=if kind==.Water {0.164f64} else {0.102}
+    let spec=beam_specular(eye,o.normal,light,alpha,ray_eta(kind))
+    let power=spec*area*(if kind==.Water {235.0f64} else {485.0})/(r2+9.0)
+    if power<0.00035 {return 0.0}
+    let range=std.f64.sqrt(r2)
+    let skin=if kind==.Water {0.08f64} else {5.5}
+    let hit=beam_trace(raw,g,o.x,o.y,o.z,light,range-0.35,skin)
+    if hit.kind!=0 {return 0.0}
+    std.f64.min(1.5,power)
+}
+
+fn ray_nearby(raw:[u8],lamps:[RayLamp],p:Reflector)->LampRay {
+    if lamps.len()!=4160 || p.y< -48 {return LampRay{}}
+    let o=ray_origin(p)
+    let eye=beam_view()
+    let g=beam_grid()
+    let best=0.0f64
+    let win=LampRay{}
+    for v in std.num.max(0,p.y/16-4)..std.num.min(52,p.y/16+5) {
+        for u in std.num.max(0,p.x/16-5)..std.num.min(80,p.x/16+6) {
+            let lamp=lamps[(v*80+u).to_u64()]
+            if lamp.power<=0.0 {continue}
+            let radiance=ray_light(raw,g,o,lamp,eye,p.kind)
+            if radiance*lamp.power>best {
+                best=radiance*lamp.power
+                win=LampRay{source:lamp.source,energy:std.f64.round(radiance*4096.0*p.coverage).to_u32()}
+            }
+        }
+    }
+    win
+}

@@ -1,0 +1,77 @@
+namespace projector
+
+// Near walls from the 2022 USGS returns. Grade is the y of the true
+// footing, not the lowest visible window. The latter sits above a podium.
+// Express a column as a vertical plane tangent to the near surface.
+@derive(Copy)
+struct PaneGround {grade:f64=0.0,normal:Beam=Beam{},valid:bool=false}
+
+fn bronze_ground(x:f64,encore:bool)->PaneGround {
+    if (encore && (x<547.5 || x>612.5)) ||
+        (!encore && (x<608.5 || x>668.5)) {return PaneGround{}}
+    let east=if encore {859.184f64} else {444.523}
+    let north=if encore {1862.977f64} else {1337.478}
+    let radius=if encore {237.670f64} else {212.355}
+    let dx=x-830.8245-0.277079*east+0.267761*north
+    let s=0.277079*0.277079+0.267761*0.267761
+    let length=(radius*radius-dx*dx/s)/s
+    if length<=0.0 {return PaneGround{}}
+    // Wynn is concave towards the viewer. Encore is convex.
+    let sign=if encore {1.0f64} else { -1.0}
+    let d=sign*std.f64.sqrt(length)
+    let e=dx*0.277079/s-d*0.267761
+    let n= -dx*0.267761/s-d*0.277079
+    let front=Beam{e:sign*e/radius,n:sign*n/radius}
+    PaneGround{grade:513.8031-0.186376*(east+e)-0.195327*(north+n),normal:front,valid:true}
+}
+
+fn gold_ground(x:i32)->PaneGround {
+    if x<364 || x>392 {return PaneGround{}}
+    // Four step transitions have two competing surfaces within a
+    // single sample. Let the opaque volume occlude there.
+    let y=[1829618i32,0,1850384,1857806,0,1866731,1874154,1877640,
+        1871031,1864422,0,1857272,1850663,0,1843141,1836532,1829922,
+        1823313,1816704,1810095,1803486,1796876,1790267,1783658,1777049,
+        1764743,1758134,1745456,1738847][(x-364).to_u64()]
+    if y==0 {return PaneGround{}}
+    let n=if x<=370 {Beam{e: -0.999962,n:0.008727}} else {Beam{e: -0.008727,n: -0.999962}}
+    PaneGround{grade:y.to_f64()*0.0001,normal:beam_unit(n),valid:true}
+}
+
+fn ruby_ground(x:f64)->PaneGround {
+    if x<349.5 || x>429.5 {return PaneGround{}}
+    for j in 1u64..10 {
+        let a=ruby_edge(j)
+        let b=ruby_edge(j+1)
+        if x<a.x || x>=b.x {continue}
+        let g=a.y+(x-a.x)*(b.y-a.y)/(b.x-a.x)
+        return PaneGround{grade:g,normal:beam_wall(b.x-a.x,b.y-a.y),valid:true}
+    }
+    PaneGround{}
+}
+
+// Trim a stair-stepped height cell only at the front of the registered
+// high rise. Never let a bias tunnel through a different building.
+fn beam_front(code:i32,x:f64,y:f64)->PaneGround {
+    if code==103 && y>=106.0 && y<=148.0 {return bronze_ground(x,false)}
+    if code==106 && y>=38.0 && y<=63.0 {return bronze_ground(x,true)}
+    if code==113 && y>= -52.0 && y<= -17.0 {return ruby_ground(x)}
+    if code!=104 || y<166.0 || y>194.0 {return PaneGround{}}
+    let center=std.f64.round(x).to_i32()
+    let p=gold_ground(center)
+    if !p.valid {return p}
+    let a=beam_ground(Beam{e:p.normal.n,n: -p.normal.e})
+    p.grade+=a.y*(x-center.to_f64())/a.x
+    p
+}
+
+test "Optical survey matches the concave and convex bronze faces and both gold returns" {
+    let w=bronze_ground(656.0,false)
+    let e=bronze_ground(580.0,true)
+    assert w.valid && std.f64.abs(w.grade-131.096)<0.002 && std.f64.abs(w.normal.n-0.023011)<0.00002
+    assert e.valid && std.f64.abs(e.grade-53.611)<0.002 && std.f64.abs(e.normal.e+0.612701)<0.00002
+    assert !bronze_ground(670.0,false).valid && !gold_ground(374).valid
+    assert std.f64.abs((gold_ground(369).grade-146.0)/0.275-147.90)<0.01
+    assert std.f64.abs((gold_ground(382).grade-146.0)/0.275-129.71)<0.01
+    assert std.f64.abs(ruby_ground(390.0).grade+78.0-124.16*0.275)<0.01
+}

@@ -1,0 +1,180 @@
+namespace projector
+
+// Projected x and y locate the colour sample. The ray starts at
+// (x, y + .275 * height, height) in the ground atlas. Coverage is
+// independent of Fresnel reflectance, which is angle dependent.
+@derive(Copy,Eq)
+enum Glazing {Water,Gold,Bronze,Ruby}
+@derive(Copy)
+struct Reflector {
+    x:i32,y:i32,z:f64,normal:Beam,kind:Glazing
+    coverage:f64=1.0,paint:u32=0
+}
+
+fn mirror_basin(day:[u32],mut points:Vec<Reflector>) {
+    if day.len()!=1280*832 {return}
+    let wet=Vec.filled(day.len(),0u8)
+    let no=[0u32;1]
+    let lake=MapBox{left:795,top:516,right:904,bottom:600}
+    if lot_stamp(day,lake)==0x2b7c50d64bb30afau64 {
+        let _=lake_fill(day,mut no[..0],lake,mut wet)
+    }
+    let deck=MapBox{left:760,top:620,right:794,bottom:654}
+    if lot_stamp(day,deck)==0xdd517b20ded6d542u64 {
+        for seed in [770629i32,777635,775644,787641] {
+            let _=pool_fill(day,mut no[..0],0,seed,0,false,mut wet)
+        }
+    }
+    let seeds=pool_seeds()
+    if strip_pool_group(day,0,seeds) {
+        for j in 0u64..seeds.len()/2 {
+            let _=pool_fill(day,mut no[..0],0,seeds[2*j],0,false,mut wet)
+        }
+    }
+    for k in 0u64..wet.len() {
+        if wet[k]==0 {continue}
+        let x=(k%1280).to_i32()
+        let y=(k/1280).to_i32()
+        // Use the local grade as datum unless a measured deck is known.
+        // No height may be inferred just from the building behind a pool.
+        let edge=if wet[k]>=4 {1.0f64} else {0.65}
+        let height=if (x==385 && y==178) || (x==384 && y==179) {24.8f64}
+            else if (x==544 && y==65) || (x==545 && y==66) ||
+                (x==549 && (y==77 || y==78)) {3.0} else {0.06}
+        points.push(Reflector{x:x,y:y,z:height,normal:Beam{z:1.0},kind:.Water,coverage:edge})
+    }
+}
+
+priv fn bronze_panels(mut points:Vec<Reflector>,path:[i32]) {
+    for j in 1u64..path.len()/3 {
+        let i=j*3-3
+        let dx=path[i+3]-path[i]
+        for a in 0i32..dx {
+            let x=path[i]+a
+            if x==path[0] || x==path[path.len()-3]-1 {continue}
+            let plane=bronze_ground(x.to_f64(),path[0]==547)
+            if !plane.valid {continue}
+            let top=(path[i+1]*(dx-a)+path[i+4]*a).to_f64()/dx.to_f64()
+            let base=(path[i+2]*(dx-a)+path[i+5]*a).to_f64()/dx.to_f64()
+            let rim=if x<path[0]+21 {8i32} else {4}
+            for y in std.num.max(0,std.f64.ceil(top).to_i32()+rim)..base.to_i32()-1 {
+                let height=(plane.grade-y.to_f64())/0.275
+                if height>if path[0]==547 {192.0f64} else {187.0} {continue}
+                points.push(Reflector{x:x,y:y,z:height,normal:plane.normal,kind:.Bronze})
+            }
+        }
+    }
+}
+
+priv fn gold_panels(mut points:Vec<Reflector>) {
+    for edge in [(364i32,132i32,7i32,7i32),(371,139,22,-15)] {
+        for j in 1i32..edge.2 {
+            let x=edge.0+j
+            let plane=gold_ground(x)
+            if !plane.valid {continue}
+            let top=edge.1+j*edge.3/edge.2
+            for depth in 3i32..41 {
+                let y=top+depth
+                let u=7*(x-363)-8*(y-132)
+                let v=15*(x-363)+22*(y-132)
+                if u>=0 && u<=274 && v>=0 && v<=274 {continue}
+                // Register to the lit facade stroke. The physical
+                // height shifts the ground intersection behind the art.
+                let height=(plane.grade-y.to_f64())/0.275
+                if height>189.6 || height<34.0 {continue}
+                points.push(Reflector{x:x,y:y,z:height,normal:plane.normal,kind:.Gold})
+            }
+        }
+    }
+}
+
+fn mirror_strip(day:[u32],mut points:Vec<Reflector>) {
+    if !sun_artwork(day) {return}
+    if lot_stamp(day,MapBox{left:362,top:116,right:395,bottom:184})==0x81049e2969ffee56u64 {
+        gold_panels(mut points)
+    }
+    if lot_stamp(day,MapBox{left:545,top:0,right:615,bottom:52})==0xccf209abd59e82ffu64 {
+        bronze_panels(mut points,encore_bronze())
+    }
+    if lot_stamp(day,MapBox{left:605,top:60,right:681,bottom:145})==0x65c41b7fedc89bf0u64 {
+        bronze_panels(mut points,wynn_bronze())
+    }
+    mirror_basin(day,mut points)
+}
+
+// Near edge of OSM way 316303708, vertices 11 through 1.
+// © OpenStreetMap contributors, ODbL 1.0. See docs/rwglass.md.
+priv fn ruby_edge(i:u64)->MapPin {
+    let corners=[(361350267i32,-1151675635i32),(361348794,-1151674508),
+        (361349921,-1151670700),(361350440,-1151667267),(361350354,-1151663405),
+        (361349964,-1151662386),(361348361,-1151661528),(361345372,-1151659275),
+        (361343249,-1151657129),(361341343,-1151654179),(361340303,-1151651926)]
+    let p=corners[i]
+    let local=beam_ground(Beam{e:(p.1+1151728000).to_f64()*0.009,n:(p.0-361142000).to_f64()*0.0111})
+    MapPin{x:830.8245+local.x,y:513.8031+local.y}
+}
+
+fn mirror_ruby(mut points:Vec<Reflector>) {
+    let roof=rwglass_crown()
+    for j in 0u64..10 {
+        let a=ruby_edge(j)
+        let b=ruby_edge(j+1)
+        let normal=beam_wall(b.x-a.x,b.y-a.y)
+        for x in std.num.max(343,std.f64.ceil(a.x).to_i32())..std.num.min(431,std.f64.ceil(b.x).to_i32()) {
+            if x<=349 || x==374 || x==430 {continue}
+            let foot=a.y+(x.to_f64()-a.x)*(b.y-a.y)/(b.x-a.x)
+            let crown=roof[(x-343).to_u64()]
+            if std.f64.ceil(foot-56.5).to_i32()!=crown {continue}
+            for z in 1i32..50 {
+                if rwglass_mesh(x,z) {continue}
+                if z>=2 && z<=4 && ((x>=351 && x<=358) || (x>=369 && x<=372) || (x>=417 && x<=424)) {continue}
+                let y=crown+z
+                let height=(foot-y.to_f64())/0.275
+                points.push(Reflector{x:x,y:y,z:height,normal:normal,kind:.Ruby})
+            }
+        }
+    }
+}
+
+test "Resorts World ray targets exclude the LEDs, lettering and roof" {
+    let points=Vec.with_capacity<Reflector>(4200)
+    mirror_ruby(mut points)
+    assert points.len()==3307
+    let seen=0i32
+    for p in points {
+        let z=p.y-rwglass_crown()[(p.x-343).to_u64()]
+        assert z>0 && z<50 && !rwglass_mesh(p.x,z)
+        assert p.kind==.Ruby && p.z>0.0 && beam_dot(p.normal,beam_view())>0.0
+        if p.x==390 && p.y== -78 {
+            assert std.f64.abs(p.z-124.16)<0.02
+            assert std.f64.abs(p.normal.e+0.85326)<0.001
+            seen+=1
+        }
+    }
+    assert seen==1
+}
+
+test "A glass ray never launches from the upward facing gold roof" {
+    let points=Vec.with_capacity<Reflector>(1200)
+    gold_panels(mut points)
+    assert points.len()>810
+    for p in points {
+        let u=7*(p.x-363)-8*(p.y-132)
+        let v=15*(p.x-363)+22*(p.y-132)
+        assert u<0 || u>274 || v<0 || v>274
+        assert p.z>=34.0 && p.z<=190.0
+    }
+}
+
+// Register before curb and seam paint alters even a single seed. The
+// per-sample paint veto in mirror_build is independent of the original
+// flood boundary, so a new curb cannot erase an entire basin.
+fn mirror_template(day:[u32])->Vec<Reflector> {
+    let cells=Vec.with_capacity<Reflector>(12100)
+    mirror_strip(day,mut cells)
+    for k in 0u64..cells.len() {
+        let p=cells[k]
+        cells[k].paint=day[(1280*p.y+p.x).to_u64()]&0xffffff
+    }
+    cells
+}
