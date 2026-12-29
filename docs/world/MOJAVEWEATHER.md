@@ -10,8 +10,8 @@ this derivative. Never use it for weather alerts or navigation.
 
 Use Python 3.11+, NumPy, pyproj and Rasterio with GDAL GRIB2 and netCDF
 support. Tested with Rasterio 1.5.2 and GDAL 3.12.2. Choose a fresh directory
-`$work` outside the checkout. The 90 [historical scenes](../../tools/weather/mojave_events.txt)
-use 445 NOAA source references (1,413,517,336 bytes before deduplication).
+`$work` outside the checkout. The 96 [historical scenes](../../tools/weather/mojave_events.txt)
+use 475 NOAA source references (1,513,736,700 bytes before deduplication).
 The five February and March 2023 scans lack the 2 km cloud-height
 product. They keep that slot empty. The
 additional publication-time test stays outside the viewer. Build the two
@@ -187,7 +187,7 @@ same precipitation observation. You can append more input pairs.
 tools/weather/check_mrms.sh rate.grib2.gz snapshot.bin
 ```
 
-The check compares all 122,880 rates per observation. All 90 archived
-scans matched 11,059,200 cells, including 2,147,439 with precipitation
+The check compares all 122,880 rates per observation. All 96 archived
+scans matched 11,796,480 cells, including 2,221,950 with precipitation
 and three unknowns. Missing data stays distinct from a measured zero.
 Raw products and snapshots stay outside Git.

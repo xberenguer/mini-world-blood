@@ -68,7 +68,7 @@ Across 64 archived scans and one publication-time check, the largest
 transfer for the two masks together was 692,290 bytes.
 
 Run the network-free worker test with Node 22 or newer. The optional
-second form compares every fraction and central class to the 90 MWX1
+second form compares every fraction and central class to the 96 MWX1
 records in `regional-skies.bin`, using locally retained source files from
 [the inventory](../../tools/weather/mojave_events.txt). It also checks
 the separate 2026 sample if available.
@@ -78,7 +78,7 @@ node tests/weather-goes.cjs
 node tests/weather-goes.cjs /path/to/regional-skies.bin /path/to/noaa-cache
 ```
 
-The 90 regional scans matched 11,059,200 cloud fractions and centre
+The 96 regional scans matched 11,796,480 cloud fractions and centre
 classes. Each took 107,423 to 126,825 mask bytes, excluding the catalogue. Additional checks on 4 January 2023,
 14 August 2025 and 29 December 2026 matched the
 [Python mask computation](../../tools/weather/mojave_observation.py)

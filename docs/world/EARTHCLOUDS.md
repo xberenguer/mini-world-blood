@@ -24,7 +24,7 @@ GFS estimates cover outside the observed area. The ASCII cloud
 texture is simulated. A white cloud alone cannot tell you if it
 was raining on the road.
 
-The eight Earth times are a subset of the 64 [regional captures](WEATHER.md).
+The eight Earth times are a subset of the 96 [regional captures](WEATHER.md).
 For each one, the US-wide and local cloud grids use the same
 satellite scan. Blood checks the request, scan and posting times as
 it opens the archive. Moving the camera reuses those checked grids.
