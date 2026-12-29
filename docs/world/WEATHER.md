@@ -202,6 +202,15 @@ The reports describe the events. Traffic positions, people, equipment and
 other individual movements are simulated. The [three local sky samples](INCIDENTSKY.md)
 have their own observation times and end points.
 
+## How far away was the thermometer?
+
+LA and Drive show the reporting station beside its air temperature.
+Hover over the weather line for the distance, observation time and both
+temperature units. Airport observations expire after 90 minutes. Six
+desert examples use [hourly readings at Shadow Mtns](SHADOWMTNS.md).
+Watch the [end of a radar reading](DRIVESECTION.md#where-an-observation-ends)
+to see why cloud cover can remain after the rain estimate disappears.
+
 ## Try a different time
 
 | Viewer | What to use | Source and limits |

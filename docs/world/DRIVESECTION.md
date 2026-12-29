@@ -29,6 +29,20 @@ remain in force. The reader rejects a section that would start within
 an active stop or its braking approach. A section beyond a closure
 does not inherit time spent waiting upstream.
 
+## Where an observation ends
+
+Keep the camera on the same road section and open [the final valid
+millisecond](https://xberenguer.github.io/mini-world-blood/drive/#section=1693705320000,85415950,0,3500,wx).
+The rain estimate still reads 7.20 mm/h. [One millisecond later](https://xberenguer.github.io/mini-world-blood/drive/#section=1693705320001,85415950,0,3500,wx)
+the ten-minute limit has passed. The remaining satellite measurement
+still reports 100% cloud. Rainfall is now unknown. The same distinction
+applies to a [measured zero](https://xberenguer.github.io/mini-world-blood/drive/#section=1693092720000,85415950,0,3500,wx)
+and the [first moment without it](https://xberenguer.github.io/mini-world-blood/drive/#section=1693092720001,85415950,0,3500,wx).
+
+Drive, trip and section links restore their camera, clock and bundled
+weather selection on the same page, including through Back and Forward.
+Local CSV files and live requests are never stored in these links.
+
 ## Shared clock and browser request
 
 The distance clock uses the same speed stations and integrates the

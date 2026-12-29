@@ -25,6 +25,9 @@ and watch it wait out the closure. [Start a separate trip at Mountain Pass](DRIV
 to inspect the radar between Jean and Baker. Near LA, compare the
 [planted banks along I-10](FREEWAYPLANTS.md) from both viewers.
 
+[Read the nearby station temperature](SHADOWMTNS.md) during the snowy Halloran hold
+or above the dry lakebed at Ivanpah. The air station can be miles from the car.
+
 ## Controls
 
 | To | Use |

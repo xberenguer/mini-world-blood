@@ -4,7 +4,7 @@
 USDA NRCS Soil Climate Analysis Network station, 2186:CA:SCAN (DWMC1).
 The published station elevation is 3,580 ft (1,091 m). The three replay
 locations span about 796 to 1,423 m of terrain in the 8 m USGS survey.
-Retain the station name, distance and time beside the temperature.
+Hover over the weather line for the source, observation time and distance.
 These measurements cannot establish pavement temperature, snow or ice.
 
 | Replay | Observation UTC | Expires UTC | Air °F | Station distance |
@@ -15,6 +15,36 @@ These measurements cannot establish pavement temperature, snow or ice.
 | Halloran reopening | 2024-02-08 15:00 | 16:00 | 31.3 | 9.8 km |
 | [Mountain Pass](I15SNOW.md) · 88.8 km | 2024-02-09 18:00 | 19:00 | 41.4 | 14.5 km |
 | Mountain Pass | 2024-02-12 18:00 | 19:00 | 45.5 | 14.5 km |
+
+### Same car, two temperatures
+
+| 05:00 PST · 33.1 °F | 07:28 PST · 31.3 °F |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#trip=1707392700000,4530000,14000,wx"><img src="../gallery/weather-drive-halloran.webp" alt="An orange car waits in the southbound queue beneath the dark ridgeline"></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#trip=1707392700000,13379000,14000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-drive-release.webp"><img src="../gallery/weather-drive-release.gif" alt="The same car starts moving after dawn at Halloran"></picture></a> |
+
+On February 8, 2024 the same station reported colder air as the sun
+came up. Select either picture and compare the times on the drive clock.
+The queue follows the [reported closure](HALLORAN.md). The thermometer
+does not decide when the highway reopens.
+
+### Two more stops
+
+| Ivanpah · August 28 | Ivanpah · September 7 |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1693245348364,64250000,3500,wx"><img src="../gallery/weather-drive-ivanpah-dry.webp" alt="Dry ground beside I-15 along Ivanpah on August 28"></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1694109347983,64250000,3500,wx"><img src="../gallery/weather-drive-ivanpah.webp" alt="Water in the shallow basin beside I-15 on September 7"></a> |
+
+The orange car reaches the lakebed just after 11:34 AM PDT. Shadow Mtns
+uses Pacific standard time all year. Its 10 AM standard-time reading was
+taken at 18:00 UTC, about 34 minutes before either view.
+
+| Mountain Pass · February 9 | Mountain Pass · February 12 |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707500399968,88800000,3500,wx"><img src="../gallery/weather-drive-snow.webp" alt="Patches of snow beside Mountain Pass on February 9"></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707759599968,88800000,3500,wx"><img src="../gallery/weather-drive-thaw.webp" alt="The same slope three days later"></a> |
+
+At Mountain Pass the road is about 330 m above the air sensor.
+[Satellite snow cover](I15SNOW.md) and the roadside survey set the
+appearance of the ground. A station reading above freezing can coexist
+with snow on a slope.
 
 ## Historical lookup
 
@@ -33,8 +63,17 @@ off, clear any previous reading. Each value applies on
 `[at, at + 3600000)`, including after a backward seek. This one-hour
 display limit follows the sampling interval. The timestamps describe
 observations. The archive supplies no receipt clock for this lookup.
-There is no live mode, runtime download, frame effect or change to the
-weather station interpolation.
+These 17 archived SCAN readings require no download at runtime.
+They have no effect on the scene or the interpolation between airfields.
+The highway uses the closer eligible thermometer when this station and
+an airport both report. Local files and live data never enable the
+archived SCAN temperatures. For native captures try the same views.
+
+```sh
+./projector --drive-view 1707392700000 4530000 14000 --weather
+./projector --drive-view 1707392700000 13379000 14000 --weather
+./projector --drive-at 1707500399968 88800000 3500 --weather
+```
 
 ## Check the source
 
