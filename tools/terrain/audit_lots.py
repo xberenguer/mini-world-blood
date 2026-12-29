@@ -12,6 +12,12 @@ else:
     from lots import OLD, WIDTH, checked, ground, surfaces, unpack
 
 
+# Intermediate survey for offline comparisons only. The shipping street
+# file has its own independent pin in export.py.
+SUBDIVISIONS = ("mountain-streets.bin", 2536052,
+                "8a6103bc85beb4ef3dd4d5d706aa43beda20bb1e96dca80f181ecfbafb0773a7")
+
+
 def road_segments(path, skip):
     data = path.read_bytes()
     index = np.frombuffer(data, '<u4', 10753, skip+32)
@@ -24,7 +30,7 @@ def editions(folder):
     # File size chooses a pin. Only the full digest admits a layer.
     for original in SURVEY:
         name = original[0]
-        for update in (HOMES, STREETS):
+        for update in (HOMES, STREETS, SUBDIVISIONS):
             if name == update[0] and (folder/name).stat().st_size == update[1]:
                 yield update
                 break

@@ -133,7 +133,7 @@ class Survey(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)
             for homes in (SURVEY[-1], HOMES):
-                for local in (SURVEY[2], STREETS):
+                for local in (SURVEY[2], audit_lots.SUBDIVISIONS, STREETS):
                     for name, size, _ in (homes, local):
                         with (folder/name).open("wb") as f:
                             f.truncate(size)

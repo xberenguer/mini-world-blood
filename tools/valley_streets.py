@@ -29,6 +29,12 @@ EXCLUDE = {"no", "military", "private", "emergency", "delivery", "agricultural",
            "forestry", "customers", "permit"}
 
 
+def exposed(t):
+    if t.get("surface") not in PAVED or t.get("location") in ("underground", "indoor", "underwater"):
+        return False
+    return all(t.get(k, "no") in ("no", "0", "false") for k in ("tunnel", "indoor", "covered", "area"))
+
+
 def selected(way, *, subdivisions=False):
     t = way.tags
     h, name = t["highway"], t.get("name", "").strip()
@@ -40,9 +46,7 @@ def selected(way, *, subdivisions=False):
         return False
     if h == "unclassified" and name in base.HARBOR and t.get("surface") == "asphalt":
         return False
-    if t.get("surface") not in PAVED or t.get("location") in ("underground", "indoor", "underwater"):
-        return False
-    if any(t.get(k, "no") not in ("no", "0", "false") for k in ("tunnel", "indoor", "covered", "area")):
+    if not exposed(t):
         return False
     restrictions = {t.get(k) for k in ("access", "motor_vehicle", "vehicle", "motorcar")} & EXCLUDE
     if subdivisions:
@@ -60,14 +64,14 @@ def interior(a, b):
             TOP * Q + pad <= min(a[1], b[1]) and max(a[1], b[1]) < BOTTOM * Q - pad)
 
 
-def ways(pbf):
+def ways(pbf, extra=()):
     with pbf.open("rb") as source:
         if hashlib.file_digest(source, "sha256").hexdigest() != base.SHA:
             raise ValueError("Expected the pinned 2026-12-26 Nevada PBF")
     reader = osmium.FileProcessor(pbf, osmium.osm.NODE | osmium.osm.WAY,
                                   thread_pool=osmium.io.ThreadPool(1))
     reader.with_locations("sparse_mem_array").with_filter(osmium.filter.EntityFilter(osmium.osm.WAY))
-    reader.with_filter(osmium.filter.TagFilter(*[("highway", h) for h in TYPES]))
+    reader.with_filter(osmium.filter.TagFilter(*[("highway", h) for h in TYPES], *extra))
     return reader
 
 

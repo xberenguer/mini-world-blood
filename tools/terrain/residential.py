@@ -15,6 +15,7 @@ import shapely as sh
 
 from .. import valley_streets as streets
 from . import lots
+from .audit_lots import SUBDIVISIONS
 from .export import HOMES, STREETS
 
 base = streets.base
@@ -92,8 +93,8 @@ def additions(rows, buildings):
 
 def combine(original, extra):
     """Keep every old record intact and append new ones in source order."""
-    if hashlib.sha256(original).hexdigest() != streets.OUTPUT_SHA:
-        raise ValueError("Expected the original VST1 edition")
+    if hashlib.sha256(original).hexdigest() not in (streets.OUTPUT_SHA, SUBDIVISIONS[2]):
+        raise ValueError("Expected the original VST1 or verified subdivision survey")
     offsets = struct.unpack_from(f"<{COUNT + 1}I", original, 16 + 32)
     start = 16 + 32 + 4 * len(offsets)
     bins = []
@@ -150,32 +151,43 @@ def measure(folder, original, data, source, buildings):
     print(f"{len(after) - len(before):,} additional pieces, {kilometres(source):,.3f} km "
           f"before cuts, {kilometres(after) - kilometres(before):,.3f} km retained")
     centres = sh.centroid(buildings)
-    for name, rows in (("original", before), ("subdivisions", after)):
+    for name, rows in (("original", before), ("expanded", after)):
         line, edge = distant(centres, np.concatenate((main, rows)))
         print(f"{name} >100 m from a centreline {line:,}, from pavement {edge:,}")
 
 
-def generate(folder, pbf, shapes):
+def generate(folder, pbf, shapes, circuits=False):
     rows = np.asarray(list(candidates(pbf)), dtype=np.int64)
     buildings = sh.transform(shapes, lots.ground)
     extra = additions(rows, buildings)
     original = (folder / "mountain-streets.bin").read_bytes()
     data = combine(original, extra)
+    if (len(data), hashlib.sha256(data).hexdigest()) != SUBDIVISIONS[1:]:
+        raise ValueError("Unexpected subdivision survey")
+    if circuits:
+        from . import circuits as networks
+        main = pieces((folder / "mountain-roads.bin").read_bytes())
+        old = np.concatenate((main, pieces(data, 16)))
+        inputs = networks.survey(pbf, old)
+        local = networks.select(inputs, buildings, geometry(old), geometry, CLEARANCE)
+        data = combine(data, additions(local, buildings))
+        rows = np.concatenate((rows, local))
     measure(folder, original, data, rows, buildings)
     return data
 
 
-def build(folder, pbf, microsoft, ranges, output):
+def build(folder, pbf, microsoft, ranges, output, circuits=False):
     if output.resolve().is_relative_to(Path(__file__).resolve().parents[2]):
         raise ValueError("Keep survey files outside the checkout")
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
     shapes = footprints(folder, microsoft, ranges)
-    data = generate(folder, pbf, shapes)
+    data = generate(folder, pbf, shapes, circuits)
     digest = hashlib.sha256(data).hexdigest()
     print("bytes", len(data), "header", data[:16].hex(), "sha256", digest)
-    if (len(data), digest) != STREETS[1:]:
-        raise ValueError("Unexpected subdivision survey")
+    expected = STREETS if circuits else SUBDIVISIONS
+    if (len(data), digest) != expected[1:]:
+        raise ValueError("Unexpected street survey")
     with output.open("xb") as dest:
         dest.write(data)
 
@@ -188,5 +200,7 @@ if __name__ == "__main__":
     parser.add_argument("microsoft", type=Path)
     parser.add_argument("ranges", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--circuits", action="store_true",
+                        help="Include the supported residential service networks")
     args = parser.parse_args()
-    build(args.region, args.pbf, args.microsoft, args.ranges, args.output)
+    build(args.region, args.pbf, args.microsoft, args.ranges, args.output, args.circuits)
