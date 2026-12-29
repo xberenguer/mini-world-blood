@@ -25,15 +25,21 @@ const canDownload = hosted && /^[0-9a-f]{64}$/.test(forecastScript);
 const firstModel = Date.UTC(2021,2,22,12);
 let downloader, deadline, model, replays = [];
 function comparison(ms) {
-  return observed && replays.some(r=>r.ms===ms);
+  if (!observed) return;
+  // The exact menu selections stay reproducible. Between them, keep
+  // the latest eligible observation without moving the user's clock.
+  for (let i=replays.length-1;i>=0;i--) {
+    const r=replays[i];
+    if (ms>=r.ms && ms<(r.valid+3600)*1000) return r;
+  }
 }
 function inForecast(ms) {
   return !!model && ms>=(model.archive ? model.valid : model.request)*1000 &&
-    ms<(model.valid+3600)*1000 && !comparison(ms);
+    ms<(model.valid+3600)*1000 && comparison(ms)?.ms!==ms;
 }
 function updateDownload() {
   const button = $('current');
-  const pinned = comparison(stamp);
+  const pinned = comparison(stamp)?.ms===stamp;
   button.disabled = !!downloader || pinned || stamp<firstModel || stamp>Date.now();
   button.title = pinned ? 'GFS forecast and GOES observations included for this time' :
     'Load one global NOAA GFS field and available GOES-West observations for the selected time (about 1.5 MB)';
@@ -46,7 +52,7 @@ function stopDownload() {
   updateDownload();
 }
 function loadModel() {
-  if (!canDownload || downloader || comparison(stamp) || stamp<firstModel || stamp>Date.now()) return;
+  if (!canDownload || downloader || comparison(stamp)?.ms===stamp || stamp<firstModel || stamp>Date.now()) return;
   const selected = stamp, request = Math.floor(stamp/1000), asOf = latest;
   $('current').disabled = true;
   $('current').textContent = 'Loading NOAA…';
@@ -118,12 +124,16 @@ function sourceNote(f) {
     }
   } else if (inForecast(f.ms) || comparison(f.ms)) {
     source.textContent = !weather ? 'Clouds off' : !f.weather ? 'Below the cloud layer' : 'GFS model';
-    const sky = replays.find(r=>r.ms===f.ms);
+    const sky = comparison(f.ms);
     if (sky && f.weather) {
       const lead = (sky.valid-sky.cycle)/3600;
       source.title = 'GFS '+(lead ? '+'+lead+' h forecast' : 'analysis')+' valid '+utc(sky.valid)+
         ' · Cycle '+utc(sky.cycle)+' · Posted '+utc(sky.posted);
       if (f.goes) satellite('GOES-18',sky);
+      else {
+        source.textContent+=' · Model only';
+        source.title+=' · No eligible satellite measurement for this view';
+      }
     }
   } else if (canDownload && (f.ms<firstModel || f.ms>Date.now())) {
     source.textContent = f.ms<firstModel ? 'GFS starts 22 Mar 2021 at 12 UTC' : 'Select a past or current UTC time';
@@ -154,7 +164,7 @@ function controls() {
   $('clock').value = date.slice(11,16);
   const archived = comparison(stamp);
   if (canDownload) updateDownload();
-  $('archive').value = archived ? String(stamp) : '';
+  $('archive').value = archived?.ms===stamp ? String(stamp) : '';
   const available = archived || inForecast(stamp);
   $('clouds').hidden = !observed && !model;
   $('clouds').disabled = !available;
@@ -200,7 +210,9 @@ function links(f) {
   const strip = valley ? [x,y] : [321,190];
   $('la').textContent = when && covered ? 'Open here in LA' : 'Los Angeles';
   $('vegas').textContent = when && valley ? 'Open here in Vegas' : 'Las Vegas';
-  const suffix = f.weather===1 ? ',wx' : '';
+  // Descending below the visible cloud deck keeps the selected replay
+  // active on the ground. A downloaded globe forecast is a separate feed.
+  const suffix = weather && comparison(ms) && !inForecast(ms) ? ',wx' : '';
   $('la').href = '../la/'+(when ? '#view='+[ms,...city].join(',')+suffix : '');
   $('vegas').href = '../'+(when ? '#view='+[ms,...strip].join(',')+suffix : '');
   $('drive').href = '../drive/'+(when ? '#drive='+[ms,0,7000].join(',')+suffix : '');

@@ -164,13 +164,21 @@ fn earth_web_bundled(models:[u8],masks:[u8],scans:[u8])->bool {
     true
 }
 
-// Only an exact UTC instant takes precedence over a downloaded field.
-// Selection reads just the small headers after the initial verification.
-fn earth_web_preset(models:[u8],ms:i64)->u64 {
+// A recording starts at the request, never at the beginning of an
+// earlier hour. A newer request replaces it. Leave an explicit download
+// in place between presets. All packets were checked at startup.
+fn earth_web_preset(models:[u8],ms:i64,download:bool)->u64 {
+    let match_index=EARTH_MAX_CLOUDS
     for i in 0u64..models.len()/EARTH_MODEL_BYTES {
-        if std.bytes.load_u32_le(models,i*EARTH_MODEL_BYTES+32).to_i64()*1000==ms {return i}
+        let base=i*EARTH_MODEL_BYTES
+        let request=std.bytes.load_u32_le(models,base+32).to_i64()*1000
+        if request>ms {break}
+        if request==ms {return i}
+        if !download && ms<std.bytes.load_u32_le(models,base+40).to_i64()*1000 {
+            match_index=i
+        }
     }
-    EARTH_MAX_CLOUDS
+    match_index
 }
 
 @export("earth_web_run")
@@ -237,7 +245,7 @@ pub fn earth_browser()->i32 needs {EarthHost} {
             } else {live=Vec.filled(0,0u8)}
         }
         let weather=0i32
-        let preset=if bundled && cmd[2]&3!=0 {earth_web_preset(models,q.ms)} else {EARTH_MAX_CLOUDS}
+        let preset=if bundled && cmd[2]&3!=0 {earth_web_preset(models,q.ms,cmd[2]&3==2)} else {EARTH_MAX_CLOUDS}
         if preset<EARTH_MAX_CLOUDS {
             if q.alt>12500.0 {weather=1}
         } else if cmd[2]&3==2 {
@@ -260,8 +268,14 @@ pub fn earth_browser()->i32 needs {EarthHost} {
         } else if weather==1 {
             frame=earth_cloud_frame(q,[],[],[])
             frame.model=preset*EARTH_MODEL_BYTES+64
-            frame.mask=preset*EARTH_MASK_BYTES+64
-            if frame.local>0.0 {frame.scan=region_scan_at(scans,q.ms)}
+            // Expire the broad swath and its finer cells together. A
+            // model can outlive the scan, including at orbital altitude.
+            let active=region_scan_at(scans,q.ms)
+            let recorded=std.bytes.load_u32_le(models,preset*EARTH_MODEL_BYTES+32).to_i64()*1000
+            if active.mask&4!=0 && active.at==recorded {
+                frame.mask=preset*EARTH_MASK_BYTES+64
+                if frame.local>0.0 {frame.scan=active}
+            }
             if !earth_terrain_surface(mut surface,data,q,models,masks,scans,frame,plane,preview) {return 4}
         } else if !earth_terrain_surface(mut surface,data,q,[],[],[],frame,plane,preview) {return 4}
         let changed=convert(mut pixels,surface,mut keys)

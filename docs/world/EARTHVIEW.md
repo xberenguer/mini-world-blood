@@ -35,8 +35,19 @@ on the hosted page or the standalone HTML file.
 The Cloud archive menu includes eight [dated skies](EARTHCLOUDS.md#a-storm-over-the-mojave).
 Compare 5 and 12 February 2024 at 21:56 UTC, or three Saturdays in
 2023 at 23:22 UTC. **Clouds** toggles the layer at the same camera
-and time. Without a matching record the viewer
-shows the base survey. Clouds fade below 60 km and disappear by 12.5 km.
+and time. Try moving the February 6 comparison ahead from 18:00 to
+[18:18 UTC](https://xberenguer.github.io/mini-world-blood/earth/#view=1707243480000,35100000,-117000000,560000,1).
+The 17:58:54 satellite reading still covers the Mojave. At
+[18:19 UTC](https://xberenguer.github.io/mini-world-blood/earth/#view=1707243540000,35100000,-117000000,560000,1)
+the footer reads **Model only**. At 19:00 the viewer returns to the base survey.
+
+Each recording starts at its requested instant. The model lasts until
+the end of that UTC hour. Both satellite grids expire 20 minutes after
+scan end. Choosing another minute preserves the exact clock. A manual
+NOAA download can replace the displayed field between menu times. The
+eight original comparisons always use their own recordings. Clouds fade
+below 60 km and disappear by 12.5 km. A descent keeps weather enabled
+on links to the ground while the recorded interval is active.
 
 The [NOAA GFS model](https://registry.opendata.aws/noaa-gfs-bdp-pds/)
 estimates global coverage. [GOES-18](https://registry.opendata.aws/noaa-goes/)

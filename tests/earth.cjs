@@ -79,7 +79,9 @@ async function frame(commands,ms=storm,weather=true,draft=false) {
   const out = await ask({kind:'view',ms,commands,weather,draft},'frame');
   assert.equal(out.ms,ms);
   assert.equal(out.draft,draft);
-  assert.equal(!!out.weather,clouds && weather && skyViews.has(ms) && out.alt>12500);
+  const recorded=[...skyViews.keys()].some(t=>ms>=t &&
+    Math.floor(ms/3600000)===Math.floor(t/3600000));
+  assert.equal(!!out.weather,clouds && weather && recorded && out.alt>12500);
   assert(ascii(out.bytes)>1000);
   const rgb = Buffer.allocUnsafe(2560*1664*3);
   for (let i=0,j=0; i<out.bytes.length; i+=4) {
@@ -140,7 +142,28 @@ async function frame(commands,ms=storm,weather=true,draft=false) {
     assert.equal((await frame([desert],1707807360000,false)).sha,night);
   }
   const other = await frame([orbit],storm+60000);
-  assert.equal(other.sha,(await frame([],storm+60000,false)).sha);
+  const without=(await frame([],storm+60000,false)).sha;
+  if (!clouds) assert.equal(other.sha,without);
+  else {
+    assert.notEqual(other.sha,without);
+    assert.equal(other.goes,1);
+    // The 17:58:54 scan is valid through 18:18:54.000 inclusive,
+    // while the 18:00 model remains valid until 19:00 exclusive.
+    const utc=1707242400000, last=1707243534000;
+    assert.equal((await frame([],utc-1,true,true)).weather,0);
+    for (const camera of [orbit,[1,35100000,-117000000,560000,0,0]]) {
+      const live=await frame([camera],last,true,true);
+      assert.ok(live.goes&1);
+      if (camera!==orbit) assert.ok(live.goes&2);
+      const after=await frame([],last+1,true,true);
+      assert.equal(after.goes,0);
+      assert.equal(after.weather,1);
+      assert.equal((await frame([],utc+3599999,true,true)).weather,1);
+      assert.equal((await frame([],utc+3600000,true,true)).weather,0);
+      assert.equal((await frame([],last,true,true)).sha,live.sha);
+    }
+    assert.equal((await frame([orbit],storm+60000)).sha,other.sha);
+  }
   const preview = await frame([[2,780000,400000,730000,438000,9300000]],storm,true,true);
   assert.notEqual(preview.lon,first.lon);
   const reverse = await frame([[2,730000,438000,780000,400000,11700000]],storm,true,true);

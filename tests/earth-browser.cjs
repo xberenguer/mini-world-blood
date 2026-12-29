@@ -181,6 +181,28 @@ async function test(browser) {
       assert.match(await p.getAttribute('#source','title'),/GFS .* valid .* UTC .*Cycle .*Posted .*GOES-18/);
       if (hosted) assert(await p.isDisabled('#current'));
     }
+    // A non-menu second keeps its exact clock and camera. Orbit and
+    // low altitude share a clock even below the cloud deck.
+    const seek=(ms,alt=560000)=>change(p,()=>p.evaluate(([t,h])=>{
+      location.hash='#view='+t+',35100000,-117000000,'+h+',1';
+    },[ms,alt]));
+    const last=1707243534000;
+    const measured=await seek(last);
+    assert.equal(+measured.ms,last);
+    assert.equal(measured.weather,'1');
+    assert.equal(+measured.goes&3,3);
+    assert.match(await p.textContent('#source'),/GOES-18 17:58:54 UTC/);
+    assert.equal(await p.inputValue('#archive'),'');
+    assert.equal((await seek(last+1)).goes,'0');
+    assert.match(await p.textContent('#source'),/Model only/);
+    assert.doesNotMatch(await p.getAttribute('#source','title'),/17:58:54/);
+    assert.equal((await seek(1707246000000)).weather,'0');
+    assert.equal(await p.isDisabled('#clouds'),true);
+    assert.equal((await seek(last,12500)).weather,'0');
+    assert.match(await p.textContent('#source'),/Below the cloud layer/);
+    if (hosted) assert.ok((await p.getAttribute('#drive','href')).endsWith(',wx'));
+    await change(p,()=>p.click('#clouds'));
+    if (hosted) assert.ok(!(await p.getAttribute('#drive','href')).endsWith(',wx'));
     await change(p,()=>p.selectOption('#archive',epoch));
     await change(p,()=>p.selectOption('#place','mojave'));
     assert.equal(await digest(p),mojave ?
