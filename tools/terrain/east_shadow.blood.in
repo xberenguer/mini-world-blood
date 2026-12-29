@@ -1,0 +1,83 @@
+namespace projector
+
+// Offline receiver audit. Use the original survey's clear-ground bits.
+// Count the shadows a naive application would have put on old roofs.
+priv fn east_open(sun:[u8],x:i32,y:i32)->bool {
+    let u=x-NORTH_LEFT
+    let v=y-NORTH_TOP
+    let at=33u64+2*((v/2)*SOLAR_W+u/2).to_u64()
+    let bit=(u%2+2*(v%2)).to_u8()
+    (sun[at]&(1u8<<bit))!=0
+}
+
+priv fn east_cast(mut depth:[u8],mut out:[u32],data:[u8],ix:i32,iy:i32,l:BasinLight) {
+    for row in iy-1..iy+2 {
+        for col in ix-1..ix+2 {
+            let i=(row*128+col).to_u64()
+            for j in lot_index(data,i)..lot_index(data,i+1) {
+                let k=LOT_START+8*j
+                let x=(col-ix)*256+data[k].to_i32()
+                let y=(row-iy)*256+data[k+1].to_i32()
+                let w=data[k+2].to_i32()
+                if x+w<= -48 || x>=304 || y< -48 || y>=304 {continue}
+                if l.strength>0 {
+                    lot_shadow(mut depth,x,y,w,lot_sun(l,data[k+4].to_i32()),l.strength)
+                }
+                lot_draw(mut out,mut depth,data,k,x,y,w,l, -1)
+            }
+        }
+    }
+}
+
+priv fn east_exposure(data:[u8],mask:[u8],sun:[u8],ms:i64)->bool needs {std.sys.Stdio} {
+    let l=basin_light(vegas_date(ms),Conditions{})
+    let body=0i32
+    let allowed=0i32
+    let blocked=0i32
+    let outside=0i32
+    for iy in 34i32..49 {
+        for ix in 86i32..97 {
+            let depth=[0u8;65536]
+            let out=[0u32;65536]
+            east_cast(mut depth,mut out,data,ix,iy,l)
+            for k in 0u64..65536 {
+                if depth[k]==0 {continue}
+                let x=VALLEY_TILE_LEFT+ix*256+(k%256).to_i32()
+                let y=VALLEY_TILE_TOP+iy*256+(k/256).to_i32()
+                if depth[k]>=128 {
+                    if x<VALLEY_RIGHT {
+                        if x<MAP_RIGHT || y<NORTH_TOP || y>=MAP_H || !east_open(sun,x,y) {return false}
+                        let j=((y-NORTH_TOP)*VALLEY_EAST+x-MAP_RIGHT).to_u64()
+                        if mask[j]!=0 {return false}
+                    }
+                    body+=1
+                } else if x>=VALLEY_RIGHT || y<NORTH_TOP {
+                    outside+=1
+                } else if east_open(sun,x,y) {allowed+=1}
+                else {blocked+=1}
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("${ms} · body ${body} · open M ${allowed} · blocked M ${blocked} · outer ${outside}")
+    body==286958 && (if l.strength==0 {allowed+blocked+outside==0} else {allowed>0})
+}
+
+pub fn east_check()->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    let candidate=try {std.sys.Fs.read_regular_bounded_nofollow("blocks.bin",422276)?}
+        catch {std.sys.IoError{..}=>return 3}
+    let markers=try {std.sys.Fs.read_regular_bounded_nofollow("east-mask.bin",4915200)?}
+        catch {std.sys.IoError{..}=>return 3}
+    let sky=try {std.sys.Fs.read_regular_bounded_nofollow("sun.bin",SOLAR_MAX)?}
+        catch {std.sys.IoError{..}=>return 3}
+    let data=candidate.view_of()
+    let mask=markers.view_of()
+    let sun=sky.view_of()
+    if data.len()!=422276 || std.hash.crc32c(data)!=0x802682d7 ||
+            mask.len()!=4915200 || !solar_valid(sun) {return 3}
+    // Local midnight, 07:30, noon, and late afternoon in both seasons.
+    for ms in [1782025200000i64,1782052200000,1782068400000,1782091800000,
+               1798444800000,1798471800000,1798488000000,1798502400000] {
+        if !east_exposure(data,mask,sun,ms) {return 4}
+    }
+    0
+}

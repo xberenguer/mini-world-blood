@@ -1,0 +1,45 @@
+namespace projector
+
+// The same 128-sample halo, origin, and complete survey rings as valley_band.
+// Keep roads, buildings, water, street furniture and lights out of a proposed
+// roof at every contributing supersample. No color leaves the temporary field.
+pub fn east_mask()->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    let data=survey()
+    data.valley=true
+    if !read_survey(mut data) || data.timestamp!=NEVADA_SUPPLEMENT_STAMP.to_i64() {return 3}
+    let width=VALLEY_EAST
+    let height=NORTH_ROWS+MAP_H
+    let cols=width+256
+    let rows=height+256
+    let sheet=survey_cut(data,MAP_RIGHT-128,NORTH_TOP-128,cols,rows)
+    let field=terrain_sheet(cols,rows)
+    draw_blocks(mut field,sheet)
+    let prior=field.ground.clone()
+    streetscape(mut field,sheet)
+    let mask=Vec.filled((width*height).to_u64(),0u8)
+    for y in 0i32..height {
+        for x in 0i32..width {
+            let k=((y+128)*cols+x+128).to_u64()
+            let glow=field.glow[k]
+            // A modelled street lamp with minimum power 40 and radius 5
+            // contributes at least 21 to one channel at squared distance 2.
+            let peak=std.num.max(glow>>16,std.num.max((glow>>8)&255,glow&255))
+            let flags=if peak>=20 {32u8} else {0u8}
+            for j in 0i32..2 {
+                for i in 0i32..2 {
+                    let p=(((y+128)*2+j)*field.cols+(x+128)*2+i).to_u64()
+                    let z=field.zone[p]&15
+                    if z==1 || z==9 || z==10 {flags=flags|1}
+                    if z==8 {flags=flags|2}
+                    if field.height[p]!=0 {flags=flags|4}
+                    if map_water(z) {flags=flags|8}
+                    // Foliage and its shade are changes to ground, not height.
+                    if field.ground[p]!=prior[p] {flags=flags|16}
+                    if z==2 || z==3 || z==5 {flags=flags|128}
+                }
+            }
+            mask[(y*width+x).to_u64()]=flags
+        }
+    }
+    if write_map_cache("east-mask.bin",mask.len(),mask) {0u8} else {3u8}
+}
