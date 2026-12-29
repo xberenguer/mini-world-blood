@@ -8,7 +8,7 @@ Read at most `LA_REGIONAL_TRAFFIC_BYTES` from `la-regional-traffic.bin`. Validat
 
 Call `la_regional_traffic(mut view,depth,roads,survey,v,ms,day,active)` on a copy of the cached 1280 × 832 RGB scene. Supply the same camera, light level and district bits as the road pass, UTC milliseconds and the building depth plane. Nonzero depth hides traffic. The return value counts visible vehicles. The layer starts at zoom 0.012.
 
-At I-10 and I-405 try City Hall offsets (−17647, −2258) m, zoom 1.0, light 0 and UTC 1798513200000. Two seconds later the 219 visible vehicles change 3,423 working samples on the isolated road test. At light 256 and UTC 1798473600000, 253 vehicles increase to 255 after two seconds.
+At I-10 and I-405 try City Hall offsets (−17647, −2258) m, zoom 1.0, light 0 and UTC 1798513200000. Two seconds later the 219 visible vehicles change 3,430 working samples on the isolated road test. At light 256 and UTC 1798473600000, 253 vehicles increase to 255 after two seconds.
 
 ## Source and interpretation
 

@@ -67,3 +67,11 @@ Three fresh macOS release builds produced identical bytes for all nine printable
 | 6 | −1,375, −250 | 0.36 | Day | 4,597 | 133,951 | 3.31 |
 | 7 | −22,650, −3,900 | 1.0 | Day | 1,529 | 233,919 | 2.35 |
 | 8 | −1,375, −250 | 0.36 | Day | 10,000 | 281,369 | 5.02 |
+
+## Night lighting at street scale
+
+Between zoom 0.24 and 0.80 the amber overview fades to dark pavement with separate lamp cores and reflected pools. Daylight and the wider overviews retain the earlier colors. The road pass caches the effect and uses the same LED and sodium palette as the [detailed LA districts](LA_ROADS.md). Each light stays within regional pavement and outside the active detailed areas.
+
+Regional fixture positions and colors are illustrative. The [City of Los Angeles street lighting guidelines](https://ladot.lacity.org/sites/default/files/2022-08/bsl-street-lighhting-design-standards-and-guidelines.pdf#page=7) distinguish local streets, collectors and major roads. In the three detailed districts, the typical nearest same-side separation in the selected city records was about 27–29 m for primary and secondary roads and 50 m for residential and unclassified streets. The comparison used the closest road axis and a 4 m lateral tolerance. The model uses spacings of 28–50 m along a staggered UTM grid, alternates shoulders and dims sparse tiles by local street count. Freeway and ramp lighting uses a modeled 42 m interval. These values cannot identify individual poles, measured illumination or outages.
+
+Run the [freeway replay](LA_REGIONAL_TRAFFIC.md) to see the transition in the night views at zoom 0.36 and 1.0. All nine overview and daylight reference frames and the eight wide or daylight traffic frames matched the preceding renderer byte for byte.
