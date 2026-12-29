@@ -13,7 +13,7 @@ const file = process.argv[2], html = readFileSync(file,'utf8');
 const archives = [...html.matchAll(/data-archive="([a-f0-9]{64})"/g)].map(m => m[1]+'.gz');
 const hosted = archives.length>0;
 const script = html.match(/data-worker="([a-f0-9]*)"/)[1]+'.js';
-const weather = html.includes('data-size="2076616"');
+const weather = html.includes('data-size="8306464"');
 const mojave = html.includes('data-size="3264068"');
 let url = pathToFileURL(file).href;
 const seen = new Set();
@@ -168,6 +168,19 @@ async function test(browser) {
     assert.equal(clear.goes,'3');
     if (mojave) assert.equal(await digest(p),'2061abefada1a1fd0b2b795bf6b60ccfa2af18b1727e398e35bd5c2bb9843bb8');
     assert.match(await p.textContent('#source'),/ · 0% cloud nearby/);
+    // The six additional snapshots keep the camera parked. Exercise
+    // both directions and the exact second in the wash replay.
+    const times = ['1677044760000','1693092120000','1693696920000','1694301720000',
+                   '1707159329000','1707242400000'];
+    for (const utc of times) {
+      const view=await change(p,()=>p.selectOption('#archive',utc));
+      assert.equal(view.ms,utc);
+      assert.equal(view.weather,'1');
+      for (const field of ['lat','lon','alt']) assert.equal(view[field],clear[field]);
+      assert.match(await p.textContent('#source'),/GOES-18/);
+      assert.match(await p.getAttribute('#source','title'),/GFS .* valid .* UTC .*Cycle .*Posted .*GOES-18/);
+      if (hosted) assert(await p.isDisabled('#current'));
+    }
     await change(p,()=>p.selectOption('#archive',epoch));
     await change(p,()=>p.selectOption('#place','mojave'));
     assert.equal(await digest(p),mojave ?

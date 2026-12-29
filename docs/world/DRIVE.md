@@ -153,9 +153,13 @@ python3 -B tools/terrain/check_trip_streets.py "$route" "$roads" "$out/i15-stree
 
 For a browser build, use the [web toolchain](../BROWSER.md).
 The offline file loads its own Wasm and numerical layers. The web release
-uses eight same-origin map downloads plus three [weather layers](https://github.com/xberenguer/mini-world-blood/releases/download/weather-days-20261229/observations.zip).
+uses eight same-origin map downloads plus three [weather layers](https://github.com/xberenguer/mini-world-blood/releases/download/weather-crossings-20261229/observations.zip).
 For the offline build, put the verified regional files beside the survey files.
-For the staged site, supply the archive path as `weather`. Omit `--weather`
+For the staged site, supply the archive path as `weather`. The Pages
+workflow builds LA first and passes `--share-weather` to the drive.
+The drive then reads the same two verified report and radar files as
+LA and Vegas. Its highway snow layer stays in the drive folder.
+A standalone drive build keeps all three files together. Omit `--weather`
 and leave all three optional inputs out for a map-only build.
 
 ```sh

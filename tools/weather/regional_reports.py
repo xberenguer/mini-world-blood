@@ -19,18 +19,33 @@ STATIONS = "LAX,SMO,CQT,VNY,BUR,LGB,HHR,FUL,SNA,ONT,POC,RAL,SBD,RIV,EMT,CNO,VCV,
 FIELDS = "skyc1,skyc2,skyc3,skyc4,skyl1,skyl2,skyl3,skyl4,wxcodes,sknt,drct,gust,tmpf,vsby,p01i"
 HEADER = ("station,valid,"+FIELDS+"\n").encode()
 MAX_BYTES = 524288
+# Local, pinned replay tables may span several distinct storms. The network
+# and single-day imports keep their separate 512 KiB limit.
+ARCHIVE_BYTES = 597725
 # Separate, bounded UTC intervals. No observations are synthesized in the gaps.
 INTERVALS = (
     ("2022-01-01T02:30Z", "2022-01-01T05:30Z", 11246,
      "8452ad5125f052183959bbd84356b4babcaf23c7454b36cec5938a93c6e8ed32"),
+    ("2023-02-15T07:30Z", "2023-02-15T09:30Z", 5958,
+     "196bbb9aed8c65110ba40dba0a6742d913103675ca7a957eb154858f2c12e736"),
+    ("2023-02-22T04:00Z", "2023-02-22T14:00Z", 42396,
+     "f090126586f4c68546a926f253fa5cc3692c46a0b3361a9bc7f815363143afad"),
+    ("2023-03-08T07:30Z", "2023-03-08T09:30Z", 5621,
+     "90254ad2a1fc023ff8751dfd9b32a8659ea093a1414733311d69850f44e127d9"),
     ("2023-08-26T22:00Z", "2023-08-27T00:00Z", 6120,
      "7ccf1e65f72e83908fe72bb22cf2df3f99eb5bb31f8d168df3ce0ccfb1baf01c"),
     ("2023-08-28T17:00Z", "2023-08-28T19:00Z", 5645,
      "618f1cf57781bf90f7960d01b4c56910a3700176399db4f9073bcda9991752af"),
+    ("2023-09-01T22:00Z", "2023-09-02T03:00Z", 25148,
+     "f38277d84638ead5a36c9e8eb74feb3b664f9cb173e904d51c396d1b18613a49"),
     ("2023-09-02T22:00Z", "2023-09-03T00:00Z", 8042,
      "aa86b373d7d1c34afd17855fa89eeaff008cdd7ec0021facf544c16bf37214ee"),
+    ("2023-09-03T00:00Z", "2023-09-03T03:00Z", 10721,
+     "13c75e909e5b9c01ad44f3aa212b4398b09e5eb5847c392d507f00754e7041da"),
     ("2023-09-07T17:00Z", "2023-09-07T19:00Z", 5242,
      "058d16d16ecb16c56846cf02ae32974a133883f0556224cefa916ec0abd92692"),
+    ("2023-09-08T23:00Z", "2023-09-09T01:30Z", 5818,
+     "ac8b876fa9ff7a5466a4ac5721cf976e2917de74c83a1f1bd0e5393d91795026"),
     ("2023-09-09T22:00Z", "2023-09-10T00:00Z", 5942,
      "7b0ae53ac142d7b2b8394504388f232372b8796f25b03e6337343e1b4bade1b5"),
     ("2024-01-30T16:30Z", "2024-01-30T18:30Z", 5765,
@@ -52,7 +67,7 @@ INTERVALS = (
     ("2026-03-20T20:30Z", "2026-03-20T22:30Z", 5656,
      "0d3d9256a20772e8be31ebd8557649e578a4d4ec5adcd54a9119e423655df155"),
 )
-REPLAY = "ed4e5866cc6247599e793b923bdb076ef9379c94540fbb552d11311df941cf88"
+REPLAY = "04011f7b1c8e7183b791cd208a9e451b095420ca0c30bfc78d44c1fd3f34b6c2"
 
 
 def endpoint(start, end):
@@ -73,8 +88,9 @@ def bounds(at):
                  (midnight-timedelta(minutes=90), midnight+timedelta(days=1)))
 
 
-def validate(raw, start, end):
-    if not len(HEADER) < len(raw) <= MAX_BYTES or not raw.startswith(HEADER) or not raw.endswith(b"\n"):
+def validate(raw, start, end, *, archive=False):
+    limit = ARCHIVE_BYTES if archive else MAX_BYTES
+    if not len(HEADER) < len(raw) <= limit or not raw.startswith(HEADER) or not raw.endswith(b"\n"):
         raise ValueError("Incomplete regional station table")
     stations = set(STATIONS.split(","))
     counts = Counter()
@@ -86,7 +102,7 @@ def validate(raw, start, end):
         if not start <= dt.strftime("%Y-%m-%dT%H:%MZ") < end:
             raise ValueError("Outside the requested observation window")
         counts[keys[0]] += 1
-    if not counts or max(counts.values()) > 448:
+    if not counts or max(counts.values()) > (512 if archive else 448):
         raise ValueError("Invalid number of observations")
     return raw
 
@@ -143,9 +159,9 @@ def replay(cache=None, offline=False):
         if entry is not None and not entry.exists():
             write(entry, raw)
         joined.extend(raw[len(HEADER):])
-    if len(joined) != 502663 or sha256(joined).hexdigest() != REPLAY:
+    if len(joined) != ARCHIVE_BYTES or sha256(joined).hexdigest() != REPLAY:
         raise ValueError("Unexpected replay edition")
-    return validate(bytes(joined), INTERVALS[0][0], INTERVALS[-1][1])
+    return validate(bytes(joined), INTERVALS[0][0], INTERVALS[-1][1], archive=True)
 
 
 def main():

@@ -59,6 +59,17 @@ async function ask(data,kind) {
   assert.equal(last?.kind,kind,last?.message);
   return last;
 }
+// Native captures from 560 km over the Mojave, including the regional survey.
+const skyViews = new Map([
+  [1677044760000,'68440be02f92727904dbecfdba4029d856e1bc8f6964a69f903757b92dc8a1c8'],
+  [1693092120000,'d3a7fc742d9c833a0bd4474aa86f57768b90cf38e1dd55aadeff70390caf3ca6'],
+  [1693696920000,'71d20b364e933c3868fb35f4feff449b7c0dda6dfcc448106462398c2384ba59'],
+  [1694301720000,'951291505c19b084aa43d98ea0bb7407e305b5443b6720a18867fb2902b35db6'],
+  [1707159329000,'459b7deeec7c261de5bbaed116fe0e7f065cb814413d939c45801adde018735e'],
+  [1707170160000,'cf7c1c820af731d25d1e24bf54353892a36b95b7b343afda0a14c194d6d694e2'],
+  [1707242400000,'3193445564b1cde12de25d5b4c703c4bc6315464616c6991b757cfea4bd00ece'],
+  [1707774960000,'8e6c5da7c8b7c79f9ff3c54bcff54172f00f5f976b75e5b31ca9c41391265aef']
+]);
 const storm = 1707170160000, clear = 1707774960000;
 const orbit = [1,35000000,-117000000,11700000,0,0];
 const noCloud = '85a40f7ae2cc343ec7bbe8944d1a47718c56ad5c2ed3688be8cb6c4d684851ec';
@@ -68,7 +79,7 @@ async function frame(commands,ms=storm,weather=true,draft=false) {
   const out = await ask({kind:'view',ms,commands,weather,draft},'frame');
   assert.equal(out.ms,ms);
   assert.equal(out.draft,draft);
-  assert.equal(!!out.weather,clouds && weather && [storm,clear].includes(ms) && out.alt>12500);
+  assert.equal(!!out.weather,clouds && weather && skyViews.has(ms) && out.alt>12500);
   assert(ascii(out.bytes)>1000);
   const rgb = Buffer.allocUnsafe(2560*1664*3);
   for (let i=0,j=0; i<out.bytes.length; i+=4) {
@@ -85,6 +96,13 @@ async function frame(commands,ms=storm,weather=true,draft=false) {
   const ready = await ask({kind:'start',files},'ready');
   assert.equal(ready.weather,clouds);
   assert.equal(ready.mojave,mojave);
+  assert.deepEqual(ready.pinned.map(p=>p.ms),clouds ? [...skyViews.keys()] : []);
+  for (const p of ready.pinned) {
+    assert(p.observed*1000<=p.ms && p.ms-p.observed*1000<=1200000);
+    assert(p.observed<=p.arrival && p.arrival*1000<=p.ms);
+    assert(p.cycle<=p.posted && p.posted*1000<=p.ms);
+    assert(p.valid*1000<=p.ms && p.ms<(p.valid+3600)*1000);
+  }
   assert.equal(requests.size,0);
   // Hashes of the native Blood renderer, including its binary PPM header.
   const first = await frame([orbit]);
@@ -101,6 +119,13 @@ async function frame(commands,ms=storm,weather=true,draft=false) {
   }
   if (mojave) {
     const desert = [1,35100000,-117000000,560000,0,0];
+    if (clouds) {
+      for (const [ms,sha] of skyViews) assert.equal((await frame([desert],ms)).sha,sha);
+      const early = skyViews.keys().next().value;
+      await frame([],early-1,true,true);
+      await frame([],early+1,true,true);
+      assert.equal((await frame([],early)).sha,skyViews.get(early));
+    }
     const night = '4e4108b226e1d809f3556bddddb38912aea3e4de1f95c57443c2b4655c9e20aa';
     assert.equal((await frame([desert],1707807360000,false)).sha,night);
     await frame([[2,720000,310000,650000,320000,76000]],clear,true,true);

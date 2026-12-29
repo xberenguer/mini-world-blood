@@ -12,7 +12,6 @@ const places = {
   asia:[35000000,100000000,8700000],australia:[-26000000,134000000,5900000],
   north:[90000000,0,9200000],south:[-90000000,0,9200000]
 };
-const epochs = [1707170160000,1707774960000];
 const first = Date.UTC(2020,0,1), last = Date.UTC(2100,0,1)-1;
 const hosted = !!document.querySelector('script[data-archive]');
 const bundled = document.querySelectorAll('script[data-size]').length >= 5;
@@ -26,7 +25,7 @@ const canDownload = hosted && /^[0-9a-f]{64}$/.test(forecastScript);
 const firstModel = Date.UTC(2021,2,22,12);
 let downloader, deadline, model, replays = [];
 function comparison(ms) {
-  return observed && epochs.includes(ms);
+  return observed && replays.some(r=>r.ms===ms);
 }
 function inForecast(ms) {
   return !!model && ms>=(model.archive ? model.valid : model.request)*1000 &&
@@ -36,7 +35,7 @@ function updateDownload() {
   const button = $('current');
   const pinned = comparison(stamp);
   button.disabled = !!downloader || pinned || stamp<firstModel || stamp>Date.now();
-  button.title = pinned ? 'GFS and GOES observations included for this time' :
+  button.title = pinned ? 'GFS forecast and GOES observations included for this time' :
     'Load one global NOAA GFS field and available GOES-West observations for the selected time (about 1.5 MB)';
 }
 function stopDownload() {
@@ -120,7 +119,12 @@ function sourceNote(f) {
   } else if (inForecast(f.ms) || comparison(f.ms)) {
     source.textContent = !weather ? 'Clouds off' : !f.weather ? 'Below the cloud layer' : 'GFS model';
     const sky = replays.find(r=>r.ms===f.ms);
-    if (sky && f.goes) satellite('GOES-18',sky);
+    if (sky && f.weather) {
+      const lead = (sky.valid-sky.cycle)/3600;
+      source.title = 'GFS '+(lead ? '+'+lead+' h forecast' : 'analysis')+' valid '+utc(sky.valid)+
+        ' · Cycle '+utc(sky.cycle)+' · Posted '+utc(sky.posted);
+      if (f.goes) satellite('GOES-18',sky);
+    }
   } else if (canDownload && (f.ms<firstModel || f.ms>Date.now())) {
     source.textContent = f.ms<firstModel ? 'GFS starts 22 Mar 2021 at 12 UTC' : 'Select a past or current UTC time';
   } else {

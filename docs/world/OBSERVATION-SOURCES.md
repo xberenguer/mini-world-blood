@@ -10,34 +10,42 @@ unsuitable for travel, weather warnings or flood assessment.
 
 ## Observation times
 
-* `regional-replay.csv` contains 6,297 routine and special reports at 32
+* `regional-replay.csv` contains 7,437 routine and special reports at 32
   public Southern California and Nevada stations. The
   [Iowa Environmental Mesonet at Iowa State University](https://mesonet.agron.iastate.edu/request/download.phtml)
   supplies this ASOS/AWOS and METAR archive under its
   [data policy](https://mesonet.agron.iastate.edu/disclaimer.php).
-  The 15 windows cover Jan 1, 2022, Aug 26 and 28 and Sep 2, 7 and 9, 2023,
-  Jan 30 and parts of Feb 3–6, 9 and 10–13, 2024, plus Mar 12, 16 and 20,
-  2026. Times are UTC. Each interval excludes its end minute. The scene
+  The 21 windows cover parts of Jan 1, 2022, Feb 15 and 22, Mar 8,
+  Aug 26–28 and Sep 1–3 and 7–9, 2023, Jan 30 and Feb 3–6, 9, 10–13,
+  2024 and Mar 12, 16 and 20, 2026. Times are UTC. Each interval excludes its end minute. The scene
   ignores reports more than 90 minutes old and never fills the gaps from
   another date.
   [Exact requests and input checksums](https://github.com/xberenguer/mini-world-blood/blob/main/tools/weather/regional_reports.py)
   allow a repeat build. A report can describe the prior hour's
   precipitation even if no rain is falling now.
-* `regional-skies.bin` concatenates 46 MWX1 observations in increasing time
+* `regional-skies.bin` concatenates 59 MWX1 observations in increasing time
   order. NOAA [Multiple Radar Multiple Sensor](https://registry.opendata.aws/noaa-mrms-pds/)
   precipitation estimates and composite radar reflectivity are independent
   of [GOES-West](https://registry.opendata.aws/noaa-goes/) satellite cloud
   mask, daytime optical depth and cloud-top height. The renderer samples a
   1 km UTM 11N grid, checks individual measurement times and ignores poor
-  or missing retrievals. The recorded snapshots use measurement time.
+  or missing retrievals. The five Feb–Mar 2023 shots have no 2 km
+  cloud-height product in the inventory. Missing height stays unknown.
+  Three radar cells without a return at 09:00 UTC on Feb 15 are flagged
+  as missing. The recorded snapshots use measurement time.
   A product may have reached the archive later. The live feed also checks
   the publication time. Every source key, length, publication time and
   digest is in the [NOAA inventory](https://github.com/xberenguer/mini-world-blood/blob/main/tools/weather/mojave_events.txt).
 * `earth-ecl.bin` uses [NOAA Global Forecast System](https://registry.opendata.aws/noaa-gfs-bdp-pds/)
   estimated total cloud fraction. `earth-ecm.bin` contains a separate
-  GOES-18 satellite overlay above the American West. Both files contain
-  the Feb 5 and Feb 12, 2024 comparisons at 21:56 UTC. Satellite scan
-  times and model valid hours can differ from the requested instant.
+  GOES-18 satellite overlay above the American West. All eight UTC views
+  include the regional scan from the same satellite scene. The GOES mask
+  and GFS field had to be available by the selected instant. Compare Feb 22
+  at 05:46, Aug 26, Sep 2 and Sep 9 at 23:22 in 2023. The 2024 comparisons
+  are Feb 5 at 18:55:29 and 21:56, Feb 6 at 18:00 and Feb 12 at 21:56.
+  Satellite scan times and model valid hours differ from the requested
+  instant. [GFS index and range hashes](https://github.com/xberenguer/mini-world-blood/blob/main/tools/weather/earth_cloud_inputs.txt)
+  identify the exact hourly estimates.
   This product incorporates modified NOAA data. NOAA has not endorsed it.
 * `sepulveda.bin` uses approved quarter-hourly streamflow and gauge
   heights from [USGS 11092450](https://waterdata.usgs.gov/monitoring-location/USGS-11092450/).

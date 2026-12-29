@@ -10,11 +10,32 @@ observation already cached for [MWX1](MOJAVEWEATHER.md). Mini World
 processes the public data for illustration. NOAA has not endorsed this
 derivative. Do not use it for navigation or weather warnings.
 
+## A storm over the Mojave
+
+| 26 August | 2 September | 9 September |
+| --- | --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1693092120000,35100000,-117000000,560000,1"><img src="../gallery/weather-earth-jean-aug.webp" alt="Clear skies over much of the desert west of I-15" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1693696920000,35100000,-117000000,560000,1"><img src="../gallery/weather-earth-jean-sep.webp" alt="A broad cloud band across the basin and mountains" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1694301720000,35100000,-117000000,560000,1"><img src="../gallery/weather-earth-jean-week.webp" alt="Broken cloud cover with much of the basin visible again" width="100%"></a> |
+
+Open any image to look down from 560 km. All three Saturdays are at
+23:22 UTC, or 4:22 p.m. Pacific daylight time in 2023. [Go down to
+I-15 near Jean](JEAN.md) at the same instants to see the difference
+in the rain rate and traffic. GOES-18 measures the cloud mask.
+GFS estimates cover outside the observed area. The ASCII cloud
+texture is simulated. A white cloud alone cannot tell you if it
+was raining on the road.
+
+The eight Earth times are a subset of the 59 [regional captures](WEATHER.md).
+For each one, the US-wide and local cloud grids use the same
+satellite scan. Blood checks the request, scan and posting times as
+it opens the archive. Moving the camera reuses those checked grids.
+Changing the time beyond a bundled instant switches away from that
+comparison. The hosted viewer can request another date explicitly.
+
 ## Reproduce
 
 Use the MWX1 Python environment, an existing external directory `$work`
 and its MWX1 inputs in `$work/raw`. Each GFS snapshot uses one index and
-one HTTP range, under 1 MB total for the [three control hours](../../tools/weather/earth_cloud_inputs.txt)
+one HTTP range, under 1 MB total for the [pinned hours](../../tools/weather/earth_cloud_inputs.txt)
 individually. Add `--offline` once those index and message pairs are cached.
 The last command takes a single current snapshot. No account or polling.
 
@@ -29,6 +50,17 @@ do
 done
 python3 -B "$tool" "$work/historical.bin" --at 1707170160 --cache "$work/gfs"
 python3 -B "$tool" "$work/current.bin" --now
+```
+
+To reproduce the complete Earth archive, start with a verified
+[`regional-skies.bin`](MOJAVEWEATHER.md) and its original satellite cache.
+Create the two output files in a fresh directory. For an offline rebuild,
+add `--offline` after caching the GFS inputs once.
+
+```sh
+python3 -B tools/weather/earth_clouds.py "$work/earth-ecl.bin" \
+  --replay "$work/regional-skies.bin" --goes-cache "$work/raw" \
+  --cache "$work/gfs" --ecm "$work/earth-ecm.bin"
 ```
 
 ## Fields and timing
@@ -95,7 +127,7 @@ Satellite and model differences averaged 21–28 points over the overlap.
 They represent different times, spatial footprints and methods. At the
 nighttime Las Vegas airport control GFS gave 79% and GOES gave 0%.
 
-Across 19 scans the browser matched all 1,167,360 quarter-degree cells,
+Across 59 archived scans and one publication-time check, the browser matched all 3,686,400 quarter-degree cells,
 including unknowns, against the [Python producer](../../tools/weather/earth_clouds.py).
 Replaying the two February NOAA inputs with the bundled observations
 disabled reproduced the full 11,700 km comparison frames byte for byte.

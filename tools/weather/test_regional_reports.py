@@ -17,15 +17,18 @@ TABLE = reports.HEADER + ROW
 class Reports(unittest.TestCase):
     def test_replay_intervals_are_disjoint_and_fit_the_native_import(self):
         intervals = reports.INTERVALS
-        self.assertEqual(len(intervals), 15)
+        self.assertEqual(len(intervals), 21)
         self.assertTrue(all(a < b for a, b, *_ in intervals))
         self.assertTrue(all(a[1] <= b[0] for a, b in zip(intervals, intervals[1:])))
         size = sum(item[2] for item in intervals) - (len(intervals)-1)*len(reports.HEADER)
-        self.assertEqual(size, 502663)
-        self.assertLessEqual(size, reports.MAX_BYTES)
+        self.assertEqual(size, 597725)
+        self.assertEqual(size, reports.ARCHIVE_BYTES)
         reports.validate(reports.HEADER + ROW*448, *SPAN)
         with self.assertRaises(ValueError):
             reports.validate(reports.HEADER + ROW*449, *SPAN)
+        reports.validate(reports.HEADER + ROW*512, *SPAN, archive=True)
+        with self.assertRaises(ValueError):
+            reports.validate(reports.HEADER + ROW*513, *SPAN, archive=True)
 
     def test_request_uses_fixed_fields_and_previous_ninety_minutes(self):
         self.assertEqual(reports.bounds(DATE), SPAN)

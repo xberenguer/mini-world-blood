@@ -282,7 +282,13 @@ def replay(cache, offline):
         raise ValueError("Incomplete observation inventory")
     data = bytearray()
     for stamp in times:
-        if len(noaa.pinned(stamp)) != 5:
+        # The five February/March 2023 scenes predate the 2 km CONUS
+        # height files in this archive. A different scan would mix times.
+        # Leave just that slot empty. Other incomplete inputs fail closed.
+        optional_top = stamp in (1676451600, 1677044760, 1677056400, 1677070800, 1678266000)
+        items = noaa.pinned(stamp)
+        expected = list(range(4 if optional_top else 5))
+        if len(items) != len(expected) or list(noaa.select(items, stamp, False)) != expected:
             raise ValueError("Missing source for a regional observation")
         data.extend(prepare(stamp, False, cache, offline))
     if len(data) != size or hashlib.sha256(data).hexdigest() != digest:

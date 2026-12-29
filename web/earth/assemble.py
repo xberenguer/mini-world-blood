@@ -13,9 +13,9 @@ PROVIDERS = ("../weather/region-grid.js", "../weather/goes.js", "../weather/arch
 EARTH = ("earth.bin", 58321092, "2223e7be369e238236784b788d32647ed043c267392083432203b13405510d48")
 MOJAVE = ("earth-mojave.bin", 3264068, "a1d99fe7f18e5186e8d6620d992f1c68cedd174c341aeb2d806fe6ff50761035")
 EARTH_WEATHER = (
-    ("earth-ecl.bin", 2076616, "875520b82a874df2bdaa0a31e511683f0a63b7563d753a325deb9f24d439fed5"),
-    ("earth-ecm.bin", 123016, "7637159c60181767571fb0e6e268e25de5b1b0bd1697de38d7c735e0574a63cb"),
-    ("regional-skies.bin", 1966344, "aea6e7b489089940b31eb4702e7ea7544004b7fa654e2861a9dd0ca9358941aa"),
+    ("earth-ecl.bin", 8306464, "8a67844a4ee195639974b2031df46d1b5544ecb1e76fbd813e801ae882e9cf6a"),
+    ("earth-ecm.bin", 492064, "6db798187241c44750e7db188b100ad5d897eab1b649ec9dae97b64130cbe860"),
+    ("regional-skies.bin", 7865376, "84131bcc332488010e3d03a1b2746dc977640497160b54b877db74d53e7e708f"),
 )
 
 
