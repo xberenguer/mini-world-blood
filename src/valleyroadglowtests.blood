@@ -1,0 +1,154 @@
+namespace projector
+
+test "Road glow restores the Lake Mead highway edge across two coarse packets" {
+    // At x=13706, y=-3508 and -3507 share one relief knot, density
+    // six and night palette index 68. Only the first carries a lamp.
+    // The road sample at y=-3516 is eight rows above in the next packet.
+    let data=Vec.filled(8256+2*192+4,0u8)
+    std.bytes.store_u32_le_slice(mut data,64+4*851,0xd3b49d)
+    std.bytes.store_u32_le_slice(mut data,64+4*320,0xc9aa92)
+    std.bytes.store_u32_le_slice(mut data,64+4*84,0x5d4f52)
+    std.bytes.store_u32_le_slice(mut data,4160+4*68,0x090a11)
+    let lamp=0x411353u32
+    let soil=0x011140u32
+    std.bytes.store_u32_le_slice(mut data,8256+3*(4*8+2),lamp)
+    std.bytes.store_u32_le_slice(mut data,8256+3*(5*8+2),soil)
+    std.bytes.store_u32_le_slice(mut data,8256+192+3*(4*8+2),0x4abc54)
+    let profile=Vec.filled(65536,0u8)
+    profile[68*256+138]=127
+    assert road_glow_corridor(profile,138,76)
+    let a=RoadGlow{ready:true}
+    road_glow_packet(mut a,data,8256,8,8)
+    let old=basin_weight(13706,-3508,6,4)
+    let peer=basin_weight(13706,-3507,6,0)
+    assert old==134 && peer==8
+    // A warm lamp alone does not establish a road.
+    assert road_glow_weight(mut a,data,lamp,13706,-3508,6,65536,old,profile)==old
+    road_glow_packet(mut a,data,8256+192,8,0)
+    assert road_glow_weight(mut a,data,lamp,13706,-3508,6,65536,old,profile)==peer
+    assert road_glow_weight(mut a,data,lamp,13706,-3508,6,32768,old,profile)==71
+    assert road_glow_weight(mut a,data,lamp,13706,-3508,6,0,old,profile)==old
+    let night=BasinLight{level:0}
+    assert basin_colour(data,lamp,night,0)==basin_colour(data,soil,night,0)
+    assert basin_colour(data,lamp,night,0)==0x090a11
+    let ground=0x43201du32
+    let noon=twilight(basin_colour(data,lamp,BasinLight{},0),ground,peer)
+    let adjacent=twilight(basin_colour(data,soil,BasinLight{},0),ground,peer)
+    assert std.i32.abs(luma(noon)-luma(adjacent))<=1
+    assert luma(twilight(0xd3b49d,ground,old))>luma(noon)+40
+}
+
+test "Road glow protects curb, asphalt, markings, decks, water and buildings" {
+    let data=Vec.filled(8256,0u8)
+    let profile=Vec.filled(65536,0u8)
+    profile[7]=127
+    let a=RoadGlow{ready:true,soil:true}
+    a.rows[8]=1u32<<15
+    let lamp=4u32<<20
+    for c in [0x5d4f52u32,0x726260,0x928980,0xe1be86,0xe5d1bf,0xcebaad,0x579199,0x678e4a] {
+        std.bytes.store_u32_le_slice(mut data,64,c)
+        a.bare[0]=1
+        assert road_glow_weight(mut a,data,lamp,6400,7424,0,65536,134,profile)==134
+    }
+    std.bytes.store_u32_le_slice(mut data,64,0xcbab95)
+    assert road_glow_weight(mut a,data,lamp,6400,7424,0,65536,134,profile)==0
+    assert road_glow_weight(mut a,data,lamp,6406,7424,0,65536,134,profile)==134
+    for stroke in [1u8,64,127,129,192,255] {
+        profile[0]=stroke
+        assert road_glow_weight(mut a,data,lamp,6400,7424,0,65536,134,profile)==134
+    }
+    profile[0]=0
+    for kind in 0u32..16 {
+        if kind!=4 {assert road_glow_weight(mut a,data,kind<<20,6400,7424,0,65536,134,profile)==134}
+    }
+    assert road_glow_weight(mut a,data,lamp,0,0,0,65536,134,profile)==134
+    assert road_glow_weight(mut a,data,lamp,6400,7424,38,65536,136,profile)==136
+    assert road_glow_weight(mut a,data,lamp,6400,7424,90,65536,256,profile)==256
+    // A warm material outside the measured soil family needs an exact
+    // unlit neighbour. Do not infer bare ground from a bright curb.
+    a.bare[0]=0
+    std.bytes.store_u32_le_slice(mut data,64,0xa08576)
+    assert road_glow_weight(mut a,data,lamp,6400,7424,6,65536,134,profile)==134
+    a.bare[0]=1
+    assert road_glow_weight(mut a,data,lamp,6400,7424,6,65536,134,profile)==8
+}
+
+test "Road glow scans actual sample distances at all eight packet phases" {
+    let rows=[0u32;24]
+    for y in 0i32..8 {for x in 0i32..8 {
+        for d in [ -8i32,-2,-1,0,1,2,8] {
+            let far=std.i32.abs(d)>1
+            let bit=1u32<<(x+8+d).to_u32()
+            rows[(8+y).to_u64()]=bit
+            assert road_glow_verge(rows,x,y)==far
+            rows[(8+y).to_u64()]=0
+            rows[(8+y+d).to_u64()]=1u32<<(x+8).to_u32()
+            assert road_glow_verge(rows,x,y)==far
+            rows[(8+y+d).to_u64()]=0
+        }
+        assert !road_glow_verge(rows,x,y)
+    }}
+    rows[0]=1
+    assert road_glow_verge(rows,0,0)
+    assert !road_glow_verge(rows,0,1) && !road_glow_verge(rows,1,0)
+    rows[7]=1u32<<9
+    assert !road_glow_verge(rows,0,0)
+}
+
+test "Road glow reads adjacent sections with sparse packets, heights and a missing side" {
+    let at=8256u64
+    let start=at+BASIN_BLOCK
+    let data=Vec.filled(start+16384+384+4,0u8)
+    data[at+2]=2
+    data[at+8]=1
+    data[at+8+2*1023]=2
+    assert road_glow_start(data,at,31,31)==start+192
+    assert road_glow_start(data,at,32,32)==start
+    assert road_glow_start(data,at,4095,2687)==start+192
+    assert road_glow_start(data,at,31,32)==0
+    assert road_glow_start(data,0,0,0)==0
+    data[at]=1
+    assert road_glow_start(data,at,32,32)==start+16384
+    assert road_glow_start(data[..start+16384+384],at,31,31)==0
+    data[at+8]=3
+    assert road_glow_start(data,at,32,32)==0
+    let a=RoadGlow{}
+    road_glow_neighbours(mut a,data,VALLEY_TILE_LEFT,VALLEY_TILE_TOP)
+    assert !a.soil && !road_glow_verge(a.rows,0,0)
+}
+
+test "Road glow requires a mapped stroke without crossing the coarse shoreline" {
+    let profile=Vec.filled(131072,0u8)
+    assert !road_glow_corridor([],0,0)
+    profile[65536]=73
+    assert !road_glow_corridor(profile,0,0)
+    profile[255]=127
+    assert !road_glow_corridor(profile,0,0)
+    assert road_glow_corridor(profile,240,0)
+    assert !road_glow_corridor(profile,239,0)
+    profile[65535]=217
+    assert road_glow_corridor(profile[..65536],255,255)
+    assert !road_glow_corridor(profile,255,239)
+    profile[68*256+138]=127
+    assert road_glow_corridor(profile,138,76)
+    let data=Vec.filled(8256,0u8)
+    std.bytes.store_u32_le_slice(mut data,64,0xcbab95)
+    let a=RoadGlow{ready:true,soil:true}
+    a.rows[8]=1u32<<15
+    // A local surface index on the second plane still owns this sample.
+    assert road_glow_weight(mut a,data,4u32<<20,6400,7424,0,65536,134,profile)==134
+    assert road_glow_weight(mut a,data,4u32<<20,6400,7424,0,65536,134,[])==134
+    assert road_glow_weight(mut a,[],4u32<<20,6400,7424,0,65536,134,profile)==134
+    let step=4*RIDGE_WIDTH
+    let relief=Vec.filled(step+8,0x15u8)
+    assert road_glow_land(relief,0)
+    for k in [2u64,6,step+2,step+6] {
+        for wet in [7u8,8,9,15] {
+            relief[k]=0x80|wet
+            assert !road_glow_land(relief,0)
+        }
+        relief[k]=0x14
+        assert road_glow_land(relief,0)
+    }
+    assert !road_glow_land(relief[..step+6],0)
+}

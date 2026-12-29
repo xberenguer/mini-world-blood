@@ -2,6 +2,12 @@
 
 The standing goal is to trace every road from the survey to the pavement on screen and then to the people and vehicles that can use it. Start with the [traffic guide](REGIONALTRAFFIC.md) for observations and simulation limits. The cameras below replay the December 28 checks in Las Vegas time.
 
+## Daylight road edges near Lake Mead
+
+At pan `25088 -8035`, follow both sides of the highway through source samples `(13706,-3508)` and `(13706,-3507)`. The two samples share the same coarse terrain cell and development density. The neighborhood pack tags the first as part of a lamp disc. Its old daylight blend used 134 parts in 256 of neighborhood color against 8 on the adjacent ground.
+
+The [roadside check](../src/valleyroadglow.blood) uses nearby asphalt, ground colors and mapped road coverage to restore the bare-ground blend during daylight. Keep raised roads, markings, curbs and wet cells intact. The lamp retains its original night exposure. Run `blood test --release --guard -k "Road glow"` and compare both edges on a stationary view, a slow pan and a return from night. Use Hemenway Harbor at `25088 -9079` as a shoreline control. Its water and marina should remain unchanged.
+
 ## Two different causes of missing roads
 
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798474298500,13363,19840"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-jean-through.webp?v=28s1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-jean-through.gif?v=28s1" alt="Vehicle lights move along both sides of I-15 near Jean through the former gap at the southern edge." width="575"></picture></a>

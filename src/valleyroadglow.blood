@@ -1,0 +1,145 @@
+namespace projector
+
+// BSN1 stores a single material tag. A lamp's glow replaces both the
+// pavement and the bare-ground tag within map_lamp's disc. Applying the
+// night minimum opacity to dry ground reveals the discs in daylight.
+// Recover only the roadside part of this lost classification. Never
+// change the road profile, the terrain, the palette or the lamp itself.
+//
+// One lazy 3 by 3 neighbourhood of 8-square packets. Rows record
+// asphalt, bare records the day palette indices on unlit ground. The
+// halo is in source samples, independent of camera and relief spacing.
+struct RoadGlow {
+    ready:bool=false,soil:bool=false
+    rows:[u32;24]=[0u32;24],bare:[u64;16]=[0u64;16]
+}
+
+// Dry survey ground starts at 0xd2b59e with equal-channel grain.
+// day_grade leaves channel differences of about 31 and 23. Allow the
+// small spread introduced by averaging and the BSN1 day dictionary.
+@inline
+priv fn road_glow_soil(r:i32,g:i32,b:i32)->bool {
+    r>=184 && r<=220 && r-g>=29 && r-g<=34 && g-b>=19 && g-b<=26
+}
+
+priv fn road_glow_packet(mut area:RoadGlow,data:[u8],start:u64,left:u64,top:u64) {
+    for j in 0u64..8 {
+        let row=0u32
+        for i in 0u64..8 {
+            let word=std.bytes.load_u32_le(data,start+3*(8*j+i))&0xffffff
+            let kind=word>>20
+            let id=(word&1023).to_u64()
+            if kind==0 {
+                area.bare[id/64]|=1u64<<(id%64)
+                if area.soil {continue}
+            } else if kind!=1 && kind!=4 {continue}
+            let c=std.bytes.load_u32_le(data,64+4*id)
+            let r=((c>>16)&255).to_i32()
+            let g=((c>>8)&255).to_i32()
+            let b=(c&255).to_i32()
+            if kind==0 {
+                if road_glow_soil(r,g,b) {area.soil=true}
+            } else if r>=80 && r<=128 && r-g>=8 && r-g<=20 && g-b>= -5 && g-b<=7 {
+                row|=1u32<<i.to_u32()
+            }
+        }
+        area.rows[top+j]|=row<<left.to_u32()
+    }
+}
+
+// gx and gy are nonnegative regional packet indices. A section's
+// optional heights precede its colour payload, including at the seams.
+priv fn road_glow_start(data:[u8],at:u64,gx:i32,gy:i32)->u64 {
+    if at==0 || at+BASIN_BLOCK>data.len() {return 0}
+    let gid=basin_pair(data,at+8+2*(32*(gy%32)+gx%32).to_u64())
+    if gid==0 || gid>basin_pair(data,at+2) {return 0}
+    let start=at+BASIN_BLOCK+(if basin_pair(data,at)>0 {16384u64} else {0})+192*(gid-1)
+    if start+192>=data.len() {0} else {start}
+}
+
+// Use the checked BSN1 index, including adjacent 256-square sections.
+// A missing packet has no material evidence. Never wrap an outer edge.
+priv fn road_glow_neighbours(mut area:RoadGlow,data:[u8],x:i32,y:i32) {
+    let gx=(x-VALLEY_TILE_LEFT)/8
+    let gy=(y-VALLEY_TILE_TOP)/8
+    for v in -1i32..2 {
+        for u in -1i32..2 {
+            let i=gx+u
+            let j=gy+v
+            if i<0 || j<0 || i>=VALLEY_TILE_COLS*32 || j>=VALLEY_TILE_ROWS*32 {continue}
+            let at=basin_tile(data,i/32,j/32)
+            let start=road_glow_start(data,at,i,j)
+            if start==0 {continue}
+            road_glow_packet(mut area,data,start,((u+1)*8).to_u64(),((v+1)*8).to_u64())
+        }
+    }
+}
+
+// Preserve the immediate casing even if a mixed curb quantised to the
+// same colour as dirt. A freeway lamp reaches seven samples and is
+// placed 0.75 sample beyond the brush. Require asphalt within eight.
+priv fn road_glow_verge(rows:[u32],col:i32,row:i32)->bool {
+    let y=(row+8).to_u64()
+    let curb=7u32<<(col+7).to_u32()
+    if ((rows[y-1]|rows[y]|rows[y+1])&curb)!=0 {return false}
+    let span=0x1ffffu32<<col.to_u32()
+    for j in y-8..y+9 {
+        if (rows[j]&span)!=0 {return true}
+    }
+    false
+}
+
+// Require independent coverage in the current VRD1/VST1 profile.
+// Check its first plane only. The second plane holds material codes.
+// Inspect at most 72 aligned words once per qualifying packet.
+priv fn road_glow_corridor(profile:[u8],px:i32,py:i32)->bool {
+    if profile.len()!=65536 && profile.len()!=131072 {return false}
+    let x=px/8*8
+    let y=py/8*8
+    for j in std.num.max(0,y-8)..std.num.min(256,y+16) {
+        for i in std.num.max(0,x/8-1)..std.num.min(32,x/8+2) {
+            if std.bytes.load_u64_le(profile,(j*256+i*8).to_u64())!=0 {return true}
+        }
+    }
+    false
+}
+
+// Relief interpolates four knots per 4 by 2 samples. Leave water and
+// wetland transitions to the shore pass even if a road lamp overlaps.
+priv fn road_glow_land(raw:[u8],at:u64)->bool {
+    let step=4*RIDGE_WIDTH
+    if at+step+6>=raw.len() {return false}
+    for i in [at+2,at+6,at+step+2,at+step+6] {
+        let k=raw[i]&15
+        if k>6 && k!=10 {return false}
+    }
+    true
+}
+
+// Called only for glow-tagged samples outside the actual stroke. Keep
+// the original lamp endpoint. At full daylight use the same local
+// development and city taper as the neighbouring unlit substrate.
+priv fn road_glow_weight(mut area:RoadGlow,data:[u8],word:u32,x:i32,y:i32,
+        density:i32,level:i32,weight:u32,profile:[u8])->u32 {
+    if level<=0 || weight!=134 || (word>>20)!=4 || !rim_open(x,y) || data.len()<8256 ||
+            (profile.len()!=65536 && profile.len()!=131072) {return weight}
+    let px=(x-VALLEY_TILE_LEFT)%256
+    let py=(y-VALLEY_TILE_TOP)%256
+    let off=(py*256+px).to_u64()
+    if profile[off]!=0 || (profile.len()==131072 && profile[off+65536]!=0) {return weight}
+    let id=(word&1023).to_u64()
+    let day=std.bytes.load_u32_le(data,64+4*id)
+    let r=((day>>16)&255).to_i32()
+    let g=((day>>8)&255).to_i32()
+    let b=(day&255).to_i32()
+    if r<132 || r-g<21 || g-b<11 || g-b>45 {return weight}
+    let bare=basin_weight(x,y,density,0)
+    if bare>=weight {return weight}
+    if !area.ready {
+        area.ready=true
+        if road_glow_corridor(profile,px,py) {road_glow_neighbours(mut area,data,x,y)}
+    }
+    if (area.bare[id/64]&(1u64<<(id%64)))==0 && !(area.soil && road_glow_soil(r,g,b)) {return weight}
+    if !road_glow_verge(area.rows,px%8,py%8) {return weight}
+    weight-((weight-bare)*std.num.min(65536,level).to_u32()+32768)/65536
+}
