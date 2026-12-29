@@ -152,13 +152,14 @@ async function checkIncidents() {
   if (files.length===12) {
     // Lower Narrows discharge follows the car clock even without a weather
     // file. The bridge remains open and the local sky has no fresh sample.
-    const river=[291364000,14000,'f1702188bbfba25ae3088d284d78230deeedbc6d65b219a8671c99e8103942bb',1707228445987];
+    const river=[291364000,14000,'10c143af2262c8180ce1c5f1752417bb0a9782ed31fffe1ec0395e88cc7c9c61',1707228445987];
     for (const mode of ['archive',null]) {
       const crossing=await frame(...river,mode);
       assert.equal(crossing.start+crossing.elapsed,1707238800000);
       assert.deepEqual([crossing.incident,crossing.speed,crossing.total],[0,27758,15902242]);
       assert.deepEqual(crossing.weather.slice(10),[-1,-1,-1,-1,-1]);
     }
+    await frame(291364000,7000,'8fbbc062046ea546ed654dbfda33ef1427197ad4c96aedcf338b19a70dc86eb3',1707228445987,'archive');
     await frame(291364000,14000,'6f11df85501c81472c8be523dd546b3706cb2091afc7865377154b0a34885571',1707055645987,'archive');
     const wash=[337770120,5200,'55f469717b5922cc01be7e96885386264a508eecc159638adc33874c3ee4ef0b',1707150697747];
     const wet=await frame(...wash,'archive');

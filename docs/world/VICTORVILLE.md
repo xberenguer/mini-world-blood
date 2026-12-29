@@ -28,6 +28,16 @@ mean velocities of 3.63 and 3.94 ft/s at 1,010 and 944 ft³/s respectively.
 The [field records](https://api.waterdata.usgs.gov/ogcapi/v0/collections/field-measurements/items?f=json&monitoring_location_id=USGS-10261500&datetime=2024-02-04T00:00:00Z/2024-02-10T00:00:00Z&limit=20)
 rate **both measurements poor**. They provide a rough visual scale only.
 
+The gauge's [continuous readings during the crest and field visit](https://api.waterdata.usgs.gov/ogcapi/v0/collections/continuous/items?f=json&monitoring_location_id=USGS-10261500&datetime=2024-02-06T12:00:00Z/2024-02-07T21:00:00Z&limit=1500)
+do not establish water color or suspended sediment. As a separate check,
+sample the 20 m `scl` band of the [February 7 Sentinel-2A scene](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2A_11SMU_20240207_0_L2A)
+at the 63 channel centers below. At 18:44 UTC the matching cells were
+[classified](https://sentiwiki.copernicus.eu/web/s2-processing) as cloud
+shadow or non-vegetated ground. None was class 6 (water). This check
+cannot distinguish the narrow, tree-lined channel from its surroundings
+or establish that it was dry. The scene supplies no colors to the viewer.
+Classification check contains modified Copernicus Sentinel data 2024.
+
 The USGS [upstream mainstem](https://api.water.usgs.gov/nldi/linked-data/nwissite/USGS-10261500/navigation/UM/flowlines?distance=10)
 connects reaches 22655435, 22655403, 22655395 and 948090919 in downstream
 order. The gauge location projects 15.3 m from this line, 3,994 m beyond
@@ -66,8 +76,9 @@ no evidence of rain directly overhead.
   rises more than 0.25 m above the center, stop 0.5 m inside that sample.
   Otherwise cap the half-width at 16.7 m. The resulting 28.2–33.4 m
   limits narrow with slower flow and vary along the banks.
-* Taper the drawing over 70 m at both ends. The colors, glints and
-  current across the channel are inferred. Width and color do not
+* Taper the drawing over 70 m at both ends. The central current blends
+  equal parts modeled sediment color and reflected skylight, with moving
+  glints over the surface. This mix is illustrative. Width and color do not
   represent an observed inundation boundary or depth. The pass precedes
   vegetation, local streets, both carriageways and vehicles.
 
@@ -90,14 +101,15 @@ blood test --engine native --release --guard -k Victorville
 ```
 
 The active capture reaches 291,363.995 m at 17:00 UTC. The
-[worker test](../../tests/drive.cjs) compares native pixels with the archive
-enabled and disabled at the same clock. Both report 27,758 mm/s and no
+[worker test](../../tests/drive.cjs) compares native pixels at 7× and 14×
+and switches the archive off at 14×. Both modes report 27,758 mm/s and no
 road notice. The pre-storm frame and controls 4 km either side of the
 river matched the previous renderer byte for byte.
 
 In a separate release check, sample each lane center every 0.25 m over
 140 m through both crossings at 1.5×, 3.5×, 7× and 14×. Use the existing
 [opposing lane match](OPPOSING.md) to the displayed TRS1 pavement, shifted
-5.22–5.79 m from the northbound survey. All six lane centers and every
-opaque road cell over the water stayed unchanged. Partly covered edge
-cells can mix the bank and road colors at smaller scales.
+5.22–5.79 m from the northbound survey. In the 1280 × 832 working frame,
+all six lane centers and every opaque road cell over the water stayed
+unchanged. At smaller scales, partly covered edges can mix the bank
+and road colors within a single ASCII character.
