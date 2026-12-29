@@ -155,3 +155,21 @@ The [first survey credits and licenses](INNERBLOCKS.md#credits) apply.
 The derived database uses [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 Sources include Overture Maps Foundation, Microsoft ML Buildings, © OpenStreetMap
 contributors via Geofabrik, public-domain USDA NAIP and ESA WorldCover 2021.
+
+## Download the city layer
+
+The [second release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-city-homes-20261229)
+is a single 1,398,955-byte download. Both browser map sizes use it.
+A desktop that already has the first release can continue to use it.
+To check the newer file, create an empty directory beside the source tree.
+
+```sh
+mkdir ../prepared-city
+python3 -BS tools/terrain/stage.py city ../prepared-city
+```
+
+The file in that directory combines the raw spans with the original
+night readings and shadow casters. Its size is 2,149,680 bytes, SHA-256
+`a130ac349c1c728d70d28d6f24196f6f1241cd87c3a3371614f58be298f78eaf`
+and CRC32C `0fd41313`. The existing city, solar and western surveys
+must still match before the additional buildings appear.
