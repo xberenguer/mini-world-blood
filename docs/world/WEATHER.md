@@ -120,7 +120,11 @@ reports every fifteen. Fast playback can outrun a download. Loading the
 page alone makes no off-site weather request. Choose **Weather** again
 to stop. The requests identify the region and times, without sending a
 street address, camera location or personal files.
-The Earth control requests NOAA model data on AWS for the chosen hour.
+The [Earth control](EARTHVIEW.md) requests an hourly NOAA model field
+and an available GOES-West satellite observation on AWS. Read the two
+times separately. On [macOS and Linux](../VEGASWEATHER.md) the same
+regional radar and satellite measurements can follow the desktop time
+with live feeds enabled.
 In Las Vegas the [two weather switches](../BROWSER.md) request the latest
 KLAS report from the National Weather Service and the selected radar and
 GOES observations from NOAA on AWS, respectively. These options do not use device location, an
@@ -129,8 +133,8 @@ network request. The packaged replays run without contacting those providers.
 
 ## Offline and native use
 
-Download [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/Earth.html), [Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/storm-replay-20261229/Los-Angeles.html)
-or [I-15.html](https://github.com/xberenguer/mini-world-blood/releases/download/storm-replay-20261229/I-15.html) and open that file in a desktop browser.
+Download [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/native-weather-20261229/Earth.html), [Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/native-weather-20261229/Los-Angeles.html)
+or [I-15.html](https://github.com/xberenguer/mini-world-blood/releases/download/native-weather-20261229/I-15.html) and open that file in a desktop browser.
 For native checks, extract [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/observations.zip) into
 a separate local data directory. Keep its source notice. The LA and drive
 commands also need the [LA survey](../la/README.md#rebuild-the-viewer)

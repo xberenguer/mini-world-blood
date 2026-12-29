@@ -1,7 +1,7 @@
 # Explore Los Angeles
 
 [Explore Los Angeles in your browser](https://xberenguer.github.io/mini-world-blood/la/)
-or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/storm-replay-20261229/Los-Angeles.html)
+or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/native-weather-20261229/Los-Angeles.html)
 and open it in a recent desktop browser. The file works offline. No install,
 account or local artwork is needed. Start at City Hall at 2 PM Pacific on
 December 27, 2026. **Live** returns to the current time in Los Angeles.

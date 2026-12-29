@@ -6,6 +6,47 @@
 
 ## 29 December 2026
 
+### Check a storm at ground level or from Earth
+
+The [live desktop modes](docs/VEGASWEATHER.md) now read NOAA radar
+and GOES-West clouds away from the drawing thread. Move around to sample
+different one-kilometre cells. A local scan wins at its own clock.
+An old reply cannot follow a time jump. Choose a [weather replay](docs/VEGASWEATHER.md#replay-a-storm)
+on either desktop to look further back. Missing records leave gaps.
+
+[Look down on both cities](docs/world/EARTHMOJAVE.md) and compare the same
+view during and after the storm. The global layer uses an hourly model.
+GOES-West measurements add detail where available. A fixed regional
+survey supplies mountain relief, city outlines and coastal water.
+Vegetation, snow frequency and night lights on this layer are seasonal
+or typical values. The survey reaches the western end of Lake Mead.
+
+* At [Playa del Rey](docs/la/BALLONA.md#playa-del-rey) follow the
+  changing shoreline past the jetty. The tide is fitted to observations.
+* Compare [the river at Victorville](docs/world/VICTORVILLE.md),
+  [snow beside the Halloran queue](docs/world/HALLORANGROUND.md) and
+  the open lane markings in Barstow. Stream width and snow margins are
+  modeled. They cannot establish the condition of a travel lane.
+* Watch [umbrellas in two neighborhoods](docs/VISITORRAIN.md),
+  [westbound traffic bunching](docs/BELTWAY.md#one-rainy-monday-between-gilespie-street-and-las-vegas-boulevard)
+  and [practice resuming](docs/CLUBRAIN.md). Records support the events
+  or measured intervals. Individual movements are simulated.
+
+**Checks.** The two native hosts matched all 192 comparison frames.
+Both passed 525 full-screen ASCII checks. A real request during a seek
+was discarded and both returned the same dated radar and cloud cells.
+The Mac checks covered fixed frames, motion, four sizes and restart.
+Served and offline browser tests covered 93 LA views plus 14 replays,
+48 highway controls and Earth gestures with missing layers. Three offline
+downloads rebuilt identically from 35 verified public inputs.
+The gallery check read 2,248 frames and 28,533,474 cells across 143 files.
+
+**Next.** Add the missing station and grid times for the February 6
+coast, river and practice scenes. Match traffic volumes and speeds
+only where the reporting lanes cover the surveyed carriageway. Include
+a dry lakebed comparison outside February and verify the city clocks
+against the same measurements as the route.
+
 ### Watch the February 2024 storm reach the road, creek and coast
 
 [Try the five Vegas replays](docs/VEGASWEATHER.md) ·
