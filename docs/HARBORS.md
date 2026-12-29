@@ -170,13 +170,14 @@ low-slope ground. The detailed [local ground survey](MEADGROUND.md)
 takes priority around the two harbors. Both resolutions feed the same
 sun calculation. Neither material contributes light after dark.
 
-Near [fishing access](https://www.openstreetmap.org/way/813012049) two
-small, isolated groups of 1 and 15 water labels sit on slopes at
-351.1–366.6 m, well above the connected lake. At the shoulder sample
+Near [fishing access](https://www.openstreetmap.org/way/813012049) five
+small, isolated groups of 1, 23, 15, 3 and 1 water labels sit on slopes at
+351.1–367.2 m, well above the connected lake. At the shoulder sample
 (11900, −4274) four December near-infrared measurements exceeded
 green by at least 0.0097. Shortwave infrared was 0.1506 and 0.1286,
 versus 0.0034 and 0.0045 over open water. USDA NAIP 2024 tile
 m_3611458_se_11_060_20240516 has a dark, neutral ground response
 at the road. These controls are checked on the exact registered ridge
 after LMD1. Only the low four land-cover bits change. The change
-preserves the road, all 16 soil codes and their measured elevations.
+preserves the road and all 43 measured elevations. Forty samples retain
+their local soil codes. Three have no soil code and use bare ground.

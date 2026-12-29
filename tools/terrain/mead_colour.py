@@ -35,7 +35,7 @@ BLUE = {
 }
 DAYS = tuple(mead.DATES)
 SHAPE = (mead.STOP - mead.ROW, mead.RELIEF[1] - mead.COL - 1)
-EDITION = "41b5536dca371fca9d4cdd3c8061bcf2f130c10caea44cf1a888e29cb8ab6316"
+EDITION = "7d936194bb94e1a249a7debfdd9ed1216a6d0dedbfc72bf155b021c6ae750ff6"
 
 
 def blue(root, fetch=False):
@@ -155,13 +155,12 @@ def material(cut, change, source, b02):
     cls = ((cut >> 16) & 15).astype('u1')
     cls[change[:, :-1] != 0] = 5
     # Match the additional steep shoulder controls in meadshore.blood.
-    for i in (26428395, 26436589, 26436590, 26444783, 26444784, 26444785,
-              26452979, 26452980, 26461174, 26461175, 26469369, 26477563,
-              26477564, 26485759, 26493954, 26559512):
-        r, c = divmod(i, mead.RELIEF[1])
-        p = r - mead.ROW, c - mead.COL
-        require(cls[p] == 7 and (cut[p] & 65535) >= 3500, "Changed access road")
-        cls[p] = 5
+    shoulder = np.s_[2690:2728, 927:935]
+    patch = cls[shoulder]
+    marks = patch == 7
+    require(marks.sum() == 43 and (cut[shoulder][marks] & 65535).min() >= 3500,
+            "Changed fishing access road")
+    patch[marks] = 5
     wet = cls == 7
     z = (cut & 65535).astype('f4') / 10
     slope = np.hypot(*np.gradient(z, 7.4, 10.38))
