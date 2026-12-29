@@ -83,8 +83,11 @@ priv fn fleet_quota(request:i32,bp:i32,lanes:i32,lane:i32,truck:bool)->i32 {
     (cars-right+inside-1+lane)/inside
 }
 
-priv fn fleet_rank(lane:i32,rank:i32)->i32 {
-    if lane>0 && rank>=FLEET_HEAVY {rank-FLEET_HEAVY} else {rank}
+// The two Jean directions peak at 96 and 5 modeled five-axle
+// vehicles in the middle and left lanes. Use the high end of the
+// permutation so ordinary passenger ranks keep their existing order.
+priv fn fleet_rig_slots(lane:i32)->i32 {
+    if lane>0 {FLEET_HEAVY} else if lane==0 {96} else if lane== -1 {5} else {0}
 }
 
 // Monotone travel clock and its inverse. Both work in the direction of
@@ -169,35 +172,33 @@ priv fn fleet_duty(leg:u32,lane:i32,j:i64)->AtlasTicket {
 // Only use a measured distribution in its own counter section, with
 // the same direction and lane count. The FHWA lane number starts at
 // the right shoulder. The ticket's positive offsets point to that side.
-priv fn fleet_meter_quota(request:i32,bp:i32,n:i32,lane:i32,truck:bool,key:u64)->i32 {
+priv fn fleet_meter_quota(request:i32,n:i32,lane:i32,truck:bool,key:u64)->i32 {
     let (right,left)=ATLAS_TMAS_OUTER[key]
     let volume=std.num.clamp(request,0,n*FLEET_SLOTS)
     let outer=std.num.clamp((volume*right+5000)/10000,
         std.num.max(0,volume-(n-1)*FLEET_SLOTS),std.num.min(FLEET_SLOTS,volume))
-    if lane==1 {
-        // Lane totals are observed. The freight share is an estimate.
-        let heavy=std.num.clamp((volume*bp+5000)/10000,
-            std.num.max(0,outer-(FLEET_SLOTS-FLEET_HEAVY)),std.num.min(FLEET_HEAVY,outer))
-        return if truck {heavy} else {outer-heavy}
-    }
-    if truck || lane>1 || lane<2-n {return 0}
+    if lane>1 || lane<2-n {return 0}
     let rest=volume-outer
-    if n==2 {return rest}
-    let inside=std.num.clamp((volume*left+5000)/10000,
-        std.num.max(0,rest-FLEET_SLOTS),std.num.min(FLEET_SLOTS,rest))
-    if lane<0 {inside} else {rest-inside}
+    let inside=if n==2 {rest} else {std.num.clamp((volume*left+5000)/10000,
+        std.num.max(0,rest-FLEET_SLOTS),std.num.min(FLEET_SLOTS,rest))}
+    let count=if lane==1 {outer} else if lane==2-n {inside} else {rest-inside}
+    let mix=ATLAS_TMAS_RIGS[key]
+    let target=if lane==1 {mix.0} else if lane==0 {mix.1} else {mix.2}
+    let cap=fleet_rig_slots(lane)
+    let heavy=std.num.clamp(target,std.num.max(0,count-(FLEET_SLOTS-cap)),std.num.min(count,cap))
+    if truck {heavy} else {count-heavy}
 }
 
 priv fn fleet_lane_quota(q:AtlasTicket,need:i32,n:i32,section:(f64,i32,i32,i32),hour:i32)->i32 {
     if section.2==0 && n==3 &&
             ((q.leg==2 && section.0==45280.0) || (q.leg==3 && section.0==297082.5)) {
         let key=if q.leg==2 {168+hour} else {hour}
-        return fleet_meter_quota(need,section.3,n,q.lane,q.truck,key.to_u64())
+        return fleet_meter_quota(need,n,q.lane,q.truck,key.to_u64())
     }
     if section.2==1 && ((q.leg==2 && n==3 && section.0==62006.22) ||
             (q.leg==3 && n==2 && section.0==296450.079)) {
         let key=if q.leg==2 {504+hour} else {336+hour}
-        return fleet_meter_quota(need,section.3,n,q.lane,q.truck,key.to_u64())
+        return fleet_meter_quota(need,n,q.lane,q.truck,key.to_u64())
     }
     fleet_quota(need,section.3,n,q.lane,q.truck)
 }
@@ -356,8 +357,16 @@ priv fn fleet_pass(mut q:AtlasTicket,j:i64,salt:i32,phase:i64)->TripPass {
     let seed=grain(number,salt+420)
     let k=q.first+(j-q.first+q.rotation)%q.length
     let rank=fleet_order(k,salt)
-    q.truck=q.lane>0 && rank<FLEET_HEAVY
-    q.rank=fleet_rank(q.lane,rank)
+    if q.lane>0 {
+        q.truck=rank<FLEET_HEAVY
+        q.rank=if q.truck {rank} else {rank-FLEET_HEAVY}
+    } else {
+        // Only the Jean counter admits these extra trucks. Other
+        // sections have no truck demand in the middle or left lanes.
+        let inverse=FLEET_SLOTS-1-rank
+        q.truck=(q.leg==2 || q.leg==3) && inverse<fleet_rig_slots(q.lane)
+        q.rank=if q.truck {inverse} else {rank}
+    }
     let spread=if q.truck {0.16f64} else {0.28}
     let jitter=(grain(number,salt+160).to_f64()/65536.0-0.5)*spread
     let t=j*FLEET_TICK

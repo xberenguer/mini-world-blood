@@ -14,7 +14,7 @@ test "Atlas road week retains both directions of every historical section withou
     assert fleet_volume(184000,2,false,108)==5287
 }
 
-test "Atlas road flow sums all lanes and never puts heavy traffic in a passing lane" {
+test "Atlas road estimated splits conserve traffic and keep unmeasured freight on the right" {
     for n in 1i32..=7 {
         for loads in [0i32,1,73,715,3001,5459,6800,7400,12007] {
             for bp in [0i32,300,1757,2294] {
@@ -61,18 +61,28 @@ priv fn fleet_counter(leg:u32,k:u64,t:i64)->i32 {
         let job=fleet_duty(leg,lane,first)
         let prior=0.0f64
         let flags=[false;2000]
+        let heavy=0i32
         for j in first..first+2000 {
             if j*FLEET_TICK>=job.epoch {job=fleet_duty(leg,lane,j)}
             assert job.first<=j && j<job.first+job.length
             let pass=fleet_pass(mut job,j,salt,t+1800000)
-            let key=(if lane>0 && !job.truck {job.rank+FLEET_HEAVY} else {job.rank}).to_u64()
+            let key=(if lane>0 && !job.truck {job.rank+FLEET_HEAVY} else if lane<=0 && job.truck {FLEET_SLOTS-1-job.rank} else {job.rank}).to_u64()
             assert key<2000 && !flags[key]
             flags[key]=true
             if j>first {assert prior-pass.at>25.0}
             prior=pass.at
             let admission=fleet_placement(job,at).y
             assert admission==0.0 || admission==1.0
-            if admission==1.0 {total+=1}
+            if admission==1.0 {
+                total+=1
+                if pass.truck {heavy+=1}
+            }
+        }
+        if k<2 {
+            let key=336*k+(if leg==3 {0u64} else {168})+fleet_hour(t).to_u64()
+            let mix=ATLAS_TMAS_RIGS[key]
+            let expected=if lane==1 {mix.0} else if lane==0 {mix.1} else {mix.2}
+            assert heavy==expected
         }
     }
     total
@@ -85,6 +95,18 @@ test "Atlas road tickets preserve the metered Friday noon flow on both sides of 
     assert fleet_counter(3,0,t)==2037 && fleet_counter(2,0,t)==1854
     assert fleet_counter(3,1,t)==1890 && fleet_counter(2,1,t)==1656
     assert fleet_counter(3,2,t)==5314 && fleet_counter(2,2,t)==5287
+}
+
+test "Atlas road every hour of the paired Jean and Primm week admits its exact traffic and rig counts" {
+    let monday=1798228800000i64-108*3600000
+    for h in 0i32..168 {
+        let t=monday+h.to_i64()*3600000
+        assert fleet_hour(t)==h
+        for leg in [2u32,3] {
+            assert fleet_counter(leg,0,t)==fleet_volume(46000,0,leg==3,h)
+            assert fleet_counter(leg,1,t)==fleet_volume(41500,1,leg==3,h)
+        }
+    }
 }
 
 test "Atlas road depth ordering grows beyond 320 and reuses capacity without reviving old cars" {
@@ -150,18 +172,18 @@ test "Atlas road measured lane shares conserve all 672 counter hours and honor l
         let n=if key>=336 && key<504 {2i32} else {3}
         let profile=if key<336 {0i32} else {1}
         let volume=fleet_volume(if profile==0 {46000i32} else {41500},profile,key%336<168,(key%168).to_i32())
-        let bp=if profile==0 {1757i32} else {2294}
         let total=0i32
         let left=0i32
         let right=0i32
         for lane in -3i32..=3 {
-            let cars=fleet_meter_quota(volume,bp,n,lane,false,key)
-            let rigs=fleet_meter_quota(volume,bp,n,lane,true,key)
-            assert cars>=0 && rigs>=0 && rigs<=FLEET_HEAVY
-            assert cars<=FLEET_SLOTS-(if lane==1 {FLEET_HEAVY} else {0})
-            if lane!=1 {assert rigs==0}
+            let cars=fleet_meter_quota(volume,n,lane,false,key)
+            let rigs=fleet_meter_quota(volume,n,lane,true,key)
+            assert cars>=0 && rigs>=0 && rigs<=fleet_rig_slots(lane)
+            assert cars<=FLEET_SLOTS-fleet_rig_slots(lane)
+            if lane!=1 && key>=336 {assert rigs==0}
             if lane==1 {right=cars+rigs}
-            if lane==2-n {left=cars}
+            if lane==2-n {left=cars+rigs}
+            if lane>=2-n && lane<=1 {assert cars>0}
             if lane<2-n || lane>1 {assert cars+rigs==0}
             total+=cars+rigs
         }
@@ -169,6 +191,23 @@ test "Atlas road measured lane shares conserve all 672 counter hours and honor l
         assert total==volume
         assert std.f64.abs((right*10000-a*volume).to_f64())<=5000.0
         assert std.f64.abs((left*10000-b*volume).to_f64())<=5000.0
+    }
+}
+
+test "Atlas road Jean five-axle daily means and Primm estimates survive weekly apportionment" {
+    let expected=[(18655i32,5124i32,266i32),(19110,5530,119),(33431,0,0),(33210,0,0)]
+    for week in 0u64..4 {
+        let sum=[0i32;3]
+        let n=if week==2 {2i32} else {3}
+        let profile=(week/2).to_i32()
+        for hour in 0u64..168 {
+            let key=week*168+hour
+            let v=fleet_volume(if profile==0 {46000i32} else {41500},profile,week%2==0,hour.to_i32())
+            for slot in 0u64..3 {
+                sum[slot]+=fleet_meter_quota(v,n,1-slot.to_i32(),true,key)
+            }
+        }
+        assert sum[0]==expected[week].0 && sum[1]==expected[week].1 && sum[2]==expected[week].2
     }
 }
 
