@@ -12,15 +12,17 @@ import shapefile
 
 if __package__:
     from . import trip_grid as grid
+    from .i15_route import LEGS
 else:
     import trip_grid as grid
+    from i15_route import LEGS
 
 COUNTIES = {
     "32003": "dba759001381d6c502160dc6f8b1987bef4e89544ac475943820cd870f07fbf9",
     "06071": "94146a6655fceda2f0352125f9380f53de3ddbe1022fac56fcc5d36ea4c6c135",
     "06037": "ad60fa2d60de84a5f51625f14980f985764550442089c0d052701c0a89beb9d1",
 }
-EDITION = (2314772, "49d72204484c3f1463ae71ebb25806771f8544d999a2fd5af378287fa1230c8d", 0x25a17152)
+EDITION = (2277700, "ee72d8e503c787f420993abccbf41370f1f60cf90948497c9babffcf8f5758df", 0x02db74ea)
 # Service lanes, local streets, ramps, secondary roads, primary highways.
 TYPES = {"S1730": 0, "S1740": 0, "S1400": 1, "S1630": 2,
          "S1640": 2, "S1200": 3, "S1100": 4}
@@ -55,6 +57,13 @@ def parts(x, y, u, v, ids):
 
 def extract(folder, ids):
     lines = defaultdict(dict)
+    # Exact source edges now painted by trip_trunk. Keep the terminal
+    # surface streets, which continue beyond the driver's turns and stop.
+    covered = defaultdict(set)
+    for county, key, first, last, stage in LEGS:
+        if stage != 7:
+            covered[county, str(key)].update(range(min(first, last), max(first, last)))
+    remove = defaultdict(set)
     # Only a quick rejection test. The actual coverage comes from the
     # same UTM tiles as the relief. One coarse cell includes all its
     # neighbors so long segments straddling a cell remain eligible.
@@ -78,11 +87,20 @@ def extract(folder, ids):
                 xe, yn = TRANSFORM.transform(*zip(*shape.points))
                 points = [(round((x-grid.WEST)*10), round((y-grid.SOUTH)*10))
                           for x,y in zip(xe,yn)]
+                edges = covered.get((county, item.record.LINEARID))
                 for lo,hi in pairwise([*shape.parts,len(points)]):
-                    for a,b in pairwise(points[lo:hi]):
+                    for index, (a,b) in enumerate(pairwise(points[lo:hi]), lo):
                         for tile, seg in parts(*a, *b, ids):
+                            if edges and index in edges:
+                                remove[tile].add(seg)
                             lines[tile][seg] = max(k, lines[tile].get(seg,0))
         print(county, sum(map(len,lines.values())), flush=True)
+    # Subtract *after* merging names. In particular, the obsolete straight
+    # I-15 stretch at Mt. Pass also appears under the Mojave Fwy alias.
+    # Never buffer the route: nearby ramps and the opposite axis stay.
+    for tile, segments in remove.items():
+        for seg in segments:
+            del lines[tile][seg]
     return lines
 
 
