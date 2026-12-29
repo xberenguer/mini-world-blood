@@ -99,7 +99,7 @@ The final frame is a 512 × 238 character grid. Everything shares one printable 
 Use Blood 0.0.22. Both targets use the same simulation, clock, projection and ASCII renderer. See [package.blood](package.blood) for the native links.
 
 - On Apple silicon, install the Xcode Command Line Tools. Blood calls AppKit, Core Graphics, Image I/O and Core Animation directly.
-- On ARM64 Linux, install LLVM, Clang, LLD, GTK 4.16 or newer, gtk4-layer-shell, GdkPixbuf, GLib, Cairo, libGL, GStreamer with gstapp and libcurl.
+- On ARM64 Linux, install LLVM, Clang, LLD, GTK 4.16 or newer, gtk4-layer-shell, GdkPixbuf, GLib, Cairo, libGL, GStreamer with gstapp and libcurl. On GTK 4.16–4.22 the Linux timing log uses presentation timestamps. [GDK 4.24 and newer](https://docs.gtk.org/gdk4/method.FrameTimings.get_result.html) can also report discarded frames.
 
 ```sh
 blood test --release

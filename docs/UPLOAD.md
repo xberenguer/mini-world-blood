@@ -216,3 +216,23 @@ Both center runs met the first 25% target. Neither reached 20%. The trip used th
 Both hosts matched the eight forced redraws in `--tour-check`. The Mac moving segment averaged 12.071 ms with 16.312 ms p95 and six frames over 16.67 ms. The ARM64 Debian VM averaged 8.887 ms with 10.460 ms p95 and none over 16.67 ms. A separate GDK sample in headless Sway confirmed 359 presentations in 6.437 seconds, 13 gaps over 25 ms and no discards. It exercised pointer input, the single-writer lock, a clock hold, a live reset and camera restoration after restart. This host comparison uses the same prepared data and 20 matching offline frames, including five event frames.
 
 Next, profile full-camera movement and traffic on a busy evening. Check physical Retina presentation, external displays and the live network workload separately.
+
+### Linux frame timing on both GTK branches
+
+The Linux host once required a [GDK 4.24 accessor](https://docs.gtk.org/gdk4/method.FrameTimings.get_result.html)
+even to link on GTK 4.18. It now looks up that one optional symbol once per
+session. Complete frames with positive, increasing
+[presentation timestamps](https://docs.gtk.org/gdk4/method.FrameTimings.get_presentation_time.html)
+provide the older timing sample. The log explicitly marks discard counts as
+unavailable. Where GDK reports [frame results](https://docs.gtk.org/gdk4/enum.FrameResult.html),
+the counter accepts only presented frames and counts discarded ones separately.
+
+The same ARM64 binary ran in isolated headless Sway sessions on GTK 4.18.6
+and 4.24.1. Both recorded 359 presentations, changed between captures, moved
+time forward and back, returned to live time and restarted. These runs used a
+virtual compositor under build load. Compare frame rates on real displays
+before drawing performance conclusions. Guarded release tests passed 1,822 on
+Linux and 1,827 on macOS, with seven and two platform skips respectively.
+Five camera positions and a return to Home matched macOS byte for byte at
+UTC millisecond 1798507768300. Repeat the headless check on GTK 4.16 when
+that minimum version is available.
