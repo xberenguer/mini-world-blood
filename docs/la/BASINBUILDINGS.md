@@ -4,7 +4,7 @@
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
 
-The optional LAH1 layers add **2,641,552 County building records** around the [three detailed districts](BUILDINGS.md). Both layers share the [basin camera](BASIN.md) and its City Hall origin. The map draws individual measured outlines where they are visible at the current scale. A blank place can be outside the County source, filtered out, too small to show, or genuinely open. The survey ends at the county line even where the camera continues into Orange County.
+The two Los Angeles County LAH1 layers add **2,641,552 County building records** around the [three detailed districts](BUILDINGS.md). Both layers share the [basin camera](BASIN.md) and its City Hall origin. The map draws individual measured outlines where they are visible at the current scale. A blank place can be outside the County source, filtered out, too small to show, or genuinely open. The optional [Orange County layer](ORANGEBUILDINGS.md) extends coverage to the southeast.
 
 | Quantity | Core | Outer ring |
 | --- | ---: | ---: |
@@ -77,7 +77,7 @@ The [independent color check](../../tools/terrain/check_la_basin_color.py) decod
 
 ## LAH1 layout
 
-All integers are little-endian. A 64-byte header contains `LAH1` and fifteen 32-bit words for raw size, EPSG code, City Hall easting and northing, west, south, east, north, tile size, columns, rows, coordinate units per metre, record count, occupied tile count and core flag. The core spans 352000–416000 E and 3744000–3792000 N. The outer directory spans 320000–448000 E and 3712000–3808000 N with all core cells empty.
+All integers are little-endian. A 64-byte header contains `LAH1` and fifteen 32-bit words for raw size, EPSG code, City Hall easting and northing, west, south, east, north, tile size, columns, rows, coordinate units per metre, record count, occupied tile count and region. The final word is 0 for the outer ring, 1 for the core and 2 for Orange County. The core spans 352000–416000 E and 3744000–3792000 N. The outer directory spans 320000–448000 E and 3712000–3808000 N with all core cells empty.
 
 * Each tile is 16 bytes. The absolute byte offset is 32-bit. Count and peak height in decimetres are 16-bit. Four signed 16-bit bounds give west, south, east and north in half metres from the southwest tile corner. Order is west to east in rows starting at the south. The bounding-box midpoint owns the whole outline.
 * Each record starts with a one-byte ceiling of the largest physical dimension in metres capped at 255 and a one-byte vertex count. The next word stores height in decimetres in bits 0–11. Bit 14 marks a single color sample and bit 15 selects wide coordinates. Two signed 16-bit offsets locate the southwest box corner. A 16-bit RGB565 value follows. Zero means no measurement.

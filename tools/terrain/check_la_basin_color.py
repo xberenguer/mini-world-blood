@@ -18,8 +18,8 @@ else:
     import la_basin_sources
 
 
-def colored(raw, tile, east, north):
-    """Yield absolute half-metre UTM polygons for the nonzero observations."""
+def colored(raw, tile, east, north, observed_only=True):
+    """Decode absolute half-metre UTM polygons, by default only observed roofs."""
     pos, n, *_ = wire.TILE.unpack_from(raw, 64 + tile*16)
     for _ in range(n):
         _, simple, bits, x, y, rgb = wire.BUILDING.unpack_from(raw, pos)
@@ -30,7 +30,7 @@ def colored(raw, tile, east, north):
             lengths = struct.unpack_from(f"<{rings}H", raw, pos+2)
             pos += 2*(rings+1)
         knot = wire.WIDE if bits & 32768 else wire.NARROW
-        if not rgb:
+        if observed_only and not rgb:
             pos += knot.size*sum(lengths)
             continue
         paths = []
@@ -93,8 +93,9 @@ def check_one(samples, single, color, totals):
 def audit(raw, edition, files):
     tally = Counter()
     columns, rows = edition.header()[10:12]
-    for by in range(0, rows, 64):
-        for bx in range(0, columns, 64):
+    # The first survey tile can lie inside a 16 km source window.
+    for by in range(-(edition.extent[1] % 16000)//250, rows, 64):
+        for bx in range(-(edition.extent[0] % 16000)//250, columns, 64):
             west = edition.extent[0]+bx*250
             south = edition.extent[1]+by*250
             source = files.get(f"T-{west}-{south}-16000-8.png")
@@ -102,8 +103,8 @@ def audit(raw, edition, files):
             if source:
                 with Image.open(source) as raster:
                     image = np.asarray(raster)
-            for y in range(64):
-                for x in range(64):
+            for y in range(max(0, -by), min(64, rows-by)):
+                for x in range(max(0, -bx), min(64, columns-bx)):
                     tile = (by+y)*columns + bx+x
                     east, north = west+x*250, south+y*250
                     for shape, dm, single, color in colored(raw, tile, east, north):
@@ -119,9 +120,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path)
     parser.add_argument("survey", type=Path)
-    parser.add_argument("--ring", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--ring", action="store_true")
+    group.add_argument("--orange", action="store_true")
     args = parser.parse_args()
-    edition = wire.RING if args.ring else wire.CORE
+    edition = wire.ORANGE if args.orange else wire.RING if args.ring else wire.CORE
     raw = wire.verified(args.path, edition)
     la_basin_sources.verify_naip(args.survey)
     files = {p.name: p for p in la_basin_sources.load_naip(args.survey)}

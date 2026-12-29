@@ -21,6 +21,7 @@ WIDE = struct.Struct("<HH")
 COORDINATES = 32611, 385288, 3768814
 CORE_EXTENT = 352000, 3744000, 416000, 3792000
 RING_EXTENT = 320000, 3712000, 448000, 3808000
+ORANGE_EXTENT = 392000, 3712000, 448000, 3760000
 
 
 @dataclass(frozen=True)
@@ -41,7 +42,7 @@ class Edition:
         x0, y0, x1, y1 = self.extent
         return (b"LAH1", self.size, *COORDINATES, *self.extent, 250,
                 (x1-x0)//250, (y1-y0)//250, 2, self.buildings,
-                self.populated, int(self.extent == CORE_EXTENT))
+                self.populated, 2 if self.extent == ORANGE_EXTENT else int(self.extent == CORE_EXTENT))
 
 
 CORE = Edition(
@@ -52,6 +53,10 @@ RING = Edition(
     23873988, "ce5f7cf9d67391f6b239fd789f81d1bb9d20ddf609fe60c8b6851c4b7294cbc0",
     15114777, "c439da68581437438f6aba6008f059654d9819b3ddc8d55834f8eb89f3a4ee18",
     0x18db5b3e, RING_EXTENT, 614774, 16530, 144582, 101913, 3)
+ORANGE = Edition(
+    14053602, "e09660b40012df7b1a35aeff4a9aac06d9975ea45443025d21532c9f303576d3",
+    9710323, "cb42fef99b811c2cf1a79eb0f66a27ec73f73f328212cc0e3c12e6133fd01e9e",
+    0x734c8144, ORANGE_EXTENT, 621106, 17314, 263791, 164646, 534)
 
 
 def verified(path, edition):
@@ -156,7 +161,7 @@ def audit(raw, edition):
         x = edition.extent[0] + 250*(tile % columns)
         y = edition.extent[1] + 250*(tile // columns)
         in_core = CORE_EXTENT[0] <= x < CORE_EXTENT[2] and CORE_EXTENT[1] <= y < CORE_EXTENT[3]
-        if in_core != (edition.extent == CORE_EXTENT):
+        if edition.extent != ORANGE_EXTENT and in_core != (edition.extent == CORE_EXTENT):
             raise ValueError("Tile reused between regions")
         totals["populated"] += 1
         altitude, previous = 0, 255
@@ -186,9 +191,11 @@ def audit(raw, edition):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path)
-    parser.add_argument("--ring", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--ring", action="store_true")
+    group.add_argument("--orange", action="store_true")
     args = parser.parse_args()
-    edition = RING if args.ring else CORE
+    edition = ORANGE if args.orange else RING if args.ring else CORE
     print(args.path.name, audit(verified(args.path, edition), edition))
 
 
