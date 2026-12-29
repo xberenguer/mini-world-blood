@@ -10,6 +10,7 @@ import sys
 
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE.parent))
+from region_transport import REGION_CONNECT, regional_view, regional_worker
 from observations import DRIVE_WEATHER
 PINS = (
     ("i15-route.bin",44224,"5d928252207f7e5a27746472d64eab631b180f9f068a5c2bd1bb03dfb12c75c6"),
@@ -75,10 +76,10 @@ def assemble(wasm, folder, target, online=False):
     content = (BASE/"index.html").read_text()
     files = [payload(code,None)] + [payload(data, target.parent if online else None) for data in layers]
     replacements = {"@@TERRAIN_NOTICE@@": (BASE.parent/"terrain-notice.html").read_text(encoding="utf-8"),
-                    "@@FILES@@":"\n".join(files), "@@WORKER@@":script("../weather/wire.js") + "\n" + script("worker.js"),
-                    "@@VIEW@@":script("../regional.js") + "\n" + script("view.js"),
-                    "@@ACCESS@@":"'self' https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py"
-                    if online else "'none'"}
+                    "@@FILES@@":"\n".join(files) + regional_worker(online),
+                    "@@WORKER@@":script("../weather/wire.js") + "\n" + script("worker.js"),
+                    "@@VIEW@@":regional_view(online, script),
+                    "@@ACCESS@@":REGION_CONNECT if online else "'none'"}
     for key, value in replacements.items():
         if content.count(key)!=1:
             raise ValueError(f"Bad template marker {key}")

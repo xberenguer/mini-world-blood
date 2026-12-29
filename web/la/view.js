@@ -47,7 +47,7 @@ const online = !!document.querySelector('script[data-archive]');
 const weather = weatherControl({online,redraw:request,button:$('weather'),
   status:$('weather-status'),file:$('weather-file'),pick:$('weather-pick')});
 if (online) {
-  $('weather-note').textContent = 'Weather asks Iowa State for public station reports on the date you choose. Live checks for new reports every 15 minutes. Only station codes, dates and fields are sent. No device location or personal files are used.';
+  $('weather-note').textContent = weather.note;
 }
 const river = [-20481000,12257000,12000];
 const coast = [-1000000,-7900000,61];
@@ -101,6 +101,7 @@ function showTime(ms) {
   $('pause').textContent = paused ? 'Play' : 'Pause';
 }
 function setTime(ms,freeze = paused,now = false) {
+  if (now!==live || Math.abs(ms-readTime())>50) weather.seek();
   stamp = clamp(ms,first,last);
   start = performance.now();
   live = now;
@@ -131,6 +132,7 @@ $('close').onclick = () => $('about').close();
 
 function fail(message) {
   ready = false;
+  weather.dispose();
   clearTimeout(timer);
   worker?.terminate();
   $('note').textContent = 'Could not open this view. '+message;
@@ -147,7 +149,7 @@ function draw() {
   busy = true;
   changed = false;
   const ms = readTime();
-  worker.postMessage({kind:'view',ms,camera,art,plates,...weather.command(ms)},transfer);
+  worker.postMessage({kind:'view',ms,camera,art,plates,...weather.command(ms,live)},transfer);
   if (art) personal = art === 1;
   plates = undefined;
   art = 0;

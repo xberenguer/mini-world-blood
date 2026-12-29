@@ -1,7 +1,7 @@
+'use strict';
 // Wasm import shared by the city and drive workers. The station and grid
 // commands are independent. A subarray may own only part of its buffer.
 (() => {
-  'use strict';
   function write(memory, frame, reportsAt, reportsLimit, gridAt, gridLimit) {
     const heap = memory.buffer;
     if (reportsLimit !== 524288 || gridLimit !== 983172 ||

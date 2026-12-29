@@ -2,13 +2,15 @@
 // Transport only. Every station, cloud, wind and replay decision runs
 // in the same Blood code as the native viewer. No stored preferences,
 // no geolocation and no transfer of the camera or any selected file.
-function weatherControl({online, redraw, button, status, file, pick}) {
+function weatherControl({online, redraw, button, status, file, pick, createGridWorker}) {
   const stations = 'LAX,SMO,CQT,VNY,BUR,LGB,HHR,FUL,SNA,ONT,POC,RAL,SBD,RIV,EMT,CNO,VCV,DAG,BYS,EDW,PMD,L35,TOA,AJO,CCB,WHP,SLI,HND,LAS,VGT,LSV,BVU'.split(',');
   const fields = 'skyc1,skyc2,skyc3,skyc4,skyl1,skyl2,skyl3,skyl4,wxcodes,sknt,drct,gust,tmpf,vsby,p01i'.split(',');
   const cap = 524288, day = 86400000, refresh = 900000;
   const cache = new Map();
   let enabled = false, local = false, serial = 0, requested, delivered, transfer;
   let waiting, active, failure = '', nextRequest = 0;
+  const grid = online && typeof weatherGrid === 'function' ? weatherGrid({createGridWorker,
+    change:() => {serial++; redraw();}}) : null;
   const utc = time => new Date(time).toISOString().slice(0,16)+'Z';
   function endpoint(key) {
     const url = new URL('https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py');
@@ -39,10 +41,15 @@ function weatherControl({online, redraw, button, status, file, pick}) {
     serial++;
     redraw();
   }
-  function reset() {
+  function dispose() {
     invalidate();
+    grid?.stop();
     cache.clear();
     enabled = local = false;
+    transfer = delivered = undefined;
+  }
+  function reset() {
+    dispose();
     button.setAttribute('aria-pressed','false');
     label('');
     deliver(undefined,null);
@@ -84,26 +91,28 @@ function weatherControl({online, redraw, button, status, file, pick}) {
       deliver(key,record.bytes);
     } catch (error) {
       if (job !== active) return;
-      failure = error.name==='AbortError' ? 'Weather timed out' : 'Weather unavailable';
-      if (error.message==='Weather service busy') failure = error.message;
-      label(failure,'Turn weather off and on to try again. Existing reports expire after 90 minutes.');
+      failure = error.name==='AbortError' ? 'Iowa timed out' : 'Iowa unavailable';
+      if (error.message==='Weather service busy') failure = 'Iowa busy';
+      serial++;
+      redraw();
       nextRequest = Math.max(nextRequest,Date.now()+120000);
     } finally {
       clearTimeout(timeout);
       if (active===job) active = undefined;
     }
   }
-  function follow(ms) {
+  function follow(ms,live=false) {
     if (!online || !enabled || local || document.hidden || !Number.isFinite(ms)) return;
+    grid?.follow(ms,live);
     const key = Math.floor(ms/day)*day;
     const row = cache.get(key);
     const now = Date.now();
     if (key !== requested) {
       invalidate();
       requested = key;
-      if (key !== delivered && ms <= now+60000) deliver(key,row?.bytes);
+      if (key !== delivered && ms <= now) deliver(key,row?.bytes);
     }
-    if (ms > now+60000) {
+    if (ms > now) {
       if (active || waiting !== undefined) { invalidate(); requested = key; }
       if (delivered!==undefined) deliver(undefined,null);
       label('Future observations unavailable');
@@ -113,43 +122,76 @@ function weatherControl({online, redraw, button, status, file, pick}) {
     if (row && (row.time>key+day+5400000 || now-row.time<refresh)) return;
     if (active || waiting!==undefined || (failure && now<nextRequest)) return;
     failure = '';
-    if (!row) label('Loading weather…');
+    if (!row) label('Loading NOAA + Iowa…');
     waiting = setTimeout(() => download(key),Math.max(450,nextRequest-now));
   }
-  function command(ms) {
-    follow(ms);
+  function seek() {
+    if (!online || !enabled || local) return;
+    invalidate();
+    grid?.seek();
+    delivered = undefined;
+    transfer = null;
+    label('Loading NOAA + Iowa…');
+  }
+  function command(ms, live = false) {
+    follow(ms,live);
     const reports = transfer;
     transfer = undefined;
-    return {reports,version:serial};
+    return {reports,grid:grid?.take(),version:serial};
   }
   function show({ms,weather,version}) {
-    if (!enabled || version!==serial || !weather || failure) return;
-    if (!local && ms>Date.now()+60000) return;
+    if (!enabled || version!==serial || !weather) return;
+    if (!local && ms>Date.now()) return;
     const [state,index,metres,age,cloud,rain,snow,mist,thunder,total,rate,cover,top,radar,satellite] = weather;
-    if (state===0) return;
-    if (state===-1) return label('No usable reports','Check the date or choose a regional weather CSV.');
-    const station = age>=0 && stations[index] || '';
-    if (!station && rate<0 && cover<0) {
-      return label(total ? 'No nearby report' : state===2 ? 'Outside the replay dates' : 'No reports at this time');
+    const station = state>0 && age>=0 && stations[index] || '';
+    const measured = rate>=0 || cover>=0;
+    const remote = !local && grid?.state();
+    const stationsBusy = active || waiting!==undefined;
+    if (!station && !measured) {
+      if (local) {
+        if (state===0) return;
+        if (state===-1) return label('No usable reports','Check the date or choose a regional weather CSV.');
+        return label(total ? 'No nearby report' : state===2 ? 'Outside the replay dates' : 'No reports at this time');
+      }
+      const loading = remote?.message==='Loading NOAA';
+      const gridStatus = remote?.message || 'No NOAA reading';
+      const stationStatus = stationsBusy ? 'Loading Iowa' : failure || (total ? 'No station nearby' : 'No Iowa report');
+      const status = loading && stationsBusy ? 'Loading NOAA + Iowa…' :
+        !loading && !stationsBusy && failure ? 'NOAA + Iowa unavailable' :
+        gridStatus+' · '+stationStatus;
+      return label(status,gridStatus+'. '+stationStatus+'. Turn Weather off to cancel.');
     }
     const kind = thunder>=80 ? 'Thunder' : snow>=20 ? 'Snow' :
       rain>=215 ? 'Heavy rain' : rain>=113 ? 'Rain' : rain>=24 ? 'Light rain' :
       mist>160 ? 'Fog' : mist>64 ? 'Mist' : cloud>1840 ? 'Overcast' :
       cloud>=1024 ? 'Cloudy' : cloud>0 ? 'Partly cloudy' : 'No rain reported';
     const details = ['Estimated at the viewer location.'];
+    if (remote?.observation && measured) details.push(remote.observation.live ?
+      'Published NOAA observations available at the requested time.' :
+      'Retrospective NOAA observations can include later publications.');
     if (rate>=0) details.push('NOAA MRMS precipitation estimate '+(rate/100).toFixed(2)+' mm/h, '+radar+' s old.');
+    else if (remote) details.push('No radar estimate at this location.');
     if (cover>=0) details.push('GOES-West nearby cloud cover '+cover+'%'+
       (top>=0 ? ', cloud top '+(top/1000).toFixed(1)+' km' : '')+', '+satellite+' s old.');
     else details.push('Cloud shapes are simulated.');
+    if (remote?.message) details.push(remote.message+'.');
     if (station) details.push('Closest report '+station+' was '+(metres/1000).toFixed(1)+' km away, '+age+
       ' min before the selected time. Source '+(state===2?'bundled Iowa Environmental Mesonet archive':
         local?'local file':'Iowa Environmental Mesonet')+'.');
-    const source = (rate>=0 || cover>=0) ? 'NOAA' : station;
-    const measure = rate>0 ? (rate/100).toFixed(2)+' mm/h' : cover>=0 ? cover+'% cloud' : age+' min';
-    label(source+' · '+kind+' · '+measure,details.join(' '));
+    else if (remote) details.push((stationsBusy ? 'Loading Iowa State reports' :
+      failure || 'No local Iowa State station report')+'.');
+    const measure = rate>0 ? (rate/100).toFixed(2)+' mm/h' : cover>=0 ? cover+'% cloud' :
+      rate===0 ? '0 mm/h' : age+' min';
+    if (remote) {
+      const source = rate>=0 && cover>=0 ? 'NOAA' : rate>=0 ? 'Radar' : cover>=0 ? 'GOES' : '';
+      if (!source) return label('Station only · '+station+' · '+kind,details.join(' '));
+      return label(source+(station ? ' + '+station : ' only')+' · '+measure,details.join(' '));
+    }
+    label((measured ? 'NOAA' : station)+' · '+kind+' · '+measure,details.join(' '));
   }
   function archive() {
     invalidate();
+    grid?.stop();
     enabled = local = true;
     button.setAttribute('aria-pressed','true');
     label('Opening weather replay…');
@@ -158,13 +200,16 @@ function weatherControl({online, redraw, button, status, file, pick}) {
   function enable() {
     if (!online) return file.click();
     invalidate();
+    grid?.seek();
     local = false;
     enabled = true;
+    label('Loading NOAA + Iowa…',button.title);
     button.setAttribute('aria-pressed','true');
     redraw();
   }
-  button.title = online ? 'Use public weather reports from Iowa State for the selected date' :
+  button.title = online ? 'Load NOAA radar and cloud observations plus Iowa State station reports for this time (about 1 MB). Click again to turn off.' :
     'Choose a local regional weather CSV. No network access.';
+  if (online) button.setAttribute('aria-label','Weather. '+button.title);
   button.onclick = () => enabled ? reset() : enable();
   pick.onclick = () => file.click();
   file.onchange = async () => {
@@ -173,6 +218,9 @@ function weatherControl({online, redraw, button, status, file, pick}) {
     if (!source) return;
     if (!source.size || source.size>cap) return label('Choose a CSV up to 512 KiB');
     invalidate();
+    grid?.stop();
+    local = true;
+    deliver(undefined,null);
     const version = serial;
     try {
       const bytes = new Uint8Array(await source.arrayBuffer());
@@ -185,8 +233,17 @@ function weatherControl({online, redraw, button, status, file, pick}) {
     }
   };
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && (waiting!==undefined || active)) invalidate();
+    if (document.hidden) {
+      grid?.cancel();
+      if (waiting!==undefined || active) invalidate();
+    }
     else if (!document.hidden && enabled) redraw();
   });
-  return {command,show,enable,archive,reset,follow,isArchive:()=>delivered==='archive'};
+  const note = 'Weather requests NOAA radar and cloud data (about 1 MB) and Iowa State station reports for the selected time. '+
+    'These services see your IP address and the requested dates. No camera position, device location or files are sent. '+
+    'With the clock running, NOAA checks every five scene minutes and stations every 15 minutes. '+
+    'Fast playback can outrun the available measurements. '+
+    'Some readings can be missing. Past observations can include later publications. '+
+    'Click Weather again to stop. Bundled replays and local CSV files work offline.';
+  return {command,show,enable,archive,reset,seek,follow,dispose,note,isArchive:()=>delivered==='archive'};
 }

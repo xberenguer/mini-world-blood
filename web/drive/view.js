@@ -72,7 +72,7 @@ const weather=weatherControl({online,button:$('weather'),status:$('weather-statu
     });
   }});
 $('history').disabled=$('history').hidden=!bundled;
-if (online) $('weather-note').textContent='Weather uses station reports from Iowa State for the date shown at the car. No route, device location or personal files are sent. Bundled replays work offline.';
+if (online) $('weather-note').textContent=weather.note;
 $('weather-file').addEventListener('change',()=> $('time').close());
 const hash = /^#(?:drive|trip)=(\d{13}),(\d{1,9}),(\d{4,5})(,wx)?$/.exec(location.hash);
 if (hash && +hash[1]>=first && +hash[1]<=last && +hash[2]<=end && +hash[3]>=1500 && +hash[3]<=14000) {
@@ -129,11 +129,13 @@ function toggle() {
   if (playing) {pause();return;}
   if (next || lastFrame.id!==sequence) {wantPlay=!wantPlay;return;}
   wantPlay=false;
+  if (lastFrame.metres===end) weather.seek();
   anchor=performance.now();offset=lastFrame.metres===end ? 0 : lastFrame.elapsed;
   playing=true;playback();run();
 }
 function jump(mm) {
   if (!lastFrame || stopped) return;
+  weather.seek();
   pause();paint(clamp(Math.round(mm),0,end),true);
 }
 function scale(z) {
@@ -206,6 +208,7 @@ function receive(f) {
 }
 function fail(message) {
   if (stopped) return;
+  weather.dispose();
   stopped=true;playing=false;cancelAnimationFrame(timer);worker?.terminate();
   $('message').textContent=message;
   $('message').hidden=false;
@@ -291,6 +294,7 @@ window.addEventListener('keydown',e=>{
   if (e.code==='Space') toggle();
   else if (e.key==='ArrowLeft' || e.key==='ArrowRight') {
     const from=inflight && !lastRequest.seek ? lastRequest.position : lastFrame.elapsed;
+    weather.seek();
     pause();paint(clamp(from+(e.key==='ArrowLeft' ? -diff : diff),0,lastFrame.total));
   } else if (e.key==='Home') jump(0);
   else if (e.key==='End') jump(end);
