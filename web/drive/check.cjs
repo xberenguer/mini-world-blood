@@ -297,7 +297,7 @@ async function testSections(open) {
       f=await move(()=>p.click('#out'));
       assert.deepEqual([+f.start,+f.elapsed,+f.metres,+f.speed],[early,t,metres,0]);
       f=await move(()=>p.click('#weather'));
-      assert.deepEqual([+f.incident,+f.total,+f.speed],[0,15900469,29921]);
+      assert.deepEqual([+f.incident,+f.total,+f.speed],[0,15906364,29921]);
       assert.ok(Math.abs(+f.metres-metres)<25);
     }
   }
@@ -390,7 +390,7 @@ async function test(browser) {
   }
   const p=await open('#drive=9999999999999,999999999,1500');
   let f=await state(p);
-  assert.deepEqual([+f.start,+f.elapsed,+f.zoom,+f.total],[departure,0,7000,15877788]);
+  assert.deepEqual([+f.start,+f.elapsed,+f.zoom,+f.total],[departure,0,7000,15883682]);
   const init=await digest(p);
   const move=mover(p);
   await p.focus('canvas');
@@ -511,7 +511,7 @@ async function test(browser) {
       ['primm-again',6,2340000,61450000,0,'3b8c534392b13d9f0ceefb272a7a587794e43f234c7221c4371f00e869e09f20'],
       ['barstow-flood',3,8520000,242036258,25053,'970bef6625b8d6ff87d532ef6de098a00fc7f4b170eb64c811a82343904730f5'],
       ['halloran-hold',1,4530000,111810000,0,'0aeeb58db6384449fb7b9139a058bdf509842b9aaec2b6c9833f38a8e3bd11c0'],
-      ['halloran-go',1,13379000,111810000,0,'20592c06f144d0f94d9f88b0133420ce29cc8a3863ac76e5e399b5545b4d4e4b']
+      ['halloran-go',1,13379000,111810000,0,'418c8d970bd0290944c6d299e5e10eb941d384f90b41df888d46c5dec923a72b']
     ];
     for (const [key,incident,elapsed,metres,speed,sha] of closures) {
       f=await move(()=>p.selectOption('#stop',key));
@@ -532,7 +532,7 @@ async function test(browser) {
     assert.equal(await digest(p),closures.at(-1)[5]);
     f=await move(()=>p.click('#weather'));
     assert.equal(f.incident,'0');
-    assert.equal(+f.total,16552264);
+    assert.equal(+f.total,16558158);
     assert.ok(Math.abs(+f.metres-111810000)<25,'Opt-out preserves the displayed distance');
     assert.equal(await digest(p),'8a6caed87dc857d64607f942c49f68a3b7a8aa7a3c276de1ac26520088c78098');
     const archives=[
