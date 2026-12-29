@@ -1,0 +1,139 @@
+namespace projector
+
+test "Cabrillo bounds the posted-water episode in Pacific time" {
+    let start=1707174000000i64
+    let end=1707292800000i64
+    let t=la_date(start)
+    let u=la_date(end)
+    assert t.year==2024 && t.month==2 && t.day==5 && t.hour==15 && t.offset== -480
+    assert u.day==7 && u.hour==0 && u.minute==0
+    assert !cab_posted(start-1) && cab_posted(start) && cab_posted(end-1) && !cab_posted(end)
+    assert cab_posted(1707242400000) && !cab_posted(1707847200000) && !cab_posted(1773698400000)
+    for x in [ -91.44f64, -45.72,0.0,45.72,91.44] {
+        let s=cab_strand(x)
+        assert s> -26.0 && s< -12.0
+    }
+}
+
+test "Cabrillo requires both a recent westerly and a dry local afternoon" {
+    let ms=1773698400000i64
+    let r=RegionReport{at:ms-600000,knots:13,direction:280}
+    let a=RegionAir{confidence:256,east:4.0,north: -0.6}
+    assert cab_count(ms,r,a)==2 && cab_count(ms,r,RegionAir{})==0
+    assert cab_count(ms,RegionReport{},a)==0 && cab_count(ms,r,RegionAir{confidence:256,east:3.7})==0
+    a.east=5.6
+    assert cab_count(ms,r,a)==3
+    a.sky.wet=1
+    assert cab_count(ms,r,a)==0
+    a.sky.wet=0
+    r.unknown=true
+    assert cab_count(ms,r,a)==0
+    r.unknown=false
+    a.north=5.2
+    assert cab_count(ms,r,a)==0
+    a.north=0.0
+    for (kt,dir,gust) in [(13i32, -1i32,0i32),(0,280,0),(22,280,0),(13,120,0),(8,270,27)] {
+        assert cab_count(ms,RegionReport{at:ms,knots:kt,direction:dir,gust:gust},a)==0
+    }
+    for age in [ -1i64,2700000,5400000] {r.at=ms-age;assert cab_count(ms,r,a)==0}
+    for t in [ms-7200001,ms+7200000,1707242400000,1707256800000] {
+        r.at=t
+        assert cab_count(t,r,a)==0
+    }
+    for t in [ms-7200000,ms+7199999] {r.at=t;assert cab_count(t,r,a)==3}
+}
+
+test "Cabrillo turns stay offshore with continuous headings and separate tracks" {
+    let time=1694301720000i64
+    for j in 0i64..1440 {
+        let t=time+j*100
+        for i in 0i32..3 {
+            let p=cab_reach(i,t)
+            let q=cab_reach(i,t+100)
+            let a=q.e-p.e
+            let b=q.s-p.s
+            assert p.s>=53.0 && p.s<=251.0 && std.f64.abs(p.e)<=29.0
+            assert std.f64.abs(p.de*p.de+p.ds*p.ds-1.0)<0.0001
+            assert a*p.de+b*p.ds>0.27 && a*a+b*b<0.09
+            if i<2 {assert cab_reach(i+1,t).e-p.e>=10.999}
+        }
+    }
+    assert cab_scale(18.0)==1.0 && cab_scale(7.0)<1.9 && cab_scale(1.5)==2.6
+}
+
+test "Cabrillo leaves a strand on dry sand only after the storm high" {
+    let v=LaView{east:CAB_EAST,north:CAB_NORTH+24.0,zoom:7.0}
+    let t=1707228000000i64
+    assert la_date(t).hour==6 && la_date(t).day==6
+    let l=basin_light(la_date(1707242400000),Conditions{})
+    let d=Vec.filled(1280*832,0u16)
+    let a=Vec.filled(d.len(),0u32)
+    let b=Vec.filled(d.len(),0u32)
+    la_cabrillo(mut a,d,v,l,t-1,RegionNow{},RegionWind{},[],RegionScan{})
+    la_cabrillo(mut b,d,v,l,t,RegionNow{},RegionWind{},[],RegionScan{})
+    let posts=0i32
+    let kelp=0i32
+    for j in 0u64..d.len() {
+        if a[j]!=0 {posts+=1}
+        if a[j]!=b[j] {
+            let p=la_ground(v,(j%1280).to_f64(),(j/1280).to_f64())
+            assert std.f64.abs(CAB_NORTH-p.y-cab_strand(p.x-CAB_EAST))<3.0
+            kelp+=1
+        }
+    }
+    assert posts>60 && kelp>150
+}
+
+test "Cabrillo preserves blank, stale, hidden and clipped views and replays printable motion" {
+    let ms=1773698400000i64
+    let storm=1707242400000i64
+    let v=LaView{east: -4163.125,north: -38256.125,zoom:7.0}
+    let l=basin_light(la_date(ms),Conditions{})
+    let now=RegionNow{count:1}
+    now.rows[region_index("TOA")]=RegionReport{at:ms-60000,knots:12,direction:280}
+    let w=region_wind(now)
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(a.len(),0u32)
+    let d=Vec.filled(a.len(),1u16)
+    for t in [storm,ms] {la_cabrillo(mut a,d,v,l,t,now,w,[],RegionScan{})}
+    for j in 0u64..d.len() {d[j]=0}
+    la_cabrillo(mut a,d,v,l,ms,RegionNow{},w,[],RegionScan{})
+    la_cabrillo(mut a,d,v,l,ms+3600000,now,w,[],RegionScan{})
+    la_cabrillo(mut a,d,LaView{zoom:7.0},l,ms,now,w,[],RegionScan{})
+    la_cabrillo(mut a[0..39],d,v,l,ms,now,w,[],RegionScan{})
+    la_cabrillo(mut a,d[0..39],v,l,storm,now,w,[],RegionScan{})
+    for j in 0u64..a.len() {assert a[j]==0}
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    for t in [ms,storm] {
+        for j in 0u64..a.len() {a[j]=0}
+        la_cabrillo(mut a,d,v,l,t,now,w,[],RegionScan{})
+        let cells=project(mut out,a,mut keys,mut tiles)
+        assert cells>85 && ascii_frame(out)
+        for (dx,dy) in [(396i32, -103i32),( -708,124),(19,404),(0, -410)] {
+            let q=la_ground(v,640.0+dx.to_f64(),416.0+dy.to_f64())
+            let pan=LaView{east:q.x,north:q.y,zoom:v.zoom}
+            for j in 0u64..b.len() {b[j]=0}
+            la_cabrillo(mut b,d,pan,l,t,now,w,[],RegionScan{})
+            for j in 0i32..832 {
+                let y=j+dy
+                if y<0 || y>=832 {continue}
+                for i in 0i32..1280 {
+                    let x=i+dx
+                    if x>=0 && x<1280 {assert b[(j*1280+i).to_u64()]==a[(y*1280+x).to_u64()]}
+                }
+            }
+        }
+        for j in 0u64..b.len() {b[j]=0}
+        if t==ms {
+            la_cabrillo(mut b,d,v,l,t+3500,now,w,[],RegionScan{})
+            assert project(mut out,b,mut keys,mut tiles)>28 && ascii_frame(out)
+            assert project(mut out,a,mut keys,mut tiles)>28
+            for j in 0u64..b.len() {b[j]=0}
+        }
+        let reports=if t==storm {RegionNow{}} else {now}
+        la_cabrillo(mut b,d,v,l,t,reports,w,[],RegionScan{})
+        assert project(mut out,b,mut keys,mut tiles)==0 && ascii_frame(out)
+    }
+}

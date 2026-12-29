@@ -1,0 +1,191 @@
+namespace projector
+
+// Cabrillo Outer Beach, San Pedro. Metres east and seaward (south)
+// from the 3DEP shore below the lifeguard headquarters. See CABRILLO.md.
+const CAB_EAST:f64= -4163.0
+const CAB_NORTH:f64= -38190.0
+
+priv fn cab_xy(v:LaView,e:f64,s:f64,h:f64)->MapPin {
+    la_xy(v,CAB_EAST+e,CAB_NORTH-s,h)
+}
+
+// A conservative portion of the documented ocean-water closure.
+// Neither endpoint represents an observed sign installation or removal.
+priv fn cab_posted(ms:i64)->bool {
+    ms>=1707174000000 && ms<1707292800000
+}
+
+// Recreational activity is a model, never a live beach report. Require
+// a recent measured westerly at Torrance AND a dry local wind field.
+priv fn cab_count(ms:i64,r:RegionReport,a:RegionAir)->i32 {
+    if r.at<=0 || r.at>ms || ms-r.at>=2700000 || r.direction<240 || r.direction>305 ||
+            r.knots<8 || r.knots>21 || r.gust>26 || r.rain>0 || r.snow>0 || r.thunder || r.unknown ||
+            a.confidence<200 || a.sky.wet>0 || a.sky.storm_light>0 || a.mist>96 || a.snow>0 ||
+            a.east<3.5 || std.f64.abs(a.north)>a.east*0.84 {return 0}
+    let speed2=a.east*a.east+a.north*a.north
+    if !std.f64.is_finite(speed2) || speed2<14.44 || speed2>100.0 {return 0}
+    let t=la_date(ms)
+    if t.month<3 || t.month>10 || t.hour<13 || t.hour>=17 || t.hour*60+t.minute>=t.sunset-30 {return 0}
+    if speed2>=25.0 {3} else {2}
+}
+
+@derive(Copy)
+struct CabReach {e:f64,s:f64,de:f64,ds:f64}
+
+// Keep the craft and notices legible at ordinary scales. Only the
+// props enlarge, never the surveyed positions or length of the run.
+priv fn cab_scale(z:f64)->f64 {
+    std.f64.clamp(9.8/z+0.42,1.0,2.6)
+}
+
+// A crosswind reach with two rounded turns. Keep the three tracks
+// separated and well outside the variable waterline and rock apron.
+priv fn cab_reach(i:i32,ms:i64)->CabReach {
+    let period=125000i64+9500*i.to_i64()
+    let offset=if i==0 {13000i64} else if i==1 {46000} else {87000}
+    let run=162.0+8.0*i.to_f64()
+    let arc=std.f64.PI*6.0
+    let half=run+arc
+    let c=((ms+offset)%period).to_f64()/period.to_f64()*2.0*half
+    let out=c<half
+    let q=if out {c} else {c-half}
+    let x=(i-1).to_f64()*23.0
+    let shore=59.0+4.0*i.to_f64()
+    let sign=if out {1.0f64} else { -1.0}
+    let start=if out {shore} else {shore+run}
+    if q<run {return CabReach{e:x-6.0*sign,s:start+sign*q,de:0.0,ds:sign}}
+    let angle=(q-run)/6.0
+    let a=std.f64.sin(angle)*sign
+    let b=std.f64.cos(angle)*sign
+    CabReach{e:x-6.0*b,s:start+run*sign+6.0*a,de:a,ds:b}
+}
+
+priv fn cab_sail(mut g:[u32],d:[u16],v:LaView,l:BasinLight,i:i32,ms:i64) {
+    let p=cab_reach(i,ms)
+    let z=v.zoom
+    let base=cab_xy(v,p.e,p.s,0.16)
+    if !grand_in(base,8.0*z+4.0) {return}
+    let scale=cab_scale(z)
+    let size=z*scale
+    let wash=sun_pixel(0xe5fffb,0x4d6069,l.sky)
+    let edge=sun_pixel(0x18344a,0x172431,l.sky)
+    let tint=if i==0 {0xff6142u32} else if i==1 {0xffc73c} else {0x51dcc8}
+    let panel=sun_pixel(tint,0x303650,l.sky)
+    // Sample the same path in the past so wakes curl with a turn.
+    for side in [ -1.0f64,1.0] {
+        let a=base
+        for j in 1i32..=9 {
+            let q=cab_reach(i,ms-550*j.to_i64())
+            let w=side*(0.17+0.20*j.to_f64())
+            let b=cab_xy(v,q.e+q.ds*w,q.s-q.de*w,0.0)
+            la_brush(mut g,d,v,a,b,z*(0.095+0.011*j.to_f64()),wash,173-j*17,false)
+            a=b
+        }
+    }
+    let x=scale*p.de
+    let y=scale*p.ds
+    let bow=cab_xy(v,p.e+1.56*x,p.s+1.56*y,0.25*scale)
+    let tail=cab_xy(v,p.e-1.26*x,p.s-1.26*y,0.11*scale)
+    la_brush(mut g,d,v,tail,bow,0.32*size,wash,252,false)
+    let top=cab_xy(v,p.e+0.42*scale-0.48*x,p.s-0.48*y,4.78*scale)
+    let clew=cab_xy(v,p.e+0.44*scale-2.10*x,p.s-2.10*y,1.33*scale)
+    let batten=cab_xy(v,p.e+0.36*scale-1.5*x,p.s-1.5*y,3.43*scale)
+    la_plane(mut g,d,base,top,batten,clew,panel,256)
+    la_brush(mut g,d,v,top,base,size*0.065,wash,236,false)
+    la_brush(mut g,d,v,clew,cab_xy(v,p.e+0.11*scale,p.s,1.39*scale),size*0.10,wash,218,false)
+    let head=cab_xy(v,p.e-0.68*scale-0.32*x,p.s-0.32*y,1.59*scale)
+    la_brush(mut g,d,v,base,head,size*0.18,edge,255,false)
+    la_oval(mut g,d,head,size*0.083,size*0.082,0xe0aa83,244)
+}
+
+// One more sail being rigged on dry sand below the headquarters.
+priv fn cab_launch(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64) {
+    let z=v.zoom
+    let k=cab_scale(z)
+    let a=cab_xy(v,6.0, -34.0,0.08)
+    if !grand_in(a,2.6*k*z+2.0) {return}
+    let b=cab_xy(v,6.0-4.58*k, -34.0,0.12)
+    let edge=cab_xy(v,6.0-3.63*k, -34.0-1.13*k,0.15)
+    let cycle=(ms%15200).to_f64()*std.f64.PI/7600.0
+    let lift=0.43+0.36*std.f64.sin(cycle)
+    let tip=cab_xy(v,6.0-1.45*k, -34.0-2.08*k,lift*k)
+    let mast=sun_pixel(0xfffce9,0x746a67,l.sky)
+    let panel=sun_pixel(0x159fa9,0x21505a,l.sky)
+    let hull=sun_pixel(0xe15332,0x823844,l.sky)
+    let bow=cab_xy(v,6.0+0.13*k, -34.0+1.07*k,0.21*k)
+    let tail=cab_xy(v,6.0-2.61*k, -34.0+0.87*k,0.12*k)
+    la_brush(mut g,d,v,bow,tail,z*k*0.26,mast,256,false)
+    la_brush(mut g,d,v,bow,tail,z*k*0.13,hull,254,false)
+    la_plane(mut g,d,a,b,edge,tip,panel,250)
+    la_brush(mut g,d,v,a,b,z*k*0.07,mast,238,false)
+    la_brush(mut g,d,v,b,tip,z*k*0.065,mast,211,false)
+    let feet=cab_xy(v,6.0-1.38*k, -34.0-2.54*k,0.0)
+    grand_person(mut g,d,v,l,feet,2,255,lift)
+}
+
+// The county uses red signs for closures. Illustrate the stated 50
+// and 100 yard offsets on dry sand either side of the launch area.
+priv fn cab_signs(mut g:[u32],d:[u16],v:LaView,l:BasinLight) {
+    let z=v.zoom
+    let scale=cab_scale(z)
+    let size=z*scale
+    let red=sun_pixel(0xdf3327,0x632534,l.sky)
+    let white=sun_pixel(0xfff6e4,0x706875,l.sky)
+    for e in [ -91.44f64, -45.72,0.0,45.72,91.44] {
+        let base=cab_xy(v,e, -28.0,0.0)
+        if !grand_in(base,2.5*size+2.0) {continue}
+        if l.strength>0 && std.f64.abs(l.shift.x)+std.f64.abs(l.shift.y)<1.0 {
+            let end=MapPin{x:base.x+2.0*size*l.shift.x,y:base.y+2.0*size*l.shift.y}
+            la_brush(mut g,d,v,base,end,0.20*size,0x2c2844,l.strength,false)
+        }
+        let mast=cab_xy(v,e, -28.0,2.2*scale)
+        la_brush(mut g,d,v,base,mast,0.084*size,0x342836,248,false)
+        let a=cab_xy(v,e-0.74*scale, -28.0,1.60*scale)
+        let b=cab_xy(v,e+0.74*scale, -28.0,1.60*scale)
+        la_brush(mut g,d,v,a,b,0.41*size,white,256,false)
+        la_brush(mut g,d,v,a,b,0.34*size,red,252,false)
+    }
+}
+
+// Storm wrack is an illustration along the surveyed 2.1 m contour,
+// following the near-harbor high on Feb 6. Leave the sea untouched.
+priv fn cab_strand(e:f64)->f64 {
+    (0.000683*e-0.0581)*e-23.84
+}
+
+priv fn cab_wrack(mut g:[u32],d:[u16],v:LaView,l:BasinLight) {
+    let kelp=sun_pixel(0x68542f,0x232133,l.sky)
+    let leaf=sun_pixel(0x967344,0x37313a,l.sky)
+    let z=v.zoom
+    for j in 0i32..58 {
+        let seed=grain(631,j)
+        if seed%6<2 {continue}
+        let e= -89.0+3.05*j.to_f64()+(seed%13).to_f64()*0.15
+        let s=cab_strand(e)+0.12*((seed/23)%15-7).to_f64()
+        let a=cab_xy(v,e,s,0.05)
+        if !grand_in(a,z*2.4+2.0) {continue}
+        let x=e+0.62+(seed%33).to_f64()*0.10
+        let y=cab_strand(x)+0.1*((seed/91)%13-6).to_f64()
+        let b=cab_xy(v,x,y,0.16)
+        la_brush(mut g,d,v,a,b,z*(0.09+0.03*(seed%7).to_f64()),kelp,183,false)
+        la_oval(mut g,d,b,z*(0.17+0.041*(seed%6).to_f64()),0.14*z,leaf,211)
+    }
+}
+
+fn la_cabrillo(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,
+        now:RegionNow,w:RegionWind,scans:[u8],scan:RegionScan) {
+    let z=v.zoom
+    if z<1.5 || z>48.0 || !grand_in(cab_xy(v,0.0,103.0,0.0),65.0*z+5.0) ||
+            g.len()!=1280*832 || d.len()!=g.len() {return}
+    if cab_posted(ms) {
+        if ms>=1707228000000 {cab_wrack(mut g,d,v,l)}
+        cab_signs(mut g,d,v,l)
+        return
+    }
+    if now.count==0 {return}
+    // Sample at the sailing reach, independent of a camera pan.
+    let a=region_local(now,w,scans,scan,LA_ORIGIN_E.to_f64()+CAB_EAST,LA_ORIGIN_N.to_f64()+CAB_NORTH-103.0)
+    let n=cab_count(ms,now.rows[region_index("TOA")],a)
+    if n>0 {cab_launch(mut g,d,v,l,ms)}
+    for i in 0i32..n {cab_sail(mut g,d,v,l,i,ms)}
+}
