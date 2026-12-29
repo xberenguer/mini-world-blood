@@ -378,6 +378,33 @@ fn atlas_surface(mut a:AtlasSession,interior:bool,displaced:bool,compare:bool)->
     atlas_project(mut a.scene.pixels,a.scene.surface,mut a.scene.keys,displaced)
 }
 
+// The clock belongs to the simulation. Each worker receives one bounded
+// local sky sample, never a copy of an archive or an independently timed feed.
+fn atlas_observe(mut a:AtlasSession,book:RegionBook,scans:[u8],ms:i64,enabled:bool) {
+    let q=a.input.pose.globe
+    let changed=a.report_second!=ms/1000 || a.scene.observed!=enabled
+    if !changed && !a.input.dirty {return}
+    let reports=if !enabled {RegionNow{}} else if changed {region_now(book,ms)} else {a.scene.reports}
+    let scan=if !enabled {RegionScan{}} else if changed {region_scan_at(scans,ms)} else {a.scene.scan}
+    let update=reports!=a.scene.reports || scan!=a.scene.scan
+    a.report_second=ms/1000
+    let v=if q.alt>0.0 {planet_la(q)} else {LaView{}}
+    la_observe(mut a.scene,book,reports,scans,v,ms,enabled)
+    a.scene.scan=scan
+    if update {
+        // Do not accept a late dry page after jumping to a recorded storm.
+        a.land.edition+=1
+        a.land.pending.ms= -1;a.land.guard.ms= -1
+        a.land.detail.job.ms= -1;a.land.margin.job.ms= -1
+        a.scene.stamp= -1;a.last= -1
+    }
+    a.road_air=RegionAir{}
+    if enabled && q.alt>0.0 && q.alt<=PLANET_LEVEL && (reports.count>0 || scan.mask!=0) {
+        let loc=planet_utm(q)
+        a.road_air=region_local(reports,a.scene.wind,scans,scan,loc.x,loc.y)
+    }
+}
+
 fn atlas_frame(mut a:AtlasSession,map:LaSurvey,orders:std.sync.Channel<LaOrder>,edges:std.sync.Channel<LaOrder>,
         results:std.sync.Channel<LaSheet>,streets:LaStreetPool,threaded:bool,parallel:bool,ms:i64,phase:i64,wall:i64,w:PlanetWindow,valley:[u32],traffic:[u8],sky:Conditions)->bool needs {std.tasks.Tasks} {
     let displaced=a.input.dirty
@@ -434,7 +461,7 @@ fn atlas_frame(mut a:AtlasSession,map:LaSurvey,orders:std.sync.Channel<LaOrder>,
         a.road_sheet=false
         if !core && a.drive_ready &&
             atlas_drive_sheet(mut a.base,mut a.road_scene,a.drive,
-                view,ms,phase,a.ground.mesh,hidden) {
+                view,ms,phase,a.ground.mesh,hidden,a.road_air.sky) {
             a.road_sheet=true
             let plan=atlas_traffic_plan(a.drive.route,a.drive.opposite,view)
             a.road_plan=atlas_deck_plan(plan,a.drive.north,a.drive.opposite.len()==OPP_BYTES)
@@ -446,7 +473,7 @@ fn atlas_frame(mut a:AtlasSession,map:LaSurvey,orders:std.sync.Channel<LaOrder>,
         // At this altitude the curved LA compositor cannot own basin.
         if a.basin.len()!=a.base.len() {a.basin=Vec.filled(1280*832,0u32)}
         moving=atlas_traffic_join(mut a.basin,a.base,a.drive.route,a.drive.opposite,mut a.road_pool,a.ground.mesh,
-            a.road_plan,ms,phase,traffic,sky)
+            a.road_plan,ms,phase,traffic,sky,a.road_air)
         if moving {atlas_drive_occlude(mut a.basin,a.base,a.road_scene)}
     }
     let interior=core && wide && view.alt<=PLANET_LEVEL && !moving

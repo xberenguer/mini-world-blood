@@ -5,7 +5,7 @@ namespace projector
 // thread owns the live overlays. The worker only knows about scenery.
 @derive(Copy)
 struct LaOrder {
-    pose:LaView=LaView{},ms:i64= -1,wide:bool=false
+    pose:LaView=LaView{},ms:i64= -1,wide:bool=false,air:RegionAir=RegionAir{},edition:u64=0
 }
 struct LaSheet {
     job:LaOrder=LaOrder{}
@@ -13,6 +13,7 @@ struct LaSheet {
 }
 struct LaStream {
     detail:LaSheet=LaSheet{},margin:LaSheet=LaSheet{}
+    edition:u64=0
     pending:LaOrder=LaOrder{},last:i64= -1,guard:LaOrder=LaOrder{},queued:i64= -1
     prev:LaView=LaView{},tick:i64= -1,still:i64= -1,arrival:i64= -1
 }
@@ -22,7 +23,7 @@ fn la_worker(map:LaSurvey,orders:std.sync.Channel<LaOrder>,results:std.sync.Chan
         let q=try {orders.recv()?} catch {std.sync.ChannelClosed=>return}
         let f=LaScene{base:Vec.filled(1280*832,0u32),depth:Vec.filled(1280*832,0u16),
             surface:Vec.filled(0,0u32),pixels:Vec.filled(0,0u32),keys:Vec.filled(0,0u64)}
-        la_backdrop(mut f,map,q.pose,q.ms)
+        la_backdrop_weather(mut f,map,q.pose,q.ms,q.air)
         let page=LaSheet{job:q,rgb:move f.base,z:move f.depth}
         let _=results.try_send(move page)
     }
@@ -79,7 +80,7 @@ fn la_post(orders:std.sync.Channel<LaOrder>,q:LaOrder)->bool {
 }
 
 fn la_schedule(mut s:LaStream,orders:std.sync.Channel<LaOrder>,edges:std.sync.Channel<LaOrder>,
-        parallel:bool,v:LaView,ms:i64,wall:i64) {
+        parallel:bool,v:LaView,ms:i64,wall:i64,frame:LaScene,map:LaSurvey) {
     let target=la_ahead(v,s.prev,wall-s.tick,false)
     let outer=la_ahead(v,s.prev,wall-s.tick,true)
     // Centre a final, native-scale page once the camera comes to rest.
@@ -94,10 +95,14 @@ fn la_schedule(mut s:LaStream,orders:std.sync.Channel<LaOrder>,edges:std.sync.Ch
         (!la_current(s.guard,outer,ms,true) || wall-s.queued>=400)
     if need {
         let q=la_order(target,ms,false)
+        q.air=la_view_air(frame,map,q.pose)
+        q.edition=s.edition
         if la_post(orders,q) {s.pending=q;s.last=wall}
     }
     if guard && (parallel || !first) {
         let q=la_order(outer,ms,true)
+        q.air=la_view_air(frame,map,q.pose)
+        q.edition=s.edition
         if (if parallel {la_post(edges,q)} else {la_post(orders,q)}) {s.guard=q;s.queued=wall}
     }
 }
@@ -334,10 +339,11 @@ fn la_stream(mut f:LaScene,mut s:LaStream,map:LaSurvey,orders:std.sync.Channel<L
     let change=dirty || f.stamp<0
     for _ in 0i32..4 {
         let .Ok(page)=results.try_recv() else {break}
+        if page.job.edition!=s.edition {continue}
         if page.job.wide {s.margin=move page} else {s.detail=move page}
         change=true
     }
-    la_schedule(mut s,orders,edges,parallel,v,ms,wall)
+    la_schedule(mut s,orders,edges,parallel,v,ms,wall,f,map)
     if change {
         let hi=la_rect(s.detail.job,v)
         let lo=la_rect(s.margin.job,v)
@@ -348,7 +354,8 @@ fn la_stream(mut f:LaScene,mut s:LaStream,map:LaSurvey,orders:std.sync.Channel<L
             if wall-s.arrival<144 {return false}
         }
         s.arrival= -1
-        f.light=la_camera_sun(ms,v)
+        f.air=la_view_air(f,map,v)
+        f.light=la_camera_light(la_ground_time(ms),v,f.air.sky)
         // No extra scheduling for a stationary camera or a sparse view.
         // The last query size only chooses where to do identical work.
         let moved=f.pose.east!=v.east || f.pose.north!=v.north || f.pose.zoom!=v.zoom
