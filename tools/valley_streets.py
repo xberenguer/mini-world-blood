@@ -11,7 +11,11 @@ import re
 import struct
 
 import osmium
-import valley_roads as base
+
+if __package__:
+    from . import valley_roads as base
+else:
+    import valley_roads as base
 
 
 TYPES = ("residential", "unclassified", "living_street", "service")
@@ -25,7 +29,13 @@ EXCLUDE = {"no", "military", "private", "emergency", "delivery", "agricultural",
            "forestry", "customers", "permit"}
 
 
-def selected(way):
+def exposed(t):
+    if t.get("surface") not in PAVED or t.get("location") in ("underground", "indoor", "underwater"):
+        return False
+    return all(t.get(k, "no") in ("no", "0", "false") for k in ("tunnel", "indoor", "covered", "area"))
+
+
+def selected(way, *, subdivisions=False):
     t = way.tags
     h, name = t["highway"], t.get("name", "").strip()
     if h not in TYPES or (h == "service" and not name):
@@ -36,11 +46,14 @@ def selected(way):
         return False
     if h == "unclassified" and name in base.HARBOR and t.get("surface") == "asphalt":
         return False
-    if t.get("surface") not in PAVED or t.get("location") in ("underground", "indoor", "underwater"):
+    if not exposed(t):
         return False
-    if any(t.get(k, "no") not in ("no", "0", "false") for k in ("tunnel", "indoor", "covered", "area")):
-        return False
-    return not any(t.get(k) in EXCLUDE for k in ("access", "motor_vehicle", "vehicle", "motorcar"))
+    restrictions = {t.get(k) for k in ("access", "motor_vehicle", "vehicle", "motorcar")} & EXCLUDE
+    if subdivisions:
+        # A mapped street can exist behind a gate. Keep this separate
+        # from the original selection and from any notion of permission.
+        return h != "service" and restrictions == {"private"}
+    return not restrictions
 
 
 def interior(a, b):
@@ -51,43 +64,61 @@ def interior(a, b):
             TOP * Q + pad <= min(a[1], b[1]) and max(a[1], b[1]) < BOTTOM * Q - pad)
 
 
-def streets(pbf):
+def ways(pbf, extra=()):
     with pbf.open("rb") as source:
         if hashlib.file_digest(source, "sha256").hexdigest() != base.SHA:
             raise ValueError("Expected the pinned 2026-12-26 Nevada PBF")
     reader = osmium.FileProcessor(pbf, osmium.osm.NODE | osmium.osm.WAY,
                                   thread_pool=osmium.io.ThreadPool(1))
     reader.with_locations("sparse_mem_array").with_filter(osmium.filter.EntityFilter(osmium.osm.WAY))
-    reader.with_filter(osmium.filter.TagFilter(*[("highway", h) for h in TYPES]))
-    bins = [[] for _ in range(base.COLS * base.ROWS)]
-    kinds, widths = Counter(), Counter()
-    for way in reader:
-        if not selected(way):
-            continue
-        tags = way.tags
-        h = tags["highway"]
-        dm, basis = base.width(tags, 1)
-        if basis == "class width" and h in ("service", "living_street"):
-            dm = min(dm, 50)
-        bridge = tags.get("bridge", "no") not in ("no", "0", "false", "low_water_crossing")
-        layer = tags.get("layer", "")
-        layer = int(layer) if re.fullmatch(r"-?\d{1,2}", layer) else int(bridge)
-        flags = max(-5, min(6, layer)) + 8 + 16 * bridge
-        hits = 0
-        start = None
-        for node in way.nodes:
-            end = base.xy(node) if node.location.valid() else None
-            if start is not None and end is not None and not interior(start, end):
-                hits += base.append(bins, start, end, dm, 1, flags)
-            start = end
-        if hits:
-            kinds[h] += 1
-            widths[basis] += 1
+    reader.with_filter(osmium.filter.TagFilter(*[("highway", h) for h in TYPES], *extra))
+    return reader
+
+
+def stroke(tags):
+    dm, basis = base.width(tags, 1)
+    if basis == "class width" and tags["highway"] in ("service", "living_street"):
+        dm = min(dm, 50)
+    bridge = tags.get("bridge", "no") not in ("no", "0", "false", "low_water_crossing")
+    layer = tags.get("layer", "")
+    layer = int(layer) if re.fullmatch(r"-?\d{1,2}", layer) else int(bridge)
+    flags = max(-5, min(6, layer)) + 8 + 16 * bridge
+    return dm, basis, flags
+
+
+def edges(way):
+    start = None
+    for node in way.nodes:
+        end = base.xy(node) if node.location.valid() else None
+        if start is not None and end is not None and not interior(start, end):
+            yield start, end
+        start = end
+
+
+def clear_city(bins):
     for i, section in enumerate(bins):
         x = base.LEFT + i % base.COLS * base.SIDE
         y = base.TOP + i // base.COLS * base.SIDE
         if LEFT <= x <= RIGHT - base.SIDE and TOP <= y <= BOTTOM - base.SIDE:
             section.clear()
+
+
+def streets(pbf):
+    bins = [[] for _ in range(base.COLS * base.ROWS)]
+    kinds, widths = Counter(), Counter()
+    for way in ways(pbf):
+        if not selected(way):
+            continue
+        tags = way.tags
+        h = tags["highway"]
+        dm, basis, flags = stroke(tags)
+        hits = 0
+        for start, end in edges(way):
+            hits += base.append(bins, start, end, dm, 1, flags)
+        if hits:
+            kinds[h] += 1
+            widths[basis] += 1
+    clear_city(bins)
     print("candidate ways including fringe", dict(kinds), dict(widths))
     for x, y, expected in [(-8704, -1024, 499), (6144, 768, 492), (-768, -2560, 133),
                            (-3072, 5632, 29), (5632, 4608, 8), (6656, 10240, 0)]:
