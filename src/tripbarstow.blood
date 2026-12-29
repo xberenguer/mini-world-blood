@@ -1,0 +1,120 @@
+namespace projector
+
+// CHP via NWS Las Vegas, 6 February 2024 at 13:15 PST. The observation
+// establishes only one minute, direction and lane between I-40 and East
+// Main. The position, speeds, queue and ramp taper are modeled. See BARSTOW.md.
+const BARSTOW_START:i64=1707254100000
+const BARSTOW_END:i64=1707254160000
+const BARSTOW_GATE:f64=184430.0
+const BARSTOW_SPEED:f64=8.0
+
+priv fn trip_barstow_window(start:i64)->bool {
+    start>=BARSTOW_START-14400000 && start<BARSTOW_END
+}
+
+priv fn trip_barstow_control(replay:bool,now:i64,driver:f64)->bool {
+    replay && now>=BARSTOW_START && now<BARSTOW_END && driver>=237000.0 && driver<=246000.0
+}
+
+// Only the pinned TRS1 northbound segments from the I-40 deck to
+// the start of the off-ramp. Reuse the outside pavement as shoulders.
+priv fn trip_barstow_divider(segment:u64)->bool {
+    segment==161584 || segment==161586 || segment==161587 ||
+        segment==161589 || segment==161594 || segment==161596
+}
+
+// OSM 119371581 had two lanes on the report date. Lane index 0 is
+// California lane #2. Its vehicles change to #1 and back before the
+// East Main exit. Sample the curve separately for every axle and hitch.
+priv fn trip_barstow_side(s:f64,lane:i32)->f64 {
+    let align=roof_curve((s-184250.0)/90.0)*roof_curve((184865.0-s)/100.0)
+    let side=(1-lane).to_f64()*3.66-1.83*align
+    if lane!=0 {return side}
+    let merge=roof_curve((s-184444.0)/69.0)*roof_curve((184668.0-s)/98.0)
+    side-3.66*merge
+}
+
+priv fn trip_barstow_axle(north:[u8],streets:[u8],p:TripPass,delta:f64,lane:i32)->TripMatch {
+    let at=p.at+delta
+    let side=if lane<0 {p.side} else {trip_barstow_side(at,lane)}
+    trip_opposite_axle(north,streets,at,side)
+}
+
+// Preserve the upstream tickets through the narrow section. The
+// usual Barstow reduction in demand resumes at the East Main ramp.
+priv fn trip_barstow_rates_at(s:f64)->f64 {
+    if s<=183891.0 || s>=184791.0 {return s}
+    183891.0+900.0*roof_curve((s-184666.0)/125.0)
+}
+
+@derive(Copy)
+struct TripMerge {
+    key:i32= -1,arrival:f64=0.0,lag:f64=0.0
+}
+
+priv fn trip_barstow_index(key:i32,lane:i32)->u64 {
+    ((key%128)*2+lane).to_u64()
+}
+
+// Reconstruct the two existing departure streams. Merge in order of
+// unimpeded arrival at the 8 m/s section. Reserve the length of each
+// actual modeled vehicle, 2.5 m of clearance and 0.86 s of headway.
+// The minute has no period wrap. Include preceding demand so an
+// arbitrary replay seek returns the same backlog and vehicle colours.
+priv fn trip_barstow_slots(mut slots:[TripMerge]) {
+    let phase=trip_period(BARSTOW_START,24)
+    let base=[0.0f64;2]
+    let cursor=[0i32;2]
+    let left=[128i32;2]
+    let free=[0.0f64;2]
+    for lane in 0i32..2 {
+        let i=lane.to_u64()
+        let speed=22.4+2.75*lane.to_f64()
+        base[i]=trip_north_clock(BARSTOW_GATE,lane,false)-phase+
+            342.0/(speed+BARSTOW_SPEED)-171.0/speed
+        cursor[i]=std.f64.floor((-72.0-base[i])/1.5).to_i32()
+        free[i]=base[i]+1.5*cursor[i].to_f64()+trip_north_offset(cursor[i],lane)
+    }
+    let early=trip_north_rates(2,13.25)
+    let late=trip_north_rates(2,13.25+1.0/60.0)
+    let gate= -100.0f64
+    let previous=0.0f64
+    for _ in 0..256 {
+        let i=if free[0]<=free[1] {0u64} else {1}
+        let lane=i.to_i32()
+        let key=cursor[i]
+        let arrival=free[i]
+        cursor[i]+=1
+        left[i]-=1
+        free[i]=if left[i]==0 {1000000.0f64} else {
+            base[i]+1.5*cursor[i].to_f64()+trip_north_offset(cursor[i],lane)}
+        let truck=trip_north_truck(key,lane)
+        if trip_north_admit(183891.0,early,lane,key,truck)<=0.0 &&
+                trip_north_admit(183891.0,late,lane,key,truck)<=0.0 {continue}
+        let radius=if truck {10.1f64} else {2.4}
+        gate=std.f64.max(arrival,gate+0.86+(previous+radius+2.5)/BARSTOW_SPEED)
+        previous=radius
+        slots[trip_barstow_index(key,lane)]=TripMerge{key:key,arrival:arrival,lag:gate-arrival}
+    }
+}
+
+// Shift the start of a 171 m braking curve farther upstream to earn
+// the assigned delay. Every admitted vehicle keeps moving. A common
+// acceleration after the pinch separates the two lanes smoothly.
+priv fn trip_barstow_move(slots:[TripMerge],now:i64,key:i32,lane:i32,ordinary:f64)->(f64,bool) {
+    if lane>1 || slots.len()!=256 {return (ordinary,false)}
+    let q=slots[trip_barstow_index(key,lane)]
+    if q.key!=key {return (ordinary,false)}
+    let speed=22.4+2.75*lane.to_f64()
+    let shift=q.lag/(1.0/BARSTOW_SPEED-1.0/speed)
+    let time=(now-BARSTOW_START).to_f64()/1000.0-q.arrival-q.lag
+    let decel=time+shift/BARSTOW_SPEED
+    let duration=342.0/(speed+BARSTOW_SPEED)
+    if decel<= -duration {return (ordinary,false)}
+    let at=BARSTOW_GATE+BARSTOW_SPEED*time
+    if decel<0.0 {return (at-0.5*(speed-BARSTOW_SPEED)*decel*decel/duration,true)}
+    let release=time-155.0/BARSTOW_SPEED
+    if release<=0.0 {return (at,false)}
+    let push=std.f64.min((speed-BARSTOW_SPEED)/1.35,release)
+    (at+1.35*push*(release-0.5*push),false)
+}

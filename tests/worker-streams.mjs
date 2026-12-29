@@ -1606,9 +1606,9 @@ test('a code-only release refreshes both the worker and Wasm without changing ma
       view.slice(view.indexOf('const lotEdition ='),view.indexOf('const worker = new Worker')) +
       '({workerScript,revision,pavementEdition})', host);
     assert.equal(choice.pavementEdition, pavement);
-    assert.equal(choice.workerScript, './worker.js?v=20261229p' + expected);
-    const code = vm.runInNewContext(source + "\nreleasePath('./vegas.wasm?v=20261229p',build)", {self:{},build});
-    assert.equal(code, './vegas.wasm?v=20261229p' + expected);
+    assert.equal(choice.workerScript, './worker.js?v=20261229q' + expected);
+    const code = vm.runInNewContext(source + "\nreleasePath('./vegas.wasm?v=20261229q',build)", {self:{},build});
+    assert.equal(code, './vegas.wasm?v=20261229q' + expected);
   }
 });
 
@@ -1759,6 +1759,55 @@ test('an ordinary bookmark or unavailable archive uses the base map with zero re
   assert.equal(f.jobs.length,0);
   assert.equal(f.posts.at(-1).missing,true);
   assert.deepEqual([...f.current()],f.view.slice(0,3));
+});
+
+test('a remote NOAA delivery uses its own exact view, generation and camera clock', () => {
+  const bytes = 983172, start = 4096, buffer = new ArrayBuffer(start + bytes);
+  const host = {self:{}, Uint8Array, buffer, performance:{now:()=>0}};
+  const f = vm.runInNewContext(source + `
+    wasm={memory:{buffer},asyncify_get_state:()=>2,asyncify_stop_rewind(){}};
+    ({env,maps,enable:()=>historyFiles=['1','2']})
+  `,host);
+  const words = new Int32Array(buffer,0,275);
+  const tick = () => {
+    f.env.vegas_web_next(0,275);
+    return words[274];
+  };
+  const grid = new Uint8Array(bytes+22).fill(31).subarray(10,10+bytes);
+  grid[0]=47;
+  grid[bytes-1]=77;
+  const send = (revision,g=grid) => host.self.onmessage({data:{type:'grid',revision,grid:g}});
+  send(1);
+  assert.equal(tick(),0);
+  f.enable();
+  f.maps.set(62,Uint8Array.of(1));
+  send(1);
+  assert.equal(tick(),bytes);
+  assert.equal(words[273],1);
+  assert.equal(f.env.vegas_web_data(63,start,bytes),1);
+  assert.deepEqual(new Uint8Array(buffer,start),grid);
+  assert.ok(!f.maps.has(63));
+  assert.equal(tick(),-1);
+  send(2);
+  send(3,null);
+  send(2);
+  assert.equal(tick(),0);
+  assert.ok(!f.maps.has(63));
+  for (const [i,bad] of ['pending',grid.subarray(1),new Uint8Array(bytes+1)].entries()) {
+    send(4+i,bad);
+    assert.equal(tick(),-2);
+    assert.ok(!f.maps.has(63));
+  }
+  for (const id of [4,6]) {
+    send(10+id);
+    host.self.onmessage({data:{type:'input',event:[id,0,0,0]}});
+    assert.equal(tick(),0);
+    assert.ok(!f.maps.has(63) && f.maps.has(62));
+  }
+  send(20);
+  host.self.onmessage({data:{type:'view',view:[1707170160000,384,302]}});
+  assert.equal(tick(),0);
+  assert.ok(!f.maps.has(63));
 });
 
 test('historic clock waits for both verified files, tolerates proxy decompression and reuses the pair', async () => {

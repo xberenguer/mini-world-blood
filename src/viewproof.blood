@@ -3,7 +3,7 @@ namespace projector
 // Offline native frame or a short fixed-camera sequence. Keep this diagnostic out of the
 // portable and web source sets along with both desktop entry points.
 @derive(Copy,Eq)
-struct ViewProof {ms:i64,x:i32,y:i32,mountains:bool=false,
+struct ViewProof {ms:i64,x:i32,y:i32,mountains:bool=false,weather:bool=false,
     frames:i32=1,step:i64=0,left:i32=0,top:i32=0,width:i32=2560,height:i32=1664}
 
 // At most 13 decimal digits fit the simulation horizon. Check the
@@ -27,6 +27,7 @@ priv fn view_integer(s:str,lo:i64,hi:i64)->Option<i64> {
 fn view_proof_usage()->u8 needs {std.sys.Stdio} {
     std.sys.Stdio.eprintln("Use --view-proof TIMEMS PANX PANY · UTC ms 1577836800000..4102444800000 · x ${PAN_WEST}..${PAN_FAR_EAST} (down to ${PAN_FAR_WEST} with matching west.bin, or ${PAN_SUMMERLIN} with both v2 western maps) · y ${PAN_NORTH}..${PAN_FAR_SOUTH}")
     std.sys.Stdio.eprintln("Use --mountain-proof TIMEMS PANX PANY with the regional survey · x ${RIDGE_LEFT}..${RIDGE_RIGHT} · y ${RIDGE_TOP}..${RIDGE_BOTTOM}")
+    std.sys.Stdio.eprintln("Use --weather-proof TIMEMS PANX PANY with the regional survey and local station archive")
     std.sys.Stdio.eprintln("Use --mountain-sequence TIMEMS PANX PANY COUNT STEPMS LEFT TOP WIDTH HEIGHT · 1..240 frames · up to 384 MiB RGB")
     return 1
 }
@@ -34,7 +35,7 @@ fn view_proof_usage()->u8 needs {std.sys.Stdio} {
 fn view_proof_args(args:[str])->Option<ViewProof> {
     let sequence=args.len()==10 && args[0]=="--mountain-sequence"
     if !sequence && args.len()!=4 {return .None}
-    let wide=sequence || args[0]=="--mountain-proof"
+    let wide=sequence || args[0]=="--mountain-proof" || args[0]=="--weather-proof"
     if !wide && args[0]!="--view-proof" {return .None}
     let l=if wide {RIDGE_LEFT} else {PAN_SUMMERLIN}
     let r=if wide {RIDGE_RIGHT} else {PAN_FAR_EAST}
@@ -45,7 +46,7 @@ fn view_proof_args(args:[str])->Option<ViewProof> {
     let .Some(ms)=view_integer(args[1],1577836800000,4102444800000) else {return .None}
     let .Some(x)=view_integer(args[2],l.to_i64(),r.to_i64()) else {return .None}
     let .Some(y)=view_integer(args[3],t.to_i64(),b.to_i64()) else {return .None}
-    let q=ViewProof{ms:ms,x:x.to_i32(),y:y.to_i32(),mountains:wide}
+    let q=ViewProof{ms:ms,x:x.to_i32(),y:y.to_i32(),mountains:wide,weather:args[0]=="--weather-proof"}
     if sequence {
         let .Some(n)=view_integer(args[4],1,240) else {return .None}
         let .Some(step)=view_integer(args[5],1,86400000) else {return .None}
@@ -95,6 +96,8 @@ fn view_proof(q:ViewProof,day:[u32],night:[u32],md:[u32],mn:[u32],move map:South
         }
         city.pan=ridge_pan(q.x,q.y)
     }
+    let archive=vegas_archive(q.weather)
+    if q.weather {vegas_wash(mut city.ridges,archive.public_replay)}
     // Local timetable only. With no keys, pointer or held dial, both
     // the scene and LED phase use the requested millisecond directly.
     let rtc=rtc_load()
@@ -103,7 +106,19 @@ fn view_proof(q:ViewProof,day:[u32],night:[u32],md:[u32],mn:[u32],move map:South
         let time=q.ms+i.to_i64()*q.step
         // Reuse the actual live cache after frame zero. A static view may
         // legitimately keep the previous pixels with an empty damage list.
-        if !window_frame(mut city,day,night,md,mn,rtc,time,0,[],[]) ||
+        let ok=if q.weather {
+            if !window_start(mut city,day,night,md,mn,time,0,[],[]) {return 4}
+            let weather=vegas_select(archive.book,archive.scans,city.pan,time,time,city.dial,true,Conditions{})
+            if weather.source.at<=0 {
+                std.sys.Stdio.eprintln("No matching local observation at this time and place")
+                return 3
+            }
+            std.sys.Stdio.eprintln(vegas_source_text(weather.source,false))
+            if city.cache.south.solar.survey_center {web_sunlight_at(mut city,day,night,md,mn,weather.sky)}
+            window_selected(mut city,day,night,md,mn,rtc,time,weather,Observations{})
+            true
+        } else {window_frame(mut city,day,night,md,mn,rtc,time,0,[],[])}
+        if !ok ||
                 city.now!=time || city.phase!=time || city.pan.x!=q.x || city.pan.y!=q.y ||
                 !city.pan.valley || city.pan.mountains!=q.mountains ||
                 (i==0 && city.damage==0) || !ascii_frame(city.pixels) {
@@ -118,6 +133,13 @@ fn view_proof(q:ViewProof,day:[u32],night:[u32],md:[u32],mn:[u32],move map:South
         std.sys.Stdio.eprintln("${name} · ${q.width} × ${q.height} · UTC ms ${time} · camera ${q.x},${q.y}")
     }
     0
+}
+
+test "Weather proof requires an explicit flag and accepts the whole Las Vegas survey" {
+    let .Some(q)=view_proof_args(["--weather-proof","1707159329000","4069","-4620"]) else {assert false;return}
+    assert q.weather && q.mountains && q.ms==1707159329000 && q.x==4069 && q.y== -4620
+    assert view_proof_args(["--weather-proof","1707159329000","4069","-4620","path"]) is .None
+    assert view_proof_args(["--weather-proof","1707159329000","4069","-50000"]) is .None
 }
 
 test "View proof keeps signed half-steps and exact UTC milliseconds at both camera limits" {

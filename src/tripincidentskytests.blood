@@ -1,0 +1,84 @@
+namespace projector
+
+test "Incident skies require the replay notice, exact UTC windows and the local camera" {
+    for i in 0u64..3 {
+        let start=[1707254100000i64,1707397200000,1707406050000][i]
+        let end=[1707254160000i64,1707397260000,1707406104000][i]
+        let e=if i==0 {499504.0} else {609848.0}
+        let n=if i==0 {3860665.0} else {3918438.0}
+        let at=if i==0 {242036.258} else {111810.0}
+        let id=if i==0 {3i32} else {1}
+        for ms in [start-1,start,start+30000,end-1,end,end+86400000] {
+            let incident=trip_incident(true,true,true,ms,at)
+            let wx=trip_sky_sample(incident,ms,e,n)
+            let active=ms>=start && ms<end
+            assert (wx.mask==5)==active
+            if active {
+                assert wx.at==start
+                assert wx.rain_at<=ms && ms-wx.rain_at<=600000
+                assert wx.cloud_at<=ms && ms-wx.cloud_at<=1200000
+            }
+            assert trip_sky_sample(trip_incident(false,true,true,ms,at),ms,e,n).mask==0
+        }
+        assert trip_sky_sample(id,start-1,e,n).mask==0 && trip_sky_sample(id,end,e,n).mask==0
+        assert trip_sky_sample(0,start,e,n).mask==0
+        for offset in [-3000.0f64,3000.0] {
+            assert trip_sky_sample(id,start,e+offset,n).mask==0
+            assert trip_sky_sample(id,start,e,n+offset).mask==0
+        }
+    }
+}
+
+test "Incident skies preserve zero precipitation, cloud class and gaps across the regional grid" {
+    assert trip_sky_grid(0).len()==0
+    for t in [BARSTOW_START,TRIP_SKY_STOP,TRIP_SKY_RELEASE] {
+        let town=t==BARSTOW_START
+        let clear=t==TRIP_SKY_STOP
+        let e=if town {499500.0} else {609500.0}
+        let n=if town {3860500.0} else {3918500.0}
+        let s=trip_sky_sample(if town {3} else {1},t,e,n)
+        let b=trip_sky_grid(t)
+        let total=0i32
+        for row in -3i32..=3 {
+            for col in -3i32..=3 {
+                let r=region_echo(b,s,e+col.to_f64()*1000.0,n-row.to_f64()*1000.0)
+                assert r.top== -1 && r.depth== -1 && r.echo== -1
+                if std.i32.abs(row)==3 || std.i32.abs(col)==3 {
+                    assert r.rate== -1 && r.cover== -1 && r.state== -1
+                    continue
+                }
+                assert r.rate>=0 && (r.rate>0)==town
+                assert r.state==(if clear {0} else {3}) && r.cover==(if clear {0} else {100})
+                total+=r.rate
+            }
+        }
+        if town {
+            assert total==6100 && region_echo(b,s,e+2000.0,n).rate==500
+            assert region_echo(b,s,e,n-2000.0).rate==340 && region_echo(b,s,e,n+2000.0).rate==160
+        } else {assert total==0}
+        let cloud=s
+        cloud.mask=4
+        assert region_echo(b,cloud,e,n).rate== -1
+        assert region_echo([],s,e,n).cover== -1
+    }
+}
+
+test "Incident skies feed the browser weather summary and the native lighting from the same scan" {
+    let feed=region_input()
+    feed.status=2
+    let wind=region_wind(feed.latest)
+    for i in 0u64..3 {
+        let t=[1707254130000i64,1707397230000,1707406079000][i]
+        let e=if i==0 {499504.0} else {609848.0}
+        let n=if i==0 {3860665.0} else {3918438.0}
+        let s=trip_sky_sample(if i==0 {3} else {1},t,e,n)
+        let b=trip_sky_grid(s.at)
+        let air=region_local(feed.latest,wind,b,s,e,n)
+        let fields=region_summary(feed,air,t,s)
+        assert fields[0]==2 && fields[3]== -1 && fields[9]==0 && fields[12]== -1
+        assert fields[10]==[190i32,0,0][i] && fields[11]==[100i32,0,100][i]
+        assert fields[13]==[210i32,270,239][i] && fields[14]==[395i32,395,244][i]
+        assert air.sky.rain==(i==0) && (air.surface>0)==(i==0) && air.snow==0
+        assert (trip_beam(air.sky)<0.2)==(i!=1)
+    }
+}

@@ -1,0 +1,149 @@
+namespace projector
+
+// Ballona Interceptor, local Pacific dates Feb 3-5, 2024 only. The
+// county documented the operating modes and the remaining south
+// barrier on Feb 5. The two changeovers are replay brackets, not
+// observations of deployment or breakage. See docs/la/BALLONA.md.
+priv fn bol_mode(ms:i64)->i32 {
+    if ms<1706947200000 || ms>=1707206400000 {return 0}
+    if ms<1707072660000 {return 1}
+    if ms<1707120000000 {return 3}
+    2
+}
+
+// Path stations from the receiving end toward shore, upstream and
+// across in metres. North arc follows the returns from the dry survey.
+// South is illustrative between the intake and the opposite bank.
+const BOL_ARMS:[(f64,f64,f64);11]=[
+    (71.0, -26.2, -30.2),(75.0, -22.0, -34.8),(80.0, -16.2, -41.5),
+    (85.0, -12.5, -47.0),(90.0, -7.5, -52.9),(95.0, -3.7, -58.0),
+    (100.0, -0.5, -62.4),(110.0,4.8, -68.8),(120.0,8.7, -73.2),
+    (130.0,11.3, -75.3),(139.0,13.0, -77.0)]
+
+priv fn bol_arm(north:bool,t:f64)->(f64,f64) {
+    let j=std.f64.clamp(t,0.0,10.0)
+    let i=std.num.min(9u64,j.to_u64())
+    let f=j-i.to_f64()
+    let (u,n,s)=BOL_ARMS[i]
+    let (a,b,c)=BOL_ARMS[i+1]
+    (u+f*(a-u),if north {n+f*(b-n)} else {s+f*(c-s)})
+}
+
+priv fn bol_boom(mut g:[u32],d:[u16],v:LaView,l:BasinLight,north:bool) {
+    let edge=sun_pixel(0x183e46,0x101f33,l.sky)
+    let cord=sun_pixel(0xadd4cc,0x324650,l.sky)
+    let float_ink=sun_pixel(0xf3b353,0x594436,l.sky)
+    let z=v.zoom
+    let (u,w)=bol_arm(north,0.0)
+    let a=bol_pin(v,u,w,0.1)
+    for i in 1i32..=10 {
+        let (x,y)=bol_arm(north,i.to_f64())
+        let b=bol_pin(v,x,y,0.1)
+        la_brush(mut g,d,v,a,b,0.46*z,edge,249,false)
+        la_brush(mut g,d,v,a,b,0.24*z,cord,245,false)
+        la_oval(mut g,d,bol_pin(v,x,y,0.38),z*0.28,z*0.23,float_ink,253)
+        a=b
+    }
+}
+
+// An hour around the upstream high-flow report. The particles illustrate
+// the collection principle. Neither debris counts nor speed are measured.
+const BOL_START:i64=1707168600000
+const BOL_STOP:i64=1707172200000
+
+priv fn bol_track(at:f64,age:f64)->(f64,f64) {
+    let (u,w)=bol_arm(false,at)
+    // Float down to this point, then follow the same curved barrier
+    // that we draw. End inside the belt at the mouth of the catamaran.
+    if age<0.7 {return (u+112.0*(0.7-age),w+0.25)}
+    let (a,b)=bol_arm(false,at*(1.0-age)/0.3)
+    (a,b+0.25)
+}
+
+priv fn bol_drift(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64) {
+    let time=(ms-BOL_START).to_i32()
+    let fade=std.num.min(256,std.num.min(time,3600000-time)/12)
+    let foam=sun_pixel(0xd9eee4,0x435769,l.sky)
+    let wood=sun_pixel(0xc18c51,0x34313a,l.sky)
+    let twig=sun_pixel(0x644835,0x21202a,l.sky)
+    for j in 0i32..42 {
+        let seed=grain(j,204)
+        let at=1.4+(seed%716).to_f64()*0.01
+        let period=77500+seed%17400
+        let age=((time+grain(j,205)*7)%period).to_f64()/period.to_f64()
+        let (u,w)=bol_track(at,age)
+        let p=bol_pin(v,u,w,0.08)
+        if !grand_in(p,v.zoom*1.5+1.0) {continue}
+        let (a,b)=bol_track(at,age-0.025)
+        let z=v.zoom
+        let alpha=(std.f64.clamp(age*12.0,0.0,1.0)*fade.to_f64()).to_i32()
+        la_brush(mut g,d,v,p,bol_pin(v,a,b,0.0),0.14*z,foam,alpha*3/5,false)
+        la_oval(mut g,d,p,z*(0.16+(seed%23).to_f64()*0.01),0.21*z,twig,alpha)
+        la_oval(mut g,d,bol_pin(v,u,w,0.29),0.21*z,0.15*z,if j%5==0 {foam} else {wood},alpha)
+    }
+}
+
+// 74 x 29 x 18 ft operating vessel. Survey axis ~39.7 degrees north
+// of UTM east. Model the steel hulls, six open containers, conveyor
+// and two solar strips as original simple solids without lettering.
+priv fn bol_deck(v:LaView,x:f64,y:f64,h:f64)->MapPin {
+    bol_pin(v,60.8+0.9825*x-0.1861*y, -30.3+0.1861*x+0.9825*y,h)
+}
+
+priv fn bol_top(mut g:[u32],d:[u16],v:LaView,
+        x:f64,b:f64,y:f64,e:f64,h:f64,ink:u32) {
+    la_plane(mut g,d,bol_deck(v,x,y,h),bol_deck(v,b,y,h),bol_deck(v,b,e,h),
+        bol_deck(v,x,e,h),ink,256)
+}
+
+priv fn bol_collector(mut g:[u32],d:[u16],v:LaView,l:BasinLight) {
+    let trim=sun_pixel(0xf5f3dc,0x565963,l.sky)
+    let side=sun_pixel(0x9baead,0x333746,l.sky)
+    let wall=sun_pixel(0x357484,0x202d3a,l.sky)
+    let panel=sun_pixel(0x214067,0x12192b,l.sky)
+    let bin=sun_pixel(0x85553d,0x262533,l.sky)
+    let belt=sun_pixel(0x244048,0x131f2c,l.sky)
+    bol_top(mut g,d,v, -10.9,6.6, -4.4,4.4,1.5,wall)
+    bol_top(mut g,d,v, -9.6,3.2, -2.6,2.6,2.7,side)
+    for i in 0i32..3 {
+        let x= -9.4+4.24*i.to_f64()
+        for y in [ -2.4f64,0.12] {
+            bol_top(mut g,d,v,x,x+4.0,y,y+2.27,2.75,tint(bin,i*11-8))
+        }
+    }
+    la_plane(mut g,d,bol_deck(v,11.2, -2.0,0.0),bol_deck(v,11.2,2.0,0.0),
+        bol_deck(v,1.6,2.0,4.1),bol_deck(v,1.6, -2.0,4.1),belt,256)
+    for s in [1.0f64, -1.0] {
+        let y=s*4.4
+        let r=s*2.32
+        let a=bol_deck(v, -11.28,y,3.4)
+        let b=bol_deck(v,10.2,y,3.4)
+        la_plane(mut g,d,a,b,bol_deck(v,11.28,y,0.0),bol_deck(v, -11.28,y,0.0),side,256)
+        la_plane(mut g,d,a,bol_deck(v, -11.28,r,3.4),bol_deck(v, -11.28,r,0.0),
+            bol_deck(v, -11.28,y,0.0),wall,256)
+        bol_top(mut g,d,v, -11.28,10.2,y,r,3.4,trim)
+        la_brush(mut g,d,v,a,b,0.22*v.zoom,trim,256,false)
+        bol_top(mut g,d,v, -8.9,6.9,s*4.1,s*2.5,4.8,panel)
+        if v.zoom>=3.0 {
+            for x in [ -5.0f64, -1.0,3.0] {
+                la_brush(mut g,d,v,bol_deck(v,x,s*4.1,4.8),bol_deck(v,x,s*2.5,4.8),
+                    0.08*v.zoom,side,210,false)
+            }
+        }
+        la_brush(mut g,d,v,bol_deck(v,11.2,s*2.0,0.2),bol_deck(v,1.6,s*2.0,4.25),
+            0.15*v.zoom,side,248,false)
+    }
+    bol_top(mut g,d,v, -11.28, -9.6, -4.4,4.4,3.45,trim)
+    bol_top(mut g,d,v,1.9,3.7, -4.0,4.0,5.49,trim)
+}
+
+fn la_ballona(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64) {
+    let mode=bol_mode(ms)
+    if mode==0 || v.zoom<0.8 || !bol_visible(v) || g.len()!=1280*832 || d.len()!=g.len() {return}
+    let p=bol_deck(v,0.0,0.0,0.0)
+    if !grand_in(p,49.0*v.zoom+3.0) {return}
+    if mode&1!=0 {bol_boom(mut g,d,v,l,true)}
+    if mode&2!=0 {bol_boom(mut g,d,v,l,false)}
+    if ms>=BOL_START && ms<BOL_STOP && v.zoom>=1.5 {bol_drift(mut g,d,v,l,ms)}
+    if grand_in(p,5.2*v.zoom+2.0) {bol_collector(mut g,d,v,l)}
+}

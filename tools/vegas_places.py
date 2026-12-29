@@ -59,26 +59,36 @@ STOPS = (
 )
 
 
+# These explicit choices also set the clock. Only the running projector
+# can acknowledge one, after checking the local release and required maps.
+REPLAYS = (
+    (201, "Replay rain here", "Feb 5, 2024"),
+    (202, "Replay clear here", "Feb 12, 2024"),
+    (203, "Replay Bellagio wind hold", "Dec 31, 2021"),
+    (204, "Replay Flamingo Wash low", "Feb 3, 2024"),
+    (205, "Replay Flamingo Wash peak", "Feb 5, 2024"),
+)
+
 ROAD_ALIASES = {63: "i15 interstate 15", 64: "i15 interstate 15 las vegas blvd",
                 65: "i15 interstate 15 us93 us-93 apex garnet"}
 
 
 def matches(text):
     words = text.casefold().split()
-    return [row for row in STOPS
+    return [row for row in STOPS + REPLAYS
             if all(w in (" ".join(row[1:]).casefold() + " " + ROAD_ALIASES.get(row[0], ""))
                    for w in words)]
 
 
 def publish(code):
-    """Publish one short-lived, owner-only request without touching the clock."""
+    """Send one short-lived, owner-only choice through the camera mailbox."""
     root = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
     if not root.is_absolute():
         raise OSError("Open Vegas Places in your desktop session.")
     info = root.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise OSError("This session needs a private runtime directory.")
-    if code not in {row[0] for row in STOPS}:
+    if code not in {row[0] for row in STOPS + REPLAYS}:
         raise ValueError("Unknown camera")
     target = root / "vegas-ascii.place"
     with tempfile.TemporaryDirectory(dir=root, prefix=".vegas-place-") as work:
@@ -166,7 +176,7 @@ def picker():
         body.set_margin_end(15)
         body.set_margin_top(2)
         window.set_child(body)
-        search = Gtk.SearchEntry(placeholder_text="Search the Strip, Lake Mead, Red Rock…")
+        search = Gtk.SearchEntry(placeholder_text="Search the Strip, Lake Mead, replays…")
         search.add_css_class("query")
         body.append(search)
         scroll = Gtk.ScrolledWindow(vexpand=True)
@@ -231,7 +241,7 @@ def picker():
             except OSError as e:
                 report(str(e), True)
                 return
-            report("Moving the camera…")
+            report("Opening weather replay…" if row.code >= 201 else "Moving the camera…")
             body.set_sensitive(False)
             GLib.timeout_add(40, confirm)
 
@@ -277,7 +287,7 @@ def main():
     action.add_argument("--go", metavar="NAME", help="visit a named place without opening the picker")
     args = parser.parse_args()
     if args.list:
-        for _, name, region in STOPS:
+        for _, name, region in STOPS + REPLAYS:
             print(f"{name} · {region}")
         return 0
     if args.go is None:

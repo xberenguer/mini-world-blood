@@ -1,0 +1,84 @@
+namespace projector
+
+test "LA Veterans Memorial Stadium assisted pickup uses only the published Sunday hours" {
+    let v=LaView{east:9425.0,north: -25150.0,zoom:7.0}
+    let a=la_date(VET_OPEN)
+    let b=la_date(VET_CLOSE)
+    assert a.year==2024 && a.month==2 && a.day==4 && a.hour==8 && a.minute==0 && a.offset== -480
+    assert b.year==2024 && b.month==2 && b.day==4 && b.hour==21 && b.minute==0 && b.offset== -480
+    assert !vet_visible(v,VET_OPEN-1) && vet_visible(v,VET_OPEN)
+    assert vet_visible(v,VET_CLOSE-1) && !vet_visible(v,VET_CLOSE)
+    assert !vet_visible(v,VET_OPEN+86400000) && !vet_visible(v,1738684800000)
+    assert !vet_visible(LaView{},VET_OPEN)
+    assert !vet_visible(LaView{east:v.east,north:v.north,zoom:0.5},VET_OPEN)
+}
+
+test "LA Veterans queue never overlaps and the four handoffs take place at rest" {
+    let prior=vet_position( -47.0)
+    for i in -469i32..=900 {
+        let age=i.to_f64()/10.0
+        let y=vet_position(age)
+        assert y>=prior && y-prior<0.37
+        assert y>= -51.0 && y<=51.0
+        if age>=24.0 && age<=64.0 {assert y==0.0}
+        if age>=43.0 {assert y-vet_position(age-90.0)>=11.0}
+        prior=y
+    }
+    assert vet_position(0.0)== -11.0 && vet_position(90.0)==51.0
+}
+
+test "LA Veterans leaves other times, near buildings and off-camera views alone" {
+    let v=LaView{east:9425.0,north: -25150.0,zoom:24.0}
+    let t=1707092700000i64
+    let a=Vec.filled(1280*832,0x4c5256u32)
+    let d=Vec.filled(a.len(),0u16)
+    let l=BasinLight{}
+    let wet=la_wetness(0.85,0.5)
+    for ms in [VET_OPEN-1,VET_CLOSE,t+86400000] {la_veterans(mut a,d,v,l,ms,wet)}
+    la_veterans(mut a,d,LaView{},l,t,wet)
+    la_veterans(mut a[0..19],d,v,l,t,wet)
+    la_veterans(mut a,d[0..15],v,l,t,wet)
+    for i in 0u64..a.len() {assert a[i]==0x4c5256 && d[i]==0}
+    let k=416u64*1280+640
+    d[k]=1
+    la_veterans(mut a,d,v,l,t,wet)
+    assert a[k]==0x4c5256 && d[k]==1 && a[k+1]!=0x4c5256
+}
+
+test "LA Veterans rain, dark, motion, camera clipping and rewind retain printable output" {
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(a.len(),0u32)
+    let d=Vec.filled(a.len(),0u16)
+    let v=LaView{east:9425.125,north: -25150.125,zoom:7.0}
+    let ms=1707092700000i64
+    let l=basin_light(la_date(ms),Conditions{})
+    let wet=la_wetness(0.86,0.49)
+    la_veterans(mut a,d,v,l,ms,wet)
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    assert project(mut out,a,mut keys,mut tiles)==512*238 && ascii_frame(out)
+    for (dx,dy) in [(18i32, -17i32),(602,15),( -651,2),(0,412),(0, -403),(0,0)] {
+        let q=la_ground(v,640.0+dx.to_f64(),416.0+dy.to_f64())
+        let pan=LaView{east:q.x,north:q.y,zoom:v.zoom}
+        for i in 0u64..b.len() {b[i]=0}
+        la_veterans(mut b,d,pan,l,ms,wet)
+        for j in 0i32..832 {
+            let y=j+dy
+            if y<0 || y>=832 {continue}
+            for i in 0i32..1280 {
+                let x=i+dx
+                if x<0 || x>=1280 {continue}
+                assert b[(j*1280+i).to_u64()]==a[(y*1280+x).to_u64()]
+            }
+        }
+    }
+    for (now,rain) in [(ms+3100,true),(ms,true),(ms,false),(ms,true),
+            (1707105390000,true),(ms,true)] {
+        for i in 0u64..b.len() {b[i]=0}
+        let sun=basin_light(la_date(now),Conditions{})
+        la_veterans(mut b,d,v,sun,now,if rain {wet} else {LaWetness{}})
+        assert project(mut out,b,mut keys,mut tiles)>2 && ascii_frame(out)
+        if now==ms && rain {assert project(mut out,a,mut keys,mut tiles)==0}
+    }
+}

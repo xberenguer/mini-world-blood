@@ -1,0 +1,189 @@
+namespace projector
+
+// Long Beach, Sunday 4 February 2024, 08:00–21:00 PST. The published
+// assisted filling hours are historical. The queue, work lights and
+// handoffs are an illustration on open pavement, not a dispatch log.
+const VET_OPEN:i64=1707062400000
+const VET_CLOSE:i64=1707109200000
+
+// Local metres across and along the aisle in Lot M. In B23 the two
+// parallel bright bands sit about 7.7 m either side of this center.
+priv fn vet_at(v:LaView,x:f64,y:f64,h:f64)->MapPin {
+    la_xy(v,9425.0+x+0.016*y, -25150.0+y-0.016*x,h)
+}
+
+priv fn vet_visible(v:LaView,ms:i64)->bool {
+    if ms<VET_OPEN || ms>=VET_CLOSE || v.zoom<0.95 || v.zoom>48.0 {return false}
+    grand_in(vet_at(v,0.0,0.0,0.0),20.0*v.zoom+3.0)
+}
+
+priv fn vet_block(mut g:[u32],d:[u16],v:LaView,x:f64,y:f64,w:f64,r:f64,
+        low:f64,top:f64,ink:u32,power:i32) {
+    let a=vet_at(v,x-w,y-r,top)
+    let b=vet_at(v,x+w,y-r,top)
+    let c=vet_at(v,x-w,y+r,top)
+    let u=vet_at(v,x-w,y-r,low)
+    la_plane(mut g,d,a,b,vet_at(v,x+w,y-r,low),u,twilight(ink,0x141929,194),power)
+    la_plane(mut g,d,a,c,vet_at(v,x-w,y+r,low),u,twilight(ink,0x141929,146),power)
+    la_plane(mut g,d,a,b,vet_at(v,x+w,y+r,top),c,ink,power)
+}
+
+priv fn vet_aisle(mut g:[u32],d:[u16],v:LaView,l:BasinLight) {
+    let z=v.zoom
+    let steel=sun_pixel(0xe1ded3,0x838a8d,l.sky)
+    for side in [ -1.0f64,1.0] {
+        let x=7.7*side
+        la_brush(mut g,d,v,vet_at(v,x, -54.0,0.0),vet_at(v,x,54.0,0.0),0.065*z,steel,132,false)
+        if z>=3.0 {
+            for i in -16i32..=16 {
+                let y=3.0*i.to_f64()
+                la_brush(mut g,d,v,vet_at(v,x-4.8,y,0.0),vet_at(v,x+4.8,y,0.0),0.04*z,steel,124,false)
+            }
+        }
+        for i in -5i32..=5 {
+            if side>0.0 && i==0 {continue}
+            let y=i.to_f64()*6.0-1.8
+            let u=vet_at(v,side*2.63,y,0.0)
+            let tip=vet_at(v,side*2.63,y,0.82)
+            la_oval(mut g,d,u,z*0.14,z*0.08,0x292337,204)
+            la_brush(mut g,d,v,u,tip,z*0.145,0xff6820,255,false)
+            if z>=5.0 {la_oval(mut g,d,tip,z*0.06,z*0.05,0xffedd2,247)}
+        }
+    }
+}
+
+// Each car comes to a stop behind its predecessor, then moves up to
+// receive four bags. Slow down at the cones and clear the loading area
+// before the vehicle behind can move. The clock has no mutable phase.
+priv fn vet_position(age:f64)->f64 {
+    if age<0.0 {return -51.0+40.0*roof_curve((age+47.0)/22.0)}
+    if age<24.0 {return -11.0+11.0*roof_curve((age-8.0)/12.0)}
+    51.0*roof_curve((age-67.0)/21.0)
+}
+
+priv fn vet_pickup(mut g:[u32],d:[u16],v:LaView,l:BasinLight,wet:LaWetness,age:f64,id:i32) {
+    let y=vet_position(age)
+    let z=v.zoom
+    let p=vet_at(v,0.0,y,0.0)
+    let fade=lamp_fade(((51.0-std.f64.abs(y))*100.0).to_i32(),700)
+    if fade==0 || !grand_in(p,z*3.0+3.0) {return}
+    let paint=[0xbce0ebu32,0xd65e44,0xf4e7c1,0x52b7b6,0x7293bc]
+    let tone=paint[(id%5).to_u64()]
+    let ink=sun_pixel(tone,twilight(tone,0x29304a,148),l.sky)
+    let night=grand_night(l)
+    let on=std.num.max(night,(210.0*wet.falling).to_i32())*fade/256
+    let stop=y>= -13.0 && y<=0.0
+    if on>0 {grand_halo(mut g,d,vet_at(v,0.0,y+4.6,0.0),z*1.56,0xffebb8,on)}
+    la_oval(mut g,d,p,z*1.06,z*0.61,0x080d14,fade*3/4)
+    if l.strength>0 && std.f64.abs(l.shift.x)+std.f64.abs(l.shift.y)<1.0 {
+        let q=MapPin{x:p.x+l.shift.x*z*1.68,y:p.y+l.shift.y*z*1.68}
+        la_oval(mut g,d,q,z*0.91,z*0.55,0x21243a,l.strength*fade/256)
+    }
+    vet_block(mut g,d,v,0.0,y,1.01,2.72,0.28,1.20,ink,fade)
+    vet_block(mut g,d,v,0.0,y+0.59,0.93,1.16,1.20,1.83,0x203b4b,fade)
+    vet_block(mut g,d,v,0.0,y+0.55,0.92,1.0,1.83,1.96,ink,fade)
+    vet_block(mut g,d,v,0.0,y-1.60,0.83,0.88,1.20,1.21,0x37343c,fade)
+    let bags=std.num.clamp(((age-24.0)/10.0+0.5).to_i32(),0,4)
+    for j in 0i32..bags {
+        let x=(j%2).to_f64()*0.72-0.36
+        let u=y-1.14-(j/2).to_f64()*0.74
+        la_oval(mut g,d,vet_at(v,x,u,1.32),z*0.156,z*0.098,0xf1dca2,fade)
+    }
+    for s in [ -1.0f64,1.0] {
+        la_oval(mut g,d,vet_at(v,s*0.76,y+2.72,1.05),0.106*z,0.079*z,0xfffbd0,on)
+        la_oval(mut g,d,vet_at(v, -1.01,y+s*1.74,0.32),z*0.114,z*0.107,0x161528,fade)
+        let tail=vet_at(v,s*0.76,y-2.72,0.93)
+        let glow=if stop {fade} else {on/2}
+        grand_halo(mut g,d,tail,0.38*z,0xff2606,glow)
+        la_oval(mut g,d,tail,0.082*z,0.081*z,if stop {0xff5228u32} else {0xc53b23},fade)
+        let echo=vet_at(v,s*0.76,y-2.85, -0.92)
+        la_oval(mut g,d,echo,0.116*z,0.212*z,0xff4735,(wet.surface*glow.to_f64()*0.62).to_i32())
+    }
+}
+
+priv fn vet_shelter(mut g:[u32],d:[u16],v:LaView,l:BasinLight,y:f64,light:u32) {
+    let ink=sun_pixel(light,twilight(light,0x38516c,155),l.sky)
+    let shade=twilight(ink,0x242949,174)
+    let top=vet_at(v,8.0,y,4.06)
+    let a=vet_at(v,5.1,y-3.0,2.42)
+    let b=vet_at(v,10.9,y-3.0,2.42)
+    let c=vet_at(v,5.1,y+3.0,2.42)
+    let e=vet_at(v,10.9,y+3.0,2.42)
+    for s in [ -1.0f64,1.0] {
+        for x in [5.1f64,10.9] {
+            let u=vet_at(v,x,y+s*3.0,0.0)
+            let q=vet_at(v,x,y+s*3.0,2.42)
+            la_brush(mut g,d,v,u,q,v.zoom*0.037,0xf9e9ce,220,false)
+        }
+    }
+    la_plane(mut g,d,b,e,c,top,ink,256)
+    la_plane(mut g,d,a,b,top,a,twilight(ink,shade,176),256)
+    la_plane(mut g,d,a,c,top,a,shade,256)
+    la_brush(mut g,d,v,a,b,v.zoom*0.079,0xffdfa1,224,false)
+    la_brush(mut g,d,v,a,c,v.zoom*0.079,0xfabba0,201,false)
+}
+
+priv fn vet_fill(mut g:[u32],d:[u16],v:LaView,l:BasinLight,t:f64) {
+    let z=v.zoom
+    // A shovel swings from the base of the mound to the waiting sack.
+    let beat=t*std.f64.TAU/5.0
+    let lift=0.5-0.5*std.f64.cos(beat)
+    let u=vet_at(v,6.49,5.20,0.0)
+    let blade=vet_at(v,6.41,6.22-2.0*lift,0.12+lift+0.58*std.f64.abs(std.f64.sin(beat)))
+    grand_person(mut g,d,v,l,u,5,256,0.36)
+    la_oval(mut g,d,vet_at(v,6.49,5.20,1.62),z*0.10,z*0.059,0xffc133,240)
+    la_brush(mut g,d,v,vet_at(v,6.28,5.09,1.25),blade,0.041*z,0xe5c7a3,244,false)
+    la_oval(mut g,d,blade,0.107*z,0.072*z,if std.f64.sin(beat)>0.0 {0xffc780u32} else {0xb2c4ca},238)
+    let phase=std.f64.clamp(t-24.0,0.0,40.0)
+    let age=phase-10.0*std.f64.floor(phase/10.0)
+    let reach=roof_curve((age-0.5)/3.9)-roof_curve((age-5.4)/4.1)
+    let stride=std.f64.sin(age*std.f64.TAU*0.9)
+    let x=5.38-4.13*reach
+    let y= -2.03+0.36*reach
+    let p=vet_at(v,x,y,0.0)
+    grand_person(mut g,d,v,l,p,1,256,stride)
+    la_oval(mut g,d,vet_at(v,x,y,1.59),z*0.105,z*0.069,0xf7cc39,247)
+    if phase>0.0 && phase<40.0 && age<5.0 {
+        let h=0.94+0.31*reach
+        la_oval(mut g,d,vet_at(v,x-0.39,y,h),z*0.18,z*0.114,0xf1dca2,256)
+    }
+}
+
+fn la_veterans(mut g:[u32],d:[u16],v:LaView,l:BasinLight,ms:i64,wet:LaWetness) {
+    if !vet_visible(v,ms) || g.len()!=1280*832 || d.len()!=g.len() {return}
+    let z=v.zoom
+    let sec=(ms-VET_OPEN)/1000
+    let id=(sec/90).to_i32()
+    let t=((ms-VET_OPEN)%90000).to_f64()/1000.0
+    let night=grand_night(l)
+    vet_aisle(mut g,d,v,l)
+    for (x,y) in [(4.42f64, -8.65f64),( -4.35,5.7)] {
+        let a=vet_at(v,x,y,0.0)
+        let b=vet_at(v,x,y,5.21)
+        grand_halo(mut g,d,a,z*3.87,0xffcb77,night)
+        vet_block(mut g,d,v,x,y,0.62,0.82,0.0,0.8,0xdb992e,246)
+        la_brush(mut g,d,v,a,b,z*0.041,0xd0bb93,238,false)
+        grand_halo(mut g,d,b,z*0.62,0xffda92,night)
+        la_oval(mut g,d,b,z*0.21,z*0.105,0xfff7d9,253)
+        la_oval(mut g,d,vet_at(v,x,y, -5.21),z*0.22,z*0.49,
+            0xffd590,(night.to_f64()*wet.surface*0.66).to_i32())
+    }
+    // Sand and covered work tables stand east of the pickup lane.
+    for j in 0i32..5 {
+        let h=j.to_f64()*0.45
+        let ink=twilight(0xffda86,0xa6673c,54*(j+1).to_u32()/2)
+        la_oval(mut g,d,vet_at(v,8.3,8.1,h),z*(1.52-0.54*h),z*(0.97-0.33*h),
+            sun_pixel(ink,twilight(ink,0x644439,107),l.sky),248)
+    }
+    for i in 0i32..3 {
+        let x=4.45+i.to_f64()*1.42
+        vet_block(mut g,d,v,x,3.57,0.62,0.88,0.0,1.07,0xead698,235)
+    }
+    vet_block(mut g,d,v,5.99, -1.96,0.4,0.96,0.0,0.91,0xc7b897,231)
+    vet_block(mut g,d,v,5.99, -4.68,0.4,0.96,0.0,0.91,0xc7b897,231)
+    vet_shelter(mut g,d,v,l, -0.07,0xf3f3dd)
+    vet_shelter(mut g,d,v,l, -6.31,0x44c1c4)
+    vet_fill(mut g,d,v,l,t)
+    vet_pickup(mut g,d,v,l,wet,t,id)
+    if VET_CLOSE-ms>90000 {vet_pickup(mut g,d,v,l,wet,t-90.0,id+1)}
+}

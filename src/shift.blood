@@ -30,7 +30,7 @@ fn clock_next(queue:u64)->i32 {
 // dropped frames and the keyboard repeat preference cannot change distance.
 @derive(Copy)
 struct CityDial {
-    value:i64=0,origin:i64=0,start:i64=0,pulse:i64=0
+    value:i64=0,origin:i64=0,start:i64=0,pulse:i64=0,replay:i64=0
     contact:u64=0,direction:i64=0,running:bool=false,notify:bool=false,serial:i32=0,home:bool=false
 }
 
@@ -39,8 +39,20 @@ fn city_moment(real:i64,value:i64)->i64 {
     real+if relative>0 {relative-86400000} else {relative}
 }
 
+// A deliberate replay follows the real clock from an earlier instant.
+// Its minute, hour and hold controls can cross midnight in either
+// direction. Ordinary use keeps the rolling 24-hour window.
+fn dial_step(replay:i64,value:i64)->i64 {
+    if replay==0 {value%86400000} else {value}
+}
+
 fn selected_time(real:i64,dial:CityDial)->i64 {
-    city_moment(real,dial.value)
+    if dial.replay!=0 {real+dial.replay+dial.value} else {city_moment(real,dial.value)}
+}
+
+fn dial_replay(mut d:CityDial,target:i64,real:i64,ms:i64) {
+    dial_key(mut d,3,ms)
+    d.replay=target-real
 }
 
 fn dial_distance(age:i64)->i64 {
@@ -65,7 +77,7 @@ fn dial_tick(mut d:CityDial,ms:i64) {
     if !d.running {return}
     if ms<d.start || ms-d.pulse>=350 {finish_dial(mut d);return}
     let moved=dial_distance(ms-d.start)
-    d.value=(d.origin+d.direction*moved)%86400000
+    d.value=dial_step(d.replay,d.origin+d.direction*moved)
     if moved>=86340000 {finish_dial(mut d)}
 }
 
@@ -86,10 +98,10 @@ fn dial_key(mut d:CityDial,key:u64,ms:i64) {
     if key<1 || key>3 {return}
     d.contact=(d.contact+1)%4294967296
     finish_dial(mut d)
-    if key==3 {d.value=0}
+    if key==3 {d.value=0;d.replay=0}
     else {
         d.direction=if key==1 {-1i64} else {1}
-        d.value=(d.value+d.direction*60000)%86400000
+        d.value=dial_step(d.replay,d.value+d.direction*60000)
         d.origin=d.value
         d.pulse=ms
     }
@@ -101,7 +113,7 @@ fn dial_key(mut d:CityDial,key:u64,ms:i64) {
 // weather, aircraft and scheduled events all see the same instant.
 // The absolute command used by other hosts and SIGWINCH stays idempotent.
 fn clock_shortcut(mut d:CityDial,key:u64,ms:i64) {
-    let opposite=key==3 && d.value==0 && d.direction==0 && !d.running
+    let opposite=key==3 && d.replay==0 && d.value==0 && d.direction==0 && !d.running
     dial_key(mut d,key,ms)
     if opposite {d.value= -43200000}
 }
@@ -181,7 +193,7 @@ fn place_inode(dir:i32)->u64 needs {Gst} {
 
 // Use the existing display tick. Read only a new regular file in this
 // session's private runtime directory. Keep the clock sequence independent.
-fn take_place(dir:i32,mut input:PlaceInput,ms:i64,regional:bool)->i64 needs {Edge,Gst,std.sys.Fs} {
+fn take_place(dir:i32,mut input:PlaceInput,ms:i64,regional:bool,archive:bool,wash:bool)->i64 needs {Edge,Gst,std.sys.Fs} {
     if dir<0 || ms<input.after {return 0}
     input.after=ms+125
     let inode=place_inode(dir)
@@ -192,7 +204,7 @@ fn take_place(dir:i32,mut input:PlaceInput,ms:i64,regional:bool)->i64 needs {Edg
     if base=="" {return 0}
     let raw=try {std.sys.Fs.read_regular_bounded_nofollow("${base}/vegas-ascii.place",96)?.to_str() ?? ""}
         catch {std.sys.IoError {..}=>return 0}
-    let code=place_packet(raw,ms,regional)
+    let code=destination_packet(raw,ms,regional,archive,wash)
     if code==0 || place_inode(dir)!=inode {return 0}
     if Gst.consume(dir,c"vegas-ascii.place",0)!=0 {return 0}
     input.last=0
@@ -244,6 +256,6 @@ fn clock_requests(queue:u64,mut d:CityDial,ms:i64,dir:i32,mut last:u64) needs {E
 fn motion_time(real:i64,dial:CityDial,monotonic:i64)->i64 {
     if !dial.running {return selected_time(real,dial)}
     let age=std.num.clamp(monotonic-dial.start,0i64,18000i64)
-    let start=city_moment(real-age,dial.origin)
+    let start=if dial.replay!=0 {real-age+dial.replay+dial.origin} else {city_moment(real-age,dial.origin)}
     start+dial.direction*(age*3+dial_distance(age)/450)
 }

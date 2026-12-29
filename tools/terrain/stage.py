@@ -24,6 +24,7 @@ SUPPLEMENT_ARCHIVES = {
 }
 
 VERSION = "20261228b"
+CITY_VIEW_VERSION = "20261229q"
 TAG = "vegas-region-20261228"
 BASE = "https://github.com/xberenguer/mini-world-blood/releases/download/" + TAG
 LOTS_BASE = "https://github.com/xberenguer/mini-world-blood/releases/download/vegas-outer-lots-20261228"
@@ -505,7 +506,7 @@ def stage(mode, folder, source=None, *, supplements=False, homes=False, details=
                     tags.append(GROUND_MARKER)
                 tags.append(f'data-build="{revision}"')
                 page = page.replace(CITY_MARKER, " ".join(tags))
-                page = page.replace("view.js?v=20261229i", f"view.js?v=20261229p&amp;build={revision}")
+                page = page.replace("view.js?v=20261229i", f"view.js?v={CITY_VIEW_VERSION}&amp;build={revision}")
                 credits = "City buildings and roof colors checked against USDA NAIP 2024."
                 if pavement:
                     credits = credits.replace("buildings and roof colors", "buildings, roof colors and pavement")

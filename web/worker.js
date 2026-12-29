@@ -22,6 +22,17 @@ let nextDraw = Infinity, replay;
 // The page can specify their gzip digests, never arbitrary paths. Check
 // decoded hashes even on hosts that transparently decompress the files.
 let historyFiles, historyJob, historyInstalled = false;
+// An optional NOAA packet travels separately from KLAS and the paired
+// replay files. Only an exact view is copied into the next Blood tick.
+let gridDelivery = 0, gridRevision = 0;
+function stageGrid(grid) {
+  maps.delete(63);
+  gridDelivery = grid === null ? 0 : -2;
+  if (grid instanceof Uint8Array && grid.length === 983172) {
+    maps.set(63, grid);
+    gridDelivery = grid.length;
+  }
+}
 const historicLayers = [
   [60, 412707, 'f9708114739093268f19cda069b59f3392c41404cff426a701c8296f566afd07'],
   [61, 17697096, 'f398e515ab28abfd69a7c2826586ceeaebfa89537c062d9377b0b3f472d79a0e']
@@ -32,8 +43,33 @@ function cancelHistory() {
   historyJob = undefined;
   postMessage({ type: 'observations', loading: false });
 }
+// Keep the optional gauge separate. Even a missing file must never
+// delay the clock, suppress rain or trigger a full-map download.
+const gaugeDigest = 'ce22b7322c867c010ddec11bfe869d11dd478b90a847b8f2302ccbc79e0ec390';
+let gaugeOffered = false, gaugeJob, gaugeReady = false, gaugeFailed = false;
+async function readGauge() {
+  if (!gaugeOffered || gaugeJob || gaugeReady || gaugeFailed) return;
+  const job = gaugeJob = new AbortController();
+  const timeout = setTimeout(() => job.abort(), 12000);
+  try {
+    const input = await editionBytes('wash-' + gaugeDigest + '.bin', 2540, gaugeDigest, job.signal);
+    if (job !== gaugeJob || job.signal.aborted) return;
+    maps.set(62, input);
+    gaugeReady = true;
+  } catch {
+    if (job === gaugeJob) gaugeFailed = true;
+  } finally {
+    clearTimeout(timeout);
+    if (job === gaugeJob) gaugeJob = undefined;
+  }
+}
+function cancelGauge() {
+  if (gaugeJob) gaugeJob.abort();
+  gaugeJob = undefined;
+}
 async function beginView(view) {
   cancelHistory();
+  gaugeFailed = false;
   if (view?.[3] !== 1 || historyInstalled || maps.has(61)) {
     replay = view;
     return;
@@ -1004,6 +1040,11 @@ const env = {
     }
     // Like the wall clock, a linked instant travels as two exact i32s.
     // Resubmit only while Blood is waiting for a checked map extension.
+    if (length >= 274 && maps.has(62)) words[273] = 1;
+    if (length >= 275) {
+      words[274] = gridDelivery;
+      gridDelivery = -1;
+    }
     if (length >= 272 && replay) {
       const [at, x, y] = replay;
       words.set([Math.floor(at / 86400000), at % 86400000, x, y], 268);
@@ -1014,7 +1055,7 @@ const env = {
     for (let i = 0; i < words[3]; i++) words.set(events.shift(), 8 + 4 * i);
     return 1;
   },
-  vegas_web_present(pointer, length, now, x, y, shift, place, layer, art, leds, trips, walls = 0, request, observed, viewState = 0, history = 0, site, lat, lon) {
+  vegas_web_present(pointer, length, now, x, y, shift, place, layer, art, leds, trips, walls = 0, request, observed, viewState = 0, history = 0, site, lat, lon, grid) {
     if (length !== 2560 * 1664) throw new Error('Unexpected frame size.');
     // A WebAssembly allocation can replace its memory buffer between frames.
     const view = new Uint8ClampedArray(wasm.memory.buffer, pointer, length * 4);
@@ -1025,6 +1066,14 @@ const env = {
     if (history > 0 || history === -2) historyInstalled = true;
     if (history === -1) { historyInstalled = false; maps.delete(60); maps.delete(61); }
     if (history) { frame.history = history; frame.station = site; }
+    if (grid !== undefined) {
+      frame.grid = grid;
+      frame.gridRevision = gridRevision;
+      maps.delete(63);
+    }
+    if (historyInstalled && history !== 0 && history !== -1 && layer === 6) {
+      if (!gaugeReady && !gaugeFailed && !gaugeJob && gaugeOffered) readGauge();
+    } else if (gaugeJob) cancelGauge();
     if (lat !== undefined) { frame.lat = lat; frame.lon = lon; }
     if (request < 0) cancelWeather();
     if (request > 0) readWeather(request);
@@ -1190,7 +1239,7 @@ async function loadCityLayer(name, pin, part, signal) {
 
 async function start(canvas, edition, illustrated) {
   screen = canvas?.getContext('2d', { alpha: false });
-  const code = groundAdvertised() || pavementAdvertised() ? './vegas.wasm?v=20261229p'
+  const code = groundAdvertised() || pavementAdvertised() ? './vegas.wasm?v=20261229q'
     : cityAdvertised() || colorsAdvertised() ? './vegas.wasm?v=20261229i'
     : infillAdvertised() ? './vegas.wasm?v=20261229h'
     : streetAdvertised() ? './vegas.wasm?v=20261229a'
@@ -1255,6 +1304,7 @@ self.onmessage = ({ data }) => {
       buildRevision = data.build;
       if (typeof data.observations === 'string' && /^[0-9a-f]{64}:[0-9a-f]{64}$/.test(data.observations)) {
         historyFiles = data.observations.split(':');
+        gaugeOffered = data.wash === gaugeDigest;
       }
       beginView(data.view);
       hidden = data.hidden;
@@ -1266,6 +1316,12 @@ self.onmessage = ({ data }) => {
       clearTimeout(timer);
       if (running && !hidden) draw();
       break;
+    case 'grid':
+      if (historyFiles && Number.isSafeInteger(data.revision) && data.revision > gridRevision) {
+        gridRevision = data.revision;
+        stageGrid(data.grid);
+      }
+      break;
     case 'weather':
       cancelWeather();
       maps.delete(10);
@@ -1273,6 +1329,7 @@ self.onmessage = ({ data }) => {
       weatherOptIn = data.enabled === true ? ++weatherGeneration : 0;
       break;
     case 'view':
+      stageGrid(null);
       beginView(data.view);
       // The active download can finish and stay useful. Do not start
       // further sheets for a canceled jump or restore its camera.
@@ -1282,6 +1339,7 @@ self.onmessage = ({ data }) => {
       }
       break;
     case 'input':
+      if (data.event[0] === 4 || data.event[0] === 6) stageGrid(null);
       cancelHistory();
       replay = undefined;
       // A drag provides its full displacement, so only its latest sample is needed.

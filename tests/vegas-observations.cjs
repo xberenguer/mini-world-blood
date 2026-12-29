@@ -2,6 +2,7 @@
 // node tests/vegas-observations.cjs /external/staged/site
 // Only serve the public page, the core viewer and its nearby map assets.
 const assert=require('node:assert/strict');
+const {createHash}=require('node:crypto');
 const {createServer}=require('node:http');
 const {createReadStream,readFileSync}=require('node:fs');
 const {join}=require('node:path');
@@ -11,16 +12,27 @@ const index=readFileSync(join(root,'index.html'),'utf8');
 const pins=/data-observations="([0-9a-f]{64}):([0-9a-f]{64})"/.exec(index);
 assert(pins,'Need a staged Vegas viewer with archived weather');
 const tables=pins.slice(1).map(key=>'la/'+key+'.gz');
-let corrupt=false;
+const gauge=/data-wash="([0-9a-f]{64})"/.exec(index);
+const reader=/data-noaa="([0-9a-f]{64})"/.exec(index);
+const readerName=reader && 'weather-'+reader[1]+'.js';
+if (reader) assert.equal(createHash('sha256').update(readFileSync(join(root,readerName))).digest('hex'),reader[1]);
+const outer=process.argv[3]==='--outer';
+const fileGauge=gauge && 'wash-'+gauge[1]+'.bin';
+let corrupt=false, countGauge=0, countModule=0;
 const seen=[],errors=[];
 const server=createServer((request,response)=>{
   const file=new URL(request.url,'http://localhost/').pathname.slice(1)||'index.html';
-  if (request.method!=='GET' || (!tables.includes(file) &&
+  const allowed=outer && (file===fileGauge ||
+    /^(?:ridge-d2|basin-b1|lots|mountain-(?:roads|streets|(?:traffic|lamps)-[a-f0-9]{64}))\.bin\.gz$/.test(file) ||
+    /^lots-[a-f0-9]{64}\/lots\.bin\.gz$/.test(file));
+  if (request.method!=='GET' || (!allowed && file!==readerName && !tables.includes(file) &&
       !/^(?:index\.html|view\.(?:js|css)|worker\.js|vegas\.wasm|deuce\.json|bepis\.txt\.gz|(?:strip|sun|south|north|northcast|west|summerlin|valley|season)\.bin\.gz|(?:city|mountain)-[a-z]+-[0-9a-f]{64}\/[a-z-]+(?:\.bin)?\.gz)$/.test(file))) {
     errors.push('Unexpected file '+file);
     response.writeHead(404).end();
     return;
   }
+  if (file===fileGauge) countGauge++;
+  if (file===readerName) countModule++;
   if (tables.includes(file)) {
     seen.push(file);
     if (corrupt && file===tables[1]) {
@@ -30,7 +42,7 @@ const server=createServer((request,response)=>{
     if (file===tables[0]) response.setHeader('Content-Encoding','gzip');
   }
   const mime={html:'text/html; charset=utf-8',js:'text/javascript',json:'application/json',
-    css:'text/css',wasm:'application/wasm',gz:'application/gzip'};
+    bin:'application/octet-stream',css:'text/css',wasm:'application/wasm',gz:'application/gzip'};
   response.setHeader('Content-Type',mime[file.split('.').at(-1)]);
   const stream=createReadStream(join(root,file));
   stream.on('error',()=>response.writeHead(404).end());
@@ -41,9 +53,25 @@ const state=p=>p.evaluate(()=>[document.querySelector('#status').textContent,
   document.querySelector('#clock').dateTime,document.querySelector('#history-note').textContent,
   {...document.querySelector('#city').dataset}]);
 async function run(browser,url) {
-  const ctx=await browser.newContext({viewport:{width:1120,height:780}});
+  const ctx=await browser.newContext({viewport:{width:1120,height:780},serviceWorkers:'block'});
+  let opted=false;
+  const catalogs=[];
+  // Fail closed. Even the optional failure test makes no external request.
+  await ctx.route('**/*',async route=>{
+    const req=route.request();
+    if (req.url().startsWith(url)) return route.continue();
+    const u=new URL(req.url()), headers=await req.allHeaders();
+    if (!opted || req.method()!=='GET' || !/^https:\/\/noaa-(mrms-pds|goes18)\.s3\.amazonaws\.com$/.test(u.origin) ||
+        u.pathname!=='/' || u.searchParams.get('list-type')!=='2' || headers.authorization ||
+        headers.cookie || headers.referer) {
+      errors.push('Unexpected external request');
+      return route.abort();
+    }
+    catalogs.push(u.hostname);
+    return route.fulfill({status:503,headers:{'Access-Control-Allow-Origin':'*'}});
+  });
   ctx.on('request',req=>{
-    if (/^https?:/.test(req.url()) && !req.url().startsWith(url)) errors.push('Unexpected external request');
+    if (!opted && /^https?:/.test(req.url()) && !req.url().startsWith(url)) errors.push('Unexpected external request');
   });
   ctx.on('page',p=>p.on('pageerror',e=>errors.push(e.message)));
   const p=await ctx.newPage();
@@ -89,6 +117,56 @@ async function run(browser,url) {
     await wait(p,()=>document.querySelector('#status').textContent==='Replay');
     assert.equal((await state(p))[3].weather,'7');
     assert.equal(seen.length,8);
+    assert.equal(countGauge,0);
+    if (outer) {
+      assert(fileGauge);
+      await p.setViewportSize({width:1120,height:780});
+      await p.selectOption('#place','wash-low');
+      await p.waitForSelector('#region[open]');
+      assert.equal(countGauge,0);
+      await p.click('#region-load');
+      await p.waitForFunction(()=>document.querySelector('#history-note').textContent.includes('USGS flow') ||
+        document.querySelector('#region').open || !document.querySelector('#error').hidden,null,{timeout:150000});
+      for (const [id,date] of [['wash-low','2024-02-03T21:45'],['wash-peak','2024-02-05T18:55']]) {
+        if (id!=='wash-low') await p.selectOption('#place',id);
+        await wait(p,at=>document.querySelector('#clock').dateTime.startsWith(at),date);
+        const [,stamp,note,v]=await state(p);
+        assert.equal(v.x,'4069');
+        assert.equal(v.y,'-4620');
+        assert.match(note,/USGS flow/);
+        console.log(id,stamp,note);
+      }
+      assert.equal(countGauge,1);
+      await p.selectOption('#place','rain');
+      await wait(p,()=>document.querySelector('#city').dataset.x==='384');
+      assert.doesNotMatch((await state(p))[2],/USGS/);
+      await p.click('#live');
+      await wait(p,()=>document.querySelector('#status').textContent==='Live');
+      assert.equal((await state(p))[3].weather,'0');
+    }
+    assert.equal(countModule,0);
+    assert.deepEqual(catalogs,[]);
+    if (reader) {
+      await p.evaluate(()=>{location.hash='#view=1707170160000,384,302'});
+      await wait(p,()=>document.querySelector('#status').textContent==='Preview');
+      await p.click('#help summary');
+      assert.equal(await p.isChecked('#noaa'),false);
+      assert.equal(countModule,0);
+      opted=true;
+      await p.check('#noaa');
+      await wait(p,()=>document.querySelector('#grid-tip').textContent==='NOAA unavailable');
+      assert.ok(countModule>0);
+      assert.deepEqual(catalogs.sort(),['noaa-goes18.s3.amazonaws.com','noaa-mrms-pds.s3.amazonaws.com']);
+      assert.equal(await p.isChecked('#weather'),false);
+      assert.equal((await state(p))[3].weather,'0');
+      opted=false;
+      await p.selectOption('#place','rain');
+      await wait(p,()=>document.querySelector('#status').textContent==='Replay');
+      assert.equal(await p.isChecked('#noaa'),false);
+      assert.equal(await p.isDisabled('#noaa'),true);
+      assert.equal((await state(p))[3].weather,'7');
+      assert.equal(catalogs.length,2);
+    }
     assert.deepEqual(errors,[]);
     console.log('Vegas storm, clear sky, wind hold, clock, damage, retry, resize and restart passed');
   } catch (e) {

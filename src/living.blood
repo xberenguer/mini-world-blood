@@ -154,6 +154,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         std.sys.Stdio.eprintln("City history · restored ${resumed} · ${city.memory.samples.len()} samples · camera ${city.pan.x},${city.pan.y}")
     }
     let archive=vegas_archive(online)
+    vegas_wash(mut city.ridges,city.pan.mountains && archive.public_replay)
     let live=initial_reports(online,city.dial)
     defer close_observations(mut live)
     let air=Vec.filled(262144,0u8)
@@ -208,12 +209,16 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         handle_border(mut city.pan,queue,camera_ms)
         let real=vegas_now()
         let monotonic=Back.now()/1000
-        let previous=city.dial.value
+        let previous=city.dial.replay+city.dial.value
         let held=city.dial.running
         clock_requests(time_queue,mut city.dial,monotonic,runtime,mut last_inode)
         if city.pan.summerlin && !city.pan.held && !city.dial.home {
-            let code=take_place(runtime,mut places,monotonic,city.pan.mountains)
-            if code!=0 && linux_place(mut city.pan,mut city.dial,code,camera_ms) {
+            let code=take_place(runtime,mut places,monotonic,city.pan.mountains,archive.public_replay,city.ridges.flamingo_active)
+            if code>=201 && code<=205 && vegas_replay(mut city,code,real,camera_ms) {
+                stop_weather(mut req)
+                close_observations(mut live)
+                std.sys.Stdio.eprintln("Weather replay ${code} · ${city.pan.x},${city.pan.y} · return to current time with the normal reset")
+            } else if code!=0 && linux_place(mut city.pan,mut city.dial,code,camera_ms) {
                 std.sys.Stdio.eprintln("Camera destination ${code} · ${city.pan.x},${city.pan.y}")
             }
         }
@@ -222,20 +227,21 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         }
         release_motion(mut city.cache.join,city.dial,real,monotonic)
         let live_time=current_clock(city.dial)
-        let shifted=city.dial.notify && (previous!=city.dial.value || held)
+        let shifted=city.dial.notify && (previous!=city.dial.replay+city.dial.value || held)
         if shifted || city.dial.running {city.bus.last=0}
         if city.dial.notify {
-            let minutes=city.dial.value/60000
-            let elapsed=(city_moment(real,city.dial.value)-real)/60000
-            let when=vegas_date(city_moment(real,city.dial.value))
-            std.sys.Stdio.eprintln("City offset ${minutes} min · Vegas ${when.year}-${when.month}-${when.day} ${when.hour}:${when.minute} · UTC offset ${when.offset} min · elapsed ${elapsed} min · offset ms ${city.dial.value}")
+            let offset=city.dial.replay+city.dial.value
+            let minutes=offset/60000
+            let elapsed=(selected_time(real,city.dial)-real)/60000
+            let when=vegas_date(selected_time(real,city.dial))
+            std.sys.Stdio.eprintln("City offset ${minutes} min · Vegas ${when.year}-${when.month}-${when.day} ${when.hour}:${when.minute} · UTC offset ${when.offset} min · elapsed ${elapsed} min · offset ms ${offset}")
         }
         // The dial is sampled on every frame. Its origin belongs only
         // to the acceleration curve, never to the city or its schedules.
         city.now=selected_time(real,city.dial)
         city.phase=motion_time(real,city.dial,monotonic)
         let report=sky.at
-        if online {
+        if online && city.dial.replay==0 {
             weather_tick(mut req,mut data,mut sky,mut live.recent,real)
             live_tick(mut live,mut air,mut arrivals,real,rtc)
         }
@@ -260,7 +266,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         if was_gl && gpu.b==0 {std.sys.Stdio.eprintln("Continuing with memory textures")}
         // Update at most once per two-minute slot or after a finished
         // gesture. Keep FS work out of the interaction and first refresh.
-        if saving && !city.pan.held && city.pan.glide.total==0 && city.pan.x==city.pan.tx && city.pan.y==city.pan.ty && Back.now()/1000-city.pan.when>=1300 {
+        if saving && city.dial.replay==0 && !city.pan.held && city.pan.glide.total==0 && city.pan.x==city.pan.tx && city.pan.y==city.pan.ty && Back.now()/1000-city.pan.when>=1300 {
             let checkpoint=linux_checkpoint(city.pan)
             let moved=camera_moved(city.memory,checkpoint)
             if (moved || (live_time && real>=next_sample)) && real>=city.memory.epoch && (live_time || city.memory.epoch>0) {
@@ -283,6 +289,19 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     0
 }
 
+// The optional gauge record belongs to the public weather replay only.
+// Loading a private report, switching off or losing the outer map clears it.
+fn vegas_wash(mut ridges:RidgeAtlas,enabled:bool) needs {std.sys.Fs} {
+    ridges.flamingo_active=false
+    ridges.flamingo=Vec.filled(0,0u8)
+    if !enabled {return}
+    let data=la_read("flamingo-wash.bin",FLAMINGO_BYTES)
+    if flamingo_valid(data) {
+        ridges.flamingo=move data
+        ridges.flamingo_active=true
+    }
+}
+
 // Keep local file access with the native hosts. Pure selection also
 // compiles in the browser and in the standalone offline checks.
 fn vegas_archive(enabled:bool)->VegasArchive needs {std.sys.Fs} {
@@ -290,7 +309,7 @@ fn vegas_archive(enabled:bool)->VegasArchive needs {std.sys.Fs} {
     if !enabled {return archive}
     let raw=la_read("regional-weather.csv",REGION_LIMIT)
     if raw.len()==0 {raw=la_read("regional-replay.csv",REGION_LIMIT)}
-    if raw.len()>0 {let _=region_load(mut archive.book,raw)}
+    if raw.len()>0 && region_load(mut archive.book,raw) {archive.public_replay=region_public_replay(raw)}
     let scans=la_read("regional-skies.bin",REGION_MAX_SCANS*REGION_SCAN_BYTES)
     if region_scans_valid(scans) {archive.scans=move scans}
     archive

@@ -1,0 +1,58 @@
+namespace projector
+
+// RTC FAST, 49_2_12 on I-15 north just south of Russell. Compare
+// three complete sets of lane observations with the following Monday.
+// The resulting ratios approximate density. See docs/RUSSELLFLOW.md.
+const RUSSELL_FAST_START:i64=1707148800000
+const RUSSELL_FAST_END:i64=1707151500000
+
+@derive(Copy)
+struct RussellFlow {center:i32=0,loss:f64=0.0}
+
+// From each group's sum of reported volume / speed, use
+// 1 - (Feb 12 / Feb 5), rounded to 0.001. Smooth the transitions
+// within the observed interval. No recurrence and no weather inference.
+priv fn russell_loss(ms:i64)->f64 {
+    if ms<RUSSELL_FAST_START || ms>=RUSSELL_FAST_END {return 0.0}
+    let t=(ms-RUSSELL_FAST_START).to_f64()/1000.0
+    let first=call_smooth((t-810.0)/180.0)
+    let last=call_smooth((t-1710.0)/180.0)
+    let loss=0.180+(0.543-0.180)*first+(0.475-0.543)*last
+    loss*call_smooth(std.f64.min(t,2700.0-t)/120.0)
+}
+
+// The joined route and the original strip store x differently. Check
+// the same three northbound knots in both. The camera never supplies
+// the position of a slowdown.
+priv fn russell_flow(line:[u32],lane:i32,ms:i64)->RussellFlow {
+    if ms<RUSSELL_FAST_START || ms>=RUSSELL_FAST_END || (lane!=3 && lane!=5) ||
+        (line.len()!=704 && line.len()!=I15_JOIN_ROWS) {return RussellFlow{}}
+    if i15_axis(line,458)!=24349 || i15_axis(line,481)!=24851 ||
+            i15_axis(line,505)!=25376 {return RussellFlow{}}
+    RussellFlow{center:i15_road_time(line,lane,481).to_i32(),loss:russell_loss(ms)}
+}
+
+// Integral of a unit plateau and a smooth shoulder. Monotone on the
+// shoulder, with a gentle return to the original clock beyond it.
+priv fn russell_displacement(d:f64)->f64 {
+    if d<=14800.0 {return d}
+    if d<18800.0 {return d-4000.0*call_integral((d-14800.0)/4000.0)}
+    16800.0*(1.0-call_smooth((d-18800.0)/51200.0))
+}
+
+// Age counts down towards the Strip handoff. Pull nearby cars toward
+// the counter in road time, preserving each ticket and both end clocks.
+// Ease individual variation out of the slowest traffic. In the core,
+// the worst 2449 ms headway becomes 1119 ms at full compression or
+// 1549 ms with the two opposing 450 ms pace offsets at zero loss.
+priv fn russell_progress(flow:RussellFlow,age:i32,ordinary:i32)->(i32,i32) {
+    let signed=(age-flow.center).to_f64()
+    let d=std.f64.abs(signed)
+    if flow.loss<=0.0 || d>=70000.0 {return (ordinary,0)}
+    let settle=flow.loss/0.543*call_smooth((41000.0-d)/16000.0)
+    let base=ordinary.to_f64()+settle*(age-ordinary).to_f64()
+    let delta=flow.loss*russell_displacement(d)
+    let moved=if signed>0.0 {base-delta} else {base+delta}
+    let approach=call_smooth((signed+12500.0)/16600.0)*call_smooth((24100.0-signed)/7900.0)
+    (std.f64.round(moved).to_i32(),std.f64.round(420.0*flow.loss*approach).to_i32())
+}

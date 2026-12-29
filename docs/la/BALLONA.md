@@ -1,0 +1,67 @@
+# Ballona Creek during the February storm
+
+| Feb 3 · northern barrier | Feb 5 · after the damage |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1706997360000,-19782000,-9907000,7000,wx"><img src="../gallery/weather-la-ballona-quiet.webp" alt="The north boom leaves a passage on the south side of Ballona Creek" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,-19782000,-9907000,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-ballona.webp"><img src="../gallery/weather-la-ballona.gif" alt="Debris follows the remaining south boom into the collector" width="100%"></picture></a> |
+
+[Still frame](../gallery/weather-la-ballona.webp) · [Look down on the collector at 1:56 PM on February 5](https://xberenguer.github.io/mini-world-blood/la/#view=1707170160000,-19782000,-9907000,7000,wx).
+Small clusters drift down the southern side of the creek, catch on the
+curved boom and slide toward the conveyor. Compare the
+[quiet afternoon on February 3](https://xberenguer.github.io/mini-world-blood/la/#view=1706997360000,-19782000,-9907000,7000,wx)
+and the [two arms on February 4](https://xberenguer.github.io/mini-world-blood/la/#view=1707084000000,-19782000,-9907000,7000,wx).
+Zoom out to 2.35× to see both jetties and Pacific Avenue Bridge.
+
+## What happened
+
+[LA County Public Works](https://ballonainterceptor.lacounty.gov/updates/)
+reported on February 5, 2024 that the storm had ruined Interceptor 007’s
+northern barrier. The southern barrier still guided debris into the vessel.
+On February 22 the county confirmed a replacement was in place before
+the February 19 storm. Neither update gives the hour of damage or repair.
+The [county operating description, pages 18–21 and figures 1–4](https://file.lacounty.gov/SDSInter/bos/supdocs/196179.pdf#page=18)
+explains how the north boom normally leaves a passage on the south side.
+Both arms guide debris during heavy flows. A solar-powered conveyor and
+shuttle distribute it among six containers on a barge inside the hull.
+
+## What the replay models
+
+The vessel appears only on February 3–5, Pacific time. It starts in the
+normal configuration. The second arm appears at 10:51 AM on February 4,
+when [Santa Monica Airport](https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station=SMO&data=wxcodes&data=vsby&year1=2024&month1=02&day1=03&hour1=21&minute1=00&year2=2024&month2=02&day2=06&hour2=00&minute2=00&tz=UTC&format=onlycomma&report_type=3&report_type=4)
+reported light rain after a quiet morning. At the start of February 5
+the scene adopts the south-only state in that day’s bulletin. These
+times are illustrative. The replay depicts no break or repair.
+
+The [Santa Monica Mirror](https://smmirror.com/video-ballona-creek-on-february-5-around-200-p-m/)
+reported strong flow upstream near Culver City around 2 PM on February 5.
+The moving demonstration runs from 1:30 to 2:30 PM around that observation.
+The debris count, materials, speed and southern curve are illustrative.
+The weather toggle controls atmospheric effects independently of the dated
+scene. At the first link the archive gives 4.30 mm/h at the camera and
+heavy rain and mist at SMO, 6.58 km away. Neither measures creek discharge.
+
+## Registration and checks
+
+The [USGS B23 point survey](https://s3-us-west-2.amazonaws.com/usgs-lidar-public/CA_LosAngeles_1_B23/ept.json)
+places the collector near 33.962088° N, 118.455681° W. In City Hall metres,
+rotate the axes 29° counterclockwise around (−19850, −9910). Within
+0–140 m upstream and −65 to 2 m across, 2,508 returns above 1.65 m
+give a centroid near (60.8, −30.3) and a long axis 39.7° north of grid east.
+The model uses the county’s 74 × 29 × 18 ft envelope. Survey points also
+locate the northern arm, bank edges and the raised
+[pedestrian and cycle bridge](https://hpla.lacity.org/report/cfcba8ba-d772-4bc6-8813-657b6b23e3c0)
+near upstream metre 293. The [May 6, 2024 NAIP near-infrared survey](https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer/17493)
+extends the edges to the jetty tips. The 2 m check uses
+`la_cover_sources.query((17493,364700,3758250,680,650),False)`.
+These permanent features remain between replays.
+
+Run `blood test --release --guard -k "LA Ballona"` for the clock, geometry,
+capture path, occlusion, clipped pans, rewind and printable output. With
+the public LA layers and observations, compare the same camera at 7×.
+
+```sh
+./projector --la-weather 1706997360000 -19782000 -9907000 7000
+./projector --la-weather 1707084000000 -19782000 -9907000 7000
+./projector --la-weather 1707170160000 -19782000 -9907000 7000
+./projector --la-weather 1707206400000 -19782000 -9907000 7000
+```

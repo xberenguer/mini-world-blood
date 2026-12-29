@@ -10,6 +10,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 import assemble
+from region_transport import REGION_CONNECT, noaa_worker
 import stage
 import transport
 
@@ -59,7 +60,11 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn("Unrelated private bytes", text)
         self.assertNotIn("__LA_", text)
         self.assertEqual(text.count("data-size="), len(assemble.PINS) + 1)
-        self.assertIn("connect-src 'self'", text)
+        self.assertIn("connect-src " + REGION_CONNECT, text)
+        self.assertEqual(text.count('id="regional-worker"'), 1)
+        self.assertEqual(text.count(noaa_worker()), 1)
+        self.assertIn("function weatherGrid(", text)
+        self.assertIn("globalThis.RegionWire", text)
         self.assertEqual(text.count("data-archive="), len(self.sample))
         self.assertNotIn("http://localhost", text)
         archives = list(page.parent.glob("*.gz"))
@@ -85,6 +90,11 @@ class ReleaseTest(unittest.TestCase):
             assemble.assemble(self.wasm, maps, target)
             text = target.read_text()
             self.assertIn("connect-src 'none'", text)
+            self.assertNotIn('id="regional-worker"', text)
+            self.assertNotIn('noaa-mrms-pds.s3.amazonaws.com', text)
+            self.assertNotIn('noaa-goes18.s3.amazonaws.com', text)
+            self.assertNotIn("function weatherGrid(", text)
+            self.assertIn("globalThis.RegionWire", text)
             self.assertNotIn("data-archive=", text)
             self.assertEqual(text.count("data-size="), len(self.sample) + 1)
             self.assertEqual(list(self.site.iterdir()), [target])

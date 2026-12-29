@@ -6,6 +6,43 @@
 
 ## 29 December 2026
 
+### Watch the February 2024 storm reach the road, creek and coast
+
+[Try the five Vegas replays](docs/VEGASWEATHER.md) ·
+[Ride through a closure](docs/world/HALLORAN.md) ·
+[Collect sandbags in Long Beach](docs/la/VETERANS.md) ·
+[See the remaining boom at Ballona Creek](docs/la/BALLONA.md)
+
+The [Nellis Boulevard gauge](docs/FLAMINGOWASH.md) supplies 631 paired
+readings. At the same local hour two days apart, flow rose from 3.72 to
+643 cubic feet per second. Compare the [northbound counts at Russell](docs/RUSSELLFLOW.md)
+and [Allegiant’s field cover](docs/FIELD.md#a-rain-cover-for-february-5-2024).
+The closure reports on I-15 control the affected lanes independently
+of each radar scan. The queue, stream surface and people are animated.
+The [source guide](docs/world/WEATHERARCHIVE.md) separates measurements,
+reports and inferred timing.
+
+The hosted Vegas viewer can request radar and cloud data at the chosen
+clock after opt-in. On the staged page, a current request and a February
+2024 request returned different scans. The storm example showed 1.40 mm/h
+and 100% cloud. No requests started after reset. Both new
+[offline downloads and the gauge](https://github.com/xberenguer/mini-world-blood/releases/tag/storm-replay-20261229)
+matched the published checksums. The desktop uses recent station reports
+and local replay files.
+
+On macOS 2,323 tests passed and on Linux 2,318 passed. All 160 paired
+native frames matched, including 132 unchanged controls. Both builds
+passed 525 printable frames. Mac checks covered four sizes, restart,
+five weather choices, clock steps and return to live time. Served and
+offline Chromium checked 93 LA views, 14 LA replays, 48 drive views,
+the reported closures, rewind and release. The gallery verified 1,932
+frames and 233 guides.
+
+Next, bring on-demand radar and satellite data to the desktop, check
+cloud continuity at globe scale and compare measured tides and modeled
+snow cover with the road and coast replays. Preserve dry readings, gaps,
+offline playback and manual navigation.
+
 ### Follow a winter storm from space to the street
 
 [Replay the February 2024 storm](docs/world/WEATHER.md) ·
@@ -30,11 +67,9 @@ The gallery verified 1,660 frames, including the empty stadium and the
 race moved ahead of the rain. A clean offline rebuild with the 34
 registered public inputs produced three identical downloads.
 
-Next, check public delivery after deployment, expose older weather dates
-from the native desktop, and test optional radar and satellite coverage
-beyond the bundled comparisons. The Halloran snow closure and the rise
-at Flamingo Wash need their own dated controls. Keep source products
-and personal files outside Git.
+The [Pages build](https://github.com/xberenguer/mini-world-blood/actions/runs/52529663356)
+published 980,542,237 bytes. All 37 streamed assets matched staged data
+after decompression.
 
 ### Drive from the Las Vegas Strip to City Hall in LA
 

@@ -4,9 +4,9 @@ An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas ke
 
 **[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · **[Full map](https://xberenguer.github.io/mini-world-blood/?region=full)** · [195 things to find](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
 
-**[Explore Los Angeles](https://xberenguer.github.io/mini-world-blood/la/)** · [Offline download](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/Los-Angeles.html) · [Los Angeles guide](docs/la/README.md) · [Earth and the Mojave](docs/world/README.md)
+**[Explore Los Angeles](https://xberenguer.github.io/mini-world-blood/la/)** · [Offline download](https://github.com/xberenguer/mini-world-blood/releases/download/storm-replay-20261229/Los-Angeles.html) · [Los Angeles guide](docs/la/README.md) · [Earth and the Mojave](docs/world/README.md)
 
-**[Drive from Vegas to LA](https://xberenguer.github.io/mini-world-blood/drive/)** · [Download the offline drive](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/I-15.html) · [Route and controls](docs/world/DRIVE.md) · [Cajon Wash in February 2024](docs/world/DRIVE.md#cajon-wash)
+**[Drive from Vegas to LA](https://xberenguer.github.io/mini-world-blood/drive/)** · [Download the offline drive](https://github.com/xberenguer/mini-world-blood/releases/download/storm-replay-20261229/I-15.html) · [Route and controls](docs/world/DRIVE.md) · [Cajon Wash in February 2024](docs/world/DRIVE.md#cajon-wash)
 
 **[Explore Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · [Offline globe](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/Earth.html) · [Weather and historical replays](docs/world/WEATHER.md)
 
@@ -33,6 +33,8 @@ Click a picture to open that exact scene. Press **Play** in Los Angeles to watch
 <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707099660000,-16030000,-13060000,6800,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-la-lax.webp"><img src="docs/gallery/weather-la-lax.gif" alt="Runway lighting and a modeled arrival through the rain at LAX" width="760"></picture></a>
 
 [Still landing frame](docs/gallery/weather-la-lax.webp) · [Weather from orbit to street level](docs/world/WEATHER.md) · [The race moved ahead of the storm](docs/la/COLISEUM.md#a-saturday-race-before-the-february-2024-storm) · [Mountain Pass snow](docs/world/I15SNOW.md)
+
+[Flamingo Wash rising at Nellis](docs/FLAMINGOWASH.md) · [I-15 reopening at Halloran](docs/world/HALLORAN.md) · [Long Beach sandbag pickup](docs/la/VETERANS.md) · [Ballona Creek after the storm](docs/la/BALLONA.md)
 
 Satellite, radar, weather station and stream gauge records constrain these scenes. Individual aircraft, road spray, cloud texture and races are animated in Blood. The [source guide](docs/world/OBSERVATION-SOURCES.md) lists the dates and limits.
 

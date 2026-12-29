@@ -10,6 +10,7 @@ import sys
 
 BASE = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE.parent))
+from region_transport import REGION_CONNECT, regional_view, regional_worker
 from observations import LA_WEATHER
 
 PINS = (
@@ -75,13 +76,14 @@ def assemble(wasm, maps, target, *, online=False):
         from transport import hosted
         if html.count("connect-src 'none'") != 1:
             raise ValueError("Invalid offline policy")
-        html = html.replace("connect-src 'none'", "connect-src 'self' https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py")
+        html = html.replace("connect-src 'none'", "connect-src " + REGION_CONNECT)
         parts.extend(hosted(target.parent, pin[0], survey(maps, pin)) for pin in pins)
     else:
         parts.extend(blob(survey(maps, pin)) for pin in pins)
     for mark, value in [("__TERRAIN_NOTICE__", (BASE.parent / "terrain-notice.html").read_text(encoding="utf-8")),
-                        ("__LA_INPUTS__", "\n".join(parts)), ("__LA_WORKER__", script("worker.js")),
-                        ("__LA_VIEW__", script("../regional.js") + "\n" + script("view.js"))]:
+                        ("__LA_INPUTS__", "\n".join(parts) + regional_worker(online)),
+                        ("__LA_WORKER__", script("../weather/wire.js") + "\n" + script("worker.js")),
+                        ("__LA_VIEW__", regional_view(online, script))]:
         if html.count(mark) != 1:
             raise ValueError(f"Invalid template marker {mark}")
         html = html.replace(mark, value)

@@ -40,6 +40,7 @@ function segment(d,stage) {
   if (km<63) return 'I-15 south · Primm';
   if (km<72.7) return 'I-15 south · California';
   if (km<73.8) return 'Mountain Pass inspection';
+  if (km>=110.5 && km<112.5) return 'I-15 south · Halloran Summit';
   if (km<115) return 'I-15 south · Mojave Desert';
   if (km<159) return 'I-15 south · Baker';
   if (km<219) return 'I-15 south · Mojave Desert';
@@ -56,14 +57,22 @@ const online=!!document.querySelector('script[data-archive]');
 const bundled=document.querySelectorAll('script[data-size]').length===12;
 const weather=weatherControl({online,button:$('weather'),status:$('weather-status'),
   file:$('weather-file'),pick:$('weather-pick'),redraw:()=>{
-    // Never replace a queued distance seek with the old car position.
-    if (!loaded || !lastRequest || stopped || playing || next) return;
+    if (!loaded || !lastRequest || stopped) return;
+    // Switching off a replay may remove a long closure from the
+    // timetable. Seek to the visible car, never hours further down I-15.
+    if (lastFrame && lastRequest.archived && !weather.isArchive()) {
+      const mm=next?.seek ? next.position : lastFrame.metres;
+      jump(mm);
+      return;
+    }
+    if (playing || next) return;
+    const request=lastRequest;
     queueMicrotask(()=>{
-      if (!playing && !next && !stopped) paint(lastRequest.position,lastRequest.seek);
+      if (!playing && !next && !stopped && request===lastRequest) paint(request.position,request.seek);
     });
   }});
 $('history').disabled=$('history').hidden=!bundled;
-if (online) $('weather-note').textContent='Weather uses station reports from Iowa State for the date shown at the car. No route, device location or personal files are sent. Bundled replays work offline.';
+if (online) $('weather-note').textContent=weather.note;
 $('weather-file').addEventListener('change',()=> $('time').close());
 const hash = /^#(?:drive|trip)=(\d{13}),(\d{1,9}),(\d{4,5})(,wx)?$/.exec(location.hash);
 if (hash && +hash[1]>=first && +hash[1]<=last && +hash[2]<=end && +hash[3]>=1500 && +hash[3]<=14000) {
@@ -79,7 +88,8 @@ function send(data) {
   worker.postMessage({...data,...weather.command(null)});
 }
 function paint(position,seek=false) {
-  lastRequest={kind:'render',id:++sequence,start,zoom,seek,position:Math.round(position)};
+  lastRequest={kind:'render',id:++sequence,start,zoom,seek,position:Math.round(position),
+    archived:weather.isArchive()};
   send(lastRequest);
 }
 function storePoint() {
@@ -119,11 +129,13 @@ function toggle() {
   if (playing) {pause();return;}
   if (next || lastFrame.id!==sequence) {wantPlay=!wantPlay;return;}
   wantPlay=false;
+  if (lastFrame.metres===end) weather.seek();
   anchor=performance.now();offset=lastFrame.metres===end ? 0 : lastFrame.elapsed;
   playing=true;playback();run();
 }
 function jump(mm) {
   if (!lastFrame || stopped) return;
+  weather.seek();
   pause();paint(clamp(Math.round(mm),0,end),true);
 }
 function scale(z) {
@@ -177,7 +189,10 @@ function receive(f) {
   $('scale').textContent=(f.zoom/1000).toFixed(1).replace(/\.0$/,'')+'×';
   $('progress').value=String(f.metres);
   $('progress').setAttribute('aria-valuetext',miles(f.metres)+' miles of '+miles(end));
-  $('placeName').textContent=segment(f.metres,f.stage);
+  const incident=['','Halloran · southbound closed','Halloran · reopening','Barstow · northbound merge'][f.incident];
+  $('placeName').textContent=incident || segment(f.metres,f.stage);
+  $('placeName').title=incident ? incident+' · February 2024 replay · vehicle movements estimated' : '';
+  canvas.dataset.incident=String(f.incident || 0);
   $('distance').textContent=miles(f.metres)+' / '+miles(end)+' mi';
   $('speed').textContent=Math.round(f.speed*0.00223693629)+' mph';
   $('elev').textContent=Math.round(f.height*3.28084).toLocaleString('en-US')+' ft';
@@ -193,6 +208,7 @@ function receive(f) {
 }
 function fail(message) {
   if (stopped) return;
+  weather.dispose();
   stopped=true;playing=false;cancelAnimationFrame(timer);worker?.terminate();
   $('message').textContent=message;
   $('message').hidden=false;
@@ -213,7 +229,21 @@ $('stop').onchange=event=>{
     'pass-feb9':[1707500399968,88800000,3500],
     'pass-feb12':[1707759599968,88800000,3500]
   };
-  if (bundled && Object.hasOwn(replays,value)) {
+  // Distance alone is ambiguous while a car is stopped. Select the
+  // indicated moment of a historical closure by elapsed milliseconds.
+  const timed={
+    'barstow-flood':[1707245610000,8520000],
+    'halloran-hold':[1707392700000,4530000],
+    'halloran-go':[1707392700000,13379000]
+  };
+  if (bundled && Object.hasOwn(timed,value)) {
+    pause();
+    const [departure,elapsed]=timed[value];
+    start=departure;
+    zoom=14000;
+    weather.archive();
+    paint(elapsed);
+  } else if (bundled && Object.hasOwn(replays,value)) {
     const [departure,distance,scale]=replays[value];
     start=departure;
     zoom=scale;
@@ -264,6 +294,7 @@ window.addEventListener('keydown',e=>{
   if (e.code==='Space') toggle();
   else if (e.key==='ArrowLeft' || e.key==='ArrowRight') {
     const from=inflight && !lastRequest.seek ? lastRequest.position : lastFrame.elapsed;
+    weather.seek();
     pause();paint(clamp(from+(e.key==='ArrowLeft' ? -diff : diff),0,lastFrame.total));
   } else if (e.key==='Home') jump(0);
   else if (e.key==='End') jump(end);

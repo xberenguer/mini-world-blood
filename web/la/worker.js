@@ -19,26 +19,17 @@ const env = {
     localArt = null;
     return 1;
   },
-  la_web_step(pointer, length, weather, limit) {
+  la_web_step(pointer, length, weather, limit, grid, gridLimit) {
     if (wasm.asyncify_get_state() !== 2) {
       wasm.asyncify_start_unwind(stack);
       return 0;
     }
     wasm.asyncify_stop_rewind();
-    if (length !== 12 || limit !== 524288 || !current) return 0;
-    let size = -1;
-    if (current.reports === null) size = 0;
-    else if (current.reports === 'archive') size = -3;
-    else if (current.reports !== undefined) {
-      size = -2;
-      if (current.reports instanceof Uint8Array && current.reports.length > 0 && current.reports.length <= limit) {
-        size = current.reports.length;
-        new Uint8Array(wasm.memory.buffer, weather, size).set(current.reports);
-      }
-    }
+    if (length !== 13 || !current) return 0;
+    const [size,scan] = RegionWire.write(wasm.memory,current,weather,limit,grid,gridLimit);
     const {ms, camera, art} = current;
     new Int32Array(wasm.memory.buffer, pointer, length).set([
-      Math.floor(ms / 86400000), ms % 86400000, ...camera, art, size
+      Math.floor(ms / 86400000), ms % 86400000, ...camera, art, size, scan
     ]);
     return 1;
   },

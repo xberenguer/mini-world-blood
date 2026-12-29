@@ -47,12 +47,15 @@ const online = !!document.querySelector('script[data-archive]');
 const weather = weatherControl({online,redraw:request,button:$('weather'),
   status:$('weather-status'),file:$('weather-file'),pick:$('weather-pick')});
 if (online) {
-  $('weather-note').textContent = 'Weather asks Iowa State for public station reports on the date you choose. Live checks for new reports every 15 minutes. Only station codes, dates and fields are sent. No device location or personal files are used.';
+  $('weather-note').textContent = weather.note;
 }
 const river = [-20481000,12257000,12000];
 const coast = [-1000000,-7900000,61];
 const historic = {
   deluge:[1707170160000,coast], sunbreak:[1707774960000,coast],
+  ballona:[1707170160000,[-19782000,-9907000,7000]],
+  sandbags:[1707092700000,[9425000,-25150000,24000]],
+  'sandbags-night':[1707105390000,[9425000,-25150000,24000]],
   clash:[1707012960000,[-4207000,-4353000,7000]],
   rainout:[1707099360000,[-4207000,-4353000,7000]],
   riverlow:[1706996700000,river], riverpeak:[1707145200000,river], channel:[1707169500000,river],
@@ -99,6 +102,7 @@ function showTime(ms) {
   $('pause').textContent = paused ? 'Play' : 'Pause';
 }
 function setTime(ms,freeze = paused,now = false) {
+  if (now!==live || Math.abs(ms-readTime())>50) weather.seek();
   stamp = clamp(ms,first,last);
   start = performance.now();
   live = now;
@@ -129,6 +133,7 @@ $('close').onclick = () => $('about').close();
 
 function fail(message) {
   ready = false;
+  weather.dispose();
   clearTimeout(timer);
   worker?.terminate();
   $('note').textContent = 'Could not open this view. '+message;
@@ -145,7 +150,7 @@ function draw() {
   busy = true;
   changed = false;
   const ms = readTime();
-  worker.postMessage({kind:'view',ms,camera,art,plates,...weather.command(ms)},transfer);
+  worker.postMessage({kind:'view',ms,camera,art,plates,...weather.command(ms,live)},transfer);
   if (art) personal = art === 1;
   plates = undefined;
   art = 0;

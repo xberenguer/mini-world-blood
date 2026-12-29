@@ -185,8 +185,34 @@ class SharedReports(unittest.TestCase):
         keys = [sha256(compress(data, mtime=0)).hexdigest() for data in self.data]
         self.assertIn('data-observations="' + ':'.join(keys) + '"', self.target.read_text())
         self.assertEqual(len(list(self.site.rglob("*.gz"))), 2)
+        self.assertNotIn('data-noaa=', self.target.read_text())
+        self.assertFalse(list(self.site.glob('weather-*.js')))
         with self.assertRaises(ValueError):
             vegas.stage(self.site)
+
+    def test_grid_is_one_optional_hashed_reader_with_no_startup_script(self):
+        marker = '<div id="grid-option" hidden></div>'
+        module = vegas.grid_module()
+        key = sha256(module).hexdigest()
+        out = self.site / f'weather-{key}.js'
+        self.assertIn(b'export {weatherGrid}', module)
+        self.assertIn(b'WeatherArchive.read(', module)
+        self.assertNotIn(b'mesonet.agron', module)
+        for suffix in (marker * 2, marker + ' data-noaa="unexpected"'):
+            self.target.write_text(self.page + suffix)
+            with self.assertRaises(ValueError):
+                vegas.stage(self.site)
+            self.assertFalse(out.exists())
+        self.target.write_text(self.page + marker)
+        out.symlink_to(self.site / 'missing')
+        with self.assertRaises(FileExistsError):
+            vegas.stage(self.site)
+        out.unlink()
+        self.assertEqual(self.target.read_text(), self.page + marker)
+        vegas.stage(self.site)
+        self.assertEqual(out.read_bytes(), module)
+        self.assertIn(f'data-noaa="{key}"', self.target.read_text())
+        self.assertNotIn('<script', self.target.read_text())
 
     def test_refuses_missing_duplicate_or_mismatched_fields_without_patching_site(self):
         a, b = self.layers
@@ -210,6 +236,31 @@ class SharedReports(unittest.TestCase):
         with self.assertRaises(ValueError):
             vegas.stage(self.site)
         self.assertEqual(self.target.read_text(), self.page)
+
+    def test_gauge_requires_an_exact_regular_file_and_never_replaces_data(self):
+        raw = b"WSH1sample"
+        src = self.la / "flamingo-wash.bin"
+        dst = self.site / ("wash-" + sha256(raw).hexdigest() + ".bin")
+        with patch.object(vegas, "WASH", pin(src.name, raw)):
+            for case in (b"", raw[:-1], raw+b"!", b"x"+raw[1:]):
+                src.write_bytes(case)
+                with self.assertRaises(ValueError):
+                    vegas.stage(self.site, src)
+                self.assertFalse(dst.exists())
+                self.assertEqual(self.target.read_text(), self.page)
+            src.unlink()
+            dst.write_bytes(raw)
+            src.symlink_to(dst)
+            with self.assertRaises(ValueError):
+                vegas.stage(self.site, src)
+            src.unlink()
+            src.write_bytes(raw)
+            with self.assertRaises(FileExistsError):
+                vegas.stage(self.site, src)
+            dst.unlink()
+            vegas.stage(self.site, src)
+            self.assertEqual(dst.read_bytes(), raw)
+            self.assertIn(f'data-wash="{sha256(raw).hexdigest()}"', self.target.read_text())
 
     def test_page_cannot_be_a_link(self):
         outside = self.site / "original"
