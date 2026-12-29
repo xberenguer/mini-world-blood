@@ -4,7 +4,7 @@
 
 [Start south of Home](https://xberenguer.github.io/mini-world-blood/#view=1798437700000,560,350) · This slowed replay uses the Home key. Your camera only moves when you ask it to.
 
-Returning home springs back to the original Strip and Sphere view in about half a second nearby or just under a second from across the valley. Grab the border mid-flight to take control again. The selected time keeps running. A held edge stops, and releasing the mouse leaves the camera at home.
+Returning home springs back to the original Strip and Sphere view in about half a second nearby or just under a second from across the valley. Grab the wallpaper mid-flight to take control again. The selected time keeps running. A held edge stops, and releasing the mouse leaves the camera at home.
 
 ## macOS
 
@@ -49,20 +49,22 @@ Keep [vegas_zoom.py](../tools/vegas_zoom.py) beside [vegas_places.py](../tools/v
 
 ## Returning to a saved view on Linux
 
-On a regional installation, let go of the border and leave the view still for about two seconds. The next start resumes there, even at Lake Mead. Returning to the Strip and letting it settle replaces that saved view.
+On a regional installation, release the pointer and leave the view still for about two seconds. The next start resumes there, even at Lake Mead. Returning to the Strip and letting it settle replaces that saved view.
 
 With fewer map layers the camera opens at the nearest available edge. A routine history update keeps the original coordinates for the next full launch. Moving to a different place on the smaller map replaces them. Older releases can still read the shorter camera path.
 
 ## Moving around
 
-Each half of the 200-pixel border points to its nearest corner. The center passes through. Only the exposed part of the wallpaper receives input. The same split applies in the focused Mac window after fitting the image.
+On the Linux wallpaper, click and drag from any exposed point. A middle press stays still until you drag. Spreading two fingers on the trackpad zooms in around the pointer. Pinching zooms out, up to the whole map when the regional survey is installed. At the boundaries the camera stops where the imagery runs out. Only gestures over the wallpaper are handled. Windows in front keep their normal input and no keyboard focus is requested.
+
+Each half of the 200-pixel border still points to its nearest corner. Press there to step diagonally or hold to keep traveling. A drag takes over in any direction. The focused macOS window retains its own edge controls.
 
 | Press in the border | Left half | Right half |
 | --- | --- | --- |
 | Top half | ↖ Up left | ↗ Up right |
 | Bottom half | ↙ Down left | ↘ Down right |
 
-On the 2560 × 1664 canvas the right half starts at x = 1280 and the lower half starts at y = 832. Taps and holds follow the two street directions in the projected map. A tap moves 320 pixels across. The up-right and down-left pair moves 215 pixels vertically. The up-left and down-right pair moves 233 pixels vertically. Where the map extends through the center, a diagonal tap crosses it at full length. At an outer limit only the available distance remains. The original south-only extension still stops at the center on a return tap. The initial press fixes the direction, even if the pointer drifts over a dividing line. Hold for continuous travel and release to coast briefly. A tap and a hold start the same way, and both carry the current speed through release. Repeated taps add destinations without raising the speed limit. A diagonal hold slows as it reaches a map boundary and keeps sliding on the remaining axis. Drag from the border for direct placement.
+On the 2560 × 1664 canvas the right half starts at x = 1280 and the lower half starts at y = 832. Taps and holds follow the two street directions in the projected map. On Linux at ordinary scale a tap moves 128 pixels across and about 86 or 93 pixels vertically. Zooming changes the ground distance of a drag or a tap. Where the map extends through the center, a diagonal tap crosses it at full length. At an outer limit only the available distance remains. The original south-only extension still stops at the center on a return tap. The initial press fixes the direction, even if the pointer drifts over a dividing line. Hold for continuous travel and release to coast briefly. A tap and a hold start the same way, and both carry the current speed through release. Repeated taps add destinations without raising the speed limit. A diagonal hold slows as it reaches a map boundary and keeps sliding on the remaining axis. Drag from the border for direct placement.
 
 A sustained hold accelerates to 1,280 pixels per second on the 2,560-pixel canvas. A short tap uses a gentler glide. Releases ease to a stop. The Linux camera uses the display frame clock.
 
