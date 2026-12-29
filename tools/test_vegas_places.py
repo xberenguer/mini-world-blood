@@ -1,8 +1,11 @@
 """Isolated CLI and camera mailbox checks. No system or GTK session needed."""
+import io
 import json
 import os
 import re
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -53,6 +56,32 @@ class Destinations(unittest.TestCase):
         with self.assertRaisesRegex(OSError, "required map files"):
             places.accepted((request, inode, time.monotonic() - 1))
         self.assertFalse(request.exists())
+
+    def test_release_picker_lists_the_park_and_dispatches_its_own_id(self):
+        # Releases install the picker outside the source tree. List without GTK
+        # or a desktop session, using the launcher's isolated interpreter mode.
+        picker = self.root / "vegas_places.py"
+        picker.write_bytes(Path(places.__file__).read_bytes())
+        listing = subprocess.check_output([sys.executable, "-IB", picker, "--list"],
+                                          cwd=self.root, env={}, text=True, timeout=5)
+        self.assertEqual(listing.splitlines(), [f"{name} · {area}" for _, name, area in places.STOPS])
+        self.assertEqual(listing.splitlines().count("Silverado Ranch Park · South valley"), 1)
+
+        # Simulate consumption in the private test directory only.
+        def consume(request):
+            path = request[0]
+            self.assertEqual(path, self.root / "vegas-ascii.place")
+            self.assertEqual(json.loads(path.read_text())["place"], 33)
+            path.unlink()
+            return True
+
+        with patch.object(sys, "argv", [str(picker), "--go", "Silverado"]), \
+                patch.object(places, "accepted", side_effect=consume) as reader, \
+                patch.object(sys, "stdout", new_callable=io.StringIO) as output:
+            self.assertEqual(places.main(), 0)
+            reader.assert_called_once()
+            self.assertEqual(output.getvalue(), "Silverado Ranch Park\n")
+        self.assertEqual(list(self.root.iterdir()), [picker])
 
     def test_park_is_a_shared_valley_destination(self):
         root = Path(places.__file__).resolve().parents[1]

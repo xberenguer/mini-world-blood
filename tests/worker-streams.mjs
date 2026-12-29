@@ -1252,6 +1252,9 @@ test('a hung detail file, canceled digest or late callback cannot publish into a
 
 test('page offer and deployed worker pins agree without fetching or exposing arbitrary URLs', () => {
   const view = readFileSync(new URL('../web/view.js', import.meta.url), 'utf8');
+  const stage = readFileSync(new URL('../tools/terrain/stage.py', import.meta.url), 'utf8');
+  const build = stage.match(/^VIEW_BUILD = "([^"]+)"$/m)?.[1];
+  assert.ok(build);
   const pins = vm.runInNewContext(source + '\ndetailFile', {self:{}});
   assert.match(pins.sha256,/^[0-9a-f]{64}$/);
   assert.ok(Number.isInteger(pins.bytes) && pins.bytes > 0 && pins.bytes < 204800);
@@ -1271,7 +1274,17 @@ test('page offer and deployed worker pins agree without fetching or exposing arb
       'let message; const worker = {postMessage: m => message=m};' +
       view.slice(view.indexOf("worker.postMessage({ type: 'start'"),view.indexOf('function cancelPointer')) +
       '({message,workerPath})',host);
-    if (match) assert.equal(offered.workerPath,'./worker.js?v=20261228f');
+    // A cached renderer can accept the valley map but ignore a newer place ID.
+    // Check the actual startup URL before any map or Wasm bytes arrive.
+    if (open) {
+      assert.equal(offered.workerPath, './worker.js?v=' + build);
+      const urls = [];
+      const startup = { self: {}, AbortController,
+        fetch(url) { urls.push(url); return new Promise(() => {}); } };
+      vm.runInNewContext(source, startup);
+      startup.self.onmessage({ data: offered.message });
+      assert.deepEqual(urls.filter(url => url.includes('vegas.wasm')), ['./vegas.wasm?v=' + build]);
+    }
     const probes = vm.runInNewContext(source + `
       start=async()=>{};
       self.onmessage({data:message});
@@ -1322,37 +1335,92 @@ test('a zoom tap separates drag samples without losing it or the pointer release
   assert.deepEqual([...words.slice(8, 28)], events.filter((_, i) => i !== 1).flat());
 });
 
-test('camera buttons use native activation and leave browser and clock key handling intact', () => {
+function cameraFixture(region) {
   const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
   const view = readFileSync(new URL('../web/view.js', import.meta.url), 'utf8');
-  const nodes = {}, handlers = {}, sent = [];
+  const nodes = {}, handlers = {}, sent = [], layers = [], options = [];
   for (const [, tag, id, rest] of html.matchAll(/<(\w+)[^>]*?\bid="([^"]+)"([^>]*)>/g)) {
     nodes[id] = {
       dataset: {}, hidden: /\bhidden\b/.test(rest),
       label: rest.match(/aria-label="([^"]+)"/)?.[1],
-      add() {}, focus() {}, addEventListener() {},
+      focus() {}, addEventListener() {}, removeAttribute(name) { delete this[name]; },
       matches: selector => selector.split(', ').includes(tag),
       click() { this.onclick({ detail: 0 }); },
       setAttribute(name, value) { this[name] = value; },
     };
   }
+  nodes.place.add = option => options.push(option);
+  nodes.place.append = group => options.push(...group.options);
+  nodes.region.showModal = () => assert.fail('Unexpected regional download prompt');
   let worker;
   const buttons = ['zoom-in', 'zoom-reset', 'zoom-out'].map(id => nodes[id]);
   vm.runInNewContext(view.replace('import.meta.url', 'location.href'), {
-    document: { documentElement: { dataset: {} }, getElementById: id => nodes[id],
+    document: { documentElement: { dataset: { region } }, getElementById: id => nodes[id],
+      createElement: () => ({ options: [], append(option) { this.options.push(option); } }),
       querySelectorAll: () => buttons, addEventListener: (name, fn) => { handlers[name] = fn; } },
     window: { addEventListener() {} }, navigator: { connection: { saveData: true } },
-    location: { href: 'https://local.invalid/', hash: '' }, URL, performance, Option: class {},
+    location: { href: 'https://local.invalid/', hash: '' }, URL, performance,
+    Option: class { constructor(label, code) { this.label = label; this.value = String(code); } },
     clearTimeout() {}, setTimeout() {},
     Worker: class {
       constructor() { worker = this; }
-      postMessage(data) { if (data.type === 'input') sent.push([...data.event].slice(0, 3)); }
+      postMessage(data) {
+        if (data.type === 'input') sent.push([...data.event].slice(0, 3));
+        if (data.type === 'layers') layers.push(data.count);
+      }
     },
   });
+  const frame = (zoomPercent, layer = 1) => worker.onmessage({ data: { type: 'frame', layer,
+    maxLayer: region ? 6 : 4, art: 0, x: 0, y: 0, now: 1798502400123, shift: 0, zoomPercent } });
+  const choose = value => {
+    nodes.place.value = value;
+    nodes.place.onchange();
+    assert.equal(nodes.place.value, '');
+  };
+  return { nodes, handlers, buttons, worker, frame, sent, layers, options, choose };
+}
+
+test('Silverado Ranch Park waits for the valley and jumps once on an explicit retry', () => {
+  for (const region of [undefined, '20261228b', '20261228c']) {
+    const { nodes, worker, frame, sent, layers, options, choose } = cameraFixture(region);
+    frame(133, 2);
+    const park = options.filter(o => o.label === 'Silverado Ranch Park');
+    assert.deepEqual(park.map(o => o.value), ['33']);
+    assert.equal(options.filter(o => o.value === '33').length, 1);
+    choose(park[0].value);
+    assert.deepEqual(layers, [3]);
+    assert.deepEqual(sent, []);
+    worker.onmessage({ data: { type: 'unavailable', index: 3 } });
+    assert.match(nodes.error.textContent, /retry/);
+    frame(133, 2);
+    assert.deepEqual(layers, [3]);
+    assert.deepEqual(sent, []);
+    choose('33');
+    assert.deepEqual(sent, []);
+    frame(133, 3);
+    frame(133, 3);
+    assert.deepEqual(sent, [[5, 33, 0]]);
+    choose('19');
+    choose('33');
+    assert.deepEqual(sent, [[5, 33, 0], [5, 19, 0], [5, 33, 0]]);
+    assert.deepEqual(layers, [3, 3]);
+  }
+});
+
+test('Home cancels a pending Silverado Ranch Park jump even if the valley arrives later', () => {
+  const { nodes, frame, choose, layers, sent } = cameraFixture();
+  frame(100);
+  choose('33');
+  nodes.home.click();
+  frame(100, 3);
+  assert.deepEqual(layers, [3]);
+  assert.deepEqual(sent, [[5, 10, 0]]);
+});
+
+test('camera buttons use native activation and leave browser and clock key handling intact', () => {
+  const { nodes, handlers, buttons, worker, frame, sent } = cameraFixture();
   assert.ok(buttons.every(b => b.disabled && b.matches('button')));
   assert.deepEqual(buttons.map(b => b.label), ['Zoom in', 'Reset zoom to 1×', 'Zoom out']);
-  const frame = zoomPercent => worker.onmessage({ data: { type: 'frame', layer: 1, art: 0,
-    x: 0, y: 0, now: 1798502400123, shift: 0, zoomPercent } });
   frame(); // A cached renderer has no lens.
   assert.ok(nodes.zoom.hidden && nodes['zoom-help'].hidden);
   frame(100);

@@ -91,12 +91,13 @@ class Supplements(unittest.TestCase):
         with patch.object(stage, "SUPPLEMENT_ARCHIVES", {}):
             self.run_stage("site", self.site, self.source)
         self.assertIn('data-region="20261228b"', self.index.read_text())
+        self.assertIn(f'src="./view.js?v={stage.VIEW_BUILD}"', self.index.read_text())
         self.assertEqual(len(set(self.site.iterdir()) - self.before), 6)
 
     def test_site_and_native_round_trip(self):
         self.run_stage("site", self.site, self.source, supplements=True)
         self.assertIn('data-region="20261228c"', self.index.read_text())
-        self.assertIn("view.js?v=20261228f", self.index.read_text())
+        self.assertIn(f'src="./view.js?v={stage.VIEW_BUILD}"', self.index.read_text())
         self.assertIn("1 MB", self.index.read_text())
         self.assertIn("City of Las Vegas TEFO", self.index.read_text())
         self.assertIn("NDOT and FHWA", self.index.read_text())
