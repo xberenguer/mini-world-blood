@@ -294,6 +294,10 @@ async function test(browser) {
     assert.equal(await digest(p),'8a6caed87dc857d64607f942c49f68a3b7a8aa7a3c276de1ac26520088c78098');
     const archives=[
       ['primm-dust','100% cloud','3d16e4571c428e52bcb1953fe4977894838907a1768286a828e1148d322744b6'],
+      ['ivanpah-lull','100% cloud','5f0632226c5ee85628d7a448d7d3794e65b0d5f848473834705e1103a20912a4'],
+      ['ivanpah-count','100% cloud','7e99779aa7cfcbce91e7f58e3eebd297f52de0b980f671e78253f51b40388292'],
+      ['rio','1.80 mm/h','f1a39e1347be8483242a84efd2ddcd48945822c9ffbc4c11f902d02d05250522'],
+      ['rio-week','0% cloud','69f34f4cea8998be130c58fefd9fd8c5773088c68998b06be87d643638a5d8f4'],
       ['primm-vicinity','0% cloud','b4283ade587e616d4d34a10a91638ae3465b94c9f0f3c75ad9d6b85e66766f7a'],
       ['jean-dry','0% cloud','e46ca495c69d0d27daf4a90d2fb41ff99bb8c555edefb7f1a1aa057f0df32ee1'],
       ['jean-rain','13.00 mm/h','7c5c4c1ec020e2f3fb6fa4806908b4532aa51ff9aaa55a8d426ba228444abc2b'],
