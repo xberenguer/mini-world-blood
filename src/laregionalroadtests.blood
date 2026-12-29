@@ -91,3 +91,102 @@ test "LA roads anchor a lamp through zoom, camera translation and link reversal"
         assert la_regional_glow(full,style,style.color,gap.x-a.x,gap.y-a.y)==style.color
     }
 }
+
+test "LA roads keep modeled freeway ticks at the same ground stations across links" {
+    for k in 1u64..6 {
+        assert la_regional_style(k,12.0,256).dash==0.0
+    }
+    assert la_regional_style(0,1.0,256).dash==0.0
+    for v in [LaView{zoom:4.0},LaView{east:95.7,north: -110.0,zoom:8.0}] {
+        let a=la_xy(v, -100.0, -72.0,0.0)
+        let b=la_xy(v,20.0, -72.0,0.0)
+        let q=la_xy(v, -18.0, -72.0,0.0)
+        let s=la_regional_style(0,v.zoom,256)
+        for u in [a,q,b] {
+            let end=if u.x==b.x {a} else {b}
+            let mark=la_regional_mark(v,u,end)
+            for e in [0.0f64,7.3152,14.6304] {
+                let p=la_xy(v,e, -72.0,0.0)
+                let length=std.f64.sqrt((p.x-u.x)*(p.x-u.x)+(p.y-u.y)*(p.y-u.y))
+                let ink=la_regional_pavement(s,s.radius*0.25,length,mark,s.radius)
+                assert (ink==s.road)==(e==7.3152)
+                assert la_regional_pavement(s,0.0,length,mark,s.radius)==s.road
+            }
+        }
+    }
+}
+
+test "LA roads leave an open surface through a side street and across a bridge end" {
+    let v=LaView{zoom:6.0}
+    let view=Vec.filled(1280*832,0x9e976fu32)
+    let cover=Vec.filled(view.len(),0u8)
+    let s=la_regional_style(5,v.zoom,256)
+    la_regional_stroke(mut view,mut cover,v,MapPin{x:560.0,y:416.0},MapPin{x:720.0,y:416.0},s,0)
+    la_regional_stroke(mut view,mut cover,v,MapPin{x:640.0,y:416.0},MapPin{x:640.0,y:490.0},s,0)
+    for x in 572u64..710 {assert view[416*1280+x]==s.road}
+    for y in 416u64..478 {assert view[y*1280+640]==s.road}
+    let bridge=[LaRegionalBridge{a:MapPin{x:594.0,y:416.0},b:MapPin{x:686.0,y:416.0},
+        tier:5,half:14.0,ends:3,under:2}]
+    la_regional_crossings(mut view,mut cover,v,bridge,256,BasinLight{})
+    for x in 572u64..710 {assert view[416*1280+x]==s.road}
+    assert view[403*1280+640]!=s.road
+}
+
+test "LA roads cast each bridge shadow once and only with a sun" {
+    let v=LaView{zoom:4.0}
+    let plain=0xb8aea1u32
+    let view=Vec.filled(1280*832,plain)
+    let cover=Vec.filled(view.len(),0u8)
+    let deck=LaRegionalBridge{a:MapPin{x:580.0,y:416.0},b:MapPin{x:700.0,y:416.0},
+        tier:4,half:12.0,ends:3,under:2}
+    let light=BasinLight{strength:80,shift:MapPin{x:0.0,y:0.86}}
+    let below=437*1280+640
+    la_regional_crossings(mut view,mut cover,v,[deck,deck],256,light)
+    let dark=la_101_ink(plain,0x191925,0.344)
+    assert view[below]==dark && view[395*1280+640]==plain
+    assert view[416*1280+640]==la_regional_style(4,v.zoom,256).road
+    for p in mut view {p=plain}
+    for c in mut cover {c=0}
+    la_regional_crossings(mut view,mut cover,v,[deck],0,light)
+    assert view[below]==plain && view[395*1280+640]==plain
+}
+
+test "LA traffic hides the lower road at both zoom levels without hiding upper vehicles" {
+    let view=Vec.filled(1280*832,0x796f68u32)
+    let depth=Vec.filled(view.len(),0u16)
+    let pass=RimPass{paint:17,ticket:1995}
+    let pin=LaVehiclePin{de:1.0}
+    let lower=LaRegionalBridge{a:MapPin{x:560.0,y:416.0},b:MapPin{x:720.0,y:416.0},half:22.0,under:2}
+    let higher=LaRegionalBridge{a:MapPin{x:640.0,y:336.0},b:MapPin{x:640.0,y:496.0},half:22.0,under:3}
+    let decks=[LaDeck{};2]
+    assert la_regional_cover(mut decks,[lower,higher],0)==1
+    assert la_regional_cover(mut decks,[lower,higher],3)==2
+    for z in [1.0f64,1.5,4.0] {
+        let v=LaView{zoom:z}
+        for day in [0i32,256] {
+            let n=la_regional_cover(mut decks,[lower],2)
+            assert n==1 && !la_highway_paint(mut view,depth,v,pin,pass,day,1.0,90.0,90.0,decks[..n])
+            let free=la_regional_cover(mut decks,[lower],1)
+            assert free==0 && la_highway_paint(mut view,depth,v,pin,pass,day,1.0,90.0,90.0,decks[..free])
+            for p in mut view {p=0x796f68}
+        }
+    }
+}
+
+test "LA roads use the height difference when one raised connector shades another deck" {
+    let v=LaView{zoom:4.0}
+    let plain=0x9c928au32
+    let view=Vec.filled(1280*832,plain)
+    let cover=Vec.filled(view.len(),0u8)
+    let light=BasinLight{strength:100,shift:MapPin{x:0.0,y:0.86}}
+    let lower=LaRegionalBridge{a:MapPin{x:640.0,y:360.0},b:MapPin{x:640.0,y:500.0},
+        tier:4,half:12.0,ends:3,under:2}
+    let upper=LaRegionalBridge{a:MapPin{x:560.0,y:406.0},b:MapPin{x:720.0,y:406.0},
+        tier:3,half:6.0,ends:3,under:3}
+    la_regional_crossings(mut view,mut cover,v,[lower,upper],256,light)
+    let deck=la_regional_style(4,4.0,256).road
+    assert view[426*1280+640]==la_101_ink(deck,0x191925,0.43)
+    assert view[446*1280+640]==deck
+    assert view[426*1280+680]==plain
+    assert view[446*1280+680]==la_101_ink(plain,0x191925,0.43)
+}
