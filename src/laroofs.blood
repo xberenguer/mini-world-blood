@@ -1,0 +1,63 @@
+namespace projector
+
+// LAM1 stores one confidence byte and three observed roof channels
+// per LAB1 solid. The packs stay independent, including older cameras.
+const LA_ROOF_BYTES:u64=152248
+
+fn la_roofs_valid(data:[u8])->bool {
+    if data.len()!=LA_ROOF_BYTES {return false}
+    let words=[0x314d414cu32,LA_ROOF_BYTES.to_u32(),32611,LA_ORIGIN_E.to_u32(),LA_ORIGIN_N.to_u32(),
+        20240506,38046,3,9229,14580,14237,0xf4456b4e,0x270c8438,0xa9dc2378,4,2]
+    for i in 0u64..words.len() {
+        if std.bytes.load_u32_le(data,i*4)!=words[i] {return false}
+    }
+    std.hash.crc32c(data)==0x7a089e87
+}
+
+// Validate both packs at load time. at is the byte address of the
+// current LAB1 solid, including the 64-byte header and tile directory.
+// Zero abstains. Otherwise the result is 0xAARRGGBB with confidence AA.
+@inline
+fn la_roof_material(data:[u8],pack:[u8],at:u64)->u32 {
+    if data.len()!=LA_ROOF_BYTES || at<4160 || (at-4160)%20!=0 ||
+            std.bytes.load_u32_le(data,0)!=0x314d414c {return 0}
+    let i=(at-4160)/20
+    let first=0u64
+    if pack.len()==LA_BUILDING_BYTES {
+        if i>=9229 || std.bytes.load_u32_le(pack,20)!=385288 {return 0}
+    } else if pack.len()==LA_PARK_BUILDING_BYTES {
+        if i>=14580 || std.bytes.load_u32_le(pack,20)!=383788 {return 0}
+        first=9229
+    } else if pack.len()==LA_SOUTH_BUILDING_BYTES {
+        if i>=14237 || std.bytes.load_u32_le(pack,20)!=382538 {return 0}
+        first=23809
+    } else {return 0}
+    if std.bytes.load_u32_le(pack,0)!=0x3142414c {return 0}
+    std.bytes.load_u32_le(data,64+(first+i)*4)
+}
+
+test "LA roof observations fall back for missing, malformed or mismatched packs" {
+    let data=Vec.filled(LA_ROOF_BYTES,0u8)
+    let city=Vec.filled(LA_BUILDING_BYTES,0u8)
+    assert !la_roofs_valid([]) && !la_roofs_valid(data)
+    assert la_roof_material([],city,4160)==0 && la_roof_material(data,[],4160)==0
+    data[0]=76
+    data[1]=65
+    data[2]=77
+    data[3]=49
+    data[64]=10
+    data[65]=20
+    data[66]=30
+    data[67]=200
+    assert la_roof_material(data,city,4160)==0
+    city[0]=76
+    city[1]=65
+    city[2]=66
+    city[3]=49
+    city[20]=8
+    city[21]=225
+    city[22]=5
+    assert la_roof_material(data,city,4160)==0xc81e140a
+    assert la_roof_material(data,city,4161)==0 && la_roof_material(data,city,4159)==0
+    assert la_roof_material(data,city,4160+20*9229)==0
+}
