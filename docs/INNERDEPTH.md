@@ -7,6 +7,16 @@ a supplied height estimate and a registered roof material. The 49,743
 buildings together have 1,127,217 distinct ground samples and 1,610,348
 projected samples including raised roofs and walls.
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-12486,-344"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/depth-windom.webp?v=29d1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/depth-windom.gif?v=29d1" alt="Sunlight, roof shadows and street lights move across the newly mapped blocks near Windom Point." width="580"></picture></a>
+
+**Windom Point** gains 183 outlines in this crop. Watch the shadows move from
+6 AM to 10 PM Pacific in 15-minute steps on December 28, 2026. Open a picture
+to visit the same streets at noon.
+
+| Lemon Thyme · 275 added | Gray Sea Eagle · 189 added |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,7226,4040"><img src="https://xberenguer.github.io/mini-world-blood/gallery/depth-lemon.webp?v=29d1" alt="Measured roofs lining the streets near Lemon Thyme." width="354"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-7150,4216"><img src="https://xberenguer.github.io/mini-world-blood/gallery/depth-gray.webp?v=29d1" alt="The previously empty blocks near Gray Sea Eagle." width="354"></a> |
+
 | Original sheet | Previous | Street clusters | Depth overlap | Total |
 | --- | ---: | ---: | ---: | ---: |
 | Summerlin | 13,158 | 335 | 2,089 | 15,582 |

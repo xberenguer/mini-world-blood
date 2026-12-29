@@ -701,3 +701,28 @@ terrain tests passed. The full browser load requested the packed URL and
 matched all 67 native checks including the new events. Chrome exercised
 consent, animation, eight full-map drags, resize and return
 to live time. Next, verify the hosted download and the six new replay stops.
+
+### Third city survey along empty streets
+
+The [next housing survey](INNERDEPTH.md) keeps the geometry of 43,200 buildings
+and adds 6,543 whole outlines. Of these, 685 come from eligible clusters on
+named streets and 5,858 pass a screen-space visibility check for neighboring
+roofs at different depths. The [public numeric file](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-city-depth-20261229)
+is 1,589,613 compressed bytes. A fresh download matched the tested copy.
+The city and full valley use the same file. Its uncompressed SHA-256 is
+`a5b4924677bdf85d35ecfb849933a1d866b7c6607c9be1e86224e9857ee901f3`.
+
+The Mac ran 2,022 tests and Linux ran 2,017. Each passed the 525-frame
+ASCII check. All 87 fixed positions and times matched the browser worker
+byte for byte, including 62 that also fit the smaller city. Six day and
+night views on each of the two older surveys remained unchanged in native
+replays. Browser tests covered eight continuous drags, window resizing,
+live time and the return to the Strip. The two native restart runs each
+drew 96 moving frames at four backing sizes. The signed app also passed
+that check, with one frame submission gap of 40 ms. The 258 terrain tests,
+81 browser guards, 56 stream checks, nine selected gallery files and the
+31-file gallery archive passed.
+
+Next, examine places such as Briar Knoll where the projected building would
+hide a sidewalk. Check road elevation and foreground depth there before
+admitting more outlines. Retain drainage basins and confirmed open ground.
