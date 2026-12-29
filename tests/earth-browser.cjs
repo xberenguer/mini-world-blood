@@ -13,14 +13,27 @@ const file = process.argv[2], html = readFileSync(file,'utf8');
 const archives = [...html.matchAll(/data-archive="([a-f0-9]{64})"/g)].map(m => m[1]+'.gz');
 const hosted = archives.length>0;
 const script = html.match(/data-worker="([a-f0-9]*)"/)[1]+'.js';
-const weather = html.includes('data-size="8306464"');
+// Read just the index tags, without extracting the offline base64 payloads.
+const hours = [...html.matchAll(/data-hour="(\d+)" data-records="(\[[\d,\[\]]+\])"[^>]*>/g)]
+  .map(m=>({hour:+m[1],rows:JSON.parse(m[2]),file:archiveName(m[0])}));
+function archiveName(tag) {
+  const id=tag.match(/data-archive="([a-f0-9]{64})"/);
+  return id && id[1]+'.gz';
+}
+const extended = hours.length>0;
+const weather = extended || html.includes('data-size="8306464"');
 const mojave = html.includes('data-size="3264068"');
+const period = ms => hours.find(h=>h.hour===Math.floor(+ms/3600000)*3600).file;
+const hourly = new Set(hours.map(h=>h.file));
+const startup = archives.filter(name=>!hourly.has(name));
 let url = pathToFileURL(file).href;
 const seen = new Set();
+const pulls = [];
 let block = '';
 async function serve() {
   const app = createServer((req,res) => {
     const folder = '/earth/', name = req.url.slice(folder.length);
+    if (hourly.has(name)) pulls.push(name); // includes intentionally blocked hours
     if (req.method !== 'GET' || !req.url.startsWith(folder) ||
         (name && ((!archives.includes(name) && name!==script) || name===block))) return res.writeHead(404).end();
     const stream = createReadStream(name ? join(dirname(file),name) : file);
@@ -62,7 +75,18 @@ async function change(p,action) {
   await action();
   return settle(p,f);
 }
-const epoch='1707170160000', control='1707774960000';
+const epoch='1707170160000', control='1707774960000', late='1707169500000';
+// Native Mojave captures at the eight original comparison times.
+const skyViews = new Map([
+  ['1677044760000','cbb1b084d3fd4d75ef7df95e7559e76af92ae7c91f364e23b179120162f09bb8'],
+  ['1693092120000','b30316c83a7172095416556952c6b87f7ea3b81e178dfa403616acc98c72aa4a'],
+  ['1693696920000','83914ddbbbad880dc9b5249de34ae24b0e03fc7c421e72399c6f483bd9767d31'],
+  ['1694301720000','bb7700bd29bc8b7c0082ff3b840aaa05840a3b4c21e82c4b6ddce0f6ceca3f4a'],
+  ['1707159329000','ba85bf58a70339bbdb1f36159e0d2a08b23e2f4f6aa2ac4e53923150a7daab32'],
+  ['1707170160000','7dbd0a0354183258bd6316d9c541c3766ab81268b7cdb0139aaa596b5331b0e2'],
+  ['1707242400000','dd83657c3973c48ffe30cb2445e78e1377ab370fedea73a06ad4600515d72828'],
+  ['1707774960000','43185f33c7ea094bd5517e7e29813e5b923752f5fd86cfa3351aa8facdebe34e']
+]);
 const start = '#view='+epoch+',35000000,-117000000,11700000,1';
 const base = '85a40f7ae2cc343ec7bbe8944d1a47718c56ad5c2ed3688be8cb6c4d684851ec';
 // A known screen ray intersects the same ground point after a wheel step.
@@ -149,8 +173,60 @@ async function test(browser) {
   assert.equal(first.ms,epoch);
   assert.equal(first.weather,weather ? '1' : '0');
   assert.equal(first.frame,'1');
-  assert.equal(await digest(p),weather ?
-    '3e3b3a28cd363c817a83f56e689c6542e68aab5d040fe27424d56f20ed34c7f1' : base);
+  const overcast='3e3b3a28cd363c817a83f56e689c6542e68aab5d040fe27424d56f20ed34c7f1';
+  assert.equal(await digest(p),weather ? overcast : base);
+  let earlierBase;
+  if (extended) {
+    const rows=hours.flatMap(h=>h.rows), times=rows.map(r=>String(r[0]*1000));
+    assert.equal(new Set(hours.map(h=>h.hour)).size,57);
+    assert.equal(hours.length,57);
+    assert.equal(rows.length,96);
+    assert.equal(new Set(times).size,96);
+    assert.equal(rows.filter(r=>r[5]).length,36);
+    const menu=await p.locator('#archive').evaluate(el=>[...el.options].map(o=>o.value).filter(Boolean));
+    assert.deepEqual(menu,[...skyViews.keys(),...times.filter(t=>!skyViews.has(t))]);
+    if (hosted) {
+      assert.equal(hourly.size,57);
+      assert.deepEqual(seen,new Set([...startup,period(epoch)]));
+      assert.deepEqual(pulls,[period(epoch)]);
+    }
+    // Both selections use one file. The earlier GOES scan was posted
+    // twelve seconds after its comparison time and must be labelled replay.
+    let earlier;
+    for (const ms of [late,epoch,late,epoch]) {
+      const replay=await change(p,()=>p.selectOption('#archive',ms));
+      assert.equal(replay.ms,ms);
+      assert.equal(replay.weather,'1');
+      assert.equal(await p.inputValue('#clock'),ms===late ? '21:45' : '21:56');
+      assert.equal(new URL(p.url()).hash,start.replace(epoch,ms));
+      if (hosted) {
+        assert(await p.isDisabled('#current'));
+        for (const name of ['la','vegas','drive']) {
+          const link=await p.getAttribute('#'+name,'href');
+          assert(link.includes((name==='drive'?'#drive=':'#view=')+ms+',') && link.endsWith(',wx'));
+        }
+      }
+      if (ms===late) {
+        assert.match(await p.textContent('#source'),/GOES-18 replay 21:43:54 UTC/);
+        assert.match(await p.getAttribute('#source','title'),/Posted 2024-02-05 21:45:12 UTC · Retrieved /);
+        const hash=await digest(p);
+        assert.notEqual(hash,overcast);
+        if (earlier) assert.equal(hash,earlier);
+        else {
+          earlier=hash;
+          // Even the unclouded globe changes with the Sun. Save the
+          // matching minute as a control for the unavailable file below.
+          await change(p,()=>p.click('#clouds'));
+          earlierBase=await digest(p);
+          assert.notEqual(earlierBase,hash);
+        }
+      } else {
+        assert.doesNotMatch(await p.getAttribute('#source','title'),/Retrieved/);
+        assert.equal(await digest(p),overcast);
+      }
+    }
+    assert.deepEqual(pulls,hosted ? [period(epoch)] : []);
+  }
   if (weather) {
     assert.match(await p.textContent('#source'),/GOES-18 21:53:54 UTC where observed/);
     if (hosted) {
@@ -168,15 +244,14 @@ async function test(browser) {
     assert.equal(clear.goes,'3');
     if (mojave) assert.equal(await digest(p),'83a5ef41ebc93eb30fa0697d5b674dfbca369c3401813a4ebdfb5bd2e89dd396');
     assert.match(await p.textContent('#source'),/ · 0% cloud nearby/);
-    // The six additional snapshots keep the camera parked. Exercise
-    // both directions and the exact second in the wash replay.
-    const times = ['1677044760000','1693092120000','1693696920000','1694301720000',
-                   '1707159329000','1707242400000'];
-    for (const utc of times) {
+    // Keep the Mojave camera parked through all eight named comparisons.
+    const desert=await change(p,()=>p.selectOption('#place','mojave'));
+    for (const [utc,sha] of skyViews) {
       const view=await change(p,()=>p.selectOption('#archive',utc));
       assert.equal(view.ms,utc);
       assert.equal(view.weather,'1');
-      for (const field of ['lat','lon','alt']) assert.equal(view[field],clear[field]);
+      for (const field of ['lat','lon','alt']) assert.equal(view[field],desert[field]);
+      if (mojave) assert.equal(await digest(p),sha,'Mojave '+utc);
       assert.match(await p.textContent('#source'),/GOES-18/);
       assert.match(await p.getAttribute('#source','title'),/GFS .* valid .* UTC .*Cycle .*Posted .*GOES-18/);
       if (hosted) assert(await p.isDisabled('#current'));
@@ -209,7 +284,19 @@ async function test(browser) {
       '7dbd0a0354183258bd6316d9c541c3766ab81268b7cdb0139aaa596b5331b0e2' :
       '9146b5b03648772b6df259b28bfed74a920f0c6ba0921a7883511275b2b9d93e');
   }
-  await change(p,()=>p.fill('#date','2024-02-06'));
+  if (extended) {
+    // Feb 6 now has a recording from 21:15:30. Its satellite expires
+    // before 21:56, but its GFS field remains valid for the hour.
+    const later=await change(p,()=>p.fill('#date','2024-02-06'));
+    assert.equal(+later.ms,Date.UTC(2024,1,6,21,56));
+    assert.equal(later.weather,'1');
+    assert.equal(later.goes,'0');
+    assert.match(await p.textContent('#source'),/Model only/);
+    assert.equal(await p.inputValue('#archive'),'');
+    if (hosted) assert.equal(await p.getAttribute('#drive','href'),'../drive/#drive='+later.ms+',0,7000,wx');
+  }
+  // Leave the local archive for the opt-in NOAA test.
+  await change(p,()=>p.fill('#date','2024-02-07'));
   assert.equal((await state(p)).weather,'0');
   assert.match(await p.textContent('#source'),/No observations/);
   assert.equal(await p.isVisible('#la'),hosted);
@@ -219,7 +306,11 @@ async function test(browser) {
     const vegas = await change(p,()=>p.selectOption('#place','vegas'));
     assert.equal(await p.getAttribute('#vegas','href'),'../#view='+vegas.ms+',382,196');
     assert.equal(await p.getAttribute('#drive','href'),'../drive/#drive='+vegas.ms+',0,7000');
-    assert.equal(seen.size,archives.length);
+    if (extended) {
+      const visited=[...skyViews.keys(),Date.UTC(2024,1,6,21,56)].map(period);
+      assert.deepEqual(seen,new Set([...startup,...visited]));
+      assert.deepEqual(new Set(pulls),new Set(visited));
+    } else assert.equal(seen.size,archives.length);
   }
   await change(p,()=>p.click('#home'));
   await p.focus('#canvas');
@@ -291,7 +382,7 @@ async function test(browser) {
     assert.match(await p.textContent('#source'),/Model only/);
     assert.equal(snapshot.lon,chosen.lon);
     assert.equal(snapshot.ms,chosen.ms);
-    assert.match(remote[0],/^gfs\.20240206\/18\/.*f003\.idx$/);
+    assert.match(remote[0],/^gfs\.20240207\/18\/.*f003\.idx$/);
     assert.match(await p.textContent('#source'),/GFS archive · \+3 h forecast · 21:00 UTC/);
     assert(seen.has(script));
     assert.equal(remote.length,2);
@@ -336,12 +427,22 @@ async function test(browser) {
     assert.equal((await choose(leap-1)).weather,'0');
     assert.equal(remote.length,6);
     if (weather) {
-      await choose(+epoch-60000);
+      const preceding=await choose(+epoch-60000);
+      if (extended) {
+        assert.equal(preceding.weather,'1');
+        assert.equal(preceding.goes,'1');
+        assert.match(await p.textContent('#source'),/GOES-18 replay 21:43:54 UTC/);
+        assert.equal(await p.inputValue('#archive'),'');
+        assert.equal(await p.isDisabled('#current'),false);
+        assert.equal(remote.length,6);
+        assert.equal(await p.getAttribute('#drive','href'),'../drive/#drive='+preceding.ms+',0,7000,wx');
+      }
       opted=true;
       const paired=await change(p,()=>p.click('#current'));
       opted=false;
       assert.equal(paired.weather,'3');
       assert.equal(paired.goes,'1');
+      assert.equal(await p.getAttribute('#drive','href'),'../drive/#drive='+paired.ms+',0,7000');
       assert.match(await p.textContent('#source'),/GOES-West 21:53:54 UTC/);
       assert.match(await p.getAttribute('#source','title'),/Posted 2024-02-05 21:55:08 UTC/);
       const requests=lists.length;
@@ -362,8 +463,7 @@ async function test(browser) {
         assert.equal((await change(p,()=>p.selectOption('#archive',ms))).weather,'1');
         assert(await p.isDisabled('#current'));
         assert.match(await p.textContent('#source'),/GOES-18/);
-        assert.equal(await digest(p),ms===epoch ?
-          '3e3b3a28cd363c817a83f56e689c6542e68aab5d040fe27424d56f20ed34c7f1' :
+        assert.equal(await digest(p),ms===epoch ? overcast :
           '515a389bf13886c1d2d030082e86d15c58fa60ff61442eb15c09d7cd431508d7');
       }
     }
@@ -411,15 +511,36 @@ async function test(browser) {
   await change(p,()=>p.click('#in'));
   await p.close();
   if (hosted && weather) {
-    block = archives[2];
+    const mark=pulls.length;
+    block = extended ? period(epoch) : archives[2];
     p = await open(start);
     assert.equal(await digest(p),base);
     assert.match(await p.textContent('#source'),/unavailable/);
     assert.equal(await p.getAttribute('#terrainInfo','hidden')===null,mojave);
+    if (extended) {
+      assert.equal((await state(p)).weather,'-2');
+      assert.deepEqual(pulls.slice(mark),[period(epoch)]);
+      // An unrelated hour still opens. Retry the missing hour on the
+      // same page, without showing the previous hour or calling NOAA.
+      const other=await change(p,()=>p.selectOption('#archive',control));
+      assert.equal(other.weather,'1');
+      assert.match(await p.textContent('#source'),/GOES-18 21:53:55 UTC/);
+      const missing=await change(p,()=>p.selectOption('#archive',late));
+      assert.equal(missing.weather,'-2');
+      assert.equal(missing.goes,'0');
+      assert.match(await p.textContent('#source'),/unavailable/);
+      assert.equal(await digest(p),earlierBase);
+      block='';
+      const recovered=await change(p,()=>p.selectOption('#archive',epoch));
+      assert.equal(recovered.weather,'1');
+      assert.match(await p.textContent('#source'),/GOES-18 21:53:54 UTC/);
+      assert.equal(await digest(p),overcast);
+      assert.deepEqual(pulls.slice(mark),[epoch,control,late,epoch].map(period));
+    }
     await p.close();
   }
   if (hosted && mojave) {
-    block = archives.at(-1);
+    block = archiveName(html.match(/data-size="3264068"[^>]*>/)[0]);
     p = await open(start);
     await change(p,()=>p.selectOption('#place','mojave'));
     if (weather) assert.equal(await digest(p),'9146b5b03648772b6df259b28bfed74a920f0c6ba0921a7883511275b2b9d93e');
