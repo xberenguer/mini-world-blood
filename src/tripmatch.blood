@@ -1,0 +1,100 @@
+namespace projector
+
+// Match a normal to the I15N passenger path against the freeway
+// pavement already drawn from TRS1. A nearby ramp cannot be a match.
+// See docs/world/OPPOSING.md for survey offsets and rejection tests.
+@derive(Copy)
+struct TripMatch {
+    ground:MapPin=MapPin{},shift:f64=0.0,fade:f64=0.0
+}
+
+priv fn trip_match(streets:[u8],q:I15Pin,side:f64)->TripMatch {
+    if streets.len()!=TRIP_STREET_BYTES {return TripMatch{}}
+    let col=std.f64.floor((q.east-TRIP_WEST.to_f64()-16.0)/512.0).to_i32()
+    let row=std.f64.floor((q.north-TRIP_SOUTH.to_f64()-16.0)/512.0).to_i32()
+    let cols=std.f64.floor((q.east-TRIP_WEST.to_f64()+16.0)/512.0).to_i32()+1
+    let rows=std.f64.floor((q.north-TRIP_SOUTH.to_f64()+16.0)/512.0).to_i32()+1
+    let shift=100.0f64
+    for y in row..rows {
+        for x in col..cols {
+            let tile=trip_tile(streets,x,y)
+            if tile==0 || tile>TRIP_TILES {continue}
+            let first=std.bytes.load_u32_le(streets,TRIP_BASE+(tile-1)*4).to_u64()
+            let last=std.bytes.load_u32_le(streets,TRIP_BASE+tile*4).to_u64()
+            if last>212074 || first>=last {continue}
+            let ex=(TRIP_WEST+x*512).to_f64()-q.east
+            let ny=(TRIP_SOUTH+y*512).to_f64()-q.north
+            // Streets are ordered by class. Start at the freeway end.
+            while last>first {
+                last-=1
+                let at=581108+8*last
+                let tag=basin_pair(streets,at)
+                if tag>>13!=4 {break}
+                let ax=ex+(tag&8191).to_f64()*0.1
+                let ay=ny+basin_pair(streets,at+2).to_f64()*0.1
+                let bx=ex+basin_pair(streets,at+4).to_f64()*0.1
+                let by=ny+basin_pair(streets,at+6).to_f64()*0.1
+                let a=ax*q.de+ay*q.dn
+                let b=bx*q.de+by*q.dn
+                if a*b>0.0 {continue}
+                let du=b-a
+                let length=(ax-bx)*(ax-bx)+(ay-by)*(ay-by)
+                if length<0.0001 || du*du<0.970225*length {continue}
+                let w=((ax*q.dn-ay*q.de)*b-(bx*q.dn-by*q.de)*a)/du
+                if std.f64.abs(w)>16.0 {continue}
+                // Adjacent segments share a tile-edge vertex. Distinct
+                // parallel carriageways require a separate survey.
+                if shift!=100.0 && std.f64.abs(w-shift)>1.1 {return TripMatch{}}
+                if std.f64.abs(w)<std.f64.abs(shift) {shift=w}
+            }
+        }
+    }
+    if shift==100.0 {return TripMatch{}}
+    TripMatch{ground:MapPin{x:q.east+(shift+side)*q.dn,y:q.north-(shift+side)*q.de},
+        shift:shift,fade:roof_curve((16.0-std.f64.abs(shift))/1.5)}
+}
+
+priv fn trip_opposite_axle(north:[u8],streets:[u8],at:f64,side:f64)->TripMatch {
+    let q=i15_return_sample(north,at)
+    if q.stage!=3 && q.stage!=5 {return TripMatch{}}
+    // The symmetric 30 m chord keeps a lateral offset from jumping
+    // when the driver reaches a bend between two survey segments.
+    let a=i15_return_sample(north,at-15.0)
+    let b=i15_return_sample(north,at+15.0)
+    let dx=b.east-a.east
+    let dy=b.north-a.north
+    let length=std.f64.sqrt(dx*dx+dy*dy)
+    if length<29.4 || a.stage!=q.stage || b.stage!=q.stage {return TripMatch{}}
+    q.de=dx/length
+    q.dn=dy/length
+    trip_match(streets,q,side)
+}
+
+// Cull before the roof reaches an overhead road. Include headlamp pools
+// and the ground shadow in a separate, wider exclusion. Deck centres
+// live on the return path. Measure the actual signed separation after
+// placing the vehicle on the visible carriageway.
+priv fn trip_opposite_deck(north:[u8],p:TripPass)->(f64,f64) {
+    let lo=0u64
+    let hi=RETURN_SPANS.len()
+    while lo<hi {
+        let mid=(lo+hi)/2
+        if RETURN_SPANS[mid].metre<p.at-190.0 {lo=mid+1} else {hi=mid}
+    }
+    let body=1.0f64
+    let ground=1.0f64
+    while lo<RETURN_SPANS.len() {
+        let d=RETURN_SPANS[lo]
+        if d.metre>p.at+190.0 {break}
+        lo+=1
+        let q=i15_return_sample(north,d.metre)
+        let across=std.f64.abs((p.ground.x-q.east)*d.dn-(p.ground.y-q.north)*d.de)
+        let along=std.f64.abs(p.de*d.dn-p.dn*d.de)
+        let side=std.f64.abs(p.de*d.de+p.dn*d.dn)
+        let reach=if p.truck {10.1*along+1.35*side+6.0} else {2.4*along+0.99*side+2.5}
+        let gap=across-0.5*d.width-reach
+        body=std.f64.min(body,roof_curve(gap/7.0))
+        ground=std.f64.min(ground,roof_curve((gap-23.0)/9.0))
+    }
+    (body,ground)
+}

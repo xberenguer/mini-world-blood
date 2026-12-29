@@ -1,0 +1,132 @@
+namespace projector
+
+// Absolute texture coordinates keep the same tiny ledges, stones and
+// pockets of brush on the ground during a seek, a zoom or a reversal.
+@inline
+@overflow(wrap)
+fn trip_grain(x:i32,y:i32)->u32 {
+    let a=x.to_u32()*0x68e31da4u32+y.to_u32()*0xb5297a4du32
+    a=(a^(a>>16))*0x7feb352du32
+    a=(a^(a>>15))*0x846ca68bu32
+    a^(a>>16)
+}
+
+@inline
+fn trip_delta(q:[i32],i:u64,h:i32)->i32 {
+    if q[i]==TRIP_VOID {0i32} else {q[i]-h}
+}
+
+// Two scales of surface normal plus the signed curvature of the
+// surrounding hollow. Distances are 8 and 32 m, elevations 1/4 m.
+// A bank can catch late sun on one side and shade its own bed.
+fn trip_facet(q:[i32],p:u64,s:MojaveSun,kind:u32)->i32 {
+    if s.up<=0.0 || q[p]==TRIP_VOID || kind==0 {return 256}
+    let h=q[p]
+    let e=trip_delta(q,p+1,h)
+    let w=trip_delta(q,p-1,h)
+    let n=trip_delta(q,p+TRIP_STEP,h)
+    let b=trip_delta(q,p-TRIP_STEP,h)
+    let ee=trip_delta(q,p+4,h)
+    let ww=trip_delta(q,p-4,h)
+    let nn=trip_delta(q,p+4*TRIP_STEP,h)
+    let bb=trip_delta(q,p-4*TRIP_STEP,h)
+    let de=((e-w)*12+ee-ww).to_f64()/1024.0
+    let dn=((n-b)*12+nn-bb).to_f64()/1024.0
+    let diffuse=(s.up-de*s.east-dn*s.north)/std.f64.sqrt(1.0+de*de+dn*dn)
+    let flank=std.f64.clamp((diffuse-s.up)*353.0, -104.0,72.0)
+    let bend=std.num.clamp((e+w+n+b)*3+(ee+ww+nn+bb)/2, -18,36)
+    let factor=if kind>=6 && kind<=8 {0.53} else {1.0}
+    let k=std.f64.min(1.0,s.up/0.15)*factor
+    256+((flank-bend.to_f64())*k).to_i32()
+}
+
+// Beyond the scale of the local normal, walk towards the sun from
+// each 32 m site. No slope, road colour or time-dependent shadow is
+// baked into the survey. Stop at the outer edge, never shadow from void.
+fn trip_horizon(mut rim:[f64],land:[u8],heights:[u8],x0:i32,y0:i32,span:i32,
+        s:MojaveSun)->bool {
+    if s.up<=0.0 || s.up>=0.87 {return false}
+    let len=std.f64.sqrt(s.east*s.east+s.north*s.north)
+    if len<0.01 {return false}
+    let rise=s.up/len
+    let de=s.east/len
+    let dn=s.north/len
+    let rays=[2i32,4,6,9,12,16,21,28,37,49,65,86,112,144,184]
+    let dx=[0i32;15]
+    let dy=[0i32;15]
+    let line=[0.0f64;15]
+    for i in 0u64..rays.len() {
+        let r=rays[i].to_f64()
+        dx[i]=std.f64.round(de*r).to_i32()
+        dy[i]=std.f64.round(dn*r).to_i32()
+        line[i]=(dx[i].to_f64()*de+dy[i].to_f64()*dn)*32.0*rise
+    }
+    let any=false
+    for j in 0i32..span {
+        let y=4*(y0+j)+2
+        for i in 0i32..span {
+            let x=4*(x0+i)+2
+            let h=trip_height_at(land,heights,x,y)
+            let shade=0.0
+            if h!=TRIP_VOID {
+                for a in 0u64..rays.len() {
+                    let z=trip_height_at(land,heights,x+dx[a],y+dy[a])
+                    if z==TRIP_VOID {break}
+                    let gap=(z-h).to_f64()-line[a]
+                    if gap>0.0 {
+                        shade=std.f64.max(shade,gap/(5.0+0.45*rays[a].to_f64()))
+                        any=true
+                        if shade>=1.0 {break}
+                    }
+                }
+            }
+            rim[(j*110+i).to_u64()]=std.f64.min(1.0,shade)*std.f64.min(1.0,s.up/0.12)*92.0
+        }
+    }
+    any
+}
+
+// Shade the whole valley floor, including asphalt and passing cars,
+// before the common glyph pass. Sampling is centred at grid node +2.
+fn trip_mountain_cast(mut g:[u32],rim:[f64],v:LaView,west:i32,south:i32) {
+    let step=1.0/(v.zoom*(0.277079*0.195327+0.267761*0.186376)*32.0)
+    let de=step*0.195327
+    let dn= -step*0.186376
+    let left=(v.east-380928.0)/32.0-west.to_f64()-0.625-640.0*de
+    let low=(v.north-3763200.0)/32.0-south.to_f64()-0.625-640.0*dn
+    for row in 0u64..832 {
+        let offset=(416.0-row.to_f64())*step
+        let e=left+offset*0.267761
+        let n=low+offset*0.277079
+        for col in 0u64..1280 {
+            let u=e.to_u64()
+            let w=n.to_u64()
+            let a=w*110+u
+            if rim[a]+rim[a+1]+rim[a+110]+rim[a+111]>0.0 {
+                let x=e-u.to_f64()
+                let fade=ridge_lerp(ridge_lerp(rim[a],rim[a+1],x),
+                    ridge_lerp(rim[a+110],rim[a+111],x),n-w.to_f64()).to_u32()
+                let p=row*1280+col
+                g[p]=twilight(0x1c2333,g[p],fade)
+            }
+            e+=de
+            n+=dn
+        }
+    }
+}
+
+test "TRH1 ground contours shade across the slope and release the water and night" {
+    let q=[1000i32;3744]
+    let c=4u64*TRIP_STEP+4
+    q[c+1]=1016;q[c-1]=984;q[c+4]=1064;q[c-4]=936
+    let sun=MojaveSun{east:0.8,north:0.0,up:0.6}
+    assert trip_facet(q,c,sun,11)<190
+    assert trip_facet(q,c,sun,0)==256
+    sun.east= -0.8
+    assert trip_facet(q,c,sun,11)>310
+    sun.up= -0.1
+    assert trip_facet(q,c,sun,11)==256
+    sun.up=0.6
+    q[c]=TRIP_VOID
+    assert trip_facet(q,c,sun,11)==256
+}
