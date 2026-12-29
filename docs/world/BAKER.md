@@ -81,3 +81,29 @@ checks. Across 162 drive samples the scene left the freeway untouched.
 An arm64 release probe took 0.026–0.050 ms for the modeled layer at
 5× and about 11 ns off screen. The elapsed and distance replays gave
 identical ASCII frames for all four times above.
+
+## Southbound through Baker
+
+The [TIGER/Line camera path](../../tools/terrain/baker_branch.py) connects
+109 points over **5,388.50 m**. Its endpoints match the freeway survey
+at 138,884.13 and 144,275.00 m. Those joins establish geometry alone.
+
+[Caltrans, page 1](https://dot.ca.gov/-/media/dot-media/programs/safety-programs/documents/exit/f0017849-15-a11y.pdf#page=1)
+and the [2022 county study, page 71](https://files.ceqanet.lci.ca.gov/283956-1/attachment/_8wXZB7iH9FsAv_sz6iAKNGC8KqAUZEXw6mmmfm_Fn0gW_omSkfMz_DajMXIo1IgUpo26Fsiwa46_6F00#page=71)
+confirm the southbound sequence. The [Exit 248 ramp](https://www.openstreetmap.org/way/7403193)
+leads west along Baker Boulevard past the thermometer and across
+SR-127. The [western ramp](https://www.openstreetmap.org/way/470566451)
+rejoins southbound I-15 near Exit 245. Exit 245 itself serves northbound
+traffic. Exit 246 is the separate interchange for SR-127 and Kelbaker Road.
+
+The December 29, 2026, 10:30:58 UTC [OpenStreetMap](https://www.openstreetmap.org/copyright)
+snapshot places the split about 100 m earlier and the merge about 38 m
+later along the freeway. Its **5,522.69 m** chain in UTM 11N follows
+29 connected ways without violating a mapped turn restriction.
+
+Before moving a car, verify the split, merge and through lanes. Model
+the [Caltrans Avenue signal](https://www.openstreetmap.org/node/54639837)
+before the thermometer and the [through stop at SR-127](https://www.openstreetmap.org/node/7668085539)
+after it.
+The county study assigns the yield to the westbound right turn only.
+Signal timing and ramp speeds remain unverified.
