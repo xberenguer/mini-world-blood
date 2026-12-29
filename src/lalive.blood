@@ -1,0 +1,105 @@
+namespace projector
+
+// Peacock Place in the City Hall grid. x across the paved plaza,
+// y along its long edge. See docs/la/PEACOCKPLACE.md for registration.
+priv fn live_pin(v:LaView,x:f64,y:f64,h:f64)->MapPin {
+    la_xy(v, -2136.283+0.997813*x+0.0661*y, -1032.108-0.0661*x+0.997813*y,h)
+}
+
+priv fn live_visible(v:LaView)->bool {
+    v.zoom>=0.25 && v.zoom<=256.0 && grand_in(live_pin(v, -1.0, -12.0,3.0),31.0*v.zoom+6.0)
+}
+
+@derive(Copy)
+struct LiveHours {
+    clock:i32,day:i32,season:bool,market:bool,stalls:bool,open:bool,
+    session:i32= -1,age:i32= -1,night:i32=0,lamps:i32=0
+}
+
+priv fn live_hours(ms:i64,l:BasinLight)->LiveHours {
+    let t=la_date(ms)
+    let clock=minute_ms(t,ms).to_i32()
+    let date=t.year*10000+t.month*100+t.day
+    let night=grand_night(l)
+    // The last session crosses midnight. Keep its participants,
+    // lights and trajectories on the preceding local service date.
+    let carry=clock<1800000 && date>=20261128 && date<=20270104
+    let day=if carry {
+        if date==20261201 {20261130i32} else if date==20270101 {20261231} else {date-1}
+    } else {date}
+    let stamp=if carry {clock+86400000} else {clock}
+    let first=if day<20261219 {61200000i32} else {54000000}
+    let end=if day==20261224 || day==20261231 {81000000i32} else {88200000}
+    let season=day>=20261127 && day<=20270103
+    let stalls=season && date<=20261227
+    let market=stalls && stamp>=first && stamp<79200000
+    let open=season && stamp>=first && stamp<end
+    let slot=if open {(stamp-54000000)/7200000} else { -1i32}
+    let age=if open {(stamp-54000000)%7200000} else { -1i32}
+    let lamps=if open {256i32} else if clock>=1800000 && clock<23400000 {38} else {132}
+    LiveHours{clock:stamp,day:day,season:season,market:market,stalls:stalls,open:open,
+        session:slot,age:age,night:night,lamps:lamps}
+}
+
+priv fn live_slab(mut g:[u32],v:LaView,x:f64,y:f64,w:f64,b:f64,h:f64,ink:u32,power:i32) {
+    la_plane(mut g,[],live_pin(v,x,y,h),live_pin(v,x+w,y,h),
+        live_pin(v,x+w,y+b,h),live_pin(v,x,y+b,h),ink,power)
+}
+
+priv fn live_cast(mut g:[u32],v:LaView,l:BasinLight,p:MapPin,z:f64,width:f64) {
+    if l.strength==0 {return}
+    let fade=lamp_fade(((2.2-std.f64.abs(l.shift.x)-std.f64.abs(l.shift.y))*100.0).to_i32(),128)
+    let q=MapPin{x:p.x+l.shift.x*v.zoom*z,y:p.y+l.shift.y*v.zoom*z}
+    la_brush(mut g,[],v,p,q,width*v.zoom,0x231d41,l.strength*fade/256,false)
+}
+
+// Way 900850437 and pedestrian court 13304133. Ground goes below
+// public roads and the combined Civic Center and South building grid.
+fn la_live_plaza(mut ground:[u32],v:LaView,l:BasinLight,ms:i64) {
+    if ground.len()!=1280*832 || !live_visible(v) {return}
+    let c=live_hours(ms,l)
+    let plaza=sun_pixel(0xc2b196,0x383953,l.sky)
+    let lane=sun_pixel(0x928376,0x2d2a3e,l.sky)
+    let joint=sun_pixel(0x998576,0x454068,l.sky)
+    live_slab(mut ground,v, -23.3, -24.1,46.65,48.2,0.0,plaza,256)
+    live_slab(mut ground,v, -48.2, -50.0,79.9,26.0,0.0,lane,240)
+    for j in -6i32..=6 {
+        let x=j.to_f64()*3.6
+        let a=live_pin(v,x, -24.0,0.0)
+        let b=live_pin(v,x,24.0,0.0)
+        la_brush(mut ground,[],v,a,b,0.095*v.zoom,joint,185,false)
+        la_brush(mut ground,[],v,live_pin(v, -23.3,x,0.0),live_pin(v,23.3,x,0.0),
+            0.095*v.zoom,joint,185,false)
+    }
+    for j in [ -47.0f64, -42.4, -37.5, -32.8, -28.5] {
+        live_slab(mut ground,v, -48.2,j,79.9,0.25,0.0,joint,187)
+    }
+    for i in 0i32..6 {
+        let (x,y)=live_pylon(i)
+        let p=live_pin(v,x,y,0.0)
+        let hue=live_hue(i,c.season)
+        union_pool(mut ground,p,6.1*v.zoom,hue,c.night*c.lamps/512)
+        live_cast(mut ground,v,l,p,22.86,0.76)
+        live_slab(mut ground,v,x-2.1,y-2.1,4.2,4.2,0.05,joint,245)
+    }
+    if c.season {
+        live_sheet(mut ground,v,l,c)
+        if c.stalls {live_market(mut ground,v,l,c)}
+    }
+}
+
+// Draw the rink over its own ground and preserve nearer buildings.
+// South has no overlap with the optional northern local backgrounds.
+fn la_live_ice(mut ground:[u32],depth:[u16],v:LaView,l:BasinLight,ms:i64) {
+    if ground.len()!=1280*832 || depth.len()!=ground.len() || !live_visible(v) {return}
+    let c=live_hours(ms,l)
+    for i in 0i32..3 {live_tower(mut ground,depth,v,l,c,i)}
+    if c.season {
+        live_skaters(mut ground,depth,v,l,c,true)
+        live_fir(mut ground,depth,v,l,c)
+        live_skaters(mut ground,depth,v,l,c,false)
+        live_edge(mut ground,depth,v,l,c,true)
+    }
+    live_visitors(mut ground,depth,v,l,c)
+    for i in 3i32..6 {live_tower(mut ground,depth,v,l,c,i)}
+}
