@@ -1,0 +1,154 @@
+namespace projector
+
+priv fn connector_test_move(at:i64,now:i64,paint:i32)->BeltMove {
+    let m=belt_position(1,true,now-at,paint,0)
+    connector_move(m,1,at,now,paint)
+}
+
+test "Airport Connector survey faces Sunset and the event leaves unrelated traffic untouched" {
+    let main=belt_line(belt_route(0),3.4,.None)
+    let branch=belt_branch(main,false)
+    let p=belt_pose(branch,CONNECTOR_METRE,false)
+    assert std.f64.abs(p.x-2874.99)<0.05 && std.f64.abs(p.y-1144.85)<0.05
+    assert p.dx<0.0 && p.dy<0.0
+    assert std.f64.abs(belt_ramp(false,CONNECTOR_BRAKE).metres-1340.0)<0.000001
+    let plain=BeltMove{branch:true,metres:1520.0,brake:12}
+    for t in [BELT_EAST_START-1,BELT_EAST_START,BELT_EAST_END,BELT_EAST_END+1,
+            1707754258300,1707754950000,BELT_FAST_START] {
+        let same=connector_move(plain,1,t-93000,t,100)
+        assert same.metres==plain.metres && same.brake==12
+    }
+    let stamp=1707149458300i64
+    let at=stamp-93000
+    let inside=connector_move(plain,1,at,stamp,100)
+    assert inside.metres>1440.0 && inside.metres<CONNECTOR_METRE
+    for lane in 0i32..4 {
+        let mainline=BeltMove{metres:1460.0,brake:5}
+        let through=connector_move(mainline,lane,at,stamp,100)
+        assert !through.branch && through.metres==1460.0 && through.brake==5
+        if lane!=1 {assert connector_move(plain,lane,at,stamp,100).metres==1520.0}
+    }
+    for age in [0i64,16000,55000,80000] {
+        let earlier=belt_position(1,true,age,100,0)
+        let same=connector_move(earlier,1,at,at+age,100)
+        assert same.metres==earlier.metres && same.brake==earlier.brake
+    }
+    // A slower ticket must remain visible after its free arrival at
+    // the portal, then leave before the end of the search radius.
+    assert belt_position(1,true,123000,100,0).metres<0.0
+    assert connector_test_move(at,at+123000,100).metres>1800.0
+    assert connector_test_move(at,at+137000,100).metres<0.0
+}
+
+test "Airport Connector keeps the reserved branch counts and tracks the observed speeds" {
+    let count=[0i32;3]
+    let inverse=[0.0f64;3]
+    let rate=[7.877f64,6.568,11.097]
+    let previous=0i64
+    for ticket in BELT_EAST_START/BELT_SLOT-52..=BELT_EAST_END/BELT_SLOT {
+        let at=belt_time(ticket,1)
+        if belt_trip(belt_clock(at),ticket,1,at)!=2 {continue}
+        let paint=auto_seed(ticket,481)/100
+        let lo=at+86000
+        let hi=at+99000
+        while hi-lo>1 {
+            let now=(lo+hi)/2
+            if connector_test_move(at,now,paint).metres<CONNECTOR_METRE {lo=now}
+            else {hi=now}
+        }
+        assert hi-previous>2250
+        previous=hi
+        if hi<BELT_EAST_START || hi>=BELT_EAST_END {continue}
+        let q=((hi-BELT_EAST_START)/900000).to_u64()
+        let a=connector_test_move(at,hi-50,paint)
+        let b=connector_test_move(at,hi+50,paint)
+        assert a.metres<CONNECTOR_METRE && b.metres>CONNECTOR_METRE
+        let v=(b.metres-a.metres)*10.0
+        let edge=(hi-BELT_EAST_START)%900000
+        if edge>180000 && edge<660000 {assert std.f64.abs(v-rate[q])<0.00001}
+        count[q]+=1
+        inverse[q]+=1.0/v
+    }
+    assert count[0]==110 && count[1]==100 && count[2]==113
+    let mph=[18.50f64,14.92,26.71]
+    for j in 0u64..3 {assert std.f64.abs(count[j].to_f64()/inverse[j]/0.44704-mph[j])<0.05}
+}
+
+test "Airport Connector preserves order and continuous speeds through braking, recovery and the tunnel" {
+    let last=0i64
+    let previous=0i32
+    for ticket in BELT_EAST_START/BELT_SLOT-52..=BELT_EAST_END/BELT_SLOT {
+        let at=belt_time(ticket,1)
+        if belt_trip(belt_clock(at),ticket,1,at)!=2 {continue}
+        let paint=auto_seed(ticket,481)/100
+        let a=connector_test_move(at,at+79800,paint).metres
+        let b=connector_test_move(at,at+79900,paint).metres
+        let left=false
+        for tick in 800i64..=1370 {
+            let t=at+100*tick
+            let m=connector_test_move(at,t,paint)
+            let c=m.metres
+            if c<0.0 {
+                if !left {assert b>2103.9}
+                left=true
+                continue
+            }
+            assert !left && m.branch
+            assert c-b>0.65 && c-b<1.961
+            assert std.f64.abs(c+a-2.0*b)<0.0172
+            if last>0 && t-last<138000 {
+                let leader=connector_test_move(last,t,previous)
+                if leader.metres>=0.0 {assert leader.metres-c>16.7}
+            }
+            a=b
+            b=c
+        }
+        assert left
+        last=at
+        previous=paint
+    }
+}
+
+test "Airport Connector collects the same ramp tickets before the merge and clips their brake lights" {
+    let now=1707149569500i64
+    let clock=belt_clock(now)
+    let ordinary=0i32
+    let slow=0i32
+    let lights=0i32
+    let pan=valley_pan(4474,1456)
+    let branch=belt_branch(belt_line(belt_route(0),3.4,.None),false)
+    let lamps=Vec.filled(1280*832,0u32)
+    for ticket in now/BELT_SLOT-52..=now/BELT_SLOT {
+        let at=belt_time(ticket,1)
+        if belt_trip(clock,ticket,1,at)!=2 {continue}
+        let paint=auto_seed(ticket,481)/100
+        let m=belt_position(1,true,now-at,paint,belt_preference(ticket*4+1))
+        if m.metres>=1380.0 && m.metres<1530.0 {ordinary+=1}
+        let v=connector_move(m,1,at,now,paint)
+        if v.metres<1380.0 || v.metres>=1530.0 {continue}
+        slow+=1
+        if v.brake==0 {continue}
+        lights+=1
+        let p=belt_pose(branch,v.metres,false)
+        connector_lens(mut lamps,p,pan,v.brake,[belt_strip(256,0,0,2000000)])
+    }
+    assert ordinary==2 && slow==5 && lights==2
+    for z in lamps {assert z==0}
+    let shift=valley_pan(4574,1376)
+    let prev=Vec.filled(lamps.len(),0u32)
+    let marks=[0u64;832]
+    let count=belt_flow(mut lamps,mut marks,pan,now,230)
+    assert count>10
+    let _=belt_flow(mut prev,mut marks[..0],shift,now,230)
+    for y in 0u64..790 {for x in 0u64..1230 {
+        assert lamps[y*1280+x+50]==prev[(y+40)*1280+x]
+    }}
+    for i in 0u64..lamps.len() {
+        if lamps[i]!=0 {assert marks[i/1280]&(1u64<<((i%1280)/20))!=0}
+        prev[i]=0
+    }
+    let _=belt_flow(mut prev,mut marks[..0],pan,BELT_EAST_END,230)
+    for i in 0u64..prev.len() {prev[i]=0}
+    assert belt_flow(mut prev,mut marks[..0],pan,now,230)==count
+    for i in 0u64..prev.len() {assert lamps[i]==prev[i]}
+}

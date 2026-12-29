@@ -1,0 +1,62 @@
+namespace projector
+
+// The airport-bound Exit 10 loop reaches the two-lane approach to
+// the northbound merge. RTC FAST 496_1_266 was at metre 1482. See
+// docs/BELTWAY.md for the February 5, 2024 observations and controls.
+const CONNECTOR_METRE:f64=1482.0
+// Ordinary time from the fork to metre 1340 on belt_ramp(false,...).
+const CONNECTOR_BRAKE:f64=81.107681927445
+
+priv fn connector_speed(at:i64)->f64 {
+    // Use the immutable fork time, about 96 s before the counter.
+    // Each driver experiences a single continuous braking profile,
+    // even during the changes in reported speed. Both transitions
+    // and all delayed arrivals fit inside the 07:45–08:30 PST window.
+    let t=(at-BELT_EAST_START).to_f64()*0.001
+    let blend=call_smooth(std.f64.min(t+79.0,2547.0-t)/150.0)
+    let pace=belt_east_curve(t+96.0,7.877,6.568,11.097)
+    19.6+(pace-19.6)*blend
+}
+
+// Use the existing ramp clock, tickets, colours and road. Leave the
+// southbound return, both through roads and the fork appointments alone.
+priv fn connector_move(m:BeltMove,lane:i32,at:i64,phase:i64,paint:i32)->BeltMove {
+    if !m.branch || lane!=1 || phase<=BELT_EAST_START || phase>=BELT_EAST_END {return m}
+    let speed=connector_speed(at)
+    if speed>=19.6 {return m}
+    // Timing preferences have settled by 46 s into this branch.
+    let t=belt_seconds(1,true,phase-at,paint,0)
+    let age=t-CONNECTOR_BRAKE
+    if age<=0.0 {return m}
+    // Integrate constant acceleration on the 100 m approach, hold
+    // speed through the counter for 84 m, recover over the next 126 m.
+    let slow=200.0/(19.6+speed)
+    if age<slow {
+        let u=age/slow
+        let lamp=std.f64.min(232.0,32.0*(19.6-speed))*4.0*u*(1.0-u)
+        return BeltMove{branch:true,metres:1340.0+age*(19.6+0.5*u*(speed-19.6)),brake:lamp.to_i32()}
+    }
+    let through=age-slow
+    let span=84.0/speed
+    if through<span {return BeltMove{branch:true,metres:1440.0+through*speed}}
+    let leave=through-span
+    let regain=252.0/(19.6+speed)
+    if leave<regain {
+        return BeltMove{branch:true,metres:1524.0+leave*(speed+0.5*(leave/regain)*(19.6-speed))}
+    }
+    // Carry the delay through the later descent to 15.3 m/s instead
+    // of racing to rejoin the original clock at the tunnel entrance.
+    belt_ramp(false,t-(slow+span+regain-310.0/19.6))
+}
+
+// The small daytime red core sits inside the existing rear lamp,
+// just under one projected ground sample behind the centre.
+priv fn connector_lens(mut out:[u32],p:RoadPoint,pan:Pan,brake:i32,cover:[SouthBand]) {
+    let x=std.f64.round(p.x-0.875*p.dx-pan.x.to_f64()*0.5).to_i32()
+    let y=std.f64.round(p.y-0.875*p.dy-pan.y.to_f64()*0.5).to_i32()
+    if x<0 || x>=1280 || y<0 || y>=832 {return}
+    let power=brake*south_exposure(cover,x*2+pan.x,y*2+pan.y)/256
+    if power==0 {return}
+    let k=(y*1280+x).to_u64()
+    out[k]=twilight(0xff2214,out[k],power.to_u32())
+}
