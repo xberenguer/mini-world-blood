@@ -190,9 +190,12 @@ function receive(f) {
   $('scale').textContent=(f.zoom/1000).toFixed(1).replace(/\.0$/,'')+'×';
   $('progress').value=String(f.metres);
   $('progress').setAttribute('aria-valuetext',miles(f.metres)+' miles of '+miles(end));
-  const incident=['','Halloran · southbound closed','Halloran · reopening','Barstow · northbound merge'][f.incident];
+  const incident=['','Halloran · southbound closed','Halloran · reopening','Barstow · northbound merge',
+    'Primm · wind closure','Primm · traffic restarting','Primm · second closure'][f.incident];
   $('placeName').textContent=incident || segment(f.metres,f.stage);
-  $('placeName').title=incident ? incident+' · February 2024 replay · vehicle movements estimated' : '';
+  const replay=f.incident>=4 ? 'February 2023 replay · reopening times and vehicle movements estimated'
+    : 'February 2024 replay · vehicle movements estimated';
+  $('placeName').title=incident ? incident+' · '+replay : '';
   canvas.dataset.incident=String(f.incident || 0);
   $('distance').textContent=miles(f.metres)+' / '+miles(end)+' mi';
   $('speed').textContent=Math.round(f.speed*0.00223693629)+' mph';
@@ -222,6 +225,8 @@ $('rate').onchange=()=>{if (playing && lastFrame) {offset=lastFrame.elapsed;anch
 $('stop').onchange=event=>{
   const value=event.target.value;
   const replays={
+    'primm-dust':[1677044459241,5750000,7000],
+    'primm-vicinity':[1677056099241,5750000,7000],
     'jean-dry':[1693090466798,39553500,14000],
     'jean-rain':[1693695266798,39553500,14000],
     'jean-clear':[1694300066798,39553500,14000],
@@ -236,15 +241,18 @@ $('stop').onchange=event=>{
   // Distance alone is ambiguous while a car is stopped. Select the
   // indicated moment of a historical closure by elapsed milliseconds.
   const timed={
+    'primm-approach':[1677054173073,2264927],
+    'primm-letgo':[1677054173073,16673927,7000],
+    'primm-again':[1677073200000,2340000],
     'barstow-flood':[1707245610000,8520000],
     'halloran-hold':[1707392700000,4530000],
     'halloran-go':[1707392700000,13379000]
   };
   if (bundled && Object.hasOwn(timed,value)) {
     pause();
-    const [departure,elapsed]=timed[value];
+    const [departure,elapsed,scale=14000]=timed[value];
     start=departure;
-    zoom=14000;
+    zoom=scale;
     weather.archive();
     paint(elapsed);
   } else if (bundled && Object.hasOwn(replays,value)) {
