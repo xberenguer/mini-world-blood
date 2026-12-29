@@ -183,6 +183,9 @@ At Home, look below the Sphere for the south aisle and the paths to the plaza. *
 | 94 | [Auctions and exhibitions](SOUTHPOINT.md) | Watch for extra South Point arrivals around the Feb 3-6, 2027 motorcycle auction, Feb 9-10 photo booth expo, Mar 13 arena date and Apr 2-4 glass craft exhibits. These are arrival cues only. | [`point_expo_hour`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/southpointevents.blood#L54), [`point_demand`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/southpointevents.blood#L63) |
 | 95 | [South Point mast and pool](pointflag.md) | Look above the crown for the flag responding to reported wind. Compare a June morning shadow over the pool with midday. The illuminated freeway face is steady. | [`point_flag`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/pointflag.blood#L29), [`point_ground_mask`](https://github.com/xberenguer/mini-world-blood/blob/0af59a13b5b7d1a9287862245157661b15680d33/src/pointshade.blood#L22) |
 
+Nearby at Silverado Ranch Park, follow the four hand cranks in
+[Play Art](HARMONIES.md) on **[February 24, 2026 at 11:00 AM](https://xberenguer.github.io/mini-world-blood/#view=1771959600000,6900,4400)**.
+
 ## West valley and the western edge of the valley map
 
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798388100000,-1052,3036"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/el-camino.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/el-camino.gif?v=vegas1" alt="The grounds of the church at El Camino Road." width="358"></picture></a>
