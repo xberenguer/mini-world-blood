@@ -136,13 +136,23 @@ priv fn lab_material(d:[u8],at:u64,v:LaView,l:BasinLight)->LabBody {
     let k=(seed%8).to_u64()
     let wall=if civic {0xe8decbu32} else if high {tower[k]} else {front[k]}
     let roof=if civic {0xe6dfd2u32} else {tint(tile[k],(seed/8)%23-11)}
-    let night=if civic {0x997755u32} else if high {0x263044} else {0x312c31}
+    let office=[0x44586eu32,0x574951,0x515161,0x325772,0x404b63,0x534650,0x434652,0x315463]
+    let street=[0x574649u32,0x5b4540,0x565056,0x414d58,0x4d4c56,0x5f4c44,0x513f42,0x484957]
+    let night=if civic {0xb3a697u32} else if high {office[k]} else {street[k]}
+    // The two measured tower crowns have unique height and location
+    // signatures in the registered survey. Keep their roof decks dark.
+    let bank=seed==34290 && h==3099
+    let sail=seed==40458 && h==2860
+    let deck=[0x333947u32,0x423b3f,0x393d47,0x303b49,0x393b45,0x413b42,0x393538,0x333d49]
+    let cap=if civic && h>=1195 {0x747e8cu32} else if civic {0x504f58} else {deck[k]}
+    let lip=if civic && h>=965 {0xfff2dcu32} else if civic {0xafa18a}
+        else if bank {0xf5fbff} else if sail {0x73deff} else {tint(cap,19)}
     let glass=if civic {0x615951u32} else if high {0x466682} else {0x52616b}
     let scale=0.02725*v.zoom
     LabBody{rise:h.to_f64()*scale,foot:d[at+8].to_f64()*scale,scale:scale,
         top:(h+1).to_u16(),seed:seed,civic:civic,wall:wall,night:night,glass:glass,
-        roof:sun_pixel(roof,if civic {0x907158u32} else {0x343747},l.sky),
-        rim:sun_pixel(tint(roof,20),if civic {0xc8aa78u32} else {0x4e4f59},l.sky)}
+        roof:sun_pixel(roof,cap,l.sky),
+        rim:sun_pixel(tint(roof,20),lip,l.sky)}
 }
 
 // Signed winding reverses in the LA projection. With normalized County
@@ -206,6 +216,77 @@ priv fn lab_edge(mut scan:LabScan,a:MapPin,b:MapPin,zoom:f64) {
     scan.right=std.num.max(scan.right,hi)
 }
 
+// A tenant can occupy several adjacent bays. Stable per-floor and suite
+// phases let individual rooms and entire floors go dark at different
+// times. Window colour and occupancy are illustrative, with no live data.
+@inline
+priv fn lab_lamp(room:i32,suite:i32,office:bool,lobby:bool)->u32 {
+    let rank=(suite/101)%8
+    let warm=[0xffc16au32,0xffecb5,0xffb25b,0xffde94,0xfff0d0,0xffcf93,0xffe2b6,0xffac56]
+    let cool=[0xc4e7ffu32,0xffdc9c,0xfff3d7,0x95cefb,0xbfebe8,0xe1ebff,0xffe8bc,0xfff7ec]
+    let base=if office && !lobby {cool[rank.to_u64()]} else {warm[rank.to_u64()]}
+    if room%11==0 {twilight(base,0x667187,154)} else {base}
+}
+
+@inline
+priv fn lab_occupied(room:i32,suite:i32,row:i32,office:bool,lobby:bool,windows:i32)->bool {
+    if windows<=0 {return false}
+    let threshold=if lobby {windows+12} else if office {windows*9/10} else {windows*4/5}
+    if !lobby && row%9==0 {threshold=threshold/6}
+    else if row%7==1 {threshold+=windows/6}
+    let select=if room%5==0 {room/5} else {suite}
+    select%100<threshold
+}
+
+priv fn lab_night(body:LabBody,z:i32,level:i32,local:i32,room:i32,col:i32,
+        window:bool,pier:bool,fine:bool,shade:i32,windows:i32)->u32 {
+    let top=body.top.to_i32()-1
+    let office=top>=380
+    let lobby=z<=62 && top>=79
+    let suite=if window {grain(body.seed+col/3,level)} else {0}
+    let on=window && lab_occupied(room,suite,grain(body.seed,level+617),office,lobby,windows)
+    let cap=top-z
+    if body.civic {
+        // White stone at the upper setbacks. Light grazes the piers
+        // and cornices while the windows between them remain recessed.
+        if z>=965 {
+            if cap<=8 || local>=37 {return 0xfff6dc}
+            if window && !pier && z<1270 {
+                return if on {0xffe6ad} else {0x7089a1}
+            }
+            let white=if z>=1195 {0xf0f7ffu32} else {0xe9ebeb}
+            return tint(white,shade+if pier {8i32} else { -8})
+        }
+        if cap<=6 || (fine && local<3) {return if z>=431 {0xfce3aeu32} else {0xd7b37f}}
+        if window {
+            if on {return lab_lamp(room,suite,false,lobby)}
+            return if z>=488 {0x4e5e71u32} else {0x313d52}
+        }
+        let stone=if z>=706 {0xe0d5bfu32} else if z>=431 {0xc4b5a0} else {0x948476}
+        return tint(stone,shade+if pier {15i32} else { -5})
+    }
+    if body.seed==34290 && top==3099 && z>=2880 {
+        // The circular glass crown is normally illuminated white.
+        if cap<12 || z<=2893 {return 0xd2e8ff}
+        if pier || (col%3==0 && !fine) {return 0x86a3c4}
+        return tint(0xf2f7ff,shade)
+    }
+    if body.seed==40458 && top==2860 && z>=2600 {
+        // A cool blue interpretation of the LED sail. No sign artwork.
+        if cap<9 || pier {return 0x98eaff}
+        return twilight(0x5bbeff,0x2a5190,((z-2600)*240/260).to_u32())
+    }
+    if window && cap>=6 {
+        if on {return lab_lamp(room,suite,office,lobby)}
+        let cold=if office {0x203752u32} else {0x2b2935}
+        return tint(cold,shade+(suite/233)%14)
+    }
+    if fine && local<3 {return tint(body.night,shade+13)}
+    if lobby && windows>0 && !pier {return tint(body.night,shade+22)}
+    let reflection=if office {((col+body.seed)/3)%5*4} else {0}
+    tint(body.night,shade+reflection)
+}
+
 priv fn lab_column(mut ground:[u32],mut depth:[u16],x:i32,back:f64,front:f64,
         edge:LabEdge,body:LabBody,l:BasinLight) {
     let top=back-body.rise
@@ -233,10 +314,10 @@ priv fn lab_column(mut ground:[u32],mut depth:[u16],x:i32,back:f64,front:f64,
     let fy=along/bay-col.to_f64()
     let fine=body.scale>=0.11
     let pier=fine && (fy<0.135 || fy>0.865)
-    let face=sun_pixel(tint(body.wall,tone),tint(body.night,tone/4),l.sky)
-    let pane=sun_pixel(tint(body.glass,tone/2),0x191f2e,l.sky)
-    let lamps=sun_pixel(tint(body.glass,tone/2),
-        if body.seed%3==0 {0xffda90u32} else {0xffe4b8},l.sky)
+    let face=tint(body.wall,tone)
+    let pane=tint(body.glass,tone/2)
+    let dusk=l.sky.r!=65536 || l.sky.g!=65536 || l.sky.b!=65536
+    let dark=l.sky.r==0 && l.sky.g==0 && l.sky.b==0
     let floor=if body.civic {40i32} else {32+(body.seed/8)%5}
     for y in end..bottom {
         let i=(y*1280+x).to_u64()
@@ -252,9 +333,12 @@ priv fn lab_column(mut ground:[u32],mut depth:[u16],x:i32,back:f64,front:f64,
             else {local>=11 && local<=floor-5 && room%5!=0}
         let ink=face
         if window && body.top.to_i32()-z>=6 {
-            if room%151<l.windows {ink=lamps}
-            else {ink=if fine {pane} else {twilight(pane,face,133)}}
+            ink=if fine || room%151<l.windows {pane} else {twilight(pane,face,133)}
         } else if fine && local<3 {ink=tint(face,11)}
+        if dusk {
+            let light=lab_night(body,z,level,local,room,col,window,pier,fine,tone/3,l.windows)
+            ink=if dark {light} else {sun_pixel(ink,light,l.sky)}
+        }
         ground[i]=ink
     }
 }
@@ -494,4 +578,30 @@ test "LA blocks reject mismatched or absent packs before sampling" {
     let depth=Vec.filled(1280*832,0u16)
     la_buildings_draw(mut grid,mut depth,data,LaView{},BasinLight{})
     assert grid[0]==0x968571 && depth[0]==0
+}
+
+test "LA suites darken together overnight and alternate warm and cool light" {
+    assert lab_occupied(1,23,2,true,false,79)
+    assert lab_occupied(2,23,2,true,false,79)
+    assert !lab_occupied(1,23,2,true,false,8)
+    assert !lab_occupied(1,23,9,true,false,79)
+    assert !lab_occupied(1,0,1,true,true,0)
+    assert lab_lamp(1,0,true,false)==0xc4e7ff
+    assert lab_lamp(1,0,true,true)==0xffc16a
+    assert lab_lamp(1,101,true,false)!=lab_lamp(1,0,true,false)
+}
+
+test "LA crown lighting follows the measured tier and leaves ordinary towers dark" {
+    let body=LabBody{rise:0.0,foot:0.0,scale:1.0,top:1387,seed:40555,civic:true,
+        roof:0,rim:0,wall:0,night:0x27313a,glass:0}
+    assert lab_night(body,1340,33,20,1,1,false,false,true,8,0)==0xf0f7ff
+    body.civic=false
+    body.top=3100
+    body.seed=34290
+    assert lab_night(body,3000,85,25,1,1,false,false,true,0,0)==0xf2f7ff
+    body.top=2861
+    assert lab_night(body,2856,81,21,1,1,false,false,true,0,0)<0x505050
+    body.seed=40458
+    assert lab_night(body,2856,81,21,1,1,false,false,true,0,0)==0x98eaff
+    assert lab_night(body,2400,68,20,1,1,false,false,true,0,0)<0x505050
 }
