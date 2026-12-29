@@ -1,5 +1,17 @@
 # East-side building survey
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798466400000,7236,1408"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-east-blocks.webp?v=29e1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-east-blocks.gif?v=29e1" alt="A Las Vegas block from dawn to the following morning. The low sun casts long shadows across adjoining streets and lights go out at different hours." width="750"></picture></a>
+
+[Start at dawn](https://xberenguer.github.io/mini-world-blood/#view=1798466400000,7236,1408) · [Noon in the full frame](https://xberenguer.github.io/mini-world-blood/gallery/regional-east-blocks-view.webp?v=29e1) · [Visit at 9 PM](https://xberenguer.github.io/mini-world-blood/#view=1798520400000,7236,1408) · 15 minutes per frame · December 28, 2026
+
+Choose **Mountains & Lake Mead** to load the extra survey. The camera is
+five ground samples east of the old travel limit. Follow the curved road
+right of center. The houses stay put, the long winter shadows move, and
+the simulated windows light up at different times. The roof colors and
+window schedules are illustrative. Gaps can still mean missing evidence.
+
+## Where the new roofs are
+
 The original city’s east sheet contains mapped OpenStreetMap buildings.
 The [older Nevada supplement](NEVADAROOFS.md) covers other districts and
 the [outer survey](OUTERHOMES.md) stops at the boundary of [M](VALLEYPLAN.md).
@@ -72,8 +84,26 @@ The [offline shade test](../tools/terrain/east_shadow.blood.in) exercises
 the Blood drawing and shadow functions at four times on each of June 21 and
 December 28, 2026. All eight passes find 286,958 body samples and no blocked
 M body samples. Both midnights give zero solar shadow. The winter 4 pm pass
-finds 6,307 shadow samples on closed SUN1 receivers. Skip those receivers
-when applying shade, even when the casting building is clear.
+finds 6,307 shadow samples on closed SUN1 receivers. The renderer preserves those
+receivers even when the casting building is clear.
+
+## Install the buildings
+
+Use the [prepared map instructions](VALLEYWORK.md#download-prepared-data)
+and keep the ten files together. The [separate release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-east-buildings-20261229)
+contains just `mountain-infill.bin.gz` at 256,522 bytes. For an offline
+installation, put it in
+`mountain-infill-1c12935caaad23dff412d47237c35677d8d647aa3b22ddb606ab3ba84457e10c/`
+inside the archive directory. Both hosts require the expanded street and
+building surveys used for the clearance checks. Leaving out this file
+keeps the earlier streets and buildings.
+
+The [shared renderer](../src/valleyinfill.blood) shades only eligible
+ground. Overlapping shadows use the stronger obstruction. The eastern
+cache holds up to 30 sections and allocates 7.5 MiB on first use. The
+browser reserves an extra 9 MiB only for a compatible edition. If the
+reservation or file check fails it keeps the other layers. No original
+map, aerial image or artwork is part of this archive.
 
 ## Reproduce outside the checkout
 
