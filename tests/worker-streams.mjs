@@ -1611,3 +1611,78 @@ test('a code-only release refreshes both the worker and Wasm without changing ma
     assert.equal(code, './vegas.wasm?v=20261229p' + expected);
   }
 });
+
+// Plane starts reset at every block. In particular, one HTTP chunk can
+// finish a previous block, hold multiple blocks, and start the next one.
+function reliefWorker() {
+  const context = vm.createContext({ self: {}, AbortController, performance, setTimeout, clearTimeout,
+    DecompressionStream, postMessage() {} });
+  vm.runInContext(source, context);
+  return context;
+}
+function packRelief(raw) {
+  const packed = [];
+  for (let start = 0; start < raw.length; start += 262144) {
+    for (let i = 0; i < 4; i++) {
+      let last = 0;
+      for (let k = i; k < 262144 && start + k < raw.length; k += 4) {
+        const v = raw[start + k];
+        packed.push((v - last) & 255);
+        last = v;
+      }
+    }
+  }
+  return Uint8Array.from(packed);
+}
+test('terrain delta reconstruction is byte exact across fragmented lanes, tiles and tails', () => {
+  const { ridgeDecoder } = reliefWorker();
+  const raw = Uint8Array.from({ length: 3 * 262144 + 12 }, (_, i) => ((i * 17) ^ (i >> 10)) & 255);
+  const bytes = packRelief(raw);
+  for (const slice of [997, 65536, 262143, 524296, bytes.length]) {
+    const decode = ridgeDecoder(raw.length);
+    let n = 0;
+    for (let j = 0; j < bytes.length; j += slice) {
+      for (const block of decode(bytes.subarray(j, j + slice))) {
+        assert.deepEqual([...block], [...raw.subarray(n, n + block.length)]);
+        n += block.length;
+      }
+    }
+    assert.equal(n, raw.length);
+    assert.throws(() => [...decode(new Uint8Array(1))], /Oversize/);
+  }
+  assert.throws(() => [...ridgeDecoder(3)(Uint8Array.of(0, 0, 0))], /Misaligned/);
+});
+test('packed terrain transfers only full verified-size chunks and rejects a missing or extra byte', async () => {
+  for (const mode of ['short', 'long', 'valid', 'legacy']) {
+    const raw = Uint8Array.of(4, 255, 9, 1, 255, 0, 9, 0);
+    const expected = mode === 'legacy' ? raw : packRelief(raw);
+    const input = mode === 'short' ? expected.slice(0,-1) :
+      mode === 'long' ? Uint8Array.from([...expected, 1]) : expected;
+    const stage = [], urls = [];
+    const c = reliefWorker();
+    c.stage = stage;
+    c.fetch = async (url, opts) => {
+      urls.push(url);
+      assert.equal(opts.credentials, 'omit');
+      assert.equal(opts.redirect, 'error');
+      return { status: 200, headers: { get: () => 'gzip' },
+        body: new ReadableStream({ start(s) {
+          s.enqueue(input.slice(0, 3)); s.enqueue(input.slice(3)); s.close();
+        } }) };
+    };
+    c.decodeRelief = mode !== 'legacy';
+    const done = vm.runInContext(`
+      reliefPacked = decodeRelief;
+      regionJob = { controller: new AbortController(), loaded:0, yieldAfter:Infinity, reported:0 };
+      transfer = (part, value) => { stage.push(...value); regionAck = stage.length === 8 ? 21 : 0; };
+      readRegionFile(regionJob, ['ridge', 8, 19])`, c);
+    if (mode === 'short' || mode === 'long') {
+      await assert.rejects(done, /Incomplete|Oversize/);
+      assert.deepEqual(stage, []);
+    } else {
+      await done;
+      assert.deepEqual(stage, [...raw]);
+    }
+    assert.deepEqual(urls, [mode === 'legacy' ? './ridge.bin.gz' : './ridge-d1.bin.gz']);
+  }
+});
