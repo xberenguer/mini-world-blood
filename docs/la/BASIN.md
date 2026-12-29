@@ -59,6 +59,17 @@ The regional night view distributes observed 2025 radiance over the
 different land classes. The streets add modeled lighting. The survey
 does not resolve which windows or businesses were illuminated.
 
+## Night light along the runways
+
+In the [4 February 2024 storm replay](../../tools/terrain/LAX.md#february-4-2024-storm)
+at 18:21 Pacific, look on both sides of runway 07R as the jet rolls
+east. Two isolated 32 m grassland cells sit among built surfaces at
+369168 E, 3755920 N and 369360 E, 3755664 N. The 200 m night survey
+cannot resolve an abrupt light change along either square. A quadratic
+filter blends each cell's response to the measured radiance with those
+of its eight neighbours. Terrain, land cover and the water boundary stay
+fixed. Runway lights and aircraft are drawn separately.
+
 ## Rebuilding LAG1
 
 Use a work folder outside Git. Install NumPy, Pillow, pyproj, rasterio
