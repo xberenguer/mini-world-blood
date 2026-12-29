@@ -144,15 +144,25 @@ def choices(item):
             yield Candidate(key, sector, packet, shape, loss)
 
 
-def prior_hits(plans, folder, terminal):
+def prior_hits(plans, folder, terminal, *, existing=False):
     """Check all seven existing surveys, including zero-height and upper floors."""
     index = sh.STRtree(plans)
     hits = np.zeros(len(plans), bool)
+    matches = np.zeros(len(plans), np.int32)
 
-    def reserve(polygons):
-        if len(polygons):
-            _, positions = index.query(polygons, predicate="intersects")
-            hits[positions] = True
+    def reserve(polygons, regional=False):
+        if not len(polygons):
+            return
+        source, positions = index.query(polygons, predicate="intersects")
+        if existing and regional:
+            # An LAU1 correction refers to exactly one existing exterior.
+            # Keep any zero-area party walls. Withhold it if even a narrow
+            # sliver coincides with another building in the older edition.
+            a, b = np.asarray(polygons)[source], np.asarray(plans)[positions]
+            same = sh.equals(a, b)
+            np.add.at(matches, positions[same], 1)
+            positions = positions[~same][sh.area(sh.intersection(a[~same], b[~same])) > 0]
+        hits[positions] = True
 
     for filename, edition in (("la-basin-buildings.bin", wire.CORE),
                               ("la-basin-ring.bin", wire.RING),
@@ -169,7 +179,7 @@ def prior_hits(plans, folder, terminal):
         a, _ = index.query(sh.box(*box.T), predicate="intersects")
         for i in np.unique(a):
             rows = reader.colored(raw, int(active[i]), int(x[i]), int(y[i]), observed_only=False)
-            reserve(sh.transform([r[0] for r in rows], lambda xy: xy/2))
+            reserve(sh.transform([r[0] for r in rows], lambda xy: xy/2), regional=True)
     for filename, edition in (("la-buildings.bin", detail.CITY),
                               ("la-echo-buildings.bin", detail.PARK),
                               ("la-south-buildings.bin", detail.SOUTH)):
@@ -179,6 +189,8 @@ def prior_hits(plans, folder, terminal):
     # The separate LAX building simplifies by 50 cm then snaps to 25 cm.
     # Reserve a full metre around the original terminal and its courts.
     reserve([terminal.buffer(1)])
+    if existing and np.any(matches != 1):
+        raise ValueError("Missing or ambiguous original flat")
     return hits
 
 

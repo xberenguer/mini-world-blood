@@ -38,6 +38,7 @@ class Edition:
     single: int
     flat: int
     sparse: bool = False
+    lifted: int = 0
 
     def header(self):
         x0, y0, x1, y1 = self.extent
@@ -63,6 +64,37 @@ REPAIRS = Edition(
     30276, "438daa33b7b57926d9f748f993b73bf481f61d197596679c8a4f8ab83cba8022",
     25183, "a1c1eb645ce35a4bf43137fff52700ee35ab75554648758ccc40082d6140bfc2",
     0xd355646f, RING_EXTENT, 204, 203, 204, 0, 5, sparse=True)
+
+NORTH = Edition(
+    389732, "7d79d3b7b892a3c08b1398115725f54e361858cb96f8b5b7bd149ce30cde8bb6",
+    274342, "ec67e5d49f821d27c2926f8a85aef02de104e0545cabc149b4bd8e00efa5933f",
+    0x96322b85, RING_EXTENT, 9587, 1386, 204, 0, 5, sparse=True, lifted=2607)
+LIFT = struct.Struct("<IH")
+FOOTER = struct.Struct("<4s5I")
+
+
+def lifts(raw, edition, pos):
+    """Validate LAU1 addresses and both referenced immutable editions."""
+    end = pos+edition.lifted*LIFT.size
+    if not edition.sparse or not edition.lifted or end+FOOTER.size != len(raw):
+        raise ValueError("Unexpected LAU1 table length")
+    magic, core, ring, offset, count, peak = FOOTER.unpack_from(raw, end)
+    if (magic, core, ring, offset, count) != (b"LAU1", CORE.crc, RING.crc, pos, edition.lifted):
+        raise ValueError("Unregistered LAU1 references")
+    heights = {}
+    previous = -1
+    for address, dm in LIFT.iter_unpack(raw[pos:end]):
+        ref = RING if address >> 31 else CORE
+        start = address & 0x7fffffff
+        nx, ny = ref.header()[10:12]
+        if (address <= previous or start < HEADER.size+TILE.size*nx*ny or
+                start+BUILDING.size > ref.size or not 23 <= dm <= 650):
+            raise ValueError("Invalid height or ambiguous LAU1 address")
+        heights[address] = dm
+        previous = address
+    if max(heights.values()) != peak:
+        raise ValueError("Incorrect LAU1 peak")
+    return heights
 
 
 def verified(path, edition):
@@ -201,7 +233,11 @@ def audit(raw, edition):
     for key in ("buildings", "populated", "observed", "single", "flat"):
         if totals[key] != getattr(edition, key):
             raise ValueError(f"Incorrect building {key} total")
-    if pos != len(raw):
+    if edition.lifted:
+        heights = lifts(raw, edition, pos)
+        totals["raised flats"] = len(heights)
+        totals["lift peak dm"] = max(heights.values())
+    elif pos != len(raw):
         raise ValueError("Unclaimed building bytes")
     return totals
 
@@ -213,8 +249,10 @@ def main():
     group.add_argument("--ring", action="store_true")
     group.add_argument("--orange", action="store_true")
     group.add_argument("--repairs", action="store_true")
+    group.add_argument("--north", action="store_true")
     args = parser.parse_args()
-    edition = REPAIRS if args.repairs else ORANGE if args.orange else RING if args.ring else CORE
+    edition = (NORTH if args.north else REPAIRS if args.repairs else
+               ORANGE if args.orange else RING if args.ring else CORE)
     print(args.path.name, audit(verified(args.path, edition), edition))
 
 
