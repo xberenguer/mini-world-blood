@@ -47,6 +47,10 @@ The [mapped one-way drive](SOUTHPOINT.md#getting-to-the-doors) keeps its station
 
 Run `blood test --release --guard -k "South Point"`. Compare held and moving views, reverse through the turn and check the [Route 117 crossing](RTC117.md) separately.
 
+## Silverado Ranch Park to South Point
+
+The Dec 26, 2026 survey connects Gilespie Street past the park and Silverado Ranch Boulevard west to Las Vegas Boulevard in both directions. Sampled valley pavement showed no bare-ground gap along those routes. Signal directions at Gilespie are mapped, but phases remain unverified. Follow [Route 117 at the hotel exit](RTC117.md#exit-to-le-baron) at pan `6428 4736`, time `1798494919250`. Check the stop before the crossing, the turn and the return after rewind.
+
 ## Spring Mountain Road and Sands Avenue at the Strip
 
 Replay Dec 28, 2026 at pan `0 0` from `1798507619600` (5:26:59.600 PM PST). Watch the westbound compact near display `1279 371` and the eastbound motorcycle near `1103 464`. Each used to creep as the vehicle ahead moved. From green to its own brake release the compact advanced 0.39 source samples and the motorcycle 0.37. Both now hold their booked positions until `1798507622874` and `1798507628246` respectively. The crossing slots are unchanged.
