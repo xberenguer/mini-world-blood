@@ -1,16 +1,15 @@
 namespace projector
 
-// The 66 TRIP_SPANS establish an upper axis above the drive, not a
-// surveyed clearance or the order between intersecting upper axes.
-// Use one modeled regional level. Width and local reach are exactly
-// the face inputs documented in I15PROFILE, without the painted curb.
+// The 66 TRIP_SPANS establish grade relative to the drive. Keep
+// one modeled level and the registered width, excluding curb paint.
+// The native selector leaves the 37 surviving reaches local.
 const TRIP_SHADE_RISE:f64=5.8
 
 @derive(Copy)
 struct TripShadeBand {
     a:MapPin=MapPin{},c:f64=0.0,s:f64=0.0,length:f64=0.0
     radius:f64=0.0,peak:f64=0.0,edge:f64=0.0
-    left:i32=0,right:i32=0,top:i32=0,past:i32=0
+    left:i32=0,right:i32=0,top:i32=0,past:i32=0,joins:u8=0,skew:f64=0.0
 }
 
 priv fn trip_shade_pin(v:LaView,lens:Option<AtlasDriveLens>,mesh:[MapPin],e:f64,n:f64)->MapPin {
@@ -19,22 +18,29 @@ priv fn trip_shade_pin(v:LaView,lens:Option<AtlasDriveLens>,mesh:[MapPin],e:f64,
 }
 
 priv fn trip_shade_band(a:MapPin,b:MapPin,d:TripSpan,z:f64)->TripShadeBand {
+    trip_shade_piece(AtlasDeckPiece{a:a,b:b,metres:2.0*d.reach},d.width,z)
+}
+
+priv fn trip_shade_piece(part:AtlasDeckPiece,wide:f64,z:f64)->TripShadeBand {
+    let a=part.a
+    let b=part.b
     let dx=b.x-a.x
     let dy=b.y-a.y
     let length=std.f64.sqrt(dx*dx+dy*dy)
     if !(length>0.000001) {return TripShadeBand{}}
-    let scale=length/(2.0*d.reach)
+    let scale=length/part.metres
     let across=(0.277079*0.195327+0.267761*0.186376)*z*z/scale
-    let width=d.width*across
+    let width=wide*across
     let r=0.5*width+0.5
     let c=dx/length
     let s=dy/length
-    let u=r*std.f64.abs(s)
-    let w=r*std.f64.abs(c)
+    let join=if part.joins==0 {0.0} else {0.5}
+    let u=r*std.f64.abs(s-part.skew*c)+join
+    let w=r*std.f64.abs(c+part.skew*s)+join
     // Open ends. Ease out over the modeled four metre verge, never
     // extend an inferred approach beyond the registered redraw.
     TripShadeBand{a:a,c:c,s:s,length:length,radius:r,peak:std.f64.min(1.0,width),
-        edge:1.0/std.f64.max(1.0,4.0*scale),
+        edge:1.0/std.f64.max(1.0,4.0*scale),joins:part.joins,skew:part.skew,
         left:std.f64.max(0.0,std.f64.min(a.x,b.x)-u).to_i32(),
         right:std.f64.min(1280.0,std.f64.max(a.x,b.x)+u+1.0).to_i32(),
         top:std.f64.max(0.0,std.f64.min(a.y,b.y)-w).to_i32(),
@@ -56,10 +62,17 @@ priv fn trip_shade_row(mut row:[u8],b:TripShadeBand,y:i32,opacity:f64,face:f64)-
     let touched=0u64
     for x in lo..hi {
         let dx=x.to_f64()-b.a.x
-        let along=dx*b.c+dy*b.s
+        let lateral=dy*b.c-dx*b.s
+        let along=dx*b.c+dy*b.s-b.skew*lateral
         let end=std.f64.min(along,b.length-along)
+        // Only actual ends taper. Half a sample at internal joins
+        // matches the deck face. The row maximum prevents doubled casts.
+        if b.joins!=0 {
+            if end< -0.5 {continue}
+            end=if b.joins==1 {b.length-along} else if b.joins==2 {along} else {b.length+1.0}
+        }
         if end<=0.0 {continue}
-        let side=b.radius-std.f64.abs(dy*b.c-dx*b.s)
+        let side=b.radius-std.f64.abs(lateral)
         if side<=0.0 {continue}
         let col=x.to_u64()
         if face>0.0 {
@@ -131,6 +144,9 @@ priv fn trip_shade_resolve(mut g:[u32],depth:[u16],solid:[u16],building:u32,
 
 priv fn trip_shade_collect(mut bands:[TripShadeBand],route:[u8],v:LaView,
         lens:Option<AtlasDriveLens>,mesh:[MapPin],span:AtlasDriveRange,offset:MapPin)->u64 {
+    if lens is .Some(l) {
+        if l.bridges || l.extensions {return atlas_deck_collect(mut bands,route,l,mesh,span,offset)}
+    }
     let count=0u64
     for d in TRIP_SPANS {
         if d.metre<span.low || d.metre>span.high {continue}
@@ -159,7 +175,9 @@ priv fn trip_shade_spans(mut g:[u32],route:[u8],v:LaView,lens:Option<AtlasDriveL
     // trip_light has already applied the low-sun limit and convergence.
     // Move in UTM before the same mesh inversion as the upper road.
     let offset=gate_metres(light.shift,MapPin{})
-    let bands=[TripShadeBand{};66]
+    // 40 I15N + 37 surviving I15B + 7 interior knots. In the OPP1
+    // fallback the 66 I15B spans and 8 interior knots also fit.
+    let bands=[TripShadeBand{};84]
     let count=trip_shade_collect(mut bands,route,v,lens,mesh,span,offset)
     if count==0 {return}
     let building=(strength*6/5)*gain
@@ -168,7 +186,7 @@ priv fn trip_shade_spans(mut g:[u32],route:[u8],v:LaView,lens:Option<AtlasDriveL
     } else {
         // Only in the 0.12x..0.34x transition can a ground shadow
         // show through an opaque part of a deck as that deck fades in.
-        let faces=[TripShadeBand{};66]
+        let faces=[TripShadeBand{};84]
         let n=trip_shade_collect(mut faces,route,v,lens,mesh,span,MapPin{})
         trip_shade_resolve(mut g,depth,solid,building,bands[..count],faces[..n],opacity,power.to_f64()/256.0)
     }

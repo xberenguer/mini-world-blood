@@ -1,0 +1,77 @@
+namespace projector
+
+test "Atlas extends just the verified end and keeps dash stations through bends" {
+    let .Some(l)=atlas_drive_lens(planet_degrees(584261.93,3902638.05,PLANET_NEAR)) else {assert false;return}
+    let p=I15Pin{east:l.v.east,north:l.v.north}
+    let parts=[AtlasDeckPiece{};4]
+    let changed=0u64
+    let total=0u64
+    for d in TRIP_SPANS {
+        let tip=atlas_deck_tip(d)
+        let n=atlas_deck_parts(mut parts,d,p,tip,l.v,.Some(l),[],MapPin{})
+        total+=n
+        let start=parts[0]
+        let last=parts[n-1]
+        let side=tip.x*d.de+tip.y*d.dn
+        if side!=0.0 {changed+=1;assert std.f64.abs(side)>d.reach}
+        if side>=0.0 {
+            let a=la_xy(l.v,p.east-d.de*d.reach,p.north-d.dn*d.reach,0.0)
+            assert start.a.x==a.x && start.a.y==a.y && start.phase==0.0
+        }
+        if side<=0.0 {
+            let b=la_xy(l.v,p.east+d.de*d.reach,p.north+d.dn*d.reach,0.0)
+            assert last.b.x==b.x && last.b.y==b.y
+            assert std.f64.abs(last.phase+last.metres-2.0*d.reach)<0.00001
+        }
+        for i in 1u64..n {
+            let a=parts[i-1]
+            let b=parts[i]
+            assert a.b.x==b.a.x && a.b.y==b.a.y && (a.joins&2)!=0 && (b.joins&1)!=0
+            assert std.f64.abs(a.phase+a.metres-b.phase)<0.00001
+        }
+    }
+    assert changed==31 && total==74
+}
+
+test "Atlas covers both split paths, I-40 west and Milliken without a southbound window" {
+    // Verified OPP1 hits in local UTM metres, translated onto the I15B fixture.
+    let route=trip_example()
+    let .Some(l)=atlas_drive_lens(planet_degrees(584261.93,3902638.05,PLANET_NEAR)) else {assert false;return}
+    assert !l.warp
+    l.extensions=true
+    let clean=Vec.filled(1280*832,0u32)
+    let work=Vec.filled(1280*832,0u32)
+    let k=416u64*1280+640
+    for (j,x,y) in [(26u64,58.811f64,3.617f64),(34,39.728,8.474),(34,28.384, -8.413),
+            (37,72.805,16.145),(37,38.749, -16.879),(41, -0.071, -20.963)] {
+        let d=TRIP_SPANS[j]
+        let p=i15_sample(route,d.metre)
+        let span=AtlasDriveRange{low:d.metre,high:d.metre}
+        l.v=LaView{east:p.east+x,north:p.north+y}
+        clean[k]=0
+        atlas_drive_decks(mut clean,route,l,[],span,256,256)
+        assert clean[k]!=0
+        work[k]=0xffffff
+        work[0]=0xaabbcc
+        atlas_traffic_decks(mut work,clean,route,[],AtlasTraffic{lens:l})
+        assert work[k]==clean[k] && work[0]==0xaabbcc
+        let bands=[TripShadeBand{};4]
+        let shift=MapPin{x: -0.45,y:0.18}
+        let count=trip_shade_collect(mut bands,route,l.v,.Some(l),[],span,gate_metres(shift,MapPin{}))
+        let row=[0u8;1280]
+        for b in bands[..count] {trip_shade_row(mut row,b,417,110.08,0.0)}
+        assert row[637]==110
+    }
+}
+
+test "Atlas internal deck joins keep one continuous shadow" {
+    let a=TripShadeBand{a:MapPin{x:3.0},c:1.0,length:8.0,radius:2.0,peak:1.0,
+        edge:0.5,right:21,past:1,joins:2}
+    let b=a
+    b.a.x=11.0
+    b.joins=1
+    let row=[0u8;1280]
+    for piece in [a,b,a] {trip_shade_row(mut row,piece,0,110.08,0.0)}
+    assert row[3]==0 && row[4]==55 && row[18]==55 && row[19]==0
+    for x in 5u64..18 {assert row[x]==110}
+}

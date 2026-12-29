@@ -1,0 +1,156 @@
+namespace projector
+
+// Desktop input is the already validated I15B + TRS1 pair. Pass the
+// validated I15N (empty if absent) and the OPP1 presence bit to BOTH
+// lens paths on a backdrop change. No return-route lookup per frame.
+fn atlas_deck_lens(l:AtlasDriveLens,north:[u8],opposing:bool)->AtlasDriveLens {
+    let out=l
+    out.bridges=i15_return_count(north)>0
+    out.extensions=opposing || out.bridges
+    out
+}
+
+// Pass this in place of .None in trip_shade_spans with an empty mesh.
+// Match trip_route_decks exactly. Native survivors keep their local
+// reach. Allow one full slab and a low sun displacement past the rim.
+fn atlas_bridge_driver(v:LaView,north:[u8])->Option<AtlasDriveLens> {
+    if !(v.zoom>0.0) || i15_return_count(north)==0 {return .None}
+    .Some(AtlasDriveLens{q:EarthView{},v:v,warp:false,radius:2500.0/v.zoom+210.0,
+        west:0,east:0,south:0,north:0,bridges:true,extensions:false})
+}
+
+fn atlas_deck_plan(plan:Option<AtlasTraffic>,north:[u8],opposing:bool)->Option<AtlasTraffic> {
+    let .Some(p)=plan else {return .None}
+    p.lens=atlas_deck_lens(p.lens,north,opposing)
+    .Some(p)
+}
+
+// The survey's slot is authoritative. Roy Rogers and two others
+// have updated chainages. Matching on distance would double them.
+priv fn atlas_bridge_skip(mut skip:[bool]) {
+    for c in TRIP_BRIDGES {
+        if c.legacy>=0 {skip[c.legacy.to_u64()]=true}
+    }
+}
+
+// Use the same local projection as the building pass. Translate the
+// surveyed centre in UTM first, then invert the current transition
+// mesh. Keep the exact upstream bed axes, fascia and backwalls.
+priv fn atlas_bridge_view(l:AtlasDriveLens,mesh:[MapPin],c:TripBridge,shift:MapPin)->LaView {
+    let v=l.v
+    let e=c.east+shift.x
+    let n=c.north+shift.y
+    if std.f64.abs(e-v.east)>l.radius || std.f64.abs(n-v.north)>l.radius {return LaView{zoom:0.0}}
+    if l.warp {
+        let p=atlas_drive_pin(l,mesh,e,n)
+        let at=la_ground(v,p.x,p.y)
+        v.east+=c.east-at.x
+        v.north+=c.north-at.y
+    } else {
+        v.east-=shift.x
+        v.north-=shift.y
+    }
+    v
+}
+
+// A projected backwall is generally oblique to the axis. Both the
+// mask and the shadow must stop there, before the 14 m ground taper.
+priv fn atlas_bridge_slab(v:LaView,c:TripBridge)->TripShadeBand {
+    let p=trip_bridge_bed(v,c)
+    let skew=(p.u.x*p.w.x+p.u.y*p.w.y)/(p.u.x*p.w.y-p.u.y*p.w.x)
+    let end=c.length*0.5
+    let part=AtlasDeckPiece{a:trip_backwall(p, -end,0.0),b:trip_backwall(p,end,0.0),
+        metres:c.length,skew:skew}
+    trip_shade_piece(part,RETURN_SPANS[c.span].width,v.zoom)
+}
+
+// The complete upstream drawing fades once, including the two tapers.
+priv fn atlas_bridge_faces(mut g:[u32],l:AtlasDriveLens,mesh:[MapPin],day:u32,power:u32) {
+    let old=[0u32;1536]
+    for c in TRIP_BRIDGES {
+        let v=atlas_bridge_view(l,mesh,c,MapPin{})
+        if v.zoom<=0.0 {continue}
+        if power>=256 {trip_bridge_draw(mut g,v,c,day);continue}
+        let p=la_xy(v,c.east,c.north,0.0)
+        let pad=((RETURN_SPANS[c.span].width+c.length)*0.5+20.0)*0.40*v.zoom+2.0
+        let box=atlas_drive_save(mut old,g,p,p,pad,power)
+        if box.right<=box.x {continue}
+        trip_bridge_draw(mut g,v,c,day)
+        atlas_drive_fade(mut g,old,box,power)
+    }
+}
+
+// Restore the clean slab after both streams, including the near
+// fascia and the subpixel rail fringe. Never paint a second road.
+priv fn atlas_bridge_cover(mut g:[u32],base:[u32],l:AtlasDriveLens,mesh:[MapPin]) {
+    for c in TRIP_BRIDGES {
+        let v=atlas_bridge_view(l,mesh,c,MapPin{})
+        if v.zoom<=0.0 {continue}
+        let b=atlas_bridge_slab(v,c)
+        let drop=0.48*v.zoom
+        let down=drop*(b.s-b.skew*b.c)
+        let first=std.f64.max(0.0,down)+1.50
+        let last=std.f64.min(0.0,down)+b.length-1.50
+        let lo=std.f64.min(0.0,down)-1.40
+        let hi=std.f64.max(0.0,down)+b.length+1.40
+        // The brush extends 0.3 + 0.5 across and <1 along its major
+        // axis. Its corner bound times the longest skew is <1.37.
+        let low= -b.radius-0.30+std.f64.min(0.0,drop*b.c)
+        let high=b.radius+0.30+std.f64.max(0.0,drop*b.c)
+        let left=std.num.max(0,b.left-2)
+        let right=std.num.min(1280,b.right+2)
+        for y in std.num.max(0,b.top-2)..std.num.min(832,b.past+2) {
+            let dy=y.to_f64()-b.a.y
+            for x in left..right {
+                let dx=x.to_f64()-b.a.x
+                let side=b.c*dy-b.s*dx
+                let along=b.c*dx+b.s*dy-b.skew*side
+                if along<lo || along>hi {continue}
+                // At a rail tip the brush can cover sqrt(1+0.8^2)
+                // samples diagonally. Keep the long edges narrow.
+                let extra=if along<first || along>last {0.49f64} else {0.0}
+                if side<low-extra || side>high+extra {continue}
+                let k=(1280*y+x).to_u64()
+                g[k]=base[k]
+            }
+        }
+    }
+}
+
+// Called only for the selected bridge or extension pass. The same collection runs
+// with zero displacement to protect fading decks from their own cast.
+priv fn atlas_deck_collect(mut bands:[TripShadeBand],route:[u8],l:AtlasDriveLens,mesh:[MapPin],
+        span:AtlasDriveRange,offset:MapPin)->u64 {
+    let count=0u64
+    let parts=[AtlasDeckPiece{};4]
+    let shift=MapPin{x:TRIP_SHADE_RISE*offset.x,y:TRIP_SHADE_RISE*offset.y}
+    let skip=[false;66]
+    if l.bridges {
+        atlas_bridge_skip(mut skip)
+        for c in TRIP_BRIDGES {
+            let view=atlas_bridge_view(l,mesh,c,shift)
+            if view.zoom<=0.0 {continue}
+            let slab=atlas_bridge_slab(view,c)
+            if slab.left>=slab.right || slab.top>=slab.past {continue}
+            if count==bands.len() {return count}
+            bands[count]=slab
+            count+=1
+        }
+    }
+    for i in 0u64..TRIP_SPANS.len() {
+        if skip[i] {continue}
+        let d=TRIP_SPANS[i]
+        if d.metre<span.low || d.metre>span.high {continue}
+        let p=i15_sample(route,d.metre)
+        let tip=if l.extensions {atlas_deck_tip(d)} else {MapPin{}}
+        let n=atlas_deck_parts(mut parts,d,p,tip,l.v,.Some(l),mesh,shift)
+        for part in parts[..n] {
+            let band=trip_shade_piece(part,d.width,l.v.zoom)
+            if band.left>=band.right || band.top>=band.past {continue}
+            if count==bands.len() {return count}
+            bands[count]=band
+            count+=1
+        }
+    }
+    count
+}
