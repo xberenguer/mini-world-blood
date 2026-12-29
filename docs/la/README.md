@@ -12,12 +12,14 @@ December 27, 2026. **Live** returns to the current time in Los Angeles.
 | [Angels Flight](ANGELSFLIGHT.md) | In daylight, watch the two cars pass on the hillside. |
 | [Hollywood Freeway](../../tools/terrain/LA_ROADS.md#us-101-through-traffic) | Watch the headlights disappear beneath the downtown bridges. |
 | [Echo Park Lake](ECHOPARK.md) | Look for the fountain in daylight and the lit boats in the evening. |
+| [Grand Park](GRANDPARK.md) | Try a weekday lunch, the autumn exhibition or the two lawns on New Year’s Eve. |
+| City Hall countdown | In Dated replays, start six seconds before 2027. Lights move over the visible walls while the crowd faces City Hall. |
 | Bunker Hill | Compare morning and afternoon shadows. The sun follows the selected date and time. |
 
 Drag or use the arrow keys. A click recentres the view. Use the wheel,
 two fingers or **+** and **−** to zoom. **Home** returns to City Hall.
 The two clock arrows move 15 minutes. Hold Shift to move an hour.
-**Pause** freezes time while you explore. The camera only moves on input.
+Dated replays set the event time and start playback. **Pause** freezes time while you explore. The camera only moves on input.
 
 ## What is mapped
 

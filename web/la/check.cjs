@@ -99,6 +99,11 @@ async function test(browser) {
     assert(overflow<=1,'horizontal overflow '+width+' by '+overflow);
   }
   await p.setViewportSize({width:1100,height:740});
+  await p.selectOption('#place','countdown');
+  await wait(p,() => document.querySelector('canvas').dataset.zoom === '6500');
+  const replay = await state(p);
+  assert(+replay.ms >= 1798790394000 && +replay.ms < 1798790410000);
+  assert.equal(await p.textContent('#pause'),'Pause');
   await p.click('#now');
   await wait(p,() => Math.abs(+document.querySelector('canvas').dataset.ms-Date.now())<5000);
   assert.equal(await p.getAttribute('#now','aria-pressed'),'true');

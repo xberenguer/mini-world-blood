@@ -2,10 +2,15 @@
 const $ = id => document.getElementById(id);
 const canvas = $('canvas'), main = canvas.parentElement;
 const places = {
-  hall:[0,0,3300], center:[-560700,203800,1100], bunker:[-700000,95000,3600],
+  hall:[0,0,3300], park:[-244000,188000,5000], center:[-560700,203800,1100], bunker:[-700000,95000,3600],
   flight:[-677355,-259460,16000], four:[-532000,992000,4000],
   freeway:[-532000,992000,12000], lake:[-1574000,2160000,4000],
   boats:[-1585000,2200000,15000], union:[651400,246600,5000]
+};
+const replays = {
+  nyela:[1798790390000,places.park],
+  countdown:[1798790394000,[62000,43000,6500]],
+  autumn:[1792893600000,places.park]
 };
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi,n));
 const first = Date.UTC(2020,0,1,8), last = Date.UTC(2099,11,31,8)-1;
@@ -122,7 +127,14 @@ function move(x,y,dx,dy,factor = 1) {
   zoom = z;
   request();
 }
-$('place').onchange = () => jump($('place').value);
+$('place').onchange = () => {
+  const name = $('place').value;
+  const replay = replays[name];
+  if (replay) {
+    setTime(replay[0],false);
+    jump(name,replay[1]);
+  } else jump(name);
+};
 $('home').onclick = () => jump('hall');
 $('in').onclick = () => move(640,416,0,0,1.35);
 $('out').onclick = () => move(640,416,0,0,1/1.35);

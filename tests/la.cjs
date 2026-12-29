@@ -44,6 +44,9 @@ async function frame(ms,east,north,zoom) {
   assert.notEqual(original,night);
   const speed = await frame(1798473600000,-532000,992000,5000);
   assert.notEqual(speed,await frame(1798473602500,-532000,992000,5000));
+  const midnight = await frame(1798790400000,62000,43000,6500);
+  assert.notEqual(midnight,await frame(1798790400600,62000,43000,6500));
+  assert.equal(midnight,await frame(1798790400000,62000,43000,6500));
   assert.equal(original,await frame(...hall));
   console.log('LA daylight, night, moving traffic, repeat and printable characters verified');
   console.log('City Hall',original,'Downtown',night);
