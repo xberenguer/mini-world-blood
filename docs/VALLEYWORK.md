@@ -221,3 +221,28 @@ Next, address two far corners where the darkest night frames contain
 only space glyphs. Preserve the unlit desert, the city lights and the
 daytime relief. Check the northwestern beltway crossing and Gilcrease
 Orchard separately before extending the public replays.
+
+### Registered neighborhood streets on December 29
+
+[Explore Sunrise Manor](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-512,-8064) · [Open the subdivision view](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-1024,7616)
+
+The [street survey](MOUNTAINSTREETS.md#residential-subdivisions) at
+`0441738` adds about 1,612 km without changing the city rectangle or the
+traffic graph. Of 214,334 supplemental building centres, the count over
+100 m from a mapped road fell from 23,458 to 2,642. This measures
+proximity only. It cannot establish access, road condition or the number
+of occupied homes.
+
+At that revision 1,838 guarded tests passed on macOS and 1,833 on ARM64
+Linux. Both audited 430 ASCII frames. Across the Mac, Linux and the local
+WebAssembly worker, 19 complete RGB frames matched byte for byte. These
+included one-pixel and whole-cell moves, two clock settings, returns to
+previous positions, both far corners, an Anthem queue and Hemenway at
+night. The web worker repeated each view and returned to live time.
+All nine regional files unpacked from the staged site matched the native
+files. The [download](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-streets-20261229)
+passed a second check of its compressed and decoded hashes after publication.
+
+Next, separate missing structures on the older map from partially built
+blocks in the expansion. Check outlines against existing roof samples,
+curbs, trees, lights and dated imagery before adding any new roofs.
