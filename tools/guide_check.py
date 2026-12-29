@@ -245,7 +245,7 @@ def main():
                    "HALLORAN.md", "BARSTOW.md", "HALLORANGROUND.md",
                    "VICTORVILLE.md", "EARTHMOJAVE.md", "JEAN.md", "IVANPAH.md",
                    "PRIMM.md", "TRIPDUST.md", "ELMONTE.md", "RIOHONDO.md",
-                   "IVANPAHFLOW.md", "MOJAVEWEATHER.md"))
+                   "IVANPAHFLOW.md", "MOJAVEWEATHER.md", "JEANFLOOD.md", "FREEWAYPLANTS.md"))
     guides += [ROOT / name for name in ("README.md", "MAP.md", "DATA.md", "DEVELOPMENT.md", "PROGRESS.md")]
     images = 0
     used = set()

@@ -102,7 +102,7 @@ async function offline() {
 
 async function archive(sites, path, dirs) {
   const snapshots=readFileSync(path);
-  assert.equal(sha(snapshots),'d7d87d1bbafac78988b15342891794cfb8b3e7051d7966cf2c43151da5f720ef');
+  assert.equal(sha(snapshots),'a2c743d4800ad20c7c9e79a97f87dd22c673fce5d9e6b6d72d2d3002004b58b6');
   const lines=readFileSync(join(root,'tools/weather/mojave_events.txt'),'utf8').trim().split('\n');
   let checked=0, least=Infinity, most=0;
   for (const line of lines) {
@@ -118,7 +118,7 @@ async function archive(sites, path, dirs) {
     const {cloud,center,bytes}=await GoesMask.read(source,sites);
     least=Math.min(least,bytes); most=Math.max(most,bytes);
     if (mode==='published') {
-      // Separate 2026 Python sample outside the 64-scan web archive.
+      // Separate 2026 Python sample outside the 96-scan web archive.
       assert.equal(sha(cloud),'5345bbcaceafd6872ce4e41ec14076df4c1f8d80ace482cc1561d393fce57e74');
       assert.equal(sha(center),'4fed6d0703bd075866d30d82be310e919f43ac57e1fff8b50d6d313b0d0512b5');
     } else {
@@ -132,7 +132,7 @@ async function archive(sites, path, dirs) {
     }
     checked++;
   }
-  assert(checked===64 || checked===65);
+  assert(checked===96 || checked===97);
   console.log('GOES-18 offline parity:',checked,'scans,',checked*sites.length,'sites,',least,'to',most,'bytes.');
 }
 

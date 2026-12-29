@@ -1,0 +1,65 @@
+namespace projector
+
+// RTC FAST 443_1_344 northbound on September 2, 2023. Six complete
+// quarter hours, 17:30–19:00 PDT. See docs/world/JEANFLOOD.md.
+const JEAN_FLOW_FIRST:i64=1693701000000
+const JEAN_FLOW_LAST:i64=1693706400000
+const JEAN_FLOW_DRIVER:f64=39553.50
+
+// Each triple is outside, middle, median. Select the original lane
+// tickets by rank so the same driver keeps its identity through the
+// surveyed cross section. The tests reconstruct all eighteen cutoffs.
+const JEAN_FLOW_CUT:[i32;18]=[
+    4838,7640,6952,1022,928,403,825,1470,467,
+    4767,11354,11490,6982,17561,16731,13016,24067,26462
+]
+const JEAN_FLOW_MPS:[f64;18]=[
+    25.92832,27.71648,30.39872,29.95168,30.84576,32.63392,
+    31.73984,35.31616,31.29280,32.63392,33.52800,36.65728,
+    32.18688,33.08096,36.21024,30.84576,31.73984,34.86912
+]
+
+priv fn trip_jean_flow_focus(replay:bool,plan:[TripStation],start:i64,at:f64)->i64 {
+    if !replay || start<JEAN_FLOW_FIRST-5400000 || start>=JEAN_FLOW_LAST ||
+            std.f64.abs(at-JEAN_FLOW_DRIVER)>4500.0 || plan.len()!=TRIP_STATIONS {return 0}
+    let focus=start+trip_at_metres(plan,JEAN_FLOW_DRIVER)
+    if focus>=JEAN_FLOW_FIRST && focus<JEAN_FLOW_LAST {focus} else {0}
+}
+
+// The crossing clock is immutable even if the camera moves. Outside
+// the central minute restore the ordinary stream one ticket at a time.
+priv fn trip_jean_flow_admit(focus:i64,now:i64,elapsed:f64,key:i32,lane:i32,ordinary:f64)->f64 {
+    let left=trip_north_clock(TRIP_JEAN_PIN,lane,false)-elapsed
+    let stamp=now+std.f64.round(left*1000.0).to_i64()
+    if stamp<JEAN_FLOW_FIRST || stamp>=JEAN_FLOW_LAST {return ordinary}
+    let gap=std.f64.abs((stamp-focus).to_f64())
+    if gap>=120000.0 || grain(key,5141+lane).to_f64()>=
+            65536.0*roof_curve((120000.0-gap)/60000.0) {return ordinary}
+    let k=((stamp-JEAN_FLOW_FIRST)/900000).to_u64()*3+lane.to_u64()
+    if grain(key,1968+lane)<JEAN_FLOW_CUT[k] {1.0} else {0.0}
+}
+
+// Blend over one minute on either side of a speed change. The passing
+// times do not change. All vehicles in a lane share the same transform.
+priv fn trip_jean_flow_speed(now:i64,lane:i32)->f64 {
+    let base=24.2+lane.to_f64()*3.2
+    if now<=JEAN_FLOW_FIRST || now>=JEAN_FLOW_LAST {return base}
+    let t=now-JEAN_FLOW_FIRST
+    let bin=t/900000
+    let sec=(t%900000).to_f64()/1000.0
+    let k=bin.to_u64()*3+lane.to_u64()
+    let v=JEAN_FLOW_MPS[k]
+    if bin==0 && sec<120.0 {return ridge_lerp(base,v,roof_curve(sec/120.0))}
+    if bin==5 && sec>780.0 {return ridge_lerp(v,base,roof_curve((sec-780.0)/120.0))}
+    if sec<60.0 {return ridge_lerp(JEAN_FLOW_MPS[k-3],v,roof_curve((sec+60.0)/120.0))}
+    if sec>840.0 {return ridge_lerp(v,JEAN_FLOW_MPS[k+3],roof_curve((sec-840.0)/120.0))}
+    v
+}
+
+priv fn trip_jean_flow_move(free:f64,lane:i32,now:i64)->(f64,bool) {
+    let d=free-TRIP_JEAN_PIN
+    if std.f64.abs(d)>=1200.0 {return (free,false)}
+    let scale=trip_jean_flow_speed(now,lane)/(24.2+lane.to_f64()*3.2)-1.0
+    let envelope=1.0-d*d/1440000.0
+    (free+d*scale*envelope*envelope,false)
+}

@@ -70,7 +70,7 @@ priv fn trip_opposite_pack(mut visible:[TripOther],v:LaView,north:[u8],streets:[
 }
 
 priv fn trip_opposite_queue(mut visible:[TripOther],v:LaView,north:[u8],streets:[u8],
-        driver:I15Pin,now:i64,slots:[TripMerge],ivanpah:i64)->u64 {
+        driver:I15Pin,now:i64,slots:[TripMerge],counter:i64)->u64 {
     if (driver.stage!=2 && driver.stage!=4) || !(v.zoom>=1.5 && v.zoom<=14.0) ||
             i15_return_count(north)==0 || streets.len()!=TRIP_STREET_BYTES ||
             !std.f64.is_finite(driver.metre) || now<TRIP_FIRST || now>TRIP_LAST {return 0}
@@ -92,7 +92,9 @@ priv fn trip_opposite_queue(mut visible:[TripOther],v:LaView,north:[u8],streets:
     let jean=trip_jean_gate(now,low,high)
     // The detector adjustment moves candidates at most 69 m in either
     // direction. Three seconds of the slowest ordinary lane cover 72.6 m.
-    let extra=if jean>0.0 {3.0f64} else {0.0}
+    // The later flood counts can advance a ticket by up to 120 m.
+    let flood=counter>=JEAN_FLOW_FIRST && counter<JEAN_FLOW_LAST
+    let extra=if flood {5.0f64} else if jean>0.0 {3.0} else {0.0}
     let count=0u64
     for lane in 0i32..3 {
         let from=trip_north_clock(low,lane,false)-extra
@@ -109,13 +111,15 @@ priv fn trip_opposite_queue(mut visible:[TripOther],v:LaView,north:[u8],streets:
             if elapsed<from || elapsed>until {continue}
             let free=trip_north_clock(elapsed,lane,true)
             let (at,brake)=if jean>0.0 {trip_jean_move(free,lane,jean)}
+                else if flood {trip_jean_flow_move(free,lane,now)}
                 else {trip_barstow_move(slots,now,key,lane,free)}
-            if (turn || jean>0.0) && (at<low || at>high) {continue}
+            if (turn || jean>0.0 || flood) && (at<low || at>high) {continue}
             let truck=trip_north_truck(key,lane)
             let sample=if turn {trip_barstow_rates_at(at)} else {at}
             let weight=trip_north_admit(sample,rates,lane,key,truck)
+            if flood {weight=trip_jean_flow_admit(counter,now,elapsed,key,lane,weight)}
             if weight<=0.0 {continue}
-            if ivanpah!=0 && !trip_ivanpah_keep(ivanpah,now,elapsed,key,lane,truck) {continue}
+            if counter!=0 && !flood && !trip_ivanpah_keep(counter,now,elapsed,key,lane,truck) {continue}
             let q=i15_return_sample(north,at)
             if q.stage!=stage || !grand_in(la_xy(v,q.east,q.north,0.0),23.0*v.zoom+2.0) {continue}
             let side=trip_barstow_side(at,lane,turn)
@@ -124,6 +128,7 @@ priv fn trip_opposite_queue(mut visible:[TripOther],v:LaView,north:[u8],streets:
             // the queue and its recovery when estimating spray speed.
             let f2=trip_north_clock(elapsed+0.1,lane,true)
             let (next,_)=if jean>0.0 {trip_jean_move(f2,lane,trip_jean_gate(now+100,low,high))}
+                else if flood {trip_jean_flow_move(f2,lane,now+100)}
                 else {trip_barstow_move(slots,now+100,key,lane,f2)}
             let request=TripPass{at:at,side:side,truck:truck,seed:seed,brake:brake,speed:10.0*(next-at)}
             let item=trip_opposite_path(v,north,streets,driver,pose,request,weight*entry,lane,turn)
@@ -149,14 +154,14 @@ fn trip_opposing(mut surface:[u32],v:LaView,north:[u8],streets:[u8],driver:I15Pi
 }
 
 priv fn trip_opposing_scene(mut surface:[u32],v:LaView,north:[u8],streets:[u8],driver:I15Pin,
-        light:BasinLight,now:i64,held:bool,barstow:bool,primm:bool,ivanpah:i64,weather:TripRain,readings:[u8])->u64 {
+        light:BasinLight,now:i64,held:bool,barstow:bool,primm:bool,counter:i64,weather:TripRain,readings:[u8])->u64 {
     if surface.len()!=1280*832 {return 0}
     let visible=[TripOther{};224]
     let count=if barstow {
         let slots=[TripMerge{};256]
         trip_barstow_slots(mut slots)
         trip_opposite_queue(mut visible,v,north,streets,driver,now,slots,0)
-    } else {trip_opposite_queue(mut visible,v,north,streets,driver,now,[],ivanpah)}
+    } else {trip_opposite_queue(mut visible,v,north,streets,driver,now,[],counter)}
     if primm {count=trip_primm_north(mut visible,count,v,north,streets,driver,now)}
     if held {
         for i in 0u64..count {

@@ -6,6 +6,24 @@ Click a picture for its camera and clock. The dates span 2021 to 2026.
 Earth shows UTC. The cities and the drive show Pacific time. The four viewers
 share geographic and clock information through links. Each opens its own scene.
 
+## Two Sundays in Griffith Park
+
+| February 4 · 10 AM | March 3 · 10 AM |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707069616000,-3320000,8830000,7000,wx"><img src="../gallery/weather-la-griffith-empty.webp" alt="The path north of the ranger station is empty on the postponed Sunday"></a> | <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1709488816000,-3320000,8830000,7000,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-griffith-start.webp"><img src="../gallery/weather-la-griffith-start.gif" alt="Runners round the bend in waves beneath the orange arch"></picture></a> |
+
+The 5K moved four weeks. The radar read zero at the start on both days.
+[Watch the rain arrive and the runners return](../la/GRIFFITHRUN.md).
+In the valley, switch between [two views of Rio Hondo](FREEWAYPLANTS.md)
+to follow the planted bank from the basin onto I-10.
+
+## Where the driver stops
+
+Follow [one car off I-15 at Jean](JEANFLOOD.md#follow-the-same-driver)
+during the September 2023 flood, then [start beyond the closure](DRIVESECTION.md)
+to inspect adjacent rain cells. In Vegas, [watch the field roll indoors
+and the six jets approach](../STADIUMFEBRUARY.md) during the February 2024 game week.
+
 ## From the bridge to the Boardwalk
 
 At 1:56 p.m. on February 5, 2024, the radar cell over the I-10 bridge
@@ -193,8 +211,8 @@ have their own observation times and end points.
 | Drive | Choose **Weather · 2023–24**. Use the departure clock for other dates. | Weather follows the car as the trip advances. The link uses a departure time and either distance or elapsed time. |
 | Las Vegas | Choose **Weather replays** or use the live airport checkbox under **?**. | The KLAS report and NOAA radar and cloud observations have separate switches. Try the [wind hold at Bellagio](../BELLAGIOWIND.md). |
 
-The dated examples use 7,437 reports at 32 stations in 21 separate
-intervals and 64 regional radar and satellite snapshots. No one station sees
+The dated examples use 7,599 reports at 32 stations in 22 separate
+intervals and 96 regional radar and satellite snapshots. No one station sees
 every street. Missing or expired measurements leave room for the simulation.
 Rain accumulated during a previous hour cannot by itself start falling rain.
 Archived conditions can include data released **after** the scene time.
@@ -226,9 +244,9 @@ network request. The packaged replays run without contacting those providers.
 
 ## Offline and native use
 
-Download [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-valley-20261229/Earth.html), [Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-valley-20261229/Los-Angeles.html)
-or [I-15.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-valley-20261229/I-15.html) and open that file in a desktop browser.
-For native checks, extract [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/weather-rivers-20261229/observations.zip) into
+Download [Earth.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-sundays-20261229/Earth.html), [Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-sundays-20261229/Los-Angeles.html)
+or [I-15.html](https://github.com/xberenguer/mini-world-blood/releases/download/weather-sundays-20261229/I-15.html) and open that file in a desktop browser.
+For native checks, extract [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/weather-foothills-20261229/observations.zip) into
 a separate local data directory. Keep its source notice. The LA and drive
 commands also need the [LA survey](../la/README.md#rebuild-the-viewer)
 and [road survey](DRIVE.md#reproduce-a-frame) respectively. Keep their

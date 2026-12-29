@@ -4,7 +4,7 @@
 
 Open the HTML file in a desktop browser to explore the terrain offline.
 It contains the base map and the finer pass survey. To reproduce a
-historical sky in Blood, also extract [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/weather-rivers-20261229/observations.zip)
+historical sky in Blood, also extract [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/weather-foothills-20261229/observations.zip)
 in a separate local data directory alongside the survey layers. Keep
 the source notices from each download.
 

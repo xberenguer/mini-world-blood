@@ -65,6 +65,9 @@ const historic = {
   'cabrillo-reach':[1773698400000,[-4163000,-38256000,7000]],
   'buena-rain':[1707170160000,[22136000,-23274000,4200]],
   'buena':[1707774960000,[22136000,-23274000,4200]],
+  'griffith-empty':[1707069616000,[-3320000,8830000,7000]],
+  'griffith-field':[1709488816000,[-3320000,8830000,7000]],
+  'griffith-back':[1709490715000,[-3320000,8830000,7000]],
   'rio-before':[1707083760000,[17858516,1758471,7000]],
   'rio':[1707170160000,[17858516,1758471,7000]],
   'rio-week':[1707774960000,[17858516,1758471,7000]],
@@ -76,7 +79,7 @@ const historic = {
   villa:[1707847200000,[9308200,11071000,7000]],
   sawtelle:[1707109920000,[-18252000,-1316000,4800]]
 };
-const bundled = document.querySelectorAll('script[data-size]').length>=23;
+const bundled = document.querySelectorAll('script[data-size]').length===24;
 $('history').hidden = $('history').disabled = $('weather-examples').hidden = !bundled;
 let bookmark;
 function worldLinks(f) {

@@ -2,6 +2,7 @@
 // Blood alone advances the vehicle, illuminates the terrain and renders
 // the glyphs. The worker owns the survey and weather arrays and the Wasm heap.
 let wasm, stack, map, request, ready = false, stopped = false;
+let blocked = false;
 const imports = {
   drive_web_read(slot, pointer, size) {
     const source = map[slot];
@@ -18,18 +19,24 @@ const imports = {
     wasm.asyncify_stop_rewind();
     if (!request || slots !== 7) return 0;
     const [size,scan] = RegionWire.write(wasm.memory,request,weather,limit,grid,gridLimit);
-    const {start, seek, position, zoom} = request;
+    const {start, seek, position, zoom, origin=0} = request;
     new Int32Array(wasm.memory.buffer,pointer,slots).set([
-      Math.floor(start / 86400000), start % 86400000, +seek, position, zoom, size, scan
+      Math.floor(start / 86400000), start % 86400000, origin ? -origin : +seek,
+      origin && seek ? -position-1 : position, zoom, size, scan
     ]);
     return 1;
+  },
+  drive_web_blocked() {
+    // Blood rejected the origin before consuming the weather command.
+    blocked = true;
+    postMessage({kind:'blocked',id:request.id});
   },
   drive_web_show(pointer, count, elapsed, total, metres, speed, stage, east, north, height, lat, lon, at, words, incident) {
     if (words !== 15) throw new Error('Invalid weather summary.');
     const weather = Array.from(new Int32Array(wasm.memory.buffer,at,words));
     if (count !== 2560 * 1664) throw new Error('Unexpected drive frame.');
     const pixels = new Uint8ClampedArray(wasm.memory.buffer, pointer, count * 4).slice();
-    postMessage({kind:'frame', id:request.id, start:request.start, zoom:request.zoom,
+    postMessage({kind:'frame', id:request.id, start:request.start, origin:request.origin || 0, zoom:request.zoom,
       pixels,elapsed,total,metres,speed,stage,east,north,height,lat,lon,weather,incident,version:request.version},[pixels.buffer]);
   }
 };
@@ -97,6 +104,13 @@ self.onmessage = async ({data}) => {
       ready = true;
       postMessage({kind:'ready'});
     } else if (data.kind === 'render' && ready) {
+      // Retry the pending replay selection on the next valid trip. An
+      // explicit opt-out (null) or a new selection always takes priority.
+      if (blocked) {
+        if (data.reports === undefined) data.reports = request.reports;
+        if (data.grid === undefined) data.grid = request.grid;
+        blocked = false;
+      }
       request = data;
       wasm.asyncify_start_rewind(stack);
       run();

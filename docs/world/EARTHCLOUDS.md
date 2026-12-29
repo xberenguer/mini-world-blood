@@ -24,7 +24,7 @@ GFS estimates cover outside the observed area. The ASCII cloud
 texture is simulated. A white cloud alone cannot tell you if it
 was raining on the road.
 
-The eight Earth times are a subset of the 64 [regional captures](WEATHER.md).
+The eight Earth times are a subset of the 96 [regional captures](WEATHER.md).
 For each one, the US-wide and local cloud grids use the same
 satellite scan. Blood checks the request, scan and posting times as
 it opens the archive. Moving the camera reuses those checked grids.
@@ -111,6 +111,31 @@ retrieval UTC seconds and 0. Retrieval must follow or equal publication.
 The [web bridge](../../web/earth/bridge.blood.in) checks the pair before
 drawing. Existing ECM1 files keep their publication rule.
 
+### Comparing the satellite layer with the ground
+
+Look southeast of Barstow at 23:22 UTC on September 9, 2023. Both views
+use the GOES-18 scan ending at 23:18:55 UTC. These cameras show about
+65 metres per sample at the centre. Compare the gaps along the northern
+edge of the cloud bank with the exposed ridges on the regional map.
+
+```sh
+./projector --earth-weather 1694301720000 34679166 -116721636 63050
+./projector --mojave-weather 1694301720000 525500 3837500 65
+blood test --engine native --release --guard -k 'Earth cloud' -k 'Regional cloud'
+```
+
+Earth now uses the same four [MWX1](MOJAVEWEATHER.md) measurement
+centres and clear-edge taper as the regional map. In the local layer,
+it blends the optical effect of each column, including any measured
+depth, cloud-top relief and estimated sunward shading. The fade occurs
+on the cloudy side of a clear cell. An incomplete group of four keeps
+the wider sky layer. A mask-only scan has no height or depth effect.
+
+The readout keeps the original cell and observation time. Brightness,
+texture and shading are illustrative. The satellite cannot locate a
+cloud base or a ground shadow exactly. The surface view also accounts
+for nearby station reports, rain and mist.
+
 ## Checks
 
 | UTC request | Cycle and lead | Model arrival UTC | Area-weighted global cover | Paired gzip bytes |
@@ -127,7 +152,8 @@ Satellite and model differences averaged 21–28 points over the overlap.
 They represent different times, spatial footprints and methods. At the
 nighttime Las Vegas airport control GFS gave 79% and GOES gave 0%.
 
-Across 64 archived scans and one publication-time check, the browser matched all 3,993,600 quarter-degree cells,
+Across 96 archived scans and one publication-time check, the browser
+matched all 5,959,680 quarter-degree cells,
 including unknowns, against the [Python producer](../../tools/weather/earth_clouds.py).
 Replaying the two February NOAA inputs with the bundled observations
 disabled reproduced the full 11,700 km comparison frames byte for byte.

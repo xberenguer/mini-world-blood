@@ -21,7 +21,7 @@ HEADER = ("station,valid,"+FIELDS+"\n").encode()
 MAX_BYTES = 524288
 # Local, pinned replay tables may span several distinct storms. The network
 # and single-day imports keep their separate 512 KiB limit.
-ARCHIVE_BYTES = 597725
+ARCHIVE_BYTES = 611729
 # Separate, bounded UTC intervals. No observations are synthesized in the gaps.
 INTERVALS = (
     ("2022-01-01T02:30Z", "2022-01-01T05:30Z", 11246,
@@ -60,6 +60,8 @@ INTERVALS = (
      "46689463e538f7147a03e4f34582fb4655e0bc2ae0d9e12ec33ed539e81511d8"),
     ("2024-02-13T16:30Z", "2024-02-13T18:30Z", 5833,
      "04d189c39058e75e5d7c6fd6a709deaa1605dac115a397d5121a9313f53eedc4"),
+    ("2024-03-03T16:30Z", "2024-03-03T19:30Z", 14104,
+     "3ef98eb031ae0280818604d4c89c5d8910d1ef8f973a80d1e18ac01f267bc060"),
     ("2026-03-12T20:30Z", "2026-03-12T22:30Z", 5914,
      "9f6f0c8d0b1739d387a6d0f1dc5b76a0039ea02f9ac6dfde2bb03b4f8b89ef6f"),
     ("2026-03-16T20:30Z", "2026-03-16T22:30Z", 6558,
@@ -67,7 +69,7 @@ INTERVALS = (
     ("2026-03-20T20:30Z", "2026-03-20T22:30Z", 5656,
      "0d3d9256a20772e8be31ebd8557649e578a4d4ec5adcd54a9119e423655df155"),
 )
-REPLAY = "04011f7b1c8e7183b791cd208a9e451b095420ca0c30bfc78d44c1fd3f34b6c2"
+REPLAY = "0162347e823f3ac9bcd420def5eb9b8286bf120751186eb0c6b216d746b48541"
 
 
 def endpoint(start, end):

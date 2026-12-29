@@ -15,7 +15,7 @@ these optional regular files in the working directory before startup.
 
 * `regional-weather.csv` supplies station reports (up to 512 KiB).
 * `regional-replay.csv` supplies the public replay set if no local report file is present.
-* `regional-skies.bin` supplies 64 MWX1 scans in the public edition.
+* `regional-skies.bin` supplies 96 MWX1 scans in the public edition.
 
 Each file is checked independently. An invalid, missing or linked file
 contributes nothing. Any eligible local radar or cloud scan takes
@@ -66,7 +66,7 @@ and Kyle Canyon. Each radar or satellite sample must also pass its own
 time and coverage checks. An airport report cannot establish conditions
 up the mountain.
 
-Start with [the observation archive](https://github.com/xberenguer/mini-world-blood/releases/download/weather-rivers-20261229/observations.zip).
+Start with [the observation archive](https://github.com/xberenguer/mini-world-blood/releases/download/weather-foothills-20261229/observations.zip).
 For the wash, also put the [verified gauge file](https://github.com/xberenguer/mini-world-blood/releases/download/storm-replay-20261229/flamingo-wash.bin)
 beside the expanded survey. Use the public replay files without an
 overriding local report file. Neither the viewer nor the installer needs
@@ -77,6 +77,10 @@ midnight. The ordinary [live reset](CAMERA.md) clears the historical date.
 The [Russell detector replay](RUSSELLFLOW.md) and
 [Allegiant field cover](FIELD.md#a-rain-cover-for-february-5-2024) follow
 the scene date even if there is no sky report at that instant.
+
+For a clear-weather comparison, [watch the field move and the flyover](STADIUMFEBRUARY.md).
+The first scene starts on February 9 at 8 AM PST. The second starts
+just before 3:30 PM on February 11.
 
 To capture the gauge in a local test directory with the verified native
 layers, run `./projector --weather-proof 1707159329000 4069 -4620`.

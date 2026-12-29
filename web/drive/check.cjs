@@ -1,6 +1,7 @@
 'use strict';
 // node web/drive/check.cjs /path/to/I-15.html [native digest directory]
 // Set DRIVE_HOSTED=1 for drive/index.html with its adjacent .gz layers.
+// DRIVE_SECTIONS_ONLY=1 isolates the two Mountain Pass and Jean replays.
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
@@ -8,6 +9,7 @@ const {pathToFileURL} = require('node:url');
 const {chromium} = require('playwright');
 const [file, checks] = process.argv.slice(2);
 const hosted = process.env.DRIVE_HOSTED === '1';
+const focused = process.env.DRIVE_SECTIONS_ONLY === '1';
 const requested = new Set();
 let corrupt=false;
 let url = pathToFileURL(file).href;
@@ -107,6 +109,123 @@ const cases = [
 const END = 427323740;
 const departure = 1798389000000;
 const wait = (p,fn,arg) => p.waitForFunction(fn,arg,{timeout:18000});
+const mover=p=>async fn=>{
+  const old=await state(p);
+  await fn();
+  await wait(p,id=>+document.querySelector('canvas').dataset.id>id,+old.id);
+  return state(p);
+};
+
+async function testSections(open) {
+  const start=1693704740000, wet=85415950, dry=85417950;
+  // A malformed link cannot opt in. A valid link inside a closure
+  // starts at Flamingo with the requested archive still selected.
+  const invalid=await open('#section='+[start,END,0,3500,'wx'].join(','));
+  let f=await state(invalid);
+  assert.deepEqual([+f.start,+f.origin,+f.elapsed,+f.zoom],[departure,0,0,7000]);
+  assert.equal(await invalid.getAttribute('#weather','aria-pressed'),'false');
+  const bundled=await invalid.locator('#history').evaluate(el=>!el.disabled);
+  await invalid.close();
+  if (focused) assert.ok(bundled,'Section replays require the bundled weather archive');
+  if (!bundled) return;
+  const p=await open('#section='+[start,42300000,0,7000,'wx'].join(','));
+  const move=mover(p);
+  f=await state(p);
+  assert.deepEqual([+f.start,+f.origin,+f.metres,+f.elapsed],[start,0,0,0]);
+  assert.ok(+f.total>30000000);
+  assert.match(await p.textContent('#placeName'),/Section closed/);
+  assert.match(await p.getAttribute('#la','href'),/,wx$/);
+  const wetFrame='7a1b12decbaed6eaad38dd0ee8ca3790c85006b98606b3633d02b2786b5a5a92';
+  for (const [key,origin,rate,sha] of [
+    ['edge-dry',dry,'0.00','bec871d867fe3a77954d1fc1a13c65b73518c55572c7b35c934578c0c9b64e47'],
+    ['edge-wet',wet,'7.20',wetFrame]
+  ]) {
+    f=await move(()=>p.selectOption('#stop',key));
+    assert.deepEqual([+f.start,+f.origin,+f.metres,+f.elapsed,+f.zoom],[start,origin,origin,0,3500]);
+    assert.equal(await p.getAttribute('#progress','min'),String(origin));
+    assert.equal(await p.getAttribute('#clock','datetime'),new Date(start).toISOString());
+    assert.equal(await p.textContent('#play'),'Drive');
+    const note=await p.getAttribute('#weather-status','title');
+    assert.ok(note.includes('MRMS precipitation estimate '+rate+' mm/h, 20 s old.'));
+    assert.match(note,/GOES-West nearby cloud cover 100%/);
+    assert.equal(await digest(p),sha,key);
+  }
+  await p.focus('canvas');
+  f=await move(()=>p.keyboard.press('ArrowLeft'));
+  assert.deepEqual([+f.elapsed,+f.metres],[0,wet]);
+  f=await move(()=>p.keyboard.press('ArrowRight'));
+  assert.equal(+f.elapsed,10000);
+  assert.ok(+f.metres>wet);
+  if (hosted) {
+    await wait(p,key=>location.hash===key,'#section='+[start,wet,10000,3500,'wx'].join(','));
+    const same=await digest(p);
+    await p.reload();
+    await wait(p,()=>document.querySelector('canvas').dataset.id);
+    assert.equal(await digest(p),same);
+  }
+  await p.click('#depart');
+  assert.match(await p.textContent('#time h2'),/Start at mile/);
+  await p.click('#apply');
+  f=await move(()=>p.click('#in'));
+  assert.deepEqual([+f.start,+f.origin,+f.elapsed,+f.zoom],[start,wet,10000,4900]);
+  // Queue two seeks and a zoom while the first request is in flight.
+  // The final absolute station and scale must win together.
+  const before=+f.id;
+  f=await move(()=>p.locator('#progress').evaluate(el=>{
+    for (const target of [85426500,91000000,90000000]) {
+      el.value=String(target);
+      el.dispatchEvent(new Event('input'));
+    }
+    el.ownerDocument.querySelector('#out').click();
+  }));
+  assert.deepEqual([+f.id,+f.origin,+f.zoom],[before+3,wet,3500]);
+  assert.ok(Math.abs(+f.metres-90000000)<=17 && +f.elapsed>100000);
+  await p.focus('canvas');
+  f=await move(()=>p.keyboard.press('End'));
+  assert.deepEqual([+f.origin,+f.metres,+f.elapsed],[wet,END,+f.total]);
+  f=await move(()=>p.click('#restart'));
+  assert.deepEqual([+f.origin,+f.metres,+f.elapsed],[wet,wet,0]);
+  assert.equal(await digest(p),wetFrame);
+  await p.click('#depart');
+  await p.fill('#hours','18:40');
+  f=await move(()=>p.click('#apply'));
+  assert.deepEqual([+f.start,+f.origin,+f.elapsed],[Date.parse('2023-09-03T01:40:00Z'),wet,0]);
+
+  // A named replay leaves the section. Distance alone cannot identify
+  // a particular minute of Jean's wait off the freeway.
+  const early=1693701103391;
+  for (const [key,from,t,metres,incident,speed,sha] of [
+    ['jean-lull',early,1696609,39553504,7,29804,'4876dcf880399978bcfb8869874b19636571142c33fab4e01b5277c4beefd848'],
+    ['jean-later',1693703111867,1628133,39553498,7,29804,'6889bc42c1fcffb1be7f3ef0819f0a642857e39caf5f29af3901bdeb48248377'],
+    ['jean-held',early,3636609,42300000,7,0,'659276c5ec7f363f249a8a44cd051fd62bfcfdd8a2ecbb91b3960290087f80fd'],
+    ['jean-restart',early,26899809,42301252,8,786,'417c9aa31ba2172ff396a22ddf6aa34bf360e5316534f41f9bfab51d36166b13']
+  ]) {
+    f=await move(()=>p.selectOption('#stop',key));
+    assert.deepEqual([+f.start,+f.origin,+f.elapsed,+f.metres,+f.incident,+f.speed],[from,0,t,metres,incident,speed],key);
+    assert.equal(await p.getAttribute('#progress','min'),'0');
+    assert.match(await p.getAttribute('#placeName','title'),/September 2023 flood/);
+    assert.equal(await digest(p),sha,key);
+    if (key==='jean-held') {
+      if (hosted) await wait(p,key=>location.hash===key,'#trip='+[early,t,14000,'wx'].join(','));
+      await p.click('#depart');
+      await p.click('#apply');
+      f=await move(()=>p.click('#out'));
+      assert.deepEqual([+f.start,+f.elapsed,+f.metres,+f.speed],[early,t,metres,0]);
+      f=await move(()=>p.click('#weather'));
+      assert.deepEqual([+f.incident,+f.total,+f.speed],[0,15900469,29921]);
+      assert.ok(Math.abs(+f.metres-metres)<25);
+    }
+  }
+  await p.focus('canvas');
+  f=await move(()=>p.keyboard.press('ArrowLeft'));
+  assert.deepEqual([+f.incident,+f.metres,+f.speed],[7,42300000,0]);
+  f=await move(()=>p.keyboard.press('ArrowRight'));
+  assert.deepEqual([+f.incident,+f.metres,+f.speed],[8,42301252,786]);
+  f=await move(()=>p.click('#restart'));
+  assert.deepEqual([+f.origin,+f.elapsed,+f.metres],[0,0,0]);
+  await p.close();
+}
+
 async function test(browser) {
   const ctx=await browser.newContext({offline:!hosted,viewport:{width:1280,height:800}});
   const errors=[];
@@ -130,6 +249,13 @@ async function test(browser) {
     assert.equal(await p.textContent('#play')==='Pause',false);
     return p;
   }
+  await testSections(open);
+  if (focused) {
+    await ctx.close();
+    assert.deepEqual(errors,[]);
+    console.log('PASS',hosted?'hosted':'offline','section links, controls and Jean replays');
+    return;
+  }
   for (const [name,mm,z,ms] of cases) {
     const p=await open('#drive='+[ms,mm,z].join(','));
     const f=await state(p);
@@ -144,12 +270,7 @@ async function test(browser) {
   let f=await state(p);
   assert.deepEqual([+f.start,+f.elapsed,+f.zoom,+f.total],[departure,0,7000,15877788]);
   const init=await digest(p);
-  const move=async fn=>{
-    const old=await state(p);
-    await fn();
-    await wait(p,id=>+document.querySelector('canvas').dataset.id>id,+old.id);
-    return state(p);
-  };
+  const move=mover(p);
   await p.focus('canvas');
   f=await move(()=>p.keyboard.press('ArrowRight'));
   assert.equal(+f.elapsed,10000);

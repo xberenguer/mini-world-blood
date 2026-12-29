@@ -53,7 +53,8 @@ function segment(d,stage) {
 }
 let worker, loaded=false, inflight=false, next, sequence=0, stopped=false;
 let lastFrame, playing=false, timer, anchor, offset=0, lastRequest, bookmark, wantPlay=false;
-let start=1798389000000, zoom=7000, initial=0, initialSeek=true;
+let start=1798389000000, zoom=7000, initial=0, initialSeek=true, origin=0;
+let sectionWarning=false;
 const online=!!document.querySelector('script[data-archive]');
 const bundled=document.querySelectorAll('script[data-size]').length===12;
 const weather=weatherControl({online,button:$('weather'),status:$('weather-status'),
@@ -82,6 +83,14 @@ if (hash && +hash[1]>=first && +hash[1]<=last && +hash[2]<=end && +hash[3]>=1500
   if (!initialSeek) initial=Math.min(initial,86400000);
   if (hash[4] && bundled) weather.archive();
 }
+// A section's clock starts at its own origin. The elapsed component is
+// essential when the car remains at one distance during a stop.
+const part = /^#section=(\d{13}),(\d{1,9}),(\d{1,8}),(\d{4,5})(,wx)?$/.exec(location.hash);
+if (part && +part[1]>=first && +part[1]<=last && +part[2]>0 && +part[2]<end &&
+    +part[3]<=86400000 && +part[4]>=1500 && +part[4]<=14000) {
+  start=+part[1];origin=+part[2];initial=+part[3];zoom=+part[4];initialSeek=false;
+  if (part[5] && bundled) weather.archive();
+}
 function send(data) {
   if (stopped || !loaded) return;
   if (inflight) { next=data; return; }
@@ -89,7 +98,7 @@ function send(data) {
   worker.postMessage({...data,...weather.command(null)});
 }
 function paint(position,seek=false) {
-  lastRequest={kind:'render',id:++sequence,start,zoom,seek,position:Math.round(position),
+  lastRequest={kind:'render',id:++sequence,start,origin,zoom,seek,position:Math.round(position),
     archived:weather.isArchive()};
   send(lastRequest);
 }
@@ -101,14 +110,17 @@ function storePoint() {
   bookmark=setTimeout(()=>{
     if (playing || stopped || !lastFrame) return;
     const f=lastFrame;
-    const key='#trip='+[f.start,f.elapsed,f.zoom].join(',')+(f.weather?.[0]===2?',wx':'');
+    if (f.id!==sequence) return;
+    const link=f.origin ? '#section='+[f.start,f.origin,f.elapsed,f.zoom].join(',')
+      : '#trip='+[f.start,f.elapsed,f.zoom].join(',');
+    const key=link+(f.weather?.[0]===2?',wx':'');
     if (key!==location.hash) {
       try {history.replaceState(null,'',key);} catch { /* A restricted history still permits driving. */ }
     }
   },180);
 }
 function playback() {
-  $('play').textContent=playing ? 'Pause' : lastFrame?.metres===end ? 'Replay' : lastFrame?.metres ? 'Resume' : 'Drive';
+  $('play').textContent=playing ? 'Pause' : lastFrame?.metres===end ? 'Replay' : lastFrame?.elapsed ? 'Resume' : 'Drive';
   $('play').setAttribute('aria-pressed',String(playing));
 }
 function pause() {
@@ -137,7 +149,7 @@ function toggle() {
 function jump(mm) {
   if (!lastFrame || stopped) return;
   weather.seek();
-  pause();paint(clamp(Math.round(mm),0,end),true);
+  pause();paint(clamp(Math.round(mm),origin,end),true);
 }
 function scale(z) {
   if (!lastFrame || stopped) return;
@@ -149,7 +161,12 @@ function scale(z) {
 function clocks(f) {
   const ms=f.start+f.elapsed;
   $('start').textContent=time.format(f.start);
-  $('depart').title='Depart '+date.format(f.start)+' Pacific';
+  const departure=f.origin ? 'Start at mile '+miles(f.origin) : 'Departure from Las Vegas';
+  $('time').querySelector('h2').textContent=departure;
+  $('depart').title=departure+' · '+date.format(f.start)+' Pacific';
+  const reset=f.origin ? 'Restart at mile '+miles(f.origin) : 'Restart at Flamingo';
+  $('restart').title=reset;
+  $('restart').setAttribute('aria-label',reset);
   $('clock').dateTime=new Date(ms).toISOString();
   $('clock').textContent=time.format(ms);
   $('clock').title=date.format(ms)+' Pacific';
@@ -174,9 +191,18 @@ function locationLinks(f) {
 function receive(f) {
   if (f.kind==='error') {fail(f.message);return;}
   if (f.kind==='ready') {loaded=true;paint(initial,initialSeek);return;}
-  if (f.kind!=='frame' || stopped) return;
+  if ((f.kind!=='frame' && f.kind!=='blocked') || stopped) return;
   inflight=false;
   if (next) {const q=next;next=null;send(q);return;}
+  if (f.kind==='blocked') {
+    // A historical stop may occupy the requested origin. Keep the worker
+    // usable and start the full route at that time, before any closures.
+    pause();
+    sectionWarning=true;
+    origin=0;
+    paint(0);
+    return;
+  }
   ctx.putImageData(new ImageData(f.pixels,2560,1664),0,0);
   delete f.pixels;
   if (!lastFrame) {
@@ -188,12 +214,18 @@ function receive(f) {
     canvas.dataset[key]=f[key];
   }
   $('scale').textContent=(f.zoom/1000).toFixed(1).replace(/\.0$/,'')+'×';
+  canvas.dataset.origin=String(f.origin);
+  $('progress').min=String(f.origin);
   $('progress').value=String(f.metres);
   $('progress').setAttribute('aria-valuetext',miles(f.metres)+' miles of '+miles(end));
   const incident=['','Halloran · southbound closed','Halloran · reopening','Barstow · northbound merge',
-    'Primm · wind closure','Primm · traffic restarting','Primm · second closure'][f.incident];
-  $('placeName').textContent=incident || segment(f.metres,f.stage);
-  const replay=f.incident>=4 ? 'February 2023 replay · reopening times and vehicle movements estimated'
+    'Primm · wind closure','Primm · traffic restarting','Primm · second closure',
+    'Jean · flood diversion','Jean · traffic restarting'][f.incident];
+  $('placeName').textContent=sectionWarning ? 'Section closed · starting in Las Vegas'
+    : incident || (f.origin && !f.elapsed ? 'Start · '+segment(f.metres,f.stage) : segment(f.metres,f.stage));
+  sectionWarning=false;
+  const replay=f.incident>=7 ? 'September 2023 flood · waiting place and restart time estimated'
+    : f.incident>=4 ? 'February 2023 replay · reopening times and vehicle movements estimated'
     : 'February 2024 replay · vehicle movements estimated';
   $('placeName').title=incident ? incident+' · '+replay : '';
   canvas.dataset.incident=String(f.incident || 0);
@@ -248,10 +280,27 @@ $('stop').onchange=event=>{
     'ivanpah-lull':[1677054566262,1833738,7000],
     'ivanpah-count':[1677054757152,1833738,7000],
     'primm-again':[1677073200000,2340000],
+    'jean-lull':[1693701103391,1696609,7000],
+    'jean-held':[1693701103391,3636609,14000],
+    'jean-later':[1693703111867,1628133,7000],
+    'jean-restart':[1693701103391,26899809,14000],
     'barstow-flood':[1707245610000,8520000],
     'halloran-hold':[1707392700000,4530000],
     'halloran-go':[1707392700000,13379000]
   };
+  if (bundled && (value==='edge-wet' || value==='edge-dry')) {
+    pause();
+    origin=value==='edge-wet' ? 85415950 : 85417950;
+    start=1693704740000;
+    zoom=3500;
+    weather.archive();
+    paint(0);
+    event.target.selectedIndex=0;
+    return;
+  }
+  // A named route waypoint or another replay returns to the full trip.
+  // Only the slider, restart and keyboard stay inside the section.
+  if (value) origin=0;
   if (bundled && Object.hasOwn(timed,value)) {
     pause();
     const [departure,elapsed,scale=14000]=timed[value];
@@ -301,6 +350,13 @@ $('depart').onclick=()=>{pause();setFields(start);$('time').showModal();};
 $('now').onclick=()=>setFields(Date.now());
 $('cancel').onclick=()=>$('time').close();
 $('apply').onclick=()=>{
+  // The fields only display minutes. Confirming them unchanged must
+  // preserve sub-minute observations and elapsed time during a hold.
+  const [day,clock]=details(start);
+  if ($('date').value===day && $('hours').value===clock) {
+    $('time').close();
+    return;
+  }
   const ms=pacific($('date').value,$('hours').value);
   if (ms===null) {
     $('invalid').textContent='Choose a valid Pacific date and time between 2020 and 2099.';

@@ -1,0 +1,184 @@
+namespace projector
+
+// Through access was interrupted near Nevada MM8. Model one driver's
+// decision to wait off I-15 at the last interchange. The exit itself
+// remains passable. The route, wait and reopening minute are estimates.
+const JEAN_ALERT:i64=1693702200000
+const JEAN_CLEAR:i64=1693728000000
+const JEAN_EXIT:f64=41620.0
+const JEAN_PARK:f64=42300.0
+const JEAN_JOIN:f64=42980.0
+const JEAN_MM8:f64=49732.14
+
+priv fn trip_jean_window(ms:i64)->bool {
+    ms>=JEAN_FLOW_FIRST-5400000 && ms<JEAN_CLEAR
+}
+
+// The route ruler stays monotone while the car travels a longer path.
+// Return the true arc length from the start of the exit maneuver and
+// its derivative. Both joins are tangent to the ordinary metre clock.
+priv fn trip_jean_arc(s:f64)->(f64,f64) {
+    if s<=JEAN_EXIT {return (s-JEAN_EXIT,1.0)}
+    if s>=JEAN_JOIN {return (JEAN_TRIP_ARC+s-JEAN_JOIN,1.0)}
+    let first=s<JEAN_PARK
+    let t=if first {s-JEAN_EXIT} else {s-JEAN_PARK}
+    let u=t/680.0
+    let extra=if first {JEAN_PARK_ARC-680.0} else {JEAN_TRIP_ARC-JEAN_PARK_ARC-680.0}
+    let base=if first {0.0f64} else {JEAN_PARK_ARC}
+    (base+t+extra*roof_curve(u),1.0+extra*6.0*u*(1.0-u)/680.0)
+}
+
+priv fn trip_jean_limit(s:f64)->f64 {
+    if s<0.0 || s>=JEAN_TRIP_ARC {return 35.0}
+    if s<180.0 {return 27.0}
+    if s<380.0 {return 22.0}
+    if s<630.0 {return 15.0}
+    if s<718.0 {return 9.0}
+    if s<860.0 {return 3.2}
+    if s<949.0 {return 5.0}
+    if s<1120.0 {return 2.3}
+    if s<1160.0 {return 3.1}
+    if s<1260.0 {return 6.8}
+    if s<1325.0 {return 3.1}
+    if s<1380.0 {return 8.0}
+    if s<1560.0 {return 15.0}
+    if s<1750.0 {return 21.0}
+    32.0
+}
+
+priv fn trip_jean_delay(mut plan:[TripStation],start:i64)->bool {
+    if plan.len()!=TRIP_STATIONS || !trip_jean_window(start) {return false}
+    // A car which would already have cleared the reported site before
+    // the alert need not leave the freeway. A late arrival can drive on.
+    if start+trip_at_metres(plan,JEAN_MM8)<JEAN_ALERT ||
+            start+trip_at_metres(plan,41775.76)>=JEAN_CLEAR {return false}
+    // First enforce physical acceleration and braking bounds. Convert
+    // to equivalent ruler speeds only after both passes are complete.
+    let parked=4230u64
+    let dist=trip_jean_arc(41000.0).0
+    for i in 4101u64..=4350 {
+        let at=trip_jean_arc(trip_station(i)).0
+        let prev=plan[i-1].speed
+        let cap=std.f64.sqrt(prev*prev+2.6*(at-dist))
+        let limit=std.f64.min(plan[i].speed,trip_jean_limit(at))
+        plan[i].speed=if i==parked {0.0} else {std.f64.min(limit,cap)}
+        dist=at
+    }
+    let k=4350u64
+    while k>4100 {
+        let prev=plan[k].speed
+        k-=1
+        let at=trip_jean_arc(trip_station(k)).0
+        let cap=std.f64.sqrt(prev*prev+3.8*(dist-at))
+        plan[k].speed=std.f64.min(plan[k].speed,cap)
+        dist=at
+    }
+    let leave=(JEAN_CLEAR-start).to_f64()/1000.0
+    for i in 4101u64..TRIP_STATIONS {
+        if i>=4162 && i<=4298 {plan[i].speed/=trip_jean_arc(trip_station(i)).1}
+        let a=plan[i-1]
+        let arrival=a.leave+2.0*(trip_station(i)-trip_station(i-1))/(a.speed+plan[i].speed)
+        plan[i].arrival=arrival
+        plan[i].leave=if i==parked {std.f64.max(arrival,leave)} else {arrival+trip_hold(i)}
+    }
+    true
+}
+
+priv fn trip_jean_point(i:u64)->MapPin {
+    let (_,e,n)=JEAN_SHAPE[i]
+    MapPin{x:651000.0+0.001*e.to_f64(),y:3961000.0+0.001*n.to_f64()}
+}
+
+priv fn trip_jean_position(at:f64)->MapPin {
+    let d=at*1000.0
+    let a=0u64
+    let b=JEAN_SHAPE.len()-1
+    while a+1<b {
+        let m=(a+b)/2
+        if JEAN_SHAPE[m].0.to_f64()<=d {a=m} else {b=m}
+    }
+    let f=(d-JEAN_SHAPE[a].0.to_f64())/(JEAN_SHAPE[b].0-JEAN_SHAPE[a].0).to_f64()
+    let p=trip_jean_point(a)
+    let q=trip_jean_point(b)
+    MapPin{x:ridge_lerp(p.x,q.x,f),y:ridge_lerp(p.y,q.y,f)}
+}
+
+priv fn trip_jean_car(normal:TripDrive)->TripDrive {
+    let car=normal
+    let s=normal.pin.metre
+    if s<JEAN_EXIT || s>JEAN_JOIN {return car}
+    let (at,scale)=trip_jean_arc(s)
+    let p=trip_jean_position(at)
+    // A wheelbase gives the parked heading. At ramp speeds integrate
+    // over a longer chord so a survey vertex cannot snap the car round.
+    car.speed*=scale
+    let reach=std.f64.max(2.4,1.25*car.speed)
+    let a=trip_jean_position(at-reach)
+    let b=trip_jean_position(at+reach)
+    let dx=b.x-a.x
+    let dy=b.y-a.y
+    let m=std.f64.sqrt(dx*dx+dy*dy)
+    let join=roof_curve(std.f64.min(at,JEAN_TRIP_ARC-at)/36.0)
+    let de=ridge_lerp(normal.pin.de,dx/m,join)
+    let dn=ridge_lerp(normal.pin.dn,dy/m,join)
+    let norm=std.f64.sqrt(de*de+dn*dn)
+    car.pin.east=p.x
+    car.pin.north=p.y
+    car.pin.de=de/norm
+    car.pin.dn=dn/norm
+    car.turn=if at<198.0 || (at>=710.0 && at<750.0) || (at>=804.0 && at<836.0) {1i32}
+        else if (at>=1250.0 && at<1300.0) || (at>=1770.0 && at<1990.0) { -1} else {0}
+    car
+}
+
+priv fn trip_jean_camera(route:[u8],car:TripDrive,zoom:f64)->LaView {
+    let p=car.pin
+    let s=p.metre
+    let look=230.0/zoom
+    if s+look<JEAN_EXIT || s>=JEAN_JOIN {return trip_camera(route,car,zoom)}
+    // Follow the driver's actual branch. Do not point across the
+    // parking loop back at the distant freeway when the car is stopped.
+    let target=trip_jean_arc(s).0+look*roof_curve(car.speed/19.0)
+    let q=if target<0.0 || target>=JEAN_TRIP_ARC {
+        let at=if target<0.0 {JEAN_EXIT+target} else {JEAN_JOIN+target-JEAN_TRIP_ARC}
+        let r=i15_sample(route,at)
+        MapPin{x:r.east,y:r.north}
+    } else {trip_jean_position(target)}
+    LaView{east:p.east+(q.x-p.east)*0.66,north:p.north+(q.y-p.north)*0.66,zoom:zoom}
+}
+
+priv fn trip_jean_notice(ms:i64,s:f64)->i32 {
+    if s<38000.0 || s>JEAN_JOIN || ms<JEAN_ALERT {return 0}
+    if ms<JEAN_CLEAR {7} else {8}
+}
+
+// TRS1 already has both ramps and NV 161. Join the two short ramp
+// tails and the mapped service roads that the coarse street file omits.
+priv fn trip_jean_pavement(mut g:[u32],v:LaView,day:u32,weather:TripRain,readings:[u8]) {
+    for i in 1u64..JEAN_SHAPE.len() {
+        let ramp=(i>=5 && i<=7) || (i>=118 && i<=121)
+        if !ramp && (i<33 || i>89) {continue}
+        let p=trip_jean_point(i-1)
+        let q=trip_jean_point(i)
+        let a=la_xy(v,p.x,p.y,0.0)
+        let b=la_xy(v,q.x,q.y,0.0)
+        let pad=10.0*v.zoom
+        if (a.x< -pad && b.x< -pad) || (a.y< -pad && b.y< -pad) ||
+                (a.x>1280.0+pad && b.x>1280.0+pad) ||
+                (a.y>832.0+pad && b.y>832.0+pad) {continue}
+        let dx=b.x-a.x
+        let dy=b.y-a.y
+        let length=(q.x-p.x)*(q.x-p.x)+(q.y-p.y)*(q.y-p.y)
+        let scale=std.f64.sqrt((dx*dx+dy*dy)/length)
+        let across=(0.277079*0.195327+0.267761*0.186376)*v.zoom*v.zoom/scale
+        let parking=i>=49 && i<=73
+        let style=LaStroke{kind:if ramp {4u8} else {2},flags:if ramp {4u8} else {0},
+            lanes:1,half:if parking {5.4f64} else {3.25},phase:0.0,first:false,last:false,shade:0u32,
+            body:twilight(if ramp {0x797777u32} else {0x837e78},if ramp {0x24252fu32} else {0x1c1c26},day),
+            curb:twilight(0xb7ab9d,0x2a2930,day),paint:twilight(0xe1dbcb,0x696868,day),
+            median:twilight(0xe2b463,0x736345,day)}
+        let damp=trip_surface_damp(weather,readings,(p.x+q.x)*0.5,(p.y+q.y)*0.5)
+        if damp>0 {la_wet_style(mut style,day,la_wetness(damp.to_f64()/320.0,0.0))}
+        la_band(mut g,a,b,style,scale,across,0.0,0.0)
+    }
+}

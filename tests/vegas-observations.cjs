@@ -1,5 +1,5 @@
 'use strict';
-// node tests/vegas-observations.cjs /external/staged/site [--outer [--frames]]
+// node tests/vegas-observations.cjs /external/staged/site [--outer [--frames [--survey]]]
 // Only serve the public page, the core viewer and its nearby map assets.
 const assert=require('node:assert/strict');
 const {createHash}=require('node:crypto');
@@ -19,6 +19,13 @@ if (reader) assert.equal(createHash('sha256').update(readFileSync(join(root,read
 const outer=process.argv[3]==='--outer';
 const comparePixels=process.argv.includes('--frames');
 assert(!comparePixels || outer,'Use --outer to load the survey before comparing frames.');
+const illustrated=comparePixels && index.includes('data-edition="city1"') && !process.argv.includes('--survey');
+// Only the two stadium cameras straddle the edge of the central artwork.
+// Keep both editions pinned, including the blocks north of the field.
+const streetFrames=new Map([
+  ['stadium-pass','995bad286ddf8f80e65043badcdd8d46af9ed81ee9c3bd7971d3402ffcaba7fc'],
+  ['stadium-field','fd4813851488e7de8b0bdbd93f341a69e9a2055da390edabeeb45305c526458f']
+]);
 const fileGauge=gauge && 'wash-'+gauge[1]+'.bin';
 let corrupt=false, countGauge=0, countModule=0;
 const seen=[],errors=[];
@@ -105,7 +112,7 @@ async function run(browser,url) {
   const p=await ctx.newPage();
   if (comparePixels) await p.addInitScript(watchReplays);
   try {
-    await p.goto(url+'?map=survey');
+    await p.goto(illustrated ? url : url+'?map=survey');
     await wait(p,()=>document.querySelector('#status').textContent==='Live');
     assert.deepEqual(seen,[]);
     for (const [id,date] of [['rain','2024-02-05T21:56'],['clear','2024-02-12T21:56'],
@@ -175,6 +182,8 @@ async function run(browser,url) {
         ['aviators-gap',1693702800000,-9728,3780,'646a5b1b2408e8fc8a30ffb1abd67893b57490b88ca2c44d9ea214366cfad582'],
         ['garden-quiet',1693615800000,-1304,-2454,'0236baf6a266f71bb03121415bb129b4417627a29da7f7a01e2c49f387a74f54'],
         ['garden',1694220600000,-1304,-2454,'6acd3fcd03227248ba45e07709c4c2b26cbefd076f54109fd489e776895741a5'],
+        ['stadium-pass',1707694196600,1280,1344,'3bba20ec42b2b0cb60622e7895ba822d436d9ad2e43a3905ea3496ec679e18b1'],
+        ['stadium-field',1707496350000,1280,1344,'088c3969413ca209164277fb4e1e9d53695fd50c0ff8f3f53fad8d30cea7a3e9'],
         ['puebla',1693696258500,-1604,-8354,'0e4c9cad64fd9d29326f3da7c6bc1f0666a23f6edf8b7faac1c2285fbc2dc3f6'],
         ['kyle',1694111672000,-31829,9715,'d199ff9864649824546855cfdb5e0cfbe4afa66756257218900dd32c955fc5ec'],
         ['kyle-leave',1694301749000,-31829,9715,'0429cbbd0610ed2eb24cbd7e908ff1849970f6ad0c2d7ead8a725dbe61c41858']
@@ -191,8 +200,10 @@ async function run(browser,url) {
         assert.doesNotMatch(note,/USGS/);
         if (comparePixels) {
           await wait(p,k=>window.capturedFrame?.key===k,key);
-          assert.equal(await p.evaluate(()=>window.capturedFrame.sha),sha,id);
-          console.log('Matched native frame',id);
+          assert.equal(await p.evaluate(()=>!document.querySelector('#artist').hidden),illustrated,id);
+          const expected=illustrated ? sha : (streetFrames.get(id) ?? sha);
+          assert.equal(await p.evaluate(()=>window.capturedFrame.sha),expected,id);
+          console.log('Matched native frame',id,illustrated ? 'illustrated' : 'survey');
         }
         console.log(id,stamp,note);
       }

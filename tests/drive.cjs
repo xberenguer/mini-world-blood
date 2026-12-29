@@ -70,6 +70,76 @@ function matchPixels(out,sha) {
   assert.equal(actual,sha);
   return out;
 }
+async function checkSections() {
+  const start=1693704740000, wet=85415950, dry=85417950;
+  let id=40;
+  async function section(origin,position=0,seek=false,zoom=3500,reports,kind='frame') {
+    const f=await ask({kind:'render',id:++id,start,origin,position,seek,zoom,reports},kind);
+    assert.equal(f.id,id);
+    if (kind==='frame') assert.deepEqual([f.start,f.origin,f.zoom],[start,origin,zoom]);
+    return f;
+  }
+  // A failed start neither renders a road nor consumes a fresh weather
+  // selection. The fallback uses the archive unless explicitly cancelled.
+  const invalid=await section(427323740,0,false,7000,null,'blocked');
+  assert.equal(invalid.pixels,undefined);
+  const blocked=await section(42300000,0,false,7000,'archive','blocked');
+  assert.equal(blocked.pixels,undefined);
+  const fallback=await section(0);
+  assert.deepEqual([fallback.metres,fallback.elapsed,fallback.weather[0]],[0,0,2]);
+  assert.ok(fallback.total>30000000);
+  await section(42300000,0,false,7000,'archive','blocked');
+  const local=await section(42300000,0,false,7000,null);
+  assert.deepEqual([local.metres,local.incident,local.weather[0]],[42300000,0,0]);
+
+  // Native --drive-section at the same instant, two metres apart.
+  for (const [origin,rate,total,speed,sha] of [
+    [wet,720,12565116,27122,'7a1b12decbaed6eaad38dd0ee8ca3790c85006b98606b3633d02b2786b5a5a92'],
+    [dry,0,12565042,27240,'bec871d867fe3a77954d1fc1a13c65b73518c55572c7b35c934578c0c9b64e47']
+  ]) {
+    const f=await section(origin,0,false,3500,'archive');
+    assert.deepEqual([f.elapsed,f.total,f.metres,f.speed,f.incident],[0,total,origin,speed,0]);
+    assert.deepEqual([f.weather[0],...f.weather.slice(10,12),...f.weather.slice(13)],[2,rate,100,20,206]);
+    matchPixels(f,sha);
+  }
+  const ahead=await section(wet,90000000,true);
+  assert.ok(ahead.elapsed>100000 && Math.abs(ahead.metres-90000000)<=17);
+  assert.equal((await section(wet,ahead.elapsed,false,7000)).metres,ahead.metres);
+  const back=await section(wet,0,true);
+  assert.deepEqual([back.elapsed,back.metres,back.weather[10]],[0,wet,720]);
+  const end=await section(wet,86400000);
+  assert.deepEqual([end.elapsed,end.metres,end.speed],[end.total,427323740,0]);
+  assert.equal((await section(wet,wet,true)).elapsed,0);
+}
+
+async function checkJean() {
+  // Two departures meet the same detector at different times. Both
+  // through cars divert, although the observed northbound flow differs.
+  const early=1693701103391;
+  for (const [start,t,total,metres,radar,cloud,sha] of [
+    [early,1696609,41107407,39553504,0,66,'4876dcf880399978bcfb8869874b19636571142c33fab4e01b5277c4beefd848'],
+    [1693703111867,1628133,39098931,39553498,20,206,'6889bc42c1fcffb1be7f3ef0819f0a642857e39caf5f29af3901bdeb48248377']
+  ]) {
+    const f=await frame(39553500,7000,sha,start,'archive');
+    assert.deepEqual([f.origin,f.elapsed,f.total,f.metres,f.speed,f.incident],[0,t,total,metres,29804,7]);
+    assert.deepEqual([...f.weather.slice(10,12),...f.weather.slice(13)],[0,100,radar,cloud]);
+  }
+  const arrival=await frame(42300000,7000,'c15d489d6197229dc0811121d628d9e07ca2e47187f85dd7757cfb37ea835eb4',early);
+  assert.deepEqual([arrival.elapsed,arrival.incident,arrival.speed],[1913392,7,0]);
+  // The pull-off holds this one car while through traffic keeps moving.
+  for (const [position,code,metres,speed,rate,sha] of [
+    [3636609,7,42300000,0,0,'659276c5ec7f363f249a8a44cd051fd62bfcfdd8a2ecbb91b3960290087f80fd'],
+    [26895609,7,42300000,0,-1,'c32c8c070f35060f2f6e3fef3438209cf9f5d62f9ee8ad3534e276f36041197b'],
+    [26899809,8,42301252,786,-1,'417c9aa31ba2172ff396a22ddf6aa34bf360e5316534f41f9bfab51d36166b13']
+  ]) {
+    const f=await ask({kind:'render',id:4,start:early,zoom:14000,seek:false,position},'frame');
+    assert.deepEqual([f.elapsed,f.incident,f.metres,f.speed,f.weather[10]],[position,code,metres,speed,rate]);
+    matchPixels(f,sha);
+  }
+  const off=await frame(42300000,7000,'638e728ce7e218e434fad9ed984eefb3263df0b9fc0ca5d9ed3fc4f50a94549c',early,null);
+  assert.deepEqual([off.incident,off.speed,off.total],[0,29921,15900469]);
+}
+
 // The held car can occupy one metre for hours. Use elapsed time so the
 // weather, road notice and pixels are all tested at the same instant.
 async function checkIncidents() {
@@ -168,6 +238,8 @@ async function checkIncidents() {
   assert.deepEqual([end.elapsed,end.stage,end.speed],[start.total,7,0]);
   assert.equal((await frame(43824730,5200,jean)).elapsed,old.elapsed);
   if (files.length===12) {
+    await checkSections();
+    await checkJean();
     // The river gauge and the sky are independent. With observations
     // enabled a zero rain rate here is a real return under overcast skies.
     for (const [mode,sha] of [

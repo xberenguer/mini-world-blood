@@ -142,7 +142,7 @@ It works with or without the cloud comparisons and adds about 646 KB
 compressed. Keep the original `earth.bin` and observation packs unchanged.
 
 For the [eight comparisons](EARTHCLOUDS.md), use the
-[observation archive](https://github.com/xberenguer/mini-world-blood/releases/download/weather-rivers-20261229/observations.zip).
+[observation archive](https://github.com/xberenguer/mini-world-blood/releases/download/weather-foothills-20261229/observations.zip).
 The staging tool verifies it, pairs the eight exact MWX1 records with
 the matching Earth fields and leaves the full regional file intact.
 Pass a fresh output directory outside the checkout.
