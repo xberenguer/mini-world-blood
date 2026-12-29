@@ -1,0 +1,130 @@
+namespace projector
+
+// On the Strip's registered grid the surveyed footprint corners are
+// (609,378), (636,360), (630,355) and (603,373). Height is 0.275
+// samples per metre. Retain full precision on the two ground axes.
+fn guitar_level(m:i32)->i32 {(11*m+20)/40}
+
+@inline
+fn guitar_edge(z:i32)->i32 {
+    // Inset of each edge of the front face. The flared base sits on
+    // the podium. The second bout turns inward below the cutaways.
+    if z<=8 {return 1}
+    if z<16 {return (16-z)*3/7}
+    if z<22 {return (z-16)/4}
+    if z<32 {return 1+(z-22)*5/10}
+    if z<38 {return 6-(z-32)/2}
+    3+(z-38)/3
+}
+
+@inline
+priv fn guitar_silhouette(u:i32,z:i32)->bool {
+    let side=std.num.min(u,27-u)
+    if side<guitar_edge(z) {return false}
+    // Two horns flank the central neck. Leave air between them.
+    z<=39 || z<=51-side || side>=12
+}
+
+@derive(Copy)
+struct GuitarRay {u:i32=0,depth:i32=0,z:i32= -1}
+
+// First occupied sample along the line of sight. Reuse this ray for
+// pedestrians, so the opening below a new floor fills at the same time.
+fn guitar_ray(x:i32,y:i32,height:i32)->GuitarRay {
+    for depth in std.num.max(0,609-x)..std.num.min(7,637-x) {
+        let u=x-609+depth
+        let z=378-y-(4*u+5*depth+3)/6
+        if z<0 {break}
+        if z<=height && guitar_silhouette(u,z) {return GuitarRay{u:u,depth:depth,z:z}}
+    }
+    GuitarRay{}
+}
+
+fn guitar_hidden(ms:i64,x:f64,y:f64)->bool {
+    if ms<GUITAR_SLAB {return false}
+    let height=guitar_level(guitar_progress(ms).frame)
+    guitar_ray((x+0.5).to_i32(),(y+0.5).to_i32(),height).z>=0
+}
+
+@derive(Copy)
+struct GuitarLight {day:u32=0,sun:i32=0,glint:i32=0,working:bool=false}
+
+fn guitar_light(t:VegasTime,sky:Conditions)->GuitarLight {
+    let light=conditions_light(t,sky)
+    let sun=air_sun(t,light)
+    // A clear eastern sky brightens the front, western light the return.
+    let glint=std.num.clamp(14-t.cast_east/93000,2,25)
+    GuitarLight{day:t.daylight.to_u32(),sun:(sun.power*96.0).to_i32(),glint:glint,
+        working:t.hour>=7 && t.hour<17 && t.weekday!=0 && !holiday(t)}
+}
+
+priv fn guitar_surface(q:GuitarRay,top:i32,glass:i32,l:GuitarLight)->u32 {
+    let z=q.z
+    let u=q.u
+    let side=std.num.min(u,27-u)
+    let edge=side-guitar_edge(z)
+    let return_wall=q.depth>0
+    let stripe=(u+q.depth*7)%11
+    let near=std.i32.abs(l.glint-u)
+    let shine=if return_wall {l.glint*l.sun/48} else {std.num.max(0,4-near)*l.sun/5}
+    if z==top {
+        let day=if top<45 && stripe<2 {0x9c8463u32} else if top==45 {0xc4d4d8} else {0xc5bba9}
+        return twilight(day,0x242632,l.day)
+    }
+    if z>glass {
+        // A pale, sunlit slab and a dark open floor behind the shoring.
+        let rim=z>=top-2 && !return_wall
+        let day=if rim {0xc78943u32} else if z%3==0 {0xc8bfae}
+            else if stripe==0 || stripe==5 {0x938572} else if return_wall {0x414043} else {0x635952}
+        let lamp=z%8==3 && stripe==3 && l.working && !return_wall
+        return twilight(day,if lamp {0xffc67eu32} else {0x161824},l.day)
+    }
+    if z<=8 {
+        let ramp=(u+z*2)%13
+        let day=if z==8 {0xe0d6c4u32} else if return_wall {0x776e64} else if ramp<=1 {0x82827d}
+            else if z<=2 {0x4b5055} else {0xb6ac99}
+        let lamp=(u==8 || u==9 || u==24) && z==2 && !return_wall
+        return twilight(day,if lamp {0xd69953u32} else {0x21212b},l.day)
+    }
+    // The body faces the sky. The convex rim bends its horizon back up
+    // towards each shoulder. Keep glazing, mullions and strings separate.
+    let horizon=std.num.max(0,7-std.i32.abs(z-17-(13-side)*(13-side)/22))
+    let sky=std.num.clamp((45-z)*2+8*horizon+shine,0,163)
+    let dusk=if return_wall {0x101329u32} else {0x101d35}
+    let day=if return_wall {rgb_lamp(19+shine/3,51+sky/4,86+sky/3)}
+        else {rgb_lamp(13+sky*2/3,63+sky*4/5,122+sky*2/3)}
+    if !return_wall && z>15 && side>=11 {
+        if u==12 || u==15 {return twilight(0xd4e9f1,0x536580,l.day)}
+        return twilight(0x234365,0x0d1421,l.day)
+    }
+    if edge==0 && !return_wall {return twilight(0xbdd3dc,0x384053,l.day)}
+    if z%5==0 && !return_wall {day=twilight(0xc2d7df,day,72)}
+    if stripe==9 {day=ink_tone(day,210)}
+    twilight(day,dusk,l.day)
+}
+
+fn guitar_body(mut out:[u32],build:GuitarBuild,l:GuitarLight) {
+    if build.frame==0 {return}
+    let top=guitar_level(build.frame)
+    let glass=guitar_level(build.glass)
+    for y in 355-top..379 {
+        for x in 603i32..637 {
+            let q=guitar_ray(x,y,top)
+            if q.z<0 {continue}
+            out[(y*1280+x).to_u64()]=guitar_surface(q,top,glass,l)
+        }
+    }
+    if build.steel<=0 {return}
+    // Only the open steelwork above the concrete body. No sky beam,
+    // completed headstock or operating hotel lighting is assumed.
+    let neck=guitar_level(build.steel)
+    for z in 0i32..=neck {
+        for u in 0i32..5 {
+            let a=if u==0 || u==4 || z%4==0 {238i32} else if u==z%4 {121} else {0}
+            if a==0 {continue}
+            let i=((324-u*2/3-z)*1280+620+u).to_u64()
+            let paint=twilight(if u==0 {0x718394u32} else {0xcfd9dd},0x354155,l.day)
+            out[i]=twilight(paint,out[i],a.to_u32())
+        }
+    }
+}

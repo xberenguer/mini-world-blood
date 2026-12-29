@@ -12,6 +12,8 @@
 
 The change applies to newly prepared public maps. Run `--sun-prepare` in a fresh directory with the [Nevada extract](../MAP.md) to produce matching south, north, valley and solar files. Existing caches remain readable. The desktop's private plate and its lighting do not change.
 
+At [Mandalay Bay Beach](MANDALAY.md), a summer wave runs from the deep end toward the red shades. [Watch the swimmers rise](https://xberenguer.github.io/mini-world-blood/#view=1786217413000,1664,1364) on August 8.
+
 ## Bellagio reflections
 
 At the far edge of the [Bellagio fountain](https://www.openstreetmap.org/way/22971030), the [south bake](../src/lakereflection.blood) looks up to eight source samples above each visible water run for a warm light. A bright reflection tapers over at most six samples toward the camera. Land, other pools and occluding buildings break the run. It uses the finished night colors after bloom, so it cannot light nearby streets or spread across the lake.
