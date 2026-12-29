@@ -19,14 +19,14 @@ At this camera the two freeway carriageways each have three mapped lanes. South 
 ### Desktop verification
 
 Run `./projector --road-check` with the packaged files. The
-[desktop baseline](ROADCHECKS.md#coverage-by-system) checks 3,746 controls,
-ten directional access holds, 124 reduced directions and 90,795,106
-scheduled entries for its reference week. The [release check](../src/roadcheck.blood)
-sums the [active lane schedules](../src/rimclock.blood). Reconcile the two
-Henderson profiles by route and hour if the weekly total changes.
-The [Anthem tests](../src/anthemtests.blood) require 28,128 westbound
-and 46,772 eastbound slots. Subtract the old schedules before applying
-those replacements. Keep the original comparison separate from the new run. A single trip
+[desktop check](ROADCHECKS.md#coverage-by-system) covers 3,746 controls,
+ten directional access holds and 124 reduced directions. The original
+schedule has 90,795,106 weekly entries. Both directions at Anthem used
+the same 53,200 weekly entries in profile 124. The [release check](../src/roadcheck.blood)
+compares all 168 hours of each replacement with the [Anthem allocation](../src/anthemtests.blood).
+Replacing those two schedules with 28,128 westbound and 46,772 eastbound
+gives **90,763,606** weekly entries. The check also reconstructs the original
+total to catch an unrelated change elsewhere. A single trip
 can cross several links. In 236 directions, multiple streams share a
 position along part of the route.
 
