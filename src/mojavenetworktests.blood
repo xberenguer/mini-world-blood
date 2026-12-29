@@ -1,15 +1,8 @@
 namespace projector
 
-priv fn network_test_word(mut data:[u8],offset:u64,v:u32) {
-    data[offset]=(v&255).to_u8()
-    data[offset+1]=((v>>8)&255).to_u8()
-    data[offset+2]=((v>>16)&255).to_u8()
-    data[offset+3]=(v>>24).to_u8()
-}
-
 priv fn network_test_seal(mut data:[u8]) {
     let sum=std.hash.crc32c(data[..272])
-    network_test_word(mut data,272,sum)
+    std.bytes.store_u32_le_slice(mut data,272,sum)
 }
 
 // Two paths between 0 and 2, a spur from 1 to 4, and an island 5-6.
@@ -20,7 +13,7 @@ priv fn network_test_data()->[u8;276] {
         512000,3884500,9,1,580000,3900000,10,1,580500,3900500,11,1,
         1,1,3,2,0,1,2,1,4,3,1,1,3,2,0,2,2,2,1,3,6,1,5,1]
     let data=[0u8;276]
-    for i in 0u64..words.len() {network_test_word(mut data,4*i,words[i])}
+    for i in 0u64..words.len() {std.bytes.store_u32_le_slice(mut data,4*i,words[i])}
     network_test_seal(mut data)
     data
 }
@@ -33,7 +26,7 @@ test "Mojave network rejects unsafe extents, offsets, duplicates and asymmetric 
             (64,704000),(68,3712000),(64,519000),(64,512000),(72,1),(76,0),(92,4294967295),
             (176,0),(176,7),(180,4),(184,1),(192,4),(196,2)] {
         let bad=network_test_data()
-        network_test_word(mut bad,change.0,change.1)
+        std.bytes.store_u32_le_slice(mut bad,change.0,change.1)
         network_test_seal(mut bad)
         assert !mojave_network_valid(bad)
     }
@@ -71,7 +64,52 @@ test "Mojave network draws primary traces first at overview and clips at all edg
     assert near[416*1280+559]==blank && near[416*1280+721]==blank
     assert mojave_network_pixel(-1,25)== -1 && mojave_network_pixel(-25,25)== -1
     assert mojave_network_pixel(-26,25)== -2 && mojave_network_pixel(25,25)==1
-    mojave_network_line(mut near, -3,0,1281,0,0x556677,256)
-    mojave_network_line(mut near,1279,832,1279, -1,0x556677,256)
+    mojave_network_line(mut near, -3,0,1281,0,0x556677,256,false)
+    mojave_network_line(mut near,1279,832,1279, -1,0x556677,256,false)
     assert near[0]==0x556677 && near[1279]==0x556677 && near[1280*832-1]==0x556677
+}
+
+test "Mojave network follows shortest connected legs through explicit alternatives" {
+    let data=network_test_data()
+    let short=mojave_network_path(data,[0u64,2])
+    let via=mojave_network_path(data,[0u64,3,3,2])
+    let spur=mojave_network_path(data,[0u64,4,2])
+    assert short.vertices.len()==3 && short.vertices[1]==1 && short.metres==4000.0
+    assert via.vertices.len()==3 && via.vertices[1]==3
+    assert std.f64.abs(via.metres-2.0*std.f64.sqrt(5960000.0))<0.000001
+    assert spur.vertices.len()==5 && spur.vertices[1]==1 && spur.vertices[2]==4 &&
+        spur.vertices[3]==1 && spur.metres==7000.0
+    let reverse=mojave_network_path(data,[2u64,3,0])
+    for i in 0i32..101 {
+        let t=via.metres*i.to_f64()/100.0
+        let (x,y)=mojave_network_at(data,via.vertices,t)
+        let (u,v)=mojave_network_at(data,reverse.vertices,via.metres-t)
+        assert x==u && y==v
+    }
+    let (x0,y0)=mojave_network_at(data,via.vertices, -0.1)
+    let (xm,ym)=mojave_network_at(data,via.vertices,via.metres*0.5)
+    let (x1,y1)=mojave_network_at(data,via.vertices,via.metres+1.0)
+    assert x0==510000 && y0==3886000 && xm==512000 && ym==3887400 && x1==514000 && y1==3886000
+}
+
+test "Mojave network cannot draw or follow an unconnected waypoint chain" {
+    let data=network_test_data()
+    let bad=mojave_network_path(data,[0u64,1,6])
+    assert bad.vertices.len()==0 && bad.metres==0.0
+    assert mojave_network_path(data,[1u64,1]).vertices.len()==0
+    assert mojave_network_path(data,[1u64,8]).vertices.len()==0
+    assert mojave_network_path(data,[]).vertices.len()==0
+    let (x,y)=mojave_network_at(data,[0u64,2],150.0)
+    assert x==0 && y==0
+    let image=Vec.filled(1280*832,0x110022u32)
+    let view=MojaveView{scale:25}
+    assert !mojave_network_trace(data,[0u64,1,5],view,mut image)
+    assert image[416*1280+600]==0x110022
+    let road=mojave_network_path(data,[0u64,3,2])
+    assert mojave_network_draw(data,view,mut image)
+    assert mojave_network_trace(data,road.vertices,view,mut image)
+    assert image[360*1280+640]==0xffcc68 && image[361*1280+640]==0xffcc68
+    assert image[416*1280+640]!=0xffcc68
+    assert mojave_network_trace(data,road.vertices,MojaveView{east:528000,scale:25},mut image)
+    assert image[360*1280]==0xffcc68
 }
