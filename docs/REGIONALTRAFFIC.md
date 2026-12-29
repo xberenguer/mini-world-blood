@@ -77,6 +77,38 @@ The macOS release passed the 430-frame ASCII survey. All 460,224 complete cells 
 
 </details>
 
+## Russell Road at Grand Canyon Drive
+
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798593452000,-4566,5948"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/regional-russell-grand.webp?v=29a1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/regional-russell-grand.gif?v=29a1" alt="A red queue forms below and left of center. Cars move along Russell Road together before the light changes for Grand Canyon Drive." width="640"></picture></a>
+
+[See the queue](https://xberenguer.github.io/mini-world-blood/#view=1798593487000,-4566,5948) · [Full frame](https://xberenguer.github.io/mini-world-blood/gallery/regional-russell-grand-view.webp?v=29a1) · [Cross on Grand Canyon](https://xberenguer.github.io/mini-world-blood/#view=1798593537000,-4566,5948) · [Quiet hour](https://xberenguer.github.io/mini-world-blood/#view=1798887600000,-4566,5948)
+
+At 5:18:07 PM PST on Tuesday, December 29, 2026, the light on Russell has just turned green. Six eastbound cars wait on the lower-left diagonal and three face them. Five seconds later, two from each direction are crossing. Fifty seconds after the first green, watch the other diagonal move.
+
+The [RTC project report, page 65](https://assets.rtcsnv.com/wp-content/uploads/sites/4/2021/12/08083747/Project-Status-Report-Combined.pdf#page=65) lists this signal project as complete in February 2020. The [December road map](https://www.openstreetmap.org/#map=19/36.08513/-115.30666) gives four signal locations. The two through directions on each street share a modeled 40 s green followed by 4 s of amber and 3.5 s with both axes red. The [simulation](../src/rimpaired.blood) releases waiting drivers 1.9 s apart. It uses one stream per approach and places a representative indicator near each far corner.
+
+The 2025 two-way average at [NDOT station 0031556](https://gis.dot.nv.gov/agsphs/rest/services/TRINA_Stations/FeatureServer/0/query?where=Name%3D%270031556%27&outFields=Name%2CROUTE_NAME%2CLOCATION_D%2CAADT_2025&returnGeometry=false&f=json), 310 feet north of Russell, was 8,550 vehicles a day. The existing Grand Canyon through routes average 2,800. Turning volumes, individual lane use, pedestrian and bus conflicts, and current controller timing need field checks. Raising both through counts to the nearby total would also change traffic outside this intersection.
+
+<details>
+<summary>Check the crossing and the next lights</summary>
+
+The [offline check](../tools/check_rim_pairs.py) verifies the pinned map, signal IDs and marker positions, lamp offsets, crossing knots and reservations. Use Python 3.10 or newer. Run the last two commands in a prepared city directory outside Git.
+
+```sh
+python3 -B tools/check_rim_pairs.py "$city/mountain-traffic.bin"
+blood test --release --guard -k Russell
+./projector --ascii-check
+./projector --mountain-sequence 1798593452000 -4566 5948 96 1000 1100 706 360 252
+```
+
+A release probe compared the four approaches with `ed411ba`. It sampled every second for one hour and counted a car from its hold line to the farther shared road knot. At 1 PM on Sunday, December 27, simultaneous occupancy on both axes fell from 343 of 3,600 samples to zero. The same 1,060 tickets were issued. At the next two signal lines, 849 crossings fell inside that hour, up from 847. A delay can shift a crossing into another hour. The Saturday 11 AM and 3 AM tests on January 2 also cleared all 338 and four overlapping samples respectively.
+
+Across 6,624 samples 91.301 s apart starting at midnight PST on December 27, overlapping samples at Russell and Fort Apache fell from 708 to 552. At Russell and Hualapai they fell from 1,136 to 936. Seven paired CPU runs of 18,000 four-approach samples each took a median 13.30 microseconds per sample before and 12.74 after, excluding drawing. The macOS release passed 430 ASCII frames. All 248,832 cells in the clip matched printable glyphs. Frame 40 matched a cold render and a pan preserved the overlapping complete cells.
+
+A second timing check at Hualapai counted a narrower crossing interval, from 550 ms before the near knot to 550 ms after the far knot. Simultaneous samples there rose from 297 to 331 of 6,624. That tradeoff remains open. Compare both intervals when refining the offset and keep the same ticket schedule.
+
+</details>
+
 ## What the lights measure
 
 The [seasonal grid](TERRAIN-BUILD.md) uses [VIIRS night measurements](https://eogdata.mines.edu/products/vnl/) to estimate the brightness of a neighborhood. Those measurements cover hundreds of meters. They set ambient light and help scale the windows on the [additional buildings](OUTERHOMES.md). Terrain can stay dark next to a busy freeway.
