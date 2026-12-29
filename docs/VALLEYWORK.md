@@ -76,31 +76,33 @@ To skip the source bake, download the [December 2026 map layers](https://github.
 
 ```sh
 mkdir ../valley-layers
-python3 -B tools/terrain/stage.py native ../valley-layers --supplements --homes --details --streets --infill --neighborhoods
+python3 -B tools/terrain/stage.py native ../valley-layers --supplements --homes --details --streets --infill --neighborhoods --pavement
 ```
 
 The [traffic, streetlight and pavement layers](REGIONALTRAFFIC.md#freeway-lighting-and-pavement) add 4,835,757 compressed bytes. For an offline install, add `--source /path/to/archives` with the five base archives, `lots-77d78aeaddbc95ff33a7f6bc6965db311f7bed5b311ea8c671e2c20ac1a55eef/lots.bin.gz` and both hash-named supplements. Include [`mountain-details.bin.gz`](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-outer-details-20261228) at the archive root or omit `--details`. Omit `--homes`, `--infill` and `--neighborhoods` for the original footprint archive at `lots.bin.gz`. Omit all optional flags for the six original layers. Place the verified contents in a separate prepared city directory. The browser uses the same decoded bytes in [an optional download](BROWSER.md#mountains-and-lake-mead).
 
 The [expanded street edition](MOUNTAINSTREETS.md#residential-subdivisions)
-adds 440,028 bytes to a normal compressed download. Omit `--streets`, `--infill` and `--neighborhoods` for
+adds 440,028 bytes to a normal compressed download. Omit `--streets`, `--infill`, `--neighborhoods` and `--pavement` for
 the original. For offline installation, put the expanded
 `mountain-streets.bin.gz` under
 `mountain-streets-c2b1a870b511854a6db22d2f5992c605574e41a2e5a7f30263f375bd64fe8b1f/`.
 This keeps the base archive in the root for older clients. Use a fresh output
 directory. Only one decoded `mountain-streets.bin` is installed.
 
-The [neighborhood release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-rim-buildings-20261229) adds three independent files. Use these paths within an offline archive directory. The directory suffix is the SHA-256 of the decoded file.
+The [neighborhood release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-rim-buildings-20261229) adds three independent files. The [pavement release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-pavement-20261229) adds a fourth. Use these paths within an offline archive directory. The directory suffix is the SHA-256 of the decoded file.
 
 | Offline archive path | Download bytes |
 | --- | ---: |
+| `city-pavement-3119a94db010eb7c8a63c622da39e80310fdbd67f2a0e54ec99e59f82707b571/city-pavement.bin.gz` | 562,680 |
 | `city-homes-8bfa438d8f7fad137f4bff9e7abeb464730527f14127ed5d2566beb7ff5eee00/city-homes.bin.gz` | 1,341,188 |
 | `mountain-infill-b60b37a0d99c10368983c01e4e17bf82f52b7ced43c56bb47927dbc52aa1bb2e/mountain-infill.bin.gz` | 332,470 |
 | `mountain-roofs-5b6dca9cb5c23d0ff99592dd7fdc901d65bc0a861ad191d6e121e21660b3ee65/mountain-roofs.bin.gz` | 308,912 |
 
 `--infill` adds [10,906 outlines](RIMBLOCKS.md) including the earlier [8,217](EASTBLOCKS.md).
 `--neighborhoods` adds [the city survey](INNERBLOCKS.md) and [regional roof colors](ROOFCOLORS.md).
-To update only the small map use `python3 -B tools/terrain/stage.py city ../prepared-city`.
-For the earlier nine-file installation, omit `--infill` and `--neighborhoods`.
+`--pavement` adds [measured daylight road colors](PAVEMENT.md).
+To stage both city files use `python3 -B tools/terrain/stage.py city ../prepared-city --pavement`.
+For the earlier nine-file installation, omit `--infill`, `--neighborhoods` and `--pavement`.
 
 ## Exploring the full rectangle
 
@@ -524,3 +526,25 @@ gallery check covered 11 website files and 31 committed files.
 Next, verify the seven-sheet asphalt layer against both browser downloads
 and the two native hosts. Check the Palazzo arrival loop, timed Route 202
 calls and the unfinished tan parcels before broadening the material pass.
+
+### Surveyed daylight pavement
+
+[Seven city surveys](PAVEMENT.md) now have 933,899 measured road samples.
+The 562,680-byte archive reinstalled from GitHub with the same SHA-256 as
+the tested file. At native resolution, the east and west night controls
+and central Strip control were unchanged. Both city downloads now give
+the worker and renderer a build ID when staged with the pavement file.
+
+The release passed 1,963 macOS and 1,958 Linux guards, 79 browser guards,
+53 worker checks and 200 preparation tests. The native hosts each passed
+505 ASCII frames. All 85 fixed views matched across macOS, Linux and the
+full browser, including the 68 views shared by the smaller download.
+Two window launches each animated 96 updates through four backing sizes.
+Home repeated after travel in both directions. Three browser entry paths
+passed the regional prompt, navigation, time, resize and live clock checks.
+The gallery passed 13 hosted crops and 31 archive files.
+
+Next check the same samples with the deployed worker. For the remaining
+pale ground, exclude roof edges and living vegetation before comparing
+the clear ground samples. Leave the night exposure and original source
+bytes in place.

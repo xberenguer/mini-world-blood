@@ -1,5 +1,15 @@
 # Measured road tones
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-11518,-1368"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/city-bossa.webp?v=29p1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-bossa.gif?v=29p1" alt="The light changes over the homes and long avenue at Bossa Nova Drive in Summerlin." width="580"></picture></a>
+
+[Watch the light change in Summerlin](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-11518,-1368) · Follow the broad diagonal avenue past Bossa Nova Drive. At midday each surveyed stretch keeps a quarter of its original texture. The rest comes from one of three road colors measured in 2024.
+
+| East side at noon | Living Rose Street |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,7226,1408"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-east.webp?v=29p1" alt="East side streets and roofs at the former travel limit." width="362"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798412115000,7122,3160"><img src="https://xberenguer.github.io/mini-world-blood/gallery/city-rose.webp?v=29p1" alt="A daylight crop of the houses off Living Rose Street." width="362"></a> |
+
+## Coverage
+
 The December 29, 2026 preparation assigns a broad daylight tone to
 **933,899 of 3,813,892** verified plain road samples across all seven
 original map sheets. At camera `7226 1408`, 54,153 of 85,867 qualify.
@@ -17,6 +27,18 @@ identify the paving material, current surface condition or access rules.
 | Lower | 696,362 | 150,063 | 69,048 | 43,369 | 37,646 |
 | East | 368,337 | 183,919 | 77,091 | 68,612 | 38,216 |
 | Total | 3,813,892 | 933,899 | 387,092 | 355,962 | 190,845 |
+
+## Use the survey
+
+The [browser](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,7226,1408) loads the same survey in the city and full map. To add it to an existing native map, run this from the repository root with the path to your prepared files.
+
+```sh
+python3 -BS tools/terrain/stage.py pavement ../prepared-city
+```
+
+The [download](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-pavement-20261229) is 562,680 bytes. For a new installation, see [all layer options](VALLEYWORK.md#download-prepared-data).
+
+[Blood](../src/citypavement.blood) reads only the spans that the camera or changing sky has exposed. It blends the measured color into the day sample before computing twilight. The lamp and night samples stay intact. Controls at the Strip and at night on both sides of the city matched the original frames byte for byte. This survey changes road brightness. The [house outlines](INNERBLOCKS.md) and [outer roads](REGIONALTRAFFIC.md) come from separate files.
 
 ## Ground and exposure checks
 
