@@ -1,0 +1,178 @@
+namespace projector
+
+// MJN1. TIGER/Line 2026 regional geometry in EPSG:32611 metres.
+// Undirected adjacency describes connected linework. The graph has no
+// turn restrictions, one-way rules or assurance a road is open.
+const MOJAVE_NETWORK_LIMIT:u64=24000068
+const MOJAVE_NETWORK_SPAN:i32=4096
+
+@derive(Copy,Eq)
+struct MojaveNetworkNode {east:i32=0,north:i32=0,first:u64=0,degree:u64=0}
+
+// Bound both tables before accepting any offset. Keep these limits
+// independent of the count in a particular release of the survey.
+fn mojave_network_count(data:[u8])->u64 {
+    if data.len()<68 || data.len()>MOJAVE_NETWORK_LIMIT {return 0}
+    let header=[0x314e4a4du32,1,64,32611,320000,4032000,384000,320000,2026,16,8]
+    for i in 0u64..header.len() {
+        if std.bytes.load_u32_le(data,4*i)!=header[i] {return 0}
+    }
+    let n=std.bytes.load_u32_le(data,44).to_u64()
+    let m=std.bytes.load_u32_le(data,48).to_u64()
+    if n<2 || n>500000 || m<n || m>2000000 || 2*std.bytes.load_u32_le(data,52).to_u64()!=m ||
+        std.bytes.load_u32_le(data,56).to_u64()!=data.len() || std.bytes.load_u32_le(data,60)!=0 ||
+        68+16*n+8*m!=data.len() {return 0}
+    n
+}
+
+@inline
+fn mojave_network_node(data:[u8],index:u64)->MojaveNetworkNode {
+    if data.len()<68 || index>=std.bytes.load_u32_le(data,44).to_u64() ||
+        index>=(data.len()-68)/16 {return MojaveNetworkNode{}}
+    let p=64+16*index
+    let e=std.bytes.load_u32_le(data,p)
+    let n=std.bytes.load_u32_le(data,p+4)
+    if e<320000 || e>=704000 || n<=3712000 || n>4032000 {return MojaveNetworkNode{}}
+    MojaveNetworkNode{east:e.to_i32(),north:n.to_i32(),
+        first:std.bytes.load_u32_le(data,p+8).to_u64(),degree:std.bytes.load_u32_le(data,p+12).to_u64()}
+}
+
+@inline
+priv fn mojave_network_range(a:MojaveNetworkNode,m:u64)->bool {
+    a.degree>0 && a.degree<=32 && a.first+a.degree<=m
+}
+
+// Validate once before retaining the bytes. Reciprocal, sorted arcs
+// allow the painter to visit each undirected segment exactly once.
+fn mojave_network_valid(data:[u8])->bool {
+    let n=mojave_network_count(data)
+    if n==0 {return false}
+    let m=std.bytes.load_u32_le(data,48).to_u64()
+    let base=64+16*n
+    let offset=0u64
+    for i in 0u64..n {
+        let a=mojave_network_node(data,i)
+        if !mojave_network_range(a,m) || a.first!=offset {return false}
+        let prev=0u64
+        for j in a.first..a.first+a.degree {
+            let p=base+8*j
+            let v=std.bytes.load_u32_le(data,p).to_u64()
+            let kind=std.bytes.load_u32_le(data,p+4)
+            if v>=n || v==i || (j>a.first && v<=prev) || kind<1 || kind>3 {return false}
+            prev=v
+            let b=mojave_network_node(data,v)
+            if !mojave_network_range(b,m) || (a.east==b.east && a.north==b.north) ||
+                std.i32.abs(a.east-b.east)>MOJAVE_NETWORK_SPAN ||
+                std.i32.abs(a.north-b.north)>MOJAVE_NETWORK_SPAN {return false}
+            let found=false
+            for k in b.first..b.first+b.degree {
+                let r=base+8*k
+                if std.bytes.load_u32_le(data,r).to_u64()==i {
+                    if std.bytes.load_u32_le(data,r+4)!=kind {return false}
+                    found=true
+                    break
+                }
+            }
+            if !found {return false}
+        }
+        offset+=a.degree
+    }
+    offset==m && std.hash.crc32c(data[..data.len()-4])==std.bytes.load_u32_le(data,data.len()-4)
+}
+
+// Select a vertex only within an explicit snap radius in metres. A tie
+// retains the lower source index. Never bridge a missing road by default.
+fn mojave_network_nearest(data:[u8],east:i32,north:i32,radius:i32)->Option<u64> {
+    if east<320000 || east>=704000 || north<=3712000 || north>4032000 || radius<0 {return .None}
+    let best=radius.to_i64()*radius.to_i64()+1
+    let result:Option<u64>=.None
+    let n=mojave_network_count(data)
+    for i in 0u64..n {
+        let a=mojave_network_node(data,i)
+        let dx=(a.east-east).to_i64()
+        let dy=(a.north-north).to_i64()
+        let d=dx*dx+dy*dy
+        if a.degree>0 && d<best {
+            best=d
+            result=.Some(i)
+        }
+    }
+    result
+}
+
+// Rasterize between containing samples in the same half-open camera
+// as mojave_project. Keep the fractional remainder on the negative side.
+@inline
+priv fn mojave_network_pixel(distance:i32,scale:i32)->i32 {
+    if distance<0 {(distance+1)/scale-1} else {distance/scale}
+}
+
+priv fn mojave_network_line(mut surface:[u32],x0:i32,y0:i32,x1:i32,y1:i32,
+        ink:u32,alpha:u32,guide:bool) {
+    let r=if guide {1i32} else {0}
+    if (x0< -r && x1< -r) || (x0>=1280+r && x1>=1280+r) ||
+        (y0< -r && y1< -r) || (y0>=832+r && y1>=832+r) {return}
+    let dx=std.i32.abs(x1-x0)
+    let dy= -std.i32.abs(y1-y0)
+    let sx=if x0<x1 {1i32} else {-1}
+    let sy=if y0<y1 {1i32} else {-1}
+    let err=dx+dy
+    let x=x0
+    let y=y0
+    while true {
+        if guide {
+            for row in std.num.max(0,y-1)..std.num.min(832,y+2) {
+                for col in std.num.max(0,x-1)..std.num.min(1280,x+2) {
+                    surface[(row*1280+col).to_u64()]=ink
+                }
+            }
+        } else if x>=0 && x<1280 && y>=0 && y<832 {
+            let at=(y*1280+x).to_u64()
+            surface[at]=twilight(ink,surface[at],alpha)
+        }
+        if x==x1 && y==y1 {break}
+        let twice=2*err
+        if twice>=dy {err+=dy;x+=sx}
+        if twice<=dx {err+=dx;y+=sy}
+    }
+}
+
+// The owner validates once before drawing. Keep the road guide, cloud
+// veil and final 5 by 7 conversion above this measured surface layer.
+fn mojave_network_draw(data:[u8],view:MojaveView,mut surface:[u32])->bool {
+    let n=mojave_network_count(data)
+    if n==0 || surface.len()!=1280*832 {return false}
+    let q=mojave_camera(view)
+    let sun=mojave_sun(mojave_sky(q.ms),q.east,q.north)
+    let day=std.num.clamp(((sun.up+0.12)*1280.0).to_i32(),0,256).to_u32()
+    let colors=[twilight(0x74777a,0x615e58,day),twilight(0x858782,0x484642,day),
+        twilight(0x96958e,0x37363a,day)]
+    let strength=[std.num.clamp(204-q.scale/4,0,256).to_u32(),
+        std.num.clamp(184-q.scale,0,152).to_u32(),std.num.clamp(176-2*q.scale,0,112).to_u32()]
+    let base=64+16*n
+    let m=std.bytes.load_u32_le(data,48).to_u64()
+    let west=q.east-640*q.scale
+    let top=q.north+416*q.scale
+    for i in 0u64..n {
+        let a=mojave_network_node(data,i)
+        if !mojave_network_range(a,m) {return false}
+        let dx=a.east-west
+        let dy=top-a.north
+        if dx< -MOJAVE_NETWORK_SPAN || dx>=1280*q.scale+MOJAVE_NETWORK_SPAN ||
+            dy< -MOJAVE_NETWORK_SPAN || dy>=832*q.scale+MOJAVE_NETWORK_SPAN {continue}
+        for j in a.first..a.first+a.degree {
+            let p=base+8*j
+            let v=std.bytes.load_u32_le(data,p).to_u64()
+            if v<=i {continue}
+            let kind=std.bytes.load_u32_le(data,p+4).to_u64()
+            if v>=n || kind<1 || kind>3 {return false}
+            if strength[kind-1]==0 {continue}
+            let b=mojave_network_node(data,v)
+            if b.degree==0 {return false}
+            mojave_network_line(mut surface,mojave_network_pixel(dx,q.scale),
+                mojave_network_pixel(dy,q.scale),mojave_network_pixel(b.east-west,q.scale),
+                mojave_network_pixel(top-b.north,q.scale),colors[kind-1],strength[kind-1],false)
+        }
+    }
+    true
+}

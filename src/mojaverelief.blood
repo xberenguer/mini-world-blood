@@ -1,19 +1,38 @@
 namespace projector
 
-// Optional MJR1 50 m elevation detail for the existing MJV1 plane.
+// MJR1 carries the original strip. MJR2 covers the entire MJV1 plane.
 // Modified Copernicus WorldDEM-30 and WorldDEM-90. See
 // docs/world/MOJAVERELIEF.md for credits, coverage and error checks.
 const MJR_BYTES:u64=6647616
 const MJR_TILES:u64=6398
 const MJR_BASE:u64=96064
+const MJR_WIDE_BYTES:u64=47893416
+const MJR_WIDE_TILES:u64=46677
+const MJR_WIDE_EXCEPTIONS:u64=13
 
-// Validate once on load. The corrections reference this exact MJV1
-// revision. mojave_valid must have already checked its trailing CRC.
+// At 99 metres per displayed sample a camera touches at most 81 x 53
+// blocks including interpolation taps. Same-slot blocks cannot both
+// appear in one frame. The shade cache never grows with the survey.
+const MJR_SLOTS:u64=84*56
+
+@inline
+fn mjr_slot(x:i32,y:i32)->u64 {
+    (x%84+(y%56)*84).to_u64()
+}
+
+// Check the exact MJV1 revision, directory order, signed wide values
+// and expected whole-file CRC before drawing from either layout.
 fn mojave_relief_valid(raw:[u8],data:[u8])->bool {
-    if raw.len()!=MJR_BYTES || data.len()!=MOJAVE_FILE ||
+    let wide=raw.len()==MJR_WIDE_BYTES
+    if (!wide && raw.len()!=MJR_BYTES) || data.len()!=MOJAVE_FILE ||
         std.bytes.load_u32_le(data,MOJAVE_FILE-4)!=0xa52ceee4 {return false}
-    let header=[0x31524a4du32,6647616,32611,320000,4032000,240,200,50,32,6398,96064,
-        200,1,21000,4000,0xa52ceee4]
+    let header=if wide {
+        [0x32524a4du32,47893416,32611,320000,4032000,240,200,50,32,46677,96064,
+            200,1,13,8,0xa52ceee4]
+    } else {
+        [0x31524a4du32,6647616,32611,320000,4032000,240,200,50,32,6398,96064,
+            200,1,21000,4000,0xa52ceee4]
+    }
     for i in 0u64..header.len() {
         if std.bytes.load_u32_le(raw,4*i)!=header[i] {return false}
     }
@@ -22,25 +41,40 @@ fn mojave_relief_valid(raw:[u8],data:[u8])->bool {
         let id=basin_pair(raw,64+2*i)
         if id!=0 {count+=1;if id!=count {return false}}
     }
-    count==MJR_TILES && std.hash.crc32c(raw)==0xf542ec13
+    if !wide {return count==MJR_TILES && std.hash.crc32c(raw)==0xf542ec13}
+    if count!=MJR_WIDE_TILES {return false}
+    let last=0u64
+    for j in 0u64..MJR_WIDE_EXCEPTIONS {
+        let p=MJR_BASE+MJR_WIDE_TILES*1024+8*j
+        let index=std.bytes.load_u32_le(raw,p).to_u64()
+        let metres=mjr_wide_value(raw,p+4)
+        if index>=MJR_WIDE_TILES*1024 || (j!=0 && index<=last) || raw[MJR_BASE+index]!=128 ||
+                metres< -32767 || metres>32767 || (metres>= -127 && metres<=127) {return false}
+        last=index
+    }
+    std.hash.crc32c(raw)==0xb49e037c
+}
+
+@inline
+priv fn mjr_wide_value(raw:[u8],p:u64)->i32 {
+    let n=std.bytes.load_u32_le(raw,p).to_i64()
+    if n<2147483648 {n.to_i32()} else {(n-4294967296).to_i32()}
 }
 
 struct MojaveRelief {
-    stamp:i64,raw:Vec<u8>,done:Vec<u8>,shade:Vec<u8>
+    stamp:i64,raw:Vec<u8>,done:Vec<u32>,shade:Vec<u8>
 }
 
-// One shade byte per site. Each visible block is lit only once per
-// clock setting. A pan reuses the previous blocks regardless of zoom.
 fn mojave_relief(move raw:Vec<u8>)->MojaveRelief {
-    let n=if raw.len()==MJR_BYTES {MJR_TILES} else {0u64}
-    MojaveRelief{stamp:0,raw:move raw,done:Vec.filled(n,0u8),shade:Vec.filled(n*1024,128u8)}
+    let n=if raw.len()==MJR_BYTES || raw.len()==MJR_WIDE_BYTES {MJR_SLOTS} else {0u64}
+    MojaveRelief{stamp:0,raw:move raw,done:Vec.filled(n,0u32),shade:Vec.filled(n*1024,128u8)}
 }
 
 @inline
 fn mjr_tile(raw:[u8],x:i32,y:i32)->u64 {
     if x<0 || y<0 || x>=240 || y>=200 {return 0}
     let k=basin_pair(raw,64+2*(y*240+x).to_u64())
-    if k>MJR_TILES {0u64} else {k}
+    if k>MJR_WIDE_TILES || MJR_BASE+k*1024>raw.len() {0u64} else {k}
 }
 
 @inline
@@ -52,7 +86,14 @@ priv fn mjr_delta(raw:[u8],x:i32,y:i32)->i32 {
 @overflow(wrap)
 priv fn mjr_offset(raw:[u8],t:u64,x:i32,y:i32)->i32 {
     if t==0 {return 0}
-    let q=raw[MJR_BASE+(t-1)*1024+((y&31)*32+(x&31)).to_u64()].to_i32()
+    let index=(t-1)*1024+((y&31)*32+(x&31)).to_u64()
+    let q=raw[MJR_BASE+index].to_i32()
+    if q==128 && raw.len()==MJR_WIDE_BYTES {
+        for j in 0u64..MJR_WIDE_EXCEPTIONS {
+            let p=MJR_BASE+MJR_WIDE_TILES*1024+8*j
+            if std.bytes.load_u32_le(raw,p).to_u64()==index {return mjr_wide_value(raw,p+4)}
+        }
+    }
     if q>=128 {q-256} else {q}
 }
 
@@ -240,7 +281,7 @@ priv fn mjr_row(mut row:[i32],codes:[u8],raw:[u8],left:i32,n:i32,y:i32) {
         if t==0 {
             for j in k..end {row[j.to_u64()]=128}
         } else {
-            let pos=(t-1)*1024+((y&31)*32+(x&31)).to_u64()
+            let pos=mjr_slot(x>>5,y>>5)*1024+((y&31)*32+(x&31)).to_u64()
             for j in k..end {row[j.to_u64()]=codes[pos+(j-k).to_u64()].to_i32()}
         }
         k=end
@@ -252,9 +293,10 @@ priv fn mjr_row(mut row:[i32],codes:[u8],raw:[u8],left:i32,n:i32,y:i32) {
 @overflow(wrap)
 fn mojave_relief_draw(mut area:[u32],mut cache:MojaveRelief,data:[u8],mask:[u8],
         view:MojaveView)->u64 {
-    if cache.raw.len()!=MJR_BYTES || area.len()!=1280*832 || mask.len()!=1920*1600 ||
-        data.len()!=MOJAVE_FILE || cache.done.len()!=MJR_TILES ||
-        cache.shade.len()!=MJR_TILES*1024 || view.scale>=100 {return 0}
+    if (cache.raw.len()!=MJR_BYTES && cache.raw.len()!=MJR_WIDE_BYTES) ||
+        area.len()!=1280*832 || mask.len()!=1920*1600 ||
+        data.len()!=MOJAVE_FILE || cache.done.len()!=MJR_SLOTS ||
+        cache.shade.len()!=MJR_SLOTS*1024 || view.scale>=100 {return 0}
     let q=mojave_camera(view)
     let amp=std.f64.round(256.0*roof_curve((100-q.scale).to_f64()/65.0)).to_i32()
     if amp==0 {return 0}
@@ -262,7 +304,7 @@ fn mojave_relief_draw(mut area:[u32],mut cache:MojaveRelief,data:[u8],mask:[u8],
     if mojave_sun(sky,q.east,q.north).up<= -0.03 {return 0}
     if cache.stamp!=q.ms {
         cache.stamp=q.ms
-        for i in 0u64..MJR_TILES {cache.done[i]=0}
+        for i in 0u64..MJR_SLOTS {cache.done[i]=0}
     }
     let sx=2*(q.east-320000-640*q.scale)+q.scale-50
     let sy=2*(4032000-q.north-416*q.scale)+q.scale-50
@@ -277,9 +319,10 @@ fn mojave_relief_draw(mut area:[u32],mut cache:MojaveRelief,data:[u8],mask:[u8],
             let t=mjr_tile(cache.raw,x,y)
             if t==0 {continue}
             any=true
-            if cache.done[t-1]!=0 {continue}
-            mjr_light(mut cache.shade,data,cache.raw,mask,sky,x,y,t)
-            cache.done[t-1]=1
+            let slot=mjr_slot(x,y)
+            if cache.done[slot]==t.to_u32() {continue}
+            mjr_light(mut cache.shade,data,cache.raw,mask,sky,x,y,slot+1)
+            cache.done[slot]=t.to_u32()
             loaded+=1
         }
     }
