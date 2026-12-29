@@ -1,0 +1,148 @@
+namespace projector
+
+// Oncoming traffic during a southbound drive. The return survey supplies
+// direction and distance. TRS1 supplies the matching rendered pavement.
+@derive(Copy)
+struct TripOther {
+    car:TripPass=TripPass{},light:i32=0
+    back:MapPin=MapPin{},hitch:MapPin=MapPin{},front:MapPin=MapPin{}
+}
+
+// One projection onto a nearby return tangent is enough to centre the
+// search. No vehicle is placed by subtracting from the outbound length.
+priv fn trip_opposite_focus(v:LaView,north:[u8],driver:I15Pin)->f64 {
+    let s=(if driver.stage==2 {426600.0f64} else {427000.0})-driver.metre
+    for _ in 0..2 {
+        let p=i15_return_sample(north,s)
+        s+=(v.east-p.east)*p.de+(v.north-p.north)*p.dn
+    }
+    s
+}
+
+priv fn trip_opposite_path(v:LaView,north:[u8],streets:[u8],driver:I15Pin,
+        pose:TripCar,p:TripPass,fade:f64)->TripOther {
+    let r=if p.truck {10.0f64} else {2.4}
+    let mid=trip_opposite_axle(north,streets,p.at,p.side)
+    if mid.fade<=0.0 {return TripOther{}}
+    let a=trip_opposite_axle(north,streets,p.at-r,p.side)
+    let b=trip_opposite_axle(north,streets,p.at+r,p.side)
+    let quality=std.f64.min(mid.fade,std.f64.min(a.fade,b.fade))
+    if quality<=0.0 {return TripOther{}}
+    let drift=std.f64.max(std.f64.abs(a.shift-mid.shift),std.f64.abs(b.shift-mid.shift))
+    if drift>=1.1 {return TripOther{}}
+    let dx=b.ground.x-a.ground.x
+    let dy=b.ground.y-a.ground.y
+    let length=std.f64.sqrt(dx*dx+dy*dy)
+    if length<1.78*r || length>2.22*r {return TripOther{}}
+    let car=p
+    car.ground=mid.ground
+    car.de=dx/length
+    car.dn=dy/length
+    let screen=la_xy(v,mid.ground.x,mid.ground.y,0.0)
+    if !grand_in(screen,(if p.truck {6.5f64} else {2.0})*v.zoom+1.0) {return TripOther{}}
+    car.depth=screen.y
+    let e=mid.ground.x-driver.east
+    let n=mid.ground.y-driver.north
+    let along=e*driver.de+n*driver.dn
+    let across=e*driver.dn-n*driver.de
+    let space=trip_cell_space(pose,along,across,p.truck)
+    let (body,ground)=trip_opposite_deck(north,car)
+    let strength=fade*space*quality*body*roof_curve((1.1-drift)/0.32)
+    car.alpha=std.f64.round(256.0*strength).to_i32()
+    if car.alpha<=0 {return TripOther{}}
+    let light=std.f64.round(car.alpha.to_f64()*ground).to_i32()
+    if !p.truck {return TripOther{car:car,light:light}}
+    // Survey each articulated truck along I15N. The outward vehicle
+    // helper takes I15B stations and must never be used on this pack.
+    let joint=trip_opposite_axle(north,streets,p.at+5.4,p.side)
+    let centre=trip_opposite_axle(north,streets,p.at-2.3,p.side)
+    if joint.fade<=0.0 || centre.fade<=0.0 {return TripOther{}}
+    let adjust=trip_hitch(a.ground,centre.ground,joint.ground)
+    if adjust.x*adjust.x+adjust.y*adjust.y>0.25 {return TripOther{}}
+    let back=MapPin{x:a.ground.x+adjust.x,y:a.ground.y+adjust.y}
+    let hitch=MapPin{x:joint.ground.x+adjust.x,y:joint.ground.y+adjust.y}
+    TripOther{car:car,light:light,back:back,hitch:hitch,front:b.ground}
+}
+
+priv fn trip_opposite_pack(mut visible:[TripOther],v:LaView,north:[u8],streets:[u8],
+        driver:I15Pin,now:i64)->u64 {
+    if (driver.stage!=2 && driver.stage!=4) || !(v.zoom>=1.5 && v.zoom<=14.0) ||
+            i15_return_count(north)==0 || streets.len()!=TRIP_STREET_BYTES ||
+            !std.f64.is_finite(driver.metre) || now<TRIP_FIRST || now>TRIP_LAST {return 0}
+    let focus=la_xy(v,driver.east,driver.north,0.0)
+    if !grand_in(focus,940.0*v.zoom) {return 0}
+    let stage=if driver.stage==2 {5u32} else {3}
+    let start=i15_return_point(north,I15_RETURN_HEADER[8+stage.to_u64()].to_u64()).metre
+    let stop=i15_return_point(north,I15_RETURN_HEADER[9+stage.to_u64()].to_u64()).metre
+    let mid=trip_opposite_focus(v,north,driver)
+    let reach=2520.0/v.zoom+170.0
+    let low=std.f64.max(start+30.0,mid-reach)
+    let high=std.f64.min(stop-30.0,mid+reach)
+    if !(low<high) {return 0}
+    let pose=trip_car_pose(v,MapPin{x:driver.east,y:driver.north},driver.de,driver.dn)
+    let time=vegas_date(now)
+    let hour=time.hour.to_f64()+time.minute.to_f64()/60.0+time.second.to_f64()/3600.0
+    let rates=trip_north_rates(time.weekday,hour)
+    let phase=trip_period(now,24)
+    let count=0u64
+    for lane in 0i32..3 {
+        let from=trip_north_clock(low,lane,false)
+        let until=trip_north_clock(high,lane,false)
+        let first=std.f64.floor((phase-until)/1.5).to_i32()-1
+        let last=std.f64.ceil((phase-from)/1.5).to_i32()+1
+        for j in first..last {
+            let key=(j%65536+65536)%65536
+            let seed=grain(key,1491+lane)
+            let elapsed=phase-1.5*j.to_f64()-trip_north_offset(key,lane)
+            if elapsed<from || elapsed>until {continue}
+            let at=trip_north_clock(elapsed,lane,true)
+            let truck=trip_north_truck(key,lane)
+            let weight=trip_north_admit(at,rates,lane,key,truck)
+            if weight<=0.0 {continue}
+            let q=i15_return_sample(north,at)
+            if q.stage!=stage || !grand_in(la_xy(v,q.east,q.north,0.0),23.0*v.zoom+2.0) {continue}
+            let side=(1-lane).to_f64()*3.66
+            let entry=roof_curve((std.f64.min(at-start,stop-at)-30.0)/85.0)
+            let request=TripPass{at:at,side:side,truck:truck,seed:seed}
+            let item=trip_opposite_path(v,north,streets,driver,pose,request,weight*entry)
+            if item.car.alpha==0 {continue}
+            if count==visible.len() {return count}
+            let k=count
+            while k>0 && visible[k-1].car.depth>item.car.depth {
+                visible[k]=visible[k-1]
+                k-=1
+            }
+            visible[k]=item
+            count+=1
+        }
+    }
+    count
+}
+
+// Call after ground shadows and before trip_companions. Validate each
+// nonempty pack once on load. No mutable clock state or frame allocation.
+fn trip_opposing(mut surface:[u32],v:LaView,north:[u8],streets:[u8],driver:I15Pin,
+        light:BasinLight,now:i64)->u64 {
+    if surface.len()!=1280*832 {return 0}
+    let visible=[TripOther{};224]
+    let count=trip_opposite_pack(mut visible,v,north,streets,driver,now)
+    for i in 0u64..count {
+        let p=visible[i].car
+        p.alpha=visible[i].light
+        if p.alpha>0 {trip_traffic_ground(mut surface,v,p,light)}
+    }
+    for i in 0u64..count {
+        let item=visible[i]
+        let p=item.car
+        if !p.truck {
+            trip_neighbor(mut surface,v,p,light)
+            continue
+        }
+        let box=trip_rig_pose(v,item.back,item.hitch)
+        let cab=trip_rig_pose(v,item.hitch,item.front)
+        if cab.p.y<box.p.y {trip_tractor(mut surface,v,cab,p,light)}
+        trip_trailer(mut surface,v,box,p,light)
+        if cab.p.y>=box.p.y {trip_tractor(mut surface,v,cab,p,light)}
+    }
+    count
+}

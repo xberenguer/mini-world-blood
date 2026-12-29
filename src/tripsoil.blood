@@ -1,0 +1,58 @@
+namespace projector
+
+// High zoom exposes several whole glyphs per 8 m material site.
+// Break up the smooth bands in metre space. Neighbouring tiles keep
+// identical endpoint values and the 22-bit step error over the full
+// frame stays below two millimetres on the ground.
+@inline
+@overflow(wrap)
+priv fn trip_strata(q:i32,bits:i32,rough:i32)->u32 {
+    let spread=q*(256-q)
+    std.num.clamp(q+(((q+bits-255)*rough*spread)>>21),0,256).to_u32()
+}
+
+@inline
+@overflow(wrap)
+priv fn trip_dust(p:u32,bits:i32,rough:i32)->u32 {
+    let a=(bits-128)*rough>>9
+    if a<0 {return twilight(0x291e17,p,( -a).to_u32())}
+    twilight(0xf5dfbf,p,a.to_u32())
+}
+
+@overflow(wrap)
+fn trip_soil(mut g:[u32],sheet:[u32],v:LaView,west:i32,south:i32,rough:i32)->bool {
+    let step=4194304.0/(v.zoom*(0.277079*0.195327+0.267761*0.186376)*8.0)
+    let de=std.f64.round(step*0.195327).to_i32()
+    let dn=std.f64.round( -step*0.186376).to_i32()
+    let left=((v.east-380928.0)/8.0-west.to_f64()-0.5)*4194304.0-640.0*de.to_f64()
+    let low=((v.north-3763200.0)/8.0-south.to_f64()-0.5)*4194304.0-640.0*dn.to_f64()
+    for row in 0u64..832 {
+        let offset=(416.0-row.to_f64())*step
+        let e=std.f64.round(left+offset*0.267761).to_i32()
+        let n=std.f64.round(low+offset*0.277079).to_i32()
+        for col in 0u64..1280 {
+            let a=((n>>22)*416+(e>>22)).to_u64()
+            let p=sheet[a]
+            let q=sheet[a+1]
+            let r=sheet[a+TRIP_STEP]
+            let s=sheet[a+TRIP_STEP+1]
+            if (p|q|r|s)>0xffffff {return false}
+            let h=trip_grain(west*8+(e>>19),south*8+(n>>19))
+            let x=trip_strata((e>>14)&255,(h&255).to_i32(),rough)
+            let y=trip_strata((n>>14)&255,((h>>8)&255).to_i32(),rough)
+            let paint=twilight(twilight(s,r,x),twilight(q,p,x),y)
+            g[row*1280+col]=trip_dust(paint,(h>>24).to_i32(),rough)
+            e+=de
+            n+=dn
+        }
+    }
+    true
+}
+
+test "Trip strata agree at material boundaries and suppress flecks in darkness" {
+    for bits in 0i32..256 {
+        assert trip_strata(0,bits,64)==0 && trip_strata(256,bits,64)==256
+        assert trip_dust(0x151520,bits,0)==0x151520
+        assert trip_strata(bits,0,0)==bits.to_u32()
+    }
+}

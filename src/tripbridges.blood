@@ -1,0 +1,165 @@
+namespace projector
+
+// Registered straight bridges. The outside width comes from
+// RETURN_SPANS. The length between abutments and the roadway width
+// come from NBI. Each approach joins an observed TRS1 road centre
+// 14 m beyond the backwall. See docs/world/CROSSINGS.md.
+@derive(Copy)
+struct TripBridge {
+    span:u64,legacy:i32,metre:f64,east:f64,north:f64,length:f64
+    de:f64,dn:f64,lanes:i32,style:i32,road:f64,a:f64,aw:f64,b:f64,bw:f64
+}
+
+@derive(Copy)
+struct TripBed {o:MapPin,u:MapPin,w:MapPin}
+
+priv fn trip_bridge_bed(v:LaView,c:TripBridge)->TripBed {
+    let k=v.zoom/std.f64.sqrt(c.de*c.de+c.dn*c.dn)
+    TripBed{o:la_xy(v,c.east,c.north,0.0),
+        u:MapPin{x:k*(0.277079*c.de-0.267761*c.dn),y: -k*(0.186376*c.de+0.195327*c.dn)},
+        w:MapPin{x: -k*(0.277079*c.dn+0.267761*c.de),y:k*(0.186376*c.dn-0.195327*c.de)}}
+}
+
+@inline
+priv fn trip_backwall(p:TripBed,s:f64,w:f64)->MapPin {
+    MapPin{x:p.o.x+s*p.u.x+w*p.w.x,y:p.o.y+s*p.u.y+w*p.w.y}
+}
+
+priv fn trip_bridge_draw(mut g:[u32],v:LaView,c:TripBridge,day:u32) {
+    let p=trip_bridge_bed(v,c)
+    let half=RETURN_SPANS[c.span].width*0.5
+    let road=c.road*0.5
+    let end=c.length*0.5
+    let reach=(half+end+20.0)*0.40*v.zoom
+    if !grand_in(p.o,reach) {return}
+    let shade=twilight(0x3d3e40,0x11131b,day)
+    let face=twilight(0x716c65,0x292834,day)
+    let slab=twilight(0x938f87,0x31323b,day)
+    let surface=twilight(0x787674,0x24252f,day)
+    let stone=twilight(0xbeb8ac,0x434452,day)
+    let paint=twilight(0xe8e3d5,0x888894,day)
+    let yellow=twilight(0xe2ad59,0x847052,day)
+    for sign in [ -1.0f64,1.0] {
+        let at=sign*end
+        let x=at+sign*14.0
+        let y=if sign<0.0 {c.a} else {c.b}
+        let w=if sign<0.0 {c.aw} else {c.bw}
+        // Ground-level approaches taper to the width of the adjoining
+        // road class. The elevated railing stops at the bearing.
+        let a=trip_backwall(p,at, -road)
+        let b=trip_backwall(p,at,road)
+        let e=trip_backwall(p,x,y-w)
+        let f=trip_backwall(p,x,y+w)
+        la_plane(mut g,[],a,b,f,e,surface,256)
+        la_brush(mut g,[],v,a,e,v.zoom*0.17,stone,154,false)
+        la_brush(mut g,[],v,b,f,v.zoom*0.17,stone,154,false)
+    }
+    // A fascia hangs below the near edge. Keep the wearing surface
+    // on the registered line and the deck joint on each backwall.
+    let near=if p.w.y>0.0 {half} else { -half}
+    let a=trip_backwall(p, -end,near)
+    let b=trip_backwall(p,end,near)
+    let drop=v.zoom*0.48
+    la_plane(mut g,[],a,b,MapPin{x:b.x,y:b.y+drop},MapPin{x:a.x,y:a.y+drop},face,256)
+    la_brush(mut g,[],v,MapPin{x:a.x,y:a.y+drop},MapPin{x:b.x,y:b.y+drop},
+        v.zoom*0.14,shade,221,false)
+    for (r,ink) in [(half,slab),(road,surface)] {
+        la_plane(mut g,[],trip_backwall(p, -end, -r),trip_backwall(p, -end,r),
+            trip_backwall(p,end,r),trip_backwall(p,end, -r),ink,256)
+    }
+    let line=v.zoom*0.067
+    let travelled=std.f64.min(c.road-0.6,c.lanes.to_f64()*3.66)
+    for sign in [ -1.0f64,1.0] {
+        let y=sign*half
+        la_brush(mut g,[],v,trip_backwall(p, -end,y),trip_backwall(p,end,y),
+            v.zoom*0.20,stone,247,false)
+        y=sign*travelled*0.5
+        la_brush(mut g,[],v,trip_backwall(p, -end,y),trip_backwall(p,end,y),
+            line,if c.style==1 && sign>0.0 {yellow} else {paint},201,false)
+        let x=sign*(end-0.24)
+        la_brush(mut g,[],v,trip_backwall(p,x, -half),trip_backwall(p,x,half),
+            v.zoom*0.082,shade,167,false)
+    }
+    // Use the observed lane count only. Odd two-way sections have
+    // no unambiguous centre division. Avoid inventing turn pockets.
+    if c.style==0 && c.lanes%2==1 {return}
+    for i in 1i32..c.lanes {
+        let y=travelled*(i.to_f64()/c.lanes.to_f64()-0.5)
+        if c.style!=1 && i*2==c.lanes {
+            let median=c.style==2
+            la_brush(mut g,[],v,trip_backwall(p, -end,y),trip_backwall(p,end,y),
+                if median {v.zoom*0.36} else {line*1.7},if median {slab} else {yellow},230,false)
+            continue
+        }
+        let x= -end+2.0
+        while x<end-1.0 {
+            la_brush(mut g,[],v,trip_backwall(p,x,y),trip_backwall(p,std.f64.min(end,x+3.0),y),
+                line,paint,199,false)
+            x+=12.0
+        }
+    }
+}
+
+// Retain the original draw order on legacy crossings. A supported
+// replacement suppresses exactly one old footprint, regardless of zoom.
+// Additional bridges have independent checks on both lower motorways.
+fn trip_route_decks(mut g:[u32],route:[u8],north:[u8],v:LaView,s:f64,day:u32) {
+    if g.len()!=1280*832 || v.zoom<=0.0 || i15_count(route)==0 {return}
+    let replaced=[false;66]
+    if i15_return_count(north)>0 {
+        for c in TRIP_BRIDGES {
+            if c.legacy>=0 {replaced[c.legacy.to_u64()]=true}
+            trip_bridge_draw(mut g,v,c,day)
+        }
+    }
+    for i in 0u64..TRIP_SPANS.len() {
+        if replaced[i] {continue}
+        let deck=TRIP_SPANS[i]
+        if std.f64.abs(deck.metre-s)>4500.0 {continue}
+        let p=i15_sample(route,deck.metre)
+        if std.f64.abs(p.east-v.east)>2400.0/v.zoom+deck.reach ||
+            std.f64.abs(p.north-v.north)>2400.0/v.zoom+deck.reach {continue}
+        let dx=deck.de*deck.reach
+        let dy=deck.dn*deck.reach
+        let a=la_xy(v,p.east-dx,p.north-dy,0.0)
+        let b=la_xy(v,p.east+dx,p.north+dy,0.0)
+        let scale=std.f64.sqrt((a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y))/(2.0*deck.reach)
+        let across=(0.277079*0.195327+0.267761*0.186376)*v.zoom*v.zoom/scale
+        let lanes=std.num.clamp((deck.width/3.8).to_i32(),1,10)
+        let ink=LaStroke{kind:7,flags:37,lanes:lanes,half:deck.width*0.5,phase:0.0,
+            first:true,last:true,
+            body:twilight(0x85827e,0x2b2931,day),curb:twilight(0xc5bcb1,0x4a4749,day),
+            paint:twilight(0xe6e2d6,0x868486,day),median:twilight(0xdfac5c,0x8e714d,day)}
+        la_band(mut g,a,b,ink,scale,across)
+    }
+}
+
+// The validated TRS1 contains the crossing road at grade. Replace
+// only its registered portion when a matching deck will draw above.
+// True means this function handled the segment, including a full trim.
+fn trip_bridge_band(mut g:[u32],i:u64,a:MapPin,b:MapPin,style:LaStroke,
+        scale:f64,across:f64)->bool {
+    let lo=0u64
+    let hi=TRIP_BRIDGE_CUTS.len()
+    while lo<hi {
+        let middle=(lo+hi)/2
+        let entry=TRIP_BRIDGE_CUTS[middle]
+        if entry.0<i {lo=middle+1;continue}
+        if entry.0>i {hi=middle;continue}
+        if entry.1==0 {return true}
+        let t=std.f64.abs(entry.1.to_f64()/65536.0)
+        let p=MapPin{x:ridge_lerp(a.x,b.x,t),y:ridge_lerp(a.y,b.y,t)}
+        let stub=style
+        stub.flags|=1
+        if entry.1>0 {
+            stub.last=true
+            la_band(mut g,a,p,stub,scale,across)
+        } else {
+            stub.first=true
+            stub.phase+=std.f64.sqrt((a.x-p.x)*(a.x-p.x)+(a.y-p.y)*(a.y-p.y))/scale
+            la_band(mut g,p,b,stub,scale,across)
+        }
+        return true
+    }
+    false
+}

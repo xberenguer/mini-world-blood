@@ -1,0 +1,84 @@
+namespace projector
+
+test "Trip crossings replace each earlier span once and keep the other decks separate" {
+    let claimed=[false;66]
+    let additions=0i32
+    let previous=500000.0f64
+    let last=0u64
+    for c in TRIP_BRIDGES {
+        assert c.span>last && c.span<RETURN_SPANS.len()
+        let road=RETURN_SPANS[c.span]
+        assert c.length>50.0 && c.length<170.0 && c.road>0.0 && c.road<=road.width
+        assert c.style>=0 && c.style<=2 && c.lanes>=1 && c.lanes<=10
+        assert c.aw>0.0 && c.bw>0.0
+        assert road.de*c.de+road.dn*c.dn>0.999
+        assert std.f64.abs(c.a)<=6.5 && std.f64.abs(c.b)<=6.5
+        assert previous-c.metre>200.0
+        if c.legacy<0 {
+            for old in TRIP_SPANS {assert std.f64.abs(old.metre-c.metre)>200.0}
+            additions+=1
+        } else {
+            let j=c.legacy.to_u64()
+            assert j<TRIP_SPANS.len() && !claimed[j]
+            let old=TRIP_SPANS[j]
+            assert std.f64.abs(old.metre-c.metre)<0.6 && road.width==old.width
+            assert std.f64.abs(old.de*c.de+old.dn*c.dn)>0.999
+            claimed[j]=true
+        }
+        previous=c.metre
+        last=c.span
+    }
+    assert TRIP_BRIDGES.len()==40 && additions==11
+}
+
+test "Trip crossings backwall and curb points project at the federal structure dimensions" {
+    for c in TRIP_BRIDGES {
+        for zoom in [1.5f64,7.0,14.0] {
+            let v=LaView{east:c.east,north:c.north,zoom:zoom}
+            let p=trip_bridge_bed(v,c)
+            let half=c.length*0.5
+            let side=RETURN_SPANS[c.span].width*0.5
+            let a=trip_backwall(p, -half,side)
+            let b=trip_backwall(p,half,side)
+            let q=trip_backwall(p,half, -side)
+            let x=la_ground(v,a.x,a.y)
+            let y=la_ground(v,b.x,b.y)
+            let z=la_ground(v,q.x,q.y)
+            let d=std.f64.sqrt((x.x-y.x)*(x.x-y.x)+(x.y-y.y)*(x.y-y.y))
+            let w=std.f64.sqrt((y.x-z.x)*(y.x-z.x)+(y.y-z.y)*(y.y-z.y))
+            assert std.f64.abs(d-c.length)<0.00001 && std.f64.abs(w-2.0*side)<0.00001
+        }
+    }
+    let baker=TRIP_BRIDGES[29]
+    assert baker.span==67 && baker.legacy==15 && baker.length==74.1 && baker.road==8.5
+}
+
+test "Trip crossings clip only the selected road trace and retain both outside pieces" {
+    let starts=0i32
+    let ends=0i32
+    let omitted=0i32
+    let previous=0u64
+    for (id,cut) in TRIP_BRIDGE_CUTS {
+        assert id>previous && id<212074
+        assert cut> -65536 && cut<65536
+        if cut>0 {starts+=1} else if cut<0 {ends+=1} else {omitted+=1}
+        previous=id
+    }
+    assert starts==36 && ends==44 && omitted==165
+    let g=Vec.filled(1280*832,0u32)
+    let ink=LaStroke{body:0xe6ce90,curb:0xe6ce90,paint:0xffffff,median:0xffffff,
+        flags:0,kind:2,lanes:2,phase:0.0,half:4.0,first:false,last:false}
+    let a=MapPin{x:100.0,y:90.0}
+    let b=MapPin{x:200.0,y:90.0}
+    let pos=90u64*1280
+    // Unrelated diverging Palmdale ramp, then a Baker interior.
+    assert !trip_bridge_band(mut g,138849,a,b,ink,1.0,1.0)
+    assert trip_bridge_band(mut g,175743,a,b,ink,1.0,1.0)
+    for i in 80u64..221 {assert g[pos+i]==0}
+    assert trip_bridge_band(mut g,175739,a,b,ink,1.0,1.0)
+    assert g[pos+110]==ink.body && g[pos+195]==0
+    a.y=160.0
+    b.y=160.0
+    assert trip_bridge_band(mut g,175667,a,b,ink,1.0,1.0)
+    assert g[160*1280+110]==0 && g[160*1280+195]==ink.body
+}

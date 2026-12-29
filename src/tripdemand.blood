@@ -1,0 +1,160 @@
+namespace projector
+
+// Sum of the seven northbound observations at each local hour near
+// Tropicana. NDOT 0030052, April 18–25, 2022. 702,285 passages in all.
+// Monthly and annual projections, vehicle classes, lane use, speeds and
+// departures are illustrative. See docs/world/OPPOSING.md.
+const TRIP_NORTH_HOURS:[i32;24]=[
+    8167,6006,6947,11305,20580,34875,40030,39672,38228,38001,39464,40137,
+    41884,43528,41913,40113,39128,38009,31783,27325,24271,21695,16849,12375
+]
+
+priv fn trip_north_factor(hour:f64)->f64 {
+    let at=hour+23.5
+    let i=std.f64.floor(at).to_u64()
+    ridge_lerp(TRIP_NORTH_HOURS[i%24].to_f64(),TRIP_NORTH_HOURS[(i+1)%24].to_f64(),
+        at-std.f64.floor(at))*24.0/702285.0
+}
+
+// Lane totals are observed 2023 hourly means in local civil time.
+// Evaluate once per frame. Centred interpolation wraps Sunday morning
+// back to Saturday night and does not reset at midnight.
+@derive(Copy)
+struct TripRates {
+    metro:f64=1.0,primm:f64=1.0,jean:f64=1.0,freight:f64=1.0
+    outside:f64=0.5,right:f64=0.25,left:f64=0.35
+}
+
+priv fn trip_north_rates(weekday:i32,hour:f64)->TripRates {
+    let start=weekday.to_f64()*24.0+hour+167.5
+    let i=std.f64.floor(start).to_u64()%168
+    let j=(i+1)%168
+    let f=start-std.f64.floor(start)
+    let a=(1.0-f)/TRIP_PRIMM_DAYS[i/24].to_f64()
+    let b=f/TRIP_PRIMM_DAYS[j/24].to_f64()
+    let r=TRIP_PRIMM[2*i].to_f64()*a+TRIP_PRIMM[2*j].to_f64()*b
+    let l=TRIP_PRIMM[2*i+1].to_f64()*a+TRIP_PRIMM[2*j+1].to_f64()*b
+    a=(1.0-f)/TRIP_JEAN_DAYS[i/24].to_f64()
+    b=f/TRIP_JEAN_DAYS[j/24].to_f64()
+    let x=TRIP_JEAN[3*i].to_f64()*a+TRIP_JEAN[3*j].to_f64()*b
+    let y=TRIP_JEAN[3*i+1].to_f64()*a+TRIP_JEAN[3*j+1].to_f64()*b
+    let z=TRIP_JEAN[3*i+2].to_f64()*a+TRIP_JEAN[3*j+2].to_f64()*b
+    // Hold the 2025 NDOT five-axle distribution within each lane
+    // constant. Lane use makes the combined fraction vary by hour.
+    let freight=(2665.0*x/TRIP_JEAN_MEAN_0+732.0*y/TRIP_JEAN_MEAN_1+
+        38.0*z/TRIP_JEAN_MEAN_2)/3435.0
+    TripRates{metro:trip_north_factor(hour),
+        primm:(r+l)/(TRIP_PRIMM_MEAN_0+TRIP_PRIMM_MEAN_1),
+        jean:(x+y+z)/(TRIP_JEAN_MEAN_0+TRIP_JEAN_MEAN_1+TRIP_JEAN_MEAN_2),
+        freight:freight,outside:r/(r+l),right:x/(x+y+z),left:z/(x+y+z)}
+}
+
+// A full cycle has 65536 slots per lane. Apply a broad continuous
+// displacement and independent fine jitter to break up platoons.
+// |shift| < 1.5 s. Minimum headway 1.5 - 2.7/32 - 0.28 = 1.135625 s.
+priv fn trip_north_offset(key:i32,lane:i32)->f64 {
+    let j=key/32
+    let a=grain(j,4127+lane).to_f64()
+    let b=grain((j+1)%2048,4127+lane).to_f64()
+    let wave=ridge_lerp(a,b,(key%32).to_f64()/32.0)/65536.0-0.5
+    2.7*wave+0.28*(grain(key,7235+lane).to_f64()/65536.0-0.5)
+}
+
+// Each lane uses an invertible distance clock, so every car and truck
+// keeps its order at changes of speed and across a replay seek.
+priv fn trip_north_clock(value:f64,lane:i32,metres:bool)->f64 {
+    let result=0.0f64
+    let left=value
+    let start=0.0f64
+    for (end,slow,step) in [(87800.0f64,22.0f64,2.85f64),(111000.0,20.8,2.7),
+            (137000.0,22.2,2.9),(175000.0,24.2,3.2),(188000.0,22.4,2.75),
+            (405447.66,24.2,3.2),(426161.76,22.2,2.95)] {
+        let speed=slow+lane.to_f64()*step
+        let distance=end-start
+        let duration=distance/speed
+        if left<=(if metres {duration} else {distance}) || end==426161.76 {
+            return result+(if metres {left*speed} else {left/speed})
+        }
+        result+=if metres {distance} else {duration}
+        left-=if metres {duration} else {distance}
+        start=end
+    }
+    result
+}
+
+// TRS1 shows at most three lane centres. A third stream is available
+// only where the survey supports it and where the two pavements clear
+// each other. Taper before both ends of every unavailable interval.
+priv fn trip_north_left(at:f64)->f64 {
+    let fade=1.0f64
+    for (start,end) in [(56786.0f64,56906.0f64),(64356.0,64439.0),
+            (135045.0,135110.0),(183616.46,288232.09),
+            (315786.20,322794.09),(356873.68,365190.38)] {
+        fade=std.f64.min(fade,roof_curve((std.f64.max(start-at,at-end)-3.0)/110.0))
+    }
+    fade
+}
+
+// Mean hourly opportunities before geometry and deck checks. The
+// California anchors use approximate half-road volumes and five-axle
+// shares from the Caltrans 2024 truck census. Nevada uses 2025 NDOT
+// volumes and blends into the local northbound clock at the Strip.
+priv fn trip_north_rate(at:f64,rates:TripRates,lane:i32)->(f64,f64) {
+    let total=4150.0f64
+    let trucks=53.0f64
+    let diurnal=0.55f64
+    for (centre,rate,freight,weight) in [
+            (23724.0f64,4450.0f64,170.0f64,0.55f64),
+            (67946.0,4100.0,235.0,0.55),(89800.0,3150.0,280.0,0.50),
+            (115713.0,2360.0,255.0,0.48),(129726.0,1340.0,215.0,0.44),
+            (184341.0,1000.0,118.0,0.38),(218000.0,805.0,120.0,0.36),
+            (347000.0,920.0,117.0,0.36),(358000.0,865.0,117.0,0.36),
+            (365210.0,955.0,143.0,0.40),(394000.0,990.0,138.0,0.40),
+            (404000.0,1150.0,110.0,0.45),(408650.0,1510.0,125.0,0.52),
+            (410800.0,1940.0,126.0,0.65),(414337.0,3270.0,140.0,0.80),
+            (421500.0,3859.0,145.0,1.0)] {
+        if at<centre-450.0 {break}
+        let f=roof_curve((at-centre+450.0)/900.0)
+        total=ridge_lerp(total,rate,f)
+        trucks=ridge_lerp(trucks,freight,f)
+        diurnal=ridge_lerp(diurnal,weight,f)
+    }
+    // Fade between local time profiles rather than applying a
+    // metropolitan commute curve to the high desert overnight.
+    let rural=roof_curve((at-132000.0)/42000.0)*roof_curve((418000.0-at)/16000.0)
+    let left=trip_north_left(at)
+    let desert=ridge_lerp(rates.primm,rates.jean,left)
+    let factor=ridge_lerp(1.0+(rates.metro-1.0)*diurnal,desert,rural)
+    total*=factor
+    trucks*=ridge_lerp(0.55+0.45*factor,rates.freight,rural)
+    // For a two-lane section use Primm's measured outside share.
+    // Where only a short clearance pinch closes the third lane, skip
+    // its vehicles. Do not suddenly compress them into the others.
+    let outside=ridge_lerp(0.31,ridge_lerp(rates.outside,rates.right,left),rural)
+    let fast=ridge_lerp(0.345,rates.left*left,rural)
+    let share=if lane==0 {outside} else if lane==1 {1.0-outside-fast} else {fast}
+    let slow=ridge_lerp(0.91,2665.0/3397.0,left)
+    let heavy=if lane==0 {slow} else if lane==1 {1.0-slow} else {0.0}
+    let fade=if lane==2 {left} else {1.0}
+    let vehicles=total*share*fade
+    (vehicles,std.f64.min(vehicles,trucks*heavy))
+}
+
+// Deterministic cargo slots let a rig keep its identity as it moves
+// into or out of a district. The leftmost stream is cars only.
+priv fn trip_north_truck(key:i32,lane:i32)->bool {
+    lane<2 && grain(key,5105+lane)<(if lane==0 {12288i32} else {4096})
+}
+
+priv fn trip_north_admit(at:f64,rates:TripRates,lane:i32,key:i32,truck:bool)->f64 {
+    let (total,rigs)=trip_north_rate(at,rates,lane)
+    // 2400 slots/hour per stream. 3/16 of the right and 1/16 of the
+    // middle are available for freight. Thin each class separately.
+    let slots=if lane==0 {450.0f64} else if lane==1 {150.0} else {0.0}
+    if truck && slots==0.0 {return 0.0}
+    let probability=if truck {rigs/slots} else {(total-rigs)/(2400.0-slots)}
+    if probability<=0.0 {return 0.0}
+    let sample=grain(key,1968+lane).to_f64()/65536.0
+    let width=std.f64.min(1.0/48.0,2.0*probability)
+    roof_curve((probability-sample)/width+0.5)
+}

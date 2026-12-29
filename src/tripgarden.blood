@@ -1,0 +1,106 @@
+namespace projector
+
+// TRV1 is a sparse 4 m supplement to TRL1 with four individual
+// 2 m vegetation support bits per cell. Zero blocks lie beyond the
+// surveyed ribbon. A class is evidence, never an identified species.
+const TRIP_PLANT_BYTES:u64=10322496
+const TRIP_PLANT_INDEX:u64=898624
+
+fn trip_plant_valid(data:[u8])->bool {
+    if data.len()!=TRIP_PLANT_BYTES {return false}
+    let refs=[0x31565254u32,10322496,32611,380928,3763200,576,480,512,7020,64,
+        36812,898624,256,4,2,0xa7743ed1]
+    for j in 0u64..16 {if std.bytes.load_u32_le(data,4*j)!=refs[j] {return false}}
+    std.hash.crc32c(data)==0x36712d3d
+}
+
+@inline
+fn trip_plant_block(d:[u8],id:u64,x:i32,y:i32)->u64 {
+    if d.len()!=TRIP_PLANT_BYTES || id==0 || id>7020 {return 0}
+    let slot=((y&63)>>3)*8+((x&63)>>3)
+    let b=basin_pair(d,64+2*((id-1)*64+slot.to_u64()))
+    if b==0 || b>36812 {return 0}
+    TRIP_PLANT_INDEX+(b-1)*256
+}
+
+priv fn trip_bed(kind:u32,base:u32,day:u32)->u32 {
+    let tones=[0x000000u32,0x9e8763,0x948460,0x7c854b,0x798444,0x4f613b,0x8e994f,0,
+        0x765b4e,0xb2825e,0xe2c99d,0xccc6b7,0x755f50,0xbca28c,0x725b48,0xe0c89c]
+    let tone=twilight(tones[kind.to_u64()],0x0d111b,day)
+    twilight(tone,base,if kind==12 || kind>=14 {159} else {122})
+}
+
+// Plant locations follow the infrared quadrants. The relief model
+// supplies the ground ink. Only a crown's size, volume and hue vary
+// within its cover group. Continuous turf stays low to the ground.
+priv fn trip_botany(mut g:[u32],v:LaView,l:BasinLight,day:u32,code:u32,site:u32,
+        point:MapPin,base:u32,x:i32,y:i32,tree:bool) {
+    let top=if code==5 {0x849758u32} else if code>=3 {0x92a658}
+        else if code==2 {0x9b955f} else {0xa9a073}
+    let low=if code>=3 {0x2b3c29u32} else {0x453927u32}
+    let leaf=twilight(twilight(top,0x0d1318,day),base,132)
+    let shadow=twilight(twilight(low,0x050a10,day),base,173)
+    let dense=tree || code==5
+    for j in 0i32..4 {
+        let bit=4+(3-j)
+        if site&(1u32<<bit.to_u32())==0 {continue}
+        let h=trip_grain(x*2+((3-j)&1),y*2+((3-j)>>1))
+        if dense && j!=0 && (h&7)>3 {continue}
+        let f=((h>>9)&255).to_f64()/255.0
+        let r=if dense {1.18+f*1.28} else if code==2 || code==4 {0.55+0.61*f}
+            else {0.36+0.51*f}
+        if r*v.zoom<1.48 {continue}
+        let dx=if j&1==0 {1.0} else { -1.0}
+        let dy=if j<2 {1.0} else { -1.0}
+        dx+=((h>>19)&15).to_f64()*0.067-0.5
+        dy+=((h>>23)&15).to_f64()*0.067-0.5
+        let p=MapPin{x:point.x+v.zoom*(0.277079*dx-0.267761*dy),
+            y:point.y-v.zoom*(0.186376*dx+0.195327*dy)}
+        let form=TripPatch{size:r,height:r*(if dense {1.77} else {0.76+0.60*f}),
+            low:shadow,leaf:brighten(leaf,236+((h>>4)&31))}
+        trip_spray(mut g,v,l,p,h,form)
+    }
+}
+
+// Traverse from north to south like the 8 m pass. Roads and surveyed
+// building solids are composited afterwards, masking any ambiguous
+// infrared readings along road edges, viaducts and roofs.
+fn trip_garden(mut g:[u32],v:LaView,l:BasinLight,day:u32,data:[u8],block:u64,
+        x:i32,y:i32,ground:u32,kind:u32) {
+    let start=block+((y&7)*32+(x&7)*2).to_u64()
+    for j in 0i32..4 {
+        let de=(3-j)&1
+        let dn=(3-j)>>1
+        let flags=data[start+(dn*16+de).to_u64()].to_u32()
+        let c=flags&15
+        if c==0 || c==7 || (v.zoom<1.9 && c!=5 && kind!=1) {continue}
+        let east=x*2+de
+        let north=y*2+dn
+        let p=la_xy(v,380930.0+4.0*east.to_f64(),3763202.0+4.0*north.to_f64(),0.0)
+        if !grand_in(p,5.0*v.zoom) {continue}
+        let soil=trip_bed(c,ground,day)
+        let wide=1.08*v.zoom
+        let alpha=if c==14 || c==15 {142} else if c>=8 {94} else {82}
+        if v.zoom>=2.6 {
+            la_oval(mut g,[],p,wide,wide*0.73,soil,alpha)
+        }
+        if c<=5 && flags>=16 {
+            trip_botany(mut g,v,l,day,c,flags,p,ground,east,north,kind==1)
+        } else if c==12 || c==13 {
+            let h=trip_grain(east,north)
+            if (h&3)==0 {
+                let rock=TripPatch{size:0.46+((h>>11)&15).to_f64()/18.0,height:0.63,
+                    leaf:brighten(soil,290),low:brighten(soil,161),rock:true}
+                trip_spray(mut g,v,l,p,h,rock)
+            }
+        }
+    }
+}
+
+test "TRV1 patches require the registered elevation and material editions" {
+    assert !trip_plant_valid([])
+    assert trip_plant_block([],1,0,0)==0
+    assert trip_plant_block([],7021,0,0)==0
+    assert trip_bed(8,0xc19873,256)!=trip_bed(10,0xc19873,256)
+    assert trip_bed(8,0x0d111b,0)==0x0d111b
+}

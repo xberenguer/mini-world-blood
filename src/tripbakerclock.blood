@@ -1,0 +1,62 @@
+namespace projector
+
+// NOAA 1991–2020 normals, USC00040436 (Baker, CA), tenths of °F.
+// Each pair is the normal daily minimum and maximum. See BAKER.md.
+const BAKER_NORMALS:[(i32,i32);12]=[
+    (347i32,630i32),(398,688),(463,766),(528,838),(620,932),(715,1038),
+    (780,1096),(762,1080),(683,1006),(540,871),(417,723),(333,618)
+]
+
+@derive(Copy)
+struct BakerDay {cool:i64,warm:i64,low:f64,high:f64}
+
+priv fn baker_normal(t:VegasTime)->(f64,f64) {
+    let feb=vegas_january(t.year+1)-vegas_january(t.year)-337
+    let lengths=[31i32,feb,31,30,31,30,31,31,30,31,30,31]
+    let i=(t.month-1).to_u64()
+    let delta=2*t.day-1-lengths[i]
+    let j=(i+(if delta>=0 {1u64} else {11}))%12
+    let f=std.i32.abs(delta).to_f64()/(lengths[i]+lengths[j]).to_f64()
+    let a=BAKER_NORMALS[i]
+    let b=BAKER_NORMALS[j]
+    ((a.0.to_f64()+f*(b.0-a.0).to_f64())*0.1,(a.1.to_f64()+f*(b.1-a.1).to_f64())*0.1)
+}
+
+// Anchor each day at 20:00 UTC, around Pacific solar noon. The
+// sunrise and maximum are absolute instants even on clock changes.
+priv fn baker_day(day:i64)->BakerDay {
+    let t=pacific_date(day*86400000+72000000,35.266484,4.0*(116.072774-115.1728))
+    let (low,high)=baker_normal(t)
+    let dawn=day*86400000+60000*(t.dawn-t.offset).to_i64()
+    let heat=day*86400000+60000*((t.sunset+t.dawn)/2+180-t.offset).to_i64()
+    // An illustrative warm or cool spell spanning a few days. Both
+    // extrema move together. The departure time never seeds weather.
+    let front=(day/4).to_i32()
+    let mix=roof_curve((day%4).to_f64()/4.0)
+    let bias=((1.0-mix)*grain(front,436).to_f64()+mix*grain(front+1,436).to_f64())/8192.0-4.0
+    BakerDay{cool:dawn,warm:heat,low:low+bias,high:high+bias}
+}
+
+priv fn baker_cool(now:i64,a:BakerDay,b:BakerDay)->f64 {
+    let f=(now-a.warm).to_f64()/(b.cool-a.warm).to_f64()
+    // More cooling shortly after sunset, then level out before dawn.
+    let w=f+0.16*std.f64.sin(std.f64.PI*f)
+    b.low+(a.high-b.low)*0.5*(1.0+std.f64.cos(std.f64.PI*w))
+}
+
+// Seasonal fallback for the roadside display. This is a simulation.
+fn baker_temperature(now:i64)->f64 {
+    let ms=std.num.clamp(now,TRIP_FIRST,TRIP_LAST)
+    let n=(ms-28800000)/86400000
+    let d=baker_day(n)
+    if ms<d.cool {return baker_cool(ms,baker_day(n-1),d)}
+    if ms>d.warm {return baker_cool(ms,d,baker_day(n+1))}
+    let f=(ms-d.cool).to_f64()/(d.warm-d.cool).to_f64()
+    d.low+(d.high-d.low)*0.5*(1.0-std.f64.cos(std.f64.PI*f))
+}
+
+priv fn baker_fahrenheit(now:i64,temperature_f:Option<f64>)->i32 {
+    let .Some(f)=temperature_f else {return std.f64.round(baker_temperature(now)).to_i32()}
+    if !(f>= -60.0 && f<=160.0) {return std.f64.round(baker_temperature(now)).to_i32()}
+    std.num.clamp(std.f64.round(f).to_i32(),0,134)
+}

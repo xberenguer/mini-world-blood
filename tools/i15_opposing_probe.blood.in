@@ -1,0 +1,167 @@
+namespace projector
+
+// Standalone public-pack proof. The host, wallpaper and live scene are
+// never started. Exercise the real camera, vehicle and ASCII conversion.
+pub fn main()->u8 {provide {std.sys.Host} {return opposing_probe()}}
+
+priv fn opposing_probe()->u8 needs {std.sys.Stdio,std.sys.Fs,std.sys.Clock} {
+    let south=la_read("i15-route.bin",I15_BYTES)
+    let north=la_read("i15-return.bin",I15_RETURN_BYTES)
+    let roads=la_read("i15-streets.bin",TRIP_STREET_BYTES)
+    if !i15_route_valid(south) || !i15_return_valid(north) ||
+            !trip_index_valid(roads,true) {return 1}
+    let daylight=1781640083500i64
+    let visible=[TripOther{};224]
+    let most=0u64
+    let samples=0u64
+    let rigs=0u64
+    for i in 0u64..4274 {
+        let d=i15_sample(south,i.to_f64()*100.0)
+        let v=trip_camera(south,TripDrive{pin:d},1.5)
+        let n=trip_opposite_pack(mut visible,v,north,roads,d,daylight+i.to_i64()*4000)
+        if n>=visible.len() {return 2}
+        if d.stage!=2 && d.stage!=4 && n!=0 {return 3}
+        most=std.num.max(most,n)
+        samples+=n
+        for j in 0u64..n {
+            let q=visible[j].car
+            let p=i15_return_sample(north,q.at)
+            if (p.stage!=3 && p.stage!=5) || p.stage+d.stage!=7 ||
+                    p.de*q.de+p.dn*q.dn<0.96 {return 4}
+            if j>0 && q.depth<visible[j-1].car.depth {return 5}
+            if q.truck {rigs+=1;if q.side<0.0 {return 6}}
+            if q.side<0.0 && return_lane_count(q.at)<3 {return 7}
+            let spot=trip_opposite_axle(north,roads,q.at,q.side)
+            if spot.fade<=0.0 || spot.ground.x!=q.ground.x || spot.ground.y!=q.ground.y ||
+                    std.f64.abs(spot.shift)>16.0 {return 8}
+            let (body,ground)=trip_opposite_deck(north,q)
+            if body<=0.0 || (ground<=0.0 && visible[j].light>0) {return 9}
+            for k in 0u64..j {
+                let other=visible[k].car
+                if other.side==q.side && std.f64.abs(other.at-q.at)<23.0 {return 10}
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("4274 poses · ${samples} visible · ${rigs} articulated · peak ${most}")
+    if most==0 || samples==0 || rigs==0 {return 11}
+    for (m,s,start) in [
+            (3368.5f64,423142.9f64,1781596800000i64),(3368.5,423142.9,1781640000000),
+            (49763.4,376739.0,1782039600000),(49763.4,376739.0,1781906400000),
+            (62600.8,363898.6,1782039600000),(62600.8,363898.6,1781906400000),
+            (142275.81,284285.21,1782039600000),(142275.81,284285.21,1781906400000)] {
+        if !opposing_hour(south,north,roads,m,s,start) {return 18}
+    }
+    let field=Vec.filled(1280*832,0x46525au32)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(512*238,0u64)
+    for zoom in [1.5f64,7.0,14.0] {
+        let passes=0u64
+        let seen=0u64
+        let elapsed=0u64
+        let peak=0u64
+        for now in [daylight,1790394048500i64] {
+            for m in [5200.0f64,25500.0,62000.0,73344.19,142275.81,196000.0,
+                    243700.0,297000.0,325265.30,335000.0,350000.0,378000.0,400000.0,418000.0] {
+                let d=i15_sample(south,m)
+                let v=trip_camera(south,TripDrive{pin:d},zoom)
+                let (light,_)=trip_light(now,v)
+                for k in 0i64..12 {
+                    let start=std.sys.Clock.now()
+                    let n=trip_opposing(mut field,v,north,roads,d,light,now+313*k)
+                    elapsed+=std.sys.Clock.now()-start
+                    seen+=n
+                    peak=std.num.max(peak,n)
+                    passes+=1
+                }
+            }
+        }
+        let scale=(zoom*1000.0).to_i32()
+        let mean=elapsed/1000/passes
+        std.sys.Stdio.eprintln("zoom ${scale} · ${passes} draws · ${seen} visible · peak ${peak} · mean ${mean} us")
+        if seen==0 {return 12}
+        let d=i15_sample(south,142275.81)
+        let v=trip_camera(south,TripDrive{pin:d},zoom)
+        let (light,_)=trip_light(daylight,v)
+        for i in 0u64..field.len() {field[i]=0xab9c89}
+        let nroads=trip_secondary(mut field,roads,v,256)
+        trip_trunk(mut field,south,v,d.metre,256)
+        if nroads<=0 || convert(mut pixels,field,mut keys)<0 {return 13}
+        let before=keys[0..512*238].to_vec()
+        if trip_opposing(mut field,v,[],roads,d,light,daylight)!=0 ||
+                trip_opposing(mut field,v,north,[],d,light,daylight)!=0 {return 14}
+        if convert(mut pixels,field,mut keys)!=0 {return 15}
+        let n=trip_opposing(mut field,v,north,roads,d,light,daylight)
+        if convert(mut pixels,field,mut keys)<0 || !ascii_frame(pixels) {return 16}
+        let changed=0u64
+        for i in 0u64..keys.len() {if keys[i]!=before[i] {changed+=1}}
+        std.sys.Stdio.eprintln("Baker · zoom ${scale} · ${n} vehicles · ${changed} changed cells")
+        if n==0 || changed==0 {return 17}
+    }
+    0
+}
+
+// Count the vehicles that cross one fixed northbound station during
+// an hour. This tests arrivals before the view and clearance masks.
+// Compare the same hour to 120 actual camera samples at each scale.
+priv fn opposing_hour(south:[u8],north:[u8],roads:[u8],m:f64,s:f64,start:i64)->bool needs {std.sys.Stdio} {
+    let d=i15_sample(south,m)
+    let date=vegas_date(start)
+    let hour=date.hour.to_f64()
+    let phase=trip_period(start,24)
+    let target=0.0f64
+    let cargo=0.0f64
+    let count=0u64
+    let trucks=0u64
+    let speed=0.0f64
+    let clearance=99.0f64
+    for lane in 0i32..3 {
+        let travel=trip_north_clock(s,lane,false)
+        let first=std.f64.floor((phase-travel)/1.5).to_i32()-1
+        let last=first+2404
+        let previous= -100.0f64
+        for j in first..last {
+            let key=(j%65536+65536)%65536
+            let seconds=travel+1.5*j.to_f64()+trip_north_offset(key,lane)-phase
+            if seconds<0.0 || seconds>=3600.0 {continue}
+            let r=trip_north_rates(date.weekday,hour+seconds/3600.0)
+            let (volume,rigs)=trip_north_rate(s,r,lane)
+            target+=volume/2400.0
+            cargo+=rigs/2400.0
+            let truck=trip_north_truck(key,lane)
+            if trip_north_admit(s,r,lane,key,truck)<0.5 {continue}
+            clearance=std.f64.min(clearance,seconds-previous)
+            previous=seconds
+            count+=1
+            if truck {trucks+=1}
+            speed+=trip_north_clock(travel+0.5,lane,true)-trip_north_clock(travel-0.5,lane,true)
+        }
+    }
+    if count==0 || clearance<1.135 || std.f64.abs(count.to_f64()-target)>0.20*target+20.0 {return false}
+    let want=std.f64.round(target).to_i32()
+    let freight=std.f64.round(cargo).to_i32()
+    let kph=std.f64.round(3.6*speed/count.to_f64()).to_i32()
+    let station=m.to_i32()
+    std.sys.Stdio.eprintln("SB side ${station} · ${start} · target ${want}/${freight} · admitted ${count}/${trucks} · mean ${kph} km/h")
+    let near=[TripOther{};224]
+    let sample=0u64
+    for zoom in [1.5f64,7.0,14.0] {
+        let v=trip_camera(south,TripDrive{pin:d},zoom)
+        let peak=0u64
+        let total=0u64
+        let large=0u64
+        for j in 0i64..120 {
+            let n=trip_opposite_pack(mut near,v,north,roads,d,start+j*30000)
+            if n>=near.len() {return false}
+            for i in 0u64..n {
+                if near[i].car.alpha<128 {continue}
+                total+=1
+                if near[i].car.truck {large+=1}
+            }
+            peak=std.num.max(peak,n)
+        }
+        let scale=(zoom*1000.0).to_i32()
+        std.sys.Stdio.eprintln("  zoom ${scale} · 120 samples ${total}/${large} · peak ${peak}")
+        sample+=total
+    }
+    sample>0
+}

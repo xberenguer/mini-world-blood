@@ -1,20 +1,20 @@
 namespace projector
 
 struct TripMap {
-    // Optional desktop extension. The independent drive still opens all
-    // four official files without the registered opposing layer.
     opposite:Vec<u8>=Vec.filled(0,0u8)
     route:Vec<u8>,land:Vec<u8>,streets:Vec<u8>,buildings:Vec<u8>
+    heights:Vec<u8>,north:Vec<u8>,plants:Vec<u8>,wash:Vec<u8>
 }
 
 struct TripFrame {
-    field:Vec<u32>,sheet:Vec<u32>,slopes:Vec<f64>,depth:Vec<u16>,pixels:Vec<u32>,keys:Vec<u64>
+    field:Vec<u32>,sheet:Vec<u32>,slopes:Vec<f64>,profile:Vec<i32>,depth:Vec<u16>,pixels:Vec<u32>,keys:Vec<u64>
     plan:Vec<TripStation>,start:i64=0,car:TripDrive=TripDrive{},view:LaView=LaView{}
 }
 
 fn trip_frame()->TripFrame {
     TripFrame{field:Vec.filled(1280*832,0u32),sheet:Vec.filled(TRIP_STEP*TRIP_STEP,0u32),
-        slopes:Vec.filled(110*110,0.0f64),depth:Vec.filled(1280*832,0u16),
+        slopes:Vec.filled(110*110,0.0f64),profile:Vec.filled(TRIP_STEP*TRIP_STEP,0i32),
+        depth:Vec.filled(1280*832,0u16),
         pixels:Vec.filled(2560*1664,0u32),keys:Vec.filled(512*238,0u64),
         plan:Vec.filled(TRIP_STATIONS,TripStation{})}
 }
@@ -23,7 +23,11 @@ fn trip_map_valid(map:TripMap)->bool {
     if !i15_route_valid(map.route) || !trip_index_valid(map.land,false) ||
             !trip_index_valid(map.streets,true) {return false}
     for i in 64u64..TRIP_BASE {if map.land[i]!=map.streets[i] {return false}}
-    map.buildings.len()==0 || trip_buildings_valid(map.buildings)
+    (map.buildings.len()==0 || trip_buildings_valid(map.buildings)) &&
+        (map.heights.len()==0 || trip_height_valid(map.heights)) &&
+        (map.wash.len()==0 || trip_wash_valid(map.wash)) &&
+        (map.north.len()==0 || i15_return_valid(map.north)) &&
+        (map.plants.len()==0 || (map.heights.len()==TRIP_HEIGHT_BYTES && trip_plant_valid(map.plants)))
 }
 
 fn trip_prepare(mut frame:TripFrame,route:[u8],ms:i64)->bool {
@@ -36,29 +40,6 @@ fn trip_prepare(mut frame:TripFrame,route:[u8],ms:i64)->bool {
     true
 }
 
-// Only known overhead crossings occlude the vehicle. At a crossing
-// that occurs twice, the later pass may be on the upper surface.
-priv fn trip_decks(mut g:[u32],route:[u8],v:LaView,s:f64,day:u32) {
-    for deck in TRIP_SPANS {
-        if std.f64.abs(deck.metre-s)>4500.0 {continue}
-        let p=i15_sample(route,deck.metre)
-        if std.f64.abs(p.east-v.east)>2400.0/v.zoom+deck.reach ||
-            std.f64.abs(p.north-v.north)>2400.0/v.zoom+deck.reach {continue}
-        let dx=deck.de*deck.reach
-        let dy=deck.dn*deck.reach
-        let a=la_xy(v,p.east-dx,p.north-dy,0.0)
-        let b=la_xy(v,p.east+dx,p.north+dy,0.0)
-        let scale=std.f64.sqrt((a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y))/(2.0*deck.reach)
-        let across=(0.277079*0.195327+0.267761*0.186376)*v.zoom*v.zoom/scale
-        let lanes=std.num.clamp((deck.width/3.8).to_i32(),1,10)
-        let ink=LaStroke{kind:7,flags:37,lanes:lanes,half:deck.width*0.5,phase:0.0,
-            first:true,last:true,
-            body:twilight(0x85827e,0x2b2931,day),curb:twilight(0xc5bcb1,0x4a4749,day),
-            paint:twilight(0xe6e2d6,0x868486,day),median:twilight(0xdfac5c,0x8e714d,day)}
-        la_band(mut g,a,b,ink,scale,across)
-    }
-}
-
 fn trip_render(mut frame:TripFrame,map:TripMap,ms:i64,elapsed:i64,zoom:f64)->bool {
     if !std.f64.is_finite(zoom) || zoom<1.5 || zoom>14.0 ||
         !trip_prepare(mut frame,map.route,ms) {return false}
@@ -68,8 +49,14 @@ fn trip_render(mut frame:TripFrame,map:TripMap,ms:i64,elapsed:i64,zoom:f64)->boo
     let now=ms+car.elapsed
     let (light,sun)=trip_light(now,v)
     let day=((light.level+128)/256).to_u32()
-    if !trip_land(mut frame.field,mut frame.sheet,mut frame.slopes,map.land,v,sun,now,day) {return false}
-    let roads=trip_secondary(mut frame.field,map.streets,v,day)
+    if !trip_land(mut frame.field,mut frame.sheet,mut frame.slopes,
+        mut frame.profile,map.land,map.heights,v,sun,now,day) {return false}
+    if map.heights.len()==TRIP_HEIGHT_BYTES {
+        trip_scrub(mut frame.field,map.land,map.plants,frame.sheet,v,light,day)
+    }
+    let _=trip_wash(mut frame.field,v,map.wash,day,0,now)
+    let roads=trip_secondary_bridged(mut frame.field,map.streets,v,day,i15_return_count(map.north)>0)
+    let _=trip_wash_ford(mut frame.field,v,map.wash,day,0,now)
     trip_trunk(mut frame.field,map.route,v,car.pin.metre,day)
     let buildings=map.buildings.len()==TRIP_BUILDING_BYTES
     if buildings {
@@ -81,15 +68,28 @@ fn trip_render(mut frame:TripFrame,map:TripMap,ms:i64,elapsed:i64,zoom:f64)->boo
         if buildings {256u32} else {0})
     if buildings {la_building_light(mut frame.field,mut frame.depth,light)}
     trip_cajon(mut frame.field,v,light,now)
+    trip_baker(mut frame.field,v,light,now)
     trip_station_ground(mut frame.field,map.route,v,light)
+    if map.north.len()==I15_RETURN_BYTES {
+        let _=trip_opposing(mut frame.field,v,map.north,map.streets,car.pin,light,now)
+    }
     trip_companions(mut frame.field,v,map.route,car.pin.metre,light,now)
     let p=MapPin{x:car.pin.east,y:car.pin.north}
     trip_car_turn(mut frame.field,v,p,car.pin.de,car.pin.dn,light,car.braking,car.turn,now)
     trip_station_roof(mut frame.field,map.route,v,light,now)
-    trip_decks(mut frame.field,map.route,v,car.pin.metre,day)
-    if buildings {
+    trip_route_decks(mut frame.field,map.route,map.north,v,car.pin.metre,day)
+    if map.buildings.len()==TRIP_BUILDING_BYTES {
         trip_building_bodies(mut frame.field,mut frame.depth,map.buildings,v,light)
         la_building_relief(mut frame.field,frame.depth,v,light)
+    }
+    if map.heights.len()==TRIP_HEIGHT_BYTES && light.strength>0 {
+        let rad=trip_extent(v)
+        let col=((((v.east-380928.0)/8.0).to_i32()-rad)>>2)-1
+        let row=((((v.north-3763200.0)/8.0).to_i32()-rad)>>2)-1
+        let span=((rad*2+2)>>2)+5
+        if trip_horizon(mut frame.slopes,map.land,map.heights,col,row,span,sun) {
+            trip_mountain_cast(mut frame.field,frame.slopes,v,col,row)
+        }
     }
     frame.car=car
     frame.view=v
