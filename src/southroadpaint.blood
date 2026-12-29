@@ -202,7 +202,13 @@ fn south_driving(mut view:[u32],pan:Pan,selected:i64,motion:i64,t:VegasTime,even
 
 fn scheduled_driving(mut view:[u32],pan:Pan,selected:i64,motion:i64,t:VegasTime,event:ArenaGame,
         mut marks:[u64],through:bool,mut books:[SouthBook])->i32 {
-    if !beyond_plate(pan) || view.len()!=1280*832 || !south_streets_visible(pan) {return 0}
+    let stream=UrbanPass{}
+    south_project(mut view,pan,selected,motion,t,event,mut marks,through,mut books,mut stream)
+}
+
+fn south_project(mut view:[u32],pan:Pan,selected:i64,motion:i64,t:VegasTime,event:ArenaGame,
+        mut marks:[u64],through:bool,mut books:[SouthBook],mut stream:UrbanPass)->i32 {
+    if stream.n==0 && (!beyond_plate(pan) || view.len()!=1280*832 || !south_streets_visible(pan)) {return 0}
     // During a held dial, the selected date can jump by many seconds
     // per paint. Keep dispatch and signals on the same detail clock.
     let clock=south_clock(motion,(0,0))
@@ -225,21 +231,21 @@ fn scheduled_driving(mut view:[u32],pan:Pan,selected:i64,motion:i64,t:VegasTime,
         // illustrative streams on the continuous mainline drivers.
         if through && (id==SOUTH_I15_SB || id==SOUTH_I15_NB) {continue}
         let road=south_route(id)
-        if !south_in_frame(road,pan) {continue}
+        if !urban_road(stream,road,pan) {continue}
         let demand=south_demand(road,clock)
         demand.route=id
         demand.event=event
         demand.stadium=stadium
         if id<=SOUTH_STRIP_NB {
             demand.shift=strip
-            workzone_paint(mut view,mut marks,pan,road,motion,day,strip.power)
+            if stream.n==0 {workzone_paint(mut view,mut marks,pan,road,motion,day,strip.power)}
         } else if trop.site!=0 && tropicana_route(id,trop.site) {
             demand.site=trop.site
             demand.shift=trop.shift
-            tropicana_paint(mut view,mut marks,pan,road,trop,motion,t)
+            if stream.n==0 {tropicana_paint(mut view,mut marks,pan,road,trop,motion,t)}
         }
         // Curb signals and work lights have separate footprints.
-        let lanes=if south_cars_visible(road,pan) {road.lanes} else {0}
+        let lanes=if !pan.road_backdrop && (stream.n>0 || south_cars_visible(road,pan)) {road.lanes} else {0}
         for lane in 0i32..lanes {
             let offset=south_offset(road,lane)
             let route=if shift && lane==0 && id==SOUTH_I15_NB {SouthRestriction.I15Work} else {SouthRestriction.Open}
@@ -257,18 +263,25 @@ fn scheduled_driving(mut view:[u32],pan:Pan,selected:i64,motion:i64,t:VegasTime,
                     else if demand.site==0 {workzone_offset(id,car.metres,strip.power)}
                     else {tropicana_offset(id,lane,car.metres,trop)}
                 let p=south_lane_point(road,car.metres,offset+drift,mut segment)
-                if (p.x<1376.0 && p.y<828.0) || p.x<left || p.y<top || p.x>left+1288.0 || p.y>top+840.0 {continue}
+                if (p.x<1376.0 && p.y<828.0) || (stream.n==0 && (p.x<left || p.y<top || p.x>left+1288.0 || p.y>top+840.0)) {continue}
                 let exposed=south_bands(mut bands,road,lane,metre)
                 if exposed<0 {continue}
                 let edge=std.num.min(metre,road.length-metre)
                 let fade=if edge>=16 {256i32} else {lamp_fade(edge,16)}
                 if fade<=0 {continue}
+                if stream.n>0 {
+                    if p.x>=1380.0 || p.y>=832.0 {
+                        if urban_mark(mut stream,p,car,fade,[],bands[..exposed.to_u64()]) {total+=1}
+                    }
+                    continue
+                }
                 if south_car_pixels(mut view,pan,p,car,day,fade,bands[..exposed.to_u64()]) {
                     total+=1
                     region_mark(mut marks,p.x.to_i32()-pan.x/2,p.y.to_i32()-pan.y/2,5)
                 }
             }
         }
+        if stream.n>0 {continue}
         let curb=south_offset(road,road.lanes-1)+4.25
         for k in 0u64..road.stops {
             let g=road.gates[k]
