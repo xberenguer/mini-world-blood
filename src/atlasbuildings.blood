@@ -5,7 +5,7 @@ namespace projector
 // Mojave terrain, with no substitute houses, windows or night emitters.
 struct AtlasDriveScene {
     ground:AtlasGround=AtlasGround{}
-    depth:Vec<u16>=Vec.filled(0,0u16)
+    layer:AtlasRoofs=AtlasRoofs{}
     foreground:bool=false
 }
 
@@ -41,61 +41,115 @@ priv fn atlas_drive_solids(data:[u8],v:LaView,light:BasinLight)->bool {
     false
 }
 
-priv fn atlas_drive_foreground(mut g:[u32],mut state:AtlasDriveScene,mut saved:[u32],
-        data:[u8],l:AtlasDriveLens,mesh:[MapPin],light:BasinLight) {
-    let v=l.v
-    let gain=atlas_drive_gain(v.zoom,0.22,0.44)
-    if gain==0 || g.len()!=1280*832 || (gain<256 && saved.len()!=g.len()) ||
-            !atlas_drive_solids(data,v,light) {return}
-    if state.depth.len()!=g.len() {state.depth=Vec.filled(1280*832,0u16)}
-    else {for z in mut state.depth {z=0}}
-    if gain<256 {copy_pixels(mut saved,0,g,0,g.len())}
+// Roof and cast geometry depends only on the registered camera and sun.
+// A worker can resolve it while the other thread prepares roads and land.
+// Copying the finished pixels back never changes the order of the layers.
+struct AtlasRoofs {
+    rgb:Vec<u32>=Vec.filled(0,0u32)
+    z:Vec<u16>=Vec.filled(0,0u16)
+    shadow:Vec<u16>=Vec.filled(0,0u16)
+}
+
+priv fn atlas_drive_roofs(mut layer:AtlasRoofs,data:[u8],l:AtlasDriveLens,mesh:[MapPin],light:BasinLight) {
+    if layer.rgb.len()!=1280*832 {
+        layer.rgb=Vec.filled(1280*832,0u32)
+        layer.z=Vec.filled(1280*832,0u16)
+        layer.shadow=Vec.filled(1280*832,0u16)
+    } else {
+        for z in mut layer.z {z=0}
+        for s in mut layer.shadow {s=0}
+    }
     if light.strength>0 && (light.shift.x!=0.0 || light.shift.y!=0.0) {
-        trb_pass(mut g,mut state.depth,data,v,light,true,.Some(l),mesh)
-        la_building_light(mut g,mut state.depth,light)
+        trb_pass(mut layer.rgb,mut layer.shadow,data,l.v,light,true,.Some(l),mesh)
     }
-    trb_pass(mut g,mut state.depth,data,v,light,false,.Some(l),mesh)
-    la_building_relief(mut g,state.depth,v,light)
-    if gain<256 {
-        for i in 0u64..g.len() {
-            if g[i]!=saved[i] {g[i]=twilight(g[i],saved[i],gain)}
-        }
+    trb_pass(mut layer.rgb,mut layer.z,data,l.v,light,false,.Some(l),mesh)
+    la_building_relief(mut layer.rgb,layer.z,l.v,light)
+}
+
+priv fn atlas_drive_resolve(mut g:[u32],layer:AtlasRoofs,gain:u32,light:BasinLight) {
+    if layer.z.len()!=g.len() || layer.shadow.len()!=g.len() || layer.rgb.len()!=g.len() {return}
+    let strength=std.num.clamp(light.strength,0,100).to_u32()
+    for i in 0u64..g.len() {
+        let mask=layer.shadow[i]
+        let solid=layer.z[i]>0
+        if !solid && mask==0 {continue}
+        let color=if solid {layer.rgb[i]} else {la_shaded_ground(g[i],mask,strength)}
+        g[i]=if gain==256 {color} else {twilight(color,g[i],gain)}
     }
-    state.foreground=true
+}
+
+priv fn atlas_drive_worker(queue:std.sync.Channel<AtlasRoofs>,data:[u8],l:AtlasDriveLens,
+        mesh:[MapPin],light:BasinLight)->AtlasRoofs {
+    let layer=match queue.try_recv() {.Ok(c)=>move c,_=>AtlasRoofs{}}
+    atlas_drive_roofs(mut layer,data,l,mesh,light)
+    layer
+}
+
+priv fn atlas_drive_floor(mut g:[u32],mut ground:AtlasGround,map:TripMap,l:AtlasDriveLens,
+        ms:i64,phase:i64,mesh:[MapPin])->bool {
+    if l.warp {atlas_ground_mesh(mut g,mut ground,map.land,l.v,ms,mesh)}
+    else {atlas_ground(mut g,mut ground,map.land,l.v,ms)}
+    atlas_drive_mesh(mut g,map.route,map.streets,l.q,ms,phase,mesh)
 }
 
 // The open drive only supplies ground-level traffic. Where a raised wall
 // or roof is in front, restore its original lit color, including at night.
 fn atlas_drive_occlude(mut g:[u32],base:[u32],state:AtlasDriveScene) {
-    if !state.foreground || state.depth.len()!=g.len() || base.len()!=g.len() {return}
+    if !state.foreground || state.layer.z.len()!=g.len() || base.len()!=g.len() {return}
     for i in 0u64..g.len() {
-        if state.depth[i]>0 {g[i]=base[i]}
+        if state.layer.z[i]>0 {g[i]=base[i]}
     }
 }
 
-fn atlas_drive_sheet(mut g:[u32],mut state:AtlasDriveScene,mut saved:[u32],map:TripMap,
-        q:EarthView,ms:i64,phase:i64,mesh:[MapPin])->bool {
+priv fn atlas_drive_begin(mut state:AtlasDriveScene,map:TripMap,q:EarthView)->Option<AtlasDriveLens> {
     state.foreground=false
-    let .Some(l)=atlas_drive_lens(q) else {return false}
+    let .Some(l)=atlas_drive_lens(q) else {return .None}
     if map.streets.len()!=TRIP_STREET_BYTES || map.land.len()!=TRIP_LAND_BYTES ||
-        i15_count(map.route)==0 || !atlas_drive_tiles(map.streets,l) {return false}
-    if l.warp {atlas_ground_mesh(mut g,mut state.ground,map.land,l.v,ms,mesh)}
-    else {atlas_ground(mut g,mut state.ground,map.land,l.v,ms)}
-    if !atlas_drive_mesh(mut g,map.route,map.streets,q,ms,phase,mesh) {return false}
+        i15_count(map.route)==0 || !atlas_drive_tiles(map.streets,l) {return .None}
+    .Some(l)
+}
+
+fn atlas_drive_sheet(mut g:[u32],mut state:AtlasDriveScene,map:TripMap,
+        q:EarthView,ms:i64,phase:i64,mesh:[MapPin])->bool needs {std.tasks.Tasks} {
+    let .Some(l)=atlas_drive_begin(mut state,map,q) else {return false}
+    let gain=atlas_drive_gain(l.v.zoom,0.22,0.44)
     let (light,_)=trip_light(ms,l.v)
-    atlas_drive_foreground(mut g,mut state,mut saved,map.buildings,l,mesh,light)
-    true
+    if gain==0 || !atlas_drive_solids(map.buildings,l.v,light) {
+        return atlas_drive_floor(mut g,mut state.ground,map,l,ms,phase,mesh)
+    }
+    let ok=false
+    // The owner may already be running both LA terrain readers. A narrow
+    // pool always has a sequential path, including single-core hosts.
+    if std.tasks.Tasks.width()>3 {
+        let queue=std.sync.Channel<AtlasRoofs>.new(1)
+        let _=queue.try_send(move state.layer)
+        state.layer=AtlasRoofs{}
+        scope {
+            let work=fork {atlas_drive_worker(queue,map.buildings,l,mesh,light)}
+            ok=atlas_drive_floor(mut g,mut state.ground,map,l,ms,phase,mesh)
+            state.layer=std.tasks.Task.join_ok(move work)
+        }
+        std.sync.Channel.close(queue)
+        std.sync.Channel.release(move queue)
+    } else {
+        ok=atlas_drive_floor(mut g,mut state.ground,map,l,ms,phase,mesh)
+        atlas_drive_roofs(mut state.layer,map.buildings,l,mesh,light)
+    }
+    if ok {
+        atlas_drive_resolve(mut g,state.layer,gain,light)
+        state.foreground=true
+    }
+    ok
 }
 
 test "Atlas drive keeps foreground solids in front of moving lanes and clears them on departure" {
     let g=[4u32,5,6,7]
     let base=[0x122332u32,0x919aaa,0x11,0]
-    let city=AtlasDriveScene{foreground:true,depth:Vec.filled(4,0u16)}
-    city.depth[2]=70
+    let city=AtlasDriveScene{foreground:true,layer:AtlasRoofs{z:Vec.filled(4,0u16)}}
+    city.layer.z[2]=70
     atlas_drive_occlude(mut g,base,city)
     assert g[0]==4 && g[1]==5 && g[2]==0x11 && g[3]==7
-    let scratch=[0u32;4]
-    assert !atlas_drive_sheet(mut g,mut city,mut scratch,atlas_empty_drive(),EarthView{},0,0,[])
+    assert atlas_drive_begin(mut city,atlas_empty_drive(),EarthView{}) is .None
     g[2]=6
     atlas_drive_occlude(mut g,base,city)
     assert !city.foreground && g[2]==6
