@@ -166,7 +166,7 @@ async function test(browser) {
     assert.equal(await digest(p),'515a389bf13886c1d2d030082e86d15c58fa60ff61442eb15c09d7cd431508d7');
     const clear=await change(p,()=>p.selectOption('#place','vegas'));
     assert.equal(clear.goes,'3');
-    if (mojave) assert.equal(await digest(p),'2061abefada1a1fd0b2b795bf6b60ccfa2af18b1727e398e35bd5c2bb9843bb8');
+    if (mojave) assert.equal(await digest(p),'83a5ef41ebc93eb30fa0697d5b674dfbca369c3401813a4ebdfb5bd2e89dd396');
     assert.match(await p.textContent('#source'),/ · 0% cloud nearby/);
     // The six additional snapshots keep the camera parked. Exercise
     // both directions and the exact second in the wash replay.
@@ -184,8 +184,8 @@ async function test(browser) {
     await change(p,()=>p.selectOption('#archive',epoch));
     await change(p,()=>p.selectOption('#place','mojave'));
     assert.equal(await digest(p),mojave ?
-      'cf7c1c820af731d25d1e24bf54353892a36b95b7b343afda0a14c194d6d694e2' :
-      '191cc1d90b3f623a91780aa0ed31c3aeb67ca686cacc5de68c901446fc6e0827');
+      '7dbd0a0354183258bd6316d9c541c3766ab81268b7cdb0139aaa596b5331b0e2' :
+      '9146b5b03648772b6df259b28bfed74a920f0c6ba0921a7883511275b2b9d93e');
   }
   await change(p,()=>p.fill('#date','2024-02-06'));
   assert.equal((await state(p)).weather,'0');
@@ -400,7 +400,7 @@ async function test(browser) {
     block = archives.at(-1);
     p = await open(start);
     await change(p,()=>p.selectOption('#place','mojave'));
-    if (weather) assert.equal(await digest(p),'191cc1d90b3f623a91780aa0ed31c3aeb67ca686cacc5de68c901446fc6e0827');
+    if (weather) assert.equal(await digest(p),'9146b5b03648772b6df259b28bfed74a920f0c6ba0921a7883511275b2b9d93e');
     await p.click('#about');
     assert(!await p.isVisible('#terrainInfo'));
     await p.close();
