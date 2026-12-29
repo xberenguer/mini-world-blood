@@ -1,0 +1,79 @@
+namespace projector
+
+// A narrow painted band between two projected points. Integrate its
+// coverage across the smaller dimension so movement below a pixel
+// is still visible to the shared character fitter.
+priv fn la_brush(mut g:[u32],d:[u16],v:LaView,a:MapPin,b:MapPin,
+        width:f64,ink:u32,power:i32,rail:bool) {
+    if width<=0.0 || power<=0 {return}
+    let z=std.f64.max(0.3,width*0.5)
+    if std.f64.min(a.x,b.x)>1280.0+z || std.f64.max(a.x,b.x)< -1.0-z ||
+            std.f64.min(a.y,b.y)>832.0+z || std.f64.max(a.y,b.y)< -1.0-z {return}
+    let h=std.f64.abs(a.x-b.x)>=std.f64.abs(a.y-b.y)
+    let ax=if h {a.x} else {a.y}
+    let ay=if h {a.y} else {a.x}
+    let bx=if h {b.x} else {b.y}
+    let by=if h {b.y} else {b.x}
+    let start=std.f64.min(ax,bx)
+    let end=std.f64.max(ax,bx)
+    let first=std.num.max(0,std.f64.floor(start).to_i32())
+    let last=std.num.min(if h {1279i32} else {831},std.f64.ceil(end).to_i32())
+    if first>last {return}
+    let slope=if std.f64.abs(bx-ax)<0.000001 {0.0f64} else {(by-ay)/(bx-ax)}
+    for i in first..=last {
+        let u=i.to_f64()
+        let cap=std.f64.min(1.0,std.f64.min(u-start+1.0,end-u+1.0))
+        let mid=ay+slope*(std.f64.clamp(u,start,end)-ax)
+        let lo=std.num.max(0,std.f64.ceil(mid-z-0.5).to_i32())
+        let hi=std.num.min(if h {831i32} else {1279},std.f64.floor(mid+z+0.5).to_i32())
+        if lo>hi {continue}
+        for j in lo..=hi {
+            let y=if h {j} else {i}
+            let x=if h {i} else {j}
+            let k=(1280*y+x).to_u64()
+            if d.len()>0 && d[k]!=0 && (!rail || !af_behind(v,x,y,d[k])) {continue}
+            let amount=std.f64.clamp(z+0.5-std.f64.abs(mid-j.to_f64()),0.0,std.f64.min(1.0,2.0*z))
+            let mix=(power.to_f64()*amount*cap+0.5).to_u32()
+            if mix>0 {g[k]=twilight(ink,g[k],mix)}
+        }
+    }
+}
+
+// A convex projected face on the ground or in the inhabited layer.
+// Where the depth buffer is present, preserve all nearer structures.
+priv fn la_plane(mut g:[u32],d:[u16],a:MapPin,b:MapPin,c:MapPin,e:MapPin,ink:u32,power:i32) {
+    la_plane_above(mut g,d,a,b,c,e,ink,power,0)
+}
+
+// For a surveyed horizontal surface on shared level ground a lower
+// wall at the same sample lies behind it. Depth stores decimetres + 1.
+priv fn la_plane_above(mut g:[u32],d:[u16],a:MapPin,b:MapPin,c:MapPin,e:MapPin,
+        ink:u32,power:i32,below:u16) {
+    if power<=0 {return}
+    let ring=[a,b,c,e,a]
+    let top=832i32
+    let bottom=0i32
+    for p in ring {
+        let y=std.f64.ceil(p.y).to_i32()
+        top=std.num.min(top,y)
+        bottom=std.num.max(bottom,y)
+    }
+    for y in std.num.max(0,top)..std.num.min(bottom,832) {
+        let lo=1280i32
+        let hi=0i32
+        for i in 0u64..4 {
+            let p=ring[i]
+            let q=ring[i+1]
+            if (p.y<=y.to_f64())==(q.y<=y.to_f64()) {continue}
+            let x=std.f64.ceil(p.x+(y.to_f64()-p.y)*(q.x-p.x)/(q.y-p.y)).to_i32()
+            lo=std.num.min(lo,x)
+            hi=std.num.max(hi,x)
+        }
+        for x in std.num.max(0,lo)..std.num.min(1280,hi) {
+            let k=(y*1280+x).to_u64()
+            if d.len()==0 || d[k]<=below {
+                g[k]=if power==256 {ink} else {twilight(ink,g[k],power.to_u32())}
+            }
+        }
+    }
+}

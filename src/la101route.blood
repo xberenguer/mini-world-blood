@@ -1,0 +1,90 @@
+namespace projector
+
+// US 101, North Alameda Street to North Bonnie Brae Street. The pilot
+// follows the three continuous through lanes on each side. Indices are
+// zero based road records in the validated downtown LAR1 edition.
+@derive(Copy)
+struct LaKnot {east:f64=0.0,north:f64=0.0,metres:f64=0.0,record:u64=0}
+
+priv fn la_knots(mut path:[LaKnot],roads:[u8],ids:[u64],freeway:bool)->u64 {
+    if path.len()<=ids.len() || !la_road_header(roads) {return 0}
+    let last=LaKnot{}
+    for i in 0u64..ids.len() {
+        let at=LA_ROAD_START+16*ids[i]
+        let e=la_metres(roads,at)
+        let n=la_metres(roads,at+2)
+        if freeway {
+            if roads[at+9]!=8 || roads[at+11]&38!=36 || roads[at+12]<3 {return 0}
+        } else if roads[at+9]!=4 || roads[at+11]&7!=0 || roads[at+12]<3 {return 0}
+        if i>0 && (e!=last.east || n!=last.north) {return 0}
+        path[i]=LaKnot{east:e,north:n,metres:last.metres,record:ids[i]}
+        let de=la_metres(roads,at+4)-e
+        let dn=la_metres(roads,at+6)-n
+        if de==0.0 && dn==0.0 {return 0}
+        last=LaKnot{east:e+de,north:n+dn,metres:last.metres+std.f64.sqrt(de*de+dn*dn)}
+    }
+    path[ids.len()]=last
+    ids.len()+1
+}
+
+fn la_101_path(mut path:[LaKnot],roads:[u8],south:bool)->u64 {
+    if south {
+        la_knots(mut path,roads,[
+            9261u64,9397,9399,9398,9396,9024,9373,9374,9375,9732,9230,9231,
+            9232,9233,9234,9235,9236,9237,9238,9239,9240,9241,9371,9372,
+            9394,9395,9107,9725,9012,9013,9014,9015,9016,9017,9018,9877,
+            9186,9767,9763,9764,9189,9190,9191,9192,9193,9194,9195,9196,
+            9264,9265,9317,9390,9391,9357,9358,9359,9360,9361,9362],true)
+    } else {
+        la_knots(mut path,roads,[
+            9063u64,9064,9065,9066,9067,9068,9069,9070,9071,9072,9073,9074,
+            9075,9076,9389,9366,9367,9363,9364,9365,9266,9108,9109,9110,
+            9111,9112,9113,9114,9115,9116,9117,9118,9722,9185,9878,9879,
+            9880,9006,9007,9008,9009,9010,9011,9724,9187,9188,9083,9084,
+            9085,9086,9087,9088,9089,9090,9091,9092,9093,9094,9095,9318,
+            9729,9025,9026,9027,9028,9262,9263],true)
+    }
+}
+
+priv fn la_road_sample(path:[LaKnot],s:f64)->MapPin {
+    let lo=0u64
+    let hi=path.len()-1
+    while lo+1<hi {
+        let m=(hi+lo)/2
+        if path[m].metres<=s {lo=m} else {hi=m}
+    }
+    let a=path[lo]
+    let b=path[hi]
+    let k=(s-a.metres)/(b.metres-a.metres)
+    MapPin{x:a.east+(b.east-a.east)*k,y:a.north+(b.north-a.north)*k}
+}
+
+priv fn la_101_taper(x:f64)->f64 {
+    let u=std.f64.clamp(x,0.0,1.0)
+    u*u*(3.0-2.0*u)
+}
+
+@derive(Copy)
+struct LaVehiclePin {east:f64=0.0,north:f64=0.0,de:f64=0.0,dn:f64=0.0}
+
+fn la_101_inside(south:bool,s:f64)->f64 {
+    // A fourth lane and short exit lanes flank the three through
+    // streams. Ease them inward where the mapped opposing axes close
+    // to 10.12 m near the Four Level and 11.48 m near Broadway.
+    let wide=if south {1.0-la_101_taper((s-1230.0)/84.0)+la_101_taper((s-2530.0)/125.0)}
+        else {1.0-la_101_taper((s-838.0)/116.0)+la_101_taper((s-2227.0)/65.0)}
+    3.22+2.08*wide
+}
+
+fn la_101_pin(path:[LaKnot],south:bool,lane:i32,s:f64)->LaVehiclePin {
+    let a=la_road_sample(path,s-2.5)
+    let b=la_road_sample(path,s+2.5)
+    let e=b.x-a.x
+    let n=b.y-a.y
+    let inv=1.0/std.f64.sqrt(e*e+n*n)
+    let side=(la_101_inside(south,s)-3.54*lane.to_f64())*inv
+    LaVehiclePin{east:0.5*(a.x+b.x)-n*side,north:0.5*(a.y+b.y)+e*side,de:e*inv,dn:n*inv}
+}
+
+fn la_101_entry(south:bool)->f64 {if south {25.45} else {397.95}}
+fn la_101_exit(south:bool)->f64 {if south {3165.54} else {3530.65}}

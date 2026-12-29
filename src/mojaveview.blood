@@ -1,0 +1,113 @@
+namespace projector
+
+@derive(Copy,Eq)
+struct MojaveView {
+    ms:i64=1768507200000,east:i32=512000,north:i32=3886000
+    scale:i32=300,route:bool=false
+}
+
+// Metres per source sample. At 300 the overview spans the survey width,
+// with the freeway endpoints both in view. At 25, 32 km fits across.
+// Stops near an edge keep the complete camera inside the measured area.
+fn mojave_camera(q:MojaveView)->MojaveView {
+    let scale=std.num.clamp(q.scale,25,300)
+    let w=640*scale
+    let h=416*scale
+    MojaveView{ms:q.ms,east:std.num.clamp(q.east,320000+w,704000-w),
+        north:std.num.clamp(q.north,3712000+h,4032000-h),scale:scale,route:q.route}
+}
+
+@derive(Copy,Eq)
+struct MojaveAxis {lo:u64=0,hi:u64=0,weight:u32=0}
+
+// Half metres keep both even and odd scales centred. Each site
+// represents the centre of a 200 m square, including the perimeter.
+@inline
+fn mojave_axis(d:i32,n:i32)->MojaveAxis {
+    let x=std.num.clamp(d,0,(n-1)*400)
+    let left=x/400
+    MojaveAxis{lo:left.to_u64(),hi:std.num.min(left+1,n-1).to_u64(),
+        weight:((x%400*256+200)/400).to_u32()}
+}
+
+// Start at the upper left. Dividing a signed camera delta first
+// would move the western and northern halves one sample toward centre.
+// Keep the fractional position on the chord until the final division.
+fn mojave_bin(distance:i32,change:i32,j:i32,count:i32,scale:i32)->i32 {
+    let numerator=distance.to_i64()*count.to_i64()+change.to_i64()*j.to_i64()
+    if numerator<0 {return -1}
+    (numerator/(scale.to_i64()*count.to_i64())).to_i32()
+}
+
+// An optional map key traces the surveyed corridor as a single line.
+// A projected road is much thinner than the overview's font grid. This
+// diagram is deliberately exaggerated and never appears by default.
+priv fn mojave_trace(q:MojaveView,mut surface:[u32]) {
+    let last=mojave_road_point(0)
+    for k in 1u64..MOJAVE_ROAD_COUNT {
+        let next=mojave_road_point(k)
+        let dx=next.east-last.east
+        let dy=next.north-last.north
+        let count=2*(next.metre-last.metre)/q.scale+1
+        for j in 0i32..count {
+            let x=mojave_bin(640*q.scale+last.east-q.east,dx,j,count,q.scale)
+            let y=mojave_bin(416*q.scale+q.north-last.north, -dy,j,count,q.scale)
+            if x<2 || x>=1278 || y<2 || y>=830 {continue}
+            for yy in y-1..y+2 {
+                for xx in x-1..x+2 {
+                    let at=(yy*1280+xx).to_u64()
+                    surface[at]=0xffcc68
+                }
+            }
+        }
+        last=next
+    }
+}
+
+fn mojave_project(ground:[u32],view:MojaveView,mut surface:[u32])->bool {
+    if ground.len()!=1920*1600 || surface.len()!=1280*832 {return false}
+    let q=mojave_camera(view)
+    let x_axis=[MojaveAxis{};1280]
+    let x0=(q.east-q.scale*640-320000)*2+q.scale-200
+    let y0=(4032000-q.north-q.scale*416)*2+q.scale-200
+    for x in 0i32..1280 {
+        x_axis[x.to_u64()]=mojave_axis(x0+x*2*q.scale,1920)
+    }
+    for y in 0i32..832 {
+        let a=mojave_axis(y0+y*2*q.scale,1600)
+        let upper=ground[a.lo*1920..a.lo*1920+1920]
+        let lower=ground[a.hi*1920..a.hi*1920+1920]
+        let row=y.to_u64()*1280
+        for x in 0u64..1280 {
+            let col=x_axis[x]
+            let top=twilight(upper[col.hi],upper[col.lo],col.weight)
+            let bottom=twilight(lower[col.hi],lower[col.lo],col.weight)
+            surface[row+x]=twilight(bottom,top,a.weight)
+        }
+    }
+    if q.route {mojave_trace(q,mut surface)}
+    true
+}
+
+struct MojaveAtlas {
+    plane:Vec<u32>,surface:Vec<u32>,keys:Vec<u64>,pixels:Vec<u32>
+    stamp:i64=0
+}
+
+fn mojave_atlas()->MojaveAtlas {
+    MojaveAtlas{plane:Vec.filled(1920*1600,0u32),surface:Vec.filled(1280*832,0u32),
+        keys:Vec.filled(512*238,0u64),pixels:Vec.filled(2560*1664,0u32)}
+}
+
+// Caller owns one validated measurement pack per atlas. The normal
+// city allocates none of this state. Nothing draws over the font.
+fn mojave_frame(mut atlas:MojaveAtlas,data:[u8],q:MojaveView)->bool {
+    if data.len()!=MOJAVE_FILE || q.ms<1577836800000 || q.ms>4102444800000 {return false}
+    if atlas.stamp!=q.ms {
+        if !mojave_plane(data,q.ms,mut atlas.plane) {return false}
+        atlas.stamp=q.ms
+    }
+    if !mojave_project(atlas.plane,q,mut atlas.surface) {return false}
+    let changed=convert(mut atlas.pixels,atlas.surface,mut atlas.keys)
+    changed>=0
+}

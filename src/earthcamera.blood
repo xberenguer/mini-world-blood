@@ -1,0 +1,77 @@
+namespace projector
+
+// Camera angles in degrees, altitude in metres above a mean-radius
+// sphere. At zero input only the light moves. The chart is north-up.
+const EARTH_RADIUS:f64=6371008.8
+const EARTH_FOCAL:f64=970.0
+const EARTH_RAD:f64=0.017453292519943295
+
+@derive(Copy)
+struct EarthView {ms:i64=1798488000000,lat:f64=35.0,lon:f64= -117.0,alt:f64=11700000.0}
+
+@derive(Copy)
+struct EarthLens {
+    s:f64=0.0,c:f64=1.0,lon:f64=0.0,above:f64=0.0,far:f64=0.0
+    front:f64=0.0,side:f64=0.0,axis:f64=0.0
+}
+
+@derive(Copy)
+struct EarthHit {
+    lat:f64=0.0,lon:f64=0.0,cos_lat:f64=1.0,limb:f64= -1.0
+    sun:MojaveSun=MojaveSun{}
+}
+
+// Half-open longitude. A crossing of 180 degrees changes the chart
+// coordinate only. Both sides of the texture are neighbours.
+@inline
+fn earth_wrap(degrees:f64)->f64 {
+    degrees-360.0*std.f64.floor((degrees+180.0)/360.0)
+}
+
+fn earth_lens(q:EarthView)->EarthLens {
+    let lat=std.f64.clamp(q.lat,-90.0,90.0)*EARTH_RAD
+    let angle=earth_wrap(q.lon)*EARTH_RAD
+    let sky=mojave_sky(q.ms)
+    let spin=angle+117.0*EARTH_RAD
+    let c=std.f64.cos(spin)
+    let s=std.f64.sin(spin)
+    let h=std.f64.clamp(q.alt,50.0,15600000.0)/EARTH_RADIUS
+    EarthLens{s:std.f64.sin(lat),c:std.f64.cos(lat),lon:angle,
+        above:h,far:h*(2.0+h),front:sky.meridian*c+sky.east*s,
+        side:sky.east*c-sky.meridian*s,axis:sky.pole}
+}
+
+// Intersect a view ray with the near surface. Rationalising the smaller
+// root keeps a street-level target stable despite the size of the Earth.
+// limb is the cosine between local vertical and the ray to the camera.
+@inline
+fn earth_ray(l:EarthLens,x:f64,y:f64)->EarthHit {
+    let u=(x-640.0)/EARTH_FOCAL
+    let v=(416.0-y)/EARTH_FOCAL
+    let slope=u*u+v*v
+    let disc=1.0-l.far*slope
+    if disc<0.0 {return EarthHit{}}
+    let t=l.far/(1.0+l.above+std.f64.sqrt(disc))
+    let z=1.0+l.above-t
+    let e=t*u
+    let n=t*v
+    let horizontal=l.c*z-l.s*n
+    let vertical=l.s*z+l.c*n
+    let length=std.f64.sqrt(horizontal*horizontal+e*e)
+    let axial=length<0.00000000001
+    let s=if axial {0.0} else {e/length}
+    let c=if axial {1.0} else {horizontal/length}
+    let meridian=l.front*c+l.side*s
+    let sun=MojaveSun{up:vertical*l.axis+length*meridian,
+        east:l.side*c-l.front*s,north:l.axis*length-vertical*meridian}
+    let d=if axial {0.0} else {std.f64.atan2(e,horizontal)}
+    EarthHit{lat:std.f64.atan2(vertical,length)/EARTH_RAD,
+        lon:earth_wrap((l.lon+d)/EARTH_RAD),cos_lat:length,
+        limb:std.f64.sqrt(disc/(1.0+slope)),sun:sun}
+}
+
+fn earth_focus(q:EarthView,x:f64,y:f64)->EarthView {
+    let hit=earth_ray(earth_lens(q),x,y)
+    if hit.limb<0.0 {return q}
+    EarthView{ms:q.ms,lat:hit.lat,lon:hit.lon,alt:q.alt}
+}

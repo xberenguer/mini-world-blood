@@ -1,0 +1,130 @@
+namespace projector
+
+test "LA Angels Flight opens on Pacific weekdays and weekends after an empty positioning move" {
+    assert af_trip(1700683200000-86400000).power==0 && af_trip(1700683200000).power==256
+    for opening in [1709217900000i64,1772977500000,1793544300000,1798382700000,1798469100000] {
+        let close=opening+(AF_CLOSE-AF_OPEN).to_i64()
+        let staged=af_trip(opening-55000)
+        assert af_trip(opening-120000).power==0 && af_trip(opening-120000).olivet==AF_REST
+        assert staged.olivet>AF_BOTTOM && staged.olivet<AF_REST && staged.up==0
+        let first=af_trip(opening)
+        assert first.power==256 && first.up>0 && first.age<= -33000 && first.age>= -51000
+        assert std.f64.abs(first.olivet-AF_BOTTOM)<0.00001
+        let last=af_trip(close-1)
+        assert last.age>AF_RIDE+22000 && last.olivet==AF_BOTTOM
+        assert af_trip(close).down==0 && af_trip(close+32000).olivet>AF_BOTTOM
+        assert af_trip(close+90000).power==0 && af_trip(close+90000).olivet==AF_REST
+    }
+}
+
+test "LA Angels Flight varies demand and limits the two anniversary dates to one occurrence" {
+    let sunday=vegas_date(1798408800000)
+    let monday=vegas_date(1798495200000)
+    assert af_runs(sunday,false)==6 && af_runs(monday,false)==4
+    assert af_trip(1798754400000).up>=8 && af_trip(1830290400000).up<8
+    assert af_trip(1798920000000).talk==0 && af_trip(1798923600000).talk==256
+    assert af_trip(1798927200000).talk==0 && af_trip(1798923600000+365*86400000i64).talk==0
+    for day in [1798382700000i64,1798469100000,1798754400000-26100000] {
+        let previous=AF_BOTTOM
+        let trips=0i32
+        let moving=false
+        for i in 0i32..54900 {
+            let r=af_trip(day+i.to_i64()*1000)
+            let underway=r.age>=0 && r.age<AF_RIDE
+            if underway && !moving {trips+=1}
+            moving=underway
+            assert std.f64.abs(previous-r.olivet)<1.14
+            previous=r.olivet
+        }
+        assert trips==(if day==1798382700000 {250i32} else if day==1798469100000 {218} else {366})
+    }
+}
+
+test "LA Angels Flight registration and paired 75 second runs stay clear through the turnout" {
+    let v=LaView{}
+    let a=af_rail(v,0.0,0.0,0.0)
+    let b=af_rail(v,AF_SPAN,0.0,0.0)
+    let low=la_ground(v,a.x,a.y)
+    let high=la_ground(v,b.x,b.y+0.2725*AF_SPAN*AF_GRADE)
+    assert std.f64.abs(low.x+643.755)<0.01 && std.f64.abs(low.y+286.067)<0.01
+    assert std.f64.abs(high.x+710.955)<0.01 && std.f64.abs(high.y+232.854)<0.01
+    let last=AF_BOTTOM
+    let speed=0.0
+    for j in 0i32..=7500 {
+        let trip=af_trip(1798408836217+j.to_i64()*10)
+        let south=af_carriage(trip, -1.0)
+        let north=af_carriage(trip,1.0)
+        assert std.f64.abs(south.s+north.s-AF_BOTTOM-AF_TOP)<0.00001
+        assert std.f64.abs(af_lane(6.0,1.0)-af_lane(6.0, -1.0)-0.762)<0.00001
+        if std.f64.abs(south.s-north.s)<8.75 {assert north.t-south.t>2.2}
+        let v0=(trip.olivet-last)*100.0
+        assert v0>= -0.0001 && v0<1.14
+        assert std.f64.abs(speed-v0)<0.002
+        last=trip.olivet
+        speed=v0
+    }
+    assert speed<0.001 && std.f64.abs(last-AF_TOP)<0.001
+}
+
+test "LA Angels Flight casts only in daylight and respects occlusion by foreground buildings" {
+    let g=Vec.filled(1280*832,0x9ea683u32)
+    let d=Vec.filled(g.len(),65535u16)
+    let v=LaView{east: -677.355,north: -259.46,zoom:8.0}
+    la_angels_flight(mut g,d,v,BasinLight{},1798408873717)
+    for pixel in g {assert pixel==0x9ea683}
+    let rear=af_rail(v,42.0,0.0,2.0)
+    let edge=af_rail(v,82.0,0.0,4.0)
+    assert af_behind(v,rear.x.to_i32(),rear.y.to_i32(),53)
+    assert !af_behind(v,rear.x.to_i32(),rear.y.to_i32(),156)
+    assert af_behind(v,edge.x.to_i32(),edge.y.to_i32(),434)
+    assert !af_behind(v,edge.x.to_i32(),edge.y.to_i32(),500)
+    for k in mut d {k=0}
+    for ms in [1798444800000i64,1782068400000,1797883200000] {
+        let light=basin_light(vegas_date(ms),Conditions{})
+        let a=af_rail(v,20.0,0.0,0.0)
+        let b=af_rail(v,25.0,0.0,0.0)
+        af_cast(mut g,d,v,light,a,b,2.6,2.0)
+        let count=0i32
+        for ink in mut g {
+            if ink!=0x9ea683 {count+=1}
+            ink=0x9ea683
+        }
+        assert (count>0)==(ms!=1798444800000)
+    }
+    assert !af_visible(LaView{zoom:0.0}) && !af_visible(LaView{east:1800.0,north:1800.0,zoom:12.0})
+}
+
+test "LA Angels Flight pans, clips, rewinds and projects only printable cells" {
+    let bg=0x4b5862u32
+    let a=Vec.filled(1280*832,bg)
+    let b=Vec.filled(a.len(),bg)
+    let d=Vec.filled(a.len(),0u16)
+    let v=LaView{east: -677.355,north: -259.46,zoom:12.0}
+    let ms=1798426884121i64
+    let light=basin_light(vegas_date(ms),Conditions{})
+    la_angels_flight(mut a,d,v,light,ms)
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    assert project(mut out,a,mut keys,mut tiles)==512*238 && ascii_frame(out)
+    for (dx,dy) in [(17i32, -7i32),(627,0),( -642,3),(0,385),(0, -493),(0,0)] {
+        let q=la_ground(v,640.0+dx.to_f64(),416.0+dy.to_f64())
+        let pan=LaView{east:q.x,north:q.y,zoom:v.zoom}
+        for c in mut b {c=bg}
+        la_angels_flight(mut b,d,pan,light,ms)
+        for j in 0i32..832 {
+            let y=j+dy
+            if y<0 || y>=832 {continue}
+            for i in 0i32..1280 {
+                let x=i+dx
+                if x>=0 && x<1280 {assert b[(j*1280+i).to_u64()]==a[(y*1280+x).to_u64()]}
+            }
+        }
+    }
+    for now in [ms-15400,ms,ms+12000,ms] {
+        for c in mut b {c=bg}
+        la_angels_flight(mut b,d,v,light,now)
+        assert project(mut out,b,mut keys,mut tiles)>40 && ascii_frame(out)
+        if now==ms {assert project(mut out,a,mut keys,mut tiles)==0}
+    }
+}

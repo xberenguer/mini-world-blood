@@ -201,3 +201,160 @@ test "Mountain sequences are time bounded, camera exact and cropped in native di
     assert view_proof_args(["--mountain-sequence","1798437600000","0","0","2","1","1","1","2560","1663"]) is .None
     assert view_proof_args(["--mountain-sequence","1798437600000","0","0","2","1","1","1","2559","1664"]) is .None
 }
+
+fn mojave_args(args:[str])->Option<MojaveView> {
+    if (args.len()!=5 && args.len()!=6) || args[0]!="--mojave-view" ||
+            (args.len()==6 && args[5]!="--route") {return .None}
+    let .Some(ms)=view_integer(args[1],1577836800000,4102444800000) else {return .None}
+    let .Some(east)=view_integer(args[2],320000,704000) else {return .None}
+    let .Some(north)=view_integer(args[3],3712000,4032000) else {return .None}
+    let .Some(scale)=view_integer(args[4],25,300) else {return .None}
+    .Some(mojave_camera(MojaveView{ms:ms,east:east.to_i32(),north:north.to_i32(),
+        scale:scale.to_i32(),route:args.len()==6}))
+}
+
+fn mojave_proof(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    let .Some(q)=mojave_args(args) else {
+        std.sys.Stdio.eprintln("Use --mojave-view TIMEMS EAST NORTH SCALE [--route] · UTM zone 11N · metres per sample 25..300")
+        return 1
+    }
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("mojave.bin",MOJAVE_FILE)?}
+        catch {std.sys.IoError {..}=>{
+            std.sys.Stdio.eprintln("Need a local mojave.bin survey in the working directory")
+            return 3
+        }}
+    let data=std.bytes.Bytes.into_vec(move bytes)
+    if !mojave_valid(data) {
+        std.sys.Stdio.eprintln("Invalid or incomplete mojave.bin")
+        return 3
+    }
+    let atlas=mojave_atlas()
+    if !mojave_frame(mut atlas,data,q) || !ascii_frame(atlas.pixels) {
+        std.sys.Stdio.eprintln("Could not verify all 121,856 ASCII cells")
+        return 4
+    }
+    if ppm_write("mojave.ppm",atlas.pixels,MapBox{left:0,top:0,right:2560,bottom:1664},true)!=0 {
+        std.sys.Stdio.eprintln("Cannot write mojave.ppm")
+        return 5
+    }
+    std.sys.Stdio.eprintln("mojave.ppm · 2560 × 1664 ASCII · UTC ms ${q.ms} · UTM 11N ${q.east} ${q.north} · ${q.scale} m per sample · route ${q.route}")
+    0
+}
+
+// Integer microdegrees preserve street locations across native and web runs.
+fn earth_args(args:[str])->Option<EarthView> {
+    if args.len()!=5 || args[0]!="--earth-view" {return .None}
+    let .Some(ms)=view_integer(args[1],1577836800000,4102444800000) else {return .None}
+    let .Some(lat)=view_integer(args[2],-90000000,90000000) else {return .None}
+    let .Some(lon)=view_integer(args[3],-180000000,180000000) else {return .None}
+    let .Some(alt)=view_integer(args[4],50,15600000) else {return .None}
+    .Some(EarthView{ms:ms,lat:lat.to_f64()/1000000.0,
+        lon:lon.to_f64()/1000000.0,alt:alt.to_f64()})
+}
+
+fn earth_proof(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    let .Some(q)=earth_args(args) else {
+        std.sys.Stdio.eprintln("Use --earth-view TIMEMS LAT_MICRODEG LON_MICRODEG ALT_METRES")
+        return 1
+    }
+    let bytes=try {std.sys.Fs.read_regular_bounded_nofollow("earth.bin",EARTH_FILE)?}
+        catch {std.sys.IoError {..}=>{
+            std.sys.Stdio.eprintln("Place the EAR1 earth.bin survey in the working directory")
+            return 3
+        }}
+    let data=std.bytes.Bytes.into_vec(move bytes)
+    if !earth_valid(data) {
+        std.sys.Stdio.eprintln("Invalid or incomplete earth.bin")
+        return 3
+    }
+    let screen=Vec.filled(1280*832,0u32)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(512*238,0u64)
+    if !earth_surface(mut screen,data,q) || convert(mut pixels,screen,mut keys)<0 ||
+            !ascii_frame(pixels) {
+        std.sys.Stdio.eprintln("Earth projection failed printable ASCII verification")
+        return 4
+    }
+    if ppm_write("earth.ppm",pixels,MapBox{left:0,top:0,right:2560,bottom:1664},true)!=0 {
+        std.sys.Stdio.eprintln("Cannot write earth.ppm")
+        return 5
+    }
+    std.sys.Stdio.eprintln("earth.ppm · 2560 × 1664 ASCII · UTC ms ${q.ms}")
+    0
+}
+
+// A plate is meaningful only at its measured crop. Never substitute
+// arbitrary photographs or load artwork from a browser request.
+fn la_wallpaper_ready(file:str,size:u64,crc:u32)->bool needs {std.sys.Fs} {
+    let b=try {std.sys.Fs.read_regular_bounded_nofollow(file,size)?}
+        catch {std.sys.IoError {..}=>return false}
+    b.view_of().len()==size && std.hash.crc32c(b.view_of())==crc
+}
+
+fn la_pair_ready()->bool needs {std.sys.Fs} {
+    la_wallpaper_ready("la-city-1.jpg",22426418,0x2f0c24d2) &&
+        la_wallpaper_ready("la-city-2.jpg",24471365,0x7ee3b3a2)
+}
+
+struct LaCapture {ms:i64=0,view:LaView=LaView{},personal:bool=false}
+
+fn la_capture(args:[str])->Option<LaCapture> {
+    if (args.len()!=5 && args.len()!=6) || args[0]!="--la-view" ||
+            (args.len()==6 && args[5]!="--personal") {return .None}
+    let .Some(ms)=view_integer(args[1],1577836800000,4102444800000) else {return .None}
+    let .Some(east)=view_integer(args[2],-65288000,62712000) else {return .None}
+    let .Some(north)=view_integer(args[3],-56814000,39186000) else {return .None}
+    let .Some(z)=view_integer(args[4],16,48000) else {return .None}
+    .Some(LaCapture{ms:ms,view:LaView{east:east.to_f64()/1000.0,north:north.to_f64()/1000.0,
+        zoom:z.to_f64()/1000.0},personal:args.len()==6})
+}
+
+fn la_read(path:str,n:u64)->Vec<u8> needs {std.sys.Fs} {
+    let blob=try {std.sys.Fs.read_regular_bounded_nofollow(path,n)?}
+        catch {std.sys.IoError {..}=>return Vec.filled(0,0u8)}
+    std.bytes.Bytes.into_vec(move blob)
+}
+
+fn la_local_map(move hall:Vec<u32>,move lake:Vec<u32>)->LaSurvey needs {std.sys.Fs} {
+    LaSurvey{basin:la_read("la-basin.bin",LA_BASIN_BYTES),
+        regional:la_read("la-regional-roads.bin",LA_REGIONAL_ROAD_BYTES),
+        cover:la_read("la-cover.bin",LA_COVER_BYTES),
+        southroads:la_read("la-south-roads.bin",LA_SOUTH_ROAD_BYTES),
+        southcover:la_read("la-south-cover.bin",LA_SOUTH_COVER_BYTES),
+        southblocks:la_read("la-south-buildings.bin",LA_SOUTH_BUILDING_BYTES),
+        roofs:la_read("la-roofs.bin",LA_ROOF_BYTES),
+        relief:la_read("la-ground.bin",LA_GROUND_BYTES),roads:la_read("la-roads.bin",LA_ROAD_BYTES),
+        echo:la_read("la-echo-roads.bin",LA_ECHO_ROAD_BYTES),
+        buildings:la_read("la-buildings.bin",LA_BUILDING_BYTES),
+        park:la_read("la-echo-buildings.bin",LA_PARK_BUILDING_BYTES),hall:move hall,lake:move lake}
+}
+
+fn la_proof(q:LaCapture,move map:LaSurvey)->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    if !la_valid(map) {
+        std.sys.Stdio.eprintln("Place the matching LA surveys in the working directory")
+        return 3
+    }
+    let scene=la_new_scene()
+    if !la_render(mut scene,map,q.view,q.ms) || !ascii_frame(scene.pixels) {
+        std.sys.Stdio.eprintln("LA projection failed printable ASCII verification")
+        return 4
+    }
+    if ppm_write("la.ppm",scene.pixels,MapBox{left:0,top:0,right:2560,bottom:1664},true)!=0 {
+        std.sys.Stdio.eprintln("Cannot write la.ppm")
+        return 5
+    }
+    std.sys.Stdio.eprintln("la.ppm · 2560 × 1664 ASCII · UTC ms ${q.ms} · personal plates ${q.personal}")
+    0
+}
+
+test "LA proof validates camera position, survey scale, exact argument count and wallpaper opt-in" {
+    let .Some(q)=la_capture(["--la-view","1798408836217","-677355","-259460","16000"]) else {assert false;return}
+    assert q.view.east== -677.355 && q.view.north== -259.46 && q.view.zoom==16.0 && !q.personal
+    let .Some(p)=la_capture(["--la-view","1798408836217","0","0","1000","--personal"]) else {assert false;return}
+    assert p.personal
+    assert la_capture(["--la-view","1","0","0","1000"]) is .None
+    assert la_capture(["--la-view","1798408836217","0","0","1000","path"]) is .None
+    assert la_capture(["--la-view","1798408836217","0","0","48001"]) is .None
+    assert la_capture(["--la-view","1798408836217","0","0","15"]) is .None
+    assert la_capture(["--la-view","1798408836217","0","-56814001","1000"]) is .None
+}

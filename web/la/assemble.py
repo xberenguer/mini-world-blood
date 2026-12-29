@@ -1,0 +1,77 @@
+"""Build the LA viewer from an explicit allow-list of public numeric grids."""
+import argparse
+import base64
+import gzip
+import hashlib
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+import os
+
+BASE = Path(__file__).resolve().parent
+PINS = (
+    ("la-ground.bin", 221220, "89443fbb47bee1f0040f53239f054f8b29df8b528f6406ce1a77de422b5d17d6"),
+    ("la-roads.bin", 199934, "fb4eebbd3cf34488b7f269287561e7a05a5ccd303bd4b9e22a129fa7fbdea58d"),
+    ("la-echo-roads.bin", 115138, "0f22d077bd859db7851e4a2296e60b828810df35e3008c970b7184bea6f43ced"),
+    ("la-buildings.bin", 903656, "50ff0c31f4369ad403c46010490412fe8570a5f80cfc88aaa32ab33d186a8ac5"),
+    ("la-echo-buildings.bin", 1055000, "7e9c64a27a511234332fb8d76c3532513cc35118935db9bbb0956688f7fcca1a"),
+    ("la-cover.bin", 3453189, "1363095a59afa4181e988663d89b5b404c6ec37af64633971e9d19c43f15db54"),
+    ("la-south-roads.bin", 176410, "76db0dc4e44c8bf37dc5f13c8cfa1793f072ee14ab13a136695293fa73afc6a9"),
+    ("la-south-cover.bin", 1804752, "d890e4a21955b2eefe741c4cc5a893252ae8964e5f8538a83b1004ec5f71c9d3"),
+    ("la-south-buildings.bin", 1019104, "c3d9d38545001fff7f0c5ce3e3490b1b85a7cb53f13bd5e7c0be211b122349e7"),
+    ("la-roofs.bin", 152248, "228116ecf5ccb895a1f7d9eb68669b73ca444b37517a7792c16f36a180fa8070"),
+    ("la-basin.bin", 58372868, "6c2a34c7708be956132daeac0200a31249ce3a7603b6d7b9bf8c877c64f57baa"),
+    ("la-regional-roads.bin", 5319704, "1737d176752c3f37b7a3ea4947d5d44d993255d6c5e6f4fb016a769f2ede11b7"),
+)
+
+
+def survey(root, pin):
+    name, n, sha = pin
+    p = root / name
+    if p.is_symlink() or not p.is_file() or p.stat().st_size != n:
+        raise ValueError(f"Invalid {name}")
+    data = p.read_bytes()
+    if hashlib.sha256(data).hexdigest() != sha:
+        raise ValueError(f"Unexpected edition of {name}")
+    return data
+
+
+def blob(data):
+    wire = base64.b64encode(gzip.compress(data, compresslevel=6, mtime=0)).decode("ascii")
+    return f'<script type="application/octet-stream" data-size="{len(data)}">{wire}</script>'
+
+
+def script(name):
+    text = (BASE / name).read_text(encoding="utf-8")
+    if "</script" in text.lower():
+        raise ValueError("Script terminator")
+    return text
+
+
+def assemble(wasm, maps, target):
+    if (wasm.is_symlink() or not wasm.is_file() or not 8 <= wasm.stat().st_size <= 10*1024*1024
+            or target.resolve().is_relative_to(BASE.parents[1])):
+        raise ValueError("Need a regular Wasm module and an output outside Git")
+    code = wasm.read_bytes()
+    if not code.startswith(b"\0asm\1\0\0\0"):
+        raise ValueError("Invalid Wasm")
+    html = (BASE / "index.html").read_text(encoding="utf-8")
+    parts = [blob(code)] + [blob(survey(maps, p)) for p in PINS]
+    for mark, value in [("__LA_INPUTS__", "\n".join(parts)), ("__LA_WORKER__", script("worker.js")),
+                        ("__LA_VIEW__", script("view.js"))]:
+        if html.count(mark) != 1:
+            raise ValueError(f"Invalid template marker {mark}")
+        html = html.replace(mark, value)
+    with NamedTemporaryFile(dir=target.parent) as staged:
+        staged.write(html.encode("utf-8"))
+        staged.flush()
+        os.link(staged.name, target)
+    print(target.name, target.stat().st_size, hashlib.sha256(target.read_bytes()).hexdigest())
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("wasm", type=Path)
+    ap.add_argument("maps", type=Path)
+    ap.add_argument("output", type=Path)
+    args = ap.parse_args()
+    assemble(args.wasm, args.maps, args.output)

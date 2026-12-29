@@ -1,0 +1,43 @@
+namespace projector
+
+// Only these three host calls cross the browser boundary. The city and
+// the regional renderer are separate packages with distinct memory.
+extern service AtlasHost {
+    fn read(mut bytes:[u8])->i32="mojave_web_read"
+    fn step(mut words:[i32])->i32="mojave_web_step"
+    fn present(pixels:[u32],stamp:i64,east:i32,north:i32,scale:i32,
+        focus_e:i32,focus_n:i32,height:i32,months:i32,colour:i32,snow:i32)="mojave_web_present"
+}
+
+@export("mojave_web_run")
+pub fn regional()->i32 needs {AtlasHost} {
+    let data=Vec.filled(MOJAVE_FILE,0u8)
+    if AtlasHost.read(mut data)!=1 || !mojave_valid(data) {return 1}
+    let atlas=mojave_atlas()
+    let canvas=Vec.filled(2560*1664,0u32)
+    // Day, millisecond of day, centre easting and northing, metres per
+    // sample, road visibility, optional distance along the surveyed route.
+    let command=[0i32;7]
+    while AtlasHost.step(mut command)>0 {
+        let stamp=command[0].to_i64()*86400000+command[1].to_i64()
+        let target_e=std.num.clamp(command[2],320000,703999)
+        let target_n=std.num.clamp(command[3],3712001,4032000)
+        if command[6]>=0 {
+            let stop=mojave_road_at(command[6].to_f64())
+            target_e=(stop.east+0.5).to_i32()
+            target_n=(stop.north+0.5).to_i32()
+        }
+        let q=mojave_camera(MojaveView{ms:stamp,east:target_e,north:target_n,
+            scale:command[4],route:command[5]!=0})
+        if !mojave_frame(mut atlas,data,q) {return 2}
+        let offset=mojave_focus(target_e,target_n)
+        let point=mojave_sample(data,offset,mojave_phase(stamp))
+        for i in 0u64..canvas.len() {
+            let c=atlas.pixels[i]
+            canvas[i]=0xff000000u32|((c&255)<<16)|(c&65280)|((c>>16)&255)
+        }
+        AtlasHost.present(canvas,stamp,q.east,q.north,q.scale,target_e,target_n,point.height,
+            point.months,point.primary,(point.snow*100.0+0.5).to_i32())
+    }
+    0
+}

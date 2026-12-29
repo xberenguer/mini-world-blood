@@ -1,0 +1,64 @@
+namespace projector
+
+// Walk one row (or column) away from the sun. The height sent to the
+// next row is the larger of this site's surface and the projected
+// up-sun skyline. Interpolate between rays to avoid stair steps. The
+// same sweep crosses all 750 tiles without clearing at tile boundaries.
+@inline
+fn mojave_sight(near:f64,far:f64,fraction:f64,drop:f64,ground:f64)->f64 {
+    std.f64.max(ground,near+(far-near)*fraction-drop)
+}
+
+@inline
+priv fn mojave_grid_vector(grid:[MojaveSun],x:i32,y:i32)->MojaveSun {
+    let k=(y/64*31+x/64).to_u64()
+    let u=((x%64).to_f64()+0.5)/64.0
+    let v=((y%64).to_f64()+0.5)/64.0
+    let a=mojave_sun_mix(grid[k],grid[k+31],v)
+    let b=mojave_sun_mix(grid[k+1],grid[k+32],v)
+    mojave_sun_mix(a,b,u)
+}
+
+// The dominant direction is fixed for traversal only. Ray slopes use
+// the local solar vector at every site, so dawn need not be simultaneous
+// at Las Vegas and Los Angeles. Outside the survey no occluder is known.
+fn mojave_visibility(data:[u8],grid:[MojaveSun],mut mask:[u8])->bool {
+    if data.len()!=MOJAVE_FILE || grid.len()!=806 || mask.len()!=1920*1600 {return false}
+    let midday=mojave_grid_vector(grid,960,800)
+    if midday.up< -0.12 || midday.up>0.90 {return false}
+    let horizontal=std.f64.abs(midday.east)>std.f64.abs(midday.north)
+    let reverse=if horizontal {midday.east>0.0} else {midday.north<0.0}
+    let depth=if horizontal {1920i32} else {1600}
+    let width=if horizontal {1600i32} else {1920}
+    let rays=[0.0f64;3840]
+    for row in 0i32..depth {
+        let here=(row%2*1920).to_u64()
+        let prior=1920u64-here
+        let pos=if reverse {depth-1-row} else {row}
+        for col in 0i32..width {
+            let x=if horizontal {pos} else {col}
+            let y=if horizontal {col} else {pos}
+            let h=mojave_height(data,mojave_cell(x,y)).to_f64()
+            let height=h
+            if row>0 {
+                let ray=mojave_grid_vector(grid,x,y)
+                let along=std.f64.abs(if horizontal {ray.east} else {ray.north})
+                if ray.up> -0.04 && along>0.20 {
+                    let across=if horizontal { -ray.north} else {ray.east}
+                    let at=col.to_f64()+across/along
+                    if at>=0.0 && at<=(width-1).to_f64() {
+                        let left=at.to_u64()
+                        let right=std.num.min(left+1,width.to_u64()-1)
+                        let drop=std.f64.max(0.0,ray.up)*200.0/along
+                        height=mojave_sight(rays[prior+left],rays[prior+right],at-left.to_f64(),drop,h)
+                    }
+                }
+            }
+            rays[here+col.to_u64()]=height
+            // Fade partial coverage over the first 32 vertical metres
+            // to represent a finite 200 m cell on the edge of a shadow.
+            mask[(1920*y+x).to_u64()]=std.f64.clamp(255.0-8.0*(height-h),0.0,255.0).to_u8()
+        }
+    }
+    true
+}
