@@ -6,6 +6,18 @@ inside the original map. It retains every one of the 226,076 spans in the
 outlines**. The additions have 1,818 measured roof colors and 1,437 supplied
 heights. The rest keep the existing material or area-based height model.
 
+<a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-10931,-2497"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/homes-summerlin.webp?v=29h1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/homes-summerlin.gif?v=29h1" alt="Sunrise, roof shadows and evening street lighting in Summerlin." width="580"></picture></a>
+
+[Summerlin at noon](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-10931,-2497) · December 28, 2026 near Las Vegas
+
+Watch the long morning shadows shorten, then cross the street in the afternoon.
+This crop includes 39 of the newly visible houses. The clip runs from 6 a.m.
+to 10 p.m. in 15-minute steps. Select any picture to visit its block.
+
+| West of the Strip · 29 added | Lower valley · 28 added |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-5788,2627"><img src="https://xberenguer.github.io/mini-world-blood/gallery/homes-west.webp?v=29h1" alt="Homes along the western streets in the midday sun." width="354"></a> | <a href="https://xberenguer.github.io/mini-world-blood/#view=1798488000000,1187,4656"><img src="https://xberenguer.github.io/mini-world-blood/gallery/homes-lower.webp?v=29h1" alt="Small roofs and trees along lower valley streets." width="354"></a> |
+
 ## Where the gaps remain
 
 The first survey rejected every pixel altered by landscaping, including
