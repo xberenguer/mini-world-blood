@@ -139,7 +139,7 @@ def distinct(shapes, body, eligible, priority):
     return keep
 
 
-def roads(path, skip):
+def roads(path, skip, region=False):
     data = path.read_bytes()
     idx = np.frombuffer(data, "<u4", 10753, skip + 32)
     tile = np.repeat(np.arange(10752), np.diff(idx))
@@ -147,10 +147,12 @@ def roads(path, skip):
     points = records[:, :4].reshape(-1, 2, 2) / 64
     points[:, :, 0] += (tile % 128 * 256)[:, None]
     points[:, :, 1] += (tile // 128 * 256)[:, None]
-    return lines(points, records[:, 4] / 20)
+    return lines(points, records[:, 4] / 20, region)
 
 
-def lines(points, radius):
+def lines(points, radius, region=False):
+    if region:
+        return sh.linestrings(lots.ground(points)), radius
     # All radii, including the VFO lane envelopes, are below 30 m.
     extent = [X - 32, Y - 32], [END + 32, BOTTOM + 32]
     hit = (points.max(axis=1) >= extent[0]) & (points.min(axis=1) <= extent[1])
@@ -158,7 +160,7 @@ def lines(points, radius):
     return sh.linestrings(lots.ground(points[use])), radius[use]
 
 
-def routes(data):
+def routes(data, region=False):
     """VFO1. Include all lane transitions and even the covered sections."""
     routes = np.frombuffer(data, "<u4", 41663 * 8, 978556).reshape(-1, 8)
     knots = np.frombuffer(data, "<i4", 508639 * 4, 2311772).reshape(-1, 4)
@@ -174,7 +176,7 @@ def routes(data):
     use[starts + count - 1] = False
     i = np.flatnonzero(use)
     xy = knots[:, :2] / 64 - [lots.LEFT, lots.TOP]
-    return lines(np.stack((xy[i], xy[i + 1]), axis=1), np.repeat(reach, count - 1))
+    return lines(np.stack((xy[i], xy[i + 1]), axis=1), np.repeat(reach, count - 1), region)
 
 
 def lamps(data, detail):
@@ -190,10 +192,10 @@ def lamps(data, detail):
     return sh.points(lots.ground(np.column_stack((x, y)))), radius
 
 
-def mapped(folder, streets):
-    yield "VRD1", roads(folder / "mountain-roads.bin", 0)
-    yield "VST1", roads(streets, 16)
-    yield "VFO1", routes((folder / "mountain-traffic.bin").read_bytes())
+def mapped(folder, streets, *, region=False):
+    yield "VRD1", roads(folder / "mountain-roads.bin", 0, region)
+    yield "VST1", roads(streets, 16, region)
+    yield "VFO1", routes((folder / "mountain-traffic.bin").read_bytes(), region)
     yield "VLP1", lamps((folder / "mountain-lamps.bin").read_bytes(), False)
     yield "VXD1", lamps((folder / "mountain-details.bin").read_bytes(), True)
 

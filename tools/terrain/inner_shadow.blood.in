@@ -1,0 +1,67 @@
+namespace projector
+
+// Only the sixteen VLB1 exterior buildings in the first eastern edition.
+// Count rays that cross into old M, with separate roof and solar guards.
+priv fn inner_edge_exposure(data:[u8],sun:[u8],ms:i64)->bool needs {std.sys.Stdio} {
+    let l=basin_light(vegas_date(ms),Conditions{})
+    let seen=0i32
+    let body=0i32
+    let blocked=0i32
+    let allowed=0i32
+    let far=0i32
+    let boundary=(VALLEY_RIGHT-VALLEY_TILE_LEFT)/256
+    for iy in 35i32..49 {
+        for ix in boundary-1..boundary+1 {
+            let depth=[0u8;65536]
+            let mask=[0u8;65536]
+            let out=[0u32;65536]
+            for row in iy-1..iy+2 {
+                for col in ix-1..ix+2 {
+                    let i=(row*128+col).to_u64()
+                    for j in lot_index(data,i)..lot_index(data,i+1) {
+                        let k=LOT_START+8*j
+                        let x=(col-ix)*256+data[k].to_i32()
+                        let y=(row-iy)*256+data[k+1].to_i32()
+                        let w=data[k+2].to_i32()
+                        if x+w<= -48 || x>=304 || y< -48 || y>=304 {continue}
+                        if VALLEY_TILE_LEFT+ix*256+x>=VALLEY_RIGHT {
+                            if l.strength>0 {lot_shadow(mut depth,x,y,w,lot_sun(l,data[k+4].to_i32()),l.strength)}
+                        } else {lot_draw(mut out,mut mask,data,k,x,y,w,l, -1)}
+                    }
+                }
+            }
+            for k in 0u64..65536 {
+                if depth[k]==0 {continue}
+                let x=VALLEY_TILE_LEFT+ix*256+(k%256).to_i32()
+                let y=VALLEY_TILE_TOP+iy*256+(k/256).to_i32()
+                if x>=VALLEY_RIGHT || y<NORTH_TOP || y>=VALLEY_BASE {continue}
+                seen+=1
+                far=std.num.max(far,VALLEY_RIGHT-x)
+                let u=x-NORTH_LEFT
+                let v=y-NORTH_TOP
+                let at=33u64+2*((v/2)*SOLAR_W+u/2).to_u64()
+                if mask[k]>=128 {body+=1}
+                else if (sun[at]&(1u8<<(u%2+2*(v%2)).to_u8()))==0 {blocked+=1}
+                else {allowed+=1}
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("${ms} ${l.strength} ${seen} ${allowed} ${blocked} ${body} ${far}")
+    seen==allowed+blocked+body && far<=48
+}
+
+pub fn inner_shadows()->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    let candidate=try {std.sys.Fs.read_regular_bounded_nofollow("blocks.bin",422276)?}
+        catch {std.sys.IoError{..}=>return 3}
+    let sky=try {std.sys.Fs.read_regular_bounded_nofollow("sun.bin",SOLAR_MAX)?}
+        catch {std.sys.IoError{..}=>return 3}
+    let data=candidate.view_of()
+    let sun=sky.view_of()
+    if data.len()!=422276 || std.hash.crc32c(data)!=0x802682d7 || !solar_valid(sun) {return 3}
+    for ms in [1782025200000i64,1798444800000] {
+        for quarter in 0i64..96 {
+            if !inner_edge_exposure(data,sun,ms+quarter*900000) {return 4}
+        }
+    }
+    0
+}

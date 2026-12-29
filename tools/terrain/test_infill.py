@@ -12,13 +12,13 @@ import test_streets as streets
 
 
 class Pins(unittest.TestCase):
-    def test_staging_uses_the_same_eastern_edition_as_both_hosts(self):
+    def test_staging_uses_the_same_rim_edition_as_both_hosts(self):
         stage.check_infill_host()
         name, size, digest = export.INFILL
-        self.assertEqual((name, size), ("mountain-infill.bin", 43044 + 8 * 47404))
+        self.assertEqual((name, size), ("mountain-infill.bin", 43044 + 8 * 61623))
         self.assertEqual(stage.INFILL_KEY, f"mountain-infill-{digest}/{name}")
         packed, _ = stage.infill_pins()[stage.INFILL_KEY]
-        self.assertEqual(packed, 256522)
+        self.assertEqual(packed, 332470)
         with patch.object(stage.subprocess, "run") as run:
             stage.download(stage.INFILL_KEY, Path("ignored"), packed)
             args = run.call_args.args[0]
@@ -68,7 +68,7 @@ class Infill(unittest.TestCase):
         page = self.index.read_text()
         for tag in (stage.INFILL_MARKER, stage.HOMES_MARKER, stage.STREETS_MARKER):
             self.assertEqual(page.count(tag), 1)
-        self.assertIn("view.js?v=20261229f", page)
+        self.assertIn("view.js?v=20261229h", page)
         self.assertEqual(self.extra.read_bytes(), self.wire.read_bytes())
         self.assertFalse((self.site / "mountain-infill.bin.gz").exists())
         self.run_stage("native", self.maps, self.site, **self.options)

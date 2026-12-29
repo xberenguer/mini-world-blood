@@ -23,6 +23,25 @@ grid. Keep the simulation and scene rendering in shared Blood code.
 * Keep artwork, local maps, personal data, observations, media packs,
   credentials, saved state and intermediate captures out of Git.
 
+## Keep a managed desktop current across machines
+
+When a user has requested ongoing updates for a specific running desktop,
+keep that installation and its launcher current with GitHub during active
+development. Check upstream on resuming, at milestones, after merges and
+before handing off. Another machine can publish a change during a build.
+
+* Compare the running source tree with the latest main branch. Check the
+  published map and show content against its release hashes separately.
+  Review new work on topic branches before integrating it.
+* Exercise the affected locations, time controls, animation and camera in
+  the shared builds. Verify ASCII, resize, restart and the signed app.
+  Keep a tested fallback and preserve the user's camera and settings.
+* Check the actual running build and launcher after installation. A change
+  in commit ID alone can leave the source tree identical. Do not restart
+  a matching build or reopen a session the user has stopped.
+* Keep machine paths, launch records and local media outside the repository.
+  Record what shipped, tests and unresolved differences in the handoff.
+
 ## Match traffic to the streets
 
 Keep one agent focused on traffic throughout active city development.

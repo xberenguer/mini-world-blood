@@ -45,9 +45,9 @@ def windows():
     return rows
 
 
-def url(key, color):
+def url(key, color, *, step=edges.STEP):
     raster, x, y, w, h = key
-    region = f"{x:.2f},{y:.2f},{x + w * edges.STEP:.2f},{y + h * edges.STEP:.2f}"
+    region = f"{x:.2f},{y:.2f},{x + w * step:.2f},{y + h * step:.2f}"
     rule = dict(mosaicMethod="esriMosaicLockRaster", lockRasterIds=[raster])
     query = dict(bbox=region, bboxSR=32611, imageSR=32611, size=f"{w},{h}",
                  format="png24" if color else "png", bandIds="0,1,2" if color else "3",
@@ -56,14 +56,14 @@ def url(key, color):
     return SERVICE + "?" + urlencode(query)
 
 
-def read(folder, key, color, pin, fetch=False):
+def read(folder, key, color, pin, fetch=False, *, step=edges.STEP):
     length, digest = pin
     path = folder / ("-".join(map(str, key)) + ("-rgb.png" if color else "-nir.png"))
     if path.is_symlink():
         raise ValueError("Expected a regular NAIP window")
     acquire = fetch and not path.exists()
     if acquire:
-        req = Request(url(key, color), headers={
+        req = Request(url(key, color, step=step), headers={
             "User-Agent": "MiniWorldTerrain/1.0 (numerical footprint review)"})
         with urlopen(req, timeout=75) as src:
             data = src.read(length + 1)
@@ -119,14 +119,19 @@ def contained(bounds, key):
             (c < x + w * edges.STEP - margin) & (d < y + h * edges.STEP - margin))
 
 
-def evidence(folder, test, reference):
-    candidates, anchors = edges.metric(test), edges.metric(reference)
+def evidence(folder, test, reference, *, registry=None, observed=None):
+    candidates = edges.metric(test)
+    # Bound temporary coordinate arrays on a valley-wide control set.
+    anchors = (edges.metric(reference) if len(reference) <= 32768 else
+               np.concatenate([edges.metric(reference[i:i + 32768])
+                               for i in range(0, len(reference), 32768)]))
     bounds, controls = sh.bounds(candidates), sh.bounds(anchors)
     seen = np.zeros(len(test), dtype=bool)
     clean = np.zeros(len(test), dtype=bool)
     scores = np.zeros((len(test), 5, 5))
     used = 0
-    for key, pins in windows().items():
+    survey = windows() if registry is None else registry
+    for key, pins in survey.items():
         raw = observation(folder, key, pins)
         _, x, y, _, h = key
         chosen = np.flatnonzero(contained(bounds, key) & ~seen)
@@ -142,6 +147,8 @@ def evidence(folder, test, reference):
         seen[chosen] = True
         used += 1
     print(f"{used} aligned windows, {seen.sum()} checked, {clean.sum()} clear cores")
+    if observed is not None:
+        observed[:] = seen
     return clean, scores
 
 

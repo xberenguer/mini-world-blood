@@ -23,12 +23,12 @@ EDITION = (422276, "1c12935caaad23dff412d47237c35677d8d647aa3b22ddb606ab3ba84457
 SKIP = ("construction", "demolished", "proposed", "roof", "shelter", "ruins", "carport", "shed")
 
 
-def inventory(folder):
+def inventory(folder, *, scope=clear.in_scope, minimum=.90):
     from . import block_survey, outer_source
     for group in outer_source.groups(folder):
         rings = sh.from_wkb(group["geometry"].to_numpy(zero_copy_only=False))
         polygons = sh.transform(rings, lots.project)
-        ids = np.flatnonzero(clear.in_scope(polygons))
+        ids = np.flatnonzero(scope(polygons))
         if not len(ids):
             continue
         subset = group.take(ids)
@@ -43,7 +43,7 @@ def inventory(folder):
         ok &= ~subset["has_parts"].fill_null(False).to_numpy(zero_copy_only=False)
         ok &= subset["min_height"].fill_null(0).to_numpy(zero_copy_only=False) <= 0
         ok &= ~np.isin(subset["class"].to_numpy(zero_copy_only=False), SKIP)
-        ok &= osm | ((score >= .90) & (score <= 1))
+        ok &= osm | ((score >= minimum) & (score <= 1))
         yield polygons[ids[ok]], osm[ok], score[ok], h[ok]
 
 

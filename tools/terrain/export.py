@@ -18,8 +18,12 @@ DETAILS = ("mountain-details.bin", 23180, "f87797b44e6cfedf0f73fb472ea114b23e31b
 DETAILS_DIR = "mountain-details-" + DETAILS[2]
 STREETS = ("mountain-streets.bin", 2567228, "c2b1a870b511854a6db22d2f5992c605574e41a2e5a7f30263f375bd64fe8b1f")
 STREETS_DIR = "mountain-streets-" + STREETS[2]
-INFILL = ("mountain-infill.bin", 422276, "1c12935caaad23dff412d47237c35677d8d647aa3b22ddb606ab3ba84457e10c")
+INFILL = ("mountain-infill.bin", 536028, "b60b37a0d99c10368983c01e4e17bf82f52b7ced43c56bb47927dbc52aa1bb2e")
 INFILL_DIR = "mountain-infill-" + INFILL[2]
+ROOFS = ("mountain-roofs.bin", 600733, "5b6dca9cb5c23d0ff99592dd7fdc901d65bc0a861ad191d6e121e21660b3ee65")
+ROOFS_DIR = "mountain-roofs-" + ROOFS[2]
+CITY = ("city-homes.bin", 2067272, "8bfa438d8f7fad137f4bff9e7abeb464730527f14127ed5d2566beb7ff5eee00")
+CITY_DIR = "city-homes-" + CITY[2]
 
 # Raw local names match ridge_load. Public names are bound to decoded content.
 SUPPLEMENTS = (
@@ -83,7 +87,7 @@ def export(folder, destination, entries=SURVEY):
             with (folder / name).open("rb") as src, target.open("xb") as dest:
                 with gzip.GzipFile(fileobj=dest, filename="", mode="wb", compresslevel=6, mtime=0) as gz:
                     copy_checked(src, size, pin, gz)
-            if target.name != name + ".gz" or entries in ((HOMES,), (DETAILS,), (STREETS,), (INFILL,)):
+            if target.name != name + ".gz" or entries in ((HOMES,), (DETAILS,), (STREETS,), (INFILL,), (ROOFS,), (CITY,)):
                 wire = hashlib.sha256()
                 with target.open("rb") as stream:
                     while chunk := stream.read(1048576):
@@ -108,6 +112,10 @@ if __name__ == "__main__":
                        help="export/check the new standalone lots.bin.gz in its own directory")
     group.add_argument("--streets-only", action="store_true",
                        help="export/check the expanded mountain-streets.bin.gz in its own directory")
+    group.add_argument("--city-only", action="store_true",
+                       help="export/check the original city homes in their own directory")
+    group.add_argument("--roofs-only", action="store_true",
+                       help="export/check the regional roof colors in their own directory")
     group.add_argument("--infill-only", action="store_true",
                        help="export/check the eastern building survey in its own directory")
     group.add_argument("--details-only", action="store_true",
@@ -115,10 +123,11 @@ if __name__ == "__main__":
     group.add_argument("--supplements-only", action="store_true",
                         help="export/check the two optional 20261228c assets separately")
     args = parser.parse_args()
-    entries = ((INFILL,) if args.infill_only else
+    entries = ((ROOFS,) if args.roofs_only else (CITY,) if args.city_only else (INFILL,) if args.infill_only else
                (STREETS,) if args.streets_only else (DETAILS,) if args.details_only else (HOMES,) if args.homes_only
                else SUPPLEMENTS if args.supplements_only else SURVEY)
-    if (args.details_only or args.streets_only or args.infill_only) and args.directory.is_symlink():
+    single = args.details_only or args.streets_only or args.infill_only or args.roofs_only or args.city_only
+    if single and args.directory.is_symlink():
         parser.error("Expected an unlinked archive directory")
     try:
         if args.check:

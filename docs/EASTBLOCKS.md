@@ -13,8 +13,8 @@ keeps the camera in place while the clock runs.
 The dawn and evening links open farther along the street. The camera is
 five ground samples east of the old travel limit. Follow the curved road
 right of center. The houses stay put, the long winter shadows move, and
-the simulated windows light up at different times. The roof colors and
-window schedules are illustrative. Gaps can still mean missing evidence.
+the simulated windows light up at different times. The first edition used illustrative roof colors and window schedules.
+[Measured finishes](ROOFCOLORS.md) now cover part of the neighborhood. Gaps can still mean missing evidence.
 
 ## Where the new roofs are
 
@@ -95,14 +95,15 @@ receivers even when the casting building is clear.
 
 ## Install the buildings
 
-Use the [prepared map instructions](VALLEYWORK.md#download-prepared-data)
-and keep the ten files together. The [separate release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-east-buildings-20261229)
-contains just `mountain-infill.bin.gz` at 256,522 bytes. For an offline
-installation, put it in
-`mountain-infill-1c12935caaad23dff412d47237c35677d8d647aa3b22ddb606ab3ba84457e10c/`
-inside the archive directory. Both hosts require the expanded street and
-building surveys used for the clearance checks. Leaving out this file
-keeps the earlier streets and buildings.
+The [current full installation](VALLEYWORK.md#download-prepared-data) retains
+all 8,217 eastern buildings and adds the [outer districts](RIMBLOCKS.md).
+The [small city edition](INNERBLOCKS.md#install-the-original-city-supplement)
+includes the 8,201 on the original sheets.
+
+The [first release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-east-buildings-20261229)
+remains available to reproduce this study. Its `mountain-infill.bin.gz` is
+256,522 bytes. The native loader recognizes either checksum. Use the
+first edition as the input for the historical reconstruction below.
 
 The [shared renderer](../src/valleyinfill.blood) shades only eligible
 ground. Overlapping shadows use the stronger obstruction. The eastern
