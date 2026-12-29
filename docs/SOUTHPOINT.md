@@ -160,7 +160,44 @@ nine seconds of walking time to a stop there, including braking and
 starting again. With no registered bus route they walk straight through.
 The indoor performance and attendance remain outside the scene.
 
-For review, run `blood test --release --guard -k 'South Point ForJoury'`
+### Other March 2027 showroom arrivals
+
+The [South Point Showroom calendar](https://southpointcasino.com/entertainment/showroom/)
+and the individual tickets below agree on the room and 19:00 start
+(checked December 28, 2026 in Las Vegas). Each ticket also lists 18:00
+doors. The first two runs use PST, the others PDT.
+
+| Showroom listing | March tickets by local date |
+| --- | --- |
+| The Bronx Wanderers | [5](https://www.ticketmaster.com/the-bronx-wanderers-las-vegas-nevada-03-05-2027/event/17006589B03E19F4), [6](https://www.ticketmaster.com/the-bronx-wanderers-las-vegas-nevada-03-06-2027/event/17006589B0411A04), [7](https://www.ticketmaster.com/the-bronx-wanderers-las-vegas-nevada-03-07-2027/event/17006589B0431A17) |
+| Herman's Hermits starring Peter Noone | [9](https://www.ticketmaster.com/hermans-hermits-starring-peter-noone-las-vegas-nevada-03-09-2027/event/1700658A9F18F076), [10](https://www.ticketmaster.com/hermans-hermits-starring-peter-noone-las-vegas-nevada-03-10-2027/event/1700658A9F19F07E), [11](https://www.ticketmaster.com/hermans-hermits-starring-peter-noone-las-vegas-nevada-03-11-2027/event/1700658A9F1CF085) |
+| The Fourmers | [23](https://www.ticketmaster.com/the-fourmers-reuniting-vegas-jersey-boys-las-vegas-nevada-03-23-2027/event/1700658AA4C4FDBF), [24](https://www.ticketmaster.com/the-fourmers-reuniting-vegas-jersey-boys-las-vegas-nevada-03-24-2027/event/1700658AA4C7FDCB), [25](https://www.ticketmaster.com/the-fourmers-reuniting-vegas-jersey-boys-las-vegas-nevada-03-25-2027/event/1700658AA4C9FDCE) |
+| Neil Diamond Legacy Concert | [26](https://www.ticketmaster.com/neil-diamond-legacy-concert-las-vegas-nevada-03-26-2027/event/1700658AA94A1375), [27](https://www.ticketmaster.com/neil-diamond-legacy-concert-las-vegas-nevada-03-27-2027/event/1700658AA94D139A), [28](https://www.ticketmaster.com/neil-diamond-legacy-concert-las-vegas-nevada-03-28-2027/event/1700658AA95013A8) |
+| The Righteous Brothers | [30](https://www.ticketmaster.com/the-righteous-brothers-hall-of-fame-las-vegas-nevada-03-30-2027/event/1700658AAD651D23), [31](https://www.ticketmaster.com/the-righteous-brothers-hall-of-fame-las-vegas-nevada-03-31-2027/event/1700658AAD671D28) |
+
+These dates reuse the March 16 car and walk. The 17:56:23 approach is
+an estimate. There is no extra car at 18:35. On March 6, 7, 27 and 28
+the [weekend timetable](RTC117.md#schedule) has no 17:58 call, so the
+pair keeps walking. The arena and late sets keep their own approaches.
+No arrival is attributed to bingo, bowling, classes or race transport.
+
+| Local replay | Unix ms, pan x, pan y | Expected motion |
+| --- | --- | --- |
+| Mar 9, 17:57:31.900 PST | `1804643851900 6400 4736` | Weekday wait before the clock change |
+| Mar 23, 17:56:22 PDT | `1805849782000 6400 4736` | Aisle clear of this car |
+| Mar 23, 17:56:46 PDT | `1805849806000 6400 4736` | Turning into the row |
+| Mar 23, 17:57:31.900 PDT | `1805849851900 6400 4736` | Same wait two local weeks later |
+| Mar 23, 17:58:38 PDT | `1805849918000 6400 4736` | Car parked, walk complete |
+| Mar 27, 17:57:31.900 PDT | `1806195451900 6400 4736` | Crossing without the bus pause |
+| Mar 29, 17:57:31.900 PDT | `1806368251900 6400 4736` | Weekday service, no showroom car |
+
+This door timing ends March 31. April 1 keeps the previous arrival.
+Recheck each dated ticket and the room calendar before release. Hold
+any changed or disputed night. The March 17 and 18 conflict above
+remains unresolved.
+
+For review, run `blood test --release --guard -k 'South Point March'`,
+`blood test --release --guard -k 'South Point ForJoury'`
 and the full South Point and Route 117 groups. The
 [guards](../src/pointdoorstests.blood) cover the date, approach, bus
 clearance, registration fallback, clipping, camera steps and ASCII

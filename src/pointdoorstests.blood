@@ -28,6 +28,69 @@ test "South Point ForJoury moves one showroom car to the March 16 doors only" {
     assert point_visit(vegas_date(doors-217000),2)==visit
 }
 
+test "South Point March showroom doors move one car on the individually ticketed dates" {
+    // Independent local dates and UTC anchors. Doors move from 02 to
+    // 01 UTC the next day when Pacific daylight time begins March 14.
+    for d in 1i32..=31 {
+        let doors=1803952800000i64+(d-1).to_i64()*86400000-(if d<14 {0i64} else {3600000})
+        let t=vegas_date(doors)
+        assert t.year==2027 && t.month==3 && t.day==d
+        assert t.hour==18 && t.minute==0 && t.offset==(if d<14 { -480i32} else { -420})
+        let ticket=match d {
+            5|6|7|9|10|11|16|23|24|25|26|27|28|30|31=>true,
+            _=>false
+        }
+        let visit=point_visit(t,2)
+        assert point_shows(t)==ticket
+        assert point_visit(t,0)==PointVisit{} && point_visit(t,1)==PointVisit{}
+        if ticket {
+            assert visit==PointVisit{arrive:64583,leave:74520,wait_at:27500}
+            assert point_demand(t)==PointDemand{}
+            assert point_park(2,visit,64582999).amount==0
+            let turn=point_park(2,visit,64606000)
+            assert turn.amount==256 && turn.x<0.0 && turn.y<0.0
+            let peak=vegas_date(doors+2100000)
+            assert point_demand(peak).arrivals==96 && point_visit(peak,2)==visit
+            assert point_park(2,visit,66900000).u==218.7
+            assert point_demand(vegas_date(doors+3600000)).showroom==256
+            assert point_park(2,visit,74560000).amount==0
+        } else {
+            assert visit==PointVisit{}
+            if d==17 || d==18 {
+                // Neither the grouped curtain nor the conflicting ticket.
+                for m in [35i64,60,67,102,127] {
+                    let other=vegas_date(doors+m*60000)
+                    assert point_demand(other)==PointDemand{} && point_visit(other,2)==PointVisit{}
+                }
+            }
+        }
+        for year in [2026i32,2028] {
+            t.year=year
+            assert point_visit(t,2)==PointVisit{}
+        }
+    }
+}
+
+test "South Point March showroom pair waits only on scheduled weekday approaches" {
+    // March 9 to 23 is a two-week wall-clock jump across DST. Include
+    // each weekend pattern and seek back to the original weekday.
+    for now in [1804643851900i64,1805849851900,1806195451900,1806281851900,
+            1804384651900,1804471051900,1806541051900,1804643851900] {
+        let t=vegas_date(now)
+        assert t.hour==17 && t.minute==57 && t.second==31
+        let visit=point_visit(t,2)
+        let age=64651900-visit.arrive*1000-36600-point_pause(visit,58.2,false)
+        assert age==32300
+        let weekend=t.day==6 || t.day==7 || t.day==27 || t.day==28
+        let due=rtc117_call(now).due
+        assert due==(if weekend {0i64} else {now+28100})
+        let step=point_party_age(visit,now,age,false,58.2)
+        assert step==(if weekend {32300i32} else {27500})
+        let next=point_party_age(visit,now+1000,age+1000,false,58.2)
+        assert next-step==(if weekend {1000i32} else {0})
+    }
+}
+
 test "South Point ForJoury pair yields to the 17:58 coach and clears the valet lane" {
     let due=1805245080000i64
     let call=rtc117_call(due)
@@ -85,13 +148,19 @@ test "South Point ForJoury crossing survives clipping, bus fallback and ASCII re
     let final=Vec.filled(raw.len(),0u32)
     let at=1805245051900i64
     let through=1805245080000i64
+    // Same local second on March 9 (PST), March 23 (PDT) and the
+    // following Saturday. Only weekdays have a conflicting coach.
+    let mar9=1804643851900i64
+    let mar23=1805849851900i64
+    let mar27=1806195451900i64
     // Isolate the two walkers from the independently moving coach. Test
     // the four pan parities and clip through the right and bottom edges.
     let shots=[(at,6400i32,4736i32,true),(at,6401,4736,true),(at,6400,4735,true),
         (at,6401,4735,true),(at,5128,3833,true),(at,6400,4736,false),
         (through,6400,4736,true),(1805245118000,6400,4736,true),
         (at+86400000,6400,4736,true),(1805244982999,6400,4736,true),
-        (at,6400,4736,true)]
+        (mar9,6400,4736,true),(mar23,6400,4736,true),
+        (mar27,6400,4736,true),(at,6400,4736,true)]
     for i in 0u64..shots.len() {
         let shot=shots[i]
         let now=shot.0
@@ -104,8 +173,9 @@ test "South Point ForJoury crossing survives clipping, bus fallback and ASCII re
         for k in mut keys {k=1}
         clear_damage(mut keys)
         point_party(mut pix,mut keys,mut tiles,site,p,point_visit(t,2),2,ms,now)
-        let held=now==at && site.rtc117
-        let active=now==at || now==through
+        let weekday=now==at || now==mar9 || now==mar23
+        let held=weekday && site.rtc117
+        let active=weekday || now==mar27 || now==through
         let hits=0i32
         for j in 0u64..raw.len() {
             let x=7660+j.to_i32()%48-p.x
@@ -125,7 +195,7 @@ test "South Point ForJoury crossing survives clipping, bus fallback and ASCII re
         assert (hits>0)==active && (tiles!=0)==active
         if i==0 {ascii_finish(mut pix,keys)}
         else {ascii_repaint(mut pix,keys,mut fits)}
-        if i==0 || now==through || p.x==5128 {assert ascii_frame(pix)}
+        if i==0 || now==through || now==mar27 || p.x==5128 {assert ascii_frame(pix)}
         let ink=false
         let changed=false
         for j in 0u64..final.len() {
