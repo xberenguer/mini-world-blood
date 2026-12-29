@@ -6,6 +6,37 @@
 
 ## 29 December 2026
 
+### Weather on the road, at the coast and in the city
+
+Watch [three Saturdays north of Jean](docs/world/JEAN.md). In the
+September downpour, tires throw spray and vehicles slow down. The
+speeds come from a road detector. The drivers, spray and changing road
+surface are simulated. Compare [floodwater on Ivanpah Dry Lake](docs/world/IVANPAH.md)
+on a later satellite pass.
+
+In Southern California, follow the [backup on I-210](docs/la/ARCADIA.md),
+[waves at Cabrillo](docs/la/CABRILLO.md) and [a canceled Pasadena market](docs/la/VILLAPARKE.md).
+[The weather guide](docs/world/WEATHER.md) links each example to its camera,
+clock, observations and limits. LA and the drive include 46 regional
+snapshots and 6,297 station reports from 15 separate intervals. Earth
+includes the two February scenes with matching global fields.
+
+**Checks.** Mac and Linux matched all 218 comparison frames and passed
+525 full-screen ASCII checks each. The release tests passed on both
+hosts, 2,402 on macOS and 2,397 on Linux. The Mac ran a fixed frame,
+animation at four window sizes and a restart. The hosted and offline
+browser builds matched 93 ordinary LA cameras plus 19 replays and 48
+ordinary drive cameras plus 13 replays. Earth and Vegas also retrieved
+live observations. The gallery passed 2,497 frames in 163 files.
+The three [offline viewers](https://github.com/xberenguer/mini-world-blood/releases/tag/city-storms-20261229)
+rebuilt byte for byte. All six published files matched their hashes on
+download.
+
+**Next.** Compare archived wind, dust and traffic near the state line.
+Check the canceled September ballgame against the next day's doubleheader.
+Make room for more dates by sharing identical observation files on the
+website. Keep each offline viewer self-contained.
+
 ### Check a storm at ground level or from Earth
 
 The [live desktop modes](docs/VEGASWEATHER.md) now read NOAA radar
