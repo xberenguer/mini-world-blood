@@ -45,27 +45,101 @@ fn mjr_tile(raw:[u8],x:i32,y:i32)->u64 {
 
 @inline
 priv fn mjr_delta(raw:[u8],x:i32,y:i32)->i32 {
-    let t=mjr_tile(raw,x>>5,y>>5)
+    mjr_offset(raw,mjr_tile(raw,x>>5,y>>5),x,y)
+}
+
+@inline
+@overflow(wrap)
+priv fn mjr_offset(raw:[u8],t:u64,x:i32,y:i32)->i32 {
     if t==0 {return 0}
     let q=raw[MJR_BASE+(t-1)*1024+((y&31)*32+(x&31)).to_u64()].to_i32()
     if q>=128 {q-256} else {q}
 }
 
-// 50 m site (i,j), with a one-site apron. Coarse centres are
+// 50 m site (i,j), with at least a one-site apron. Coarse centres are
 // 100 m from their edge. Grid fractions are exact eighths.
 @inline
-priv fn mjr_blend(q:[f64],x:i32,y:i32)->f64 {
+@overflow(wrap)
+priv fn mjr_lattice(q:[f64],x:i32,y:i32,pitch:u64)->f64 {
     let u=x*2+5
     let v=y*2+5
-    let a=((u>>3)+10*(v>>3)).to_u64()
+    let a=(u>>3).to_u64()+pitch*(v>>3).to_u64()
     let fx=(u&7).to_f64()*0.125
     let fy=(v&7).to_f64()*0.125
-    ridge_lerp(ridge_lerp(q[a],q[a+1],fx),ridge_lerp(q[a+10],q[a+11],fx),fy)
+    ridge_lerp(ridge_lerp(q[a],q[a+1],fx),ridge_lerp(q[a+pitch],q[a+pitch+1],fx),fy)
 }
 
-// Replace just the local normal's contribution to diffuse daylight.
+@inline
+priv fn mjr_blend(q:[f64],x:i32,y:i32)->f64 {mjr_lattice(q,x,y,10)}
+
+// Walk eight 50 m rows or columns toward the sun. Between grid
+// lines use the chord through the adjacent heights. Rows increase
+// southward. A fixed reach from each site avoids a seam at tile edges.
+@derive(Copy)
+struct MojaveRay {a:i32=0,b:i32=0,mix:f64=0.0,climb:f64=0.0}
+
+priv fn mjr_path(mut path:[MojaveRay],sun:MojaveSun) {
+    let along=std.f64.max(std.f64.abs(sun.east),std.f64.abs(sun.north))
+    if along<=0.0 {return}
+    let dx=sun.east/along
+    let dy= -sun.north/along
+    for i in 0u64..path.len() {
+        let t=(i+1).to_f64()
+        let x=t*dx
+        let y=t*dy
+        let a=std.f64.floor(x).to_i32()+41*std.f64.floor(y).to_i32()
+        let b=std.f64.ceil(x).to_i32()+41*std.f64.ceil(y).to_i32()
+        let c=if std.f64.abs(sun.east)>=std.f64.abs(sun.north) {y} else {x}
+        path[i]=MojaveRay{a:a,b:b,mix:c-std.f64.floor(c),climb:t*sun.up*50.0/along}
+    }
+}
+
+// Reject unsupported paths. The 50 m terrain can only reduce the
+// direct beam left by the 200 m skyline. Use a margin for the two
+// surface models and for sub-cell variation within the receiving site.
+@inline
+@overflow(wrap)
+priv fn mjr_beam(z:[f64],eligible:[bool],p:u64,path:[MojaveRay])->f64 {
+    let h=z[p]
+    let excess=0.0
+    for ray in path {
+        let a=(p.to_i32()+ray.a).to_u64()
+        let b=(p.to_i32()+ray.b).to_u64()
+        if !eligible[a] || !eligible[b] {break}
+        let shade=ridge_lerp(z[a],z[b],ray.mix)-h-ray.climb
+        if shade>=24.0 {return 0.0}
+        if shade>excess {excess=shade}
+    }
+    if excess<=8.0 {1.0} else {roof_curve((24.0-excess)/16.0)}
+}
+
+// Repeated disagreement between the regional surface and USGS bare
+// ground. Row-major 200 m cells from tools/check_mojave_relief.py.
+// Eroding the supported area by one cell keeps the source footprint
+// and adjoining interpolation taps clear of rapidly changing terrain.
+const MJR_DISPUTED:[i32;31]=[
+    1003804,1003805,1005722,1005724,1005725,1007642,1007644,1007645,
+    1009559,1009560,1009561,1009562,1009564,1009565,1009566,1011479,
+    1011480,1011481,1011482,1011485,1011486,1443127,1957257,1959177,
+    2394952,2394953,2396872,2494524,2496443,2519550,2519551]
+
+priv fn mjr_exclude(mut open:[bool],left:i32,top:i32) {
+    for cell in MJR_DISPUTED {
+        let j=cell/1920-top
+        if j< -1 {continue}
+        if j>12 {break}
+        let i=cell%1920-left
+        if i< -1 || i>12 {continue}
+        for y in std.num.max(0,j-1)..std.num.min(12,j+2) {
+            for x in std.num.max(0,i-1)..std.num.min(12,i+2) {open[(y*12+x).to_u64()]=false}
+        }
+    }
+}
+
+// Replace the local normal and account for nearer terrain contacts.
 // Retain the regional skyline, primary materials and seasonal albedo.
 // A single solar vector applies over a 1600 m block.
+@overflow(wrap)
 priv fn mjr_light(mut codes:[u8],data:[u8],raw:[u8],mask:[u8],sky:MojaveSky,tx:i32,ty:i32,t:u64) {
     let out=(t-1)*1024
     let sun=mojave_sun(sky,320800+1600*tx,4031200-1600*ty)
@@ -73,7 +147,6 @@ priv fn mjr_light(mut codes:[u8],data:[u8],raw:[u8],mask:[u8],sky:MojaveSky,tx:i
         for i in out..out+1024 {codes[i]=128}
         return
     }
-    let height=[0.0f64;100]
     let dry=[false;100]
     let vis=[0.0f64;100]
     let incidence=[0.0f64;100]
@@ -83,7 +156,6 @@ priv fn mjr_light(mut codes:[u8],data:[u8],raw:[u8],mask:[u8],sky:MojaveSky,tx:i
             let x=std.num.clamp(tx*8+i-1,0,1919)
             let at=mojave_cell(x,y)
             let p=(j*10+i).to_u64()
-            height[p]=mojave_height(data,at).to_f64()
             let kind=data[at+2]&15
             if kind==7 || kind==6 {continue}
             dry[p]=true
@@ -95,30 +167,62 @@ priv fn mjr_light(mut codes:[u8],data:[u8],raw:[u8],mask:[u8],sky:MojaveSky,tx:i
             incidence[p]=std.f64.max(0.0,lit)*vis[p]
         }
     }
-    let z=[0.0f64;1156]
-    let extra=[false;1156]
-    for j in -1i32..33 {
-        for i in -1i32..33 {
-            let delta=mjr_delta(raw,tx*32+i,ty*32+j)
-            let p=((j+1)*34+i+1).to_u64()
-            extra[p]=delta!=0
-            z[p]=mjr_blend(height,i,j)+delta.to_f64()
+    // One site beyond the tile for normals and eight up-sun for
+    // shadows, crossing into the actual neighbouring elevation tiles.
+    let ox=if sun.east<0.0 {8i32} else {1}
+    let oy=if sun.north>0.0 {8i32} else {1}
+    let cx=if ox==8 {3i32} else {1}
+    let cy=if oy==8 {3i32} else {1}
+    let height=[0.0f64;144]
+    let open=[false;144]
+    for j in 0i32..12 {
+        for i in 0i32..12 {
+            let x=tx*8+i-cx
+            let y=ty*8+j-cy
+            let at=mojave_cell(x,y)
+            let kind=data[at+2]&15
+            let p=(12*j+i).to_u64()
+            height[p]=mojave_height(data,at).to_f64()
+            open[p]=kind!=4 && kind!=6 && kind!=7 && mjr_tile(raw,x>>3,y>>3)!=0
         }
     }
+    mjr_exclude(mut open,tx*8-cx,ty*8-cy)
+    let z=[0.0f64;1681]
+    let peak= -4096.0
+    let extra=[false;1681]
+    let eligible=[false;1681]
+    for j in 0i32..41 {
+        let tile=0u64
+        for i in 0i32..41 {
+            let x=i-ox
+            let y=j-oy
+            if i==0 || (x&31)==0 {tile=mjr_tile(raw,tx+(x>>5),ty+(y>>5))}
+            let delta=mjr_offset(raw,tile,x,y)
+            let p=(j*41+i).to_u64()
+            extra[p]=delta!=0
+            eligible[p]=open[(12*((y>>2)+cy)+(x>>2)+cx).to_u64()]
+            z[p]=mjr_lattice(height,x+4*(cx-1),y+4*(cy-1),12)+delta.to_f64()
+            if z[p]>peak {peak=z[p]}
+        }
+    }
+    let path=[MojaveRay{};8]
+    mjr_path(mut path,sun)
+    let below=peak-path[0].climb-8.0
     let ambient=(0.37+0.10*desert_fraction(sun.up*2.0))/0.73
     let weight=128.0*roof_curve(sun.up/0.16)
     for j in 0i32..32 {
         for i in 0i32..32 {
-            let p=((j+1)*34+i+1).to_u64()
+            let p=((j+oy)*41+i+ox).to_u64()
             let index=out+(j*32+i).to_u64()
             if !dry[((j/4+1)*10+i/4+1).to_u64()] ||
-                !(extra[p+1] || extra[p-1] || extra[p-34] || extra[p+34]) {
+                !(extra[p+1] || extra[p-1] || extra[p-41] || extra[p+41]) {
                 codes[index]=128
                 continue
             }
             let e=(z[p+1]-z[p-1])*0.01
-            let n=(z[p-34]-z[p+34])*0.01
+            let n=(z[p-41]-z[p+41])*0.01
             let exact=std.f64.max(0.0,mojave_incidence(sun,e,n))*mjr_blend(vis,i,j)
+            if z[p]<below && exact>0.0 && eligible[p] {exact*=mjr_beam(z,eligible,p,path)}
             let base=mjr_blend(incidence,i,j)
             let gain=std.f64.round(weight*(exact-base)/(ambient+base)).to_i32()
             codes[index]=std.num.clamp(128+gain,48,224).to_u8()
@@ -260,4 +364,65 @@ test "MJR1 responds to sun direction and retains water, night and skyline shade"
     sky.meridian= -0.8
     mjr_light(mut codes,base,raw,open,sky,0,0,1)
     for i in 0u64..1024 {assert codes[i]==128}
+}
+
+test "MJR1 follows the sun, interpolates the cross slope and stops at missing evidence" {
+    let z=[0.0f64;1681]
+    let valid=[true;1681]
+    let path=[MojaveRay{};8]
+    let p=20u64*41+20
+    mjr_path(mut path,MojaveSun{east:1.0,north:0.0,up:0.2})
+    assert path[7].a==8 && path[7].b==8 && path[7].climb==80.0
+    z[p+2]=28.0
+    assert mjr_beam(z,valid,p,path)==1.0
+    z[p+2]=36.0
+    assert mjr_beam(z,valid,p,path)==0.5
+    z[p+2]=44.0
+    assert mjr_beam(z,valid,p,path)==0.0
+    valid[p+1]=false
+    assert mjr_beam(z,valid,p,path)==1.0
+    mjr_path(mut path,MojaveSun{east: -1.0,north:0.5,up:0.2})
+    assert path[0].a== -42 && path[0].b== -1 && path[0].mix==0.5
+    assert mjr_beam(z,valid,p,path)==1.0
+    z[p-42]=36.0
+    z[p-1]=16.0
+    assert mjr_beam(z,valid,p,path)==0.5
+    mjr_path(mut path,MojaveSun{east:0.125,north: -1.0,up:0.2})
+    assert path[0].a==41 && path[0].b==42 && path[0].mix==0.125
+    assert path[7].a==329 && path[7].b==329
+}
+
+test "MJR1 reserves disputed terrain and its interpolation apron across tile edges" {
+    let open=[true;144]
+    mjr_exclude(mut open,1565,525)
+    assert !open[0] && !open[1] && !open[2] && open[3]
+    mjr_exclude(mut open,1551,514)
+    assert !open[143]
+}
+
+test "MJR1 sees a ridge in the next tile and preserves urban, ice and water sites" {
+    let raw=Vec.filled(MJR_BASE+2048,0u8)
+    let base=Vec.filled(64+4096*24,0u8)
+    let mask=Vec.filled(1920*10,255u8)
+    let codes=[0u8;2048]
+    let sky=MojaveSky{meridian:0.6,east:0.97,pole:0.0}
+    let p=16u64*32+31
+    raw[64]=1
+    raw[MJR_BASE+p-1]=1
+    for j in 13u64..21 {raw[MJR_BASE+1024+j*32+1]=110}
+    mjr_light(mut codes,base,raw,mask,sky,0,0,1)
+    assert codes[p]>=127
+    raw[66]=2
+    mjr_light(mut codes,base,raw,mask,sky,0,0,1)
+    assert codes[p]<98
+    for kind in [4u8,6,7] {
+        base[mojave_cell(8,4)+2]=kind
+        mjr_light(mut codes,base,raw,mask,sky,0,0,1)
+        assert codes[p]>=127
+        base[mojave_cell(8,4)+2]=0
+        base[mojave_cell(7,4)+2]=kind
+        mjr_light(mut codes,base,raw,mask,sky,0,0,1)
+        assert codes[p]>=127
+        base[mojave_cell(7,4)+2]=0
+    }
 }

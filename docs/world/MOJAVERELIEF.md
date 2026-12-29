@@ -129,6 +129,50 @@ distributors to observe the same obligations.
    and farther or in full darkness the layer is idle. Draw the route
    key after the correction and before the common 5 × 7 glyph pass.
 
+## Low sun in the ravines
+
+Compare 08:00 and 15:00 Pacific on 28 December 2026. At Cajon, look
+southeast of centre, where a series of lit spurs runs into the wash.
+A slope may face the sun yet sit in the shadow of a nearer ridge. The
+morning contrast remains visible with 64 km across the map.
+
+```sh
+./projector --mojave-view 1798473600000 456287 3796833 25
+./projector --mojave-view 1798498800000 456287 3796833 25
+./projector --mojave-view 1798473600000 456287 3796833 50
+./projector --mojave-view 1798473600000 643000 3931000 25
+./projector --mojave-view 1798473600000 609743 3918392 25
+```
+
+For each 50 m site with direct light, trace eight grid crossings toward
+the sun, taking the larger of the two horizontal components as the step
+axis. This tests 400 to 566 m along the surface projection. Interpolate
+the height at each crossing, including across tile boundaries. A ridge
+8 to 24 m above that ray gradually removes the remaining direct light.
+This margin allows for differences within a sample. It leaves ambient
+light and existing shade intact. Clouds and rain still act afterwards.
+
+Stop at missing relief, water, permanent snow or built-up land. The
+[height check](../../tools/check_mojave_relief.py) also finds 31 dry
+200 m cells with at least four separate 32 m means differing by more than
+25 m between the surveys. Skip these and their immediate neighbours, 118
+cells in total. The largest cluster lies near the [Mountain Pass mine](https://ceqanet.lci.ca.gov/2025100264).
+Survey dates, surface type and ongoing earthworks can all affect agreement.
+
+The same check compares the heights above the morning solar ray at
+three shaded sites in UTM 11N. Both columns are metres. The Drive
+column comes from the separate [USGS terrain](TRIPRELIEF.md).
+
+| Site | East | North | 50 m regional | 8 m Drive |
+| --- | ---: | ---: | ---: | ---: |
+| Cajon | 461075 | 3790725 | 29.35 | 31.52 |
+| Mountain Pass | 631475 | 3924375 | 27.64 | 29.48 |
+| Halloran | 605875 | 3917975 | 24.72 | 28.59 |
+
+These are terrain checks. Actual illumination also depends on atmospheric
+conditions and smaller features within each cell. The comparison cannot
+establish the location of a waterline or the presence of flowing water.
+
 ## Reproduction and checks
 
 The packer reads only the nine `Copernicus_DSM_COG_10_*` files listed in
@@ -198,7 +242,7 @@ These comparisons apply within the overlapping drive survey. The two
 products differ in acquisition date, vertical reference and definition
 of surface. The comparison cannot establish accuracy beyond that overlap.
 
-The paired native noon replay changed at least one pixel in 110,171 of
+For the original MJR1 release, the paired native noon replay changed at least one pixel in 110,171 of
 121,856 glyph cells at Cajon Pass at 25 m and 73,174 at 50 m. Night,
 100 m and full-route 300 m controls remained byte-identical. Sixty
 WebAssembly worker comparisons matched native frames across both
@@ -207,3 +251,12 @@ views, route visibility and survey corners. Offline Chrome checks covered
 all 18 stops and a 375 px viewport. A repeat 25 m Cajon worker frame took
 13–16 ms locally with the supplement and 8–10 ms without it. The first
 frame at a new clock setting also rebuilds the original regional plane.
+
+Adding nearby shadows to MJR1 changed 12,062 of 121,856 glyph cells
+at Cajon at 08:00 and 25 m, 9,229 at 50 m and 4,756 at 75 m. The
+night, summer noon, 100 m, 300 m and base-only controls stayed identical.
+Held and panned checks at five scales yielded no changes in overlapping
+ground pixels after integer-pixel shifts or a return to the original time.
+The [browser checks](../../tests/mojave.cjs) matched native frames for
+14 views in each of three runs, loading the base file, both files and
+the offline viewer with embedded relief.
