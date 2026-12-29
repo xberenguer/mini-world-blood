@@ -60,7 +60,7 @@ intervals, including three stops and a partial final interval. It follows
 the distance between samples without restarting when a tile changes. The
 [road profile](I15PROFILE.md) supplies lane transitions and 66 overhead
 crossings. See [the car](TRIPCAR.md), [the inspection station](MOUNTAINPASS.md)
-and [the 119,261 surveyed roof solids](TRIPBUILDINGS.md).
+[Cajon Pass freight trains](CAJON.md) and [the 119,261 surveyed roof solids](TRIPBUILDINGS.md).
 
 The 7,020 occupied 512 m tiles include 28,753,920 ground samples at 8 m
 resolution, a 32 m elevation grid and four seasonal samples per tile. The

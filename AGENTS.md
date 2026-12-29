@@ -139,6 +139,34 @@ irrigation and night lighting where observations support them.
 * Verify all new terrain through the same printable ASCII checks. Track
   startup cost, memory, travel across joins, date jumps and redraw cost.
 
+## Make the whole landscape respond to place, season and weather
+
+Treat all visible land, water, atmosphere and activity as part of the world,
+from a road shoulder to the whole Earth. Extend the same approach beyond
+Las Vegas, Los Angeles and the I-15 corridor. During active map work, keep
+a dedicated agent on the surroundings. Preserve manual navigation.
+
+* Survey mountains, slope and aspect, ridges, shadowed valleys, washes,
+  cuttings, drainage, exposed rock, soil, plants, tree cover, settlements,
+  streets, roofs and water. Use measurable differences in material, relief,
+  season and moisture. Spend detail where the viewer can see it. Avoid a
+  repeated texture or an identical strip along both sides of a highway.
+* Follow the local sun and topographic horizon. Keep cloud and storm
+  locations coherent from street scale to a regional or globe view.
+  Account for wind, haze, precipitation, surface wetness and clearing.
+  The same UTC instant and geography should tell the same story at any zoom.
+* Use time-stamped public observations for current weather where possible.
+  Match historical scenes to observations from the selected date. Track
+  station coverage, local differences, resolution, quality and freshness.
+  Distinguish observations, interpolation, models and unknown conditions.
+  Never carry the current report into an unrelated replay or city. Keep
+  the offline experience, controls and user settings intact.
+* Use one Blood simulation and the same printable ASCII rules on every
+  platform. Compare matching cameras before and after in daytime, dusk,
+  night, clear conditions and weather. Check motion, time jumps, zoom,
+  seams, frame cost and missing data. Publish useful visual results,
+  coverage gaps and next steps with the tests.
+
 ## Earth and local cities
 
 Keep [world navigation](docs/world/README.md) centred on the selected
