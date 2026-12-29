@@ -126,6 +126,27 @@ priv fn mead_wet(t:MeadTile,mask:[u8],x:i32,y:i32)->bool {
     (mask[4*(8195*v+u).to_u64()+2]&15)==7
 }
 
+// Only two continuous projected rows change width at a shared end.
+// Combine their complementary coverage before quantizing the cast.
+// A ramp extends 1.5 m. The small change of bearing displaces either
+// edge by <0.3 m, so a two-metre check covers both soft tips.
+priv fn mead_join(a:i32,b:i32,c:i32,d:i32,u:f64,v:f64,alpha:u32)->u32 {
+    let first=c==13354 && d== -4437 || c==13375 && d== -4519
+    let next=if c==13354 && d== -4437 {berth_axis(50.0,2.0)}
+        else if c==13375 && d== -4519 {berth_axis(59.0,5.0)}
+        else if a==13354 && b== -4437 {berth_axis(-29.0, -1.0)}
+        else if a==13375 && b== -4519 {berth_axis(-41.0, -3.0)}
+        else {return alpha}
+    let x=if first {u-(c-a).to_f64()} else {u}
+    let y=if first {v-(d-b).to_f64()} else {v}
+    let width=if !first {13.5} else if c==13375 {6.8} else {10.35}
+    let s=x*next.tx+y*next.ty
+    let r=std.f64.abs(x*next.nx+y*next.ny)
+    let other=mead_falloff(std.f64.min(s,width-r))
+    if other==0 {return alpha}
+    if first {0u32} else {std.num.min(256u32,alpha+other)}
+}
+
 // Inverse sampling produces straight edges at any bearing. Every
 // structure is registered to a world axis, never a section boundary.
 priv fn mead_line(mut out:[u32],t:MeadTile,mask:[u8],a:i32,b:i32,c:i32,d:i32,kind:i32,p:MeadCast,raw:[u8]) {
@@ -165,6 +186,10 @@ priv fn mead_line(mut out:[u32],t:MeadTile,mask:[u8],a:i32,b:i32,c:i32,d:i32,kin
             if shade {
                 let opacity=mead_falloff(std.f64.min(tip,width-std.f64.abs(r)))
                 if opacity==0 {continue}
+                if tip<2.0 {
+                    opacity=mead_join(a,b,c,d,u,v,opacity)
+                    if opacity==0 {continue}
+                }
                 let source=mead_origin(x-std.f64.round(dx).to_i32(),y-std.f64.round(dy).to_i32())
                 if (raw[source+2]&15)!=7 {continue}
                 out[k]=brighten(water,256-(opacity.to_f64()*p.opacity/256.0+0.5).to_u32())
@@ -348,4 +373,15 @@ fn valley_harbors(mut out:[u32],x:i32,y:i32,sky:MojaveSky,raw:[u8]) {
         p.project=false
     }
     mead_sweep(mut out,x,y,light,raw[start..],site,p,raw)
+}
+
+test "Mead joined covers combine fractional tips into one exposure" {
+    // At each shared endpoint both tapers have half coverage.
+    assert mead_join(13325,-4438,13354,-4437,29.0,1.0,128)==0
+    assert mead_join(13354,-4437,13404,-4435,0.0,0.0,128)==256
+    assert mead_join(13334,-4522,13375,-4519,41.0,3.0,128)==0
+    assert mead_join(13375,-4519,13434,-4514,0.0,0.0,128)==256
+    // Keep the exposed shoulder where the next roof is narrower.
+    assert mead_join(13334,-4522,13375,-4519,40.7,6.0,117)==117
+    assert mead_join(13342,-4417,13366,-4418,24.0, -1.0,128)==128
 }

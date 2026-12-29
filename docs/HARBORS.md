@@ -181,3 +181,20 @@ at the road. These controls are checked on the exact registered ridge
 after LMD1. Only the low four land-cover bits change. The change
 preserves the road and all 43 measured elevations. Forty samples retain
 their local soil codes. Three have no soil code and use bare ground.
+
+### Western cover and Boulder Beach
+
+At the western end of the floating cover, two fragments of the older
+built-up class cut out 82 samples. Eleven label changes are guarded by
+the full original words. Their flat survey elevations, missing soil,
+four December water observations and the continuous pier agree. The
+adjacent landing and detached service building are separate controls.
+Where two continuous roof sections meet, their partial shade combines
+before darkening the water. Low sun can reveal the join. Verify it at
+`1798499200000 25088 -9400` and again at night.
+
+The bright green rectangle at the Boulder Beach tile boundary is a
+different issue. All 143 overlapping samples were nonvegetated in four
+December passes. Only the green daylight ink of this measured bare
+surface changes. It retains the night response, roads and sun exposure.
+The pale strip near the shore is present in independent aerial data.

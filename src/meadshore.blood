@@ -115,10 +115,31 @@ test "Fishing access validates the entire shoulder before changing water labels 
     assert !mead_shoulder(mut data,1,9,crc)
 }
 
+// Window starting at mead_origin(13324, -4440) after checked LMD1.
+// Two isolated WorldCover built-up fragments interrupt the registered
+// floating cover at (13325, -4438). All eleven words have the original
+// flat 329.6 m height, no soil and no live dry material. Require the
+// whole pattern before releasing their nearest-knot mask. Keep the bare
+// knot at (13328, -4432), the landing and shoreline structure unchanged.
+priv fn mead_western(mut window:[u8])->bool {
+    let pitch=8195u64
+    let knots=[5u64,pitch+4,pitch+5,pitch+6,2*pitch+1,2*pitch+5,2*pitch+6,
+        3*pitch,3*pitch+1,3*pitch+2,3*pitch+5]
+    if window.len()<4*(3*pitch+6) {return false}
+    for k in knots {
+        if std.bytes.load_u32_le(window,k*4)!=0x00040ce0 {return false}
+    }
+    for k in knots {window[k*4+2]=7}
+    true
+}
+
 fn mead_load(mut data:[u8])->bool needs {std.sys.Fs,std.sys.Stdio} {
     let patch=try {std.sys.Fs.read_regular_bounded_nofollow("mead.bin",MEAD_SIZE)?}
         catch {std.sys.IoError {..}=>return false}
     if mead_shore(mut data,patch.view_of()) {
+        if !mead_western(mut data[mead_origin(13324, -4440)..]) {
+            std.sys.Stdio.eprintln("Lake Mead - incompatible western cover controls")
+        }
         if !mead_fishing(mut data) {std.sys.Stdio.eprintln("Lake Mead · incompatible fishing access controls")}
         std.sys.Stdio.eprintln("Lake Mead · measured banks · modified Copernicus Sentinel data · Dec 10–25, 2026")
         true
@@ -165,4 +186,38 @@ test "Lake Mead restores dry material without mutating water, slope or the previ
         assert basin_pair(data,4*i+2)==expected
     }
     assert !mead_apply(mut data,patch,4)
+}
+
+test "Mead western cover restores both clipped groups and preserves nearby dry ground" {
+    let raw=mead_test_grid()
+    let start=mead_origin(13312, -4608)
+    let west=mead_origin(13324, -4440)-start
+    let bare=mead_origin(13328, -4432)-start
+    std.bytes.store_u32_le_slice(mut raw,bare,0x00050ce0)
+    let knots=[(13344i32, -4440i32),(13340, -4438),(13344, -4438),(13348, -4438),
+        (13328, -4436),(13344, -4436),(13348, -4436),(13324, -4434),(13328, -4434),
+        (13332, -4434),(13344, -4434)]
+    for q in knots {std.bytes.store_u32_le_slice(mut raw,mead_origin(q.0,q.1)-start,0x00040ce0)}
+    let late=mead_origin(13344, -4434)-start
+    assert !mead_western(mut raw[west..late+3])
+    raw[late]=0xe1
+    assert !mead_western(mut raw[west..])
+    assert raw[mead_origin(13344, -4440)-start+2]==4
+    raw[late]=0xe0
+    let before=Vec.filled(65536,0u32)
+    let after=Vec.filled(65536,0u32)
+    mead_rows(mut before,13312, -4608,256,raw,1)
+    assert mead_western(mut raw[west..])
+    for q in knots {assert std.bytes.load_u32_le(raw,mead_origin(q.0,q.1)-start)==0x00070ce0}
+    assert std.bytes.load_u32_le(raw,bare)==0x00050ce0
+    mead_rows(mut after,13312, -4608,256,raw,1)
+    let restored=0i32
+    for k in 0u64..65536 {
+        if before[k]!=after[k] {
+            assert before[k]==0 && after[k]!=0
+            restored+=1
+        }
+    }
+    assert restored==82
+    assert !mead_western(mut raw[west..])
 }

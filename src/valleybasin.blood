@@ -373,12 +373,27 @@ priv fn basin_layers(mut out:[u32],data:[u8],x:i32,y:i32,l:BasinLight,survey:[u8
     true
 }
 
+// One dry patch across the x=12800 seam, outside the BBD1 strokes.
+// The BSN1 kind-1 day ink is green. All 143 intersecting Sentinel cells
+// were nonvegetated on Dec 10, 15, 22 and 25, 2026. Median May 2024
+// NAIP Y, R-G and G-B at 651 screened samples were 191.5, 8.25, 15.75.
+// Retain the ground through the original 205/256 mask. The night
+// endpoint in this open tile uses the original road_night_tint albedo.
+priv fn boulder_dry(x:i32,y:i32,day:u32,ink:u32,l:BasinLight,code:i32)->u32 {
+    if x<12784 || x>12831 || y< -4147 || y> -4119 || l.level<=0 {return ink}
+    let g=(day>>8)&255
+    if g<=day>>16 || g<=(day&255) {return ink}
+    let pale=0xc7bfafu32
+    if l.level==65536 {pale} else {sun_pixel(pale,road_night_albedo(day,code),l.sky)}
+}
+
 // The caller has checked the sheet and projected the two solar masks.
 // Keep the material pass independent of the full regional directory.
 priv fn basin_section(mut out:[u32],data:[u8],at:u64,x:i32,y:i32,l:BasinLight,survey:[u8],
         profile:[u8],night:[u8],paired:bool,shade:[u8],mut lots:[u8])->bool {
     let active=l.strength>0 && l.level>0
     let start=at+BASIN_BLOCK+(if at!=0 && basin_pair(data,at)>0 {16384u64} else {0})
+    let dry=l.level>0 && y== -4352 && (x==12544 || x==12800)
     let harbor=old_harbor_tile(x,y)
     let verge=paired && night.len()==65*129 && at!=0 && basin_pair(data,at)==0 && valley_verge_tile(x,y)
     // The 25 source knots bound all interpolated light codes in ridge_tile_detail.
@@ -450,6 +465,10 @@ priv fn basin_section(mut out:[u32],data:[u8],at:u64,x:i32,y:i32,l:BasinLight,su
                             else if glint && valley_glint_core(x+px,y+py,kind,road,density) {
                                 valley_glint_tinted(data,word,l,road,density,valley_road_code(night,px,py),tone)
                             } else {basin_tinted(data,word,l,road,tone)}
+                        if dry && kind==1 && density==22 {
+                            let day=std.bytes.load_u32_le(data,64+4*(word&1023).to_u64())&0xffffff
+                            color=boulder_dry(x+px,y+py,day,color,l,valley_road_code(night,px,py))
+                        }
                         ground=if weight==256 {color} else {twilight(color,ground,weight)}
                     }
                     out[off]=basin_expose(ground,kind,cast,lot,l)
@@ -459,4 +478,21 @@ priv fn basin_section(mut out:[u32],data:[u8],at:u64,x:i32,y:i32,l:BasinLight,su
     }
     if x==6144 && y==6400 && active && at!=0 {sloan_walls(mut out,data,at,start,l)}
     true
+}
+
+test "Boulder dry patch keeps roads, old night and both sides of the signed seam" {
+    let green=0x3a7532u32
+    let day=BasinLight{}
+    assert boulder_dry(12799, -4133,green,green,day,0)==0xc7bfaf
+    assert boulder_dry(12800, -4133,green,green,day,0)==0xc7bfaf
+    assert boulder_dry(12807, -4133,green,green,day,0)==0xc7bfaf
+    for p in [(12783i32, -4147i32),(12832, -4133),(12807, -4148),(12807, -4118)] {
+        assert boulder_dry(p.0,p.1,green,green,day,0)==green
+    }
+    assert boulder_dry(12807, -4133,0x9c8479,0x645751,day,0)==0x645751
+    let dark=road_night_albedo(green,46)
+    assert boulder_dry(12807, -4133,green,dark,BasinLight{level:0},46)==dark
+    let half=BasinLight{level:32768,sky:SkyBands{r:43000,g:32000,b:28000}}
+    let ink=sun_pixel(green,dark,half.sky)
+    assert boulder_dry(12807, -4133,green,ink,half,46)==sun_pixel(0xc7bfaf,dark,half.sky)
 }
