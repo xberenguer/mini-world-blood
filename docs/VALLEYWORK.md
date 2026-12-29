@@ -89,13 +89,13 @@ the original. For offline installation, put the expanded
 This keeps the base archive in the root for older clients. Use a fresh output
 directory. Only one decoded `mountain-streets.bin` is installed.
 
-The [neighborhood release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-rim-buildings-20261229) adds three independent files. The [pavement release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-pavement-20261229) adds a fourth and the [open ground release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-ground-20261229) adds a fifth. Use these paths within an offline archive directory. The directory suffix is the SHA-256 of the decoded file.
+The [neighborhood release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-rim-buildings-20261229) adds three independent files. The [pavement release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-pavement-20261229) adds a fourth and the [open ground release](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-ground-20261229) adds a fifth. The [third city survey](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-city-depth-20261229) replaces only the city housing file. Use these paths within an offline archive directory. The directory suffix is the SHA-256 of the decoded file.
 
 | Offline archive path | Download bytes |
 | --- | ---: |
 | `city-ground-3c47e267af70bbd1b9bdd2abf2b1ddd6405daa5bb7e8c36d2f23d232f8b2f2a4/city-ground.bin.gz` | 1,601,111 |
 | `city-pavement-3119a94db010eb7c8a63c622da39e80310fdbd67f2a0e54ec99e59f82707b571/city-pavement.bin.gz` | 562,680 |
-| `city-homes-a130ac349c1c728d70d28d6f24196f6f1241cd87c3a3371614f58be298f78eaf/city-homes.bin.gz` | 1,398,955 |
+| `city-homes-a5b4924677bdf85d35ecfb849933a1d866b7c6607c9be1e86224e9857ee901f3/city-homes.bin.gz` | 1,589,613 |
 | `mountain-infill-b60b37a0d99c10368983c01e4e17bf82f52b7ced43c56bb47927dbc52aa1bb2e/mountain-infill.bin.gz` | 332,470 |
 | `mountain-roofs-5b6dca9cb5c23d0ff99592dd7fdc901d65bc0a861ad191d6e121e21660b3ee65/mountain-roofs.bin.gz` | 308,912 |
 
@@ -701,3 +701,28 @@ terrain tests passed. The full browser load requested the packed URL and
 matched all 67 native checks including the new events. Chrome exercised
 consent, animation, eight full-map drags, resize and return
 to live time. Next, verify the hosted download and the six new replay stops.
+
+### Third city survey along empty streets
+
+The [next housing survey](INNERDEPTH.md) keeps the geometry of 43,200 buildings
+and adds 6,543 whole outlines. Of these, 685 come from eligible clusters on
+named streets and 5,858 pass a screen-space visibility check for neighboring
+roofs at different depths. The [public numeric file](https://github.com/xberenguer/mini-world-blood/releases/tag/vegas-city-depth-20261229)
+is 1,589,613 compressed bytes. A fresh download matched the tested copy.
+The city and full valley use the same file. Its uncompressed SHA-256 is
+`a5b4924677bdf85d35ecfb849933a1d866b7c6607c9be1e86224e9857ee901f3`.
+
+The Mac ran 2,022 tests and Linux ran 2,017. Each passed the 525-frame
+ASCII check. All 87 fixed positions and times matched the browser worker
+byte for byte, including 62 that also fit the smaller city. Six day and
+night views on each of the two older surveys remained unchanged in native
+replays. Browser tests covered eight continuous drags, window resizing,
+live time and the return to the Strip. The two native restart runs each
+drew 96 moving frames at four backing sizes. The signed app also passed
+that check, with one frame submission gap of 40 ms. The 258 terrain tests,
+81 browser guards, 56 stream checks, nine selected gallery files and the
+31-file gallery archive passed.
+
+Next, examine places such as Briar Knoll where the projected building would
+hide a sidewalk. Check road elevation and foreground depth there before
+admitting more outlines. Retain drainage basins and confirmed open ground.
