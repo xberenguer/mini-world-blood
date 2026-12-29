@@ -1,0 +1,82 @@
+namespace projector
+
+test "Trip fringe samples only matching natural cells across a registered tile seam" {
+    let d=Vec.filled(TRIP_LAND_BYTES,0u8)
+    let plants=Vec.filled(TRIP_PLANT_BYTES,0u8)
+    d[64]=1
+    d[66]=2
+    // The measured block ends immediately west of the x=64 tile edge.
+    let first=64u64+2*23
+    let next=64u64+2*(64+16)
+    plants[first]=1
+    for i in 0u64..2048 {d[TRIP_BASE+i]=0x22}
+    for i in 0u64..256 {plants[TRIP_PLANT_INDEX+i]=0xf4}
+    assert trip_fringe([],plants,64,16).patch==0
+    assert trip_fringe(d,[],64,16).patch==0
+    assert trip_fringe(d,plants,63,16).patch==0
+    assert trip_fringe(d,plants,128,16).patch==0
+    let q=trip_fringe(d,plants,64,16)
+    assert q.east==60 && q.north==16 && q.patch==TRIP_PLANT_INDEX+8
+    for j in 16i32..20 {
+        for i in 64i32..68 {
+            let src=trip_fringe(d,plants,i,j)
+            assert src.row==q.row && src.patch==q.patch && src.base==q.base
+        }
+    }
+    for k in [0u32,1,3,6,7,8,15] {assert trip_density(d,plants,q,k).chance==0}
+    let dense=trip_density(d,plants,q,2)
+    assert dense.chance==256 && dense.green==256 && dense.canopy==0
+    assert trip_fringe_site(dense,128,32)==0xf4
+    // Even an entirely empty measured block must never be filled.
+    plants[next]=2
+    assert trip_fringe(d,plants,64,16).patch==0
+    plants[next]=0
+    // An isolated 8 m cell cannot seed nearby texture. A second
+    // supporting cell across the same patch must supply enough bits.
+    for i in 0u64..256 {plants[TRIP_PLANT_INDEX+i]=0}
+    plants[q.patch]=0xf2
+    assert trip_density(d,plants,q,2).chance==0
+    plants[q.patch+2]=0x11
+    assert trip_density(d,plants,q,2).chance==0
+    plants[q.patch+2]=0xf5
+    let mixed=trip_density(d,plants,q,2)
+    assert mixed.chance==8 && mixed.green==128 && mixed.canopy==128
+    plants[q.patch+2]=0xf6
+    assert trip_density(d,plants,q,2).chance==0
+    plants[q.patch+2]=0xf5
+    // Two matching cells within a different land class still abstain.
+    for i in 0u64..2048 {d[TRIP_BASE+i]=0x33}
+    d[q.base]=0x22
+    assert trip_density(d,plants,q,2).chance==0
+    plants[first]=0
+    assert trip_fringe(d,plants,64,16).patch==0
+}
+
+test "Trip fringe uses world coordinates, tapers to zero and avoids river stations" {
+    let q=TripFringe{east:60,north:16,patch:TRIP_PLANT_INDEX}
+    let mix=TripDensity{kind:4,chance:48,green:80}
+    let near=0i32
+    let middle=0i32
+    let outer=0i32
+    let distinct=0i32
+    for i in 0i32..512 {
+        let north=i*4+16
+        q.north=north
+        if trip_fringe_use(q,64,north) {near+=1}
+        if trip_fringe_use(q,71,north) {middle+=1}
+        if trip_fringe_use(q,76,north) {outer+=1}
+        assert !trip_fringe_use(q,78,north)
+        assert !trip_fringe_use(q,74,north+14)
+        if trip_fringe_site(mix,128,north*2)!=trip_fringe_site(mix,129,north*2) {distinct+=1}
+    }
+    assert near>490 && middle>180 && middle<350 && outer<50 && distinct>200
+    assert !trip_fringe_use(TripFringe{},10,10)
+    for i in 0u64..63 {
+        let p=victor_point(i)
+        let x=(p.x.to_i32()-TRIP_WEST)/8
+        let y=(p.y.to_i32()-TRIP_SOUTH)/8
+        assert trip_river_margin(x,y)
+        assert trip_river_margin(x-2,y) && trip_river_margin(x+2,y)
+        assert !trip_river_margin(x+40,y)
+    }
+}

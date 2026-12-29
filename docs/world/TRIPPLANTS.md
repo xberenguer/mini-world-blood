@@ -110,3 +110,48 @@ of vegetation change and unclassified objects. The older 8 m classes
 sites (1,080) but also 3,820 clear controls. The new flags deliberately
 leave many uncertain sites empty. Moving the new flags 10 m north reduces
 matches on raised controls to 22 at Jean and 615 at Cajon.
+
+## Transition to the 8 m texture
+
+At 7×, look toward the corners of the frame [south of Jean](https://xberenguer.github.io/mini-world-blood/drive/#drive=1798389000000,57000000,7000)
+or [above Crowder Creek](https://xberenguer.github.io/mini-world-blood/drive/#drive=1798389000000,326650000,7000).
+The 64 m coverage steps used to be visible here. Even two matching
+8 m land classes could meet with abruptly different densities of scrub.
+
+[Blood](../../src/tripfringe.blood) now adjusts the illustrative texture
+only in missing blocks. Every measured block keeps its own flags, including
+empty sites. For each unmeasured 32 m square, find the nearest surveyed
+32 m square by centre distance on the UTM grid. Only 8 m cells of matching
+TRL1 material contribute. Require at least three matches, plants in two
+of them, four supported quadrants in total and an average of at least
+half a quadrant per matching cell. Ignore turf and retain the exclusions
+for water, built surfaces and bright playa. Leave a 30 m margin around the
+63 [Victorville river stations](VICTORVILLE.md).
+
+For a centre at distance d metres from the source square, use its local
+estimate with weight (1 − (d / 112)²)² up to 112 m. The ordinary 8 m
+texture takes over beyond that. Separate hashes of fixed UTM cells choose
+the transition, 2 m occupancy and broad colour in proportion to measured
+frequencies. Zoom changes the visibility of small crowns. No marks follow
+the camera. Asphalt and roofs still draw over the plants. This estimates
+density only. Individual stems, heights, local clearing and growth since
+2024 remain uncertain. The measured area and file sizes are unchanged.
+
+### Check against unused source margins
+
+Using the same 2024 source windows nearest km 49.30, 53, 57, 58.5, 111.81,
+319 and 326.65, classify the full input with the TRV1 recipe. Omit its
+outer 8 m. At a block boundary, pair the first two rows of 8 m cells
+inside the survey with the corresponding rows outside. Retain identical
+eligible land classes. All 17,228 interior 4 m bytes matched the pack.
+The exterior cells were absent from the pack.
+
+At 7×, count visible-size plant and rock marks before road, structure
+or screen clipping. These are drawing candidates, not counts of living
+plants. Across 4,307 pairs the withheld exterior classifications yielded
+3.16 marks per 8 m cell. The previous texture gave 0.40 and the transition
+gave 2.94. Across 372 block edges with at least four pairs, mean absolute
+error of the edge averages fell from 2.78 to 0.82 marks per cell. At the
+sparser Jean check the revised average was 0.47 versus 0.41 in the held-out
+data. These checks target visible joins and do not establish accuracy
+over the entire transition or in other years.
