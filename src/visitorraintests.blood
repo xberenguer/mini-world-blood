@@ -1,0 +1,122 @@
+namespace projector
+
+test "Rainy visitors react only to current falling rain and fold the shade for a picture" {
+    let ms=1707156064600i64
+    let active=Conditions{at:ms,rain:true,direction:0,speed:12}
+    let rain=visitor_rain(active,ms)
+    assert rain.wet==256 && rain.lean<0.0
+    assert visitor_rain(active,ms-1).wet==0 && visitor_rain(active,ms+REGION_TTL+1).wet==0
+    assert visitor_rain(Conditions{rain:true},ms).wet==0
+    assert visitor_rain(Conditions{at:ms,storm:true},ms).wet==0
+    assert visitor_rain(Conditions{at:ms,interpolated:true,rain:true,wet:0},ms).wet==0
+    assert visitor_rain(soften(Conditions{},active,15000),ms).wet==128
+    let dry=0i32
+    let open=0i32
+    for tag in 0i32..100 {
+        let a=visitor_open(VisitorRain{wet:81},tag,0.0)
+        let b=visitor_open(VisitorRain{wet:122},tag,0.0)
+        let c=visitor_open(rain,tag,0.0)
+        assert a<=b && b<=c && visitor_open(rain,tag,1.0)==0
+        if c==0 {dry+=1} else {open+=1}
+    }
+    assert dry>0 && open>50
+}
+
+test "Rainy visitors keep the sign queue on the island across a held pan and reveal the same flash" {
+    let ms=1707156064600i64
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let first=Vec.filled(142*126,0u32)
+    for j in 0i32..7 {
+        let rain=if j==5 {VisitorRain{}} else {VisitorRain{wet:122,lean: -0.25}}
+        let f=WelcomeFrame{x:2350+j%2,y:1408-(j/2)%2,sky:sky_bands(56174),rain:rain}
+        let clock=DistrictClock{now:ms,phase:if j==4 {ms+17000} else {ms}}
+        let join=if j==4 {MotionJoin{outgoing:ms,weight:256}} else {MotionJoin{}}
+        let bits=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        welcome_people(mut pix,mut keys,mut bits,f,clock,join)
+        let changed=0i32
+        for i in 0u64..first.len() {
+            let x=3556+(i%142).to_i32()
+            let y=2396+(i/142).to_i32()
+            let u=x-f.x
+            let v=y-f.y
+            let k=(v*2560+u).to_u64()
+            if j==0 {first[i]=pix[k]}
+            if first[i]!=pix[k] {changed+=1}
+            if pix[k]==0 {continue}
+            assert welcome_edge(x,y)>0 && keys[((v+1)/7*512+u/5).to_u64()]==0
+            pix[k]=0
+        }
+        if j==5 {assert changed>30} else {assert changed==0}
+    }
+    let trip=welcome_trip(DistrictClock{now:ms,phase:ms},6)
+    let group=welcome_visitor(trip,false,0)
+    assert group.posing && group.flash>0 && group.lawn==1.0
+    assert visitor_open(VisitorRain{wet:122},trip.seed,group.lawn)==0
+}
+
+test "Rainy visitors on Fremont use the same marked cells and leave no umbrellas after rain" {
+    let ms=1707156064600i64
+    let t=vegas_date(ms)
+    let sky=Conditions{at:1707155580000,interpolated:true,wet:81}
+    let ground=Vec.filled(1280*832,0x695652u32)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let bits=0u64
+    let baseline=Vec.filled(pix.len(),0u32)
+    let cells=[0u64;238]
+    for i in 0i32..7 {
+        let p=north_pan( -1540+i%2, -3212+(i/2)%2)
+        let air=if i==0 {Conditions{}} else if i==6 {Conditions{at:ms+1,rain:true}} else {sky}
+        if i==6 {p=north_pan( -1540, -3212)}
+        let now=if i==5 {ms+20000} else {ms}
+        let join=if i==5 {MotionJoin{outgoing:ms,weight:256}} else {MotionJoin{}}
+        let _=project(mut pix,ground,mut keys,mut bits)
+        northwalk_overlay(mut pix,mut keys,mut bits,p,ms,now,t,join,air)
+        let marked=[0u64;238]
+        foreground_rows(mut marked,keys)
+        ascii_finish(mut pix,keys)
+        assert ascii_frame(pix)
+        if i==0 {
+            cells=marked
+            copy_pixels(mut baseline,0,pix,0,pix.len())
+        }
+        if i==4 || i==6 {
+            let changed=0i32
+            for r in 0u64..238 {assert marked[r]==cells[r]}
+            for k in 0u64..pix.len() {
+                if pix[k]!=baseline[k] {changed+=1}
+            }
+            if i==4 {assert changed>100} else {assert changed==0}
+        }
+    }
+}
+
+test "Rainy visitors clip the umbrella to its walker at the four raster corners" {
+    let ms=1707156064600i64
+    let frame=NorthWalkFrame{px:0,py:0,ms:ms,phase:ms,date:vegas_date(ms),weight:256,
+        rain:VisitorRain{wet:122}}
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    let guest=Walker{tag:675006,shade:256}
+    for x in [ -6.0f64,0.0,1279.3,1285.0] {
+        for y in [ -6.0f64,0.0,831.5,840.0] {
+            north_pedestrian(mut pix,mut keys,mut tiles,frame,24,(x,y),guest)
+        }
+    }
+    let count=0i32
+    for i in 0u64..pix.len() {
+        if pix[i]==0 {continue}
+        let col=(i%2560)/5
+        let row=(i/2560+1)/7
+        assert (col==0 || col==511) && (row==0 || row==237)
+        assert keys[row*512+col]==0
+        count+=1
+    }
+    assert count==120
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+}
