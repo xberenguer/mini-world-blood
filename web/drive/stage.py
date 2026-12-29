@@ -7,6 +7,7 @@ import tempfile
 from zipfile import ZipFile
 
 from assemble import PINS, assemble
+from observations import DRIVE_WEATHER, unpack_weather
 
 ZIP_BYTES = 29284753
 ZIP_SHA = "37b92241e871fd46ef832b8112bc74f96609254967ff12473cf5be994d9ce2e0"
@@ -31,7 +32,7 @@ def read_archive(archive, folder):
                 output.write(data)
 
 
-def stage(archive, wasm, site):
+def stage(archive, wasm, site, weather=None):
     target = site / "drive"
     if (not site.is_dir() or site.is_symlink() or target.exists() or target.is_symlink()
             or site.resolve().is_relative_to(Path(__file__).resolve().parents[2])):
@@ -39,6 +40,8 @@ def stage(archive, wasm, site):
     with tempfile.TemporaryDirectory(dir=site) as work:
         folder = Path(work)
         read_archive(archive, folder)
+        if weather is not None:
+            unpack_weather(weather, folder, DRIVE_WEATHER)
         public = folder / "drive"
         public.mkdir(mode=0o755)
         index = public / "index.html"
@@ -52,5 +55,6 @@ if __name__ == "__main__":
     cli.add_argument("archive", type=Path)
     cli.add_argument("wasm", type=Path)
     cli.add_argument("site", type=Path)
+    cli.add_argument("--weather", type=Path)
     args = cli.parse_args()
-    stage(args.archive, args.wasm, args.site)
+    stage(args.archive, args.wasm, args.site, args.weather)

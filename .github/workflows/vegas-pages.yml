@@ -343,7 +343,7 @@ jobs:
             python3 -BS tools/compact_gallery.py "$RUNNER_TEMP/gallery"
           fi
           mv "$RUNNER_TEMP/gallery" "$RUNNER_TEMP/site/gallery"
-      - name: Compress and round-trip the verified elevation grid
+      - name: Compress and round-trip the verified elevation and basin surveys
         if: hashFiles('tools/terrain/repack_ridge.py') != ''
         run: |
           set -euo pipefail
@@ -351,7 +351,29 @@ jobs:
           if grep -Fq 'data-region="20261228c"' "$site/index.html" && grep -Fq 'data-city-ground=' "$site/index.html"; then
             python3 -BS tools/terrain/test_repack_ridge.py
             python3 -BS tools/terrain/repack_ridge.py "$site"
+            if [[ -f tools/terrain/repack_basin.py ]]; then
+              python3 -BS tools/terrain/test_repack_basin.py
+              python3 -BS tools/terrain/repack_basin.py "$site"
+              node --max-old-space-size=64 tests/basin-streams.mjs "$site/basin-b1.bin.gz"
+            fi
           fi
+      - name: Verify public observations and stage Earth
+        if: hashFiles('web/observations.py') != ''
+        run: |
+          set -euo pipefail
+          python3 -BS web/test_observations.py
+          python3 -BS tests/earth-assemble.py
+          python3 -BS tools/weather/test_regional_reports.py
+          node --check web/regional.js
+          node tests/earth-gfs.cjs
+          node --test tests/worker-streams.mjs
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 90 \
+            --max-filesize 20376474 -o "$RUNNER_TEMP/observations.zip" \
+            https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/observations.zip
+          web/earth/build.sh "$RUNNER_TEMP/earth.wasm"
+          site="$RUNNER_TEMP/site"
+          python3 -BS web/earth/stage.py "$RUNNER_TEMP/observations.zip" "$RUNNER_TEMP/earth.wasm" "$site"
+          node tests/earth.cjs "$site/earth/index.html"
       - name: Verify and stage the hosted Los Angeles viewer
         if: hashFiles('web/la/stage.py') != ''
         run: |
@@ -365,8 +387,13 @@ jobs:
             https://github.com/xberenguer/mini-world-blood/releases/download/la-coastal-20261229/la-survey.zip
           web/la/build.sh "$RUNNER_TEMP/losangeles.wasm"
           site="$RUNNER_TEMP/site"
-          python3 -BS web/la/stage.py "$RUNNER_TEMP/la-survey.zip" "$RUNNER_TEMP/losangeles.wasm" "$site"
+          weather=()
+          if [[ -f web/observations.py ]]; then weather=(--weather "$RUNNER_TEMP/observations.zip"); fi
+          python3 -BS web/la/stage.py "$RUNNER_TEMP/la-survey.zip" "$RUNNER_TEMP/losangeles.wasm" "$site" "${weather[@]}"
           node tests/la.cjs "$site/la/index.html"
+          if [[ -f web/vegas_observations.py ]]; then
+            python3 -BS web/vegas_observations.py "$site"
+          fi
       - name: Check the complete I-15 drive, including the old southern boundary
         if: hashFiles('web/drive/stage.py') != ''
         run: |
@@ -379,7 +406,9 @@ jobs:
             https://github.com/xberenguer/mini-world-blood/releases/download/mojave-drive-20261229/drive-survey.zip
           web/drive/build.sh "$RUNNER_TEMP/interstate.wasm"
           site="$RUNNER_TEMP/site"
-          python3 -BS web/drive/stage.py "$RUNNER_TEMP/drive-survey.zip" "$RUNNER_TEMP/interstate.wasm" "$site"
+          weather=()
+          if [[ -f web/observations.py ]]; then weather=(--weather "$RUNNER_TEMP/observations.zip"); fi
+          python3 -BS web/drive/stage.py "$RUNNER_TEMP/drive-survey.zip" "$RUNNER_TEMP/interstate.wasm" "$site" "${weather[@]}"
           node tests/drive.cjs "$site/drive/index.html"
       - name: Check the complete site against the Pages size limit
         run: |

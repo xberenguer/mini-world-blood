@@ -4,9 +4,11 @@ An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas ke
 
 **[Explore live Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · **[Full map](https://xberenguer.github.io/mini-world-blood/?region=full)** · [195 things to find](docs/EVENTS.md) · [Build](#build) · [macOS](#macos) · [Linux](#linux) · [Still gallery](docs/GALLERY.md) · [What’s simulated](DATA.md#what-is-real)
 
-**[Explore Los Angeles](https://xberenguer.github.io/mini-world-blood/la/)** · [Offline download](https://github.com/xberenguer/mini-world-blood/releases/download/la-coastal-20261229/Los-Angeles.html) · [Los Angeles guide](docs/la/README.md) · [Earth and the Mojave](docs/world/README.md)
+**[Explore Los Angeles](https://xberenguer.github.io/mini-world-blood/la/)** · [Offline download](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/Los-Angeles.html) · [Los Angeles guide](docs/la/README.md) · [Earth and the Mojave](docs/world/README.md)
 
-**[Drive from Vegas to LA](https://xberenguer.github.io/mini-world-blood/drive/)** · [Download the offline drive](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-drive-20261229/I-15.html) · [Route and controls](docs/world/DRIVE.md) · [Cajon Wash in February 2024](docs/world/DRIVE.md#cajon-wash)
+**[Drive from Vegas to LA](https://xberenguer.github.io/mini-world-blood/drive/)** · [Download the offline drive](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/I-15.html) · [Route and controls](docs/world/DRIVE.md) · [Cajon Wash in February 2024](docs/world/DRIVE.md#cajon-wash)
+
+**[Explore Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · [Offline globe](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/Earth.html) · [Weather and historical replays](docs/world/WEATHER.md)
 
 [Valley coverage](docs/VALLEYPLAN.md) · [57 city animations](docs/WATCH.md) · [56 Sphere designs in pictures](docs/SPHERE-SHOWS.md) · [Replays by date](docs/REPLAYS.md) · [City details](docs/DETAILS.md) · [Ideas](docs/IDEAS.md)
 
@@ -14,11 +16,25 @@ An animated ASCII city written in [Blood](https://blood-lang.org/). Las Vegas ke
 
 [A day in 17 seconds](https://xberenguer.github.io/mini-world-blood/gallery/strip-day.gif?v=day-hold-2) · [Full frame](https://xberenguer.github.io/mini-world-blood/gallery/vegas.webp?v=two-expressions-1) · [Replay the opening view](https://xberenguer.github.io/mini-world-blood/#view=1798437724000,0,0) · [Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira · Map data © Google and [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/)
 
-Choose **Full map** in the viewer, then **Load map** to add the outer neighborhoods, mountains and Lake Mead at your current position. The extra download is about 326 MB.
+Choose **Full map** in the viewer, then **Load map** to add the outer neighborhoods, mountains and Lake Mead at your current position. The extra download is about 293 MB.
 
 [Watch the skaters at Fontainebleau](https://xberenguer.github.io/mini-world-blood/#view=1798428600000,-368,-1243) or [visit the same deck in summer](https://xberenguer.github.io/mini-world-blood/#view=1782070200000,-368,-1243). Click or drag to move. Tap a time arrow for one minute, hold to speed up, or pick a time on the clock. Reload a replay to start it again. **Now** returns to live Vegas time without moving the camera. Try **Destinations → City tour** to explore hands-free.
 
 The [browser view](docs/BROWSER.md) runs the same Blood scene at Las Vegas time. The illustrated edition uses [Las Vegas City 1](https://themini.world/wallpapers/#las_vegas) by Marcelo Eduardo Oliveira, map data © Google, and [RTC Southern Nevada](https://www.rtcsnv.com/ways-to-travel/transit-services/for-developers/) bus schedules. [Explore the street survey](https://xberenguer.github.io/mini-world-blood/?map=survey) to see the underlying terrain. Traffic is simulated. Live desktop reports can change the vehicles and weather you see. This is an independent project.
+
+## Follow the February 2024 storm
+
+Click a picture to open that exact scene. Press **Play** in Los Angeles to watch the approach.
+
+| February 5 from orbit | One week later |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707170160000,35000000,-117000000,11700000,1"><img src="docs/gallery/weather-earth-storm.webp" alt="Storm over the eastern Pacific and Southern California at 21:56 UTC" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707774960000,35000000,-117000000,11700000,1"><img src="docs/gallery/weather-earth-clear.webp" alt="More of Southern California visible at the same hour one week later" width="100%"></a> |
+
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707099660000,-16030000,-13060000,6800,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/weather-la-lax.webp"><img src="docs/gallery/weather-la-lax.gif" alt="Runway lighting and a modeled arrival through the rain at LAX" width="760"></picture></a>
+
+[Still landing frame](docs/gallery/weather-la-lax.webp) · [Weather from orbit to street level](docs/world/WEATHER.md) · [The race moved ahead of the storm](docs/la/COLISEUM.md#a-saturday-race-before-the-february-2024-storm) · [Mountain Pass snow](docs/world/I15SNOW.md)
+
+Satellite, radar, weather station and stream gauge records constrain these scenes. Individual aircraft, road spray, cloud texture and races are animated in Blood. The [source guide](docs/world/OBSERVATION-SOURCES.md) lists the dates and limits.
 
 ## Across Los Angeles
 
@@ -86,7 +102,7 @@ Watch the fairways green up in spring. The small putting greens hold their color
 
 [Explore Summerlin](https://xberenguer.github.io/mini-world-blood/#view=1798488000000,-11518,-1368) · [Hope Valley Street](https://xberenguer.github.io/mini-world-blood/#view=1798412115000,1250,4736) · [More neighborhoods](docs/INNERBLOCKS.md)
 
-The original map now includes [**41,542 more building outlines**](docs/INNERDEPTH.md) along residential streets. The small city download includes their roofs, windows and moving shadows, plus [measured road colors](docs/PAVEMENT.md) and [3.7 million ground samples](docs/GROUND.md) across seven city surveys. Choose **Full map** for [outer neighborhoods](docs/RIMBLOCKS.md), [measured roof colors](docs/ROOFCOLORS.md) and [I‑11 through Henderson](docs/OUTERHOMES.md#past-college-drive). The regional download adds 326 MB.
+The original map now includes [**41,542 more building outlines**](docs/INNERDEPTH.md) along residential streets. The small city download includes their roofs, windows and moving shadows, plus [measured road colors](docs/PAVEMENT.md) and [3.7 million ground samples](docs/GROUND.md) across seven city surveys. Choose **Full map** for [outer neighborhoods](docs/RIMBLOCKS.md), [measured roof colors](docs/ROOFCOLORS.md) and [I‑11 through Henderson](docs/OUTERHOMES.md#past-college-drive). The regional download adds 293 MB.
 
 ## New Year’s Eve
 

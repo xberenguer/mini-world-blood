@@ -6,6 +6,36 @@
 
 ## 29 December 2026
 
+### Follow a winter storm from space to the street
+
+[Replay the February 2024 storm](docs/world/WEATHER.md) ·
+[Wind hold at Bellagio](docs/BELLAGIOWIND.md) · [Sources and date ranges](docs/world/OBSERVATION-SOURCES.md)
+
+The browser viewers can use the same dated stations and regional radar
+and cloud values. The Earth comparison uses two of the 18 regional
+scans with global model fields and wider satellite coverage. LA and the
+interstate can request stations for other dates. The live desktop can
+use recent Vegas observations during its 24-hour preview. Missing data
+leave simulation in place. The four viewers still open separately.
+
+On macOS 2,285 tests passed and two Linux-specific tests were skipped.
+On Linux 2,280 passed and seven macOS tests were skipped. All 52 LA, 76
+road and four globe frame hashes matched between the native builds.
+The Mac checks passed 525 printable frames and two 96-update window
+runs across four sizes. Linux checked every metre of the route and
+78 full frames. The two Chromium editions passed 93 LA cameras plus
+11 weather scenes, 48 drive views, the Earth comparison, controls and
+restart. The Vegas preview survived a corrupt archive and a retry.
+The gallery verified 1,660 frames, including the empty stadium and the
+race moved ahead of the rain. A clean offline rebuild with the 34
+registered public inputs produced three identical downloads.
+
+Next, check public delivery after deployment, expose older weather dates
+from the native desktop, and test optional radar and satellite coverage
+beyond the bundled comparisons. The Halloran snow closure and the rise
+at Flamingo Wash need their own dated controls. Keep source products
+and personal files outside Git.
+
 ### Drive from the Las Vegas Strip to City Hall in LA
 
 [Start at Flamingo Road](https://xberenguer.github.io/mini-world-blood/drive/) or

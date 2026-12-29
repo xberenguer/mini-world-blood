@@ -1,0 +1,137 @@
+"""Assemble an offline or same-origin Earth viewer from pinned numerical surveys."""
+import argparse
+import base64
+import gzip
+import hashlib
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+BASE = Path(__file__).resolve().parent
+EARTH = ("earth.bin", 58321092, "2223e7be369e238236784b788d32647ed043c267392083432203b13405510d48")
+EARTH_WEATHER = (
+    ("earth-ecl.bin", 2076616, "875520b82a874df2bdaa0a31e511683f0a63b7563d753a325deb9f24d439fed5"),
+    ("earth-ecm.bin", 123016, "7637159c60181767571fb0e6e268e25de5b1b0bd1697de38d7c735e0574a63cb"),
+    ("regional-skies.bin", 1966344, "aea6e7b489089940b31eb4702e7ea7544004b7fa654e2861a9dd0ca9358941aa"),
+)
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def survey(folder, pin):
+    name, size, sha = pin
+    source = folder / name
+    if source.is_symlink() or not source.is_file() or source.stat().st_size != size:
+        raise ValueError(f"Invalid file or size for {name}")
+    raw = source.read_bytes()
+    if digest(raw) != sha:
+        raise ValueError(f"Unexpected edition of {name}")
+    return raw
+
+
+def planes(data):
+    """Separate the 16 fields. The EAR1 header, palette and CRC stay in place."""
+    cells = 2700 * 1350
+    if len(data) != 1088 + cells * 16 + 4 or data[:4] != b"EAR1":
+        raise ValueError("Expected the full EAR1 grid")
+    out = bytearray(data[:1088])
+    previous = 0
+    for month in range(12):
+        # Each byte is the XOR against the previous month at the same position.
+        current = int.from_bytes(data[1088 + month:-4:16], "little")
+        out.extend((current ^ previous).to_bytes(cells, "little"))
+        previous = current
+    out.extend(data[1100:-4:16])
+    # Store signed differences from the previous height in raster order.
+    lo, hi = bytearray(cells), bytearray(cells)
+    previous = 0
+    for j, (a, b) in enumerate(zip(data[1101:-4:16], data[1102:-4:16])):
+        height = a | (b << 8)
+        delta = ((height - previous + 32768) & 65535) - 32768
+        code = (delta << 1) ^ (delta >> 15)
+        lo[j], hi[j] = code & 255, code >> 8
+        previous = height
+    out.extend(lo)
+    out.extend(hi)
+    out.extend(data[1103:-4:16])
+    out.extend(data[-4:])
+    return out
+
+
+def payload(raw, folder=None, *, earth=False):
+    wire = gzip.compress(planes(raw) if earth else raw, compresslevel=6, mtime=0)
+    info = f'data-size="{len(raw)}" data-digest="{digest(raw)}"'
+    if folder is None:
+        blob = base64.b64encode(wire).decode("ascii")
+    else:
+        archive = digest(wire)
+        with (folder / (archive + ".gz")).open("xb") as stream:
+            stream.write(wire)
+        info += f' data-archive="{archive}"'
+        blob = ""
+    return f'<script type="application/octet-stream" {info}>{blob}</script>'
+
+
+def script(name):
+    text = (BASE / name).read_text(encoding="utf-8")
+    if "</script" in text.lower():
+        raise ValueError("Script terminator")
+    return text
+
+
+def assemble(wasm, maps, target, *, online=False, weather=False):
+    if (wasm.is_symlink() or not wasm.is_file() or not 8 <= wasm.stat().st_size <= 4*1024*1024
+            or maps.is_symlink() or not maps.is_dir() or target.is_symlink()
+            or target.resolve().is_relative_to(BASE.parents[1])):
+        raise ValueError("Need local inputs and an output outside Git")
+    if target.exists():
+        raise FileExistsError(target)
+    code = wasm.read_bytes()
+    if not code.startswith(b"\0asm\1\0\0\0"):
+        raise ValueError("Invalid Wasm")
+    html = (BASE / "index.html").read_text(encoding="utf-8")
+    if online:
+        if html.count("connect-src 'none'") != 1:
+            raise ValueError("Invalid offline policy")
+        html = html.replace("connect-src 'none'", "connect-src 'self'")
+        html = html.replace("worker-src blob:", "worker-src blob: 'self'")
+    with TemporaryDirectory(dir=target.parent) as tmp:
+        folder = Path(tmp)
+        # Only the hosted page can launch the separate opt-in NOAA worker.
+        # Neither the page nor the projection worker may fetch outside the site.
+        forecast = ""
+        if online:
+            src = (BASE / "gfs.js").read_bytes()
+            forecast = digest(src)
+            (folder / (forecast + ".js")).write_bytes(src)
+        layers = [payload(code)]
+        for pin in (EARTH,) + (EARTH_WEATHER if weather else ()):
+            layers.append(payload(survey(maps, pin), folder if online else None, earth=pin == EARTH))
+        for mark, value in [("__EARTH_CURRENT__", forecast), ("__EARTH_INPUTS__", "\n".join(layers)), ("__EARTH_WORKER__", script("worker.js")),
+                            ("__EARTH_VIEW__", script("view.js"))]:
+            if html.count(mark) != 1:
+                raise ValueError(f"Unexpected template marker {mark}")
+            html = html.replace(mark, value)
+        page = folder / "page"
+        page.write_text(html, encoding="utf-8")
+        outputs = [(p, target.parent / p.name) for p in sorted(folder.iterdir()) if p != page] + [(page, target)]
+        for _, destination in outputs:
+            if destination.exists() or destination.is_symlink():
+                raise FileExistsError(destination)
+        for source, destination in outputs:
+            source.chmod(0o644)
+            os.link(source, destination)
+            print(destination.name, destination.stat().st_size, digest(destination.read_bytes()))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("wasm", type=Path)
+    parser.add_argument("maps", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--weather", action="store_true", help="Add the two dated NOAA cloud comparisons")
+    parser.add_argument("--online", action="store_true", help="Keep SHA-named compressed layers beside the page")
+    args = parser.parse_args()
+    assemble(args.wasm, args.maps, args.output, weather=args.weather, online=args.online)

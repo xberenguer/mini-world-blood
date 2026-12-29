@@ -8,6 +8,8 @@ The simulation, lighting, clock, input and ASCII drawing are written in Blood. L
 
 ## Los Angeles camera captures
 
+See also [weather captures](#weather-captures) for the dated comparisons.
+
 Extract the [verified public survey](docs/la/README.md#rebuild-the-viewer)
 in a separate directory. Choose an output directory that does not exist.
 
@@ -175,3 +177,26 @@ Each invocation starts a clean offline frame and uses local timetables and scree
 Run the Blood 0.0.22 tests from a clean checkout and follow [the data notes](DATA.md) for optional inputs. Keep local media, timetables, credentials and saved history outside version control. A fresh checkout has no live state.
 
 Use `--motion-check` to compare nine locations across eighteen boundaries, including midnight and the two-minute loop. Use `--pan-check` for camera movement, `--sweep-check` for exposure transitions and `--city-check` for steady animation. Pan and sweep require valid registered margins. Compare fixed proofs only with identical map, margins and timetable inputs. Measure presentation separately from frame generation. Verify direction changes, live reset during a hold, lost release, frame pacing, resize, application restart and exclusive ownership of saved state.
+
+## Weather captures
+
+Use a new directory outside this checkout. Keep all three source notices.
+Set `maps` to the directory containing the 18 [LA layers](docs/la/README.md#native-reproduction),
+the eight [road layers](docs/world/DRIVE.md#reproduce-a-frame) and the eight
+[weather and globe files](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/observations.zip). Set `site` to a staged public
+Vegas survey with the weather-enabled LA page in `la/`. The Vegas capture
+uses the street survey and the two verified data streams beside that page.
+
+```sh
+tools/gallery.sh render --weather "$maps" "$out/weather"
+tools/gallery.sh render --vegas-weather "$site" "$out/vegas-weather"
+tools/gallery.sh check
+python3 -B tools/guide_check.py --coverage
+```
+
+The [weather registry](tools/weather-shots.txt) uses the LA format.
+Drive rows use millimetres along the route and zero, then zoom in thousandths.
+Earth uses latitude and longitude in microdegrees, then altitude in metres.
+[Vegas rows](tools/vegas-weather-shots.txt) use the normal pan offsets and
+have no zoom field. Use fresh output paths. After reviewing the render, copy
+only registered full-cell captures to `docs/gallery` and repeat both checks.

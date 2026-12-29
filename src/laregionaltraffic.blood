@@ -26,15 +26,24 @@ priv fn la_highway_fade(p:LaVehiclePin,at:f64,length:f64,z:f64,active:u32)->f64 
 // its roof and facing lamp on the same axis as the painted primary road.
 priv fn la_highway_paint(mut view:[u32],depth:[u16],v:LaView,p:LaVehiclePin,
         pass:RimPass,day:i32,weight:f64,behind:f64,ahead:f64,decks:[LaDeck])->bool {
+    la_highway_weather(mut view,depth,v,p,pass,day,weight,behind,ahead,decks,LaWetTrack{})
+}
+
+priv fn la_highway_weather(mut view:[u32],depth:[u16],v:LaView,p:LaVehiclePin,
+        pass:RimPass,day:i32,weight:f64,behind:f64,ahead:f64,decks:[LaDeck],track:LaWetTrack)->bool {
     let z=v.zoom
     let center=la_xy(v,p.east,p.north,0.0)
     let bound=5.0*z+2.0
     if center.x< -bound || center.y< -bound || center.x>=1280.0+bound ||
             center.y>=832.0+bound {return false}
     let shown=false
-    let detail=la_101_taper((z-1.0)/1.4)
+    // A wet vehicle and its reflections span more than the body alone.
+    // Crossfade the shared painter slightly earlier, retaining the
+    // same admission, centerline and bridge occlusion at every scale.
+    let extra=0.52*track.wet.surface
+    let detail=la_101_taper((z-1.0+extra)/(1.4+extra))
     if detail>0.0 {
-        shown=la_vehicle_paint(mut view,depth,decks,v,p,pass,1,day,0,weight*detail)
+        shown=la_vehicle_weather(mut view,depth,decks,v,p,pass,1,day,0,weight*detail,track)
         if detail>=1.0 {return shown}
     }
     let fx=0.277079*p.de-0.267761*p.dn
@@ -87,7 +96,8 @@ priv fn la_highway_paint(mut view:[u32],depth:[u16],v:LaView,p:LaVehiclePin,
 }
 
 priv fn la_highway_span(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],v:LaView,day:i32,
-        active:u32,path:LaHighway,begin:u64,end:u64,flow:LaFlow,now:f64,n:i64,fleet:LaFleet,decks:[LaDeck])->i32 {
+        active:u32,path:LaHighway,begin:u64,end:u64,flow:LaFlow,now:f64,n:i64,fleet:LaFleet,
+        decks:[LaDeck],track:LaWetTrack)->i32 {
     let from=if begin==path.first {0.0} else {la_link_end(survey,begin-1)}
     let until=la_link_end(survey,end-1)
     let first=std.num.max(0i64,la_highway_cut(flow,now-until,n)-2)
@@ -112,7 +122,7 @@ priv fn la_highway_span(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],v:LaVi
         if b<=a {continue}
         let pin=la_highway_pin(roads,la_link_key(survey,lo),(at-a)/(b-a))
         let alpha=opacity*la_highway_fade(pin,at,path.length,v.zoom,active)
-        if alpha>0.0 && la_highway_paint(mut view,depth,v,pin,pass,day,alpha,at-a,b-at,decks) {seen+=1}
+        if alpha>0.0 && la_highway_weather(mut view,depth,v,pin,pass,day,alpha,at-a,b-at,decks,track) {seen+=1}
     }
     seen
 }
@@ -121,6 +131,11 @@ priv fn la_highway_span(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],v:LaVi
 // validates LRS1 and LRT1 once at load time. No US 101 links are included.
 fn la_regional_traffic(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],
         v:LaView,ms:i64,day:i32,active:u32)->i32 {
+    la_regional_traffic_wet(mut view,depth,roads,survey,v,ms,day,active,LaWetness{})
+}
+
+fn la_regional_traffic_wet(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],
+        v:LaView,ms:i64,day:i32,active:u32,moisture:LaWetness)->i32 {
     if view.len()!=1280*832 || depth.len()!=view.len() ||
             !la_regional_road_header(roads) || !la_regional_flow_header(survey) ||
             !std.f64.is_finite(v.zoom) || !std.f64.is_finite(v.east) || !std.f64.is_finite(v.north) ||
@@ -136,6 +151,7 @@ fn la_regional_traffic(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],
     }
     let light=std.num.clamp(day,0,256)
     let fleet=la_fleet(v.zoom)
+    let wet=la_wetness(moisture.surface,moisture.falling)
     let key=ms/3600000
     let a=rim_hour(key-2)
     let b=rim_hour(key-1)
@@ -154,6 +170,7 @@ fn la_regional_traffic(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],
         let prev=la_101_flow(b,c,lane,la_101_distance(early,b.key*3600000))
         let curr=la_101_flow(c,d,lane,la_101_distance(prev,c.key*3600000))
         let now=la_101_distance(curr,ms)
+        let track=LaWetTrack{wet:wet,ms:ms,speed:la_wet_speed(curr,ms)}
         let j=path.first
         while j<path.end {
             if !visible[((la_link_key(survey,j)>>20)&1023).to_u64()] {j+=1;continue}
@@ -166,7 +183,7 @@ fn la_regional_traffic(mut view:[u32],depth:[u16],roads:[u8],survey:[u8],
                 let n=la_highway_count(path,flow.hour)
                 if n>0 {
                     seen+=la_highway_span(mut view,depth,roads,survey,v,light,active,path,begin,j,
-                        flow,now,n,fleet,decks[..covered])
+                        flow,now,n,fleet,decks[..covered],track)
                 }
             }
         }

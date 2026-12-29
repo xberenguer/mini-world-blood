@@ -36,13 +36,54 @@ const replays = {
 };
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi,n));
 const first = Date.UTC(2020,0,1,8), last = Date.UTC(2099,11,31,8)-1;
-const fragment = /^#view=(\d{13}),(-?\d+),(-?\d+),(\d+)$/.exec(location.hash);
-const replay = fragment && fragment.slice(1).map(Number);
+const fragment = /^#view=(\d{13}),(-?\d+),(-?\d+),(\d+)(,wx)?$/.exec(location.hash);
+const replay = fragment && fragment.slice(1,5).map(Number);
 let paused = !!replay, live = false, start = performance.now();
 let stamp = replay ? clamp(replay[0],first,last) : 1798408836217;
 let ready = false, busy = false, changed = true, timer, context;
 let art = 0, plates, personal = false, serial = 0;
 let zoom, continuousZoom, queue = [], worker;
+const online = !!document.querySelector('script[data-archive]');
+const weather = weatherControl({online,redraw:request,button:$('weather'),
+  status:$('weather-status'),file:$('weather-file'),pick:$('weather-pick')});
+if (online) {
+  $('weather-note').textContent = 'Weather asks Iowa State for public station reports on the date you choose. Live checks for new reports every 15 minutes. Only station codes, dates and fields are sent. No device location or personal files are used.';
+}
+const river = [-20481000,12257000,12000];
+const coast = [-1000000,-7900000,61];
+const historic = {
+  deluge:[1707170160000,coast], sunbreak:[1707774960000,coast],
+  clash:[1707012960000,[-4207000,-4353000,7000]],
+  rainout:[1707099360000,[-4207000,-4353000,7000]],
+  riverlow:[1706996700000,river], riverpeak:[1707145200000,river], channel:[1707169500000,river],
+  laxrain:[1707099661000,[-16030000,-13060000,6800]],
+  laxwide:[1707099657000,places.lax], shower:[1707094560000,[-1585000,2200000,7000]],
+  sawtelle:[1707109920000,[-18252000,-1316000,4800]]
+};
+const bundled = document.querySelectorAll('script[data-size]').length>=23;
+$('history').hidden = $('history').disabled = $('weather-examples').hidden = !bundled;
+let bookmark;
+function worldLinks(f) {
+  const archive = f.weather[0]===2;
+  const suffix = archive ? ',wx' : '';
+  const {ms,lat,lon,east,north,zoom} = f;
+  const base = 'https://xberenguer.github.io/mini-world-blood/';
+  $('earth').href = base+'earth/#view='+[ms,lat,lon,450000,1].join(',');
+  $('vegas').href = base+'#view='+ms+',321,190'+suffix;
+  $('drive').href = base+'drive/#drive='+ms+',0,7000'+suffix;
+  clearTimeout(bookmark);
+  if (!online || personal || (!archive && !location.hash.endsWith(',wx'))) return;
+  // Only the bundled public archive goes into a weather shortcut. No
+  // coordinates from a file picker and no permission for network access.
+  bookmark = setTimeout(() => {
+    if (!ready || busy || changed || queue.length || personal) return;
+    const hash = '#view='+[ms,east,north,zoom].join(',')+suffix;
+    if (hash!==location.hash) {
+      try {history.replaceState(null,'',hash);} catch { /* Optional bookmark. */ }
+    }
+  },180);
+}
+$('weather-file').addEventListener('change', () => $('about').close());
 const readTime = () => live ? Date.now() : clamp(Math.round(stamp + (paused ? 0 : performance.now()-start)),first,last);
 const pacific = new Intl.DateTimeFormat('en-US', {timeZone:'America/Los_Angeles',
   hourCycle:'h23', year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});
@@ -78,7 +119,10 @@ function editTime() {
 $('date').onchange = $('clock').onchange = editTime;
 $('earlier').onclick = e => setTime(readTime()-(e.shiftKey ? 60 : 15)*60000);
 $('later').onclick = e => setTime(readTime()+(e.shiftKey ? 60 : 15)*60000);
-$('now').onclick = () => setTime(Date.now(),false,true);
+$('now').onclick = () => {
+  if (weather.isArchive()) weather.reset();
+  setTime(Date.now(),false,true);
+};
 $('pause').onclick = () => setTime(readTime(),!paused);
 $('options').onclick = () => $('about').showModal();
 $('close').onclick = () => $('about').close();
@@ -100,7 +144,8 @@ function draw() {
   const transfer = plates ? plates.map(p => p.buffer) : [];
   busy = true;
   changed = false;
-  worker.postMessage({kind:'view',ms:readTime(),camera,art,plates},transfer);
+  const ms = readTime();
+  worker.postMessage({kind:'view',ms,camera,art,plates,...weather.command(ms)},transfer);
   if (art) personal = art === 1;
   plates = undefined;
   art = 0;
@@ -114,6 +159,7 @@ function receive({data}) {
   if (data.kind !== 'frame') return;
   if (data.bytes) context.putImageData(new ImageData(data.bytes,2560,1664),0,0);
   for (const field of ['ms','east','north','zoom','day']) canvas.dataset[field] = data[field];
+  weather.show(data);
   canvas.dataset.frame = ++serial;
   canvas.dataset.personal = String(personal);
   $('note').textContent = '';
@@ -124,6 +170,7 @@ function receive({data}) {
     'Personal + survey' : 'Street survey') : 'Greater LA';
   showTime(readTime());
   busy = false;
+  if (!changed && !queue.length) worldLinks(data);
   if (changed || queue.length) request();
   else if (!paused && !document.hidden) timer = setTimeout(draw,1000/24);
 }
@@ -157,7 +204,12 @@ function move(x,y,dx,dy,factor = 1) {
 $('place').onchange = () => {
   const name = $('place').value;
   const replay = replays[name];
-  if (replay) {
+  if (bundled && historic[name]) {
+    setTime(historic[name][0],true);
+    jump(name,historic[name][1]);
+    weather.archive();
+  } else if (replay) {
+    if (weather.isArchive()) weather.reset();
     setTime(replay[0],false);
     jump(name,replay[1]);
   } else jump(name);
@@ -287,6 +339,7 @@ $('remove').onclick = () => {
 
 async function openViewer() {
   showTime(stamp);
+  if (bundled && fragment?.[5]) weather.archive();
   if (replay) jump('personal',[clamp(replay[1],-65288000,62712000),
     clamp(replay[2],-56814000,39186000),clamp(replay[3],16,32000)]);
   else jump('hall');

@@ -6,8 +6,12 @@ import hashlib
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import os
+import sys
 
 BASE = Path(__file__).resolve().parent
+sys.path.insert(0, str(BASE.parent))
+from observations import LA_WEATHER
+
 PINS = (
     ("la-ground.bin", 221220, "89443fbb47bee1f0040f53239f054f8b29df8b528f6406ce1a77de422b5d17d6"),
     ("la-roads.bin", 199934, "fb4eebbd3cf34488b7f269287561e7a05a5ccd303bd4b9e22a129fa7fbdea58d"),
@@ -62,16 +66,22 @@ def assemble(wasm, maps, target, *, online=False):
         raise ValueError("Invalid Wasm")
     html = (BASE / "index.html").read_text(encoding="utf-8")
     parts = [blob(code)]
+    # The shared archive opt-in requires every pinned layer. Reject
+    # partial downloads rather than publishing unusable replay controls.
+    pins = list(PINS)
+    if any((maps / p[0]).exists() or (maps / p[0]).is_symlink() for p in LA_WEATHER):
+        pins.extend(LA_WEATHER)
     if online:
         from transport import hosted
         if html.count("connect-src 'none'") != 1:
             raise ValueError("Invalid offline policy")
-        html = html.replace("connect-src 'none'", "connect-src 'self'")
-        parts.extend(hosted(target.parent, pin[0], survey(maps, pin)) for pin in PINS)
+        html = html.replace("connect-src 'none'", "connect-src 'self' https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py")
+        parts.extend(hosted(target.parent, pin[0], survey(maps, pin)) for pin in pins)
     else:
-        parts.extend(blob(survey(maps, pin)) for pin in PINS)
-    for mark, value in [("__LA_INPUTS__", "\n".join(parts)), ("__LA_WORKER__", script("worker.js")),
-                        ("__LA_VIEW__", script("view.js"))]:
+        parts.extend(blob(survey(maps, pin)) for pin in pins)
+    for mark, value in [("__TERRAIN_NOTICE__", (BASE.parent / "terrain-notice.html").read_text(encoding="utf-8")),
+                        ("__LA_INPUTS__", "\n".join(parts)), ("__LA_WORKER__", script("worker.js")),
+                        ("__LA_VIEW__", script("../regional.js") + "\n" + script("view.js"))]:
         if html.count(mark) != 1:
             raise ValueError(f"Invalid template marker {mark}")
         html = html.replace(mark, value)

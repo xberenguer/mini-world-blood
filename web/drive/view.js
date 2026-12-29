@@ -52,17 +52,31 @@ function segment(d,stage) {
 let worker, loaded=false, inflight=false, next, sequence=0, stopped=false;
 let lastFrame, playing=false, timer, anchor, offset=0, lastRequest, bookmark, wantPlay=false;
 let start=1798389000000, zoom=7000, initial=0, initialSeek=true;
-const hash = /^#(?:drive|trip)=(\d{13}),(\d{1,9}),(\d{4,5})$/.exec(location.hash);
+const online=!!document.querySelector('script[data-archive]');
+const bundled=document.querySelectorAll('script[data-size]').length===12;
+const weather=weatherControl({online,button:$('weather'),status:$('weather-status'),
+  file:$('weather-file'),pick:$('weather-pick'),redraw:()=>{
+    // Never replace a queued distance seek with the old car position.
+    if (!loaded || !lastRequest || stopped || playing || next) return;
+    queueMicrotask(()=>{
+      if (!playing && !next && !stopped) paint(lastRequest.position,lastRequest.seek);
+    });
+  }});
+$('history').disabled=$('history').hidden=!bundled;
+if (online) $('weather-note').textContent='Weather uses station reports from Iowa State for the date shown at the car. No route, device location or personal files are sent. Bundled replays work offline.';
+$('weather-file').addEventListener('change',()=> $('time').close());
+const hash = /^#(?:drive|trip)=(\d{13}),(\d{1,9}),(\d{4,5})(,wx)?$/.exec(location.hash);
 if (hash && +hash[1]>=first && +hash[1]<=last && +hash[2]<=end && +hash[3]>=1500 && +hash[3]<=14000) {
   start=+hash[1]; initial=+hash[2]; zoom=+hash[3];
   initialSeek=location.hash.startsWith('#drive=');
   if (!initialSeek) initial=Math.min(initial,86400000);
+  if (hash[4] && bundled) weather.archive();
 }
 function send(data) {
   if (stopped || !loaded) return;
   if (inflight) { next=data; return; }
   inflight=true;
-  worker.postMessage(data);
+  worker.postMessage({...data,...weather.command(null)});
 }
 function paint(position,seek=false) {
   lastRequest={kind:'render',id:++sequence,start,zoom,seek,position:Math.round(position)};
@@ -76,7 +90,7 @@ function storePoint() {
   bookmark=setTimeout(()=>{
     if (playing || stopped || !lastFrame) return;
     const f=lastFrame;
-    const key='#trip='+[f.start,f.elapsed,f.zoom].join(',');
+    const key='#trip='+[f.start,f.elapsed,f.zoom].join(',')+(f.weather?.[0]===2?',wx':'');
     if (key!==location.hash) {
       try {history.replaceState(null,'',key);} catch { /* A restricted history still permits driving. */ }
     }
@@ -133,12 +147,14 @@ function locationLinks(f) {
   const ms=f.start+f.elapsed;
   const nearby=$('destination');
   nearby.hidden=true;
-  $('vegas').href=base+'#view='+f.start+',321,190';
-  $('la').href=base+'la/#view='+(f.start+f.total)+',-223710,9180,3100';
+  const suffix=f.weather[0]===2?',wx':'';
+  $('earth').href=base+'earth/#view='+[ms,f.lat,f.lon,560000,1].join(',');
+  $('vegas').href=base+'#view='+f.start+',321,190'+suffix;
+  $('la').href=base+'la/#view='+(f.start+f.total)+',-223710,9180,3100'+suffix;
   if (f.metres===0) {
     nearby.href=$('vegas').href;nearby.textContent='Explore the Strip';nearby.hidden=false;
   } else if (f.east>320000 && f.east<448000 && f.north>3712000 && f.north<3808000) {
-    nearby.href=base+'la/#view='+[ms,(f.east-385288)*1000,(f.north-3768814)*1000,Math.min(7000,f.zoom)].join(',');
+    nearby.href=base+'la/#view='+[ms,(f.east-385288)*1000,(f.north-3768814)*1000,Math.min(7000,f.zoom)].join(',')+suffix;
     nearby.textContent='Explore here';nearby.hidden=false;
   }
 }
@@ -167,6 +183,9 @@ function receive(f) {
   $('elev').textContent=Math.round(f.height*3.28084).toLocaleString('en-US')+' ft';
   $('elev').title='Approximate terrain elevation';
   clocks(f);locationLinks(f);
+  const ms=f.start+f.elapsed;
+  weather.follow(ms);
+  weather.show({ms,weather:f.weather,version:f.version});
   if (f.elapsed>=f.total && playing) pause();
   if (!playing && f.id===sequence) storePoint();
   playback();
@@ -185,7 +204,22 @@ $('restart').onclick=()=>jump(0);
 $('rate').onchange=()=>{if (playing && lastFrame) {offset=lastFrame.elapsed;anchor=performance.now();}};
 $('stop').onchange=event=>{
   const value=event.target.value;
-  if (value==='wash' || value==='washdry') {
+  const replays={
+    'ford-rain':[1707109961109,332499700,1500],
+    'desert-rain':[1707150697747,135999900,2220],
+    'wash-rain':[1707150697747,337770120,5200],
+    'wash-sun':[1707755497747,337770120,5200],
+    'pass-snow':[1707500414516,88400000,7000],
+    'pass-feb9':[1707500399968,88800000,3500],
+    'pass-feb12':[1707759599968,88800000,3500]
+  };
+  if (bundled && Object.hasOwn(replays,value)) {
+    const [departure,distance,scale]=replays[value];
+    start=departure;
+    zoom=scale;
+    weather.archive();
+    jump(distance);
+  } else if (value==='wash' || value==='washdry') {
     start=value==='wash' ? 1707150697747 : 1707755497747;
     zoom=14000;
     jump(337770120);

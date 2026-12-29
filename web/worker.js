@@ -18,6 +18,56 @@ let transferring = 0, sliced = false, prepared = false;
 const northCast = ['northcast', 360036, 12];
 let wantsCast = false;
 let nextDraw = Infinity, replay;
+// A weather bookmark asks only for the two already published LA files.
+// The page can specify their gzip digests, never arbitrary paths. Check
+// decoded hashes even on hosts that transparently decompress the files.
+let historyFiles, historyJob, historyInstalled = false;
+const historicLayers = [
+  [60, 412707, 'f9708114739093268f19cda069b59f3392c41404cff426a701c8296f566afd07'],
+  [61, 17697096, 'f398e515ab28abfd69a7c2826586ceeaebfa89537c062d9377b0b3f472d79a0e']
+];
+function cancelHistory() {
+  if (!historyJob) return;
+  historyJob.abort();
+  historyJob = undefined;
+  postMessage({ type: 'observations', loading: false });
+}
+async function beginView(view) {
+  cancelHistory();
+  if (view?.[3] !== 1 || historyInstalled || maps.has(61)) {
+    replay = view;
+    return;
+  }
+  if (!historyFiles) {
+    replay = view.slice(0, 3);
+    postMessage({ type: 'observations', missing: true });
+    return;
+  }
+  // Request both grids before applying the linked clock. Manual input
+  // while they are loading cancels the jump, including on slow links.
+  replay = undefined;
+  const job = historyJob = new AbortController();
+  const timeout = setTimeout(() => job.abort(), 30000);
+  postMessage({ type: 'observations', loading: true });
+  try {
+    const parts = await Promise.all(historicLayers.map(([, size, digest], i) =>
+      editionBytes('la/' + historyFiles[i] + '.gz', size, digest, job.signal)));
+    if (historyJob !== job) return;
+    if (job.signal.aborted) throw new Error('Weather archive timed out');
+    for (const [i, [part]] of historicLayers.entries()) maps.set(part, parts[i]);
+    replay = view;
+    postMessage({ type: 'observations', loading: false });
+  } catch {
+    if (historyJob !== job) return;
+    job.abort();
+    replay = view.slice(0, 3);
+    postMessage({ type: 'observations', missing: true });
+  } finally {
+    clearTimeout(timeout);
+    if (historyJob === job) historyJob = undefined;
+  }
+}
+
 let bepisFetch;
 
 // Level 6 is opt-in. Blood owns validation, staging and the final atlas.
@@ -408,20 +458,86 @@ function ridgeDecoder(size, rows = false) {
   };
 }
 
+// b1 names frequent BSN1 material triplets with one or two bytes.
+// 254 escapes one triplet, 255 a u16le-sized literal run. Network
+// chunks may split the dictionary, either escape or any payload.
+// Yield the final bytes only at a complete token so the ordinary
+// length, Blood ACK and stream EOF checks also reject truncated codes.
+function basinDecoder(size) {
+  const table = new Uint8Array(3 * (128 + 126 * 256));
+  const block = new Uint8Array(256 * 1024);
+  let filled = 0, used = 0, remaining = size;
+  let prefix = 0, low = -1, literals = 0;
+  return function* decode(bytes) {
+    let i = 0;
+    if (filled < table.length) {
+      i = Math.min(bytes.length, table.length - filled);
+      table.set(bytes.subarray(0, i), filled);
+      filled += i;
+    }
+    while (i < bytes.length) {
+      if (!remaining) throw new Error('Oversize region');
+      if (literals) {
+        const n = Math.min(literals, bytes.length - i, block.length - used);
+        block.set(bytes.subarray(i, i + n), used);
+        i += n;
+        used += n;
+        literals -= n;
+        remaining -= n;
+      } else {
+        const code = bytes[i++];
+        if (prefix === 255) {
+          if (low < 0) {
+            low = code;
+          } else {
+            literals = low + code * 256;
+            if (!literals || literals > remaining) throw new Error('Invalid basin run');
+            low = -1;
+            prefix = 0;
+          }
+          continue;
+        }
+        if (!prefix && code >= 128) {
+          if (code === 254) {
+            if (remaining < 3) throw new Error('Oversize region');
+            literals = 3;
+          } else {
+            prefix = code;
+          }
+          continue;
+        }
+        if (remaining < 3) throw new Error('Oversize region');
+        const p = 3 * (prefix ? 128 + (prefix - 128) * 256 + code : code);
+        prefix = 0;
+        block[used++] = table[p];
+        block[used++] = table[p+1];
+        block[used++] = table[p+2];
+        remaining -= 3;
+      }
+      if (!remaining || used > block.length - 3) {
+        yield block.subarray(0, used);
+        used = 0;
+      }
+    }
+  };
+}
+
 function* regionChunks(bytes) {
   for (let i = 0; i < bytes.length; i += MiB) yield bytes.subarray(i, i + MiB);
 }
 
 async function readRegionFile(job, [name, size, part], cache = 'default') {
   const packed = part === 19 && reliefPacked;
-  const rows = packed === 'd2';
-  const decode = packed ? ridgeDecoder(size, rows) : undefined;
+  const rows = packed === 'd2' || packed === 'd2b1';
+  const basin = part === 20 && reliefPacked === 'd2b1';
+  const decode = basin ? basinDecoder(size) : packed ? ridgeDecoder(size, rows) : undefined;
   const reliefPath = rows ? './ridge-d2.bin.gz' : './ridge-d1.bin.gz';
+  const path = basin ? './basin-b1.bin.gz' : packed ? reliefPath : './' + name + '.bin.gz';
   const signal = job.controller.signal;
   const stale = () => job !== regionJob || signal.aborted;
   let response;
   try {
-    response = await fetch(packed ? reliefPath : './' + name + '.bin.gz', {
+    response = await fetch(path, {
       signal, mode: 'same-origin', credentials: 'omit', redirect: 'error', cache
     });
   } catch (error) {
@@ -454,8 +570,8 @@ async function readRegionFile(job, [name, size, part], cache = 'default') {
         if (part === 32) job.homes = true;
         return;
       }
-      if (value.length > size - used) throw new Error('Oversize region');
-      for (const chunk of packed ? decode(value) : regionChunks(value)) {
+      if (!basin && value.length > size - used) throw new Error('Oversize region');
+      for (const chunk of decode ? decode(value) : regionChunks(value)) {
         regionAck = 0;
         transfer(part, chunk);
         used += chunk.length;
@@ -891,13 +1007,14 @@ const env = {
     if (length >= 272 && replay) {
       const [at, x, y] = replay;
       words.set([Math.floor(at / 86400000), at % 86400000, x, y], 268);
+      if (length >= 273 && replay[3] === 1) words[272] = 1;
     }
     incoming = 0;
     artworkChanged = false;
     for (let i = 0; i < words[3]; i++) words.set(events.shift(), 8 + 4 * i);
     return 1;
   },
-  vegas_web_present(pointer, length, now, x, y, shift, place, layer, art, leds, trips, walls = 0, request, observed, viewState = 0) {
+  vegas_web_present(pointer, length, now, x, y, shift, place, layer, art, leds, trips, walls = 0, request, observed, viewState = 0, history = 0, site, lat, lon) {
     if (length !== 2560 * 1664) throw new Error('Unexpected frame size.');
     // A WebAssembly allocation can replace its memory buffer between frames.
     const view = new Uint8ClampedArray(wasm.memory.buffer, pointer, length * 4);
@@ -905,6 +1022,10 @@ const env = {
     frame.maxLayer = supportsRegion ? 6 : layers.length - 1;
     if (viewState <= 1) replay = undefined;
     frame.view = viewState;
+    if (history > 0 || history === -2) historyInstalled = true;
+    if (history === -1) { historyInstalled = false; maps.delete(60); maps.delete(61); }
+    if (history) { frame.history = history; frame.station = site; }
+    if (lat !== undefined) { frame.lat = lat; frame.lon = lon; }
     if (request < 0) cancelWeather();
     if (request > 0) readWeather(request);
     if (observed !== undefined) frame.observed = Number(observed);
@@ -926,6 +1047,7 @@ function suspend() {
 }
 
 function stop(error) {
+  cancelHistory();
   cancelWeather();
   bepisFetch?.abort();
   maps.delete(14);
@@ -965,7 +1087,7 @@ function draw() {
 async function editionBytes(file, length, expected, signal) {
   const response = await fetch('./' + file, { signal, mode: 'same-origin', redirect: 'error' });
   if (!response.ok || !response.body) throw new Error('Missing city layer');
-  return decodeEdition(response, file, length, expected);
+  return decodeEdition(response, file, length, expected, signal);
 }
 
 async function decodeEdition(response, file, length, expected, signal) {
@@ -1123,14 +1245,18 @@ self.onmessage = ({ data }) => {
       offeredHomes = data.lots;
       offeredDetails = data.details;
       offeredStreets = data.streets;
-      reliefPacked = offerRim && (data.relief === 'd2' ? 'd2' : data.relief === 'd1');
+      reliefPacked = offerRim && (data.relief === 'd2' || data.relief === 'd2b1'
+        ? data.relief : data.relief === 'd1');
       offeredInfill = data.infill;
       offeredColors = data.roofs;
       offeredCity = data.cityHomes;
       offeredPavement = data.cityPavement;
       offeredGround = data.cityGround;
       buildRevision = data.build;
-      replay = data.view;
+      if (typeof data.observations === 'string' && /^[0-9a-f]{64}:[0-9a-f]{64}$/.test(data.observations)) {
+        historyFiles = data.observations.split(':');
+      }
+      beginView(data.view);
       hidden = data.hidden;
       start(data.canvas, data.edition, data.illustrated).catch(stop);
       break;
@@ -1147,15 +1273,16 @@ self.onmessage = ({ data }) => {
       weatherOptIn = data.enabled === true ? ++weatherGeneration : 0;
       break;
     case 'view':
-      replay = data.view;
+      beginView(data.view);
       // The active download can finish and stay useful. Do not start
       // further sheets for a canceled jump or restore its camera.
-      if (!replay) {
+      if (!data.view) {
         requested = Math.max(level, 1);
         cancelRegion();
       }
       break;
     case 'input':
+      cancelHistory();
       replay = undefined;
       // A drag provides its full displacement, so only its latest sample is needed.
       if (data.event[0] === 2 && events.at(-1)?.[0] === 2) events.pop();

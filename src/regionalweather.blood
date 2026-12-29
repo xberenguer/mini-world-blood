@@ -1,0 +1,108 @@
+namespace projector
+
+// Fixed public reporting stations. Coordinates are IEM station points,
+// transformed from WGS84 to the same UTM 11N metres as the roads.
+// The three-letter identifiers here are the US network IDs, e.g. LAX.
+const REGION_SITES:u64=32
+const REGION_SOURCES:[(str,i32,i32);32]=[
+    ("LAX",371862i32,3756169i32),
+    ("SMO",366391,3765429),
+    ("CQT",380790,3765513),
+    ("VNY",362809,3786410),
+    ("BUR",374819,3785244),
+    ("LGB",393823,3741881),
+    ("HHR",376581,3754399),
+    ("FUL",409360,3748174),
+    ("SNA",419519,3726537),
+    ("ONT",444517,3768528),
+    ("POC",427879,3772588),
+    ("RAL",458873,3756912),
+    ("SBD",478332,3772759),
+    ("RIV",476886,3751096),
+    ("EMT",404514,3772175),
+    ("CNO",441240,3759600),
+    ("VCV",464880,3828475),
+    ("DAG",519581,3856829),
+    ("BYS",533648,3904213),
+    ("EDW",419267,3862909),
+    ("PMD",400582,3832481),
+    ("L35",513257,3791416),
+    ("TOA",376002,3741164),
+    ("AJO",444303,3750977),
+    ("CCB",436603,3774743),
+    ("WHP",369869,3791811),
+    ("SLI",402610,3739369),
+    ("HND",668209,3982552),
+    ("LAS",665387,3993484),
+    ("VGT",662407,4008876),
+    ("LSV",676654,4011939),
+    ("BVU",692916,3980240)
+]
+
+fn region_index(id:str)->u64 {
+    if id.len()!=3 {return REGION_SITES}
+    for i in 0u64..REGION_SITES {if id==REGION_SOURCES[i].0 {return i}}
+    REGION_SITES
+}
+
+@derive(Copy,Eq)
+struct RegionReport {
+    at:i64=0
+    // Wind is FROM, in degrees TRUE and knots. A missing wind group
+    // is distinct from a reported calm. Heights are feet above field.
+    cloud:i32= -1,base:i32= -1,ceiling:i32= -1,direction:i32= -1,knots:i32= -1,gust:i32= -1
+    feet_visibility:i32= -1,tenths_f:i32= -9999,hundredths:i32= -1,trace:bool=false
+    rain:i32=0,snow:i32=0,thunder:bool=false,fog:i32=0,dust:bool=false,unknown:bool=false
+}
+
+// Bounded storage covers a UTC day and the preceding observations.
+// Timelines are independent. Missing special reports at one airport
+// must never truncate a neighbour's history.
+const REGION_PER_SITE:u64=384
+const REGION_LIMIT:u64=524288
+const REGION_TTL:i64=5400000
+
+struct RegionBook {
+    samples:Vec<RegionReport>,count:[u64;32]=[0u64;32],size:u64=0
+}
+
+fn region_book()->RegionBook {
+    RegionBook{samples:Vec.filled(REGION_SITES*REGION_PER_SITE,RegionReport{})}
+}
+
+// The archive is usually chronological. Insert the occasional late
+// arrival in its own timeline. Ambiguous corrections fail the import.
+fn region_add(mut book:RegionBook,station:u64,s:RegionReport)->bool {
+    if station>=REGION_SITES || s.at<=0 {return false}
+    let base=station*REGION_PER_SITE
+    let n=book.count[station]
+    if n>=REGION_PER_SITE || base+n>=book.samples.len() {return false}
+    let p=n
+    while p>0 && book.samples[base+p-1].at>s.at {p-=1}
+    if p>0 && book.samples[base+p-1].at==s.at {
+        return book.samples[base+p-1]==s
+    }
+    let k=n
+    while k>p {
+        book.samples[base+k]=book.samples[base+k-1]
+        k-=1
+    }
+    book.samples[base+p]=s
+    book.count[station]=n+1
+    book.size+=1
+    true
+}
+
+fn region_latest(book:RegionBook,station:u64,ms:i64)->RegionReport {
+    if ms<=0 || station>=REGION_SITES || book.size==0 {return RegionReport{}}
+    let base=station*REGION_PER_SITE
+    let a=0u64
+    let b=book.count[station]
+    while a<b {
+        let i=a+(b-a)/2
+        if book.samples[base+i].at<=ms {a=i+1} else {b=i}
+    }
+    if a==0 {return RegionReport{}}
+    let last=book.samples[base+a-1]
+    if ms-last.at>REGION_TTL {RegionReport{}} else {last}
+}

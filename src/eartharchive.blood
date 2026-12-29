@@ -1,0 +1,49 @@
+namespace projector
+
+// One retrospective GFS hour (ECR1). These records may have been published
+// after the frame. Never feed one to a publication-aware ECL1 series.
+fn earth_archive_valid(b:[u8])->bool {
+    if b.len()!=EARTH_MODEL_BYTES {return false}
+    let header=[0x31524345u32,1038308,4326,1440,721,4,1,1]
+    for i in 0u64..8 {
+        if std.bytes.load_u32_le(b,4*i)!=header[i] {return false}
+    }
+    let selected=earth_cloud_word(b,8)
+    let start=earth_cloud_word(b,9)
+    let end=earth_cloud_word(b,10)
+    let cycle=earth_cloud_word(b,11)
+    let product=earth_cloud_word(b,12)
+    let received=earth_cloud_word(b,14)
+    let index=earth_cloud_word(b,15)
+    // Instantaneous whole-atmosphere TCDC first appeared at 12Z 22 Mar
+    // 2021. A previous cycle must target this same hour, at most +11 h.
+    if cycle<1616414400 || cycle%21600!=0 || start%3600!=0 || start<cycle ||
+            start-cycle>39600 || end-start!=3600 || selected<start || selected>=end ||
+            earth_cloud_word(b,13)!=2 || received<end || received>=4102444800 ||
+            product<cycle || product>received || index<cycle || index>received {return false}
+    let n=EARTH_MODEL_BYTES
+    if std.hash.crc32c(b[..n-4])!=std.bytes.load_u32_le(b,n-4) {return false}
+    for i in 64u64..n-4 {if b[i]>100 {return false}}
+    for i in 1u64..1440 {
+        if b[64+i]!=b[64] || b[n-1444+i]!=b[n-1444] {return false}
+    }
+    true
+}
+
+// A validated retrospective field represents one whole UTC hour. Moving
+// within that hour only changes the illumination. No adjacent hour inherits it.
+fn earth_archive_at(b:[u8],ms:i64)->bool {
+    b.len()==EARTH_MODEL_BYTES && earth_cloud_word(b,0)==0x31524345 &&
+        ms>=1000*earth_cloud_word(b,9) && ms<1000*earth_cloud_word(b,10)
+}
+
+fn earth_archive_frame(q:EarthView,b:[u8])->EarthCloudFrame {
+    let f=earth_cloud_frame(q,[],[],[])
+    if f.opacity>0.0 && earth_archive_at(b,q.ms) && earth_archive_valid(b) {f.model=64}
+    f
+}
+
+fn earth_archive_surface(mut surface:[u32],data:[u8],q:EarthView,b:[u8])->bool {
+    if data.len()!=EARTH_FILE || surface.len()!=1280*832 {return false}
+    earth_cloud_paint(mut surface,data,q,b,[],[],earth_archive_frame(q,b))
+}

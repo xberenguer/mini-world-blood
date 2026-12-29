@@ -1,0 +1,245 @@
+namespace projector
+
+// SPG1. Before the river, road surfaces and buildings in the LA ground
+// cache. Public surveys and limits are in docs/la/SEPULVEDAGROUND.md.
+// © OpenStreetMap contributors, ODbL 1.0. LA City, LA County and USGS.
+const LA_SEPULVEDA_GROUND_BYTES:u64=124248
+const SEP_BASE_TRI:u64=64+448*224
+const SEP_BASE_LINK:u64=SEP_BASE_TRI+1071*14
+const SEP_BASE_LIGHT:u64=SEP_BASE_LINK+504*14
+const SEP_BASE_TREE:u64=SEP_BASE_LIGHT+26*6
+const SEP_BASE_CAR:u64=SEP_BASE_TREE+153*6
+
+fn la_sepulveda_ground_valid(d:[u8])->bool {
+    if d.len()!=LA_SEPULVEDA_GROUND_BYTES {return false}
+    let h=[0x31475053u32,124248,32611,364807,3781071,448,100,1071,504,26,
+        153,59,20240205,20231015,2020,1]
+    for i in 0u64..h.len() {
+        if std.bytes.load_u32_le(d,4*i)!=h[i] {return false}
+    }
+    std.hash.crc32c(d)==0x52123456
+}
+
+@inline
+priv fn sep_centimetres(d:[u8],i:u64)->f64 {
+    let v=la_half(d,i).to_i32()
+    (if v>=32768 {v-65536} else {v}).to_f64()*0.01
+}
+
+@inline
+priv fn sep_site(d:[u8],i:u64,v:LaView)->MapPin {
+    la_xy(v, -20481.0+sep_centimetres(d,i),12257.0+sep_centimetres(d,i+2),0.0)
+}
+
+// A one-metre material classification, north first. Four adjacent
+// ground samples contribute to each working pixel. Edge weights and
+// sampling positions are anchored to the survey during camera motion.
+priv fn sep_materials(mut g:[u32],d:[u8],v:LaView,l:BasinLight,wet:i32,mix:f64)->u64 {
+    let colors=[0xa59178u32,0x57683f,0x808352,0x9d9d65,0x839657,0xbaa582,
+        0x505158,0x5e5d60,0x6e6b6d,0x7e7977,0x8c8782,0x97928b,
+        0xa39d95,0xaea89f,0xb9b2a7,0xc6bfb4]
+    let shades=[0x202329u32,0x192721,0x212d29,0x283133,0x203029,0x333036,
+        0x272937,0x2b2d3b,0x2e303d,0x33323d,0x36343e,0x39373e,
+        0x3b3941,0x3d3c44,0x414046,0x494549]
+    let palette=[0u32;16]
+    for j in 0u64..16 {
+        let ink=sun_pixel(colors[j],shades[j],l.sky)
+        let fade=if j<6 {wet/10} else {wet/3}
+        palette[j]=twilight(0x1c2730,ink,fade.to_u32())
+    }
+    let pin=la_xy(v, -20481.0,12257.0,0.0)
+    let rx=123.0*v.zoom
+    let ry=87.0*v.zoom
+    let x0=std.f64.max(0.0,pin.x-rx).to_i32()
+    let x1=std.f64.min(1280.0,pin.x+rx+1.0).to_i32()
+    let y0=std.f64.max(0.0,pin.y-ry).to_i32()
+    let y1=std.f64.min(832.0,pin.y+ry+1.0).to_i32()
+    let a=la_ground(v,0.0,0.0)
+    let b=la_ground(v,1.0,0.0)
+    // Re-anchor every row, avoiding two floating-point conversions per
+    // sample. Even at the widest eligible view a row stays within 1 mm.
+    let dx=std.f64.round((b.x-a.x)*1048576.0).to_i32()
+    let dy=std.f64.round((a.y-b.y)*1048576.0).to_i32()
+    let full=(mix*222.0).to_u32()
+    let count=0u64
+    for y in y0..y1 {
+        let q=la_ground(v,x0.to_f64(),y.to_f64())
+        let east=((q.x+20481.0+223.5)*1048576.0).to_i32()
+        let south=((12257.0-q.y+223.5)*1048576.0).to_i32()
+        for x in x0..x1 {
+            let e=east
+            let s=south
+            east+=dx
+            south+=dy
+            if e<0 || s<0 || e>=447*1048576 || s>=447*1048576 {continue}
+            let i=((e>>20)+448*(s>>20)).to_u64()
+            let offset=64+(i>>1)
+            let shift=((i&1)*4).to_u32()
+            let top=(la_half(d,offset)>>shift)&255
+            let bottom=(la_half(d,offset+224)>>shift)&255
+            let j=top&15
+            if j==0 {continue}
+            let ink=palette[j.to_u64()]
+            if top!=bottom || j!=top>>4 {
+                let u=((e>>12)&255).to_u32()
+                let w=((s>>12)&255).to_u32()
+                ink=la_area_mix(ink,palette[(top>>4).to_u64()],palette[(bottom&15).to_u64()],
+                    palette[(bottom>>4).to_u64()],u,w)
+            }
+            let edge=std.num.min(std.num.min(e,447*1048576-e),std.num.min(s,447*1048576-s))
+            let alpha=if edge>=30*1048576 {full}
+                else {(mix*222.0*roof_curve(edge.to_f64()/31457280.0)).to_u32()}
+            let k=(1280*y+x).to_u64()
+            g[k]=twilight(ink,g[k],alpha)
+            count+=1
+        }
+    }
+    count
+}
+
+// Service lanes and pedestrian paths. The axes are measured. There
+// are no lane dividers, stalls or traffic movements on these paths.
+priv fn sep_access(mut g:[u32],d:[u8],v:LaView,l:BasinLight,wet:i32,mix:f64) {
+    let paving=[0x676566u32,0x646366,0x777277,0xab9571,0xc5bbab,0x968d81,0xb19c79]
+    let shade=[0x33303au32,0x2b2c34,0x35313a,0x3b3435,0x504c4b,0x3f3d42,0x41383a]
+    let weights=[151i32,124,190,172,232,211,166]
+    for i in 0u64..504 {
+        let k=SEP_BASE_LINK+i*14
+        let kind=d[k].to_u64()
+        let a=sep_site(d,k+2,v)
+        let b=sep_site(d,k+6,v)
+        let c=sep_site(d,k+10,v)
+        let ink=twilight(0x1b2c35,sun_pixel(paving[kind],shade[kind],l.sky),(wet/3).to_u32())
+        la_plane(mut g,[],a,b,c,c,ink,(weights[kind].to_f64()*mix).to_i32())
+    }
+    let walk=[0u32,0,0xc2bcaf,0xe2dcca,0xb9afa1,0x8c925f,0xd2c9b8]
+    let inset=[0u32,0,0x4b4849,0x696263,0x4d4c51,0x26372f,0x5a5354]
+    for i in 0u64..1071 {
+        let k=SEP_BASE_TRI+i*14
+        let kind=d[k].to_u64()
+        let a=sep_site(d,k+2,v)
+        let b=sep_site(d,k+6,v)
+        let c=sep_site(d,k+10,v)
+        let ink=twilight(0x213445,sun_pixel(walk[kind],inset[kind],l.sky),(wet/3).to_u32())
+        la_plane(mut g,[],a,b,c,c,ink,(232.0*mix).to_i32())
+    }
+}
+
+@inline
+priv fn sep_car_part(c:MapPin,front:MapPin,side:MapPin,x:f64,y:f64,z:f64)->MapPin {
+    MapPin{x:c.x+x*front.x+y*side.x,y:c.y+x*front.y+y*side.y-z}
+}
+
+// The rows are a static approximation from oblong low returns off
+// four parking aisles. No identifiable vehicles, headlights or motion.
+priv fn sep_parking(mut g:[u32],d:[u8],v:LaView,l:BasinLight,mix:f64) {
+    if v.zoom<1.5 {return}
+    let colors=[0xcac5bbu32,0x697480,0x434956,0xd9d4c8,0x707980,0x723c39,0x494a4e,
+        0xa1a0a0,0x426075,0xd1d1c9,0x8a7061,0x555359]
+    let power=(mix*256.0*roof_curve((v.zoom-1.5)/1.5)).to_i32()
+    let shadow=sun_pixel(0x383132,0x11131b,l.sky)
+    for i in 0u64..59 {
+        let k=SEP_BASE_CAR+i*12
+        let p=sep_site(d,k,v)
+        if !grand_in(p,v.zoom*3.5) {continue}
+        let e=sep_centimetres(d,k+4)*0.01
+        let n=sep_centimetres(d,k+6)*0.01
+        let half=d[k+8].to_f64()*0.05*v.zoom
+        let r=d[k+9].to_f64()*0.05*v.zoom
+        let h=d[k+10].to_f64()*0.02725*v.zoom
+        let f=MapPin{x:(0.277079*e-0.267761*n)*half,y: -(0.186376*e+0.195327*n)*half}
+        let s=MapPin{x:(0.277079*n+0.267761*e)*r,y:(0.195327*e-0.186376*n)*r}
+        if f.y>0.0 {f=MapPin{x: -f.x,y: -f.y}}
+        if s.y<0.0 {s=MapPin{x: -s.x,y: -s.y}}
+        let a=sep_car_part(p,f,s, -1.0, -1.0,0.0)
+        let b=sep_car_part(p,f,s,1.0, -1.0,0.0)
+        let c=sep_car_part(p,f,s,1.0,1.0,0.0)
+        let q=sep_car_part(p,f,s, -1.0,1.0,0.0)
+        if l.strength>0 {
+            let dx=h*2.55*l.shift.x
+            let dy=h*2.55*l.shift.y
+            la_plane(mut g,[],echo_offset(a,dx,dy),echo_offset(b,dx,dy),
+                echo_offset(c,dx,dy),echo_offset(q,dx,dy),0x16202f,l.strength*power/256)
+        }
+        la_plane(mut g,[],a,b,c,q,shadow,power)
+        let paint=colors[(grain(i.to_i32(),3751)%12).to_u64()]
+        let body=sun_pixel(paint,twilight(paint,0x121a26,47),l.sky)
+        let glass=sun_pixel(0x3f4e55,0x171c27,l.sky)
+        let h1=h*0.48
+        let a1=echo_offset(a,0.0, -h1)
+        let b1=echo_offset(b,0.0, -h1)
+        let c1=echo_offset(c,0.0, -h1)
+        let q1=echo_offset(q,0.0, -h1)
+        la_plane(mut g,[],a,a1,q1,q,twilight(body,shadow,145),power)
+        la_plane(mut g,[],q,q1,c1,c,twilight(body,shadow,180),power)
+        la_plane(mut g,[],a1,b1,c1,q1,body,power)
+        let x=sep_car_part(p,f,s, -0.66, -0.90,h)
+        let y=sep_car_part(p,f,s,0.49, -0.90,h)
+        let z=sep_car_part(p,f,s,0.49,0.90,h)
+        let t=sep_car_part(p,f,s, -0.66,0.90,h)
+        la_plane(mut g,[],x,y,sep_car_part(p,f,s,0.75, -0.9,h1),a1,glass,power)
+        la_plane(mut g,[],q1,t,z,sep_car_part(p,f,s,0.75,0.98,h1),glass,power)
+        la_plane(mut g,[],x,t,q1,a1,glass,power)
+        la_plane(mut g,[],x,y,z,t,body,power)
+    }
+}
+
+// Lighting is estimated from location and nominal power. There is
+// no record of the switching schedule. Put the pool behind foliage.
+priv fn sep_ground_led(mut g:[u32],d:[u8],v:LaView,l:BasinLight,wet:i32,mix:f64) {
+    let night=(1.0-roof_curve((l.level.to_f64()-12288.0)/32000.0))*mix
+    for i in 0u64..26 {
+        let k=SEP_BASE_LIGHT+6*i
+        let p=sep_site(d,k,v)
+        if !grand_in(p,v.zoom*7.9) {continue}
+        let watts=d[k+4]
+        let rise=(if watts<50 {5.7f64} else {8.5})*v.zoom*0.2725
+        let tip=echo_offset(p,0.0, -rise)
+        if night>0.0 {
+            let r=(3.1+watts.to_f64()*0.022)*v.zoom
+            let ink=la_fixture(1,watts)
+            let strength=night*(0.28+wet.to_f64()/1670.0)
+            let left=std.f64.max(0.0,p.x-r).to_i32()
+            let right=std.f64.min(1280.0,p.x+r+1.0).to_i32()
+            let top=std.f64.max(0.0,p.y-r*0.72).to_i32()
+            let bottom=std.f64.min(832.0,p.y+r*0.72+1.0).to_i32()
+            for row in top..bottom {
+                let b=(row.to_f64()-p.y)*1.42/r
+                for col in left..right {
+                    let a=(col.to_f64()-p.x)/r
+                    let q=1.0-a*a-b*b
+                    if q>0.0 {la_mix(mut g,(1280*row+col).to_u64(),ink,strength*q*q)}
+                }
+            }
+        }
+        let pole=sun_pixel(0x69615b,0x34303a,l.sky)
+        la_brush(mut g,[],v,p,tip,0.064*v.zoom,pole,(231.0*mix).to_i32(),false)
+        if night>0.0 {la_light(mut g,tip,1,watts,v.zoom*0.30,night)}
+    }
+}
+
+// All survey elements are fixed in local metres and get consumed by
+// the existing background cache. The river and all roads draw later.
+fn la_sepulveda_ground(mut g:[u32],v:LaView,l:BasinLight,wet:i32,d:[u8])->u64 {
+    if g.len()!=1280*832 || d.len()!=LA_SEPULVEDA_GROUND_BYTES ||
+            !(v.zoom>=1.15 && v.zoom<=48.0) {return 0}
+    let center=la_xy(v, -20481.0,12257.0,0.0)
+    if !grand_in(center,143.0*v.zoom+3.0) || !la_sepulveda_ground_valid(d) {return 0}
+    let rain=std.num.clamp(wet,0,256)
+    let mix=roof_curve((v.zoom-1.15)/1.3)
+    if mix<=0.0 {return 0}
+    let n=sep_materials(mut g,d,v,l,rain,mix)
+    sep_access(mut g,d,v,l,rain,mix)
+    sep_parking(mut g,d,v,l,mix)
+    sep_ground_led(mut g,d,v,l,rain,mix)
+    if v.zoom>=1.85 {
+        for i in 0u64..153 {
+            let k=SEP_BASE_TREE+6*i
+            let p=sep_site(d,k,v)
+            let h=d[k+4].to_f64()*0.1
+            let r=d[k+5].to_f64()*0.1
+            if grand_in(p,(1.5*h+r)*v.zoom+4.0) {echo_tree(mut g,[],v,l,p,h,r,1600+i.to_i32())}
+        }
+    }
+    n
+}

@@ -1724,3 +1724,104 @@ test('packed terrain transfers only full verified-size chunks and rejects a miss
       mode === 'd2' ? './ridge-d2.bin.gz' : './ridge-d1.bin.gz']);
   }
 });
+
+// Only the explicit fourth field requests observations. Keep late reads
+// from overriding a new bookmark or a drag made during either download.
+function archiveFixture(available = true) {
+  const jobs = [], posts = [], timers = new Set();
+  const hash = data => createHash('sha256').update(data).digest();
+  const input = [Buffer.from('station'), Buffer.from('local radar')];
+  const host = {
+    self: {}, AbortController, DecompressionStream, performance: { now: () => 0 },
+    postMessage: data => posts.push(data),
+    setTimeout(fn, ms) { const timer = { fn, ms }; timers.add(timer); return timer; },
+    clearTimeout(timer) { timers.delete(timer); },
+    crypto: { subtle: { digest: (algorithm, data) => algorithm === 'SHA-256' ? hash(data) : null } },
+    fetch: (url, options) => new Promise(resolve => jobs.push({ url, options, resolve })),
+    keys: available ? ['1'.repeat(64), '2'.repeat(64)] : undefined,
+    layersTiny: input.map((data, i) => [60 + i, data.length, hash(data).toString('hex')])
+  };
+  const api = vm.runInNewContext(source + `
+    historyFiles = keys;
+    historicLayers.splice(0,2,...layersTiny);
+    ({ beginView, maps, view: () => replay })
+  `, host);
+  const send = data => host.self.onmessage({ data });
+  const view = [1707170160000, 384, 302, 1];
+  return { ...api, jobs, posts, timers, input, send, view, current: api.view };
+}
+
+test('an ordinary bookmark or unavailable archive uses the base map with zero requests', async () => {
+  const f = archiveFixture(false);
+  await f.beginView(f.view.slice(0,3));
+  assert.equal(f.posts.length,0);
+  await f.beginView(f.view);
+  assert.equal(f.jobs.length,0);
+  assert.equal(f.posts.at(-1).missing,true);
+  assert.deepEqual([...f.current()],f.view.slice(0,3));
+});
+
+test('historic clock waits for both verified files, tolerates proxy decompression and reuses the pair', async () => {
+  const f = archiveFixture();
+  const ready = f.beginView(f.view);
+  assert.equal(f.current(),undefined);
+  assert.equal(f.jobs.length,2);
+  for (const [i, j] of f.jobs.entries()) {
+    assert.equal(j.url,'./la/' + String(i + 1).repeat(64) + '.gz');
+    assert.equal(j.options.mode,'same-origin');
+    assert.equal(j.options.redirect,'error');
+  }
+  reply(f.jobs[1],f.input[1],true);
+  await turn();
+  assert.equal(f.maps.size,0);
+  reply(f.jobs[0],f.input[0]);
+  await ready;
+  assert.deepEqual([...f.current()],f.view);
+  assert.equal(f.timers.size,0);
+  for (const i of [0,1]) assert.deepEqual(Buffer.from(f.maps.get(60+i)),f.input[i]);
+  await f.beginView(f.view);
+  assert.equal(f.jobs.length,2);
+  assert.deepEqual(f.posts.map(p => p.loading),[true,false]);
+});
+
+test('manual camera input or a replacement bookmark wins over delayed replay downloads', async () => {
+  for (const mode of ['input','view']) {
+    const f = archiveFixture();
+    const ready = f.beginView(f.view);
+    const change = [1707774960000,0,0];
+    f.send(mode === 'input' ? {type:mode,event:[2,55,55]} : {type:mode,view:change});
+    for (const [i,j] of f.jobs.entries()) {
+      assert.ok(j.options.signal.aborted);
+      reply(j,f.input[i]);
+    }
+    await ready;
+    assert.equal(f.timers.size,0);
+    assert.equal(f.maps.size,0);
+    assert.equal(f.current(),mode === 'input' ? undefined : change);
+    assert.deepEqual(f.posts.map(p => p.loading),[true,false]);
+  }
+});
+
+test('a timeout or a corrupt part discards both files and lets the next replay retry', async () => {
+  for (const fault of ['timeout','wrong','short','long','missing']) {
+    const f = archiveFixture();
+    const ready = f.beginView(f.view);
+    const [clock] = f.timers;
+    assert.equal(clock.ms,30000);
+    if (fault === 'timeout') clock.fn();
+    reply(f.jobs[0],f.input[0]);
+    if (fault === 'missing') f.jobs[1].resolve({ok:false});
+    else reply(f.jobs[1],({wrong:Buffer.from('local xxxxx'), short:Buffer.from('few'),
+      long:Buffer.from('extra buffer')})[fault] ?? f.input[1]);
+    await ready;
+    assert.equal(f.maps.size,0);
+    assert.equal(f.timers.size,0);
+    assert.ok(f.jobs.every(j => j.options.signal.aborted));
+    assert.ok(f.posts.at(-1).missing);
+    assert.deepEqual([...f.current()],f.view.slice(0,3));
+    const retry = f.beginView(f.view);
+    for (const i of [0,1]) reply(f.jobs[2+i],f.input[i]);
+    await retry;
+    assert.deepEqual([...f.current()],f.view);
+  }
+});

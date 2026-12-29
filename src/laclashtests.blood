@@ -1,0 +1,141 @@
+namespace projector
+
+test "LA Coliseum keeps the 2024 storm rescheduling within the reported weekend" {
+    assert col_clash_day(1706947199999)==0 && col_clash_day(1706947200000)==1
+    assert col_clash_day(1707033599999)==1 && col_clash_day(1707033600000)==2
+    assert col_clash_day(1707119999999)==2 && col_clash_day(1707120000000)==0
+    for ms in [1707012960000i64,1707018381000] {
+        let t=la_date(ms)
+        assert t.year==2024 && t.month==2 && t.day==3
+        let c=col_clash_gate(ms)
+        assert c.lamps==256 && c.fill>0 && c.torch==0
+        for dt in [ -86400000i64,86400000,172800000,31536000000] {
+            assert col_clash(ms+dt).cars==0 && col_clash_gate(ms+dt).fill==0
+        }
+    }
+    for i in -1040i64..1440 {
+        let a=col_clash_gate(COL_SATURDAY+i*10000)
+        let b=col_clash_gate(COL_SATURDAY+i*10000+9999)
+        assert a.fill==b.fill && a.lamps==b.lamps
+    }
+}
+
+test "LA Coliseum follows the practice groups, Saturday break, restarts and both finishes" {
+    let practice=1706999700000i64
+    assert col_clash(practice-1).cars==0 && col_clash(practice).cars==12
+    assert col_clash(practice+480000).cars==0
+    assert col_clash(practice+4800000).cars==6
+    assert col_clash(practice+6900000).cars==0
+    let t=COL_SATURDAY
+    assert col_clash(t+540000).cars==23 && col_clash(t+540000).flag==2
+    assert col_clash(t+1560000).scored==70.0 && col_clash(t+1560000).flag==1
+    let half=col_clash(t+2340000)
+    assert half.scored==75.0 && half.flag==3 && half.turns==col_clash(t+3239999).turns
+    assert col_clash(t+3240000).flag==1
+    assert col_clash(t+4080000).flag==2 && col_clash(t+4080000).scored==77.0
+    let finish=col_clash(t+5792000)
+    assert finish.series==2 && finish.flag==4 && finish.cars==20 && finish.scored==151.0
+    assert col_clash(t+6180000).cars==0
+    let mexico=1707017134000i64
+    assert col_clash(mexico-1).cars==0 && col_clash(mexico).cars==21
+    assert col_clash(mexico+3007000).scored==143.0
+    let end=col_clash(1707020247558)
+    assert end.series==3 && end.cars==19 && end.scored==150.0 && end.flag==4
+    assert col_clash(1707020247558+120000).cars==0
+}
+
+test "LA Coliseum quarter mile and walls fit the 72 measured lower stand segments" {
+    assert std.f64.abs(4.0*COL_STRAIGHT+29.0*std.f64.TAU-COL_LAP)<0.000001
+    let q=col_knots()
+    for i in 0i32..720 {
+        let p=col_course(COL_LAP*i.to_f64()/720.0)
+        assert std.f64.abs(p.de*p.de+p.dn*p.dn-1.0)<0.0000001
+        let x=p.x+p.dn*5.10
+        let y=p.y-p.de*5.10
+        for j in 0u64..72 {
+            let k=4*((j+1)%72)
+            let e=q[4*j].to_f64()/16.0
+            let n=q[4*j+1].to_f64()/16.0
+            let u=q[k].to_f64()/16.0-e
+            let w=q[k+1].to_f64()/16.0-n
+            let at=std.f64.clamp(((x-e)*u+(y-n)*w)/(u*u+w*w),0.0,1.0)
+            let a=x-e-u*at
+            let b=y-n-w*at
+            assert a*a+b*b>0.25
+        }
+    }
+    let start=col_course(0.0)
+    let finish=col_course(COL_LAP)
+    assert start.x==finish.x && start.y==finish.y && start.de==1.0 && start.dn==0.0
+}
+
+test "LA Coliseum stock cars clear one another throughout the simulated sessions" {
+    let batch=[ColCar{x:0.0,y:0.0,de:0.0,dn:0.0};23]
+    for second in -8700i64..12000 {
+        let run=col_clash(COL_SATURDAY+second*1000)
+        for i in 0i32..run.cars {
+            let p=col_racer(run,i)
+            let x=std.f64.max(0.0,std.f64.abs(p.x-18.0)-COL_STRAIGHT)
+            let y=p.y+0.5
+            assert x*x+y*y>26.6*26.6 && x*x+y*y<31.4*31.4
+            for j in 0u64..i.to_u64() {
+                let a=p.x-batch[j].x
+                let b=p.y-batch[j].y
+                assert std.f64.abs(a*p.de+b*p.dn)>5.2 || std.f64.abs(a*p.dn-b*p.de)>2.6
+            }
+            batch[i.to_u64()]=p
+        }
+    }
+}
+
+test "LA Coliseum race replay moves through printable frames and keeps Sunday quiet" {
+    let g=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(g.len(),0u16)
+    let out=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let now=1707012960000i64
+    for z in [2.35f64,7.0] {
+        let v=LaView{east: -4207.0,north: -4353.0,zoom:z}
+        let l=basin_light(la_date(now),Conditions{})
+        col_test_render(mut g,mut d,v,l,now)
+        assert project(mut out,g,mut keys,mut tiles)>0 && ascii_frame(out)
+        let copy=Vec.filled(g.len(),0u32)
+        for k in 0u64..g.len() {copy[k]=g[k]}
+        col_test_render(mut g,mut d,v,l,now+370)
+        assert project(mut out,g,mut keys,mut tiles)>12 && ascii_frame(out)
+        col_test_render(mut g,mut d,v,l,now)
+        for k in 0u64..g.len() {assert g[k]==copy[k]}
+        col_test_render(mut g,mut d,v,l,now+86400000)
+        assert project(mut out,g,mut keys,mut tiles)>0 && ascii_frame(out)
+        col_test_render(mut g,mut d,v,l,now+86400700)
+        assert project(mut out,g,mut keys,mut tiles)==0
+    }
+}
+
+test "LA Coliseum race cars clip cleanly against a moving camera and higher depth" {
+    let a=Vec.filled(1280*832,0u32)
+    let b=Vec.filled(a.len(),0u32)
+    let d=Vec.filled(a.len(),1u16)
+    let v=LaView{east: -4207.125,north: -4353.125,zoom:7.0}
+    let run=col_clash(1707012960000)
+    col_circuit(mut a,d,v,run)
+    for (dx,dy) in [(32i32, -31i32),(643,0),(0,412),( -623, -405)] {
+        let q=la_ground(v,640.0+dx.to_f64(),416.0+dy.to_f64())
+        let pan=LaView{east:q.x,north:q.y,zoom:v.zoom}
+        for item in mut b {item=0}
+        col_circuit(mut b,d,pan,run)
+        for j in 0i32..832 {
+            let y=j+dy
+            if y<0 || y>=832 {continue}
+            for i in 0i32..1280 {
+                let x=i+dx
+                if x>=0 && x<1280 {assert b[(j*1280+i).to_u64()]==a[(y*1280+x).to_u64()]}
+            }
+        }
+    }
+    for item in mut b {item=0}
+    for level in mut d {level=311}
+    col_circuit(mut b,d,v,run)
+    for item in b {assert item==0}
+}

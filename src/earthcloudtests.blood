@@ -1,0 +1,119 @@
+namespace projector
+
+priv fn earth_cloud_seal(mut raw:[u8]) {
+    let last=raw.len()-4
+    let crc=std.hash.crc32c(raw[..last])
+    std.bytes.store_u32_le_slice(mut raw,last,crc)
+}
+
+priv fn earth_cloud_fixture(model:bool)->Vec<u8> {
+    let h=if model {[0x314c4345u32,1038308,4326,1440,721,4,1,1,1707170160,1707166800,
+        1707170400,1707156000,1707168753,0,0,0]}
+        else {[0x314d4345u32,61508,4326,384,160,4,1,18,1707170160,1707170034,
+        1707171235,1707169877,1707170108,0,1420,144]}
+    let b=Vec.filled(h[1].to_u64(),if model {20u8} else {255u8})
+    for i in 0u64..16 {std.bytes.store_u32_le_slice(mut b,i*4,h[i])}
+    if !model {b[64+36*384+19]=20;b[64+36*384+20]=80}
+    earth_cloud_seal(mut b)
+    b
+}
+
+test "Earth clouds use the requested time and expire independently at the exact millisecond" {
+    let a=earth_cloud_fixture(true)
+    let b=earth_cloud_fixture(false)
+    assert earth_models_valid(a) && earth_masks_valid(b)
+    assert !earth_models_valid([]) && !earth_masks_valid([])
+    assert !earth_models_valid(b) && !earth_masks_valid(a)
+    assert earth_cloud_index(a,1707170159999,true)==0 && earth_cloud_index(b,1707170159999,false)==0
+    assert earth_cloud_index(a,1707170160000,true)==64 && earth_cloud_index(b,1707170160000,false)==64
+    assert earth_cloud_index(a,1707170399999,true)==64 && earth_cloud_index(a,1707170400000,true)==0
+    assert earth_cloud_index(b,1707171234999,false)==64 && earth_cloud_index(b,1707171235000,false)==0
+    let n=b.len()
+    let pair=Vec.filled(2*n,0u8)
+    let _=std.slice.copy_from(mut pair[..n],b)
+    let _=std.slice.copy_from(mut pair[n..],b)
+    assert !earth_masks_valid(pair) && earth_cloud_index(pair,1707170160000,false)==0
+    std.bytes.store_u32_le_slice(mut pair,n+32,1707170170)
+    earth_cloud_seal(mut pair[n..])
+    assert earth_masks_valid(pair)
+    assert earth_cloud_index(pair,1707170169999,false)==64
+    assert earth_cloud_index(pair,1707170170000,false)==n+64
+}
+
+test "Earth clouds reject damaged bytes, impossible model cycles, bad poles and stale measurements" {
+    let a=earth_cloud_fixture(true)
+    let b=earth_cloud_fixture(false)
+    assert !earth_models_valid(a[..a.len()-1]) && !earth_masks_valid(b[..b.len()-1])
+    a[14000]=84
+    assert !earth_models_valid(a) && earth_cloud_index(a,1707170160000,true)==0
+    a[64]=80
+    earth_cloud_seal(mut a)
+    assert !earth_models_valid(a)
+    a[64]=20
+    std.bytes.store_u32_le_slice(mut a,44,1707155999)
+    earth_cloud_seal(mut a)
+    assert !earth_models_valid(a)
+    b[500]=101
+    earth_cloud_seal(mut b)
+    assert !earth_masks_valid(b)
+    b[500]=255
+    std.bytes.store_u32_le_slice(mut b,48,1707170161)
+    earth_cloud_seal(mut b)
+    assert !earth_masks_valid(b)
+    std.bytes.store_u32_le_slice(mut b,48,1707170108)
+    std.bytes.store_u32_le_slice(mut b,40,1707171236)
+    earth_cloud_seal(mut b)
+    assert !earth_masks_valid(b)
+}
+
+test "Earth clouds cross the date line, use the GOES swath and keep the model where no mask exists" {
+    let a=earth_cloud_fixture(true)
+    let b=earth_cloud_fixture(false)
+    let f=EarthCloudFrame{model:64,mask:64}
+    let p=EarthHit{lat:45.0,lon:179.875}
+    let c=earth_cloud_grid(f,p,a,b)
+    assert std.f64.abs(c.cover-0.5)<0.000001
+    p.lon= -180.0
+    assert earth_cloud_grid(f,p,a,b).cover==0.8
+    p.lon=180.0
+    assert earth_cloud_grid(f,p,a,b).cover==0.8
+    p.lon=0.0
+    assert earth_cloud_grid(f,p,a,b).cover==0.2
+    p.lat=90.0
+    assert earth_cloud_grid(f,p,a,b).cover==0.2
+    p.lat= -90.0
+    assert earth_cloud_grid(f,p,a,b).cover==0.2
+    f.model=0
+    assert earth_cloud_grid(f,p,[],b).cover<0.0
+}
+
+test "Earth clouds register UTM 11N at both cities and regional boundaries" {
+    for row in [(320000.0f64,3712000.0f64,33.532455825f64,-118.938450839f64,-1.071106155f64),
+        (704000.0,4032000.0,36.411533232,-114.724840772,1.350956949),
+        (500000.0,3872000.0,34.990594219,-117.0,0.0),
+        (665930.0,4004866.0,36.174368686,-115.154971181,1.089266895),
+        (385345.0,3769174.0,34.057015852,-118.242350028,-0.695813787)] {
+        let (e,n,a)=earth_weather_utm(row.2,row.3)
+        assert std.f64.abs(e-row.0)<0.01 && std.f64.abs(n-row.1)<0.01
+        assert std.f64.abs(a/EARTH_RAD-row.4)<0.00001
+    }
+}
+
+test "Earth clouds preserve a clear MWX1 centre, missing data, timing and foreground conversion" {
+    let f=EarthCloudFrame{scan:RegionScan{start:128,mask:4},local:1.0,opacity:1.0}
+    let p=EarthHit{lat:35.0,lon: -117.0,limb:1.0,sun:MojaveSun{up:0.9}}
+    let raw=Vec.filled(REGION_SCAN_BYTES,0u8)
+    let c=EarthCloud{cover:0.97}
+    assert earth_local_cloud(f,p,c,raw).cover==c.cover
+    for i in 0u64..122880 {raw[128+8*i+7]=4}
+    let clear=earth_local_cloud(f,p,c,raw)
+    assert clear.cover==0.0
+    let terrain=0x567890u32
+    assert earth_cloud_light(terrain,p,clear,f)==terrain
+    assert earth_cloud_light(terrain,p,EarthCloud{},f)==terrain
+    assert earth_cloud_light(terrain,p,c,f)!=terrain
+    assert earth_cloud_light(terrain,p,c,EarthCloudFrame{})==terrain
+    assert earth_cloud_frame(EarthView{alt:500.0},[],[],[]).opacity==0.0
+    let small=[0u32;3]
+    assert !earth_cloud_surface(mut small,[],EarthView{},[],[],[])
+}

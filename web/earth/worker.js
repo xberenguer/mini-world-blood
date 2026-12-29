@@ -1,0 +1,146 @@
+'use strict';
+// The worker moves only clocks, gestures and complete frames across the
+// boundary. Blood owns geography, surface sampling, light and every glyph.
+const sizes = [0,58321092,2076616,123016,1966344];
+let wasm, stack, layers, current, display, started, stopped = false;
+const env = {
+  earth_web_read(part, pointer, length) {
+    const bytes = part===4 ? current?.model : layers[part];
+    if (!bytes || length !== bytes.length) return 0;
+    new Uint8Array(wasm.memory.buffer,pointer,length).set(bytes);
+    if (part===4) current.model = null;
+    else layers[part] = null;
+    return 1;
+  },
+  earth_web_step(pointer, length) {
+    if (wasm.asyncify_get_state() !== 2) {
+      wasm.asyncify_start_unwind(stack);
+      return 0;
+    }
+    wasm.asyncify_stop_rewind();
+    if (length !== 197 || !current) return 0;
+    const {ms,weather,draft,commands,model} = current;
+    if (commands.length > 32 || commands.some(c => c.length !== 6)) return 0;
+    new Int32Array(wasm.memory.buffer,pointer,length).set([
+      Math.floor(ms/86400000),ms%86400000,+weather|(model ? 4 : 0),+draft,commands.length,...commands.flat()
+    ]);
+    return 1;
+  },
+  earth_web_show(pointer, length, lat, lon, alt, east, north, vegasX, vegasY, weather) {
+    if (length !== 2560*1664) throw new Error('Invalid Earth projection.');
+    const rgba = new Uint8ClampedArray(wasm.memory.buffer,pointer,4*length);
+    const {ms,draft} = current;
+    const info = {kind:'frame',ms,draft,lat,lon,alt,east,north,vegasX,vegasY,weather};
+    if (display) display.putImageData(new ImageData(rgba,2560,1664),0,0);
+    else info.bytes = rgba.slice();
+    info.elapsed = performance.now()-started;
+    postMessage(info,info.bytes ? [info.bytes.buffer] : []);
+  }
+};
+
+function resume() {
+  const result = wasm.earth_web_run();
+  if (wasm.asyncify_get_state() !== 1) {
+    throw new Error(result === 1 ? 'Invalid Earth survey.' :
+      result === 2 ? 'Invalid cloud records.' : 'Could not draw Earth.');
+  }
+  wasm.asyncify_stop_unwind();
+}
+
+// Invert assemble.planes before the complete SHA-256 and EAR1 checks.
+// Each raster index has 12 monthly palette entries and four other bytes.
+function unpackEarth(bytes) {
+  const cells = 2700*1350;
+  if (bytes.length !== 1088+16*cells+4 ||
+      new DataView(bytes.buffer,bytes.byteOffset).getUint32(0,true) !== 0x31524145) {
+    throw new Error('Invalid Earth header.');
+  }
+  const out = new Uint8Array(bytes.length);
+  out.set(bytes.subarray(0,1088));
+  out.set(bytes.subarray(-4),bytes.length-4);
+  let height = 0;
+  for (let i=1088, pos=1088; i<1088+cells; i++,pos+=16) {
+    let month = 0;
+    for (let k=0; k<12; k++) out[pos+k] = (month ^= bytes[i+k*cells]);
+    out[pos+12] = bytes[i+12*cells];
+    const code = bytes[i+13*cells] | bytes[i+14*cells]<<8;
+    height = (height+((code>>>1)^-(code&1)))&65535;
+    out[pos+13] = height;
+    out[pos+14] = height>>>8;
+    out[pos+15] = bytes[i+15*cells];
+  }
+  return out;
+}
+
+async function decode({size,digest,href,bytes},index) {
+  if (!Number.isSafeInteger(size) || !/^[0-9a-f]{64}$/.test(digest) ||
+      (index ? size !== sizes[index] : size < 8 || size > 4*1024*1024)) {
+    throw new Error('Invalid data manifest.');
+  }
+  let stream;
+  if (href) {
+    const url = new URL(href);
+    if (!index || bytes || !/^https?:$/.test(url.protocol) || !/\/[0-9a-f]{64}\.gz$/.test(url.pathname) ||
+        url.search || url.hash) throw new Error('Invalid grid request.');
+    const response = await fetch(url,{mode:'same-origin',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'});
+    if (!response.ok || !response.body) throw new Error('Could not load a grid.');
+    stream = response.body;
+    // A server may declare Content-Encoding and let the browser inflate.
+    if (!response.headers.get('Content-Encoding')?.includes('gzip')) {
+      stream = stream.pipeThrough(new DecompressionStream('gzip'));
+    }
+  } else {
+    stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  }
+  const reader = stream.getReader(), out = new Uint8Array(size);
+  let pos = 0;
+  for (;;) {
+    const {value,done} = await reader.read();
+    if (done) break;
+    if (pos + value.length > size) {
+      await reader.cancel();
+      throw new Error('Grid exceeds its expected size.');
+    }
+    out.set(value,pos);
+    pos += value.length;
+  }
+  if (pos !== size) throw new Error('Incomplete grid.');
+  const raw = index === 1 ? unpackEarth(out) : out;
+  const sha = await crypto.subtle.digest('SHA-256',raw);
+  const hex = Array.from(new Uint8Array(sha),v => v.toString(16).padStart(2,'0')).join('');
+  if (digest !== hex) throw new Error('Grid verification failed.');
+  return raw;
+}
+
+self.onmessage = async ({data}) => {
+  if (stopped) return;
+  try {
+    if (data.kind === 'start') {
+      if (layers || ![2,5].includes(data.files.length)) throw new Error('Invalid Earth package.');
+      layers = [];
+      if (data.canvas) display = data.canvas.getContext('2d',{alpha:false});
+      const jobs = data.files.map(decode);
+      // An unavailable optional grid leaves the base atlas available.
+      const optional = Promise.all(jobs.slice(2)).catch(() => []);
+      const [module,earth,clouds] = await Promise.all([jobs[0],jobs[1],optional]);
+      layers = [earth,...clouds];
+      const init = await WebAssembly.instantiate(module,{env});
+      wasm = init.instance.exports;
+      wasm.__wasm_call_ctors?.();
+      const size = 512*1024;
+      stack = wasm.blood_alloc(size,16) >>> 0;
+      if (!stack) throw new Error('Unable to allocate the view.');
+      new Uint32Array(wasm.memory.buffer,stack,2).set([stack+8,stack+size]);
+      resume();
+      postMessage({kind:'ready',weather:clouds.length === 3});
+    } else if (data.kind === 'view' && wasm) {
+      current = data;
+      started = performance.now();
+      wasm.asyncify_start_rewind(stack);
+      resume();
+    }
+  } catch (e) {
+    stopped = true;
+    postMessage({kind:'error',message:e.message});
+  }
+};

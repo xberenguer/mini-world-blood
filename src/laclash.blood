@@ -1,0 +1,134 @@
+namespace projector
+
+// Quarter mile measured along a stadium curve. Fit the two straights and
+// 29 m turn radius inside the measured toe of the stands. Distances here
+// are metres in the existing field frame. South straight travels east.
+const COL_LAP:f64=402.336
+const COL_STRAIGHT:f64=55.030906522948
+
+@derive(Copy)
+struct ColCar {x:f64,y:f64,de:f64,dn:f64}
+
+priv fn col_course(metres:f64)->ColCar {
+    let s=metres-COL_LAP*std.f64.floor(metres/COL_LAP)
+    let h=COL_STRAIGHT
+    let end=h+std.f64.PI*29.0
+    if s<h || s>=COL_LAP-h {
+        return ColCar{x:18.0+(if s<h {s} else {s-COL_LAP}),y: -29.5,de:1.0,dn:0.0}
+    }
+    if s>=end && s<end+2.0*h {return ColCar{x:18.0+h-(s-end),y:28.5,de: -1.0,dn:0.0}}
+    let sign=if s<end {1.0f64} else { -1.0}
+    let turn=if s<end {(s-h)/29.0} else {(s-end-2.0*h)/29.0}
+    let de=sign*std.f64.cos(turn)
+    let dn=sign*std.f64.sin(turn)
+    ColCar{x:18.0+sign*h+29.0*dn,y: -0.5-29.0*de,de:de,dn:dn}
+}
+
+// A pair of files with room for side-by-side movement. Widen the field
+// under green. A periodic speed change slows both files in the bends.
+priv fn col_racer(run:ColRun,i:i32)->ColCar {
+    let gap=12.7+run.spread*(if run.series==1 {38.0f64} else {16.3})
+    let wave=std.f64.sin(run.turns*0.97+i.to_f64()*2.7)
+    let row=std.f64.sin((i/2).to_f64()*1.68+run.turns*0.32)
+    let stagger=3.75*row*run.spread
+    if i%2==1 {stagger+=2.8+(6.0+9.2*wave)*run.spread}
+    let s=COL_LAP*run.turns-gap*(i/2).to_f64()-stagger
+    let p=col_course(s+5.2*std.f64.sin(s*(2.0*std.f64.TAU/COL_LAP)))
+    let lane=(if i%2==0 { -1.9f64} else {1.9})+0.37*wave
+    p.x+=p.dn*lane
+    p.y-=p.de*lane
+    p
+}
+
+priv fn col_track_pin(v:LaView,p:ColCar,a:f64,w:f64,h:f64)->MapPin {
+    col_pin(v,p.x+p.de*a+p.dn*w,p.y+p.dn*a-p.de*w,COL_FLOOR+0.55+h)
+}
+
+priv fn col_track_row(v:LaView,p:ColCar,inside:bool)->[MapPin;8] {
+    // The low apron, rubbered groove and outside barrier follow the same
+    // alignment as the cars. Lose the inner wall after the two races.
+    [col_pin(v,18.0, -0.5,COL_FLOOR+0.26),
+        col_track_pin(v,p,0.0, -7.8,if inside {0.72f64} else { -0.28}),
+        col_track_pin(v,p,0.0, -6.7, -0.26),col_track_pin(v,p,0.0, -4.6, -0.20),
+        col_track_pin(v,p,0.0, -4.25, -0.18),col_track_pin(v,p,0.0,0.8,0.04),
+        col_track_pin(v,p,0.0,4.57,0.20),col_track_pin(v,p,0.0,5.10,1.38)]
+}
+
+priv fn col_track(mut g:[u32],d:[u16],v:LaView,c:ColColors,day:i32,inside:bool) {
+    let k=std.num.max(day,c.lights).to_u32()
+    let pad=twilight(0x44454d,0x171a25,k)
+    let apron=twilight(0x77787b,0x2c2b35,k)
+    let groove=twilight(0x555962,0x1a1b26,k)
+    let high=twilight(0x686b70,0x252634,k)
+    let wall=twilight(0xece9dd,0x545261,k)
+    let row=col_track_row(v,col_course(0.0),inside)
+    for i in 1i32..=80 {
+        let s=i.to_f64()*COL_LAP/80.0
+        let next=col_track_row(v,col_course(s),inside)
+        let mark=if i%4<2 {twilight(0xb6483c,0x4b2b37,k)} else {wall}
+        let colors=[pad,if inside {mark} else {apron},apron,wall,groove,high,wall]
+        for j in 0u64..7 {
+            la_plane_above(mut g,d,row[j],row[j+1],next[j+1],next[j],colors[j],256,1)
+        }
+        row=next
+    }
+    // Unbranded timing stripe across the front straight.
+    let line=col_course(0.0)
+    la_plane_above(mut g,d,col_track_pin(v,line, -0.45, -4.6, -0.2),
+        col_track_pin(v,line,0.45, -4.6, -0.2),col_track_pin(v,line,0.45,4.57,0.2),
+        col_track_pin(v,line, -0.45,4.57,0.2),wall,232,1)
+    if v.zoom>=1.0 {col_infield(mut g,d,v,c,wall)}
+}
+
+priv fn col_car_plate(mut g:[u32],d:[u16],v:LaView,p:ColCar,tail:f64,front:f64,
+        w:f64,z:f64,ink:u32) {
+    la_plane_above(mut g,d,col_track_pin(v,p,tail, -w,z),col_track_pin(v,p,front, -w,z),
+        col_track_pin(v,p,front,w,z),col_track_pin(v,p,tail,w,z),ink,256,1)
+}
+
+// Only a few service spaces fit inside the short course. Mark two
+// groups with a clear center, keeping all haulers outside the field.
+priv fn col_infield(mut g:[u32],d:[u16],v:LaView,c:ColColors,paint:u32) {
+    for sign in [ -1.0f64,1.0] {
+        for i in 0i32..6 {
+            let p=ColCar{x:18.0+sign*(26.0+4.3*i.to_f64()),y: -0.5+sign*13.4,de:0.0,dn:sign}
+            col_car_plate(mut g,d,v,p, -4.8,4.8,0.14,0.0,paint)
+            if i==5 {continue}
+            p.x+=2.15*sign
+            p.y+=4.8*sign
+            col_car_plate(mut g,d,v,p, -0.14,0.14,2.15,0.0,paint)
+            if c.fill==0 || i==2 || (sign<0.0 && i%2==0) {continue}
+            p.y-=4.8*sign
+            col_car_plate(mut g,d,v,p, -3.35,3.35,1.24,0.0,c.dark)
+            col_car_plate(mut g,d,v,p, -3.05,3.12,1.11,0.91,if i==1 {0xf3a042u32} else {paint})
+            col_car_plate(mut g,d,v,p,0.75,2.15,1.0,1.44,0x292835)
+            col_car_plate(mut g,d,v,p, -1.06,0.83,0.98,2.1,paint)
+        }
+    }
+}
+
+priv fn col_circuit(mut g:[u32],d:[u16],v:LaView,run:ColRun) {
+    if run.cars==0 || v.zoom<0.65 {return}
+    let palette=[0xf6cf54u32,0x55c6bd,0xe35d45,0xf9f1db,0x86b8f1,0xfb934b,0xd9dc6c,0xddd6dc]
+    for i in 0i32..run.cars {
+        let p=col_racer(run,i)
+        if !grand_in(col_track_pin(v,p,0.0,0.0,0.0),1.7*v.zoom+1.0) {continue}
+        let ink=palette[((i*3+run.series)%8).to_u64()]
+        col_car_plate(mut g,d,v,p, -2.64,2.52,1.13,0.0,0x1b1921)
+        col_car_plate(mut g,d,v,p, -2.45,2.43,0.99,0.69,ink)
+        if v.zoom>=2.0 {
+            col_car_plate(mut g,d,v,p, -1.55,1.16,0.87,0.96,0x202537)
+            col_car_plate(mut g,d,v,p, -0.97,0.42,0.74,1.29,twilight(ink,0xfff8e3,204))
+            col_car_plate(mut g,d,v,p, -2.41, -2.16,0.93,1.0,0x262534)
+        }
+    }
+    // Four visible race-control lamps at the outside wall.
+    let lamp=if run.flag==1 {0xffbd29u32} else if run.flag==2 {0x72eb99}
+        else if run.flag==3 {0xff5534} else {0xfaf8ed}
+    for i in 0i32..4 {
+        let p=col_course((i.to_f64()+0.5)*COL_LAP*0.25)
+        p.x+=4.85*p.dn
+        p.y-=4.85*p.de
+        col_car_plate(mut g,d,v,p, -1.1,1.1,0.68,1.6,lamp)
+    }
+}

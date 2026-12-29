@@ -1,0 +1,127 @@
+namespace projector
+
+// Fixed public airports only. Include 90 minutes before the oldest dial
+// selection, rounding the 25.5 hour requirement up to an API hour.
+const VEGAS_METAR_LIMIT:u64=262143
+const VEGAS_REFRESH:i64=900000
+
+fn vegas_metar_url()->std.ffi.CStr {
+    c"https://aviationweather.gov/api/data/metar?ids=KLAS,KHND,KVGT,KLSV,KBVU&format=json&hours=26"
+}
+
+fn vegas_airport(id:str)->u64 {
+    match id {
+        "KHND"=>27u64,"KLAS"=>28,"KVGT"=>29,"KLSV"=>30,"KBVU"=>31,_=>REGION_SITES
+    }
+}
+
+priv fn vegas_oktas(code:str)->i32 {
+    match code {
+        "CLR"=>0i32,"SKC"=>0,"NSC"=>0,"CAVOK"=>0,"FEW"=>2,"SCT"=>4,
+        "BKN"=>6,"OVC"=>8,"VV"=>8,_=> -1
+    }
+}
+
+priv fn vegas_reading(row:std.json.DocNode,key:str,cap:i32)->i32 {
+    let .Some(v)=row.get(key) else {return -1}
+    if v.is_null() || (key=="wdir" && (v.as_str() ?? "")=="VRB") {return -1}
+    let .Some(n)=v.as_i64() else {return -2}
+    if n<0 || n>cap.to_i64() {return -2}
+    n.to_i32()
+}
+
+priv fn vegas_fields(row:std.json.DocNode,mut s:RegionReport)->bool {
+    s.knots=vegas_reading(row,"wspd",260)
+    s.direction=vegas_reading(row,"wdir",360)
+    s.gust=vegas_reading(row,"wgst",320)
+    if s.knots< -1 || s.direction< -1 || s.gust< -1 {return false}
+    s.cloud=vegas_oktas(report_text(row,"cover"))
+    if row.get("clouds") is .Some(layers) {
+        if !layers.is_null() {
+            if !layers.is_array() || layers.len()>12 {return false}
+            for j in 0u64..layers.len() {
+                let .Some(item)=layers.at(j) else {return false}
+                if !nws_fields(item,8) {return false}
+                let amount=vegas_oktas(report_text(item,"cover"))
+                s.cloud=std.num.max(s.cloud,amount)
+                let base=vegas_reading(item,"base",90000)
+                if amount>0 && base>=0 {
+                    if s.base<0 || base<s.base {s.base=base}
+                    if amount>=6 && (s.ceiling<0 || base<s.ceiling) {s.ceiling=base}
+                }
+            }
+        }
+    }
+    let wx=report_text(row,"wxString")
+    if wx.len()>0 && !region_phenomena(wx,mut s) {return false}
+    let visibility=report_text(row,"visib")
+    if visibility=="10+" {s.feet_visibility=52800}
+    else if region_number(visibility,0,16000) is .Some(n) {
+        if n>=0 {s.feet_visibility=(n*5280+50)/100}
+    }
+    if row.get("temp") is .Some(v) {
+        if v.as_f64() is .Some(c) {
+            if std.f64.is_finite(c) && c>= -100.0 && c<=70.0 {
+                s.tenths_f=std.f64.round(c*18.0+320.0).to_i32()
+            }
+        }
+    }
+    // Hourly precipitation (inches) can moisten a road. It cannot
+    // start falling rain, which requires a present-weather code.
+    if row.get("precip") is .Some(q) {
+        if q.as_f64() is .Some(amount) {
+            if std.f64.is_finite(amount) && amount>=0.0 && amount<=50.0 {
+                s.hundredths=std.f64.round(amount*100.0).to_i32()
+            }
+        }
+    }
+    s.knots>=0 || s.cloud>=0 || s.feet_visibility>=0 || wx.len()>0
+}
+
+// Accept complete responses only. Keep a usable book through a service
+// miss. The compact save ledger still receives only an unblended KLAS fix.
+fn vegas_metars(mut book:RegionBook,mut sky:Conditions,raw:[u8],now:i64)->bool {
+    if raw.len()<10 || raw.len()>VEGAS_METAR_LIMIT || now<=0 {return false}
+    let text=std.text.from_utf8_slice(raw) ?? ""
+    if text.len()==0 || text.contains("\0") {return false}
+    let doc=try {std.json.Doc.parse(text)?} catch {std.json.Bad {..}=>return false}
+    let rows=doc.root()
+    if !rows.is_array() || rows.len()==0 || rows.len()>1024 {return false}
+    let staged=region_book()
+    let sample=Conditions{}
+    let recent=false
+    let entries=rows.elems()
+    while true {
+        let .Some(row)=entries.next(rows) else {break}
+        if !nws_fields(row,96) {return false}
+        let site=vegas_airport(report_text(row,"icaoId"))
+        if site>=REGION_SITES {return false}
+        let at=report_int(row,"obsTime")
+        if at<=0 || at>now/1000 || at<now/1000-93600 {continue}
+        let s=RegionReport{at:at*1000}
+        if !vegas_fields(row,mut s) {continue}
+        if !region_add(mut staged,site,s) {return false}
+        if now-s.at>REGION_TTL {continue}
+        recent=true
+        if site==28 && s.at>sample.at {
+            let speed=if s.direction>0 {std.num.clamp(s.knots,0,32)} else {0i32}
+            sample=Conditions{at:s.at,direction:std.num.max(0,s.direction),speed:speed,
+                clouds:std.num.max(0,s.cloud),rain:s.rain>0,storm:s.thunder}
+        }
+    }
+    if !recent {return false}
+    if sample.at>sky.at {sky=sample}
+    book=move staged
+    true
+}
+
+// A valid local file wins for its own times. An old archive cannot
+// suppress fresh field observations on returning to the live clock.
+fn vegas_reports(archive:VegasArchive,recent:RegionBook,pan:Pan,real:i64,ms:i64,
+        dial:CityDial,online:bool,fallback:Conditions)->VegasSky {
+    if online && archive.book.size>0 {
+        let local=vegas_select(archive.book,archive.scans,pan,real,ms,dial,true,Conditions{})
+        if local.source.site<REGION_SITES {return local}
+    }
+    vegas_select(recent,archive.scans,pan,real,ms,dial,online,fallback)
+}

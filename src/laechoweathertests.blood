@@ -1,0 +1,133 @@
+namespace projector
+
+test "LA Echo Park rain inputs preserve dry and missing reports and use the wind threshold" {
+    let invalid=std.f64.sqrt( -1.0)
+    let dry=echo_weather(0.0, -5.1444,0.0,65535)
+    let unknown=echo_weather(invalid,0.0,6.0,1)
+    let both=echo_weather(1.5, -2.6734,1.5433,65535)
+    let calm=echo_weather(0.4,invalid,6.0,0)
+    assert dry.rain==0.0 && dry.east==0.0 && dry.holds==0
+    assert unknown.rain==0.0 && unknown.north==0.0 && unknown.holds==0
+    assert both.rain==1.0 && both.holds==16383 && calm.east==0.0 && calm.north==0.0
+    assert !echo_wind_hold(0.4,6.7056) && echo_wind_hold(0.4,6.7057)
+    assert !echo_wind_hold(0.0,15.0) && !echo_wind_hold(1.0,invalid)
+    assert !echo_wind_hold(1.0,10.0*1852.0/3600.0) && echo_wind_hold(1.0,17.0*1852.0/3600.0)
+    let v=LaView{east: -1620.4,north:2214.8,zoom:7.0}
+    let west=echo_drift(v,echo_weather(1.0, -5.1444,0.0,0))
+    let north=echo_drift(v,echo_weather(1.0,0.0,6.7,0))
+    let base=MapPin{x:640.0,y:416.0}
+    let a=echo_air(base,west,4.4)
+    let b=echo_air(base,north,4.4)
+    assert a.x<640.0 && a.y>416.0 && b.x<640.0 && b.y<416.0
+    let p=la_ground(v,a.x,a.y)
+    assert std.f64.abs(p.y-v.north)<0.0001 && p.x>v.east-10.1 && p.x<v.east-9.9
+    assert echo_drift(v,dry).x==0.0 && echo_drift(v,calm).y==0.0
+}
+
+test "LA Echo Park weather checks each occupied slot at its own launch time" {
+    let now=1707094560000i64
+    let v=LaView{east: -1574.0,north:2160.0,zoom:4.0}
+    let h=echo_hours(la_date(now),now)
+    let newest=(h.ms-ECHO_START)/ECHO_SLOT
+    let bit=0u16
+    let launches=0i32
+    for k in 0i32..14 {
+        let start=echo_launch(v,now,k)
+        assert (start!=0)==(echo_ticket(h,newest-k)>=0)
+        if start==0 {continue}
+        assert start==now-k.to_i64()*240000
+        if k<13 {assert echo_launch(v,now+240000,k+1)==start}
+        assert echo_launch(v,now+500,k)==start
+        launches+=1
+        bit|=1u16<<k.to_u16()
+    }
+    assert launches>8 && launches<=14
+    assert echo_launch(v,now, -1)==0 && echo_launch(v,now,14)==0
+    assert echo_launch(v,1798444800000,0)==0 && echo_launch(LaView{zoom:12.0},now,1)==0
+    let g=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(g.len(),0u16)
+    let l=la_sunlight(now)
+    echo_departures(mut g,d,v,l,h,bit)
+    for ink in g {assert ink==0}
+    echo_departures(mut g,d,v,l,h,1)
+    let hits=0i32
+    for ink in g {if ink!=0 {hits+=1}}
+    assert hits>32
+    // A 19:19 PST report would affect the 19:20 slot first.
+    // At 19:56 keep the four older 19:04 to 19:16 departures.
+    let late=1707105360000i64
+    let mask=1023u16
+    let admitted=0i32
+    for k in 0i32..14 {
+        let start=echo_launch(v,late,k)
+        if start==0 || mask&(1u16<<k.to_u16())!=0 {continue}
+        assert start>=late-52*60000 && start<=late-40*60000
+        admitted+=1
+    }
+    assert admitted==4
+}
+
+test "LA Echo Park rain stays over the lake and behind buildings and lotus leaves" {
+    let now=1707094560000i64
+    let l=la_sunlight(now)
+    let v=LaView{east: -1574.0,north:2160.0,zoom:4.0}
+    let g=Vec.filled(1280*832,0u32)
+    let d=Vec.filled(g.len(),0u16)
+    let map=Vec.filled(g.len(),0u32)
+    la_echo_park(mut map,v,l,now)
+    for y in 0u64..832 {
+        for x in 637u64..645 {d[y*1280+x]=1}
+    }
+    for lotus in [true,false] {
+        let count=0i32
+        for p in mut g {p=0}
+        for j in 0i64..4 {echo_showers(mut g,d,v,l,now+j*353,1.0,lotus)}
+        for i in 0u64..g.len() {
+            if g[i]==0 {continue}
+            assert d[i]==0 && map[i]>0 && (map[i]&255)+6>=((map[i]>>8)&255)
+            if lotus {
+                let pt=la_ground(v,(i%1280).to_f64(),(i/1280).to_f64())
+                assert pt.x> -1636.0 || pt.y<2303.0
+            }
+            count+=1
+        }
+        assert count>5500
+    }
+    for z in mut d {z=1}
+    for p in mut g {p=0}
+    la_echo_weather(mut g,d,v,l,now,echo_weather(1.0, -5.14,0.0,16383))
+    for ink in g {assert ink==0}
+}
+
+test "LA Echo Park storm pans and rewinds with the same printable water cells" {
+    let now=1707094560000i64
+    let l=la_sunlight(now)
+    let v=LaView{east: -1585.0,north:2200.0,zoom:7.0}
+    let scene=la_new_scene()
+    let storm=echo_weather(1.0, -5.1444,0.0,16383)
+    la_echo_boats(mut scene.base,scene.depth,v,l,now)
+    la_echo_weather(mut scene.surface,scene.depth,v,l,now,echo_weather(0.0, -5.1444,0.0,16383))
+    for i in 0u64..scene.base.len() {assert scene.base[i]==scene.surface[i]}
+    for p in mut scene.base {p=0}
+    for p in mut scene.surface {p=0}
+    la_echo_weather(mut scene.base,scene.depth,v,l,now,storm)
+    la_echo_weather(mut scene.surface,scene.depth,v,l,now+200,storm)
+    let hits=0i32
+    for i in 0u64..scene.base.len() {if scene.base[i]!=scene.surface[i] {hits+=1}}
+    assert hits>2000
+    for (dx,dy) in [(576i32,198i32),( -622, -234),(0,0)] {
+        for p in mut scene.surface {p=0}
+        let q=la_ground(v,640.0+dx.to_f64(),416.0+dy.to_f64())
+        let pan=LaView{east:q.x,north:q.y,zoom:v.zoom}
+        la_echo_weather(mut scene.surface,scene.depth,pan,l,now,storm)
+        for y in 0i32..832 {
+            if y+dy<0 || y+dy>=832 {continue}
+            for x in 0i32..1280 {
+                if x+dx<0 || x+dx>=1280 {continue}
+                assert scene.base[((y+dy)*1280+x+dx).to_u64()]==scene.surface[(y*1280+x).to_u64()]
+            }
+        }
+    }
+    convert(mut scene.pixels,scene.surface,mut scene.keys)
+    assert ascii_frame(scene.pixels)
+}

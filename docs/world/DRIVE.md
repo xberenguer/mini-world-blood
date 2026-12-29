@@ -1,6 +1,6 @@
 # From Flamingo Road to Los Angeles City Hall
 
-**[Take the drive](https://xberenguer.github.io/mini-world-blood/drive/)** · [Download one offline HTML file](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-drive-20261229/I-15.html) · [Numerical survey](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-drive-20261229/drive-survey.zip)
+**[Take the drive](https://xberenguer.github.io/mini-world-blood/drive/)** · [Download one offline HTML file](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/I-15.html) · [Numerical survey](https://github.com/xberenguer/mini-world-blood/releases/download/mojave-drive-20261229/drive-survey.zip)
 
 Press **Drive** to follow the orange car west from the Strip. Take I-15 south
 past Jean, Primm, Baker, Barstow and Victorville. Descend Cajon Pass and take
@@ -30,6 +30,12 @@ six simulated seconds. Lane lights and stop times are modeled.
 | Start over | Use the restart button beside **Drive**, or press Home on the map. End goes to City Hall |
 
 ## What the survey shows
+
+| Feb 9 | Feb 12 |
+| --- | --- |
+| <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707500399968,88800000,3500,wx"><img src="../gallery/weather-drive-snow.webp" alt="Snow among shrubs beside the Mountain Pass bend" width="100%"></a> | <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1707759599968,88800000,3500,wx"><img src="../gallery/weather-drive-thaw.webp" alt="The same bend three days later with exposed ground" width="100%"></a> |
+
+Choose **Weather · 2024** for dated replays. Follow the [snow line](I15SNOW.md) or see the [rain and river levels](WEATHER.md) along the route. The surface left open to traffic in these two frames is a simulation.
 
 <a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1798389000000,328511000,1700"><img src="../gallery/drive-slope.webp" alt="I-15 winds through the sunlit spurs, gullies and shaded slopes of Cajon Pass" width="100%"></a>
 
@@ -147,14 +153,17 @@ python3 -B tools/terrain/check_trip_streets.py "$route" "$roads" "$out/i15-stree
 
 For a browser build, use the [web toolchain](../BROWSER.md).
 The offline file loads its own Wasm and numerical layers. The web release
-uses eight same-origin downloads with the same decoded hashes.
+uses eight same-origin map downloads plus three [weather layers](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/observations.zip).
+For the offline build, put the verified regional files beside the survey files.
+For the staged site, supply the archive path as `weather`. Omit `--weather`
+and leave all three optional inputs out for a map-only build.
 
 ```sh
 web/drive/build.sh "$out/interstate.wasm"
 python3 -BS web/drive/assemble.py "$out/interstate.wasm" "$maps" "$out/I-15.html"
 python3 -BS web/drive/test_stage.py
 node web/drive/check.cjs "$out/I-15.html"
-python3 -BS web/drive/stage.py "$archive" "$out/interstate.wasm" "$site"
+python3 -BS web/drive/stage.py "$archive" "$out/interstate.wasm" "$site" --weather "$weather"
 DRIVE_HOSTED=1 node web/drive/check.cjs "$site/drive/index.html"
 tools/gallery.sh render --drive "$maps" "$out/drive-gallery"
 tools/gallery.sh check

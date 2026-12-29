@@ -1,0 +1,171 @@
+namespace projector
+
+// The station observations constrain coverage, layer height, weather
+// and visibility. They do not specify the outline of individual clouds.
+// Move a continuous multi-scale field in ground metres with the reported
+// surface wind. The view can cross a city boundary without a new seed.
+@inline
+@overflow(wrap)
+priv fn region_seed(x:i32,y:i32,t:i32)->f64 {
+    let a=x.to_u32()*0x9e3779b9u32+y.to_u32()*0x43d726c1u32+t.to_u32()*0x63718cafu32
+    a=(a^(a>>16))*0x7feb352du32
+    a=(a^(a>>15))*0x846ca68bu32
+    (a>>8).to_f64()/16777216.0
+}
+
+@inline
+priv fn region_noise(x:f64,y:f64,t:i32)->f64 {
+    let i=std.f64.floor(x).to_i32()
+    let j=std.f64.floor(y).to_i32()
+    let u=x-i.to_f64()
+    let v=y-j.to_f64()
+    u=u*u*(3.0-2.0*u)
+    v=v*v*(3.0-2.0*v)
+    ridge_lerp(ridge_lerp(region_seed(i,j,t),region_seed(i+1,j,t),u),
+        ridge_lerp(region_seed(i,j+1,t),region_seed(i+1,j+1,t),u),v)
+}
+
+priv fn region_vapour(e:f64,n:f64,t:i32)->f64 {
+    let a=region_noise(e/7500.0,n/5100.0,t)
+    let b=region_noise((0.8*e+0.6*n)/2470.0,(0.8*n-0.6*e)/1530.0,t+17)
+    let c=region_noise((0.6*e-0.8*n)/680.0,(0.8*e+0.6*n)/510.0,t+47)
+    0.51*a+0.32*b+0.17*c
+}
+
+fn region_cloud(x:f64,y:f64,ms:i64,wx:RegionAir)->f64 {
+    let total=wx.sky.cover.to_f64()/2048.0
+    if total<=0.0 {return 0.0}
+    let e=ms/1200000
+    let dt=(ms%1200000).to_f64()*0.001
+    let blend=dt/1200.0
+    // Crossfade two wind paths through their common endpoint. Never
+    // multiply a changing wind by the time elapsed since the Unix epoch.
+    let a=region_vapour(x-dt*wx.east,y-dt*wx.north,e.to_i32())
+    let b=region_vapour(x+(1200.0-dt)*wx.east,y+(1200.0-dt)*wx.north,e.to_i32()+1)
+    let mass=ridge_lerp(a,b,blend*blend*(3.0-2.0*blend))
+    // The cloud classification locates gaps. Texture is limited to
+    // unresolved variation within a scan cell. Never invent a clear hole
+    // through a thick, observed deck or cloud a measured clear cell.
+    if wx.observed.cover>=0 {
+        let m=wx.observed
+        let density=if m.depth<0 {0.76}
+            else {0.23+0.77*m.depth.to_f64()/(400.0+m.depth.to_f64())}
+        return total*std.f64.clamp(density*(0.77+mass*0.46),0.0,1.0)
+    }
+    let field=std.f64.clamp(0.5+(mass-0.5)*3.6+(total-0.5)*2.4,0.0,1.0)
+    field*field*(3.0-2.0*field)*(0.39+0.61*mass)*std.f64.min(1.0,4.0*total)
+}
+
+// Trace toward the sun, with the measured cloud top as an upper bound
+// on possible drift. This estimates a shadow, not a measured cloud base.
+// An unobserved neighbour cannot cast a shadow onto a clear location.
+priv fn region_shadow(b:[u8],scan:RegionScan,wx:RegionAir,e:f64,n:f64,
+        sun:MojaveSun,cloud:f64)->f64 {
+    if scan.mask&20!=20 || wx.observed.cover<0 || sun.up<=0.08 {return cloud}
+    let height=if wx.observed.top>0 {wx.observed.top.to_f64()} else {2100.0}
+    let scale=std.f64.min(18000.0,0.64*height/sun.up)
+    let up=region_echo(b,scan,e+sun.east*scale,n+sun.north*scale)
+    if up.cover<0 || (up.state>=2 && up.top<0) {return cloud}
+    let shade=if up.state<2 {0.0} else {0.38+0.0055*up.cover.to_f64()}
+    ridge_lerp(cloud,shade,std.f64.clamp((sun.up-0.08)*2.7,0.0,0.68))
+}
+
+// Three bounded weights share the same bilinear grid. The darkest
+// ground reflects less daylight when wet. At regional scale the haze
+// and cloud tops sit in front of everything below, even the roads.
+priv fn region_veil(wx:RegionAir,e:f64,n:f64,ms:i64,high:f64,day:i32,b:[u8],scan:RegionScan,
+        sun:MojaveSun)->u32 {
+    if wx.sky.at==0 {return 0}
+    let fog=wx.mist.to_f64()/256.0
+    let low=wx.low.to_f64()/256.0
+    let rain=wx.sky.wet.to_f64()/256.0
+    let cloud=region_cloud(e,n,ms,wx)
+    let cap=std.f64.clamp((cloud-0.28)*1.89,0.0,1.0)
+    let veil=fog*(46.0+24.0*high)+high*cap*(138.0+38.0*low)+rain*(8.0+13.0*high)
+    let shadow=region_shadow(b,scan,wx,e,n,sun,cloud)
+    let shade=(shadow*(30.0+17.0*low)+fog*15.0+rain*32.0)*(0.21+day.to_f64()*0.003)
+    let wet=std.num.max(wx.surface,wx.sky.wet)/2
+    let opacity=std.num.clamp(std.f64.round(veil).to_i32(),0,206)
+    let dark=std.num.clamp(std.f64.round(shade).to_i32(),0,100)
+    (dark.to_u32()<<16)|(opacity.to_u32()<<8)|wet.to_u32()
+}
+
+@inline
+@overflow(wrap)
+priv fn region_pixel(c:u32,mask:u32,sky:u32)->u32 {
+    let shade=mask>>16
+    let haze=(mask>>8)&255
+    let damp=mask&255
+    let toned=twilight(0x071628,c,shade)
+    if damp>0 {
+        let red=(c>>16)&255
+        let green=(c>>8)&255
+        let blue=c&255
+        // Neutral dark surfaces darken more than vegetation, painted
+        // stripes or lit signs. No extra reflection on a glowing pixel.
+        let top=std.num.max(red,std.num.max(green,blue))
+        let spread=top-std.num.min(red,std.num.min(green,blue))
+        if spread<30 && top<173 {
+            toned=twilight(0x0d1726,toned,damp*(30-spread)/64)
+        }
+    }
+    twilight(sky,toned,haze)
+}
+
+fn region_finish(mut g:[u32],v:LaView,ms:i64,day:i32,now:RegionNow,wind:RegionWind,air:RegionAir,
+        b:[u8],scan:RegionScan) {
+    region_overlay(mut g,v,ms,day,now,wind,air,b,scan,0)
+}
+
+// Both the angled city view and north-up atlas use the same UTM samples.
+// A positive scale is metres per screen sample on the regional atlas.
+fn region_overlay(mut g:[u32],v:LaView,ms:i64,day:i32,now:RegionNow,wind:RegionWind,air:RegionAir,
+        b:[u8],scan:RegionScan,scale:i32) {
+    if (now.count==0 && scan.mask==0) || g.len()!=1280*832 || v.zoom<0.016 || v.zoom>48.0 || ms<=0 {return}
+    let high=if scale>0 {1.0} else {std.f64.clamp((0.59-v.zoom)/0.56,0.0,1.0)}
+    let sun=mojave_sun(mojave_sky(ms),v.east.to_i32(),v.north.to_i32())
+    let pitch=if scale>150 && scan.mask!=0 {4i32}
+        else if (v.zoom<0.064 || scale>64) && scan.mask!=0 {8}
+        else if scale>0 || v.zoom<0.22 {16} else if v.zoom<1.0 {32} else {64}
+    let cols=1280/pitch
+    let rows=832/pitch
+    // Keep only adjacent rows on the stack at the finest zoom.
+    let grid=[0u32;642]
+    let colour=twilight(0xc7d0d7,0x2c3544,day.to_u32())
+    if air.dust>0 {colour=twilight(twilight(0xc6a976,0x363041,day.to_u32()),
+        colour,std.num.min(224,air.dust).to_u32())}
+    let prev=false
+    for j in 0i32..rows+1 {
+        let row=(j%2)*321
+        let visible=false
+        for i in 0i32..cols+1 {
+            let p=if scale>0 {MapPin{x:v.east+(i*pitch-640).to_f64()*scale.to_f64()+scale.to_f64()*0.5,
+                y:v.north+(416-j*pitch).to_f64()*scale.to_f64()-scale.to_f64()*0.5}}
+                else {la_ground(v,(i*pitch).to_f64(),(j*pitch).to_f64())}
+            let s=region_local(now,wind,b,scan,p.x,p.y)
+            let ink=region_veil(s,p.x,p.y,ms,high,day,b,scan,sun)
+            grid[(row+i).to_u64()]=ink
+            if ink!=0 {visible=true}
+        }
+        let draw=j>0 && (prev || visible)
+        prev=visible
+        if !draw {continue}
+        for y in (j-1)*pitch..j*pitch {
+            let fy=((y%pitch)*(256/pitch)).to_u32()
+            for i in 0i32..cols {
+                let a=(321-row+i).to_u64()
+                let z=(row+i).to_u64()
+                let lo=twilight(grid[z],grid[a],fy)
+                let hi=twilight(grid[z+1],grid[a+1],fy)
+                if (lo|hi)==0 {continue}
+                let start=(1280*y+i*pitch).to_u64()
+                for t in 0i32..pitch {
+                    let k=start+t.to_u64()
+                    let ink=twilight(hi,lo,(t*(256/pitch)).to_u32())
+                    if g[k]!=0x060912 {g[k]=region_pixel(g[k],ink,colour)}
+                }
+            }
+        }
+    }
+    if scale==0 {region_streaks(mut g,v,air,ms)}
+}

@@ -1,0 +1,127 @@
+namespace projector
+
+// A single MRMS / GOES-West observation, or consecutive independent
+// observations. The header and CRC belong to each instant separately.
+// No network, host timezone or wall clock participates in the lookup.
+const REGION_SCAN_BYTES:u64=983172
+const REGION_MAX_SCANS:u64=18
+
+@derive(Copy,Eq)
+struct RegionScan {
+    start:u64=0,mask:u32=0,at:i64=0,rain_at:i64=0,cloud_at:i64=0
+}
+
+priv fn region_stamp_word(b:[u8],field:u64)->i64 {
+    std.bytes.load_u32_le(b,field*4).to_i64()
+}
+
+fn region_scan_valid(b:[u8])->bool {
+    if b.len()!=REGION_SCAN_BYTES {return false}
+    let header=[0x3158574du32,983172,32611,320000,4032000,384,320,1000,8]
+    for i in 0u64..9 {if std.bytes.load_u32_le(b,i*4)!=header[i] {return false}}
+    let when=region_stamp_word(b,9)
+    let mask=std.bytes.load_u32_le(b,40)
+    let mode=region_stamp_word(b,11)
+    if when<=0 || mask==0 || mask>31 || mode>1 || region_stamp_word(b,12)!=600 ||
+        region_stamp_word(b,13)!=1200 || region_stamp_word(b,14)!=18 ||
+        region_stamp_word(b,15)!=0 || region_stamp_word(b,31)!=0 {return false}
+    if std.hash.crc32c(b[..983168])!=std.bytes.load_u32_le(b,983168) {return false}
+    let counts=[0i64;5]
+    for i in 0u64..5 {
+        let stamp=region_stamp_word(b,16+i)
+        let posted=region_stamp_word(b,21+i)
+        let n=region_stamp_word(b,26+i)
+        if mask&(1u32<<i.to_u32())==0 {
+            if stamp!=0 || posted!=0 || n!=0 {return false}
+        } else {
+            let ttl=if i<2 {600i64} else {1200i64}
+            if n==0 || n>122880 || stamp<=0 || stamp>when || when-stamp>ttl ||
+                posted<=0 || (mode==1 && posted>when) {return false}
+            if i>2 && (mask&4==0 || stamp!=region_stamp_word(b,18)) {return false}
+        }
+    }
+    for i in 0u64..122880 {
+        let p=128+8*i
+        let f=b[p+7].to_u32()
+        if f&128!=0 || (f&31)&mask!=f&31 || (f&4==0 && f&96!=0) ||
+                (f&4!=0 && b[p+3]>100) {return false}
+        let flags=[basin_pair(b,p)!=65535,b[p+2]!=255,b[p+3]!=255,
+            basin_pair(b,p+4)!=65535,b[p+6]!=255]
+        for j in 0u64..5 {
+            if flags[j]!=(f&(1u32<<j.to_u32())!=0) {return false}
+            if flags[j] {counts[j]+=1}
+        }
+    }
+    for i in 0u64..5 {if counts[i]!=region_stamp_word(b,26+i) {return false}}
+    true
+}
+
+fn region_scans_valid(b:[u8])->bool {
+    if b.len()==0 || b.len()%REGION_SCAN_BYTES!=0 || b.len()>REGION_MAX_SCANS*REGION_SCAN_BYTES {
+        return false
+    }
+    let last=0i64
+    for i in 0u64..b.len()/REGION_SCAN_BYTES {
+        let p=i*REGION_SCAN_BYTES
+        let raw=b[p..p+REGION_SCAN_BYTES]
+        if !region_scan_valid(raw) {return false}
+        let next=region_stamp_word(raw,9)
+        if next<=last {return false}
+        last=next
+    }
+    true
+}
+
+// Select only after the requested observation. The first eligible
+// minute may differ across products. Check each product's own time.
+fn region_scan_at(b:[u8],ms:i64)->RegionScan {
+    let selected=RegionScan{}
+    if ms<=0 || b.len()%REGION_SCAN_BYTES!=0 || b.len()>REGION_MAX_SCANS*REGION_SCAN_BYTES {return selected}
+    for j in 0u64..b.len()/REGION_SCAN_BYTES {
+        let p=j*REGION_SCAN_BYTES
+        let when=std.bytes.load_u32_le(b,p+36).to_i64()*1000
+        if ms<when || ms-when>1200000 {continue}
+        let fields=std.bytes.load_u32_le(b,p+40)
+        let scan=RegionScan{start:p+128,at:when}
+        for i in 0u64..5 {
+            let bit=1u32<<i.to_u32()
+            if fields&bit==0 {continue}
+            let stamp=std.bytes.load_u32_le(b,p+64+4*i).to_i64()*1000
+            if stamp>ms || ms-stamp>(if i<2 {600000i64} else {1200000i64}) {continue}
+            scan.mask|=bit
+            if i==0 {scan.rain_at=stamp}
+            if i==2 {scan.cloud_at=stamp}
+        }
+        if scan.mask!=0 {selected=scan}
+    }
+    selected
+}
+
+@derive(Copy)
+struct RegionReturn {
+    rate:i32= -1,echo:i32= -1,cover:i32= -1,depth:i32= -1,top:i32= -1,state:i32= -1
+}
+
+fn region_echo(b:[u8],scan:RegionScan,x:f64,y:f64)->RegionReturn {
+    let m=RegionReturn{}
+    if scan.mask==0 || x<320000.0 || x>=704000.0 || y<3712000.0 || y>=4032000.0 ||
+            !std.f64.is_finite(x) || !std.f64.is_finite(y) {return m}
+    let i=(x.to_i32()-320000)/1000
+    let j=(4031999-y.to_i32())/1000
+    let p=scan.start+(j*384+i).to_u64()*8
+    if p+8>b.len() {return m}
+    let code=b[p+7].to_u32()
+    let bits=code&scan.mask
+    if bits&1!=0 {m.rate=basin_pair(b,p).to_i32()}
+    if bits&2!=0 {m.echo=b[p+2].to_i32()}
+    if bits&4!=0 {m.cover=b[p+3].to_i32();m.state=((code>>5)&3).to_i32()}
+    if bits&8!=0 {m.depth=basin_pair(b,p+4).to_i32()}
+    if bits&16!=0 {m.top=b[p+6].to_i32()*100}
+    m
+}
+
+test "Regional weather refuses partial or unsupported scan data" {
+    assert !region_scans_valid([]) && !region_scans_valid([0u8;256])
+    assert region_scan_at([],1707774960000).mask==0
+    assert region_echo([],RegionScan{},380000.0,3760000.0).rate== -1
+}

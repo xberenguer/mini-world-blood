@@ -9,7 +9,7 @@ Watch the west-flow arrival and departure banks over the public LA map. The mode
 | North runway pair | 1798478546000 | −16550, −11485 | 1.2 | 2 |
 | Wide-body takeoff on 25R | 1798514508000 | −15021, −12709 | 5 | 1 |
 
-Compare each replay with the same camera two seconds later. `la_lax_runways(mut view,v,day)` belongs on cached ground after regional roads, before buildings. `la_lax_aircraft(mut view,depth,v,ms,day)` takes the same camera, UTC milliseconds, light level 0–256 and the working depth plane after vehicle motion. Both operate before the printable 5×7 conversion. The normal airport view uses offsets in millimetres and zoom in thousandths in the capture command.
+Compare each replay with the same camera two seconds later. `la_lax_runways_at(mut view,v,day,ms)` belongs on cached ground after regional roads, before buildings. `la_lax_aircraft_wet(mut view,depth,v,ms,day,wet)` takes the same camera, UTC milliseconds, light level 0–256 and the working depth plane after vehicle motion. Pass `region_wet(frame.air)` for the optional wet pavement. Both operate before the printable 5×7 conversion. The normal airport view uses offsets in millimetres and zoom in thousandths in the capture command.
 
 ```sh
 blood test --release --guard -k 'LA LAX'
@@ -17,6 +17,58 @@ blood test --release --guard -k 'LA LAX'
 ./la --la-view 1798514510000 -15417000 -12240000 435
 ./la --la-view 1798514508000 -15021000 -12709000 5000
 ```
+
+## February 4, 2024 storm
+
+During the evening landing, watch the runway lights lead inland from the
+Pacific. The north outer strip goes dark. Look for warm light ahead of the
+wheels and two short wakes behind them. Load the [weather archive](../../docs/la/WEATHERPLAYBACK.md)
+for the wet effects. The dated traffic pattern also works in `--la-view`.
+
+```sh
+# February 4 PST. Full airport, south pair and the 07R rollout.
+./la --la-weather 1707099657000 -15417000 -12240000 435
+./la --la-weather 1707099657000 -16440000 -12910000 1200
+./la --la-weather 1707099661000 -16030000 -13060000 6800
+./la --la-weather 1707099663000 -15940000 -13010000 5200
+# Daylight comparison on the same strip.
+./la --la-weather 1707084027000 -15940000 -13010000 5200
+./la --la-weather 1707092753000 -15940000 -13010000 5200
+```
+
+[Archived pilot reports](https://mesonet.agron.iastate.edu/cgi-bin/request/gis/pireps.py?sts=2024-02-04T00:00:00Z&ets=2024-02-06T12:00:00Z&artcc=ZLA&fmt=csv)
+name these approaches. The heights and times come from the reports.
+The last three UTC reports are on February 5.
+
+| PST | UTC | Type | Runway | Reported ft | Estimated touchdown PST |
+| --- | --- | --- | --- | ---: | --- |
+| 13:37 | 21:37 | A321 | 06R | 1,800 | 13:39:24 |
+| 14:00 | 22:00 | B737 | 07R | 400 | 14:00:24 |
+| 16:25 | 00:25 | B738 | 07R | 700 | 16:25:50 |
+| 18:20 | 02:20 | B738 | 07R | 900 | 18:21:00 |
+| 18:21 | 02:21 | B738 | 07L | 900 | 18:22:06 |
+
+[LAWA's flow guide](https://www.lawa.org/sites/lawa/files/documents/LAX%20Air%20Traffic%20Flows.pdf)
+describes reversal in easterly winds. The [FAA operations plan](https://www.fly.faa.gov/adv/adv_otherdis?adv_date=02042024&advn=83)
+listed wind at LAX and a separate 06L/24R closure. The closure was already
+in effect. The [quarterly report](https://www.lawa.org/sites/lawa/files/documents/Quarterly%20Report%201Q24.pdf#page=15)
+supports mixed use of 06R, departures on 07L and arrivals on 07R.
+
+The simulation covers 13:37 to 18:24 PST, through the last estimated rollout.
+These are replay boundaries. The exact ATC switch times are unknown. Other
+hours, including Monday reports of easterly operations, retain the usual
+model. Approximate touchdowns use the [threshold elevations and 3° slopes](https://www.airnav.com/airport/KLAX)
+and 69 m/s approaches. Reports have minute precision and no aircraft identity.
+Treating each as a separate arrival, staggering other movements about 182 s
+apart on each runway and mirroring the exits are illustrative choices.
+
+[FAA approach lighting](https://www.faa.gov/about/office_org/headquarters_offices/ato/service_units/techops/navservices/lsg/malsr)
+sets the 200 ft spacing, crossbar and direction of the five flashers.
+The [temporary closure crosses](https://www.faa.gov/Air_traffic/publications/aim_html/chap2_section_3.html),
+[landing lights](https://www.faa.gov/air_traffic/publications/aim_html/chap4_section_3.html)
+and [tire spray](https://ntrs.nasa.gov/citations/19870015025) are modeled.
+The three archived radar samples give 0.80, 1.30 and 4.10 mm/h at the close
+camera. They do not measure water depth on the runway.
 
 ## Geometry
 
@@ -33,7 +85,7 @@ The [FAA airport diagram for cycle 2613](https://aeronav.faa.gov/d-tpp/2613/0023
 
 ## Traffic assumptions
 
-[Los Angeles World Airports, fourth quarter 2025 noise report](https://www.lawa.org/sites/lawa/files/2026-03/LAX%204q25_20260319_Quarterly%20Report.pdf#page=15), pages 15–16, reports 713 average daily westward departures and 694 westward arrivals, out of 785 and 784 in all directions. The simulation uses those westward totals only, all year. It omits east-flow and alternating over-ocean configurations, weather, closures, current flight schedules and seasonal demand changes.
+[Los Angeles World Airports, fourth quarter 2025 noise report](https://www.lawa.org/sites/lawa/files/2026-03/LAX%204q25_20260319_Quarterly%20Report.pdf#page=15), pages 15–16, reports 713 average daily westward departures and 694 westward arrivals, out of 785 and 784 in all directions. Outside the dated storm replay the simulation uses those westward totals all year. It omits alternating over-ocean configurations, live flight schedules, other closures and seasonal demand changes.
 
 The 24 blue hourly bars in each page 16 chart were measured from the PDF's vector rectangles. Scale each series to its published westward total, round down and allocate the remainder in order of descending fractional parts, earliest first for ties. The Pacific clock selects the hourly buckets. The 24-hour reference totals apply to ordinary days. A daylight saving transition skips or repeats an hour.
 

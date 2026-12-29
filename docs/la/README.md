@@ -1,10 +1,12 @@
 # Explore Los Angeles
 
 [Explore Los Angeles in your browser](https://xberenguer.github.io/mini-world-blood/la/)
-or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/la-coastal-20261229/Los-Angeles.html)
+or [download Los-Angeles.html](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/Los-Angeles.html)
 and open it in a recent desktop browser. The file works offline. No install,
 account or local artwork is needed. Start at City Hall at 2 PM Pacific on
 December 27, 2026. **Live** returns to the current time in Los Angeles.
+
+Choose **February 2024 · Weather** to open a scene with archived conditions and press **Play**. Try the [Coliseum races](COLISEUM.md#a-saturday-race-before-the-february-2024-storm), [I-405 flooding](SAWTELLE.md) and [LA River](SEPULVEDAGROUND.md). Compare [all four viewers](../world/WEATHER.md) at the same time.
 
 <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1057000,-265000,2350"><img src="../gallery/la-skyline.webp" alt="Daylight on the glass and granite towers of the Financial District" width="100%"></a>
 
@@ -106,21 +108,29 @@ No wallpaper or image derived from one is in the release.
 
 [See the airport model](../../tools/terrain/LAX.md) · [Check the I-10 and I-405 crossing](../../tools/terrain/LA_REGIONAL_TRAFFIC.md)
 
+<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1707099660000,-16030000,-13060000,6800,wx"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/weather-la-lax.webp"><img src="../gallery/weather-la-lax.gif" alt="Runway lighting and a modeled arrival through the rain at LAX" width="100%"></picture></a>
+
+[February 4, 2024](../../tools/terrain/LAX.md#february-4-2024-storm) · [Still frame](../gallery/weather-la-lax.webp)
+
 <a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798478546000,-17634000,-2260000,12500"><picture><source media="(prefers-reduced-motion: reduce)" srcset="../gallery/la-bridge.webp"><img src="../gallery/la-bridge.gif" alt="Traffic crosses on separate decks at I-10 and I-405" width="100%"></picture></a>
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) · [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) · [Survey credits](SOURCES.md)
 
 ## Native reproduction
 
+Download [observations.zip](https://github.com/xberenguer/mini-world-blood/releases/download/earth-weather-20261229/observations.zip) for the optional station, river and radar layers. See [the weather guide](../world/WEATHER.md) for the matching clocks and source terms.
+
 For fixed-frame tests, download the [eighteen public numeric layers](https://github.com/xberenguer/mini-world-blood/releases/download/la-coastal-20261229/la-survey.zip)
 and keep the [source notices](SOURCES.md) alongside them. Use the
-[release source](https://github.com/xberenguer/mini-world-blood/tree/la-coastal-20261229).
+[release source](https://github.com/xberenguer/mini-world-blood/tree/earth-weather-20261229).
 From the repository root, with Blood and the normal platform dependencies
 installed, put the files in a fresh directory outside your checkout.
 
 ```sh
 work=$(mktemp -d)
 unzip /path/to/la-survey.zip -d "$work"
+# For the weather edition, also extract the optional data, keeping notices separate.
+unzip /path/to/observations.zip -x SOURCES.md -d "$work"
 blood build projector.main --release -o "$work/projector"
 cd "$work"
 ./projector --la-view 1798408836217 0 0 3300
@@ -184,7 +194,7 @@ views check both versions against the same native frames.
 python3 -BS web/la/test_stage.py
 node tests/la-transport.cjs
 mkdir "$work/site"
-python3 -BS web/la/stage.py "$work/la-survey.zip" "$work/losangeles.wasm" "$work/site"
+python3 -BS web/la/stage.py "$work/la-survey.zip" "$work/losangeles.wasm" "$work/site" --weather /path/to/observations.zip
 node tests/la.cjs "$work/site/la/index.html"
 LA_HOSTED=1 node web/la/check.cjs "$work/site/la/index.html"
 ```

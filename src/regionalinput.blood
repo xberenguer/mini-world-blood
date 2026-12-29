@@ -1,0 +1,71 @@
+namespace projector
+
+// Hosts can supply bounded observations or ask to clear them.
+// Interpreting the reports, time and location belongs to Blood.
+const REGION_REPLAY_BYTES:u64=412707
+
+struct RegionInput {
+    book:RegionBook,archive:RegionBook,wire:Vec<u8>,status:i32=0,minute:i64= -1,latest:RegionNow=RegionNow{}
+}
+
+fn region_input()->RegionInput {
+    RegionInput{book:region_book(),archive:region_book(),wire:Vec.filled(REGION_LIMIT,0u8)}
+}
+
+// Host code -1 keeps the existing input. Zero is an explicit opt-out.
+// -3 selects a verified, bundled replay without contacting a service.
+// Positive sizes are accepted only after the whole table validates.
+fn region_input_tick(mut feed:RegionInput,size:i32,ms:i64) {
+    if size!= -1 {
+        feed.minute= -1
+        feed.status=0
+        if size==0 || size== -3 {
+            if size== -3 {feed.status=if feed.archive.size>0 {2} else { -1}}
+            feed.book=region_book()
+            for i in 0u64..feed.wire.len() {feed.wire[i]=0}
+        } else {
+            feed.status= -1
+            if size>0 && size.to_u64()<=feed.wire.len() &&
+                region_load(mut feed.book,feed.wire[..size.to_u64()]) {feed.status=1}
+        }
+        feed.latest=RegionNow{}
+    }
+    // Reports carry minute precision. Expiry can occur one ms after
+    // a minute boundary, so distinguish that boundary from the rest.
+    let key=ms/60000*2+(if ms%60000==0 {0i64} else {1i64})
+    if feed.status>0 && key!=feed.minute {
+        feed.latest=if feed.status==2 {region_now(feed.archive,ms)} else {region_now(feed.book,ms)}
+        feed.minute=key
+    }
+}
+
+fn region_summary(feed:RegionInput,wx:RegionAir,ms:i64,scan:RegionScan)->[i32;15] {
+    let m=wx.observed
+    let radar=if m.rate>=0 {((ms-scan.rain_at)/1000).to_i32()} else { -1i32}
+    let satellite=if m.cover>=0 {((ms-scan.cloud_at)/1000).to_i32()} else { -1i32}
+    let age=if wx.site<REGION_SITES && wx.sky.at>0 && ms>=wx.sky.at {((ms-wx.sky.at)/60000).to_i32()} else { -1i32}
+    [feed.status,wx.site.to_i32(),wx.range_m,age,wx.sky.cover,wx.sky.wet,wx.snow,
+        wx.mist,wx.sky.storm_light,feed.latest.count,m.rate,m.cover,m.top,radar,satellite]
+}
+
+test "Regional weather switching archive, local import and disabled is reversible" {
+    let t=1707170160000i64
+    let feed=region_input()
+    region_input_tick(mut feed, -3,t)
+    assert feed.status== -1 && feed.latest.count==0
+    assert region_add(mut feed.archive,0,RegionReport{at:t,rain:170})
+    region_input_tick(mut feed, -3,t)
+    assert feed.status==2 && feed.latest.count==1 && feed.latest.rows[0].rain==170
+    region_input_tick(mut feed, -1,t+REGION_TTL)
+    assert feed.latest.count==1
+    region_input_tick(mut feed, -1,t+REGION_TTL+1)
+    assert feed.latest.count==0
+    region_input_tick(mut feed, -1,t)
+    assert feed.latest.count==1
+    region_input_tick(mut feed,0,t)
+    assert feed.latest.count==0 && feed.status==0 && feed.book.size==0
+    region_input_tick(mut feed,100,t)
+    assert feed.latest.count==0 && feed.status== -1
+    region_input_tick(mut feed, -3,t-1)
+    assert feed.latest.count==0 && feed.status==2
+}

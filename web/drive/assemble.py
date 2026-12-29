@@ -6,8 +6,11 @@ import hashlib
 import os
 from pathlib import Path
 import tempfile
+import sys
 
 BASE = Path(__file__).resolve().parent
+sys.path.insert(0, str(BASE.parent))
+from observations import DRIVE_WEATHER
 PINS = (
     ("i15-route.bin",44224,"5d928252207f7e5a27746472d64eab631b180f9f068a5c2bd1bb03dfb12c75c6"),
     ("i15-land.bin",19198144,"55423c63a2a5460b969c1a73b426a80feed603bcebf47778253532d4c7cfd227"),
@@ -34,7 +37,7 @@ def read(folder, pin):
 def payload(raw, site):
     # The high-relief grid has many repeated delta sequences. Level six
     # avoids a long search through nearly equivalent encodings.
-    level = 6 if len(raw) >= 32_000_000 else 9
+    level = 6 if len(raw) >= 32_000_000 or raw[:4] == b"MWX1" else 9
     zipped = gzip.compress(raw,compresslevel=level,mtime=0)
     sha = hashlib.sha256(raw).hexdigest()
     attrs = f'data-size="{len(raw)}" data-digest="{sha}"'
@@ -65,11 +68,17 @@ def assemble(wasm, folder, target, online=False):
     code = wasm.read_bytes()
     if not code.startswith(b"\0asm\1\0\0\0"):
         raise ValueError("Not a Wasm module")
-    layers = [read(folder,p) for p in PINS]
+    pins = list(PINS)
+    if any((folder / p[0]).exists() or (folder / p[0]).is_symlink() for p in DRIVE_WEATHER):
+        pins.extend(DRIVE_WEATHER)
+    layers = [read(folder,p) for p in pins]
     content = (BASE/"index.html").read_text()
     files = [payload(code,None)] + [payload(data, target.parent if online else None) for data in layers]
-    replacements = {"@@FILES@@":"\n".join(files), "@@WORKER@@":script("worker.js"),
-                    "@@VIEW@@":script("view.js"), "@@ACCESS@@":"'self'" if online else "'none'"}
+    replacements = {"@@TERRAIN_NOTICE@@": (BASE.parent/"terrain-notice.html").read_text(encoding="utf-8"),
+                    "@@FILES@@":"\n".join(files), "@@WORKER@@":script("worker.js"),
+                    "@@VIEW@@":script("../regional.js") + "\n" + script("view.js"),
+                    "@@ACCESS@@":"'self' https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py"
+                    if online else "'none'"}
     for key, value in replacements.items():
         if content.count(key)!=1:
             raise ValueError(f"Bad template marker {key}")

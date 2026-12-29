@@ -1,0 +1,51 @@
+namespace projector
+
+// Sample at the dock even when the camera follows the opposite bank.
+// Each launch is decided from its own earlier reports, so a gust at
+// 16:56 cannot cancel a trip that left at 16:30. These are modeled
+// rental decisions, not an operating log.
+priv fn la_pier(now:RegionNow,w:RegionWind,b:[u8],ms:i64)->RegionAir {
+    region_local(now,w,b,region_scan_at(b,ms),LA_ORIGIN_E.to_f64()-1572.8,LA_ORIGIN_N.to_f64()+2199.9)
+}
+
+priv fn la_pier_hold(book:RegionBook,b:[u8],start:i64)->bool {
+    let then=region_now(book,start)
+    let weather=la_pier(then,region_wind(then),b,start)
+    if weather.sky.wet<24 || weather.site>=REGION_SITES {return false}
+    let r=then.rows[weather.site]
+    let peak=if weather.range_m<=15000 && r.gust>0 {r.gust.to_f64()*1852.0/3600.0}
+        else {std.f64.sqrt(weather.east*weather.east+weather.north*weather.north)}
+    echo_wind_hold(weather.sky.wet.to_f64()/256.0,peak)
+}
+
+fn la_observe(mut frame:LaScene,book:RegionBook,current:RegionNow,b:[u8],v:LaView,ms:i64,enabled:bool) {
+    la_weather(mut frame,current,enabled)
+    frame.pier=EchoWeather{}
+    if !enabled || v.zoom<0.35 || !echo_visible(v) {return}
+    let local=la_pier(current,frame.wind,b,ms)
+    if local.sky.wet<24 {return}
+    let holds=0u16
+    for age in 0i32..14 {
+        let launch=echo_launch(v,ms,age)
+        if launch>0 && launch<=ms && la_pier_hold(book,b,launch) {
+            holds|=1u16<<age.to_u16()
+        }
+    }
+    frame.pier=echo_weather(local.sky.wet.to_f64()/256.0,local.east,local.north,holds)
+}
+
+test "Regional weather at the Echo Park pier uses the launch time for gust holds" {
+    let t=1707094560000i64
+    let b=region_book()
+    let i=region_index("CQT")
+    assert region_add(mut b,i,RegionReport{at:t-600000,rain:170,knots:6,direction:90})
+    assert region_add(mut b,i,RegionReport{at:t,rain:256,knots:10,direction:90,gust:17})
+    assert !la_pier_hold(b,[],t-1000)
+    assert la_pier_hold(b,[],t) && !la_pier_hold(b,[],t+REGION_TTL+1)
+    let v=LaView{east: -1585.0,north:2200.0,zoom:7.0}
+    let f=la_new_scene()
+    la_observe(mut f,b,region_now(b,t),[],v,t,true)
+    assert f.pier.rain>0.99 && f.pier.east< -5.1 && f.pier.holds!=16383
+    la_observe(mut f,b,RegionNow{},[],v,t,false)
+    assert f.pier.rain==0.0 && f.pier.holds==0 && !f.observed
+}

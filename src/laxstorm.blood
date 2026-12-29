@@ -1,0 +1,81 @@
+namespace projector
+
+// One observed reverse-flow episode. Five runway-specific pilot reports
+// on Sunday, 4 February 2024 span 13:37–18:21 PST. Include the estimated
+// rollout of the final report. These bounds are not ATC switch times.
+const LAX_EAST_FROM:i64=1707082620000
+const LAX_EAST_UNTIL:i64=1707099840000
+
+@inline
+fn lax_east_window(ms:i64)->bool {
+    ms>=LAX_EAST_FROM && ms<LAX_EAST_UNTIL
+}
+
+// Preserve the pavement, swap threshold displacements and point
+// toward the city. The north outer 06L was independently closed.
+fn lax_east(i:u64)->LaxStrip {
+    let w=lax_strip(i)
+    let p=lax_xy(w,w.length,0.0)
+    LaxStrip{e:p.x,n:p.y,de: -w.de,dn: -w.dn,length:w.length,half:w.half,
+        near:w.far,far:w.near,arrival:i!=0,exit:w.exit,side: -w.side}
+}
+
+@derive(Copy)
+struct LaxEastSlot {
+    at:i64,ticket:i64,arrival:bool,report:i32=0
+}
+
+// Model the spaces between reports with 182 s slots. Mix 06R arrivals
+// and departures, keep 07R arrivals and primarily 07L departures. Times
+// below are estimated wheel contacts from the reported approach heights.
+fn lax_east_slot(i:u64,j:i64)->LaxEastSlot {
+    let id=LAX_EAST_FROM/1000+128*i.to_i64()+j
+    let offset=[0i64,96000,18000,130000]
+    let jitter=(auto_seed(id,19411)%16001).to_i64()-8000
+    let slot=LaxEastSlot{at:LAX_EAST_FROM+182000*j+offset[i]+jitter,ticket:id,
+        arrival:i==3 || (i==1 && j%2==0)}
+    if i==1 && j==0 {slot.at=1707082764000;slot.report=1}
+    if i==3 && j==7 {slot.at=1707084024000;slot.report=2}
+    if i==3 && j==55 {slot.at=1707092750000;slot.report=3}
+    if i==3 && j==93 {slot.at=1707099660000;slot.report=4}
+    if i==2 && j==93 {slot.at=1707099726000;slot.report=5;slot.arrival=true}
+    slot
+}
+
+fn lax_east_flight(r:LaxStrip,slot:LaxEastSlot,age:f64)->LaxFlight {
+    let path=r
+    path.arrival=slot.arrival
+    let model=if slot.report==1 {airframe("A321","")}
+        else if slot.report==2 {airframe("B737","")}
+        else if slot.report>2 {airframe("B738","")}
+        else {lax_type(slot.ticket)}
+    lax_flight_model(path,slot.ticket,age,model)
+}
+
+fn lax_storm(mut view:[u32],depth:[u16],v:LaView,ms:i64,day:u32,
+        shift:MapPin,wet:LaWetness)->i32 {
+    let j=(ms-LAX_EAST_FROM)/182000
+    let cast=(day.to_f64()*(1.0-0.86*wet.falling)).to_u32()
+    let count=0i32
+    for i in 1u64..4 {
+        let r=lax_east(i)
+        lax_malsr(mut view,depth,v,r,ms,day)
+        for k in j-1..j+2 {
+            if k<0 || k>93 {continue}
+            let slot=lax_east_slot(i,k)
+            let delta=ms-slot.at
+            if delta< -155000 || delta>128000 {continue}
+            let age=delta.to_f64()/1000.0
+            let p=lax_east_flight(r,slot,age)
+            if p.weight<=0.0 {continue}
+            if cast>0 && p.z<320.0 {
+                let _=lax_jet(mut view,depth,v,p,ms,cast,shift,true)
+            }
+            if wet.surface>0.0 && p.z<=20.0 {
+                lax_wet_roll(mut view,depth,v,p,slot.arrival,age,day,wet)
+            }
+            if lax_jet(mut view,depth,v,p,ms,day,shift,false) {count+=1}
+        }
+    }
+    count
+}

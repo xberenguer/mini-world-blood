@@ -82,6 +82,40 @@ def drive_shots():
     return result
 
 
+def weather_shots():
+    """Keep each illustrated observation tied to its exact place and clock."""
+    result = {}
+    for sheet in ("weather", "vegas-weather"):
+        for row in (ROOT / f"tools/{sheet}-shots.txt").read_text().splitlines():
+            name, *fields = row.split()
+            require(re.fullmatch(r"weather-(earth|la|drive|vegas)-[a-z0-9-]+", name)
+                    and name not in result, name)
+            ms, x, y, col, line, w, h, count, step, fps, poster, *scale = map(int, fields)
+            require(0 <= col < col+w <= 512 and 1 <= line < line+h <= 237, name)
+            require(0 <= poster < count <= 160 and 1 <= fps <= 99 and count*w*h <= 1600000, name)
+            require(1 <= step <= 604800000 and 1577836800000 <= ms <= ms+(count-1)*step <= 4102444800000, name)
+            if sheet == "vegas-weather":
+                require(name.startswith("weather-vegas-") and not scale, name)
+                require(-12486 <= x <= 7226 and -3328 <= y <= 4736, name)
+                url = f"?map=survey#view={ms},{x},{y},wx"
+            elif name.startswith("weather-la-"):
+                zoom, = scale
+                require(-65288000 <= x <= 62712000 and -56814000 <= y <= 39186000 and 16 <= zoom <= 32000, name)
+                url = f"la/#view={ms},{x},{y},{zoom},wx"
+            elif name.startswith("weather-drive-"):
+                zoom, = scale
+                require(0 <= x <= 427323740 and y == 0 and 1500 <= zoom <= 14000, name)
+                url = f"drive/#drive={ms},{x},{zoom},wx"
+            else:
+                altitude, = scale
+                require(name.startswith("weather-earth-") and count == 1 and 50 <= altitude <= 15600000, name)
+                require(-90000000 <= x <= 90000000 and -180000000 <= y <= 180000000, name)
+                url = f"earth/#view={ms},{x},{y},{altitude},1"
+            result[name] = (SITE + url, count)
+    require(result, "Empty weather capture list")
+    return result
+
+
 def canonical(value):
     return value.split("?", 1)[0]
 
@@ -131,7 +165,7 @@ class Guide(HTMLParser):
                 require(path.is_file() and path.parent == ROOT / "docs" / "gallery",
                         f"{at} missing archive file")
                 require(args.get("alt", "").strip(), f"{at} missing alt text")
-                if path.stem.startswith(("la-", "drive-")):
+                if path.stem.startswith(("la-", "drive-", "weather-")):
                     require(path.stem in self.local, f"{at} unknown local capture")
                     replay, count = self.local[path.stem]
                     require(self.link == replay, f"{at} mismatched local replay")
@@ -194,11 +228,12 @@ def main():
     parser.add_argument("--coverage", action="store_true", help="require images in every guide")
     args = parser.parse_args()
     shots = read_shots()
-    district = {**la_shots(), **drive_shots()}
+    district = {**la_shots(), **drive_shots(), **weather_shots()}
     district_used = set()
     guides = sorted((ROOT / "docs").glob("*.md"))
     guides += sorted(p for p in (ROOT / "docs/la").glob("*.md") if p.name != "SOURCES.md")
-    guides.append(ROOT / "docs/world/DRIVE.md")
+    guides.extend(ROOT / "docs/world" / name for name in
+                  ("DRIVE.md", "WEATHER.md", "README.md", "I15SNOW.md", "EARTHCLOUDS.md"))
     guides += [ROOT / name for name in ("README.md", "MAP.md", "DATA.md", "DEVELOPMENT.md", "PROGRESS.md")]
     images = 0
     used = set()
@@ -214,7 +249,7 @@ def main():
     if args.coverage:
         require(district_used == set(district), f"Missing local guides for {set(district)-district_used}")
     print(f"{len(guides)} guides, {images} images, {len(used)} Pages and "
-          f"{len(district_used)} LA and drive cameras and crops.")
+          f"{len(district_used)} local cameras and crops.")
     if args.gallery:
         check_output(args.gallery, shots)
 

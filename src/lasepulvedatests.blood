@@ -1,0 +1,136 @@
+namespace projector
+
+test "LA Sepulveda matches both dated gauge elevations without overtopping the walls" {
+    let low=sep_water((91u32<<20)|350)
+    let high=sep_water((1354u32<<20)|174000)
+    assert low.observed && high.observed && low.current<0.05 && high.current==1.0
+    assert std.f64.abs(low.rise-0.030992)<0.000001
+    assert std.f64.abs(high.rise-3.880616)<0.000001
+    let v=LaView{east: -20481.0,north:12257.0,zoom:7.0}
+    let last= -900.0f64
+    for i in 0u64..SEP_SECTION.len() {
+        let a=sep_section(v,i,low.rise)
+        let b=sep_section(v,i,high.rise)
+        assert a.s>last && a.depth>b.depth && b.depth>0.6
+        assert b.lip.y<b.water.y && b.water.y<a.water.y && a.water.y<a.edge.y
+        assert a.edge.x==b.edge.x && a.edge.y==b.edge.y && a.lip.y==b.lip.y
+        last=a.s
+    }
+    let gauge=sep_section(v,26,high.rise)
+    assert gauge.s==0.0 && std.f64.abs(gauge.depth-1.179384)<0.000001
+    assert std.f64.abs((gauge.lip.x+gauge.edge.x)*0.5-640.0)<1.0
+}
+
+test "LA Sepulveda rejects corrupt records, invalid views and unavailable event times" {
+    let bad=Vec.filled(LA_SEPULVEDA_BYTES,0u8)
+    for (i,value) in [(0u64,0x31565053u32),(4,11092450),(8,1706947200),(12,900)] {
+        std.bytes.store_u32_le_slice(mut bad,i,value)
+    }
+    assert !la_sepulveda_valid([]) && !la_sepulveda_valid(bad)
+    for ms in [SEP_FIRST-1,SEP_FIRST,1707145200000,SEP_LAST,SEP_LAST+1] {
+        let r=sep_read(bad,ms)
+        assert !r.observed && r.current==0.0 && r.rise==0.0
+    }
+    assert SEP_LAST==1707292800000
+    let fill=0x303d41u32
+    let g=Vec.filled(1280*832,fill)
+    let v=LaView{east: -20481.0,north:12257.0,zoom:7.0}
+    assert !sep_visible(LaView{}) && sep_visible(v)
+    assert !sep_visible(LaView{east:v.east,north:v.north,zoom:0.12})
+    la_sepulveda(mut g,LaView{},BasinLight{},SEP_FIRST,bad)
+    la_sepulveda(mut g[..890],v,BasinLight{},SEP_FIRST,bad)
+    for ink in g {assert ink==fill}
+    la_sepulveda(mut g,v,BasinLight{},1707145200000,bad)
+    let other=Vec.filled(g.len(),fill)
+    la_sepulveda(mut other,v,BasinLight{},SEP_FIRST-900000,[])
+    for i in 0u64..g.len() {assert g[i]==other[i]}
+    assert g[416*1280+640]!=fill
+}
+
+test "LA Sepulveda flows stay registered across clipped pans, stills and ASCII rewind" {
+    let v=LaView{east: -20481.0,north:12257.0,zoom:7.0}
+    let ms=1707145200000i64
+    let l=la_sunlight(ms)
+    let high=sep_water((1354u32<<20)|174000)
+    let low=sep_water((91u32<<20)|350)
+    let fill=0x595f4du32
+    let a=Vec.filled(1280*832,fill)
+    let b=Vec.filled(a.len(),fill)
+    sep_draw(mut a,v,l,ms,high)
+    let pixels=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    assert project(mut pixels,a,mut keys,mut tiles)==512*238 && ascii_frame(pixels)
+    for (dx,dy) in [( -616i32,0i32),(611,14),(15, -387),(0,383),(0,0)] {
+        let p=la_ground(v,640.0+dx.to_f64(),416.0+dy.to_f64())
+        let pan=LaView{east:p.x,north:p.y,zoom:v.zoom}
+        for ink in mut b {ink=fill}
+        sep_draw(mut b,pan,l,ms,high)
+        for y in 0i32..832 {
+            if y+dy<0 || y+dy>=832 {continue}
+            for x in 0i32..1280 {
+                if x+dx<0 || x+dx>=1280 {continue}
+                assert b[(1280*y+x).to_u64()]==a[(1280*(y+dy)+x+dx).to_u64()]
+            }
+        }
+    }
+    for step in [1i64,0, -1,0] {
+        for ink in mut b {ink=fill}
+        sep_draw(mut b,v,l,ms+step*10000,if step<0 {low} else {high})
+        assert project(mut pixels,b,mut keys,mut tiles)>25 && ascii_frame(pixels)
+        if step==0 {assert project(mut pixels,a,mut keys,mut tiles)==0}
+    }
+}
+
+test "LA Sepulveda night disables casts and keeps the water legible below the decks" {
+    let v=LaView{east: -20481.0,north:12257.0,zoom:8.0}
+    let night=la_sunlight(1707105360000)
+    assert night.strength==0
+    let a=sep_section(v,26,0.0)
+    let b=sep_section(v,27,0.0)
+    let g=Vec.filled(1280*832,0x966e4au32)
+    for power in [0i32,100] {
+        let l=BasinLight{strength:power,shift:MapPin{x:0.0,y:0.45}}
+        sep_wall_shadow(mut g,v,l,a,b,256)
+        let hits=0i32
+        for color in g {if color!=0x966e4a {hits+=1}}
+        assert (hits>0)==(power>0)
+    }
+    let quiet=sep_ink(night,SepWater{})
+    let storm=sep_ink(night,sep_water((1354u32<<20)|174000))
+    assert quiet.water!=storm.water && storm.water!=storm.low && storm.foam!=storm.water
+}
+
+test "LA Sepulveda only removes the exact LRS1 Noble Avenue river crossing" {
+    let low=0x9d0e3a74u32
+    let high=0x3bcu32
+    let tile=555u64
+    let id=697331u64
+    let east=(tile%32).to_i32()*4000-65288
+    let north=(tile/32).to_i32()*4000-56814
+    assert east+2*(low&2047).to_i32()== -20032
+    assert north+2*((low>>11)&2047).to_i32()==12096
+    assert east+2*((low>>22)|((high&1)<<10)).to_i32()== -20032
+    assert north+2*((high>>1)&2047).to_i32()==12142
+    assert la_noble_gap(id,tile,5,low,high)
+    assert !la_noble_gap(id,tile,4,low,high) && !la_noble_gap(id,tile+1,5,low,high)
+    assert !la_noble_gap(id+1,tile,5,low,high) && !la_noble_gap(id-1,tile,5,low,high)
+    assert !la_noble_gap(id,tile,5,low,high-2) && !la_noble_gap(id,tile,5,low+1,high)
+    // A one-record synthetic directory exercises the actual painting path.
+    let data=Vec.filled(LA_REGIONAL_ROAD_BYTES,0u8)
+    let hdr=[0x3153524cu32,32611,2026,320000,3712000,448000,3808000,
+        4000,32,24,6,6,2,883534,18500,20240703]
+    for i in 0u64..hdr.len() {std.bytes.store_u32_le_slice(mut data,i*4,hdr[i])}
+    for i in 0u64..=768*6 {
+        let n=if i>tile*6+5 {id+1} else {id}
+        std.bytes.store_u32_le_slice(mut data,64+i*4,n.to_u32())
+    }
+    let at=LA_REGIONAL_START+6*id
+    std.bytes.store_u32_le_slice(mut data,at,low)
+    std.bytes.store_u32_le_slice(mut data,at+4,high)
+    let g=Vec.filled(1280*832,0x153949u32)
+    let v=LaView{east: -20032.0,north:12122.0,zoom:10.5}
+    assert la_regional_roads(mut g,data,v,256,0)==0 && g[416*1280+640]==0x153949
+    std.bytes.store_u32_le_slice(mut data,at+4,high-2)
+    assert la_regional_roads(mut g,data,v,256,0)==1 && g[416*1280+640]!=0x153949
+}

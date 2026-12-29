@@ -2,11 +2,12 @@ namespace projector
 
 struct TripMap {
     route:Vec<u8>,land:Vec<u8>,streets:Vec<u8>,buildings:Vec<u8>
-    heights:Vec<u8>,north:Vec<u8>,plants:Vec<u8>,wash:Vec<u8>
+    heights:Vec<u8>,north:Vec<u8>,plants:Vec<u8>,wash:Vec<u8>,snow:Vec<u8>
 }
 
 struct TripFrame {
     field:Vec<u32>,sheet:Vec<u32>,slopes:Vec<f64>,profile:Vec<i32>,depth:Vec<u16>,pixels:Vec<u32>,keys:Vec<u64>
+    air:RegionAir=RegionAir{},scan:RegionScan=RegionScan{}
     plan:Vec<TripStation>,start:i64=0,car:TripDrive=TripDrive{},view:LaView=LaView{}
 }
 
@@ -25,6 +26,7 @@ fn trip_map_valid(map:TripMap)->bool {
     (map.buildings.len()==0 || trip_buildings_valid(map.buildings)) &&
         (map.heights.len()==0 || trip_height_valid(map.heights)) &&
         (map.wash.len()==0 || trip_wash_valid(map.wash)) &&
+        (map.snow.len()==0 || (map.heights.len()==TRIP_HEIGHT_BYTES && trip_snow_valid(map.snow))) &&
         (map.north.len()==0 || i15_return_valid(map.north)) &&
         (map.plants.len()==0 || (map.heights.len()==TRIP_HEIGHT_BYTES && trip_plant_valid(map.plants)))
 }
@@ -40,22 +42,34 @@ fn trip_prepare(mut frame:TripFrame,route:[u8],ms:i64)->bool {
 }
 
 fn trip_render(mut frame:TripFrame,map:TripMap,ms:i64,elapsed:i64,zoom:f64)->bool {
+    trip_weather_render(mut frame,map,ms,elapsed,zoom,RegionNow{},[])
+}
+
+// Observations use the car clock. Speed, stops and route distance still
+// follow the same timetable. Changing the weather never resets a trip.
+fn trip_weather_render(mut frame:TripFrame,map:TripMap,ms:i64,elapsed:i64,zoom:f64,
+        reports:RegionNow,scans:[u8])->bool {
     if !std.f64.is_finite(zoom) || zoom<1.5 || zoom>14.0 ||
         !trip_prepare(mut frame,map.route,ms) {return false}
     let car=trip_drive(map.route,frame.plan,elapsed)
     let v=trip_camera(map.route,car,zoom)
     if v.east<380928.0 || v.north<3763200.0 {return false}
     let now=ms+car.elapsed
-    let (light,sun)=trip_light(now,v)
+    let wind=region_wind(reports)
+    frame.scan=region_scan_at(scans,now)
+    frame.air=region_local(reports,wind,scans,frame.scan,car.pin.east,car.pin.north)
+    let sky=frame.air.sky
+    let (light,sun)=trip_sky_light(now,v,sky)
     let day=((light.level+128)/256).to_u32()
+    let beam=trip_beam(sky)
     if !trip_land(mut frame.field,mut frame.sheet,mut frame.slopes,
-        mut frame.profile,map.land,map.heights,v,sun,now,day) {return false}
+        mut frame.profile,map.land,map.heights,v,sun,now,day,beam,map.snow) {return false}
     if map.heights.len()==TRIP_HEIGHT_BYTES {
         trip_scrub(mut frame.field,map.land,map.plants,frame.sheet,v,light,day)
     }
-    let _=trip_wash(mut frame.field,v,map.wash,day,0,now)
+    let _=trip_wash(mut frame.field,v,map.wash,day,sky.wet,now)
     let roads=trip_secondary_bridged(mut frame.field,map.streets,v,day,i15_return_count(map.north)>0)
-    let _=trip_wash_ford(mut frame.field,v,map.wash,day,0,now)
+    let _=trip_wash_ford(mut frame.field,v,map.wash,day,sky.wet,now)
     trip_trunk(mut frame.field,map.route,v,car.pin.metre,day)
     if map.buildings.len()==TRIP_BUILDING_BYTES {
         for i in 0u64..frame.depth.len() {frame.depth[i]=0}
@@ -82,9 +96,12 @@ fn trip_render(mut frame:TripFrame,map:TripMap,ms:i64,elapsed:i64,zoom:f64)->boo
         let col=((((v.east-380928.0)/8.0).to_i32()-rad)>>2)-1
         let row=((((v.north-3763200.0)/8.0).to_i32()-rad)>>2)-1
         let span=((rad*2+2)>>2)+5
-        if trip_horizon(mut frame.slopes,map.land,map.heights,col,row,span,sun) {
+        if trip_horizon(mut frame.slopes,map.land,map.heights,col,row,span,sun,beam) {
             trip_mountain_cast(mut frame.field,frame.slopes,v,col,row)
         }
+    }
+    if reports.count>0 || frame.scan.mask!=0 {
+        region_finish(mut frame.field,v,now,day.to_i32(),reports,wind,frame.air,scans,frame.scan)
     }
     frame.car=car
     frame.view=v

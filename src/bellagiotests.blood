@@ -52,3 +52,146 @@ test "The final Bellagio burst lands and all five performances settle before the
     }
     for c in buf {assert c==0}
 }
+
+priv fn lake_wind(book:RegionBook,t:i64)->Conditions {
+    vegas_select(book,[],Pan{},t,t,CityDial{},true,Conditions{}).sky
+}
+
+test "Bellagio wind distinguishes the recorded NYE slot from its neighbours" {
+    let b=region_book()
+    let i=region_index("LAS")
+    let slot=1641009600000i64
+    let first=slot-3840000
+    assert region_add(mut b,i,RegionReport{at:first,knots:26,direction:320,gust:42})
+    assert region_add(mut b,i,RegionReport{at:slot-240000,knots:18,direction:320,gust:29})
+    assert region_add(mut b,i,RegionReport{at:slot+3360000,knots:14,direction:340,gust:26})
+    assert !bellagio_chop(lake_wind(b,first-1),first-1)
+    for offset in [ -3600000i64, -1800000,0,900000,1800000,3600000] {
+        let start=slot+offset
+        for age in [0i64,13500,82000,202700,209999] {
+            let t=start+age
+            assert show_age(vegas_date(t),t)==age
+            assert bellagio_hold(lake_wind(b,t),start,age)==(offset<=0)
+        }
+        assert show_age(vegas_date(start+210000),start+210000)== -1
+    }
+    let k=slot+82000
+    let replay=vegas_select(b,[],Pan{},k+60000,k,CityDial{value: -60000},true,Conditions{})
+    assert replay.sky==lake_wind(b,k) && replay.source.site==i && replay.sky.speed==18
+    assert vegas_select(b,[],Pan{},k,k,CityDial{},false,Conditions{})==VegasSky{}
+}
+
+test "Bellagio wind uses LAS at launch with a one hour lookback and ignores isolated gusts" {
+    let b=region_book()
+    let i=region_index("LAS")
+    let slot=1798358400000i64
+    let w=RegionReport{at:slot-3600000,direction:160,knots:22}
+    assert region_add(mut b,i,w)
+    assert region_add(mut b,i,RegionReport{at:slot+1,direction:45,knots:4})
+    let late=slot+209999
+    let sky=lake_wind(b,late)
+    assert sky.speed==22 && sky.direction==160 && bellagio_hold(sky,slot,209999)
+    assert !bellagio_chop(lake_wind(b,late+1),late+1)
+    assert !bellagio_chop(sky,sky.at-1) && !bellagio_chop(sky,sky.at+REGION_TTL+1)
+    let a=vegas_region(b,[],Pan{},slot)
+    assert bellagio_signal(b,a,slot)==w
+    a.confidence=255
+    assert bellagio_signal(b,a,slot).at==0
+    a.confidence=256;a.range_m=8001
+    assert bellagio_signal(b,a,slot).at==0
+    for (site,age,speed,dir) in [("LAS",3600001i64,22i32,180i32),("LAS",60000,21,180),
+            ("VGT",60000,28,180),("LAS",60000,28, -1),("LAS", -1,28,135)] {
+        let other=region_book()
+        assert region_add(mut other,region_index(site),RegionReport{at:slot-age,knots:speed,direction:dir,gust:42})
+        assert !bellagio_chop(lake_wind(other,slot+13000),slot+13000)
+    }
+}
+
+test "Bellagio wind replaces both spray passes and moves only on water between starts" {
+    let slot=BELLAGIO_NYE
+    let t=slot+13500
+    let sky=Conditions{at:slot-240000,interpolated:true,speed:18,direction:320}
+    let day=Vec.filled(1280*832,0x11363bu32)
+    let base=0x081721u32
+    let frame=Vec.filled(day.len(),base)
+    let pix=Vec.filled(2560*1664,base)
+    let prev=Vec.filled(512*238,0u64)
+    let tiles=0u64
+    let k=567u64*1280+832
+    day[k]=0x915c1b
+    bellagio_jets(mut frame,13500,0,sky,slot)
+    spray_marks(mut pix,mut prev,mut tiles,t,vegas_date(t),0,0,sky)
+    assert tiles==0
+    for c in frame {assert c==base}
+    for c in pix {assert c==base}
+    let clip=PlateClip{}
+    let earlier=Vec.filled(day.len(),base)
+    let repeated=Vec.filled(day.len(),base)
+    let previous=slot-120000
+    bellagio_lake(mut earlier,day,previous,vegas_date(previous),sky,clip)
+    bellagio_lake(mut frame,day,t,vegas_date(t),sky,clip)
+    bellagio_lake(mut repeated,day,previous,vegas_date(previous),sky,clip)
+    let varied=0i32
+    let changed=0i32
+    for j in 0u64..frame.len() {
+        if frame[j]!=base {
+            assert show_water((j%1280).to_i32(),(j/1280).to_i32()) && j!=k
+            changed+=1
+        }
+        if frame[j]!=earlier[j] {varied+=1}
+        assert earlier[j]==repeated[j]
+    }
+    assert changed>100 && varied>100
+    spray_marks(mut pix,mut prev,mut tiles,t+900000,vegas_date(t+900000),0,0,sky)
+    assert tiles!=0
+}
+
+test "Bellagio wind keeps the regular show identical without a fresh local signal" {
+    let start=1798358400000i64
+    let t=start+82000
+    let clock=vegas_date(t)
+    let day=Vec.filled(1280*832,0x11363bu32)
+    for sky in [Conditions{},Conditions{at:start,direction:145,speed:18},
+            Conditions{at:start-REGION_TTL,interpolated:true,east:1530,south: -124,speed:25},
+            Conditions{at:t+1,interpolated:true,east:1530,south: -124,speed:25}] {
+        let expected=day.clone()
+        let actual=day.clone()
+        let old=sky
+        if old.interpolated {old.speed=0}
+        spray_pass(mut expected,82000,clock.daylight,old,start,0,0)
+        bellagio_lake(mut actual,day,t,clock,sky,PlateClip{})
+        for i in 0u64..actual.len() {assert actual[i]==expected[i]}
+    }
+}
+
+test "Bellagio wind redraws the idle lake on the aligned cameras and clears on opt out" {
+    let day=Vec.filled(1280*832,0x10363bu32)
+    let base=Vec.filled(day.len(),0x071322u32)
+    let frame=base.clone()
+    let wings=Vec.filled(199*832,0x071322u32)
+    let cache=projection_cache()
+    let pix=Vec.filled(2560*1664,0u32)
+    let reference=pix.clone()
+    let first=pix.clone()
+    let prev=Vec.filled(patch_cells(),0u64)
+    let wind=Conditions{at:BELLAGIO_REPORT,interpolated:true,speed:18,direction:320}
+    for x in [0i32,200] {
+        for i in 0i32..6 {
+            let sky=if i==0 || i==5 {Conditions{}} else {wind}
+            let t=BELLAGIO_NYE-120000+(if i==2 {810i64} else {0})
+            let clock=vegas_date(t)
+            assert show_age(clock,t)<0
+            aligned_base(mut frame,base,cache.dirty,(x/2).to_u64())
+            bellagio_lake(mut frame,day,t,clock,sky,PlateClip{})
+            let tiles=0u64
+            let _=aligned_project(mut pix,frame,base,wings,mut prev,mut tiles,mut cache,x,[],0,t,0)
+            assert ascii_frame(pix)
+            if i==0 {let _=std.slice.copy_from(mut reference[..],pix)}
+            if i==1 {let _=std.slice.copy_from(mut first[..],pix)}
+            if i==3 || i==5 {
+                for j in 0u64..pix.len() {assert pix[j]==(if i==3 {first[j]} else {reference[j]})}
+            }
+            if i>0 {assert (tiles==0)==(i==4)}
+        }
+    }
+}
