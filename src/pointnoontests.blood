@@ -1,0 +1,129 @@
+namespace projector
+
+test "South Point noon visit clears before the ballroom and keeps the January tickets" {
+    let arrive=1798749290000i64
+    let leave=1798756690000i64
+    let visit=PointVisit{arrive:45290,leave:52690}
+    assert point_visit(vegas_date(arrive-1),2)==PointVisit{}
+    assert point_visit(vegas_date(leave+40000),2)==PointVisit{}
+    assert point_park(2,visit,45313000).x<0.0 && point_park(2,visit,52699000).y>0.0
+    for now in [arrive,leave+39999,leave,1798756200000,1798750800000,arrive] {
+        let t=vegas_date(now)
+        assert !point_shows(t) && point_visit(t,2)==visit
+        assert point_visit(t,0)==PointVisit{} && point_visit(t,1)==PointVisit{}
+        for days in [-365i64,-1,1,7,365] {
+            assert point_visit(vegas_date(now+days*86400000),2)==PointVisit{}
+        }
+    }
+    let evening=vegas_date(1798775400000)
+    assert point_visit(evening,2)==PointVisit{} && point_visit(evening,1).arrive==71400
+    for day in 1i32..=31 {
+        let t=VegasTime{year:2027,month:1,day:day,hour:13}
+        let show=match day {
+            8|9|10|12|13|14|15|16|17|19|20|21|22|23|24|26|27|29|30=>true,
+            _=>false
+        }
+        let v=point_visit(t,2)
+        assert point_park(2,v,46800000).amount==0
+        assert point_shows(t)==show
+        assert v==(if show {PointVisit{arrive:66900,leave:74520}} else {PointVisit{}})
+        t.hour=21
+        t.minute=35
+        let late=day==9 || day==16 || day==23 || day==30
+        assert point_demand(t).arrivals==(if late {96i32} else {0})
+        assert point_visit(t,2)==v && point_park(2,v,77700000).amount==0
+    }
+}
+
+test "South Point noon walks clear the other groups and the valet crossing" {
+    for exit in [false,true] {
+        let now=if exit {1798756690000i64} else {1798749290000}
+        let visit=point_visit(vegas_date(now),2)
+        assert point_pause(visit,58.2,exit)==0
+        let crossed=false
+        for step in 0i32..=870 {
+            let age=step*100
+            let at=if exit {now-10200-age.to_i64()} else {now+36600+age.to_i64()}
+            assert rtc117_call(at).due==0 && point_shuttle_due(at)==0
+            let valet=point_valet((at%45000).to_i32())
+            for i in 0i32..2 {
+                let d=(age-i*1450).to_f64()*0.00131-58.2
+                if d<0.0 || d>53.6 {continue}
+                let a=point_walk(2,d)
+                if std.f64.abs(d-41.6)<0.1 {crossed=true}
+                if std.f64.abs(valet.v-a.y)<5.0 {assert std.f64.abs(valet.u-a.x)>4.0}
+                // All same-direction groups, including their last walker.
+                for g in 0i32..12 {
+                    let head=point_cross(at,g,exit)
+                    let tail=(1+g%3).to_f64()*1.84
+                    let gap=if exit {d-head} else {head-d}
+                    assert gap< -1.5 || gap>tail+1.5
+                }
+            }
+        }
+        assert crossed
+    }
+}
+
+test "South Point noon car and both walks survive ASCII, pan, clipping and rewind" {
+    let .Some(site)=point_model(0x176f9b437a4162c8u64) else {assert false;return}
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let fits=Vec.filled(4096,0u64)
+    let saved=Vec.filled(80*98,0u32)
+    let still=Vec.filled(saved.len(),0u32)
+    // Isolate the dated visit with the real stall renderer and roof mask.
+    let flow=PointFlow{lot:0,deck:0,enter:0,leave:0,valet:0}
+    let arrive=1798749290000i64
+    let leave=1798756690000i64
+    let crossing=arrive+90000
+    let curtain=1798750800000i64
+    let shots=[(crossing,6400i32,4736i32),(curtain,6400,4736),(curtain,6401,4735),
+        (curtain,5123,4736),(curtain,6400,3819),(leave-64000,6400,4736),
+        (leave+9000,6400,4736),(leave+40000,6400,4736),(arrive-1,6400,4736),
+        (arrive+23000,6400,4736),(crossing+86400000,6400,4736),(crossing,6400,4736)]
+    for i in 0u64..shots.len() {
+        let (now,x,y)=shots[i]
+        let t=vegas_date(now)
+        let p=valley_pan(x,y)
+        let active=now>=arrive && now<leave+40000
+        site.rtc117=i!=0
+        let tiles=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        point_parking_rows(mut pix,mut keys,mut tiles,site,p,t,flow,sky_bands(t.sunlight),now)
+        assert (tiles!=0)==active
+        for j in 0u64..saved.len() {
+            let u=7640+j.to_i32()%80-p.x
+            let v=5448+j.to_i32()/80-p.y
+            if u>=2560 || v>=1664 || pix[(v*2560+u).to_u64()]==0 {continue}
+            let col=u/5
+            let row=(v+1)/7
+            assert point_mask(site,p.x+u,p.y+v)==.Open
+            assert keys[(row*512+col).to_u64()]==0 && damaged(keys,(row/17*16+col/32).to_u64())
+        }
+        if i==0 {ascii_finish(mut pix,keys)} else {ascii_repaint(mut pix,keys,mut fits)}
+        assert ascii_frame(pix)
+        let car=false
+        let moved=false
+        let pair=false
+        for j in 0u64..saved.len() {
+            let u=7640+j.to_i32()%80-p.x
+            let v=5448+j.to_i32()/80-p.y
+            if u>=2560 || v>=1664 {continue}
+            let k=(v*2560+u).to_u64()
+            if i==0 {saved[j]=pix[k]}
+            if i==1 {still[j]=pix[k]}
+            if v+p.y<5500 && pix[k]!=still[j] {moved=true}
+            if now==crossing {assert saved[j]==pix[k]}
+            if pix[k]!=0 {
+                if v+p.y<5500 {car=true} else {pair=true}
+            }
+            pix[k]=0
+        }
+        assert car==active
+        if now==arrive+23000 || now==leave+9000 {assert moved}
+        assert pair==(now==crossing || now==leave-64000)
+    }
+    for c in pix {assert c==0}
+}

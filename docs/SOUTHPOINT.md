@@ -117,7 +117,7 @@ Unix milliseconds. All vehicles and people are simulated.
 
 ## Special doors and late arrivals
 
-The [New Year's at Noon listing](https://southpointcasino.com/nye) supplies a midday event on December 31, 2026. Doors open at noon for a 1 PM show. [Mecum](https://www.mecum.com/auctions/lv-motorcycles-2027/) gates open at 8 AM from February 3 through 6. The [arena ticket](https://www.ticketmaster.com/tuff-hedeman-bull-riding-las-vegas-nevada-03-13-2027/event/17006590D2F1D3A7) gives March 13 doors and a 7 PM start. The arrival peak is estimated. No fixed auction or arena release is assumed.
+For the December 31 matinee and evening programs, see [New Year's Eve](#new-years-eve-2026). [Mecum](https://www.mecum.com/auctions/lv-motorcycles-2027/) gates open at 8 AM from February 3 through 6. The [arena ticket](https://www.ticketmaster.com/tuff-hedeman-bull-riding-las-vegas-nevada-03-13-2027/event/17006590D2F1D3A7) gives March 13 doors and a 7 PM start. The arrival peak is estimated. No fixed auction or arena release is assumed.
 
 The [showroom](https://southpointcasino.com/entertainment/showroom) and [individual tickets](https://www.ticketmaster.com/south-point-showroom-at-south-point-tickets-las-vegas/venue/189411) add selected 7 PM dates through April 1. Separate 10 PM starts have an approach only. The busier of two overlapping arrival waves sets the peak. March 17 and 18 remain open questions because published times disagree.
 
@@ -210,7 +210,32 @@ additional clock, feed or per-frame collection is needed.
 
 ## New Year's Eve 2026
 
-The [published resort schedule](https://southpointcasino.com/nye) lists doors at 8 PM in the Grand Ballroom, 9 PM in the Exhibit Hall and 9:30 PM in the Showroom. The final sets end at 12:30 AM, 1 AM and 12:15 AM respectively on January 1. The model applies bounded entrance and departure weights to existing visitor routes, including the calendar change. The number and precise timing of walkers, drivers and passengers are estimates.
+The [published resort schedule](https://southpointcasino.com/nye) lists doors at 8 PM in the Grand Ballroom, 9 PM in the Exhibit Hall and 9:30 PM in the Showroom. On January 1 the Grand Ballroom's last set ends at 12:15 AM and its program ends at 12:30 AM. The Exhibit Hall and Showroom sets end at 1 AM and 12:15 AM respectively. The model applies bounded entrance and departure weights to existing visitor routes, including the calendar change. The number and precise timing of walkers, drivers and passengers are estimates.
+
+### New Year's at Noon
+
+The [December 31 listing](https://southpointcasino.com/nye), checked
+December 28, 2026, gives noon doors and a 13:00 to 14:30 performance.
+Look in the north row of the east lot at pan `6400 4736`. A blue-grey
+car turns in and a pair walks to the hotel. They cross back before the
+car reverses. The [visit](../src/southpointdrive.blood) is simulated.
+Its arrival and departure fall ten seconds either side of the existing
+12:35 and 14:38 traffic peaks to leave space between walking groups.
+It adds no demand, evening ticket or annual repeat.
+
+| Dec 31, 2026 PST | Replay (Unix ms, pan x, pan y) | Look for |
+| --- | --- | --- |
+| 12:34:49 | `1798749289000 6400 4736` | Before the approach |
+| 12:35:13 | `1798749313000 6400 4736` | Turning into the row |
+| 12:36:20 | `1798749380000 6400 4736` | Pair on the crossing |
+| 13:00:00 | `1798750800000 6400 4736` | Parked near (1283,746) |
+| 14:37:06 | `1798756626000 6400 4736` | Pair returning to the row |
+| 14:38:19 | `1798756699000 6400 4736` | Backing out |
+| 14:38:50 | `1798756730000 6400 4736` | Clear of this car |
+
+Run `blood test --release --guard -k 'South Point noon'` for the
+[date, crossing and ASCII checks](../src/pointnoontests.blood).
+These local targets still need a prepared valley replay before release.
 
 ### One car stays past midnight
 
