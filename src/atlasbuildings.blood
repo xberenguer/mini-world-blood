@@ -1,0 +1,102 @@
+namespace projector
+
+// Reuse the route's absolute UTM tiles at the free camera scale. The free
+// camera can see well beyond the survey. Missing tiles remain ordinary
+// Mojave terrain, with no substitute houses, windows or night emitters.
+struct AtlasDriveScene {
+    ground:AtlasGround=AtlasGround{}
+    depth:Vec<u16>=Vec.filled(0,0u16)
+    foreground:bool=false
+}
+
+priv fn atlas_drive_tile_view(lens:Option<AtlasDriveLens>,mesh:[MapPin],v:LaView,o:MapPin)->LaView {
+    let .Some(l)=lens else {return v}
+    if !l.warp {return v}
+    // Align the centre of this 250 m cell to the same inverse mesh as the
+    // highway. Both footprint and moving solar cast use this one transform.
+    let at=MapPin{x:o.x+125.0,y:o.y+125.0}
+    let p=atlas_drive_pin(l,mesh,at.x,at.y)
+    let u=la_ground(v,p.x,p.y)
+    LaView{east:v.east+at.x-u.x,north:v.north+at.y-u.y,zoom:v.zoom}
+}
+
+priv fn atlas_drive_solids(data:[u8],v:LaView,light:BasinLight)->bool {
+    if !trb_header(data) {return false}
+    // Include buildings beyond the view that can cast onto it. A directory
+    // lookup avoids full-frame clears and relief scans on open desert.
+    let shadow=if light.strength>0 {
+        400.0*std.f64.max(std.f64.abs(light.shift.x),std.f64.abs(light.shift.y))
+    } else {0.0}
+    let r=2500.0/v.zoom+800.0+shadow*4.0
+    if v.east>382000.0-r && v.east<389000.0+r &&
+            v.north>3765000.0-r && v.north<3773000.0+r {return true}
+    let lo=lah_bound(v.north-3760000.0-r,980)
+    let hi=lah_bound(v.north-3760000.0+r+250.0,980)
+    let left=lah_bound(v.east-380000.0-r,1160)
+    let right=lah_bound(v.east-380000.0+r+250.0,1160)
+    for i in trb_search(data,lo*4640)..trb_search(data,hi*4640) {
+        let col=lab_word(data,64+20*i)/4%1160
+        if col>=left && col<right {return true}
+    }
+    false
+}
+
+priv fn atlas_drive_foreground(mut g:[u32],mut state:AtlasDriveScene,mut saved:[u32],
+        data:[u8],l:AtlasDriveLens,mesh:[MapPin],light:BasinLight) {
+    let v=l.v
+    let gain=atlas_drive_gain(v.zoom,0.22,0.44)
+    if gain==0 || g.len()!=1280*832 || (gain<256 && saved.len()!=g.len()) ||
+            !atlas_drive_solids(data,v,light) {return}
+    if state.depth.len()!=g.len() {state.depth=Vec.filled(1280*832,0u16)}
+    else {for z in mut state.depth {z=0}}
+    if gain<256 {copy_pixels(mut saved,0,g,0,g.len())}
+    if light.strength>0 && (light.shift.x!=0.0 || light.shift.y!=0.0) {
+        trb_pass(mut g,mut state.depth,data,v,light,true,.Some(l),mesh)
+        la_building_light(mut g,mut state.depth,light)
+    }
+    trb_pass(mut g,mut state.depth,data,v,light,false,.Some(l),mesh)
+    la_building_relief(mut g,state.depth,v,light)
+    if gain<256 {
+        for i in 0u64..g.len() {
+            if g[i]!=saved[i] {g[i]=twilight(g[i],saved[i],gain)}
+        }
+    }
+    state.foreground=true
+}
+
+// The open drive only supplies ground-level traffic. Where a raised wall
+// or roof is in front, restore its original lit color, including at night.
+fn atlas_drive_occlude(mut g:[u32],base:[u32],state:AtlasDriveScene) {
+    if !state.foreground || state.depth.len()!=g.len() || base.len()!=g.len() {return}
+    for i in 0u64..g.len() {
+        if state.depth[i]>0 {g[i]=base[i]}
+    }
+}
+
+fn atlas_drive_sheet(mut g:[u32],mut state:AtlasDriveScene,mut saved:[u32],map:TripMap,
+        q:EarthView,ms:i64,phase:i64,mesh:[MapPin])->bool {
+    state.foreground=false
+    let .Some(l)=atlas_drive_lens(q) else {return false}
+    if map.streets.len()!=TRIP_STREET_BYTES || map.land.len()!=TRIP_LAND_BYTES ||
+        i15_count(map.route)==0 || !atlas_drive_tiles(map.streets,l) {return false}
+    if l.warp {atlas_ground_mesh(mut g,mut state.ground,map.land,l.v,ms,mesh)}
+    else {atlas_ground(mut g,mut state.ground,map.land,l.v,ms)}
+    if !atlas_drive_mesh(mut g,map.route,map.streets,q,ms,phase,mesh) {return false}
+    let (light,_)=trip_light(ms,l.v)
+    atlas_drive_foreground(mut g,mut state,mut saved,map.buildings,l,mesh,light)
+    true
+}
+
+test "Atlas drive keeps foreground solids in front of moving lanes and clears them on departure" {
+    let g=[4u32,5,6,7]
+    let base=[0x122332u32,0x919aaa,0x11,0]
+    let city=AtlasDriveScene{foreground:true,depth:Vec.filled(4,0u16)}
+    city.depth[2]=70
+    atlas_drive_occlude(mut g,base,city)
+    assert g[0]==4 && g[1]==5 && g[2]==0x11 && g[3]==7
+    let scratch=[0u32;4]
+    assert !atlas_drive_sheet(mut g,mut city,mut scratch,atlas_empty_drive(),EarthView{},0,0,[])
+    g[2]=6
+    atlas_drive_occlude(mut g,base,city)
+    assert !city.foreground && g[2]==6
+}

@@ -1,0 +1,439 @@
+namespace projector
+
+// TRL1 for a free desktop camera. Validate immutable land once with
+// trip_index_valid(d,false). Use a private AtlasGround per renderer.
+// Call after the wallpaper ground is rebuilt and BEFORE the TRS1 roads.
+// Supply absolute EPSG:32611 metres, including on the LA approach.
+// Survey and credits: docs/world/DRIVE-SOURCES.md and tripland.blood.
+struct AtlasGroundLevel {
+    ink:Vec<u64>=Vec.filled(0,0u64)
+    slot:Vec<u16>=Vec.filled(0,0u16)
+    owner:Vec<u16>=Vec.filled(0,0u16)
+    next:u64=0
+}
+
+@derive(Copy)
+struct AtlasGroundLight {
+    sky:MojaveSky=MojaveSky{},phase:MojavePhase=MojavePhase{},day:u32=0,lit:bool=false
+}
+
+struct AtlasGround {
+    fine:AtlasGroundLevel=AtlasGroundLevel{}
+    broad:AtlasGroundLevel=AtlasGroundLevel{}
+    light:AtlasGroundLight=AtlasGroundLight{},clock:i64= -1
+}
+
+// Each page includes one real sample across each edge. Both levels
+// use the same 512 m footprint. No allocation during a warm traversal.
+priv fn atlas_ground_pool(mut p:AtlasGroundLevel,step:u64,count:u64) {
+    if p.slot.len()!=0 {return}
+    let width=64/step+2
+    p.slot=Vec.filled(TRIP_TILES+1,0u16)
+    p.owner=Vec.filled(count,0u16)
+    p.ink=Vec.filled(count*width*width,0u64)
+}
+
+// Optional at load to keep first-use allocation off the pan path.
+fn atlas_ground_prepare(mut state:AtlasGround) {
+    atlas_ground_pool(mut state.fine,1,320)
+    atlas_ground_pool(mut state.broad,2,800)
+}
+
+// Use the same day level as the roads. Fix terrain normals to UTM
+// solar sites on the atlas clock so panning can reuse neighboring pages.
+priv fn atlas_ground_time(mut state:AtlasGround,v:LaView,ms:i64) {
+    let (light,sun)=trip_light(ms,v)
+    let day=((light.level+128)/256).to_u32()
+    let lit=sun.up>0.0
+    let slot=ms/10000
+    if state.clock==slot && state.light.day==day && state.light.lit==lit {return}
+    state.clock=slot
+    let stamp=slot*10000
+    state.light=AtlasGroundLight{sky:mojave_sky(stamp),phase:mojave_phase(stamp),day:day,lit:lit}
+    for k in mut state.fine.slot {k=0}
+    for k in mut state.broad.slot {k=0}
+}
+
+// A knot has support only when its whole 3 x 3 neighborhood exists.
+// Convolve this inward mask with a quadratic B-spline. The value and
+// first derivative agree on both sides of every tile edge, and both
+// vanish on missing ground. Include neighbors for the one-site apron.
+priv fn atlas_ground_support(mut support:[f64],ids:[u64]) {
+    for y in 0u64..5 {
+        for x in 0u64..5 {
+            let full=true
+            for j in 0u64..3 {
+                let i=7*(y+j)+x
+                if ids[i]==0 || ids[i+1]==0 || ids[i+2]==0 {full=false;break}
+            }
+            support[y*5+x]=if full {1.0} else {0.0}
+        }
+    }
+}
+
+@inline(always)
+priv fn atlas_ground_curve(a:f64,b:f64,c:f64,u:f64)->f64 {
+    let t=1.0-u
+    b+0.5*((a-b)*t*t+(c-b)*u*u)
+}
+
+priv fn atlas_ground_row(mut line:[f64],support:[f64],v:f64) {
+    let j=std.f64.floor(v)
+    let y=(1+j.to_i32()).to_u64()*5
+    for i in 0u64..5 {
+        line[i]=atlas_ground_curve(support[y+i],support[y+i+5],support[y+i+10],v-j)
+    }
+}
+
+@inline
+priv fn atlas_ground_alpha(line:[f64],u:f64)->u64 {
+    let i=std.f64.floor(u)
+    let x=(1+i.to_i32()).to_u64()
+    let f=atlas_ground_curve(line[x],line[x+1],line[x+2],u-i)
+    (255.0*f+0.5).to_u64()
+}
+
+// Sixteen material palettes at the surrounding 256 m weather centers.
+// Interpolate the color of the same class, never the class number.
+// A missing weather neighbor falls back to the adjacent surveyed
+// quadrant. Its influence is confined to the outer feather.
+priv fn atlas_ground_palettes(mut paint:[u64],ids:[u64],d:[u8],l:AtlasGroundLight) {
+    for y in -1i32..3 {
+        for x in -1i32..3 {
+            let i=24+7*(y>>1)+(x>>1)
+            let id=ids[i.to_u64()]
+            let q=2*(y&1)+(x&1)
+            if id==0 {
+                // Same choice for this weather knot on either page.
+                let dx=2*(x&1)-1
+                let dy=7*(2*(y&1)-1)
+                if ids[(i+dx).to_u64()]!=0 {id=ids[(i+dx).to_u64()];q=q^1}
+                else if ids[(i+dy).to_u64()]!=0 {id=ids[(i+dy).to_u64()];q=q^2}
+                else {id=ids[(i+dx+dy).to_u64()];q=q^3}
+            }
+            let at=TRIP_BASE+(id-1)*TRIP_BLOCK+2560+24*q.to_u64()
+            let month=mojave_sample(d,at,l.phase)
+            let base=(5+4*y+x).to_u64()*16
+            for k in 0u64..16 {
+                paint[base+k]=zoom_pack(trip_paint(k.to_u32(),month,l.day))
+            }
+        }
+    }
+}
+
+// At 16 m the two rows of each pair cover four real 8 m classes.
+// Average their RGB lanes before applying the 32 m slope at the center.
+@inline(always)
+priv fn atlas_ground_pair(row:[u64],i:u64,a:u64,b:u64)->u64 {
+    let sum=row[i+(a&15)]+row[i+(a>>4)]+row[i+(b&15)]+row[i+(b>>4)]
+    ((sum+0x200020002u64)>>2)&0xff00ff00ffu64
+}
+
+priv fn atlas_ground_fill(mut dst:[u64],d:[u8],tx:i32,ty:i32,step:i32,l:AtlasGroundLight)->bool {
+    let ids=[0u64;49]
+    for y in 0i32..7 {
+        for x in 0i32..7 {
+            let id=trip_tile(d,tx+x-3,ty+y-3)
+            if id>TRIP_TILES {return false}
+            ids[(y*7+x).to_u64()]=id
+        }
+    }
+    if ids[24]==0 {return false}
+    let support=[0.0f64;25]
+    atlas_ground_support(mut support,ids)
+    let paint=[0u64;256]
+    atlas_ground_palettes(mut paint,ids,d,l)
+    let slopes=[256.0f64;324]
+    if l.lit {
+        // Evaluate each 32 m normal with its owning tile's sun, even
+        // when borrowed by a neighbor. Both sides get identical slopes.
+        let solar=[MojaveSun{};9]
+        for y in -1i32..2 {
+            for x in -1i32..2 {
+                solar[(4+3*y+x).to_u64()]=mojave_sun(l.sky,
+                    TRIP_WEST+512*(tx+x)+256,TRIP_SOUTH+512*(ty+y)+256)
+            }
+        }
+        for y in -1i32..17 {
+            for x in -1i32..17 {
+                let sun=solar[(4+3*(y>>4)+(x>>4)).to_u64()]
+                slopes[(19+18*y+x).to_u64()]=trip_shade(d,16*tx+x,16*ty+y,sun)
+            }
+        }
+    }
+    let size=64/step
+    let row=[0u64;64]
+    let line=[0.0f64;5]
+    for j in 0i32..size+2 {
+        let y=(j-1)*step
+        // Position in half-sites (4 m). Slopes start at 16 m and
+        // climate centers at 128 m. Both grids continue across pages.
+        let sy=2*y+step
+        atlas_ground_row(mut line,support,sy.to_f64()/128.0)
+        let top=((sy+32)>>6).to_u64()*64
+        let weight=((sy+32)&63).to_u64()*4
+        for r in 0u64..64 {row[r]=region_mix(paint[top+r],paint[top+r+64],weight)}
+        let iy=((sy+4)>>3).to_u64()*18
+        let fy=((sy+4)&7).to_f64()*0.125
+        let band=24+7*(y>>6)
+        let start=(j*(size+2)).to_u64()
+        for i in 0i32..size+2 {
+            let x=(i-1)*step
+            let id=ids[(band+(x>>6)).to_u64()]
+            let out=start+i.to_u64()
+            if id==0 {dst[out]=0;continue}
+            let sx=2*x+step
+            let alpha=atlas_ground_alpha(line,sx.to_f64()/128.0)
+            if alpha==0 {dst[out]=0;continue}
+            let at=TRIP_BASE+(id-1)*TRIP_BLOCK+((y&63)*32+((x&63)>>1)).to_u64()
+            let a=d[at].to_u64()
+            let q=((sx+32)>>6).to_u64()*16
+            let u=((sx+32)&63).to_u64()*4
+            let color=0u64
+            if step==1 {
+                let k=q+(if (x&1)==0 {a&15} else {a>>4})
+                color=region_mix(row[k],row[k+16],u)
+            } else {
+                let b=d[at+32].to_u64()
+                color=region_mix(atlas_ground_pair(row,q,a,b),atlas_ground_pair(row,q+16,a,b),u)
+            }
+            if l.lit {
+                let p=iy+((sx+4)>>3).to_u64()
+                let fx=((sx+4)&7).to_f64()*0.125
+                let shade=ridge_lerp(ridge_lerp(slopes[p],slopes[p+1],fx),
+                    ridge_lerp(slopes[p+18],slopes[p+19],fx),fy)
+                color=zoom_pack(brighten(region_rgb(color),shade.to_u32()))
+            }
+            dst[out]=color|(alpha<<48)
+        }
+    }
+    true
+}
+
+// Slots are owned by survey ID, independent of pan and zoom. Replacing
+// a page only affects lookup cost. Lighting invalidates the directory.
+priv fn atlas_ground_miss(mut pool:AtlasGroundLevel,d:[u8],id:u64,
+        tx:i32,ty:i32,step:i32,l:AtlasGroundLight)->u64 {
+    if pool.slot.len()==0 {
+        atlas_ground_pool(mut pool,step.to_u64(),if step==1 {320u64} else {800})
+    }
+    let index=pool.next
+    let old=pool.owner[index].to_u64()
+    if old!=0 && pool.slot[old].to_u64()==index+1 {pool.slot[old]=0}
+    let width=(64/step+2).to_u64()
+    let at=index*width*width
+    if !atlas_ground_fill(mut pool.ink[at..at+width*width],d,tx,ty,step,l) {return 0}
+    pool.next=(index+1)%pool.owner.len()
+    pool.owner[index]=id.to_u16()
+    pool.slot[id]=(index+1).to_u16()
+    index+1
+}
+
+@inline
+priv fn atlas_ground_page(mut pool:AtlasGroundLevel,d:[u8],id:u64,
+        tx:i32,ty:i32,step:i32,l:AtlasGroundLight)->u64 {
+    if pool.slot.len()!=0 && pool.slot[id]!=0 {return pool.slot[id].to_u64()}
+    atlas_ground_miss(mut pool,d,id,tx,ty,step,l)
+}
+
+// Fourth 16-bit lane is coverage. Each rounded lane fits in 16 bits
+// even at 255 * 256 + 128. No shade or packed alpha escapes into g.
+@inline(always)
+@overflow(wrap)
+priv fn atlas_ground_mix(a:u64,b:u64,k:u64)->u64 {
+    ((a*(256-k)+b*k+0x0080008000800080u64)>>8)&0x00ff00ff00ff00ffu64
+}
+
+@inline(always)
+priv fn atlas_ground_tap(ink:[u64],base:u64,e:u64,n:u64,width:u64,shift:u64)->u64 {
+    // The 32 low bits are a fraction of 512 m. Adjust by exactly
+    // half a site into the page, which includes the preceding center.
+    let x=((e&0xffffffffu64)>>shift)+128
+    let y=((n&0xffffffffu64)>>shift)+128
+    let i=base+(y>>8)*width+(x>>8)
+    let low=atlas_ground_mix(ink[i],ink[i+1],x&255)
+    let high=atlas_ground_mix(ink[i+width],ink[i+width+1],x&255)
+    atlas_ground_mix(low,high,y&255)
+}
+
+@inline(always)
+priv fn atlas_ground_over(mut g:[u32],i:u64,c:u64,power:u64) {
+    let alpha=c>>48
+    if alpha==255 && power==256 {g[i]=region_rgb(c);return}
+    let k=((alpha+(alpha>>7))*power+128)>>8
+    if k!=0 {g[i]=region_rgb(region_mix(zoom_pack(g[i]),c,k))}
+}
+
+@derive(Copy)
+struct AtlasGroundScale {fine:u64=0,power:u64=0}
+
+priv fn atlas_ground_scale(z:f64)->AtlasGroundScale {
+    if !(z>0.12 && z<=1.0) {return AtlasGroundScale{}}
+    AtlasGroundScale{fine:(256.0*roof_curve((z-0.30)/0.12)+0.5).to_u64(),
+        power:(256.0*roof_curve((z-0.12)/0.22)+0.5).to_u64()}
+}
+
+// A positive easting step, negative northing step and exact integer
+// tile crossings avoid four sparse lookups at every working sample.
+@inline
+priv fn atlas_ground_count(e:u64,n:u64,de:u64,dn:u64)->u64 {
+    1+std.num.min((0xffffffffu64-(e&0xffffffffu64))/de,(n&0xffffffffu64)/dn)
+}
+
+priv fn atlas_ground_run(mut g:[u32],mut state:AtlasGround,d:[u8],scale:AtlasGroundScale,
+        at:u64,count:u64,a:MapPin,de:u64,dn:u64) {
+    // Bias by 128 tiles so even the far margins remain positive.
+    let e=((a.x-TRIP_WEST.to_f64()+65536.0)*8388608.0+0.5).to_u64()
+    let n=((a.y-TRIP_SOUTH.to_f64()+65536.0)*8388608.0+0.5).to_u64()
+    let i=at
+    let last=at+count
+    while i<last {
+        let length=std.num.min(last-i,atlas_ground_count(e,n,de,dn))
+        let x=(e>>32).to_i32()-128
+        let y=(n>>32).to_i32()-128
+        let id=trip_tile(d,x,y)
+        if id!=0 && id<=TRIP_TILES {
+            let l=state.light
+            let fine=if scale.fine>0 {atlas_ground_page(mut state.fine,d,id,x,y,1,l)} else {0u64}
+            let broad=if scale.fine<256 {atlas_ground_page(mut state.broad,d,id,x,y,2,l)} else {0u64}
+            if fine!=0 && broad!=0 {
+                let f=(fine-1)*66*66
+                let b=(broad-1)*34*34
+                for j in 0u64..length {
+                    let u=e+j*de
+                    let w=n-j*dn
+                    let p=atlas_ground_tap(state.fine.ink,f,u,w,66,18)
+                    let q=atlas_ground_tap(state.broad.ink,b,u,w,34,19)
+                    atlas_ground_over(mut g,i+j,atlas_ground_mix(q,p,scale.fine),scale.power)
+                }
+            } else if fine!=0 {
+                let f=(fine-1)*66*66
+                for j in 0u64..length {
+                    let c=atlas_ground_tap(state.fine.ink,f,e+j*de,n-j*dn,66,18)
+                    atlas_ground_over(mut g,i+j,c,scale.power)
+                }
+            } else if broad!=0 {
+                let b=(broad-1)*34*34
+                for j in 0u64..length {
+                    let c=atlas_ground_tap(state.broad.ink,b,e+j*de,n-j*dn,34,19)
+                    atlas_ground_over(mut g,i+j,c,scale.power)
+                }
+            }
+        }
+        i+=length
+        e+=de*length
+        n-=dn*length
+    }
+}
+
+// Optional 41 x 27 corridor controls for the same Strip transition as
+// atlas_drive_mesh. Elsewhere use atlas_ground and its single affine row.
+fn atlas_ground_mesh(mut g:[u32],mut state:AtlasGround,d:[u8],v:LaView,ms:i64,mesh:[MapPin]) {
+    let scale=atlas_ground_scale(v.zoom)
+    if scale.power==0 || g.len()!=1280*832 || d.len()!=TRIP_LAND_BYTES ||
+            std.bytes.load_u32_le(d,0)!=0x314c5254 || ms<0 || ms>253402300799999 ||
+            (mesh.len()!=0 && mesh.len()!=1107) {return}
+    let r=2500.0/v.zoom+100.0
+    if !(v.east>=380928.0-r && v.east<=675840.0+r &&
+            v.north>=3763200.0-r && v.north<=4008960.0+r) {return}
+    atlas_ground_time(mut state,v,ms)
+    if mesh.len()==0 {
+        let step=gate_metres(MapPin{x:1.0,y:0.0},MapPin{})
+        let de=(step.x*8388608.0/v.zoom+0.5).to_u64()
+        let dn=( -step.y*8388608.0/v.zoom+0.5).to_u64()
+        for row in 0u64..832 {
+            let a=la_ground(v,0.0,row.to_f64())
+            atlas_ground_run(mut g,mut state,d,scale,row*1280,1280,a,de,dn)
+        }
+        return
+    }
+    for y in 0u64..26 {
+        for x in 0u64..40 {
+            let k=y*41+x
+            if !corridor_cell(mesh[k],mesh[k+1],mesh[k+41],mesh[k+42]) {continue}
+            for j in 0u64..32 {
+                let t=j.to_f64()/32.0
+                let a=corridor_mix(mesh[k],mesh[k+41],t)
+                let b=corridor_mix(mesh[k+1],mesh[k+42],t)
+                let start=MapPin{x:320100.0+200.0*a.x,y:4031900.0-200.0*a.y}
+                let de=(b.x-a.x)*52428800.0
+                let dn=(b.y-a.y)*52428800.0
+                if !(start.x>315392.0 && start.x<750000.0 &&
+                        start.y>3700000.0 && start.y<4100000.0 &&
+                        de>=1.0 && de<536870912.0 && dn>=1.0 && dn<536870912.0) {continue}
+                atlas_ground_run(mut g,mut state,d,scale,(32*y+j)*1280+32*x,32,
+                    start,(de+0.5).to_u64(),(dn+0.5).to_u64())
+            }
+        }
+    }
+}
+
+fn atlas_ground(mut g:[u32],mut state:AtlasGround,d:[u8],v:LaView,ms:i64) {
+    atlas_ground_mesh(mut g,mut state,d,v,ms,[])
+}
+
+test "Atlas land fades on missing terrain and stays continuous across occupied edges" {
+    let ids=[1u64;49]
+    let support=[0.0f64;25]
+    let line=[0.0f64;5]
+    atlas_ground_support(mut support,ids)
+    atlas_ground_row(mut line,support,0.25)
+    assert atlas_ground_alpha(line,0.0)==255 && atlas_ground_alpha(line,1.0)==255
+    for y in 0u64..7 {for x in 0u64..3 {ids[7*y+x]=0}}
+    atlas_ground_support(mut support,ids)
+    atlas_ground_row(mut line,support,0.25)
+    assert atlas_ground_alpha(line,0.0)==0 && atlas_ground_alpha(line,0.5)==32
+    let edge=atlas_ground_alpha(line,1.0)
+    let last=atlas_ground_alpha(line,1.0-1.0/128.0)
+    for y in 0u64..7 {ids[7*y+2]=1}
+    atlas_ground_support(mut support,ids)
+    atlas_ground_row(mut line,support,0.25)
+    assert edge==128 && atlas_ground_alpha(line,0.0)==edge
+    assert atlas_ground_alpha(line, -1.0/128.0)==last
+}
+
+test "Atlas land samples true cell centers, averages classes and keeps RGB clean" {
+    let ink=[0u64;9]
+    let full=255u64<<48
+    ink[0]=full
+    ink[1]=full|zoom_pack(0xff0000)
+    ink[3]=full|zoom_pack(0x00ff00)
+    ink[4]=full|zoom_pack(0x0000ff)
+    let mid=atlas_ground_tap(ink,0,0,0,3,18)
+    assert mid>>48==255 && region_rgb(mid)==0x404040
+    assert atlas_ground_tap(ink,0,33554432,33554432,3,18)==ink[4]
+    assert atlas_ground_tap(ink,0,67108864,67108864,3,19)==ink[4]
+    let row=[0u64,zoom_pack(0xff0000),zoom_pack(0x00ff00),zoom_pack(0x0000ff)]
+    assert region_rgb(atlas_ground_pair(row,0,0x10,0x32))==0x404040
+    let base=[0x7d8891u32;3]
+    atlas_ground_over(mut base,0,0,256)
+    atlas_ground_over(mut base,1,mid,128)
+    atlas_ground_over(mut base,2,mid,256)
+    assert base[0]==0x7d8891 && base[1]==twilight(0x404040,base[0],128)
+    assert base[2]==0x404040
+}
+
+test "Atlas land crosses north and east tile boundaries without skipping a sample" {
+    assert atlas_ground_count(0,0,7,5)==1
+    assert atlas_ground_count(0xfffffff2u64,100,7,5)==2
+    assert atlas_ground_count(101,10,7,5)==3
+    assert atlas_ground_scale(0.12).power==0 && atlas_ground_scale(1.01).power==0
+    assert atlas_ground_scale(0.30).fine==0 && atlas_ground_scale(0.36).fine==128
+    assert atlas_ground_scale(0.42).fine==256 && atlas_ground_scale(1.0).power==256
+}
+
+test "Atlas land at Mountain Pass retires old sunlight on night and reverse seeks" {
+    let v=LaView{east:642251.81,north:3931443.0,zoom:1.0}
+    let state=AtlasGround{}
+    atlas_ground_pool(mut state.fine,1,1)
+    atlas_ground_time(mut state,v,1798478546000)
+    assert state.light.lit && state.light.day>0
+    state.fine.slot[1]=1
+    atlas_ground_time(mut state,v,1798478546000)
+    assert state.fine.slot[1]==1
+    atlas_ground_time(mut state,v,1798514508000)
+    assert !state.light.lit && state.fine.slot[1]==0
+    state.fine.slot[1]=1
+    atlas_ground_time(mut state,v,1798478546000)
+    assert state.light.lit && state.fine.slot[1]==0
+}
