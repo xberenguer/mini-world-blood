@@ -125,19 +125,19 @@ priv fn planet_jean_band(x:f64)->u32 {
     (256.0*roof_curve(std.f64.min(x-6428.0,7474.0-x)/132.0)+0.5).to_u32()
 }
 
-fn planet_overlay(mut out:[u32],under:[u32],valley:[u32],w:PlanetWindow,alt:f64,roads:bool) {
-    copy_pixels(mut out,0,under,0,1280*832)
-    if !w.near || valley.len()!=1280*832 {return}
+@derive(Copy)
+struct ValleyEdges {
+    origin:MapPin,f:f64,west:f64,east:f64,top:f64,bottom:f64,
+    x0:f64,y0:f64,weight:f64,soft:f64,handoff:f64
+}
+
+// The backdrop and compositor need exactly the same subpixel origin
+// and the same allowance for the shoulder at the survey boundary.
+priv fn valley_edges(w:PlanetWindow,alt:f64)->ValleyEdges {
     let weight=1.0-roof_curve((alt-PLANET_NEAR*REGION_FIT.to_f64()/128.0)/(PLANET_LEVEL-PLANET_NEAR*REGION_FIT.to_f64()/128.0))
-    if weight<=0.0 {return}
     let soft=std.f64.min(22.0+202.0*roof_curve((alt-16000.0)/82000.0),2.0+3.0*std.f64.max(0.0,w.spill))
     let x0=640.0+w.dx-640.0*w.scale
     let y0=416.0+w.dy-416.0*w.scale
-    let west=std.f64.max(0.0,x0).to_i32()
-    let east=std.f64.min(1280.0,x0+1280.0*w.scale+1.0).to_i32()
-    let north=std.f64.max(0.0,y0).to_i32()
-    let south=std.f64.min(832.0,y0+832.0*w.scale+1.0).to_i32()
-    if west>=east || north>=south {return}
     let first=planet_origin(w.x,w.y,w.n)
     let f=w.n.to_f64()/128.0
     let lo=(RIDGE_LEFT.to_f64()/2.0-first.x)/f+640.0
@@ -148,7 +148,57 @@ fn planet_overlay(mut out:[u32],under:[u32],valley:[u32],w:PlanetWindow,alt:f64,
     // the last 84 ground rows (~320 m along the motorway), independent
     // of zoom, within the shared motion and elevation coverage. Keep
     // the narrow margin when the view has only just left the valley.
-    let handoff=if roads {std.f64.max(soft,std.f64.min(84.0/f,2.0+3.0*std.f64.max(0.0,w.spill)))} else {soft}
+    let handoff=std.f64.max(soft,std.f64.min(84.0/f,2.0+3.0*std.f64.max(0.0,w.spill)))
+    ValleyEdges{origin:first,f:f,west:lo,east:hi,top:top,bottom:bottom,
+        x0:x0,y0:y0,weight:weight,soft:soft,handoff:handoff}
+}
+
+// The clamped native camera can extend above the screen. Keep both
+// interpolation taps, rounding down to the even start of a survey pair.
+fn valley_first_row(w:PlanetWindow)->i32 {
+    if !w.near || w.inside || w.n<=128 || w.n>REGION_FIT || w.scale<=0.0 {return 0}
+    let y0=416.0+w.dy-416.0*w.scale
+    let first=std.f64.clamp((0.5-y0)/w.scale-0.5,0.0,830.99999)
+    first.to_i32()/2*2
+}
+
+// Only elide whole 32-row strips covered across every column. Never
+// cut a horizontal donor row in two, including the airfield shoulders.
+// Keep the wider road fade even if the road survey later misses.
+priv fn valley_opaque_rows(w:PlanetWindow,alt:f64)->i32 {
+    if !w.near || w.inside || w.scale<=0.0 || w.n<128 || w.n>REGION_FIT {return 0}
+    let r=valley_edges(w,alt)
+    if r.weight!=1.0 {return 0}
+    let left=(0.5-r.x0)/w.scale
+    let right=(1279.5-r.x0)/w.scale
+    let top=(0.5-r.y0)/w.scale
+    if left<0.0 || right>=1280.0 || left<r.west+r.soft+1.0 || right>r.east-r.soft-1.0 ||
+            top<0.0 || top<r.top+r.soft+1.0 {return 0}
+    let stop=r.y0+std.f64.min(831.0,r.bottom-r.handoff-1.0)*w.scale
+    std.f64.clamp(stop,0.0,832.0).to_i32()/32*32
+}
+
+fn planet_overlay(mut out:[u32],under:[u32],valley:[u32],w:PlanetWindow,alt:f64,roads:bool) {
+    copy_pixels(mut out,0,under,0,1280*832)
+    if !w.near || valley.len()!=1280*832 {return}
+    let r=valley_edges(w,alt)
+    let weight=r.weight
+    if weight<=0.0 {return}
+    let soft=r.soft
+    let handoff=if roads {r.handoff} else {soft}
+    let x0=r.x0
+    let y0=r.y0
+    let west=std.f64.max(0.0,x0).to_i32()
+    let east=std.f64.min(1280.0,x0+1280.0*w.scale+1.0).to_i32()
+    let north=std.f64.max(0.0,y0).to_i32()
+    let south=std.f64.min(832.0,y0+832.0*w.scale+1.0).to_i32()
+    if west>=east || north>=south {return}
+    let first=r.origin
+    let f=r.f
+    let lo=r.west
+    let hi=r.east
+    let top=r.top
+    let bottom=r.bottom
     let road=[0u32;1280]
     let crossing=handoff>soft && bottom<832.0+handoff && first.x+640.0*f>6428.0 && first.x-640.0*f<7474.0
     // The pose is separable. Source columns and the west/east fade
@@ -270,6 +320,8 @@ fn atlas_frame(mut a:AtlasSession,map:LaSurvey,orders:std.sync.Channel<LaOrder>,
         }
         else {local=v.zoom>0.25 && std.f64.abs(v.east)<20000.0 && std.f64.abs(v.north)<20000.0}
     }
+    let hidden=if !local && regional && valley.len()==1280*832 {valley_opaque_rows(w,view.alt)} else {0}
+    if a.hidden!=hidden {dirty=true}
     if !dirty && !w.near && (!local || (wall-a.refresh<32 && ms/1000==a.last/1000)) &&
             atlas_traffic_tick(a.road_plan,phase)==a.road_tick {return false}
     let selecting=(a.last<0 || a.land.arrival>=0) && !a.input.drag && !a.input.pinch && a.flight.span==0
@@ -286,7 +338,7 @@ fn atlas_frame(mut a:AtlasSession,map:LaSurvey,orders:std.sync.Channel<LaOrder>,
         // actual LA-relative camera, never a default origin.
         if (local || regional) && wide {
             joined=planet_la_layers(mut a.base,mut a.ground,a.chart,a.regional,view,v,
-                mut a.orbit,map.basin)
+                mut a.orbit,map.basin,hidden)
         } else {
             if wide || !local || a.ground.data.len()!=CORRIDOR_LENGTH {planet_sky(mut a.base,a.chart,a.regional,view)}
             corridor_paint(mut a.base,mut a.ground,view)
@@ -296,12 +348,13 @@ fn atlas_frame(mut a:AtlasSession,map:LaSurvey,orders:std.sync.Channel<LaOrder>,
     // Keep the clean surveyed backdrop separate. Moving objects can rewind,
     // disappear or leave the field without leaving traces in the next frame.
     if dirty {
+        a.hidden=hidden
         a.drive_pulse=pulse
         a.road_plan=.None
         a.road_sheet=false
         if !core && a.drive_ready &&
             atlas_drive_sheet(mut a.base,mut a.road_scene,a.drive,
-                view,ms,phase,a.ground.mesh) {
+                view,ms,phase,a.ground.mesh,hidden) {
             a.road_sheet=true
             let plan=atlas_traffic_plan(a.drive.route,a.drive.opposite,view)
             a.road_plan=atlas_deck_plan(plan,a.drive.north,a.drive.opposite.len()==OPP_BYTES)

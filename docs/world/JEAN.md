@@ -8,6 +8,12 @@ The 2026-12-29 report showed a straight line through the desert. At 35.772907° 
 - Check sunrise, noon, late afternoon, darkness and a summer date. Compare the cold and settled views. Drag across the join in both directions at street and district scales, then inspect after release. The two divided roads, airport, boulevard and dirt fork should neither end nor duplicate as the field changes. Check for a new horizon across soil, missing shoulders, bright strips and white flashes. Leave open desert dark.
 - In future editions verify the footprint, class codes, point order, lane offsets and survey identifiers again. Recompute the physical ties before accepting a changed CRC or road edition. Keep the earlier tests when adding new boundary crossings.
 
+## Work hidden by the other survey
+
+At the reported view the valley covers the first 448 corridor rows completely. The corridor can skip the terrain under those rows. The upper part of the clamped valley image also falls above the screen. Skip only whole sample pairs there. Keep both interpolation samples and the full blend across the road and airfield. Use the same camera and time for moving vehicles, signs, page scheduling and shadows throughout the drag.
+
+Run the two coverage tests in `src/planetoverlaytests.blood` on every change to the projection or margins. One fills both skipped regions with bright colors to detect a leak. The other checks the source coordinates as rows return. Also check a round trip across the boundary against a full render. A row coming back into view must be repainted even if the camera origin is still clamped.
+
 ## I-15 geometry and traffic
 
 | Direction | Vegas road section 10725 | x at y = 10752 | Vegas route | Corridor station |

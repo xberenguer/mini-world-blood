@@ -18,7 +18,7 @@ struct RegionView {
     strip_at:i64= -1,north_at:i64= -1,wall:Vec<u32>=Vec.filled(0,0u32)
     day:Vec<u8>=Vec.filled(0,0u8),night:Vec<u8>=Vec.filled(0,0u8)
     surface:Vec<u32>=Vec.filled(0,0u32),atlas:TravelAtlas=TravelAtlas{}
-    x:i32=0,y:i32=0,n:i32=0,level:i32= -1,seen:i64=0,painted:bool=false
+    x:i32=0,y:i32=0,n:i32=0,level:i32= -1,seen:i64=0,painted:bool=false,first_row:i32=0
 }
 
 fn region_ready(r:RegionView)->bool {
@@ -107,7 +107,7 @@ fn region_transfer(mut dst:[u32],raw:[u32],x:RegionSpan,y:RegionSpan,n:i32) {
 }
 
 fn region_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
-        rtc:Timetable,t:VegasTime,sky:Conditions,reports:Observations,present:bool)->bool {
+        rtc:Timetable,t:VegasTime,sky:Conditions,reports:Observations,present:bool,first:i32)->bool {
     let n=city.lens.width
     let x=region_origin(city.pan.x,RIDGE_LEFT,RIDGE_RIGHT,1280,n)
     let y=region_origin(city.pan.y,RIDGE_TOP,RIDGE_BOTTOM,832,n)
@@ -142,9 +142,13 @@ fn region_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
     // An opaque, settled set of native panels covers the survey exactly.
     // Never shade the entire city just to overwrite it behind the panels.
     let covered=travel_covered(old.atlas,cols,rows,n,level)
-    if !covered && (!old.painted || changed || reset || terrain || solar) {
-        wide_field(mut old.surface,old.day,old.night,old.wide,old.sun,x,y,n,level,old.relief,old.sky_at,old.sky_light)
-        wide_relight(mut old.surface,old.relief,x,y,n)
+    // A drag back toward town may expose earlier rows without changing
+    // the clamped map origin. Never promote an unpainted row to a hit.
+    let start=if present {0i32} else {first}
+    if !covered && (!old.painted || changed || reset || terrain || solar || start<old.first_row) {
+        wide_field(mut old.surface,old.day,old.night,old.wide,old.sun,x,y,n,level,old.relief,old.sky_at,old.sky_light,start)
+        wide_relight_from(mut old.surface,old.relief,x,y,n,start)
+        old.first_row=start
     }
     old.painted= !covered
     old.x=x
@@ -152,7 +156,8 @@ fn region_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
     old.n=n
     old.level=level
     if !covered {
-        copy_pixels(mut city.lens.field,0,old.surface,0,1280*832)
+        let offset=start.to_u64()*1280
+        copy_pixels(mut city.lens.field,offset,old.surface,offset,1280*832-offset)
         wide_events(mut city.lens.field,mut old.events,city.cache.south,x,y,n,city.now,city.phase,t,sky,level)
     }
     if n<256 {
@@ -166,7 +171,11 @@ fn region_scene(mut city:WindowCity,day:[u32],night:[u32],md:[u32],mn:[u32],
     urban_collect(mut old.urban,city.cache.south,x,y,n,cols[15],rows[13],
         city.now,city.phase,t,level,city.cache.join)
     if n<256 {
-        travel_details(mut city.lens.field,mut old.atlas,cols,rows,n,level,
+        // Keep page scheduling, signals and both video walls on the
+        // original camera. Clip only the final copy of their samples.
+        let visible=[TravelCut{};26]
+        for i in 0u64..26 {visible[i]=travel_after(rows[i],start,n)}
+        travel_details(mut city.lens.field,mut old.atlas,cols,visible,n,level,
             mut old.urban.ink.heads,city.cache.join.weight)
     }
     // A retained northern panel must not cover the fresh west video wall.
