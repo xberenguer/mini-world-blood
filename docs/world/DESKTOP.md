@@ -40,3 +40,32 @@ codes separately and does not substitute for the full MJV1 file.
 The regional color cache updates from the selected sun in 30 s bins.
 Aggregate light is attenuated close to the ground. Relative nighttime
 brightness is estimated. See also the [LA credits](../la/SOURCES.md).
+
+## Southwest at regional distances
+
+The optional PAC2 zoom level spans the western United States and adjacent
+areas. Its cells are one arcminute across, eight per axis in an EAR1
+cell. The angular rectangle starts at global column 2752, row 2560 and
+contains 2048 × 1536 cells. The desktop blends near the outside edges
+and out toward orbit. The date selects colour before any solar shading.
+
+NASA Earth Observatory, Reto Stöckli, [Blue Marble Next Generation base
+maps](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-map/).
+January, April, July and October 2004 give historical season colours.
+These are composites, with no claims about current vegetation or snow.
+
+This product was made utilizing [VIIRS Nighttime Lights](https://eogdata.mines.edu/products/vnl/)
+data produced by the Earth Observation Group, Payne Institute for Public
+Policy, Colorado School of Mines. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+[Elvidge et al. 2017](https://doi.org/10.1080/01431161.2017.1342050).
+The raw [Esri service](https://di-lawimagery1.img.arcgis.com/arcgis/rest/services/NighttimeLightsMDNB/ImageServer)
+provided the 2025 Suomi NPP monthly observations for January through
+October and December. November was unavailable. The local median retains
+zeros. It has no cloud-count weighting. The display uses a logarithmic
+response and suppresses dim background light. These regional measurements
+describe combined outdoor light and cannot establish fixture positions.
+
+Run tools/pack_pacific.py with the four pinned arrays, the independent
+radiance.npy and an output file. The packer verifies the input hashes.
+The renderer verifies header and CRC before use. If the pack is absent
+or damaged the original Earth survey still works.

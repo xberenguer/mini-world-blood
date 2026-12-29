@@ -39,6 +39,12 @@ fn planet_handle(mut a:AtlasSession,mut p:Pan,mut lens:CityLens,mut pad:MapPinch
     while true {
         let event=Edge.read(q)
         if event==0 {break}
+        let fine=MapPin{}
+        if camera_prefix(event) {
+            fine=camera_offset(event)
+            event=Edge.read(q)
+            if event==0 {break}
+        }
         let pinch=event&CAMERA_PINCH!=0
         let kind=if pinch {0i32} else {gesture_kind(event).to_i32()}
         if a.input.mode==0 && pinch && event&3==0 && !p.held {
@@ -48,13 +54,13 @@ fn planet_handle(mut a:AtlasSession,mut p:Pan,mut lens:CityLens,mut pad:MapPinch
             if kind==1 {
                 a.input=AtlasInput{}
                 a.input.pose.globe=planet_vegas(p.x,p.y,lens.width)
-                atlas_event(mut a.input,event)
+                atlas_packet(mut a.input,event,fine)
             } else if a.input.drag && kind>=2 {
                 let dx=((event>>16)&16383).to_i32()-8192
                 let dy=(event&16383).to_i32()-8192
                 if dx*dx+dy*dy>=25 {
                     let preview=AtlasInput{mode:PLACE_EARTH,drag:true,start:a.input.start,x:a.input.x,y:a.input.y}
-                    atlas_event(mut preview,event)
+                    atlas_packet(mut preview,event,fine)
                     if (lens.width>128 || !planet_window(preview.pose.globe).inside) && atlas_enter(mut a,mut p,lens) {
                         a.input=move preview
                         if kind==3 {planet_log(a.input.pose.globe)}
@@ -65,9 +71,9 @@ fn planet_handle(mut a:AtlasSession,mut p:Pan,mut lens:CityLens,mut pad:MapPinch
         }
         if a.input.mode!=0 {
             a.began= -1
-            let cancel_native=pinch && event&3==3 && a.input.pinch && a.input.from_native
-            atlas_event(mut a.input,event)
-            if cancel_native {
+            let end_native=pinch && event&3>=2 && a.input.pinch && a.input.from_native
+            atlas_packet(mut a.input,event,fine)
+            if end_native && planet_unchanged(a.input) {
                 planet_position(mut p,mut lens,a.back_x,a.back_y,a.field)
                 a.input=AtlasInput{}
                 a.was_map=false
@@ -136,4 +142,44 @@ fn planet_keys(mut a:AtlasSession,mut city:WindowCity,ms:i64) needs {std.sys.Fs,
         }
         a.input.dirty=true
     }
+}
+
+
+fn planet_unchanged(input:AtlasInput)->bool {
+    let before=input.start.globe
+    let after=input.pose.globe
+    before.lat==after.lat && before.lon==after.lon && before.alt==after.alt
+}
+
+test "A drag preserves the Wayland fraction without changing the native stamp or bearings" {
+    let packet=timed_message(3,640,-615,4)
+    assert !camera_prefix(packet) && gesture_stamp(packet)==4
+    assert !camera_prefix(bearing_press(-1,1,4)) && !camera_prefix(pinch_message(0,2,1.0,4,0))
+    assert camera_fraction(640.0,416.0,640,416)==0
+    let prefix=camera_fraction(639.584135,-615.238650,640,-615)
+    assert camera_prefix(prefix)
+    let p=AtlasInput{mode:PLACE_EARTH}
+    p.pose.globe=planet_vegas(0,0,128)
+    p.pose.globe.alt=256.0*PLANET_NEAR
+    atlas_event(mut p,timed_message(1,1280,832,3))
+    atlas_packet(mut p,packet,camera_offset(prefix))
+    let arrive=planet_la(p.pose.globe)
+    assert !p.drag && std.f64.abs(arrive.east)<1.1 && std.f64.abs(arrive.north)<1.1
+    atlas_event(mut p,timed_message(1,1280,832,7))
+    atlas_packet(mut p,timed_message(3,-659,595,14),camera_offset(camera_fraction(-659.313148,595.343074,-659,595)))
+    let finish=p.pose.globe
+    finish.alt=PLANET_NEAR
+    let v=planet_window(finish)
+    assert v.inside && std.i32.abs(v.x)<=2 && std.i32.abs(v.y)<=2
+}
+
+test "An unchanged full fit pinch remains at the native bookmark" {
+    let p=AtlasInput{mode:PLACE_EARTH,from_native:true}
+    p.pose.globe=planet_vegas(RIDGE_LEFT,RIDGE_TOP,REGION_FIT)
+    atlas_event(mut p,pinch_message(0,2,1.0,728,195))
+    assert planet_unchanged(p)
+    atlas_event(mut p,pinch_message(1,2,0.9,0,0))
+    assert !planet_unchanged(p)
+    atlas_event(mut p,pinch_message(3,2,1.0,0,0))
+    assert planet_unchanged(p)
 }

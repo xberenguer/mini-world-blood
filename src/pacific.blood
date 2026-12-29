@@ -1,0 +1,66 @@
+namespace projector
+
+// NASA Blue Marble Next Generation base colour. This one-arcminute
+// window lies exactly on the boundaries of 256 x 192 EAR1 cells. The
+// final byte stores the display response of a separate 2025 VIIRS
+// median. Apply the current sun only after both measurements are sampled.
+const PACIFIC_SIZE:u64=32+2048*1536*13+4
+fn pacific_valid(data:[u8])->bool {
+    if data.len()!=PACIFIC_SIZE {return false}
+    let header=[0x32434150u32,2048,1536,2752,2560,60,2004,13]
+    for i in 0u64..8 {
+        if std.bytes.load_u32_le(data,i*4)!=header[i] {return false}
+    }
+    let end=PACIFIC_SIZE-4
+    std.bytes.load_u32_le(data,end)==0xaca7365e && std.hash.crc32c(data[..end])==0xaca7365e
+}
+
+@inline
+fn pacific_point(p:EarthHit)->MapPin {
+    MapPin{x:(p.lon+180.0)*60.0-2752.5,y:(90.0-p.lat)*60.0-2560.5}
+}
+
+@inline
+fn pacific_season(data:[u8],at:u64,phase:MojavePhase)->u32 {
+    let first=phase.first/3
+    let second=(first+1)%4
+    let k=(((phase.first%3).to_f64()+phase.mix)*(256.0/3.0)+0.5).to_u32()
+    // BGR triplets, with four checked footer bytes following the last
+    // sample. The fourth byte is ignored by the RGB blend.
+    let a=std.bytes.load_u32_le(data,at+3*first)
+    let b=std.bytes.load_u32_le(data,at+3*second)
+    twilight(b,a,k)|(data[at+12].to_u32()<<24)
+}
+
+@inline
+fn pacific_ground(data:[u8],p:EarthHit,phase:MojavePhase,air:f64,base:u32)->u32 {
+    if data.len()!=PACIFIC_SIZE || air>=1.0 {return base}
+    let uv=pacific_point(p)
+    let edge=std.f64.min(std.f64.min(uv.x,2047.0-uv.x),std.f64.min(uv.y,1535.0-uv.y))
+    if edge<=0.0 {return base}
+    let x=uv.x.to_u64()
+    let y=uv.y.to_u64()
+    let a=((uv.x-x.to_f64())*256.0+0.5).to_u32()
+    let b=((uv.y-y.to_f64())*256.0+0.5).to_u32()
+    let i=32+13*(y*2048+x)
+    let nw=pacific_season(data,i,phase)
+    let ne=pacific_season(data,i+13,phase)
+    let sw=pacific_season(data,i+26624,phase)
+    let se=pacific_season(data,i+26637,phase)
+    let rgb=earth_bilinear(earth_bilinear(nw,ne,a),earth_bilinear(sw,se,a),b)
+    let gain=roof_curve(edge/160.0)*(1.0-roof_curve((air-0.50)*2.0))
+    if gain>=1.0 {return rgb}
+    earth_bilinear(base,rgb,(gain*256.0+0.5).to_u32())
+}
+
+test "Southwest base samples align with the global grid and wrap seasons at January" {
+    assert !pacific_valid([]) && !pacific_valid([1u8,2,3])
+    let hall=pacific_point(EarthHit{lon: -118.242921,lat:34.053762})
+    let strip=pacific_point(EarthHit{lon: -115.1728,lat:36.1142})
+    assert std.f64.abs(hall.x-952.92474)<0.00001 && std.f64.abs(hall.y-796.27428)<0.00001
+    assert std.f64.abs(strip.x-1137.132)<0.00001 && std.f64.abs(strip.y-672.648)<0.00001
+    let months=[10u8,20,30,40,50,60,68,104,112,130,140,150,255]
+    assert pacific_season(months,0,MojavePhase{first:6})==0xff706844
+    assert pacific_season(months,0,MojavePhase{first:11,mix:1.0})==0xff1e140a
+    assert pacific_season(months,0,MojavePhase{first:10,mix:0.5})==0xff5a5046
+}

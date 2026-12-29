@@ -111,6 +111,30 @@ fn drag_sample(s:MotionSample,end:u32,offset_x:f64,offset_y:f64,slop:i32)->u64 {
     event
 }
 
+// GTK reports subpixel positions. At a regional scale a display pixel
+// spans hundreds of metres. A short prefix carries the residual on each
+// axis without stealing bits from either coordinate or the 32-bit clock.
+// These two words are queued together on GTK's main thread. The older
+// native controller continues to use the exact original integer events.
+fn camera_fraction(x:f64,y:f64,ix:i32,iy:i32)->u64 {
+    let a=std.f64.round((x-ix.to_f64())*256.0).to_i32()
+    let b=std.f64.round((y-iy.to_f64())*256.0).to_i32()
+    if (a==0 && b==0) || std.i32.abs(a)>256 || std.i32.abs(b)>256 {return 0}
+    message(4,a,b)
+}
+fn camera_prefix(word:u64)->bool {
+    word>>32==4 && word&(CAMERA_PINCH|CAMERA_BEARING|0xc000)==0
+}
+fn camera_offset(word:u64)->MapPin {
+    MapPin{x:(((word>>16)&16383).to_i32()-8192).to_f64()/512.0,
+           y:((word&16383).to_i32()-8192).to_f64()/512.0}
+}
+priv fn precise_send(q:u64,event:u64,x:f64,y:f64,ix:i32,iy:i32) needs {Edge} {
+    let extra=camera_fraction(x,y,ix,iy)
+    if extra!=0 {Edge.send(q,extra)}
+    Edge.send(q,event)
+}
+
 // GTK4 reports a cumulative scale for a GDK_TOUCHPAD_PINCH (22).
 // Filter at the layer surface. Wheel scrolling and three/four finger
 // compositor gestures remain unclaimed. No global input device is read.
@@ -127,7 +151,8 @@ fn gesture_pinch(g:u64,event:u64,q:u64)->i32 {
         let scale=if phase==1 {Edge.pinch_scale(event)} else {1.0}
         let word=pinch_message(phase,2,scale,x[0].to_i32(),y[0].to_i32())
         if word==0 {return 0}
-        Edge.send(q,word)
+        if phase==0 {precise_send(q,word,x[0],y[0],x[0].to_i32(),y[0].to_i32())}
+        else {Edge.send(q,word)}
     }
     1
 }
@@ -135,7 +160,10 @@ fn gesture_pinch(g:u64,event:u64,q:u64)->i32 {
 @target(os: "linux")
 @c_fn("vegas_gesture_begin")
 fn gesture_begin(g:u64,x:f64,y:f64,q:u64) {
-    provide {Edge} {if g!=0 {Edge.send(q,timed_message(1,x.to_i32(),y.to_i32(),Edge.event_time(g)))}}
+    provide {Edge} {
+        if g!=0 {precise_send(q,timed_message(1,x.to_i32(),y.to_i32(),Edge.event_time(g)),
+            x,y,x.to_i32(),y.to_i32())}
+    }
 }
 priv fn earlier_motion(g:u64,x:f64,y:f64,q:u64,end:u32) needs {Edge} {
     let event=Edge.current(g)
@@ -170,13 +198,20 @@ fn gesture_motion(g:u64,x:f64,y:f64,q:u64) {
     provide {Edge} {
         let stamp=Edge.event_time(g)
         earlier_motion(g,x,y,q,stamp)
-        Edge.send(q,timed_message(2,std.f64.round(x).to_i32(),std.f64.round(y).to_i32(),stamp))
+        let dx=std.f64.round(x).to_i32()
+        let dy=std.f64.round(y).to_i32()
+        precise_send(q,timed_message(2,dx,dy,stamp),x,y,dx,dy)
     }
 }
 @target(os: "linux")
 @c_fn("vegas_gesture_end")
 fn gesture_end(g:u64,x:f64,y:f64,q:u64) {
-    provide {Edge} {if g!=0 {Edge.send(q,timed_message(3,std.f64.round(x).to_i32(),std.f64.round(y).to_i32(),Edge.event_time(g)))}}
+    if g==0 {return}
+    provide {Edge} {
+        let dx=std.f64.round(x).to_i32()
+        let dy=std.f64.round(y).to_i32()
+        precise_send(q,timed_message(3,dx,dy,Edge.event_time(g)),x,y,dx,dy)
+    }
 }
 
 struct Pan {
@@ -375,6 +410,7 @@ fn handle_map(mut p:Pan,mut lens:CityLens,mut pad:MapPinch,q:u64,now:i64) needs 
     while true {
         let event=Edge.read(q)
         if event==0 {break}
+        if camera_prefix(event) {continue}
         if event&CAMERA_PINCH!=0 {
             let ending=pad.active && pad.changed && (event&3)>=2
             pinch_event(mut pad,mut p,mut lens,event)
