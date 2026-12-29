@@ -1,0 +1,112 @@
+namespace projector
+
+// Fly LINQ. A 1,121 ft cable descends between the launch tower at
+// Las Vegas Boulevard and the landing deck by the High Roller. OSM
+// way 1424252915, © OpenStreetMap contributors, ODbL 1.0. Center the
+// ten lines on the two roof spans in USGS Clark County B22. See
+// docs/LINQ.md for the endpoint adjustments and operating references.
+const LINQ_RUN:f64=340.75336
+
+priv fn linq_anchor()->MapPin {site_origin(36.11793, -115.1725)}
+
+priv fn linq_track(lane:i32,d:f64)->MapPin {
+    let t=d/LINQ_RUN
+    // Metres above a common 635 m datum. The riding gear hangs
+    // below the line. Retrieval lines run just outside the group.
+    let n= -39.0-1.25*t+(lane.to_f64()-4.5)*1.84
+    let h=43.55-22.888*t-18.0*t*(1.0-t)+(if lane<0 || lane>9 {1.5f64} else {0.0})
+    site_point(linq_anchor(),5.0+d,n,h)
+}
+
+// Measured in half metres of eastward travel. Nearer parts of the
+// Flamingo tower block a different stretch of each line, including
+// the two outer returns. Hide the entire suspended chair there.
+priv fn linq_blind(lane:i32)->(f64,f64) {
+    let begin=[166i32,168,169,171,171,171,174,177,181,184,188,191]
+    let end=[320i32,330,338,345,348,352,356,358,362,364,364,356]
+    let i=(lane+1).to_u64()
+    (begin[i].to_f64()*0.5,end[i].to_f64()*0.5)
+}
+
+priv fn linq_light(lane:i32,d:f64)->i32 {
+    let (a,b)=linq_blind(lane)
+    let room=std.f64.min(std.f64.min(d-10.0,331.0-d),std.f64.max(a-d,d-b))
+    lamp_fade((room*1000.0).to_i32(),4600)
+}
+
+// Integrate gravity along the sloping line with velocity-squared
+// drag at two loads. Hermite interpolation preserves the knot speeds.
+// Horizontal distance in m, speed in m/s, one knot every 4 seconds
+// up to 24 s. The last knot starts braking at 315 m.
+priv fn linq_trip(time:f64,slow:bool)->f64 {
+    if time<=0.0 {return 0.0}
+    let brake=if slow {30.8841f64} else {28.3092}
+    let speed=if slow {11.965f64} else {14.980}
+    if time>=brake {
+        let span=2.0*(LINQ_RUN-315.0)/speed
+        let left=std.f64.max(0.0,1.0-(time-brake)/span)
+        return LINQ_RUN-(LINQ_RUN-315.0)*left*left
+    }
+    let motion=if slow {
+        [0.0f64,0.0,9.152,4.513,35.167,8.335,74.362,11.068,
+            122.192,12.668,174.423,13.307,227.681,13.221,315.0,speed]
+    } else {
+        [0.0f64,0.0,9.192,4.553,35.753,8.610,76.921,11.812,
+            128.885,13.997,187.556,15.178,249.124,15.472,315.0,speed]
+    }
+    let k=std.num.min(6,time.to_i32()/4)
+    let span=if k==6 {brake-24.0} else {4.0}
+    let t=(time-k.to_f64()*4.0)/span
+    let i=(2*k).to_u64()
+    let step=(motion[i+2]-motion[i])*t*t*(3.0-2.0*t)
+    let tangent=span*t*(1.0-t)*(motion[i+1]*(1.0-t)-motion[i+3]*t)
+    motion[i]+step+tangent
+}
+
+// Empty harnesses return west in batches, with four seconds to get
+// up to speed and four seconds to settle back at the launch tower.
+priv fn linq_return(age:i32)->f64 {
+    let s=std.num.clamp(age,0,76000).to_f64()*0.001
+    let run=if s<4.0 {s*s/8.0} else if s>72.0 {72.0-(76.0-s)*(76.0-s)/8.0} else {s-2.0}
+    LINQ_RUN*(1.0-run/72.0)
+}
+
+@derive(Copy,Eq)
+struct LinqGroup {age:i32=0,count:i32=0,id:i32=0}
+
+priv fn linq_hours(t:VegasTime)->bool {
+    let weekend=t.weekday==0 || t.weekday>=5
+    let minute=t.hour*60+t.minute
+    if minute<720 || minute>=(if weekend {1380i32} else {1170}) {return false}
+    // Model standby during hot track conditions. Use only the dated
+    // cutoffs. Preparatory road work does not close the attraction.
+    if t.month==11 {
+        let date=t.year*10000+1100+t.day
+        if date>=20231116 && date<=20231118 {return minute<1140}
+        if date>=20241121 && date<=20241123 {return minute<1020}
+        if (date>=20251120 && date<=20251122) || date==20261119 || date==20261120 {return minute<900}
+        if date==20261121 {return minute<885}
+    }
+    true
+}
+
+// The hours and number of lines are published. Departures, demand,
+// the time spent unloading and the loads on each line are modeled.
+// 225 s divides each session including the Saturday 14:45 cutoff.
+priv fn linq_dispatch(t:VegasTime,ms:i64)->LinqGroup {
+    if !linq_hours(t) {return LinqGroup{}}
+    let time=minute_ms(t,ms).to_i32()-43200000
+    let id=auto_seed((t.year*512+t.month*32+t.day).to_i64(),3107+time/225000)
+    let peak=t.hour>=16 && t.hour<21
+    let busy=t.weekday==0 || t.weekday>=5 || holiday(t)
+    let chance=(if peak {79i32} else {58})+(if busy {15i32} else {0})
+    let age=time%225000-12000-id%38000
+    if id/41%100>=chance || age< -6000 || age>=144000 {return LinqGroup{}}
+    let max_group=if busy && peak {10i32} else if busy || peak {7} else {4}
+    LinqGroup{age:age,count:1+id/397%max_group,id:id}
+}
+
+priv fn linq_lane(i:i32,g:LinqGroup)->i32 {
+    if g.count==1 {return g.id%10}
+    (i*9+(g.count-1)/2)/(g.count-1)
+}

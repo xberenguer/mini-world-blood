@@ -1,0 +1,202 @@
+namespace projector
+
+test "Fly LINQ follows the ticket hours and each dated hot track cutoff" {
+    for weekday in 0i32..7 {
+        let t=VegasTime{year:2026,weekday:weekday}
+        let closing=if weekday==0 || weekday>=5 {1380i32} else {1170}
+        for minute in [719i32,720,1169,1170,1379,1380] {
+            t.hour=minute/60
+            t.minute=minute%60
+            assert linq_hours(t)==(minute>=720 && minute<closing)
+        }
+    }
+    for (year,day,close) in [(2023i32,16i32,1140i32),(2023,18,1140),
+        (2024,21,1020),(2024,23,1020),(2025,20,900),(2025,22,900),
+        (2026,19,900),(2026,20,900),(2026,21,885)] {
+        let t=VegasTime{year:year,month:11,day:day,hour:(close-1)/60,minute:(close-1)%60}
+        assert linq_hours(t)
+        t.hour=close/60
+        t.minute=close%60
+        assert !linq_hours(t)
+        t.year=2027
+        assert linq_hours(t)
+        assert ((close-720)*60)%225==0
+    }
+    assert linq_hours(vegas_date(1798771210000))
+    assert !linq_hours(vegas_date(1798776010000))
+}
+
+test "Fly LINQ seats a party on separate lanes and leaves gaps between dispatches" {
+    let evening=1798424130379i64
+    let day=1798583444428i64
+    for start in [evening,day] {
+        let group=linq_dispatch(vegas_date(start),start)
+        assert group.age==0
+        assert group.count==(if start==evening {10i32} else {4})
+        for offset in [ -6001i64,-6000,26400,71350,143999,144000] {
+            let ms=start+offset
+            let q=linq_dispatch(vegas_date(ms),ms)
+            if offset< -6000 || offset>=144000 {assert q.count==0}
+            else {assert q.age==offset.to_i32() && q.count==group.count && q.id==group.id}
+        }
+        assert linq_dispatch(vegas_date(start),start)==group
+    }
+    let parties=[0i32;11]
+    for j in 0i64..176 {
+        let ms=1798401640000+j*225000
+        let group=linq_dispatch(vegas_date(ms),ms)
+        parties[group.count.to_u64()]+=1
+        let previous= -1i32
+        for i in 0i32..group.count {
+            let k=linq_lane(i,group)
+            assert k>previous && k<10
+            previous=k
+        }
+    }
+    for n in parties {assert n>0}
+}
+
+test "Fly LINQ spans 1121 feet and the Flamingo masks each lane separately" {
+    let lower=linq_track(0,0.0)
+    let upper=linq_track(9,LINQ_RUN)
+    assert std.f64.abs(lower.x-1483.4)<0.3 && std.f64.abs(lower.y-849.0)<0.3
+    assert std.f64.abs(upper.x-1664.1)<0.3 && std.f64.abs(upper.y-728.5)<0.3
+    let length=0.0f64
+    for i in 0i32..100 {
+        let t=(i.to_f64()+0.5)/100.0
+        let dz=22.888+18.0*(1.0-2.0*t)
+        length+=std.f64.sqrt(LINQ_RUN*LINQ_RUN+1.25*1.25+dz*dz)/100.0
+    }
+    assert std.f64.abs(length-1121.0*0.3048)<0.001
+    for lane in -1i32..=10 {
+        let (a,b)=linq_blind(lane)
+        assert a>=83.0 && a<=95.5 && b>=160.0 && b<=182.0
+        for d in [0.0f64,10.0,a,120.0,b,331.0,LINQ_RUN] {assert linq_light(lane,d)==0}
+        for d in [35.0f64,74.0,200.0,302.0] {assert linq_light(lane,d)==256}
+    }
+    assert linq_light(0,88.0)==0 && linq_light(9,88.0)>0
+    assert linq_light(0,175.0)>0 && linq_light(9,175.0)==0
+}
+
+test "Fly LINQ holds the 35 mph ceiling, brakes at the platform and returns empty gear west" {
+    for slow in [false,true] {
+        let last=0.0f64
+        let top=0.0f64
+        for i in 0i32..=3600 {
+            let t=i.to_f64()*0.01
+            let d=linq_trip(t,slow)
+            let slope=(22.888+18.0*(1.0-(d+last)/LINQ_RUN))/LINQ_RUN
+            let speed=(d-last)*100.0*std.f64.sqrt(1.0+slope*slope)
+            assert speed>=0.0 && speed<=35.0*0.44704
+            assert d<=LINQ_RUN
+            top=std.f64.max(top,speed)
+            last=d
+        }
+        assert top>13.0 && last==LINQ_RUN
+    }
+    assert linq_trip(0.0,false)==0.0 && linq_trip(24.0,false)-linq_trip(24.0,true)>21.0
+    assert linq_trip(32.0,false)==LINQ_RUN && linq_trip(32.0,true)<LINQ_RUN
+    let last=LINQ_RUN
+    for age in 0i32..=760 {
+        let d=linq_return(age*100)
+        assert d<=last && last-d<0.48
+        last=d
+    }
+    assert last==0.0
+}
+
+test "Fly LINQ clears the tower foreground, clips at every edge and stays printable" {
+    let ms=1798424156779i64
+    let t=vegas_date(ms)
+    let p=Pan{}
+    let blank=0x333966u32
+    let day=Vec.filled(1280*832,blank)
+    let frame=Vec.filled(2560*1664,blank)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    clear_damage(mut keys)
+    let clock=DistrictClock{now:ms,phase:ms}
+    linq_promenade(mut frame,mut keys,mut tiles,day,p,t,clock)
+    assert tiles==0
+    let area=linq_patches()
+    for b in area {festival_damage(mut keys,mut tiles,p,b)}
+    linq_draw(mut frame,p,t,clock)
+    let control=Vec.filled(frame.len(),blank)
+    for pan in [Pan{x:1,y:1},Pan{x:1470},Pan{x:1658},Pan{x: -1069},Pan{x: -882},
+        Pan{y:726},Pan{y:843},Pan{y: -927},Pan{y: -818}] {
+        for c in mut control {c=blank}
+        linq_draw(mut control,pan,t,clock)
+        for y in 714i32..870 {
+            for x in 1460i32..1686 {
+                let u=x-pan.x
+                let v=y-pan.y
+                if u<0 || v<0 || u>=2560 || v>=1664 {continue}
+                assert control[(v*2560+u).to_u64()]==frame[(y*2560+x).to_u64()]
+            }
+        }
+    }
+    // Include both retrieval routes, all ten chairs and the tower lights.
+    for tick in 0i32..552 {
+        let g=LinqGroup{age:tick*250-6000,count:10,id:702379}
+        linq_flight(mut frame,p,g,256)
+        linq_gear(mut frame,p,g,256)
+        linq_signal(mut frame,p,g,256)
+    }
+    let changed=0i32
+    for i in 0u64..frame.len() {
+        if frame[i]==blank {continue}
+        let x=(i%2560).to_i32()
+        let y=(i/2560).to_i32()
+        let inside=false
+        for b in area {
+            if x>=2*b.left && x<2*b.right && y>=2*b.top && y<2*b.bottom {inside=true}
+        }
+        assert inside && keys[(512*((y+1)/7)+x/5).to_u64()]==0
+        changed+=1
+    }
+    assert changed>1000 && changed<5000
+    ascii_finish(mut frame,keys)
+    assert ascii_frame(frame)
+}
+
+test "Fly LINQ keeps the towers and cables when the chairs and empty gear are hidden" {
+    let blank=0x675342u32
+    let frame=Vec.filled(2560*1664,blank)
+    let control=Vec.filled(frame.len(),blank)
+    let p=Pan{}
+    let first=1798424130379i64
+    for offset in [ -6001i64,-1800,7100,14800,26400,46400,71350,98000,111400,144000] {
+        let ms=first+offset
+        let t=vegas_date(ms)
+        let moving=offset== -1800 || offset==7100 || offset==26400 || offset==71350 || offset==111400
+        let previous=0i32
+        for sky in [Conditions{},Conditions{interpolated:true,wet:170},Conditions{rain:true},Conditions{storm:true}] {
+            let clock=DistrictClock{now:ms,phase:ms,sky:sky}
+            let sun=sky_bands(conditions_light(t,sky))
+            linq_lines(mut control,p,sun)
+            linq_frame(mut control,p,false,sun)
+            linq_frame(mut control,p,true,sun)
+            linq_draw(mut frame,p,t,clock)
+            let delta=0i32
+            let steel=0i32
+            for b in linq_patches() {
+                for y in b.top*2..b.bottom*2 {
+                    for x in b.left*2..b.right*2 {
+                        let k=(y*2560+x).to_u64()
+                        if control[k]!=blank {steel+=1}
+                        for shift in [0u32,8,16] {
+                            delta+=std.i32.abs(((frame[k]>>shift)&255).to_i32()-((control[k]>>shift)&255).to_i32())
+                        }
+                        frame[k]=blank
+                        control[k]=blank
+                    }
+                }
+            }
+            assert steel>1000
+            if !moving || sky.rain || sky.storm {assert delta==0}
+            else if sky.interpolated {assert delta>0 && delta<previous}
+            else {assert delta>0}
+            previous=delta
+        }
+    }
+}
