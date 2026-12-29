@@ -1,0 +1,134 @@
+namespace projector
+
+// Register the exposed spans only. Five small patches leave the
+// intervening Flamingo tower out of both verification and redraw.
+priv fn linq_patches()->[MapBox;5] {
+    [
+        MapBox{left:730,top:411,right:750,bottom:435},
+        MapBox{left:750,top:402,right:770,bottom:427},
+        MapBox{left:781,top:379,right:800,bottom:404},
+        MapBox{left:800,top:367,right:820,bottom:397},
+        MapBox{left:820,top:357,right:843,bottom:385}
+    ]
+}
+
+priv fn linq_registered(day:[u32],boxes:[MapBox])->bool {
+    let stamps=[0xc2371b7ca27fa8fcu64,0xb2354d8f2074bb13,0xb95bc4afedf0a515,
+        0xb06b6b2fd30e6bc1,0xb75145c5729e5b5e]
+    for i in 0u64..stamps.len() {
+        if lot_stamp(day,boxes[i])!=stamps[i] {return false}
+    }
+    true
+}
+
+// Each thin strand contributes once per column to a tightly woven
+// band. Round in world space so clipping never shifts a strand.
+priv fn linq_span(mut pix:[u32],pan:Pan,lane:i32,a:f64,b:f64,color:u32,power:i32) {
+    let start=linq_track(lane,0.0)
+    let end=linq_track(lane,LINQ_RUN)
+    let x=end.x-start.x
+    let first=std.f64.ceil(start.x+x*a/LINQ_RUN).to_i32()
+    let last=std.f64.ceil(start.x+x*b/LINQ_RUN).to_i32()
+    for col in first..last {
+        let u=col-pan.x
+        if u<0 || u>=2560 {continue}
+        let t=(col.to_f64()-start.x)/x
+        let y=start.y+(end.y-start.y)*t+9.9*t*(1.0-t)
+        let v=(y+0.5).to_i32()-pan.y
+        if v<0 || v>=1664 {continue}
+        let k=(2560*v+u).to_u64()
+        pix[k]=twilight(color,pix[k],power.to_u32())
+    }
+}
+
+priv fn linq_lines(mut pix:[u32],pan:Pan,sky:SkyBands) {
+    let dark=sun_pixel(0x101428,0xa5acc5,sky)
+    let return_line=sun_pixel(0x152232,0xeee5c4,sky)
+    let glint=sun_pixel(0xdbeaff,0xb4d9ec,sky)
+    for lane in -1i32..=10 {
+        let outer=lane<0 || lane==10
+        let edge=lane==1 || lane==5 || lane==8
+        let power=if outer {152i32} else if edge {102} else {36}
+        let color=if outer {return_line} else if edge {glint} else {dark}
+        let (a,b)=linq_blind(lane)
+        linq_span(mut pix,pan,lane,10.0,a,color,power)
+        linq_span(mut pix,pan,lane,b,331.0,color,power)
+    }
+}
+
+// The ribs are fixed in the world. A single sample per step is
+// enough here. Reserve subpixel coverage for the moving chairs.
+priv fn linq_beam(mut pix:[u32],p:Pan,a:MapPin,b:MapPin,hue:u32,power:u32) {
+    let dx=b.x-a.x
+    let dy=b.y-a.y
+    let steps=std.num.max(1i32,std.f64.ceil(std.f64.max(std.f64.abs(dx),std.f64.abs(dy))).to_i32())
+    let sx=dx/steps.to_f64()
+    let sy=dy/steps.to_f64()
+    for i in 0i32..steps {
+        let u=(a.x+0.5+sx*i.to_f64()).to_i32()-p.x
+        let v=(a.y+0.5+sy*i.to_f64()).to_i32()-p.y
+        if u<0 || u>=2560 || v<0 || v>=1664 {continue}
+        let k=(v*2560+u).to_u64()
+        pix[k]=twilight(hue,pix[k],power)
+    }
+}
+
+priv fn linq_frame(mut pix:[u32],pan:Pan,east:bool,sky:SkyBands) {
+    if east {if !south_overlap(pan,824,357,843,377) {return}}
+    else if !south_overlap(pan,730,412,750,435) {return}
+    let steel=sun_pixel(0x231f2a,0x101222,sky)
+    let trim=sun_pixel(0xaab8c3,0xac8fc7,sky)
+    let rail=sun_pixel(0x345c81,0x168cdc,sky)
+    let lamp=sun_pixel(0xffb339,0xffc251,sky)
+    let metal=sun_pixel(0x6c7888,0x242944,sky)
+    let anchor=linq_anchor()
+    let x=if east {334.0f64} else {0.8}
+    let end=if east {351.0f64} else {15.5}
+    let y=if east { -57.0f64} else { -58.0}
+    let h=if east {18.66f64} else {41.55}
+    let levels=if east {1i32} else {2}
+    // Near edge of the deck. The launch tower rises a second bay
+    // above the shop roofs. Alternate braces between its uprights.
+    for j in 0i32..levels {
+        let a=h-8.0*(j+1).to_f64()
+        for i in 0i32..6 {
+            let n=y+6.0*i.to_f64()
+            let bottom=site_point(anchor,x,n,a)
+            let top=site_point(anchor,x,n,a+8.0)
+            let next=site_point(anchor,x,n+6.0,a+8.0)
+            linq_beam(mut pix,pan,bottom,top,steel,236)
+            linq_beam(mut pix,pan,top,next,rail,226)
+            linq_beam(mut pix,pan,bottom,next,steel,184)
+            if j==0 {plume_dot(mut pix,top.x-pan.x.to_f64(),top.y-pan.y.to_f64(),lamp,244)}
+        }
+    }
+    // The launch roof has a high central ridge. At the far end,
+    // only two short raised roofs interrupt the lower landing deck.
+    for k in 0i32..=36 {
+        let n=y+k.to_f64()
+        let high=if east {k<7 || k>28} else {k>=6 && k<=34}
+        let z=h+(if high {4.6f64} else {0.3})
+        let left=site_point(anchor,x,n,z)
+        let right=site_point(anchor,end,n,z)
+        let color=if k%6==0 {steel} else if high {metal} else {rail}
+        linq_beam(mut pix,pan,left,right,color,175)
+        plume_dot(mut pix,left.x-pan.x.to_f64(),left.y-pan.y.to_f64(),trim,228)
+    }
+    let fascia=site_point(anchor,x,y,h-2.0)
+    let far=site_point(anchor,x,y+36.0,h-2.0)
+    linq_beam(mut pix,pan,fascia,far,lamp,231)
+    linq_beam(mut pix,pan,site_point(anchor,x,y,h-3.0),
+        site_point(anchor,x,y+36.0,h-3.0),rail,210)
+    for n in [0.0f64,6.0,30.0,36.0] {
+        let top=site_point(anchor,x,y+n,h+4.6)
+        linq_beam(mut pix,pan,top,site_point(anchor,x,y+n,h-6.0),steel,211)
+        plume_dot(mut pix,top.x-pan.x.to_f64(),top.y-pan.y.to_f64(),lamp,246)
+    }
+    let ridge=(x+end)*0.5
+    if !east {
+        linq_beam(mut pix,pan,site_point(anchor,ridge,y+6.0,h+5.2),
+            site_point(anchor,ridge,y+34.0,h+5.2),trim,240)
+    }
+    linq_beam(mut pix,pan,site_point(anchor,x,y,h),site_point(anchor,end,y,h),steel,230)
+    linq_beam(mut pix,pan,site_point(anchor,x,y+36.0,h),site_point(anchor,end,y+36.0,h),steel,224)
+}

@@ -651,3 +651,30 @@ every decoded pixel matches, including alpha. Two large posters saved
 Keep the original release cap and report the actual remaining space.
 Next confirm the hosted site, then add the third measured housing survey,
 new rides and the eastern intersection.
+
+### Six more stops from the Strip to Hollywood Boulevard
+
+On December 29, 2026 the [replay guide](EVENTS.md) reached 195 places.
+Try the [Fly LINQ return line](LINQ.md), [late RV arrivals](CIRCUS-RV.md),
+[Big Shot](BIGSHOT.md), [balls crossing the range at Topgolf](TOPGOLF.md),
+[the SX at Blue Willow](WILLOWSX.md) and [drivers waiting at East Desert
+Inn and Hollywood](REGIONALTRAFFIC.md#east-desert-inn-road-at-hollywood-boulevard).
+The guides give the sources and separate observed geometry, hours and schedules
+from simulated riders, loads, turn choices and timing. The regional stop needs
+the full survey. Check both sides of the SX median and the quiet ride and
+range times after any change to the city clock.
+
+The shared native builds passed 2,022 guarded tests on macOS and 2,017 on
+Linux. Each verified 525 printable frames. The city and full browser downloads
+agreed at 42 positions. All 67 full views matched on Mac, Linux and WebAssembly,
+including repeat browser draws. The two window runs exercised 96 updates
+each, four backing sizes, menus, camera and clock actions, followed by a
+fresh process. The worker passed 54 checks, the WebAssembly guard suite
+81 and terrain tools 238. The focused gallery verified 43 files plus all
+31 survey examples. Scalar comparisons now include registered pavement,
+ground and roof layers in the reference render. No map or illustration
+bytes are in this change.
+
+Next, check the published gallery and leave room in the Pages budget for the
+next building and terrain surveys. Keep the real street and solar work shared
+with the Los Angeles pilot.

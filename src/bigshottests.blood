@@ -1,0 +1,150 @@
+namespace projector
+
+priv fn shot_at(ms:i64)->ShotLoad {
+    shot_load(vegas_date(ms),DistrictClock{now:ms,phase:ms})
+}
+
+test "STRAT Big Shot follows ride hours and the modeled December 31 hold" {
+    for weekday in 0i32..7 {
+        for h in 0i32..24 {
+            let t=VegasTime{year:2026,month:11,weekday:weekday,hour:h}
+            assert shot_open(t)==(h>=14 && h<22 && weekday!=2 && weekday!=3)
+        }
+    }
+    assert !shot_open(VegasTime{year:2025,hour:14})
+    assert shot_open(vegas_date(1798775999000)) && !shot_open(vegas_date(1798776000000))
+    assert shot_open(VegasTime{year:2027,month:12,day:31,weekday:5,hour:21})
+    assert shot_at(1798581680000).power==0 && shot_at(1798668080000).power==0
+    assert shot_at(1798495280000).power==256
+}
+
+test "STRAT Big Shot has a pneumatic launch, a bounded speed, shorter rebounds and a gentle stop" {
+    let last=0.0
+    let speed=0.0
+    let peak=0.0
+    for k in 0i32..=2480 {
+        let h=shot_lift(k*10)
+        let v=100.0*(h-last)
+        assert h>=0.0 && h<=SHOT_RISE
+        assert std.f64.abs(v-speed)<0.30
+        if k==28 {assert (v-speed)*100.0>28.0}
+        peak=std.f64.max(peak,std.f64.abs(v))
+        last=h
+        speed=v
+    }
+    assert peak>44.9*0.44704 && peak<=45.0*0.44704
+    assert shot_lift(-1)==0.0 && last==0.0 && std.f64.abs(speed)<0.01
+    let previous=0i32
+    let high=37.0
+    for (end,top,accel,brake) in shot_steps() {
+        assert accel+brake<=end-previous && std.f64.abs(shot_lift(end)-top)<0.001
+        if top>4.0 {
+            assert top<high
+            high=top
+        }
+        previous=end
+    }
+    let mast=shot_base()
+    assert std.f64.abs(mast.x-549.9)<0.01 && std.f64.abs(mast.y+1146.15)<0.01
+    assert std.f64.abs(mast.y-0.55*SHOT_RISE+1165.95)<0.01
+}
+
+test "STRAT Big Shot shares the lift across 16 seats and dispatches within the boarding window" {
+    for start in [1798408868000i64,1798426880000] {
+        let board=shot_at(start-12100)
+        let full=shot_at(start)
+        let off=shot_at(start+38900)
+        assert full.age==0 && full.party>=12 && full.party<=16 && full.power==256
+        assert full.signal==256 && board.signal==0 && off.signal==0
+        let seated=0i32
+        let ready=0i32
+        let left=0i32
+        for i in 0i32..16 {
+            seated+=shot_seat(board,i)
+            ready+=shot_seat(full,i)
+            left+=shot_seat(off,i)
+        }
+        assert seated>0 && seated<ready && left>0 && left<ready && ready==256*full.party
+        assert shot_at(start-17500).power==0 && shot_at(start+42100).power==0
+        assert shot_at(start)==full
+    }
+    let day=1798408800000i64
+    let rides=0i32
+    let last= -2i32
+    for s in 0i32..28800 {
+        let load=shot_at(day+s.to_i64()*1000)
+        if load.power!=0 && load.age==0 {
+            assert s>last+30 && s<28758
+            rides+=1
+            last=s
+        }
+    }
+    assert rides==24+3*15+4*20
+}
+
+test "STRAT Big Shot returns to a quiet station during wet or windy weather" {
+    let ms=1798408871170i64
+    let t=vegas_date(ms)
+    for sky in [Conditions{storm:true},Conditions{rain:true},Conditions{at:ms,direction:90,speed:18},
+            Conditions{interpolated:true,wet:77},Conditions{at:ms,direction:90,speed:15},Conditions{}] {
+        let load=shot_load(t,DistrictClock{now:ms,phase:ms,sky:sky})
+        if sky.rain || sky.storm || sky.speed>=18 {
+            assert load.power==0 && load.party==0 && shot_lift(load.age)==0.0
+        } else {
+            assert shot_lift(load.age)==SHOT_RISE
+            if sky.speed==15 || sky.interpolated {assert load.power>0 && load.power<256}
+            else {assert load.power==256}
+        }
+    }
+}
+
+test "STRAT Big Shot clips the mast, restores damage and stays on the printable grid" {
+    let ms=1798426883170i64
+    let t=vegas_date(ms)
+    let clock=DistrictClock{now:ms,phase:ms}
+    let p=north_pan(-730,-1824)
+    assert shot_visible(p) && !shot_visible(Pan{}) && !shot_registered([],[])
+    for q in [ridge_pan(-2021,-1824),ridge_pan(561,-1824),ridge_pan(0,-2839),ridge_pan(0,-1137)] {
+        assert !shot_visible(q)
+    }
+    let blank=0x343657u32
+    let frame=Vec.filled(2560*1664,blank)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    clear_damage(mut keys)
+    let map=no_extension()
+    shot_ride(mut frame,mut keys,mut tiles,map,p,t,clock)
+    assert tiles==0
+    map.north=.Some(North{light:Vec.filled(0,0u32),dark:Vec.filled(0,0u32),bigshot:true})
+    shot_ride(mut frame,mut keys,mut tiles,map,p,t,DistrictClock{now:NEWYEAR_2027,phase:NEWYEAR_2027})
+    assert tiles==0
+    shot_ride(mut frame,mut keys,mut tiles,map,p,t,clock)
+    assert tiles!=0
+    let other=Vec.filled(frame.len(),blank)
+    let next=Vec.filled(patch_cells(),1u64)
+    for q in [ridge_pan(-731,-1825),ridge_pan(-2011,-1824),ridge_pan(551,-1824),
+              ridge_pan(-730,-1166),ridge_pan(-730,-2830)] {
+        for c in mut other {c=blank}
+        shot_ride(mut other,mut next,mut tiles,map,q,t,clock)
+        for y in -1174i32.. -1138 {
+            for x in 540i32..560 {
+                let u=x-q.x
+                let v=y-q.y
+                if u<0 || v<0 || u>=2560 || v>=1664 {continue}
+                assert other[(v*2560+u).to_u64()]==frame[((y-p.y)*2560+x-p.x).to_u64()]
+            }
+        }
+    }
+    let changed=0i32
+    for i in 0u64..frame.len() {
+        if frame[i]==blank {continue}
+        let x=(i%2560).to_i32()
+        let y=(i/2560).to_i32()
+        assert x+p.x>=540 && x+p.x<560 && y+p.y>= -1174 && y+p.y< -1138
+        assert keys[(512*((y+1)/7)+x/5).to_u64()]==0
+        changed+=1
+    }
+    assert changed>100 && changed<350
+    ascii_finish(mut frame,keys)
+    assert ascii_frame(frame)
+}

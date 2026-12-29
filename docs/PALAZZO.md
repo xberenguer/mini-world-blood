@@ -30,4 +30,4 @@ On one Mac, 189 selections matched on repeat and fresh redraw, including 42 with
 
 </details>
 
-Cross the Strip to the [Treasure Island bridge](COVE.md).
+Cross the Strip to the [Treasure Island bridge](COVE.md) or head south to the [LINQ zipline](LINQ.md).

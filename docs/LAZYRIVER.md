@@ -32,3 +32,5 @@ On one Mac, 147 camera and time selections matched on repeat and fresh redraw, a
 </details>
 
 For another morning by the water, follow the [tram](TRAM.md) to [Mandalay Bay Beach](MANDALAY.md).
+
+Behind MGM Grand, watch a ball land in a lit ring at [Topgolf](TOPGOLF.md).
