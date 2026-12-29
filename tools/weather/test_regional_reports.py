@@ -17,11 +17,11 @@ TABLE = reports.HEADER + ROW
 class Reports(unittest.TestCase):
     def test_replay_intervals_are_disjoint_and_fit_the_native_import(self):
         intervals = reports.INTERVALS
-        self.assertEqual(len(intervals), 21)
+        self.assertEqual(len(intervals), 22)
         self.assertTrue(all(a < b for a, b, *_ in intervals))
         self.assertTrue(all(a[1] <= b[0] for a, b in zip(intervals, intervals[1:])))
         size = sum(item[2] for item in intervals) - (len(intervals)-1)*len(reports.HEADER)
-        self.assertEqual(size, 597725)
+        self.assertEqual(size, 611729)
         self.assertEqual(size, reports.ARCHIVE_BYTES)
         reports.validate(reports.HEADER + ROW*448, *SPAN)
         with self.assertRaises(ValueError):

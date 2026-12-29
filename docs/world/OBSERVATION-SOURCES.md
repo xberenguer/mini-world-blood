@@ -10,20 +10,20 @@ unsuitable for travel, weather warnings or flood assessment.
 
 ## Observation times
 
-* `regional-replay.csv` contains 7,437 routine and special reports at 32
+* `regional-replay.csv` contains 7,599 routine and special reports at 32
   public Southern California and Nevada stations. The
   [Iowa Environmental Mesonet at Iowa State University](https://mesonet.agron.iastate.edu/request/download.phtml)
   supplies this ASOS/AWOS and METAR archive under its
   [data policy](https://mesonet.agron.iastate.edu/disclaimer.php).
-  The 21 windows cover parts of Jan 1, 2022, Feb 15 and 22, Mar 8,
-  Aug 26–28 and Sep 1–3 and 7–9, 2023, Jan 30 and Feb 3–6, 9, 10–13,
-  2024 and Mar 12, 16 and 20, 2026. Times are UTC. Each interval excludes its end minute. The scene
+  The 22 windows cover parts of Jan 1, 2022, Feb 15 and 22, Mar 8,
+  Aug 26–28 and Sep 1–3 and 7–9, 2023, Jan 30, Feb 3–6, 9, 10–13
+  and Mar 3, 2024 and Mar 12, 16 and 20, 2026. Times are UTC. Each interval excludes its end minute. The scene
   ignores reports more than 90 minutes old and never fills the gaps from
   another date.
   [Exact requests and input checksums](https://github.com/xberenguer/mini-world-blood/blob/main/tools/weather/regional_reports.py)
   allow a repeat build. A report can describe the prior hour's
   precipitation even if no rain is falling now.
-* `regional-skies.bin` concatenates 64 MWX1 observations in increasing time
+* `regional-skies.bin` concatenates 90 MWX1 observations in increasing time
   order. NOAA [Multiple Radar Multiple Sensor](https://registry.opendata.aws/noaa-mrms-pds/)
   precipitation estimates and composite radar reflectivity are independent
   of [GOES-West](https://registry.opendata.aws/noaa-goes/) satellite cloud
@@ -36,7 +36,10 @@ unsuitable for travel, weather warnings or flood assessment.
   The archive includes September 2, 2023 at 23:10 and 23:16 UTC, the
   Buena Park closure on February 5, 2024 at 01:00 UTC (5 p.m. local
   time on February 4), and three El Monte comparisons that afternoon
-  at 20:56, 21:56 and 22:56 UTC. Radar is valid for at most ten
+  at 20:56, 21:56 and 22:56 UTC. Compare Griffith Park before and after the race postponement
+  on February 4 and March 3, 2024 every eight minutes between 17:52 and
+  19:20 UTC. The February 11 flyover has scans at 23:28 and 23:36 UTC.
+  Each instrument keeps its own timestamp. Radar is valid for at most ten
   minutes. Cloud products are valid for at most twenty minutes.
   A product may have reached the archive later. The live feed also checks
   the publication time. Every source key, length, publication time and

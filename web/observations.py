@@ -8,8 +8,8 @@ from io import BytesIO
 from zipfile import ZipFile
 
 REGIONAL_PINS = (
-    ("regional-skies.bin", 62923008, "d7d87d1bbafac78988b15342891794cfb8b3e7051d7966cf2c43151da5f720ef"),
-    ("regional-replay.csv", 597725, "04011f7b1c8e7183b791cd208a9e451b095420ca0c30bfc78d44c1fd3f34b6c2"),
+    ("regional-skies.bin", 88485480, "5eaed202f5392b78bddf1af6cb11b1e8b88dc827ffb712848182751388a65bd8"),
+    ("regional-replay.csv", 611729, "0162347e823f3ac9bcd420def5eb9b8286bf120751186eb0c6b216d746b48541"),
     ("sepulveda.bin", 1556, "3d1e1d4a2caa559fc170f837a91c5fc0961f944b27f2dce55f0ee6ef629e1afe"),
     ("earth-ecl.bin", 8306464, "8a67844a4ee195639974b2031df46d1b5544ecb1e76fbd813e801ae882e9cf6a"),
     ("earth-ecm.bin", 492064, "6db798187241c44750e7db188b100ad5d897eab1b649ec9dae97b64130cbe860"),
