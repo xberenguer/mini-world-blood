@@ -38,6 +38,48 @@ priv fn bepis_colour(data:[u8],at:u64)->u32 {
     }
     c
 }
+// A narrow blue crescent in the printed edition stays in the same
+// place as different drawings pass it. Measure the surplus against
+// the adjacent ink of this frame. White, red, black and contiguous
+// blue fields keep their own samples. Never key the rest of the dome.
+@inline
+priv fn bepis_blue(c:u32)->i32 {
+    (c&255).to_i32()-std.num.max((c>>16)&255,(c>>8)&255).to_i32()
+}
+priv fn bepis_border(mut d:[u32]) {
+    for row in 0u64..42 {
+        let y=row.to_f64()-32.3
+        for col in 2u64..63 {
+            let i=64*row+col
+            let ink=d[i]
+            let excess=bepis_blue(ink)
+            if excess<=14 {continue}
+            let x=col.to_f64()-31.15
+            let r2=x*x+y*y
+            if r2<29.0*29.0 {continue}
+            // A fixed interior ring makes this independent of the
+            // order of the loop, including subpixel interpolation.
+            let r=std.f64.sqrt(r2)
+            let from=31.15+x*27.55/r
+            let line=32.3+y*27.55/r
+            let u=from.to_u64()
+            let v=line.to_u64()
+            let p=v*64+u
+            if d[p]==0 || d[p+1]==0 || d[p+64]==0 || d[p+65]==0 {continue}
+            let k=((from-u.to_f64())*256.0+0.5).to_u32()
+            let h=((line-v.to_f64())*256.0+0.5).to_u32()
+            let a=twilight(d[p+1],d[p],k)
+            let b=twilight(d[p+65],d[p+64],k)
+            let inner=twilight(b,a,h)
+            let delta=excess-std.num.max(0,bepis_blue(inner))
+            if delta<=12 {continue}
+            let mask=dome_mix((r-29.0)/1.2)*dome_mix((delta-12).to_f64()/50.0)
+            let arc=dome_mix(std.f64.min((0.35*x-y+3.0)/6.0,(10.0-y)/3.0))
+            d[i]=twilight(inner,ink,(mask*arc+32768)/65536)
+        }
+    }
+}
+
 fn bepis_samples(mut drawing:[u32],data:[u8],at:i64)->u32 {
     let head=BEPIS_HEAD+(at/BEPIS_STEP).to_u64()*(8+58*65)
     let bank=data[head]
@@ -52,13 +94,14 @@ fn bepis_samples(mut drawing:[u32],data:[u8],at:i64)->u32 {
             if ch>=32 && ch<=126 {drawing[y*64+x]=palette[ch.to_u64()-32]}
         }
     }
+    bepis_border(mut drawing)
     bepis_colour(data,head+1)
 }
 
 fn bepis_draw(mut out:[u32],day:[u32],t:VegasTime,data:[u8],at:i64,gain:u32) {
     let drawing=[0u32;3712]
     let hue=bepis_reveal(mut drawing,data,at)
-    led_glass(mut out,day,t,gain,hue,[],drawing)
+    led_expose(mut out,day,t,gain,hue,[],drawing,bepis_edge(at,gain))
 }
 
 // The first clear exposure is also the face-on drawing. Shift the
@@ -69,6 +112,16 @@ const BEPIS_LEAD:i64=(BEPIS_LAND-BEPIS_CENTER)*BEPIS_STEP
 const BEPIS_PLAY:i64=BEPIS_SPAN+BEPIS_LEAD
 const BEPIS_RETURN:i64=BEPIS_LAND+15
 const BEPIS_NATIVE:i64=BEPIS_LAND+35
+
+// The book reaches the glass boundary. Centre the one-sample feather
+// on that boundary instead of leaving a strip of dark backing inside it.
+// Ease back to the common aperture over six frames at either handoff.
+priv fn bepis_edge(at:i64,gain:u32)->f64 {
+    if at<=0 || at>=BEPIS_PLAY || gain==0 {return 0.0}
+    let distance=std.num.min(at,BEPIS_PLAY-at)
+    let ramp=dome_mix(distance.to_f64()/(6*BEPIS_STEP).to_f64())
+    (ramp*gain).to_f64()/131072.0
+}
 
 // Fit the leading edge of the B on the original moving stripe. At
 // 30 Hz the angular step is about 0.0129 radians. Continue that same
@@ -199,7 +252,7 @@ priv fn bepis_turn(mut out:[u32],data:[u8],at:i64)->u32 {
             let ink=bepis_between(a,b,h,edge)
             if edge && ink==0 {ink=face[p]}
             if facing<0.0 && face[p]!=0 {
-                let rim=twilight(0x23375c,0x689ef9,dome_mix(-facing/6.0))
+                let rim=face[p]
                 ink=twilight(rim,ink,dome_mix(-facing/2.5))
             }
             out[p]=if mix==0 {ink} else {twilight(out[p],ink,mix)}
