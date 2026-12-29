@@ -6,6 +6,27 @@
 
 ## 29 December 2026
 
+### Stough Canyon and the Halloran queue
+
+Compare [Burbank's open trail and heat closure](docs/la/STOUGH.md).
+At [Halloran](docs/world/SHADOWMTNS.md#same-car-two-temperatures), the
+same car waits through dawn as the nearby station reports cooler air.
+Seventeen hourly USDA readings cover six drive comparisons. The readings
+describe air at the station. Queue movement and walkers are simulated.
+On Earth, the eight named comparisons now hold their GFS field to the
+hour boundary. Both satellite grids expire 20 minutes after acquisition.
+
+The [offline viewers and checksums](https://github.com/xberenguer/mini-world-blood/releases/tag/weather-trails-20261229)
+rebuilt from 36 pinned inputs. All six files matched after download.
+macOS passed 2,502 checks and Linux passed 2,497. Both rendered 525
+printable frames and all 374 paired frame hashes agreed. The signed
+window passed animation, four backing sizes and a restart. Both browser
+editions passed 32 dated LA scenes and 48 drive frames. The gallery
+rebuild preserved the previous 93 regional captures byte for byte.
+Recheck the public site after deployment. Next, extend the Earth archive
+to the other dated regional scenes. Fetch only the selected hour and keep
+late satellite postings distinguishable from what was known at the time.
+
 ### Two Sundays at Griffith Park and the September flood at Jean
 
 Compare [the postponed race and the March start](docs/la/GRIFFITHRUN.md),
