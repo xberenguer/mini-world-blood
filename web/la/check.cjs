@@ -162,7 +162,7 @@ async function test(browser) {
     assert.equal(await p.textContent('#note'),'');
     return p;
   }
-  if ((readFileSync(file,'utf8').match(/ data-size=/g) || []).length===23) {
+  if ((readFileSync(file,'utf8').match(/ data-size=/g) || []).length===24) {
     // Reference hashes are whole native PPM frames including the final
     // printable cell pass. Never open the weather service for a replay.
     const shots = [
@@ -170,9 +170,12 @@ async function test(browser) {
       ['cabrillo-reach',1773698400000,'20cc6b0a899bec5164107d36cf4ec96d5b43c27ba2e83931a4ce6050785f5f31'],
       ['buena-rain',1707170160000,'eac66170408f2a507f2b05dc04aab3a7472e11d071b8c47dc7bfa51543334b30'],
       ['buena',1707774960000,'c379bead019849284eac4336c72b7351c1f41be7dfce06473b2b69c5a992e97b'],
-      ['rio-before',1707083760000,'5c58bc8f0442ded3acbf8088bd35c63ef9e44a903815a98f3e468723be35a1db'],
-      ['rio',1707170160000,'9364d90120a4392059d9ec0cac4bbe3ac8f8bfd1f32905b2475e1e422d1a8df6'],
-      ['rio-week',1707774960000,'08b874e4e87f4b82b463953698579c96130f710b3d360bff0fe14565f7336809'],
+      ['griffith-empty',1707069616000,'47cb30b23688ee59f6288e9fb8ad691d84e3b363401dc753dd21ada0f37a16db'],
+      ['griffith-field',1709488816000,'a537b2e1b15aa62e55d0dcb428534b54713e0689b958ae8cded7ddc37274576d'],
+      ['griffith-back',1709490715000,'a3d4ba52ecaf55f1b784c6c82968b1e892f1395f030cc6139e470b23c40a17cc'],
+      ['rio-before',1707083760000,'63f2171f9fec4449f577c02d45494e6bb192321a26b3fcdf49c4e0131b3bccb3'],
+      ['rio',1707170160000,'568e8e1ab7803a72551e9b2d398a064a3255d12ce17adbac491470e9cecd6492'],
+      ['rio-week',1707774960000,'046c8f3d8a8949e91509dec0fa498ca3e922aac07adfb8a2292037e683657039'],
       ['wiseburn-rain',1707162960000,'d716207d796e4a96c5ad5df110c9261e0436e7b878e83b0a5fde1728fd167621'],
       ['wiseburn',1707767760000,'7fc72e5337f51f42d1803e8bb81ccbd3859b78656c5a5f8adb1273d9eaf19c88'],
       ['alameda',1707113710000,'a90fa2635a11a3e822191ee71e4e5803a8b9f75c39e9bde4a171094c93b5c527'],

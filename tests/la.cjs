@@ -16,7 +16,7 @@ const files = [...html.matchAll(/<script type="application\/octet-stream" data-s
     requests.set(href, archive);
     return {size:+size,href,codec,digest};
   });
-assert([19,23].includes(files.length));
+assert([19,24].includes(files.length));
 assert.equal(files[0].href,undefined);
 assert.equal(requests.size, files[1].href ? files.length-1 : 0);
 assert(html.includes(requests.size ? "connect-src 'self'" : "connect-src 'none'"));
@@ -83,7 +83,7 @@ async function frame(ms,east,north,zoom,reports) {
   assert.notEqual(midnight,await frame(1798790400600,62000,43000,6500));
   assert.equal(midnight,await frame(1798790400000,62000,43000,6500));
   assert.equal(original,await frame(...hall));
-  if (files.length===23) {
+  if (files.length===24) {
     const beach=[-4163000,-38256000,7000];
     const t=1773698400000;
     const fresh=await frame(t,...beach,'archive');
@@ -128,20 +128,32 @@ async function frame(ms,east,north,zoom,reports) {
     assert.equal(high,await frame(...river));
     // The frame keeps rain on the wet side as the camera crosses a cell edge.
     for (const [x,rate,sha] of [
-      [25711500,0,'9e9b109204e1934945b4add4a27f9564e22e4c1568bcb818aa56b611f445ccc3'],
-      [25712500,490,'ac85324346a03a8255d752f49cf381233c14d7cbe9f1a25feb3a1d80310260ac'],
-      [25711500,0,'9e9b109204e1934945b4add4a27f9564e22e4c1568bcb818aa56b611f445ccc3']
+      [25711500,0,'a71057acd23667cb0f64f100854d97dc68106bef49d3930180e3c2298e43037c'],
+      [25712500,490,'3e59226d7e620b71a1911fe25a4966ed105cf2c905f14925d77f989458ed3082'],
+      [25711500,0,'a71057acd23667cb0f64f100854d97dc68106bef49d3930180e3c2298e43037c']
     ]) {
       assert.equal(await frame(1707170160000,x,1511360,3500),sha);
       assert.deepEqual(last.weather.slice(10,12),[rate,100]);
     }
+    // Both Sunday starts were overcast and dry on the measured grid.
+    // The race calendar decides whether a crowd is present.
+    const gate=[-3320000,8830000,7000];
+    for (const [ms,expected] of [
+      [1707069616000,'47cb30b23688ee59f6288e9fb8ad691d84e3b363401dc753dd21ada0f37a16db'],
+      [1709488816000,'a537b2e1b15aa62e55d0dcb428534b54713e0689b958ae8cded7ddc37274576d'],
+      [1709490715000,'a3d4ba52ecaf55f1b784c6c82968b1e892f1395f030cc6139e470b23c40a17cc'],
+      [1707069616000,'47cb30b23688ee59f6288e9fb8ad691d84e3b363401dc753dd21ada0f37a16db']
+    ]) {
+      assert.equal(await frame(ms,...gate),expected);
+      assert.deepEqual(last.weather.slice(10,12),[0,100]);
+    }
     const hondo=[17858516,1758471,7000];
-    assert.equal(await frame(1707170160000,...hondo),'9364d90120a4392059d9ec0cac4bbe3ac8f8bfd1f32905b2475e1e422d1a8df6');
+    assert.equal(await frame(1707170160000,...hondo),'568e8e1ab7803a72551e9b2d398a064a3255d12ce17adbac491470e9cecd6492');
     assert.deepEqual(last.weather.slice(10,12),[180,100]);
-    assert.equal(await frame(1707170164900,...hondo),'48f32ea1c23e56ef84303e222ecc2669e5abc7f1716c17c51fadfec7ca690985');
-    assert.equal(await frame(1707774960000,...hondo),'08b874e4e87f4b82b463953698579c96130f710b3d360bff0fe14565f7336809');
+    assert.equal(await frame(1707170164900,...hondo),'c1cbd0cd0c7010be127f607be9b163fc799bdfe6c754a46eb07dd38cf2533644');
+    assert.equal(await frame(1707774960000,...hondo),'046c8f3d8a8949e91509dec0fa498ca3e922aac07adfb8a2292037e683657039');
     assert.deepEqual(last.weather.slice(10,12),[0,0]);
-    assert.equal(await frame(1707170160000,...hondo),'9364d90120a4392059d9ec0cac4bbe3ac8f8bfd1f32905b2475e1e422d1a8df6');
+    assert.equal(await frame(1707170160000,...hondo),'568e8e1ab7803a72551e9b2d398a064a3255d12ce17adbac491470e9cecd6492');
     const boardwalk=[22136000,-23274000,4200];
     assert.equal(await frame(1707170160000,...boardwalk),'eac66170408f2a507f2b05dc04aab3a7472e11d071b8c47dc7bfa51543334b30');
     assert.equal(await frame(1707774960000,...boardwalk),'c379bead019849284eac4336c72b7351c1f41be7dfce06473b2b69c5a992e97b');
