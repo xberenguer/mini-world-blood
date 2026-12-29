@@ -76,3 +76,46 @@ in UTM 11N. The nearest station identifies a blended estimate. Wind
 drift is limited to 18 knots in the animation. The sampled velocities
 stay in metres per second. Run `blood test --release --guard -k 'Vegas local sky'`
 for checks with synthetic data.
+
+## Compare live and historical NOAA readings
+
+On macOS or Linux run the signed executable or a local build with one
+of these arguments. The check opens no window and writes no files.
+
+```sh
+./projector --noaa-check 1707170160000
+./projector --noaa-check 1707774960000
+./projector --noaa-check now
+```
+
+Each command requests [MRMS precipitation rate](world/MRMSRATE.md)
+and [GOES-18 cloud mask](world/GOESMASK.md) for the same fixed region.
+It prints the request time, acquisition and publication times, count,
+total data bytes, elapsed milliseconds and readings at the Strip, LAX
+and Santa Monica Airport. A value of −1 means unavailable. Exit 0
+means both sources passed. Exit 1 means invalid date or arguments, 2
+means neither product survived and 3 means just one was available.
+The command makes no request for a future time.
+
+| Date at 13:56 PST | Strip | LAX | Santa Monica | MWX1 CRC32C |
+| --- | ---: | ---: | ---: | ---: |
+| February 5, 2024 | 1.40 mm/h | 2.60 mm/h | 2.70 mm/h | 982011852 |
+| February 12, 2024 | 0 | 0 | 0 | 689664044 |
+
+These are radar estimates. The acquisition at 21:56 UTC on February 5
+appeared in the archive 176 seconds later. A historical request can use
+it at 21:56. A live clock at that instant would have had to use an older
+scan. A GOES scan needs to have finished by the requested whole second.
+The reader checks live age again after download, independently for each
+product. It never treats a missing rate as measured zero.
+
+Both desktop hosts use the system `/usr/bin/curl` for bounded HTTPS
+transfers only. The commands use an empty environment and disable curl
+configuration. They send fixed product identifiers and UTC times to
+NOAA’s public S3 buckets. They send no camera coordinates, account,
+artwork or saved state. The Blood reader validates each response and
+decodes the numeric records in memory. It rejects redirects, changed
+objects, incomplete ranges and shifted grids. A cloud scan reads up to
+12 byte ranges with a 220,000-byte total limit. A radar object is at
+most 3 MiB. The regional grid has 122,880 one-kilometre cells, with
+the same mask, units and time limits as the [browser](world/WEATHERARCHIVE.md).

@@ -1,0 +1,94 @@
+namespace projector
+
+priv fn noaa_test_bytes(s:str)->Vec<u8> {
+    let bytes=Vec.with_capacity<u8>(s.len())
+    for i in 0u64..s.len() {bytes.push(s.byte(i))}
+    bytes
+}
+
+priv fn noaa_test_xml(cloud:bool,content:str,count:i32,cut:bool)->Vec<u8> {
+    let bucket=noaa_bucket(cloud)
+    let prefix=noaa_prefix(1707166800000,cloud,false)
+    let flag=if cut {"true"} else {"false"}
+    let root="<ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">"
+    let head="<Name>${bucket}</Name><Prefix>${prefix}</Prefix><KeyCount>${count}</KeyCount>"
+    let tail="<MaxKeys>32</MaxKeys><IsTruncated>${flag}</IsTruncated>"
+    noaa_test_bytes("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n${root}${head}${tail}${content}</ListBucketResult>\n")
+}
+
+priv fn noaa_test_row(key:str,stamp:str,size:str,extra:str)->str {
+    let a="<Contents><Key>${key}</Key><LastModified>${stamp}</LastModified>"
+    let b="<ETag>&quot;part&quot;</ETag><ChecksumAlgorithm>CRC32</ChecksumAlgorithm>"
+    "${a}${b}<Size>${size}</Size>${extra}<StorageClass>STANDARD</StorageClass></Contents>"
+}
+
+test "NOAA catalogue uses a UTC hour, leap days and encoded product slashes" {
+    assert noaa_prefix(1707166800000,false,false)=="CONUS/PrecipRate_00.00/20240205/MRMS_PrecipRate_00.00_20240205-21"
+    assert noaa_prefix(1707166800000,true,true)=="ABI-L2-ACMC%2F2024%2F036%2F21%2F"
+    assert noaa_prefix(1735686000000,true,false)=="ABI-L2-ACMC/2024/366/23/"
+    assert noaa_prefix(1735689600000,true,false)=="ABI-L2-ACMC/2025/001/00/"
+    assert noaa_prefix(1602633600000,true,false)==""
+    assert noaa_prefix(1602633600000,false,false)!=""
+    assert noaa_prefix(1707166800001,false,false)=="" && noaa_prefix(0,true,false)==""
+}
+
+test "NOAA catalogue live visibility uses publication while archives use measurement time" {
+    let hour=1707166800000i64
+    let prefix=noaa_prefix(hour,false,false)
+    let a=noaa_test_row("${prefix}5200.grib2.gz","2024-02-05T21:54:48.000Z","648938","")
+    let b=noaa_test_row("${prefix}5400.grib2.gz","2024-02-05T21:56:50.000Z","635122","")
+    let c=noaa_test_row("${prefix}5600.grib2.gz","2024-02-05T21:58:56.000Z","678455","")
+    let list=noaa_test_xml(false,"${a}${b}${c}",3,false)
+    let now=1707170160000i64
+    let .Some(live)=noaa_listing(list,false,hour,now,true) else {assert false;return}
+    let .Some(past)=noaa_listing(list,false,hour,now,false) else {assert false;return}
+    assert live.at==now-240000 && live.posted==1707170088 && live.size==648938
+    assert past.at==now && past.posted==1707170336 && past.size==678455
+    assert !noaa_eligible(past,false,now-1,false)
+    assert noaa_eligible(past,false,now+600000,false) && !noaa_eligible(past,false,now+600001,false)
+    assert noaa_eligible(past,false,past.posted*1000,true)
+    assert !noaa_eligible(past,false,past.posted*1000-1,true)
+    let .Some(old)=noaa_listing(list,false,hour,now+600001,false) else {assert false;return}
+    assert old.at==0
+}
+
+test "NOAA catalogue never rounds a satellite scan back into the previous second" {
+    let hour=1707166800000i64
+    let key=std.text.from_utf8_slice(goes_test_key()) ?? ""
+    let content=noaa_test_row(key,"2024-02-05T21:55:08.000Z","3353856","")
+    let raw=noaa_test_xml(true,content,1,false)
+    let t=1707170034000i64
+    let .Some(a)=noaa_listing(raw,true,hour,t+999,false) else {assert false;return}
+    let .Some(b)=noaa_listing(raw,true,hour,t+1000,false) else {assert false;return}
+    assert a.at==0 && b.at==t+300 && b.n==96 && b.posted==1707170108
+    assert !noaa_eligible(b,true,t+1200001,false) && noaa_eligible(b,true,t+1200000,false)
+    assert noaa_listing(raw,false,hour,t+1000,false) is .None
+}
+
+test "NOAA catalogue rejects mixed, partial, unsorted, duplicate or oversized keys and pages" {
+    let t=1707170160000i64
+    let h=1707166800000i64
+    let prefix=noaa_prefix(h,false,false)
+    let stamp="2024-02-05T21:56:50.000Z"
+    let name="${prefix}5400.grib2.gz"
+    let a=noaa_test_row(name,stamp,"120997","")
+    let b=noaa_test_row("${prefix}5200.grib2.gz",stamp,"193226","")
+    let raw=noaa_test_xml(false,a,1,false)
+    assert noaa_listing(raw[..raw.len()-4],false,h,t,false) is .None
+    assert noaa_listing(noaa_test_xml(false,a,1,true),false,h,t,false) is .None
+    assert noaa_listing(noaa_test_xml(false,a,2,false),false,h,t,false) is .None
+    assert noaa_listing(noaa_test_xml(false,"${a}${b}",2,false),false,h,t,false) is .None
+    assert noaa_listing(noaa_test_xml(false,"${a}${a}",2,false),false,h,t,false) is .None
+    let empty=noaa_test_xml(false,"",0,false)
+    let .Some(q)=noaa_listing(empty,false,h,t,false) else {assert false;return}
+    assert q.n==0 && q.at==0
+    for bad in [noaa_test_row(name,stamp,"0",""),noaa_test_row(name,stamp,"3145729",""),
+        noaa_test_row(name,stamp,"999","<Size>12</Size>"),
+        noaa_test_row("${prefix}5960.grib2.gz",stamp,"12345",""),
+        noaa_test_row("${prefix}5400.grib2.gz?alt",stamp,"12345",""),
+        noaa_test_row(name,"2024-02-05T20:00:00.000Z","12345",""),
+        noaa_test_row(name,"2024-02-05T21:56:50.123Z","12345",""),
+        noaa_test_row(name,"2024-02-30T21:56:50.000Z","12345","")] {
+        assert noaa_listing(noaa_test_xml(false,bad,1,false),false,h,t,false) is .None
+    }
+}

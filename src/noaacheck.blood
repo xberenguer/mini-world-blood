@@ -1,0 +1,43 @@
+namespace projector
+
+// On-demand diagnostic. Print only the acquisition times and measured
+// values. No file writes, map preparation, preferences or app window.
+fn noaa_check(args:[str])->u8 needs {std.sys.Clock,std.sys.Process,std.sys.Stdio} {
+    if args.len()!=2 {
+        std.sys.Stdio.eprintln("Use --noaa-check now or --noaa-check TIMEMS")
+        return 1
+    }
+    let wall=std.sys.Clock.wall().ns/1000000
+    let current=args[1]=="now"
+    let when=wall
+    if !current {
+        let .Some(ms)=view_integer(args[1],NOAA_MRMS_FIRST,std.num.min(NOAA_LAST,wall)) else {return 1}
+        when=ms
+    }
+    let serial=std.sync.Atomic.new(1u64)
+    let result=noaa_read(NoaaRequest{serial:1,ms:when,live:current},serial)
+    let _=std.sync.Atomic.into_inner(move serial)
+    let calls=result.calls
+    let bytes=result.bytes
+    let elapsed=result.elapsed
+    std.sys.Stdio.eprintln("NOAA at ${when} UTC ms · live ${current} · ${calls} requests · ${bytes} data bytes · ${elapsed} ms")
+    if !region_scan_valid(result.scan) {return 2}
+    let scan=region_scan_at(result.scan,when)
+    let rain=scan.rain_at
+    let cloud=scan.cloud_at
+    let radar_post=region_stamp_word(result.scan,21)*1000
+    let cloud_post=region_stamp_word(result.scan,23)*1000
+    let checksum=std.bytes.load_u32_le(result.scan,REGION_SCAN_BYTES-4)
+    std.sys.Stdio.eprintln("MRMS ${rain} posted ${radar_post} · GOES-18 ${cloud} posted ${cloud_post} · UTC ms · MWX1 CRC32C ${checksum}")
+    let p=vegas_weather_point(Pan{})
+    for i in 0u64..3 {
+        let name=["Strip","LAX","SMO"][i]
+        let east=if i==0 {p.x} else {REGION_SOURCES[i-1].1.to_f64()}
+        let north=if i==0 {p.y} else {REGION_SOURCES[i-1].2.to_f64()}
+        let v=region_echo(result.scan,scan,east,north)
+        let rate=v.rate
+        let cover=v.cover
+        std.sys.Stdio.eprintln("${name} · ${rate} hundredths mm/h · ${cover}% cloud · -1 unavailable")
+    }
+    if scan.mask==5 {0} else {3}
+}

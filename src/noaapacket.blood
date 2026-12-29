@@ -1,0 +1,176 @@
+namespace projector
+
+// Live and archive reads use the same UTC clock, projection and MWX1
+// packet as the browser. A serial is invalidated on every clock change.
+// The only mutable state shared with the GUI is that cancellation signal.
+@derive(Copy,Eq)
+struct NoaaRequest {
+    serial:u64=0,ms:i64=0,live:bool=false
+}
+
+struct NoaaReply {
+    request:NoaaRequest=NoaaRequest{}
+    calls:u64=0,bytes:u64=0,elapsed:u64=0
+    scan:Vec<u8>=Vec.filled(0,0u8)
+}
+
+fn noaa_available(r:NoaaRequest,now:i64)->bool {
+    r.serial>0 && r.ms>=NOAA_MRMS_FIRST && r.ms<=NOAA_LAST && r.ms<=now &&
+        (!r.live || now-r.ms<=60000)
+}
+
+priv fn noaa_current(r:NoaaRequest,serial:std.sync.Atomic<u64>)->bool {
+    serial.load(.Acquire)==r.serial
+}
+
+priv fn noaa_part(mut reply:NoaaReply,serial:std.sync.Atomic<u64>,start:u64,q:NoaaFetch)
+        ->Option<Vec<u8>> needs {std.sys.Process,std.sys.Clock} {
+    if reply.calls>=17 || !noaa_current(reply.request,serial) ||
+        std.sys.Clock.now()-start>=30000000000 {return .None}
+    reply.calls+=1
+    let .Some(bytes)=noaa_fetch(q) else {return .None}
+    reply.bytes+=bytes.len()
+    if !noaa_current(reply.request,serial) {return .None}
+    .Some(move bytes)
+}
+
+priv fn noaa_source(mut reply:NoaaReply,serial:std.sync.Atomic<u64>,start:u64,cloud:bool)
+        ->NoaaObject needs {std.sys.Process,std.sys.Clock} {
+    let r=reply.request
+    if r.ms<noaa_first(cloud) || r.ms>NOAA_LAST {return NoaaObject{}}
+    // GOES catalogues are named by scan start, but the scene becomes
+    // eligible only when the scan ends. Also read the preceding hour
+    // when it could still hold the newest usable observation.
+    let extra=if cloud {300000i64} else {0}
+    let first=std.num.max(noaa_first(cloud),r.ms-noaa_age(cloud)-extra)
+    let hour=first-first%NOAA_HOUR
+    let best=NoaaObject{}
+    while hour<=r.ms {
+        let q=NoaaFetch{cloud:cloud,hour:hour,length:NOAA_LIST_LIMIT}
+        let .Some(list)=noaa_part(mut reply,serial,start,q) else {return NoaaObject{}}
+        let .Some(o)=noaa_listing(list,cloud,hour,r.ms,r.live) else {return NoaaObject{}}
+        if noaa_newer(o,best) {best=o}
+        hour+=NOAA_HOUR
+    }
+    best
+}
+
+priv fn noaa_satellite(mut reply:NoaaReply,serial:std.sync.Atomic<u64>,start:u64,
+        o:NoaaObject,mut cover:[u8],mut state:[u8])->bool needs {std.sys.Process,std.sys.Clock} {
+    if o.n!=96 {return false}
+    let g=noaa_goes_open(o.key,o.size,o.posted,o.at/1000)
+    if !g.valid {return false}
+    for _ in 0u64..13 {
+        let part=noaa_goes_range(mut g)
+        if part.ready {return noaa_goes_decode(g,mut cover,mut state)}
+        if part.size==0 {return false}
+        let q=NoaaFetch{cloud:true,obj:o,offset:part.at,length:part.size}
+        let .Some(data)=noaa_part(mut reply,serial,start,q) else {return false}
+        if !noaa_goes_put(mut g,part.at,data) {return false}
+    }
+    false
+}
+
+priv fn noaa_usable(r:NoaaRequest,o:NoaaObject,received:i64,cloud:bool)->bool {
+    noaa_eligible(o,cloud,r.ms,r.live) &&
+        (!r.live || (received>=r.ms && received-o.at/1000*1000<=noaa_age(cloud)))
+}
+
+priv fn noaa_stamp(mut data:[u8],slot:u64,o:NoaaObject,n:u32) {
+    std.bytes.store_u32_le_slice(mut data,64+slot*4,(o.at/1000).to_u32())
+    std.bytes.store_u32_le_slice(mut data,84+slot*4,o.posted.to_u32())
+    std.bytes.store_u32_le_slice(mut data,104+slot*4,n)
+}
+
+// Validate the 3 x 3 cloud fraction against the centre category. Missing
+// and poor quality neighbours do not participate in its denominator.
+priv fn noaa_fractions()->[u8;101] {
+    let table=[0u8;101]
+    for n in 1u64..10 {
+        for k in 0u64..n+1 {
+            let f=(100*k+n/2)/n
+            if k<n {table[f]|=1}
+            if k>0 {table[f]|=2}
+        }
+    }
+    table
+}
+
+priv fn noaa_encode(r:NoaaRequest,received:i64,radar:NoaaObject,cloud:NoaaObject,
+        rates:[u16],cover:[u8],state:[u8])->Vec<u8> {
+    let rain=rates.len()==122880 && noaa_usable(r,radar,received,false)
+    let sun=cover.len()==122880 && state.len()==122880 && noaa_usable(r,cloud,received,true)
+    if !rain && !sun {return Vec.filled(0,0u8)}
+    let nr=0u32
+    let nc=0u32
+    let fractions=noaa_fractions()
+    if sun {
+        for j in 0u64..122880 {
+            let v=cover[j]
+            let c=state[j]
+            if v==255 && c==0 {continue}
+            let need=if c<2 {1u8} else {2}
+            if v>100 || c>3 || fractions[v.to_u64()]&need==0 {sun=false;break}
+            nc+=1
+        }
+        if !sun {nc=0}
+    }
+    let raw=Vec.filled(REGION_SCAN_BYTES,255u8)
+    for i in 0u64..128 {raw[i]=0}
+    for j in 0u64..122880 {
+        let p=128+8*j
+        let flags=0u8
+        if rain && rates[j]!=65535 {
+            std.bytes.store_u16_le_slice(mut raw,p,rates[j])
+            nr+=1
+            flags=1
+        }
+        if sun && cover[j]!=255 {
+            raw[p+3]=cover[j]
+            flags|=4|(state[j]<<5)
+        }
+        raw[p+7]=flags
+    }
+    let mask=0u32
+    if nr>0 {mask|=1;noaa_stamp(mut raw,0,radar,nr)}
+    if nc>0 {mask|=4;noaa_stamp(mut raw,2,cloud,nc)}
+    if mask==0 {return Vec.filled(0,0u8)}
+    let mode=if r.live {1u32} else {0}
+    let header=[0x3158574du32,983172,32611,320000,4032000,384,320,1000,8,
+        (r.ms/1000).to_u32(),mask,mode,600,1200,18]
+    for i in 0u64..header.len() {std.bytes.store_u32_le_slice(mut raw,i*4,header[i])}
+    let crc=std.hash.crc32c(raw[..REGION_SCAN_BYTES-4])
+    std.bytes.store_u32_le_slice(mut raw,REGION_SCAN_BYTES-4,crc)
+    if !region_scan_valid(raw) {return Vec.filled(0,0u8)}
+    raw
+}
+
+fn noaa_read(r:NoaaRequest,serial:std.sync.Atomic<u64>)->NoaaReply needs {std.sys.Process,std.sys.Clock} {
+    let answer=NoaaReply{request:r}
+    let start=std.sys.Clock.now()
+    let wall=std.sys.Clock.wall().ns/1000000
+    if !noaa_available(r,wall) || !noaa_current(r,serial) {return answer}
+    let rates=Vec.filled(122880,65535u16)
+    let cover=Vec.filled(122880,255u8)
+    let state=Vec.filled(122880,0u8)
+    let radar=noaa_source(mut answer,serial,start,false)
+    if radar.n!=0 {
+        let q=NoaaFetch{obj:radar,length:radar.size}
+        let ok=false
+        if noaa_part(mut answer,serial,start,q) is .Some(bytes) {
+            ok=noaa_mrms_decode(bytes,radar.at/1000,mut rates)
+        }
+        if !ok {radar=NoaaObject{}}
+    }
+    if !noaa_current(r,serial) {return answer}
+    let cloud=noaa_source(mut answer,serial,start,true)
+    if cloud.n!=0 && !noaa_satellite(mut answer,serial,start,cloud,mut cover,mut state) {
+        cloud=NoaaObject{}
+    }
+    if !noaa_current(r,serial) {return answer}
+    let elapsed=(std.sys.Clock.now()-start)/1000000
+    let receipt=std.num.max(std.sys.Clock.wall().ns/1000000,wall+elapsed.to_i64())
+    answer.scan=noaa_encode(r,receipt,radar,cloud,rates,cover,state)
+    answer.elapsed=(std.sys.Clock.now()-start)/1000000
+    answer
+}
