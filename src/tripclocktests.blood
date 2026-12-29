@@ -1,0 +1,83 @@
+namespace projector
+
+test "Trip elapsed time integrates speed both ways, including arrival and the inspection wait" {
+    let route=trip_example()
+    let plan=Vec.filled(TRIP_STATIONS,TripStation{})
+    assert trip_timetable(mut plan,route,1798389000000)
+    let end=trip_total(plan)
+    assert end>13000000 && end<23000000
+    let start=trip_drive(route,plan, -100)
+    let stop=trip_drive(route,plan,end+4000)
+    assert start.pin.metre==0.0 && start.speed==0.0 && start.elapsed==0
+    assert stop.pin.metre==TRIP_END && stop.speed==0.0 && stop.elapsed==end
+    let prev= -1i64
+    for i in 0u64..TRIP_STATIONS {
+        let m=trip_station(i)
+        let t=trip_at_metres(plan,m)
+        assert t>prev
+        assert std.f64.abs(trip_drive(route,plan,t).pin.metre-m)<0.017
+        if i>0 {
+            let a=plan[i-1]
+            let b=plan[i]
+            let accel=(b.speed-a.speed)/(b.arrival-a.leave)
+            assert accel>= -2.200001 && accel<=1.600001
+        }
+        prev=t
+    }
+    let wait=trip_at_metres(plan,73330.0)
+    let hold=trip_drive(route,plan,wait+5900)
+    assert hold.braking && hold.speed==0.0 && hold.pin.metre==73330.0
+    assert trip_drive(route,plan,wait+6200).pin.metre>73330.0
+}
+
+test "Trip arbitrary seeks, reversed clocks and camera lookahead stay on the road" {
+    let route=trip_example()
+    let plan=Vec.filled(TRIP_STATIONS,TripStation{})
+    assert trip_timetable(mut plan,route,1798389000000)
+    for d in [241344.9f64,43824.73,0.0,2.0,73331.6,426652.55,TRIP_END,43824.73] {
+        let car=trip_drive(route,plan,trip_at_metres(plan,d))
+        assert std.f64.abs(car.pin.metre-d)<0.017
+        for z in [1.5f64,7.0,14.0] {
+            let v=trip_camera(route,car,z)
+            let xy=la_xy(v,car.pin.east,car.pin.north,0.0)
+            assert xy.x>=570.0 && xy.x<=710.0 && xy.y>=360.0 && xy.y<=472.0
+        }
+    }
+    assert !trip_timetable(mut plan,[],1798389000000)
+    assert !trip_timetable(mut plan,route,TRIP_LAST+1)
+}
+
+test "Trip camera fixed frames require a bounded time, metre seek and zoom" {
+    assert trip_capture(["--drive-at","1798389000000","427323740","14000"]) is .Some(_)
+    assert trip_capture(["--drive-view","1798389000000","1200","1500"]) is .Some(_)
+    assert trip_capture(["--drive-at","1798389000000","427323741","7000"]) is .None
+    assert trip_capture(["--drive-view","1798389000000","-1","7000"]) is .None
+    assert trip_capture(["--drive-view","1798389000000","20","0"]) is .None
+    assert trip_capture(["--drive-view","1798389000000","20","14001"]) is .None
+    assert trip_capture(["--drive-view","1798389000000","20","7000","extra"]) is .None
+    assert !trip_index_valid(b"TRL1",false) && !trip_index_valid(b"TRS1",true)
+}
+
+test "Trip ground follows longitude and date with solar darkness overnight" {
+    let vegas=LaView{east:664401.35,north:3998221.73,zoom:7.0}
+    let los=LaView{east:385064.29,north:3768823.18,zoom:7.0}
+    let (light,a)=trip_light(1798390800000,vegas)
+    let (west,b)=trip_light(1798390800000,los)
+    let (dark,c)=trip_light(1798438000000,los)
+    assert a.up>0.0 && b.up>0.0 && a.east!=b.east
+    assert light.strength>0 && west.strength>0 && dark.strength==0 && c.up<0.0
+    assert light.shift.x!=west.shift.x && light.shift.y!=west.shift.y
+}
+
+test "Trip lane edges give two-lane roads a right passing lane and keep Broadway clear" {
+    let out=trip_edges(99000.0)
+    let close=trip_edges(427057.5)
+    assert std.f64.abs(out.x-1.83)<0.001 && std.f64.abs(out.y-5.49)<0.001
+    assert close.x<=9.5 && close.x+0.55+0.95<11.09
+    for knee in TRIP_LANES {
+        let a=trip_taper(knee.0-0.05)
+        let b=trip_taper(knee.0+0.05)
+        assert a.x>0.0 && a.y>0.0 && b.x>0.0 && b.y>0.0
+        assert std.f64.abs(a.x-b.x)<0.20 && std.f64.abs(a.y-b.y)<0.20
+    }
+}
