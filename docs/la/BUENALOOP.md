@@ -49,3 +49,29 @@ are estimates. The speed profile trades speed for elevation with modeled
 rolling resistance and drag. The [tests](../../src/labuenarailtests.blood)
 check every millisecond for forward travel and peak speed. Both ends of
 each car follow separate points on the same three-dimensional rail.
+
+## East to Fiesta Village
+
+The pale walkway bends between the [narrow-gauge line](https://www.openstreetmap.org/way/1054215984)
+and the [lake](https://www.openstreetmap.org/way/113098253), as described
+in [June 2023](https://www.insideuniversal.net/2023/06/fiesta-village-reopens-and-summer-nights-returns-to-knotts-berry-farm/).
+The [main path](https://www.openstreetmap.org/way/126153654),
+[junction](https://www.openstreetmap.org/way/111252289) and
+[lake walk](https://www.openstreetmap.org/way/727127326) use pre-storm
+OpenStreetMap geometry. The railway gauge is 914 mm. The path widths,
+reflections and fixed waterline are illustrative. The pavement darkens
+with the same wetness input used by the tower platforms.
+
+The [garden layer](../../src/labuenagardens.blood) fits 15 crowns inside
+11 mapped beds. Median vegetation index (NDVI) at these spots ranged
+from 0.24 to 0.38 in the red and near-infrared bands of the
+[May 6, 2024 USDA survey](https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer/17653).
+Height estimates of 4.8–13.4 m use the 93rd percentile of 2011 lidar
+returns inside each circle minus nearby median ground elevation. These
+surveys support the planting pattern. Individual trees, crown shapes
+and exact heights on the two February dates are modeled.
+
+At 4.2× the printable crop changed on all 84 steps of a 200 ms replay.
+Returning after a pan, a zoom or the storm date restored the same bytes.
+For the next stop, compare the [El Segundo pool](WISEBURN.md) on those
+two Mondays.
