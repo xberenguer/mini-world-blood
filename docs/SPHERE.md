@@ -1,5 +1,11 @@
 # Sphere playback
 
+## Local wallpaper, December 28
+
+After BEPIS the blue globe turns three times. Each turn takes 30 seconds. Ohio passes the middle at 13.6, 43.6 and 73.6 seconds. The last turn blends directly into Flushed. During each trip around the back the water, glint and cloud layer keep moving. The local player uses no separate world map or extra screen recording.
+
+The figures and links below describe the published gallery. Its timing can differ from this local edition.
+
 <a href="https://xberenguer.github.io/mini-world-blood/#view=1798437517000,0,0"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/flushed.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/flushed.gif?v=vegas1" alt="The illuminated face on the Sphere changes expression above the parking lot." width="480"></picture></a>
 
 [Replay Flushed](https://xberenguer.github.io/mini-world-blood/#view=1798437517000,0,0) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/flushed-view.webp?v=vegas1) · [Browse every design](SPHERE-SHOWS.md). Blood draws this simulated show.
