@@ -2,6 +2,12 @@
 
 The standing goal is to trace every road from the survey to the pavement on screen and then to the people and vehicles that can use it. Start with the [traffic guide](REGIONALTRAFFIC.md) for observations and simulation limits. The cameras below replay the December 28 checks in Las Vegas time.
 
+Apply the [cross-city checklist](CITYPARITY.md) to both Vegas and LA.
+Include SR 60 near 34.036383, −118.126208 as a regression view. Test
+directions and actual lane use, time gaps, overtaking, vehicle variety,
+visible headlight pairs, bridges and distant travel with an unchanged
+clock. Report any one-line fallback or admission thinning separately.
+
 ## Target for every road
 
 Aim for 1:1 operation on the whole map, including the original city,

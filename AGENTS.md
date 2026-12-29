@@ -38,6 +38,20 @@ Aim for 60 fps during interaction and lower CPU use at rest. Check actual
 presentation gaps separately from renderer timings and inspect the ASCII
 recording for rectangular updates and changes on release.
 
+## Carry each city improvement into Los Angeles and future regions
+
+Maintain the [cross-city feature inventory](docs/CITYPARITY.md). Every
+Las Vegas feature, including fixes and test cases, needs an LA decision
+and a check in each later city. Share the Blood implementation where the
+behavior matches. Keep geometry, sources, restrictions, schedules and
+local identity specific to the place. Record unsupported or inapplicable
+cases explicitly. Do not count a data file as a visible feature.
+
+Check daytime, dusk, night, moving and still views, both directions of
+the city boundary, and a repeatable street-to-Earth route on the same
+hardware. Record frame times and screen evidence as well as source and
+traffic coverage. Preserve current timing under drag, pinch and seeks.
+
 ## Aim for 1:1 realism on every road
 
 Review the original map and every expansion by road segment, direction
