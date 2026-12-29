@@ -4,7 +4,7 @@
 
 [Replay the queue](https://xberenguer.github.io/mini-world-blood/#view=1798507719750,-13648,-172) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/regional-alexander-view.webp?v=28r2) · Normal speed · Dec 28, 2026 · 5:28 PM PST
 
-Watch the red line below the signal break up as cars turn left toward [CC 215](CLIFF215.md). Follow them west across the old survey edge and over the freeway. The intersection sits beside the entrance to [Majestic Park](https://www.lasvegasnevada.gov/Residents/Parks-Facilities/Majestic-Park). All journeys, queues and signal changes are simulated. They require the matching regional map.
+Watch the red line below the signal break up as cars turn left toward [CC 215](CLIFF215.md). Follow them west across the old survey edge and over the freeway. The intersection sits beside the entrance to [Majestic Park](https://www.lasvegasnevada.gov/Residents/Parks-Facilities/Majestic-Park). All journeys, queues and signal changes are simulated. The matching Summerlin map shows the city end of the road. Load the full map to follow the cars beyond that edge.
 
 ```sh
 ./projector --mountain-proof 1798507719750 -13648 -172

@@ -10,7 +10,7 @@ At pan `-13700,600`, the Bruce Woodbury Beltway crosses the original Summerlin s
 ./projector --mountain-proof 1798507770074 -13700 600
 ```
 
-This is a **simulated ordinary weekday**, December 28, 2026 at 17:29:30 Pacific. The two middle lanes pass the line five milliseconds apart in this replay. The morning comparison is `1798479100640`. The road requires the matching Summerlin and regional maps. A city-only install keeps its earlier traffic.
+This is a **simulated ordinary weekday**, December 28, 2026 at 17:29:30 Pacific. The two middle lanes pass the line five milliseconds apart in this replay. The morning comparison is `1798479100640`. The matching Summerlin map carries the in-city lanes in both downloads. Load the full map to follow the road outside the city crop.
 
 ## Where the cars travel
 
@@ -41,7 +41,7 @@ This proof covers uninterrupted mainline motion between two bridges. There are n
 
 ## Verification
 
-Run `blood test --guard -k 'Cliff 215' -k 'Beltway' -k 'Valley city'` and `./projector --ascii-check` on a prepared map. Check the two replays above and both sides of pan x = −12486 and −15046. The mixed and exterior views paint traffic once before aircraft and rain. Fully in-city views with a region installed use the normal moving-road pass and dirty-row restoration.
+Run `blood test --guard -k 'Cliff 215' -k 'Beltway' -k 'Valley city'` and `./projector --ascii-check` on a prepared map. Check the two replays above and both sides of pan x = −12486 and −15046. The mixed and exterior views paint traffic once before aircraft and rain. Fully in-city views in both downloads use the normal moving-road pass and dirty-row restoration.
 
 On the development Mac, all 17 guards and 406 ordinary ASCII frames passed. The separate 41-frame dusk replay passed the final glyph check on every frame. Moving ten display pixels between aligned views gave identical overlapping road samples in summer daylight, winter daylight and winter dusk. Five camera positions passed dial hold, release, reset and an exact half-blend check. Missing and damaged regional road files retained the original city-only output. Three off-route controls matched the previous renderer byte for byte.
 
